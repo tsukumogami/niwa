@@ -1,0 +1,658 @@
+package watch
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"maps"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+)
+
+// stubReadRoot makes a made-up top of the file system, with folders for the
+// names that end in a slash, links for those that end in "@" and files for the
+// rest, and has niwa read it as platform.
+func stubReadRoot(t *testing.T, platform string, names ...string) string {
+	t.Helper()
+	top := resolvedTempDir(t)
+	for _, name := range names {
+		addTopEntry(t, top, name)
+	}
+	prevRoot, prevOS := readRootDir, readOS
+	readRootDir, readOS = top, platform
+	t.Cleanup(func() { readRootDir, readOS = prevRoot, prevOS })
+	return top
+}
+
+func addTopEntry(t *testing.T, top, name string) {
+	t.Helper()
+	var err error
+	switch path := filepath.Join(top, strings.Trim(name, "/@")); {
+	case strings.HasSuffix(name, "/"):
+		err = os.Mkdir(path, 0o700)
+	case strings.HasSuffix(name, "@"):
+		err = os.Symlink("/no-such-target", path)
+	default:
+		err = os.WriteFile(path, nil, 0o600)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+func resolvedTempDir(t *testing.T) string {
+	t.Helper()
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
+func mkdirs(t *testing.T, dirs ...string) {
+	t.Helper()
+	for _, d := range dirs {
+		if err := os.MkdirAll(d, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func under(top string, names ...string) []string {
+	out := make([]string, len(names))
+	for i, n := range names {
+		out[i] = filepath.Join(top, n)
+	}
+	return out
+}
+
+// Everything at the top of the file system is closed, files and links too,
+// unless it is on the platform's short list of system folders.
+func TestTopEntries(t *testing.T) {
+	for _, tc := range []struct {
+		platform             string
+		entries, open, close []string
+	}{
+		{
+			platform: "linux",
+			entries: []string{"usr/", "bin@", "sbin@", "lib@", "lib64@", "etc/", "dev/", "proc/", "sys/",
+				"home/", "root/", "mnt/", "data@", "swapfile", "System/", "lib-old/", "user/"},
+			open:  []string{"bin", "etc", "lib", "lib64", "sbin", "usr"},
+			close: []string{"System", "data", "home", "lib-old", "mnt", "root", "swapfile", "user"},
+		},
+		{
+			platform: "darwin",
+			entries:  []string{"usr/", "bin/", "sbin/", "etc@", "System/", "Library/", "dev/", "Users/", "Volumes/", "private/", "tmp@", ".file", "lib/"},
+			open:     []string{"Library", "System", "bin", "etc", "sbin", "usr"},
+			close:    []string{".file", "Users", "Volumes", "lib", "private", "tmp"},
+		},
+	} {
+		t.Run(tc.platform, func(t *testing.T) {
+			top := stubReadRoot(t, tc.platform, tc.entries...)
+			open, closed, err := topEntries()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if want := under(top, tc.open...); !slices.Equal(open, want) {
+				t.Errorf("open = %v, want %v", open, want)
+			}
+			if want := under(top, tc.close...); !slices.Equal(closed, want) {
+				t.Errorf("closed = %v, want %v", closed, want)
+			}
+		})
+	}
+}
+
+// A platform niwa has no list for, or a top it can't list, closes nothing it
+// knows of, so it is an error rather than an empty list.
+func TestTopEntriesRefusesWhatItCantList(t *testing.T) {
+	inst := resolvedTempDir(t)
+	in := ReadPlacesInput{Instance: inst, Home: "/no-such-home", WorkspaceRoot: "/no-such-home/ws", Sandbox: true, Getenv: noEnv}
+	stubReadRoot(t, "plan9", "usr/")
+	if _, err := NewReadPlaces(in); err == nil {
+		t.Error("an unknown platform got a list")
+	}
+	readOS, readRootDir = "linux", filepath.Join(inst, "none")
+	if _, err := NewReadPlaces(in); err == nil {
+		t.Error("a top that can't be listed got a list")
+	}
+}
+
+func noEnv(string) string { return "" }
+
+// An entry that appeared at the top since the staging isn't closed by the
+// session's sandbox, so the session isn't run again.
+func TestCheckTop(t *testing.T) {
+	top := stubReadRoot(t, "linux", "usr/", "home/")
+	p := &ReadPlaces{Closed: under(top, "home")}
+	if err := p.CheckTop(); err != nil {
+		t.Errorf("the top as it was staged: %v", err)
+	}
+	addTopEntry(t, top, "lib64/")
+	if err := p.CheckTop(); err != nil {
+		t.Errorf("a new system folder: %v", err)
+	}
+	for _, name := range []string{"disk/", "file", "link@"} {
+		addTopEntry(t, top, name)
+		path := filepath.Join(top, strings.Trim(name, "/@"))
+		if err := p.CheckTop(); err == nil || !strings.Contains(err.Error(), path) {
+			t.Errorf("%s: err = %v, want a refusal naming %s", name, err, path)
+		}
+		if err := os.Remove(path); err != nil {
+			t.Fatal(err)
+		}
+	}
+	addTopEntry(t, top, "disk/")
+	if err := (&ReadPlaces{}).CheckTop(); err != nil {
+		t.Errorf("a session with no Bash: %v", err)
+	}
+	readRootDir = filepath.Join(top, "none")
+	if err := p.CheckTop(); err == nil {
+		t.Error("a top that can't be listed passed")
+	}
+}
+
+// readPlacesHost is a made-up machine: a top, a home with credentials and
+// tools in it, a workspace with one instance, and a PATH.
+type readPlacesHost struct {
+	top, base, home, root, inst string
+	in                          ReadPlacesInput
+	env                         map[string]string
+}
+
+func newReadPlacesHost(t *testing.T) *readPlacesHost {
+	t.Helper()
+	h := &readPlacesHost{top: stubReadRoot(t, "linux", "usr/", "home/", "disk/"), base: resolvedTempDir(t)}
+	h.home = filepath.Join(h.base, "home")
+	h.root = filepath.Join(h.home, "ws")
+	h.inst = filepath.Join(h.root, "ws+review")
+	h.env = map[string]string{"CLAUDE_CODE_TMPDIR": filepath.Join(h.base, "tmp")}
+	mkdirs(t, h.inst)
+	h.in = ReadPlacesInput{Instance: h.inst, WorkspaceRoot: h.root, Home: h.home, Sandbox: true,
+		Getenv: func(k string) string { return h.env[k] }}
+	return h
+}
+
+func (h *readPlacesHost) places(t *testing.T) *ReadPlaces {
+	t.Helper()
+	p, err := NewReadPlaces(h.in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+// always is what every review may read, tool results of its own included.
+func (h *readPlacesHost) always() []string {
+	slug := strings.NewReplacer("/", "-", "+", "-", "_", "-", ".", "-").Replace(h.inst)
+	claude := filepath.Join(h.home, ".claude", "projects", slug, "*")
+	tmp := filepath.Join(h.env["CLAUDE_CODE_TMPDIR"], fmt.Sprintf("claude-%d", os.Getuid()), slug, "*")
+	return []string{h.inst, claude + "/tool-results", claude + "/tasks", tmp + "/tool-results", tmp + "/tasks"}
+}
+
+func sameSet(t *testing.T, what string, got, want []string) {
+	t.Helper()
+	got, want = slices.Sorted(slices.Values(got)), slices.Sorted(slices.Values(want))
+	if !slices.Equal(got, want) {
+		t.Errorf("%s =\n  %s\nwant\n  %s", what, strings.Join(got, "\n  "), strings.Join(want, "\n  "))
+	}
+}
+
+// A review's list holds its instance, its own tool results and the system
+// folders, and closes the rest of the top, the home and the workspace root.
+func TestNewReadPlacesReview(t *testing.T) {
+	h := newReadPlacesHost(t)
+	p := h.places(t)
+	sameSet(t, "Allow", p.Allow, append(h.always(), filepath.Join(h.top, "usr")))
+	sameSet(t, "Closed", p.Closed, append(under(h.top, "home", "disk"), h.home, h.root))
+	sameSet(t, "Refuse", p.Refuse, []string{filepath.Join(h.inst, ".claude", "settings.json")})
+	if p.KotoHome != "" {
+		t.Errorf("a review's list names the koto home %q", p.KotoHome)
+	}
+
+	// Without the sandbox there is no Bash, so nothing a build needs is there.
+	h.env["PATH"] = filepath.Join(h.home, "tools")
+	mkdirs(t, h.env["PATH"])
+	h.in.Sandbox = false
+	p = h.places(t)
+	sameSet(t, "Allow without the sandbox", p.Allow, h.always())
+	sameSet(t, "Closed without the sandbox", p.Closed, nil)
+}
+
+// A document session has its live store and its plugin besides, and the rest of
+// the stores and the koto home closed.
+func TestNewReadPlacesDocument(t *testing.T) {
+	h := newReadPlacesHost(t)
+	stores := filepath.Join(h.home, ".niwa", "w-1", "watch-koto")
+	store := KotoStore{Live: filepath.Join(stores, "one", "live"), StoresRoot: stores, KotoHome: filepath.Join(h.home, "koto")}
+	plugin := filepath.Join(h.root, ".niwa", "plugins", "flow")
+	h.in.Store, h.in.PluginDir = &store, plugin
+	if _, err := NewReadPlaces(h.in); err == nil {
+		t.Error("a list was made with no store on disk")
+	}
+	mkdirs(t, store.Live)
+	if _, err := NewReadPlaces(h.in); err == nil {
+		t.Error("a list was made with no plugin on disk")
+	}
+	mkdirs(t, plugin)
+	p := h.places(t)
+	sameSet(t, "Allow", p.Allow, append(h.always(), filepath.Join(h.top, "usr"), store.Live, plugin))
+	sameSet(t, "Closed", p.Closed, append(under(h.top, "home", "disk"), h.home, h.root, store.KotoHome, stores))
+
+	if other := p.OtherKotoHome(store); other != "" {
+		t.Errorf("the same koto home reads as %q", other)
+	}
+	moved := store
+	moved.KotoHome = "/elsewhere"
+	if other := p.OtherKotoHome(moved); other != store.KotoHome {
+		t.Errorf("OtherKotoHome = %q, want the staged %q", other, store.KotoHome)
+	}
+	var none *ReadPlaces
+	if other := none.OtherKotoHome(store); other != "" {
+		t.Errorf("no list names the koto home %q", other)
+	}
+}
+
+// What a build reads is on the list folder by folder. A folder on the PATH, or
+// one a tool there links into, that is or holds the home, the workspace or a
+// credential is left out.
+func TestNewReadPlacesBuildDirs(t *testing.T) {
+	h := newReadPlacesHost(t)
+	home := func(p string) string { return filepath.Join(h.home, p) }
+	base := func(p string) string { return filepath.Join(h.base, p) }
+	mkdirs(t, home(".local/bin"), home(".cargo/registry"), home(".cargo/git"), home(".cargo/bin"),
+		home(".rustup/toolchains"), home(".npm/_cacache"), home(".ssh/bin"), home(".config/tool/bin"), home(".niwa/bin"),
+		home(".claude/bin"), home(".koto/bin"), home(".aws/bin"), home(".gnupg/bin"),
+		base("node/bin"), base("node/lib/npm/bin"), base("go"), base("gocache"), base("rust/bin"), base("rust/lib"))
+	for path, body := range map[string]string{
+		home(".cargo/credentials.toml"): "", home(".rustup/settings.toml"): "", home("rustdoc"): "",
+		base("node/bin/node"): "", base("node/lib/npm/bin/cli.js"): "", base("node/lib/npm/package.json"): "{}",
+		base("rust/bin/rustc"): "", home(".aws/bin/npx"): "",
+	} {
+		if err := os.WriteFile(path, []byte(body), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for tool, target := range map[string]string{
+		"node": base("node/bin/node"), "npm": base("node/lib/npm/bin/cli.js"), "rustc": base("rust/bin/rustc"),
+		// Into the home itself, and into a folder with credentials.
+		"rustdoc": home("rustdoc"), "npx": home(".aws/bin/npx"),
+	} {
+		if err := os.Symlink(target, filepath.Join(home(".local/bin"), tool)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// A link whose name says nothing of where it leads.
+	if err := os.Symlink(h.home, base("shortcut")); err != nil {
+		t.Fatal(err)
+	}
+	h.env["PATH"] = strings.Join([]string{
+		home(".local/bin"),
+		h.home, h.base, "/", h.root, base("shortcut"),
+		home(".ssh/bin"), home(".config/tool/bin"), home(".niwa/bin"), home(".claude/bin"), home(".koto/bin"), home(".cargo"), home(".gnupg/bin"),
+		"relative", base("missing"), base("no*de"), "",
+	}, string(os.PathListSeparator))
+	h.in.GoDirs = []string{base("go"), base("gocache"), base("no-modcache"), ""}
+
+	sameSet(t, "Allow", h.places(t).Allow, append(h.always(), filepath.Join(h.top, "usr"),
+		home(".local/bin"), home(".cargo/registry"), home(".cargo/git"), home(".cargo/bin"),
+		home(".rustup/toolchains"), home(".rustup/settings.toml"), home(".npm/_cacache"),
+		base("node/bin"), base("node/lib"), base("node/lib/npm/bin"), base("node/lib/npm"),
+		base("rust/bin"), base("rust/lib"), base("go"), base("gocache")))
+}
+
+// The instance must be a folder that can be named exactly.
+func TestNewReadPlacesRefusesTheInstance(t *testing.T) {
+	h := newReadPlacesHost(t)
+	odd := filepath.Join(h.root, "ws+[x]")
+	mkdirs(t, odd)
+	for _, inst := range []string{"", "relative", odd, filepath.Join(h.root, "missing")} {
+		h.in.Instance = inst
+		if p, err := NewReadPlaces(h.in); err == nil {
+			t.Errorf("instance %q got the list %+v", inst, p)
+		}
+	}
+}
+
+// Every settings file of the instance is refused, by the instance's own path
+// and by the one it resolves to; the pull request's clone is its author's.
+func TestNewReadPlacesRefusesSettingsFiles(t *testing.T) {
+	h := newReadPlacesHost(t)
+	for _, f := range []string{"app/.claude/settings.local.json", "pr-clone/.claude/settings.json"} {
+		path := filepath.Join(h.inst, f)
+		mkdirs(t, filepath.Dir(path))
+		if err := os.WriteFile(path, []byte("{}"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	link := filepath.Join(h.base, "inst")
+	if err := os.Symlink(h.inst, link); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{filepath.Join(h.inst, "app/.claude/settings.local.json"), filepath.Join(h.inst, ".claude/settings.json")}
+	sameSet(t, "Refuse", h.places(t).Refuse, want)
+	h.in.Instance = link
+	p := h.places(t)
+	if !slices.Contains(p.Allow, link) || !slices.Contains(p.Allow, h.inst) {
+		t.Errorf("Allow %v lacks the link or what it leads to", p.Allow)
+	}
+	for _, f := range []string{filepath.Join(link, ".claude/settings.json"), filepath.Join(h.inst, ".claude/settings.json")} {
+		if !slices.Contains(p.Refuse, f) {
+			t.Errorf("Refuse %v lacks %s", p.Refuse, f)
+		}
+	}
+}
+
+// Both lists of the session come from the one: the guard's flags, quoted for
+// the shell, and the sandbox block, exactly.
+func TestReadPlacesWritesBothLists(t *testing.T) {
+	p := &ReadPlaces{Allow: []string{"/i/it's", "/usr"}, Refuse: []string{"/i/it's/.claude/settings.json"}, Closed: []string{"/home"}}
+	if got, want := p.guardArgs(), ` --allow '/i/it'\''s' --allow '/usr' --refuse '/i/it'\''s/.claude/settings.json'`; got != want {
+		t.Errorf("guard flags = %s, want %s", got, want)
+	}
+	const creds = `"credentials":{"envVars":[{"name":"ANTHROPIC_API_KEY","mode":"deny"},{"name":"ANTHROPIC_AUTH_TOKEN","mode":"deny"},{"name":"CLAUDE_CODE_OAUTH_TOKEN","mode":"deny"}]}`
+	const head = `{"enabled":true,"failIfUnavailable":true,"allowUnsandboxedCommands":false,"network":{"allowedDomains":[]},` + creds + `,"filesystem":`
+	const reads = `"denyRead":["/home","/i/it's/.claude/settings.json"],"allowRead":["/i/it's","/usr"]`
+	store := KotoStore{Live: "/s/one/live", StoresRoot: "/s", KotoHome: "/k"}
+	denied, err := json.Marshal(append(store.deniedPaths(), "/i/it's/.niwa"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, tc := range map[string]struct {
+		store *KotoStore
+		want  string
+	}{
+		"review":   {nil, head + `{"denyWrite":["/i/it's/.niwa"],` + reads + `}}`},
+		"document": {&store, head + `{"allowWrite":["/s/one/live"],"denyWrite":` + string(denied) + `,` + reads + `}}`},
+	} {
+		got := p.sandboxStanza("/i/it's", tc.store)
+		if !sameJSON(got, json.RawMessage(tc.want)) {
+			b, _ := json.Marshal(got)
+			t.Errorf("%s: sandbox =\n%s\nwant\n%s", name, b, tc.want)
+		}
+	}
+}
+
+// sandboxEdits are single changes to a sandbox block, each of which opens
+// something or takes a rule out.
+var sandboxEdits = map[string]func(sb, files map[string]any){
+	"no denyRead":        func(_, files map[string]any) { delete(files, "denyRead") },
+	"one denyRead less":  func(_, files map[string]any) { files["denyRead"] = files["denyRead"].([]any)[1:] },
+	"no allowRead":       func(_, files map[string]any) { delete(files, "allowRead") },
+	"one allowRead more": func(_, files map[string]any) { files["allowRead"] = append(files["allowRead"].([]any), "/home") },
+	"one allowWrite more": func(_, files map[string]any) {
+		writes, _ := files["allowWrite"].([]any)
+		files["allowWrite"] = append(writes, "/home")
+	},
+	"filesystem disabled": func(_, files map[string]any) { files["disabled"] = true },
+	"no filesystem":       func(sb, _ map[string]any) { delete(sb, "filesystem") },
+	"no credentials":      func(sb, _ map[string]any) { delete(sb, "credentials") },
+	"one credential less": func(sb, _ map[string]any) {
+		c := sb["credentials"].(map[string]any)
+		c["envVars"] = c["envVars"].([]any)[1:]
+	},
+	"commands excluded":          func(sb, _ map[string]any) { sb["excludedCommands"] = []any{"cat"} },
+	"an empty excluded list":     func(sb, _ map[string]any) { sb["excludedCommands"] = []any{} },
+	"a weaker nested sandbox":    func(sb, _ map[string]any) { sb["enableWeakerNestedSandbox"] = false },
+	"unsandboxed commands":       func(sb, _ map[string]any) { sb["allowUnsandboxedCommands"] = true },
+	"unsandboxed commands unset": func(sb, _ map[string]any) { delete(sb, "allowUnsandboxedCommands") },
+	"a socket": func(sb, _ map[string]any) {
+		sb["network"].(map[string]any)["allowUnixSockets"] = []any{"/s"}
+	},
+}
+
+// The settings check wants exactly the block the session was staged with, for
+// both kinds, and so does the check of the launch's own --settings, which
+// Claude Code puts above the instance's.
+func TestSandboxBlockMustBeTheStagedOne(t *testing.T) {
+	inst := t.TempDir()
+	store := testKotoStore(t)
+	review, doc := testReadPlaces(inst), testDocumentPlaces(inst, store)
+	type kind struct {
+		apply  func() error
+		verify func(map[string]any) error
+		launch func(settings string) error
+		doc    map[string]any
+	}
+	opts := func(settings string) []string {
+		return []string{"--permission-mode", ReviewPermissionMode, "--strict-mcp-config", "--settings", settings}
+	}
+	kinds := map[string]kind{
+		"review": {
+			func() error { return ApplyReviewSettings(inst, true, review) },
+			func(s map[string]any) error { return VerifyReviewSettings(s, inst, true, review) },
+			func(s string) error { return CheckReviewSavedOptions(opts(s), inst, true, review) },
+			ReviewLaunchSettings(inst, true, nil, review),
+		},
+		"document": {
+			func() error { return ApplyDocumentSettings(inst, store, doc, "flow") },
+			func(s map[string]any) error { return VerifyDocumentSettings(s, inst, store, doc) },
+			func(s string) error { return CheckLaunchSettings(opts(s), inst, &store, doc) },
+			ReviewLaunchSettings(inst, true, &store, doc),
+		},
+	}
+	for name, k := range kinds {
+		t.Run(name, func(t *testing.T) {
+			if err := os.RemoveAll(filepath.Join(inst, ".claude")); err != nil {
+				t.Fatal(err)
+			}
+			if err := k.apply(); err != nil {
+				t.Fatal(err)
+			}
+			k.doc["env"] = map[string]any{}
+			launch := func(edit func(sb, files map[string]any)) string {
+				d := copyJSON(t, k.doc)
+				sb := d["sandbox"].(map[string]any)
+				edit(sb, sb["filesystem"].(map[string]any))
+				b, err := json.Marshal(d)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return string(b)
+			}
+			none := func(_, _ map[string]any) {}
+			if err := k.verify(readSettings(t, inst)); err != nil {
+				t.Fatalf("the staged settings: %v", err)
+			}
+			if err := k.launch(launch(none)); err != nil {
+				t.Fatalf("the launch's settings: %v", err)
+			}
+			for change, edit := range sandboxEdits {
+				got := readSettings(t, inst)
+				sb := got["sandbox"].(map[string]any)
+				edit(sb, sb["filesystem"].(map[string]any))
+				if err := k.verify(got); err == nil {
+					t.Errorf("%s passed the settings check", change)
+				}
+				if err := k.launch(launch(edit)); err == nil {
+					t.Errorf("%s passed the launch check", change)
+				}
+			}
+			loose := func(sb, _ map[string]any) { delete(sb["network"].(map[string]any), "strictAllowlist") }
+			if err := k.launch(launch(loose)); err == nil {
+				t.Error("a launch without strictAllowlist passed")
+			}
+		})
+	}
+}
+
+func copyJSON(t *testing.T, v any) map[string]any {
+	t.Helper()
+	b, err := json.Marshal(v)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out map[string]any
+	if err := json.Unmarshal(b, &out); err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
+// A document session's launch carries its --settings once, in either form.
+func TestCheckLaunchSettings(t *testing.T) {
+	inst := t.TempDir()
+	store := testKotoStore(t)
+	places := testDocumentPlaces(inst, store)
+	d := ReviewLaunchSettings(inst, true, &store, places)
+	d["env"] = map[string]any{"K": "s3cr3t-marker"}
+	encode := func(d map[string]any) string {
+		b, err := json.Marshal(d)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(b)
+	}
+	good := encode(d)
+	more := maps.Clone(d)
+	more["permissions"] = map[string]any{}
+	noEnvKey := maps.Clone(d)
+	delete(noEnvKey, "env")
+	for name, tc := range map[string]struct {
+		opts []string
+		ok   bool
+	}{
+		"apart":        {[]string{"--name", "n", "--settings", good}, true},
+		"joined":       {[]string{"--settings=" + good}, true},
+		"missing":      {[]string{"--name", "n"}, false},
+		"no value":     {[]string{"--settings"}, false},
+		"twice":        {[]string{"--settings", good, "--settings", good}, false},
+		"env alone":    {[]string{"--settings", `{"env":{}}`}, false},
+		"another key":  {[]string{"--settings", encode(more)}, false},
+		"no env":       {[]string{"--settings", encode(noEnvKey)}, false},
+		"not json":     {[]string{"--settings", "s3cr3t-marker"}, false},
+		"a second one": {[]string{"--settings", good, `--settings={"env":{}}`}, false},
+	} {
+		err := CheckLaunchSettings(tc.opts, inst, &store, places)
+		if (err == nil) != tc.ok {
+			t.Errorf("%s: err = %v, want accepted %v", name, err, tc.ok)
+		}
+		if err != nil && strings.Contains(err.Error(), "s3cr3t-marker") {
+			t.Errorf("%s: the refusal quotes the settings: %v", name, err)
+		}
+	}
+	// A review's block isn't a document session's.
+	review := ReviewLaunchSettings(inst, true, nil, places)
+	review["env"] = map[string]any{}
+	if err := CheckLaunchSettings([]string{"--settings", encode(review)}, inst, &store, places); err == nil {
+		t.Error("a launch without the store's write lists passed")
+	}
+}
+
+// Without a recorded list, or with one made without the sandbox where the
+// sandbox is on, nothing is written, passed or accepted.
+func TestNoListNoSession(t *testing.T) {
+	inst := t.TempDir()
+	store := testKotoStore(t)
+	good := testReadPlaces(inst)
+	if err := ApplyReviewSettings(inst, true, good); err != nil {
+		t.Fatal(err)
+	}
+	settings := readSettings(t, inst)
+	opts := []string{"--permission-mode", ReviewPermissionMode, "--strict-mcp-config", "--settings", testLaunchDoc(inst, `{}`)}
+	open := &ReadPlaces{Allow: good.Allow, Refuse: good.Refuse}
+	for name, check := range map[string]func(*ReadPlaces) error{
+		"apply":           func(p *ReadPlaces) error { return ApplyReviewSettings(t.TempDir(), true, p) },
+		"re-apply":        func(p *ReadPlaces) error { return ReapplyReviewSettings(t.TempDir(), true, p, "") },
+		"apply document":  func(p *ReadPlaces) error { return ApplyDocumentSettings(t.TempDir(), store, p, "flow") },
+		"verify":          func(p *ReadPlaces) error { return VerifyReviewSettings(settings, inst, true, p) },
+		"verify document": func(p *ReadPlaces) error { return VerifyDocumentSettings(settings, inst, store, p) },
+		"saved options":   func(p *ReadPlaces) error { return CheckReviewSavedOptions(opts, inst, true, p) },
+		"launch settings": func(p *ReadPlaces) error { return CheckLaunchSettings(opts, inst, &store, p) },
+	} {
+		if err := check(nil); !errors.Is(err, errNoReadPlaces) {
+			t.Errorf("%s with no list: %v, want %v", name, err, errNoReadPlaces)
+		}
+		if err := check(open); !errors.Is(err, errNoReadPlaces) {
+			t.Errorf("%s with a list that closes nothing: %v, want %v", name, err, errNoReadPlaces)
+		}
+	}
+	if err := ApplyReviewSettings(t.TempDir(), false, nil); !errors.Is(err, errNoReadPlaces) {
+		t.Errorf("no list without the sandbox: %v", err)
+	}
+	if err := ApplyReviewSettings(t.TempDir(), false, open); err != nil {
+		t.Errorf("a list that closes nothing, without the sandbox: %v", err)
+	}
+}
+
+// Settings as the niwa before the read lists wrote them: the file guard on the
+// writes only, every built-in tool approved, no read list in the sandbox. They
+// are refused even beside a list, in both modes.
+func TestEarlierSettingsAreRefused(t *testing.T) {
+	for _, sandbox := range []bool{true, false} {
+		inst := t.TempDir()
+		places := testReadPlaces(inst)
+		if err := ApplyReviewSettings(inst, sandbox, places); err != nil {
+			t.Fatal(err)
+		}
+		s := readSettings(t, inst)
+		hooks := s["hooks"].(map[string]any)
+		var earlier []any
+		for _, raw := range hooks["PreToolUse"].([]any) {
+			e := raw.(map[string]any)
+			switch {
+			case e["matcher"] == readGuardMatcher:
+				continue
+			case e["matcher"] == toolListMatcher:
+				e = hookEntry(toolListMatcher, toolListCommand(false, true))
+			case hookCommand(e) == hookCommand(autoAllowHook()):
+				e["matcher"] = "Bash|Read|Glob|Grep"
+			}
+			earlier = append(earlier, e)
+		}
+		hooks["PreToolUse"] = earlier
+		if sandbox {
+			block := noEgressSandboxStanza()
+			block["filesystem"] = reviewFilesystemStanza(inst)
+			s["sandbox"] = block
+		}
+		s = copyJSON(t, s)
+		if err := VerifyReviewSettings(s, inst, sandbox, nil); !errors.Is(err, errNoReadPlaces) {
+			t.Errorf("sandbox=%v, no list: %v, want %v", sandbox, err, errNoReadPlaces)
+		}
+		if err := VerifyReviewSettings(s, inst, sandbox, places); err == nil {
+			t.Errorf("sandbox=%v: earlier settings pass beside a list", sandbox)
+		}
+	}
+}
+
+// Each hook the read rule rests on is required as niwa writes it.
+func TestReadHooksAreRequired(t *testing.T) {
+	inst := t.TempDir()
+	places := testReadPlaces(inst)
+	wider := *places
+	wider.Allow = append(slices.Clone(places.Allow), "/home")
+	for name, edit := range map[string]func(map[string]any) map[string]any{
+		"no read guard": func(e map[string]any) map[string]any {
+			if e["matcher"] == readGuardMatcher {
+				return nil
+			}
+			return e
+		},
+		"a read guard with a wider list": func(e map[string]any) map[string]any {
+			if e["matcher"] == readGuardMatcher {
+				return hookEntry(readGuardMatcher, readGuardCommand(&wider))
+			}
+			return e
+		},
+	} {
+		if err := ApplyReviewSettings(inst, true, places); err != nil {
+			t.Fatal(err)
+		}
+		s := readSettings(t, inst)
+		hooks := s["hooks"].(map[string]any)
+		var kept []any
+		for _, raw := range hooks["PreToolUse"].([]any) {
+			if e := edit(raw.(map[string]any)); e != nil {
+				kept = append(kept, e)
+			}
+		}
+		hooks["PreToolUse"] = kept
+		if err := VerifyReviewSettings(s, inst, true, places); err == nil || !strings.Contains(err.Error(), "read-guard") {
+			t.Errorf("%s: err = %v, want a refusal naming the read guard", name, err)
+		}
+	}
+}
