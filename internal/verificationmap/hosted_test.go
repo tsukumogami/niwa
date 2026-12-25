@@ -102,9 +102,9 @@ const unitCommand = "scripts/ci/unit-suite.sh"
 // of all of them, nor internal/cli's flag -test.tests-from: unit-suite.sh
 // compares what a part ran with its names.
 var unitScripts = map[string]string{
-	"scripts/ci/unit-suite.sh":  "8a9a5c36f31ca1796a5d0e7a1caa07e008f669e45225620835112a97f3fa1b05",
+	"scripts/ci/unit-suite.sh":  "f9f326f8aa9b7a10d6356078e79790075dcb73f54693dab2cdba480a60443f61",
 	"scripts/ci/check-split.sh": "7e09b7f8167fedd33af1408fc1e17ee2dbdaefb3bbbb71b316c395e7590131d6",
-	"scripts/ci/cli-shard.sh":   "3d7efde4d5ff155462c8c74c200bc81137a3bdccc76e89e1962a6858d24435a3",
+	"scripts/ci/cli-shard.sh":   "00be103eea3b7d705cda2be604846819c06b97865b3b834ab301b8b1a494fa6b",
 }
 
 // pairing is a local command and the hosted one that was compared with it.
@@ -546,7 +546,7 @@ func TestScriptCheckCatchesDrift(t *testing.T) {
 		{"a part that ran other tests passes", suite, `fault="it didn't run the tests it was given"`, `fault=""`, "changed"},
 		{"a test outside the docs list may read docs", suite, `fault="a test outside cli-docs-tests.txt reads docs/"`, `fault=""`, "changed"},
 		{"a lost test only prints", split, `[ "$faults" -eq 0 ] || exit 1`, `[ "$faults" -eq 0 ] || exit 0`, "changed"},
-		{"the split drops tests", shard, "rest % parts == k", "rest % (parts + 1) == k", "changed"},
+		{"the split drops tests", shard, "rest % 3 == k", "rest % (parts + 1) == k", "changed"},
 		{"a comment changes", suite, "# No -e:", "# Without -e:", ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
