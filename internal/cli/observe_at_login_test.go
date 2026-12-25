@@ -239,6 +239,10 @@ func TestAtLogin_OnFailsWhenTheWatcherCannotStart(t *testing.T) {
 		if err := observe.WriteMarker(hostdir.ObserverWatchedDir(e.home), m); err != nil {
 			t.Fatal(err)
 		}
+		// This process's own folders aren't this home's defaults.
+		if err := observe.WriteWatcherFolders(e.home, nil); err != nil {
+			t.Fatal(err)
+		}
 		prev := spawnObserver
 		spawnObserver = func(string) error { return errors.New("no process for you") }
 		t.Cleanup(func() { spawnObserver = prev })
