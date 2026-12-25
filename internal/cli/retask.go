@@ -1905,7 +1905,7 @@ func (r *retaskRun) checkOptionsAndPolicy(snap *workerSnapshot) (retaskResult, e
 		posture = st.ClaudePermissions
 	}
 	current, _ := launchplan.DerivePermissionMode("", v.HostMode, posture, v.Spec.Flags)
-	if mode, tightened := stricterPermissionMode(v.Spec.PermissionModes, v.Record.PermissionMode, current); tightened {
+	if mode, tightened := launchplan.StricterPermissionMode(v.Spec.PermissionModes, v.Record.PermissionMode, current); tightened {
 		return r.refuse(retaskPolicyTightened, "the worker runs in permission mode %s and current policy gives a new dispatch %s, which is stricter; a wake keeps the recorded mode, so retask won't wake it",
 			displayMode(v.Record.PermissionMode), mode)
 	}

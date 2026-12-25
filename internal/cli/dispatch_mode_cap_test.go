@@ -472,7 +472,7 @@ func TestStricterPermissionMode_NeverRaisesARecordedMode(t *testing.T) {
 	order := claudeLaunchSpec().PermissionModes
 	for _, recorded := range append([]string{""}, order...) {
 		for _, current := range append([]string{"", "auto", "dontAsk"}, order...) {
-			if mode, _ := stricterPermissionMode(order, recorded, current); !modecap.Permits([]modecap.Dispatcher{{Mode: recorded}}, mode) {
+			if mode, _ := launchplan.StricterPermissionMode(order, recorded, current); !modecap.Permits([]modecap.Dispatcher{{Mode: recorded}}, mode) {
 				t.Errorf("recorded %q under current policy %q gives %q", recorded, current, mode)
 			}
 		}

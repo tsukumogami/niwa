@@ -275,7 +275,7 @@ func TestResume_KeepsDispatchIdentity(t *testing.T) {
 	if err := validateLaunchRecord(rec, claudeLaunchSpec(), nil, dispatchLaunchProfile{}); err != nil {
 		t.Fatalf("a record with the dispatch identity was refused: %v", err)
 	}
-	env := resumeEnv([]string{"NIWA_DISPATCH_ID=stale-id", "NIWA_WORKSPACE=stale-ws"}, nil, rec.Env)
+	env := launchplan.ResumeEnv([]string{"NIWA_DISPATCH_ID=stale-id", "NIWA_WORKSPACE=stale-ws"}, nil, rec.Env)
 	if v, _ := envValue(t, env, config.DispatchIDEnv); v != id {
 		t.Errorf("resumed NIWA_DISPATCH_ID = %q, want %q", v, id)
 	}

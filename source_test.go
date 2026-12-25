@@ -365,7 +365,7 @@ var sharedParts = map[string]parts{
 			SettingsOnlyEnvName ShapeEnv UnderInstance UnderManagedMarketplace ValidDispatchIdentity ValidSessionStateDir
 			WakeWatcherOnPath WithinDir WorkerWritableAreas EnvObject.Len EnvObject.MarshalJSON EnvObject.Set
 			MCPApprovalList.MarshalJSON ProgramModeError.Error UnusableError.Error UnusableError.Problem
-			UnusableError.RefusalReason UnusableError.Unwrap`,
+			UnusableError.RefusalReason UnusableError.Unwrap ResumeEnv ResumeEnvShaped StricterPermissionMode`,
 		was: map[string]string{
 			"ApplyEnv":         "applyLaunchEnv",
 			"AttributeEntries": "lineageEntries",

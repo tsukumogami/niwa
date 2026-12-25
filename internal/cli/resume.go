@@ -697,7 +697,7 @@ func runResume(cmd *cobra.Command, args []string) error {
 	}
 
 	current, _ := launchplan.DerivePermissionMode("", hostMode, posture, spec.Flags)
-	mode, downgraded := stricterPermissionMode(spec.PermissionModes, rec.PermissionMode, current)
+	mode, downgraded := launchplan.StricterPermissionMode(spec.PermissionModes, rec.PermissionMode, current)
 	if downgraded {
 		fmt.Fprintf(stderr, "niwa resume: launching with --permission-mode %s, the mode current policy gives, instead of the recorded %s, which is more permissive\n",
 			mode, displayMode(rec.PermissionMode))
@@ -819,13 +819,13 @@ func runResume(cmd *cobra.Command, args []string) error {
 		}
 	}
 
-	env := resumeEnv(os.Environ(), unset, resumeRecordedEnv(root, rec.Env))
+	env := launchplan.ResumeEnv(os.Environ(), unset, resumeRecordedEnv(root, rec.Env))
 	if prompt != "" {
 		// Claude Code picks the id the resumed session runs under at launch,
 		// and niwa learns it only from the capture below, after the prompt is
 		// already in the session. Until the state file moves to that id, the
 		// entry just written is readable only under the recorded id, so the
-		// session is told which id that is. resumeEnv dropped any inherited
+		// session is told which id that is. launchplan.ResumeEnv dropped any inherited
 		// value, and the record check refuses a record that carries one.
 		env = append(env, config.ResumedFromEnv+"="+rec.SessionID)
 	}
@@ -1705,36 +1705,6 @@ func instancePresent(path, name string) (bool, error) {
 	return true, nil
 }
 
-// stricterPermissionMode returns the mode to launch with, and whether it is
-// current rather than recorded. order is strictest first. An empty mode is
-// the agent's default, which ranks as "default" when the order holds it.
-// Both modes must be in order or empty: the caller checks the recorded mode
-// and the host's, and launchplan.DerivePermissionMode adds only "bypassPermissions" from
-// the posture. A mode outside order would rank as the most permissive.
-//
-// A downgrade to an empty current mode launches with "default" spelled out
-// rather than with no flag: with no flag the agent falls back to whatever
-// default mode its own settings name, which could be the permissive mode the
-// downgrade exists to take away.
-func stricterPermissionMode(order []string, recorded, current string) (string, bool) {
-	rank := func(m string) int {
-		if m == "" {
-			m = "default"
-		}
-		if i := slices.Index(order, m); i >= 0 {
-			return i
-		}
-		return len(order)
-	}
-	if rank(current) < rank(recorded) {
-		if current == "" && slices.Contains(order, "default") {
-			return "default", true
-		}
-		return current, true
-	}
-	return recorded, false
-}
-
 // displayMode names a permission mode for a message, "none" when no mode is
 // passed.
 func displayMode(m string) string {
@@ -1751,43 +1721,6 @@ func displayMode(m string) string {
 // record is relaunched as written, and its settings carry the same value.
 func recordedWakeWatcherOnShape(v string) bool {
 	return config.ValidWakeWatcherOn(v) && hostdir.IsWakeOnPathShape(v)
-}
-
-// resumeEnv is the resumed worker's environment: the parent's, less the
-// workspace's unset names, the reap key and an inherited compaction window,
-// with the recorded names set to their recorded values. A recorded window
-// rides the recorded settings document, never this environment.
-//
-// The caller's KOTO_DISPATCHER_ANCHOR and KOTO_DISPATCHER_PREFIX are
-// removed too: the worker's dispatcher is the one its launch record names,
-// and a record that names none (or, written before dispatch set the prefix,
-// names the anchor alone) gets nothing from the shell that resumes it.
-func resumeEnv(base, unset []string, recorded map[string]string) []string {
-	return resumeEnvShaped(base, launchplan.EnvShape{Unset: unset, KotoDispatcher: true, WakeWatcherOn: launchplan.WakeWatcherOnPath()}, recorded)
-}
-
-// resumeEnvShaped is resumeEnv with the shaping of base given whole, for a
-// wake that removes more than the unset names (a niwa watch continuation
-// withholds credentials too). The recorded names are set after the shaping.
-func resumeEnvShaped(base []string, shape launchplan.EnvShape, recorded map[string]string) []string {
-	proc, _ := launchplan.ShapeEnv(base, shape)
-	out := make([]string, 0, len(proc)+len(recorded))
-	for _, kv := range proc {
-		name, _, _ := strings.Cut(kv, "=")
-		if _, ok := recorded[name]; ok {
-			continue
-		}
-		out = append(out, kv)
-	}
-	names := make([]string, 0, len(recorded))
-	for n := range recorded {
-		names = append(names, n)
-	}
-	sort.Strings(names)
-	for _, n := range names {
-		out = append(out, n+"="+recorded[n])
-	}
-	return out
 }
 
 // withdrawResumedJob stops and removes the job a resume just started under

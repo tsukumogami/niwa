@@ -393,6 +393,43 @@ func ShapeEnv(base []string, shape EnvShape) ([]string, EnvObject) {
 	return proc, env
 }
 
+// ResumeEnv is the resumed worker's environment: the parent's, less the
+// workspace's unset names, the reap key and an inherited compaction window,
+// with the recorded names set to their recorded values. A recorded window
+// rides the recorded settings document, never this environment.
+//
+// The caller's KOTO_DISPATCHER_ANCHOR and KOTO_DISPATCHER_PREFIX are
+// removed too: the worker's dispatcher is the one its launch record names,
+// and a record that names none (or, written before dispatch set the prefix,
+// names the anchor alone) gets nothing from the shell that resumes it.
+func ResumeEnv(base, unset []string, recorded map[string]string) []string {
+	return ResumeEnvShaped(base, EnvShape{Unset: unset, KotoDispatcher: true, WakeWatcherOn: WakeWatcherOnPath()}, recorded)
+}
+
+// ResumeEnvShaped is ResumeEnv with the shaping of base given whole, for a
+// wake that removes more than the unset names (a niwa watch continuation
+// withholds credentials too). The recorded names are set after the shaping.
+func ResumeEnvShaped(base []string, shape EnvShape, recorded map[string]string) []string {
+	proc, _ := ShapeEnv(base, shape)
+	out := make([]string, 0, len(proc)+len(recorded))
+	for _, kv := range proc {
+		name, _, _ := strings.Cut(kv, "=")
+		if _, ok := recorded[name]; ok {
+			continue
+		}
+		out = append(out, kv)
+	}
+	names := make([]string, 0, len(recorded))
+	for n := range recorded {
+		names = append(names, n)
+	}
+	slices.Sort(names)
+	for _, n := range names {
+		out = append(out, n+"="+recorded[n])
+	}
+	return out
+}
+
 // EnvObject is the launch settings document's "env" value: a small ordered
 // map of string to string. Its fields are unexported and it marshals to a JSON
 // object of string values and nothing else, so no value can add a settings

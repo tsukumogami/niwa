@@ -137,7 +137,7 @@ func (d resumeWakeDeliverer) Deliver(ctx context.Context, s workerSnapshot, prom
 		unset = append(slices.Clone(unset), retaskModelEnv)
 	}
 	shape := launchplan.EnvShape{Unset: unset, KotoDispatcher: true, WithholdCredentials: s.View.WithholdCredentials, WakeWatcherOn: launchplan.WakeWatcherOnPath()}
-	env := resumeEnvShaped(os.Environ(), shape, recorded)
+	env := launchplan.ResumeEnvShaped(os.Environ(), shape, recorded)
 	return retaskWakeFunc(ctx, bin, argv, s.wakeDir(), env, stderr)
 }
 
@@ -187,7 +187,7 @@ func savedModel(opts []string) (value string, present, ok bool) {
 //
 // The worker's koto dispatcher, KOTO_DISPATCHER_ANCHOR and, beside it,
 // KOTO_DISPATCHER_PREFIX, comes back from the record whatever its age:
-// resumeEnv drops the caller's values, so a session Claude Code starts as a
+// launchplan.ResumeEnv drops the caller's values, so a session Claude Code starts as a
 // copy opens its koto anchor under the dispatcher the record names, never
 // under the shell that ran the retask.
 func wakeRecordedEnv(v workerView) map[string]string {

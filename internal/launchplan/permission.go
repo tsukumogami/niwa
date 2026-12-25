@@ -1,6 +1,8 @@
 package launchplan
 
 import (
+	"slices"
+
 	"github.com/tsukumogami/niwa/internal/agentplan"
 )
 
@@ -55,4 +57,34 @@ func DerivePermissionMode(explicit, host, recorded string, flags agentplan.Launc
 		return "bypassPermissions", PermissionSourceWorkspace
 	}
 	return "", PermissionSourceNone
+}
+
+// StricterPermissionMode returns the mode to launch with, and whether it is
+// current rather than recorded. order is strictest first. An empty mode is
+// the agent's default, which ranks as "default" when the order holds it.
+// Both modes must be in order or empty: the caller checks the recorded mode
+// and the host's, and DerivePermissionMode adds only "bypassPermissions" from
+// the posture. A mode outside order would rank as the most permissive.
+//
+// A downgrade to an empty current mode launches with "default" spelled out
+// rather than with no flag: with no flag the agent falls back to whatever
+// default mode its own settings name, which could be the permissive mode the
+// downgrade exists to take away.
+func StricterPermissionMode(order []string, recorded, current string) (string, bool) {
+	rank := func(m string) int {
+		if m == "" {
+			m = "default"
+		}
+		if i := slices.Index(order, m); i >= 0 {
+			return i
+		}
+		return len(order)
+	}
+	if rank(current) < rank(recorded) {
+		if current == "" && slices.Contains(order, "default") {
+			return "default", true
+		}
+		return current, true
+	}
+	return recorded, false
 }

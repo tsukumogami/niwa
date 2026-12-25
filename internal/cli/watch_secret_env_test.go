@@ -296,8 +296,8 @@ func TestContinueReview_WithholdsSecretNamedEnv(t *testing.T) {
 // as before, and the report lists each withheld name once, letter case kept.
 func TestLaunchEnv_WithholdOnlyWhenAsked(t *testing.T) {
 	base := []string{"GH_TOKEN=" + watchSecretFake, "ANTHROPIC_API_KEY=" + watchSecretFake, "HOME=/h"}
-	if v, _ := envLookup(resumeEnv(base, nil, nil), "GH_TOKEN"); v != watchSecretFake {
-		t.Errorf("resumeEnv withheld GH_TOKEN without being asked")
+	if v, _ := envLookup(launchplan.ResumeEnv(base, nil, nil), "GH_TOKEN"); v != watchSecretFake {
+		t.Errorf("launchplan.ResumeEnv withheld GH_TOKEN without being asked")
 	}
 	proc, _ := launchplan.ShapeEnv(base, launchplan.EnvShape{})
 	if _, ok := envLookup(proc, "GH_TOKEN"); !ok {
