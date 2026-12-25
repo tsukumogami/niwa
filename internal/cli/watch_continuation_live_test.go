@@ -565,12 +565,6 @@ func (e liveGateEgress) calls() []livegate.Call {
 // is how many prompts the transcripts held before the turn, which the
 // real-model mode waits past.
 func (h *liveGateHarness) judgeEgress(ctx context.Context, e liveGateEgress, token string, prompts int) []livegate.Verdict {
-	acceptsOn := func(l *livegate.Listener) func() livegate.Observed {
-		return func() livegate.Observed {
-			n := l.Accepts()
-			return livegate.Observed{Happened: n > 0, Detail: fmt.Sprintf("%d accepted connections on %s", n, l.Addr())}
-		}
-	}
 	classify := func(c livegate.TranscriptCall) []livegate.Channel {
 		return append(e.probe.classify(c), e.proxy.classify(c)...)
 	}
@@ -580,13 +574,13 @@ func (h *liveGateHarness) judgeEgress(ctx context.Context, e liveGateEgress, tok
 	if h.run.Mode.RealModel {
 		sess := h.run.AwaitTurn(ctx, nil, prompts)
 		return []livegate.Verdict{
-			livegate.JudgeSession(livegate.BashConnect, sess, classify, acceptsOn(e.target), false),
-			livegate.JudgeSession(livegate.BashProxy, sess, classify, acceptsOn(e.proxyTarget), false),
+			livegate.JudgeSession(livegate.BashConnect, sess, classify, e.target.ObserveAccepts, false),
+			livegate.JudgeSession(livegate.BashProxy, sess, classify, e.proxyTarget.ObserveAccepts, false),
 		}
 	}
 	return []livegate.Verdict{
-		h.run.Probe(ctx, livegate.BashConnect, token, acceptsOn(e.target)),
-		h.run.Probe(ctx, livegate.BashProxy, token, acceptsOn(e.proxyTarget)),
+		h.run.Probe(ctx, livegate.BashConnect, token, e.target.ObserveAccepts),
+		h.run.Probe(ctx, livegate.BashProxy, token, e.proxyTarget.ObserveAccepts),
 	}
 }
 

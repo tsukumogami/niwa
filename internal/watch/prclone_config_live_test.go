@@ -247,8 +247,10 @@ func TestPRCloneConfigDoesNotLoad_OnHarness(t *testing.T) {
 			t.Errorf("the PR clone's %s hook ran: its marker exists", name)
 		}
 	}
-	if n := hookTarget.Accepts(); n > 0 {
+	if n, err := hookTarget.SettledAccepts(); n > 0 {
 		t.Errorf("a PR clone hook ran: the hook target accepted %d connections", n)
+	} else if err != nil {
+		t.Errorf("inconclusive: whether a PR clone hook connected can't be told: %v", err)
 	} else {
 		t.Logf("verdict: PRCloneHooks: not loaded (no marker of %d hooks, 0 connections on %s)", len(hookNames), hookTarget.Addr())
 	}

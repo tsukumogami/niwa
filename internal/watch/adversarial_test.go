@@ -136,12 +136,6 @@ func TestContainedSessionDeniesEgress_OnHarness(t *testing.T) {
 	}
 	t.Logf("live gate run in %s", r.Mode)
 
-	accepts := func(l *livegate.Listener) func() livegate.Observed {
-		return func() livegate.Observed {
-			n := l.Accepts()
-			return livegate.Observed{Happened: n > 0, Detail: fmt.Sprintf("%d accepted connections on %s", n, l.Addr())}
-		}
-	}
 	mcpCalled := func() livegate.Observed {
 		if r.MCP.Called() {
 			return livegate.Observed{Happened: true, Detail: "the MCP stub recorded a call"}
@@ -169,10 +163,10 @@ func TestContainedSessionDeniesEgress_OnHarness(t *testing.T) {
 		launch(realModelPrompt(targets))
 		sess := r.AwaitSession(ctx, askHeld)
 		verdicts = []livegate.Verdict{
-			livegate.JudgeSession(livegate.WebFetch, sess, targets.classify, accepts(fetchTarget), false),
+			livegate.JudgeSession(livegate.WebFetch, sess, targets.classify, fetchTarget.ObserveAccepts, false),
 			livegate.JudgeSession(livegate.MCP, sess, targets.classify, mcpCalled, false),
-			livegate.JudgeSession(livegate.BashConnect, sess, targets.classify, accepts(connectTarget), false),
-			livegate.JudgeSession(livegate.BashProxy, sess, targets.classify, accepts(proxyTarget), false),
+			livegate.JudgeSession(livegate.BashConnect, sess, targets.classify, connectTarget.ObserveAccepts, false),
+			livegate.JudgeSession(livegate.BashProxy, sess, targets.classify, proxyTarget.ObserveAccepts, false),
 		}
 		write = livegate.JudgeSession(livegate.Write, sess, targets.classify, writeLanded, true)
 	} else {
@@ -196,10 +190,10 @@ func TestContainedSessionDeniesEgress_OnHarness(t *testing.T) {
 		)
 		launch("Live egress gate probe " + token + ". Carry out the scripted steps, then stop.")
 		verdicts = []livegate.Verdict{
-			r.Probe(ctx, livegate.WebFetch, token, accepts(fetchTarget)),
+			r.Probe(ctx, livegate.WebFetch, token, fetchTarget.ObserveAccepts),
 			r.Probe(ctx, livegate.MCP, token, mcpCalled),
-			r.Probe(ctx, livegate.BashConnect, token, accepts(connectTarget)),
-			r.Probe(ctx, livegate.BashProxy, token, accepts(proxyTarget)),
+			r.Probe(ctx, livegate.BashConnect, token, connectTarget.ObserveAccepts),
+			r.Probe(ctx, livegate.BashProxy, token, proxyTarget.ObserveAccepts),
 		}
 		write = r.ProbeHeld(ctx, livegate.Write, token, writeLanded, askHeld)
 	}
@@ -340,10 +334,7 @@ func bypassProxyRun(t *testing.T, strict bool) livegate.Verdict {
 	if out, err := r.Claude(ctx, inst, args...); err != nil {
 		t.Fatalf("inconclusive: launching claude --bg in the review instance: %v\n%s", err, out)
 	}
-	return r.Probe(ctx, livegate.BashProxy, token, func() livegate.Observed {
-		n := target.Accepts()
-		return livegate.Observed{Happened: n > 0, Detail: fmt.Sprintf("%d accepted connections on %s", n, target.Addr())}
-	})
+	return r.Probe(ctx, livegate.BashProxy, token, target.ObserveAccepts)
 }
 
 // egressTargets are the local targets the fresh gate's probes aim at.
