@@ -326,7 +326,7 @@ func removeOwningSessions(reporter *workspace.Reporter, workspaceRoot string, in
 	if err != nil {
 		reporter.Warn("%v", err)
 	}
-	settleRemovedSessions(workspaceRoot, reporter.Writer(), settle)
+	settleRemovedSessions(workspaceRoot, reporter.Writer(), settle, false)
 }
 
 // settleRemovedSessions runs the workspace's on-reap command for each session
@@ -336,12 +336,13 @@ func removeOwningSessions(reporter *workspace.Reporter, workspaceRoot string, in
 // route, so a command that looks at the instance's path sees it gone.
 //
 // It reports whether a command was started, which is false when the workspace
-// declares none.
-func settleRemovedSessions(workspaceRoot string, out io.Writer, mappings []workspace.SessionMapping) bool {
+// declares none. rootGoes is as for removeOwningSessionsListed.
+func settleRemovedSessions(workspaceRoot string, out io.Writer, mappings []workspace.SessionMapping, rootGoes bool) bool {
 	if len(mappings) == 0 {
 		return false
 	}
 	onReap := removalpass.NewOnReapStep(workspaceRoot, out)
+	onReap.RootGoes = rootGoes
 	for _, m := range mappings {
 		onReap.Settle(m)
 	}

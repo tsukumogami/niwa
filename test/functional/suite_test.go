@@ -720,6 +720,7 @@ func initializeScenario(ctx *godog.ScenarioContext, binPath string) {
 	registerObserveFinishedSteps(ctx)
 	registerObserveAlertSteps(ctx)
 	registerObserveRestartSteps(ctx)
+	registerObserveFoldersSteps(ctx)
 	registerObserveClassesSteps(ctx)
 	registerObserveDecisionSteps(ctx)
 	registerObserveStopsSteps(ctx)

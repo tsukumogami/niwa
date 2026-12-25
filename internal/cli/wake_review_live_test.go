@@ -292,8 +292,21 @@ func (h *liveGateHarness) precheckGHStub(t *testing.T) {
 	t.Helper()
 	cmd := exec.Command("gh", "precheck")
 	cmd.Dir, cmd.Env = h.run.Root.Path, h.run.Env.List()
-	out, err := cmd.CombinedOutput()
-	if calls := h.run.GHCalls(); err == nil || len(calls) != 1 || calls[0] != "precheck" {
+	var out []byte
+	err := livegate.CheckLands(func() (err error) {
+		// The stub always exits non-zero, so a gh that succeeds isn't the
+		// stub, and any other error means it never ran.
+		out, err = cmd.CombinedOutput()
+		var exit *exec.ExitError
+		switch {
+		case err == nil:
+			return errors.New("gh exited 0, which the stub never does")
+		case errors.As(err, &exit):
+			return nil
+		}
+		return err
+	}, func() bool { return len(h.run.GHCalls()) > 0 })
+	if calls := h.run.GHCalls(); err != nil || len(calls) != 1 || calls[0] != "precheck" {
 		t.Fatalf("inconclusive: the gh stub didn't record the precheck (calls %q, %v): %s", calls, err, strings.TrimSpace(string(out)))
 	}
 }

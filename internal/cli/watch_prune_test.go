@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/tsukumogami/niwa/internal/github"
+	"github.com/tsukumogami/niwa/internal/sessionlist"
 	"github.com/tsukumogami/niwa/internal/watch"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
@@ -72,6 +73,8 @@ func (f *fakeFreshnessClient) CompareCommits(_ context.Context, _, _, base, head
 // a live record with an inconclusive ancestry check is kept (conservative).
 func TestPruneStagedRecords(t *testing.T) {
 	root := t.TempDir()
+	// A pass runs only in a workspace whose configuration exists.
+	writeTestFile(t, sessionlist.WorkspaceConfigPath(root), "[workspace]\nname = \"test-ws\"\n")
 
 	recs := []watch.StagedRecord{
 		{Handle: "dead0001", Owner: "acme", Repo: "api", Number: 1, InstancePath: "/inst/dead", DispatchedSHA: "aaaa111"},

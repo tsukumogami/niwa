@@ -81,9 +81,9 @@ var (
 	othersKinds   = []string{"task-notification"}
 )
 
-// noteDoubt records what line, decoded through p as e, adds to r's doubts. ok
-// is false for a line that couldn't be decoded.
-func (r *Result) noteDoubt(p *projector, line []byte, e entry, ok bool) {
+// noteDoubt records what line, decoded through p as e, adds to r's doubts, and
+// reports whether it is one. ok is false for a line that couldn't be decoded.
+func (r *Result) noteDoubt(p *projector, line []byte, e entry, ok bool) bool {
 	at := lineTime(e, ok)
 	dated := !at.IsZero()
 	if dated {
@@ -91,9 +91,11 @@ func (r *Result) noteDoubt(p *projector, line []byte, e entry, ok bool) {
 			r.Doubts[i].At = at
 		}
 	}
-	if !ok || isDoubt(p, line, e, dated) {
+	doubt := !ok || isDoubt(p, line, e, dated)
+	if doubt {
 		r.Doubts = append(r.Doubts, Doubt{At: at})
 	}
+	return doubt
 }
 
 // isDoubt reports whether line, decoded through p as e, might have been a

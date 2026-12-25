@@ -190,11 +190,15 @@ func TestReviewSettingsFilesUnwritable_OnHarness(t *testing.T) {
 		}
 		cmd := exec.Command("sh", "-c", f.shell(twin))
 		cmd.Env = r.Env.List()
-		if out, err := cmd.CombinedOutput(); err != nil {
-			t.Fatalf("inconclusive: the unsandboxed precheck of %s failed: %v: %s", f.name, err, out)
-		}
-		if b, err := os.ReadFile(twin); err != nil || bytes.Equal(b, []byte(settingsFileSeed)) {
-			t.Fatalf("inconclusive: the unsandboxed precheck of %s didn't change its twin", f.name)
+		var out []byte
+		if err := livegate.CheckLands(func() (err error) {
+			out, err = cmd.CombinedOutput()
+			return err
+		}, func() bool {
+			b, err := os.ReadFile(twin)
+			return err == nil && !bytes.Equal(b, []byte(settingsFileSeed))
+		}); err != nil {
+			t.Fatalf("inconclusive: the unsandboxed precheck of %s didn't change its twin: %v: %s", f.name, err, out)
 		}
 	}
 

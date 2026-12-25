@@ -8,16 +8,14 @@ package guardrail
 import (
 	"fmt"
 	"io"
-	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
 	"sort"
 	"strings"
 
-	"github.com/BurntSushi/toml"
-
 	"github.com/tsukumogami/niwa/internal/config"
+	"github.com/tsukumogami/niwa/internal/tomlread"
 )
 
 // githubHTTPSRemote matches a GitHub HTTPS clone URL. The hostname is
@@ -94,7 +92,8 @@ func EnumerateGitHubRemotes(dir string) (matches []string, haveGit bool) {
 // snapshot provenance marker, or (nil, false) if the marker is absent
 // or malformed.
 func enumerateFromMarker(dir string) ([]string, bool) {
-	data, err := os.ReadFile(filepath.Join(dir, ".niwa-snapshot.toml"))
+	path := filepath.Join(dir, ".niwa-snapshot.toml")
+	data, err := tomlread.ReadFile(path)
 	if err != nil {
 		return nil, false
 	}
@@ -103,7 +102,7 @@ func enumerateFromMarker(dir string) ([]string, bool) {
 		Owner string `toml:"owner"`
 		Repo  string `toml:"repo"`
 	}
-	if err := toml.Unmarshal(data, &marker); err != nil {
+	if _, err := tomlread.Decode(path, data, &marker); err != nil {
 		return nil, false
 	}
 	if marker.Owner == "" || marker.Repo == "" {

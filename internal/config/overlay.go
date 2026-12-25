@@ -7,7 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/BurntSushi/toml"
+	"github.com/tsukumogami/niwa/internal/tomlread"
 )
 
 // WorkspaceOverlay is parsed from workspace-overlay.toml in the overlay clone.
@@ -162,16 +162,16 @@ type OverlayContentRepoConfig struct {
 //   - [mcp.servers.*] vault:// values naming a provider the overlay itself
 //     does not declare.
 func ParseOverlay(path string) (*WorkspaceOverlay, error) {
-	data, err := os.ReadFile(path)
+	data, err := tomlread.ReadFile(path)
 	if err != nil {
 		return nil, fmt.Errorf("reading overlay config: %w", err)
 	}
 
-	// Decoded with toml.Decode rather than Unmarshal so the keys under
-	// [authority] it didn't recognize are visible: they're invalid values
-	// for the authority policy, not silently ignored.
+	// The metadata is kept so the keys under [authority] it didn't recognize
+	// are visible: they're invalid values for the authority policy, not
+	// silently ignored.
 	var o WorkspaceOverlay
-	md, err := toml.Decode(string(data), &o)
+	md, err := tomlread.Decode(path, data, &o)
 	if err != nil {
 		return nil, fmt.Errorf("parsing overlay config: %w", err)
 	}

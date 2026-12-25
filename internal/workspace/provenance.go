@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/BurntSushi/toml"
+	"github.com/tsukumogami/niwa/internal/tomlread"
 )
 
 // FetchMechanism enumerates the strategies the snapshot writer may
@@ -75,7 +76,7 @@ func WriteProvenance(snapshotDir string, p Provenance) error {
 // user-authored config (PRD R30, R31) should check with errors.Is.
 func ReadProvenance(snapshotDir string) (Provenance, error) {
 	path := filepath.Join(snapshotDir, ProvenanceFile)
-	data, err := os.ReadFile(path)
+	data, err := tomlread.ReadFile(path)
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
 			return Provenance{}, fmt.Errorf("provenance: %s: %w", path, err)
@@ -83,7 +84,7 @@ func ReadProvenance(snapshotDir string) (Provenance, error) {
 		return Provenance{}, fmt.Errorf("provenance: read %s: %w", path, err)
 	}
 	var p Provenance
-	if err := toml.Unmarshal(data, &p); err != nil {
+	if _, err := tomlread.Decode(path, data, &p); err != nil {
 		return Provenance{}, fmt.Errorf("provenance: parse %s: %w", path, err)
 	}
 	return p, nil

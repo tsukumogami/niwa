@@ -13,11 +13,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/BurntSushi/toml"
-
 	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/mirror"
 	"github.com/tsukumogami/niwa/internal/source"
+	"github.com/tsukumogami/niwa/internal/tomlread"
 )
 
 // A look reads the workspace's configuration on this machine, every layer and
@@ -160,13 +159,17 @@ func (l *look) layer(dir, file, label string, names []string) (map[string]any, e
 
 // toml reads a config file and notes which names stand in it.
 func (l *look) toml(path, label string, names []string) (map[string]any, error) {
-	data, err := os.ReadFile(path)
+	data, err := tomlread.ReadFile(path)
 	if err != nil {
 		return nil, fmt.Errorf("%s could not be read: %w", label, config.PathLast(err))
 	}
 	l.files[path] = data
 	tree := map[string]any{}
-	if _, err := toml.Decode(string(data), &tree); err != nil {
+	if _, err := tomlread.Decode(path, data, &tree); err != nil {
+		var lerr *tomlread.LimitError
+		if errors.As(err, &lerr) {
+			return nil, fmt.Errorf("%s could not be read: %w", label, lerr)
+		}
 		return nil, config.ParseProblem(label, err)
 	}
 	for _, n := range names {

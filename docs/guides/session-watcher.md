@@ -123,6 +123,8 @@ naming both versions and why, when:
 - the watcher is acting on a session (some session's unstick state holds an
   `in_flight`, or one can't be read): a later command replaces it once the act
   is done;
+- the folders a new one would get aren't settled ([Which folders it works
+  in](#which-folders-it-works-in));
 - the old watcher couldn't be stopped or the new one started.
 
 A watcher acts only on an armed host, and its wakes are among those acts:
@@ -167,6 +169,74 @@ standard input on `/dev/null`, whichever command started it, so it never
 holds a workspace or an instance open, and `niwa reap` removes the same
 units with it running as without it.
 
+### Which folders it works in
+
+The watcher serves your whole account and any niwa command may start it, so it
+never takes `CLAUDE_CONFIG_DIR`, `XDG_CONFIG_HOME`, `XDG_STATE_HOME` or `TMPDIR`
+from the command that does. A program that runs niwa under temporary folders
+with your own `HOME` can't leave your watcher working in them. The exception is
+`niwa observe run`, the watcher itself, which niwa starts for you: typed by
+hand, it keeps the folders of the shell it runs in.
+
+A watcher that starts gets, in this order:
+
+1. the folders recorded in `~/.niwa/observer/watcher-folders`, which only a
+   person's `niwa observe folders set`, `niwa observe at-login on` or `off`
+   writes;
+2. with no record, the folders the login item was installed with, read from
+   the item niwa wrote; a folder set in a systemd drop-in for it isn't seen;
+3. with neither, the defaults: `~/.claude`, `~/.config` and `~/.local/state`.
+
+It has no `TMPDIR`, except on macOS, where it gets the system's own temporary
+folder for the user. The rest of its environment, `PATH` among it, still comes
+from the command that starts it.
+
+```
+niwa observe folders        # the folders the next watcher gets
+niwa observe folders set    # record this shell's folders
+niwa observe folders clear  # remove the record
+```
+
+If all three of your folders are the defaults, you have nothing to do. After
+an upgrade the first command that replaces the watcher says once that no
+folders are recorded and the defaults are used. It says so to everybody
+without a record or a login item, since niwa can't tell which folders the old
+watcher had.
+
+**If you keep any of the three somewhere else, run `niwa observe folders set`
+once, in a shell that has them.** Until you do, and with no login item, a niwa
+command run with those folders starts no watcher, so dispatched sessions
+aren't watched, and it leaves an older watcher running. Only `niwa observe
+folders clear`, which chooses the defaults, starts or replaces one there. A
+command run with none of the three set, from cron for example, still starts or
+replaces the watcher, on the defaults. `niwa dispatch` and the `niwa observe`
+commands say each time that a watcher wasn't started or replaced. A dispatch of another
+agent than Claude Code doesn't, since the watcher doesn't watch its session. Any
+other command says so once for the account, and once that a new watcher is on
+the defaults; the marks that it did are the
+`~/.niwa/observer/watcher-folders-told-*` files. A command that runs unattended
+can be the one that says it, and then you won't see it: `niwa observe folders`
+shows at any time which folders the next watcher gets.
+
+A variable that spells out a default counts as unset. `set` checks each other
+folder as `at-login on` does: it has to be there and be writable by nobody
+else. `set` and `clear` replace a running watcher, whose folders can't change
+while it runs. They leave it running, exit 1 and say why when it is from
+another niwa that isn't older, when its process or its version can't be told,
+when it can't be stopped, when it is acting on a session, or when an upgrade
+would leave it too. The record is
+changed all the same, and the next watcher goes by it. Running the same command
+again replaces the watcher once nothing stands in the way; `clear` does so with
+nothing recorded too. Both refuse a caller in an agent session.
+
+A recorded folder that is gone, or a record or login item that can't be read,
+is never answered with the defaults. No watcher is started, an older one isn't
+replaced, and the niwa commands that would have done either print one line that
+names the fault and `niwa observe folders set`. Only commands about the watcher
+itself fail for it: `niwa observe folders` and `folders clear` when the folders
+that are left can't be used, `niwa observe ensure` when that leaves no watcher
+running, and `niwa observe at-login on` over a record it can't read.
+
 ### Starting at login
 
 A restart of the host ends the watcher, and it comes back with the next niwa
@@ -184,9 +254,11 @@ niwa observe at-login off     # remove it
 The item runs `niwa observe ensure`, which is the check every other niwa
 command makes and nothing else: with no marker, or with a current watcher
 running, it does nothing. It exits 1 when the watcher couldn't be checked or
-started, and also when it stopped an older watcher and couldn't start the new
-one. An older watcher it leaves running gets a line and exit 0. A start in
-the 60 seconds before it is left alone, as for any command.
+started, when it stopped an older watcher and couldn't start the new one, and
+when none is running and it starts none on account of the folders ([Which
+folders it works in](#which-folders-it-works-in)). An older watcher it leaves
+running gets a line and exit 0. A start in the 60 seconds before it is left
+alone, as for any command.
 
 **It arms nothing.** A watcher started at login acts only on a host a person
 armed, like any other (see [Turning acting on and
@@ -209,13 +281,17 @@ log out for the last time, and the next login starts it again.
 
 `on` finds niwa on your `PATH` and keeps `PATH`, `CLAUDE_CONFIG_DIR`,
 `XDG_CONFIG_HOME`, `XDG_STATE_HOME` and `LANG` for the item, less any `PATH`
-entry others can write, which it names. When a vault's client, such as
+entry others can write, which it names. The folders among them are recorded as
+every watcher's, not only the item's. When they aren't the ones that applied
+before, a running watcher is replaced; one that can't be gets a line, and `on`
+still exits 0. When a vault's client, such as
 `infisical`, is only in an entry left out, a watcher the item starts can't find
 it, and the secrets an answers command lists from that vault have no value:
 stored values don't stand in for a missing client. Run it again after one of them
 changes or niwa moves. It then runs the item once, which starts the watcher
 when a session is watched and none is running. When that run fails, it
-removes everything it wrote and exits 1. An item installed earlier is removed
+removes everything it wrote, puts back the folders that applied before, or
+says that it couldn't read them, and exits 1. An item installed earlier is removed
 before the new one goes in, so when the new one fails there is none. When `on`
 refuses before that, as when niwa isn't on your `PATH`, the earlier one stays.
 
@@ -232,7 +308,10 @@ it first saves the one it read to `~/.niwa/observer/at-login-crontab.bak`,
 replacing the last copy.
 
 `off` removes the item from every scheduler it finds one on, with the record
-and the log. A watcher that is running keeps running. The item and a watch
+and the log. A watcher that is running keeps running, and the recorded folders
+stay (`niwa observe folders clear` removes them). Folders that only an item from
+before there was a record had are recorded first, or `off` says that it can't
+read them. The item and a watch
 schedule don't touch each other: removing one, or destroying the workspace a
 schedule belongs to, leaves the other, and `niwa watch schedule status` lists
 watch schedules only.
@@ -397,9 +476,10 @@ owner only. `alert set` also keeps the certificate and proxy settings it
 finds in its own environment, `SSL_CERT_FILE`, `SSL_CERT_DIR`,
 `HTTPS_PROXY` and `NO_PROXY` (either case), because the watcher runs with a
 fixed environment that carries none of them. Run `alert set` again after
-any of those change. Setting a route starts a watcher if none is running;
-a running one picks the new route up at its next send and is never
-restarted.
+any of those change. Setting a route starts a watcher if none is running,
+unless its folders aren't settled, which `alert set` says ([Which folders it
+works in](#which-folders-it-works-in)); a running one picks the new route up at
+its next send and is never restarted.
 
 ### What gets sent
 
@@ -2295,6 +2375,7 @@ first claims, and the other finds the claim or the settled record and is
 refused `already-woken`. A newer wait id is a new wait, and it's woken once
 in its turn.
 
+<a id="when-a-session-is-held"></a>
 **When a session is held.** After the record, the session's state and the
 wait, and before the switch, the wake reads four limits, in this order. The
 first that applies holds the wake: the record reads `held` with that reason,
@@ -2349,12 +2430,13 @@ refused for the file ([below](#unusable-state-file)).
 person's and that gives niwa no turn to count: a line over 1 MiB or one that
 can't be decoded, whatever it was; a prompt with no time, whatever its labels
 say; a person's permission answer with no time; a person's turn or answer dated
-more than a minute ahead; and a person-labelled turn a ledger entry claimed,
+more than a minute ahead; a slash command or a compaction that [may be a
+person's](#typed-commands); and a person-labelled turn a ledger entry claimed,
 when niwa sent no prompt in the 30 seconds before it. When such an entry may be
 newer than the last turn niwa can count, or than what a checkpoint says, the
 quiet period runs from the latest time the entry may have been written:
 
-- its own time, for a claimed turn;
+- its own time, for a claimed turn, a command or a compaction that has one;
 - otherwise the time of the first dated line after it;
 - otherwise, with no dated line after it, the time the transcript was last
   written.
@@ -2393,7 +2475,8 @@ period is over and the wake goes on, with the count left as it stands. A
 newer first line, one dated in the future or no dated line at all is still
 refused `cant-tell`. So is a wake while the part niwa read holds something
 that could be a person's and may be newer than the quiet period: any turn with
-a person's label, a permission answer, or a line niwa can't read. An entry with
+a person's label, a permission answer, a slash command or a compaction that
+[may be a person's](#typed-commands), or a line niwa can't read. An entry with
 no usable time counts from the latest time it may have been written, as [an
 entry niwa can't count](#uncountable-entries) does, so the refusal ends 15
 minutes after that.
@@ -2403,22 +2486,58 @@ after one of them can take the person's next turn for it. So niwa's own last
 prompt also holds a session like this: it can't be woken until a full quiet
 period after that prompt.
 
-A command a person types, such as `/model`, isn't counted yet, in a
-transcript of any length: like a tool result, its entry carries no label that
-says where it came from. So a wake can arrive while someone is in the session
-and has only typed commands
-([#1744](https://github.com/tsukumogami/niwa/issues/1744)).
+<a id="typed-commands"></a>
+**A slash command.** A command a person types, such as `/model`, usually leaves
+an entry with no label that says who sent it, and so does a compaction they ask
+for. niwa can't tell either from one a script sent, so it takes both as entries
+that may be a person's: the wake waits until 15 minutes after the entry's time,
+[removal keeps the session](ephemeral-session-instances.md) for 72 hours from
+it, and the wake count is left as it stands. A command whose entry has a
+person's label, as a skill's can, counts as any other turn of theirs. Five
+kinds hold nothing:
 
-The session watcher uses the same rule only when it decides about a [stopped
-or stalled session](#stopped-and-stalled-sessions), with 30 minutes in place of
-the quiet period, for the last unattributed turn as well as a person's. Once no
+- a compaction Claude Code started by itself. Only its `trigger` counts: `auto`
+  holds nothing, and anything else, or none, may be a person's;
+- a command whose entry Claude Code marks as written by itself;
+- a command that another program's label says it sent;
+- a command that opened the transcript. It never counts, since a session's
+  first prompt comes from whatever started the session, and says nothing about
+  a person being there later. niwa reads the transcript the session writes now,
+  so when a session goes on in a new one, a command a person typed first there
+  is missed too;
+- the first command, or compaction not known to be automatic, within 30 seconds
+  after a prompt niwa sent, when no turn in the transcript may be that prompt. A
+  turn with a person's label in those 30 seconds always may, since niwa's
+  prompts carry that label too. So a command typed just after niwa retried a
+  failed wake still holds, once the retry's prompt has arrived. When two of
+  niwa's prompts have the same first command after them, only that command is
+  taken for niwa's, and the next one holds. With no labelled turn in those 30
+  seconds niwa takes the command for its own prompt, so it misses a person who
+  typed one then when niwa's prompt never arrived. In a
+  [long transcript](#long-transcripts) where niwa finds no person's turn, such a
+  command holds the wake all the same, as every prompt of niwa's does there.
+
+There are three limits. A skill the model runs by itself may leave an entry like
+a typed command's, and then it holds a wake for up to 15 minutes, and removal for
+up to 72 hours, though nobody was there. `niwa resume` with `/compact` can do the
+same: it may leave both the command and its compaction, and niwa takes only the
+first for its own. And a command that has moved out of the last 8 MiB of the
+transcript isn't seen
+([#1898](https://github.com/tsukumogami/niwa/issues/1898)).
+
+The session watcher uses the [long transcript](#long-transcripts) rule only when
+it decides about a [stopped or stalled session](#stopped-and-stalled-sessions),
+with 30 minutes in place of the quiet period, for the last unattributed turn as well as a person's. Once no
 turn niwa couldn't reach can be newer than that, neither is a reason to leave
 the session down; until then the decision is `cant-tell`. niwa's own last
 prompt holds here too, so a long session is left alone for 30 minutes after
 niwa last woke it. That wait only delays the decision: the next pass decides
-again. A typed command such as `/model` isn't counted here either,
-so a session can be decided as one nobody is in while someone has only typed
-commands.
+again. A typed command counts here too, so the watcher can leave a long session
+alone for up to 30 minutes after one. Only this rule takes such a command as a
+sign that a person may have been there. When niwa read the transcript whole, or
+found a person's turn or answer in the part it read, a command typed after that
+isn't counted, so the watcher can decide that nobody is in a stopped or stalled
+session while someone has only typed commands there.
 
 For a session standing on a dialog the watcher doesn't use this rule, in the
 pass or in its check right before an act: when it can't tell when a person last

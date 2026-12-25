@@ -8,7 +8,9 @@ import (
 // An answer in an SDK session that isn't a person's puts no turn in doubt and
 // moves no time a caller waits from: after an ambiguous claim the doubt stays at
 // the turn that caused it, and with no such turn there is nothing to wait for.
-// One that is a person's settles the claim, as an answer elsewhere does.
+// One that is a person's and has a usable time settles the claim, as an answer
+// elsewhere does. Without one the claim stays ambiguous, and the answer may be
+// as new as the transcript's last write.
 func TestSDKAnswerBesideADoubt(t *testing.T) {
 	sent, answered := ago(time.Hour), stamp(ago(30*time.Minute))
 	const refused = `{"decision":"reject","source":"user_reject"}`

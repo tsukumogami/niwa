@@ -75,8 +75,10 @@ func WorkspaceConfigPath(workspaceRoot string) string {
 
 // LoadWorkspaceConfig loads the workspace configuration under workspaceRoot.
 // A missing file returns an error that satisfies errors.Is(err,
-// fs.ErrNotExist), which a caller may read as "nothing declared". One that
-// doesn't parse is reported by line only: callers print and record the error.
+// fs.ErrNotExist). A caller that may remove something can't read that as
+// "nothing declared": it found the workspace by this file, so the file went
+// since. One that doesn't parse is reported by line only: callers print and
+// record the error.
 func LoadWorkspaceConfig(workspaceRoot string) (*config.WorkspaceConfig, error) {
 	res, err := config.Load(WorkspaceConfigPath(workspaceRoot))
 	if err != nil {

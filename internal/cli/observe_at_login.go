@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"slices"
 	"strings"
@@ -57,6 +58,9 @@ nothing and exits 0. A start in the last minute is left to come up. A running
 watcher from an older niwa is replaced. It exits 1 when the watcher couldn't
 be checked or started.
 
+It also exits 1 when it starts none because the folders the watcher should
+work in can't be told (niwa observe folders).
+
 It is what the login item runs (niwa observe at-login on). It arms nothing:
 the watcher it starts acts only on a host a person armed.
 
@@ -74,9 +78,14 @@ no unit to carry an environment; with no record it exits 1.`,
 				return fmt.Errorf("niwa observe ensure: %w", err)
 			}
 		}
-		if err := checkWatcher(cmd.ErrOrStderr(), home); err != nil {
+		out, err := checkWatcher(cmd.ErrOrStderr(), home)
+		if err != nil {
 			return errors.New(observerRestartFailedLine + oneLineErr(err))
 		}
+		if out.refusedLine != "" && !out.running {
+			return errors.New(out.refusedLine)
+		}
+		sayFolders(cmd.ErrOrStderr(), home, out, foldersEachTime)
 		return nil
 	},
 }
@@ -84,7 +93,10 @@ no unit to carry an environment; with no record it exits 1.`,
 // applyLoginEnv sets the values the login item's record holds in this
 // process, which the watcher's environment is built from. They are checked
 // again as a scheduled watch pass checks its own: the record is a file, and
-// a directory that was private when it was written may not be now.
+// a directory that was private when it was written may not be now. With the
+// account's folders recorded (observe_folders.go) the item's own are left
+// out, since the record wins and a folder the account has moved away from may
+// be gone.
 func applyLoginEnv(home string) error {
 	rec, err := scheduler.LoadLoginRecord(home)
 	if err != nil {
@@ -94,6 +106,9 @@ func applyLoginEnv(home string) error {
 		if !slices.Contains(loginEnvNames, name) {
 			return fmt.Errorf("the login item's record holds %s, which the login item doesn't keep", watch.SanitizeErrorLine(name))
 		}
+	}
+	if _, recorded, err := observe.ReadWatcherFolders(home); recorded || err != nil {
+		maps.DeleteFunc(rec.EnvValues, func(name, _ string) bool { return slices.Contains(observe.WatcherFolderNames, name) })
 	}
 	checked, err := watch.CheckScheduleEnv(rec.EnvValues, "", scheduleUID())
 	if err != nil {
@@ -149,6 +164,10 @@ The item is run once before it is kept, which starts the watcher when a
 session is watched and none is running. When that run fails, everything on
 wrote is removed and it exits 1. An item already installed is removed before the new one goes in.
 
+The folders it captures (` + strings.Join(observe.WatcherFolderNames, ", ") + `)
+are recorded as the ones every session watcher of this account works in, as
+niwa observe folders set does.
+
 An agent session can't run it: what starts at login is a person's decision.`,
 	Args: cobra.NoArgs,
 	RunE: runObserveAtLoginOn,
@@ -162,7 +181,10 @@ left as it is.
 
 It removes the item from every scheduler it finds one on, whether or not a
 record is left. A running watcher keeps running, and any watch schedule stays.
-The crontab saved in ~/.niwa/observer/at-login-crontab.bak stays too.
+The crontab saved in ~/.niwa/observer/at-login-crontab.bak stays too, and so
+do the folders on recorded (niwa observe folders clear removes those). An item
+from before there was such a record has its folders recorded first; when they
+can't be read, off says so and removes the item all the same.
 
 An agent session can't run it: what starts at login is a person's decision.`,
 	Args: cobra.NoArgs,
@@ -182,8 +204,9 @@ It changes nothing, and every caller can run it.`,
 	RunE: runObserveAtLoginStatus,
 }
 
-// observeAtLoginPlace places the caller of on and off. A variable so a test
-// can place its caller.
+// observeAtLoginPlace places the caller of at-login on and off, and of
+// folders set and clear (foldersCaller). A variable so a test can place its
+// caller.
 var observeAtLoginPlace = func() attribution.Attribution { return observeArmPlace() }
 
 // atLoginRefusalFor is the refusal for a caller in an agent session, or nil.
@@ -236,6 +259,11 @@ func runObserveAtLoginOn(cmd *cobra.Command, _ []string) error {
 		return atLoginRefusal("%v", err)
 	}
 
+	folders, err := newLoginFolders(home)
+	if err != nil {
+		return atLoginRefusal("%v", err)
+	}
+
 	// So the item's run makes the start itself, and its exit code says how
 	// that went, whatever an earlier command tried in the last minute.
 	if err := observe.ForgetStart(home, time.Now()); err != nil {
@@ -245,7 +273,7 @@ func runObserveAtLoginOn(cmd *cobra.Command, _ []string) error {
 	// its names, and one left on another scheduler would run beside it.
 	_, unread, err := removeLoginItem(ctx, home)
 	if err != nil {
-		return fmt.Errorf("niwa observe at-login on: removing the login item already here: %w", err)
+		return fmt.Errorf("niwa observe at-login on: removing the login item already here: %w", errors.Join(err, folders.undo()))
 	}
 	if unread != nil {
 		fmt.Fprintf(cmd.ErrOrStderr(), "niwa observe at-login on: another login item may be left in place: %v\n", unread)
@@ -262,7 +290,18 @@ func runObserveAtLoginOn(cmd *cobra.Command, _ []string) error {
 		rec.EnvValues = env
 	}
 	failed := func(err error) error {
+		err = errors.Join(err, folders.undo())
 		return fmt.Errorf("niwa observe at-login on: %v; the login item isn't installed. Fix it and run it again", err)
+	}
+	// Before the item's run, which starts a watcher by this record.
+	captured := observe.WatcherFolders{}
+	for _, name := range observe.WatcherFolderNames {
+		if dir := env[name]; dir != "" {
+			captured[name] = dir
+		}
+	}
+	if err := observe.WriteWatcherFolders(home, captured); err != nil {
+		return failed(err)
 	}
 	if err := scheduler.SaveLoginRecord(home, rec); err != nil {
 		return failed(err)
@@ -291,6 +330,10 @@ func runObserveAtLoginOn(cmd *cobra.Command, _ []string) error {
 		fmt.Fprintf(out, "  Its first run gave no exit code within %s; its output says how it went.\n", scheduler.FormatInterval(loginProofWait))
 	}
 	fmt.Fprintf(out, "  output:   %s\n", watch.ShowPath(rendered.LogHint))
+	fmt.Fprintln(out, "  Every session watcher gets these folders now, not only the login item's (niwa observe folders).")
+	if err := folders.renew(captured); err != nil {
+		fmt.Fprintf(cmd.ErrOrStderr(), "niwa observe at-login on: the folders are recorded, but %s\n", oneLineErr(err))
+	}
 	return nil
 }
 
@@ -376,6 +419,15 @@ func runObserveAtLoginOff(cmd *cobra.Command, _ []string) error {
 		return err
 	}
 	_, statErr := os.Lstat(scheduler.LoginRecordPath(home))
+	kept, keep, lost := loginItemOnlyFolders(home)
+	if keep {
+		if err := observe.WriteWatcherFolders(home, kept); err != nil {
+			return fmt.Errorf("niwa observe at-login off: %w; nothing was removed", err)
+		}
+	}
+	if lost != nil {
+		fmt.Fprintf(cmd.ErrOrStderr(), "niwa observe at-login off: %s\n", oneLineErr(lost))
+	}
 	removed, unread, err := removeLoginItem(commandContext(cmd), home)
 	if err != nil {
 		return fmt.Errorf("niwa observe at-login off: %w", err)
@@ -391,6 +443,9 @@ func runObserveAtLoginOff(cmd *cobra.Command, _ []string) error {
 		return nil
 	}
 	fmt.Fprintln(cmd.OutOrStdout(), "The login item is off. A session watcher that is running keeps running.")
+	if keep {
+		fmt.Fprintln(cmd.OutOrStdout(), "Its folders are recorded as the session watcher's now (niwa observe folders).")
+	}
 	return nil
 }
 

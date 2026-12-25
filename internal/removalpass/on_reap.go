@@ -146,6 +146,11 @@ type OnReapStep struct {
 	started time.Time
 	// Ran is whether any run got as far as starting its command.
 	Ran bool
+	// RootGoes says the workspace root is meant to go after this step (niwa
+	// destroy --workspace), and the kept session records with it, so the
+	// warning for a missing configuration, or for settings that can't be had,
+	// promises no later run.
+	RootGoes bool
 	// deadline, when set, is the end of the pass the step runs within; no
 	// run gets time past it, whatever is left of the step's own budget.
 	Deadline time.Time
@@ -162,24 +167,22 @@ func NewOnReapStep(workspaceRoot string, out io.Writer) *OnReapStep {
 	return &OnReapStep{WorkspaceRoot: workspaceRoot, Out: out}
 }
 
-// load reads [session.on_reap] once. A workspace with no configuration file
-// at all declares no command. A file that exists and can't be read or parsed
-// is an error, and every run in the step fails on it.
+// load reads [session.on_reap] once. A configuration that can't be read, a
+// missing file included, is an error, and no run in the step starts its
+// command: the step's workspace was found by that file, so what it declares
+// isn't known, and a record dropped now would lose the command's run for good.
 func (s *OnReapStep) load() {
 	if s.loaded {
 		return
 	}
 	s.loaded = true
 	cfg, err := sessionlist.LoadWorkspaceConfig(s.WorkspaceRoot)
-	switch {
-	case err == nil:
-		s.cfg = cfg.Session.OnReap
-		s.wsCfg = cfg
-	case errors.Is(err, fs.ErrNotExist):
-		// No configuration, so no command.
-	default:
+	if err != nil {
 		s.cfgErr = err
+		return
 	}
+	s.cfg = cfg.Session.OnReap
+	s.wsCfg = cfg
 }
 
 // declared reports whether the workspace declares an on-reap command. A
@@ -209,6 +212,13 @@ func (s *OnReapStep) warnNext(sessionID, reason, next string) {
 		ScrubOnReapText(sessionID, 80), ScrubOnReapText(reason, MaxOnReapReasonBytes), next)
 }
 
+// warnWhole is warn for a reason that is niwa's own words and listed names only.
+// It isn't cut, so that it names every setting.
+func (s *OnReapStep) warnWhole(sessionID, reason string) {
+	s.LastWarning = reason
+	fmt.Fprintf(s.Out, "niwa: warning: on-reap for session %s: %s\n", ScrubOnReapText(sessionID, 80), reason)
+}
+
 // onReapOutcome is how one on-reap run went, as settle needs to know it.
 type onReapOutcome int
 
@@ -222,8 +232,9 @@ const (
 	OnReapFailed
 	// OnReapNotStarted: the command never started, so nothing about it
 	// failed: no time was left, a value it would be given isn't a plain
-	// identifier, the configuration couldn't be read, or the shell couldn't
-	// be started. The failure count stays as it was.
+	// identifier, the configuration couldn't be read, its settings couldn't be
+	// had from one side (chooseSettings), or the shell couldn't be started. The
+	// failure count stays as it was.
 	OnReapNotStarted
 	// onReapCutShort: the command started, but the time it was given was
 	// less than its configured timeout (the step's budget or the pass's
@@ -232,6 +243,10 @@ const (
 	// about the command and the failure count stays as it was.
 	onReapCutShort
 )
+
+// rootGoesNext ends the warning for a command that wasn't started when no later
+// run can come.
+const rootGoesNext = "; once the workspace is removed the session's record is gone too, and nothing runs the command"
 
 // run runs the command for one removed session and reports how it went. A
 // workspace that declares no command succeeds without running anything.
@@ -246,7 +261,14 @@ func (s *OnReapStep) Run(r RemovedSession) onReapOutcome {
 		if errors.As(cause, &perr) {
 			cause = perr.Err
 		}
-		s.Warn(r.SessionID, fmt.Sprintf("could not read [session.on_reap]: %v (%s)", cause, sessionlist.WorkspaceConfigPath(s.WorkspaceRoot)))
+		next := ""
+		if r.Mapped && errors.Is(s.cfgErr, fs.ErrNotExist) {
+			next = "; the session's record is kept, and a niwa reap runs the command once the file is back"
+			if s.RootGoes {
+				next = rootGoesNext
+			}
+		}
+		s.warnNext(r.SessionID, fmt.Sprintf("could not read [session.on_reap]: %v (%s)", cause, sessionlist.WorkspaceConfigPath(s.WorkspaceRoot)), next)
 		return OnReapNotStarted
 	}
 	command := strings.TrimSpace(s.cfg.Command)
@@ -268,16 +290,33 @@ func (s *OnReapStep) Run(r RemovedSession) onReapOutcome {
 	if s.started.IsZero() {
 		s.started = time.Now()
 	}
-	if len(s.cfg.Secrets)+len(s.cfg.OptionalSecrets) > 0 && !s.secrets.done {
+	settings := settingNames(s.cfg.Env)
+	if len(s.cfg.Secrets)+len(s.cfg.OptionalSecrets)+len(settings) > 0 && !s.secrets.done {
 		// Resolving happens once per step and comes out of the step's budget
 		// and the pass's time, never out of the command's own timeout.
 		left := OnReapStepBudget - time.Since(s.started)
 		if !s.Deadline.IsZero() {
 			left = min(left, time.Until(s.Deadline))
 		}
-		s.secrets.get(context.Background(), s.WorkspaceRoot, s.wsCfg, s.cfg.Secrets, s.cfg.OptionalSecrets, left, "on-reap", func(line string) {
+		s.secrets.get(context.Background(), s.WorkspaceRoot, s.wsCfg, s.cfg.Secrets, s.cfg.OptionalSecrets, settings, left, "on-reap", func(line string) {
 			fmt.Fprintln(s.Out, line)
 		})
+	}
+	if s.secrets.noSettings != "" {
+		// Run in the wrong place it could settle a record nothing was closed for.
+		if s.cfgErr = configGone(s.WorkspaceRoot); s.cfgErr != nil {
+			return s.Run(r)
+		}
+		next := "; a later reap runs it"
+		switch {
+		case s.RootGoes:
+			next = rootGoesNext
+		case !r.Mapped:
+			// niwa retire's record is still there, a discarded review's isn't.
+			next += " if the session's record is still there"
+		}
+		s.warnWhole(r.SessionID, "the command was not started: "+s.secrets.noSettings+next)
+		return OnReapNotStarted
 	}
 	remaining := OnReapStepBudget - time.Since(s.started)
 	if remaining <= 0 {
@@ -351,7 +390,9 @@ func (s *OnReapStep) exec(command string, timeout time.Duration, cutBy string, r
 	stderr := &TailBuffer{Max: maxOnReapStderrBytes}
 	cmd := exec.CommandContext(ctx, OnReapShell, "-c", command)
 	cmd.Dir = s.WorkspaceRoot
-	cmd.Env = withSecrets(onReapEnv(s.cfg.Env, r, ConfiguredCommandPATH(s.WorkspaceRoot)), s.secrets.secrets, slices.Concat(s.cfg.Secrets, s.cfg.OptionalSecrets))
+	cmd.Env = s.secrets.commandEnv(func(declared []string) []string {
+		return onReapEnv(declared, r, ConfiguredCommandPATH(s.WorkspaceRoot))
+	}, s.cfg.Env, slices.Concat(s.cfg.Secrets, s.cfg.OptionalSecrets))
 	cmd.Stdout = stdout
 	cmd.Stderr = stderr
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
@@ -391,9 +432,10 @@ func (s *OnReapStep) exec(command string, timeout time.Duration, cutBy string, r
 
 // onReapEnv is the command's whole environment: commandPATH (from
 // ConfiguredCommandPATH) as PATH, HOME from niwa's, the three values that name
-// the removed session, and each name the workspace lists that is set in
-// niwa's environment. Nothing else from niwa's environment reaches it. PATH
-// goes first, so a PATH the workspace lists is dropped as already seen.
+// the removed session, and each declared name that is set in niwa's environment
+// (commandEnv adds what the configuration gives). Nothing else from niwa's
+// environment reaches it. PATH goes first, so a PATH the workspace lists is
+// dropped as already seen.
 func onReapEnv(declared []string, r RemovedSession, commandPATH string) []string {
 	var env []string
 	seen := map[string]bool{}
