@@ -663,7 +663,7 @@ word.
 | `holder-name-invalid` | register | `Holder.Program` or `Holder.CopyID` has a character or a length niwa doesn't take |
 | `session-id-in-use` | register | another instance, holder, session or conversation has the id |
 | `instance-in-use` | register | another session is registered for the instance |
-| `state-unknown` | register | niwa can't tell whether a conversation has the id, or can't read the instance's own state |
+| `state-unknown` | register | niwa can't tell whether a conversation has the id, or can't read the instance's own state or one of its session records |
 | `concurrency` | register | another registration or a removal is at work there |
 | `instance-gone` | register, compose | the folder isn't there, isn't the one that was prepared, or is only part of it: its state file is missing, or says the instance is half made or half removed |
 | `session-not-registered` | compose | the registration wasn't finished |
@@ -770,8 +770,10 @@ The three calls are for throwaway sessions in a workspace of their own.
   variable or in Claude Code's settings file. The session has niwa's only.
 - **The session holds no authority, at the strict level**, so it can't dispatch.
   Nothing tells it so at its start.
-- **Another niwa command can act between two calls.** Each call takes the
-  instance's lock only while it writes.
+- **Another niwa command can act between two calls.** `PrepareInstance`
+  holds the instance's lock while it creates the instance, and `RegisterSession`
+  while it checks and writes. `ComposeLaunch` takes no lock: the hold keeps the
+  instance while it writes the settings file.
 - **The three calls run no removal pass and no worktree sweep.** Finished
   instances wait for the next niwa command that runs one.
 - **Some records of a removed instance stay**: the holder record, and the folder

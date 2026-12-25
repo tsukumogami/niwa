@@ -34,7 +34,8 @@ type Holder struct {
 type Registration struct {
 	// DispatchID is the id niwa's records know the session by.
 	DispatchID, SessionID, InstancePath string
-	Warnings                            []string
+	// Warnings is empty during the trial.
+	Warnings []string
 
 	made *prepared
 }

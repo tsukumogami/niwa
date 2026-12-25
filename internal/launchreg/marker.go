@@ -11,7 +11,7 @@ import (
 // WritePending writes the pending marker, removal.DispatchPendingMarker,
 // holding an RFC3339 creation timestamp. It is dropped inside a dispatch's
 // instance when the instance is made and removed only once the session mapping
-// is durably written. It is a precision aid for the removal pass's age check,
+// is durably written. For a dispatch it is a precision aid for the removal pass's age check,
 // not what makes the instance eligible: the pass goes by the instance's name
 // and falls back to the directory's modification time when the marker is
 // absent, as after a kill before this write. The parent .niwa directory already
@@ -36,9 +36,10 @@ func writePending(instancePath string, at time.Time, dispatchID string) error {
 }
 
 // RemovePending removes the pending-marker once the mapping is durable.
-// A removal failure is non-fatal: the marker only matters to the reaper
-// backstop, which also requires the mapping to be ABSENT, so a stale marker
-// beside a written mapping is never acted on.
+// A removal failure is non-fatal to a dispatch: its marker only matters to the
+// reaper backstop, which also requires the mapping to be ABSENT, so a stale
+// marker beside a written mapping is never acted on. A prepared instance's
+// marker decides more: registration and the pass read its dispatch id and time.
 func RemovePending(instancePath string) {
 	_ = os.Remove(filepath.Join(instancePath, removal.DispatchPendingMarker))
 }

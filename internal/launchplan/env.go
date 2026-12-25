@@ -81,9 +81,9 @@ type EnvShape struct {
 	// niwa's own: an inherited value of either is removed, a passthrough
 	// declaration of either included, and DispatcherAnchor and
 	// DispatcherPrefix are set in both halves when they have koto's shape.
-	// Dispatch sets it with the dispatching session's values, and resume and
-	// a retask's wake set it with none, then put back what the launch record
-	// holds. A launch that leaves it false (a watch review) shapes the two
+	// Dispatch sets it with the dispatching session's values, the library's
+	// PrepareInstance with none, and resume and a retask's wake with none, then
+	// put back what the launch record holds. A launch that leaves it false (a watch review) shapes the two
 	// names like any other.
 	KotoDispatcher   bool
 	DispatcherAnchor string
@@ -196,9 +196,8 @@ func SettingsOnlyEnvName(name string) bool {
 // puts the matching "env" entry into settings. An agent with no settings flag
 // gets the process environment only.
 //
-// The process environment is base with every Unset name, any inherited
-// NIWA_REAP_KEY, NIWA_DISPATCH_ID, NIWA_WORKSPACE, NIWA_DISPATCH_MODE,
-// NIWA_DISPATCH_PURPOSE and CLAUDE_CODE_AUTO_COMPACT_WINDOW, every withheld
+// The process environment is base with every Unset name, any inherited value of
+// a name that is niwa's own (ShapeEnv lists them), every withheld
 // credential name when WithholdCredentials is set, and, when a
 // lineage value is composed, the inherited OTEL_RESOURCE_ATTRIBUTES removed;
 // then the lineage value, the reap key, the dispatch identity, the dispatch

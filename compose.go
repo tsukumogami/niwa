@@ -41,7 +41,7 @@ type Launch struct {
 	// PluginDirs are also in Args.
 	PluginDirs []string
 	// AcceptMessages says whether other sessions can message this one without
-	// asking.
+	// asking. It's false during the trial.
 	AcceptMessages bool
 	DispatchID     string
 	// StartID is new at each compose and also in Env.

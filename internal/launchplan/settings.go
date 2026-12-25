@@ -70,7 +70,7 @@ import (
 // instruction-like string into the document.
 //
 // The third exception is the hooks key, which two hooks share:
-// the first-read guard's PreToolUse entry (firstReadGuardHooks), on a
+// the first-read guard's PreToolUse entry (firstReadGuardHooks in internal/cli), on a
 // dispatch with --first-read, and the resumed hook's SessionStart entry with
 // matcher "resume" (ResumedHook), on every Claude Code launch. The one
 // non-constant value in each is niwa's own path, single-quoted: the running

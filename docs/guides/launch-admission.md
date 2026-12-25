@@ -154,6 +154,7 @@ A failed reading leaves no line in the record.
 |---|---|---|
 | `niwa dispatch` | yes | Refuses, non-zero, nothing created. `--skip-admission` goes ahead. |
 | `niwa create` | yes | Refuses the same way, with the same flag. |
+| `PrepareInstance` in the library | yes | Refuses with `disk-floor`, nothing created. It has no flag to go ahead. |
 | `niwa watch --once` staging | yes | Defers: the PR stays unrecorded and the pass carries on. |
 | SessionStart provisioner (`niwa instance from-hook`) | yes | Warns and provisions. |
 | `niwa resume` | no | Never refused, restore included. |

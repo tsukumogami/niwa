@@ -93,7 +93,7 @@ type Result struct {
 	// BorrowNotices are the warning lines for the new clones that were to
 	// borrow from their host mirror and were made in full instead (see
 	// Applier.BorrowNotices). Like Mirrors they come back on success and on a
-	// Create failure, have already been printed on stderr, and the hook puts
+	// Create failure, have already been warned about on the run's reporter, and the hook puts
 	// them into the injected context after the mirror notices.
 	BorrowNotices []string
 
@@ -177,8 +177,8 @@ func Instance(ctx context.Context, opts Options) (res Result, failed error) {
 			PrewarmDeclaredPluginsWith(ctx, instanceRoot, r, skip)
 		}
 	}
-	// cloneWorkers comes from `niwa dispatch --parallel`; the hook, watch, and
-	// reap callers pass 0 (auto). It wins over clone_workers when > 0.
+	// cloneWorkers comes from `niwa dispatch --parallel`; the hook, watch and
+	// library callers pass 0 (auto). It wins over clone_workers when > 0.
 	applier.CloneWorkers = opts.CloneWorkers
 
 	if globalCfg, gErr := config.LoadGlobalConfig(); gErr == nil {
@@ -198,19 +198,20 @@ func Instance(ctx context.Context, opts Options) (res Result, failed error) {
 	}
 
 	// This launch-coupled provisioning path (the Claude SessionStart hook,
-	// `niwa dispatch`, and `niwa watch`) launches a Claude worker into the
+	// `niwa dispatch`, `niwa watch`, and the library's PrepareInstance, whose
+	// caller starts the session) launches a Claude worker into the
 	// instance, and it no longer has to say so: the instance is prepared for
 	// every agent, so the Claude worker finds what it reads whatever else is
 	// also there. Which agents can be launched into it is a separate question,
 	// answered by the launch path's own declaration lookup.
 	// This path has no command line, which is exactly why strict mode is a
 	// workspace setting: `niwa dispatch`, the SessionStart hook, `niwa watch`
-	// and the reaper all provision through here and all read it with no flag.
+	// and the library all provision through here and all read it with no flag.
 	// cfg is the reconciled config loaded above, so nothing further is needed
 	// to make the setting reach them.
 	applier.StrictSecrets = config.ResolveStrictSecrets(cfg.Workspace.StrictSecrets, false, false)
 	// The create holds the instance's lock until the instance is ready (see
-	// runCreate), unless the caller already holds it: resume takes the lock
+	// runCreate in internal/cli), unless the caller already holds it: resume takes the lock
 	// before it restores a missing instance, and the lock isn't reentrant.
 	// The name is already claimed or checked free by the caller.
 	if opts.TakeLock {
@@ -240,7 +241,7 @@ func Instance(ctx context.Context, opts Options) (res Result, failed error) {
 }
 
 // newApplier builds the Applier for provisioning an instance with no
-// person attached: the SessionStart hook, dispatch, watch and reap all come
+// person attached: the SessionStart hook, dispatch, watch and the library all come
 // through Instance. SetupTerminal stays false regardless of what
 // the descriptors look like. A hook's stdin is a protocol stream, and a
 // dispatched worker may inherit a terminal it must not block on, so a setup

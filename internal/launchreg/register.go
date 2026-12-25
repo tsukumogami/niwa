@@ -96,8 +96,10 @@ func Register(h Held) (Held, error) {
 	}
 	defer release()
 
-	// Every removal and create holds this lock while it changes the instance's
-	// state, so what is read here stays true until the last write.
+	// Every command that can change a prepared instance's state holds this lock
+	// meanwhile, so what is read here stays true until the last write. The
+	// removals that take no lock, a dispatch's rollback and watch's discard of
+	// a decided draft, are of instances those commands made themselves.
 	if err := whole(h.Instance); err != nil {
 		return Held{}, h.unusable(err)
 	}
