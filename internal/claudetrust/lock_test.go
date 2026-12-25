@@ -18,6 +18,7 @@ import (
 func TestLockHeldFreshSkips(t *testing.T) {
 	f := newFixture(t)
 	fastLock(t, 200*time.Millisecond)
+	lockStale = time.Hour // the lock stays fresh however long the machine stalls
 	lock := f.file + lockSuffix
 	if err := os.Mkdir(lock, 0o700); err != nil {
 		t.Fatal(err)
@@ -25,12 +26,7 @@ func TestLockHeldFreshSkips(t *testing.T) {
 
 	var out Outcome
 	stall.InTime(t, 2*time.Second, func() time.Duration {
-		// Each attempt waits anew, on a lock that is fresh again.
-		clearLockTimeouts()
-		now := time.Now()
-		if err := os.Chtimes(lock, now, now); err != nil {
-			t.Fatal(err)
-		}
+		clearLockTimeouts() // so that a repeated attempt waits too
 		start := time.Now()
 		out = Ensure(f.env, f.root, nil, SourceWorkspace)
 		elapsed := time.Since(start)
