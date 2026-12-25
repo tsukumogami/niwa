@@ -37,7 +37,8 @@ const maxGlobAlternatives = 256
 // one, and refuses every other. The paths are Read's file, a search root, and
 // the fixed leading part of each Glob alternative, judged after symlinks are
 // resolved. A refused file is refused by name, and a Grep whose root holds one
-// is refused too, since it would print the contents.
+// is refused too while the file has an env entry to print, or can't be read
+// as settings. The refusal names the folder to search instead.
 //
 // It returns the hook's exit code: 0 with an allow decision on stdout, or 2 to
 // block. No other hook approves these tools, so a guard that is missing leaves
@@ -84,7 +85,11 @@ func GuardReadDecision(stdin io.Reader, stdout, stderr io.Writer, places ReadPla
 			return 2
 		}
 		if places.refuses(real, in.ToolName == "Grep") {
-			fmt.Fprintf(stderr, "niwa watch: %q is, or holds, a settings file this session may not read. Search a folder that doesn't hold one.\n", target)
+			instead := "Search a folder that doesn't hold one."
+			if places.Search != "" {
+				instead = "To search, use " + places.Search
+			}
+			fmt.Fprintf(stderr, "niwa watch: %q is, or holds, a settings file this session may not read. %s\n", target, instead)
 			return 2
 		}
 	}

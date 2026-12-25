@@ -317,8 +317,9 @@ func TestNewReadPlacesRefusesTheInstance(t *testing.T) {
 	}
 }
 
-// Every settings file of the instance is refused, by the instance's own path
-// and by the one it resolves to; the pull request's clone is its author's.
+// The instance root's settings file is refused, by the instance's own path and
+// by the one it resolves to. No other settings file is: the stage leaves
+// nothing in them to keep from the session.
 func TestNewReadPlacesRefusesSettingsFiles(t *testing.T) {
 	h := newReadPlacesHost(t)
 	for _, f := range []string{"app/.claude/settings.local.json", "pr-clone/.claude/settings.json"} {
@@ -332,8 +333,7 @@ func TestNewReadPlacesRefusesSettingsFiles(t *testing.T) {
 	if err := os.Symlink(h.inst, link); err != nil {
 		t.Fatal(err)
 	}
-	want := []string{filepath.Join(h.inst, "app/.claude/settings.local.json"), filepath.Join(h.inst, ".claude/settings.json")}
-	sameSet(t, "Refuse", h.places(t).Refuse, want)
+	sameSet(t, "Refuse", h.places(t).Refuse, []string{filepath.Join(h.inst, ".claude/settings.json")})
 	h.in.Instance = link
 	p := h.places(t)
 	if !slices.Contains(p.Allow, link) || !slices.Contains(p.Allow, h.inst) {
@@ -351,6 +351,11 @@ func TestNewReadPlacesRefusesSettingsFiles(t *testing.T) {
 func TestReadPlacesWritesBothLists(t *testing.T) {
 	p := &ReadPlaces{Allow: []string{"/i/it's", "/usr"}, Refuse: []string{"/i/it's/.claude/settings.json"}, Closed: []string{"/home"}}
 	if got, want := p.guardArgs(), ` --allow '/i/it'\''s' --allow '/usr' --refuse '/i/it'\''s/.claude/settings.json'`; got != want {
+		t.Errorf("guard flags = %s, want %s", got, want)
+	}
+	named := *p
+	named.Search = "/i/it's/pr-clone"
+	if got, want := named.guardArgs(), p.guardArgs()+` --search '/i/it'\''s/pr-clone'`; got != want {
 		t.Errorf("guard flags = %s, want %s", got, want)
 	}
 	const creds = `"credentials":{"envVars":[{"name":"ANTHROPIC_API_KEY","mode":"deny"},{"name":"ANTHROPIC_AUTH_TOKEN","mode":"deny"},{"name":"CLAUDE_CODE_OAUTH_TOKEN","mode":"deny"}]}`

@@ -9,6 +9,8 @@ import (
 	"sort"
 	"strings"
 	"testing"
+
+	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
 // TestApplyReviewSettingsWithholdsSecretEnv pins the settings half of
@@ -110,6 +112,10 @@ func TestWithholdReviewSecrets_EverySettingsFile(t *testing.T) {
 		"env":         map[string]any{"DEPLOY_SECRET": repoSecret, "AWS_REGION": repoSecret, "ZEBRA_WIDGET": oddValue},
 		"permissions": map[string]any{"allow": []any{"Read"}},
 	})
+	if err := workspace.SaveState(inst, &workspace.InstanceState{SchemaVersion: workspace.SchemaVersion}); err != nil {
+		t.Fatal(err)
+	}
+	putManaged(t, inst, "public/app/.claude/settings.local.json", fileText(t, filepath.Join(inst, "public/app/.claude/settings.local.json")))
 	writeJSONFile(t, inst, DefaultCloneRelDir+"/.claude/settings.json", map[string]any{"env": map[string]any{"PR_TOKEN": "pr-author"}})
 
 	got, err := WithholdReviewSecrets(inst)
@@ -173,8 +179,8 @@ func TestCheckReviewSecrets_RefusesOneBack(t *testing.T) {
 			t.Errorf("the refusal %q doesn't name %s", err, want)
 		}
 	}
-	if strings.Contains(err.Error(), "value-9e2b") || strings.Contains(err.Error(), "ANTHROPIC_AUTH_TOKEN") {
-		t.Errorf("the refusal carries a value or a kept name: %v", err)
+	if strings.Contains(err.Error(), "value-9e2b") || strings.Contains(err.Error(), "model-kept") {
+		t.Errorf("the refusal carries a value: %v", err)
 	}
 }
 

@@ -2,21 +2,17 @@ package cli
 
 import (
 	"context"
-	"encoding/json"
-	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/tsukumogami/niwa/internal/watch"
 )
 
-// TestStageReview_PrewarmEnvStrippedBeforeDigest: the plugin pre-warm runs
-// during provisioning, so a settings.local.json it writes is in the instance
-// before the stage withholds off-list env entries. The stage digest must pin
-// the file after that strip: the recorded entry matches the stripped bytes,
-// and the off-list entry is gone, so a wake can never accept a pre-warm file
-// still holding it.
-func TestStageReview_PrewarmEnvStrippedBeforeDigest(t *testing.T) {
+// stagePrewarmed stages a review in an instance whose provisioning left doc
+// as the settings.local.json at its root, where the plugin pre-warm writes.
+func stagePrewarmed(t *testing.T, doc string) (root, inst string, launches int, err error) {
+	t.Helper()
 	root, home := setupWatchCharEnv(t)
 	fakes := installWatchCharFakes(t)
 	stubWatchTrust(t, home, false)
@@ -29,28 +25,33 @@ func TestStageReview_PrewarmEnvStrippedBeforeDigest(t *testing.T) {
 		if err != nil {
 			return res, err
 		}
-		writeTestFile(t, filepath.Join(res.Path, ".claude", "settings.local.json"),
-			`{"enabledPlugins":{"shirabe@shirabe":true},"env":{"NIWA_STAGE_PREWARM_SECRET":"x"}}`)
+		writeTestFile(t, filepath.Join(res.Path, ".claude", "settings.local.json"), doc)
 		return res, nil
 	}
+	err = stageReview(cmd, root, root, "", client, watchCharPR, reviewPlan{})
+	return root, fakes.provisioned.path, len(fakes.launches), err
+}
 
-	if err := stageReview(cmd, root, root, "", client, watchCharPR, reviewPlan{}); err != nil {
-		t.Fatalf("stageReview: %v", err)
+// TestStageReview_PrewarmEnvStopsTheStage: niwa didn't write the env of a
+// settings.local.json found at the instance root, so the stage starts no
+// session, and its refusal names the entry and not the value.
+func TestStageReview_PrewarmEnvStopsTheStage(t *testing.T) {
+	_, _, launches, err := stagePrewarmed(t, `{"enabledPlugins":{"shirabe@shirabe":true},"env":{"NIWA_STAGE_PREWARM_SECRET":"value-prewarm"}}`)
+	if err == nil || !strings.Contains(err.Error(), "NIWA_STAGE_PREWARM_SECRET") || strings.Contains(err.Error(), "value-prewarm") {
+		t.Errorf("stageReview = %v, want a refusal naming the entry alone", err)
 	}
-	inst := fakes.provisioned.path
+	if launches != 0 {
+		t.Errorf("launches = %d, want none", launches)
+	}
+}
 
-	data, err := os.ReadFile(filepath.Join(inst, ".claude", "settings.local.json"))
+// TestStageReview_PrewarmFileIsPinned: the plugin pre-warm runs during
+// provisioning, so the settings.local.json it writes is in the instance
+// before the stage. The stage digest pins it, and a wake accepts it.
+func TestStageReview_PrewarmFileIsPinned(t *testing.T) {
+	root, inst, _, err := stagePrewarmed(t, `{"enabledPlugins":{"shirabe@shirabe":true}}`)
 	if err != nil {
-		t.Fatal(err)
-	}
-	var s map[string]any
-	if err := json.Unmarshal(data, &s); err != nil {
-		t.Fatal(err)
-	}
-	if env, ok := s["env"].(map[string]any); ok {
-		if _, ok := env["NIWA_STAGE_PREWARM_SECRET"]; ok {
-			t.Fatal("the off-list env entry in the pre-warm file survived the stage")
-		}
+		t.Fatalf("stageReview: %v", err)
 	}
 
 	handles, err := watch.ListStagedHandles(root)

@@ -13,6 +13,7 @@ import (
 
 	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/watch"
+	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
 // Fake values only. A failure message names variables, never their values,
@@ -160,6 +161,9 @@ func TestStageReview_WithholdsSecretNamedEnv(t *testing.T) {
 			if err := os.WriteFile(p, doc, 0o600); err != nil {
 				t.Fatal(err)
 			}
+			if err := workspace.RecordManagedFile(res.Path, p, nil, false, doc); err != nil {
+				t.Fatal(err)
+			}
 		}
 		writeSettingsEnv(".claude/settings.json", map[string]string{
 			"GH_TOKEN":             watchSecretFake,
@@ -168,8 +172,9 @@ func TestStageReview_WithholdsSecretNamedEnv(t *testing.T) {
 			"ZEBRA_WIDGET":         oddValue,
 		})
 		writeSettingsEnv("public/app/.claude/settings.local.json", map[string]string{
-			"DEPLOY_SECRET": watchSecretFake,
-			"ZEBRA_WIDGET":  oddValue,
+			"DEPLOY_SECRET":     watchSecretFake,
+			"ANTHROPIC_API_KEY": watchSecretFake,
+			"ZEBRA_WIDGET":      oddValue,
 		})
 		return res, nil
 	}
@@ -218,6 +223,9 @@ func TestStageReview_WithholdsSecretNamedEnv(t *testing.T) {
 	data, err := os.ReadFile(filepath.Join(fakes.provisioned.path, ".claude", "settings.json"))
 	if err != nil {
 		t.Fatal(err)
+	}
+	if want := " --search '" + filepath.Join(fakes.provisioned.path, watch.DefaultCloneRelDir) + "'"; !strings.Contains(string(data), want) {
+		t.Errorf("the read guard's command lacks %q", want)
 	}
 	var settings struct {
 		Env map[string]string `json:"env"`

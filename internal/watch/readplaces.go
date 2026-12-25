@@ -26,8 +26,12 @@ type ReadPlaces struct {
 	// under them. A "*" component stands for one name.
 	Allow []string `json:"allow"`
 	// Refuse are files inside an allowed place it may not read: the settings
-	// files niwa writes, which can hold a model credential.
+	// file at the instance root, which can hold the model credential. No other
+	// settings file keeps one (WithholdReviewSecrets).
 	Refuse []string `json:"refuse"`
+	// Search is the folder a refused Grep points to: the pull request's clone,
+	// or a document session's repository. Empty when there is none to name.
+	Search string `json:"search,omitempty"`
 	// Closed are the folders the sandbox closes to Bash before it opens
 	// Allow again. Empty without the sandbox, where there is no Bash.
 	Closed []string `json:"closed,omitempty"`
@@ -45,6 +49,8 @@ type ReadPlacesInput struct {
 	// Store and PluginDir are a document session's, nil and "" for a review.
 	Store     *KotoStore
 	PluginDir string
+	// Search is ReadPlaces.Search.
+	Search string
 }
 
 // readRootDir is the top of the file system and readOS the platform; variables
@@ -106,7 +112,7 @@ func (p *ReadPlaces) CheckTop() error {
 // NewReadPlaces lists what a session may read. A place every session needs is
 // an error when it can't be used; a build folder that can't be is left out.
 func NewReadPlaces(in ReadPlacesInput) (*ReadPlaces, error) {
-	p := &ReadPlaces{}
+	p := &ReadPlaces{Search: in.Search}
 	need := []string{in.Instance}
 	if in.Store != nil {
 		need = append(need, in.Store.Live, in.PluginDir)
@@ -158,18 +164,7 @@ func NewReadPlaces(in ReadPlacesInput) (*ReadPlaces, error) {
 			p.Closed = append(p.Closed, in.Store.KotoHome, in.Store.StoresRoot)
 		}
 	}
-	files, err := reviewSettingsFiles(in.Instance)
-	if err != nil {
-		return nil, fmt.Errorf("read places: listing the instance's settings files: %w", err)
-	}
-	// The instance's own is written after this list is made.
-	for _, f := range append(files, filepath.Join(in.Instance, ".claude", "settings.json")) {
-		for _, s := range spellings(f) {
-			if !slices.Contains(p.Refuse, s) {
-				p.Refuse = append(p.Refuse, s)
-			}
-		}
-	}
+	p.Refuse = spellings(rootSettingsPath(in.Instance))
 	return p, nil
 }
 
@@ -276,11 +271,12 @@ func (p *ReadPlaces) covers(target string) bool {
 }
 
 // refuses reports whether target is a refused file, by name in any case or by
-// file identity, or, for a search of contents, a folder that holds one.
+// file identity, or, for a search of contents, a folder that holds one with
+// something in it to keep from the session (holdsEnv).
 func (p *ReadPlaces) refuses(target string, contents bool) bool {
 	fi, err := os.Stat(target)
 	for _, f := range p.Refuse {
-		if withinFold(target, f) || contents && withinFold(f, target) {
+		if withinFold(target, f) || contents && withinFold(f, target) && holdsEnv(f) {
 			return true
 		}
 		if rf, rerr := os.Stat(f); err == nil && rerr == nil && os.SameFile(fi, rf) {
@@ -288,6 +284,22 @@ func (p *ReadPlaces) refuses(target string, contents bool) bool {
 		}
 	}
 	return false
+}
+
+// holdsEnv reports whether the settings file at path has an env entry but
+// NIWA_BIN right now. One that can't be read or parsed counts as having one; a
+// missing file has none.
+func holdsEnv(path string) bool {
+	data, err := os.ReadFile(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return false
+	}
+	var settings map[string]any
+	if err != nil || json.Unmarshal(data, &settings) != nil {
+		return true
+	}
+	names, ok := settingsEnvNames(settings)
+	return !ok || len(names) > 0
 }
 
 // guardArgs are the read guard's flags for the list.
@@ -298,6 +310,9 @@ func (p *ReadPlaces) guardArgs() string {
 	}
 	for _, f := range p.Refuse {
 		b.WriteString(" --refuse " + shellQuote(f))
+	}
+	if p.Search != "" {
+		b.WriteString(" --search " + shellQuote(p.Search))
 	}
 	return b.String()
 }

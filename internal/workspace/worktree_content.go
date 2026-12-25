@@ -886,9 +886,9 @@ func ApplyToWorktree(cfg *config.WorkspaceConfig, configDir, instanceRoot, workt
 	//     in step 2 for why cfg here can carry one.
 	//
 	//     A worktree in a review instance gets the instance's env allowlist: the
-	//     payload, the settings file and the env inherit below all see only
-	//     allowlisted names. It gets no MCP servers, as its instance doesn't
-	//     (payloadMCPServers).
+	//     settings file and the env inherit below see only allowlisted names,
+	//     and the payload sees none (payloadSessionEnv). It gets no MCP
+	//     servers, as its instance doesn't (payloadMCPServers).
 	opts.reviewEnv = worktreeInReviewInstance(instanceRoot)
 	mcpServers, payloadReports := payloadMCPServers(cfg, opts.reviewEnv)
 	sessionEnv, _, err := SessionEnvVars(cfg, MergeInstanceOverrides(cfg), configDir)
@@ -912,7 +912,7 @@ func ApplyToWorktree(cfg *config.WorkspaceConfig, configDir, instanceRoot, workt
 			Scope:             agentplan.PayloadInRepo,
 			Dir:               worktreePath,
 			Servers:           mcpServers,
-			Env:               sessionEnv,
+			Env:               payloadSessionEnv(sessionEnv, opts.reviewEnv),
 			Posture:           sessionPosture,
 			Existing:          existingMCP,
 			ContextChainBytes: contextChains[ag],

@@ -157,6 +157,8 @@ func init() {
 		"a folder or file the session may read, with everything under it (repeatable)")
 	guardReadCmd.Flags().StringArrayVar(&guardReadPlaces.Refuse, "refuse", nil,
 		"a file inside those the session may not read (repeatable)")
+	guardReadCmd.Flags().StringVar(&guardReadPlaces.Search, "search", "",
+		"the folder a refused search is pointed to")
 	addWatchGuards(guardReadCmd)
 }
 

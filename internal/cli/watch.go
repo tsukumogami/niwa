@@ -2064,7 +2064,7 @@ func stageReview(cmd *cobra.Command, root, cwd, token string, client *github.API
 	if err := withholdContainedSecrets(cmd.ErrOrStderr(), instancePath, prName); err != nil {
 		return err
 	}
-	places, err := newSessionPlaces(ctx, root, instancePath, plan.sandbox, nil, "")
+	places, err := newSessionPlaces(ctx, root, instancePath, watch.DefaultCloneRelDir, plan.sandbox, nil, "")
 	if err != nil {
 		return err
 	}

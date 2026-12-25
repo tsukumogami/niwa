@@ -126,6 +126,16 @@ func payloadMCPServers(cfg *config.WorkspaceConfig, review bool) ([]agentplan.MC
 	return MCPServersFromConfig(cfg)
 }
 
+// payloadSessionEnv is the session environment a generated agent configuration
+// gets: the whole of it, or none in a review instance. Only the settings
+// documents carry one there, for every agent alike.
+func payloadSessionEnv(env map[string]string, review bool) map[string]string {
+	if review {
+		return nil
+	}
+	return env
+}
+
 // instanceRootMCPApprovals returns the names of the declared MCP servers the
 // instance root's generated payload carries for an agent whose sessions read a
 // standing approval out of the instance root's settings document. The settings
