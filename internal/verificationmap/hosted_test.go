@@ -741,6 +741,8 @@ func TestFunctionalTargetChecksDecidingTime(t *testing.T) {
 		{"both fail", "1", "1", "test-deciding-time and the functional suite"},
 	} {
 		script := "case \"$*\" in\n" +
+			"list*niwa_functional*) echo \"$PWD/internal/buildinfo/testbuild_functional_test.go\";;\n" +
+			"*niwa_functional*TestFunctional_*) echo '--- PASS: TestFunctional_IsTestBuildWithTheTag (0.00s)';;\n" +
 			"*TestDecidingIsQuick*) echo '--- PASS: TestDecidingIsQuick (2.00s)'; exit " + tc.timing + ";;\n" +
 			"*./test/functional/*) echo 'the suite ran'; exit " + tc.suite + ";;\nesac\n"
 		t.Run(tc.name, func(t *testing.T) {

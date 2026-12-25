@@ -28,11 +28,20 @@ Both targets build the binary first. Set `NIWA_TEST_BINARY`, and
 `NIWA_TEST_TAGS` or `NIWA_TEST_PATHS` (see "Picking scenarios" below), to run
 the suite directly with `go test` if needed.
 
-On Linux, `make test-functional` first makes the same check as
+`make test-functional` first runs `make test-tagged`'s check: the unit tests in
+files built only with the `niwa_functional` tag (`//go:build niwa_functional`),
+which `go test ./...` leaves out. This is where CI runs them, on Linux and
+macOS. Give such a test a name that starts with `TestFunctional_`, and list its
+package in the Makefile's `TAGGED_TEST_PACKAGES`; a guard in
+`internal/testhook` fails under plain `go test` for one that misses either, or
+whose build line no hosted runner meets. The check fails unless every tagged
+test ran and passed, so one that skips fails it too.
+
+On Linux, `make test-functional` then makes the same check as
 `make test-deciding-time`: how long the session watcher takes to decide,
 without the race detector that CI's unit tests run under. The suite runs
-whether or not that passes, and the target then fails if either did, naming
-which.
+whether or not these two pass, and the target then fails if any of the three
+did, naming which.
 
 Two tests run the niwa binary: `TestFeatures` and
 `TestDispatchAuthorityRefusalExitsNonZeroDirect`. With `NIWA_TEST_BINARY`
