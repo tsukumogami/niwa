@@ -530,6 +530,13 @@ func SettleStoredMapping(workspaceRoot, jobsDir string, m workspace.SessionMappi
 			removal.ScrubEvidence(name, 80), KeptWord(clidoc.AnswerHeld))
 		return
 	}
+	// The record is the last thing that leads to a job directory Claude Code
+	// left behind, so the directory goes first.
+	dirs := &storedJobDirs{root: workspaceRoot, jobsDir: jobsDir}
+	defer dirs.close()
+	if !dirs.remove(current, onReap.Deadline, out) {
+		return
+	}
 	onReap.Settle(current)
 }
 

@@ -552,7 +552,7 @@ func TestLaunchRecordParentDispatch(t *testing.T) {
 	// End to end through the placement dispatch makes: a keyless manager's
 	// Claude Code session record places it.
 	asKeylessClaude(t, lineageManagerA)
-	a := launchRecordAttribution(root)
+	a := launchRecordAttribution(root, callerplace.WhoseAct(dispatchCaller(root)))
 	if a == nil || a.Session != lineageManagerA {
 		t.Fatalf("attribution = %+v; want manager A placed by its session record", a)
 	}

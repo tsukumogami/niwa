@@ -214,7 +214,10 @@ Where a document or record says who did something, it carries an
 niwa places the caller when the command runs: an agent when its caller key,
 its own environment or an ancestor process says so, a person only when every
 ancestor was read, none is an agent and the process has a controlling
-terminal, and `unknown` otherwise. [Placing the
+terminal, and `unknown` otherwise. `niwa dispatch` and `niwa authority
+change` don't use `unknown` that way: with no agent detected the caller is a
+person, and `evidence` says when there was no terminal, which program asked, and when a
+process above it couldn't be read. [Placing the
 caller](authority-grants.md#placing-the-caller) has the full test and what it
 leaves open. A record written before niwa recorded attributions has none, and
 reads as it did before; a person's mode fact without one reads as a person's,
@@ -746,13 +749,21 @@ Each `records` entry:
 
 | Field | Value |
 |---|---|
-| `name` | `agent-entry`, `instance`, `session-record`, `launch-record`, `lineage`, `authority` or `transcript` |
+| `name` | `agent-entry`, `instance`, `session-record`, `launch-record`, `lineage`, `authority` or `transcript`, and `job-directory` (see below) |
 | `outcome` | `removed`, `already-gone`, `not-applicable` (the agent keeps no entry of its own), `kept`, and in a `cleanup-incomplete` refusal also `failed` or `not-attempted` |
 | `reason` | Why a record was kept or failed; present for those outcomes |
 
 Cleanup keeps the launch record, the lineage entry, its authority copy and the
 transcript, and always lists each as `kept`, even when the session has no such
 record: `kept` means cleanup left it alone, not that it exists.
+
+`job-directory` is there only when the session's job directory was still on
+disk with its agent entry gone, so that cleanup had to remove it itself: because
+`claude rm` reported success and left it, or because the entry went before
+cleanup ran. It is `removed`, or in a `cleanup-incomplete` refusal `failed` or
+`not-attempted`. It is `failed` too when the jobs directory couldn't be read after
+`claude rm`, so that cleanup can't tell whether the directory is gone. Usually Claude Code
+deletes the directory with the entry, and the record isn't listed.
 
 A review `niwa watch` staged refuses with `not-dispatched`, and the `detail`
 names the `niwa watch discard` command that removes it. A review whose staged
@@ -838,6 +849,16 @@ and the session record is kept (`not-attempted`) for a later reap. Under `--disc
 work only once the instance's removal has started. An agent entry cleanup had
 nothing to remove for reports its own outcome, `already-gone` or
 `not-applicable`, whichever step failed.
+
+`claude rm` can report success and still leave the session's job directory on
+disk. Cleanup looks for it afterwards, for up to three seconds. One that is still
+there it removes itself, after listing the sessions again and vetting and judging
+the directory again. A directory whose agent entry was gone before cleanup ran is
+vetted and judged with the instance and removed the same way. Success means the
+directory is gone too. When it can't go, cleanup stops before the instance: the
+`detail` names the directory and says why, `job-directory` is `failed`, and the
+instance and the session record are `not-attempted`, since they lead to what is
+left. Running the same command again finishes it.
 
 `claude rm` keeps a session's entry while the worktree path Claude Code
 recorded for the session still exists, and for a dispatched worker that path
@@ -1953,17 +1974,18 @@ id or handle, which can name several, it is a usage refusal.
 | `session` | The session whose authority changed |
 | `dispatch_id` | The dispatch whose authority record was changed |
 | `changed` | What the call changed: `added` and `removed`, each a list of authority names, possibly empty, and `level_from` and `level_to` when the level moved (left out when it didn't). `null` when the call changed nothing |
-| `entry` | The history entry the call appended to the record, as the record holds it: `at`, `by`, `via`, `added`, `removed`, `level` with `from` and `to` when the level moved, and `reason` when one was given. `null` when the call changed nothing |
+| `entry` | The history entry the call appended to the record, as the record holds it: `at`, `by`, `via`, `evidence` when a person made the change with no terminal or niwa couldn't read a process above it, `added`, `removed`, `level` with `from` and `to` when the level moved, and `reason` when one was given. `null` when the call changed nothing |
 | `notice` | Whether the session was told: `{"state": "delivered"}`, `{"state": "pending", "reason": <word>}` with the word that kept it from being told now, or `{"state": "none"}` when nothing changed |
 | `instance_copy` | Present only when the instance's copy of the record didn't take the write: `{"state": "unwritten", "problem": <text>}` when it couldn't be written, or `{"state": "repaired"}` when a call that changed nothing brought it back in line with the root copy. Left out otherwise |
 
 `niwa authority change --session <target>` with `--add <authority,...>`,
 `--remove <authority,...>` or `--level <level>`, or any mix of them, changes
-what a running dispatched session holds. niwa places its caller first (see
-[Attribution](#attribution)): a person at a terminal may change any
-dispatched session, and a session its caller key identifies only its own
-direct children; any other caller refuses with `caller-unplaced` before
-anything is written or woken. A session naming itself refuses with
+what a running dispatched session holds. niwa decides whose act it is first
+(see [Who is calling](authority-grants.md#who-is-calling)): a person, which is
+any caller with no agent detected, may change any dispatched session, and a
+session its caller key identifies only its own direct children. An agent
+session niwa can't match is refused with `caller-unplaced` before anything is
+written or woken. A session naming itself refuses with
 `self-change`, and one naming a session it didn't dispatch with
 `not-dispatcher`. An addition or a wider level is then held to the ceilings
 (`past-ceiling`), the dispatcher making the change (`past-changer`) and the
@@ -1977,9 +1999,9 @@ with `config-unreadable`.
 asking refuses with `person-only`, after `self-change` and `not-dispatcher`.
 The right is held to the grant ceiling (`past-ceiling`) and to what the
 target's dispatcher holds, never what it only passes on, or the root share for
-a session with none (`past-dispatcher`). `niwa dispatch --pass-on` places its
-caller the same way: a session asking refuses with `person-only`, a caller
-niwa can't place with `caller-unplaced`, a right outside the ceiling with the
+a session with none (`past-dispatcher`). `niwa dispatch --pass-on` decides whose
+act it is the same way: a session asking refuses with `person-only`, an agent
+session niwa can't match with `caller-unplaced`, a right outside the ceiling with the
 outside-the-grant-ceiling refusal, and one the dispatcher (or the root share)
 doesn't hold with `past-dispatcher`, all before anything is created.
 `--remove-pass-on` keeps the removal rule: a person, or the target's direct
@@ -2148,6 +2170,11 @@ These hold for every refusal. Some details do carry text niwa didn't write:
   what the kept session's job directory holds: the paths and branch names git
   reports there, with anything shaped like a credential masked and each text
   cut at 400 characters.
+- When `claude rm` removed a copy, or a job resume took back, and left its job
+  directory, the refusal names that directory for a person to delete. Retask's
+  reason is then `copy-started`, as for any removed copy, or `copy-kept` or
+  `copy-left` when another copy is still there. Resume's reason is the one it
+  gives for a job it removed.
 - A `state-unknown` refusal from retask for a session Claude Code reports in a
   status retask doesn't act on quotes that status, with control characters
   removed and cut at 40 characters.
@@ -2420,8 +2447,10 @@ it can't record is never sent. Readers take no lock. A file niwa can't read
 (wrong owner or mode, not a regular file, bad JSON, an unknown schema or
 `kind`) is set aside as `<session id>.json.unreadable` by the next niwa write,
 except a file of a newer schema, which the write refuses and leaves alone.
-The resumed-turn hook sets nothing aside: it leaves a file it can't read as
-it is and records nothing.
+The wake pass checks the file first, and when it is either of these
+[refuses the wake](session-watcher.md#unusable-state-file) before it stops or
+sends anything. The resumed-turn hook sets nothing aside: it leaves a file it
+can't read as it is and records nothing.
 
 **Claiming.** Claude Code labels a prompt a program delivers exactly like a
 person's typing, so the ledger is how a reader tells them apart. Taking the
@@ -2558,7 +2587,7 @@ the state words `niwa retask` already prints in its refusal line, unchanged.
 | `hooks-missing` | retask, resume | The session can only be continued in a directory, such as a worktree, where the PreToolUse hooks the workspace configuration declares aren't all in force, or where its settings can't be read to tell; `detail` names the directory, what is missing and what installs it |
 | `dir-not-trusted` | retask, resume | The session can only be continued in a directory, such as a worktree, that Claude Code won't start in, since its user configuration trusts neither that directory nor the repository it belongs to; `detail` names the directory and what gets it trusted |
 | `job-entry-gone` | retask | Claude Code no longer lists the session |
-| `state-unknown` | retask, resume, stop, cleanup, retire, mode set, wait clear, destroy | niwa can't tell what state the session is in. For cleanup and retire, this includes a target no readable record names while a session record in the workspace can't be read or parsed: the damaged record may name it |
+| `state-unknown` | retask, resume, stop, cleanup, retire, mode set, wait clear, destroy | niwa can't tell what state the session is in. For cleanup and retire, this includes a target no readable record names while a session record in the workspace can't be read or parsed: the damaged record may name it. The wake pass also refuses a session with this word, and stops nothing, while its state file is damaged or from a newer niwa; the line it prints then names the file, and the session watcher guide says what repairs it |
 | `held-for-person` | retask | The session set a hold with `niwa wait set`; retask leaves it alone until the hold is lifted |
 | `hold-unreadable` | retask | The session has a hold record that is there but can't be read, so retask can't tell whether it asked not to be woken |
 | `busy` | retask, watch decide | The worker is in the middle of a turn |
@@ -2601,14 +2630,14 @@ the state words `niwa retask` already prints in its refusal line, unchanged.
 | `has-dependants` | wait set | Sessions this one dispatched are still listed, so it hands its question up instead of holding |
 | `reason-invalid` | wait set | The hold's reason is empty, over 512 bytes, or holds a control, line-break or format character |
 | `session-context` | wait clear, mode set, retire, stop, cleanup, sessions, destroy, reset, kept clear | An agent session named a session outside its dispatch subtree: not itself and not one it dispatched, directly or through the sessions it dispatched; for `niwa retire`, also an agent that asked for `--override-not-over`, which only a person may give; for `niwa destroy` and `niwa reset`, an agent session that named an instance one of whose sessions is outside its subtree, or for `niwa destroy` the whole workspace, which only a person destroys; for `niwa kept clear`, an agent session that named an entry not yet due, which only a person clears |
-| `caller-unplaced` | mode set, wait clear, retire, stop, cleanup, sessions, authority change, dispatch, destroy, reset, kept clear, watch review open, watch review edit | niwa can't place the caller: nothing marks it an agent, but an ancestor couldn't be read or it has no controlling terminal, so the act is refused; for `niwa authority change` and `niwa dispatch --pass-on`, any caller niwa can place neither as a person at a terminal nor as a dispatched session its caller key identifies; for `niwa destroy` and `niwa reset`, a caller whose one mark is that it has no terminal goes through as a person instead when the account's `~/.config/niwa/config.toml` lists the command in `[global] unattended_person_commands` and neither `HOME` nor `XDG_CONFIG_HOME` names a directory elsewhere, and the refusal names that key; for `niwa watch review open` and `edit`, a caller that runs in an agent session, or may, and that niwa can't identify, such as an interactive chat at the workspace root or a Codex chat, while a program whose one mark is that it has no terminal goes through |
+| `caller-unplaced` | mode set, wait clear, retire, stop, cleanup, sessions, authority change, dispatch, destroy, reset, kept clear, watch review open, watch review edit | niwa can't place the caller: nothing marks it an agent, but an ancestor couldn't be read or it has no controlling terminal, so the act is refused; for `niwa authority change` and `niwa dispatch --pass-on`, only an agent session niwa can't match to one it dispatched, since a caller with no agent detected is a person there, with a terminal or without; for `niwa destroy` and `niwa reset`, a caller whose one mark is that it has no terminal goes through as a person instead when the account's `~/.config/niwa/config.toml` lists the command in `[global] unattended_person_commands` and neither `HOME` nor `XDG_CONFIG_HOME` names a directory elsewhere, and the refusal names that key; for `niwa watch review open` and `edit`, a caller that runs in an agent session, or may, and that niwa can't identify, such as an interactive chat at the workspace root or a Codex chat, while a program whose one mark is that it has no terminal goes through |
 | `target-unusable` | authority change | The session has no authority record `niwa authority change` can change: its records name no usable dispatch id or instance, the workspace root's copy is missing, unreadable or malformed, a later niwa wrote it, or the change would take it past the size limit; nothing changed |
 | `self-change` | authority change | A session asked `niwa authority change` to change its own authority, adding or removing alike; nothing changed |
 | `not-dispatcher` | authority change | A session asked `niwa authority change` to change a session it didn't dispatch directly, as the parent dispatch id in the target's record at the workspace root names it: a grandchild, a sibling's child or a session a person started; nothing changed |
 | `past-ceiling` | authority change | `niwa authority change` was asked to add an authority outside the workspace's grant ceiling, or to move a session to a level wider than the level ceiling; the detail names each and the ceiling's source, and nothing changed |
 | `past-changer` | authority change | A dispatcher session asked `niwa authority change` to add an authority it doesn't hold, or to move its child to a level wider than its own; the detail names each, and nothing changed |
 | `past-dispatcher` | authority change, dispatch | `niwa authority change` was asked to add an authority the target's dispatcher doesn't hold, or to move it to a level wider than that dispatcher's, or past the root share for a session no other session dispatched; or `niwa dispatch --pass-on` or `niwa authority change --add-pass-on` was asked to give a pass-on right the dispatcher (or the root share) doesn't hold; the detail names the dispatcher's session, and nothing changed or launched |
-| `person-only` | authority change, dispatch | A session asked to give the pass-on right, which only a person at a terminal gives; nothing was written or launched |
+| `person-only` | authority change, dispatch | A session asked to give the pass-on right, which only a person gives; nothing was written or launched |
 | `person-turn-required` | none | No command gives it now. An earlier `niwa mode set` gave it for a switch to `interactive` inside a session in a turn niwa couldn't tell a person typed; it stays in the set so documents from that niwa still parse |
 | `person-set` | mode set, wait clear | An agent tried to release what a person asked for: to switch a session to `auto` off an `interactive` mode a person asked for, or to lift a hold a person asked for. A mode or hold with no record of who set it reads as a person's. Only a person can release it |
 | `detach-required` | dispatch | `--json` was given without `--detach`; dispatch created nothing |
@@ -2895,13 +2924,13 @@ guide](session-watcher.md) says more about each.
 | `outcome-lost` | A run claimed the wait and ended before it settled; the wait is spent and gets no wake |
 | `wait-changed` | Read again under the lock, the session's wait is no longer the one the pass read |
 | `not-met` | Read again under the lock, no item of the wait is met |
-| `cant-tell` | niwa can't tell something the wake needs: the wait, when a person last typed in the session, or, for a niwa watch review, its pull request's head or the sandbox posture its settings are checked under |
+| `cant-tell` | niwa can't tell something the wake needs: the wait, when a person last typed in the session (its transcript can't be read, or may hold a newer turn further back than niwa reads), or, for a niwa watch review, its pull request's head or the sandbox posture its settings are checked under |
 | `record-unreadable` | The session's wake record can't be read or written |
 | `stopped-on-purpose` | Somebody stopped the session with niwa stop, and nobody has taken it up again since; a turn a person types in it, their answer to a permission prompt, niwa retask or niwa resume releases the hold |
 | `release-unknown` | Somebody stopped the session with niwa stop, and niwa can't tell whether anybody has taken it up again since: something after the stop doesn't say who sent it, or the session's transcript or ledger can't be read or doesn't reach back to the stop. What releases stopped-on-purpose releases this hold too |
 | `stop-note-unreadable` | The session's stop note is there and can't be read, so niwa can't tell whether niwa stop stopped it; the wake is refused, nothing is held, and nothing is stopped or woken until the note can be read or is gone |
 | `wake-limit` | The session has been woken 10 times since a person last typed in it; their next turn releases the hold. A person is alerted over the alert route while the wake switch is on |
-| `quiet-period` | A person typed in the session within the last 15 minutes, or may have, in an entry niwa can't count; the hold ends 15 minutes after that turn, or after the latest time the entry may have been written |
+| `quiet-period` | A person typed in the session within the last 15 minutes, or may have: in a turn niwa can't tell from its own prompt, or in an entry it can't count. The hold ends 15 minutes after that turn, or after the latest time the entry may have been written |
 | `unit-over` | The session's instance carries a valid over mark; the removal takes the unit from there |
 | `pass-full` | All 8 of the pass's send slots were taken; the next pass sends this one first |
 | `head-moved` | The session is a niwa watch review, and its pull request's head is past the commit the review was dispatched for; niwa watch continues the review at the new head |

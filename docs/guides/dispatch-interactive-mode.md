@@ -76,8 +76,8 @@ The launch record (`.niwa-launch/`) and the session mapping
 (`.niwa/sessions/`) both hold the mode as `dispatch_mode`, beside the
 profile's name. A record written before the mark existed has no
 `dispatch_mode` key. The launch record also names who dispatched, as an
-`attribution`: niwa places dispatch's caller the way [Placing the
-caller](authority-grants.md#placing-the-caller) describes. That decides who
+`attribution`: a person, or the agent session niwa detected behind the
+dispatch (see [Who is calling](authority-grants.md#who-is-calling)). That decides who
 may later switch the session off its dispatch mode (see below). A launch
 record written before niwa recorded it has none.
 
@@ -164,8 +164,8 @@ A switch back to `auto` releases that hold, and only a person may release an
   `unverified`);
 - an agent set it in a turn a person typed (`via: in-session-turn`);
 - it's the dispatch mode, and the launch record doesn't name an identified
-  agent as the dispatcher. A person, a dispatcher niwa couldn't place, an
-  agent it couldn't identify, and a launch record with no attribution or no
+  agent as the dispatcher. A person, a dispatcher an older niwa couldn't
+  place, an agent it couldn't identify, and a launch record with no attribution or no
   recorded dispatch mode all read as a person's.
 
 An agent's switch to `auto` off such a mode is refused with `person-set`,

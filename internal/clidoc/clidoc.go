@@ -745,7 +745,9 @@ type Waived struct {
 // RecordOutcome is what happened to one of a session's records.
 type RecordOutcome struct {
 	// Name is one of agent-entry, instance, session-record, launch-record,
-	// lineage, authority and transcript.
+	// lineage, authority and transcript, and job-directory when the session's
+	// job directory was still there with its agent entry gone, so that niwa
+	// had to remove it itself, or when that couldn't be read.
 	Name string `json:"name"`
 
 	// Outcome is one of removed, already-gone, not-applicable, kept, failed

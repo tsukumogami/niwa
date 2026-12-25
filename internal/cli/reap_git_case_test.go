@@ -1,11 +1,14 @@
 package cli
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
+	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/removal/removaltest"
 )
 
@@ -79,5 +82,79 @@ func TestPassJobDirs_KeepsAWorktreeWhoseGitFileIsInAnotherCase(t *testing.T) {
 	f.kept(t, res, "git entry not spelled .git: ")
 	if !strings.Contains(f.stderr.String(), "wt/.GIT") {
 		t.Fatalf("the kept line doesn't name wt/.GIT:\n%s", f.stderr.String())
+	}
+}
+
+// plantWorktreeInAnotherCase puts a linked worktree of a repository outside
+// the instance at late/wt in clone, its .git file stored as .GIT and an
+// uncommitted file beside it, and returns that file. The clone ignores late/,
+// and an ignored file doesn't keep an instance, so only the entry does.
+func plantWorktreeInAnotherCase(t *testing.T, clone string) string {
+	t.Helper()
+	outside := filepath.Join(canonicalTempDir(t), "app")
+	url := strings.TrimSpace(passGitOut(t, clone, "config", "remote.origin.url"))
+	passGit(t, filepath.Dir(outside), "clone", "-q", url, outside)
+	writeTestFile(t, filepath.Join(clone, ".git", "info", "exclude"), "late/\n")
+	wt := filepath.Join(clone, "late", "wt")
+	passGit(t, outside, "worktree", "add", "-q", "--detach", wt, "origin/main")
+	work := filepath.Join(wt, "notes.txt")
+	writeTestFile(t, work, "uncommitted\n")
+	removaltest.RespellGit(t, wt)
+	return work
+}
+
+// A valid mark no longer lets a stopped unit go once a .GIT entry appears in
+// it. A mark that names a branch is voided: the branches can't all be told any
+// more. One that names none has nothing to compare and stays valid, so there
+// the repository check alone keeps the unit.
+func TestPassMarked_AGitEntryInAnotherCaseAfterTheMarkKeepsTheUnit(t *testing.T) {
+	const variant = "git entry not spelled .git: tools/app/late/wt/.GIT"
+	for _, tc := range []struct {
+		name string
+		// branch gives the clone a local branch for the mark to name.
+		branch bool
+		// mark is how the second pass reads the mark.
+		mark removal.MarkKind
+	}{
+		{"a mark naming a branch", true, removal.MarkVoided},
+		{"a mark naming no branch", false, removal.MarkValid},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newMarkedPass(t, 0, true)
+			if tc.branch {
+				passGit(t, f.clone, "checkout", "-q", "-B", "main", "origin/main")
+			}
+			// The gate refuses the first pass, which leaves the unit there
+			// with a valid mark, and allows the second.
+			gate := filepath.Join(t.TempDir(), "status")
+			writeTestFile(t, gate, "1")
+			f.appendConfig(t, fmt.Sprintf("\n[session.before_remove]\ncommand = %q\n", fmt.Sprintf(`exit "$(cat '%s')"`, gate)))
+			f.kept(t, f.run(t), "before_remove refused the reap on its mark")
+			if st := f.mark(); st.Kind != removal.MarkValid || (len(st.Mark.Basis.Branches) > 0) != tc.branch {
+				t.Fatalf("mark = %s %q %+v; want it valid, naming a branch: %v", st.Kind, st.Reason, st.Mark, tc.branch)
+			}
+			writeTestFile(t, gate, "0")
+
+			work := plantWorktreeInAnotherCase(t, f.clone)
+			res := f.run(t)
+			if _, err := os.Lstat(work); err != nil {
+				t.Fatalf("Judged removable: %s is deleted (%v)", work, err)
+			}
+			if res.Reaped != 0 || len(*f.removed) != 0 || len(f.fake.removed) != 0 {
+				t.Fatalf("reaped %d, removed %v, claude rm %v; want the unit kept", res.Reaped, *f.removed, f.fake.removed)
+			}
+			o := f.outcome(t, res)
+			if o.Over == nil || o.Over.Mark != tc.mark {
+				t.Fatalf("over %+v; want the mark read as %s", o.Over, tc.mark)
+			}
+			if tc.mark == removal.MarkVoided && !strings.Contains(o.Over.VoidedReason, variant) {
+				t.Errorf("the mark was voided for %q; want %q", o.Over.VoidedReason, variant)
+			}
+			if !slices.ContainsFunc(o.Checks, func(c removal.Check) bool {
+				return c.Name == removal.CheckRepository && strings.Contains(c.Evidence, variant)
+			}) {
+				t.Errorf("checks %+v; want the repository check to keep the unit on %q", o.Checks, variant)
+			}
+		})
 	}
 }

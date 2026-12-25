@@ -63,6 +63,9 @@ func TestReset_WorkMadeDuringTheConfigRefreshKeepsTheInstance(t *testing.T) {
 			addWorktree(t, held)
 			commitUnpushed(t, filepath.Join(held, wtRel))
 		}, wtRel},
+		{"a worktree whose .git is stored as .GIT", nil, func(t *testing.T, held string) {
+			plantWorktreeInAnotherCase(t, filepath.Join(held, "app"))
+		}, "git entry not spelled .git: app/late/wt/.GIT"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			root := resetPair(t)
@@ -71,11 +74,20 @@ func TestReset_WorkMadeDuringTheConfigRefreshKeepsTheInstance(t *testing.T) {
 				tc.before(t, held)
 				tc.before(t, free)
 			}
-			duringRefresh(t, func() error { tc.during(t, held); return nil })
+			var before map[string]string
+			duringRefresh(t, func() error {
+				tc.during(t, held)
+				before = snapshotTree(t, []string{held})
+				return nil
+			})
 			err, stderr := runResetCheckNamed(t, "held")
 			assertResetRefusedNamed(t, root, "held", err, stderr, tc.want)
-			if _, err := os.Stat(filepath.Join(held, "app", "README")); err != nil {
-				t.Errorf("the refused reset removed part of the instance: %v", err)
+			// The first check passed: only then does the refresh run.
+			if before == nil {
+				t.Fatal("the config refresh never ran, so the refusal isn't the second check's")
+			}
+			if diff := diffSnapshots(before, snapshotTree(t, []string{held})); len(diff) != 0 {
+				t.Errorf("the refused reset changed the instance: %q", diff)
 			}
 			// The same command resets the twin, whose refresh changes nothing.
 			duringRefresh(t, func() error { return nil })

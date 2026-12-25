@@ -237,7 +237,11 @@ func historyLine(e HistoryEntry) string {
 	if e.Level != nil {
 		parts = append(parts, fmt.Sprintf("level %s -> %s", e.Level.From, e.Level.To))
 	}
-	line := fmt.Sprintf("%s by %s via %s: %s", e.At.UTC().Format(time.RFC3339), who, e.By.Via, strings.Join(parts, "; "))
+	via := e.By.Via
+	if e.By.Evidence != "" {
+		via += " (" + e.By.Evidence + ")"
+	}
+	line := fmt.Sprintf("%s by %s via %s: %s", e.At.UTC().Format(time.RFC3339), who, via, strings.Join(parts, "; "))
 	if e.Reason != "" {
 		line += "; reason " + strconv.Quote(e.Reason)
 	}

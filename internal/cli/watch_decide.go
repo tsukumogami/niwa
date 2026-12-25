@@ -616,7 +616,8 @@ type noTerminalCallerError struct{ reason string }
 func (e *noTerminalCallerError) Error() string { return e.reason }
 
 // decideCallerAtRoot settles the caller c, and names its session, or "" for
-// the developer's terminal. The caller is read as dispatch reads it: no agent
+// the developer's terminal. atRoot reads the caller, and unlike dispatch, a
+// caller it can't tell isn't taken as the developer: no agent
 // variable, caller key or agent ancestor, and a controlling terminal, is the
 // developer's; a caller key naming a dispatched session is that session; and
 // a session record with no key is looked up in the session mappings, and the
