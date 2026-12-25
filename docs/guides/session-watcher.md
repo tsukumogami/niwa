@@ -938,7 +938,7 @@ The decision words:
 | Decision | Meaning |
 |----------|---------|
 | `leave` | the session is left as it is for the reason the line names |
-| `cant-tell` | the session is left as it is because something couldn't be read, or an act didn't deliver a wake; the observer decides again on the next pass, but as a rule tries an act that was refused before it stopped or woke anything again no sooner than 10 minutes later |
+| `cant-tell` | the session is left as it is because something couldn't be read, or an act didn't deliver a wake; the observer decides again on the next pass, and as a rule waits at least 10 minutes before it retries an act that was refused before it stopped or woke anything |
 | `act` | the observer got the session moving through retask's stop, wake-in-place and decline path; the line carries retask's outcome, `delivered` |
 | `would-act` | the observer would have got the session moving, on a host where acting is off; with `orphaned`, it would have told an idle worker its question is its own again, and with a cause word it would have brought a stopped or stalled session back, neither of which it does yet on any host |
 <!-- decision-table:end -->
@@ -1413,9 +1413,10 @@ writes the act's decision line:
   is not one of those: no wake was sent. An act that was refused before it
   stopped or woke anything doesn't count toward the host's 12 acts an hour,
   and the observer tries the same dialog again no sooner than 10 minutes
-  later, once the table still says `act`. Until then it writes no further
-  line for it, and doesn't ask the workspace's `leave_standing` command about
-  it. The wait belongs to that dialog: another dialog in the same
+  later, once the table still says `act`. Until then, as long as the table
+  says so, it writes no further line for it and doesn't ask the workspace's
+  `leave_standing` command about it. The wait belongs to that dialog: another
+  dialog in the same
   session doesn't wait for it. The observer tells two permission prompts apart
   by their call. For a sandbox request, or a question dialog in a workspace
   with no answer command, it doesn't read the call, so one that follows
@@ -1621,9 +1622,12 @@ its question takes, and give a `reason` with `leave`.
 
 **When a command doesn't answer.** Every way a command can fail says niwa
 can't tell: the session is left as it is, no attempt is counted, its kept
-state doesn't move, and the next pass decides again. When a command fails in
-an act's own re-check, the dialog is tried again no sooner than 10 minutes
-later instead. None lets the act go on:
+state doesn't move, and the next pass decides again. An act asks again
+twice, before it stops the session and before it wakes it. When a command
+fails there before the act stopped or woke anything, the act is tried again no
+sooner than 10 minutes later instead, and so is one that only finishes an owed
+wake. When one fails after the act's own stop, the session is owed its wake,
+and the next pass decides about that. None lets the act go on:
 
 - `answer-failed` (`cant-tell`): a non-zero exit or a command that couldn't
   start. The detail is the last line of its stderr, or its exit status.

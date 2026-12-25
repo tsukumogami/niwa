@@ -451,9 +451,9 @@ func TestTheWaitMovesWithTheSessionsID(t *testing.T) {
 }
 
 // TestAnOlderReaderTakesAStateWithARefusal reads a state that holds both
-// refusal times the way a niwa from before them does, by the fields it knows,
-// and reads back what that niwa writes: the times are gone, so the next pass
-// tries again, and nothing else has changed.
+// refusal times the way a niwa from before them does, into a type without
+// them, and reads back what that niwa writes: the times are gone, so the next
+// pass tries again, and the other fields this state sets haven't changed.
 func TestAnOlderReaderTakesAStateWithARefusal(t *testing.T) {
 	type olderWake struct {
 		StoppedAt time.Time `json:"stopped_at"`
