@@ -524,6 +524,12 @@ func TestHookSettingsOfAConfigThatChanged(t *testing.T) {
 		{"the env files of a name the personal config promotes", plain, plain + "[env]\nfiles = [\"store.env\"]\n", promotes, nil},
 		{"the vault of a reference", reference, strings.Replace(reference, "project = \"team\"", "project = \"mine\"", 1), "", nil},
 		{"the vaults beside a reference", reference, spare + reference, "", nil},
+		{"a lock on a plain setting", plain, "[vault]\nteam_only = [\"KIND\"]\n" + plain, "", nil},
+		{"a lock on another name", plain, "[vault]\nteam_only = [\"OTHER\"]\n" + plain, "", kind},
+		{"the value of a promoted name", plain + "[claude.env]\npromote = [\"BUCKET\"]\n[env.vars]\nBUCKET = \"" + settingOther + "\"\n",
+			plain + "[claude.env]\npromote = [\"BUCKET\"]\n[env.vars]\nBUCKET = \"" + settingText + "\"\n", "", nil},
+		{"a promoted name's value for instances", plain + "[claude.env]\npromote = [\"BUCKET\"]\n",
+			plain + "[claude.env]\npromote = [\"BUCKET\"]\n[instance.env.vars]\nBUCKET = \"" + settingText + "\"\n", "", nil},
 		{"a first promote of another name", plain, plain + "[claude.env]\npromote = [\"OTHER\"]\n", "", kind},
 		{"a first table for instances", plain, plain + "[instance.claude]\nenabled = true\n", "", kind},
 		{"another name for instances", plain, plain + "[instance.claude.env.vars]\nOTHER = \"x\"\n", "", kind},
@@ -551,6 +557,22 @@ func TestHookSettingsOfAConfigThatChanged(t *testing.T) {
 				t.Errorf("can't tell for %q, want %q; UnsetHelps = %v", got, why, h.Settings.UnsetHelps)
 			}
 		})
+	}
+}
+
+// The workspace's name picks a part of the personal config, so a new name may
+// give the settings other values.
+func TestHookSettingsOfAWorkspaceThatWasRenamed(t *testing.T) {
+	const plain = "[claude.env.vars]\nKIND = \"" + settingText + "\"\n"
+	req := settingsRequest(t, settingsVault(), plain)
+	renamed := strings.Replace(hookConfigText(plain), "name = \""+req.Config.Workspace.Name+"\"", "name = \"renamed\"", 1)
+	if renamed == hookConfigText(plain) {
+		t.Fatal("the config wasn't renamed")
+	}
+	putText(t, configFile(&req, config.ConfigFile), renamed)
+	h := ResolveHookSecrets(context.Background(), req)
+	if want := "BUCKET, KIND (" + LayerWorkspace + ": " + string(CauseSecretChanged) + ")"; h.Settings.Describe(h.Settings.Missing) != want {
+		t.Errorf("can't tell for %q, want %q", h.Settings.Describe(h.Settings.Missing), want)
 	}
 }
 

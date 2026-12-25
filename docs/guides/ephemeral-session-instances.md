@@ -3452,13 +3452,13 @@ plain text and needs no declaration as a secret.
 value or a blank one, leaves niwa unable to say which store the sessions use. Then
 the command isn't started, even when niwa's own environment has the settings. An
 unreadable workspace overlay matters only for a name it could still decide. A
-`.niwa` directory that goes away while niwa looks counts as unreadable, and
+`.niwa` directory that goes away while niwa looks stops the command too, and
 nothing else stands in for the choices recorded in it, such as which overlay the
 workspace uses. The same goes for a `workspace.toml` that says something else
 about these settings than when the command loaded it, as after a `niwa apply` beside
 it: old and new ones together could name a third store. That includes its env files
-when a setting is promoted, its vaults when one is a reference, and the workspace's
-name. The next run goes by the new ones.
+when a setting is promoted, its vaults when one is a reference, `team_only` when it
+names a setting, and the workspace's name. The next run goes by the new ones.
 
 **A command that isn't started.** For `before_remove` the path is kept as "could
 not check":

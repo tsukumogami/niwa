@@ -373,7 +373,8 @@ func (m *settingMarks) workspace(cfg *config.WorkspaceConfig) *config.WorkspaceC
 // lists of env files count when a wanted name is promoted, in any layer, and the
 // vaults when one has a reference. Of those the whole list or table counts, and
 // so does the workspace's name, which picks a part of the personal config: where
-// it isn't clear that a difference concerns no wanted name, it is one.
+// it isn't clear that a difference concerns no wanted name, it is one. Of the
+// vaults' table, team_only counts always: it locks a plain value too.
 func sameSettings(a, b *config.WorkspaceConfig, want map[string]bool, files, vaults bool) bool {
 	cut := settingMarks{want: want, keep: true}
 	x, y := cut.workspace(a), cut.workspace(b)
@@ -392,7 +393,19 @@ func sameSettings(a, b *config.WorkspaceConfig, want map[string]bool, files, vau
 		}
 		return c.Instance.Claude.Env
 	}
-	return x.Workspace.Name == y.Workspace.Name && (!vaults || reflect.DeepEqual(x.Vault, y.Vault)) &&
+	locked := func(c *config.WorkspaceConfig) map[string]bool {
+		out := map[string]bool{}
+		if c.Vault != nil {
+			for _, n := range c.Vault.TeamOnly {
+				if want[n] {
+					out[n] = true
+				}
+			}
+		}
+		return out
+	}
+	return x.Workspace.Name == y.Workspace.Name && maps.Equal(locked(a), locked(b)) &&
+		(!vaults || reflect.DeepEqual(x.Vault, y.Vault)) &&
 		env(x.Env, y.Env) && claude(x.Claude.Env, y.Claude.Env) &&
 		env(x.Instance.Env, y.Instance.Env) && claude(instance(x), instance(y))
 }
