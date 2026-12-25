@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/tsukumogami/niwa/internal/callerplace"
+	"github.com/tsukumogami/niwa/internal/launchreg"
 	"github.com/tsukumogami/niwa/internal/testutil/fixturews"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
@@ -65,12 +66,13 @@ func TestALaterSessionStateIsLeftAsItIs(t *testing.T) {
 			WorkspaceRoot: w.Root, NiwaPath: "/bin/sh", Shell: "/bin/sh", Env: os.Environ(),
 		})
 	})
+	holder := Holder{Program: "example-host", CopyID: "copy-1"}
 	register := sync.OnceValues(func() (*Registration, error) {
 		inst, err := prepare()
 		if err != nil {
 			return nil, err
 		}
-		return RegisterSession(ctx, inst, RegisterOptions{SessionID: started, Holder: Holder{Program: "example-host", CopyID: "copy-1"}})
+		return RegisterSession(ctx, inst, RegisterOptions{SessionID: started, Holder: holder})
 	})
 
 	calls := map[string]func() error{
@@ -110,12 +112,37 @@ func TestALaterSessionStateIsLeftAsItIs(t *testing.T) {
 			})
 			return err
 		},
+		"ConfirmHooks": func() error {
+			reg, err := register()
+			if err != nil {
+				return err
+			}
+			l, err := ComposeLaunch(ctx, reg)
+			if err != nil {
+				return err
+			}
+			for _, place := range []launchreg.Place{launchreg.PlaceFolder, launchreg.PlaceLaunch} {
+				if err := launchreg.MarkStart(w.Root, started, l.StartID, place); err != nil {
+					return err
+				}
+			}
+			return ConfirmHooks(ctx, l)
+		},
+		"EndHold": func() error {
+			reg, err := register()
+			if err != nil {
+				return err
+			}
+			return EndHold(ctx, EndHoldOptions{InstancePath: reg.InstancePath, SessionID: started, Holder: holder})
+		},
 	}
 	if called, all := slices.Sorted(maps.Keys(calls)), ExportedCalls(t); !slices.Equal(called, all) {
 		t.Errorf("the test makes the calls %q, and the package exports %q", called, all)
 	}
-	for name, call := range calls {
-		if err := call(); err != nil {
+	// EndHold goes last: after it no call starts or confirms the session.
+	order := slices.DeleteFunc(slices.Collect(maps.Keys(calls)), func(name string) bool { return name == "EndHold" })
+	for _, name := range append(order, "EndHold") {
+		if err := calls[name](); err != nil {
 			t.Errorf("%s returned %v", name, err)
 		}
 		if got, err := os.ReadFile(path); err != nil || !bytes.Equal(got, want) {
