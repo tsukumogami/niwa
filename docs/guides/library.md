@@ -573,6 +573,12 @@ func start(ctx context.Context, env []string, sessionID string) (*session, error
 	if err != nil {
 		return nil, err
 	}
+	// Yours: it keeps the path and the id where a restart of your program finds
+	// them. ComposeResume and EndHold need both. Save them before registering, and
+	// replace no earlier entry, so that no held instance is lost.
+	if err := save(inst.Path, sessionID); err != nil {
+		return nil, err
+	}
 	reg, err := niwa.RegisterSession(ctx, inst, niwa.RegisterOptions{
 		SessionID: sessionID,
 		Holder:    niwa.Holder{Program: "example-host", CopyID: "b3f1c2"},
@@ -580,16 +586,11 @@ func start(ctx context.Context, env []string, sessionID string) (*session, error
 	if err != nil {
 		return nil, err
 	}
-	// Yours too: keep the path and the id where a restart of your program finds
-	// them. ComposeResume and EndHold need both, and reg is gone by then.
-	if err := save(reg.InstancePath, sessionID); err != nil {
-		return nil, err
-	}
 	l, err := niwa.ComposeLaunch(ctx, reg)
 	if err != nil {
 		return nil, err
 	}
-	// Yours: it starts l.Program with l.Args in l.Dir, with l.Env as its
+	// Yours too: it starts l.Program with l.Args in l.Dir, with l.Env as its
 	// variables, and keeps the process and the way to talk to it.
 	s, err := startProcess(l)
 	if err != nil {
@@ -600,9 +601,13 @@ func start(ctx context.Context, env []string, sessionID string) (*session, error
 		return nil, err
 	}
 	if l.FirstMessage != "" {
-		err = s.send(l.FirstMessage)
+		if err := s.send(l.FirstMessage); err != nil {
+			// The task may have been taken, so a later start mustn't repeat it.
+			s.end()
+			return nil, err
+		}
 	}
-	return s, err
+	return s, nil
 }
 ```
 
@@ -644,9 +649,10 @@ call the time it needs. After that `failed`, end every process you started from 
 launch, and only then compose again. Otherwise two processes run one session, and one
 of them was never confirmed.
 
-**To compose again, call `ComposeResume`,** after a first start too, with `NotStarted`
-only when nothing was sent. A second `ComposeLaunch` gives the task again, so the
-session could get it twice.
+**To compose again, call `ComposeResume`,** after a first start too. Give it
+`NotStarted` and the `Task` when you know that nothing was sent. When you aren't sure,
+leave both out, and follow [the table](#starting-a-session-again) if the call refuses.
+A second `ComposeLaunch` gives the task again, so the session could get it twice.
 
 The marks aren't tied to a process, so this narrows the gap and doesn't close it. If
 you start two processes from one launch and then ask once, the marks of either confirm
