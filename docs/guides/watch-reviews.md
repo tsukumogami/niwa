@@ -1865,7 +1865,7 @@ You're affected if any of these is true. Check before you upgrade:
 - A setup script writes a `.claude/settings.json` or
   `.claude/settings.local.json` with an `env` into an instance. Take the entry
   out of the script, or the staging stops and names it.
-- `watch_sandbox` is `off`. Its reviews no longer get `Bash`, so they read the
+- `watch_sandbox` is `off`. Reviews get no `Bash` there, so they read the
   change and run nothing.
 
 The notes below are for older releases.
