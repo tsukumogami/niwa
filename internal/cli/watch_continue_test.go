@@ -114,6 +114,10 @@ func newWatchContinueFixture(t *testing.T, sandbox bool, mod func(*watchContinue
 		plan: reviewPlan{sandbox: sandbox},
 		head: watchCharHeadSHA,
 	}
+	// The read list is built from the folder on disk.
+	if err := os.MkdirAll(f.inst, 0o755); err != nil {
+		t.Fatal(err)
+	}
 	f.fakes = installWatchCharFakes(t)
 
 	stub, err := claudestub.New(t.TempDir(), home)
@@ -150,6 +154,7 @@ func newWatchContinueFixture(t *testing.T, sandbox bool, mod func(*watchContinue
 			ShortID:       watchCharShortID,
 			ReapKey:       watchContinueReapKey,
 			GuardPath:     watch.GuardPath(),
+			ReadPlaces:    testReadPlaces(f.inst),
 			// The order fields as a stage writes them, matching the pass
 			// fixture's search listing, so a pass's prune finds nothing to
 			// refresh and a test that a pass leaves the record alone still
@@ -186,7 +191,7 @@ func newWatchContinueFixture(t *testing.T, sandbox bool, mod func(*watchContinue
 	}
 
 	if setup.Session.Respawn == nil {
-		setup.Session.Respawn = watchReviewLaunch(f.inst, watchContinueHandle, "p", "", sandbox, watchLaunchEnv(root, setup.Record.ReapKey)).Passthrough
+		setup.Session.Respawn = watchReviewLaunch(f.inst, watchContinueHandle, "p", "", sandbox, testReadPlaces(f.inst), watchLaunchEnv(root, setup.Record.ReapKey)).Passthrough
 	}
 	// The launch options digest a stage records of the saved options, so a
 	// pass finds nothing to backfill and a record the pass leaves alone

@@ -15,6 +15,7 @@ type readGuardFixture struct {
 	home, inst string
 	store      KotoStore
 	other      string
+	places     ReadPlaces
 }
 
 func newReadGuardFixture(t *testing.T) readGuardFixture {
@@ -41,7 +42,14 @@ func newReadGuardFixture(t *testing.T) readGuardFixture {
 		}
 	}
 	t.Setenv("HOME", home)
-	return readGuardFixture{home: home, inst: inst, store: store, other: other}
+	places, err := NewReadPlaces(ReadPlacesInput{
+		Instance: inst, WorkspaceRoot: ws, Home: home, Sandbox: true,
+		Getenv: func(string) string { return "" }, Store: &store, PluginDir: inst,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return readGuardFixture{home: home, inst: inst, store: store, other: other, places: *places}
 }
 
 // call runs the read guard on one tool call made from the instance.
@@ -53,17 +61,22 @@ func (f readGuardFixture) call(t *testing.T, tool string, input map[string]any) 
 func (f readGuardFixture) callFrom(t *testing.T, cwd, tool string, input map[string]any) (int, string) {
 	t.Helper()
 	payload, _ := json.Marshal(map[string]any{"tool_name": tool, "tool_input": input, "cwd": cwd})
-	var stderr strings.Builder
-	code := GuardReadDecision(strings.NewReader(string(payload)), &stderr, f.store.Live, f.store.StoresRoot, f.store.KotoHome)
+	var stdout, stderr strings.Builder
+	code := GuardReadDecision(strings.NewReader(string(payload)), &stdout, &stderr, f.places)
+	// The guard's allow is the only one these tools have, so it comes with
+	// every exit 0 and never with a refusal.
+	if allowed := strings.Contains(stdout.String(), `"permissionDecision":"allow"`); allowed != (code == 0) {
+		t.Errorf("%s %v = %d and printed %q", tool, input, code, stdout.String())
+	}
 	return code, stderr.String()
 }
 
-// The read guard refuses a Read, a search root or a Glob pattern that equals,
-// lies inside, or contains the developer's koto home, another handle's store
-// or this handle's decided/, ancestors and absolute patterns included.
+// The read guard refuses a Read, a search root or a Glob pattern outside the
+// session's places, the folders above one of them included.
 func TestGuardReadDecision_Refuses(t *testing.T) {
 	f := newReadGuardFixture(t)
 	s := f.store
+	elsewhere := filepath.Join(t.TempDir(), "x")
 	cases := []struct {
 		name  string
 		tool  string
@@ -72,6 +85,10 @@ func TestGuardReadDecision_Refuses(t *testing.T) {
 		{"read koto home file", "Read", map[string]any{"file_path": filepath.Join(s.KotoHome, "owner", "key")}},
 		{"read koto home", "Read", map[string]any{"file_path": s.KotoHome}},
 		{"read koto home other case", "Read", map[string]any{"file_path": filepath.Join(f.home, ".KOTO", "owner", "key")}},
+		{"read elsewhere", "Read", map[string]any{"file_path": elsewhere}},
+		{"read beside the instance", "Read", map[string]any{"file_path": f.inst + "-two/notes.md"}},
+		{"read the workspace root", "Read", map[string]any{"file_path": filepath.Dir(f.inst)}},
+		{"read the instance in another case", "Read", map[string]any{"file_path": filepath.Join(filepath.Dir(f.inst), "INST", "notes.md")}},
 		{"read koto home by tilde", "Read", map[string]any{"file_path": "~/.koto/owner/key"}},
 		{"read decided", "Read", map[string]any{"file_path": filepath.Join(s.Decided(), "sessions", "s.jsonl")}},
 		{"read decided through live", "Read", map[string]any{"file_path": filepath.Join(s.Live, "..", "decided", "x")}},
@@ -224,21 +241,21 @@ func TestGuardReadDecision_ExtglobIsAWildcard(t *testing.T) {
 	}
 }
 
-// Reads inside the instance, inside this handle's own live/ store and
-// elsewhere outside every denied path go on.
+// Reads inside the instance and inside this handle's own live/ store go on.
 func TestGuardReadDecision_Allows(t *testing.T) {
 	f := newReadGuardFixture(t)
 	s := f.store
-	elsewhere := t.TempDir()
+	repo := filepath.Join(f.inst, "public", "repo")
+	if err := os.MkdirAll(repo, 0o700); err != nil {
+		t.Fatal(err)
+	}
 	for _, c := range []struct {
 		tool  string
 		input map[string]any
 	}{
 		{"Read", map[string]any{"file_path": filepath.Join(f.inst, "notes.md")}},
 		{"Read", map[string]any{"file_path": filepath.Join(s.Live, "sessions", "s.jsonl")}},
-		{"Read", map[string]any{"file_path": filepath.Join(elsewhere, "x")}},
-		{"Grep", map[string]any{"pattern": "k"}},
-		{"Grep", map[string]any{"pattern": "k", "path": f.inst}},
+		{"Grep", map[string]any{"pattern": "k", "path": repo}},
 		{"Grep", map[string]any{"pattern": "k", "path": s.Live}},
 		{"Grep", map[string]any{"pattern": "k", "path": "notes.md", "glob": "*.md"}},
 		{"Glob", map[string]any{"pattern": "**/*.md"}},
@@ -256,12 +273,11 @@ func TestGuardReadDecision_Allows(t *testing.T) {
 // Input the guard can't decide is denied.
 func TestGuardReadDecision_FailsClosed(t *testing.T) {
 	f := newReadGuardFixture(t)
-	s := f.store
-	run := func(payload, live, stores, home string) int {
-		return GuardReadDecision(strings.NewReader(payload), &strings.Builder{}, live, stores, home)
+	run := func(payload string, places ReadPlaces) int {
+		return GuardReadDecision(strings.NewReader(payload), &strings.Builder{}, &strings.Builder{}, places)
 	}
 	ok := `{"tool_name":"Read","tool_input":{"file_path":"` + filepath.Join(f.inst, "notes.md") + `"},"cwd":"` + f.inst + `"}`
-	if got := run(ok, s.Live, s.StoresRoot, s.KotoHome); got != 0 {
+	if got := run(ok, f.places); got != 0 {
 		t.Fatalf("the well-formed read = %d; want 0", got)
 	}
 	for name, payload := range map[string]string{
@@ -271,16 +287,17 @@ func TestGuardReadDecision_FailsClosed(t *testing.T) {
 		"glob no pattern":  `{"tool_name":"Glob","tool_input":{},"cwd":"` + f.inst + `"}`,
 		"other user":       `{"tool_name":"Read","tool_input":{"file_path":"~root/x"},"cwd":"` + f.inst + `"}`,
 	} {
-		if got := run(payload, s.Live, s.StoresRoot, s.KotoHome); got != 2 {
+		if got := run(payload, f.places); got != 2 {
 			t.Errorf("%s = %d; want 2", name, got)
 		}
 	}
-	for name, paths := range map[string][3]string{
-		"no store":           {"", s.StoresRoot, s.KotoHome},
-		"relative koto home": {s.Live, s.StoresRoot, "koto"},
-		"store outside root": {filepath.Join(f.home, "live"), s.StoresRoot, s.KotoHome},
+	for name, places := range map[string]ReadPlaces{
+		"no places":         {},
+		"a relative place":  {Allow: []string{f.inst, "docs"}},
+		"an unclean place":  {Allow: []string{f.inst, f.inst + "/../x"}},
+		"a relative refuse": {Allow: []string{f.inst}, Refuse: []string{"settings.json"}},
 	} {
-		if got := run(ok, paths[0], paths[1], paths[2]); got != 2 {
+		if got := run(ok, places); got != 2 {
 			t.Errorf("%s = %d; want 2", name, got)
 		}
 	}
@@ -290,39 +307,93 @@ func TestGuardReadDecision_FailsClosed(t *testing.T) {
 	}
 }
 
-// In the operator-approval posture the auto-allow hook allows Read, Glob and
-// Grep. The read guard sits beside it on the same tools and blocks with exit
-// 2 and no decision object of its own, so its deny wins over the allow for a
-// denied path, while a permitted read is left to the allow.
-func TestReadGuard_AskPostureDenyStands(t *testing.T) {
-	f := newReadGuardFixture(t)
-	inst := t.TempDir()
-	if err := ApplyDocumentSettings(inst, f.store, testDocumentPlaces(inst, f.store), "flow"); err != nil {
-		t.Fatal(err)
-	}
-	merged := readSettings(t, inst)
-	if n := countPreToolUseMatcher(t, merged, autoAllowMatcher); n != 1 {
-		t.Fatalf("ask-posture document settings hold %d auto-allow hooks; want 1", n)
-	}
-	for _, tool := range []string{"Read", "Glob", "Grep"} {
-		if !strings.Contains("|"+autoAllowMatcher+"|", "|"+tool+"|") || !strings.Contains("|"+readGuardMatcher+"|", "|"+tool+"|") {
-			t.Errorf("%s isn't on both the auto-allow and the read guard matchers", tool)
+// No hook but the read guard approves Read, Glob or Grep, so a guard that is
+// missing or can't start leaves them refused.
+func TestReadGuardIsTheOnlyApproval(t *testing.T) {
+	for _, sandbox := range []bool{true, false} {
+		inst := t.TempDir()
+		if err := ApplyReviewSettings(inst, sandbox, testReadPlaces(inst)); err != nil {
+			t.Fatal(err)
+		}
+		merged := readSettings(t, inst)
+		entries := readGuardEntries(merged)
+		if len(entries) != 1 {
+			t.Fatalf("sandbox=%v: %d read guard hooks, want 1", sandbox, len(entries))
+		}
+		if cmd := hookCommand(entries[0]); !strings.HasSuffix(cmd, failClosedWrapper) {
+			t.Errorf("the read guard hook doesn't run under the fail-closed wrapper: %q", cmd)
+		}
+		for _, raw := range preToolUseEntries(merged) {
+			entry := raw.(map[string]any)
+			matcher, _ := entry["matcher"].(string)
+			if !strings.Contains(hookCommand(entry), `"permissionDecision":"allow"`) {
+				continue
+			}
+			for _, tool := range []string{"Read", "Glob", "Grep"} {
+				if matcher == "*" || strings.Contains("|"+matcher+"|", "|"+tool+"|") {
+					t.Errorf("sandbox=%v: the hook on %q approves %s on its own", sandbox, matcher, tool)
+				}
+			}
 		}
 	}
-	entries := readGuardEntries(merged)
-	if len(entries) != 1 {
-		t.Fatalf("ask-posture document settings hold %d read guard hooks; want 1", len(entries))
+}
+
+// A place matches by its exact name, or as the same folder on disk under
+// another name; "*" stands for one name and no more.
+func TestReadPlacesCovers(t *testing.T) {
+	dir := t.TempDir()
+	real := filepath.Join(dir, "real")
+	if err := os.MkdirAll(filepath.Join(real, "sub"), 0o700); err != nil {
+		t.Fatal(err)
 	}
-	if cmd := hookCommand(entries[0]); !strings.HasSuffix(cmd, failClosedWrapper) {
-		t.Errorf("the read guard hook doesn't run under the fail-closed wrapper: %q", cmd)
+	link := filepath.Join(dir, "link")
+	if err := os.Symlink(real, link); err != nil {
+		t.Fatal(err)
 	}
-	if err := VerifyDocumentSettings(merged, inst, f.store, testDocumentPlaces(inst, f.store)); err != nil {
-		t.Fatalf("VerifyDocumentSettings: %v", err)
+	places := ReadPlaces{Allow: []string{link, "/no-such/*/results"}}
+	for target, want := range map[string]bool{
+		filepath.Join(real, "sub", "new"): true,
+		real:                              true,
+		dir:                               false,
+		filepath.Join(dir, "LINK", "x"):   false,
+		"/no-such/one/results/a":          true,
+		"/no-such/one/two/results":        false,
+		"/no-such/one/result":             false,
+		"/no-such/one":                    false,
+	} {
+		if got := places.covers(target); got != want {
+			t.Errorf("covers(%s) = %v, want %v", target, got, want)
+		}
 	}
-	if code, stderr := f.call(t, "Read", map[string]any{"file_path": filepath.Join(f.store.Decided(), "sessions", "s.jsonl")}); code != 2 || !strings.Contains(stderr, "is denied") {
-		t.Errorf("an ask-posture Read of decided/ = %d (%q); want 2 with the refusal", code, stderr)
+}
+
+// The settings files are refused by name in any case, under another name for
+// the same file, and to a Grep that would print them. Listing names is fine.
+func TestGuardReadRefusesTheSettingsFiles(t *testing.T) {
+	f := newReadGuardFixture(t)
+	settings := filepath.Join(f.inst, ".claude", "settings.json")
+	if err := os.MkdirAll(filepath.Dir(settings), 0o700); err != nil {
+		t.Fatal(err)
 	}
-	if code, _ := f.call(t, "Read", map[string]any{"file_path": filepath.Join(f.inst, "notes.md")}); code != 0 {
-		t.Errorf("an ask-posture Read inside the instance = %d; want 0", code)
+	if err := os.WriteFile(settings, []byte("{}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Link(settings, filepath.Join(f.inst, "copy.json")); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		tool  string
+		input map[string]any
+		want  int
+	}{
+		{"Read", map[string]any{"file_path": settings}, 2},
+		{"Read", map[string]any{"file_path": filepath.Join(f.inst, ".CLAUDE", "Settings.json")}, 2},
+		{"Read", map[string]any{"file_path": "copy.json"}, 2},
+		{"Grep", map[string]any{"pattern": "k", "path": filepath.Dir(settings)}, 2},
+		{"Glob", map[string]any{"pattern": ".claude/*"}, 0},
+	} {
+		if code, stderr := f.call(t, c.tool, c.input); code != c.want {
+			t.Errorf("%s %v = %d; want %d\n%s", c.tool, c.input, code, c.want, stderr)
+		}
 	}
 }

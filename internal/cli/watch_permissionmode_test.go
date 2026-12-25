@@ -152,7 +152,7 @@ func TestContinueReview_KeepsTheMode(t *testing.T) {
 // A review whose saved options don't set the mode is never woken.
 func TestContinueReview_RefusesAReviewStagedWithoutTheMode(t *testing.T) {
 	f := newWatchContinueFixture(t, false, func(f *watchContinueFixture, s *watchContinueSetup) {
-		s.Session.Respawn = withoutMode(watchReviewLaunch(f.inst, watchContinueHandle, "p", "", false, watchLaunchEnv(f.root, s.Record.ReapKey)).Passthrough)
+		s.Session.Respawn = withoutMode(watchReviewLaunch(f.inst, watchContinueHandle, "p", "", false, testReadPlaces(f.inst), watchLaunchEnv(f.root, s.Record.ReapKey)).Passthrough)
 	})
 	out, _, err := f.run(t)
 	if strings.Contains(out, "niwa watch: continued review for") || slices.Contains(f.eventLog(), "wake") {
@@ -199,7 +199,7 @@ func TestDocument_OtherKotoHomeNamesTheOneToSet(t *testing.T) {
 		prev := readSavedOptionsFunc
 		t.Cleanup(func() { readSavedOptionsFunc = prev })
 		readSavedOptionsFunc = func(string, string) ([]string, error) {
-			return watchDocumentLaunch(f.inst, decideTestHandle, "p", "", "/p", launchEnvShape{}).Passthrough, nil
+			return watchDocumentLaunch(f.inst, decideTestHandle, "p", "", "/p", f.store, testDocumentPlaces(f.inst, f.store), launchEnvShape{}).Passthrough, nil
 		}
 		t.Setenv("KOTO_HOME", t.TempDir())
 		_, attached, err := f.openDocument(t)
@@ -284,7 +284,7 @@ func TestCheckOpenContained_Review(t *testing.T) {
 		}
 	}
 	err := check(t, false, func(f *watchContinueFixture, s *watchContinueSetup) {
-		s.Session.Respawn = withoutMode(watchReviewLaunch(f.inst, watchContinueHandle, "p", "", false, watchLaunchEnv(f.root, s.Record.ReapKey)).Passthrough)
+		s.Session.Respawn = withoutMode(watchReviewLaunch(f.inst, watchContinueHandle, "p", "", false, testReadPlaces(f.inst), watchLaunchEnv(f.root, s.Record.ReapKey)).Passthrough)
 	}, nil)
 	if err == nil || !strings.Contains(err.Error(), "--permission-mode") {
 		t.Errorf("saved options without the mode: %v, want a refusal naming the flag", err)

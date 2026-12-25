@@ -214,7 +214,7 @@ func TestStageDocument_RunsOnTheReviewPath(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := watch.VerifyDocumentSettings(settings, rec.InstancePath, store, testDocumentPlaces(rec.InstancePath, store)); err != nil {
+	if err := watch.VerifyDocumentSettings(settings, rec.InstancePath, store, rec.ReadPlaces); err != nil {
 		t.Errorf("the instance settings aren't the document settings for the store: %v", err)
 	}
 	if rec.GuardPath != watch.GuardPath() {

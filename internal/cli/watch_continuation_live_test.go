@@ -274,7 +274,7 @@ func (h *liveGateHarness) launch(t *testing.T, ctx context.Context, inst, prompt
 		t.Fatalf("minting a reap key: %v", err)
 	}
 	slug = sanitizeInstanceSlug("watch-live-" + filepath.Base(inst))
-	if err := dispatchLaunch(ctx, watchReviewLaunch(inst, slug, prompt, "", sandbox, watchLaunchEnv(h.root, reapKey))); err != nil {
+	if err := dispatchLaunch(ctx, watchReviewLaunch(inst, slug, prompt, "", sandbox, testReadPlaces(inst), watchLaunchEnv(h.root, reapKey))); err != nil {
 		t.Fatalf("launching the review session: %v", err)
 	}
 	for i := 0; i < 6 && sid == "" && ctx.Err() == nil; i++ {
@@ -653,7 +653,7 @@ func (h *liveGateHarness) turnAndCheck(t *testing.T, ctx context.Context, r *liv
 	// The wake was flagless, so the options Claude Code saved for the
 	// session must still carry the launch's strictAllowlist; the next wake
 	// depends on it.
-	if err := watch.CheckReviewSavedOptions(h.savedOptions(t, r), true); err != nil {
+	if err := watch.CheckReviewSavedOptions(h.savedOptions(t, r), r.inst, true, testReadPlaces(r.inst)); err != nil {
 		t.Fatalf("after the wake of %s the saved options no longer pass the sandboxed check: %v", r.rec.ShortID, err)
 	}
 	h.report(t, "strict_allowlist_after_wake: "+r.rec.ShortID+": present")

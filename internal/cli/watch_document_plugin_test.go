@@ -556,11 +556,11 @@ func TestSessionWritableArea(t *testing.T) {
 // woken later with its saved options, and that check refuses one.
 func TestWatchDocumentLaunch_OnlyTheDocumentCarriesAPluginDir(t *testing.T) {
 	env := launchEnvShape{ReapKey: "k"}
-	review := watchReviewLaunch("/i", "s", "p", "", true, env)
+	review := watchReviewLaunch("/i", "s", "p", "", true, testReadPlaces("/i"), env)
 	if dirs := pluginDirValues(review.Passthrough); len(dirs) != 0 {
 		t.Errorf("review launch carries --plugin-dir %q", dirs)
 	}
-	doc := watchDocumentLaunch("/i", "s", "p", "", "/i/.niwa/marketplaces/wf/plugins/"+docPluginName, env)
+	doc := watchDocumentLaunch("/i", "s", "p", "", "/i/.niwa/marketplaces/wf/plugins/"+docPluginName, watch.KotoStore{}, testReadPlaces("/i"), env)
 	if dirs := pluginDirValues(doc.Passthrough); len(dirs) != 1 || dirs[0] != "/i/.niwa/marketplaces/wf/plugins/"+docPluginName {
 		t.Errorf("document launch --plugin-dir = %q", dirs)
 	}

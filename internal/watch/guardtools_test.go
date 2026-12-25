@@ -49,7 +49,7 @@ func TestNoBashWithoutTheSandbox(t *testing.T) {
 	if got := GuardToolsDecision(strings.NewReader(toolPayload(t, "Bash")), &stderr, false, false); got != 2 {
 		t.Errorf("Bash: exit %d, want 2", got)
 	}
-	if cmd := toolListCommand(false, false); !strings.Contains(cmd, " --no-bash ") {
+	if cmd := toolListCommand(false, false); !strings.Contains(cmd, " --no-bash;") {
 		t.Errorf("the hook command %q doesn't take Bash off the list", cmd)
 	}
 }
@@ -360,7 +360,7 @@ func TestGuardsRefuseAKeyInAnotherCase(t *testing.T) {
 		`"tool_name":"Glob","tool_input":{"path":"` + root + `","pattern":"` + denied + `","PATTERN":"*"}`,
 	} {
 		in := `{"cwd":"` + root + `",` + call + `}`
-		if got := GuardReadDecision(strings.NewReader(in), io.Discard, store.Live, store.StoresRoot, store.KotoHome); got != 2 {
+		if got := GuardReadDecision(strings.NewReader(in), io.Discard, io.Discard, ReadPlaces{Allow: []string{root}}); got != 2 {
 			t.Errorf("%s: exit %d, want a refusal", call, got)
 		}
 	}

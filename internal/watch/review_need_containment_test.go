@@ -53,6 +53,9 @@ func TestReviewSandbox_KotoStoreOutOfReach(t *testing.T) {
 	}
 	fsBlock, _ := sb["filesystem"].(map[string]any)
 	for k, v := range fsBlock {
+		if k == "allowRead" || k == "denyRead" {
+			continue
+		}
 		if k != "denyWrite" {
 			t.Fatalf("filesystem carries %q = %v; a review gets no write path outside its instance", k, v)
 		}

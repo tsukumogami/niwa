@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
@@ -84,8 +85,11 @@ const testRecordDigest = `{"v":1,"f":{}}`
 var testRespawn = []any{"--permission-mode", "dontAsk", "--name", "watch_acme_api_42", "--settings", `{"env":{"NIWA_REAP_KEY":"k"}}`}
 
 // testSandboxedRespawn is what a sandboxed review stage saves: its settings
-// document carries the strictAllowlist setting beside env.
-var testSandboxedRespawn = []any{"--permission-mode", "dontAsk", "--name", "watch_acme_api_42", "--strict-mcp-config", "--settings", `{"env":{"NIWA_REAP_KEY":"k"},"sandbox":{"network":{"strictAllowlist":true}}}`}
+// document carries the sandbox beside env. newSetup writes the document,
+// which names the instance, in place of the last value.
+var testSandboxedRespawn = []any{"--permission-mode", "dontAsk", "--name", "watch_acme_api_42", "--strict-mcp-config", "--settings", sandboxedSettings}
+
+const sandboxedSettings = "the sandboxed settings of the instance"
 
 // idleJob is the job state of a detached-idle review session with saved
 // options respawn.
@@ -102,8 +106,17 @@ func TestRecordContinuable(t *testing.T) {
 		if _, ok := extra["respawnFlags"]; !ok {
 			extra["respawnFlags"] = testRespawn
 		}
+		if opts, _ := extra["respawnFlags"].([]any); len(opts) > 0 && opts[len(opts)-1] == sandboxedSettings {
+			doc := watch.ReviewLaunchSettings(inst, true, nil, testReadPlaces(inst))
+			doc["env"] = map[string]string{"NIWA_REAP_KEY": "k"}
+			b, err := json.Marshal(doc)
+			if err != nil {
+				t.Fatal(err)
+			}
+			extra["respawnFlags"] = append(slices.Clone(opts[:len(opts)-1]), string(b))
+		}
 		writeJobStateFile(t, jobsDir, "aaaaaaaa", testConvID, inst, extra)
-		rec = watch.StagedRecord{SessionID: testConvID, ShortID: "aaaaaaaa", InstancePath: inst, SettingsDigest: testRecordDigest}
+		rec = watch.StagedRecord{SessionID: testConvID, ShortID: "aaaaaaaa", InstancePath: inst, SettingsDigest: testRecordDigest, ReadPlaces: testReadPlaces(inst)}
 		return jobsDir, rec
 	}
 
@@ -247,7 +260,7 @@ func TestLiveStagedSessions_ContinuableAmbiguity(t *testing.T) {
 		rec := watch.StagedRecord{
 			Handle: handle, Owner: "acme", Repo: "api", Number: 42,
 			SessionID: sid, ShortID: short, InstancePath: inst,
-			SettingsDigest: testRecordDigest,
+			SettingsDigest: testRecordDigest, ReadPlaces: testReadPlaces(inst),
 		}
 		if err := watch.SaveStagedRecord(root, rec); err != nil {
 			t.Fatal(err)
@@ -259,7 +272,7 @@ func TestLiveStagedSessions_ContinuableAmbiguity(t *testing.T) {
 	id := watch.HandledIdentity("acme", "api", 42)
 	// A record alone is continuable, so the refusal below is the ambiguity's
 	// and not a gate's.
-	if !recordContinuable(realJobs, watch.StagedRecord{SessionID: "11111111-aaaa-bbbb-cccc-dddddddddddd", ShortID: "11111111", InstancePath: inst1, SettingsDigest: testRecordDigest}, time.Now(), false, nil) {
+	if !recordContinuable(realJobs, watch.StagedRecord{SessionID: "11111111-aaaa-bbbb-cccc-dddddddddddd", ShortID: "11111111", InstancePath: inst1, SettingsDigest: testRecordDigest, ReadPlaces: testReadPlaces(inst1)}, time.Now(), false, nil) {
 		t.Fatal("precondition: each record must be continuable on its own")
 	}
 	live, continuable, err := liveStagedSessions(t.Context(), root, false)

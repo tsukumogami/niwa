@@ -1,10 +1,18 @@
 package watch
 
-import "encoding/json"
+import (
+	"encoding/json"
+	"os"
+)
 
 // testReadPlaces is the read list of a sandboxed review at inst, with nothing
-// of the machine the test runs on but the top of its file system.
+// of the machine the test runs on but the top of its file system. For an inst
+// that isn't on disk it is written out, since the list is built from folders
+// that are there.
 func testReadPlaces(inst string) *ReadPlaces {
+	if _, err := os.Stat(inst); err != nil {
+		return &ReadPlaces{Allow: []string{inst}, Refuse: []string{inst + "/.claude/settings.json"}, Closed: []string{"/home"}}
+	}
 	return mustReadPlaces(ReadPlacesInput{Instance: inst})
 }
 

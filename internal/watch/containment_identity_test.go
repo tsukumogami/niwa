@@ -15,11 +15,11 @@ import (
 var requiredHookNames = map[string][]string{
 	"no-sandbox": {
 		"tool-list", "post-guard", "session-reach deny", "session-command deny", "MCP deny", "MCP resource deny",
-		"filesystem-guard",
+		"filesystem-guard", "read-guard",
 	},
 	"sandbox": {
 		"tool-list", "post-guard", "session-reach deny", "session-command deny", "MCP deny", "MCP resource deny",
-		"egress-deny", "auto-allow", "filesystem-guard",
+		"egress-deny", "auto-allow", "filesystem-guard", "read-guard",
 	},
 }
 
@@ -37,9 +37,10 @@ var requiredHookIdentity = map[string]struct {
 	"MCP deny":             {"^mcp__", func(string, bool) string { return mcpDenyCommand() }},
 	"MCP resource deny":    {"ListMcpResourcesTool|ReadMcpResourceTool", func(string, bool) string { return mcpDenyCommand() }},
 	"egress-deny":          {"WebFetch|WebSearch", func(string, bool) string { return hookCommand(egressDenyHook()) }},
-	"auto-allow":           {"Bash|Read|Glob|Grep", func(string, bool) string { return hookCommand(autoAllowHook()) }},
+	"auto-allow":           {"Bash", func(string, bool) string { return hookCommand(autoAllowHook()) }},
 	"filesystem-guard":     {"Write|Edit|MultiEdit|NotebookEdit", func(inst string, sandbox bool) string { return fsGuardCommand(inst, sandbox, "") }},
-	"tool-list":            {"*", func(string, bool) string { return toolListCommand(false, true) }},
+	"read-guard":           {"Read|Glob|Grep", func(inst string, _ bool) string { return readGuardCommand(testReadPlaces(inst)) }},
+	"tool-list":            {"*", func(_ string, sandbox bool) string { return toolListCommand(false, sandbox) }},
 }
 
 // requiredHook is one hook a mode must carry, as the fixed lists above give it.
@@ -300,9 +301,6 @@ func TestReviewHooks_ExtraHandlerKeysCannotStandIn(t *testing.T) {
 			}
 
 			other := commandHook(h.matcher+"|Read", h.command)
-			if h.matcher == autoAllowMatcher {
-				other = commandHook("Bash|Read", h.command)
-			}
 			doc := fullReviewDoc(t, inst, mode.sandbox, h.name, other)
 			if err := VerifyReviewSettings(doc, inst, mode.sandbox, testReadPlaces(inst)); err == nil {
 				t.Errorf("%s/%s: niwa's command under matcher %q must not satisfy verification", mode.name, h.name, other["matcher"])

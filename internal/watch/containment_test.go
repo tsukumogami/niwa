@@ -18,9 +18,12 @@ import (
 // carries: the no-egress stanza with the filesystem block that denies the
 // instance's .niwa/ to Bash.
 func reviewSandboxStanza(inst string) map[string]any {
-	s := noEgressSandboxStanza()
-	s["filesystem"] = reviewFilesystemStanza(inst)
-	return s
+	return testReadPlaces(inst).sandboxStanza(inst, nil)
+}
+
+// readGuardHook is a review's read guard entry.
+func readGuardHook(inst string) map[string]any {
+	return hookEntry(readGuardMatcher, readGuardCommand(testReadPlaces(inst)))
 }
 
 // readSettings reads and parses an instance's .claude/settings.json.
@@ -203,7 +206,7 @@ func TestVerifyReviewSettings_RequiresAutoAllow(t *testing.T) {
 		"sandbox":         reviewSandboxStanza("/inst"),
 		"permissions":     sandboxedPermissions(),
 		"hooks": map[string]any{
-			"PreToolUse": []any{toolListHook(), postGuardHook(), sessionReachDenyHook(), sessionCommandDenyHook(), mcpDenyHook(), mcpResourceDenyHook(), egressDenyHook(), fsGuardHook("/inst", true, "")},
+			"PreToolUse": []any{toolListHook(), postGuardHook(), sessionReachDenyHook(), sessionCommandDenyHook(), mcpDenyHook(), mcpResourceDenyHook(), egressDenyHook(), fsGuardHook("/inst", true, ""), readGuardHook("/inst")},
 		},
 	}
 	if err := VerifyReviewSettings(doc, "/inst", true, testReadPlaces("/inst")); err == nil || !strings.Contains(err.Error(), "auto-allow") {
@@ -227,11 +230,11 @@ func TestAskPosture_PostGuardStillBlocksPosting(t *testing.T) {
 	got := readSettings(t, inst)
 
 	// The ask posture wires BOTH the post-guard (matcher "Bash") and the auto-allow
-	// (matcher "Bash|Read|Glob|Grep") as distinct entries; neither displaces the other.
+	// (on the same matcher) as distinct entries; neither displaces the other.
 	if n := countPreToolUseHook(got, postGuardMatcher, hookCommand(postGuardHook())); n != 1 {
 		t.Fatalf("post-guard hook must be present under the ask posture, got %d", n)
 	}
-	if n := countPreToolUseMatcher(t, got, autoAllowMatcher); n != 1 {
+	if n := countPreToolUseHook(got, autoAllowMatcher, hookCommand(autoAllowHook())); n != 1 {
 		t.Fatalf("auto-allow hook must be present under the ask posture, got %d", n)
 	}
 
@@ -364,8 +367,8 @@ func TestApplyReviewSettings_DedupesHooks(t *testing.T) {
 			t.Errorf("re-apply must leave the %s hook exactly once, got %d", h.name, n)
 		}
 	}
-	if n := countPreToolUseMatcher(t, got, postGuardMatcher); n != 2 {
-		t.Errorf("the Bash matcher must carry the post-guard and the session-command deny, got %d entries", n)
+	if n := countPreToolUseMatcher(t, got, postGuardMatcher); n != 3 {
+		t.Errorf("the Bash matcher must carry the post-guard, the session-command deny and the auto-allow, got %d entries", n)
 	}
 }
 
@@ -382,7 +385,7 @@ func TestVerifyReviewSettings_RequiresPostGuard(t *testing.T) {
 		"sandbox":         reviewSandboxStanza("/inst"),
 		"permissions":     sandboxedPermissions(),
 		"hooks": map[string]any{
-			"PreToolUse": []any{toolListHook(), autoAllowHook(), sessionReachDenyHook(), sessionCommandDenyHook(), mcpDenyHook(), mcpResourceDenyHook(), egressDenyHook(), fsGuardHook("/inst", true, "")},
+			"PreToolUse": []any{toolListHook(), autoAllowHook(), sessionReachDenyHook(), sessionCommandDenyHook(), mcpDenyHook(), mcpResourceDenyHook(), egressDenyHook(), fsGuardHook("/inst", true, ""), readGuardHook("/inst")},
 		},
 	}
 	if err := VerifyReviewSettings(noGuard, "/inst", true, testReadPlaces("/inst")); err == nil || !strings.Contains(err.Error(), "post-guard") {
@@ -398,16 +401,16 @@ func TestVerifyReviewSettings_RequiresEgressDeny(t *testing.T) {
 		"sandbox":         reviewSandboxStanza("/inst"),
 		"permissions":     sandboxedPermissions(),
 		"hooks": map[string]any{
-			"PreToolUse": []any{toolListHook(), autoAllowHook(), postGuardHook(), sessionReachDenyHook(), sessionCommandDenyHook(), mcpDenyHook(), mcpResourceDenyHook(), fsGuardHook("/inst", true, "")},
+			"PreToolUse": []any{toolListHook(), autoAllowHook(), postGuardHook(), sessionReachDenyHook(), sessionCommandDenyHook(), mcpDenyHook(), mcpResourceDenyHook(), fsGuardHook("/inst", true, ""), readGuardHook("/inst")},
 		},
 	}
 	if err := VerifyReviewSettings(noEgress, "/inst", true, testReadPlaces("/inst")); err == nil || !strings.Contains(err.Error(), "egress-deny") {
 		t.Errorf("missing egress-deny hook must be rejected under sandbox mode for that reason, got %v", err)
 	}
-	// With the other mode's filesystem guard, the same doc is fine in
-	// non-sandbox mode (egress-deny not required there).
+	// With the other mode's filesystem guard and tool list, the same doc is
+	// fine in non-sandbox mode (egress-deny not required there).
 	hooks := noEgress["hooks"].(map[string]any)
-	hooks["PreToolUse"] = append(hooks["PreToolUse"].([]any), fsGuardHook("/inst", false, ""))
+	hooks["PreToolUse"] = append(hooks["PreToolUse"].([]any), fsGuardHook("/inst", false, ""), hookEntry(toolListMatcher, toolListCommand(false, false)))
 	if err := VerifyReviewSettings(noEgress, "/inst", false, testReadPlaces("/inst")); err != nil {
 		t.Errorf("non-sandbox mode must not require the egress-deny hook: %v", err)
 	}
@@ -423,7 +426,7 @@ func TestVerifyReviewSettings_RequiresFSGuard(t *testing.T) {
 		"hooks": map[string]any{
 			// Has the post-guard, session-reach deny, and egress-deny hooks, but not
 			// the filesystem guard.
-			"PreToolUse": []any{toolListHook(), autoAllowHook(), postGuardHook(), sessionReachDenyHook(), sessionCommandDenyHook(), mcpDenyHook(), mcpResourceDenyHook(), egressDenyHook()},
+			"PreToolUse": []any{toolListHook(), autoAllowHook(), postGuardHook(), sessionReachDenyHook(), sessionCommandDenyHook(), mcpDenyHook(), mcpResourceDenyHook(), egressDenyHook(), readGuardHook("/inst"), hookEntry(toolListMatcher, toolListCommand(false, false))},
 		},
 	}
 	if err := VerifyReviewSettings(noFSGuard, "/inst", true, testReadPlaces("/inst")); err == nil || !strings.Contains(err.Error(), "filesystem-guard") {
@@ -444,7 +447,7 @@ func TestVerifyReviewSettings_RejectsRelaxations(t *testing.T) {
 			"sandbox":         reviewSandboxStanza("/inst"),
 			"permissions":     sandboxedPermissions(),
 			"hooks": map[string]any{
-				"PreToolUse": []any{toolListHook(), autoAllowHook(), postGuardHook(), sessionReachDenyHook(), sessionCommandDenyHook(), mcpDenyHook(), mcpResourceDenyHook(), egressDenyHook(), fsGuardHook("/inst", true, "")},
+				"PreToolUse": []any{toolListHook(), autoAllowHook(), postGuardHook(), sessionReachDenyHook(), sessionCommandDenyHook(), mcpDenyHook(), mcpResourceDenyHook(), egressDenyHook(), fsGuardHook("/inst", true, ""), readGuardHook("/inst")},
 			},
 		}
 	}
@@ -485,7 +488,7 @@ func TestVerifyReviewSettings_RejectsRelaxations(t *testing.T) {
 	noSandbox := map[string]any{
 		"disableAllHooks": false,
 		"permissions":     sandboxedPermissions(),
-		"hooks":           map[string]any{"PreToolUse": []any{toolListHook(), autoAllowHook(), postGuardHook(), sessionReachDenyHook(), sessionCommandDenyHook(), mcpDenyHook(), mcpResourceDenyHook(), egressDenyHook(), fsGuardHook("/inst", true, "")}},
+		"hooks":           map[string]any{"PreToolUse": []any{toolListHook(), autoAllowHook(), postGuardHook(), sessionReachDenyHook(), sessionCommandDenyHook(), mcpDenyHook(), mcpResourceDenyHook(), egressDenyHook(), fsGuardHook("/inst", true, ""), readGuardHook("/inst")}},
 	}
 	if err := VerifyReviewSettings(noSandbox, "/inst", true, testReadPlaces("/inst")); err == nil || !strings.Contains(err.Error(), "sandbox stanza missing") {
 		t.Errorf("missing sandbox stanza must be rejected for that reason, got %v", err)

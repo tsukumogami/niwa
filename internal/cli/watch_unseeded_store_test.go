@@ -77,7 +77,7 @@ func TestWatchOpen_SeededDocumentStoreAttaches(t *testing.T) {
 	f := setupDecide(t)
 	prev := readSavedOptionsFunc
 	readSavedOptionsFunc = func(string, string) ([]string, error) {
-		return watchDocumentLaunch(f.inst, decideTestHandle, "p", "", "/p", launchEnvShape{}).Passthrough, nil
+		return watchDocumentLaunch(f.inst, decideTestHandle, "p", "", "/p", f.store, testDocumentPlaces(f.inst, f.store), launchEnvShape{}).Passthrough, nil
 	}
 	t.Cleanup(func() { readSavedOptionsFunc = prev })
 	_, attached, err := f.openDocument(t)

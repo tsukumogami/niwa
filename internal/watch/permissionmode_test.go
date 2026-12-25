@@ -267,7 +267,7 @@ func TestReviewHooksApproveWhatTheModeWouldRefuse(t *testing.T) {
 		if !strings.Contains(cmd, tc.approve) || strings.Contains(cmd, "--ask-outside") {
 			t.Errorf("sandbox=%v: the write guard runs %q, want %s", tc.sandbox, cmd, tc.approve)
 		}
-		if n := countPreToolUseMatcher(t, got, autoAllowMatcher); n != tc.autoAllow {
+		if n := countPreToolUseHook(got, autoAllowMatcher, hookCommand(autoAllowHook())); n != tc.autoAllow {
 			t.Errorf("sandbox=%v: %d auto-allow hooks, want %d", tc.sandbox, n, tc.autoAllow)
 		}
 	}

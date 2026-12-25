@@ -33,7 +33,7 @@ var reviewToolNames = []string{
 // holding everything the given mode requires except the session-reach deny hook,
 // plus any extra PreToolUse entries.
 func reviewDocFor(sandbox bool, extra ...any) map[string]any {
-	pre := []any{postGuardHook(), sessionCommandDenyHook(), mcpDenyHook(), mcpResourceDenyHook(), toolListHook(), fsGuardHook("/inst", sandbox, "")}
+	pre := []any{postGuardHook(), sessionCommandDenyHook(), mcpDenyHook(), mcpResourceDenyHook(), hookEntry(toolListMatcher, toolListCommand(false, sandbox)), fsGuardHook("/inst", sandbox, ""), readGuardHook("/inst")}
 	perms := map[string]any{"defaultMode": "dontAsk"}
 	doc := map[string]any{"permissions": perms, "disableAllHooks": false}
 	if sandbox {
@@ -436,7 +436,7 @@ func TestExistingReviewMatchersUnchanged(t *testing.T) {
 		{"egressDenyMatcher", egressDenyMatcher, "WebFetch|WebSearch"},
 		{"fsGuardMatcher", fsGuardMatcher, "Write|Edit|MultiEdit|NotebookEdit"},
 		{"postGuardMatcher", postGuardMatcher, "Bash"},
-		{"autoAllowMatcher", autoAllowMatcher, "Bash|Read|Glob|Grep"},
+		{"autoAllowMatcher", autoAllowMatcher, "Bash"},
 	} {
 		if c.got != c.want {
 			t.Errorf("%s = %q, want %q", c.name, c.got, c.want)

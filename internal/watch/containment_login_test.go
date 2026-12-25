@@ -195,7 +195,14 @@ func buildNiwa(t *testing.T) string {
 // does, checks them, and returns the command of the one hook that names tool.
 func stagedFileGuard(t *testing.T, inst string, sandbox bool) func(tool string) string {
 	t.Helper()
-	if err := watch.ApplyReviewSettings(inst, sandbox, testReadPlaces(inst)); err != nil {
+	places, err := watch.NewReadPlaces(watch.ReadPlacesInput{
+		Instance: inst, WorkspaceRoot: "/no-such-home/ws", Home: "/no-such-home",
+		Sandbox: true, Getenv: func(string) string { return "" },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := watch.ApplyReviewSettings(inst, sandbox, places); err != nil {
 		t.Fatal(err)
 	}
 	data, err := os.ReadFile(filepath.Join(inst, ".claude", "settings.json"))
@@ -206,7 +213,7 @@ func stagedFileGuard(t *testing.T, inst string, sandbox bool) func(tool string) 
 	if err := json.Unmarshal(data, &merged); err != nil {
 		t.Fatal(err)
 	}
-	if err := watch.VerifyReviewSettings(merged, inst, sandbox, testReadPlaces(inst)); err != nil {
+	if err := watch.VerifyReviewSettings(merged, inst, sandbox, places); err != nil {
 		t.Fatalf("review settings don't verify: %v", err)
 	}
 	var settings struct {

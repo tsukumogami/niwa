@@ -3,6 +3,7 @@ package cli
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -50,10 +51,29 @@ const (
 	// [session.dispatch_env]. A fresh stage mints its key from the pinned
 	// random source.
 	watchCharStageSettings = `{"env":{"NIWA_REAP_KEY":"abababab-abab-4bab-abab-abababababab","KOTO_WAKE_WATCHER":"niwa","KOTO_WAKE_WATCHER_ON":"<home>/.niwa/wake/on"}}`
-	// A sandboxed stage's document adds the strictAllowlist setting, so a
-	// request to a host off the allowlist is refused rather than asked about.
-	watchCharSandboxedStageSettings = `{"env":{"NIWA_REAP_KEY":"abababab-abab-4bab-abab-abababababab","KOTO_WAKE_WATCHER":"niwa","KOTO_WAKE_WATCHER_ON":"<home>/.niwa/wake/on"},"sandbox":{"network":{"strictAllowlist":true}}}`
+	// A sandboxed stage's document adds the sandbox, which names the
+	// instance: sandboxedStageSettings writes it in place of this.
+	watchCharSandboxedStageSettings = "<sandboxed settings>"
 )
+
+// sandboxedStageSettings is the settings document of a sandboxed stage at
+// inst, with the home shown as <home>. The sandbox block is the one the staged
+// settings hold, with strictAllowlist, so a request to a host off the
+// allowlist is refused rather than asked about.
+func sandboxedStageSettings(t *testing.T, inst, home string, places *watch.ReadPlaces) string {
+	t.Helper()
+	doc := watch.ReviewLaunchSettings(inst, true, nil, places)
+	network, _ := doc["sandbox"].(map[string]any)["network"].(map[string]any)
+	if network["strictAllowlist"] != true {
+		t.Errorf("the sandbox lacks strictAllowlist: %v", network)
+	}
+	b, err := json.Marshal(doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	env := strings.TrimSuffix(watchCharStageSettings, "}")
+	return env + "," + strings.ReplaceAll(strings.TrimPrefix(string(b), "{"), home, "<home>")
+}
 
 var watchCharPR = github.PRRef{Owner: "acme", Repo: "widget", Number: 7, URL: watchCharPRURL}
 
@@ -196,6 +216,9 @@ func setupWatchCharEnv(t *testing.T) (root, home string) {
 	t.Setenv("CODEX_HOME", "")
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, "xdg"))
 	root = setupDispatchWorkspace(t)
+	prev := goBuildDirsFunc
+	goBuildDirsFunc = func(context.Context) []string { return nil }
+	t.Cleanup(func() { goBuildDirsFunc = prev })
 	return root, home
 }
 
@@ -319,6 +342,10 @@ func TestWatchCharacterization_StageReview(t *testing.T) {
 				t.Fatalf("launches = %d, want 1", len(fakes.launches))
 			}
 			launch := fakes.launches[0]
+			if tc.plan.sandbox {
+				inst := fakes.provisioned.path
+				tc.wantPassthrough[len(tc.wantPassthrough)-1] = sandboxedStageSettings(t, inst, home, recordedPlaces(t, inst))
+			}
 			if got := homeAsPlaceholder(launch.Passthrough, home); !reflect.DeepEqual(got, tc.wantPassthrough) {
 				t.Errorf("passthrough = %q, want %q", launch.Passthrough, tc.wantPassthrough)
 			}

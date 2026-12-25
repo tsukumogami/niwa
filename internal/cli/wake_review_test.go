@@ -353,7 +353,7 @@ func TestWakeReviewStagedWithoutTheModeIsHeld(t *testing.T) {
 		t.Run(fmt.Sprintf("sandbox=%v", sandbox), func(t *testing.T) {
 			var saved []string
 			f := newReviewWakeFixture(t, sandbox, func(f *watchContinueFixture, s *watchContinueSetup) {
-				launch := watchReviewLaunch(f.inst, watchContinueHandle, "p", "", sandbox, watchLaunchEnv(f.root, s.Record.ReapKey)).Passthrough
+				launch := watchReviewLaunch(f.inst, watchContinueHandle, "p", "", sandbox, testReadPlaces(f.inst), watchLaunchEnv(f.root, s.Record.ReapKey)).Passthrough
 				saved = withoutMode(launch)
 				if len(saved) != len(launch)-2 {
 					t.Fatalf("launch options %q name no permission mode", launch)

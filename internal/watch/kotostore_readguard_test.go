@@ -1,6 +1,7 @@
 package watch
 
 import (
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -22,9 +23,8 @@ func readGuardEntries(merged map[string]any) []map[string]any {
 }
 
 // A document session's settings carry the read guard hook on Read, Glob and
-// Grep, naming the developer's koto home, the stores root and the handle's
-// live/ directory; the settings check refuses settings
-// without it; and a review's settings don't carry it.
+// Grep, naming the instance and the handle's live/ directory as places and no
+// folder above them; the settings check refuses settings without it.
 func TestApplyDocumentSettings_ReadGuardHook(t *testing.T) {
 	inst := t.TempDir()
 	store := testKotoStore(t)
@@ -38,12 +38,17 @@ func TestApplyDocumentSettings_ReadGuardHook(t *testing.T) {
 	}
 	cmd := hookCommand(entries[0])
 	for _, want := range []string{
-		"--koto-home " + shellQuote(store.KotoHome),
-		"--stores-root " + shellQuote(store.StoresRoot),
-		"--store " + shellQuote(store.Live),
+		"--allow " + shellQuote(inst),
+		"--allow " + shellQuote(store.Live),
+		"--refuse " + shellQuote(filepath.Join(inst, ".claude", "settings.json")),
 	} {
 		if !strings.Contains(cmd, want) {
 			t.Errorf("the read guard hook %q lacks %q", cmd, want)
+		}
+	}
+	for _, not := range []string{store.KotoHome, store.StoresRoot, store.Dir(), filepath.Dir(inst)} {
+		if strings.Contains(cmd, "--allow "+shellQuote(not)+" ") {
+			t.Errorf("the read guard hook %q opens %s", cmd, not)
 		}
 	}
 
@@ -60,13 +65,5 @@ func TestApplyDocumentSettings_ReadGuardHook(t *testing.T) {
 	hooks["PreToolUse"] = kept
 	if err := VerifyDocumentSettings(merged, inst, store, testDocumentPlaces(inst, store)); err == nil || !strings.Contains(err.Error(), "read-guard") {
 		t.Errorf("err = %v, want one naming read-guard", err)
-	}
-
-	review := t.TempDir()
-	if err := ApplyReviewSettings(review, true, testReadPlaces(review)); err != nil {
-		t.Fatal(err)
-	}
-	if got := readGuardEntries(readSettings(t, review)); len(got) != 0 {
-		t.Errorf("a review's settings carry the read guard hook: %v", got)
 	}
 }

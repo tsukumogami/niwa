@@ -212,6 +212,7 @@ func setupDecide(t *testing.T) *watchDecideFixture {
 		SettingsDigest: digest, Kind: watch.RecordKindDocument, Path: "docs/briefs/BRIEF-alpha.md",
 		Commit: "abc1234def", Topic: "briefs-alpha", KotoRoot: store.Dir(),
 		StagedSession: "niwa-staged-" + decideTestHandle, Launched: true,
+		ReadPlaces: testDocumentPlaces(f.inst, store),
 	}
 	if err := watch.SaveStagedRecord(root, f.rec); err != nil {
 		t.Fatal(err)

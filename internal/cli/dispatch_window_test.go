@@ -10,6 +10,7 @@ import (
 
 	"github.com/tsukumogami/niwa/internal/agent"
 	"github.com/tsukumogami/niwa/internal/config"
+	"github.com/tsukumogami/niwa/internal/watch"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -254,7 +255,8 @@ func TestDispatchDefaultProfileSkippedForCodex(t *testing.T) {
 // window, and never takes a default profile.
 func TestWatchLaunchDropsInheritedWindow(t *testing.T) {
 	t.Setenv(windowEnv, inheritedWindow)
-	req := watchLaunchRequest(t.TempDir(), "review it", nil, true, launchEnvShape{ReapKey: "watch-reap-key"})
+	inst := t.TempDir()
+	req := watchLaunchRequest(inst, "review it", nil, watch.ReviewLaunchSettings(inst, true, nil, testReadPlaces(inst)), launchEnvShape{ReapKey: "watch-reap-key"})
 	if v, ok := envLookup(req.Env, windowEnv); ok {
 		t.Errorf("the review inherited %s=%s", windowEnv, v)
 	}

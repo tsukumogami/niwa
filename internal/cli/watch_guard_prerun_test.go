@@ -126,7 +126,6 @@ type guardCall struct {
 
 func guardCalls(t *testing.T, h guardHost) map[string]guardCall {
 	t.Helper()
-	stores := filepath.Join(h.home, "stores")
 	kotoHome := filepath.Join(h.home, ".koto")
 	return map[string]guardCall{
 		"guard-fs": {
@@ -135,7 +134,7 @@ func guardCalls(t *testing.T, h guardHost) map[string]guardCall {
 			allows:  h.payload(t, "Write", map[string]string{"file_path": filepath.Join(h.inst, "inside.txt")}),
 		},
 		"guard-read": {
-			args:    []string{"--store", filepath.Join(stores, "one", "live"), "--stores-root", stores, "--koto-home", kotoHome},
+			args:    []string{"--allow", h.inst, "--refuse", filepath.Join(h.inst, ".claude", "settings.json")},
 			refused: h.payload(t, "Read", map[string]string{"file_path": filepath.Join(kotoHome, "config.toml")}),
 			allows:  h.payload(t, "Read", map[string]string{"file_path": filepath.Join(h.inst, "inside.txt")}),
 		},

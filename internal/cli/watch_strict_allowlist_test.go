@@ -28,7 +28,8 @@ func reviewLaunchSettingsDoc(t *testing.T, passthrough []string) map[string]any 
 // launch tells Claude Code to refuse a host off the allowlist rather than ask
 // about it, and that an unsandboxed launch carries no sandbox key.
 func TestWatchReviewLaunchCarriesStrictAllowlist(t *testing.T) {
-	sandboxed := watchReviewLaunch(t.TempDir(), "slug", "p", "", true, launchEnvShape{ReapKey: "k"})
+	inst := t.TempDir()
+	sandboxed := watchReviewLaunch(inst, "slug", "p", "", true, testReadPlaces(inst), launchEnvShape{ReapKey: "k"})
 	doc := reviewLaunchSettingsDoc(t, sandboxed.Passthrough)
 	if doc == nil {
 		t.Fatalf("sandboxed review launch carries no --settings document, so Claude Code falls back to asking about an unlisted host")
@@ -39,7 +40,7 @@ func TestWatchReviewLaunchCarriesStrictAllowlist(t *testing.T) {
 		t.Fatalf("sandboxed review launch settings lack sandbox.network.strictAllowlist=true (got %v), so Claude Code falls back to asking about an unlisted host", network["strictAllowlist"])
 	}
 
-	unsandboxed := watchReviewLaunch(t.TempDir(), "slug", "p", "", false, launchEnvShape{ReapKey: "k"})
+	unsandboxed := watchReviewLaunch(inst, "slug", "p", "", false, testReadPlaces(inst), launchEnvShape{ReapKey: "k"})
 	if doc := reviewLaunchSettingsDoc(t, unsandboxed.Passthrough); doc != nil {
 		if _, ok := doc["sandbox"]; ok {
 			t.Fatalf("unsandboxed review launch settings carry a sandbox key; only a sandboxed launch should refuse instead of asking about an unlisted host")
