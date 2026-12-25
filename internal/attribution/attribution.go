@@ -17,7 +17,8 @@ type Kind string
 
 const (
 	// Person: every ancestor was read, none is an agent, and the process has
-	// a controlling terminal.
+	// a controlling terminal. For a launch or a grant change, whose default
+	// is the person, no agent was detected, and Evidence says what was missing.
 	Person Kind = "person"
 	// Agent: the caller runs in an agent session. Session names it when its
 	// caller key identified it.

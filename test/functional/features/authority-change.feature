@@ -1,9 +1,9 @@
 Feature: niwa authority change adds an authority to a running session and tells it
-  A person at a terminal adds an authority to a dispatched session while it
-  runs. The change is written to both copies of the session's authority
+  A person adds an authority to a dispatched session while it runs, from a
+  terminal or through a program that has none. The change is written to both copies of the session's authority
   record, the check reads it on its next call, and the same session is woken
-  once with a notice of it. A caller niwa can't place as a person changes
-  nothing.
+  once with a notice of it. An agent session niwa can't match to one it
+  dispatched changes nothing.
 
   Background:
     Given a clean niwa environment
@@ -38,6 +38,20 @@ Feature: niwa authority change adds an authority to a running session and tells 
     Then the exit code is 0
     And the worker's transcript ends with "FOLLOW-UP-ONE"
     And the worker's authority record has noticed equal to its history length
+
+  @critical
+  Scenario: a program with no terminal narrows a session's grant and widens it again
+    When I run the change "niwa authority change --session {session} --remove merge-pr" with no controlling terminal
+    Then the exit code is 0
+    And the output contains "removed merge-pr"
+    When I run the check "niwa authority check --session {session} -C {instance} --point merge-pr"
+    Then the output contains "point merge-pr: decider person"
+    When I run the change "niwa authority change --session {session} --add close-issue" with no controlling terminal
+    Then the exit code is 0
+    And the output contains "added close-issue"
+    When I run the check "niwa authority check --session {session} -C {instance} --point close-issue"
+    Then the output contains "point close-issue: decider session"
+    And the worker's authority record holds 2 changes by a person with no terminal
 
   Scenario: an agent session with no caller key is refused and nothing changes
     Given I note the worker's authority records

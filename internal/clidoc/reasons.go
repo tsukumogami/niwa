@@ -119,11 +119,11 @@ const (
 )
 
 // ReasonCallerUnplaced is the reason a command that places its caller (niwa
-// mode set, niwa wait clear, niwa retire and niwa authority change) gives
-// when niwa can't place it: nothing marks it an agent, but an ancestor
-// couldn't be read or it has no controlling terminal. niwa authority change
-// gives it for every caller it can place neither as a person nor as a
-// session its caller key identifies. niwa watch review open and edit give it
+// mode set, niwa wait clear and niwa retire among them) gives when niwa can't
+// place it: nothing marks it an agent, but an ancestor couldn't be read or it
+// has no controlling terminal. niwa authority change and niwa dispatch
+// --pass-on give it only for an agent session niwa can't match to one it
+// dispatched. niwa watch review open and edit give it
 // for an agent session they can't identify, and let a caller through whose
 // one mark is having no terminal.
 const ReasonCallerUnplaced = "caller-unplaced"
@@ -140,7 +140,7 @@ const (
 
 // ReasonPersonOnly is the reason niwa dispatch --pass-on and niwa authority
 // change --add-pass-on give a dispatched session asking to give the pass-on
-// right: only a person at a terminal gives it. niwa authority change checks
+// right: only a person gives it. niwa authority change checks
 // it after self-change and not-dispatcher and before the three bounds.
 const ReasonPersonOnly = "person-only"
 
@@ -212,7 +212,7 @@ var reasons = []Reason{
 	{"hooks-missing", "The session can only be continued in a directory, such as a worktree, where the PreToolUse hooks the workspace configuration declares aren't all in force, or where its settings can't be read to tell; detail names the directory, what is missing and what installs it."},
 	{"dir-not-trusted", "The session can only be continued in a directory, such as a worktree, that Claude Code won't start in, since its user configuration trusts neither that directory nor the repository it belongs to; detail names the directory and what gets it trusted."},
 	{"job-entry-gone", "Claude Code no longer lists the session."},
-	{"state-unknown", "niwa can't tell what state the session is in. For cleanup and retire, this includes a target no readable record names while a session record in the workspace can't be read or parsed: the damaged record may name it."},
+	{"state-unknown", "niwa can't tell what state the session is in. For cleanup and retire, this includes a target no readable record names while a session record in the workspace can't be read or parsed: the damaged record may name it. The wake pass also refuses a session with this word, and stops nothing, while its state file is damaged or from a newer niwa; the line it prints then names the file, and the session watcher guide says what repairs it."},
 	{"held-for-person", "The session set a hold with niwa wait set; retask leaves it alone until the hold is lifted."},
 	{"hold-unreadable", "The session has a hold record that is there but can't be read, so retask can't tell whether it asked not to be woken."},
 	{"busy", "The worker is in the middle of a turn."},
@@ -283,14 +283,14 @@ var reasons = []Reason{
 	{ReasonHasDependants, "Sessions this one dispatched are still listed, so it hands its question up instead of holding."},
 	{ReasonReasonInvalid, "The hold's reason is empty, over 512 bytes, or holds a control, line-break or format character."},
 	{ReasonSessionContext, "An agent session named a session outside its dispatch subtree: not itself and not one it dispatched, directly or through the sessions it dispatched; for niwa retire, also an agent that asked for --override-not-over, which only a person may give; for niwa destroy and niwa reset, an agent session that named an instance one of whose sessions is outside its subtree, or for niwa destroy the whole workspace, which only a person destroys; for niwa kept clear, an agent session that named an entry not yet due, which only a person clears."},
-	{ReasonCallerUnplaced, "niwa can't place the caller: nothing marks it an agent, but an ancestor couldn't be read or it has no controlling terminal, so the act is refused; for niwa authority change and niwa dispatch --pass-on, any caller niwa can place neither as a person at a terminal nor as a dispatched session its caller key identifies; for niwa destroy and niwa reset, a caller whose one mark is that it has no terminal goes through as a person instead when the account's ~/.config/niwa/config.toml lists the command in [global] unattended_person_commands and neither HOME nor XDG_CONFIG_HOME names a directory elsewhere, and the refusal names that key; for niwa watch review open and edit, a caller that runs in an agent session, or may, and that niwa can't identify, such as an interactive chat at the workspace root or a Codex chat, while a program whose one mark is that it has no terminal goes through."},
+	{ReasonCallerUnplaced, "niwa can't place the caller: nothing marks it an agent, but an ancestor couldn't be read or it has no controlling terminal, so the act is refused; for niwa authority change and niwa dispatch --pass-on, only an agent session niwa can't match to one it dispatched, since a caller with no agent detected is a person there, with a terminal or without; for niwa destroy and niwa reset, a caller whose one mark is that it has no terminal goes through as a person instead when the account's ~/.config/niwa/config.toml lists the command in [global] unattended_person_commands and neither HOME nor XDG_CONFIG_HOME names a directory elsewhere, and the refusal names that key; for niwa watch review open and edit, a caller that runs in an agent session, or may, and that niwa can't identify, such as an interactive chat at the workspace root or a Codex chat, while a program whose one mark is that it has no terminal goes through."},
 	{ReasonTargetUnusable, "The session has no authority record niwa authority change can change: its records name no usable dispatch id or instance, the workspace root's copy is missing, unreadable or malformed, a later niwa wrote it, or the change would take it past the size limit; nothing changed."},
 	{ReasonSelfChange, "A session asked niwa authority change to change its own authority, adding or removing alike; nothing changed."},
 	{ReasonNotDispatcher, "A session asked niwa authority change to change a session it didn't dispatch directly, as the parent dispatch id in the target's record at the workspace root names it: a grandchild, a sibling's child or a session a person started; nothing changed."},
 	{ReasonPastCeiling, "niwa authority change was asked to add an authority outside the workspace's grant ceiling, or to move a session to a level wider than the level ceiling; the detail names each and the ceiling's source, and nothing changed."},
 	{ReasonPastChanger, "A dispatcher session asked niwa authority change to add an authority it doesn't hold, or to move its child to a level wider than its own; the detail names each, and nothing changed."},
 	{ReasonPastDispatcher, "niwa authority change was asked to add an authority the target's dispatcher doesn't hold, or to move it to a level wider than that dispatcher's, or past the root share for a session no other session dispatched; or niwa dispatch --pass-on or niwa authority change --add-pass-on was asked to give a pass-on right the dispatcher (or the root share) doesn't hold; the detail names the dispatcher's session, and nothing changed or launched."},
-	{ReasonPersonOnly, "A session asked to give the pass-on right, which only a person at a terminal gives; nothing was written or launched."},
+	{ReasonPersonOnly, "A session asked to give the pass-on right, which only a person gives; nothing was written or launched."},
 	{ReasonPersonTurnRequired, "No command gives it now. An earlier niwa mode set gave it for a switch to interactive inside a session in a turn niwa couldn't tell a person typed; it stays in the set so documents from that niwa still parse."},
 	{ReasonPersonSet, "An agent tried to release what a person asked for: to switch a session to auto off an interactive mode a person asked for, or to lift a hold a person asked for. A mode or hold with no record of who set it reads as a person's. Only a person can release it."},
 

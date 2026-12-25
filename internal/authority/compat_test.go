@@ -11,6 +11,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tsukumogami/niwa/internal/attribution"
+
 	// The reader of niwa v0.56.0, the release before niwa authority
 	// change: that tag's internal/authority, copied unchanged (see the
 	// directory's frozen.go for the commit).
@@ -251,7 +253,7 @@ func compatRequest(r *rand.Rand, rec Record, p Policy, cap *DispatcherCap) Chang
 }
 
 func TestFrozenReaderReadsChangedRecordsAsNoWider(t *testing.T) {
-	by := []Actor{personAtTerminal, {Kind: ActorSession, SessionID: "session_abc-123", DispatchID: testParentID, Via: ViaCallerKey}}
+	by := []Actor{personAtTerminal, {Kind: ActorSession, SessionID: "session_abc-123", DispatchID: testParentID, Via: ViaCallerKey}, personNoTerminal}
 	for seed := uint64(1); seed <= 400; seed++ {
 		r := rand.New(rand.NewPCG(seed, 0x6e697761))
 		rec := compatBase(r)
@@ -261,7 +263,7 @@ func TestFrozenReaderReadsChangedRecordsAsNoWider(t *testing.T) {
 			p0, cap0 := compatPolicy(r), compatCap(r)
 			req := compatRequest(r, rec, p0, cap0)
 			at = at.Add(time.Minute)
-			if _, err := Apply(&rec, req, at, by[r.IntN(2)]); err != nil {
+			if _, err := Apply(&rec, req, at, by[r.IntN(len(by))]); err != nil {
 				if errors.Is(err, ErrNoChange) {
 					continue
 				}
@@ -461,7 +463,7 @@ func sameButGrantReasons(t *testing.T, older, current []byte) bool {
 // entry gets: a dispatcher session with the longest id, every authority
 // added or removed, a level move, and a reason of MaxReasonRunes characters
 // that each encode as six bytes (U+2028, which JSON always escapes).
-func widestRecord(t *testing.T) Record {
+func widestRecord(t *testing.T, by Actor) Record {
 	t.Helper()
 	rec := goldenRecord()
 	rec.Roles = []string{strings.Repeat("r", 32), strings.Repeat("s", 32)}
@@ -469,7 +471,6 @@ func widestRecord(t *testing.T) Record {
 	if !ValidReason(reason) {
 		t.Fatal("the widest reason isn't a valid one")
 	}
-	by := Actor{Kind: ActorSession, SessionID: strings.Repeat("s", MaxSessionIDLen), DispatchID: testParentID, Via: ViaCallerKey}
 	all := Authorities()
 	for i := 0; i < MaxHistory+8; i++ {
 		req := ChangeRequest{Reason: reason}
@@ -493,8 +494,21 @@ func widestRecord(t *testing.T) Record {
 	return rec
 }
 
+// widestActors are the widest changers of each kind. An evidence phrase is
+// at most attribution.MaxEvidenceBytes, and JSON writes each "<" in six.
+var widestActors = map[string]Actor{
+	"a session":             {Kind: ActorSession, SessionID: strings.Repeat("s", MaxSessionIDLen), DispatchID: testParentID, Via: ViaCallerKey},
+	"a person, no terminal": {Kind: ActorPerson, Via: ViaNoTerminal, Evidence: strings.Repeat("<", attribution.MaxEvidenceBytes)},
+}
+
 func TestTheWidestHistoryFitsTheRecordLimit(t *testing.T) {
-	b := marshalRecord(t, widestRecord(t))
+	for name, by := range widestActors {
+		t.Run(name, func(t *testing.T) { widestHistoryFits(t, by) })
+	}
+}
+
+func widestHistoryFits(t *testing.T, by Actor) {
+	b := marshalRecord(t, widestRecord(t, by))
 	// The stored file is the document and a closing newline.
 	if size := len(b) + 1; size > MaxRecordBytes {
 		t.Fatalf("the widest record is %d bytes, past the %d-byte limit", size, MaxRecordBytes)

@@ -428,42 +428,24 @@ func TestDispatchModeCap_ChangedIDInsideAnotherInstance(t *testing.T) {
 	}
 }
 
-// With no terminal niwa can't tell a scheduled job from a process an agent
-// detached, so its mode is unknown, and the line names the setting that makes
-// a listed account's jobs a person's.
-func TestDispatchModeCap_NoTerminal(t *testing.T) {
-	resetParentFrom(t)
-	_, f := authorityWorkspace(t, r8aExample, hostModeTOML("bypassPermissions"))
-	plainTerminalEnv(t)
-	noTerminal(t)
-	var pass []string
-	captureLaunchPassthrough(f, &pass)
-	_, stderr, err := runDispatchCmd(t, "do a thing")
-	if err != nil {
-		t.Fatalf("%v\n%s", err, stderr)
-	}
-	if mode := argvMode(t, pass); mode != "default" || len(capLines(stderr)) != 1 {
-		t.Fatalf("a job with no terminal launched a worker in %q\n%s", mode, stderr)
-	}
-	requireAll(t, capLines(stderr)[0], "no controlling terminal", "unattended_person_commands")
-}
-
-// default is what a caller with no terminal is held to, so asking for it by
-// name is no refusal.
-func TestDispatchModeCap_NoTerminalMayAskForDefault(t *testing.T) {
-	resetParentFrom(t)
-	_, f := authorityWorkspace(t, r8aExample, hostModeTOML("bypassPermissions"))
-	plainTerminalEnv(t)
-	noTerminal(t)
-	dispatchPermissionMode = "default"
-	var pass []string
-	captureLaunchPassthrough(f, &pass)
-	_, stderr, err := runDispatchCmd(t, "do a thing")
-	if err != nil {
-		t.Fatalf("--permission-mode default was refused: %v\n%s", err, stderr)
-	}
-	if mode := argvMode(t, pass); mode != "default" || len(capLines(stderr)) != 0 {
-		t.Errorf("the worker launched in %q\n%s", mode, stderr)
+// A caller with no terminal is the person's, so its worker takes the
+// machine's setting, and one asked for by name is taken as from a terminal.
+func TestDispatchModeCap_NoTerminalIsThePersons(t *testing.T) {
+	for asked, want := range map[string]string{"": "bypassPermissions", "acceptEdits": "acceptEdits"} {
+		resetParentFrom(t)
+		_, f := authorityWorkspace(t, r8aExample, hostModeTOML("bypassPermissions"))
+		plainTerminalEnv(t)
+		noTerminal(t)
+		dispatchPermissionMode = asked
+		var pass []string
+		captureLaunchPassthrough(f, &pass)
+		_, stderr, err := runDispatchCmd(t, "do a thing")
+		if err != nil {
+			t.Fatalf("%v\n%s", err, stderr)
+		}
+		if mode := argvMode(t, pass); mode != want || len(capLines(stderr)) != 0 || len(noLimitLines(stderr)) != 0 {
+			t.Errorf("asked for %q, the worker launched in %q, want %s and no line\n%s", asked, mode, want, stderr)
+		}
 	}
 }
 
@@ -669,8 +651,9 @@ func TestDispatchModeCap_NoModeStaysUnsetWithoutADispatcher(t *testing.T) {
 		"a chat in a dispatched instance":     {func(w *chatWorld) { w.record(chatPID, chatSession, "interactive", w.dispatched(w.root), "") }, "default", 0},
 		"a caller with no terminal": {func(w *chatWorld) {
 			plainTerminalEnv(w.t)
+			w.t.Cleanup(callerplace.StubAncestry(func() callerplace.AncestryVerdict { return noAgentAbove }))
 			noTerminal(w.t)
-		}, "default", 0},
+		}, "", 0},
 	} {
 		t.Run(name, func(t *testing.T) {
 			w := newChatWorld(t)

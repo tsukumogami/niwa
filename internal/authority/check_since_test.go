@@ -169,7 +169,7 @@ func TestCheckSinceTrimmedHistory(t *testing.T) {
 // a since-when for every held authority, and the frozen v0.56.0 reader still
 // reads both.
 func TestCheckSinceReadsTheWidestAndARestoredRecord(t *testing.T) {
-	rec := widestRecord(t)
+	rec := widestRecord(t, widestActors["a session"])
 	b := marshalRecord(t, rec)
 	// A restore copies the root copy's bytes unchanged, so the restored
 	// record is these bytes read back.

@@ -2,10 +2,8 @@ package callerplace
 
 import (
 	"os"
-	"sort"
 
 	"github.com/tsukumogami/niwa/internal/attribution"
-	"github.com/tsukumogami/niwa/internal/config"
 )
 
 // The evidence phrases Place records, and the one Narrow does. None holds a
@@ -44,23 +42,12 @@ func Terminal() bool { return terminal() }
 //
 // Unsetting variables leaves an agent an agent, since the walk reads the
 // ancestors rather than the caller's own environment.
+//
+// niwa dispatch and niwa authority change ask Find and WhoseAct instead, whose
+// default is the person.
 func Place(root string) attribution.Attribution {
-	if key, ok := lookupEnv(config.CallerKeyEnv); ok {
-		if id, _ := KeySession(root, key); id != "" {
-			return attribution.Attribution{Kind: attribution.Agent, Session: id, Evidence: EvidenceCallerKey}
-		}
-		return attribution.Attribution{Kind: attribution.Agent, Evidence: EvidenceUnmatchedKey}
-	}
-	sig := processSignals()
-	names := make([]string, 0, len(sig.envNames))
-	for n := range sig.envNames {
-		names = append(names, n)
-	}
-	sort.Strings(names)
-	for _, n := range names {
-		if _, ok := lookupEnv(n); ok {
-			return attribution.Attribution{Kind: attribution.Agent, Evidence: n + evidenceOwnVariableIsSet}
-		}
+	if a, ok := agentVariable(root, lookupEnv); ok {
+		return a
 	}
 	switch anc := Ancestry(); anc.Verdict {
 	case AncestryAgent:
