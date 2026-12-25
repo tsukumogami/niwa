@@ -154,10 +154,11 @@ a version of the default branch the remote has since replaced. When the remote
 can't be asked, or can't send what the mirror lacks, the instance stays.
 
 niwa reads the copied history through to its first commit before it uses it. If
-anything is missing or damaged, or the work on this host takes longer than 6
-seconds, niwa drops the copy and fetches the whole history from the remote, as
-it does for a repo with no mirror. The time spent on the copy is lost then, and
-on a slow connection the check can run out of time, which keeps the instance.
+anything is missing or damaged, or the work on this host takes longer than 8
+seconds (for all of an instance's repos together when a reap pass checks it),
+niwa drops the copy and fetches the whole history from the remote, as it does
+for a repo with no mirror. The time spent on the copy is lost then, and on a
+slow connection the check can run out of time, which keeps the instance.
 
 ### Having a broken mirror rebuilt
 

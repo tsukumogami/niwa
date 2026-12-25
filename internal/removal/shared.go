@@ -168,11 +168,14 @@ func (e *Env) ancestryStore(ctx context.Context, answers []proofAnswer) (st *sto
 }
 
 // withContentStore runs use on a store holding each answer's default-branch
-// history (wants[i] for answers[i]), fetched from that answer's URL, and
-// nothing else. The kept store is held for the whole of use and put back
-// after it; a store fetched now is kept for later units only when every
-// fetch succeeded. errs gains a remote's fetch failure as before. failed is
-// set when the store couldn't be had at all, with the reason in errs.
+// history (wants[i] for answers[i]), from the workspace's mirror and that
+// answer's URL. One filled from a mirror that was behind also has the history
+// of the mirror's own default branch, so a commit being in the store proves
+// nothing; only what wants reach counts. The kept store is held for the whole
+// of use and put back after it; a store fetched now is kept for later units
+// only when every fetch succeeded. errs gains a remote's fetch failure as
+// before. failed is set when the store couldn't be had at all, with the
+// reason in errs.
 func (e *Env) withContentStore(ctx context.Context, answers []proofAnswer, wants [][]string, errs *[]string, use func(cst *store)) (failed bool) {
 	parts := make([]fetchPart, 0, len(answers))
 	for i, a := range answers {

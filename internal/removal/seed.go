@@ -5,8 +5,10 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/tsukumogami/niwa/internal/mirror"
@@ -19,9 +21,10 @@ import (
 // The mirror saves the download and answers nothing. It keeps branches the
 // remote has deleted and history the remote has rewritten, so an object being
 // in it, or in a store filled from it, says nothing about the remote. What
-// is copied starts from the ids the remote listed in this pass, and what
-// counts as held is still decided from those ids alone, by what they reach
-// (held.go).
+// is copied is the history of the ids the remote listed in this pass and,
+// when the mirror lacks one of them, of the mirror's own default branch, to
+// fetch only the difference. What counts as held is still decided from the
+// listed ids alone, by what they reach (held.go).
 //
 // The mirror is only read, with no lock taken, and nothing in it is trusted.
 // index-pack hashes every object from its content, so a damaged object
@@ -32,34 +35,76 @@ import (
 // Whatever is left out, the walk at the end finds, and a store that fails it
 // is removed and filled from the remote alone, as when there is no mirror.
 
-// seedLocalLimit bounds the work one store's seeding does on this host: the
-// lookup, the packing, the hashing and the walk, without the fetch between
-// them. The largest repository measured, about 9,000 commits, took 1.8 s with
-// four repositories read at once, as a unit's are, and 2.5 s with thirteen,
-// so the limit is over twice the slowest. A lower one would drop the work on a
-// busy host for just the units that need it most. It still leaves more than
-// half of the 15 s a unit's judging gets for the full fetch. A variable so a
-// test can watch it run out.
-var seedLocalLimit = 6 * time.Second
+// seedLocalLimit bounds the work seeding does on this host: the lookup, the
+// packing, the hashing and the walk, without the fetch between them. The
+// stores a pass fills for one unit share one limit (WithSeedLimit), since the
+// unit's judging has one budget for all of them. The slowest unit measured,
+// with thirteen repositories, the largest of about 9,000 commits, and both
+// stores needed for four of them, took 4.3 s on an idle host and 7.9 s on one
+// with twice as many busy programs as cores. A lower limit would drop the work
+// on a busy host for just the units that need it most. This one leaves 7 of
+// the 15 s a unit's judging gets, for a full fetch or for saying why there was
+// none. A variable so a test can watch it run out.
+var seedLocalLimit = 8 * time.Second
 
-// seedGround bounds how many commits a fetch names as already there. The
-// newest ones cover the rest, whose history they share.
-const seedGround = 50
+// seedGround bounds how many commits a fetch names as already there: the
+// mirror's own default branch and the newest others, whose history covers most
+// of the rest. git sends 16 in its first request, and each request more is
+// another round trip before the remote starts to send.
+const seedGround = 16
 
 // errNoSeed is a mirror that has nothing to give: none for the repository, or
 // one that holds nothing of what is asked.
 var errNoSeed = errors.New("the mirror holds nothing asked for")
 
-// localBudget is what is left of a store's seedLocalLimit.
-type localBudget struct{ left time.Duration }
+// localBudget is what is left of a seedLocalLimit. A unit's repositories are
+// read at once and share it, so it runs down while any of them works, not once
+// for each.
+type localBudget struct {
+	mu      sync.Mutex
+	left    time.Duration // as of since, while running is above 0
+	since   time.Time
+	running int
+}
+
+type seedLimitKey struct{}
+
+// WithSeedLimit gives everything judged under ctx one limit for the local work
+// of filling its stores from the workspace's mirrors. Without it each store
+// has a limit of its own, as when a person's destroy or cleanup asks, which
+// has no such budget to keep to.
+func WithSeedLimit(ctx context.Context) context.Context {
+	return context.WithValue(ctx, seedLimitKey{}, &localBudget{left: seedLocalLimit})
+}
+
+// seedBudget is the limit ctx carries, or a new one.
+func seedBudget(ctx context.Context) *localBudget {
+	if b, ok := ctx.Value(seedLimitKey{}).(*localBudget); ok {
+		return b
+	}
+	return &localBudget{left: seedLocalLimit}
+}
+
+// tick takes the time since the last call from what is left, when something
+// ran meanwhile, and changes how many run by n. It returns what is left.
+func (b *localBudget) tick(n int) time.Duration {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	now := time.Now()
+	if b.running > 0 {
+		b.left -= now.Sub(b.since)
+	}
+	b.since = now
+	b.running += n
+	return b.left
+}
 
 // run runs f under what is left of the budget and takes the time it used.
 func (b *localBudget) run(ctx context.Context, f func(ctx context.Context) error) error {
-	ctx, cancel := context.WithTimeout(ctx, b.left)
+	ctx, cancel := context.WithTimeout(ctx, b.tick(1))
 	defer cancel()
-	start := time.Now()
 	err := f(ctx)
-	b.left -= time.Since(start)
+	b.tick(-1)
 	if err == nil {
 		err = ctx.Err()
 	}
@@ -73,7 +118,9 @@ func (b *localBudget) run(ctx context.Context, f func(ctx context.Context) error
 // the caller then fills a store from the remotes alone, and what that fetch
 // says is what the pass reports.
 func (e *Env) seededStore(ctx context.Context, prefix string, parts []fetchPart, commitsOnly bool) *store {
-	// An older git can't fetch commits without their trees.
+	// An older git can't fetch commits without their trees. Whole history
+	// would work there, but isn't worth a second way through for a git that
+	// old: it fetches everything, as without a mirror.
 	if !e.gitVersion.atLeast(partialFetchVersion.major, partialFetchVersion.minor) {
 		return nil
 	}
@@ -91,7 +138,7 @@ func (e *Env) seededStore(ctx context.Context, prefix string, parts []fetchPart,
 	if err != nil {
 		return nil
 	}
-	budget := &localBudget{left: seedLocalLimit}
+	budget := seedBudget(ctx)
 	for i, p := range parts {
 		if len(p.wants) == 0 {
 			continue
@@ -107,7 +154,9 @@ func (e *Env) seededStore(ctx context.Context, prefix string, parts []fetchPart,
 // mirrorOf is the real path of the workspace's mirror of the repository url
 // names, or "" when there is none niwa made and the user owns. The mirror is
 // found by the repository's name in url, which another owner's repository may
-// share; its ids are then simply not in the mirror.
+// share. Its ids are then not in the mirror, which looks the same as a mirror
+// that is behind: the mirror's default branch is copied for nothing, and the
+// ids are fetched whole.
 func (e *Env) mirrorOf(url string) string {
 	name := strings.TrimSuffix(strings.TrimRight(url, "/"), ".git")
 	name = name[strings.LastIndexAny(name, "/:")+1:]
@@ -146,7 +195,12 @@ func (st *store) seed(ctx context.Context, budget *localBudget, dir string, p fe
 			return err
 		}
 		if len(missing) > 0 {
-			ground, err = st.newest(ctx, held)
+			ground, err = st.newest(ctx, held, seedGround)
+			if len(ground) == seedGround && head != "" && !slices.Contains(ground, head) {
+				// Newer branches filled the list. The default branch
+				// covers more than any one of them.
+				ground[len(ground)-1] = head
+			}
 		}
 		return err
 	})
@@ -211,9 +265,9 @@ func (e *Env) mirrorHolds(ctx context.Context, dir string, ids []string, commits
 	return held, missing, head, nil
 }
 
-// newest is the seedGround newest commits ids name in the store.
-func (st *store) newest(ctx context.Context, ids []string) ([]string, error) {
-	cmd, err := st.storeCall(ctx, false, callOpts{}, "rev-list", "--no-walk", "--max-count="+strconv.Itoa(seedGround), "--stdin")
+// newest is the n newest commits ids name in the store.
+func (st *store) newest(ctx context.Context, ids []string, n int) ([]string, error) {
+	cmd, err := st.storeCall(ctx, false, callOpts{}, "rev-list", "--no-walk", "--max-count="+strconv.Itoa(n), "--stdin")
 	if err != nil {
 		return nil, err
 	}
