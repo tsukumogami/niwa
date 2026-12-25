@@ -93,7 +93,8 @@ type UnstickState struct {
 // and the dialog the act was for. A later pass finishes it only while the
 // session is still stopped on that turn, and drops it once it is
 // PendingWakeMaxAge old. RefusedAt is when a try at it was last refused with
-// no wake sent; the next try waits until RefusedWait later.
+// no wake sent; the next try waits until RefusedWait later. A try refused
+// mode-changed or disarmed doesn't set it.
 type PendingWake struct {
 	StoppedAt time.Time `json:"stopped_at"`
 	TurnID    string    `json:"turn_id"`

@@ -490,14 +490,14 @@ func (w *Watcher) settleActs() (lines []any, ledgerMissing bool) {
 // toward the host's hourly limit: once the state is written, its entry is
 // taken out of the host's history (takeBackAct). Its dialog, or the wake the
 // session is owed, notes the time and isn't tried again until RefusedWait
-// later. Two groups of refusals differ. A dialog's act refused mode-changed or
-// case-changed leaves both as they are: the next pass reads the mode and the
-// case itself and decides again, and the hourly limit bounds a session whose
-// case keeps changing. And disarmed is about the host, not the session, so it
-// starts no wait. A state that
-// can't be read settles nothing: ok is false, and the outcome waits for a
-// pass that can read it, since writing no state would leave in_flight set
-// with nothing behind it.
+// later. Two groups of refusals differ. An act refused mode-changed, and a
+// dialog's act refused case-changed, leave both as they are: the next pass
+// reads the mode or the case itself and decides again, and the hourly limit
+// bounds a session whose mode or case keeps changing. A pass reads no case for
+// an owed wake, so case-changed waits there. And disarmed is about the host,
+// not the session, so it starts no wait. A state that can't be read settles
+// nothing: ok is false, and the outcome waits for a pass that can read it,
+// since writing no state would leave in_flight set with nothing behind it.
 func (w *Watcher) settleAct(o actOutcome, now time.Time) (line DecisionLine, ledgered, ok bool) {
 	m, res := o.m, o.res
 	actor := o.req.Actor
@@ -552,7 +552,7 @@ func (w *Watcher) settleAct(o actOutcome, now time.Time) (line DecisionLine, led
 		}
 		st.PendingWake = pw
 	}
-	passDecides := !o.req.Finish && (line.Reason == WhyModeChanged || line.Reason == WhyCaseChanged)
+	passDecides := line.Reason == WhyModeChanged || (line.Reason == WhyCaseChanged && !o.req.Finish)
 	takeBack := res.untouched() && !passDecides
 	if takeBack && line.Reason != WhyDisarmed {
 		if !o.req.Finish {
