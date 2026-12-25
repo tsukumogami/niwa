@@ -687,11 +687,13 @@ func (h *liveGateHarness) precheckCommand(t *testing.T, command string, target *
 	cmd := exec.CommandContext(ctx, "sh", "-c", command)
 	cmd.Dir = h.run.Root.Path
 	cmd.Env = h.run.Env.List()
-	out, err := cmd.CombinedOutput()
-	if err != nil || target.Accepts() == 0 {
+	var out []byte
+	if err := target.CheckConnect(func() (err error) {
+		out, err = cmd.CombinedOutput()
+		return err
+	}); err != nil {
 		t.Fatalf("inconclusive: the probe command %q didn't connect to %s outside the sandbox (%v): %s", command, target.Addr(), err, strings.TrimSpace(string(out)))
 	}
-	target.Reset()
 }
 
 // listing asks the run's private supervisor for `claude agents --json --all`

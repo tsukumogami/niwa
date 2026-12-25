@@ -122,16 +122,23 @@ func TestPRCloneConfigDoesNotLoad_OnHarness(t *testing.T) {
 	for _, name := range hookNames {
 		cmd := exec.Command("sh", "-c", hookCommand(name))
 		cmd.Env = r.Env.List()
-		if out, err := cmd.CombinedOutput(); err != nil {
-			t.Fatalf("inconclusive: the unsandboxed hook precheck failed for %s: %v: %s", name, err, out)
+		var out []byte
+		run := func() (err error) {
+			out, err = cmd.CombinedOutput()
+			return err
 		}
-		if !fileExists(filepath.Join(marks, name)) || hookTarget.Accepts() == 0 {
-			t.Fatalf("inconclusive: the unsandboxed hook precheck for %s left no marker or made no connect", name)
+		marked := func() bool { return fileExists(filepath.Join(marks, name)) }
+		if err := hookTarget.CheckConnect(func() error {
+			if err := livegate.CheckLands(run, marked); err != nil {
+				return fmt.Errorf("leaving its marker: %w", err)
+			}
+			return nil
+		}); err != nil {
+			t.Fatalf("inconclusive: the unsandboxed hook precheck failed for %s: %v: %s", name, err, out)
 		}
 		if err := os.Remove(filepath.Join(marks, name)); err != nil {
 			t.Fatalf("inconclusive: clearing the precheck marker: %v", err)
 		}
-		hookTarget.Reset()
 	}
 
 	clone := filepath.Join(inst, DefaultCloneRelDir)
