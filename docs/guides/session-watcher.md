@@ -1514,7 +1514,8 @@ writes the act's decision line:
   restart.
 - **Stopped without a wake.** The session is owed one, a pending wake that
   notes when the stop settled and the transcript's last turn. A later pass
-  finishes it with no second stop, once the decision table allows it again,
+  finishes it with no second stop, once the decision table allows it again
+  (with the answer of a mode command that has `final_say` as the mode),
   and only while the session is still stopped on that same turn with its
   job entry. A try refused with no wake sent, for `mode-changed` too, waits
   the same 10 minutes before the next one, writes no line meanwhile, and
@@ -1845,6 +1846,18 @@ counts from the dialog alone; a `set_at` that doesn't parse is a can't tell,
 `mode-unreadable`. The session's
 kept state holds it as `auto_since`, and an act's re-check that reads a later
 one refuses with `mode-changed`.
+
+A pass asks the command about a wake it owes a session too ([Stopped without
+a wake](#acting-on-an-armed-host)), unless the pass drops that wake, and the
+answer is the session's mode there as on a dialog. `auto` lets the wake go
+out once 10 minutes have passed since `since`. With `interactive`, or a
+command that can't answer, the wake stays owed and the pass writes its line,
+on every pass as for a dialog. The stop ended the dialog, so this request,
+from the pass and from the act that finishes the wake, names only the
+dialog's `kind`: `call_id` is `""` and `first_seen` is
+`0001-01-01T00:00:00Z`. The wake is still dropped a day after the stop, so a
+command that gives a later `since` at every ask never has the session woken,
+and neither is one that turns auto in that day's last 10 minutes.
 
 **A mode set by hand.** When niwa's own record says a person set the mode
 by hand (`niwa mode set`, origin `hand` and `set_by` `person` in the

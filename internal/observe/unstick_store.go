@@ -65,15 +65,17 @@ type UnstickState struct {
 	// (orphan.go). It goes when the worker leaves the idle class.
 	Orphan *OrphanNote `json:"orphan,omitempty"`
 	// ModeAnswer is the last answer the workspace's mode command gave
-	// about the session on a dialog, or why it couldn't (answers.go). It
-	// is kept whatever the session's class, until the next such answer
-	// replaces it. An answer about a stop goes on its decision line alone:
-	// keeping it here would write every stopped session's state each pass.
+	// about the session on a dialog or owed a wake, or why it couldn't
+	// (answers.go). It is kept whatever the session's class, until the next
+	// such answer replaces it. An answer about any other stop goes on its
+	// decision line alone: keeping it here would write every stopped
+	// session's state each pass.
 	ModeAnswer *ModeNote `json:"mode_answer,omitempty"`
 	// AutoSince is when the session's mode last turned auto, as the last
 	// pass under a mode command with final_say read it (ModeAnswer.AutoSince).
-	// The dialog wait counts from the later of it and FirstSeen, and an act
-	// refuses with mode-changed when its re-check reads a later one.
+	// The dialog wait counts from the later of it and FirstSeen, an owed
+	// wake waits as long from it, and an act refuses with mode-changed when
+	// its re-check reads a later one.
 	AutoSince time.Time `json:"auto_since,omitzero"`
 	// RefusedAt is when an act on this dialog was last refused before it
 	// stopped or woke anything. The dialog isn't acted on again until
