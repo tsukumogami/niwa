@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -20,8 +21,10 @@ import (
 	"github.com/tsukumogami/niwa/internal/testutil/fixturews"
 )
 
-// place is where a test runs a program: its parents end at process 1, so
-// nothing the program finds above it comes from what runs the tests.
+// place is where a test runs a program: the shell that starts it is gone, so
+// its parent is whatever adopts orphans. That is process 1 or a login's own
+// systemd, unless what runs the tests adopts them itself (see
+// needsNobodyAbove).
 type place struct {
 	terminal bool     // with a pseudo-terminal as its controlling terminal, or none
 	agent    string   // the program that starts it, when not the shell
@@ -55,6 +58,104 @@ func needsTerminal(t testing.TB) {
 	if err := exec.Command(command[0], command[1:]...).Run(); err != nil {
 		checkrun.DidNotRun(t, "standing-terminal", checkrun.NoPTY)
 	}
+}
+
+// climb prints the ids of the processes above it, process 1 included, whose
+// parent is 0. It leaves out the ones in its own session, which are from's
+// shells: they end with the program, and the test reads the others after that.
+const climb = `look() { while read -r k v; do case $k in PPid:) up=$v ;; NSsid:) in=$v ;; esac; done <"/proc/$1/status"; }
+look $$ || exit 1
+own=$in
+while [ "$up" -gt 0 ]; do
+	p=$up
+	look "$p" || exit 1
+	[ "$in" = "$own" ] || echo "$p"
+done`
+
+// needsNobodyAbove ends t when a program that from runs has an agent session
+// above it, or a process that could be one. On Linux a process can adopt its
+// orphaned descendants, as test runners do, and one that a session started
+// puts the session above the program, where niwa rightly finds it. The test
+// looks for itself: asked through niwa's own walk, a fault there would end the
+// test that shows it.
+func needsNobodyAbove(t testing.TB, w *fixturews.Workspace) {
+	t.Helper()
+	if runtime.GOOS != "linux" {
+		return // Only process 1 adopts orphans.
+	}
+	r := from(t, place{dir: w.Root}, w, "/bin/sh", "-c", climb)
+	found := ""
+	if r.exit != 0 || r.stderr != "" {
+		found = "the processes above couldn't be followed: " + r.stderr
+	}
+	for _, pid := range strings.Fields(r.stdout) {
+		if found == "" {
+			found = sessionSign(pid)
+		}
+	}
+	if found != "" {
+		t.Log(found)
+		checkrun.DidNotRun(t, "standing-alone", checkrun.SessionAbove)
+	}
+}
+
+// agentVariables are the variables niwa knows a process of an agent session
+// by, copied here, like the programs in sessionSign, so that the test looks
+// for itself. One that niwa learns and this list lacks makes the cases fail
+// below a session, never skip.
+var agentVariables = []string{"CLAUDE_CODE_SESSION_ID", "CLAUDE_JOB_DIR", "CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT", config.CallerKeyEnv}
+
+// sessionSign is what makes process pid one of an agent session, or keeps the
+// test from telling, and "" when nothing does. Of the processes niwa passes
+// over because it can't read them, the test passes over only another user's
+// and the login's own systemd. It names the process and at most a variable,
+// never a value or a command line.
+func sessionSign(pid string) string {
+	proc := func(name string) string { return filepath.Join("/proc", pid, name) }
+	status, err := os.ReadFile(proc("status"))
+	if err != nil {
+		return "process " + pid + ", above the program, can't be read"
+	}
+	fields := map[string]string{}
+	for _, line := range strings.Split(string(status), "\n") {
+		k, v, _ := strings.Cut(line, ":")
+		fields[k] = strings.TrimSpace(v)
+	}
+	who := fmt.Sprintf("process %s (%q), above the program,", pid, fields["Name"])
+
+	exe, _ := os.Readlink(proc("exe"))
+	cmdline, _ := os.ReadFile(proc("cmdline"))
+	argv0, _, _ := strings.Cut(string(cmdline), "\x00")
+	for _, name := range []string{fields["Name"], argv0, strings.TrimSuffix(exe, " (deleted)")} {
+		if base := filepath.Base(name); base == "claude" || base == "codex" {
+			return who + " is an agent"
+		}
+	}
+	if strings.HasSuffix(filepath.Dir(exe), "/claude/versions") {
+		return who + " is an agent"
+	}
+
+	env, err := os.ReadFile(proc("environ"))
+	uids := strings.Fields(fields["Uid"]) // Real, effective, saved and file system.
+	switch {
+	case err == nil:
+	case len(uids) > 1 && uids[1] != strconv.Itoa(os.Geteuid()):
+		return "" // Another user's process, as process 1 is on most hosts.
+	case fields["Name"] == "systemd" && fields["PPid"] == "1":
+		// The login's own, which adopts orphans in a plain shell and whose
+		// variables the kernel withholds. niwa finds no sign of a session in
+		// it and goes on above it, so the cases hold below it. Where niwa
+		// answers otherwise, they have to fail, not be skipped.
+		return ""
+	default:
+		return who + " has variables that can't be read"
+	}
+	for _, entry := range strings.Split(string(env), "\x00") {
+		if name, _, _ := strings.Cut(entry, "="); slices.Contains(agentVariables, name) {
+			return who + " started with " + name + " set"
+		}
+	}
+	return ""
 }
 
 // from runs a program at at and returns what it left.
@@ -156,15 +257,19 @@ func TestOutsideProgramStanding(t *testing.T) {
 		at   place
 		// What a claim of none or person, of agent, and of unknown gives.
 		person, agent, unknown string
+		alone                  bool // right only with nobody above the program
 	}{
-		{"at a terminal", place{terminal: true}, person, narrowed(anAgent), narrowed(anUnknown)},
-		{"in a dispatched session", place{env: []string{key}}, session, session, narrowed(anUnknown)},
-		{"in a dispatched session, at a terminal", place{terminal: true, env: []string{key}}, session, session, narrowed(anUnknown)},
-		{"with an agent's variable", place{terminal: true, env: []string{"CLAUDECODE=1"}}, inEnv, inEnv, narrowed(anUnknown)},
-		{"under an agent, its variables removed", place{terminal: true, agent: standIn(t), env: []string{"CLAUDECODE=1", key}}, above, above, narrowed(anUnknown)},
-		{"with no terminal", place{}, nobody, nobody, nobody},
+		{"at a terminal", place{terminal: true}, person, narrowed(anAgent), narrowed(anUnknown), true},
+		{"in a dispatched session", place{env: []string{key}}, session, session, narrowed(anUnknown), false},
+		{"in a dispatched session, at a terminal", place{terminal: true, env: []string{key}}, session, session, narrowed(anUnknown), false},
+		{"with an agent's variable", place{terminal: true, env: []string{"CLAUDECODE=1"}}, inEnv, inEnv, narrowed(anUnknown), false},
+		{"under an agent, its variables removed", place{terminal: true, agent: standIn(t), env: []string{"CLAUDECODE=1", key}}, above, above, narrowed(anUnknown), false},
+		{"with no terminal", place{}, nobody, nobody, nobody, true},
 	} {
 		t.Run(c.name, func(t *testing.T) {
+			if c.alone {
+				needsNobodyAbove(t, p.w)
+			}
 			c.at.dir = filepath.Dir(p.w.Root)
 			for claim, want := range map[string]string{
 				"none": c.person, "person": c.person, "agent": c.agent, "unknown": c.unknown, "operator": c.unknown,

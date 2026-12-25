@@ -2,7 +2,9 @@ package removalpass
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"os"
 	"strings"
 	"time"
 
@@ -26,15 +28,32 @@ func hookSecretsRequest(workspaceRoot string, cfg *config.WorkspaceConfig, names
 		WorkspaceRoot: workspaceRoot,
 		Timeout:       bound,
 	}
+	// The personal config wins over the workspace's, so it is looked for even
+	// when niwa's own configuration file can't be loaded.
+	req.GlobalConfigDir, req.GlobalConfigErr = personalConfigDir(workspaceRoot)
 	if gc, err := config.LoadGlobalConfig(); err == nil {
-		if dir, err := config.GlobalConfigDir(); err == nil {
-			req.GlobalConfigDir = dir
-		}
 		if url, err := RegisteredConfigSourceURL(workspaceRoot, cfg, gc); err == nil {
 			req.ConfigSourceURL = url
 		}
 	}
 	return req
+}
+
+// personalConfigDir is the personal config directory the workspace at
+// workspaceRoot uses, "" for one made with --skip-global. A workspace with no
+// state file never chose that. When its state can't be read, niwa can't tell,
+// and that is the error.
+func personalConfigDir(workspaceRoot string) (string, error) {
+	state, err := workspace.LoadState(workspaceRoot)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return "", fmt.Errorf("reading the workspace's state: %w", config.PathLast(err))
+	}
+	skip := err == nil && state.SkipGlobal
+	dir, err := config.GlobalConfigDir()
+	if err != nil && !skip {
+		return "", err
+	}
+	return workspace.PersonalConfigDir(dir, skip), nil
 }
 
 // hookSecretsBound is how long resolving a command's secrets may take: the
@@ -53,13 +72,21 @@ func hookSecretsBound(left time.Duration) time.Duration {
 // on the first run that needs them, and every later run in the step reuses
 // them, so a reap of many sessions asks each provider once.
 type stepSecrets struct {
-	done    bool
-	secrets *workspace.HookSecrets
+	// required says the command isn't started without every listed value. The
+	// caller then reports what is missing itself (missingReason), and get
+	// prints only what went wrong, if anything did, and no line saying the
+	// command runs without it.
+	required bool
+	done     bool
+	secrets  *workspace.HookSecrets
 }
 
 // get resolves names once and returns the result. what names the table for
-// the warning line ("on-reap", "before_remove"); warn prints that line, once,
-// when a name didn't resolve. The line names keys and why, never a value.
+// the warning lines ("on-reap", "before_remove"); warn prints them, once: one
+// for each vault project whose stored values were used in its place, and one
+// when a name didn't resolve. That one names the keys and why; when they are
+// required it says only what niwa ran into, if anything, since missingReason
+// has the rest. No line holds a value.
 func (s *stepSecrets) get(ctx context.Context, workspaceRoot string, cfg *config.WorkspaceConfig, names []string, left time.Duration, what string, warn func(string)) *workspace.HookSecrets {
 	if len(names) == 0 || cfg == nil {
 		return nil
@@ -74,20 +101,49 @@ func (s *stepSecrets) get(ctx context.Context, workspaceRoot string, cfg *config
 	}
 	s.done = true
 	s.secrets = ResolveHookSecrets(ctx, hookSecretsRequest(workspaceRoot, cfg, names, hookSecretsBound(left)))
-	if s.secrets != nil && len(s.secrets.Missing) > 0 {
-		line := fmt.Sprintf("niwa: warning: %s: no value for %s from the workspace's secrets", what, strings.Join(s.secrets.Missing, ", "))
+	if s.secrets == nil {
+		return nil
+	}
+	for _, stale := range s.secrets.Stale {
+		warn(fmt.Sprintf("niwa: warning: %s: %s", what, ScrubOnReapText(stale, maxStaleNoticeBytes)))
+	}
+	if len(s.secrets.Missing) > 0 && s.required && s.secrets.Problem != "" {
+		// The kept line's reason holds fixed words only, so what niwa ran
+		// into, such as the file it couldn't read, gets a line of its own.
+		warn(fmt.Sprintf("niwa: warning: %s: %s", what, ScrubOnReapText(s.secrets.Problem, 400)))
+	}
+	if len(s.secrets.Missing) > 0 && !s.required {
+		why := s.secrets.MissingCauses()
 		if s.secrets.Problem != "" {
-			line += " (" + ScrubOnReapText(s.secrets.Problem, 400) + ")"
+			why += "; " + ScrubOnReapText(s.secrets.Problem, 400)
 		}
-		line += "; the command runs without them"
-		warn(line)
+		warn(fmt.Sprintf("niwa: warning: %s: no value for %s from the workspace's secrets (%s); the command runs without them",
+			what, strings.Join(s.secrets.Missing, ", "), why))
 	}
 	return s.secrets
 }
 
-// redactor returns the secrets' Redact, or nil with no secrets.
+// maxStaleNoticeBytes bounds one line about stored values. It holds the
+// longest line the notice's own field limits allow in practice.
+const maxStaleNoticeBytes = 1200
+
+// missingReason is why [session.before_remove], which needs every listed
+// value, isn't started, or empty when it has them all or none was resolved
+// yet. Every part is niwa's own words or a listed name, which config load
+// checked against the name pattern.
+func (s *stepSecrets) missingReason() string {
+	if !s.done || s.secrets == nil || len(s.secrets.Missing) == 0 {
+		return ""
+	}
+	return fmt.Sprintf("[session.before_remove] was not started: its secrets list names keys with no value: %s. "+
+		"Either store a value (`niwa apply` does once the vault gives one) or take the key off that list",
+		s.secrets.DescribeMissing())
+}
+
+// secretsRedactor returns the secrets' Redact, or nil when none were resolved
+// for. Redact knows values no name got, so it matters with none resolved too.
 func secretsRedactor(h *workspace.HookSecrets) func(string) string {
-	if h == nil || h.Resolved() == 0 {
+	if h == nil {
 		return nil
 	}
 	return h.Redact

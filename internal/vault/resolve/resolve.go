@@ -436,8 +436,9 @@ func (w *walker) walkClaudeEnv(prefix string, env *config.ClaudeEnvConfig) error
 // t is taken by value; the maps inside it are shared, so writing back
 // into t.Values mutates the caller's table as before.
 func (w *walker) walkTable(prefix string, t config.EnvVarsTable, isSecretsTable bool) error {
-	for key, ms := range t.Values {
-		resolved, err := w.resolveOne(prefix+"."+key, ms, isSecretsTable, declarationFor(t, key))
+	// Sorted, so the key that stops a walk is the same one every time.
+	for _, key := range sortedMaybeSecretKeys(t.Values) {
+		resolved, err := w.resolveOne(prefix+"."+key, t.Values[key], isSecretsTable, declarationFor(t, key))
 		if err != nil {
 			return err
 		}

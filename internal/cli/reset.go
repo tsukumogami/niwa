@@ -171,7 +171,7 @@ func runReset(cmd *cobra.Command, args []string) error {
 	configPath := filepath.Join(configDir, config.ConfigFile)
 	result, err := config.Load(configPath)
 	if err != nil {
-		return fmt.Errorf("loading workspace config: %w", err)
+		return fmt.Errorf("loading workspace config: %w", config.ParseProblem(config.ConfigFile, err))
 	}
 	gh, err := newGitHubClient(resolveGitHubToken)
 	if err != nil {
