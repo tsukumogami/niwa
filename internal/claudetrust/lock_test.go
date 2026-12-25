@@ -50,9 +50,14 @@ func TestLockHeldFreshSkips(t *testing.T) {
 
 	// Once a wait on this path timed out, a later Ensure against it doesn't
 	// wait again.
-	lockWait = 3 * time.Second
 	var again Outcome
 	stall.InTime(t, time.Second, func() time.Duration {
+		// Each attempt records its own timeout first. Left to an earlier
+		// attempt, the record could come from a second Ensure that waited.
+		clearLockTimeouts()
+		lockWait = 200 * time.Millisecond
+		Ensure(f.env, f.root, nil, SourceWorkspace)
+		lockWait = 3 * time.Second
 		start := time.Now()
 		again = Ensure(f.env, f.root, nil, SourceWorkspace)
 		return time.Since(start)
