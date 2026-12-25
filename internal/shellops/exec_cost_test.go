@@ -34,7 +34,8 @@ func readsLimit(r Result) bool {
 // its calls unfed (one on another descriptor, a close, one in a function no
 // one calls) is walked at the sizes the line without it is; an exec that
 // feeds every later call reads as the same calls reading a redirect do;
-// and a line ten times the size ends unresolved, within the gate's watchdog.
+// and a line ten times the size ends unresolved. That last case compares the
+// CPU time the walk used, not the time that passed, with 1.5 s.
 func TestExecLineCostsWhatItsWalkCosts(t *testing.T) {
 	for _, first := range []string{"exec 3< x\n", "exec <&-\n", "f0() { exec < x; }\n"} {
 		for _, n := range []int{40, 80} {
