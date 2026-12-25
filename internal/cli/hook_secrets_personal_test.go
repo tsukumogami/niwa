@@ -305,8 +305,8 @@ func TestHookSecretsHaveNoValueWhenThePersonalConfigCannotBeLookedFor(t *testing
 		t.Skip("this system finds a home directory without HOME")
 	}
 	h := removalpass.ResolveHookSecrets(context.Background(), onReapSecretsRequest(t, func(string) {}))
-	if want := "STORE_ACCESS_KEY (" + string(workspace.CauseSecretUnreadable) + ")"; h.DescribeMissing() != want {
-		t.Errorf("missing is %q, want %q", h.DescribeMissing(), want)
+	if want := "STORE_ACCESS_KEY (" + string(workspace.CauseSecretUnreadable) + ")"; h.Describe(h.Missing) != want {
+		t.Errorf("missing is %q, want %q", h.Describe(h.Missing), want)
 	}
 	if !strings.Contains(h.Problem, "the personal config could not be looked for") {
 		t.Errorf("problem = %q, want it to say the personal config couldn't be looked for", h.Problem)

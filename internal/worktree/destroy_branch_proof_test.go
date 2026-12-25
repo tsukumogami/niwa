@@ -66,7 +66,11 @@ func newProofFixture(t *testing.T) proofFixture {
 	if _, err := runCmd("git", "--version"); err != nil {
 		t.Skip("git not available")
 	}
-	root := t.TempDir()
+	// git names a checkout by its resolved path, and TMPDIR may be a link.
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
 	repoPath := filepath.Join(root, "group", "myrepo")
 	if err := os.MkdirAll(repoPath, 0o700); err != nil {
 		t.Fatal(err)

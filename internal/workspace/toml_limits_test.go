@@ -34,7 +34,7 @@ func TestEachFileReadRefusesContentPastALimit(t *testing.T) {
 			return errorText(err)
 		}},
 		"personal config, for a hook's secrets": {GlobalConfigOverrideFile, func(dir string) string {
-			_, err := resolveHookSecretLayers(t.Context(), time.Now().Add(time.Minute), HookSecretsRequest{Config: &config.WorkspaceConfig{}, GlobalConfigDir: dir}, []string{"n"}, secret.NewRedactor())
+			_, err := resolveHookSecretLayers(t.Context(), time.Now().Add(time.Minute), HookSecretsRequest{Config: &config.WorkspaceConfig{}, GlobalConfigDir: dir}, []string{"n"}, false, secret.NewRedactor(), nil)
 			return errorText(err)
 		}},
 	}

@@ -3,6 +3,7 @@
 //
 //	go run ./compat/check compatibility
 //	go run ./compat/check release-notes --notes <file>
+//	go run ./compat/check declared-breaks
 //	go run ./compat/check formats-frozen
 //
 // compatibility builds and vets the program in compat/consumer, which is
@@ -18,12 +19,14 @@
 // unless they name, under "Breaking changes", every break declared since the
 // last release.
 //
+// declared-breaks prints the names release-notes asks for, one to a line.
+//
 // formats-frozen compares the definitions of niwa's files under formats/ with
 // the last release's. It fails when one that release holds was edited or
 // deleted, or its entry in the index changed in anything but its status.
 //
 // When git isn't installed, or for compatibility the go command, those two say
-// they did not run. release-notes fails.
+// they did not run. The other two fail.
 //
 // No command writes anything in the repository.
 package main
@@ -56,6 +59,9 @@ const lastRelease = "compat-last-release"
 // releaseNotesName is the command that reads the draft notes.
 const releaseNotesName = "release-notes"
 
+// declaredBreaksName is the command that lists what the notes have to name.
+const declaredBreaksName = "declared-breaks"
+
 // consumerDir is the outside program, relative to the checkout's root.
 const consumerDir = "compat/consumer"
 
@@ -64,6 +70,7 @@ const consumerModule = consumerDir + "/go.mod"
 
 const usage = `usage: go run ./compat/check compatibility
        go run ./compat/check release-notes --notes <file>
+       go run ./compat/check declared-breaks
        go run ./compat/check formats-frozen
 `
 
@@ -87,8 +94,9 @@ func command(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		err = check(ctx, stdout, root)
 	}
 	// A program that is there and fails gives another error. release-notes
-	// runs just before a tag, where a line that passes would be wrong.
-	if errors.Is(err, exec.ErrNotFound) && args[0] != releaseNotesName {
+	// and declared-breaks run just before a tag, where a line that passes would
+	// be wrong.
+	if errors.Is(err, exec.ErrNotFound) && args[0] != releaseNotesName && args[0] != declaredBreaksName {
 		err = toolMissing(stdout, root, args[0])
 	}
 	if err != nil {
@@ -117,6 +125,9 @@ func parse(args []string) func(ctx context.Context, out io.Writer, root string) 
 	}
 	if len(args) == 1 && args[0] == formatsFrozen {
 		return definitionsFrozen
+	}
+	if len(args) == 1 && args[0] == declaredBreaksName {
+		return declaredBreaks
 	}
 	if len(args) == 0 || args[0] != releaseNotesName {
 		return nil

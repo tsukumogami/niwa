@@ -34,7 +34,7 @@ Two plans build this. The first had seven steps and is retired: its steps one
 and two are built, the `niwa stop` that keeps a session down and the record of
 causes and decisions for a usage limit and for somebody's own stop, which acts
 on nothing.
-[PLAN-session-bring-back](docs/plans/PLAN-session-bring-back.md) holds the four
+[PLAN-session-bring-back](docs/plans/PLAN-session-bring-back.md) holds the
 steps that followed them, one pull request each. The first plan's last step,
 starting the observer at login (R27), gets a pull request of its own and isn't
 in the second plan. Where this document says what niwa does "today", it means
@@ -647,7 +647,8 @@ everyone else gets them back at the next niwa command run on the host.
   is the case when its record for the session shows:
 
   - a wake it has claimed and not settled; or
-  - a wake held for the quiet time after a person's turn; or
+  - a wake held for the quiet time after a person's turn, or after an entry
+    that may be a person's and that niwa can't count; or
   - a wake held because the session's process was still running, or a
     terminal was attached to it, when the process is now gone.
 
@@ -722,6 +723,16 @@ everyone else gets them back at the next niwa command run on the host.
   the first of them also carries the id it replaced, so a session brought
   back by a person's `niwa resume` or by the observer isn't recorded as gone
   and then as a stranger.
+
+  When the runner continues a session under a new id, its job record stays
+  filed under the first id and names both. That is assumed, not measured, and
+  so is that a second continuation keeps the first id and names the third. The
+  observer recognizes that record as the session's own, and reads from it
+  whether an answer is owed (R9a), the queued count (R9) and the work in flight
+  (R15), only when exactly one record names the running id as its current id,
+  niwa's records name that record's first id for the same instance, and the
+  record passes the same checks of its file as any other. Otherwise the job
+  record counts as one that can't be read.
 - **R17.** The observer reads every fact again and runs the whole table (R5)
   again while its act holds the instance lock (R18), at two points: before
   it stops a stalled session, and before it sends any wake. It goes ahead
@@ -1445,6 +1456,11 @@ Limits and failures:
       place, are each still watched on the next pass, with the attempt
       count carried, no `gone` line written for the old id, and the first
       line under the new id naming the old one.
+- [ ] Fake: a session the runner continued under a new id, then stopped on a
+      usage limit with nothing asked, is `usage-limit`; with an open question
+      it's `stalled-on-person` or `waiting-on-person` by the same rules as any
+      other; with two records naming the running id it's `cant-tell`
+      `cause-unknown`.
 - [ ] Fake: with the fake holding a wake for 5 minutes, passes still start
       every 120 seconds and write their lines.
 - [ ] Fake: during every bring-back above, the fake logs no message sent

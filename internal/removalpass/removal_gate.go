@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -163,11 +164,11 @@ func (g *RemovalGate) CheckEnded(path string, sessionIDs []string, ended bool) (
 			remaining = left
 		}
 	}
-	if len(g.cfg.Secrets) > 0 && !g.secrets.done {
+	if len(g.cfg.Secrets)+len(g.cfg.OptionalSecrets) > 0 && !g.secrets.done {
 		// Resolving happens once per pass and comes out of the gate's budget,
 		// never out of the command's own timeout.
 		g.secrets.required = true
-		g.secrets.get(callerOf(g.ctx), g.workspaceRoot, g.wsCfg, g.cfg.Secrets, remaining, "before_remove", func(line string) {
+		g.secrets.get(callerOf(g.ctx), g.workspaceRoot, g.wsCfg, g.cfg.Secrets, g.cfg.OptionalSecrets, remaining, "before_remove", func(line string) {
 			fmt.Fprintln(g.out, line)
 		})
 		if reason := g.missingSecrets(); reason != "" {
@@ -182,6 +183,10 @@ func (g *RemovalGate) CheckEnded(path string, sessionIDs []string, ended bool) (
 			return false, "this step's before_remove time ran out while its secrets were resolved"
 		}
 	}
+	if reason := g.secrets.givenReason(g.workspaceRoot, path); reason != "" {
+		g.lastCouldNotCheck = true
+		return false, reason
+	}
 	timeout := g.cfg.TimeoutDuration()
 	if timeout > remaining {
 		timeout = remaining
@@ -192,7 +197,9 @@ func (g *RemovalGate) CheckEnded(path string, sessionIDs []string, ended bool) (
 // missingSecrets is why the command can't be asked once its secrets were
 // resolved and some have no value, or empty. A command that lists a secret
 // can't answer without it: started anyway, it would fail and its failure would
-// read as a refusal. So it isn't started, and the gate couldn't check.
+// read as a refusal. Without an optional one that has a value niwa couldn't
+// get, it could allow a removal on half of what it should look at. So it isn't
+// started, and the gate couldn't check.
 func (g *RemovalGate) missingSecrets() string {
 	reason := g.secrets.missingReason()
 	if reason != "" {
@@ -230,7 +237,7 @@ func (g *RemovalGate) exec(command string, timeout time.Duration, path string, s
 		Caller:  callerOf(g.ctx),
 		Dir:     g.workspaceRoot,
 		Command: command,
-		Env:     withSecrets(removalGateEnv(g.cfg.Env, path, g.step, sessionIDs, ended, ConfiguredCommandPATH(g.workspaceRoot)), g.secrets.secrets, g.cfg.Secrets),
+		Env:     withSecrets(removalGateEnv(g.cfg.Env, path, g.step, sessionIDs, ended, ConfiguredCommandPATH(g.workspaceRoot)), g.secrets.secrets, slices.Concat(g.cfg.Secrets, g.cfg.OptionalSecrets)),
 		Timeout: timeout,
 		Stdout:  output,
 		Stderr:  output,

@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/tsukumogami/niwa/internal/config"
 )
@@ -26,6 +27,19 @@ func placeOverlayClone(t *testing.T, url, body string) {
 		if err := os.WriteFile(filepath.Join(dir, "workspace-overlay.toml"), []byte(body), 0o644); err != nil {
 			t.Fatal(err)
 		}
+	}
+	recordOverlayFrom(t, dir, url)
+}
+
+// recordOverlayFrom leaves the record niwa apply does of where an overlay's
+// copy in dir was fetched from.
+func recordOverlayFrom(t *testing.T, dir, url string) {
+	t.Helper()
+	if err := WriteProvenance(dir, Provenance{
+		SourceURL: url, Owner: "o", Repo: "r", ResolvedCommit: "abc",
+		FetchedAt: time.Now(), FetchMechanism: FetchMechanismGitClone,
+	}); err != nil {
+		t.Fatal(err)
 	}
 }
 

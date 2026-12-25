@@ -46,3 +46,15 @@ func TestRelease_AncestryWalkNeverStopsEarly(t *testing.T) {
 		t.Fatalf("AncestryStopPID() = %d in the release build, want 0", got)
 	}
 }
+
+// A release build never takes the home of the agent's session records from the
+// environment: a session could otherwise plant records that make it read as
+// another one.
+func TestRelease_CallerRecordsHomeIsNeverTaken(t *testing.T) {
+	for _, value := range []string{t.TempDir(), "relative", ""} {
+		t.Setenv("NIWA_TEST_CALLER_RECORDS_HOME", value)
+		if home, set, err := CallerRecordsHome(); home != "" || set || err != nil {
+			t.Errorf("CallerRecordsHome() with %q = %q, %v, %v in the release build, want nothing", value, home, set, err)
+		}
+	}
+}

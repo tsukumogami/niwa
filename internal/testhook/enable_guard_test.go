@@ -48,11 +48,11 @@ func hookFuncs(t *testing.T) []string {
 
 // TestGuard_HooksReadVariablesThroughTheSwitch keeps os.Getenv and
 // os.LookupEnv out of the functional files, where one would answer with the
-// switch off. getenv's own is the exception.
+// switch off. The two in getenv and lookupenv themselves are the exception.
 func TestGuard_HooksReadVariablesThroughTheSwitch(t *testing.T) {
 	for name, f := range functionalFiles(t) {
 		for _, decl := range f.Decls {
-			if fn, ok := decl.(*ast.FuncDecl); ok && name == "enable_functional.go" && fn.Name.Name == "getenv" {
+			if fn, ok := decl.(*ast.FuncDecl); ok && name == "enable_functional.go" && (fn.Name.Name == "getenv" || fn.Name.Name == "lookupenv") {
 				continue
 			}
 			ast.Inspect(decl, func(n ast.Node) bool {
@@ -61,7 +61,7 @@ func TestGuard_HooksReadVariablesThroughTheSwitch(t *testing.T) {
 					return true
 				}
 				if x, ok := sel.X.(*ast.Ident); ok && x.Name == "os" && (sel.Sel.Name == "Getenv" || sel.Sel.Name == "LookupEnv") {
-					t.Errorf("%s calls os.%s; read a hook's variable with getenv", name, sel.Sel.Name)
+					t.Errorf("%s calls os.%s; read a hook's variable with getenv or lookupenv", name, sel.Sel.Name)
 				}
 				return true
 			})

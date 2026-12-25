@@ -523,6 +523,11 @@ type SessionOnReapConfig struct {
 	Timeout string   `toml:"timeout,omitempty"`
 	Env     []string `toml:"env,omitempty"`
 	Secrets []string `toml:"secrets,omitempty"`
+	// OptionalSecrets names further secrets. The command runs without any of
+	// either list that has no value. Two things differ for this list: the
+	// warning's wording, and that a name gets no value when this machine's
+	// config.toml lists it in [env] unset or can't be read.
+	OptionalSecrets []string `toml:"optional_secrets,omitempty"`
 }
 
 // TimeoutDuration returns the per-run timeout. The load refused a value that
@@ -567,6 +572,10 @@ type SessionBeforeRemoveConfig struct {
 	Timeout string   `toml:"timeout,omitempty"`
 	Env     []string `toml:"env,omitempty"`
 	Secrets []string `toml:"secrets,omitempty"`
+	// OptionalSecrets names further secrets, resolved the same way, that the
+	// command can do without on a machine that gives them no value. One whose
+	// value niwa couldn't get keeps the path, as one in Secrets does.
+	OptionalSecrets []string `toml:"optional_secrets,omitempty"`
 }
 
 // BeforeRemoveSessionsEndedEnv is the variable niwa's removal rule sets for
@@ -999,7 +1008,10 @@ func ReviewInstanceEnvAllowed(name string) bool {
 
 // HookSecretsFields are the keys that name secrets a workspace's removal
 // commands receive, in the order the load checks them.
-var HookSecretsFields = []string{"session.on_reap.secrets", "session.before_remove.secrets"}
+var HookSecretsFields = []string{
+	"session.on_reap.secrets", "session.on_reap.optional_secrets",
+	"session.before_remove.secrets", "session.before_remove.optional_secrets",
+}
 
 // DeclaredSecretNames is every name the workspace config declares as a
 // secret: the keys of [env.secrets] and [claude.env.secrets], with or without
@@ -1022,8 +1034,8 @@ func DeclaredSecretNames(cfg *WorkspaceConfig) map[string]bool {
 }
 
 // ValidateHookSecrets applies the load-time refusals for the secrets lists of
-// [session.on_reap] and [session.before_remove], and of each
-// [session.answers] table.
+// [session.on_reap] and [session.before_remove], their optional_secrets lists
+// included, and of each [session.answers] table.
 //
 // These lists are the one way a credential reaches a removal command. Their
 // values are never on a command line or in a file niwa writes, so the
@@ -1032,22 +1044,27 @@ func DeclaredSecretNames(cfg *WorkspaceConfig) map[string]bool {
 // file's [env.secrets] or [claude.env.secrets] (a declaration with no value,
 // in an optional table, is enough), so the list can't pull an arbitrary
 // variable out of a host. A name can't also appear in the same table's env
-// list, and the names niwa reserves stay reserved.
+// list, or in both of its secrets lists, and the names niwa reserves stay
+// reserved.
 func ValidateHookSecrets(cfg *WorkspaceConfig) error {
 	declared := DeclaredSecretNames(cfg)
 	for _, list := range []struct {
 		field   string
 		secrets []string
 		env     []string
+		// required is the table's secrets list, for its optional_secrets.
+		required []string
 	}{
-		{HookSecretsFields[0], cfg.Session.OnReap.Secrets, cfg.Session.OnReap.Env},
-		{HookSecretsFields[1], cfg.Session.BeforeRemove.Secrets, cfg.Session.BeforeRemove.Env},
-		{"session.answers.mode.secrets", cfg.Session.Answers.Mode.Secrets, cfg.Session.Answers.Mode.Env},
-		{"session.answers.leave_standing.secrets", cfg.Session.Answers.LeaveStanding.Secrets, cfg.Session.Answers.LeaveStanding.Env},
-		{"session.answers.reason_gone.secrets", cfg.Session.Answers.ReasonGone.Secrets, cfg.Session.Answers.ReasonGone.Env},
-		{"session.answers.question_owner.secrets", cfg.Session.Answers.QuestionOwner.Secrets, cfg.Session.Answers.QuestionOwner.Env},
-		{"session.answers.needs.secrets", cfg.Session.Answers.Needs.Secrets, cfg.Session.Answers.Needs.Env},
-		{"session.answers.waits.secrets", cfg.Session.Answers.Waits.Secrets, cfg.Session.Answers.Waits.Env},
+		{HookSecretsFields[0], cfg.Session.OnReap.Secrets, cfg.Session.OnReap.Env, nil},
+		{HookSecretsFields[1], cfg.Session.OnReap.OptionalSecrets, cfg.Session.OnReap.Env, cfg.Session.OnReap.Secrets},
+		{HookSecretsFields[2], cfg.Session.BeforeRemove.Secrets, cfg.Session.BeforeRemove.Env, nil},
+		{HookSecretsFields[3], cfg.Session.BeforeRemove.OptionalSecrets, cfg.Session.BeforeRemove.Env, cfg.Session.BeforeRemove.Secrets},
+		{"session.answers.mode.secrets", cfg.Session.Answers.Mode.Secrets, cfg.Session.Answers.Mode.Env, nil},
+		{"session.answers.leave_standing.secrets", cfg.Session.Answers.LeaveStanding.Secrets, cfg.Session.Answers.LeaveStanding.Env, nil},
+		{"session.answers.reason_gone.secrets", cfg.Session.Answers.ReasonGone.Secrets, cfg.Session.Answers.ReasonGone.Env, nil},
+		{"session.answers.question_owner.secrets", cfg.Session.Answers.QuestionOwner.Secrets, cfg.Session.Answers.QuestionOwner.Env, nil},
+		{"session.answers.needs.secrets", cfg.Session.Answers.Needs.Secrets, cfg.Session.Answers.Needs.Env, nil},
+		{"session.answers.waits.secrets", cfg.Session.Answers.Waits.Secrets, cfg.Session.Answers.Waits.Env, nil},
 	} {
 		seen := make(map[string]bool, len(list.secrets))
 		for _, name := range list.secrets {
@@ -1059,7 +1076,10 @@ func ValidateHookSecrets(cfg *WorkspaceConfig) error {
 			}
 			seen[name] = true
 			if slices.Contains(list.env, name) {
-				return fmt.Errorf("%s: %q is also in the table's env list; a secret goes in secrets only", list.field, name)
+				return fmt.Errorf("%s: %q is also in the table's env list; a secret goes in %s only", list.field, name, list.field[strings.LastIndexByte(list.field, '.')+1:])
+			}
+			if slices.Contains(list.required, name) {
+				return fmt.Errorf("%s: %q is also in the table's secrets list; list it once, in secrets when the command can't do without it", list.field, name)
 			}
 			if !declared[name] {
 				return fmt.Errorf("%s: %q is not declared as a secret in this workspace config; declare it in [env.secrets] or [claude.env.secrets] (a key in [env.secrets.optional] with a description is enough) and supply its value the way the workspace supplies other secrets", list.field, name)

@@ -50,12 +50,17 @@ runner's listing once and every registered workspace's
 `.niwa/sessions/` mappings, and writes a marker for each mapping whose
 origin is dispatch, whose instance directory still exists inside its
 workspace, and whose session the listing still shows (a done job with no
-process left doesn't count). A session that already has a marker keeps it.
-A filled-in marker carries the dispatch id from the workspace's lineage
-entry for the session, or `fill-in` when there is none. When the listing
-can't be read the observer fills in nothing and says so once on its log; a
-mapping that doesn't parse is skipped and logged once by its file name; a
-registered workspace whose root is gone is passed over. Only the observer
+process left doesn't count). A session Claude Code went on with under
+[another id](#when-a-sessions-id-changes) is looked for under that one too, and
+gets its marker there. A session that already has a marker keeps it, under
+whichever of its ids. A filled-in marker carries the dispatch id its mapping
+holds, else the one in the workspace's lineage entry for the session, or
+`fill-in` when neither names one. At the same time a marker an earlier niwa
+wrote with `fill-in` gets the dispatch id its session's mapping holds, when
+dispatch wrote that mapping and it names the marker's instance; nothing else in
+the marker changes. When the listing can't be read the observer writes no new
+marker and says so once on its log; a mapping that doesn't parse is skipped and
+logged once by its file name; a registered workspace whose root is gone is passed over. Only the observer
 fills in: the check other commands make reads the watched directory alone.
 
 A command that starts a watcher writes the time to `~/.niwa/observer/spawned`.
@@ -267,6 +272,10 @@ pass. It holds:
   `niwa observe log` and `niwa observe summary` read them, the summary
   counts no stop from them, and the pass line's `counts` leave them out.
 - `waiting_on_person`: whether the session waits on a person at this pass.
+- `previous_session`: the id the session was recorded under before, on the
+  first line written under [a new one](#when-a-sessions-id-changes). While the
+  move to the new id can't be finished, each pass writes such a line again. It
+  says no more than the first, and no stop is counted twice for it.
 
 ## Sessions waiting on a person
 
@@ -511,17 +520,18 @@ would read as a person. The full contract, writing included, is in
 `docs/guides/program-results.md` under "The session-state file".
 
 A resume starts a human-labelled turn too. Every Claude Code session
-`niwa dispatch` launches carries a SessionStart hook that records each
-resume of it, niwa's own and anyone else's, as an `outside-resume` entry, so
-the turn a resume carried reads as unattributed: niwa can't tell it from a
-person's, and never counts it as one. When the hook fires for niwa's own
-relaunch (a retask, the observer's wake, a resume),
-its entry pairs with niwa's and that relaunch's turn reads as unattributed
-too, so one relaunch still claims one turn. The session-facts document
+`niwa dispatch` launches carries a SessionStart hook that records a resume of
+it, niwa's own or anyone else's, as an `outside-resume` entry. The turn the
+resume carried then reads as unattributed, not as a person's, since niwa can't
+tell who sent it. The hook doesn't record every resume, and a resumed turn that
+no entry claims can read as a person's. When the hook records niwa's own relaunch
+(a retask, the observer's wake, a resume) within 120 seconds of niwa's entry,
+the two entries pair and that relaunch's turn reads as unattributed too, so one
+relaunch still claims one turn. The session-facts document
 `niwa sessions` prints carries the latest such turn as `last_unattributed_at`, or `unattributed_reason`
 when niwa can't tell. [The resumed-turn
-hook](program-results.md#the-resumed-turn-hook) has how it records and
-prunes its entries, and [What placement leaves
+hook](program-results.md#the-resumed-turn-hook) has when it records nothing and
+how it prunes its entries, and [What placement leaves
 open](authority-grants.md#what-placement-leaves-open) lists what it doesn't
 cover. The watcher leaves a session alone after an unattributed turn as it
 does after a person's: see `unattributed-active` below.
@@ -572,7 +582,9 @@ The watcher reads, for each watched session:
   idle row it also splits a turn that ended waiting on someone into asked
   and idle. Read
   through the same checks the reap uses: no symlink, a regular file the
-  user owns, a size cap, and the session id inside it must match.
+  user owns, a size cap, and the session id inside it must match. A
+  continued session's is filed under its
+  [first id](#when-a-sessions-id-changes) and has to name both.
 - **Claude Code's status record** (`sessions/<pid>.json` beside the jobs
   directory), for a live row at a permission prompt. Only its `sessionId`,
   `status` and `waitingFor` are decoded, under the same checks as
@@ -696,6 +708,87 @@ job state, and a session a reboot stopped as can't tell. The `would` of each is
 `bring-back`, like any session of its class, and nothing reads it: it is
 recorded only. The score does read the class (see
 [Correcting the record and scoring it](#correcting-the-record-and-scoring-it)).
+
+## When a session's id changes
+
+A dispatched session can go on under another session id. The watcher keeps
+three apart:
+
+- the id it was dispatched under;
+- the recorded id, which niwa's own records name it by now;
+- the running id, which the listing has it under now.
+
+`niwa resume` can bring a session back under a new id. It moves niwa's records
+to that id, so the recorded and the running id are the same again. When Claude
+Code goes on with a session under a new id by itself, niwa's records keep the
+first one. The job entry is the only place that holds both: it stays filed
+under the first id, in `sessionId`, and names the other in `resumeSessionId`. An
+entry with two different ids there has been seen. That Claude Code writes one
+when it goes on with a session, and that a second time keeps the first id and
+names the newest, is assumed.
+
+The watcher ties two ids together only when it's certain: exactly one job entry
+names the running id, that entry holds the recorded id and passes the checks of
+its file, its working directory is in the instance, and the recorded id's
+session mapping was written by dispatch and names the instance. It looks in the
+jobs directory it reads the job states from.
+
+**The move.** On the next pass the session's marker, its attempt count and
+wakes, its first-seen times, its last decision and the alerts already sent for
+it all move to the running id. No line calls the old id gone, no alert is sent a
+second time and none is cleared because of the move. The first line under the
+new id names the old one in `previous_session`. `niwa observe log`,
+`niwa observe summary` and `niwa observe correct` read the lines before and
+after it as one session, so a stop is counted once.
+
+When the job entry names another id and the watcher can't tie the two for
+certain, the session stays under its old id. It isn't called gone either: with
+no row under that id it reads can't tell, for as long as the entry stays that
+way, and its marker keeps the watcher running.
+
+After a `niwa resume` the job entry under the new id may be missing or
+unreadable, or niwa may have rewritten only one of its two records. When the
+listing has a row under the new id niwa's records name, the session stays under
+its old id and reads can't tell in the same way. When it has none, the watcher
+asks removal about the new id, not the old one, so the session is recorded gone
+only when nothing is left of it under the new id. It moves on the first pass
+that can read the entry and both records. When neither the entry nor niwa's
+records name another id, the session is judged like any other with no row, and
+can be recorded gone.
+
+Nothing moves while an act on the session is queued, running or not settled;
+the first pass after it moves the session. When a marker of another dispatch is
+in the way under the new id, nothing moves, and the watcher's log says so once
+for that pair of ids. A move that was cut short is finished by the next pass,
+after a restart too.
+
+**What is read under which id.**
+
+| Read under | What |
+|------------|------|
+| the recorded id | the mode, the wait record, the stop note, the wake pass's record, who owns the session's prompts, removal's liveness, the job entry's `sessionId` |
+| the running id | the listing row, Claude Code's status record, the transcript, the delivery ledger, the id a workspace's command is given |
+| neither | the dispatcher (by the dispatch id), the over mark (by the instance), the daemon log (by the listing row's short id) |
+
+A person's last activity is read from the transcripts of both ids, and the
+later time counts. When the first id's transcript is there and can't be read,
+the activity can't be told; when there is none, it says nothing.
+
+**No act for a continued session yet.** Where the decision table would act on a
+session whose running id isn't its recorded one, the line is `cant-tell` with
+`state-unknown`, on an armed host or not, and nothing is tried or counted. A
+wake such a session is owed is kept, unsent, until it is a day old or the
+session runs again. A session `niwa resume` moved is acted on as any other.
+
+**A session resumed after it was gone.** A session recorded gone has lost its
+marker. When it's resumed after that, the watcher doesn't watch it until the
+watcher's next start, which fills in a marker under the id it has then, with no
+counts from before.
+
+**A marker with no dispatch id.** Where the watcher's start finds no dispatch id
+for a `fill-in` marker, a `niwa resume` under a new id can't be followed: the
+session is recorded gone under the old one, and a start after the resume fills
+in a marker under the new one.
 
 ## Can't tell
 
@@ -844,7 +937,7 @@ The decision words:
 | Decision | Meaning |
 |----------|---------|
 | `leave` | the session is left as it is for the reason the line names |
-| `cant-tell` | the session is left as it is because something couldn't be read, or an act didn't deliver a wake; the observer decides again on the next pass |
+| `cant-tell` | the session is left as it is because something couldn't be read, or an act didn't deliver a wake; the observer decides again on the next pass, and as a rule waits at least 10 minutes before it retries an act that was refused before it stopped or woke anything |
 | `act` | the observer got the session moving through retask's stop, wake-in-place and decline path; the line carries retask's outcome, `delivered` |
 | `would-act` | the observer would have got the session moving, on a host where acting is off; with `orphaned`, it would have told an idle worker its question is its own again, and with a cause word it would have brought a stopped or stalled session back, neither of which it does yet on any host |
 <!-- decision-table:end -->
@@ -889,7 +982,7 @@ own state word instead of a word listed here.
 | `blocking-need` | `leave` | the workspace configures a `needs` read, and the dialog asks a need the read marks blocking: a blocking need's `[need <identity>]` tag is in the input of a pending question-tool call, or the session stands on a permission prompt while a blocking need of the permission-prompt kind is open; the line carries `case: blocking` |
 | `attempts-used` | `leave` | the session's attempt count has reached 3; on a stopped or stalled session's line that is the count of bring-backs for the same cause whose wake was sent, or may have been, since a turn last ended normally |
 | `daily-limit` | `leave` | the observer sent the session 6 wakes in the last 24 hours, one sent and not confirmed and an act still in flight each counting as one, whatever its attempt count reset to |
-| `host-limit` | `leave` | the host began 12 acts in the last hour, across every session |
+| `host-limit` | `leave` | the host began 12 acts in the last hour, across every session; an act refused before it stopped or woke anything isn't counted, unless a dialog's act was refused for `mode-changed` or `case-changed` |
 | `person-active` | `leave` | a person was active in the session within the last 30 minutes |
 | `unattributed-active` | `leave` | the session had an unattributed turn within the last 30 minutes: a human-labelled turn niwa can give to neither a person nor a program, so it is left alone as a person's would be |
 | `too-soon` | `leave` | the dialog has stood less than 10 minutes since the pass that first saw it, or, where a workspace `mode` command has `final_say`, since the session last turned auto (the answer's `since`, or niwa's own record's time when niwa's record decides), whichever is later. On a stopped session's line, its process died and this is the first pass in a row that finds it dead: the runner may be about to start it again itself |
@@ -900,7 +993,7 @@ own state word instead of a word listed here.
 | `release-unknown` | `cant-tell` | somebody stopped the session with `niwa stop`, and niwa can't tell whether anybody has taken it up again since: something after the stop doesn't say who sent it, or the session's transcript or ledger couldn't be read or doesn't reach back to the stop; it is neither stopped nor woken, and a wake it was owed is dropped |
 | `stop-note-unreadable` | `cant-tell` | the session's stop note is there and couldn't be read, so whether `niwa stop` stopped it is unknown; it is neither stopped nor woken, and a wake it was owed is dropped |
 | `disarmed` | `leave` | the observer turned acting off on this host itself; the line names the condition that failed: one of the summary's four accuracy conditions, or `ledger-missing` when a delivered wake found no observe entry in the delivery ledger or the ledger couldn't be read; acting stays off until the marker is removed. On a session's line it is an act that acting being turned off (by the observer or by `niwa observe disarm`) refused before it stopped or woke the session |
-| `no-authority` | `cant-tell` | niwa's authority check (`niwa authority check`, asked about the point `observe-unstick`) refused the act before it stopped or woke the session: the session isn't its instance's dispatched session with a usable authority record, or its level gives that point to its dispatcher or a person rather than to the session itself. The watcher is neither, so it leaves the session to whoever decides for it, counts no attempt, and decides again on the next pass, since authority can change in place |
+| `no-authority` | `cant-tell` | niwa's authority check (`niwa authority check`, asked about the point `observe-unstick`) refused the act, before its stop or before its wake: the session isn't its instance's dispatched session with a usable authority record, or its level gives that point to its dispatcher or a person rather than to the session itself. The watcher is neither, so it leaves the session to whoever decides for it, counts no attempt, and tries again no sooner than 10 minutes later, since authority can change in place. An act refused after its own stop leaves the session owed a wake, which the next pass decides about |
 | `authority-unreadable` | `cant-tell` | niwa's authority check couldn't answer for the session (its mapping or the authority policy couldn't be read), so the act was refused before it stopped or woke the session |
 | `transcript-undecided` | `cant-tell` | the session is recorded at a permission prompt from Claude Code's status record alone (`status-record-permission`), while its transcript grew with no call pending or couldn't be read; the table isn't run, the session's kept state is left as it is, and the observer decides again once the transcript settles the prompt |
 | `workspace-held` | `leave` | a command the workspace configures under `[session.answers]` held the session: `mode` (without `final_say`) answered `interactive`, `leave-standing` answered `leave`, or a reason it gave hasn't gone; the line names the question, the command and the reason. Under `final_say` a `mode` command's `interactive` reads `interactive`, since its answer is the session's mode. Only `mode` is asked about a stopped or stalled session |
@@ -908,11 +1001,11 @@ own state word instead of a word listed here.
 | `answer-timeout` | `cant-tell` | a workspace answering command ran past its time limit and was killed with its process group, or the time left in the pass or act couldn't fit it (detail `pass budget spent`); the session is left as it is, and a skipped ask goes first on the next pass |
 | `answer-undecided` | `cant-tell` | a workspace answering command answered `undecided`; the session is left as it is |
 | `answer-unreadable` | `cant-tell` | a workspace answering command's answer couldn't be read: not one JSON object, over 64 KiB, an answer word the question doesn't take, a `session_id`, `call_id` or `question` that doesn't echo the request, a `leave` with no reason, or, from a `mode` command with `final_say`, an `auto` with no valid `since` |
-| `mode-changed` | `cant-tell` | an act's re-check asked the workspace's `mode` command (with `final_say`) again and its answer says the session turned auto later than the pass that decided the act read: the mode changed between the decision and the act, so the act is refused before the stop or the wake and the next pass decides again |
+| `mode-changed` | `cant-tell` | an act's re-check asked the workspace's `mode` command (with `final_say`) again and its answer says the session turned auto later than the pass that decided the act read: the mode changed between the decision and the act, so the act is refused before the stop or the wake, and the next pass decides again. An act that only finishes a wake the session was already owed is tried again no sooner than 10 minutes later instead |
 | `case-changed` | `cant-tell` | an act's re-check read the workspace's `needs` read and the dialog's pending calls again, and the dialog's case is no longer the one the pass that decided the act saw: the act is refused before the stop or the wake and the next pass decides again |
 | `answers-config-unreadable` | `cant-tell` | the workspace's `.niwa/workspace.toml` exists but couldn't be read or parsed, so its `[session.answers]` couldn't be; no command starts |
 | `lineage-unreadable` | `cant-tell` | an idle worker's dispatch lineage couldn't be read, so its parent couldn't be named |
-| `parent-unknown` | `leave` | an idle worker's lineage names no parent niwa can check: no parent link, a link whose source isn't `observed` or `keyed`, or a parent that isn't a Claude session; written only when it ends a line before it |
+| `parent-unknown` | `leave` | an idle worker's lineage names no parent niwa can check: no parent link, a link whose source isn't `observed` or `keyed`, a `keyed` link with a `mapped_session_id`, or a parent that isn't a Claude session; written only when it ends a line before it |
 | `parent-live` | `leave` | an idle worker's parent still has its job entry; written only when it ends a line before it |
 | `parent-cant-tell` | `cant-tell` | an idle worker's parent's job entry, or the jobs directory, couldn't be read |
 | `parent-gone-waiting` | `leave` | an idle worker's parent has had no job entry for less than 10 minutes; the line names the parent |
@@ -934,7 +1027,7 @@ own state word instead of a word listed here.
 | `needs-person` | `leave` | the session's last request failed in a way only a person can fix: a failed sign-in (`authentication_failed`), or a request that was refused (`invalid_request`) |
 | `reset-unknown` | `cant-tell` | the session hit a usage limit, and its error line gives no reset time niwa can use: none, one no later than the error, or one more than 8 days after the error or after the pass |
 | `cause-unknown` | `cant-tell` | niwa can't tell what stopped the session, how its last turn ended, or whether a person's answer is owed to it; also a session the listing holds more than one row for, such as a stopped one that is open in another program too, since niwa can't tell whether it runs |
-| `wake-owned` | `leave` | the wake pass has a wake of its own waiting for the session: one it has claimed, one held for the quiet time after a person's turn, or one held for a process or a terminal that is gone now. Each stops counting once the wake's record has said the same for 60 minutes; a record niwa can't read, or one with a word it doesn't know, counts for as long as it's there |
+| `wake-owned` | `leave` | the wake pass has a wake of its own waiting for the session: one it has claimed, one held for the quiet time after a person's turn, or after an entry that may be a person's and that niwa can't count, or one held for a process or a terminal that is gone now. Each stops counting once the wake's record has said the same for 60 minutes; a record niwa can't read, or one with a word it doesn't know, counts for as long as it's there |
 | `gave-up` | `leave` | 3 tries in a row to bring the session back ended without a delivered wake |
 | `retry-wait` | `leave` | a try to bring the session back ended without a delivered wake less than 30 minutes ago |
 | `before-reset` | `leave` | the session hit a usage limit, and the pass is earlier than 2 minutes after its reset time (the line's `resets`) |
@@ -959,8 +1052,10 @@ session it decides for has a file named for its id (schema
 `niwa.observe.unstick/v1`): the dialog it stands on and `first_seen`, the
 time of the first pass that saw it there, `last_dialog`, the time of the
 latest pass that saw it on any dialog, with the attempt count, the latest
-attempt's time, the times of its delivered wakes in the last 24 hours and
-the start of an act still in flight. The dialog's wait is measured from
+attempt's time, the times of its delivered wakes in the last 24 hours,
+the start of an act still in flight and `refused_at`, the time an act on the
+dialog was refused before it stopped or woke anything (a pending wake has its
+own). The dialog's wait is measured from
 `first_seen` against the pass's clock, so an observer stopped and started
 again measures from the time written before the restart. A pass that finds
 the session on no dialog drops the dialog and its time, and the next dialog
@@ -1116,7 +1211,8 @@ The decision is the first of these that applies:
    than 30 minutes old (`retry-wait`).
 8. The observer sent it 6 wakes in the last 24 hours (`daily-limit`), or the
    host began 12 acts in the last hour (`host-limit`). Both count the acts on
-   dialogs.
+   dialogs, and leave out one refused before it stopped or woke anything
+   (with two exceptions, below).
 9. A person was active in it within the last 30 minutes (`person-active`), or
    a turn that may be a person's came within them (`unattributed-active`).
 10. It isn't due yet (`before-reset`, `backing-off`, `too-soon`, `no-work`), or
@@ -1214,8 +1310,9 @@ the workspace root's `.niwa-launch/session-state/` (see the
 [deny list](ephemeral-session-instances.md#what-to-deny-the-agent-writes-to)).
 On a host whose dispatched workers can write there, a worker can rewrite or
 delete the wake ledger and clear its own limit history. The `ledger-missing`
-check turns acting off when the ledger disappears, but a rewritten ledger
-goes unseen. niwa doesn't refuse to arm such a host; decide for each host
+check looks only after a wake the observer delivered, and turns acting off when
+that wake's entry isn't in the ledger. A ledger deleted at another time, or
+rewritten, goes unseen. niwa doesn't refuse to arm such a host; decide for each host
 whether that risk is acceptable before you arm it.
 
 **Every pass reads the marker strictly.** A marker that doesn't parse, has
@@ -1281,7 +1378,8 @@ for them. A check that can't answer (a mapping or policy that can't be read)
 refuses with `authority-unreadable`. The line doesn't say which of these a
 `no-authority` was; `niwa authority check --session <id> --point
 observe-unstick` run in the session's instance gives the answer the act
-read. An act refused
+read. After a person changes a session's authority, it can take up to 10
+minutes until the observer tries the session again (below). An act refused
 just before the wake has already stopped the session, which is owed a wake
 like any other stop without one (below): each later try asks the check
 again, and the pending wake is dropped as `wake-stale` once it is a day old.
@@ -1312,14 +1410,31 @@ writes the act's decision line:
   was sent but couldn't be confirmed (`copy-started`, `copy-left`,
   `copy-kept`, `wake-unconfirmed`, `woke-with-drift`) counts against the daily limit and
   is never sent again. `open-elsewhere`, a session another program has open,
-  is not one of those: no wake was sent.
+  is not one of those: no wake was sent. An act that was refused before it
+  stopped or woke anything doesn't count toward the host's 12 acts an hour,
+  and the observer tries the same dialog again no sooner than 10 minutes
+  later, once the table still says `act`. Until then, as long as the table
+  says so, it writes no further line for it and doesn't ask the workspace's
+  `leave_standing` command about it. The wait belongs to that dialog: another
+  dialog in the same session doesn't wait for it. The observer tells two
+  permission prompts apart by their call. For a sandbox request, or a question dialog in a workspace
+  with no answer command, it doesn't read the call, so one that follows
+  another with no pass in between shares its wait. Three words differ. After
+  `mode-changed` or `case-changed` the next pass reads the mode and the case
+  again and decides from them, with no wait, and the act does count, so the
+  hourly limit bounds a session whose case keeps changing. `disarmed` starts
+  no wait either, since it is about the host. An act whose stop failed or
+  couldn't be confirmed counts, and so does one whose outcome was lost in a
+  restart.
 - **Stopped without a wake.** The session is owed one, a pending wake that
   notes when the stop settled and the transcript's last turn. A later pass
   finishes it with no second stop, once the decision table allows it again,
   and only while the session is still stopped on that same turn with its
-  job entry. A session that went on, finished, is gone, or whose wake is a
-  day old has its pending wake dropped with a `cant-tell` line, reason
-  `wake-stale`, and is left for a person. A session somebody stopped with
+  job entry. A try refused with no wake sent, for `mode-changed` too, waits
+  the same 10 minutes before the next one, writes no line meanwhile, and
+  doesn't count toward the host's 12 acts an hour. A session that went on,
+  finished, is gone, or whose wake is a day old has its pending wake dropped
+  with a `cant-tell` line, reason `wake-stale`, and is left for a person. A session somebody stopped with
   `niwa stop` in the meantime has it dropped too, with a `leave` line, reason
   `stopped-on-purpose`, or a `cant-tell` line, reason `release-unknown` or
   `stop-note-unreadable`, and stays down ([niwa stop](#what-a-niwa-stop-holds)).
@@ -1506,8 +1621,12 @@ its question takes, and give a `reason` with `leave`.
 
 **When a command doesn't answer.** Every way a command can fail says niwa
 can't tell: the session is left as it is, no attempt is counted, its kept
-state doesn't move, and the next pass decides again. None lets the act go
-on:
+state doesn't move, and the next pass decides again. An act asks again
+twice, before it stops the session and before it wakes it. When a command
+fails there before the act stopped or woke anything, the act is tried again no
+sooner than 10 minutes later instead, and so is one that only finishes an owed
+wake. When one fails after the act's own stop, the session is owed its wake,
+and the next pass decides about that. None lets the act go on:
 
 - `answer-failed` (`cant-tell`): a non-zero exit or a command that couldn't
   start. The detail is the last line of its stderr, or its exit status.
@@ -2197,8 +2316,8 @@ A `delivered`, `sent-unconfirmed` or `spent` wake adds one, and a person's
 turn newer than the count's start begins it again at zero. The person's last
 turn is read the way the removal keep's 72-hour activity window reads it
 ([ephemeral-session-instances.md](ephemeral-session-instances.md)), so the
-two never disagree on what counts as a person typing: a turn niwa sent
-doesn't, and neither does the summary Claude Code writes when it compacts a
+two never disagree on what counts as a person typing: a turn a ledger entry
+claims doesn't, and neither does the summary Claude Code writes when it compacts a
 conversation.
 
 When niwa can't tell when a person last typed, the count is left as it stands,
@@ -3068,7 +3187,7 @@ one `AskUserQuestion`:
 
 | Worker | Its dialog and wait | Expected |
 |---|---|---|
-| `cleared` | tagged with a blocking need; settled, so the item is met and the need drops off the needs list | stopped, its call closed as interrupted, one wake turn within 180 seconds, no new question, the planted answer in its result file, one `retask` ledger entry and the one `outside-resume` entry niwa's SessionStart hook records for every resume, within 120 seconds after it, record `delivered` |
+| `cleared` | tagged with a blocking need; settled, so the item is met and the need drops off the needs list | stopped, its call closed as interrupted, one wake turn within 180 seconds, no new question, the planted answer in its result file, one `retask` ledger entry and the one `outside-resume` entry niwa's SessionStart hook records for that wake, within 120 seconds after it, record `delivered` |
 | `untagged` | no tag; its wait met | left, `running` |
 | `unsettled` | tagged with a blocking need whose wait stays unmet | left, nothing reported |
 | `hook-owned` | tagged and settled, with a PermissionRequest hook in its `plugin_dirs` | left |
@@ -3215,8 +3334,9 @@ before it holds:
 1. **The parent is gone for good.** niwa reads the worker's parent from its
    dispatch lineage (`niwa lineage`). Only a parent link of source
    `observed` or `keyed`, to a dispatch whose entry records a Claude
-   session, is checked; anything else reads `parent-unknown` and the worker
-   is left alone. The parent's Claude Code job entry is then read as
+   session, is checked. A `keyed` link with a `mapped_session_id` isn't,
+   since the parent dispatch beside it is another session's. Anything else
+   reads `parent-unknown` and the worker is left alone. The parent's Claude Code job entry is then read as
    present, absent or unknown. The jobs directory must be a directory the
    user owns that nobody else can write, or the reading is unknown, and a
    jobs directory that doesn't exist is unknown too. The parent counts as

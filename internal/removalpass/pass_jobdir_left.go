@@ -145,7 +145,7 @@ func (d *storedJobDirs) remove(m workspace.SessionMapping, deadline time.Time, o
 	}
 	why := jobDirWhy(err)
 	fmt.Fprintf(out, "niwa: kept %s: %s: %s; the session's record stays, and the next reap asks again\n",
-		removal.ScrubEvidence(name, 80), KeptWord(why.Answer), removal.ScrubEvidence(why.Reason, VerdictEvidenceMax))
+		removal.ScrubEvidence(name, 80), KeptWord(why.Answer), removal.ScrubEvidence(why.Reason, GateReasonMax))
 	return false
 }
 

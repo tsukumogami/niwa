@@ -417,6 +417,10 @@ func cleanupWayOut(target string) string {
 	return fmt.Sprintf("to let this work go, %s niwa cleanup --%s %s from the workspace root, which removes the instance anyway and deletes the work", aboveOrPersonRuns, cleanupDiscardUnpushedFlag, removal.ScrubEvidence(target, 80))
 }
 
+// cleanupLateWayOut is the way out of a cleanup under --discard-unpushed that
+// work arrived during.
+const cleanupLateWayOut = "it arrived while the cleanup ran, after --" + cleanupDiscardUnpushedFlag + " was given; the same command run again deletes this too"
+
 // cleanupPlace places the caller of niwa cleanup against the workspace at
 // root, as stopPlace does for niwa stop. A variable so a test can place its
 // caller.
@@ -510,7 +514,11 @@ func cleanupSession(ctx context.Context, c sessionlist.Candidate, target string,
 	// do: the unpushed-work scan can't see a moved worktree.
 	if onDisk {
 		unfinished := func(err error) (cleanupResult, error) {
-			return early("what an earlier run left in the instance has to be settled first", cleanupRefuseWith(target, cleanupIncomplete, err.Error(), cleanupVerbFound, nil, cleanupUntouchedRecords(cleanupNotAttempted)))
+			refusal := cleanupRefuseWith(target, cleanupIncomplete, err.Error(), cleanupVerbFound, nil, cleanupUntouchedRecords(cleanupNotAttempted))
+			if answer := removalpass.RefusalAnswerOf(err); answer != "" {
+				refusal = removalpass.WithAnswer(refusal, answer)
+			}
+			return early("what an earlier run left in the instance has to be settled first", refusal)
 		}
 		if err := recoverAside(c.InstancePath); err != nil {
 			return unfinished(err)
@@ -815,8 +823,10 @@ func cleanupEnded(root, dir string, p cleanupPlan, listing *removal.Listing) rem
 // it will act on, through cc. A check that refuses removes nothing, and the checks after it
 // still run: b takes what each one finds and names the ones that couldn't be
 // made. The recheck and the second listing guard a removal that is about to
-// start, so they are made only when nothing blocks it. Only once every check
-// has passed does the removal run: the agent's entry through the guarded claude
+// start, so they are made only when nothing blocks it. They run again once the
+// marker reads removing, and then the instance is judged again for what
+// arrived since the scan. Only once every check has passed does the removal
+// run: the agent's entry through the guarded claude
 // rm, which refuses a session that is running again, then the linked
 // worktrees and the instance directory, then the session record. A removal
 // step that fails stops there and refuses cleanup-incomplete, with every
@@ -869,6 +879,7 @@ func cleanupInstance(ctx context.Context, cc *removalpass.ClaudeCalls, c session
 		created      time.Time
 		jobs         []removalpass.DoomedJobDir
 		vetErr       error
+		judgment     handJudgment
 	)
 	home := enginebase.HomeDir()
 
@@ -998,7 +1009,8 @@ func cleanupInstance(ctx context.Context, cc *removalpass.ClaudeCalls, c session
 		// and the scan doesn't, judged with the worktrees cleanup judges
 		// itself left out of the outside check's count. The scan's findings
 		// and the rule's keeps are one refusal, as destroy's are.
-		verdict := handVerdict(ctx, env, root, dir, created, releases, removalpass.JudgedWorktreePaths(worktrees.Found), jobs)
+		judgment = judgeByHand(ctx, env, root, dir, created, releases, removalpass.JudgedWorktreePaths(worktrees.Found), jobs)
+		verdict := judgment.verdict
 		released, releasedRels = handReleased(scan, verdict)
 		letGo = verdict.LetGo
 		refusal := newHandRefusal(scan.InstanceName, scan, verdict).
@@ -1066,6 +1078,26 @@ func cleanupInstance(ctx context.Context, cc *removalpass.ClaudeCalls, c session
 		return cleanupResult{}, err
 	}
 
+	// lookAgain is the second look at the instance. What arrived since the
+	// judgment refuses, also under --discard-unpushed: whoever gave the flag
+	// hadn't seen it. The refusal names only that, and the same command run
+	// again judges it with the rest and discards it.
+	lookAgain := func() {
+		late := judgment.lookAgain(ctx)
+		wayOut := cleanupWayOut(target)
+		if p.discard {
+			wayOut = cleanupLateWayOut
+		}
+		refusal := lateRefusal(dir, late).withWayOut("nothing was removed", wayOut)
+		if !refusal.empty() {
+			b.add(&handRefusalError{refusal: refusal, tty: IsStdinTTY()})
+			return
+		}
+		released = append(released, removalpass.ReleasedDocs(late.Released)...)
+		releasedRels = append(releasedRels, late.Released...)
+		letGo = append(letGo, late.LetGo...)
+	}
+
 	restoreMarker := func() {}
 	if p.onDisk {
 		var err error
@@ -1073,15 +1105,25 @@ func cleanupInstance(ctx context.Context, cc *removalpass.ClaudeCalls, c session
 		// refuse. Then the worktrees' recheck, split from their removal so it
 		// runs before the first removal of any kind, and a second listing,
 		// so a process that started in the instance during the scan keeps
-		// everything. A re-read that finds something restores the marker.
+		// everything. Last, the instance is judged again for what arrived
+		// since. A re-read that finds something restores the marker.
 		restoreMarker, err = removalpass.BeginRemoval(dir, func() error {
 			cleanupRecheck(worktrees, env)
+			if !b.blocked() {
+				lookAgain()
+			}
 			return b.refusal()
 		})
 		if err != nil {
+			var left *removalpass.MarkerLeftError
+			if errors.As(err, &left) {
+				b.refuseAnswered(clidoc.AnswerCouldNotCheck, retaskStateUnknown, "instance %s was kept, but %s", c.InstanceName, left.Left)
+				return cleanupResult{}, b.refusal()
+			}
 			if !b.blocked() {
-				// The flip itself failed: nothing was removed.
-				return cleanupResult{}, removalpass.WithAnswer(cleanupRefuseWith(target, cleanupIncomplete, err.Error(), cleanupVerbFound, nil, cleanupUntouchedRecords(cleanupNotAttempted)), clidoc.AnswerCouldNotCheck)
+				// A mount in the instance, or a flip that failed: nothing was
+				// removed.
+				return cleanupResult{}, removalpass.WithAnswer(cleanupRefuseWith(target, cleanupIncomplete, err.Error(), cleanupVerbFound, nil, cleanupUntouchedRecords(cleanupNotAttempted)), removalpass.RefusalAnswerOf(err))
 			}
 			return cleanupResult{}, err
 		}

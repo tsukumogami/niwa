@@ -263,7 +263,9 @@ func TestUpdateRegistry_PreservesSourceURL(t *testing.T) {
 // local state.
 func setupRootScopeFixture(t *testing.T) (workspaceRoot, instanceDir string) {
 	t.Helper()
-	workspaceRoot = t.TempDir()
+	// runApplyIn uses os.Chdir, which leaves PWD alone, so the os.Getwd that
+	// apply starts from gives the resolved path.
+	workspaceRoot = canonicalTempDir(t)
 
 	niwaDir := filepath.Join(workspaceRoot, ".niwa")
 	if err := os.MkdirAll(niwaDir, 0o755); err != nil {

@@ -103,7 +103,7 @@ them out:
 When a name does have to change, the change declares it in
 `compat/breaking.txt`. Once there is
 [a release to compare with](#when-a-check-doesnt-run), the
-[compatibility check](#running-the-checks-by-hand) fails until it does.
+[compatibility check](#running-the-checks) fails until it does.
 
 The promise covers one package, `github.com/tsukumogami/niwa`. The packages
 under `internal/` can't be imported. Anything else in the module that you can
@@ -574,9 +574,10 @@ it.
 Take care with an older niwa beside a newer one: when it rewrites a mapping of a
 later version, the members it doesn't know are lost.
 
-## Running the checks by hand
+## Running the checks
 
-Run each from the root of a clone of niwa.
+[Workflows run them](#when-each-check-runs), and you can run each by hand from the
+root of a clone of niwa.
 
 The compatibility check needs the full history and the release tags:
 
@@ -663,6 +664,9 @@ Until a release holds `compat/consumer`, every line of `compat/breaking.txt`
 counts as declared since the last release. The command needs the full history and
 the release tags too, and fails without them. It builds nothing.
 
+To see the names it asks for, run `go run ./compat/check declared-breaks`, which
+prints them one to a line.
+
 ### The format check
 
 The format check is a Go test:
@@ -717,16 +721,41 @@ builds nothing.
 `.github/workflows/library-checks.yml` runs three of the checks on every pull
 request into main and every push to main, whatever files changed:
 
-- The job `Library compatibility` runs the compatibility check.
+- The job `Library compatibility` runs the compatibility check, then the tests of
+  the script that reads a release's draft notes.
 - The job `Library formats` runs `formats-frozen`, then the format check.
 
 `go test ./...` runs the format check too, and the tests that compare the outside
 program with the command.
 
-A release doesn't wait for the two jobs yet, so look at their results on the
-commit you release. A job also passes when its log has a declared
+`prepare-release.yml` makes the release, and tags nothing until these have passed:
+
+- Both jobs above, on the release commit. A result that is missing there is run,
+  unless `ref` has moved past that commit: then the release stops.
+- The job `Library at the release commit`, which runs `compatibility` and
+  `formats-frozen` on that commit again.
+- The job `Release notes`, which looks in the draft release for the names
+  `declared-breaks` prints. With none it passes without reading the draft.
+  Otherwise it fails when the tag has no draft, or when a name is missing, and
+  prints the missing names. It never prints the draft's text.
+
+The `Release notes` job can write to the repository, because GitHub shows drafts
+only to a token that can. So it runs none of niwa's code: the workflow holds a
+script that finds names by the same rules as `release-notes`. When you change
+those rules, change both. `compat/check/workflow_test.go` runs the script on the
+command's own cases.
+
+A commit from before `declared-breaks`, such as a patch release on an older line,
+stops in the first of these two jobs. Release it from a branch on GitHub that
+still has the older `prepare-release.yml`: start the workflow on that branch, and
+give the branch as `ref` too. That file runs none of the library's checks. If the
+commit has `compat/check`, run `compatibility`, `formats-frozen` and
+[`release-notes`](#checking-the-release-notes) by hand first. A commit without it
+is older than the library's checks and has nothing to compare.
+
+A job also passes when its log has a declared
 [did-not-run line](#when-a-check-doesnt-run), and then it compared nothing with a
-release. The check of the release notes runs only by hand.
+release.
 
 ### When a check doesn't run
 
@@ -740,10 +769,10 @@ with an older release, or gives `no-earlier-release` when no release the clone
 has holds what it compares.
 
 `compatibility` gives `tool-missing` when git or the go command isn't installed,
-and `formats-frozen` when git isn't. `release-notes` never gives a reason: it
-fails. The library's tests that run a program at a terminal give `no-pty`, as
-`standing-terminal`, when `/usr/bin/script` can't get them a pseudo-terminal.
-The cases that need a program with no agent session above it give
+and `formats-frozen` when git isn't. `release-notes` and `declared-breaks` never
+give a reason: they fail. The library's tests that run a program at a terminal
+give `no-pty`, as `standing-terminal`, when `/usr/bin/script` can't get them a
+pseudo-terminal. The cases that need a program with no agent session above it give
 `session-above`, as `standing-alone`, when a process started from a session
 adopts the program, as koto's action runner does on Linux, or when they can't
 tell. A plain shell runs them. `go test` prints the line only with `-v` or when
@@ -778,8 +807,8 @@ an earlier release of their own, such as `TestARenameFailsUntilItIsDeclared` and
   niwa writes always fails it, but a new value of a closed set can go unseen:
   the check's own table says what niwa's writers are asked for, and it follows
   only the lists the code has, of agents and of dispatch roles.
-- No workflow checks the release notes, so nothing stops a release whose notes
-  leave out a declared break. Whoever makes the release runs that check by hand.
+- The `Release notes` job reads the draft once, before the tag. An edit to the
+  draft after that isn't checked.
 
 ## Changing the library
 

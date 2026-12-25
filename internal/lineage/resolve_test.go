@@ -39,10 +39,13 @@ func TestResolveParentSession(t *testing.T) {
 		{"root caller bound by its key, --parent-from given", Inputs{SessionVar: testSession, ParentFromSet: true, CallerKeyMatched: true}, Link{ID: testSession, Source: SourceKeyed}},
 		{"key match with the caller stripped", Inputs{SessionVar: testSession, CallerStripped: true, CallerKeyMatched: true}, Link{Source: SourceStripped}},
 		{"key match with no session id", Inputs{CallerKeyMatched: true}, Link{Source: SourceNone}},
-		{"key match flag inside an instance is ignored", Inputs{SessionVar: testSession, CwdInInstance: true, NewestMappedSession: testSession, CallerKeyMatched: true},
+		{"key match flag inside the session's own instance", Inputs{SessionVar: testSession, CwdInInstance: true, NewestMappedSession: testSession, CallerKeyMatched: true},
 			Link{ID: testSession, Source: SourceObserved}},
 		{"key match flag inside an instance, mapping differs", Inputs{SessionVar: testSession, CwdInInstance: true, NewestMappedSession: testOtherSession, CallerKeyMatched: true},
-			Link{ID: testSession, Source: SourceUnverified, MappedSessionID: testOtherSession}},
+			Link{ID: testSession, Source: SourceKeyed, MappedSessionID: testOtherSession}},
+		{"key match flag inside an instance with no mapping", Inputs{SessionVar: testSession, CwdInInstance: true, CallerKeyMatched: true}, Link{ID: testSession, Source: SourceHanded}},
+		{"key match flag inside an instance, --parent-from given", Inputs{SessionVar: testSession, CwdInInstance: true, ParentFromSet: true, CallerKeyMatched: true}, Link{ID: testSession, Source: SourceHanded}},
+		{"key match flag inside an instance with the caller stripped", Inputs{SessionVar: testSession, CwdInInstance: true, NewestMappedSession: testOtherSession, CallerStripped: true, CallerKeyMatched: true}, Link{Source: SourceStripped}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -121,5 +124,21 @@ func TestResolveParentDispatch(t *testing.T) {
 				t.Errorf("parent dispatch = %+v, want %+v", got, tc.want)
 			}
 		})
+	}
+}
+
+// TestResolvePrincipal_KeyedInAnotherInstance: the parent dispatch is the
+// instance's, not the key's session's, so the principal it passes down is
+// never observed.
+func TestResolvePrincipal_KeyedInAnotherInstance(t *testing.T) {
+	in := Inputs{SessionVar: testSession, CwdInInstance: true, CallerKeyMatched: true, NewestMappedSession: testOtherSession,
+		ParentDispatchID: testParentID, ParentDispatchFrom: authority.ParentSourceCwd,
+		ParentEntry: &Entry{DispatchID: testParentID, Principal: Principal{Name: "dana", Source: PrincipalDeclared, Trust: TrustObserved}}}
+	if _, _, got := Resolve(in); got != (Principal{Name: "dana", Source: PrincipalInherited, Trust: TrustHanded}) {
+		t.Errorf("another session's instance: principal = %+v, want it handed", got)
+	}
+	in.NewestMappedSession = testSession
+	if _, _, got := Resolve(in); got.Trust != TrustObserved {
+		t.Errorf("the session's own instance: principal = %+v, want it observed", got)
 	}
 }

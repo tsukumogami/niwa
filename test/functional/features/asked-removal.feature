@@ -90,3 +90,182 @@ Feature: a removal asked for by name goes past a stopped session's unfinished ru
     When I run "niwa destroy myws" under a pty
     Then the exit code is 0
     And the instance "myws" does not exist
+
+  @critical
+  Scenario: a removal goes ahead without an optional secret this machine gives no value
+    Given a clean niwa environment
+    And the copy-rule claude stub is on PATH
+    And a local git server is set up
+    And an overlay repo "myws-overlay" exists with body:
+      """
+      [env.vars]
+      OTHER_KEY = "x"
+      """
+    And a config repo "myws" exists with body:
+      """
+      [workspace]
+      name = "myws"
+
+      [env.secrets.optional]
+      SPARE_KEY = "a key some machines don't have"
+
+      [session.before_remove]
+      command = 'test -z "${SPARE_KEY+set}" && test "$NIWA_REMOVE_STEP" = destroy'
+      optional_secrets = ["SPARE_KEY"]
+      """
+    When I run niwa init from config repo "myws" with overlay "myws-overlay"
+    Then the exit code is 0
+    When I run "niwa create myws" from workspace root
+    Then the exit code is 0
+    And the instance "myws" exists
+
+    When I run "niwa destroy myws" under a pty
+    Then the exit code is 0
+    And the error output contains "no value for optional secrets: SPARE_KEY"
+    And the error output contains "the command runs without them"
+    And the instance "myws" does not exist
+
+  # A dispatch reads, and for a source like this one fetches again, the files a
+  # name may stand in, and writes its instance and its session beside them. None
+  # of that is a change of the configuration.
+  @critical
+  Scenario: dispatches going on meanwhile keep no instance for an optional secret
+    Given a clean niwa environment
+    And a local git server is set up
+    And an overlay repo "myws-overlay" exists with body:
+      """
+      [env.vars]
+      OTHER_KEY = "x"
+      """
+    And a config repo "myws" exists with body:
+      """
+      [workspace]
+      name = "myws"
+
+      [env.secrets.optional]
+      SPARE_KEY = "a key some machines don't have"
+
+      [session.before_remove]
+      command = 'test -z "${SPARE_KEY+set}"'
+      optional_secrets = ["SPARE_KEY"]
+      """
+    When I run niwa init from config repo "myws" with overlay "myws-overlay"
+    Then the exit code is 0
+    When I run "niwa create myws" from workspace root
+    And I run "niwa create myws" from workspace root
+    And I run "niwa create myws" from workspace root
+    And I run "niwa create myws" from workspace root
+    Then the instance "myws-4" exists
+    Given a fake claude for dispatch that mints a new session per launch
+    When I destroy the instances "myws myws-2 myws-3 myws-4" while 3 copies of "niwa dispatch work --detach" run at once
+    Then every command that ran at once exited 0
+    And every destroy exited 0 without a value for "SPARE_KEY"
+    And the instance "myws-4" does not exist
+
+  # `niwa create` follows the flag the workspace was set up with, and an apply in
+  # the instance it made reads the layer after all. The scenario runs all three,
+  # so it holds only as long as niwa itself gives the instance the value.
+  @critical
+  Scenario Outline: a value an instance's own apply reads past <flag> keeps the instance
+    Given a clean niwa environment
+    And a local git server is set up
+    And a source repo "myapp" exists
+    And an overlay repo "myws-overlay" exists with body:
+      """
+      [env.vars]
+      <in overlay> = "fake-spare"
+      """
+    And a personal overlay exists with body:
+      """
+      [global.env.vars]
+      <in personal> = "fake-spare"
+      """
+    And a config repo "myws" exists with body:
+      """
+      [workspace]
+      name = "myws"
+
+      [groups.tools]
+
+      [repos.myapp]
+      url = "{repo:myapp}"
+      group = "tools"
+
+      [env.secrets.optional]
+      SPARE_KEY = "a key some machines don't have"
+
+      [session.before_remove]
+      command = 'true'
+      optional_secrets = ["SPARE_KEY"]
+      """
+    When I run "niwa init --from {repo:myws} <flag>" from workspace root
+    Then the exit code is 0
+    When I run "niwa create myws" from workspace root
+    Then the exit code is 0
+    And the file "tools/myapp/.local.env" in instance "myws" does not contain "SPARE_KEY"
+    When I run "niwa apply" in instance "myws"
+    Then the exit code is 0
+    And the file "tools/myapp/.local.env" in instance "myws" contains "SPARE_KEY=fake-spare"
+
+    When I run "niwa destroy myws" under a pty
+    Then the exit code is not 0
+    And the error output contains "SPARE_KEY"
+    And the error output contains "<place>, line 2"
+    And the error output does not contain "fake-spare"
+    And the instance "myws" exists
+
+    Examples:
+      | flag          | in overlay | in personal | place                                             |
+      | --no-overlay  | SPARE_KEY  | OTHER_KEY   | the workspace overlay's workspace-overlay.toml    |
+      | --skip-global | OTHER_KEY  | SPARE_KEY   | the personal config's niwa.toml                   |
+
+  @critical
+  Scenario: a key the configuration lost after the instance got it keeps the instance
+    Given a clean niwa environment
+    And a local git server is set up
+    And a source repo "myapp" exists
+    And a personal overlay exists with body:
+      """
+      [global.env.vars]
+      SPARE_KEY = "fake-spare"
+      """
+    And a config repo "myws" exists with body:
+      """
+      [workspace]
+      name = "myws"
+
+      [groups.tools]
+
+      [repos.myapp]
+      url = "{repo:myapp}"
+      group = "tools"
+
+      [env.secrets.optional]
+      SPARE_KEY = "a key some machines don't have"
+
+      [session.before_remove]
+      command = 'true'
+      optional_secrets = ["SPARE_KEY"]
+      """
+    When I run "niwa init --from {repo:myws} --no-overlay" from workspace root
+    Then the exit code is 0
+    When I run "niwa create myws" from workspace root
+    Then the exit code is 0
+    And the file "tools/myapp/.local.env" in instance "myws" contains "SPARE_KEY=fake-spare"
+    Given a personal overlay exists with body:
+      """
+      [global.env.vars]
+      OTHER_KEY = "fake-other"
+      """
+
+    When I run "niwa destroy myws" under a pty
+    Then the exit code is not 0
+    And the error output contains "SPARE_KEY (a file in the instance)"
+    And the error output does not contain "fake-spare"
+    And the instance "myws" exists
+
+    When I run "niwa create --name later" from the workspace root
+    Then the exit code is 0
+    When I run "niwa destroy myws+later" under a pty
+    Then the exit code is 0
+    And the instance "myws+later" does not exist
