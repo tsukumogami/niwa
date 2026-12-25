@@ -163,6 +163,8 @@ A switch back to `auto` releases that hold, and only a person may release an
   before niwa placed its caller (it reads as a person's, marked
   `unverified`);
 - an agent set it in a turn a person typed (`via: in-session-turn`);
+- an agent set it, and the record carries no attribution or names an agent niwa
+  couldn't identify;
 - it's the dispatch mode, and the launch record doesn't name an identified
   agent as the dispatcher. A person, a dispatcher an older niwa couldn't
   place, an agent it couldn't identify, and a launch record with no attribution or no
