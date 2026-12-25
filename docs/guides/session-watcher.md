@@ -162,6 +162,63 @@ standard input on `/dev/null`, whichever command started it, so it never
 holds a workspace or an instance open, and `niwa reap` removes the same
 units with it running as without it.
 
+### Which folders it works in
+
+The watcher serves your whole account and any niwa command may start it, so it
+never takes `CLAUDE_CONFIG_DIR`, `XDG_CONFIG_HOME`, `XDG_STATE_HOME` or `TMPDIR`
+from the command that does. A program that runs niwa under temporary folders
+with your own `HOME` can't leave your watcher working in them.
+
+A watcher that starts gets, in this order:
+
+1. the folders recorded in `~/.niwa/observer/watcher-folders`, which only
+   `niwa observe folders set` and `niwa observe at-login on` write;
+2. with no record, the folders the login item was installed with, read from
+   the item niwa wrote; a folder set in a systemd drop-in for it isn't seen;
+3. with neither, the defaults: `~/.claude`, `~/.config` and `~/.local/state`.
+
+It has no `TMPDIR`, except on macOS, where it gets the system's own temporary
+folder for the user. The rest of its environment, `PATH` among it, still comes
+from the command that starts it.
+
+```
+niwa observe folders        # the folders the next watcher gets
+niwa observe folders set    # record this shell's folders
+niwa observe folders clear  # remove the record
+```
+
+If all three of your folders are the defaults, you have nothing to do. After
+an upgrade the first command that replaces the watcher says once that no
+folders are recorded and the defaults are used. It says so to everybody
+without a record or a login item, since niwa can't tell which folders the old
+watcher had.
+
+**If you keep any of the three somewhere else, run `niwa observe folders set`
+once, in a shell that has them.** Until you do, and with no login item, a niwa
+command run with those folders starts no watcher, so dispatched sessions
+aren't watched, and it leaves an older watcher running. A command run with
+none of the three set, from cron for example, still starts or replaces the
+watcher, on the defaults. `niwa dispatch` and the `niwa observe` commands say
+each time that a watcher wasn't started or replaced. Any other command says a
+line about the folders once for the account, and the mark that it did is
+`~/.niwa/observer/watcher-folders-told`.
+
+A variable that spells out a default counts as unset. `set` checks each other
+folder as `at-login on` does: it has to be there and be writable by nobody
+else. `set` and `clear` replace a running watcher, whose folders can't change
+while it runs. They leave it running, exit 1 and say why when it is from
+another niwa that isn't older, when its version can't be told, when it is
+acting on a session, or when an upgrade would leave it too. The record is
+changed all the same, and the next watcher goes by it. Both refuse a caller in
+an agent session.
+
+A recorded folder that is gone, or a record or login item that can't be read,
+is never answered with the defaults. No watcher is started, an older one isn't
+replaced, and every command prints one line that names the fault and
+`niwa observe folders set`. No command fails for it but two: `niwa observe
+folders`, which has no folders to show, and `niwa observe ensure`, when that
+leaves no watcher running.
+
 ### Starting at login
 
 A restart of the host ends the watcher, and it comes back with the next niwa
@@ -179,9 +236,11 @@ niwa observe at-login off     # remove it
 The item runs `niwa observe ensure`, which is the check every other niwa
 command makes and nothing else: with no marker, or with a current watcher
 running, it does nothing. It exits 1 when the watcher couldn't be checked or
-started, and also when it stopped an older watcher and couldn't start the new
-one. An older watcher it leaves running gets a line and exit 0. A start in
-the 60 seconds before it is left alone, as for any command.
+started, when it stopped an older watcher and couldn't start the new one, and
+when none is running and it starts none on account of the folders ([Which
+folders it works in](#which-folders-it-works-in)). An older watcher it leaves
+running gets a line and exit 0. A start in the 60 seconds before it is left
+alone, as for any command.
 
 **It arms nothing.** A watcher started at login acts only on a host a person
 armed, like any other (see [Turning acting on and
@@ -204,13 +263,16 @@ log out for the last time, and the next login starts it again.
 
 `on` finds niwa on your `PATH` and keeps `PATH`, `CLAUDE_CONFIG_DIR`,
 `XDG_CONFIG_HOME`, `XDG_STATE_HOME` and `LANG` for the item, less any `PATH`
-entry others can write, which it names. When a vault's client, such as
+entry others can write, which it names. The folders among them are recorded as
+every watcher's, not only the item's, and a running watcher that has others is
+replaced as `folders set` would. When a vault's client, such as
 `infisical`, is only in an entry left out, a watcher the item starts can't find
 it, and the secrets an answers command lists from that vault have no value:
 stored values don't stand in for a missing client. Run it again after one of them
 changes or niwa moves. It then runs the item once, which starts the watcher
 when a session is watched and none is running. When that run fails, it
-removes everything it wrote and exits 1. An item installed earlier is removed
+removes everything it wrote, puts back the folders recorded before and
+exits 1. An item installed earlier is removed
 before the new one goes in, so when the new one fails there is none. When `on`
 refuses before that, as when niwa isn't on your `PATH`, the earlier one stays.
 
@@ -227,7 +289,8 @@ it first saves the one it read to `~/.niwa/observer/at-login-crontab.bak`,
 replacing the last copy.
 
 `off` removes the item from every scheduler it finds one on, with the record
-and the log. A watcher that is running keeps running. The item and a watch
+and the log. A watcher that is running keeps running, and the recorded folders
+stay (`niwa observe folders clear` removes them). The item and a watch
 schedule don't touch each other: removing one, or destroying the workspace a
 schedule belongs to, leaves the other, and `niwa watch schedule status` lists
 watch schedules only.
