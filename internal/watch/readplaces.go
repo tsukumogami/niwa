@@ -161,7 +161,7 @@ func NewReadPlaces(in ReadPlacesInput) (*ReadPlaces, error) {
 		return nil, errors.New("CLAUDE_CODE_TMPDIR isn't an absolute path, so niwa can't name the session's temporary folder. Set it to one, or unset it, then run the command again")
 	}
 	guarded := []string{in.Home, in.WorkspaceRoot, claudeDir, DeveloperKotoHome(in.Getenv, in.Home)}
-	for _, name := range []string{".niwa", ".ssh", ".aws", ".gnupg", ".config", ".cargo", ".cargo/credentials.toml", ".netrc", ".git-credentials", ".npmrc", ".docker/config.json"} {
+	for _, name := range []string{".niwa", ".ssh", ".aws", ".gnupg", ".config", ".cargo", ".cargo/credentials.toml", ".cargo/credentials", ".netrc", ".git-credentials", ".npmrc", ".docker/config.json"} {
 		guarded = append(guarded, filepath.Join(in.Home, name))
 	}
 	if in.Sandbox {

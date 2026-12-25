@@ -54,7 +54,7 @@ func newKeysHost(t *testing.T) (h *readPlacesHost, document ReadPlacesInput) {
 func TestReadPlacesKeys(t *testing.T) {
 	h, document := newKeysHost(t)
 	home := func(names ...string) []string { return under(h.home, names...) }
-	always := home(".koto", ".ssh", ".aws", ".gnupg", ".config", ".cargo/credentials.toml", ".netrc", ".git-credentials", ".npmrc",
+	always := home(".koto", ".ssh", ".aws", ".gnupg", ".config", ".cargo/credentials.toml", ".cargo/credentials", ".netrc", ".git-credentials", ".npmrc",
 		".docker/config.json", ".claude/.credentials.json")
 	settings := filepath.Dir(h.places(t).Settings)
 

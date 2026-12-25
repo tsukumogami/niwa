@@ -357,17 +357,26 @@ session is launched with. The sandbox keeps each of them, and the three model
 credentials, from the session's `Bash` commands, whether the variable has a
 value or is empty. The hook that holds the session to its tools checks the
 session's own environment against the same list. If a variable of these shapes
-is there that niwa didn't list, the hook refuses every tool and says which. Then
-discard the session and stage it again with that name set where niwa runs;
-empty is enough:
+is there that niwa didn't list, the hook refuses every tool and says which. Set
+that name for the passes from now on; empty is enough:
 
 ```
 NPM_TOKEN= niwa watch --once
 ```
 
-For a scheduled pass, set the name where the timer's environment comes from: a
-file under `~/.config/environment.d/` for systemd, an `NPM_TOKEN=` line at the
-top of the crontab for cron.
+Then run `niwa watch discard <handle>` from a terminal. A later pass stages a
+fresh review once the pull request's head moves, and a document once it has left
+Accepted and is accepted again in a new commit.
+
+The list holds only names made of letters, digits and underscores that don't
+start with a digit. With any other name of these shapes in a session's
+environment, such as `my.api_key`, the hook refuses too, and setting it for a
+pass doesn't help. Take it out of the environment Claude Code runs in.
+
+Setting the name in your shell doesn't reach a scheduled pass, and
+`niwa watch schedule install` [captures only the variables it
+names](watch-scheduling.md#the-environment-a-pass-runs-in). Set it in the
+environment your system starts the timer's programs with.
 
 What the rules don't cover: a credential in your own environment under a
 name with none of those shapes (a `DATABASE_URL` with a password in it,
@@ -1241,9 +1250,9 @@ says how to call one. A session whose file doesn't turn attachments off, such
 as one an older niwa staged, isn't woken or opened.
 
 A hook on every tool call holds the session to one list of tools and refuses
-any other. It refuses every tool when attachments aren't off, or when the
-session has a [secret-named variable](#secret-named-variables) niwa
-didn't list:
+any other. It refuses every tool when attachments aren't off, or when a
+session in the OS sandbox has a [secret-named
+variable](#secret-named-variables) niwa didn't list:
 
 | Tool | What it may do |
 |---|---|
@@ -1317,21 +1326,23 @@ message names both folders. On macOS, `/System` is on the list without
 The sandbox's read rules are written from the list, and the sandbox closes
 everything else to the session's `Bash` commands. A link in the
 instance is judged by where it leads. An `allowRead` in your own Claude Code
-settings is merged in by Claude Code, so it opens that path to the session's
-`Bash` too.
+settings is merged in by Claude Code, so it can open a path to the session's
+`Bash` that isn't on the list.
 
 Claude Code gives a session's commands a temporary folder outside the
 instance. A command may not be able to read back what it wrote there, so a
-program that needs a temporary folder, `go test` for one, can fail unless
-`TMPDIR` names a folder in the instance.
+program that needs a temporary folder, `go test` for one, can fail. Then the
+command itself has to set `TMPDIR` to a folder that's there in the instance, as
+in `mkdir -p tmp && TMPDIR="$PWD/tmp" go test ./...`. A `TMPDIR` set in your
+shell may not reach it.
 
 The settings file a session is launched with also denies Claude Code's own
 reads where keys and logins are kept: `~/.ssh`, `~/.aws`, `~/.gnupg`,
 `~/.config`, `~/.cargo`, `~/.niwa`, your Claude Code and koto folders,
-`~/.netrc`, `~/.git-credentials`, `~/.npmrc` and `~/.docker/config.json`. When
-one of these folders holds a place on the list, such as a document session's
-koto store or plugin, there is no rule for the whole folder, only for the
-credential files niwa knows in it.
+`~/.netrc`, `~/.git-credentials`, `~/.npmrc` and `~/.docker/config.json`. A
+folder that holds a place on the list, such as a document session's koto store
+or plugin, has no rule of its own, and in most of them no file has one either.
+The sandbox and the tool list apply there as everywhere.
 
 A session is started, woken or opened only on a host where Claude
 Code applies the sandbox as niwa writes it. niwa refuses, and names what to

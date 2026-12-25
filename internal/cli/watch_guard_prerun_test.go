@@ -147,6 +147,7 @@ func TestGuardToolsNeedsCredentialsListed(t *testing.T) {
 		"two":                  {map[string]string{"FOO_TOKEN": watchSecretFake, "BAR_KEY": watchSecretFake}, "NIWA_CALLER_KEY", nil, ": BAR_KEY= FOO_TOKEN= niwa watch --once\n"},
 		"a longer name listed": {map[string]string{"FOO_TOKEN": watchSecretFake}, "MY_FOO_TOKEN", nil, "FOO_TOKEN= niwa watch --once\n"},
 		"no list":              {map[string]string{"FOO_TOKEN": watchSecretFake}, "", nil, "FOO_TOKEN= niwa watch --once\n"},
+		"a document":           {map[string]string{"FOO_TOKEN": watchSecretFake}, "", []string{"--document"}, "FOO_TOKEN= niwa watch --once\n"},
 		"no Bash":              {map[string]string{"FOO_TOKEN": watchSecretFake}, "", []string{"--no-bash"}, ""},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -166,6 +167,13 @@ func TestGuardToolsNeedsCredentialsListed(t *testing.T) {
 			}
 			if run.code != 2 || !strings.HasSuffix(run.stderr, tc.want) {
 				t.Errorf("exit %d, stderr %q, want exit 2 and a line that ends %q", run.code, run.stderr, tc.want)
+			}
+			again := "once the pull request's head moves"
+			if slices.Contains(tc.args, "--document") {
+				again = "accepted again in a new commit"
+			}
+			if !strings.Contains(run.stderr, again) {
+				t.Errorf("stderr %q doesn't say when the session is staged again (%q)", run.stderr, again)
 			}
 		})
 	}

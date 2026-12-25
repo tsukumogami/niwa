@@ -51,8 +51,12 @@ var guardToolsCmd = &cobra.Command{
 		}
 		names := unlistedCredentials(os.Environ(), os.Getenv(watch.WithheldNamesEnv))
 		if len(names) > 0 && !guardToolsNoBash {
-			fmt.Fprintf(os.Stderr, "niwa watch: this session has variables that weren't set where niwa staged it (%s), so it may use no tool. Stop, and tell the person to discard this session and stage it again with each one set, empty is enough: %s= niwa watch --once\n",
-				strings.Join(names, ", "), strings.Join(names, "= "))
+			again := freshReviewAfterDiscard
+			if guardToolsDocument {
+				again = "a later pass stages the document again once it has left Accepted and is accepted again in a new commit"
+			}
+			fmt.Fprintf(os.Stderr, "niwa watch: this session has variables that weren't set where niwa staged it (%s), so it may use no tool. Stop, and tell the person to discard this session (%s) and to set each one for the passes from now on, empty is enough: %s= niwa watch --once\n",
+				strings.Join(names, ", "), again, strings.Join(names, "= "))
 			os.Exit(2)
 		}
 		os.Exit(watch.GuardToolsDecision(os.Stdin, os.Stderr, guardToolsDocument, !guardToolsNoBash))
