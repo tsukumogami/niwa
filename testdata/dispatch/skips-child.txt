@@ -495,6 +495,12 @@ file home/.claude/jobs/00000002/state.json:.cwd = "<base>/work/<instance-1>"
 file home/.claude/jobs/00000002/state.json:.sessionId = "00000002-0000-4000-8000-000000000000"
 file home/.claude/jobs/00000002/state.json:.state = "running"
 file home/.claude/jobs/00000002/state.json:.template = "bg"
+file home/.niwa/observer/watched/00000002-0000-4000-8000-000000000000.json mode -rw-------
+file home/.niwa/observer/watched/00000002-0000-4000-8000-000000000000.json:.dispatch_id = "<id-2>"
+file home/.niwa/observer/watched/00000002-0000-4000-8000-000000000000.json:.dispatched_at = "<time>"
+file home/.niwa/observer/watched/00000002-0000-4000-8000-000000000000.json:.instance = "<base>/work/<instance-1>"
+file home/.niwa/observer/watched/00000002-0000-4000-8000-000000000000.json:.session_id = "00000002-0000-4000-8000-000000000000"
+file home/.niwa/observer/watched/00000002-0000-4000-8000-000000000000.json:.workspace_root = "<base>/work"
 file work/.niwa-launch/session-state/00000002-0000-4000-8000-000000000000.json mode -rw-------
 file work/.niwa-launch/session-state/00000002-0000-4000-8000-000000000000.json:.checkpoint.at = "<time>"
 file work/.niwa-launch/session-state/00000002-0000-4000-8000-000000000000.json:.checkpoint.scanned_size = 3
