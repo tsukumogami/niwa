@@ -510,7 +510,9 @@ writes the workspace root (unless you pass `--no-ephemeral-sessions`), and
 `niwa apply` run from the workspace root rewrites it. Repo settings keep the
 `WorktreeCreate`/`WorktreeRemove` hooks they've always had and never get the
 guard or the context hook, so a session launched inside a repo or inside a niwa
-worktree behaves exactly as before.
+worktree behaves exactly as before. An instance a program prepared through
+[the library](library.md) is the exception: its clones and worktrees have the
+context hook too, since a start there is confirmed by it.
 
 ### Naming the repo
 

@@ -336,6 +336,9 @@ func TestEndHoldRefuses(t *testing.T) {
 		{"another program", "session-not-registered", option(func(o *niwa.EndHoldOptions) { o.Holder.Program = "another-host" })},
 		{"another copy", "session-not-registered", option(func(o *niwa.EndHoldOptions) { o.Holder.CopyID = "copy-2" })},
 		{"no holder", "session-not-registered", option(func(o *niwa.EndHoldOptions) { o.Holder = niwa.Holder{} })},
+		{"another instance's folder", "session-not-registered", func(t *testing.T, w *launchFixture, _ *niwa.Launch, o *niwa.EndHoldOptions) {
+			o.InstancePath = w.prepare(t).Path
+		}},
 		{"a registration that wasn't finished", "session-not-registered", holder(`"registered_at"`, `"unfinished_at"`)},
 		{"a holder record that doesn't parse", "state-unknown", holder("{", "")},
 		{"a folder that's gone", "instance-gone", func(t *testing.T, _ *launchFixture, l *niwa.Launch, _ *niwa.EndHoldOptions) {

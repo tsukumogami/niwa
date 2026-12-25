@@ -885,7 +885,8 @@ err := niwa.EndHold(ctx, niwa.EndHoldOptions{
 ```
 
 The holder has to be the one the session was registered with. **This is for good:** the
-session can't be started again, and no launch of it is confirmed any more. The call
+library doesn't start the session again, and no launch of it is confirmed any more.
+`niwa resume` doesn't look at the hold, before or after. The call
 deletes nothing itself. The next removal judges the folder like any other, and a file
 niwa didn't write or an unpushed commit still keeps it. After an error you can call
 again, and a second call after a success changes nothing. The call also works on an
@@ -958,9 +959,13 @@ The trial's calls are for throwaway sessions in a workspace of their own.
   An apply, and a worktree made later, otherwise keep the niwa you named. niwa
   reads it from the folder `.niwa-launch/hook-niwa/<instance>` under the
   workspace's root. When that folder is there and niwa can't tell whether it's this
-  instance's, the apply writes no hook, names the folder and says what to do. A
-  worktree made then has no hooks, with a warning, and no session is
-  resumed in it.
+  instance's, the apply writes no hook, names the folder and says what to do.
+  `niwa worktree create` fails then and leaves a worktree without hooks, in which
+  no session is resumed. A worktree Claude Code asks for isn't made.
+- **A repository with Claude Code turned off gets no hooks.** That's one with
+  `enabled = false` under its `[repos.<name>.claude]`, or under the workspace's
+  `[claude]`. A session that moved into such a clone or a worktree of it is refused
+  with `hooks-missing`, and `niwa apply` doesn't help.
 - **Some requests are refused** with `request-invalid`: any that sets `Purpose`,
   `Skill`, `Brief`, `Profile`, `Interactive`, `AcceptMessages` or `PluginDirs`.
   The workspace's default profile and the machine's

@@ -72,6 +72,7 @@ func (a *Applier) RetryRepo(ctx context.Context, cfg *config.WorkspaceConfig, co
 	if err != nil {
 		return CreateOutcome{}, err
 	}
+	instanceRoot = preparedRoot(instanceRoot, hookNiwa)
 	existing, err := LoadState(instanceRoot)
 	if err != nil {
 		return CreateOutcome{}, fmt.Errorf("loading the instance's state: %w", err)

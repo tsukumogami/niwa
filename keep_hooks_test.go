@@ -169,6 +169,41 @@ func TestAPreparedInstanceKeepsItsHooks(t *testing.T) {
 	check("after an apply over the worktrees", "all/app", "all/market", "all/extra")
 }
 
+// A person can come to the workspace through a link, and the hooks still name
+// the instance's link as the start compares it, so the session starts again.
+func TestAPreparedInstanceKeepsItsHooksThroughALink(t *testing.T) {
+	w := launchHere(t, recordedKind{name: "skips"})
+	l := w.start(t)
+	link := w.store("hook-niwa", filepath.Base(l.Dir), "niwa")
+	through := filepath.Join(w.base, "through")
+	must(t, os.Symlink(w.root, through))
+	w.dir = filepath.Join(through, filepath.Base(l.Dir))
+	w.env = append(w.env, "PWD="+w.dir)
+	w.quiet(t, "worktree", "create", "app", "by the command")
+	made := worktrees(t, l.Dir)
+	if len(made) != 1 {
+		t.Fatalf("the worktrees are %q, want the one", made)
+	}
+	check := func(when string) {
+		t.Helper()
+		t.Log(when)
+		checkHooks(t, settingsIn(l.Dir, true), link, true)
+		for _, dir := range []string{filepath.Join(l.Dir, "all", "app"), made[0]} {
+			checkHooks(t, settingsIn(dir, false), link, true)
+		}
+	}
+	w.quiet(t, "apply")
+	check("after an apply through the link")
+	w.dir = l.Dir
+	w.env = append(w.env, "PWD="+w.dir)
+	w.quiet(t, "apply")
+	check("after an apply at the folder itself")
+	o := w.again(l)
+	o.NotStarted = true
+	_, err := niwa.ComposeResume(t.Context(), o)
+	must(t, err)
+}
+
 // An apply that can't tell which instance the folder of the hooks' niwa is for
 // changes nothing and says what to do. What it says works.
 func TestApplyStopsOnAFolderItCantTell(t *testing.T) {
