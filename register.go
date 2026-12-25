@@ -20,12 +20,11 @@ type RegisterOptions struct {
 // Holder names the program that keeps a session's process. It proves nothing
 // and grants nothing.
 type Holder struct {
-	// Program is the program's name, 1 to 64 letters, digits or any of
-	// . _ : / @ -.
+	// Program is the program's name, 1 to 64 ASCII letters, digits or any of
+	// . _ -.
 	Program string
 	// CopyID is one installed copy of the program, the same across its
-	// restarts and updates, 1 to 64 printable ASCII characters. Don't use a
-	// path.
+	// restarts and updates. It takes the same characters as Program.
 	CopyID string
 }
 
@@ -50,7 +49,7 @@ type Registration struct {
 //
 // The reasons of its error are session-id-invalid, holder-name-invalid,
 // instance-gone, session-id-in-use, instance-in-use, state-unknown,
-// concurrency and failed.
+// instance-locked and failed.
 func RegisterSession(ctx context.Context, inst *PreparedInstance, opts RegisterOptions) (*Registration, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, newError(err)

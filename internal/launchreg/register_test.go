@@ -3,6 +3,7 @@ package launchreg
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"os/exec"
@@ -58,7 +59,7 @@ func heldA(root string) Held {
 	return Held{
 		Root: root, Instance: filepath.Join(root, "ws+-aaaaaaaa"),
 		SessionID: sessionA, DispatchID: dispatchA, CallerKey: strings.Repeat("ab", 32),
-		Program: "a.program", CopyID: "copy 1", PreparedAt: time.Now(),
+		Program: "a.program", CopyID: "copy-1", PreparedAt: time.Now(),
 		MCPServers: []string{"tools"},
 		Launch:     workspace.LaunchRecord{Agent: "claude", Settings: "{}", DispatchMode: "auto"},
 		ClaudeDir:  filepath.Join(os.Getenv("HOME"), ".claude"),
@@ -128,7 +129,7 @@ func TestRegister(t *testing.T) {
 		t.Error("the pending marker is still there")
 	}
 	h, err := ReadHolder(root, sessionA)
-	if err != nil || !h.Finished() || h.Program != "a.program" || h.CopyID != "copy 1" || h.Instance != inst || h.DispatchID != dispatchA {
+	if err != nil || !h.Finished() || h.Program != "a.program" || h.CopyID != "copy-1" || h.Instance != inst || h.DispatchID != dispatchA {
 		t.Errorf("holder record %+v, %v", h, err)
 	}
 	for _, p := range []string{HolderPath(root, sessionA), filepath.Join(inst, removal.DispatchRetainMarker)} {
@@ -160,7 +161,7 @@ func TestRegister(t *testing.T) {
 	_, err = Register(b)
 	wantReason(t, "another instance", err, clidoc.ReasonSessionIDInUse)
 	other := heldA(root)
-	other.CopyID = "copy 2"
+	other.CopyID = "copy-2"
 	_, err = Register(other)
 	wantReason(t, "another holder", err, clidoc.ReasonSessionIDInUse)
 	second := heldA(root)
@@ -185,17 +186,23 @@ func TestRegister_RefusesBadNames(t *testing.T) {
 		_, err := Register(h)
 		wantReason(t, "session id "+id, err, clidoc.ReasonSessionIDInvalid)
 	}
-	for _, name := range []string{"", "a b", "a\n", strings.Repeat("a", 65)} {
+	for _, name := range []string{"", "a b", "a\n", "a\x1b", "a:b", "a/b", "a@b", "é", strings.Repeat("a", 65)} {
 		h := heldA(root)
 		h.Program = name
 		_, err := Register(h)
-		wantReason(t, "program", err, clidoc.ReasonHolderNameInvalid)
-	}
-	for _, name := range []string{"", "a\x1b", "é", strings.Repeat("a", 65)} {
-		h := heldA(root)
+		wantReason(t, fmt.Sprintf("program %q", name), err, clidoc.ReasonHolderNameInvalid)
+		h = heldA(root)
 		h.CopyID = name
-		_, err := Register(h)
-		wantReason(t, "copy id", err, clidoc.ReasonHolderNameInvalid)
+		_, err = Register(h)
+		wantReason(t, fmt.Sprintf("copy id %q", name), err, clidoc.ReasonHolderNameInvalid)
+	}
+	if entries, err := os.ReadDir(filepath.Join(root, ".niwa-launch")); err == nil && len(entries) > 0 {
+		t.Errorf("the refusals wrote %v", entries)
+	}
+	longest := heldB(root)
+	longest.SessionID, longest.Program, longest.CopyID = sessionB, strings.Repeat("a", 64), "A.z_0-9"
+	if _, err := Register(longest); err != nil {
+		t.Errorf("a name of 64 characters: %v", err)
 	}
 	if _, err := Register(heldA(root)); err != nil {
 		t.Errorf("a good registration after the refusals: %v", err)
@@ -482,7 +489,7 @@ func TestRegister_Killed(t *testing.T) {
 
 			// Another holder can't clear it.
 			other := heldB(root)
-			other.CopyID = "copy 2"
+			other.CopyID = "copy-2"
 			_, err = Register(other)
 			wantReason(t, "another holder", err, clidoc.ReasonSessionIDInUse)
 			// Nor can the same one while the first instance is locked.
@@ -492,7 +499,7 @@ func TestRegister_Killed(t *testing.T) {
 			}
 			_, err = Register(heldB(root))
 			release()
-			wantReason(t, "locked", err, "concurrency")
+			wantReason(t, "locked", err, clidoc.ReasonInstanceLocked)
 
 			if _, err := Register(heldB(root)); err != nil {
 				t.Fatalf("registering with a new instance: %v", err)
@@ -574,7 +581,7 @@ func TestRegister_TwoAtOnce(t *testing.T) {
 		if (first == nil) == (second == nil) {
 			t.Fatalf("not one winner: %v; %v", first, second)
 		}
-		if r := reason(errors.Join(first, second)); r != clidoc.ReasonSessionIDInUse && r != "concurrency" {
+		if r := reason(errors.Join(first, second)); r != clidoc.ReasonSessionIDInUse && r != clidoc.ReasonInstanceLocked {
 			t.Errorf("the loser's reason is %q", r)
 		}
 	}

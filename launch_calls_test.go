@@ -25,6 +25,7 @@ import (
 	"github.com/tsukumogami/niwa"
 	"github.com/tsukumogami/niwa/internal/callerplace"
 	"github.com/tsukumogami/niwa/internal/clidoc"
+	"github.com/tsukumogami/niwa/internal/instancelock"
 	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/sessionlist"
@@ -69,7 +70,7 @@ func (w *launchFixture) options() niwa.PrepareOptions {
 	}
 }
 
-var example = niwa.Holder{Program: "example-host", CopyID: "copy 1"}
+var example = niwa.Holder{Program: "example-host", CopyID: "copy-1"}
 
 func (w *launchFixture) prepare(t *testing.T) *niwa.PreparedInstance {
 	t.Helper()
@@ -598,7 +599,7 @@ func TestRegisterSession(t *testing.T) {
 		t.Errorf("registering again gave %v, first %v", again, first)
 	}
 	refused("the id with another instance", "session-id-in-use", two, heldSession, example)
-	refused("the id with another copy", "session-id-in-use", one, heldSession, niwa.Holder{Program: example.Program, CopyID: "copy 2"})
+	refused("the id with another copy", "session-id-in-use", one, heldSession, niwa.Holder{Program: example.Program, CopyID: "copy-2"})
 	refused("the instance with another id", "instance-in-use", one, other, example)
 	for path, f := range w.files(t) {
 		if old, ok := records[path]; !ok || !bytes.Equal(old.data, f.data) {
@@ -626,11 +627,49 @@ func TestRegisterSession(t *testing.T) {
 	}
 	for _, err := range errs {
 		if err != nil {
-			if reason := reasonOf(t, "RegisterSession", err); reason != "session-id-in-use" && reason != "concurrency" {
+			if reason := reasonOf(t, "RegisterSession", err); reason != "session-id-in-use" && reason != "instance-locked" {
 				t.Errorf("the loser's reason is %s: %v", reason, err)
 			}
 		}
 	}
+}
+
+// changed is the files that aren't the same in both, by path.
+func changed(before, after map[string]fileState) []string {
+	var paths []string
+	for path, b := range before {
+		if a, ok := after[path]; !ok || a.mode != b.mode || !bytes.Equal(a.data, b.data) {
+			paths = append(paths, path)
+		}
+	}
+	for path := range after {
+		if _, ok := before[path]; !ok {
+			paths = append(paths, path)
+		}
+	}
+	slices.Sort(paths)
+	return paths
+}
+
+// While another command holds the instance's lock a registration is refused and
+// writes nothing. Once the lock is free, the same call registers.
+func TestRegisterSessionLocked(t *testing.T) {
+	w := launchHere(t, recordedKind{name: "skips"})
+	inst := w.prepare(t)
+	release, err := instancelock.Take(inst.Path, "destroy")
+	must(t, err)
+	before := w.files(t)
+	o := niwa.RegisterOptions{SessionID: heldSession, Holder: example}
+	_, err = niwa.RegisterSession(t.Context(), inst, o)
+	if reason := reasonOf(t, "RegisterSession", err); reason != "instance-locked" {
+		t.Errorf("the reason is %s: %v", reason, err)
+	}
+	if paths := changed(before, w.files(t)); len(paths) > 0 {
+		t.Errorf("the refusal changed %q", paths)
+	}
+	release()
+	_, err = niwa.RegisterSession(t.Context(), inst, o)
+	must(t, err)
 }
 
 // An unregistered instance outlives a pass inside the wait and is gone after

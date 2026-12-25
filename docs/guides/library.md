@@ -664,7 +664,7 @@ word.
 | `session-id-in-use` | register | another instance, holder, session or conversation has the id |
 | `instance-in-use` | register | another session is registered for the instance |
 | `state-unknown` | register | niwa can't tell whether a conversation has the id, or can't read the instance's own state or one of its session records |
-| `concurrency` | register | another registration or a removal is at work there |
+| `instance-locked` | register | another niwa command holds the instance's lock, a registration or a removal among them |
 | `instance-gone` | register, compose | the folder isn't there, isn't the one that was prepared, or is only part of it: its state file is missing, or says the instance is half made or half removed |
 | `session-not-registered` | compose | the registration wasn't finished |
 | `failed` | prepare, register, compose | anything else, an ended context included |

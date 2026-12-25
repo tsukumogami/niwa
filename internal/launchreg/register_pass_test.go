@@ -49,7 +49,7 @@ func registerIn(root, instance string) error {
 	_, err := launchreg.Register(launchreg.Held{
 		Root: root, Instance: instance,
 		SessionID: "11111111-1111-4111-8111-111111111111", DispatchID: passDispatch, CallerKey: strings.Repeat("ab", 32),
-		Program: "a.program", CopyID: "copy 1", PreparedAt: time.Now(),
+		Program: "a.program", CopyID: "copy-1", PreparedAt: time.Now(),
 		Launch:    workspace.LaunchRecord{Agent: "claude", Settings: "{}", DispatchMode: "auto"},
 		ClaudeDir: filepath.Join(os.Getenv("HOME"), ".claude"),
 	})

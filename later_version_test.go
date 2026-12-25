@@ -70,7 +70,7 @@ func TestALaterSessionStateIsLeftAsItIs(t *testing.T) {
 		if err != nil {
 			return nil, err
 		}
-		return RegisterSession(ctx, inst, RegisterOptions{SessionID: started, Holder: Holder{Program: "example-host", CopyID: "copy 1"}})
+		return RegisterSession(ctx, inst, RegisterOptions{SessionID: started, Holder: Holder{Program: "example-host", CopyID: "copy-1"}})
 	})
 
 	calls := map[string]func() error{

@@ -45,10 +45,8 @@ type Held struct {
 // registering wrote from one a person or a dispatch did.
 const holdPrefix = "a program holds session "
 
-var (
-	programPattern = regexp.MustCompile(`^[A-Za-z0-9._:/@-]{1,64}$`)
-	copyPattern    = regexp.MustCompile(`^[ -~]{1,64}$`)
-)
+// holderPattern is what each of a holder's two names may be.
+var holderPattern = regexp.MustCompile(`^[A-Za-z0-9._-]{1,64}$`)
 
 // step names one write of Register, in order.
 type step string
@@ -75,13 +73,13 @@ var aroundStep = func(s step, done bool) error { return nil }
 // process that dies in between never leaves a session whose instance a pass
 // takes. When a write fails, what this call wrote is undone, last write first.
 func Register(h Held) (Held, error) {
-	switch {
-	case !workspace.ValidSessionID(h.SessionID) || h.SessionID != strings.ToLower(h.SessionID):
+	if !workspace.ValidSessionID(h.SessionID) || h.SessionID != strings.ToLower(h.SessionID) {
 		return Held{}, enginebase.Refuse(clidoc.ReasonSessionIDInvalid, "the session id isn't a lowercase UUID")
-	case !programPattern.MatchString(h.Program):
-		return Held{}, enginebase.Refuse(clidoc.ReasonHolderNameInvalid, "Holder.Program has to be 1 to 64 letters, digits or any of . _ : / @ -")
-	case !copyPattern.MatchString(h.CopyID):
-		return Held{}, enginebase.Refuse(clidoc.ReasonHolderNameInvalid, "Holder.CopyID has to be 1 to 64 printable ASCII characters")
+	}
+	for _, n := range []struct{ field, value string }{{"Program", h.Program}, {"CopyID", h.CopyID}} {
+		if !holderPattern.MatchString(n.value) {
+			return Held{}, enginebase.Refuse(clidoc.ReasonHolderNameInvalid, "Holder.%s has to be 1 to 64 ASCII letters, digits or any of . _ -", n.field)
+		}
 	}
 	if realOwnDir(h.Instance) != nil {
 		// With no folder there is no lock to take.
@@ -92,7 +90,7 @@ func Register(h Held) (Held, error) {
 		if realOwnDir(h.Instance) != nil {
 			return Held{}, gone(h.Instance)
 		}
-		return Held{}, enginebase.Refuse("concurrency", "another niwa command holds %s: %s", h.Instance, instancelock.Reason(err))
+		return Held{}, enginebase.Refuse(clidoc.ReasonInstanceLocked, "another niwa command holds %s: %s", h.Instance, instancelock.Reason(err))
 	}
 	defer release()
 
@@ -324,7 +322,7 @@ func clearCutShort(root string, rec HolderRecord, held string) error {
 	if rec.Instance != held && realOwnDir(rec.Instance) == nil {
 		release, err := instancelock.TryFunc(rec.Instance, "register")
 		if err != nil {
-			return enginebase.Refuse("concurrency", "an unfinished registration of session %s is in %s, which is locked: %s", rec.SessionID, rec.Instance, instancelock.Reason(err))
+			return enginebase.Refuse(clidoc.ReasonInstanceLocked, "an unfinished registration of session %s is in %s, which is locked: %s", rec.SessionID, rec.Instance, instancelock.Reason(err))
 		}
 		defer release()
 	}

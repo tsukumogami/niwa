@@ -380,7 +380,7 @@ func (w *launchFixture) checkStart(t *testing.T, built programs, reply launchRep
 		DispatchID string `json:"dispatch_id"`
 	}
 	must(t, json.Unmarshal(contents(t, filepath.Join(w.root, ".niwa-launch", "holders", heldSession+".json")), &holder))
-	if holder.Program != "example-host" || holder.CopyID != "copy 1" || holder.SessionID != heldSession || holder.DispatchID != id {
+	if holder.Program != "example-host" || holder.CopyID != "copy-1" || holder.SessionID != heldSession || holder.DispatchID != id {
 		t.Errorf("the holder record is %+v", holder)
 	}
 
