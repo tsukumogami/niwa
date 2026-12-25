@@ -254,6 +254,10 @@ on GitHub where you are the directly-requested reviewer (intersected with the
 repos in your niwa workspace), and for each new one dispatches a review agent
 that reads the PR in an isolated clone and drafts a review.
 
+You run it from a plain terminal, or a schedule does (niwa watch schedule
+install sets one up). An agent session is refused with person-only, before
+anything is staged.
+
 In every mode the agent only drafts a review and waits -- it never posts;
 you read the draft and submit it yourself. The review session always runs under
 your real HOME, environment, and Claude daemon, so it can read the linked issue,
@@ -317,7 +321,12 @@ See docs/guides/watch-reviews.md.`,
 // without touching the record, which only the holder writes. Classification
 // runs before global config loading, so the refusal outside a workspace comes
 // first and a pass that never reached the lock writes no record.
+//
+// An agent session is refused before any of it, scheduled or not.
 func runWatchOnce(cmd *cobra.Command, _ []string) error {
+	if err := refuseAgentCaller("watch --once", "from a plain terminal, outside any agent session, or by a schedule", "nothing was staged"); err != nil {
+		return err
+	}
 	if watchScheduled {
 		return runScheduledWatchOnce(cmd)
 	}
@@ -1665,24 +1674,24 @@ func stagedLabel(rec watch.StagedRecord) string {
 }
 
 // dismissReviewHint is how a line tells the reader to dismiss a review
-// session: niwa watch discard with the record's handle, or its short id when
-// the handle can't be printed. Discard records the pull request as handled
-// at its head, so a caller that promises a fresh review says it comes once
-// the head moves (freshReviewAfterDiscard).
+// session: a person runs niwa watch discard with the record's handle, or its
+// short id when the handle can't be printed. Discard records the pull request
+// as handled at its head, so a caller that promises a fresh review says it
+// comes once the head moves (freshReviewAfterDiscard).
 func dismissReviewHint(rec watch.StagedRecord) string {
 	for _, name := range []string{rec.Handle, rec.ShortID} {
 		if safeShortID(name) {
-			return "discard it with niwa watch discard " + name
+			return "have a person run niwa watch discard " + name + " from a terminal"
 		}
 	}
-	return "discard it with niwa watch discard and the handle niwa watch staged lists"
+	return "have a person run niwa watch discard from a terminal, with the handle niwa watch staged lists"
 }
 
 // keptDocumentAdvice is what a line that kept an ended document session says
 // to do about it.
 func keptDocumentAdvice(rec watch.StagedRecord) string {
 	return fmt.Sprintf("Its record and koto store stay with it. Push what you want to keep, or move it out of %s, or delete it; "+
-		"once nothing keeps the instance, a later pass removes the session, or niwa watch discard %s does", rec.InstancePath, rec.Handle)
+		"once nothing keeps the instance, a later pass removes the session, or a person does, with niwa watch discard %s from a terminal", rec.InstancePath, rec.Handle)
 }
 
 // discardDocumentAdvice is how a refusal tells the reader to end a document
@@ -1690,7 +1699,7 @@ func keptDocumentAdvice(rec watch.StagedRecord) string {
 // so the draft comes first.
 func discardDocumentAdvice(rec watch.StagedRecord) string {
 	return fmt.Sprintf("Read the draft in %s. Move it out of the instance if you want to keep it, or delete it. "+
-		"Then run niwa watch discard %s. If it keeps the session, the line it prints says why", rec.InstancePath, rec.Handle)
+		"Then have a person run niwa watch discard %s from a terminal. If it keeps the session, the line it prints says why", rec.InstancePath, rec.Handle)
 }
 
 // freshReviewAfterDiscard is what follows dismissReviewHint where a line

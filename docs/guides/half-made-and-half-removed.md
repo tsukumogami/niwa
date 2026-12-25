@@ -38,8 +38,12 @@ pass) judges first and deletes after. In order:
 1. The keep judgment, every hook that can refuse and the look for mounts (below).
    Nothing is changed.
 2. The flip: the marker's lifecycle becomes `removing`, and what the judgment
-   read is read again. A change found there puts the marker back to ready and
-   keeps the instance.
+   read is read again. When one instance is removed, that includes a last look
+   for a file, folder or repository that wasn't there before. A change found
+   there, or a read that fails, puts the marker back to ready and keeps the
+   instance. If the marker can't be put back, the message says so: nothing was
+   removed, but the instance reads `half-removed` until the next removal, which
+   judges it again.
 3. The removal record of released work, `claude rm` for the agent's entry, a job
    directory Claude Code left behind, and the linked worktrees, which are removed
    in place.

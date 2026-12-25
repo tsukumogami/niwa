@@ -4,7 +4,7 @@ package buildinfo
 
 import "testing"
 
-func TestIsTestBuild_TrueWithTheTag(t *testing.T) {
+func TestFunctional_IsTestBuildWithTheTag(t *testing.T) {
 	if !IsTestBuild() {
 		t.Fatal("IsTestBuild() = false in the niwa_functional build")
 	}

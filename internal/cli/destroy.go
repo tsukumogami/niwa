@@ -458,8 +458,6 @@ func runDestroyInstance(cmd *cobra.Command, instanceDir, workspaceRoot, landingP
 	if err != nil {
 		return err
 	}
-	judged.printReleased(cmd.ErrOrStderr())
-	created, released, releasedRels, waived := judged.created, judged.released, judged.releasedRels, judged.waived
 
 	// A job directory that failed its vet stops destroy before the first
 	// removal step, with the instance and every session in place. --force
@@ -473,20 +471,25 @@ func runDestroyInstance(cmd *cobra.Command, instanceDir, workspaceRoot, landingP
 	// configuration and a fresh status are read before the first removal,
 	// then each goes through the no-follow walk with no git call in between.
 	// A worktree the walk won't remove goes with the instance directory. The
-	// sessions are read again too: only the ones judged may go. A re-read that
-	// finds something restores the marker.
+	// sessions are read again too: only the ones judged may go. Last, the
+	// instance is judged again for what arrived since. A re-read that finds
+	// something restores the marker.
 	restoreMarker, err := removalpass.BeginRemoval(instanceDir, func() error {
 		if err := worktrees.Recheck(ctx); err != nil {
 			return answerOr(err, clidoc.AnswerCouldNotCheck)
 		}
-		if destroyKeepSession {
-			return nil
+		if !destroyKeepSession {
+			if err := destroySessionsUnchanged(ctx, workspaceRoot, []string{instanceDir}, listSessions, sessions); err != nil {
+				return err
+			}
 		}
-		return destroySessionsUnchanged(ctx, workspaceRoot, []string{instanceDir}, listSessions, sessions)
+		return judged.lookAgain(ctx, removalpass.VerbDestroy, instanceDir, force)
 	})
 	if err != nil {
 		return err
 	}
+	judged.printReleased(cmd.ErrOrStderr())
+	created, released, releasedRels, waived := judged.created, judged.released, judged.releasedRels, judged.waived
 
 	// The removal record of the released items is written after the last
 	// read and before the first removal, so no released work goes

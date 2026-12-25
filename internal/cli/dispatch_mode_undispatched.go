@@ -138,9 +138,9 @@ const (
 	startedInside    = "it was started from inside another agent session"
 	otherAgentAbove  = "another agent's session is above the calling session"
 
-	// codexThreadEnv names the thread a Codex session gives the commands it
-	// runs. A session mapping records a dispatched one's.
-	codexThreadEnv = "CODEX_THREAD_ID"
+	// codexThreadEnv is the thread a calling Codex session names. A session
+	// mapping records a dispatched one's.
+	codexThreadEnv = callerplace.CodexThreadEnv
 )
 
 // placeCodexCaller says how a calling Codex session started. Codex keeps no

@@ -122,9 +122,9 @@ func (w *wakeRun) idleStopHold(s workerSnapshot, rec *wake.Record) *heldFor {
 
 // preStopFinal is the wake's last read right before the stop of a live idle
 // session, under the instance lock: the record, the wait, the wake limit and
-// the quiet period from a fresh read of the person's last turn, and the
-// switch and the block. Any of them failing refuses, and holds where PreStop
-// would hold; nothing has been stopped.
+// the quiet period from a fresh read of the person's last turn, the switch and
+// the block, and the session's state file. Any of them failing refuses, and
+// holds where PreStop would hold; nothing has been stopped.
 func (w *wakeRun) preStopFinal(_ context.Context, s workerSnapshot) error {
 	rec, err := w.readRecord()
 	if err != nil {
@@ -150,6 +150,9 @@ func (w *wakeRun) preStopFinal(_ context.Context, s workerSnapshot) error {
 	}
 	if !w.switchOn() {
 		return w.hold(s, rec, met, switchOffHold)
+	}
+	if err := stateFileUsable(s); err != nil {
+		return err
 	}
 	// The send slot is taken now, before the stop, so a full pass never
 	// leaves a session this run stopped unresumed.

@@ -439,7 +439,10 @@ func TestDispatchAuthority_CodexParentFromWorkingDirectory(t *testing.T) {
 	recordLaunchMode(t, root, parentDispatchID, "bypassPermissions")
 	chdir(t, parent)
 	dispatchHarness = "codex"
-	t.Setenv("CODEX_THREAD_ID", "aaaaaaaa-1111-4111-8111-aaaaaaaaaaaa")
+	const thread = "aaaaaaaa-1111-4111-8111-aaaaaaaaaaaa"
+	keyedMapping(t, root, thread, parent, callerTestKey)
+	t.Setenv(config.CallerKeyEnv, callerTestKey)
+	t.Setenv("CODEX_THREAD_ID", thread)
 	t.Setenv("CLAUDE_CODE_SESSION_ID", "bbbbbbbb-2222-4222-8222-bbbbbbbbbbbb")
 	if _, stderr, err := runDispatchCmd(t, "do a thing"); err != nil {
 		t.Fatalf("dispatch: %v\n%s", err, stderr)

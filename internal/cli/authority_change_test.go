@@ -14,6 +14,7 @@ import (
 
 	"github.com/tsukumogami/niwa/internal/attribution"
 	"github.com/tsukumogami/niwa/internal/authority"
+	"github.com/tsukumogami/niwa/internal/callerplace"
 	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
@@ -125,18 +126,15 @@ func TestAuthorityChange_PersonAddsAndTheSessionIsTold(t *testing.T) {
 	}
 }
 
-// A caller niwa can place neither as a person nor as a session its caller
-// key identifies is refused before anything is read or written.
+// An agent session niwa can't match to one it dispatched is refused before anything is read or written.
 func TestAuthorityChange_RefusesAnUnplacedCaller(t *testing.T) {
 	for name, a := range map[string]attribution.Attribution{
-		"unknown":           {Kind: attribution.Unknown},
-		"agent without key": {Kind: attribution.Agent},
+		"agent without key":              {Kind: attribution.Agent, Evidence: "CLAUDECODE is set"},
+		"agent whose key matches nobody": {Kind: attribution.Agent, Evidence: callerplace.EvidenceUnmatchedKey},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newChangeFixture(t)
-			prev := sessionCallerPlace
-			sessionCallerPlace = func(string) attribution.Attribution { return a }
-			t.Cleanup(func() { sessionCallerPlace = prev })
+			as(t, a)
 			cp0, inst0 := f.recordFiles(t)
 			out, _, err := runChangeCommand(t, "--session", modeTestSession, "--add", "close-issue", "-w", f.root, "--json")
 			var wr *waitRefusal

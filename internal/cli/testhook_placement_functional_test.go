@@ -14,7 +14,7 @@ var hasTerminal = callerHasTerminal
 
 // The test build gives a dispatch's caller a terminal when the variable says
 // so, and leaves the terminal every other command reads as it is.
-func TestTheTestBuildGivesACallerATerminal(t *testing.T) {
+func TestFunctional_ACallerIsGivenATerminal(t *testing.T) {
 	real := callerplace.Terminal()
 	for value, want := range map[string]bool{"": real, "0": real, "1": true} {
 		t.Setenv("NIWA_TEST_CALLER_TERMINAL", value)

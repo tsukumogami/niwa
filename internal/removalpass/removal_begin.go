@@ -60,16 +60,44 @@ func DirectoryAnswer(err error) string {
 	return clidoc.AnswerCouldNotCheck
 }
 
+// RestoreLifecycleFunc undoes the flip. A variable so a test can make it fail.
+var RestoreLifecycleFunc = workspace.RestoreLifecycle
+
+// MarkerLeftError is a rejudge's refusal whose marker couldn't be put back.
+// Nothing was removed, but the instance reads as half-removed until the next
+// removal of it. It answers for whatever Err does.
+type MarkerLeftError struct {
+	Err error
+	// Left says what state the instance is in.
+	Left string
+}
+
+func (e *MarkerLeftError) Error() string { return e.Err.Error() + "; " + e.Left }
+
+func (e *MarkerLeftError) Unwrap() error { return e.Err }
+
+// RefusalDetail is the detail of a --json document: Err's own, which can be
+// shorter than its text, with the state the instance is in.
+func (e *MarkerLeftError) RefusalDetail() string {
+	detail := e.Err.Error()
+	var d interface{ RefusalDetail() string }
+	if errors.As(e.Err, &d) && d.RefusalDetail() != "" {
+		detail = d.RefusalDetail()
+	}
+	return detail + "; " + e.Left
+}
+
 // BeginRemoval flips the marker of the instance at dir to removing, under the
 // instance lock and after the route's last judgment, then runs rejudge: the
 // re-read of everything the judgment read, which is the only guard against
 // an unlocked writer (a hook, a shell) that added work in between. A flip
 // that fails, or a rejudge that refuses, leaves the marker as it was and
-// returns the error. On success it returns restore, which the route calls
-// when it backs out before it has deleted anything: it writes the earlier
-// lifecycle back and clears the worktree marks that were only pending. A
-// marker that already read removing (a retry) is restored to removing, which
-// changes nothing.
+// returns the error. When the marker can't be put back after a rejudge that
+// refused, the error is a MarkerLeftError, which says so. On success it
+// returns restore, which the route calls when it backs out before it has
+// deleted anything: it writes the earlier lifecycle back and clears the
+// worktree marks that were only pending. A marker that already read removing
+// (a retry) is restored to removing, which changes nothing.
 //
 // A mount in the instance refuses before the flip (MountRefusal), forced or
 // not. It can't wait for the directory's own removal: a forced destroy goes on
@@ -86,17 +114,20 @@ func BeginRemoval(dir string, rejudge func() error) (restore func(), err error) 
 		return nil, WithAnswer(fmt.Errorf("nothing was removed: instance %s was kept: its marker couldn't be written, so the removal couldn't begin: %v",
 			removal.ScrubEvidence(filepath.Base(dir), 80), removal.ScrubEvidence(err.Error(), 200)), clidoc.AnswerCouldNotCheck)
 	}
-	restore = func() {
+	putBack := func() error {
 		_ = removal.ClearPendingMarks(dir)
-		_ = workspace.RestoreLifecycle(dir, prev)
+		return RestoreLifecycleFunc(dir, prev)
 	}
 	if rejudge != nil {
 		if err := rejudge(); err != nil {
-			restore()
+			if back := putBack(); back != nil {
+				return nil, &MarkerLeftError{Err: err, Left: fmt.Sprintf("its marker couldn't be put back, so it reads as half-removed though nothing in it was removed, and the next removal of it judges it again: %s",
+					removal.ScrubEvidence(back.Error(), 200))}
+			}
 			return nil, err
 		}
 	}
-	return restore, nil
+	return func() { _ = putBack() }, nil
 }
 
 // RemovalPrelude is what a removal route does first, under the instance lock

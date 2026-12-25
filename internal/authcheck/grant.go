@@ -248,14 +248,16 @@ func (r GrantResolver) Held(id string, seen map[string]bool) (*authority.Dispatc
 // was dispatched, the way dispatcherCap in internal/cli found them: the parent dispatch (the
 // record's parent link, or the dispatch the calling session's mapping named
 // at the workspace root, mapped or keyed), and the dispatch a handed or
-// keyed calling session's own mapping names. rec is the dispatch's record,
-// nil when its instance is gone; a record and an entry that disagree
+// keyed calling session's own mapping names, unless the link contradicts the
+// instance the dispatch ran in (callerSessionLink). rec is the dispatch's
+// record, nil when its instance is gone; a record and an entry that disagree
 // establish nothing.
 //
 // A dispatch made inside an instance with no record has no parent dispatch
 // on record, but that instance's dispatch, if it had one, capped it at
-// nothing; the calling session's observed or unverified link is the trace it
-// leaves, and it establishes nothing either.
+// nothing; the calling session's link is the trace it leaves, observed or
+// contradicting that instance (unverified, or keyed with the instance's
+// mapped session), and it establishes nothing either.
 func DispatchersOf(root string, entry lineage.Entry, rec *authority.Record) ([]string, bool) {
 	parent := entry.ParentDispatch
 	if rec != nil {
@@ -274,10 +276,10 @@ func DispatchersOf(root string, entry lineage.Entry, rec *authority.Record) ([]s
 			return nil, false
 		}
 		ids = append(ids, parent.ID)
-	case entry.ParentSession.Source == lineage.SourceObserved, entry.ParentSession.Source == lineage.SourceUnverified:
+	case entry.ParentSession.Source == lineage.SourceObserved, entry.ParentSession.ContradictsInstance():
 		return nil, false
 	}
-	if callerSessionLink(entry.ParentSession.Source) && workspace.ValidSessionID(entry.ParentSession.ID) {
+	if callerSessionLink(entry.ParentSession) && workspace.ValidSessionID(entry.ParentSession.ID) {
 		m, err := workspace.ReadSessionMapping(root, entry.ParentSession.ID)
 		switch {
 		case errors.Is(err, fs.ErrNotExist):
@@ -302,11 +304,15 @@ func rootMappedLink(source string) bool {
 	return source == lineage.SourceMapped || source == lineage.SourceKeyed
 }
 
-// callerSessionLink reports whether a parent session source is one whose
-// session's own mapping internal/cli's dispatcherCap read for the cap: handed, or keyed
-// when a caller key bound the session. Both cap alike.
-func callerSessionLink(source string) bool {
-	return source == lineage.SourceHanded || source == lineage.SourceKeyed
+// callerSessionLink reports whether link is a parent session link whose
+// session's own dispatch DispatchersOf names beside the parent dispatch:
+// handed, or keyed when a caller key bound the session at the workspace root.
+// Both cap alike. A keyed link from inside another session's instance isn't
+// one, and neither was the unverified link such a dispatch used to record: a
+// later check caps the child by the instance's dispatch alone, so naming the
+// caller there leaves the cap as it was.
+func callerSessionLink(link lineage.Link) bool {
+	return !link.ContradictsInstance() && (link.Source == lineage.SourceHanded || link.Source == lineage.SourceKeyed)
 }
 
 // intersectCaps is the narrower of two caps: nil is no cap, and with both a
