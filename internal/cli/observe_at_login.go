@@ -204,8 +204,9 @@ It changes nothing, and every caller can run it.`,
 	RunE: runObserveAtLoginStatus,
 }
 
-// observeAtLoginPlace places the caller of on and off. A variable so a test
-// can place its caller.
+// observeAtLoginPlace places the caller of at-login on and off, and of
+// folders set and clear (foldersCaller). A variable so a test can place its
+// caller.
 var observeAtLoginPlace = func() attribution.Attribution { return observeArmPlace() }
 
 // atLoginRefusalFor is the refusal for a caller in an agent session, or nil.

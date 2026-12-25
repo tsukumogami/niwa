@@ -395,9 +395,64 @@ func TestFoldersSetAndClear(t *testing.T) {
 		t.Fatalf("clear: %q %v, started %d", out, err, observerSpawnsFor(home))
 	}
 	wantRecorded(t, home, nil)
-	if out, _, err = runSchedule(t, observeFoldersClearCmd.RunE); err != nil || !strings.Contains(out, "nothing was changed") || observerSpawnsFor(home) != 2 {
-		t.Fatalf("clear again: %q %v", out, err)
-	}
+}
+
+// clear goes on to the running watcher with nothing recorded too, so running
+// it again does what the run that was refused couldn't.
+func TestClearWithNothingRecorded(t *testing.T) {
+	t.Run("after a clear the watcher's act refused", func(t *testing.T) {
+		f := newReplaceFixture(t, "0.66.0", "0.66.0")
+		useAccountFolders(t)
+		foldersCallerIs(t, testPerson)
+		recordFolders(t, f.home, observe.WatcherFolders{"XDG_STATE_HOME": ownFolder(t)})
+		act := func(at time.Time) {
+			t.Helper()
+			if err := observe.WriteUnstickState(f.home, dispatchTestSessionID, observe.UnstickState{Schema: observe.UnstickSchema, InFlight: at}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		act(time.Now().UTC())
+		_, _, err := runSchedule(t, observeFoldersClearCmd.RunE)
+		if err == nil || !strings.Contains(err.Error(), "the record is removed, but ") || !strings.Contains(err.Error(), "run this again in a minute") || len(f.stopped) != 0 {
+			t.Fatalf("clear during an act: %v, stopped %v", err, f.stopped)
+		}
+		wantRecorded(t, f.home, nil)
+
+		act(time.Time{})
+		out, _, err := runSchedule(t, observeFoldersClearCmd.RunE)
+		if err != nil || !strings.Contains(out, "No folders were recorded.") || strings.Count(out, "(default)") != 3 || !strings.Contains(out, "Replaced the running session watcher") {
+			t.Fatalf("clear again: %q %v", out, err)
+		}
+		if len(f.stopped) != 1 || observerSpawnsFor(f.home) != 1 {
+			t.Fatalf("clear again: stopped %v, started %d; want one of each", f.stopped, observerSpawnsFor(f.home))
+		}
+		wantRecorded(t, f.home, nil)
+	})
+	t.Run("no watcher and no session watched", func(t *testing.T) {
+		home := t.TempDir()
+		t.Setenv("HOME", home)
+		useAccountFolders(t)
+		foldersCallerIs(t, testPerson)
+		out, _, err := runSchedule(t, observeFoldersClearCmd.RunE)
+		if err != nil || !strings.Contains(out, "No folders were recorded.") || !strings.Contains(out, "No session is watched") || observerSpawnsFor(home) != 0 {
+			t.Fatalf("%q %v, started %d", out, err, observerSpawnsFor(home))
+		}
+		wantRecorded(t, home, nil)
+	})
+	t.Run("a newer niwa's watcher, then with that niwa", func(t *testing.T) {
+		f := newReplaceFixture(t, "0.66.0", "0.67.0")
+		useAccountFolders(t)
+		foldersCallerIs(t, testPerson)
+		_, _, err := runSchedule(t, observeFoldersClearCmd.RunE)
+		if err == nil || !strings.Contains(err.Error(), "no folders were recorded, but ") || !strings.Contains(err.Error(), "run this with that niwa") || len(f.stopped) != 0 || observerSpawnsFor(f.home) != 0 {
+			t.Fatalf("clear with the older niwa: %v, stopped %v, started %d", err, f.stopped, observerSpawnsFor(f.home))
+		}
+		installedNiwaVersion = func() string { return "0.67.0" }
+		out, _, err := runSchedule(t, observeFoldersClearCmd.RunE)
+		if err != nil || !strings.Contains(out, "Replaced the running session watcher") || len(f.stopped) != 1 || observerSpawnsFor(f.home) != 1 {
+			t.Fatalf("clear with that niwa: %q %v, stopped %v, started %d", out, err, f.stopped, observerSpawnsFor(f.home))
+		}
+	})
 }
 
 func TestFoldersSetRefusesAFolderThatFailsItsCheck(t *testing.T) {

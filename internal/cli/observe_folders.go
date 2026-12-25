@@ -244,9 +244,8 @@ func watcherEnviron(environ []string, set observe.WatcherFolders, tmp string) []
 	return out
 }
 
-// observerTempDir is the TMPDIR a watcher gets, "" for none. A variable so a
-// test can stand in for the system's answer.
-var observerTempDir = func() string {
+// observerTempDir is the TMPDIR a watcher gets, "" for none.
+func observerTempDir() string {
 	if runtime.GOOS != "darwin" {
 		return ""
 	}
@@ -292,8 +291,9 @@ with, and with no login item the defaults: ~/.claude, ~/.config and
 
 With none recorded and no login item, a niwa command run with
 CLAUDE_CONFIG_DIR, XDG_CONFIG_HOME or XDG_STATE_HOME set to another folder
-starts no watcher and leaves an older one running, and says so. If you keep
-your folders elsewhere, run niwa observe folders set once.
+starts no watcher and leaves an older one running. niwa dispatch and the niwa
+observe commands say so each time, any other command once for the account. If
+you keep your folders elsewhere, run niwa observe folders set once.
 
 This prints the folders the next watcher gets. It exits 1 when they can't be
 read or one of them can't be used; no watcher starts until that is put right.
@@ -355,7 +355,8 @@ var observeFoldersClearCmd = &cobra.Command{
 The watcher then gets the folders a login item was installed with, or the
 defaults with no login item. A running session watcher is replaced by one with
 those folders. When it can't be, the record stays removed, the watcher goes on
-with the folders it has, and this exits 1 and says why.
+with the folders it has, and this exits 1 and says why. Run it again to have
+the watcher replaced then: with nothing recorded it does that alone.
 
 An agent session can't run it: where the account keeps its folders is a
 person's decision.`,
@@ -369,11 +370,15 @@ person's decision.`,
 		if err != nil {
 			return fmt.Errorf("niwa observe folders clear: %w", err)
 		}
+		// With no record it still goes on to the running watcher: a clear
+		// that couldn't replace it has removed the record already, and says
+		// to run this again.
+		changed := "the record is removed"
 		if !removed {
-			fmt.Fprintln(cmd.OutOrStdout(), "No folders were recorded, so nothing was changed.")
-			return nil
+			changed = "no folders were recorded"
+			fmt.Fprintln(cmd.OutOrStdout(), "No folders were recorded.")
 		}
-		return finishFolders(cmd, home, "clear", "the record is removed")
+		return finishFolders(cmd, home, "clear", changed)
 	},
 }
 

@@ -174,7 +174,9 @@ units with it running as without it.
 The watcher serves your whole account and any niwa command may start it, so it
 never takes `CLAUDE_CONFIG_DIR`, `XDG_CONFIG_HOME`, `XDG_STATE_HOME` or `TMPDIR`
 from the command that does. A program that runs niwa under temporary folders
-with your own `HOME` can't leave your watcher working in them.
+with your own `HOME` can't leave your watcher working in them. The exception is
+`niwa observe run`, the watcher itself, which niwa starts for you: typed by
+hand, it keeps the folders of the shell it runs in.
 
 A watcher that starts gets, in this order:
 
@@ -211,7 +213,9 @@ each time that a watcher wasn't started or replaced. A dispatch of another
 agent than Claude Code doesn't, since the watcher doesn't watch its session. Any
 other command says so once for the account, and once that a new watcher is on
 the defaults; the marks that it did are the
-`~/.niwa/observer/watcher-folders-told-*` files.
+`~/.niwa/observer/watcher-folders-told-*` files. A command that runs unattended
+can be the one that says it, and then you won't see it: `niwa observe folders`
+shows at any time which folders the next watcher gets.
 
 A variable that spells out a default counts as unset. `set` checks each other
 folder as `at-login on` does: it has to be there and be writable by nobody
@@ -220,8 +224,9 @@ while it runs. They leave it running, exit 1 and say why when it is from
 another niwa that isn't older, when its process or its version can't be told,
 when it can't be stopped, when it is acting on a session, or when an upgrade
 would leave it too. The record is
-changed all the same, and the next watcher goes by it. Both refuse a caller in
-an agent session.
+changed all the same, and the next watcher goes by it. Running the same command
+again replaces the watcher once nothing stands in the way; `clear` does so with
+nothing recorded too. Both refuse a caller in an agent session.
 
 A recorded folder that is gone, or a record or login item that can't be read,
 is never answered with the defaults. No watcher is started, an older one isn't
