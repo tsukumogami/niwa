@@ -153,6 +153,31 @@ func TestCheckOpenContained_GuardPathOnly(t *testing.T) {
 	}
 }
 
+// open passes a review whose launch file holds other hooks at this niwa's own
+// path when the file is the recorded one, and refuses it when it isn't.
+func TestCheckOpenContained_LaunchFileHash(t *testing.T) {
+	f := newWatchContinueFixture(t, true, nil)
+	prev := reviewFollowupPlanFunc
+	reviewFollowupPlanFunc = func(context.Context) (reviewPlan, error) { return reviewPlan{sandbox: true}, nil }
+	t.Cleanup(func() { reviewFollowupPlanFunc = prev })
+
+	older := olderHooks(t, f)
+	rec := f.loadRecord(t)
+	if err := checkOpenContained(context.Background(), rec, nil); err != nil {
+		t.Fatalf("the recorded file was refused: %v", err)
+	}
+	edited := strings.ReplaceAll(older, "watch guard-bash --older", "watch guard-bash --other")
+	if edited == older {
+		t.Fatal("the hooks weren't changed, so the test shows nothing")
+	}
+	if err := os.WriteFile(rec.ReadPlaces.Settings, []byte(edited), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := checkOpenContained(context.Background(), rec, nil); err == nil || !strings.Contains(err.Error(), "isn't as niwa wrote it") {
+		t.Errorf("err = %v, want a refusal for a file that isn't the recorded one", err)
+	}
+}
+
 // A wake after an upgrade leaves no hook naming the earlier niwa and records
 // the running one's path, so the review still works once the earlier version
 // is removed. A hook at a path the record doesn't hold stays.
