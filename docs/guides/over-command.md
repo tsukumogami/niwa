@@ -134,6 +134,11 @@ case ${NIWA_VERSION-} in
 esac
 ```
 
+What's left is a release's three numbers. Compare them one by one and not as
+text, since `0.100.0` is newer than `0.72.0`. With this sample a niwa that
+`go install` built never gets a yes. To accept one, take the leading `v` off
+first.
+
 niwa sets the value itself, so a `NIWA_VERSION` in the environment niwa was
 started in never reaches the command. The name doesn't belong in `env`: niwa
 refuses a name starting with `NIWA_` there, and the configuration doesn't load.
