@@ -285,6 +285,14 @@ func retaskGoldenCases() []retaskGoldenCase {
 			},
 		},
 		{
+			name: "copy-kept", word: retaskCopyKept,
+			before: func(t *testing.T, rf *retaskFixture) {
+				setKnob(t, rf, "ALWAYS_COPY", "1")
+				place, _ := untrackedCopyWork().prepare(t, rf.root, filepath.Join(testJobsRoot(), stubCopyShort))
+				beforeStopOf(t, stubCopyShort, place)
+			},
+		},
+		{
 			name: "wake-unconfirmed", word: retaskWakeUnconfirmed,
 			before: func(t *testing.T, rf *retaskFixture) { setKnob(t, rf, "WAKE", "vanish") },
 		},

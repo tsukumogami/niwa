@@ -21,6 +21,24 @@ const (
 	VerdictEvidenceMax = 400
 )
 
+// GateReasonMax bounds the reason the removal gate or another acting step
+// gave for keeping a path, in what the removal commands and niwa list print
+// and record of it. The launch floor's refusal is the exception: its list of
+// what a reap would keep (formatWayOut) cuts the reason like evidence. What
+// the before_remove command said is cut far shorter where the gate quotes it;
+// the room is for the names of missing secrets, why each has no value and what
+// to do, which are lost at the end of the line when it is cut like evidence.
+const GateReasonMax = 2400
+
+// CheckEvidenceMax bounds the evidence of the check named name: the gate's is
+// its reason.
+func CheckEvidenceMax(name removal.CheckName) int {
+	if name == removal.CheckGate {
+		return GateReasonMax
+	}
+	return VerdictEvidenceMax
+}
+
 // UnitVerdict is one unit a verdict-only pass judged: its name, whether the
 // pass reached it, and the rule's whole verdict.
 type UnitVerdict struct {
@@ -217,7 +235,7 @@ func VerdictsDocument(vs []UnitVerdict, stopped ...*LookupStop) VerdictsDoc {
 				jc := verdictCheckJSON{
 					Check:    string(c.Name),
 					Paths:    []string{},
-					Evidence: removal.ScrubEvidence(c.Evidence, VerdictEvidenceMax),
+					Evidence: removal.ScrubEvidence(c.Evidence, CheckEvidenceMax(c.Name)),
 					Due:      c.Due,
 					Answer:   clidoc.AnswerHeld,
 				}

@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/tsukumogami/niwa/internal/agent"
 	"github.com/tsukumogami/niwa/internal/agentplan"
@@ -33,7 +34,7 @@ func TestEachFileReadRefusesContentPastALimit(t *testing.T) {
 			return errorText(err)
 		}},
 		"personal config, for a hook's secrets": {GlobalConfigOverrideFile, func(dir string) string {
-			_, err := resolveHookSecretLayers(t.Context(), HookSecretsRequest{Config: &config.WorkspaceConfig{}, GlobalConfigDir: dir}, []string{"n"}, secret.NewRedactor())
+			_, err := resolveHookSecretLayers(t.Context(), time.Now().Add(time.Minute), HookSecretsRequest{Config: &config.WorkspaceConfig{}, GlobalConfigDir: dir}, []string{"n"}, secret.NewRedactor())
 			return errorText(err)
 		}},
 	}

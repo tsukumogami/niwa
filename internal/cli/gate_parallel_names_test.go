@@ -456,9 +456,6 @@ func TestGateParallelCombinationLimit(t *testing.T) {
 // CI runs this under the race detector.
 func TestGateParallelManyInputs(t *testing.T) {
 	gateTestEnv(t)
-	prev := gateWatchdog
-	gateWatchdog = time.Minute
-	t.Cleanup(func() { gateWatchdog = prev })
 	_, inst := gateWorkspace(t, authority.Autonomous)
 	at := time.Now()
 	for _, c := range []string{

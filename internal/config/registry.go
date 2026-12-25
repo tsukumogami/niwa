@@ -200,7 +200,7 @@ type GlobalSettings struct {
 	// UnattendedPersonCommands names the commands a caller with no
 	// controlling terminal, and nothing else marking it as an agent, may run
 	// as a person: cron, a launchd job, a systemd unit, a desktop app. niwa
-	// destroy, reset, dispatch and watch decide read it only from the account
+	// destroy, reset and watch decide read it only from the account
 	// home's .config/niwa/config.toml, never through a HOME or
 	// XDG_CONFIG_HOME that names elsewhere, and no workspace or overlay key
 	// supplies it. Stored untyped and validated by UnattendedPersonCommand,
@@ -271,6 +271,9 @@ func (g *GlobalConfig) validateAdmission() error {
 const UnattendedPersonKey = "[global] unattended_person_commands"
 
 // unattendedPersonNames is the closed set of commands the key may name.
+// Nothing reads dispatch any more, since a dispatch with no agent detected is
+// the person's with no setting; it stays so a config that lists it still
+// names the others.
 var unattendedPersonNames = []string{"destroy", "reset", "dispatch", "watch decide"}
 
 // UnattendedPersonCommand reports whether [global]

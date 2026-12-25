@@ -17,7 +17,7 @@ import (
 )
 
 const (
-	wakeTestSession  = "sess-1"
+	wakeTestSession  = "1f0e2d3c-4b5a-4968-8776-5a4b3c2d1e0f"
 	wakeTestInstance = "/w/inst-1"
 	wakeTestWait     = "w-3f9a1c2b7d4e"
 )

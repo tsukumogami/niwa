@@ -171,7 +171,7 @@ func BuildUnitRecord(o UnitOutcome, prev *removal.UnitRecord, stopped time.Time,
 		}
 		if o.Kind == OutcomeKept && o.Keep == nil && o.Reason != "" {
 			// The rule let the unit go and an acting step kept it.
-			r.KeptReason = removal.ScrubEvidence(o.Reason, UnitEvidenceMax)
+			r.KeptReason = removal.ScrubEvidence(o.Reason, GateReasonMax)
 			if o.ReasonClass == clidoc.AnswerCouldNotCheck {
 				r.KeptReasonClass = removal.UnitClassCouldNotCheck
 			}
@@ -243,7 +243,7 @@ func ScrubDisagreement(d *removal.Disagreement) *removal.Disagreement {
 	}
 	c := *d
 	c.Step = removal.ScrubEvidence(c.Step, 80)
-	c.Message = removal.ScrubEvidence(c.Message, UnitEvidenceMax)
+	c.Message = removal.ScrubEvidence(c.Message, GateReasonMax)
 	c.At = c.At.UTC()
 	return &c
 }

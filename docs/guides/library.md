@@ -732,8 +732,8 @@ release. The check of the release notes runs only by hand.
 
 A check that can't do its work says so in one line,
 `<check>: did not run: <reason>`, and the reason is `no-earlier-release`,
-`release-unfetchable`, `tool-missing` or `no-pty`. With `CI` set that is a
-failure, unless `compat/did-not-run.txt` declares the check with that reason.
+`release-unfetchable`, `tool-missing`, `no-pty` or `session-above`. With `CI`
+set that is a failure, unless `compat/did-not-run.txt` declares the check with that reason.
 
 A clone that lacks only the newest release tag isn't noticed: the check compares
 with an older release, or gives `no-earlier-release` when no release the clone
@@ -743,6 +743,11 @@ has holds what it compares.
 and `formats-frozen` when git isn't. `release-notes` never gives a reason: it
 fails. The library's tests that run a program at a terminal give `no-pty`, as
 `standing-terminal`, when `/usr/bin/script` can't get them a pseudo-terminal.
+The cases that need a program with no agent session above it give
+`session-above`, as `standing-alone`, when a process started from a session
+adopts the program, as koto's action runner does on Linux, or when they can't
+tell. A plain shell runs them. `go test` prints the line only with `-v` or when
+it fails.
 
 Until a release holds `compat/consumer`, the compatibility check prints
 `compat-last-release: did not run: no-earlier-release`, which is declared.

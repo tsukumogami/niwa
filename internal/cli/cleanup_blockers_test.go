@@ -434,8 +434,9 @@ func TestCleanupAsksTheGateOnlyWhenNoSessionBlocks(t *testing.T) {
 				Agent:        "no-such-agent",
 			})
 		}, nil},
-		{"an unlisted session's job record is still there", func(t *testing.T, f *cleanupFixture) {
+		{"an unlisted session's job record names another", func(t *testing.T, f *cleanupFixture) {
 			f.rows = nil
+			f.job(t, tgtAlpha.sessionID, stopJob(tgtBeta.sessionID, stopJobStopped))
 		}, nil},
 		{"another session is listed in the instance", func(t *testing.T, f *cleanupFixture) {
 			f.rows = append(f.rows, removalpass.ClaudeSessionRow{ID: tgtBeta.handle, SessionID: tgtBeta.sessionID, Cwd: f.inst})

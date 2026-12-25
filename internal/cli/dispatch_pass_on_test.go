@@ -20,8 +20,8 @@ func passOnRefusalReason(t *testing.T, err error) string {
 	return dr.RefusalReason()
 }
 
-// Only a person at a terminal passes: a session its caller key identifies is
-// refused with person-only, any other caller with caller-unplaced.
+// Only a person passes: a session its caller key identifies is refused with
+// person-only, and an agent niwa can't identify with caller-unplaced.
 func TestPassOnCaller(t *testing.T) {
 	if err := passOnCaller(attribution.Attribution{Kind: attribution.Person}); err != nil {
 		t.Errorf("person: %v", err)
@@ -33,7 +33,6 @@ func TestPassOnCaller(t *testing.T) {
 	}{
 		{"a dispatched session", attribution.Attribution{Kind: attribution.Agent, Session: changeParentSession}, clidoc.ReasonPersonOnly},
 		{"an agent niwa can't identify", attribution.Attribution{Kind: attribution.Agent}, clidoc.ReasonCallerUnplaced},
-		{"an unknown caller", attribution.Attribution{Kind: attribution.Unknown}, clidoc.ReasonCallerUnplaced},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			err := passOnCaller(tc.a)

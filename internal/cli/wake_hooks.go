@@ -528,23 +528,28 @@ func (w *wakeRun) limits(s workerSnapshot, rec *wake.Record, now time.Time) (*he
 
 // turnLimits are the limits PreDeliver reads again: the wake limit, from
 // the run's count, then the quiet period, from person, the read of the
-// person's last turn the count was set from. The period also runs from the
-// latest time a person may have typed or answered in an entry that read
-// couldn't count (Activity.MaybeAt), and the later end holds. Such an entry
-// leaves the count as it is, since it isn't known to be a person's.
+// person's last turn the count was set from. When that read can't tell a
+// person's turn from niwa's own prompt, the period runs from the later of them
+// (Activity.DoubtAt), so the doubt ends with time. The period also runs from
+// the latest time a person may have typed or answered in an entry that read
+// couldn't count (Activity.MaybeAt), and the later end holds. Neither starts
+// the count again, since neither is known to be a person's.
 func (w *wakeRun) turnLimits(person activity.Activity, now time.Time) (*heldFor, error) {
 	if w.count.wakes >= wakeLimit {
 		return &heldFor{reason: wakeReasonWakeLimit, detail: fmt.Sprintf("the session has been woken %d times since a person last typed in it; their next turn releases the hold", w.count.wakes)}, nil
 	}
 	var last time.Time
-	switch person.State {
-	case activity.StateAt:
+	detail := "a person typed in the session within the last 15 minutes"
+	switch {
+	case person.State == activity.StateAt:
 		last = person.At
-	case activity.StateNone:
+	case person.State == activity.StateNone:
+	case !person.DoubtAt.IsZero():
+		last = person.DoubtAt
+		detail = "a turn in the session within the last 15 minutes may be a person's or niwa's own prompt, and niwa can't tell which"
 	default:
 		return nil, wakeRefusal(wakeReasonCantTell, "niwa can't tell when a person last typed in the session (%s)", person.Reason)
 	}
-	detail := "a person typed in the session within the last 15 minutes"
 	if person.MaybeAt.After(last) {
 		last = person.MaybeAt
 		detail = "the session's transcript holds an entry that may be a person's, and niwa can't tell that it is older than 15 minutes"
@@ -555,16 +560,39 @@ func (w *wakeRun) turnLimits(person activity.Activity, now time.Time) (*heldFor,
 	return nil, nil
 }
 
+// stateFileUsable refuses state-unknown when the session's state file is
+// damaged or a newer niwa's, before anything is stopped or sent, and leaves the
+// file as it is. The wake writes its ledger entry there. That write is refused
+// for a newer file, but only after the stop; a damaged one it sets aside and
+// starts empty, which loses the mode a person set and the entries that tell
+// niwa's own prompts from a person's.
+func stateFileUsable(s workerSnapshot) error {
+	root, id := s.View.Root, s.View.running()
+	path, err := workspace.SessionStatePath(root, id)
+	if err != nil {
+		return wakeRefusal(retaskStateUnknown, "the session's state file can't be named: %v", err)
+	}
+	err = workspace.CheckSessionStateFile(root, id)
+	switch {
+	case err == nil:
+		return nil
+	case errors.Is(err, workspace.ErrSessionStateNewer):
+		return wakeRefusal(retaskStateUnknown, "the session's state file %s is from a newer niwa, and the session isn't woken until niwa is upgraded: %v", path, err)
+	}
+	return wakeRefusal(retaskStateUnknown, "the session's state file %s is damaged, and the session isn't woken until it is repaired: %v", path, err)
+}
+
 // preStop runs under the lock before any stop: the record, the session's
-// state, the wait, the limits and the switch, in that order. A live idle
-// session with a met item is held running, or running-overdue, after its
-// wait is read, and nothing past that is read; a live busy session is
-// refused running before its wait is read and holds nothing. A live waiting
-// session goes on only when its dialog is one the wake may clear
-// (clearableDialog) and its wait holds no task item that hasn't ended
-// (own-task); it then reaches the limits and the switch as a stopped one
-// does, and last the arm (not-armed). So only a stopped session, or a live
-// waiting one PreStop lets through to the stop, reaches the claim.
+// state, the wait, the limits, the switch and the session's state file
+// (stateFileUsable), in that order. A live idle session with a met item is
+// held running, or running-overdue, after its wait is read, and nothing past
+// that is read; a live busy session is refused running before its wait is
+// read and holds nothing. A live waiting session goes on only when its dialog
+// is one the wake may clear (clearableDialog) and its wait holds no task item
+// that hasn't ended (own-task); it then reaches the limits, the switch and the
+// state file as a stopped one does, and last the arm (not-armed). So only a
+// stopped session, or a live waiting one PreStop lets through to the stop,
+// reaches the claim.
 //
 // A niwa watch review's dialog is never cleared: a live waiting review is
 // refused running where a live busy session is, before its wait is read, and
@@ -636,6 +664,9 @@ func (w *wakeRun) preStop(ctx context.Context, s workerSnapshot) error {
 	}
 	if !w.switchOn() {
 		return w.hold(s, rec, met, switchOffHold)
+	}
+	if err := stateFileUsable(s); err != nil {
+		return err
 	}
 	if s.State == liveWaiting {
 		if !wakeStopArmed() {
