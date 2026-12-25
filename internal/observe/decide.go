@@ -157,8 +157,10 @@ func stopStands(reason DecisionReason) bool {
 // command's hold is leave. A failed, timed-out, undecided or unreadable run,
 // and a configuration that couldn't be read, are cant-tell, like every other
 // fact niwa can't establish: the session is left as it is, no attempt is
-// counted, and the next pass decides again. The mode question, with or
-// without final_say, and question-owner give the same words.
+// counted, and the next pass decides again. An act refused with one of them
+// is tried again after RefusedWait instead, and one refused after its own stop
+// leaves the session owed a wake. The mode question, with or without
+// final_say, and question-owner give the same words.
 const (
 	WhyWorkspaceHeld           DecisionReason = "workspace-held"
 	WhyAnswerFailed            DecisionReason = "answer-failed"
@@ -203,12 +205,14 @@ const (
 	DailyWindow = 24 * time.Hour
 	// HostActs is the most acts a host begins in HostWindow, across every
 	// session. An act refused before it stopped or woke anything doesn't
-	// count (settleAct).
+	// count, unless the next pass decides again at once: mode-changed, or a
+	// dialog's case-changed (settleAct).
 	HostActs   = 12
 	HostWindow = time.Hour
 	// RefusedWait is how long the dialog, or the owed wake, of an act that was
 	// refused before it stopped or woke anything waits before it is tried
-	// again.
+	// again. mode-changed, a dialog's case-changed and disarmed start no wait
+	// (settleAct).
 	RefusedWait = 10 * time.Minute
 )
 
@@ -440,7 +444,7 @@ var decisionReasons = []decisionReasonRow{
 	{WhyStopNoteUnreadable, DecisionCantTell, "the session's stop note is there and couldn't be read, so whether `niwa stop` stopped it is unknown; it is neither stopped nor woken, and a wake it was owed is dropped"},
 	{WhyDisarmed, DecisionLeave, "the observer turned acting off on this host itself; the line names the condition that failed: one of the summary's four accuracy conditions, or `" + ConditionLedgerMissing + "` when a delivered wake found no observe entry in the delivery ledger or the ledger couldn't be read; acting stays off until the marker is removed. On a session's line it is an act that acting being turned off (by the observer or by `niwa observe disarm`) refused before it stopped or woke the session"},
 	{WhyNoAuthority, DecisionCantTell, "niwa's authority check (`niwa authority check`, asked about the point `observe-unstick`) refused the act, before its stop or before its wake: the session isn't its instance's dispatched session with a usable authority record, or its level gives that point to its dispatcher or a person rather than to the session itself. The watcher is neither, so it leaves the session to whoever decides for it, counts no attempt, and tries again no sooner than 10 minutes later, since authority can change in place. An act refused after its own stop leaves the session owed a wake, which the next pass decides about"},
-	{WhyAuthorityUnreadable, DecisionCantTell, "niwa's authority check couldn't answer for the session (its mapping or the authority policy couldn't be read), so the act was refused before it stopped or woke the session"},
+	{WhyAuthorityUnreadable, DecisionCantTell, "niwa's authority check couldn't answer for the session (its mapping or the authority policy couldn't be read), so the act was refused, before its stop or before its wake; an act refused after its own stop leaves the session owed a wake"},
 	{WhyTranscriptUndecided, DecisionCantTell, "the session is recorded at a permission prompt from Claude Code's status record alone (`status-record-permission`), while its transcript grew with no call pending or couldn't be read; the table isn't run, the session's kept state is left as it is, and the observer decides again once the transcript settles the prompt"},
 	{WhyWorkspaceHeld, DecisionLeave, "a command the workspace configures under `[session.answers]` held the session: `mode` (without `final_say`) answered `interactive`, `leave-standing` answered `leave`, or a reason it gave hasn't gone; the line names the question, the command and the reason. Under `final_say` a `mode` command's `interactive` reads `interactive`, since its answer is the session's mode. Only `mode` is asked about a stopped or stalled session"},
 	{WhyAnswerFailed, DecisionCantTell, "a workspace answering command exited non-zero or couldn't be started; the session is left as it is, and the line names the question and the command, and quotes the last line it wrote to stderr"},

@@ -53,10 +53,11 @@ type UnstickState struct {
 	Updated     time.Time    `json:"updated"`
 	// CallID is the pending call of the dialog the session stands on, ""
 	// when it couldn't be read. A changed call is a new dialog for the
-	// workspace's answers only; FirstSeen, and so niwa's own dialog wait,
-	// doesn't move with it. AnswerHold is a hold a leave-standing command
-	// gave for this dialog, and AnswerReleased the dialog whose hold a gone
-	// answer dropped (answers.go). All three go when the dialog does.
+	// workspace's answers and for RefusedAt only; FirstSeen, and so niwa's
+	// own dialog wait, doesn't move with it. AnswerHold is a hold a
+	// leave-standing command gave for this dialog, and AnswerReleased the
+	// dialog whose hold a gone answer dropped (answers.go). All three go when
+	// the dialog does.
 	CallID         string         `json:"call_id,omitempty"`
 	AnswerHold     *AnswerHold    `json:"answer_hold,omitempty"`
 	AnswerReleased *AnswerRelease `json:"answer_released,omitempty"`

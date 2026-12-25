@@ -1109,7 +1109,8 @@ func (w *Watcher) renameSession(from, to string) {
 // then is the table's last row act, which starts the act and writes no line
 // until its outcome is drained. Where that act was refused before it stopped
 // or woke anything, the row starts no act and writes no line until RefusedWait
-// has passed. wakeWaits says that of a wake the session is owed.
+// has passed; mode-changed, a dialog's case-changed and disarmed start no such
+// wait (settleAct). wakeWaits says that of a wake the session is owed.
 func (w *Watcher) decide(m Marker, class Class, endedFree, question bool, callID string, host **hostHistory, canAct bool, now time.Time) (lines []DecisionLine, wakeWaits bool) {
 	if w.actor.holds(m.SessionID) {
 		return nil, false
@@ -1378,7 +1379,6 @@ func (w *Watcher) hostFor(host **hostHistory) *hostHistory {
 	return *host
 }
 
-// writeState writes m's session's kept state, reporting a write that fails.
 // dropOrphanNote removes the session's orphan note, if it has one. A state
 // that can't be read is left alone; the idle path reports it.
 func (w *Watcher) dropOrphanNote(m Marker, now time.Time) {
@@ -1391,6 +1391,8 @@ func (w *Watcher) dropOrphanNote(m Marker, now time.Time) {
 	w.writeState(m, st)
 }
 
+// writeState writes m's session's kept state and reports a write that fails.
+// It returns whether the state was written.
 func (w *Watcher) writeState(m Marker, st UnstickState) bool {
 	if err := WriteUnstickState(w.cfg.Home, m.SessionID, st); err != nil {
 		w.reportOnce(err.Error())

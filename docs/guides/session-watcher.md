@@ -1080,7 +1080,7 @@ own state word instead of a word listed here.
 | `stop-note-unreadable` | `cant-tell` | the session's stop note is there and couldn't be read, so whether `niwa stop` stopped it is unknown; it is neither stopped nor woken, and a wake it was owed is dropped |
 | `disarmed` | `leave` | the observer turned acting off on this host itself; the line names the condition that failed: one of the summary's four accuracy conditions, or `ledger-missing` when a delivered wake found no observe entry in the delivery ledger or the ledger couldn't be read; acting stays off until the marker is removed. On a session's line it is an act that acting being turned off (by the observer or by `niwa observe disarm`) refused before it stopped or woke the session |
 | `no-authority` | `cant-tell` | niwa's authority check (`niwa authority check`, asked about the point `observe-unstick`) refused the act, before its stop or before its wake: the session isn't its instance's dispatched session with a usable authority record, or its level gives that point to its dispatcher or a person rather than to the session itself. The watcher is neither, so it leaves the session to whoever decides for it, counts no attempt, and tries again no sooner than 10 minutes later, since authority can change in place. An act refused after its own stop leaves the session owed a wake, which the next pass decides about |
-| `authority-unreadable` | `cant-tell` | niwa's authority check couldn't answer for the session (its mapping or the authority policy couldn't be read), so the act was refused before it stopped or woke the session |
+| `authority-unreadable` | `cant-tell` | niwa's authority check couldn't answer for the session (its mapping or the authority policy couldn't be read), so the act was refused, before its stop or before its wake; an act refused after its own stop leaves the session owed a wake |
 | `transcript-undecided` | `cant-tell` | the session is recorded at a permission prompt from Claude Code's status record alone (`status-record-permission`), while its transcript grew with no call pending or couldn't be read; the table isn't run, the session's kept state is left as it is, and the observer decides again once the transcript settles the prompt |
 | `workspace-held` | `leave` | a command the workspace configures under `[session.answers]` held the session: `mode` (without `final_say`) answered `interactive`, `leave-standing` answered `leave`, or a reason it gave hasn't gone; the line names the question, the command and the reason. Under `final_say` a `mode` command's `interactive` reads `interactive`, since its answer is the session's mode. Only `mode` is asked about a stopped or stalled session |
 | `answer-failed` | `cant-tell` | a workspace answering command exited non-zero or couldn't be started; the session is left as it is, and the line names the question and the command, and quotes the last line it wrote to stderr |
@@ -1518,13 +1518,15 @@ writes the act's decision line:
   (with the answer of a mode command that has `final_say` as the mode),
   and only while the session is still stopped on that same turn with its
   job entry. A try refused with no wake sent waits the same 10 minutes before
-  the next one, writes no line meanwhile, and doesn't count toward the host's
-  12 acts an hour. `mode-changed` differs here as it does for a dialog: the
-  next pass asks the mode command again and decides from its answer, and the
-  try does count. A session that went on,
-  finished, is gone, or whose wake is a day old has its pending wake dropped
-  with a `cant-tell` line, reason `wake-stale`, and is left for a person. A session somebody stopped with
-  `niwa stop` in the meantime has it dropped too, with a `leave` line, reason
+  the next one and doesn't count toward the host's 12 acts an hour. Meanwhile
+  a pass writes no line while the table says `act`, and its usual line once
+  the table says anything else. `mode-changed` differs here as it does for a
+  dialog: the next pass asks the mode command again and decides from its
+  answer, and the try does count. `disarmed` starts no wait here either. A
+  session that went on, finished, is gone, or whose wake is a day old has its
+  pending wake dropped with a `cant-tell` line, reason `wake-stale`, and is
+  left for a person. A session somebody stopped with `niwa stop` in the
+  meantime has it dropped too, with a `leave` line, reason
   `stopped-on-purpose`, or a `cant-tell` line, reason `release-unknown` or
   `stop-note-unreadable`, and stays down ([niwa stop](#what-a-niwa-stop-holds)).
 
