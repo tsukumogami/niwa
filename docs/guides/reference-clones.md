@@ -195,7 +195,7 @@ clone means making a fresh clone.
 
 What it refuses, with nothing changed:
 
-- another niwa command holds the instance's lock;
+- another command or program holds the instance's lock;
 - free space on the instance's volume is below the mirror pack sizes of the
   instance's repos, as the mirror state files record them, counting 1 GiB for
   a repo with no size recorded;

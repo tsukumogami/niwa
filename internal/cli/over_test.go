@@ -482,7 +482,7 @@ func TestPassOver_HeldInstanceLockAsksNothing(t *testing.T) {
 	if f.asked() != 0 {
 		t.Errorf("asked under a held lock")
 	}
-	if len(res.Over) != 1 || res.Over[0].Asked || !strings.Contains(res.Over[0].Skipped, "another niwa command") {
+	if len(res.Over) != 1 || res.Over[0].Asked || !strings.Contains(res.Over[0].Skipped, "another command or program") {
 		t.Errorf("results %+v", res.Over)
 	}
 	if b, err := os.ReadFile(f.markPath()); err != nil || string(b) != planted {

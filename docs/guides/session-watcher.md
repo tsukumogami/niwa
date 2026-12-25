@@ -2178,7 +2178,7 @@ niwa neither stops nor wakes a session that was opened again and has had no
 turn yet, and leaves it down once it ends.
 
 **When niwa stop fails.** The stop holds only when the command succeeds. While
-another niwa command is acting on the session, `niwa stop` fails at once with
+another command or program is acting on the session, `niwa stop` fails at once with
 `concurrency` and has stopped nothing: run it again once that is over. It
 fails with `state-unknown` when it can't write the stop note. If the message
 says to run `niwa stop` again, the session is down or still ending, but niwa
@@ -2318,7 +2318,7 @@ session's record. It wakes a stopped session; one still running is left
 alone and never stopped (a live idle one is held `running`, as below), with
 one exception, a session waiting on a settled need's question dialog on an
 armed host, which it stops and wakes as below. A
-session whose instance lock another niwa command holds is refused, with no
+session whose instance lock another command or program holds is refused, with no
 record written, and a later pass tries again. So is a stopped session that
 another program has open (`open-elsewhere`): the wait isn't spent, and a
 pass after the session is closed there wakes it. The turn reads:
@@ -2972,7 +2972,7 @@ pass, writing no record and no log line, and lets go of the lock. It waits
 for the earlier wakes outside the lock, then runs again from the start, so
 the record, the wait, every limit and the quiet period are read again. It
 runs again at most three times, and waits at most the pass's 60-second
-budget in all. While it waits, another niwa command can take that
+budget in all. While it waits, another command or program can take that
 instance's lock. Once the budget has run out, a wake still waiting takes a
 free slot out of order and sends, so one stuck wake can't hold up the pass
 or cost a later one its turn. A wake that finds all eight taken claims

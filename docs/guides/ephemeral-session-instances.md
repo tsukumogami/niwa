@@ -2493,7 +2493,7 @@ force flag and stops no process. Then it prints one of:
 `<who>` is `a person` or `agent <session id>`.
 
 A kept unit keeps its mark, and the next `niwa reap` carries on from it. A lock
-another niwa command holds refuses and writes no mark; try again once it's
+another command or program holds refuses and writes no mark; try again once it's
 done.
 
 An instance holding a `.git` entry in another letter case, such as `.GIT`,
@@ -4430,7 +4430,7 @@ so a script can act on them.
 | `options-drift` | The options Claude Code saved for the job differ from the launch record in the permission mode, settings or plugin directories, carry a flag niwa never launches a worker with, or hold a `--model` retask can't carry into the wake; the error names the flag, never its value. A changed model or session name isn't compared. | Dispatch again. |
 | `stray-session` | Another session is rooted in the instance; retask leaves it alone. | Stop or remove that session yourself. If it is a copy an earlier retask kept (`copy-kept`), save its work first. |
 | `open-elsewhere` | Another program, one that hosts Claude Code itself, has the session open, so a wake would start a copy beside it. If retask had already stopped the worker's job when it saw this, the error says so. | Close the session in that program, then retask again. |
-| `concurrency` | Another niwa command holds the instance's lock (it is named), or the platform has no file locking. | Retry once it finishes. |
+| `concurrency` | Another command or program holds the instance's lock (it is named when it can be), or the platform has no file locking. | Retry once it finishes. |
 | `agent-unsupported` | The worker's agent declares no way to hand it a task in place. | `niwa resume` once its job is gone. |
 | `build-forks` | The Claude Code build is older than 2.1.314, or can't be read. | Upgrade, or use the escape below. |
 | `stop-failed` | Claude Code's stop of the session failed. | Retry `niwa retask`. |

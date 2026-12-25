@@ -37,15 +37,16 @@ func newModeCmd() *cobra.Command {
 	group := &cobra.Command{
 		Use:   "mode",
 		Short: "Record whether a person is expected in a dispatched session",
-		Long: `Record a dispatched session's current mode: interactive, when a person is
-expected in it, or auto, when it runs without one.
+		Long: `Record a dispatched session's mode: interactive, when a person is expected in
+it, or auto, when it runs without one.
 
 A session starts in the mode niwa dispatch gave it, the value of
 NIWA_DISPATCH_MODE. niwa mode set changes the recorded mode afterwards without
 touching the launch record, the settings Claude Code saved with the session or
 that variable, so niwa retask and niwa resume treat the session as before.
-niwa sessions <target> shows the mode now in force. Nothing in niwa acts on the
-mode: it is a recorded fact for people and the programs that read it.`,
+niwa sessions <target> shows the recorded mode. The mode has effects: niwa reap
+keeps the instance of a session set to interactive, and the session watcher
+leaves such a session alone.`,
 		Args: cobra.NoArgs,
 	}
 	group.AddCommand(newModeSetCmd())

@@ -173,7 +173,7 @@ re-applies the review's settings. The only change to the staged record is its
 settings digest, when that re-apply rewrote .claude/settings.json, so the
 review's draft, drafted commit and dispatched head stay as they were. It
 refuses, sending nothing and leaving the review as it was, a review instance
-another niwa command holds (review-locked), a review in the middle of a turn
+another command or program holds (review-locked), a review in the middle of a turn
 (review-working), a record with no session id (no-session-id) or no launch
 options digest (invalid-record, until a niwa watch pass records one), saved
 options that changed (options-drift) and instance settings that changed

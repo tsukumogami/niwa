@@ -76,7 +76,7 @@ A row for a session niwa dispatch started also carries its mode and activity,
 the same values niwa sessions <target> --json reports, as mode and activity in
 its --json row. The text listing shows them in MODE and ACTIVE columns, only
 when some row has them: MODE is the mode, marked (not recorded) when dispatch
-didn't record one, or unreadable; ACTIVE is when a person was last active,
+didn't record one, or unreadable; ACTIVE is when niwa last found a person active,
 none or unknown. Other rows show a dash, except that a review row shows its
 mode. A row whose files can't be read affects only that row.
 
@@ -94,12 +94,13 @@ lock and repairs nothing. A workspace whose session records can't be read is
 listed with the state sessions-unreadable and a warning on standard error, and
 the other workspaces are still listed.
 
-With a target, it shows the facts of that one session instead: its current
-mode (interactive or auto), who set it and how, its wait (the hold niwa wait
-set records) and when a person was last active in it. The target names a
-session in the workspace --workspace names, or the working directory's, the
-way niwa stop takes one. Only a session niwa dispatch started or a review
-niwa watch staged has facts; any other is refused with not-dispatched.
+With a target, it shows the facts of that one session instead: the mode niwa
+recorded for it (interactive or auto), who set it and how, its wait (the hold
+niwa wait set records) and when niwa last found a person active in it. The
+target names a session in the workspace --workspace names, or the working
+directory's, the way niwa stop takes one. Only a session niwa dispatch started
+or a review niwa watch staged has facts; any other is refused with
+not-dispatched.
 
 A target can be a staged review's handle, its session id or its short id,
 looked up in the workspace --workspace names, or else in every registered
@@ -111,9 +112,10 @@ niwa mode set, niwa authority change and every other command still refuse a
 review with not-dispatched.
 
 A dispatched session's mode reads from its state record once niwa mode set
-has changed it, and from the launch record until then. Activity is the latest prompt a person typed, or permission prompt a
-person answered, read from the labels on the session's transcript; the
-prompts niwa itself delivers never count.
+has changed it, and from the launch record until then. Activity is the latest
+prompt niwa read as typed by a person, or permission prompt a person answered,
+from the labels on the session's transcript. A prompt niwa matches to one it
+recorded sending doesn't count.
 
 With a target and --last-message, it prints what that session said last
 instead: the text of the last message in its Claude Code transcript, read
