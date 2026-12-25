@@ -758,6 +758,7 @@ func runDestroyEmptyWorkspace(cmd *cobra.Command, workspaceRoot string) (retErr 
 		}
 	}
 
+	// Before the judgment renames anything, and once more below.
 	if err := refuseMountedWorkspace(workspaceRoot); err != nil {
 		return err
 	}
