@@ -117,6 +117,59 @@ func TestCleanupAsksTheWorkspacesStoreFromABareStart(t *testing.T) {
 	}
 }
 
+// A session Claude Code continued under a new id gets no other treatment: the
+// command hears both ids and asks the workspace's store, and it isn't started when
+// niwa's environment names another one.
+func TestCleanupOfAContinuedSessionAsksTheWorkspacesStore(t *testing.T) {
+	for _, c := range []struct {
+		name             string
+		question, differ bool
+	}{{name: "nothing keeps it"}, {name: "an open question", question: true}, {name: "another store in niwa's environment", differ: true}} {
+		t.Run(c.name, func(t *testing.T) {
+			f := newContinuedCleanup(t)
+			unsetStore(t)
+			if c.differ {
+				t.Setenv("STORE_BACKEND", "callers-kind")
+			}
+			stores := newTwoStores(t)
+			heard := filepath.Join(t.TempDir(), "heard")
+			appendConfigText(t, f.root, sharedStoreDecls+
+				strings.Replace(stores.tables(), `command = "`, `command = "echo $NIWA_SESSION_IDS > `+heard+`; `, 1))
+			if c.question {
+				stores.ask(t)
+			}
+
+			out, errOut, err := f.run(t, "--json", tgtAlpha.sessionID)
+			assertNoSettingValue(t, out, errOut)
+			ids, _ := os.ReadFile(heard)
+			if want := tgtAlpha.sessionID + " " + cleanupRunningSID; !c.differ && strings.TrimSpace(string(ids)) != want {
+				t.Errorf("the command heard %q, want %q", ids, want)
+			}
+			if !c.question && !c.differ {
+				if err != nil {
+					t.Fatalf("cleanup failed: %v\n%s%s", err, out, errOut)
+				}
+				f.assertGone(t)
+				if !stores.closed() {
+					t.Errorf("the anchor wasn't closed; niwa said:\n%s", errOut)
+				}
+				return
+			}
+			_, doc := assertCleanupRefused(t, out, err, tgtAlpha.sessionID, cleanupRemovalGate)
+			if got := doc.RemovalAnswer == clidoc.AnswerCouldNotCheck; got != c.differ {
+				t.Errorf("removal answer = %q", doc.RemovalAnswer)
+			}
+			if c.differ && (len(ids) != 0 || !strings.Contains(doc.Detail, "STORE_BACKEND")) {
+				t.Errorf("the command heard %q, and the reason is:\n%s", ids, doc.Detail)
+			}
+			f.assertKept(t)
+			if stores.closed() {
+				t.Error("the anchor of a session that stays was closed")
+			}
+		})
+	}
+}
+
 // A pass a bare niwa runs keeps a stopped session whose work [session.over] calls
 // over, when the workspace's store has a question open for it.
 func TestPassKeepsAnOverSessionTheWorkspacesStoreNeeds(t *testing.T) {
