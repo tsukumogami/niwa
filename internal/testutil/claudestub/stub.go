@@ -49,7 +49,9 @@
 //
 // Knobs, read on every invocation from the file <state>/knob-<NAME> when there
 // is one, else from FAKE_CLAUDE_<NAME>: VERSION, SETTLE_LISTINGS, ALWAYS_COPY
-// (1 copies every wake), STOP_KEEPS_STATE (1 leaves the job state alone on a
+// (1 copies every wake), COPY_SHORT ("same" lists a copy under the short id of
+// the session it was made from, in place of that session: niwa#728),
+// STOP_KEEPS_STATE (1 leaves the job state alone on a
 // stop), STOP_FAIL and RM_FAIL (1 makes the verb exit 1),
 // WAKE ("dead" leaves the woken row with no pid and no status, "vanish" drops
 // it from the listing, "untrusted" refuses to start the session in a directory

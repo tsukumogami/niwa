@@ -271,6 +271,7 @@ wake() {
   if [ "$wk_copy" = 1 ]; then
     wk_nsid=$(mint)
     wk_nshort=$(printf '%s' "$wk_nsid" | cut -c1-8)
+    [ "$(knob COPY_SHORT)" = same ] && wk_nshort=$wk_short
     # A copy keeps only the flags on its command line, and takes its model from
     # ANTHROPIC_MODEL, else the machine default.
     wk_flags=$(flags_json "$@")

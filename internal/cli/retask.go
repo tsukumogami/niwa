@@ -2064,7 +2064,9 @@ func (r *retaskRun) checkAfterWake() (retaskResult, error) {
 // copy-started when every copy is gone, copy-left with the commands that
 // remove the rest by hand when one couldn't be removed, and copy-kept when the
 // only ones still there hold unsaved work or couldn't be checked for it. Each
-// of them also names the job directory a removed copy left behind.
+// of them also names the job directory a removed copy left behind. A session
+// listed under the worker's own short id is copy-left too, and is never named
+// by that id as one to remove: the id is the worker's job entry's.
 func (r *retaskRun) handleCopies(copies []removalpass.ClaudeSessionRow, before map[string]bool) (retaskResult, error) {
 	v := r.v
 	// A copy's saved options are read before any removal, which deletes its
@@ -2074,6 +2076,7 @@ func (r *retaskRun) handleCopies(copies []removalpass.ClaudeSessionRow, before m
 	var reasons []string
 	var kept []*keptSession
 	var dirsLeft []string
+	var taken []removalpass.ClaudeSessionRow
 	for _, cp := range copies {
 		gone, why, k := r.removeCopy(cp, before)
 		switch {
@@ -2082,6 +2085,8 @@ func (r *retaskRun) handleCopies(copies []removalpass.ClaudeSessionRow, before m
 		case gone:
 		case k != nil:
 			kept = append(kept, k)
+		case cp.ID == v.ShortID:
+			taken = append(taken, cp)
 		default:
 			left = append(left, cp)
 			reasons = append(reasons, why)
@@ -2097,12 +2102,15 @@ func (r *retaskRun) handleCopies(copies []removalpass.ClaudeSessionRow, before m
 	if len(lost) > 0 {
 		lostNote = fmt.Sprintf(" The copy saved its launch without %s (or with another value), so it doesn't run as the worker does.", joinWords(lost))
 	}
-	if len(left) == 0 && len(kept) == 0 {
+	if len(left) == 0 && len(kept) == 0 && len(taken) == 0 {
 		r.res.Outcome = retaskCopyRemoved
 		return r.refuse(retaskCopyStarted, "Claude Code started a copy of session %s, short id %s, instead of continuing it, and retask removed the copy.%s %s%s %s",
 			v.SessionID, copyHandle(copies[0]), dirsNote, r.copyStartedNote(), lostNote, r.actedNote())
 	}
 	r.res.Outcome = retaskUnconfirmed
+	if len(taken) > 0 {
+		return r.shortIDTaken(taken[0], left, kept, lostNote, dirsNote)
+	}
 	if len(left) == 0 {
 		r.res.CopyID = kept[0].short
 		res, err := r.refuse(retaskCopyKept, "Claude Code started a copy of session %s instead of continuing it.%s%s%s %s While a kept copy is still there, niwa retask refuses the worker with %s. %s",
@@ -2128,6 +2136,34 @@ func (r *retaskRun) handleCopies(copies []removalpass.ClaudeSessionRow, before m
 		fmt.Fprintf(&b, "\nAnother copy is removed.%s", dirsNote)
 	}
 	fmt.Fprintf(&b, "\n%s %s", r.stoppedNote(), r.actedNote())
+	res, err := r.refuse(retaskCopyLeft, "%s", b.String())
+	return res, withKept(err, kept)
+}
+
+// shortIDTaken ends a run whose wake left another session listed under the
+// worker's own short id. It gives no id to remove by: the short id names the
+// worker's job entry, and the result carries no CopyID for the same reason.
+// Any other copy still there is named after it.
+func (r *retaskRun) shortIDTaken(cp removalpass.ClaudeSessionRow, left []removalpass.ClaudeSessionRow, kept []*keptSession, lostNote, dirsNote string) (retaskResult, error) {
+	v := r.v
+	r.res.CopyID = ""
+	id := "another session"
+	if workspace.ValidSessionID(cp.SessionID) {
+		id = "session " + cp.SessionID
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "Claude Code started a copy of session %s instead of continuing it, and lists the copy, %s, under the worker's own short id %s. retask left it alone, since a stop or a removal by that short id would reach the worker's own job entry.%s While Claude Code lists it there, niwa retask refuses the worker with %s; a person looks at both sessions in Claude Code before stopping or removing anything.",
+		v.SessionID, id, v.ShortID, lostNote, retaskStateUnknown)
+	if len(left) > 0 {
+		b.WriteString(" retask could not remove another copy either; a person stops and removes that one in Claude Code:")
+		for _, x := range left {
+			fmt.Fprintf(&b, "\nshort id %s", copyHandle(x))
+		}
+	}
+	if len(kept) > 0 {
+		fmt.Fprintf(&b, "\nAnother copy is still there because of what it may hold:%s", keptNotes(kept))
+	}
+	fmt.Fprintf(&b, "%s %s", dirsNote, r.actedNote())
 	res, err := r.refuse(retaskCopyLeft, "%s", b.String())
 	return res, withKept(err, kept)
 }
@@ -2243,10 +2279,11 @@ func (r *retaskRun) verify(before map[string]bool) (string, []removalpass.Claude
 	}
 }
 
-// removeCopy removes a copy the wake started, only when all five hold: its
+// removeCopy removes a copy the wake started, only when all six hold: its
 // ids pass niwa's validators; a fresh listing taken just before the removal
 // still lists it; its working directory is inside the instance; it isn't the
-// worker's own session; and it wasn't rooted at the instance before the wake.
+// worker's own session; it isn't listed under the worker's own short id; and
+// it wasn't rooted at the instance before the wake.
 // A copy that is running is stopped first, and each process it was listed
 // with before the stop left to exit. Its job directory, which the removal
 // deletes, is then judged as the other removals judge one, and a copy whose
@@ -2263,6 +2300,11 @@ func (r *retaskRun) removeCopy(cp removalpass.ClaudeSessionRow, before map[strin
 	}
 	if cp.SessionID == v.SessionID || cp.SessionID == v.running() {
 		return false, "it is the worker's own session", nil
+	}
+	// The branch can be listed under the worker's own short id (niwa#728),
+	// where a stop or a removal by that id reaches the worker's job entry.
+	if cp.ID == v.ShortID {
+		return false, "it is listed under the worker's own short id", nil
 	}
 	if before[cp.SessionID] {
 		return unjudged("it was rooted at the instance before the wake")
