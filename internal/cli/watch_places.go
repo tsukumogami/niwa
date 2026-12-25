@@ -32,10 +32,14 @@ func newSessionPlaces(ctx context.Context, root, instancePath string, sandbox bo
 		Instance: instancePath, WorkspaceRoot: root, Home: home,
 		Sandbox: sandbox, Getenv: os.Getenv, Store: store, PluginDir: pluginDir, Plugin: plugin,
 	}
+	var own []string
 	if sandbox {
 		in.GoDirs = goBuildDirsFunc(ctx)
+		if own, err = ownEnvNames(); err != nil {
+			return nil, err
+		}
 	}
-	in.Withheld = namesWithheldFromCommands(os.Environ())
+	in.Withheld = namesWithheldFromCommands(append(os.Environ(), own...))
 	return watch.NewReadPlaces(in)
 }
 
@@ -84,17 +88,16 @@ var (
 // with, and drops what it doesn't know without a word.
 var sandboxMinClaudeVersion = [3]int{2, 1, 290}
 
-// checkSandboxedHost refuses to start or wake a sandboxed session on a host
-// where Claude Code wouldn't hold it to the sandbox niwa writes: the person's
-// or the host's own settings open it, or the build is too old. It names the
-// file and the key, never what the file holds.
-func checkSandboxedHost(ctx context.Context) error {
+// ownEnvNames returns the names in the env of the person's Claude Code settings
+// and the host's managed ones, and refuses settings that open the sandbox. It
+// names the file and the key, never what the file holds.
+func ownEnvNames() ([]string, error) {
 	home, err := reviewHomeDir()
 	if err != nil {
-		return fmt.Errorf("finding your home directory, to read your Claude Code settings: %w", err)
+		return nil, fmt.Errorf("finding your home directory, to read your Claude Code settings: %w", err)
 	}
 	if claudeconfig.IgnoredRelative(os.Getenv) {
-		return errors.New("CLAUDE_CONFIG_DIR isn't an absolute path, so niwa can't tell which settings Claude Code reads. Set it to one, or unset it, then run the command again")
+		return nil, errors.New("CLAUDE_CONFIG_DIR isn't an absolute path, so niwa can't tell which settings Claude Code reads. Set it to one, or unset it, then run the command again")
 	}
 	files := []string{filepath.Join(claudeconfig.Dir(home, os.Getenv), "settings.json")}
 	for _, dir := range managedSettingsDirs {
@@ -102,7 +105,7 @@ func checkSandboxedHost(ctx context.Context) error {
 		dropIns := filepath.Join(dir, "managed-settings.d")
 		entries, err := os.ReadDir(dropIns)
 		if err != nil && !errors.Is(err, fs.ErrNotExist) {
-			return fmt.Errorf("%s can't be read, so niwa can't tell whether it lets commands out of the sandbox", dropIns)
+			return nil, fmt.Errorf("%s can't be read, so niwa can't tell whether it lets commands out of the sandbox", dropIns)
 		}
 		for _, e := range entries {
 			if strings.HasSuffix(e.Name(), ".json") {
@@ -110,7 +113,14 @@ func checkSandboxedHost(ctx context.Context) error {
 			}
 		}
 	}
-	if err := watch.CheckOwnSandboxSettings(files...); err != nil {
+	return watch.CheckOwnSandboxSettings(files...)
+}
+
+// checkSandboxedHost refuses to start or wake a sandboxed session on a host
+// where Claude Code wouldn't hold it to the sandbox niwa writes: the person's
+// or the host's own settings open it (ownEnvNames), or the build is too old.
+func checkSandboxedHost(ctx context.Context) error {
+	if _, err := ownEnvNames(); err != nil {
 		return err
 	}
 	bin, err := lookClaude()

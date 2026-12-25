@@ -353,12 +353,18 @@ niwa watch: kept 3 secret-named variable(s) from your environment out of the rev
 ```
 
 niwa also writes those names, and never a value, into the settings file the
-session is launched with. The sandbox keeps each of them, and the three model
+session is launched with. For a session in the OS sandbox, names of these shapes
+in the `env` of your own Claude Code settings and the host's managed ones are
+listed too. The list is made when the session is staged.
+
+The sandbox keeps each of the listed variables, and the three model
 credentials, from the session's `Bash` commands, whether the variable has a
 value or is empty. The hook that holds the session to its tools checks the
 session's own environment against the same list. If a variable of these shapes
-is there that niwa didn't list, the hook refuses every tool and says which. Set
-that name for the passes from now on; empty is enough:
+is there that niwa didn't list, one you added after the stage for example, the
+hook refuses every tool and says which. A name in those settings is listed from
+the next stage on. Set any other name for good where your passes run; empty is
+enough:
 
 ```
 NPM_TOKEN= niwa watch --once

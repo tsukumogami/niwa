@@ -143,6 +143,9 @@ func TestMain(m *testing.M) {
 	// about it puts the real check in over a made-up one
 	// (useSandboxedHostCheck).
 	checkSandboxedHostFunc = func(context.Context) error { return nil }
+	// A stage reads the host's managed settings for names, and the suite's host
+	// has none.
+	managedSettingsDirs = nil
 	// The host can hold a sandbox too, whether or not this one has bwrap: a
 	// pass, a wake and an open refuse without it. A test about the probe puts
 	// its own in.

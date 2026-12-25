@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -376,14 +377,16 @@ func sameJSON(a, b any) bool {
 // host's managed one, that lets a sandboxed session's commands out of the
 // sandbox. Claude Code merges these with what niwa passes, and nothing niwa
 // passes takes them back. A missing file passes; one that can't be read or
-// parsed doesn't.
-func CheckOwnSandboxSettings(files ...string) error {
+// parsed doesn't. It returns the names in the files' env, which Claude Code
+// gives every session, and no value.
+func CheckOwnSandboxSettings(files ...string) (env []string, err error) {
 	for _, path := range files {
 		data, err := os.ReadFile(path)
 		if errors.Is(err, fs.ErrNotExist) {
 			continue
 		}
 		var doc struct {
+			Env     map[string]json.RawMessage
 			Sandbox struct {
 				ExcludedCommands          any
 				EnableWeakerNestedSandbox any
@@ -391,7 +394,7 @@ func CheckOwnSandboxSettings(files ...string) error {
 			}
 		}
 		if err != nil || json.Unmarshal(data, &doc) != nil {
-			return fmt.Errorf("%s can't be read, so niwa can't tell whether it lets commands out of the sandbox", path)
+			return nil, fmt.Errorf("%s can't be read, so niwa can't tell whether it lets commands out of the sandbox", path)
 		}
 		var keys []string
 		for _, k := range []struct {
@@ -408,8 +411,9 @@ func CheckOwnSandboxSettings(files ...string) error {
 			}
 		}
 		if len(keys) > 0 {
-			return fmt.Errorf("%s sets %s, which Claude Code applies to every session on this machine: a sandboxed review can't start with it, since it lets commands out of the sandbox. Take it out of that file, then run the command again", path, strings.Join(keys, ", "))
+			return nil, fmt.Errorf("%s sets %s, which Claude Code applies to every session on this machine: a sandboxed review can't start with it, since it lets commands out of the sandbox. Take it out of that file, then run the command again", path, strings.Join(keys, ", "))
 		}
+		env = slices.AppendSeq(env, maps.Keys(doc.Env))
 	}
-	return nil
+	return env, nil
 }

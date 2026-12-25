@@ -39,7 +39,7 @@ func TestCheckOwnSandboxSettings(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			err := CheckOwnSandboxSettings(filepath.Join(dir, "none.json"), fine, path)
+			_, err := CheckOwnSandboxSettings(filepath.Join(dir, "none.json"), fine, path)
 			if tc.want == "" {
 				if err != nil {
 					t.Fatalf("err = %v, want none", err)
@@ -60,7 +60,7 @@ func TestCheckOwnSandboxSettings(t *testing.T) {
 		})
 	}
 	// There, and not a file that can be read.
-	if err := CheckOwnSandboxSettings(t.TempDir()); err == nil {
+	if _, err := CheckOwnSandboxSettings(t.TempDir()); err == nil {
 		t.Error("a folder in the file's place passed")
 	}
 }
