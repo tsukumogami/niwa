@@ -862,8 +862,7 @@ func (w *Watcher) Pass(ctx context.Context) error {
 		if m.PreviousID == "" || ids.unfinished[m.SessionID] || slices.Contains(finished, m) {
 			continue
 		}
-		m.PreviousID = ""
-		if err := WriteMarker(hostdir.ObserverWatchedDir(w.cfg.Home), m); err != nil {
+		if err := forgetPreviousID(hostdir.ObserverWatchedDir(w.cfg.Home), m); err != nil {
 			w.reportOnce(err.Error())
 		}
 	}

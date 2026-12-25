@@ -29,7 +29,8 @@ Decision 2 holds the evidence for each class.
 ## When the watcher runs
 
 A dispatch of a Claude session writes the session's marker to
-`~/.niwa/observer/watched/` and starts the watcher if none is running. Every
+`~/.niwa/observer/watched/` and starts the watcher if none is running. So does
+a `niwa resume` of one [recorded gone](#when-a-sessions-id-changes). Every
 other niwa command makes the same check before it does its own work: when a
 marker is there and no watcher holds the lifetime lock
 (`~/.niwa/locks/o-observer.lock`), it starts one and prints one line on
@@ -76,7 +77,8 @@ An alert route, `~/.niwa/observer/watched/alert-route`, counts as a marker
 here: while one is set, the check starts a watcher with no dispatched
 session, and a running watcher doesn't end.
 
-A pass removes the marker of every session it recorded finished or gone.
+A pass removes the marker of every session it recorded finished or gone,
+unless `niwa resume` wrote it again since the pass read it.
 After a pass that leaves no marker and no route, the watcher ends:
 
 1. It writes `~/.niwa/observer/exiting`.
@@ -870,8 +872,9 @@ session that still has its marker keeps that one: a resume gives it the
 session's dispatch id where the watcher's start had found none, so the watcher
 can follow it to the new id. When the marker can't be written or the watcher
 can't be started, the resume says so on one line and is otherwise as good as
-any other. A session brought back without `niwa resume` is watched again once a
-watcher next starts and fills in its marker.
+any other. A session brought back without `niwa resume`, or by one that was
+killed before it wrote the marker, is watched again once a watcher next starts
+and fills in its marker.
 
 ## Can't tell
 

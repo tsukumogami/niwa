@@ -140,6 +140,10 @@ func WriteMarker(watchedDir string, m Marker) error {
 // from m. Its new time tells a pass that has read the old one that the session
 // is back (removeReadMarker), and its dispatch id is the one niwa's records can
 // be followed by, where a filled-in marker may have none.
+//
+// Where a pass moves the marker to the new id between the read and the write
+// here, the old id gets its marker back and the session has two for a moment.
+// The next pass finds both to be one dispatch's and joins them (move).
 func WriteResumedMarker(watchedDir string, m Marker, recordedID string) error {
 	// A marker that can't be used is no marker of this session's.
 	there, _ := ReadMarkers(watchedDir)
@@ -167,10 +171,23 @@ func (m Marker) names(id string) bool {
 	return id == m.SessionID || id == m.Recorded()
 }
 
+// forgetPreviousID writes the marker of read's session again without the id it
+// was moved from. It takes the rest from the marker as it is now, since niwa
+// resume may have written it after the pass read it.
+func forgetPreviousID(watchedDir string, read Marker) error {
+	m, err := readMarker(filepath.Join(watchedDir, read.SessionID+markerSuffix), read.SessionID)
+	if err != nil {
+		m = read
+	}
+	m.PreviousID = ""
+	return WriteMarker(watchedDir, m)
+}
+
 // removeReadMarker removes the marker of read's session from watchedDir, unless
 // it isn't the one read any more: niwa resume writes the session's marker again
 // when it brings the session back, and a pass that read the one before knows
-// nothing of that. gone reports whether the session has no marker now.
+// nothing of that. One that can't be read is left too, as every pass leaves
+// such a marker. gone reports whether the session has no marker now.
 //
 // A marker written between the check here and the removal right after it is
 // still lost, and the session is then unwatched until a watcher next starts.

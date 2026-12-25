@@ -110,6 +110,77 @@ func TestAMarkerWrittenDuringAPassStays(t *testing.T) {
 	}
 }
 
+// TestForgettingThePreviousIDKeepsWhatAResumeWrote has the marker of a moved
+// session written again after the pass read it.
+func TestForgettingThePreviousIDKeepsWhatAResumeWrote(t *testing.T) {
+	read := testMarker(sessB)
+	read.DispatchID, read.PreviousID = "fill-in", sessA
+	back := testMarker(sessB)
+	back.DispatchedAt = back.DispatchedAt.Add(time.Hour)
+	asRead := read
+	asRead.PreviousID = ""
+	for name, c := range map[string]struct {
+		resumed bool
+		want    Marker
+	}{"as it was read": {false, asRead}, "written again": {true, back}} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			if err := WriteMarker(dir, read); err != nil {
+				t.Fatal(err)
+			}
+			if c.resumed {
+				if err := WriteResumedMarker(dir, back, sessA); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := forgetPreviousID(dir, read); err != nil {
+				t.Fatal(err)
+			}
+			if got, bad := ReadMarkers(dir); len(bad) != 0 || len(got) != 1 || got[0] != c.want {
+				t.Fatalf("markers = %+v, unreadable %v, want %+v", got, bad, c.want)
+			}
+		})
+	}
+}
+
+// duringList runs during while a pass reads the listing, after it moved the
+// markers and before it writes any again.
+type duringList struct {
+	runner.Reader
+	during func()
+}
+
+func (d duringList) List(ctx context.Context) (runner.Listing, error) {
+	d.during()
+	return d.Reader.List(ctx)
+}
+
+// TestAMovedMarkerWrittenDuringAPassKeepsItsTime has the pass that moves the
+// session write the moved marker again after niwa resume did.
+func TestAMovedMarkerWrittenDuringAPassKeepsItsTime(t *testing.T) {
+	r := newMoveRig(t)
+	back := testMarker(sessB)
+	back.DispatchedAt = back.DispatchedAt.Add(time.Hour)
+	r.cfg = func(cfg *Config) {
+		cfg.Reader = duringList{cfg.Reader, func() {
+			if r.markers()[sessB].PreviousID != sessA {
+				return
+			}
+			if err := WriteResumedMarker(hostdir.ObserverWatchedDir(r.home), back, sessA); err != nil {
+				t.Error(err)
+			}
+		}}
+	}
+	r.restart()
+	r.pass()
+	r.goesOn(resumed)
+	r.pass()
+	got := r.markers()
+	if m := got[sessB]; len(got) != 1 || m.PreviousID != "" || !m.DispatchedAt.Equal(back.DispatchedAt) {
+		t.Fatalf("markers = %+v, want the one niwa resume wrote, without the previous id", got)
+	}
+}
+
 // TestRemovingAReadMarker covers what a pass can find in the marker's place.
 func TestRemovingAReadMarker(t *testing.T) {
 	dir := t.TempDir()
