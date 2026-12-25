@@ -2504,10 +2504,8 @@ kinds hold nothing:
   first prompt comes from whatever started the session, and says nothing about
   a person being there later. niwa reads the transcript the session writes now,
   so when a session goes on in a new one, a command a person typed first there
-  is missed too. The first message with a person's label after it does count, as
-  it does after any other first prompt with no label. A dispatch
-  prompt has the same label, so one that comes after such an entry counts as
-  well;
+  is missed too. Only the command is left out: a person's first message after it
+  counts as usual;
 - the first command, or compaction not known to be automatic, within 30 seconds
   after a prompt niwa sent, when no turn in the transcript may be that prompt. A
   turn with a person's label in those 30 seconds always may, since niwa's
@@ -2520,7 +2518,11 @@ kinds hold nothing:
   [long transcript](#long-transcripts) where niwa finds no person's turn, such a
   command holds the wake all the same, as every prompt of niwa's does there.
 
-There are three limits. A skill the model runs by itself may leave an entry like
+There are four limits. A dispatch prompt has the same label as a person's
+message. niwa leaves it out when it is the first prompt in the transcript, but
+when a command or another prompt with no label comes before it, niwa takes it
+for a person's: removal keeps the session for 72 hours, a wake waits up to 15
+minutes, and the wake count starts again, though nobody was there. A skill the model runs by itself may leave an entry like
 a typed command's, and then it holds a wake for up to 15 minutes, and removal for
 up to 72 hours, though nobody was there. `niwa resume` with `/compact` can do the
 same: it may leave both the command and its compaction, and niwa takes only the

@@ -154,9 +154,8 @@ type Result struct {
 	Continued bool
 	// OpenedUnlabelled is true when a prompt with no label comes before the
 	// first human-labelled turn of a whole read: a slash command, or any other
-	// one Claude Code didn't mark as its own. That prompt opened the
-	// transcript, so the turn is then not the opening turn. Always false for a
-	// read that isn't whole.
+	// one Claude Code didn't mark as its own. The turn is then not the opening
+	// turn. Always false for a read that isn't whole.
 	OpenedUnlabelled bool
 }
 
@@ -335,8 +334,11 @@ func scanAt(path string, maxBytes int64, now time.Time) (Result, error) {
 			if command == typedCommand || command == askedCompaction {
 				possible(Possible{At: at, Turn: -1, Command: true, Opening: command == typedCommand && res.Whole && !begun})
 			}
-			// An entry that isn't a command is decoded once more to look for
-			// the marks, so only where the answer still changes something.
+			// opens says that a prompt with no label here would come before the
+			// first labelled turn, and unlabelled that this entry is one. An
+			// entry that isn't a command is decoded once more to look for the
+			// marks, so unlabelled is worked out only where the answer still
+			// changes something, and is false everywhere else.
 			opens := res.Whole && !labelled && !res.OpenedUnlabelled
 			unlabelled := kind == lineOther && (!begun || opens) &&
 				(command == typedCommand || doubt && !markedLine(line))
@@ -408,7 +410,8 @@ func lineTime(e entry, ok bool) time.Time {
 
 // What judge found on a line.
 const (
-	// lineOther is anything that is neither a prompt nor a person's answer.
+	// lineOther is anything else: neither a prompt with a label nor a person's
+	// answer. A prompt with no label is one.
 	lineOther = iota
 	// lineTurn is a prompt-bearing main-chain user entry, or a line that
 	// couldn't be read and might have been one.
@@ -454,7 +457,8 @@ func judge(e entry, ok bool) (Turn, int) {
 	if e.IsCompactSummary {
 		return Turn{}, lineSummary
 	}
-	// A prompt carries at least one origin label; a tool result carries none,
+	// A prompt judged here carries at least one origin label. One with none
+	// is lineOther, and scanAt looks at it again. A tool result carries none,
 	// though one that follows a permission prompt says who answered it.
 	if e.TurnOrigin == "" && e.PromptSource == "" && e.Origin.Kind == "" {
 		if !personAnswered(e) {
@@ -886,7 +890,8 @@ func latestAnswer(res Result, now time.Time) (time.Time, bool) {
 // its wake up to 15 minutes, starts its wake count again and has the watcher leave
 // it alone. This one's would let a program's prompt pass for a person's word.
 // The cost is that a person's first message after such a prompt isn't taken for
-// theirs, so a hold set in that turn doesn't read as one a person asked for.
+// theirs, so a hold or an interactive mode an agent set in that turn doesn't
+// read as one a person asked for.
 //
 // Anything less certain is false: a scan that didn't read the transcript from
 // its start (the claims could reach turns it didn't see), a scan with no turn,
