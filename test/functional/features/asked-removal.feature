@@ -90,3 +90,32 @@ Feature: a removal asked for by name goes past a stopped session's unfinished ru
     When I run "niwa destroy myws" under a pty
     Then the exit code is 0
     And the instance "myws" does not exist
+
+  @critical
+  Scenario: a removal goes ahead without an optional secret this machine gives no value
+    Given a clean niwa environment
+    And the copy-rule claude stub is on PATH
+    And a local git server is set up
+    And a config repo "myws" exists with body:
+      """
+      [workspace]
+      name = "myws"
+
+      [env.secrets.optional]
+      SPARE_KEY = "a key some machines don't have"
+
+      [session.before_remove]
+      command = 'test -z "${SPARE_KEY+set}" && test "$NIWA_REMOVE_STEP" = destroy'
+      optional_secrets = ["SPARE_KEY"]
+      """
+    When I run niwa init from config repo "myws"
+    Then the exit code is 0
+    When I run "niwa create myws" from workspace root
+    Then the exit code is 0
+    And the instance "myws" exists
+
+    When I run "niwa destroy myws" under a pty
+    Then the exit code is 0
+    And the error output contains "no value for optional secrets: SPARE_KEY"
+    And the error output contains "the command runs without them"
+    And the instance "myws" does not exist

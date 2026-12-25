@@ -2553,8 +2553,8 @@ instance may already be gone), in its own process group, with stdin at
   former location. For the run `niwa retire` makes on a kept unit, the
   instance still exists there;
 - each name in `env` that is set in niwa's environment;
-- each name in `secrets` that resolves (see "Secrets for the removal commands"
-  below).
+- each name in `secrets` and `optional_secrets` that resolves (see "Secrets for
+  the removal commands" below).
 
 The `env` list reaches only the command, never a command line, so a name may
 also appear in [`[session.dispatch_env]`](session-env-passthrough.md). It gets
@@ -2731,7 +2731,8 @@ group, with stdin at `/dev/null` and this environment and nothing else:
   can't list it. A command that reads it should treat anything other than
   exactly `1` as "not known to have ended";
 - each name in `env` that is set in niwa's environment;
-- every name in `secrets` (see "Secrets for the removal commands" below).
+- every name in `secrets`, and each one in `optional_secrets` that has a value
+  (see "Secrets for the removal commands" below).
 
 `env` gets the same load-time refusals as the other session lists (a name
 starting `NIWA_` or a credential-shaped name among them), and a `timeout`
@@ -2742,7 +2743,8 @@ kept as "could not check", never as held, and the reason names the table, the
 keys, why each has no value and what to do about it (see "Secrets for the
 removal commands" below). So a listed secret that has no value on a machine,
 one declared optional included, keeps every instance there. List only the
-secrets the command can't answer without.
+secrets the command can't answer without, and put one it can do without, on a
+machine that isn't meant to have it, in `optional_secrets` instead.
 
 **Exit 0 removes; anything else keeps.** Any other exit, a run past its
 timeout, a command that can't start, or a configuration file that can't be read
@@ -2836,7 +2838,11 @@ name that isn't declared is refused at load:
 session.on_reap.secrets: "MY_TOOL_ACCESS_KEY" is not declared as a secret in this workspace config; declare it in [env.secrets] or [claude.env.secrets] (a key in [env.secrets.optional] with a description is enough) and supply its value the way the workspace supplies other secrets
 ```
 
-So the list can't pull an arbitrary variable out of the host, and a reader of
+The same rules hold for `optional_secrets`, the list for a key some machines
+aren't meant to have (see "A key some machines don't have" below). A name goes
+on one of the two lists, never on both.
+
+So a list can't pull an arbitrary variable out of the host, and a reader of
 the workspace config sees every secret a removal command gets. A name can't
 appear in the same table's `env` too, names starting `NIWA_` or `CLAUDE_` stay
 reserved, and `PATH`, `HOME` and the names niwa sets itself are refused. The
@@ -2990,6 +2996,81 @@ fails for the missing credential counts as a failed run and is tried again:
 ```
 niwa: warning: on-reap: no value for MY_TOOL_ACCESS_KEY from the workspace's secrets (the vault has no such key); the command runs without them
 ```
+
+**A key some machines don't have.** A name on `optional_secrets` may have no
+value on a machine, and `before_remove` still runs there and its answer counts:
+
+```toml
+[session.before_remove]
+command = "my-check-tool \"$NIWA_REMOVE_PATH\""
+secrets = ["MY_TOOL_ACCESS_KEY"]
+optional_secrets = ["MY_TOOL_BACKUP_KEY"]
+```
+
+A wrong removal can't be undone, so niwa tells two kinds of missing value apart:
+
+- **This machine gives the key none.** niwa read every place a value could come
+  from and none has one, or the machine's own config leaves the key out (below).
+  The command runs, and the variable isn't set, even when niwa's own environment
+  has one of that name. One line per step names the keys and why:
+
+  ```
+  niwa: warning: before_remove: no value for optional secrets: MY_TOOL_BACKUP_KEY (the configuration gives no value); the command runs without them
+  ```
+
+- **The key's value couldn't be had.** A layer names the key and its vault gave
+  no value, for any of the reasons listed above: a sign-in that is missing or
+  expired, no answer in time, no such key, refused access. The path is kept as
+  "could not check", exactly as for a name on `secrets`.
+
+Anything niwa can't be sure of is the second kind. That includes:
+
+- a layer, an env file or niwa's own `config.toml` that couldn't be read;
+- an empty entry that decides over a layer with a value;
+- a value set only where a removal command's secrets don't come from: a `vars`
+  table, a per-repo or instance table, an env file, or the host-local tables;
+- a workspace niwa's `config.toml` has no entry for. `niwa init` adds one, so
+  its absence usually means the command runs with another `XDG_CONFIG_HOME` than
+  the shell the workspace was set up in.
+
+A reference in the shared `workspace.toml` counts as a source on every machine.
+So on a machine where nobody signs in to that vault the key is the second kind,
+and the path is kept: niwa can't tell a sign-in that never was from one that
+expired. **A machine that isn't meant to have the key says so** in its own
+`~/.config/niwa/config.toml` (under `$XDG_CONFIG_HOME` when that is set):
+
+```toml
+[env]
+unset = ["MY_TOOL_BACKUP_KEY"]
+```
+
+TOML allows one `[env]` table and one `unset` list, so when the file has them
+already, add the name to that list. For a name on `optional_secrets` this goes
+before every layer: niwa asks no vault for it, and the command never gets a
+value, even one it could have had. It takes effect at the next removal. It
+changes nothing for a name on `secrets`, and `[claude.env] unset` doesn't count.
+The same line is the host-local override of the
+[vault guide](vault-integration.md), so it also drops the key from the env files
+apply writes on that machine. The reason of a kept path names this way out next
+to storing a value:
+
+```
+niwa: kept <instance>: could not check: [session.before_remove] was not started: its optional_secrets list names keys whose value could not be had: MY_TOOL_BACKUP_KEY (the vault sign-in is missing or expired and niwa has no stored value it can use; run `infisical login`). Either store a value (`niwa apply` does once the vault gives one) or, if this machine isn't meant to have a key, add it to unset under [env] in ~/.config/niwa/config.toml
+```
+
+The two lists are resolved side by side within the same bound, so a slow
+optional key takes no time from a required one. A vault that holds names of both
+lists is asked by each.
+
+`on_reap` runs without a missing name from either list, whatever the reason. A
+name on its `optional_secrets` only gets the wording above.
+
+Older versions of niwa, v0.70.0 and before, don't know `optional_secrets`. They
+warn about an unknown config field (`unknown config field:
+session.before_remove.optional_secrets`), the rest of the table still works, and
+the command runs without the key even on a machine that has its value. So move a
+key from `secrets` to `optional_secrets` only once every machine that removes
+instances has a version that knows the list.
 
 **Limits.** The values are workspace secrets handed to a command the workspace
 configuration installs, with that command's trust. niwa keeps them out of its

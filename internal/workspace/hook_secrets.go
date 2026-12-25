@@ -33,6 +33,10 @@ type HookSecretsRequest struct {
 	// Names are the listed secrets. The load has already checked each one is
 	// declared in Config.
 	Names []string
+	// Optional are the names the command can do without on a machine that
+	// gives them no value (optional_secrets). They resolve beside Names, never
+	// before them, so they take no time or answer from a required name.
+	Optional []string
 	// Config is the workspace config as config.Load returns it, unresolved.
 	Config *config.WorkspaceConfig
 	// WorkspaceRoot is the directory holding .niwa/workspace.toml. Its state
@@ -47,6 +51,16 @@ type HookSecretsRequest struct {
 	// GlobalConfigErr is why GlobalConfigDir couldn't be found. Set, it counts
 	// as a personal config that can't be read.
 	GlobalConfigErr error
+	// Unseen is why a layer may exist that this request can't point at, such
+	// as a workspace this machine's registry doesn't know. An optional name no
+	// layer names isn't missing then, only not found.
+	Unseen error
+	// MachineEnv is the host-local env layer of niwa's own config.toml. Only
+	// optional names go by it: [env] unset leaves one out. nil means none.
+	MachineEnv *config.HostEnvLayer
+	// MachineErr is why niwa's own config.toml couldn't be read. No optional
+	// name gets a value then.
+	MachineErr error
 	// Timeout bounds the whole resolution; zero means
 	// DefaultHookSecretsTimeout.
 	Timeout time.Duration
@@ -66,6 +80,9 @@ type HookSecrets struct {
 	// value holds a NUL byte is here and in values both: no environment can
 	// carry it, and Redact still has to know it.
 	Missing []string
+	// Absent lists, sorted, each optional name niwa found this machine gives
+	// no value. A command may run without these; none of them is in Missing.
+	Absent []string
 	// Problem, when not empty, is why resolution stopped short: the time
 	// bound, a configuration layer that couldn't be read, a vault defect. It
 	// names layers and keys, never a value, and has passed through Redact.
@@ -74,7 +91,7 @@ type HookSecrets struct {
 	// used because it couldn't be asked, in the words apply and dispatch print
 	// for it. The lines name the project, never a value.
 	Stale []string
-	// causes says why each name in Missing has no value.
+	// causes says why each name in Missing and Absent has no value.
 	causes map[string]MissingSecretCause
 	// arrived holds every value a vault or the store gave, whether a name got
 	// it or not. It reaches no command; it is there for Redact and Holds.
@@ -182,11 +199,46 @@ func (h *HookSecrets) Redact(text string) string {
 // reserve is for reading the stored values in its place. This never fails:
 // whatever went wrong is in Missing, DescribeMissing and Problem, and the
 // caller decides whether its command runs with what did resolve.
+//
+// The optional names are resolved on their own, at the same time and under the
+// same bound. A provider that holds names of both lists is asked by each, so
+// neither a slow optional key nor one whose failure ends the reading of a layer
+// can cost a required name its value.
 func ResolveHookSecrets(ctx context.Context, req HookSecretsRequest) *HookSecrets {
+	names := sortedNames(req.Names)
+	optional, leftOut := splitOptional(req, names)
+	// The redactor every resolved value registers with, so a provider
+	// error that quotes a fragment of one is scrubbed before it's reported.
+	redactor := secret.NewRedactor()
+	if len(optional) == 0 && len(leftOut) == 0 {
+		return resolveHookNames(ctx, req, names, false, redactor)
+	}
+
+	var opt *HookSecrets
+	done := make(chan struct{})
+	optReq := req
+	optReq.Config = withOwnVault(req.Config)
+	go func() {
+		defer close(done)
+		if req.MachineErr != nil {
+			opt = machineUnreadable(req, optional)
+			return
+		}
+		opt = resolveHookNames(ctx, optReq, optional, true, redactor)
+	}()
+	out := resolveHookNames(ctx, req, names, false, redactor)
+	<-done
+	out.addOptional(opt)
+	for _, n := range leftOut {
+		out.causes[n] = CauseSecretLeftOut
+	}
+	out.Absent = sortedNames(append(out.Absent, leftOut...))
+	return out
+}
+
+// resolveHookNames is ResolveHookSecrets for one of the two lists.
+func resolveHookNames(ctx context.Context, req HookSecretsRequest, names []string, optional bool, redactor *secret.Redactor) *HookSecrets {
 	out := &HookSecrets{values: map[string]secret.Value{}}
-	names := slices.Clone(req.Names)
-	slices.Sort(names)
-	names = slices.Compact(names)
 	if len(names) == 0 || req.Config == nil {
 		out.Missing = names
 		out.causes = map[string]MissingSecretCause{}
@@ -207,12 +259,9 @@ func ResolveHookSecrets(ctx context.Context, req HookSecretsRequest) *HookSecret
 		hookSecretLayersResult
 		problem error
 	}
-	// The redactor every resolved value registers with, so a provider
-	// error that quotes a fragment of one is scrubbed before it's reported.
-	redactor := secret.NewRedactor()
 	done := make(chan result, 1)
 	go func() {
-		r, err := resolveHookSecretLayers(ctx, start.Add(hookSecretsAskTime(timeout)), req, names, redactor)
+		r, err := resolveHookSecretLayers(ctx, start.Add(hookSecretsAskTime(timeout)), req, names, optional, redactor)
 		done <- result{r, err}
 	}()
 
@@ -244,6 +293,9 @@ func ResolveHookSecrets(ctx context.Context, req HookSecretsRequest) *HookSecret
 			if slices.Contains(reveal.UnsafeReveal(v), 0) {
 				miss(n, CauseSecretUnusable)
 			}
+		case got.absent[n]:
+			out.Absent = append(out.Absent, n)
+			out.causes[n] = got.causes[n]
 		case got.causes != nil:
 			miss(n, got.causes[n])
 		default:
@@ -262,11 +314,13 @@ func ResolveHookSecrets(ctx context.Context, req HookSecretsRequest) *HookSecret
 }
 
 // hookSecretLayersResult is what one walk of the layers found: the values,
-// why each name without one has none, what to say about stored values, and
+// why each name without one has none, which of those this machine gives no
+// value (told for optional names only), what to say about stored values, and
 // every value that arrived, whether a name got it or not.
 type hookSecretLayersResult struct {
 	values  map[string]secret.Value
 	causes  map[string]MissingSecretCause
+	absent  map[string]bool
 	stale   []string
 	arrived []secret.Value
 }
@@ -274,7 +328,7 @@ type hookSecretLayersResult struct {
 // resolveHookSecretLayers is ResolveHookSecrets's work. Nothing asks a
 // provider past askUntil; ctx's own end is later, and leaves time to read the
 // stored values. It returns whatever resolved, and every problem it met.
-func resolveHookSecretLayers(ctx context.Context, askUntil time.Time, req HookSecretsRequest, names []string, redactor *secret.Redactor) (hookSecretLayersResult, error) {
+func resolveHookSecretLayers(ctx context.Context, askUntil time.Time, req HookSecretsRequest, names []string, optional bool, redactor *secret.Redactor) (hookSecretLayersResult, error) {
 	ctx = secret.WithRedactor(ctx, redactor)
 	ctx = vault.WithRunState(ctx)
 	storeDir, _ := store.Dir()
@@ -295,7 +349,7 @@ func resolveHookSecretLayers(ctx context.Context, askUntil time.Time, req HookSe
 
 	// The personal config, parsed first: its anonymous provider is also the
 	// credential-sync source the other layers' tokens come from.
-	var personal *config.GlobalConfigOverride
+	var personal, wholePersonal *config.GlobalConfigOverride
 	// unreadable ends the walk: a personal config that can't be read may give
 	// any name a value that wins, so none is looked for further down.
 	unreadable := func(problem error) (hookSecretLayersResult, error) {
@@ -318,6 +372,7 @@ func resolveHookSecretLayers(ctx context.Context, askUntil time.Time, req HookSe
 				// a value; report only where it is.
 				return unreadable(personalParseProblem(perr))
 			}
+			wholePersonal = parsed
 			personal = pruneGlobalOverride(parsed, req.Config.Workspace.Name, want)
 		case !errors.Is(err, os.ErrNotExist):
 			return unreadable(fmt.Errorf("the personal config could not be read: %w", config.PathLast(err)))
@@ -328,6 +383,7 @@ func resolveHookSecretLayers(ctx context.Context, askUntil time.Time, req HookSe
 
 	var overlayEnv *config.EnvConfig
 	var overlayVault *config.VaultRegistry
+	var overlay *config.WorkspaceOverlay
 	if req.WorkspaceRoot != "" {
 		ov, err := ResolveAuthorityOverlay(req.WorkspaceRoot, req.ConfigSourceURL)
 		if err != nil {
@@ -336,6 +392,7 @@ func resolveHookSecretLayers(ctx context.Context, askUntil time.Time, req HookSe
 			overlayUnreadable = true
 			problems = append(problems, fmt.Errorf("the workspace overlay could not be read: %w", config.PathLast(config.ParseProblem(overlayLayer, err))))
 		} else if ov != nil {
+			overlay = ov
 			env := pruneEnv(ov.Env, want)
 			if hasValues(env.Secrets) {
 				overlayEnv = &env
@@ -472,6 +529,15 @@ func resolveHookSecretLayers(ctx context.Context, askUntil time.Time, req HookSe
 	values := map[string]secret.Value{}
 	causes := map[string]MissingSecretCause{}
 	stale := map[vault.Identity]bool{}
+	absent := map[string]bool{}
+	var missing *absence
+	if optional {
+		var err error
+		missing, err = newAbsence(absence{req: req, tables: tables, personal: wholePersonal, overlay: overlay, unread: overlayUnreadable})
+		if err != nil {
+			problems = append(problems, err)
+		}
+	}
 	for _, n := range names {
 		ms, ok := merged.Claude.Env.Secrets.Values[n]
 		if !ok {
@@ -488,8 +554,11 @@ func resolveHookSecretLayers(ctx context.Context, askUntil time.Time, req HookSe
 		if _, _, named := decidingEntry(n, tables); !named && overlayUnreadable {
 			causes[n] = CauseSecretUnreadable
 		}
+		if missing != nil {
+			absent[n], causes[n] = missing.judge(n, causes[n])
+		}
 	}
-	return hookSecretLayersResult{values, causes, staleNotices(notices, stale), providers.arrived()}, errors.Join(problems...)
+	return hookSecretLayersResult{values, causes, absent, staleNotices(notices, stale), providers.arrived()}, errors.Join(problems...)
 }
 
 // The labels the three layers' vault bundles carry in errors.

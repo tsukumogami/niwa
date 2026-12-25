@@ -56,6 +56,15 @@ const (
 	// value: the personal config, which would then win over any other, or the
 	// workspace overlay, for a name no other layer has.
 	CauseSecretUnreadable MissingSecretCause = "a configuration layer that may give the value could not be read; repair it first"
+	// CauseSecretLeftOut: niwa's own config on this machine lists an optional
+	// secret in [env] unset.
+	CauseSecretLeftOut MissingSecretCause = "this machine's own config leaves it out"
+	// CauseSecretEmptied: the entry that decides an optional secret is empty,
+	// and another layer has something for it.
+	CauseSecretEmptied MissingSecretCause = "the configuration entry that decides it is empty, and another layer has one that isn't"
+	// CauseSecretElsewhere: an optional secret has a value where apply finds it
+	// and a removal command's secrets don't come from.
+	CauseSecretElsewhere MissingSecretCause = "its value is set where removal commands don't look, such as a vars table, a per-repo table or an env file"
 	// CauseSecretUnusable: the value holds a NUL byte, which no process
 	// environment can carry.
 	CauseSecretUnusable MissingSecretCause = "the value can't be put in an environment"
@@ -446,13 +455,21 @@ func (h *hookProviders) stopped(layer string) MissingSecretCause {
 // MissingCauses is why the missing secrets have no value, for text that has
 // already named them: the one cause they share, or DescribeMissing's list.
 func (h *HookSecrets) MissingCauses() string {
-	if h == nil || len(h.Missing) == 0 {
+	if h == nil {
 		return ""
 	}
-	first := h.causeOf(h.Missing[0])
-	for _, n := range h.Missing {
+	return h.CausesOf(h.Missing)
+}
+
+// CausesOf is MissingCauses for the given names, each without a value.
+func (h *HookSecrets) CausesOf(names []string) string {
+	if h == nil || len(names) == 0 {
+		return ""
+	}
+	first := h.causeOf(names[0])
+	for _, n := range names {
 		if h.causeOf(n) != first {
-			return h.DescribeMissing()
+			return h.Describe(names)
 		}
 	}
 	return string(first)
@@ -469,12 +486,20 @@ func (h *HookSecrets) causeOf(name string) MissingSecretCause {
 // that share one, in the order Missing lists them. It is empty when nothing is
 // missing. Only names and the fixed causes are in it.
 func (h *HookSecrets) DescribeMissing() string {
-	if h == nil || len(h.Missing) == 0 {
+	if h == nil {
+		return ""
+	}
+	return h.Describe(h.Missing)
+}
+
+// Describe is DescribeMissing for the given names, each without a value.
+func (h *HookSecrets) Describe(missing []string) string {
+	if h == nil || len(missing) == 0 {
 		return ""
 	}
 	var order []MissingSecretCause
 	names := map[MissingSecretCause][]string{}
-	for _, n := range h.Missing {
+	for _, n := range missing {
 		c := h.causeOf(n)
 		if !slices.Contains(order, c) {
 			order = append(order, c)

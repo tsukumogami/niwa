@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
@@ -18,12 +19,14 @@ var ResolveHookSecrets = func(ctx context.Context, req workspace.HookSecretsRequ
 	return workspace.ResolveHookSecrets(ctx, req)
 }
 
-// hookSecretsRequest is the request for names in the workspace at
+// hookSecretsRequest is the request for names and optional in the workspace at
 // workspaceRoot whose config is cfg, bounded by bound: the personal config
-// directory and the registered config source, found the way apply finds them.
-func hookSecretsRequest(workspaceRoot string, cfg *config.WorkspaceConfig, names []string, bound time.Duration) workspace.HookSecretsRequest {
+// directory and the registered config source, found the way apply finds them,
+// and what niwa's own config on this machine says, which optional names go by.
+func hookSecretsRequest(workspaceRoot string, cfg *config.WorkspaceConfig, names, optional []string, bound time.Duration) workspace.HookSecretsRequest {
 	req := workspace.HookSecretsRequest{
 		Names:         names,
+		Optional:      optional,
 		Config:        cfg,
 		WorkspaceRoot: workspaceRoot,
 		Timeout:       bound,
@@ -31,12 +34,39 @@ func hookSecretsRequest(workspaceRoot string, cfg *config.WorkspaceConfig, names
 	// The personal config wins over the workspace's, so it is looked for even
 	// when niwa's own configuration file can't be loaded.
 	req.GlobalConfigDir, req.GlobalConfigErr = personalConfigDir(workspaceRoot)
-	if gc, err := config.LoadGlobalConfig(); err == nil {
-		if url, err := RegisteredConfigSourceURL(workspaceRoot, cfg, gc); err == nil {
-			req.ConfigSourceURL = url
-		}
+	gc, err := config.LoadGlobalConfig()
+	if err != nil {
+		req.MachineErr = err
+		return req
+	}
+	req.MachineEnv = gc.HostEnv()
+	req.MachineErr = req.MachineEnv.Validate()
+	req.ConfigSourceURL, req.Unseen = RegisteredConfigSourceURL(workspaceRoot, cfg, gc)
+	if req.Unseen == nil {
+		req.Unseen = unseenLayers(workspaceRoot, cfg, gc, req.GlobalConfigDir)
 	}
 	return req
+}
+
+// unseenLayers is why this machine may have a personal config or an overlay
+// for the workspace that niwa can't find from here, or nil. niwa registers a
+// workspace when it sets it up, so one the registry doesn't know was set up
+// with another configuration, as when XDG_CONFIG_HOME differs between a shell
+// and a timer.
+func unseenLayers(workspaceRoot string, cfg *config.WorkspaceConfig, gc *config.GlobalConfig, personalDir string) error {
+	name, err := ResolveEffectiveWorkspaceName(workspaceRoot, cfg)
+	if err != nil {
+		return err
+	}
+	if gc.LookupWorkspace(name) == nil {
+		return fmt.Errorf("niwa's own configuration (%s) has no entry for this workspace", machineConfigName())
+	}
+	if gc.GlobalConfig.Repo != "" && personalDir != "" {
+		if _, err := os.Stat(personalDir); err != nil {
+			return fmt.Errorf("the personal config registered on this machine could not be looked at: %w", config.PathLast(err))
+		}
+	}
+	return nil
 }
 
 // personalConfigDir is the personal config directory the workspace at
@@ -79,16 +109,32 @@ type stepSecrets struct {
 	required bool
 	done     bool
 	secrets  *workspace.HookSecrets
+	// optional are the names of the optional list, once resolved.
+	optional []string
 }
 
-// get resolves names once and returns the result. what names the table for
-// the warning lines ("on-reap", "before_remove"); warn prints them, once: one
+// missing is the names with no value that the command needs, and those of the
+// optional list whose value couldn't be had.
+func (s *stepSecrets) missing() (needed, optional []string) {
+	for _, n := range s.secrets.Missing {
+		if slices.Contains(s.optional, n) {
+			optional = append(optional, n)
+		} else {
+			needed = append(needed, n)
+		}
+	}
+	return needed, optional
+}
+
+// get resolves names and optional once and returns the result. what names the
+// table for the warning lines ("on-reap", "before_remove"); warn prints them, once: one
 // for each vault project whose stored values were used in its place, and one
 // when a name didn't resolve. That one names the keys and why; when they are
 // required it says only what niwa ran into, if anything, since missingReason
-// has the rest. No line holds a value.
-func (s *stepSecrets) get(ctx context.Context, workspaceRoot string, cfg *config.WorkspaceConfig, names []string, left time.Duration, what string, warn func(string)) *workspace.HookSecrets {
-	if len(names) == 0 || cfg == nil {
+// has the rest. The optional names the command runs without get one line of
+// their own. No line holds a value.
+func (s *stepSecrets) get(ctx context.Context, workspaceRoot string, cfg *config.WorkspaceConfig, names, optional []string, left time.Duration, what string, warn func(string)) *workspace.HookSecrets {
+	if len(names)+len(optional) == 0 || cfg == nil {
 		return nil
 	}
 	if s.done {
@@ -100,25 +146,38 @@ func (s *stepSecrets) get(ctx context.Context, workspaceRoot string, cfg *config
 		return nil
 	}
 	s.done = true
-	s.secrets = ResolveHookSecrets(ctx, hookSecretsRequest(workspaceRoot, cfg, names, hookSecretsBound(left)))
+	s.optional = optional
+	s.secrets = ResolveHookSecrets(ctx, hookSecretsRequest(workspaceRoot, cfg, names, optional, hookSecretsBound(left)))
 	if s.secrets == nil {
 		return nil
 	}
 	for _, stale := range s.secrets.Stale {
 		warn(fmt.Sprintf("niwa: warning: %s: %s", what, ScrubOnReapText(stale, maxStaleNoticeBytes)))
 	}
-	if len(s.secrets.Missing) > 0 && s.required && s.secrets.Problem != "" {
-		// The kept line's reason holds fixed words only, so what niwa ran
-		// into, such as the file it couldn't read, gets a line of its own.
-		warn(fmt.Sprintf("niwa: warning: %s: %s", what, ScrubOnReapText(s.secrets.Problem, 400)))
-	}
-	if len(s.secrets.Missing) > 0 && !s.required {
-		why := s.secrets.MissingCauses()
+	if len(s.secrets.Missing) > 0 && s.required {
 		if s.secrets.Problem != "" {
-			why += "; " + ScrubOnReapText(s.secrets.Problem, 400)
+			// The kept line's reason holds fixed words only, so what niwa ran
+			// into, such as the file it couldn't read, gets a line of its own.
+			warn(fmt.Sprintf("niwa: warning: %s: %s", what, ScrubOnReapText(s.secrets.Problem, 400)))
 		}
-		warn(fmt.Sprintf("niwa: warning: %s: no value for %s from the workspace's secrets (%s); the command runs without them",
-			what, strings.Join(s.secrets.Missing, ", "), why))
+		// The command isn't started, so no line says what it runs without.
+		return s.secrets
+	}
+	needed, without := s.missing()
+	problem := ""
+	if s.secrets.Problem != "" {
+		problem = "; " + ScrubOnReapText(s.secrets.Problem, 400)
+	}
+	if len(needed) > 0 {
+		warn(fmt.Sprintf("niwa: warning: %s: no value for %s from the workspace's secrets (%s%s); the command runs without them",
+			what, strings.Join(needed, ", "), s.secrets.CausesOf(needed), problem))
+	}
+	if len(without) == 0 || len(needed) > 0 {
+		problem = "" // Said above, or about no name in the next line.
+	}
+	if without = slices.Concat(without, s.secrets.Absent); len(without) > 0 {
+		warn(fmt.Sprintf("niwa: warning: %s: no value for optional secrets: %s%s; the command runs without them",
+			what, s.secrets.Describe(without), problem))
 	}
 	return s.secrets
 }
@@ -128,16 +187,37 @@ func (s *stepSecrets) get(ctx context.Context, workspaceRoot string, cfg *config
 const maxStaleNoticeBytes = 1200
 
 // missingReason is why [session.before_remove], which needs every listed
-// value, isn't started, or empty when it has them all or none was resolved
-// yet. Every part is niwa's own words or a listed name, which config load
-// checked against the name pattern.
+// value but those of optional secrets this machine gives none, isn't started,
+// or empty when nothing is in its way or none was resolved yet. Every part is
+// niwa's own words, a listed name, which config load checked against the name
+// pattern, or the scrubbed path of niwa's own config.
 func (s *stepSecrets) missingReason() string {
 	if !s.done || s.secrets == nil || len(s.secrets.Missing) == 0 {
 		return ""
 	}
-	return fmt.Sprintf("[session.before_remove] was not started: its secrets list names keys with no value: %s. "+
-		"Either store a value (`niwa apply` does once the vault gives one) or take the key off that list",
-		s.secrets.DescribeMissing())
+	needed, optional := s.missing()
+	var why []string
+	if len(needed) > 0 {
+		why = append(why, fmt.Sprintf("its secrets list names keys with no value: %s. "+
+			"Either store a value (`niwa apply` does once the vault gives one) or take the key off that list",
+			s.secrets.Describe(needed)))
+	}
+	if len(optional) > 0 {
+		why = append(why, fmt.Sprintf("its optional_secrets list names keys whose value could not be had: %s. "+
+			"Either store a value (`niwa apply` does once the vault gives one) or, if this machine isn't meant to have a key, add it to unset under [env] in %s",
+			s.secrets.Describe(optional), machineConfigName()))
+	}
+	return "[session.before_remove] was not started: " + strings.Join(why, "; ")
+}
+
+// machineConfigName is niwa's own config file on this machine, as a person
+// would type its path.
+func machineConfigName() string {
+	path, err := config.GlobalConfigPath()
+	if err != nil || os.Getenv("XDG_CONFIG_HOME") == "" {
+		return "~/.config/niwa/config.toml"
+	}
+	return ScrubGateText(path, 400)
 }
 
 // secretsRedactor returns the secrets' Redact, or nil when none were resolved
