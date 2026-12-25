@@ -258,10 +258,22 @@ func TestOptionalSecretWithNoOverlayClone(t *testing.T) {
 	}
 	t.Run("never fetched", func(t *testing.T) {
 		h := ResolveHookSecrets(context.Background(), request(t))
-		assertOptional(t, h, false, LayerOverlay, CauseSecretUnreadable)
+		assertOptional(t, h, false, LayerOverlay, CauseSecretNoOverlayCopy)
 		if want := "has no copy of a workspace overlay"; !strings.Contains(h.Problem, want) {
 			t.Errorf("problem = %q, want it to say %q", h.Problem, want)
 		}
+	})
+	// A copy that is here and can't be read isn't one apply has to fetch.
+	t.Run("fetched, its record unreadable", func(t *testing.T) {
+		req := request(t)
+		url, _ := config.DeriveOverlayURL(source)
+		placeOverlayClone(t, url, "[env.vars]\nOTHER_KEY = \"x\"\n")
+		dir, err := config.OverlayDir(url)
+		if err != nil {
+			t.Fatal(err)
+		}
+		putText(t, filepath.Join(dir, ProvenanceFile), "{")
+		assertOptional(t, ResolveHookSecrets(context.Background(), req), false, LayerOverlay, CauseSecretUnreadable)
 	})
 	t.Run("chosen to have none", func(t *testing.T) {
 		req := request(t)
@@ -369,15 +381,19 @@ func TestOptionalSecretCostsARequiredOneNothing(t *testing.T) {
 	t.Run("slow", func(t *testing.T) {
 		f := &recordingFactory{values: map[string]string{"a": teamValue}, stall: map[string]bool{"o": true}, release: make(chan struct{})}
 		t.Cleanup(func() { close(f.release) })
-		req := optionalRequest(t, projectVault{}, strings.ReplaceAll(sameVault, "hookproject", "hookrec"))
+		// It sorts before A_KEY, so it would be asked for first if both lists
+		// were resolved together.
+		const slow = "AA_SLOW_KEY"
+		req := optionalRequest(t, projectVault{}, strings.NewReplacer("hookproject", "hookrec", "OPT_KEY", slow).Replace(sameVault))
+		req.Optional = []string{slow}
 		req.Registry = newRecordingRegistry(t, f)
 		req.Timeout = 500 * time.Millisecond
 		h := ResolveHookSecrets(context.Background(), req)
 		if got := secretEnvMap(h, []string{"A_KEY"})["A_KEY"]; got != teamValue {
 			t.Errorf("the required name lost its value: %s", h.Describe(h.Missing))
 		}
-		if !slices.Equal(h.Missing, []string{"OPT_KEY"}) || len(h.Absent) != 0 {
-			t.Errorf("missing = %v and absent = %v, want only OPT_KEY missing", h.Missing, h.Absent)
+		if !slices.Equal(h.Missing, []string{slow}) || len(h.Absent) != 0 {
+			t.Errorf("missing = %v and absent = %v, want only %s missing", h.Missing, h.Absent, slow)
 		}
 	})
 }
@@ -392,6 +408,23 @@ func TestOptionalSecretValueIsRedacted(t *testing.T) {
 	}
 	if got := h.Redact("got fake-optional-value and " + teamValue); got != "got *** and ***" {
 		t.Errorf("redacted to %q", got)
+	}
+}
+
+// An optional value that arrived is redacted though its name didn't get it: here
+// another key's refusal ended the read of the layer.
+func TestOptionalSecretValueNoNameGotIsRedacted(t *testing.T) {
+	const value = "fake-optional-value"
+	decls := strings.Replace(optionalRef, "OPT_KEY = \"vault://opt/o\"\n", "OPT_KEY = \"vault://opt/o\"\nREFUSED_KEY = \"vault://opt/r\"\n", 1)
+	opt := projectAnswer{values: map[string]string{"o": value}, errs: map[string]error{"r": refusedAccess()}}
+	req := optionalRequest(t, projectVault{"team": teamAnswers, "opt": opt}, decls)
+	req.Optional = []string{"OPT_KEY", "REFUSED_KEY"}
+	h := ResolveHookSecrets(context.Background(), req)
+	if !slices.Contains(h.Missing, "OPT_KEY") {
+		t.Fatal("OPT_KEY got its value, so this doesn't show what it should")
+	}
+	if strings.Contains(h.Redact("got "+value), value) {
+		t.Error("the value of OPT_KEY isn't redacted")
 	}
 }
 

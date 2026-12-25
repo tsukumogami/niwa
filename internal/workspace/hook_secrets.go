@@ -199,8 +199,11 @@ func (h *HookSecrets) Redact(text string) string {
 // builds no provider at all. Of the personal config, only the secrets tables
 // give a value, never its [env.vars] or env files. For optional names those and
 // niwa's own config are read too, for the names alone (see look): one that
-// stands there, or a file that can't be read, keeps the name in Missing. Nothing is written: the store of last-resolved values
-// is read, never flushed.
+// stands there, or a file that can't be read, keeps the name in Missing. A layer
+// added here has to be added to lookOnce too, or a name only it has would count
+// as one nobody gave a value.
+//
+// Nothing is written: the store of last-resolved values is read, never flushed.
 //
 // Resolution runs under one time bound. Providers run with no terminal (the
 // vault CLIs niwa drives get the null device and a new session), so they

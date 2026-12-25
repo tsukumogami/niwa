@@ -138,7 +138,7 @@ func sourceProblem(workspaceRoot, registered string) error {
 		return workspace.InLayer(workspace.LayerMachine, sourcesDiffer(registered, fetched.SourceURL))
 	}
 	if !errors.Is(err, os.ErrNotExist) {
-		return fmt.Errorf("where the workspace config came from could not be read: %w", config.PathLast(err))
+		return fmt.Errorf("where the workspace config came from could not be read: %w", config.PathLast(config.ParseProblem(filepath.Join(configDir, workspace.ProvenanceFile), err)))
 	}
 
 	_, err = os.Lstat(filepath.Join(configDir, ".git"))
@@ -214,10 +214,12 @@ func hookSecretsBound(left time.Duration) time.Duration {
 // on the first run that needs them, and every later run in the step reuses
 // them, so a reap of many sessions asks each provider once.
 type stepSecrets struct {
-	// required says the command isn't started without every listed value. The
-	// caller then reports what is missing itself (missingReason), and get
-	// prints only what went wrong, if anything did, and no line saying the
-	// command runs without it.
+	// required says the command isn't started while a name is in
+	// HookSecrets.Missing: one of the secrets list with no value, or an optional
+	// one whose value couldn't be had. The caller then reports those itself
+	// (missingReason), and get prints only what went wrong, if anything did. An
+	// optional name this machine gives no value doesn't stop the command, and get
+	// says that it runs without it.
 	required bool
 	done     bool
 	secrets  *workspace.HookSecrets

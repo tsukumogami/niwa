@@ -3175,18 +3175,28 @@ Neither gives the command a value.
 A configuration can also lose a key after an instance got it. So before niwa runs
 `before_remove` without an optional key, it looks for the key in the files it
 recorded writing in that instance: the env files and settings of its clones and
-worktrees. A new worktree's files aren't recorded until the next apply, so in every
+worktrees, but not Markdown files or the hook scripts under `.claude/hooks`. A new
+worktree's files aren't recorded until the next apply, so in every
 worktree niwa also looks for `.local.env`, `.claude/settings.local.json`,
 `.codex/config.toml` and each file name it has on record for a clone. A value
-there keeps the path. So does a recorded file that is gone or can't be read, since it may have held one. Files of
-a worktree that was removed don't count, and neither do those missing from an
+there keeps the path. So does a recorded file that is gone or can't be read, since
+it may have held one. Files of a worktree that was removed don't count, and neither do those missing from an
 instance whose removal had begun. Other instances' files aren't looked at. If
 `niwa apply` has since rewritten the instance's files without the key, no value is
-left there, and niwa can't know that there was one. Two cases go unseen though a
-value is there. One is a file in a worktree made since the apply before, under an
-`env_output` or `[files]` name that no clone has on record any more. The other is a
-value in an env file that begins with a line break and goes on with a blank line, a
-`#` line or a `NAME=` line.
+left there, and niwa can't know that there was one. A value that is still there can
+also go unseen, for example:
+
+- a file in a worktree made since the apply before, under an `env_output` or
+  `[files]` name that no clone has on record any more, or when the workspace is
+  now reached by another path than at that apply, such as through a link;
+- a file that `niwa apply` wrote for the first time, outside a worktree, in a run
+  that failed before it recorded its files. The next apply that succeeds records
+  them;
+- a value in an env file that begins with a line break and goes on with a blank
+  line, a `#` line or a `NAME=` line;
+- a key in a file a `[files]` table copied that isn't written as `KEY=value` or
+  `KEY: value`, or that comes right after an opening brace, as in
+  `{MY_TOOL_BACKUP_KEY = "..."}`.
 
 A vault that doesn't answer matters only for the names a layer refers to it. A
 name nothing refers to it is still one this machine gives no value.
@@ -3234,7 +3244,9 @@ optional key takes no time from a required one. A vault that holds names of both
 lists is asked by each.
 
 `on_reap` runs without a missing name from either list, whatever the reason. A
-name on its `optional_secrets` only gets the wording above.
+name on its `optional_secrets` gets the wording above. It also gets no value
+when this machine's `config.toml` lists it in `unset` under `[env]` or can't be
+read, which changes nothing for a name on `secrets`.
 
 niwa v0.70.0 and earlier don't know the list. They warn about it (`unknown
 config field: session.before_remove.optional_secrets`), the rest of the table

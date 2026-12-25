@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -462,6 +463,102 @@ func TestCleanupLooksInAWorktreeNothingRecorded(t *testing.T) {
 	}
 }
 
+// Where the overlay was never fetched, the line that says why the session was kept
+// says that this machine has no copy, that apply fetches it, and that unset does
+// without. The warning above it explains more, and is cut when another problem
+// stands beside it, so it isn't what a person has to rely on.
+func TestCleanupNamesTheWaysOutWithNoOverlayCopy(t *testing.T) {
+	for _, c := range []struct {
+		name  string
+		fault error
+	}{
+		{"alone", nil},
+		{"beside a vault's problem", errors.New("the vault answered with status 503")},
+		{"beside a long one", errors.New(strings.Repeat("the vault answered with status 503 ", 40))},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			m := newPublishedMachine(t)
+			if err := os.RemoveAll(m.overlay); err != nil {
+				t.Fatal(err)
+			}
+			if c.fault != nil {
+				useVault(t, failingVault{err: c.fault})
+				probeWriteFile(t, filepath.Join(m.personal, workspace.GlobalConfigOverrideFile),
+					"[global.env.secrets]\n"+givenName+" = \"vault://team/store-access\"\n\n[global.vault.providers.team]\nkind = \"hookfailing\"\n")
+			}
+			out, errOut, err := m.run(t, tgtAlpha.sessionID)
+			if err == nil {
+				t.Fatalf("the session was removed:\n%s%s", out, errOut)
+			}
+			t.Logf("%s%s%s", out, errOut, err)
+			assertCleanupKeptAll(t, m.cleanupFixture, tgtAlpha)
+			for _, want := range []string{
+				"(" + workspace.LayerOverlay + ": this machine has no copy of one; if there is one, `niwa apply` fetches it)",
+				"add it to unset under [env] in ", "config.toml",
+			} {
+				if !strings.Contains(err.Error(), want) {
+					t.Errorf("the reason lacks %q:\n%s", want, err)
+				}
+			}
+			if c.fault == nil && !strings.Contains(errOut, "unset under [env] in niwa's own config.toml does for single keys\n") {
+				t.Errorf("the warning was cut:\n%s", errOut)
+			}
+		})
+	}
+}
+
+// A fetch record damaged by hand can hold a sign-in where the TOML parser stops,
+// and its error quotes the word it stopped at. niwa names the file and the line,
+// and no piece of what stands there.
+func TestCleanupQuotesNothingFromADamagedFetchRecord(t *testing.T) {
+	const token = "fakeunquotedtoken"
+	for _, c := range []struct {
+		name, problem string
+		dir           func(*publishedMachine) string
+	}{
+		{"the workspace config's", "where the workspace config came from could not be read", func(m *publishedMachine) string { return filepath.Join(m.root, config.ConfigDir) }},
+		{"the overlay's", "where the workspace overlay came from could not be read", func(m *publishedMachine) string { return m.overlay }},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			m := newPublishedMachine(t)
+			probeWriteFile(t, filepath.Join(c.dir(m), workspace.ProvenanceFile), "host = \"github.com\"\nsource_url = "+token+"@github.com/myorg/dot-niwa.git\n")
+			out, errOut, err := m.run(t, tgtAlpha.sessionID)
+			if err == nil {
+				t.Fatalf("the session was removed:\n%s%s", out, errOut)
+			}
+			assertCleanupKeptAll(t, m.cleanupFixture, tgtAlpha)
+			all := out + errOut + err.Error()
+			for _, want := range []string{c.problem, workspace.ProvenanceFile + " could not be parsed (line 2)"} {
+				if !strings.Contains(errOut, want) {
+					t.Errorf("the warning lacks %q:\n%s", want, all)
+				}
+			}
+			if !strings.Contains(err.Error(), filepath.Base(m.inst)) {
+				t.Errorf("the kept line doesn't name the instance:\n%s", all)
+			}
+			if strings.Contains(all, token[:6]) {
+				t.Errorf("a piece of the token was printed:\n%s", all)
+			}
+		})
+	}
+}
+
+// useVault makes v the stand-in for every vault. Only the vault is one: the
+// layers are looked for as always.
+func useVault(t *testing.T, v failingVault) {
+	t.Helper()
+	reg := vault.NewRegistry()
+	if err := reg.Register(v); err != nil {
+		t.Fatal(err)
+	}
+	prev := removalpass.ResolveHookSecrets
+	t.Cleanup(func() { removalpass.ResolveHookSecrets = prev })
+	removalpass.ResolveHookSecrets = func(ctx context.Context, req workspace.HookSecretsRequest) *workspace.HookSecrets {
+		req.Registry = reg
+		return workspace.ResolveHookSecrets(ctx, req)
+	}
+}
+
 // A person on a machine that is meant to be without the keys reads one line and
 // has to know what to change: it names the key and the layer that has a source
 // for it before any advice, and gives neither the value nor the source's path.
@@ -496,17 +593,7 @@ func TestCleanupNamesTheLayerOfAKeptKey(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			m := newPublishedMachine(t)
-			// Only the vault is a stand-in: the layers are looked for as always.
-			reg := vault.NewRegistry()
-			if err := reg.Register(failingVault{err: loggedOut()}); err != nil {
-				t.Fatal(err)
-			}
-			prev := removalpass.ResolveHookSecrets
-			t.Cleanup(func() { removalpass.ResolveHookSecrets = prev })
-			removalpass.ResolveHookSecrets = func(ctx context.Context, req workspace.HookSecretsRequest) *workspace.HookSecrets {
-				req.Registry = reg
-				return workspace.ResolveHookSecrets(ctx, req)
-			}
+			useVault(t, failingVault{err: loggedOut()})
 			path := c.set(t, m)
 			out, errOut, err := m.run(t, tgtAlpha.sessionID)
 			if err == nil {

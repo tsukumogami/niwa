@@ -1,6 +1,7 @@
 package workspace
 
 import (
+	"errors"
 	"fmt"
 	"maps"
 	"slices"
@@ -127,6 +128,8 @@ func (a *absence) judge(name string, cause MissingSecretCause, from string) (boo
 	switch {
 	case cause != CauseSecretNoValue:
 		return false, cause, from
+	case errors.Is(a.unread, errNoOverlayCopy):
+		return false, CauseSecretNoOverlayCopy, LayerOverlay
 	case a.unread != nil:
 		return false, CauseSecretUnreadable, layerOf(a.unread)
 	case a.written(name) != "":

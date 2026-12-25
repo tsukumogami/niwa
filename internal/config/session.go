@@ -523,9 +523,10 @@ type SessionOnReapConfig struct {
 	Timeout string   `toml:"timeout,omitempty"`
 	Env     []string `toml:"env,omitempty"`
 	Secrets []string `toml:"secrets,omitempty"`
-	// OptionalSecrets names further secrets, resolved the same way. The
-	// command runs without any of either list that has no value; this list only
-	// changes how the warning puts it.
+	// OptionalSecrets names further secrets. The command runs without any of
+	// either list that has no value. Two things differ for this list: the
+	// warning's wording, and that a name gets no value when this machine's
+	// config.toml lists it in [env] unset or can't be read.
 	OptionalSecrets []string `toml:"optional_secrets,omitempty"`
 }
 

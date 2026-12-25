@@ -534,7 +534,7 @@ func overlayCopy(url string) (string, error) {
 		return "", errors.New("the copy of the workspace overlay has no record of where niwa fetched it from. `niwa apply` writes one when it can fetch the overlay again")
 	}
 	if err != nil {
-		return "", fmt.Errorf("where the workspace overlay came from could not be read: %w", config.PathLast(err))
+		return "", fmt.Errorf("where the workspace overlay came from could not be read: %w", config.PathLast(config.ParseProblem(filepath.Join(dir, ProvenanceFile), err)))
 	}
 	if repo := RepositoryOf(url); repo == "" || RepositoryOf(fetched.SourceURL) != repo {
 		return "", errors.New("the copy of the workspace overlay on this machine is of another repository")

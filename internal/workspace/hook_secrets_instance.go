@@ -16,8 +16,8 @@ import (
 // GivenIn looks for the optional names niwa found no value for in the files it
 // wrote in one instance, the one that holds path. A layer can lose a key after
 // an instance got it, and that instance's session may have used it. The result is
-// the names that have a value there. Those this machine's config leaves out stay
-// missing whatever a file says.
+// the names that have a value there. Those this machine's config leaves out
+// aren't looked for, whatever a file says.
 //
 // An error is a file niwa recorded writing that it can't read now, and the names
 // are then all those that may have a value there. The error names the kind of
@@ -46,7 +46,7 @@ func (h *HookSecrets) GivenIn(workspaceRoot, path string) ([]string, error) {
 	}
 	state, err := LoadState(inst)
 	if err != nil {
-		return names, fmt.Errorf(LayerInstance+", its record of the others, could not be read: %w", withoutPath(err))
+		return names, fmt.Errorf(LayerInstance+", niwa's list of the others, could not be read: %w", withoutPath(err))
 	}
 
 	extra, err := unrecorded(inst, state.ManagedFiles)

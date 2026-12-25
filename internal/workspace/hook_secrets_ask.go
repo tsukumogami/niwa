@@ -57,6 +57,10 @@ const (
 	// value: the personal config, which would then win over any other, or the
 	// workspace overlay, for a name no other layer has.
 	CauseSecretUnreadable MissingSecretCause = "a configuration layer that may give the value could not be read; repair it first"
+	// CauseSecretNoOverlayCopy: the workspace may have an overlay, and this machine
+	// has no copy of it (see errNoOverlayCopy). The reason of a kept path has to
+	// say so itself: the warning that explains it is cut when it gets long.
+	CauseSecretNoOverlayCopy MissingSecretCause = "this machine has no copy of one; if there is one, `niwa apply` fetches it"
 	// CauseSecretLeftOut: niwa's own config on this machine lists an optional
 	// secret in [env] unset.
 	CauseSecretLeftOut MissingSecretCause = "this machine's own config leaves it out"
@@ -65,7 +69,7 @@ const (
 	CauseSecretEmptied MissingSecretCause = "the configuration entry that decides it is empty, and another layer has one that isn't"
 	// CauseSecretElsewhere: an optional secret's name stands in a file that can
 	// give it a value, where a removal command's secrets don't come from. The
-	// file and line follow it, never what the line says.
+	// file and line stand before it, never what the line says.
 	CauseSecretElsewhere MissingSecretCause = "its name stands where a value may be set that removal commands don't get"
 	// CauseSecretUnusable: the value holds a NUL byte, which no process
 	// environment can carry.
