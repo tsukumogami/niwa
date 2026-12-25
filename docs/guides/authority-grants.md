@@ -1441,10 +1441,10 @@ records a resume so the turn it carries reads as unattributed rather
 than as a person's, leaves two more:
 
 - **A resume whose hook doesn't run reads as before the hook.** When the
-  hook doesn't run, or runs and records nothing, the resumed turn reads as a
-  person's, unless an entry already in the ledger claims it: niwa's own, or
-  the hook's for a resume just before. That covers a session dispatched before
-  niwa added the hook,
+  hook doesn't run, or runs and records nothing, the resumed turn can read as
+  a person's. It doesn't when an entry already in the ledger claims it (niwa's
+  own, or the hook's for a resume just before), or while niwa can't read the
+  state file. That covers a session dispatched before niwa added the hook,
   whose saved settings document carries none, and a host running a niwa
   that predates the hook.
 - **A host whose `CLAUDE_CONFIG_DIR` points elsewhere than `~/.claude` never
@@ -2745,9 +2745,9 @@ warns on stderr that the session starts without it. Once running in a
 worktree, by resume or retask, a session gets no block again after a clear or
 a compact; `niwa authority check` still answers there.
 
-A `niwa retask` wake is different: a Claude Code may fire no
+A `niwa retask` wake is different: some Claude Code versions fire no
 SessionStart hook when `claude --bg --resume` wakes a stopped background
-session (2.1.351 fired none), so the hook wouldn't run and the woken
+session (2.1.351 fired none), and there the hook never runs and the woken
 session would get no block and no `Parent:` line. The retask wake puts the
 block ahead of the task instead, rendered from the current check answer the
 way the hook renders it, followed by a blank line and the task byte for byte.
@@ -3060,10 +3060,10 @@ downgraded one included, not the mode the record held before.
 
 A Claude retask wake carries the block in its prompt because not every Claude
 Code fires a SessionStart hook on that wake. 2.1.351 fired none. On 2.1.353 a
-wake [did run](session-watcher.md#checking-dialog-clearing-in-a-vm) the SessionStart hook
-in the session's launch settings. A Claude Code that fires the `resume` source
-on the wake would give the session the block twice. Nothing in the hook's
-payload tells a retask wake from any other
+wake [did run](session-watcher.md#checking-dialog-clearing-in-a-vm) the
+SessionStart hook in the session's launch settings. Where the `resume` source
+fires on the wake, the session would get the block twice if nothing stopped it.
+Nothing in the hook's payload tells a retask wake from any other
 resume, and the transcript can't settle it either: the hook runs before the
 wake's prompt is written there. So the wake leaves a marker for the hook.
 

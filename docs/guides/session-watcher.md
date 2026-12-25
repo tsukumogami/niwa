@@ -524,7 +524,7 @@ A resume starts a human-labelled turn too. Every Claude Code session
 it, niwa's own or anyone else's, as an `outside-resume` entry. The turn the
 resume carried then reads as unattributed, not as a person's, since niwa can't
 tell who sent it. The hook doesn't record every resume, and a resumed turn that
-no entry claims reads as a person's. When the hook records niwa's own relaunch
+no entry claims can read as a person's. When the hook records niwa's own relaunch
 (a retask, the observer's wake, a resume) within 120 seconds of niwa's entry,
 the two entries pair and that relaunch's turn reads as unattributed too, so one
 relaunch still claims one turn. The session-facts document

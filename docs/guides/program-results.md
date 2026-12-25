@@ -1553,7 +1553,7 @@ session-state file](#the-session-state-file). Without `--json` it prints the
 path alone on one line. The workspace is the one the working directory is in.
 `exists: false` means niwa found no file at `path`. The session may have none
 yet, the file may have been removed or moved, or niwa couldn't look. Open
-`path` to tell them apart: a file that isn't there reads as the mode the session
+`path` to learn whether it's there: a file that isn't there reads as the mode the session
 was dispatched with and an empty ledger, and any other error means the mode and
 the ledger can't be read. When `NIWA_RESUMED_FROM` is
 set but not followed for a reason other than the caller's own file existing,
@@ -2337,8 +2337,8 @@ nothing.
 
 **Over the session's life.** `niwa stop` changes only the activity checkpoint in
 the file, and a resume under the same session id finds the mode and the ledger
-as they were. A resume that rebuilds a destroyed instance doesn't: the destroy
-removed the file (below). When Claude Code reports a resumed session under
+as they were. A resume that rebuilds a destroyed instance normally finds no file,
+since the destroy removes it (below). When Claude Code reports a resumed session under
 a new id, `niwa resume` moves the file, and the session's hold with it, to the
 new id: the mode, its set time, the ledger and the activity checkpoint are
 unchanged, the prompted resume's own entry included. Two files can be left under
@@ -2576,7 +2576,9 @@ The hook doesn't record every resume. It writes nothing when:
 - another writer holds the state lock for more than five seconds;
 - it finds no session niwa dispatched (below).
 
-A resumed turn that no entry claims reads as a person's.
+A resumed turn that no entry claims can read as a person's. While niwa can't
+read the state file, one of a newer schema included, it reads `unknown` instead
+(see **Claiming** above).
 
 The hook runs the niwa on `PATH` first, and the niwa that dispatched the
 session when `PATH` has none, so it follows upgrades. Its standard output
