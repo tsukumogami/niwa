@@ -141,6 +141,7 @@ func TestGivenInLooksInWorktrees(t *testing.T) {
 		"env file":                             {".niwa/worktrees/app-1/.local.env", with, true, false},
 		"env file without it":                  {".niwa/worktrees/app-1/.local.env", without, false, false},
 		"settings":                             {".niwa/worktrees/app-1/.claude/settings.local.json", `{"env":{"OPT_KEY":"x"}}`, true, false},
+		"Codex's config":                       {".niwa/worktrees/app-1/.codex/config.toml", "[mcp_servers.x.env]\nOPT_KEY = \"x\"\n", true, false},
 		"a clone's own name":                   {".niwa/worktrees/app-1/conf/app.env", with, true, false},
 		"a name niwa doesn't write in a clone": {".niwa/worktrees/app-1/notes.txt", with, false, false},
 		"not a regular file":                   {".niwa/worktrees/app-1/.local.env/x", with, false, true},

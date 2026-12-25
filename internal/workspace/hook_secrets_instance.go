@@ -87,14 +87,15 @@ func (h *HookSecrets) GivenIn(workspaceRoot, path string) ([]string, error) {
 }
 
 // unrecorded is where a file niwa wrote in a worktree of inst and hasn't recorded
-// can be: in each worktree, the names niwa always uses and those recorded in the
-// clones, which are at <group>/<repo> in the instance. Most of them don't exist.
+// can be: in each worktree, the names niwa uses by default for the files that hold
+// values, and those recorded in the clones now, which are at <group>/<repo> in the
+// instance. Most of them don't exist.
 func unrecorded(inst string, recorded []ManagedFile) ([]string, error) {
 	trees, err := os.ReadDir(filepath.Join(inst, StateDir, "worktrees"))
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return nil, err
 	}
-	names := []string{".local.env", ".claude/settings.local.json"}
+	names := []string{".local.env", ".claude/settings.local.json", ".codex/config.toml"}
 	for _, mf := range recorded {
 		rel, err := filepath.Rel(inst, mf.Path)
 		parts := strings.SplitN(filepath.ToSlash(rel), "/", 3)
@@ -169,7 +170,8 @@ func mayGiveValue(path string) bool {
 // comment gives none, nor does the note niwa leaves for a key it had no value for.
 //
 // An env file holds the value as it is, whatever it starts with. When it starts
-// with a line break, the line after KEY= is no line of an env file's own.
+// with a line break, the line after KEY= usually isn't one an env file has of its
+// own, and gives it away. A blank line, a comment or another NAME= there doesn't.
 func givesValue(text, name string) bool {
 	gives := regexp.MustCompile(`(?:^|\\[nrt]|[^A-Za-z0-9_${])` + regexp.QuoteMeta(name) + `\\*["']?(\s*[=:])\s*(.*)`)
 	lines := strings.Split(text, "\n")

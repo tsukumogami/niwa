@@ -3175,13 +3175,18 @@ Neither gives the command a value.
 A configuration can also lose a key after an instance got it. So before niwa runs
 `before_remove` without an optional key, it looks for the key in the files it
 recorded writing in that instance: the env files and settings of its clones and
-worktrees. In a worktree it also looks for the files it writes in a clone, since a
-new one isn't recorded until the next apply. A value there keeps the path. So does a
-recorded file that is gone or can't be read, since it may have held one. Files of
+worktrees. A new worktree's files aren't recorded until the next apply, so in every
+worktree niwa also looks for `.local.env`, `.claude/settings.local.json`,
+`.codex/config.toml` and each file name it has on record for a clone. A value
+there keeps the path. So does a recorded file that is gone or can't be read, since it may have held one. Files of
 a worktree that was removed don't count, and neither do those missing from an
 instance whose removal had begun. Other instances' files aren't looked at. If
 `niwa apply` has since rewritten the instance's files without the key, no value is
-left there, and niwa can't know that there was one.
+left there, and niwa can't know that there was one. Two cases go unseen though a
+value is there. One is a file with an `env_output` name of your own, in a worktree
+an apply skipped, once no clone has a file of that name on record. The other is a
+value in an env file that begins with a line break and goes on with a blank line, a
+`#` line or a `NAME=` line.
 
 A vault that doesn't answer matters only for the names a layer refers to it. A
 name nothing refers to it is still one this machine gives no value.
