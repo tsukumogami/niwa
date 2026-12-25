@@ -42,7 +42,7 @@ reported and left as it is. Running it again is safe: an instance with nothing
 left to change prints "nothing to change".
 
 Run it on an idle instance before copying or archiving it. The instance lock
-covers niwa commands only, so a git command run in the instance meanwhile is
+stops only what takes it, so a git command run in the instance meanwhile is
 not blocked.`,
 	Args: cobra.MaximumNArgs(1),
 	RunE: runDissociate,

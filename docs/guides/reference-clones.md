@@ -213,7 +213,7 @@ While it checks a clone, the command renames the clone's alternates file to
 the file still aside, then removes the file when the check passes or renames
 it back to `alternates` when it fails.
 
-The instance lock covers niwa commands only, so run `niwa dissociate` on an
+The instance lock stops only what takes it, so run `niwa dissociate` on an
 idle instance: a git command you run in the instance meanwhile isn't blocked.
 
 ## Purging a commit that must not stay on the host

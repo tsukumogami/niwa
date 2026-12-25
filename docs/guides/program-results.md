@@ -1429,8 +1429,8 @@ destroy does, by the session listing, the process tree and the other checks.
 The one deliberate difference from destroy is the process-tree check: a process
 whose working directory is inside the instance keeps it.
 
-It reads the instance's lock and never takes it: an instance another niwa
-command holds is a `lock` check, `could-not-check`, "the instance is being
+It reads the instance's lock and never takes it: an instance another command or
+program holds is a `lock` check, `could-not-check`, "the instance is being
 changed", and the preview reads nothing else in it. The one exception is a
 workspace that configures `[session.over]`, whose command is asked under the
 lock as a reap asks it; there the preview tries the lock once, and an instance
@@ -2635,7 +2635,7 @@ the state words `niwa retask` already prints in its refusal line, unchanged.
 
 | Word | Printed by | Meaning |
 |---|---|---|
-| `unknown-target` | retask, resume, stop, cleanup, retire, sessions, mode set, authority change | No session in the workspace in scope matches the target exactly, and every launch record in the store passed its file checks. For cleanup and retire, every session record in the workspace could be read too. This includes a session's old id after `niwa resume` re-keyed it, when no record the command looks it up in still holds it |
+| `unknown-target` | retask, resume, stop, cleanup, retire, sessions, mode set, authority change | No session in the workspace in scope matches the target exactly, and every launch record in the store passed its file checks. For cleanup and retire, every session record in the workspace could be read too. This includes a session's old id after `niwa resume` re-keyed it, unless the command finds it in a launch record that couldn't be rewritten |
 | `ambiguous-target` | retask, resume, stop, cleanup, retire, sessions, mode set, authority change | More than one session matches the target |
 | `not-dispatched` | retask, sessions, mode set, retire, cleanup, authority change, destroy, reset | The session wasn't started by `niwa dispatch`, such as a `niwa watch` review session, so it has no recorded mode or facts. A reaped or destroyed session gets this too: its launch record is kept for resume, but no session record written by dispatch is left. For `niwa destroy` and `niwa reset`, no session mapping or lineage entry records the instance an agent session named, so only a person destroys or resets it. The retask core gives it when the observer or `niwa authority change` names a `niwa watch` review, which only a follow-up or the wake pass may wake |
 | `no-transcript` | sessions | `niwa sessions <target> --last-message` found no transcript to read: its session record names no instance, the account's home can't be read or `HOME` or `CLAUDE_CONFIG_DIR` names another, or the transcript is missing, isn't a regular file, isn't owned by the caller or can't be read |
@@ -2661,7 +2661,7 @@ the state words `niwa retask` already prints in its refusal line, unchanged.
 | `wait-clear-failed` | retask | A follow-up named a `niwa watch` review whose koto wait couldn't be ended, or couldn't be read, before its turn; nothing was sent, and the text isn't queued |
 | `stray-session` | retask | Another session is rooted in the instance |
 | `open-elsewhere` | retask, resume | Another program has the session open; closing it in that program frees it |
-| `concurrency` | retask, resume, stop, cleanup, retire, mode set, wait set, wait clear, authority change, kept clear | Another command or program holds the instance's lock, the session's state lock or its authority record's lock, or the platform has no file locking |
+| `concurrency` | retask, resume, stop, cleanup, retire, mode set, wait set, wait clear, authority change, kept clear | Another command or program holds the instance's lock, another niwa command holds the session's state lock or its authority record's lock, or the platform has no file locking |
 | `agent-unsupported` | retask, resume, stop, cleanup | The session's agent declares no way to do what was asked, or isn't one niwa knows |
 | `build-forks` | retask | The Claude Code build is too old to continue a session in place, or can't be read |
 | `stop-failed` | retask, stop | Claude Code's stop of the session failed |

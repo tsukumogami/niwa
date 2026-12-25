@@ -76,8 +76,8 @@ A row for a session niwa dispatch started also carries its mode and activity,
 the same values niwa sessions <target> --json reports, as mode and activity in
 its --json row. The text listing shows them in MODE and ACTIVE columns, only
 when some row has them: MODE is the mode, marked (not recorded) when dispatch
-didn't record one, or unreadable; ACTIVE is when niwa last found a person active,
-none or unknown. Other rows show a dash, except that a review row shows its
+didn't record one, or unreadable; ACTIVE is the time of the person's activity
+niwa read last, none or unknown. Other rows show a dash, except that a review row shows its
 mode. A row whose files can't be read affects only that row.
 
 Each review niwa watch staged is its own row, built from its staged record:
@@ -96,7 +96,7 @@ the other workspaces are still listed.
 
 With a target, it shows the facts of that one session instead: the mode niwa
 recorded for it (interactive or auto), who set it and how, its wait (the hold
-niwa wait set records) and when niwa last found a person active in it. The
+niwa wait set records) and the last activity niwa read as a person's. The
 target names a session in the workspace --workspace names, or the working
 directory's, the way niwa stop takes one. Only a session niwa dispatch started
 or a review niwa watch staged has facts; any other is refused with

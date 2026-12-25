@@ -143,8 +143,8 @@ it and names niwa resume. Retask also refuses, before it stops anything, a
 worker that is in the middle of a turn (it doesn't queue the task), a Claude
 Code build older than 2.1.314, saved options that
 differ from the launch record, a current permission policy stricter than the
-recorded mode, another session rooted in the instance, and another niwa
-command acting on the instance. Every refusal names one stable state word.
+recorded mode, another session rooted in the instance, and another command
+or program acting on the instance. Every refusal names one stable state word.
 
 A worker that another program has open is refused as open-elsewhere:
 Claude Code would answer the wake by starting a copy beside it. Close the
