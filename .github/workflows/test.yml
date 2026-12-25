@@ -489,9 +489,10 @@ jobs:
               echo "::warning::scripts/ci/go-test-report_test.sh failed; the report below may be wrong"
             fi
             # 30m, not the 20m every other package gets, is headroom: the
-            # time varies a lot between runs. In two days of runs on main, half
-            # of these tests took from 687 s to 1622 s. When a part passes about
-            # 60% of the limit, move pinned tests or split again.
+            # time varies a lot between runs. In two days of runs on main, when
+            # these tests ran in two parts, one part took from 687 s to 1622 s.
+            # When a part passes about 60% of the limit, move pinned tests or
+            # split again.
             status=0
             go test -race -timeout 30m -json -run "^($(paste -s -d '|' "$RUNNER_TEMP/cli-mine.txt"))\$" ./internal/cli > "$RUNNER_TEMP/cli-test.json" || status=$?
             report=0

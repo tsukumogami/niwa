@@ -546,7 +546,7 @@ func TestScriptCheckCatchesDrift(t *testing.T) {
 		{"a part that ran other tests passes", suite, `fault="it didn't run the tests it was given"`, `fault=""`, "changed"},
 		{"a test outside the docs list may read docs", suite, `fault="a test outside cli-docs-tests.txt reads docs/"`, `fault=""`, "changed"},
 		{"a lost test only prints", split, `[ "$faults" -eq 0 ] || exit 1`, `[ "$faults" -eq 0 ] || exit 0`, "changed"},
-		{"the split drops tests", shard, "rest % 3 == k", "rest % (parts + 1) == k", "changed"},
+		{"the split drops tests", shard, "rest % 3 == k", "rest % 4 == k", "changed"},
 		{"a comment changes", suite, "# No -e:", "# Without -e:", ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

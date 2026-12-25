@@ -28,7 +28,8 @@
 # the 20 newest successful runs on main up to 2026-12-25, read from the
 # slowest-25 reports. They were placed the same way, by macOS's times. By those
 # times the parts come to about 900 s each on macOS. That is an estimate from
-# the two halves that ran before; no run had measured the three parts yet.
+# the two halves that ran before; no run had measured the three parts yet. Nor
+# had one measured Linux's three parts with this second list.
 #
 # To change the lists, read the three parts' slowest-25 reports from recent
 # runs and place again the same way, keeping the unit whole.
