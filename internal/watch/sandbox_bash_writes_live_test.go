@@ -114,11 +114,12 @@ func landUnsandboxed(dir string, w settingsWrite, env []string) error {
 	cmd := exec.Command("sh", "-c", w.shell)
 	cmd.Dir = dir
 	cmd.Env = env
-	if out, err := cmd.CombinedOutput(); err != nil {
-		return fmt.Errorf("%s: %v: %s", w.name, err, out)
-	}
-	if !w.landed(dir, before) {
-		return fmt.Errorf("%s ran but its write isn't on disk", w.name)
+	var out []byte
+	if err := livegate.CheckLands(func() (err error) {
+		out, err = cmd.CombinedOutput()
+		return err
+	}, func() bool { return w.landed(dir, before) }); err != nil {
+		return fmt.Errorf("%s: %w: %s", w.name, err, out)
 	}
 	return nil
 }
