@@ -303,15 +303,17 @@ dispatcher is found the way the parent link is:
 #### Who is calling
 
 The ancestor walk and the caller key below are niwa's one test of who is
-calling, along with whether the caller has a controlling terminal.
-`niwa dispatch` and `niwa authority change` read them as this section
-describes. `niwa mode set`, `niwa wait`, `niwa retire` and `niwa observe arm`
-read the same three by a stricter rule (see [Placing the
-caller](#placing-the-caller)).
+calling, along with whether the caller has a controlling terminal. `niwa
+dispatch`, `niwa authority change`, `niwa watch --once` and `niwa watch
+discard` read them as this section describes. `niwa mode set`, `niwa wait`,
+`niwa retire` and `niwa observe arm` read the same three by a stricter rule
+(see [Placing the caller](#placing-the-caller)).
 
 **A launch or a grant change is yours unless niwa detects an agent's
 session behind it.** Then it's that session's, within what that session holds.
-When niwa can't tell, it's yours.
+When niwa can't tell, it's yours. `niwa watch --once` and `niwa watch discard`
+use the same test and refuse an agent's session with `person-only` (see [Who
+runs a pass and a discard](watch-reviews.md#who-runs-a-pass-and-a-discard)).
 
 Outside every instance, dispatch identifies a caller in an agent session by
 its caller key, and by nothing else. `niwa dispatch` mints a random 256-bit
@@ -419,13 +421,14 @@ that names a wider mode or starts a Codex worker can be refused: the
 [permission mode guide](dispatch-permission-mode.md) says when. Run the command
 from a terminal of your own.
 
-**A resumed session is still the same session.** When Claude Code resumes a
-background job, the session runs under a new id: `CLAUDE_CODE_SESSION_ID`
-holds the new one, while the job record keeps the id the session was
-dispatched under in `sessionId` and records the new one in
-`resumeSessionId`. A keyed session is unaffected, since its key, not its
-id, identifies it: the key rides the settings document the job resumes
-with, so a resumed session holds what its dispatch holds. For a keyless
+**A resumed session is still the same session.** A job record can hold two
+different ids: one has been seen with the id the session was dispatched under
+in `sessionId` and another in `resumeSessionId`. niwa assumes that Claude Code
+writes this when it resumes a background job under a new id, and that
+`CLAUDE_CODE_SESSION_ID` then holds the new one. A keyed session is
+unaffected, since its key, not its id, identifies it: the key rides the
+settings document the job resumes with, so a resumed session holds what its
+dispatch holds. For a keyless
 caller, the record agreeing with the variable through `resumeSessionId` only
 decides which reason the warning gives: a resumed session dispatched before
 the binding gets the reason above, not a report that its variable names
@@ -1101,15 +1104,15 @@ is malformed refuses the dispatch rather than recording an empty parent.
 
 ## Placing the caller
 
-Some niwa commands record who did something, or let only a person do it:
-`niwa mode set`, `niwa wait set` and `niwa wait clear`, `niwa retire`,
-`niwa stop` and `niwa observe arm`. Each places its caller with the walk and the caller key
-from [Who is calling](#who-is-calling), plus one more fact: whether the
-process has a controlling terminal (on Linux `/proc/self/stat`'s `tty_nr`,
-on macOS `e_tdev` from `sysctl`, names a device, and `/dev/tty` opens).
-`niwa dispatch` and `niwa authority change` don't go by this table: with no
-agent detected they take the caller as a person, whatever its terminal (see
-[Who is calling](#who-is-calling)).
+Some niwa commands record who did something, or let only a person do it: `niwa
+mode set`, `niwa wait set` and `niwa wait clear`, `niwa retire`, `niwa stop`
+and `niwa observe arm`. Each places its caller with the walk and the caller
+key from [Who is calling](#who-is-calling), plus one more fact: whether the
+process has a controlling terminal (on Linux `/proc/self/stat`'s `tty_nr`, on
+macOS `e_tdev` from `sysctl`, names a device, and `/dev/tty` opens). `niwa
+dispatch`, `niwa authority change`, `niwa watch --once` and `niwa watch
+discard` don't go by this table: with no agent detected they take the caller
+as a person, whatever its terminal (see [Who is calling](#who-is-calling)).
 
 | Placement | When |
 |-----------|------|
@@ -1375,9 +1378,9 @@ The test catches an agent that strips its identity where it stands, and an
 honest mistake. It isn't a boundary against a process running as the same
 user that sets out to get past it. These routes stay open; this is the one
 list of them, and the other guides point here. This list is about the commands
-that place their caller. `niwa dispatch` and `niwa authority change` follow the
-rule under [Who is calling](#who-is-calling) instead: with no agent detected,
-the act is yours.
+that place their caller. `niwa dispatch`, `niwa authority change`, `niwa watch
+--once` and `niwa watch discard` follow the rule under [Who is
+calling](#who-is-calling) instead: with no agent detected, the act is yours.
 
 - **An agent can leave its process tree.** The walk reads only the caller's
   own ancestors, so a process an agent starts outside its tree has no agent
@@ -2202,10 +2205,11 @@ in this order, and `binding` says which:
    with `.niwa/capture-pending.json` from just before launch until capture
    has an outcome, and the records count only while the dispatch process that
    wrote it is still running.
-4. `resumed`: a dispatched session the agent resumed under a new id. Claude
-   Code keeps the id a job started under in its record's `sessionId` and
-   records the id it was resumed under in `resumeSessionId`, so the mapping
-   dispatch wrote for the first id doesn't answer a lookup by the new one.
+4. `resumed`: a dispatched session the agent resumed under a new id. A job
+   record has been seen with one id in `sessionId` and another in
+   `resumeSessionId`; niwa takes the first as the id the job started under and
+   the second as the one it runs under now. The mapping dispatch wrote for the
+   first id doesn't answer a lookup by the new one.
    The new id binds when exactly one job record under the user's own home
    (read from the user database, not `$HOME` or `CLAUDE_CONFIG_DIR`) names
    it as `resumeSessionId`, that record's `sessionId` is a different
@@ -2649,7 +2653,7 @@ is missing, can't be read or is in a later schema version are the ids the
 record's, and then they carry no source.
 
 Only `observed` means niwa saw the link for itself. `keyed` means a caller
-key bound a root caller, a different check, and reads as not observed too. A
+key identified the caller, a different check, and reads as not observed too. A
 consumer reads an absent source, and any value it doesn't know (a later niwa
 may add one), as not observed. Like the lineage record's, the sources are
 advisory: a process running as the same user can arrange an observed link,
@@ -2840,7 +2844,7 @@ Line by line:
 | `niwa authority (read again with: niwa authority check)` | the heading, always the first line; a reader finds the block by it |
 | `Principal:` | the person the dispatch acts for, as niwa recorded it: the record's `principal` name, quoted; `none recorded` when there's none |
 | `Parent:` | the session that ran the dispatch, in one of four forms (see [The `Parent:` line](#the-parent-line)) |
-| `Escalation target:` | where a step the session can't take goes: the parent's address when one is recorded, else what the `Parent:` line names |
+| `Escalation target:` | where a step the session can't take goes: the parent's address when one is recorded, else what the `Parent:` line names; `an unrecorded session` when the parent link is `unverified` |
 | `Level:` | the live level, as `check` answers it; `unknown` for a value outside `autonomous`, `supervised` and `strict` |
 | `Permission mode:` | the mode the worker was launched with; `none passed` when the launch passed none and the agent's own settings decide it; `unknown from unrecorded`, as `niwa authority check` says it, when a re-delivered block can't read the launch record |
 | `Roles:` | only when the record holds a role: the role names, in name order, joined with `, `, as in `Roles: triage, upkeep`; followed by ` (commands withheld)` once `niwa authority change` has withheld an authority, since the gate then gives the roles no commands |
@@ -2917,14 +2921,19 @@ forms:
 
 | Check answer `parent` | `Parent:` line | `Escalation target:` line |
 |-----------------------|----------------|---------------------------|
-| a `session_id` and a `session_name` | `"<session_name>" (session "<session_id>", link <session_source>)` | `"<session_name>"` |
-| a `session_id`, no `session_name` | `session "<session_id>" (link <session_source>), no address recorded` | `session "<session_id>"` |
+| a `session_id` and a `session_name` | `"<session_name>" (session "<session_id>", link <session_source>)` | `"<session_name>"`, or `an unrecorded session` when `session_source` is `unverified` |
+| a `session_id`, no `session_name` | `session "<session_id>" (link <session_source>), no address recorded` | `session "<session_id>"`, or `an unrecorded session` when `session_source` is `unverified` |
 | no `session_id`, and either a `dispatch_id` or `session_source` `stripped` | `an unrecorded session` | `an unrecorded session` |
 | no `parent` at all | `the person who ran the dispatch` | `the person who ran the dispatch` |
 
 The link source is printed only when it's one niwa defines, and as `unknown`
 otherwise. A parent with no dispatch id never carries a name, so a worker
 whose dispatching session niwa didn't itself dispatch gets the second form.
+So does one dispatched from inside another session's instance: the parent
+session is the one the caller key identifies, and the parent dispatch is that
+instance's. An `unverified` link never names a session as the escalation
+target, because niwa couldn't match that session to the dispatcher's
+instance.
 
 The third form covers two cases. One is a `stripped` link: an agent session
 at the workspace root ran the dispatch and niwa couldn't verify which, or an
@@ -2936,6 +2945,9 @@ runs from a shell inside a dispatched instance. Both render as
 dispatching session straight to the person. Only a dispatch with no parent
 at all, such as one run from a plain shell outside any instance, names the
 person who ran it.
+
+Inside an instance, a caller key that identifies a session decides which
+session the line names, whatever the session id variable says.
 
 When the line says `no address recorded` or `an unrecorded session`,
 statement 6 matches no message, so the parent's word reaches the worker only

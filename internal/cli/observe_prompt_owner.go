@@ -38,12 +38,12 @@ const pluginRootVar = "${CLAUDE_PLUGIN_ROOT}"
 const maxPluginHooksBytes = 1 << 20
 
 // observerPromptOwner reads whether m's session's permission prompts have
-// another owner, from the plugin directories its launch record holds. A
-// session whose launch record can't be found or read, or any of whose plugin
-// directories can't be read, reads unreadable, so the observer leaves it
-// alone.
+// another owner, from the plugin directories its launch record holds, found
+// under the id niwa's records name. A session whose launch record can't be
+// found or read, or any of whose plugin directories can't be read, reads
+// unreadable, so the observer leaves it alone.
 func observerPromptOwner(m observe.Marker) observe.PromptOwner {
-	rec, ok := launchRecordForSession(m.WorkspaceRoot, m.SessionID)
+	rec, ok := launchRecordForSession(m.WorkspaceRoot, m.Recorded())
 	if !ok {
 		return observe.PromptOwnerUnreadable
 	}

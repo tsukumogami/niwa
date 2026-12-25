@@ -13,7 +13,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/testhook"
 )
 
-// Run with go test -tags niwa_functional -run TestFunctional ./internal/cli/.
+// Run with make test-tagged.
 
 // TestFunctional_TheRuleWaitsForTheScanWhenAPlantIsSetAtTheRule checks the
 // verdict pass calls the test build's wait: with a command planted at the

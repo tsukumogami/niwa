@@ -55,7 +55,7 @@ type Row struct {
 // contribute nothing. The error is the session store's, when it can't be
 // read, or ctx's when it ends.
 func ListWorkspaceSessions(ctx context.Context, root string, now time.Time, warn *GraceWarning) ([]Row, error) {
-	modeCmd := WorkspaceModeCommand(root)
+	answers := NewModeAnswers(enginebase.HomeDir(), WorkspaceModeCommand(root))
 	mappings, err := workspace.ListSessionMappings(root)
 	if err != nil {
 		return nil, err
@@ -120,7 +120,7 @@ func ListWorkspaceSessions(ctx context.Context, root string, now time.Time, warn
 			// The same reads niwa sessions <target> makes, so the two agree.
 			// Each reads only this row's files, and a failure is this row's.
 			mode := ModeFact(c.WorkspaceRoot, c)
-			mode.Answered = ModeAnswered(enginebase.HomeDir(), modeCmd, c.SessionID)
+			mode.Answered = answers.For(c.SessionID)
 			act := Activity(c, now)
 			row.Mode, row.Activity = &mode, &act
 			row.Wake = WakeFact(enginebase.HomeDir(), c.SessionID)
