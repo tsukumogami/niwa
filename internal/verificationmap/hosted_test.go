@@ -96,13 +96,14 @@ const unitCommand = "scripts/ci/unit-suite.sh"
 // unitScripts are the scripts that decide which tests the unit step runs and
 // whether a failure fails it, with the SHA-256 of each one's text without its
 // comments. go-test-report.sh isn't here: it only prints, and unit-suite.sh
-// keeps go test's own status. Nor is the list of pinned tests, which can move
-// a test from one half to the other but not out of both, nor internal/cli's
-// flag -test.tests-from: unit-suite.sh compares what a half ran with its names.
+// keeps go test's own status. Nor are the lists of pinned tests and of tests
+// that read docs/, which can move a test from one part to another but not out
+// of all of them, nor internal/cli's flag -test.tests-from: unit-suite.sh
+// compares what a part ran with its names.
 var unitScripts = map[string]string{
-	"scripts/ci/unit-suite.sh":  "ced87293cc3b1ac6ea79d18082583c35fff794cdebda2ecbcaffa700fca27e04",
+	"scripts/ci/unit-suite.sh":  "c57b00f8a77cf912b79d2950bf8c0739913451393af0087a9da3ada0f5761c7d",
 	"scripts/ci/check-split.sh": "7e09b7f8167fedd33af1408fc1e17ee2dbdaefb3bbbb71b316c395e7590131d6",
-	"scripts/ci/cli-shard.sh":   "640695dd379094c0bf598d3046c9aeb7846bb1a27bf58bf4e2f3e3c1b2145952",
+	"scripts/ci/cli-shard.sh":   "3d7efde4d5ff155462c8c74c200bc81137a3bdccc76e89e1962a6858d24435a3",
 }
 
 // pairing is a local command and the hosted one that was compared with it.
@@ -117,12 +118,12 @@ type pairing struct {
 // binary, and the functional step runs them.
 var compared = map[string]pairing{
 	"go-test-race": {
-		local: "go test -race -timeout 30m ./...",
+		local: unitCommand,
 		runs:  unitCommand,
 		steps: []string{unitStep, functionalStep},
 	},
 	"docs-cli-scan": {
-		local: "go test -count=1 -timeout 30m ./internal/cli/",
+		local: "go test -count=1 -timeout 30m ./internal/cli/ -test.tests-from=../../scripts/ci/cli-docs-tests.txt",
 		runs:  unitCommand,
 		steps: []string{unitStep},
 	},
@@ -484,11 +485,12 @@ func TestScriptCheckCatchesDrift(t *testing.T) {
 	const suite, split, shard = "scripts/ci/unit-suite.sh", "scripts/ci/check-split.sh", "scripts/ci/cli-shard.sh"
 	for _, tc := range []struct{ name, path, old, new, want string }{
 		{"the first run skips another test", suite, "-skip '^(TestFeatures|", "-skip '^(TestApply|TestFeatures|", "changed"},
-		{"one half isn't run", suite, "for half in 1 2; do\n  run=", "for half in 1; do\n  run=", "changed"},
+		{"one third isn't run", suite, `for part in 1 2 3; do run_part "$part" & done`, `for part in 1 2; do run_part "$part" & done`, "changed"},
 		{"a failed run passes", suite, `exit "$failed"`, "exit 0", "changed"},
-		{"a half that ran other tests passes", suite, `fault="it didn't run the tests it was given"`, `fault=""`, "changed"},
+		{"a part that ran other tests passes", suite, `fault="it didn't run the tests it was given"`, `fault=""`, "changed"},
+		{"a test outside the docs list may read docs", suite, `fault="a test outside cli-docs-tests.txt reads docs/"`, `fault=""`, "changed"},
 		{"a lost test only prints", split, `[ "$faults" -eq 0 ] || exit 1`, `[ "$faults" -eq 0 ] || exit 0`, "changed"},
-		{"the split drops tests", shard, "rest % 2 == k", "rest % 3 == k", "changed"},
+		{"the split drops tests", shard, "rest % parts == k", "rest % (parts + 1) == k", "changed"},
 		{"a comment changes", suite, "# No -e:", "# Without -e:", ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
