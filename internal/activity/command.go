@@ -49,6 +49,18 @@ type commandLine struct {
 	SourceToolUseID text `json:"sourceToolUseID"`
 }
 
+// marked is whether l carries one of those marks.
+func (l commandLine) marked() bool {
+	return bool(l.IsMeta) || l.RowSource == rowSourceHarness || l.SourceToolUseID != ""
+}
+
+// markedLine is whether line carries one, false for a line that can't be
+// decoded.
+func markedLine(line []byte) bool {
+	var l commandLine
+	return json.Unmarshal(bytes.TrimSpace(line), &l) == nil && l.marked()
+}
+
 // flag is whether a member is true, false for a value of any other type.
 type flag bool
 
@@ -156,7 +168,7 @@ func commandOn(line []byte, e entry) int {
 		}
 		command = l.Subtype == subtypeLocalCommand && startsWithTag(string(l.Content))
 	}
-	if !command || bool(l.IsMeta) || l.RowSource == rowSourceHarness || l.SourceToolUseID != "" {
+	if !command || l.marked() {
 		return noCommand
 	}
 	return typedCommand

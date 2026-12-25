@@ -128,7 +128,8 @@ type Result struct {
 	// that nothing on them settles (see Doubt), in file order. Released reads
 	// them, as does the observer's check that a session ran after a retask's
 	// stop. Resolve, Unattributed, MaybeNewer, LatestDoubt and QuietBeyondRead
-	// don't.
+	// don't. A system entry is never one, so a command or compaction written as
+	// one is only in Possible.
 	Doubts []Doubt
 	// Possible are the entries that are or may be a person's, in file order.
 	// MaybeNewer and QuietBeyondRead read them.
@@ -273,7 +274,9 @@ func scanAt(path string, maxBytes int64, now time.Time) (Result, error) {
 		last time.Time
 		open int
 		// begun is whether a prompt, an answer or a compaction came before:
-		// a command after one isn't what the session was launched with.
+		// a command after one isn't what the session was launched with. An
+		// entry nothing labels may be a prompt, unless Claude Code marked it
+		// as its own, as it does the caveat it writes before a command.
 		begun bool
 	)
 	limit := now.Add(FutureSlack)
@@ -321,7 +324,7 @@ func scanAt(path string, maxBytes int64, now time.Time) (Result, error) {
 			if command == typedCommand || command == askedCompaction {
 				possible(Possible{At: at, Turn: -1, Command: true, Opening: command == typedCommand && res.Whole && !begun})
 			}
-			begun = begun || kind != lineOther || command != noCommand
+			begun = begun || kind != lineOther || command != noCommand || doubt && !markedLine(line)
 			if bounds {
 				last = at
 			}
@@ -482,6 +485,8 @@ const ClaimWindow = 120 * time.Second
 // much shorter than ClaimWindow, since a prompt lands within 6 seconds and a
 // claim is wrong when the prompt never reached the transcript and a person
 // typed next. A person who types within it after such a prompt is missed.
+// ownCommands uses it too: how soon after a program's entry that claimed no
+// turn a command has to be dated to be the program's own.
 const OwnPromptWindow = 30 * time.Second
 
 // Activity is when a person was last active: At with StateAt, Reason with
@@ -721,19 +726,19 @@ func MaybeNewer(res Result, a Activity, now time.Time, ledger ...Entry) time.Tim
 		settled[t.index] = !claimed[i] || own
 	}
 	limit := now.Add(FutureSlack)
-	own := ownCommands(res, limit, ledger, by)
+	ownCommand := ownCommands(res, limit, ledger, by)
 	var latest time.Time
 	for i, p := range res.Possible {
-		var passed bool
+		var ruledOut bool
 		switch {
 		case p.Command:
-			passed = p.Opening || own[i]
+			ruledOut = p.Opening || ownCommand[i]
 		case p.Turn >= 0:
-			passed = settled[p.Turn]
+			ruledOut = settled[p.Turn]
 		default:
-			passed = usable(p.At, limit)
+			ruledOut = usable(p.At, limit)
 		}
-		if passed {
+		if ruledOut {
 			continue
 		}
 		if at := p.latest(res.Modified, now); at.After(latest) {

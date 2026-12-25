@@ -2423,11 +2423,11 @@ the session down; until then the decision is `cant-tell`. niwa's own last
 prompt holds here too, so a long session is left alone for 30 minutes after
 niwa last woke it. That wait only delays the decision: the next pass decides
 again. A typed command counts here too, so the watcher can leave a long session
-alone for up to 30 minutes after one. This rule is the only place where the
-watcher looks at such a command. When niwa read the transcript whole, or found a
-person's turn or answer in the part it read, a command typed after that isn't
-counted, so a session can be decided as one nobody is in while someone has only
-typed commands.
+alone for up to 30 minutes after one. Only this rule takes such a command as a
+sign that a person may have been there. When niwa read the transcript whole, or
+found a person's turn or answer in the part it read, a command typed after that
+isn't counted, so a session can be decided as one nobody is in while someone has
+only typed commands.
 
 For a session standing on a dialog the watcher doesn't use this rule, in the
 pass or in its check right before an act: when it can't tell when a person last
