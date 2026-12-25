@@ -422,11 +422,10 @@ func (s *documentSource) Stage(ctx context.Context, sp watch.SourcePlan) (retErr
 				entry.State = watch.DocObserved
 				entry.Commit, entry.Handle = "", ""
 			} else {
-				if destroyInstanceFunc(instancePath) != nil {
-					removeLaunchSettings(instancePath)
-				}
+				_ = destroyInstanceFunc(instancePath)
 				removed = true
 			}
+			removeLaunchSettings(instancePath)
 		}
 		if err := watch.SaveDocState(s.root, s.state); err != nil && kept {
 			fmt.Fprintf(stderr, "niwa watch: warning: kept the failed stage's instance for %s:%s, but could not record the document as handled, so a later pass may stage it again: %v\n",

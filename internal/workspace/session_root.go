@@ -1,8 +1,8 @@
 package workspace
 
-// SessionRootNames are the entries at an instance's root that Claude Code, or
-// the git it runs, loads outside the sandbox for a session started there. A
-// session niwa watch stages can't write them.
+// SessionRootNames are the entries at an instance's root that Claude Code and
+// git read for a session started there. A session niwa watch stages can't
+// write them.
 var SessionRootNames = []string{".claude", "CLAUDE.md", "CLAUDE.local.md", "AGENTS.md", ".git"}
 
 // SessionPlaceholderName reports whether an empty regular file called name at

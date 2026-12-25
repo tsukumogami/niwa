@@ -31,6 +31,16 @@ func writeCorruptStagedRecord(t *testing.T, root, handle string) {
 	}
 }
 
+// makeJobsDir makes the test home's Claude Code jobs directory, so that a
+// session with no entry in it reads as deleted. Without the directory a pass
+// can't tell, and keeps the record.
+func makeJobsDir(t *testing.T) {
+	t.Helper()
+	if err := os.MkdirAll(defaultJobsDir(), 0o755); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // fakeFreshnessClient is a prFreshnessClient seam for the prune tests: it maps a
 // PR number to its current head and a "base..head" pair to an ancestry, returning
 // an inconclusive (Unknown + error) result for an unmapped compare so the
@@ -147,6 +157,7 @@ func TestPruneStagedRecords_OnReap(t *testing.T) {
 	for _, failing := range []bool{false, true} {
 		t.Run(map[bool]string{false: "succeeds", true: "fails"}[failing], func(t *testing.T) {
 			root := setupDispatchWorkspace(t)
+			makeJobsDir(t)
 			command, logPath := onReapLogCommand(t)
 			if failing {
 				command += "; exit 1"
@@ -195,6 +206,7 @@ func TestPruneStagedRecords_OnReap(t *testing.T) {
 // a failed run keeps it.
 func TestPruneStagedRecords_OnReapUsesMapping(t *testing.T) {
 	root := setupDispatchWorkspace(t)
+	makeJobsDir(t)
 	appendOnReapConfig(t, root, `command = "exit 1"`)
 	writeMapping(t, root, workspace.SessionMapping{SessionID: reapDeadSessionID, InstancePath: "/inst/gone", DispatchID: onReapDispatchID, Ephemeral: true})
 	if err := watch.SaveStagedRecord(root, watch.StagedRecord{Handle: "gone0001", Owner: "acme", Repo: "api", Number: 1, InstancePath: "/inst/gone", SessionID: reapDeadSessionID}); err != nil {
@@ -452,6 +464,7 @@ func TestPruneDocument_WaitingDraftLeftAlone(t *testing.T) {
 // decision recorded and the document still staged in documents.json.
 func TestPruneDocument_EndedDraftRemoved(t *testing.T) {
 	f := setupDecide(t)
+	makeJobsDir(t)
 	destroyed := stubDestroyAll(t)
 	command, logPath := onReapLogCommand(t)
 	appendOnReapConfig(t, f.root, fmt.Sprintf("command = %q", command))

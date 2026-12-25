@@ -273,16 +273,24 @@ credentials included. Your ordinary instances resolve env exactly as before.
 **No file in the instance holds the model credential.** niwa writes it into a
 settings file of the session's own,
 `~/.niwa/w-<key>/watch-settings/<instance>.json`, which only you can read, and
-starts the session with that file. The session can't read it (see
+starts the session with that file. The sandbox closes it to the session's
+commands (see
 [What a session can read](#what-a-session-can-read)). The staged record keeps
 the file's hash, and a wake and `niwa watch open` refuse when the file is
 missing or has changed.
 
-The file goes when the instance does, and also when niwa keeps the instance
-but its session is over. If it can't be deleted, niwa prints a warning with its
-path and carries on: delete the file by hand, since it can hold the credential.
-Each pass also deletes the files of instances that no longer exist, so one that
-a crash left behind goes with the next pass.
+The file goes when the instance does. While niwa keeps the instance the file
+stays too, unless niwa knows that the session never started or is over: when a
+launch failed, when `niwa watch discard` ended the session and then couldn't
+remove the instance, and when `niwa watch decide` stopped the session and
+recorded a decision. If the instance is still there then, niwa says that it
+deleted the file and won't start a session in that instance again.
+
+If the file can't be deleted, niwa prints a warning with its path and carries
+on: delete it by hand, since it can hold the credential. Each pass also deletes
+the files of instances that no longer exist. A launch cut short by a crash can
+leave the instance and the file behind, and they go together when `niwa reap`
+or `niwa destroy` removes the instance.
 
 Before the session starts, staging goes through every settings file in the
 instance, apart from those in the PR clone:
@@ -1171,8 +1179,8 @@ Some names at the instance's root are refused too:
   instance, so a session that could write it could make its own work pass as
   niwa's;
 - `.claude`, `CLAUDE.md`, `CLAUDE.local.md` and `AGENTS.md`, which Claude Code
-  loads into a session outside the sandbox; and
-- `.git`, which the git that Claude Code runs there would follow.
+  loads into the session; and
+- `.git`, which git reads there.
 
 niwa writes them only from its own process, outside the session. When it
 stages a session it records what the last five held, in the staged record.
@@ -1220,10 +1228,10 @@ they show.
 
 The session's other hooks still apply to a listed tool, so an approved Bash
 still can't run the `gh` commands that post a review. A document session's
-`Skill` call is refused when its arguments hold an `@`, since Claude Code can
-load a file named that way outside the sandbox. It's also refused while the instance root, the session's working
-directory or a directory between them holds an entry with the plugin's name,
-since the call could then name a skill from that folder.
+`Skill` call is refused when its arguments hold an `@`. It's also refused while
+the instance root, the session's working directory or a directory between them
+holds an entry with the plugin's name, since the call could then name a skill
+from that folder.
 
 A review that's refused a tool or a command is told to finish what it can
 without it, and to say in the draft what it couldn't do and why. If it can't
@@ -1270,7 +1278,7 @@ message names both folders. On macOS, `/System` is on the list without
 `/System/Cryptexes` leads to.
 
 The sandbox's read rules are written from the list, and the sandbox closes
-everything else to `Bash`, the one tool that opens files. A link in the
+everything else to the session's `Bash` commands. A link in the
 instance is judged by where it leads. An `allowRead` in your own Claude Code
 settings is merged in by Claude Code, so it opens that path to the session's
 `Bash` too.
@@ -2111,6 +2119,10 @@ it checks each staged record:
   keeps the instance, nothing is torn down and the next pass asks again. If
   niwa's removal rule keeps it (unpushed work in it, say), the instance
   stays, its Claude trust is withdrawn, and the record is still discarded.
+- **niwa can't read whether its session is gone.** Claude Code's jobs
+  directory is missing or can't be trusted, or the session's entry in it
+  can't be read. The record and the instance are kept, with a line saying
+  what is wrong, and the next pass looks again.
 - **Its session is live but the review is stale.** The PR was closed or
   merged, you're no longer a requested reviewer, or the head was
   force-pushed off the commit the review started from. The record and its

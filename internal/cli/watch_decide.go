@@ -392,6 +392,9 @@ func (d *decideRun) run() (*watch.DocumentDecision, error) {
 		return nil, fmt.Errorf("niwa watch decide: the decision %s is recorded, but the staged record couldn't be marked (%v); run niwa watch decide %s again to finish", dec.DecisionID, err, d.handle)
 	}
 	d.pinAndSeal(dec.Raiser)
+	// This run stopped the session, so its settings file goes now. A run that
+	// only finishes an earlier one (finish) stops nothing and leaves the file.
+	removeLaunchSettings(d.rec.InstancePath)
 	d.report(dec)
 	return dec, nil
 }

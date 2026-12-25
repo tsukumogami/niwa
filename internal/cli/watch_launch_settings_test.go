@@ -21,8 +21,8 @@ import (
 )
 
 // The settings file a watched session is launched with can hold the model
-// credential and lies outside the instance, so it has to go once no session
-// starts in the instance again, whatever became of the instance itself.
+// credential and lies outside the instance. It goes with the instance, and
+// before it only when niwa knows that the session never started or is over.
 
 // launchSettingsOf is the settings file of the instance at inst.
 func launchSettingsOf(t *testing.T, inst string) string {
@@ -44,7 +44,7 @@ func failDestroy(t *testing.T) {
 	t.Cleanup(func() { destroyInstanceFunc = prev })
 }
 
-func TestLaunchSettingsGoWithAnInstanceThatStays(t *testing.T) {
+func TestLaunchSettingsOfAnInstanceThatStays(t *testing.T) {
 	// refusedStage stages a review or a document whose launch is refused after
 	// the file was written, and returns its instance.
 	refusedStage := func(t *testing.T, stage func() error) string {
@@ -64,7 +64,79 @@ func TestLaunchSettingsGoWithAnInstanceThatStays(t *testing.T) {
 		}
 		return inst
 	}
+	// unsavedStage stages a review whose launch works and whose record can't be
+	// saved after it, and returns its instance.
+	unsavedStage := func(t *testing.T) string {
+		root, home := setupWatchCharEnv(t)
+		fakes := installWatchCharFakes(t)
+		stubWatchTrust(t, home, false)
+		prev := saveStagedRecordFunc
+		saveStagedRecordFunc = func(root string, rec watch.StagedRecord) error {
+			if len(fakes.launches) > 0 {
+				return errors.New("disk full")
+			}
+			return prev(root, rec)
+		}
+		t.Cleanup(func() { saveStagedRecordFunc = prev })
+		failDestroy(t)
+		cmd, _, _ := newWatchCharCmd()
+		if err := stageReview(cmd, root, root, "", newPullHeadServer(t), watchCharPR, reviewPlan{sandbox: true}); err == nil {
+			t.Fatal("the stage went on past a record it couldn't save")
+		}
+		if len(fakes.launches) != 1 {
+			t.Fatalf("%d launches, want one", len(fakes.launches))
+		}
+		return fakes.provisioned.path
+	}
+	// The cases whose file stays with the instance: niwa doesn't know that the
+	// session is over.
+	stays := []string{
+		"a review's rollback after its launch", "an instance the removal rule keeps", "a pass's discard",
+		"a pass that can't read a job's state", "niwa watch discard of a session that isn't listed",
+		"a decision an earlier run recorded", "a pass over a review with no session id",
+	}
 	for name, run := range map[string]func(t *testing.T) string{
+		"a review's rollback after its launch": unsavedStage,
+		"a pass that can't read a job's state": func(t *testing.T) string {
+			root, rec := staysReview(t)
+			writeTestFile(t, filepath.Join(defaultJobsDir(), rec.SessionID[:8], "state.json"), `{"cwd":`)
+			failDestroy(t)
+			prunePass(t, root)
+			return rec.InstancePath
+		},
+		"a pass over a review with no session id": func(t *testing.T) string {
+			root, rec := staysReview(t)
+			rec.SessionID = ""
+			if err := watch.SaveStagedRecord(root, rec); err != nil {
+				t.Fatal(err)
+			}
+			failDestroy(t)
+			prunePass(t, root)
+			if _, err := watch.LoadStagedRecord(root, rec.Handle); err == nil {
+				t.Error("the pass didn't discard the review, so this shows nothing")
+			}
+			return rec.InstancePath
+		},
+		"niwa watch discard of a session that isn't listed": func(t *testing.T) string {
+			_, rec, jobDir := judgeFirstReview(t)
+			mustRemoveAll(t, jobDir)
+			writeTestFile(t, launchSettingsOf(t, rec.InstancePath), `{}`)
+			failDestroy(t)
+			if out, err := runDiscard(t, "github", true, ""); err == nil {
+				t.Errorf("discard exited 0 after a failed destroy:\n%s", out)
+			}
+			return rec.InstancePath
+		},
+		"a decision an earlier run recorded": func(t *testing.T) string {
+			f := setupDecide(t)
+			writeTestFile(t, launchSettingsOf(t, f.inst), `{}`)
+			writeDecideFile(t, filepath.Join(f.store.Decided(), "stub-decision"), "0000000005 accepted")
+			if _, _, err := runDecide(t, false, decideTestHandle, "accept"); decideWord(err) != decideAlreadyDecided {
+				t.Fatalf("err = %v, want already-decided", err)
+			}
+			f.prunePass(t, false)
+			return f.inst
+		},
 		"a review's rollback": func(t *testing.T) string {
 			root, home := setupWatchCharEnv(t)
 			installWatchCharFakes(t)
@@ -147,8 +219,8 @@ func TestLaunchSettingsGoWithAnInstanceThatStays(t *testing.T) {
 			if pathGone(inst) {
 				t.Fatalf("the instance %s is gone, so this shows nothing", inst)
 			}
-			if path := launchSettingsOf(t, inst); !pathGone(path) {
-				t.Errorf("%s is still there", path)
+			if path, want := launchSettingsOf(t, inst), !slices.Contains(stays, name); pathGone(path) != want {
+				t.Errorf("%s gone = %v, want %v", path, !want, want)
 			}
 		})
 	}

@@ -1406,6 +1406,9 @@ func pruneStagedRecord(ctx context.Context, out io.Writer, root, h string, rec w
 	}
 
 	if !stagedInstanceLiveFunc(jobsDir, rec.InstancePath) {
+		if keptUnreadSession(out, h, rec) {
+			return
+		}
 		if discardStagedRecord(out, root, h, rec, "session no longer live", gate) {
 			reapDiscardedReview(onReap, root, rec)
 		}
@@ -1532,6 +1535,9 @@ func pruneStagedDocument(ctx context.Context, out io.Writer, root, h string, rec
 // pruneStagedDocument's last case). The koto store goes only with the record,
 // and the record only with the instance.
 func endStagedDocument(ctx context.Context, out io.Writer, root, h string, rec watch.StagedRecord, onReap *removalpass.OnReapStep, gate *removalpass.RemovalGate) {
+	if keptUnreadSession(out, h, rec) {
+		return
+	}
 	label := stagedLabel(rec)
 	home, store, storeOK := documentStoreFor(root, h, rec)
 	if storeOK {
@@ -1594,8 +1600,6 @@ func pruneDecidedDocument(out io.Writer, root, h string, rec watch.StagedRecord,
 			reapDiscardedReview(onReap, root, rec)
 		}
 	case watch.DecisionAccepted:
-		// Its session is over, however long the instance stays.
-		removeLaunchSettings(rec.InstancePath)
 		if _, err := os.Lstat(rec.InstancePath); err == nil || !errors.Is(err, fs.ErrNotExist) {
 			fmt.Fprintf(out, "niwa watch: kept %s (handle %s): its draft was accepted; the instance %s stays until you remove it with niwa destroy\n",
 				label, h, rec.InstancePath)
@@ -1634,7 +1638,6 @@ func discardDecidedDraft(out io.Writer, root, handle string, rec watch.StagedRec
 	}
 	if rec.InstancePath != "" {
 		if err := destroyInstanceFunc(rec.InstancePath); err != nil {
-			removeLaunchSettings(rec.InstancePath)
 			// A destroy that failed with the instance still there keeps the
 			// record, so the next pass tries again rather than forgetting it.
 			if _, lerr := os.Lstat(rec.InstancePath); !errors.Is(lerr, fs.ErrNotExist) {
@@ -1853,15 +1856,18 @@ func discardStagedRecord(out io.Writer, root, handle string, rec watch.StagedRec
 		fmt.Fprintf(out, "niwa watch: discarding %s (handle %s): %s\n",
 			stagedLabel(rec), handle, reason)
 		if rec.InstancePath != "" {
-			// A destroy that fails is left as it is for a review: the record
-			// still goes. A document session's stays while its instance does.
-			err := destroyInstanceFunc(rec.InstancePath)
-			if err != nil {
-				removeLaunchSettings(rec.InstancePath)
-			}
-			if err != nil && rec.IsDocument() {
+			// A review's record goes even when the destroy fails, so the line
+			// says what removes the instance then. A document session's record
+			// stays while its instance does. So does the session's settings
+			// file: no job entry found doesn't show that the session is over.
+			if err := destroyInstanceFunc(rec.InstancePath); err != nil {
 				if _, statErr := os.Lstat(rec.InstancePath); !errors.Is(statErr, fs.ErrNotExist) {
-					return keepDocument("its instance couldn't be removed: " + removal.ScrubEvidence(err.Error(), 400))
+					why := removal.ScrubEvidence(err.Error(), 400)
+					if rec.IsDocument() {
+						return keepDocument("its instance couldn't be removed: " + why)
+					}
+					fmt.Fprintf(out, "niwa watch: the instance %s of %s (handle %s) couldn't be removed: %s. Once that is cleared, a later niwa reap tries again, or a person runs niwa destroy %s from a terminal, at the workspace root\n",
+						rec.InstancePath, stagedLabel(rec), handle, why, filepath.Base(rec.InstancePath))
 				}
 			}
 		}
@@ -1871,6 +1877,17 @@ func discardStagedRecord(out io.Writer, root, handle string, rec watch.StagedRec
 		fmt.Fprintf(out, "niwa watch: warning: could not delete staged record %s: %v\n", handle, err)
 	}
 	return !kept
+}
+
+// keptUnreadSession reports whether Claude Code's jobs directory leaves open if
+// rec's session is over, and says why. Nothing of the record is removed then.
+func keptUnreadSession(out io.Writer, handle string, rec watch.StagedRecord) bool {
+	verdict, why := sessionlist.State("claude", rec.SessionID, defaultJobsDir(), rec.InstancePath, timeNow(), nil)
+	if verdict != sessionlist.IsUnreadable || !workspace.ValidSessionID(rec.SessionID) {
+		return false
+	}
+	fmt.Fprintf(out, "niwa watch: kept %s (handle %s): %s\n", stagedLabel(rec), handle, removal.ScrubEvidence(why, 400))
+	return true
 }
 
 // recordSessionIDs is the session ids the pre-removal command is told about
@@ -2006,7 +2023,10 @@ func stageReview(cmd *cobra.Command, root, cwd, token string, client *github.API
 	// the error so it can be named. A launch the host's setup stopped never
 	// produced a session either, so its rollback is the same, but nothing is
 	// recorded for it and nothing backs it off.
-	success := false
+	//
+	// Once the launch worked, the session's settings file stays while the
+	// instance does: the session may be running.
+	success, launched := false, false
 	defer func() {
 		if success {
 			return
@@ -2016,11 +2036,12 @@ func stageReview(cmd *cobra.Command, root, cwd, token string, client *github.API
 		isRefused := errors.As(retErr, &refused)
 		var setup *launchSetupFailedError
 		isSetup := errors.As(retErr, &setup)
+		if !launched {
+			defer removeLaunchSettings(instancePath)
+		}
 		u := rollbackUnit{InstancePath: instancePath, Liveness: removal.LivenessGone}
 		if !keptByRule(stderr, root, u) {
-			if destroyInstanceFunc(instancePath) != nil {
-				removeLaunchSettings(instancePath)
-			}
+			_ = destroyInstanceFunc(instancePath)
 			return
 		}
 		withdrawKeptReviewTrust(instancePath)
@@ -2135,6 +2156,7 @@ func stageReview(cmd *cobra.Command, root, cwd, token string, client *github.API
 		}
 		return &launchRefusedError{err: err, head: head.SHA}
 	}
+	launched = true
 
 	// Best-effort capture of the review session's resume-usable ids (Issue 5) by
 	// jobs-dir cwd correlation -- the same path `niwa dispatch` uses. The full
@@ -2241,19 +2263,32 @@ func withholdContainedSecrets(stderr io.Writer, instancePath, label string) (map
 }
 
 // removeLaunchSettings removes the settings file the session of an instance
-// was launched with, once no session will start there again. The destroy does
-// it for an instance it removes; this is for one that stays. A file that can't
-// be removed is warned about, with its path, and nothing stops for it. The
-// error is niwa's own path and the system's reason, so only control characters
-// are taken out: ScrubEvidence takes a long instance name for a secret.
+// was launched with, when that session never started or is over. The destroy
+// does it for an instance it removes; this is for one that stays. A file that
+// can't be removed is warned about, with its path, and nothing stops for it.
+// The error is niwa's own path and the system's reason, so only control
+// characters are taken out: ScrubEvidence takes a long instance name for a
+// secret.
+//
+// When a file was there and its instance still is, a line says that niwa
+// won't start a session in it again: an open and a wake refuse without it.
 func removeLaunchSettings(instancePath string) {
+	root, name := filepath.Dir(instancePath), filepath.Base(instancePath)
 	home, err := reviewHomeDir()
+	had := false
 	if err == nil {
-		err = hostdir.RemoveWatchSettings(home, filepath.Dir(instancePath), filepath.Base(instancePath))
+		_, statErr := os.Lstat(hostdir.WatchSettingsPath(home, root, name))
+		had = statErr == nil
+		err = hostdir.RemoveWatchSettings(home, root, name)
 	}
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "niwa watch: warning: couldn't remove the settings file of a session that ended: %s\n",
+		fmt.Fprintf(os.Stderr, "niwa watch: warning: couldn't remove the settings file of a session: %s\n",
 			removal.StripControls(removal.StripBidi(err.Error())))
+		return
+	}
+	if _, err := os.Lstat(instancePath); had && err == nil {
+		fmt.Fprintf(os.Stderr, "niwa watch: deleted the settings file for the session in %s; the instance is still there, but niwa won't start a session in it again\n",
+			removal.StripControls(removal.StripBidi(instancePath)))
 	}
 }
 

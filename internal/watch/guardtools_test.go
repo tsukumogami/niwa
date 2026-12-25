@@ -64,7 +64,7 @@ func TestGuardToolsAllowsOnlyTheList(t *testing.T) {
 	// A tool a search turned up, or a server's, is a name like any other.
 	refused := []string{
 		"Agent", "Task", "Skill", "Monitor", "Artifact", "LSP",
-		// These run outside the sandbox.
+		// The file tools and the ones that reach the network or a person.
 		"Read", "Glob", "Grep", "Write", "Edit", "MultiEdit", "NotebookEdit",
 		"WebFetch", "WebSearch", "CronCreate", "SendMessage", "EnterWorktree", "AskUserQuestion",
 		"mcp__github__create_issue", "ListMcpResourcesTool", "ToolAddedNextYear",
@@ -232,7 +232,7 @@ func TestGuardSkillApprovesOnlyThePluginsOwn(t *testing.T) {
 	}
 }
 
-// Claude Code loads what an "@" in a skill's arguments names, by itself.
+// Arguments with an "@" are refused wherever it stands.
 func TestGuardSkillRefusesArgumentsWithAnAt(t *testing.T) {
 	root := t.TempDir()
 	for args, want := range map[string]int{

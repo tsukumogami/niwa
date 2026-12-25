@@ -291,9 +291,8 @@ run niwa's or Claude Code's session commands: `niwa retask`, `niwa resume`,
 niwa watch: review sessions don't run session commands
 ```
 
-That deny is a string match on the command text, and a script, a variable or
-quoting tricks get around it. It catches the plain cases and is accident
-prevention. What keeps review Bash
+That deny is a string match on the command text. It catches the plain cases and
+is accident prevention, not a boundary. What keeps review Bash
 off the Claude Code daemon those commands talk to is the no-egress stanza, which
 denies all network, unix sockets included.
 

@@ -368,8 +368,8 @@ func (s KotoStore) filesystemStanza(instancePath string) map[string]any {
 // which it otherwise lets Bash write as its working directory. The instance's
 // own .niwa: its instance.json holds the managed-file hashes the removal rule
 // trusts, so a session that wrote it could make its own work pass as niwa's.
-// And workspace.SessionRootNames, which Claude Code reads and git runs with
-// outside the sandbox. When the instance path goes through a symlink, the
+// And workspace.SessionRootNames, which Claude Code and git read for a
+// session there. When the instance path goes through a symlink, the
 // resolved paths are listed too, so the deny holds whichever spelling the
 // sandbox compares. niwa writes them from its own process, outside the
 // sandbox.

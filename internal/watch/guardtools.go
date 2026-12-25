@@ -29,8 +29,7 @@ const permissionModeFlag = "--permission-mode"
 // guard-tools refuses any other name, so a tool Claude Code adds later is
 // refused until it is named here. Being on the list approves nothing: the
 // other hooks still judge the call. The tools that read and write files are
-// off it: they run outside the sandbox, so a session does its file work with
-// Bash.
+// off it, so a session does its file work with Bash.
 var sessionTools = []string{
 	"Bash",
 	"TaskCreate", "TaskGet", "TaskList", "TaskUpdate", "TodoWrite",
@@ -113,8 +112,7 @@ var skillCommandPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9-]*$`)
 
 // GuardSkillDecision judges a document session's Skill call. It approves
 // `<plugin>:<name>` for the one plugin the session was launched with, and
-// refuses every other name with exit 2, and arguments with an "@", which
-// Claude Code reads as a file to load.
+// refuses every other name with exit 2, and arguments with an "@".
 //
 // Claude Code also names a skill kept in a folder's own .claude after that
 // folder. A folder with the plugin's name would make the two alike, and the
@@ -148,7 +146,7 @@ func GuardSkillDecision(stdin io.Reader, stdout, stderr io.Writer, root, plugin 
 		return refuse("%v; denying", err)
 	}
 	if strings.Contains(in.ToolInput.Args, "@") {
-		return refuse("a skill's arguments may not contain \"@\" in this session, since Claude Code loads the file named after it. Leave it out, and read the file with a command")
+		return refuse("a skill's arguments may not contain \"@\" in this session. Leave it out, and read the file with a command")
 	}
 	name, ok := strings.CutPrefix(in.ToolInput.Skill, plugin+":")
 	if !ok || !skillCommandPattern.MatchString(name) {

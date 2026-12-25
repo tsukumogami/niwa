@@ -131,8 +131,7 @@ const mcpDenyMessage = "niwa watch: review sessions don't call MCP tools"
 // (niwa retask, resume or dispatch; claude --resume, -r, attach, stop or rm).
 // Keep it stable: tests and docs quote it verbatim.
 //
-// The deny behind it is a string match on the command text. A script, a variable
-// or quoting tricks get around it, so it is a second line that catches the plain
+// The deny behind it is a string match on the command text, a line for the plain
 // cases, never a boundary. What keeps a sandboxed review's Bash off the Claude Code
 // daemon is the OS sandbox denying all network, unix sockets included (see
 // noEgressSandboxStanza).
@@ -374,8 +373,8 @@ func sessionCommandDenyCommand() string {
 // exits 2 with sessionCommandDenyMessage on stderr; unreadable or unparseable
 // input and a missing niwa binary block too.
 //
-// It is a string match on the command text, not a boundary: a script, a variable
-// or quoting tricks get around it. It supplements the OS sandbox, whose denial of
+// It is a string match on the command text that catches the plain cases, not a
+// boundary. It supplements the OS sandbox, whose denial of
 // all network, unix sockets included, is what keeps a sandboxed review's Bash off
 // the Claude Code daemon those commands talk to. With watch_sandbox = off it is
 // accident prevention only, like the post-guard.
@@ -1228,8 +1227,8 @@ func preToolUseHasHook(preToolUse []any, matcher, command string) bool {
 const settingsDigestVersion = 1
 
 // CheckSessionRoot refuses an instance where one of
-// workspace.SessionRootNames, in any letter case, is a link: Claude Code
-// follows it outside the sandbox, to wherever it leads. The error names the
+// workspace.SessionRootNames, in any letter case, is a link, since what it
+// leads to isn't what niwa staged. The error names the
 // entry. A link put there after staging shows in ReviewSettingsDigest too;
 // this also finds one that was there at the stage or has another letter case.
 func CheckSessionRoot(instancePath string) error {
