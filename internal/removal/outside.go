@@ -39,9 +39,11 @@ var storeTemp = regexp.MustCompile(`^(launch-settings\.json|dispatch-retain)\.[0
 // without a write to count as one a kill left. The ten minutes are there for
 // niwa authority change: it writes the authority record under the record's own
 // lock and not the instance's, so nothing else stops a pass from judging a
-// stopped session's folder during that write. ComposeLaunch writes the
-// settings file without the instance's lock too, but there the registration's
-// hold keeps the folder. The hold itself is written under the lock.
+// stopped session's folder during that write. A dispatch and a watch write that
+// record without the instance's lock too, but in an instance they made moments
+// before, which no pass takes that soon. Resume and reset put it back under the
+// lock. ComposeLaunch writes the settings file without the lock, but there the
+// registration's hold keeps the folder. The hold itself is written under it.
 const storeTempAge = 10 * time.Minute
 
 // storeTempLeft reports whether d, an entry named name directly under an
@@ -68,7 +70,9 @@ func niwaGeneratedName(name string) bool {
 // instance's .niwa directory: its state and records, the plugin and
 // marketplace trees it links there, its locks and spill files, the retire
 // mark, the unit record and the discard record. Anything else found there is
-// unique, like any other loose file. A discard record is niwa's whoever wrote
+// unique, like any other loose file, unless checkOutside knows it by its name:
+// a state file's temp file, a temp file storeTempLeft accepts, what a detached
+// dispatch captured (dispatchCapture), or a pid record. A discard record is niwa's whoever wrote
 // it: what it releases is its reader's question. The mark is niwa's record of
 // an answer, not work: whether it counts is the mark reader's question, and a
 // unit holding one is no less disposable for it. The unit record is the

@@ -43,8 +43,8 @@ func applierCallers(t *testing.T, method string) map[string]string {
 }
 
 // The paths that provision an instance for niwa create, the SessionStart
-// hook and dispatch (and watch, the reaper and resume, which share the
-// hook's provisioner) create with zero options: niwa create through Create,
+// hook and dispatch (and watch and resume, which share the hook's
+// provisioner) create with zero options: niwa create through Create,
 // the others through provision.Instance, whose Create options only the library
 // sets. Of the commands, only niwa workspace make passes options.
 func TestProvisioningGoesThroughCreateWithZeroOptions(t *testing.T) {

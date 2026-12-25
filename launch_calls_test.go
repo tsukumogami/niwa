@@ -712,6 +712,57 @@ func changed(before, after map[string]fileState) []string {
 	return paths
 }
 
+// No refusal of RegisterSession or ComposeLaunch repeats the task or a
+// variable's value, though both calls hold them.
+func TestRefusalsHoldNoPlantedValue(t *testing.T) {
+	w := launchHere(t, recordedKind{name: "skips"})
+	w.task = "planted-task\n" + launchTask
+	must(t, os.Setenv("THEIRS", "planted-variable"))
+	inst := w.prepare(t)
+	const other = "88888888-8888-4888-8888-888888888888"
+	refused := func(call, want string, f func() error) {
+		t.Helper()
+		var err error
+		quietly(t, func() { err = f() })
+		if err == nil {
+			t.Fatalf("%s wasn't refused with %s", call, want)
+		}
+		if reason := reasonOf(t, call, err); reason != want {
+			t.Errorf("%s: the reason is %s, want %s: %v", call, reason, want, err)
+		}
+		if strings.Contains(err.Error(), "planted-") {
+			t.Errorf("%s: the %s message holds the task or a variable's value: %v", call, want, err)
+		}
+	}
+	register := func(id string, h niwa.Holder) func() error {
+		return func() error {
+			_, err := niwa.RegisterSession(t.Context(), inst, niwa.RegisterOptions{SessionID: id, Holder: h})
+			return err
+		}
+	}
+	refused("RegisterSession", "session-id-invalid", register("not-an-id", example))
+	refused("RegisterSession", "holder-name-invalid", register(heldSession, niwa.Holder{Program: "a host", CopyID: "1"}))
+	release, err := launchreg.Lock(inst.Path, "destroy")
+	must(t, err)
+	refused("RegisterSession", "instance-locked", register(heldSession, example))
+	release()
+
+	reg, err := niwa.RegisterSession(t.Context(), inst, niwa.RegisterOptions{SessionID: heldSession, Holder: example})
+	must(t, err)
+	refused("RegisterSession", "session-id-in-use", register(heldSession, niwa.Holder{Program: example.Program, CopyID: "copy-2"}))
+	refused("RegisterSession", "instance-in-use", register(other, example))
+	compose := func(reg *niwa.Registration) func() error {
+		return func() error {
+			_, err := niwa.ComposeLaunch(t.Context(), reg)
+			return err
+		}
+	}
+	refused("ComposeLaunch", "session-not-registered", compose(nil))
+	must(t, os.Rename(inst.Path, inst.Path+"-moved"))
+	refused("ComposeLaunch", "instance-gone", compose(reg))
+	refused("RegisterSession", "instance-gone", register(heldSession, example))
+}
+
 // While another command holds the instance's lock a registration is refused and
 // writes nothing. Once the lock is free, the same call registers.
 func TestRegisterSessionLocked(t *testing.T) {

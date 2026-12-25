@@ -1556,6 +1556,24 @@ trimmed, and that includes a unit kept because an agent's session records
 can't be found, such as when `CLAUDE_CONFIG_DIR` or `CODEX_HOME` is set to a
 relative path.
 
+### An instance a program holds
+
+A program that starts the session itself, through niwa's Go library, registers it
+with a hold. Four things on disk belong to that:
+
+- `.niwa/dispatch-retain` in the instance is the hold. While it's there no reap
+  takes the instance.
+- `.niwa/launch-settings.json` in the instance is the settings document the
+  session is started with. niwa wrote it, so it keeps nothing.
+- `<workspace root>/.niwa-launch/holders/<session id>.json` names the program and
+  the copy of it that registered the session, for a person to read.
+- `<workspace root>/.niwa-launch/hook-niwa/` holds a link to the niwa program the
+  instance's hooks run.
+
+Only a person ends a hold, by deleting `.niwa/dispatch-retain`.
+[Who ends a hold](library.md#who-ends-a-hold) says what each stop of the program
+leaves and what takes it.
+
 ### Counting paths as unique work
 
 `[[session.removal.disposable]]` and `[[session.removal.unique]]` take the same

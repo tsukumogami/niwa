@@ -727,7 +727,7 @@ word.
 | `holder-name-invalid` | register | `Holder.Program` or `Holder.CopyID` has a character or a length niwa doesn't take |
 | `session-id-in-use` | register | another instance, holder, session or conversation has the id |
 | `instance-in-use` | register | another session is registered for the instance |
-| `state-unknown` | register, resume | niwa can't tell whether a conversation has the id. From register also: it can't read the instance's own state or one of its session records |
+| `state-unknown` | register, resume | niwa can't tell whether a conversation has the id. From register also: it can't read the instance's own state, or one of its records of the session id |
 | `instance-locked` | register, resume | another niwa command holds the instance's lock, a registration or a removal among them |
 | `instance-gone` | register, compose, resume | the folder isn't there, isn't the one that was prepared, or is only part of it: its state file is missing, or says the instance is half made or half removed |
 | `session-not-registered` | compose, resume | no registration of the session for this folder was finished |
@@ -752,7 +752,10 @@ After a refused or failed registration the same instance can be registered again
 unless the reason is `instance-gone`. That one can't be put right: a program can't
 repair the instance, so it prepares a new one with `PrepareInstance` and registers
 that. An instance is gone in this sense when a removal of it has begun, even if the
-removal stopped part of the way and left most of the folder. Registering the same
+removal stopped part of the way and left most of the folder. When the registration
+was cut short before that removal, some of its records can outlive it: once the
+folder no longer says which instance it was, niwa leaves them, and the session id
+stays in use. Register the new instance under a new id then. Registering the same
 session, instance and holder twice gives the same registration.
 
 When a program niwa ran failed, such as `git`, the error is also a

@@ -93,8 +93,8 @@ func Register(h Held) (Held, error) {
 
 	// Every command that can change a prepared instance's state holds this lock
 	// meanwhile, so what is read here stays true until the last write. The
-	// removals that take no lock, a dispatch's rollback and watch's discard of
-	// a decided draft, are of instances those commands made themselves.
+	// removals that take no lock, a dispatch's rollback and watch's of a stage
+	// that failed, are of instances those commands made moments before.
 	if _, err := whole(h.Instance); err != nil {
 		return Held{}, h.unusable(err)
 	}
