@@ -336,7 +336,14 @@ func DecodeClaudeRows(out []byte) ([]ClaudeSessionRow, error) {
 // worktree, that refusal stands and is reported, rather than niwa
 // overriding it. A call that exits non-zero or times out returns an error
 // with Claude Code's message, and the caller keeps what it would have
-// removed.
+// removed. A call that reports success is checked: it returns a
+// *JobDirLeftError when the session's job directory is still there. Every
+// caller gets that error, since none may report a plain removal then.
+// Cleanup, destroy and the pass go on to remove the directory themselves
+// (JobDirFinisher). Watch discard, retask and resume don't. Watch discard
+// treats it as a removal that failed, although the agent's entry is gone.
+// Retask and resume count the session as removed once Claude Code no longer
+// lists it, and name the directory for a person to delete.
 func RealRemoveClaudeSession(ctx context.Context, id string) (string, error) {
 	cc := ClaudeCallsFrom(ctx)
 	if cc == nil {
@@ -358,6 +365,7 @@ func RealRemoveClaudeSession(ctx context.Context, id string) (string, error) {
 	if err := cc.Vet(ctx, row.SessionID, id); err != nil {
 		return "", err
 	}
+	callCtx := ctx
 	ctx, cancel := context.WithTimeout(ctx, ClaudeRemoveTimeout)
 	defer cancel()
 	cmd, err := cc.command(ctx, "rm", id)
@@ -371,6 +379,11 @@ func RealRemoveClaudeSession(ctx context.Context, id string) (string, error) {
 			msg = fmt.Sprintf("timed out after %s", ClaudeRemoveTimeout)
 		}
 		return string(out), fmt.Errorf("Claude Code's removal of session %s: %s", id, msg)
+	}
+	if err := jobDirLeft(callCtx, cc.JobsRoot, row); err != nil {
+		// Without Claude Code's output: it says removed, and a caller that
+		// prints its first line would leave out the directory err names.
+		return "", err
 	}
 	return string(out), nil
 }
@@ -502,6 +515,10 @@ func RemedySentence(r string) string {
 // the vet found something, could-not-check when it couldn't finish or the
 // jobs root couldn't be listed after it.
 func VetAnswer(err error) string {
+	var kept *JobDirKeptError
+	if errors.As(err, &kept) {
+		return kept.Answer
+	}
 	var unlisted *JobsRootUnlistedError
 	if errors.As(err, &unlisted) || removal.VetClass(err) == removal.KeepCouldNotCheck {
 		return clidoc.AnswerCouldNotCheck

@@ -71,6 +71,38 @@ func TestEvaluateKeepsAGitDirectoryInAnotherCaseNestedInAClone(t *testing.T) {
 	wantVariantKeep(t, Evaluate(context.Background(), f.unit(), f.policy(t)), "tools/app/vendor/lib/.GIT")
 }
 
+// A path the walk can't read doesn't hide a .GIT entry, nor the entry the
+// path, whichever the walk meets first: the unit is kept on both.
+func TestEvaluateKeepsOnAnUnreadablePathAndAGitEntryInAnotherCase(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root can read any directory")
+	}
+	// The walk goes in name order, and the entry is in tools/app.
+	for name, dir := range map[string]string{
+		"the unreadable path first": "tools/aaa",
+		"the .GIT entry first":      "tools/zzz",
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t)
+			locked := filepath.Join(f.instance, filepath.FromSlash(dir))
+			if err := os.Mkdir(locked, 0); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = os.Chmod(locked, 0o755) })
+			removaltest.RespellGit(t, f.clone)
+
+			v := Evaluate(context.Background(), f.unit(), f.policy(t))
+			wantVariantKeep(t, v, "tools/app/.GIT")
+			unreadable := "unreadable: " + dir + ": permission denied"
+			if !slices.ContainsFunc(v.Checks, func(c Check) bool {
+				return c.Name == CheckRepository && c.Evidence == unreadable
+			}) {
+				t.Fatalf("no repository keep %q; checks %+v", unreadable, v.Checks)
+			}
+		})
+	}
+}
+
 // On a disk that ignores letter case a lookup of .git finds .GIT. The walk
 // sorts the entry by the name its listing returns, so the variant still
 // keeps.

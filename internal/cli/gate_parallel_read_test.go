@@ -4,7 +4,6 @@ import (
 	"slices"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/tsukumogami/niwa/internal/authority"
 	"github.com/tsukumogami/niwa/internal/gate"
@@ -165,11 +164,6 @@ func TestGateParallelReadsEveryLiteralInput(t *testing.T) {
 	} {
 		wantVerdict(t, c, bash(t, inst, showSessionA, c, "bypassPermissions"), gate.VerdictNone)
 	}
-	// What's checked is the reason, not the time: a slow host under -race
-	// gets longer than the gate's own limit.
-	prev := gateWatchdog
-	gateWatchdog = time.Minute
-	t.Cleanup(func() { gateWatchdog = prev })
 	in := strings.Join(parallelNames(512), " ")
 	for _, opt := range []string{"", "-q "} {
 		over := "parallel " + opt + "cp x {} ::: " + in + " .niwa/workspace.toml"

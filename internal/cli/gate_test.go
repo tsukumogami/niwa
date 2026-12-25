@@ -27,7 +27,9 @@ import (
 // home niwa's state uses and the agent's record home in a temporary
 // directory; PATH holding one empty directory, so no koto (and no gh or git)
 // can be found; KOTO_HOME and $HOME/.koto present but unreadable; and no
-// dispatch variable. It returns the home. It skips when run as root, since
+// dispatch variable. The gate's watchdog is a minute, so a busy machine can't
+// turn a verdict into a timeout; a test about the watchdog itself sets its
+// own after this call. It returns the home. It skips when run as root, since
 // root reads a mode-000 directory anyway.
 func gateTestEnv(t *testing.T) string {
 	t.Helper()
@@ -60,6 +62,9 @@ func gateTestEnv(t *testing.T) string {
 	t.Setenv("NIWA_BIN", "")
 	t.Setenv("CLAUDE_CONFIG_DIR", "")
 	t.Setenv("CLAUDE_CODE_SESSION_ID", "")
+	prevWatchdog := gateWatchdog
+	gateWatchdog = time.Minute
+	t.Cleanup(func() { gateWatchdog = prevWatchdog })
 	prevHome, prevRecords := enginebase.HomeDir, removalpass.CallerRecordsHome
 	enginebase.HomeDir = func() string { return home }
 	removalpass.CallerRecordsHome = func() string { return home }

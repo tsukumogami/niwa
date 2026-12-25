@@ -746,13 +746,21 @@ Each `records` entry:
 
 | Field | Value |
 |---|---|
-| `name` | `agent-entry`, `instance`, `session-record`, `launch-record`, `lineage`, `authority` or `transcript` |
+| `name` | `agent-entry`, `instance`, `session-record`, `launch-record`, `lineage`, `authority` or `transcript`, and `job-directory` (see below) |
 | `outcome` | `removed`, `already-gone`, `not-applicable` (the agent keeps no entry of its own), `kept`, and in a `cleanup-incomplete` refusal also `failed` or `not-attempted` |
 | `reason` | Why a record was kept or failed; present for those outcomes |
 
 Cleanup keeps the launch record, the lineage entry, its authority copy and the
 transcript, and always lists each as `kept`, even when the session has no such
 record: `kept` means cleanup left it alone, not that it exists.
+
+`job-directory` is there only when the session's job directory was still on
+disk with its agent entry gone, so that cleanup had to remove it itself: because
+`claude rm` reported success and left it, or because the entry went before
+cleanup ran. It is `removed`, or in a `cleanup-incomplete` refusal `failed` or
+`not-attempted`. It is `failed` too when the jobs directory couldn't be read after
+`claude rm`, so that cleanup can't tell whether the directory is gone. Usually Claude Code
+deletes the directory with the entry, and the record isn't listed.
 
 A review `niwa watch` staged refuses with `not-dispatched`, and the `detail`
 names the `niwa watch discard` command that removes it. A review whose staged
@@ -838,6 +846,16 @@ and the session record is kept (`not-attempted`) for a later reap. Under `--disc
 work only once the instance's removal has started. An agent entry cleanup had
 nothing to remove for reports its own outcome, `already-gone` or
 `not-applicable`, whichever step failed.
+
+`claude rm` can report success and still leave the session's job directory on
+disk. Cleanup looks for it afterwards, for up to three seconds. One that is still
+there it removes itself, after listing the sessions again and vetting and judging
+the directory again. A directory whose agent entry was gone before cleanup ran is
+vetted and judged with the instance and removed the same way. Success means the
+directory is gone too. When it can't go, cleanup stops before the instance: the
+`detail` names the directory and says why, `job-directory` is `failed`, and the
+instance and the session record are `not-attempted`, since they lead to what is
+left. Running the same command again finishes it.
 
 `claude rm` keeps a session's entry while the worktree path Claude Code
 recorded for the session still exists, and for a dispatched worker that path
@@ -1359,7 +1377,7 @@ Each check:
 
 | Field | Value |
 |---|---|
-| `check` | The check that keeps the unit: `liveness`, `hold`, `records`, `repository`, `outside`, `named files`, or one of the five the removal question adds: `gate` (the workspace's before_remove command refused, or never answered: it timed out, was ended by a signal, couldn't be found or run, or ran out of the pass's time), `session` (a running Claude Code session of the instance, a session listing that couldn't be read, or a damaged session record that may name the instance when no readable one does), `forge` (a branch whose pull request merged or closed without its commits landing, or whose result couldn't be verified), `scan` (any other finding of the instance scan or of a linked worktree) and `lock` (another niwa command holds the instance's lock) |
+| `check` | The check that keeps the unit: `liveness`, `hold`, `records`, `repository`, `outside`, `named files`, or one of the five the removal question adds: `gate` (the workspace's before_remove command refused, or never answered: it timed out, was ended by a signal, couldn't be found or run, wasn't started because a secret it lists has no value, or ran out of the pass's time), `session` (a running Claude Code session of the instance, a session listing that couldn't be read, or a damaged session record that may name the instance when no readable one does), `forge` (a branch whose pull request merged or closed without its commits landing, or whose result couldn't be verified), `scan` (any other finding of the instance scan or of a linked worktree) and `lock` (another niwa command holds the instance's lock) |
 | `answer` | `held` for a check that found something, `could-not-check` for one that couldn't run. The unit's `removal_answer` combines them: `held` when any check is `held` |
 | `paths` | The paths it names, relative to the instance; `job:` starts a path in the unit's job directory |
 | `items` | For a `scan` or `forge` check, what it found, one object each, built from the scan's own findings and never from `evidence`. `items` is the per-finding record and `paths` only the check's repository list, so act on `items`: `repo` (the repository or linked worktree directory in the instance, the same value as in `paths`), `kind` (one of the item kinds below) and `branch` (left out when the finding has none). Left out of every other check |
@@ -2055,10 +2073,10 @@ match (`not-confirmed`). A lock another command holds past the wait is
 | `request` | What you asked for, as you gave it, with the keys listed below. Always an object; a value niwa can't print safely is left out |
 | `reason` | A word from the closed set below |
 | `detail` | Human text; not part of the contract |
-| `losses` | `unpushed-work`: what a cleanup or a destroy would lose, in the `losses` shape above. `cleanup-incomplete` under `--discard-unpushed`, once the removal of the worktrees and the instance directory has started: the unpushed work the scan found, which may already be gone |
+| `losses` | `unpushed-work`: what a cleanup or a destroy would lose, in the `losses` shape above. `cleanup-incomplete` under `--discard-unpushed`, once the removal of the worktrees and the instance directory has started: the unpushed work the scan found, which may already be gone. `copy-kept`, and a `copy-left` that also kept a copy: what the kept session's job directory holds, as losses of kind `held` |
 | `records` | `cleanup-incomplete`: what happened to each record, in the `records` shape above |
-| `removal_answer` | `unpushed-work` and `check-failed`: `held` when the instance holds named items, `could-not-check` when it was kept only because a check couldn't run |
-| `checks` | `unpushed-work` and `check-failed`: one entry for each check that couldn't run, with `check` (what was checked), `attempted` (what niwa tried) and `reason` (why it didn't finish). A check that couldn't run is never listed in `losses` as unpushed work |
+| `removal_answer` | `unpushed-work` and `check-failed`: `held` when the instance holds named items, `could-not-check` when it was kept only because a check couldn't run. `copy-kept`, and a `copy-left` that also kept a copy: the same for the kept session |
+| `checks` | `unpushed-work`, `check-failed`, `copy-kept`, and a `copy-left` that also kept a copy: one entry for each check that couldn't run, with `check` (what was checked), `attempted` (what niwa tried) and `reason` (why it didn't finish). A check that couldn't run is never listed in `losses` as unpushed work |
 | `blockers` | Every refusal `niwa cleanup` gives before it removes anything: one entry for each thing that blocks the cleanup, in the order found, also when there is only one. Each has `reason` (a word from the closed set; the first entry's is the document's `reason`), `detail` (human text: what was found and what clears it) and, for `instance-in-use`, `processes`: one entry per process with `pid` and `command`, the program's name and its first argument up to a space, `:`, `=`, `,` or `;` or a full-width or small form of one (a bare argument is shown whole), left out when niwa can't read it. `losses`, `checks` and `removal_answer` cover all the entries together, so a `session-running` document can carry the `losses` of an `unpushed-work` entry |
 | `not_checked` | The same refusals: one entry for each check cleanup couldn't make, with `check` (what it would have checked) and `reason` (what kept it from being made), both human text. Left out when every check was made. Clearing every blocker doesn't promise that a check named here will pass |
 | `root` | `not-workspace-root`: the root of the workspace the folder is inside |
@@ -2144,12 +2162,21 @@ These hold for every refusal. Some details do carry text niwa didn't write:
 - A `copy-left` refusal from retask whose `claude rm` failed quotes the first
   line of Claude Code's message, with anything shaped like a credential
   masked and the line cut at 400 characters.
+- A `copy-kept` refusal, and a `copy-left` one that also kept a copy, names
+  what the kept session's job directory holds: the paths and branch names git
+  reports there, with anything shaped like a credential masked and each text
+  cut at 400 characters.
+- When `claude rm` removed a copy, or a job resume took back, and left its job
+  directory, the refusal names that directory for a person to delete. Retask's
+  reason is then `copy-started`, as for any removed copy, or `copy-kept` or
+  `copy-left` when another copy is still there. Resume's reason is the one it
+  gives for a job it removed.
 - A `state-unknown` refusal from retask for a session Claude Code reports in a
   status retask doesn't act on quotes that status, with control characters
   removed and cut at 40 characters.
 - A `removal-gate` refusal from cleanup quotes the reason the workspace's
   before-removal gate stated, with escape sequences, control characters and
-  anything shaped like a credential removed, cut at 300 bytes.
+  anything shaped like a credential removed, cut at 2400 bytes.
 - An `instance-in-use` refusal from cleanup names each process by its
   program's name and first argument, which whoever started it chose, with
   invisible characters, leading combining marks and anything shaped like a
@@ -2184,9 +2211,11 @@ These hold for every refusal. Some details do carry text niwa didn't write:
   or `failed` when the workspace configuration or the global config won't
   load or carries a bad dispatch mode or authority key, and cleanup's
   `removal-gate` when it can't read the workspace's before-removal gate
-  setting (no gate ran then; the message is scrubbed and cut at 300 bytes as
-  a gate's reason is). Workspace check's warning that registry names were
-  left out quotes the same message.
+  setting (no gate ran then; the configuration's path and the message are
+  scrubbed and each cut at 400 bytes). Workspace check's warning that
+  registry names were left out quotes the same message. `removal-gate` is the
+  exception for a workspace configuration that doesn't parse: it gives only the
+  file and the line, never the parser's message.
 
 A short id Claude Code lists is quoted only when it passes niwa's own check;
 retask and stop leave out one that fails it. Ids niwa checks before it uses
@@ -2308,10 +2337,13 @@ removes the job it just launched, puts back the session record it replaced,
 leaves the launch record on the recorded id, and exits non-zero with a
 refusal that says so. Before the stop it checks that Claude Code lists the
 new id under the short id the capture returned, and stops nothing when it
-doesn't. When the job can't be stopped and removed, the refusal says it was
-left running and gives the `claude stop` and `claude rm` lines that finish
-the job. The session can then be resumed again under the recorded id. The
-hold moves after the session record, and a hold that can't move only warns,
+doesn't. When the job can't be stopped and removed, the refusal says whether it
+was left running or was stopped but not removed, and names the short id a
+person needs to finish the job in Claude Code. When the job was stopped but its job directory, which the removal
+would delete, holds unsaved work or can't be checked for it, resume leaves the
+job there and refuses with `copy-kept`; `losses`, `removal_answer` and
+`checks` say what was found. The session can then be resumed again under the
+recorded id, once the job is removed. The hold moves after the session record, and a hold that can't move only warns,
 since resume reads it under either id.
 After a re-key nothing resolves the
 old id: the re-key rewrote the launch record and dropped the old session
@@ -2569,6 +2601,7 @@ the state words `niwa retask` already prints in its refusal line, unchanged.
 | `settle-timeout` | retask, stop | The stop didn't take effect, or the job state didn't read done or stopped, within the settle bound |
 | `copy-started` | retask | Claude Code started a copy instead of continuing the session; retask removed the copy |
 | `copy-left` | retask | Claude Code started a copy and retask couldn't remove it |
+| `copy-kept` | retask, resume | retask stopped a copy Claude Code started, or resume a job it couldn't finish re-keying, and left it in place, because the job directory its removal would delete holds unsaved work or couldn't be checked for it |
 | `wake-unconfirmed` | retask | The wake ran but the listing never showed the same session running |
 | `woke-with-drift` | retask | The wake continued the session, but its saved options now differ from the launch record |
 | `usage` | every command | The command line is wrong: a missing, empty or extra argument, an argument that starts with a dash, an unknown flag or one whose value is missing or empty, or a prompt retask or resume can't pass on |
@@ -2675,7 +2708,7 @@ words. Which one isn't part of the contract.
 
 ## Removal answers by reason
 
-A refusal that keeps an instance carries `removal_answer` (see [niwa.refusal/v1](#niwarefusalv1)). This table gives the answer each reason that keeps an instance stands for. `held` means named items are held; `could-not-check` means a named check couldn't run, so nothing was found and a retry is the way out. The answer of `removal-gate` depends on the case: `held` when the gate refused with a reason, `could-not-check` when it timed out or its setting couldn't be read. So does the answer of `state-unknown`: `held` when cleanup's check of the session's job directory found a link or a directory other accounts can write to, and `could-not-check` when a check couldn't finish. A path that holds no instance state carries no answer, since nothing was found there.
+A refusal that keeps an instance carries `removal_answer` (see [niwa.refusal/v1](#niwarefusalv1)). This table gives the answer each reason that keeps an instance stands for. `held` means named items are held; `could-not-check` means a named check couldn't run, so nothing was found and a retry is the way out. The answer of `removal-gate` depends on the case: `held` when the gate refused with a reason, `could-not-check` when it timed out, wasn't started because a secret it lists has no value (the detail names the keys and why), or its setting couldn't be read. So does the answer of `state-unknown`: `held` when cleanup's check of the session's job directory found a link or a directory other accounts can write to, and `could-not-check` when a check couldn't finish. A path that holds no instance state carries no answer, since nothing was found there.
 
 | Reason | Answer |
 |---|---|

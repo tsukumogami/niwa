@@ -96,7 +96,7 @@ func (a *PassActor) trimUnit(name, instance string, v removal.Verdict) int {
 			continue
 		}
 		fmt.Fprintf(a.Out, "niwa: kept build tree %s in %s: %s: %s\n",
-			removal.ScrubEvidence(tree, 200), removal.ScrubEvidence(name, 80), KeptWord(answer), removal.ScrubEvidence(reason, 300))
+			removal.ScrubEvidence(tree, 200), removal.ScrubEvidence(name, 80), KeptWord(answer), removal.ScrubEvidence(reason, GateReasonMax))
 	}
 	return n
 }
