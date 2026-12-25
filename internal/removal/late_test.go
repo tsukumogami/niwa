@@ -217,20 +217,32 @@ func TestLookAgainByHandWithoutTheJobDirectory(t *testing.T) {
 }
 
 // Checks has every difference once: the loose paths in one check, each other
-// find in its own, and a failed read as a check that couldn't run.
+// find in its own under the check that found it, and a failed read as a check
+// that couldn't run.
 func TestLateWorkChecks(t *testing.T) {
 	if got := (LateWork{}).Checks(); len(got) != 0 {
 		t.Errorf("checks %+v for nothing; want none", got)
 	}
+	commit := lateFind{check: CheckRepository, text: "late: 1 commit"}
 	l := LateWork{
-		found:  []string{"a.txt", "late: 1 commit", "b.txt"},
-		loose:  []string{"a.txt", "b.txt"},
-		failed: []string{"shut: permission denied"},
+		found: []lateFind{
+			{check: CheckOutside, text: "a.txt", loose: true},
+			commit,
+			{check: CheckHold, text: "a hold"},
+			commit,
+			{check: CheckOutside, text: "b.txt", loose: true},
+		},
+		failed: []lateFind{
+			{check: CheckOutside, text: "shut: permission denied"},
+			{check: CheckRecords, text: "keep.json: permission denied"},
+		},
 	}
 	want := []Check{
 		{Name: CheckOutside, Class: KeepHeld, Paths: []string{"a.txt", "b.txt"}, Evidence: "changed during the pass: a.txt, b.txt"},
 		{Name: CheckRepository, Class: KeepHeld, Evidence: "changed during the pass: late: 1 commit"},
+		{Name: CheckHold, Class: KeepHeld, Evidence: "changed during the pass: a hold"},
 		{Name: CheckOutside, Class: KeepCouldNotCheck, Evidence: "changed during the pass: shut: permission denied"},
+		{Name: CheckRecords, Class: KeepCouldNotCheck, Evidence: "changed during the pass: keep.json: permission denied"},
 	}
 	if got := l.Checks(); !reflect.DeepEqual(got, want) {
 		t.Errorf("checks %+v; want %+v", got, want)

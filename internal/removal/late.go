@@ -19,51 +19,70 @@ import (
 // LateWork is what a second look found that the verdict before it didn't
 // have. The zero value is nothing.
 type LateWork struct {
-	// found names each thing that arrived, failed each read that couldn't be
+	// found is each thing that arrived, failed each read that couldn't be
 	// made.
-	found, failed []string
-	// loose are the ones of found that are paths outside every repository.
-	loose []string
+	found, failed []lateFind
 	// Released and LetGo are what the rule let go in a repository that
 	// arrived, for the removal record, as the verdict's own are.
 	Released []release.Release
 	LetGo    []release.LetGo
 }
 
+// lateFind is one thing a second look found or couldn't read.
+type lateFind struct {
+	// check is the check that found it, which a refusal's next step and a
+	// removal record go by.
+	check CheckName
+	// text names it: a path outside every repository when loose is set, the
+	// check's evidence otherwise.
+	text  string
+	loose bool
+}
+
+// texts are the distinct texts of finds, in order.
+func texts(finds []lateFind) []string {
+	var out []string
+	for _, f := range finds {
+		out = append(out, f.text)
+	}
+	return dedupe(out)
+}
+
 // Differences returns what keeps the instance, in the shape the comparison of
 // two snapshots has: every difference, and the ones among them that are a
 // read that failed. Both are empty when nothing arrived.
 func (l LateWork) Differences() (diffs, unread []string) {
-	diffs = dedupe(append(append([]string(nil), l.found...), l.failed...))
-	return diffs, dedupe(l.failed)
+	unread = texts(l.failed)
+	return dedupe(append(texts(l.found), unread...)), unread
 }
-
-// lateEvidence starts the evidence of each check Checks returns, the words the
-// pass's own kept line has for a change.
-const lateEvidence = "changed during the pass: "
 
 // Checks returns the same differences as the rule's checks, for a person's
 // own command, which refuses with checks and records the ones a flag waives:
 // one for the paths outside every repository, then one for each other
-// difference. It is empty when nothing arrived.
+// difference, under the name of the check that found it. It is empty when
+// nothing arrived.
 func (l LateWork) Checks() []Check {
-	var out []Check
-	loose := map[string]bool{}
-	if paths := dedupe(l.loose); len(paths) > 0 {
-		for _, p := range paths {
-			loose[p] = true
+	var paths []string
+	var rest []Check
+	seen := map[lateFind]bool{}
+	add := func(finds []lateFind, class KeepClass) {
+		for _, f := range finds {
+			switch {
+			case seen[f]:
+			case f.loose:
+				paths = append(paths, f.text)
+			default:
+				rest = append(rest, Check{Name: f.check, Class: class, Evidence: changedDuringThePass + f.text})
+			}
+			seen[f] = true
 		}
-		out = append(out, Check{Name: CheckOutside, Class: KeepHeld, Paths: paths, Evidence: lateEvidence + nameSome(paths)})
 	}
-	for _, d := range dedupe(l.found) {
-		if !loose[d] {
-			out = append(out, Check{Name: CheckRepository, Class: KeepHeld, Evidence: lateEvidence + d})
-		}
+	add(l.found, KeepHeld)
+	add(l.failed, KeepCouldNotCheck)
+	if len(paths) == 0 {
+		return rest
 	}
-	for _, d := range dedupe(l.failed) {
-		out = append(out, Check{Name: CheckOutside, Class: KeepCouldNotCheck, Evidence: lateEvidence + d})
-	}
-	return out
+	return append([]Check{{Name: CheckOutside, Class: KeepHeld, Paths: paths, Evidence: changedDuringThePass + nameSome(paths)}}, rest...)
 }
 
 // LookAgain judges the instance u names again and returns what v, the verdict
@@ -84,7 +103,7 @@ func LookAgain(ctx context.Context, u Unit, p Policy, v Verdict) LateWork {
 	l := LateWork{Released: again.Released, LetGo: again.LetGo}
 	l.add(withoutKnownJobPaths(again.Checks, u, v), v.Checks)
 	if err := ctx.Err(); err != nil {
-		l.failed = append(l.failed, "the second look at the instance didn't finish: "+err.Error())
+		l.failed = append(l.failed, lateFind{check: CheckOutside, text: "the second look at the instance didn't finish: " + err.Error()})
 	}
 	return l
 }
@@ -105,11 +124,11 @@ func LookAgainByHand(ctx context.Context, u Unit, p Policy, v Verdict) LateWork 
 	failed := map[string]bool{}
 	for _, f := range snap.Failed() {
 		failed[f] = true
-		l.failed = append(l.failed, f)
+		l.failed = append(l.failed, lateFind{check: CheckRepository, text: f})
 	}
 	for _, d := range snap.RuleDifferences(read) {
 		if !failed[d] {
-			l.found = append(l.found, d)
+			l.found = append(l.found, lateFind{check: CheckRepository, text: d})
 		}
 	}
 	return l
@@ -160,15 +179,14 @@ func (l *LateWork) add(checks, before []Check) {
 			// file. The paths say which is new, and go before the text.
 			for _, p := range c.Paths {
 				if !listed[p] {
-					l.found = append(l.found, p)
-					l.loose = append(l.loose, p)
+					l.found = append(l.found, lateFind{check: c.Name, text: p, loose: true})
 				}
 			}
 		case said[c.Evidence]:
 		case !c.Held():
-			l.failed = append(l.failed, c.Evidence)
+			l.failed = append(l.failed, lateFind{check: c.Name, text: c.Evidence})
 		default:
-			l.found = append(l.found, c.Evidence)
+			l.found = append(l.found, lateFind{check: c.Name, text: c.Evidence})
 		}
 	}
 }

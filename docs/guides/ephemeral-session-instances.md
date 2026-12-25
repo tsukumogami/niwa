@@ -1977,8 +1977,8 @@ the last time, while the rest of the look runs, or after the look: while niwa
 writes the removal record, removes the sessions and the linked worktrees, and
 moves each clone and folder into `.niwa/removing/`.
 
-After either flag has waived something, the look can't tell a little more, since
-it compares what it finds by name. It doesn't notice a waived file whose content
+After either flag has waived something, the look misses a little more, since it
+compares what it finds by name. It doesn't notice a waived file whose content
 changed, a new file in a folder that was waived whole, or a change in a
 repository that couldn't be read and was waived for that.
 
