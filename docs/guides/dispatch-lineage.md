@@ -12,7 +12,7 @@ resource attributes you already set.
 |---|---|---|
 | `niwa.dispatch.id` | A fresh version-4 UUID per dispatch | Never, for a Claude worker |
 | `niwa.dispatch.slug` | The `--name` slug, with `_` written as `-` | No `--name`, or nothing usable in it |
-| `niwa.parent.session.id` | The id of the session that ran `niwa dispatch`, from `CLAUDE_CODE_SESSION_ID` | Dispatched from a plain shell, or the value isn't id-shaped |
+| `niwa.parent.session.id` | The id of the session that ran `niwa dispatch`, from its caller key when that identifies one, else from `CLAUDE_CODE_SESSION_ID` | Dispatched from a plain shell, or the value isn't id-shaped |
 | `niwa.requested.skill` | The `--skill` value, `<plugin>:<name>` | No `--skill` |
 | `niwa.brief.id` | `sha256:` and the hex digest of the `--brief` file's content, or of the prompt when there's no `--brief` | Never |
 | `niwa.workspace` | The `name` in the workspace's `.niwa/workspace.toml` | The name doesn't match the value pattern below. A configuration that can't be read refuses the dispatch before launch, so it never reaches this point |
@@ -34,9 +34,10 @@ dropped, and `niwa dispatch` names the attribute (never the value) on stderr;
 see [When you see a warning](#when-you-see-a-warning). The parent session id
 is the exception: it's left out without a warning. niwa checks it against the
 session id format when it works out who is calling, before the attribute list
-is built, so a malformed `CLAUDE_CODE_SESSION_ID` means the dispatch has no
-parent session at all, and the lineage record says how the link was settled
-(see [How each link was established](#how-each-link-was-established)).
+is built, so with no caller key to identify the session, a malformed
+`CLAUDE_CODE_SESSION_ID` means the dispatch has no parent session at all,
+and the lineage record says how the link was settled (see
+[How each link was established](#how-each-link-was-established)).
 The workspace attribute is the configured name, the same on every machine and
 every instance; it isn't the instance's directory name or a local alias the
 workspace was initialized under.
@@ -199,9 +200,9 @@ by it, and the person the dispatch acts for, as niwa recorded it:
 | `observed` | it matched niwa's own records |
 | `handed` | niwa recorded no check of it |
 | `mapped` | niwa found it through a session mapping, with no check recorded |
-| `keyed` | a caller key bound the caller at the workspace root: the key's hash matched the one a dispatch-written session mapping records, and that mapping named the session and its dispatch |
+| `keyed` | a caller key identified the caller: the key's hash matched the one a dispatch-written session mapping records, and that mapping named the session and, at the workspace root, its dispatch. Inside an instance only the session link is `keyed`, when the instance's newest mapping names another session, which `mapped_session_id` then records |
 | `unverified` | the claimed session didn't match the mapping niwa holds for the dispatcher's instance; `mapped_session_id` names one it does hold |
-| `stripped` | the caller ran in an agent session niwa couldn't verify, or had no controlling terminal and nothing else to say who it was, so the session it named isn't recorded; the link has no id |
+| `stripped` | the caller ran in an agent session niwa couldn't verify, so the session it named isn't recorded; the link has no id |
 | `none` | niwa recorded no parent |
 
 Only `observed` counts as observed. Treat every other value as not observed,
@@ -231,17 +232,19 @@ What to expect in practice:
   parent dispatch is `mapped`, never `observed`, when that session's mapping
   names a dispatch, as for an imported session whose id collides with a local
   one. Otherwise it's `none`.
-- A caller with no controlling terminal, no agent variable, no caller key and
-  no agent above it, such as a cron job, a CI runner or a desktop app, is
-  recorded as `stripped` at the root and inside an instance alike, since niwa
-  can't tell it from a process an agent session left behind. When
-  `[global] unattended_person_commands` in the account's
-  `~/.config/niwa/config.toml` lists `dispatch`, it's recorded as a plain
-  terminal is (see [Who is calling](authority-grants.md#who-is-calling)).
-- Inside an instance, without `--parent-from`, a calling session niwa has an
-  id for links as `observed` when it is the instance's newest mapped session,
-  `unverified` when another session is, and `handed` when the instance has no
-  mapping. An agent session there that names no session is `stripped`.
+- A program with no terminal and no agent session detected behind it, such as
+  a cron job, a CI runner or a desktop app, is recorded as a plain terminal is
+  (see [Who is calling](authority-grants.md#who-is-calling)). An older niwa
+  recorded it as `stripped`.
+- Inside an instance, the calling session is the one its caller key
+  identifies, whatever the session id variable says, and the one the variable
+  or the session record names when no key identifies any. Without
+  `--parent-from`, it links as `observed` when it is the instance's newest
+  mapped session and as `handed` when the instance has no mapping. When
+  another session is the newest mapped one, it links as `keyed` if a caller
+  key identified it and as `unverified` if not. An agent session there that
+  no key identifies and that names no session is `stripped`. The parent
+  dispatch link is the instance's in every case.
 - `--parent-from` makes the parent dispatch link `handed`, or `none` when the
   anchored instance has no record. The one exception is a coordinator at the
   workspace root that anchors its own instance, described next. The parent session is `handed` when niwa
@@ -269,9 +272,10 @@ What to expect in practice:
   the link when the entry's session link is `keyed` and that session's
   mapping still names the same dispatch (see
   [Placing the caller](authority-grants.md#placing-the-caller)).
-- `unverified` is expected after a resume and for a Codex worker's
-  dispatches, since neither keeps the session id niwa mapped. The parent
-  dispatch link is the one to follow for the tree.
+- `unverified` can appear with nothing wrong when no caller key identifies
+  the session, since a resumed session or a Codex worker may not keep the
+  session id niwa mapped. The parent dispatch link is the one to follow for
+  the tree.
 - A resumed Claude session that got a new session id keeps its record under
   the original id.
 
@@ -306,10 +310,11 @@ dispatch records it as `declared` with trust `observed`, or `handed` when its
 parent session is `stripped`. A dispatch whose parent entry can be read
 inherits the parent's principal, an empty one included, as `inherited`. Its
 trust stays `observed` only when the parent dispatch link is `observed`, the
-parent session isn't `unverified`, and the parent's own principal trust is
-`observed`. Anything else, such as a worker a coordinator dispatches from the
-workspace root (a `keyed` or `mapped` link) or one dispatched with
-`--parent-from`, gets trust `handed`. A parent link whose entry can't be read
+parent session is the one the dispatcher's instance maps to (not
+`unverified`, and not `keyed` with a `mapped_session_id`), and the parent's
+own principal trust is `observed`. Anything else, such as a worker a
+coordinator dispatches from the workspace root (a `keyed` or `mapped` link)
+or one dispatched with `--parent-from`, gets trust `handed`. A parent link whose entry can't be read
 gives the declared principal with trust `handed`. When the principal has no
 name, don't read anything from its trust. A worker can read its own principal
 with `niwa lineage show` or `niwa authority show` from its instance, and

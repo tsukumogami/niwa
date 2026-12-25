@@ -46,8 +46,8 @@ type PreflightItem struct {
 // listing (taken at most once, and only for a command that is declared and an
 // instance with a mapped session), where the grace period's warning goes and,
 // for a caller that sets them, the pass's deadline and the writer the gate's
-// spare lines go to. A caller that
-// sets list sets jobsRoot and processes too: the reading calls both.
+// warnings go to (nil prints none). A caller that sets List sets JobsRoot and
+// Processes too: the reading calls both.
 type PreflightRun struct {
 	Root      string
 	Dirs      []string
@@ -56,7 +56,7 @@ type PreflightRun struct {
 	JobsRoot  func() (string, error)
 	Processes func() *removal.Listing
 	deadline  time.Time
-	out       io.Writer
+	Out       io.Writer
 	Grace     *sessionlist.GraceWarning
 	ctx       context.Context // as RemovalGate's
 }
@@ -85,7 +85,7 @@ func PreflightKept(r PreflightRun) []DestroyKept {
 		}
 	}
 
-	out := r.out
+	out := r.Out
 	if out == nil {
 		out = io.Discard
 	}

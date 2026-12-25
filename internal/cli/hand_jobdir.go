@@ -44,13 +44,22 @@ func vettedJobDirs(cc *removalpass.ClaudeCalls, sessions []removalpass.ClaudeSes
 	return out, nil
 }
 
+// withJobDir is u with the first directory of jobs as its job directory, the
+// unit a hand removal's verdict and its second look are both given.
+func withJobDir(u removal.Unit, jobs []removalpass.DoomedJobDir) removal.Unit {
+	if len(jobs) > 0 {
+		u.JobDir, u.SessionID = jobs[0].Dir, jobs[0].Session.SessionID
+	}
+	return u
+}
+
 // judgeWithJobDirs is the hand verdict of the unit and of every directory in
 // jobs: the unit once, with the first directory, then each other one alone.
+// u is the unit withJobDir returns for jobs.
 func judgeWithJobDirs(ctx context.Context, u removal.Unit, p removal.Policy, jobs []removalpass.DoomedJobDir) removal.Verdict {
 	if len(jobs) == 0 {
 		return removal.EvaluateHand(ctx, u, p)
 	}
-	u.JobDir, u.SessionID = jobs[0].Dir, jobs[0].Session.SessionID
 	v := removal.EvaluateHand(ctx, u, p)
 	// The record's job: paths were resolved against the first directory
 	// alone. keepRecordJobFiles looks in every one and replaces what that

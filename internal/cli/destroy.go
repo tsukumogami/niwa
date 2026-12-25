@@ -4,8 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -194,7 +196,10 @@ Claude Code deletes each of those job directories with its session, so destroy
 judges what they hold by the rule it judges the instance by, and refuses,
 removing nothing, when one holds work (an unpushed commit in a scratch clone,
 say) or can't be read. The refusal names the session and its job directory.
---force removes them anyway and lists that work. With --keep-session the job
+--force removes them anyway and lists that work. When a job directory is still
+there with its session's entry gone, destroy removes it itself before the
+instance; one it can't remove stops destroy with the path named and keeps the
+instance and the session's record. With --keep-session the job
 directories stay and aren't judged. The sessions and their mappings are read
 once more right before the first removal; if they changed, destroy keeps
 everything, --force included.
@@ -419,11 +424,21 @@ func runDestroyInstance(cmd *cobra.Command, instanceDir, workspaceRoot, landingP
 		sessions []removalpass.ClaudeSessionRow
 		jobs     []removalpass.DoomedJobDir
 		vetErr   error
+		finisher *removalpass.JobDirFinisher
 	)
 	if !destroyKeepSession {
+		var closeFinisher func()
+		finisher, closeFinisher = newHandFinisher(cc, workspaceRoot, force)
+		defer closeFinisher()
 		sessions = destroySessions(ctx, workspaceRoot, []string{instanceDir}, listSessions)
+		// With them, the directories Claude Code left of sessions it no
+		// longer lists, which destroy removes itself.
+		var left map[string][]removalpass.ClaudeSessionRow
 		if vetErr = removalpass.VetBeforeRemoval(ctx, cc, sessions); vetErr == nil {
-			jobs, vetErr = vettedJobDirs(cc, sessions)
+			left, vetErr = destroyLeftSessions(ctx, finisher, []string{instanceDir}, listSessions)
+		}
+		if vetErr == nil {
+			jobs, vetErr = vettedJobDirs(cc, slices.Concat(sessions, left[filepath.Clean(instanceDir)]))
 		}
 	}
 
@@ -442,8 +457,6 @@ func runDestroyInstance(cmd *cobra.Command, instanceDir, workspaceRoot, landingP
 	if err != nil {
 		return err
 	}
-	judged.printReleased(cmd.ErrOrStderr())
-	created, released, releasedRels, waived := judged.created, judged.released, judged.releasedRels, judged.waived
 
 	// A job directory that failed its vet stops destroy before the first
 	// removal step, with the instance and every session in place. --force
@@ -457,20 +470,25 @@ func runDestroyInstance(cmd *cobra.Command, instanceDir, workspaceRoot, landingP
 	// configuration and a fresh status are read before the first removal,
 	// then each goes through the no-follow walk with no git call in between.
 	// A worktree the walk won't remove goes with the instance directory. The
-	// sessions are read again too: only the ones judged may go. A re-read that
-	// finds something restores the marker.
+	// sessions are read again too: only the ones judged may go. Last, the
+	// instance is judged again for what arrived since. A re-read that finds
+	// something restores the marker.
 	restoreMarker, err := removalpass.BeginRemoval(instanceDir, func() error {
 		if err := worktrees.Recheck(ctx); err != nil {
 			return answerOr(err, clidoc.AnswerCouldNotCheck)
 		}
-		if destroyKeepSession {
-			return nil
+		if !destroyKeepSession {
+			if err := destroySessionsUnchanged(ctx, workspaceRoot, []string{instanceDir}, listSessions, sessions); err != nil {
+				return err
+			}
 		}
-		return destroySessionsUnchanged(ctx, workspaceRoot, []string{instanceDir}, listSessions, sessions)
+		return judged.lookAgain(ctx, removalpass.VerbDestroy, instanceDir, force)
 	})
 	if err != nil {
 		return err
 	}
+	judged.printReleased(cmd.ErrOrStderr())
+	created, released, releasedRels, waived := judged.created, judged.released, judged.releasedRels, judged.waived
 
 	// The removal record of the released items is written after the last
 	// read and before the first removal, so no released work goes
@@ -508,7 +526,19 @@ func runDestroyInstance(cmd *cobra.Command, instanceDir, workspaceRoot, landingP
 	reporter := workspace.NewReporter(cmd.ErrOrStderr())
 	var settle []workspace.SessionMapping
 	if !destroyKeepSession {
-		_, settle = removeOwningSessionsListed(ctx, reporter, workspaceRoot, []string{instanceDir}, listSessions, sessions, false)
+		finisher.LetGo = judged.letGo
+		_, settle, err = removeOwningSessionsListed(ctx, reporter, workspaceRoot, []string{instanceDir}, listSessions, sessions, finisher, false)
+		if err != nil {
+			// The instance and the session records stay, since they lead to
+			// the directory that is left.
+			if !worktrees.RemovedAny {
+				restoreMarker()
+				if len(sessions) == 0 && len(settle) == 0 && !jobDirBegan(err) {
+					takeBackRemovalRecord(cmd.ErrOrStderr(), workspaceRoot, record)
+				}
+			}
+			return jobDirStop(fmt.Sprintf("instance %s was kept", filepath.Base(instanceDir)), "niwa destroy", err)
+		}
 	}
 
 	testhook.RemovalBeforeDelete(instanceDir)
@@ -694,6 +724,11 @@ func runDestroyPick(cmd *cobra.Command, workspaceRoot string, instances []string
 // Writes a landing path equal to the workspace's parent so the shell wrapper
 // drops the user out of the deleted directory.
 func runDestroyEmptyWorkspace(cmd *cobra.Command, workspaceRoot string) (retErr error) {
+	// Deferred first, so its lines come after every other one, a removal that
+	// fails part way included. It is empty until the removal begins.
+	var damaged damagedRecords
+	defer func() { damaged.report(cmd.ErrOrStderr(), newClaudeCalls(workspaceRoot)) }()
+
 	// Removing the workspace root is a person's, settled before any lock.
 	place := unattendedPerson(cmd.ErrOrStderr(), "destroy", workspaceRoot, destroyPlace(workspaceRoot))
 	if err := destroyWorkspaceRefusal(workspaceRoot, "destroy", place); err != nil {
@@ -710,6 +745,19 @@ func runDestroyEmptyWorkspace(cmd *cobra.Command, workspaceRoot string) (retErr 
 	defer releaseGuard()
 	if err := guard(); err != nil {
 		return guardStop(err, "run niwa destroy again once it is done")
+	}
+
+	// The session records go with the root, and one can be the last thing that
+	// leads to a job directory Claude Code left.
+	if !destroyKeepSession {
+		cc := newClaudeCalls(workspaceRoot)
+		defer cc.Close()
+		ctx := removalpass.WithClaudeCalls(context.Background(), cc)
+		finisher, closeFinisher := newHandFinisher(cc, workspaceRoot, false)
+		defer closeFinisher()
+		if err := refuseRecordsLeftWithRoot(ctx, finisher, nil, listClaudeSessionsOnce(cc), "niwa destroy"); err != nil {
+			return err
+		}
 	}
 
 	judgment := newRootJudgment(workspaceRoot)
@@ -758,6 +806,9 @@ func runDestroyEmptyWorkspace(cmd *cobra.Command, workspaceRoot string) (retErr 
 	}
 	if err := judgment.writeRecords(cmd.ErrOrStderr()); err != nil {
 		return answerOr(err, clidoc.AnswerCouldNotCheck)
+	}
+	if !destroyKeepSession {
+		damaged = readDamagedRecords(workspaceRoot)
 	}
 	// An unknown home leaves the plugin store alone.
 	home, _ := os.UserHomeDir()
@@ -835,6 +886,12 @@ func runDestroyWorkspace(cmd *cobra.Command, workspaceRoot, confirm string) (ret
 		return removalpass.WithAnswer(fmt.Errorf("enumerating instances: %w", err), clidoc.AnswerCouldNotCheck)
 	}
 
+	// Deferred before everything below, so its lines come after every other
+	// one, a removal that fails part way included. It is empty until the
+	// removal begins.
+	var damaged damagedRecords
+	defer func() { damaged.report(cmd.ErrOrStderr(), newClaudeCalls(workspaceRoot)) }()
+
 	// Every instance's lock is taken before anything is checked and held
 	// until the workspace is gone. The workspace goes whole or not at all, so
 	// one instance another niwa command is acting on refuses all of it.
@@ -860,7 +917,7 @@ func runDestroyWorkspace(cmd *cobra.Command, workspaceRoot, confirm string) (ret
 	defer cc.Close()
 	ctx := removalpass.WithClaudeCalls(context.Background(), cc)
 	listSessions := listClaudeSessionsOnce(cc)
-	if kept := destroyPreflight(workspaceRoot, instances, removeStepDestroyWorkspace, listSessions); len(kept) > 0 {
+	if kept := destroyPreflight(cmd.ErrOrStderr(), workspaceRoot, instances, removeStepDestroyWorkspace, listSessions); len(kept) > 0 {
 		reportDestroyKept(cmd.ErrOrStderr(), kept, false)
 		answers := make([]string, 0, len(kept))
 		for _, k := range kept {
@@ -948,11 +1005,23 @@ func runDestroyWorkspace(cmd *cobra.Command, workspaceRoot, confirm string) (ret
 	// The session store is read once for them all: a read for each instance
 	// could fail for one and leave its sessions' directories unjudged.
 	var sessions []removalpass.ClaudeSessionRow
-	var byInstance map[string][]removalpass.ClaudeSessionRow
+	var byInstance, left map[string][]removalpass.ClaudeSessionRow
 	var vetErr error
+	var finisher *removalpass.JobDirFinisher
 	if !destroyKeepSession {
+		var closeFinisher func()
+		finisher, closeFinisher = newHandFinisher(cc, workspaceRoot, false)
+		defer closeFinisher()
+		inInstances := owningClaudeMappings(workspace.NewReporter(io.Discard), workspaceRoot, instances)
+		if err := refuseRecordsLeftWithRoot(ctx, finisher, inInstances, listSessions, "niwa destroy --workspace"); err != nil {
+			return err
+		}
 		sessions, byInstance = destroySessionsByInstance(ctx, workspaceRoot, instances, listSessions)
-		vetErr = removalpass.VetBeforeRemoval(ctx, cc, sessions)
+		// With them, the directories Claude Code left of sessions it no
+		// longer lists, which destroy removes itself.
+		if vetErr = removalpass.VetBeforeRemoval(ctx, cc, sessions); vetErr == nil {
+			left, vetErr = destroyLeftSessions(ctx, finisher, instances, listSessions)
+		}
 	}
 
 	// Each instance's worktrees are read the way an unforced single-instance
@@ -961,7 +1030,7 @@ func runDestroyWorkspace(cmd *cobra.Command, workspaceRoot, confirm string) (ret
 	for i, inst := range instances {
 		var jobs []removalpass.DoomedJobDir
 		if vetErr == nil {
-			jobs, vetErr = vettedJobDirs(cc, byInstance[filepath.Clean(inst)])
+			jobs, vetErr = vettedJobDirs(cc, slices.Concat(byInstance[filepath.Clean(inst)], left[filepath.Clean(inst)]))
 		}
 		findings, err := worktrees[i].Scan(ctx)
 		if err != nil {
@@ -1069,6 +1138,9 @@ func runDestroyWorkspace(cmd *cobra.Command, workspaceRoot, confirm string) (ret
 		return answerOr(err, clidoc.AnswerCouldNotCheck)
 	}
 	judgment.checkWorktrees(ctx)
+	if !destroyKeepSession {
+		damaged = readDamagedRecords(workspaceRoot)
+	}
 	for _, w := range worktrees {
 		if err := w.RemoveChecked(cmd.ErrOrStderr()); err != nil {
 			return answerOr(err, clidoc.AnswerCouldNotCheck)
@@ -1079,7 +1151,16 @@ func runDestroyWorkspace(cmd *cobra.Command, workspaceRoot, confirm string) (ret
 	var keptRunning []string
 	var settleMappings []workspace.SessionMapping
 	if !destroyKeepSession {
-		keptRunning, settleMappings = removeOwningSessionsListed(ctx, reporter, workspaceRoot, instances, listSessions, sessions, true)
+		for _, r := range judgment.records {
+			finisher.LetGo = append(finisher.LetGo, r.letGo...)
+		}
+		keptRunning, settleMappings, err = removeOwningSessionsListed(ctx, reporter, workspaceRoot, instances, listSessions, sessions, finisher, true)
+		if err != nil {
+			for _, id := range keptRunning {
+				reportKeptOnReap(reporter, id, false)
+			}
+			return jobDirStop("every instance and the workspace were kept", "niwa destroy --workspace", err)
+		}
 	}
 
 	// Only the locked, checked list is removed, and the root stays while
@@ -1098,6 +1179,13 @@ func runDestroyWorkspace(cmd *cobra.Command, workspaceRoot, confirm string) (ret
 			// commands take time, so the root is checked again after them.
 			if err := guard(); err != nil {
 				return err
+			}
+			// A claude rm that failed can still have dropped the session's
+			// entry, and that session's record goes with the root too.
+			if !destroyKeepSession {
+				if err := refuseRecordsLeftWithRoot(ctx, finisher, settleMappings, listClaudeSessionsOnce(cc), "niwa destroy"); err != nil {
+					return err
+				}
 			}
 			judgment.onReapRan = settleRemovedSessions(workspaceRoot, cmd.ErrOrStderr(), settleMappings)
 			if err := guard(); err != nil {
@@ -1139,6 +1227,24 @@ func runDestroyWorkspace(cmd *cobra.Command, workspaceRoot, confirm string) (ret
 		hintShellInit(cmd)
 	}
 	return nil
+}
+
+// jobDirStop is a destroy that stopped at a job directory with its session's
+// agent entry gone: kept says what was kept, and command finds the directory
+// again.
+func jobDirStop(kept, command string, err error) error {
+	answer := removalpass.VetAnswer(err)
+	var left *removalpass.JobDirLeftError
+	if errors.As(err, &left) {
+		answer = clidoc.AnswerCouldNotCheck
+	}
+	return removalpass.WithAnswer(fmt.Errorf("%s: %w%s; run %s again once that is settled", kept, err, strings.TrimSuffix(removalpass.VetRemedy(err), "."), command), answer)
+}
+
+// jobDirBegan reports whether part of the job directory err is about is gone.
+func jobDirBegan(err error) bool {
+	var kept *removalpass.JobDirKeptError
+	return errors.As(err, &kept) && kept.Began
 }
 
 // afterDestroyJudgment, when set, runs once a whole-workspace destroy has
@@ -1225,7 +1331,7 @@ func loadWorkspaceName(workspaceRoot string) (string, error) {
 	configPath := filepath.Join(workspaceRoot, config.ConfigDir, config.ConfigFile)
 	result, err := config.Load(configPath)
 	if err != nil {
-		return "", fmt.Errorf("loading workspace config: %w", err)
+		return "", fmt.Errorf("loading workspace config: %w", config.ParseProblem(config.ConfigFile, err))
 	}
 	return removalpass.ResolveEffectiveWorkspaceName(workspaceRoot, result.Config)
 }

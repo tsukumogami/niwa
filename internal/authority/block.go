@@ -217,8 +217,12 @@ func parentText(p *CheckParent) string {
 
 // escalationText names where a step the session can't take goes: the
 // parent's address when one is recorded, else whatever the Parent line names.
+// An unverified link names no session here: niwa couldn't match it to the
+// dispatcher's instance, so it is no place to send a step.
 func escalationText(p *CheckParent) string {
 	switch {
+	case p != nil && p.SessionSource == linksource.Unverified:
+		return "an unrecorded session"
 	case p != nil && p.SessionID != "" && p.SessionName != "":
 		return Sanitize(p.SessionName)
 	case p != nil && p.SessionID != "":

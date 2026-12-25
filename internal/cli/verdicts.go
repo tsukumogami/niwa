@@ -24,7 +24,7 @@ func printVerdictsText(w io.Writer, vs []removalpass.UnitVerdict) {
 			fmt.Fprintln(w, line)
 		}
 		for _, c := range u.Verdict.Checks {
-			fmt.Fprintf(w, "  %s check: %s\n", c.Name, removal.ScrubEvidence(c.Evidence, removalpass.VerdictEvidenceMax))
+			fmt.Fprintf(w, "  %s check: %s\n", c.Name, removal.ScrubEvidence(c.Evidence, removalpass.CheckEvidenceMax(c.Name)))
 			for _, p := range c.Paths {
 				fmt.Fprintf(w, "    %s\n", removal.ScrubEvidence(p, removalpass.VerdictPathMax))
 			}

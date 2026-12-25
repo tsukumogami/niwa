@@ -131,20 +131,21 @@ var printScrubAllow = []printAllow{
 		file: "removalpass/on_reap.go", fn: "OnReapStep.Run", what: "the secrets warning line",
 		args: []string{"line"},
 		why: "stepSecrets.get builds it from niwa's own words and the missing names, which config load checked " +
-			"against the name pattern; the one part from outside, the resolution problem, passes scrubOnReapText there",
+			"against the name pattern; the parts from outside, a stored-values notice and the resolution problem, pass scrubOnReapText there",
 	},
 	{
 		file: "removalpass/removal_gate.go", fn: "RemovalGate.CheckEnded", what: "the secrets warning line",
 		args: []string{"line"},
 		why: "stepSecrets.get builds it from niwa's own words and the missing names, which config load checked " +
-			"against the name pattern; the one part from outside, the resolution problem, passes scrubOnReapText there",
+			"against the name pattern; the parts from outside, a stored-values notice and the resolution problem, pass scrubOnReapText there",
 	},
 	{
 		file: "removalpass/removal_gate.go", fn: "RemovalGate.askEnded", what: "the spare line's reason",
 		args: []string{"reason"},
 		why: "CheckEnded builds every reason from niwa's own words, and each part that comes from the command " +
 			"or the configuration (its last output line, its start error, the configuration error and path) " +
-			"passes scrubGateText where CheckEnded builds it; scrubbing the whole reason again would reach into the quoted line",
+			"passes scrubGateText where CheckEnded builds it; the names of missing secrets don't, since config load checked " +
+			"them against the name pattern; scrubbing the whole reason again would reach into the quoted line",
 	},
 	{
 		file: "verdicts.go", fn: "printVerdictsText", what: "the verdict label, check names, classes and notices",

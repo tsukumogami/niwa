@@ -508,7 +508,7 @@ func retireKeptReason(o removalpass.UnitOutcome) string {
 		return ""
 	}
 	if o.Reason != "" {
-		return removal.ScrubEvidence(o.Reason, removalpass.UnitEvidenceMax)
+		return removal.ScrubEvidence(o.Reason, removalpass.GateReasonMax)
 	}
 	return "the removal didn't reach the unit; the next reap pass carries on from the mark"
 }
@@ -578,7 +578,11 @@ func retireLines(name string, res retireResult) []string {
 		}
 		return lines
 	}
-	return []string{fmt.Sprintf("%s; kept: %s", retired, retireKeptReason(o))}
+	reason := retireKeptReason(o)
+	if o.ReasonClass == clidoc.AnswerCouldNotCheck {
+		reason = removalpass.KeptWord(o.ReasonClass) + ": " + reason
+	}
+	return []string{fmt.Sprintf("%s; kept: %s", retired, reason)}
 }
 
 // markedByPhrase names who marked a kept unit over, for its line: " (marked

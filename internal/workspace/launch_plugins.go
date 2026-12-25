@@ -118,11 +118,15 @@ func buildLaunchPlugins(entries []string, trees []agentplan.PluginTree, niwaRoot
 //
 // Nothing here writes outside the instance, so unlike deliverNiwaPlugin it
 // doesn't wait on a developer home.
-func (a *Applier) syncLaunchPlugins(instanceRoot string, cfg *config.WorkspaceConfig, review bool, entries []string, trees []agentplan.PluginTree, warnings *[]string) error {
+func (a *Applier) syncLaunchPlugins(instanceRoot string, cfg *config.WorkspaceConfig, review bool, entries []string, trees []agentplan.PluginTree, writes *retryWrites, warnings *[]string) error {
+	defer writes.begin(LaunchPluginsPath(instanceRoot))()
 	if !cfg.LeavesUserConfig() && !review {
 		return removeLaunchPlugins(instanceRoot)
 	}
+	tree := NiwaPluginTreeRoot(instanceRoot)
+	done := writes.begin(tree, tree+".staging")
 	niwaRoot, err := ensureNiwaPluginTree(instanceRoot)
+	done()
 	if err != nil {
 		*warnings = append(*warnings, fmt.Sprintf("niwa's own plugin tree couldn't be placed in the instance, so a dispatch here is refused until an apply places it: %v", err))
 		niwaRoot = ""

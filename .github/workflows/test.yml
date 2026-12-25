@@ -209,10 +209,11 @@ jobs:
           scripts/ci/go-test-report_test.sh
           scripts/ci/unit-suite_test.sh
 
-      # The whole race suite in three go test runs, one after the other: every
-      # package but internal/cli, then internal/cli in the two halves the macOS
-      # shards use, since -timeout applies to each package on its own and
-      # internal/cli came close to it. They share this job because its name has
+      # The whole race suite in five go test runs, one after the other on this
+      # runner: every package but internal/cli, then internal/cli's tests that
+      # read docs/, then the rest of its tests in three parts, since -timeout
+      # applies to each package on its own and internal/cli came close to it.
+      # The macOS shards keep two halves. They share this job because its name has
       # to mean that the whole suite ran: the release's required checks and the
       # /work-on verification map rely on that. The script's header has the
       # rest: the limits, the check that no test is lost, the tests left out by

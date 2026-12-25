@@ -1,0 +1,88 @@
+name: Library checks
+
+# Holds niwa's Go library and its published file formats to what the last
+# release promised. docs/guides/library.md says what each check decides.
+#
+# No paths filter: a pull request that a filter skips gets no result, and a
+# required check without one waits forever. No condition on a job or a step
+# either: a skipped one counts as passed. So a change that can't alter the
+# answer runs both jobs too.
+#
+# Both compare with the newest release tag among the commit's ancestors, so
+# each checkout takes the full history and every tag. A shallow clone, or one
+# with no release tag, fails with "did not run: release-unfetchable". A clone
+# that lacks only the newest tag isn't noticed: it compares with an older
+# release, or finds none to compare with. GitHub sets CI, which makes any
+# "did not run" a failure unless compat/did-not-run.txt declares it.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  # For a branch whose newest commit has no result: a dispatch runs on the tip.
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# A newer push to a pull request cancels the run for the older one. Pushes to
+# main and dispatches group by run id, so nothing cancels them.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  compatibility:
+    name: Library compatibility
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd  # v6.0.2
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Set up Go
+        uses: actions/setup-go@7a3fe6cf4cb3a834922a1244abfce67bcef6a0c5  # v6.2.0
+        with:
+          go-version-file: 'go.mod'
+          cache-dependency-path: go.sum
+
+      - name: Compare the library with the last release
+        run: go run ./compat/check compatibility
+
+      # test.yml doesn't start for a change to prepare-release.yml alone, and
+      # that workflow reads the release's draft notes with a script of its own.
+      - name: Hold the release's reading of its notes to the check's
+        run: |
+          set -euo pipefail
+          go test -count=1 -v -run '^TestTheReleaseWorkflow' ./compat/check/ | tee "$RUNNER_TEMP/ran.txt"
+          # go test passes when no test has such a name.
+          grep '^--- PASS: TestTheReleaseWorkflow' "$RUNNER_TEMP/ran.txt"
+
+  formats:
+    name: Library formats
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd  # v6.0.2
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Set up Go
+        uses: actions/setup-go@7a3fe6cf4cb3a834922a1244abfce67bcef6a0c5  # v6.2.0
+        with:
+          go-version-file: 'go.mod'
+          cache-dependency-path: go.sum
+
+      - name: Compare the definitions with the last release
+        run: go run ./compat/check formats-frozen
+
+      # test.yml doesn't start on a push to main that changes only a
+      # definition, so niwa's writers and readers are held to them here too.
+      - name: Hold niwa's files to the definitions
+        run: go test -count=1 ./internal/formatcheck/

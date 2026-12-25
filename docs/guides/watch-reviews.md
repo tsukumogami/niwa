@@ -6,12 +6,37 @@ change and drafts a review, then waits. It never posts anything. You open the
 review with `niwa watch open <handle>`, read the draft, and submit the review
 yourself.
 
-`--once` is the only mode. Each run is one pass with no daemon and no
-resident process: run it by hand, or from whatever scheduler you already
-use, whenever you want new requests picked up. Run it from inside a niwa
-workspace. To have your operating system run it on a timer, see
-[watch-scheduling.md](watch-scheduling.md): `niwa watch schedule install`
-sets that up in one command.
+`--once` is the only mode. Each run is one pass with no daemon and no resident
+process: run it by hand from a plain terminal, or from whatever scheduler you
+already use, whenever you want new requests picked up. Run it from inside a
+niwa workspace. An agent session can't run it (see [Who runs a pass and a
+discard](#who-runs-a-pass-and-a-discard)). To have your operating system run
+it on a timer, see [watch-scheduling.md](watch-scheduling.md): `niwa watch
+schedule install` sets that up in one command.
+
+## Who runs a pass and a discard
+
+Both commands act on sessions other than the caller's own, so a person or a
+schedule decides when they run:
+
+| Command | Who runs it |
+|---|---|
+| `niwa watch --once` | You, from a plain terminal, or a schedule |
+| `niwa watch discard`, by name or with `--source` | You, from a plain terminal |
+
+An agent session is refused with `person-only`, whether or not niwa can tell
+which session it is, and nothing is staged, started, stopped or removed:
+
+```
+niwa: error: cannot watch discard: person-only: this runs in an agent session (CLAUDECODE is set), and niwa watch discard is run from a plain terminal, outside any agent session; nothing was discarded
+```
+
+With `--json`, `niwa watch discard` prints the refusal as a
+[`niwa.refusal/v1`](program-results.md) document. Any caller with no agent
+session detected behind it runs both commands, with a terminal or without one,
+so a timer's job runs its passes as before.
+[Who is calling](authority-grants.md#who-is-calling) says how niwa detects an
+agent session.
 
 ## What a pass does
 
@@ -256,7 +281,7 @@ instance: no `.mcp.json` at its root, in its repositories or in a worktree
 made in it, and no `enabledMcpjsonServers` approval in its settings. Your
 ordinary instances get them exactly as before. A review an older niwa staged
 from such a workspace still holds its `.mcp.json`, so its continuation keeps
-deferring: discard it with `niwa watch discard <handle>`, and a later pass
+deferring: run `niwa watch discard <handle>` from a terminal, and a later pass
 stages a fresh review once the pull request's head moves.
 
 **The launch environment loses every secret-named variable.** The session
@@ -368,12 +393,18 @@ there but can't be read, it prints a `draft-unreadable` line, writes
 nothing to the staged record, sends no prompt and tries again on the next
 pass.
 
-A review whose session ids weren't captured at staging can't be continued.
-Its PR waits until you dismiss the session, and then a later pass stages a
-fresh review. If a wake ran but couldn't be confirmed, the review is
-halted: watch won't send the prompt again, and tells you to discard it with
-`niwa watch discard <handle>`. Discard records the pull request as handled
-at its head, so a later pass stages a fresh review once the head moves.
+A pass that stops there, or at any point between writing the review's
+settings again and recording them, puts `.claude/settings.json` back as the
+staged record has it. A niwa upgrade changes that file at the next wake, and
+a change the staged record doesn't have would read as an edit and refuse
+every later one. A file that already differed from the record isn't put back.
+
+A review whose session ids weren't captured at staging can't be continued. Its
+PR waits until you dismiss the session, and then a later pass stages a fresh
+review. If a wake ran but couldn't be confirmed, the review is halted: watch
+won't send the prompt again, and says to have a person run `niwa watch discard
+<handle>` from a terminal. Discard records the pull request as handled at its
+head, so a later pass stages a fresh review once the head moves.
 
 ## Opening a staged review
 
@@ -468,8 +499,8 @@ part.
 
 ### Dismissing a review
 
-When you no longer need a review, run `niwa watch discard <handle>`, which
-removes its session, its instance and its record at once; see
+When you no longer need a review, run `niwa watch discard <handle>` from a
+terminal. It removes its session, its instance and its record at once; see
 [Discarding staged reviews](#discarding-staged-reviews), also for every
 review of a source. Removing its session in Claude Code's agent view works
 too: the next pass cleans up after it. Doing it that way deletes the session's job directory, `~/.claude/jobs/<short id>/`,
@@ -706,10 +737,15 @@ see [watch-scheduling.md](watch-scheduling.md#status).
 
 ## Discarding staged reviews
 
-`niwa watch discard <name>` removes one staged review. The name is its
-handle, its Claude Code session id or its short id, looked up in every
-registered workspace, so you can run it from anywhere. A name no review has,
-or one that more than one review has, exits 2 and changes nothing.
+You run `niwa watch discard` from a plain terminal; an agent session is refused
+(see [Who runs a pass and a discard](#who-runs-a-pass-and-a-discard)).
+
+`niwa watch discard <name>` removes one staged review, or one document
+session (see
+[Pausing and discarding document sessions](#pausing-and-discarding-document-sessions)).
+The name is its handle, its Claude Code session id or its short id, looked up
+in every registered workspace, so you can run it from anywhere. A name none
+has, or one that more than one has, exits 2 and changes nothing.
 
 `niwa watch discard --source github` removes every staged review from one
 source, in the workspace you're in. The sources are `github` and
@@ -722,7 +758,7 @@ whether it has a draft. For a source, discard first lists the reviews in the
 order `niwa watch staged` shows, naming each that holds a draft. Both also
 name a session that is waiting on a person and settings files that were
 edited, so you can see what you'd lose before you answer. `--yes` skips the
-question, for scripts. So does `--json`, which prints one
+question, for scripts you run. So does `--json`, which prints one
 [`niwa.watch.discard/v1`](program-results.md#niwawatchdiscardv1) document.
 With neither, and no terminal on both standard input and standard error,
 discard changes nothing and exits 2.
@@ -1046,7 +1082,7 @@ A review staged by an older niwa can't be continued when its saved options
 aren't the ones this niwa gives a review, as when they don't set the `dontAsk`
 mode, or when a sandboxed review's lack that setting. Its pass defers it with the `saved-options`
 reason every time the PR moves. Discard it with
-`niwa watch discard <handle>`; a pass after the head next moves stages a
+`niwa watch discard <handle>` from a terminal; a pass after the head next moves stages a
 fresh one under the new settings.
 
 Changing `watch_sandbox` affects the reviews already staged. One staged with
@@ -1129,10 +1165,8 @@ finishing the draft. `niwa watch decide` can't settle it, since decide needs one
 question.
 
 Read the draft. Move it out of the instance if you want to keep it, or delete
-it. Then run `niwa watch discard --source documents`. That command discards
-every undecided document session that has no unsaved work, one that's still
-running included, not only this one. If it keeps this one, the line it prints
-says why.
+it. Then run `niwa watch discard <handle>` from a terminal. If it keeps the
+session, the line it prints says why.
 [Pausing and discarding document sessions](#pausing-and-discarding-document-sessions)
 says what counts as unsaved work.
 
@@ -1601,10 +1635,10 @@ one of these words, as the `reason` of a `niwa.refusal/v1` document under
 |---|---|---|
 | `not-eligible` | The caller is a staged session, is inside a staged instance, is a session a niwa launch started that isn't the record's eligible coordinator, or can't be told apart from one | Run decide from a plain terminal outside the instance |
 | `busy` | A pass held the watch lock for the whole 60 seconds | Run decide again when the pass finishes |
-| `not-waiting` | No open question is addressed to the staged session, or koto couldn't read one | Wait for the session to ask, or open it with `niwa watch open`. If what it wrote says it stopped before finishing, as when its stage needs an agent, it won't ask. In that case: Read the draft. Move it out of the instance if you want to keep it, or delete it. Then run `niwa watch discard --source documents`. That command discards every undecided document session that has no unsaved work, one that's still running included, not only this one. If it keeps this one, the line it prints says why |
+| `not-waiting` | No open question is addressed to the staged session, or koto couldn't read one | Wait for the session to ask, or open it with `niwa watch open`. If what it wrote says it stopped before finishing, as when its stage needs an agent, it won't ask. In that case: Read the draft. Move it out of the instance if you want to keep it, or delete it. Then have a person run `niwa watch discard <handle>` from a terminal. If it keeps the session, the line it prints says why |
 | `stop-unconfirmed` | The process listing failed, or a process still uses the instance or the store after five rounds. Nothing was recorded. The message says what the stop did first: how many of the session's processes it sent SIGKILL to, so some can already be gone, or that it killed none after Claude Code's stop ran or failed, or that it did neither and the session was left as it is | Find and end the process, then run decide again |
-| `store-tampered` | The settings changed, or the store or the export holds something it may not. For a store with no config seed, the message also says the store predates the seed and names `niwa watch discard --source documents` (see [Upgrade notes](#upgrade-notes)) | Don't trust the draft; the record stays undecided |
-| `staged-earlier` | An older niwa staged the session, and its settings aren't the ones this niwa requires. They are as they were staged | Read the draft. Move it out of the instance if you want to keep it, or delete it. Then run `niwa watch discard --source documents`. That command discards every undecided document session that has no unsaved work, one that's still running included, not only this one. If it keeps this one, the line it prints says why. The record stays undecided until then |
+| `store-tampered` | The settings changed, or the store or the export holds something it may not. For a store with no config seed, the message also says the store predates the seed and names `niwa watch discard <handle>`, which a person runs from a terminal (see [Upgrade notes](#upgrade-notes)) | Don't trust the draft; the record stays undecided |
+| `staged-earlier` | An older niwa staged the session, and its settings aren't the ones this niwa requires. They are as they were staged | Read the draft. Move it out of the instance if you want to keep it, or delete it. Then have a person run `niwa watch discard <handle>` from a terminal. If it keeps the session, the line it prints says why. The record stays undecided until then |
 | `copy-limit` | The store or the `docs/` tree is over 4096 entries or 64 MiB | The record stays undecided |
 | `koto-failed` | koto is missing or outside the supported versions, or a koto command failed, timed out or printed something niwa can't read | Fix koto and run decide again |
 | `already-decided` | The document was decided already | Nothing; see below |
@@ -1636,7 +1670,7 @@ check on a document.
 | Decided, either way | Removes `live/`, putting its write bits back first since decide sealed it, and keeps `decided/` as it is. The handle's store as a whole is never removed |
 | Discarded | Also destroys the instance and deletes the record. The workspace's pre-removal command is asked first, and when it keeps the instance nothing is torn down until a later pass. niwa's removal rule isn't asked: the draft is uncommitted work in the clone, which the rule would keep, and you've already discarded it |
 | Accepted | Keeps the instance, and the record with it, because you publish from that draft. Once you remove the instance with `niwa destroy`, the next pass deletes the record |
-| Ended without an answer | Goes the way a dead review does: the record is discarded and the instance destroyed through the pre-removal command and the removal rule, then the on-reap command runs. Its koto store goes with the record. No decision is recorded, and the document stays `staged` in `.niwa/watch/documents.json`, so it isn't staged again |
+| Ended without an answer | Asks the pre-removal command and the removal rule about the instance. When both let it go, destroys the instance, runs the on-reap command, and deletes the record and the koto store. When either keeps it, or destroying it fails, the instance, the record and the koto store all stay, and one line gives the handle, what kept the instance and what to do. An uncommitted draft is what usually keeps it: move the draft out of the instance, or delete it, and a later pass or `niwa watch discard` removes the session. Until then `niwa watch staged` lists it. `niwa watch open` on such a session does the same as a pass. No decision is recorded, and the document stays `staged` in `.niwa/watch/documents.json`, so it isn't staged again |
 
 Before it removes an undecided draft whose session ended, the pass asks koto,
 as decide does, whether `decided/` holds a decision. One there means a decide
@@ -1717,11 +1751,12 @@ the document's commit, so `niwa watch resume` counts it with the reviews.
 source `documents`. Their request is `<owner>/<repo>:<path>`, and they have
 no open time, so they rank after the ready pull requests that have one.
 
-`niwa watch discard --source documents` discards every undecided document
-session the way it discards reviews, and removes each one's koto store with
-its record. It leaves a decided one untouched, and the next pass cleans it
-up by its outcome. It's the only form that takes a document session:
-`niwa watch discard <handle>` finds reviews only.
+`niwa watch discard <handle>` discards one document session the way it
+discards a review, and removes its koto store with its record. The handle is
+the one `niwa watch staged` lists; the session id and the short id work too.
+`niwa watch discard --source documents` discards every undecided one in the
+workspace, one that's still running included. Both leave a decided session
+untouched, and the next pass cleans it up by its outcome.
 
 The removal rule is asked first here too, so a session it keeps is left whole,
 and the line about it names what was found. Unsaved work in the session's
@@ -1765,22 +1800,20 @@ decide` refuses a document session as `staged-earlier`. A session that's running
 discard it too.
 
 For a review, read or copy the draft first (`niwa watch draft <handle>` prints
-it), then run `niwa watch discard <handle>`. A later pass stages a fresh review
-once the pull request's head moves.
+it), then run `niwa watch discard <handle>` from a terminal. A later pass stages
+a fresh review once the pull request's head moves.
 
 For a document session, read the draft. Move it out of the instance if you want
-to keep it, or delete it. Then run `niwa watch discard --source documents`.
-That command discards every undecided document session that has no unsaved work,
-one that's still running included, not only this one. If it keeps this one, the
-line it prints says why. A document is staged again only if it leaves Accepted
+to keep it, or delete it. Then run `niwa watch discard <handle>` from a
+terminal. If it keeps the session, the line it prints says why. A document is staged again only if it leaves Accepted
 and is accepted again in a new commit.
 
 Decide any waiting document sessions before upgrading to the release that
 write-denies an instance's `.niwa/` to its session. A document session
 staged before the upgrade is refused at `niwa watch decide` as
 `staged-earlier`, because its settings have no deny for `.niwa/`, and the
-refusal leaves its session running. `niwa watch discard --source documents`
-clears it, but no later pass stages that document again unless it leaves
+refusal leaves its session running. `niwa watch discard <handle>`, run from a
+terminal, clears it, but no later pass stages that document again unless it leaves
 Accepted and is accepted again in a new commit. A review staged before the
 upgrade has to be discarded too, as the note above says.
 
@@ -1817,7 +1850,7 @@ path and koto exits at its first call. niwa never seeds such a store after the
 fact, since a late seed would look like one written at staging, and decide
 would refuse the session anyway for the reason above. `niwa watch open
 <handle>` refuses to attach to it, and each pass's kept line for it says the
-same; both name the store and `niwa watch discard --source documents`. So does
+same; both name the store and the discard command with the handle. So does
 decide's refusal of such a session, after its own detail, when it's
 `store-tampered` because the settings changed too. Once
 discarded, the document is staged again only if it leaves Accepted and is
@@ -1945,7 +1978,7 @@ it checks each staged record:
   waits for you:
 
   ```
-  niwa watch: kept staged review for acme/widgets#42 (handle watch_acme_widgets_42): PR was force-pushed/rebased off the dispatched head, but its review session is still live; the record is discarded only once that session's job entry is gone, so discard it with niwa watch discard watch_acme_widgets_42
+  niwa watch: kept staged review for acme/widgets#42 (handle watch_acme_widgets_42): PR was force-pushed/rebased off the dispatched head, but its review session is still live; the record is discarded only once that session's job entry is gone, so have a person run niwa watch discard watch_acme_widgets_42 from a terminal
   ```
 
   A head that only moved forward isn't stale. That's a continuation or a
@@ -1963,15 +1996,15 @@ pull request's current draft flag and open time written to its record, for
 session is still listed, so a pass never stages a second review beside one
 you can still open.
 
-To remove a finished review yourself, run
-[`niwa watch discard <handle>`](#discarding-staged-reviews). `niwa cleanup`
-refuses a review and names that command. The PR's own commits in
-`pr-clone/` don't keep the review, since niwa recorded the head it fetched.
-What the reviewer added there does: a commit after that head, a stash or an
-untracked file. So does a missing record of the head. `niwa destroy
-<instance>` refuses a review's instance for the same four reasons. Every
-other repository in the instance is checked as usual, and a `pr-clone/` in
-an instance that isn't a review is checked like any other.
+To remove a finished review yourself, run [`niwa watch discard
+<handle>`](#discarding-staged-reviews) from a terminal. `niwa cleanup` refuses
+a review and names that command. The PR's own commits in `pr-clone/` don't
+keep the review, since niwa recorded the head it fetched. What the reviewer
+added there does: a commit after that head, a stash or an untracked file. So
+does a missing record of the head. `niwa destroy <instance>` refuses a
+review's instance for the same four reasons. Every other repository in the
+instance is checked as usual, and a `pr-clone/` in an instance that isn't a
+review is checked like any other.
 
 If a stage fails partway, its instance is destroyed and the PR stays
 unrecorded, so a later pass tries again. If the removal rule keeps that

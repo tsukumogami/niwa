@@ -123,6 +123,7 @@ func (s *testState) buildEnv() []string {
 			// commands: with them and no session id, dispatch reads the
 			// suite as a stripped agent session.
 			strings.HasPrefix(kv, "CLAUDECODE=") ||
+			strings.HasPrefix(kv, "CODEX_THREAD_ID=") ||
 			strings.HasPrefix(kv, "CLAUDE_CODE_ENTRYPOINT=") ||
 			strings.HasPrefix(kv, "CLAUDE_JOB_DIR=") ||
 			// The key a dispatched session's dispatch minted for it.
@@ -158,9 +159,9 @@ func (s *testState) buildEnv() []string {
 		// A dispatch's ancestry walk stops at the suite, so a run started
 		// inside an agent session doesn't read every scenario as that
 		// session. Only the niwa_functional build honors it.
-		"NIWA_TEST_ANCESTRY_STOP_PID="+strconv.Itoa(os.Getpid()),
-		// CI gives the suite no controlling terminal, and a dispatch from a
-		// caller with none holds no authority. A scenario about that caller
+		ancestryStopEnv(),
+		// CI gives the suite no controlling terminal, and the launch record
+		// says when a caller had none. A scenario about that caller
 		// runs through iRunWithNoControllingTerminal, which drops this.
 		callerTerminalVar+"=1",
 	)
@@ -177,6 +178,12 @@ func (s *testState) buildEnv() []string {
 	}
 	noteStrayGh(env)
 	return env
+}
+
+// ancestryStopEnv is the variable, with its value, that ends a niwa command's
+// ancestry walk at the suite.
+func ancestryStopEnv() string {
+	return "NIWA_TEST_ANCESTRY_STOP_PID=" + strconv.Itoa(os.Getpid())
 }
 
 // writeFakeInfisical installs a stub `infisical` executable in dir. niwa only

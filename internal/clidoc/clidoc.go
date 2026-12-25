@@ -508,7 +508,8 @@ type ModeFact struct {
 	Reason      string                   `json:"reason,omitempty"`
 	Unreadable  bool                     `json:"unreadable,omitempty"`
 	// Answered is the last answer the workspace's mode command gave about
-	// the session, as the observer kept it. It is left out when the
+	// the session on a dialog, as the observer kept it. An answer about a
+	// stop is on its decision line alone. It is left out when the
 	// workspace configures no mode command or no answer is kept.
 	Answered *ModeAnswered `json:"answered,omitempty"`
 }
@@ -744,7 +745,9 @@ type Waived struct {
 // RecordOutcome is what happened to one of a session's records.
 type RecordOutcome struct {
 	// Name is one of agent-entry, instance, session-record, launch-record,
-	// lineage, authority and transcript.
+	// lineage, authority and transcript, and job-directory when the session's
+	// job directory was still there with its agent entry gone, so that niwa
+	// had to remove it itself, or when that couldn't be read.
 	Name string `json:"name"`
 
 	// Outcome is one of removed, already-gone, not-applicable, kept, failed

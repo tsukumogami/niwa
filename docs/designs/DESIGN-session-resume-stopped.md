@@ -565,13 +565,23 @@ continue a session under a new id while niwa's records keep the first. The
 acting path already follows both. The watching path doesn't.
 
 **Chosen: a `Config.CurrentID` function the pass calls for each marker.**
-The CLI wires it to the launch record for the marker's dispatch id (which
-names the id niwa's records moved to) and to `resumedRunningID` (which
-names the id the runner continued under). When the answer differs from
-the marker's session id, the pass rewrites the marker with the new id,
-keeping its dispatch id and dispatch time, renames the store entry, and
-writes the next line under the new id with the old one in a
-`previous_session` field. A lookup that fails leaves the marker as it is.
+It gives both ids, the one the session runs under and the one niwa's records
+name, and whether they are certain. The CLI reads the second from the launch
+record for the marker's dispatch id (which names the id niwa's records moved
+to) and the first from the runner's job entry, with a lookup of the observer's
+own beside `ResumedRunningID`: the same checks, over the jobs directory the
+observer reads everything else from, and an answer that says when the two ids
+couldn't be tied. When the running id differs from the marker's session id, the
+pass writes a marker with the new id, keeping its dispatch id and dispatch time,
+moves the store entry and the alert entry, and writes the next line under the
+new id with the old one in a `previous_session` field. An answer that isn't
+certain leaves all three as they are. When it still names another running id,
+the session isn't called gone for having no row under its old id. When it names
+none but niwa's records have moved to a new id, a row under that id does the
+same, and without one removal is asked about the new id instead of the old.
+When it names neither, there is no other id to look for, and the session is
+judged as any other with no row. The new marker also names the old id until the move is over, so a
+pass that was cut short is finished by the next one.
 
 The stop note, the wake record and the over mark stay under the id niwa's
 own records hold, which isn't always the one the session runs under now. So
@@ -579,6 +589,14 @@ the marker keeps the id niwa's records name beside the running one, and the
 hooks read all three through the session's mapping, as `niwa stop` and the
 wake pass do. A stop note looked up under the running id alone would be
 missed after a change, and the session woken over it.
+
+A continued session's job entry stays filed under its first id and names both.
+It counts as the session's own only when it is the one entry that names the
+running id and it is filed under the recorded one; anything else reads as an
+entry that can't be read. No dialog act is made for such a session. The
+observer's act takes only a session that niwa's records name by the id it runs
+under, so it would refuse this one on every pass and use up the host's hourly
+limit.
 
 *Alternative: key everything by dispatch id.* Rejected: every existing
 line, alert and store entry is keyed by session id.
@@ -926,6 +944,11 @@ A stop note with no `by`, a `niwa stop` note a deliberate wake came after, and
 a retask's note older than the last turn match none of rows 1 to 3 and fall
 through to the rest, row 5 included.
 
+A session the runner lists more than once is `cause-unknown`, as row 6's are,
+whatever each of its listings would give alone. niwa can't tell which listing
+is the session, or whether it runs. It's checked right after row 2, so
+somebody's own recorded stop still names itself.
+
 Rows 4 and 7 have no evidence this build can read: `handover` waits on the
 handoff record and `context-full` on a captured sample of the runner's
 field. Each is one row and one fact added by the work that supplies it.
@@ -972,9 +995,11 @@ stalled session whether a terminal is attached, and runs the table again.
   settle. Those and the claim time, which the reader has already, stay in the
   daemon job's record, which `causeOf` reads next to `Sources`.
 - **`internal/observe/sources/jobstate.go`.** The job record reader
-  gains the queued count, which `Sources` carries to `StopFacts.Queued`, and
-  the pass reads the open question and block record for a session with no
-  process too.
+  gains the queued count, from the same one read that gives the open question
+  and the block record. The pass makes that read for a session with no process
+  too, and hands the record to `causeOf` next to the reading, so the count is
+  as old as the cause it is judged with. An act's re-check makes the read
+  again and takes nothing from the pass's.
 - **`internal/observe/unstick_store.go`.** `UnstickState` gains a
   `BringBack` part: the first-seen time, the cause, the last live class and
   its time, the per-cause attempts, the undelivered tries, the reason of the
@@ -1013,8 +1038,9 @@ stalled session whether a terminal is attached, and runs the table again.
   format.
 - **`internal/cli/observe_bringback.go` (new).** Wires the Config functions:
   retask's core and the work-in-flight read for `BringBack`, the launch record
-  and `resumedRunningID` for `CurrentID`, the stop note, over mark and wake
-  record readers for `StopFacts`, the wake pass's attached-terminal check for
+  and the runner's job entry (`removalpass.ObservedRunningID`) for `CurrentID`,
+  the stop note, over mark and wake record readers for `StopFacts`, the wake
+  pass's attached-terminal check for
   `Attached`. `Holder` is left nil. `BringBackFacts` reads a stop's session
   facts and applies the PRD's 30-minute rule for a long transcript (its R5);
   the dialog table keeps `Facts`, without the rule. For the pass's decisions
@@ -1033,7 +1059,6 @@ type StopFacts struct {
     StopNote   NoteFact   // none | person | release-unknown | retask(kind, written at) | stale | unreadable
     Over       OverFact   // not-over | over | unreadable
     WakeRecord WakeFact   // none | claimed | held(reason) | settled | unreadable
-    Queued     QueueFact  // count, or unreadable
 }
 
 type Holder int // HolderUnreadable (zero value), HolderNone, HolderHeld
@@ -1071,11 +1096,18 @@ type BringBackResult struct {
     Question, Command, Detail string
 }
 
+// CurrentIDs is the id the runner has a session under and the one niwa's
+// records name. Certain says both were read and tied to each other.
+type CurrentIDs struct {
+    Running, Recorded string
+    Certain           bool
+}
+
 // On observe.Config:
 StopFacts func(Marker) StopFacts              // a fact it can't read is that fact's unreadable
 Holder    func(Marker) Holder                 // nil means unreadable
 Attached  func(Marker) Holder                 // a terminal on a stalled, running session; nil means unreadable
-CurrentID func(Marker) (string, bool)
+CurrentID func(Marker) CurrentIDs             // one that isn't certain moves nothing
 BringBack func(context.Context, BringBackRequest) BringBackResult
 ```
 
@@ -1200,9 +1232,10 @@ replay test and the first fixtures.
 
 On main: `resumedRunningID`, `sessiontranscript.Find`, the re-key on a new
 id. Builds: `Config.CurrentID`, the marker and store move, the
-`previous_session` field. In a commit of its own, and before phase 5 adds any
-act, the activity read behind the 30-minute rule takes the latest of a
-transcript's first dated times and the dialog table uses the rule too.
+`previous_session` field, and the job record of a session the runner continued.
+In a step of its own, and before phase 5 adds any act, the activity read behind
+the 30-minute rule takes the latest of a transcript's first dated times and the
+dialog table uses the rule too.
 
 ### Phase 5: Acting
 

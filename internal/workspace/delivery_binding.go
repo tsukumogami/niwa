@@ -102,6 +102,11 @@ type procedureInput struct {
 	// would otherwise repeat itself forever; this is what it checks before
 	// speaking, and Disclosed in the result is how it records that it did.
 	Disclosed []string
+
+	// writes logs what this writes at the instance level when a retry is
+	// running. It is nil for every other command, and for what is written into
+	// a repository, whose directory a failed retry clears instead.
+	writes *retryWrites
 }
 
 // procedureResult is what one returns: the record to persist and what the user

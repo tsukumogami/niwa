@@ -30,8 +30,10 @@ import (
 	"github.com/tsukumogami/niwa/internal/instancelock"
 	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/removalpass"
+	"github.com/tsukumogami/niwa/internal/secret"
 	"github.com/tsukumogami/niwa/internal/sessionlist"
 	"github.com/tsukumogami/niwa/internal/testutil/fixturews"
+	"github.com/tsukumogami/niwa/internal/vault"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -316,6 +318,148 @@ func TestVerdictWhoseContextEnds(t *testing.T) {
 		if !eventually(func() bool { return errors.Is(syscall.Kill(pid, 0), syscall.ESRCH) }) {
 			t.Errorf("process %d is still running", pid)
 		}
+	}
+}
+
+// quotingVault gives madeUpValue for one key, and for every other an error that
+// quotes it, beside an address with a password in it.
+type quotingVault struct{ name string }
+
+const (
+	madeUpValue    = "made-up-value-4c19d7"
+	madeUpPassword = "made-up-password-85e2b0"
+)
+
+func (quotingVault) Kind() string   { return "quoting" }
+func (q quotingVault) Name() string { return q.name }
+func (quotingVault) Close() error   { return nil }
+
+func (quotingVault) Open(_ context.Context, cfg vault.ProviderConfig) (vault.Provider, error) {
+	name, _ := cfg["name"].(string)
+	return quotingVault{name: name}, nil
+}
+
+func (q quotingVault) Resolve(_ context.Context, ref vault.Ref) (secret.Value, vault.VersionToken, error) {
+	if ref.Key == "given" {
+		return secret.New([]byte(madeUpValue), secret.Origin{ProviderName: q.name, Key: ref.Key}), vault.VersionToken{Token: "t"}, nil
+	}
+	return secret.Value{}, vault.VersionToken{}, fmt.Errorf("after %s, https://reader:%s@vault.example/ broke off", madeUpValue, madeUpPassword)
+}
+
+// beforeRemove makes w's removal command one that leaves a file, and needs two
+// secrets of a vault of the given kind. It returns the file's path.
+func beforeRemove(t *testing.T, w *fixturews.Workspace, kind string) string {
+	t.Helper()
+	ran := filepath.Join(filepath.Dir(w.Home), "removal-command-ran")
+	w.Configure(t, `[vault.providers.team]
+kind = "`+kind+`"
+
+[env.secrets]
+FIRST_KEY = "vault://team/given"
+SECOND_KEY = "vault://team/broken"
+
+[session.before_remove]
+command = "touch '`+ran+`'"
+secrets = ["FIRST_KEY", "SECOND_KEY"]
+`)
+	return ran
+}
+
+// standardError sends what this process writes to its standard error to a file
+// until t ends, and returns a reader of it.
+func standardError(t *testing.T) func() string {
+	t.Helper()
+	f, err := os.Create(filepath.Join(t.TempDir(), "stderr"))
+	must(t, err)
+	t.Cleanup(func() { f.Close() })
+	swap(t, &os.Stderr, f)
+	return func() string {
+		t.Helper()
+		b, err := os.ReadFile(f.Name())
+		must(t, err)
+		return string(b)
+	}
+}
+
+// What resolving the removal command's secrets ran into comes back as one
+// warning, without the secrets its text quoted, and the reason doesn't say it
+// again.
+func TestVerdictWarnsOfSecretsWithoutTheirValues(t *testing.T) {
+	w := inside(t)
+	ran := beforeRemove(t, w, "quoting")
+	reg := vault.NewRegistry()
+	must(t, reg.Register(quotingVault{}))
+	swap(t, &removalpass.ResolveHookSecrets, func(ctx context.Context, req workspace.HookSecretsRequest) *workspace.HookSecrets {
+		req.Registry = reg
+		return workspace.ResolveHookSecrets(ctx, req)
+	})
+	stderr := standardError(t)
+
+	v, err := RemovalVerdict(t.Context(), w.Stopped.Dir, VerdictOptions{})
+	must(t, err)
+	if v.RemovalAnswer != AnswerCouldNotCheck {
+		t.Errorf("the answer is %q, want %q", v.RemovalAnswer, AnswerCouldNotCheck)
+	}
+	if _, err := os.Stat(ran); !os.IsNotExist(err) {
+		t.Errorf("the removal command ran without its secrets: %v", err)
+	}
+	const said = "after ***, https://vault.example/ broke off"
+	if len(v.Warnings) != 1 || !strings.HasPrefix(v.Warnings[0], "niwa: warning: before_remove: ") || !strings.Contains(v.Warnings[0], said) {
+		t.Errorf("the warnings are %q, want one that says %q", v.Warnings, said)
+	}
+	if !slices.ContainsFunc(v.Reasons, func(r Reason) bool { return strings.Contains(r.Evidence, "SECOND_KEY") }) {
+		t.Errorf("no reason names the key with no value: %+v", v.Reasons)
+	}
+	doc, err := document(v)
+	must(t, err)
+	if strings.Contains(doc, "broke off") || strings.Contains(fmt.Sprint(v.Reasons), "broke off") {
+		t.Errorf("the reason repeats the warning:\n%s", doc)
+	}
+	printed := stderr()
+	if printed != "" {
+		t.Errorf("the library wrote to standard error: %q", printed)
+	}
+	for _, s := range []string{madeUpValue, madeUpPassword} {
+		if strings.Contains(fmt.Sprintf("%+v", *v)+doc+printed, s) {
+			t.Errorf("%s reached the caller", s)
+		}
+	}
+}
+
+// A caller that gives up while the secrets are resolved gets its context's
+// error. Resolving then says its own time ran out, which isn't so, and nobody
+// is told that.
+func TestVerdictGivenUpWhileSecretsResolve(t *testing.T) {
+	w := inside(t)
+	ran := beforeRemove(t, w, "quoting")
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	const untrue = "resolving took longer than 1m0s and was abandoned"
+	resolved := false
+	swap(t, &removalpass.ResolveHookSecrets, func(ctx context.Context, req workspace.HookSecretsRequest) *workspace.HookSecrets {
+		cancel()
+		select {
+		case <-ctx.Done():
+		case <-time.After(10 * time.Second):
+			t.Error("the caller's giving up didn't reach the resolver")
+		}
+		resolved = true
+		return &workspace.HookSecrets{Missing: req.Names, Problem: untrue}
+	})
+	stderr := standardError(t)
+
+	v, err := RemovalVerdict(ctx, w.Stopped.Dir, VerdictOptions{})
+	if !resolved {
+		t.Fatal("no secret was asked for, so the test shows nothing")
+	}
+	if v != nil || !errors.Is(err, context.Canceled) {
+		t.Fatalf("got %+v and %v, want only the context's error", v, err)
+	}
+	if said := err.Error() + stderr(); strings.Contains(said, "took longer") || strings.Contains(said, "abandoned") {
+		t.Errorf("the caller was told of a time limit that didn't pass: %s", said)
+	}
+	if _, err := os.Stat(ran); !os.IsNotExist(err) {
+		t.Errorf("the removal command ran: %v", err)
 	}
 }
 

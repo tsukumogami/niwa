@@ -9,7 +9,7 @@ import (
 	"time"
 )
 
-// Run with go test -tags niwa_functional ./internal/testhook/.
+// Run with make test-tagged.
 
 // enableForTest turns the hooks on for one test. Those tests aren't parallel:
 // the switch is the process's.
@@ -35,6 +35,7 @@ func TestFunctional_EveryHookIsInertUntilEnabled(t *testing.T) {
 	t.Setenv(probeEnv, probe)
 	t.Setenv(ancestryStopPIDEnv, "4242")
 	t.Setenv(callerTerminalEnv, "1")
+	t.Setenv(callerRecordsHomeEnv, dir)
 	t.Setenv(removalCAFileEnv, "/ca.pem")
 	t.Setenv(removalFileRemotesEnv, "1")
 	t.Setenv("NIWA_GITHUB_API_URL", "http://127.0.0.1:1")
@@ -57,6 +58,7 @@ func TestFunctional_EveryHookIsInertUntilEnabled(t *testing.T) {
 		"ProbeGitEnv":                      func() bool { ProbeGitEnv(KindLocal, "status", nil); return exists(probe) },
 		"AncestryStopPID":                  func() bool { return AncestryStopPID() != 0 },
 		"CallerTerminal":                   CallerTerminal,
+		"CallerRecordsHome":                func() bool { home, set, err := CallerRecordsHome(); return home == dir && set && err == nil },
 		"ReleaseAPIURLAcceptsLoopbackHTTP": ReleaseAPIURLAcceptsLoopbackHTTP,
 		"RemovalCAFile":                    func() bool { return RemovalCAFile() != "" },
 		"RemovalFileRemotes":               RemovalFileRemotes,

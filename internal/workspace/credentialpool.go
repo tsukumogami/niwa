@@ -76,9 +76,9 @@ func parseProviderAuthBody(kind, project string, raw []byte) (*ProviderAuthEntry
 	}
 	var body providerAuthBody
 	if err := toml.Unmarshal(raw, &body); err != nil {
-		// Wrap the TOML parser's error WITHOUT including the body
-		// bytes — toml.Unmarshal errors are content-free (offset
-		// only), but we still scrub by surfacing only the path.
+		// Leave the TOML parser's own error out: it can quote the body,
+		// such as the start of a value without its quotes. Only the
+		// path is said.
 		return nil, fmt.Errorf(
 			"vault-sourced provider-auth body at %s is malformed: %w",
 			keyedPath, sanitizeTOMLError(err),
@@ -122,20 +122,16 @@ func parseProviderAuthBody(kind, project string, raw []byte) (*ProviderAuthEntry
 	}, nil
 }
 
-// sanitizeTOMLError returns a TOML parser error wrapped to ensure no
-// body content escapes into the returned message. The BurntSushi/toml
-// package's errors today reference position metadata only, but a
-// future version that quoted offending tokens would be a leak. This
-// helper short-circuits that risk.
+// sanitizeTOMLError returns a fixed message in place of a TOML parser
+// error. The BurntSushi/toml package's errors can quote what doesn't
+// parse, such as the start of a value without its quotes, and the body
+// holds credentials.
 func sanitizeTOMLError(err error) error {
 	if err == nil {
 		return nil
 	}
-	// Today's TOML errors are position-only. We deliberately do NOT
-	// pass through arbitrary error text — instead, we surface a
-	// short fixed message to be safe under any future toml-package
-	// upgrade. The vault key path in the wrapping error is enough
-	// for a user to locate the malformed body.
+	// The vault key path in the wrapping error is enough for a user to
+	// locate the malformed body.
 	return errors.New("TOML parse error")
 }
 

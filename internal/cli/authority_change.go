@@ -10,9 +10,9 @@ import (
 	"time"
 
 	"github.com/spf13/cobra"
-	"github.com/tsukumogami/niwa/internal/attribution"
 	"github.com/tsukumogami/niwa/internal/authcheck"
 	"github.com/tsukumogami/niwa/internal/authority"
+	"github.com/tsukumogami/niwa/internal/callerplace"
 	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/sessionlist"
 	"github.com/tsukumogami/niwa/internal/workspace"
@@ -78,14 +78,18 @@ only a later --add does. A removal stops the session's next guarded call. It
 doesn't cancel an action the session already started, such as an auto-merge
 already enabled or a release workflow already dispatched.
 
-niwa places its caller from its process tree, its caller key and its
-controlling terminal. A person at a terminal may change any dispatched
-session. A dispatched session its caller key identifies may change only the
-sessions it dispatched itself: changing itself is refused with self-change,
-and any other session (a grandchild, a sibling's child, a session a person
-started) with not-dispatcher, read from the target's record at the workspace
-root. Any other caller is refused with caller-unplaced. Only a person gives
-the pass-on right: a session running --add-pass-on is refused with
+A change is the person's unless niwa detects an agent session behind it, from
+the caller's environment or the processes above it, so a scheduled job, an app
+or a script with no terminal changes a grant as the person does. What niwa
+can't tell counts as the person's, and the history entry then says when there
+was no terminal, which program asked and which process couldn't be read. A
+person may change any dispatched session. A dispatched session its caller key
+identifies may change only the sessions it dispatched itself: changing itself
+is refused with self-change, and any other session (a grandchild, a sibling's
+child, a session a person started) with not-dispatcher, read from the target's
+record at the workspace root. An agent session niwa can't match to one it
+dispatched in this workspace is refused with caller-unplaced. Only a person
+gives the pass-on right: a session running --add-pass-on is refused with
 person-only, after self-change and not-dispatcher. --remove-pass-on keeps
 the removal rule, so a session may take the right away from a session it
 dispatched.
@@ -343,16 +347,17 @@ func authorityChange(ctx context.Context, out, stderr io.Writer, jsonOut, target
 			"the session's records name no dispatch id or instance niwa can use, so it has no authority record to change")
 	}
 
-	// A person at a terminal may change any dispatched session, and a
-	// dispatched session its caller key identifies may change its own
-	// direct children; any other caller is refused before any write and any
-	// wake.
+	// The change is a person's unless an agent session was detected behind
+	// it. A person may change any dispatched session, and a dispatched
+	// session its caller key identifies may change its own direct children;
+	// an agent niwa can't identify is refused before any write and any wake.
 	var by authority.Actor
 	var changer *authorityChanger
-	a := sessionCallerPlace(root)
+	found := authorityChangeCaller(root)
+	a := callerplace.WhoseAct(found)
 	switch {
-	case a.Kind == attribution.Person:
-		by = authority.Actor{Kind: authority.ActorPerson, Via: authority.ViaTerminal}
+	case a.IsPerson():
+		by = personActor(found, a.Evidence)
 	case a.Identified():
 		changer = &authorityChanger{sessionID: a.Session}
 		if m, merr := workspace.ReadSessionMapping(root, a.Session); merr == nil && m.Origin == workspace.MappingOriginDispatch && authority.ValidDispatchID(m.DispatchID) {
@@ -361,7 +366,7 @@ func authorityChange(ctx context.Context, out, stderr io.Writer, jsonOut, target
 		by = authority.Actor{Kind: authority.ActorSession, SessionID: changer.sessionID, DispatchID: changer.dispatchID, Via: authority.ViaCallerKey}
 	default:
 		return waitRefuse(authorityChangeCommand, clidoc.ReasonCallerUnplaced,
-			"only a person at a terminal, or a dispatched session its caller key identifies, can change a session's authority, and niwa can place this caller as neither, so nothing changed")
+			"an agent session asked for this change, and niwa can't match that session to one it dispatched in this workspace, so nothing changed; a person can make the change from outside any agent session")
 	}
 
 	// The policy is read as it stands, so a removal of an authority a role
@@ -385,7 +390,7 @@ func authorityChange(ctx context.Context, out, stderr io.Writer, jsonOut, target
 		// already carries is refused the same way.
 		if changer != nil && len(req.AddPassOn) > 0 {
 			return waitRefuse(authorityChangeCommand, clidoc.ReasonPersonOnly,
-				"a session asked to give the pass-on right, which only a person at a terminal gives, so nothing changed")
+				"a session asked to give the pass-on right, which only a person gives, so nothing changed")
 		}
 		r := req
 		if perr == nil {

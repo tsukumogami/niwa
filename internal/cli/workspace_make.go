@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -54,7 +55,9 @@ setup_dir = "" on every repository, so no repository's setup scripts run.
 
 A repository that fails to clone doesn't stop the run: the workspace is kept
 with that repository not cloned, the result lists it failed with a reason, and
-the run exits 7. Any other failure takes back everything the run made.
+the run exits 7. Any other failure takes back everything the run made, and so
+does a Ctrl-C or a SIGTERM, which stops the clones first. An instance folder
+something else was already using is kept, with what the run put there.
 
 --json prints niwa.create.progress/v1 lines as the run goes, then one
 niwa.workspace.make/v1 document, or a niwa.refusal/v1 document on a refusal.
@@ -190,7 +193,9 @@ func checkWorkspaceMakeArgs(args, specs []string) error {
 // A makeIncomplete it returns comes after the result, which lists a
 // repository that didn't clone; every other error is the refusal
 // runWorkspaceMake reports. An error after the claim is a makeFailure, and by
-// the time it returns the run has rolled back what it recorded making.
+// the time it returns the run has rolled back what it recorded making. A
+// SIGINT or SIGTERM after the claim is such an error, and niwa then ends by
+// that signal (see Execute).
 func makeWorkspace(cmd *cobra.Command, sink progressSink, out io.Writer, jsonOut bool, name, folder string, specs []string) error {
 	repos, err := listedRepos(name, specs)
 	if err != nil {
@@ -224,12 +229,39 @@ func makeWorkspace(cmd *cobra.Command, sink progressSink, out io.Writer, jsonOut
 	if err != nil {
 		return enginebase.Refuse(clidoc.ReasonGitHubAPIURLInvalid, "%v", err)
 	}
+	// From the claim on, a signal stops the run's git commands and fails the
+	// run, so the rollback below takes back what it made, inside the
+	// handler's grace period.
+	ctx, releaseInterrupt := interruptOnSignal(contextOrBackground(cmd.Context()))
+	defer releaseInterrupt()
 	rb, err := claimMakeFolder(root)
 	if err != nil {
 		return err
 	}
 
-	instancePath, failed, err := runClaimedMake(cmd, sink, rb, gh, globalCfg, name, repos)
+	instancePath, failed, err := runClaimedMake(ctx, cmd, sink, rb, gh, globalCfg, name, repos)
+	// Not every step watches ctx, so a signal that came in one is read here,
+	// and the finished workspace goes too. From the release on, a signal ends
+	// niwa at once: one that falls between here and the result leaves a
+	// finished workspace whose result wasn't printed.
+	if err == nil && !dispatchInterrupted(ctx) {
+		releaseInterrupt()
+	}
+	if dispatchInterrupted(ctx) {
+		made, notice := "what it made", ""
+		var kept *workspace.KeptInstanceError
+		if errors.As(err, &kept) {
+			made, notice = "what it made outside the instance folder", "\n"+kept.Notice()
+			err = kept.Err
+		}
+		// The run's own error is shown too: it can be a failure that the
+		// signal didn't cause.
+		own := ""
+		if err != nil {
+			own = fmt.Sprintf(" (%v)", err)
+		}
+		err = fmt.Errorf("niwa: error: %s %w; %s is taken back%s%s", verbWorkspaceMake, context.Cause(ctx), made, own, notice)
+	}
 	if err != nil {
 		rb.run(cmd.ErrOrStderr())
 		return &makeFailure{err: err}
@@ -277,15 +309,16 @@ func makeWorkspace(cmd *cobra.Command, sink progressSink, out io.Writer, jsonOut
 // runClaimedMake runs the config, register, clone and content steps in the
 // folder rb claimed, recording in rb each thing it makes there and the
 // registry entry it writes. It returns the instance's path and the
-// repositories that didn't clone, in the order their clones finished.
-func runClaimedMake(cmd *cobra.Command, sink progressSink, rb *makeRollback, gh *github.APIClient, globalCfg *config.GlobalConfig, name string, repos []workspace.ListedRepo) (string, []workspace.RepoFailure, error) {
+// repositories that didn't clone, in the order their clones finished. Ending
+// parent stops the git commands it runs.
+func runClaimedMake(parent context.Context, cmd *cobra.Command, sink progressSink, rb *makeRollback, gh *github.APIClient, globalCfg *config.GlobalConfig, name string, repos []workspace.ListedRepo) (string, []workspace.RepoFailure, error) {
 	root := rb.root
 	// A program started this run and nobody is there to answer: every git
 	// process and plugin command it starts runs with the unattended settings
 	// (no prompt, the null device as standard input, an askpass that always
 	// fails), each clone has a deadline, and each git process stops with its
 	// whole process group.
-	ctx := workspace.WithUnattendedGit(workspace.WithDisposableGit(contextOrBackground(cmd.Context())))
+	ctx := workspace.WithUnattendedGit(workspace.WithDisposableGit(parent))
 	niwaDir := filepath.Join(root, workspace.StateDir)
 	configPath := filepath.Join(niwaDir, workspace.WorkspaceConfigFile)
 
@@ -344,23 +377,54 @@ func runClaimedMake(cmd *cobra.Command, sink progressSink, rb *makeRollback, gh 
 	// decides, as it does for every other provisioning surface.
 	applier.StrictSecrets = strictSecretsFor(cmd, false, result.Config)
 
-	// CreateWith makes the instance directory and, refreshing the
-	// configuration snapshot, the lock file beside .niwa. Each is the run's
-	// only when it isn't there yet. A program listed the repositories, so
-	// the run trusts none of them, whatever trust_instances says.
-	rb.addTreeIfAbsent(filepath.Join(root, name))
-	rb.addFileIfAbsent(config.SnapshotLockPath(niwaDir))
-	// KeepGoing: a repository that fails to clone is recorded as not cloned
-	// and the run goes on; any other failure still stops it.
 	// The create holds the lock of the path it builds in until it is ready.
-	releaseInstance, lockErr := takeInstanceLockWait(filepath.Join(root, name), "workspace make")
+	instancePath := filepath.Join(root, name)
+	releaseInstance, lockErr := takeInstanceLockWait(instancePath, "workspace make")
 	if lockErr != nil {
-		return "", nil, busyInstanceError(filepath.Join(root, name), lockErr)
+		return "", nil, busyInstanceError(instancePath, lockErr)
 	}
 	defer releaseInstance()
-	outcome, err := applier.CreateWith(ctx, result.Config, niwaDir, root, name, workspace.CreateOptions{Progress: sink, WithholdTrust: true, KeepGoing: true})
+	// The instance directory, and the lock file beside .niwa that refreshing
+	// the configuration snapshot takes, are made here so that the run knows
+	// it made them. One something else put there first is used as it is, and
+	// a rollback leaves it.
+	applier.ClaimedInstance, err = rb.makeTree(instancePath)
 	if err != nil {
+		return "", nil, fmt.Errorf("making the instance directory: %w", err)
+	}
+	if err := rb.makeFile(config.SnapshotLockPath(niwaDir)); err != nil {
+		return "", nil, fmt.Errorf("making the configuration's lock file: %w", err)
+	}
+	// A program listed the repositories, so the run trusts none of them,
+	// whatever trust_instances says. KeepGoing: a repository that fails to
+	// clone is recorded as not cloned and the run goes on; any other failure
+	// still stops it.
+	outcome, err := applier.CreateWith(ctx, result.Config, niwaDir, root, name, workspace.CreateOptions{Progress: sink, WithholdTrust: true, KeepGoing: true})
+	// The create can finish though a signal came during its last step. The
+	// run is failing then, so the step mustn't be reported as done.
+	if err == nil {
+		err = ctx.Err()
+	}
+	if err != nil && outcome.KeepFound != nil {
+		err = outcome.KeepFound(err)
+	}
+	if err != nil {
+		// A create that fails has usually removed the directory itself, and
+		// what is put there from then on isn't the run's; only something put
+		// there before this look would still be taken for it. A create that
+		// found something else's file in the directory has kept it.
+		var kept *workspace.KeptInstanceError
+		if _, statErr := os.Lstat(instancePath); errors.Is(statErr, fs.ErrNotExist) || errors.As(err, &kept) {
+			rb.dropTree(instancePath)
+		}
 		return "", nil, err
+	}
+	// A signal between the look at ctx above and makeWorkspace's own still
+	// fails the run. A directory that isn't the create's stays then too, but
+	// as a finished instance, though the error says what the run made is taken
+	// back. The gap is too short to be worth more code.
+	if outcome.KeepFound != nil {
+		rb.dropTree(instancePath)
 	}
 	sink.StepFinished(clidoc.StepContent, true)
 	return outcome.InstanceRoot, outcome.Failed, nil

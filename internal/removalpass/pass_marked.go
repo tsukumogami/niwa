@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/tsukumogami/niwa/internal/clidoc"
@@ -354,8 +355,9 @@ const (
 	MarkStepClaudeRm = "claude rm"
 )
 
-// lastMarkedSessionCheck is a marked unit's last full read before the first
-// removal: the session store read again and a fresh claude agents listing.
+// LastMarkedSessionCheck is a marked unit's last read of its sessions before
+// the first removal: the session store read again and a fresh claude agents
+// listing. The second look at the instance comes after it.
 // Every mapped Claude session the listing holds must be one of chosen, the
 // sessions the session step chose to remove, listed under the same id and
 // still stopped, and no other session may be running in the instance.
@@ -389,20 +391,31 @@ func (a *PassActor) LastMarkedSessionCheck(t PassUnit, chosen []ClaudeSessionRow
 // removeMarkedSessions runs one claude rm for each of chosen, in order. Each
 // call lists the sessions again and vets the session's job directory right
 // before it runs (RealRemoveClaudeSession), and none passes a force flag. The
-// first failure stops the rest and is returned as the disagreement. The
-// count is how many calls had removed a session before that, so the caller
-// knows whether anything is already gone.
-func (a *PassActor) removeMarkedSessions(chosen []ClaudeSessionRow) (removed int, ran bool, d *removal.Disagreement) {
+// first failure stops the rest and is returned as the disagreement, with the
+// answer it gives. The count is how many sessions' agent entries were gone by
+// then, so the caller knows whether anything is already gone. A job directory
+// a claude rm left behind is removed by f; when it can't be, that session
+// counts, and is the failure.
+func (a *PassActor) removeMarkedSessions(f *JobDirFinisher, chosen []ClaudeSessionRow) (removed int, ran bool, answer string, d *removal.Disagreement) {
 	for _, s := range chosen {
-		ctx := WithRemovalSession(WithClaudeCalls(a.Ctx, a.claude), s.SessionID)
-		_, err := RemoveClaudeSessionFunc(ctx, s.ID)
-		ran = ran || !ClaudeRmNeverRan(err)
-		if err != nil {
-			return removed, ran, &removal.Disagreement{Step: MarkStepClaudeRm, Message: err.Error()}
+		err := f.RemoveSession(a.Ctx, s)
+		var left *JobDirLeftError
+		var kept *JobDirKeptError
+		remedy := ""
+		switch {
+		case err == nil:
+			removed, ran = removed+1, true
+			continue
+		case errors.As(err, &kept):
+			removed, ran, answer, remedy = removed+1, true, kept.Answer, strings.TrimSuffix(VetRemedy(err), ".")
+		case errors.As(err, &left):
+			removed, ran, answer = removed+1, true, clidoc.AnswerCouldNotCheck
+		default:
+			ran, answer = ran || !ClaudeRmNeverRan(err), clidoc.AnswerCouldNotCheck
 		}
-		removed++
+		return removed, ran, answer, &removal.Disagreement{Step: MarkStepClaudeRm, Message: err.Error() + remedy}
 	}
-	return removed, ran, nil
+	return removed, ran, "", nil
 }
 
 // recordDisagreement records d against the unit's mark and returns it with

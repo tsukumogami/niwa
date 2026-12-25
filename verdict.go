@@ -98,12 +98,13 @@ func RemovalVerdict(ctx context.Context, instancePath string, opts VerdictOption
 	var warnings bytes.Buffer
 	jobsDir, jobsErr := removalpass.JobsRoot(os.UserHomeDir)
 	units, stop, err := removalpass.Verdicts(ctx, found.WorkspaceRoot, removalpass.PassScope{
-		JobsDir:  jobsDir,
-		JobsErr:  jobsErr,
-		Instance: filepath.Base(found.Instance),
-		LockHeld: opts.Lock != nil,
-		Out:      &warnings,
-		Grace:    &sessionlist.GraceWarning{Out: &warnings},
+		JobsDir:      jobsDir,
+		JobsErr:      jobsErr,
+		Instance:     filepath.Base(found.Instance),
+		LockHeld:     opts.Lock != nil,
+		Out:          &warnings,
+		Grace:        &sessionlist.GraceWarning{Out: &warnings},
+		GateWarnings: &warnings,
 	})
 	if err != nil {
 		return nil, newError(err)

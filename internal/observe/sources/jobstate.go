@@ -72,6 +72,7 @@ type jobFields struct {
 	Needs    json.RawMessage `json:"needs"`
 	State    json.RawMessage `json:"state"`
 	Tempo    json.RawMessage `json:"tempo"`
+	InFlight json.RawMessage `json:"inFlight"`
 }
 
 // ReadAsk reads session's job state under jobsDir through jobstate's checked
@@ -88,31 +89,72 @@ func ReadAsk(jobsDir, session string) Ask {
 // ReadAsk, and returns both what it says about a question the session asked
 // (Ask) and whether the runner holds the session for a person (JobBlock).
 func ReadJob(jobsDir, session string) (Ask, JobBlock) {
+	r := ReadJobRecord(jobsDir, session)
+	return r.Ask, r.Block
+}
+
+// Queued is how many messages or tasks wait in a session's queue, as its job
+// state counts them. Known is false when the job state gives no usable count,
+// so the zero value is a count nobody read and never reads as an empty queue.
+type Queued struct {
+	Known bool
+	Count int
+}
+
+// JobRecord is everything the observer takes from one read of a session's job
+// state.
+type JobRecord struct {
+	Ask    Ask
+	Block  JobBlock
+	Queued Queued
+}
+
+// ReadJobRecord is ReadJob with the queued count, from the same one read.
+func ReadJobRecord(jobsDir, session string) JobRecord {
 	entry, err := jobstate.ReadChecked(jobsDir, session, os.Getuid())
 	if errors.Is(err, fs.ErrNotExist) {
-		return AskNoEntry, JobBlockNoEntry
+		return JobRecord{Ask: AskNoEntry, Block: JobBlockNoEntry}
 	}
 	if err != nil {
-		return AskUnreadable, JobBlockUnreadable
+		return JobRecord{Ask: AskUnreadable, Block: JobBlockUnreadable}
 	}
 	return jobOf(entry.Data)
 }
 
-// askOf judges a state file's bytes for needsAsk: see ReadAsk.
-func askOf(data []byte) Ask {
-	ask, _ := jobOf(data)
-	return ask
+// ReadResumedJobRecord is ReadJobRecord for a session that goes on under the
+// id running while its job state is filed under recorded, the one it started
+// under (jobstate.ReadResumed). Such a session has an entry, so one that isn't
+// found is unreadable here, not a session without one.
+func ReadResumedJobRecord(jobsDir, running, recorded string) JobRecord {
+	entry, err := jobstate.ReadResumed(jobsDir, running, recorded, os.Getuid())
+	if err != nil {
+		return JobRecord{Ask: AskUnreadable, Block: JobBlockUnreadable}
+	}
+	return jobOf(entry.Data)
 }
 
-// jobOf judges a state file's bytes: see ReadJob. A document that doesn't
-// decode is unreadable for both answers; a field of the wrong type makes only
-// its own answer unreadable.
-func jobOf(data []byte) (Ask, JobBlock) {
+// jobOf judges a state file's bytes: see ReadJobRecord. A document that
+// doesn't decode is unreadable for every answer; a field of the wrong type
+// makes only its own answer unreadable.
+func jobOf(data []byte) JobRecord {
 	var s jobFields
 	if json.Unmarshal(data, &s) != nil {
-		return AskUnreadable, JobBlockUnreadable
+		return JobRecord{Ask: AskUnreadable, Block: JobBlockUnreadable}
 	}
-	return askValue(s.NeedsAsk), blockValue(s)
+	return JobRecord{Ask: askValue(s.NeedsAsk), Block: blockValue(s), Queued: queuedValue(s.InFlight)}
+}
+
+// queuedValue reads the queued count of the job state's inFlight object. A
+// missing object or count, one of the wrong type, one that isn't a whole
+// number and one below zero all give none.
+func queuedValue(raw json.RawMessage) Queued {
+	var f struct {
+		Queued *int `json:"queued"`
+	}
+	if json.Unmarshal(raw, &f) != nil || f.Queued == nil || *f.Queued < 0 {
+		return Queued{}
+	}
+	return Queued{Known: true, Count: *f.Queued}
 }
 
 func askValue(raw json.RawMessage) Ask {

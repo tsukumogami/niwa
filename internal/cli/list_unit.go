@@ -57,7 +57,7 @@ func unitDoc(r removal.UnitRead, now time.Time) (clidoc.Unit, bool) {
 		MarkNote:       removal.ScrubEvidence(u.MarkNote, removalpass.UnitEvidenceMax),
 		Verdict:        u.Verdict,
 		KeptBy:         []clidoc.UnitKeep{},
-		KeptReason:     removal.ScrubEvidence(u.KeptReason, removalpass.UnitEvidenceMax),
+		KeptReason:     removal.ScrubEvidence(u.KeptReason, removalpass.GateReasonMax),
 	}
 	if u.StoppedSince != nil {
 		s := int64(now.Sub(*u.StoppedSince) / time.Second)
@@ -95,7 +95,7 @@ func unitDoc(r removal.UnitRead, now time.Time) (clidoc.Unit, bool) {
 	if g := u.Disagreement; g != nil {
 		d.Disagreement = &clidoc.UnitDisagreement{
 			Step:    removal.ScrubEvidence(g.Step, 80),
-			Message: removal.ScrubEvidence(g.Message, removalpass.UnitEvidenceMax),
+			Message: removal.ScrubEvidence(g.Message, removalpass.GateReasonMax),
 		}
 		if !g.At.IsZero() {
 			d.Disagreement.At = g.At.UTC().Format(time.RFC3339)

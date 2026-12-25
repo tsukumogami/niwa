@@ -139,6 +139,12 @@ func (g *RemovalGate) CheckEnded(path string, sessionIDs []string, ended bool) (
 			ScrubGateText(sessionlist.WorkspaceConfigPath(g.workspaceRoot), 400), ScrubGateText(g.CfgErr.Error(), 400))
 	}
 
+	// Before the time checks: a secret found missing earlier in the pass is
+	// still the reason for a later path, not the time that has since run out.
+	if reason := g.missingSecrets(); reason != "" {
+		return false, reason
+	}
+
 	if g.started.IsZero() {
 		g.started = RemovalGateNow()
 	}
@@ -160,9 +166,13 @@ func (g *RemovalGate) CheckEnded(path string, sessionIDs []string, ended bool) (
 	if len(g.cfg.Secrets) > 0 && !g.secrets.done {
 		// Resolving happens once per pass and comes out of the gate's budget,
 		// never out of the command's own timeout.
+		g.secrets.required = true
 		g.secrets.get(callerOf(g.ctx), g.workspaceRoot, g.wsCfg, g.cfg.Secrets, remaining, "before_remove", func(line string) {
 			fmt.Fprintln(g.out, line)
 		})
+		if reason := g.missingSecrets(); reason != "" {
+			return false, reason
+		}
 		remaining = g.Budget - RemovalGateNow().Sub(g.started)
 		if !g.Deadline.IsZero() {
 			remaining = min(remaining, time.Until(g.Deadline))
@@ -177,6 +187,18 @@ func (g *RemovalGate) CheckEnded(path string, sessionIDs []string, ended bool) (
 		timeout = remaining
 	}
 	return g.exec(strings.TrimSpace(g.cfg.Command), timeout, path, sessionIDs, ended)
+}
+
+// missingSecrets is why the command can't be asked once its secrets were
+// resolved and some have no value, or empty. A command that lists a secret
+// can't answer without it: started anyway, it would fail and its failure would
+// read as a refusal. So it isn't started, and the gate couldn't check.
+func (g *RemovalGate) missingSecrets() string {
+	reason := g.secrets.missingReason()
+	if reason != "" {
+		g.lastCouldNotCheck = true
+	}
+	return reason
 }
 
 // ask is check for a caller that only needs the answer: when the path is

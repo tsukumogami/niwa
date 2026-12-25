@@ -65,8 +65,10 @@ type UnstickState struct {
 	// (orphan.go). It goes when the worker leaves the idle class.
 	Orphan *OrphanNote `json:"orphan,omitempty"`
 	// ModeAnswer is the last answer the workspace's mode command gave
-	// about the session, or why it couldn't (answers.go). It is kept
-	// whatever the session's class, until the next answer replaces it.
+	// about the session on a dialog, or why it couldn't (answers.go). It
+	// is kept whatever the session's class, until the next such answer
+	// replaces it. An answer about a stop goes on its decision line alone:
+	// keeping it here would write every stopped session's state each pass.
 	ModeAnswer *ModeNote `json:"mode_answer,omitempty"`
 	// AutoSince is when the session's mode last turned auto, as the last
 	// pass under a mode command with final_say read it (ModeAnswer.AutoSince).
@@ -138,6 +140,13 @@ func ReadUnstickState(home, sessionID string) (UnstickState, error) {
 	}
 	if st.Attempts < 0 {
 		return UnstickState{}, fmt.Errorf("the unstick state %s has a negative attempt count", path)
+	}
+	if st.BringBack != nil {
+		for cause, n := range st.BringBack.Attempts {
+			if n < 0 {
+				return UnstickState{}, fmt.Errorf("the unstick state %s has a negative attempt count for %q", path, cause)
+			}
+		}
 	}
 	return st, nil
 }
@@ -237,6 +246,26 @@ func RemoveUnstickState(home, sessionID string) error {
 	}
 	if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return fmt.Errorf("removing the unstick state of session %s: %w", sessionID, err)
+	}
+	return nil
+}
+
+// moveUnstickState files from's state under to, replacing one already there:
+// the state that is moved is the older, and its counts stand. It is one
+// rename, so a crash leaves the state under one id or the other, never both,
+// and a state that can't be read moves as it is. No state under from is no
+// error, which makes a move that was cut short safe to run again.
+func moveUnstickState(home, from, to string) error {
+	src, err := unstickPath(home, from)
+	if err != nil {
+		return err
+	}
+	dst, err := unstickPath(home, to)
+	if err != nil {
+		return err
+	}
+	if err := os.Rename(src, dst); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("moving the unstick state of session %s to %s: %w", from, to, err)
 	}
 	return nil
 }

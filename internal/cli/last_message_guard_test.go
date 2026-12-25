@@ -197,7 +197,14 @@ func stubFailingRemoval(t *testing.T, rows []removalpass.ClaudeSessionRow) {
 		removalpass.ListClaudeSessionsFunc, stopSessionFunc, removalpass.RemoveClaudeSessionFunc = prevList, prevStop, prevRemove
 	})
 	removalpass.ListClaudeSessionsFunc = func(context.Context) ([]removalpass.ClaudeSessionRow, error) { return rows, nil }
-	stopSessionFunc = func(context.Context, string) error { return nil }
+	// The rows' pid is made up, so no process of this machine is looked at.
+	noProcessBehindPIDs(t)
+	stopSessionFunc = func(context.Context, string) error {
+		for i := range rows {
+			rows[i].PID = 0
+		}
+		return nil
+	}
 	removalpass.RemoveClaudeSessionFunc = func(context.Context, string) (string, error) {
 		return claudeOutputMarker + "\n", errors.New(claudeOutputMarker + ": exit status 1")
 	}
@@ -207,8 +214,12 @@ func stubFailingRemoval(t *testing.T, rows []removalpass.ClaudeSessionRow) {
 // niwa's words and quotes nothing Claude Code printed.
 func TestResumeWithdrawalQuotesNoClaudeOutput(t *testing.T) {
 	const newID, handle = "21212121-2121-4212-8212-212121212121", "21212121"
-	stubFailingRemoval(t, []removalpass.ClaudeSessionRow{{ID: handle, SessionID: newID}})
-	got := withdrawResumedJob(context.Background(), canonicalTempDir(t), newID, handle)
+	stubFailingRemoval(t, []removalpass.ClaudeSessionRow{{ID: handle, SessionID: newID, PID: 4242}})
+	t.Setenv("CLAUDE_CONFIG_DIR", canonicalTempDir(t))
+	if err := os.MkdirAll(testJobsRoot(), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	got, _, _ := withdrawResumedJob(context.Background(), canonicalTempDir(t), canonicalTempDir(t), newID, handle)
 	if !strings.Contains(got, "Claude Code's removal") {
 		t.Fatalf("reason %q doesn't say the removal failed", got)
 	}
@@ -222,10 +233,10 @@ func TestResumeWithdrawalQuotesNoClaudeOutput(t *testing.T) {
 func TestRetaskCopyRemovalQuotesNoClaudeOutput(t *testing.T) {
 	const worker, copyID, handle = "31313131-3131-4313-8313-313131313131", "32323232-3232-4323-8323-323232323232", "32323232"
 	inst := canonicalTempDir(t)
-	cp := removalpass.ClaudeSessionRow{ID: handle, SessionID: copyID, Cwd: inst}
+	cp := removalpass.ClaudeSessionRow{ID: handle, SessionID: copyID, Cwd: inst, PID: 4242}
 	stubFailingRemoval(t, []removalpass.ClaudeSessionRow{cp})
 	r := &retaskRun{ctx: context.Background(), v: workerView{SessionID: worker, InstancePath: inst}}
-	removed, got := r.removeCopy(cp, map[string]bool{})
+	removed, got, _ := r.removeCopy(cp, map[string]bool{})
 	if removed || !strings.Contains(got, "Claude Code's removal") {
 		t.Fatalf("removeCopy = %v, %q; want the failed removal named", removed, got)
 	}

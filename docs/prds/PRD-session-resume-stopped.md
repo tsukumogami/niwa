@@ -34,7 +34,7 @@ Two plans build this. The first had seven steps and is retired: its steps one
 and two are built, the `niwa stop` that keeps a session down and the record of
 causes and decisions for a usage limit and for somebody's own stop, which acts
 on nothing.
-[PLAN-session-bring-back](docs/plans/PLAN-session-bring-back.md) holds the four
+[PLAN-session-bring-back](docs/plans/PLAN-session-bring-back.md) holds the
 steps that followed them, one pull request each. The first plan's last step,
 starting the observer at login (R27), gets a pull request of its own and isn't
 in the second plan. Where this document says what niwa does "today", it means
@@ -377,8 +377,12 @@ everyone else gets them back at the next niwa command run on the host.
   the command is asked only when the table gives `act` or `would-act`, and
   can only hold the session back: `interactive` gives `leave`
   `workspace-held`. A command that can't answer leaves the session alone
-  with the dialog work's word for it, as `cant-tell`. The workspace's other
-  questions are about a dialog that is standing and aren't asked here.
+  with the dialog work's word for it, as `cant-tell`. A pass that has no time
+  left to ask it leaves the session alone too, and writes no line when the
+  session already has one for the same cause and reset time, so sessions
+  about which nothing changed don't take turns at `answer-timeout`. The
+  workspace's other questions are about a dialog that is standing and aren't
+  asked here.
 
 - **R6.** The cause decides whether a stop or stall is ever brought back,
   and when. The rows are checked in order and the first that applies is the
@@ -414,6 +418,11 @@ everyone else gets them back at the next niwa command run on the host.
   A row marked "decision `cant-tell`" gives decision `cant-tell` at order 4,
   with the cause word as the reason unless the row names another; every
   other never-brought-back cause gives `leave`.
+
+  A session the runner lists more than once is one the observer can't tell
+  about, whatever each listing would give alone: `cause-unknown`, decision
+  `cant-tell`. This is checked right after row 2, so a stop somebody recorded
+  still names itself.
 
   Rows 11 to 15 come before the deaths and the retirement on purpose. A
   session that stalled and was then retired, crashed, or was cut off by a
@@ -638,7 +647,8 @@ everyone else gets them back at the next niwa command run on the host.
   is the case when its record for the session shows:
 
   - a wake it has claimed and not settled; or
-  - a wake held for the quiet time after a person's turn; or
+  - a wake held for the quiet time after a person's turn, or after an entry
+    that may be a person's and that niwa can't count; or
   - a wake held because the session's process was still running, or a
     terminal was attached to it, when the process is now gone.
 
@@ -713,6 +723,16 @@ everyone else gets them back at the next niwa command run on the host.
   the first of them also carries the id it replaced, so a session brought
   back by a person's `niwa resume` or by the observer isn't recorded as gone
   and then as a stranger.
+
+  When the runner continues a session under a new id, its job record stays
+  filed under the first id and names both. That is assumed, not measured, and
+  so is that a second continuation keeps the first id and names the third. The
+  observer recognizes that record as the session's own, and reads from it
+  whether an answer is owed (R9a), the queued count (R9) and the work in flight
+  (R15), only when exactly one record names the running id as its current id,
+  niwa's records name that record's first id for the same instance, and the
+  record passes the same checks of its file as any other. Otherwise the job
+  record counts as one that can't be read.
 - **R17.** The observer reads every fact again and runs the whole table (R5)
   again while its act holds the instance lock (R18), at two points: before
   it stops a stalled session, and before it sends any wake. It goes ahead
@@ -896,9 +916,11 @@ everyone else gets them back at the next niwa command run on the host.
   the limit type when the cause is `usage-limit`, for an act its outcome,
   and for `gave-up` the reason of the last act (R19). It writes one when a
   session's decision or reason differs from the last one recorded for it (R3)
-  or the reset time on it changed, and one for every act outcome, and no other. An act writes its outcome line and no
-  line before it. Decision lines don't change the stop, can't-tell and
-  correction counts `niwa observe summary` reports.
+  or the reset time on it changed, and one for every act outcome, and no other.
+  The one exception is a pass with no time left to ask the workspace's mode
+  command, which writes no line about a stop that already has one (R5a). An act
+  writes its outcome line and no line before it. Decision lines don't change
+  the stop, can't-tell and correction counts `niwa observe summary` reports.
 - **R25.** The classes, cause words, decision words and reason words this
   feature adds, and their meanings, are listed in
   `docs/guides/session-watcher.md`, and a test fails when the list there
@@ -1434,6 +1456,11 @@ Limits and failures:
       place, are each still watched on the next pass, with the attempt
       count carried, no `gone` line written for the old id, and the first
       line under the new id naming the old one.
+- [ ] Fake: a session the runner continued under a new id, then stopped on a
+      usage limit with nothing asked, is `usage-limit`; with an open question
+      it's `stalled-on-person` or `waiting-on-person` by the same rules as any
+      other; with two records naming the running id it's `cant-tell`
+      `cause-unknown`.
 - [ ] Fake: with the fake holding a wake for 5 minutes, passes still start
       every 120 seconds and write their lines.
 - [ ] Fake: during every bring-back above, the fake logs no message sent

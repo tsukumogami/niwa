@@ -267,9 +267,10 @@ func (s *documentSource) settleLaunching() error {
 		}
 		// The instance is one an earlier pass made and no session started in,
 		// so its removal is niwa's own judgment: it goes through the same
-		// gated discard a dead staged review does. When the workspace's
-		// pre-removal command refuses, the record stays and so does the
-		// entry, and the next pass asks again.
+		// gated discard a dead staged review does. When the instance stays,
+		// whether the workspace's pre-removal command refused, the removal
+		// rule kept it or its destroy failed, the record stays and so does
+		// the entry, and the next pass asks again.
 		if gate == nil {
 			gate = removalpass.NewRemovalGate(s.root, removeStepWatchDiscard, s.out)
 		}

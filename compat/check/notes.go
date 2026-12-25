@@ -47,6 +47,18 @@ func releaseNotes(ctx context.Context, out io.Writer, root, notes string) error 
 	return nil
 }
 
+// declaredBreaks prints the names releaseNotes looks for, one to a line.
+func declaredBreaks(ctx context.Context, out io.Writer, root string) error {
+	unshipped, err := unshippedBreaks(ctx, root)
+	if err != nil {
+		return err
+	}
+	for _, name := range unshipped {
+		fmt.Fprintln(out, name)
+	}
+	return nil
+}
+
 // unshippedBreaks is the names of the checkout's live declarations, each with
 // its import path. With no earlier release that holds the outside program, no
 // release has shipped a line and every one is live.

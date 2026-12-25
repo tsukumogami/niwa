@@ -145,8 +145,9 @@ func TestWakeLongTranscriptWithCompactSummary(t *testing.T) {
 }
 
 // A read that starts between niwa's own prompt and a person's gives the
-// prompt's ledger entry the person's turn to claim. The person still holds the
-// wake, as they do when the whole transcript is read.
+// prompt's ledger entry the person's turn to claim, so the wake is refused.
+// When the whole transcript is read, the entry could be either turn's, and the
+// later one holds the wake for the quiet period.
 func TestWakeLongTranscriptHidesProgramTurn(t *testing.T) {
 	ago := func(d time.Duration) time.Time { return wakeTestNow.Add(-d) }
 	turn := func(d time.Duration) string { return transcriptTurn(ago(d).Format(time.RFC3339Nano), "human", "x") }
@@ -154,7 +155,13 @@ func TestWakeLongTranscriptHidesProgramTurn(t *testing.T) {
 		sent  = wakeQuietPeriod + 20*time.Second
 		typed = wakeQuietPeriod - 90*time.Second
 	)
-	for name, size := range map[string]int{"long": int(activity.MaxRead) - 13000, "short": 1000} {
+	for name, tc := range map[string]struct {
+		size int
+		want string
+	}{
+		"long":  {int(activity.MaxRead) - 13000, wakeReasonCantTell},
+		"short": {1000, wakeReasonQuietPeriod},
+	} {
 		t.Run(name, func(t *testing.T) {
 			s := newStopNoteSession(t)
 			if err := workspace.AppendSessionLedger(t.Context(), s.root, stopNoteSID, "test", workspace.LedgerKindRetask, ago(sent+3*time.Second)); err != nil {
@@ -163,15 +170,15 @@ func TestWakeLongTranscriptHidesProgramTurn(t *testing.T) {
 			// The long transcript's read starts in the filler between the two.
 			head := turn(3*time.Hour) + turn(sent)
 			between := fillerAt(40000, ago(wakeQuietPeriod+5*time.Second))
-			after := turn(typed) + fillerAt(size, ago(typed-time.Second))
+			after := turn(typed) + fillerAt(tc.size, ago(typed-time.Second))
 			s.writeRaw(t, head+between+after)
 			if cut := len(head+between+after) - int(activity.MaxRead); name == "long" && (cut <= len(head) || cut >= len(head+between)) {
 				t.Fatalf("the read starts at %d, outside the filler", cut)
 			}
 			w, _ := wakeTestRun(t)
 			w.person = wakePersonTurnOf
-			if got := hookReason(t, w.preStop(t.Context(), s.snapshot())); got != wakeReasonCantTell {
-				t.Fatalf("reason = %q, want %q", got, wakeReasonCantTell)
+			if got := hookReason(t, w.preStop(t.Context(), s.snapshot())); got != tc.want {
+				t.Fatalf("reason = %q, want %q", got, tc.want)
 			}
 		})
 	}

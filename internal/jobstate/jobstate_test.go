@@ -188,3 +188,103 @@ func TestReadChecked(t *testing.T) {
 		}
 	})
 }
+
+// TestReadResumed reads the entry of a session that goes on under sid and
+// started under firstID. Whatever leaves room for doubt about which entry is
+// the session's is an error, and never one that says the entry is gone.
+func TestReadResumed(t *testing.T) {
+	const firstID = "66666666-6666-4666-8666-666666666666"
+	uid := os.Getuid()
+	valid := `{"sessionId":"` + firstID + `","resumeSessionId":"` + sid + `","state":"failed"}`
+
+	t.Run("one entry", func(t *testing.T) {
+		jobsDir := t.TempDir()
+		path := writeState(t, jobsDir, "66666666", valid)
+		// Neither another session's entry nor a broken one is in the way.
+		writeState(t, jobsDir, "55555555", `{"sessionId":"55555555-5555-4555-8555-555555555555"}`)
+		writeState(t, jobsDir, "44444444", `{"sessionId":`)
+		e, err := ReadResumed(jobsDir, sid, firstID, uid)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if e.Path != path || string(e.Data) != valid {
+			t.Fatalf("entry = %+v", e)
+		}
+	})
+
+	for name, write := range map[string]func(t *testing.T, jobsDir string){
+		"no entry":          func(*testing.T, string) {},
+		"no jobs directory": func(t *testing.T, jobsDir string) { mustDo(t, os.Remove(jobsDir)) },
+		"the entry names no other id": func(t *testing.T, jobsDir string) {
+			writeState(t, jobsDir, "66666666", `{"sessionId":"`+firstID+`"}`)
+		},
+		"the entry names a third id": func(t *testing.T, jobsDir string) {
+			writeState(t, jobsDir, "66666666", `{"sessionId":"`+firstID+`","resumeSessionId":"55555555-5555-4555-8555-555555555555"}`)
+		},
+		"filed under another first id": func(t *testing.T, jobsDir string) {
+			writeState(t, jobsDir, "55555555", `{"sessionId":"55555555-5555-4555-8555-555555555555","resumeSessionId":"`+sid+`"}`)
+		},
+		"two entries name it": func(t *testing.T, jobsDir string) {
+			writeState(t, jobsDir, "66666666", valid)
+			writeState(t, jobsDir, "55555555", `{"sessionId":"55555555-5555-4555-8555-555555555555","resumeSessionId":"`+sid+`"}`)
+		},
+		"two entries of the same session": func(t *testing.T, jobsDir string) {
+			writeState(t, jobsDir, "66666666", valid)
+			writeState(t, jobsDir, "6666", valid)
+		},
+		"an entry of its own as well": func(t *testing.T, jobsDir string) {
+			writeState(t, jobsDir, "66666666", valid)
+			writeState(t, jobsDir, "77777777", `{"sessionId":"`+sid+`"}`)
+		},
+		"a symlinked state": func(t *testing.T, jobsDir string) {
+			target := writeState(t, t.TempDir(), "x", valid)
+			dir := filepath.Join(jobsDir, "66666666")
+			mustDo(t, os.Mkdir(dir, 0o700))
+			mustDo(t, os.Symlink(target, filepath.Join(dir, "state.json")))
+		},
+		"a symlinked directory": func(t *testing.T, jobsDir string) {
+			target := writeState(t, t.TempDir(), "x", valid)
+			mustDo(t, os.Symlink(filepath.Dir(target), filepath.Join(jobsDir, "66666666")))
+		},
+		"too large": func(t *testing.T, jobsDir string) {
+			writeState(t, jobsDir, "66666666", strings.TrimSuffix(valid, "}")+`,"pad":"`+strings.Repeat("x", MaxBytes)+`"}`)
+		},
+		"not json": func(t *testing.T, jobsDir string) {
+			writeState(t, jobsDir, "66666666", strings.TrimSuffix(valid, "}"))
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			jobsDir := filepath.Join(t.TempDir(), "jobs")
+			mustDo(t, os.Mkdir(jobsDir, 0o700))
+			write(t, jobsDir)
+			_, err := ReadResumed(jobsDir, sid, firstID, uid)
+			notGone(t, err)
+		})
+	}
+
+	t.Run("other owner", func(t *testing.T) {
+		jobsDir := t.TempDir()
+		writeState(t, jobsDir, "66666666", valid)
+		_, err := ReadResumed(jobsDir, sid, firstID, uid+1)
+		notGone(t, err)
+	})
+
+	t.Run("unusable ids", func(t *testing.T) {
+		jobsDir := t.TempDir()
+		writeState(t, jobsDir, "66666666", valid)
+		writeState(t, jobsDir, "x", `{"sessionId":"","resumeSessionId":"`+sid+`"}`)
+		for _, ids := range [][2]string{{"", firstID}, {sid, ""}, {"..", firstID}, {sid, "a/b"}, {firstID, firstID}} {
+			_, err := ReadResumed(jobsDir, ids[0], ids[1], uid)
+			notGone(t, err)
+		}
+		_, err := ReadResumed("", sid, firstID, uid)
+		notGone(t, err)
+	})
+}
+
+func mustDo(t *testing.T, err error) {
+	t.Helper()
+	if err != nil {
+		t.Fatal(err)
+	}
+}

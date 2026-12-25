@@ -432,10 +432,13 @@ release before the commit being released. It fails when a live line's name
 isn't under a `## Breaking changes` heading, naming each missing name, and
 when live lines exist and the notes file is missing or empty. It is a
 subcommand, not a shell script, so it is tested with `go test` like the
-rest of the check. Running it ahead of the tag is wiring: a job in
-`prepare-release.yml` that the release job `needs` writes the draft
-release's body to a file and runs the subcommand. That job is part of the
-follow-up pull request.
+rest of the check. Checking the notes ahead of the tag is wiring, and part of
+the follow-up pull request: two jobs in `prepare-release.yml` that the release
+job `needs`. The first can only read. It runs `declared-breaks`, which prints
+the live lines' names, on the release commit. The second holds the write token
+GitHub asks for to show a draft, so it runs no code of niwa's: a script in the
+workflow looks for those names in the draft and never prints its text. A test
+runs that script on the subcommand's own cases.
 
 #### Alternatives Considered
 
@@ -744,9 +747,11 @@ field can be added to later without changing a signature.
 Resolved inline.
 
 Each check and test this feature adds reports passed, failed or did not
-run. Four conditions may stop one: no earlier release holds the outside
+run. Five conditions may stop one: no earlier release holds the outside
 program or the definitions; the last release can't be fetched; a needed
-program is missing; no pseudo-terminal can be opened for a standing test.
+program is missing; no pseudo-terminal can be opened for a standing test; an
+agent session, or a process that could be one, is above every program a
+standing test can start.
 In CI, did not run is a failure unless
 that check-and-condition pair is declared in a committed list, and the
 first-release case has to stop applying with no edit. niwa's unit tests use
@@ -761,8 +766,8 @@ Key assumptions:
 
 `internal/checkrun` has `DidNotRun(t, check, condition)` for tests and
 `Report(check, condition)` for the `compat/check` command, where the
-condition is one of four constants: `no-earlier-release`,
-`release-unfetchable`, `tool-missing`, `no-pty`. It
+condition is one of five constants: `no-earlier-release`,
+`release-unfetchable`, `tool-missing`, `no-pty`, `session-above`. It
 prints `<check>: did not run: <condition>`. A check name says which part
 didn't run. The compatibility command always builds the working tree's
 consumer, so the name it reports under is `compat-last-release`, the
@@ -773,7 +778,7 @@ the test skipped (or exits zero). The tests this feature adds never call `t.Skip
 themselves, and a source test over their packages fails on one. No workflow
 step for these checks has an `if:`.
 
-The helper is the whole framework: one function pair, four constants, one
+The helper is the whole framework: one function pair, five constants, one
 list file. It gets one test per condition, on the helper, plus the
 first-release case run through each of the two checks that can raise it.
 There is no test per check per condition.
@@ -959,16 +964,16 @@ wrapper.
 - `internal/apisurface`: the feature listing.
 - `internal/formatdef`: the reader and validator for the JSON Schema subset.
 - `internal/formatcheck`: the format check's tests that need no history.
-- `compat/check`: the command with the `compatibility`, `formats-frozen`
-  and `release-notes` subcommands, with `compat/breaking.txt` and
+- `compat/check`: the command with the `compatibility`, `formats-frozen`,
+  `release-notes` and `declared-breaks` subcommands, with `compat/breaking.txt` and
   `compat/did-not-run.txt`.
 - `compat/consumer`: the outside program, with `modules.txt`, the list of
   modules its build may compile packages from.
 
 **CI wiring (follow-up pull request).** A workflow that runs the two
-checks with history and tags, the job in `prepare-release.yml` that runs
-`release-notes` ahead of the tag, and the two checks' lines in the list of
-checks a release commit needs.
+checks with history and tags, the jobs in `prepare-release.yml` that run the
+two checks and look for the declared breaks in the draft ahead of the tag, and
+the two checks' lines in the list of checks a release commit needs.
 
 **Documentation.** `docs/guides/library.md` is the promise's page, with a
 section for niwa's contributors: how to add a field to an exported struct,
@@ -1267,8 +1272,8 @@ uses a name a live line covers.
 `release-notes` subcommand, given the draft's text in a file, compares it
 with the ledger; a declared break missing from "Breaking changes" fails it.
 Until the follow-up pull request lands, that person runs it by hand. After
-it, `prepare-release.yml` runs it before the release job starts, and the
-release job requires the two library checks green on the release commit
+it, `prepare-release.yml` makes the same comparison before the release job
+starts, and the release job requires the two library checks green on the release commit
 before it tags.
 
 ## Implementation Approach
@@ -1352,7 +1357,7 @@ Deliverables:
 
 ### Phase 6: Did-not-run and documentation
 
-The helper's four conditions tested, the source test that no new test skips
+The helper's five conditions tested, the source test that no new test skips
 another way, and `docs/guides/library.md` complete: the ten things the
 requirements list, the contributors' section and the hand-run commands among
 them. It says the workflow wiring comes in the follow-up pull request.
@@ -1364,8 +1369,11 @@ Deliverables:
 ### The follow-up pull request
 
 The repository's verification map reserves workflow and release-script paths
-for a check a person attends, so the wiring is a pull request of its own. It
-stays a draft until a person has done that check. It holds:
+for a check a person attends, so the wiring is kept out of the first pull
+request. It comes in two, the checks' workflow and then the release's jobs,
+which this document calls the follow-up pull request. No person does that check
+before they merge: an agent session other than the author's reviews each one,
+and each pull request says that no person has checked it. Together they hold:
 
 - a library-checks workflow that fetches full history and tags and runs
   `compatibility`, `formats-frozen` and the tests of `internal/formatcheck`,
@@ -1373,8 +1381,9 @@ stays a draft until a person has done that check. It holds:
   run here as well because niwa's test workflow starts only on the paths it
   lists, and `formats/**` and the text files under `compat/` aren't among
   them, so a change to a definition alone would run no format test;
-- a job in `prepare-release.yml`, which the release job needs, that writes
-  the draft release's body to a file and runs `release-notes` on it;
+- two jobs in `prepare-release.yml`, which the release job needs: one runs
+  the two checks on the release commit and lists the declared breaks, and one
+  looks for them in the draft release's body;
 - the two checks' entries among those a release commit must have green;
 - the guide's sentence on where the checks run.
 
@@ -1494,17 +1503,19 @@ pinned by commit. The local module proxy serves only niwa's own module, from
 tracked files in a temporary directory, into a module cache made for the
 run and removed with it; the checksum database is bypassed
 for that one module path and stays in force for every dependency. The
-follow-up's release-notes job is the one place a write-capable token is used: it runs
-only on a maintainer's dispatch of `prepare-release.yml`, validates the tag
-input against the release-tag pattern, and treats the draft's body and the
-ledger as text it searches, never as commands.
+follow-up's job that reads the draft is the one place a write-capable token is
+used: it runs only on a maintainer's dispatch of `prepare-release.yml`, checks
+out nothing, and runs only the script the workflow holds. The tag, the draft's
+body and the declared names reach that script through the environment or a file,
+as text it searches, never as commands. The draft can hold what isn't public
+yet, so the script prints only the missing names.
 
 **Weakening the checks.** A pull request can add a ledger line, a
 did-not-run pair, or an entry in the covered list or the index. Each is a
 one-line change in a file whose only purpose is that exemption, so it is
 plain in review; a ledger line is also forced into the release notes, and a
 live line that matches no break fails. A test holds `compat/did-not-run.txt`
-to pairs made of a known check name and one of the four conditions. Removing
+to pairs made of a known check name and one of the five conditions. Removing
 a line from the covered list or the index isn't a quiet way out: both are
 compared with their copies at the last release tag, and a package or
 definition that was there and is gone fails. The first-release case can't
@@ -1560,8 +1571,8 @@ data.
   maintains.
 - Until the follow-up pull request merges, the comparisons with the last
   release and the notes check run only when a person runs them.
-- The follow-up's notes job reads a draft release, so it needs the release
-  token, and a release cut by some other route skips it.
+- The follow-up's notes job reads a draft release, so it needs a token
+  that can write, and a release cut by some other route skips it.
 
 ### Mitigations
 

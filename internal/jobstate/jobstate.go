@@ -52,7 +52,7 @@ func ReadChecked(jobsDir, sessionID string, ownerUID int) (Entry, error) {
 	if jobsDir == "" {
 		return Entry{}, errors.New("no Claude Code jobs directory")
 	}
-	if sessionID == "" || strings.ContainsAny(sessionID, `/\`) || sessionID == "." || sessionID == ".." {
+	if !usableID(sessionID) {
 		return Entry{}, errors.New("not a usable session id")
 	}
 
@@ -91,8 +91,92 @@ func ReadChecked(jobsDir, sessionID string, ownerUID int) (Entry, error) {
 	return Entry{}, fmt.Errorf("no Claude Code job entry for session %s: %w", sessionID, fs.ErrNotExist)
 }
 
-// readEntry reads one job directory's state.json under the checked rules.
+// ReadResumed reads the job state of a session Claude Code goes on with under
+// another id than the one it started under. The entry keeps the first id,
+// recorded, in sessionId and names the other, running, in resumeSessionId, so
+// no directory is named after running.
+//
+// It wants exactly one entry under jobsDir that names running at all, as
+// either id, and that one filed under recorded, and it reads each under
+// ReadChecked's rules for the directory and the file. An entry that breaks
+// them names nobody. Every other outcome, no entry among them, is an error for
+// which errors.Is(err, fs.ErrNotExist) is false: a session known to go on
+// under a second id has an entry, so one that isn't found was missed and isn't
+// gone.
+func ReadResumed(jobsDir, running, recorded string, ownerUID int) (Entry, error) {
+	if jobsDir == "" {
+		return Entry{}, errors.New("no Claude Code jobs directory")
+	}
+	if !usableID(running) || !usableID(recorded) || running == recorded {
+		return Entry{}, errors.New("not a usable pair of session ids")
+	}
+	dirs, err := os.ReadDir(jobsDir)
+	if err != nil {
+		return Entry{}, fmt.Errorf("reading the Claude Code jobs directory: %v", err)
+	}
+	var found []Entry
+	filed := false
+	for _, d := range dirs {
+		entry, err := readState(filepath.Join(jobsDir, d.Name()), ownerUID)
+		if err != nil {
+			continue
+		}
+		var doc struct {
+			SessionID       string `json:"sessionId"`
+			ResumeSessionID string `json:"resumeSessionId"`
+		}
+		if json.Unmarshal(entry.Data, &doc) != nil || (doc.SessionID != running && doc.ResumeSessionID != running) {
+			continue
+		}
+		found = append(found, entry)
+		filed = doc.SessionID == recorded
+	}
+	switch {
+	case len(found) == 0:
+		return Entry{}, fmt.Errorf("no readable Claude Code job entry names session %s", running)
+	case len(found) > 1:
+		return Entry{}, fmt.Errorf("%d Claude Code job entries name session %s", len(found), running)
+	case !filed:
+		return Entry{}, fmt.Errorf("%s names session %s but belongs to another one", found[0].Path, running)
+	}
+	return found[0], nil
+}
+
+// usableID reports whether id can name a job directory.
+func usableID(id string) bool {
+	return id != "" && !strings.ContainsAny(id, `/\`) && id != "." && id != ".."
+}
+
+// readEntry reads one job directory's state.json under the checked rules and
+// checks that it names sessionID.
 func readEntry(dir, sessionID string, ownerUID int) (Entry, error) {
+	entry, err := readState(dir, ownerUID)
+	if err != nil {
+		return Entry{}, err
+	}
+	// Only the session id is decoded here; every other field is the caller's
+	// to read from the bytes.
+	var doc struct {
+		SessionID string `json:"sessionId"`
+	}
+	if err := json.Unmarshal(entry.Data, &doc); err != nil {
+		// The decoder's message can quote the file's content, so it is not
+		// passed on.
+		return Entry{}, fmt.Errorf("%s is not a valid job state", entry.Path)
+	}
+	if doc.SessionID == "" {
+		return Entry{}, fmt.Errorf("%s records no session id", entry.Path)
+	}
+	if doc.SessionID != sessionID {
+		return Entry{}, fmt.Errorf("%s belongs to another session", entry.Path)
+	}
+	return entry, nil
+}
+
+// readState reads one job directory's state.json under the checked rules for
+// where the file is, what it is, who owns it and how big it is. What it says
+// isn't looked at.
+func readState(dir string, ownerUID int) (Entry, error) {
 	dirInfo, err := os.Lstat(dir)
 	if err != nil {
 		return Entry{}, err
@@ -131,22 +215,6 @@ func readEntry(dir, sessionID string, ownerUID int) (Entry, error) {
 	}
 	if len(data) > MaxBytes {
 		return Entry{}, fmt.Errorf("%s is larger than %d bytes", path, MaxBytes)
-	}
-	// Only the session id is decoded here; every other field is the caller's
-	// to read from the bytes.
-	var doc struct {
-		SessionID string `json:"sessionId"`
-	}
-	if err := json.Unmarshal(data, &doc); err != nil {
-		// The decoder's message can quote the file's content, so it is not
-		// passed on.
-		return Entry{}, fmt.Errorf("%s is not a valid job state", path)
-	}
-	if doc.SessionID == "" {
-		return Entry{}, fmt.Errorf("%s records no session id", path)
-	}
-	if doc.SessionID != sessionID {
-		return Entry{}, fmt.Errorf("%s belongs to another session", path)
 	}
 	return Entry{Path: path, Data: data}, nil
 }

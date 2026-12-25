@@ -720,6 +720,7 @@ func initializeScenario(ctx *godog.ScenarioContext, binPath string) {
 	registerObserveClassesSteps(ctx)
 	registerObserveDecisionSteps(ctx)
 	registerObserveStopsSteps(ctx)
+	registerObserveContinuedSteps(ctx)
 	registerObserveOrphanSteps(ctx)
 	registerObserveAnswersSteps(ctx)
 	registerObserveArmSteps(ctx)
@@ -837,6 +838,7 @@ func initializeScenario(ctx *godog.ScenarioContext, binPath string) {
 	// workspace check, sessions and --json on dispatch, retask and resume
 	// print ---
 	registerProgramResultsSteps(ctx)
+	registerContinuedSessionSteps(ctx)
 	registerRetryableRemovalSteps(ctx)
 
 	// --- niwa workspace make: the progress stream, the generated
@@ -855,6 +857,7 @@ func initializeScenario(ctx *godog.ScenarioContext, binPath string) {
 	registerKeptSetSteps(ctx)
 	registerAskedRemovalSteps(ctx)
 	registerDiscardSteps(ctx)
+	registerJobDirLeftSteps(ctx)
 
 	// --- registry entries a destroy or config unset registry leaves ---
 	registerDestroyRegistrySteps(ctx)

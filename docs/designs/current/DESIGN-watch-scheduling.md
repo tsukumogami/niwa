@@ -590,7 +590,9 @@ running `niwa watch --once` at the same five-minute default. It would refuse
 when `niwa watch schedule status --json` shows a schedule for that workspace,
 since the lock would only skip its passes, and it would say plainly that the
 task stops when the session ends or goes idle. This design leaves its
-implementation to that change.
+implementation to that change. That routine isn't coming: `niwa watch --once`
+has since been changed to refuse an agent session, so a schedule is the way to
+run passes without a person.
 
 ## Solution Architecture
 
