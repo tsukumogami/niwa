@@ -524,13 +524,23 @@ func resolveDispatchAuthority(warn io.Writer, cwd, workspaceRoot, wsConfigPath s
 	auth.reasons = grantReasons(policy, req, auth.resolved.Grant)
 	// A caller whose session isn't verified holds none, and its parent
 	// session is recorded as stripped rather than as the session it named:
-	// that name is what couldn't be trusted.
+	// that name is what couldn't be trusted. A caller key is checked, so
+	// inside an instance the session it identifies is the parent whatever
+	// the variable says. The links and the principal's trust follow from
+	// that; what the dispatch may hold was settled above.
 	callerID, callerStripped := caller.ID(), caller.Stripped()
-	if !cwdInInstance && caller.RootAgent {
+	keyed := caller.keyBoundSession(authcheck.GrantResolver{Root: workspaceRoot, Policy: policy})
+	keyedInInstance := cwdInInstance && keyed != ""
+	if keyedInInstance {
+		callerID, callerStripped = keyed, false
+	} else if !cwdInInstance && caller.RootAgent {
 		callerID, callerStripped = caller.KeySession, false
 	}
-	unverified := !callerStripped && auth.cap != nil && auth.cap.Stripped != ""
-	if callerStripped {
+	holdsNone := auth.cap != nil && auth.cap.Stripped != ""
+	unverified := !callerStripped && !keyedInInstance && holdsNone
+	if keyedInInstance && holdsNone {
+		fmt.Fprintf(warn, "niwa dispatch: warning: the dispatch holds no named authority, and its parent session is recorded as the one the caller key identifies: %s\n", auth.cap.Stripped)
+	} else if callerStripped {
 		fmt.Fprintf(warn, "niwa dispatch: warning: %s is set but no calling session resolves, so the parent session is recorded as stripped and the dispatch holds no named authority\n", caller.Marker)
 	} else if unverified {
 		fmt.Fprintf(warn, "niwa dispatch: warning: the calling session isn't verified, so the parent session is recorded as stripped and the dispatch holds no named authority: %s\n", auth.cap.Stripped)
@@ -539,11 +549,8 @@ func resolveDispatchAuthority(warn io.Writer, cwd, workspaceRoot, wsConfigPath s
 	declared, _ := gc.Principal()
 	in := gatherLineageInputs(workspaceRoot, callerID, cwdInstance, cwdInInstance, auth.parentID, parentSrc, declared)
 	in.CallerStripped = callerStripped || unverified
-	// Only an actual caller key match binds a root caller: atRoot set
-	// KeySession from the one mapping whose recorded hash the key matched,
-	// and callerCap found that session's dispatch. The session variable
-	// never sets this.
-	in.CallerKeyMatched = !cwdInInstance && caller.RootAgent && caller.KeySession != "" && !in.CallerStripped
+	// Only an actual caller key match sets this, never the session variable.
+	in.CallerKeyMatched = keyed != "" && !in.CallerStripped
 	auth.parentSession, auth.parentDispatch, auth.principal = lineage.Resolve(in)
 	var overridden bool
 	auth.purpose, overridden = lineage.ResolvePurpose(dispatchPurpose, in.ParentEntry, auth.parentDispatch)
@@ -1146,6 +1153,18 @@ func instanceCap(grants authcheck.GrantResolver, parent *authority.Record, cwdIn
 		return &authority.DispatcherCap{DispatchID: m.DispatchID, Missing: true}
 	}
 	return nil
+}
+
+// keyBoundSession is the session the caller's key identifies, at the
+// workspace root and inside any instance: atRoot matched the key to the one
+// mapping that records its hash, and that session has a dispatch-written
+// mapping under its own id, the one sessionCap reads its cap from. "" when no
+// key identifies one. atRoot must have run.
+func (c callerSession) keyBoundSession(grants authcheck.GrantResolver) string {
+	if !c.RootAgent || c.KeySession == "" || sessionCap(grants, c.KeySession) == nil {
+		return ""
+	}
+	return c.KeySession
 }
 
 // sessionCap is the cap of the dispatch the session id variable's

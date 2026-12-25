@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"syscall"
 	"time"
@@ -98,6 +99,11 @@ type SessionLine struct {
 	State           string    `json:"state"`
 	Reason          string    `json:"reason"`
 	Would           Would     `json:"would"`
+	// PreviousSession is the id the session was recorded under before
+	// Session, on the first line under a new id: the lines under both ids are
+	// one session's. It comes again until the move is finished and the marker
+	// rewritten, and says no more then. Additive.
+	PreviousSession string `json:"previous_session,omitempty"`
 }
 
 // DecisionLine is the observer's decision about one session standing on a
@@ -172,6 +178,32 @@ type DecisionLine struct {
 	Settle    string    `json:"settle,omitempty"`
 	Resets    time.Time `json:"resets,omitzero"`
 	LimitType string    `json:"limit_type,omitempty"`
+}
+
+// sessionIDs gives, for every id a line's previous_session links to another,
+// all the ids of that session. An id with no such link isn't in it.
+func sessionIDs(lines []recordLine) map[string][]string {
+	ids := map[string][]string{}
+	group := func(id string) []string {
+		if g := ids[id]; g != nil {
+			return g
+		}
+		return []string{id}
+	}
+	for _, l := range lines {
+		if l.session == nil || l.session.PreviousSession == "" {
+			continue
+		}
+		before, after := l.session.PreviousSession, l.session.Session
+		if slices.Contains(ids[before], after) {
+			continue
+		}
+		all := slices.Concat(group(before), group(after))
+		for _, id := range all {
+			ids[id] = all
+		}
+	}
+	return ids
 }
 
 // shortID is the part of a session id the pass line keeps.
@@ -379,6 +411,9 @@ func parseRecordLine(raw []byte) (recordLine, bool) {
 		s := SessionLine{Watched: true}
 		if err := json.Unmarshal(raw, &s); err != nil || s.T.IsZero() || !runner.BareName(s.Session) || s.Class == "" {
 			return recordLine{}, false
+		}
+		if !runner.BareName(s.PreviousSession) || s.PreviousSession == s.Session {
+			s.PreviousSession = ""
 		}
 		return recordLine{session: &s}, true
 	case kindDecision:

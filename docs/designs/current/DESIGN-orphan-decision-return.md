@@ -148,8 +148,10 @@ Key assumptions:
 entry by the dispatch id on the worker's marker and returns a parent only
 when the `parent_session` link has an id, its source is `observed` or
 `keyed`, and the parent's own lineage entry (reached through
-`parent_dispatch`) records agent `claude`. Any other source (`handed`,
-`mapped`, `unverified`, `stripped`, `none`, or one this niwa doesn't know),
+`parent_dispatch`) records agent `claude`. A `keyed` link that carries a
+`mapped_session_id` doesn't qualify: the parent dispatch beside it is
+another session's. That link, any other source (`handed`, `mapped`,
+`unverified`, `stripped`, `none`, or one this niwa doesn't know),
 a missing parent entry, or another agent reads `parent-unknown` and the
 worker is left alone. A lineage store that can't be read reads
 `lineage-unreadable`.

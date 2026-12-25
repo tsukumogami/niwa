@@ -100,6 +100,9 @@ func checkRepositories(ctx context.Context, u Unit, p Policy, s *evalState) []Ch
 	memory := openLeftoverMemory(p.LeftoverMemory, u.InstancePath)
 	defer memory.save()
 	for _, r := range f.repos {
+		if s.isKnown(r, inInstance(r)) {
+			continue
+		}
 		if p.ConfigError != nil {
 			keeps = append(keeps, Check{Paths: []string{r.Rel}, Class: KeepCouldNotCheck, Evidence: fmt.Sprintf("%s: configuration unreadable: %v", r.Rel, p.ConfigError)})
 			s.classes.add(dirPath(filepath.ToSlash(r.Rel)), ClassUnique, "")

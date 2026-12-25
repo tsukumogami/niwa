@@ -62,7 +62,8 @@ printf ']\n'
 `
 
 // listRow puts the wrapper in front of the dispatch fake, once, and writes
-// row as the session's listed-row file.
+// row as the session's listed-row file. A session the runner continued is
+// named by its first id here and listed under the one it goes on under.
 func listRow(ctx context.Context, sessionID string, row map[string]any) error {
 	s, _, err := observeState(ctx)
 	if err != nil {
@@ -81,7 +82,7 @@ func listRow(ctx context.Context, sessionID string, row map[string]any) error {
 			return fmt.Errorf("writing the listing wrapper: %w", err)
 		}
 	}
-	row["id"], row["sessionId"], row["kind"] = sessionID[:8], sessionID, "background"
+	row["id"], row["sessionId"], row["kind"] = sessionID[:8], listedSessionID(s, sessionID), "background"
 	data, err := json.Marshal(row)
 	if err != nil {
 		return err

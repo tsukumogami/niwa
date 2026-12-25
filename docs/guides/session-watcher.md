@@ -50,12 +50,17 @@ runner's listing once and every registered workspace's
 `.niwa/sessions/` mappings, and writes a marker for each mapping whose
 origin is dispatch, whose instance directory still exists inside its
 workspace, and whose session the listing still shows (a done job with no
-process left doesn't count). A session that already has a marker keeps it.
-A filled-in marker carries the dispatch id from the workspace's lineage
-entry for the session, or `fill-in` when there is none. When the listing
-can't be read the observer fills in nothing and says so once on its log; a
-mapping that doesn't parse is skipped and logged once by its file name; a
-registered workspace whose root is gone is passed over. Only the observer
+process left doesn't count). A session Claude Code went on with under
+[another id](#when-a-sessions-id-changes) is looked for under that one too, and
+gets its marker there. A session that already has a marker keeps it, under
+whichever of its ids. A filled-in marker carries the dispatch id its mapping
+holds, else the one in the workspace's lineage entry for the session, or
+`fill-in` when neither names one. At the same time a marker an earlier niwa
+wrote with `fill-in` gets the dispatch id its session's mapping holds, when
+dispatch wrote that mapping and it names the marker's instance; nothing else in
+the marker changes. When the listing can't be read the observer writes no new
+marker and says so once on its log; a mapping that doesn't parse is skipped and
+logged once by its file name; a registered workspace whose root is gone is passed over. Only the observer
 fills in: the check other commands make reads the watched directory alone.
 
 A command that starts a watcher writes the time to `~/.niwa/observer/spawned`.
@@ -267,6 +272,10 @@ pass. It holds:
   `niwa observe log` and `niwa observe summary` read them, the summary
   counts no stop from them, and the pass line's `counts` leave them out.
 - `waiting_on_person`: whether the session waits on a person at this pass.
+- `previous_session`: the id the session was recorded under before, on the
+  first line written under [a new one](#when-a-sessions-id-changes). While the
+  move to the new id can't be finished, each pass writes such a line again. It
+  says no more than the first, and no stop is counted twice for it.
 
 ## Sessions waiting on a person
 
@@ -572,7 +581,9 @@ The watcher reads, for each watched session:
   idle row it also splits a turn that ended waiting on someone into asked
   and idle. Read
   through the same checks the reap uses: no symlink, a regular file the
-  user owns, a size cap, and the session id inside it must match.
+  user owns, a size cap, and the session id inside it must match. A
+  continued session's is filed under its
+  [first id](#when-a-sessions-id-changes) and has to name both.
 - **Claude Code's status record** (`sessions/<pid>.json` beside the jobs
   directory), for a live row at a permission prompt. Only its `sessionId`,
   `status` and `waitingFor` are decoded, under the same checks as
@@ -696,6 +707,89 @@ job state, and a session a reboot stopped as can't tell. The `would` of each is
 `bring-back`, like any session of its class, and nothing reads it: it is
 recorded only. The score does read the class (see
 [Correcting the record and scoring it](#correcting-the-record-and-scoring-it)).
+
+## When a session's id changes
+
+A dispatched session can go on under another session id. The watcher keeps
+three apart:
+
+- the id it was dispatched under;
+- the recorded id, which niwa's own records name it by now;
+- the running id, which the listing has it under now.
+
+`niwa resume` can bring a session back under a new id. It moves niwa's records
+to that id, so the recorded and the running id are the same again. When Claude
+Code goes on with a session under a new id by itself, niwa's records keep the
+first one. The job entry is the only place that holds both: it stays filed
+under the first id, in `sessionId`, and names the other in `resumeSessionId`. An
+entry with two different ids there has been seen. That Claude Code writes one
+when it goes on with a session, and that a second time keeps the first id and
+names the newest, is assumed.
+
+The watcher ties two ids together only when it's certain: exactly one job entry
+names the running id, that entry holds the recorded id and passes the checks of
+its file, its working directory is in the instance, and the recorded id's
+session mapping was written by dispatch and names the instance. It looks in the
+jobs directory it reads the job states from.
+
+**The move.** On the next pass the session's marker, its attempt count and
+wakes, its first-seen times, its last decision and the alerts already sent for
+it all move to the running id. No line calls the old id gone, no alert is sent a
+second time and none is cleared because of the move. The first line under the
+new id names the old one in `previous_session`. `niwa observe log`,
+`niwa observe summary` and `niwa observe correct` read the lines before and
+after it as one session, so a stop is counted once.
+
+When the job entry names another id and the watcher can't tie the two for
+certain, the session stays under its old id. It isn't called gone either: with
+no row under that id it reads can't tell, for as long as the entry stays that
+way, and its marker keeps the watcher running.
+
+After a `niwa resume` the job entry under the new id may be missing or
+unreadable, or niwa may have rewritten only one of its two records. When the
+listing has a row under the new id niwa's records name, the session stays under
+its old id and reads can't tell in the same way. When it has none, the watcher
+asks removal about the new id, not the old one, so the session is recorded gone
+only when nothing is left of it under the new id. It moves on the first pass
+that can read the entry and both records. When neither the entry nor niwa's
+records name another id, the session is judged like any other with no row, and
+can be recorded gone.
+
+Nothing moves while an act on the session is queued, running or not settled;
+the first pass after it moves the session. When a marker of another dispatch is
+in the way under the new id, nothing moves, and the watcher's log says so once
+for that pair of ids. A move that was cut short is finished by the next pass,
+after a restart too.
+
+**What is read under which id.**
+
+| Read under | What |
+|------------|------|
+| the recorded id | the mode, the wait record, the stop note, the wake pass's record, who owns the session's prompts, removal's liveness, the job entry's `sessionId` |
+| the running id | the listing row, Claude Code's status record, the transcript, the delivery ledger, the id a workspace's command is given |
+| neither | the dispatcher (by the dispatch id), the over mark (by the instance), the daemon log (by the listing row's short id) |
+
+A person's last activity is read from the transcripts of both ids, and the
+later time counts. When the first id's transcript is there and can't be read,
+the activity can't be told; when there is none, it says nothing.
+
+**No act for a continued session yet.** Where the decision table would act on a
+session whose running id isn't its recorded one, the line is `cant-tell` with
+`state-unknown`, on an armed host or not, and nothing is tried or counted. A
+wake such a session is owed is kept, unsent, until it is a day old or the
+session runs again. A session `niwa resume` moved is acted on as any other.
+
+`niwa stop` refuses a continued session too, for now, and leaves it as it is.
+
+**A session resumed after it was gone.** A session recorded gone has lost its
+marker. When it's resumed after that, the watcher doesn't watch it until the
+watcher's next start, which fills in a marker under the id it has then, with no
+counts from before.
+
+**A marker with no dispatch id.** Where the watcher's start finds no dispatch id
+for a `fill-in` marker, a `niwa resume` under a new id can't be followed: the
+session is recorded gone under the old one, and a start after the resume fills
+in a marker under the new one.
 
 ## Can't tell
 
@@ -912,7 +1006,7 @@ own state word instead of a word listed here.
 | `case-changed` | `cant-tell` | an act's re-check read the workspace's `needs` read and the dialog's pending calls again, and the dialog's case is no longer the one the pass that decided the act saw: the act is refused before the stop or the wake and the next pass decides again |
 | `answers-config-unreadable` | `cant-tell` | the workspace's `.niwa/workspace.toml` exists but couldn't be read or parsed, so its `[session.answers]` couldn't be; no command starts |
 | `lineage-unreadable` | `cant-tell` | an idle worker's dispatch lineage couldn't be read, so its parent couldn't be named |
-| `parent-unknown` | `leave` | an idle worker's lineage names no parent niwa can check: no parent link, a link whose source isn't `observed` or `keyed`, or a parent that isn't a Claude session; written only when it ends a line before it |
+| `parent-unknown` | `leave` | an idle worker's lineage names no parent niwa can check: no parent link, a link whose source isn't `observed` or `keyed`, a `keyed` link with a `mapped_session_id`, or a parent that isn't a Claude session; written only when it ends a line before it |
 | `parent-live` | `leave` | an idle worker's parent still has its job entry; written only when it ends a line before it |
 | `parent-cant-tell` | `cant-tell` | an idle worker's parent's job entry, or the jobs directory, couldn't be read |
 | `parent-gone-waiting` | `leave` | an idle worker's parent has had no job entry for less than 10 minutes; the line names the parent |
@@ -934,7 +1028,7 @@ own state word instead of a word listed here.
 | `needs-person` | `leave` | the session's last request failed in a way only a person can fix: a failed sign-in (`authentication_failed`), or a request that was refused (`invalid_request`) |
 | `reset-unknown` | `cant-tell` | the session hit a usage limit, and its error line gives no reset time niwa can use: none, one no later than the error, or one more than 8 days after the error or after the pass |
 | `cause-unknown` | `cant-tell` | niwa can't tell what stopped the session, how its last turn ended, or whether a person's answer is owed to it; also a session the listing holds more than one row for, such as a stopped one that is open in another program too, since niwa can't tell whether it runs |
-| `wake-owned` | `leave` | the wake pass has a wake of its own waiting for the session: one it has claimed, one held for the quiet time after a person's turn, or one held for a process or a terminal that is gone now. Each stops counting once the wake's record has said the same for 60 minutes; a record niwa can't read, or one with a word it doesn't know, counts for as long as it's there |
+| `wake-owned` | `leave` | the wake pass has a wake of its own waiting for the session: one it has claimed, one held for the quiet time after a person's turn, or after an entry that may be a person's and that niwa can't count, or one held for a process or a terminal that is gone now. Each stops counting once the wake's record has said the same for 60 minutes; a record niwa can't read, or one with a word it doesn't know, counts for as long as it's there |
 | `gave-up` | `leave` | 3 tries in a row to bring the session back ended without a delivered wake |
 | `retry-wait` | `leave` | a try to bring the session back ended without a delivered wake less than 30 minutes ago |
 | `before-reset` | `leave` | the session hit a usage limit, and the pass is earlier than 2 minutes after its reset time (the line's `resets`) |
@@ -1944,7 +2038,9 @@ watcher (a dialog it would act on, or a wake it owes), the wake pass and a
 session's instance lock, before they stop anything and again right before they
 send a wake. `niwa authority change` makes it too: it leaves the session down,
 and its notice waits for the next wake. A restart of the watcher, a reboot or
-a new session id changes nothing.
+a new session id changes nothing. A session Claude Code itself went on with
+[under a new id](#when-a-sessions-id-changes) can't be stopped this way yet:
+`niwa stop` refuses it.
 
 These release the stop, when they come after it:
 
@@ -3215,8 +3311,9 @@ before it holds:
 1. **The parent is gone for good.** niwa reads the worker's parent from its
    dispatch lineage (`niwa lineage`). Only a parent link of source
    `observed` or `keyed`, to a dispatch whose entry records a Claude
-   session, is checked; anything else reads `parent-unknown` and the worker
-   is left alone. The parent's Claude Code job entry is then read as
+   session, is checked. A `keyed` link with a `mapped_session_id` isn't,
+   since the parent dispatch beside it is another session's. Anything else
+   reads `parent-unknown` and the worker is left alone. The parent's Claude Code job entry is then read as
    present, absent or unknown. The jobs directory must be a directory the
    user owns that nobody else can write, or the reading is unknown, and a
    jobs directory that doesn't exist is unknown too. The parent counts as

@@ -25,6 +25,43 @@ type Marker struct {
 	WorkspaceRoot string    `json:"workspace_root"`
 	Instance      string    `json:"instance"`
 	DispatchedAt  time.Time `json:"dispatched_at"`
+	// RecordedID is the id niwa's own records name the session by, when that
+	// isn't SessionID: the runner continued the session under a new id, and
+	// niwa's records still hold the one before. Recorded reads it.
+	RecordedID string `json:"recorded_id,omitempty"`
+	// PreviousID is the id this marker's session was watched under before
+	// SessionID. The move to the new id sets it, and it is cleared once a line
+	// under the new id, naming this one, is on the record. Until then it is
+	// also the move's journal: while a marker under PreviousID is still
+	// there, the move isn't finished (followIDs).
+	PreviousID string `json:"previous_id,omitempty"`
+}
+
+// Recorded is the id niwa's records name m's session by: its launch record,
+// mapping, wait record, stop note and wake record. SessionID is the one it
+// runs under, which the listing, the transcript, the status record and the
+// delivery ledger go by.
+func (m Marker) Recorded() string {
+	if m.RecordedID != "" {
+		return m.RecordedID
+	}
+	return m.SessionID
+}
+
+// withRecorded is m with id as the one niwa's records name.
+func (m Marker) withRecorded(id string) Marker {
+	if id == m.SessionID {
+		id = ""
+	}
+	m.RecordedID = id
+	return m
+}
+
+// sameDispatch reports whether m and o were written for one dispatch. The
+// dispatch id of a marker filled in later can be a word many share, so the
+// instance and the root count too.
+func (m Marker) sameDispatch(o Marker) bool {
+	return m.DispatchID == o.DispatchID && m.WorkspaceRoot == o.WorkspaceRoot && m.Instance == o.Instance
 }
 
 // markerMax bounds a marker read. A real one is a few hundred bytes.
@@ -41,6 +78,12 @@ func (m Marker) validate() error {
 	}
 	if !runner.BareName(m.DispatchID) {
 		return errors.New("its dispatch id is not a bare name")
+	}
+	if m.RecordedID != "" && !runner.BareName(m.RecordedID) {
+		return errors.New("its recorded id is not a bare name")
+	}
+	if m.PreviousID != "" && (!runner.BareName(m.PreviousID) || m.PreviousID == m.SessionID) {
+		return errors.New("its previous id is not the bare name of another session")
 	}
 	for _, p := range []struct{ name, value string }{{"workspace root", m.WorkspaceRoot}, {"instance", m.Instance}} {
 		if !filepath.IsAbs(p.value) || filepath.Clean(p.value) != p.value {

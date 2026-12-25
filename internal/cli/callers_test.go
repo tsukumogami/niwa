@@ -121,6 +121,9 @@ func (r callerRow) become(t *testing.T) {
 	prevChange := authorityChangeCaller
 	realChangeCaller()
 	t.Cleanup(func() { authorityChangeCaller = prevChange })
+	prevWatch := watchCaller
+	watchCaller = findCaller
+	t.Cleanup(func() { watchCaller = prevWatch })
 }
 
 // TestCallers has each caller in callerRows run both commands. One with a sign

@@ -72,9 +72,11 @@ func (o orphanFacts) entry(root, dispatchID string) (e lineage.Entry, found, ok 
 // session's parent, and the parent session's id. ok is false when m's own
 // entry or the parent's couldn't be read, or is of a later version. The id is
 // "" when the lineage names no parent niwa can check: no entry for m, a parent
-// session link with no id or a source other than observed or keyed, a parent
-// dispatch with no entry, a parent that isn't a Claude session, or one whose
-// entry names another session.
+// session link with no id or a source other than observed or keyed, a keyed
+// one that carries another mapped session (the parent dispatch is then that
+// instance's, not the linked session's), a parent dispatch with no entry, a
+// parent that isn't a Claude session, or one whose entry names another
+// session.
 func (o orphanFacts) parentEntry(m observe.Marker) (parent lineage.Entry, id string, ok bool) {
 	if m.WorkspaceRoot == "" || m.DispatchID == "" {
 		return lineage.Entry{}, "", true
@@ -87,7 +89,7 @@ func (o orphanFacts) parentEntry(m observe.Marker) (parent lineage.Entry, id str
 		return lineage.Entry{}, "", true
 	}
 	link := own.ParentSession
-	if link.ID == "" || (link.Source != lineage.SourceObserved && link.Source != lineage.SourceKeyed) || own.ParentDispatch.ID == "" {
+	if link.ID == "" || (link.Source != lineage.SourceObserved && link.Source != lineage.SourceKeyed) || link.ContradictsInstance() || own.ParentDispatch.ID == "" {
 		return lineage.Entry{}, "", true
 	}
 	p, found, readable := o.entry(m.WorkspaceRoot, own.ParentDispatch.ID)

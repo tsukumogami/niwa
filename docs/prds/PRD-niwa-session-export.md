@@ -596,7 +596,9 @@ reports one of three outcomes: passed, failed or did not run. The conditions
 under which one may not run are these and no others: no earlier release holds
 the outside program or the definitions (R40); the last release can't be
 fetched; a program the check needs (git, the Go toolchain) is missing; no
-pseudo-terminal can be opened for a standing test. When one applies, the check prints a line with its name, the
+pseudo-terminal can be opened for a standing test; an agent session, or a
+process that could be one, is above every program a standing test can start
+(`session-above`). When one applies, the check prints a line with its name, the
 words "did not run" and the condition. In niwa's CI and on a release commit,
 did not run counts as a failure unless the case, which is one check paired
 with one condition, is declared by name in a list committed to the repository.
