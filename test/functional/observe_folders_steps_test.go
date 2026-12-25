@@ -21,6 +21,8 @@ func registerObserveFoldersSteps(ctx *godog.ScenarioContext) {
 	ctx.Step(`^the niwa on PATH is release "([^"]*)"$`, theNiwaIsRelease)
 	ctx.Step(`^commands run with temporary folders of their own$`, commandsRunWithTemporaryFolders)
 	ctx.Step(`^commands run with the account's folders$`, commandsRunWithTheAccountsFolders)
+	ctx.Step(`^this scenario runs only in hosted CI$`, thisScenarioRunsOnlyInHostedCI)
+	ctx.Step(`^the temporary folders are gone$`, theTemporaryFoldersAreGone)
 	ctx.Step(`^the running session watcher is remembered$`, theRunningWatcherIsRemembered)
 	ctx.Step(`^the remembered session watcher is still running$`, theRememberedWatcherIsStillRunning)
 	ctx.Step(`^the remembered session watcher has ended$`, theRememberedWatcherHasEnded)
@@ -73,18 +75,97 @@ func theNiwaIsRelease(ctx context.Context, version string) error {
 
 var folderVariables = []string{"CLAUDE_CONFIG_DIR", "XDG_CONFIG_HOME", "XDG_STATE_HOME", "TMPDIR"}
 
-func temporaryFolders(s *testState) string { return filepath.Join(s.sandbox, "temporary-folders") }
+func temporaryFolders(s *testState) string { return filepath.Join(s.homeDir, "temporary-folders") }
 
 // commandsRunWithTemporaryFolders is a program that runs niwa with a data
 // folder of its own and leaves HOME alone.
 func commandsRunWithTemporaryFolders(ctx context.Context) error {
-	s := getState(ctx)
+	s, o, err := observeState(ctx)
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(temporaryFolders(s), 0o700); err != nil {
+		return err
+	}
+	if o.madeFolders == nil {
+		o.madeFolders = map[string]string{}
+	}
 	for _, name := range folderVariables {
-		dir := filepath.Join(temporaryFolders(s), name)
-		if err := os.MkdirAll(dir, 0o700); err != nil {
+		if o.madeFolders[name] == "" {
+			// Mkdir, not MkdirAll: a folder that was there already isn't
+			// the scenario's to remove.
+			dir := filepath.Join(temporaryFolders(s), name)
+			if err := os.Mkdir(dir, 0o700); err != nil {
+				return err
+			}
+			o.madeFolders[name] = dir
+		}
+		s.envOverrides[name] = o.madeFolders[name]
+	}
+	return nil
+}
+
+// thisScenarioRunsOnlyInHostedCI skips the scenario anywhere but in GitHub
+// Actions. It goes first, before a step that writes anything.
+func thisScenarioRunsOnlyInHostedCI(context.Context) error {
+	if os.Getenv("GITHUB_ACTIONS") != "true" {
+		return skipBecause("this scenario runs only in hosted CI")
+	}
+	return nil
+}
+
+// theTemporaryFoldersAreGone removes the folders the scenario made for its
+// commands, and nothing else.
+func theTemporaryFoldersAreGone(ctx context.Context) error {
+	s, o, err := observeState(ctx)
+	if err != nil {
+		return err
+	}
+	if len(o.madeFolders) == 0 {
+		return fmt.Errorf("this scenario made no temporary folders")
+	}
+	for name, dir := range o.madeFolders {
+		if err := checkRemovable(s.homeDir, dir); err != nil {
+			return fmt.Errorf("%s: not removing %q: %w", name, dir, err)
+		}
+		if err := os.RemoveAll(dir); err != nil {
 			return err
 		}
-		s.envOverrides[name] = dir
+		delete(o.madeFolders, name)
+	}
+	return nil
+}
+
+// checkRemovable refuses dir unless it is a real directory inside home, with
+// no symbolic link in place of it or on the way to it.
+func checkRemovable(home, dir string) error {
+	if home == "" || dir == "" {
+		return fmt.Errorf("the path is empty")
+	}
+	if !filepath.IsAbs(home) || !filepath.IsAbs(dir) {
+		return fmt.Errorf("the path isn't absolute")
+	}
+	info, err := os.Lstat(dir)
+	if err != nil {
+		return err
+	}
+	if !info.IsDir() {
+		return fmt.Errorf("it is a symbolic link or no directory (%s)", info.Mode().Type())
+	}
+	realHome, err := filepath.EvalSymlinks(home)
+	if err != nil {
+		return err
+	}
+	realDir, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		return err
+	}
+	in, err := filepath.Rel(home, dir)
+	if err != nil {
+		return err
+	}
+	if in == "." || !filepath.IsLocal(in) || realDir != filepath.Join(realHome, in) {
+		return fmt.Errorf("it isn't inside the scenario's home %s", home)
 	}
 	return nil
 }

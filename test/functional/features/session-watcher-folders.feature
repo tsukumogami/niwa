@@ -55,3 +55,51 @@ Feature: the session watcher's folders never come from the command that starts i
     And exactly 1 session watcher is running
     And the remembered session watcher has ended
     And the session watcher works in the temporary folders
+
+  # niwa writes every record here but the one that doesn't parse. Run it only in
+  # hosted CI: under a real home such a record would change which folders that
+  # account's watcher gets.
+  @critical
+  Scenario: the recorded folders are shown, refused when they can't be used, and cleared alone
+    Given this scenario runs only in hosted CI
+    And a clean niwa environment
+    And commands run with temporary folders of their own
+    When I run "niwa observe folders set" at a terminal
+    Then the exit code is 0
+    And the output contains "No session is watched, so no session watcher is running."
+    Given a file ".niwa/observer/kept" is written under the home directory with content "beside the record"
+    And a file "temporary-folders/CLAUDE_CONFIG_DIR/kept" is written under the home directory with content "in a recorded folder"
+    And commands run with the account's folders
+    When I run "niwa observe folders" at a terminal
+    Then the exit code is 0
+    And the output contains "recorded in ~/.niwa/observer/watcher-folders"
+    And the output contains "temporary-folders/CLAUDE_CONFIG_DIR"
+    And the output contains "temporary-folders/XDG_CONFIG_HOME"
+    And the output contains "temporary-folders/XDG_STATE_HOME"
+    When I run "niwa observe folders clear" at a terminal
+    Then the exit code is 0
+    And the output contains "the defaults; none are recorded"
+    And the output does not contain "No folders were recorded."
+    And the file ".niwa/observer/kept" under the home directory still holds "beside the record"
+    And the file "temporary-folders/CLAUDE_CONFIG_DIR/kept" under the home directory still holds "in a recorded folder"
+    Given commands run with temporary folders of their own
+    When I run "niwa observe folders set" at a terminal
+    Then the exit code is 0
+    Given commands run with the account's folders
+    And the temporary folders are gone
+    When I run "niwa observe folders" at a terminal
+    Then the exit code is 1
+    And the output contains "failed their check"
+    And the output contains "run in a shell with the account's own folders, records them again"
+    Given a file ".niwa/observer/watcher-folders" is written under the home directory with content "not a record"
+    When I run "niwa observe folders" at a terminal
+    Then the exit code is 1
+    And the output contains "it doesn't parse"
+    And the output contains "run in a shell with the account's own folders, records them again"
+    When I run "niwa observe folders clear" at a terminal
+    Then the exit code is 0
+    And the output contains "the defaults; none are recorded"
+    And the file ".niwa/observer/kept" under the home directory still holds "beside the record"
+    When I run "niwa observe folders" at a terminal
+    Then the exit code is 0
+    And the output contains "the defaults; none are recorded"

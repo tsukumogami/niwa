@@ -206,10 +206,12 @@ watcher had.
 **If you keep any of the three somewhere else, run `niwa observe folders set`
 once, in a shell that has them.** Until you do, and with no login item, a niwa
 command run with those folders starts no watcher, so dispatched sessions
-aren't watched, and it leaves an older watcher running. Only `niwa observe
-folders clear`, which chooses the defaults, starts or replaces one there. A
-command run with none of the three set, from cron for example, still starts or
-replaces the watcher, on the defaults. `niwa dispatch` and the `niwa observe`
+aren't watched, and it leaves an older watcher running. Only the commands that
+settle the folders start or replace one there: `niwa observe folders set` and
+`niwa observe at-login on` record that shell's folders first, and `niwa observe
+folders clear` goes by the defaults. A command run with none of the three set,
+from cron for example, still starts or replaces the watcher, on the defaults.
+`niwa dispatch` and the `niwa observe`
 commands say each time that a watcher wasn't started or replaced. A dispatch of another
 agent than Claude Code doesn't, since the watcher doesn't watch its session. Any
 other command says so once for the account, and once that a new watcher is on
@@ -2511,9 +2513,10 @@ kinds hold nothing:
   prompts carry that label too. So a command typed just after niwa retried a
   failed wake still holds, once the retry's prompt has arrived. When two of
   niwa's prompts have the same first command after them, only that command is
-  taken for niwa's, and the next one holds. With no labelled turn in those 30
-  seconds niwa takes the command for its own prompt, so it misses a person who
-  typed one then when niwa's prompt never arrived. In a
+  taken for niwa's, and the next one holds. With no turn that may be niwa's
+  prompt, niwa takes the command for it, so it misses a person who typed one in
+  those 30 seconds when niwa's prompt never arrived, or arrived more than two
+  minutes after niwa sent it. In a
   [long transcript](#long-transcripts) where niwa finds no person's turn, such a
   command holds the wake all the same, as every prompt of niwa's does there.
 
