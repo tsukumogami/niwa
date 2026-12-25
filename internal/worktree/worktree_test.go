@@ -117,7 +117,11 @@ func TestCreateSession_Integration(t *testing.T) {
 		t.Skip("git not available")
 	}
 
-	root := t.TempDir()
+	// git lists a worktree by its resolved path, and TMPDIR may be a link.
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
 	repoPath := filepath.Join(root, "group", "myrepo")
 	if err := os.MkdirAll(repoPath, 0o700); err != nil {
 		t.Fatal(err)
