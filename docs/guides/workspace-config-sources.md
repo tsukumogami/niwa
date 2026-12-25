@@ -228,6 +228,11 @@ swap:
    earlier swap was interrupted between steps 2 and 3, and
    `.niwa.prev/` is the only copy: it is renamed back to `.niwa/`
    before anything else, so local files in it are carried as usual.
+   If `.niwa/` is there without a `workspace.toml` and
+   `.niwa.prev/` has one, the refresh stops, changes neither and
+   names both; commands that look for the workspace's configuration
+   there stop with the same message. Compare what the two folders hold
+   before moving anything, then decide which one to keep.
    Otherwise a stale `.niwa.next/` or `.niwa.prev/` from an
    interrupted run is removed.
 2. Rename `.niwa/` → `.niwa.prev/` (only if `.niwa/` exists).
@@ -252,6 +257,10 @@ wait on the lock:
 - writing or deleting a session mapping under `.niwa/sessions/`, so a
   mapping never lands in a `.niwa/` a refresh has already copied, and
   the mapping read `niwa worktree destroy` makes;
+- saving the workspace root's state file, `.niwa/instance.json`. The
+  save never creates `.niwa/`. One that only records which one-time
+  notices were shown is skipped when the wait runs out, so a notice
+  can appear again;
 - workspace discovery, which every command runs first, before it puts
   `.niwa.prev/` back. Once it holds the lock it looks for `.niwa/`
   again, so it only restores a swap that really died, never one
