@@ -38,9 +38,9 @@ func assertStillAside(t *testing.T, root string) {
 	}
 }
 
-// TestCommandsAtARootWithItsConfigInPrev: list, create, apply, go and destroy
-// stop at such a root with one line that names both folders, change neither,
-// and touch no instance.
+// TestCommandsAtARootWithItsConfigInPrev: list, create, apply, go, destroy,
+// reset and dissociate stop at such a root with one line that names both
+// folders, change neither, and touch no instance.
 func TestCommandsAtARootWithItsConfigInPrev(t *testing.T) {
 	bare := func(run func(*cobra.Command, []string) error) func(*testing.T) error {
 		return func(*testing.T) error {
@@ -51,9 +51,11 @@ func TestCommandsAtARootWithItsConfigInPrev(t *testing.T) {
 		}
 	}
 	for name, run := range map[string]func(*testing.T) error{
-		"list":    bare(runList),
-		"create":  bare(runCreate),
-		"destroy": bare(runDestroy),
+		"list":       bare(runList),
+		"create":     bare(runCreate),
+		"destroy":    bare(runDestroy),
+		"reset":      bare(runReset),
+		"dissociate": bare(runDissociate),
 		"apply": func(*testing.T) error {
 			_, err := workspace.ResolveApplyScope(mustGetwd(t), "")
 			return err
