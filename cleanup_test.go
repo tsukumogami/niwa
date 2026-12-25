@@ -36,8 +36,10 @@ func (w *launchFixture) runAtATerminal(t *testing.T, args ...string) result {
 
 // The list a person follows to clean up after a session of the trial, run in its
 // order on a session that was refused once, started and resumed, leaves nothing
-// of it in the workspace. The numbers, the commands and the names of the files
-// are the list's, which is in the plan of this work.
+// of it in the workspace. The list is "Cleaning up afterwards" in
+// docs/plans/PLAN-niwa-composed-launch.md, and the numbers, the commands and the
+// names of the files are its own. Its first step, ending the process, is done by
+// then: the stand-in has exited.
 func TestConfirmHooksCleaningUpAfterASession(t *testing.T) {
 	built := outsideProgram(t)
 	w := newLaunchFixture(t, built.niwa, built.agent, recordedKind{name: "cleaned"})

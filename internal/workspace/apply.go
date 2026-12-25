@@ -1053,7 +1053,7 @@ func (a *Applier) Apply(ctx context.Context, cfg *config.WorkspaceConfig, config
 	now := time.Now()
 
 	// The niwa a prepared instance's hooks run stays the one they were given.
-	hookNiwa, err := hookNiwaToKeep(instanceRoot, runAgain)
+	hookNiwa, err := hookNiwaToKeep(instanceRoot)
 	if err != nil {
 		return err
 	}

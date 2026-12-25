@@ -309,12 +309,13 @@ func checkResumedRecord(root, path string, rec workspace.LaunchRecord, cfg *conf
 func (r *resume) settleNiwa(niwaPath string) error {
 	link, err := workspace.PreparedHookNiwa(r.path)
 	switch {
-	case err == nil:
-	case niwaPath == "" && !errors.Is(err, workspace.ErrLaunchStoreRefused):
-		return fmt.Errorf("reading which niwa the session's hooks run: %w; name one in NiwaPath to have it written again", err)
-	case niwaPath == "" || errors.Is(err, workspace.ErrLaunchStoreRefused):
+	case errors.Is(err, workspace.ErrLaunchStoreRefused):
 		return fmt.Errorf("reading which niwa the session's hooks run: %w", err)
+	case err != nil && niwaPath == "":
+		return fmt.Errorf("reading which niwa the session's hooks run: %w; name one in NiwaPath to have it written again", err)
 	}
+	// With NiwaPath any other error stops nothing: link is empty then, so the
+	// folder is written again.
 	if niwaPath == "" {
 		if link == "" || !isProgram(link) {
 			r.warn("the niwa the session's hooks were given is gone, so they run the one on the PATH; name another in NiwaPath")

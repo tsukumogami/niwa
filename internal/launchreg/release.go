@@ -36,7 +36,8 @@ var listProcesses = func(ctx context.Context, root string) *removal.Listing {
 // can't be started again, and a removal pass judges the folder by the ordinary
 // rules. It refuses while a process of the session runs or when that can't be
 // told, whatever the program believes. A marker registering didn't write, such
-// as a person's, stays and goes on keeping the folder.
+// as a person's, stays and goes on keeping the folder. So does one that can't be
+// read, since it may be a person's, and neither is an error.
 //
 // The record is written before the marker goes. A process that dies in between
 // leaves a folder that's still kept, and the same call finishes the work.

@@ -68,7 +68,7 @@ func (a *Applier) RetryRepo(ctx context.Context, cfg *config.WorkspaceConfig, co
 		progress.StepStarted(StepClone)
 	}
 
-	hookNiwa, err := hookNiwaToKeep(instanceRoot, runAgain)
+	hookNiwa, err := hookNiwaToKeep(instanceRoot)
 	if err != nil {
 		return CreateOutcome{}, err
 	}

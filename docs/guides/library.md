@@ -886,11 +886,11 @@ err := niwa.EndHold(ctx, niwa.EndHoldOptions{
 
 The holder has to be the one the session was registered with. **This is for good:** the
 library doesn't start the session again, and no launch of it is confirmed any more.
-`niwa resume` doesn't look at the hold, before or after. The call
-deletes nothing itself. The next removal judges the folder like any other, and a file
-niwa didn't write or an unpushed commit still keeps it. After an error you can call
-again, and a second call after a success changes nothing. The call also works on an
-instance whose removal stopped part of the way.
+`niwa resume` doesn't look at the hold, before or after. The call deletes nothing
+itself. The next removal judges the folder like any other, and a file niwa didn't write
+or an unpushed commit still keeps it. After an error you can call again, and a second
+call after a success changes nothing. The call also works on an instance whose removal
+stopped part of the way.
 
 niwa looks for the session's process itself and refuses with `session-running` or, when it
 can't tell, `state-unknown`. It finds a process that works in the instance, and one
@@ -903,7 +903,8 @@ the call runs.
 Without that call a registered instance stays, also when the start failed and when the
 program is uninstalled. A person can then end the hold by deleting
 `.niwa/dispatch-retain` in it. A marker that was there before the registration is the
-person's: `EndHold` leaves it, and it goes on keeping the folder.
+person's: `EndHold` leaves it, and it goes on keeping the folder. `EndHold` also leaves
+one it can't read, because its mode was changed for example, and gives no error.
 
 An instance that was never registered is taken by the first removal pass that
 runs more than 30 minutes after `PrepareInstance` returned.

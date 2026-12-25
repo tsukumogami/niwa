@@ -441,9 +441,12 @@ const (
 	worktreeGuardTimeoutSeconds = 5
 
 	// rootContextCommandSuffix, EveryStartMatcher and rootContextTimeoutSeconds
-	// describe the instance root's SessionStart context hook. The matcher
-	// names every SessionStart source that starts or restarts a session's
-	// context.
+	// describe the SessionStart context hook of an instance's root, and of the
+	// clones and worktrees of an instance a program prepared. The matcher names
+	// every SessionStart source that starts or restarts a session's context. The
+	// start hook in the settings file of a launch composed for a program has it
+	// too (launchplan.HeldHook), and a later start compares that hook with the
+	// recorded one, so a change here refuses the sessions recorded before it.
 	rootContextCommandSuffix  = "instance context"
 	EveryStartMatcher         = "startup|resume|clear|compact"
 	rootContextTimeoutSeconds = 10

@@ -188,11 +188,14 @@ func resumedHookTarget(root, instance, sessionID string) (string, bool) {
 
 // heldHookLink is the instance's link to its niwa when the session of rec is
 // one a program registered, "" for every other: only such a session's record
-// may hold the start hook of a launch composed for a program.
+// may hold the start hook of a launch composed for a program. The record of the
+// hold and the link spell the root as it is on disk, and root may be the folder
+// the person came through.
 func heldHookLink(root string, rec workspace.LaunchRecord) string {
 	if !workspace.ValidSessionID(rec.SessionID) || !enginebase.ValidInstanceName(rec.InstanceName) {
 		return ""
 	}
+	root = workspace.CanonicalPath(root)
 	h, err := launchreg.ReadHolder(root, rec.SessionID)
 	if err != nil || !h.Finished() || h.DispatchID != rec.DispatchID || h.Instance != filepath.Join(root, rec.InstanceName) {
 		return ""

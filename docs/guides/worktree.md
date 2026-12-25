@@ -815,7 +815,9 @@ Worktrees here are created with EnterWorktree using a name of the form <repo>/<s
 The hook is registered for the `startup`, `resume`, `clear` and `compact`
 sources, so the facts come back after a compaction instead of living in a file
 the session read once. The repo list stops at 50 entries and counts the rest. In
-an opted-out instance the last sentence is left out. The text states facts
+an opted-out instance the last sentence is left out. In a clone or a worktree of an
+instance a program prepared through [the library](library.md), the first line is
+"This directory is part of a niwa instance and isn't the instance's root." The text states facts
 rather than giving orders, because imperative text injected into a session's
 context can look like a prompt injection to the model.
 

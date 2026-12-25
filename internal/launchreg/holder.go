@@ -47,8 +47,10 @@ type HolderRecord struct {
 // Finished reports whether the registration the record is of went all the way.
 func (h HolderRecord) Finished() bool { return h.RegisteredAt != nil }
 
-// Released reports whether the program ended its hold. The session is then
-// never started again, though the record stays until its instance goes.
+// Released reports whether the program ended its hold. The library then never
+// starts the session again. Nothing removes the record of a finished
+// registration, so it outlives the instance, and its id can't be registered
+// again.
 func (h HolderRecord) Released() bool { return h.ReleasedAt != nil }
 
 // HolderPath is the path of the holder record of a session.

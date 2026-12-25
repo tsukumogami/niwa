@@ -205,7 +205,7 @@ func TestPreparedHookNiwa_NoFolder(t *testing.T) {
 		if err := make(root); err != nil {
 			t.Fatal(err)
 		}
-		if got, err := hookNiwaToKeep(filepath.Join(root, "ws+a"), runAgain); err != nil || got != "" {
+		if got, err := hookNiwaToKeep(filepath.Join(root, "ws+a")); err != nil || got != "" {
 			t.Errorf("%s: %q, %v; want none", name, got, err)
 		}
 	}
