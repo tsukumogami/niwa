@@ -20,6 +20,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/claudeconfig"
 	"github.com/tsukumogami/niwa/internal/cli/sessionattach"
 	"github.com/tsukumogami/niwa/internal/enginebase"
+	"github.com/tsukumogami/niwa/internal/observe"
 	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
@@ -390,6 +391,11 @@ func runResumeCase(t *testing.T, c resumeGoldenCase, extra ...string) (f *resume
 	}
 	f.writeRecord(t, rec)
 	f.writeTranscript(t, resumeTestSessionID)
+	// The fixture's folders aren't its home's defaults. With a choice recorded
+	// a resume hands its session to the watcher without a line about them.
+	if err := observe.WriteWatcherFolders(f.home, nil); err != nil {
+		t.Fatal(err)
+	}
 	if c.present {
 		f.presentInstance(t)
 	}
