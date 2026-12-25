@@ -783,9 +783,15 @@ func withheldSettingsEnvNames(settings map[string]any) []string {
 // instance root and settings.local.json in each repository.
 var reviewSettingsFileNames = []string{"settings.json", "settings.local.json"}
 
+// isReviewSettingsName reports whether name is one of reviewSettingsFileNames
+// in any case, since a file system can ignore case.
+func isReviewSettingsName(name string) bool {
+	return slices.ContainsFunc(reviewSettingsFileNames, func(n string) bool { return strings.EqualFold(n, name) })
+}
+
 // reviewSettingsFiles lists every regular file named in
 // reviewSettingsFileNames inside a .claude directory anywhere under the
-// instance, in walk order. It skips .git and node_modules directories, which
+// instance, in walk order, both names in any case. It skips .git and node_modules directories, which
 // hold no settings niwa writes, and the PR clone, whose content is the PR
 // author's rather than this host's. A .claude directory or a settings file
 // that is a link is listed by the link's own path when it leads to a place in
@@ -815,16 +821,19 @@ func reviewSettingsFiles(instancePath string) ([]string, error) {
 			return nil
 		}
 		link := d.Type()&fs.ModeSymlink != 0
-		if link && d.Name() == ".claude" {
+		if link && strings.EqualFold(d.Name(), ".claude") {
 			if err := checkLink(path); err != nil {
 				return err
 			}
-			for _, name := range reviewSettingsFileNames {
-				file := filepath.Join(path, name)
-				if _, err := os.Lstat(file); errors.Is(err, fs.ErrNotExist) {
+			entries, err := os.ReadDir(path)
+			if err != nil {
+				return fmt.Errorf("%s is a link to something that can't be listed as a folder", instanceRel(instancePath, path))
+			}
+			for _, e := range entries {
+				if !isReviewSettingsName(e.Name()) {
 					continue
 				}
-				// A .claude that leads to a file fails here too.
+				file := filepath.Join(path, e.Name())
 				if err := checkLink(file); err != nil {
 					return err
 				}
@@ -832,7 +841,7 @@ func reviewSettingsFiles(instancePath string) ([]string, error) {
 			}
 			return nil
 		}
-		if (link || d.Type().IsRegular()) && filepath.Base(filepath.Dir(path)) == ".claude" && slices.Contains(reviewSettingsFileNames, d.Name()) {
+		if (link || d.Type().IsRegular()) && strings.EqualFold(filepath.Base(filepath.Dir(path)), ".claude") && isReviewSettingsName(d.Name()) {
 			if link {
 				if err := checkLink(path); err != nil {
 					return err

@@ -27,7 +27,7 @@ Feature: niwa watch discard removes one staged review by name
     Then the exit code is 0
     Given the niwa machine config global table contains:
       """
-      watch_sandbox = "off"
+      watch_sandbox = "required"
       """
     And the copy-rule claude stub is on PATH
     And I set env "NIWA_TEST_REMOVAL_FILE_REMOTES" to "1"

@@ -154,7 +154,7 @@ func TestRunWatchOnce_PausedPassStillPrunes(t *testing.T) {
 func TestRunWatchOnce_ResumeHonorsTheStagedCap(t *testing.T) {
 	e, g := newStagedPassEnv(t, []stagedPassPR{{number: 1, createdAt: passT0}})
 	writeTestFile(t, filepath.Join(os.Getenv("XDG_CONFIG_HOME"), "niwa", "config.toml"),
-		"[global]\nwatch_sandbox = \"off\"\nwatch_max_staged = 2\n")
+		"[global]\nwatch_sandbox = \"required\"\nwatch_max_staged = 2\n")
 	chdir(t, e.root)
 	e.pass(t) // #1 staged and live
 	mustPause(t)
@@ -202,7 +202,7 @@ func TestRunWatchOnce_UnreadablePauseFileFailsThePass(t *testing.T) {
 // A staged review whose PR moved to a new head while paused is not continued;
 // resume counts it as an update, and the next pass continues it.
 func TestRunWatchOnce_PausedPassDoesNotContinue(t *testing.T) {
-	p := newWatchPassFixture(t, true, nil)
+	p := newWatchPassFixture(t, nil)
 	before := p.loadRecord(t)
 	mustPause(t)
 	p.setHead(watchCharHeadSHA)

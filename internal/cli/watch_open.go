@@ -56,8 +56,7 @@ whose continuation halted is refused too, as the prune keeps it.
 open also checks that the session still runs under what niwa gave it, and
 attaches nothing when its settings or saved options aren't the ones this niwa
 gives a session, when a settings file in its instance has an env entry it may
-not have, when watch_sandbox was changed after it was staged, when the
-niwa its hooks run is gone, when this host's sandbox or niwa's configuration
+not have, when watch_sandbox is off, when the niwa its hooks run is gone, when this host's sandbox or niwa's configuration
 keeps open from checking, or, for a document session, when KOTO_HOME names
 another koto home. The refusal says what to do and discards nothing.
 
@@ -169,12 +168,12 @@ func checkOpenContained(ctx context.Context, rec watch.StagedRecord, store *watc
 	if err := acceptRecordedGuardPath(rec, merged); err != nil {
 		return err
 	}
+	plan, err := reviewFollowupPlanFunc(ctx)
+	if err != nil {
+		return fmt.Errorf("%w (%v)", errPostureUnresolved, err)
+	}
 	var checkOptions func([]string) error
 	if store != nil {
-		// A review's plan makes this check below.
-		if err := checkSandboxedHostFunc(ctx); err != nil {
-			return fmt.Errorf("%w (%v)", errPostureUnresolved, err)
-		}
 		if watch.VerifyDocumentSettings(merged, rec.InstancePath, *store, rec.ReadPlaces) != nil {
 			return errOtherSettings
 		}
@@ -188,10 +187,6 @@ func checkOpenContained(ctx context.Context, rec watch.StagedRecord, store *watc
 			return watch.CheckSessionPermissionMode(opts)
 		}
 	} else {
-		plan, err := reviewFollowupPlanFunc(ctx)
-		if err != nil {
-			return fmt.Errorf("%w (%v)", errPostureUnresolved, err)
-		}
 		if watch.VerifyReviewSettings(merged, rec.InstancePath, plan.sandbox, rec.ReadPlaces) != nil {
 			return errOtherSettings
 		}
@@ -294,11 +289,8 @@ func openRefusalAdvice(rec watch.StagedRecord, err error, discard string) string
 		return fmt.Sprintf("If its question is open, first try niwa watch decide %s with accept or discard: it doesn't need that niwa. If not: %s", rec.Handle, discard)
 	case rec.IsDocument():
 		return discard
-	case errors.Is(err, errRecordedNiwaGone):
-		// Retask refuses a review staged with watch_sandbox off while it's on.
-		return "First, if watch_sandbox was changed after it was staged, change it back. Then, " + retaskFirst(rec, discard)
-	case errors.Is(err, errOtherSettings):
-		return "If watch_sandbox was changed after it was staged, change it back to open it. Otherwise, " + retaskFirst(rec, discard)
+	case errors.Is(err, errRecordedNiwaGone), errors.Is(err, errOtherSettings):
+		return "First " + retaskFirst(rec, discard)
 	}
 	return discard
 }

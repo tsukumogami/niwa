@@ -250,7 +250,7 @@ func TestCheckCoveredAnotherInstall(t *testing.T) {
 
 // TestChoicesLeaveOffToTheNote: the choices for another install are the safe
 // ones only; turning the sandbox off lives in OffNote, whose lines keep the
-// refusal's indent and say it's the person's decision, not a session's.
+// refusal's indent and say it runs no session and isn't a session's to change.
 func TestChoicesLeaveOffToTheNote(t *testing.T) {
 	u := Uncovered{
 		Profile:    "/etc/apparmor.d/niwa-bwrap",
@@ -271,7 +271,7 @@ func TestChoicesLeaveOffToTheNote(t *testing.T) {
 			t.Errorf("OffNote line %q doesn't carry the refusal's two-space indent", line)
 		}
 	}
-	for _, want := range []string{"not a fix", "watch_sandbox=off", "removes the no-egress protection", "the person's decision", "a session must not set it", "asks a person"} {
+	for _, want := range []string{"not a fix", "watch_sandbox=off", "starts, wakes and opens no session", "A session must not change watch_sandbox", "asks a person"} {
 		if !strings.Contains(OffNote, want) {
 			t.Errorf("OffNote doesn't say %q:\n%s", want, OffNote)
 		}

@@ -62,7 +62,7 @@ var scheduleTokenTimeout = 20 * time.Second
 func init() {
 	watchScheduleInstallCmd.Flags().DurationVar(&scheduleEvery, "every", scheduler.DefaultInterval, "time between passes, from 2m to 24h; on cron whole minutes dividing 60 or whole hours dividing 24")
 	watchScheduleInstallCmd.Flags().BoolVar(&scheduleDryRun, "dry-run", false, "print every file and command install would write and run, and change nothing")
-	watchScheduleInstallCmd.Flags().BoolVar(&scheduleAllowUncontained, "allow-uncontained", false, "accept scheduled passes with watch_sandbox = \"off\": reviews of untrusted pull requests run uncontained with nobody watching")
+	watchScheduleInstallCmd.Flags().BoolVar(&scheduleAllowUncontained, "allow-uncontained", false, "has no effect for now: with watch_sandbox = \"off\" no pass stages anything, so install refuses with or without it")
 	watchScheduleInstallCmd.Flags().BoolVar(&scheduleAllowEndpoints, "allow-endpoints", false, "accept a captured non-default GitHub host or proxy, which every scheduled pass then sends its token or traffic to")
 	watchScheduleStatusCmd.Flags().BoolVar(&scheduleStatusJSON, "json", false, "print one niwa.watch.schedule.status/v1 JSON object")
 	watchScheduleCmd.AddCommand(watchScheduleInstallCmd, watchScheduleStatusCmd, watchScheduleRemoveCmd)
@@ -107,7 +107,7 @@ captured.
 
 It refuses, and writes nothing, when gh can't give a token without an
 exported GITHUB_TOKEN or GH_TOKEN (run gh auth login), when watch_sandbox is
-off and --allow-uncontained wasn't given, and when a non-default GitHub host
+off, since no pass would stage anything, and when a non-default GitHub host
 or a proxy was captured and --allow-endpoints wasn't given. The record keeps
 whether each flag was given; pass them again on every install.
 
@@ -293,8 +293,8 @@ func runScheduleInstall(cmd *cobra.Command, _ []string) error {
 	if err != nil {
 		return installRefusal("%v", err)
 	}
-	if mode == "off" && !scheduleAllowUncontained {
-		return installRefusal("watch_sandbox is off, so scheduled reviews of untrusted pull requests would run uncontained with nobody watching; set watch_sandbox back to required, or pass --allow-uncontained to accept that")
+	if mode == "off" {
+		return installRefusal("%v", errSandboxOff)
 	}
 	// The token check runs gh, which reads a credential and may reach
 	// GitHub, so a dry run (marked as writing nothing and running unasked)

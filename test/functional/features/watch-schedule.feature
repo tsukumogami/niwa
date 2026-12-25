@@ -21,6 +21,14 @@ Feature: niwa watch schedule runs watcher passes on an OS timer
     And a fake cron-only scheduler host is on PATH
     And the fake crontab holds "MAILTO=me\n"
     When I run "niwa watch schedule install --allow-uncontained" from workspace "myws"
+    Then the exit code is not 0
+    And the error output contains "only in the OS sandbox"
+    And the fake crontab does not contain "niwa watch schedule"
+    Given the niwa machine config global table contains:
+      """
+      watch_sandbox = "required"
+      """
+    When I run "niwa watch schedule install" from workspace "myws"
     Then the exit code is 0
     And the output contains "reviews start once Claude Code is open"
     And the fake crontab contains "MAILTO=me"

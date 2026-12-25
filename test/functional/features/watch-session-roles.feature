@@ -29,7 +29,7 @@ Feature: a staged review lists as a pr-reviewer row in niwa sessions
     Then the exit code is 0
     Given the niwa machine config global table contains:
       """
-      watch_sandbox = "off"
+      watch_sandbox = "required"
       """
     And a fake claude for dispatch that mints a new session per launch
     And a fake GitHub requests my review on "acme/widget" PRs:
@@ -87,7 +87,7 @@ Feature: a staged review lists as a pr-reviewer row in niwa sessions
     Then the exit code is 0
     Given the niwa machine config global table contains:
       """
-      watch_sandbox = "off"
+      watch_sandbox = "required"
       """
     And a fake claude for dispatch that mints a new session per launch
     And a fake GitHub requests my review on "acme/widget" PRs:
@@ -204,7 +204,7 @@ Feature: a staged review lists as a pr-reviewer row in niwa sessions
     Then the exit code is 0
     Given the niwa machine config global table contains:
       """
-      watch_sandbox = "off"
+      watch_sandbox = "required"
       """
     And the copy-rule claude stub is on PATH
     And a fake GitHub requests my review on "acme/widget" PRs:
@@ -262,7 +262,7 @@ Feature: a staged review lists as a pr-reviewer row in niwa sessions
     Then the exit code is 0
     Given the niwa machine config global table contains:
       """
-      watch_sandbox = "off"
+      watch_sandbox = "required"
       """
     And a fake claude for dispatch that mints a new session per launch
     And a fake GitHub requests my review on "acme/widget" PRs:
@@ -308,7 +308,7 @@ Feature: a staged review lists as a pr-reviewer row in niwa sessions
     Then the exit code is 0
     Given the niwa machine config global table contains:
       """
-      watch_sandbox = "off"
+      watch_sandbox = "required"
       """
     And the copy-rule claude stub is on PATH
     And a fake GitHub requests my review on "acme/widget" PRs:
@@ -360,7 +360,7 @@ Feature: a staged review lists as a pr-reviewer row in niwa sessions
     Then the exit code is 0
     Given the niwa machine config global table contains:
       """
-      watch_sandbox = "off"
+      watch_sandbox = "required"
       """
     And a fake claude for dispatch that mints a new session per launch
     And a fake GitHub requests my review on "acme/widget" PRs:
@@ -417,7 +417,7 @@ Feature: a staged review lists as a pr-reviewer row in niwa sessions
     Then the exit code is 0
     Given the niwa machine config global table contains:
       """
-      watch_sandbox = "off"
+      watch_sandbox = "required"
       """
     And a fake claude for dispatch that mints a new session per launch
     And a fake GitHub requests my review on "acme/widget" PRs:
@@ -460,7 +460,7 @@ Feature: a staged review lists as a pr-reviewer row in niwa sessions
     Then the exit code is 0
     Given the niwa machine config global table contains:
       """
-      watch_sandbox = "off"
+      watch_sandbox = "required"
       """
     And a fake claude for dispatch that mints a new session per launch
     And a fake GitHub requests my review on "acme/widget" PRs:
@@ -522,7 +522,7 @@ Feature: a staged review lists as a pr-reviewer row in niwa sessions
     Then the exit code is 0
     Given the niwa machine config global table contains:
       """
-      watch_sandbox = "off"
+      watch_sandbox = "required"
       """
     And a fake claude for dispatch that mints a new session per launch
     And a fake GitHub requests my review on "acme/widget" PRs:
@@ -566,7 +566,7 @@ Feature: a staged review lists as a pr-reviewer row in niwa sessions
     Then the exit code is 0
     Given the niwa machine config global table contains:
       """
-      watch_sandbox = "off"
+      watch_sandbox = "required"
       """
     And a fake claude for dispatch that mints a new session per launch
     And a fake GitHub requests my review on "acme/widget" PRs:
@@ -603,7 +603,7 @@ Feature: a staged review lists as a pr-reviewer row in niwa sessions
     Then the exit code is 0
     Given the niwa machine config global table contains:
       """
-      watch_sandbox = "off"
+      watch_sandbox = "required"
       """
     And a fake claude for dispatch that mints a new session per launch
     And a fake GitHub requests my review on "acme/widget" PRs:
@@ -661,7 +661,7 @@ Feature: a staged review lists as a pr-reviewer row in niwa sessions
     Then the exit code is 0
     Given the niwa machine config global table contains:
       """
-      watch_sandbox = "off"
+      watch_sandbox = "required"
       """
     And the copy-rule claude stub is on PATH
     And a fake GitHub requests my review on "acme/widget" PRs:
@@ -708,7 +708,7 @@ Feature: a staged review lists as a pr-reviewer row in niwa sessions
     Then the exit code is 0
     Given the niwa machine config global table contains:
       """
-      watch_sandbox = "off"
+      watch_sandbox = "required"
       """
     And a fake claude for dispatch that mints a new session per launch
     And a fake GitHub requests my review on "acme/widget" PRs:
@@ -753,7 +753,7 @@ Feature: a staged review lists as a pr-reviewer row in niwa sessions
     Then the exit code is 0
     Given the niwa machine config global table contains:
       """
-      watch_sandbox = "off"
+      watch_sandbox = "required"
       """
     And a fake claude for dispatch that mints a new session per launch
     And a fake GitHub requests my review on "acme/widget" PRs:

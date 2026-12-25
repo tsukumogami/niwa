@@ -70,10 +70,7 @@ type reviewPlan struct {
 // posture is the human-readable contract the run operates under, surfaced once
 // per run so the operator always knows which guarantees are in force.
 func (p reviewPlan) posture() string {
-	if p.sandbox {
-		return "sandboxed (OS no-egress boundary; agent drafts and waits, you submit)"
-	}
-	return "uncontained (trusted, no sandbox; agent drafts and waits, you submit)"
+	return "sandboxed (OS no-egress boundary; agent drafts and waits, you submit)"
 }
 
 // resolveSandboxMode reads the single watch_sandbox switch from the global config
@@ -219,14 +216,18 @@ func countLiveStaged(live map[string]bool) int {
 	return n
 }
 
-// resolveReviewPlan turns the resolved sandbox mode into a plan. "off" returns a
-// no-sandbox plan (the trusted path). "required" runs the capability probe and
+// errSandboxOff refuses to stage, wake or open a session without the sandbox:
+// only the sandbox holds what a session reads to its list (watch.ReadPlaces).
+var errSandboxOff = errors.New("refusing to dispatch: watch_sandbox is \"off\", and niwa watch starts, wakes and opens sessions only in the OS sandbox. Run niwa config unset watch-sandbox to go back to the default, required")
+
+// resolveReviewPlan turns the resolved sandbox mode into a plan. "off" is
+// refused. "required" runs the capability probe and
 // returns a sandboxed plan on success, or a fail-closed refusal when the OS
 // sandbox cannot be enforced on this host, or Claude Code wouldn't hold a
 // session to it (checkSandboxedHost).
 func resolveReviewPlan(ctx context.Context, mode string) (reviewPlan, error) {
 	if mode == "off" {
-		return reviewPlan{sandbox: false}, nil
+		return reviewPlan{}, errSandboxOff
 	}
 	if err := sandboxCapabilityCheck(ctx); err != nil {
 		// A bwrap from another install than the profile's (a second tsuku
@@ -264,7 +265,7 @@ your real HOME, environment, and Claude daemon, so it can read the linked issue,
 CI, and threads a good review needs. Containment is governed by a single global
 setting. watch_sandbox (required by default) applies the OS no-egress sandbox to
 the dispatched session and refuses to dispatch when it cannot be enforced on this
-host; watch_sandbox = off dispatches with no sandbox (the trusted path). Each run
+host. With watch_sandbox = off nothing is staged, woken or opened. Each run
 reports the posture it is operating under.
 
 watch_max_staged, a second global setting, caps how many staged sessions, reviews

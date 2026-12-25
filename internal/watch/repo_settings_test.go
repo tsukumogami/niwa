@@ -374,6 +374,44 @@ func TestReviewSettingsLinkNiwaCantJudge(t *testing.T) {
 	})
 }
 
+// The names count in any case: where the file system ignores it, Claude Code
+// finds the file under any of them.
+func TestReviewSettingsNamesInAnyCase(t *testing.T) {
+	for name, put := range map[string]func(t *testing.T, repo string) string{
+		"the folder": func(t *testing.T, repo string) string {
+			putAt(t, filepath.Join(repo, ".Claude", "settings.json"), repoSettingsDoc)
+			return "public/app/.Claude/settings.json"
+		},
+		"the file": func(t *testing.T, repo string) string {
+			putAt(t, filepath.Join(repo, ".claude", "Settings.Local.json"), repoSettingsDoc)
+			return "public/app/.claude/Settings.Local.json"
+		},
+		"a linked folder": func(t *testing.T, repo string) string {
+			putAt(t, filepath.Join(repo, ".agents", "settings.json"), repoSettingsDoc)
+			linkAt(t, ".agents", filepath.Join(repo, ".CLAUDE"))
+			return "public/app/.CLAUDE/settings.json"
+		},
+		"a file in a linked folder": func(t *testing.T, repo string) string {
+			putAt(t, filepath.Join(repo, ".agents", "SETTINGS.json"), repoSettingsDoc)
+			linkAt(t, ".agents", filepath.Join(repo, ".claude"))
+			return "public/app/.claude/SETTINGS.json"
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			inst, repo := repoSettingsInstance(t)
+			want := put(t, repo)
+			for what, run := range map[string]func() error{
+				"the stage": func() error { _, err := WithholdReviewSecrets(inst); return err },
+				"the check": func() error { return CheckReviewSecrets(inst) },
+			} {
+				if err := run(); err == nil || !strings.Contains(err.Error(), want) || !strings.Contains(err.Error(), "DEPLOY_KEY") {
+					t.Errorf("%s: err = %v, want a refusal naming %s and the entry", what, err, want)
+				}
+			}
+		})
+	}
+}
+
 // A file of no bytes holds nothing, as the one Claude Code's sandbox keeps in
 // place while a command runs. One of white space alone doesn't parse.
 func TestReviewSettingsEmptyFile(t *testing.T) {

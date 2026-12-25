@@ -355,7 +355,7 @@ func TestReviewFollowup_EndedWorking(t *testing.T) {
 // continuation delivers to it, and a turn that starts in between defers it.
 func TestContinueReview_EndedWorking(t *testing.T) {
 	t.Run("delivered", func(t *testing.T) {
-		p := newWatchPassFixture(t, true, func(f *watchContinueFixture, s *watchContinueSetup) { endedWorkingReview(f, s) })
+		p := newWatchPassFixture(t, func(f *watchContinueFixture, s *watchContinueSetup) { endedWorkingReview(f, s) })
 		_, continuable, err := liveStagedSessions(t.Context(), p.root, p.plan.sandbox)
 		if err != nil {
 			t.Fatal(err)

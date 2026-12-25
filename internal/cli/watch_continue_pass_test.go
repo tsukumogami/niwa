@@ -51,26 +51,18 @@ type watchPassFixture struct {
 }
 
 // newWatchPassFixture builds the continuation fixture and the rest of what a
-// pass needs: a workspace config watching the acme org, a global config whose
-// watch_sandbox matches sandbox (with the capability probe stubbed to pass when
-// it is required), the GitHub fake as the API base with a token, a counted
-// provision seam, and the workspace root as the working directory. The handled
-// set holds the old head, as the fixture leaves it.
-func newWatchPassFixture(t *testing.T, sandbox bool, mod func(*watchContinueFixture, *watchContinueSetup)) *watchPassFixture {
+// pass needs: a workspace config watching the acme org, a global config with
+// watch_sandbox = "required", the GitHub fake as the API base with a token, a
+// counted provision seam, and the workspace root as the working directory. The
+// handled set holds the old head, as the fixture leaves it.
+func newWatchPassFixture(t *testing.T, mod func(*watchContinueFixture, *watchContinueSetup)) *watchPassFixture {
 	t.Helper()
-	p := &watchPassFixture{watchContinueFixture: newWatchContinueFixture(t, sandbox, mod), compare: "ahead"}
+	p := &watchPassFixture{watchContinueFixture: newWatchContinueFixture(t, true, mod), compare: "ahead"}
 	f := p.watchContinueFixture
 
 	appendWorkspaceConfig(t, f.root, "\n[[sources]]\norg = \"acme\"\n")
-	mode := "off"
-	if sandbox {
-		mode = "required"
-		prev := sandboxCapabilityCheck
-		sandboxCapabilityCheck = func(context.Context) error { return nil }
-		t.Cleanup(func() { sandboxCapabilityCheck = prev })
-	}
 	writeTestFile(t, filepath.Join(os.Getenv("XDG_CONFIG_HOME"), "niwa", "config.toml"),
-		fmt.Sprintf("[global]\nwatch_sandbox = %q\n", mode))
+		"[global]\nwatch_sandbox = \"required\"\n")
 
 	t.Setenv("NIWA_GITHUB_API_URL", f.ghURL)
 	t.Setenv("GITHUB_TOKEN", "test-token")
@@ -199,7 +191,7 @@ func recordSaves(t *testing.T, failAt int) *[]watch.StagedRecord {
 // it set, so no later pass wakes the session again.
 func TestContinueReview_PendingMarker(t *testing.T) {
 	t.Run("delivered_clears", func(t *testing.T) {
-		p := newWatchPassFixture(t, true, nil)
+		p := newWatchPassFixture(t, nil)
 		saved := recordSaves(t, 0)
 
 		out, err := p.pass(t)
@@ -216,7 +208,7 @@ func TestContinueReview_PendingMarker(t *testing.T) {
 	})
 
 	t.Run("refusal_after_prewake_stays_continuable", func(t *testing.T) {
-		p := newWatchPassFixture(t, true, nil)
+		p := newWatchPassFixture(t, nil)
 		before := p.loadRecord(t)
 		// The fetch runs inside PreWake, after the stop settled: the session
 		// starting again there is what the core's final re-read finds.
@@ -260,7 +252,7 @@ func TestContinueReview_PendingMarker(t *testing.T) {
 	})
 
 	t.Run("postcommit_write_fails_stays_halted", func(t *testing.T) {
-		p := newWatchPassFixture(t, true, nil)
+		p := newWatchPassFixture(t, nil)
 		recordSaves(t, 2)
 
 		out, err := p.pass(t)
@@ -310,7 +302,7 @@ func TestContinueReview_CopyOrUnconfirmedHalts(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			p := newWatchPassFixture(t, true, nil)
+			p := newWatchPassFixture(t, nil)
 			if err := p.stub.SetKnob(tc.knob, tc.value); err != nil {
 				t.Fatal(err)
 			}
@@ -353,7 +345,7 @@ func TestContinueReview_CopyOrUnconfirmedHalts(t *testing.T) {
 // An on-reap command is declared; its log is returned.
 func newHaltedPassFixture(t *testing.T) (*watchPassFixture, string) {
 	t.Helper()
-	p := newWatchPassFixture(t, false, nil)
+	p := newWatchPassFixture(t, nil)
 	logPath := p.configureOnReap(t)
 	if err := p.stub.SetKnob("WAKE", "dead"); err != nil {
 		t.Fatal(err)
@@ -492,8 +484,8 @@ func TestPruneStagedRecords_OnReapAfterContinuation(t *testing.T) {
 // so Decide gives Defer and the pass stops nothing and wakes nothing. A
 // mismatch that persists never stops the review pass after pass.
 func TestLiveStagedSessions_SavedOptionsMismatchDefers(t *testing.T) {
-	p := newWatchPassFixture(t, false, func(f *watchContinueFixture, s *watchContinueSetup) {
-		launch := watchReviewLaunch(f.inst, watchContinueHandle, "p", "", false, testReadPlaces(f.inst), watchLaunchEnv(f.root, s.Record.ReapKey))
+	p := newWatchPassFixture(t, func(f *watchContinueFixture, s *watchContinueSetup) {
+		launch := watchReviewLaunch(f.inst, watchContinueHandle, "p", "", true, testReadPlaces(f.inst), watchLaunchEnv(f.root, s.Record.ReapKey))
 		s.Session.Respawn = append(slices.Clone(launch.Passthrough), "--permission-mode", "bypassPermissions")
 	})
 	before := p.recordBytes(t)
@@ -592,7 +584,7 @@ func TestContinueReview_NextPassAfterGateRefusal(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			p := newWatchPassFixture(t, true, nil)
+			p := newWatchPassFixture(t, nil)
 
 			// The saved-options cause: once bad is set, the options read gain
 			// a flag no review saves.
@@ -687,7 +679,7 @@ func TestContinueReview_NextPassAfterGateRefusal(t *testing.T) {
 func TestRunWatchOnce_CompareStatusDecidesContinuation(t *testing.T) {
 	for _, status := range []string{"ahead", "identical"} {
 		t.Run(status+"_is_fresh_and_continues", func(t *testing.T) {
-			p := newWatchPassFixture(t, true, nil)
+			p := newWatchPassFixture(t, nil)
 			p.setHead(watchCharHeadSHA)
 			p.setCompare(status)
 			out, err := p.pass(t)
@@ -702,7 +694,7 @@ func TestRunWatchOnce_CompareStatusDecidesContinuation(t *testing.T) {
 	}
 	for _, status := range []string{"behind", "diverged"} {
 		t.Run(status+"_is_stale_and_not_continued", func(t *testing.T) {
-			p := newWatchPassFixture(t, true, nil)
+			p := newWatchPassFixture(t, nil)
 			p.setHead(watchCharHeadSHA)
 			p.setCompare(status)
 			out, err := p.pass(t)
@@ -752,7 +744,7 @@ func TestRunWatchOnce_CompareStatusDecidesContinuation(t *testing.T) {
 		})
 	}
 	t.Run("unconfirmed_ancestry_is_not_continued", func(t *testing.T) {
-		p := newWatchPassFixture(t, true, nil)
+		p := newWatchPassFixture(t, nil)
 		p.setHead(watchCharHeadSHA)
 		p.setCompare("error")
 		out, err := p.pass(t)
@@ -795,7 +787,7 @@ func (p *watchPassFixture) assertNotContinued(t *testing.T, out, status string) 
 // never change, exactly one job entry is rooted at the review instance after
 // each pass, and the handled set and DispatchedSHA follow the heads.
 func TestContinueReview_ChainsAcrossTwoPushes(t *testing.T) {
-	p := newWatchPassFixture(t, true, nil)
+	p := newWatchPassFixture(t, nil)
 	staged := p.loadRecord(t)
 
 	for i, head := range []string{watchCharHeadSHA, watchPassHeadB} {

@@ -53,13 +53,20 @@ func (g kotoGuarded) Run() int {
 	return code
 }
 
-// throwawayHome points the home and configuration folders below dir, so no test
-// reads or writes the developer's. Some tests build niwa, so go's own folders
-// are looked up first and kept.
+// throwawayHome points the home, configuration and state folders below dir, so
+// no test reads or writes the developer's, and drops the variables that name a
+// git configuration elsewhere. Some tests build niwa, so go's own folders are
+// looked up first and kept.
 func throwawayHome(dir string) error {
+	for _, name := range []string{"GIT_CONFIG_GLOBAL", "GIT_CONFIG_SYSTEM"} {
+		if err := os.Unsetenv(name); err != nil {
+			return err
+		}
+	}
 	env := map[string]string{
 		"HOME":              filepath.Join(dir, "home"),
 		"XDG_CONFIG_HOME":   filepath.Join(dir, "config"),
+		"XDG_STATE_HOME":    filepath.Join(dir, "state"),
 		"CLAUDE_CONFIG_DIR": "",
 		"KOTO_HOME":         "",
 	}

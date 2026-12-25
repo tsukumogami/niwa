@@ -78,8 +78,8 @@ func TestWatchOpen_RecordedNiwaGoneRetaskRepairs(t *testing.T) {
 			watch.SetGuardBinPath("/new/niwa")
 
 			attached, err := openReviewForReal(t, f)
-			assertInOrder(t, err, "is gone or can't be run", "if watch_sandbox was changed after it was staged, change it back",
-				`try niwa retask `+rec.Handle+` "<text>"`, "sends it the text as its next turn",
+			assertInOrder(t, err, "is gone or can't be run",
+				`First try niwa retask `+rec.Handle+` "<text>"`, "sends it the text as its next turn",
 				"If retask refuses", "wait until a review at work is idle", "fix what it names", "try again",
 				"Only if that doesn't help: Read its draft in", dismissReviewHint(rec))
 			if len(attached) != 0 {
@@ -204,41 +204,14 @@ func TestWatchOpen_LocalSettingsFromStaging(t *testing.T) {
 	assertInOrder(t, err, "added or replaced since", "Look at the file first")
 }
 
-// Settings that aren't this niwa's name the watch_sandbox change first, and
-// discard only for when neither changing it back nor retask is the way on.
+// Settings that aren't this niwa's name retask first, and discard only for
+// when that isn't the way on.
 func TestWatchOpen_OtherSettingsAdvice(t *testing.T) {
 	f := newFollowupFixture(t, false, nil)
 	f.plan.sandbox = true
 	_, err := openReviewForReal(t, f)
-	assertInOrder(t, err, "aren't the ones", "If watch_sandbox was changed after it was staged, change it back to open it.",
-		"Otherwise, try niwa retask", "If retask refuses", "try again", "Only if that doesn't help: ", "niwa watch discard")
-}
-
-// Retask refuses a review staged with watch_sandbox off while it's on, and
-// repairs it once that is changed back, so open's advice for a gone niwa names
-// the setting before retask.
-func TestWatchOpen_RecordedNiwaGoneAndSandboxChanged(t *testing.T) {
-	old := installedNiwa(t)
-	t.Cleanup(watch.SetGuardBinPath(old))
-	f := newFollowupFixture(t, false, nil)
-	if err := os.Remove(old); err != nil {
-		t.Fatal(err)
-	}
-	watch.SetGuardBinPath("/new/niwa")
-
-	f.plan.sandbox = true
-	_, err := openReviewForReal(t, f)
-	assertInOrder(t, err, "is gone or can't be run", "watch_sandbox", "change it back", "niwa retask")
-	if _, _, err := f.followup(t, false, false); err == nil {
-		t.Fatal("retask went on with watch_sandbox changed")
-	}
-	f.plan.sandbox = false
-	if _, _, err := f.followup(t, false, false); err != nil {
-		t.Fatalf("retask refused with watch_sandbox changed back: %v", err)
-	}
-	if attached, err := openReviewForReal(t, f); err != nil || len(attached) != 1 {
-		t.Errorf("open after retask: attached %v, err %v", attached, err)
-	}
+	assertInOrder(t, err, "aren't the ones", "First try niwa retask", "If retask refuses", "try again",
+		"Only if that doesn't help: ", "niwa watch discard")
 }
 
 // A file that can't be read is tried again before anything about discarding.

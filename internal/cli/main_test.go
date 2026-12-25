@@ -132,6 +132,10 @@ func TestMain(m *testing.M) {
 	// about it puts the real check in over a made-up one
 	// (useSandboxedHostCheck).
 	checkSandboxedHostFunc = func(context.Context) error { return nil }
+	// The host can hold a sandbox too, whether or not this one has bwrap: a
+	// pass, a wake and an open refuse without it. A test about the probe puts
+	// its own in.
+	sandboxCapabilityCheck = func(context.Context) error { return nil }
 	// The suite's caller has a controlling terminal, though a CI runner has
 	// none; a test about a caller with none calls noTerminal. The ancestry
 	// tests' child runs have one too, so only what they're about holds them.

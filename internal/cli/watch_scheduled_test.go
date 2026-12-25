@@ -421,13 +421,18 @@ func TestScheduledPass_ConfigDirMismatch(t *testing.T) {
 	e.assertPreflightFailed(t, err, "CLAUDE_CONFIG_DIR")
 }
 
-func TestScheduledPass_SandboxOffWithoutAcknowledgement(t *testing.T) {
-	e := newSchedEnv(t, "")
-	noGitHub(t)
-	e.rec.AllowUncontained = false
-	e.save(t)
-	_, _, err := e.pass()
-	e.assertPreflightFailed(t, err, "--allow-uncontained")
+// With watch_sandbox off the preflight fails, also for a schedule installed
+// with --allow-uncontained.
+func TestScheduledPass_SandboxOff(t *testing.T) {
+	for _, allowed := range []bool{false, true} {
+		e := newSchedEnv(t, "")
+		noGitHub(t)
+		writeTestFile(t, filepath.Join(os.Getenv("XDG_CONFIG_HOME"), "niwa", "config.toml"), "[global]\nwatch_sandbox = \"off\"\n")
+		e.rec.AllowUncontained = allowed
+		e.save(t)
+		_, _, err := e.pass()
+		e.assertPreflightFailed(t, err, "niwa config unset watch-sandbox")
+	}
 }
 
 // TestScheduledPass_SandboxRequiredUnenforceable: with watch_sandbox at its

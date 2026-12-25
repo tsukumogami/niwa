@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/github"
 	"github.com/tsukumogami/niwa/internal/watch"
 )
@@ -120,8 +121,8 @@ func TestCheckSandboxedHost(t *testing.T) {
 	})
 }
 
-// Every review plan with the sandbox on asks, so a pass, a follow-up, a wake
-// and an open do; with it off nothing of the person's is looked at.
+// Every review plan asks, so a pass, a follow-up, a wake and an open do; with
+// the sandbox off there is no plan, and nothing of the person's is looked at.
 func TestReviewPlanChecksTheHost(t *testing.T) {
 	prevCap, prevCheck := sandboxCapabilityCheck, checkSandboxedHostFunc
 	t.Cleanup(func() { sandboxCapabilityCheck, checkSandboxedHostFunc = prevCap, prevCheck })
@@ -131,9 +132,80 @@ func TestReviewPlanChecksTheHost(t *testing.T) {
 	if _, err := resolveReviewPlan(t.Context(), "required"); !errors.Is(err, boom) {
 		t.Errorf("required: err = %v, want %v", err, boom)
 	}
-	if plan, err := resolveReviewPlan(t.Context(), "off"); err != nil || plan.sandbox {
-		t.Errorf("off: %+v, %v; want a plan with no sandbox", plan, err)
+	if _, err := resolveReviewPlan(t.Context(), "off"); !errors.Is(err, errSandboxOff) {
+		t.Errorf("off: err = %v, want %v", err, errSandboxOff)
 	}
+}
+
+// With watch_sandbox = "off" nothing is staged, woken or opened, and each
+// refusal names the setting and the command that puts it back.
+func TestSandboxOffRunsNoSession(t *testing.T) {
+	setOff := func(t *testing.T) {
+		t.Helper()
+		// The fixture's workspace is registered in the same file.
+		path := filepath.Join(os.Getenv("XDG_CONFIG_HOME"), "niwa", "config.toml")
+		cfg, err := config.LoadGlobalConfigFrom(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		cfg.Global.WatchSandbox = "off"
+		if err := config.SaveGlobalConfigTo(path, cfg); err != nil {
+			t.Fatal(err)
+		}
+		prev := reviewFollowupPlanFunc
+		reviewFollowupPlanFunc = resolveFollowupPlan
+		t.Cleanup(func() { reviewFollowupPlanFunc = prev })
+	}
+	says := func(t *testing.T, got string) {
+		t.Helper()
+		if !strings.Contains(got, `watch_sandbox is "off"`) || !strings.Contains(got, "niwa config unset watch-sandbox") {
+			t.Errorf("the refusal doesn't name the setting and the command that puts it back: %s", got)
+		}
+	}
+	t.Run("stage", func(t *testing.T) {
+		e := newCapPassEnv(t, 2, "")
+		setOff(t)
+		cmd, _, _ := newWatchCharCmd()
+		err := runWatchOnce(cmd, nil)
+		if err == nil {
+			t.Fatal("the pass went on")
+		}
+		says(t, err.Error())
+		if got := e.stagedNumbers(t); e.provisions != 0 || e.launches != 0 || len(got) != 0 {
+			t.Errorf("%d instances, %d launches, %v staged; want none", e.provisions, e.launches, got)
+		}
+	})
+	t.Run("wake", func(t *testing.T) {
+		f := newReviewWakeFixture(t, true, nil)
+		f.turnOn(t)
+		setOff(t)
+		says(t, f.pass(t))
+		f.assertNothingSent(t)
+	})
+	t.Run("open a review", func(t *testing.T) {
+		f := newWatchContinueFixture(t, true, nil)
+		setOff(t)
+		rec, err := watch.LoadStagedRecord(f.root, watchContinueHandle)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err = checkOpenContained(t.Context(), rec, nil); err == nil {
+			t.Fatal("open went on")
+		}
+		says(t, err.Error())
+	})
+	t.Run("open a document session", func(t *testing.T) {
+		f := setupDecide(t)
+		setOff(t)
+		_, attached, err := f.openDocument(t)
+		if err == nil || len(attached) != 0 {
+			t.Fatalf("attached %v, err %v; want a refusal", attached, err)
+		}
+		says(t, err.Error())
+		if strings.Contains(err.Error(), "watch discard") {
+			t.Errorf("err = %v, want nothing about discarding: the setting can be put back", err)
+		}
+	})
 }
 
 // One pass over several pull requests refuses once, before it stages any.
