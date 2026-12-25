@@ -32,6 +32,13 @@ type fakeResumedJobs struct {
 func installFakeResumedJobs(t *testing.T, f *resumeFixture, newID string) *fakeResumedJobs {
 	t.Helper()
 	jobs := &fakeResumedJobs{}
+	// Claude Code has its jobs directory by the time it lists a job, and the
+	// check before the removal reads it.
+	if err := os.MkdirAll(testJobsRoot(), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	// The rows' pid is made up, so no process of this machine is looked at.
+	noProcessBehindPIDs(t)
 	prevLaunch, prevList, prevStop, prevRemove := resumeLaunchFunc, removalpass.ListClaudeSessionsFunc, stopSessionFunc, removalpass.RemoveClaudeSessionFunc
 	resumeLaunchFunc = func(ctx context.Context, bin string, args []string, dir string, env []string) error {
 		if err := prevLaunch(ctx, bin, args, dir, env); err != nil {
@@ -246,8 +253,8 @@ func TestResumeRekeyNeverOverwritesState(t *testing.T) {
 }
 
 // When the job a failed move launched can't be removed, the refusal still
-// fails the resume and says what is left running and how to stop it.
-func TestResumeFailedMoveSaysWhatIsLeftRunning(t *testing.T) {
+// fails the resume and says what is left there and how to remove it.
+func TestResumeFailedMoveSaysWhatIsLeft(t *testing.T) {
 	f := newLifecycleResumeFixture(t)
 	seedSessionState(t, f.root, resumeTestSessionID)
 	if _, err := workspace.UpdateSessionState(context.Background(), f.root, lifecycleNewID, "test", func(*workspace.SessionState) error { return nil }); err != nil {
@@ -263,7 +270,7 @@ func TestResumeFailedMoveSaysWhatIsLeftRunning(t *testing.T) {
 		t.Fatal("a resume whose state move failed succeeded")
 	}
 	short := lifecycleNewID[:8]
-	for _, want := range []string{"left running", "short id " + short, "a person stops and removes it in Claude Code"} {
+	for _, want := range []string{"was stopped but not removed", "short id " + short, "a person removes it in Claude Code"} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("refusal %q lacks %q", err, want)
 		}

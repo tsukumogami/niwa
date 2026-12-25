@@ -1310,7 +1310,7 @@ writes the act's decision line:
 - **Refused or failed.** `leave` or `cant-tell` with the hook's word, or
   `cant-tell` with retask's state word. No attempt is counted. A wake that
   was sent but couldn't be confirmed (`copy-started`, `copy-left`,
-  `wake-unconfirmed`, `woke-with-drift`) counts against the daily limit and
+  `copy-kept`, `wake-unconfirmed`, `woke-with-drift`) counts against the daily limit and
   is never sent again. `open-elsewhere`, a session another program has open,
   is not one of those: no wake was sent.
 - **Stopped without a wake.** The session is owed one, a pending wake that
