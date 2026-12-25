@@ -152,8 +152,8 @@ func TestRunInit_Named_TargetIsOrphanNiwaDir_RoutesToErrNiwaDirectoryExists(t *t
 	if err == nil {
 		t.Fatal("expected error, got nil")
 	}
-	if !strings.Contains(err.Error(), "Remove the") || !strings.Contains(err.Error(), ".niwa") {
-		t.Errorf("error %q does not contain ErrNiwaDirectoryExists suggestion", err.Error())
+	if want := workspace.NiwaDirectorySuggestion(niwa); !strings.Contains(err.Error(), want) {
+		t.Errorf("error %q does not contain the ErrNiwaDirectoryExists suggestion %q", err.Error(), want)
 	}
 }
 

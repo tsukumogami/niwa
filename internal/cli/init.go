@@ -948,7 +948,7 @@ func preflightTargetExists(targetDir string) error {
 			return &workspace.InitConflictError{
 				Err:        workspace.ErrNiwaDirectoryExists,
 				Detail:     fmt.Sprintf("found %s directory without %s", workspace.StateDir, workspace.WorkspaceConfigFile),
-				Suggestion: fmt.Sprintf("Remove the %s directory and retry", absNiwa),
+				Suggestion: workspace.NiwaDirectorySuggestion(absNiwa),
 			}
 		}
 	}
