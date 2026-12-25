@@ -2505,7 +2505,9 @@ kinds hold nothing:
   a person being there later. niwa reads the transcript the session writes now,
   so when a session goes on in a new one, a command a person typed first there
   is missed too. The first message with a person's label after it does count, as
-  it does after any other first prompt with no label;
+  it does after any other first prompt with no label. niwa can't tell that
+  message from a dispatch prompt, so a dispatch prompt that comes after such an
+  entry counts as well;
 - the first command, or compaction not known to be automatic, within 30 seconds
   after a prompt niwa sent, when no turn in the transcript may be that prompt. A
   turn with a person's label in those 30 seconds always may, since niwa's

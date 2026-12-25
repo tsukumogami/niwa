@@ -91,3 +91,19 @@ func TestPersonTyped(t *testing.T) {
 		})
 	}
 }
+
+// A dispatch prompt can't be told from a person's first message by its label,
+// so Resolve counts it too when an entry with no label came before it, a command
+// run locally included. That is the side Resolve errs on, since leaving the turn
+// out would miss a person. PersonTyped errs on the other.
+func TestDispatchPromptAfterALocalCommandCounts(t *testing.T) {
+	at := ago(time.Hour)
+	prompt := line(stamp(at), "human", "human", "the prompt niwa dispatch gave the session")
+	res := scanWritten(t, localCommand(at.Add(-time.Second), "")+prompt, readNow)
+	if a := Resolve(res, readNow); a.State != StateAt || !a.At.Equal(at) {
+		t.Errorf("activity = %+v, want the prompt at %v", a, at)
+	}
+	if PersonTyped(res, readNow) {
+		t.Error("the prompt read as typed by a person")
+	}
+}
