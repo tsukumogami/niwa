@@ -816,7 +816,10 @@ func TestRetaskRemoveCopy_AFailingVetLeavesTheCopyWithThePathNamed(t *testing.T)
 		ctx: removalpass.WithClaudeCalls(context.Background(), cc),
 		v:   workerView{SessionID: "dddddddd-dddd-4ddd-8ddd-dddddddddddd", ShortID: "dddddddd", InstancePath: inst, Root: root},
 	}
-	ok, why := r.removeCopy(copyRow, map[string]bool{})
+	// The wake's listing showed a pid, which has no process behind it now.
+	noProcessBehindPIDs(t)
+	copyRow.PID = 4242
+	ok, why, _ := r.removeCopy(copyRow, map[string]bool{})
 	if ok || !names(why, link) {
 		t.Fatalf("removeCopy = %v, %q; want the copy left with %s named", ok, why, link)
 	}

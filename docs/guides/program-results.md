@@ -2073,10 +2073,10 @@ match (`not-confirmed`). A lock another command holds past the wait is
 | `request` | What you asked for, as you gave it, with the keys listed below. Always an object; a value niwa can't print safely is left out |
 | `reason` | A word from the closed set below |
 | `detail` | Human text; not part of the contract |
-| `losses` | `unpushed-work`: what a cleanup or a destroy would lose, in the `losses` shape above. `cleanup-incomplete` under `--discard-unpushed`, once the removal of the worktrees and the instance directory has started: the unpushed work the scan found, which may already be gone |
+| `losses` | `unpushed-work`: what a cleanup or a destroy would lose, in the `losses` shape above. `cleanup-incomplete` under `--discard-unpushed`, once the removal of the worktrees and the instance directory has started: the unpushed work the scan found, which may already be gone. `copy-kept`, and a `copy-left` that also kept a copy: what the kept session's job directory holds, as losses of kind `held` |
 | `records` | `cleanup-incomplete`: what happened to each record, in the `records` shape above |
-| `removal_answer` | `unpushed-work` and `check-failed`: `held` when the instance holds named items, `could-not-check` when it was kept only because a check couldn't run |
-| `checks` | `unpushed-work` and `check-failed`: one entry for each check that couldn't run, with `check` (what was checked), `attempted` (what niwa tried) and `reason` (why it didn't finish). A check that couldn't run is never listed in `losses` as unpushed work |
+| `removal_answer` | `unpushed-work` and `check-failed`: `held` when the instance holds named items, `could-not-check` when it was kept only because a check couldn't run. `copy-kept`, and a `copy-left` that also kept a copy: the same for the kept session |
+| `checks` | `unpushed-work`, `check-failed`, `copy-kept`, and a `copy-left` that also kept a copy: one entry for each check that couldn't run, with `check` (what was checked), `attempted` (what niwa tried) and `reason` (why it didn't finish). A check that couldn't run is never listed in `losses` as unpushed work |
 | `blockers` | Every refusal `niwa cleanup` gives before it removes anything: one entry for each thing that blocks the cleanup, in the order found, also when there is only one. Each has `reason` (a word from the closed set; the first entry's is the document's `reason`), `detail` (human text: what was found and what clears it) and, for `instance-in-use`, `processes`: one entry per process with `pid` and `command`, the program's name and its first argument up to a space, `:`, `=`, `,` or `;` or a full-width or small form of one (a bare argument is shown whole), left out when niwa can't read it. `losses`, `checks` and `removal_answer` cover all the entries together, so a `session-running` document can carry the `losses` of an `unpushed-work` entry |
 | `not_checked` | The same refusals: one entry for each check cleanup couldn't make, with `check` (what it would have checked) and `reason` (what kept it from being made), both human text. Left out when every check was made. Clearing every blocker doesn't promise that a check named here will pass |
 | `root` | `not-workspace-root`: the root of the workspace the folder is inside |
@@ -2162,6 +2162,10 @@ These hold for every refusal. Some details do carry text niwa didn't write:
 - A `copy-left` refusal from retask whose `claude rm` failed quotes the first
   line of Claude Code's message, with anything shaped like a credential
   masked and the line cut at 400 characters.
+- A `copy-kept` refusal, and a `copy-left` one that also kept a copy, names
+  what the kept session's job directory holds: the paths and branch names git
+  reports there, with anything shaped like a credential masked and each text
+  cut at 400 characters.
 - A `state-unknown` refusal from retask for a session Claude Code reports in a
   status retask doesn't act on quotes that status, with control characters
   removed and cut at 40 characters.
@@ -2328,10 +2332,13 @@ removes the job it just launched, puts back the session record it replaced,
 leaves the launch record on the recorded id, and exits non-zero with a
 refusal that says so. Before the stop it checks that Claude Code lists the
 new id under the short id the capture returned, and stops nothing when it
-doesn't. When the job can't be stopped and removed, the refusal says it was
-left running and gives the `claude stop` and `claude rm` lines that finish
-the job. The session can then be resumed again under the recorded id. The
-hold moves after the session record, and a hold that can't move only warns,
+doesn't. When the job can't be stopped and removed, the refusal says whether it
+was left running or was stopped but not removed, and names the short id a
+person needs to finish the job in Claude Code. When the job was stopped but its job directory, which the removal
+would delete, holds unsaved work or can't be checked for it, resume leaves the
+job there and refuses with `copy-kept`; `losses`, `removal_answer` and
+`checks` say what was found. The session can then be resumed again under the
+recorded id, once the job is removed. The hold moves after the session record, and a hold that can't move only warns,
 since resume reads it under either id.
 After a re-key nothing resolves the
 old id: the re-key rewrote the launch record and dropped the old session
@@ -2589,6 +2596,7 @@ the state words `niwa retask` already prints in its refusal line, unchanged.
 | `settle-timeout` | retask, stop | The stop didn't take effect, or the job state didn't read done or stopped, within the settle bound |
 | `copy-started` | retask | Claude Code started a copy instead of continuing the session; retask removed the copy |
 | `copy-left` | retask | Claude Code started a copy and retask couldn't remove it |
+| `copy-kept` | retask, resume | retask stopped a copy Claude Code started, or resume a job it couldn't finish re-keying, and left it in place, because the job directory its removal would delete holds unsaved work or couldn't be checked for it |
 | `wake-unconfirmed` | retask | The wake ran but the listing never showed the same session running |
 | `woke-with-drift` | retask | The wake continued the session, but its saved options now differ from the launch record |
 | `usage` | every command | The command line is wrong: a missing, empty or extra argument, an argument that starts with a dash, an unknown flag or one whose value is missing or empty, or a prompt retask or resume can't pass on |
