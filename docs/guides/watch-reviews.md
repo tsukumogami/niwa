@@ -1260,14 +1260,16 @@ session is staged and kept in its staged record:
   workflow plugin it runs; and
 - what a build reads, since a session also builds and tests: the system's
   program, library and `/etc` folders, the folders on your `PATH`, Go's root,
-  module cache and build cache, and the parts of the Rust and Node toolchains
-  under your home that hold no login.
+  module cache and build cache, the parts of the Rust and Node toolchains
+  under your home that hold no login, and Claude Code's own program.
 
 For a Homebrew `bin` folder on your `PATH`, the `Cellar` and `opt`
 folders beside it are on the list too. Homebrew's `etc` isn't, since it can
-hold logins. Another package manager's `bin` folder
-can hold links into a folder that isn't on the list, and those programs don't
-run in the session.
+hold logins. For tsuku's `tools/current` on your `PATH`, tsuku's `tools` and
+`libs` folders are on the list, and nothing else in tsuku's folder is. Another
+package manager's `bin` folder can hold links into a folder that isn't on the
+list. A tool installed as a link to a place outside the listed folders won't
+start in these sessions, whichever folder on your `PATH` the link is in.
 
 A `PATH` or toolchain folder that is or holds your home, the workspace root or
 a configuration folder such as `~/.config` or `~/.ssh` is left out. When your

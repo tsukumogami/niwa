@@ -202,6 +202,105 @@ func TestNewReadPlacesHomebrew(t *testing.T) {
 	}
 }
 
+// tsuku's tools/current holds links and start scripts for the tools beside it,
+// which load libraries from libs. The rest of tsuku's folder stays closed, and
+// so does a place outside it that a tool there links to.
+func TestNewReadPlacesTsuku(t *testing.T) {
+	h := newReadPlacesHost(t)
+	base := func(p string) string { return filepath.Join(h.base, p) }
+	mkdirs(t, base("tsuku/tools/current"), base("tsuku/tools/jq-1.0/bin"), base("tsuku/tools/node-2.0/bin"),
+		base("tsuku/libs/zlib-1.0/lib"), base("tsuku/data"), base("tsuku/bin"), base("elsewhere/bin"),
+		base("bare/tools/current"), base("other/tools/bin"), base("other/libs"), base("apps/current"), base("apps/libs"))
+	for path, body := range map[string]string{
+		"tsuku/env.local": "", "tsuku/config.toml": "", "tsuku/state.json": "{}",
+		"tsuku/tools/jq-1.0/bin/jq": "", "tsuku/tools/node-2.0/bin/node": "", "elsewhere/bin/own": "",
+		"tsuku/tools/current/node": "#!/bin/sh\nexec " + base("tsuku/tools/node-2.0/bin/node") + "\n",
+	} {
+		if err := os.WriteFile(base(path), []byte(body), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for tool, target := range map[string]string{"jq": "tsuku/tools/jq-1.0/bin/jq", "own": "elsewhere/bin/own"} {
+		if err := os.Symlink(base(target), base("tsuku/tools/current/"+tool)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	h.env["PATH"] = strings.Join([]string{base("tsuku/tools/current/"), base("bare/tools/current"), base("other/tools/bin"),
+		base("apps/current"), "tools/current"}, string(os.PathListSeparator))
+	p := h.places(t)
+	sameSet(t, "Allow", p.Allow, append(h.always(), filepath.Join(h.top, "usr"),
+		base("tsuku/tools/current"), base("tsuku/tools"), base("tsuku/libs"),
+		base("bare/tools/current"), base("bare/tools"), base("other/tools/bin"), base("apps/current")))
+
+	open := func(path string) bool {
+		return slices.ContainsFunc(p.Allow, func(dir string) bool { return withinFold(path, dir) })
+	}
+	for _, path := range []string{"tsuku/tools/current/node", "tsuku/tools/node-2.0/bin/node", "tsuku/tools/jq-1.0/bin/jq", "tsuku/libs/zlib-1.0/lib"} {
+		if !open(base(path)) {
+			t.Errorf("%s is closed", path)
+		}
+	}
+	for _, path := range []string{"tsuku", "tsuku/env.local", "tsuku/config.toml", "tsuku/state.json", "tsuku/data", "tsuku/bin", "elsewhere/bin/own"} {
+		if open(base(path)) {
+			t.Errorf("%s is open", path)
+		}
+	}
+}
+
+// A tsuku folder that is or holds a folder that has to stay closed isn't
+// opened by its tools being on the PATH.
+func TestNewReadPlacesTsukuKeepsGuardedFoldersClosed(t *testing.T) {
+	h := newReadPlacesHost(t)
+	current := filepath.Join(h.base, "x", "tools", "current")
+	config := filepath.Join(h.base, "x", "tools", "claude")
+	mkdirs(t, current, config)
+	if err := os.Symlink(h.home, filepath.Join(h.base, "x", "libs")); err != nil {
+		t.Fatal(err)
+	}
+	h.env["PATH"], h.env["CLAUDE_CONFIG_DIR"] = current, config
+	sameSet(t, "Allow", h.places(t).Allow, append(h.always(), filepath.Join(h.top, "usr"), current))
+}
+
+// Claude Code's own program is opened with the folder of its versions, and
+// alone when it is installed another way. Nothing above it is opened.
+func TestNewReadPlacesClaude(t *testing.T) {
+	for name, tc := range map[string]struct{ real, open string }{
+		"in a folder of versions":     {"share/claude/versions/1.2.3", "share/claude/versions"},
+		"installed another way":       {"modules/claude-code/cli.js", "modules/claude-code/cli.js"},
+		"below a folder of versions":  {"versions/v1/bin/claude", "versions/v1/bin/claude"},
+		"in the configuration folder": {"home/.claude/local/claude", ""},
+		"in the home":                 {"home/claude-1.2.3", "home/claude-1.2.3"},
+		"in versions of the home":     {"home/.config/versions/claude", ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := newReadPlacesHost(t)
+			bin, later := filepath.Join(h.base, "bin"), filepath.Join(h.base, "later")
+			real := filepath.Join(h.base, filepath.FromSlash(tc.real))
+			mkdirs(t, bin, later, filepath.Dir(real), filepath.Join(h.base, "folder"))
+			if err := os.WriteFile(real, nil, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(real, filepath.Join(bin, "claude")); err != nil {
+				t.Fatal(err)
+			}
+			// The first one on the PATH is the one that runs.
+			if err := os.Symlink(filepath.Join(h.base, "folder"), filepath.Join(later, "claude")); err != nil {
+				t.Fatal(err)
+			}
+			h.env["PATH"] = strings.Join([]string{"relative", bin, later}, string(os.PathListSeparator))
+			want := append(h.always(), filepath.Join(h.top, "usr"), bin, later)
+			if tc.open != "" {
+				want = append(want, filepath.Join(h.base, filepath.FromSlash(tc.open)))
+			}
+			sameSet(t, "Allow", h.places(t).Allow, want)
+
+			// A folder with that name isn't the program.
+			h.env["PATH"] = later
+			sameSet(t, "Allow with a folder", h.places(t).Allow, append(h.always(), filepath.Join(h.top, "usr"), later))
+		})
+	}
+}
+
 // A temporary folder that isn't absolute names no place, so it stops the stage.
 func TestNewReadPlacesRefusesARelativeTemporaryFolder(t *testing.T) {
 	h := newReadPlacesHost(t)

@@ -206,6 +206,32 @@ func buildDirs(in ReadPlacesInput) []string {
 			dirs = append(dirs, filepath.Join(prefix, "Cellar"), filepath.Join(prefix, "opt"))
 		}
 	}
+	// tsuku puts its tools/current on the PATH. It holds links and start
+	// scripts for the tools beside it, which load libraries from libs. The rest
+	// of tsuku's folder can hold credentials and stays closed.
+	for _, dir := range path {
+		tools := filepath.Dir(filepath.Clean(dir))
+		if filepath.Base(dir) == "current" && filepath.Base(tools) == "tools" {
+			dirs = append(dirs, tools, filepath.Join(filepath.Dir(tools), "libs"))
+		}
+	}
+	// Claude Code's sandbox may start a command through Claude Code's own
+	// program, so that stays readable. Its installer keeps one file per version
+	// in a folder; installed any other way, the file alone is opened.
+	for _, dir := range path {
+		real, err := filepath.EvalSymlinks(filepath.Join(dir, "claude"))
+		if err != nil || !filepath.IsAbs(dir) {
+			continue
+		}
+		if info, err := os.Stat(real); err != nil || !info.Mode().IsRegular() {
+			continue
+		}
+		if own := filepath.Dir(real); filepath.Base(own) == "versions" {
+			real = own
+		}
+		dirs = append(dirs, real)
+		break
+	}
 	// A tool in a PATH folder can be a link into a folder of its own. It needs
 	// the program's folder there and the libraries beside it, or its package.
 	for _, tool := range buildTools {
