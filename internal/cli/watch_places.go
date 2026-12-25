@@ -10,10 +10,13 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/tsukumogami/niwa/internal/claudeconfig"
+	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/watch"
 )
 
@@ -32,7 +35,21 @@ func newSessionPlaces(ctx context.Context, root, instancePath string, sandbox bo
 	if sandbox {
 		in.GoDirs = goBuildDirsFunc(ctx)
 	}
+	in.Withheld = namesWithheldFromCommands(os.Environ())
 	return watch.NewReadPlaces(in)
+}
+
+// plainEnvName is what Claude Code's sandbox takes as a variable's name.
+var plainEnvName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+
+// namesWithheldFromCommands lists the variables a session's sandbox keeps from
+// its commands besides the model credentials: the credential-shaped names in
+// env, and two a session can be given whatever env holds.
+func namesWithheldFromCommands(env []string) []string {
+	names := append(withheldEnvNames(env), config.CallerKeyEnv, "CLAUDE_CODE_SESSION_ACCESS_TOKEN")
+	names = slices.DeleteFunc(names, func(n string) bool { return !plainEnvName.MatchString(n) })
+	slices.Sort(names)
+	return slices.Compact(names)
 }
 
 // goBuildDirsFunc is a seam so a test needs no go on the PATH.
@@ -65,7 +82,7 @@ var (
 // sandboxMinClaudeVersion is the first Claude Code build a sandboxed review is
 // started with: an older one doesn't know every key its sandbox is written
 // with, and drops what it doesn't know without a word.
-var sandboxMinClaudeVersion = [3]int{2, 1, 257}
+var sandboxMinClaudeVersion = [3]int{2, 1, 290}
 
 // checkSandboxedHost refuses to start or wake a sandboxed session on a host
 // where Claude Code wouldn't hold it to the sandbox niwa writes: the person's

@@ -555,8 +555,8 @@ func TestNewReadPlacesRefusesSettingsFiles(t *testing.T) {
 
 // The session's sandbox block comes from the list, exactly.
 func TestReadPlacesWritesTheSandboxBlock(t *testing.T) {
-	p := &ReadPlaces{Allow: []string{"/i/it's", "/usr"}, Refuse: []string{"/i/it's/.claude/settings.json"}, Closed: []string{"/home"}}
-	const creds = `"credentials":{"envVars":[{"name":"ANTHROPIC_API_KEY","mode":"deny"},{"name":"ANTHROPIC_AUTH_TOKEN","mode":"deny"},{"name":"CLAUDE_CODE_OAUTH_TOKEN","mode":"deny"}]}`
+	p := &ReadPlaces{Allow: []string{"/i/it's", "/usr"}, Refuse: []string{"/i/it's/.claude/settings.json"}, Closed: []string{"/home"}, Withheld: []string{"DEPLOY_TOKEN", "NIWA_CALLER_KEY"}}
+	const creds = `"credentials":{"envVars":[{"name":"ANTHROPIC_API_KEY","mode":"deny"},{"name":"ANTHROPIC_AUTH_TOKEN","mode":"deny"},{"name":"CLAUDE_CODE_OAUTH_TOKEN","mode":"deny"},{"name":"DEPLOY_TOKEN","mode":"deny"},{"name":"NIWA_CALLER_KEY","mode":"deny"}]}`
 	const head = `{"enabled":true,"failIfUnavailable":true,"allowUnsandboxedCommands":false,"network":{"allowedDomains":[]},` + creds + `,"filesystem":`
 	const reads = `"denyRead":["/home","/i/it's/.claude/settings.json"],"allowRead":["/i/it's","/usr"]`
 	store := KotoStore{Live: "/s/one/live", StoresRoot: "/s", KotoHome: "/k"}

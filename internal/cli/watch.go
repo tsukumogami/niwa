@@ -2392,8 +2392,8 @@ func watchLaunchRequest(instancePath, prompt string, passthrough []string, store
 		base = append(base, fmt.Sprintf("%s=%v", name, creds[name]))
 		inFile.Passthrough = append(inFile.Passthrough, name)
 	}
-	base = append(base, watch.AttachmentsOffEnv+"=1")
-	inFile.Passthrough = append(inFile.Passthrough, watch.AttachmentsOffEnv)
+	base = append(base, watch.AttachmentsOffEnv+"=1", watch.WithheldNamesEnv+"="+strings.Join(places.Withheld, " "))
+	inFile.Passthrough = append(inFile.Passthrough, watch.AttachmentsOffEnv, watch.WithheldNamesEnv)
 	doc := watch.ReviewLaunchSettings(instancePath, store, places)
 	applyLaunchEnv(spec, doc, base, inFile)
 	if err := places.WriteLaunchSettings(doc); err != nil {

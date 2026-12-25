@@ -126,6 +126,51 @@ func TestGuardToolsNeedsAttachmentsOff(t *testing.T) {
 	}
 }
 
+// The hook refuses every tool in a session that has a credential-shaped
+// variable, set to a value or empty, whose name isn't on its list. It names
+// the variable and the line to run, and never shows a value.
+func TestGuardToolsNeedsCredentialsListed(t *testing.T) {
+	h := newGuardHost(t)
+	t.Setenv(watch.AttachmentsOffEnv, "1")
+	t.Setenv("NIWA_REAP_KEY", watchSecretFake)
+	t.Setenv("ANTHROPIC_API_KEY", watchSecretFake)
+	for name, tc := range map[string]struct {
+		set    map[string]string
+		listed string
+		args   []string
+		want   string // "" when the tool is allowed
+	}{
+		"none":                 {nil, "", nil, ""},
+		"listed":               {map[string]string{"FOO_TOKEN": watchSecretFake}, "BAR_KEY FOO_TOKEN", nil, ""},
+		"not listed":           {map[string]string{"FOO_TOKEN": watchSecretFake}, "BAR_KEY", nil, "FOO_TOKEN= niwa watch --once\n"},
+		"empty and not listed": {map[string]string{"FOO_TOKEN": ""}, "BAR_KEY", nil, "FOO_TOKEN= niwa watch --once\n"},
+		"two":                  {map[string]string{"FOO_TOKEN": watchSecretFake, "BAR_KEY": watchSecretFake}, "NIWA_CALLER_KEY", nil, ": BAR_KEY= FOO_TOKEN= niwa watch --once\n"},
+		"a longer name listed": {map[string]string{"FOO_TOKEN": watchSecretFake}, "MY_FOO_TOKEN", nil, "FOO_TOKEN= niwa watch --once\n"},
+		"no list":              {map[string]string{"FOO_TOKEN": watchSecretFake}, "", nil, "FOO_TOKEN= niwa watch --once\n"},
+		"no Bash":              {map[string]string{"FOO_TOKEN": watchSecretFake}, "", []string{"--no-bash"}, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Setenv(watch.WithheldNamesEnv, tc.listed)
+			for n, v := range tc.set {
+				t.Setenv(n, v)
+			}
+			run := runNiwaCommand(t, h.home, h.inst, h.payload(t, "TaskList", nil), append([]string{"watch", "guard-tools"}, tc.args...)...)
+			if strings.Contains(run.stdout+run.stderr, watchSecretFake) {
+				t.Error("the hook printed a value")
+			}
+			if tc.want == "" {
+				if run.code != 0 {
+					t.Errorf("exit %d, stderr %q, want the tool allowed", run.code, run.stderr)
+				}
+				return
+			}
+			if run.code != 2 || !strings.HasSuffix(run.stderr, tc.want) {
+				t.Errorf("exit %d, stderr %q, want exit 2 and a line that ends %q", run.code, run.stderr, tc.want)
+			}
+		})
+	}
+}
+
 func (h guardHost) payload(t *testing.T, tool string, input map[string]string) string {
 	t.Helper()
 	data, err := json.Marshal(map[string]any{

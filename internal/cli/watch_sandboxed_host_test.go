@@ -37,7 +37,7 @@ func useSandboxedHostCheck(t *testing.T, version string, versionErr error) (home
 }
 
 func TestCheckSandboxedHost(t *testing.T) {
-	const good = "2.1.257 (Claude Code)"
+	const good = "2.1.290 (Claude Code)"
 	for name, tc := range map[string]struct {
 		version string
 		verErr  error
@@ -86,7 +86,7 @@ func TestCheckSandboxedHost(t *testing.T) {
 			return path
 		}, "can't be read"},
 		"a later build":             {"2.2.0 (Claude Code)", nil, nil, ""},
-		"a build before the floor":  {"2.1.256 (Claude Code)", nil, nil, "2.1.256 is older than 2.1.257"},
+		"a build before the floor":  {"2.1.289 (Claude Code)", nil, nil, "2.1.289 is older than 2.1.290"},
 		"no version":                {"what?", nil, nil, "version can't be read"},
 		"a version that won't come": {good, errors.New("exit status 1"), nil, "version can't be read"},
 	} {
@@ -215,7 +215,7 @@ func TestPassRefusesOwnSandboxSettingsOnce(t *testing.T) {
 	prev := sandboxCapabilityCheck
 	sandboxCapabilityCheck = func(context.Context) error { return nil }
 	t.Cleanup(func() { sandboxCapabilityCheck = prev })
-	home, _ := useSandboxedHostCheck(t, "2.1.257 (Claude Code)", nil)
+	home, _ := useSandboxedHostCheck(t, "2.1.290 (Claude Code)", nil)
 	path := filepath.Join(home, ".claude", "settings.json")
 	writeTestFile(t, path, ownSettingsBad)
 
@@ -239,7 +239,7 @@ func TestPassRefusesOwnSandboxSettingsOnce(t *testing.T) {
 // open asks for a document session too, keeps it, and says what to fix.
 func TestOpenDocumentChecksTheHost(t *testing.T) {
 	f := setupDecide(t)
-	home, _ := useSandboxedHostCheck(t, "2.1.257 (Claude Code)", nil)
+	home, _ := useSandboxedHostCheck(t, "2.1.290 (Claude Code)", nil)
 	path := filepath.Join(home, ".claude", "settings.json")
 	writeTestFile(t, path, ownSettingsBad)
 	_, attached, err := f.openDocument(t)

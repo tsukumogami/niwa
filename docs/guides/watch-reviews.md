@@ -352,6 +352,23 @@ niwa watch: kept 1 variable(s) off the review allowlist from the instance settin
 niwa watch: kept 3 secret-named variable(s) from your environment out of the review session for acme/widgets#42: AWS_SECRET_ACCESS_KEY, GH_TOKEN, NPM_TOKEN
 ```
 
+niwa also writes those names, and never a value, into the settings file the
+session is launched with. The sandbox keeps each of them, and the three model
+credentials, from the session's `Bash` commands, whether the variable has a
+value or is empty. The hook that holds the session to its tools checks the
+session's own environment against the same list. If a variable of these shapes
+is there that niwa didn't list, the hook refuses every tool and says which. Then
+discard the session and stage it again with that name set where niwa runs;
+empty is enough:
+
+```
+NPM_TOKEN= niwa watch --once
+```
+
+For a scheduled pass, set the name where the timer's environment comes from: a
+file under `~/.config/environment.d/` for systemd, an `NPM_TOKEN=` line at the
+top of the crontab for cron.
+
 What the rules don't cover: a credential in your own environment under a
 name with none of those shapes (a `DATABASE_URL` with a password in it,
 say), and files a workspace distributes verbatim through `[files]` or
@@ -1224,7 +1241,9 @@ says how to call one. A session whose file doesn't turn attachments off, such
 as one an older niwa staged, isn't woken or opened.
 
 A hook on every tool call holds the session to one list of tools and refuses
-any other. It refuses every tool when attachments aren't off:
+any other. It refuses every tool when attachments aren't off, or when the
+session has a [secret-named variable](#secret-named-variables) niwa
+didn't list:
 
 | Tool | What it may do |
 |---|---|
@@ -1312,7 +1331,7 @@ change, when:
   the file and the key, never what the file holds;
 - one of those files can't be read, or `CLAUDE_CONFIG_DIR` isn't an absolute
   path;
-- Claude Code is older than 2.1.257, or its version can't be read; or
+- Claude Code is older than 2.1.290, or its version can't be read; or
 - something new is at the top of the file system since the session was staged,
   such as a disk you mounted. Take it away and try again, or discard the
   session.
@@ -1938,7 +1957,7 @@ You're affected if any of these is true. Check before you upgrade:
   pass asks for it.
 - You rely on a review looking at images or PDFs. Sessions work through Bash
   only and can't.
-- `claude --version` prints a version older than 2.1.257. Update Claude Code.
+- `claude --version` prints a version older than 2.1.290. Update Claude Code.
 - Your `~/.claude/settings.json`, or the host's managed settings, set
   `sandbox.excludedCommands`, `sandbox.enableWeakerNestedSandbox` or
   `sandbox.filesystem.disabled`. Take the

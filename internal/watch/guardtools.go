@@ -85,6 +85,10 @@ func SessionTools(document, sandbox bool) []string {
 // it Claude Code adds no files or other context to a session by itself.
 const AttachmentsOffEnv = "CLAUDE_CODE_DISABLE_ATTACHMENTS"
 
+// WithheldNamesEnv is set there too, for the tool hook: the names in
+// ReadPlaces.Withheld, a space between them, and no value.
+const WithheldNamesEnv = "NIWA_WATCH_WITHHELD"
+
 // AttachmentsOff reports whether value turns attachments off, judged as Claude
 // Code judges it: these four words do, and any other value, 0 too, doesn't.
 func AttachmentsOff(value any) bool {

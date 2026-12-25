@@ -34,6 +34,9 @@ type ReadPlaces struct {
 	Closed []string `json:"closed,omitempty"`
 	// KotoHome is the developer's koto home when a document session was staged.
 	KotoHome string `json:"koto_home,omitempty"`
+	// Withheld are the variables the sandbox keeps from the session's commands
+	// besides the model credentials, by name.
+	Withheld []string `json:"withheld,omitempty"`
 	// Settings is the file the session's launch passes with --settings, and
 	// SettingsSum the SHA-256 of what niwa wrote there (WriteLaunchSettings).
 	Settings    string `json:"settings"`
@@ -49,6 +52,7 @@ type ReadPlacesInput struct {
 	Instance, WorkspaceRoot, Home string
 	Sandbox                       bool
 	Getenv                        func(string) string
+	Withheld                      []string // as in ReadPlaces
 	// GoDirs are the Go root, module cache and build cache, as go reports them.
 	GoDirs []string
 	// Store, PluginDir and Plugin, the plugin's name, are a document session's,
@@ -188,6 +192,7 @@ func NewReadPlaces(in ReadPlacesInput) (*ReadPlaces, error) {
 	}
 	p.Settings = hostdir.WatchSettingsPath(in.Home, in.WorkspaceRoot, filepath.Base(in.Instance))
 	p.Refuse = append(spellings(rootSettingsPath(in.Instance)), spellings(p.Settings)...)
+	p.Withheld = in.Withheld
 	return p, nil
 }
 
@@ -304,7 +309,7 @@ func holds(dir string, guarded []string) string {
 
 // sandboxStanza is the whole sandbox block of a session: no network, no way
 // out of the sandbox, the read lists, the write lists (a document session's
-// koto store besides the instance) and the model credentials kept out of
+// koto store besides the instance), and credentials, Withheld too, kept out of
 // Bash's environment. The instance's settings and the launch's --settings
 // both carry it, since read lists in the launch's can win over the instance's.
 func (p *ReadPlaces) sandboxStanza(instancePath string, store *KotoStore) map[string]any {
@@ -317,7 +322,7 @@ func (p *ReadPlaces) sandboxStanza(instancePath string, store *KotoStore) map[st
 	files["allowRead"] = slices.Clone(p.Allow)
 	stanza["filesystem"] = files
 	var creds []any
-	for _, name := range config.ModelCredentialEnvNames {
+	for _, name := range slices.Concat(config.ModelCredentialEnvNames, p.Withheld) {
 		creds = append(creds, map[string]any{"name": name, "mode": "deny"})
 	}
 	stanza["credentials"] = map[string]any{"envVars": creds}

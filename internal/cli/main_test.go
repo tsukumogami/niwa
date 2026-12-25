@@ -86,6 +86,14 @@ func TestMain(m *testing.M) {
 		os.Unsetenv(config.CallerKeyEnv)
 		os.Unsetenv(codexThreadEnv)
 	}
+	// A watch stage lists the credential-shaped names of the environment it
+	// runs in, so the developer's own would show in what the tests compare. A
+	// guard's child process keeps what its test gave it.
+	if os.Getenv(guardHelperArgsEnv) == "" && os.Getenv(callerStopEnv) == "" {
+		for _, name := range withheldEnvNames(os.Environ()) {
+			os.Unsetenv(name)
+		}
+	}
 	// Claude Code's jobs root follows CLAUDE_CONFIG_DIR (niwa#791), so a run
 	// from a shell that sets it would read the developer's jobs instead of the
 	// sandbox HOME the tests seed. Tests that want it set it themselves.

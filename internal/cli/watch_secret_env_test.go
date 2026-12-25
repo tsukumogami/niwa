@@ -133,6 +133,77 @@ func TestWatchReviewWithholdsSecretNamedEnv(t *testing.T) {
 	}
 }
 
+// The names are judged alone: an empty variable counts, the model's and the
+// reap key don't, and a key niwa names otherwise does.
+func TestWithheldEnvNames(t *testing.T) {
+	env := []string{"FOO_TOKEN=", "db_password=" + watchSecretFake, "FOO_TOKEN=" + watchSecretFake, "NIWA_REAP_KEY=x", "NIWA_REAP_KEY_KEY=x",
+		"NIWA_CALLER_KEY=x", "ANTHROPIC_API_KEY=x", "PATH=/usr/bin", "ODD.NAME_KEY=x"}
+	want := []string{"FOO_TOKEN", "NIWA_CALLER_KEY", "NIWA_REAP_KEY_KEY", "ODD.NAME_KEY", "db_password"}
+	if got := withheldEnvNames(env); !slices.Equal(got, want) {
+		t.Errorf("withheld = %q, want %q", got, want)
+	}
+	// A name the sandbox can't take is left out, so the tool hook refuses.
+	want = []string{"CLAUDE_CODE_SESSION_ACCESS_TOKEN", "FOO_TOKEN", "NIWA_CALLER_KEY", "NIWA_REAP_KEY_KEY", "db_password"}
+	if got := namesWithheldFromCommands(env); !slices.Equal(got, want) {
+		t.Errorf("kept from commands = %q, want %q", got, want)
+	}
+	if got := unlistedCredentials(env, strings.Join(want, " ")); !slices.Equal(got, []string{"ODD.NAME_KEY"}) {
+		t.Errorf("unlisted = %q, want the odd name", got)
+	}
+}
+
+// What a session's sandbox keeps from its commands and what its tool hook is
+// told are the same names, for a review and a document session, and neither
+// file nor launch has a value.
+func TestLaunchListsWithheldNames(t *testing.T) {
+	_, home := setupWatchCharEnv(t)
+	prev := reviewHomeDir
+	reviewHomeDir = func() (string, error) { return home, nil }
+	t.Cleanup(func() { reviewHomeDir = prev })
+	t.Setenv("DEPLOY_TOKEN", watchSecretFake)
+	t.Setenv("BUILD_KEY", "")
+	inst := canonicalTempDir(t)
+	want := []string{"BUILD_KEY", "CLAUDE_CODE_SESSION_ACCESS_TOKEN", "DEPLOY_TOKEN", "NIWA_CALLER_KEY"}
+	places, err := newSessionPlaces(t.Context(), filepath.Dir(inst), inst, true, nil, "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(places.Withheld, want) {
+		t.Fatalf("withheld = %q, want %q", places.Withheld, want)
+	}
+	store := watch.KotoStore{Live: filepath.Join(inst, "s"), StoresRoot: inst, KotoHome: inst}
+	for name, req := range map[string]launchRequest{
+		"review":   testReviewLaunch(inst, "s", "review it", "", true, places, watchLaunchEnv(t.TempDir(), "k")),
+		"document": testDocumentLaunch(inst, "s", "decide it", "", inst, store, places, watchLaunchEnv(t.TempDir(), "k")),
+	} {
+		text := launchedSettings(t, req.Passthrough)
+		var doc struct {
+			Env     map[string]string
+			Sandbox struct {
+				Credentials struct{ EnvVars []struct{ Name, Mode string } }
+			}
+		}
+		if err := json.Unmarshal([]byte(text), &doc); err != nil {
+			t.Fatal(err)
+		}
+		if got := doc.Env[watch.WithheldNamesEnv]; got != strings.Join(want, " ") {
+			t.Errorf("%s: the hook is told %q, want %q", name, got, want)
+		}
+		var denied []string
+		for _, v := range doc.Sandbox.Credentials.EnvVars {
+			if v.Mode == "deny" && !slices.Contains(reviewModelCredentials, v.Name) {
+				denied = append(denied, v.Name)
+			}
+		}
+		if !slices.Equal(denied, want) {
+			t.Errorf("%s: the sandbox denies %q, want %q", name, denied, want)
+		}
+		if strings.Contains(text+strings.Join(req.Env, "\n")+strings.Join(req.Passthrough, "\n"), watchSecretFake) {
+			t.Errorf("%s: a withheld value is in the launch", name)
+		}
+	}
+}
+
 // TestStageReview_WithholdsSecretNamedEnv drives a whole stage: provisioning
 // leaves promoted secrets in the review instance's settings env, the caller's
 // environment holds secret-named variables, and the launched session gets

@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"slices"
+	"strings"
 
 	"github.com/spf13/cobra"
 
@@ -35,7 +36,7 @@ var guardToolsNoBash bool
 // guardToolsCmd is the PreToolUse hook that holds a review or document session
 // to its tool list (see watch.GuardToolsDecision). It reads the hook payload
 // from stdin and exits 2 for a tool off the list, and for every tool when the
-// session's attachments aren't off. It is hidden from help.
+// session has attachments on or an unlisted credential. It is hidden from help.
 var guardToolsCmd = &cobra.Command{
 	Use:           "guard-tools",
 	Short:         "internal: PreToolUse tool list for review and document sessions",
@@ -48,8 +49,22 @@ var guardToolsCmd = &cobra.Command{
 			fmt.Fprintln(os.Stderr, "niwa watch: this session runs without "+watch.AttachmentsOffEnv+", so it may use no tool. Say so and stop.")
 			os.Exit(2)
 		}
+		names := unlistedCredentials(os.Environ(), os.Getenv(watch.WithheldNamesEnv))
+		if len(names) > 0 && !guardToolsNoBash {
+			fmt.Fprintf(os.Stderr, "niwa watch: this session has variables that weren't set where niwa staged it (%s), so it may use no tool. Stop, and tell the person to discard this session and stage it again with each one set, empty is enough: %s= niwa watch --once\n",
+				strings.Join(names, ", "), strings.Join(names, "= "))
+			os.Exit(2)
+		}
 		os.Exit(watch.GuardToolsDecision(os.Stdin, os.Stderr, guardToolsDocument, !guardToolsNoBash))
 	},
+}
+
+// unlistedCredentials returns the credential-shaped names in env that aren't
+// in listed, the names a session's sandbox keeps from its commands. With no
+// list every one is returned.
+func unlistedCredentials(env []string, listed string) []string {
+	kept := strings.Fields(listed)
+	return slices.DeleteFunc(withheldEnvNames(env), func(n string) bool { return slices.Contains(kept, n) })
 }
 
 // The skill guard's instance root and plugin, baked in by the

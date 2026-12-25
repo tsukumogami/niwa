@@ -172,12 +172,13 @@ func touchWakeNeeded(w io.Writer, cmdName string) {
 
 // withheldEnvNames lists, sorted and once each, the names in base that a
 // launch with WithholdCredentials removes. It returns names only, never a
-// value, so a caller can say what it kept out.
+// value, so a caller can say what it kept out. An empty variable counts, and
+// the reap key doesn't: niwa gives every session its own.
 func withheldEnvNames(base []string) []string {
 	var names []string
 	for _, kv := range base {
 		name, _, _ := strings.Cut(kv, "=")
-		if config.ReviewWithheldEnvName(name) && !slices.Contains(names, name) {
+		if name != config.ReapKeyEnv && config.ReviewWithheldEnvName(name) && !slices.Contains(names, name) {
 			names = append(names, name)
 		}
 	}

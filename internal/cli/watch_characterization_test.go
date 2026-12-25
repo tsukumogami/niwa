@@ -52,7 +52,7 @@ const (
 	// [session.dispatch_env] and its instance holds no model credential. A
 	// fresh stage mints its key from the pinned random source. The env's
 	// names are in the order applyLaunchEnv writes them.
-	watchCharStageSettings = `{"disableAllHooks":false,"env":{"CLAUDE_CODE_DISABLE_ATTACHMENTS":"1","NIWA_REAP_KEY":"abababab-abab-4bab-abab-abababababab","KOTO_WAKE_WATCHER":"niwa","KOTO_WAKE_WATCHER_ON":"<home>/.niwa/wake/on"},"hooks":<hooks>,"permissions":{"defaultMode":"dontAsk"},"pluginConfigs":{"agents-md@builtin":{"options":{"instructionFiles":"claude-md"}}}}`
+	watchCharStageSettings = `{"disableAllHooks":false,"env":{"CLAUDE_CODE_DISABLE_ATTACHMENTS":"1","NIWA_WATCH_WITHHELD":"CLAUDE_CODE_SESSION_ACCESS_TOKEN NIWA_CALLER_KEY","NIWA_REAP_KEY":"abababab-abab-4bab-abab-abababababab","KOTO_WAKE_WATCHER":"niwa","KOTO_WAKE_WATCHER_ON":"<home>/.niwa/wake/on"},"hooks":<hooks>,"permissions":{"defaultMode":"dontAsk"},"pluginConfigs":{"agents-md@builtin":{"options":{"instructionFiles":"claude-md"}}}}`
 	// The launch carries the file's path: assertStageSettings checks it and
 	// what the file holds.
 	watchCharSettingsPath = "<settings file>"
