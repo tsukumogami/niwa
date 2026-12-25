@@ -555,7 +555,7 @@ func runDestroyInstance(cmd *cobra.Command, instanceDir, workspaceRoot, landingP
 	// The on-reap command and the session record come after the directory,
 	// so a command that needs the instance gone sees it gone, and a command
 	// that fails keeps the record for the next reap.
-	settleRemovedSessions(workspaceRoot, cmd.ErrOrStderr(), settle)
+	settleRemovedSessions(workspaceRoot, cmd.ErrOrStderr(), settle, false)
 
 	if destroyJSON {
 		if err := clidoc.Encode(cmd.OutOrStdout(), destroyDoc{
@@ -1202,7 +1202,7 @@ func runDestroyWorkspace(cmd *cobra.Command, workspaceRoot, confirm string) (ret
 					return err
 				}
 			}
-			judgment.onReapRan = settleRemovedSessions(workspaceRoot, cmd.ErrOrStderr(), settleMappings)
+			judgment.onReapRan = settleRemovedSessions(workspaceRoot, cmd.ErrOrStderr(), settleMappings, true)
 			if err := guard(); err != nil {
 				return err
 			}
