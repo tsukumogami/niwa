@@ -190,14 +190,20 @@ func (g *RemovalGate) CheckEnded(path string, sessionIDs []string, ended bool) (
 			remaining = left
 		}
 	}
-	if len(g.cfg.Secrets)+len(g.cfg.OptionalSecrets) > 0 && !g.secrets.done {
+	settings := settingNames(g.cfg.Env)
+	if len(g.cfg.Secrets)+len(g.cfg.OptionalSecrets)+len(settings) > 0 && !g.secrets.done {
 		// Resolving happens once per pass and comes out of the gate's budget,
 		// never out of the command's own timeout.
 		g.secrets.required = true
-		g.secrets.get(callerOf(g.ctx), g.workspaceRoot, g.wsCfg, g.cfg.Secrets, g.cfg.OptionalSecrets, remaining, "before_remove", func(line string) {
+		g.secrets.get(callerOf(g.ctx), g.workspaceRoot, g.wsCfg, g.cfg.Secrets, g.cfg.OptionalSecrets, settings, remaining, "before_remove", func(line string) {
 			fmt.Fprintln(g.out, line)
 		})
 		if reason := g.missingSecrets(); reason != "" {
+			if g.secrets.noSettings != "" {
+				if g.CfgErr = configGone(g.workspaceRoot); g.CfgErr != nil {
+					return false, g.cfgErrReason()
+				}
+			}
 			return false, reason
 		}
 		remaining = g.Budget - RemovalGateNow().Sub(g.started)
@@ -206,7 +212,7 @@ func (g *RemovalGate) CheckEnded(path string, sessionIDs []string, ended bool) (
 		}
 		if remaining <= 0 {
 			g.lastCouldNotCheck = true
-			return false, "this step's before_remove time ran out while its secrets were resolved"
+			return false, "this step's before_remove time ran out while its secrets and settings were looked up"
 		}
 	}
 	if reason := g.secrets.givenReason(g.workspaceRoot, path); reason != "" {
@@ -224,8 +230,9 @@ func (g *RemovalGate) CheckEnded(path string, sessionIDs []string, ended bool) (
 // resolved and some have no value, or empty. A command that lists a secret
 // can't answer without it: started anyway, it would fail and its failure would
 // read as a refusal. Without an optional one that has a value niwa couldn't
-// get, it could allow a removal on half of what it should look at. So it isn't
-// started, and the gate couldn't check.
+// get, it could allow a removal on half of what it should look at. Without its
+// settings it would look in another place (chooseSettings). So it isn't started,
+// and the gate couldn't check.
 func (g *RemovalGate) missingSecrets() string {
 	reason := g.secrets.missingReason()
 	if reason != "" {
@@ -259,11 +266,14 @@ func (g *RemovalGate) askEnded(path string, sessionIDs []string, ended bool) boo
 func (g *RemovalGate) exec(command string, timeout time.Duration, path string, sessionIDs []string, ended bool) (bool, string) {
 	output := &TailBuffer{Max: maxRemovalGateOutputBytes}
 	redact := secretsRedactor(g.secrets.secrets)
+	env := g.secrets.commandEnv(func(declared []string) []string {
+		return removalGateEnv(declared, path, g.step, sessionIDs, ended, ConfiguredCommandPATH(g.workspaceRoot))
+	}, g.cfg.Env, slices.Concat(g.cfg.Secrets, g.cfg.OptionalSecrets))
 	run := runConfiguredCommand(configuredCommand{
 		Caller:  callerOf(g.ctx),
 		Dir:     g.workspaceRoot,
 		Command: command,
-		Env:     withSecrets(removalGateEnv(g.cfg.Env, path, g.step, sessionIDs, ended, ConfiguredCommandPATH(g.workspaceRoot)), g.secrets.secrets, slices.Concat(g.cfg.Secrets, g.cfg.OptionalSecrets)),
+		Env:     env,
 		Timeout: timeout,
 		Stdout:  output,
 		Stderr:  output,
@@ -315,12 +325,12 @@ func (g *RemovalGate) exec(command string, timeout time.Duration, path string, s
 
 // removalGateEnv is the command's whole environment: commandPATH (from
 // ConfiguredCommandPATH) as PATH, HOME from niwa's, the three values that say
-// what is about to be removed and by which step, and each name the workspace
-// lists that is set in niwa's environment. Nothing else from niwa's
-// environment reaches it. PATH goes first, so a PATH the workspace lists is
-// dropped as already seen. NIWA_SESSION_IDS carries only ids that are
-// well-formed session ids, space-separated, and is empty when niwa maps no
-// session to the path. NIWA_REMOVE_SESSIONS_ENDED is "1" when ended
+// what is about to be removed and by which step, and each declared name that is
+// set in niwa's environment (commandEnv adds what the configuration gives).
+// Nothing else from niwa's environment reaches it. PATH goes first, so a PATH
+// the workspace lists is dropped as already seen. NIWA_SESSION_IDS carries only
+// ids that are well-formed session ids, space-separated, and is empty when niwa
+// maps no session to the path. NIWA_REMOVE_SESSIONS_ENDED is "1" when ended
 // and empty otherwise; it is added before the declared names, so a value of
 // the same name in niwa's own environment never reaches the command.
 func removalGateEnv(declared []string, path, step string, sessionIDs []string, ended bool, commandPATH string) []string {

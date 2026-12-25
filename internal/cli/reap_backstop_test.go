@@ -787,6 +787,9 @@ func stubDestroyRemoving(t *testing.T) {
 		destroyInstanceFunc = prev
 		removalpass.RemoveInstanceFunc = prevTomb
 	})
+	// A real listing that fails keeps every instance, so a test that expects
+	// a removal would depend on the other processes of the machine.
+	stubProcessListing(t)
 }
 
 // TestOnReap_FixedEnvironment: the command sees PATH, HOME, the three values

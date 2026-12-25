@@ -7,8 +7,8 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/BurntSushi/toml"
 	"github.com/tsukumogami/niwa/internal/config"
+	"github.com/tsukumogami/niwa/internal/tomlread"
 	"github.com/tsukumogami/niwa/internal/vault"
 	"github.com/tsukumogami/niwa/internal/vault/infisical"
 )
@@ -56,13 +56,13 @@ func LoadProviderAuth(configDir string) ([]ProviderAuthEntry, error) {
 		)
 	}
 
-	data, err := os.ReadFile(path)
+	data, err := tomlread.ReadFile(path)
 	if err != nil {
 		return nil, fmt.Errorf("reading provider-auth.toml: %w", err)
 	}
 
 	var raw providerAuthTOML
-	if err := toml.Unmarshal(data, &raw); err != nil {
+	if _, err := tomlread.Decode(path, data, &raw); err != nil {
 		return nil, fmt.Errorf("parsing provider-auth.toml: %w", err)
 	}
 

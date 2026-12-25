@@ -16,11 +16,10 @@
 // is a file niwa keeps under the home directory.
 //
 // They print nothing on the calling program's standard output or standard
-// error. They never end the process either, with one known exception: a
-// configuration file nested too deeply for niwa's TOML parser ends it, and the
-// program can't recover from that
-// (https://github.com/tsukumogami/niwa/issues/1790). A warning a command would
-// print to standard error comes back in the result.
+// error, and never end the process themselves, though reading a configuration
+// file within niwa's limits can take up to about 2 GiB of memory. The error for
+// one that is too large or nested too deeply for niwa to read names the file. A
+// warning a command would print to standard error comes back in the result.
 //
 // A later release may add a field to any exported struct, so don't compare
 // results with == and don't build one with an unkeyed literal.

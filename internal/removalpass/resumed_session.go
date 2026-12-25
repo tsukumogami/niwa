@@ -16,8 +16,10 @@ import (
 // still name the first id, while the agent lists the session, writes its
 // transcript and runs its commands under the new one. The functions here tie
 // the two ids together, with the same checks wherever niwa does it: `niwa
-// authority check` (resumedDispatch in internal/authcheck), and retask and
-// resume (ResumedRunningID and the running-id match in resolveLaunchRecord).
+// authority check` (resumedDispatch in internal/authcheck), retask and resume
+// (ResumedRunningID and the running-id match in resolveLaunchRecord), and stop
+// and cleanup (stopRunningID, which asks ResumedRunningID). Cleanup removes the
+// session on that answer.
 // The observer asks ObservedRunningID, which ResumedRunningID is built on: it
 // says whether the tie is certain, and the observer alone gives it a
 // directory of its own to read.
