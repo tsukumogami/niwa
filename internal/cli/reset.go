@@ -217,6 +217,12 @@ func runReset(cmd *cobra.Command, args []string) error {
 	// of it, and this judgment is the one the deletion rests on. Then the
 	// linked worktrees and the running sessions are read once more, and the
 	// removal record of what a release let go is written, as destroy does.
+	//
+	// A mount in the instance stops both, and first: --force doesn't waive it,
+	// so its refusal must not name --force as the way out.
+	if err := removalpass.MountRefusal(instanceDir); err != nil {
+		return err
+	}
 	var record string
 	if resetForce {
 		if err := endResetSessions(ctx, cmd.ErrOrStderr(), workspaceRoot, instanceDir, place); err != nil {

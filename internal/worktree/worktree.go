@@ -23,6 +23,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/tsukumogami/niwa/internal/gitexclude"
+	"github.com/tsukumogami/niwa/internal/mounts"
 )
 
 // GitInvoker is the test-injection seam for the session-create pipeline's
@@ -859,16 +860,30 @@ func worktreeAdminDir(repoPath, worktreePath string) string {
 // DiscardingGitWorktreeRemover is the WorktreeRemover for the callers of
 // DestroySession that keep the teardown they had before DestroySession took
 // a remover: it runs `git -C <repo> worktree remove --force <workTree>`
-// through Git, with Ctx, and discards the result, so it never stops a
-// removal. The repository is the one whose .git/worktrees/ holds adminDir,
-// which is where DestroySession's admin directory always lies.
+// through Git, with Ctx, and discards the result, so a git that fails never
+// stops a removal. A mount in the worktree or its admin directory does, since
+// git would empty the folder mounted there. The repository is the one whose
+// .git/worktrees/ holds adminDir, which is where DestroySession's admin
+// directory always lies.
 type DiscardingGitWorktreeRemover struct {
 	Ctx context.Context
 	Git GitInvoker
 }
 
-// RemoveWorktree runs the discarded `git worktree remove --force`. It
-// returns an error only when no git invoker is set.
+// refuseMounted is an error when something is mounted in one of dirs, or when
+// that can't be told. One that is gone has nothing mounted in it.
+func refuseMounted(dirs ...string) error {
+	for _, dir := range dirs {
+		if err := mounts.Under(dir); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return err
+		}
+	}
+	return nil
+}
+
+// RemoveWorktree runs the discarded `git worktree remove --force`. It returns
+// an error, with nothing removed, only when no git invoker is set or for a
+// mount (refuseMounted).
 func (r DiscardingGitWorktreeRemover) RemoveWorktree(instance, workTree, adminDir string) error {
 	if r.Git == nil {
 		return errors.New("git invoker not configured")
@@ -876,6 +891,9 @@ func (r DiscardingGitWorktreeRemover) RemoveWorktree(instance, workTree, adminDi
 	ctx := r.Ctx
 	if ctx == nil {
 		ctx = context.Background()
+	}
+	if err := refuseMounted(workTree, adminDir); err != nil {
+		return err
 	}
 	repoPath := filepath.Dir(filepath.Dir(filepath.Dir(adminDir)))
 	_ = r.Git.CommandContext(ctx, "-C", repoPath, "worktree", "remove", "--force", workTree).Run()
@@ -930,6 +948,9 @@ func (r GoneWorktreeRemover) RemoveWorktree(instance, workTree, adminDir string)
 		return nil
 	} else if err != nil {
 		return fmt.Errorf("admin directory %s can't be read: %w", adminDir, err)
+	}
+	if err := refuseMounted(adminDir); err != nil {
+		return err
 	}
 	repoPath := filepath.Dir(filepath.Dir(filepath.Dir(adminDir)))
 	cmd := r.Git.CommandContext(ctx, "-C", repoPath, "worktree", "remove", "--force", workTree)

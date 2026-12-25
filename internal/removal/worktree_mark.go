@@ -339,8 +339,12 @@ func finishMarked(rootFd int, instance, adminRel string) error {
 		}
 	}
 	// The admin directory is read first and the walk removes it: a git
-	// directory or a .git entry in it stops the walk, as in a normal removal.
+	// directory or a .git entry in it stops the walk, and so does a mount, as
+	// in a normal removal.
 	if err := w.walkDir(afd, adminRel, false); err != nil {
+		return err
+	}
+	if err := noMountUnder(filepath.Join(instance, filepath.FromSlash(adminRel)), adminRel); err != nil {
 		return err
 	}
 	return finishAdminDir(w, rootFd, aParent, aName, afd, adminRel)

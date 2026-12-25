@@ -1080,8 +1080,9 @@ func cleanupInstance(ctx context.Context, cc *removalpass.ClaudeCalls, c session
 		})
 		if err != nil {
 			if !b.blocked() {
-				// The flip itself failed: nothing was removed.
-				return cleanupResult{}, removalpass.WithAnswer(cleanupRefuseWith(target, cleanupIncomplete, err.Error(), cleanupVerbFound, nil, cleanupUntouchedRecords(cleanupNotAttempted)), clidoc.AnswerCouldNotCheck)
+				// A mount in the instance, or a flip that failed: nothing was
+				// removed.
+				return cleanupResult{}, removalpass.WithAnswer(cleanupRefuseWith(target, cleanupIncomplete, err.Error(), cleanupVerbFound, nil, cleanupUntouchedRecords(cleanupNotAttempted)), removalpass.RefusalAnswerOf(err))
 			}
 			return cleanupResult{}, err
 		}

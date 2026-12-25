@@ -1623,6 +1623,9 @@ nothing outside the instance. If a `.git` entry in any letter case or a git
 directory appears in the tree after the checks, the walk stops there with
 the path named, and a
 directory on another device stops it with `another filesystem at <path>`.
+Before it removes the first entry it looks for a mount in the tree, and one
+there keeps the whole tree (see "What happens at a mount" in
+[half-made-and-half-removed.md](half-made-and-half-removed.md)).
 What it removed stays removed and the rest of the tree stays; the unit stays
 too, and the pass carries on to the next unit.
 
@@ -1785,9 +1788,9 @@ session's id. So right before anything in it is removed, niwa checks that:
   to read isn't seen, as in every other removal;
 - it passes the same check for links, owners and modes as before a `claude rm`;
 - the rule that judges every job directory lets it go;
-- on Linux, nothing is mounted in it. A folder mounted from elsewhere looks like
-  any other, but its files live outside the job directory. The message names the
-  mount point, which has to be unmounted first.
+- nothing is mounted in it. A folder mounted from elsewhere looks like any other,
+  but its files live outside the job directory. The message names the mount
+  point, which has to be unmounted first.
 
 Anything else that can't be read keeps it. `niwa destroy --force` and `niwa cleanup
 --discard-unpushed` waive the rule's judgment and nothing else. The removal then works
@@ -1800,6 +1803,17 @@ those two lead to it. When the directory has to stay, or the removal breaks off 
 a pass runs out of time, they stay too, the message names the directory and the
 reason, and the next run goes on with what is left. A reap settles a stored
 session record with such a directory after those without one.
+
+A removal that stops part way because something new turned up, a file that wasn't
+there or one that changed, is the exception. By then the clone the file is in may
+be taken apart, so nothing shows any more whether it is work. niwa leaves a file
+named `niwa-removal-stopped` at the top of the job directory, which says where it
+stopped. While that file is there every later run keeps the directory, and its
+message names what is left. Copy out what you need, then run `niwa cleanup
+--discard-unpushed`. The hold also ends when `state.json` in the directory is
+newer than the file, which means that the session was taken up again: the
+directory is then judged like any other. When niwa can't write the file, the
+message of the removal that stopped says that the next run may not know about it.
 
 Destroying a whole workspace takes its session records along, those of instances
 that are already gone too. When one of those still leads to a job directory of a
@@ -1823,9 +1837,10 @@ Its limits:
   each entry once more right before it deletes it. Something written between that
   last comparison and the delete, or into a file that is already open without
   changing its size and time, isn't seen.
-- Where a removal broke off inside a clone, the rest of the clone is judged as
-  ordinary files. With `job_scratch = "unique"` they keep the directory, and it
-  goes with `niwa cleanup --discard-unpushed`.
+- Where a removal broke off inside a clone for another reason than something new,
+  such as a pass that ran out of time, the rest of the clone is judged as ordinary
+  files, and the next run removes it. With `job_scratch = "unique"` they keep the
+  directory, and it goes with `niwa cleanup --discard-unpushed`.
 - Three commands ask Claude Code to remove a session and don't finish a
   directory it leaves: `niwa watch discard`, for a review's session, and `niwa
   retask` and `niwa resume`, for a second copy of a session they woke. They
@@ -1874,7 +1889,8 @@ clears it:
   is a link: an `rm` of that entry, which removes a link and not what it points
   to.
 - A device or a file of an unknown type: look at what it is, then `rm` it.
-- Another filesystem: `umount` it.
+- Another filesystem: `umount` it. A folder mounted from the same filesystem isn't
+  in this list. The look for mounts right before a removal finds it.
 
 A path that doesn't show as it is in a terminal gets no command to paste; the
 characters that don't show are written as code points instead. For a job
