@@ -101,6 +101,9 @@ func New(t testing.TB) *Workspace {
 	w.Register(t, map[string]string{Name: w.Root, SecondName: w.Root, OtherName: w.Other})
 
 	w.writePrograms(t)
+	// Claude Code makes its directory 0700. That closes it to other accounts,
+	// so the modes a umask gives the job directories below don't matter to niwa.
+	must(t, os.Mkdir(w.claudeDir(), 0o700))
 
 	w.Running = w.dispatch(t, w.Root, "fixture-running", 1)
 	w.SetJob(t, w.Running, "working")

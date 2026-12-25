@@ -767,6 +767,9 @@ type retaskResult struct {
 	Reason  string
 	Stopped bool   // the core stopped a live worker before the outcome
 	CopyID  string // the copy's short id, set when a copy was found
+	// CopyDirLeft names the job directories that removed copies left behind,
+	// and what to do with them. Empty when there are none.
+	CopyDirLeft string
 	// OpenAsk is whether the worker's job state carried a question it put
 	// in prose (needsAsk) when retask read it. The question's text is never
 	// kept.
@@ -2060,7 +2063,8 @@ func (r *retaskRun) checkAfterWake() (retaskResult, error) {
 // handleCopies removes the copies the wake started and ends the run:
 // copy-started when every copy is gone, copy-left with the commands that
 // remove the rest by hand when one couldn't be removed, and copy-kept when the
-// only ones still there hold unsaved work or couldn't be checked for it.
+// only ones still there hold unsaved work or couldn't be checked for it. Each
+// of them also names the job directory a removed copy left behind.
 func (r *retaskRun) handleCopies(copies []removalpass.ClaudeSessionRow, before map[string]bool) (retaskResult, error) {
 	v := r.v
 	// A copy's saved options are read before any removal, which deletes its
@@ -2069,9 +2073,12 @@ func (r *retaskRun) handleCopies(copies []removalpass.ClaudeSessionRow, before m
 	var left []removalpass.ClaudeSessionRow
 	var reasons []string
 	var kept []*keptSession
+	var dirsLeft []string
 	for _, cp := range copies {
 		gone, why, k := r.removeCopy(cp, before)
 		switch {
+		case gone && k != nil:
+			dirsLeft = append(dirsLeft, k.dirLeft)
 		case gone:
 		case k != nil:
 			kept = append(kept, k)
@@ -2081,20 +2088,25 @@ func (r *retaskRun) handleCopies(copies []removalpass.ClaudeSessionRow, before m
 		}
 	}
 	r.res.CopyID = copyHandle(copies[0])
+	r.res.CopyDirLeft = strings.Join(dirsLeft, ". ")
+	dirsNote := ""
+	if len(dirsLeft) > 0 {
+		dirsNote = " " + r.res.CopyDirLeft + "."
+	}
 	lostNote := ""
 	if len(lost) > 0 {
 		lostNote = fmt.Sprintf(" The copy saved its launch without %s (or with another value), so it doesn't run as the worker does.", joinWords(lost))
 	}
 	if len(left) == 0 && len(kept) == 0 {
 		r.res.Outcome = retaskCopyRemoved
-		return r.refuse(retaskCopyStarted, "Claude Code started a copy of session %s, short id %s, instead of continuing it, and retask removed the copy. %s%s %s",
-			v.SessionID, copyHandle(copies[0]), r.copyStartedNote(), lostNote, r.actedNote())
+		return r.refuse(retaskCopyStarted, "Claude Code started a copy of session %s, short id %s, instead of continuing it, and retask removed the copy.%s %s%s %s",
+			v.SessionID, copyHandle(copies[0]), dirsNote, r.copyStartedNote(), lostNote, r.actedNote())
 	}
 	r.res.Outcome = retaskUnconfirmed
 	if len(left) == 0 {
 		r.res.CopyID = kept[0].short
-		res, err := r.refuse(retaskCopyKept, "Claude Code started a copy of session %s instead of continuing it.%s%s %s While a kept copy is still there, niwa retask refuses the worker with %s. %s",
-			v.SessionID, keptNotes(kept), lostNote, r.copyStartedNote(), retaskStraySession, r.actedNote())
+		res, err := r.refuse(retaskCopyKept, "Claude Code started a copy of session %s instead of continuing it.%s%s%s %s While a kept copy is still there, niwa retask refuses the worker with %s. %s",
+			v.SessionID, keptNotes(kept), dirsNote, lostNote, r.copyStartedNote(), retaskStraySession, r.actedNote())
 		return res, withKept(err, kept)
 	}
 	// The copy to remove by hand, never one kept for the work it holds.
@@ -2111,6 +2123,9 @@ func (r *retaskRun) handleCopies(copies []removalpass.ClaudeSessionRow, before m
 	b.WriteString(lines.String())
 	if len(kept) > 0 {
 		fmt.Fprintf(&b, "\nAnother copy is still there because of what it may hold:%s", keptNotes(kept))
+	}
+	if len(dirsLeft) > 0 {
+		fmt.Fprintf(&b, "\nAnother copy is removed.%s", dirsNote)
 	}
 	fmt.Fprintf(&b, "\n%s %s", r.stoppedNote(), r.actedNote())
 	res, err := r.refuse(retaskCopyLeft, "%s", b.String())
@@ -2237,7 +2252,8 @@ func (r *retaskRun) verify(before map[string]bool) (string, []removalpass.Claude
 // deletes, is then judged as the other removals judge one, and a copy whose
 // directory holds unsaved work or can't be checked, or whose process no
 // listing showed, is kept. It reports whether the copy is gone, why it was
-// left, or the kept copy.
+// left, or the kept copy. A copy that is gone comes with a keptSession when its
+// job directory stayed (removedDirLeft).
 func (r *retaskRun) removeCopy(cp removalpass.ClaudeSessionRow, before map[string]bool) (bool, string, *keptSession) {
 	v := r.v
 	// unjudged leaves the copy before anything looked at its job directory.
@@ -2277,6 +2293,14 @@ func (r *retaskRun) removeCopy(cp removalpass.ClaudeSessionRow, before map[strin
 		return unjudged("its working directory is outside the instance")
 	}
 	listed, stopped := true, false
+	var dirLeft *keptSession
+	// afterRemoval is why the copy was left once claude rm ran.
+	afterRemoval := func(why string) (bool, string, *keptSession) {
+		if dirLeft != nil {
+			why += "; " + dirLeft.found[0]
+		}
+		return false, why, nil
+	}
 	keep := func(k *keptSession) (bool, string, *keptSession) {
 		k.ended = !stopped
 		return false, "", k
@@ -2314,13 +2338,16 @@ func (r *retaskRun) removeCopy(cp removalpass.ClaudeSessionRow, before map[strin
 			return false, copyVetRefused(err.Error()), nil
 		}
 		if out, err := removalpass.RemoveClaudeSessionFunc(removalpass.WithRemovalSession(r.ctx, cp.SessionID), cp.ID); err != nil {
+			dirLeft = removedDirLeft(cp.ID, err)
 			// The vet's failure, which made no call, names the path; a call
 			// that failed gives Claude Code's message.
 			var vet *removal.VetError
 			if errors.As(err, &vet) {
 				return false, copyVetRefused(removalpass.FirstLine(out, err)), nil
 			}
-			return false, claudeRemovalFailed(err), nil
+			if dirLeft == nil {
+				return false, claudeRemovalFailed(err), nil
+			}
 		}
 	}
 	rows, err = removalpass.ListClaudeSessionsFunc(r.ctx)
@@ -2328,16 +2355,16 @@ func (r *retaskRun) removeCopy(cp removalpass.ClaudeSessionRow, before map[strin
 		if !listed {
 			return unjudged("Claude Code's sessions could not be listed after its stop")
 		}
-		return false, "Claude Code's sessions could not be listed after its removal", nil
+		return afterRemoval("Claude Code's sessions could not be listed after its removal")
 	}
 	if _, still := findSessionRow(rows, cp.SessionID); still {
 		if !listed {
 			// It left the listing after the stop, so nothing was removed.
 			return unjudged("Claude Code listed it differently after the stop, so niwa didn't remove it")
 		}
-		return false, "Claude Code still lists it after its removal", nil
+		return afterRemoval("Claude Code still lists it after its removal")
 	}
-	return true, "", nil
+	return true, "", dirLeft
 }
 
 // copyVetRefused is why a copy whose job directory failed its vet with reason
