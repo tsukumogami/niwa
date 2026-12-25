@@ -73,6 +73,7 @@ func watchDefer(state, format string, args ...any) error {
 var watchHaltStates = map[string]bool{
 	retaskCopyStarted:     true,
 	retaskCopyLeft:        true,
+	retaskCopyKept:        true,
 	retaskWakeUnconfirmed: true,
 	retaskWokeWithDrift:   true,
 }
@@ -312,7 +313,13 @@ func (wc *watchContinuation) haltText(state string, res retaskResult) string {
 		if safeRetaskHandle(res.CopyID) {
 			b.WriteString(" (short id " + res.CopyID + ")")
 		}
-		b.WriteString("; look in Claude Code's agent view for a second session rooted at " + wc.inst + " and remove it")
+		b.WriteString("; look in Claude Code's agent view for a second session rooted at " + wc.inst + ", check its job directory for unsaved work, and remove it")
+	case retaskCopyKept:
+		b.WriteString("the wake started a second session at the review instance instead of continuing the review session for " + wc.prName() + ", and that session was stopped and kept, because its job directory holds work found nowhere else or couldn't be checked for it")
+		if safeRetaskHandle(res.CopyID) {
+			b.WriteString(" (short id " + res.CopyID + ")")
+		}
+		b.WriteString("; save what is worth keeping there, then remove the session in Claude Code's agent view")
 	case retaskWokeWithDrift:
 		b.WriteString("the wake continued the review session for " + wc.prName() + ", but the options saved with it afterwards differ from its launch record, so it was stopped again")
 	default:

@@ -313,7 +313,12 @@ const (
 	retaskSettleTimeout    = "settle-timeout"
 	retaskCopyStarted      = "copy-started"
 	retaskCopyLeft         = "copy-left"
-	retaskWakeUnconfirmed  = "wake-unconfirmed"
+	// retaskCopyKept is a copy retask stopped and left in place, because its
+	// job directory, which the removal would delete, holds unsaved work or
+	// couldn't be checked for it. Resume refuses with it too, for a resumed
+	// job it withdraws.
+	retaskCopyKept        = "copy-kept"
+	retaskWakeUnconfirmed = "wake-unconfirmed"
 	// retaskWokeWithDrift is a wake that continued the same session but left
 	// saved options that differ from the launch record. The model isn't one
 	// of the options compared: a difference there is reported, never refused
@@ -355,6 +360,7 @@ var retaskStateWords = []string{
 	retaskSettleTimeout,
 	retaskCopyStarted,
 	retaskCopyLeft,
+	retaskCopyKept,
 	retaskWakeUnconfirmed,
 	retaskWokeWithDrift,
 }
@@ -747,7 +753,7 @@ const (
 	// retaskCopyRemoved: the wake started a copy, which was removed.
 	retaskCopyRemoved
 	// retaskUnconfirmed: the wake ran and its outcome couldn't be
-	// confirmed, or a copy it started couldn't be removed.
+	// confirmed, or a copy it started couldn't be removed or was kept.
 	retaskUnconfirmed
 )
 
@@ -2053,7 +2059,8 @@ func (r *retaskRun) checkAfterWake() (retaskResult, error) {
 
 // handleCopies removes the copies the wake started and ends the run:
 // copy-started when every copy is gone, copy-left with the commands that
-// remove the rest by hand otherwise.
+// remove the rest by hand when one couldn't be removed, and copy-kept when the
+// only ones still there hold unsaved work or couldn't be checked for it.
 func (r *retaskRun) handleCopies(copies []removalpass.ClaudeSessionRow, before map[string]bool) (retaskResult, error) {
 	v := r.v
 	// A copy's saved options are read before any removal, which deletes its
@@ -2061,8 +2068,14 @@ func (r *retaskRun) handleCopies(copies []removalpass.ClaudeSessionRow, before m
 	lost := r.lostFlags(copies)
 	var left []removalpass.ClaudeSessionRow
 	var reasons []string
+	var kept []*keptSession
 	for _, cp := range copies {
-		if ok, why := r.removeCopy(cp, before); !ok {
+		gone, why, k := r.removeCopy(cp, before)
+		switch {
+		case gone:
+		case k != nil:
+			kept = append(kept, k)
+		default:
 			left = append(left, cp)
 			reasons = append(reasons, why)
 		}
@@ -2072,12 +2085,20 @@ func (r *retaskRun) handleCopies(copies []removalpass.ClaudeSessionRow, before m
 	if len(lost) > 0 {
 		lostNote = fmt.Sprintf(" The copy saved its launch without %s (or with another value), so it doesn't run as the worker does.", joinWords(lost))
 	}
-	if len(left) == 0 {
+	if len(left) == 0 && len(kept) == 0 {
 		r.res.Outcome = retaskCopyRemoved
 		return r.refuse(retaskCopyStarted, "Claude Code started a copy of session %s, short id %s, instead of continuing it, and retask removed the copy. %s%s %s",
 			v.SessionID, copyHandle(copies[0]), r.copyStartedNote(), lostNote, r.actedNote())
 	}
 	r.res.Outcome = retaskUnconfirmed
+	if len(left) == 0 {
+		r.res.CopyID = kept[0].short
+		res, err := r.refuse(retaskCopyKept, "Claude Code started a copy of session %s instead of continuing it.%s%s %s While a kept copy is still there, niwa retask refuses the worker with %s. %s",
+			v.SessionID, keptNotes(kept), lostNote, r.copyStartedNote(), retaskStraySession, r.actedNote())
+		return res, withKept(err, kept)
+	}
+	// The copy to remove by hand, never one kept for the work it holds.
+	r.res.CopyID = copyHandle(left[0])
 	var lines strings.Builder
 	for _, cp := range left {
 		h := copyHandle(cp)
@@ -2088,8 +2109,26 @@ func (r *retaskRun) handleCopies(copies []removalpass.ClaudeSessionRow, before m
 	b.WriteString(lostNote)
 	b.WriteString(" No niwa command reaches a copy, which has no session record, so a person stops and removes it in Claude Code:")
 	b.WriteString(lines.String())
+	if len(kept) > 0 {
+		fmt.Fprintf(&b, "\nAnother copy is still there because of what it may hold:%s", keptNotes(kept))
+	}
 	fmt.Fprintf(&b, "\n%s %s", r.stoppedNote(), r.actedNote())
-	return r.refuse(retaskCopyLeft, "%s", b.String())
+	res, err := r.refuse(retaskCopyLeft, "%s", b.String())
+	return res, withKept(err, kept)
+}
+
+// keptNotes says of each kept copy which it is, why it was left in place, how
+// to save what it holds and how to remove it afterwards.
+func keptNotes(kept []*keptSession) string {
+	var b strings.Builder
+	for _, k := range kept {
+		did := fmt.Sprintf("retask stopped the copy with short id %s and left it in place", k.short)
+		if k.ended {
+			did = fmt.Sprintf("the copy with short id %s had already stopped, and retask left it in place", k.short)
+		}
+		fmt.Fprintf(&b, " %s, because %s. %s", did, k.why(), k.wayOut())
+	}
+	return b.String()
 }
 
 // lostFlags names the flags among --permission-mode, --name, --model and
@@ -2193,61 +2232,120 @@ func (r *retaskRun) verify(before map[string]bool) (string, []removalpass.Claude
 // ids pass niwa's validators; a fresh listing taken just before the removal
 // still lists it; its working directory is inside the instance; it isn't the
 // worker's own session; and it wasn't rooted at the instance before the wake.
-// A copy that is running is stopped and left to settle first. It reports
-// whether the copy is gone, or why it was left.
-func (r *retaskRun) removeCopy(cp removalpass.ClaudeSessionRow, before map[string]bool) (bool, string) {
+// A copy that is running is stopped first, and each process it was listed
+// with before the stop left to exit. Its job directory, which the removal
+// deletes, is then judged as the other removals judge one, and a copy whose
+// directory holds unsaved work or can't be checked, or whose process no
+// listing showed, is kept. It reports whether the copy is gone, why it was
+// left, or the kept copy.
+func (r *retaskRun) removeCopy(cp removalpass.ClaudeSessionRow, before map[string]bool) (bool, string, *keptSession) {
 	v := r.v
+	// unjudged leaves the copy before anything looked at its job directory.
+	unjudged := func(why string) (bool, string, *keptSession) { return false, why + lookFirst, nil }
 	if !safeRetaskHandle(cp.ID) || !workspace.ValidSessionID(cp.SessionID) {
-		return false, "Claude Code reported it under an id niwa won't pass to a command"
+		return unjudged("Claude Code reported it under an id niwa won't pass to a command")
 	}
 	if cp.SessionID == v.SessionID || cp.SessionID == v.running() {
-		return false, "it is the worker's own session"
+		return false, "it is the worker's own session", nil
 	}
 	if before[cp.SessionID] {
-		return false, "it was rooted at the instance before the wake"
+		return unjudged("it was rooted at the instance before the wake")
+	}
+	// Read from the first sight of the copy: one that stops by itself before
+	// the listing below shows no pid there, and can still be writing.
+	var procs []workerProcess
+	if p := observeExtraProcess(cp.PID); p.pid > 0 {
+		procs = append(procs, p)
 	}
 	rows, err := removalpass.ListClaudeSessionsFunc(r.ctx)
 	if err != nil {
-		return false, "Claude Code's sessions could not be listed again"
+		return unjudged("Claude Code's sessions could not be listed again")
 	}
 	fresh, ok := findSessionRow(rows, cp.SessionID)
 	if !ok || fresh.ID != cp.ID {
-		return false, "Claude Code no longer lists it as it did"
+		return unjudged("Claude Code no longer lists it as it did")
+	}
+	// A copy running with no pid is in a process no listing has shown, even
+	// when cp's pid is known: that process may have exited since.
+	unseen := cp.PID == 0 || fresh.PID == 0 && fresh.Running()
+	if unseen {
+		if fresh, ok = sightExtraProcess(r.ctx, fresh); !ok {
+			return unjudged("Claude Code no longer lists it as it did")
+		}
 	}
 	if !rootedAt(fresh.Cwd, v.InstancePath) {
-		return false, "its working directory is outside the instance"
+		return unjudged("its working directory is outside the instance")
 	}
-	listed := true
+	listed, stopped := true, false
+	keep := func(k *keptSession) (bool, string, *keptSession) {
+		k.ended = !stopped
+		return false, "", k
+	}
 	if fresh.Running() {
-		if err := stopSessionFunc(r.ctx, cp.ID); err != nil {
-			return false, "Claude Code's stop failed on it"
+		// Read before the stop: the stopped row no longer shows the pid. It
+		// can be another process than the first sight's, which may not have
+		// exited yet, so both are waited on.
+		if p := observeExtraProcess(fresh.PID); p.pid > 0 {
+			procs = append(procs, p)
 		}
+		if err := stopSessionFunc(r.ctx, cp.ID); err != nil {
+			return unjudged("Claude Code's stop failed on it")
+		}
+		stopped = true
 		switch r.waitStopped(cp.SessionID, cp.ID) {
 		case waitTimedOut:
-			return false, "its stop didn't settle"
+			return unjudged("its stop didn't settle")
 		case waitGone:
 			listed = false
 		}
 	}
 	if listed {
+		if unseen && fresh.PID == 0 {
+			return keep(unseenSession(r.ctx, fresh))
+		}
+		if kept := waitExtraExited(r.ctx, fresh, procs...); kept != nil {
+			return keep(kept)
+		}
+		kept, err := judgeExtraSession(r.ctx, v.Root, v.InstancePath, fresh)
+		if kept != nil {
+			return keep(kept)
+		}
+		if err != nil {
+			return false, copyVetRefused(err.Error()), nil
+		}
 		if out, err := removalpass.RemoveClaudeSessionFunc(removalpass.WithRemovalSession(r.ctx, cp.SessionID), cp.ID); err != nil {
 			// The vet's failure, which made no call, names the path; a call
 			// that failed gives Claude Code's message.
 			var vet *removal.VetError
 			if errors.As(err, &vet) {
-				return false, "niwa's check before asking Claude Code to remove it refused it, since niwa removes only a job no one else could have written into: " + removal.ScrubEvidence(removalpass.FirstLine(out, err), 400)
+				return false, copyVetRefused(removalpass.FirstLine(out, err)), nil
 			}
-			return false, claudeRemovalFailed(err)
+			return false, claudeRemovalFailed(err), nil
 		}
 	}
 	rows, err = removalpass.ListClaudeSessionsFunc(r.ctx)
 	if err != nil {
-		return false, "Claude Code's sessions could not be listed after its removal"
+		if !listed {
+			return unjudged("Claude Code's sessions could not be listed after its stop")
+		}
+		return false, "Claude Code's sessions could not be listed after its removal", nil
 	}
 	if _, still := findSessionRow(rows, cp.SessionID); still {
-		return false, "Claude Code still lists it after its removal"
+		if !listed {
+			// It left the listing after the stop, so nothing was removed.
+			return unjudged("Claude Code listed it differently after the stop, so niwa didn't remove it")
+		}
+		return false, "Claude Code still lists it after its removal", nil
 	}
-	return true, ""
+	return true, "", nil
+}
+
+// copyVetRefused is why a copy whose job directory failed its vet with reason
+// was left. The check for unsaved work reads only a directory that passed, so
+// the text says nobody looked for any.
+func copyVetRefused(reason string) string {
+	return "niwa's check before asking Claude Code to remove it refused it, since niwa removes only a job no one else could have written into: " +
+		removal.ScrubEvidence(reason, 400) + lookFirst
 }
 
 // stoppedNote is what a run that may have stopped the worker says about it.

@@ -232,6 +232,7 @@ var reasons = []Reason{
 	{"settle-timeout", "The stop didn't take effect, or the job state didn't read done or stopped, within the settle bound."},
 	{"copy-started", "Claude Code started a copy instead of continuing the session; retask removed the copy."},
 	{"copy-left", "Claude Code started a copy and retask couldn't remove it."},
+	{"copy-kept", "retask stopped a copy Claude Code started, or resume a job it couldn't finish re-keying, and left it in place, because the job directory its removal would delete holds unsaved work or couldn't be checked for it."},
 	{"wake-unconfirmed", "The wake ran but the listing never showed the same session running."},
 	{"woke-with-drift", "The wake continued the session, but its saved options now differ from the launch record."},
 
