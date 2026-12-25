@@ -2109,7 +2109,7 @@ func stageReview(cmd *cobra.Command, root, cwd, token string, client *github.API
 	if err != nil {
 		return err
 	}
-	places, err := newSessionPlaces(ctx, root, instancePath, plan.sandbox, nil, "")
+	places, err := newSessionPlaces(ctx, root, instancePath, plan.sandbox, nil, "", "")
 	if err != nil {
 		return err
 	}
@@ -2324,10 +2324,11 @@ func watchReviewLaunch(instancePath, slug, prompt, model string, sandbox bool, p
 // document session. It refuses a request whose options don't set
 // watch.ReviewPermissionMode, so a session never starts in a mode niwa didn't
 // name: buildDispatchPassthrough drops an option the agent has no flag for. It
-// refuses one whose settings file changed since it was written too.
+// refuses one that doesn't set watch.SettingSources, and one whose settings
+// file changed since it was written, too.
 func launchContainedSession(ctx context.Context, req launchRequest, places *watch.ReadPlaces) error {
-	if err := watch.CheckSessionPermissionMode(req.Passthrough); err != nil {
-		return fmt.Errorf("niwa can't set the session's permission mode, so it wasn't started: %w", err)
+	if err := watch.CheckSessionOptions(req.Passthrough); err != nil {
+		return fmt.Errorf("niwa can't set the session's permission mode and settings, so it wasn't started: %w", err)
 	}
 	if err := places.CheckLaunchFile(); err != nil {
 		return err
@@ -2376,7 +2377,9 @@ func reportWithheldEnv(w io.Writer, pr, kind, from string, names []string) {
 // creds and what watch.ReviewLaunchSettings gives, go into the file places
 // names, and the launch carries that file's path, so no value is on a command
 // line. Claude Code saves the path with the session, and a continuation's
-// saved-options check holds the file to what was written here.
+// saved-options check holds the file to what was written here. The option that
+// leaves the instance's settings out goes with the file, which holds the
+// session's hooks and limits.
 func watchLaunchRequest(instancePath, prompt string, passthrough []string, store *watch.KotoStore, places *watch.ReadPlaces, creds map[string]any, env launchEnvShape) (launchRequest, error) {
 	spec := claudeLaunchSpec()
 	workerEnv := applyLaunchEnv(spec, map[string]any{}, os.Environ(), env)
@@ -2394,7 +2397,7 @@ func watchLaunchRequest(instancePath, prompt string, passthrough []string, store
 	if err := places.WriteLaunchSettings(doc); err != nil {
 		return launchRequest{}, err
 	}
-	passthrough = append(passthrough, spec.Flags.Settings, places.Settings)
+	passthrough = append(passthrough, watch.SettingSourcesFlag, watch.SettingSources, spec.Flags.Settings, places.Settings)
 	return launchRequest{
 		Spec: spec,
 		// This agent's runner backgrounds its own session, so the process

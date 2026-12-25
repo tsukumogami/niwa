@@ -22,7 +22,7 @@ const launchOptionsDigestPrefix = "sha256:"
 //
 // The canonical form reads each option as a name and a value, "--x v" and
 // "--x=v" alike, with the value-taking rules CheckReviewSavedOptions uses:
-// --settings, --permission-mode, --name and --model take one, --strict-mcp-config takes none,
+// --settings, --permission-mode, --setting-sources, --name and --model take one, --strict-mcp-config takes none,
 // and any other name takes the value it was joined to with "=", if any. A
 // --settings value that is an absolute path is taken as it is, since
 // CheckReviewSavedOptions holds the file itself to the hash in the staged
@@ -48,7 +48,7 @@ func LaunchOptionsDigest(opts []string) (string, error) {
 		if !savedOptionNamePattern.MatchString(name) {
 			return "", fmt.Errorf("saved option %d isn't a well-formed option name", i+1)
 		}
-		takesValue := name == "--settings" || name == permissionModeFlag || harmlessSavedOptions[name]
+		takesValue := name == "--settings" || sessionOptions[name] != "" || harmlessSavedOptions[name]
 		if name == "--strict-mcp-config" {
 			takesValue = false
 		}

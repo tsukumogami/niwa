@@ -18,16 +18,16 @@ import (
 )
 
 // newSessionPlaces lists what the session about to be staged at instancePath
-// may read (watch.NewReadPlaces). store and pluginDir are a document
-// session's, nil and "" for a review.
-func newSessionPlaces(ctx context.Context, root, instancePath string, sandbox bool, store *watch.KotoStore, pluginDir string) (*watch.ReadPlaces, error) {
+// may read (watch.NewReadPlaces). store, pluginDir and plugin, its name, are a
+// document session's, nil and "" for a review.
+func newSessionPlaces(ctx context.Context, root, instancePath string, sandbox bool, store *watch.KotoStore, pluginDir, plugin string) (*watch.ReadPlaces, error) {
 	home, err := reviewHomeDir()
 	if err != nil {
 		return nil, fmt.Errorf("finding the home directory for the session's read places: %w", err)
 	}
 	in := watch.ReadPlacesInput{
 		Instance: instancePath, WorkspaceRoot: root, Home: home,
-		Sandbox: sandbox, Getenv: os.Getenv, Store: store, PluginDir: pluginDir,
+		Sandbox: sandbox, Getenv: os.Getenv, Store: store, PluginDir: pluginDir, Plugin: plugin,
 	}
 	if sandbox {
 		in.GoDirs = goBuildDirsFunc(ctx)

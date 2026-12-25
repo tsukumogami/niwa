@@ -514,7 +514,10 @@ func ReapplyReviewSettings(instancePath string, sandbox bool, places *ReadPlaces
 // session: putting that back would restore an edit the re-apply undid, and
 // record it as niwa's own. The bytes read here are the ones hashed, so the
 // check is about exactly what would be put back.
-func KeepReviewSettings(instancePath, recorded string) func() error {
+//
+// The review's launch file goes back too, with places as it stood, when the
+// wake renewed it (RenewLaunchSettings).
+func KeepReviewSettings(instancePath, recorded string, places *ReadPlaces) func() error {
 	settingsPath := filepath.Join(instancePath, ".claude", "settings.json")
 	fi, err := os.Lstat(settingsPath)
 	if err != nil || !fi.Mode().IsRegular() {
@@ -529,7 +532,15 @@ func KeepReviewSettings(instancePath, recorded string) func() error {
 	if err != nil || manifest.F[".claude/settings.json"] != "f:"+hex.EncodeToString(sum[:]) {
 		return func() error { return nil }
 	}
+	was := *places
+	launch, launchErr := places.readLaunchSettings()
 	return func() error {
+		if launchErr == nil && places.SettingsSum != was.SettingsSum {
+			if err := writeFileAtomic(places.Settings, launch); err != nil {
+				return err
+			}
+			*places = was
+		}
 		now, err := os.ReadFile(settingsPath)
 		if err != nil {
 			return err
@@ -1624,9 +1635,9 @@ func (e *SavedOptionsError) Error() string {
 // (checkSettingsOption). A settings document in the option itself is refused,
 // so reviews staged before the file existed stay deferred until dismissed.
 // Both "--x v" and
-// "--x=v" are parsed. The options must also set ReviewPermissionMode exactly
-// once (CheckSessionPermissionMode), so saved options
-// that don't are refused. Everything else is refused: --mcp-config, --setting-sources, --add-dir, --plugin-dir, any
+// "--x=v" are parsed. The options must also hold the permission mode and the
+// setting sources niwa gives a session (CheckSessionOptions), so saved options
+// that don't are refused. Everything else is refused: --mcp-config, --add-dir, --plugin-dir, any
 // --dangerously-* name, unknown flags, and positional elements.
 func CheckReviewSavedOptions(opts []string, instancePath string, sandbox bool, places *ReadPlaces) error {
 	if !places.usable(sandbox) {
@@ -1646,8 +1657,8 @@ func CheckReviewSavedOptions(opts []string, instancePath string, sandbox bool, p
 			continue
 		}
 		takesValue, harmless := harmlessSavedOptions[name]
-		if name == permissionModeFlag {
-			// CheckSessionPermissionMode judges it below, value and count.
+		if sessionOptions[name] != "" {
+			// CheckSessionOptions judges it below, value and count.
 			takesValue, harmless = true, true
 		}
 		if name == "--settings" {
@@ -1689,7 +1700,7 @@ func CheckReviewSavedOptions(opts []string, instancePath string, sandbox bool, p
 	if !sawSettings {
 		return &SavedOptionsError{Flag: "--settings", Why: "is missing, and a review needs it to name the settings file niwa wrote for it"}
 	}
-	return CheckSessionPermissionMode(opts)
+	return CheckSessionOptions(opts)
 }
 
 // checkSettingsOption returns why a saved --settings value is refused, or ""
@@ -1714,7 +1725,14 @@ func checkSettingsOption(value, instancePath string, store *KotoStore, places *R
 		return "its file must hold env, a JSON object"
 	}
 	delete(doc, "env")
-	if !sameJSON(doc, ReviewLaunchSettings(instancePath, store, places)) {
+	want := ReviewLaunchSettings(instancePath, store, places)
+	if doc["hooks"] != nil && places.Guard != guardBinPath() {
+		// Another niwa's hooks, as after an upgrade. A wake replaces them
+		// (RenewLaunchSettings), and an open judges them in the instance's
+		// settings, which that niwa wrote with them.
+		want["hooks"] = doc["hooks"]
+	}
+	if !sameJSON(doc, want) {
 		return "its file doesn't hold the settings this niwa launches the session with"
 	}
 	return ""
@@ -1733,11 +1751,26 @@ const agentsMDPlugin = "agents-md@builtin"
 // Claude Code refuses a request to a host off the allowlist instead of asking
 // about it (a background session has nobody to answer). store is a document
 // session's, nil for a review.
+//
+// The session loads no settings of the instance's (SettingSources), so its
+// hooks, permission mode and WebFetch deny are here as well.
 func ReviewLaunchSettings(instancePath string, store *KotoStore, places *ReadPlaces) map[string]any {
-	out := map[string]any{"pluginConfigs": map[string]any{
-		agentsMDPlugin: map[string]any{"options": map[string]any{"instructionFiles": "claude-md"}},
-	}}
-	if places != nil && len(places.Closed) > 0 {
+	sandbox := len(places.Closed) > 0
+	perms := map[string]any{"defaultMode": ReviewPermissionMode}
+	var hooks []any
+	for _, h := range containedHooks(instancePath, sandbox, store != nil, places.Plugin) {
+		hooks = append(hooks, h.build())
+	}
+	out := map[string]any{
+		"pluginConfigs": map[string]any{
+			agentsMDPlugin: map[string]any{"options": map[string]any{"instructionFiles": "claude-md"}},
+		},
+		"permissions":     perms,
+		"disableAllHooks": false,
+		"hooks":           map[string]any{"PreToolUse": hooks},
+	}
+	if sandbox {
+		perms["deny"] = []any{WebFetchDenyRule}
 		stanza := places.sandboxStanza(instancePath, store)
 		stanza["network"].(map[string]any)["strictAllowlist"] = true
 		out["sandbox"] = stanza

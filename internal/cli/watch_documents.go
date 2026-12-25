@@ -477,7 +477,7 @@ func (s *documentSource) Stage(ctx context.Context, sp watch.SourcePlan) (retErr
 	if err != nil {
 		return err
 	}
-	places, err := newSessionPlaces(ctx, s.root, instancePath, true, &store, pluginDir)
+	places, err := newSessionPlaces(ctx, s.root, instancePath, true, &store, pluginDir, s.layout.Plugin())
 	if err != nil {
 		return err
 	}

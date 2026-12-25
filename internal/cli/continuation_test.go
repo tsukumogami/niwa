@@ -84,11 +84,11 @@ const testRecordDigest = `{"v":1,"f":{}}`
 // watchReviewLaunch passes, minus the sandbox's --strict-mcp-config.
 // withSettingsFile puts the instance's settings file in place of the last
 // value.
-var testRespawn = []any{"--permission-mode", "dontAsk", "--name", "watch_acme_api_42", "--settings", plainSettings}
+var testRespawn = []any{"--permission-mode", "dontAsk", "--name", "watch_acme_api_42", "--setting-sources", "user", "--settings", plainSettings}
 
 // testSandboxedRespawn is what a sandboxed review stage saves: its settings
 // file carries the sandbox beside env.
-var testSandboxedRespawn = []any{"--permission-mode", "dontAsk", "--name", "watch_acme_api_42", "--strict-mcp-config", "--settings", sandboxedSettings}
+var testSandboxedRespawn = []any{"--permission-mode", "dontAsk", "--name", "watch_acme_api_42", "--strict-mcp-config", "--setting-sources", "user", "--settings", sandboxedSettings}
 
 const (
 	plainSettings     = "the settings file of the instance"

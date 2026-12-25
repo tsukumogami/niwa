@@ -104,9 +104,15 @@ func TestLaunchContainedSession_RefusesWithoutTheMode(t *testing.T) {
 	if launched != 0 {
 		t.Errorf("the launcher ran %d times for refused requests", launched)
 	}
-	good := launchRequest{Passthrough: []string{"--permission-mode", "dontAsk"}}
+	for _, sources := range [][]string{nil, {"--setting-sources", "user,project"}} {
+		req := launchRequest{Passthrough: append([]string{"--permission-mode", "dontAsk"}, sources...)}
+		if err := launchContainedSession(context.Background(), req, places); err == nil || !strings.Contains(err.Error(), "--setting-sources") || launched != 0 {
+			t.Errorf("setting sources %q: err %v, launches %d, want a refusal naming the flag", sources, err, launched)
+		}
+	}
+	good := launchRequest{Passthrough: []string{"--permission-mode", "dontAsk", "--setting-sources", "user"}}
 	if err := launchContainedSession(context.Background(), good, places); err != nil || launched != 1 {
-		t.Errorf("a request with the mode: err %v, launches %d", err, launched)
+		t.Errorf("a request with the mode and the setting sources: err %v, launches %d", err, launched)
 	}
 	// Nor does a session start on a settings file that isn't the one written.
 	writeTestFile(t, places.Settings, `{"permissions":{}}`)

@@ -25,6 +25,21 @@ const ReviewPermissionMode = "dontAsk"
 // launch passes it and a job saves it.
 const permissionModeFlag = "--permission-mode"
 
+// SettingSourcesFlag is Claude Code's option for the settings a session loads
+// besides the file its launch names, and SettingSources what niwa gives it:
+// the person's own. The instance's stay out, so everything that holds a
+// session to its limits is in the launch's file (ReviewLaunchSettings).
+const (
+	SettingSourcesFlag = "--setting-sources"
+	SettingSources     = "user"
+)
+
+// sessionOptions are the options every session has once, with their value.
+var sessionOptions = map[string]string{
+	permissionModeFlag: ReviewPermissionMode,
+	SettingSourcesFlag: SettingSources,
+}
+
 // sessionTools is the one list of tools a review or document session may call.
 // guard-tools refuses any other name, so a tool Claude Code adds later is
 // refused until it is named here. Being on the list approves nothing: the
@@ -196,24 +211,25 @@ func skillFolders(root, cwd string) ([]string, error) {
 	return dirs, nil
 }
 
-// CheckSessionPermissionMode checks that a session's options, as a launch
-// passes them or a job saved them, set the permission mode exactly once and to
-// ReviewPermissionMode, and hold no option that skips permissions. Both
-// "--x v" and "--x=v" are read. The refusal never quotes a value.
-func CheckSessionPermissionMode(opts []string) error {
-	seen := false
+// CheckSessionOptions checks that a session's options, as a launch passes them
+// or a job saved them, hold each of sessionOptions exactly once and with its
+// value, and no option that skips permissions. Both "--x v" and "--x=v" are
+// read. The refusal never quotes a value.
+func CheckSessionOptions(opts []string) error {
+	seen := map[string]bool{}
 	for i := 0; i < len(opts); i++ {
 		name, value, joined := strings.Cut(opts[i], "=")
 		if savedOptionNamePattern.MatchString(name) && strings.Contains(name, "dangerously") {
 			return &SavedOptionsError{Flag: name, Why: "turns permission checks off"}
 		}
-		if name != permissionModeFlag {
+		want, ok := sessionOptions[name]
+		if !ok {
 			continue
 		}
-		if seen {
+		if seen[name] {
 			return &SavedOptionsError{Flag: name, Why: "is set more than once"}
 		}
-		seen = true
+		seen[name] = true
 		if !joined {
 			if i+1 >= len(opts) {
 				return &SavedOptionsError{Flag: name, Why: "has no value"}
@@ -221,12 +237,14 @@ func CheckSessionPermissionMode(opts []string) error {
 			i++
 			value = opts[i]
 		}
-		if value != ReviewPermissionMode {
-			return &SavedOptionsError{Flag: name, Why: "names a mode other than " + ReviewPermissionMode}
+		if value != want {
+			return &SavedOptionsError{Flag: name, Why: "names something other than " + want}
 		}
 	}
-	if !seen {
-		return &SavedOptionsError{Flag: permissionModeFlag, Why: "is missing, and every session niwa watch starts or continues runs in " + ReviewPermissionMode}
+	for _, name := range []string{permissionModeFlag, SettingSourcesFlag} {
+		if !seen[name] {
+			return &SavedOptionsError{Flag: name, Why: "is missing, and every session niwa watch starts or continues runs with " + sessionOptions[name]}
+		}
 	}
 	return nil
 }

@@ -454,7 +454,7 @@ func (wc *watchContinuation) preWake(ctx context.Context, snap workerSnapshot) (
 		return err
 	}
 
-	putBack := watch.KeepReviewSettings(wc.inst, wc.rec.SettingsDigest)
+	putBack := watch.KeepReviewSettings(wc.inst, wc.rec.SettingsDigest, wc.rec.ReadPlaces)
 	defer func() {
 		if err != nil {
 			putBackReviewSettings(wc.stderr, putBack)
@@ -564,7 +564,7 @@ func snapshotReviewSettings(inst string) reviewSettingsSnapshot {
 // be put back it says so, since every later wake then refuses.
 func putBackReviewSettings(stderr io.Writer, putBack func() error) {
 	if err := putBack(); err != nil {
-		fmt.Fprintln(stderr, "niwa: warning: the review's .claude/settings.json couldn't be put back after its wake was stopped, so later wakes will refuse it as changed")
+		fmt.Fprintln(stderr, "niwa: warning: the review's settings couldn't be put back after its wake was stopped, so later wakes will refuse it as changed")
 	}
 }
 
@@ -575,7 +575,8 @@ func putBackReviewSettings(stderr io.Writer, putBack func() error) {
 // and a .claude/settings.local.json other than the one the stage recorded
 // (checkReviewSettingsFiles); compare the recorded
 // settings digest with pre, the instance as it stood before the re-apply; and
-// check the saved option argv opts. It returns the digest after the
+// check the saved option argv opts, and renew the settings file they name
+// (watch.ReadPlaces.RenewLaunchSettings). It returns the digest after the
 // re-apply, which the caller records with the pending marker, once that digest
 // is checked to differ from pre only in .claude/settings.json.
 //
@@ -635,6 +636,10 @@ func runReviewWakeGate(stderr io.Writer, inst string, rec watch.StagedRecord, sa
 
 	if err := watch.CheckReviewSavedOptions(opts, inst, sandbox, rec.ReadPlaces); err != nil {
 		return "", watchDefer(watchDeferSavedOptions, "%s", savedOptionsReason(err))
+	}
+	// The file those options name gets this niwa's hooks, as settings.json did.
+	if err := rec.ReadPlaces.RenewLaunchSettings(inst); err != nil {
+		return "", watchDefer(watchDeferSavedOptions, "the review's settings file can't be renewed: %v", err)
 	}
 
 	post, err := watch.ReviewSettingsDigest(inst)

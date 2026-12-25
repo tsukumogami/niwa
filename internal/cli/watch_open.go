@@ -184,7 +184,7 @@ func checkOpenContained(ctx context.Context, rec watch.StagedRecord, store *watc
 			if err := watch.CheckLaunchSettings(opts, rec.InstancePath, store, rec.ReadPlaces); err != nil {
 				return err
 			}
-			return watch.CheckSessionPermissionMode(opts)
+			return watch.CheckSessionOptions(opts)
 		}
 	} else {
 		if watch.VerifyReviewSettings(merged, rec.InstancePath, plan.sandbox, rec.ReadPlaces) != nil {

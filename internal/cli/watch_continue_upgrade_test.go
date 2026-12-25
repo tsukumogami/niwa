@@ -3,10 +3,12 @@ package cli
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -42,17 +44,55 @@ func TestContinueReview_AStoppedWakeAfterAnUpgradeIsTriedAgain(t *testing.T) {
 			t.Cleanup(watch.SetGuardBinPath("/old/niwa"))
 			f := newWatchContinueFixture(t, true, nil)
 			watch.SetGuardBinPath("/new/niwa")
+			staged := f.loadRecord(t).ReadPlaces
+			before := string(settingsText(t, staged.Settings))
 			undo := tc.stop(t, f)
 			out, _, err := f.run(t)
 			if err != nil {
 				t.Fatalf("continueReview: %v\n%s", err, out)
 			}
 			assertDeferLine(t, out, tc.state)
+			// The launch's file is whole again, and the record still fits it.
+			if got := string(settingsText(t, staged.Settings)); got != before {
+				t.Errorf("the launch's file after the stopped wake holds\n%s\nwant\n%s", got, before)
+			}
+			if kept := f.loadRecord(t).ReadPlaces; !reflect.DeepEqual(kept, staged) || kept.CheckLaunchFile() != nil {
+				t.Errorf("the record after the stopped wake: guard %q, %v", kept.Guard, kept.CheckLaunchFile())
+			}
 
 			undo()
 			out, _, err = f.run(t)
 			f.assertDelivered(t, out, err, 1, watchCharHeadSHA)
+			assertRenewedLaunchFile(t, f, before)
 		})
+	}
+}
+
+// assertRenewedLaunchFile requires the launch's file, before at the stage, to
+// run only this niwa's hooks, to hold the env it had, to be the user's alone
+// and to have the hash the record holds.
+func assertRenewedLaunchFile(t *testing.T, f *watchContinueFixture, before string) {
+	t.Helper()
+	places := f.loadRecord(t).ReadPlaces
+	if err := places.CheckLaunchFile(); err != nil || places.Guard != "/new/niwa" {
+		t.Errorf("the record holds guard %q: %v", places.Guard, err)
+	}
+	text := string(settingsText(t, places.Settings))
+	if strings.Contains(text, "/old/niwa") || !strings.Contains(text, "'/new/niwa' watch guard-bash") {
+		t.Error("the launch's file doesn't run this niwa's hooks alone")
+	}
+	env := func(text string) map[string]string {
+		var doc struct{ Env map[string]string }
+		if err := json.Unmarshal([]byte(text), &doc); err != nil || len(doc.Env) == 0 {
+			t.Fatalf("the launch's file holds no env (%v)", err)
+		}
+		return doc.Env
+	}
+	if got, want := env(text), env(before); !reflect.DeepEqual(got, want) {
+		t.Errorf("env after the wake = %v, want %v", got, want)
+	}
+	if info, err := os.Stat(places.Settings); err != nil || info.Mode().Perm() != 0o600 {
+		t.Errorf("the launch's file: %v (err %v), want mode 0600", info, err)
 	}
 }
 
@@ -65,14 +105,20 @@ func TestReviewFollowup_AStoppedWakeAfterAnUpgradeIsTriedAgain(t *testing.T) {
 	prev := saveStagedRecordFunc
 	t.Cleanup(func() { saveStagedRecordFunc = prev })
 	saveStagedRecordFunc = func(string, watch.StagedRecord) error { return errors.New("no space left on device") }
+	staged := f.loadRecord(t).ReadPlaces
+	before := string(settingsText(t, staged.Settings))
 	if _, _, err := f.followup(t, false, false); err == nil || !strings.Contains(err.Error(), ": "+retaskStateUnknown+": ") {
 		t.Fatalf("follow-up = %v, want it refused %s", err, retaskStateUnknown)
+	}
+	if got := string(settingsText(t, staged.Settings)); got != before || staged.CheckLaunchFile() != nil {
+		t.Errorf("the launch's file wasn't put back: %v", staged.CheckLaunchFile())
 	}
 
 	saveStagedRecordFunc = prev
 	if _, _, err := f.followup(t, false, false); err != nil {
 		t.Fatalf("the second follow-up was refused: %v", err)
 	}
+	assertRenewedLaunchFile(t, f, before)
 }
 
 // Settings that can't be put back are said on stderr, since every later wake

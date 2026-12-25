@@ -88,7 +88,30 @@ func TestReviewSettingsRefuseWhatCannotCarryTheMode(t *testing.T) {
 	}
 }
 
-func TestCheckSessionPermissionMode(t *testing.T) {
+// Beside the mode, a session's options name the user's settings alone, once.
+func TestCheckSessionOptions_SettingSources(t *testing.T) {
+	for name, tc := range map[string]struct {
+		args []string
+		ok   bool
+	}{
+		"pair":          {[]string{"--setting-sources", "user"}, true},
+		"joined":        {[]string{"--setting-sources=user"}, true},
+		"missing":       {nil, false},
+		"with project":  {[]string{"--setting-sources", "user,project"}, false},
+		"project alone": {[]string{"--setting-sources=project"}, false},
+		"empty":         {[]string{"--setting-sources="}, false},
+		"no value":      {[]string{"--setting-sources"}, false},
+		"twice":         {[]string{"--setting-sources", "user", "--setting-sources", "user"}, false},
+		"then another":  {[]string{"--setting-sources", "user", "--setting-sources=local"}, false},
+	} {
+		err := CheckSessionOptions(append([]string{"--permission-mode", "dontAsk"}, tc.args...))
+		if (err == nil) != tc.ok || err != nil && !strings.Contains(err.Error(), "--setting-sources") {
+			t.Errorf("%s: CheckSessionOptions with %q = %v, want ok %v", name, tc.args, err, tc.ok)
+		}
+	}
+}
+
+func TestCheckSessionOptions_Mode(t *testing.T) {
 	for name, tc := range map[string]struct {
 		args []string
 		ok   bool
@@ -106,8 +129,8 @@ func TestCheckSessionPermissionMode(t *testing.T) {
 		"skips permissions":    {[]string{"--permission-mode", "dontAsk", "--dangerously-skip-permissions"}, false},
 		"allows skipping them": {[]string{"--permission-mode", "dontAsk", "--allow-dangerously-skip-permissions"}, false},
 	} {
-		if err := CheckSessionPermissionMode(tc.args); (err == nil) != tc.ok {
-			t.Errorf("%s: CheckSessionPermissionMode(%q) = %v, want ok %v", name, tc.args, err, tc.ok)
+		if err := CheckSessionOptions(append([]string{"--setting-sources", "user"}, tc.args...)); (err == nil) != tc.ok {
+			t.Errorf("%s: CheckSessionOptions(%q) = %v, want ok %v", name, tc.args, err, tc.ok)
 		}
 	}
 }
@@ -116,7 +139,7 @@ func TestCheckSessionPermissionMode(t *testing.T) {
 func TestSavedOptionsRequireTheMode(t *testing.T) {
 	inst := t.TempDir()
 	places := testPlainPlaces(inst)
-	base := putLaunchOption(t, places, []string{"--name", "watch_acme_widget_7", "--settings", testLaunchText(inst, `{}`, nil, places)})
+	base := putLaunchOption(t, places, []string{"--name", "watch_acme_widget_7", "--setting-sources", "user", "--settings", testLaunchText(inst, `{}`, nil, places)})
 	if err := CheckReviewSavedOptions(append(base[:len(base):len(base)], "--permission-mode", "dontAsk"), inst, false, places); err != nil {
 		t.Errorf("saved options with the mode are refused: %v", err)
 	}
@@ -130,6 +153,10 @@ func TestSavedOptionsRequireTheMode(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), "--permission-mode") {
 			t.Errorf("saved options with %q: %v, want a refusal naming --permission-mode", extra, err)
 		}
+	}
+	noSources := putLaunchOption(t, places, []string{"--permission-mode", "dontAsk", "--settings", testLaunchText(inst, `{}`, nil, places)})
+	if err := CheckReviewSavedOptions(noSources, inst, false, places); err == nil || !strings.Contains(err.Error(), "--setting-sources") {
+		t.Errorf("saved options without the setting sources: %v, want a refusal naming --setting-sources", err)
 	}
 	pair, err := LaunchOptionsDigest([]string{"--permission-mode", "dontAsk"})
 	if err != nil {

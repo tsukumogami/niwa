@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"strings"
@@ -27,7 +28,7 @@ const maxLaunchSettings = 1 << 20
 func (p *ReadPlaces) WriteLaunchSettings(doc map[string]any) error {
 	data, err := json.Marshal(doc)
 	if err != nil {
-		return fmt.Errorf("encoding the session's settings file: %w", err)
+		return errors.New("the session's settings can't be encoded") // err can quote a value
 	}
 	dir := filepath.Dir(p.Settings)
 	keyDir := filepath.Dir(dir)
@@ -43,6 +44,30 @@ func (p *ReadPlaces) WriteLaunchSettings(doc map[string]any) error {
 		return fmt.Errorf("writing the session's settings file: %w", err)
 	}
 	p.SettingsSum = settingsSum(data)
+	return nil
+}
+
+// RenewLaunchSettings gives the settings file of a review about to be woken
+// this niwa's hooks when it holds another's, and keeps its env: that niwa may
+// be gone, and a hook that can't run refuses every call. KeepReviewSettings
+// puts the file back.
+func (p *ReadPlaces) RenewLaunchSettings(instancePath string) error {
+	if p.Guard == guardBinPath() {
+		return nil
+	}
+	data, err := p.readLaunchSettings()
+	if err != nil {
+		return err
+	}
+	var doc map[string]any
+	if err := json.Unmarshal(data, &doc); err != nil {
+		return errors.New("its file isn't a JSON object")
+	}
+	maps.Copy(doc, ReviewLaunchSettings(instancePath, nil, p))
+	if err := p.WriteLaunchSettings(doc); err != nil {
+		return err
+	}
+	p.Guard = guardBinPath()
 	return nil
 }
 

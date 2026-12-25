@@ -20,14 +20,14 @@ func testReadPlaces(inst string) *watch.ReadPlaces { return testPlaces(inst, tru
 // testPlaces is testReadPlaces for a review with the sandbox or without it.
 func testPlaces(inst string, sandbox bool) *watch.ReadPlaces {
 	if _, err := os.Stat(inst); err != nil {
-		return &watch.ReadPlaces{Allow: []string{inst}, Refuse: []string{inst + "/.claude/settings.json"}, Closed: []string{"/home"}, Settings: "/no-such-home/settings.json"}
+		return &watch.ReadPlaces{Allow: []string{inst}, Refuse: []string{inst + "/.claude/settings.json"}, Closed: []string{"/home"}, Settings: "/no-such-home/settings.json", Guard: watch.GuardPath()}
 	}
 	return mustReadPlaces(watch.ReadPlacesInput{Instance: inst, Sandbox: sandbox})
 }
 
 // testDocumentPlaces is testReadPlaces for a document session.
 func testDocumentPlaces(inst string, store watch.KotoStore) *watch.ReadPlaces {
-	return mustReadPlaces(watch.ReadPlacesInput{Instance: inst, Store: &store, PluginDir: inst, Sandbox: true})
+	return mustReadPlaces(watch.ReadPlacesInput{Instance: inst, Store: &store, PluginDir: inst, Plugin: "flow", Sandbox: true})
 }
 
 // mustReadPlaces makes the list with a home beside the instance. A settings

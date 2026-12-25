@@ -38,6 +38,10 @@ type ReadPlaces struct {
 	// SettingsSum the SHA-256 of what niwa wrote there (WriteLaunchSettings).
 	Settings    string `json:"settings"`
 	SettingsSum string `json:"settings_sum"`
+	// Guard is the path the hooks in that file name niwa by, and Plugin the
+	// one plugin whose skills they let a document session use.
+	Guard  string `json:"guard"`
+	Plugin string `json:"plugin,omitempty"`
 }
 
 // ReadPlacesInput is what NewReadPlaces builds the list from.
@@ -47,9 +51,10 @@ type ReadPlacesInput struct {
 	Getenv                        func(string) string
 	// GoDirs are the Go root, module cache and build cache, as go reports them.
 	GoDirs []string
-	// Store and PluginDir are a document session's, nil and "" for a review.
-	Store     *KotoStore
-	PluginDir string
+	// Store, PluginDir and Plugin, the plugin's name, are a document session's,
+	// nil and "" for a review.
+	Store             *KotoStore
+	PluginDir, Plugin string
 }
 
 // readRootDir is the top of the file system and readOS the platform; variables
@@ -133,7 +138,7 @@ func (p *ReadPlaces) CheckTop() error {
 // NewReadPlaces lists what a session may read. A place every session needs is
 // an error when it can't be used; a build folder that can't be is left out.
 func NewReadPlaces(in ReadPlacesInput) (*ReadPlaces, error) {
-	p := &ReadPlaces{}
+	p := &ReadPlaces{Guard: guardBinPath(), Plugin: in.Plugin}
 	need := []string{in.Instance}
 	if in.Store != nil {
 		need = append(need, in.Store.Live, in.PluginDir)

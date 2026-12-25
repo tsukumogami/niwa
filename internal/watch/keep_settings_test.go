@@ -17,9 +17,12 @@ func TestKeepReviewSettings_PutsBackWhatTheReapplyChanged(t *testing.T) {
 	if err := workspace.SaveState(inst, &workspace.InstanceState{SchemaVersion: workspace.SchemaVersion}); err != nil {
 		t.Fatal(err)
 	}
-	if err := ApplyReviewSettings(inst, true, testReadPlaces(inst)); err != nil {
+	places := testReadPlaces(inst)
+	if err := ApplyReviewSettings(inst, true, places); err != nil {
 		t.Fatal(err)
 	}
+	putLaunchText(t, places, testLaunchText(inst, `{"K":"made-up"}`, nil, places))
+	launch, recorded := fileText(t, places.Settings), *places
 	path := filepath.Join(inst, ".claude", "settings.json")
 	if err := os.Chmod(path, 0o640); err != nil {
 		t.Fatal(err)
@@ -29,16 +32,31 @@ func TestKeepReviewSettings_PutsBackWhatTheReapplyChanged(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	putBack := KeepReviewSettings(inst, before)
+	putBack := KeepReviewSettings(inst, before, places)
 	SetGuardBinPath("/new/niwa")
-	if err := ReapplyReviewSettings(inst, true, testReadPlaces(inst), "/old/niwa"); err != nil {
+	if err := ReapplyReviewSettings(inst, true, places, "/old/niwa"); err != nil {
+		t.Fatal(err)
+	}
+	if err := places.RenewLaunchSettings(inst); err != nil {
 		t.Fatal(err)
 	}
 	if changed, _ := ReviewSettingsDigest(inst); changed == before {
 		t.Fatal("the re-apply changed nothing, so the test shows nothing")
 	}
+	if fileText(t, places.Settings) == launch {
+		t.Fatal("the launch's file wasn't renewed, so the test shows nothing")
+	}
 	if err := putBack(); err != nil {
 		t.Fatalf("putting the settings back: %v", err)
+	}
+	if got := fileText(t, places.Settings); got != launch {
+		t.Errorf("the launch's file holds\n%s\nwant\n%s", got, launch)
+	}
+	if places.Guard != recorded.Guard || places.SettingsSum != recorded.SettingsSum {
+		t.Errorf("the record names guard %q and hash %q, want the old ones", places.Guard, places.SettingsSum)
+	}
+	if err := places.CheckLaunchFile(); err != nil {
+		t.Errorf("the launch's file after it was put back: %v", err)
 	}
 
 	if after, err := ReviewSettingsDigest(inst); err != nil || after != before {
@@ -63,7 +81,7 @@ func TestKeepReviewSettings_PutsBackWhatTheReapplyChanged(t *testing.T) {
 // With no settings file there is nothing to put back.
 func TestKeepReviewSettings_NoFile(t *testing.T) {
 	inst := t.TempDir()
-	if err := KeepReviewSettings(inst, "")(); err != nil {
+	if err := KeepReviewSettings(inst, "", testReadPlaces(inst))(); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Lstat(filepath.Join(inst, ".claude")); !os.IsNotExist(err) {

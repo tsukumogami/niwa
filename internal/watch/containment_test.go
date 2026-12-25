@@ -1037,7 +1037,7 @@ func TestCheckReviewSavedOptions(t *testing.T) {
 		{"permission_mode", []string{"--name", "x", "--settings", doc, "--permission-mode", "bypassPermissions"}, false, "--permission-mode", true},
 		{"permission_mode_joined", []string{"--settings", doc, "--permission-mode=default"}, false, "--permission-mode", true},
 		{"mcp_config", []string{"--mcp-config", "/tmp/mcp.json"}, false, "--mcp-config", true},
-		{"setting_sources", []string{"--setting-sources", "user,project"}, false, "--setting-sources", true},
+		{"setting_sources", []string{"--permission-mode", "dontAsk", "--settings", doc, "--setting-sources", "user,project"}, false, "--setting-sources", true},
 		{"add_dir", []string{"--add-dir", "/"}, false, "--add-dir", true},
 		{"plugin_dir", []string{"--plugin-dir", "/tmp/p"}, false, "--plugin-dir", true},
 		{"dangerously_skip_permissions", []string{"--dangerously-skip-permissions"}, false, "--dangerously-skip-permissions", true},
@@ -1055,9 +1055,10 @@ func TestCheckReviewSavedOptions(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			opts := tc.opts
 			if !tc.refused {
-				// Every accepted shape also names the mode; the cases that
-				// miss it are in TestSavedOptionsRequireTheMode.
-				opts = append(slices.Clone(opts), "--permission-mode", "dontAsk")
+				// Every accepted shape also names the mode and the setting
+				// sources; the cases that miss one are in
+				// TestSavedOptionsRequireTheMode.
+				opts = append(slices.Clone(opts), "--permission-mode", "dontAsk", "--setting-sources", "user")
 			}
 			places := testPlainPlaces(inst)
 			if tc.sandbox {

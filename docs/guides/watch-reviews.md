@@ -446,10 +446,12 @@ nothing to the staged record, sends no prompt and tries again on the next
 pass.
 
 A pass that stops there, or at any point between writing the review's
-settings again and recording them, puts `.claude/settings.json` back as the
-staged record has it. A niwa upgrade changes that file at the next wake, and
-a change the staged record doesn't have would read as an edit and refuse
-every later one. A file that already differed from the record isn't put back.
+settings again and recording them, puts `.claude/settings.json` and the
+settings file the session is started with back as the staged record has them.
+After a niwa upgrade the next wake writes the new niwa's hooks into both
+files and keeps the `env` of the second, and a change the staged record
+doesn't have would read as an edit and refuse every later wake. A
+`.claude/settings.json` that already differed from the record isn't put back.
 
 A review whose session ids weren't captured at staging can't be continued. Its
 PR waits until you dismiss the session, and then a later pass stages a fresh
@@ -1200,12 +1202,20 @@ call that needs approval instead of asking, so a session never waits on a
 prompt nobody is there to answer. niwa's hooks approve the calls a session
 needs.
 
-The launch passes `--permission-mode dontAsk`, and the instance's
-`.claude/settings.json` names the same mode in `permissions.defaultMode` and
-sets `disableAllHooks` to `false`. If niwa can't set the mode, or the
-instance's `.claude/settings.local.json` names another one, it doesn't start
-the session. A continued review keeps the mode from the options Claude Code
-saved with its job, and a review whose saved options don't set it isn't woken.
+The launch passes `--permission-mode dontAsk` and `--setting-sources user`, so
+the session loads your own Claude Code settings and none of the instance's.
+The settings file it's started with (see
+[Secret-named variables](#secret-named-variables)) holds
+niwa's hooks, the same mode in `permissions.defaultMode`, the sandbox block
+and `disableAllHooks` set to `false`. The instance's `.claude/settings.json`
+holds the hooks and limits too, and niwa checks both files before a wake and
+an open. These sessions don't start with the workspace's own rules or its
+`CLAUDE.md`: what a session has to know is in its prompt.
+
+If niwa can't set the mode or the setting sources, or the instance's
+`.claude/settings.local.json` names another mode, it doesn't start the
+session. A continued review keeps both options as Claude Code saved them with
+its job, and a review whose saved options lack one isn't woken.
 
 A hook on every tool call holds the session to one list of tools and refuses
 any other:

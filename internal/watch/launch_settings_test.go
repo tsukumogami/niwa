@@ -68,7 +68,7 @@ func TestLaunchFileRefusals(t *testing.T) {
 			inst := t.TempDir()
 			p := testReadPlaces(inst)
 			doc := testLaunchText(inst, `{"K":"`+secret+`"}`, nil, p)
-			opts := putLaunchOption(t, p, []string{"--permission-mode", ReviewPermissionMode, "--strict-mcp-config", "--settings", doc})
+			opts := putLaunchOption(t, p, []string{"--permission-mode", ReviewPermissionMode, "--strict-mcp-config", SettingSourcesFlag, SettingSources, "--settings", doc})
 			if err := CheckReviewSavedOptions(opts, inst, true, p); err != nil {
 				t.Fatalf("the file as niwa wrote it: %v", err)
 			}
@@ -89,7 +89,10 @@ func TestLaunchFileRefusals(t *testing.T) {
 func TestSettingsOptionNamesTheSessionsFile(t *testing.T) {
 	inst := t.TempDir()
 	p := testReadPlaces(inst)
-	opts := putLaunchOption(t, p, []string{"--permission-mode", ReviewPermissionMode, "--strict-mcp-config", "--settings", testLaunchText(inst, `{}`, nil, p)})
+	opts := putLaunchOption(t, p, []string{"--permission-mode", ReviewPermissionMode, "--strict-mcp-config", SettingSourcesFlag, SettingSources, "--settings", testLaunchText(inst, `{}`, nil, p)})
+	if err := CheckReviewSavedOptions(opts, inst, true, p); err != nil {
+		t.Fatalf("the session's own file: %v", err)
+	}
 	other := p.Settings + ".other"
 	putAt(t, other, fileText(t, p.Settings))
 	opts[len(opts)-1] = other

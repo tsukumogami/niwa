@@ -622,7 +622,7 @@ func TestSandboxBlockMustBeTheStagedOne(t *testing.T) {
 		doc    map[string]any
 	}
 	opts := func(settings string) []string {
-		return []string{"--permission-mode", ReviewPermissionMode, "--strict-mcp-config", "--settings", settings}
+		return []string{"--permission-mode", ReviewPermissionMode, "--strict-mcp-config", SettingSourcesFlag, SettingSources, "--settings", settings}
 	}
 	kinds := map[string]kind{
 		"review": {
@@ -762,8 +762,8 @@ func TestNoListNoSession(t *testing.T) {
 		t.Fatal(err)
 	}
 	settings := readSettings(t, inst)
-	opts := putLaunchOption(t, good, []string{"--permission-mode", ReviewPermissionMode, "--strict-mcp-config", "--settings", testLaunchText(inst, `{}`, nil, good)})
-	open := &ReadPlaces{Allow: good.Allow, Refuse: good.Refuse, Settings: good.Settings, SettingsSum: good.SettingsSum}
+	opts := putLaunchOption(t, good, []string{"--permission-mode", ReviewPermissionMode, "--strict-mcp-config", SettingSourcesFlag, SettingSources, "--settings", testLaunchText(inst, `{}`, nil, good)})
+	open := &ReadPlaces{Guard: good.Guard, Allow: good.Allow, Refuse: good.Refuse, Settings: good.Settings, SettingsSum: good.SettingsSum}
 	for name, check := range map[string]func(*ReadPlaces) error{
 		"apply":           func(p *ReadPlaces) error { return ApplyReviewSettings(t.TempDir(), true, p) },
 		"re-apply":        func(p *ReadPlaces) error { return ReapplyReviewSettings(t.TempDir(), true, p, "") },
