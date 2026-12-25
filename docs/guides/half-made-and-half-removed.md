@@ -82,9 +82,9 @@ Unmount it and run the same command again. No flag skips this, `--force` and
 - files niwa kept from a removed instance, in `niwa kept clear` and when they
   come due. What has a mount in it stays kept.
 
-Without `--force` an instance can be refused earlier, for unsaved work, and files
-in a mounted folder count as such work. That message names the files and not the
-mount. Nothing is removed then either.
+Without `--force` an instance or a linked worktree can be refused earlier, for
+unsaved work, and files in a mounted folder count as such work. That message
+names the files and not the mount. Nothing is removed then either.
 
 A folder mounted from the same filesystem counts like any other. When niwa can't
 read the list of mounts on Linux or macOS, or the list is empty or cut short, it
