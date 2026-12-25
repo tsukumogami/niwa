@@ -575,9 +575,11 @@ couldn't be tied. When the running id differs from the marker's session id, the
 pass writes a marker with the new id, keeping its dispatch id and dispatch time,
 moves the store entry and the alert entry, and writes the next line under the
 new id with the old one in a `previous_session` field. An answer that isn't
-certain leaves all three as they are, and the session isn't called gone for
-having no row under its old id. The new marker also names the old id until the
-move is over, so a pass that was cut short is finished by the next one.
+certain leaves all three as they are. When it still names another running id,
+the session isn't called gone for having no row under its old id; when it names
+none, there is no other id to look for, and the session is judged as any other
+with no row. The new marker also names the old id until the move is over, so a
+pass that was cut short is finished by the next one.
 
 The stop note, the wake record and the over mark stay under the id niwa's
 own records hold, which isn't always the one the session runs under now. So
@@ -589,9 +591,10 @@ missed after a change, and the session woken over it.
 A continued session's job entry stays filed under its first id and names both.
 It counts as the session's own only when it is the one entry that names the
 running id and it is filed under the recorded one; anything else reads as an
-entry that can't be read. No dialog act is made for such a session, since the
-core looks a session up by the recorded id and can't tell which of the two it
-would stop.
+entry that can't be read. No dialog act is made for such a session. The
+observer's act takes only a session that niwa's records name by the id it runs
+under, so it would refuse this one on every pass and use up the host's hourly
+limit.
 
 *Alternative: key everything by dispatch id.* Rejected: every existing
 line, alert and store entry is keyed by session id.

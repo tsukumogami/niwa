@@ -272,9 +272,10 @@ pass. It holds:
   `niwa observe log` and `niwa observe summary` read them, the summary
   counts no stop from them, and the pass line's `counts` leave them out.
 - `waiting_on_person`: whether the session waits on a person at this pass.
-- `previous_session`: the id the session was recorded under until now, on the
-  first line written under [a new one](#when-a-sessions-id-changes) and on no
-  other.
+- `previous_session`: the id the session was recorded under before, on the
+  first line written under [a new one](#when-a-sessions-id-changes). While the
+  move to the new id can't be finished, each pass writes such a line again. It
+  says no more than the first, and no stop is counted twice for it.
 
 ## Sessions waiting on a person
 
@@ -739,12 +740,18 @@ new id names the old one in `previous_session`. `niwa observe log`,
 `niwa observe summary` and `niwa observe correct` read the lines before and
 after it as one session, so a stop is counted once.
 
-A session the watcher can't tie for certain stays under its old id and isn't
-called gone either. Nothing moves while an act on the session is queued,
-running or not settled; the first pass after it moves the session. When a
-marker of another dispatch is in the way under the new id, nothing moves, and
-the watcher's log says so once for that pair of ids. A move that was cut short
-is finished by the next pass, after a restart too.
+When the job entry names another id and the watcher can't tie the two for
+certain, the session stays under its old id. It isn't called gone either: with
+no row under that id it reads can't tell, for as long as the entry stays that
+way, and its marker keeps the watcher running. When the watcher finds no other
+id, because the entry or niwa's own records are missing or can't be read, the
+session is judged like any other with no row, and can be recorded gone.
+
+Nothing moves while an act on the session is queued, running or not settled;
+the first pass after it moves the session. When a marker of another dispatch is
+in the way under the new id, nothing moves, and the watcher's log says so once
+for that pair of ids. A move that was cut short is finished by the next pass,
+after a restart too.
 
 **What is read under which id.**
 
@@ -1221,9 +1228,6 @@ A stop the time doesn't reach goes ahead of the other stops on the next pass.
 Until then the last line about it stands and no new one is written; a stop with
 no line yet, or one whose cause or reset time changed, gets `answer-timeout`
 with the detail `pass budget spent`.
-
-No stop gets past the eleventh check yet, so without `final_say` the command
-isn't asked about one, and no stop's line says `workspace-held`.
 
 [program-results.md](program-results.md#stop-causes) lists the cause and
 reason words for programs that read the record.

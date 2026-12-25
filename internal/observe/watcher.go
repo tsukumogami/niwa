@@ -652,7 +652,7 @@ func (w *Watcher) Pass(ctx context.Context) error {
 		seen[i].Job = job
 		snaps[i].Daemon = job.Event
 		if job.Event == sources.DaemonRunning {
-			snaps[i].Rebooted = w.rebooted(entries[i].m.SessionID, job.Claimed)
+			snaps[i].Rebooted = w.rebooted(entries[i].m.SessionID, job.Claimed, markers)
 		}
 	}
 
@@ -899,9 +899,12 @@ func (f *followed) unplaced(m Marker, rows []runner.Row) bool {
 // Nothing moves while the session has an act queued, running or not settled,
 // while the line of an earlier move isn't on the record yet, when the ids
 // aren't certain, or when a marker that isn't this dispatch's is under the new
-// id. Such a session is left behind: watched as before, and never called gone
-// for having no row under its old id. When the marker under the new id is the
-// same dispatch's, the two become one, and what the older one kept stands.
+// id. Such a session is left behind: watched as before, and not called gone
+// for having no row under its old id. That takes a job entry that names
+// another id: an answer with no running id leaves nothing to look for, and the
+// session is judged as any other without a row. When the marker under the new
+// id is the same dispatch's, the two become one, and what the older one kept
+// stands.
 func (w *Watcher) followIDs(markers []Marker) followed {
 	f := followed{moved: map[string]string{}, unfinished: map[string]bool{}, behind: map[string]bool{}, other: map[string]bool{}, certain: map[string]bool{}}
 	byID := make(map[string]Marker, len(markers))
@@ -1546,9 +1549,11 @@ func (w *Watcher) readDaemonJobs(jobs map[string]bool) (map[string]sources.Daemo
 // daemon log last claimed at claimed and never settled, has no live process:
 // the claim is from before the machine started, and so is the session's last
 // live line on the record. The record is read once per watcher, since what it
-// says from before the start doesn't change after it. Anything that can't be
-// read is reported once and explains nothing.
-func (w *Watcher) rebooted(session string, claimed time.Time) bool {
+// says from before the start doesn't change after it. markers are the pass's
+// own: the line that ties a session's new id to its old one may not be on the
+// record yet, and its marker names both. Anything that can't be read is
+// reported once and explains nothing.
+func (w *Watcher) rebooted(session string, claimed time.Time, markers []Marker) bool {
 	if w.cfg.BootTime == nil || claimed.IsZero() {
 		return false
 	}
@@ -1567,6 +1572,9 @@ func (w *Watcher) rebooted(session string, claimed time.Time) bool {
 			return false
 		}
 		w.liveAtBoot = liveBefore(lines, boot)
+		for _, m := range markers {
+			carryLive(w.liveAtBoot, m.PreviousID, m.SessionID)
+		}
 	}
 	return w.liveAtBoot[session]
 }
@@ -1579,11 +1587,8 @@ func liveBefore(lines []recordLine, t time.Time) map[string]bool {
 	live := map[string]bool{}
 	for _, l := range lines {
 		s := l.session
-		if s != nil && s.PreviousSession != "" {
-			if was, ok := live[s.PreviousSession]; ok {
-				live[s.Session] = was
-				delete(live, s.PreviousSession)
-			}
+		if s != nil {
+			carryLive(live, s.PreviousSession, s.Session)
 		}
 		if s == nil || !s.Watched || s.Reason == ReasonListingUnreadable || !s.T.Before(t) {
 			continue
@@ -1591,6 +1596,14 @@ func liveBefore(lines []recordLine, t time.Time) map[string]bool {
 		live[s.Session] = s.Sources.PID > 0 && s.Sources.Status != ""
 	}
 	return live
+}
+
+// carryLive moves what live says of the id from, if anything, to the id to.
+func carryLive(live map[string]bool, from, to string) {
+	if was, ok := live[from]; ok {
+		live[to] = was
+		delete(live, from)
+	}
 }
 
 // readTurn reads how the last turn of m's session's transcript at path ended,

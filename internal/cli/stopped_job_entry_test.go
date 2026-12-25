@@ -30,8 +30,15 @@ func endedOnAUsageLimit(t *testing.T, f *modeFixture, now time.Time) {
 // writeUsageLimit writes that transcript under id.
 func writeUsageLimit(t *testing.T, f *modeFixture, id string, now time.Time) {
 	t.Helper()
+	writeUsageLimitIn(t, f, "inst-mode", id, now)
+}
+
+// writeUsageLimitIn is writeUsageLimit for a session that works in the
+// instance dir.
+func writeUsageLimitIn(t *testing.T, f *modeFixture, dir, id string, now time.Time) {
+	t.Helper()
 	at := now.Add(-time.Hour)
-	path := sessionattach.TranscriptPath(enginebase.HomeDir(), filepath.Join(f.root, "inst-mode"), id)
+	path := sessionattach.TranscriptPath(enginebase.HomeDir(), filepath.Join(f.root, dir), id)
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -152,7 +159,25 @@ func TestAStopUnderANewIDIsDecidedOnTheFirstIDsEntry(t *testing.T) {
 			},
 			want: unknown,
 		},
+		// niwa's two records agree, and the session has a transcript there, so
+		// everything but the tie between the two ids can be read.
 		"niwa's records have the first id in another instance": {
+			marker: moved,
+			set: func(t *testing.T, f *modeFixture, _ func(folder, sessionID, resumed, dir, fields string)) {
+				nameInstance(t, f, modeTestSession, "inst-other")
+				rec, err := workspace.ReadLaunchRecordChecked(f.root, modeTestDispatch)
+				if err != nil {
+					t.Fatal(err)
+				}
+				rec.InstanceName = "inst-other"
+				if err := workspace.WriteLaunchRecord(f.root, rec); err != nil {
+					t.Fatal(err)
+				}
+				writeUsageLimitIn(t, f, "inst-other", resumeOtherID, now)
+			},
+			want: unknown,
+		},
+		"only the session mapping has the first id in another instance": {
 			marker: moved,
 			set: func(t *testing.T, f *modeFixture, _ func(folder, sessionID, resumed, dir, fields string)) {
 				nameInstance(t, f, modeTestSession, "inst-other")

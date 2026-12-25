@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tsukumogami/niwa/internal/hostdir"
 	"github.com/tsukumogami/niwa/internal/observe/runner"
 	"github.com/tsukumogami/niwa/internal/observe/sources"
 )
@@ -124,6 +125,10 @@ type rebootRig struct {
 	home   string
 	daemon string
 	boot   func() (time.Time, error)
+	// ids is CurrentID's answer for sessA, when set.
+	ids *CurrentIDs
+	// w is the last pass's watcher.
+	w *Watcher
 }
 
 func newRebootRig(t *testing.T, claimed time.Time) *rebootRig {
@@ -137,7 +142,8 @@ func newRebootRig(t *testing.T, claimed time.Time) *rebootRig {
 	return r
 }
 
-// pass is one pass at at by a watcher of its own over row.
+// pass is one pass at at by a watcher of its own over row, and what it read of
+// row's session.
 func (r *rebootRig) pass(at time.Time, row runner.Row) Reading {
 	r.t.Helper()
 	path := filepath.Join(r.t.TempDir(), "t.jsonl")
@@ -148,12 +154,20 @@ func (r *rebootRig) pass(at time.Time, row runner.Row) Reading {
 		Home: r.home, Reader: &fakeReader{listing: runner.Listing{Rows: []runner.Row{row}}}, PID: 77,
 		Now: func() time.Time { return at }, JobsDir: idleJobs(r.t), DaemonLog: r.daemon, BootTime: r.boot,
 		Transcript: func(Marker) string { return path },
-		Trees: func(context.Context, []TreeQuery) map[string]TreeReading {
-			return map[string]TreeReading{sessA: {Tree: TreeQuiet, Process: ProcessGone}}
+		Trees: func(_ context.Context, queries []TreeQuery) map[string]TreeReading {
+			out := map[string]TreeReading{}
+			for _, q := range queries {
+				out[q.Session] = TreeReading{Tree: TreeQuiet, Process: ProcessGone}
+			}
+			return out
 		},
 	}, "v")
+	if r.ids != nil {
+		w.cfg.CurrentID = func(Marker) CurrentIDs { return *r.ids }
+	}
+	r.w = w
 	runPasses(r.t, w, 1)
-	return w.last[sessA]
+	return w.last[row.SessionID]
 }
 
 var (
@@ -207,6 +221,67 @@ func TestARebootIsToldFromADeathAlone(t *testing.T) {
 		r.boot = func() (time.Time, error) { return time.Time{}, errors.New("no boot time") }
 		want(t, r.pass(after, rebootDead), ClassCantTell, ReasonDaemonRunning)
 	})
+}
+
+// TestARebootIsReadOnThePassThatMovesASession has a session's id change, both
+// ways one does, after the observer's last pass before a reboot. The pass that
+// moves it reads that the session was live before the reboot, though no line
+// names its new id yet, and so do the passes after it. A watcher that ended
+// between the move and its line leaves the same to the next one.
+func TestARebootIsReadOnThePassThatMovesASession(t *testing.T) {
+	after := rebootAt.Add(2 * time.Minute)
+	dead := rebootDead
+	dead.SessionID = sessB
+	want := func(t *testing.T, got Reading) {
+		t.Helper()
+		if got.Class != ClassProcessDied || got.Reason != ReasonStoppedByReboot {
+			t.Fatalf("reading = %+v, want %q / %q", got, ClassProcessDied, ReasonStoppedByReboot)
+		}
+	}
+	for name, ids := range map[string]CurrentIDs{"continued by the runner": continued, "resumed by niwa": resumed} {
+		t.Run(name, func(t *testing.T) {
+			r := newRebootRig(t, rebootSeen.Add(-time.Hour))
+			r.pass(rebootSeen, rebootLive)
+			r.ids = &ids
+			want(t, r.pass(after, dead))
+			if err := r.w.Pass(context.Background()); err != nil {
+				t.Fatal(err)
+			}
+			want(t, r.w.last[sessB])
+			want(t, r.pass(after.Add(time.Hour), dead))
+		})
+		t.Run(name+", moved by a watcher that wrote no line", func(t *testing.T) {
+			r := newRebootRig(t, rebootSeen.Add(-time.Hour))
+			r.pass(rebootSeen, rebootLive)
+			r.ids = &ids
+			dir := hostdir.ObserverWatchedDir(r.home)
+			moved := testMarker(sessB)
+			moved.PreviousID = sessA
+			if err := WriteMarker(dir, moved.withRecorded(ids.Recorded)); err != nil {
+				t.Fatal(err)
+			}
+			if err := RemoveMarker(dir, sessA); err != nil {
+				t.Fatal(err)
+			}
+			want(t, r.pass(after, dead))
+		})
+	}
+}
+
+// TestWhatRanBeforeARebootIsCarriedForEveryMovedSession has another session be
+// the one the record is read for. It is read once, so what it says of a
+// session moved by that pass has to go to the new id then.
+func TestWhatRanBeforeARebootIsCarriedForEveryMovedSession(t *testing.T) {
+	r := newRebootRig(t, rebootSeen.Add(-time.Hour))
+	r.pass(rebootSeen, rebootLive)
+	moved := testMarker(sessB)
+	moved.PreviousID = sessA
+	if r.w.rebooted(sessC, rebootSeen.Add(-time.Hour), []Marker{moved, testMarker(sessC)}) {
+		t.Fatal("a session the record doesn't name was live before the reboot")
+	}
+	if want := map[string]bool{sessB: true}; !reflect.DeepEqual(r.w.liveAtBoot, want) {
+		t.Fatalf("live before the reboot = %v, want %v", r.w.liveAtBoot, want)
+	}
 }
 
 // TestAnUnreadableListingDoesntHideWhatRanBeforeAReboot passes over a

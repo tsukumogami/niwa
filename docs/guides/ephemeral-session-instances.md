@@ -338,10 +338,10 @@ doesn't look for one in an instance with no mapped session.
   `claude agents --json --all` once, and a mapped session whose process is still
   alive (the row carries a `pid` or `status`) keeps the instance, finished or
   not. So does any other running session working inside an instance that has a
-  mapped one: Claude Code can resume a session under a new id, and the mapping
-  still names the old one. The reason names the session that is running, and
-  `niwa reap --verdict-only` gives the same one, however either path is
-  spelled (see [How paths are matched](#how-paths-are-matched)). A session
+  mapped one: niwa assumes that Claude Code can resume a session under a new id
+  while the mapping still names the old one. The reason names the session that
+  is running, and `niwa reap --verdict-only` gives the same one, however either
+  path is spelled (see [How paths are matched](#how-paths-are-matched)). A session
   store or a listing that can't be read keeps the instance too, with the reason
   under `was kept because a check couldn't run`. The workspace's pre-removal
   command is asked too (see [The pre-removal command](#the-pre-removal-command)),
@@ -3065,10 +3065,10 @@ matched, exactly and never by prefix, against six identifiers in this order,
 and the first that matches anything decides: the instance name, the full
 instance path (an absolute path whose parent is the workspace root), the
 session id, the session name, the short id (the handle `niwa dispatch`
-printed and recorded in the session mapping) and the dispatch id. A worker
-Claude Code resumed under a new session id is matched by that id too, and its
-row under that id counts as the worker's, through the same job-record tie
-[`niwa retask`](#niwa-retask) follows.
+printed and recorded in the session mapping) and the dispatch id. When the
+worker's job record names a second session id, the worker is matched by that id
+too, and its row under that id counts as the worker's, through the same
+job-record tie [`niwa retask`](#niwa-retask) follows.
 
 Resume owns a worker whose job entry Claude Code no longer lists, or whose
 instance is gone. A worker whose instance is there and whose job entry is

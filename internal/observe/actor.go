@@ -110,9 +110,10 @@ const OutcomeHoldUnreadable = "hold-unreadable"
 
 // OutcomeStateUnknown is retask's state word for a session it can't tell
 // about, and the reason on the line of a session that would be acted on and
-// that the runner continued under another id than niwa's records name. Retask
-// finds a session by the recorded id and can't tell which of the two it would
-// stop or wake, so nothing is tried.
+// that the runner continued under another id than niwa's records name. The
+// acting function takes only a session that niwa's records name by the id it
+// runs under. It would refuse this one on every pass, at the cost of the
+// host's hourly limit, so nothing is tried.
 const OutcomeStateUnknown = "state-unknown"
 
 // continued reports whether the runner has m's session under another id than

@@ -225,11 +225,13 @@ type SessionRecords struct {
 	// IDPath is the dotted path to the session-id field.
 	IDPath []string
 
-	// ResumeIDPath is the dotted path to the field naming the session id the
-	// record's session runs under now, when the agent resumes a session under
-	// a new id and keeps the original in IDPath; empty when it has none. That
-	// a session resumed again keeps the first id there, and names the newest
-	// one here, is assumed: one resume has been seen, a second hasn't.
+	// ResumeIDPath is the dotted path to the field naming a second session id,
+	// other than the one at IDPath; empty when the agent has none. niwa takes
+	// the first as the id the record's session started under and the second as
+	// the one it runs under now. A record with two different ids has been
+	// seen. That the agent writes it when it resumes a session under a new id,
+	// that the session then runs under the second, and that resuming it again
+	// keeps the first and names the newest here, are assumed.
 	ResumeIDPath []string
 
 	// Handle says which of the two available strings is the user-facing
@@ -496,10 +498,10 @@ var launchSpecs = map[agent.Agent]LaunchSpec{
 			FileName: "state.json",
 			CwdPath:  []string{"cwd"},
 			IDPath:   []string{"sessionId"},
-			// A resumed job keeps its first session id in sessionId and
-			// records the id it runs under now, which CLAUDE_CODE_SESSION_ID
-			// then holds, in resumeSessionId. (Seen after one resume, assumed
-			// after a second: see ResumeIDPath.)
+			// Assumed: a resumed job keeps its first session id in sessionId
+			// and names the one it runs under now, which
+			// CLAUDE_CODE_SESSION_ID then holds, in resumeSessionId. Only the
+			// two differing ids have been seen (see ResumeIDPath).
 			ResumeIDPath: []string{"resumeSessionId"},
 			// The management verbs reject the full UUID with "No job
 			// matching ...", so the handle is the job directory's own name.

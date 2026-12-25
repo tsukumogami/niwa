@@ -101,8 +101,8 @@ type SessionLine struct {
 	Would           Would     `json:"would"`
 	// PreviousSession is the id the session was recorded under before
 	// Session, on the first line under a new id: the lines under both ids are
-	// one session's. It comes again when a pass was cut short after writing
-	// it, and says no more then. Additive.
+	// one session's. It comes again until the move is finished and the marker
+	// rewritten, and says no more then. Additive.
 	PreviousSession string `json:"previous_session,omitempty"`
 }
 
