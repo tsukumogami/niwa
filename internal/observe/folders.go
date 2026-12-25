@@ -15,8 +15,8 @@ import (
 // it, so the folders it works in can't come from that command: a test harness
 // or a program with a data folder of its own runs niwa with folders that are
 // gone an hour later. They come from this record when there is one, which only
-// a person's command writes (niwa observe folders set, niwa observe at-login
-// on). Package cli decides what happens without one.
+// a person's command writes (niwa observe folders set, niwa observe at-login on
+// and off). Package cli decides what happens without one.
 
 // WatcherFoldersSchema is the schema the folder record carries.
 const WatcherFoldersSchema = "niwa.observe.watcher-folders/v1"

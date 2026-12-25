@@ -279,8 +279,8 @@ it, and the secrets an answers command lists from that vault have no value:
 stored values don't stand in for a missing client. Run it again after one of them
 changes or niwa moves. It then runs the item once, which starts the watcher
 when a session is watched and none is running. When that run fails, it
-removes everything it wrote, puts back the folders that applied before and
-exits 1. An item installed earlier is removed
+removes everything it wrote, puts back the folders that applied before, or
+says that it couldn't read them, and exits 1. An item installed earlier is removed
 before the new one goes in, so when the new one fails there is none. When `on`
 refuses before that, as when niwa isn't on your `PATH`, the earlier one stays.
 

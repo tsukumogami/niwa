@@ -182,7 +182,9 @@ left as it is.
 It removes the item from every scheduler it finds one on, whether or not a
 record is left. A running watcher keeps running, and any watch schedule stays.
 The crontab saved in ~/.niwa/observer/at-login-crontab.bak stays too, and so
-do the folders on recorded (niwa observe folders clear removes those).
+do the folders on recorded (niwa observe folders clear removes those). An item
+from before there was such a record has its folders recorded first; when they
+can't be read, off says so and removes the item all the same.
 
 An agent session can't run it: what starts at login is a person's decision.`,
 	Args: cobra.NoArgs,
@@ -422,6 +424,9 @@ func runObserveAtLoginOff(cmd *cobra.Command, _ []string) error {
 			return fmt.Errorf("niwa observe at-login off: %w; nothing was removed", err)
 		}
 	}
+	if lost != nil {
+		fmt.Fprintf(cmd.ErrOrStderr(), "niwa observe at-login off: %s\n", oneLineErr(lost))
+	}
 	removed, unread, err := removeLoginItem(commandContext(cmd), home)
 	if err != nil {
 		return fmt.Errorf("niwa observe at-login off: %w", err)
@@ -439,9 +444,6 @@ func runObserveAtLoginOff(cmd *cobra.Command, _ []string) error {
 	fmt.Fprintln(cmd.OutOrStdout(), "The login item is off. A session watcher that is running keeps running.")
 	if keep {
 		fmt.Fprintln(cmd.OutOrStdout(), "Its folders are recorded as the session watcher's now (niwa observe folders).")
-	}
-	if lost != nil {
-		fmt.Fprintf(cmd.ErrOrStderr(), "niwa observe at-login off: %s\n", oneLineErr(lost))
 	}
 	return nil
 }

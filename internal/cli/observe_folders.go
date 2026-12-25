@@ -28,7 +28,7 @@ import (
 // The watcher serves the whole account and any niwa command may start it, so
 // it never gets CLAUDE_CONFIG_DIR, XDG_CONFIG_HOME, XDG_STATE_HOME or TMPDIR
 // from the command that does. The three folders come from what a person
-// chose, the record niwa observe folders set and niwa observe at-login on
+// chose, the record niwa observe folders set and niwa observe at-login
 // write or else a login item installed before there was a record, and
 // otherwise are the defaults under HOME.
 //
@@ -501,7 +501,7 @@ func loginItemOnlyFolders(home string) (set observe.WatcherFolders, ok bool, err
 	}
 	env, ok, err := scheduler.LoginEnv(home, observe.WatcherFolderNames)
 	if err != nil {
-		return nil, false, fmt.Errorf("the folders of the login item that was here can't be read, so they aren't kept: %w; if yours aren't the defaults, run `niwa observe folders set` in a shell that has them", err)
+		return nil, false, fmt.Errorf("the older login item's folders can't be read, so they weren't recorded: %w; if yours aren't the defaults, run `niwa observe folders set` in a shell that has them", err)
 	}
 	if !ok || len(ownFolders(home, env)) == 0 {
 		return nil, false, nil

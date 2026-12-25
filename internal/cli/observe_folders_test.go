@@ -619,12 +619,12 @@ func TestAtLogin_SaysWhenAnOlderItemsFoldersAreLost(t *testing.T) {
 		writeTestFile(t, scheduler.LoginSystemdPath(e.home), "[Service]\nEnvironment=\"XDG_STATE_HOME=/x\n")
 	}
 	damagedItem()
-	if _, stderr, err := atLogin(t, observeAtLoginOffCmd); err != nil || !strings.Contains(stderr, "aren't kept") {
+	if _, stderr, err := atLogin(t, observeAtLoginOffCmd); err != nil || !strings.Contains(stderr, "weren't recorded") {
 		t.Fatalf("off: %q %v", stderr, err)
 	}
 	damagedItem()
 	e.fake.job = func() int { return 3 }
-	if _, _, err := atLogin(t, observeAtLoginOnCmd); err == nil || !strings.Contains(err.Error(), "aren't kept") {
+	if _, _, err := atLogin(t, observeAtLoginOnCmd); err == nil || !strings.Contains(err.Error(), "weren't recorded") {
 		t.Fatalf("on: %v", err)
 	}
 }
