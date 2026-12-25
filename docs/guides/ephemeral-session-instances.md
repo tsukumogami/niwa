@@ -3169,6 +3169,11 @@ init` and `niwa apply` write to it for any workspace, so only what it says at
 the end counts, apart from its `[env] unset`, which niwa reads first, and a
 changed source for the workspace, which keeps the path.
 
+niwa does this once per step, for the first path the step asks about, and uses
+the answer for its other paths. So a value given to a key while a pass runs may
+not count until the next pass, unless it's also written into the instance being
+removed.
+
 niwa doesn't look in the source of a file that a `[files]`, `[instance.files]`
 or `[root.files]` table copies. A copy in the instance counts, as described
 below, but not one that `[root.files]` puts at the workspace root. So when a
@@ -3199,10 +3204,11 @@ in every worktree niwa also looks for `.local.env`,
 record for a clone. A value there keeps the path. So does a recorded file that
 is gone or can't be read, since it may have held one. Files of a worktree that
 was removed don't count, and neither do those missing from an instance whose
-removal had begun. Other instances' files aren't looked at. If `niwa apply` has
-since rewritten the instance's files without the key, no value is left there,
-and niwa can't know that there was one. A value that is still there can also go
-unseen, for example:
+removal had begun. Other instances' files aren't looked at, and neither is a
+copy that `[root.files]` once put at the workspace root, which niwa leaves there
+when the entry goes. If `niwa apply` has since rewritten the instance's files
+without the key, no value is left there, and niwa can't know that there was one.
+A value that is still there can also go unseen, for example:
 
 - a file in a worktree no apply has refreshed yet, under an `env_output` or
   `[files]` name that no clone has on record any more, or when the workspace is
