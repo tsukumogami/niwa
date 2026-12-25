@@ -39,8 +39,9 @@ pass) judges first and deletes after. In order:
 2. The flip: the marker's lifecycle becomes `removing`, and what the judgment
    read is read again. A change found there puts the marker back to ready and
    keeps the instance.
-3. The removal record of released work, `claude rm` for the agent's entry, and
-   the linked worktrees, which are removed in place.
+3. The removal record of released work, `claude rm` for the agent's entry, a job
+   directory Claude Code left behind, and the linked worktrees, which are removed
+   in place.
 4. Each clone and other top-level entry is renamed whole into
    `.niwa/removing/` and deleted from there, then the rest of `.niwa/`, the
    marker, the empty `.niwa/` and the directory.

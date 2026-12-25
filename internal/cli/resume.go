@@ -1794,7 +1794,8 @@ func resumeEnvShaped(base []string, shape launchEnvShape, recorded map[string]st
 // lists it, and otherwise why it was left, with whether it had been stopped by
 // then. A stopped job whose job directory holds unsaved work, or can't be
 // checked for it, is returned instead: it stays, since the removal would
-// delete that directory.
+// delete that directory. So is a job that is gone but whose job directory
+// stayed (removedDirLeft).
 //
 // The listing must show newID under the short id the capture returned before
 // anything is stopped, the check retask makes, so a short id that now names
@@ -1837,6 +1838,14 @@ func withdrawResumedJob(ctx context.Context, root, instancePath, newID, handle s
 	list := func(ctx context.Context) ([]removalpass.ClaudeSessionRow, error) {
 		return removalpass.ListClaudeSessionsFunc(ctx)
 	}
+	var dirLeft *keptSession
+	// afterRemoval is why the job was left once claude rm ran.
+	afterRemoval := func(why string) (string, bool, *keptSession) {
+		if dirLeft != nil {
+			why += "; " + dirLeft.found[0]
+		}
+		return why, stopped, nil
+	}
 	settled := waitSessionStopped(ctx, list, newID, handle, retaskSettleBound, retaskSettlePoll)
 	switch settled {
 	case waitTimedOut:
@@ -1859,7 +1868,9 @@ func withdrawResumedJob(ctx context.Context, root, instancePath, newID, handle s
 			return copyVetRefused(err.Error()), stopped, nil
 		}
 		if _, err := removalpass.RemoveClaudeSessionFunc(removalpass.WithRemovalSession(ctx, newID), handle); err != nil {
-			return claudeRemovalFailed(err), stopped, nil
+			if dirLeft = removedDirLeft(handle, err); dirLeft == nil {
+				return claudeRemovalFailed(err), stopped, nil
+			}
 		}
 	}
 	rows, err = removalpass.ListClaudeSessionsFunc(ctx)
@@ -1867,7 +1878,7 @@ func withdrawResumedJob(ctx context.Context, root, instancePath, newID, handle s
 		if settled == waitGone {
 			return unjudged("Claude Code's sessions could not be listed after its stop")
 		}
-		return "Claude Code's sessions could not be listed after its removal", stopped, nil
+		return afterRemoval("Claude Code's sessions could not be listed after its removal")
 	}
 	if row, still := findSessionRow(rows, newID); still {
 		if settled == waitGone {
@@ -1875,21 +1886,25 @@ func withdrawResumedJob(ctx context.Context, root, instancePath, newID, handle s
 			stopped = !row.Running()
 			return unjudged("Claude Code listed it differently after the stop, so niwa didn't remove it")
 		}
-		return "Claude Code still lists it after its removal", stopped, nil
+		return afterRemoval("Claude Code still lists it after its removal")
 	}
-	return "", stopped, nil
+	return "", stopped, dirLeft
 }
 
 // resumeRekeyRefusal is the refusal for a resume whose job Claude Code ran
 // under newID and that couldn't finish re-keying from recordedID: why says
 // what failed, left, stopped and kept are withdrawResumedJob's answer, and after, when
 // set, is a further sentence on what was put back. With a kept job the refusal
-// is copy-kept and carries what the job holds.
+// is copy-kept and carries what the job holds, unless the job is gone and only
+// its directory stayed, which the refusal then names.
 func resumeRekeyRefusal(arg, recordedID, newID, handle, why, left string, stopped bool, kept *keptSession, after string) error {
 	detail := fmt.Sprintf("Claude Code resumed session %s as %s, and %s", recordedID, newID, why)
 	if kept != nil {
 		if after == "" {
 			after = fmt.Sprintf("The session stays resumable under %s", recordedID)
+		}
+		if kept.dirLeft != "" {
+			return resumeRefusal(verbResume, arg, "%s; the resumed job was stopped and removed. %s. %s", detail, kept.dirLeft, after)
 		}
 		err := workerRefuse(verbResume, arg, retaskCopyKept, "%s; the resumed job was stopped and left in place, because %s. %s Remove that job before resuming again. %s",
 			detail, kept.why(), kept.wayOut(), after)
