@@ -622,13 +622,17 @@ finished registration for this folder, or with another holder, is
 `session-not-registered`. Then niwa looks for the session's process and doesn't rely on
 the program: a process whose working directory is in the instance, or one that Claude
 Code's own record of it ties to the session wherever it works, is `session-running`. When the
-processes can't be listed, or a running one's record can't be read, the answer is
-`state-unknown`. Otherwise it writes `released_at` into the holder record and removes the hold
-marker, unless registering found the marker there: then it's a person's, and stays. A call that
-died between the two is finished by the next one, and until then the folder is kept.
+processes can't be listed, also because the program's context ended meanwhile, or a
+running one's record can't be read, the answer is `state-unknown`. Otherwise it writes
+`released_at` into the holder record and removes the hold marker, unless registering found
+the marker there: then it's a person's, and stays. A call that died between the two is finished by the next one, and until then the folder is kept.
 After that no call composes or confirms a launch of the session, and its id can't be
 registered again. The folder itself is left to the next removal pass and its ordinary
 rules.
+
+*A limit of the trial.* Only the library refuses a start after that. `niwa resume`
+doesn't look at the hold yet, so a person at a terminal can still bring back a session
+its program released.
 
 *What it can't find.* A process that has left the folder and that Claude Code records
 under another session's id, as after a cleared conversation, isn't found, nor is one whose
@@ -698,7 +702,7 @@ folder.
 | `plugin_dirs` | the program's own plugin folders. They're in no other record |
 | `prepared_at` | when the wait began, which is when prepare ended |
 | `registered_at` | absent until registering finished |
-| `released_at` | absent until the program ended its hold. The session can't be started after that |
+| `released_at` | absent until the program ended its hold. The library doesn't start the session after that |
 
 It's outside the instance, so a session doesn't find it among its own files. The
 session runs as the same person, so nothing but the workspace's own hooks stops it
@@ -720,6 +724,12 @@ The existing `held` folder beside it is about waking sessions and isn't related.
 When a pass removes an instance, it removes that instance's holder record, hook
 folder and marks too. It also drops a finished holder record whose folder is gone,
 which another route or an older niwa can leave.
+
+*A limit of the trial.* No pass does either yet. After an instance is gone, these stay
+under the workspace's root: `.niwa-launch/holders/<session id>.json`, the folder
+`.niwa-launch/hook-niwa/<instance>/`, and the marks of the session's last starts in
+`.niwa-launch/starts/`. A later compose in the same workspace removes the marks once
+they are more than an hour old. The rest stays until a person deletes it.
 
 niwa trims idle build trees in units that stay. It skips a held one, because a
 session between turns looks idle. For the same reason the sweep that removes unchanged
@@ -945,6 +955,14 @@ a session with a finished holder record only. The text has to hold this
 instance's link, worked out from the root and the instance's name, and no other path.
 That never changes, so an update that moves the named niwa doesn't end the session.
 `ConfirmHooks` says whether the hooks ran.
+
+*Limits of the trial with a symlinked root.* `niwa resume` and `niwa retask` take a held
+session only from the workspace's real path. When the shell reached the root through a
+symlink, they refuse. `niwa apply` through a symlinked path deletes files it has just
+written, which is niwa#1936 and is still open for every instance a program didn't
+prepare. The trial has a narrow guard for prepared instances only, since such an apply
+would take a held session's hooks. The fix for niwa#1936 should replace that guard, not
+stand beside it.
 
 niwa's gate protects the file `NIWA_BIN` names from being written, and what that
 resolves to, so it covers both the link and the file it leads to with no change. A niwa
