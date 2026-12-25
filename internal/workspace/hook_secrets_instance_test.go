@@ -132,7 +132,6 @@ func TestGivenInFindsTheInstance(t *testing.T) {
 	}
 }
 
-// A worktree's files count before niwa has recorded them.
 // A session niwa watch staged is given its model credential in a file outside
 // the instance, which counts as the instance's own files do. A name the file
 // only denies isn't given.
@@ -162,6 +161,7 @@ func TestGivenInLooksInTheWatchSettings(t *testing.T) {
 	}
 }
 
+// A worktree's files count before niwa has recorded them.
 func TestGivenInLooksInWorktrees(t *testing.T) {
 	const with, without = "OPT_KEY=x\n", "A=1\n"
 	for name, c := range map[string]struct {
