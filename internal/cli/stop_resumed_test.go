@@ -331,7 +331,8 @@ func TestStopContinuedSessionReportsItsHold(t *testing.T) {
 // from its transcript, as retask saves it.
 func TestStopContinuedSessionSavesTheCheckpointUnderTheRunningID(t *testing.T) {
 	f := continuedStopFixture(t)
-	f.transcript(t, stopRunningSID, labelledTurn(time.Now().UTC().Add(-time.Hour), "human"))
+	typed := time.Now().UTC().Add(-time.Hour).Truncate(time.Millisecond)
+	f.transcript(t, stopRunningSID, labelledTurn(typed.Add(-time.Hour), "human")+labelledTurn(typed, "human"))
 	if _, err := f.run(t, tgtAlpha.handle); err != nil {
 		t.Fatalf("stop: %v", err)
 	}
@@ -339,7 +340,7 @@ func TestStopContinuedSessionSavesTheCheckpointUnderTheRunningID(t *testing.T) {
 	if err != nil {
 		t.Fatalf("no session state under the running id: %v", err)
 	}
-	if st.Checkpoint == nil || st.Checkpoint.LastPersonAt == nil {
+	if st.Checkpoint == nil || st.Checkpoint.LastPersonAt == nil || !st.Checkpoint.LastPersonAt.Equal(typed) {
 		t.Errorf("the checkpoint is %+v, want the person's turn", st.Checkpoint)
 	}
 	if _, err := workspace.ReadSessionState(f.root, tgtAlpha.sessionID); err == nil {
