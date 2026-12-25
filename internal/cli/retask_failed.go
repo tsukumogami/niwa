@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"path/filepath"
 	"strconv"
 	"strings"
 
@@ -34,7 +33,7 @@ func (r *retaskRun) wakesFailed() bool { return r.c.Kind == retaskCallerCLI }
 // failedNotWoken is the detail of the refusal of a failed job for a caller
 // that doesn't wake one.
 func failedNotWoken(sessionID string) string {
-	return fmt.Sprintf("the job state of session %s doesn't read as idle", sessionID)
+	return fmt.Sprintf("the job state of session %s reads failed, and niwa wakes such a session only for a niwa retask somebody runs", sessionID)
 }
 
 // checkFailed is the last check before the wake of a worker whose job state,
@@ -49,8 +48,7 @@ func (r *retaskRun) checkFailed(state string) (retaskResult, error) {
 	if !r.wakesFailed() {
 		return r.refuse(retaskStateUnknown, "%s%s", failedNotWoken(v.SessionID), r.stoppedSuffix())
 	}
-	// The records are beside the job entries, in the same Claude Code home.
-	pid, err := sessionRecordedProcess(filepath.Join(filepath.Dir(r.jobsDir), "sessions"), v.ShortID, v.SessionID, v.running())
+	pid, err := sessionRecordedProcess(statusRecordsDirBeside(r.jobsDir), v.ShortID, v.SessionID, v.running())
 	if err != nil {
 		return r.refuse(retaskStateUnknown, "the job state of session %s reads failed, and retask can't tell whether a process of it is still running: %v; a wake would start a copy of a running session, so retask didn't wake it%s", v.SessionID, err, r.stoppedSuffix())
 	}
@@ -103,6 +101,10 @@ func sessionRecordedProcess(sessionsDir, shortID string, sessionIDs ...string) (
 // makes before it stops or wakes anything, in retask's order, and each of them
 // only reads. A worker in the middle of a turn counts as one retask takes,
 // since it does once the turn ends. The caller holds the instance's lock.
+//
+// It leaves out two checks: the delivery's Accepts, which takes the command in
+// every state classify returns, and the one of the launch's recorded
+// directories, which resolving t already made.
 func retaskWouldTake(ctx context.Context, t workerTarget, arg string, rows []removalpass.ClaudeSessionRow) error {
 	v, err := retaskViewFor(t, arg)
 	if err != nil {

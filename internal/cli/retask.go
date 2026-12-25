@@ -1107,6 +1107,9 @@ func retaskCore(ctx context.Context, v workerView, c retaskCaller) (res retaskRe
 	if release != nil {
 		defer release()
 	}
+	// resume names retask only for a worker the checks from here to (4b) pass
+	// for the command, and runs them through retaskWouldTake: a check added
+	// here for the command goes there too.
 	if res, err := r.rereadUnderLock(); err != nil {
 		return res, err
 	}
@@ -1746,7 +1749,8 @@ func (r *retaskRun) classify(rows []removalpass.ClaudeSessionRow) (workerSnapsho
 	// A job it recorded failed, with none, is what a crash of the host leaves,
 	// and only niwa retask itself wakes one (retask_failed.go).
 	failed := obs.JobFailed && !obs.LiveProcess
-	stopped := (obs.JobStopped || failed && r.wakesFailed()) && !obs.LiveProcess
+	wakeFailed := failed && r.wakesFailed()
+	stopped := obs.JobStopped && !obs.LiveProcess || wakeFailed
 
 	// The transcript's open calls before any stop: label evidence, and the
 	// way an open AskUserQuestion or ExitPlanMode call shows a live worker is
@@ -1760,7 +1764,7 @@ func (r *retaskRun) classify(rows []removalpass.ClaudeSessionRow) (workerSnapsho
 	}
 
 	waiting, busy := turnOf(obs, r.pending)
-	if failed && r.wakesFailed() {
+	if wakeFailed {
 		// The job state still says what the crash interrupted, and no process
 		// is left to be doing it.
 		busy = false
@@ -1777,6 +1781,9 @@ func (r *retaskRun) classify(rows []removalpass.ClaudeSessionRow) (workerSnapsho
 		return fail(retaskStateUnknown, "Claude Code reports session %s as %s, which retask doesn't act on", v.SessionID, strconv.Quote(removalpass.SanitizeRemovalGateText(obs.Row.Status, 40)))
 	case activityAwaitingInput, activityAttached, activityBusy, activityIdle:
 	default:
+		if failed && !wakeFailed {
+			return fail(retaskStateUnknown, "%s", failedNotWoken(v.SessionID))
+		}
 		if !stopped {
 			return fail(retaskStateUnknown, "the job state of session %s doesn't read as idle", v.SessionID)
 		}
@@ -1806,7 +1813,7 @@ func (r *retaskRun) classify(rows []removalpass.ClaudeSessionRow) (workerSnapsho
 		snap.State = stoppedWithEntry
 	}
 
-	if failed && snap.State == stoppedWithEntry && !r.wakesFailed() {
+	if failed && snap.State == stoppedWithEntry && !wakeFailed {
 		return fail(retaskStateUnknown, "%s", failedNotWoken(v.SessionID))
 	}
 
@@ -2002,8 +2009,10 @@ func (r *retaskRun) finalReread() (map[string]bool, retaskResult, error) {
 			return nil, res, ferr
 		}
 	}
-	// Last, so the look for a running process is as close to the wake as it
-	// can be.
+	// Last of these reads, so little time passes between the look for a
+	// running process and the wake. The notice, the standing-stop check and the
+	// ledger write still come after it, and a process that starts meanwhile
+	// isn't seen.
 	if res, err := r.checkFailed(js.State); err != nil {
 		return nil, res, err
 	}

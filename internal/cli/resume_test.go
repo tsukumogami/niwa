@@ -805,7 +805,7 @@ func TestResumeRunningRefusalNamesRetask(t *testing.T) {
 	if err == nil {
 		t.Fatal("resume succeeded on a running worker")
 	}
-	for _, w := range []string{"still running", "niwa sessions rs+work-0123abcd --last-message", "niwa retask"} {
+	for _, w := range []string{"still running", "niwa sessions rs+work-0123abcd --last-message", "with niwa retask rs+work-0123abcd <prompt> once its turn ends"} {
 		if !strings.Contains(err.Error(), w) {
 			t.Errorf("refusal lacks %q: %v", w, err)
 		}

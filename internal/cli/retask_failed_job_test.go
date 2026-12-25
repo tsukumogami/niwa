@@ -125,7 +125,7 @@ func TestNoWakeWhenTheJobFailsLate(t *testing.T) {
 			return nil
 		},
 	})
-	if err == nil || !strings.Contains(err.Error(), "doesn't read as idle") {
+	if err == nil || !strings.Contains(err.Error(), "only for a niwa retask somebody runs") {
 		t.Errorf("err = %v, want the refusal of a failed job", err)
 	}
 	rf.assertNoAction(t)

@@ -46,7 +46,13 @@ func statusRecordsDirFor(home string) string {
 	if root == "" {
 		return ""
 	}
-	return filepath.Join(filepath.Dir(root), "sessions")
+	return statusRecordsDirBeside(root)
+}
+
+// statusRecordsDirBeside is the status record directory of the Claude Code
+// home whose jobs root is jobsRoot.
+func statusRecordsDirBeside(jobsRoot string) string {
+	return filepath.Join(filepath.Dir(jobsRoot), "sessions")
 }
 
 // sessionLive reports whether the session identified by sessionID still exists
