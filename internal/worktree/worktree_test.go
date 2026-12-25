@@ -522,8 +522,13 @@ func TestDestroySession_DirtyGuard(t *testing.T) {
 		if err := os.WriteFile(theirs, []byte("theirs"), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		t.Cleanup(mounts.SetListForTest(func() ([]string, error) { return []string{"/", filepath.Dir(theirs)}, nil }))
-		_, err := DestroySession(context.Background(), root, sid, false /* force */, StdGitInvoker{}, DiscardingGitWorktreeRemover{Git: StdGitInvoker{}})
+		// The system lists a mount with no link in its path.
+		point, err := filepath.EvalSymlinks(filepath.Dir(theirs))
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(mounts.SetListForTest(func() ([]string, error) { return []string{"/", point}, nil }))
+		_, err = DestroySession(context.Background(), root, sid, false /* force */, StdGitInvoker{}, DiscardingGitWorktreeRemover{Git: StdGitInvoker{}})
 		if err == nil || !strings.Contains(err.Error(), "/disk first: it is a mount point") || strings.Contains(err.Error(), "--force") {
 			t.Fatalf("got %v; want the mount point named and no --force", err)
 		}
