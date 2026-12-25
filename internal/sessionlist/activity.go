@@ -137,10 +137,12 @@ func ScanSessionTranscript(c Candidate) (activity.Result, bool) {
 // an entry.
 //
 // The person's activity also says how late a person may have been active in an
-// entry it doesn't count (Activity.MaybeAt), a checkpoint's answer included.
+// entry it doesn't count (Activity.MaybeAt), a checkpoint's answer included,
+// and, for an ambiguous claim, when the turn in doubt was (Activity.DoubtAt).
 func ResolveActivity(res activity.Result, now time.Time, st workspace.SessionState, known bool) (person, unattributed activity.Activity) {
 	person, unattributed = countedActivity(res, now, st, known)
 	person.MaybeAt = activity.MaybeNewer(res, person, now, ActivityLedger(st)...)
+	person.DoubtAt = activity.LatestDoubt(res, person, now, ActivityLedger(st)...)
 	return person, unattributed
 }
 
