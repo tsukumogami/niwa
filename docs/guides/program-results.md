@@ -2671,7 +2671,7 @@ the state words `niwa retask` already prints in its refusal line, unchanged.
 | `removal-gate` | cleanup | The workspace's before-removal gate refused, or its setting couldn't be read |
 | `unpushed-work` | cleanup, destroy | The instance holds unpushed work or work the removal rule keeps it for; the refusal's `losses` lists it; for cleanup, its `detail` also names `niwa cleanup --discard-unpushed <target>` as what a session above the worker in its dispatch lineage, or a person from a terminal outside any agent session, runs to let the work go |
 | `check-failed` | cleanup, destroy | No item is held, but a check couldn't run, so the instance was kept; the refusal's `removal_answer` is `could-not-check` and its `checks` lists each check that couldn't run. Run the command again |
-| `cleanup-incomplete` | cleanup | A removal step failed partway through, or a linked worktree moved aside for Claude Code's removal of the session, by this cleanup or an earlier one, couldn't be moved or put back, or its journal can't be trusted; the refusal's `records` says what happened to each record, its `detail` names any worktree not back at both its paths, and under `--discard-unpushed`, once the instance's removal has started, its `losses` names the work the scan found |
+| `cleanup-incomplete` | cleanup | Something is mounted in the instance, or niwa couldn't tell or couldn't begin the removal, and nothing was removed; a removal step failed partway through; or a linked worktree moved aside for Claude Code's removal of the session, by this cleanup or an earlier one, couldn't be moved or put back, or its journal can't be trusted; the refusal's `records` says what happened to each record, its `detail` names any worktree not back at both its paths, and under `--discard-unpushed`, once the instance's removal has started, its `losses` names the work the scan found |
 | `inside-instance` | retire, kept clear | `niwa retire` was run from a reap's on-reap command, or with its working directory, or the working directory of a process it runs under, inside the instance it would remove. `niwa kept clear` was run from a dispatched session or a reap's on-reap command, or under a process whose working directory is inside an instance of the workspace, or niwa couldn't tell |
 | `not-over` | retire | The over command's last answer for the unit was not over, and `--override-not-over` wasn't given |
 | `no-terminal` | retire, kept clear | `--override-not-over`, or `niwa kept clear` of an entry not yet due, needs a person to type a confirmation code, and niwa has no controlling terminal to ask on |
@@ -2766,7 +2766,7 @@ words. Which one isn't part of the contract.
 
 ## Removal answers by reason
 
-A refusal that keeps an instance carries `removal_answer` (see [niwa.refusal/v1](#niwarefusalv1)). This table gives the answer each reason that keeps an instance stands for. `held` means named items are held; `could-not-check` means a named check couldn't run, so nothing was found and a retry is the way out. The answer of `removal-gate` depends on the case: `held` when the gate refused with a reason, `could-not-check` when it timed out, wasn't started because a secret it lists has no value (the detail names the keys and why), or its setting couldn't be read. So does the answer of `state-unknown`: `held` when cleanup's check of the session's job directory found a link or a directory other accounts can write to, and `could-not-check` when a check couldn't finish. A path that holds no instance state carries no answer, since nothing was found there.
+A refusal that keeps an instance carries `removal_answer` (see [niwa.refusal/v1](#niwarefusalv1)). This table gives the answer each reason that keeps an instance stands for. `held` means named items are held; `could-not-check` means a named check couldn't run, so nothing was found and a retry is the way out. The answer of `removal-gate` depends on the case: `held` when the gate refused with a reason, `could-not-check` when it timed out, wasn't started because a secret it lists has no value (the detail names the keys and why), or its setting couldn't be read. So does the answer of `state-unknown`: `held` when cleanup's check of the session's job directory found a link or a directory other accounts can write to, and `could-not-check` when a check couldn't finish. The answer of `cleanup-incomplete` is `held` when cleanup found something mounted in the instance before it removed anything, and `could-not-check` otherwise. A path that holds no instance state carries no answer, since nothing was found there.
 
 | Reason | Answer |
 |---|---|
@@ -2777,7 +2777,7 @@ A refusal that keeps an instance carries `removal_answer` (see [niwa.refusal/v1]
 | `unpushed-work` | `held` |
 | `check-failed` | `could-not-check` |
 | `concurrency` | `could-not-check` |
-| `cleanup-incomplete` | `could-not-check` |
+| `cleanup-incomplete` | `held` or `could-not-check` |
 | `removal-record-unwritten` | `could-not-check` |
 | `state-unknown` | `held` or `could-not-check` |
 | `removal-gate` | `held` or `could-not-check` |

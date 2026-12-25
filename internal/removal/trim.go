@@ -214,7 +214,8 @@ func scanTree(ctx context.Context, instance, rel string) (time.Time, string) {
 // .git entry or a git directory anywhere in the tree ("a repository at
 // <path>"), at a directory on another device ("another filesystem at
 // <path>"), and at anything that changed under it, keeping the rest of the
-// tree. A stop is returned as a *WalkStop.
+// tree. A stop is returned as a *WalkStop, and so is a mount point in the
+// tree. A list of mounts that can't be read is a *VetError. Both keep all of it.
 func TrimTree(instance, rel string) error {
 	rel, err := cleanRel(strings.TrimSuffix(filepath.ToSlash(rel), "/"))
 	if err != nil {

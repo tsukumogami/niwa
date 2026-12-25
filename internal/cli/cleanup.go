@@ -514,7 +514,11 @@ func cleanupSession(ctx context.Context, c sessionlist.Candidate, target string,
 	// do: the unpushed-work scan can't see a moved worktree.
 	if onDisk {
 		unfinished := func(err error) (cleanupResult, error) {
-			return early("what an earlier run left in the instance has to be settled first", cleanupRefuseWith(target, cleanupIncomplete, err.Error(), cleanupVerbFound, nil, cleanupUntouchedRecords(cleanupNotAttempted)))
+			refusal := cleanupRefuseWith(target, cleanupIncomplete, err.Error(), cleanupVerbFound, nil, cleanupUntouchedRecords(cleanupNotAttempted))
+			if answer := removalpass.RefusalAnswerOf(err); answer != "" {
+				refusal = removalpass.WithAnswer(refusal, answer)
+			}
+			return early("what an earlier run left in the instance has to be settled first", refusal)
 		}
 		if err := recoverAside(c.InstancePath); err != nil {
 			return unfinished(err)
@@ -1117,8 +1121,9 @@ func cleanupInstance(ctx context.Context, cc *removalpass.ClaudeCalls, c session
 				return cleanupResult{}, b.refusal()
 			}
 			if !b.blocked() {
-				// The flip itself failed: nothing was removed.
-				return cleanupResult{}, removalpass.WithAnswer(cleanupRefuseWith(target, cleanupIncomplete, err.Error(), cleanupVerbFound, nil, cleanupUntouchedRecords(cleanupNotAttempted)), clidoc.AnswerCouldNotCheck)
+				// A mount in the instance, or a flip that failed: nothing was
+				// removed.
+				return cleanupResult{}, removalpass.WithAnswer(cleanupRefuseWith(target, cleanupIncomplete, err.Error(), cleanupVerbFound, nil, cleanupUntouchedRecords(cleanupNotAttempted)), removalpass.RefusalAnswerOf(err))
 			}
 			return cleanupResult{}, err
 		}
