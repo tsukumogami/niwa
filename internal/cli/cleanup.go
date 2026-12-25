@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -541,8 +542,14 @@ func cleanupSession(ctx context.Context, c sessionlist.Candidate, target string,
 
 	plan := cleanupPlan{onDisk: onDisk, discard: discard}
 	others := readCleanupSharing(c)
-	listing := cleanupReadEntry(ctx, c, spec, others, &plan, b)
+	listing, runningID := cleanupReadEntry(ctx, c, spec, others, &plan, b)
+	// Every removal below is of this one session, listed under runningID.
+	ctx = removalpass.WithContinuedRemovalSession(ctx, c.SessionID, runningID)
 	plan.sessionIDs = cleanupSharedCheck(ctx, c, others, listing, b)
+	if runningID != c.SessionID && len(plan.sessionIDs) > 0 {
+		// The gate hears both ids, the recorded one first.
+		plan.sessionIDs = slices.Insert(plan.sessionIDs, 1, runningID)
+	}
 	return cleanupInstance(ctx, cc, c, target, plan, b, errOut)
 }
 
@@ -607,7 +614,16 @@ func (s cleanupSharing) names(session string) bool {
 // named as not checked otherwise. It returns the session listing it read, so
 // the check of the other sessions recorded for the instance looks them up in
 // the same one; nil when it read none.
-func cleanupReadEntry(ctx context.Context, c sessionlist.Candidate, spec agentplan.LaunchSpec, others cleanupSharing, plan *cleanupPlan, b *cleanupBlockers) (listing *cleanupListing) {
+//
+// It also returns the id the session runs under, as far as niwa can tie it.
+// That is c's recorded id unless Claude Code continued the session under a new
+// one (stopRunningID), and the row, when there is one, is matched by it. The job record and the job directory stay
+// under the recorded id. An id that can't be tied to the recorded one is
+// another session's, and refused as one. So is any row under the short id once
+// the job record is gone, as after a removal that stopped part way: nothing
+// else names the running id.
+func cleanupReadEntry(ctx context.Context, c sessionlist.Candidate, spec agentplan.LaunchSpec, others cleanupSharing, plan *cleanupPlan, b *cleanupBlockers) (listing *cleanupListing, runningID string) {
+	runningID = c.SessionID
 	jobsDir := removal.RecordStoreRoot(spec.Records, enginebase.HomeDir(), os.Getenv)
 	running := func(row removalpass.ClaudeSessionRow) {
 		b.running = true
@@ -622,15 +638,16 @@ func cleanupReadEntry(ctx context.Context, c sessionlist.Candidate, spec agentpl
 		if err != nil {
 			b.refuse(retaskStateUnknown, "Claude Code's session listing couldn't be read, so niwa can't tell whether session %s is still running; %s", c.SessionID, cleanupRunAgain)
 			b.skip("Claude Code's session listing couldn't be read", cleanupCheckListed, cleanupCheckJobDir)
-			return listing
+			return listing, runningID
 		}
+		runningID = stopRunningID(rows, c)
 		plan.unplaced = removalpass.UnplacedRunningSession(rows, c.InstancePath)
 		js := jobStateRead{Err: errors.New("the home directory can't be resolved")}
 		if jobsDir != "" {
 			js.State, js.Err = readJobStateChecked(jobsDir, c.SessionID)
 		}
 		obs := observeWorker(rows, js, workspace.SessionMapping{
-			SessionID:    c.SessionID,
+			SessionID:    runningID,
 			Handle:       c.ShortID,
 			InstancePath: c.InstancePath,
 		})
@@ -654,9 +671,9 @@ func cleanupReadEntry(ctx context.Context, c sessionlist.Candidate, spec agentpl
 		case c.ShortID != "" && obs.SharedShortID:
 			b.refuse(stopShortIDShared, "Claude Code lists short id %s for another session too, so Claude Code's removal by that short id could remove that one; a person removes the session's entry in Claude Code, then %s", c.ShortID, cleanupRunAgain)
 		case obs.Listed && c.ShortID == "":
-			b.refuse(retaskStateUnknown, "no session record holds a short id for session %s, so niwa has nothing to remove its entry by; a person removes it in Claude Code, then %s", c.SessionID, cleanupRunAgain)
+			b.refuse(retaskStateUnknown, "no session record holds a short id for session %s, so niwa has nothing to remove its entry by; a person removes it in Claude Code, then %s", runningID, cleanupRunAgain)
 		case obs.Listed && !obs.ShortIDMatches:
-			b.refuse(retaskStateUnknown, "Claude Code lists session %s under another short id than %s; a person removes its entry in Claude Code, then %s", c.SessionID, c.ShortID, cleanupRunAgain)
+			b.refuse(retaskStateUnknown, "Claude Code lists session %s under another short id than %s; a person removes its entry in Claude Code, then %s", runningID, c.ShortID, cleanupRunAgain)
 		case obs.Listed:
 			plan.removeEntry = true
 			unremovable = false
@@ -696,7 +713,7 @@ func cleanupReadEntry(ctx context.Context, c sessionlist.Candidate, spec agentpl
 	default:
 		b.refuse(retaskStateUnknown, "the session's agent declares no way to tell whether a session is still running; once nobody needs the session, a person runs niwa destroy %s", shellToken(c.InstanceName))
 	}
-	return listing
+	return listing, runningID
 }
 
 // cleanupListing is one read of Claude Code's session listing: its rows, or
@@ -1372,7 +1389,8 @@ func cleanupClaudeRm(ctx context.Context, c sessionlist.Candidate, target string
 		}
 	}
 
-	_, rmErr := removalpass.RemoveClaudeSessionFunc(removalpass.WithRemovalSession(ctx, c.SessionID), c.ShortID)
+	// ctx names the session, by its recorded and its running id.
+	_, rmErr := removalpass.RemoveClaudeSessionFunc(ctx, c.ShortID)
 	// A worker can leave read-only directories in its job directory (a Go
 	// module cache, a copied plugin cache), and claude rm then can't delete
 	// it. The job directory is vetted again as this session's own, its
@@ -1385,7 +1403,7 @@ func cleanupClaudeRm(ctx context.Context, c sessionlist.Candidate, target string
 	if rmErr != nil && !errors.As(rmErr, &left) && ctx.Err() == nil {
 		made, writableErr = cleanupOwnerWritable(ctx, c.SessionID, c.ShortID)
 		if writableErr == nil && made > 0 {
-			_, rmErr = removalpass.RemoveClaudeSessionFunc(removalpass.WithRemovalSession(ctx, c.SessionID), c.ShortID)
+			_, rmErr = removalpass.RemoveClaudeSessionFunc(ctx, c.ShortID)
 		}
 	}
 	if errors.As(rmErr, &left) {

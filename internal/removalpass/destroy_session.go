@@ -188,19 +188,42 @@ func ClaudeCallsFrom(ctx context.Context) *ClaudeCalls {
 
 type removalSessionKey struct{}
 
+// removalSession is the session a removal is for: the id niwa recorded for it,
+// which its job directory and job record keep, and the id Claude Code lists it
+// under. They differ only for a session Claude Code continued under a new id.
+type removalSession struct{ recorded, running string }
+
 // WithRemovalSession returns ctx naming sessionID, the full session id of
 // the session the caller chose to pass to claude rm under its short id.
 // RealRemoveClaudeSession refuses a call whose context names none, and one
 // whose fresh listing holds the short id under another full id.
 func WithRemovalSession(ctx context.Context, sessionID string) context.Context {
-	return context.WithValue(ctx, removalSessionKey{}, sessionID)
+	return WithContinuedRemovalSession(ctx, sessionID, sessionID)
 }
 
-// RemovalSessionFrom returns the full session id ctx names, empty when
-// none.
+// WithContinuedRemovalSession is WithRemovalSession for a session Claude Code
+// may list under another id than the recorded one: running, which the caller
+// has tied to recorded (ResumedRunningID). The fresh listing has to hold the
+// short id under running. The job directory is looked up under recorded, and
+// JobDirFinisher keeps it while either id is listed.
+func WithContinuedRemovalSession(ctx context.Context, recorded, running string) context.Context {
+	return context.WithValue(ctx, removalSessionKey{}, removalSession{recorded: recorded, running: running})
+}
+
+// RemovalSessionFrom returns the full session id ctx names, the recorded one,
+// empty when none.
 func RemovalSessionFrom(ctx context.Context) string {
-	id, _ := ctx.Value(removalSessionKey{}).(string)
-	return id
+	s, _ := ctx.Value(removalSessionKey{}).(removalSession)
+	return s.recorded
+}
+
+// runningSessionFrom returns the id Claude Code lists the session recorded as
+// sessionID under: the running id ctx names for it, else sessionID itself.
+func runningSessionFrom(ctx context.Context, sessionID string) string {
+	if s, _ := ctx.Value(removalSessionKey{}).(removalSession); s.recorded == sessionID && s.running != "" {
+		return s.running
+	}
+	return sessionID
 }
 
 // NewClaudeEnvFunc resolves the claude environment for destroy and retask.
@@ -325,7 +348,8 @@ func DecodeClaudeRows(out []byte) ([]ClaudeSessionRow, error) {
 // ClaudeCalls on ctx. Right before the call it lists Claude Code's sessions
 // again and refuses a session that now reads running, one the listing no
 // longer holds or holds more than once under id, one it holds under a full
-// session id other than the one ctx names (WithRemovalSession), a call
+// session id other than the one ctx names (WithRemovalSession, or the
+// running id of WithContinuedRemovalSession), a call
 // whose ctx names none, and any listing that can't be read, since an
 // earlier listing can be stale by then (destroy's waits on its
 // confirmation prompt). It then vets the session's own job
@@ -355,14 +379,14 @@ func RealRemoveClaudeSession(ctx context.Context, id string) (string, error) {
 	if cc.JobsErr != nil {
 		return "", cc.JobsErr
 	}
-	row, err := StoppedSessionRow(ctx, id)
-	if err != nil {
+	if _, err := StoppedSessionRow(ctx, id); err != nil {
 		return "", err
 	}
-	// The job directory is found by the full session id, the id the rule's
-	// walk uses; the vet then checks that the path the short id claude rm
-	// takes names that same directory.
-	if err := cc.Vet(ctx, row.SessionID, id); err != nil {
+	// The job directory is found by the recorded session id, the id the
+	// rule's walk uses, whatever id the row has; the vet then checks that the
+	// path the short id claude rm takes names that same directory.
+	recorded := RemovalSessionFrom(ctx)
+	if err := cc.Vet(ctx, recorded, id); err != nil {
 		return "", err
 	}
 	callCtx := ctx
@@ -380,7 +404,7 @@ func RealRemoveClaudeSession(ctx context.Context, id string) (string, error) {
 		}
 		return string(out), fmt.Errorf("Claude Code's removal of session %s: %s", id, msg)
 	}
-	if err := jobDirLeft(callCtx, cc.JobsRoot, row); err != nil {
+	if err := jobDirLeft(callCtx, cc.JobsRoot, ClaudeSessionRow{ID: id, SessionID: recorded}); err != nil {
 		// Without Claude Code's output: it says removed, and a caller that
 		// prints its first line would leave out the directory err names.
 		return "", err
@@ -392,12 +416,13 @@ func RealRemoveClaudeSession(ctx context.Context, id string) (string, error) {
 // and returns the one row listed under id, refusing when ctx names no full
 // session id, the listing can't be read, holds no row or more than one
 // under id, the row reads running, or the row's full session id isn't the
-// one ctx names.
+// one ctx names: the running one, for a session continued under a new id.
 func StoppedSessionRow(ctx context.Context, id string) (ClaudeSessionRow, error) {
 	want := RemovalSessionFrom(ctx)
 	if want == "" {
 		return ClaudeSessionRow{}, fmt.Errorf("Claude session %s: no full session id was given for its removal", id)
 	}
+	want = runningSessionFrom(ctx, want)
 	rows, err := ListClaudeSessionsFunc(ctx)
 	if err != nil {
 		return ClaudeSessionRow{}, &ClaudeRemovalRefusal{
