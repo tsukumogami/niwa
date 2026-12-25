@@ -1853,6 +1853,16 @@ its setter or its attribution says agent: an agent that switches itself to
 auto still reads interactive when the command says someone's there, so the
 answer stands.
 
+**When `niwa mode set` asks.** After it records a switch, `niwa mode set` asks
+the command once about that session, with `dialog` `null` and the new record in
+the request, so a store behind the command learns of the switch at once rather
+than at the next question. It uses nothing from the answer. It asks after a
+switch that changed nothing too, so the same switch again is the retry. A
+command that can't answer is one warning on standard error, and the switch and
+the exit code stay as they were. When an agent makes the switch, a command
+whose table lists `env` or `secrets` isn't asked; the store then learns at the
+next question.
+
 A pass that asks about a dialog keeps the last answer in the session's kept
 state. One about a [stop](#stopped-and-stalled-sessions) isn't kept there: a decision
 line written for the stop carries the answer it was made on.

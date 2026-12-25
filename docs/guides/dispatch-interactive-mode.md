@@ -121,7 +121,9 @@ record in the launch store. It leaves the variable, the launch record and the
 saved settings as they were, so retask and resume still accept the worker, and
 it doesn't wake the session. `niwa sessions <target>` shows the mode niwa
 recorded, who it recorded as setting it and how, beside the session's wait.
-Like the mark, the record grants no authority.
+Like the mark, the record grants no authority. A workspace with a
+[mode command](session-watcher.md#the-mode-command) has it asked once after each
+switch, so a store behind it learns of the change at once.
 
 ## Who records a mode change
 

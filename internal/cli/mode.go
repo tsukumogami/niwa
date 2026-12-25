@@ -89,6 +89,14 @@ happen under the record's lock, and a lock not taken within five seconds is
 refused with concurrency. The session isn't woken and nothing is added to its
 transcript.
 
+A workspace with a mode command, [session.answers.mode], has it asked once
+after the record is read or written, so the store behind it learns of the
+switch now and not at niwa's next question. That includes a switch that
+changed nothing, so running the same one again retries. A command that can't
+answer is one warning on standard error; the switch stands and the exit code
+is the same. An agent's switch leaves out a command whose table lists env or
+secrets, since the command would run with values the agent may not hold.
+
 --json prints one niwa.mode/v1 document, or a niwa.refusal/v1 document on a
 refusal.`,
 		Args: usageArgs(cobra.ExactArgs(1)),
@@ -350,6 +358,9 @@ func recordMode(ctx context.Context, out io.Writer, jsonOut bool, root string, c
 		fact = sessionlist.StateModeFact(st.Mode)
 	}
 	refreshActivityCheckpoint(ctx, c, os.Stderr)
+
+	// Asked last, so a slow command holds up neither the record nor its output.
+	defer tellModeCommand(c, by, os.Stderr)
 
 	session := sessionlist.Identity(c)
 	if jsonOut {
