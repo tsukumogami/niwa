@@ -98,10 +98,11 @@ func sessionRecordedProcess(sessionsDir, shortID string, sessionIDs ...string) (
 	return 0, nil
 }
 
-// retaskWouldTake is nil when niwa retask would wake the stopped worker t
-// names, listed in rows, and otherwise retask's refusal. It runs the checks
-// retask makes before it wakes a stopped worker, in retask's order, and each
-// of them only reads. The caller holds the instance's lock.
+// retaskWouldTake is nil when niwa retask would take the worker t names,
+// listed in rows, and otherwise retask's refusal. It runs the checks retask
+// makes before it stops or wakes anything, in retask's order, and each of them
+// only reads. A worker in the middle of a turn counts as one retask takes,
+// since it does once the turn ends. The caller holds the instance's lock.
 func retaskWouldTake(ctx context.Context, t workerTarget, arg string, rows []removalpass.ClaudeSessionRow) error {
 	v, err := retaskViewFor(t, arg)
 	if err != nil {
@@ -129,6 +130,9 @@ func retaskWouldTake(ctx context.Context, t workerTarget, arg string, rows []rem
 	if _, err := r.checkSavedModel(snap.Options); err != nil {
 		return err
 	}
+	if snap.State != stoppedWithEntry {
+		return nil
+	}
 	js, err := readJobStateChecked(r.jobsDir, v.SessionID)
 	if err != nil {
 		_, err = r.refuse(retaskStateUnknown, "the job state of session %s can't be used: %v", v.SessionID, err)
@@ -138,12 +142,12 @@ func retaskWouldTake(ctx context.Context, t workerTarget, arg string, rows []rem
 	return err
 }
 
-// resumeNorRetask is resume's refusal of a stopped worker whose job entry is
-// still listed and that niwa retask refuses too, with refusal. It carries
-// retask's reason and sends nobody to retask.
-func resumeNorRetask(arg, sessionID string, refusal error) error {
+// resumeNorRetask is resume's refusal, for the reason own, of a listed worker
+// that niwa retask refuses too, with refusal. It carries retask's reason and
+// sends nobody to retask.
+func resumeNorRetask(arg, own string, refusal error) error {
 	text := func(why string) string {
-		return fmt.Sprintf("Claude Code still lists the job entry of session %s, which is stopped, and a resume would start a copy of it. niwa retask doesn't take the session as it is now either: %s", sessionID, why)
+		return fmt.Sprintf("%s. niwa retask doesn't take the session as it is now either: %s", own, why)
 	}
 	out := &workerRefusal{Verb: verbResume, Target: arg, Detail: text(refusal.Error())}
 	var wr *workerRefusal

@@ -585,15 +585,18 @@ func runResume(cmd *cobra.Command, args []string) error {
 			continue
 		}
 		if r.Running() {
-			// Retask takes a live worker only when its state reads as one it
-			// acts on, so one that reads failed, say, isn't sent there.
-			js, jsErr := readJobStateChecked(removal.RecordStoreRoot(spec.Records, home, os.Getenv), rec.SessionID)
-			if jsErr == nil && activityOf(r, jobActivityFromState(js)) == activityUnrecognized {
-				return refuse(resumeRefusal(verbResume, arg, "%s, and its job state doesn't read as idle, so niwa retask doesn't take it as it is now either; read what it said last with niwa sessions %s --last-message",
-					removalpass.RunningSessionReason(r, workspace.SessionMapping{SessionID: rec.SessionID, SessionName: rec.SessionName}), shellToken(arg)))
+			// A worker retask refuses as it is now isn't sent there: one whose
+			// job state can't be read or reads failed, say, or one on hold.
+			reason := removalpass.RunningSessionReason(r, workspace.SessionMapping{SessionID: rec.SessionID, SessionName: rec.SessionName})
+			lastMessage := fmt.Sprintf("read what it said last with niwa sessions %s --last-message", shellToken(arg))
+			if !present {
+				return refuse(resumeRefusal(verbResume, arg, "%s, and its instance is gone; %s", reason, lastMessage))
 			}
-			return refuse(resumeRefusal(verbResume, arg, "%s; hand it its next task with niwa retask %s <prompt> once its turn ends, or read what it said last with niwa sessions %s --last-message",
-				removalpass.RunningSessionReason(r, workspace.SessionMapping{SessionID: rec.SessionID, SessionName: rec.SessionName}), shellToken(arg), shellToken(arg)))
+			if err := retaskWouldTake(cmd.Context(), t, arg, rows); err != nil {
+				return refuse(resumeNorRetask(arg, reason+"; "+lastMessage, err))
+			}
+			return refuse(resumeRefusal(verbResume, arg, "%s; hand it its next task with niwa retask %s <prompt> once its turn ends, or %s",
+				reason, shellToken(arg), lastMessage))
 		}
 		// Claude Code still lists the stopped session's job entry and keeps
 		// its launch options with it, so a resume that passes flags of its
@@ -603,7 +606,7 @@ func runResume(cmd *cobra.Command, args []string) error {
 		// it restores the instance and launches into it.
 		if present {
 			if err := retaskWouldTake(cmd.Context(), t, arg, rows); err != nil {
-				return refuse(resumeNorRetask(arg, rec.SessionID, err))
+				return refuse(resumeNorRetask(arg, fmt.Sprintf("Claude Code still lists the job entry of session %s, which is stopped, and a resume would start a copy of it", rec.SessionID), err))
 			}
 			return refuse(resumeRefusal(verbResume, arg,
 				"Claude Code still lists the job entry of session %s, which is stopped, and a resume would start a copy of it; hand it its next task in the same session with niwa retask %s <prompt>",

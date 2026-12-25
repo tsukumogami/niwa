@@ -2213,8 +2213,8 @@ These hold for every refusal. Some details do carry text niwa didn't write:
   state failed quotes that read's error, which can name paths inside the same
   directory, and so do retask's `options-drift` and `woke-with-drift` when
   the options Claude Code saved for the session there can't be read.
-- A refusal from resume for a stopped worker that is still listed and that
-  retask wouldn't take either carries retask's reason, with whatever retask's
+- A refusal from resume for a listed worker that retask wouldn't take either
+  carries retask's reason, with whatever retask's
   own refusal can quote.
 - A `losses` entry's `detail`, in cleanup's document and in its
   `unpushed-work` and `cleanup-incomplete` refusals, quotes names from the

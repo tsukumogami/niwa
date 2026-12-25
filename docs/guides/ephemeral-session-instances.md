@@ -3635,12 +3635,11 @@ stopped background session's launch options with its job and starts a copy
 when a resume passes flags of its own, so resume refuses such a worker
 instead of starting a copy, and names `niwa retask`. It names it only when
 retask would take the worker as it is then: resume runs the checks retask
-makes before it wakes a stopped worker, and when one of them refuses, the
+makes before it stops or wakes a worker, and when one of them refuses, the
 refusal gives retask's reason instead. A worker that is still
-running is refused too, with a pointer to `niwa retask` once its turn ends
-and to `niwa sessions <target> --last-message`, which prints what it said
-last. When a running worker's job state isn't one retask acts on, `failed`
-for one, the refusal says so and points to the last message alone. One that
+running is refused too, with a pointer to `niwa retask` once its turn ends,
+under the same rule, and to `niwa sessions <target> --last-message`, which
+prints what it said last. One that
 another program has open is refused `open-elsewhere`; close it in that
 program, then resume again.
 
@@ -3956,7 +3955,8 @@ in place too, whatever its last turn was doing. That is what a crash of the
 host leaves: every session that ran there is still listed, with its job entry
 and saved options, and reads `failed`. Only a `niwa retask` somebody runs wakes
 such a worker. The wakes niwa makes by itself (the session watcher's, `niwa
-wake`'s and a `niwa watch` review's among them) leave it alone.
+wake`'s and a `niwa watch` review's among them) leave it alone, and so does a
+follow-up sent to a review with `niwa retask`.
 
 `failed` alone doesn't show that nothing runs the session, since a live one can
 read `failed` as well. So right before that wake, retask reads the record

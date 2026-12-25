@@ -95,7 +95,7 @@ func TestRetaskRefusesALiveFailedJob(t *testing.T) {
 // TestOnlyTheCommandWakesAFailedJob: no caller that acts by itself wakes one,
 // whatever the job was doing.
 func TestOnlyTheCommandWakesAFailedJob(t *testing.T) {
-	for _, kind := range []string{retaskCallerWatch, retaskCallerObserve, retaskCallerWake} {
+	for _, kind := range []string{retaskCallerWatch, retaskCallerObserve, retaskCallerWake, retaskCallerAuthorityChange, retaskCallerReviewFollowup} {
 		for _, tempo := range []string{"idle", "active", "blocked"} {
 			t.Run(kind+" "+tempo, func(t *testing.T) {
 				rf := newRetaskFixture(t, func(rf *retaskFixture, s *retaskSetup) {
@@ -213,8 +213,8 @@ func TestRetaskLooksForAProcessOfAFailedJob(t *testing.T) {
 	}
 }
 
-// TestResumeNamesRetaskOnlyWhereItTakesTheSession: for a stopped worker whose
-// job entry is listed, resume sends the caller to retask when retask wakes it
+// TestResumeNamesRetaskOnlyWhereItTakesTheSession: for a listed worker,
+// stopped or running, resume sends the caller to retask when retask takes it
 // and otherwise gives retask's reason.
 func TestResumeNamesRetaskOnlyWhereItTakesTheSession(t *testing.T) {
 	for _, c := range []struct {
@@ -238,6 +238,22 @@ func TestResumeNamesRetaskOnlyWhereItTakesTheSession(t *testing.T) {
 		}},
 		{name: "a build that forks", mod: stoppedInPlace, after: func(t *testing.T, rf *retaskFixture) {
 			setKnob(t, rf, "VERSION", "2.1.300")
+		}},
+		{name: "running", mod: func(*retaskFixture, *retaskSetup) {}, takes: true},
+		{name: "running, failed", mod: func(_ *retaskFixture, s *retaskSetup) { s.Session.State = "failed" }},
+		{name: "running, in a status niwa doesn't know", mod: func(_ *retaskFixture, s *retaskSetup) { s.Session.Status = "napping" }},
+		{name: "running, held for a person", mod: func(*retaskFixture, *retaskSetup) {}, after: func(t *testing.T, rf *retaskFixture) {
+			writeHoldRecord(t, rf.root, resumeTestSessionID, "need the API key", holdTestSetAt)
+		}},
+		{name: "running, with a job state that can't be read", mod: func(*retaskFixture, *retaskSetup) {}, after: func(t *testing.T, rf *retaskFixture) {
+			if err := os.WriteFile(rf.jobStatePath(), []byte("{"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}},
+		{name: "running, with no job state", mod: func(*retaskFixture, *retaskSetup) {}, after: func(t *testing.T, rf *retaskFixture) {
+			if err := os.Remove(rf.jobStatePath()); err != nil {
+				t.Fatal(err)
+			}
 		}},
 	} {
 		t.Run(c.name, func(t *testing.T) {

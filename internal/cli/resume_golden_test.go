@@ -212,7 +212,12 @@ func resumeGoldenCases() []resumeGoldenCase {
 			},
 		},
 		{
-			name: "running-session",
+			name: "running-session", present: true,
+			before: func(t *testing.T, f *resumeFixture) { f.listJob(t, "done", 4242) },
+		},
+		{
+			// The same, with its instance gone, which niwa retask refuses.
+			name: "running-session-instance-gone",
 			before: func(_ *testing.T, f *resumeFixture) {
 				f.sessions = []removalpass.ClaudeSessionRow{{ID: retaskTestShort, SessionID: resumeTestSessionID, PID: 4242}}
 			},
@@ -221,12 +226,12 @@ func resumeGoldenCases() []resumeGoldenCase {
 			// A stopped session whose job entry Claude Code still lists, in
 			// an instance that is there.
 			name: "job-entry-listed", present: true,
-			before: func(t *testing.T, f *resumeFixture) { f.listStoppedJob(t, "stopped") },
+			before: func(t *testing.T, f *resumeFixture) { f.listJob(t, "stopped", 0) },
 		},
 		{
 			// The same, with a job state niwa retask refuses too.
 			name: "job-entry-listed-not-retasked", present: true,
-			before: func(t *testing.T, f *resumeFixture) { f.listStoppedJob(t, "starting") },
+			before: func(t *testing.T, f *resumeFixture) { f.listJob(t, "starting", 0) },
 		},
 		{
 			name: "listing-failed",
@@ -321,11 +326,16 @@ func resumeGoldenCases() []resumeGoldenCase {
 	}
 }
 
-// listStoppedJob lists the recorded session with no process, and writes the
-// session mapping and the job entry, in state, that retask reads for it.
-func (f *resumeFixture) listStoppedJob(t *testing.T, state string) {
+// listJob lists the recorded session, idle in process pid or, with 0, with no
+// process, and writes the session mapping and the job entry, in state, that
+// retask reads for it.
+func (f *resumeFixture) listJob(t *testing.T, state string, pid int) {
 	t.Helper()
-	f.sessions = []removalpass.ClaudeSessionRow{{ID: retaskTestShort, SessionID: resumeTestSessionID, Cwd: f.instancePath()}}
+	row := removalpass.ClaudeSessionRow{ID: retaskTestShort, SessionID: resumeTestSessionID, Cwd: f.instancePath()}
+	if pid > 0 {
+		row.PID, row.Status = pid, "idle"
+	}
+	f.sessions = []removalpass.ClaudeSessionRow{row}
 	rec := f.record()
 	if err := workspace.WriteSessionMapping(f.root, workspace.SessionMapping{
 		SessionID:    resumeTestSessionID,

@@ -767,7 +767,7 @@ func TestResumeRefusesStoppedWithJobEntry(t *testing.T) {
 	f.writeRecord(t, f.record())
 	f.writeTranscript(t, resumeTestSessionID)
 	f.presentInstance(t)
-	f.listStoppedJob(t, "stopped")
+	f.listJob(t, "stopped", 0)
 	mapping := filepath.Join(f.root, workspace.StateDir, "sessions", resumeTestSessionID+".json")
 	before, err := os.ReadFile(mapping)
 	if err != nil {
@@ -799,7 +799,7 @@ func TestResumeRunningRefusalNamesRetask(t *testing.T) {
 	f.writeRecord(t, f.record())
 	f.writeTranscript(t, resumeTestSessionID)
 	f.presentInstance(t)
-	f.sessions = []removalpass.ClaudeSessionRow{{ID: "11111111", SessionID: resumeTestSessionID, Cwd: f.instancePath(), PID: 4242, Status: "idle"}}
+	f.listJob(t, "done", 4242)
 
 	_, _, err := runResumeCmd(t, resumeTestInstance)
 	if err == nil {
