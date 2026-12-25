@@ -42,6 +42,7 @@ var teardownMessageSources = []string{
 	"stop.go",
 	"../launchplan/env.go",
 	"../launchplan/plugins.go",
+	"../launchplan/record.go",
 	"../launchplan/settings.go",
 	"../removal/claude.go",
 	"../removalpass/cleanup.go",

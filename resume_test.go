@@ -284,6 +284,10 @@ func TestComposeResumeRefuses(t *testing.T) {
 				t.Errorf("the reason is %s, want %s: %v", reason, c.reason, err)
 			}
 			t.Log(err)
+			// "failed" says nothing by itself, so these messages have to say why.
+			if strings.HasSuffix(c.name, "configuration that doesn't parse") && !strings.Contains(err.Error(), "toml: line 2: expected") {
+				t.Errorf("the message lacks the cause: %v", err)
+			}
 			if len(paths) > 0 {
 				t.Errorf("the refusal changed %q", paths)
 			}

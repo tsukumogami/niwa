@@ -21,6 +21,10 @@ import (
 // Code would start another, hooks-missing when that directory is there without
 // the hooks the workspace configuration declares (CheckStartDirHooks), and
 // dir-not-trusted when Claude Code won't start in it (CheckStartDirTrust).
+//
+// It and NoConversation find Claude Code's folder by the process's own
+// variables, as every other reader of it does. A program's have to be the same:
+// its call refuses variables that differ.
 func FindTranscript(verb, home, instancePath, sessionID, jobID string) (sessiontranscript.Found, error) {
 	found, err := sessiontranscript.Find(sessiontranscript.Query{
 		ClaudeDir: claudeconfig.Dir(home, os.Getenv),

@@ -376,6 +376,8 @@ var sharedParts = map[string]parts{
 			"AttributeEntries":    "lineageEntries",
 			"CheckRecord":         "validateLaunchRecord",
 			"CheckRecordedCopies": "checkRecordedDeclaredCopies",
+			"CheckRecordedEnv":    "checkResumeEnv",
+			"CheckRecordedHooks":  "checkResumeHooks",
 			"ReadRegularFile":     "readBoundedRegularFile",
 			"RecordProfile":       "resolveRecordProfile",
 			"RecordedEnv":         "resumeRecordedEnv",
