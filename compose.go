@@ -39,6 +39,10 @@ type Launch struct {
 	// PermissionMode and Model are also in Args. Empty: Claude Code's own
 	// default.
 	PermissionMode, Model string
+	// PermissionModeFrom is what set PermissionMode: request, machine or
+	// workspace, or recorded when a resume keeps the mode the session had.
+	// Empty: nothing set one. It's a trial name.
+	PermissionModeFrom string
 	// PluginDirs are also in Args.
 	PluginDirs []string
 	// AcceptMessages says whether other sessions can message this one without
@@ -92,7 +96,7 @@ func composeLaunch(reg *Registration) (*Launch, error) {
 	env, _ := launchplan.ShapeEnv(p.env, p.shape)
 	return start{
 		instance: p.path, dir: p.path, program: p.program, shell: p.shell,
-		env: env, rec: rec, session: []string{sessionIDFlag, reg.SessionID}, message: p.task,
+		env: env, rec: rec, modeFrom: p.modeFrom, session: []string{sessionIDFlag, reg.SessionID}, message: p.task,
 	}.compose(spec)
 }
 
@@ -102,6 +106,7 @@ type start struct {
 	program, shell string
 	env            []string // the caller's variables with niwa's in place
 	rec            workspace.LaunchRecord
+	modeFrom       string   // what set the record's permission mode
 	session        []string // the arguments that name the session
 	message        string
 }
@@ -113,13 +118,14 @@ func (s start) compose(spec agentplan.LaunchSpec) (*Launch, error) {
 		return nil, fmt.Errorf("making the start's id: %w", err)
 	}
 	l := &Launch{
-		Dir:            s.dir,
-		Program:        s.program,
-		FirstMessage:   s.message,
-		PermissionMode: s.rec.PermissionMode,
-		Model:          s.rec.Model,
-		DispatchID:     s.rec.DispatchID,
-		StartID:        hex.EncodeToString(id[:]),
+		Dir:                s.dir,
+		Program:            s.program,
+		FirstMessage:       s.message,
+		PermissionMode:     s.rec.PermissionMode,
+		PermissionModeFrom: s.modeFrom,
+		Model:              s.rec.Model,
+		DispatchID:         s.rec.DispatchID,
+		StartID:            hex.EncodeToString(id[:]),
 	}
 	if s.rec.Environment != nil {
 		l.PluginDirs = slices.Clone(s.rec.Environment.PluginDirs)

@@ -679,6 +679,23 @@ with `permission-mode-too-loose`.
 errors, `*niwa.PermissionModeError` has the modes the request may name in
 `Allowed`.
 
+`PreparedInstance` and `Launch` both have the mode in `PermissionMode`, and in
+`PermissionModeFrom` what set it: `request`, `machine` or `workspace`. Both fields
+are empty when nothing set a mode, which is no error: Claude Code then uses its own
+default. `PermissionModeFrom` is a trial name and may change.
+
+A resume uses the stricter of the mode the session had and the one the machine and
+the workspace settle on now, and `PermissionModeFrom` says which it was:
+
+- `recorded` when the session's own is stricter, or the two are equal.
+- `machine` or `workspace` when the current one is stricter. niwa then records it,
+  so the session keeps it.
+- Empty when nothing sets a mode now and the session had a looser one than
+  `default`. It gets `default`.
+- Empty whenever `PermissionMode` is.
+
+A machine set to `auto` or `dontAsk` by now changes nothing, and a warning says so.
+
 ### Why a call refused
 
 Every error of these four calls is a `*niwa.Error`. Have a default case: a later release can add a

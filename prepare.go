@@ -94,6 +94,11 @@ func (r AuthorityRequest) empty() bool { return r.Level == "" && len(r.Grants) =
 type PreparedInstance struct {
 	// Path is the instance's folder and Name its name.
 	Path, Name string
+	// PermissionMode is the mode the launch will have, and PermissionModeFrom
+	// what set it: request, machine or workspace. Both are empty when nothing
+	// set one, which leaves Claude Code's own default. PermissionModeFrom is a
+	// trial name.
+	PermissionMode, PermissionModeFrom string
 	// Warnings are what the matching command would print to standard error.
 	Warnings []string
 	// StepFailures are the steps that failed and didn't fail the call, such as
@@ -114,6 +119,7 @@ type prepared struct {
 	callerKey  string
 	mcpServers []string
 	launch     workspace.LaunchRecord
+	modeFrom   string // what set the launch's permission mode
 
 	env     []string // the caller's variables
 	shape   launchplan.EnvShape
@@ -202,7 +208,7 @@ func prepareInstance(ctx context.Context, opts PrepareOptions) (*PreparedInstanc
 	if err := refuseInsideAgent(); err != nil {
 		return nil, err
 	}
-	if _, err := launchPermissionMode(opts.Request.PermissionMode, gc, posture, spec); err != nil {
+	if _, _, err := launchPermissionMode(opts.Request.PermissionMode, gc, posture, spec); err != nil {
 		return nil, err
 	}
 	model := opts.Request.Model
@@ -285,7 +291,11 @@ func prepareInstance(ctx context.Context, opts PrepareOptions) (*PreparedInstanc
 		return nil, p.remove(err)
 	}
 
-	inst := &PreparedInstance{Path: p.path, Name: p.name, Warnings: warnings, made: p}
+	inst := &PreparedInstance{
+		Path: p.path, Name: p.name,
+		PermissionMode: p.launch.PermissionMode, PermissionModeFrom: p.modeFrom,
+		Warnings: warnings, made: p,
+	}
 	for _, f := range res.StepFailures {
 		inst.StepFailures = append(inst.StepFailures, newStepError(f))
 	}
@@ -293,11 +303,11 @@ func prepareInstance(ctx context.Context, opts PrepareOptions) (*PreparedInstanc
 }
 
 // launchPermissionMode is the mode a launch gets on this machine, in a
-// workspace whose permissions setting is posture.
-func launchPermissionMode(requested string, gc *config.GlobalConfig, posture string, spec agentplan.LaunchSpec) (string, error) {
+// workspace whose permissions setting is posture, and what set it.
+func launchPermissionMode(requested string, gc *config.GlobalConfig, posture string, spec agentplan.LaunchSpec) (mode, from string, err error) {
 	host, err := gc.DispatchPermissionMode()
 	if err != nil {
-		return "", enginebase.Refuse(clidoc.ReasonGlobalConfigInvalid, "niwa's global config: %v", err)
+		return "", "", enginebase.Refuse(clidoc.ReasonGlobalConfigInvalid, "niwa's global config: %v", err)
 	}
 	return launchplan.ProgramPermissionMode(requested, host, posture, spec.Flags)
 }
@@ -328,10 +338,11 @@ func (p *prepared) settle(req LaunchRequest, model, sessionName, attributeSlug s
 	}
 	// The create may have refreshed the workspace's configuration, and the
 	// state holds the posture it was made with.
-	mode, err := launchPermissionMode(req.PermissionMode, gc, state.ClaudePermissions, spec)
+	mode, from, err := launchPermissionMode(req.PermissionMode, gc, state.ClaudePermissions, spec)
 	if err != nil {
 		return err
 	}
+	p.modeFrom = from
 	var plugins []string
 	if state.LeaveUserConfig || cfg.LeavesUserConfig() {
 		repos := make(map[string]bool, len(state.Repos))

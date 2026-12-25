@@ -64,13 +64,15 @@ const (
 // launchReply is what the outside program prints about a session it started.
 type launchReply struct {
 	Instance struct {
-		Path, Name   string
-		Warnings     []string
-		StepFailures []any
+		Path, Name                         string
+		PermissionMode, PermissionModeFrom string
+		Warnings                           []string
+		StepFailures                       []any
 	}
 	Registration struct{ DispatchID, SessionID, InstancePath string }
 	Launch       struct {
 		Dir, Program, Settings, PermissionMode, Model string
+		PermissionModeFrom                            string
 		Args, PluginDirs, Warnings                    []string
 		DispatchID, StartID                           string
 	}
@@ -252,22 +254,22 @@ func TestComposedLaunchFirstStart(t *testing.T) {
 	}
 	machine := "dispatch_model = \"opus\"\ndispatch_permission_mode = \"acceptEdits\"\nremote_control_on_dispatch = true\nkeep_alive_on_dispatch = true\n"
 	for _, c := range []struct {
-		kind    recordedKind
-		flags   []string
-		request map[string]any
-		mode    string
-		model   string
+		kind       recordedKind
+		flags      []string
+		request    map[string]any
+		mode, from string
+		model      string
 	}{
-		{recordedKind{name: "the workspace skips permissions"}, nil, map[string]any{}, "bypassPermissions", ""},
-		{recordedKind{name: "the workspace asks", asks: true}, nil, map[string]any{}, "", ""},
-		{recordedKind{name: "the machine's settings", machine: machine}, nil, map[string]any{}, "acceptEdits", "opus"},
-		{recordedKind{name: "the machine's settings where the workspace asks", asks: true, machine: machine}, nil, map[string]any{}, "acceptEdits", "opus"},
+		{recordedKind{name: "the workspace skips permissions"}, nil, map[string]any{}, "bypassPermissions", "workspace", ""},
+		{recordedKind{name: "the workspace asks", asks: true}, nil, map[string]any{}, "", "", ""},
+		{recordedKind{name: "the machine's settings", machine: machine}, nil, map[string]any{}, "acceptEdits", "machine", "opus"},
+		{recordedKind{name: "the machine's settings where the workspace asks", asks: true, machine: machine}, nil, map[string]any{}, "acceptEdits", "machine", "opus"},
 		{recordedKind{name: "the request over the machine", machine: machine},
 			[]string{"--model", "sonnet", "--permission-mode", "plan", "--name", "Recorded Task"},
-			map[string]any{"Model": "sonnet", "PermissionMode": "plan", "Name": "Recorded Task"}, "plan", "sonnet"},
+			map[string]any{"Model": "sonnet", "PermissionMode": "plan", "Name": "Recorded Task"}, "plan", "request", "sonnet"},
 		{recordedKind{name: "the request over the workspace"},
 			[]string{"--model", "fast", "--permission-mode", "default"},
-			map[string]any{"Model": "fast", "PermissionMode": "default"}, "default", "haiku"},
+			map[string]any{"Model": "fast", "PermissionMode": "default"}, "default", "request", "haiku"},
 	} {
 		t.Run(c.kind.name, func(t *testing.T) {
 			w := newLaunchFixture(t, built.niwa, built.agent, c.kind)
@@ -298,6 +300,9 @@ func TestComposedLaunchFirstStart(t *testing.T) {
 			}
 			if reply.Launch.PermissionMode != c.mode || strings.TrimSpace(got["arg --permission-mode"]) != c.mode {
 				t.Errorf("the mode is %q and the argument %q, want %q", reply.Launch.PermissionMode, got["arg --permission-mode"], c.mode)
+			}
+			if i, l := reply.Instance, reply.Launch; i.PermissionMode != c.mode || i.PermissionModeFrom != c.from || l.PermissionModeFrom != c.from {
+				t.Errorf("the instance has the mode %q from %q, and the launch's is from %q; want %q from %q", i.PermissionMode, i.PermissionModeFrom, l.PermissionModeFrom, c.mode, c.from)
 			}
 			if reply.Launch.Model != c.model || strings.TrimSpace(got["arg --model"]) != c.model {
 				t.Errorf("the model is %q and the argument %q, want %q", reply.Launch.Model, got["arg --model"], c.model)

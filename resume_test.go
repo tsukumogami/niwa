@@ -57,8 +57,9 @@ func (w *launchFixture) store(names ...string) string {
 	return filepath.Join(append([]string{w.root, ".niwa-launch"}, names...)...)
 }
 
-// sameLaunch fails when the two launches differ in anything but their start
-// ids and the order of the variables.
+// sameLaunch fails when a session's first launch and a later one differ in
+// anything but their start ids, the order of the variables and where the mode
+// came from: the later one's is the record.
 func sameLaunch(t *testing.T, one, two *niwa.Launch) {
 	t.Helper()
 	plain := func(l *niwa.Launch) (niwa.Launch, []string) {
@@ -67,7 +68,7 @@ func sameLaunch(t *testing.T, one, two *niwa.Launch) {
 			return strings.HasPrefix(kv, "NIWA_START_ID=")
 		})
 		slices.Sort(env)
-		c.Env, c.StartID = nil, ""
+		c.Env, c.StartID, c.PermissionModeFrom = nil, "", ""
 		return c, env
 	}
 	a, aEnv := plain(one)
@@ -77,6 +78,9 @@ func sameLaunch(t *testing.T, one, two *niwa.Launch) {
 	}
 	if !slices.Equal(aEnv, bEnv) {
 		t.Errorf("the variables are\n%q\nand\n%q", aEnv, bEnv)
+	}
+	if one.PermissionModeFrom != "workspace" || two.PermissionModeFrom != "recorded" {
+		t.Errorf("the mode is from %q and then %q, want workspace and recorded", one.PermissionModeFrom, two.PermissionModeFrom)
 	}
 	if one.StartID == two.StartID || two.StartID == "" {
 		t.Errorf("the start ids are %q and %q", one.StartID, two.StartID)
@@ -424,7 +428,7 @@ func TestComposeResumeModes(t *testing.T) {
 		must(t, launchreg.WriteLaunchRecord(w.root, rec))
 	}
 	modes := []string{"plan", "default", "acceptEdits", "bypassPermissions"}
-	check := func(was, now, want, wantRecorded string, warns bool) {
+	check := func(was, now, want, from, wantRecorded string, warns bool) {
 		t.Helper()
 		record(was)
 		setting := ""
@@ -441,25 +445,32 @@ func TestComposeResumeModes(t *testing.T) {
 		if again.PermissionMode != want || arg != want || recorded() != wantRecorded {
 			t.Errorf("recorded %q and now %q give %q, the argument %q and the record %q; want %q and the record %q", was, now, again.PermissionMode, arg, recorded(), want, wantRecorded)
 		}
+		if again.PermissionModeFrom != from {
+			t.Errorf("recorded %q and now %q: the mode is from %q, want %q", was, now, again.PermissionModeFrom, from)
+		}
 		if got := len(again.Warnings) == 1 && strings.Contains(again.Warnings[0], now); got != warns || !warns && len(again.Warnings) > 0 {
 			t.Errorf("recorded %q and now %q: the warnings are %q", was, now, again.Warnings)
 		}
 	}
 	for i, was := range modes {
 		for j, now := range modes {
-			want := modes[min(i, j)]
-			check(was, now, want, want, false)
+			want, from := was, "recorded"
+			if j < i {
+				want, from = now, "machine"
+			}
+			check(was, now, want, from, want, false)
 		}
 		for _, now := range []string{"auto", "dontAsk"} {
-			check(was, now, was, was, true)
+			check(was, now, was, "recorded", was, true)
 		}
 	}
 	// No mode counts as default.
-	check("", "", "", "", false)
-	check("", "bypassPermissions", "", "", false)
-	check("", "plan", "plan", "plan", false)
-	check("bypassPermissions", "", "default", "default", false)
-	check("plan", "", "plan", "plan", false)
+	check("", "", "", "", "", false)
+	check("", "bypassPermissions", "", "", "", false)
+	check("", "plan", "plan", "machine", "plan", false)
+	check("bypassPermissions", "", "default", "", "default", false)
+	check("plan", "", "plan", "recorded", "plan", false)
+	check("", "auto", "", "", "", true)
 }
 
 // A plugin folder niwa gave the session and that's gone is named in the refusal,

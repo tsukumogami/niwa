@@ -115,7 +115,7 @@ func composeResume(ctx context.Context, opts ResumeOptions) (*Launch, error) {
 
 	s := start{
 		instance: r.path, dir: r.dir, program: program, shell: opts.Shell,
-		env: r.env, rec: r.rec, session: append(slices.Clone(spec.ResumeLaunchArgs), opts.SessionID),
+		env: r.env, rec: r.rec, modeFrom: r.modeFrom, session: append(slices.Clone(spec.ResumeLaunchArgs), opts.SessionID),
 	}
 	if opts.NotStarted {
 		s.session, s.message = []string{sessionIDFlag, opts.SessionID}, opts.Task
@@ -169,6 +169,7 @@ type resume struct {
 	root, path string
 	state      *workspace.InstanceState
 	rec        workspace.LaunchRecord // with the mode to launch in
+	modeFrom   string                 // what set that mode
 	dir        string
 	env        []string
 	warnings   []string
@@ -218,7 +219,7 @@ func settleResume(opts ResumeOptions, env []string, spec agentplan.LaunchSpec) (
 		posture = declared
 	}
 	var setAside string
-	r.rec.PermissionMode, r.narrowed, setAside = launchplan.ProgramResumeMode(rec.PermissionMode, host, posture, spec)
+	r.rec.PermissionMode, r.modeFrom, r.narrowed, setAside = launchplan.ProgramResumeMode(rec.PermissionMode, host, posture, spec)
 	if setAside != "" {
 		r.warn("this machine's dispatch_permission_mode is now %s, which a program's session can't use: the session keeps the mode it had", setAside)
 	}
