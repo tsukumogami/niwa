@@ -4,11 +4,15 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/spf13/cobra"
+
+	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/hostdir"
 	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/watch"
@@ -265,5 +269,67 @@ func TestStagedRecordHoldsTheSettingsHash(t *testing.T) {
 		if err := rec.ReadPlaces.CheckLaunchFile(); err != nil {
 			t.Errorf("%s: %v", h, err)
 		}
+	}
+}
+
+// A wake refuses a link at the instance's root that the settings digest has no
+// entry for, both before the session is stopped and again in the gate after it.
+func TestWakeRefusesALinkAtTheRoot(t *testing.T) {
+	f := newFollowupFixture(t, true, nil)
+	rec := f.loadRecord(t)
+	opts, err := readSavedOptionsFunc(defaultJobsDir(), watchCharSessionID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gate := func() error {
+		_, err := runReviewWakeGate(io.Discard, f.inst, rec, true, opts, snapshotReviewSettings(f.inst))
+		return err
+	}
+	if err := reviewWakePrecheck(f.inst, rec); err != nil {
+		t.Fatalf("the precheck refuses without a link: %v", err)
+	}
+	if err := gate(); err != nil {
+		t.Fatalf("the gate refuses without a link: %v", err)
+	}
+	if err := os.Symlink(t.TempDir(), filepath.Join(f.inst, "agents.md")); err != nil {
+		t.Fatal(err)
+	}
+	for name, err := range map[string]error{"precheck": reviewWakePrecheck(f.inst, rec), "gate": gate()} {
+		if err == nil || !strings.Contains(err.Error(), "agents.md at the instance's root is a link") {
+			t.Errorf("%s: err = %v, want a refusal naming the link", name, err)
+		}
+	}
+}
+
+// Create removes the settings file an earlier instance of the same name left,
+// and one it can't remove is told with its path and doesn't stop it.
+func TestCreateRemovesLeftOverLaunchSettings(t *testing.T) {
+	for name, stuck := range map[string]bool{"removed": false, "can't be removed": true} {
+		t.Run(name, func(t *testing.T) {
+			isolateProvisioning(t)
+			root := canonicalTempDir(t)
+			writeTestFile(t, filepath.Join(root, config.ConfigDir, config.ConfigFile), "[workspace]\nname = \"scratch\"\n")
+			path := launchSettingsOf(t, filepath.Join(root, "scratch"))
+			if stuck {
+				writeTestFile(t, filepath.Join(path, "in the way"), "")
+			} else {
+				writeTestFile(t, path, `{}`)
+			}
+			chdir(t, root)
+			var stderr bytes.Buffer
+			cmd := &cobra.Command{}
+			cmd.SetOut(io.Discard)
+			cmd.SetErr(&stderr)
+			cmd.SetContext(context.Background())
+			if err := runCreate(cmd, nil); err != nil {
+				t.Fatalf("create: %v\n%s", err, stderr.String())
+			}
+			if pathGone(filepath.Join(root, "scratch")) {
+				t.Fatal("no instance was created")
+			}
+			if told := strings.Contains(stderr.String(), path); told != stuck || pathGone(path) == stuck {
+				t.Errorf("told = %v, file gone = %v:\n%s", told, pathGone(path), stderr.String())
+			}
+		})
 	}
 }

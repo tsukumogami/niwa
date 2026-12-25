@@ -751,11 +751,12 @@ func checkStagedDigest(rec watch.StagedRecord, cur reviewSettingsSnapshot) error
 // that nothing new stands at the top of the file system: the settings sources
 // the re-apply would refuse, .claude/settings.local.json and .mcp.json, and
 // the staged digest, that nothing the session loads from the root is a link,
-// and the secrets check over every settings file in the instance. Each refuses in the state the gate would give the same
-// instance, so a review that can't be woken keeps its running session and
-// its clone at the old head. The gate runs them all again after the stop,
-// since a process can still write into the instance in between; it alone
-// re-applies the settings and verifies them, which writes.
+// and the secrets check over every settings file in the instance. Each refuses
+// in the state the gate would give the same instance, so a review that can't
+// be woken keeps its running session and its clone at the old head. The gate
+// runs them all again after the stop, since a process can still write into the
+// instance in between; it alone re-applies the settings and verifies them,
+// which writes.
 //
 // The secrets check comes last. In the gate the re-apply drops an env entry
 // off the allowlist from the root's .claude/settings.json before that check
@@ -789,9 +790,9 @@ func reviewWakePrecheck(inst string, rec watch.StagedRecord) error {
 const digestMaxNamed = 10
 
 // digestPathMax caps the quoted bytes of one path a digest refusal names, not
-// counting the quotes. A longer
-// path keeps its start and ends in "...": the refusal can name it twice, and
-// the start is enough to find the file in the instance.
+// counting the quotes. A longer path keeps its start and ends in "...": the
+// refusal can name it twice, and the start is enough to find the file in the
+// instance.
 const digestPathMax = 80
 
 // digestUnusable is the settings-digest refusal for a digest that can't be

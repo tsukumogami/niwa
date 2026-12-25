@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"regexp"
+	"strings"
 	"testing"
 
 	"github.com/tsukumogami/niwa/internal/hostdir"
@@ -159,5 +160,47 @@ func TestInstanceDirs(t *testing.T) {
 	}
 	if _, err := hostdir.InstanceDirs(home, filepath.Join(base, "missing")); err == nil {
 		t.Fatal("a missing root was not an error")
+	}
+}
+
+func TestRemoveWatchSettings(t *testing.T) {
+	home, root := t.TempDir(), t.TempDir()
+	path := hostdir.WatchSettingsPath(home, root, "inst")
+	if want := filepath.Join(hostdir.WorkspaceDir(home, root), "watch-settings", "inst.json"); path != want {
+		t.Errorf("path = %s, want %s", path, want)
+	}
+	if err := hostdir.RemoveWatchSettings(home, root, "inst"); err != nil {
+		t.Errorf("a missing file: %v", err)
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	outside := filepath.Join(filepath.Dir(filepath.Dir(path)), "outside.json")
+	for _, p := range []string{path, outside} {
+		if err := os.WriteFile(p, nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, name := range []string{"", ".", "..", "../outside", `a\b`} {
+		if err := hostdir.RemoveWatchSettings(home, root, name); err != nil {
+			t.Errorf("%q: %v", name, err)
+		}
+	}
+	if _, err := os.Lstat(outside); err != nil {
+		t.Errorf("a name with a path in it reached another file: %v", err)
+	}
+	if err := hostdir.RemoveWatchSettings(home, root, "inst"); err != nil {
+		t.Error(err)
+	}
+	if _, err := os.Lstat(path); !os.IsNotExist(err) {
+		t.Errorf("the file is still there: %v", err)
+	}
+
+	if err := os.MkdirAll(filepath.Join(path, "in the way"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	err := hostdir.RemoveWatchSettings(home, root, "inst")
+	if err == nil || !strings.Contains(err.Error(), path) || !strings.Contains(err.Error(), "by hand") {
+		t.Errorf("err = %v, want the path and what to do", err)
 	}
 }
