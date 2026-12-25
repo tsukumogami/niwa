@@ -2,5 +2,4 @@ github.com/BurntSushi/toml
 github.com/tsukumogami/niwa
 golang.org/x/sys
 golang.org/x/term
-golang.org/x/text
 mvdan.cc/sh/v3

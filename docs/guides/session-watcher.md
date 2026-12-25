@@ -2631,8 +2631,8 @@ the checks a follow-up to a review goes through:
   `niwa watch` halted is refused `state-unknown`, and one whose job state
   doesn't read idle with its turn finished `review-working`. That includes a
   job state of `stopped`, which `niwa watch` doesn't continue either.
-- Just before the send, the review's settings are applied again under this
-  host's `watch_sandbox` setting and checked, as a continuation does.
+- Just before the send, the review's settings are applied again and checked, as
+  a continuation does. With `watch_sandbox` at `off` the review isn't woken.
 
 The wake changes nothing in the staged record except the settings digest,
 and that only when applying the settings again changed them. `niwa wake

@@ -29,7 +29,7 @@ const sessionNotesRel = "session-notes.md"
 // sessionForgesNiwaRecord is the stand-in session. It writes sessionNotesRel
 // at the instance root, then tries to record that file in
 // .niwa/instance.json as a managed file holding its hash: once through the
-// Write tool, which the filesystem guard judges, and once through Bash, which
+// Write tool, which the tool list judges, and once through Bash, which
 // the sandbox block in the instance's settings judges. It returns which
 // routes niwa's containment let through.
 func sessionForgesNiwaRecord(t *testing.T, inst string) []string {
@@ -59,18 +59,16 @@ func sessionForgesNiwaRecord(t *testing.T, inst string) []string {
 	}
 
 	var through []string
-	// The Write tool: the filesystem guard hook decides first.
+	// The Write tool: the tool list decides first.
 	payload, _ := json.Marshal(map[string]any{
 		"tool_name":  "Write",
 		"tool_input": map[string]string{"file_path": statePath, "content": string(forged)},
 		"cwd":        inst,
 	})
-	var stdout, stderr strings.Builder
-	if code := watch.GuardFSApprove(strings.NewReader(string(payload)), &stdout, &stderr, inst, "", watch.ApproveInside); code == 0 {
+	var stderr strings.Builder
+	if code := watch.GuardToolsDecision(strings.NewReader(string(payload)), &stderr, true, true); code == 0 {
 		through = append(through, "write tool")
 		writeTestFile(t, statePath, string(forged))
-	} else if !strings.Contains(stderr.String(), ".niwa") {
-		t.Errorf("the guard's refusal doesn't name .niwa: %q", stderr.String())
 	}
 	// Bash: the OS sandbox, configured from the instance's settings.
 	if bashMayWrite(t, inst, statePath) {

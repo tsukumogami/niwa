@@ -124,6 +124,72 @@ func TestWatchOpen_AddedLocalSettings(t *testing.T) {
 	}
 }
 
+// A change to what Claude Code loads from the instance's root refuses open of
+// both kinds and names the path. Once it's taken back, open goes on. The empty
+// files a sandbox leaves don't refuse it.
+func TestWatchOpen_ChangedRoot(t *testing.T) {
+	put := func(rel, body string) func(*testing.T, string) {
+		return func(t *testing.T, inst string) {
+			writeTestFile(t, filepath.Join(inst, filepath.FromSlash(rel)), body)
+		}
+	}
+	check := func(t *testing.T, inst string, open func() ([]string, error)) {
+		t.Helper()
+		for _, rel := range []string{"AGENTS.md", ".git", ".claude/empty"} {
+			put(rel, "")(t, inst)
+		}
+		if attached, err := open(); err != nil || len(attached) != 1 {
+			t.Fatalf("with empty files: attached %v, err %v", attached, err)
+		}
+		for rel, change := range map[string]func(*testing.T, string){
+			"CLAUDE.local.md":           put("CLAUDE.local.md", "text"),
+			".claude/skills/x/SKILL.md": put(".claude/skills/x/SKILL.md", "text"),
+			"CLAUDE.md": func(t *testing.T, inst string) {
+				if err := os.Symlink(t.TempDir(), filepath.Join(inst, "CLAUDE.md")); err != nil {
+					t.Fatal(err)
+				}
+			},
+			"claude.md": func(t *testing.T, inst string) {
+				if err := os.Symlink(t.TempDir(), filepath.Join(inst, "claude.md")); err != nil {
+					t.Fatal(err)
+				}
+			},
+		} {
+			change(t, inst)
+			attached, err := open()
+			if err == nil || !strings.Contains(err.Error(), rel) || len(attached) != 0 {
+				t.Errorf("%s: attached %v, err %v, want a refusal naming it", rel, attached, err)
+			}
+			top, _, _ := strings.Cut(strings.TrimPrefix(rel, ".claude/"), "/")
+			if strings.HasPrefix(rel, ".claude/") {
+				top = filepath.Join(".claude", top)
+			}
+			if err := os.RemoveAll(filepath.Join(inst, top)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if attached, err := open(); err != nil || len(attached) != 1 {
+			t.Errorf("with every change taken back: attached %v, err %v", attached, err)
+		}
+	}
+	t.Run("a review", func(t *testing.T) {
+		f := newFollowupFixture(t, true, nil)
+		check(t, f.inst, func() ([]string, error) { return openReviewForReal(t, f) })
+	})
+	t.Run("a document session", func(t *testing.T) {
+		f := setupDecide(t)
+		prev := readSavedOptionsFunc
+		t.Cleanup(func() { readSavedOptionsFunc = prev })
+		readSavedOptionsFunc = func(string, string) ([]string, error) {
+			return watchDocumentLaunch(f.inst, decideTestHandle, "p", "", "/p", f.store, testDocumentPlaces(f.inst, f.store), launchEnvShape{ReapKey: "k"}).Passthrough, nil
+		}
+		check(t, f.inst, func() ([]string, error) {
+			_, attached, err := f.openDocument(t)
+			return attached, err
+		})
+	})
+}
+
 // An env entry back in a repository's settings file refuses open of both kinds,
 // also when the root's settings are off too, and the refusal names that file.
 // With the entry gone, open goes on. An empty file at the root holds nothing.

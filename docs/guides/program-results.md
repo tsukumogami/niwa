@@ -1581,7 +1581,7 @@ Each row of `schedules`:
 | `niwa_path` | The niwa the unit runs |
 | `niwa_version` | The niwa version that installed it |
 | `installed_at` | When, RFC 3339 in UTC |
-| `allow_uncontained`, `allow_endpoints` | Whether install was given `--allow-uncontained` and `--allow-endpoints` |
+| `allow_uncontained`, `allow_endpoints` | Whether install was given `--allow-uncontained`, which has no effect for now, and `--allow-endpoints` |
 | `env_names` | The names of the captured variables, never their values |
 | `installed` | Whether the scheduler has the unit (a unit file, a plist, a crontab block) |
 | `armed` | Whether the timer is running, the agent is loaded or the block is in the crontab |

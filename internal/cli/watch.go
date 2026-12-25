@@ -2065,7 +2065,7 @@ func stageReview(cmd *cobra.Command, root, cwd, token string, client *github.API
 	if err := withholdContainedSecrets(cmd.ErrOrStderr(), instancePath, prName); err != nil {
 		return err
 	}
-	places, err := newSessionPlaces(ctx, root, instancePath, watch.DefaultCloneRelDir, plan.sandbox, nil, "")
+	places, err := newSessionPlaces(ctx, root, instancePath, plan.sandbox, nil, "")
 	if err != nil {
 		return err
 	}
@@ -2077,6 +2077,9 @@ func stageReview(cmd *cobra.Command, root, cwd, token string, client *github.API
 	// A continuation compares against it and won't wake a record without one, so
 	// a digest that can't be taken fails the stage rather than saving a review
 	// that could never be continued.
+	if err := watch.CheckSessionRoot(instancePath); err != nil {
+		return err
+	}
 	settingsDigest, err := watch.ReviewSettingsDigest(instancePath)
 	if err != nil {
 		return fmt.Errorf("recording the review instance's settings digest: %w", err)

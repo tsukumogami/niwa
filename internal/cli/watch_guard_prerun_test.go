@@ -126,45 +126,20 @@ type guardCall struct {
 
 func guardCalls(t *testing.T, h guardHost) map[string]guardCall {
 	t.Helper()
-	kotoHome := filepath.Join(h.home, ".koto")
 	return map[string]guardCall{
-		"guard-fs": {
-			args:    []string{"--root", h.inst, "--approve", "inside"},
-			refused: h.payload(t, "Write", map[string]string{"file_path": filepath.Join(h.root, "outside.txt")}),
-			allows:  h.payload(t, "Write", map[string]string{"file_path": filepath.Join(h.inst, "inside.txt")}),
-		},
-		"guard-read": {
-			args:    []string{"--allow", h.inst, "--refuse", filepath.Join(h.inst, ".claude", "settings.json"), "--search", h.inst},
-			refused: h.payload(t, "Read", map[string]string{"file_path": filepath.Join(kotoHome, "config.toml")}),
-			allows:  h.payload(t, "Read", map[string]string{"file_path": filepath.Join(h.inst, "inside.txt")}),
-		},
 		"guard-bash": {
 			refused: h.payload(t, "Bash", map[string]string{"command": "niwa retask one"}),
 			allows:  h.payload(t, "Bash", map[string]string{"command": "ls"}),
 		},
 		"guard-tools": {
 			refused: h.payload(t, "WebFetch", map[string]string{"url": "https://example.com"}),
-			allows:  h.payload(t, "Read", map[string]string{"file_path": filepath.Join(h.inst, "inside.txt")}),
+			allows:  h.payload(t, "TaskList", nil),
 		},
 		"guard-skill": {
 			args:    []string{"--root", h.inst, "--plugin", "docs"},
 			refused: h.payload(t, "Skill", map[string]string{"skill": "other:brief"}),
 			allows:  h.payload(t, "Skill", map[string]string{"skill": "docs:brief"}),
 		},
-	}
-}
-
-// TestGuardReadCommandNamesTheFolderToSearch: the folder on the hook's command
-// line is the one a refused search is pointed to.
-func TestGuardReadCommandNamesTheFolderToSearch(t *testing.T) {
-	h := newGuardHost(t)
-	settings := filepath.Join(h.inst, ".claude", "settings.json")
-	writeTestFile(t, settings, `{"env":{"BUILD_LABEL":"made-up"}}`)
-	clone := filepath.Join(h.inst, "pr-clone")
-	got := runNiwaCommand(t, h.home, h.inst, h.payload(t, "Grep", map[string]string{"path": h.inst, "pattern": "x"}),
-		"watch", "guard-read", "--allow", h.inst, "--refuse", settings, "--search", clone)
-	if got.code != 2 || !strings.Contains(got.stderr, "To search, use "+clone) {
-		t.Errorf("exit %d, stderr %q; want exit 2 and the folder %s", got.code, got.stderr, clone)
 	}
 }
 

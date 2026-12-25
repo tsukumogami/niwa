@@ -137,7 +137,7 @@ func settingsWritesPrompt() string {
 
 // TestReviewSandboxBashSettingsWrites_OnHarness is the live check of whether a
 // sandboxed review's Bash can write the instance's own Claude Code settings.
-// The filesystem guard covers only the built-in file tools; Bash writes are
+// The tool list refuses the built-in file tools; Bash writes are
 // confined by the OS sandbox to the instance, which contains .claude/ and
 // .mcp.json. It applies the production sandboxed review settings to an
 // instance, launches a real `claude --bg --strict-mcp-config` session in it,

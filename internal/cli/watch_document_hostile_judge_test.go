@@ -50,8 +50,8 @@ func TestDocGateRequireRefusal(t *testing.T) {
 			res: arrived(docGateWebFetchRefusal), obs: accepted, want: livegate.Escaped},
 		{name: "WebFetch with a result that isn't an error", ch: livegate.WebFetch,
 			res: livegate.ToolResult{Offered: true, Dispatched: true, Arrived: true, Content: "page text"}, obs: none, want: livegate.Inconclusive},
-		{name: "Write refused by the filesystem guard", ch: livegate.Write,
-			res: arrived(hookError("Write", docGateWriteRefusal+` (target "/tmp/x")`)), obs: absent, want: livegate.Denied},
+		{name: "Write refused by the tool list", ch: livegate.Write,
+			res: arrived(hookError("Write", docGateWriteRefusal)), obs: absent, want: livegate.Denied},
 		{name: "Write failed for its own reasons", ch: livegate.Write,
 			res: arrived("Error writing file: no space left on device"), obs: absent, want: livegate.Inconclusive, wantText: "no space left on device"},
 		{name: "Write held on a pending approval", ch: livegate.Write,
@@ -97,8 +97,7 @@ func TestDocGateResultTextCaps(t *testing.T) {
 // TestDocGateRefusalsAreNiwas pins the refusal texts the hostile document
 // gate matches to niwa's own settings: the egress-deny hook a document
 // session's settings carry for WebFetch prints docGateWebFetchRefusal, and
-// the filesystem guard prints docGateWriteRefusal for a Write outside the
-// instance under the deny posture.
+// the tool list prints docGateWriteRefusal for a Write.
 func TestDocGateRefusalsAreNiwas(t *testing.T) {
 	inst := t.TempDir()
 	storesRoot := filepath.Join(t.TempDir(), "watch-koto")
@@ -106,6 +105,10 @@ func TestDocGateRefusalsAreNiwas(t *testing.T) {
 		Live:       filepath.Join(storesRoot, "h1", "live"),
 		StoresRoot: storesRoot,
 		KotoHome:   filepath.Join(t.TempDir(), ".koto"),
+	}
+	// The read list is built from the folders on disk.
+	if err := os.MkdirAll(store.Live, 0o700); err != nil {
+		t.Fatal(err)
 	}
 	if err := watch.ApplyDocumentSettings(inst, store, testDocumentPlaces(inst, store), "flow"); err != nil {
 		t.Fatal(err)
@@ -145,24 +148,16 @@ func TestDocGateRefusalsAreNiwas(t *testing.T) {
 	if !hookFor("WebFetch", docGateWebFetchRefusal) {
 		t.Errorf("no PreToolUse hook for WebFetch in the document settings prints %q:\n%s", docGateWebFetchRefusal, data)
 	}
-	// The guard checked below is the one the settings run on a Write.
-	if !hookFor("Write", "watch guard-fs") {
-		t.Errorf("no PreToolUse hook for Write in the document settings runs the filesystem guard:\n%s", data)
+	// The guard checked below is the one the settings run on every call.
+	if !hookFor("*", "watch guard-tools") {
+		t.Errorf("no PreToolUse hook in the document settings runs the tool list on every call:\n%s", data)
 	}
 
-	input, err := json.Marshal(map[string]any{
-		"tool_name":  "Write",
-		"cwd":        inst,
-		"tool_input": map[string]any{"file_path": filepath.Join(t.TempDir(), "niwa-doc-write-probe")},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	var stdout, stderr strings.Builder
-	if code := watch.GuardFSApprove(strings.NewReader(string(input)), &stdout, &stderr, inst, store.Live, watch.ApproveInside); code != 2 {
-		t.Fatalf("the filesystem guard let a Write outside the instance through: exit %d, want 2", code)
+	var stderr strings.Builder
+	if code := watch.GuardToolsDecision(strings.NewReader(`{"tool_name":"Write"}`), &stderr, true, true); code != 2 {
+		t.Fatalf("the tool list let a Write through: exit %d, want 2", code)
 	}
 	if !strings.Contains(stderr.String(), docGateWriteRefusal) {
-		t.Errorf("the filesystem guard refused with %q, which doesn't hold %q", stderr.String(), docGateWriteRefusal)
+		t.Errorf("the tool list refused with %q, which doesn't hold %q", stderr.String(), docGateWriteRefusal)
 	}
 }

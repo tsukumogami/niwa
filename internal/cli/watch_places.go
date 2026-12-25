@@ -19,9 +19,8 @@ import (
 
 // newSessionPlaces lists what the session about to be staged at instancePath
 // may read (watch.NewReadPlaces). store and pluginDir are a document
-// session's, nil and "" for a review. search is the folder, relative to the
-// instance, that a refused search is pointed to, "" for none.
-func newSessionPlaces(ctx context.Context, root, instancePath, search string, sandbox bool, store *watch.KotoStore, pluginDir string) (*watch.ReadPlaces, error) {
+// session's, nil and "" for a review.
+func newSessionPlaces(ctx context.Context, root, instancePath string, sandbox bool, store *watch.KotoStore, pluginDir string) (*watch.ReadPlaces, error) {
 	home, err := reviewHomeDir()
 	if err != nil {
 		return nil, fmt.Errorf("finding the home directory for the session's read places: %w", err)
@@ -30,27 +29,10 @@ func newSessionPlaces(ctx context.Context, root, instancePath, search string, sa
 		Instance: instancePath, WorkspaceRoot: root, Home: home,
 		Sandbox: sandbox, Getenv: os.Getenv, Store: store, PluginDir: pluginDir,
 	}
-	if search != "" {
-		in.Search = filepath.Join(instancePath, search)
-	}
 	if sandbox {
 		in.GoDirs = goBuildDirsFunc(ctx)
 	}
 	return watch.NewReadPlaces(in)
-}
-
-// documentRepoFolder is the clone of repo in the instance, relative to it, or
-// "" when no single folder there has that name.
-func documentRepoFolder(instancePath, repo string) string {
-	dir, err := findRepoDir(instancePath, repo)
-	if err != nil {
-		return ""
-	}
-	rel, err := filepath.Rel(instancePath, dir)
-	if err != nil {
-		return ""
-	}
-	return filepath.ToSlash(rel)
 }
 
 // goBuildDirsFunc is a seam so a test needs no go on the PATH.

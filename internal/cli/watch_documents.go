@@ -475,19 +475,21 @@ func (s *documentSource) Stage(ctx context.Context, sp watch.SourcePlan) (retErr
 	if err := withholdContainedSecrets(stderr, instancePath, p.entry.Repo+":"+p.entry.Path); err != nil {
 		return err
 	}
-	repoFolder := documentRepoFolder(instancePath, repo)
-	places, err := newSessionPlaces(ctx, s.root, instancePath, repoFolder, true, &store, pluginDir)
+	places, err := newSessionPlaces(ctx, s.root, instancePath, true, &store, pluginDir)
 	if err != nil {
 		return err
 	}
 	if err := watch.ApplyDocumentSettings(instancePath, store, places, s.layout.Plugin()); err != nil {
 		return err
 	}
+	if err := watch.CheckSessionRoot(instancePath); err != nil {
+		return err
+	}
 	settingsDigest, err := watch.ReviewSettingsDigest(instancePath)
 	if err != nil {
 		return fmt.Errorf("recording the document instance's settings digest: %w", err)
 	}
-	prompt := s.layout.BuildDocumentPrompt(p.topic, p.entry.Repo, p.entry.Path, p.entry.Commit, repoFolder)
+	prompt := s.layout.BuildDocumentPrompt(p.topic, p.entry.Repo, p.entry.Path, p.entry.Commit)
 	reapKey, err := newDispatchID(dispatchRandReader)
 	if err != nil {
 		return fmt.Errorf("generating the document session's reap key: %w", err)

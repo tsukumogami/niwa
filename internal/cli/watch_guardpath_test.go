@@ -45,7 +45,7 @@ var guardPathCases = []struct {
 	{"another entry of the instance's settings changed", func(t *testing.T, inst, old string) string {
 		writeTestFile(t, filepath.Join(inst, ".claude", "notes.md"), "x")
 		return old
-	}, ""},
+	}, "changed since the session was staged"},
 }
 
 // open passes a session an earlier niwa staged when only niwa's own path
@@ -137,9 +137,9 @@ func TestCheckOpenContained_GuardPathOnly(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	weaker := strings.Replace(string(data), "--approve inside", "--approve everything", 1)
+	weaker := strings.Replace(string(data), "guard-tools --document", "guard-tools --other", 1)
 	if weaker == string(data) {
-		t.Fatal("the settings hold no --approve inside")
+		t.Fatal("the settings hold no guard-tools --document")
 	}
 	writeTestFile(t, path, weaker)
 	rec := f.rec

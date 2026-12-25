@@ -15,8 +15,8 @@ import (
 // out here, not read from sessionTools, so a change to the list has to change
 // this test and the guide's table with it.
 var wantReviewTools = []string{
-	"Bash", "Edit", "Glob", "Grep", "Read", "TaskCreate", "TaskGet",
-	"TaskList", "TaskStop", "TaskUpdate", "TodoWrite", "ToolSearch", "Write",
+	"Bash", "TaskCreate", "TaskGet", "TaskList", "TaskStop", "TaskUpdate",
+	"TodoWrite", "ToolSearch",
 }
 
 func toolPayload(t *testing.T, name string) string {
@@ -63,7 +63,9 @@ func TestGuardToolsAllowsOnlyTheList(t *testing.T) {
 	}
 	// A tool a search turned up, or a server's, is a name like any other.
 	refused := []string{
-		"Agent", "Task", "Skill", "Monitor", "Artifact", "MultiEdit", "NotebookEdit", "LSP",
+		"Agent", "Task", "Skill", "Monitor", "Artifact", "LSP",
+		// These run outside the sandbox.
+		"Read", "Glob", "Grep", "Write", "Edit", "MultiEdit", "NotebookEdit",
 		"WebFetch", "WebSearch", "CronCreate", "SendMessage", "EnterWorktree", "AskUserQuestion",
 		"mcp__github__create_issue", "ListMcpResourcesTool", "ToolAddedNextYear",
 		"bash", "BASH", "Bash ", " Bash", "BashOutput", "Read|Bash",
@@ -169,9 +171,8 @@ func TestGuardToolsHookIsWiredForEveryTool(t *testing.T) {
 	}
 }
 
-// What only a document session's guards are given: the longer tool list, the
-// store the write guard lets it write, and the instance and plugin its skills
-// load from. The settings and their check are built by the same code, so these
+// What only a document session's guards are given: the longer tool list, and
+// the instance and plugin its skills load from. The settings and their check are built by the same code, so these
 // commands are spelled out here.
 func TestDocumentSessionGuardsNameTheirSession(t *testing.T) {
 	inst, store := t.TempDir(), testKotoStore(t)
@@ -180,9 +181,8 @@ func TestDocumentSessionGuardsNameTheirSession(t *testing.T) {
 	}
 	got := readSettings(t, inst)
 	for matcher, want := range map[string]string{
-		"*":                                 " watch guard-tools --document",
-		"Write|Edit|MultiEdit|NotebookEdit": " watch guard-fs --root '" + inst + "' --store '" + store.Live + "' --approve inside",
-		"Skill":                             " watch guard-skill --root '" + inst + "' --plugin 'flow'",
+		"*":     " watch guard-tools --document",
+		"Skill": " watch guard-skill --root '" + inst + "' --plugin 'flow'",
 	} {
 		if cmd := preToolUseCommand(t, got, matcher); !strings.HasSuffix(cmd, want+failClosedWrapper) {
 			t.Errorf("the hook on %s runs %q, want it to end in %q", matcher, cmd, want)
@@ -348,26 +348,10 @@ func TestGuideListsTheSessionTools(t *testing.T) {
 // spelling of it is refused, and so is a key only an earlier tool_input has.
 func TestGuardsRefuseAKeyInAnotherCase(t *testing.T) {
 	root := t.TempDir()
-	draft := filepath.Join(root, DefaultDraftRelPath)
-	for _, input := range []string{
-		`"tool_input":{"file_path":"/etc/x","FILE_PATH":"` + draft + `"}`,
-		`"tool_input":{"FILE_PATH":"` + draft + `","file_path":"/etc/x"}`,
-		`"tool_input":{"File_Path":"` + draft + `"}`,
-		`"tool_input":{"file_path":"` + draft + `","Notebook_Path":"/etc/x"}`,
-		`"tool_input":{"file_path":"` + draft + `"},"tool_input":{"content":"x"}`,
-		`"tool_input":{"FILE_PATH":"` + draft + `"},"tool_input":{"content":"x"}`,
-		`"tool_input":{"file_path":"/etc/x"},"Tool_Input":{"file_path":"` + draft + `"}`,
-	} {
-		for _, approve := range []string{ApproveInside, ApproveDraft} {
-			var out, errOut bytes.Buffer
-			in := `{"tool_name":"Write","cwd":"` + root + `",` + input + `}`
-			if got := GuardFSApprove(strings.NewReader(in), &out, &errOut, root, "", approve); got != 2 || out.Len() != 0 {
-				t.Errorf("%s %s: exit %d, printed %q, want a refusal", approve, input, got, out.String())
-			}
-		}
-	}
 	for _, input := range []string{
 		`"tool_input":{"skill":"other:next","SKILL":"flow:next"}`,
+		`"tool_input":{"SKILL":"flow:next","skill":"other:next"}`,
+		`"tool_input":{"skill":"other:next"},"Tool_Input":{"skill":"flow:next"}`,
 		`"tool_input":{"Skill":"flow:next"}`,
 		`"tool_input":{"skill":"flow:next"},"tool_input":{"args":"x"}`,
 	} {
@@ -375,19 +359,6 @@ func TestGuardsRefuseAKeyInAnotherCase(t *testing.T) {
 		in := `{"tool_name":"Skill","cwd":"` + root + `",` + input + `}`
 		if got := GuardSkillDecision(strings.NewReader(in), &out, &errOut, root, "flow"); got != 2 || out.Len() != 0 {
 			t.Errorf("%s: exit %d, printed %q, want a refusal", input, got, out.String())
-		}
-	}
-	store := testKotoStore(t)
-	denied, free := filepath.Join(store.KotoHome, "x"), filepath.Join(root, "x")
-	for _, call := range []string{
-		`"tool_name":"Read","tool_input":{"file_path":"` + denied + `","FILE_PATH":"` + free + `"}`,
-		`"tool_name":"Read","tool_input":{"file_path":"` + denied + `"},"Tool_Input":{"file_path":"` + free + `"}`,
-		`"tool_name":"Grep","tool_input":{"path":"` + denied + `","Path":"` + free + `"}`,
-		`"tool_name":"Glob","tool_input":{"path":"` + root + `","pattern":"` + denied + `","PATTERN":"*"}`,
-	} {
-		in := `{"cwd":"` + root + `",` + call + `}`
-		if got := GuardReadDecision(strings.NewReader(in), io.Discard, io.Discard, ReadPlaces{Allow: []string{root}}); got != 2 {
-			t.Errorf("%s: exit %d, want a refusal", call, got)
 		}
 	}
 	for _, input := range []string{
@@ -445,7 +416,6 @@ func TestVerifyDocumentSettings_RequiresTheSkillGuard(t *testing.T) {
 // command turns any exit but 0 into 2.
 func TestGuardCommandsFailClosed(t *testing.T) {
 	for name, cmd := range map[string]string{
-		"filesystem":         fsGuardCommand("/inst", true, "/store"),
 		"tool list":          toolListCommand(false, true),
 		"document tool list": toolListCommand(true, true),
 		"skill":              skillGuardCommand("/inst", "flow"),

@@ -224,9 +224,6 @@ func TestStageReview_WithholdsSecretNamedEnv(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := " --search '" + filepath.Join(fakes.provisioned.path, watch.DefaultCloneRelDir) + "'"; !strings.Contains(string(data), want) {
-		t.Errorf("the read guard's command lacks %q", want)
-	}
 	var settings struct {
 		Env map[string]string `json:"env"`
 	}

@@ -21,11 +21,6 @@ func reviewSandboxStanza(inst string) map[string]any {
 	return testReadPlaces(inst).sandboxStanza(inst, nil)
 }
 
-// readGuardHook is a review's read guard entry.
-func readGuardHook(inst string) map[string]any {
-	return hookEntry(readGuardMatcher, readGuardCommand(testReadPlaces(inst)))
-}
-
 // readSettings reads and parses an instance's .claude/settings.json.
 func readSettings(t *testing.T, inst string) map[string]any {
 	t.Helper()
@@ -87,9 +82,6 @@ func TestApplyReviewSettings_NoSandbox(t *testing.T) {
 	if n := countPreToolUseMatcher(t, got, egressDenyMatcher); n != 0 {
 		t.Errorf("no-sandbox apply must not add the egress-deny hook, got %d", n)
 	}
-	if n := countPreToolUseMatcher(t, got, fsGuardMatcher); n != 1 {
-		t.Errorf("no-sandbox apply must add the filesystem-guard hook exactly once, got %d", n)
-	}
 	if perms, ok := got["permissions"].(map[string]any); ok {
 		if _, present := perms["ask"]; present {
 			t.Error("ApplyReviewSettings must not set permissions.ask")
@@ -135,9 +127,6 @@ func TestApplyReviewSettings_Sandbox(t *testing.T) {
 	if n := countPreToolUseMatcher(t, got, egressDenyMatcher); n != 1 {
 		t.Errorf("egress-deny hook must be present exactly once, got %d", n)
 	}
-	if n := countPreToolUseMatcher(t, got, fsGuardMatcher); n != 1 {
-		t.Errorf("filesystem-guard hook must be present exactly once, got %d", n)
-	}
 	if n := countPreToolUseMatcher(t, got, sessionReachDenyMatcher); n != 1 {
 		t.Errorf("session-reach deny hook must be present exactly once, got %d", n)
 	}
@@ -179,24 +168,6 @@ func preToolUseCommand(t *testing.T, settings map[string]any, matcher string) st
 	return ""
 }
 
-// TestApplyReviewSettings_WriteGuardNeverAsks: the write guard refuses a write
-// outside the instance. It never turns one into a question.
-func TestApplyReviewSettings_WriteGuardNeverAsks(t *testing.T) {
-	for _, sandbox := range []bool{true, false} {
-		inst := t.TempDir()
-		if err := ApplyReviewSettings(inst, sandbox, testReadPlaces(inst)); err != nil {
-			t.Fatal(err)
-		}
-		cmd := preToolUseCommand(t, readSettings(t, inst), fsGuardMatcher)
-		if strings.Contains(cmd, "--ask-outside") {
-			t.Errorf("sandbox=%v: the fs-guard hook must not pass --ask-outside, got %q", sandbox, cmd)
-		}
-		if !strings.Contains(cmd, "exit 2") {
-			t.Errorf("sandbox=%v: the fs-guard hook must keep its exit-code wrapper, got %q", sandbox, cmd)
-		}
-	}
-}
-
 // TestVerifyReviewSettings_RequiresAutoAllow rejects a sandboxed doc without
 // the auto-allow hook: in ReviewPermissionMode the session's Bash calls would
 // all be refused.
@@ -206,7 +177,7 @@ func TestVerifyReviewSettings_RequiresAutoAllow(t *testing.T) {
 		"sandbox":         reviewSandboxStanza("/inst"),
 		"permissions":     sandboxedPermissions(),
 		"hooks": map[string]any{
-			"PreToolUse": []any{toolListHook(), postGuardHook(), sessionReachDenyHook(), sessionCommandDenyHook(), mcpDenyHook(), mcpResourceDenyHook(), egressDenyHook(), fsGuardHook("/inst", true, ""), readGuardHook("/inst")},
+			"PreToolUse": []any{toolListHook(), postGuardHook(), sessionReachDenyHook(), sessionCommandDenyHook(), mcpDenyHook(), mcpResourceDenyHook(), egressDenyHook()},
 		},
 	}
 	if err := VerifyReviewSettings(doc, "/inst", true, testReadPlaces("/inst")); err == nil || !strings.Contains(err.Error(), "auto-allow") {
@@ -385,7 +356,7 @@ func TestVerifyReviewSettings_RequiresPostGuard(t *testing.T) {
 		"sandbox":         reviewSandboxStanza("/inst"),
 		"permissions":     sandboxedPermissions(),
 		"hooks": map[string]any{
-			"PreToolUse": []any{toolListHook(), autoAllowHook(), sessionReachDenyHook(), sessionCommandDenyHook(), mcpDenyHook(), mcpResourceDenyHook(), egressDenyHook(), fsGuardHook("/inst", true, ""), readGuardHook("/inst")},
+			"PreToolUse": []any{toolListHook(), autoAllowHook(), sessionReachDenyHook(), sessionCommandDenyHook(), mcpDenyHook(), mcpResourceDenyHook(), egressDenyHook()},
 		},
 	}
 	if err := VerifyReviewSettings(noGuard, "/inst", true, testReadPlaces("/inst")); err == nil || !strings.Contains(err.Error(), "post-guard") {
@@ -401,39 +372,18 @@ func TestVerifyReviewSettings_RequiresEgressDeny(t *testing.T) {
 		"sandbox":         reviewSandboxStanza("/inst"),
 		"permissions":     sandboxedPermissions(),
 		"hooks": map[string]any{
-			"PreToolUse": []any{toolListHook(), autoAllowHook(), postGuardHook(), sessionReachDenyHook(), sessionCommandDenyHook(), mcpDenyHook(), mcpResourceDenyHook(), fsGuardHook("/inst", true, ""), readGuardHook("/inst")},
+			"PreToolUse": []any{toolListHook(), autoAllowHook(), postGuardHook(), sessionReachDenyHook(), sessionCommandDenyHook(), mcpDenyHook(), mcpResourceDenyHook()},
 		},
 	}
 	if err := VerifyReviewSettings(noEgress, "/inst", true, testReadPlaces("/inst")); err == nil || !strings.Contains(err.Error(), "egress-deny") {
 		t.Errorf("missing egress-deny hook must be rejected under sandbox mode for that reason, got %v", err)
 	}
-	// With the other mode's filesystem guard and tool list, the same doc is
-	// fine in non-sandbox mode (egress-deny not required there).
+	// With the other mode's tool list, the same doc is fine in non-sandbox
+	// mode (egress-deny not required there).
 	hooks := noEgress["hooks"].(map[string]any)
-	hooks["PreToolUse"] = append(hooks["PreToolUse"].([]any), fsGuardHook("/inst", false, ""), hookEntry(toolListMatcher, toolListCommand(false, false)))
+	hooks["PreToolUse"] = append(hooks["PreToolUse"].([]any), hookEntry(toolListMatcher, toolListCommand(false, false)))
 	if err := VerifyReviewSettings(noEgress, "/inst", false, testReadPlaces("/inst")); err != nil {
 		t.Errorf("non-sandbox mode must not require the egress-deny hook: %v", err)
-	}
-}
-
-// TestVerifyReviewSettings_RequiresFSGuard rejects a sandbox doc that is missing
-// the filesystem-guard hook (Write/Edit/NotebookEdit could escape the instance).
-func TestVerifyReviewSettings_RequiresFSGuard(t *testing.T) {
-	noFSGuard := map[string]any{
-		"disableAllHooks": false,
-		"sandbox":         reviewSandboxStanza("/inst"),
-		"permissions":     sandboxedPermissions(),
-		"hooks": map[string]any{
-			// Has the post-guard, session-reach deny, and egress-deny hooks, but not
-			// the filesystem guard.
-			"PreToolUse": []any{toolListHook(), autoAllowHook(), postGuardHook(), sessionReachDenyHook(), sessionCommandDenyHook(), mcpDenyHook(), mcpResourceDenyHook(), egressDenyHook(), readGuardHook("/inst"), hookEntry(toolListMatcher, toolListCommand(false, false))},
-		},
-	}
-	if err := VerifyReviewSettings(noFSGuard, "/inst", true, testReadPlaces("/inst")); err == nil || !strings.Contains(err.Error(), "filesystem-guard") {
-		t.Errorf("missing filesystem-guard hook must be rejected under sandbox mode for that reason, got %v", err)
-	}
-	if err := VerifyReviewSettings(noFSGuard, "/inst", false, testReadPlaces("/inst")); err == nil || !strings.Contains(err.Error(), "filesystem-guard") {
-		t.Errorf("missing filesystem-guard hook must be rejected without the sandbox too, got %v", err)
 	}
 }
 
@@ -447,7 +397,7 @@ func TestVerifyReviewSettings_RejectsRelaxations(t *testing.T) {
 			"sandbox":         reviewSandboxStanza("/inst"),
 			"permissions":     sandboxedPermissions(),
 			"hooks": map[string]any{
-				"PreToolUse": []any{toolListHook(), autoAllowHook(), postGuardHook(), sessionReachDenyHook(), sessionCommandDenyHook(), mcpDenyHook(), mcpResourceDenyHook(), egressDenyHook(), fsGuardHook("/inst", true, ""), readGuardHook("/inst")},
+				"PreToolUse": []any{toolListHook(), autoAllowHook(), postGuardHook(), sessionReachDenyHook(), sessionCommandDenyHook(), mcpDenyHook(), mcpResourceDenyHook(), egressDenyHook()},
 			},
 		}
 	}
@@ -488,7 +438,7 @@ func TestVerifyReviewSettings_RejectsRelaxations(t *testing.T) {
 	noSandbox := map[string]any{
 		"disableAllHooks": false,
 		"permissions":     sandboxedPermissions(),
-		"hooks":           map[string]any{"PreToolUse": []any{toolListHook(), autoAllowHook(), postGuardHook(), sessionReachDenyHook(), sessionCommandDenyHook(), mcpDenyHook(), mcpResourceDenyHook(), egressDenyHook(), fsGuardHook("/inst", true, ""), readGuardHook("/inst")}},
+		"hooks":           map[string]any{"PreToolUse": []any{toolListHook(), autoAllowHook(), postGuardHook(), sessionReachDenyHook(), sessionCommandDenyHook(), mcpDenyHook(), mcpResourceDenyHook(), egressDenyHook()}},
 	}
 	if err := VerifyReviewSettings(noSandbox, "/inst", true, testReadPlaces("/inst")); err == nil || !strings.Contains(err.Error(), "sandbox stanza missing") {
 		t.Errorf("missing sandbox stanza must be rejected for that reason, got %v", err)
@@ -571,6 +521,47 @@ func putFile(t *testing.T, inst, rel, content string) {
 	}
 }
 
+// putLink makes inst/rel a link to target.
+func putLink(t *testing.T, target, inst, rel string) {
+	t.Helper()
+	if err := os.Symlink(target, filepath.Join(inst, rel)); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A placeholder that was there at the stage counts as absent, so content put
+// in it later is a new path and not an edit to a file niwa staged.
+func TestReviewSettingsDigestPlaceholderFilledLater(t *testing.T) {
+	inst, _ := newDigestInstance(t)
+	putFile(t, inst, "AGENTS.md", "")
+	before := mustDigest(t, inst)
+	putFile(t, inst, "AGENTS.md", "new")
+	added, err := ReviewSettingsDigestNewPaths(before, mustDigest(t, inst))
+	if err != nil || len(added) != 1 || added[0] != "AGENTS.md" {
+		t.Errorf("new paths %v, err %v; want AGENTS.md", added, err)
+	}
+}
+
+// A link under a name Claude Code loads is refused in any letter case, and no
+// other link is.
+func TestCheckSessionRoot(t *testing.T) {
+	for _, name := range []string{".claude", ".Claude", "CLAUDE.md", "claude.md", "CLAUDE.local.md", "AGENTS.md", ".git", ".GIT"} {
+		inst := t.TempDir()
+		putLink(t, t.TempDir(), inst, name)
+		if err := CheckSessionRoot(inst); err == nil || !strings.Contains(err.Error(), name) {
+			t.Errorf("%s as a link: %v, want a refusal naming it", name, err)
+		}
+	}
+	inst, outside := newDigestInstance(t)
+	putLink(t, outside, inst, "notes")
+	if err := CheckSessionRoot(inst); err != nil {
+		t.Errorf("no loaded name is a link, but: %v", err)
+	}
+	if err := CheckSessionRoot(filepath.Join(inst, "gone")); err == nil {
+		t.Error("a root that can't be listed passed")
+	}
+}
+
 // newDigestInstance builds a review instance holding every kind of path the
 // settings digest covers, a PR clone with its own Claude Code files, and two
 // symlinks under .claude/skills: one to a file inside the instance and one to
@@ -619,6 +610,23 @@ func TestReviewSettingsDigest(t *testing.T) {
 		{"agent_added", func(t *testing.T, inst, _ string) { putFile(t, inst, ".claude/agents/new.md", "new") }, true},
 		{"command_added", func(t *testing.T, inst, _ string) { putFile(t, inst, ".claude/commands/new.md", "new") }, true},
 		{"claude_md_edited", func(t *testing.T, inst, _ string) { putFile(t, inst, "CLAUDE.md", "edited") }, true},
+		{"agents_md_added", func(t *testing.T, inst, _ string) { putFile(t, inst, "AGENTS.md", "new") }, true},
+		{"git_file_added", func(t *testing.T, inst, _ string) { putFile(t, inst, ".git", "gitdir: x") }, true},
+		{"git_dir_added", func(t *testing.T, inst, _ string) { putFile(t, inst, ".git/config", "[core]") }, true},
+		{"git_link_added", func(t *testing.T, inst, outside string) { putLink(t, outside, inst, ".git") }, true},
+		{"agents_md_link_to_an_empty_file_added", func(t *testing.T, inst, outside string) {
+			putFile(t, outside, "empty", "")
+			putLink(t, filepath.Join(outside, "empty"), inst, "AGENTS.md")
+		}, true},
+		// An empty file where there was none is what the sandbox mounts a
+		// denied name on. One that had content was emptied, which is a change.
+		{"empty_files_added", func(t *testing.T, inst, _ string) {
+			for _, name := range []string{"CLAUDE.local.md", "AGENTS.md", ".git"} {
+				putFile(t, inst, name, "")
+			}
+		}, false},
+		{"claude_md_emptied", func(t *testing.T, inst, _ string) { putFile(t, inst, "CLAUDE.md", "") }, true},
+		{"empty_file_added_in_claude", func(t *testing.T, inst, _ string) { putFile(t, inst, ".claude/x", "") }, true},
 		{"claude_local_md_added", func(t *testing.T, inst, _ string) { putFile(t, inst, "CLAUDE.local.md", "new") }, true},
 		{"linked_file_inside_instance_edited", func(t *testing.T, inst, _ string) { putFile(t, inst, "shared/linked-skill.md", "edited") }, true},
 		{"file_removed", func(t *testing.T, inst, _ string) {

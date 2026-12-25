@@ -629,6 +629,9 @@ func runReviewWakeGate(stderr io.Writer, inst string, rec watch.StagedRecord, sa
 	if err := checkStagedDigest(rec, pre); err != nil {
 		return "", err
 	}
+	if err := watch.CheckSessionRoot(inst); err != nil {
+		return "", watchDefer(watchDeferReviewSettings, "%s", err.Error())
+	}
 
 	if err := watch.CheckReviewSavedOptions(opts, inst, sandbox, rec.ReadPlaces); err != nil {
 		return "", watchDefer(watchDeferSavedOptions, "%s", savedOptionsReason(err))
@@ -747,8 +750,8 @@ func checkStagedDigest(rec watch.StagedRecord, cur reviewSettingsSnapshot) error
 // check of the wake gate that only reads the instance, after one of its own,
 // that nothing new stands at the top of the file system: the settings sources
 // the re-apply would refuse, .claude/settings.local.json and .mcp.json, and
-// the staged digest, and the secrets check over every settings file in the
-// instance. Each refuses in the state the gate would give the same
+// the staged digest, that nothing the session loads from the root is a link,
+// and the secrets check over every settings file in the instance. Each refuses in the state the gate would give the same
 // instance, so a review that can't be woken keeps its running session and
 // its clone at the old head. The gate runs them all again after the stop,
 // since a process can still write into the instance in between; it alone
@@ -772,6 +775,9 @@ func reviewWakePrecheck(inst string, rec watch.StagedRecord) error {
 	}
 	if err := checkStagedDigest(rec, cur); err != nil {
 		return err
+	}
+	if err := watch.CheckSessionRoot(inst); err != nil {
+		return watchDefer(watchDeferReviewSettings, "%s", err.Error())
 	}
 	if err := watch.CheckReviewSecrets(inst); err != nil {
 		return watchDefer(watchDeferReviewSettings, "%s", err.Error())

@@ -390,38 +390,6 @@ func TestDocumentStagedEarlier(t *testing.T) {
 	})
 }
 
-// guard-fs takes one posture: --approve beside --ask-outside is an error
-// before the guard runs, and an empty --approve is still an --approve, which
-// the guard refuses, rather than none.
-func TestGuardFsCmd_ApproveFlag(t *testing.T) {
-	reset := func() {
-		for _, name := range []string{"approve", "ask-outside"} {
-			f := guardFsCmd.Flags().Lookup(name)
-			if err := f.Value.Set(f.DefValue); err != nil {
-				t.Fatal(err)
-			}
-			f.Changed = false
-		}
-	}
-	t.Cleanup(reset)
-	for _, value := range []string{watch.ApproveInside, ""} {
-		reset()
-		if err := guardFsCmd.ParseFlags([]string{"--approve", value, "--ask-outside"}); err != nil {
-			t.Fatal(err)
-		}
-		if err := guardFsCmd.ValidateFlagGroups(); err == nil {
-			t.Errorf("--approve %q was accepted beside --ask-outside", value)
-		}
-	}
-	reset()
-	if err := guardFsCmd.ParseFlags([]string{"--approve", ""}); err != nil {
-		t.Fatal(err)
-	}
-	if !guardFsCmd.Flags().Changed("approve") {
-		t.Error("an empty --approve reads as no --approve, which would take the older posture")
-	}
-}
-
 // The same check for a document session: its own settings, and the mode in its
 // saved options.
 func TestCheckOpenContained_Document(t *testing.T) {

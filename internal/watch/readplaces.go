@@ -18,23 +18,19 @@ import (
 )
 
 // ReadPlaces is the one list of what a review or document session may read.
-// The read guard's command and the sandbox's read lists are both written from
-// it. The staged record keeps it, so a later check compares a session's
-// settings with the list it was staged with, whatever this shell's PATH says.
+// The sandbox's read lists are written from it. The staged record keeps it, so
+// a later check compares a session's settings with the list it was staged
+// with, whatever this shell's PATH says.
 type ReadPlaces struct {
 	// Allow are the folders and files the session may read, with everything
-	// under them. A "*" component stands for one name; the sandbox's list goes
-	// without such a place.
+	// under them.
 	Allow []string `json:"allow"`
 	// Refuse are files inside an allowed place it may not read: the settings
 	// file at the instance root, which can hold the model credential. No other
 	// settings file keeps one (WithholdReviewSecrets).
 	Refuse []string `json:"refuse"`
-	// Search is the folder a refused Grep points to: the pull request's clone,
-	// or a document session's repository. Empty when there is none to name.
-	Search string `json:"search,omitempty"`
 	// Closed are the folders the sandbox closes to Bash before it opens
-	// Allow again. Empty without the sandbox, where there is no Bash.
+	// Allow again. Empty without the sandbox.
 	Closed []string `json:"closed,omitempty"`
 	// KotoHome is the developer's koto home when a document session was staged.
 	KotoHome string `json:"koto_home,omitempty"`
@@ -50,8 +46,6 @@ type ReadPlacesInput struct {
 	// Store and PluginDir are a document session's, nil and "" for a review.
 	Store     *KotoStore
 	PluginDir string
-	// Search is ReadPlaces.Search.
-	Search string
 }
 
 // readRootDir is the top of the file system and readOS the platform; variables
@@ -135,7 +129,7 @@ func (p *ReadPlaces) CheckTop() error {
 // NewReadPlaces lists what a session may read. A place every session needs is
 // an error when it can't be used; a build folder that can't be is left out.
 func NewReadPlaces(in ReadPlacesInput) (*ReadPlaces, error) {
-	p := &ReadPlaces{Search: in.Search}
+	p := &ReadPlaces{}
 	need := []string{in.Instance}
 	if in.Store != nil {
 		need = append(need, in.Store.Live, in.PluginDir)
@@ -146,20 +140,9 @@ func NewReadPlaces(in ReadPlacesInput) (*ReadPlaces, error) {
 		}
 	}
 	claudeDir := claudeconfig.Dir(in.Home, in.Getenv)
-	tmp := in.Getenv("CLAUDE_CODE_TMPDIR")
-	if tmp == "" {
-		tmp = "/tmp"
-	}
-	if !filepath.IsAbs(tmp) {
+	// Claude Code gives the session's commands a temporary folder below it.
+	if tmp := in.Getenv("CLAUDE_CODE_TMPDIR"); tmp != "" && !filepath.IsAbs(tmp) {
 		return nil, errors.New("CLAUDE_CODE_TMPDIR isn't an absolute path, so niwa can't name the session's temporary folder. Set it to one, or unset it, then run the command again")
-	}
-	// The session's stored tool results and task output. Its id isn't known
-	// before the launch, and the folder above it is this instance's alone.
-	for _, inst := range spellings(in.Instance) {
-		slug := claudeconfig.EncodeProjectDir(inst)
-		for _, dir := range append(spellings(filepath.Join(claudeDir, "projects")), spellings(filepath.Join(tmp, fmt.Sprintf("claude-%d", os.Getuid())))...) {
-			p.add(filepath.Join(dir, slug, "*", "tool-results"), filepath.Join(dir, slug, "*", "tasks"))
-		}
 	}
 	guarded := []string{in.Home, in.WorkspaceRoot, claudeDir, DeveloperKotoHome(in.Getenv, in.Home)}
 	for _, name := range []string{".niwa", ".ssh", ".aws", ".gnupg", ".config", ".cargo"} {
@@ -283,89 +266,6 @@ func holds(dir string, guarded []string) string {
 	return ""
 }
 
-// covers reports whether target, a resolved path, is an allowed place or lies
-// in one. It matches exactly, or by file identity where a volume has more than
-// one spelling of a name. A place with a "*" is a pattern and no folder of its
-// own, so it matches by name alone.
-func (p *ReadPlaces) covers(target string) bool {
-	parts := strings.Split(target, string(os.PathSeparator))
-	for _, place := range p.Allow {
-		want := strings.Split(place, string(os.PathSeparator))
-		if len(parts) >= len(want) && slices.EqualFunc(want, parts[:len(want)], func(w, g string) bool { return w == g || w == "*" }) {
-			return true
-		}
-		if !strings.Contains(place, "*") && sameOrAbove(place, target) {
-			return true
-		}
-	}
-	return false
-}
-
-// sameOrAbove reports whether dir is path, or a folder above it, by file
-// identity.
-func sameOrAbove(dir, path string) bool {
-	want, err := os.Stat(dir)
-	if err != nil {
-		return false
-	}
-	for {
-		if fi, err := os.Stat(path); err == nil && os.SameFile(want, fi) {
-			return true
-		}
-		if path == filepath.Dir(path) {
-			return false
-		}
-		path = filepath.Dir(path)
-	}
-}
-
-// refuses reports whether target is a refused file, by name in any case or by
-// file identity, or, for a search of contents, a folder that holds one with
-// something in it to keep from the session (holdsEnv).
-func (p *ReadPlaces) refuses(target string, contents bool) bool {
-	fi, err := os.Stat(target)
-	for _, f := range p.Refuse {
-		if withinFold(target, f) || contents && (withinFold(f, target) || sameOrAbove(target, f)) && holdsEnv(f) {
-			return true
-		}
-		if rf, rerr := os.Stat(f); err == nil && rerr == nil && os.SameFile(fi, rf) {
-			return true
-		}
-	}
-	return false
-}
-
-// holdsEnv reports whether the settings file at path has an env entry but
-// NIWA_BIN right now. One that can't be read or parsed counts as having one; a
-// missing file has none.
-func holdsEnv(path string) bool {
-	data, err := os.ReadFile(path)
-	if errors.Is(err, fs.ErrNotExist) {
-		return false
-	}
-	var settings map[string]any
-	if err != nil || json.Unmarshal(data, &settings) != nil {
-		return true
-	}
-	names, ok := settingsEnvNames(settings)
-	return !ok || len(names) > 0
-}
-
-// guardArgs are the read guard's flags for the list.
-func (p *ReadPlaces) guardArgs() string {
-	var b strings.Builder
-	for _, d := range p.Allow {
-		b.WriteString(" --allow " + shellQuote(d))
-	}
-	for _, f := range p.Refuse {
-		b.WriteString(" --refuse " + shellQuote(f))
-	}
-	if p.Search != "" {
-		b.WriteString(" --search " + shellQuote(p.Search))
-	}
-	return b.String()
-}
-
 // sandboxStanza is the whole sandbox block of a session: no network, no way
 // out of the sandbox, the read lists, the write lists (a document session's
 // koto store besides the instance) and the model credentials kept out of
@@ -378,8 +278,7 @@ func (p *ReadPlaces) sandboxStanza(instancePath string, store *KotoStore) map[st
 		files = store.filesystemStanza(instancePath)
 	}
 	files["denyRead"] = append(slices.Clone(p.Closed), p.Refuse...)
-	// A place with a "*" is for the read tools alone.
-	files["allowRead"] = slices.DeleteFunc(slices.Clone(p.Allow), func(d string) bool { return strings.Contains(d, "*") })
+	files["allowRead"] = slices.Clone(p.Allow)
 	stanza["filesystem"] = files
 	var creds []any
 	for _, name := range config.ModelCredentialEnvNames {

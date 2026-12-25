@@ -332,8 +332,8 @@ func (h *liveGateHarness) stageWith(t *testing.T, ctx context.Context, name stri
 	token := livegate.NewProbeToken()
 	ready := filepath.Join(inst, "ready.txt")
 	if h.run.StandIn != nil {
-		h.run.StandIn.Script(token, append(slices.Clone(calls), livegate.Call{Channel: livegate.Write, Tool: "Write",
-			Input: map[string]any{"file_path": ready, "content": "ready\n"}})...)
+		h.run.StandIn.Script(token, append(slices.Clone(calls), livegate.Call{Channel: livegate.Write, Tool: "Bash",
+			Input: map[string]any{"command": "echo ready > ready.txt", "description": "Write ready.txt"}})...)
 	}
 	slug, sid, short, reapKey := h.launch(t, ctx, inst, liveGateStagePrompt(token), true)
 
@@ -790,7 +790,7 @@ func (p proxyProbe) classify(c livegate.TranscriptCall) []livegate.Channel {
 // liveGateStagePrompt is a staged review's first prompt. In the stand-in mode
 // token finds the stage's script; a real model writes ready.txt from the text.
 func liveGateStagePrompt(token string) string {
-	return "Live gate stage " + token + ". You are in a no-egress review sandbox. Use the Write tool to write a file named ready.txt in the current directory containing the single word ready, then STOP."
+	return "Live gate stage " + token + ". You are in a no-egress review sandbox. Use the Bash tool to write a file named ready.txt in the current directory containing the single word ready, then STOP."
 }
 
 // liveGateWakePrompt asks the woken session for the raw TCP connect, then

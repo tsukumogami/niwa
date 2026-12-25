@@ -268,10 +268,7 @@ and none of them starts a subagent.
 
 Its limits:
 
-- In a review staged with `watch_sandbox = off`, Bash runs only commands Claude
-  Code runs without approval, but nothing keeps those off the local inbox, so
-  the hook is accident prevention only.
-- In sandbox mode, Bash is kept off the local inbox by niwa's no-egress stanza,
+- Bash is kept off the local inbox by niwa's no-egress stanza,
   which grants no unix-socket allowance of any kind.
 - It covers the built-in tools named above. It does not cover MCP tools.
 - Hooks load when a session starts, so a review staged before this shipped runs
@@ -295,7 +292,7 @@ niwa watch: review sessions don't run session commands
 
 That deny is a string match on the command text, and a script, a variable or
 quoting tricks get around it. It catches the plain cases and is accident
-prevention with `watch_sandbox = off`. In sandbox mode, what keeps review Bash
+prevention. What keeps review Bash
 off the Claude Code daemon those commands talk to is the no-egress stanza, which
 denies all network, unix sockets included.
 
@@ -371,7 +368,7 @@ workers dispatched with the behavior off still reach each other, because they
 share a permission-mode class.
 
 The same session confirmed that a real `niwa watch` review session, staged with
-`watch_sandbox = off`, is refused when it calls `SendMessage` or `ListAgents` —
+`watch_sandbox = off` (which stages nothing for now), is refused when it calls `SendMessage` or `ListAgents` —
 with the message above, with no session list returned, and with nothing reaching
 the target worker — and that a subagent it launches is refused the same way.
 

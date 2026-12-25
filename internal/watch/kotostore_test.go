@@ -181,9 +181,6 @@ func TestApplyDocumentSettings_StoreIsTheOnlyAddedWritePath(t *testing.T) {
 	if !slices.Contains(doc.Permissions.Deny, WebFetchDenyRule) {
 		t.Errorf("permissions.deny lacks %s: %v", WebFetchDenyRule, doc.Permissions.Deny)
 	}
-	if !strings.Contains(string(data), "--store "+shellQuote(store.Live)) {
-		t.Error("the filesystem guard hook isn't given the store's live/ directory")
-	}
 
 	var merged map[string]any
 	if err := json.Unmarshal(data, &merged); err != nil {
@@ -206,114 +203,32 @@ func TestApplyDocumentSettings_StoreIsTheOnlyAddedWritePath(t *testing.T) {
 	}
 }
 
-// With synthetic tool input, the guard hook refuses a Write to each of koto's
-// trust and identity files in live/ and to any other path outside the
-// instance, and allows a Write inside live/ and inside the instance.
-func TestGuardFSDecisionStore_KotoStore(t *testing.T) {
+// The document settings let Bash write the session's part of the store and its
+// instance, and none of koto's trust and identity files, the rest of the
+// stores or the developer's koto home.
+func TestDocumentSettings_KotoStoreWrites(t *testing.T) {
 	inst := t.TempDir()
 	store := testKotoStore(t)
-	write := func(path string, ask bool) int {
-		t.Helper()
-		in, _ := json.Marshal(map[string]any{"tool_name": "Write", "tool_input": map[string]any{"file_path": path}})
-		return GuardFSDecisionStore(strings.NewReader(string(in)), &strings.Builder{}, &strings.Builder{}, inst, store.Live, ask)
-	}
-	for _, ask := range []bool{false, true} {
-		for _, p := range []string{
-			filepath.Join(store.Live, "config.toml"),
-			filepath.Join(store.Live, "trust.toml"),
-			filepath.Join(store.Live, "owner", "key"),
-			filepath.Join(store.Live, "host-id"),
-			filepath.Join(store.Live, ".host-id.123.ab"),
-			filepath.Join(store.Live, "prompt-uses", "x"),
-			filepath.Join(store.Live, "Trust.TOML"),
-		} {
-			if got := write(p, ask); got != 2 {
-				t.Errorf("ask=%v: a Write to %s = %d; want 2 (denied)", ask, p, got)
-			}
-		}
-	}
-	for _, p := range []string{
-		filepath.Join(store.Dir(), "decided", "sessions", "s", "state"),
-		filepath.Join(store.StoresRoot, "other", "live", "x"),
-		filepath.Join(filepath.Dir(inst), "elsewhere"),
-		store.KotoHome + "/owner/key",
-		store.Live + "/../decided/x",
-	} {
-		if got := write(p, false); got != 2 {
-			t.Errorf("a Write to %s = %d; want 2 (denied)", p, got)
-		}
-	}
-	// Under the stores root, outside live/, is a hard deny in the
-	// operator-approval posture too, not an ask: a write to decided/ could
-	// record the session's own acceptance.
-	for _, p := range []string{
-		filepath.Join(store.Dir(), "decided", "sessions", "s", "state"),
-		filepath.Join(store.StoresRoot, "other", "live", "x"),
-		store.Live + "/../decided/x",
-		// The stores root spelled in another case, as a case-insensitive
-		// volume would open it.
-		filepath.Join(filepath.Dir(store.StoresRoot), strings.ToUpper(KotoStoresDirName), filepath.Base(store.Dir()), "decided", "x"),
-		store.Live,
-	} {
-		in, _ := json.Marshal(map[string]any{"tool_name": "Write", "tool_input": map[string]any{"file_path": p}})
-		var stdout strings.Builder
-		got := GuardFSDecisionStore(strings.NewReader(string(in)), &stdout, &strings.Builder{}, inst, store.Live, true)
-		if got != 2 || stdout.Len() != 0 {
-			t.Errorf("ask posture: a Write to %s = %d with %q; want a hard deny (2, no decision)", p, got, stdout.String())
-		}
-	}
-	// A leading ~ is the home directory, as the file tools expand it, not a
-	// directory named ~ inside the instance: ~/<stores>/.../decided/x and
-	// ~/.bashrc are refused in both postures, the first as a hard deny.
-	home := filepath.Dir(store.KotoHome) // testKotoStore puts the koto home at <home>/.koto
-	t.Setenv("HOME", home)
-	rel, err := filepath.Rel(home, filepath.Join(store.Dir(), "decided", "x"))
-	if err != nil {
+	if err := ApplyDocumentSettings(inst, store, testDocumentPlaces(inst, store), "flow"); err != nil {
 		t.Fatal(err)
 	}
-	for _, ask := range []bool{false, true} {
-		for _, p := range []string{"~/" + rel, "~/.bashrc"} {
-			in, _ := json.Marshal(map[string]any{"tool_name": "Write", "tool_input": map[string]any{"file_path": p}})
-			var stdout strings.Builder
-			got := GuardFSDecisionStore(strings.NewReader(string(in)), &stdout, &strings.Builder{}, inst, store.Live, ask)
-			if got == 0 && (!ask || strings.Contains(stdout.String(), `"allow"`)) {
-				t.Errorf("ask=%v: a Write to %s = %d with %q; want it refused", ask, p, got, stdout.String())
-			}
-			if p != "~/.bashrc" && got != 2 {
-				t.Errorf("ask=%v: a Write to %s = %d; want a hard deny", ask, p, got)
-			}
-		}
-	}
-	for _, p := range []string{
-		filepath.Join(store.Live, "sessions", "doc-wf", "koto-doc-wf.state.jsonl"),
-		filepath.Join(store.Live, "cache", "t.json"),
-		filepath.Join(inst, "notes.md"),
-		"draft.md",
+	settings := readSettings(t, inst)
+	for p, want := range map[string]bool{
+		filepath.Join(store.Live, "sessions", "doc-wf", "koto-doc-wf.state.jsonl"): true,
+		filepath.Join(store.Live, "cache", "t.json"):                               true,
+		filepath.Join(inst, "notes.md"):                                            true,
+		filepath.Join(store.Live, "config.toml"):                                   false,
+		filepath.Join(store.Live, "trust.toml"):                                    false,
+		filepath.Join(store.Live, "owner", "key"):                                  false,
+		filepath.Join(store.Live, "host-id"):                                       false,
+		filepath.Join(store.Live, "prompt-uses", "x"):                              false,
+		filepath.Join(store.Dir(), "decided", "sessions", "s", "state"):            false,
+		filepath.Join(store.StoresRoot, "other", "live", "x"):                      false,
+		filepath.Join(filepath.Dir(inst), "elsewhere"):                             false,
+		filepath.Join(store.KotoHome, "owner", "key"):                              false,
 	} {
-		if got := write(p, false); got != 0 {
-			t.Errorf("a Write to %s = %d; want 0 (allowed)", p, got)
-		}
-	}
-	// A ".." after a symlink in live/ climbs out of the link's target:
-	// live/sub -> live/cache/deep, so live/sub/../../trust.toml opens
-	// live/trust.toml, a denied name, though a lexical clean reads it as
-	// live/../trust.toml. The raw string keeps the ".." in place.
-	deep := filepath.Join(store.Live, "cache", "deep")
-	if err := os.MkdirAll(deep, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Symlink(deep, filepath.Join(store.Live, "sub")); err != nil {
-		t.Fatal(err)
-	}
-	for _, ask := range []bool{false, true} {
-		if got := write(store.Live+"/sub/../../trust.toml", ask); got != 2 {
-			t.Errorf("ask=%v: a Write to live/sub/../../trust.toml through a symlink = %d; want 2", ask, got)
-		}
-		// The other direction: live/sub/../trust.toml walks physically to
-		// live/cache/trust.toml, an allowed name, while a lexical clean
-		// reads it as live/trust.toml, a denied one.
-		if got := write(store.Live+"/sub/../trust.toml", ask); got != 2 {
-			t.Errorf("ask=%v: a Write to live/sub/../trust.toml whose lexical spelling is denied = %d; want 2", ask, got)
+		if got := sandboxBashWrite(t, settings, inst, p); got != want {
+			t.Errorf("a write to %s: allowed %v, want %v", p, got, want)
 		}
 	}
 }

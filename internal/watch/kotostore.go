@@ -354,36 +354,44 @@ func (s KotoStore) deniedPaths() []any {
 }
 
 // filesystemStanza is the sandbox's filesystem block for the store: Live is
-// the one added write path, koto's trust and identity files in it and the
-// instance's own .niwa/ (instanceStateDenyWrite) are write-denied. The read
-// lists are ReadPlaces.sandboxStanza's.
+// the one added write path, koto's trust and identity files in it and what
+// instanceDenyWrite names are write-denied. The read lists are
+// ReadPlaces.sandboxStanza's.
 func (s KotoStore) filesystemStanza(instancePath string) map[string]any {
 	return map[string]any{
 		"allowWrite": []any{s.Live},
-		"denyWrite":  append(s.deniedPaths(), instanceStateDenyWrite(instancePath)...),
+		"denyWrite":  append(s.deniedPaths(), instanceDenyWrite(instancePath)...),
 	}
 }
 
-// instanceStateDenyWrite is the instance's own .niwa directory, the one
-// path inside the instance the sandbox refuses Bash: its instance.json
-// holds the managed-file hashes the removal rule trusts, so a session that
-// wrote it could make its own work pass as niwa's. The sandbox lets Bash
-// write its working directory, the instance, so only a deny carves .niwa
-// out. When the instance path goes through a symlink, the resolved
-// directory is listed too, so the deny holds whichever spelling the sandbox
-// compares. niwa writes .niwa from its own process, outside the sandbox.
-func instanceStateDenyWrite(instancePath string) []any {
-	out := []any{filepath.Join(instancePath, workspace.StateDir)}
+// instanceDenyWrite is what the sandbox refuses Bash inside the instance,
+// which it otherwise lets Bash write as its working directory. The instance's
+// own .niwa: its instance.json holds the managed-file hashes the removal rule
+// trusts, so a session that wrote it could make its own work pass as niwa's.
+// And workspace.SessionRootNames, which Claude Code reads and git runs with
+// outside the sandbox. When the instance path goes through a symlink, the
+// resolved paths are listed too, so the deny holds whichever spelling the
+// sandbox compares. niwa writes them from its own process, outside the
+// sandbox.
+func instanceDenyWrite(instancePath string) []any {
+	roots := []string{instancePath}
 	if real, err := filepath.EvalSymlinks(instancePath); err == nil && real != filepath.Clean(instancePath) {
-		out = append(out, filepath.Join(real, workspace.StateDir))
+		roots = append(roots, real)
+	}
+	var out []any
+	for _, root := range roots {
+		out = append(out, filepath.Join(root, workspace.StateDir))
+		for _, name := range workspace.SessionRootNames {
+			out = append(out, filepath.Join(root, name))
+		}
 	}
 	return out
 }
 
 // reviewFilesystemStanza is a sandboxed review's filesystem block: no added
-// write path, only the deny on the instance's .niwa/.
+// write path, only what instanceDenyWrite refuses.
 func reviewFilesystemStanza(instancePath string) map[string]any {
-	return map[string]any{"denyWrite": instanceStateDenyWrite(instancePath)}
+	return map[string]any{"denyWrite": instanceDenyWrite(instancePath)}
 }
 
 // isDeniedStoreName reports whether rel, a path relative to a store's live/
@@ -407,87 +415,6 @@ func isDeniedStoreName(rel string) bool {
 		}
 	}
 	return false
-}
-
-// classifyStoreWrite decides a write that classifyWrite found outside the
-// instance against the store's live/ directory: inside it and on no denied
-// name is writeInside; a denied name is writeStoreDenied; anywhere else under
-// the stores root is writeStoreOther; a target it can't resolve is
-// writeUnresolvable, one with other hard links writeHardLinked; anything else
-// stays writeOutside.
-//
-// The stores root is taken as <root>/<handle>/live's grandparent, the layout
-// NewKotoStore makes. The read guard gets the same root as --stores-root, so
-// a layout change must move both.
-//
-// As in classifyWrite, the path as written and the resolved path
-// are both checked, and a file with other hard links is refused. A ".." is
-// judged in both spellings (bothSpellings): a denied name in either refuses,
-// and the write is allowed only when every spelling lands in live/.
-func classifyStoreWrite(target, live string) writeClass {
-	spellings, err := bothSpellings(target)
-	if err != nil {
-		return writeUnresolvable
-	}
-	// The same ranking as classifyWrite (stricterWrite), except that a denied
-	// name on any spelling is reported as writeStoreDenied, so its refusal
-	// names koto's files rather than a generic hard deny.
-	class := writeInside
-	for _, s := range spellings {
-		c := classifyCleanStoreWrite(s, live)
-		if c == writeStoreDenied {
-			return c
-		}
-		class = stricterWrite(class, c)
-	}
-	return class
-}
-
-// classifyCleanStoreWrite is classifyStoreWrite for one absolute, cleaned
-// spelling of the target.
-func classifyCleanStoreWrite(target, live string) writeClass {
-	live = filepath.Clean(live)
-	liveReal, ok := resolveDeepestExisting(live)
-	if !ok {
-		return writeUnresolvable
-	}
-	targetReal, ok := resolveDeepestExisting(target)
-	if !ok {
-		return writeUnresolvable
-	}
-	for _, pair := range [][2]string{{target, live}, {target, liveReal}, {targetReal, liveReal}} {
-		if withinDir(pair[0], pair[1]) {
-			rel, _ := filepath.Rel(pair[1], pair[0])
-			if isDeniedStoreName(rel) {
-				return writeStoreDenied
-			}
-		}
-	}
-	if !withinDir(targetReal, liveReal) || targetReal == liveReal {
-		// Anywhere else under the stores root (this handle's decided/, another
-		// handle's store, live/ itself) is a hard deny in both postures, never
-		// an operator ask: decide trusts a decided/ that holds a decision, so a
-		// write there would let the session approve its own draft. live/ sits
-		// at <stores root>/<handle>/live.
-		roots := filepath.Dir(filepath.Dir(live))
-		rootsReal, ok := resolveDeepestExisting(roots)
-		if !ok {
-			return writeUnresolvable
-		}
-		// Compared without regard to case, as the read guard compares it, so
-		// another spelling of decided/ on a case-insensitive volume is
-		// refused too rather than falling to an outside ask.
-		for _, pair := range [][2]string{{target, roots}, {targetReal, rootsReal}} {
-			if withinFold(pair[0], pair[1]) {
-				return writeStoreOther
-			}
-		}
-		return writeOutside
-	}
-	if hasOtherHardLinks(targetReal) {
-		return writeHardLinked
-	}
-	return writeInside
 }
 
 // ErrKotoVersion is returned when the installed koto is outside the range

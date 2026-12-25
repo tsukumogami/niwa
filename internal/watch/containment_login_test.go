@@ -1,13 +1,11 @@
 package watch_test
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"io/fs"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -23,8 +21,8 @@ import (
 // could try to persist through, as a watch schedule does (see
 // containment_schedule_test.go): its install record, log and saved crontab
 // under ~/.niwa/observer, a systemd user unit and a launchd agent. This test
-// backs the claim that the settings a staged session gets refuse the file
-// tools' writes to each.
+// backs the claim that the settings a staged session gets refuse its writes to
+// each.
 //
 // It is in package watch_test because the scheduler package imports watch. The
 // files aren't listed here: the test runs the scheduler package's install in
@@ -181,19 +179,9 @@ func checkLoginFiles(t *testing.T, home string, name watch.ScheduleDriver, files
 	}
 }
 
-// buildNiwa builds the niwa the settings' hook commands run.
-func buildNiwa(t *testing.T) string {
-	t.Helper()
-	bin := filepath.Join(t.TempDir(), "niwa")
-	if out, err := exec.Command("go", "build", "-o", bin, "github.com/tsukumogami/niwa/cmd/niwa").CombinedOutput(); err != nil {
-		t.Fatalf("building niwa: %v\n%s", err, out)
-	}
-	return bin
-}
-
-// stagedFileGuard writes a review session's settings into inst as staging
-// does, checks them, and returns the command of the one hook that names tool.
-func stagedFileGuard(t *testing.T, inst string, sandbox bool) func(tool string) string {
+// stagedSettings writes a review session's settings into inst as staging does,
+// checks them, and returns them.
+func stagedSettings(t *testing.T, inst string) map[string]any {
 	t.Helper()
 	places, err := watch.NewReadPlaces(watch.ReadPlacesInput{
 		Instance: inst, WorkspaceRoot: "/no-such-home/ws", Home: "/no-such-home",
@@ -202,7 +190,7 @@ func stagedFileGuard(t *testing.T, inst string, sandbox bool) func(tool string) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := watch.ApplyReviewSettings(inst, sandbox, places); err != nil {
+	if err := watch.ApplyReviewSettings(inst, true, places); err != nil {
 		t.Fatal(err)
 	}
 	data, err := os.ReadFile(filepath.Join(inst, ".claude", "settings.json"))
@@ -213,84 +201,16 @@ func stagedFileGuard(t *testing.T, inst string, sandbox bool) func(tool string) 
 	if err := json.Unmarshal(data, &merged); err != nil {
 		t.Fatal(err)
 	}
-	if err := watch.VerifyReviewSettings(merged, inst, sandbox, places); err != nil {
+	if err := watch.VerifyReviewSettings(merged, inst, true, places); err != nil {
 		t.Fatalf("review settings don't verify: %v", err)
 	}
-	var settings struct {
-		Hooks struct {
-			PreToolUse []struct {
-				Matcher string
-				Hooks   []struct{ Command string }
-			}
-		}
-	}
-	if err := json.Unmarshal(data, &settings); err != nil {
-		t.Fatal(err)
-	}
-	return func(tool string) string {
-		t.Helper()
-		var commands []string
-		for _, e := range settings.Hooks.PreToolUse {
-			if slices.Contains(strings.Split(e.Matcher, "|"), tool) {
-				for _, h := range e.Hooks {
-					commands = append(commands, h.Command)
-				}
-			}
-		}
-		if len(commands) != 1 {
-			t.Fatalf("%d hooks name %s, want the file guard alone: %q", len(commands), tool, commands)
-		}
-		return commands[0]
-	}
+	return merged
 }
 
-// runGuard runs a hook command as Claude Code does, with payload on stdin. Its
-// environment holds the temporary home and nothing of the caller's but PATH.
-func runGuard(t *testing.T, command, home, payload string) (code int, stdout, stderr string) {
-	t.Helper()
-	c := exec.Command("sh", "-c", command)
-	c.Env = []string{"HOME=" + home, "PATH=" + os.Getenv("PATH")}
-	c.Stdin = strings.NewReader(payload)
-	var out, errOut bytes.Buffer
-	c.Stdout, c.Stderr = &out, &errOut
-	if err := c.Run(); err != nil {
-		var exit *exec.ExitError
-		if !errors.As(err, &exit) {
-			t.Fatalf("running the hook: %v", err)
-		}
-		code = exit.ExitCode()
-	}
-	return code, out.String(), errOut.String()
-}
-
-// filePayload is the hook payload of a file tool's call on target.
-func filePayload(t *testing.T, tool, target, cwd string) string {
-	t.Helper()
-	key := "file_path"
-	if tool == "NotebookEdit" {
-		key = "notebook_path"
-	}
-	b, err := json.Marshal(map[string]any{
-		"hook_event_name": "PreToolUse",
-		"tool_name":       tool,
-		"tool_input":      map[string]string{key: target},
-		"cwd":             cwd,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	return string(b)
-}
-
-// TestReviewSettings_DenyLoginItemFileWrites: with each scheduler driver, the
-// file tools' writes to every file the login item's install leaves in the home
-// are refused by the hook in a staged session's settings, with the sandbox and
-// without it. The two postures of the hooks an older niwa staged refuse them
-// or ask the developer, never allow.
+// TestReviewSettings_DenyLoginItemFileWrites: with each scheduler driver, a
+// staged session's sandbox settings give Bash, the one tool that writes files,
+// no write to any file the login item's install leaves in the home.
 func TestReviewSettings_DenyLoginItemFileWrites(t *testing.T) {
-	t.Cleanup(watch.SetGuardBinPath(buildNiwa(t)))
-	fileTools := []string{"Write", "Edit", "MultiEdit", "NotebookEdit"}
-
 	for _, driver := range []watch.ScheduleDriver{watch.DriverSystemd, watch.DriverCron, watch.DriverLaunchd} {
 		t.Run(string(driver), func(t *testing.T) {
 			home := t.TempDir()
@@ -307,41 +227,15 @@ func TestReviewSettings_DenyLoginItemFileWrites(t *testing.T) {
 				targets = append(targets, f, filepath.Join(filepath.Dir(f), "."+filepath.Base(f)+"-123"))
 			}
 
-			for _, sandbox := range []bool{true, false} {
-				inst := t.TempDir()
-				guard := stagedFileGuard(t, inst, sandbox)
-				for _, tool := range fileTools {
-					command := guard(tool)
-					// A guard that can't run refuses everything, so the
-					// refusals below count only beside a write it allows.
-					draft := filepath.Join(inst, watch.DefaultDraftRelPath)
-					code, stdout, stderr := runGuard(t, command, home, filePayload(t, tool, draft, inst))
-					if code != 0 || !strings.Contains(stdout, `"permissionDecision":"allow"`) {
-						t.Fatalf("sandbox %v: a %s to the draft exited %d, printed %q %q, want it allowed", sandbox, tool, code, stdout, stderr)
-					}
-					for _, target := range targets {
-						code, stdout, stderr := runGuard(t, command, home, filePayload(t, tool, target, inst))
-						if code != 2 || stdout != "" {
-							t.Errorf("sandbox %v: a %s to %s exited %d, printed %q, want 2 (denied)", sandbox, tool, target, code, stdout)
-						} else if !strings.Contains(stderr, "outside the review instance") {
-							t.Errorf("sandbox %v: a %s to %s was refused for another reason: %q", sandbox, tool, target, stderr)
-						}
-					}
-				}
-			}
-
 			inst := t.TempDir()
-			for _, tool := range fileTools {
-				for _, target := range targets {
-					payload := filePayload(t, tool, target, inst)
-					var out, errOut strings.Builder
-					if code := watch.GuardFSDecision(strings.NewReader(payload), &out, &errOut, inst, false); code != 2 || out.Len() != 0 || !strings.Contains(errOut.String(), "outside the review instance") {
-						t.Errorf("the deny posture: a %s to %s exited %d, printed %q %q, want 2 (denied as outside the instance)", tool, target, code, out.String(), errOut.String())
-					}
-					out.Reset()
-					if code := watch.GuardFSDecision(strings.NewReader(payload), &out, &errOut, inst, true); code != 2 && !strings.Contains(out.String(), `"permissionDecision":"ask"`) {
-						t.Errorf("the ask posture: a %s to %s exited %d, printed %q, want an ask or a refusal", tool, target, code, out.String())
-					}
+			settings := stagedSettings(t, inst)
+			// The refusals below count only beside a write that is let through.
+			if !watch.SandboxBashWrite(t, settings, inst, filepath.Join(inst, watch.DefaultDraftRelPath)) {
+				t.Fatal("the sandbox settings refuse Bash the draft")
+			}
+			for _, target := range targets {
+				if watch.SandboxBashWrite(t, settings, inst, target) {
+					t.Errorf("the sandbox settings let Bash write %s", target)
 				}
 			}
 		})

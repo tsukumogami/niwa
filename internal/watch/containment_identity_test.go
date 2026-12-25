@@ -15,32 +15,28 @@ import (
 var requiredHookNames = map[string][]string{
 	"no-sandbox": {
 		"tool-list", "post-guard", "session-reach deny", "session-command deny", "MCP deny", "MCP resource deny",
-		"filesystem-guard", "read-guard",
 	},
 	"sandbox": {
 		"tool-list", "post-guard", "session-reach deny", "session-command deny", "MCP deny", "MCP resource deny",
-		"egress-deny", "auto-allow", "filesystem-guard", "read-guard",
+		"egress-deny", "auto-allow",
 	},
 }
 
 // requiredHookIdentity binds each hook name to its matcher, written out as a
 // literal, and its command, taken from the hook's own builder (never from
-// reviewHooks()). The filesystem guard's command names the instance and what it
-// approves, which the sandbox decides.
+// reviewHooks()). The sandbox decides the tool list's.
 var requiredHookIdentity = map[string]struct {
 	matcher string
-	command func(inst string, sandbox bool) string
+	command func(sandbox bool) string
 }{
-	"post-guard":           {"Bash", func(string, bool) string { return hookCommand(postGuardHook()) }},
-	"session-reach deny":   {"SendMessage|SendFile|RemoteTrigger|ListAgents", func(string, bool) string { return sessionReachDenyCommand() }},
-	"session-command deny": {"Bash", func(string, bool) string { return sessionCommandDenyCommand() }},
-	"MCP deny":             {"^mcp__", func(string, bool) string { return mcpDenyCommand() }},
-	"MCP resource deny":    {"ListMcpResourcesTool|ReadMcpResourceTool", func(string, bool) string { return mcpDenyCommand() }},
-	"egress-deny":          {"WebFetch|WebSearch", func(string, bool) string { return hookCommand(egressDenyHook()) }},
-	"auto-allow":           {"Bash", func(string, bool) string { return hookCommand(autoAllowHook()) }},
-	"filesystem-guard":     {"Write|Edit|MultiEdit|NotebookEdit", func(inst string, sandbox bool) string { return fsGuardCommand(inst, sandbox, "") }},
-	"read-guard":           {"Read|Glob|Grep", func(inst string, _ bool) string { return readGuardCommand(testReadPlaces(inst)) }},
-	"tool-list":            {"*", func(_ string, sandbox bool) string { return toolListCommand(false, sandbox) }},
+	"post-guard":           {"Bash", func(bool) string { return hookCommand(postGuardHook()) }},
+	"session-reach deny":   {"SendMessage|SendFile|RemoteTrigger|ListAgents", func(bool) string { return sessionReachDenyCommand() }},
+	"session-command deny": {"Bash", func(bool) string { return sessionCommandDenyCommand() }},
+	"MCP deny":             {"^mcp__", func(bool) string { return mcpDenyCommand() }},
+	"MCP resource deny":    {"ListMcpResourcesTool|ReadMcpResourceTool", func(bool) string { return mcpDenyCommand() }},
+	"egress-deny":          {"WebFetch|WebSearch", func(bool) string { return hookCommand(egressDenyHook()) }},
+	"auto-allow":           {"Bash", func(bool) string { return hookCommand(autoAllowHook()) }},
+	"tool-list":            {"*", func(sandbox bool) string { return toolListCommand(false, sandbox) }},
 }
 
 // requiredHook is one hook a mode must carry, as the fixed lists above give it.
@@ -68,7 +64,7 @@ func requiredHooks(t *testing.T, inst string, sandbox bool) []requiredHook {
 		if !ok {
 			t.Fatalf("no fixed identity for hook %q", name)
 		}
-		hooks = append(hooks, requiredHook{name, id.matcher, id.command(inst, sandbox)})
+		hooks = append(hooks, requiredHook{name, id.matcher, id.command(sandbox)})
 	}
 	return hooks
 }
@@ -110,7 +106,7 @@ func TestReviewHooks_FixedPerModeList(t *testing.T) {
 			want := requiredHooks(t, inst, mode.sandbox)
 
 			var gotNames, wantNames []string
-			for _, h := range reviewHooks(inst, mode.sandbox, testReadPlaces(inst)) {
+			for _, h := range reviewHooks(inst, mode.sandbox) {
 				gotNames = append(gotNames, h.name)
 			}
 			for _, h := range want {
@@ -119,7 +115,7 @@ func TestReviewHooks_FixedPerModeList(t *testing.T) {
 			if strings.Join(gotNames, ",") != strings.Join(wantNames, ",") {
 				t.Fatalf("reviewHooks names:\n got  %q\n want %q", gotNames, wantNames)
 			}
-			for i, h := range reviewHooks(inst, mode.sandbox, testReadPlaces(inst)) {
+			for i, h := range reviewHooks(inst, mode.sandbox) {
 				if h.matcher != want[i].matcher || h.command != want[i].command {
 					t.Errorf("%s: reviewHooks identity (%q, %q), want (%q, %q)", h.name, h.matcher, h.command, want[i].matcher, want[i].command)
 				}
@@ -220,16 +216,14 @@ type impostorCase struct {
 }
 
 // impostorCases lists, for a mode, an "exit 0" impostor for every hook the mode
-// needs, plus filesystem-guard entries built for another root or the other mode and a
-// document session's tool list.
+// needs, plus the tool lists of the other mode and of a document session.
 func impostorCases(t *testing.T, inst string, sandbox bool) []impostorCase {
 	var cases []impostorCase
 	for _, h := range requiredHooks(t, inst, sandbox) {
 		cases = append(cases, impostorCase{h.name + " exit 0", h.name, h.matcher, "exit 0"})
 	}
 	return append(cases,
-		impostorCase{"filesystem-guard other root", "filesystem-guard", fsGuardMatcher, fsGuardCommand(inst+"-other", sandbox, "")},
-		impostorCase{"filesystem-guard other mode", "filesystem-guard", fsGuardMatcher, fsGuardCommand(inst, !sandbox, "")},
+		impostorCase{"tool-list of the other mode", "tool-list", toolListMatcher, toolListCommand(false, !sandbox)},
 		impostorCase{"tool-list of a document session", "tool-list", toolListMatcher, toolListCommand(true, true)},
 	)
 }

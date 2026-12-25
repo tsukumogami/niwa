@@ -3,7 +3,6 @@ package watch
 import (
 	"encoding/json"
 	"errors"
-	"fmt"
 	"maps"
 	"os"
 	"path/filepath"
@@ -127,17 +126,6 @@ func TestSystemVolumesStayClosed(t *testing.T) {
 	if volumes := filepath.Join(system, "Volumes"); !slices.Contains(p.Closed, volumes) {
 		t.Errorf("Closed %v lacks %s", p.Closed, volumes)
 	}
-	for target, want := range map[string]bool{
-		filepath.Join(system, "Library", "a"):                  true,
-		filepath.Join(images, "OS", "a"):                       true,
-		filepath.Join(system, "Volumes", "Data", "Users", "a"): false,
-		filepath.Join(system, "Volumes"):                       false,
-		system:                                                 false,
-	} {
-		if got := p.covers(target); got != want {
-			t.Errorf("covers(%s) = %v, want %v", target, got, want)
-		}
-	}
 	if err := p.CheckTop(); err != nil {
 		t.Errorf("the top as it was staged: %v", err)
 	}
@@ -149,9 +137,8 @@ func TestSystemVolumesStayClosed(t *testing.T) {
 	if err := os.Symlink(images, filepath.Join(system, "Cryptexes")); err != nil {
 		t.Fatal(err)
 	}
-	if p := h.places(t); !p.covers(filepath.Join(images, "OS", "a")) || p.covers(filepath.Join(system, "Volumes", "Data")) {
-		t.Errorf("Allow = %v", p.Allow)
-	}
+	sameSet(t, "Allow through the link", h.places(t).Allow, append(h.always(), filepath.Join(h.top, "usr"), filepath.Join(system, "Library"),
+		filepath.Join(system, "Cryptexes"), images, filepath.Join(system, "Cryptexes", "OS"), filepath.Join(images, "OS")))
 	if err := os.RemoveAll(system); err != nil {
 		t.Fatal(err)
 	}
@@ -208,7 +195,7 @@ func TestNewReadPlacesHomebrew(t *testing.T) {
 		base("brew/bin"), base("brew/Cellar"), base("brew/opt"), base("half/bin"), base("half/Cellar"), base("other/bin"), base("tap/tools")))
 
 	h.env["PATH"] = "/bin"
-	if p := h.places(t); slices.Contains(p.Allow, "/opt") || p.covers("/opt/a") {
+	if p := h.places(t); slices.Contains(p.Allow, "/opt") || slices.Contains(p.Allow, "/") {
 		t.Errorf("/bin on the PATH opened /opt: %v", p.Allow)
 	}
 }
@@ -304,13 +291,8 @@ func (h *readPlacesHost) places(t *testing.T) *ReadPlaces {
 	return p
 }
 
-// always is what every review may read, tool results of its own included.
-func (h *readPlacesHost) always() []string {
-	slug := strings.NewReplacer("/", "-", "+", "-", "_", "-", ".", "-").Replace(h.inst)
-	claude := filepath.Join(h.home, ".claude", "projects", slug, "*")
-	tmp := filepath.Join(h.env["CLAUDE_CODE_TMPDIR"], fmt.Sprintf("claude-%d", os.Getuid()), slug, "*")
-	return []string{h.inst, claude + "/tool-results", claude + "/tasks", tmp + "/tool-results", tmp + "/tasks"}
-}
+// always is what every review may read.
+func (h *readPlacesHost) always() []string { return []string{h.inst} }
 
 func sameSet(t *testing.T, what string, got, want []string) {
 	t.Helper()
@@ -320,15 +302,11 @@ func sameSet(t *testing.T, what string, got, want []string) {
 	}
 }
 
-// A review's list holds its instance, its own tool results and the system
-// folders, and closes the rest of the top, the home and the workspace root.
+// A review's list holds its instance and the system folders, and closes the
+// rest of the top, the home and the workspace root.
 func TestNewReadPlacesReview(t *testing.T) {
 	h := newReadPlacesHost(t)
-	h.in.Search = filepath.Join(h.inst, "pr-clone")
 	p := h.places(t)
-	if p.Search != h.in.Search {
-		t.Errorf("Search = %q, want the folder it was given, %q", p.Search, h.in.Search)
-	}
 	sameSet(t, "Allow", p.Allow, append(h.always(), filepath.Join(h.top, "usr")))
 	sameSet(t, "Closed", p.Closed, append(under(h.top, "home", "disk"), h.home, h.root))
 	sameSet(t, "Refuse", p.Refuse, []string{filepath.Join(h.inst, ".claude", "settings.json")})
@@ -469,24 +447,15 @@ func TestNewReadPlacesRefusesSettingsFiles(t *testing.T) {
 	}
 }
 
-// Both lists of the session come from the one: the guard's flags, quoted for
-// the shell, and the sandbox block, exactly.
-func TestReadPlacesWritesBothLists(t *testing.T) {
-	// A place with a "*" is for the read tools, so Bash's list goes without it.
-	p := &ReadPlaces{Allow: []string{"/i/it's", "/t/*/tasks", "/usr"}, Refuse: []string{"/i/it's/.claude/settings.json"}, Closed: []string{"/home"}}
-	if got, want := p.guardArgs(), ` --allow '/i/it'\''s' --allow '/t/*/tasks' --allow '/usr' --refuse '/i/it'\''s/.claude/settings.json'`; got != want {
-		t.Errorf("guard flags = %s, want %s", got, want)
-	}
-	named := *p
-	named.Search = "/i/it's/pr-clone"
-	if got, want := named.guardArgs(), p.guardArgs()+` --search '/i/it'\''s/pr-clone'`; got != want {
-		t.Errorf("guard flags = %s, want %s", got, want)
-	}
+// The session's sandbox block comes from the list, exactly.
+func TestReadPlacesWritesTheSandboxBlock(t *testing.T) {
+	p := &ReadPlaces{Allow: []string{"/i/it's", "/usr"}, Refuse: []string{"/i/it's/.claude/settings.json"}, Closed: []string{"/home"}}
 	const creds = `"credentials":{"envVars":[{"name":"ANTHROPIC_API_KEY","mode":"deny"},{"name":"ANTHROPIC_AUTH_TOKEN","mode":"deny"},{"name":"CLAUDE_CODE_OAUTH_TOKEN","mode":"deny"}]}`
 	const head = `{"enabled":true,"failIfUnavailable":true,"allowUnsandboxedCommands":false,"network":{"allowedDomains":[]},` + creds + `,"filesystem":`
 	const reads = `"denyRead":["/home","/i/it's/.claude/settings.json"],"allowRead":["/i/it's","/usr"]`
 	store := KotoStore{Live: "/s/one/live", StoresRoot: "/s", KotoHome: "/k"}
-	denied, err := json.Marshal(append(store.deniedPaths(), "/i/it's/.niwa"))
+	const closed = `"/i/it's/.niwa","/i/it's/.claude","/i/it's/CLAUDE.md","/i/it's/CLAUDE.local.md","/i/it's/AGENTS.md","/i/it's/.git"]`
+	denied, err := json.Marshal(store.deniedPaths())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -494,8 +463,8 @@ func TestReadPlacesWritesBothLists(t *testing.T) {
 		store *KotoStore
 		want  string
 	}{
-		"review":   {nil, head + `{"denyWrite":["/i/it's/.niwa"],` + reads + `}}`},
-		"document": {&store, head + `{"allowWrite":["/s/one/live"],"denyWrite":` + string(denied) + `,` + reads + `}}`},
+		"review":   {nil, head + `{"denyWrite":[` + closed + `,` + reads + `}}`},
+		"document": {&store, head + `{"allowWrite":["/s/one/live"],"denyWrite":` + strings.TrimSuffix(string(denied), "]") + `,` + closed + `,` + reads + `}}`},
 	} {
 		got := p.sandboxStanza("/i/it's", tc.store)
 		if !sameJSON(got, json.RawMessage(tc.want)) {
@@ -707,81 +676,28 @@ func TestNoListNoSession(t *testing.T) {
 	}
 }
 
-// Settings as the niwa before the read lists wrote them: the file guard on the
-// writes only, every built-in tool approved, no read list in the sandbox. They
-// are refused even beside a list, in both modes.
+// Settings as the niwa before the read lists wrote them: every built-in tool
+// approved, no read list in the sandbox. They are refused even beside a list.
 func TestEarlierSettingsAreRefused(t *testing.T) {
-	for _, sandbox := range []bool{true, false} {
-		inst := t.TempDir()
-		places := testReadPlaces(inst)
-		if err := ApplyReviewSettings(inst, sandbox, places); err != nil {
-			t.Fatal(err)
-		}
-		s := readSettings(t, inst)
-		hooks := s["hooks"].(map[string]any)
-		var earlier []any
-		for _, raw := range hooks["PreToolUse"].([]any) {
-			e := raw.(map[string]any)
-			switch {
-			case e["matcher"] == readGuardMatcher:
-				continue
-			case e["matcher"] == toolListMatcher:
-				e = hookEntry(toolListMatcher, toolListCommand(false, true))
-			case hookCommand(e) == hookCommand(autoAllowHook()):
-				e["matcher"] = "Bash|Read|Glob|Grep"
-			}
-			earlier = append(earlier, e)
-		}
-		hooks["PreToolUse"] = earlier
-		if sandbox {
-			block := noEgressSandboxStanza()
-			block["filesystem"] = reviewFilesystemStanza(inst)
-			s["sandbox"] = block
-		}
-		s = copyJSON(t, s)
-		if err := VerifyReviewSettings(s, inst, sandbox, nil); !errors.Is(err, errNoReadPlaces) {
-			t.Errorf("sandbox=%v, no list: %v, want %v", sandbox, err, errNoReadPlaces)
-		}
-		if err := VerifyReviewSettings(s, inst, sandbox, places); err == nil {
-			t.Errorf("sandbox=%v: earlier settings pass beside a list", sandbox)
-		}
-	}
-}
-
-// Each hook the read rule rests on is required as niwa writes it.
-func TestReadHooksAreRequired(t *testing.T) {
 	inst := t.TempDir()
 	places := testReadPlaces(inst)
-	wider := *places
-	wider.Allow = append(slices.Clone(places.Allow), "/home")
-	for name, edit := range map[string]func(map[string]any) map[string]any{
-		"no read guard": func(e map[string]any) map[string]any {
-			if e["matcher"] == readGuardMatcher {
-				return nil
-			}
-			return e
-		},
-		"a read guard with a wider list": func(e map[string]any) map[string]any {
-			if e["matcher"] == readGuardMatcher {
-				return hookEntry(readGuardMatcher, readGuardCommand(&wider))
-			}
-			return e
-		},
-	} {
-		if err := ApplyReviewSettings(inst, true, places); err != nil {
-			t.Fatal(err)
+	if err := ApplyReviewSettings(inst, true, places); err != nil {
+		t.Fatal(err)
+	}
+	s := readSettings(t, inst)
+	for _, raw := range s["hooks"].(map[string]any)["PreToolUse"].([]any) {
+		if e := raw.(map[string]any); hookCommand(e) == hookCommand(autoAllowHook()) {
+			e["matcher"] = "Bash|Read|Glob|Grep"
 		}
-		s := readSettings(t, inst)
-		hooks := s["hooks"].(map[string]any)
-		var kept []any
-		for _, raw := range hooks["PreToolUse"].([]any) {
-			if e := edit(raw.(map[string]any)); e != nil {
-				kept = append(kept, e)
-			}
-		}
-		hooks["PreToolUse"] = kept
-		if err := VerifyReviewSettings(s, inst, true, places); err == nil || !strings.Contains(err.Error(), "read-guard") {
-			t.Errorf("%s: err = %v, want a refusal naming the read guard", name, err)
-		}
+	}
+	block := noEgressSandboxStanza()
+	block["filesystem"] = reviewFilesystemStanza(inst)
+	s["sandbox"] = block
+	s = copyJSON(t, s)
+	if err := VerifyReviewSettings(s, inst, true, nil); !errors.Is(err, errNoReadPlaces) {
+		t.Errorf("no list: %v, want %v", err, errNoReadPlaces)
+	}
+	if err := VerifyReviewSettings(s, inst, true, places); err == nil {
+		t.Error("earlier settings pass beside a list")
 	}
 }

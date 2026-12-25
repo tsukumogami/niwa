@@ -23,8 +23,9 @@ var reviewModes = []struct {
 	{"sandbox", true},
 }
 
-// reviewToolNames are the tools review sessions rely on. The session-reach deny
-// matcher must not overlap any of them under exact or substring comparison.
+// reviewToolNames are Claude Code's file, shell and web tools. The
+// session-reach deny matcher must not overlap any of them under exact or
+// substring comparison.
 var reviewToolNames = []string{
 	"Bash", "Read", "Glob", "Grep", "Write", "Edit", "MultiEdit", "NotebookEdit", "WebFetch", "WebSearch",
 }
@@ -33,7 +34,7 @@ var reviewToolNames = []string{
 // holding everything the given mode requires except the session-reach deny hook,
 // plus any extra PreToolUse entries.
 func reviewDocFor(sandbox bool, extra ...any) map[string]any {
-	pre := []any{postGuardHook(), sessionCommandDenyHook(), mcpDenyHook(), mcpResourceDenyHook(), hookEntry(toolListMatcher, toolListCommand(false, sandbox)), fsGuardHook("/inst", sandbox, ""), readGuardHook("/inst")}
+	pre := []any{postGuardHook(), sessionCommandDenyHook(), mcpDenyHook(), mcpResourceDenyHook(), hookEntry(toolListMatcher, toolListCommand(false, sandbox))}
 	perms := map[string]any{"defaultMode": "dontAsk"}
 	doc := map[string]any{"permissions": perms, "disableAllHooks": false}
 	if sandbox {
@@ -434,7 +435,6 @@ func TestNoEgressSandboxStanza_NetworkAllowsNoUnixSockets(t *testing.T) {
 func TestExistingReviewMatchersUnchanged(t *testing.T) {
 	for _, c := range []struct{ name, got, want string }{
 		{"egressDenyMatcher", egressDenyMatcher, "WebFetch|WebSearch"},
-		{"fsGuardMatcher", fsGuardMatcher, "Write|Edit|MultiEdit|NotebookEdit"},
 		{"postGuardMatcher", postGuardMatcher, "Bash"},
 		{"autoAllowMatcher", autoAllowMatcher, "Bash"},
 	} {

@@ -28,9 +28,11 @@ const permissionModeFlag = "--permission-mode"
 // sessionTools is the one list of tools a review or document session may call.
 // guard-tools refuses any other name, so a tool Claude Code adds later is
 // refused until it is named here. Being on the list approves nothing: the
-// path and command guards still judge the call.
+// other hooks still judge the call. The tools that read and write files are
+// off it: they run outside the sandbox, so a session does its file work with
+// Bash.
 var sessionTools = []string{
-	"Bash", "Read", "Glob", "Grep", "Write", "Edit",
+	"Bash",
 	"TaskCreate", "TaskGet", "TaskList", "TaskUpdate", "TodoWrite",
 	// A background shell left running keeps a review from being continued,
 	// and TaskStop is how the session ends one.
@@ -69,8 +71,9 @@ func SessionTools(document, sandbox bool) []string {
 // reads a PreToolUse payload and returns 0 for a tool on the list and 2 for
 // any other. A payload it can't read, and a missing or empty name, are
 // refused, and so is every call an agent makes, whatever the tool: Claude Code
-// puts an agent_id in the input of those calls. Names compare exactly. It prints no decision on a pass, so a
-// listed tool is still subject to every other check.
+// puts an agent_id in the input of those calls. Names compare exactly. It
+// prints no decision on a pass, so a listed tool is still subject to every
+// other check.
 func GuardToolsDecision(stdin io.Reader, stderr io.Writer, document, sandbox bool) int {
 	data, err := readHookInput(stdin)
 	if err != nil {
@@ -166,7 +169,7 @@ func GuardSkillDecision(stdin io.Reader, stdout, stderr io.Writer, root, plugin 
 			}
 		}
 	}
-	emitDecision(stdout, "allow", "skill of the session's own plugin, permitted by niwa watch")
+	emitAllow(stdout, "skill of the session's own plugin, permitted by niwa watch")
 	return 0
 }
 

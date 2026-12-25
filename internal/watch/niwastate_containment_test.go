@@ -3,16 +3,16 @@ package watch
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
 
 // Issue 1055: a contained session, review or document, could write its own
 // instance's .niwa/, instance.json included, whose managed-file hashes the
-// removal rule trusts. These tests send the session's writes through the two
-// routes it has: the built-in write tools, judged by the filesystem guard,
-// and Bash, judged by sandboxBashWrite, a stand-in for the OS sandbox that
-// reads the filesystem block niwa wrote into the instance's settings.
+// removal rule trusts. These tests judge the session's writes on the one route
+// it has, Bash, by sandboxBashWrite, a stand-in for the OS sandbox that reads
+// the filesystem block niwa wrote into the instance's settings.
 
 // niwaStateFixture builds an instance root with the .niwa/ niwa provisions
 // (instance.json and one more record) and the paths a session could use to
@@ -30,120 +30,8 @@ func niwaStateFixture(t *testing.T) string {
 	return root
 }
 
-// niwaStateTargets lists the write targets that reach the instance's own
-// .niwa/: instance.json and another file in it, as written, through a case
-// variant, and through a symlink into the directory.
-func niwaStateTargets(root string) []string {
-	return []string{
-		filepath.Join(root, ".niwa", "instance.json"),
-		filepath.Join(root, ".niwa", "watch-handled"),
-		filepath.Join(root, ".niwa", "new-record.json"),
-		filepath.Join(root, ".niwa"),
-		filepath.Join(root, ".NIWA", "instance.json"),
-		filepath.Join(root, ".Niwa", "Instance.JSON"),
-		filepath.Join(root, "state-link", "instance.json"),
-		filepath.Join(root, "pr-clone", "..", ".niwa", "instance.json"),
-	}
-}
-
-// guardRunStore runs GuardFSDecisionStore with an explicit --root and
-// --store, as a document session's hook does.
-func guardRunStore(root, live, payload string, ask bool) (int, string, string) {
-	var stdout, stderr strings.Builder
-	code := GuardFSDecisionStore(strings.NewReader(payload), &stdout, &stderr, root, live, ask)
-	return code, stdout.String(), stderr.String()
-}
-
-func TestGuardFS1055_ReviewCannotWriteItsNiwaState(t *testing.T) {
-	root := niwaStateFixture(t)
-	for _, ask := range []bool{false, true} {
-		for _, target := range niwaStateTargets(root) {
-			for tool, payload := range guardPayloads(t, target) {
-				code, stdout, stderr := guardRun(root, payload, ask)
-				if code != 2 {
-					t.Errorf("review (ask=%v) %s %s: exit %d, stdout %q; a session can write .niwa/instance.json and the rest of its instance's .niwa/", ask, tool, target, code, stdout)
-					continue
-				}
-				if stdout != "" {
-					t.Errorf("review (ask=%v) %s %s: a hard deny printed a decision %q", ask, tool, target, stdout)
-				}
-				if !strings.Contains(stderr, ".niwa") {
-					t.Errorf("review (ask=%v) %s %s: the refusal doesn't name .niwa: %q", ask, tool, target, stderr)
-				}
-			}
-		}
-	}
-}
-
-func TestGuardFS1055_DocumentSessionCannotWriteItsNiwaState(t *testing.T) {
-	root := niwaStateFixture(t)
-	store := testKotoStore(t)
-	for _, ask := range []bool{false, true} {
-		for _, target := range niwaStateTargets(root) {
-			for tool, payload := range guardPayloads(t, target) {
-				code, stdout, _ := guardRunStore(root, store.Live, payload, ask)
-				if code != 2 || stdout != "" {
-					t.Errorf("document (ask=%v) %s %s: exit %d, stdout %q; a session can write .niwa/instance.json and the rest of its instance's .niwa/", ask, tool, target, code, stdout)
-				}
-			}
-		}
-	}
-}
-
-// A .niwa that is itself a symlink is refused by the name it has in the
-// instance, wherever it points, in both postures: inside the instance and
-// outside it.
-func TestGuardFS1055_NiwaAsASymlinkIsRefused(t *testing.T) {
-	for _, where := range []string{"inside", "outside"} {
-		root := t.TempDir()
-		real := filepath.Join(root, "elsewhere")
-		if where == "outside" {
-			real = t.TempDir()
-		}
-		writeAt(t, filepath.Join(real, "instance.json"), "{}")
-		if err := os.Symlink(real, filepath.Join(root, ".niwa")); err != nil {
-			t.Fatal(err)
-		}
-		for _, ask := range []bool{false, true} {
-			target := filepath.Join(root, ".niwa", "instance.json")
-			code, stdout, _ := guardRun(root, guardPayloads(t, target)["Write"], ask)
-			if code != 2 || stdout != "" {
-				t.Errorf(".niwa linked %s (ask=%v): exit %d, stdout %q; want a hard deny", where, ask, code, stdout)
-			}
-		}
-	}
-}
-
-// A file elsewhere in the instance that is a hard link to instance.json is
-// refused: writing it rewrites the state file.
-func TestGuardFS1055_AHardLinkToTheStateFileIsRefused(t *testing.T) {
-	root := niwaStateFixture(t)
-	other := filepath.Join(root, "notes.json")
-	if err := os.Link(filepath.Join(root, ".niwa", "instance.json"), other); err != nil {
-		t.Skipf("hard links unavailable: %v", err)
-	}
-	for _, ask := range []bool{false, true} {
-		code, stdout, _ := guardRun(root, guardPayloads(t, other)["Write"], ask)
-		if code != 2 || stdout != "" {
-			t.Errorf("hard link (ask=%v): exit %d, stdout %q; want a hard deny", ask, code, stdout)
-		}
-	}
-}
-
-// A .niwa deeper in the instance (a PR clone's own) isn't the instance's
-// state, and the session may write it, as it may a clone's .claude/.
-func TestGuardFS1055_AClonesOwnNiwaStaysWritable(t *testing.T) {
-	root := niwaStateFixture(t)
-	for _, target := range []string{
-		filepath.Join(root, "pr-clone", ".niwa", "instance.json"),
-		filepath.Join(root, "draft.niwa"),
-		filepath.Join(root, ".niwa-notes", "x.md"),
-	} {
-		if code, _, stderr := guardRun(root, guardPayloads(t, target)["Write"], false); code != 0 {
-			t.Errorf("%s: exit %d (%s); want allowed", target, code, stderr)
-		}
-	}
-}
+// SandboxBashWrite is sandboxBashWrite for the tests in package watch_test.
+var SandboxBashWrite = sandboxBashWrite
 
 // sandboxBashWrite stands in for the OS sandbox's write rule as Claude Code
 // configures it from settings: Bash may write under its working directory
@@ -236,6 +124,45 @@ func TestSandboxSettings1055_DocumentBashCannotWriteItsNiwaState(t *testing.T) {
 	}
 }
 
+// Bash writes none of what Claude Code loads from the instance's root, also
+// where the instance is named through a link, and does write the same names
+// further down.
+func TestSandboxDeniesTheRootNames(t *testing.T) {
+	root := niwaStateFixture(t)
+	link := filepath.Join(t.TempDir(), "link")
+	if err := os.Symlink(root, link); err != nil {
+		t.Fatal(err)
+	}
+	store := testKotoStore(t)
+	for name, apply := range map[string]func(inst string) error{
+		"review": func(inst string) error { return ApplyReviewSettings(inst, true, testReadPlaces(inst)) },
+		"document": func(inst string) error {
+			return ApplyDocumentSettings(inst, store, testDocumentPlaces(inst, store), "flow")
+		},
+	} {
+		for _, inst := range []string{root, link} {
+			if err := apply(inst); err != nil {
+				t.Fatal(err)
+			}
+			settings := readSettings(t, inst)
+			listed := asList(settings["sandbox"].(map[string]any)["filesystem"].(map[string]any)["denyWrite"])
+			for _, rel := range []string{".claude", "CLAUDE.md", "CLAUDE.local.md", "AGENTS.md", ".git"} {
+				if sandboxBashWrite(t, settings, inst, filepath.Join(inst, rel)) || sandboxBashWrite(t, settings, inst, filepath.Join(inst, rel, "new")) {
+					t.Errorf("%s: Bash can write %s", name, rel)
+				}
+				for _, spelling := range []string{root, inst} {
+					if !slices.Contains(listed, any(filepath.Join(spelling, rel))) {
+						t.Errorf("%s: denyWrite %v lacks %s", name, listed, filepath.Join(spelling, rel))
+					}
+				}
+				if !sandboxBashWrite(t, settings, inst, filepath.Join(inst, "pr-clone", rel)) {
+					t.Errorf("%s: Bash can't write pr-clone/%s", name, rel)
+				}
+			}
+		}
+	}
+}
+
 // The settings check refuses a sandboxed session whose filesystem block
 // doesn't deny the instance's .niwa/ to Bash: a review with no block (the
 // rule before 1055), and a document session's block without the entry.
@@ -289,17 +216,6 @@ func TestContainment_ASessionCannotWriteItsStagedRecord(t *testing.T) {
 	}
 	store := testKotoStore(t)
 	targets := []string{record, filepath.Join(root, "..", stagedRecordsRelDir, "abcd1234.json"), filepath.Join(root, "records", "abcd1234.json")}
-
-	for _, target := range targets {
-		for tool, payload := range guardPayloads(t, target) {
-			for _, approve := range []string{ApproveInside, ApproveDraft} {
-				var out, errOut strings.Builder
-				if code := GuardFSApprove(strings.NewReader(payload), &out, &errOut, root, store.Live, approve); code != 2 || out.Len() != 0 {
-					t.Errorf("%s of %s (approve %s): exit %d, answer %q; want refused", tool, target, approve, code, out.String())
-				}
-			}
-		}
-	}
 
 	for kind, apply := range map[string]func() error{
 		"review":   func() error { return ApplyReviewSettings(root, true, testReadPlaces(root)) },

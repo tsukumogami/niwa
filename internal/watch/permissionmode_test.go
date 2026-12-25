@@ -142,141 +142,22 @@ func TestSavedOptionsRequireTheMode(t *testing.T) {
 	}
 }
 
-func fsPayload(t *testing.T, tool, path, cwd string) string {
-	t.Helper()
-	b, err := json.Marshal(map[string]any{"tool_name": tool, "tool_input": map[string]any{"file_path": path}, "cwd": cwd})
-	if err != nil {
-		t.Fatal(err)
-	}
-	return string(b)
-}
-
-func fsApprove(t *testing.T, payload, root, store, approve string) (int, string, string) {
-	t.Helper()
-	var out, errOut bytes.Buffer
-	code := GuardFSApprove(strings.NewReader(payload), &out, &errOut, root, store, approve)
-	return code, out.String(), errOut.String()
-}
-
-func TestGuardFSApproveInside(t *testing.T) {
-	root, outside := t.TempDir(), t.TempDir()
-	for _, p := range []string{DefaultDraftRelPath, "pr-clone/a/b.go"} {
-		code, out, _ := fsApprove(t, fsPayload(t, "Write", filepath.Join(root, p), root), root, "", ApproveInside)
-		if code != 0 || !strings.Contains(out, `"permissionDecision":"allow"`) {
-			t.Errorf("%s: exit %d, stdout %q; want an allow", p, code, out)
-		}
-	}
-	for _, p := range []string{filepath.Join(outside, "x"), "~/.bashrc", filepath.Join(root, ".claude", "settings.json"), filepath.Join(root, ".niwa", "instance.json"), ""} {
-		code, out, errOut := fsApprove(t, fsPayload(t, "Write", p, root), root, "", ApproveInside)
-		if code != 2 || out != "" || errOut == "" {
-			t.Errorf("%q: exit %d, stdout %q, stderr %q; want a refusal and no decision", p, code, out, errOut)
-		}
-	}
-}
-
-func TestGuardFSApproveDraftOnly(t *testing.T) {
-	root := t.TempDir()
-	if err := os.MkdirAll(filepath.Join(root, "pr-clone", ".git"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	drafts := []string{"watch-review-draft.md", "watch-review-draft.json"}
-	allowed := func(p, cwd string) bool {
-		code, out, _ := fsApprove(t, fsPayload(t, "Write", p, cwd), root, "", ApproveDraft)
-		if code == 0 != strings.Contains(out, `"permissionDecision":"allow"`) {
-			t.Errorf("%s: exit %d with stdout %q", p, code, out)
-		}
-		return code == 0
-	}
-	for _, d := range drafts {
-		p := filepath.Join(root, d)
-		if !allowed(p, root) || !allowed(d, root) {
-			t.Errorf("%s is refused before it exists", d)
-		}
-		if err := os.WriteFile(p, []byte("draft"), 0o644); err != nil {
-			t.Fatal(err)
-		}
-		if !allowed(p, root) {
-			t.Errorf("%s is refused once it exists", d)
-		}
-	}
-	for _, p := range []string{
-		filepath.Join(root, "notes.md"), filepath.Join(root, "WATCH-REVIEW-DRAFT.md"),
-		filepath.Join(root, "watch-review-draft.md", "x"),
-		filepath.Join(root, "pr-clone", "watch-review-draft.md"),
-		filepath.Join(root, "pr-clone", ".git", "config"), filepath.Join(t.TempDir(), "watch-review-draft.md"),
-	} {
-		if allowed(p, root) {
-			t.Errorf("%s is allowed", p)
-		}
-	}
-	// A relative name lands in the session's working directory.
-	if allowed("watch-review-draft.md", filepath.Join(root, "pr-clone")) {
-		t.Error("a relative draft name from another directory is allowed")
-	}
-
-	for _, d := range drafts {
-		p := filepath.Join(root, d)
-		target := filepath.Join(root, "pr-clone", ".git", "config")
-		if err := os.WriteFile(target, nil, 0o644); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.Remove(p); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.Symlink(target, p); err != nil {
-			t.Fatal(err)
-		}
-		if allowed(p, root) {
-			t.Errorf("%s is allowed through a link", d)
-		}
-		if err := os.Remove(p); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.Link(target, p); err != nil {
-			t.Fatal(err)
-		}
-		if allowed(p, root) {
-			t.Errorf("%s is allowed with a second hard link", d)
-		}
-	}
-}
-
-func TestGuardFSApproveUnknownValueRefuses(t *testing.T) {
-	root := t.TempDir()
-	for _, v := range []string{"", "all", "Inside"} {
-		if code, out, _ := fsApprove(t, fsPayload(t, "Write", filepath.Join(root, "x"), root), root, "", v); code != 2 || out != "" {
-			t.Errorf("--approve %q: exit %d, stdout %q; want a refusal", v, code, out)
-		}
-	}
-}
-
-// In the mode every call that needs approval is refused, so the hooks have to
-// approve what the rules let through, in each value of watch_sandbox.
+// In the mode every call that needs approval is refused, so a hook has to
+// approve Bash where the sandbox holds it, and only there.
 func TestReviewHooksApproveWhatTheModeWouldRefuse(t *testing.T) {
-	for _, tc := range []struct {
-		sandbox   bool
-		approve   string
-		autoAllow int
-	}{{true, "--approve inside", 1}, {false, "--approve draft", 0}} {
+	for sandbox, want := range map[bool]int{true: 1, false: 0} {
 		inst := t.TempDir()
-		if err := ApplyReviewSettings(inst, tc.sandbox, testReadPlaces(inst)); err != nil {
+		if err := ApplyReviewSettings(inst, sandbox, testReadPlaces(inst)); err != nil {
 			t.Fatal(err)
 		}
-		got := readSettings(t, inst)
-		cmd := preToolUseCommand(t, got, fsGuardMatcher)
-		if !strings.Contains(cmd, tc.approve) || strings.Contains(cmd, "--ask-outside") {
-			t.Errorf("sandbox=%v: the write guard runs %q, want %s", tc.sandbox, cmd, tc.approve)
-		}
-		if n := countPreToolUseHook(got, autoAllowMatcher, hookCommand(autoAllowHook())); n != tc.autoAllow {
-			t.Errorf("sandbox=%v: %d auto-allow hooks, want %d", tc.sandbox, n, tc.autoAllow)
+		if n := countPreToolUseHook(readSettings(t, inst), autoAllowMatcher, hookCommand(autoAllowHook())); n != want {
+			t.Errorf("sandbox=%v: %d auto-allow hooks, want %d", sandbox, n, want)
 		}
 	}
 }
 
-// A review staged in the sandbox and continued after watch_sandbox was turned
-// off keeps its sandbox, whose Bash is approved, and may write only its draft
-// files. Its settings verify under the new value only once a continuation has
-// applied them.
+// Settings staged in the sandbox keep it when they are applied again without
+// it, and verify under the new value only once that is done.
 func TestReviewSettingsAfterTheSandboxIsTurnedOff(t *testing.T) {
 	inst := t.TempDir()
 	if err := ApplyReviewSettings(inst, true, testReadPlaces(inst)); err != nil {
@@ -297,8 +178,5 @@ func TestReviewSettingsAfterTheSandboxIsTurnedOff(t *testing.T) {
 	now, _ := json.Marshal(got["sandbox"])
 	if staged["sandbox"] == nil || !bytes.Equal(was, now) {
 		t.Errorf("the sandbox changed from %s to %s", was, now)
-	}
-	if !hasPreToolUseHook(got, fsGuardMatcher, fsGuardCommand(inst, false, "")) {
-		t.Error("no guard holds the review to its draft files")
 	}
 }

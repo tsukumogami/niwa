@@ -206,6 +206,9 @@ func checkOpenContained(ctx context.Context, rec watch.StagedRecord, store *watc
 		}
 		return refusal
 	}
+	if err := checkOpenRoot(rec); err != nil {
+		return err
+	}
 	if !safeShortID(rec.ShortID) {
 		return nil
 	}
@@ -218,6 +221,37 @@ func checkOpenContained(ctx context.Context, rec watch.StagedRecord, store *watc
 	}
 	return nil
 }
+
+// checkOpenRoot refuses a session whose instance root changed since staging in
+// what Claude Code loads from it, or holds a link there, as the wake does. The
+// two settings files are left to checkOpenContained, which judges what they
+// say. An empty file under .claude is a mount point, as an empty
+// settings.local.json is.
+func checkOpenRoot(rec watch.StagedRecord) error {
+	current, err := watch.ReviewSettingsDigest(rec.InstancePath)
+	if err != nil {
+		return fmt.Errorf("what its instance's root holds %w", errCannotRead)
+	}
+	changed, err := watch.ReviewSettingsDigestChanges(rec.SettingsDigest, current)
+	if err != nil {
+		return errors.New("its staged record holds no digest its instance's root can be compared with")
+	}
+	changed = slices.DeleteFunc(changed, func(p string) bool {
+		if p == ".claude/settings.json" || p == reviewLocalSettingsRel {
+			return true
+		}
+		fi, err := os.Lstat(filepath.Join(rec.InstancePath, filepath.FromSlash(p)))
+		return strings.HasPrefix(p, ".claude/") && err == nil && fi.Mode().IsRegular() && fi.Size() == 0
+	})
+	if len(changed) > 0 {
+		return fmt.Errorf("%w (%s)", errRootChanged, digestPathList(changed))
+	}
+	return watch.CheckSessionRoot(rec.InstancePath)
+}
+
+// errRootChanged is checkOpenRoot's refusal for files that differ from the
+// staged ones.
+var errRootChanged = errors.New("files Claude Code loads from its instance's root changed since the session was staged")
 
 // errPostureUnresolved is checkOpenContained's refusal when this host's sandbox
 // or niwa's configuration keeps it from checking a review at all. Nothing is
@@ -283,6 +317,8 @@ func openRefusalAdvice(rec watch.StagedRecord, err error, discard string) string
 		return fmt.Sprintf("Run %s again first. If it still can't be read: %s", again, discard)
 	case errors.Is(err, errLocalSettingsAdded):
 		return fmt.Sprintf("Look at the file first: someone may have put it there on purpose. Once it's moved out of the instance or deleted, run %s again", again)
+	case errors.Is(err, errRootChanged):
+		return fmt.Sprintf("Look at them first: someone may have changed them on purpose. Once an added one is moved out of the instance or deleted, run %s again. If that doesn't help: %s", again, discard)
 	case errors.Is(err, errSettingsFiles):
 		return fmt.Sprintf("Take what it names out of that file, or move the file out of the instance, then run %s again. If that doesn't help: %s", again, discard)
 	case rec.IsDocument() && errors.Is(err, errRecordedNiwaGone):
