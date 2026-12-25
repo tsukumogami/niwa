@@ -21,7 +21,7 @@ func earlierWords(rec watch.StagedRecord) []string {
 	return []string{
 		"an older niwa staged this session, and its settings aren't the ones this niwa requires",
 		"Read the draft in " + rec.InstancePath,
-		"niwa watch discard " + rec.Handle + " in a terminal of your own",
+		"have a person run niwa watch discard " + rec.Handle + " from a terminal",
 	}
 }
 

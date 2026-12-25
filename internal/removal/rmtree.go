@@ -249,11 +249,12 @@ func (w *treeWalk) walkDir(fd int, rel string, gitFile bool) error {
 
 // RemoveTreeAt removes the directory rel names, relative to the directory
 // open at rootFd, and everything in it, through the no-follow walk. root is
-// the path rootFd was opened at; the walk opens nothing by it and names it
-// only to the test hook. Every directory on the way to rel and in the tree
-// must be on rootFd's device. The tree is read in full first and nothing is
-// removed when that read stops; the removal then stops the same way at the
-// first entry that changed. rootFd stays open.
+// the path rootFd was opened at; the walk opens nothing by it and uses it only
+// for the test hook and to look for mounts. Every directory on the way to rel
+// and in the tree must be on rootFd's device. The tree is read in full first
+// and nothing is removed when that read stops, or when something is mounted in
+// the tree or that can't be told (noMountUnder); the removal then stops the
+// same way at the first entry that changed. rootFd stays open.
 func RemoveTreeAt(rootFd int, root, rel string) error {
 	rel, err := cleanRel(rel)
 	if err != nil {
@@ -279,6 +280,9 @@ func RemoveTreeAt(rootFd int, root, rel string) error {
 	if err := w.walkDir(fd, rel, false); err != nil {
 		return err
 	}
+	if err := noMountUnder(filepath.Join(root, filepath.FromSlash(rel)), rel); err != nil {
+		return err
+	}
 	w.remove = true
 	if err := w.walkDir(fd, rel, false); err != nil {
 		return err
@@ -296,9 +300,10 @@ func RemoveTreeAt(rootFd int, root, rel string) error {
 // (opened O_NOFOLLOW|O_NONBLOCK) or doesn't name adminDir, when the admin
 // directory holds a locked file, or when the walk finds a repository below
 // the tree's top level or a git directory in the admin directory, another
-// filesystem, or anything that changed. Otherwise it removes the tree with
-// its .git file last, then the admin directory, then worktrees/ if it is
-// empty. It runs no git.
+// filesystem, or anything that changed. A mount point in either directory
+// keeps it too, and so does a list of mounts that can't be read, which is a
+// *VetError. Otherwise it removes the tree with its .git file last, then the
+// admin directory, then worktrees/ if it is empty. It runs no git.
 func RemoveWorktree(instance, workTree, adminDir string) error {
 	return worktreeAt(instance, nil, workTree, adminDir, true, false)
 }
@@ -451,6 +456,13 @@ func removeWorktreeAt(rootFd int, root string, skip map[string]bool, wtRel, admi
 	// read or removed keeps the admin directory.
 	if err := lockedAt(afd, adminRel); err != nil {
 		return err
+	}
+	// The walks above see another filesystem, but not a folder mounted from
+	// this one.
+	for _, rel := range []string{wtRel, adminRel} {
+		if err := noMountUnder(filepath.Join(root, filepath.FromSlash(rel)), rel); err != nil {
+			return err
+		}
 	}
 	// A removal that may be stopped marks the admin directory first: pending
 	// once every read-only check has passed, begun just before the first

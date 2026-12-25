@@ -1,11 +1,13 @@
 # Scheduled watch passes
 
-`niwa watch --once` stages a review for each pull request you've been asked
-to review (see [watch-reviews.md](watch-reviews.md)). Each run is one pass,
-and nothing runs it for you. `niwa watch schedule` hands that job to your
-operating system's own timer: you install a schedule once in a workspace, and
-from then on a pass runs every few minutes with nobody starting it. Between
-passes no niwa process runs for it.
+`niwa watch --once` stages a review for each pull request you've been asked to
+review (see [watch-reviews.md](watch-reviews.md)). Each run is one pass, and
+nothing runs it for you. You run it from a plain terminal or a schedule does;
+an agent session is refused (see [Who runs a pass and a
+discard](watch-reviews.md#who-runs-a-pass-and-a-discard)). `niwa watch
+schedule` hands that job to your operating system's own timer: you install a
+schedule once in a workspace, and from then on a pass runs every few minutes
+with nobody starting it. Between passes no niwa process runs for it.
 
 You don't need to know launchd, systemd or cron to use it. Install picks the
 timer, writes its files, runs a first pass to prove it works and arms it.
@@ -66,6 +68,9 @@ It waits up to 90 seconds for that pass's outcome:
   exits 1. Fix what it names and run install again.
 - No verdict within 90 seconds arms the timer anyway, and the first verdict
   shows in `niwa watch schedule status` once it lands.
+
+On cron, an install run by an agent session arms the timer with no first pass
+(see [cron](#cron)).
 
 The last line names the schedule, its driver, its interval and where its
 output goes:
@@ -276,6 +281,13 @@ it looks like this, where `<log>` stands for the absolute path of
 Before every rewrite it saves the crontab it read to
 `~/.niwa/w-<key>/crontab.bak` (mode 0600). For the proof pass it runs the
 block's own command under `env -i`, as cron would, before it adds the block.
+
+Run install from a plain terminal. On cron the proof pass is a process install
+starts itself, and a pass refuses an agent session. So when an agent session
+runs install, install says so, runs no proof pass, and adds the block without
+one. A broken setup then shows only after the first timed run, in
+`niwa watch schedule status` or in the log. The passes cron starts run as usual.
+
 Remove deletes only the lines between the block's own markers.
 
 Output is appended to `~/.niwa/w-<key>/watch.log` (mode 0600). A scheduled
@@ -407,6 +419,8 @@ same pass a hand-run `niwa watch --once` is. Its own exit codes:
 | 78 | The preflight failed: no install record, a binary or variable that no longer checks out, no token, and the like. The message names the fix |
 
 A pass that fails after its preflight, a GitHub poll that errors say, exits 1.
+So does one refused with `person-only` because an agent session started it,
+which happens before the preflight and leaves the outcome record alone.
 
 Every pass, scheduled or by hand, takes a per-workspace pass lock first. A
 pass that finds the lock held doesn't wait: it prints the holder, skips and
@@ -478,13 +492,11 @@ functional test only, and its row below says so.
 | systemd | not run yet | not run yet | The checks haven't been run yet; the maintainer records them after the release that ships the systemd driver |
 | cron | not run yet | not run yet | The checks haven't been run yet; the maintainer records them after the release that ships the cron driver |
 
-## The in-session routine
+## Not from inside a session
 
-You can also run passes from a recurring task inside a Claude Code session.
-That's a convenience, not a driver niwa supports: the task stops when its
-session ends or goes idle, and nothing tells you it stopped. Don't arm one
-in a workspace that has a schedule installed: its passes would only skip on
-the pass lock while the schedule's are running.
+A recurring task inside a Claude Code session can't run passes: `niwa watch
+--once` refuses an agent session and stages nothing. Install a schedule
+from a plain terminal instead. If you had such a task, remove it.
 
 ## macOS
 

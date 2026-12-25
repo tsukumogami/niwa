@@ -51,6 +51,9 @@ var watchDiscardCmd = &cobra.Command{
 	Short: "Discard one staged review or document session, or every one from a source",
 	Long: `Discard one staged review or document session, or every one from one source.
 
+You run it from a plain terminal. An agent session is refused with
+person-only, and nothing is discarded.
+
 niwa watch discard <name> discards the one review or document session the name
 names: its handle (the one niwa watch printed when it staged it, and niwa watch
 staged lists), its Claude Code session id, or its short id. Every registered
@@ -188,7 +191,10 @@ func runWatchDiscard(cmd *cobra.Command, args []string) error {
 	if r.jsonOut {
 		r.out = cmd.ErrOrStderr()
 	}
-	var err error
+	err := refuseAgentCaller(verbWatchDiscard, "from a plain terminal, outside any agent session", "nothing was discarded")
+	if err != nil {
+		return emitRefusalIfJSON(r.jsonOut, cmd.OutOrStdout(), verbWatchDiscard, watchDiscardRequest(args), err)
+	}
 	if len(args) == 1 {
 		err = r.named(registeredReviewRoots(), args[0])
 	} else {

@@ -773,6 +773,11 @@ func TestTheAnswerCheckReportsAMissingRow(t *testing.T) {
 	if a, decided := AnswerOfReason("removal-gate"); a != AnswerByCaller || decided {
 		t.Errorf("removal-gate answers %q (decided %v), want the caller's", a, decided)
 	}
+	// A mount in the instance is held under a word whose other cases are
+	// could-not-check.
+	if a, decided := AnswerOfReason("cleanup-incomplete"); a != AnswerByCaller || decided {
+		t.Errorf("cleanup-incomplete answers %q (decided %v), want the caller's", a, decided)
+	}
 	if _, decided := AnswerOfReason("usage"); decided {
 		t.Error("usage keeps no instance but has an answer")
 	}

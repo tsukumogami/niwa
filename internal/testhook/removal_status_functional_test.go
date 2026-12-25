@@ -9,7 +9,7 @@ import (
 	"testing"
 )
 
-// Run with go test -tags niwa_functional ./internal/testhook/.
+// Run with make test-tagged.
 
 // TestFunctional_RemovalBeforeStatusRunsAtItsStageOnly checks the test
 // build runs the plant command at the named stage, with the repository in

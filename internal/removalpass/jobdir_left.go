@@ -97,7 +97,11 @@ func (e *JobDirKeptError) Unwrap() error { return e.err }
 
 func (e *JobDirKeptError) Error() string {
 	began := ""
-	if e.Began {
+	switch {
+	case e.Began && removal.WalkChanged(e.err):
+		// Running it again finishes nothing while what stopped it is there.
+		began = " (part of it is removed)"
+	case e.Began:
 		began = " (part of it is removed, and running the same command again finishes it)"
 	}
 	return fmt.Sprintf("session %s's job directory %s is still there%s: %s", e.Session.ID, e.Dir, began, e.Reason)
@@ -347,6 +351,9 @@ func (f *JobDirFinisher) vetKept(s ClaudeSessionRow, dir string, err error) *Job
 		answer = clidoc.AnswerCouldNotCheck
 	}
 	kept := f.kept(s, dir, err.Error(), answer)
+	// The path to unmount, and that the next run may not know why this one
+	// stopped, stand where a shorter limit would cut them.
+	kept.Reason = removal.ScrubEvidence(err.Error(), GateReasonMax)
 	kept.err = err
 	return kept
 }

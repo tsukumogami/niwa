@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
+	"os"
 	"path"
 	"path/filepath"
 	"strings"
@@ -37,9 +39,9 @@ const removingGitName = "git.niwa-removing"
 //  3. judge;
 //  4. the tree read again and compared, so anything added, changed or removed
 //     while judge ran keeps the directory with nothing removed;
-//  5. on Linux, the list of mounts: a mount point in the directory keeps it
-//     with nothing removed, since the files there may live outside it, and so
-//     does a list that can't be read (noMountUnder);
+//  5. the list of mounts: a mount point in the directory keeps it with nothing
+//     removed, since the files there may live outside it, and so does a list
+//     that can't be read (noMountUnder);
 //  6. the removal, which compares each entry once more right before it goes.
 //     What it can't see is a write to a file in the moment between that
 //     comparison and the unlink, or through a descriptor opened earlier.
@@ -54,6 +56,11 @@ const removingGitName = "git.niwa-removing"
 // by a later run: state.json goes first, then every .git file and every git
 // directory's HEAD, in one go that doesn't ask ctx, and only then the rest, so
 // no run finds half a repository.
+//
+// A removal that has begun and then stops, for whatever reason, with something
+// new in the directory leaves a file named stoppedName at the top of it. With
+// its repository already taken apart, the new file would look like any other
+// scratch to the next run.
 func RemoveJobDir(ctx context.Context, jobsRoot, home, id string, judge func(dir string) error) (began bool, err error) {
 	if judge == nil {
 		return false, errors.New("no judgment of the job directory was given")
@@ -96,22 +103,124 @@ func RemoveJobDir(ctx context.Context, jobsRoot, home, id string, judge func(dir
 	if !namesDir(parent, name, st) {
 		return false, changed(".")
 	}
-	if err := noMountUnder(vetted.path); err != nil {
+	if err := noMountUnder(vetted.path, "."); err != nil {
 		return false, err
 	}
 	if err := w.unmark(fd, tree); err != nil {
-		return w.began, err
+		return w.began, w.noteStop(fd, tree, err)
 	}
 	if err := w.remove(fd, ".", tree); err != nil {
-		return w.began, err
+		return w.began, w.noteStop(fd, tree, err)
 	}
 	if !namesDir(parent, name, st) {
 		return w.began, changed(".")
 	}
 	if err := unix.Unlinkat(parent, name, unix.AT_REMOVEDIR); err != nil {
-		return w.began, changed(".")
+		return w.began, w.noteStop(fd, tree, w.stop(".", err))
 	}
 	return true, nil
+}
+
+// stoppedName is the file a removal leaves at the top of a job directory when
+// it stopped part way and something new was there. While it counts
+// (stoppedHere), the rule takes job scratch for unique. What the workspace
+// declared disposable, and what a person named, is judged as before.
+const stoppedName = "niwa-removal-stopped"
+
+// noteStop leaves stoppedName in the job directory open at fd when a removal
+// that has begun stopped with err and something new is there: a file that
+// wasn't, or one that changed. That needn't be what stopped it: a removal that
+// ran out of time may not have reached it. The error it returns then says that
+// something changed, and says so when the file couldn't be written. A stop that
+// leaves nothing new returns err, and the next run just finishes it.
+func (w *jobDirWalk) noteStop(fd int, tree *jobNode, err error) error {
+	if !w.began {
+		return err
+	}
+	at := ""
+	var stop *WalkStop
+	var st unix.Stat_t
+	if errors.As(err, &stop) && stop.Changed && unix.Fstatat(fd, stop.Path, &st, unix.AT_SYMLINK_NOFOLLOW) != unix.ENOENT {
+		at = stop.Path
+	} else if at = w.newcomer(fd, ".", tree); at == "" {
+		return err
+	}
+	if !WalkChanged(err) {
+		err = fmt.Errorf("%w; %w", err, changed(at))
+	}
+	if noteErr := w.writeStopped(fd, tree, at); noteErr != nil {
+		return fmt.Errorf("%w; niwa couldn't note that in the directory, so the next run may not know about it: %v", err, noteErr)
+	}
+	return err
+}
+
+// newcomer is the path of one entry below the directory open at fd that isn't
+// what the first read saw, or "" when there is none. An entry that is gone
+// isn't one, and a directory that can't be read is: nobody knows what is in it.
+// It doesn't ask ctx, which may be what stopped the removal, and reads no more
+// than the first read did.
+func (w *jobDirWalk) newcomer(fd int, rel string, n *jobNode) string {
+	names, err := readDirNames(fd)
+	if err != nil {
+		return rel
+	}
+	for _, name := range names {
+		child, at := n.children[name], path.Join(rel, name)
+		var st unix.Stat_t
+		if unix.Fstatat(fd, name, &st, unix.AT_SYMLINK_NOFOLLOW) == unix.ENOENT {
+			continue
+		}
+		if child == nil || !unchanged(fd, name, child) {
+			return at
+		}
+		if !child.isDir() {
+			continue
+		}
+		cfd, err := w.open(fd, name, at, child)
+		if err != nil {
+			return at
+		}
+		at = w.newcomer(cfd, at, child)
+		unix.Close(cfd)
+		if at != "" {
+			return at
+		}
+	}
+	return ""
+}
+
+// writeStopped writes stoppedName, which names at, where the removal stopped,
+// for a person who looks. An older one is replaced, so its time is this stop's.
+func (w *jobDirWalk) writeStopped(fd int, tree *jobNode, at string) error {
+	if err := w.writable(fd, ".", tree); err != nil {
+		return err
+	}
+	if err := unix.Unlinkat(fd, stoppedName, 0); err != nil && err != unix.ENOENT {
+		return err
+	}
+	f, err := retryEINTR(func() (int, error) {
+		return unix.Openat(fd, stoppedName, unix.O_WRONLY|unix.O_CREAT|unix.O_EXCL|unix.O_CLOEXEC, 0o600)
+	})
+	if err != nil {
+		return err
+	}
+	note := os.NewFile(uintptr(f), stoppedName)
+	_, err = fmt.Fprintf(note, "niwa stopped removing this directory because something new turned up at %q.\n", at)
+	return errors.Join(err, note.Close())
+}
+
+// stoppedHere reports whether an earlier removal of the job directory dir
+// stopped at something new and nobody has settled that since. Claude Code
+// writes state.json again when it takes a directory back into use, so one that
+// is newer than the note ends it. Equal times, and times that can't be read,
+// don't.
+func stoppedHere(dir string) bool {
+	note, err := os.Lstat(filepath.Join(dir, stoppedName))
+	if err != nil {
+		return !errors.Is(err, fs.ErrNotExist)
+	}
+	state, err := os.Lstat(filepath.Join(dir, "state.json"))
+	return err != nil || !state.ModTime().After(note.ModTime())
 }
 
 // namesDir reports whether name under the directory open at parent is still

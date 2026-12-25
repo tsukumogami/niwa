@@ -215,8 +215,15 @@ func runReset(cmd *cobra.Command, args []string) error {
 	// Forced, the sessions running in the instance are ended. Unforced, the
 	// reconcile above may have taken a while, so the work is judged again, all
 	// of it, and this judgment is the one the deletion rests on. Then the
-	// linked worktrees and the running sessions are read once more, and the
-	// removal record of what a release let go is written, as destroy does.
+	// linked worktrees and the running sessions are read once more, the
+	// instance is judged again for what arrived since, and the removal record
+	// of what a release let go is written, as destroy does.
+	//
+	// A mount in the instance stops both, and first: --force doesn't waive it,
+	// so its refusal must not name --force as the way out.
+	if err := removalpass.MountRefusal(instanceDir); err != nil {
+		return err
+	}
 	var record string
 	if resetForce {
 		if err := endResetSessions(ctx, cmd.ErrOrStderr(), workspaceRoot, instanceDir, place); err != nil {
@@ -229,7 +236,10 @@ func runReset(cmd *cobra.Command, args []string) error {
 		}
 		defer worktrees.Close()
 		restoreMarker, err := removalpass.BeginRemoval(instanceDir, func() error {
-			return recheckReset(ctx, workspaceRoot, instanceDir, worktrees)
+			if err := recheckReset(ctx, workspaceRoot, instanceDir, worktrees); err != nil {
+				return err
+			}
+			return work.lookAgain(ctx, verbReset, instanceDir, false)
 		})
 		if err != nil {
 			return resetRefused(workspaceRoot, instanceDir, err)

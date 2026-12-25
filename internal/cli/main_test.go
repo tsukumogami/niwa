@@ -111,6 +111,9 @@ func TestMain(m *testing.M) {
 	// niwa authority change's caller is one too; a test about the caller sets
 	// authorityChangeCaller itself.
 	authorityChangeCaller = func(string) callerplace.Found { return callerplace.Found{Terminal: true} }
+	// So is the caller of niwa watch --once and niwa watch discard, whoever
+	// runs the suite; a test about who may run them sets watchCaller itself.
+	watchCaller = func(string) callerplace.Found { return callerplace.Found{Terminal: true} }
 	// niwa destroy places its caller too; the suite's destroys run as a
 	// person, and a test about who may destroy sets destroyPlace itself.
 	destroyPlace = func(string) attribution.Attribution { return suitePerson }

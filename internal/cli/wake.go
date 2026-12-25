@@ -546,7 +546,7 @@ func wakeReleaseText(home, sessionID, reason string) string {
 	case wakeReasonKotoUnreadable:
 		return "; koto's list of the review's needs can't be read; the next pass tries again, and a person is alerted once it has stood for 6 minutes"
 	case retaskInvalidRecord:
-		return "; a niwa watch review whose staged record niwa can't check it against; a missing launch options digest is recorded by the next niwa watch pass that finds the review idle, and any other cause, such as that an older niwa staged the review, is settled with niwa watch discard, so a later pass stages a fresh one"
+		return "; a niwa watch review whose staged record niwa can't check it against; a missing launch options digest is recorded by the next niwa watch pass that finds the review idle, and any other cause, such as that an older niwa staged the review, is settled by a person with niwa watch discard, from a terminal, so a later pass stages a fresh one"
 	case retaskNoSessionID:
 		return "; a niwa watch review whose staged record holds no session id, so there is no session to wake; dismiss the review session, and a later niwa watch pass stages a fresh one"
 	case retaskOptionsDrift:

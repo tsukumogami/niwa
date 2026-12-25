@@ -77,6 +77,49 @@ func TestDestroyWorkspaceRemovesTheWatchSettings(t *testing.T) {
 	}
 }
 
+// A removal that stops at a mount part way has taken the settings files of the
+// instances that are gone, and left the others'.
+func TestDestroyWorkspaceStoppedPartWayRemovesTheWatchSettings(t *testing.T) {
+	home, root := t.TempDir(), mountTestWorkspace(t)
+	a, b := destroySetupInstance(t, root, "alpha"), destroySetupInstance(t, root, "beta")
+	gone, kept := hostdir.WatchSettingsPath(home, root, "alpha"), hostdir.WatchSettingsPath(home, root, "beta")
+	putWatchSettings(t, gone)
+	putWatchSettings(t, kept)
+	useMounts(t, func() ([]string, error) {
+		if _, err := os.Lstat(a); os.IsNotExist(err) {
+			return []string{"/", b}, nil
+		}
+		return []string{"/"}, nil
+	})
+	assertStoppedAtMount(t, DestroyWorkspace(root, DestroyWorkspaceOpts{Home: home}), b)
+	assertStillThere(t, b, kept)
+	if _, err := os.Lstat(gone); !os.IsNotExist(err) {
+		t.Errorf("the settings file of the instance that is gone survived: %v", err)
+	}
+}
+
+// One that can't be removed is told with its path even when a mount then stops
+// the removal, before the whole directory's turn.
+func TestDestroyWorkspaceStoppedPartWayTellsOfWatchSettingsThatStay(t *testing.T) {
+	home, root := t.TempDir(), mountTestWorkspace(t)
+	a, b := destroySetupInstance(t, root, "alpha"), destroySetupInstance(t, root, "beta")
+	stuck := hostdir.WatchSettingsPath(home, root, "alpha")
+	putWatchSettings(t, filepath.Join(stuck, "in the way"))
+	useMounts(t, func() ([]string, error) {
+		if _, err := os.Lstat(a); os.IsNotExist(err) {
+			return []string{"/", b}, nil
+		}
+		return []string{"/"}, nil
+	})
+	var said bytes.Buffer
+	assertStoppedAtMount(t, DestroyWorkspace(root, DestroyWorkspaceOpts{Home: home, Reporter: NewWarningReporter(&said)}), b)
+	for _, want := range []string{stuck, "by hand"} {
+		if !strings.Contains(said.String(), want) {
+			t.Errorf("the warning lacks %q: %s", want, said.String())
+		}
+	}
+}
+
 // One that can't be removed is told with its path; the workspace still goes.
 func TestDestroyWorkspaceTellsOfWatchSettingsThatStay(t *testing.T) {
 	if os.Getuid() == 0 {

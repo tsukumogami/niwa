@@ -81,6 +81,6 @@ func notReadyInstanceError(instancePath string, state *workspace.InstanceState) 
 // put the model credential back into it, and the session could no longer be
 // woken or opened.
 func stagedInstanceError(instancePath string) error {
-	return fmt.Errorf("niwa watch staged a session in instance %s, which runs with the settings it was staged with, so nothing is applied to it; to be rid of the session, use niwa watch discard",
+	return fmt.Errorf("niwa watch staged a session in instance %s, which runs with the settings it was staged with, so nothing is applied to it; to be rid of the session, have a person run niwa watch discard from a terminal",
 		removal.ScrubEvidence(filepath.Base(instancePath), 80))
 }

@@ -28,11 +28,21 @@ Both targets build the binary first. Set `NIWA_TEST_BINARY`, and
 `NIWA_TEST_TAGS` or `NIWA_TEST_PATHS` (see "Picking scenarios" below), to run
 the suite directly with `go test` if needed.
 
-On Linux, `make test-functional` first makes the same check as
+`make test-functional` first runs `make test-tagged`'s check: the unit tests in
+files built only with the `niwa_functional` tag (`//go:build niwa_functional`),
+which `go test ./...` leaves out. This is where CI runs them, on Linux and
+macOS. Give such a test a name that starts with `TestFunctional_`, and list its
+package in the Makefile's `TAGGED_TEST_PACKAGES`; a guard in
+`internal/testhook` fails under plain `go test` for one that misses either, or
+whose build line no hosted runner meets. The check fails unless every tagged
+test ran and passed, so one that skips fails it too, a subtest
+included.
+
+On Linux, `make test-functional` then makes the same check as
 `make test-deciding-time`: how long the session watcher takes to decide,
 without the race detector that CI's unit tests run under. The suite runs
-whether or not that passes, and the target then fails if either did, naming
-which.
+whether or not these two pass, and the target then fails if any of the three
+did, naming which.
 
 Two tests run the niwa binary: `TestFeatures` and
 `TestDispatchAuthorityRefusalExitsNonZeroDirect`. With `NIWA_TEST_BINARY`
@@ -188,7 +198,14 @@ asserts at startup that no ancestor of the sandbox root contains a `.git`, and
 refuses to run if one does.
 
 The binary runs with `HOME`, `XDG_CONFIG_HOME`, and `TMPDIR` all pointing
-into the sandbox so nothing leaks between scenarios or into real state.
+into the sandbox so nothing leaks between scenarios or into real state. One
+read doesn't follow `HOME`: niwa looks for the agent's own session records
+under the home the user database names. A scenario about a session the agent
+continued under a new id has to run `niwa looks for Claude Code's session
+records under the scenario's home` before its dispatch. That step sets
+`NIWA_TEST_CALLER_RECORDS_HOME`, which only the `niwa_functional` build reads
+(`testhook.CallerRecordsHome`), and which must name an existing directory by its
+absolute path.
 
 Every scenario starts with a machine config that holds a launch floor of 1 GiB
 (`[global.admission] disk_floor_gib = 1`), so the free-disk check stays live in

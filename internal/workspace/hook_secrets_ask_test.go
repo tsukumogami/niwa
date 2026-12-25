@@ -151,7 +151,7 @@ func TestResolveHookSecretsServesStoredValuesWithinAShortLimit(t *testing.T) {
 		}
 		got := secretEnvMap(h, []string{"FROM_SLOW"})["FROM_SLOW"]
 		if got == "" {
-			missed = append(missed, fmt.Sprintf("took %s, longest stall %s, missing %v (%s)", took, stall, h.Missing, h.MissingCauses()))
+			missed = append(missed, fmt.Sprintf("took %s, longest stall %s, missing %v (%s)", took, stall, h.Missing, h.CausesOf(h.Missing)))
 			if stall < excusingStall {
 				break
 			}
@@ -236,7 +236,7 @@ func TestResolveHookSecretsBelievesTheProviderBesideASlowOne(t *testing.T) {
 	body := strings.NewReplacer("FROM_SLOW", "A_SLOW", "FROM_FAST", "B_FAST").Replace(twoProjects)
 	h := resolveProjects(t, projectVault{"slow": {delay: time.Minute}, "fast": {}}, 300*time.Millisecond, body, "A_SLOW", "B_FAST")
 	want := "A_SLOW (" + string(CauseSecretTimedOut) + "), B_FAST (" + string(CauseSecretNotFound) + ")"
-	if got := h.DescribeMissing(); got != want || len(h.values) != 0 {
+	if got := h.Describe(h.Missing); got != want || len(h.values) != 0 {
 		t.Errorf("resolved %d and described as\n  %s\nwant\n  %s", len(h.values), got, want)
 	}
 }
@@ -268,15 +268,15 @@ func TestResolveHookSecretsEndsWhenOpeningAProviderHangs(t *testing.T) {
 	if took := time.Since(start); took > 2*time.Second {
 		t.Errorf("resolution took %s with a 100ms limit", took)
 	}
-	if want := "FROM_SLOW (" + string(CauseSecretAbandoned) + ")"; h.DescribeMissing() != want || !strings.Contains(h.Problem, "longer than 100ms") {
-		t.Errorf("described as %q with problem %q", h.DescribeMissing(), h.Problem)
+	if want := "FROM_SLOW (" + string(CauseSecretAbandoned) + ")"; h.Describe(h.Missing) != want || !strings.Contains(h.Problem, "longer than 100ms") {
+		t.Errorf("described as %q with problem %q", h.Describe(h.Missing), h.Problem)
 	}
 }
 
 // A personal config that can't be parsed may hold the value, so the name isn't
 // said to have none; and a key only the personal layer supplies gets that
 // layer's cause.
-func TestDescribeMissingFromThePersonalLayer(t *testing.T) {
+func TestDescribeFromThePersonalLayer(t *testing.T) {
 	const declared = `
 [env.secrets.optional]
 A_KEY = "supplied by each person"
@@ -302,8 +302,8 @@ A_KEY = "supplied by each person"
 				Names: []string{"A_KEY"}, Config: parseHookConfig(t, declared), GlobalConfigDir: dir,
 				Timeout: time.Second, Registry: reg, SkipCredentialSync: true,
 			})
-			if want := "A_KEY (" + string(c.cause) + ")"; h.DescribeMissing() != want {
-				t.Errorf("described as %q, want %q", h.DescribeMissing(), want)
+			if want := "A_KEY (" + string(c.cause) + ")"; h.Describe(h.Missing) != want {
+				t.Errorf("described as %q, want %q", h.Describe(h.Missing), want)
 			}
 		})
 	}
@@ -318,14 +318,14 @@ func TestResolveHookSecretsNeverServesAnotherProjectsOrKeysValue(t *testing.T) {
 	if len(h.values) != 0 || len(h.Stale) != 0 {
 		t.Errorf("resolved %d names with stale notices %q; nothing was stored for this one", len(h.values), h.Stale)
 	}
-	if want := "FROM_SLOW (" + string(CauseSecretTimedOut) + ")"; h.DescribeMissing() != want {
-		t.Errorf("described as %q, want %q", h.DescribeMissing(), want)
+	if want := "FROM_SLOW (" + string(CauseSecretTimedOut) + ")"; h.Describe(h.Missing) != want {
+		t.Errorf("described as %q, want %q", h.Describe(h.Missing), want)
 	}
 }
 
 // Each missing key gets its own cause, the same way every time, and a value
 // no environment can carry counts as missing.
-func TestDescribeMissingGroupsNamesByCause(t *testing.T) {
+func TestDescribeGroupsNamesByCause(t *testing.T) {
 	isolateHookEnv(t)
 	loggedOut := vault.Classify(errors.New("fake-provider-text"), vault.FailureClass{Class: vault.ClassUnauthenticated, Reason: vault.ReasonLoggedOut})
 	body := `
@@ -349,7 +349,7 @@ E_KEY = "declared, supplied by no layer here"
 			values: map[string]string{"d": "fake\x00nul"},
 			errs:   map[string]error{"a": loggedOut, "c": loggedOut},
 		}}, time.Second, body, "D_KEY", "C_KEY", "B_KEY", "A_KEY", "E_KEY")
-		if got := h.DescribeMissing(); got != want {
+		if got := h.Describe(h.Missing); got != want {
 			t.Fatalf("described as\n  %s\nwant\n  %s", got, want)
 		}
 	}
@@ -392,7 +392,7 @@ A_KEY = "vault://theirs"
 // A refusal stops its whole layer. A key the vault answered for says another
 // key stopped it, and one with a failure of its own says that, the same way
 // every time.
-func TestDescribeMissingAfterARefusalIsTheSameEveryTime(t *testing.T) {
+func TestDescribeAfterARefusalIsTheSameEveryTime(t *testing.T) {
 	isolateHookEnv(t)
 	refused := vault.Classify(errors.New("fake-provider-text"), vault.FailureClass{Class: vault.ClassAnswered, HTTPStatus: 403})
 	body := `
@@ -410,7 +410,7 @@ D_KEY = "vault://team/d"
 	for range 20 {
 		h := resolveProjects(t, projectVault{"team": {values: map[string]string{"a": "fake-value-a", "d": "fake-value-d"}, errs: map[string]error{"b": refused}}},
 			time.Second, body, "A_KEY", "B_KEY", "C_KEY", "D_KEY")
-		if got := h.DescribeMissing(); got != want {
+		if got := h.Describe(h.Missing); got != want {
 			t.Fatalf("described as\n  %s\nwant\n  %s", got, want)
 		}
 		if h.Problem != "" {

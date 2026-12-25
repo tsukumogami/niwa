@@ -121,9 +121,16 @@ func ReadJobRecord(jobsDir, session string) JobRecord {
 	return jobOf(entry.Data)
 }
 
-// askOf judges a state file's bytes for needsAsk: see ReadAsk.
-func askOf(data []byte) Ask {
-	return jobOf(data).Ask
+// ReadResumedJobRecord is ReadJobRecord for a session that goes on under the
+// id running while its job state is filed under recorded, the one it started
+// under (jobstate.ReadResumed). Such a session has an entry, so one that isn't
+// found is unreadable here, not a session without one.
+func ReadResumedJobRecord(jobsDir, running, recorded string) JobRecord {
+	entry, err := jobstate.ReadResumed(jobsDir, running, recorded, os.Getuid())
+	if err != nil {
+		return JobRecord{Ask: AskUnreadable, Block: JobBlockUnreadable}
+	}
+	return jobOf(entry.Data)
 }
 
 // jobOf judges a state file's bytes: see ReadJobRecord. A document that

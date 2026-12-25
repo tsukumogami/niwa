@@ -98,6 +98,10 @@ func UnlistedInstance(workspaceRoot string, listed []string) (string, error) {
 // is specifically designed to refuse this operation, and calling it
 // here would be a contract violation.
 //
+// Something mounted anywhere under the root, a separate disk included, refuses
+// all of it before anything goes. It is looked for again before each instance
+// and before the root.
+//
 // Sequence:
 //  1. Take opts.Instances, refusing if any other instance is on disk, or
 //     enumerate instances under workspaceRoot when it is nil.
@@ -127,6 +131,9 @@ func DestroyWorkspace(workspaceRoot string, opts DestroyWorkspaceOpts) error {
 	}
 	if _, err := os.Stat(abs); err != nil {
 		return fmt.Errorf("workspace root: %w", err)
+	}
+	if err := refuseMounted(abs); err != nil {
+		return err
 	}
 	// The store's key comes from the root's canonical path, which can't be
 	// worked out once the root is gone.
@@ -182,6 +189,11 @@ func DestroyWorkspace(workspaceRoot string, opts DestroyWorkspaceOpts) error {
 			}
 		}
 
+		// Looked for again: the instances before this one took time.
+		if err := refuseMounted(instanceDir); err != nil {
+			return err
+		}
+
 		// Prune the records this instance owns and withdraw its recorded
 		// Claude trust grant before removing it, so both match against a
 		// path that still exists. Fail-safe: registry or config-file trouble
@@ -194,6 +206,10 @@ func DestroyWorkspace(workspaceRoot string, opts DestroyWorkspaceOpts) error {
 		if err := os.RemoveAll(instanceDir); err != nil {
 			return fmt.Errorf("removing instance %s: %w",
 				filepath.Base(instanceDir), err)
+		}
+		// Now, since a refusal below can keep the root.
+		if err := hostdir.RemoveWatchSettings(opts.Home, abs, filepath.Base(instanceDir)); err != nil && opts.Reporter != nil {
+			opts.Reporter.Warn("%v", err)
 		}
 	}
 
@@ -215,6 +231,9 @@ func DestroyWorkspace(workspaceRoot string, opts DestroyWorkspaceOpts) error {
 	}
 
 	// All instances destroyed; remove the workspace dir itself.
+	if err := refuseMounted(abs); err != nil {
+		return err
+	}
 	if err := os.RemoveAll(abs); err != nil {
 		return fmt.Errorf("removing workspace root: %w", err)
 	}

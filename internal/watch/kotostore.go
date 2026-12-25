@@ -243,7 +243,7 @@ func (s KotoStore) HasSeed() bool {
 // store-tampered when its settings changed since.
 func (s KotoStore) UnseededStoreReason() string {
 	// The store's directory is named for the session's handle.
-	return "its koto store " + s.Live + " has no config seed, so it was staged by a niwa older than the seed and its session can't run koto or be decided; run niwa watch discard " + filepath.Base(s.Dir()) + " to clear it"
+	return "its koto store " + s.Live + " has no config seed, so it was staged by a niwa older than the seed and its session can't run koto or be decided; have a person run niwa watch discard " + filepath.Base(s.Dir()) + " from a terminal to clear it"
 }
 
 // isKotoStoreSeedFile reports whether path is the config Create seeds: a

@@ -30,17 +30,25 @@ func observerStopFacts(home string, transcripts *transcriptMemory) func(observe.
 		return observe.StopFacts{
 			StopNote:   observerStopNote(v, now),
 			Over:       observerOver(m, now),
-			WakeRecord: observerWakeRecord(home, m.SessionID),
+			WakeRecord: observerWakeRecord(home, m.Recorded()),
 		}
 	}
 }
 
-// observerView is m's session as the retask path views it, with the id it
-// runs under now where that isn't the one m names.
+// observerView is m's session as the retask path views it: under the id
+// niwa's records name, with the id it runs under now where that is another
+// one. A session the watcher hasn't moved to its new id yet is looked up where
+// the watcher's CurrentID looks, so one pass has one answer about it.
 func observerView(m observe.Marker) workerView {
-	v := workerView{Root: m.WorkspaceRoot, SessionID: m.SessionID, InstancePath: m.Instance}
-	if id := removalpass.ResumedRunningID(m.SessionID, m.Instance, m.WorkspaceRoot); id != m.SessionID {
-		v.RunningID = id
+	v := workerView{Root: m.WorkspaceRoot, SessionID: m.Recorded(), InstancePath: m.Instance}
+	running := m.SessionID
+	if running == v.SessionID {
+		if id, ok := removalpass.ObservedRunningID(v.SessionID, m.Instance, m.WorkspaceRoot, observerRecordsRoot(enginebase.HomeDir())); ok {
+			running = id
+		}
+	}
+	if running != v.SessionID {
+		v.RunningID = running
 	}
 	return v
 }
@@ -149,7 +157,8 @@ func observerOver(m observe.Marker, now time.Time) observe.OverFact {
 	return observe.OverNo
 }
 
-// observerWakeRecord is the wake pass's record for sessionID.
+// observerWakeRecord is the wake pass's record for sessionID, the id niwa's
+// records name.
 func observerWakeRecord(home, sessionID string) observe.WakeFact {
 	r, err := wake.ReadRecord(home, sessionID)
 	switch {

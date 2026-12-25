@@ -113,8 +113,9 @@ func TestRunApply_RootScopeFailsWhenExistingInstanceFails(t *testing.T) {
 	if runErr == nil {
 		t.Fatalf("runApply should fail for an instance that still exists, stderr:\n%s", stderr)
 	}
-	if !strings.Contains(runErr.Error(), first) {
-		t.Errorf("the error should name %s, got: %v", first, runErr)
+	// The wrapped error holds the path too, so look for the words before it.
+	if want := "apply failed for " + first + ":"; !strings.Contains(runErr.Error(), want) {
+		t.Errorf("the error should say %q, got: %v", want, runErr)
 	}
 	if strings.Contains(stderr, "removed during apply") {
 		t.Errorf("an instance that still exists must not be reported as removed, stderr:\n%s", stderr)

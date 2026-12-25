@@ -29,7 +29,8 @@ func hookSecretsAskTime(timeout time.Duration) time.Duration {
 
 // MissingSecretCause is why a listed secret has no value, in niwa's own fixed
 // words: it never holds a provider's text, a duration or a value, so the same
-// failure always reads the same and nothing can leak through it.
+// failure always reads the same and nothing can leak through it. The one thing
+// ever put before one is the layer of an optional secret (see Describe).
 type MissingSecretCause string
 
 const (
@@ -56,6 +57,20 @@ const (
 	// value: the personal config, which would then win over any other, or the
 	// workspace overlay, for a name no other layer has.
 	CauseSecretUnreadable MissingSecretCause = "a configuration layer that may give the value could not be read; repair it first"
+	// CauseSecretNoOverlayCopy: the workspace may have an overlay, and this machine
+	// has no copy of it (see errNoOverlayCopy). The reason of a kept path has to
+	// say so itself: the warning that explains it is cut when it gets long.
+	CauseSecretNoOverlayCopy MissingSecretCause = "this machine has no copy of one; if there is one, `niwa apply` at an instance's root fetches it"
+	// CauseSecretLeftOut: niwa's own config on this machine lists an optional
+	// secret in [env] unset.
+	CauseSecretLeftOut MissingSecretCause = "this machine's own config leaves it out"
+	// CauseSecretEmptied: the entry that decides an optional secret is empty,
+	// and another entry, in the same layer or another, has something for it.
+	CauseSecretEmptied MissingSecretCause = "the configuration entry that decides it is empty, and another entry isn't"
+	// CauseSecretElsewhere: an optional secret's name stands in a file that can
+	// give it a value, where a removal command's secrets don't come from. The
+	// file and line stand before it, never what the line says.
+	CauseSecretElsewhere MissingSecretCause = "its name stands where a value may be set that removal commands don't get"
 	// CauseSecretUnusable: the value holds a NUL byte, which no process
 	// environment can carry.
 	CauseSecretUnusable MissingSecretCause = "the value can't be put in an environment"
@@ -443,16 +458,16 @@ func (h *hookProviders) stopped(layer string) MissingSecretCause {
 	return CauseSecretOther
 }
 
-// MissingCauses is why the missing secrets have no value, for text that has
-// already named them: the one cause they share, or DescribeMissing's list.
-func (h *HookSecrets) MissingCauses() string {
-	if h == nil || len(h.Missing) == 0 {
+// CausesOf is why the given names, each without a value, have none, for text
+// that has already named them: the one cause they share, or Describe's list.
+func (h *HookSecrets) CausesOf(names []string) string {
+	if h == nil || len(names) == 0 {
 		return ""
 	}
-	first := h.causeOf(h.Missing[0])
-	for _, n := range h.Missing {
+	first := h.causeOf(names[0])
+	for _, n := range names {
 		if h.causeOf(n) != first {
-			return h.DescribeMissing()
+			return h.Describe(names)
 		}
 	}
 	return string(first)
@@ -465,17 +480,22 @@ func (h *HookSecrets) causeOf(name string) MissingSecretCause {
 	return CauseSecretOther
 }
 
-// DescribeMissing names each missing secret with its cause, grouping the names
-// that share one, in the order Missing lists them. It is empty when nothing is
-// missing. Only names and the fixed causes are in it.
-func (h *HookSecrets) DescribeMissing() string {
-	if h == nil || len(h.Missing) == 0 {
+// Describe names each of the given secrets, none with a value, with its cause,
+// grouping the names that share one in the order they come in. It is empty for
+// no names. An optional secret's layer comes before its cause, so a reader sees
+// first what to change. Only names, the fixed causes and layers are in it, and
+// the line of a config file.
+func (h *HookSecrets) Describe(missing []string) string {
+	if h == nil || len(missing) == 0 {
 		return ""
 	}
-	var order []MissingSecretCause
-	names := map[MissingSecretCause][]string{}
-	for _, n := range h.Missing {
-		c := h.causeOf(n)
+	var order []string
+	names := map[string][]string{}
+	for _, n := range missing {
+		c := string(h.causeOf(n))
+		if from := h.from[n]; from != "" {
+			c = from + ": " + c
+		}
 		if !slices.Contains(order, c) {
 			order = append(order, c)
 		}

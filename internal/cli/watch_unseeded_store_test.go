@@ -98,8 +98,8 @@ func TestPruneDocument_UnseededLiveSessionNamesDiscard(t *testing.T) {
 		t.Fatalf("a live session was touched (destroyed %v):\n%s", *destroyed, out)
 	}
 	want := "niwa watch: kept " + pruneDocLabel + " (handle " + decideTestHandle + "): its koto store " + f.store.Live +
-		" has no config seed, so it was staged by a niwa older than the seed and its session can't run koto or be decided; run " +
-		discardDocumentsCommand + " to clear it"
+		" has no config seed, so it was staged by a niwa older than the seed and its session can't run koto or be decided; have a person run " +
+		discardDocumentsCommand + " from a terminal to clear it"
 	if !strings.Contains(out, want) {
 		t.Fatalf("the pass didn't say the store predates the fix; nothing tells the developer that the store predates the fix. Got:\n%s\nwant a line:\n%s", out, want)
 	}

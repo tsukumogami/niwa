@@ -75,6 +75,10 @@ type UnstickState struct {
 	// The dialog wait counts from the later of it and FirstSeen, and an act
 	// refuses with mode-changed when its re-check reads a later one.
 	AutoSince time.Time `json:"auto_since,omitzero"`
+	// RefusedAt is when an act on this dialog was last refused before it
+	// stopped or woke anything. The dialog isn't acted on again until
+	// RefusedWait later. It goes when the dialog does, or its call changes.
+	RefusedAt time.Time `json:"refused_at,omitzero"`
 	// BringBack is what the bring-back decision keeps about a stopped or
 	// stalled session (bringback.go). No dialog field moves with it, and
 	// nothing that clears those touches it.
@@ -86,11 +90,13 @@ type UnstickState struct {
 // turn then (empty when it couldn't be read, which no later pass can match),
 // and the dialog the act was for. A later pass finishes it only while the
 // session is still stopped on that turn, and drops it once it is
-// PendingWakeMaxAge old.
+// PendingWakeMaxAge old. RefusedAt is when a try at it was last refused with
+// no wake sent; the next try waits until RefusedWait later.
 type PendingWake struct {
 	StoppedAt time.Time `json:"stopped_at"`
 	TurnID    string    `json:"turn_id"`
 	Class     Class     `json:"class,omitempty"`
+	RefusedAt time.Time `json:"refused_at,omitzero"`
 }
 
 // PendingWakeMaxAge is how long a pending wake is kept before it is dropped
@@ -165,9 +171,11 @@ func WriteUnstickState(home, sessionID string, st UnstickState) error {
 	st.LastDialog = st.LastDialog.UTC()
 	st.LastAttempt = st.LastAttempt.UTC()
 	st.InFlight = st.InFlight.UTC()
+	st.RefusedAt = st.RefusedAt.UTC()
 	if st.PendingWake != nil {
 		pw := *st.PendingWake
 		pw.StoppedAt = pw.StoppedAt.UTC()
+		pw.RefusedAt = pw.RefusedAt.UTC()
 		st.PendingWake = &pw
 	}
 	if st.Orphan != nil {
@@ -250,6 +258,26 @@ func RemoveUnstickState(home, sessionID string) error {
 	return nil
 }
 
+// moveUnstickState files from's state under to, replacing one already there:
+// the state that is moved is the older, and its counts stand. It is one
+// rename, so a crash leaves the state under one id or the other, never both,
+// and a state that can't be read moves as it is. No state under from is no
+// error, which makes a move that was cut short safe to run again.
+func moveUnstickState(home, from, to string) error {
+	src, err := unstickPath(home, from)
+	if err != nil {
+		return err
+	}
+	dst, err := unstickPath(home, to)
+	if err != nil {
+		return err
+	}
+	if err := os.Rename(src, dst); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("moving the unstick state of session %s to %s: %w", from, to, err)
+	}
+	return nil
+}
+
 // onDialog is the state after a pass classes the session as standing on
 // class at now: the same dialog keeps its first-seen time, and a new one, or
 // one the state has no time for, starts it at now. Either way now is the
@@ -257,16 +285,18 @@ func RemoveUnstickState(home, sessionID string) error {
 //
 // callID is the dialog's pending call as this pass read it. A new dialog, or
 // a call that changed under the same one, drops the answers' hold and
-// release, since they were given about another dialog.
+// release and the time an act was refused, since they are about another dialog.
 func (st UnstickState) onDialog(class Class, callID string, now time.Time) UnstickState {
 	if st.Class != class || st.FirstSeen.IsZero() {
 		st.Class = class
 		st.FirstSeen = now
 		st.AnswerHold, st.AnswerReleased = nil, nil
+		st.RefusedAt = time.Time{}
 	}
 	if st.CallID != callID {
 		st.CallID = callID
 		st.AnswerHold, st.AnswerReleased = nil, nil
+		st.RefusedAt = time.Time{}
 	}
 	st.LastDialog = now
 	st.Updated = now
@@ -303,16 +333,30 @@ func (st *UnstickState) resetAttemptsOnActivity(activity Fact[time.Time]) {
 	}
 }
 
+// clearDialog drops everything the state keeps about the dialog the session
+// stood on: its class and first-seen time, its call id, the answers' hold and
+// release, and the time an act on it was refused.
+func (st *UnstickState) clearDialog() {
+	st.Class, st.FirstSeen = "", time.Time{}
+	st.CallID, st.AnswerHold, st.AnswerReleased = "", nil, nil
+	st.RefusedAt = time.Time{}
+}
+
+// refusedLately reports whether an act refused at at is less than RefusedWait
+// before now. A time after now, as a clock set back leaves, doesn't count, so
+// it can't hold a session longer than the wait.
+func refusedLately(at, now time.Time) bool {
+	return !at.IsZero() && !at.After(now) && now.Sub(at) < RefusedWait
+}
+
 // offDialog is the state after a pass classes the session as standing on no
 // dialog: the dialog and its time are dropped, so the next one counts from
 // its own first pass. changed is false when there was nothing to drop.
 func (st UnstickState) offDialog(now time.Time) (UnstickState, bool) {
-	if st.Class == "" && st.FirstSeen.IsZero() && st.CallID == "" && st.AnswerHold == nil && st.AnswerReleased == nil {
+	if st.Class == "" && st.FirstSeen.IsZero() && st.CallID == "" && st.AnswerHold == nil && st.AnswerReleased == nil && st.RefusedAt.IsZero() {
 		return st, false
 	}
-	st.Class = ""
-	st.FirstSeen = time.Time{}
-	st.clearAnswers()
+	st.clearDialog()
 	st.Updated = now
 	return st, true
 }

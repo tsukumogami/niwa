@@ -261,8 +261,9 @@ answer. The session is still left standing and no attempt is counted. What
 changes is the decision word on the line, the summary's counts by decision,
 and what an alert route filtering on `leave` sees. On an armed host, a
 session whose authority gives the unstick point to its dispatcher or a person
-is refused by the authority check on every pass, so it records `cant-tell`
-with reason `no-authority` on every pass.
+is refused by the authority check on every try, so it records `cant-tell`
+with reason `no-authority` on every try. A refused dialog is tried again no
+sooner than 10 minutes later, and writes no line in between.
 
 **R9. Contract changes.** niwa's workspace-answers contract gains these
 additions, each opt-in:

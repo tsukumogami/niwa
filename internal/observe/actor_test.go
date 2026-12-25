@@ -279,7 +279,6 @@ func TestAnOwedWakeIsKeptWhileTheSessionIsOpenElsewhere(t *testing.T) {
 	h.waitAct(t)
 	closed.Store(true)
 	pass(t, h.w)
-	h.waitAct(t)
 	st := h.state(t)
 	if st.PendingWake == nil || st.PendingWake.TurnID != "turn-1" || !st.PendingWake.StoppedAt.Equal(stoppedAt) || len(st.Wakes) != 0 {
 		t.Fatalf("after the refusal the state = %+v, want the same wake owed and none counted", st)
@@ -294,6 +293,10 @@ func TestAnOwedWakeIsKeptWhileTheSessionIsOpenElsewhere(t *testing.T) {
 		t.Fatalf("%d cant-tell lines carry open-elsewhere, want 1: %v", refused, decisionLines(t, h.home, sessA))
 	}
 
+	// The refused wake waits RefusedWait before it is tried again.
+	h.w.cfg.Now = (&fakeClock{t: armAt.Add(time.Hour)}).now
+	pass(t, h.w)
+	h.waitAct(t)
 	pass(t, h.w)
 	if st := h.state(t); st.PendingWake != nil || len(st.Wakes) != 1 {
 		t.Fatalf("once the session was closed the state = %+v, want the wake sent", st)

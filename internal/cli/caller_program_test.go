@@ -110,6 +110,7 @@ func asCallerHelper(t *testing.T, name string) {
 	}
 	callerHasTerminal = callerplace.Terminal
 	realChangeCaller()
+	watchCaller = findCaller
 }
 
 // personDispatch is one dispatch from the workspace root that names an
@@ -312,3 +313,49 @@ func keyedMappingFor(t *testing.T, f *changeFixture, key string) {
 
 // realChangeCaller makes niwa authority change read its caller for real.
 func realChangeCaller() { authorityChangeCaller = findCaller }
+
+// A job with no terminal and no agent session above it runs a pass, by hand
+// and as a schedule does, and discards what the pass staged.
+func TestCallerProgram_RunsAWatchPass(t *testing.T) {
+	runFromProgram(t, "TestCallerProgramHelper_Watch")
+}
+
+func TestCallerProgramHelper_Watch(t *testing.T) {
+	asCallerHelper(t, "TestCallerProgramHelper_Watch")
+	t.Run("--once and discard", func(t *testing.T) {
+		d := newDiscardEnv(t, threeStagedPRs()) // runs a pass
+		if d.launches != 3 {
+			t.Errorf("the pass launched %d reviews, want 3", d.launches)
+		}
+		if out, err := runDiscard(t, "github", true, ""); err != nil || len(d.stagedNumbers(t)) != 0 {
+			t.Errorf("discard: %v, still staged %v\n%s", err, d.stagedNumbers(t), out)
+		}
+	})
+	t.Run("--once --scheduled", func(t *testing.T) {
+		e := newSchedEnv(t, "")
+		e.save(t)
+		stdout, stderr, err := e.pass()
+		if err != nil {
+			t.Fatalf("scheduled pass: %v\n%s", err, stderr)
+		}
+		assertStdoutLine(t, stdout, watchAdmissionStaged)
+	})
+}
+
+// The same program from inside an agent session gets neither.
+func TestCallerProgram_FromASessionRunsNoWatchPass(t *testing.T) {
+	runFromProgram(t, "TestCallerProgramHelper_SessionWatch", "CLAUDECODE=1")
+	runInBackground(t, "TestCallerProgramHelper_SessionWatch", "CLAUDECODE=1")
+}
+
+func TestCallerProgramHelper_SessionWatch(t *testing.T) {
+	asCallerHelper(t, "TestCallerProgramHelper_SessionWatch")
+	e := newCapPassEnv(t, 1, "")
+	cmd, _, _ := newWatchCharCmd()
+	wantPersonOnly(t, runWatchOnce(cmd, nil))
+	_, err := runDiscard(t, "github", true, "")
+	wantPersonOnly(t, err)
+	if e.launches != 0 || e.provisions != 0 {
+		t.Errorf("the refused pass made %d instances and %d launches", e.provisions, e.launches)
+	}
+}

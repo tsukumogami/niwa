@@ -758,6 +758,9 @@ func checkJobDir(ctx context.Context, u Unit, p Policy, pats []string, s *evalSt
 		scratchUnique, why = true, " (configuration unreadable)"
 	case briefPossible(s):
 		scratchUnique, why = true, " (a handoff brief may be present: "+keepRecord+")"
+	case stoppedHere(u.JobDir):
+		// What stopped it may be work, and its repository is taken apart.
+		scratchUnique, why = true, " (an earlier removal stopped because something new turned up; "+stoppedName+" says where)"
 	}
 	named := s.namedFiles(u)
 	discards := s.discards(u, p).inJobDir()
@@ -822,7 +825,7 @@ func checkJobDir(ctx context.Context, u Unit, p Policy, pats []string, s *evalSt
 		switch {
 		case named.inJobDir(slash) && d.Type().IsRegular():
 			s.classes.add(name, ClassKept, "")
-		case !strings.Contains(slash, "/") && jobGenerated[slash]:
+		case !strings.Contains(slash, "/") && (jobGenerated[slash] || slash == stoppedName):
 			s.classes.add(name, ClassGenerated, "")
 		case matchAny(pats, slash, false):
 			s.classes.add(name, ClassDisposable, "")

@@ -117,12 +117,6 @@ func (st *UnstickState) applyAnswer(v AnswerVerdict) {
 	}
 }
 
-// clearAnswers drops the dialog's call id, its hold and its release, as a
-// session leaving its dialog does.
-func (st *UnstickState) clearAnswers() {
-	st.CallID, st.AnswerHold, st.AnswerReleased = "", nil, nil
-}
-
 // ModeAnswer is what a workspace's mode command said about a session.
 // Configured false means the session's workspace configures no mode command,
 // and niwa's own record stands exactly as before. The removal rule reads the
