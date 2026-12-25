@@ -206,6 +206,9 @@ func TestPrepareRefuses(t *testing.T) {
 		{"a folder with no configuration", "not-workspace-root", func(_ *testing.T, w *launchFixture, o *niwa.PrepareOptions) { o.WorkspaceRoot = w.home }},
 		{"a configuration that doesn't parse", "config-syntax", configured("[workspace\n")},
 		{"a configuration niwa refuses", "config-invalid", configured("[workspace]\nname = \"../up\"\n")},
+		// Neither parses, so the reason shows that niwa checks its limits first.
+		{"a configuration nested too deeply", "config-invalid", configured("a = " + strings.Repeat("[", 64))},
+		{"a configuration that is too large", "config-invalid", configured("[workspace\n#" + strings.Repeat("x", 16<<20))},
 		{"a machine's configuration that doesn't parse", "global-config-invalid", func(t *testing.T, w *launchFixture, _ *niwa.PrepareOptions) {
 			w.write(t, "home/.config/niwa/config.toml", "[global\n", 0o600)
 		}},
@@ -255,6 +258,9 @@ func TestPrepareRefuses(t *testing.T) {
 		{"a model that is a flag after a space", "request-invalid", ask(func(r *niwa.LaunchRequest) { r.Model = " -x" })},
 		{"a model of two words", "request-invalid", ask(func(r *niwa.LaunchRequest) { r.Model = "opus latest" })},
 		{"a model too long to resume", "request-invalid", ask(func(r *niwa.LaunchRequest) { r.Model = strings.Repeat("m", 129) })},
+		{"a machine's configuration nested too deeply", "global-config-invalid", func(t *testing.T, w *launchFixture, _ *niwa.PrepareOptions) {
+			w.write(t, "home/.config/niwa/config.toml", "a = "+strings.Repeat("[", 64)+strings.Repeat("]", 64)+"\n", 0o600)
+		}},
 		{"a machine's model of two words", "global-config-invalid", func(t *testing.T, w *launchFixture, _ *niwa.PrepareOptions) {
 			w.writeMachine(t, "dispatch_model = \"opus latest\"\n")
 		}},

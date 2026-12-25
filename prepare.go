@@ -13,8 +13,6 @@ import (
 	"time"
 	"unicode"
 
-	"github.com/BurntSushi/toml"
-
 	"github.com/tsukumogami/niwa/internal/admission"
 	"github.com/tsukumogami/niwa/internal/agent"
 	"github.com/tsukumogami/niwa/internal/agentplan"
@@ -30,6 +28,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/sessionlist"
+	"github.com/tsukumogami/niwa/internal/tomlread"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -650,15 +649,24 @@ func openWorkspace(folder string) (string, *config.WorkspaceConfig, error) {
 	default:
 		return "", nil, enginebase.Refuse(clidoc.ReasonNotWorkspaceRoot, "%s isn't the root of a niwa workspace", folder)
 	}
-	data, err := os.ReadFile(filepath.Join(root, config.ConfigDir, config.ConfigFile))
+	configPath := filepath.Join(root, config.ConfigDir, config.ConfigFile)
+	data, err := tomlread.ReadFile(configPath)
+	// A file past a limit on size or nesting may be fine TOML, so it fails
+	// niwa's checks rather than its syntax.
+	var past *tomlread.LimitError
+	if errors.As(err, &past) {
+		return "", nil, enginebase.Refuse(clidoc.ReasonConfigInvalid, "the workspace configuration fails niwa's checks: %v", past)
+	}
 	if err != nil {
 		return "", nil, enginebase.Refuse(clidoc.ReasonConfigUnreadable, "can't read the workspace configuration: %v", err)
 	}
 	var generic map[string]any
-	if err := toml.Unmarshal(data, &generic); err != nil {
+	if _, err := tomlread.Decode(configPath, data, &generic); errors.As(err, &past) {
+		return "", nil, enginebase.Refuse(clidoc.ReasonConfigInvalid, "the workspace configuration fails niwa's checks: %v", past)
+	} else if err != nil {
 		return "", nil, enginebase.Refuse(clidoc.ReasonConfigSyntax, "the workspace configuration isn't valid TOML: %v", err)
 	}
-	parsed, err := config.Parse(data)
+	parsed, err := config.ParseFrom(configPath, data)
 	if err != nil {
 		return "", nil, enginebase.Refuse(clidoc.ReasonConfigInvalid, "the workspace configuration fails niwa's checks: %v", err)
 	}

@@ -720,9 +720,9 @@ word.
 | `mid-refresh` | prepare | the workspace's configuration is being refreshed |
 | `config-unreadable` | prepare | the workspace's configuration can't be read |
 | `config-syntax` | prepare | it doesn't parse |
-| `config-invalid` | prepare | it says something niwa refuses |
+| `config-invalid` | prepare | it says something niwa refuses, or is past niwa's limits on size and nesting |
 | `global-config-unreadable` | prepare | the machine's configuration can't be read |
-| `global-config-invalid` | prepare | it doesn't parse, or says something niwa refuses |
+| `global-config-invalid` | prepare | it doesn't parse, says something niwa refuses, or is past the same limits |
 | `disk-floor` | prepare | too little room. `*niwa.LowDiskError` has both amounts |
 | `claude-not-found` | prepare, resume | no Claude Code on the `PATH` in `Env` |
 | `environment-mismatch` | prepare, resume | a variable isn't the same as the process's. `*niwa.VariableError` names it |
