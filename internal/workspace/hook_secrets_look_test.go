@@ -279,6 +279,61 @@ func TestOptionalSecretIsNotAbsentBesideABrokenPlace(t *testing.T) {
 	}
 }
 
+// A config past a limit wasn't read, so a name it may give a value isn't absent.
+func TestOptionalSecretIsNotAbsentBesideAConfigPastALimit(t *testing.T) {
+	for limit, tc := range pastTOMLLimits {
+		for layer, put := range map[string]func(*testing.T, *HookSecretsRequest) string{
+			LayerMachine: func(t *testing.T, _ *HookSecretsRequest) string {
+				putMachineConfig(t, tc.content)
+				path, err := config.GlobalConfigPath()
+				if err != nil {
+					t.Fatal(err)
+				}
+				return path
+			},
+			LayerPersonal: func(t *testing.T, req *HookSecretsRequest) string {
+				req.GlobalConfigDir = t.TempDir()
+				path := filepath.Join(req.GlobalConfigDir, GlobalConfigOverrideFile)
+				putText(t, path, tc.content)
+				return path
+			},
+			// No secret resolves from this one, so only the look reads it.
+			LayerPersonal + ", skipped": func(t *testing.T, req *HookSecretsRequest) string {
+				req.SkippedGlobalConfigDir = t.TempDir()
+				path := filepath.Join(req.SkippedGlobalConfigDir, GlobalConfigOverrideFile)
+				putText(t, path, tc.content)
+				return path
+			},
+			LayerOverlay: func(t *testing.T, req *HookSecretsRequest) string {
+				path := filepath.Join(useOverlay(t, req, "[env.vars]\nX = \"x\"\n"), config.OverlayConfigFile)
+				putText(t, path, tc.content)
+				return path
+			},
+			LayerWorkspace: func(t *testing.T, req *HookSecretsRequest) string {
+				path := configFile(req, config.ConfigFile)
+				putText(t, path, tc.content)
+				return path
+			},
+		} {
+			t.Run(limit+"/"+layer, func(t *testing.T) {
+				req := optionalRequest(t, projectVault{"team": teamAnswers}, optionalDecls)
+				// Reading 16 MiB under the race detector can take over a second.
+				req.Timeout = time.Minute
+				path := put(t, &req)
+				h := ResolveHookSecrets(context.Background(), req)
+				if !slices.Contains(h.Missing, "OPT_KEY") || len(h.Absent) != 0 {
+					t.Errorf("missing = %v and absent = %v, want OPT_KEY missing", h.Missing, h.Absent)
+				}
+				from, _, _ := strings.Cut(layer, ",")
+				if got, want := h.Describe([]string{"OPT_KEY"}), "OPT_KEY ("+from+": "+string(CauseSecretUnreadable)+")"; got != want {
+					t.Errorf("described as %q, want %q", got, want)
+				}
+				checkLimitText(t, h.Problem, path+tc.words)
+			})
+		}
+	}
+}
+
 // openDoes is a provider that does something when it's opened, which is after
 // the first look and before the last.
 type openDoes struct{ do func() }

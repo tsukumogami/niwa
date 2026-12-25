@@ -11,6 +11,7 @@ import (
 
 	"github.com/BurntSushi/toml"
 	"github.com/tsukumogami/niwa/internal/agent"
+	"github.com/tsukumogami/niwa/internal/tomlread"
 )
 
 // This file is the producer side of the generated payload configuration: the
@@ -1049,7 +1050,7 @@ func renderCodexPayload(servers []MCPServer, env map[string]string, posture Sess
 // them.
 func checkCodexPayloadDocument(data []byte, servers []MCPServer, env map[string]string, posture SessionPosture, budget int) error {
 	var doc map[string]any
-	if _, err := toml.Decode(string(data), &doc); err != nil {
+	if _, err := tomlread.Decode("the generated payload document", data, &doc); err != nil {
 		return fmt.Errorf("agentplan: the generated payload document is not valid TOML: %w", err)
 	}
 	if err := checkCodexEnvPolicy(doc, env); err != nil {

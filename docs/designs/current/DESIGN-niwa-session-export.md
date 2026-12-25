@@ -1475,8 +1475,8 @@ the fixtures' fixed list.
 **Untrusted files.** The engines parse files a workspace holds, which
 another program may have written, with niwa's internal readers. Anything that
 doesn't parse gets the outcome the commands give it, and nothing panics on a
-file's contents, except that a configuration file nested too deeply for the
-TOML parser ends the process (tsukumogami/niwa#1790). Session ids and instance paths are checked before they are
+file's contents. A TOML file that is too large or nested too deeply is refused
+before niwa's parser sees it. Session ids and instance paths are checked before they are
 used. Launch records are read only from a regular file of at most one
 mebibyte, checked on the opened file. Reasons for unread records are
 fixed words, so a parser's error text can't carry a file's contents, the

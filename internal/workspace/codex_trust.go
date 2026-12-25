@@ -4,14 +4,15 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"sort"
 	"strings"
 
-	"github.com/BurntSushi/toml"
 	"github.com/tsukumogami/niwa/internal/agentplan"
+	"github.com/tsukumogami/niwa/internal/tomlread"
 )
 
 // The directory-trust writer.
@@ -426,10 +427,14 @@ type codexProjectEntry struct {
 // preserve it; a config niwa creates is private (0600), since it lands in the
 // developer's home.
 func readCodexConfig(path string) ([]byte, os.FileMode, error) {
-	data, err := os.ReadFile(path)
+	data, err := tomlread.ReadFile(path)
 	if err != nil {
 		if os.IsNotExist(err) {
 			return nil, 0o600, nil
+		}
+		var lerr *tomlread.LimitError
+		if errors.As(err, &lerr) {
+			return nil, 0, codexConfigPastLimit(lerr)
 		}
 		return nil, 0, fmt.Errorf(
 			"the Codex config at %s could not be read (%v); niwa left it untouched and wrote no trust entries, so Codex sessions in this instance run read-only until it can be read",
@@ -440,6 +445,14 @@ func readCodexConfig(path string) ([]byte, os.FileMode, error) {
 		mode = info.Mode().Perm()
 	}
 	return data, mode, nil
+}
+
+// codexConfigPastLimit says what a config past a limit means, whether reading
+// it or decoding it found that.
+func codexConfigPastLimit(err *tomlread.LimitError) error {
+	return fmt.Errorf(
+		"%w; niwa left it untouched and wrote no trust entries, so Codex sessions in this instance run read-only until it is within that limit",
+		err)
 }
 
 // parseCodexProjects returns the per-project entries the config already
@@ -458,7 +471,11 @@ func parseCodexProjects(data []byte, path string) (map[string]codexProjectEntry,
 	}
 
 	var doc map[string]any
-	if _, err := toml.Decode(string(data), &doc); err != nil {
+	if _, err := tomlread.Decode(path, data, &doc); err != nil {
+		var lerr *tomlread.LimitError
+		if errors.As(err, &lerr) {
+			return nil, codexConfigPastLimit(lerr)
+		}
 		return nil, fmt.Errorf(
 			"the Codex config at %s is not valid TOML (%v); niwa left it untouched and wrote no trust entries, so Codex sessions in this instance run read-only until it parses",
 			path, err)
@@ -555,8 +572,12 @@ func tomlTableHeaderPath(line string) ([]string, bool) {
 		return nil, false
 	}
 	var doc map[string]any
-	if _, err := toml.Decode(trimmed+"\n"+tomlHeaderProbeKey+" = true\n", &doc); err != nil {
-		return nil, false
+	if _, err := tomlread.Decode("a line of the Codex config", []byte(trimmed+"\n"+tomlHeaderProbeKey+" = true\n"), &doc); err != nil {
+		// The probe key is one level more than the line has, so a header at
+		// the limit lands here. It still ends the table before it, and it is
+		// deeper than any path a caller looks for.
+		var lerr *tomlread.LimitError
+		return nil, errors.As(err, &lerr)
 	}
 	path, ok := probedTablePath(doc, nil)
 	if !ok {

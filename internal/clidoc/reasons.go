@@ -306,7 +306,7 @@ var reasons = []Reason{
 
 	// The host-wide listings.
 	{ReasonGlobalConfigUnreadable, "niwa's global config can't be read."},
-	{ReasonGlobalConfigInvalid, "niwa's global config doesn't parse."},
+	{ReasonGlobalConfigInvalid, "niwa's global config doesn't parse, or it is past niwa's limits on size and nesting."},
 
 	// The folder check, and for not-in-workspace also retask, resume and
 	// dispatch, and stop and cleanup run without --workspace, from a working
@@ -317,7 +317,7 @@ var reasons = []Reason{
 	{ReasonNotInWorkspace, "The folder, or for the other commands the working directory, isn't in any workspace; stop and cleanup give it only when --workspace wasn't given."},
 	{ReasonConfigUnreadable, "The workspace configuration can't be read."},
 	{ReasonConfigSyntax, "The workspace configuration isn't valid TOML."},
-	{ReasonConfigInvalid, "The workspace configuration fails niwa's checks."},
+	{ReasonConfigInvalid, "The workspace configuration fails niwa's checks, or it is past niwa's limits on size and nesting."},
 
 	// Workspace make and workspace retry.
 	{ReasonReposEmpty, "No --repo was given."},

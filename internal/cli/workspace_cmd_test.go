@@ -408,6 +408,12 @@ func TestWorkspaceCheckRefusals(t *testing.T) {
 		{"a name that is a secret reference", func(t *testing.T) string {
 			return wsConfig(t, "[workspace]\nname = \"vault://team/name\"\n")
 		}, clidoc.ReasonConfigInvalid},
+		{"nested past the limit", func(t *testing.T) string {
+			return wsConfig(t, "a = "+strings.Repeat("[", 64)+strings.Repeat("]", 64)+"\n[workspace]\nname = \"ws\"\n")
+		}, clidoc.ReasonConfigInvalid},
+		{"larger than the limit", func(t *testing.T) string {
+			return wsConfig(t, "[workspace]\nname = \"ws\"\n#"+strings.Repeat("x", 16<<20))
+		}, clidoc.ReasonConfigInvalid},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			folder := tc.folder(t)
@@ -604,7 +610,7 @@ custom = "vault://team/GITHUB_TOKEN"
 	}
 }
 
-// The check validates with config.Parse alone: it never calls Discover or
+// The check validates with config.ParseFrom alone: it never calls Discover or
 // Load, which can restore a refresh or wait on the snapshot lock, nor
 // ClassifyCwd, which calls Discover, and it imports nothing that resolves
 // secrets. The probe has one definition.
@@ -646,7 +652,7 @@ func TestWorkspaceCommandsOnlyLook(t *testing.T) {
 			t.Errorf("workspace_cmd.go calls %s", name)
 		}
 	}
-	for _, name := range []string{"config.Parse", "sessionlist.ProbeWorkspaceRoot", "enginebase.GroupRegistryRoots", "workspace.CanonicalPath"} {
+	for _, name := range []string{"config.ParseFrom", "sessionlist.ProbeWorkspaceRoot", "enginebase.GroupRegistryRoots", "workspace.CanonicalPath"} {
 		if !called[name] {
 			t.Errorf("workspace_cmd.go doesn't call %s", name)
 		}
