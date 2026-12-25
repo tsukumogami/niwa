@@ -16,7 +16,8 @@ import (
 // `systemctl --user` doesn't answer (so install picks cron), `crontab` reads
 // and writes a file under the scenario's HOME, `gh auth token` prints a token
 // and `claude daemon status` says no daemon is running, so the first pass
-// waits and install arms the block.
+// waits and install arms the block. `claude --version` prints a version the
+// sandbox check accepts.
 //
 // `env` is the real one, reached through a script. install starts its first run
 // under `env -i`, as cron would, and that drops the variable that keeps niwa
@@ -78,7 +79,7 @@ fi
 exec %[1]s "$@"
 `, shellQuote(realEnv), ancestryStopEnv()),
 		"gh":     "#!/bin/sh\nif [ \"$1 $2\" = 'auth token' ]; then echo gho_faketoken; exit 0; fi\nexit 1\n",
-		"claude": "#!/bin/sh\nif [ \"$1\" = daemon ]; then echo 'no daemon is running'; exit 1; fi\necho '[]'\n",
+		"claude": "#!/bin/sh\nif [ \"$1\" = daemon ]; then echo 'no daemon is running'; exit 1; fi\nif [ \"$1\" = --version ]; then echo '2.1.332 (Claude Code)'; exit 0; fi\necho '[]'\n",
 	}
 	for name, body := range scripts {
 		path := filepath.Join(bin, name)
