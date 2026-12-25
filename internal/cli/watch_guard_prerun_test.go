@@ -134,7 +134,7 @@ func guardCalls(t *testing.T, h guardHost) map[string]guardCall {
 			allows:  h.payload(t, "Write", map[string]string{"file_path": filepath.Join(h.inst, "inside.txt")}),
 		},
 		"guard-read": {
-			args:    []string{"--allow", h.inst, "--refuse", filepath.Join(h.inst, ".claude", "settings.json")},
+			args:    []string{"--allow", h.inst, "--refuse", filepath.Join(h.inst, ".claude", "settings.json"), "--search", h.inst},
 			refused: h.payload(t, "Read", map[string]string{"file_path": filepath.Join(kotoHome, "config.toml")}),
 			allows:  h.payload(t, "Read", map[string]string{"file_path": filepath.Join(h.inst, "inside.txt")}),
 		},

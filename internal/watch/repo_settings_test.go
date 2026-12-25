@@ -192,6 +192,11 @@ func TestWithholdReviewSecrets_Refuses(t *testing.T) {
 			putAt(t, path, repoSettingsDoc)
 			return path
 		}, []string{".claude/settings.local.json", "ANTHROPIC_API_KEY"}},
+		{"a file committed in a repository around the instance", func(t *testing.T, inst, _ string) string {
+			gitIn(t, inst, false, "init", "-q")
+			commitAll(t, inst, ".claude/settings.local.json", repoSettingsDoc)
+			return filepath.Join(inst, ".claude", "settings.local.json")
+		}, []string{".claude/settings.local.json", "DEPLOY_KEY"}},
 		{"a file a setup script wrote at the root", func(t *testing.T, inst, _ string) string {
 			path := filepath.Join(inst, ".claude", "settings.local.json")
 			putAt(t, path, repoSettingsDoc)

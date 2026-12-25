@@ -205,7 +205,11 @@ func sameSet(t *testing.T, what string, got, want []string) {
 // folders, and closes the rest of the top, the home and the workspace root.
 func TestNewReadPlacesReview(t *testing.T) {
 	h := newReadPlacesHost(t)
+	h.in.Search = filepath.Join(h.inst, "pr-clone")
 	p := h.places(t)
+	if p.Search != h.in.Search {
+		t.Errorf("Search = %q, want the folder it was given, %q", p.Search, h.in.Search)
+	}
 	sameSet(t, "Allow", p.Allow, append(h.always(), filepath.Join(h.top, "usr")))
 	sameSet(t, "Closed", p.Closed, append(under(h.top, "home", "disk"), h.home, h.root))
 	sameSet(t, "Refuse", p.Refuse, []string{filepath.Join(h.inst, ".claude", "settings.json")})

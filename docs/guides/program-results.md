@@ -325,10 +325,11 @@ makes to the review's staged record is its settings digest, when re-applying
 the review's settings rewrote `.claude/settings.json`, so its `drafted_commit`
 and `dispatched_sha` stay as they were, and it records its wake in the session's state ledger as any
 retask does. Before anything is locked it checks the staged record: no session
-id gives `no-session-id`; no launch options digest, no settings digest or an
-instance path niwa didn't derive gives `invalid-record` (a review staged before
-records kept a launch options digest gets one at the next `niwa watch` pass
-that finds the review idle); saved options that can't be read or don't match
+id gives `no-session-id`; no launch options digest, no settings digest, no list
+of what the session may read or an instance path niwa didn't derive gives
+`invalid-record` (a review whose record lacks only the launch options digest
+gets one at the next `niwa watch` pass that finds the review idle; one with no
+list was staged by an older niwa and has to be discarded); saved options that can't be read or don't match
 the digest give `options-drift`; instance settings that differ from the
 settings digest give `settings-drift`. Under the instance lock it reads the
 record again, refuses a lock another command holds with `review-locked` and a

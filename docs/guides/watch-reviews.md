@@ -245,10 +245,36 @@ workspace variable. In particular:
   shortfall under `strict_secrets`.
 
 The instance state records it as a review instance, so a later `niwa apply`
-there, and any worktree made in it, keep to the same allowlist. As a backstop, staging also removes every
-settings env entry off the list from every settings file in the instance
-before the session starts, and a continuation refuses to wake the session if
-one has come back. Your ordinary instances resolve env exactly as before.
+there, and any worktree made in it, keep to the same allowlist. Your ordinary
+instances resolve env exactly as before.
+
+**Only the instance root's settings file holds the model credential.** The
+session loads `.claude/settings.json` at the instance root and no
+repository's settings file, and it can't read that file (see
+[What a session can read](#what-a-session-can-read)). Before the session
+starts, staging goes through every other settings file in the instance,
+apart from those in the PR clone:
+
+- a file niwa wrote keeps `NIWA_BIN` in its `env` and nothing else;
+- a file committed in its repository stays as it is, since it's the
+  repository's own content; and
+- any other file with an `env` entry stops the staging, and so does one that
+  can't be read, parsed or rewritten. The message names the file and the
+  entry, never its value. Take the entry out of that file, or out of the
+  setup script that writes it, then stage again.
+
+niwa recognises a secret in a settings file by its place in `env`. It doesn't
+recognise a value a setup script writes anywhere else, so a setup script
+shouldn't write secrets into the instance.
+
+A configuration file niwa generates for any agent but Claude Code carries none
+of your `[session.env]` in a review instance.
+
+Running `niwa apply` in a review instance writes the model credential back into
+the repositories' settings files. The next wake then refuses the session, and
+`niwa watch open` does too, until you discard it. For the same reason, a
+session of your own that you start inside a repository of a review instance
+doesn't get the model credential your workspace declares.
 
 **The review instance gets no MCP servers.** A review session refuses every
 MCP tool call, so niwa generates none of your `[mcp.servers]` into the review
@@ -277,8 +303,7 @@ niwa watch: kept 3 secret-named variable(s) from your environment out of the rev
 
 What the rules don't cover: a credential in your own environment under a
 name with none of those shapes (a `DATABASE_URL` with a password in it,
-say), the login files under your `HOME` (`gh`'s own, `~/.netrc`, ssh keys),
-and files a workspace distributes verbatim through `[files]` or
+say), and files a workspace distributes verbatim through `[files]` or
 `[instance.files]`.
 
 Claude Code on Amazon Bedrock or Google Vertex AI reads cloud variables
@@ -440,6 +465,10 @@ review as it was, when:
 - the review's continuation halted, which the pass keeps until you dismiss
   the session,
 - GitHub can't be read, because you aren't logged in or the network is down,
+- the session's staged record holds no list of what it may read, because an
+  older niwa staged it; discard it,
+- the session is sandboxed and this host doesn't pass the checks under
+  [What a session can read](#what-a-session-can-read),
 - the instance's settings, or the options saved with the session, aren't what
   this niwa gives a session. That's so for a session an older niwa staged, and
   for a review staged under the other value of `watch_sandbox`: change that
@@ -1050,17 +1079,19 @@ A continuation keeps these: before each wake
 the pass checks that the options Claude Code saved with the session still
 carry `strictAllowlist`.
 
-A review staged by an older niwa can't be continued when its saved options
-aren't the ones this niwa gives a review, as when they don't set the `dontAsk`
-mode, or when a sandboxed review's lack that setting. Its pass defers it with the `saved-options`
-reason every time the PR moves. Discard it with
+A review can't be continued when its saved options aren't the ones this niwa
+gives a review, as when they don't set the `dontAsk` mode, or when a sandboxed
+review's lack that setting. Its pass defers it with the `saved-options` reason
+every time the PR moves. A review whose staged record holds no list of
+[what it can read](#what-a-session-can-read) can't be continued either: a pass
+says once that an older niwa staged it, and keeps it. Discard either one with
 `niwa watch discard <handle>`; a pass after the head next moves stages a
 fresh one under the new settings.
 
 Changing `watch_sandbox` affects the reviews already staged. One staged with
 `off` can't be continued once it's `required`, for the same reason. One staged
-with `required` is continued after a change to `off`: it stays in its sandbox,
-where Bash still runs, and its Write and Edit calls reach only its draft files.
+with `required` is continued after a change to `off`: it loses `Bash`, as any
+review does under `off`, and its Write and Edit calls reach only its draft files.
 Until you change `watch_sandbox` back, `niwa watch open` refuses either one,
 apart from one that has been continued since.
 
@@ -1108,8 +1139,8 @@ any other. What a listed tool may do depends on `watch_sandbox`:
 
 | Tool | `required` | `off` |
 |---|---|---|
-| `Bash` | Approved, inside the OS sandbox | Only commands Claude Code runs without approval: read-only ones, and any that your Claude Code settings or the workspace's already allow. Other commands, builds and tests among them, are refused |
-| `Read`, `Glob`, `Grep` | Approved, unless another of the session's hooks refuses the path | Calls Claude Code needs no approval for |
+| `Bash` | Approved, inside the OS sandbox, which also limits [what it can read](#what-a-session-can-read) | Refused. Without the sandbox nothing limits what a command reads |
+| `Read`, `Glob`, `Grep` | Approved in the [places the session can read](#what-a-session-can-read), refused elsewhere | The same |
 | `Write`, `Edit` | Approved inside the instance, apart from the protected paths above. Refused outside it, except in a document session's own [koto store](#accepted-documents-watch-documents) | Only the two draft files at the instance root, `watch-review-draft.md` and `watch-review-draft.json`, and not when one is a link or has a second hard link |
 | `TaskCreate`, `TaskGet`, `TaskList`, `TaskUpdate`, `TodoWrite` | Allowed, for the session's own task list | The same |
 | `TaskStop` | Allowed, to end a background shell the session started | The same |
@@ -1126,8 +1157,8 @@ since the call could then name a skill from that folder.
 A review that's refused a tool or a command is told to finish what it can
 without it, and to say in the draft what it couldn't do and why. If it can't
 go on, it keeps the draft, writes the reason there and stops. With
-`watch_sandbox = "off"`, expect a draft to say that the project's build and
-tests weren't run.
+`watch_sandbox = "off"` the session has no `Bash`, so expect a draft to say
+that the project's build and tests weren't run.
 
 No session can use an agent. A document session whose stage needs one, such
 as a reviewer, is told not to do that agent's part itself. It keeps what it has
@@ -1141,6 +1172,56 @@ it. Then run `niwa watch discard <handle>`. If it keeps the session, the line it
 prints says why.
 [Pausing and discarding document sessions](#pausing-and-discarding-document-sessions)
 says what counts as unsaved work.
+
+### What a session can read
+
+Every review and document session reads only what's on one list, made when the
+session is staged and kept in its staged record:
+
+- its own instance, except the `.claude/settings.json` at its root;
+- the tool results and task output Claude Code stores for that instance's
+  sessions; and
+- for a document session, its own `live/` koto store and the copy of the
+  workflow plugin it runs.
+
+With `watch_sandbox` at `required` the session also builds and tests, so the
+list adds what a build reads: the system's program, library and `/etc`
+folders, the folders on your `PATH`, Go's root, module cache and build cache,
+and the parts of the Rust and Node toolchains under your home that hold no
+login. A folder that is or holds your home, the workspace root or a
+configuration folder such as `~/.config` or `~/.ssh` is left out.
+
+Two things hold a session to the list, both written from it. A hook judges
+every `Read`, `Glob` and `Grep`, following links first, and approves a call
+only inside the list. The OS sandbox closes everything else to `Bash`. An
+`allowRead` in your own Claude Code settings is merged in by Claude Code, so
+it opens that path to the session's `Bash`, but not to its `Read`, `Glob` and
+`Grep`.
+
+`Grep` prints what it finds, so a `Grep` of a folder that holds the root's
+settings file, such as the whole instance, is refused while that file has an
+`env` entry other than `NIWA_BIN` or can't be read. The refusal and the
+session's prompt both name the folder to search instead: the PR clone for a
+review, the document's repository for a document session.
+
+A sandboxed session is started, woken or opened only on a host where Claude
+Code applies the sandbox as niwa writes it. niwa refuses, and names what to
+change, when:
+
+- your Claude Code settings, or the host's managed settings, set
+  `sandbox.excludedCommands`, `sandbox.enableWeakerNestedSandbox` or
+  `sandbox.filesystem.disabled`. Claude Code applies these to every session on
+  the machine, and niwa's own settings can't turn them off. The message names
+  the file and the key, never what the file holds;
+- one of those files can't be read, or `CLAUDE_CONFIG_DIR` isn't an absolute
+  path;
+- Claude Code is older than 2.1.257, or its version can't be read; or
+- something new is at the top of the file system since the session was staged,
+  such as a disk you mounted. Take it away and try again, or discard the
+  session.
+
+niwa checks the settings files on this machine; it can't see settings an
+organisation's server delivers to Claude Code.
 
 ## The staged cap: watch_max_staged
 
@@ -1372,22 +1453,23 @@ the file read-only instead of putting an unreadable placeholder at a missing
 path, which koto would fail on. `niwa watch decide` accepts that file only
 while it's exactly what niwa wrote, and leaves it out of `decided/`. The guard also refuses a
 Write or Edit anywhere else under `watch-koto/`, this handle's `decided/` and
-other handles' stores included. It can't read your own koto
-home, any other handle's store or this handle's `decided/`: the sandbox denies
-them to its Bash, and a read guard hook denies them to its Read, Glob and Grep
+other handles' stores included. Your own koto
+home, any other handle's store and this handle's `decided/` aren't on the list
+of [what the session can read](#what-a-session-can-read): the sandbox closes
+them to its Bash, and the read guard hook refuses them to its Read, Glob and Grep
 tools, which run outside the sandbox. The read guard resolves symlinks first.
 It judges a path with `..` both as the kernel walks it and as a plain text
-clean reads it, and refuses when either is denied; the filesystem guard
+clean reads it, and refuses when either is off the list; the filesystem guard
 judges Write and Edit paths the same way, expands a leading `~` as the
 tools do, and judges a relative path against both the instance root and the
 session's working directory. For Write and Edit, the stricter of the
 verdicts wins: the write is refused when any of them lands on a denied path,
-or outside both the instance and `live/`. Both
-guards compare the instance and store paths without regard to case. The
-read guard refuses a path, a search root or the fixed leading part of a Glob
-pattern that is one of those paths, lies inside one, or holds one, so a Grep
-of your home directory or of `~/.niwa`, or a Glob for `~/**`, is refused too.
-Reads elsewhere, the instance and this handle's own `live/` included, go on.
+or outside both the instance and `live/`. The filesystem guard compares
+the instance and store paths without regard to case. The read guard matches a
+listed place exactly, or as the same file under another name. It refuses a
+path, a search root or the fixed leading part of a Glob pattern outside every
+listed place, so a Grep of your home directory or of `~/.niwa`, or a Glob for
+`~/**`, is refused.
 Like the session's other hooks, it's part of what the settings check requires
 before a document session launches. On Linux
 the sandbox doesn't honor the `.host-id.*` glob, so a temp file of that name
@@ -1760,6 +1842,33 @@ pass stages it again unless the document leaves Accepted and is accepted again
 in a new commit.
 
 ### Upgrade notes
+
+**The release that adds [What a session can read](#what-a-session-can-read)
+to this guide.** Reviews and document sessions staged before this release
+have to be discarded: their records hold no list of what they may read, so
+`niwa watch open`, `niwa watch decide` and every wake refuse them.
+
+You're affected if any of these is true. Check before you upgrade:
+
+- `niwa watch staged` lists a session. Decide the waiting document sessions
+  and finish the reviews you want first. After the upgrade, read what's left,
+  move out any draft you want to keep, and run `niwa watch discard <handle>`
+  in your own terminal. A later pass stages a fresh review once the pull
+  request's head moves; a document is staged again only if it leaves Accepted
+  and is accepted again in a new commit.
+- `claude --version` prints a version older than 2.1.257 and `watch_sandbox`
+  is `required`. Update Claude Code.
+- Your `~/.claude/settings.json`, or the host's managed settings, set
+  `sandbox.excludedCommands`, `sandbox.enableWeakerNestedSandbox` or
+  `sandbox.filesystem.disabled`, and `watch_sandbox` is `required`. Take the
+  key out, or passes stage nothing.
+- A setup script writes a `.claude/settings.json` or
+  `.claude/settings.local.json` with an `env` into an instance. Take the entry
+  out of the script, or the staging stops and names it.
+- `watch_sandbox` is `off`. Its reviews no longer get `Bash`, so they read the
+  change and run nothing.
+
+The notes below are for older releases.
 
 Decide any waiting document sessions, and finish the staged reviews you want,
 before upgrading to the release that adds

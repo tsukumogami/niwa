@@ -99,6 +99,9 @@ ANTHROPIC_AUTH_TOKEN = "`+value+`"
 			t.Errorf("a later apply wrote the value into %s", hit)
 		}
 	}
+	if err := VerifyReviewSettings(readSettings(t, inst), inst, true, testReadPlaces(inst)); err == nil {
+		t.Error("open's settings check passes after a later apply")
+	}
 	if err := CheckReviewSecrets(inst); err == nil || !strings.Contains(err.Error(), "default/app/.claude/settings.local.json") {
 		t.Errorf("CheckReviewSecrets after a later apply = %v, want a refusal naming the repository's file", err)
 	}
