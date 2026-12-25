@@ -13,9 +13,9 @@ import (
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
-// callerCapFor runs callerCap the way resolveDispatchAuthority does, from dir
-// for caller, with a ceiling holding every authority, as capFor does for
-// dispatcherCap.
+// callerCapFor runs callerCap from dir for caller, with a ceiling holding every
+// authority, as capFor does for dispatcherCap. It passes caller on as given,
+// where resolveDispatchAuthority settles it with asPerson or asAgent first.
 func callerCapFor(t *testing.T, root, dir string, caller callerSession) *authority.DispatcherCap {
 	t.Helper()
 	parent, _, cwdInstance, cwdInInstance, err := dispatchParent(dir, root)

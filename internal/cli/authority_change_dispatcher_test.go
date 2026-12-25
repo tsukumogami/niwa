@@ -8,6 +8,7 @@ import (
 
 	"github.com/tsukumogami/niwa/internal/attribution"
 	"github.com/tsukumogami/niwa/internal/authority"
+	"github.com/tsukumogami/niwa/internal/callerplace"
 	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/lineage"
 	"github.com/tsukumogami/niwa/internal/workspace"
@@ -78,9 +79,14 @@ func (f *dispatcherFixture) writeChild(t *testing.T, root, inst authority.Record
 // as makes the change command place its caller as a.
 func as(t *testing.T, a attribution.Attribution) {
 	t.Helper()
-	prev := sessionCallerPlace
-	sessionCallerPlace = func(string) attribution.Attribution { return a }
-	t.Cleanup(func() { sessionCallerPlace = prev })
+	prev := authorityChangeCaller
+	authorityChangeCaller = func(string) callerplace.Found {
+		if a.Kind == attribution.Agent {
+			return callerplace.Found{Agent: a}
+		}
+		return callerplace.Found{Terminal: true}
+	}
+	t.Cleanup(func() { authorityChangeCaller = prev })
 }
 
 var (

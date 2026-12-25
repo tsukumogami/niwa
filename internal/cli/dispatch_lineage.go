@@ -225,7 +225,9 @@ type callerSession struct {
 
 	// Key is NIWA_CALLER_KEY's raw value, "" when it is unset.
 	Key string
-	// RootAgent, KeySession, RootReason and Unattended are set by atRoot.
+	// RootAgent, KeySession, RootReason and Unattended are set by atRoot;
+	// asAgent sets RootAgent and RootReason itself for an agent ancestor or
+	// Codex's variable.
 	// RootAgent says the caller is held as an agent session: an agent
 	// variable or a caller key is set, an ancestor is an agent process (or
 	// the ancestors can't be read), or it has no controlling terminal.
@@ -237,13 +239,13 @@ type callerSession struct {
 	KeySession string
 	RootReason string
 	Unattended bool
-	rooted     bool // atRoot has run
+	rooted     bool // atRoot, asPerson or asAgent has run
 }
 
-// callerHasTerminal reports whether the caller atRoot identifies has a
-// controlling terminal. The functional suite, which has none on CI, says it
-// has one through a hook only its build reads. A variable so a unit test
-// says what the caller has.
+// callerHasTerminal reports whether the caller has a controlling terminal, for
+// atRoot and for findCaller, which dispatch and authority change go by. The
+// functional suite, which has none on CI, says it has one through a hook only
+// its build reads. A variable so a unit test says what the caller has.
 var callerHasTerminal = func() bool { return callerplace.Terminal() || testhook.CallerTerminal() }
 
 // callerLaunchSpec is the launch spec that describes the calling session:

@@ -13,28 +13,40 @@ import (
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
-// dispatchPlace places niwa dispatch's caller for the launch record, so the
-// dispatch mode records who chose it as a later change records its setter,
-// and for --pass-on, which only a person may give, and so a manager
+// dispatchPlace names the session behind a dispatch niwa detected an agent
+// for (placedAct), for the launch record and for --pass-on, so a manager
 // dispatched before caller keys is recorded as the session that dispatched
 // the worker (launchRecordParentDispatch). It places the caller as niwa stop
 // and niwa cleanup do, by caller key or, for a keyless dispatched session, by
-// its Claude Code session record. Beyond that, dispatch's own rules, the
-// lineage links and the authority cap among them, read the walk and the
-// caller key directly and don't change with it. A variable so tests can fix
-// the placement.
+// its Claude Code session record. Dispatch's own rules, the lineage links and
+// the authority cap among them, read the walk and the caller key directly and
+// don't change with it. A variable so tests can fix the placement.
 var dispatchPlace = func(root string) attribution.Attribution { return callerplace.PlaceWithSessionRecord(root) }
 
 // evidenceUnrecordablePlacement is the evidence dispatch records when its
 // caller's placement can't stand in a record.
 const evidenceUnrecordablePlacement = "placement could not be recorded"
 
+// placedAct is act with its session named: an agent's act is placed by
+// dispatchPlace, which knows a keyless dispatched session by its Claude Code
+// session record. A person's act, and an agent dispatchPlace doesn't see,
+// stay as they are.
+func placedAct(root string, act attribution.Attribution) attribution.Attribution {
+	if act.IsPerson() {
+		return act
+	}
+	if placed := dispatchPlace(root); placed.Kind == attribution.Agent {
+		return placed
+	}
+	return act
+}
+
 // launchRecordAttribution is the attribution dispatch writes in the launch
-// record: its caller's placement, or kind unknown with
+// record: whose act the dispatch is, or kind unknown with
 // evidenceUnrecordablePlacement when the placement can't stand in a record,
 // so the record says niwa couldn't tell rather than say nothing.
-func launchRecordAttribution(root string) *attribution.Attribution {
-	a := dispatchPlace(root)
+func launchRecordAttribution(root string, act attribution.Attribution) *attribution.Attribution {
+	a := placedAct(root, act)
 	if a.Check(workspace.ValidSessionID) != nil {
 		a = attribution.Attribution{Kind: attribution.Unknown, Evidence: evidenceUnrecordablePlacement}
 	}
@@ -108,8 +120,8 @@ func printPlacedUnlinkedWorkerWarning(stderr io.Writer, instance string) {
 // inside an instance is linked to that instance's dispatch whoever ran it.
 // It runs once the worker's lineage entry and mapping are written and its
 // launch record was tried, so it reads the links those commands will. A
-// person at a terminal gets nothing, since a person can stop the worker
-// anyway, and links that can't be read print nothing, since niwa can't tell.
+// person gets nothing, since a person can stop the worker anyway, and links
+// that can't be read print nothing, since niwa can't tell.
 func warnUnlinkedWorker(stderr io.Writer, root, dispatch, instance string, callerAgent bool, place *attribution.Attribution) {
 	if !callerAgent {
 		return

@@ -7,11 +7,12 @@ Feature: a person can give a session the right to pass an authority on without h
   only while the walk up the worker's lineage finds a dispatcher that still
   passes it on.
 
-  Only a person at a terminal gives the right, at dispatch or in place, and
-  only inside the grant ceiling and what the dispatcher holds itself: a
-  dispatched session asking is refused with person-only, a caller niwa
-  can't place with caller-unplaced, and a right past a bound with the
-  ceiling's refusal or past-dispatcher, with nothing written or launched.
+  Only a person gives the right, at dispatch or in place, and only inside
+  the grant ceiling and what the dispatcher holds itself: a dispatched
+  session asking is refused with person-only, an agent session niwa can't
+  match to one it dispatched with caller-unplaced, and a right past a bound
+  with the ceiling's refusal or past-dispatcher, with nothing written or
+  launched.
 
   The fake claude stands in for every worker, and no workflow engine is on
   PATH. Each check runs from a directory in no instance, so the answer comes
@@ -160,7 +161,7 @@ Feature: a person can give a session the right to pass an authority on without h
     When I run the change "niwa dispatch hello-task --detach --pass-on merge-pr" as the session of "P"
     Then the dispatch was refused at authority resolution with "niwa: error: person-only: "
     Given I remember the workspace before the next dispatch
-    When I run "niwa dispatch hello-task --detach --pass-on merge-pr" from workspace root
+    When I run "niwa dispatch hello-task --detach --pass-on merge-pr" at a terminal under an agent process with its variables removed
     Then the dispatch was refused at authority resolution with "niwa: error: caller-unplaced: "
 
   @pass-on

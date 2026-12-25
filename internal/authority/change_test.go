@@ -14,6 +14,10 @@ var changeAt = time.Date(2026, 12, 15, 18, 0, 0, 0, time.UTC)
 
 var personAtTerminal = Actor{Kind: ActorPerson, Via: ViaTerminal}
 
+// personNoTerminal is a person whose program changed a grant without a
+// terminal, below a process niwa couldn't read.
+var personNoTerminal = Actor{Kind: ActorPerson, Via: ViaNoTerminal, Evidence: "no controlling terminal, no agent detected; asked by cron; process 5's environment couldn't be read"}
+
 // grantedMergePR is a parentless dispatch's record holding merge-pr from
 // --grant and no role.
 func grantedMergePR() Record {
@@ -335,6 +339,67 @@ func TestValidReason(t *testing.T) {
 	} {
 		if got := ValidReason(reason); got != want {
 			t.Errorf("ValidReason(%q) = %v, want %v", reason, got, want)
+		}
+	}
+}
+
+// A change a person's program made without a terminal says so: the entry
+// reads back with its evidence, niwa authority show prints it, and the
+// session's notice doesn't claim a terminal. A change from a terminal is
+// written as it always was, with no evidence member.
+func TestAPersonsChangeWithNoTerminal(t *testing.T) {
+	rec := goldenRecord()
+	if _, err := Apply(&rec, ChangeRequest{Remove: []Authority{MergePR}}, changeAt, personNoTerminal); err != nil {
+		t.Fatal(err)
+	}
+	b := marshalRecord(t, rec)
+	back, err := ParseRecord(b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	entry := back.Change.History[len(back.Change.History)-1]
+	if entry.Unreadable || entry.By != personNoTerminal {
+		t.Errorf("read back by = %+v, unreadable %v", entry.By, entry.Unreadable)
+	}
+	if line := historyLine(entry); !strings.Contains(line, "by a person via no-terminal (no controlling terminal, no agent detected; asked by cron; process 5's environment couldn't be read): removed merge-pr") {
+		t.Errorf("show's line = %q", line)
+	}
+	if line := noticeLine(entry); !strings.Contains(line, "by a person: ") || strings.Contains(line, "terminal") {
+		t.Errorf("notice = %q", line)
+	}
+
+	rec = goldenRecord()
+	if _, err := Apply(&rec, ChangeRequest{Remove: []Authority{MergePR}}, changeAt, personAtTerminal); err != nil {
+		t.Fatal(err)
+	}
+	if b := marshalRecord(t, rec); strings.Contains(string(b), `"evidence"`) {
+		t.Errorf("a change from a terminal carries evidence:\n%s", b)
+	}
+}
+
+// An evidence member a record can't hold makes the entry unreadable, as any
+// other malformed member does.
+func TestAMalformedEvidenceIsUnreadable(t *testing.T) {
+	rec := goldenRecord()
+	if _, err := Apply(&rec, ChangeRequest{Remove: []Authority{MergePR}}, changeAt, personNoTerminal); err != nil {
+		t.Fatal(err)
+	}
+	b := string(marshalRecord(t, rec))
+	good, err := json.Marshal(personNoTerminal.Evidence)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, bad := range []string{`""`, `7`, `"a\nb"`, `"` + strings.Repeat("x", 257) + `"`} {
+		doc := strings.Replace(b, string(good), bad, 1)
+		if doc == b {
+			t.Fatal("the record holds no evidence to replace")
+		}
+		back, err := ParseRecord([]byte(doc))
+		if err != nil {
+			t.Fatalf("%s: %v", bad, err)
+		}
+		if e := back.Change.History[len(back.Change.History)-1]; !e.Unreadable {
+			t.Errorf("evidence %s read as %+v", bad, e)
 		}
 	}
 }
