@@ -616,14 +616,23 @@ var keptApart = []struct {
 		why:   "the free-disk floor is worked out from the configuration once, in admission.Read",
 	},
 	{
-		names: []string{"HookNiwaDirName", "PreparedHookNiwa", "hookNiwaDir", "hookNiwaPreparedName"},
+		names: []string{"HookNiwaDirName", "hookNiwaDir", "hookNiwaPreparedName"},
 		text:  "hook-niwa",
-		in: func(t *testing.T, dir string) bool {
-			_, below := reached(t, "internal/workspace")[dir]
-			return dir != "internal/workspace" && !below
-		},
-		why: "an apply, a clone and a new worktree read the folder from internal/workspace, so its reader is there or in a package below it",
+		in:    aboveWorkspace,
+		why:   "an apply, a clone and a new worktree read the folder from internal/workspace, so its reader is there or in a package below it",
 	},
+	{
+		names: []string{"PreparedHookNiwa"},
+		in:    func(t *testing.T, dir string) bool { return dir != "." && aboveWorkspace(t, dir) },
+		why:   "ComposeResume, in the root package, is the reader's one caller above internal/workspace",
+	},
+}
+
+// aboveWorkspace reports whether dir is neither internal/workspace nor a
+// package that one imports.
+func aboveWorkspace(t *testing.T, dir string) bool {
+	_, below := reached(t, "internal/workspace")[dir]
+	return dir != "internal/workspace" && !below
 }
 
 // naming lists where f names one of names, each Name or package.Name, or has
@@ -687,7 +696,7 @@ func TestWhatStaysWithItsOwner(t *testing.T) {
 	const planted = "package p\n\nvar a = admission.Check(admission.Settings{}, root)\n\nvar b, _ = workspace.PreparedHookNiwa(root)\n\nvar c = root + \"/.niwa-launch/hook-niwa/\"\n"
 	f, err := parser.ParseFile(token.NewFileSet(), "planted.go", planted, parser.SkipObjectResolution)
 	must(t, err)
-	for i, want := range []int{2, 2} {
+	for i, want := range []int{2, 1, 1} {
 		if got := naming(f, keptApart[i].names, keptApart[i].text); len(got) != want {
 			t.Errorf("in a file with a second reading and a second reader, the test finds %q", got)
 		}

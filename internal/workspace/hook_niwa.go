@@ -73,8 +73,9 @@ func WriteHookNiwa(workspaceRoot, instanceName, niwaPath string, created time.Ti
 
 // PreparedHookNiwa returns the link the hooks of the instance at instanceRoot
 // run niwa by, when a program prepared the instance, and "" when none did. An
-// error means a folder is there and niwa can't tell whose it is. Only tests call
-// it yet: apply doesn't keep the link in a prepared instance's hooks.
+// error means a folder is there and niwa can't tell whose it is. ComposeResume
+// asks it. Apply doesn't yet, so it doesn't keep the link in a prepared
+// instance's hooks.
 func PreparedHookNiwa(instanceRoot string) (string, error) {
 	root, name := filepath.Dir(instanceRoot), filepath.Base(instanceRoot)
 	subs, err := hookNiwaSubs(name)

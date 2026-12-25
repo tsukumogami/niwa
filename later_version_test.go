@@ -56,7 +56,7 @@ func TestALaterSessionStateIsLeftAsItIs(t *testing.T) {
 	}
 	names := beside()
 
-	// PrepareInstance refuses to run below an agent, which may run the tests.
+	// PrepareInstance and ComposeResume refuse to run below an agent, which may run the tests.
 	t.Cleanup(callerplace.StubAncestry(func() callerplace.AncestryVerdict {
 		return callerplace.AncestryVerdict{Verdict: callerplace.AncestryNone}
 	}))
@@ -98,6 +98,16 @@ func TestALaterSessionStateIsLeftAsItIs(t *testing.T) {
 				return err
 			}
 			_, err = ComposeLaunch(ctx, reg)
+			return err
+		},
+		"ComposeResume": func() error {
+			reg, err := register()
+			if err != nil {
+				return err
+			}
+			_, err = ComposeResume(ctx, ResumeOptions{
+				InstancePath: reg.InstancePath, SessionID: started, NotStarted: true, Shell: "/bin/sh", Env: os.Environ(),
+			})
 			return err
 		},
 	}
