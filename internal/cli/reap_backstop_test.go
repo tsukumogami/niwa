@@ -21,6 +21,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/sessionlist"
+	"github.com/tsukumogami/niwa/internal/testutil/stall"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -865,31 +866,38 @@ func keysOf(m map[string]string) []string {
 
 // TestOnReap_FailuresPrintOneLine: a command that exits 1, one that sleeps
 // past its timeout, and one missing from the PATH each fail with exactly one
-// warning line, within the timeout plus one second. A command that exits 0
-// on finding its tool absent prints nothing.
+// warning line, within two seconds: the 1s timeout plus one second for the
+// command that sleeps. A command that exits 0 on finding its tool absent
+// prints nothing.
+//
+// The commands that end by themselves have a 30s timeout, so a stall of the
+// machine can't turn their own exit into a timeout.
 func TestOnReap_FailuresPrintOneLine(t *testing.T) {
 	cases := []struct {
 		name    string
 		command string
+		timeout string
 		ok      bool
 		reason  string
 	}{
-		{"exits 1", "echo failing-detail >&2; exit 1", false, "exited with status 1: failing-detail"},
-		{"sleeps past its timeout", "sleep 10", false, "timed out after 1s"},
-		{"missing from the PATH", "no-such-close-tool-x --close", false, "exited with status 127"},
-		{"exits 0 when its tool is absent", "command -v no-such-close-tool-x >/dev/null 2>&1 || exit 0; exec no-such-close-tool-x", true, ""},
+		{"exits 1", "echo failing-detail >&2; exit 1", "30s", false, "exited with status 1: failing-detail"},
+		{"sleeps past its timeout", "sleep 10", "1s", false, "timed out after 1s"},
+		{"missing from the PATH", "no-such-close-tool-x --close", "30s", false, "exited with status 127"},
+		{"exits 0 when its tool is absent", "command -v no-such-close-tool-x >/dev/null 2>&1 || exit 0; exec no-such-close-tool-x", "30s", true, ""},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			root := setupHookWorkspace(t, true)
-			appendOnReapConfig(t, root, fmt.Sprintf("command = %q\ntimeout = \"1s\"", tc.command))
+			appendOnReapConfig(t, root, fmt.Sprintf("command = %q\ntimeout = %q", tc.command, tc.timeout))
 			var buf bytes.Buffer
-			step := removalpass.NewOnReapStep(root, &buf)
-			start := time.Now()
-			ok := step.Run(removalpass.RemovedSession{SessionID: reapDeadSessionID, ReapKey: reapDeadSessionID}) == removalpass.OnReapSucceeded
-			if elapsed := time.Since(start); elapsed > 2*time.Second {
-				t.Errorf("run took %s, want within the timeout plus one second", elapsed)
-			}
+			var ok bool
+			stall.InTime(t, 2*time.Second, func() time.Duration {
+				buf.Reset()
+				step := removalpass.NewOnReapStep(root, &buf)
+				start := time.Now()
+				ok = step.Run(removalpass.RemovedSession{SessionID: reapDeadSessionID, ReapKey: reapDeadSessionID}) == removalpass.OnReapSucceeded
+				return time.Since(start)
+			})
 			if ok != tc.ok {
 				t.Fatalf("run = %v, want %v (%s)", ok, tc.ok, buf.String())
 			}
@@ -1315,14 +1323,14 @@ func TestReap_KeptMappingsAreReapedOnceTheirSessionIsGone(t *testing.T) {
 }
 
 // TestReap_StepBudget: five sessions removed in one reap with a command that
-// sleeps 10 seconds end within 31 seconds of wall time, and each session whose
-// run timed out or was skipped for lack of budget gets one warning line.
+// outlasts its timeout end within 31 seconds of wall time, and each session
+// whose run timed out or was skipped for lack of budget gets one warning line.
 //
-// The per-run timeout is 9s, not the 10s default. With a 10s timeout a
-// `sleep 10` races its own deadline: whichever of the sleep's exit and the
-// timer fires first decides whether the run succeeded, and on a Linux runner
-// the sleep often wins, so two runs passed and printed nothing. With 9s every
-// run that starts is killed, so every session is warned about exactly once:
+// The command sleeps for a minute, far past its 9s timeout. One that ends
+// close to its timeout races it: whichever of the sleep's exit and the timer
+// is seen first decides whether the run succeeded, and a run that did prints
+// nothing. This way every run that starts is killed, even when the machine
+// stalls for a while, so every session is warned about exactly once:
 // usually three runs time out at 9s, a fourth is cut short at the budget's
 // end and the fifth is skipped, though a slow runner can shift that split,
 // which is why the test checks only that every line is a timeout, a cut or a
@@ -1332,21 +1340,13 @@ func TestReap_StepBudget(t *testing.T) {
 		t.Skip("takes 30 seconds")
 	}
 	keepStoredShareOffTheBudget(t)
-	root := setupHookWorkspace(t, true)
-	stderr := captureReapStderr(t)
-	appendOnReapConfig(t, root, "command = \"sleep 10\"\ntimeout = \"9s\"")
 	sids := []string{reapDeadSessionID, onReapSID2, onReapSID3, onReapSID4, onReapSID5}
-	for _, sid := range sids {
-		writeMapping(t, root, workspace.SessionMapping{SessionID: sid, InstancePath: filepath.Join(root, "gone-"+sid[:4]), Ephemeral: true})
-	}
-
-	start := time.Now()
-	if _, err := reapWorkspace(root, emptyJobsRoot(t), time.Now()); err != nil {
-		t.Fatal(err)
-	}
-	if elapsed := time.Since(start); elapsed > 31*time.Second {
-		t.Errorf("the reap's on-reap runs took %s, want at most 31s", elapsed)
-	}
+	var root string
+	var stderr *bytes.Buffer
+	stall.InTime(t, 31*time.Second, func() (took time.Duration) {
+		root, stderr, took = timedOnReap(t, "command = \"sleep 60\"\ntimeout = \"9s\"", sids)
+		return took
+	})
 	w := onReapWarnings(stderr.String())
 	if len(w) != len(sids) {
 		t.Fatalf("warnings = %d, want one per session:\n%s", len(w), stderr.String())
@@ -1393,6 +1393,24 @@ func TestReap_StepBudget(t *testing.T) {
 			t.Errorf("session %s: failure count %d, want %d", sid, m.OnReapFailures, want)
 		}
 	}
+}
+
+// timedOnReap removes the sessions sids in one reap of a new workspace whose
+// [session.on_reap] table holds body, and returns the workspace, what the reap
+// printed and how long it took.
+func timedOnReap(t *testing.T, body string, sids []string) (root string, stderr *bytes.Buffer, took time.Duration) {
+	t.Helper()
+	root = setupHookWorkspace(t, true)
+	stderr = captureReapStderr(t)
+	appendOnReapConfig(t, root, body)
+	for _, sid := range sids {
+		writeMapping(t, root, workspace.SessionMapping{SessionID: sid, InstancePath: filepath.Join(root, "gone-"+sid[:4]), Ephemeral: true})
+	}
+	start := time.Now()
+	if _, err := reapWorkspace(root, emptyJobsRoot(t), time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	return root, stderr, time.Since(start)
 }
 
 // keepStoredShareOffTheBudget widens the pass so the stored mappings' share of
@@ -1451,39 +1469,43 @@ func TestReap_TwoSecondTimeoutFiveSessions(t *testing.T) {
 // every run: with a 3s budget and a 1s timeout, three runs start and the rest
 // are skipped. The third starts with a little under 1s of budget left, so it
 // may be cut short by the budget rather than time out on its own.
+//
+// The first two runs need 2s of the budget, so a stall of about 1s before they
+// end leaves less for the rest and changes the split. The attempt is repeated
+// for that as for a late end, and only when the machine did stall that long.
 func TestReap_StepBudgetScaled(t *testing.T) {
 	prev := removalpass.OnReapStepBudget
 	removalpass.OnReapStepBudget = 3 * time.Second
 	t.Cleanup(func() { removalpass.OnReapStepBudget = prev })
-	root := setupHookWorkspace(t, true)
-	stderr := captureReapStderr(t)
-	appendOnReapConfig(t, root, "command = \"sleep 10\"\ntimeout = \"1s\"")
 	sids := []string{reapDeadSessionID, onReapSID2, onReapSID3, onReapSID4, onReapSID5}
-	for _, sid := range sids {
-		writeMapping(t, root, workspace.SessionMapping{SessionID: sid, InstancePath: filepath.Join(root, "gone-"+sid[:4]), Ephemeral: true})
-	}
-	start := time.Now()
-	if _, err := reapWorkspace(root, emptyJobsRoot(t), time.Now()); err != nil {
-		t.Fatal(err)
-	}
-	if elapsed := time.Since(start); elapsed > 4*time.Second {
-		t.Errorf("took %s, want within the 3s budget plus one second", elapsed)
-	}
-	w := onReapWarnings(stderr.String())
-	timedOut, cut, skipped := 0, 0, 0
-	for _, line := range w {
-		switch {
-		case strings.Contains(line, "timed out"):
-			timedOut++
-		case strings.Contains(line, "cut short"):
-			cut++
-		case strings.Contains(line, "skipped"):
-			skipped++
+	const limit = 4 * time.Second
+	// The spare 1s, less what the runs themselves need to start and end.
+	const splitStall = 900 * time.Millisecond
+	stall.Retry(t, func() (problem string, needs time.Duration) {
+		var problems []string
+		_, stderr, took := timedOnReap(t, "command = \"sleep 10\"\ntimeout = \"1s\"", sids)
+		if took > limit {
+			problems = append(problems, fmt.Sprintf("took %s, want within the 3s budget plus one second", took))
+			needs = took - limit
 		}
-	}
-	if len(w) != 5 || timedOut+cut != 3 || timedOut < 2 || skipped != 2 {
-		t.Errorf("warnings: %d (timed out %d, cut %d, skipped %d), want 5 (3 started, at least 2 timed out, 2 skipped):\n%s", len(w), timedOut, cut, skipped, stderr.String())
-	}
+		w := onReapWarnings(stderr.String())
+		timedOut, cut, skipped := 0, 0, 0
+		for _, line := range w {
+			switch {
+			case strings.Contains(line, "timed out"):
+				timedOut++
+			case strings.Contains(line, "cut short"):
+				cut++
+			case strings.Contains(line, "skipped"):
+				skipped++
+			}
+		}
+		if len(w) != 5 || timedOut+cut != 3 || timedOut < 2 || skipped != 2 {
+			problems = append(problems, fmt.Sprintf("warnings: %d (timed out %d, cut %d, skipped %d), want 5 (3 started, at least 2 timed out, 2 skipped):\n%s", len(w), timedOut, cut, skipped, stderr.String()))
+			needs = max(needs, splitStall)
+		}
+		return strings.Join(problems, "; "), needs
+	})
 }
 
 // TestReap_ConfigurationReadability: a configuration file that is missing or

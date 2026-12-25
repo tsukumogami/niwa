@@ -11,24 +11,32 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/tsukumogami/niwa/internal/testutil/stall"
 )
 
 func TestLockHeldFreshSkips(t *testing.T) {
 	f := newFixture(t)
 	fastLock(t, 200*time.Millisecond)
+	lockStale = time.Hour // the lock stays fresh however long the machine stalls
 	lock := f.file + lockSuffix
 	if err := os.Mkdir(lock, 0o700); err != nil {
 		t.Fatal(err)
 	}
 
-	start := time.Now()
-	out := Ensure(f.env, f.root, nil, SourceWorkspace)
-	elapsed := time.Since(start)
+	var out Outcome
+	stall.InTime(t, 2*time.Second, func() time.Duration {
+		clearLockTimeouts() // so that a repeated attempt waits too
+		start := time.Now()
+		out = Ensure(f.env, f.root, nil, SourceWorkspace)
+		elapsed := time.Since(start)
+		if elapsed < 200*time.Millisecond {
+			t.Errorf("waited %s, want at least the 200ms override", elapsed)
+		}
+		return elapsed
+	})
 	if !strings.Contains(out.Warning, lock) || !strings.Contains(out.Warning, f.file) || out.Grant != nil {
 		t.Errorf("outcome = %+v, want a skip naming %s", out, lock)
-	}
-	if elapsed < 200*time.Millisecond || elapsed > 2*time.Second {
-		t.Errorf("waited %s, want about the 200ms override", elapsed)
 	}
 	if out.Trusted {
 		t.Error("Trusted = true on a lock timeout")
@@ -42,12 +50,18 @@ func TestLockHeldFreshSkips(t *testing.T) {
 
 	// Once a wait on this path timed out, a later Ensure against it doesn't
 	// wait again.
-	lockWait = 3 * time.Second
-	start = time.Now()
-	again := Ensure(f.env, f.root, nil, SourceWorkspace)
-	if d := time.Since(start); d > time.Second {
-		t.Errorf("second attempt waited %s, want an immediate skip", d)
-	}
+	var again Outcome
+	stall.InTime(t, time.Second, func() time.Duration {
+		// Each attempt records its own timeout first. Left to an earlier
+		// attempt, the record could come from a second Ensure that waited.
+		clearLockTimeouts()
+		lockWait = 200 * time.Millisecond
+		Ensure(f.env, f.root, nil, SourceWorkspace)
+		lockWait = 3 * time.Second
+		start := time.Now()
+		again = Ensure(f.env, f.root, nil, SourceWorkspace)
+		return time.Since(start)
+	})
 	if again.Warning == "" || again.Grant != nil || again.Trusted {
 		t.Errorf("second outcome = %+v, want an immediate skip", again)
 	}
