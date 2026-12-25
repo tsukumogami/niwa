@@ -615,9 +615,9 @@ func (s cleanupSharing) names(session string) bool {
 // the check of the other sessions recorded for the instance looks them up in
 // the same one; nil when it read none.
 //
-// It also returns the id the session is listed under. That is c's recorded id
-// unless Claude Code continued the session under a new one (stopRunningID),
-// and the row is matched by it. The job record and the job directory stay
+// It also returns the id the session runs under, as far as niwa can tie it.
+// That is c's recorded id unless Claude Code continued the session under a new
+// one (stopRunningID), and the row, when there is one, is matched by it. The job record and the job directory stay
 // under the recorded id. An id that can't be tied to the recorded one is
 // another session's, and refused as one. So is any row under the short id once
 // the job record is gone, as after a removal that stopped part way: nothing
