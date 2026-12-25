@@ -382,6 +382,14 @@ func TestHookSettingsAreRedacted(t *testing.T) {
 	}
 }
 
+// A short value is replaced too, though a text may hold it for another reason.
+func TestHookSettingsRedactShortValues(t *testing.T) {
+	req := settingsRequest(t, settingsVault(), "[claude.env.vars]\nKIND = \"60\"\n")
+	if got := ResolveHookSecrets(context.Background(), req).Redact("waited 60s"); got != "waited ***s" {
+		t.Errorf("redacted to %q", got)
+	}
+}
+
 // Deciding the settings changes nothing in the configuration it is given.
 func TestHookSettingsLeaveTheConfigurationAlone(t *testing.T) {
 	req := settingsRequest(t, settingsVault(), settingVaultDecl+"[claude.env.vars]\nKIND = \""+settingText+"\"\nBUCKET = \"vault://team/bucket\"\nOTHER = \"x\"\n")

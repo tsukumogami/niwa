@@ -253,6 +253,24 @@ func TestOnReapTakesItsSettingsFromOneSide(t *testing.T) {
 	}
 }
 
+// PATH and HOME are niwa's own to set. Listed, and given by the configuration,
+// they neither reach the command from there nor keep it from starting.
+func TestBeforeRemoveKeepsItsOwnPathAndHome(t *testing.T) {
+	root := optionalWorkspace(t, "")
+	unsetStore(t)
+	appendConfigText(t, root, sharedStoreDecls+"PATH = \"/made-up/bin\"\nHOME = \"/made-up/home\"\n")
+	log := filepath.Join(t.TempDir(), "sees")
+	appendBeforeRemoveConfig(t, root, fmt.Sprintf("command = %q\nenv = %s",
+		fmt.Sprintf(`echo "$STORE_BACKEND|$HOME|$PATH" > '%s'`, log), quotedList([]string{"PATH", "HOME", "STORE_BACKEND"})))
+	if allowed, reason, _ := askGate(t, root); !allowed {
+		t.Fatalf("the command didn't run: %s", reason)
+	}
+	got := strings.TrimSpace(readCleanupLog(t, log))
+	if !strings.HasPrefix(got, "shared-kind|"+os.Getenv("HOME")+"|") || strings.Contains(got, "/made-up/") {
+		t.Errorf("the command sees %q, want the store's kind with niwa's own HOME and PATH", got)
+	}
+}
+
 // An on-reap command its settings keep from starting hasn't failed: the record
 // stays with its count as it was, and a later reap whose settings are whole runs
 // the command and drops the record.

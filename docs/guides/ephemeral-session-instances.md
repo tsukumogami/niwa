@@ -3397,7 +3397,8 @@ list:
 
 The two are never mixed: the kind of store from one side and its place from the
 other would name a third store. A name that is set but empty, or holds only
-spaces, counts as not set on both sides. `PATH` and `HOME` stay out of this: the
+spaces, counts as not set on both sides, except that a blank from a vault counts
+as a value niwa couldn't get (see below). `PATH` and `HOME` stay out of this: the
 command gets those as described above whatever the list says.
 
 There is nothing to declare for it. niwa doesn't know what a name means. It goes by
@@ -3464,9 +3465,15 @@ they stand.
   configuration changed. Start niwa from a new session, or without those names.
 - The configuration is the one of now. A session started before a change of store
   has its records in the old one, and a removal command asks the new one.
+- niwa asks for a session what the configuration gives sessions, whether or not that
+  one got it. A Codex session, for one, gets nothing from `[claude.env]`, and a
+  review `niwa watch` starts gets only the model's credentials. Such a session may
+  have its records in the default store, so a `before_remove` command should look
+  there too, as `koto session needed` does, whichever store its settings name.
 - A workspace set up with `--skip-global` doesn't read the personal config here,
-  although a later `niwa apply` in an instance does. Settings only that config gives
-  then count as not given.
+  although a later `niwa apply` in an instance does
+  ([#1915](https://github.com/tsukumogami/niwa/issues/1915)). Settings only that
+  config gives then count as not given.
 
 ## The commands' `PATH`
 

@@ -25,7 +25,8 @@ import (
 //  4. The configuration gives none: its own, whatever it has.
 //
 // A setting whose value can't be had keeps the command from starting too, whatever
-// niwa's environment has. A blank value counts as none on both sides.
+// niwa's environment has. A blank value counts as none on both sides, but one a
+// vault gives counts as one that can't be had.
 
 // settingNames is the env list less what niwa sets itself for every command.
 func settingNames(list []string) []string {
