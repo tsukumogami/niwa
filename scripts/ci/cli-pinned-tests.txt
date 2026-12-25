@@ -1,13 +1,18 @@
-# internal/cli tests pinned to one half of the split the unit suite runs in.
+# internal/cli tests pinned to one part of the splits the unit suite runs in.
 #
-# scripts/ci/cli-shard.sh reads this file. Each line is "<half> <TestName>":
-# half 0 is "internal/cli 1 of 2" and half 1 is "internal/cli 2 of 2", which
-# are jobs on macOS and two runs in one job on Linux. The times are macOS's.
-# Every test not listed here goes by its index modulo 2 over the sorted list
-# with these names removed, so adding a small test can't move these between
-# halves. A name that no longer exists warns and is skipped.
+# scripts/ci/cli-shard.sh reads this file. Each line is
+# "<half> <third> <TestName>". macOS runs two halves, each a job: half 0 is
+# "internal/cli 1 of 2" and half 1 is "internal/cli 2 of 2". Linux runs three
+# thirds in scripts/ci/unit-suite.sh: third 0 is "internal/cli 1 of 3", and so
+# on. "-" leaves the test unpinned in that split. Every test not pinned goes by
+# its index modulo the number of parts, over the sorted list with the pinned
+# names removed, so adding a small test can't move the pinned ones. A name that
+# no longer exists warns and is skipped. The tests that read docs/ run apart on
+# Linux (scripts/ci/cli-docs-tests.txt), so pin none of them to a third.
 #
-# The list is the tests over about 15 s on macOS CI in the slowest-25 report
+# Halves. The times below are macOS's.
+#
+# The halves' pins are the tests over about 15 s on macOS CI in the slowest-25 report
 # of these runs, placed largest first, each into the half with less pinned
 # time so far. Each comment gives the highest time seen, except in the unit
 # below, whose lines give each test's time in its role there.
@@ -20,8 +25,8 @@
 # internal/cli/apply_pipeline_test.go and apply_pipeline_probe_test.go. They
 # share pipelineTypes, whose sync.Once source importer type-checks the standard
 # library, cobra and internal/workspace once per test process, and the first of
-# them to run pays for it. Split across halves, both processes pay. Keep these
-# five in the same half. A new test that calls pipelineFileSet belongs with
+# them to run pays for it. Split across parts, each process pays. Keep these
+# five in the same half and the same third. A new test that calls pipelineFileSet belongs with
 # them, and isn't placed there on its own: list the callers with
 #   grep -n 'pipelineFileSet()' internal/cli/*_test.go
 # (the function's own definition and checkPipelinePackage's check show too).
@@ -39,13 +44,31 @@
 # both halves' slowest-25 reports from recent runs and place again the same
 # way, keeping the unit whole.
 
-0 TestPipelineWalkProbes                                         # unit; 24.85 s paying the import, run 50679583788
-0 TestApplyPipelineReachersAreAnnotated                          # unit; 17.61 s without it, run 50687019536
-0 TestApplyPipelineSinksCalledOnlyFromCLI                        # unit; 34.48 s without it, run 50679583788
-0 TestSinkUsesProbe                                              # unit; small, imports internal/workspace
-0 TestWorkspaceReachersProbe                                     # unit; small, shares the importer only
-1 TestResumeNeedsTheGateWhereItStarts                            # 36.48 s, run 50676180068
-1 TestRemovalGate_BackstopBudget                                 # 30.10 s, all three runs
-1 TestReap_StepBudget                                            # 30.06 s, runs 50679583788 and 50687019536
-0 TestQuestionScan_AlternatesAnswerAsDestroyDoesAndWriteNothing  # 28.37 s, run 50679583788
-1 TestAskedRemoval_WhatStillKeepsTheInstance                     # 22.45 s, run 50679583788
+# Thirds. The pins are the tests of 9 s and more in a race run of three parts
+# side by side on 8 Linux cores (2026-12-25, f8d41ddb), and the unit, placed
+# largest first, each into the third with the least time so far, the unpinned
+# tests' time counted. By those times each third comes to about 340 s. A line
+# with "-" for its half gives its time in that run.
+
+0 0 TestPipelineWalkProbes                                         # unit; 24.85 s paying the import, run 50679583788
+0 0 TestApplyPipelineReachersAreAnnotated                          # unit; 17.61 s without it, run 50687019536
+0 0 TestApplyPipelineSinksCalledOnlyFromCLI                        # unit; 34.48 s without it, run 50679583788
+0 0 TestSinkUsesProbe                                              # unit; small, imports internal/workspace
+0 0 TestWorkspaceReachersProbe                                     # unit; small, shares the importer only
+1 1 TestResumeNeedsTheGateWhereItStarts                            # 36.48 s, run 50676180068
+1 0 TestRemovalGate_BackstopBudget                                 # 30.10 s, all three runs
+1 1 TestReap_StepBudget                                            # 30.06 s, runs 50679583788 and 50687019536
+0 2 TestQuestionScan_AlternatesAnswerAsDestroyDoesAndWriteNothing  # 28.37 s, run 50679583788
+1 - TestAskedRemoval_WhatStillKeepsTheInstance                     # 22.45 s, run 50679583788
+- 2 TestWatchGuardsPrintOnlyTheirAnswer                                # 45.67 s
+- 2 TestObserverSettlesALongTranscriptOnlyForAStoppedSession           # 16.75 s
+- 0 TestResumeKeepsRecordedWindow                                      # 10.7 s
+- 1 TestResumeNeedsTrustWhereItStarts                                  # 10.59 s
+- 2 TestWorktreeVerdictKeeps_AnExpiredDeadlineKeepsAndNamesTheDeadlineUsed # 10.34 s
+- 0 TestResumePermissionModeIsTheStricter                              # 10.29 s
+- 1 TestRetaskWakeRefusedForTrust                                      # 10.28 s
+- 2 TestEveryAskingCommandSaysStoredSecretsMayBeStale                  # 10.25 s
+- 0 TestModeSetInSessionBusyLock                                       # 10.07 s
+- 1 TestReap_TwoSecondTimeoutFiveSessions                              # 10.06 s
+- 2 TestSessionStart_HeldLockReportsBusyAfterTheHookWait               # 10.06 s
+- 0 TestResumeInWorktreeCarriesTheAuthorityBlock                       # 9.42 s
