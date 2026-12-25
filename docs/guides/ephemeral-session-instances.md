@@ -3159,7 +3159,8 @@ second reading goes unseen. The files are the workspace's
 create` writes to it, so only what it says at the end counts, apart from its
 `[env] unset`, which niwa reads first.
 
-niwa doesn't look in a file that a `[files]` table copies into the repos, in the
+niwa doesn't look in the source of a file that a `[files]` table copies into the
+repos (the copy in the instance counts, as described below), in the
 hook scripts under `.niwa/hooks`, in a repo's setup scripts, or in the state of an
 instance whose directory is a symbolic link. When a hook script exports a key for
 the session, list that key under `secrets`, not `optional_secrets`.
@@ -3174,10 +3175,13 @@ Neither gives the command a value.
 A configuration can also lose a key after an instance got it. So before niwa runs
 `before_remove` without an optional key, it looks for the key in the files it
 recorded writing in that instance: the env files and settings of its clones and
-worktrees. A value there keeps the path. So does a
+worktrees. In a worktree it also looks for the files it writes in a clone, since a
+new one isn't recorded until the next apply. A value there keeps the path. So does a
 recorded file that is gone or can't be read, since it may have held one. Files of
 a worktree that was removed don't count, and neither do those missing from an
-instance whose removal had begun. Other instances' files aren't looked at.
+instance whose removal had begun. Other instances' files aren't looked at. If
+`niwa apply` has since rewritten the instance's files without the key, no value is
+left there, and niwa can't know that there was one.
 
 A vault that doesn't answer matters only for the names a layer refers to it. A
 name nothing refers to it is still one this machine gives no value.
@@ -3210,8 +3214,9 @@ machine.
 The reason of a kept path names each key and, before anything else, the kind of
 layer that has a source for it or that niwa couldn't be sure of: the workspace
 config, the workspace overlay, the personal config, niwa's own config, an env
-file, or a file niwa wrote in the instance. When something changed while niwa
-looked, there is no layer to name. Then come why there is no value and the ways
+file, or a file niwa wrote in the instance. A reason has no layer when one of the
+files changed while niwa looked, or when time ran out before it had read them.
+Then come why there is no value and the ways
 out. On a machine that is meant to be without the key, the way out is the
 `unset` line, not the sign-in:
 

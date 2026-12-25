@@ -12,14 +12,16 @@ import (
 
 	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/config"
+	"github.com/tsukumogami/niwa/internal/gitexclude"
 	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/vault"
 	"github.com/tsukumogami/niwa/internal/workspace"
+	"github.com/tsukumogami/niwa/internal/worktree"
 )
 
 // publishedNames are the secrets of the published config that a machine may
 // have no value for.
-var publishedNames = []string{"JEV_API_KEY", "KOTO_SESSION_CLOUD_ACCESS_KEY", "KOTO_SESSION_CLOUD_SECRET_KEY"}
+var publishedNames = []string{"GH_TOKEN", "JEV_API_KEY", "KOTO_SESSION_CLOUD_ACCESS_KEY", "KOTO_SESSION_CLOUD_SECRET_KEY"}
 
 // publishedMachine is a machine set up for a published workspace config, with
 // its overlay fetched and a personal config registered. No file gives one of
@@ -68,7 +70,7 @@ func newPublishedMachine(t *testing.T) *publishedMachine {
 	if m.overlay, err = config.OverlayDir("myorg/dot-niwa-overlay"); err != nil {
 		t.Fatal(err)
 	}
-	probeWriteFile(t, filepath.Join(m.overlay, config.OverlayConfigFile), "[env.vars]\nREGION_NAME = \"x\"\n")
+	probeWriteFile(t, filepath.Join(m.overlay, config.OverlayConfigFile), "# GH_TOKEN comes from each person's own config.\n[env.vars]\nREGION_NAME = \"x\"\n")
 	recordSource(t, m.overlay, "https://github.com/myorg/dot-niwa-overlay.git")
 	return m
 }
@@ -83,7 +85,8 @@ func replaceFirst(t *testing.T, text, pattern, with string) string {
 }
 
 // The names described, listed for the commands and passed on to Claude, as a
-// published config has them, and given a value nowhere: a removal by hand goes
+// published config has them, one of them in a comment of the overlay too, and given
+// a value nowhere: a removal by hand goes
 // through with nothing about them in the machine's own config.
 func TestCleanupGoesThroughWhereNobodyGaveAValue(t *testing.T) {
 	m := newPublishedMachine(t)
@@ -165,8 +168,8 @@ func TestCleanupKeepsWhereSomebodyGaveAValue(t *testing.T) {
 		{"workspace.env, exported", inWorkspace("env/workspace.env", "export "+name+"="+value+"\n"), inEnvFile},
 		{"workspace.env, spaced", inWorkspace("env/workspace.env", name+" = "+value+"\n"), inEnvFile},
 		{"a repo's env file", inWorkspace("env/repos/niwa.env", "\ufeff"+name+"="+value+"\n"), inEnvFile},
-		{"overlay", overlay("\n[claude.env.secrets]\n" + line), "the workspace overlay's workspace-overlay.toml, line 5"},
-		{"overlay, a reference in the wrong table", overlay("\n[env.secrets.optional]\n" + name + " = \"vault://team/x\"\n"), "the workspace overlay's workspace-overlay.toml, line 5"},
+		{"overlay", overlay("\n[claude.env.secrets]\n" + line), "the workspace overlay's workspace-overlay.toml, line 6"},
+		{"overlay, a reference in the wrong table", overlay("\n[env.secrets.optional]\n" + name + " = \"vault://team/x\"\n"), "the workspace overlay's workspace-overlay.toml, line 6"},
 		{"personal config", personal(line), "the personal config's niwa.toml, line 3"},
 		{"personal config, another workspace", personal("\n[workspaces.other.env.secrets]\n" + line), "the personal config's niwa.toml, line 5"},
 		{"personal config, misspelled", personal("\n[global.env.secret]\n" + line), "the personal config's niwa.toml, line 5"},
@@ -362,6 +365,9 @@ func TestCleanupLooksInTheInstancesOwnFiles(t *testing.T) {
 		{"env file with it", func(t *testing.T, m *publishedMachine) {
 			recordFile(t, m.inst, "tools/app/.local.env", env)
 		}, givenName + " (a file niwa wrote in the instance)"},
+		{"a value that starts with a mark", func(t *testing.T, m *publishedMachine) {
+			recordFile(t, m.inst, "tools/app/.local.env", givenName+"=;fake-given-value\n")
+		}, givenName + " (a file niwa wrote in the instance)"},
 		{"env file without it", func(t *testing.T, m *publishedMachine) {
 			recordFile(t, m.inst, "tools/app/.local.env", "LOG_LEVEL=info\n")
 		}, ""},
@@ -413,6 +419,44 @@ func TestCleanupLooksInTheInstancesOwnFiles(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			m := newPublishedMachine(t)
 			c.set(t, m)
+			m.checkKept(t, c.where)
+		})
+	}
+}
+
+// niwa records a new worktree's files at the next apply. When that apply skips the
+// worktree, its env file can keep a key the clone's has lost, and no record names it.
+func TestCleanupLooksInAWorktreeNothingRecorded(t *testing.T) {
+	for _, c := range []struct{ name, env, where string }{
+		{"with the key", "LOG_LEVEL=info\n" + givenName + "=fake-given-value\n", givenName + " (a file niwa wrote in the instance)"},
+		{"without it", "LOG_LEVEL=info\n", ""},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			const id = "aabbccdd"
+			m := newPublishedMachine(t)
+			wt := cleanupNiwaWorktree(t, m.inst, "app-"+id)
+			measuredClaudeRm(m.cleanupFixture, wt)
+			for _, dir := range []string{filepath.Join(m.inst, "app"), wt} {
+				if err := gitexclude.EnsureRepoExclude(dir); err != nil {
+					t.Fatal(err)
+				}
+			}
+			recordFile(t, m.inst, "app/.local.env", "LOG_LEVEL=info\n")
+			probeWriteFile(t, filepath.Join(wt, ".local.env"), c.env)
+
+			// What `niwa worktree create` records about the worktree.
+			sessions := filepath.Join(m.inst, workspace.StateDir, "sessions")
+			if err := os.MkdirAll(sessions, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			state := worktree.NewSessionLifecycleState(id, "app", "ship", "", wt, "app-"+id+"-branch")
+			if err := worktree.WriteSessionLifecycleState(sessions, state); err != nil {
+				t.Fatal(err)
+			}
+			if err := worktree.RecordIgnoredBaseline(context.Background(), sessions, id, wt, worktree.StdGitInvoker{}); err != nil {
+				t.Fatal(err)
+			}
+
 			m.checkKept(t, c.where)
 		})
 	}

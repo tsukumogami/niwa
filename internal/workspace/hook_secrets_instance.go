@@ -25,7 +25,10 @@ import (
 // gone is an error too: it held something once, and its absence doesn't say
 // what. Two kinds of gone say enough. A worktree that was removed took its files
 // with it, and they were copies of its clone's. And an instance whose removal
-// began was judged with its files in place.
+// began had its files when that removal was allowed.
+//
+// A worktree's files are recorded only by the next apply that refreshes it, so
+// GivenIn also looks in each worktree for the files unrecorded lists.
 func (h *HookSecrets) GivenIn(workspaceRoot, path string) ([]string, error) {
 	if h == nil {
 		return nil, nil
@@ -46,13 +49,22 @@ func (h *HookSecrets) GivenIn(workspaceRoot, path string) ([]string, error) {
 		return names, fmt.Errorf(LayerInstance+", its record of the others, could not be read: %w", withoutPath(err))
 	}
 
-	var given []string
+	extra, err := unrecorded(inst, state.ManagedFiles)
+	if err != nil {
+		return names, fmt.Errorf(LayerInstance+" could not be looked for: %w", withoutPath(err))
+	}
+	var files []string
 	for _, mf := range state.ManagedFiles {
-		if !mayGiveValue(mf.Path) {
+		files = append(files, mf.Path)
+	}
+
+	var given []string
+	for i, file := range append(files, extra...) {
+		if !mayGiveValue(file) {
 			continue
 		}
-		info, err := os.Stat(mf.Path)
-		if errors.Is(err, fs.ErrNotExist) && (state.EffectiveLifecycle() == LifecycleRemoving || inRemovedWorktree(inst, mf.Path)) {
+		info, err := os.Stat(file)
+		if errors.Is(err, fs.ErrNotExist) && (i >= len(files) || state.EffectiveLifecycle() == LifecycleRemoving || inRemovedWorktree(inst, file)) {
 			continue
 		}
 		if err == nil && !info.Mode().IsRegular() {
@@ -60,7 +72,7 @@ func (h *HookSecrets) GivenIn(workspaceRoot, path string) ([]string, error) {
 		}
 		var data []byte
 		if err == nil {
-			data, err = os.ReadFile(mf.Path)
+			data, err = os.ReadFile(file)
 		}
 		if err != nil {
 			return names, fmt.Errorf(LayerInstance+" could not be read: %w", withoutPath(err))
@@ -72,6 +84,34 @@ func (h *HookSecrets) GivenIn(workspaceRoot, path string) ([]string, error) {
 		}
 	}
 	return sortedNames(given), nil
+}
+
+// unrecorded is where a file niwa wrote in a worktree of inst and hasn't recorded
+// can be: in each worktree, the names niwa always uses and those recorded in the
+// clones, which are at <group>/<repo> in the instance. Most of them don't exist.
+func unrecorded(inst string, recorded []ManagedFile) ([]string, error) {
+	trees, err := os.ReadDir(filepath.Join(inst, StateDir, "worktrees"))
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return nil, err
+	}
+	names := []string{".local.env", ".claude/settings.local.json"}
+	for _, mf := range recorded {
+		rel, err := filepath.Rel(inst, mf.Path)
+		parts := strings.SplitN(filepath.ToSlash(rel), "/", 3)
+		if err == nil && filepath.IsLocal(rel) && len(parts) == 3 && parts[0] != StateDir && !slices.Contains(names, parts[2]) {
+			names = append(names, parts[2])
+		}
+	}
+	var files []string
+	for _, tree := range trees {
+		if tree.Type().IsRegular() {
+			continue
+		}
+		for _, name := range names {
+			files = append(files, filepath.Join(inst, StateDir, "worktrees", tree.Name(), name))
+		}
+	}
+	return files, nil
 }
 
 // withoutPath is err without the path it is about.
@@ -124,12 +164,16 @@ func mayGiveValue(path string) bool {
 	return filepath.Ext(path) != ".md" && !strings.Contains(filepath.ToSlash(path), "/.claude/hooks/")
 }
 
-// givesValue reports whether a line gives name a value, in any of the forms niwa
+// givesValue reports whether text gives name a value, in any of the forms niwa
 // writes: KEY=value, export KEY='value', "KEY": "value" and KEY = "value". A
 // comment gives none, nor does the note niwa leaves for a key it had no value for.
+//
+// An env file holds the value as it is, whatever it starts with. When it starts
+// with a line break, the line after KEY= is no line of an env file's own.
 func givesValue(text, name string) bool {
-	gives := regexp.MustCompile(`(?:^|\\[nrt]|[^A-Za-z0-9_${])` + regexp.QuoteMeta(name) + `\\*["']?\s*[=:]\s*(.*)`)
-	for _, line := range strings.Split(text, "\n") {
+	gives := regexp.MustCompile(`(?:^|\\[nrt]|[^A-Za-z0-9_${])` + regexp.QuoteMeta(name) + `\\*["']?(\s*[=:])\s*(.*)`)
+	lines := strings.Split(text, "\n")
+	for i, line := range lines {
 		if strings.HasPrefix(strings.TrimSpace(line), "#") || strings.Contains(line, envformat.RecordPrefix) {
 			continue
 		}
@@ -138,13 +182,22 @@ func givesValue(text, name string) bool {
 			if at == nil {
 				break
 			}
-			if !emptyValue.MatchString(rest[at[2]:]) {
+			inEnvFile, value := rest[at[2]:at[3]] == "=", rest[at[4]:]
+			switch {
+			case inEnvFile && !emptyInEnvFile.MatchString(value), !inEnvFile && !emptyMember.MatchString(value):
+				return true
+			case inEnvFile && value == "" && i+1 < len(lines) && !envFileLine.MatchString(lines[i+1]):
 				return true
 			}
-			rest = rest[at[2]:]
+			rest = value
 		}
 	}
 	return false
 }
 
-var emptyValue = regexp.MustCompile(`^(""|'')?\s*($|[,;}\]])`)
+var (
+	emptyInEnvFile = regexp.MustCompile(`^(""|'')?\s*$`)
+	// emptyMember is an empty value in JSON or TOML, where more can follow it.
+	emptyMember = regexp.MustCompile(`^((""|'')\s*[,}\]].*|(""|'')?\s*)$`)
+	envFileLine = regexp.MustCompile(`^\s*($|#|(export\s+)?[A-Za-z_][A-Za-z0-9_]*=)`)
+)
