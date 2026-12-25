@@ -303,11 +303,15 @@ dispatcher is found the way the parent link is:
 #### Who is calling
 
 The ancestor walk and the caller key below are niwa's one test of who is
-calling, along with whether the caller has a controlling terminal. Dispatch
-reads them as this section describes. `niwa mode set`, `niwa wait`,
-`niwa retire` and `niwa observe arm` read the same three to place their
-caller as a person or an agent (see
-[Placing the caller](#placing-the-caller)).
+calling, along with whether the caller has a controlling terminal.
+`niwa dispatch` and `niwa authority change` read them as this section
+describes. `niwa mode set`, `niwa wait`, `niwa retire` and `niwa observe arm`
+read the same three by a stricter rule (see [Placing the
+caller](#placing-the-caller)).
+
+**A launch or a grant change is yours unless niwa detects an agent's
+session behind it.** Then it's that session's, within what that session holds.
+When niwa can't tell, it's yours.
 
 Outside every instance, dispatch identifies a caller in an agent session by
 its caller key, and by nothing else. `niwa dispatch` mints a random 256-bit
@@ -329,12 +333,16 @@ A caller is in an agent session when any of these holds:
 - one of niwa's ancestor processes is an agent (`claude` or `codex`, by its
   executable, its command name or its `argv[0]`, or because its executable
   sits under Claude Code's versioned install directory,
-  `.../claude/versions/`), or started with one of those variables set;
-- niwa can't read its ancestors: a platform it doesn't read process
-  information on (only Linux and macOS are read), a process that went away
-  during the walk, a tree deeper than 128 levels, a parent that started
-  after its child or a parent pid that changed during the walk (a reused
-  pid), or an ancestor of the caller's own whose environment can't be read.
+  `.../claude/versions/`), or started with one of those variables set.
+
+An agent variable that is set but empty in the caller's own environment counts
+as not set. A program the session left running in the background is still in
+that session when either sign holds. Codex's thread variable counts as an agent
+variable here.
+
+`CLAUDE_CODE_SESSION_ID`, the variable that holds a session's id, counts as one
+of the variables for `niwa authority change`. `niwa dispatch` at a terminal
+holds a caller with only that variable to the dispatch of the session it names.
 
 The ancestor walk reads `/proc` on Linux and `sysctl` on macOS. It looks only
 at whether a variable's name is present in an ancestor's starting
@@ -343,17 +351,20 @@ process, and one the kernel withholds from every process of the user (on
 Linux a non-dumpable process such as sshd's per-user session process, or
 one holding a capability niwa lacks such as `systemd --user`), is checked
 by its command name and `argv[0]` and then skipped; the walk goes on above
-it. If its command name and line are hidden too, niwa can't read it.
+it. If its command name and line are hidden too, niwa can't read it. When
+only the environment of one of your own processes can't be read, a dispatch or
+a grant change notes that and looks further up. The walk ends at a process it
+can't read at all, at a parent whose pid may have been reused, after 128
+levels, and at once on a platform other than Linux and macOS.
 
-Such a caller is the session whose dispatch-written mapping records its
-key's hash, compared in constant time against every mapping. A key that
-matches none, or more than one, identifies nobody. The session variables
+A caller in an agent session is the session whose dispatch-written mapping
+records its key's hash, compared in constant time against every mapping. A key
+that matches none, or more than one, identifies nobody. The session variables
 and the agent's job record confer nothing: a caller can set or point those
 anywhere. A caller that isn't identified holds no named authority and no
 tool server, and is held to `strict`. Its child's record has
 `parent_session_source: "stripped"`, and dispatch prints a warning saying
-why. That closes each way a caller passed as another session or as a
-terminal:
+why. None of these gives a caller another session's authority:
 
 - pointing `CLAUDE_CODE_SESSION_ID` and `CLAUDE_JOB_DIR` at another
   session's real job directory;
@@ -361,39 +372,29 @@ terminal:
   holding a record that names a mapped session;
 - unsetting every agent variable, which still leaves the agent's shell, and
   the agent itself, among its ancestors;
-- a Codex chat at the root, which sets no agent variable but runs under the
-  `codex` process.
+- a Codex chat at the root, which runs under the `codex` process.
 
-**A caller with no controlling terminal holds none.** A process an agent
-starts with a cleared environment, and then leaves behind, has no agent
-variable and no agent above it. So does a job cron starts. niwa can't tell
-the two apart, so it treats both as a caller it can't identify, at the
-workspace root and inside any instance. The dispatch still runs, and it says
-why it holds nothing:
+**With no agent detected, the act is the person's.** That covers cron, a
+launchd job, a systemd unit, a CI runner and a desktop app: a dispatch from one
+takes the same `--grant`, `--level`, `--role`, `--mcp-server` and `--pass-on`
+as from your terminal, its worker has no parent session, and it starts in the
+same permission mode. `niwa authority change` from one may change any
+dispatched session. A process above the caller that niwa can't read doesn't
+change that. No machine setting is needed: a config that still lists
+`dispatch` in `[global] unattended_person_commands` loads as before, and the
+name does nothing.
+
+The record keeps what niwa saw. The launch record's `attribution`, and the
+history entry of a grant change, say when there was no controlling terminal,
+which program asked (the name of the process that started niwa), and which
+process above it couldn't be read:
 
 ```text
-niwa dispatch: warning: the dispatch holds no authority, and its parent session is recorded as stripped: this runs with no controlling terminal, so niwa can't tell a scheduled job or an app from a process an agent session detached; to let such a dispatch hold what a person's does, the machine's owner adds "dispatch" to [global] unattended_person_commands in the account's ~/.config/niwa/config.toml, or runs niwa dispatch from a terminal
+no controlling terminal, no agent detected; asked by cron
 ```
 
-That covers every program that runs `niwa dispatch` without a terminal: cron,
-a launchd job, a systemd unit, a CI runner, a desktop app. Its worker holds no
-named authority, no role and no project tool server, runs at `strict`, and
-can't dispatch in turn. A `--role`, `--grant` or `--mcp-server`, or a
-`--level` above `strict`, is refused with the same reason. To let these
-programs dispatch as you would from a terminal, list the command in your
-machine config:
-
-```toml
-[global]
-unattended_person_commands = ["dispatch"]
-```
-
-[Placing the caller](#placing-the-caller) has the key's rules. It doesn't
-cover a caller with an agent variable, a caller key, an agent above it or an
-ancestor niwa can't read. Listing `dispatch` is a trade: niwa still can't
-tell your job from a process an agent detached, so with the key set such a
-process dispatches as a person too. Leave it out unless something on the
-machine needs it.
+A command that a script runs is recorded as asked by the script's interpreter,
+such as `bash`.
 
 **A session dispatched before the binding existed holds none.** Its mapping
 records no key and it carries none, so niwa can't verify it, whatever its
@@ -406,6 +407,17 @@ niwa dispatch: warning: the calling session isn't verified, so the parent sessio
 
 After upgrading, restart every live session that dispatches (a coordinator,
 say) by dispatching it again, so it carries a key.
+
+One case is newly refused: a caller that still carries Codex's thread variable,
+such as a terminal opened from inside Codex, counts as an agent's session.
+Unless niwa can identify that session, it refuses `niwa authority change`, and
+any `niwa dispatch` that asks for an authority, a role, a tool server, the
+pass-on right or a level above `strict`. A dispatch that asks for none of these
+can still launch, and its worker gets none of them. That worker can also be
+held to `default`, even when your settings name a wider mode, and a dispatch
+that names a wider mode or starts a Codex worker can be refused: the
+[permission mode guide](dispatch-permission-mode.md) says when. Run the command
+from a terminal of your own.
 
 **A resumed session is still the same session.** When Claude Code resumes a
 background job, the session runs under a new id: `CLAUDE_CODE_SESSION_ID`
@@ -444,8 +456,8 @@ A dispatch from such a chat that asks for no named authority still launches,
 with the warning.
 
 Nothing changes for an operator's own dispatch from a plain terminal, which
-sets none of the agent variables, has no agent above it, carries no key and
-has a controlling terminal, including one from inside an instance, which is capped by the instance's
+sets none of the agent variables, has no agent above it and carries no key,
+including one from inside an instance, which is capped by the instance's
 record. An agent session dispatching from inside an instance needs its key
 there too.
 
@@ -539,7 +551,7 @@ niwa: error: role upkeep is wider than the dispatcher's roles: the dispatcher ho
 ```
 
 A role declared in the overlay is checked the same way. A dispatch with no
-dispatcher, such as a person's own from a terminal at the workspace root or
+dispatcher, such as a person's own at the workspace root or
 from inside an instance no dispatch made, may name any declared role; an
 undeclared one is still refused as undeclared.
 
@@ -558,7 +570,7 @@ nothing from the instance it runs in, and a session dispatched before
 caller keys holds none until it's restarted under this niwa by dispatching
 it again. When the workspace's session mappings can't be listed, niwa can't
 tell whether a dispatch made the instance, so it holds none there either.
-Only a person at a terminal takes an instance's cap without a key: a
+Only a person takes an instance's cap without a key: a
 process with no agent variable and no agent among its ancestors takes the
 cap of the instance it runs in, or none in an instance no dispatch made.
 
@@ -592,7 +604,7 @@ the config the hook's own environment names, which a tool call can't change,
 and guards that directory.
 
 It grants no more authorities than any agent session nothing identifies. A
-person at a terminal at the same root is no agent session, so it still takes
+person at the same root is no agent session, so it still takes
 any declared role.
 
 These sessions get nothing from the machine config, in the gate or at
@@ -671,7 +683,7 @@ dispatches should. The pass-on right covers that: a person gives a session
 the right to grant a named authority to the sessions it dispatches, and the
 session doesn't hold that authority itself.
 
-Only a person at a terminal gives the right, in one of two ways:
+Only a person gives the right, in one of two ways:
 
 ```sh
 niwa dispatch --pass-on merge-pr "<task>"
@@ -680,10 +692,9 @@ niwa authority change --session <target> --add-pass-on merge-pr
 
 Both take authority names, comma-separated and repeatable, the way `--grant`
 does. A dispatched session asking for either is refused with `person-only`,
-and a caller niwa can place neither as a person nor as a dispatched session
-its caller key identifies is refused with `caller-unplaced` (see [Placing the
-caller](#placing-the-caller)). A refused dispatch creates and launches
-nothing; a refused change writes nothing.
+and an agent session niwa can't match to one it dispatched is refused with
+`caller-unplaced` (see [Who is calling](#who-is-calling)). A refused dispatch
+creates and launches nothing; a refused change writes nothing.
 
 The right has two bounds, checked when it's given:
 
@@ -1096,12 +1107,9 @@ Some niwa commands record who did something, or let only a person do it:
 from [Who is calling](#who-is-calling), plus one more fact: whether the
 process has a controlling terminal (on Linux `/proc/self/stat`'s `tty_nr`,
 on macOS `e_tdev` from `sysctl`, names a device, and `/dev/tty` opens).
-`niwa dispatch` places its own caller the same way and records the answer in
-the launch record, beside the dispatch mode. What the dispatch holds is
-decided by its own reading of the key, the walk and the terminal, as above.
-`niwa dispatch --pass-on` goes by placement, so it's refused with
-`caller-unplaced` when the caller has no terminal, even when
-`[global] unattended_person_commands` lists `dispatch`.
+`niwa dispatch` and `niwa authority change` don't go by this table: with no
+agent detected they take the caller as a person, whatever its terminal (see
+[Who is calling](#who-is-calling)).
 
 | Placement | When |
 |-----------|------|
@@ -1113,8 +1121,8 @@ decided by its own reading of the key, the walk and the terminal, as above.
 
 Unsetting variables doesn't turn an agent into a person, because the walk
 reads the ancestors and not the caller's own environment: the agent above its
-tool shell is still there. Where dispatch reads an ancestor it can't read as
-an agent session, placement reads it as unknown. Neither reads it as a person.
+tool shell is still there. An ancestor niwa can't read makes the caller
+unknown here, never a person.
 
 What each placement may do:
 
@@ -1171,14 +1179,13 @@ What each placement may do:
   agent resets only an instance whose every session is in its subtree, and
   a scheduled job resets only when the key lists `reset`.
 
-  The key takes two more names, each for its own command and under the same
-  rules. `dispatch` lets a caller with no terminal dispatch what a person's
-  dispatch holds (see [Who is calling](#who-is-calling)), and `watch decide`
-  lets one answer a staged document's question as the developer. Neither
-  covers the other, so a machine that runs scheduled dispatches doesn't also
-  accept drafts unattended. A name outside the four makes the whole list
-  name nothing, with a warning. An older niwa knows only `destroy` and
-  `reset`, so a list with either new name lets nothing through there.
+  The key takes two more names. `watch decide` lets a caller with no terminal
+  answer a staged document's question as the developer, under the same rules.
+  `dispatch` is still accepted and does nothing, since a dispatch needs no
+  setting (see [Who is calling](#who-is-calling)). A name outside the four
+  makes the whole list name nothing, with a warning. An older niwa knows only
+  `destroy` and `reset`, so a list with either other name lets nothing through
+  there.
 - An unidentified agent acts on nothing and is refused with
   `unbound-session`. That covers an interactive chat at the workspace root
   and a Codex worker after a resume, and, outside the commands that place
@@ -1321,10 +1328,9 @@ niwa dispatch: warning: the worker in tidy-logs-3f2a9c1e is launched, but no lin
 ```
 
 A keyless manager niwa can place gets it as well when its worker's launch
-record couldn't be written, since that record held the only link. A person
-at a terminal gets no warning, since a person can stop the worker. Neither
-does a caller whose only mark is that it has no terminal, since niwa can't
-tell a scheduled job or an app from an agent's detached process. If the
+record couldn't be written, since that record held the only link. A dispatch
+that's a person's, from a terminal or not, gets no warning, since a person can
+stop the worker. If the
 links can't be read, it says nothing to a session it can place.
 
 A worker such a manager dispatched from the root before `niwa dispatch`
@@ -1368,7 +1374,10 @@ getting past it (see [What placement leaves open](#what-placement-leaves-open)).
 The test catches an agent that strips its identity where it stands, and an
 honest mistake. It isn't a boundary against a process running as the same
 user that sets out to get past it. These routes stay open; this is the one
-list of them, and the other guides point here.
+list of them, and the other guides point here. This list is about the commands
+that place their caller. `niwa dispatch` and `niwa authority change` follow the
+rule under [Who is calling](#who-is-calling) instead: with no agent detected,
+the act is yours.
 
 - **An agent can leave its process tree.** The walk reads only the caller's
   own ancestors, so a process an agent starts outside its tree has no agent
@@ -1378,11 +1387,10 @@ list of them, and the other guides point here.
   command's answer and arm the watcher. A detached process has no
   controlling terminal only when it runs in a session of its own: one started
   with `setsid`, or by a harness that runs each command in its own session.
-  Such a process is placed unknown, and its dispatch holds no authority
-  unless `[global] unattended_person_commands` lists `dispatch`. A process
+  Such a process is placed unknown. A process
   that only backgrounds itself keeps whatever controlling terminal its
   session has, and one that makes a terminal its controlling one gets one; either
-  reads as a person at a plain terminal, for dispatch as for the rest.
+  reads as a person at a plain terminal.
 - **Any process can make itself non-dumpable without privilege, so a walk
   reads past it.** Both walks skip a process the kernel withholds from every
   process of the user, because sshd's session process and `systemd --user`
@@ -1413,10 +1421,9 @@ The rest are open by the same user too:
 - **Editing the account's machine config from outside the gate**: the gate
   refuses a session's write to the account home's `.config/niwa`, but a
   process outside the gate's reach (one the agent started outside its tree,
-  or any other process of the user) can add `dispatch` to `[global]
-  unattended_person_commands` there, and every dispatch with no controlling
-  terminal then holds what a person's does. The write-deny list above is the
-  defence here too.
+  or any other process of the user) can change what it
+  lists, `[global] unattended_person_commands` included. The write-deny list
+  above is the defence here too.
 - **Commands that check no caller**: `niwa retask` and `niwa resume` don't
   place their caller, so any session can wake or resume any other it can
   name.
@@ -1475,7 +1482,7 @@ who starts the session:
 
 - A parentless dispatch starts from the ceilings themselves: the level
   ceiling and the whole grant ceiling. That's what a parentless dispatch
-  could reach before the root share existed, and a person at a terminal
+  could reach before the root share existed, and a person
   started it. Its record says the default root share applied.
 - A review `niwa watch` launches starts from the watch default: level
   `strict` and an empty grant. A review reads a pull request's diff, body and
@@ -1779,7 +1786,7 @@ one reads `check`.
 
 ## Changing a running session's authority
 
-A person at a terminal, or a dispatcher session for its own child, can
+A person, or a dispatcher session for its own child, can
 change what a dispatched session holds while it runs, without stopping it:
 
 ```text
@@ -1802,10 +1809,13 @@ changer's words.
 
 ### Who may change a session, and how far
 
-niwa places the caller the way `niwa mode set` does (see
-[Placing the caller](#placing-the-caller)):
+niwa decides whose act the change is as it does for a dispatch (see
+[Who is calling](#who-is-calling)):
 
-- **A person at a terminal** may change any dispatched session.
+- **A person** may change any dispatched session. That's any caller with no
+  agent detected. The history entry's `via` is `terminal`, or `no-terminal`
+  when there was none. With no terminal, or a process above that couldn't be
+  read, `evidence` says so and names the program that asked.
 - **A dispatched session its caller key identifies** may change only its own
   direct children. Naming itself is refused with `self-change`, adding and
   removing alike. Naming any other session, a grandchild, a sibling's child
@@ -1814,8 +1824,8 @@ niwa places the caller the way `niwa mode set` does (see
   never the copy inside its instance, which the target could edit. The
   history entry's `by` names the dispatcher's session id and dispatch id,
   with `via` `caller-key`.
-- **Any other caller**, an agent session no caller key identifies included,
-  is refused with `caller-unplaced`.
+- **An agent session no caller key identifies** is refused with
+  `caller-unplaced`.
 
 An addition, or a move to a level wider than the one the session holds, is
 then held to three bounds, checked in this order, each read when the change
@@ -2922,8 +2932,9 @@ target, because niwa couldn't match that session to the dispatcher's
 instance.
 
 The third form covers two cases. One is a `stripped` link: an agent session
-at the workspace root ran the dispatch and niwa couldn't verify which, or the
-dispatch came from a caller with no controlling terminal. The other is a parent dispatch that's recorded with no session id beside it,
+at the workspace root ran the dispatch and niwa couldn't verify which, or an
+older niwa recorded a caller with no controlling terminal that way. The other
+is a parent dispatch that's recorded with no session id beside it,
 because niwa couldn't read the dispatching session's id, as when a dispatch
 runs from a shell inside a dispatched instance. Both render as
 `an unrecorded session`, so a step the worker can't take never skips past a

@@ -103,8 +103,6 @@ func TestAuthorityChange_OnlyAPersonGivesThePassOnRight(t *testing.T) {
 	f.refused(t, clidoc.ReasonNotDispatcher, "--add-pass-on", "merge-pr")
 	as(t, attribution.Attribution{Kind: attribution.Agent})
 	f.refused(t, clidoc.ReasonCallerUnplaced, "--add-pass-on", "merge-pr")
-	as(t, attribution.Attribution{Kind: attribution.Unknown})
-	f.refused(t, clidoc.ReasonCallerUnplaced, "--add-pass-on", "merge-pr")
 
 	// A person may give it: the dispatcher holds merge-pr.
 	as(t, asPerson)

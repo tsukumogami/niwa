@@ -50,7 +50,7 @@ func refDoubts(lines [][]byte) (doubts []Doubt, first time.Time) {
 		var doubt bool
 		switch {
 		case e.TurnOrigin == "" && e.PromptSource == "" && e.Origin.Kind == "":
-			if strings.HasPrefix(e.PermissionDecision.Source, personDecisionPrefix) {
+			if refPersonAnswered(e.entry) {
 				doubt = !dated
 			} else {
 				doubt = !e.Message.toolResult

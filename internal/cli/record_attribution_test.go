@@ -180,32 +180,34 @@ func TestModeDocCarriesTheAttribution(t *testing.T) {
 	}
 }
 
-// Dispatch records its caller's placement in the launch record, and records
-// kind unknown with a fixed phrase when the placement can't stand in a
-// record.
-func TestLaunchRecordAttributionIsTheDispatchersPlacement(t *testing.T) {
+// Dispatch records whose act it is in the launch record: a person's as
+// WhoseAct gave it, and an agent's as dispatch places it, which can name the
+// session. One that can't stand in a record is recorded as unknown with a
+// fixed phrase.
+func TestLaunchRecordAttributionIsWhoseActItWas(t *testing.T) {
 	old := dispatchPlace
 	t.Cleanup(func() { dispatchPlace = old })
 	root := t.TempDir()
-	for _, a := range []attribution.Attribution{attrPerson, attrAgent, {Kind: attribution.Unknown, Evidence: "no controlling terminal"}} {
-		dispatchPlace = func(r string) attribution.Attribution {
-			if r != root {
-				t.Errorf("placed under %q; want %q", r, root)
-			}
-			return a
-		}
-		if got := launchRecordAttribution(root); got == nil || *got != a {
+	placed := attribution.Attribution{Kind: attribution.Unknown, Evidence: "no controlling terminal"}
+	dispatchPlace = func(string) attribution.Attribution { return placed }
+	unidentified := attribution.Attribution{Kind: attribution.Agent, Evidence: "CLAUDECODE is set"}
+	for _, a := range []attribution.Attribution{attrPerson, {Kind: attribution.Person, Evidence: "no controlling terminal, no agent detected; asked by cron"}, unidentified} {
+		if got := launchRecordAttribution(root, a); got == nil || *got != a {
 			t.Errorf("attribution = %+v; want %+v", got, a)
 		}
 	}
+	placed = attrAgent
+	if got := launchRecordAttribution(root, unidentified); got == nil || *got != attrAgent {
+		t.Errorf("attribution = %+v; want the session dispatch placed, %+v", got, attrAgent)
+	}
+	placed = attribution.Attribution{Kind: attribution.Unknown, Evidence: "no controlling terminal"}
 	unrecordable := attribution.Attribution{Kind: attribution.Unknown, Evidence: "placement could not be recorded"}
 	for name, bad := range map[string]attribution.Attribution{
 		"session not a session id":   {Kind: attribution.Agent, Session: "not-a-session", Evidence: "caller key"},
 		"evidence with a line break": {Kind: attribution.Agent, Evidence: "ancestor\nis claude"},
 		"no kind":                    {Evidence: "caller key"},
 	} {
-		dispatchPlace = func(string) attribution.Attribution { return bad }
-		got := launchRecordAttribution(root)
+		got := launchRecordAttribution(root, bad)
 		if got == nil || *got != unrecordable {
 			t.Errorf("%s: attribution = %+v; want %+v", name, got, unrecordable)
 			continue
@@ -221,7 +223,7 @@ func TestLaunchRecordAttributionIsTheDispatchersPlacement(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	rec.Attribution = launchRecordAttribution(f.root)
+	rec.Attribution = launchRecordAttribution(f.root, attribution.Attribution{Kind: attribution.Person})
 	if err := workspace.WriteLaunchRecord(f.root, rec); err != nil {
 		t.Fatal(err)
 	}

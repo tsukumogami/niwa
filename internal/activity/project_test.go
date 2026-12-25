@@ -37,7 +37,7 @@ func refTurnOf(line []byte, tooLong bool) (Turn, int) {
 		return Turn{}, lineSummary
 	}
 	if e.TurnOrigin == "" && e.PromptSource == "" && e.Origin.Kind == "" {
-		if !strings.HasPrefix(e.PermissionDecision.Source, personDecisionPrefix) {
+		if !refPersonAnswered(e) {
 			return Turn{}, lineOther
 		}
 		at, err := time.Parse(time.RFC3339Nano, e.Timestamp)
@@ -53,9 +53,28 @@ func refTurnOf(line []byte, tooLong bool) (Turn, int) {
 	return Turn{At: at, Human: isHuman(e), Readable: true}, lineTurn
 }
 
-// wantSame fails when p reads line another way than refTurnOf does.
+// refPersonAnswered repeats personAnswered's rule, for refTurnOf and
+// refDoubts: when the rule changes on purpose, change it here too.
+func refPersonAnswered(e entry) bool {
+	d := e.PermissionDecision
+	if strings.HasPrefix(string(e.Entrypoint), "sdk-") {
+		return d.Source == "user_temporary" && !bool(d.ReasonType) && d.GrantScope == "once"
+	}
+	return strings.HasPrefix(d.Source, "user_")
+}
+
+// wantSame fails when p reads line another way than the decoder does: another
+// entry, an error on one side only, or another turn than refTurnOf's. The turn
+// alone would hide a lost label, since many entries give the same one.
 func wantSame(t *testing.T, p *projector, line []byte) {
 	t.Helper()
+	var wantEntry entry
+	trimmed := bytes.TrimSpace(line)
+	wantErr := json.Unmarshal(trimmed, &wantEntry)
+	gotEntry, err := p.decode(trimmed)
+	if gotEntry != wantEntry || (err != nil) != (wantErr != nil) {
+		t.Errorf("line %.300q\n got entry %+v, error %v\nwant entry %+v, error %v", line, gotEntry, err, wantEntry, wantErr)
+	}
 	want, wantKind := refTurnOf(line, false)
 	got, kind := turnOf(p, line, false)
 	if kind != wantKind || !sameTurn(got, want) {
@@ -87,8 +106,16 @@ func projectLines() []string {
 		`{"type":"user","permissionDecision":{"source":"user_reject"},"timestamp":"2026-12-07T11:00:00Z"}`,
 		`{"type":"user","permissionDecision":{"source":"user_reject"},"timestamp":"soon"}`,
 		`{"type":"user","permissionDecision":{"source":"config"},"timestamp":"2026-12-07T11:00:00Z"}`,
+		`{"type":"user","entrypoint":"sdk-ts","permissionDecision":{"source":"user_temporary","grantScope":"once"},"timestamp":"2026-12-07T11:00:00Z"}`,
+		`{"type":"user","entrypoint":"sdk-ts","permissionDecision":{"source":"user_reject"},"timestamp":"2026-12-07T11:00:00Z"}`,
+		`{"type":"user","Entrypoint":"\u0073dk-ts","permissionDecision":{"source":"user_reject"},"timestamp":"2026-12-07T11:00:00Z"}`,
+		`{"type":"user","entry\u0070oint":"sdk-ts","permissionDecision":{"source":"user_reject"},"timestamp":"2026-12-07T11:00:00Z"}`,
+		`{"type":"user","entrypoint":"cli","entrypoint":"sdk-ts","permissionDecision":{"source":"user_reject"},"timestamp":"2026-12-07T11:00:00Z"}`,
+		`{"type":"user","entrypoint":"sdk-ts","permissionDecision":{"source":"user_temporary","grantScope":"once","reasonType":null},"timestamp":"2026-12-07T11:00:00Z"}`,
 		`{"type":"user","turnOrigin":"","promptSource":"","timestamp":"2026-12-07T11:00:00Z"}`,
 		`{"turnOrigin":"human","timestamp":"2026-12-07T11:00:00Z"}`,
+		// Two prompts with no usable time: the same turn, one with an error.
+		`{"type":"user","turnOrigin":"human"}`, `{"type":"user","turnOrigin":"human","timestamp":5}`,
 		// Labels below the top level count for nothing.
 		`{"type":"assistant","message":` + labels + `}}`,
 		`{"type":"assistant","message":"{\"type\":\"user\",\"turnOrigin\":\"human\"}"}`,
@@ -107,7 +134,9 @@ func projectLines() []string {
 		`{"type":"assistant","turn\u004frigin":7}`,
 		`{"type":"user","permission\u0044ecision":{"\u0073ource":"user\u005freject"},"timestamp":"2026-12-07T11:00:00Z"}`,
 		`{"type":"assistant","m":"\ud800 \udc00\ud800 \ud83d\ude00 \/\b\f\n\r\t"}`,
-		`{"type":"assistant","m":"\u12g4"}`, `{"type":"assistant","m":"\u12"}`, `{"type":"assistant","m":"\x"}`, `{"type":"assistant","m":"\`,
+		// A \u escape with one bad digit, in each of the four places.
+		`{"type":"assistant","m":"\ug234"}`, `{"type":"assistant","m":"\u1g34"}`, `{"type":"assistant","m":"\u12g4"}`, `{"type":"assistant","m":"\u123g"}`,
+		`{"type":"assistant","m":"\u12"}`, `{"type":"assistant","m":"\x"}`, `{"type":"assistant","m":"\`,
 		// Repeated names: the last value stands, and objects merge.
 		`{"type":"user","turnOrigin":"human","timestamp":"2026-12-07T11:00:00Z","type":"assistant"}`,
 		`{"type":"assistant","turnOrigin":"human","timestamp":"2026-12-07T11:00:00Z","type":"user"}`,
@@ -227,10 +256,10 @@ func randomLine(r *rand.Rand) []byte {
 		case n < 8:
 			return "[" + value(depth+1) + pick("", ","+value(depth+1)) + "]"
 		default:
-			return `{"` + pick("kind", "source", "body", "Kind", `\u006bind`) + `":` + value(depth+1) + "}"
+			return `{"` + pick("kind", "source", "reasonType", "grantScope", "body", "Kind", `\u006bind`) + `":` + value(depth+1) + "}"
 		}
 	}
-	names := []string{"type", "isSidechain", "turnOrigin", "promptSource", "origin", "permissionDecision", "timestamp",
+	names := []string{"type", "isSidechain", "turnOrigin", "promptSource", "origin", "entrypoint", "permissionDecision", "timestamp",
 		"Type", "TIMESTAMP", "i\u017fSidechain", `\u0074ype`, `turn\u004frigin`, "message", "uuid", "turn_origin", "typ", "\xff"}
 	var b strings.Builder
 	b.WriteString("{")
@@ -243,7 +272,7 @@ func randomLine(r *rand.Rand) []byte {
 		switch name := pick(names...); {
 		case r.Intn(2) == 0:
 			b.WriteString(pick(`"type":"user"`, `"type":"assistant"`, `"isSidechain":false`, `"turnOrigin":"human"`, `"origin":{"kind":"human"}`,
-				`"permissionDecision":{"source":"user_reject"}`, `"timestamp":"2026-12-07T11:00:00Z"`))
+				`"permissionDecision":{"source":"user_reject"}`, `"permissionDecision":{"source":"user_temporary","grantScope":"once"}`, `"entrypoint":"sdk-ts"`, `"timestamp":"2026-12-07T11:00:00Z"`))
 		default:
 			b.WriteString(`"` + name + `":` + pick("", " ") + value(0))
 		}
@@ -261,18 +290,33 @@ func randomLine(r *rand.Rand) []byte {
 	return line
 }
 
+// minFastLines is how many of the 100,000 generated lines the projector has to
+// vouch for. It vouched for 74,767 when this was set, and for 74,472 to 75,195
+// over seeds 1 to 200, so chance alone doesn't get near the floor. A change to
+// randomLine can move the share.
+const minFastLines = 70_000
+
 func TestProjectorMatchesDecoderOnGeneratedLines(t *testing.T) {
 	r := rand.New(rand.NewSource(1))
 	var p projector
 	kinds := map[int]int{}
+	fast := 0
 	for range 100_000 {
 		line := randomLine(r)
 		_, kind := refTurnOf(line, false)
 		kinds[kind]++
+		if p.project(bytes.TrimSpace(line)) {
+			fast++
+		}
 		wantSame(t, &p, line)
 		if t.Failed() {
 			return
 		}
+	}
+	// A line the projector refuses is decoded in full and can't differ, so
+	// the comparison means something only while most lines aren't refused.
+	if fast < minFastLines {
+		t.Errorf("the projector vouched for %d of 100000 generated lines, want at least %d", fast, minFastLines)
 	}
 	for _, k := range []int{lineOther, lineTurn, lineAnswer} {
 		if kinds[k] < 100 {

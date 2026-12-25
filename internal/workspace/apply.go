@@ -35,6 +35,16 @@ import (
 	"github.com/tsukumogami/niwa/internal/worktree"
 )
 
+// PersonalConfigDir is the personal config directory a workspace uses: dir, or
+// "" when none is registered or the workspace was made with --skip-global.
+// Apply and the removal commands' secrets both decide through it.
+func PersonalConfigDir(dir string, skipGlobal bool) string {
+	if skipGlobal {
+		return ""
+	}
+	return dir
+}
+
 // Applier orchestrates the apply pipeline.
 type Applier struct {
 	GitHubClient    github.Client
@@ -960,11 +970,11 @@ func (a *Applier) CreateWith(ctx context.Context, cfg *config.WorkspaceConfig, c
 	// file, and the failure still reaches the user as a named error (R20).
 	// Returning it from the pipeline instead would discard an instance whose
 	// only problem is outside it.
-	if result.procedureErr != nil {
-		return CreateOutcome{InstanceRoot: instanceRoot, Failed: result.failed}, result.procedureErr
+	made := CreateOutcome{InstanceRoot: instanceRoot, Failed: result.failed}
+	if !folder.owned {
+		made.KeepFound = folder.keep
 	}
-
-	return CreateOutcome{InstanceRoot: instanceRoot, Failed: result.failed}, nil
+	return made, result.procedureErr
 }
 
 // Apply runs the full apply pipeline on an existing instance: discover repos,
@@ -1393,7 +1403,7 @@ func (a *Applier) runPipeline(ctx context.Context, cfg *config.WorkspaceConfig, 
 	//     overlay flatten); both run on the resolved value
 	//   - MergeGlobalOverride
 	var globalOverride *config.GlobalConfigOverride
-	if a.GlobalConfigDir != "" && !opts.skipGlobal {
+	if PersonalConfigDir(a.GlobalConfigDir, opts.skipGlobal) != "" {
 		// Step 0.3a: sync the personal global config overlay snapshot.
 		// This is the user's [global_config] repo (e.g. dangazineu/dot-niwa),
 		// registered via `niwa config set global` — applied across ALL
@@ -2297,10 +2307,7 @@ func (a *Applier) runPipeline(ctx context.Context, cfg *config.WorkspaceConfig, 
 	// step 5c, in the order the @import lines need -- but an agent with no
 	// import mechanism reads a reference as nothing at all, so the layers have
 	// to be in hand here for the producer that folds them in.
-	globalLayerDir := ""
-	if a.GlobalConfigDir != "" && !opts.skipGlobal {
-		globalLayerDir = a.GlobalConfigDir
-	}
+	globalLayerDir := PersonalConfigDir(a.GlobalConfigDir, opts.skipGlobal)
 	rootImports, err := InstanceRootImportedLayers(effectiveCfg, classified, overlayDir, globalLayerDir)
 	if err != nil {
 		return nil, fmt.Errorf("resolving instance-root context layers: %w", err)
@@ -2461,7 +2468,7 @@ func (a *Applier) runPipeline(ctx context.Context, cfg *config.WorkspaceConfig, 
 	}
 
 	// Step 5c: Install global CLAUDE.md content if global config is active.
-	if a.GlobalConfigDir != "" && !opts.skipGlobal {
+	if PersonalConfigDir(a.GlobalConfigDir, opts.skipGlobal) != "" {
 		done := opts.writes.begin(filepath.Join(instanceRoot, globalClaudeFile), rulesPath, legacyRootPath)
 		globalFiles, err := InstallGlobalClaudeContent(a.GlobalConfigDir, instanceRoot)
 		done()

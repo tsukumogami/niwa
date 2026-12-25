@@ -202,7 +202,7 @@ by it, and the person the dispatch acts for, as niwa recorded it:
 | `mapped` | niwa found it through a session mapping, with no check recorded |
 | `keyed` | a caller key identified the caller: the key's hash matched the one a dispatch-written session mapping records, and that mapping named the session and, at the workspace root, its dispatch. Inside an instance only the session link is `keyed`, when the instance's newest mapping names another session, which `mapped_session_id` then records |
 | `unverified` | the claimed session didn't match the mapping niwa holds for the dispatcher's instance; `mapped_session_id` names one it does hold |
-| `stripped` | the caller ran in an agent session niwa couldn't verify, or had no controlling terminal and nothing else to say who it was, so the session it named isn't recorded; the link has no id |
+| `stripped` | the caller ran in an agent session niwa couldn't verify, so the session it named isn't recorded; the link has no id |
 | `none` | niwa recorded no parent |
 
 Only `observed` counts as observed. Treat every other value as not observed,
@@ -232,13 +232,10 @@ What to expect in practice:
   parent dispatch is `mapped`, never `observed`, when that session's mapping
   names a dispatch, as for an imported session whose id collides with a local
   one. Otherwise it's `none`.
-- A caller with no controlling terminal, no agent variable, no caller key and
-  no agent above it, such as a cron job, a CI runner or a desktop app, is
-  recorded as `stripped` at the root and inside an instance alike, since niwa
-  can't tell it from a process an agent session left behind. When
-  `[global] unattended_person_commands` in the account's
-  `~/.config/niwa/config.toml` lists `dispatch`, it's recorded as a plain
-  terminal is (see [Who is calling](authority-grants.md#who-is-calling)).
+- A program with no terminal and no agent session detected behind it, such as
+  a cron job, a CI runner or a desktop app, is recorded as a plain terminal is
+  (see [Who is calling](authority-grants.md#who-is-calling)). An older niwa
+  recorded it as `stripped`.
 - Inside an instance, the calling session is the one its caller key
   identifies, whatever the session id variable says, and the one the variable
   or the session record names when no key identifies any. Without

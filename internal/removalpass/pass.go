@@ -95,6 +95,11 @@ type PassScope struct {
 	// Grace takes the warning of a grace period set below its floor, which
 	// one pass prints once. It can't be nil.
 	Grace *sessionlist.GraceWarning
+	// GateWarnings, when set, takes what the secrets of a verdict-only pass's
+	// before_remove questions warn of. Unset, as in the list a refused launch
+	// prints, they are dropped; the verdicts still give every reason. An
+	// acting pass ignores it and always warns on Out.
+	GateWarnings io.Writer
 }
 
 // PassUnit is one unit a pass takes in turn. never, when set, says why the
@@ -342,6 +347,9 @@ func Run(ctx context.Context, workspaceRoot string, mode PassMode, scope PassSco
 		a.lookups = newPullLookups(VerdictRequestLimit)
 		if scope.NoPullLookups {
 			a.lookups.off()
+		}
+		if scope.GateWarnings != nil {
+			a.gateWarnings = &onceWriter{w: scope.GateWarnings}
 		}
 	}
 	if len(targets) > 0 {
@@ -749,7 +757,7 @@ func ReportReapKept(w io.Writer, k KeptUnit) {
 	if k.Reason != "" {
 		fmt.Fprintf(w, "niwa: kept %s: %s: %s\n",
 			removal.ScrubEvidence(k.Name, 80), removal.ScrubEvidence(KeptWord(k.Answer()), 20),
-			removal.ScrubEvidence(k.Reason, 400))
+			removal.ScrubEvidence(k.Reason, GateReasonMax))
 		return
 	}
 	fmt.Fprintf(w, "niwa: kept %s: %s: %s\n",
@@ -762,7 +770,7 @@ func ReportReapKept(w io.Writer, k KeptUnit) {
 // kept line is "niwa: kept <name>: " followed by this, and destroy's refusal
 // prints the same text for each check that keeps the instance.
 func KeptCheckLine(c removal.Check) string {
-	return fmt.Sprintf("%s check: %s", c.Name, removal.ScrubEvidence(c.Evidence, 400))
+	return fmt.Sprintf("%s check: %s", c.Name, removal.ScrubEvidence(c.Evidence, CheckEvidenceMax(c.Name)))
 }
 
 // selectVerdictUnits is every instance of the workspace a verdict-only pass
@@ -977,6 +985,7 @@ func SettleStoredMappings(ctx context.Context, workspaceRoot, jobsDir string, st
 		return
 	}
 	OrderStoredMappings(stored)
+	(&storedJobDirs{jobsDir: jobsDir}).orderLeftLast(stored)
 	onReap := NewOnReapStep(workspaceRoot, out)
 	passEnd, _ := ctx.Deadline()
 	onReap.Deadline = passEnd

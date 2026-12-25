@@ -244,7 +244,7 @@ func TestWatchOpenDocument_RefusalsDecideOrDiscardCantFollow(t *testing.T) {
 		}
 		_, attached, err := f.openDocument(t)
 		if err == nil || len(attached) != 0 || !strings.Contains(err.Error(), "niwa watch discard keeps it for the same reason") ||
-			!strings.Contains(err.Error(), f.inst) || strings.Contains(err.Error(), "--source documents") {
+			!strings.Contains(err.Error(), f.inst) || strings.Contains(err.Error(), discardDocumentsCommand) {
 			t.Errorf("attached %v, err %v; want a refusal that doesn't send the reader to discard", attached, err)
 		}
 	})

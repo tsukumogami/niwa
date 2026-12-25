@@ -239,7 +239,13 @@ const (
 func (s *OnReapStep) Run(r RemovedSession) onReapOutcome {
 	s.load()
 	if s.cfgErr != nil {
-		s.Warn(r.SessionID, fmt.Sprintf("could not read [session.on_reap] from %s: %v", sessionlist.WorkspaceConfigPath(s.WorkspaceRoot), s.cfgErr))
+		// The path comes last, and once: a long one is cut, and the cause isn't.
+		cause := s.cfgErr
+		var perr *fs.PathError
+		if errors.As(cause, &perr) {
+			cause = perr.Err
+		}
+		s.Warn(r.SessionID, fmt.Sprintf("could not read [session.on_reap]: %v (%s)", cause, sessionlist.WorkspaceConfigPath(s.WorkspaceRoot)))
 		return OnReapNotStarted
 	}
 	command := strings.TrimSpace(s.cfg.Command)

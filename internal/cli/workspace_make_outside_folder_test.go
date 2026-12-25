@@ -144,6 +144,31 @@ func TestWorkspaceMakeKeepsAFolderTheCreateKept(t *testing.T) {
 	}
 }
 
+// The same holds when the create made the instance and only the launch plugin
+// list couldn't be delivered: here something else's directory is in its place.
+func TestWorkspaceMakeKeepsAFolderNotItsOwnWhenAPluginListIsNotDelivered(t *testing.T) {
+	needGit(t)
+	makeEnv(t)
+	url := "file://" + authFixtureRepo(t)
+
+	folder := filepath.Join(canonicalTempDir(t), "ws")
+	notes := filepath.Join(workspace.LaunchPluginsPath(filepath.Join(folder, "acme")), "notes.txt")
+	cmd := newWorkspaceMakeCmd()
+	var out, errOut bytes.Buffer
+	cmd.SetOut(&out)
+	cmd.SetErr(&errOut)
+
+	// No step has an empty name, so this sink sends no signal.
+	sink := &plantAtCloneSink{newSignalAtStepSink(t, ""), notes}
+	err := makeWorkspace(cmd, sink, &out, true, "acme", folder, []string{url})
+	if !errors.As(err, new(*workspace.KeptInstanceError)) {
+		t.Errorf("err = %v, want a *workspace.KeptInstanceError", err)
+	}
+	if got, err := os.ReadFile(notes); err != nil || string(got) != "mine" {
+		t.Errorf("the failed make didn't leave %s as it was: %q, %v", notes, got, err)
+	}
+}
+
 // failContentStep makes a make's content step fail: a git template turns a
 // clone's .git/info into a file (see
 // TestWorkspaceMakeRollsBackAContentFailureAfterAFailedClone).
