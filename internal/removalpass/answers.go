@@ -214,10 +214,10 @@ func (g *AnswerGate) registeredLocked(root string) (bool, error) {
 }
 
 // load reads root's [session.answers] once. A root the registry doesn't
-// hold, or a workspace with no configuration file, configures no command
-// (unless missingIsErr); a
-// registry that can't be read reads as a configuration that can't be read,
-// so nothing acts on a session whose workspace can't be told.
+// hold configures no command. A registry that can't be read reads as a
+// configuration that can't be read, so nothing acts on a session whose
+// workspace can't be told. A missing configuration file reads as one that
+// can't be read too under missingIsErr, and as no command otherwise.
 func (g *AnswerGate) Load(root string) answersLoad {
 	g.loadMu.Lock()
 	defer g.loadMu.Unlock()
@@ -236,8 +236,8 @@ func (g *AnswerGate) Load(root string) answersLoad {
 	case err == nil:
 		l.Cfg, l.Ws = cfg.Session.Answers, cfg
 	case errors.Is(err, fs.ErrNotExist) && !g.missingIsErr:
-	case errors.Is(err, fs.ErrNotExist):
-		l.Err = fmt.Errorf("%s is missing; restore it: %w", sessionlist.WorkspaceConfigPath(root), fs.ErrNotExist)
+		// No command. The watcher and the wake pass remove nothing, and they
+		// take the root from a session's record, which can outlive the file.
 	default:
 		l.Err = err
 	}

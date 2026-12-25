@@ -353,6 +353,7 @@ var sharedParts = map[string]parts{
 			KeptDiskFloor KeptRestoreWindow KeptUnitLines KeptWord KillConfiguredCommand KotoWaitFact LabelJobChecks
 			LastActivity LastLine LetGoNotIn ListClaudeSessionsFunc ListedRemovals ListJobsRoot ListProcessesFunc
 			LoadReviewHeads LookupStopText MappedSessionRow MappingNamesInstance MappingsByInstance MarkRemovingFunc
+			MissingConfigReason
 			ModeActivityFor ModeRecordFor NamedReason NewClaudeEnvFunc NewDestroyForge NewDestroyWorktrees NewOnReapStep
 			NewRemovalEnv NewRemovalGate NewScrubLineWriter NormalizePath ObservedAgentMapping OnReapShell OnReapStepBudget
 			OrderByReached OrderStoredMappings OverKillWait PassDeadline PassReviewKeeps PathWithin PreflightKept

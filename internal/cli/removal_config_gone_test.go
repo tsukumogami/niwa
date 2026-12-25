@@ -367,6 +367,34 @@ func TestRemovalGate_WaitsForARunningRefresh(t *testing.T) {
 	}
 }
 
+// TestDestroy_InsideAnInstanceWithNoWorkspace: niwa destroy inside an instance
+// whose workspace has no configuration file finds the instance and no
+// workspace root. It keeps the instance and says that.
+func TestDestroy_InsideAnInstanceWithNoWorkspace(t *testing.T) {
+	f, log := goneConfigFixture(t)
+	installFakeClaudeSessions(t, &fakeClaudeSessions{})
+	if err := os.Remove(sessionlist.WorkspaceConfigPath(f.root)); err != nil {
+		t.Fatal(err)
+	}
+	chdirTo(t, filepath.Join(f.root, freeUnit))
+	stderr := quietDestroyCmd()
+	setDestroyFlags(t, false, false, "")
+
+	err := runDestroy(destroyCmd, nil)
+	if !unitOnDisk(f.root, freeUnit) {
+		t.Fatal(allowedUnasked)
+	}
+	if err == nil {
+		t.Fatal("destroy kept the instance and reported success")
+	}
+	if out := stderr.String() + err.Error(); !strings.Contains(out, "could not read [session.before_remove]: no workspace root was found; restore its .niwa/workspace.toml") {
+		t.Errorf("the reason doesn't say that no workspace root was found:\n%s", out)
+	}
+	if _, serr := os.Stat(log); serr == nil {
+		t.Error("the command ran with no configuration to declare it")
+	}
+}
+
 // TestDestroyForce_IsTheWayOut: a person can still remove an instance by hand
 // with niwa destroy --force when the file goes while the command runs, and,
 // when it was gone before, with the smallest configuration put back.
@@ -439,7 +467,7 @@ func TestReap_ConfigGoesBeforeTheSessionFacts(t *testing.T) {
 			}
 			t.Cleanup(func() { removalpass.UnitSessionFactsFunc = prev })
 
-			f.kept(t, f.run(t), "workspace.toml is missing")
+			f.kept(t, f.run(t), "workspace.toml is missing; run the command again from inside the workspace")
 			if reads < 2 || runs(log) != asked {
 				t.Errorf("%d facts reads, %d command runs after the file went; want two reads and no run", reads, runs(log)-asked)
 			}

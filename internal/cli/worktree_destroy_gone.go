@@ -126,7 +126,7 @@ func judgeGoneWorktree(cmd *cobra.Command, instanceRoot, sessionID string) (gone
 	// A missing file keeps too: the workspace root was just found by it.
 	cfg, cfgErr := goneLoadConfigFunc(class.WorkspaceRoot)
 	if errors.Is(cfgErr, fs.ErrNotExist) {
-		return goneJudgement{}, keep(sessionlist.WorkspaceConfigPath(class.WorkspaceRoot) + " is missing; run the command again, or restore the file")
+		return goneJudgement{}, keep(removalpass.MissingConfigReason(class.WorkspaceRoot))
 	}
 	if cfgErr != nil {
 		return goneJudgement{}, keep("the workspace configuration can't be read: " + cfgErr.Error())

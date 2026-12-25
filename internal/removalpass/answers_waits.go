@@ -37,7 +37,7 @@ func (g *AnswerGate) WaitsConnected(root string) bool {
 func (g *AnswerGate) Waits(m observe.Marker) wake.Answer {
 	if !g.WaitsConnected(m.WorkspaceRoot) {
 		if l := g.Load(m.WorkspaceRoot); errors.Is(l.Err, fs.ErrNotExist) {
-			return wake.Answer{Kind: wake.CantTell, Reason: ScrubGateText(l.Err.Error(), maxAnswerReason)}
+			return wake.Answer{Kind: wake.CantTell, Reason: MissingConfigReason(m.WorkspaceRoot)}
 		} else if l.Err != nil {
 			return wake.Answer{Kind: wake.CantTell, Reason: "the workspace configuration can't be read"}
 		}

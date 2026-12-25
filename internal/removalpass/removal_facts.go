@@ -114,8 +114,8 @@ func UnitSessionFacts(ctx context.Context, root, instancePath, jobsDir string, n
 // taken from the pass's last read. A workspace whose configuration loads and
 // has no waits table asks nothing and keeps nothing, so niwa's own wait
 // record decides as it did before; one whose configuration can't be read, a
-// missing file included, is can't tell, which keeps. The ask shares the unit's answer gate, so a gate
-// already spent reads as can't tell too.
+// missing file included, is can't tell, which keeps. The ask shares the
+// unit's answer gate, so a gate already spent reads as can't tell too.
 func removalKotoWait(gate *AnswerGate, c sessionlist.Candidate, now time.Time) removal.KotoWait {
 	if l := gate.Load(c.WorkspaceRoot); l.Err == nil && !l.Cfg.Waits.Configured() {
 		return removal.KotoWait{}

@@ -106,9 +106,10 @@ func (g *RemovalGate) load() {
 	g.wsCfg = cfg
 }
 
-// cfgErrReason says why the declaration couldn't be read. For a missing file
-// it says what to do: a command that starts puts back the copy an interrupted
-// refresh left aside, and a file that is gone for good has to be restored.
+// cfgErrReason says why the declaration couldn't be read. The root is empty
+// when niwa destroy runs inside an instance whose workspace has no
+// configuration file: destroy finds the instance by its own marker and no
+// workspace above it. Nothing was declared that niwa could read, so it keeps.
 func (g *RemovalGate) cfgErrReason() string {
 	const table = "could not read [session.before_remove]"
 	path := ScrubGateText(sessionlist.WorkspaceConfigPath(g.workspaceRoot), 400)
@@ -118,8 +119,17 @@ func (g *RemovalGate) cfgErrReason() string {
 	case g.workspaceRoot == "":
 		return fmt.Sprintf("%s: no workspace root was found; restore its %s", table, path)
 	default:
-		return fmt.Sprintf("%s: %s is missing; run the command again from inside the workspace, which puts back a copy an interrupted refresh left aside, or restore the file", table, path)
+		return table + ": " + MissingConfigReason(g.workspaceRoot)
 	}
+}
+
+// MissingConfigReason says that root's configuration file is missing and what
+// to do: a command that starts inside the workspace puts back the copy an
+// interrupted refresh left aside, and a file that is gone for good has to be
+// restored.
+func MissingConfigReason(root string) string {
+	return ScrubGateText(sessionlist.WorkspaceConfigPath(root), 400) +
+		" is missing; run the command again from inside the workspace, which puts back a copy an interrupted refresh left aside, or restore the file"
 }
 
 // active reports whether asking can do anything but allow: a command is
