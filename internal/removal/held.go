@@ -556,8 +556,9 @@ func (st *store) fetch(ctx context.Context, url string, wants []string) error {
 // it returns, so no later call can fetch a missing object on its own. A git
 // older than partialFetchVersion, or a url the config can't name, gets fetch
 // instead, and so does a remote that doesn't filter: git then sends every
-// object, as fetch would have.
-func (st *store) fetchCommits(ctx context.Context, url string, wants []string) error {
+// object, as fetch would have. extra are more arguments for the filtered
+// fetch: the commits a seeded store already holds.
+func (st *store) fetchCommits(ctx context.Context, url string, wants []string, extra ...string) error {
 	if len(wants) == 0 {
 		return nil
 	}
@@ -573,7 +574,7 @@ func (st *store) fetchCommits(ctx context.Context, url string, wants []string) e
 	if err := st.writeConfig(cfg, cfg); err != nil {
 		return fmt.Errorf("%w: %v", errStoreUnusable, err)
 	}
-	fetchErr := st.fetchWith(ctx, url, wants, "--filter=tree:0")
+	fetchErr := st.fetchWith(ctx, url, wants, append([]string{"--filter=tree:0"}, extra...)...)
 	if err := st.writeConfig(storeConfig, nil); err != nil {
 		return fmt.Errorf("%w: %v", errStoreUnusable, err)
 	}
@@ -895,17 +896,22 @@ func (st *store) exitOf(ctx context.Context, args ...string) (int, error) {
 // packed again; if the unit's object under that id isn't the real one, the
 // pack misses objects merge-tree needs, which fails and keeps.
 func (e *Env) packInto(ctx context.Context, st *store, t repoTarget, o callOpts, commits, defaults []string) error {
-	var in strings.Builder
-	for _, c := range commits {
-		in.WriteString(c + "\n")
-	}
+	revs := append([]string(nil), commits...)
 	for _, d := range defaults {
 		if e.unitHasCommit(ctx, t, o, d) {
-			in.WriteString("^" + d + "\n")
+			revs = append(revs, "^"+d)
 		}
 	}
+	return st.packFrom(ctx, t.Dirs, o, revs, "the unit's commits")
+}
+
+// packFrom packs the objects revs reach in the repository r and indexes that
+// pack into the store, under the store's size cap. what names the objects in
+// an error, and extra are more arguments for pack-objects.
+func (st *store) packFrom(ctx context.Context, r repoDirs, o callOpts, revs []string, what string, extra ...string) error {
 	ctx, stop := st.capped(ctx)
-	pack, err := e.gitCommand(ctx, t.Dirs, o, "pack-objects", "--revs", "--stdout", "-q")
+	args := append([]string{"pack-objects", "--revs", "--stdout", "-q"}, extra...)
+	pack, err := st.e.gitCommand(ctx, r, o, args...)
 	if err != nil {
 		stop()
 		return err
@@ -915,24 +921,24 @@ func (e *Env) packInto(ctx context.Context, st *store, t repoTarget, o callOpts,
 		stop()
 		return err
 	}
-	pack.Stdin = strings.NewReader(in.String())
-	r, w, err := os.Pipe()
+	pack.Stdin = strings.NewReader(strings.Join(revs, "\n") + "\n")
+	pr, pw, err := os.Pipe()
 	if err != nil {
 		stop()
 		return err
 	}
 	var packErr, indexErr bytes.Buffer
-	pack.Stdout, pack.Stderr = w, &packErr
-	index.Stdin, index.Stdout, index.Stderr = r, nil, &indexErr
+	pack.Stdout, pack.Stderr = pw, &packErr
+	index.Stdin, index.Stdout, index.Stderr = pr, nil, &indexErr
 	if err := index.Start(); err != nil {
-		r.Close()
-		w.Close()
+		pr.Close()
+		pw.Close()
 		stop()
 		return err
 	}
-	r.Close()
+	pr.Close()
 	startErr := pack.Start()
-	w.Close()
+	pw.Close()
 	var pErr error
 	if startErr == nil {
 		pErr = pack.Wait()
@@ -945,9 +951,9 @@ func (e *Env) packInto(ctx context.Context, st *store, t repoTarget, o callOpts,
 	case startErr != nil:
 		return startErr
 	case pErr != nil:
-		return fmt.Errorf("packing the unit's commits: %s", firstNonEmpty(lastLine(packErr.String()), pErr.Error()))
+		return fmt.Errorf("packing %s: %s", what, firstNonEmpty(lastLine(packErr.String()), pErr.Error()))
 	case iErr != nil:
-		return fmt.Errorf("indexing the unit's commits: %s", firstNonEmpty(lastLine(indexErr.String()), iErr.Error()))
+		return fmt.Errorf("indexing %s: %s", what, firstNonEmpty(lastLine(indexErr.String()), iErr.Error()))
 	}
 	return nil
 }

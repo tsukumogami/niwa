@@ -32,6 +32,9 @@ import (
 // held after the fetch before the next unit gets it. A store whose fetch
 // failed in any part, or whose roll-back failed, isn't kept. The pass removes
 // the kept stores with its scratch directory.
+//
+// Both kinds are filled from the workspace's mirror first, where there is
+// one, and fetch only what it lacks (seed.go).
 
 // sharedStore is one kept store and what it held after its fetch.
 type sharedStore struct {
@@ -133,20 +136,24 @@ func (e *Env) ancestryStore(ctx context.Context, answers []proofAnswer) (st *sto
 	if st := sh.reuse(); st != nil {
 		return st, func() {}, nil, false
 	}
-	st, err := e.newStoreAs("shared-")
-	if err != nil {
-		return nil, nil, []string{"scratch store unusable: " + err.Error()}, true
-	}
-	for i, a := range answers {
-		err := st.fetchCommits(ctx, a.pr.url, parts[i].wants)
-		switch {
-		case errors.Is(err, errStoreCap), errors.Is(err, errStoreUnusable):
-			// The fetch was killed; nothing the store holds is trusted to
-			// be complete, so nothing is held through it.
-			st.remove()
-			return nil, nil, append(errs, "scratch store unusable: "+err.Error()), true
-		case err != nil:
-			errs = append(errs, unreachableText(a.pr, fmt.Errorf("fetching its history: %v", err)))
+	st = e.seededStore(ctx, "shared-", parts, true)
+	if st == nil {
+		var err error
+		st, err = e.newStoreAs("shared-")
+		if err != nil {
+			return nil, nil, []string{"scratch store unusable: " + err.Error()}, true
+		}
+		for i, a := range answers {
+			err := st.fetchCommits(ctx, a.pr.url, parts[i].wants)
+			switch {
+			case errors.Is(err, errStoreCap), errors.Is(err, errStoreUnusable):
+				// The fetch was killed; nothing the store holds is trusted to
+				// be complete, so nothing is held through it.
+				st.remove()
+				return nil, nil, append(errs, "scratch store unusable: "+err.Error()), true
+			case err != nil:
+				errs = append(errs, unreachableText(a.pr, fmt.Errorf("fetching its history: %v", err)))
+			}
 		}
 	}
 	if !keep || len(errs) > 0 || ctx.Err() != nil {
@@ -178,22 +185,28 @@ func (e *Env) withContentStore(ctx context.Context, answers []proofAnswer, wants
 	cst := sh.reuse()
 	kept := cst != nil
 	if !kept {
-		var err error
-		cst, err = e.newStoreAs("shared-")
-		if err != nil {
-			*errs = append(*errs, "scratch store unusable: "+err.Error())
-			return true
-		}
 		var fetchErrs []string
-		for i, a := range answers {
-			err := cst.fetch(ctx, a.pr.url, wants[i])
-			switch {
-			case errors.Is(err, errStoreCap):
-				cst.remove()
+		// A store of its own, never the ancestry one: a commit that lacks its
+		// trees, named to the remote as already here, would make it leave
+		// them out.
+		cst = e.seededStore(ctx, "shared-", parts, false)
+		if cst == nil {
+			var err error
+			cst, err = e.newStoreAs("shared-")
+			if err != nil {
 				*errs = append(*errs, "scratch store unusable: "+err.Error())
 				return true
-			case err != nil:
-				fetchErrs = append(fetchErrs, unreachableText(a.pr, fmt.Errorf("fetching its default branch: %v", err)))
+			}
+			for i, a := range answers {
+				err := cst.fetch(ctx, a.pr.url, wants[i])
+				switch {
+				case errors.Is(err, errStoreCap):
+					cst.remove()
+					*errs = append(*errs, "scratch store unusable: "+err.Error())
+					return true
+				case err != nil:
+					fetchErrs = append(fetchErrs, unreachableText(a.pr, fmt.Errorf("fetching its default branch: %v", err)))
+				}
 			}
 		}
 		*errs = append(*errs, fetchErrs...)
