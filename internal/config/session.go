@@ -504,9 +504,11 @@ const DefaultOnReapTimeout = 10 * time.Second
 // session it removes.
 //
 // Command runs under sh -c from the workspace root with a fixed environment:
-// PATH, HOME, NIWA_REAP_KEY, NIWA_SESSION_ID, NIWA_INSTANCE_PATH, each name in
-// Env that is set in niwa's environment, and each name in Secrets that
-// resolves. Env is the command's own list. It reaches only the command's
+// PATH, HOME, NIWA_REAP_KEY, NIWA_SESSION_ID, NIWA_INSTANCE_PATH, the names in
+// Env, and each name in Secrets that resolves. Env is the command's own list of
+// settings. They come all from what the workspace's configuration gives a session
+// or all from niwa's environment, and the command isn't started when niwa can't
+// tell which (removalpass's chooseSettings). It reaches only the command's
 // process environment, never a command line, so a name may appear here and in
 // [session.dispatch_env] too; it gets the same load-time refusals all the
 // same.
@@ -557,11 +559,11 @@ const DefaultBeforeRemoveTimeout = 10 * time.Second
 //
 // Command runs under sh -c from the workspace root with stdin empty and a
 // fixed environment: PATH, HOME, NIWA_REMOVE_PATH, NIWA_REMOVE_STEP,
-// NIWA_SESSION_IDS, NIWA_REMOVE_SESSIONS_ENDED, each name in Env that is set
-// in niwa's environment, and each name in Secrets, resolved as for
-// [session.on_reap]. Unlike that command, this one is not started when a name
-// in Secrets has no value: it couldn't answer without it, and its failure would
-// read as a decision, so the path is kept as could-not-check instead.
+// NIWA_SESSION_IDS, NIWA_REMOVE_SESSIONS_ENDED, the names in Env and each name
+// in Secrets, both as for [session.on_reap]. Unlike that command, this one is
+// not started when a name in Secrets has no value: it couldn't answer without
+// it, and its failure would read as a decision, so the path is kept as
+// could-not-check instead.
 // NIWA_REMOVE_SESSIONS_ENDED is "1" only when a reap
 // found every session mapped to the path gone, or a retire, cleanup, destroy
 // or reset found each one stopped or gone with no process left there, and empty
