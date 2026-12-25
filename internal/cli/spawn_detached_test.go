@@ -135,6 +135,10 @@ func TestDispatchHandsTheSessionToTheWatcher(t *testing.T) {
 	chdir(t, root)
 	f := installDispatchFakes(t, root)
 	dispatchDetach = true
+	// The fakes keep Claude Code's folder outside this home.
+	if err := observe.WriteWatcherFolders(home, nil); err != nil {
+		t.Fatal(err)
+	}
 
 	_, stderr, err := runDispatchCmd(t, "do a thing")
 	if err != nil {
@@ -206,6 +210,10 @@ func TestDispatchSucceedsWhenTheWatcherDoesnt(t *testing.T) {
 	for name, setup := range map[string]func(t *testing.T, home string){
 		"the spawn fails": func(t *testing.T, home string) {
 			stubSpawn(t, func(string) error { return errors.New("exec format error\nand a second line") })
+			// The fakes keep Claude Code's folder outside this home.
+			if err := observe.WriteWatcherFolders(home, nil); err != nil {
+				t.Fatal(err)
+			}
 		},
 		"the observer directory is a file": func(t *testing.T, home string) {
 			if err := os.MkdirAll(filepath.Join(home, ".niwa"), 0o700); err != nil {
