@@ -3036,7 +3036,8 @@ Anything niwa can't be sure of is the second kind. That includes:
   table, a per-repo or instance table, an env file, or the host-local tables;
 - a workspace niwa's `config.toml` has no entry for. `niwa init` adds one, so
   its absence usually means the command runs with another `XDG_CONFIG_HOME` than
-  the shell the workspace was set up in.
+  the shell the workspace was set up in. An entry of the same name for another
+  directory counts as none.
 
 A vault that doesn't answer matters only for the names a layer refers to it. A
 name nothing refers to it is still one this machine gives no value.
@@ -3075,8 +3076,8 @@ lists is asked by each.
 `on_reap` runs without a missing name from either list, whatever the reason. A
 name on its `optional_secrets` only gets the wording above.
 
-Older versions of niwa, v0.70.0 and before, don't know `optional_secrets`. They
-warn about an unknown config field (`unknown config field:
+Versions of niwa from before `optional_secrets`, v0.69.0 among them, don't know
+the list. They warn about an unknown config field (`unknown config field:
 session.before_remove.optional_secrets`), the rest of the table still works, and
 the command runs without the key even on a machine that has its value. So move a
 key from `secrets` to `optional_secrets` only once every machine that removes

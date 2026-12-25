@@ -52,14 +52,19 @@ func hookSecretsRequest(workspaceRoot string, cfg *config.WorkspaceConfig, names
 // for the workspace that niwa can't find from here, or nil. niwa registers a
 // workspace when it sets it up, so one the registry doesn't know was set up
 // with another configuration, as when XDG_CONFIG_HOME differs between a shell
-// and a timer.
+// and a timer. The registry goes by name, so another workspace of the same name
+// can have taken this one's entry, and its source says nothing about this one.
 func unseenLayers(workspaceRoot string, cfg *config.WorkspaceConfig, gc *config.GlobalConfig, personalDir string) error {
 	name, err := ResolveEffectiveWorkspaceName(workspaceRoot, cfg)
 	if err != nil {
 		return err
 	}
-	if gc.LookupWorkspace(name) == nil {
+	entry := gc.LookupWorkspace(name)
+	if entry == nil {
 		return fmt.Errorf("niwa's own configuration (%s) has no entry for this workspace", machineConfigName())
+	}
+	if !sameDir(entry.Root, workspaceRoot) {
+		return fmt.Errorf("the entry for this workspace's name in niwa's own configuration (%s) is for another directory", machineConfigName())
 	}
 	if gc.GlobalConfig.Repo != "" && personalDir != "" {
 		if _, err := os.Stat(personalDir); err != nil {
@@ -67,6 +72,14 @@ func unseenLayers(workspaceRoot string, cfg *config.WorkspaceConfig, gc *config.
 		}
 	}
 	return nil
+}
+
+// sameDir reports whether both paths are one directory. Paths it can't look at
+// aren't.
+func sameDir(a, b string) bool {
+	ia, erra := os.Stat(a)
+	ib, errb := os.Stat(b)
+	return erra == nil && errb == nil && os.SameFile(ia, ib)
 }
 
 // personalConfigDir is the personal config directory the workspace at

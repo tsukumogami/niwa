@@ -291,6 +291,9 @@ func TestRemovalGateKeepsWhenTheMachinesConfigIsUnclear(t *testing.T) {
 			return probeEntry("test-ws", root) + "\n[env]\nunset = [\"SPARE_KEY\"]\n[env.vars]\nSPARE_KEY = \"x\"\n"
 		}},
 		{"workspace unknown", "has no entry for this workspace", func(string) string { return "" }},
+		// Another workspace of the same name took the entry, so the source it
+		// gives, or gives none of, isn't this workspace's.
+		{"entry of another root", "is for another directory", func(string) string { return probeEntry("test-ws", t.TempDir()) }},
 		{"personal config gone", "the personal config registered on this machine could not be looked at", func(root string) string {
 			return probeEntry("test-ws", root) + "\n[global_config]\nrepo = \"myorg/dot-niwa\"\n"
 		}},

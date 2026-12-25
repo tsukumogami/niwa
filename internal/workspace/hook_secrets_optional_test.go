@@ -98,6 +98,22 @@ func TestOptionalSecretWithASourceIsNeverAbsent(t *testing.T) {
 	}
 }
 
+// A refusal ends the read of its whole layer, and takes the other optional
+// names there with it. That isn't a finding about them.
+func TestOptionalSecretIsNotAbsentWhenAnotherKeyStoppedTheLayer(t *testing.T) {
+	decls := strings.Replace(optionalRef, "OPT_KEY = \"vault://opt/o\"\n", "OPT_KEY = \"vault://opt/o\"\nREFUSED_KEY = \"vault://opt/r\"\n", 1)
+	opt := projectAnswer{values: map[string]string{"o": "fake-value-o"}, errs: map[string]error{"r": refusedAccess()}}
+	req := optionalRequest(t, projectVault{"team": teamAnswers, "opt": opt}, decls)
+	req.Optional = []string{"OPT_KEY", "REFUSED_KEY"}
+	h := ResolveHookSecrets(context.Background(), req)
+	if len(h.Absent) != 0 || !slices.Equal(h.Missing, req.Optional) {
+		t.Fatalf("missing = %v and absent = %v, want both optional names missing", h.Missing, h.Absent)
+	}
+	if got, want := h.Describe([]string{"OPT_KEY"}), "OPT_KEY ("+string(CauseSecretStopped)+")"; got != want {
+		t.Errorf("described as %q, want %q", got, want)
+	}
+}
+
 // With no time left at all there is no finding, so nothing is absent.
 func TestOptionalSecretIsNotAbsentWhenTimeRunsOut(t *testing.T) {
 	req := optionalRequest(t, projectVault{"team": teamAnswers}, optionalDecls)
@@ -113,6 +129,9 @@ func TestOptionalSecretIsNotAbsentWhenTimeRunsOut(t *testing.T) {
 	h := ResolveHookSecrets(context.Background(), req)
 	if len(h.Absent) != 0 || !slices.Equal(h.Missing, []string{"A_KEY", "OPT_KEY"}) {
 		t.Errorf("missing = %v and absent = %v, want both names missing", h.Missing, h.Absent)
+	}
+	if got, want := h.Describe([]string{"OPT_KEY"}), "OPT_KEY ("+string(CauseSecretAbandoned)+")"; got != want {
+		t.Errorf("described as %q, want %q", got, want)
 	}
 }
 
