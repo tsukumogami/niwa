@@ -724,7 +724,8 @@ and sessions removed, in every instance. The refusal says so.
 Those comparisons don't see a repository cloned into a directory that git
 already ignored, or a file written under the instance's own `.niwa/`. And
 work that arrives in the moment between a comparison and the removal it
-guards is lost.
+guards is lost. The [last look](#work-that-arrives-during-a-removal) that
+removing one instance takes isn't part of `--workspace`.
 
 The on-reap commands run once the instances are gone. A new directory found in
 the root before they run keeps the root, at a removed instance's path too.
@@ -1699,7 +1700,9 @@ can still keep the unit runs before anything is removed: the reads of each
 worktree inside the instance, `PrepareDestroy` on the instance's own path, a
 last read of each worktree's repository configuration, and one last listing of
 Claude Code's sessions. The pass then flips the instance's marker to removing
-and reads again what it read before: a unit any of those keeps has its marker
+and reads again what it read before, and last looks at the whole instance for
+[work that arrived during the pass](#work-that-arrives-during-a-removal). A
+unit any of those keeps has its marker
 put back to ready with nothing removed: no worktree and no on-reap run. Only
 then are the worktrees removed in place, and each clone and entry moved into
 `.niwa/removing/` and deleted from there. The on-reap command runs last, once
@@ -1739,10 +1742,11 @@ A reap of a unit marked over runs `claude rm` too, once for each of the unit's
 stopped sessions. It judges the job directory of every session mapped to the
 instance before it removes anything, and work in any of them keeps the whole
 unit. The kept line names the session and the directory. The reap judges the
-directories again right before its first removal, so these keep the unit too:
+instance and the directories again right before its first removal, so these keep
+the unit too:
 
-- Work put in a job directory during the pass, while the before_remove command
-  ran, say.
+- Work put in the instance or in a job directory during the pass, while the
+  before_remove command ran, say.
 - A session it is about to remove whose directory it hadn't judged: one mapped
   during the pass, or whose mapping couldn't be read when the unit was judged.
 - A jobs root that can't be listed, or two directories that match one session.
@@ -1933,6 +1937,53 @@ warnings.
 > accepts. If this ever bites you, re-run the session's work in a fresh dispatch; a
 > longer-lived safety-net TTL for genuinely abandoned instances is a possible future
 > addition.
+
+### Work that arrives during a removal
+
+A removal judges an instance and deletes it a little later, and the
+before_remove command can run in between. So niwa looks at the whole instance
+once more, as the last thing before its first deletion and with the marker
+already reading `removing`. It runs the same checks as the judgment and keeps
+the instance for whatever they didn't find the first time:
+
+- a file outside every repository, or one in a new folder;
+- a new repository, judged like the others, so one whose commits are all on its
+  remote doesn't keep anything;
+- a change in a repository that was there and that the judgment could read.
+
+The kept line or the refusal names it, for example `changed during the pass:
+loose.txt`. A look that can't finish keeps the instance as "could not check".
+Either way the marker goes back to what it was, and the next removal judges the
+instance from the start. What niwa writes in the instance itself never counts.
+A file the before_remove command leaves there does.
+
+`niwa reap`, `niwa retire`, the pass `niwa dispatch` and `niwa create` run, `niwa
+cleanup`, `niwa destroy` of one instance and an unforced `niwa reset` all do
+this. Two flags change what a find does:
+
+- `niwa destroy --force` still removes the instance, and lists and records what
+  arrived, or couldn't be read, with the rest of what it waives.
+- `niwa cleanup --discard-unpushed` refuses once and names only what arrived,
+  since nobody had seen it when the flag was given. Run again, the same command
+  deletes that too.
+
+In `cleanup`, `destroy` and `reset` the look is for the instance only, not for
+what is new in a session's job directory.
+
+`niwa destroy --workspace`, the removal of a single worktree and the review
+instances `niwa watch` removes itself don't take this look. Neither does
+`niwa reset --force`: it deletes the instance without checking for work, before
+or after, and without listing what it deletes.
+
+Work can still be lost when it arrives in a place that has already been read for
+the last time, while the rest of the look runs, or after the look: while niwa
+writes the removal record, removes the sessions and the linked worktrees, and
+moves each clone and folder into `.niwa/removing/`.
+
+After either flag has waived something, the look misses a little more, since it
+compares what it finds by name. It doesn't notice a waived file whose content
+changed, a new file in a folder that was waived whole, or a change in a
+repository that couldn't be read and was waived for that.
 
 ### How paths are matched
 
@@ -2403,6 +2454,10 @@ force flag and stops no process. Then it prints one of:
   further check
 - `niwa: retired <name> (marked by <who>); kept by a disagreement: <step>
   refused: <message>`
+- `niwa: retired <name> (marked by <who>); kept: <reason>` when a step after the
+  checks kept it, such as the last look for
+  [work that arrived meanwhile](#work-that-arrives-during-a-removal), with
+  `could not check:` before the reason when that step couldn't finish
 
 `<who>` is `a person` or `agent <session id>`.
 
