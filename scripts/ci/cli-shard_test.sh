@@ -183,6 +183,7 @@ cat > "$work/bad" <<'PINS'
 1 0 TestD
 0 0 TestD
 0 TestE
+0 0 TestF extra
 PINS
 run_both "$work/list" "$work/bad"
 if check_partition "bad lines" "$work/list" &&
@@ -191,7 +192,8 @@ if check_partition "bad lines" "$work/list" &&
   expect_err "bad lines" "line 3 of the pinned list is not" &&
   expect_err "bad lines" "line 4 of the pinned list is not" &&
   expect_err "bad lines" "TestD is pinned twice; line 6 skipped" &&
-  expect_err "bad lines" "line 7 of the pinned list is not"; then
+  expect_err "bad lines" "line 7 of the pinned list is not" &&
+  expect_err "bad lines" "line 8 of the pinned list is not"; then
   if ! grep -qx TestD "$work/s1"; then
     fail "bad lines: TestD is not in shard 1, where its first line put it"
   else

@@ -32,12 +32,12 @@
 # part that passed, the tests that finished are compared with that file, and a
 # difference fails the part.
 #
-# A change to docs/ alone runs only the tests in cli-docs-tests.txt locally
+# Of this package, a change to docs/ alone runs only cli-docs-tests.txt locally
 # (docs-cli-scan in the verification map), so that list has to hold every test
 # that reads there. A third whose tests used a file below docs/ fails, with the
 # file named. Go's test log shows it: what the test process itself opened or
-# asked about. It doesn't show what a program the tests start reads, nor which
-# test it was.
+# asked about while its tests ran. It doesn't show what a program the tests
+# start reads, what is read before the tests run, nor which test it was.
 #
 # All five run even when one fails; the script then exits 1 at the end. The
 # last lines give each run's result, how long it took, and the time of its
@@ -50,6 +50,12 @@
 # The cost is that a part's output comes only once its go test exits, and
 # holds the failed and unfinished tests' output, not a passing test's. Plain go
 # test holds a passing package's output back too.
+#
+# The thirds run side by side from eight processors because that's what was
+# measured: on eight cores, in one run each, internal/cli took 428 seconds in
+# three parts at once and 936 in one piece. Fewer wasn't tried, and a part that
+# shares its processors comes closer to its limit. macOS keeps two halves, since
+# each is a job of its own there.
 #
 # The local race check gives the whole script 2700 seconds (timeout_secs in the
 # verification map). Measured on 25 December 2026, on six cores with the three
@@ -99,6 +105,10 @@ for half in 1 2; do
     stop "cli-shard.sh failed for macOS half $half"
 done
 
+if grep -v -x -F -f "$work/tests" "$work/tests-docs" > "$work/docs-gone"; then
+  echo "::error::unit-suite.sh: scripts/ci/cli-docs-tests.txt names tests that internal/cli doesn't have; rename or remove them there:"
+  sed 's/^/  /' "$work/docs-gone"
+fi
 whole=true
 scripts/ci/check-split.sh "packages" "$work/packages" "$work/packages-other" "$work/packages-cli" || whole=false
 scripts/ci/check-split.sh "internal/cli tests" \
@@ -218,7 +228,7 @@ report_part() {
     if ! docs_used "$work/testlog-$part" > "$work/docs-used"; then
       fault="what its tests read couldn't be told"
     elif [ -s "$work/docs-used" ]; then
-      echo "::error::unit-suite.sh: $run: a test that isn't in scripts/ci/cli-docs-tests.txt uses these files below docs/; add it there:"
+      echo "::error::unit-suite.sh: $run: a test that isn't in scripts/ci/cli-docs-tests.txt uses these files below docs/; add it there. The log can't say which test it was, so search internal/cli's tests for the file:"
       sed 's/^/  /' "$work/docs-used"
       fault="a test outside cli-docs-tests.txt reads docs/"
     fi

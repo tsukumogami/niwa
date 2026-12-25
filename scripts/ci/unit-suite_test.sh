@@ -304,6 +304,7 @@ setup
 echo TestGone >> "$tree/scripts/ci/cli-docs-tests.txt"
 suite
 expect "a listed docs test that's gone fails before any test runs" 1 0 \
+  "^::error::unit-suite.sh: scripts/ci/cli-docs-tests.txt names tests that internal/cli doesn't have; rename or remove them there:\$" \
   '^::error::check-split.sh: internal/cli tests: the full list lacks these:$' '^  TestGone$' 'No test ran.$'
 
 setup

@@ -23,9 +23,9 @@ default, since halting every map edit would make the map painful to maintain. Th
     (left to hosted CI, see **Settling a timeout on hosted CI** below; the file lists the package's
     tests that read `docs/`, among them the repository scan, which reads every `.md` outside
     `docs/prds` and `docs/designs`, so a guide can fail CI that the line above passes.
-    `scripts/ci/unit-suite.sh` fails when a test that isn't listed reads a file there. Tests in
-    other packages read `docs/` too, and only the hosted job runs those for a change to `docs/`
-    alone: tsukumogami/niwa#1899)
+    `scripts/ci/unit-suite.sh` fails when another of the package's tests opens a file there itself;
+    it doesn't see what a program the test starts reads. Some other packages' tests read `docs/`
+    too, and for a change to `docs/` alone only the hosted job runs those: tsukumogami/niwa#1899)
   - `koto-tests`, described there too
   - `B=$(git merge-base origin/main HEAD) && git diff --name-only --diff-filter=ACMR "$B" -- :/docs/ | grep -vE "(^|/)(evals|tests)/fixtures/" | xargs -r shirabe validate --visibility=public` (fails when `origin/main` is missing; see below)
   - `shirabe validate --visibility=public --lifecycle . --mode=draft` (not `ready`: an in-flight `/execute` chain keeps its PLAN, which the ready posture rejects)
@@ -137,9 +137,9 @@ the others for every pull request that leaves one of the three to the hosted job
 
 1. **Search the timed-out check's log for a failure first**, since a check stopped at its limit is
    recorded as timed out even when a test in it had failed:
-   `grep -nE '^(FAIL| *--- FAIL| +suite\.go:[0-9]+: )' <log>`
-   A match is a failure, so don't settle it. The last pattern is the error godog prints under a
-   failed scenario; `--- FAIL` for one comes only when the whole suite ends. A bare `FAIL` won't do:
+   `grep -nE '^(FAIL| *--- FAIL| +suite\.go:[0-9]+: |::error::)' <log>`
+   A match is a failure, so don't settle it. `::error::` is how `scripts/ci/unit-suite.sh` reports
+   its own. The `suite.go` pattern is the error godog prints under a failed scenario; `--- FAIL` for one comes only when the whole suite ends. A bare `FAIL` won't do:
    passing `functional` logs contain it in step text. No match clears only what the log shows: the
    scenarios `functional` finished, and for `go-test-race` the packages listed and the parts of
    `internal/cli` whose tests are listed as finished: `go test` without `-v` holds a package's

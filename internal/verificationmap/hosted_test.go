@@ -101,7 +101,7 @@ const unitCommand = "scripts/ci/unit-suite.sh"
 // of all of them, nor internal/cli's flag -test.tests-from: unit-suite.sh
 // compares what a part ran with its names.
 var unitScripts = map[string]string{
-	"scripts/ci/unit-suite.sh":  "c57b00f8a77cf912b79d2950bf8c0739913451393af0087a9da3ada0f5761c7d",
+	"scripts/ci/unit-suite.sh":  "8a9a5c36f31ca1796a5d0e7a1caa07e008f669e45225620835112a97f3fa1b05",
 	"scripts/ci/check-split.sh": "7e09b7f8167fedd33af1408fc1e17ee2dbdaefb3bbbb71b316c395e7590131d6",
 	"scripts/ci/cli-shard.sh":   "3d7efde4d5ff155462c8c74c200bc81137a3bdccc76e89e1962a6858d24435a3",
 }
