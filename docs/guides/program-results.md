@@ -2661,7 +2661,7 @@ the state words `niwa retask` already prints in its refusal line, unchanged.
 | `wait-clear-failed` | retask | A follow-up named a `niwa watch` review whose koto wait couldn't be ended, or couldn't be read, before its turn; nothing was sent, and the text isn't queued |
 | `stray-session` | retask | Another session is rooted in the instance |
 | `open-elsewhere` | retask, resume | Another program has the session open; closing it in that program frees it |
-| `concurrency` | retask, resume, stop, cleanup, retire, mode set, wait set, wait clear, authority change, kept clear | Another command or program holds the instance's lock, another niwa command holds the session's state lock or its authority record's lock, or the platform has no file locking |
+| `concurrency` | retask, resume, stop, cleanup, retire, mode set, wait set, wait clear, authority change, kept clear | Another command or program holds the instance's lock, another niwa command holds the session's state lock, its authority record's lock or the kept set's lock, or the platform has no file locking. `niwa kept clear --due` also gives it when the kept set can't be read; nothing was removed |
 | `agent-unsupported` | retask, resume, stop, cleanup | The session's agent declares no way to do what was asked, or isn't one niwa knows |
 | `build-forks` | retask | The Claude Code build is too old to continue a session in place, or can't be read |
 | `stop-failed` | retask, stop | Claude Code's stop of the session failed |

@@ -228,7 +228,7 @@ var reasons = []Reason{
 	{ReasonWaitClearFailed, "A follow-up named a niwa watch review whose koto wait couldn't be ended, or couldn't be read, before its turn; nothing was sent, and the text isn't queued."},
 	{"stray-session", "Another session is rooted in the instance."},
 	{"open-elsewhere", "Another program has the session open; closing it in that program frees it."},
-	{"concurrency", "Another command or program holds the instance's lock, another niwa command holds the session's state lock or its authority record's lock, or the platform has no file locking."},
+	{"concurrency", "Another command or program holds the instance's lock, another niwa command holds the session's state lock, its authority record's lock or the kept set's lock, or the platform has no file locking. niwa kept clear --due also gives it when the kept set can't be read; nothing was removed."},
 	{"agent-unsupported", "The session's agent declares no way to do what was asked, or isn't one niwa knows."},
 	{"build-forks", "The Claude Code build is too old to continue a session in place, or can't be read."},
 	{"stop-failed", "Claude Code's stop of the session failed."},
