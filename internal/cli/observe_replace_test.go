@@ -70,6 +70,10 @@ func (f *replaceFixture) touch(t *testing.T, path string) {
 // from the version file.
 func TestANewerNiwaReplacesAnOlderWatcher(t *testing.T) {
 	f := newReplaceFixture(t, "v0.66.0", "0.59.1")
+	// With the folders recorded there's nothing more to say about them.
+	if err := observe.WriteWatcherFolders(f.home, nil); err != nil {
+		t.Fatal(err)
+	}
 	out := runRootHook(t, observeLogCmd)
 	if want := "niwa: replaced the session watcher from niwa 0.59.1 with niwa 0.66.0\n"; out != want {
 		t.Fatalf("stderr = %q, want %q", out, want)

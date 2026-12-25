@@ -19,6 +19,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/agentplan"
 	"github.com/tsukumogami/niwa/internal/authority"
 	"github.com/tsukumogami/niwa/internal/lineage"
+	"github.com/tsukumogami/niwa/internal/observe"
 	"github.com/tsukumogami/niwa/internal/promptcapture"
 )
 
@@ -348,6 +349,14 @@ func newDispatchGoldenFixture(t *testing.T, outside bool) (string, *dispatchFake
 	t.Setenv("NIWA_DISPATCH_HARNESS", "")
 	t.Setenv("NIWA_AGENT", "")
 	f := installDispatchFakes(t, root)
+	// The fakes keep niwa's and Claude Code's configuration outside the home,
+	// so a dispatch would say it started no session watcher. Record the
+	// default folders, in a home no other test shares.
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	if err := observe.WriteWatcherFolders(home, nil); err != nil {
+		t.Fatal(err)
+	}
 	stubDispatchRand(t, constByteReader(0xab))
 
 	prevSkip, prevParallel := dispatchSkipAdmission, dispatchParallel

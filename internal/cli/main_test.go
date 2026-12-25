@@ -192,10 +192,10 @@ func observerSpawnsFor(home string) int {
 var preStubPath string
 
 // preStubEnv is the process environment as runWithAgentStubs found it, before
-// it put throwaway directories in HOME, XDG_CONFIG_HOME and XDG_STATE_HOME and
-// its stubs first on PATH. Only the live probes read it: they build niwa with
-// it, so the build uses the cache the suite's own HOME hides, and tell the
-// person's home apart from their own by it.
+// it put a throwaway directory in HOME, unset XDG_CONFIG_HOME and
+// XDG_STATE_HOME, and put its stubs first on PATH. Only the live probes read
+// it: they build niwa with it, so the build uses the cache the suite's own
+// HOME hides, and tell the person's home apart from their own by it.
 var preStubEnv []string
 
 // preStubGetenv reads one variable from preStubEnv.
@@ -209,8 +209,8 @@ func preStubGetenv(key string) string {
 }
 
 // runWithAgentStubs runs the package's tests with the agent binaries stubbed
-// and fails the run if any stub was invoked. It also points XDG_STATE_HOME
-// into its temp directory, so no test writes the real secret store.
+// and fails the run if any stub was invoked. It also points HOME into its
+// temp directory, so no test writes the real secret store.
 //
 // The invocation log, not the stub's exit status, is the signal. Only a
 // backgrounded launch waits for the process and reports its exit; a foreground
@@ -260,23 +260,20 @@ func runWithAgentStubs(m *testing.M) int {
 		fmt.Fprintf(os.Stderr, "putting the koto guard on PATH: %v\n", err)
 		return 1
 	}
-	// Provisioning writes resolved vault values to the store of
-	// last-resolved values under $XDG_STATE_HOME. Point it into the stub
-	// directory so no test reaches the developer's real store.
-	if err := os.Setenv("XDG_STATE_HOME", filepath.Join(dir, "state")); err != nil {
-		fmt.Fprintf(os.Stderr, "setting XDG_STATE_HOME: %v\n", err)
+	// Some tests reach code that writes under $HOME (Claude Code's plugin
+	// directories, the store of last-resolved vault values) or niwa's config
+	// directory without setting them themselves. Give them a throwaway home,
+	// so no test writes the developer's.
+	if err := os.Setenv("HOME", filepath.Join(dir, "home")); err != nil {
+		fmt.Fprintf(os.Stderr, "setting HOME: %v\n", err)
 		return 1
 	}
-	// Some tests reach code that writes under $HOME (Claude Code's plugin
-	// directories among them) or niwa's config directory without setting
-	// them themselves. Give them throwaway ones, so no test writes the
-	// developer's home or config directory.
-	for k, v := range map[string]string{
-		"HOME":            filepath.Join(dir, "home"),
-		"XDG_CONFIG_HOME": filepath.Join(dir, "config"),
-	} {
-		if err := os.Setenv(k, v); err != nil {
-			fmt.Fprintf(os.Stderr, "setting %s: %v\n", k, err)
+	// Unset, so both follow whichever home a test sets, as they do for a
+	// person who keeps the defaults: a command with folders of its own starts
+	// no session watcher.
+	for _, k := range []string{"XDG_CONFIG_HOME", "XDG_STATE_HOME"} {
+		if err := os.Unsetenv(k); err != nil {
+			fmt.Fprintf(os.Stderr, "unsetting %s: %v\n", k, err)
 			return 1
 		}
 	}

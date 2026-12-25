@@ -97,9 +97,10 @@ func rootPersistentPreRun(cmd *cobra.Command, args []string) error {
 	home := enginebase.HomeDir()
 	// observe at-login on proves its item by the item's own check. Made here
 	// first, the check would start the watcher, or fail and hold off the next
-	// one, and the item's run would pass having done nothing.
-	if cmd != observeAtLoginOnCmd {
-		restartWatcher(cmd.ErrOrStderr(), home)
+	// one, and the item's run would pass having done nothing. observe folders
+	// set and clear change what a start goes by and then make it themselves.
+	if cmd != observeAtLoginOnCmd && cmd != observeFoldersSetCmd && cmd != observeFoldersClearCmd {
+		restartWatcher(cmd.ErrOrStderr(), home, foldersVoiceOf(cmd))
 	}
 	// After the observe run return, like the restart check: the watcher must
 	// neither read the watch records nor print into its own log.

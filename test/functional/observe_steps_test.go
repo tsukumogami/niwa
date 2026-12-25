@@ -45,6 +45,9 @@ type observeScenario struct {
 	// ntfy is the scenario's stand-in ntfy server; see
 	// observe_alert_steps_test.go.
 	ntfy *ntfyFake
+	// rememberedWatcher is the pid of the watcher a step remembered; see
+	// observe_folders_steps_test.go.
+	rememberedWatcher int
 }
 
 type observeRun struct {
