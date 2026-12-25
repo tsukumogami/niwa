@@ -3171,11 +3171,13 @@ changed source for the workspace, which keeps the path.
 
 niwa doesn't look in the source of a file that a `[files]`, `[instance.files]`
 or `[root.files]` table copies. A copy in the instance counts, as described
-below, but not one that `[root.files]` puts at the workspace root. niwa doesn't
-look either in the hook scripts under `.niwa/hooks`, in a repo's setup scripts,
-or in the state of an instance whose directory is a symbolic link. When a hook
-script exports a key for the session, list that key under `secrets`, not
-`optional_secrets`.
+below, but not one that `[root.files]` puts at the workspace root. So when a
+key's only value is in such a file, niwa sees neither source nor copy, and the
+command runs without the key. That was found by reading the code and isn't
+tested. niwa doesn't look either in the hook scripts under `.niwa/hooks`, in a
+repo's setup scripts, or in the state of an instance whose directory is a
+symbolic link. When a hook script exports a key for the session, list that key
+under `secrets`, not `optional_secrets`.
 
 For an optional key niwa also looks where the workspace was told not to. `niwa
 create` follows `--skip-global` and `--no-overlay`, but a later `niwa apply` in
