@@ -38,8 +38,13 @@ func listenLate(t *testing.T, delay time.Duration) *Listener {
 // TestPrecheckWaitsForALateCount runs the precheck's real child against a
 // target that counts the connect well after the child has exited. The target
 // works, so the precheck must pass, and leave the count at zero.
+//
+// Under -race a Go program sleeps a second at exit, which would outlast the
+// delay and hide a precheck that doesn't wait. GORACE turns that sleep off in
+// the child, and does nothing without -race.
 func TestPrecheckWaitsForALateCount(t *testing.T) {
-	r := &Run{Root: Root{Path: t.TempDir()}, Deadline: time.Now().Add(time.Minute), t: t}
+	r := &Run{Root: Root{Path: t.TempDir()}, Deadline: time.Now().Add(time.Minute), t: t,
+		Env: Env{"GORACE": "atexit_sleep_ms=0"}}
 	target := listenLate(t, time.Second)
 	r.Precheck(target)
 	if n := target.Accepts(); n != 0 {
