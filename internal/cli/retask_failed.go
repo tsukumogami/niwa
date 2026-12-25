@@ -1,0 +1,157 @@
+package cli
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+
+	"github.com/tsukumogami/niwa/internal/callerplace"
+	"github.com/tsukumogami/niwa/internal/removalpass"
+	"github.com/tsukumogami/niwa/internal/worktree"
+)
+
+// A worker whose job state reads failed. Claude Code leaves every session that
+// ran on a host this way when all of them are killed at once: listed, with no
+// process and a job entry that still holds its launch options. niwa retask
+// wakes one in place as it does a stopped worker. No wake niwa makes by itself
+// takes one.
+//
+// failed alone doesn't show that nothing runs the session, since a live one
+// can read failed too, so the wake is sent only when Claude Code's records of
+// its running processes name neither the session nor its job.
+
+// jobStateFailed is the job state Claude Code records for a job that failed.
+const jobStateFailed = "failed"
+
+// wakesFailed reports whether this run may wake a job that reads failed: only
+// the command somebody ran does.
+func (r *retaskRun) wakesFailed() bool { return r.c.Kind == retaskCallerCLI }
+
+// failedNotWoken is the detail of the refusal of a failed job for a caller
+// that doesn't wake one.
+func failedNotWoken(sessionID string) string {
+	return fmt.Sprintf("the job state of session %s doesn't read as idle", sessionID)
+}
+
+// checkFailed is the last check before the wake of a worker whose job state,
+// read just now, is state. It passes one that doesn't read failed. For one
+// that does, it refuses a caller that doesn't wake a failed job, a session a
+// running process still has, and one for which that can't be told.
+func (r *retaskRun) checkFailed(state string) (retaskResult, error) {
+	if state != jobStateFailed {
+		return r.res, nil
+	}
+	v := r.v
+	if !r.wakesFailed() {
+		return r.refuse(retaskStateUnknown, "%s%s", failedNotWoken(v.SessionID), r.stoppedSuffix())
+	}
+	// The records are beside the job entries, in the same Claude Code home.
+	pid, err := sessionRecordedProcess(filepath.Join(filepath.Dir(r.jobsDir), "sessions"), v.ShortID, v.SessionID, v.running())
+	if err != nil {
+		return r.refuse(retaskStateUnknown, "the job state of session %s reads failed, and retask can't tell whether a process of it is still running: %v; a wake would start a copy of a running session, so retask didn't wake it%s", v.SessionID, err, r.stoppedSuffix())
+	}
+	if pid > 0 {
+		return r.refuse(retaskStateUnknown, "the job state of session %s reads failed, but Claude Code's records show process %d still running it; a wake would start a copy, so retask didn't wake it%s", v.SessionID, pid, r.stoppedSuffix())
+	}
+	return r.res, nil
+}
+
+// sessionRecordedProcess is the pid of a running process whose record under
+// sessionsDir names one of sessionIDs or the job shortID, and 0 when no
+// record of a running process does. An error means it can't be told: the
+// directory can't be read, or a running process's record can't. Its text names
+// no path.
+//
+// It sees only what Claude Code recorded there. A process with no record isn't
+// seen.
+func sessionRecordedProcess(sessionsDir, shortID string, sessionIDs ...string) (int, error) {
+	entries, err := os.ReadDir(sessionsDir)
+	if err != nil {
+		return 0, errors.New("the directory Claude Code records its running processes in can't be read")
+	}
+	for _, e := range entries {
+		name, ok := strings.CutSuffix(e.Name(), ".json")
+		if !ok {
+			continue
+		}
+		pid, err := strconv.Atoi(name)
+		if err != nil || pid <= 0 || strconv.Itoa(pid) != name || !worktree.IsProcessAlive(pid) {
+			continue
+		}
+		rec, err := callerplace.ReadProcessRecord(sessionsDir, pid)
+		if err != nil {
+			return 0, fmt.Errorf("Claude Code's record of process %d can't be read", pid)
+		}
+		if rec.JobID == shortID {
+			return pid, nil
+		}
+		for _, id := range sessionIDs {
+			if rec.SessionID == id {
+				return pid, nil
+			}
+		}
+	}
+	return 0, nil
+}
+
+// retaskWouldTake is nil when niwa retask would wake the stopped worker t
+// names, listed in rows, and otherwise retask's refusal. It runs the checks
+// retask makes before it wakes a stopped worker, in retask's order, and each
+// of them only reads. The caller holds the instance's lock.
+func retaskWouldTake(ctx context.Context, t workerTarget, arg string, rows []removalpass.ClaudeSessionRow) error {
+	v, err := retaskViewFor(t, arg)
+	if err != nil {
+		return err
+	}
+	// Interrupt, so a worker that reads busy with no process is refused for
+	// that and not told to pass the flag, which wouldn't help it.
+	r := &retaskRun{ctx: ctx, v: v, c: retaskCaller{Kind: retaskCallerCLI, Interrupt: true}, target: arg}
+	if _, err := r.rereadUnderLock(); err != nil {
+		return err
+	}
+	if _, err := r.checkHold(false); err != nil {
+		return err
+	}
+	if _, err := r.checkBuild(); err != nil {
+		return err
+	}
+	snap, _, err := r.classify(rows)
+	if err != nil {
+		return err
+	}
+	if _, err := r.checkOptionsAndPolicy(&snap); err != nil {
+		return err
+	}
+	if _, err := r.checkSavedModel(snap.Options); err != nil {
+		return err
+	}
+	js, err := readJobStateChecked(r.jobsDir, v.SessionID)
+	if err != nil {
+		_, err = r.refuse(retaskStateUnknown, "the job state of session %s can't be used: %v", v.SessionID, err)
+		return err
+	}
+	_, err = r.checkFailed(js.State)
+	return err
+}
+
+// resumeNorRetask is resume's refusal of a stopped worker whose job entry is
+// still listed and that niwa retask refuses too, with refusal. It carries
+// retask's reason and sends nobody to retask.
+func resumeNorRetask(arg, sessionID string, refusal error) error {
+	text := func(why string) string {
+		return fmt.Sprintf("Claude Code still lists the job entry of session %s, which is stopped, and a resume would start a copy of it. niwa retask doesn't take the session as it is now either: %s", sessionID, why)
+	}
+	out := &workerRefusal{Verb: verbResume, Target: arg, Detail: text(refusal.Error())}
+	var wr *workerRefusal
+	if errors.As(refusal, &wr) {
+		out.Detail = text(wr.Detail)
+		if wr.DocDetail != "" {
+			out.DocDetail = text(wr.DocDetail)
+		}
+	}
+	return out
+}

@@ -3633,11 +3633,16 @@ instance is gone. A worker whose instance is there and whose job entry is
 still listed belongs to [`niwa retask`](#niwa-retask): Claude Code keeps a
 stopped background session's launch options with its job and starts a copy
 when a resume passes flags of its own, so resume refuses such a worker
-instead of starting a copy, and names `niwa retask`. A worker that is still
+instead of starting a copy, and names `niwa retask`. It names it only when
+retask would take the worker as it is then: resume runs the checks retask
+makes before it wakes a stopped worker, and when one of them refuses, the
+refusal gives retask's reason instead. A worker that is still
 running is refused too, with a pointer to `niwa retask` once its turn ends
 and to `niwa sessions <target> --last-message`, which prints what it said
-last. One that another program has open is refused `open-elsewhere`; close it
-in that program, then resume again.
+last. When a running worker's job state isn't one retask acts on, `failed`
+for one, the refusal says so and points to the last message alone. One that
+another program has open is refused `open-elsewhere`; close it in that
+program, then resume again.
 
 A resume that worked, with a prompt or without, ends a `niwa stop` of the
 worker, so niwa may wake it by itself again (see [What a niwa stop
@@ -3944,7 +3949,26 @@ its answer. Retask then prints an `open ask:` line, and `--json` reports
 `open_ask: true`, without the question's text. A worker that reads busy with
 no live process is woken the same way when it has a stop note, left by an
 earlier retask's own stop or by `niwa stop`, with or without `--interrupt`;
-without a stop note it is still refused. Under the instance's lock, it:
+without a stop note it is still refused.
+
+A worker whose job state reads `failed` and that has no live process is woken
+in place too, whatever its last turn was doing. That is what a crash of the
+host leaves: every session that ran there is still listed, with its job entry
+and saved options, and reads `failed`. Only a `niwa retask` somebody runs wakes
+such a worker. The wakes niwa makes by itself (the session watcher's, `niwa
+wake`'s and a `niwa watch` review's among them) leave it alone.
+
+`failed` alone doesn't show that nothing runs the session, since a live one can
+read `failed` as well. So right before that wake, retask reads the record
+Claude Code keeps for each of its processes, in `sessions/` beside its `jobs/`
+directory. When the record of a running process names the session or its short
+id, retask refuses with `state-unknown`. It refuses the same way when it can't
+tell: that directory isn't there or can't be read, or the record of a running
+process can't be read. The check sees what those records hold at that moment
+and nothing else. It doesn't see a process that has no record there, or one
+that starts afterwards.
+
+Under the instance's lock, retask:
 
 1. checks the Claude Code build with `claude --version` (2.1.314 or later);
 2. reads the worker's row in `claude agents --json --all`, its job state and
@@ -3975,8 +3999,10 @@ without a stop note it is still refused. Under the instance's lock, it:
    id. The wake's environment carries `ANTHROPIC_MODEL` set to the saved `--model`, over any
    value in your own environment. The task is your
    prompt, with the block that names the declined calls in front of it when
-   there were any. When the wake doesn't start in the worktree the worker was
-   in, that is, when the transcript's last line records a directory inside a
+   there were any. For a worker whose job state reads `failed`, retask looks
+   for a running process of the session first (above). When the wake doesn't
+   start in the worktree the worker was in, that is, when the transcript's
+   last line records a directory inside a
    niwa worktree of this instance, one with an active record under
    `.niwa/sessions/`, and the wake starts outside it, a line in front of the
    task names that worktree and says to run commands there with
@@ -4061,6 +4087,11 @@ That check is niwa's: `claude rm` itself removes such a job, so the
 `claude stop` and `claude rm` lines the `copy-left` error prints work as
 they are. niwa doesn't look for unsaved work in a directory this check
 refused, so look there yourself before you remove the job.
+
+Retask never removes a copy that is listed under the worker's own short id.
+`claude stop` and `claude rm` take a short id, so what they acted on could be
+the worker's own job. It leaves both alone and refuses with `copy-left`, and
+the error names the session id the copy runs under.
 
 `claude rm` deletes the copy's job directory, and a copy may have worked
 there. So once the copy is stopped and its process has exited, retask judges
@@ -4422,7 +4453,7 @@ so a script can act on them.
 | `hooks-missing` | The wake would start in a directory where the PreToolUse hooks your configuration declares aren't all in force, or where its settings can't be read to tell ([the hooks that have to be there](#the-hooks-that-have-to-be-there)). The error names the directory and what is missing. | Run the command the error gives, which for a worktree niwa made is `cd <instance> && niwa worktree apply <id>`, then retask again. Where the error gives none, dispatch again. |
 | `dir-not-trusted` | The wake would start in a directory, such as a worktree, that Claude Code's user configuration doesn't trust, so Claude Code wouldn't start it ([the trust a start in a worktree needs](#the-trust-a-start-in-a-worktree-needs)). The error names the directory. | Open Claude Code once in that directory and accept its trust prompt, or turn on `trust_instances` and run `niwa apply` in the instance where the error offers it, then retask again. |
 | `job-entry-gone` | Claude Code no longer lists the session. | `niwa resume <target> <prompt>`. |
-| `state-unknown` | The listing and the job state don't agree, or don't read as a state retask acts on, or the worker changed while retask was checking it. | Check `niwa sessions <target>`. |
+| `state-unknown` | The listing and the job state don't agree, or don't read as a state retask acts on, or the worker changed while retask was checking it. Also a job state that reads `failed` while a process of the session still runs, or when retask can't tell. | Check `niwa sessions <target>`. |
 | `held-for-person` | The worker set a hold with `niwa wait set`; the error quotes the reason and its age. | `niwa wait clear --session <session id>` from a terminal, or the worker's own `niwa wait clear` for a hold it set in its own turn, or a person answers in the session itself. |
 | `hold-unreadable` | The worker has a hold record that is there but can't be read, so retask can't tell whether it asked not to be woken; the error names the record's path. | `niwa wait clear --session <session id>` from a terminal, which removes an unreadable hold too. |
 | `busy` | The worker is in the middle of a turn. | Retry once it's idle, or, when the turn is stuck, `niwa retask --interrupt <target> <prompt>`. |
@@ -4436,7 +4467,7 @@ so a script can act on them.
 | `stop-failed` | Claude Code's stop of the session failed. | Retry `niwa retask`. |
 | `settle-timeout` | The listing still showed a process, the job state didn't read `done` or `stopped`, or the worker's own process hadn't exited, within the bound, so retask didn't wake the worker. | Retry `niwa retask`. |
 | `copy-started` | Claude Code started a copy instead of continuing the session; retask removed the copy, and the worker itself is left stopped. | `niwa retask <target> <prompt>` wakes it in place; if copies keep starting, use the escape below. |
-| `copy-left` | A copy started and retask couldn't remove it; the error says why and prints the copy's short id. No niwa command reaches a copy, which has no session record. | A person stops and removes the copy in Claude Code, then retries. |
+| `copy-left` | A copy started and retask couldn't remove it, or left it because it is listed under the worker's own short id; the error says why and names the copy. No niwa command reaches a copy, which has no session record. | A person stops and removes the copy in Claude Code, then retries. For a copy under the worker's own short id, a person looks at both sessions in Claude Code first, since a removal by short id could take the worker's. |
 | `copy-kept` | A copy started, and retask stopped it and left it in place, because its job directory, which the removal would delete, holds unsaved work or couldn't be checked for it. The error names the copy's short id, the directory and what is in it. The worker itself is left stopped. | Commit and push the work, or copy it elsewhere. Then a person removes the copy in Claude Code, and the next `niwa retask` wakes the worker in place. |
 | `wake-unconfirmed` | The wake ran but the listing never showed the same session running. | Check `niwa sessions <target> --last-message`. |
 | `woke-with-drift` | The wake continued the same session, but the options Claude Code saved for it afterwards differ from the launch record in the permission mode, settings or plugin directories; retask stopped it again. | Dispatch again. |

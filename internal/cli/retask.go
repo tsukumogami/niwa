@@ -64,7 +64,10 @@ Retask owns a worker whose instance is there and whose job entry Claude Code
 still lists, whether it is live and idle or stopped. A stopped worker is woken
 in place, with no stop: one niwa stop or an earlier retask left stopped, and
 one that stopped with a question it asked in its last turn, which the prompt
-then answers (--json reports open_ask, never the question). It writes a stop
+then answers (--json reports open_ask, never the question). So is one whose job
+state reads failed, as a crash of the host leaves it, when Claude Code's records
+of its processes show none still running the session; retask refuses it when it
+can't tell. It writes a stop
 note under .niwa-launch/stop-notes/ naming the tool calls left unanswered,
 stops a live worker, waits until Claude Code shows the stop settled (the
 listing shows no process and the job state reads done or stopped), and wakes
@@ -1052,7 +1055,8 @@ type retaskRun struct {
 //     on, which only the result reports: neither read refuses anything;
 //  7. re-read the listing and the job state, check a launch record's
 //     environment again now the worker can't write its instance
-//     (checkRecordedEnvironmentDirs), and snapshot the sessions
+//     (checkRecordedEnvironmentDirs), for a job that reads failed look for a
+//     process still running the session (checkFailed), and snapshot the sessions
 //     rooted at the instance, run PreDeliver, then append the wake's entry
 //     to the session-state ledger (retask, watch-continue or observe),
 //     refusing with concurrency when the state lock isn't taken in time;
@@ -1739,7 +1743,10 @@ func (r *retaskRun) classify(rows []removalpass.ClaudeSessionRow) (workerSnapsho
 	// A job Claude Code recorded stopped, with no live process, is a worker
 	// stopped in place: niwa stop's, a copy-started refusal's, or one
 	// stopped at its prompt. Nothing about a person being asked refuses it.
-	stopped := obs.JobStopped && !obs.LiveProcess
+	// A job it recorded failed, with none, is what a crash of the host leaves,
+	// and only niwa retask itself wakes one (retask_failed.go).
+	failed := obs.JobFailed && !obs.LiveProcess
+	stopped := (obs.JobStopped || failed && r.wakesFailed()) && !obs.LiveProcess
 
 	// The transcript's open calls before any stop: label evidence, and the
 	// way an open AskUserQuestion or ExitPlanMode call shows a live worker is
@@ -1753,6 +1760,11 @@ func (r *retaskRun) classify(rows []removalpass.ClaudeSessionRow) (workerSnapsho
 	}
 
 	waiting, busy := turnOf(obs, r.pending)
+	if failed && r.wakesFailed() {
+		// The job state still says what the crash interrupted, and no process
+		// is left to be doing it.
+		busy = false
+	}
 	r.waitingPrior = stopPriorAwaitingInput
 	if obs.Activity == activityAttached {
 		r.waitingPrior = stopPriorAttached
@@ -1792,6 +1804,10 @@ func (r *retaskRun) classify(rows []removalpass.ClaudeSessionRow) (workerSnapsho
 		snap.State = liveIdle
 	default:
 		snap.State = stoppedWithEntry
+	}
+
+	if failed && snap.State == stoppedWithEntry && !r.wakesFailed() {
+		return fail(retaskStateUnknown, "%s", failedNotWoken(v.SessionID))
 	}
 
 	if len(obs.Strays) > 0 {
@@ -1941,8 +1957,8 @@ func (r *retaskRun) waitJobSettled() (string, bool) {
 
 // finalReread is step 7: no other program has the session open, the worker is
 // still listed and stopped, nothing else is rooted at the instance, and its
-// job state is there. It returns the session ids rooted at the instance just
-// before the wake.
+// job state is there and, when it reads failed, checkFailed lets the wake go
+// on. It returns the session ids rooted at the instance just before the wake.
 func (r *retaskRun) finalReread() (map[string]bool, retaskResult, error) {
 	v := r.v
 	fail := func(state, format string, args ...any) (map[string]bool, retaskResult, error) {
@@ -1966,7 +1982,8 @@ func (r *retaskRun) finalReread() (map[string]bool, retaskResult, error) {
 	if strays := removalpass.SessionsRootedAtInstance(rows, v.InstancePath, v.running()); len(strays) > 0 {
 		return fail(retaskStraySession, "%s; retask doesn't act on an instance holding a session it didn't dispatch, and leaves that session alone%s", strayNames(strays), r.stoppedSuffix())
 	}
-	if _, err := readJobStateChecked(r.jobsDir, v.SessionID); err != nil {
+	js, err := readJobStateChecked(r.jobsDir, v.SessionID)
+	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
 			return fail(retaskJobEntryGone, "the job entry of session %s is gone; niwa resume %s <prompt> brings it back", v.SessionID, shellToken(r.target))
 		}
@@ -1984,6 +2001,11 @@ func (r *retaskRun) finalReread() (map[string]bool, retaskResult, error) {
 			res, ferr := r.fail(err)
 			return nil, res, ferr
 		}
+	}
+	// Last, so the look for a running process is as close to the wake as it
+	// can be.
+	if res, err := r.checkFailed(js.State); err != nil {
+		return nil, res, err
 	}
 	before := map[string]bool{v.SessionID: true, v.running(): true}
 	for _, x := range removalpass.SessionsRootedAtInstance(rows, v.InstancePath, "") {

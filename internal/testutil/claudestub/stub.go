@@ -345,6 +345,28 @@ func (s *Stub) SetWaitingOn(short, waitingFor string) error {
 	return s.WriteJobState(short, doc)
 }
 
+// SetFailed leaves a session as a crash of its host does: no process, and a
+// job state that reads failed over whatever the worker was doing.
+func (s *Stub) SetFailed(short string) error {
+	if err := s.SetAlive(short, false, ""); err != nil {
+		return err
+	}
+	if err := os.WriteFile(filepath.Join(s.State, "sessions", short, "state"), []byte("failed"), 0o644); err != nil {
+		return err
+	}
+	// Under the fixture home, as in WriteJobState.
+	data, err := os.ReadFile(filepath.Join(s.Home, ".claude", "jobs", short, "state.json"))
+	if err != nil {
+		return err
+	}
+	var doc map[string]any
+	if err := json.Unmarshal(data, &doc); err != nil {
+		return err
+	}
+	doc["state"] = "failed"
+	return s.WriteJobState(short, doc)
+}
+
 // holdLoop is the real worker process: it runs while the file named by its
 // first argument exists, for at most a minute (1200 polls of 50 ms).
 // claude.sh's start_proc runs the same loop; keep the two in step.

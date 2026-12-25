@@ -585,15 +585,26 @@ func runResume(cmd *cobra.Command, args []string) error {
 			continue
 		}
 		if r.Running() {
+			// Retask takes a live worker only when its state reads as one it
+			// acts on, so one that reads failed, say, isn't sent there.
+			js, jsErr := readJobStateChecked(removal.RecordStoreRoot(spec.Records, home, os.Getenv), rec.SessionID)
+			if jsErr == nil && activityOf(r, jobActivityFromState(js)) == activityUnrecognized {
+				return refuse(resumeRefusal(verbResume, arg, "%s, and its job state doesn't read as idle, so niwa retask doesn't take it as it is now either; read what it said last with niwa sessions %s --last-message",
+					removalpass.RunningSessionReason(r, workspace.SessionMapping{SessionID: rec.SessionID, SessionName: rec.SessionName}), shellToken(arg)))
+			}
 			return refuse(resumeRefusal(verbResume, arg, "%s; hand it its next task with niwa retask %s <prompt> once its turn ends, or read what it said last with niwa sessions %s --last-message",
 				removalpass.RunningSessionReason(r, workspace.SessionMapping{SessionID: rec.SessionID, SessionName: rec.SessionName}), shellToken(arg), shellToken(arg)))
 		}
 		// Claude Code still lists the stopped session's job entry and keeps
 		// its launch options with it, so a resume that passes flags of its
 		// own starts a copy rather than continuing it (#461). Continuing it in
-		// place is retask's job. An instance that is gone is still resume's:
+		// place is retask's job, which the refusal names only when retask
+		// would take the session. An instance that is gone is still resume's:
 		// it restores the instance and launches into it.
 		if present {
+			if err := retaskWouldTake(cmd.Context(), t, arg, rows); err != nil {
+				return refuse(resumeNorRetask(arg, rec.SessionID, err))
+			}
 			return refuse(resumeRefusal(verbResume, arg,
 				"Claude Code still lists the job entry of session %s, which is stopped, and a resume would start a copy of it; hand it its next task in the same session with niwa retask %s <prompt>",
 				rec.SessionID, shellToken(arg)))
