@@ -15,7 +15,8 @@
       "unattended": true
     },
     "go-test-race": {
-      "run": ["go", "test", "-race", "-timeout", "30m", "./..."],
+      "run": ["scripts/ci/unit-suite.sh"],
+      "timeout_secs": 2700,
       "network": true,
       "unattended": true,
       "hosted": [
@@ -52,7 +53,7 @@
       "unattended": true
     },
     "docs-cli-scan": {
-      "run": ["go", "test", "-count=1", "-timeout", "30m", "./internal/cli/"],
+      "run": ["go", "test", "-count=1", "-timeout", "30m", "./internal/cli/", "-test.tests-from=../../scripts/ci/cli-docs-tests.txt"],
       "network": true,
       "unattended": true,
       "hosted": [

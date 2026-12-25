@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -276,14 +277,14 @@ func (s *OnReapStep) Run(r RemovedSession) onReapOutcome {
 	if s.started.IsZero() {
 		s.started = time.Now()
 	}
-	if len(s.cfg.Secrets) > 0 && !s.secrets.done {
+	if len(s.cfg.Secrets)+len(s.cfg.OptionalSecrets) > 0 && !s.secrets.done {
 		// Resolving happens once per step and comes out of the step's budget
 		// and the pass's time, never out of the command's own timeout.
 		left := OnReapStepBudget - time.Since(s.started)
 		if !s.Deadline.IsZero() {
 			left = min(left, time.Until(s.Deadline))
 		}
-		s.secrets.get(context.Background(), s.WorkspaceRoot, s.wsCfg, s.cfg.Secrets, left, "on-reap", func(line string) {
+		s.secrets.get(context.Background(), s.WorkspaceRoot, s.wsCfg, s.cfg.Secrets, s.cfg.OptionalSecrets, left, "on-reap", func(line string) {
 			fmt.Fprintln(s.Out, line)
 		})
 	}
@@ -359,7 +360,7 @@ func (s *OnReapStep) exec(command string, timeout time.Duration, cutBy string, r
 	stderr := &TailBuffer{Max: maxOnReapStderrBytes}
 	cmd := exec.CommandContext(ctx, OnReapShell, "-c", command)
 	cmd.Dir = s.WorkspaceRoot
-	cmd.Env = withSecrets(onReapEnv(s.cfg.Env, r, ConfiguredCommandPATH(s.WorkspaceRoot)), s.secrets.secrets, s.cfg.Secrets)
+	cmd.Env = withSecrets(onReapEnv(s.cfg.Env, r, ConfiguredCommandPATH(s.WorkspaceRoot)), s.secrets.secrets, slices.Concat(s.cfg.Secrets, s.cfg.OptionalSecrets))
 	cmd.Stdout = stdout
 	cmd.Stderr = stderr
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}

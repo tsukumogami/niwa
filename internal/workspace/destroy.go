@@ -11,6 +11,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/claudetrust"
 	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/hostdir"
+	"github.com/tsukumogami/niwa/internal/mounts"
 	"github.com/tsukumogami/niwa/internal/pluginrecord"
 	"github.com/tsukumogami/niwa/internal/release"
 	"github.com/tsukumogami/niwa/internal/reviewhead"
@@ -186,6 +187,10 @@ func DestroyInstance(workspaceRoot, dir string, opts ...DestroyOption) error {
 	if err != nil {
 		return err
 	}
+	// Before the marker is written: a refusal leaves the instance as it was.
+	if err := refuseMounted(dir); err != nil {
+		return err
+	}
 	// A removal marks the marker removing before it deletes anything, so a
 	// stop leaves a directory listed as half-removed. A route that already
 	// flipped (beginRemoval) finds it so. A directory with no marker (an
@@ -241,6 +246,15 @@ func PrepareDestroy(workspaceRoot, dir string, opts ...DestroyOption) (*DestroyP
 	}, nil
 }
 
+// refuseMounted is the refusal to remove dir while something is mounted in it
+// or while the mounts can't be read. It wraps mounts.Under's error.
+func refuseMounted(dir string) error {
+	if err := mounts.Under(dir); err != nil {
+		return fmt.Errorf("refusing to remove %s: %w", dir, err)
+	}
+	return nil
+}
+
 // Dir is the instance's own path, the one the plan was prepared on.
 func (p *DestroyPlan) Dir() string { return p.dir }
 
@@ -252,7 +266,8 @@ func (p *DestroyPlan) Root() string { return p.root }
 // at: the instance's own path, which is the only path the pass passes now.
 // at must be a real directory directly under the workspace root, still holding an
 // instance, and the same directory the plan checked (the same device and
-// inode); anything else is refused and nothing is deleted.
+// inode), with nothing mounted in it; anything else is refused and nothing is
+// deleted.
 func (p *DestroyPlan) Remove(at string) error {
 	if filepath.Clean(at) != filepath.Clean(p.dir) {
 		if err := realDirIn(p.root, at); err != nil {
@@ -267,6 +282,9 @@ func (p *DestroyPlan) Remove(at string) error {
 		return fmt.Errorf("refusing to destroy %s: it is not the directory that was checked", at)
 	}
 	if err := ValidateInstanceDir(at); err != nil {
+		return err
+	}
+	if err := refuseMounted(at); err != nil {
 		return err
 	}
 

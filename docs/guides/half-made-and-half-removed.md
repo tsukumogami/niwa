@@ -35,10 +35,15 @@ files but no `.git` isn't protected either: the clone step can clear it.
 Every removal route (`niwa destroy`, `niwa cleanup`, `niwa reset`, the reap
 pass) judges first and deletes after. In order:
 
-1. The keep judgment and every hook that can refuse. Nothing is changed.
+1. The keep judgment, every hook that can refuse and the look for mounts (below).
+   Nothing is changed.
 2. The flip: the marker's lifecycle becomes `removing`, and what the judgment
-   read is read again. A change found there puts the marker back to ready and
-   keeps the instance.
+   read is read again. When one instance is removed, that includes a last look
+   for a file, folder or repository that wasn't there before. A change found
+   there, or a read that fails, puts the marker back to ready and keeps the
+   instance. If the marker can't be put back, the message says so: nothing was
+   removed, but the instance reads `half-removed` until the next removal, which
+   judges it again.
 3. The removal record of released work, `claude rm` for the agent's entry, a job
    directory Claude Code left behind, and the linked worktrees, which are removed
    in place.
@@ -51,6 +56,47 @@ pass) judges first and deletes after. In order:
 A clone is never half-deleted where a person's tools can still see it: it is
 either in its place whole or in the staging directory. Anything that stops
 after the flip leaves a directory that reads `half-removed`.
+
+## What happens at a mount
+
+The files under a mount point may belong to another place: a bind mount of your
+own checkout, a network share, a second disk. Deleting the directory would delete
+them there. So before niwa deletes anything it asks the system what is mounted,
+and when a mount point is the directory or lies anywhere in it, nothing is
+removed. The message names the mount point:
+
+```
+nothing was removed: instance test-ws-7 was kept: unmount /home/me/ws/test-ws-7/data first: it is a mount point, and the files under it may belong to another place
+```
+
+Unmount it and run the same command again. No flag skips this, `--force` and
+`--discard-unpushed` included. It holds for:
+
+- an instance, in `niwa destroy`, `niwa cleanup`, `niwa retire`, `niwa reset` and
+  the reap pass. A reset looks before it stops a session.
+- a whole workspace, in `niwa destroy --workspace` and in `niwa destroy` where
+  there are no instances. A mount anywhere below the root counts, also one outside
+  the instances, and every instance stays. niwa looks again after you confirm,
+  before each instance and before the root. A mount made in between stops it
+  there, and what it had removed by then is gone.
+- a linked worktree, in `niwa worktree destroy` with and without `--force`, and
+  when a removal finishes one that an earlier run began.
+- a build tree the reap pass trims. The tree stays, and the pass goes on.
+- a session's job directory.
+- files niwa kept from a removed instance, in `niwa kept clear` and when they
+  come due. What has a mount in it stays kept.
+
+Without `--force` an instance or a linked worktree can be refused earlier, for
+unsaved work, and files in a mounted folder count as such work. That message
+names the files and not the mount. Nothing is removed then either.
+
+A folder mounted from the same filesystem counts like any other. When niwa can't
+read the list of mounts on Linux or macOS, or the list is empty or cut short, it
+removes nothing and says that it doesn't know whether something is mounted there.
+
+Two limits. A mount made after the look isn't seen, and only the mounts that
+niwa's own process can see count: one made in another mount namespace, such as a
+container's, isn't among them.
 
 ## Finishing a half-removed instance
 

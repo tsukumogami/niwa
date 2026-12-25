@@ -267,6 +267,9 @@ func TestArmedHostNeverDecidesForAnUndispatchedSession(t *testing.T) {
 		runPasses(t, h.w, 1)
 		h.waitAct(t)
 		runPasses(t, h.w, 1)
+		// The refused act waits RefusedWait before it is tried again.
+		h.w.cfg.Now = (&fakeClock{t: armAt.Add(time.Hour)}).now
+		runPasses(t, h.w, 1)
 		h.waitAct(t)
 		runPasses(t, h.w, 1)
 		var decisions []string

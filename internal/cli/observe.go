@@ -17,7 +17,9 @@ import (
 
 	"github.com/spf13/cobra"
 	"github.com/tsukumogami/niwa/internal/activity"
+	"github.com/tsukumogami/niwa/internal/agentplan"
 	"github.com/tsukumogami/niwa/internal/attribution"
+	"github.com/tsukumogami/niwa/internal/authority"
 	"github.com/tsukumogami/niwa/internal/buildinfo"
 	"github.com/tsukumogami/niwa/internal/callerplace"
 	"github.com/tsukumogami/niwa/internal/claudeconfig"
@@ -468,9 +470,10 @@ func observerConfig(home, pathEnv string, log io.Writer) observe.Config {
 	orphan := newOrphanFacts(home, jobsDir)
 	transcripts := newTranscriptMemory()
 	return observe.Config{
-		Home: home,
-		Host: host,
-		PID:  os.Getpid(),
+		Home:          home,
+		Host:          host,
+		OwnDispatchID: observerOwnDispatchID,
+		PID:           os.Getpid(),
 		// The version file a newer niwa reads to tell this watcher is
 		// older (observe_replace.go).
 		NiwaVersion: buildinfo.Version(),
@@ -480,12 +483,13 @@ func observerConfig(home, pathEnv string, log io.Writer) observe.Config {
 			// Not Deep: this runs for every session on every pass, so it
 			// never lists Claude Code's project folders. The watcher makes
 			// its own checks on the path it gets.
-			return sessionlist.TranscriptPathFor(sessiontranscript.Query{ClaudeDir: claudeconfig.Dir(home, os.Getenv), Instance: m.Instance, SessionID: m.SessionID})
+			return sessionlist.TranscriptPathFor(sessiontranscript.Query{ClaudeDir: claudeconfig.Dir(home, os.Getenv), Instance: m.Instance, SessionID: m.SessionID, JobID: m.Recorded()})
 		},
 		JobsDir:     jobsDir,
 		SessionsDir: statusRecordsDirFor(home),
 		DaemonLog:   runner.DaemonLog(home, os.Getenv),
 		BootTime:    removal.BootTime,
+		CurrentID:   observerCurrentID(home),
 		FillIn:      observerFillIn(home),
 		Facts:       observerFacts,
 		// The same facts for a stopped or stalled session, where a long
@@ -610,11 +614,213 @@ var observeArmedBy = func() (observe.ArmedBy, error) {
 // leaves the activity unreadable, however old it would be, unless a saved
 // checkpoint the read reaches back to settles it.
 func observerFacts(m observe.Marker, now time.Time) observe.SessionFacts {
-	c, err := resolveDispatchedSession(m.WorkspaceRoot, verbObserve, m.SessionID)
-	if err != nil || c.SessionID != m.SessionID {
+	c, ok := observedCandidate(m)
+	if !ok {
 		return observe.SessionFacts{}
 	}
-	return factsFromDocument(buildSessionFacts(c, now))
+	return factsFromDocument(sessionFactsWith(c, observedActivity(c, m, now, false)))
+}
+
+// observerCurrentID is observe.Config's CurrentID: the id niwa's records name
+// m's session by now, and the one it runs under.
+//
+// The recorded id is the one in the launch record of m's dispatch, which niwa
+// resume rewrites, or, where there is no such record, the one m holds. A
+// marker that names no dispatch has none, so a niwa resume of its session
+// isn't followed; observerOwnDispatchID gives such a marker its dispatch's id
+// at the watcher's start where it can. The recorded id's session mapping has
+// to be dispatch's and name m's instance. The running id is what Claude Code's
+// own record of that session names (removalpass.ObservedRunningID). Any read
+// that fails leaves the ids uncertain, as does a niwa resume that has
+// rewritten only one of the two records so far. The answer then has no running
+// id, and gives the recorded one (movedRecordedID) only where niwa's records
+// name another than m does.
+func observerCurrentID(home string) func(observe.Marker) observe.CurrentIDs {
+	return func(m observe.Marker) observe.CurrentIDs { return currentIDs(home, m) }
+}
+
+// observerRecordsRoot is where the watcher looks for an agent's session
+// records: the directories it reads the listing's job states from, under home
+// or where the agent's own variable puts them (jobsDirFor). It is for
+// removalpass.ObservedRunningID, whose comment says why no other caller may
+// pass it a root of its own.
+func observerRecordsRoot(home string) removalpass.RecordsRoot {
+	return func(r agentplan.SessionRecords) string {
+		return removal.RecordStoreRoot(r, home, os.Getenv)
+	}
+}
+
+func currentIDs(home string, m observe.Marker) observe.CurrentIDs {
+	recorded := m.Recorded()
+	if authority.ValidDispatchID(m.DispatchID) {
+		switch rec, err := workspace.ReadLaunchRecordChecked(m.WorkspaceRoot, m.DispatchID); {
+		case err == nil && rec.SessionID != "":
+			recorded = rec.SessionID
+		case err != nil && !errors.Is(err, fs.ErrNotExist):
+			return observe.CurrentIDs{Recorded: movedRecordedID(m, "")}
+		}
+	}
+	if _, ok := watchedMapping(m, recorded); !ok {
+		return observe.CurrentIDs{Recorded: movedRecordedID(m, recorded)}
+	}
+	running, certain := removalpass.ObservedRunningID(recorded, m.Instance, m.WorkspaceRoot, observerRecordsRoot(home))
+	return observe.CurrentIDs{Running: running, Recorded: recorded, Certain: certain}
+}
+
+// movedRecordedID is the id niwa's records have m's session by when they don't
+// agree, and "" when that is the one m holds or none names it. launched is the
+// id the launch record gives, or "" when it can't be read. The session mapping
+// goes before it: niwa resume writes the new mapping, removes the old one and
+// only then rewrites the launch record, a write that can fail.
+func movedRecordedID(m observe.Marker, launched string) string {
+	id := dispatchMappingID(m)
+	if id == "" {
+		id = launched
+	}
+	if id == m.Recorded() {
+		return ""
+	}
+	return id
+}
+
+// dispatchMappingID is the id of the one session mapping of m's dispatch, which
+// has to name m's instance, and "" when there is none or more than one.
+func dispatchMappingID(m observe.Marker) string {
+	if !authority.ValidDispatchID(m.DispatchID) {
+		return ""
+	}
+	mappings, err := workspace.ListSessionMappings(m.WorkspaceRoot)
+	if err != nil {
+		return ""
+	}
+	found := ""
+	for _, mapping := range mappings {
+		if mapping.DispatchID != m.DispatchID {
+			continue
+		}
+		if _, ok := watchedMapping(m, mapping.SessionID); !ok || found != "" {
+			return ""
+		}
+		found = mapping.SessionID
+	}
+	return found
+}
+
+// watchedMapping is the session mapping m's workspace holds for recorded, when
+// dispatch wrote it and it names m's instance.
+func watchedMapping(m observe.Marker, recorded string) (workspace.SessionMapping, bool) {
+	mapping, err := removalpass.AuthorityReadSessionMapping(m.WorkspaceRoot, recorded)
+	if err != nil || mapping.Origin != workspace.MappingOriginDispatch ||
+		!removalpass.MappingNamesInstance(mapping, workspace.CanonicalPath(m.Instance)) {
+		return workspace.SessionMapping{}, false
+	}
+	return mapping, true
+}
+
+// observerOwnDispatchID is observe.Config's OwnDispatchID: the dispatch id m
+// lacks. An earlier niwa filled markers in with fillInDispatchID where the
+// session's mapping had the id, and without it a niwa resume of the session
+// can't be followed. It is "" for a marker that names its dispatch already,
+// and where the mapping isn't dispatch's, names another session or instance,
+// or holds no valid dispatch id.
+func observerOwnDispatchID(m observe.Marker) string {
+	if authority.ValidDispatchID(m.DispatchID) {
+		return ""
+	}
+	mapping, ok := watchedMapping(m, m.Recorded())
+	if !ok || mapping.SessionID != m.Recorded() || !authority.ValidDispatchID(mapping.DispatchID) {
+		return ""
+	}
+	return mapping.DispatchID
+}
+
+// observedCandidate is m's session as niwa's records hold it, under the id
+// they name it by. ok is false when they don't resolve that id to it.
+func observedCandidate(m observe.Marker) (sessionlist.Candidate, bool) {
+	id := m.Recorded()
+	c, err := resolveDispatchedSession(m.WorkspaceRoot, verbObserve, id)
+	return c, err == nil && c.SessionID == id
+}
+
+// observedActivity is when a person was last active in m's session, c in
+// niwa's records, and when its last unattributed turn was. The transcript and
+// the ledger are those of the id the session runs under. One that has gone on
+// under a new id has a second transcript, under the id niwa's records name,
+// and the later time of the two counts: a person may have typed right before
+// the change. Where either can't be told, neither can the whole; a transcript
+// under the recorded id that doesn't exist says nothing. The dispatch prompt
+// is in the first transcript, so the second one's opening turn counts as any
+// other does.
+//
+// With quiet, a turn that could only sit before the part of a long transcript
+// the read reached is none, as observerBringBackFacts says.
+func observedActivity(c sessionlist.Candidate, m observe.Marker, now time.Time, quiet bool) clidoc.Activity {
+	if c.SessionID == m.SessionID {
+		return sessionlist.ActivityDoc(observedTurns(c, now, quiet))
+	}
+	first := c
+	c.SessionID = m.SessionID
+	c.ScanTranscript = countOpening(c.ScanTranscript)
+	person, unattributed := observedTurns(c, now, quiet)
+	if !transcriptMissing(first) {
+		p, u := observedTurns(first, now, quiet)
+		person, unattributed = laterActivity(person, p), laterActivity(unattributed, u)
+	}
+	return sessionlist.ActivityDoc(person, unattributed)
+}
+
+// countOpening is scan, or the usual one when it's nil, for a transcript that
+// doesn't begin with the session's dispatch prompt: its opening turn is a turn
+// like any other.
+func countOpening(scan func(string) (activity.Result, error)) func(string) (activity.Result, error) {
+	return func(path string) (activity.Result, error) {
+		if scan == nil {
+			scan = func(path string) (activity.Result, error) { return activity.Scan(path, activity.MaxRead) }
+		}
+		res, err := scan(path)
+		res.Continued = true
+		return res, err
+	}
+}
+
+// observedTurns is the person's activity and the unattributed one that c's
+// own transcript and ledger show.
+func observedTurns(c sessionlist.Candidate, now time.Time, quiet bool) (person, unattributed activity.Activity) {
+	person, unattributed, res := sessionlist.ScanPersonTurn(c, now)
+	if quiet {
+		for _, a := range []*activity.Activity{&person, &unattributed} {
+			if activity.QuietBeyondRead(res, *a, now, observe.PersonWindow) {
+				*a = activity.Activity{State: activity.StateNone}
+			}
+		}
+	}
+	return person, unattributed
+}
+
+// transcriptMissing reports whether nothing at all is there as c's
+// transcript. A file of its name that wasn't accepted is something.
+func transcriptMissing(c sessionlist.Candidate) bool {
+	_, err := sessiontranscript.Find(sessiontranscript.Query{
+		ClaudeDir: claudeconfig.Dir(enginebase.HomeDir(), os.Getenv),
+		Instance:  c.InstancePath,
+		SessionID: c.SessionID,
+		Deep:      true,
+	})
+	var none *sessiontranscript.NotFoundError
+	return errors.As(err, &none) && len(none.Rejected) == 0
+}
+
+// laterActivity is the later of two activities, and unknown when either is.
+func laterActivity(a, b activity.Activity) activity.Activity {
+	switch {
+	case a.State == activity.StateUnknown:
+		return a
+	case b.State == activity.StateUnknown:
+		return b
+	case b.State == activity.StateAt && (a.State != activity.StateAt || b.At.After(a.At)):
+		return b
+	}
+	return a
 }
 
 // observerBringBackFacts is observerFacts for the decision about a stopped or
@@ -629,20 +835,12 @@ func observerFacts(m observe.Marker, now time.Time) observe.SessionFacts {
 // again without it.
 func observerBringBackFacts(transcripts *transcriptMemory) func(observe.Marker, time.Time) observe.SessionFacts {
 	return func(m observe.Marker, now time.Time) observe.SessionFacts {
-		c, err := resolveDispatchedSession(m.WorkspaceRoot, verbObserve, m.SessionID)
-		if err != nil || c.SessionID != m.SessionID {
+		c, ok := observedCandidate(m)
+		if !ok {
 			return observe.SessionFacts{}
 		}
 		c.ScanTranscript = transcripts.scan
-		person, unattributed, res := sessionlist.ScanPersonTurn(c, now)
-		f := factsFromDocument(sessionFactsWith(c, sessionlist.ActivityDoc(person, unattributed)))
-		if activity.QuietBeyondRead(res, person, now, observe.PersonWindow) {
-			f.LastPersonActivity = observe.Fact[time.Time]{OK: true}
-		}
-		if activity.QuietBeyondRead(res, unattributed, now, observe.PersonWindow) {
-			f.LastUnattributedActivity = observe.Fact[time.Time]{OK: true}
-		}
-		return f
+		return factsFromDocument(sessionFactsWith(c, observedActivity(c, m, now, true)))
 	}
 }
 
@@ -698,8 +896,8 @@ func unattributedFact(a clidoc.Activity) observe.Fact[time.Time] {
 	return observe.Fact[time.Time]{Value: at, OK: true}
 }
 
-// fillInDispatchID is the dispatch id a filled-in marker carries when no
-// lineage entry in its workspace names the session.
+// fillInDispatchID is the dispatch id a filled-in marker carries when neither
+// its session's mapping nor a lineage entry in its workspace names one.
 const fillInDispatchID = "fill-in"
 
 // fillInMappingMax bounds a session mapping read at start-up. A real one is
@@ -711,10 +909,12 @@ const fillInMappingMax = 64 << 10
 // registry, skips a root that no longer exists, and reads each root's
 // .niwa/sessions mappings. A mapping is kept when its origin is dispatch,
 // its instance directory exists inside the workspace root, and the listing
-// holds a row for its session other than a done job with no process; each
-// kept one becomes a marker carrying the
-// mapping's creation time and the dispatch id from the workspace's lineage
-// entry for the session, or fillInDispatchID when no entry names it.
+// holds a row for its session other than a done job with no process, under the
+// mapping's id or the one Claude Code has gone on with it under
+// (removalpass.ObservedRunningID); each kept one becomes a marker under the id
+// the listing has, carrying the mapping's creation time and its dispatch id.
+// That is the mapping's own, else the one the workspace's lineage entry for
+// the session has, else fillInDispatchID.
 //
 // A mapping that can't be read or doesn't parse comes back as an error naming
 // its file and the kind of fault, never what the file holds. It starts no
@@ -743,7 +943,7 @@ func observerFillIn(home string) func(context.Context, runner.Listing) ([]observ
 				errs = append(errs, fmt.Errorf("stopped before every workspace was read: %w", err))
 				break
 			}
-			ms, es := fillInWorkspace(ctx, gc.Registry[name].Root, listed)
+			ms, es := fillInWorkspace(ctx, home, gc.Registry[name].Root, listed)
 			errs = append(errs, es...)
 			for _, m := range ms {
 				if !seen[m.SessionID] {
@@ -759,7 +959,7 @@ func observerFillIn(home string) func(context.Context, runner.Listing) ([]observ
 // fillInWorkspace returns the markers for one registered root's live
 // dispatched sessions. A root that isn't an absolute path or no longer exists
 // gives none, and no error.
-func fillInWorkspace(ctx context.Context, root string, listed map[string]bool) ([]observe.Marker, []error) {
+func fillInWorkspace(ctx context.Context, home, root string, listed map[string]bool) ([]observe.Marker, []error) {
 	if !filepath.IsAbs(root) {
 		return nil, nil
 	}
@@ -801,23 +1001,38 @@ func fillInWorkspace(ctx context.Context, root string, listed map[string]bool) (
 			errs = append(errs, fmt.Errorf("skipping the session mapping %s: it names another session than its file name", path))
 			continue
 		}
-		if m.Origin != workspace.MappingOriginDispatch || !listed[m.SessionID] || !instanceInside(m.InstancePath, realRoot) {
+		if m.Origin != workspace.MappingOriginDispatch || !instanceInside(m.InstancePath, realRoot) {
 			continue
 		}
-		if lineage == nil {
-			lineage = lineageDispatchIDs(root)
+		running := m.SessionID
+		if !listed[running] {
+			id, ok := removalpass.ObservedRunningID(m.SessionID, m.InstancePath, root, observerRecordsRoot(home))
+			if !ok || !listed[id] {
+				continue
+			}
+			running = id
 		}
-		id := lineage[m.SessionID]
+		id := m.DispatchID
+		if !runner.BareName(id) {
+			if lineage == nil {
+				lineage = lineageDispatchIDs(root)
+			}
+			id = lineage[m.SessionID]
+		}
 		if id == "" {
 			id = fillInDispatchID
 		}
-		markers = append(markers, observe.Marker{
-			SessionID:     m.SessionID,
+		marker := observe.Marker{
+			SessionID:     running,
 			DispatchID:    id,
 			WorkspaceRoot: root,
 			Instance:      filepath.Clean(m.InstancePath),
 			DispatchedAt:  m.Created.UTC(),
-		})
+		}
+		if running != m.SessionID {
+			marker.RecordedID = m.SessionID
+		}
+		markers = append(markers, marker)
 	}
 	return markers, errs
 }

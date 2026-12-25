@@ -78,7 +78,11 @@ func init() {
 // once its first thread is in the state mode asks for.
 func threadChild(t *testing.T, mode string, env ...string) (string, *exec.Cmd) {
 	t.Helper()
-	dir := t.TempDir()
+	// /proc names a held file by its resolved path, and TMPDIR may be a link.
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
 	if err := os.WriteFile(filepath.Join(dir, heldFile), nil, 0o600); err != nil {
 		t.Fatal(err)
 	}

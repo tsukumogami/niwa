@@ -10,7 +10,7 @@ import (
 // principal. Resolve applies the source rules to it and does no I/O, so
 // every row of the rules is a table test.
 type Inputs struct {
-	SessionVar          string // the calling session: the launch spec's variable, else the id its session record names
+	SessionVar          string // the calling session: the one its caller key identifies, else the launch spec's variable, else the id its session record names
 	CallerStripped      bool   // the caller ran in an agent session niwa couldn't verify: no calling session resolved, or (at the root) no caller key identifies it; see SourceStripped
 	ParentFromSet       bool
 	CwdInInstance       bool
@@ -20,9 +20,10 @@ type Inputs struct {
 	RootMappedDispatch  string // cwd in no instance: the dispatch id of the mapping keyed by SessionVar (a lowercase UUID), or ""; with --parent-from it is read only to compare with the anchored dispatch
 	ParentEntry         *Entry // nil when absent, unreadable or a later version
 	DeclaredPrincipal   string // already validated; "" when not declared
-	// CallerKeyMatched is set by dispatch, and only when the caller ran at
-	// the workspace root and its caller key matched exactly one
-	// dispatch-written session mapping, the session SessionVar then names.
+	// CallerKeyMatched is set by dispatch, and only when the caller's key
+	// matched exactly one dispatch-written session mapping, the session
+	// SessionVar then names, at the workspace root and inside an instance.
+	// Inside one it decides the session link only (see keyBound).
 	// Resolve never infers it from SessionVar or anything else here: a
 	// session variable is the caller's to set, a key match is not.
 	CallerKeyMatched bool
@@ -62,7 +63,7 @@ func resolvePrincipal(in Inputs, parentSession, parentDispatch Link) Principal {
 		switch {
 		case name == "":
 			trust = TrustNone
-		case parentDispatch.Source == SourceObserved && parentSession.Source != SourceUnverified &&
+		case parentDispatch.Source == SourceObserved && !parentSession.ContradictsInstance() &&
 			in.ParentEntry.Principal.Trust == TrustObserved:
 			trust = TrustObserved
 		}
@@ -132,6 +133,11 @@ func resolveParentSession(in Inputs) Link {
 		return Link{ID: id, Source: SourceHanded}
 	case in.NewestMappedSession == id:
 		return Link{ID: id, Source: SourceObserved}
+	// Inside another session's instance the key still says who is calling.
+	// The instance's own session is kept beside it, since the parent
+	// dispatch link is that instance's.
+	case in.CallerKeyMatched:
+		return Link{ID: id, Source: SourceKeyed, MappedSessionID: in.NewestMappedSession}
 	default:
 		return Link{ID: id, Source: SourceUnverified, MappedSessionID: in.NewestMappedSession}
 	}
@@ -167,11 +173,12 @@ func resolveParentDispatch(in Inputs) Link {
 	}
 }
 
-// keyBound reports whether a caller key match bound the calling session:
-// dispatch said so, the caller wasn't stripped, and the working directory is
-// in no instance, the only place a key picks the caller. Inside an instance
-// the instance's record and mapping decide the links, so the flag is
-// ignored there.
+// keyBound reports whether a caller key match bound the calling session at
+// the workspace root: dispatch said so, the caller wasn't stripped, and the
+// working directory is in no instance. Only there does the key decide the
+// parent dispatch link too. Inside an instance the instance's record decides
+// that one, and resolveParentSession compares the key's session with the
+// instance's mapping.
 func keyBound(in Inputs) bool {
 	return in.CallerKeyMatched && !in.CallerStripped && !in.CwdInInstance
 }

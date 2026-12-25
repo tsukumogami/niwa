@@ -745,7 +745,7 @@ func (g *AnswerGate) answerSecrets(root, question string, c config.SessionAnswer
 	}
 	if !s.done {
 		start := AnswerNow()
-		s.get(callerOf(g.ctx), root, g.Load(root).Ws, c.Secrets, g.Remaining(), "answers "+question, g.Warn)
+		s.get(callerOf(g.ctx), root, g.Load(root).Ws, c.Secrets, nil, g.Remaining(), "answers "+question, g.Warn)
 		g.Spend(AnswerNow().Sub(start))
 	}
 	return s.secrets

@@ -17,6 +17,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/instancelock"
+	"github.com/tsukumogami/niwa/internal/mounts"
 	"github.com/tsukumogami/niwa/internal/release"
 	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/removalpass"
@@ -405,7 +406,7 @@ func runDestroyInstance(cmd *cobra.Command, instanceDir, workspaceRoot, landingP
 	// pre-removal command has been asked.
 	if workspace.IsLeftoverShape(instanceDir) {
 		if err := workspace.DestroyInstance(workspaceRoot, instanceDir); err != nil {
-			return removalpass.WithAnswer(err, clidoc.AnswerCouldNotCheck)
+			return removalpass.WithAnswer(err, removalpass.DirectoryAnswer(err))
 		}
 		fmt.Fprintf(cmd.OutOrStdout(), "Destroyed instance: %s\n", instanceDir)
 		if landingPath != "" {
@@ -457,8 +458,6 @@ func runDestroyInstance(cmd *cobra.Command, instanceDir, workspaceRoot, landingP
 	if err != nil {
 		return err
 	}
-	judged.printReleased(cmd.ErrOrStderr())
-	created, released, releasedRels, waived := judged.created, judged.released, judged.releasedRels, judged.waived
 
 	// A job directory that failed its vet stops destroy before the first
 	// removal step, with the instance and every session in place. --force
@@ -472,20 +471,25 @@ func runDestroyInstance(cmd *cobra.Command, instanceDir, workspaceRoot, landingP
 	// configuration and a fresh status are read before the first removal,
 	// then each goes through the no-follow walk with no git call in between.
 	// A worktree the walk won't remove goes with the instance directory. The
-	// sessions are read again too: only the ones judged may go. A re-read that
-	// finds something restores the marker.
+	// sessions are read again too: only the ones judged may go. Last, the
+	// instance is judged again for what arrived since. A re-read that finds
+	// something restores the marker.
 	restoreMarker, err := removalpass.BeginRemoval(instanceDir, func() error {
 		if err := worktrees.Recheck(ctx); err != nil {
 			return answerOr(err, clidoc.AnswerCouldNotCheck)
 		}
-		if destroyKeepSession {
-			return nil
+		if !destroyKeepSession {
+			if err := destroySessionsUnchanged(ctx, workspaceRoot, []string{instanceDir}, listSessions, sessions); err != nil {
+				return err
+			}
 		}
-		return destroySessionsUnchanged(ctx, workspaceRoot, []string{instanceDir}, listSessions, sessions)
+		return judged.lookAgain(ctx, removalpass.VerbDestroy, instanceDir, force)
 	})
 	if err != nil {
 		return err
 	}
+	judged.printReleased(cmd.ErrOrStderr())
+	created, released, releasedRels, waived := judged.created, judged.released, judged.releasedRels, judged.waived
 
 	// The removal record of the released items is written after the last
 	// read and before the first removal, so no released work goes
@@ -545,7 +549,7 @@ func runDestroyInstance(cmd *cobra.Command, instanceDir, workspaceRoot, landingP
 		if !worktreesDue && !rmDue && !errors.As(err, &started) {
 			takeBackRemovalRecord(cmd.ErrOrStderr(), workspaceRoot, record)
 		}
-		return removalpass.WithAnswer(err, clidoc.AnswerCouldNotCheck)
+		return removalpass.WithAnswer(err, removalpass.DirectoryAnswer(err))
 	}
 
 	// The on-reap command and the session record come after the directory,
@@ -757,6 +761,10 @@ func runDestroyEmptyWorkspace(cmd *cobra.Command, workspaceRoot string) (retErr 
 		}
 	}
 
+	// Before the judgment renames anything, and once more below.
+	if err := refuseMountedWorkspace(workspaceRoot); err != nil {
+		return err
+	}
 	judgment := newRootJudgment(workspaceRoot)
 	defer func() {
 		if _, statErr := os.Lstat(workspaceRoot); os.IsNotExist(statErr) {
@@ -787,6 +795,9 @@ func runDestroyEmptyWorkspace(cmd *cobra.Command, workspaceRoot string) (retErr 
 		afterDestroyJudgment(workspaceRoot)
 	}
 	if err := judgment.lookAgain(context.Background()); err != nil {
+		return err
+	}
+	if err := refuseMountedWorkspace(workspaceRoot); err != nil {
 		return err
 	}
 	guard = judgment.appearedCheck(guard)
@@ -936,6 +947,10 @@ func runDestroyWorkspace(cmd *cobra.Command, workspaceRoot, confirm string) (ret
 	if err := guard(); err != nil {
 		return guardStop(err, "run niwa destroy --workspace again once it is done")
 	}
+	// Before anything is renamed or the name is asked for, and once more below.
+	if err := refuseMountedWorkspace(workspaceRoot); err != nil {
+		return err
+	}
 	judgment := newRootJudgment(workspaceRoot)
 	// Registered after the locks' release, so it runs first: a held directory
 	// goes back to its own name while its lock is still held. Not when the root
@@ -1072,6 +1087,9 @@ func runDestroyWorkspace(cmd *cobra.Command, workspaceRoot, confirm string) (ret
 	}
 	// The prompt may have been open for long, so everything is judged again.
 	if err := judgment.lookAgain(ctx); err != nil {
+		return err
+	}
+	if err := refuseMountedWorkspace(workspaceRoot); err != nil {
 		return err
 	}
 
@@ -1263,13 +1281,23 @@ func guardStop(err error, next string) error {
 
 // workspaceRemovalAnswer is the answer of an error DestroyWorkspace returns:
 // the guard's own answer when it has one, held for the instance it found
-// in the root before removing it, and could-not-check for a removal that
-// failed.
+// in the root before removing it and for a mount, and could-not-check for a
+// removal that failed.
 func workspaceRemovalAnswer(err error) error {
 	if err != nil && strings.HasPrefix(err.Error(), "kept the workspace root: instance ") {
 		return answerOr(err, clidoc.AnswerHeld)
 	}
-	return answerOr(err, clidoc.AnswerCouldNotCheck)
+	return answerOr(err, removalpass.DirectoryAnswer(err))
+}
+
+// refuseMountedWorkspace is the refusal to destroy a workspace with something
+// mounted anywhere below its root, or whose mounts can't be read.
+func refuseMountedWorkspace(workspaceRoot string) error {
+	err := mounts.Under(workspaceRoot)
+	if err == nil {
+		return nil
+	}
+	return removalpass.WithAnswer(fmt.Errorf("nothing was destroyed: %w", err), removalpass.DirectoryAnswer(err))
 }
 
 // newUnlistedInstanceGuard returns a check that refuses while workspaceRoot

@@ -25,7 +25,7 @@ func cleanupReviewRefusal(root, target string) error {
 	}
 	if found {
 		return workerRefuse(verbCleanup, target, clidoc.ReasonNotDispatched,
-			"it is the staged review for %s; run niwa watch discard %s to remove it",
+			"it is the staged review for %s; have a person run niwa watch discard %s from a terminal to remove it",
 			removal.ScrubEvidence(removalpass.StagedReviewLabel(m.Record), removalpass.UnitEvidenceMax), m.Record.Handle)
 	}
 	mappings, err := workspace.ListSessionMappings(root)

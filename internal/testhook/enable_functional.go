@@ -25,3 +25,11 @@ func getenv(name string) string {
 	}
 	return os.Getenv(name)
 }
+
+// lookupenv is getenv for a hook that tells an empty variable from none.
+func lookupenv(name string) (string, bool) {
+	if !enabled.Load() {
+		return "", false
+	}
+	return os.LookupEnv(name)
+}

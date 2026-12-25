@@ -1,37 +1,69 @@
 #!/usr/bin/env bash
-# unit-suite.sh -- runs the whole race unit suite in three go test runs.
+# unit-suite.sh -- runs the whole race unit suite in five go test runs.
 #
-# The Linux test job calls it (.github/workflows/test.yml). go test's -timeout
-# applies to each package on its own, and internal/cli grew to nearly all of
-# one, so its tests run in two halves, each with a limit of its own:
+# The Linux test job calls it (.github/workflows/test.yml), and so does the
+# local race check (go-test-race in .claude/shirabe-extensions/
+# verification-map.json). go test's -timeout applies to each package on its
+# own, and internal/cli grew to nearly all of one, so its tests run in parts,
+# each with a limit of its own:
 #
 #   1. every package but internal/cli
-#   2. internal/cli 1 of 2    picked by cli-shard.sh, as the macOS shards are
-#   3. internal/cli 2 of 2
+#   2. internal/cli's tests that read files below docs/, in cli-docs-tests.txt
+#   3. internal/cli 1 of 3    picked by cli-shard.sh, as the macOS halves are
+#   4. internal/cli 2 of 3
+#   5. internal/cli 3 of 3
+#
+# The three thirds run side by side when this process may use eight processors
+# or more, and one after the other below that, as on the hosted runner. Each
+# has a TMPDIR of its own.
 #
 # The first run leaves out by name the two tests that need the niwa binary;
 # the functional suite runs them.
 #
 # Before any test runs, check-split.sh compares the parts with the full list
 # of packages and of internal/cli tests, and the script exits 1 unless each is
-# in exactly one part. Nothing else would notice a test that no run picked.
+# in exactly one part. Nothing else would notice a test that no run picked. It
+# checks the macOS job's two halves the same way: they come from the same list
+# of pinned tests, and that job doesn't check them.
 #
-# Each half gets its test names in a file, through internal/cli's own test flag
-# -test.tests-from (internal/cli/tests_from_test.go): in one -run argument they'd
-# outgrow what Linux lets an argument hold. After a half that passed, the tests
-# that finished are compared with that file, and a difference fails the half.
+# Each part of internal/cli gets its test names in a file, through internal/
+# cli's own test flag -test.tests-from (internal/cli/tests_from_test.go): in
+# one -run argument they'd outgrow what Linux lets an argument hold. After a
+# part that passed, the tests that finished are compared with that file, and a
+# difference fails the part.
 #
-# All three run even when one fails; the script then exits 1 at the end. The
+# Of this package, a change to docs/ alone runs only cli-docs-tests.txt locally
+# (docs-cli-scan in the verification map), so that list has to hold every test
+# that reads there. A third whose tests used a file below docs/ fails, with the
+# file named. Go's test log shows it: what the test process itself opened or
+# asked about while its tests ran. It doesn't show what a program the tests
+# start reads, what is read before the tests run, nor which test it was.
+#
+# All five run even when one fails; the script then exits 1 at the end. The
 # last lines give each run's result, how long it took, and the time of its
 # slowest package next to the limit, so a limit that gets close shows there
 # first.
 #
-# Each half of internal/cli runs with -json through go-test-report.sh, as the
-# macOS shards do, for its list of the 25 slowest tests: when a half gets close
-# to its limit, that list says which tests to speed up or pin to the other
-# half. The cost is that a half's output comes only once its go test exits,
-# and holds the failed and unfinished tests' output, not a passing test's.
-# Plain go test holds a passing package's output back too.
+# Each part of internal/cli runs with -json through go-test-report.sh, as the
+# macOS shards do, for its list of the 25 slowest tests: when a part gets close
+# to its limit, that list says which tests to speed up or pin to another part.
+# The cost is that a part's output comes only once its go test exits, and
+# holds the failed and unfinished tests' output, not a passing test's. Plain go
+# test holds a passing package's output back too.
+#
+# The thirds run side by side from eight processors because that's what was
+# measured: on eight cores, in one run each, internal/cli took 428 seconds in
+# three parts at once and 936 in one piece. Fewer wasn't tried, and a part that
+# shares its processors comes closer to its limit. macOS keeps two halves, since
+# each is a job of its own there.
+#
+# The local race check gives the whole script 2700 seconds (timeout_secs in the
+# verification map). Measured on 25 December 2026, on six cores with the three
+# thirds one after another, it took 1411 seconds: 369 for the other packages, 5
+# for the tests that read docs/, and 326, 331 and 339 for the thirds. The
+# machine's load was 2 at the start and 11 at its highest. That's one run, with
+# some other work on the machine. The map's default of 1800 would cut off a run
+# 28% slower than that one, and internal/cli keeps growing.
 #
 # The caller sets the umask and the environment. Nothing is written in the
 # checkout. internal/verificationmap holds a hash of this file, check-split.sh
@@ -43,6 +75,7 @@
 set -uo pipefail
 
 limit_minutes=20
+side_by_side_from=8
 
 cd "$(dirname "${BASH_SOURCE[0]}")/../.." || exit 1
 work=$(mktemp -d) || exit 1
@@ -61,20 +94,32 @@ if ! go test -race -list '.*' ./internal/cli > "$work/listed"; then
   stop "internal/cli's tests couldn't be listed"
 fi
 grep -E '^(Test|Example|Fuzz)' "$work/listed" | LC_ALL=C sort > "$work/tests"
+cp scripts/ci/cli-docs-tests.txt "$work/tests-docs" || stop "the list of tests that read docs/ couldn't be read"
+grep -v -x -F -f "$work/tests-docs" "$work/tests" > "$work/tests-rest"
+for part in 1 2 3; do
+  scripts/ci/cli-shard.sh $((part - 1)) "$work/tests-rest" scripts/ci/cli-pinned-tests.txt 3 > "$work/tests-$part" ||
+    stop "cli-shard.sh failed for part $part"
+done
 for half in 1 2; do
-  scripts/ci/cli-shard.sh $((half - 1)) "$work/tests" scripts/ci/cli-pinned-tests.txt > "$work/tests-$half" ||
-    stop "cli-shard.sh failed for half $half"
+  scripts/ci/cli-shard.sh $((half - 1)) "$work/tests" scripts/ci/cli-pinned-tests.txt > "$work/half-$half" ||
+    stop "cli-shard.sh failed for macOS half $half"
 done
 
+if grep -v -x -F -f "$work/tests" "$work/tests-docs" > "$work/docs-gone"; then
+  echo "::error::unit-suite.sh: scripts/ci/cli-docs-tests.txt names tests that internal/cli doesn't have; rename or remove them there:"
+  sed 's/^/  /' "$work/docs-gone"
+fi
 whole=true
 scripts/ci/check-split.sh "packages" "$work/packages" "$work/packages-other" "$work/packages-cli" || whole=false
-scripts/ci/check-split.sh "internal/cli tests" "$work/tests" "$work/tests-1" "$work/tests-2" || whole=false
+scripts/ci/check-split.sh "internal/cli tests" \
+  "$work/tests" "$work/tests-docs" "$work/tests-1" "$work/tests-2" "$work/tests-3" || whole=false
+scripts/ci/check-split.sh "internal/cli tests, macOS halves" "$work/tests" "$work/half-1" "$work/half-2" || whole=false
 [ "$whole" = true ] || stop "the parts don't hold everything exactly once"
 
 failed=0
 : > "$work/summary"
 
-# finish <run> <fault> <start, in SECONDS> <log>: adds the run's line to the
+# finish <run> <fault> <seconds it took> <log>: adds the run's line to the
 # summary. The fault is empty for a run that passed. The log holds go test's
 # package lines, which give each time.
 finish() {
@@ -89,7 +134,7 @@ finish() {
     END { if (pkg != "") printf "slowest package %s took %.0f s", pkg, max; else printf "no package time printed" }
   ' "$4")
   printf '%s: %s in %d s; %s, limit %d s for each package\n' \
-    "$1" "$result" $((SECONDS - $3)) "$slowest" $((limit_minutes * 60)) >> "$work/summary"
+    "$1" "$result" "$3" "$slowest" $((limit_minutes * 60)) >> "$work/summary"
 }
 
 echo
@@ -99,7 +144,7 @@ start=$SECONDS
 fault=""
 xargs go test -race -timeout "${limit_minutes}m" -skip '^(TestFeatures|TestDispatchAuthorityRefusalExitsNonZeroDirect)$' \
   < "$work/packages-other" | tee "$work/log" || fault="exit $?"
-finish "every package but internal/cli" "$fault" "$start" "$work/log"
+finish "every package but internal/cli" "$fault" $((SECONDS - start)) "$work/log"
 
 # finished_tests <go test -json stream>: the top-level tests that passed, failed
 # or were skipped, one on each line. A line that isn't JSON holds none.
@@ -112,31 +157,103 @@ finished_tests() {
   ' "$1"
 }
 
-for half in 1 2; do
-  run="internal/cli $half of 2"
+# docs_used <Go test log>: the paths below docs/ that aren't folders, one on
+# each line. A walk over the checkout lists the folders without reading a
+# file. A path in the log is as the test gave it, from the folder the last
+# chdir line names, or internal/cli before one. Fails when the file is no
+# such log.
+docs_used() {
+  [ "$(head -n 1 "$1")" = "# test log" ] || return 1
+  awk -v root="$PWD" -v real="$(pwd -P)" '
+    function clean(path,   parts, n, i, kept, out) {
+      n = split(path, parts, "/")
+      kept = 0
+      for (i = 1; i <= n; i++) {
+        if (parts[i] == "" || parts[i] == ".") continue
+        if (parts[i] == "..") { if (kept > 0) kept--; continue }
+        out[++kept] = parts[i]
+      }
+      path = ""
+      for (i = 1; i <= kept; i++) path = path "/" out[i]
+      return path
+    }
+    BEGIN { dir = root "/internal/cli" }
+    /^(open|stat|chdir) / {
+      path = substr($0, index($0, " ") + 1)
+      if (path !~ /^\//) path = dir "/" path
+      path = clean(path)
+      if ($1 == "chdir") { dir = path; next }
+      if (index(path, root "/docs/") == 1 || index(path, real "/docs/") == 1) print path
+    }
+  ' "$1" | LC_ALL=C sort -u | while IFS= read -r path; do
+    [ -d "$path" ] || printf '%s\n' "$path"
+  done
+}
+
+# run_part <part>: runs one part of internal/cli and leaves its -json stream,
+# test log, exit status and time in $work.
+run_part() {
+  local start=$SECONDS status=0
+  mkdir "$work/tmp-$1"
+  TMPDIR="$work/tmp-$1" go test -race -timeout "${limit_minutes}m" -json ./internal/cli \
+    -test.tests-from="$work/tests-$1" -test.testlogfile="$work/testlog-$1" > "$work/json-$1" || status=$?
+  echo "$status" > "$work/status-$1"
+  echo $((SECONDS - start)) > "$work/seconds-$1"
+}
+
+# report_part <part> <its name>: prints what run_part left, and checks which
+# tests finished and what they read.
+report_part() {
+  local part=$1 run=$2 json="$work/json-$1" fault="" status="" report=0
   echo
   echo "== $run"
-  start=$SECONDS
-  fault=""
-  go test -race -timeout "${limit_minutes}m" -json ./internal/cli -test.tests-from="$work/tests-$half" > "$work/json" || fault="exit $?"
+  read -r status < "$work/status-$part"
+  [ "$status" = 0 ] || fault="exit ${status:-unknown}"
   # 1 means the report printed the stream raw; past that it printed nothing.
-  report=0
-  scripts/ci/go-test-report.sh "$work/json" 25 > "$work/log" || report=$?
+  scripts/ci/go-test-report.sh "$json" 25 > "$work/log" || report=$?
   cat "$work/log"
   if [ "$report" -gt 1 ]; then
     echo "::warning::go-test-report.sh failed (exit $report); the go test -json stream follows"
-    cat "$work/json"
+    cat "$json"
   fi
   # A run that failed may have stopped early, and is a failure as it is.
   if [ -z "$fault" ]; then
-    if ! finished_tests "$work/json" > "$work/finished"; then
+    if ! finished_tests "$json" > "$work/finished"; then
       fault="the tests that finished couldn't be read"
-    elif ! scripts/ci/check-split.sh "$run, asked for and finished" "$work/tests-$half" "$work/finished"; then
+    elif ! scripts/ci/check-split.sh "$run, asked for and finished" "$work/tests-$part" "$work/finished"; then
       fault="it didn't run the tests it was given"
     fi
   fi
-  finish "$run" "$fault" "$start" "$work/log"
-done
+  if [ -z "$fault" ] && [ "$part" != docs ]; then
+    if ! docs_used "$work/testlog-$part" > "$work/docs-used"; then
+      fault="what its tests read couldn't be told"
+    elif [ -s "$work/docs-used" ]; then
+      echo "::error::unit-suite.sh: $run: a test that isn't in scripts/ci/cli-docs-tests.txt uses these files below docs/; add it there. The log can't say which test it was, so search internal/cli's tests for the file:"
+      sed 's/^/  /' "$work/docs-used"
+      fault="a test outside cli-docs-tests.txt reads docs/"
+    fi
+  fi
+  finish "$run" "$fault" "$(cat "$work/seconds-$part")" "$work/log"
+}
+
+run_part docs
+report_part docs "internal/cli, the tests that read docs/"
+
+# nproc counts the processors this process may use, not the machine's.
+usable=$(nproc 2>/dev/null) || usable=1
+echo
+if [ "$usable" -ge "$side_by_side_from" ]; then
+  echo "internal/cli's three parts run side by side: $usable processors to use"
+  for part in 1 2 3; do run_part "$part" & done
+  wait
+  for part in 1 2 3; do report_part "$part" "internal/cli $part of 3"; done
+else
+  echo "internal/cli's three parts run one after the other: $usable processors to use, fewer than $side_by_side_from"
+  for part in 1 2 3; do
+    run_part "$part"
+    report_part "$part" "internal/cli $part of 3"
+  done
+fi
 
 echo
 echo "== unit suite"

@@ -28,7 +28,7 @@ type UnitJobDirs struct {
 	own DoomedJobDir
 	// ownBefore is what own keeps for when judged without the instance,
 	// read before the rule judged the unit. A link to the instance keeps
-	// there and not in the rule, so recheckJobDirs looks only for what is new.
+	// there and not in the rule, so RecheckJobDirs looks only for what is new.
 	// TakeUnit fills it for an unmarked unit's left directory too, where own
 	// stays empty and only the finisher reads it.
 	ownBefore []removal.Check
@@ -192,7 +192,7 @@ func (a *PassActor) WithJobDirs(v removal.Verdict, unit removal.Unit, dirs UnitJ
 	return v
 }
 
-// recheckJobDirs is the last read of the job directories before the first
+// RecheckJobDirs is the last read of the job directories before the first
 // removal. The re-read and the check after the flip cover only repositories
 // the rule found, so it judges every directory again, for work put there since
 // (while the gate ran, say). It also checks that the directory of every

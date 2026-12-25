@@ -159,7 +159,7 @@ func (s *testState) buildEnv() []string {
 		// A dispatch's ancestry walk stops at the suite, so a run started
 		// inside an agent session doesn't read every scenario as that
 		// session. Only the niwa_functional build honors it.
-		"NIWA_TEST_ANCESTRY_STOP_PID="+strconv.Itoa(os.Getpid()),
+		ancestryStopEnv(),
 		// CI gives the suite no controlling terminal, and the launch record
 		// says when a caller had none. A scenario about that caller
 		// runs through iRunWithNoControllingTerminal, which drops this.
@@ -178,6 +178,12 @@ func (s *testState) buildEnv() []string {
 	}
 	noteStrayGh(env)
 	return env
+}
+
+// ancestryStopEnv is the variable, with its value, that ends a niwa command's
+// ancestry walk at the suite.
+func ancestryStopEnv() string {
+	return "NIWA_TEST_ANCESTRY_STOP_PID=" + strconv.Itoa(os.Getpid())
 }
 
 // writeFakeInfisical installs a stub `infisical` executable in dir. niwa only
