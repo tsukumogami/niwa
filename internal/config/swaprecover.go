@@ -62,10 +62,10 @@ func RestoreInterruptedSwap(dir string) (bool, error) {
 //
 // A swap in another process passes through states that can look like this one,
 // so the refresh and discovery hold the directory's snapshot lock when they ask.
-// Two callers in internal/workspace ask without it, since a wrong answer there
-// changes nothing: ValidateInstanceDir accepts no directory a swap runs in,
-// with or without this error, and ClassifyCwd asks only once Discover has
-// already failed with ErrConfigAside.
+// Two callers in internal/workspace ask without it, since an error given in the
+// middle of a swap does no harm there: ValidateInstanceDir is meant to refuse a
+// workspace root, and an instance has no swaps; ClassifyCwd asks only once
+// Discover has already failed with ErrConfigAside.
 func ConfigAsideError(configDir string) error {
 	if _, err := os.Lstat(configDir); err != nil {
 		return nil
