@@ -2505,17 +2505,22 @@ kinds hold nothing:
   a person being there later. niwa reads the transcript the session writes now,
   so when a session goes on in a new one, a command a person typed first there
   is missed too;
-- the first command within 30 seconds after a prompt niwa sent, when no turn in
-  the transcript is that prompt. niwa takes it for its own prompt, so it misses
-  a person who typed a command in those 30 seconds when niwa's prompt never
-  arrived. In a [long transcript](#long-transcripts) where niwa finds no
-  person's turn, such a command holds the wake all the same, as every prompt of
-  niwa's does there.
+- the first command, or compaction not known to be automatic, within 30 seconds
+  after a prompt niwa sent, when no turn in the transcript may be that prompt. A
+  turn with a person's label in those 30 seconds always may, since niwa's
+  prompts carry that label too. So a command typed just after niwa retried a
+  failed wake still holds, once the retry's prompt has arrived. With no such
+  turn niwa takes the command for its own prompt, so it misses a person who
+  typed one in those 30 seconds when niwa's prompt never arrived. In a
+  [long transcript](#long-transcripts) where niwa finds no person's turn, such a
+  command holds the wake all the same, as every prompt of niwa's does there.
 
-There are two limits. A skill the model runs by itself may leave an entry like a
-typed command's, and then it holds a wake for up to 15 minutes, and removal for
-up to 72 hours, though nobody was there. And a command that has moved out of the
-last 8 MiB of the transcript isn't seen
+There are three limits. A skill the model runs by itself may leave an entry like
+a typed command's, and then it holds a wake for up to 15 minutes, and removal for
+up to 72 hours, though nobody was there. `niwa resume` with `/compact` can do the
+same: it may leave both the command and its compaction, and niwa takes only the
+first for its own. And a command that has moved out of the last 8 MiB of the
+transcript isn't seen
 ([#1898](https://github.com/tsukumogami/niwa/issues/1898)).
 
 The session watcher uses the [long transcript](#long-transcripts) rule only when

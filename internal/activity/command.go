@@ -43,7 +43,9 @@ type commandLine struct {
 	CompactMetadata compactMetadata `json:"compactMetadata"`
 
 	// The marks of an entry Claude Code wrote by itself. Only the entry's own
-	// members count, so text that names one marks nothing.
+	// members count, so text that names one marks nothing. None has been seen
+	// on a command's own entry, and sourceToolUseID is an assumption
+	// (testdata/README.md).
 	IsMeta          flag `json:"isMeta"`
 	RowSource       text `json:"rowSource"`
 	SourceToolUseID text `json:"sourceToolUseID"`
@@ -175,13 +177,16 @@ func commandOn(line []byte, e entry) int {
 }
 
 // ownCommands reports which of res.Possible are commands a program sent: for
-// each program's entry in ledger that claimed no turn, the first command dated
-// within OwnPromptWindow after it that no earlier entry took. by are the
+// each program's entry in ledger whose prompt no turn may be, the first command
+// dated within OwnPromptWindow after it that no earlier entry took. by are the
 // entries that claimed a turn (claimBy).
 //
-// An entry takes no command when its prompt may be something else: the
-// transcript's opening turn, a line with no usable time that may have been
-// written in the window, or a line before the part that was read.
+// An entry takes no command when it claimed a turn, or when its prompt may be
+// something else: any human-labelled turn dated in the window, a line with no
+// usable time that may have been written in it, or a line before the part that
+// was read. Which entry claimed the turn in the window doesn't matter: one
+// whose prompt never arrived claims the prompt of a retry, and leaves the
+// retry's own entry with no turn.
 func ownCommands(res Result, limit time.Time, ledger, by []Entry) []bool {
 	own := make([]bool, len(res.Possible))
 	sends := slices.DeleteFunc(slices.Clone(ledger), func(e Entry) bool { return e.OutsideResume || e.EvictedThrough })
@@ -192,11 +197,13 @@ func ownCommands(res Result, limit time.Time, ledger, by []Entry) []bool {
 	}
 	slices.SortStableFunc(sends, func(a, b Entry) int { return a.At.Compare(b.At) })
 
-	opening := openingTurn(res)
 	for _, s := range sends {
 		end := s.At.Add(OwnPromptWindow)
 		within := func(at time.Time) bool { return !at.Before(s.At) && !at.After(end) }
-		if !res.Whole && (res.FirstAt.IsZero() || res.FirstAt.After(s.At)) || opening >= 0 && within(res.Turns[opening].At) {
+		if !res.Whole && (res.FirstAt.IsZero() || res.FirstAt.After(s.At)) {
+			continue
+		}
+		if slices.ContainsFunc(res.Turns, func(t Turn) bool { return t.Readable && t.Human && within(t.At) }) {
 			continue
 		}
 		first, hidden := -1, false

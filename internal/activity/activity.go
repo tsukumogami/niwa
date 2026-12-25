@@ -485,8 +485,8 @@ const ClaimWindow = 120 * time.Second
 // much shorter than ClaimWindow, since a prompt lands within 6 seconds and a
 // claim is wrong when the prompt never reached the transcript and a person
 // typed next. A person who types within it after such a prompt is missed.
-// ownCommands uses it too: how soon after a program's entry that claimed no
-// turn a command has to be dated to be the program's own.
+// ownCommands uses it too: how soon after a program's entry a command has to be
+// dated to be the program's own, and a turn to be what the entry sent instead.
 const OwnPromptWindow = 30 * time.Second
 
 // Activity is when a person was last active: At with StateAt, Reason with

@@ -54,10 +54,10 @@ and the form varies by version and by command. These forms come from issue
 
 | Form | Seen for | Claude Code |
 |------|----------|-------------|
-| a `user` entry with no origin label, its text starting `<command-name>`, with `rowSource: local` (absent on 2.1.311 and earlier) | `/model`, `/login` | `/model` on 2.1.357; `/login` not recorded |
-| the same, with no `rowSource` | `/compact` | 2.1.250 and 2.1.283 only |
-| a `system` entry, `subtype: local_command`, `isMeta: false`, the text in its top-level `content` | `/remote-control`, `/model` | `/model` on 2.1.346; `/remote-control` not recorded |
-| a `user` entry with `origin.kind: human`, its text starting `<command-message>` | a skill's command | not recorded |
+| a `user` entry with no origin label, its text starting `<command-name>`, with `rowSource: local` | `/model`, `/login` | both on 2.1.357; `/model` on 2.1.346 too |
+| the same, with no `rowSource` | `/model`, `/compact` | `/model` on 2.1.311 and earlier; `/compact` on 2.1.250 and 2.1.283 only |
+| a `system` entry, `subtype: local_command`, `isMeta: false`, the text in its top-level `content` | `/remote-control`, `/model` | `/remote-control` on 2.1.357; `/model` on 2.1.346 |
+| a `user` entry with `origin.kind: human`, its text starting `<command-message>` | a skill's command | 2.1.357 |
 | a `system` entry, `subtype: compact_boundary`, `compactMetadata.trigger: auto` | a compaction Claude Code started | not recorded |
 
 An entry with an origin label goes by its label. One without may be a
@@ -65,7 +65,10 @@ person's, and so may a boundary whose trigger is anything but `auto`, a missing
 one included: niwa can't tell, and waits as long as it would for a person's
 turn. One prompt niwa sent accounts for one such entry, so after `niwa resume`
 with `/compact`, which may leave both the command and its boundary, the second
-counts as a possible person's (`niwa retask` refuses `/compact`).
+counts as a possible person's (`niwa retask` refuses `/compact`). The prompt
+accounts for none when a turn with a person's label is dated in the 30 seconds
+after niwa sent it: that turn may be the prompt itself, even when an earlier
+prompt that never arrived was matched with it.
 
 Not measured:
 

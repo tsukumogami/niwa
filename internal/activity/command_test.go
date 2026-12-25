@@ -110,6 +110,21 @@ func TestCommandMayBeAPersons(t *testing.T) {
 	}
 }
 
+// A command with a person's label, as a skill's has, is a turn of theirs, not
+// one more entry that may be.
+func TestLabelledCommandIsATurn(t *testing.T) {
+	at := ago(5 * time.Minute)
+	command := line(stamp(at), "human", "human", "<command-message>work-on</command-message>")
+	res := scanWritten(t, typedAt(ago(5*time.Hour))+command, readNow)
+	a := Resolve(res, readNow)
+	if a.State != StateAt || !a.At.Equal(at) {
+		t.Errorf("activity = %+v, want the command", a)
+	}
+	if got := MaybeNewer(res, a, readNow); !got.IsZero() {
+		t.Errorf("maybe active at %v, want none", got)
+	}
+}
+
 // The scan decodes only the lines that hold a sign of a command (commandSigns),
 // and finds the commands that decoding every line whole does.
 func TestCommandsMatchDecoder(t *testing.T) {
@@ -206,12 +221,14 @@ func TestOpeningCommand(t *testing.T) {
 
 // A command is taken as a program's own only within 30 seconds after an entry
 // whose prompt isn't in the transcript as anything else, one command an entry.
+// A retry is an entry a minute after one whose prompt never arrived.
 func TestProgramsOwnCommand(t *testing.T) {
 	sent := ago(10 * time.Minute)
 	in := func(d time.Duration) time.Time { return sent.Add(d) }
 	own := func(d time.Duration) string { return userCommand(in(d), "") }
 	head := typedAt(ago(5 * time.Hour))
 	program := ProgramEntries(sent)
+	retry := ProgramEntries(in(-time.Minute), sent)
 	for name, tc := range map[string]struct {
 		content string
 		ledger  []Entry
@@ -226,6 +243,12 @@ func TestProgramsOwnCommand(t *testing.T) {
 		"two commands, two entries":             {head + own(3*time.Second) + own(10*time.Second), ProgramEntries(sent, in(2*time.Second)), time.Time{}},
 		"a command 10 seconds after the prompt": {head + typedAt(in(3*time.Second)) + own(13*time.Second), program, in(13 * time.Second)},
 		"a command before the prompt":           {head + own(time.Second) + typedAt(in(3*time.Second)), program, in(time.Second)},
+		"a retry's prompt, then a command":      {head + typedAt(in(3*time.Second)) + own(15*time.Second), retry, in(15 * time.Second)},
+		"a command, then a retry's prompt":      {head + own(time.Second) + typedAt(in(3*time.Second)), retry, in(time.Second)},
+		"a retry that sent the command":         {head + own(3*time.Second), retry, time.Time{}},
+		"a turn before the entry, claimed":      {head + typedAt(in(-50*time.Second)) + own(3*time.Second), retry, time.Time{}},
+		"another session's message beside it":   {head + line(stamp(in(time.Second)), "peer", "peer", "x") + own(3*time.Second), program, time.Time{}},
+		"the entry claimed a later turn":        {head + own(3*time.Second) + typedAt(in(time.Minute)), ProgramEntries(sent, in(50*time.Second)), in(3 * time.Second)},
 		"an outside resume":                     {head + own(3*time.Second), []Entry{{At: sent, OutsideResume: true}}, in(3 * time.Second)},
 		"an entry the ledger dropped":           {head + own(3*time.Second), []Entry{{At: sent, EvictedThrough: true}}, in(3 * time.Second)},
 		"the prompt opened the transcript":      {typedAt(in(time.Second)) + own(3*time.Second), program, in(3 * time.Second)},
