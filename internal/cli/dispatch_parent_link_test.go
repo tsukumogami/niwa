@@ -215,3 +215,72 @@ func TestDispatchParentLink_KeyWithNoMappingOfItsOwn(t *testing.T) {
 	dispatchFrom(t, f, inst, callerSessionID)
 	wantHeldToNone(t, f, "a key with no mapping of its own")
 }
+
+// TestDispatchParentLink_AProgramWithNoTerminal: a program with no terminal,
+// no key and no agent above it links as a plain terminal does, at the root and
+// inside an instance, and its worker's block names no session.
+func TestDispatchParentLink_AProgramWithNoTerminal(t *testing.T) {
+	none := lineage.Link{Source: lineage.SourceNone}
+	person, unrecorded := "the person who ran the dispatch", "an unrecorded session"
+	for _, tc := range []struct {
+		name         string
+		dir          func(t *testing.T, root string) string
+		wantDispatch lineage.Link
+		wantBlock    string // what the Parent and Escalation target lines name
+	}{
+		{"the workspace root", func(_ *testing.T, root string) string { return root }, none, person},
+		{"a session's instance", func(t *testing.T, root string) string { own, _ := twoNamedSessions(t, root); return own },
+			lineage.Link{ID: parentDispatchID, Source: lineage.SourceObserved}, unrecorded},
+		{"an instance with no mapping", func(t *testing.T, root string) string { return installedInstance(t, root, "test-ws-loose", "") }, none, person},
+	} {
+		for from, terminal := range map[string]bool{"a terminal": true, "no terminal": false} {
+			t.Run(tc.name+", "+from, func(t *testing.T) {
+				resetParentFrom(t)
+				root, f := authorityWorkspace(t, r8aExample, "")
+				unattendedMachine(t, "")
+				chdir(t, tc.dir(t, root))
+				callerRow{above: noAgentAbove, terminal: terminal}.become(t)
+				var reqs []launchRequest
+				captureLaunchRequest(f, &reqs)
+				_, stderr, err := runDispatchCmd(t, "do a thing")
+				if err != nil || len(reqs) != 1 {
+					t.Fatalf("dispatch: %v, %d launches\n%s", err, len(reqs), stderr)
+				}
+				if strings.Contains(stderr, "its parent session is recorded") || strings.Contains(stderr, "the parent session is recorded") {
+					t.Errorf("a caller with no session gets a warning about its parent session:\n%s", stderr)
+				}
+				e := dispatchedEntry(t, root, f).Parsed.Entry
+				if e.ParentSession != none || e.ParentDispatch != tc.wantDispatch {
+					t.Errorf("links = %+v, %+v; want %+v, %+v", e.ParentSession, e.ParentDispatch, none, tc.wantDispatch)
+				}
+				block := launchBlock(t, reqs[0])
+				for _, label := range []string{"Parent: ", "Escalation target: "} {
+					if got := blockLine(block, label); got != label+tc.wantBlock {
+						t.Errorf("got %q, want %q", got, label+tc.wantBlock)
+					}
+				}
+			})
+		}
+	}
+}
+
+// TestDispatchParentLink_AKeyAndNoTerminal: a caller key still names the
+// parent session of a dispatch with no terminal, and one that holds no
+// authority says so in the warning that names the key's session.
+func TestDispatchParentLink_AKeyAndNoTerminal(t *testing.T) {
+	resetParentFrom(t)
+	root, f := authorityWorkspace(t, r8aExample, "")
+	own, _ := twoNamedSessions(t, root)
+	writeShowRecord(t, own, showRecord(parentDispatchID, authority.Supervised, authority.LayerWorkspace, authority.MergePR))
+	unattendedMachine(t, "")
+	noTerminal(t)
+	_, stderr := dispatchFrom(t, f, own, "")
+	requireAll(t, stderr, "holds no named authority, and its parent session is recorded as the one the caller key identifies")
+	if strings.Contains(stderr, "recorded as stripped") {
+		t.Errorf("stderr also says the parent is stripped:\n%s", stderr)
+	}
+	rec := readRecord(t, f)
+	if rec.ParentSessionID != callerSessionID || rec.ParentSessionSource != lineage.SourceObserved || len(rec.Grant) != 0 {
+		t.Errorf("record = parent session %q (%q), grant %v; want %s observed and no grant", rec.ParentSessionID, rec.ParentSessionSource, rec.Grant, callerSessionID)
+	}
+}
