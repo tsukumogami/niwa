@@ -213,9 +213,10 @@ jobs:
       # runner: every package but internal/cli, then internal/cli's tests that
       # read docs/, then the rest of its tests in three parts, since -timeout
       # applies to each package on its own and internal/cli came close to it.
-      # On macOS each of those three is a job of its own. Here they share this
-      # job because its name has to mean that the whole suite ran: the release's
-      # required checks and the /work-on verification map rely on that. The script's header has the
+      # macOS splits all of internal/cli's tests into three jobs. Here the
+      # parts share this job because its name has to mean that the whole suite
+      # ran: the release's required checks and the /work-on verification map
+      # rely on that. The script's header has the
       # rest: the limits, the check that no test is lost, the tests left out by
       # name.
       - name: Test (sentinel HOME)
@@ -413,7 +414,7 @@ jobs:
   # warns. scripts/ci/unit-suite.sh checks on Linux that the three parts hold
   # every test exactly once. The fourth shard runs `go list ./...` minus
   # internal/cli. Each shard prints what it ran out of the total. The release
-  # requires these jobs by name: rename one in prepare-release.yml too.
+  # requires these jobs by name: rename or add one in prepare-release.yml too.
   #
   # The three internal/cli shards run go test with -json into $RUNNER_TEMP and
   # then print it through scripts/ci/go-test-report.sh: the output of failed

@@ -55,11 +55,12 @@ func TestTheMacOSUnitJobsRunEveryPart(t *testing.T) {
 }
 
 // checkMacOSUnitJobs says why the macOS unit jobs may not run each part of
-// internal/cli's tests once, or nil when they do.
+// internal/cli's tests once, or nil when their matrix and macOSUnitLines are as
+// they are here. It doesn't see a line added between those.
 func checkMacOSUnitJobs(workflow string) error {
 	job := block(strings.SplitAfter(withoutComments(workflow), "\n"), "  macos-unit:\n")
 	if got := block(strings.SplitAfter(job, "\n"), "      matrix:\n"); got != macOSUnitMatrix {
-		return fmt.Errorf("the matrix of macos-unit in %s changed. Check that its jobs still run each part cli-shard.sh picks once, then update the text here.\ngot:\n%s\nwant:\n%s", testsYML, got, macOSUnitMatrix)
+		return fmt.Errorf("the matrix of macos-unit in %s changed. Check that its jobs still run each part cli-shard.sh picks once and that prepare-release.yml names each job, then update the text here.\ngot:\n%s\nwant:\n%s", testsYML, got, macOSUnitMatrix)
 	}
 	for _, line := range macOSUnitLines {
 		if strings.Count(job, line+"\n") != 1 {
