@@ -729,7 +729,8 @@ func makeWithFakeGo(t *testing.T, script string, args ...string) (string, error)
 
 // TestFunctionalTargetChecksDecidingTime: on Linux make test-functional checks
 // the deciding time and runs the suite, whichever fails, and names what did. A
-// dry run runs neither.
+// dry run runs neither. The tagged unit tests, which the target runs first,
+// pass here: TestTaggedTargetRefusesTestsThatDidNotRun has their failures.
 func TestFunctionalTargetChecksDecidingTime(t *testing.T) {
 	if runtime.GOOS != "linux" {
 		t.Skip("the target checks the deciding time on Linux only")

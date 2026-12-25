@@ -41,13 +41,14 @@ test-deciding-time:
 	@$(DECIDING_TIME)
 
 # Run the unit tests that are built only with the niwa_functional tag, which
-# go test ./... leaves out. Their names start with TestFunctional_ and their
-# packages are listed here; internal/testhook's guard fails for a tagged test
-# that misses either. go test exits 0 when nothing matches and when a test
-# skips, so the check also fails unless each tagged test passed, by name, and
-# none skipped, a subtest included. The tagged files are those go list names
-# only with the tag: the listing without it goes in twice, and uniq -u keeps
-# the lines that are there once.
+# go test ./... leaves out. Their names start with TestFunctional_, which no
+# untagged test should use, and their packages are listed here;
+# internal/testhook's guard fails for a tagged test that misses either.
+# go test exits 0 when nothing matches and when a test skips, so the check also
+# fails unless each tagged test passed, by name, and none skipped, a subtest
+# included. The tagged files are those go list names only with the tag: the
+# listing without it goes in twice, and uniq -u keeps the lines that are there
+# once.
 TAGGED_TEST_PACKAGES := ./internal/buildinfo ./internal/cli ./internal/testhook ./internal/workspace
 TAGGED_TEST_PATTERN := ^TestFunctional_
 LIST_TEST_FILES = -f '{{$$d := .Dir}}{{range .TestGoFiles}}{{$$d}}/{{.}}{{"\n"}}{{end}}{{range .XTestGoFiles}}{{$$d}}/{{.}}{{"\n"}}{{end}}' ./...

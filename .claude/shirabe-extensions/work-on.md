@@ -186,7 +186,7 @@ a path that selects one of the three, when `koto-tests` isn't selected beside th
 exists. It also runs three of the Makefile's targets with a stand-in `go`: `test-functional`
 has to run the tagged unit tests, on Linux check the deciding time, and run the suite, and fail when
 any of them does; `test-tagged` and `test-deciding-time` have to fail when a test of theirs skips or
-is gone. It checks nothing else in the
+doesn't run. It checks nothing else in the
 Makefile, nor what the job's setup steps do, and can't notice a unit test
 that newly skips (the functional suite itself fails in CI on a skip it doesn't declare). A change to
 either of these two files, to the workflow or to `scripts/ci/**` starts the workflow, which runs it.
