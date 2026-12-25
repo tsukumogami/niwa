@@ -122,8 +122,9 @@ func RemoveJobDir(ctx context.Context, jobsRoot, home, id string, judge func(dir
 }
 
 // stoppedName is the file a removal leaves at the top of a job directory when
-// it stopped part way and something new was there. While it counts (stoppedHere), the rule
-// takes every file there for unique.
+// it stopped part way and something new was there. While it counts
+// (stoppedHere), the rule takes job scratch for unique. What the workspace
+// declared disposable, and what a person named, is judged as before.
 const stoppedName = "niwa-removal-stopped"
 
 // noteStop leaves stoppedName in the job directory open at fd when a removal
