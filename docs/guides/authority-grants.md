@@ -1442,11 +1442,11 @@ than as a person's, leaves two more:
 
 - **A resume whose hook doesn't run reads as before the hook.** When the
   hook doesn't run, or runs and records nothing, the resumed turn can read as
-  a person's. It doesn't when an entry already in the ledger claims it (niwa's
-  own, or the hook's for a resume just before), or while niwa can't read the
-  state file. That covers a session dispatched before niwa added the hook,
-  whose saved settings document carries none, and a host running a niwa
-  that predates the hook.
+  a person's. The hook doesn't run in a session dispatched before niwa added
+  it, whose saved settings document carries none, or on a host running a niwa
+  that predates it. The turn doesn't read as a person's when an entry already
+  in the ledger claims it (niwa's own, or the hook's for a resume just before),
+  or while niwa can't read the state file.
 - **A host whose `CLAUDE_CONFIG_DIR` points elsewhere than `~/.claude` never
   prunes.** The hook reads the transcript only under the `.claude` directory
   of the home the account database gives, so on such a host it can never prove
