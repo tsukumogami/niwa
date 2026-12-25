@@ -59,7 +59,7 @@ func readModelDifference(started, path string, families []string) *modelDifferen
 // printableModel reports whether m has the shape and length a launch record's
 // model must have.
 func printableModel(m string) bool {
-	return len(m) <= launchplan.MaxRecordTokenLen && launchplan.RecordModelRe.MatchString(m)
+	return launchplan.ValidRecordModel(m)
 }
 
 // printModelDifference prints the plain output's one line about d, or nothing

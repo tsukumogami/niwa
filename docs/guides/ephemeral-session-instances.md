@@ -1570,7 +1570,7 @@ with a hold. Four things on disk belong to that:
 - `<workspace root>/.niwa-launch/hook-niwa/` holds a link to the niwa program the
   instance's hooks run.
 
-Only a person ends a hold, by deleting `.niwa/dispatch-retain`.
+A person ends a hold by deleting `.niwa/dispatch-retain`. No reap does.
 [Who ends a hold](library.md#who-ends-a-hold) says what each stop of the program
 leaves and what takes it.
 

@@ -34,7 +34,8 @@ import (
 //
 // An instance with a dispatch-retain marker keeps every worktree, with no line:
 // a program holds its session, which can go on in one of them however long
-// ago it last did. A marker that can't be read counts too.
+// ago it last did, or a dispatch left work niwa couldn't track. A marker that
+// can't be read counts too.
 //
 // Before removing one it asks the workspace's pre-removal command, with step
 // worktree-sweep and the recorded Claude session id; a refusal keeps the

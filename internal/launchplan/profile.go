@@ -118,9 +118,9 @@ func profileDenyNames(perms any) ([]string, error) {
 }
 
 // DenyList is the launch settings document's permissions value for a
-// profiled launch. Its one field is unexported, and it marshals to exactly
-// {"deny":[...]} over names that pass config.ValidateProfileToolName, so no
-// name can add a key, an allow rule, or change the document's shape.
+// profiled launch. It marshals to exactly {"deny":[...]} over names that pass
+// config.ValidateProfileToolName, and refuses any other, so no name can add a
+// key, an allow rule, or change the document's shape.
 type DenyList struct{ Names []string }
 
 // MarshalJSON renders {"deny":[...]}, [] when empty, and refuses a name

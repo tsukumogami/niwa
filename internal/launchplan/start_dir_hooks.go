@@ -320,7 +320,9 @@ func startDirHooksRemedy(cfg *config.WorkspaceConfig, instancePath, dir, repo st
 }
 
 // worktreeSession is the id of the live niwa worktree of the instance at
-// instancePath whose folder is dir, "" when there is none.
+// instancePath whose folder is dir, "" when there is none. "niwa worktree"
+// looks a path up the same way (resolveSessionIDByPath in internal/cli): the
+// two have to agree on which worktrees are live.
 func worktreeSession(instancePath, dir string) string {
 	states, err := worktree.ListSessionLifecycleStates(filepath.Join(instancePath, workspace.StateDir, "sessions"))
 	if err != nil {

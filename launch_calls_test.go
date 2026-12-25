@@ -253,6 +253,11 @@ func TestPrepareRefuses(t *testing.T) {
 		{"accepting messages", "request-invalid", ask(func(r *niwa.LaunchRequest) { r.AcceptMessages = &yes })},
 		{"a model that is a flag", "request-invalid", ask(func(r *niwa.LaunchRequest) { r.Model = "--model" })},
 		{"a model that is a flag after a space", "request-invalid", ask(func(r *niwa.LaunchRequest) { r.Model = " -x" })},
+		{"a model of two words", "request-invalid", ask(func(r *niwa.LaunchRequest) { r.Model = "opus latest" })},
+		{"a model too long to resume", "request-invalid", ask(func(r *niwa.LaunchRequest) { r.Model = strings.Repeat("m", 129) })},
+		{"a machine's model of two words", "global-config-invalid", func(t *testing.T, w *launchFixture, _ *niwa.PrepareOptions) {
+			w.writeMachine(t, "dispatch_model = \"opus latest\"\n")
+		}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			w := launchHere(t, recordedKind{name: "skips"})

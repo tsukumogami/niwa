@@ -369,7 +369,7 @@ var sharedParts = map[string]parts{
 			CheckRecordedCopies CheckRecordedEnv CheckRecordedHooks CheckRecordedSessionStateDir CheckStartDirHooks
 			CheckStartDirTrust FindTranscript NoConversation ProgramResumeMode ReadRegularFile RecordedEnv
 			RecordedPluginDirs RecordModelRe RecordProfile ResolveProfile ResumeEnv ResumeEnvShaped SameJSON
-			StartDirTrustRemedy StricterPermissionMode DenyList.MarshalJSON Profile.AddTo RecordFieldError.Error
+			StartDirTrustRemedy StricterPermissionMode ValidRecordModel DenyList.MarshalJSON Profile.AddTo RecordFieldError.Error
 			RecordFieldError.Unwrap`,
 		was: map[string]string{
 			"ApplyEnv":            "applyLaunchEnv",

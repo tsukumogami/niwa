@@ -94,7 +94,7 @@ type EnvShape struct {
 	// session a program holds; a value that isn't an
 	// absolute, clean path sets nothing, and an inherited value is removed
 	// either way. Resume and a retask's wake put it back from the launch
-	// record (resumeRecordedEnv, wakeRecordedEnv).
+	// record (RecordedEnv, wakeRecordedEnv).
 	SessionStateDir string
 	// CallerKey is the value NIWA_CALLER_KEY gets: the caller key
 	// minted for this session (launchreg.NewCallerKey) by a dispatch, or by

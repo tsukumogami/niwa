@@ -44,6 +44,11 @@ var recordTokenRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
 // rides one "--model=" element, so it can't be read as a flag.
 var RecordModelRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:/@+\[\]-]*$`)
 
+// ValidRecordModel reports whether CheckRecord takes model as a record's.
+func ValidRecordModel(model string) bool {
+	return len(model) <= MaxRecordTokenLen && RecordModelRe.MatchString(model)
+}
+
 // RecordFieldError is a launch record check that failed on Field. Its
 // text is the check's own, which may quote the recorded value; Field names
 // what failed without quoting it.
@@ -91,7 +96,9 @@ func RecordProfile(rec workspace.LaunchRecord, wsConfig *config.WorkspaceConfig,
 // CheckRecord checks every field of rec a resume acts on, against
 // the agent's declaration, the workspace's current passthrough list, and the
 // record's dispatch profile as it resolves now (the zero profile when the
-// record names none). An error it returns is a *RecordFieldError naming
+// record names none). self is the running niwa's own base name, which a
+// recorded hook may fall back to besides "niwa"; a program passes "", since
+// its own name is no niwa's. An error it returns is a *RecordFieldError naming
 // the field that failed.
 func CheckRecord(rec workspace.LaunchRecord, spec agentplan.LaunchSpec, passthrough []string, profile Profile, self string) error {
 	if profile.Name != rec.DispatchProfile {

@@ -392,8 +392,9 @@ Before it removes one, the sweep asks the workspace's
 [pre-removal command](ephemeral-session-instances.md#the-pre-removal-command)
 with `NIWA_REMOVE_STEP=worktree-sweep`, and a refusal keeps the worktree for
 that reap. Worktrees from `niwa worktree create`, hook-made ones recorded
-before the hook marked them, and those in an instance created with
-`--no-worktree-delegation` are never removed this way.
+before the hook marked them, those in an instance created with
+`--no-worktree-delegation` and those in an instance that has
+`.niwa/dispatch-retain` are never removed this way.
 
 ### What keeps a worktree
 

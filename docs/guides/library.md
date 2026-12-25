@@ -617,9 +617,10 @@ empty.
 End the session's earlier process first. niwa doesn't check yet whether the
 session is open somewhere else.
 
-A program that an update can move passes `NiwaPath` every time. The hooks of the
-instance and its worktrees then run the niwa named last. With none, they keep the
-one they have, and when that one is gone the call succeeds with a warning.
+A program that an update can move passes `NiwaPath` every time. When there's no
+niwa on the `PATH`, the hooks of the instance and its worktrees then run the one
+named last. With no `NiwaPath` they keep the one they have, and when that one is
+gone the call succeeds with a warning.
 
 `NotStarted` is for a session that was registered and never got to a conversation.
 With it the launch is a first start again, under the same id, and `Task` is its

@@ -159,9 +159,9 @@ var folderVariables = []string{"HOME", "XDG_CONFIG_HOME", "XDG_STATE_HOME", "CLA
 // request-invalid and failed (a *StepError when a child process failed).
 // Every one but failed is given before anything is created, except that a
 // create which refreshed the workspace's configuration can bring a mode the
-// request may not have. A call that fails leaves no
-// instance; its message names a folder or a link niwa made and couldn't remove,
-// and a folder it kept since the removal rule found work in it.
+// request may not have. A call that fails removes
+// the instance it made. Its message names a folder or a link niwa couldn't
+// remove, and a folder it kept since the removal rule found work in it.
 func PrepareInstance(ctx context.Context, opts PrepareOptions) (*PreparedInstance, error) {
 	inst, err := prepareInstance(ctx, opts)
 	if err != nil {
@@ -215,11 +215,18 @@ func prepareInstance(ctx context.Context, opts PrepareOptions) (*PreparedInstanc
 	if _, _, err := launchPermissionMode(opts.Request.PermissionMode, gc, posture, spec); err != nil {
 		return nil, err
 	}
-	model := opts.Request.Model
-	if model == "" {
-		model = strings.TrimSpace(gc.Global.DispatchModel)
+	asked := opts.Request.Model
+	if asked == "" {
+		asked = gc.Global.DispatchModel
 	}
-	model, unknown := launchplan.ResolveModel(spec, model)
+	model, unknown := launchplan.ResolveModel(spec, asked)
+	// A resume checks the recorded model, so one it would refuse can't be started.
+	if model != "" && !launchplan.ValidRecordModel(model) {
+		if opts.Request.Model != "" {
+			return nil, invalid("Request.Model isn't a model's name")
+		}
+		return nil, enginebase.Refuse(clidoc.ReasonGlobalConfigInvalid, "niwa's global config: dispatch_model isn't a model's name")
+	}
 	if unknown != "" {
 		warn("%s", unknown)
 	}
@@ -510,10 +517,6 @@ func checkRequest(opts PrepareOptions) error {
 		if f.set {
 			return invalid("%s isn't supported yet; leave it unset", f.name)
 		}
-	}
-	// The launch trims the name.
-	if strings.HasPrefix(strings.TrimSpace(r.Model), "-") || strings.ContainsFunc(r.Model, unicode.IsControl) {
-		return invalid("Request.Model isn't a model's name")
 	}
 	return checkShell(opts.Shell)
 }
