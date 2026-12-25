@@ -3026,12 +3026,20 @@ A wrong removal can't be undone, so niwa tells two kinds of missing value apart:
 Anything niwa can't be sure of is the second kind. That includes:
 
 - a layer, an env file or niwa's own `config.toml` that couldn't be read;
+- a workspace overlay this machine has no copy of. `niwa apply` looks for one
+  beside the workspace config and passes over one it can't fetch, so a missing
+  copy doesn't show there is none. Run `niwa apply` to fetch it if there is
+  one. If there is none, set the workspace up with `niwa init --no-overlay`, or
+  list the key under `[env] unset` as below;
 - an empty entry that decides over a layer with a value;
 - a value set only where a removal command's secrets don't come from: a `vars`
   table, a per-repo or instance table, an env file, or the host-local tables;
 - a workspace niwa's `config.toml` has no entry for. `niwa init` adds one, so
   its absence usually means the command runs with another `XDG_CONFIG_HOME` than
   the shell the workspace was set up in.
+
+A vault that doesn't answer matters only for the names a layer refers to it. A
+name nothing refers to it is still one this machine gives no value.
 
 A reference in the shared `workspace.toml` counts as a source on every machine.
 So on a machine where nobody signs in to that vault the key is the second kind,
@@ -3050,8 +3058,10 @@ before every layer: niwa asks no vault for it, and the command never gets a
 value, even one it could have had. It takes effect at the next removal. It
 changes nothing for a name on `secrets`, and `[claude.env] unset` doesn't count.
 The same line is the host-local override of the
-[vault guide](vault-integration.md), so it also drops the key from the env files
-apply writes on that machine. The reason of a kept path names this way out next
+[vault guide](vault-integration.md), so from the next apply it also takes the key
+out of the env files and session settings niwa writes on that machine, which
+matters only where one of niwa's layers gives it a value. A variable the shell
+sets still reaches the session. The reason of a kept path names this way out next
 to storing a value:
 
 ```

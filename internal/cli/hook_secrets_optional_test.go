@@ -166,6 +166,61 @@ func TestOptionalSecretReasonNamesTheConfigFile(t *testing.T) {
 	assertNotStarted(t, log)
 }
 
+// A machine whose vault never answers, with three names nothing gives a value:
+// the command runs without the three and the vault isn't asked for the others.
+// Once one of the three is referred to that vault, the path is kept for it.
+func TestRemovalGateBesideAnUnreachableVault(t *testing.T) {
+	for _, referred := range []bool{false, true} {
+		t.Run(fmt.Sprintf("one referred %v", referred), func(t *testing.T) {
+			useFailingVault(t, failingVault{answers: time.Minute, err: loggedOut()}, 300*time.Millisecond)
+			root := optionalWorkspace(t, "")
+			decls := failingVaultDecls
+			if referred {
+				decls += "SPARE_KEY = \"vault://team/spare\"\n"
+			}
+			appendConfigText(t, root, decls+absentDecls+"SPARE_SECRET = \"another one\"\n")
+			body, names := namesGate(t, `optional_secrets = ["SPARE_KEY", "SPARE_SECRET", "SPARE_TOKEN"]`)
+			appendBeforeRemoveConfig(t, root, body)
+
+			allowed, reason, out := askGate(t, root)
+			if !referred {
+				if !allowed {
+					t.Fatalf("the path was kept: %s\n%s", reason, out)
+				}
+				if want := "SPARE_KEY, SPARE_SECRET, SPARE_TOKEN (" + string(workspace.CauseSecretNoValue) + ")"; !strings.Contains(out, want) {
+					t.Errorf("printed %q, want it to say %q", out, want)
+				}
+				return
+			}
+			if want := "could not be had: SPARE_KEY (" + string(workspace.CauseSecretTimedOut) + ")"; allowed || !strings.Contains(reason, want) {
+				t.Errorf("allowed %v, reason %q, want %q", allowed, reason, want)
+			}
+			assertNotStarted(t, names)
+		})
+	}
+}
+
+// A path kept because the workspace overlay was never fetched says so, and
+// prints each way out whole: someone without an overlay may not know the word.
+func TestRemovalGateNamesTheWaysOutWithNoOverlayCopy(t *testing.T) {
+	root := optionalWorkspace(t, "")
+	probeRegistry(t, strings.TrimSuffix(probeEntry("test-ws", root), "\n")+"source_url = \"https://github.com/myorg/dot-niwa.git\"\n")
+	appendConfigText(t, root, absentDecls)
+	body, names := namesGate(t, `optional_secrets = ["SPARE_KEY"]`)
+	appendBeforeRemoveConfig(t, root, body)
+
+	allowed, reason, out := askGate(t, root)
+	if allowed || !strings.Contains(reason, "SPARE_KEY") || !strings.Contains(reason, "add it to unset under [env]") {
+		t.Errorf("allowed %v, reason %q", allowed, reason)
+	}
+	for _, want := range []string{"no copy of a workspace overlay", "`niwa apply` fetches it", "`niwa init --no-overlay`", "unset under [env] in niwa's own config.toml does for single keys"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("printed %q, want it to say %q", out, want)
+		}
+	}
+	assertNotStarted(t, names)
+}
+
 // A name on secrets keeps the path as before, whatever the machine's config
 // leaves out, and its reason is unchanged.
 func TestRemovalGateStillNeedsARequiredSecretTheMachineLeavesOut(t *testing.T) {

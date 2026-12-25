@@ -96,6 +96,11 @@ Feature: a removal asked for by name goes past a stopped session's unfinished ru
     Given a clean niwa environment
     And the copy-rule claude stub is on PATH
     And a local git server is set up
+    And an overlay repo "myws-overlay" exists with body:
+      """
+      [env.vars]
+      OTHER_KEY = "x"
+      """
     And a config repo "myws" exists with body:
       """
       [workspace]
@@ -108,7 +113,7 @@ Feature: a removal asked for by name goes past a stopped session's unfinished ru
       command = 'test -z "${SPARE_KEY+set}" && test "$NIWA_REMOVE_STEP" = destroy'
       optional_secrets = ["SPARE_KEY"]
       """
-    When I run niwa init from config repo "myws"
+    When I run niwa init from config repo "myws" with overlay "myws-overlay"
     Then the exit code is 0
     When I run "niwa create myws" from workspace root
     Then the exit code is 0

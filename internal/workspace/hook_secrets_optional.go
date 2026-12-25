@@ -238,9 +238,18 @@ func (a *absence) lookElsewhere() (map[string]bool, error) {
 	return found, nil
 }
 
+// errNoOverlayCopy says what an overlay is too: a workspace without one meets
+// this line first. It has to fit the length a problem is printed at.
+var errNoOverlayCopy = errors.New("this machine has no copy of a workspace overlay, a second config repository beside the workspace config's that may name keys too. " +
+	"If there is one, `niwa apply` fetches it. If there is none, `niwa init --no-overlay` says so when the workspace is set up, " +
+	"and unset under [env] in niwa's own config.toml does for single keys")
+
 // unseenLayer is why a layer that reads as absent may be there all the same,
-// or nil. The shared lookup passes over an overlay clone it can't look at, as
-// apply does.
+// or nil. The shared lookup passes over an overlay that has no clone, as apply
+// passes over one it couldn't fetch. A failed fetch leaves nothing behind that
+// tells an overlay that doesn't exist from one this machine didn't reach, so a
+// missing clone says nothing about the names. A workspace that chose to have no
+// overlay is certain.
 func unseenLayer(req HookSecretsRequest, overlay *config.WorkspaceOverlay) error {
 	if req.Unseen != nil {
 		return req.Unseen
@@ -259,7 +268,10 @@ func unseenLayer(req HookSecretsRequest, overlay *config.WorkspaceOverlay) error
 	if err == nil {
 		_, err = os.Stat(dir)
 	}
-	if err != nil && !errors.Is(err, os.ErrNotExist) {
+	if errors.Is(err, os.ErrNotExist) {
+		return errNoOverlayCopy
+	}
+	if err != nil {
 		return fmt.Errorf("the workspace overlay could not be looked for: %w", config.PathLast(err))
 	}
 	return nil

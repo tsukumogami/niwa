@@ -285,11 +285,89 @@ func TestOptionalSecretIsNotAbsentWhenAPlaceIsUnread(t *testing.T) {
 	}
 }
 
-// An overlay that was never cloned isn't there, and doesn't keep anything.
-func TestOptionalSecretWithNoOverlayCloneIsAbsent(t *testing.T) {
-	req := optionalRequest(t, projectVault{"team": teamAnswers}, optionalDecls)
-	req.ConfigSourceURL = "https://github.com/myorg/dot-niwa.git"
-	assertOptional(t, ResolveHookSecrets(context.Background(), req), true, CauseSecretNoValue)
+// apply passes over an overlay it couldn't fetch without a word, so a missing
+// clone may be an overlay that names the key. A workspace that chose to have no
+// overlay, or whose overlay is here and doesn't name the key, is certain.
+func TestOptionalSecretWithNoOverlayClone(t *testing.T) {
+	const source = "https://github.com/myorg/dot-niwa.git"
+	request := func(t *testing.T) HookSecretsRequest {
+		req := optionalRequest(t, projectVault{"team": teamAnswers}, optionalDecls)
+		req.ConfigSourceURL = source
+		return req
+	}
+	t.Run("never fetched", func(t *testing.T) {
+		h := ResolveHookSecrets(context.Background(), request(t))
+		assertOptional(t, h, false, CauseSecretUnreadable)
+		if want := "has no copy of a workspace overlay"; !strings.Contains(h.Problem, want) {
+			t.Errorf("problem = %q, want it to say %q", h.Problem, want)
+		}
+	})
+	t.Run("chosen to have none", func(t *testing.T) {
+		req := request(t)
+		if err := SaveState(req.WorkspaceRoot, &InstanceState{NoOverlay: true}); err != nil {
+			t.Fatal(err)
+		}
+		assertOptional(t, ResolveHookSecrets(context.Background(), req), true, CauseSecretNoValue)
+	})
+	t.Run("fetched", func(t *testing.T) {
+		req := request(t)
+		url, _ := config.DeriveOverlayURL(source)
+		placeOverlayClone(t, url, "[env.vars]\nOTHER_KEY = \"x\"\n")
+		assertOptional(t, ResolveHookSecrets(context.Background(), req), true, CauseSecretNoValue)
+	})
+}
+
+// A vault that never answers says nothing about a name no layer refers to it,
+// even with other names of the same list referred to it. Once a layer does
+// refer one to it, or to a vault nothing declares, that name isn't absent.
+func TestOptionalSecretBesideAnUnreachableVault(t *testing.T) {
+	const decls = `
+[vault.providers.down]
+kind = "hookproject"
+project = "down"
+
+[env.secrets]
+OTHER_ONE = "vault://down/one"
+OTHER_TWO = "vault://down/two"
+
+[env.secrets.optional]
+SPARE_A = "a key some machines don't have"
+SPARE_B = "a key some machines don't have"
+SPARE_C = "a key some machines don't have"
+`
+	down := vault.Classify(errors.New("x"), vault.FailureClass{Class: vault.ClassUnreachable, Reason: vault.ReasonUnreachable})
+	spare := []string{"SPARE_A", "SPARE_B", "SPARE_C"}
+	for name, c := range map[string]struct {
+		overlay         string
+		optional        []string
+		missing, absent []string
+	}{
+		"no source":               {"", spare, nil, spare},
+		"others listed too":       {"", append([]string{"OTHER_ONE", "OTHER_TWO"}, spare...), []string{"OTHER_ONE", "OTHER_TWO"}, spare},
+		"one referred to it":      {"[vault.provider]\nkind = \"hookproject\"\nproject = \"down\"\n\n[env.secrets]\nSPARE_B = \"vault://b\"\n", spare, []string{"SPARE_B"}, []string{"SPARE_A", "SPARE_C"}},
+		"one to undeclared vault": {"[env.secrets]\nSPARE_B = \"vault://nowhere/b\"\n", spare, []string{"SPARE_B"}, nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			req := optionalRequest(t, projectVault{"down": {errs: map[string]error{"one": down, "two": down, "b": down}}}, decls)
+			req.Names, req.Optional = nil, c.optional
+			if err := SaveState(req.WorkspaceRoot, &InstanceState{OverlayURL: recordedOverlayURL}); err != nil {
+				t.Fatal(err)
+			}
+			placeOverlayClone(t, recordedOverlayURL, "[env.vars]\nOVERLAY_KEY = \"x\"\n"+c.overlay)
+			h := ResolveHookSecrets(context.Background(), req)
+			if c.absent != nil && !slices.Equal(h.Absent, c.absent) {
+				t.Errorf("absent = %v, want %v (%s; %s)", h.Absent, c.absent, h.DescribeMissing(), h.Problem)
+			}
+			for _, n := range c.missing {
+				if !slices.Contains(h.Missing, n) || slices.Contains(h.Absent, n) {
+					t.Errorf("%s: missing = %v and absent = %v, want it missing", n, h.Missing, h.Absent)
+				}
+			}
+			if len(c.missing) == 0 && len(h.Missing) != 0 {
+				t.Errorf("missing = %v, want none", h.Missing)
+			}
+		})
+	}
 }
 
 // [env] unset on the machine goes before every other layer: the vault that has
