@@ -317,6 +317,28 @@ func TestReapKeepsTheRecordOfACommandWithoutItsSettings(t *testing.T) {
 	}
 }
 
+// What niwa ran into is said once, also when the secrets met the same thing.
+func TestOnReapSaysWhatKeptItsSettingsAway(t *testing.T) {
+	root := optionalWorkspace(t, "")
+	unsetStore(t)
+	useTwoVaults(t, "[global.claude.env.vars]\nSTORE_BUCKET = made-up-bucket\n")
+	log := filepath.Join(t.TempDir(), "ran")
+	appendConfigText(t, root, "\n[vault.providers.team]\nkind = \"hooktwo\"\nproject = \"team\"\n\n[env.secrets]\nTEAM_KEY = \"vault://team/key\"\n"+sharedStoreDecls)
+	appendOnReapConfig(t, root, fmt.Sprintf("command = %q\nenv = %s\nsecrets = [\"TEAM_KEY\"]", "touch '"+log+"'", quotedList(storeEnvNames)))
+	var buf bytes.Buffer
+	outcome := removalpass.NewOnReapStep(root, &buf).Run(removalpass.RemovedSession{
+		SessionID: reapDeadSessionID, ReapKey: reapDeadSessionID, InstancePath: root, Mapped: true,
+	})
+	if outcome != removalpass.OnReapNotStarted {
+		t.Errorf("outcome = %v, want %v", outcome, removalpass.OnReapNotStarted)
+	}
+	assertNotStarted(t, log)
+	if n := strings.Count(buf.String(), "the personal config could not be parsed (line 2)"); n != 1 {
+		t.Errorf("niwa says %d times what it ran into, want once:\n%s", n, buf.String())
+	}
+	assertNoSettingValue(t, buf.String())
+}
+
 // personalStore gives the settings in the personal config alone, the bucket as a
 // reference to its vault.
 const personalStore = `

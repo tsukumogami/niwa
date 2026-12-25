@@ -315,3 +315,61 @@ Feature: a removal asked for by name goes past a stopped session's unfinished ru
     When I run "niwa destroy myws+later" under a pty
     Then the exit code is 0
     And the instance "myws+later" does not exist
+
+  # A removal reads the stored values and never writes them, so only a command
+  # that provisions an instance can put them there.
+  Scenario: a removal command gets settings from a vault that is signed out once a provisioning command stored them
+    Given a clean niwa environment
+    And the copy-rule claude stub is on PATH
+    And a local git server is set up
+    And a config repo "myws" exists with body:
+      """
+      [workspace]
+      name = "myws"
+
+      [vault.provider]
+      kind = "infisical"
+      project = "made-up-proj"
+
+      [claude.env]
+      promote = ["STORE_PLACE"]
+
+      [claude.env.vars]
+      STORE_KIND = "vault://STORE_KIND"
+
+      [env.vars]
+      STORE_PLACE = "vault://STORE_PLACE"
+
+      [session.before_remove]
+      command = 'test "$STORE_KIND $STORE_PLACE" = "vault-kind vault-place"'
+      env = ["STORE_KIND", "STORE_PLACE"]
+      """
+    And the infisical stub holds "STORE_KIND" = "vault-kind" in project "made-up-proj" at path "/"
+    And the infisical stub holds "STORE_PLACE" = "vault-place" in project "made-up-proj" at path "/"
+    When I run niwa init from config repo "myws"
+    Then the exit code is 0
+    When I run "niwa create myws" from workspace root
+    Then the exit code is 0
+
+    Given the secret store is empty
+    When I run "niwa list" from workspace root
+    Then the exit code is 0
+    When I run "niwa apply" from workspace root
+    Then the exit code is 0
+    Given I set env "INFISICAL_STUB_EXPORT_FAIL" to "session-expired"
+    And I set env "INFISICAL_STUB_LOGIN_STATUS" to "none"
+    When I run "niwa destroy myws" from workspace root
+    Then the exit code is not 0
+    And the error output contains "STORE_KIND"
+    And the error output contains "STORE_PLACE"
+    And the instance "myws" exists
+
+    Given I set env "INFISICAL_STUB_EXPORT_FAIL" to ""
+    And I set env "INFISICAL_STUB_LOGIN_STATUS" to "authenticated"
+    When I run "niwa apply --instance myws" from workspace root
+    Then the exit code is 0
+    Given I set env "INFISICAL_STUB_EXPORT_FAIL" to "session-expired"
+    And I set env "INFISICAL_STUB_LOGIN_STATUS" to "none"
+    When I run "niwa destroy myws" from workspace root
+    Then the exit code is 0
+    And the instance "myws" does not exist

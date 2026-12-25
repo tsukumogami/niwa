@@ -281,16 +281,13 @@ func (s *stepSecrets) get(ctx context.Context, workspaceRoot string, cfg *config
 	if set := s.secrets.Settings; set != nil && set.Problem != "" && set.Problem != s.secrets.Problem {
 		warn(fmt.Sprintf("niwa: warning: %s: %s", what, ScrubOnReapText(set.Problem, 400)))
 	}
-	if len(s.secrets.Missing) > 0 && s.required {
+	if s.noSettings != "" || (len(s.secrets.Missing) > 0 && s.required) {
 		if s.secrets.Problem != "" {
-			// The kept line's reason holds fixed words only, so what niwa ran
-			// into, such as the file it couldn't read, gets a line of its own.
+			// The reason holds fixed words only, so what niwa ran into, such as
+			// the file it couldn't read, gets a line of its own.
 			warn(fmt.Sprintf("niwa: warning: %s: %s", what, ScrubOnReapText(s.secrets.Problem, 400)))
 		}
 		// The command isn't started, so no line says what it runs without.
-		return s.secrets
-	}
-	if s.noSettings != "" {
 		return s.secrets
 	}
 	needed, without := s.missing()

@@ -3442,11 +3442,28 @@ For `on_reap` the session's record stays, the run doesn't count as a failed one,
 and the next reap tries again. This differs from a missing secret, without which
 `on_reap` still runs: without its settings it would work on another store.
 
-**No value is printed.** niwa treats each of these values as a secret, plain text
-too: its messages name the settings and the layer, and a value the command prints
-is replaced with `***`. Short ones are replaced as well, so with a setting of `60`
-or `true` those characters are missing from the command's quoted output wherever
-they stand.
+If a machine can't get a value for one of these settings, `before_remove` refuses
+every removal there until the value is available or, on a machine that isn't meant
+to use that store, until all the settings that belong together, the kind of store
+included, are listed under `unset` in `[claude.env]` of its own `config.toml`; its
+new sessions then no longer get them either. That list clears a name from
+`[claude.env.vars]` and a promoted one alike. With only the place on it the kind
+would stay, and the command would get half a store.
+
+A vault sign-in that has ended is no such case as long as niwa has stored the
+values. While you're signed in, `niwa create`, `niwa dispatch` and
+`niwa apply --instance <name>` store every value they get from the vault. `niwa
+list`, a plain `niwa apply` at the workspace root and a removal store none. Stored
+values have no age limit, and those an earlier niwa stored count too. After you add
+a setting as a `vault://` reference, run one of the three once while signed in. See
+[vault-integration.md](vault-integration.md#when-the-vault-login-lapses).
+
+**No value is printed.** niwa's own messages name the settings and the layer, never
+a value. In what the command prints, niwa replaces each value the configuration
+gives with `***`, plain text too. It doesn't know the others: the value of a name
+only niwa's own environment has is quoted as the command printed it. Short values
+are replaced as well, so with a setting of `60` or `true` those characters are
+missing from the command's quoted output wherever they stand.
 
 **Limits.**
 
