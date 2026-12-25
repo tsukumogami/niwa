@@ -84,16 +84,28 @@ func TestPrintedRedirectOnlySubstitution(t *testing.T) {
 	}
 }
 
-// TestNumberWordStaysACall: zsh and dash read 10<<<x as a call of 10, on
-// its own and inside text a command writes.
+// TestNumberWordStaysACall: zsh and dash read the 10 of 10<<<x and 10< x as
+// the word a call runs, on its own and inside text a command writes. bash
+// reads it as the redirect's number, so it runs nothing.
 func TestNumberWordStaysACall(t *testing.T) {
-	for _, cmd := range []string{
-		`10() { gh pr merge 1; }; 10<<<x`,
-		`10() { gh pr merge 1; }; echo "$(10<<<x)" > g`,
-		`dash -c '10() { gh pr merge 1; }; 10< x'`,
+	for _, tc := range []struct {
+		cmd  string
+		runs bool
+	}{
+		{`10<<<x`, true},
+		{`echo "$(10<<<x)" > g`, true},
+		{`zsh -c '10<<<x'`, true},
+		{`dash -c '10< x'`, true},
+		{`dash -c 'echo "$(10< x)" > g'`, true},
+		{`bash -c '10<<<x'`, false},
+		{`bash -c 'echo "$(10< x)" > g'`, false},
 	} {
-		if r := classifyLoud(t, cmd); !hasKind(r, PRMerge) {
-			t.Errorf("%q: %q, want the merge", cmd, summary(r))
+		runs := false
+		for _, c := range classifyLoud(t, tc.cmd).Commands {
+			runs = runs || len(c.Argv) > 0 && c.Argv[0] == "10"
+		}
+		if runs != tc.runs {
+			t.Errorf("%q: a call of 10 found is %v, want %v", tc.cmd, runs, tc.runs)
 		}
 	}
 }
