@@ -28,6 +28,13 @@ var (
 // /dev/tty opens.
 func Terminal() bool { return terminal() }
 
+// OwnAgentVariable is the name of a variable an agent's session sets that this
+// process's own environment holds, and "" when it holds none. No value is read
+// out.
+func OwnAgentVariable() string {
+	return agentVariableName(lookupEnv)
+}
+
 // Place composes the caller key, the ancestor walk and the terminal check
 // into an attribution for niwa's caller.
 //

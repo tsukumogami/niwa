@@ -1,6 +1,7 @@
 package workspace
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"os/exec"
@@ -8,6 +9,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/tsukumogami/niwa/internal/childoutput"
 	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/secret"
 )
@@ -104,6 +106,13 @@ func ResolveSetupDir(ws *config.WorkspaceConfig, repoName string) string {
 // spinner is stopped by the r.Log announcement before each script starts, so a
 // script that prompts through /dev/tty draws on a quiet terminal.
 func RunSetupScripts(repoDir, setupDir string, r *Reporter, red *secret.Redactor, extraEnv ...string) *SetupResult {
+	return runSetupScripts(context.Background(), repoDir, setupDir, r, red, extraEnv...)
+}
+
+// runSetupScripts is RunSetupScripts under ctx, which is read for one thing:
+// whether a script's output is kept apart from its error (childoutput.Apart).
+// Then none of it reaches r. It doesn't end a script.
+func runSetupScripts(ctx context.Context, repoDir, setupDir string, r *Reporter, red *secret.Redactor, extraEnv ...string) *SetupResult {
 	// The repo name reaches output, and while it comes from workspace config
 	// rather than from the repo, it costs nothing to hold it to the same
 	// standard as the script names below.
@@ -176,7 +185,20 @@ func RunSetupScripts(repoDir, setupDir string, r *Reporter, red *secret.Redactor
 		cmd.Dir = repoDir
 		cmd.Env = setupScriptEnv(os.Environ(), extraEnv)
 
-		if err := runCmdWithReporter(r, cmd, prefix, red); err != nil {
+		run := func() error { return runCmdWithReporter(r, cmd, prefix, red) }
+		if childoutput.IsApart(ctx) {
+			run = func() error {
+				var out childoutput.Tail
+				err := runApart(cmd, &out)
+				if err == nil {
+					return nil
+				}
+				return childoutput.Error(secret.WithRedactor(ctx, red), childoutput.Child{
+					Step: childoutput.StepSetup, Program: setupDir + "/" + display, Err: err, Output: cleanLines(out.String()),
+				}, err)
+			}
+		}
+		if err := run(); err != nil {
 			result.Scripts = append(result.Scripts, ScriptResult{
 				Name:  name,
 				Error: err,

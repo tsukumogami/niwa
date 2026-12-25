@@ -219,6 +219,8 @@ const worktreeContextHeading = "## Worktree Context (niwa worktree)"
 // of these and call runRepoMaterializers, so the two paths share the exact same
 // materializer invocation logic (no forked installer).
 type repoMaterializeInputs struct {
+	// NiwaPath is MaterializeContext.NiwaPath.
+	NiwaPath              string
 	Cfg                   *config.WorkspaceConfig
 	ConfigDir             string
 	RepoName              string
@@ -360,6 +362,7 @@ func runRepoMaterializers(materializers []Materializer, in repoMaterializeInputs
 	effective.Claude.Hooks = hooks
 
 	mctx := &MaterializeContext{
+		NiwaPath:              in.NiwaPath,
 		Config:                in.Cfg,
 		Effective:             effective,
 		RepoName:              in.RepoName,

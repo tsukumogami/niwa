@@ -2,12 +2,14 @@ package workspace
 
 import (
 	"bufio"
+	"context"
 	"fmt"
 	"io"
 	"os/exec"
 	"regexp"
 	"strings"
 
+	"github.com/tsukumogami/niwa/internal/childoutput"
 	"github.com/tsukumogami/niwa/internal/secret"
 )
 
@@ -117,6 +119,37 @@ func runGitWithReporter(r *Reporter, cmd *exec.Cmd) error {
 		return fmt.Errorf("%w\n%s", runErr, strings.Join(errorLines, "\n"))
 	}
 	return runErr
+}
+
+// runGit is runGitWithReporter, unless ctx asks for a child's output apart
+// from its message (childoutput.Apart): then nothing git prints reaches r, and
+// the error is a *childoutput.Failure.
+func runGit(ctx context.Context, step string, r *Reporter, cmd *exec.Cmd) error {
+	if !childoutput.IsApart(ctx) {
+		return runGitWithReporter(r, cmd)
+	}
+	var out childoutput.Tail
+	err := runApart(cmd, &out)
+	if err == nil {
+		return nil
+	}
+	return childoutput.Error(ctx, childoutput.Child{Step: step, Program: "git", Err: err, Output: cleanLines(out.String())}, err)
+}
+
+// runApart runs cmd with everything it prints going to out.
+func runApart(cmd *exec.Cmd, out *childoutput.Tail) error {
+	cmd.Stdout, cmd.Stderr = out, out
+	return cmd.Run()
+}
+
+// cleanLines is stripEscapes over each line of s, before a redactor sees it,
+// for the reason runCmdWithReporter strips first.
+func cleanLines(s string) string {
+	lines := strings.Split(s, "\n")
+	for i, line := range lines {
+		lines[i] = stripEscapes(line)
+	}
+	return strings.Join(lines, "\n")
 }
 
 // maxCmdLineLen is the largest single line runCmdWithReporter will read, 1 MB.

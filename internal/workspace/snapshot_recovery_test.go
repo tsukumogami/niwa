@@ -17,7 +17,7 @@ import (
 func crashBetweenRenames(t *testing.T, target, staging string) {
 	t.Helper()
 	t.Setenv("NIWA_TEST_FAULT", "error:killed@snapshot-swap-mid")
-	if err := SwapSnapshotAtomic(target, staging); err == nil || !strings.Contains(err.Error(), "killed") {
+	if err := SwapSnapshotAtomic(target, staging, nil); err == nil || !strings.Contains(err.Error(), "killed") {
 		t.Fatalf("expected the mid-swap fault, got %v", err)
 	}
 	t.Setenv("NIWA_TEST_FAULT", "")
@@ -43,7 +43,7 @@ func TestSwapSnapshotAtomic_PreflightRestoresPrevAfterCrash(t *testing.T) {
 	crashBetweenRenames(t, target, staging)
 
 	t.Setenv("NIWA_TEST_FAULT", "error:stop@snapshot-swap")
-	if err := SwapSnapshotAtomic(target, staging); err == nil {
+	if err := SwapSnapshotAtomic(target, staging, nil); err == nil {
 		t.Fatal("expected the pre-rename fault")
 	}
 	snapshotReadFile(t, filepath.Join(target, "marker"), "old")
@@ -51,7 +51,7 @@ func TestSwapSnapshotAtomic_PreflightRestoresPrevAfterCrash(t *testing.T) {
 
 	// With the fault gone the swap completes as usual.
 	t.Setenv("NIWA_TEST_FAULT", "")
-	if err := SwapSnapshotAtomic(target, staging); err != nil {
+	if err := SwapSnapshotAtomic(target, staging, nil); err != nil {
 		t.Fatalf("swap: %v", err)
 	}
 	snapshotReadFile(t, filepath.Join(target, "marker"), "new")

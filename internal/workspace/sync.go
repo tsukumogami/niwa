@@ -7,6 +7,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+
+	"github.com/tsukumogami/niwa/internal/childoutput"
 )
 
 // RepoSyncStatus captures the state of a repo for sync decisions.
@@ -74,7 +76,7 @@ func InspectRepo(repoDir, defaultBranch string) (RepoSyncStatus, error) {
 // r receives all git output; pass a non-nil *Reporter.
 func FetchRepo(ctx context.Context, repoDir string, r *Reporter) error {
 	cmd := gitCommand(ctx, "-C", repoDir, "fetch", "origin")
-	if err := runGitWithReporter(r, cmd); err != nil {
+	if err := runGit(ctx, childoutput.StepClone, r, cmd); err != nil {
 		return fmt.Errorf("fetching %s: %w", repoDir, err)
 	}
 	return nil
@@ -98,7 +100,7 @@ func PullRepo(ctx context.Context, repoDir, branch string, r *Reporter) (int, er
 
 	// Pull with fast-forward only.
 	cmd := gitCommand(ctx, "-C", repoDir, "pull", "--ff-only", "origin", branch)
-	if err := runGitWithReporter(r, cmd); err != nil {
+	if err := runGit(ctx, childoutput.StepClone, r, cmd); err != nil {
 		return 0, fmt.Errorf("pulling %s: %w", branch, err)
 	}
 

@@ -52,11 +52,11 @@ func MatchRecordByCwd(root string, r agentplan.SessionRecords, targetDir string)
 }
 
 // SessionNamePattern is the one definition of the forwarded session
-// name's shape: a 1-40 character slug (maxDispatchSlugRunes in internal/cli,
-// where sanitizeInstanceSlug guarantees [a-z0-9_] with no leading or trailing underscore), a "-", and the
-// 8-hex token, which is the same token the instance name ends in. The first and
+// name's shape: a 1-40 character slug (provision.MaxSlugRunes,
+// where provision.Slug guarantees [a-z0-9_] with no leading or trailing
+// underscore), a "-", and the 8-hex token, which is the same token the instance name ends in. The first and
 // last slug characters are matched on their own, so the middle's {0,38} is
-// maxDispatchSlugRunes minus 2. niwa list shows a name recorded on a session
+// provision.MaxSlugRunes minus 2. niwa list shows a name recorded on a session
 // mapping only when it matches, because those files are writable by any
 // same-user process.
 const SessionNamePattern = "^[a-z0-9](?:[a-z0-9_]{0,38}[a-z0-9])?-[0-9a-f]{8}$"

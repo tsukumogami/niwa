@@ -3,6 +3,7 @@ package workspace
 import (
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -38,8 +39,9 @@ import (
 // The primitive is content-agnostic: it knows nothing about provenance
 // markers, file contents, or the source tuple. Callers pre-populate
 // staging before calling SwapSnapshotAtomic and clean up the staging
-// directory on extraction errors.
-func SwapSnapshotAtomic(target, staging string) error {
+// directory on extraction errors. A snapshot the preflight puts back is said
+// through reporter, or on stderr when it is nil.
+func SwapSnapshotAtomic(target, staging string, reporter *Reporter) error {
 	if target == "" {
 		return errors.New("swap: target path is empty")
 	}
@@ -62,7 +64,15 @@ func SwapSnapshotAtomic(target, staging string) error {
 		return fmt.Errorf("swap: %w", err)
 	}
 	if restored {
-		config.ReportRestoredSwap(target)
+		// A plain "niwa: " line, not the warning restoreInterruptedSwap
+		// gives: it's what this swap has always printed. It goes to the
+		// reporter's writer so a program using the library gets it, and
+		// not on its own stderr.
+		var out io.Writer = os.Stderr
+		if reporter != nil {
+			out = reporter.Writer()
+		}
+		config.ReportRestoredSwap(out, target)
 	}
 	// Any .prev still here sits beside a live target and is a leftover.
 	// Use os.Lstat-aware removal so a planted symlink can't trick the

@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/tsukumogami/niwa/internal/childoutput"
 	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/source"
 	"github.com/tsukumogami/niwa/internal/testfault"
@@ -147,6 +148,11 @@ func shallowCloneToTemp(ctx context.Context, cloneURL, ref string) (tmp, oid str
 	cmd := gitCommand(ctx, args...)
 	if out, cloneErr := cmd.CombinedOutput(); cloneErr != nil {
 		_ = os.RemoveAll(tmp)
+		if childoutput.IsApart(ctx) {
+			return "", "", fmt.Errorf("fallback: git clone %s: %w", cloneURL, childoutput.Error(ctx, childoutput.Child{
+				Step: childoutput.StepConfig, Program: "git", Err: cloneErr, Output: cleanLines(string(out)),
+			}, cloneErr))
+		}
 		return "", "", fmt.Errorf("fallback: git clone %s: %w\n%s", cloneURL, cloneErr, out)
 	}
 
