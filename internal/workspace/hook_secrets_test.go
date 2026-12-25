@@ -80,9 +80,14 @@ func newRecordingRegistry(t *testing.T, f *recordingFactory) *vault.Registry {
 	return r
 }
 
+// hookConfigText is a whole workspace config named "hooks" with body in it.
+func hookConfigText(body string) string {
+	return "[workspace]\nname = \"hooks\"\n\n[[sources]]\norg = \"myorg\"\n\n" + body
+}
+
 func parseHookConfig(t *testing.T, body string) *config.WorkspaceConfig {
 	t.Helper()
-	res, err := config.Parse([]byte("[workspace]\nname = \"hooks\"\n\n[[sources]]\norg = \"myorg\"\n\n" + body))
+	res, err := config.Parse([]byte(hookConfigText(body)))
 	if err != nil {
 		t.Fatalf("parse: %v", err)
 	}
@@ -244,8 +249,8 @@ STORE_ACCESS_KEY = "vault://team/store-access"
 	if !slices.Equal(h.Missing, []string{"STORE_ACCESS_KEY"}) || len(h.values) != 0 {
 		t.Errorf("missing = %v, resolved = %d", h.Missing, len(h.values))
 	}
-	if want := "STORE_ACCESS_KEY (" + string(CauseSecretTimedOut) + ")"; h.DescribeMissing() != want {
-		t.Errorf("described as %q, want %q", h.DescribeMissing(), want)
+	if want := "STORE_ACCESS_KEY (" + string(CauseSecretTimedOut) + ")"; h.Describe(h.Missing) != want {
+		t.Errorf("described as %q, want %q", h.Describe(h.Missing), want)
 	}
 	if len(h.Env([]string{"STORE_ACCESS_KEY"})) != 0 {
 		t.Error("a stalled name still reached the environment")

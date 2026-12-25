@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/tsukumogami/niwa/internal/buildinfo"
+	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/hostdir"
 	"github.com/tsukumogami/niwa/internal/observe"
 )
@@ -32,7 +33,9 @@ import (
 //   - it predates acting (observe.ActsSinceVersion) and the host is armed, or
 //     predates alerting (observe.AlertsSinceVersion) and an alert route is
 //     set: the new watcher would start acting or alerting the moment it ran,
-//     so that is left to a person.
+//     so that is left to a person;
+//   - the folders the new watcher should work in can't be told
+//     (foldersForStart). That is found out before the old one is stopped.
 //
 // An older niwa never replaces a newer watcher, and a build with no release
 // version on either side (a development build) replaces nothing. Every
@@ -122,8 +125,8 @@ func runningWatcherVersion(home string, pid int) observe.WatcherVersion {
 // user's, as `<program> --version`, and reads the version from its
 // "niwa version <v>" line. --version is answered before any command's hook,
 // so the run starts no watcher and changes nothing. It runs with the
-// watcher's own environment allowlist, from the observer directory, with
-// its output capped and a timeout.
+// watcher's own environment allowlist and none of this command's folders,
+// from the observer directory, with its output capped and a timeout.
 func runVersionOf(pid int) (string, error) {
 	exe, argv, err := readWatcherProcess(pid)
 	if err != nil {
@@ -135,8 +138,11 @@ func runVersionOf(pid int) (string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), versionProbeTimeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, exe, "--version")
-	cmd.Env = observerEnv(os.Environ())
-	cmd.Dir = os.TempDir()
+	cmd.Env = observerEnv(watcherEnviron(os.Environ(), nil, ""))
+	cmd.Dir = hostdir.ObserverDir(enginebase.HomeDir())
+	if _, err := os.Stat(cmd.Dir); err != nil {
+		cmd.Dir = "/"
+	}
 	var out bytes.Buffer
 	cmd.Stdout = &limitedWriter{w: &out, n: versionProbeMax}
 	cmd.WaitDelay = time.Second
@@ -178,21 +184,17 @@ const (
 const watcherUnknownLine = "niwa: the session watcher's niwa version can't be told (%s) and niwa %s is installed, so it's left running; stop it (kill %d) to have the next niwa command start one from niwa %s"
 
 // replaceOldWatcher replaces the running watcher pid when it is older than
-// this niwa and nothing above forbids it. It returns the one line to print,
-// "" for none, and whether it started a new watcher. The error is a new
-// watcher that couldn't be started once the old one was stopped, which leaves
-// none running; anything that leaves the old one running is a line.
-//
-// A watcher that wrote its own version file (Self) waits for an act it is in
-// the middle of before it stops. One from before that can't be told to, so
-// on an armed host, the only host any watcher acts on, it is never stopped:
-// the in-flight check would leave a moment between reading no act and the
-// signal in which the watcher could start one.
-func replaceOldWatcher(home string, pid int, now time.Time) (string, bool, error) {
+// this niwa and nothing above forbids it. The outcome's note is the one line
+// to print, "" for none, and started whether it started a new watcher. A
+// replacement not made on account of the folders is in refusedLine instead,
+// for sayFolders. The error is a new watcher that couldn't be started once the
+// old one was stopped, which leaves none running; anything that leaves the old
+// one running is a line.
+func replaceOldWatcher(home string, pid int, now time.Time) (watcherOutcome, error) {
 	installedV := installedNiwaVersion()
 	installed, ok := parseRelease(installedV)
 	if !ok || pid <= 0 {
-		return "", false, nil
+		return watcherOutcome{}, nil
 	}
 	to := bareVersion(installedV)
 	v := runningWatcherVersion(home, pid)
@@ -201,26 +203,18 @@ func replaceOldWatcher(home string, pid int, now time.Time) (string, bool, error
 		if why == "" {
 			why = "it didn't say"
 		}
-		return fmt.Sprintf(watcherUnknownLine, why, to, pid, to), false, nil
+		return watcherOutcome{note: fmt.Sprintf(watcherUnknownLine, why, to, pid, to)}, nil
 	}
 	running, ok := parseRelease(v.Version)
 	if !ok || !olderRelease(running, installed) {
-		return "", false, nil
+		return watcherOutcome{}, nil
 	}
 	from := bareVersion(v.Version)
-	blocked := func(why string) (string, bool, error) {
-		return fmt.Sprintf(watcherBlockedLine, from, to, why), false, nil
+	blocked := func(why string) (watcherOutcome, error) {
+		return watcherOutcome{note: fmt.Sprintf(watcherBlockedLine, from, to, why)}, nil
 	}
-	acts, _ := parseRelease(observe.ActsSinceVersion)
-	alerts, _ := parseRelease(observe.AlertsSinceVersion)
-	armed := observe.ArmedFileThere(home)
-	switch {
-	case olderRelease(running, acts) && armed:
-		return blocked(fmt.Sprintf("and it can't act on sessions, but this host is armed (%s), so a new one would start acting at once; stop it (kill %d) when that's what you want", observe.ArmedPath(home), pid))
-	case olderRelease(running, alerts) && observe.AlertRouteThere(home):
-		return blocked(fmt.Sprintf("and it can't send alerts, but an alert route is set (%s), so a new one would start alerting at once; stop it (kill %d) when that's what you want", hostdir.ObserverAlertRoutePath(home), pid))
-	case !v.Self && armed:
-		return blocked(fmt.Sprintf("and this host is armed (%s), but that watcher doesn't wait for an act to finish before it stops, so stopping it could cut one off; stop it (kill %d) when no act is running", observe.ArmedPath(home), pid))
+	if why := replacementBlock(home, pid, v); why != "" {
+		return blocked(why)
 	}
 	if busy, err := observe.ActInFlight(home); busy {
 		why := "and it's acting on a session, so a later command will replace it"
@@ -229,6 +223,52 @@ func replaceOldWatcher(home string, pid int, now time.Time) (string, bool, error
 		}
 		return blocked(why)
 	}
+	folders, refused := foldersForStart(home)
+	if refused != nil {
+		return watcherOutcome{
+			refusedLine:   fmt.Sprintf(watcherBlockedLine, from, to, "but it wasn't replaced: "+refused.why),
+			refusedCaller: refused.caller,
+		}, nil
+	}
+	stopped, err := swapWatcher(home, pid, now)
+	switch {
+	case err != nil && !stopped:
+		return blocked("and it couldn't be replaced: " + oneLineErr(err))
+	case err != nil:
+		return watcherOutcome{}, fmt.Errorf("the one from niwa %s was stopped to start niwa %s's: %w", from, to, err)
+	}
+	return watcherOutcome{started: true, note: fmt.Sprintf(watcherReplacedLine, from, to), defaulted: !folders.chosen}, nil
+}
+
+// replacementBlock is why the running watcher pid, whose version is v, isn't
+// to be replaced by this niwa's, "" when nothing forbids it. An act in flight
+// is the caller's to check.
+//
+// A watcher that wrote its own version file (Self) waits for an act it is in
+// the middle of before it stops. One from before that can't be told to, so
+// on an armed host, the only host any watcher acts on, it is never stopped:
+// the in-flight check would leave a moment between reading no act and the
+// signal in which the watcher could start one.
+func replacementBlock(home string, pid int, v observe.WatcherVersion) string {
+	running, released := parseRelease(v.Version)
+	acts, _ := parseRelease(observe.ActsSinceVersion)
+	alerts, _ := parseRelease(observe.AlertsSinceVersion)
+	armed := observe.ArmedFileThere(home)
+	switch {
+	case released && olderRelease(running, acts) && armed:
+		return fmt.Sprintf("and it can't act on sessions, but this host is armed (%s), so a new one would start acting at once; stop it (kill %d) when that's what you want", observe.ArmedPath(home), pid)
+	case released && olderRelease(running, alerts) && observe.AlertRouteThere(home):
+		return fmt.Sprintf("and it can't send alerts, but an alert route is set (%s), so a new one would start alerting at once; stop it (kill %d) when that's what you want", hostdir.ObserverAlertRoutePath(home), pid)
+	case !v.Self && armed:
+		return fmt.Sprintf("and this host is armed (%s), but that watcher doesn't wait for an act to finish before it stops, so stopping it could cut one off; stop it (kill %d) when no act is running", observe.ArmedPath(home), pid)
+	}
+	return ""
+}
+
+// swapWatcher stops the running watcher pid and starts another. stopped says
+// whether the old one was: an error with it false leaves the old one running,
+// and with it true leaves none.
+func swapWatcher(home string, pid int, now time.Time) (stopped bool, err error) {
 	_, argv, err := readWatcherProcess(pid)
 	if err == nil && !isWatcherArgv(argv) {
 		err = fmt.Errorf("process %d isn't a session watcher", pid)
@@ -237,13 +277,10 @@ func replaceOldWatcher(home string, pid int, now time.Time) (string, bool, error
 		err = stopWatcher(pid)
 	}
 	if err != nil {
-		return blocked("and it couldn't be replaced: " + oneLineErr(err))
+		return false, err
 	}
 	// The new watcher waits for the lock the old one lets go of as it exits.
-	if err := observe.StartWatcher(home, now, spawnObserver); err != nil {
-		return "", false, fmt.Errorf("the one from niwa %s was stopped to start niwa %s's: %w", from, to, err)
-	}
-	return fmt.Sprintf(watcherReplacedLine, from, to), true, nil
+	return true, observe.StartWatcher(home, now, spawnObserver)
 }
 
 // listingUnreadableLine is the line a command prints while the running

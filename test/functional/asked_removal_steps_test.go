@@ -22,6 +22,8 @@ func registerAskedRemovalSteps(ctx *godog.ScenarioContext) {
 	ctx.Step(`^the pre-removal command last heard the sessions ended as "([^"]*)"$`, thePreRemovalCommandLastHeard)
 	ctx.Step(`^a session record niwa can't parse is in the workspace$`, aSessionRecordNiwaCantParse)
 	ctx.Step(`^the session record niwa can't parse is removed$`, theSessionRecordNiwaCantParseIsRemoved)
+	ctx.Step(`^I destroy the instances "([^"]*)" while (\d+) copies of "([^"]*)" run at once$`, iDestroyWhileCopiesRun)
+	ctx.Step(`^every destroy exited 0 without a value for "([^"]*)"$`, everyDestroyExitedZeroWithout)
 }
 
 // unfinishedRunFiles is what an unfinished run holds, and must still hold
@@ -114,4 +116,39 @@ func theSessionRecordNiwaCantParseIsRemoved(ctx context.Context) error {
 		return errors.New("no test state")
 	}
 	return os.Remove(damagedSessionRecord(s))
+}
+
+// iDestroyWhileCopiesRun destroys the instances, separated by spaces, one after
+// the other, from the moment n copies of command start.
+func iDestroyWhileCopiesRun(ctx context.Context, instances string, n int, command string) (context.Context, error) {
+	s := getState(ctx)
+	if s == nil {
+		return ctx, errors.New("no test state")
+	}
+	copies := make(chan error, 1)
+	go func() {
+		_, err := iRunFromTheWorkspaceRootTimesAtOnce(ctx, command, n)
+		copies <- err
+	}()
+	var errs []error
+	s.parallelRuns = nil
+	for _, name := range strings.Fields(instances) {
+		run, err := runUnderPTY(ctx, s, "niwa destroy "+name, "")
+		s.parallelRuns = append(s.parallelRuns, run)
+		errs = append(errs, err)
+	}
+	return ctx, errors.Join(append(errs, <-copies)...)
+}
+
+func everyDestroyExitedZeroWithout(ctx context.Context, name string) error {
+	s := getState(ctx)
+	if s == nil || len(s.parallelRuns) == 0 {
+		return errors.New("nothing was destroyed")
+	}
+	for i, r := range s.parallelRuns {
+		if want := "no value for optional secrets: " + name; r.exitCode != 0 || !strings.Contains(r.stderr, want) {
+			return fmt.Errorf("destroy %d exited %d, want 0 and %q:\n%s", i+1, r.exitCode, want, r.stderr)
+		}
+	}
+	return nil
 }

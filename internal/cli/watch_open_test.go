@@ -10,6 +10,7 @@ import (
 
 	"github.com/tsukumogami/niwa/internal/github"
 	"github.com/tsukumogami/niwa/internal/instancelock"
+	"github.com/tsukumogami/niwa/internal/sessionlist"
 	"github.com/tsukumogami/niwa/internal/watch"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
@@ -61,6 +62,8 @@ func newWatchOpenFixture(t *testing.T) *watchOpenFixture {
 		live:         true,
 		heldAtAttach: -1,
 	}
+	// open looks a review up only in a workspace whose configuration exists.
+	writeTestFile(t, sessionlist.WorkspaceConfigPath(f.root), "[workspace]\nname = \"test-ws\"\n")
 	origLive, origLock, origDestroy, origAttach := stagedInstanceLiveFunc, instancelock.TryFunc, destroyInstanceFunc, watchOpenAttachFunc
 	t.Cleanup(func() {
 		stagedInstanceLiveFunc, instancelock.TryFunc, destroyInstanceFunc, watchOpenAttachFunc = origLive, origLock, origDestroy, origAttach

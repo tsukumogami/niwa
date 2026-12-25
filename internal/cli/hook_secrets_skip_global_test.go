@@ -49,11 +49,11 @@ func TestHookSecretsRequestWithAnUnreadableStateFindsNoPersonalConfig(t *testing
 	}
 }
 
-// `niwa init --skip-global` leaves the personal config out of a workspace, for
-// a removal command's secrets as for apply: whatever is wrong with it, the
-// command gets the workspace's values. Without the flag the same config keeps
-// the instance.
-func TestCleanupReadsThePersonalConfigOnlyWhereApplyDoes(t *testing.T) {
+// `niwa init --skip-global` leaves the personal config out of the values a
+// removal command's secrets get, as `niwa create` leaves it out: whatever is
+// wrong with it, the command gets the workspace's values. Without the flag the
+// same config keeps the instance.
+func TestCleanupUsesNoBrokenPersonalConfigWithSkipGlobal(t *testing.T) {
 	for _, c := range personalCases {
 		for _, skip := range []bool{true, false} {
 			t.Run(fmt.Sprintf("%s, skip-global %t", c.name, skip), func(t *testing.T) {

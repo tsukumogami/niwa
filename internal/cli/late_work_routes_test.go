@@ -392,6 +392,53 @@ func TestRemoval_AMarkerThatCantBePutBackIsNamed(t *testing.T) {
 	}
 }
 
+// The look for a mount comes before the flip and the second look after it. A
+// mount stops the removal before the flip. A file and a mount that both arrive
+// after the first look are stopped by the second, which names the file, and the
+// mount is named by the next run. Nothing goes until both are out.
+func TestRemoval_AMountAndAFileThatArrivesLate(t *testing.T) {
+	for _, route := range lateRoutes {
+		t.Run(route.name, func(t *testing.T) {
+			r := route.make(t)
+			putFile, takeOut := lateArrivals[0].ready(t, r)
+			mounted := mountStates(r.clone)[0]
+			ran := atTheFlip(t, func() {
+				putFile()
+				mounted.set(t)
+			})
+			kept := func(want string) {
+				t.Helper()
+				out, answer, gone := r.run(t)
+				assertLateKept(t, r, out, gone)
+				if !strings.Contains(out, want) {
+					t.Errorf("output lacks %q:\n%s", want, out)
+				}
+				if answer != clidoc.AnswerHeld {
+					t.Errorf("answer = %q; want %q\n%s", answer, clidoc.AnswerHeld, out)
+				}
+			}
+
+			mounted.set(t)
+			kept(mounted.want)
+			if ran() {
+				t.Fatal("the removal reached its flip with something mounted")
+			}
+
+			mountPoints(t)
+			kept(lateArrivals[0].says)
+			if !ran() {
+				t.Fatal("the removal never reached its flip")
+			}
+
+			takeOut()
+			kept(mounted.want)
+
+			mountPoints(t)
+			assertLateGoes(t, r)
+		})
+	}
+}
+
 // waivedEvidence is the evidence of every item that root's one removal record
 // lists as waived, a line each.
 func waivedEvidence(t *testing.T, root string) string {

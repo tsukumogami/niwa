@@ -751,6 +751,8 @@ func (w *Watcher) Pass(ctx context.Context) error {
 	// watcher does can reach a session it doesn't watch. The markers' entries
 	// come first, in marker order, so a marker's index is its entry's.
 	var idle []Marker
+	// decided holds the sessions that have had their one decision this pass.
+	decided := map[string]bool{}
 	for _, i := range decideOrder(markers, first) {
 		m := markers[i]
 		r := next[m.SessionID]
@@ -767,8 +769,12 @@ func (w *Watcher) Pass(ctx context.Context) error {
 			}
 			continue
 		}
-		for _, d := range w.decide(m, class, endedFree, questions[i], callIDs[i], &host, canAct, now) {
+		lines, wakeWaits := w.decide(m, class, endedFree, questions[i], callIDs[i], &host, canAct, now)
+		for _, d := range lines {
 			values = append(values, d)
+		}
+		if wakeWaits {
+			decided[m.SessionID] = true
 		}
 		if class == ClassTurnEndedIdle {
 			idle = append(idle, m)
@@ -784,8 +790,8 @@ func (w *Watcher) Pass(ctx context.Context) error {
 	// Stops and stalls are decided from the reading as Classify gave it, once
 	// the dialogs' own state is written. A session that already has a line
 	// this pass, such as one whose owed wake was just decided, has had its
-	// one decision.
-	decided := map[string]bool{}
+	// one decision, and so has one whose owed wake waits after a refusal,
+	// which has no line.
 	for _, v := range values {
 		if l, ok := v.(DecisionLine); ok && l.Session != "" {
 			decided[l.Session] = true
@@ -1095,29 +1101,30 @@ func (w *Watcher) renameSession(from, to string) {
 // be written is reported, and the decision still stands on the time this
 // pass read. canAct says the host is armed and has an acting function; only
 // then is the table's last row act, which starts the act and writes no line
-// until its outcome is drained.
-func (w *Watcher) decide(m Marker, class Class, endedFree, question bool, callID string, host **hostHistory, canAct bool, now time.Time) []DecisionLine {
+// until its outcome is drained. Where that act was refused before it stopped
+// or woke anything, the row starts no act and writes no line until RefusedWait
+// has passed. wakeWaits says that of a wake the session is owed.
+func (w *Watcher) decide(m Marker, class Class, endedFree, question bool, callID string, host **hostHistory, canAct bool, now time.Time) (lines []DecisionLine, wakeWaits bool) {
 	if w.actor.holds(m.SessionID) {
-		return nil
+		return nil, false
 	}
 	if class == ClassCantTell {
 		// A can't tell pass leaves the dialog state as it is, but like any
 		// class other than idle it drops an orphan note, so a worker that
 		// is idle again waits its own 10 minutes.
 		w.dropOrphanNote(m, now)
-		return nil
+		return nil, false
 	}
 	st, err := ReadUnstickState(w.cfg.Home, m.SessionID)
 	if err != nil {
 		if !standingOnDialog(class) {
-			return nil
+			return nil, false
 		}
 		w.reportSession(m.SessionID, fmt.Sprintf("the unstick state of session %s couldn't be read: %v", m.SessionID, err))
 		in := w.decideInput(m, class, question, w.hostFor(host), canAct, now)
 		decision, reason := Decide(in)
-		return []DecisionLine{{T: now, Kind: kindDecision, Session: m.SessionID, Class: class, Decision: decision, Reason: reason, Would: promptOwnerWould(reason)}}
+		return []DecisionLine{{T: now, Kind: kindDecision, Session: m.SessionID, Class: class, Decision: decision, Reason: reason, Would: promptOwnerWould(reason)}}, false
 	}
-	var lines []DecisionLine
 	changed := st.resetAttempts(endedFree, now)
 	if class != ClassTurnEndedIdle && st.Orphan != nil {
 		// A worker that leaves the idle class drops its note, so a later
@@ -1133,8 +1140,9 @@ func (w *Watcher) decide(m Marker, class Class, endedFree, question bool, callID
 		l, wrote := w.finishPending(m, class, &st, host, canAct, now)
 		lines = append(lines, l...)
 		if wrote {
-			return lines
+			return lines, false
 		}
+		wakeWaits = len(l) == 0
 		changed = true
 	}
 	if !standingOnDialog(class) {
@@ -1142,7 +1150,7 @@ func (w *Watcher) decide(m Marker, class Class, endedFree, question bool, callID
 			next.Updated = now
 			w.writeState(m, next)
 		}
-		return lines
+		return lines, wakeWaits
 	}
 	st = st.onDialog(class, callID, now)
 	in := w.decideInput(m, class, question, w.hostFor(host), canAct, now)
@@ -1187,13 +1195,16 @@ func (w *Watcher) decide(m Marker, class Class, endedFree, question bool, callID
 	}
 	// A session stopped with niwa stop and opened again stands on its dialog
 	// with the stop still in force. It starts no act, which the acting
-	// function would refuse on every pass at the cost of the host's hourly
-	// limit.
+	// function would refuse every time.
 	if decision == DecisionAct || decision == DecisionWouldAct {
 		if why := w.stopStanding(m, now); why != "" {
 			decision, reason = refusalDecision(why), why
 		} else if m.continued() {
 			decision, reason = DecisionCantTell, OutcomeStateUnknown
+		} else if decision == DecisionAct && refusedLately(st.RefusedAt, now) {
+			// The line of the refusal stands until the dialog is tried again.
+			w.writeState(m, st)
+			return lines, wakeWaits
 		}
 	}
 	// The answer gate is asked only about a session the table would get
@@ -1210,7 +1221,7 @@ func (w *Watcher) decide(m Marker, class Class, endedFree, question bool, callID
 	}
 	if decision == DecisionAct {
 		if w.startAct(m, UnstickRequest{Class: class, CallID: st.CallID, Case: in.Case}, &st, *host, now) {
-			return lines
+			return lines, wakeWaits
 		}
 		// The act couldn't be recorded as begun, so it doesn't start.
 		decision, reason = DecisionCantTell, WhyAttemptsUnreadable
@@ -1269,7 +1280,7 @@ func (w *Watcher) decide(m Marker, class Class, endedFree, question bool, callID
 			}
 		}
 	}
-	return append(lines, line)
+	return append(lines, line), wakeWaits
 }
 
 // decideOrder is the order a pass decides its markers in: the sessions first

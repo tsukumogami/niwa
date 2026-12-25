@@ -24,6 +24,60 @@ func registerObserveActSteps(ctx *godog.ScenarioContext) {
 	ctx.Step(`^the worker was stopped and woken in place with the observer's message$`, theWorkerWasWokenWithTheObserversMessage)
 	ctx.Step(`^the session watcher's next pass decides "([^"]*)" with reason "([^"]*)" for the retask worker on "([^"]*)"$`, theNextPassDecidesForTheWorker)
 	ctx.Step(`^the session watcher is restarted with (\d+) minutes passed since the retask worker's dialog was first seen$`, theWatcherRestartsLaterForTheWorker)
+	ctx.Step(`^the session watcher counts no act in the last hour$`, theWatcherCountsNoAct)
+	ctx.Step(`^the session watcher notes when the retask worker's act was refused$`, theWatcherNotesTheRefusal)
+}
+
+// readUnstickFile reads the watcher's file for id, a session or the host,
+// under ~/.niwa/observer/unstick/ into v.
+func readUnstickFile(home, id string, v any) error {
+	path := filepath.Join(home, ".niwa", "observer", "unstick", id+".json")
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return err
+	}
+	if err := json.Unmarshal(data, v); err != nil {
+		return fmt.Errorf("%s doesn't parse: %w", path, err)
+	}
+	return nil
+}
+
+// theWatcherCountsNoAct reads the host's history of acts. The file is there
+// because an act began; one refused before the stop is taken out again.
+func theWatcherCountsNoAct(ctx context.Context) error {
+	s, _, err := retaskState(ctx)
+	if err != nil {
+		return err
+	}
+	var host struct {
+		Acts []time.Time `json:"acts"`
+	}
+	if err := readUnstickFile(s.homeDir, "host", &host); err != nil {
+		return err
+	}
+	if len(host.Acts) != 0 {
+		return fmt.Errorf("the host's history holds acts at %v, want none", host.Acts)
+	}
+	return nil
+}
+
+// theWatcherNotesTheRefusal checks the worker's state holds the time its act
+// was refused, which the wait before the next try counts from.
+func theWatcherNotesTheRefusal(ctx context.Context) error {
+	s, rs, err := retaskState(ctx)
+	if err != nil {
+		return err
+	}
+	var st struct {
+		RefusedAt time.Time `json:"refused_at"`
+	}
+	if err := readUnstickFile(s.homeDir, rs.sessionID, &st); err != nil {
+		return err
+	}
+	if st.RefusedAt.IsZero() {
+		return fmt.Errorf("the worker's state doesn't say when its act was refused")
+	}
+	return nil
 }
 
 func theNextPassDecidesForTheWorker(ctx context.Context, decision, reason, class string) error {

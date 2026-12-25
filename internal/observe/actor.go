@@ -3,6 +3,7 @@ package observe
 import (
 	"context"
 	"fmt"
+	"slices"
 	"sync"
 	"time"
 
@@ -95,6 +96,13 @@ type UnstickResult struct {
 	Answers  []string
 }
 
+// untouched reports whether the act neither stopped nor woke the session.
+// Stopped is set for a stop that failed or didn't settle too, and Sent for a
+// wake that couldn't be confirmed, so either of those isn't untouched.
+func (r UnstickResult) untouched() bool {
+	return r.State != OutcomeDelivered && !r.Stopped && !r.Sent
+}
+
 // OutcomeDelivered is the outcome of an act whose wake the same session took.
 const OutcomeDelivered = "delivered"
 
@@ -112,8 +120,7 @@ const OutcomeHoldUnreadable = "hold-unreadable"
 // about, and the reason on the line of a session that would be acted on and
 // that the runner continued under another id than niwa's records name. The
 // acting function takes only a session that niwa's records name by the id it
-// runs under. It would refuse this one on every pass, at the cost of the
-// host's hourly limit, so nothing is tried.
+// runs under. It would refuse this one every time, so nothing is tried.
 const OutcomeStateUnknown = "state-unknown"
 
 // continued reports whether the runner has m's session under another id than
@@ -315,7 +322,9 @@ func signal(ch chan struct{}) {
 // the act on the actor's queue. A host history or a state that can't be
 // written starts no act and returns false. The history goes first, so a
 // failure between the two counts an act that never ran, never misses one
-// that did, and the hourly limit errs low.
+// that did, and the hourly limit errs low. settleAct takes the act out of the
+// history again when it turns out to have been refused before it stopped or
+// woke anything.
 func (w *Watcher) startAct(m Marker, req UnstickRequest, st *UnstickState, host *hostHistory, now time.Time) bool {
 	acts := append(append([]time.Time(nil), host.acts...), now)
 	if err := WriteUnstickHost(w.cfg.Home, UnstickHost{Acts: acts}, now); err != nil {
@@ -375,7 +384,9 @@ func (w *Watcher) stopStanding(m Marker, now time.Time) DecisionReason {
 // decision table runs again for the dialog the stop was for, with its wait
 // already stood, so mode, wait record, limits and person activity are checked
 // again. An act finishes the wake without a second stop and writes the state
-// itself, which started reports; any other decision is a line.
+// itself, which started reports; any other decision is a line. A try that was
+// refused less than RefusedWait ago isn't made again yet, and that is the one
+// case with no line and nothing started.
 func (w *Watcher) finishPending(m Marker, class Class, st *UnstickState, host **hostHistory, canAct bool, now time.Time) (lines []DecisionLine, started bool) {
 	pw := *st.PendingWake
 	dialog := pw.Class
@@ -412,6 +423,9 @@ func (w *Watcher) finishPending(m Marker, class Class, st *UnstickState, host **
 	in.NeedsConnected = false
 	line.Decision, line.Reason = Decide(in)
 	if line.Decision == DecisionAct {
+		if refusedLately(pw.RefusedAt, now) {
+			return nil, false
+		}
 		req := UnstickRequest{Class: dialog, Finish: true, StoppedAt: pw.StoppedAt, TurnID: pw.TurnID}
 		if w.startAct(m, req, st, *host, now) {
 			return nil, true
@@ -461,7 +475,17 @@ func (w *Watcher) settleActs() (lines []any, ledgerMissing bool) {
 // turn id. A wake-stale refusal drops the pending wake, and so does one for a
 // niwa stop that stands, which leaves none owed even when the act stopped the
 // session first. Once the session was
-// stopped, the dialog and its first-seen time are dropped. A state that
+// stopped, the dialog and its first-seen time are dropped.
+//
+// An act that was refused before it stopped or woke anything doesn't count
+// toward the host's hourly limit: once the state is written, its entry is
+// taken out of the host's history (takeBackAct). Its dialog, or the wake the
+// session is owed, notes the time and isn't tried again until RefusedWait
+// later. Two groups of refusals differ. A dialog's act refused mode-changed or
+// case-changed leaves both as they are: the next pass reads the mode and the
+// case itself and decides again, and the hourly limit bounds a session whose
+// case keeps changing. And disarmed is about the host, not the session, so it
+// starts no wait. A state that
 // can't be read settles nothing: ok is false, and the outcome waits for a
 // pass that can read it, since writing no state would leave in_flight set
 // with nothing behind it.
@@ -504,8 +528,7 @@ func (w *Watcher) settleAct(o actOutcome, now time.Time) (line DecisionLine, led
 	if delivered || res.Sent || res.Stopped || o.req.Finish {
 		// The dialog the act was for went with the stop: a dialog the session
 		// stands on later is a new one and waits its own time.
-		st.Class, st.FirstSeen = "", time.Time{}
-		st.clearAnswers()
+		st.clearDialog()
 	}
 	switch {
 	case delivered || res.Sent:
@@ -520,10 +543,44 @@ func (w *Watcher) settleAct(o actOutcome, now time.Time) (line DecisionLine, led
 		}
 		st.PendingWake = pw
 	}
+	passDecides := !o.req.Finish && (line.Reason == WhyModeChanged || line.Reason == WhyCaseChanged)
+	takeBack := res.untouched() && !passDecides
+	if takeBack && line.Reason != WhyDisarmed {
+		if !o.req.Finish {
+			st.RefusedAt = now
+		} else if st.PendingWake != nil {
+			st.PendingWake.RefusedAt = now
+		}
+	}
 	line.Attempts = st.Attempts
 	st.Updated = now
-	w.writeState(m, st)
+	// A state that couldn't be written still shows the act in flight, which
+	// the next pass reads as an act a restart lost, so its entry stays.
+	if w.writeState(m, st) && takeBack {
+		w.takeBackAct(o.started, now)
+	}
 	return line, ledgered, true
+}
+
+// takeBackAct takes one act that began at started out of the host's history.
+// The history holds times and no sessions, and acts one pass began share
+// theirs, so any one entry with exactly that time is the act's. No other entry
+// is touched, and a history that can't be read or written keeps the entry: the
+// hourly limit then errs low.
+func (w *Watcher) takeBackAct(started, now time.Time) {
+	h, err := ReadUnstickHost(w.cfg.Home)
+	if err != nil {
+		w.reportOnce(fmt.Sprintf("the host's unstick history couldn't be read to take a refused act out of it: %v", err))
+		return
+	}
+	i := slices.IndexFunc(h.Acts, started.Equal)
+	if i < 0 {
+		return
+	}
+	h.Acts = slices.Delete(h.Acts, i, i+1)
+	if err := WriteUnstickHost(w.cfg.Home, h, now); err != nil {
+		w.reportOnce(err.Error())
+	}
 }
 
 // refusalDecision is the decision a hook's reason word comes with in the

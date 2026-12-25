@@ -17,6 +17,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/instancelock"
+	"github.com/tsukumogami/niwa/internal/mounts"
 	"github.com/tsukumogami/niwa/internal/release"
 	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/removalpass"
@@ -405,7 +406,7 @@ func runDestroyInstance(cmd *cobra.Command, instanceDir, workspaceRoot, landingP
 	// pre-removal command has been asked.
 	if workspace.IsLeftoverShape(instanceDir) {
 		if err := workspace.DestroyInstance(workspaceRoot, instanceDir); err != nil {
-			return removalpass.WithAnswer(err, clidoc.AnswerCouldNotCheck)
+			return removalpass.WithAnswer(err, removalpass.DirectoryAnswer(err))
 		}
 		fmt.Fprintf(cmd.OutOrStdout(), "Destroyed instance: %s\n", instanceDir)
 		if landingPath != "" {
@@ -548,13 +549,13 @@ func runDestroyInstance(cmd *cobra.Command, instanceDir, workspaceRoot, landingP
 		if !worktreesDue && !rmDue && !errors.As(err, &started) {
 			takeBackRemovalRecord(cmd.ErrOrStderr(), workspaceRoot, record)
 		}
-		return removalpass.WithAnswer(err, clidoc.AnswerCouldNotCheck)
+		return removalpass.WithAnswer(err, removalpass.DirectoryAnswer(err))
 	}
 
 	// The on-reap command and the session record come after the directory,
 	// so a command that needs the instance gone sees it gone, and a command
 	// that fails keeps the record for the next reap.
-	settleRemovedSessions(workspaceRoot, cmd.ErrOrStderr(), settle)
+	settleRemovedSessions(workspaceRoot, cmd.ErrOrStderr(), settle, false)
 
 	if destroyJSON {
 		if err := clidoc.Encode(cmd.OutOrStdout(), destroyDoc{
@@ -760,6 +761,10 @@ func runDestroyEmptyWorkspace(cmd *cobra.Command, workspaceRoot string) (retErr 
 		}
 	}
 
+	// Before the judgment renames anything, and once more below.
+	if err := refuseMountedWorkspace(workspaceRoot); err != nil {
+		return err
+	}
 	judgment := newRootJudgment(workspaceRoot)
 	defer func() {
 		if _, statErr := os.Lstat(workspaceRoot); os.IsNotExist(statErr) {
@@ -790,6 +795,9 @@ func runDestroyEmptyWorkspace(cmd *cobra.Command, workspaceRoot string) (retErr 
 		afterDestroyJudgment(workspaceRoot)
 	}
 	if err := judgment.lookAgain(context.Background()); err != nil {
+		return err
+	}
+	if err := refuseMountedWorkspace(workspaceRoot); err != nil {
 		return err
 	}
 	guard = judgment.appearedCheck(guard)
@@ -939,6 +947,10 @@ func runDestroyWorkspace(cmd *cobra.Command, workspaceRoot, confirm string) (ret
 	if err := guard(); err != nil {
 		return guardStop(err, "run niwa destroy --workspace again once it is done")
 	}
+	// Before anything is renamed or the name is asked for, and once more below.
+	if err := refuseMountedWorkspace(workspaceRoot); err != nil {
+		return err
+	}
 	judgment := newRootJudgment(workspaceRoot)
 	// Registered after the locks' release, so it runs first: a held directory
 	// goes back to its own name while its lock is still held. Not when the root
@@ -1077,6 +1089,9 @@ func runDestroyWorkspace(cmd *cobra.Command, workspaceRoot, confirm string) (ret
 	if err := judgment.lookAgain(ctx); err != nil {
 		return err
 	}
+	if err := refuseMountedWorkspace(workspaceRoot); err != nil {
+		return err
+	}
 
 	parent := filepath.Dir(workspaceRoot)
 
@@ -1187,7 +1202,7 @@ func runDestroyWorkspace(cmd *cobra.Command, workspaceRoot, confirm string) (ret
 					return err
 				}
 			}
-			judgment.onReapRan = settleRemovedSessions(workspaceRoot, cmd.ErrOrStderr(), settleMappings)
+			judgment.onReapRan = settleRemovedSessions(workspaceRoot, cmd.ErrOrStderr(), settleMappings, true)
 			if err := guard(); err != nil {
 				return err
 			}
@@ -1266,13 +1281,23 @@ func guardStop(err error, next string) error {
 
 // workspaceRemovalAnswer is the answer of an error DestroyWorkspace returns:
 // the guard's own answer when it has one, held for the instance it found
-// in the root before removing it, and could-not-check for a removal that
-// failed.
+// in the root before removing it and for a mount, and could-not-check for a
+// removal that failed.
 func workspaceRemovalAnswer(err error) error {
 	if err != nil && strings.HasPrefix(err.Error(), "kept the workspace root: instance ") {
 		return answerOr(err, clidoc.AnswerHeld)
 	}
-	return answerOr(err, clidoc.AnswerCouldNotCheck)
+	return answerOr(err, removalpass.DirectoryAnswer(err))
+}
+
+// refuseMountedWorkspace is the refusal to destroy a workspace with something
+// mounted anywhere below its root, or whose mounts can't be read.
+func refuseMountedWorkspace(workspaceRoot string) error {
+	err := mounts.Under(workspaceRoot)
+	if err == nil {
+		return nil
+	}
+	return removalpass.WithAnswer(fmt.Errorf("nothing was destroyed: %w", err), removalpass.DirectoryAnswer(err))
 }
 
 // newUnlistedInstanceGuard returns a check that refuses while workspaceRoot
