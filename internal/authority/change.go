@@ -10,6 +10,8 @@ import (
 	"time"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/tsukumogami/niwa/internal/attribution"
 )
 
 // A change to a running session's authority is kept in the record's one
@@ -25,12 +27,13 @@ const (
 	ActorSession = "session"
 )
 
-// How the changer was placed, as a history entry's via names it: a person
-// placed by their terminal, or a dispatcher session identified by its caller
-// key.
+// How the changer was placed, as a history entry's via names it: a person at
+// a terminal, a person's program with none, or a dispatcher session
+// identified by its caller key.
 const (
-	ViaTerminal  = "terminal"
-	ViaCallerKey = "caller-key"
+	ViaTerminal   = "terminal"
+	ViaNoTerminal = "no-terminal"
+	ViaCallerKey  = "caller-key"
 )
 
 // roleSourcePrefix starts a grant source a role gave, as RoleSource writes it.
@@ -58,6 +61,11 @@ type Actor struct {
 	SessionID  string // ActorSession only
 	DispatchID string // ActorSession only
 	Via        string
+	// Evidence is what niwa found when a person's change came without a
+	// terminal, or from below a process it couldn't read: a phrase
+	// attribution.Attribution's Check accepts, naming the program that
+	// asked. It is written as the entry's evidence, and left out when empty.
+	Evidence string // ActorPerson only
 }
 
 // LevelMove is a level a change moved, from and to.
@@ -778,7 +786,10 @@ func noticeLine(e HistoryEntry) string {
 	if len(e.PassOnRemoved) > 0 {
 		parts = append(parts, "took away the right to pass on "+joinAuthorities(e.PassOnRemoved))
 	}
-	who := "a person at a terminal"
+	who := "a person"
+	if e.By.Via == ViaTerminal {
+		who = "a person at a terminal"
+	}
 	if e.By.Kind == ActorSession {
 		who = fmt.Sprintf("session %s (dispatch %s), the session that dispatched this one", e.By.SessionID, e.By.DispatchID)
 	}
@@ -917,6 +928,8 @@ type entryJSON struct {
 	Level   *levelMoveJSON `json:"level,omitempty"`
 	Reason  string         `json:"reason,omitempty"`
 
+	Evidence string `json:"evidence,omitempty"`
+
 	PassOnAdded   []string `json:"pass_on_added,omitempty"`
 	PassOnRemoved []string `json:"pass_on_removed,omitempty"`
 }
@@ -948,6 +961,8 @@ func (e HistoryEntry) marshal() (json.RawMessage, error) {
 	}
 	if e.By.Kind == ActorSession {
 		doc.By.SessionID, doc.By.DispatchID = e.By.SessionID, e.By.DispatchID
+	} else {
+		doc.Evidence = e.By.Evidence
 	}
 	if e.Level != nil {
 		doc.Level = &levelMoveJSON{From: e.Level.From.String(), To: e.Level.To.String()}
@@ -1165,6 +1180,14 @@ func parseEntry(raw json.RawMessage) HistoryEntry {
 	}
 	if r, ok := m["reason"]; ok {
 		if e.Reason, err = asString(r); err != nil || !ValidReason(e.Reason) {
+			return bad
+		}
+	}
+	if ev, ok := m["evidence"]; ok && e.By.Kind == ActorPerson {
+		if e.By.Evidence, err = asString(ev); err != nil {
+			return bad
+		}
+		if (attribution.Attribution{Kind: attribution.Person, Evidence: e.By.Evidence}).Check(nil) != nil {
 			return bad
 		}
 	}

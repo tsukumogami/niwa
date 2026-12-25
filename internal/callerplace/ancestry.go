@@ -4,11 +4,13 @@
 // KeySession), the controlling-terminal check (Terminal), the composition of
 // the three into an attribution (Place), its fallback to an agent's own
 // session record (PlaceWithSessionRecord), what a caller's claim leaves of one
-// (Narrow), and the dispatch subtree under a session (Subtree).
+// (Narrow), and the dispatch subtree under a session (Subtree). Find and
+// WhoseAct say whose act a launch or a grant change is.
 //
-// Placement reads only the names of the variables an ancestor started with,
-// never a value. Any failure places the caller as an agent or unknown, never
-// as a person.
+// Every one of them reads only the names of the variables an ancestor started
+// with, never a value. For Place any failure places the caller as an agent or
+// unknown, never as a person. WhoseAct's default is the person: only a
+// detected agent makes the act an agent's.
 package callerplace
 
 import (
@@ -26,7 +28,8 @@ import (
 // process ancestors rather than its own environment.
 //
 // A caller can unset every variable an agent sets, and a Codex session sets
-// none, so either one read as a plain terminal. Its ancestors are not the
+// none of those the walk looks for (Find reads the one it does set), so either
+// one read as a plain terminal. Its ancestors are not the
 // caller's to change: the agent process that ran the command is still above
 // it, and the shell the agent started still holds the agent's variables in
 // the environment it started with.
@@ -106,6 +109,13 @@ var readAncestry = func() AncestryVerdict {
 	return walkAncestry(os.Getpid(), walkReader(), os.Getppid, processSignals())
 }
 
+// readWholeAncestry is the walk Find runs: Ancestry's, but it goes on above a
+// process whose environment alone couldn't be read. StubAncestry replaces it
+// too.
+var readWholeAncestry = func() AncestryVerdict {
+	return walkWholeAncestry(os.Getpid(), walkReader(), os.Getppid, processSignals())
+}
+
 // ancestryStop is the process a walk stops at, or 0 for none.
 var ancestryStop int
 
@@ -148,13 +158,13 @@ func EnvAncestry(names ...string) AncestryVerdict {
 	return walkAncestry(os.Getpid(), walkReader(), os.Getppid, sig)
 }
 
-// StubAncestry makes Ancestry return what f returns until the returned
-// function restores the walk. A test binary that runs from inside an agent
+// StubAncestry makes Ancestry and Find's own walk return what f returns until
+// the returned function restores them. A test binary that runs from inside an agent
 // session uses it so its own ancestors don't decide what it tests.
 func StubAncestry(f func() AncestryVerdict) (restore func()) {
-	prev := readAncestry
-	readAncestry = f
-	return func() { readAncestry = prev }
+	prev, prevWhole := readAncestry, readWholeAncestry
+	readAncestry, readWholeAncestry = f, f
+	return func() { readAncestry, readWholeAncestry = prev, prevWhole }
 }
 
 // processSignals gathers every launchable agent's binary and session
@@ -231,6 +241,31 @@ func RunsClaude(info ProcInfo) bool {
 // from every same-user reader) is checked by its argv[0], command name and
 // executable, then skipped: the walk always reads on above it.
 func walkAncestry(self int, read func(int) (ProcInfo, error), ppid func() int, sig agentSignals) AncestryVerdict {
+	return walk(self, read, ppid, sig, false)
+}
+
+// walkWholeAncestry is walkAncestry, except that a process whose environment
+// alone couldn't be read doesn't end it: its parent is known, so the walk
+// reads on. An agent above it is found, and with none the verdict is unknown,
+// naming the first such process. A process that can't be read at all, or
+// whose pid may have been reused, has no known parent and still ends the walk.
+// Find needs this because what it can't tell counts as the person's: stopping at
+// the first such process would miss an agent above it.
+func walkWholeAncestry(self int, read func(int) (ProcInfo, error), ppid func() int, sig agentSignals) AncestryVerdict {
+	return walk(self, read, ppid, sig, true)
+}
+
+// walk is walkAncestry, or walkWholeAncestry when past is set: the walk then
+// goes on above a process whose environment alone couldn't be read.
+func walk(self int, read func(int) (ProcInfo, error), ppid func() int, sig agentSignals, past bool) AncestryVerdict {
+	unread := ""
+	// end is the verdict of a walk that found no agent.
+	end := func(v AncestryVerdict) AncestryVerdict {
+		if unread != "" {
+			return AncestryVerdict{Verdict: AncestryUnknown, Detail: unread}
+		}
+		return v
+	}
 	me, err := read(self)
 	if err != nil {
 		return AncestryVerdict{Verdict: AncestryUnknown, Detail: fmt.Sprintf("process %d couldn't be read (%v)", self, err)}
@@ -239,20 +274,26 @@ func walkAncestry(self int, read func(int) (ProcInfo, error), ppid func() int, s
 	pid := me.PPid
 	for depth := 0; depth < MaxAncestryDepth; depth++ {
 		if pid <= 0 {
-			return endOfWalk(me.PPid, ppid)
+			return end(endOfWalk(me.PPid, ppid))
 		}
 		info, err := read(pid)
 		if err != nil {
-			return AncestryVerdict{Verdict: AncestryUnknown, Detail: fmt.Sprintf("process %d couldn't be read (%v)", pid, err)}
+			return end(AncestryVerdict{Verdict: AncestryUnknown, Detail: fmt.Sprintf("process %d couldn't be read (%v)", pid, err)})
 		}
 		if info.Start > child.Start {
-			return AncestryVerdict{Verdict: AncestryUnknown, Detail: fmt.Sprintf("process %d started after its child %d, so its pid may have been reused", pid, childPid)}
+			return end(AncestryVerdict{Verdict: AncestryUnknown, Detail: fmt.Sprintf("process %d started after its child %d, so its pid may have been reused", pid, childPid)})
 		}
 		if bin := sig.agentBinary(info); bin != "" {
 			return AncestryVerdict{Verdict: AncestryAgent, Detail: fmt.Sprintf("process %d is %s", pid, bin)}
 		}
 		if info.EnvUnreadable {
-			return AncestryVerdict{Verdict: AncestryUnknown, Detail: fmt.Sprintf("process %d's environment couldn't be read", pid)}
+			detail := fmt.Sprintf("process %d's environment couldn't be read", pid)
+			if !past {
+				return AncestryVerdict{Verdict: AncestryUnknown, Detail: detail}
+			}
+			if unread == "" {
+				unread = detail
+			}
 		}
 		for _, n := range info.EnvNames {
 			if sig.envNames[n] {
@@ -260,12 +301,12 @@ func walkAncestry(self int, read func(int) (ProcInfo, error), ppid func() int, s
 			}
 		}
 		if pid == 1 {
-			return endOfWalk(me.PPid, ppid)
+			return end(endOfWalk(me.PPid, ppid))
 		}
 		child, childPid = info, pid
 		pid = info.PPid
 	}
-	return AncestryVerdict{Verdict: AncestryUnknown, Detail: fmt.Sprintf("the process tree is deeper than %d levels", MaxAncestryDepth)}
+	return end(AncestryVerdict{Verdict: AncestryUnknown, Detail: fmt.Sprintf("the process tree is deeper than %d levels", MaxAncestryDepth)})
 }
 
 // endOfWalk is the verdict of a walk that reached the top with no agent: none,
