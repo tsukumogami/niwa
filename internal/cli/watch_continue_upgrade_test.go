@@ -3,6 +3,8 @@ package cli
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io"
@@ -193,6 +195,75 @@ func TestContinueReview_AStoppedWakeNeverPutsBackAnEdit(t *testing.T) {
 				if mf.ContentHash == workspace.HashBytes(edited) {
 					t.Error("the edit is recorded as niwa's own file")
 				}
+			}
+		})
+	}
+}
+
+// olderHooks gives the launch's file other hook text at this niwa's own path,
+// as an upgrade in place leaves it, with the hash the record holds, and
+// returns the file's text.
+func olderHooks(t *testing.T, f *watchContinueFixture) string {
+	t.Helper()
+	rec := f.loadRecord(t)
+	text := string(settingsText(t, rec.ReadPlaces.Settings))
+	older := strings.ReplaceAll(text, "watch guard-bash", "watch guard-bash --older")
+	if older == text {
+		t.Fatal("the hooks weren't changed, so the test shows nothing")
+	}
+	if err := os.WriteFile(rec.ReadPlaces.Settings, []byte(older), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	sum := sha256.Sum256([]byte(older))
+	rec.ReadPlaces.SettingsSum = hex.EncodeToString(sum[:])
+	if err := watch.SaveStagedRecord(f.root, rec); err != nil {
+		t.Fatal(err)
+	}
+	return older
+}
+
+// A niwa upgraded in place keeps its path and can have other hooks. A wake
+// writes them into the launch's file and records its new hash, also when
+// nothing else of the review changed. A file that isn't the recorded one, by
+// one byte, is refused and stays as it is.
+func TestWakeRenewsChangedHooksAtTheSamePath(t *testing.T) {
+	for name, wake := range map[string]func(t *testing.T, f *watchContinueFixture) (refused bool){
+		"continuation": func(t *testing.T, f *watchContinueFixture) bool {
+			out, _, err := f.run(t)
+			if err != nil {
+				t.Fatalf("continueReview: %v\n%s", err, out)
+			}
+			return strings.Contains(out, watchDeferSavedOptions)
+		},
+		"follow-up": func(t *testing.T, f *watchContinueFixture) bool {
+			_, _, err := f.followup(t, false, false)
+			return err != nil
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Cleanup(watch.SetGuardBinPath("/new/niwa"))
+			f := newFollowupFixture(t, true, nil)
+			older := olderHooks(t, f)
+			path := f.loadRecord(t).ReadPlaces.Settings
+			if err := os.WriteFile(path, []byte(older+" "), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if !wake(t, f) || len(wakeCalls(f.calls(t))) != 0 {
+				t.Fatal("a file with one byte more was accepted")
+			}
+			if got := string(settingsText(t, path)); got != older+" " {
+				t.Error("the refused file was changed")
+			}
+
+			if err := os.WriteFile(path, []byte(older), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if wake(t, f) || len(wakeCalls(f.calls(t))) != 1 {
+				t.Fatal("the recorded file was refused")
+			}
+			assertRenewedLaunchFile(t, f, older)
+			if strings.Contains(string(settingsText(t, path)), "--older") {
+				t.Error("the launch's file still holds the older hooks")
 			}
 		})
 	}

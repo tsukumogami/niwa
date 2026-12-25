@@ -48,13 +48,10 @@ func (p *ReadPlaces) WriteLaunchSettings(doc map[string]any) error {
 }
 
 // RenewLaunchSettings gives the settings file of a review about to be woken
-// this niwa's hooks when it holds another's, and keeps its env: that niwa may
-// be gone, and a hook that can't run refuses every call. KeepReviewSettings
-// puts the file back.
+// this niwa's hooks when it holds others, and keeps its env: the niwa that
+// wrote it may be gone, and a hook that can't run refuses every call.
+// KeepReviewSettings puts the file back.
 func (p *ReadPlaces) RenewLaunchSettings(instancePath string) error {
-	if p.Guard == guardBinPath() {
-		return nil
-	}
 	data, err := p.readLaunchSettings()
 	if err != nil {
 		return err
@@ -63,7 +60,11 @@ func (p *ReadPlaces) RenewLaunchSettings(instancePath string) error {
 	if err := json.Unmarshal(data, &doc); err != nil {
 		return errors.New("its file isn't a JSON object")
 	}
+	held := maps.Clone(doc)
 	maps.Copy(doc, ReviewLaunchSettings(instancePath, nil, p))
+	if sameJSON(doc, held) {
+		return nil
+	}
 	if err := p.WriteLaunchSettings(doc); err != nil {
 		return err
 	}

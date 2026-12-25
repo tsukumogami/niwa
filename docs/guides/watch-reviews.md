@@ -471,13 +471,19 @@ there but can't be read, it prints a `draft-unreadable` line, writes
 nothing to the staged record, sends no prompt and tries again on the next
 pass.
 
-A pass that stops there, or at any point between writing the review's
+A pass that stops there, or refuses at any point between writing the review's
 settings again and recording them, puts `.claude/settings.json` and the
 settings file the session is started with back as the staged record has them.
 After a niwa upgrade the next wake writes the new niwa's hooks into both
 files and keeps the `env` of the second, and a change the staged record
 doesn't have would read as an edit and refuse every later wake. A
 `.claude/settings.json` that already differed from the record isn't put back.
+A settings file for the start that differs from the record by even one byte is
+refused, never written anew.
+
+A pass that is killed at that point, or cut off by a power loss, puts nothing
+back. Every later wake can then refuse the review, and only `niwa watch
+discard` helps.
 
 A review whose session ids weren't captured at staging can't be continued. Its
 PR waits until you dismiss the session, and then a later pass stages a fresh

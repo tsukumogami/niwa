@@ -564,7 +564,7 @@ func snapshotReviewSettings(inst string) reviewSettingsSnapshot {
 // be put back it says so, since every later wake then refuses.
 func putBackReviewSettings(stderr io.Writer, putBack func() error) {
 	if err := putBack(); err != nil {
-		fmt.Fprintln(stderr, "niwa: warning: the review's settings couldn't be put back after its wake was stopped, so later wakes will refuse it as changed")
+		fmt.Fprintf(stderr, "niwa: warning: the review's settings couldn't be put back after its wake was stopped, so later wakes will refuse it as changed (%s)\n", strings.ReplaceAll(err.Error(), "\n", "; "))
 	}
 }
 

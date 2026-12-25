@@ -3,6 +3,7 @@ package watch
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/tsukumogami/niwa/internal/workspace"
@@ -86,5 +87,55 @@ func TestKeepReviewSettings_NoFile(t *testing.T) {
 	}
 	if _, err := os.Lstat(filepath.Join(inst, ".claude")); !os.IsNotExist(err) {
 		t.Errorf(".claude appeared: %v", err)
+	}
+}
+
+// A launch file that can't be written back doesn't keep settings.json from
+// going back, and when neither can be, both errors are reported.
+func TestKeepReviewSettings_OneFailureLeavesTheOther(t *testing.T) {
+	for name, bothFail := range map[string]bool{"the launch's file": false, "both files": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Cleanup(SetGuardBinPath("/old/niwa"))
+			inst := t.TempDir()
+			if err := workspace.SaveState(inst, &workspace.InstanceState{SchemaVersion: workspace.SchemaVersion}); err != nil {
+				t.Fatal(err)
+			}
+			places := testReadPlaces(inst)
+			if err := ApplyReviewSettings(inst, true, places); err != nil {
+				t.Fatal(err)
+			}
+			putLaunchText(t, places, testLaunchText(inst, `{}`, nil, places))
+			path := filepath.Join(inst, ".claude", "settings.json")
+			before := fileText(t, path)
+			digest, err := ReviewSettingsDigest(inst)
+			if err != nil {
+				t.Fatal(err)
+			}
+			putBack := KeepReviewSettings(inst, digest, places)
+			SetGuardBinPath("/new/niwa")
+			if err := ReapplyReviewSettings(inst, true, places, "/old/niwa"); err != nil {
+				t.Fatal(err)
+			}
+			if err := places.RenewLaunchSettings(inst); err != nil {
+				t.Fatal(err)
+			}
+
+			// A folder that isn't there takes no file.
+			places.Settings = filepath.Join(t.TempDir(), "gone", "launch.json")
+			if bothFail {
+				mustRemove(t, path)
+			}
+			err = putBack()
+			if err == nil || !strings.Contains(err.Error(), filepath.Dir(places.Settings)) {
+				t.Errorf("err = %v, want the launch file's failure", err)
+			}
+			if bothFail {
+				if !strings.Contains(err.Error(), path) {
+					t.Errorf("err = %v, want the failure over settings.json too", err)
+				}
+			} else if got := fileText(t, path); got != before {
+				t.Errorf("settings.json holds\n%s\nwant\n%s", got, before)
+			}
+		})
 	}
 }

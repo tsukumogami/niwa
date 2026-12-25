@@ -534,12 +534,14 @@ func KeepReviewSettings(instancePath, recorded string, places *ReadPlaces) func(
 	}
 	was := *places
 	launch, launchErr := places.readLaunchSettings()
-	return func() error {
+	return func() (err error) {
 		if launchErr == nil && places.SettingsSum != was.SettingsSum {
-			if err := writeFileAtomic(places.Settings, launch); err != nil {
-				return err
+			failed := writeFileAtomic(places.Settings, launch)
+			if failed == nil {
+				*places = was
 			}
-			*places = was
+			// settings.json goes back whatever became of this one.
+			defer func() { err = errors.Join(failed, err) }()
 		}
 		now, err := os.ReadFile(settingsPath)
 		if err != nil {
@@ -1730,10 +1732,11 @@ func checkSettingsOption(value, instancePath string, store *KotoStore, places *R
 	}
 	delete(doc, "env")
 	want := ReviewLaunchSettings(instancePath, store, places)
-	if doc["hooks"] != nil && places.Guard != guardBinPath() {
-		// Another niwa's hooks, as after an upgrade. A wake replaces them
-		// (RenewLaunchSettings), and an open judges them in the instance's
-		// settings, which that niwa wrote with them.
+	if doc["hooks"] != nil && (store == nil || places.Guard != guardBinPath()) {
+		// Another niwa's hooks, as after an upgrade, at its own path or, for a
+		// review, at this one's. A wake replaces them (RenewLaunchSettings), and
+		// an open judges them in the instance's settings, which that niwa wrote
+		// with them.
 		want["hooks"] = doc["hooks"]
 	}
 	if !sameJSON(doc, want) {

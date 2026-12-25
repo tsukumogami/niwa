@@ -321,6 +321,7 @@ func (fu *reviewFollowup) preStop(_ context.Context, snap workerSnapshot) error 
 // back, as a continuation's does.
 func (fu *reviewFollowup) preWake(_ context.Context, snap workerSnapshot) (err error) {
 	pre := snapshotReviewSettings(fu.inst)
+	launchSum := fu.rec.ReadPlaces.SettingsSum
 	putBack := watch.KeepReviewSettings(fu.inst, fu.rec.SettingsDigest, fu.rec.ReadPlaces)
 	defer func() {
 		if err != nil {
@@ -331,7 +332,7 @@ func (fu *reviewFollowup) preWake(_ context.Context, snap workerSnapshot) (err e
 	if err != nil {
 		return fu.gateRefusal(err)
 	}
-	if post == fu.rec.SettingsDigest {
+	if post == fu.rec.SettingsDigest && fu.rec.ReadPlaces.SettingsSum == launchSum {
 		return nil
 	}
 	nr := fu.rec
