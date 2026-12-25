@@ -3,7 +3,9 @@
 // Package live holds the gated end-to-end dispatch lifecycle test. It runs the
 // REAL `claude` lifecycle against a local Claude subscription and is therefore
 // compiled and run ONLY with the `live` build tag (`make test-live`); the normal
-// `go test ./...` and CI never build it.
+// `go test ./...` and CI never build it. The package's files without the tag
+// (main_test.go, koto_session_env_test.go) hold its TestMain and a check that
+// needs no `claude`, and `go test ./...` does build and run those.
 //
 // Gating (PLAN Issue 7, R48): the build tag keeps the test out of the default
 // build, and a `claude`-presence probe at test start skips ONLY when no usable
@@ -133,9 +135,7 @@ func TestDispatchLiveLifecycle(t *testing.T) {
 			_ = exec.Command(claudeBin, "rm", short).Run()
 		}
 		// A best-effort final reap reclaims any instance whose session rm deleted.
-		cmd := exec.Command(niwaBin, "reap")
-		cmd.Dir = workspaceRoot
-		_ = cmd.Run()
+		_ = niwaCommand(context.Background(), niwaBin, workspaceRoot, "reap").Run()
 	})
 
 	// (1) Dispatch a background worker. --detach so the test process does not
@@ -228,20 +228,6 @@ func notExists(t *testing.T, path string) bool {
 	}
 }
 
-// buildNiwa compiles the niwa binary into the test's temp dir and returns its
-// path. Building from source keeps the live test self-contained -- it does not
-// depend on a prebuilt artifact like the functional Makefile targets do.
-func buildNiwa(t *testing.T) string {
-	t.Helper()
-	bin := filepath.Join(t.TempDir(), "niwa")
-	cmd := exec.Command("go", "build", "-o", bin, "github.com/tsukumogami/niwa/cmd/niwa")
-	out, err := cmd.CombinedOutput()
-	if err != nil {
-		t.Fatalf("building niwa: %v\n%s", err, out)
-	}
-	return bin
-}
-
 // initLiveWorkspace stands up a minimal niwa workspace in a fresh temp dir using
 // an offline local bare-repo as the config source, then returns the workspace
 // root. It mirrors the functional harness's localGitServer/ConfigRepo pattern
@@ -324,8 +310,7 @@ func runNiwaLive(t *testing.T, niwaBin, workspaceRoot string, args ...string) st
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, niwaBin, args...)
-	cmd.Dir = workspaceRoot
+	cmd := niwaCommand(ctx, niwaBin, workspaceRoot, args...)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
