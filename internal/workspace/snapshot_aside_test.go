@@ -105,6 +105,17 @@ func TestRefresh_StopsWhenTheConfigIsBesideTheLiveFolder(t *testing.T) {
 			},
 		},
 		{
+			name: "a .niwa.prev without workspace.toml either",
+			prepare: func(t *testing.T, configDir string) {
+				if err := os.Remove(filepath.Join(configDir+config.PrevSuffix, config.ConfigFile)); err != nil {
+					t.Fatal(err)
+				}
+			},
+			refresh: func(t *testing.T, configDir string) error {
+				return EnsureConfigSnapshot(context.Background(), configDir, upstreamFetcher(t, "oid-2", files), nil)
+			},
+		},
+		{
 			name: "from a source",
 			refresh: func(t *testing.T, configDir string) error {
 				_, err := MaterializeFromSource(context.Background(), src, "org/repo", configDir, config.TeamConfigMarkerSet(),
