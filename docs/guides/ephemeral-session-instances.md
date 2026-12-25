@@ -218,7 +218,7 @@ reads the file (see [Published formats](library.md#published-formats)).
 | `transcript_path` | The path of the session's transcript as niwa recorded it, or empty. |
 | `created` | When niwa made or remade the mapping, RFC 3339. |
 | `ephemeral` | Whether this mapping lets a reap remove the instance. |
-| `label` | Optional human-friendly alias derived later from the session topic. Metadata only — never used to rename the on-disk instance. |
+| `label` | Optional human-friendly alias, given to `niwa dispatch` with `--label`. Metadata only — never used to rename the on-disk instance. |
 | `dispatch_id` | Set by `niwa dispatch`: the dispatch's own id. It is also the session's reap key (see [The reap key and the on-reap command](#the-reap-key-and-the-on-reap-command)). |
 | `on_reap_failures` | The count of failed on-reap runs niwa recorded in this file. A run that never started (skipped for lack of time, say) isn't counted now, but an older niwa counted it. The count can also be too low. |
 
@@ -976,8 +976,8 @@ keeps the unit for any of these:
   as a person's turn does, and ends with the window. Its line, `held by
   session <id>: an unattributed turn at <time>; look again <time>`, comes
   after the person's when both apply. niwa's own retask, resume or the
-  observer's wake of the session reads this way too, since the hook fires on
-  every resume. One unreadable case keeps as well: when a resume is followed
+  observer's wake of the session reads this way too when the hook recorded it.
+  One unreadable case keeps as well: when a resume is followed
   within the 2-minute claim window by a second human-labelled turn, niwa can't
   tell which one the resume carried (`ambiguous-claim`), and the same holds
   when the session's state file can't be read and a human-labelled turn is in
@@ -1053,7 +1053,8 @@ What doesn't keep:
 - A deleted Claude Code session's facts. Its job entry is gone, so nothing
   of its own will act on the unit again. A Codex session is never read as
   deleted, because niwa can't tell its deletion from idleness.
-- A `niwa watch` review session. It records no facts.
+- A `niwa watch` review session. niwa records the prompts of its continuations,
+  but this check reads none of its facts.
 - Text a person typed. The keep carries only the time of the turn, never
   its words.
 - A session the session watcher flags `waiting_on_person`, on a permission
@@ -1507,9 +1508,10 @@ instance are both gone.
 With `[session.over]` configured, `niwa reap --verdict-only` asks the over
 command what a reap would ask it, and shows the answer without acting on
 it. It asks once for each stopped unit with no valid mark that a reap would
-ask, under the unit's instance lock, with the same environment and timeout,
-and within the unit's own 30 seconds. An `<instance>` argument limits the
-asks to that unit.
+ask, under the unit's instance lock, with the same environment. Each run gets
+the whole timeout the table sets, which has no maximum: the unit's own 30
+seconds don't cut it short, so a preview can take minutes. An `<instance>`
+argument limits the asks to that unit.
 
 Nothing is written. The preview writes no mark and no ledger entry, and when
 the command writes a `.niwa/retired.json` during the call, it's removed
@@ -3262,7 +3264,8 @@ object](program-results.md#the-models-object)).
 If Claude Code reports the conversation under a new id, the mapping and the
 launch record follow it, and so do the session's state file (its mode and
 prompt ledger) and its hold, so `niwa mode set` and `niwa wait clear` work on
-the new id and nothing is left under the old one. The state file moves first,
+the new id. [The session-state file](program-results.md#the-session-state-file)
+says which files can be left under the old one. The state file moves first,
 and a move that can't be made (a file already under the new id, a lock
 another writer holds, an old file that can't be read or removed) fails the
 resume. A move that wrote the new file but couldn't remove the old one removes
@@ -3278,8 +3281,8 @@ of that directory as retask makes of a copy's (below). A hold that
 can't move only warns. A resume with a prompt also
 sets `NIWA_RESUMED_FROM` to the recorded id, so the session can read the
 resume's ledger entry before the move; the session-state section of the
-program results guide has the read order. `niwa stop` leaves the state file
-and the hold alone.
+program results guide has the read order. `niwa stop` leaves the hold alone and
+changes only the activity checkpoint in the state file.
 
 The permission mode is never more permissive than current policy. Resume
 works out the mode a new dispatch into the instance would get with no flag
