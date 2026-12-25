@@ -1763,13 +1763,16 @@ either way.
 
 **A job directory Claude Code leaves behind.** Claude Code can drop a session's
 agent entry and leave its job directory on disk, and after that no `claude rm`
-finds the directory again. niwa doesn't count a session as removed while its
-directory is there. After every `claude rm` that reports success it looks for the
-directory, for up to three seconds in case the deletion is still going on, and a
-session whose entry went earlier gets the same look before its instance or its
-record goes. `niwa cleanup`, `niwa destroy`, `niwa retire` and the reap then
+finds the directory again. So after every `claude rm` that reports success niwa
+looks for the directory, for up to three seconds in case the deletion is still
+going on, and never reports a plain removal while it is there. `niwa cleanup`,
+`niwa destroy`, `niwa retire` and the reap don't count the session as removed
+until the directory is gone too. They look for the directory of a session whose
+entry went earlier as well, before its instance or its record goes, and they
 remove the directory themselves, the reap also for a session record whose
-instance is already gone.
+instance is already gone. `niwa retask` and `niwa resume` remove only an extra
+session Claude Code started. They count that one as removed once Claude Code no
+longer lists it, and name the directory for a person to delete.
 
 By then only the directory's name leads to it: its first characters are the
 session's id. So right before anything in it is removed, niwa checks that:
@@ -3595,10 +3598,14 @@ that ended by itself right after the wake: niwa can't tell whether its process
 has finished writing. A copy retask leaves before it could judge the directory
 is `copy-left`, and the error says to look there first.
 
-`claude rm` can report success and still leave the job directory. The copy is
-gone then, so the word is `copy-started`, and the error names the directory for
-you to delete by hand: Claude Code has no entry left to remove it by, and no
-niwa command reaches it. Resume says the same of a job it takes back.
+`claude rm` can report success and still leave the job directory. Once Claude
+Code no longer lists the copy, retask counts it as removed, and the error names
+the directory for you to delete by hand: Claude Code has no entry left to remove
+it by, and no niwa command reaches it. The word is `copy-started` when no other
+copy is still there, and otherwise the other copy's, `copy-kept` or `copy-left`.
+A copy Claude Code still lists, or one niwa can't look up because the sessions
+can't be listed, is `copy-left`, with the directory in the reason. Resume names
+the directory of a job it takes back in the same way.
 
 Retask refuses a prompt that begins with `/compact` or `/clear`. A woken
 session takes the prompt as its task and not as a command on its own

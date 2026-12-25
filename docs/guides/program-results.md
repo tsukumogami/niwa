@@ -2167,8 +2167,10 @@ These hold for every refusal. Some details do carry text niwa didn't write:
   reports there, with anything shaped like a credential masked and each text
   cut at 400 characters.
 - When `claude rm` removed a copy, or a job resume took back, and left its job
-  directory, the refusal names that directory for a person to delete. The
-  reason stays the one for a removed copy, `copy-started`, or resume's own.
+  directory, the refusal names that directory for a person to delete. Retask's
+  reason is then `copy-started`, as for any removed copy, or `copy-kept` or
+  `copy-left` when another copy is still there. Resume's reason is the one it
+  gives for a job it removed.
 - A `state-unknown` refusal from retask for a session Claude Code reports in a
   status retask doesn't act on quotes that status, with control characters
   removed and cut at 40 characters.

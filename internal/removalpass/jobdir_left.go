@@ -20,9 +20,11 @@ import (
 )
 
 // Claude Code can drop a session's agent entry and leave its job directory on
-// disk, and then has nothing left to remove the directory by. So a session is
-// removed only when its directory is gone too: RealRemoveClaudeSession looks
-// after every claude rm, and JobDirFinisher removes what is left.
+// disk, and then has nothing left to remove the directory by. So
+// RealRemoveClaudeSession looks after every claude rm. Where niwa removes a
+// session with its instance or its record, the session is removed only when its
+// directory is gone too, and JobDirFinisher removes what is left. Retask and
+// resume, which remove an extra session, name the directory instead.
 
 // JobDirLeftWait is how long RealRemoveClaudeSession looks again for the job
 // directory before it reports one left behind, in case Claude Code still
