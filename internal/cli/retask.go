@@ -2641,7 +2641,7 @@ func savedOptionsDrift(opts []string, rec workspace.LaunchRecord) (string, strin
 			return f.name, "the saved value isn't the recorded one"
 		}
 	}
-	recordedDirs := recordedPluginDirs(rec)
+	recordedDirs := launchplan.RecordedPluginDirs(rec)
 	switch {
 	case slices.Equal(pluginDirs, recordedDirs):
 	case len(recordedDirs) == 0:

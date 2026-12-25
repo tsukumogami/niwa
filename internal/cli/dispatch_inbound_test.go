@@ -52,10 +52,10 @@ func launchSettingsDocs(t *testing.T, passthrough []string) []map[string]any {
 		}
 		// Every Claude dispatch carries the resumed hook; its own tests
 		// check it, so the documents read here hold the other contributors.
-		if hooks, ok := doc[launchHooksKey].(map[string]any); ok {
+		if hooks, ok := doc[launchplan.HooksKey].(map[string]any); ok {
 			delete(hooks, launchplan.ResumedHookEvent)
 			if len(hooks) == 0 {
-				delete(doc, launchHooksKey)
+				delete(doc, launchplan.HooksKey)
 			}
 		}
 		docs = append(docs, doc)

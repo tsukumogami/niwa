@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/tsukumogami/niwa/internal/cli/sessionattach"
+	"github.com/tsukumogami/niwa/internal/launchplan"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -272,7 +273,7 @@ func TestReadModelDifferenceUnreadable(t *testing.T) {
 		t.Fatal(err)
 	}
 	long := filepath.Join(dir, "long.jsonl")
-	writeTestFile(t, long, tAssistantEnd("claude-"+strings.Repeat("x", maxResumeTokenLen))+"\n")
+	writeTestFile(t, long, tAssistantEnd("claude-"+strings.Repeat("x", launchplan.MaxRecordTokenLen))+"\n")
 	if d := readModelDifference("sonnet", file, families); d == nil {
 		t.Fatal("a readable transcript gives no difference")
 	}

@@ -1,23 +1,17 @@
 package cli
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
-	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
-	"reflect"
-	"regexp"
 	"slices"
 	"sort"
 	"strings"
 	"time"
-	"unicode"
 
 	"github.com/spf13/cobra"
 
@@ -27,12 +21,10 @@ import (
 	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/enginebase"
-	"github.com/tsukumogami/niwa/internal/hostdir"
 	"github.com/tsukumogami/niwa/internal/instancelock"
 	"github.com/tsukumogami/niwa/internal/keyreport"
 	"github.com/tsukumogami/niwa/internal/launchplan"
 	"github.com/tsukumogami/niwa/internal/launchreg"
-	"github.com/tsukumogami/niwa/internal/lineage"
 	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/sessionlist"
@@ -147,23 +139,6 @@ var removeStopNoteFunc = workspace.RemoveStopNote
 // record, as dispatchCaptureTimeout does for a dispatch.
 var resumeCaptureTimeout = dispatchCaptureTimeout
 
-// The bounds a record's values are checked against.
-const (
-	maxResumeTokenLen    = 128
-	maxResumeEnvValueLen = 16 << 10
-)
-
-// resumeTokenRe is the plain-token shape a recorded session name must have: a
-// letter or digit first, then letters, digits, '.', '_' and '-'.
-var resumeTokenRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
-
-// resumeModelRe is the shape a recorded model must have. Dispatch forwards an
-// unrecognized model as given, so a full model id with a context suffix
-// ("[1m]"), a provider prefix or a path ("vendor/model:tag", "a@b") has to
-// resume too. The first character is still a letter or digit, and the value
-// rides one "--model=" element, so it can't be read as a flag.
-var resumeModelRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:/@+\[\]-]*$`)
-
 // The two verbs that act on a dispatched worker through its launch record.
 // They split the worker's states between them: retask owns a worker whose
 // instance is there and whose job entry Claude Code still lists, resume owns
@@ -218,23 +193,6 @@ func launchRecordRefusal(verb, arg, dispatchID, field string, err error) error {
 		Detail:    fmt.Sprintf("launch record %s: %v", dispatchID, err),
 		DocDetail: fmt.Sprintf("launch record %s: its %s fails a check niwa %s makes before it acts on the record", dispatchID, field, verb),
 	}
-}
-
-// launchRecordFieldError is a launch record check that failed on field. Its
-// text is the check's own, which may quote the recorded value; field names
-// what failed without quoting it.
-type launchRecordFieldError struct {
-	field string
-	err   error
-}
-
-func (e *launchRecordFieldError) Error() string { return e.err.Error() }
-
-func (e *launchRecordFieldError) Unwrap() error { return e.err }
-
-// recordFieldError is err, from the check of a launch record's field.
-func recordFieldError(field string, err error) error {
-	return &launchRecordFieldError{field: field, err: err}
 }
 
 // resumeRefusal is a refusal by verb that names what was asked for and
@@ -382,22 +340,22 @@ func resolveWorkerAt(root string, wsConfig *config.WorkspaceConfig, verb, arg st
 	passthrough, unset := dispatchEnvLists(wsConfig)
 	// A record that fails a check refuses with the check's text, which may
 	// quote a recorded value; its --json document names only the field.
-	profile, err := resolveRecordProfile(rec, wsConfig, ag)
+	profile, err := launchplan.RecordProfile(rec, wsConfig, ag)
 	if err != nil {
 		return workerTarget{}, launchRecordRefusal(verb, arg, rec.DispatchID, "dispatch profile", err)
 	}
-	if err := validateLaunchRecord(rec, spec, passthrough, profile); err != nil {
-		// Every failure validateLaunchRecord returns today names its field;
+	if err := launchplan.CheckRecord(rec, spec, passthrough, profile, ownBinaryName()); err != nil {
+		// Every failure launchplan.CheckRecord returns today names its field;
 		// contents covers one that doesn't, so the refusal still names no
 		// recorded value.
 		field := "contents"
-		var fe *launchRecordFieldError
+		var fe *launchplan.RecordFieldError
 		if errors.As(err, &fe) {
-			field = fe.field
+			field = fe.Field
 		}
 		return workerTarget{}, launchRecordRefusal(verb, arg, rec.DispatchID, field, err)
 	}
-	if err := checkRecordedSessionStateDir(rec); err != nil {
+	if err := launchplan.CheckRecordedSessionStateDir(rec); err != nil {
 		return workerTarget{}, launchRecordRefusal(verb, arg, rec.DispatchID, "session-state directory", err)
 	}
 	if err := checkRecordedEnvironmentDirs(verb, arg, filepath.Join(root, rec.InstanceName), rec); err != nil {
@@ -429,15 +387,15 @@ func resolveWorkerAt(root string, wsConfig *config.WorkspaceConfig, verb, arg st
 // A recorded plugin directory under the instance, or under the workspace
 // root's managed copies of marketplaces, is a declared plugin's copy as apply
 // listed it, so it gets dispatch's check on that copy again
-// (checkRecordedDeclaredCopies) and is followed to wherever it resolves now.
+// (launchplan.CheckRecordedCopies) and is followed to wherever it resolves now.
 func checkRecordedEnvironmentDirs(verb, arg, instancePath string, rec workspace.LaunchRecord) error {
 	env := rec.Environment
 	if env == nil {
 		return nil
 	}
-	names, err := checkEnvironmentDirs(env.PathDirs, env.PluginDirs)
+	names, err := launchplan.CheckEnvironmentDirs(env.PathDirs, env.PluginDirs)
 	if err == nil {
-		err = checkRecordedDeclaredCopies(instancePath, env.PluginDirs, names)
+		err = launchplan.CheckRecordedCopies(instancePath, env.PluginDirs, names)
 	}
 	if err == nil {
 		return nil
@@ -454,35 +412,6 @@ func checkRecordedEnvironmentDirs(verb, arg, instancePath string, rec workspace.
 		Detail:    fmt.Sprintf("launch record %s: its launch environment can't be used: %s", rec.DispatchID, problem),
 		DocDetail: fmt.Sprintf("launch record %s: a PATH or plugin directory its launch environment holds fails the checks niwa dispatch makes", rec.DispatchID),
 	}
-}
-
-// checkRecordedDeclaredCopies runs dispatch's check on a declared plugin's
-// copy (launchplan.DeclaredCopyCheck) over each recorded plugin directory that is one:
-// a path under the instance, or under the workspace root's managed copies of
-// marketplaces, as written. The record keeps the path apply listed, so the
-// check resolves it as it stands now, the way the launch will. names are the
-// plugin names the directories' manifests give, in the same order. A
-// caller's own plugin directory lies elsewhere and gets only the checks
-// checkEnvironmentDirs made. Every refusal is an *launchplan.UnusableError
-// naming the plugin.
-func checkRecordedDeclaredCopies(instancePath string, pluginDirs, names []string) error {
-	managedRoot := workspace.InstanceManagedMarketplacesRoot(filepath.Clean(instancePath))
-	var instanceRepos map[string]bool
-	if state, err := workspace.LoadState(instancePath); err == nil {
-		instanceRepos = make(map[string]bool, len(state.Repos))
-		for repo := range state.Repos {
-			instanceRepos[repo] = true
-		}
-	}
-	for i, dir := range pluginDirs {
-		if !launchplan.UnderInstance(instancePath, dir) && (managedRoot == "" || !launchplan.WithinDir(managedRoot, dir)) {
-			continue
-		}
-		if _, err := launchplan.CheckPluginCopy(launchplan.DeclaredCopyCheck(names[i], dir, instancePath, instanceRepos)); err != nil {
-			return launchplan.DeclaredPluginsUnusable("plugin %s: %v", launchplan.QuoteEntry(names[i]), err)
-		}
-	}
-	return nil
 }
 
 // checkWorkerInstance is the instance check both verbs make once they hold
@@ -742,7 +671,7 @@ func runResume(cmd *cobra.Command, args []string) error {
 		SessionName:    rec.SessionName,
 		Model:          rec.Model,
 		Settings:       rec.Settings,
-		PluginDirs:     recordedPluginDirs(rec),
+		PluginDirs:     launchplan.RecordedPluginDirs(rec),
 		Prompt:         sent,
 	})
 	if argv == nil {
@@ -819,7 +748,7 @@ func runResume(cmd *cobra.Command, args []string) error {
 		}
 	}
 
-	env := launchplan.ResumeEnv(os.Environ(), unset, resumeRecordedEnv(root, rec.Env))
+	env := launchplan.ResumeEnv(os.Environ(), unset, launchplan.RecordedEnv(root, rec.Env))
 	if prompt != "" {
 		// Claude Code picks the id the resumed session runs under at launch,
 		// and niwa learns it only from the capture below, after the prompt is
@@ -1260,425 +1189,6 @@ func uncheckedRecordsRefusal(verb, arg string, bad []uncheckedRecord) error {
 	}
 }
 
-// resolveRecordProfile resolves the dispatch profile rec names against the
-// workspace's current config, the zero profile when it names none. A profile
-// the config no longer declares, or one that no longer applies to the agent,
-// refuses naming the profile: the recorded settings and env were made for it,
-// and nothing current says what they should be.
-func resolveRecordProfile(rec workspace.LaunchRecord, wsConfig *config.WorkspaceConfig, ag agent.Agent) (dispatchLaunchProfile, error) {
-	if rec.DispatchProfile == "" {
-		return dispatchLaunchProfile{}, nil
-	}
-	if !config.ValidProfileName(rec.DispatchProfile) {
-		return dispatchLaunchProfile{}, fmt.Errorf("dispatch profile %q is not a profile name", rec.DispatchProfile)
-	}
-	profile, err := resolveDispatchProfile(rec.DispatchProfile, wsConfig, ag)
-	if err != nil {
-		return dispatchLaunchProfile{}, fmt.Errorf("the recorded dispatch profile %q doesn't resolve in the current config: %w", rec.DispatchProfile, err)
-	}
-	// The compaction window is the one profile key a relaunch takes from the
-	// record rather than the current config: a worker keeps the window it
-	// launched with when the profile's auto_compact_window is added, changed
-	// or removed since. It leaves the comparison here, and checkResumeEnv
-	// checks the recorded value on its own.
-	for _, n := range agentplan.SettingsOnlyProfileEnvNames() {
-		delete(profile.Env, n)
-	}
-	return profile, nil
-}
-
-// validateLaunchRecord checks every field of rec a resume acts on, against
-// the agent's declaration, the workspace's current passthrough list, and the
-// record's dispatch profile as it resolves now (the zero profile when the
-// record names none). An error it returns is a *launchRecordFieldError naming
-// the field that failed.
-func validateLaunchRecord(rec workspace.LaunchRecord, spec agentplan.LaunchSpec, passthrough []string, profile dispatchLaunchProfile) error {
-	if profile.Name != rec.DispatchProfile {
-		return recordFieldError("dispatch profile", fmt.Errorf("internal: the resolved dispatch profile %q is not the recorded %q", profile.Name, rec.DispatchProfile))
-	}
-	if !workspace.ValidSessionID(rec.SessionID) {
-		return recordFieldError("session id", fmt.Errorf("session id %q is not a session id", rec.SessionID))
-	}
-	if !enginebase.ValidInstanceName(rec.InstanceName) || !removalpass.IsDispatchInstanceName(rec.InstanceName) {
-		return recordFieldError("instance name", fmt.Errorf("instance name %q is not a dispatch instance's name", rec.InstanceName))
-	}
-	if rec.PermissionMode != "" && !slices.Contains(spec.PermissionModes, rec.PermissionMode) {
-		return recordFieldError("permission mode", fmt.Errorf("permission mode %q is not one resume can order (%s)", rec.PermissionMode, strings.Join(spec.PermissionModes, ", ")))
-	}
-	for _, f := range []struct {
-		name, value string
-		re          *regexp.Regexp
-		chars       string
-	}{
-		{"model", rec.Model, resumeModelRe, "'.', '_', ':', '/', '@', '+', '[', ']' and '-'"},
-		{"session name", rec.SessionName, resumeTokenRe, "'.', '_' and '-'"},
-	} {
-		if f.value == "" {
-			continue
-		}
-		if len(f.value) > maxResumeTokenLen || !f.re.MatchString(f.value) {
-			return recordFieldError(f.name, fmt.Errorf("%s %q must start with a letter or digit and hold only letters, digits, %s (at most %d)", f.name, f.value, f.chars, maxResumeTokenLen))
-		}
-	}
-	if err := checkRecordedLaunchEnvironment(rec.Environment); err != nil {
-		return recordFieldError("launch environment", err)
-	}
-	if rec.DispatchMode != "" && !config.ValidDispatchMode(rec.DispatchMode) {
-		return recordFieldError("dispatch mode", fmt.Errorf("dispatch mode %q is neither %q nor %q", rec.DispatchMode, config.DispatchModeInteractive, config.DispatchModeAuto))
-	}
-	launchPath := recordedLaunchPath(rec)
-	allowed := func(name string) bool {
-		return slices.Contains(config.LaunchSettingsEnvNames, name) || slices.Contains(passthrough, name)
-	}
-	if err := checkResumeEnv(rec.Env, allowed, profile, rec.DispatchMode, launchPath, false); err != nil {
-		return recordFieldError("environment", err)
-	}
-	if rec.Settings != "" {
-		if err := checkResumeSettings(rec.Settings, allowed, profile, rec.DispatchMode, launchPath); err != nil {
-			return recordFieldError("settings document", fmt.Errorf("settings: %w", err))
-		}
-	} else if profile.Name != "" {
-		return recordFieldError("settings document", fmt.Errorf("the record names dispatch profile %q but holds no settings document", profile.Name))
-	}
-	return nil
-}
-
-// checkRecordedLaunchEnvironment refuses a recorded launch environment whose
-// directories a dispatch would have refused by shape: every one must be a
-// non-empty absolute path with no ':' and no control character, and none may
-// repeat within its list. A record without one passes.
-func checkRecordedLaunchEnvironment(env *workspace.LaunchEnvironment) error {
-	if env == nil {
-		return nil
-	}
-	for _, list := range []struct {
-		field string
-		dirs  []string
-	}{
-		{"path_dirs", env.PathDirs},
-		{"plugin_dirs", env.PluginDirs},
-	} {
-		seen := make(map[string]bool, len(list.dirs))
-		for _, dir := range list.dirs {
-			if err := launchplan.CheckEnvironmentEntry(list.field, dir); err != nil {
-				return err
-			}
-			if seen[dir] {
-				return fmt.Errorf("%s entry %s is listed more than once", list.field, launchplan.QuoteEntry(dir))
-			}
-			seen[dir] = true
-		}
-	}
-	return nil
-}
-
-// recordedLaunchPath is the PATH a record's launch environment admits: its
-// directories joined by ":", then ":", then its base PATH. A record with no
-// PATH directories admits none, and its PATH is checked as it always was.
-func recordedLaunchPath(rec workspace.LaunchRecord) string {
-	if rec.Environment == nil || len(rec.Environment.PathDirs) == 0 {
-		return ""
-	}
-	return launchplan.ComposePath(rec.Environment.PathDirs, rec.Environment.BasePath)
-}
-
-// recordedPluginDirs is the plugin directories a record's launch environment
-// holds, nil for none.
-func recordedPluginDirs(rec workspace.LaunchRecord) []string {
-	if rec.Environment == nil {
-		return nil
-	}
-	return rec.Environment.PluginDirs
-}
-
-// checkResumeEnv refuses an environment holding a name allowed refuses, or a
-// value that is too long or holds a control character. The allowlist is the
-// names niwa sets itself and the ones the workspace's current
-// [session.dispatch_env] still passes, so a name the workspace stopped
-// passing, or one planted in the record, never reaches the worker.
-//
-// The profile marker and the names a profile sets are admitted only as
-// profile resolves now: the marker equal to its name, each profile name equal
-// to its value, and every one of them present. With the zero profile none of
-// them is admitted, so a record that names no profile can't carry a profile's
-// switch to a resumed worker.
-//
-// The compaction window is checked apart from the profile, since a relaunch
-// keeps the recorded one whatever the profile sets now (resolveRecordProfile
-// leaves it out of profile). It is admitted only in the settings document's
-// env object (inSettings), only on a record that names a profile, and only as
-// a decimal integer config.ValidateAutoCompactWindow accepts.
-//
-// PATH, when the record holds launch-environment PATH directories, is
-// admitted only as launchPath exactly: those directories, ":", and the
-// recorded base PATH. Nothing else stands in for it, neither an added tail
-// nor a passthrough declaration. With launchPath empty PATH is checked like
-// any other name.
-//
-// The dispatch mode is admitted only as the record's mode says: equal to it,
-// and present, when the record has one; refused whatever its value when the
-// record has none, which is a record written before dispatch set the mode. A
-// planted or edited mark never reaches a resumed worker.
-func checkResumeEnv(env map[string]string, allowed func(string) bool, profile dispatchLaunchProfile, mode, launchPath string, inSettings bool) error {
-	names := make([]string, 0, len(env))
-	for n := range env {
-		names = append(names, n)
-	}
-	sort.Strings(names)
-	for _, n := range names {
-		v := env[n]
-		switch {
-		case n == "PATH" && launchPath != "":
-			if v != launchPath {
-				return fmt.Errorf("environment variable PATH isn't the recorded launch environment's directories followed by its base PATH")
-			}
-		case n == config.AutoCompactWindowEnv:
-			if !inSettings {
-				return fmt.Errorf("environment variable %s is in the record's environment; niwa sets it only in the settings document's env object", n)
-			}
-			if profile.Name == "" {
-				return fmt.Errorf("environment variable %s is one only a dispatch profile sets, and the record names none", n)
-			}
-			if err := config.ValidateAutoCompactWindow(v); err != nil {
-				return fmt.Errorf("environment variable %s is %q, which is %v", n, v, err)
-			}
-		case n == config.DispatchModeEnv:
-			if mode == "" {
-				return fmt.Errorf("environment variable %s is set, but the record holds no dispatch mode", n)
-			}
-			if v != mode {
-				return fmt.Errorf("environment variable %s is %q, but the record's dispatch mode is %q", n, v, mode)
-			}
-		case n == config.CallerKeyEnv:
-			// The key dispatch minted for this worker. It rides the settings
-			// document alone; the record's Env never holds it.
-			if !inSettings {
-				return fmt.Errorf("environment variable %s is in the record's environment; niwa sets it only in the settings document's env object", n)
-			}
-			if !validCallerKey(v) {
-				return fmt.Errorf("environment variable %s isn't a caller key niwa dispatch mints", n)
-			}
-		case n == config.KotoDispatcherAnchorEnv:
-			if !config.ValidKotoSessionName(v) {
-				return fmt.Errorf("environment variable %s is %q, which isn't a koto session name", n, v)
-			}
-		case n == config.KotoDispatcherPrefixEnv:
-			if !config.ValidKotoWorkspacePrefix(v) {
-				return fmt.Errorf("environment variable %s is %q, which isn't 16 lowercase hex digits", n, v)
-			}
-			if _, ok := env[config.KotoDispatcherAnchorEnv]; !ok {
-				return fmt.Errorf("environment variable %s is set, but %s isn't", n, config.KotoDispatcherAnchorEnv)
-			}
-		case n == config.KotoWakeWatcherEnv:
-			if v != config.KotoWakeWatcherNiwa {
-				return fmt.Errorf("environment variable %s is %q; niwa sets it only to %q", n, v, config.KotoWakeWatcherNiwa)
-			}
-		case n == config.KotoWakeWatcherOnEnv:
-			if !recordedWakeWatcherOnShape(v) {
-				return fmt.Errorf("environment variable %s isn't the absolute path of a wake switch marker (.niwa/wake/on)", n)
-			}
-			if env[config.KotoWakeWatcherEnv] != config.KotoWakeWatcherNiwa {
-				return fmt.Errorf("environment variable %s is set, but %s isn't %q", n, config.KotoWakeWatcherEnv, config.KotoWakeWatcherNiwa)
-			}
-		case n == config.DispatchPurposeEnv:
-			if !lineage.ValidPurpose(v) {
-				return fmt.Errorf("environment variable %s is %q, which is neither %q nor %q", n, v, lineage.PurposeDelivery, lineage.PurposeEvaluation)
-			}
-		case n == config.DispatchProfileEnv:
-			if profile.Name == "" {
-				return fmt.Errorf("environment variable %s is set, but the record names no dispatch profile", n)
-			}
-			if v != profile.Name {
-				return fmt.Errorf("environment variable %s is %q, but the record names dispatch profile %q", n, v, profile.Name)
-			}
-		case slices.Contains(config.ProfileEnvNames, n):
-			if profile.Name == "" {
-				return fmt.Errorf("environment variable %s is one only a dispatch profile sets, and the record names none", n)
-			}
-			want, ok := profile.Env[n]
-			if !ok {
-				return fmt.Errorf("environment variable %s is set, but dispatch profile %q doesn't set it now", n, profile.Name)
-			}
-			if v != want {
-				return fmt.Errorf("environment variable %s is %q, but dispatch profile %q sets it to %q now", n, v, profile.Name, want)
-			}
-		case !allowed(n):
-			return fmt.Errorf("environment variable %s is neither one niwa sets nor one the workspace's [session.dispatch_env] passes now", n)
-		}
-		if len(v) > maxResumeEnvValueLen {
-			return fmt.Errorf("environment variable %s is longer than %d bytes", n, maxResumeEnvValueLen)
-		}
-		if strings.IndexFunc(v, unicode.IsControl) >= 0 {
-			return fmt.Errorf("environment variable %s holds a control character", n)
-		}
-	}
-	if _, ok := env[config.DispatchModeEnv]; mode != "" && !ok {
-		return fmt.Errorf("the record's dispatch mode is %q, but environment variable %s isn't set", mode, config.DispatchModeEnv)
-	}
-	if profile.Name == "" {
-		return nil
-	}
-	if _, ok := env[config.DispatchProfileEnv]; !ok {
-		return fmt.Errorf("the record names dispatch profile %q, but environment variable %s isn't set", profile.Name, config.DispatchProfileEnv)
-	}
-	for _, n := range slices.Sorted(maps.Keys(profile.Env)) {
-		if _, ok := env[n]; !ok {
-			return fmt.Errorf("dispatch profile %q sets environment variable %s now, and the record doesn't hold it", profile.Name, n)
-		}
-	}
-	return nil
-}
-
-// checkResumeSettings refuses a settings document holding anything dispatch
-// doesn't emit: the remote-control key (true), the cross-session acceptance
-// key ("accept"), the MCP approval list (names matching
-// authority.MCPServerNamePattern), the env object (checked like the record's own
-// environment) and the hooks key holding only the resumed hook
-// (checkResumeHooks). Any other key, another hook or a permission rule,
-// refuses it.
-//
-// A dispatch profile's keys are admitted only as profile resolves now, and
-// every one of them must be there: the permissions key as a lone deny list of
-// names in the tool-name grammar equal to the profile's drop_tools, and each
-// other key equal to the profile's value. With the zero profile none of them
-// is admitted.
-func checkResumeSettings(doc string, allowed func(string) bool, profile dispatchLaunchProfile, mode, launchPath string) error {
-	dec := json.NewDecoder(strings.NewReader(doc))
-	var keys map[string]json.RawMessage
-	if err := dec.Decode(&keys); err != nil {
-		return fmt.Errorf("not a JSON object: %v", err)
-	}
-	if dec.More() {
-		return errors.New("trailing data after the JSON object")
-	}
-	if !strings.HasPrefix(strings.TrimSpace(doc), "{") {
-		return errors.New("not a JSON object")
-	}
-	names := make([]string, 0, len(keys))
-	for k := range keys {
-		names = append(names, k)
-	}
-	sort.Strings(names)
-	for _, k := range names {
-		raw := keys[k]
-		switch k {
-		case config.RemoteControlAtStartupKey:
-			if !bytes.Equal(bytes.TrimSpace(raw), []byte("true")) {
-				return fmt.Errorf("%s must be true", k)
-			}
-		case config.CrossSessionInboundKey:
-			var v string
-			if json.Unmarshal(raw, &v) != nil || v != crossSessionInboundAccept {
-				return fmt.Errorf("%s must be %q", k, crossSessionInboundAccept)
-			}
-		case config.EnabledMcpjsonServersKey, config.DisabledMcpjsonServersKey:
-			var list []string
-			if err := json.Unmarshal(raw, &list); err != nil {
-				return fmt.Errorf("%s must be a list of names", k)
-			}
-			if len(list) > launchplan.MaxMCPServers {
-				return fmt.Errorf("%s holds more than %d names", k, launchplan.MaxMCPServers)
-			}
-			for _, n := range list {
-				if !authority.MCPServerNamePattern.MatchString(n) {
-					return fmt.Errorf("%s name %q must match %s", k, n, authority.MCPServerNamePattern)
-				}
-			}
-		case "env":
-			var env map[string]string
-			if err := json.Unmarshal(raw, &env); err != nil {
-				return errors.New("env must be an object of string values")
-			}
-			if err := checkResumeEnv(env, allowed, profile, mode, launchPath, true); err != nil {
-				return err
-			}
-		case profilePermissionsKey:
-			if err := checkResumeDenyList(raw, profile); err != nil {
-				return err
-			}
-		case launchHooksKey:
-			if err := checkResumeHooks(raw); err != nil {
-				return err
-			}
-		default:
-			want, ok := profile.Keys[k]
-			if !ok {
-				if profile.Name != "" {
-					return fmt.Errorf("key %q is not one dispatch emits, and dispatch profile %q doesn't set it now", k, profile.Name)
-				}
-				return fmt.Errorf("key %q is not one dispatch emits", k)
-			}
-			if !sameJSON(raw, want) {
-				return fmt.Errorf("key %q differs from what dispatch profile %q sets now", k, profile.Name)
-			}
-		}
-	}
-	if _, ok := keys["env"]; mode != "" && !ok {
-		return fmt.Errorf("the record's dispatch mode is %q, but the document has no env object to carry %s", mode, config.DispatchModeEnv)
-	}
-	if profile.Name == "" {
-		return nil
-	}
-	if _, ok := keys["env"]; !ok {
-		return fmt.Errorf("the record names dispatch profile %q, but the document has no env object to carry %s", profile.Name, config.DispatchProfileEnv)
-	}
-	for _, k := range slices.Sorted(maps.Keys(profile.Keys)) {
-		if _, ok := keys[k]; !ok {
-			return fmt.Errorf("dispatch profile %q sets key %q now, and the recorded document doesn't hold it", profile.Name, k)
-		}
-	}
-	return nil
-}
-
-// checkResumeDenyList checks a recorded settings document's permissions value.
-// Its shape is checked first, whatever the profile says: only a lone deny list
-// of names in the tool-name grammar is ever admitted, so an allow list or a
-// planted rule never reaches a resumed worker. The list must then equal the
-// deny list profile resolves to now, in order.
-func checkResumeDenyList(raw json.RawMessage, profile dispatchLaunchProfile) error {
-	var perms map[string]json.RawMessage
-	if err := json.Unmarshal(raw, &perms); err != nil {
-		return fmt.Errorf("%s must be an object holding only a deny list", profilePermissionsKey)
-	}
-	denyRaw, ok := perms["deny"]
-	if !ok || len(perms) != 1 {
-		return fmt.Errorf("%s must hold only a deny list", profilePermissionsKey)
-	}
-	var deny []string
-	if err := json.Unmarshal(denyRaw, &deny); err != nil || deny == nil {
-		return fmt.Errorf("%s deny must be a list of tool names", profilePermissionsKey)
-	}
-	for _, n := range deny {
-		if err := config.ValidateProfileToolName(n); err != nil {
-			return fmt.Errorf("%s deny name %q: %w", profilePermissionsKey, n, err)
-		}
-	}
-	if profile.Name == "" {
-		return fmt.Errorf("key %q is one only a dispatch profile emits, and the record names no dispatch profile", profilePermissionsKey)
-	}
-	want, ok := profile.Keys[profilePermissionsKey].(profileDenyList)
-	if !ok {
-		return fmt.Errorf("%s holds a deny list, but dispatch profile %q drops no tools now", profilePermissionsKey, profile.Name)
-	}
-	if !slices.Equal(deny, want.names) {
-		return fmt.Errorf("%s deny %q differs from dispatch profile %q's drop_tools now (%q)", profilePermissionsKey, deny, profile.Name, want.names)
-	}
-	return nil
-}
-
-// sameJSON reports whether raw decodes to the same value want encodes to.
-func sameJSON(raw json.RawMessage, want any) bool {
-	encoded, err := json.Marshal(want)
-	if err != nil {
-		return false
-	}
-	var got, exp any
-	if json.Unmarshal(raw, &got) != nil || json.Unmarshal(encoded, &exp) != nil {
-		return false
-	}
-	return reflect.DeepEqual(got, exp)
-}
-
 // instancePresent reports whether the instance is at path (true), or nothing
 // is (false). Anything else there -- a file, a symlink, a directory that
 // doesn't hold this instance's state -- is an error: resume never restores
@@ -1712,15 +1222,6 @@ func displayMode(m string) string {
 		return "none (the agent's default)"
 	}
 	return m
-}
-
-// recordedWakeWatcherOnShape reports whether v has the shape of the
-// KOTO_WAKE_WATCHER_ON value a launch sets: an absolute, clean path koto
-// would record, ending in .niwa/wake/on. Its home isn't compared with the one
-// a resume runs under, for the reason recordedSessionStateDirShape gives: the
-// record is relaunched as written, and its settings carry the same value.
-func recordedWakeWatcherOnShape(v string) bool {
-	return config.ValidWakeWatcherOn(v) && hostdir.IsWakeOnPathShape(v)
 }
 
 // withdrawResumedJob stops and removes the job a resume just started under

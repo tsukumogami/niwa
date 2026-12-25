@@ -148,7 +148,7 @@ const retaskModelEnv = "ANTHROPIC_MODEL"
 // savedModel reads the saved --model ("--model X" or "--model=X"). present
 // reports whether any --model is saved. ok reports whether the wake can pin
 // it: exactly one, with the shape a launch record's model may have
-// (resumeModelRe, at most maxResumeTokenLen bytes).
+// (launchplan.RecordModelRe, at most launchplan.MaxRecordTokenLen bytes).
 // A saved --model the wake can't pin is refused, since a copy would then run
 // on another model; a worker saved with none has nothing to pin.
 func savedModel(opts []string) (value string, present, ok bool) {
@@ -167,7 +167,7 @@ func savedModel(opts []string) (value string, present, ok bool) {
 			value = strings.TrimPrefix(opts[i], "--model=")
 		}
 	}
-	if found != 1 || len(value) > maxResumeTokenLen || !resumeModelRe.MatchString(value) {
+	if found != 1 || len(value) > launchplan.MaxRecordTokenLen || !launchplan.RecordModelRe.MatchString(value) {
 		return "", found > 0, false
 	}
 	return value, true, true
@@ -208,7 +208,7 @@ func wakeRecordedEnv(v workerView) map[string]string {
 	// the workspace's directory for a record that predates the name. Only
 	// the process environment carries it for such a record; the saved
 	// settings stay as they were, so the wake finds no drift.
-	if dir, ok := resumeRecordedEnv(v.Root, v.Record.Env)[config.SessionStateDirEnv]; ok {
+	if dir, ok := launchplan.RecordedEnv(v.Root, v.Record.Env)[config.SessionStateDirEnv]; ok {
 		env[config.SessionStateDirEnv] = dir
 	}
 	if len(env) == 0 {

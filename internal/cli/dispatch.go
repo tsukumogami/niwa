@@ -1139,7 +1139,7 @@ func runDispatch(cmd *cobra.Command, args []string) (retErr error) {
 			fmt.Fprintf(cmd.ErrOrStderr(), inboundUndeliverableFormat+"\n", dispatchedAgent, inboundDecl.Reason)
 		}
 	default:
-		launchSettings[config.CrossSessionInboundKey] = crossSessionInboundAccept
+		launchSettings[config.CrossSessionInboundKey] = launchplan.CrossSessionInboundAccept
 		inboundApplied = true
 	}
 	// The launch environment is the third contributor, and its value is the
@@ -1305,14 +1305,14 @@ func runDispatch(cmd *cobra.Command, args []string) (retErr error) {
 		if err != nil {
 			return fmt.Errorf("niwa: error: locating niwa for the first-read guard: %w", err)
 		}
-		launchSettings[launchHooksKey] = launchHooks(niwaPath, withResumed, withFirstRead)
+		launchSettings[launchplan.HooksKey] = launchHooks(niwaPath, withResumed, withFirstRead)
 	}
 	// A dispatch profile's settings keys are the sixth contributor, and its
 	// deny list the fourth non-constant value (see launchplan.RenderSettings). The
 	// profile was resolved for this agent at (2d'), which refuses an agent
 	// whose row isn't implemented, so an agent with no settings flag never
 	// gets here with keys. Without --profile there are none.
-	if err := profile.addTo(launchSettings); err != nil {
+	if err := profile.AddTo(launchSettings); err != nil {
 		return fmt.Errorf("niwa: error: %w", err)
 	}
 	// Two discrete argv elements, and none at all when no contributor added a

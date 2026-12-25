@@ -7,12 +7,9 @@ import (
 	"io"
 	"os"
 	"os/user"
-	"path"
 	"path/filepath"
 	"strconv"
-	"strings"
 	"time"
-	"unicode"
 
 	"github.com/spf13/cobra"
 
@@ -185,57 +182,13 @@ func resumedHookTarget(root, instance, sessionID string) (string, bool) {
 	return "", false
 }
 
-// checkResumeHooks admits a recorded settings document's hooks value only
-// when it is exactly the resumed hook dispatch emits, alone: one SessionStart
-// entry, as launchplan.ResumedHook renders it, for a fallback niwa path that is
-// absolute, holds no control character and no single quote. The path is the
-// one niwa held when it dispatched, which an upgrade may since have moved, so
-// it isn't required to be this niwa's; the hook runs it only when PATH holds
-// no niwa. Anything else, the first-read guard's entry included, refuses.
-func checkResumeHooks(raw json.RawMessage) error {
-	bad := fmt.Errorf("key %q must hold only the resumed hook dispatch emits", launchHooksKey)
-	var hooks map[string][]struct {
-		Hooks []struct {
-			Command string `json:"command"`
-		} `json:"hooks"`
-	}
-	if json.Unmarshal(raw, &hooks) != nil || len(hooks) != 1 {
-		return bad
-	}
-	entries := hooks[launchplan.ResumedHookEvent]
-	if len(entries) != 1 || len(entries[0].Hooks) != 1 {
-		return bad
-	}
-	cmd := entries[0].Hooks[0].Command
-	prefix := "command -v niwa >/dev/null 2>&1 && exec niwa " + launchplan.ResumedHookSuffix + "; exec '"
-	suffix := "' " + launchplan.ResumedHookSuffix
-	if !strings.HasPrefix(cmd, prefix) || !strings.HasSuffix(cmd, suffix) || len(cmd) < len(prefix)+len(suffix) {
-		return bad
-	}
-	niwaPath := cmd[len(prefix) : len(cmd)-len(suffix)]
-	if niwaPath == "" || !strings.HasPrefix(niwaPath, "/") || strings.ContainsRune(niwaPath, '\'') ||
-		strings.IndexFunc(niwaPath, unicode.IsControl) >= 0 ||
-		path.Clean(niwaPath) != niwaPath || !resumedHookBinaryName(path.Base(niwaPath)) {
-		return bad
-	}
-	if !sameJSON(raw, map[string]any{launchplan.ResumedHookEvent: launchplan.ResumedHook(niwaPath)}) {
-		return bad
-	}
-	return nil
-}
-
-// resumedHookBinaryName reports whether name may be the base name of the
-// niwa a recorded resumed hook falls back to when PATH holds no niwa: "niwa",
-// the name every install gives it, or the running niwa's own base name, so a
-// build installed under another name (a test binary among them) still
-// resumes what it dispatched. It keeps a changed launch record from naming
-// some other program for a resume to run.
-func resumedHookBinaryName(name string) bool {
-	if name == "niwa" {
-		return true
-	}
+// ownBinaryName is the running niwa's base name, "" when it can't be told.
+func ownBinaryName() string {
 	self, err := os.Executable()
-	return err == nil && name == filepath.Base(self)
+	if err != nil {
+		return ""
+	}
+	return filepath.Base(self)
 }
 
 // launchHooks is the launch settings document's hooks value: the resumed

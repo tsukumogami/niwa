@@ -928,7 +928,7 @@ func TestResumeRecordModelShapes(t *testing.T) {
 	} {
 		rec := f.record()
 		rec.Model = model
-		err := validateLaunchRecord(rec, spec, []string{resumeTestPassName}, dispatchLaunchProfile{})
+		err := launchplan.CheckRecord(rec, spec, []string{resumeTestPassName}, launchplan.Profile{}, ownBinaryName())
 		if (err == nil) != ok {
 			t.Errorf("model %q: err = %v, want accepted = %v", model, err, ok)
 		}
@@ -1317,9 +1317,9 @@ func TestResumeLaunchEnvironmentNoLongerUsable(t *testing.T) {
 			}
 			t.Run(name, func(t *testing.T) {
 				bin, plugin, _ := envResumeDirs(t)
-				dir, field := bin, environmentPathField
+				dir, field := bin, launchplan.EnvironmentPathField
 				if c.plugin {
-					dir, field = plugin, environmentPluginField
+					dir, field = plugin, launchplan.EnvironmentPluginField
 				}
 				var launches, envs [][]string
 				rc := resumeGoldenCase{

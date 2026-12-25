@@ -175,10 +175,10 @@ func TestResumeEnvRestoresRecordedDispatcher(t *testing.T) {
 func TestCheckResumeEnvAdmitsKotoDispatcher(t *testing.T) {
 	none := func(string) bool { return false }
 	ok := map[string]string{config.KotoDispatcherAnchorEnv: testDispatcher, config.KotoDispatcherPrefixEnv: testDispatcherPrefix}
-	if err := checkResumeEnv(ok, none, dispatchLaunchProfile{}, "", "", false); err != nil {
+	if err := launchplan.CheckRecordedEnv(ok, none, launchplan.Profile{}, "", "", false); err != nil {
 		t.Errorf("a well-formed dispatcher was refused: %v", err)
 	}
-	if err := checkResumeEnv(map[string]string{config.KotoDispatcherAnchorEnv: testDispatcher}, none, dispatchLaunchProfile{}, "", "", false); err != nil {
+	if err := launchplan.CheckRecordedEnv(map[string]string{config.KotoDispatcherAnchorEnv: testDispatcher}, none, launchplan.Profile{}, "", "", false); err != nil {
 		t.Errorf("a pre-change record's anchor was refused: %v", err)
 	}
 	for name, env := range map[string]map[string]string{
@@ -186,7 +186,7 @@ func TestCheckResumeEnvAdmitsKotoDispatcher(t *testing.T) {
 		"bad prefix":           {config.KotoDispatcherAnchorEnv: testDispatcher, config.KotoDispatcherPrefixEnv: "nothex0123456789"},
 		"prefix and no anchor": {config.KotoDispatcherPrefixEnv: testDispatcherPrefix},
 	} {
-		if err := checkResumeEnv(env, none, dispatchLaunchProfile{}, "", "", false); err == nil {
+		if err := launchplan.CheckRecordedEnv(env, none, launchplan.Profile{}, "", "", false); err == nil {
 			t.Errorf("%s: accepted", name)
 		}
 	}

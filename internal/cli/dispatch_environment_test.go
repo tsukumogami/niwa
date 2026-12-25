@@ -380,7 +380,7 @@ func envTestRecord(path string) workspace.LaunchRecord {
 // TestValidateLaunchRecord_AdmitsTheComposedPath: the recorded PATH passes
 // only as the recorded directories, ":", and the recorded base PATH.
 func TestValidateLaunchRecord_AdmitsTheComposedPath(t *testing.T) {
-	if err := validateLaunchRecord(envTestRecord("/opt/tools/bin:/usr/bin:/bin"), claudeLaunchSpec(), nil, dispatchLaunchProfile{}); err != nil {
+	if err := launchplan.CheckRecord(envTestRecord("/opt/tools/bin:/usr/bin:/bin"), claudeLaunchSpec(), nil, launchplan.Profile{}, ownBinaryName()); err != nil {
 		t.Fatalf("the composed PATH was refused: %v", err)
 	}
 	for _, bad := range []string{
@@ -388,18 +388,18 @@ func TestValidateLaunchRecord_AdmitsTheComposedPath(t *testing.T) {
 		"/opt/tools/bin-other:/usr/bin:/bin",
 		"/usr/bin:/bin",
 	} {
-		if err := validateLaunchRecord(envTestRecord(bad), claudeLaunchSpec(), nil, dispatchLaunchProfile{}); err == nil {
+		if err := launchplan.CheckRecord(envTestRecord(bad), claudeLaunchSpec(), nil, launchplan.Profile{}, ownBinaryName()); err == nil {
 			t.Errorf("PATH %q was admitted", bad)
 		}
 	}
 	rec := envTestRecord("/opt/tools/bin:/usr/bin:/bin")
 	rec.Environment.PluginDirs = []string{"relative"}
-	if err := validateLaunchRecord(rec, claudeLaunchSpec(), nil, dispatchLaunchProfile{}); err == nil {
+	if err := launchplan.CheckRecord(rec, claudeLaunchSpec(), nil, launchplan.Profile{}, ownBinaryName()); err == nil {
 		t.Error("a relative recorded plugin directory was admitted")
 	}
 	plain := envTestRecord("/usr/bin")
 	plain.Environment = nil
-	if err := validateLaunchRecord(plain, claudeLaunchSpec(), nil, dispatchLaunchProfile{}); err == nil {
+	if err := launchplan.CheckRecord(plain, claudeLaunchSpec(), nil, launchplan.Profile{}, ownBinaryName()); err == nil {
 		t.Error("a record with no launch environment admitted a PATH")
 	}
 }

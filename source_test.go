@@ -365,14 +365,22 @@ var sharedParts = map[string]parts{
 			SettingsOnlyEnvName ShapeEnv UnderInstance UnderManagedMarketplace ValidDispatchIdentity ValidSessionStateDir
 			WakeWatcherOnPath WithinDir WorkerWritableAreas EnvObject.Len EnvObject.MarshalJSON EnvObject.Set
 			MCPApprovalList.MarshalJSON ProgramModeError.Error UnusableError.Error UnusableError.Problem
-			UnusableError.RefusalReason UnusableError.Unwrap ResumeEnv ResumeEnvShaped StricterPermissionMode`,
+			UnusableError.RefusalReason UnusableError.Unwrap CheckEnvironmentDirs CheckRecord
+			CheckRecordedCopies CheckRecordedEnv CheckRecordedHooks CheckRecordedSessionStateDir RecordedEnv
+			RecordedPluginDirs RecordModelRe RecordProfile ResolveProfile ResumeEnv ResumeEnvShaped SameJSON
+			StricterPermissionMode DenyList.MarshalJSON Profile.AddTo RecordFieldError.Error RecordFieldError.Unwrap`,
 		was: map[string]string{
-			"ApplyEnv":         "applyLaunchEnv",
-			"AttributeEntries": "lineageEntries",
-			"RenderSettings":   "renderLaunchSettings",
-			"ResolveModel":     "resolveDispatchModel",
-			"ResumedHook":      "resumedHookHooks",
-			"ShapeEnv":         "shapeLaunchEnv",
+			"ApplyEnv":            "applyLaunchEnv",
+			"AttributeEntries":    "lineageEntries",
+			"CheckRecord":         "validateLaunchRecord",
+			"CheckRecordedCopies": "checkRecordedDeclaredCopies",
+			"RecordProfile":       "resolveRecordProfile",
+			"RecordedEnv":         "resumeRecordedEnv",
+			"RenderSettings":      "renderLaunchSettings",
+			"ResolveModel":        "resolveDispatchModel",
+			"ResolveProfile":      "resolveDispatchProfile",
+			"ResumedHook":         "resumedHookHooks",
+			"ShapeEnv":            "shapeLaunchEnv",
 		},
 	},
 	"internal/launchreg": {
