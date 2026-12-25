@@ -1783,15 +1783,6 @@ instance is already gone. `niwa retask` and `niwa resume` remove only an extra
 session Claude Code started. They count that one as removed once Claude Code no
 longer lists it, and name the directory for a person to delete.
 
-`niwa cleanup` removes a session Claude Code continued under a new id as it
-does any other, when the job record ties the new id to the recorded one the way
-[`niwa retask`](#niwa-retask) reads it. Without that tie, a
-row with the session's short id and another session id is another session's, and
-cleanup refuses. The job record goes first when a job directory is removed, so
-after a removal that stopped part way niwa knows only the recorded id. The next
-cleanup then goes on only when Claude Code lists nothing under the recorded id
-or the short id.
-
 By then only the directory's name leads to it: its first characters are the
 session's id. So right before anything in it is removed, niwa checks that:
 
@@ -1871,6 +1862,15 @@ Its limits:
   removes it and records the commit.
 - niwa doesn't look for a job directory that no instance or session record of the
   workspace leads to.
+
+**A session continued under a new id.** `niwa cleanup` removes a session Claude
+Code continued under a new id as it does any other, when the job record ties the
+new id to the recorded one the way [`niwa retask`](#niwa-retask) reads it.
+Without that tie, a row with the session's short id and another session id is
+another session's, and cleanup refuses. The job record goes first when a job
+directory is removed, so after a removal that stopped part way niwa knows only
+the recorded id. The next cleanup then goes on only when Claude Code lists
+nothing under the recorded id or the short id.
 
 **A symbolic link in a job directory.** Claude Code deletes a job directory
 by its own means, which niwa can't see, so niwa can't tell whether that

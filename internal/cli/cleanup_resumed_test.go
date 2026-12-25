@@ -184,6 +184,33 @@ func TestCleanupContinuedSession(t *testing.T) {
 	}
 }
 
+// The checks of any other cleanup hold for a continued session too: unsaved
+// work, in a clone or the job directory, and a process in the instance keep it.
+func TestCleanupContinuedSessionKeepsWhatIsInUse(t *testing.T) {
+	for name, tc := range map[string]struct {
+		plant func(t *testing.T, f *continuedCleanup)
+		word  string
+	}{
+		"unsaved work in the instance": {func(t *testing.T, f *continuedCleanup) {
+			writeTestFile(t, filepath.Join(cleanupCloneInto(t, f.inst), "notes.txt"), "not committed\n")
+		}, "unpushed-work"},
+		"unsaved work in the job directory": {func(t *testing.T, f *continuedCleanup) {
+			jobDirUnpushed(t, f.root, f.jobDir())
+		}, "unpushed-work"},
+		"a process in the instance": {func(_ *testing.T, f *continuedCleanup) {
+			f.procs = procsIn(f.inst, 4242)
+		}, cleanupInstanceInUse},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newContinuedCleanup(t)
+			tc.plant(t, f)
+			out, _, err := f.run(t, "--json", tgtAlpha.sessionID)
+			assertCleanupRefused(t, out, err, tgtAlpha.sessionID, tc.word)
+			f.assertKept(t)
+		})
+	}
+}
+
 // A continued session that still runs is refused as running, not as sharing
 // its short id or its instance with another session.
 func TestCleanupContinuedSessionStillRunning(t *testing.T) {
