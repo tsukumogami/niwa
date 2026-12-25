@@ -24,9 +24,9 @@ func TestSaveStateInPlace_WithoutTheFolderFailsAndMakesNothing(t *testing.T) {
 	}
 }
 
-// Where no refresh has left a lock file the save writes as SaveState does and
-// makes no lock file of its own.
-func TestSaveStateInPlace_WithNoLockFileMakesNone(t *testing.T) {
+// In an instance, which has no workspace.toml, the save writes as SaveState
+// does and makes no lock file.
+func TestSaveStateInPlace_InAnInstanceMakesNoLockFile(t *testing.T) {
 	root := t.TempDir()
 	if err := os.Mkdir(filepath.Join(root, StateDir), 0o755); err != nil {
 		t.Fatal(err)
@@ -43,5 +43,26 @@ func TestSaveStateInPlace_WithNoLockFileMakesNone(t *testing.T) {
 	}
 	if pathExists(config.SnapshotLockPath(filepath.Join(root, StateDir))) {
 		t.Error("the save made a lock file")
+	}
+}
+
+// A workspace root no refresh ever ran in has no lock file and may have no
+// state file. A notice shown there is still recorded.
+func TestRootNoticeSave_RecordsInARootNeverRefreshed(t *testing.T) {
+	root := t.TempDir()
+	dir := filepath.Join(root, StateDir)
+	if err := os.Mkdir(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, WorkspaceConfigFile), []byte("[workspace]\nname = \"ws\"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	saveWorkspaceRootDisclosures(root, []string{"a-notice"})
+	st, err := LoadState(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !sliceContains(st.DisclosedNotices, "a-notice") {
+		t.Errorf("notices = %v, want a-notice among them", st.DisclosedNotices)
 	}
 }

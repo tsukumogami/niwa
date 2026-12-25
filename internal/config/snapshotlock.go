@@ -43,6 +43,10 @@ const (
 	// There is deliberately no environment override.
 	snapshotLockTimeout = 30 * time.Second
 
+	// SnapshotLockTimeout is that bound for a caller in another package that
+	// passes it to AcquireSnapshotLockWithin.
+	SnapshotLockTimeout = snapshotLockTimeout
+
 	// snapshotLockPoll is the interval between non-blocking attempts. A
 	// blocking flock has no timeout to give, so the lock is polled.
 	snapshotLockPoll = 20 * time.Millisecond

@@ -333,7 +333,7 @@ func runClaimedMake(parent context.Context, cmd *cobra.Command, sink progressSin
 		EphemeralSessionMode: true,
 		ConfigNameOverride:   name,
 	}
-	if err := workspace.SaveStateInPlace(root, state); err != nil {
+	if err := workspace.SaveState(root, state); err != nil {
 		return "", nil, fmt.Errorf("writing the workspace root's state: %w", err)
 	}
 	result, err := config.Load(configPath)

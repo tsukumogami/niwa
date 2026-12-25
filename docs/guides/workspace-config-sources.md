@@ -250,8 +250,8 @@ sibling file, `<workspace>/.niwa.lock`, from before the preflight to
 after step 5. Overlay snapshots and the global config directory get
 their own lock beside them the same way (`<overlay dir>.lock`,
 `$XDG_CONFIG_HOME/niwa/global.lock`). The lock file is never removed;
-its presence only means a refresh has run there at some point. These
-wait on the lock:
+its presence only means a refresh, or a save of the root's state, has
+run there at some point. These wait on the lock:
 
 - another refresh of the same directory, so two commands never share
   `.niwa.next/` or `.niwa.prev/`;
@@ -260,8 +260,8 @@ wait on the lock:
   the mapping read `niwa worktree destroy` makes;
 - saving the workspace root's state file, `.niwa/instance.json`. The
   save never creates `.niwa/`. One that only records which one-time
-  notices were shown is skipped when the wait runs out, so a notice
-  can appear again;
+  notices were shown waits at most a second and is then skipped, so a
+  notice can appear again;
 - workspace discovery, which every command runs first, before it puts
   `.niwa.prev/` back. Once it holds the lock it looks for `.niwa/`
   again, so it only restores a swap that really died, never one
@@ -269,14 +269,17 @@ wait on the lock:
 - reading a config file that turns out to be missing beside an
   existing lock. The read waits for the lock and tries once more.
 
-A command waits up to 30 seconds for each acquisition. If the lock is
-still held after that it fails with an error like:
+Apart from that notice save, a command waits up to 30 seconds for each
+acquisition. If the lock is still held after that it fails with an
+error like:
 
 ```
 timed out after 30s waiting for the config lock <workspace>/.niwa.lock: another niwa command is refreshing <workspace>/.niwa
 ```
 
-It never goes on without the lock. The holder is usually fetching the
+It never goes on without the lock, except that a save of the root's
+state does where the lock file isn't there and can't be created, as in
+a folder you can't write to. The holder is usually fetching the
 config source, so a slow network is the common cause; rerun the
 command once the other one finishes. On platforms without `flock`
 (Windows) there is no lock and refreshes aren't serialized.

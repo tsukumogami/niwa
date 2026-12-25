@@ -3696,21 +3696,18 @@ func sliceContains(s []string, elem string) bool {
 // is there: one that exists but can't be read is left alone, so fields like
 // OverlayURL and earlier disclosures are never overwritten by an empty state.
 //
-// Where a refresh may replace the root's .niwa/ (its snapshot lock's file is
-// there), the state is read, merged and written under that lock. When the lock
-// can't be had, nothing is written.
+// The state is read, merged and written under the root's snapshot lock (see
+// lockRootState), so a refresh can't replace .niwa/ in between. When the lock
+// can't be had within noticeSaveWait, nothing is written.
 func saveWorkspaceRootDisclosures(workspaceRoot string, newNotices []string) {
 	if len(newNotices) == 0 {
 		return
 	}
-	configDir := filepath.Join(workspaceRoot, StateDir)
-	if pathExists(config.SnapshotLockPath(configDir)) {
-		release, err := acquireSnapshotLock(configDir)
-		if err != nil {
-			return
-		}
-		defer release()
+	release, err := lockRootState(workspaceRoot, noticeSaveWait)
+	if err != nil {
+		return
 	}
+	defer release()
 	if !workspaceRootHoldsState(workspaceRoot) {
 		return
 	}

@@ -17,7 +17,7 @@ import (
 var snapshotLockNow = time.Now
 
 // AcquireSnapshotLockWithin is AcquireSnapshotLock with its own bound on the
-// wait, so a test in another package needn't sit out the full one.
+// wait, for a caller that would rather skip its work than wait the full one.
 func AcquireSnapshotLockWithin(configDir string, limit time.Duration) (func(), error) {
 	path := SnapshotLockPath(configDir)
 	return acquireFileLock(path, snapshotLockNow().Add(limit),
