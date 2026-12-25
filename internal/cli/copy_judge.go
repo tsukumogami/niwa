@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -37,6 +38,27 @@ type keptSession struct {
 	// writing is set when its process may still run, and so may still write
 	// to the job directory.
 	writing bool
+	// dirLeft is set when the session itself is removed and only its job
+	// directory is still there: what says so and what a person does with it,
+	// without a final period. Of the other fields only short and found are set
+	// then, found with the first half alone.
+	dirLeft string
+}
+
+// removedDirLeft is the session with short id short when err says that its
+// claude rm reported success and left the job directory, and nil otherwise.
+// Claude Code has no entry to remove it by any more, and no session record
+// leads niwa to it, so the text sends a person to the directory itself.
+func removedDirLeft(short string, err error) *keptSession {
+	var left *removalpass.JobDirLeftError
+	if !errors.As(err, &left) {
+		return nil
+	}
+	next := "niwa found no unsaved work in it before the removal, and neither niwa nor Claude Code removes it later, so look in it once more and delete it by hand"
+	if left.Dir == "" {
+		next = fmt.Sprintf("once it can be read, look there for %s and, if it is still there, delete it by hand", short)
+	}
+	return &keptSession{short: short, found: []string{left.Error()}, dirLeft: left.Error() + "; " + next}
 }
 
 // uncheckedSession is a session kept because attempted didn't finish. Its

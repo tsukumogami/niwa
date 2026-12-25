@@ -746,13 +746,21 @@ Each `records` entry:
 
 | Field | Value |
 |---|---|
-| `name` | `agent-entry`, `instance`, `session-record`, `launch-record`, `lineage`, `authority` or `transcript` |
+| `name` | `agent-entry`, `instance`, `session-record`, `launch-record`, `lineage`, `authority` or `transcript`, and `job-directory` (see below) |
 | `outcome` | `removed`, `already-gone`, `not-applicable` (the agent keeps no entry of its own), `kept`, and in a `cleanup-incomplete` refusal also `failed` or `not-attempted` |
 | `reason` | Why a record was kept or failed; present for those outcomes |
 
 Cleanup keeps the launch record, the lineage entry, its authority copy and the
 transcript, and always lists each as `kept`, even when the session has no such
 record: `kept` means cleanup left it alone, not that it exists.
+
+`job-directory` is there only when the session's job directory was still on
+disk with its agent entry gone, so that cleanup had to remove it itself: because
+`claude rm` reported success and left it, or because the entry went before
+cleanup ran. It is `removed`, or in a `cleanup-incomplete` refusal `failed` or
+`not-attempted`. It is `failed` too when the jobs directory couldn't be read after
+`claude rm`, so that cleanup can't tell whether the directory is gone. Usually Claude Code
+deletes the directory with the entry, and the record isn't listed.
 
 A review `niwa watch` staged refuses with `not-dispatched`, and the `detail`
 names the `niwa watch discard` command that removes it. A review whose staged
@@ -838,6 +846,16 @@ and the session record is kept (`not-attempted`) for a later reap. Under `--disc
 work only once the instance's removal has started. An agent entry cleanup had
 nothing to remove for reports its own outcome, `already-gone` or
 `not-applicable`, whichever step failed.
+
+`claude rm` can report success and still leave the session's job directory on
+disk. Cleanup looks for it afterwards, for up to three seconds. One that is still
+there it removes itself, after listing the sessions again and vetting and judging
+the directory again. A directory whose agent entry was gone before cleanup ran is
+vetted and judged with the instance and removed the same way. Success means the
+directory is gone too. When it can't go, cleanup stops before the instance: the
+`detail` names the directory and says why, `job-directory` is `failed`, and the
+instance and the session record are `not-attempted`, since they lead to what is
+left. Running the same command again finishes it.
 
 `claude rm` keeps a session's entry while the worktree path Claude Code
 recorded for the session still exists, and for a dispatched worker that path
@@ -2148,6 +2166,11 @@ These hold for every refusal. Some details do carry text niwa didn't write:
   what the kept session's job directory holds: the paths and branch names git
   reports there, with anything shaped like a credential masked and each text
   cut at 400 characters.
+- When `claude rm` removed a copy, or a job resume took back, and left its job
+  directory, the refusal names that directory for a person to delete. Retask's
+  reason is then `copy-started`, as for any removed copy, or `copy-kept` or
+  `copy-left` when another copy is still there. Resume's reason is the one it
+  gives for a job it removed.
 - A `state-unknown` refusal from retask for a session Claude Code reports in a
   status retask doesn't act on quotes that status, with control characters
   removed and cut at 40 characters.

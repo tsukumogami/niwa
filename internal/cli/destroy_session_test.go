@@ -158,6 +158,9 @@ func TestRemoveOwningSessions(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
+			// Not the home the package's tests share: a job directory another
+			// test left there under this session's id would be removed.
+			configDirWithEmptyJobs(t)
 			root := destroyTestSetup(t, []string{"alpha", "beta"})
 			instance := filepath.Join(root, "alpha")
 			mapped := instance
@@ -221,6 +224,9 @@ func TestRemoveOwningSessions_OnReap(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
+			// Not the home the package's tests share: a job directory another
+			// test left there under this session's id would be removed.
+			configDirWithEmptyJobs(t)
 			root := destroyTestSetup(t, []string{"alpha"})
 			instance := filepath.Join(root, "alpha")
 			writeTestMapping(t, root, ownerSID, instance, "")
