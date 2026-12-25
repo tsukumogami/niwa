@@ -3185,6 +3185,7 @@ nothing the parser quoted from it: a secret pasted without its quotes is
 exactly what doesn't parse. An entry of the wrong type in a secrets table, such
 as a number where niwa wants a string, reads the same, and the line can be that
 of its table's header. `niwa apply` gives the full message, which can quote the value.
+A file past niwa's limits on size and nesting is named with the limit, without a line.
 
 niwa can't tell why a vault stayed silent. An expired sign-in can look like
 that. `niwa status --check-vault`, run in an instance, asks the vaults
@@ -3235,8 +3236,9 @@ A wrong removal can't be undone, so niwa tells two kinds of missing value apart:
 Anything niwa can't be sure of is the second kind. That includes:
 
 - a layer, an env file this workspace uses or niwa's own `config.toml` that
-  couldn't be read. A link to nothing counts, and so does a personal config that
-  is registered but has no `niwa.toml`;
+  couldn't be read. A link to nothing counts, and so do a personal config that
+  is registered but has no `niwa.toml` and a config file past niwa's
+  [limits on size and nesting](library.md#errors-and-warnings);
 - a workspace overlay whose copy here is of another repository, or has no record
   of where it came from. The same goes for an overlay one of the workspace's
   instances was applied with, and for one whose copy is gone;

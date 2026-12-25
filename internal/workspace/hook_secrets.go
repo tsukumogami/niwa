@@ -18,6 +18,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/fallbacknotice"
 	"github.com/tsukumogami/niwa/internal/secret"
 	"github.com/tsukumogami/niwa/internal/secret/reveal"
+	"github.com/tsukumogami/niwa/internal/tomlread"
 	"github.com/tsukumogami/niwa/internal/vault"
 	"github.com/tsukumogami/niwa/internal/vault/resolve"
 	"github.com/tsukumogami/niwa/internal/vault/store"
@@ -137,10 +138,14 @@ func readHookLayers(req HookSecretsRequest) (hookLayers, error) {
 		return l, fmt.Errorf("the personal config could not be looked for: %w", req.GlobalConfigErr)
 	}
 	if req.GlobalConfigDir != "" {
-		data, err := os.ReadFile(filepath.Join(req.GlobalConfigDir, GlobalConfigOverrideFile))
+		path := filepath.Join(req.GlobalConfigDir, GlobalConfigOverrideFile)
+		data, err := tomlread.ReadFile(path)
+		var lerr *tomlread.LimitError
 		switch {
+		case errors.As(err, &lerr):
+			return l, personalParseProblem(err)
 		case err == nil:
-			if l.personal, err = config.ParseGlobalConfigOverride(data); err != nil {
+			if l.personal, err = config.ParseGlobalConfigOverrideFrom(path, data); err != nil {
 				// A TOML error can quote the text it stopped at, which may be
 				// a value; report only where it is.
 				return l, personalParseProblem(err)
@@ -921,8 +926,12 @@ func withoutValues(cfg *config.WorkspaceConfig, g config.GlobalOverride) *config
 
 // personalParseProblem reports a personal config that didn't parse by line
 // only. The parser's message can quote a token from the file, so none of it
-// is passed on.
+// is passed on. An error for a file past a limit quotes nothing, so it is.
 func personalParseProblem(err error) error {
+	var lerr *tomlread.LimitError
+	if errors.As(err, &lerr) {
+		return fmt.Errorf("the personal config could not be parsed: %w", lerr)
+	}
 	if !errors.As(err, new(toml.ParseError)) {
 		return errors.New("the personal config could not be loaded")
 	}

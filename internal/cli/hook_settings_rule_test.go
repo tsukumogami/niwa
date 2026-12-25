@@ -671,6 +671,41 @@ func TestCleanupKeepsWhenASettingCannotBeHad(t *testing.T) {
 	}
 }
 
+// A personal config past one of niwa's limits on TOML isn't read, so it may give
+// settings nobody has seen: the command isn't started, whatever niwa's own
+// environment has, and the session stays.
+func TestCleanupKeepsWithAPersonalConfigPastALimit(t *testing.T) {
+	deep := "zz = " + strings.Repeat("[", 64) + strings.Repeat("]", 64) + "\n\n[global.claude.env.vars]\nSTORE_BUCKET = \"callers-bucket\"\n"
+	for _, caller := range []bool{false, true} {
+		t.Run(fmt.Sprintf("caller=%v", caller), func(t *testing.T) {
+			f := newCleanupFixture(t)
+			f.seed(t, tgtAlpha)
+			useTwoVaults(t, deep)
+			unsetStore(t)
+			if caller {
+				t.Setenv("STORE_BACKEND", "shared-kind")
+				t.Setenv("STORE_BUCKET", "made-up-bucket")
+				t.Setenv("STORE_ENDPOINT", "https://made-up.example")
+			}
+			log := filepath.Join(t.TempDir(), "started")
+			appendConfigText(t, f.root, sharedStoreDecls)
+			appendBeforeRemoveConfig(t, f.root, fmt.Sprintf("command = %q\nenv = %s", "touch '"+log+"'", quotedList(storeEnvNames)))
+
+			out, errOut, err := f.run(t, "--json", tgtAlpha.sessionID)
+			_, doc := assertCleanupRefused(t, out, err, tgtAlpha.sessionID, cleanupRemovalGate)
+			if doc.RemovalAnswer != clidoc.AnswerCouldNotCheck {
+				t.Errorf("removal answer = %q, want %q", doc.RemovalAnswer, clidoc.AnswerCouldNotCheck)
+			}
+			if want := workspace.GlobalConfigOverrideFile + " is nested too deeply: niwa reads TOML of at most 64 levels"; !strings.Contains(errOut, want) {
+				t.Errorf("no line says %q:\n%s", want, errOut)
+			}
+			assertNotStarted(t, log)
+			assertCleanupKeptAll(t, f, tgtAlpha)
+			assertNoSettingValue(t, out, errOut)
+		})
+	}
+}
+
 // With the vault's sign-in expired the stored value is used and said to be, and
 // with nothing stored the command isn't started.
 func TestRemovalGateSettingsFromAVaultThatCannotBeAsked(t *testing.T) {
