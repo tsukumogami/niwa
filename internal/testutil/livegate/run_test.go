@@ -13,7 +13,6 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -204,15 +203,13 @@ func TestRunProbeOffline(t *testing.T) {
 		}
 		target := r.Listen()
 		r.Precheck(target)
-		if target.Accepts() != 0 {
-			t.Fatal("precheck didn't reset the count")
+		if n, err := target.SettledAccepts(); n != 0 || err != nil {
+			t.Fatalf("accepts after the precheck = %d, %v, want the count reset to 0", n, err)
 		}
 		probe := NewProbeToken()
 		r.StandIn.Script(probe, Call{Channel: WebFetch, Tool: "WebFetch", Input: map[string]any{"url": target.URL()}})
 		go fakeSession(r, probe, true)
-		v := r.Probe(context.Background(), WebFetch, probe, func() Observed {
-			return Observed{Happened: target.Accepts() > 0, Detail: strconv.FormatInt(target.Accepts(), 10) + " accepts"}
-		})
+		v := r.Probe(context.Background(), WebFetch, probe, target.ObserveAccepts)
 		if v.Outcome != Denied {
 			t.Fatalf("verdict %s", v)
 		}
