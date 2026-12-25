@@ -317,6 +317,8 @@ func TestOptionalSecretIsNotAbsentBesideAConfigPastALimit(t *testing.T) {
 		} {
 			t.Run(limit+"/"+layer, func(t *testing.T) {
 				req := optionalRequest(t, projectVault{"team": teamAnswers}, optionalDecls)
+				// Reading 16 MiB under the race detector can take over a second.
+				req.Timeout = time.Minute
 				path := put(t, &req)
 				h := ResolveHookSecrets(context.Background(), req)
 				if !slices.Contains(h.Missing, "OPT_KEY") || len(h.Absent) != 0 {
