@@ -23,7 +23,8 @@ import (
 // settings with the list it was staged with, whatever this shell's PATH says.
 type ReadPlaces struct {
 	// Allow are the folders and files the session may read, with everything
-	// under them. A "*" component stands for one name.
+	// under them. A "*" component stands for one name; the sandbox's list goes
+	// without such a place.
 	Allow []string `json:"allow"`
 	// Refuse are files inside an allowed place it may not read: the settings
 	// file at the instance root, which can hold the model credential. No other
@@ -62,13 +63,16 @@ var readRootDir, readOS = "/", runtime.GOOS
 var (
 	systemEntries = map[string]*regexp.Regexp{
 		"linux":  regexp.MustCompile(`^(usr|bin|sbin|lib[a-z0-9]*|etc)$`),
-		"darwin": regexp.MustCompile(`^(usr|bin|sbin|etc|System|Library)$`),
+		"darwin": regexp.MustCompile(`^(usr|bin|sbin|etc|Library)$`), // and most of System (topEntries)
 	}
 	kernelEntries = regexp.MustCompile(`^(dev|proc|sys)$`)
 )
 
 // topEntries sorts what is at the top of the file system, folders, files and
-// links alike, into the entries left open and the ones to close.
+// links alike, into the entries left open and the ones to close. macOS keeps
+// its volumes, the one with the homes among them, in /System/Volumes, so
+// /System is sorted entry by entry. Its Cryptexes leads to disk images of the
+// system's own on one of those volumes, by itself or by the links in it.
 func topEntries() (open, closed []string, err error) {
 	system := systemEntries[readOS]
 	if system == nil {
@@ -81,6 +85,25 @@ func topEntries() (open, closed []string, err error) {
 	for _, e := range entries {
 		path := filepath.Join(readRootDir, e.Name())
 		switch {
+		case readOS == "darwin" && e.Name() == "System":
+			parts, err := os.ReadDir(path)
+			if err != nil {
+				return nil, nil, fmt.Errorf("read places: %w", err)
+			}
+			for _, part := range parts {
+				sub := filepath.Join(path, part.Name())
+				if part.Name() == "Volumes" {
+					closed = append(closed, sub)
+					continue
+				}
+				open = append(open, sub)
+				if part.Name() == "Cryptexes" {
+					images, _ := os.ReadDir(sub)
+					for _, image := range images {
+						open = append(open, filepath.Join(sub, image.Name()))
+					}
+				}
+			}
 		case system.MatchString(e.Name()):
 			open = append(open, path)
 		case !kernelEntries.MatchString(e.Name()):
@@ -127,6 +150,9 @@ func NewReadPlaces(in ReadPlacesInput) (*ReadPlaces, error) {
 	if tmp == "" {
 		tmp = "/tmp"
 	}
+	if !filepath.IsAbs(tmp) {
+		return nil, errors.New("CLAUDE_CODE_TMPDIR isn't an absolute path, so niwa can't name the session's temporary folder. Set it to one, or unset it, then run the command again")
+	}
 	// The session's stored tool results and task output. Its id isn't known
 	// before the launch, and the folder above it is this instance's alone.
 	for _, inst := range spellings(in.Instance) {
@@ -141,7 +167,7 @@ func NewReadPlaces(in ReadPlacesInput) (*ReadPlaces, error) {
 	}
 	if in.Sandbox {
 		for _, dir := range buildDirs(in) {
-			if !holdsAny(dir, guarded) {
+			if holds(dir, guarded) == "" {
 				_ = p.allow(dir)
 			}
 		}
@@ -150,6 +176,10 @@ func NewReadPlaces(in ReadPlacesInput) (*ReadPlaces, error) {
 			return nil, err
 		}
 		for _, dir := range open {
+			// Left out, it would fail builds without a reason.
+			if g := holds(dir, guarded); g != "" {
+				return nil, fmt.Errorf("%s has to stay closed to the session, and the system folder %s, which a session under the sandbox reads, holds it or lies in it. Put the first one somewhere else, then stage again", g, dir)
+			}
 			p.add(spellings(dir)...)
 		}
 		p.Closed = closed
@@ -179,6 +209,14 @@ func buildDirs(in ReadPlacesInput) []string {
 	dirs := append(slices.Clone(path), in.GoDirs...)
 	for _, rel := range []string{".cargo/registry", ".cargo/git", ".cargo/bin", ".rustup/toolchains", ".rustup/settings.toml", ".npm/_cacache"} {
 		dirs = append(dirs, filepath.Join(in.Home, filepath.FromSlash(rel)))
+	}
+	// Homebrew's bin holds links into the Cellar beside it, and its programs
+	// load libraries through opt. Without a Cellar, opt is some other folder.
+	for _, dir := range path {
+		prefix := filepath.Dir(filepath.Clean(dir))
+		if _, err := os.Stat(filepath.Join(prefix, "Cellar")); err == nil && filepath.Base(dir) == "bin" {
+			dirs = append(dirs, filepath.Join(prefix, "Cellar"), filepath.Join(prefix, "opt"))
+		}
 	}
 	// A tool in a PATH folder can be a link into a folder of its own. It needs
 	// the program's folder there and the libraries beside it, or its package.
@@ -228,25 +266,27 @@ func spellings(dir string) []string {
 	return out
 }
 
-// holdsAny reports whether dir is, or lies above, one of the guarded folders,
-// or lies in one of them that isn't the home or the workspace root (the first
-// two). ~/.cargo is let through below itself, since its parts are named.
-func holdsAny(dir string, guarded []string) bool {
+// holds returns the guarded folder that dir is, or lies above, or lies in when
+// that one isn't the home or the workspace root (the first two), and "" when
+// there is none. ~/.cargo is let through below itself, since its parts are
+// named.
+func holds(dir string, guarded []string) string {
 	for _, d := range spellings(dir) {
-		for i, g := range guarded {
-			for _, g := range spellings(g) {
+		for i, folder := range guarded {
+			for _, g := range spellings(folder) {
 				if withinFold(g, d) || i > 1 && filepath.Base(g) != ".cargo" && withinFold(d, g) {
-					return true
+					return folder
 				}
 			}
 		}
 	}
-	return false
+	return ""
 }
 
 // covers reports whether target, a resolved path, is an allowed place or lies
 // in one. It matches exactly, or by file identity where a volume has more than
-// one spelling of a name.
+// one spelling of a name. A place with a "*" is a pattern and no folder of its
+// own, so it matches by name alone.
 func (p *ReadPlaces) covers(target string) bool {
 	parts := strings.Split(target, string(os.PathSeparator))
 	for _, place := range p.Allow {
@@ -254,20 +294,29 @@ func (p *ReadPlaces) covers(target string) bool {
 		if len(parts) >= len(want) && slices.EqualFunc(want, parts[:len(want)], func(w, g string) bool { return w == g || w == "*" }) {
 			return true
 		}
-		fi, err := os.Stat(place)
-		if err != nil {
-			continue
-		}
-		for dir := target; ; dir = filepath.Dir(dir) {
-			if di, err := os.Stat(dir); err == nil && os.SameFile(fi, di) {
-				return true
-			}
-			if dir == filepath.Dir(dir) {
-				break
-			}
+		if !strings.Contains(place, "*") && sameOrAbove(place, target) {
+			return true
 		}
 	}
 	return false
+}
+
+// sameOrAbove reports whether dir is path, or a folder above it, by file
+// identity.
+func sameOrAbove(dir, path string) bool {
+	want, err := os.Stat(dir)
+	if err != nil {
+		return false
+	}
+	for {
+		if fi, err := os.Stat(path); err == nil && os.SameFile(want, fi) {
+			return true
+		}
+		if path == filepath.Dir(path) {
+			return false
+		}
+		path = filepath.Dir(path)
+	}
 }
 
 // refuses reports whether target is a refused file, by name in any case or by
@@ -276,7 +325,7 @@ func (p *ReadPlaces) covers(target string) bool {
 func (p *ReadPlaces) refuses(target string, contents bool) bool {
 	fi, err := os.Stat(target)
 	for _, f := range p.Refuse {
-		if withinFold(target, f) || contents && withinFold(f, target) && holdsEnv(f) {
+		if withinFold(target, f) || contents && (withinFold(f, target) || sameOrAbove(target, f)) && holdsEnv(f) {
 			return true
 		}
 		if rf, rerr := os.Stat(f); err == nil && rerr == nil && os.SameFile(fi, rf) {
@@ -329,7 +378,8 @@ func (p *ReadPlaces) sandboxStanza(instancePath string, store *KotoStore) map[st
 		files = store.filesystemStanza(instancePath)
 	}
 	files["denyRead"] = append(slices.Clone(p.Closed), p.Refuse...)
-	files["allowRead"] = p.Allow
+	// A place with a "*" is for the read tools alone.
+	files["allowRead"] = slices.DeleteFunc(slices.Clone(p.Allow), func(d string) bool { return strings.Contains(d, "*") })
 	stanza["filesystem"] = files
 	var creds []any
 	for _, name := range config.ModelCredentialEnvNames {

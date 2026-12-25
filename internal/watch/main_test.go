@@ -1,8 +1,12 @@
 package watch
 
 import (
+	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
+	"os/exec"
+	"path/filepath"
 	"testing"
 
 	"github.com/tsukumogami/niwa/internal/testutil/kotoenv"
@@ -37,10 +41,39 @@ func (g kotoGuarded) Run() int {
 		fmt.Fprintf(os.Stderr, "putting the koto guard on PATH: %v\n", err)
 		return 1
 	}
+	if err := throwawayHome(dir); err != nil {
+		fmt.Fprintf(os.Stderr, "giving the tests a home of their own: %v\n", err)
+		return 1
+	}
 	code := g.m.Run()
 	if got := leaks(); got != "" {
 		fmt.Fprintf(os.Stderr, "FAIL: a test in this package started koto with a session backend in its environment:\n%s", got)
 		return 1
 	}
 	return code
+}
+
+// throwawayHome points the home and configuration folders below dir, so no test
+// reads or writes the developer's. Some tests build niwa, so go's own folders
+// are looked up first and kept.
+func throwawayHome(dir string) error {
+	env := map[string]string{
+		"HOME":              filepath.Join(dir, "home"),
+		"XDG_CONFIG_HOME":   filepath.Join(dir, "config"),
+		"CLAUDE_CONFIG_DIR": "",
+		"KOTO_HOME":         "",
+	}
+	out, err := exec.Command("go", "env", "-json", "GOCACHE", "GOMODCACHE", "GOPATH").Output()
+	if err == nil {
+		err = json.Unmarshal(out, &env)
+	}
+	if err != nil && !errors.Is(err, exec.ErrNotFound) {
+		return err
+	}
+	for name, value := range env {
+		if err := os.Setenv(name, value); err != nil {
+			return err
+		}
+	}
+	return os.Mkdir(env["HOME"], 0o700)
 }

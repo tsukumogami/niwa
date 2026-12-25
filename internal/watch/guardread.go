@@ -8,6 +8,9 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"unicode"
+
+	"golang.org/x/text/unicode/norm"
 )
 
 // guardReadInput is the subset of a Read, Glob or Grep PreToolUse payload the
@@ -44,8 +47,8 @@ const maxGlobAlternatives = 256
 // block. No other hook approves these tools, so a guard that is missing leaves
 // them refused. Every call it can't decide is a block: unreadable or
 // unparseable input, a call naming no path, a relative path with no working
-// directory, a "~user" path, a path through a symlink that can't be resolved,
-// a Glob pattern with ".." after a wildcard or more than maxGlobAlternatives
+// directory, a "~user" path, a path with white space at either end or not in
+// Unicode NFC, a path through a symlink that can't be resolved, a Glob pattern with ".." after a wildcard or more than maxGlobAlternatives
 // brace alternatives, and an empty list or one that isn't absolute and clean.
 func GuardReadDecision(stdin io.Reader, stdout, stderr io.Writer, places ReadPlaces) int {
 	data, err := readHookInput(stdin)
@@ -113,6 +116,9 @@ func readTargets(in guardReadInput) ([]string, error) {
 		if !filepath.IsAbs(p) {
 			if cwd == "" {
 				return nil, fmt.Errorf("the relative path %q has no working directory to resolve against", p)
+			}
+			if err := checkNFC(cwd); err != nil {
+				return nil, err
 			}
 			p = cwd + string(os.PathSeparator) + p
 		}
@@ -225,9 +231,33 @@ func physicalDotDot(p string) (string, error) {
 	return filepath.Join(append([]string{real}, parts[last+1:]...)...), nil
 }
 
+// isJSSpace reports whether JavaScript's trim takes r off the end of a string.
+// It isn't unicode.IsSpace, which counts U+0085 and not U+FEFF.
+func isJSSpace(r rune) bool {
+	return r >= '\t' && r <= '\r' || r == '\u2028' || r == '\u2029' || r == '\ufeff' || unicode.Is(unicode.Zs, r)
+}
+
+// checkNFC refuses a path that isn't in Unicode NFC: a tool may put it in that
+// form and open another name than the one a guard judged.
+func checkNFC(p string) error {
+	if !norm.NFC.IsNormalString(p) {
+		return fmt.Errorf("the path %q isn't in Unicode NFC form", p)
+	}
+	return nil
+}
+
 // expandTilde expands a leading "~" or "~/" to the home directory. "~user"
-// isn't expanded and is an error, so the caller denies.
+// isn't expanded and is an error, so the caller denies. So is a path that
+// starts or ends with white space or isn't in Unicode NFC. The guards judge a
+// path as written and never clean it up the way a tool may, so a tool that
+// starts to clean paths differently opens nothing the guard didn't judge.
 func expandTilde(p string) (string, error) {
+	if strings.TrimFunc(p, isJSSpace) != p {
+		return "", fmt.Errorf("the path %q starts or ends with white space", p)
+	}
+	if err := checkNFC(p); err != nil {
+		return "", err
+	}
 	if p != "~" && !strings.HasPrefix(p, "~/") {
 		if strings.HasPrefix(p, "~") {
 			return "", fmt.Errorf("the path %q names another user's home directory", p)
@@ -244,7 +274,7 @@ func expandTilde(p string) (string, error) {
 	if out == "" {
 		out = string(os.PathSeparator) // a home of "/" and a path of "~"
 	}
-	return out, nil
+	return out, checkNFC(out)
 }
 
 // globMeta are the characters that make a pattern component match more than

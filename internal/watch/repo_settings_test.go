@@ -260,6 +260,138 @@ func TestWithholdReviewSecrets_Refuses(t *testing.T) {
 	}
 }
 
+// linkAt puts a link at path, relative or not, and the folders above it.
+func linkAt(t *testing.T, target, path string) {
+	t.Helper()
+	mkdirs(t, filepath.Dir(path))
+	if err := os.Symlink(target, path); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A settings file behind a link to somewhere else in the instance is a settings
+// file like any other: niwa's own is cleaned, a committed one is left alone,
+// and any other with an env entry stops the stage.
+func TestWithholdReviewSecrets_LinkInsideTheInstance(t *testing.T) {
+	for name, link := range map[string]func(t *testing.T, repo string){
+		"the folder": func(t *testing.T, repo string) {
+			mkdirs(t, filepath.Join(repo, ".agents"))
+			linkAt(t, ".agents", filepath.Join(repo, ".claude"))
+		},
+		"the file": func(t *testing.T, repo string) {
+			putAt(t, filepath.Join(repo, ".agents", "settings.local.json"), "{}")
+			linkAt(t, "../.agents/settings.local.json", filepath.Join(repo, ".claude", "settings.local.json"))
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			inst, repo := repoSettingsInstance(t)
+			link(t, repo)
+			if err := CheckReviewSecrets(inst); err != nil {
+				t.Fatalf("a link with no env entry behind it: %v", err)
+			}
+			real := filepath.Join(repo, ".agents", "settings.local.json")
+
+			path := putManaged(t, inst, repoSettingsRel, repoSettingsDoc)
+			if removed, err := WithholdReviewSecrets(inst); err != nil || strings.Join(removed, ",") != "DEPLOY_KEY" {
+				t.Fatalf("niwa's own file: removed %v, err %v", removed, err)
+			}
+			if got := fileText(t, real); strings.Contains(got, "value-") || !strings.Contains(got, "/usr/bin/niwa") {
+				t.Errorf("the file behind the link holds %s", got)
+			}
+			if ok, err := workspace.HoldsManagedBytes(inst, path, []byte(fileText(t, real))); err != nil || !ok {
+				t.Errorf("the rewritten file isn't niwa's own any more (%v)", err)
+			}
+
+			putAt(t, real, repoSettingsDoc+"\n")
+			for what, run := range map[string]func() error{
+				"the stage": func() error { _, err := WithholdReviewSecrets(inst); return err },
+				"the check": func() error { return CheckReviewSecrets(inst) },
+			} {
+				err := run()
+				if err == nil || !strings.Contains(err.Error(), repoSettingsRel) || !strings.Contains(err.Error(), "DEPLOY_KEY") || strings.Contains(err.Error(), "value-") {
+					t.Errorf("%s: err = %v, want a refusal naming the file and the entry", what, err)
+				}
+			}
+
+			commitAll(t, repo, ".agents/settings.local.json", repoSettingsDoc)
+			if removed, err := WithholdReviewSecrets(inst); err != nil || len(removed) != 0 {
+				t.Errorf("a committed file: removed %v, err %v", removed, err)
+			}
+			if got := fileText(t, real); got != repoSettingsDoc {
+				t.Errorf("the committed file changed to %s", got)
+			}
+		})
+	}
+}
+
+// A link that leads out of the instance, into the pull request's clone or
+// nowhere stops the stage and the later check, which name it.
+func TestReviewSettingsLinkNiwaCantJudge(t *testing.T) {
+	outside := resolvedTempDir(t)
+	putAt(t, filepath.Join(outside, "settings.json"), `{}`)
+	for name, c := range map[string]struct {
+		put  func(t *testing.T, inst, repo string)
+		want string
+	}{
+		"a folder outside": {func(t *testing.T, _, repo string) { linkAt(t, outside, filepath.Join(repo, ".claude")) }, "public/app/.claude"},
+		"a file outside": {func(t *testing.T, _, repo string) {
+			linkAt(t, filepath.Join(outside, "settings.json"), filepath.Join(repo, ".claude", "settings.json"))
+		}, "public/app/.claude/settings.json"},
+		"a file outside behind a folder inside": {func(t *testing.T, _, repo string) {
+			linkAt(t, filepath.Join(outside, "settings.json"), filepath.Join(repo, ".agents", "settings.json"))
+			linkAt(t, ".agents", filepath.Join(repo, ".claude"))
+		}, "public/app/.claude/settings.json"},
+		"the clone": {func(t *testing.T, inst, repo string) {
+			mkdirs(t, filepath.Join(inst, DefaultCloneRelDir, "sub"))
+			linkAt(t, filepath.Join(inst, DefaultCloneRelDir, "sub"), filepath.Join(repo, ".claude"))
+		}, "public/app/.claude"},
+		"nowhere": {func(t *testing.T, _, repo string) { linkAt(t, "missing", filepath.Join(repo, ".claude")) }, "public/app/.claude"},
+		"a loop": {func(t *testing.T, _, repo string) {
+			linkAt(t, "settings.json", filepath.Join(repo, ".claude", "settings.json"))
+		}, "public/app/.claude/settings.json"},
+		"a folder that is a file": {func(t *testing.T, _, repo string) { linkAt(t, "readme.md", filepath.Join(repo, ".claude")) }, "public/app/.claude"},
+		"the instance root's": {func(t *testing.T, inst, _ string) {
+			linkAt(t, filepath.Join(outside, "settings.json"), filepath.Join(inst, ".claude", "settings.json"))
+		}, ".claude/settings.json"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			inst, repo := repoSettingsInstance(t)
+			c.put(t, inst, repo)
+			if _, err := WithholdReviewSecrets(inst); err == nil || !strings.Contains(err.Error(), c.want) {
+				t.Errorf("the stage: err = %v, want a refusal naming %s", err, c.want)
+			}
+			if err := CheckReviewSecrets(inst); err == nil || !strings.Contains(err.Error(), c.want) {
+				t.Errorf("the check: err = %v, want a refusal naming %s", err, c.want)
+			}
+		})
+	}
+	t.Run("a link in the clone", func(t *testing.T) {
+		inst, _ := repoSettingsInstance(t)
+		linkAt(t, outside, filepath.Join(inst, DefaultCloneRelDir, ".claude"))
+		if err := CheckReviewSecrets(inst); err != nil {
+			t.Errorf("the clone's own link is refused: %v", err)
+		}
+	})
+}
+
+// A file of no bytes holds nothing, as the one Claude Code's sandbox keeps in
+// place while a command runs. One of white space alone doesn't parse.
+func TestReviewSettingsEmptyFile(t *testing.T) {
+	inst, _ := repoSettingsInstance(t)
+	path := filepath.Join(inst, ".claude", "settings.local.json")
+	putAt(t, path, "")
+	if _, err := WithholdReviewSecrets(inst); err != nil {
+		t.Errorf("the stage: %v", err)
+	}
+	if err := CheckReviewSecrets(inst); err != nil {
+		t.Errorf("the check: %v", err)
+	}
+	putAt(t, path, "\n")
+	if err := CheckReviewSecrets(inst); err == nil {
+		t.Error("a file that doesn't parse passed")
+	}
+}
+
 // A wake refuses when the model credential is back in a repository's file,
 // as niwa apply writes it, and passes over the root's.
 func TestCheckReviewSecrets_ModelCredentialBack(t *testing.T) {

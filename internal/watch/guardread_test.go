@@ -338,6 +338,106 @@ func TestReadGuardIsTheOnlyApproval(t *testing.T) {
 	}
 }
 
+// A path is judged as the call has it, so one a tool would change before it
+// opens it is refused, by the read guard and the write guard alike: white space
+// at either end, or a name that isn't in Unicode NFC.
+func TestGuardsRefuseAPathTheToolWouldChange(t *testing.T) {
+	f := newReadGuardFixture(t)
+	const decomposed = "e\u0301"
+	odd := filepath.Join(f.inst, decomposed)
+	outside := filepath.Join(f.home, "outside")
+	mkdirs(t, odd, outside)
+	settings := filepath.Join(f.inst, ".claude", "settings.json")
+	putAt(t, settings, `{"env":{"ANTHROPIC_API_KEY":"value-model-1"}}`)
+
+	var paths []string
+	for _, target := range []string{outside, settings, filepath.Dir(settings), "~/outside", f.inst, "notes.md"} {
+		paths = append(paths, " "+target, target+" ", "\u00a0"+target, target+"\ufeff", "\ufeff"+target, "\n"+target, target+"\u2003", "\u2028"+target)
+	}
+	paths = append(paths, " ", "\ufeff", odd, decomposed, decomposed+"/a.md", "~/"+decomposed)
+	for _, path := range paths {
+		for tool, input := range map[string]map[string]any{
+			"Read":           {"file_path": path},
+			"Grep":           {"pattern": "k", "path": path},
+			"Glob":           {"pattern": "*", "path": path},
+			"Glob's pattern": {"pattern": path + "/*"},
+		} {
+			tool = strings.TrimSuffix(tool, "'s pattern")
+			if code, _ := f.call(t, tool, input); code != 2 {
+				t.Errorf("%s %q = %d, want 2", tool, input, code)
+			}
+		}
+		payload, _ := json.Marshal(map[string]any{"tool_name": "Write", "cwd": f.inst, "tool_input": map[string]any{"file_path": path}})
+		if got := decide(t, f.inst, string(payload)); got != 2 {
+			t.Errorf("Write %q = %d, want 2", path, got)
+		}
+		if got, out := decideAsk(t, f.inst, string(payload)); got != 2 || out != "" {
+			t.Errorf("ask posture, Write %q = %d with %q, want a hard deny", path, got, out)
+		}
+	}
+
+	// A relative path, or none, is changed with the working directory.
+	for tool, input := range map[string]map[string]any{
+		"Read": {"file_path": "a.md"},
+		"Grep": {"pattern": "k"},
+		"Glob": {"pattern": "*"},
+	} {
+		if code, _ := f.callFrom(t, odd, tool, input); code != 2 {
+			t.Errorf("%s from a directory that isn't in NFC = %d, want 2", tool, code)
+		}
+	}
+	payload, _ := json.Marshal(map[string]any{"tool_name": "Write", "cwd": odd, "tool_input": map[string]any{"file_path": "a.md"}})
+	if got := decide(t, f.inst, string(payload)); got != 2 {
+		t.Errorf("Write from a directory that isn't in NFC = %d, want 2", got)
+	}
+
+	// White space inside a path, and a composed name, change nothing.
+	for _, path := range []string{filepath.Join(f.inst, "a b.md"), "a b/c.md", "\u00e9.md"} {
+		if code, stderr := f.call(t, "Read", map[string]any{"file_path": path}); code != 0 {
+			t.Errorf("Read %q = %d, want 0\n%s", path, code, stderr)
+		}
+	}
+}
+
+// A place with a "*" matches names only. A folder really named "*" makes it no
+// other place, whatever a link there leads to.
+func TestWildcardPlaceHasNoIdentity(t *testing.T) {
+	dir := resolvedTempDir(t)
+	outside := filepath.Join(dir, "outside")
+	mkdirs(t, outside, filepath.Join(dir, "own", "*"))
+	if err := os.Symlink(outside, filepath.Join(dir, "own", "*", "tasks")); err != nil {
+		t.Fatal(err)
+	}
+	places := ReadPlaces{Allow: []string{filepath.Join(dir, "own", "*", "tasks")}}
+	if places.covers(filepath.Join(outside, "key")) {
+		t.Error("the link's target is allowed")
+	}
+	if !places.covers(filepath.Join(dir, "own", "one", "tasks", "a")) {
+		t.Error("a session's own folder isn't allowed")
+	}
+}
+
+// A search is refused in a folder that holds the settings file under another
+// name for it, one the resolved path doesn't show.
+func TestRefusesASettingsFolderByIdentity(t *testing.T) {
+	dir := resolvedTempDir(t)
+	settings := filepath.Join(dir, "inst", ".claude", "settings.json")
+	putAt(t, settings, `{"env":{"ANTHROPIC_API_KEY":"value-model-1"}}`)
+	other := filepath.Join(dir, "other")
+	if err := os.Symlink(filepath.Join(dir, "inst"), other); err != nil {
+		t.Fatal(err)
+	}
+	places := ReadPlaces{Refuse: []string{settings}}
+	for _, target := range []string{other, filepath.Join(other, ".claude")} {
+		if !places.refuses(target, true) {
+			t.Errorf("a search of %s is allowed", target)
+		}
+		if places.refuses(target, false) {
+			t.Errorf("listing the names in %s is refused", target)
+		}
+	}
+}
+
 // A place matches by its exact name, or as the same folder on disk under
 // another name; "*" stands for one name and no more.
 func TestReadPlacesCovers(t *testing.T) {

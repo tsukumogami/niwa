@@ -156,6 +156,14 @@ func checkOpenContained(ctx context.Context, rec watch.StagedRecord, store *watc
 	if err != nil {
 		return fmt.Errorf("its .claude/settings.json %w", errCannotRead)
 	}
+	// Before the root's settings are judged, so that a file in a repository is
+	// named where both are off. This error names files and entries, no value.
+	if err := watch.CheckReviewSecrets(rec.InstancePath); err != nil {
+		if localSettingsAdded(rec) {
+			return fmt.Errorf("%w. Of %s: %w", err, reviewLocalSettingsRel, errLocalSettingsAdded)
+		}
+		return fmt.Errorf("%w: %w", errSettingsFiles, err)
+	}
 	if err := acceptRecordedGuardPath(rec, merged); err != nil {
 		return err
 	}
@@ -242,6 +250,11 @@ var errOtherSettings = errors.New("the settings in its .claude/settings.json are
 // Another program may be writing it, so the way on is to try again.
 var errCannotRead = errors.New("can't be read")
 
+// errSettingsFiles is checkOpenContained's refusal over a settings file in the
+// instance that watch.CheckReviewSecrets refuses. A retask refuses it too, so
+// the way on is to put that file right.
+var errSettingsFiles = errors.New("a settings file in its instance doesn't pass")
+
 // errLocalSettingsAdded is checkOpenContained's refusal over a
 // .claude/settings.local.json added after staging, or replaced since by a link
 // or another kind of file.
@@ -273,6 +286,8 @@ func openRefusalAdvice(rec watch.StagedRecord, err error, discard string) string
 		return fmt.Sprintf("Run %s again first. If it still can't be read: %s", again, discard)
 	case errors.Is(err, errLocalSettingsAdded):
 		return fmt.Sprintf("Look at the file first: someone may have put it there on purpose. Once it's moved out of the instance or deleted, run %s again", again)
+	case errors.Is(err, errSettingsFiles):
+		return fmt.Sprintf("Take what it names out of that file, or move the file out of the instance, then run %s again. If that doesn't help: %s", again, discard)
 	case rec.IsDocument() && errors.Is(err, errRecordedNiwaGone):
 		return fmt.Sprintf("If its question is open, first try niwa watch decide %s with accept or discard: it doesn't need that niwa. If not: %s", rec.Handle, discard)
 	case rec.IsDocument():

@@ -478,7 +478,8 @@ func classifyWrite(target, root, cwd string) writeClass {
 // working directory, which a Bash cd can move below the root (with cwd at
 // <inst>/.claude, "settings.json" is the instance's own settings). The
 // caller judges every result and the stricter verdict wins. A working
-// directory that isn't absolute is an error, so the caller denies. Not
+// directory that isn't absolute, or a base that isn't in Unicode NFC, is an
+// error, so the caller denies, as for what expandTilde refuses. Not
 // filepath.Join: it cleans lexically, and the ".." components must reach
 // bothSpellings as written.
 func absWriteTargets(target, root, cwd string) ([]string, error) {
@@ -488,6 +489,9 @@ func absWriteTargets(target, root, cwd string) ([]string, error) {
 	}
 	if filepath.IsAbs(target) {
 		return []string{target}, nil
+	}
+	if err := errors.Join(checkNFC(root), checkNFC(cwd)); err != nil {
+		return nil, err
 	}
 	targets := []string{root + string(os.PathSeparator) + target}
 	if cwd != "" {

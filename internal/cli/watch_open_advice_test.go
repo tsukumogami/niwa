@@ -122,6 +122,55 @@ func TestWatchOpen_AddedLocalSettings(t *testing.T) {
 	}
 }
 
+// An env entry back in a repository's settings file refuses open of both kinds,
+// also when the root's settings are off too, and the refusal names that file.
+// With the entry gone, open goes on. An empty file at the root holds nothing.
+func TestWatchOpen_RepositorySettingsEntry(t *testing.T) {
+	const rel, doc = "public/app/.claude/settings.local.json", `{"env":{"NIWA_BIN":"/n","DEPLOY_KEY":"value-other-2"}}`
+	for name, start := range map[string]func(t *testing.T) (string, func() ([]string, error)){
+		"a review": func(t *testing.T) (string, func() ([]string, error)) {
+			f := newFollowupFixture(t, true, nil)
+			return f.inst, func() ([]string, error) { return openReviewForReal(t, f) }
+		},
+		"a document session": func(t *testing.T) (string, func() ([]string, error)) {
+			f := setupDecide(t)
+			prev := readSavedOptionsFunc
+			t.Cleanup(func() { readSavedOptionsFunc = prev })
+			readSavedOptionsFunc = func(string, string) ([]string, error) {
+				return watchDocumentLaunch(f.inst, decideTestHandle, "p", "", "/p", f.store, testDocumentPlaces(f.inst, f.store), launchEnvShape{ReapKey: "k"}).Passthrough, nil
+			}
+			return f.inst, func() ([]string, error) { _, attached, err := f.openDocument(t); return attached, err }
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			inst, open := start(t)
+			path, root := filepath.Join(inst, filepath.FromSlash(rel)), filepath.Join(inst, ".claude", "settings.json")
+			good, err := os.ReadFile(root)
+			if err != nil {
+				t.Fatal(err)
+			}
+			writeTestFile(t, filepath.Join(inst, ".claude", "settings.local.json"), "")
+			writeTestFile(t, path, doc)
+			refused := func(what string) {
+				t.Helper()
+				attached, err := open()
+				assertInOrder(t, err, rel, "DEPLOY_KEY", "Take what it names out", "run niwa watch open", "discard")
+				if len(attached) != 0 || strings.Contains(err.Error(), "value-") || strings.Contains(err.Error(), "retask") {
+					t.Errorf("%s: attached %v, err %v", what, attached, err)
+				}
+			}
+			refused("the entry alone")
+			editReviewSettings(t, inst, func(s map[string]any) { s["disableAllHooks"] = true })
+			refused("the root's settings changed too")
+			writeTestFile(t, root, string(good))
+			writeTestFile(t, path, `{"env":{"NIWA_BIN":"/n"}}`)
+			if attached, err := open(); err != nil || len(attached) != 1 {
+				t.Errorf("open without the entry: attached %v, err %v", attached, err)
+			}
+		})
+	}
+}
+
 // One that was there at staging and only edited is no added file, so discard
 // is the way on.
 func TestWatchOpen_LocalSettingsFromStaging(t *testing.T) {

@@ -257,10 +257,20 @@ func TestNewTopEntryStopsASession(t *testing.T) {
 	t.Run("a wake", func(t *testing.T) {
 		f := newReviewWakeFixture(t, true, nil)
 		f.turnOn(t)
-		if out := f.pass(t); !strings.Contains(out, "not woken") {
+		out := f.pass(t)
+		if !strings.Contains(out, "not woken") {
 			t.Errorf("the pass says:\n%s", out)
 		}
+		f.assertHeld(t, retaskSettingsDrift)
 		f.assertNothingSent(t)
+		// A pass gives the reason's word alone. That the missing entry is the
+		// cause shows in the same review staged with it on the list: it's woken.
+		placesLeaveOut = ""
+		whole := newReviewWakeFixture(t, true, nil)
+		whole.turnOn(t)
+		whole.pass(t)
+		whole.assertDelivered(t)
+		placesLeaveOut = missing
 	})
 	t.Run("a continuation", func(t *testing.T) {
 		f := newWatchContinueFixture(t, true, nil)

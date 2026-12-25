@@ -263,6 +263,11 @@ apart from those in the PR clone:
   entry, never its value. Take the entry out of that file, or out of the
   setup script that writes it, then stage again.
 
+A `.claude` folder or settings file that is a link is treated the same way
+when it leads to a place in the instance outside the PR clone. One that leads
+anywhere else, or nowhere, stops the staging, and the message names it. A wake
+and `niwa watch open` make the same checks.
+
 niwa recognises a secret in a settings file by its place in `env`. It doesn't
 recognise a value a setup script writes anywhere else, so a setup script
 shouldn't write secrets into the instance.
@@ -465,10 +470,14 @@ review as it was, when:
 - the review's continuation halted, which the pass keeps until you dismiss
   the session,
 - GitHub can't be read, because you aren't logged in or the network is down,
-- the session's staged record holds no list of what it may read, because an
-  older niwa staged it; discard it,
+- an older niwa staged the session, from before
+  [What a session can read](#what-a-session-can-read); discard it,
 - the session is sandboxed and this host doesn't pass the checks under
   [What a session can read](#what-a-session-can-read),
+- a settings file in one of the instance's repositories holds an `env` entry
+  it may not, or can't be checked (see
+  [Secret-named variables](#secret-named-variables)). The message names the
+  file and the entry. Take the entry out, then run open again,
 - the instance's settings, or the options saved with the session, aren't what
   this niwa gives a session. That's so for a session an older niwa staged, and
   for a review staged under the other value of `watch_sandbox`: change that
@@ -1082,8 +1091,8 @@ carry `strictAllowlist`.
 A review can't be continued when its saved options aren't the ones this niwa
 gives a review, as when they don't set the `dontAsk` mode, or when a sandboxed
 review's lack that setting. Its pass defers it with the `saved-options` reason
-every time the PR moves. A review whose staged record holds no list of
-[what it can read](#what-a-session-can-read) can't be continued either: a pass
+every time the PR moves. A review staged before
+[What a session can read](#what-a-session-can-read) can't be continued either: a pass
 says once that an older niwa staged it, and keeps it. Discard either one with
 `niwa watch discard <handle>`; a pass after the head next moves stages a
 fresh one under the new settings.
@@ -1188,12 +1197,23 @@ With `watch_sandbox` at `required` the session also builds and tests, so the
 list adds what a build reads: the system's program, library and `/etc`
 folders, the folders on your `PATH`, Go's root, module cache and build cache,
 and the parts of the Rust and Node toolchains under your home that hold no
-login. A folder that is or holds your home, the workspace root or a
-configuration folder such as `~/.config` or `~/.ssh` is left out.
+login. For a Homebrew `bin` folder on your `PATH`, the `Cellar` and `opt`
+folders beside it are on the list too. Another package manager's `bin` folder
+can hold links into a folder that isn't on the list, and those programs don't
+run in the session.
+
+A `PATH` or toolchain folder that is or holds your home, the workspace root or
+a configuration folder such as `~/.config` or `~/.ssh` is left out. When your
+home, the workspace root, `CLAUDE_CONFIG_DIR` or your koto home lies inside a
+system folder such as `/usr`, a sandboxed session isn't staged, and the
+message names both folders. On macOS, `/System` is on the list without
+`/System/Volumes`.
 
 Two things hold a session to the list, both written from it. A hook judges
 every `Read`, `Glob` and `Grep`, following links first, and approves a call
-only inside the list. The OS sandbox closes everything else to `Bash`. An
+only inside the list. It refuses a path that starts or ends with white space
+or isn't in Unicode NFC form. It judges a path at the time of the call: it's a
+safeguard, not a complete barrier. The OS sandbox closes everything else to `Bash`. An
 `allowRead` in your own Claude Code settings is merged in by Claude Code, so
 it opens that path to the session's `Bash`, but not to its `Read`, `Glob` and
 `Grep`.
@@ -1220,8 +1240,12 @@ change, when:
   such as a disk you mounted. Take it away and try again, or discard the
   session.
 
-niwa checks the settings files on this machine; it can't see settings an
-organisation's server delivers to Claude Code.
+A `CLAUDE_CODE_TMPDIR` that isn't an absolute path stops the staging of any
+session, sandboxed or not.
+
+niwa checks the settings files named above. It doesn't see settings an
+organisation delivers to Claude Code by server or by macOS managed
+preferences.
 
 ## The staged cap: watch_max_staged
 
@@ -1845,8 +1869,8 @@ in a new commit.
 
 **The release that adds [What a session can read](#what-a-session-can-read)
 to this guide.** Reviews and document sessions staged before this release
-have to be discarded: their records hold no list of what they may read, so
-`niwa watch open`, `niwa watch decide` and every wake refuse them.
+have to be discarded: `niwa watch open`, `niwa watch decide` and every wake
+refuse them.
 
 You're affected if any of these is true. Check before you upgrade:
 
@@ -1865,6 +1889,13 @@ You're affected if any of these is true. Check before you upgrade:
 - A setup script writes a `.claude/settings.json` or
   `.claude/settings.local.json` with an `env` into an instance. Take the entry
   out of the script, or the staging stops and names it.
+- A repository has a `.claude` folder or settings file that is a link that
+  leads out of the instance. The staging stops and names it.
+- `watch_sandbox` is `required`, and your home, the workspace root,
+  `CLAUDE_CONFIG_DIR` or your koto home lies inside a system folder such as
+  `/usr`. Move it, or passes stage nothing.
+- `CLAUDE_CODE_TMPDIR` is set to a path that isn't absolute. Set it to one, or
+  unset it.
 - `watch_sandbox` is `off`. Reviews get no `Bash` there, so they read the
   change and run nothing.
 

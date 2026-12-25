@@ -86,12 +86,16 @@ func TestTopEntries(t *testing.T) {
 		{
 			platform: "darwin",
 			entries:  []string{"usr/", "bin/", "sbin/", "etc@", "System/", "Library/", "dev/", "Users/", "Volumes/", "private/", "tmp@", ".file", "lib/"},
-			open:     []string{"Library", "System", "bin", "etc", "sbin", "usr"},
-			close:    []string{".file", "Users", "Volumes", "lib", "private", "tmp"},
+			open: []string{"Library", "System/Cryptexes", "System/Cryptexes/App", "System/Cryptexes/OS", "System/Library", "System/iOSSupport",
+				"bin", "etc", "sbin", "usr"},
+			close: []string{".file", "System/Volumes", "Users", "Volumes", "lib", "private", "tmp"},
 		},
 	} {
 		t.Run(tc.platform, func(t *testing.T) {
 			top := stubReadRoot(t, tc.platform, tc.entries...)
+			for _, dir := range []string{"Library", "Volumes", "Cryptexes", "iOSSupport", "Cryptexes/App", "Cryptexes/OS"} {
+				mkdirs(t, filepath.Join(top, "System", dir))
+			}
 			open, closed, err := topEntries()
 			if err != nil {
 				t.Fatal(err)
@@ -103,6 +107,120 @@ func TestTopEntries(t *testing.T) {
 				t.Errorf("closed = %v, want %v", closed, want)
 			}
 		})
+	}
+}
+
+// On macOS the other volumes hang below /System, so only its other entries are
+// on the list, with the place the system's own disk images resolve to.
+func TestSystemVolumesStayClosed(t *testing.T) {
+	h := newReadPlacesHost(t)
+	readOS = "darwin"
+	system := filepath.Join(h.top, "System")
+	images := filepath.Join(system, "Volumes", "Preboot", "Cryptexes")
+	mkdirs(t, filepath.Join(system, "Library"), filepath.Join(system, "Cryptexes"), filepath.Join(images, "OS"), filepath.Join(system, "Volumes", "Data", "Users"))
+	if err := os.Symlink(filepath.Join(images, "OS"), filepath.Join(system, "Cryptexes", "OS")); err != nil {
+		t.Fatal(err)
+	}
+	p := h.places(t)
+	sameSet(t, "Allow", p.Allow, append(h.always(), filepath.Join(h.top, "usr"), filepath.Join(system, "Library"),
+		filepath.Join(system, "Cryptexes"), filepath.Join(system, "Cryptexes", "OS"), filepath.Join(images, "OS")))
+	if volumes := filepath.Join(system, "Volumes"); !slices.Contains(p.Closed, volumes) {
+		t.Errorf("Closed %v lacks %s", p.Closed, volumes)
+	}
+	for target, want := range map[string]bool{
+		filepath.Join(system, "Library", "a"):                  true,
+		filepath.Join(images, "OS", "a"):                       true,
+		filepath.Join(system, "Volumes", "Data", "Users", "a"): false,
+		filepath.Join(system, "Volumes"):                       false,
+		system:                                                 false,
+	} {
+		if got := p.covers(target); got != want {
+			t.Errorf("covers(%s) = %v, want %v", target, got, want)
+		}
+	}
+	if err := p.CheckTop(); err != nil {
+		t.Errorf("the top as it was staged: %v", err)
+	}
+
+	// The images' folder can be the link itself.
+	if err := os.RemoveAll(filepath.Join(system, "Cryptexes")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(images, filepath.Join(system, "Cryptexes")); err != nil {
+		t.Fatal(err)
+	}
+	if p := h.places(t); !p.covers(filepath.Join(images, "OS", "a")) || p.covers(filepath.Join(system, "Volumes", "Data")) {
+		t.Errorf("Allow = %v", p.Allow)
+	}
+	if err := os.RemoveAll(system); err != nil {
+		t.Fatal(err)
+	}
+	addTopEntry(t, h.top, "System")
+	if _, err := NewReadPlaces(h.in); err == nil {
+		t.Error("a system folder that can't be listed got a list")
+	}
+}
+
+// A folder that has to stay closed can't lie in a system folder, or hold one:
+// the refusal names both. Without the sandbox no system folder is on the list.
+func TestNewReadPlacesRefusesAFolderInASystemFolder(t *testing.T) {
+	for name, move := range map[string]func(h *readPlacesHost, dir string){
+		"the home":          func(h *readPlacesHost, dir string) { h.in.Home = dir },
+		"the workspace":     func(h *readPlacesHost, dir string) { h.in.WorkspaceRoot = dir },
+		"the configuration": func(h *readPlacesHost, dir string) { h.env["CLAUDE_CONFIG_DIR"] = dir },
+		"the koto home":     func(h *readPlacesHost, dir string) { h.env["KOTO_HOME"] = dir },
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := newReadPlacesHost(t)
+			usr := filepath.Join(h.top, "usr")
+			dir := filepath.Join(usr, "local", "own")
+			mkdirs(t, dir)
+			link := filepath.Join(h.base, "own")
+			if err := os.Symlink(dir, link); err != nil {
+				t.Fatal(err)
+			}
+			for _, d := range []string{dir, usr, link} {
+				move(h, d)
+				_, err := NewReadPlaces(h.in)
+				if err == nil || !strings.Contains(err.Error(), d) || !strings.Contains(err.Error(), usr) {
+					t.Errorf("%s: err = %v, want a refusal naming it and %s", d, err, usr)
+				}
+			}
+			h.in.Sandbox = false
+			if _, err := NewReadPlaces(h.in); err != nil {
+				t.Errorf("without the sandbox: %v", err)
+			}
+		})
+	}
+}
+
+// Homebrew's bin folder holds links into Cellar, which lies beside it with opt.
+// Where there is no Cellar, opt is some other folder.
+func TestNewReadPlacesHomebrew(t *testing.T) {
+	h := newReadPlacesHost(t)
+	base := func(p string) string { return filepath.Join(h.base, p) }
+	mkdirs(t, base("brew/bin"), base("brew/Cellar"), base("brew/opt"), base("brew/var"),
+		base("half/bin"), base("half/Cellar"), base("other/bin"), base("other/opt"),
+		filepath.Join(h.home, ".config", "bin"), filepath.Join(h.home, ".config", "Cellar"))
+	h.env["PATH"] = strings.Join([]string{base("brew/bin"), base("half/bin/"), base("other/bin"), filepath.Join(h.home, ".config", "bin")}, string(os.PathListSeparator))
+	sameSet(t, "Allow", h.places(t).Allow, append(h.always(), filepath.Join(h.top, "usr"),
+		base("brew/bin"), base("brew/Cellar"), base("brew/opt"), base("half/bin"), base("half/Cellar"), base("other/bin")))
+
+	h.env["PATH"] = "/bin"
+	if p := h.places(t); slices.Contains(p.Allow, "/opt") || p.covers("/opt/a") {
+		t.Errorf("/bin on the PATH opened /opt: %v", p.Allow)
+	}
+}
+
+// A temporary folder that isn't absolute names no place, so it stops the stage.
+func TestNewReadPlacesRefusesARelativeTemporaryFolder(t *testing.T) {
+	h := newReadPlacesHost(t)
+	for _, sandbox := range []bool{true, false} {
+		h.in.Sandbox = sandbox
+		h.env["CLAUDE_CODE_TMPDIR"] = "tmp"
+		if _, err := NewReadPlaces(h.in); err == nil || !strings.Contains(err.Error(), "CLAUDE_CODE_TMPDIR") {
+			t.Errorf("sandbox %v: err = %v, want a refusal naming the variable", sandbox, err)
+		}
 	}
 }
 
@@ -353,8 +471,9 @@ func TestNewReadPlacesRefusesSettingsFiles(t *testing.T) {
 // Both lists of the session come from the one: the guard's flags, quoted for
 // the shell, and the sandbox block, exactly.
 func TestReadPlacesWritesBothLists(t *testing.T) {
-	p := &ReadPlaces{Allow: []string{"/i/it's", "/usr"}, Refuse: []string{"/i/it's/.claude/settings.json"}, Closed: []string{"/home"}}
-	if got, want := p.guardArgs(), ` --allow '/i/it'\''s' --allow '/usr' --refuse '/i/it'\''s/.claude/settings.json'`; got != want {
+	// A place with a "*" is for the read tools, so Bash's list goes without it.
+	p := &ReadPlaces{Allow: []string{"/i/it's", "/t/*/tasks", "/usr"}, Refuse: []string{"/i/it's/.claude/settings.json"}, Closed: []string{"/home"}}
+	if got, want := p.guardArgs(), ` --allow '/i/it'\''s' --allow '/t/*/tasks' --allow '/usr' --refuse '/i/it'\''s/.claude/settings.json'`; got != want {
 		t.Errorf("guard flags = %s, want %s", got, want)
 	}
 	named := *p

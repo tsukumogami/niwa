@@ -787,11 +787,24 @@ var reviewSettingsFileNames = []string{"settings.json", "settings.local.json"}
 // reviewSettingsFileNames inside a .claude directory anywhere under the
 // instance, in walk order. It skips .git and node_modules directories, which
 // hold no settings niwa writes, and the PR clone, whose content is the PR
-// author's rather than this host's.
+// author's rather than this host's. A .claude directory or a settings file
+// that is a link is listed by the link's own path when it leads to a place in
+// the instance outside the clone, and is an error naming it when it doesn't.
 func reviewSettingsFiles(instancePath string) ([]string, error) {
 	clone := filepath.Join(instancePath, DefaultCloneRelDir)
+	inst, err := filepath.EvalSymlinks(instancePath)
+	if err != nil {
+		return nil, err
+	}
+	checkLink := func(path string) error {
+		real, err := filepath.EvalSymlinks(path)
+		if err != nil || !withinDir(real, inst) || withinFold(real, filepath.Join(inst, DefaultCloneRelDir)) {
+			return fmt.Errorf("%s is a link that doesn't lead to a place in the instance outside the pull request's clone, so niwa can't tell what the session could read there", instanceRel(instancePath, path))
+		}
+		return nil
+	}
 	var files []string
-	err := filepath.WalkDir(instancePath, func(path string, d fs.DirEntry, err error) error {
+	err = filepath.WalkDir(instancePath, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
@@ -801,7 +814,30 @@ func reviewSettingsFiles(instancePath string) ([]string, error) {
 			}
 			return nil
 		}
-		if d.Type().IsRegular() && filepath.Base(filepath.Dir(path)) == ".claude" && slices.Contains(reviewSettingsFileNames, d.Name()) {
+		link := d.Type()&fs.ModeSymlink != 0
+		if link && d.Name() == ".claude" {
+			if err := checkLink(path); err != nil {
+				return err
+			}
+			for _, name := range reviewSettingsFileNames {
+				file := filepath.Join(path, name)
+				if _, err := os.Lstat(file); errors.Is(err, fs.ErrNotExist) {
+					continue
+				}
+				// A .claude that leads to a file fails here too.
+				if err := checkLink(file); err != nil {
+					return err
+				}
+				files = append(files, file)
+			}
+			return nil
+		}
+		if (link || d.Type().IsRegular()) && filepath.Base(filepath.Dir(path)) == ".claude" && slices.Contains(reviewSettingsFileNames, d.Name()) {
+			if link {
+				if err := checkLink(path); err != nil {
+					return err
+				}
+			}
 			files = append(files, path)
 		}
 		return nil
@@ -821,14 +857,16 @@ func rootSettingsPath(instancePath string) string {
 // those are the ones off the review allowlist (withheldSettingsEnvNames). In
 // every other file, which the session can read, it is each entry but NIWA_BIN.
 // A file committed in its repository is the repository's content: it has none,
-// and nothing of it is parsed. An error names the file, never what it holds.
+// and nothing of it is parsed. Neither has a file of no bytes, which Claude
+// Code's sandbox can keep in place while a command runs. An error names the
+// file, never what it holds.
 func readContainedSettings(instancePath, path string) (data []byte, settings map[string]any, names []string, err error) {
 	rel := instanceRel(instancePath, path)
 	if data, err = os.ReadFile(path); err != nil {
 		return nil, nil, nil, fmt.Errorf("reading %s: %w", rel, err)
 	}
 	root := path == rootSettingsPath(instancePath)
-	if !root && committedAsIs(instancePath, path, data) {
+	if !root && (len(data) == 0 || committedAsIs(instancePath, path, data)) {
 		return data, nil, nil, nil
 	}
 	if json.Unmarshal(data, &settings) != nil {
@@ -867,8 +905,13 @@ func settingsEnvNames(settings map[string]any) ([]string, bool) {
 // committedAsIs reports whether the commit checked out in path's repository
 // holds the file with exactly these bytes. git reads the object alone, so no
 // filter, hook or other program the repository's configuration names runs. Any
-// failure is a no, which leaves the file to the stricter rule.
+// failure is a no, which leaves the file to the stricter rule. A link is
+// asked about by the file it leads to: git holds a link as its target's name.
 func committedAsIs(instancePath, path string, data []byte) bool {
+	path, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		return false
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	args := append(slices.Clone(gitHardeningConfig), "cat-file", "blob", "HEAD:./"+filepath.Base(path))
@@ -947,9 +990,9 @@ func WithholdReviewSecrets(instancePath string) ([]string, error) {
 // CheckReviewSecrets refuses a review instance in which any settings file
 // (reviewSettingsFiles) holds an env entry that may not be there
 // (readContainedSettings), naming the files
-// relative to the instance and the variables, never a value. A wake runs it,
-// so an entry put back after the stage refuses the wake rather than reach the
-// session.
+// relative to the instance and the variables, never a value. A wake and an open
+// run it, so an entry put back after the stage refuses them rather than reach
+// the session.
 func CheckReviewSecrets(instancePath string) error {
 	files, err := reviewSettingsFiles(instancePath)
 	if err != nil {
