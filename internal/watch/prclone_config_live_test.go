@@ -128,13 +128,8 @@ func TestPRCloneConfigDoesNotLoad_OnHarness(t *testing.T) {
 			return err
 		}
 		marked := func() bool { return fileExists(filepath.Join(marks, name)) }
-		if err := hookTarget.CheckConnect(func() error {
-			if err := livegate.CheckLands(run, marked); err != nil {
-				return fmt.Errorf("leaving its marker: %w", err)
-			}
-			return nil
-		}); err != nil {
-			t.Fatalf("inconclusive: the unsandboxed hook precheck failed for %s: %v: %s", name, err, out)
+		if err := livegate.CheckLands(func() error { return hookTarget.CheckConnect(run) }, marked); err != nil {
+			t.Fatalf("inconclusive: the unsandboxed hook precheck for %s failed, made no connect or left no marker: %v: %s", name, err, out)
 		}
 		if err := os.Remove(filepath.Join(marks, name)); err != nil {
 			t.Fatalf("inconclusive: clearing the precheck marker: %v", err)

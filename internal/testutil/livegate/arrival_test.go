@@ -15,9 +15,9 @@ import (
 // setArrivalTimeout sets the bound for one test.
 func setArrivalTimeout(t *testing.T, d time.Duration) {
 	t.Helper()
-	old := ArrivalTimeout
-	ArrivalTimeout = d
-	t.Cleanup(func() { ArrivalTimeout = old })
+	old := arrivalTimeout
+	arrivalTimeout = d
+	t.Cleanup(func() { arrivalTimeout = old })
 }
 
 // fatalTB records a Fatalf instead of failing the test that runs it.
@@ -142,7 +142,7 @@ func TestCheckLands(t *testing.T) {
 	if err := CheckLands(func() error { return failed }, exists); !errors.Is(err, failed) {
 		t.Fatalf("a failed command: %v, want its own error", err)
 	}
-	if d := time.Since(start); d >= ArrivalTimeout {
+	if d := time.Since(start); d >= arrivalTimeout {
 		t.Fatalf("a failed command took %s, the whole bound", d)
 	}
 
