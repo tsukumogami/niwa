@@ -36,7 +36,8 @@ import (
 // and replaces no watcher: niwa can't tell a person who keeps their folders
 // elsewhere from a program running niwa under temporary ones, and a watcher
 // with the wrong folders misjudges every session, where a missing one is said
-// and is put right by one command.
+// and is put right by one command. niwa observe folders clear is the exception:
+// a person ran it to choose the defaults, whatever their shell has.
 
 // accountFolders is the folders a watcher started now gets. chosen says a
 // person chose them; from says how, for a person to read.
@@ -292,8 +293,9 @@ with, and with no login item the defaults: ~/.claude, ~/.config and
 With none recorded and no login item, a niwa command run with
 CLAUDE_CONFIG_DIR, XDG_CONFIG_HOME or XDG_STATE_HOME set to another folder
 starts no watcher and leaves an older one running. niwa dispatch and the niwa
-observe commands say so each time, any other command once for the account. If
-you keep your folders elsewhere, run niwa observe folders set once.
+observe commands say so each time, any other command once for the account.
+Only niwa observe folders clear starts or replaces one there, on the defaults.
+If you keep your folders elsewhere, run niwa observe folders set once.
 
 This prints the folders the next watcher gets. It exits 1 when they can't be
 read or one of them can't be used; no watcher starts until that is put right.
@@ -392,8 +394,9 @@ func foldersCaller(verb string) (string, error) {
 	return observeHome()
 }
 
-// finishFolders is the rest of set and clear once the record is changed: it
-// prints the folders that now apply and replaces a running watcher.
+// finishFolders is the rest of set and clear once they're done with the record:
+// it prints the folders that now apply and replaces a running watcher. changed
+// is what became of the record, for its errors to say.
 func finishFolders(cmd *cobra.Command, home, verb, changed string) error {
 	failed := func(err error) error {
 		return fmt.Errorf("niwa observe folders %s: %s, but %w", verb, changed, err)

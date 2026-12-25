@@ -206,10 +206,11 @@ watcher had.
 **If you keep any of the three somewhere else, run `niwa observe folders set`
 once, in a shell that has them.** Until you do, and with no login item, a niwa
 command run with those folders starts no watcher, so dispatched sessions
-aren't watched, and it leaves an older watcher running. A command run with
-none of the three set, from cron for example, still starts or replaces the
-watcher, on the defaults. `niwa dispatch` and the `niwa observe` commands say
-each time that a watcher wasn't started or replaced. A dispatch of another
+aren't watched, and it leaves an older watcher running. Only `niwa observe
+folders clear`, which chooses the defaults, starts or replaces one there. A
+command run with none of the three set, from cron for example, still starts or
+replaces the watcher, on the defaults. `niwa dispatch` and the `niwa observe`
+commands say each time that a watcher wasn't started or replaced. A dispatch of another
 agent than Claude Code doesn't, since the watcher doesn't watch its session. Any
 other command says so once for the account, and once that a new watcher is on
 the defaults; the marks that it did are the
