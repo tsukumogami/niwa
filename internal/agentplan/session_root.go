@@ -1,4 +1,4 @@
-package workspace
+package agentplan
 
 // SessionRootNames are the entries at an instance's root that Claude Code and
 // git read for a session started there. A session niwa watch stages can't

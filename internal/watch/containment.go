@@ -21,6 +21,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/tsukumogami/niwa/internal/agentplan"
 	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
@@ -1240,7 +1241,7 @@ func preToolUseHasHook(preToolUse []any, matcher, command string) bool {
 const settingsDigestVersion = 1
 
 // CheckSessionRoot refuses an instance where one of
-// workspace.SessionRootNames, in any letter case, is a link, since what it
+// agentplan.SessionRootNames, in any letter case, is a link, since what it
 // leads to isn't what niwa staged. The error names the
 // entry. A link put there after staging shows in ReviewSettingsDigest too;
 // this also finds one that was there at the stage or has another letter case.
@@ -1250,7 +1251,7 @@ func CheckSessionRoot(instancePath string) error {
 		return errors.New("the instance's root can't be listed")
 	}
 	for _, e := range entries {
-		if e.Type()&fs.ModeSymlink != 0 && slices.ContainsFunc(workspace.SessionRootNames, func(n string) bool { return strings.EqualFold(n, e.Name()) }) {
+		if e.Type()&fs.ModeSymlink != 0 && slices.ContainsFunc(agentplan.SessionRootNames, func(n string) bool { return strings.EqualFold(n, e.Name()) }) {
 			return fmt.Errorf("%s at the instance's root is a link, and a session would load what it leads to: take it out", e.Name())
 		}
 	}
@@ -1277,13 +1278,13 @@ type settingsManifest struct {
 	F map[string]string `json:"f"`
 }
 
-// ReviewSettingsDigest returns a digest of workspace.SessionRootNames in the
+// ReviewSettingsDigest returns a digest of agentplan.SessionRootNames in the
 // review instance: what Claude Code loads from its root into the session (the
 // .claude tree and the instruction files), and .git, a whole tree too when it
 // is a directory. The PR clone (DefaultCloneRelDir) is not among them, so a
 // push alone never changes the digest. A name that is absent gets no entry,
 // and neither does an empty file a sandbox can leave there
-// (workspace.SessionPlaceholderName): it holds nothing to load. So a file with
+// (agentplan.SessionPlaceholderName): it holds nothing to load. So a file with
 // content that was emptied since reads as removed, which is a change.
 //
 // The digest is a manifest rather than a single hash, serialized as compact
@@ -1316,7 +1317,7 @@ func ReviewSettingsDigest(instancePath string) (string, error) {
 		return "", fmt.Errorf("settings digest: resolving the instance: %w", err)
 	}
 	d := &digestWalk{inst: instancePath, realRoot: realRoot, entries: map[string]string{}}
-	for _, name := range workspace.SessionRootNames {
+	for _, name := range agentplan.SessionRootNames {
 		p := filepath.Join(instancePath, name)
 		fi, err := os.Lstat(p)
 		if errors.Is(err, fs.ErrNotExist) {
@@ -1325,7 +1326,7 @@ func ReviewSettingsDigest(instancePath string) (string, error) {
 		if err != nil {
 			return "", fmt.Errorf("settings digest: %w", err)
 		}
-		if fi.Mode().IsRegular() && fi.Size() == 0 && workspace.SessionPlaceholderName(name) {
+		if fi.Mode().IsRegular() && fi.Size() == 0 && agentplan.SessionPlaceholderName(name) {
 			continue
 		}
 		if (name == ".claude" || name == ".git") && fi.IsDir() {

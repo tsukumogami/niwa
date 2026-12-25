@@ -353,9 +353,9 @@ func (m *managedRead) lists(rel string) bool {
 
 // emptyPlaceholder reports whether d, an entry at the instance's root, is an
 // empty file a session's sandbox can leave there
-// (workspace.SessionPlaceholderName). It holds no work.
+// (agentplan.SessionPlaceholderName). It holds no work.
 func emptyPlaceholder(d fs.DirEntry) bool {
-	if !d.Type().IsRegular() || !workspace.SessionPlaceholderName(d.Name()) {
+	if !d.Type().IsRegular() || !agentplan.SessionPlaceholderName(d.Name()) {
 		return false
 	}
 	info, err := d.Info()

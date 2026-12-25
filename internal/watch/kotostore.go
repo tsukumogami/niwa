@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/tsukumogami/niwa/internal/agentplan"
 	"github.com/tsukumogami/niwa/internal/hostdir"
 	"github.com/tsukumogami/niwa/internal/workspace"
 	"golang.org/x/sys/unix"
@@ -368,7 +369,7 @@ func (s KotoStore) filesystemStanza(instancePath string) map[string]any {
 // which it otherwise lets Bash write as its working directory. The instance's
 // own .niwa: its instance.json holds the managed-file hashes the removal rule
 // trusts, so a session that wrote it could make its own work pass as niwa's.
-// And workspace.SessionRootNames, which Claude Code and git read for a
+// And agentplan.SessionRootNames, which Claude Code and git read for a
 // session there. When the instance path goes through a symlink, the
 // resolved paths are listed too, so the deny holds whichever spelling the
 // sandbox compares. niwa writes them from its own process, outside the
@@ -381,7 +382,7 @@ func instanceDenyWrite(instancePath string) []any {
 	var out []any
 	for _, root := range roots {
 		out = append(out, filepath.Join(root, workspace.StateDir))
-		for _, name := range workspace.SessionRootNames {
+		for _, name := range agentplan.SessionRootNames {
 			out = append(out, filepath.Join(root, name))
 		}
 	}
