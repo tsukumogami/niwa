@@ -619,12 +619,13 @@ func (a *Applier) deferOverlayTrustNotice(root *claudetrust.Grant, repos []*clau
 }
 
 // saveInstanceState saves the instance state through the test seam, when one
-// is set.
+// is set. In a single-instance layout dir is the workspace root, so the save
+// is the one that takes turns with a refresh.
 func (a *Applier) saveInstanceState(dir string, state *InstanceState) error {
 	if a.saveState != nil {
 		return a.saveState(dir, state)
 	}
-	return SaveState(dir, state)
+	return SaveStateInPlace(dir, state)
 }
 
 // RootTrustWarning returns a warning when Claude Code won't run the hooks

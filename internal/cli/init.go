@@ -820,7 +820,7 @@ func runInit(cmd *cobra.Command, args []string) error {
 		return stateErr
 	}
 	if state != nil {
-		if saveErr := workspace.SaveState(workspaceRoot, state); saveErr != nil {
+		if saveErr := workspace.SaveStateInPlace(workspaceRoot, state); saveErr != nil {
 			fmt.Fprintf(os.Stderr, "warning: could not write instance state: %v\n", saveErr)
 		}
 	}

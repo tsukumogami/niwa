@@ -3695,9 +3695,23 @@ func sliceContains(s []string, elem string) bool {
 // existing is only replaced by a fresh state when no root state file is
 // there: one that exists but can't be read is left alone, so fields like
 // OverlayURL and earlier disclosures are never overwritten by an empty state.
+//
+// Where a refresh may replace the root's .niwa/ (its snapshot lock's file is
+// there), the state is read again, merged and written under that lock, so the
+// notices go on top of what the state holds by then. When the lock can't be
+// had, nothing is written.
 func saveWorkspaceRootDisclosures(workspaceRoot string, existing *InstanceState, newNotices []string) {
 	if len(newNotices) == 0 {
 		return
+	}
+	configDir := filepath.Join(workspaceRoot, StateDir)
+	if pathExists(config.SnapshotLockPath(configDir)) {
+		release, err := acquireSnapshotLock(configDir)
+		if err != nil {
+			return
+		}
+		defer release()
+		existing = nil
 	}
 	if !workspaceRootHoldsState(workspaceRoot) {
 		return
@@ -3715,7 +3729,7 @@ func saveWorkspaceRootDisclosures(workspaceRoot string, existing *InstanceState,
 		}
 	}
 	s.DisclosedNotices = mergeDisclosedNotices(s.DisclosedNotices, newNotices)
-	_ = SaveState(workspaceRoot, s)
+	_ = writeState(workspaceRoot, s)
 }
 
 // workspaceRootHoldsState reports whether workspaceRoot is a multi-instance

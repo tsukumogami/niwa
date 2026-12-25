@@ -16,21 +16,18 @@ import (
 // variable so a test can run the deadline out without waiting for it.
 var snapshotLockNow = time.Now
 
-// AcquireSnapshotLock takes the exclusive snapshot lock for configDir, waiting
-// up to snapshotLockTimeout for another holder, and returns the release. The
-// parent of configDir must exist. The release unlocks and closes the file and
-// never removes it. See the package notes in snapshotlock.go for who takes the
-// lock and the leaf rule every holder follows.
-func AcquireSnapshotLock(configDir string) (func(), error) {
+// AcquireSnapshotLockWithin is AcquireSnapshotLock with its own bound on the
+// wait, so a test in another package needn't sit out the full one.
+func AcquireSnapshotLockWithin(configDir string, limit time.Duration) (func(), error) {
 	path := SnapshotLockPath(configDir)
-	return acquireFileLock(path, snapshotLockNow().Add(snapshotLockTimeout),
+	return acquireFileLock(path, snapshotLockNow().Add(limit),
 		func() error {
 			if err := testfault.Maybe(snapshotLockWaitMark); err != nil {
 				return fmt.Errorf("waiting for the config lock %s: %w", path, err)
 			}
 			return nil
 		},
-		func() error { return snapshotLockTimeoutError(configDir) })
+		func() error { return snapshotLockTimeoutError(configDir, limit) })
 }
 
 // acquireFileLock takes an exclusive flock on the lock file at path, polling

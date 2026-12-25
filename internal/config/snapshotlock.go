@@ -22,7 +22,8 @@ import (
 // two holders lock two different inodes under the same name.
 //
 // Who takes it: the snapshot writers (refresh, materialize and the overlay
-// sync), the session mapping writers for the workspace config dir, the locked
+// sync), the session mapping writers for the workspace config dir, the saves of
+// the workspace root's own state (workspace.SaveStateInPlace), the locked
 // mapping read in worktree destroy, discovery before it restores <dir>.prev,
 // and a config read that finds the file missing beside an existing lock.
 //
@@ -58,9 +59,18 @@ func SnapshotLockPath(configDir string) string {
 	return filepath.Clean(configDir) + ".lock"
 }
 
+// AcquireSnapshotLock takes the exclusive snapshot lock for configDir, waiting
+// up to snapshotLockTimeout for another holder, and returns the release. The
+// parent of configDir must exist. The release unlocks and closes the file and
+// never removes it. See the notes above for who takes the lock and the leaf
+// rule every holder follows.
+func AcquireSnapshotLock(configDir string) (func(), error) {
+	return AcquireSnapshotLockWithin(configDir, snapshotLockTimeout)
+}
+
 // snapshotLockTimeoutError is the error a waiter gets when the bound runs out.
-func snapshotLockTimeoutError(configDir string) error {
+func snapshotLockTimeoutError(configDir string, limit time.Duration) error {
 	dir := filepath.Clean(configDir)
 	return fmt.Errorf("timed out after %s waiting for the config lock %s: another niwa command is refreshing %s",
-		snapshotLockTimeout, SnapshotLockPath(dir), dir)
+		limit, SnapshotLockPath(dir), dir)
 }

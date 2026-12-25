@@ -474,7 +474,14 @@ var renameStateFile = os.Rename
 // cleanup, as a kill would. Production code never returns it.
 var errSimulatedKill = errors.New("simulated kill")
 
-// SaveState writes an InstanceState to .niwa/instance.json in dir.
+// acquireSnapshotLock is the lock SaveStateInPlace and the root's notices
+// take. A variable so a test can shorten the wait.
+var acquireSnapshotLock = config.AcquireSnapshotLock
+
+// SaveState writes an InstanceState to .niwa/instance.json in dir, making
+// .niwa/ when it isn't there. It is for an instance, and for a new directory.
+// The state of a workspace root, whose .niwa/ a refresh replaces, goes through
+// SaveStateInPlace.
 //
 // The write is atomic: the state goes to a temp file in .niwa/ (created with
 // O_EXCL, so a link planted at a guessed name is never followed), is synced,
@@ -488,6 +495,34 @@ func SaveState(dir string, state *InstanceState) error {
 	if err := os.MkdirAll(stateDir, 0o755); err != nil {
 		return fmt.Errorf("creating state directory: %w", err)
 	}
+	return writeState(dir, state)
+}
+
+// SaveStateInPlace is SaveState for a directory that may be a workspace root.
+// It never makes .niwa/: where that is missing the save fails. When the config
+// snapshot lock's file lies beside .niwa/, it holds that lock while it writes,
+// so the save and a refresh of the folder take turns. An instance has no such
+// file, and neither has a root no refresh ever ran in; there it waits for
+// nothing and makes no lock file. A lock that can't be had within its bound is
+// an error, and nothing is written.
+//
+// The caller must not hold the snapshot lock (see config's leaf rule); it may
+// hold an instance lock.
+func SaveStateInPlace(dir string, state *InstanceState) error {
+	configDir := filepath.Join(dir, StateDir)
+	if pathExists(config.SnapshotLockPath(configDir)) {
+		release, err := acquireSnapshotLock(configDir)
+		if err != nil {
+			return fmt.Errorf("writing instance state: %w", err)
+		}
+		defer release()
+	}
+	return writeState(dir, state)
+}
+
+// writeState writes the state into dir's .niwa/, which must be there.
+func writeState(dir string, state *InstanceState) error {
+	stateDir := filepath.Join(dir, StateDir)
 
 	data, err := json.MarshalIndent(state, "", "  ")
 	if err != nil {
