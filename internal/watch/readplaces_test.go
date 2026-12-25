@@ -648,7 +648,7 @@ func TestSandboxBlockMustBeTheStagedOne(t *testing.T) {
 			if err := k.apply(); err != nil {
 				t.Fatal(err)
 			}
-			k.doc["env"] = map[string]any{}
+			k.doc["env"] = testLaunchEnv(nil)
 			launch := func(edit func(sb, files map[string]any)) string {
 				d := copyJSON(t, k.doc)
 				sb := d["sandbox"].(map[string]any)
@@ -704,7 +704,7 @@ func TestCheckLaunchSettings(t *testing.T) {
 	store := testKotoStore(t)
 	places := testDocumentPlaces(inst, store)
 	d := ReviewLaunchSettings(inst, &store, places)
-	d["env"] = map[string]any{"K": "s3cr3t-marker"}
+	d["env"] = testLaunchEnv(map[string]any{"K": "s3cr3t-marker"})
 	encode := func(d map[string]any) string {
 		b, err := json.Marshal(d)
 		if err != nil {
@@ -742,7 +742,7 @@ func TestCheckLaunchSettings(t *testing.T) {
 	}
 	// A review's block isn't a document session's.
 	review := ReviewLaunchSettings(inst, nil, places)
-	review["env"] = map[string]any{}
+	review["env"] = testLaunchEnv(nil)
 	if err := CheckLaunchSettings(putLaunchOption(t, places, []string{"--settings", encode(review)}), inst, &store, places); err == nil {
 		t.Error("a launch without the store's write lists passed")
 	}

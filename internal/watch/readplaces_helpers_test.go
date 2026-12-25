@@ -76,11 +76,22 @@ func putLaunchOption(t *testing.T, p *ReadPlaces, opts []string) []string {
 	return out
 }
 
+// testLaunchEnv is env with the names every session's settings file sets.
+func testLaunchEnv(env map[string]any) map[string]any {
+	out := map[string]any{AttachmentsOffEnv: "1"}
+	maps.Copy(out, env)
+	return out
+}
+
 // testLaunchText is the settings document niwa launches the session with, env
-// as given.
+// as given with what every session's env has added.
 func testLaunchText(inst, env string, store *KotoStore, p *ReadPlaces) string {
 	doc := maps.Clone(ReviewLaunchSettings(inst, store, p))
-	doc["env"] = json.RawMessage(env)
+	values := map[string]any{}
+	if err := json.Unmarshal([]byte(env), &values); err != nil {
+		panic(err)
+	}
+	doc["env"] = testLaunchEnv(values)
 	b, err := json.Marshal(doc)
 	if err != nil {
 		panic(err)

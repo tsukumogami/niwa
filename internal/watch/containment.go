@@ -1721,8 +1721,12 @@ func checkSettingsOption(value, instancePath string, store *KotoStore, places *R
 	if json.Unmarshal(data, &doc) != nil {
 		return "its file isn't a JSON object"
 	}
-	if _, ok := doc["env"].(map[string]any); !ok {
+	env, ok := doc["env"].(map[string]any)
+	if !ok {
 		return "its file must hold env, a JSON object"
+	}
+	if !AttachmentsOff(env[AttachmentsOffEnv]) {
+		return "its file doesn't turn attachments off (" + AttachmentsOffEnv + "), as this niwa requires"
 	}
 	delete(doc, "env")
 	want := ReviewLaunchSettings(instancePath, store, places)

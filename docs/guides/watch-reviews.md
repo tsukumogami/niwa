@@ -1217,8 +1217,14 @@ If niwa can't set the mode or the setting sources, or the instance's
 session. A continued review keeps both options as Claude Code saved them with
 its job, and a review whose saved options lack one isn't woken.
 
+The same file's `env` sets `CLAUDE_CODE_DISABLE_ATTACHMENTS` to `1`, so Claude
+Code attaches no files or other context to the session's turns by itself. A
+document session may not be shown the plugin's skills either, so its prompt
+says how to call one. A session whose file doesn't turn attachments off, such
+as one an older niwa staged, isn't woken or opened.
+
 A hook on every tool call holds the session to one list of tools and refuses
-any other:
+any other. It refuses every tool when attachments aren't off:
 
 | Tool | What it may do |
 |---|---|

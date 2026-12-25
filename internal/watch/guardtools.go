@@ -81,6 +81,17 @@ func SessionTools(document, sandbox bool) []string {
 	return tools
 }
 
+// AttachmentsOffEnv is set in the env of every session's settings file. With
+// it Claude Code adds no files or other context to a session by itself.
+const AttachmentsOffEnv = "CLAUDE_CODE_DISABLE_ATTACHMENTS"
+
+// AttachmentsOff reports whether value turns attachments off, judged as Claude
+// Code judges it: these four words do, and any other value, 0 too, doesn't.
+func AttachmentsOff(value any) bool {
+	s, _ := value.(string)
+	return slices.Contains([]string{"1", "true", "yes", "on"}, strings.ToLower(strings.TrimSpace(s)))
+}
+
 // GuardToolsDecision is the hook that holds a session to its tool list. It
 // reads a PreToolUse payload and returns 0 for a tool on the list and 2 for
 // any other. A payload it can't read, and a missing or empty name, are

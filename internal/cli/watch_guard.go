@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"fmt"
 	"os"
 	"slices"
 
@@ -33,7 +34,8 @@ var guardToolsNoBash bool
 
 // guardToolsCmd is the PreToolUse hook that holds a review or document session
 // to its tool list (see watch.GuardToolsDecision). It reads the hook payload
-// from stdin and exits 2 for a tool off the list. It is hidden from help.
+// from stdin and exits 2 for a tool off the list, and for every tool when the
+// session's attachments aren't off. It is hidden from help.
 var guardToolsCmd = &cobra.Command{
 	Use:           "guard-tools",
 	Short:         "internal: PreToolUse tool list for review and document sessions",
@@ -42,6 +44,10 @@ var guardToolsCmd = &cobra.Command{
 	SilenceUsage:  true,
 	SilenceErrors: true,
 	Run: func(_ *cobra.Command, _ []string) {
+		if !watch.AttachmentsOff(os.Getenv(watch.AttachmentsOffEnv)) {
+			fmt.Fprintln(os.Stderr, "niwa watch: this session runs without "+watch.AttachmentsOffEnv+", so it may use no tool. Say so and stop.")
+			os.Exit(2)
+		}
 		os.Exit(watch.GuardToolsDecision(os.Stdin, os.Stderr, guardToolsDocument, !guardToolsNoBash))
 	},
 }

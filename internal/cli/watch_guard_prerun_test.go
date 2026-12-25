@@ -15,6 +15,7 @@ import (
 
 	"github.com/tsukumogami/niwa/internal/filelock"
 	"github.com/tsukumogami/niwa/internal/hostdir"
+	"github.com/tsukumogami/niwa/internal/watch"
 )
 
 // A review or document session runs the `niwa watch guard-*` hooks on its tool
@@ -104,6 +105,25 @@ func newGuardHost(t *testing.T) guardHost {
 	inst := filepath.Join(root, "inst")
 	writeTestFile(t, filepath.Join(inst, ".niwa", "instance.json"), "{}")
 	return guardHost{home: home, root: root, inst: inst}
+}
+
+// The tool list's hook refuses every tool, listed or not, in a session whose
+// environment doesn't turn attachments off.
+func TestGuardToolsNeedsAttachmentsOff(t *testing.T) {
+	h := newGuardHost(t)
+	for value, want := range map[string]int{"1": 0, "true": 0, "0": 2, "false": 2, "": 2} {
+		t.Setenv(watch.AttachmentsOffEnv, value)
+		run := runNiwaCommand(t, h.home, h.inst, h.payload(t, "TaskList", nil), "watch", "guard-tools")
+		if run.code != want || (want == 2) != strings.Contains(run.stderr, "runs without "+watch.AttachmentsOffEnv) {
+			t.Errorf("%q: exit %d, stderr %q, want exit %d", value, run.code, run.stderr, want)
+		}
+	}
+	if err := os.Unsetenv(watch.AttachmentsOffEnv); err != nil {
+		t.Fatal(err)
+	}
+	if run := runNiwaCommand(t, h.home, h.inst, h.payload(t, "TaskList", nil), "watch", "guard-tools"); run.code != 2 {
+		t.Errorf("unset: exit %d, want 2", run.code)
+	}
 }
 
 func (h guardHost) payload(t *testing.T, tool string, input map[string]string) string {
@@ -201,6 +221,7 @@ func TestWatchGuardsPrintOnlyTheirAnswer(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	t.Setenv(watch.AttachmentsOffEnv, "1") // as in every session
 	workspaceFile := func(h guardHost) string { return filepath.Join(h.root, ".niwa", "workspace.toml") }
 	hosts := []struct {
 		name string

@@ -45,14 +45,14 @@ const (
 	watchCharCloneURL  = "https://github.com/acme/widget.git"
 	watchCharPRURL     = "https://github.com/acme/widget/pull/7"
 
-	// The settings file the stage launches with: its reap key and the wake
-	// launch variables (the home shown as <home>), the hooks (shown as
-	// <hooks>), the permission mode, the instruction files Claude Code reads,
+	// The settings file the stage launches with: the switch that turns
+	// attachments off, its reap key and the wake launch variables (the home
+	// shown as <home>), the hooks (shown as <hooks>), the permission mode, the instruction files Claude Code reads,
 	// and nothing else, since the fixture workspace declares no
 	// [session.dispatch_env] and its instance holds no model credential. A
 	// fresh stage mints its key from the pinned random source. The env's
 	// names are in the order applyLaunchEnv writes them.
-	watchCharStageSettings = `{"disableAllHooks":false,"env":{"NIWA_REAP_KEY":"abababab-abab-4bab-abab-abababababab","KOTO_WAKE_WATCHER":"niwa","KOTO_WAKE_WATCHER_ON":"<home>/.niwa/wake/on"},"hooks":<hooks>,"permissions":{"defaultMode":"dontAsk"},"pluginConfigs":{"agents-md@builtin":{"options":{"instructionFiles":"claude-md"}}}}`
+	watchCharStageSettings = `{"disableAllHooks":false,"env":{"CLAUDE_CODE_DISABLE_ATTACHMENTS":"1","NIWA_REAP_KEY":"abababab-abab-4bab-abab-abababababab","KOTO_WAKE_WATCHER":"niwa","KOTO_WAKE_WATCHER_ON":"<home>/.niwa/wake/on"},"hooks":<hooks>,"permissions":{"defaultMode":"dontAsk"},"pluginConfigs":{"agents-md@builtin":{"options":{"instructionFiles":"claude-md"}}}}`
 	// The launch carries the file's path: assertStageSettings checks it and
 	// what the file holds.
 	watchCharSettingsPath = "<settings file>"

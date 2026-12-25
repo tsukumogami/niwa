@@ -106,6 +106,47 @@ func TestGuardToolsRefusesInputItCannotRead(t *testing.T) {
 	}
 }
 
+func TestAttachmentsOff(t *testing.T) {
+	for _, on := range []any{"1", "true", "TRUE", "Yes", "on", " 1 "} {
+		if !AttachmentsOff(on) {
+			t.Errorf("%q doesn't turn attachments off", on)
+		}
+	}
+	for _, off := range []any{"", "0", "false", "no", "off", "2", "enabled", nil, true, 1.0} {
+		if AttachmentsOff(off) {
+			t.Errorf("%v (%T) turns attachments off", off, off)
+		}
+	}
+}
+
+// A session whose settings file doesn't turn attachments off, as one staged by
+// an earlier niwa, is refused by the check a wake and an open make.
+func TestCheckSettingsOption_AttachmentsOff(t *testing.T) {
+	inst, store := t.TempDir(), testKotoStore(t)
+	for name, tc := range map[string]struct {
+		env string
+		ok  bool
+	}{
+		"set":     {`{}`, true},
+		"0":       {`{"` + AttachmentsOffEnv + `":"0"}`, false},
+		"false":   {`{"` + AttachmentsOffEnv + `":"false"}`, false},
+		"empty":   {`{"` + AttachmentsOffEnv + `":""}`, false},
+		"no text": {`{"` + AttachmentsOffEnv + `":null}`, false},
+	} {
+		places, review := testDocumentPlaces(inst, store), testReadPlaces(inst)
+		document := []string{"--settings", testLaunchText(inst, tc.env, &store, places)}
+		saved := []string{"--permission-mode", ReviewPermissionMode, "--setting-sources", "user", "--strict-mcp-config", "--settings", testLaunchText(inst, tc.env, nil, review)}
+		for kind, err := range map[string]error{
+			"document": CheckLaunchSettings(putLaunchOption(t, places, document), inst, &store, places),
+			"review":   CheckReviewSavedOptions(putLaunchOption(t, review, saved), inst, true, review),
+		} {
+			if (err == nil) != tc.ok || (err != nil && !strings.Contains(err.Error(), "doesn't turn attachments off")) {
+				t.Errorf("%s, %s: err = %v, want accepted %v", kind, name, err, tc.ok)
+			}
+		}
+	}
+}
+
 // A document session's stage may need an agent, and the reason has to tell
 // the person who reads it what happened and what to do.
 func TestGuardToolsDocumentSession(t *testing.T) {
