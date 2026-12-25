@@ -1,6 +1,7 @@
 package removalpass
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -11,6 +12,8 @@ import (
 	"time"
 
 	"github.com/tsukumogami/niwa/internal/config"
+	"github.com/tsukumogami/niwa/internal/mirror"
+	"github.com/tsukumogami/niwa/internal/source"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -67,7 +70,7 @@ func unseenLayers(workspaceRoot string, cfg *config.WorkspaceConfig, gc *config.
 	if !sameDir(entry.Root, workspaceRoot) {
 		return fmt.Errorf("the entry for this workspace's name in niwa's own configuration (%s) is for another directory", machineConfigName())
 	}
-	if err := sourceMatches(workspaceRoot, entry.SourceURL); err != nil {
+	if err := sourceProblem(workspaceRoot, entry.SourceURL); err != nil {
 		return err
 	}
 	if gc.GlobalConfig.Repo != "" && personalDir != "" {
@@ -78,24 +81,83 @@ func unseenLayers(workspaceRoot string, cfg *config.WorkspaceConfig, gc *config.
 	return nil
 }
 
-// sourceMatches is nil when the source the registry holds for the workspace
-// leads to the overlay its config's own record of where it was fetched from
-// leads to. `niwa apply` takes an entry over from another workspace of the same
-// name with the source it had, so the directory alone doesn't settle it. A
-// config that wasn't fetched has no such record.
-func sourceMatches(workspaceRoot, registered string) error {
-	fetched, err := workspace.ReadProvenance(filepath.Join(workspaceRoot, config.ConfigDir))
-	if errors.Is(err, os.ErrNotExist) {
+// sourceProblem is why the source the registry holds for the workspace may not
+// be this workspace's own, or nil. The overlay is looked for by that source, and
+// `niwa apply` takes an entry over from another workspace of the same name with
+// the source it had, so the entry's directory alone doesn't settle it. The
+// config's own record of where it was fetched from does. niwa fetches a config
+// with that record, and before there was one did it as a git clone, so a config
+// that is neither was made here, unless something else names a source for it.
+func sourceProblem(workspaceRoot, registered string) error {
+	state, err := workspace.LoadState(workspaceRoot)
+	switch {
+	case errors.Is(err, os.ErrNotExist):
+		state = &workspace.InstanceState{}
+	case err != nil:
+		return fmt.Errorf("the workspace's state could not be read: %w", config.PathLast(err))
+	case state.NoOverlay:
 		return nil
 	}
-	if err != nil {
+
+	configDir := filepath.Join(workspaceRoot, config.ConfigDir)
+	fetched, err := workspace.ReadProvenance(configDir)
+	if err == nil {
+		return sourcesDiffer(registered, fetched.SourceURL)
+	}
+	if !errors.Is(err, os.ErrNotExist) {
 		return fmt.Errorf("where the workspace config came from could not be read: %w", config.PathLast(err))
 	}
-	want, _ := config.DeriveOverlayURL(fetched.SourceURL)
-	if got, _ := config.DeriveOverlayURL(registered); got != want {
-		return fmt.Errorf("the entry for this workspace in niwa's own configuration (%s) names another source than the one its config was fetched from", machineConfigName())
+
+	_, err = os.Lstat(filepath.Join(configDir, ".git"))
+	switch {
+	case err == nil:
+		return fmt.Errorf("the workspace config is a git repository with no record of where niwa fetched it from. `niwa apply` writes one when it can fetch the config again. %s", unsetWayOut)
+	case !errors.Is(err, os.ErrNotExist):
+		return fmt.Errorf("the workspace config could not be looked at: %w", config.PathLast(err))
+	case registered != "" || state.OverlayURL != "" || (state.ConfigSource != nil && state.ConfigSource.URL != ""):
+		return fmt.Errorf("a source or an overlay is on record for this workspace, and its config has no record of being fetched from one. %s", unsetWayOut)
 	}
 	return nil
+}
+
+const unsetWayOut = "unset under [env] in niwa's own config.toml leaves out single keys"
+
+// sourcesDiffer is nil when the source the registry holds and the one the config
+// was fetched from are one repository, however each is written, and lead niwa to
+// one overlay. niwa derives another overlay, or none, from some spellings, and
+// then either may be the one that names a key.
+func sourcesDiffer(registered, fetched string) error {
+	repo := repositoryOf(fetched)
+	if repo == "" || repositoryOf(registered) != repo {
+		return fmt.Errorf("the entry for this workspace in niwa's own configuration (%s) doesn't name the source its config was fetched from. %s", machineConfigName(), unsetWayOut)
+	}
+	a, _ := config.DeriveOverlayURL(registered)
+	b, _ := config.DeriveOverlayURL(fetched)
+	if !strings.EqualFold(a, b) {
+		return fmt.Errorf("the workspace's source is written in two ways that lead niwa to different overlays: %s as source_url in niwa's own configuration, and %s where its config was fetched from. %s",
+			mirror.PlainURL(registered), mirror.PlainURL(fetched), unsetWayOut)
+	}
+	return nil
+}
+
+// repositoryOf is the repository a source names, the same for every way to
+// write it, or "" when it can't be read. Hosts and a forge's names don't
+// distinguish case; a local path does.
+func repositoryOf(src string) string {
+	src = strings.TrimSpace(src)
+	first, _, _ := strings.Cut(src, "/")
+	if strings.Contains(src, "://") || first == "" || strings.Contains(first, ":") {
+		id := mirror.RemoteIdentity(src)
+		if strings.HasPrefix(id, "/") {
+			return id
+		}
+		return strings.ToLower(id)
+	}
+	parsed, err := source.Parse(src)
+	if err != nil {
+		return ""
+	}
+	return strings.ToLower(cmp.Or(parsed.Host, source.DefaultHost) + "/" + parsed.Owner + "/" + strings.TrimSuffix(parsed.Repo, ".git"))
 }
 
 // sameDir reports whether both paths are one directory. Paths it can't look at

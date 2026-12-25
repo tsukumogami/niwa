@@ -4,12 +4,15 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/spf13/cobra"
 
 	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/config"
@@ -33,6 +36,17 @@ func optionalWorkspace(t *testing.T, machine string) string {
 	t.Setenv("HOME", t.TempDir())
 	probeRegistry(t, probeEntry("test-ws", root)+machine)
 	return root
+}
+
+// recordFetchedFrom leaves the record niwa init --from does of its source.
+func recordFetchedFrom(t *testing.T, root, source string) {
+	t.Helper()
+	if err := workspace.WriteProvenance(filepath.Join(root, config.ConfigDir), workspace.Provenance{
+		SourceURL: source, Owner: "myorg", Repo: "dot-niwa", ResolvedCommit: "abc",
+		FetchedAt: time.Now(), FetchMechanism: workspace.FetchMechanismGitClone,
+	}); err != nil {
+		t.Fatal(err)
+	}
 }
 
 // namesGate is a [session.before_remove] body that writes the names of its
@@ -206,6 +220,7 @@ func TestRemovalGateBesideAnUnreachableVault(t *testing.T) {
 func TestRemovalGateNamesTheWaysOutWithNoOverlayCopy(t *testing.T) {
 	root := optionalWorkspace(t, "")
 	probeRegistry(t, strings.TrimSuffix(probeEntry("test-ws", root), "\n")+"source_url = \"https://github.com/myorg/dot-niwa.git\"\n")
+	recordFetchedFrom(t, root, "https://github.com/myorg/dot-niwa.git")
 	appendConfigText(t, root, absentDecls)
 	body, names := namesGate(t, `optional_secrets = ["SPARE_KEY"]`)
 	appendBeforeRemoveConfig(t, root, body)
@@ -222,57 +237,134 @@ func TestRemovalGateNamesTheWaysOutWithNoOverlayCopy(t *testing.T) {
 	assertNotStarted(t, names)
 }
 
-// niwa apply takes over an entry another workspace of the same name wrote, with
-// that one's source. The config's own record of where it came from shows it.
-func TestRemovalGateKeepsWhenTheRegisteredSourceIsAnothers(t *testing.T) {
-	const own = "https://github.com/myorg/dot-niwa.git"
-	overlay, _ := config.DeriveOverlayURL(own)
-	for name, c := range map[string]struct {
-		registered string
-		allowed    bool
+// The overlay is looked for by the source the registry holds, which can be
+// another workspace's: niwa apply takes over an entry of the same name with the
+// source it had. An optional key may be missing only when that source is shown
+// to be this workspace's own, however it is written, or when nothing names one.
+func TestRemovalGateChecksWhoseSourceTheRegistryHolds(t *testing.T) {
+	const (
+		own     = "https://github.com/myorg/dot-niwa.git"
+		differs = "doesn't name the source its config was fetched from"
+		onlyOne = "its config has no record of being fetched from one"
+		twoWays = "written in two ways that lead niwa to different overlays: "
+	)
+	clone := func(t *testing.T, root string) {
+		if err := os.Mkdir(filepath.Join(root, config.ConfigDir, ".git"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	state := func(change func(*workspace.InstanceState)) func(*testing.T, string) {
+		return func(t *testing.T, root string) {
+			s, err := workspace.LoadState(root)
+			if err != nil {
+				t.Fatal(err)
+			}
+			change(s)
+			if err := workspace.SaveState(root, s); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	for _, c := range []struct {
+		name, registered, fetched string
+		setup                     func(t *testing.T, root string)
+		// problem is what is printed of a path that is kept, "" for one let go.
+		problem string
 	}{
-		"no source":            {"", false},
-		"another source":       {"https://github.com/other/dot-niwa.git", false},
-		"its own":              {own, true},
-		"its own, other words": {"myorg/dot-niwa", true},
+		{name: "same text", registered: own, fetched: own},
+		{name: "ssh", registered: "git@github.com:myorg/dot-niwa.git", fetched: own},
+		{name: "no .git", registered: "https://github.com/myorg/dot-niwa", fetched: own},
+		{name: "short form", registered: "myorg/dot-niwa", fetched: own},
+		{name: "other case", registered: "MyOrg/dot-niwa", fetched: own},
+		{name: "another repository", registered: "other/dot-niwa", fetched: own, problem: differs},
+		{name: "another host", registered: "https://git.example.com/myorg/dot-niwa.git", fetched: own, problem: differs},
+		{name: "one repository, two overlays", registered: "ssh://someone:fake-password@github.com/myorg/dot-niwa.git", fetched: "https://other:fake-token@github.com/myorg/dot-niwa.git",
+			problem: twoWays + "ssh://github.com/myorg/dot-niwa.git as source_url in niwa's own configuration"},
+		{name: "one repository on another host, two overlays", registered: "git.example.com/myorg/dot-niwa", fetched: "https://git.example.com/myorg/dot-niwa.git",
+			problem: "and https://git.example.com/myorg/dot-niwa.git where its config was fetched from"},
+		{name: "none registered", fetched: own, problem: differs},
+		{name: "another one, and no overlay wanted", registered: "other/dot-niwa", fetched: own,
+			setup: state(func(s *workspace.InstanceState) { s.NoOverlay = true })},
+		{name: "no record, one registered", registered: own, problem: onlyOne},
+		{name: "no record, a clone", setup: clone, problem: "is a git repository with no record"},
+		{name: "no record, the state names an overlay", problem: onlyOne,
+			setup: state(func(s *workspace.InstanceState) { s.OverlayURL = "myorg/dot-niwa-overlay" })},
+		{name: "no record, the state names a source", problem: onlyOne,
+			setup: state(func(s *workspace.InstanceState) { s.ConfigSource = &workspace.ConfigSource{URL: own} })},
+		{name: "no record and nothing names one"},
 	} {
-		t.Run(name, func(t *testing.T) {
+		t.Run(c.name, func(t *testing.T) {
 			root := optionalWorkspace(t, "")
 			probeRegistry(t, strings.TrimSuffix(probeEntry("test-ws", root), "\n")+fmt.Sprintf("source_url = %q\n", c.registered))
-			// Its overlay is here and doesn't name the key, and so is the other's.
-			for _, u := range []string{overlay, "other/dot-niwa-overlay"} {
+			// Every overlay asked for is here, and none names the key.
+			for _, u := range []string{"myorg/dot-niwa-overlay", "MyOrg/dot-niwa-overlay", "other/dot-niwa-overlay"} {
 				dir, err := config.OverlayDir(u)
 				if err != nil {
 					t.Fatal(err)
 				}
-				if err := os.MkdirAll(dir, 0o755); err != nil {
-					t.Fatal(err)
-				}
-				if err := os.WriteFile(filepath.Join(dir, "workspace-overlay.toml"), []byte("[env.vars]\nOTHER_KEY = \"x\"\n"), 0o600); err != nil {
-					t.Fatal(err)
-				}
+				probeWriteFile(t, filepath.Join(dir, "workspace-overlay.toml"), "[env.vars]\nOTHER_KEY = \"x\"\n")
 			}
-			if err := workspace.WriteProvenance(filepath.Join(root, config.ConfigDir), workspace.Provenance{
-				SourceURL: own, Owner: "myorg", Repo: "dot-niwa", ResolvedCommit: "abc",
-				FetchedAt: time.Now(), FetchMechanism: workspace.FetchMechanismGitClone,
-			}); err != nil {
-				t.Fatal(err)
+			if c.fetched != "" {
+				recordFetchedFrom(t, root, c.fetched)
+			}
+			if c.setup != nil {
+				c.setup(t, root)
 			}
 			appendConfigText(t, root, absentDecls)
 			body, names := namesGate(t, `optional_secrets = ["SPARE_KEY"]`)
 			appendBeforeRemoveConfig(t, root, body)
 
 			allowed, reason, out := askGate(t, root)
-			if allowed != c.allowed {
-				t.Fatalf("allowed %v, want %v: %s\n%s", allowed, c.allowed, reason, out)
+			if allowed != (c.problem == "") {
+				t.Fatalf("allowed %v: %s\n%s", allowed, reason, out)
 			}
-			if !c.allowed {
-				if want := "names another source"; !strings.Contains(out, want) {
-					t.Errorf("printed %q, want it to say %q", out, want)
+			if c.problem != "" {
+				for _, want := range []string{c.problem, "unset under [env] in niwa's own config.toml leaves out single keys"} {
+					if !strings.Contains(out, want) {
+						t.Errorf("printed %q, want it to say %q", out, want)
+					}
+				}
+				for _, secret := range []string{"someone", "fake-password", "fake-token"} {
+					if strings.Contains(out+reason, secret) {
+						t.Errorf("printed a source's sign-in: %q", out+reason)
+					}
 				}
 				assertNotStarted(t, names)
 			}
 		})
+	}
+}
+
+// A workspace made with a plain niwa init has no source anywhere, so its key
+// may be missing with nothing in the machine's config about it.
+func TestRemovalGateRunsInAWorkspaceMadeLocally(t *testing.T) {
+	resetInitFlags(t)
+	t.Setenv("HOME", t.TempDir())
+	probeRegistry(t, "")
+	root := canonicalTempDir(t)
+	t.Chdir(root)
+	cmd := &cobra.Command{}
+	cmd.SetContext(t.Context())
+	cmd.SetOut(io.Discard)
+	cmd.SetErr(io.Discard)
+	if err := runInit(cmd, nil); err != nil {
+		t.Fatal(err)
+	}
+	// What the first niwa create or apply adds.
+	configDir := filepath.Join(root, config.ConfigDir)
+	configPath := filepath.Join(configDir, config.ConfigFile)
+	loaded, err := config.Load(configPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := updateRegistry(configPath, configDir, loaded.Config.Workspace.Name); err != nil {
+		t.Fatal(err)
+	}
+	appendConfigText(t, root, absentDecls)
+	body, _ := namesGate(t, `optional_secrets = ["SPARE_KEY"]`)
+	appendBeforeRemoveConfig(t, root, body)
+	if allowed, reason, out := askGate(t, root); !allowed {
+		t.Errorf("the path was kept: %s\n%s", reason, out)
 	}
 }
 

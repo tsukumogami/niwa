@@ -3117,8 +3117,16 @@ Anything niwa can't be sure of is the second kind. That includes:
 - a workspace niwa's `config.toml` has no entry for. `niwa init` adds one, so
   its absence usually means the command runs with another `XDG_CONFIG_HOME` than
   the shell the workspace was set up in. An entry of the same name for another
-  directory, or with another source than the workspace config was fetched from,
-  counts as none.
+  directory counts as none;
+- a source that may be another workspace's. niwa looks for the overlay by the
+  source `config.toml` holds for the workspace, and a workspace of the same name
+  can have left its own there. So that source has to be the repository the config
+  says it was fetched from, whether it is written as `git@`, https or `org/repo`.
+  Two spellings niwa derives different overlays from, such as `ssh://` and https,
+  don't count as one, and the warning shows both. A config with no such record
+  passes only when it was made on this machine: it is no git repository, and
+  neither `config.toml` nor the workspace's state names a source or an overlay. A
+  workspace set up with `--no-overlay` skips this check.
 
 A vault that doesn't answer matters only for the names a layer refers to it. A
 name nothing refers to it is still one this machine gives no value.
@@ -3157,12 +3165,11 @@ lists is asked by each.
 `on_reap` runs without a missing name from either list, whatever the reason. A
 name on its `optional_secrets` only gets the wording above.
 
-Versions of niwa from before `optional_secrets`, v0.69.0 among them, don't know
-the list. They warn about an unknown config field (`unknown config field:
-session.before_remove.optional_secrets`), the rest of the table still works, and
-the command runs without the key even on a machine that has its value. So move a
-key from `secrets` to `optional_secrets` only once every machine that removes
-instances has a version that knows the list.
+niwa v0.70.0 and earlier don't know the list. They warn about it (`unknown
+config field: session.before_remove.optional_secrets`), the rest of the table
+still works, and the command runs without the key even on a machine that has its
+value. So move a key from `secrets` to `optional_secrets` only once every machine
+that removes instances has a version that knows the list.
 
 **Limits.** The values are workspace secrets handed to a command the workspace
 configuration installs, with that command's trust. niwa keeps them out of its
