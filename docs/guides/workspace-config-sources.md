@@ -230,8 +230,8 @@ swap:
    before anything else, so local files in it are carried as usual.
    If `.niwa/` is there without a `workspace.toml` and any
    `.niwa.prev/` is beside it, the refresh stops, changes neither and
-   names both. Commands that look for the workspace's configuration
-   there stop with the same message when `.niwa.prev/` has a
+   names both. Most commands that look for the workspace's
+   configuration there stop too when `.niwa.prev/` has a
    `workspace.toml`. Compare what the two folders hold before moving
    anything, then decide which one to keep.
    Otherwise a stale `.niwa.next/` or `.niwa.prev/` from an

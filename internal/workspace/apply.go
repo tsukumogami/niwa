@@ -298,7 +298,7 @@ type Applier struct {
 	syncMarketplaces func(ctx context.Context, workspaceRoot string, marketplaces []managedMarketplace) []string
 
 	// saveState persists the instance state at the end of Create and Apply.
-	// Nil means SaveState. Tests set it to inject a failure after every
+	// Nil means SaveStateInPlace. Tests set it to inject a failure after every
 	// other step, including the Claude trust write, has run.
 	saveState func(dir string, state *InstanceState) error
 
@@ -3728,7 +3728,7 @@ func saveWorkspaceRootDisclosures(workspaceRoot string, newNotices []string) {
 // filepath.Dir(instanceRoot) escapes the actual workspace (e.g.,
 // instanceRoot=/tmp/myws → workspaceRoot=/tmp). In those layouts
 // the per-instance state file IS the workspace root state file —
-// disclosures get carried by the instance SaveState. We detect
+// disclosures get carried by the instance's own save. We detect
 // the layout by checking for the workspace.toml that init writes:
 // multi-instance has it at workspaceRoot/.niwa/, single-instance
 // does not.

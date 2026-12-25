@@ -61,7 +61,11 @@ func RestoreInterruptedSwap(dir string) (bool, error) {
 // can't read included.
 //
 // A swap in another process passes through states that can look like this one,
-// so a caller that acts on the answer holds the directory's snapshot lock.
+// so the refresh and discovery hold the directory's snapshot lock when they ask.
+// Two callers in internal/workspace ask without it, since a wrong answer there
+// changes nothing: ValidateInstanceDir accepts no directory a swap runs in,
+// with or without this error, and ClassifyCwd asks only once Discover has
+// already failed with ErrConfigAside.
 func ConfigAsideError(configDir string) error {
 	if _, err := os.Lstat(configDir); err != nil {
 		return nil
