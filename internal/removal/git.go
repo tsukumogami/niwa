@@ -667,8 +667,9 @@ func (e *Env) ScanRemoteReads() *workspace.RemoteReadCache {
 // repository but the store, against the URL in the repository's own
 // remote.<name>.url, with the network settings, under the network timeout
 // and the store's size cap. What the workspace's mirror of the repository
-// holds is copied from there instead of fetched (seededStore). Nothing is
-// written into the repository at dir. Each id must arrive as a commit. It
+// holds is copied from there instead of fetched (seededStore), so the store
+// can hold more than ids reach, and a commit being in it proves nothing about
+// the remote. Nothing is written into the repository at dir. Each id must arrive as a commit. It
 // returns the store's objects directory, which the scan's later calls in
 // that repository may name in GIT_ALTERNATE_OBJECT_DIRECTORIES; ScanCommand
 // admits it there and checks the store again each time. Any failure is an

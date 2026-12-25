@@ -144,7 +144,9 @@ fails that too counts as unreachable.
 Before niwa removes an instance, it checks that every commit in its clones is
 safe on the remote, and for that it needs the remote's history. It copies that
 history from the workspace's mirror into a scratch store and fetches only what
-the mirror lacks, most often the last few commits. The mirror is only read.
+the mirror lacks, most often the last few commits. The mirror is only read. With
+a git older than 2.25, niwa doesn't use the mirror here and fetches the whole
+history.
 
 The mirror saves the download and answers nothing. The remote is still asked for
 its refs each time, and a commit counts as safe only when one of the commits the

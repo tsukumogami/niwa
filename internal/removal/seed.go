@@ -53,8 +53,9 @@ var seedLocalLimit = 8 * time.Second
 // another round trip before the remote starts to send.
 const seedGround = 16
 
-// errNoSeed is a mirror that has nothing to give: none for the repository, or
-// one that holds nothing of what is asked.
+// errNoSeed is a mirror that holds nothing of what is asked and has no default
+// branch to give either. A repository with no mirror never gets this far:
+// seededStore stops before it.
 var errNoSeed = errors.New("the mirror holds nothing asked for")
 
 // localBudget is what is left of a seedLocalLimit. A unit's repositories are
@@ -156,7 +157,9 @@ func (e *Env) seededStore(ctx context.Context, prefix string, parts []fetchPart,
 // found by the repository's name in url, which another owner's repository may
 // share. Its ids are then not in the mirror, which looks the same as a mirror
 // that is behind: the mirror's default branch is copied for nothing, and the
-// ids are fetched whole.
+// ids are fetched whole. A repository the workspace's config gives another name
+// than its URL has its mirror under that name, so it isn't found here and
+// everything is fetched, as without a mirror.
 func (e *Env) mirrorOf(url string) string {
 	name := strings.TrimSuffix(strings.TrimRight(url, "/"), ".git")
 	name = name[strings.LastIndexAny(name, "/:")+1:]

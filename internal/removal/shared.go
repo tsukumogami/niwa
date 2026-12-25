@@ -34,7 +34,10 @@ import (
 // the kept stores with its scratch directory.
 //
 // Both kinds are filled from the workspace's mirror first, where there is
-// one, and fetch only what it lacks (seed.go).
+// one, and fetch only what it lacks (seed.go). A store filled that way can
+// hold more than the ids asked for reach: the mirror's own default branch,
+// even a version of it the remote has replaced. So a commit being in a store
+// never proves it is on a remote; only what the asked ids reach counts.
 
 // sharedStore is one kept store and what it held after its fetch.
 type sharedStore struct {
@@ -121,8 +124,8 @@ func (sh *sharedStore) reuse() *store {
 }
 
 // ancestryStore returns a store holding the commits of every ref each answer
-// listed, fetched from that answer's URL: the pass's kept one when an earlier
-// unit fetched the same, else a new one. done releases it: nothing for a
+// listed, from the workspace's mirror and that answer's URL: the pass's kept
+// one when an earlier unit asked for the same, else a new one. done releases it: nothing for a
 // kept store, its removal for one whose fetch failed in part. failed is set,
 // with the reason in errs, when the store can't be used at all.
 func (e *Env) ancestryStore(ctx context.Context, answers []proofAnswer) (st *store, done func(), errs []string, failed bool) {

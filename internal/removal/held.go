@@ -427,9 +427,12 @@ func (e *Env) heldInStore(ctx context.Context, t repoTarget, o callOpts, answers
 	}
 	// The ancestry store holds no trees, and merge-tree needs them, so the
 	// merge by content runs in a second store that holds each default
-	// branch's whole history and nothing else: the only history merge-tree
-	// reads besides the unit's own commits, which packInto brings in. It is
-	// fetched only now, when some commit is left that ancestry didn't hold,
+	// branch's whole history, and the unit's own commits once packInto has
+	// brought them in. A store filled from a mirror that was behind also has
+	// the mirror's own default branch, history the remote may have replaced
+	// since, so being in the store proves nothing: a commit is held only by
+	// merging into one of defaults, which the remote named in this pass. It is
+	// filled only now, when some commit is left that ancestry didn't hold,
 	// or is the pass's kept one, put back after this unit's use (shared.go).
 	wants := make([][]string, len(answers))
 	for i, a := range answers {
