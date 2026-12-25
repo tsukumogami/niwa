@@ -173,13 +173,28 @@ func TestCleanRemovedFilesKeepsWhatLiesOutside(t *testing.T) {
 	}
 }
 
+// The files niwa still writes in such a repository aren't named, whichever
+// spelling they are recorded under.
+func TestCleanRemovedFilesSaysNothingOfAWrittenFileOutside(t *testing.T) {
+	f := newCleanFixture(t)
+	theirs := filepath.Join(f.base, "elsewhere", "app")
+	writeLinkedFile(t, filepath.Join(theirs, "kept.local"), "new\n")
+	linkTo(t, theirs, filepath.Join(f.instance, "tools", "app"))
+	kept := filepath.Join("tools", "app", "kept.local")
+	result := &pipelineResult{managedFiles: managed(filepath.Join(f.instance, kept))}
+	if out := f.clean(f.instance, result, filepath.Join(f.link, kept)); out != "" {
+		t.Errorf("printed %q, want nothing", out)
+	}
+	wantThere(t, filepath.Join(theirs, "kept.local"))
+}
+
 // What niwa can't follow it doesn't delete: it names the path and the reason,
 // and keeps the record, so that a later run can decide.
 func TestCleanRemovedFilesKeepsWhatItCantFollow(t *testing.T) {
 	for _, tc := range []struct {
 		name string
-		// break makes the recorded path one niwa can't follow, and returns
-		// what makes it one it can.
+		// breakIt makes the recorded path one niwa can't follow, and returns
+		// what undoes that.
 		breakIt func(t *testing.T, f *cleanFixture) func()
 	}{
 		{"a link that leads nowhere", func(t *testing.T, f *cleanFixture) func() {
