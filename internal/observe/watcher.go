@@ -1109,8 +1109,9 @@ func (w *Watcher) renameSession(from, to string) {
 // then is the table's last row act, which starts the act and writes no line
 // until its outcome is drained. Where that act was refused before it stopped
 // or woke anything, the row starts no act and writes no line until RefusedWait
-// has passed; mode-changed, a dialog's case-changed and disarmed start no such
-// wait (settleAct). wakeWaits says that of a wake the session is owed.
+// has passed; mode-changed, case-changed and disarmed start no such wait
+// (settleAct). wakeWaits says that of a wake the session is owed, which waits
+// after mode-changed and case-changed too.
 func (w *Watcher) decide(m Marker, class Class, endedFree, question bool, callID string, host **hostHistory, canAct bool, now time.Time) (lines []DecisionLine, wakeWaits bool) {
 	if w.actor.holds(m.SessionID) {
 		return nil, false

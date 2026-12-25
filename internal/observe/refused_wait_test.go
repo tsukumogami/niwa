@@ -256,46 +256,19 @@ func TestADisarmedActStartsNoWait(t *testing.T) {
 	h.wantActs(t, armAt, clock.now())
 }
 
-// refusedWake is an armed host's act that stops its session and can't wake
-// it, and whose tries at the owed wake are then refused for why.
-func refusedWake(why DecisionReason) func(UnstickRequest) UnstickResult {
-	return func(req UnstickRequest) UnstickResult {
-		if !req.Finish {
-			return UnstickResult{State: OutcomeStateUnknown, Stopped: true, StoppedAt: armAt.Add(time.Minute), TurnID: "turn-1"}
-		}
-		return UnstickResult{State: string(why), Reason: string(why)}
-	}
-}
-
-// TestAnOwedWakeRefusedForItsModeIsDecidedAgainAtOnce has a try at an owed
-// wake refused because the mode turned auto later than the pass read. The
-// pass asks for the mode itself, so the wake stays owed with no wait, and the
-// try stays counted, so the hourly limit bounds a mode that keeps changing.
-func TestAnOwedWakeRefusedForItsModeIsDecidedAgainAtOnce(t *testing.T) {
-	h, clock := newPassHarness(t, refusedWake(WhyModeChanged))
-	stopped := clock.now()
-	pass(t, h.w)
-	h.waitAct(t)
-	h.stop()
-	clock.add(passEvery)
-	first := clock.now()
-	h.actAndSettle(t, clock)
-	h.waitAct(t)
-	h.wantRequests(t, "on the pass that settled the refusal", 3)
-	h.wantActs(t, armAt, stopped, first, clock.now())
-	if pw := h.state(t).PendingWake; pw == nil || !pw.RefusedAt.IsZero() {
-		t.Fatalf("pending wake = %+v, want it owed with no refusal noted", pw)
-	}
-}
-
 // TestARefusedOwedWakeWaits has the wake a stopped session is owed refused,
-// for case-changed too, since a pass reads no case for an owed wake. The wake
-// stays owed, only the stop's act stays counted, and neither the wake nor the
-// stop writes a line until the wake is tried again.
+// for mode-changed and case-changed too, unlike a dialog's act. The wake stays
+// owed, only the stop's act stays counted, and neither the wake nor the stop
+// writes a line until the wake is tried again.
 func TestARefusedOwedWakeWaits(t *testing.T) {
-	for _, why := range []DecisionReason{WhyNoAuthority, WhyCaseChanged, "open-elsewhere"} {
+	for _, why := range []DecisionReason{WhyNoAuthority, WhyModeChanged, WhyCaseChanged, "open-elsewhere"} {
 		t.Run(string(why), func(t *testing.T) {
-			h, clock := newPassHarness(t, refusedWake(why))
+			h, clock := newPassHarness(t, func(req UnstickRequest) UnstickResult {
+				if !req.Finish {
+					return UnstickResult{State: OutcomeStateUnknown, Stopped: true, StoppedAt: armAt.Add(time.Minute), TurnID: "turn-1"}
+				}
+				return UnstickResult{State: string(why), Reason: string(why)}
+			})
 			stopped := clock.now()
 			pass(t, h.w)
 			h.waitAct(t)

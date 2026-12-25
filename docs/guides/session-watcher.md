@@ -1068,7 +1068,7 @@ own state word instead of a word listed here.
 | `blocking-need` | `leave` | the workspace configures a `needs` read, and the dialog asks a need the read marks blocking: a blocking need's `[need <identity>]` tag is in the input of a pending question-tool call, or the session stands on a permission prompt while a blocking need of the permission-prompt kind is open; the line carries `case: blocking` |
 | `attempts-used` | `leave` | the session's attempt count has reached 3; on a stopped or stalled session's line that is the count of bring-backs for the same cause whose wake was sent, or may have been, since a turn last ended normally |
 | `daily-limit` | `leave` | the observer sent the session 6 wakes in the last 24 hours, one sent and not confirmed and an act still in flight each counting as one, whatever its attempt count reset to |
-| `host-limit` | `leave` | the host began 12 acts in the last hour, across every session; an act refused before it stopped or woke anything isn't counted, unless it was refused for `mode-changed`, or a dialog's act for `case-changed` |
+| `host-limit` | `leave` | the host began 12 acts in the last hour, across every session; an act refused before it stopped or woke anything isn't counted, unless a dialog's act was refused for `mode-changed` or `case-changed` |
 | `person-active` | `leave` | a person was active in the session within the last 30 minutes |
 | `unattributed-active` | `leave` | the session had an unattributed turn within the last 30 minutes: a human-labelled turn niwa can give to neither a person nor a program, so it is left alone as a person's would be |
 | `too-soon` | `leave` | the dialog has stood less than 10 minutes since the pass that first saw it, or, where a workspace `mode` command has `final_say`, since the session last turned auto (the answer's `since`, or niwa's own record's time when niwa's record decides), whichever is later. On a stopped session's line, its process died and this is the first pass in a row that finds it dead: the runner may be about to start it again itself |
@@ -1087,7 +1087,7 @@ own state word instead of a word listed here.
 | `answer-timeout` | `cant-tell` | a workspace answering command ran past its time limit and was killed with its process group, or the time left in the pass or act couldn't fit it (detail `pass budget spent`); the session is left as it is, and a skipped ask goes first on the next pass |
 | `answer-undecided` | `cant-tell` | a workspace answering command answered `undecided`; the session is left as it is |
 | `answer-unreadable` | `cant-tell` | a workspace answering command's answer couldn't be read: not one JSON object, over 64 KiB, an answer word the question doesn't take, a `session_id`, `call_id` or `question` that doesn't echo the request, a `leave` with no reason, or, from a `mode` command with `final_say`, an `auto` with no valid `since` |
-| `mode-changed` | `cant-tell` | an act's re-check asked the workspace's `mode` command (with `final_say`) again and its answer says the session turned auto later than the pass that decided the act read: the mode changed between the decision and the act, so the act is refused before the stop or the wake, and the next pass decides again from the new time |
+| `mode-changed` | `cant-tell` | an act's re-check asked the workspace's `mode` command (with `final_say`) again and its answer says the session turned auto later than the pass that decided the act read: the mode changed between the decision and the act, so the act is refused before the stop or the wake, and the next pass decides again. An act that only finishes a wake the session was already owed is tried again no sooner than 10 minutes later instead |
 | `case-changed` | `cant-tell` | an act's re-check read the workspace's `needs` read and the dialog's pending calls again, and the dialog's case is no longer the one the pass that decided the act saw: the act is refused before the stop or the wake and the next pass decides again |
 | `answers-config-unreadable` | `cant-tell` | the workspace's `.niwa/workspace.toml` exists but couldn't be read or parsed, so its `[session.answers]` couldn't be; no command starts |
 | `lineage-unreadable` | `cant-tell` | an idle worker's dispatch lineage couldn't be read, so its parent couldn't be named |
@@ -1520,12 +1520,14 @@ writes the act's decision line:
   job entry. A try refused with no wake sent waits the same 10 minutes before
   the next one and doesn't count toward the host's 12 acts an hour. Meanwhile
   a pass writes no line while the table says `act`, and its usual line once
-  the table says anything else. `mode-changed` differs here as it does for a
-  dialog: the next pass asks the mode command again and decides from its
-  answer, and the try does count. `disarmed` starts no wait here either. A
-  session that went on, finished, is gone, or whose wake is a day old has its
-  pending wake dropped with a `cant-tell` line, reason `wake-stale`, and is
-  left for a person. A session somebody stopped with `niwa stop` in the
+  the table says anything else. `mode-changed` and `case-changed` are no
+  exception here, as they are for a dialog. After `mode-changed` the next pass
+  still asks the mode command again and decides from the new `since`; the wake
+  is tried again once both waits are over, 10 minutes from the refusal and 10
+  from that `since`. `disarmed` starts no wait here either. A session that
+  went on, finished, is gone, or whose wake is a day old has its pending wake
+  dropped with a `cant-tell` line, reason `wake-stale`, and is left for a
+  person. A session somebody stopped with `niwa stop` in the
   meantime has it dropped too, with a `leave` line, reason
   `stopped-on-purpose`, or a `cant-tell` line, reason `release-unknown` or
   `stop-note-unreadable`, and stays down ([niwa stop](#what-a-niwa-stop-holds)).

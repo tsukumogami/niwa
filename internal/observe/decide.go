@@ -205,14 +205,14 @@ const (
 	DailyWindow = 24 * time.Hour
 	// HostActs is the most acts a host begins in HostWindow, across every
 	// session. An act refused before it stopped or woke anything doesn't
-	// count, unless the next pass decides again at once: mode-changed, or a
-	// dialog's case-changed (settleAct).
+	// count, unless it was a dialog's act and the refusal mode-changed or
+	// case-changed (settleAct).
 	HostActs   = 12
 	HostWindow = time.Hour
 	// RefusedWait is how long the dialog, or the owed wake, of an act that was
 	// refused before it stopped or woke anything waits before it is tried
-	// again. mode-changed, a dialog's case-changed and disarmed start no wait
-	// (settleAct).
+	// again. A dialog's mode-changed and case-changed, and disarmed, start no
+	// wait (settleAct).
 	RefusedWait = 10 * time.Minute
 )
 
@@ -432,7 +432,7 @@ var decisionReasons = []decisionReasonRow{
 	{WhyBlockingNeed, DecisionLeave, "the workspace configures a `needs` read, and the dialog asks a need the read marks blocking: a blocking need's `[need <identity>]` tag is in the input of a pending question-tool call, or the session stands on a permission prompt while a blocking need of the permission-prompt kind is open; the line carries `case: blocking`"},
 	{WhyAttemptsUsed, DecisionLeave, "the session's attempt count has reached 3; on a stopped or stalled session's line that is the count of bring-backs for the same cause whose wake was sent, or may have been, since a turn last ended normally"},
 	{WhyDailyLimit, DecisionLeave, "the observer sent the session 6 wakes in the last 24 hours, one sent and not confirmed and an act still in flight each counting as one, whatever its attempt count reset to"},
-	{WhyHostLimit, DecisionLeave, "the host began 12 acts in the last hour, across every session; an act refused before it stopped or woke anything isn't counted, unless it was refused for `mode-changed`, or a dialog's act for `case-changed`"},
+	{WhyHostLimit, DecisionLeave, "the host began 12 acts in the last hour, across every session; an act refused before it stopped or woke anything isn't counted, unless a dialog's act was refused for `mode-changed` or `case-changed`"},
 	{WhyPersonActive, DecisionLeave, "a person was active in the session within the last 30 minutes"},
 	{WhyUnattributedActive, DecisionLeave, "the session had an unattributed turn within the last 30 minutes: a human-labelled turn niwa can give to neither a person nor a program, so it is left alone as a person's would be"},
 	{WhyTooSoon, DecisionLeave, "the dialog has stood less than 10 minutes since the pass that first saw it, or, where a workspace `mode` command has `final_say`, since the session last turned auto (the answer's `since`, or niwa's own record's time when niwa's record decides), whichever is later. On a stopped session's line, its process died and this is the first pass in a row that finds it dead: the runner may be about to start it again itself"},
@@ -451,7 +451,7 @@ var decisionReasons = []decisionReasonRow{
 	{WhyAnswerTimeout, DecisionCantTell, "a workspace answering command ran past its time limit and was killed with its process group, or the time left in the pass or act couldn't fit it (detail `pass budget spent`); the session is left as it is, and a skipped ask goes first on the next pass"},
 	{WhyAnswerUndecided, DecisionCantTell, "a workspace answering command answered `undecided`; the session is left as it is"},
 	{WhyAnswerUnreadable, DecisionCantTell, "a workspace answering command's answer couldn't be read: not one JSON object, over 64 KiB, an answer word the question doesn't take, a `session_id`, `call_id` or `question` that doesn't echo the request, a `leave` with no reason, or, from a `mode` command with `final_say`, an `auto` with no valid `since`"},
-	{WhyModeChanged, DecisionCantTell, "an act's re-check asked the workspace's `mode` command (with `final_say`) again and its answer says the session turned auto later than the pass that decided the act read: the mode changed between the decision and the act, so the act is refused before the stop or the wake, and the next pass decides again from the new time"},
+	{WhyModeChanged, DecisionCantTell, "an act's re-check asked the workspace's `mode` command (with `final_say`) again and its answer says the session turned auto later than the pass that decided the act read: the mode changed between the decision and the act, so the act is refused before the stop or the wake, and the next pass decides again. An act that only finishes a wake the session was already owed is tried again no sooner than 10 minutes later instead"},
 	{WhyCaseChanged, DecisionCantTell, "an act's re-check read the workspace's `needs` read and the dialog's pending calls again, and the dialog's case is no longer the one the pass that decided the act saw: the act is refused before the stop or the wake and the next pass decides again"},
 	{WhyAnswersConfigUnreadable, DecisionCantTell, "the workspace's `.niwa/workspace.toml` exists but couldn't be read or parsed, so its `[session.answers]` couldn't be; no command starts"},
 	{WhyLineageUnreadable, DecisionCantTell, "an idle worker's dispatch lineage couldn't be read, so its parent couldn't be named"},

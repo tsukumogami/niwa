@@ -34,11 +34,13 @@ type owedAskFixture struct {
 	slow bool
 	// settled is set once the line of the stop itself was read.
 	settled bool
+	// slowWoken gets the act on slowTestSession, whose wake is delivered.
+	slowWoken chan observe.UnstickRequest
 }
 
 func newOwedAskFixture(t *testing.T) *owedAskFixture {
 	t.Helper()
-	f := &owedAskFixture{owedWakeFixture: newOwedWakeFixture(t)}
+	f := &owedAskFixture{owedWakeFixture: newOwedWakeFixture(t), slowWoken: make(chan observe.UnstickRequest, 1)}
 	log := filepath.Join(f.home, "daemon.log")
 	var body strings.Builder
 	for _, id := range []string{answerTestSession, slowTestSession} {
@@ -61,6 +63,10 @@ func newOwedAskFixture(t *testing.T) *owedAskFixture {
 	}
 	cfg.WakeLedgered = func(observe.Marker, time.Time, time.Time) (bool, bool) { return true, true }
 	cfg.Unstick = func(ctx context.Context, m observe.Marker, req observe.UnstickRequest) observe.UnstickResult {
+		if m.SessionID == slowTestSession {
+			f.slowWoken <- req
+			return observe.UnstickResult{State: observe.OutcomeDelivered, Sent: true}
+		}
 		if req.Finish && f.recheck != nil {
 			f.recheck()
 		}
@@ -81,6 +87,27 @@ func newOwedWake(t *testing.T) *owedAskFixture {
 	f.stopUnwoken(t)
 	f.asked(t)
 	return f
+}
+
+// oweSlow has slowTestSession stopped a minute ago and owed its wake too.
+func (f *owedAskFixture) oweSlow(t *testing.T) {
+	t.Helper()
+	m := observe.Marker{SessionID: slowTestSession, DispatchID: "d-slow-test", WorkspaceRoot: f.root, Instance: f.inst, DispatchedAt: f.now.Add(-time.Hour)}
+	if err := observe.WriteMarker(hostdir.ObserverWatchedDir(f.home), m); err != nil {
+		t.Fatal(err)
+	}
+	st := observe.UnstickState{Updated: f.now, PendingWake: &observe.PendingWake{StoppedAt: f.now.Add(-time.Minute), TurnID: "turn-9", Class: observe.ClassQuestionDialog}}
+	if err := observe.WriteUnstickState(f.home, slowTestSession, st); err != nil {
+		t.Fatal(err)
+	}
+	transcript, err := os.ReadFile(sessionattach.TranscriptPath(f.home, f.inst, answerTestSession))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(sessionattach.TranscriptPath(f.home, f.inst, slowTestSession), transcript, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	f.slow = true
 }
 
 func (f *owedAskFixture) List(ctx context.Context) (runner.Listing, error) {
@@ -224,6 +251,45 @@ func TestOwedWakeRefusedAtTheRecheckIsDecidedFromTheNewTime(t *testing.T) {
 	}
 }
 
+// A command that always answers "auto since 15 minutes ago" lets every pass
+// try the wake, and gives every act a later since than its pass read. The
+// wake is then tried at most once in 10 minutes and none of the tries counts
+// toward the host's hour, so another session's wake still goes out.
+func TestOwedWakeOfASlidingSinceLeavesTheHostItsActs(t *testing.T) {
+	f := newOwedWake(t)
+	before := hostActs(t, f.home)
+	f.recheck = func() { f.setExtra(t, "mode", autoFrom(f.now.Add(-15*time.Minute+time.Second))) }
+	var at []time.Time
+	for range 25 {
+		f.setExtra(t, "mode", autoFrom(f.now.Add(-15*time.Minute)))
+		now, tried := f.now, len(f.tries)
+		f.said(t, 2*time.Minute)
+		for range f.tries[tried:] {
+			at = append(at, now)
+		}
+	}
+	if len(at) != 5 || f.woken {
+		t.Errorf("tried at %v, woken %v; want 5 refused tries in 50 minutes", at, f.woken)
+	}
+	for i := 1; i < len(at); i++ {
+		if at[i].Sub(at[i-1]) < observe.RefusedWait {
+			t.Errorf("tried at %v and again at %v, less than %v later", at[i-1], at[i], observe.RefusedWait)
+		}
+	}
+	if after := hostActs(t, f.home); len(before) != 1 || !slices.Equal(after, before) {
+		t.Errorf("the host's acts went from %v to %v; want none of the tries counted", before, after)
+	}
+
+	f.oweSlow(t)
+	f.setExtra(t, "mode", autoFrom(f.now.Add(-15*time.Minute)))
+	f.said(t, 0)
+	select {
+	case <-f.slowWoken:
+	case <-time.After(5 * time.Second):
+		t.Errorf("the other session's wake wasn't sent: %v", f.linesFor(t, slowTestSession))
+	}
+}
+
 // The pass and the act ask the command about an owed wake in the same words:
 // the kind of the dialog the stop was for, no call and no first-seen time.
 func TestOwedWakeIsAskedAboutInTheActsWords(t *testing.T) {
@@ -317,22 +383,7 @@ func TestASlowAnswerOnAnOwedWakeLetsTheOthersGoFirstNext(t *testing.T) {
 	// time from then on.
 	addSlow := func(t *testing.T, f *owedAskFixture) {
 		t.Helper()
-		m := observe.Marker{SessionID: slowTestSession, DispatchID: "d-slow-test", WorkspaceRoot: f.root, Instance: f.inst, DispatchedAt: f.now.Add(-time.Hour)}
-		if err := observe.WriteMarker(hostdir.ObserverWatchedDir(f.home), m); err != nil {
-			t.Fatal(err)
-		}
-		st := observe.UnstickState{Updated: f.now, PendingWake: &observe.PendingWake{StoppedAt: f.now.Add(-time.Minute), TurnID: "turn-9", Class: observe.ClassQuestionDialog}}
-		if err := observe.WriteUnstickState(f.home, slowTestSession, st); err != nil {
-			t.Fatal(err)
-		}
-		transcript, err := os.ReadFile(sessionattach.TranscriptPath(f.home, f.inst, answerTestSession))
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(sessionattach.TranscriptPath(f.home, f.inst, slowTestSession), transcript, 0o600); err != nil {
-			t.Fatal(err)
-		}
-		f.slow = true
+		f.oweSlow(t)
 		// The second session reads interactive, so nothing is sent to it.
 		// Its answer is in the script, since an act asks while a pass does.
 		cmd := f.script(t, "slow.sh", "if [ \"$NIWA_SESSION_ID\" = "+slowTestSession+" ]; then\n"+modeAnswerScript(`"answer":"interactive"`)+"exit\nfi\n"+wordScript)
