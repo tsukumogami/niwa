@@ -57,6 +57,9 @@ const (
 	// value: the personal config, which would then win over any other, or the
 	// workspace overlay, for a name no other layer has.
 	CauseSecretUnreadable MissingSecretCause = "a configuration layer that may give the value could not be read; repair it first"
+	// CauseSecretChanged: the workspace's configuration isn't the one the command
+	// was loaded from any more, so its values may not belong together.
+	CauseSecretChanged MissingSecretCause = "it changed while niwa looked at it; the next run goes by what it says then"
 	// CauseSecretNoOverlayCopy: the workspace may have an overlay, and this machine
 	// has no copy of it (see errNoOverlayCopy). The reason of a kept path has to
 	// say so itself: the warning that explains it is cut when it gets long.

@@ -1,6 +1,7 @@
 package workspace
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -38,11 +39,17 @@ type HookSecretsRequest struct {
 	// gives them no value (optional_secrets). They resolve beside Names, never
 	// before them, so they take no time or answer from a required name.
 	Optional []string
+	// Settings are the names of the command's env list. For these the result's
+	// Settings says what the configuration gives a session.
+	Settings []string
 	// Config is the workspace config as config.Load returns it, unresolved.
 	Config *config.WorkspaceConfig
 	// WorkspaceRoot is the directory holding .niwa/workspace.toml. Its state
 	// file, when it has one, says whether a workspace overlay is in use.
 	WorkspaceRoot string
+	// Choices is that state as RecordedChoices read it, for a caller that has
+	// already gone by it, such as for GlobalConfigDir. nil reads it here.
+	Choices *InstanceState
 	// ConfigSourceURL is the workspace's registered config source, for the
 	// convention overlay. Empty means none is looked for.
 	ConfigSourceURL string
@@ -62,11 +69,12 @@ type HookSecretsRequest struct {
 	// returns nil. It is asked last. An optional name no layer names isn't
 	// Absent when it gives a reason but Missing.
 	Unseen func() error
-	// MachineEnv is the host-local env layer of niwa's own config.toml. Only
-	// optional names go by it: [env] unset leaves one out. nil means none.
+	// MachineEnv is the host-local env layer of niwa's own config.toml. The
+	// settings go by it as a session's do, and of the secrets only optional
+	// names: [env] unset leaves one out. nil means none.
 	MachineEnv *config.HostEnvLayer
 	// MachineErr is why niwa's own config.toml couldn't be read. No optional
-	// name gets a value then.
+	// name and no setting gets a value then.
 	MachineErr error
 	// Timeout bounds the whole resolution; zero means
 	// DefaultHookSecretsTimeout.
@@ -76,6 +84,90 @@ type HookSecretsRequest struct {
 	// SkipCredentialSync leaves the personal credential-sync provider closed,
 	// for tests whose stand-in providers take no machine-identity token.
 	SkipCredentialSync bool
+
+	// layers, when set, stands for the personal config and the overlay, which
+	// are then not read.
+	layers *hookLayers
+}
+
+// hookLayers are the layers beside the workspace config, whole, as they stand on
+// this machine.
+type hookLayers struct {
+	// personal and overlay are nil where there is none.
+	personal *config.GlobalConfigOverride
+	overlay  *config.WorkspaceOverlay
+	// overlayErr is why the overlay couldn't be read. It only fills gaps, so a
+	// name the workspace config has keeps its value.
+	overlayErr error
+}
+
+// overlayErrLayer is the layer overlayErr is about: the overlay, or the workspace
+// config when which overlay is used couldn't be told.
+func (l *hookLayers) overlayErrLayer() string {
+	return cmp.Or(layerOf(l.overlayErr), LayerOverlay)
+}
+
+// RecordedChoices is the state of the workspace at root, which says whether it uses
+// a personal config and which overlay, and is empty for one that never recorded
+// any. The caller has loaded the workspace's config, so a state that isn't there
+// beside a config that is gone too isn't a workspace without choices: its .niwa was
+// taken away meanwhile, and that is an error. An apply swaps that directory in two
+// steps, so a missing state is read again once the config is seen to be there.
+func RecordedChoices(root string) (*InstanceState, error) {
+	for range 2 {
+		state, err := LoadState(root)
+		if err == nil {
+			return state, nil
+		}
+		if !errors.Is(err, os.ErrNotExist) {
+			return nil, InLayer(LayerWorkspace, fmt.Errorf("reading the workspace's state: %w", config.PathLast(err)))
+		}
+		if _, err := os.Stat(filepath.Join(root, config.ConfigDir, config.ConfigFile)); err != nil {
+			return nil, InLayer(LayerWorkspace, fmt.Errorf("the workspace's configuration was there and is not any more: %w", config.PathLast(err)))
+		}
+	}
+	return &InstanceState{}, nil
+}
+
+// readHookLayers reads the personal config and the overlay. The error is a
+// personal config that can't be read or looked for: it may give any name a value
+// that wins.
+func readHookLayers(req HookSecretsRequest) (hookLayers, error) {
+	var l hookLayers
+	if req.GlobalConfigErr != nil {
+		return l, fmt.Errorf("the personal config could not be looked for: %w", req.GlobalConfigErr)
+	}
+	if req.GlobalConfigDir != "" {
+		path := filepath.Join(req.GlobalConfigDir, GlobalConfigOverrideFile)
+		data, err := tomlread.ReadFile(path)
+		var lerr *tomlread.LimitError
+		switch {
+		case errors.As(err, &lerr):
+			return l, personalParseProblem(err)
+		case err == nil:
+			if l.personal, err = config.ParseGlobalConfigOverrideFrom(path, data); err != nil {
+				// A TOML error can quote the text it stopped at, which may be
+				// a value; report only where it is.
+				return l, personalParseProblem(err)
+			}
+		case !errors.Is(err, os.ErrNotExist):
+			return l, fmt.Errorf("the personal config could not be read: %w", config.PathLast(err))
+		}
+	}
+	if req.WorkspaceRoot != "" {
+		choices, err := req.Choices, error(nil)
+		if choices == nil {
+			choices, err = RecordedChoices(req.WorkspaceRoot)
+		}
+		if err == nil {
+			l.overlay, _, err = overlayChosen(choices, req.ConfigSourceURL)
+		}
+		if err != nil {
+			l.overlay = nil
+			l.overlayErr = fmt.Errorf("the workspace overlay could not be read: %w", config.PathLast(config.ParseProblem(overlayLayer, err)))
+		}
+	}
+	return l, nil
 }
 
 // HookSecrets is the outcome of one resolution. Values reach a command only
@@ -98,6 +190,16 @@ type HookSecrets struct {
 	// used because it couldn't be asked, in the words apply and dispatch print
 	// for it. The lines name the project, never a value.
 	Stale []string
+	// Settings is the same for the request's Settings, nil when it lists none.
+	// Its values are what the configuration gives a session, its Missing the
+	// names niwa can't tell for, and a name in neither has none. Redact covers
+	// its values too.
+	Settings *HookSecrets
+	// UnsetHelps says, in Settings, that Missing would be empty with its names
+	// under unset in [claude.env] of this machine's config. It isn't so when a
+	// layer niwa needs for every name couldn't be read, or when niwa ran out of
+	// time.
+	UnsetHelps bool
 	// causes says why each name in Missing and Absent has no value.
 	causes map[string]MissingSecretCause
 	// from is the layer each optional name in Missing has, or may have, its
@@ -138,7 +240,8 @@ func (h *HookSecrets) Env(names []string) []string {
 
 // Redact replaces with "***" every value in text that a vault or the store
 // gave, used or not, or that a name got. It replaces any length, not only the
-// fragments secret.Redactor keeps, so a short value can't slip past it.
+// fragments secret.Redactor keeps, so a short value can't slip past it, and each
+// in the forms a shell may give it (secret.PrintedForms).
 func (h *HookSecrets) Redact(text string) string {
 	if h == nil || text == "" {
 		return text
@@ -149,13 +252,13 @@ func (h *HookSecrets) Redact(text string) string {
 		if len(b) == 0 {
 			continue
 		}
-		vals = append(vals, string(b))
+		vals = append(vals, secret.PrintedForms(string(b))...)
 		// Output is redacted a line at a time, so each line of a
 		// multi-line value is replaced on its own too.
 		if strings.ContainsAny(string(b), "\r\n") {
 			for _, part := range strings.FieldsFunc(string(b), func(r rune) bool { return r == '\n' || r == '\r' }) {
 				if strings.TrimSpace(part) != "" {
-					vals = append(vals, part)
+					vals = append(vals, secret.PrintedForms(part)...)
 				}
 			}
 		}
@@ -219,12 +322,30 @@ func (h *HookSecrets) Redact(text string) string {
 // same bound. A provider that holds names of both lists is asked by each, so
 // neither a slow optional key nor one whose failure ends the reading of a layer
 // can cost a required name its value.
+//
+// So are the settings, by resolveHookSettings, which reads every layer again and
+// has its own rule for what counts: what a session gets, plain text included.
 func ResolveHookSecrets(ctx context.Context, req HookSecretsRequest) *HookSecrets {
-	names := sortedNames(req.Names)
-	optional, leftOut := splitOptional(req, names)
 	// The redactor every resolved value registers with, so a provider
 	// error that quotes a fragment of one is scrubbed before it's reported.
 	redactor := secret.NewRedactor()
+	settings := sortedNames(req.Settings)
+	if len(settings) == 0 {
+		return resolveHookLists(ctx, req, redactor)
+	}
+	setReq := req
+	setReq.Config = withOwnVault(req.Config)
+	done := make(chan *HookSecrets, 1)
+	go func() { done <- resolveHookSettings(ctx, setReq, settings, redactor) }()
+	out := resolveHookLists(ctx, req, redactor)
+	out.addSettings(<-done)
+	return out
+}
+
+// resolveHookLists is ResolveHookSecrets for the two lists of secrets.
+func resolveHookLists(ctx context.Context, req HookSecretsRequest, redactor *secret.Redactor) *HookSecrets {
+	names := sortedNames(req.Names)
+	optional, leftOut := splitOptional(req, names)
 	if len(optional) == 0 && len(leftOut) == 0 {
 		return resolveHookNames(ctx, req, names, false, redactor)
 	}
@@ -391,46 +512,30 @@ func resolveHookSecretLayers(ctx context.Context, askUntil time.Time, req HookSe
 		}
 		return hookSecretLayersResult{causes: causes, from: from}, problem
 	}
-	if req.GlobalConfigErr != nil {
-		return unreadable(fmt.Errorf("the personal config could not be looked for: %w", req.GlobalConfigErr))
-	}
-	if req.GlobalConfigDir != "" {
-		path := filepath.Join(req.GlobalConfigDir, GlobalConfigOverrideFile)
-		data, err := tomlread.ReadFile(path)
-		var lerr *tomlread.LimitError
-		switch {
-		case errors.As(err, &lerr):
-			return unreadable(personalParseProblem(err))
-		case err == nil:
-			parsed, perr := config.ParseGlobalConfigOverrideFrom(path, data)
-			if perr != nil {
-				// A TOML error can quote the text it stopped at, which may be
-				// a value; report only where it is.
-				return unreadable(personalParseProblem(perr))
-			}
-			personal = pruneGlobalOverride(parsed, req.Config.Workspace.Name, want)
-		case !errors.Is(err, os.ErrNotExist):
-			return unreadable(fmt.Errorf("the personal config could not be read: %w", config.PathLast(err)))
+	layers := req.layers
+	if layers == nil {
+		read, err := readHookLayers(req)
+		if err != nil {
+			return unreadable(err)
 		}
+		layers = &read
+	}
+	if layers.personal != nil {
+		personal = pruneGlobalOverride(layers.personal, req.Config.Workspace.Name, want)
 	}
 
 	base := pruneWorkspaceConfig(req.Config, want)
 
 	var overlayEnv *config.EnvConfig
 	var overlayVault *config.VaultRegistry
-	if req.WorkspaceRoot != "" {
-		ov, err := ResolveAuthorityOverlay(req.WorkspaceRoot, req.ConfigSourceURL)
-		if err != nil {
-			// It only fills gaps, so a name the workspace config has keeps
-			// its value.
-			overlayUnreadable = true
-			problems = append(problems, fmt.Errorf("the workspace overlay could not be read: %w", config.PathLast(config.ParseProblem(overlayLayer, err))))
-		} else if ov != nil {
-			env := pruneEnv(ov.Env, want)
-			if hasValues(env.Secrets) {
-				overlayEnv = &env
-				overlayVault = ov.Vault
-			}
+	if layers.overlayErr != nil {
+		overlayUnreadable = true
+		problems = append(problems, layers.overlayErr)
+	} else if layers.overlay != nil {
+		env := pruneEnv(layers.overlay.Env, want)
+		if hasValues(env.Secrets) {
+			overlayEnv = &env
+			overlayVault = layers.overlay.Vault
 		}
 	}
 
@@ -597,7 +702,7 @@ func resolveHookSecretLayers(ctx context.Context, askUntil time.Time, req HookSe
 		if _, _, named := decidingEntry(n, tables); !named && overlayUnreadable {
 			causes[n] = CauseSecretUnreadable
 			if optional {
-				from[n] = LayerOverlay
+				from[n] = layers.overlayErrLayer()
 			}
 		}
 		if absences != nil {
