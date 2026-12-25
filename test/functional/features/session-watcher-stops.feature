@@ -174,6 +174,32 @@ Feature: the session watcher records why a session stopped, and leaves alone one
     And no pass recorded session "e3e3e3e3-0000-4000-8000-000000000008" as gone
     And the fake runner was asked for 0 stops and no wake or resume
 
+  # niwa's records keep the first id, so niwa stop takes the session under it
+  # and leaves its note there, while the watcher follows the second. niwa stop
+  # looks for the job record under the user's own home, never $HOME, so the
+  # scenario points the test build at its home before anything runs.
+  @critical
+  Scenario: niwa stop keeps down a session the runner continued under a new id
+    Given niwa looks for Claude Code's session records under the scenario's home
+    And a fake claude for dispatch with session "e3e3e3e3-0000-4000-8000-000000000010"
+    When I run "niwa dispatch hit-the-limit --detach" from the workspace root
+    Then the exit code is 0
+    And the session watcher's log for session "e3e3e3e3-0000-4000-8000-000000000010" shows class "working" and runner "2.1.332 (Claude Code)"
+    When the runner continues session "e3e3e3e3-0000-4000-8000-000000000010" as "f7f7f7f7-0000-4000-8000-000000000010"
+    And the session watcher is restarted
+    Then the session watcher's next pass records session "f7f7f7f7-0000-4000-8000-000000000010" as "working", known before as "e3e3e3e3-0000-4000-8000-000000000010"
+    When the dispatch session "e3e3e3e3-0000-4000-8000-000000000010" has exited
+    And session "f7f7f7f7-0000-4000-8000-000000000010" left a transcript whose last turn is a usage limit that reset an hour ago
+    And the runner lists session "e3e3e3e3-0000-4000-8000-000000000010" as failed with no process
+    And the daemon log shows session "e3e3e3e3-0000-4000-8000-000000000010" being given a process
+    And the daemon log settles session "e3e3e3e3-0000-4000-8000-000000000010" as "crashed"
+    And I run "niwa stop e3e3e3e3-0000-4000-8000-000000000010" at a terminal
+    Then the exit code is 0
+    When the session watcher is restarted
+    Then the session watcher's next pass decides "leave" with reason "stopped-on-purpose" for session "f7f7f7f7-0000-4000-8000-000000000010", stopped by "stopped-on-purpose"
+    And no pass recorded session "e3e3e3e3-0000-4000-8000-000000000010" as gone
+    And the fake runner was asked for 0 stops and no wake or resume
+
   # niwa resume moves niwa's own records to the new id, so niwa stop takes the
   # session under it. The job entry goes while the watcher is between passes.
   # The fake's calls are logged from its first listed row on, after the resume.
