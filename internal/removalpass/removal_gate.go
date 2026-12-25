@@ -87,23 +87,38 @@ func NewRemovalGate(workspaceRoot, step string, out io.Writer) *RemovalGate {
 	return &RemovalGate{workspaceRoot: workspaceRoot, step: step, Budget: DefaultRemovalGateBudget, out: out}
 }
 
-// load reads [session.before_remove] once. A workspace with no configuration
-// file declares no command. A file that exists and can't be read or parsed is
-// an error, and every ask in the pass keeps its path on it.
+// load reads [session.before_remove] once. A configuration that can't be read
+// is an error, and every ask in the pass keeps its path on it. A missing file
+// is one too: whatever can go on to remove something found its workspace by
+// that file, so the file went since (a refresh moves it aside for a moment),
+// and what the workspace declares isn't known.
 func (g *RemovalGate) load() {
 	if g.Loaded {
 		return
 	}
 	g.Loaded = true
 	cfg, err := sessionlist.LoadWorkspaceConfig(g.workspaceRoot)
-	switch {
-	case err == nil:
-		g.cfg = cfg.Session.BeforeRemove
-		g.wsCfg = cfg
-	case errors.Is(err, fs.ErrNotExist):
-		// No configuration, so no command.
-	default:
+	if err != nil {
 		g.CfgErr = err
+		return
+	}
+	g.cfg = cfg.Session.BeforeRemove
+	g.wsCfg = cfg
+}
+
+// cfgErrReason says why the declaration couldn't be read. For a missing file
+// it says what to do: a command that starts puts back the copy an interrupted
+// refresh left aside, and a file that is gone for good has to be restored.
+func (g *RemovalGate) cfgErrReason() string {
+	const table = "could not read [session.before_remove]"
+	path := ScrubGateText(sessionlist.WorkspaceConfigPath(g.workspaceRoot), 400)
+	switch {
+	case !errors.Is(g.CfgErr, fs.ErrNotExist):
+		return fmt.Sprintf("%s from %s: %s", table, path, ScrubGateText(g.CfgErr.Error(), 400))
+	case g.workspaceRoot == "":
+		return fmt.Sprintf("%s: no workspace root was found; restore its %s", table, path)
+	default:
+		return fmt.Sprintf("%s: %s is missing; run the command again, which puts back a copy an interrupted refresh left aside, or restore the file", table, path)
 	}
 }
 
@@ -135,8 +150,7 @@ func (g *RemovalGate) CheckEnded(path string, sessionIDs []string, ended bool) (
 	}
 	if g.CfgErr != nil {
 		g.lastCouldNotCheck = true
-		return false, fmt.Sprintf("could not read [session.before_remove] from %s: %s",
-			ScrubGateText(sessionlist.WorkspaceConfigPath(g.workspaceRoot), 400), ScrubGateText(g.CfgErr.Error(), 400))
+		return false, g.cfgErrReason()
 	}
 
 	// Before the time checks: a secret found missing earlier in the pass is

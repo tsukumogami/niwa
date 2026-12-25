@@ -123,13 +123,13 @@ func unitOnDisk(root, name string) bool {
 	return err == nil
 }
 
-// wantMissingReason checks that text names root's configuration file as
+// wantMissingReason checks that text names the configuration file as
 // missing and says what to do about it.
-func wantMissingReason(t *testing.T, text, root string) {
+func wantMissingReason(t *testing.T, text string) {
 	t.Helper()
 	for _, want := range []string{
 		"could not read [session.before_remove]",
-		sessionlist.WorkspaceConfigPath(root) + " is missing",
+		".niwa/workspace.toml is missing",
 		"run the command again",
 		"restore the file",
 	} {
@@ -191,7 +191,7 @@ func TestRemovalGate_MissingConfigKeeps(t *testing.T) {
 			if allowed {
 				t.Fatal(allowedUnasked)
 			}
-			wantMissingReason(t, reason, root)
+			wantMissingReason(t, reason)
 			if got := removalpass.GateAnswerOf(gate); got != clidoc.AnswerCouldNotCheck {
 				t.Errorf("answer = %q, want %q", got, clidoc.AnswerCouldNotCheck)
 			}
@@ -218,7 +218,7 @@ func TestReap_ConfigGoesMidPass(t *testing.T) {
 	if !unitOnDisk(f.root, freeUnit) {
 		t.Errorf("%s went while the command couldn't be asked", freeUnit)
 	}
-	wantMissingReason(t, f.stderr.String(), f.root)
+	wantMissingReason(t, f.stderr.String())
 
 	putBack()
 	if _, err := reapWorkspace(f.root, f.jobsDir, time.Now()); err != nil {
@@ -266,7 +266,7 @@ func TestDestroy_ConfigGoesDuringTheCheck(t *testing.T) {
 	if err == nil {
 		t.Fatal("destroy kept the instance and reported success")
 	}
-	wantMissingReason(t, stderr.String()+err.Error(), f.root)
+	wantMissingReason(t, stderr.String()+err.Error())
 }
 
 // TestCleanup_ConfigGoesDuringTheCheck is the same for niwa cleanup.
@@ -298,5 +298,110 @@ func TestCleanup_ConfigGoesDuringTheCheck(t *testing.T) {
 	if err == nil {
 		t.Fatal("cleanup kept the instance and reported success")
 	}
-	wantMissingReason(t, stderr+err.Error(), f.root)
+	wantMissingReason(t, stderr+err.Error())
+}
+
+// TestRemovalGate_WaitsForARunningRefresh: a gate that loads while a refresh
+// holds the snapshot lock waits for it and then asks the command. The test
+// sees the wait through the P.held file the snapshot-lock-wait mark writes;
+// the waiter can't go on until the test creates P, so no time is guessed.
+func TestRemovalGate_WaitsForARunningRefresh(t *testing.T) {
+	root := setupHookWorkspace(t, true)
+	appendBeforeRemoveConfig(t, root, `command = "echo 'a question is open'; exit 1"`)
+	dir := filepath.Join(root, config.ConfigDir)
+	release, err := config.AcquireSnapshotLock(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(dir, dir+config.PrevSuffix); err != nil {
+		t.Fatal(err)
+	}
+	p := filepath.Join(t.TempDir(), "lock-wait")
+	t.Setenv("NIWA_TEST_FAULT", "hold:"+p+"@snapshot-lock-wait")
+
+	type answer struct {
+		allowed bool
+		reason  string
+	}
+	done := make(chan answer, 1)
+	go func() {
+		gate := removalpass.NewRemovalGate(root, removalpass.RemoveStepReap, &strings.Builder{})
+		allowed, reason := gate.Check(filepath.Join(root, "any"), nil)
+		done <- answer{allowed, reason}
+	}()
+	letGo := func() { _ = os.WriteFile(p, nil, 0o600) }
+	guard := time.After(60 * time.Second)
+	for {
+		if _, err := os.Stat(p + ".held"); err == nil {
+			break
+		}
+		select {
+		case a := <-done:
+			release()
+			t.Fatalf("the gate answered %v, %q without waiting for the refresh", a.allowed, a.reason)
+		case <-guard:
+			release()
+			letGo()
+			t.Fatal("the gate never came to the snapshot lock")
+		case <-time.After(20 * time.Millisecond):
+		}
+	}
+
+	// The refresh ends: the configuration is in place, then the lock is free.
+	err = os.Rename(dir+config.PrevSuffix, dir)
+	release()
+	letGo()
+	if err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case a := <-done:
+		if a.allowed || !strings.Contains(a.reason, "a question is open") {
+			t.Errorf("the gate answered %v, %q; want the command's own refusal", a.allowed, a.reason)
+		}
+	case <-time.After(60 * time.Second):
+		t.Fatal("the gate never answered after the refresh ended")
+	}
+}
+
+// TestDestroyForce_IsTheWayOut: a person can still remove an instance by hand
+// with niwa destroy --force when the file goes while the command runs, and,
+// when it was gone before, with the smallest configuration put back.
+func TestDestroyForce_IsTheWayOut(t *testing.T) {
+	for _, midway := range []bool{true, false} {
+		name := "a two-line file put back"
+		if midway {
+			name = "the file goes midway"
+		}
+		t.Run(name, func(t *testing.T) {
+			f, _ := goneConfigFixture(t)
+			installFakeClaudeSessions(t, &fakeClaudeSessions{})
+			if midway {
+				away, _ := configAside(t, f.root)
+				fired := configGoesAtListing(t, away)
+				t.Cleanup(func() {
+					if !*fired {
+						t.Error("the configuration never went")
+					}
+				})
+			} else {
+				writeTestFile(t, sessionlist.WorkspaceConfigPath(f.root), "[workspace]\nname = \"ws\"\n")
+			}
+			chdirTo(t, f.root)
+			stderr := quietDestroyCmd()
+			setDestroyFlags(t, true, false, "")
+
+			if err := runDestroy(destroyCmd, []string{askedUnit}); err != nil {
+				t.Fatalf("destroy --force = %v\n%s", err, stderr.String())
+			}
+			if unitOnDisk(f.root, askedUnit) {
+				t.Errorf("destroy --force left the instance:\n%s", stderr.String())
+			}
+			// Midway, on_reap couldn't be read either, so the session's
+			// record waits for a reap that can.
+			if got := mappingExists(t, f.root, "00000001-7777-4777-8777-777777777777"); got != midway {
+				t.Errorf("session record exists = %v, want %v", got, midway)
+			}
+		})
+	}
 }

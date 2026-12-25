@@ -1486,26 +1486,40 @@ func TestReap_StepBudgetScaled(t *testing.T) {
 	}
 }
 
-// TestReap_ConfigurationReadability: a workspace with no configuration file
-// declares no command, so the mapping goes as it always did; a file that
-// exists but can't be parsed runs nothing, warns and keeps it, its count
-// unchanged.
+// TestReap_ConfigurationReadability: a configuration file that is missing or
+// can't be parsed runs nothing, warns and keeps the mapping, its count
+// unchanged. The mapping of a session whose instance is already gone is all
+// that is left of it, so once the file is back the next reap runs the command
+// and drops the mapping.
 func TestReap_ConfigurationReadability(t *testing.T) {
-	t.Run("no configuration file", func(t *testing.T) {
+	t.Run("missing configuration file", func(t *testing.T) {
 		root := setupHookWorkspace(t, true)
 		stderr := captureReapStderr(t)
-		if err := os.Remove(sessionlist.WorkspaceConfigPath(root)); err != nil {
-			t.Fatal(err)
-		}
-		writeMapping(t, root, workspace.SessionMapping{SessionID: reapDeadSessionID, InstancePath: filepath.Join(root, "gone"), Ephemeral: true})
+		command, log := onReapLogCommand(t)
+		appendOnReapConfig(t, root, fmt.Sprintf("command = %q", command))
+		away, putBack := configAside(t, root)
+		away()
+		writeMapping(t, root, workspace.SessionMapping{SessionID: reapDeadSessionID, InstancePath: filepath.Join(root, "gone"), Ephemeral: true, OnReapFailures: 2})
 		if _, err := reapWorkspace(root, emptyJobsRoot(t), time.Now()); err != nil {
 			t.Fatal(err)
 		}
-		if mappingExists(t, root, reapDeadSessionID) {
-			t.Error("with no configuration the mapping must be dropped as before")
+		if m, err := workspace.ReadSessionMapping(root, reapDeadSessionID); err != nil || m.OnReapFailures != 2 {
+			t.Fatalf("mapping = %+v, %v; want it kept with its count unchanged: its command never ran", m, err)
 		}
-		if stderr.Len() != 0 {
-			t.Errorf("printed %q", stderr.String())
+		if w := onReapWarnings(stderr.String()); len(w) != 1 || !strings.Contains(w[0], "could not read [session.on_reap]") ||
+			!strings.Contains(w[0], "a niwa reap runs the command once the file is back") {
+			t.Errorf("warnings = %q", w)
+		}
+
+		putBack()
+		if _, err := reapWorkspace(root, emptyJobsRoot(t), time.Now()); err != nil {
+			t.Fatal(err)
+		}
+		if runs := onReapRuns(t, log); len(runs) != 1 {
+			t.Errorf("with the file back the command ran %d times, want once", len(runs))
+		}
+		if mappingExists(t, root, reapDeadSessionID) {
+			t.Error("the mapping stayed after its command ran")
 		}
 	})
 	t.Run("unparsable configuration file", func(t *testing.T) {
