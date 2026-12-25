@@ -988,11 +988,12 @@ keeps the unit for any of these:
 - **An entry niwa can't count.** The transcript holds an entry that may be a
   person's, newer than the last turn niwa can count, and that may have been
   written within the last 72 hours: a line that is over 1 MiB or can't be
-  decoded, a prompt or a person's answer with no usable time, or a turn claimed
-  as niwa's own too long after niwa sent its prompt. The 72 hours run from the
-  latest time the entry may have been written, which [the session watcher's
-  guide](session-watcher.md#uncountable-entries) explains, with what this
-  misses. Its line, `held by session <id>: an entry niwa can't count may be a
+  decoded, a prompt or a person's answer with no usable time, a slash command
+  or a compaction that [may be a person's](session-watcher.md#typed-commands),
+  or a turn claimed as niwa's own too long after niwa sent its prompt. The 72
+  hours run from the latest time the entry may have been written, which [the
+  session watcher's guide](session-watcher.md#uncountable-entries) explains,
+  with what this misses. Its line, `held by session <id>: an entry niwa can't count may be a
   person's, written by <time>; look again <time>`, is left out when one of the
   two keeps above already covers that time, or when the unattributed turn can't
   be read. It keeps when niwa can't tell when a person was last active, too.

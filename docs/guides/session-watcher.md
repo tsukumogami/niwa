@@ -2272,6 +2272,7 @@ first claims, and the other finds the claim or the settled record and is
 refused `already-woken`. A newer wait id is a new wait, and it's woken once
 in its turn.
 
+<a id="when-a-session-is-held"></a>
 **When a session is held.** After the record, the session's state and the
 wait, and before the switch, the wake reads four limits, in this order. The
 first that applies holds the wake: the record reads `held` with that reason,
@@ -2326,12 +2327,13 @@ refused for the file ([below](#unusable-state-file)).
 person's and that gives niwa no turn to count: a line over 1 MiB or one that
 can't be decoded, whatever it was; a prompt with no time, whatever its labels
 say; a person's permission answer with no time; a person's turn or answer dated
-more than a minute ahead; and a person-labelled turn a ledger entry claimed,
+more than a minute ahead; a slash command or a compaction that [may be a
+person's](#typed-commands); and a person-labelled turn a ledger entry claimed,
 when niwa sent no prompt in the 30 seconds before it. When such an entry may be
 newer than the last turn niwa can count, or than what a checkpoint says, the
 quiet period runs from the latest time the entry may have been written:
 
-- its own time, for a claimed turn;
+- its own time, for a claimed turn, a command or a compaction that has one;
 - otherwise the time of the first dated line after it;
 - otherwise, with no dated line after it, the time the transcript was last
   written.
@@ -2370,7 +2372,8 @@ period is over and the wake goes on, with the count left as it stands. A
 newer first line, one dated in the future or no dated line at all is still
 refused `cant-tell`. So is a wake while the part niwa read holds something
 that could be a person's and may be newer than the quiet period: any turn with
-a person's label, a permission answer, or a line niwa can't read. An entry with
+a person's label, a permission answer, a slash command or a compaction that
+[may be a person's](#typed-commands), or a line niwa can't read. An entry with
 no usable time counts from the latest time it may have been written, as [an
 entry niwa can't count](#uncountable-entries) does, so the refusal ends 15
 minutes after that.
@@ -2380,22 +2383,42 @@ after one of them can take the person's next turn for it. So niwa's own last
 prompt also holds a session like this: it can't be woken until a full quiet
 period after that prompt.
 
-A command a person types, such as `/model`, isn't counted yet, in a
-transcript of any length: like a tool result, its entry carries no label that
-says where it came from. So a wake can arrive while someone is in the session
-and has only typed commands
-([#1744](https://github.com/tsukumogami/niwa/issues/1744)).
+<a id="typed-commands"></a>
+**A slash command.** A command a person types, such as `/model`, leaves an
+entry with no label that says who sent it, and so does a compaction they ask
+for. niwa can't tell either from one a script sent, so it takes both as entries
+that may be a person's: the wake waits until 15 minutes after the entry's time,
+[removal keeps the session](ephemeral-session-instances.md) for 72 hours from
+it, and the wake count is left as it stands. Five kinds hold nothing:
 
-The session watcher uses the same rule only when it decides about a [stopped
-or stalled session](#stopped-and-stalled-sessions), with 30 minutes in place of
-the quiet period, for the last unattributed turn as well as a person's. Once no
+- a compaction Claude Code started by itself (`trigger` is `auto`);
+- an entry Claude Code marks as written by itself;
+- a command that another program's label says it sent;
+- a command that opened the transcript. It never counts, since a session's
+  first prompt comes from whatever started the session, and says nothing about
+  a person being there later;
+- the first command within 30 seconds after a prompt niwa sent, when no turn in
+  the transcript is that prompt. niwa takes it for its own prompt, so it misses
+  a person who typed a command in those 30 seconds when niwa's prompt never
+  arrived.
+
+There are two limits. A skill the model runs by itself may leave an entry like a
+typed command's, and then it holds a wake for up to 15 minutes, and removal for
+up to 72 hours, though nobody was there. And a command that has moved out of the
+last 8 MiB of the transcript isn't seen
+([#1898](https://github.com/tsukumogami/niwa/issues/1898)).
+
+The session watcher uses the [long transcript](#long-transcripts) rule only when
+it decides about a [stopped or stalled session](#stopped-and-stalled-sessions),
+with 30 minutes in place of the quiet period, for the last unattributed turn as well as a person's. Once no
 turn niwa couldn't reach can be newer than that, neither is a reason to leave
 the session down; until then the decision is `cant-tell`. niwa's own last
 prompt holds here too, so a long session is left alone for 30 minutes after
 niwa last woke it. That wait only delays the decision: the next pass decides
-again. A typed command such as `/model` isn't counted here either,
-so a session can be decided as one nobody is in while someone has only typed
-commands.
+again. A typed command counts here too, so the watcher can leave a long session
+alone for up to 30 minutes after one. On a transcript niwa reads whole it isn't
+counted, so a session can be decided as one nobody is in while someone has only
+typed commands.
 
 For a session standing on a dialog the watcher doesn't use this rule, in the
 pass or in its check right before an act: when it can't tell when a person last
