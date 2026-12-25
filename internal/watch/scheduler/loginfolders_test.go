@@ -4,6 +4,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/tsukumogami/niwa/internal/watch"
@@ -95,6 +96,9 @@ func TestLoginEnvRefusesAnItemItCantRead(t *testing.T) {
 		"the plist is binary": {Launchd{UID: testUID}, func(home string) error {
 			return os.WriteFile(LoginPlistPath(home), []byte("bplist00\x01"), 0o644)
 		}},
+		"the plist is some other XML": {Launchd{UID: testUID}, func(home string) error {
+			return os.WriteFile(LoginPlistPath(home), []byte("<html><dict></dict></html>"), 0o644)
+		}},
 		"the plist is empty": {Launchd{UID: testUID}, func(home string) error {
 			return os.WriteFile(LoginPlistPath(home), nil, 0o644)
 		}},
@@ -114,8 +118,13 @@ func TestLoginEnvRefusesAnItemItCantRead(t *testing.T) {
 			if err := c.spoil(home); err != nil {
 				t.Fatal(err)
 			}
-			if env, ok, err := LoginEnv(home, wantedNames); err == nil || ok {
+			env, ok, err := LoginEnv(home, wantedNames)
+			if err == nil || ok {
 				t.Fatalf("read %v %v %v, want an error", env, ok, err)
+			}
+			// Refused before it is opened: opening a pipe would wait.
+			if name == "the service is a directory" && !strings.Contains(err.Error(), "not a regular file") {
+				t.Fatalf("a directory was opened: %v", err)
 			}
 		})
 	}

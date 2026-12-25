@@ -270,6 +270,11 @@ func TestAnOrdinaryCommandSaysTheFoldersOnce(t *testing.T) {
 	home := watchedHome(t)
 	useAccountFolders(t)
 	t.Setenv("XDG_STATE_HOME", ownFolder(t))
+	// Dispatch says its own line, so its hook neither says one ahead of it
+	// nor uses up the once.
+	if out := runRootHook(t, dispatchCmd); out != "" || observe.FoldersTold(home) {
+		t.Fatalf("dispatch's hook said it ahead of dispatch: %q", out)
+	}
 	if out := runRootHook(t, listCmd); !strings.HasPrefix(out, watcherNotStartedFoldersLine) {
 		t.Fatalf("the first command: %q", out)
 	}
@@ -280,9 +285,6 @@ func TestAnOrdinaryCommandSaysTheFoldersOnce(t *testing.T) {
 		if out := runRootHook(t, observeLogCmd); !strings.HasPrefix(out, watcherNotStartedFoldersLine) {
 			t.Fatalf("an observe command: %q", out)
 		}
-	}
-	if out := runRootHook(t, dispatchCmd); out != "" {
-		t.Fatalf("dispatch's hook said it ahead of dispatch: %q", out)
 	}
 	if !observe.FoldersTold(home) {
 		t.Fatal("no mark was kept")
@@ -476,7 +478,7 @@ func TestSetSaysWhenTheWatcherIsntReplaced(t *testing.T) {
 		"it is another development build": {"dev-abc", func(*testing.T, *replaceFixture) {}, "it is niwa dev-abc", 0},
 		"its version can't be told": {"", func(t *testing.T, f *replaceFixture) {
 			probeWatcherVersion = func(int) (string, error) { return "", errors.New("gone") }
-		}, "kill 4242", 0},
+		}, "version can't be told; stop it (kill 4242)", 0},
 		"it is acting": {"0.66.0", func(t *testing.T, f *replaceFixture) {
 			if err := observe.WriteUnstickState(f.home, dispatchTestSessionID, observe.UnstickState{Schema: observe.UnstickSchema, InFlight: time.Now().UTC()}); err != nil {
 				t.Fatal(err)
@@ -610,6 +612,10 @@ func TestAtLogin_OnReplacesAWatcherWithOtherFolders(t *testing.T) {
 	mustAtLogin(t, observeAtLoginOnCmd)
 	if stops != 1 {
 		t.Fatalf("a watcher on the defaults was stopped %d times, want once", stops)
+	}
+	// The start above would hold a second one off by itself.
+	if err := os.Remove(hostdir.ObserverSpawnedPath(e.home)); err != nil {
+		t.Fatal(err)
 	}
 	mustAtLogin(t, observeAtLoginOnCmd)
 	if stops != 1 {
