@@ -779,8 +779,6 @@ session whose running id isn't its recorded one, the line is `cant-tell` with
 wake such a session is owed is kept, unsent, until it is a day old or the
 session runs again. A session `niwa resume` moved is acted on as any other.
 
-`niwa stop` refuses a continued session too, for now, and leaves it as it is.
-
 **A session resumed after it was gone.** A session recorded gone has lost its
 marker. When it's resumed after that, the watcher doesn't watch it until the
 watcher's next start, which fills in a marker under the id it has then, with no
@@ -2038,9 +2036,7 @@ watcher (a dialog it would act on, or a wake it owes), the wake pass and a
 session's instance lock, before they stop anything and again right before they
 send a wake. `niwa authority change` makes it too: it leaves the session down,
 and its notice waits for the next wake. A restart of the watcher, a reboot or
-a new session id changes nothing. A session Claude Code itself went on with
-[under a new id](#when-a-sessions-id-changes) can't be stopped this way yet:
-`niwa stop` refuses it.
+a new session id changes nothing.
 
 These release the stop, when they come after it:
 
