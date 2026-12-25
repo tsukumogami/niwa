@@ -201,10 +201,11 @@ func TestNewReadPlacesHomebrew(t *testing.T) {
 	base := func(p string) string { return filepath.Join(h.base, p) }
 	mkdirs(t, base("brew/bin"), base("brew/Cellar"), base("brew/opt"), base("brew/var"),
 		base("half/bin"), base("half/Cellar"), base("other/bin"), base("other/opt"),
+		base("tap/tools"), base("tap/Cellar"),
 		filepath.Join(h.home, ".config", "bin"), filepath.Join(h.home, ".config", "Cellar"))
-	h.env["PATH"] = strings.Join([]string{base("brew/bin"), base("half/bin/"), base("other/bin"), filepath.Join(h.home, ".config", "bin")}, string(os.PathListSeparator))
+	h.env["PATH"] = strings.Join([]string{base("brew/bin"), base("half/bin/"), base("other/bin"), base("tap/tools"), filepath.Join(h.home, ".config", "bin")}, string(os.PathListSeparator))
 	sameSet(t, "Allow", h.places(t).Allow, append(h.always(), filepath.Join(h.top, "usr"),
-		base("brew/bin"), base("brew/Cellar"), base("brew/opt"), base("half/bin"), base("half/Cellar"), base("other/bin")))
+		base("brew/bin"), base("brew/Cellar"), base("brew/opt"), base("half/bin"), base("half/Cellar"), base("other/bin"), base("tap/tools")))
 
 	h.env["PATH"] = "/bin"
 	if p := h.places(t); slices.Contains(p.Allow, "/opt") || p.covers("/opt/a") {

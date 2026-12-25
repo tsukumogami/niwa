@@ -107,12 +107,14 @@ func TestWatchOpen_RecordedNiwaGoneRetaskRepairs(t *testing.T) {
 func TestWatchOpen_AddedLocalSettings(t *testing.T) {
 	f := newFollowupFixture(t, false, nil)
 	path := filepath.Join(f.inst, ".claude", "settings.local.json")
-	writeTestFile(t, path, `{"disableAllHooks":true}`)
-	_, err := openReviewForReal(t, f)
-	assertInOrder(t, err, "settings.local.json", "added or replaced since the session was staged",
-		"Look at the file first", "moved out of the instance or deleted", "run niwa watch open")
-	if strings.Contains(err.Error(), "niwa watch discard") {
-		t.Errorf("the refusal names discard, which keeps the review: %v", err)
+	for _, doc := range []string{`{"disableAllHooks":true}`, `{"env":{"DEPLOY_KEY":"value-other-2"}}`, `{"env":{"DEPLOY_KEY":"value-other-2"`} {
+		writeTestFile(t, path, doc)
+		_, err := openReviewForReal(t, f)
+		assertInOrder(t, err, "settings.local.json", "added or replaced since the session was staged",
+			"Look at the file first", "moved out of the instance or deleted", "run niwa watch open")
+		if strings.Contains(err.Error(), "niwa watch discard") || strings.Contains(err.Error(), "value-") {
+			t.Errorf("%s: the refusal names a value, or discard, which keeps the review: %v", doc, err)
+		}
 	}
 	if err := os.Remove(path); err != nil {
 		t.Fatal(err)

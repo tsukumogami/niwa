@@ -55,7 +55,8 @@ whose continuation halted is refused too, as the prune keeps it.
 
 open also checks that the session still runs under what niwa gave it, and
 attaches nothing when its settings or saved options aren't the ones this niwa
-gives a session, when watch_sandbox was changed after it was staged, when the
+gives a session, when a settings file in its instance has an env entry it may
+not have, when watch_sandbox was changed after it was staged, when the
 niwa its hooks run is gone, when this host's sandbox or niwa's configuration
 keeps open from checking, or, for a document session, when KOTO_HOME names
 another koto home. The refusal says what to do and discards nothing.

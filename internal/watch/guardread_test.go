@@ -390,12 +390,22 @@ func TestGuardsRefuseAPathTheToolWouldChange(t *testing.T) {
 	if got := decide(t, f.inst, string(payload)); got != 2 {
 		t.Errorf("Write from a directory that isn't in NFC = %d, want 2", got)
 	}
+	payload, _ = json.Marshal(map[string]any{"tool_name": "Write", "tool_input": map[string]any{"file_path": "a.md"}})
+	if got := decide(t, odd, string(payload)); got != 2 {
+		t.Errorf("Write in an instance that isn't in NFC = %d, want 2", got)
+	}
 
 	// White space inside a path, and a composed name, change nothing.
 	for _, path := range []string{filepath.Join(f.inst, "a b.md"), "a b/c.md", "\u00e9.md"} {
 		if code, stderr := f.call(t, "Read", map[string]any{"file_path": path}); code != 0 {
 			t.Errorf("Read %q = %d, want 0\n%s", path, code, stderr)
 		}
+	}
+
+	// A "~" is changed with the home directory it stands for.
+	t.Setenv("HOME", odd)
+	if code, _ := f.call(t, "Read", map[string]any{"file_path": "~/a.md"}); code != 2 {
+		t.Errorf("Read under a home that isn't in NFC = %d, want 2", code)
 	}
 }
 
@@ -417,8 +427,9 @@ func TestWildcardPlaceHasNoIdentity(t *testing.T) {
 	}
 }
 
-// A search is refused in a folder that holds the settings file under another
-// name for it, one the resolved path doesn't show.
+// An instance under a second name stays allowed, and a search of a folder there
+// that holds the settings file is refused. The link stands for a second name
+// that resolving a path doesn't remove, so the places are asked directly.
 func TestRefusesASettingsFolderByIdentity(t *testing.T) {
 	dir := resolvedTempDir(t)
 	settings := filepath.Join(dir, "inst", ".claude", "settings.json")
@@ -427,8 +438,14 @@ func TestRefusesASettingsFolderByIdentity(t *testing.T) {
 	if err := os.Symlink(filepath.Join(dir, "inst"), other); err != nil {
 		t.Fatal(err)
 	}
-	places := ReadPlaces{Refuse: []string{settings}}
+	places := ReadPlaces{Allow: []string{filepath.Join(dir, "inst")}, Refuse: []string{settings}}
+	if !places.refuses(filepath.Join(dir, "INST"), true) {
+		t.Error("a search of the instance in another case is allowed")
+	}
 	for _, target := range []string{other, filepath.Join(other, ".claude")} {
+		if !places.covers(target) {
+			t.Errorf("%s isn't allowed as the instance", target)
+		}
 		if !places.refuses(target, true) {
 			t.Errorf("a search of %s is allowed", target)
 		}
