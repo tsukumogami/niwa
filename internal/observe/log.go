@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -22,7 +23,8 @@ type LogEntry struct {
 }
 
 // LogFilter selects what ReadLog prints. Session is a full session id or a
-// leading part of one, empty for every session. Since and Until bound the
+// leading part of one, empty for every session; it selects a session's lines
+// under every id the record gives it. Since and Until bound the
 // passes by their time, each end included; a zero time leaves that end open.
 type LogFilter struct {
 	Session string
@@ -70,6 +72,12 @@ func matchSession(id, filter string) bool {
 	return filter == "" || strings.HasPrefix(id, filter)
 }
 
+// matchAny is matchSession for a session the record may give several ids: id
+// itself, or any of ids.
+func matchAny(id string, ids []string, filter string) bool {
+	return matchSession(id, filter) || slices.ContainsFunc(ids, func(o string) bool { return matchSession(o, filter) })
+}
+
 // rebuild turns the record's lines, in the order they were written, into one
 // entry per pass. A pass watched the sessions whose lines it wrote and those
 // its pass line lists as unchanged; an unchanged short id stands for every
@@ -84,6 +92,7 @@ func matchSession(id, filter string) bool {
 // own and are never taken as watched by a pass in a later file.
 func rebuild(lines []recordLine, filter LogFilter) []LogEntry {
 	latest := map[string]SessionLine{}
+	ids := sessionIDs(lines)
 	var pending []string
 	var decisions []DecisionLine
 	var entries []LogEntry
@@ -121,22 +130,22 @@ func rebuild(lines []recordLine, filter LogFilter) []LogEntry {
 		if !filter.inSpan(l.pass.T) {
 			continue
 		}
-		ids := make([]string, 0, len(watched))
+		read := make([]string, 0, len(watched))
 		for id := range watched {
-			if matchSession(id, filter.Session) {
-				ids = append(ids, id)
+			if matchAny(id, ids[id], filter.Session) {
+				read = append(read, id)
 			}
 		}
-		if filter.Session != "" && len(ids) == 0 {
+		if filter.Session != "" && len(read) == 0 {
 			continue
 		}
-		sort.Strings(ids)
+		sort.Strings(read)
 		e := LogEntry{Pass: *l.pass}
-		for _, id := range ids {
+		for _, id := range read {
 			e.Readings = append(e.Readings, latest[id])
 		}
 		for _, d := range decided {
-			if matchSession(d.Session, filter.Session) {
+			if matchAny(d.Session, ids[d.Session], filter.Session) {
 				e.Decisions = append(e.Decisions, d)
 			}
 		}

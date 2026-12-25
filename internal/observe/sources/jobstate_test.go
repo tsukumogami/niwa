@@ -149,3 +149,31 @@ func TestReadAskRefusesASymlinkedState(t *testing.T) {
 		t.Fatalf("a symlinked state.json: %q, want %q", got, AskUnreadable)
 	}
 }
+
+// TestReadResumedJobRecord reads a session that goes on under another id from
+// the entry filed under its first one, and calls an entry that isn't there
+// unreadable.
+func TestReadResumedJobRecord(t *testing.T) {
+	const running = "bbbbbbbb-2222-4222-8222-222222222222"
+	unreadable := JobRecord{Ask: AskUnreadable, Block: JobBlockUnreadable}
+	head := `{"sessionId":"` + askSession + `","resumeSessionId":"` + running + `"`
+	for name, tc := range map[string]struct {
+		body string
+		want JobRecord
+	}{
+		"nothing asked":    {head + `,"inFlight":{"queued":2}}`, JobRecord{Ask: AskNone, Block: JobBlockNone, Queued: Queued{Known: true, Count: 2}}},
+		"a question open":  {head + `,"needsAsk":{"id":"q1"}}`, JobRecord{Ask: AskAsked, Block: JobBlockNone}},
+		"held for someone": {head + `,"block":{}}`, JobRecord{Ask: AskNone, Block: JobBlockRecord}},
+		"no other id":      {`{"sessionId":"` + askSession + `"}`, unreadable},
+		"doesn't decode":   {head, unreadable},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if got := ReadResumedJobRecord(writeJobState(t, tc.body), running, askSession); got != tc.want {
+				t.Fatalf("record = %+v, want %+v", got, tc.want)
+			}
+		})
+	}
+	if got := ReadResumedJobRecord(t.TempDir(), running, askSession); got != unreadable {
+		t.Fatalf("with no entry the record = %+v, want it unreadable", got)
+	}
+}

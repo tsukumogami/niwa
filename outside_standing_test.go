@@ -60,11 +60,17 @@ func needsTerminal(t testing.TB) {
 	}
 }
 
-// climb prints the ids of the processes above it, process 1 included, whose
-// parent is 0. It leaves out the ones in its own session, which are from's
-// shells: they end with the program, and the test reads the others after that.
-const climb = `look() { while read -r k v; do case $k in PPid:) up=$v ;; NSsid:) in=$v ;; esac; done <"/proc/$1/status"; }
-look $$ || exit 1
+// procRoot is where the process table is mounted.
+const procRoot = "/proc"
+
+// climb prints the ids of the processes above one, process 1 included, whose
+// parent is 0. Its arguments are the process table and the process to start
+// at, which is itself when that is empty. It leaves out the ones in the same
+// session, which are from's shells: they end with the program, and the test
+// reads the others after that.
+const climb = `table=$1
+look() { while read -r k v; do case $k in PPid:) up=$v ;; NSsid:) in=$v ;; esac; done <"$table/$1/status"; }
+look "${2:-$$}" || exit 1
 own=$in
 while [ "$up" -gt 0 ]; do
 	p=$up
@@ -83,20 +89,27 @@ func needsNobodyAbove(t testing.TB, w *fixturews.Workspace) {
 	if runtime.GOOS != "linux" {
 		return // Only process 1 adopts orphans.
 	}
-	r := from(t, place{dir: w.Root}, w, "/bin/sh", "-c", climb)
-	found := ""
-	if r.exit != 0 || r.stderr != "" {
-		found = "the processes above couldn't be followed: " + r.stderr
-	}
-	for _, pid := range strings.Fields(r.stdout) {
-		if found == "" {
-			found = sessionSign(pid)
-		}
-	}
-	if found != "" {
+	if found := signAbove(t, w, procRoot, ""); found != "" {
 		t.Log(found)
 		checkrun.DidNotRun(t, "standing-alone", checkrun.SessionAbove)
 	}
+}
+
+// signAbove is the first sessionSign among the processes above process pid of
+// the process table at table, or above a program that from runs when pid is
+// empty. It is "" when there is none.
+func signAbove(t testing.TB, w *fixturews.Workspace, table, pid string) string {
+	t.Helper()
+	r := from(t, place{dir: w.Root}, w, "/bin/sh", "-c", climb, "climb", table, pid)
+	if r.exit != 0 || r.stderr != "" {
+		return "the processes above couldn't be followed: " + r.stderr
+	}
+	for _, above := range strings.Fields(r.stdout) {
+		if found := sessionSign(table, above); found != "" {
+			return found
+		}
+	}
+	return ""
 }
 
 // agentVariables are the variables niwa knows a process of an agent session
@@ -105,13 +118,18 @@ func needsNobodyAbove(t testing.TB, w *fixturews.Workspace) {
 // below a session, never skip.
 var agentVariables = []string{"CLAUDE_CODE_SESSION_ID", "CLAUDE_JOB_DIR", "CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT", config.CallerKeyEnv}
 
-// sessionSign is what makes process pid one of an agent session, or keeps the
-// test from telling, and "" when nothing does. Of the processes niwa passes
-// over because it can't read them, the test passes over only another user's
-// and the login's own systemd. It names the process and at most a variable,
-// never a value or a command line.
-func sessionSign(pid string) string {
-	proc := func(name string) string { return filepath.Join("/proc", pid, name) }
+// variables reads what process pid of the process table at table started with.
+func variables(table, pid string) ([]byte, error) {
+	return os.ReadFile(filepath.Join(table, pid, "environ"))
+}
+
+// sessionSign is what makes process pid of the process table at table one of
+// an agent session, or keeps the test from telling, and "" when nothing does.
+// Of the processes niwa passes over because it can't read them, the test
+// passes over only another user's and the login's own systemd. It names the
+// process and at most a variable, never a value or a command line.
+func sessionSign(table, pid string) string {
+	proc := func(name string) string { return filepath.Join(table, pid, name) }
 	status, err := os.ReadFile(proc("status"))
 	if err != nil {
 		return "process " + pid + ", above the program, can't be read"
@@ -135,7 +153,7 @@ func sessionSign(pid string) string {
 		return who + " is an agent"
 	}
 
-	env, err := os.ReadFile(proc("environ"))
+	env, err := variables(table, pid)
 	uids := strings.Fields(fields["Uid"]) // Real, effective, saved and file system.
 	switch {
 	case err == nil:
@@ -148,6 +166,13 @@ func sessionSign(pid string) string {
 		// answers otherwise, they have to fail, not be skipped.
 		return ""
 	default:
+		// niwa passes over some of these: one that holds a capability niwa
+		// lacks, as process 1 of a container that runs as this user can, and,
+		// unless this user is root, one that isn't dumpable. The test doesn't
+		// copy that rule. It can't tell whether such a process belongs to a
+		// session, and would rather not run than report a wrong result. The
+		// cost is that in a container like that the cases are skipped, or fail
+		// with CI set, though niwa goes on above the process there.
 		return who + " has variables that can't be read"
 	}
 	for _, entry := range strings.Split(string(env), "\x00") {

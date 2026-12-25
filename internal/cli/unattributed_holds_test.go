@@ -444,8 +444,15 @@ func TestAPassSettlesALongTranscriptOnlyForAStoppedSession(t *testing.T) {
 // decision lines the pass wrote.
 func passDecisions(t *testing.T, f *modeFixture, now time.Time, row runner.Row) []observe.DecisionLine {
 	t.Helper()
+	return passDecisionsFor(t, f, now, observe.Marker{SessionID: modeTestSession}, row)
+}
+
+// passDecisionsFor is passDecisions over f's session watched by m, whose ids
+// the caller gives.
+func passDecisionsFor(t *testing.T, f *modeFixture, now time.Time, m observe.Marker, row runner.Row) []observe.DecisionLine {
+	t.Helper()
 	home := enginebase.HomeDir()
-	m := observe.Marker{SessionID: modeTestSession, DispatchID: modeTestDispatch, WorkspaceRoot: f.root, Instance: filepath.Join(f.root, "inst-mode"), DispatchedAt: now.Add(-3 * time.Hour)}
+	m.DispatchID, m.WorkspaceRoot, m.Instance, m.DispatchedAt = modeTestDispatch, f.root, filepath.Join(f.root, "inst-mode"), now.Add(-3*time.Hour)
 	if err := os.MkdirAll(hostdir.ObserverWatchedDir(home), 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -467,8 +474,12 @@ func passDecisions(t *testing.T, f *modeFixture, now time.Time, row runner.Row) 
 	cfg.Reader = listingRunner{runner.Listing{Rows: []runner.Row{row}}}
 	cfg.Now = func() time.Time { return now }
 	cfg.DaemonLog = daemon
-	cfg.Trees = func(context.Context, []observe.TreeQuery) map[string]observe.TreeReading {
-		return map[string]observe.TreeReading{modeTestSession: {Tree: observe.TreeQuiet, Process: observe.ProcessGone}}
+	cfg.Trees = func(_ context.Context, queries []observe.TreeQuery) map[string]observe.TreeReading {
+		out := map[string]observe.TreeReading{}
+		for _, q := range queries {
+			out[q.Session] = observe.TreeReading{Tree: observe.TreeQuiet, Process: observe.ProcessGone}
+		}
+		return out
 	}
 	cfg.StopFacts = func(observe.Marker, time.Time) observe.StopFacts {
 		return observe.StopFacts{StopNote: observe.NoteFact{Kind: observe.NoteNone}, Over: observe.OverNo, WakeRecord: observe.WakeFact{Known: true}}

@@ -355,8 +355,9 @@ const (
 	MarkStepClaudeRm = "claude rm"
 )
 
-// lastMarkedSessionCheck is a marked unit's last full read before the first
-// removal: the session store read again and a fresh claude agents listing.
+// LastMarkedSessionCheck is a marked unit's last read of its sessions before
+// the first removal: the session store read again and a fresh claude agents
+// listing. The second look at the instance comes after it.
 // Every mapped Claude session the listing holds must be one of chosen, the
 // sessions the session step chose to remove, listed under the same id and
 // still stopped, and no other session may be running in the instance.
