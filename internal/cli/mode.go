@@ -47,7 +47,7 @@ that variable, so niwa retask and niwa resume treat the session as before.
 niwa sessions <target> shows the recorded mode. The mode has effects: niwa reap
 keeps the instance of a session set to interactive, and the session watcher
 leaves such a session alone. A mode command the workspace configures can answer
-in its place.`,
+in place of the recorded mode.`,
 		Args: cobra.NoArgs,
 	}
 	group.AddCommand(newModeSetCmd())
