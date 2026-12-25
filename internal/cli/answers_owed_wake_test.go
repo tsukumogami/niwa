@@ -37,7 +37,7 @@ type owedWakeFixture struct {
 func newOwedWakeFixture(t *testing.T) *owedWakeFixture {
 	t.Helper()
 	f := &owedWakeFixture{answerFixture: newAnswerFixture(t, ""), stopping: make(chan struct{})}
-	armThrowawayHome(t, f.home, f.now)
+	armThrowawayHome(t, f.home, f.now())
 	log := filepath.Join(f.home, "daemon.log")
 	line := "[2026-12-12T03:30:00.000Z] [bg] bg settled " + answerTestSession[:8] + " (killed)\n"
 	if err := os.WriteFile(log, []byte(line), 0o600); err != nil {
@@ -89,10 +89,10 @@ func (f *owedWakeFixture) Version(ctx context.Context) (string, error) { return 
 func (f *owedWakeFixture) act(_ context.Context, m observe.Marker, req observe.UnstickRequest) observe.UnstickResult {
 	if !req.Finish {
 		defer close(f.stopping)
-		return observe.UnstickResult{State: "wake-failed", Stopped: true, StoppedAt: f.now, TurnID: "turn-1"}
+		return observe.UnstickResult{State: "wake-failed", Stopped: true, StoppedAt: f.now(), TurnID: "turn-1"}
 	}
 	f.tries = append(f.tries, req)
-	a, err := actMode(newActAnswerGate(f.home, true), m, req, f.now)
+	a, err := actMode(newActAnswerGate(f.home, true), m, req, f.now())
 	if err != nil {
 		var hr *retaskHookRefusal
 		if !errors.As(err, &hr) {
@@ -134,7 +134,7 @@ func (f *owedWakeFixture) tick(t *testing.T, d time.Duration) []string {
 	for _, l := range f.decisionLines(t)[before:] {
 		out = append(out, fmt.Sprintf("%v %v", l["decision"], l["reason"]))
 	}
-	f.now = f.now.Add(d)
+	f.advance(d)
 	return out
 }
 
@@ -151,7 +151,7 @@ func (f *owedWakeFixture) stopUnwoken(t *testing.T) {
 		t.Fatalf("the pass started no act: %v", f.decisionLines(t))
 	}
 	f.stopped = true
-	f.now = f.now.Add(2 * time.Minute)
+	f.advance(2 * time.Minute)
 }
 
 // wantWoken runs a pass every half hour until the session is woken, and fails
@@ -198,7 +198,7 @@ func TestOwedWakeIsSentAfterTheModeTurnedAutoAgain(t *testing.T) {
 			t.Fatalf("woken %v, owed %+v: %s", f.woken, f.state(t).PendingWake, counted(said))
 		}
 		f.setWord(t, "mode", "auto")
-		f.setExtra(t, "mode", autoFrom(f.now))
+		f.setExtra(t, "mode", autoFrom(f.now()))
 		f.wantWoken(t)
 	})
 
@@ -209,7 +209,7 @@ func TestOwedWakeIsSentAfterTheModeTurnedAutoAgain(t *testing.T) {
 		f.setExtra(t, "mode", oldSince)
 		f.stopUnwoken(t)
 
-		ownModeFacts(t, clidoc.ModeFact{Value: observe.ModeAuto, SetBy: clidoc.ModeSetByPerson, SetAt: f.now.Format(time.RFC3339)})
+		ownModeFacts(t, clidoc.ModeFact{Value: observe.ModeAuto, SetBy: clidoc.ModeSetByPerson, SetAt: f.now().Format(time.RFC3339)})
 		f.wantWoken(t)
 	})
 

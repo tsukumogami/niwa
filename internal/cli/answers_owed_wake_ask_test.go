@@ -92,11 +92,11 @@ func newOwedWake(t *testing.T) *owedAskFixture {
 // oweSlow has slowTestSession stopped a minute ago and owed its wake too.
 func (f *owedAskFixture) oweSlow(t *testing.T) {
 	t.Helper()
-	m := observe.Marker{SessionID: slowTestSession, DispatchID: "d-slow-test", WorkspaceRoot: f.root, Instance: f.inst, DispatchedAt: f.now.Add(-time.Hour)}
+	m := observe.Marker{SessionID: slowTestSession, DispatchID: "d-slow-test", WorkspaceRoot: f.root, Instance: f.inst, DispatchedAt: f.now().Add(-time.Hour)}
 	if err := observe.WriteMarker(hostdir.ObserverWatchedDir(f.home), m); err != nil {
 		t.Fatal(err)
 	}
-	st := observe.UnstickState{Updated: f.now, PendingWake: &observe.PendingWake{StoppedAt: f.now.Add(-time.Minute), TurnID: "turn-9", Class: observe.ClassQuestionDialog}}
+	st := observe.UnstickState{Updated: f.now(), PendingWake: &observe.PendingWake{StoppedAt: f.now().Add(-time.Minute), TurnID: "turn-9", Class: observe.ClassQuestionDialog}}
 	if err := observe.WriteUnstickState(f.home, slowTestSession, st); err != nil {
 		t.Fatal(err)
 	}
@@ -165,7 +165,7 @@ func TestOwedWakeWaitsFromWhenTheModeTurnedAuto(t *testing.T) {
 	lines := f.decisionLines(t)
 	wantLine(t, lines[len(lines)-1], map[string]any{"command": ".niwa/answers/word.sh", "answers": "[mode=interactive]", "mode_source": "workspace"})
 
-	since := f.now
+	since := f.now()
 	f.setWord(t, "mode", "auto")
 	f.setExtra(t, "mode", autoFrom(since))
 	said = append(f.said(t, 5*time.Minute), f.said(t, 5*time.Minute)...)
@@ -221,7 +221,7 @@ func TestOwedWakeOfAMovingSinceGoesStale(t *testing.T) {
 	before := hostActs(t, f.home)
 	var said []string
 	for range 49 {
-		f.setExtra(t, "mode", autoFrom(f.now))
+		f.setExtra(t, "mode", autoFrom(f.now()))
 		said = append(said, f.said(t, 30*time.Minute)...)
 	}
 	wantSaid(t, said, "leave too-soon x48, cant-tell wake-stale x1")
@@ -235,7 +235,7 @@ func TestOwedWakeOfAMovingSinceGoesStale(t *testing.T) {
 // the act, and the next pass decides from the new time.
 func TestOwedWakeRefusedAtTheRecheckIsDecidedFromTheNewTime(t *testing.T) {
 	f := newOwedWake(t)
-	since := f.now
+	since := f.now()
 	f.recheck = func() { f.setExtra(t, "mode", autoFrom(since)) }
 	wantSaid(t, f.said(t, 9*time.Minute), "cant-tell mode-changed x1, leave too-soon x1")
 	if len(f.tries) != 1 || f.woken {
@@ -258,11 +258,11 @@ func TestOwedWakeRefusedAtTheRecheckIsDecidedFromTheNewTime(t *testing.T) {
 func TestOwedWakeOfASlidingSinceLeavesTheHostItsActs(t *testing.T) {
 	f := newOwedWake(t)
 	before := hostActs(t, f.home)
-	f.recheck = func() { f.setExtra(t, "mode", autoFrom(f.now.Add(-15*time.Minute+time.Second))) }
+	f.recheck = func() { f.setExtra(t, "mode", autoFrom(f.now().Add(-15*time.Minute+time.Second))) }
 	var at []time.Time
 	for range 25 {
-		f.setExtra(t, "mode", autoFrom(f.now.Add(-15*time.Minute)))
-		now, tried := f.now, len(f.tries)
+		f.setExtra(t, "mode", autoFrom(f.now().Add(-15*time.Minute)))
+		now, tried := f.now(), len(f.tries)
 		f.said(t, 2*time.Minute)
 		for range f.tries[tried:] {
 			at = append(at, now)
@@ -281,7 +281,7 @@ func TestOwedWakeOfASlidingSinceLeavesTheHostItsActs(t *testing.T) {
 	}
 
 	f.oweSlow(t)
-	f.setExtra(t, "mode", autoFrom(f.now.Add(-15*time.Minute)))
+	f.setExtra(t, "mode", autoFrom(f.now().Add(-15*time.Minute)))
 	f.said(t, 0)
 	select {
 	case <-f.slowWoken:
@@ -324,7 +324,7 @@ func TestOwedWakeThatIsDroppedAsksNothing(t *testing.T) {
 	}{
 		"opened by a person":     {func(f *owedAskFixture) { f.opened = true }, "cant-tell wake-stale x1"},
 		"stopped with niwa stop": {func(f *owedAskFixture) { f.standing = observe.WhyStoppedOnPurpose }, "leave stopped-on-purpose x1"},
-		"a day old":              {func(f *owedAskFixture) { f.now = f.now.Add(observe.PendingWakeMaxAge) }, "cant-tell wake-stale x1"},
+		"a day old":              {func(f *owedAskFixture) { f.advance(observe.PendingWakeMaxAge) }, "cant-tell wake-stale x1"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newOwedWake(t)
@@ -404,7 +404,7 @@ func TestASlowAnswerOnAnOwedWakeLetsTheOthersGoFirstNext(t *testing.T) {
 		}
 		wantLine(t, slow[0], map[string]any{"decision": "leave", "reason": "interactive", "answers": "[mode=interactive]"})
 		wantLine(t, lines[len(lines)-1], map[string]any{"decision": "cant-tell", "reason": "answer-timeout", "detail": "pass budget spent"})
-		f.now = f.now.Add(2 * time.Minute)
+		f.advance(2 * time.Minute)
 	}
 
 	t.Run("another owed wake", func(t *testing.T) {
