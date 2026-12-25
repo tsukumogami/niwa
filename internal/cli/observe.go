@@ -632,8 +632,9 @@ func observerFacts(m observe.Marker, now time.Time) observe.SessionFacts {
 // to be dispatch's and name m's instance. The running id is what Claude Code's
 // own record of that session names (removalpass.ObservedRunningID). Any read
 // that fails leaves the ids uncertain, as does a niwa resume that has
-// rewritten only one of the two records so far. The answer still gives the new
-// recorded id then, whichever of the two names it, and no running one.
+// rewritten only one of the two records so far. The answer then has no running
+// id, and gives the recorded one (movedRecordedID) only where niwa's records
+// name another than m does.
 func observerCurrentID(home string) func(observe.Marker) observe.CurrentIDs {
 	return func(m observe.Marker) observe.CurrentIDs { return currentIDs(home, m) }
 }
@@ -656,25 +657,35 @@ func currentIDs(home string, m observe.Marker) observe.CurrentIDs {
 		case err == nil && rec.SessionID != "":
 			recorded = rec.SessionID
 		case err != nil && !errors.Is(err, fs.ErrNotExist):
-			return observe.CurrentIDs{}
+			return observe.CurrentIDs{Recorded: movedRecordedID(m, "")}
 		}
 	}
 	if _, ok := watchedMapping(m, recorded); !ok {
-		if recorded == m.Recorded() {
-			recorded = resumedMappingID(m)
-		}
-		return observe.CurrentIDs{Recorded: recorded}
+		return observe.CurrentIDs{Recorded: movedRecordedID(m, recorded)}
 	}
 	running, certain := removalpass.ObservedRunningID(recorded, m.Instance, m.WorkspaceRoot, observerRecordsRoot(home))
 	return observe.CurrentIDs{Running: running, Recorded: recorded, Certain: certain}
 }
 
-// resumedMappingID is the id niwa resume moved m's session mapping to when the
-// launch record doesn't name it: resume writes the new mapping, removes the old
-// one and only then rewrites the record, a write that can fail. It is the id of
-// the one mapping of m's dispatch, which has to name m's instance, and ""
-// otherwise. It's for a marker whose own mapping can't be used any more.
-func resumedMappingID(m observe.Marker) string {
+// movedRecordedID is the id niwa's records have m's session by when they don't
+// agree, and "" when that is the one m holds or none names it. launched is the
+// id the launch record gives, or "" when it can't be read. The session mapping
+// goes before it: niwa resume writes the new mapping, removes the old one and
+// only then rewrites the launch record, a write that can fail.
+func movedRecordedID(m observe.Marker, launched string) string {
+	id := dispatchMappingID(m)
+	if id == "" {
+		id = launched
+	}
+	if id == m.Recorded() {
+		return ""
+	}
+	return id
+}
+
+// dispatchMappingID is the id of the one session mapping of m's dispatch, which
+// has to name m's instance, and "" when there is none or more than one.
+func dispatchMappingID(m observe.Marker) string {
 	if !authority.ValidDispatchID(m.DispatchID) {
 		return ""
 	}

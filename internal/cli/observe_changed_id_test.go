@@ -139,8 +139,19 @@ func TestObserverCurrentID(t *testing.T) {
 			observe.CurrentIDs{Running: first, Recorded: first, Certain: true}},
 		{"resumed by niwa", func(t *testing.T, rf *retaskFixture) { rf.resumedByNiwa(t) }, nil,
 			observe.CurrentIDs{Running: second, Recorded: second, Certain: true}},
-		{"niwa resume has written only the launch record", func(t *testing.T, rf *retaskFixture) { rf.launchRecordNames(t, second) }, nil,
-			observe.CurrentIDs{Recorded: second}},
+		{"the launch record names the new id, and no mapping is left", func(t *testing.T, rf *retaskFixture) {
+			rf.launchRecordNames(t, second)
+			removeMapping(t, rf, first)
+		}, nil, observe.CurrentIDs{Recorded: second}},
+		// niwa resume writes the mapping first, so the mapping is the newer one.
+		{"the launch record names an id the mapping doesn't", func(t *testing.T, rf *retaskFixture) { rf.launchRecordNames(t, second) }, nil,
+			observe.CurrentIDs{}},
+		{"a marker under the new id, and the old launch record", movedMapping(func(*workspace.SessionMapping) {}),
+			func(m *observe.Marker) { m.SessionID = second }, observe.CurrentIDs{}},
+		{"only the mapping moved, and a launch record that doesn't parse", func(t *testing.T, rf *retaskFixture) {
+			movedMapping(func(*workspace.SessionMapping) {})(t, rf)
+			writeTestFile(t, launchRecord(rf), "{")
+		}, nil, observe.CurrentIDs{Recorded: second}},
 		{"niwa resume has written only the mapping", movedMapping(func(*workspace.SessionMapping) {}), nil,
 			observe.CurrentIDs{Recorded: second}},
 		{"the only mapping left is another dispatch's", movedMapping(func(m *workspace.SessionMapping) { m.DispatchID = "9b1c2d3e-4f50-4a6b-8c7d-8e9fa0b1c2d3" }), nil,
@@ -346,7 +357,7 @@ func TestAMarkerWithNoDispatchIDFollowsNiwaResume(t *testing.T) {
 // TestAResumeWithARecordMissing brings a watched session back under a new id
 // with niwa resume, and spoils what the watcher follows it by: the new id's job
 // entry alone, or with niwa's launch record, which resume writes last, still on
-// the old id, or with no mapping under the new one. No process is seen
+// the old id or not parsing, or with no mapping under the new one. No process is seen
 // in the instance. The lookup and removal's verdict are the real ones. The
 // session is never called gone while something is left of it under the new id,
 // and it moves with its count once everything can be read.
@@ -364,6 +375,10 @@ func TestAResumeWithARecordMissing(t *testing.T) {
 		badEntry(t, rf, entry)
 		rf.launchRecordNames(t, first)
 	}
+	badRecord := func(t *testing.T, rf *retaskFixture, entry string) {
+		badEntry(t, rf, entry)
+		writeTestFile(t, filepath.Join(workspace.LaunchDir(rf.root), resumeTestDispatchID+".json"), "{")
+	}
 	noMapping := func(t *testing.T, rf *retaskFixture, entry string) {
 		badEntry(t, rf, entry)
 		removeMapping(t, rf, second)
@@ -373,14 +388,16 @@ func TestAResumeWithARecordMissing(t *testing.T) {
 		listing runner.Listing
 		want    observe.Class
 	}{
-		"an entry that doesn't parse, listed":     {badEntry, listed(second), observe.ClassCantTell},
-		"an entry that doesn't parse, not listed": {badEntry, runner.Listing{}, observe.ClassCantTell},
-		"no entry, listed":                        {noEntry, listed(second), observe.ClassCantTell},
-		"no entry, not listed":                    {noEntry, runner.Listing{}, observe.ClassGone},
-		"the old launch record, listed":           {oldRecord, listed(second), observe.ClassCantTell},
-		"the old launch record, not listed":       {oldRecord, runner.Listing{}, observe.ClassCantTell},
-		"no mapping, listed":                      {noMapping, listed(second), observe.ClassCantTell},
-		"no mapping, not listed":                  {noMapping, runner.Listing{}, observe.ClassCantTell},
+		"an entry that doesn't parse, listed":      {badEntry, listed(second), observe.ClassCantTell},
+		"an entry that doesn't parse, not listed":  {badEntry, runner.Listing{}, observe.ClassCantTell},
+		"no entry, listed":                         {noEntry, listed(second), observe.ClassCantTell},
+		"no entry, not listed":                     {noEntry, runner.Listing{}, observe.ClassGone},
+		"the old launch record, listed":            {oldRecord, listed(second), observe.ClassCantTell},
+		"the old launch record, not listed":        {oldRecord, runner.Listing{}, observe.ClassCantTell},
+		"no mapping, listed":                       {noMapping, listed(second), observe.ClassCantTell},
+		"no mapping, not listed":                   {noMapping, runner.Listing{}, observe.ClassCantTell},
+		"no launch record that parses, listed":     {badRecord, listed(second), observe.ClassCantTell},
+		"no launch record that parses, not listed": {badRecord, runner.Listing{}, observe.ClassCantTell},
 	} {
 		t.Run(name, func(t *testing.T) {
 			rf := newRetaskFixture(t, nil)
@@ -449,6 +466,40 @@ func TestAResumeWithARecordMissing(t *testing.T) {
 				t.Errorf("kept state = %+v (%v), want its two attempts", st, err)
 			}
 		})
+	}
+}
+
+// TestAMarkerUnderTheNewIDOutlivesAnOldLaunchRecord has niwa resume move the
+// mapping and fail to rewrite the launch record, and the session watched under
+// its new id. Removal has to be asked about that one, whose job entry is still
+// there, not about the old id the launch record gives.
+func TestAMarkerUnderTheNewIDOutlivesAnOldLaunchRecord(t *testing.T) {
+	const first, second = resumeTestSessionID, retaskResumedSID
+	rf := newRetaskFixture(t, nil)
+	if err := hostdir.EnsureObserverTree(rf.home); err != nil {
+		t.Fatal(err)
+	}
+	countListings(t, func() *removal.Listing { return &removal.Listing{} })
+	rf.resumedByNiwa(t)
+	removeMapping(t, rf, first)
+	rf.launchRecordNames(t, first)
+	jobs := jobsDirFor(rf.home)
+	if err := os.Rename(filepath.Join(jobs, retaskTestShort), filepath.Join(jobs, second[:8])); err != nil {
+		t.Fatal(err)
+	}
+	writeTestFile(t, filepath.Join(jobs, second[:8], filepath.Base(rf.jobStatePath())), "{")
+	m := unstickMarker(rf)
+	m.SessionID, m.DispatchID, m.DispatchedAt = second, resumeTestDispatchID, time.Now().UTC()
+	if err := observe.WriteMarker(hostdir.ObserverWatchedDir(rf.home), m); err != nil {
+		t.Fatal(err)
+	}
+	cfg := observerConfig(rf.home, "", &strings.Builder{})
+	cfg.Reader = &fillInReader{}
+	if err := observe.NewWatcher(cfg, "v").Pass(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if got := readingsOf(t, rf.home); len(got) != 1 || got[second].Class != observe.ClassCantTell {
+		t.Fatalf("readings = %+v, want the new id alone, can't tell", got)
 	}
 }
 

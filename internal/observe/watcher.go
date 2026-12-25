@@ -875,8 +875,8 @@ type followed struct {
 	// behind holds each session that runs, or may run, under another id than
 	// its marker's, where the pass couldn't move it; other holds those ids.
 	behind, other map[string]bool
-	// rerecorded gives the id niwa's records have moved to for each session
-	// with no row whose running id couldn't be read.
+	// rerecorded gives the recorded id CurrentID last answered for each session
+	// with no row that wasn't left behind, "" where it gave none.
 	rerecorded map[string]string
 	// certain holds the ids CurrentID was certain about this pass, each the
 	// one its session is watched by.

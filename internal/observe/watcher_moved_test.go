@@ -501,15 +501,17 @@ func TestAResumeThatCantBeReadYet(t *testing.T) {
 	unread := CurrentIDs{Recorded: sessB}
 	for name, c := range map[string]struct {
 		listed, during bool
-		// liveness is removal's answer about the new id; the old one is gone.
-		liveness Liveness
-		gone     bool
+		// liveness is removal's answer about the new id, and old the one
+		// about the old id, gone where it is left out.
+		liveness, old Liveness
+		gone          bool
 	}{
 		"listed":                              {listed: true, liveness: LivenessGone},
 		"listed, and changed during the pass": {listed: true, during: true, liveness: LivenessGone},
 		"not listed":                          {liveness: LivenessUnreadable},
 		"not listed, and changed during the pass": {during: true, liveness: LivenessUnreadable},
 		"over under the new id":                   {liveness: LivenessGone, gone: true},
+		"over under the new id alone":             {liveness: LivenessGone, old: LivenessUnreadable, gone: true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			r := newMoveRig(t)
@@ -526,6 +528,9 @@ func TestAResumeThatCantBeReadYet(t *testing.T) {
 					out := map[string]TreeReading{}
 					for _, q := range queries {
 						out[q.Session] = TreeReading{Tree: TreeQuiet, Liveness: LivenessGone}
+						if c.old != "" {
+							out[q.Session] = TreeReading{Tree: TreeQuiet, Liveness: c.old}
+						}
 						if q.Session == sessB {
 							out[q.Session] = TreeReading{Tree: TreeQuiet, Liveness: c.liveness}
 						}
