@@ -46,8 +46,8 @@ type HookSecretsRequest struct {
 	// WorkspaceRoot is the directory holding .niwa/workspace.toml. Its state
 	// file, when it has one, says whether a workspace overlay is in use.
 	WorkspaceRoot string
-	// Choices is that state as RecordedChoices read it, so that every layer goes
-	// by one reading. nil reads it here.
+	// Choices is that state as RecordedChoices read it, for a caller that has
+	// already gone by it, such as for GlobalConfigDir. nil reads it here.
 	Choices *InstanceState
 	// ConfigSourceURL is the workspace's registered config source, for the
 	// convention overlay. Empty means none is looked for.
@@ -230,7 +230,8 @@ func (h *HookSecrets) Env(names []string) []string {
 
 // Redact replaces with "***" every value in text that a vault or the store
 // gave, used or not, or that a name got. It replaces any length, not only the
-// fragments secret.Redactor keeps, so a short value can't slip past it.
+// fragments secret.Redactor keeps, so a short value can't slip past it, and each
+// in the forms a shell may give it (secret.PrintedForms).
 func (h *HookSecrets) Redact(text string) string {
 	if h == nil || text == "" {
 		return text
@@ -241,13 +242,13 @@ func (h *HookSecrets) Redact(text string) string {
 		if len(b) == 0 {
 			continue
 		}
-		vals = append(vals, string(b))
+		vals = append(vals, secret.PrintedForms(string(b))...)
 		// Output is redacted a line at a time, so each line of a
 		// multi-line value is replaced on its own too.
 		if strings.ContainsAny(string(b), "\r\n") {
 			for _, part := range strings.FieldsFunc(string(b), func(r rune) bool { return r == '\n' || r == '\r' }) {
 				if strings.TrimSpace(part) != "" {
-					vals = append(vals, part)
+					vals = append(vals, secret.PrintedForms(part)...)
 				}
 			}
 		}
@@ -312,7 +313,8 @@ func (h *HookSecrets) Redact(text string) string {
 // neither a slow optional key nor one whose failure ends the reading of a layer
 // can cost a required name its value.
 //
-// So are the settings, by resolveHookSettings.
+// So are the settings, by resolveHookSettings, which reads every layer again and
+// has its own rule for what counts: what a session gets, plain text included.
 func ResolveHookSecrets(ctx context.Context, req HookSecretsRequest) *HookSecrets {
 	// The redactor every resolved value registers with, so a provider
 	// error that quotes a fragment of one is scrubbed before it's reported.

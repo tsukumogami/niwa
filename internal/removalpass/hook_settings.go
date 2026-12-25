@@ -1,10 +1,14 @@
 package removalpass
 
 import (
+	"errors"
+	"io/fs"
+	"os"
 	"slices"
 	"strings"
 
 	"github.com/tsukumogami/niwa/internal/enginebase"
+	"github.com/tsukumogami/niwa/internal/sessionlist"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -48,7 +52,8 @@ func chooseSettings(names []string, given *workspace.HookSecrets) (fromConfig bo
 		return false, ""
 	}
 	if len(given.Missing) > 0 {
-		return false, "its env list names settings whose value could not be had: " + given.Describe(given.Missing)
+		return false, "its env list names settings whose value could not be had: " + given.Describe(given.Missing) +
+			". If this machine isn't meant to have them, add all the settings on that list that belong together to unset under [claude.env] in " + machineConfigName()
 	}
 	configured := given.Given()
 	if len(configured) == 0 {
@@ -90,4 +95,14 @@ func (s *stepSecrets) commandEnv(base func(declared []string) []string, declared
 	}
 	env := withSecrets(base(nil), s.secrets.Settings, declared)
 	return withSecrets(env, s.secrets, secrets)
+}
+
+// configGone is the error for a workspace.toml that went away since the step
+// loaded it, or nil. Its settings can't be had then, and the missing file is the
+// reason to give.
+func configGone(workspaceRoot string) error {
+	if _, err := os.Stat(sessionlist.WorkspaceConfigPath(workspaceRoot)); errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	return nil
 }

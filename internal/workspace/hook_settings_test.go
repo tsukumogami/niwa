@@ -3,6 +3,7 @@ package workspace
 import (
 	"context"
 	"errors"
+	"fmt"
 	"maps"
 	"os"
 	"path/filepath"
@@ -12,6 +13,7 @@ import (
 	"time"
 
 	"github.com/tsukumogami/niwa/internal/config"
+	"github.com/tsukumogami/niwa/internal/secret"
 	"github.com/tsukumogami/niwa/internal/secret/reveal"
 )
 
@@ -488,5 +490,47 @@ func TestRecordedChoicesOfAWorkspaceWithoutState(t *testing.T) {
 	}
 	if got.SkipGlobal || got.NoOverlay || got.OverlayURL != "" {
 		t.Errorf("choices = %+v", got)
+	}
+}
+
+// The workspace's config is loaded before its env files are read. When it gives
+// the settings differently by then, niwa can't tell for any, or half of a store
+// would be the old one's. A change to anything else doesn't matter.
+func TestHookSettingsOfAConfigThatChanged(t *testing.T) {
+	const body = "[env]\nfiles = [\"store.env\"]\n[env.vars]\nOTHER = \"%s\"\n[claude.env]\npromote = [\"BUCKET\"]\n[claude.env.vars]\nKIND = \"%s\"\n"
+	for _, c := range []struct {
+		name, now string
+		want      map[string]string
+	}{
+		{"a setting", fmt.Sprintf(body, "x", settingOther), nil},
+		{"another name", fmt.Sprintf(body, "y", settingText), map[string]string{"KIND": settingText, "BUCKET": settingOther}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			req := settingsRequest(t, nil, fmt.Sprintf(body, "x", settingText))
+			loaded := req.Config
+			setHookConfig(t, &req, c.now)
+			req.Config = loaded
+			putText(t, configFile(&req, "store.env"), "BUCKET="+settingOther+"\n")
+			h := ResolveHookSecrets(context.Background(), req)
+			if got := givenSettings(h); !maps.Equal(got, c.want) {
+				t.Errorf("given %v, want %v", got, c.want)
+			}
+			if can := len(h.Settings.Missing) == 0; can != (c.want != nil) {
+				t.Errorf("can't tell for %q", h.Settings.Missing)
+			}
+		})
+	}
+}
+
+// A value is replaced the way a shell passes it on too, a key's as a setting's.
+func TestHookSecretsRedactAsAShellPassesThem(t *testing.T) {
+	h := &HookSecrets{
+		values:  map[string]secret.Value{"BUCKET": secret.New([]byte(" made-up \t bucket "), secret.Origin{})},
+		arrived: []secret.Value{secret.New([]byte("made-up-key \nsecond  line\n"), secret.Origin{})},
+	}
+	for _, printed := range []string{"made-up bucket", "made-up \t bucket", "made-up-key", "made-up-key second line", "second line"} {
+		if got := h.Redact("at '" + printed + "'"); got != "at '***'" {
+			t.Errorf("%q reads %q", printed, got)
+		}
 	}
 }

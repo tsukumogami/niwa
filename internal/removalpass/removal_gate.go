@@ -199,6 +199,11 @@ func (g *RemovalGate) CheckEnded(path string, sessionIDs []string, ended bool) (
 			fmt.Fprintln(g.out, line)
 		})
 		if reason := g.missingSecrets(); reason != "" {
+			if g.secrets.noSettings != "" {
+				if g.CfgErr = configGone(g.workspaceRoot); g.CfgErr != nil {
+					return false, g.cfgErrReason()
+				}
+			}
 			return false, reason
 		}
 		remaining = g.Budget - RemovalGateNow().Sub(g.started)
@@ -207,7 +212,7 @@ func (g *RemovalGate) CheckEnded(path string, sessionIDs []string, ended bool) (
 		}
 		if remaining <= 0 {
 			g.lastCouldNotCheck = true
-			return false, "this step's before_remove time ran out while its secrets were resolved"
+			return false, "this step's before_remove time ran out while its secrets and settings were looked up"
 		}
 	}
 	if reason := g.secrets.givenReason(g.workspaceRoot, path); reason != "" {

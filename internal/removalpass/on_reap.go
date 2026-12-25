@@ -148,7 +148,8 @@ type OnReapStep struct {
 	Ran bool
 	// RootGoes says the workspace root is meant to go after this step (niwa
 	// destroy --workspace), and the kept session records with it, so the
-	// warning for a missing configuration promises no later run.
+	// warning for a missing configuration, or for settings that can't be had,
+	// promises no later run.
 	RootGoes bool
 	// deadline, when set, is the end of the pass the step runs within; no
 	// run gets time past it, whatever is left of the step's own budget.
@@ -243,6 +244,10 @@ const (
 	onReapCutShort
 )
 
+// rootGoesNext ends the warning for a command that wasn't started when no later
+// run can come.
+const rootGoesNext = "; once the workspace is removed the session's record is gone too, and nothing runs the command"
+
 // run runs the command for one removed session and reports how it went. A
 // workspace that declares no command succeeds without running anything.
 // Anything else that keeps the command from succeeding has printed its
@@ -260,7 +265,7 @@ func (s *OnReapStep) Run(r RemovedSession) onReapOutcome {
 		if r.Mapped && errors.Is(s.cfgErr, fs.ErrNotExist) {
 			next = "; the session's record is kept, and a niwa reap runs the command once the file is back"
 			if s.RootGoes {
-				next = "; once the workspace is removed the session's record is gone too, and nothing runs the command"
+				next = rootGoesNext
 			}
 		}
 		s.warnNext(r.SessionID, fmt.Sprintf("could not read [session.on_reap]: %v (%s)", cause, sessionlist.WorkspaceConfigPath(s.WorkspaceRoot)), next)
@@ -299,7 +304,18 @@ func (s *OnReapStep) Run(r RemovedSession) onReapOutcome {
 	}
 	if s.secrets.noSettings != "" {
 		// Run in the wrong place it could settle a record nothing was closed for.
-		s.warnWhole(r.SessionID, "the command was not started: "+s.secrets.noSettings+"; a later reap runs it")
+		if s.cfgErr = configGone(s.WorkspaceRoot); s.cfgErr != nil {
+			return s.Run(r)
+		}
+		next := "; a later reap runs it"
+		switch {
+		case s.RootGoes:
+			next = rootGoesNext
+		case !r.Mapped:
+			// niwa retire's record is still there, a discarded review's isn't.
+			next += " if the session's record is still there"
+		}
+		s.warnWhole(r.SessionID, "the command was not started: "+s.secrets.noSettings+next)
 		return OnReapNotStarted
 	}
 	remaining := OnReapStepBudget - time.Since(s.started)

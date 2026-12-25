@@ -3432,8 +3432,10 @@ workspace config, the workspace overlay, your personal config, and last the
 `unset` lists. So:
 
 - a name in `[claude.env.vars]` counts;
-- a name in `[env.vars]` or an env file counts only when `[claude.env] promote`
-  hands it to sessions;
+- a name in `[env.vars]`, `[env.secrets]` or an env file counts only when
+  `[claude.env] promote` hands it to sessions;
+- a name that stands only in `[claude.env.secrets]` doesn't count, although the
+  `secrets` list reads that table;
 - a name this machine lists under `unset` isn't given here;
 - a name only a repo's own table gives isn't either, since such a table reaches
   the sessions in that repo and a removal command runs for the workspace.
@@ -3449,19 +3451,23 @@ the command isn't started, even when niwa's own environment has the settings. An
 unreadable workspace overlay matters only for a name it could still decide. A
 `.niwa` directory that goes away while niwa looks counts as unreadable, and
 nothing else stands in for the choices recorded in it, such as which overlay the
-workspace uses.
+workspace uses. The same goes for a `workspace.toml` that gives these settings
+differently than when the command loaded it, as after a `niwa apply` beside it: old
+and new ones together could name a third store. The next run goes by the new ones.
 
 **A command that isn't started.** For `before_remove` the path is kept as "could
 not check":
 
 ```
 niwa: kept <instance>: could not check: [session.before_remove] was not started: niwa's environment has some of the settings its env list names, but not as the workspace's configuration gives them to a session (not set: MY_TOOL_PLACE; another value: MY_TOOL_KIND). Start niwa from a session of the workspace, or with none of the settings on that list set
-niwa: kept <instance>: could not check: [session.before_remove] was not started: its env list names settings whose value could not be had: MY_TOOL_PLACE (the workspace config: the vault has no such key)
+niwa: kept <instance>: could not check: [session.before_remove] was not started: its env list names settings whose value could not be had: MY_TOOL_PLACE (the workspace config: the vault has no such key). If this machine isn't meant to have them, add all the settings on that list that belong together to unset under [claude.env] in ~/.config/niwa/config.toml
 ```
 
 For `on_reap` the session's record stays, the run doesn't count as a failed one,
-and the next reap tries again. This differs from a missing secret, without which
-`on_reap` still runs: without its settings it would work on another store.
+and the next reap tries again. Where no record is left, after `niwa destroy
+--workspace` or for a review that was discarded, nothing does. This differs from a
+missing secret, without which `on_reap` still runs: without its settings it would
+work on another store.
 
 If a machine can't get a value for one of these settings, `before_remove` refuses
 every removal there until the value is available or, on a machine that isn't meant
@@ -3481,10 +3487,13 @@ a setting as a `vault://` reference, run one of the three once while signed in. 
 
 **No value is printed.** niwa's own messages name the settings and the layer, never
 a value. In what the command prints, niwa replaces each value the configuration
-gives with `***`, plain text too. It doesn't know the others: the value of a name
-only niwa's own environment has is quoted as the command printed it. Short values
-are replaced as well, so with a setting of `60` or `true` those characters are
-missing from the command's quoted output wherever they stand.
+gives a session with `***`, plain text too, also where the shell dropped the white
+space around a value or put one space for several. A command that prints a part of
+a value, or changes it in another way, prints it openly. The value of a name the
+configuration doesn't give a session isn't known to niwa, and is quoted as the
+command printed it. Short values are replaced as well, so with a setting of `60` or
+`true` those characters are missing from the command's quoted output wherever they
+stand.
 
 **Limits.**
 
@@ -3513,6 +3522,10 @@ missing from the command's quoted output wherever they stand.
   although a later `niwa apply` in an instance does
   ([#1915](https://github.com/tsukumogami/niwa/issues/1915)). Settings only that
   config gives then count as not given.
+- If niwa can't find a layer at all, as when it is started with another
+  `XDG_CONFIG_HOME` than usual, settings only that layer gives count as not given.
+  A key on `optional_secrets` that niwa finds no value for still keeps the path
+  then.
 
 ## The commands' `PATH`
 

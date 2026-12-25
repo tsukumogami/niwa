@@ -1,8 +1,8 @@
 package secret
 
 import (
-	"bytes"
 	"context"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -44,6 +44,9 @@ func NewRedactor() *Redactor {
 // requires that they be rejected at resolution time as a hard error
 // instead. Duplicate fragments are deduplicated.
 //
+// The fragment's other PrintedForms are added with it, each under the
+// same minimum length.
+//
 // Register copies the input so the caller may reuse or zero its
 // buffer after the call returns.
 func (r *Redactor) Register(fragment []byte) {
@@ -52,14 +55,28 @@ func (r *Redactor) Register(fragment []byte) {
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	for _, existing := range r.fragments {
-		if bytes.Equal(existing, fragment) {
-			return
+	for _, form := range PrintedForms(string(fragment)) {
+		if len(form) < minFragmentLen || slices.ContainsFunc(r.fragments, func(f []byte) bool { return string(f) == form }) {
+			continue
+		}
+		r.fragments = append(r.fragments, []byte(form))
+	}
+}
+
+// PrintedForms is value and the forms a shell gives it when a command
+// uses it unquoted: without the white space around it, and with one
+// space for each run of it. The forms that equal another are left out,
+// and so is an empty one. A command that prints a part of a value, or
+// changes it in another way, gets past any list like this.
+func PrintedForms(value string) []string {
+	var forms []string
+	split := strings.FieldsFunc(value, func(c rune) bool { return c == ' ' || c == '\t' || c == '\n' })
+	for _, form := range []string{value, strings.TrimSpace(value), strings.Join(split, " ")} {
+		if form != "" && !slices.Contains(forms, form) {
+			forms = append(forms, form)
 		}
 	}
-	buf := make([]byte, len(fragment))
-	copy(buf, fragment)
-	r.fragments = append(r.fragments, buf)
+	return forms
 }
 
 // RegisterValue registers a Value's plaintext bytes on the Redactor

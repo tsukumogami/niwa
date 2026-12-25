@@ -316,8 +316,8 @@ Feature: a removal asked for by name goes past a stopped session's unfinished ru
     Then the exit code is 0
     And the instance "myws+later" does not exist
 
-  # A removal reads the stored values and never writes them, so only a command
-  # that provisions an instance can put them there.
+  # Only a command that provisions an instance stores the values: a list or an
+  # apply at the workspace root leaves none for the removal to read.
   Scenario: a removal command gets settings from a vault that is signed out once a provisioning command stored them
     Given a clean niwa environment
     And the copy-rule claude stub is on PATH
@@ -360,6 +360,7 @@ Feature: a removal asked for by name goes past a stopped session's unfinished ru
     And I set env "INFISICAL_STUB_LOGIN_STATUS" to "none"
     When I run "niwa destroy myws" from workspace root
     Then the exit code is not 0
+    And the error output contains "settings whose value could not be had"
     And the error output contains "STORE_KIND"
     And the error output contains "STORE_PLACE"
     And the instance "myws" exists

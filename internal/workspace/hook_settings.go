@@ -8,6 +8,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -172,6 +173,10 @@ type settingsDecision struct {
 // which niwa can't tell for any name. It holds no value.
 func decideHookSettings(req HookSecretsRequest, names []string) (settingsDecision, error) {
 	d := settingsDecision{text: map[string]string{}, refs: map[string]string{}}
+	want := make(map[string]bool, len(names))
+	for _, n := range names {
+		want[n] = true
+	}
 	unchanged := func() bool { return true }
 	if req.WorkspaceRoot != "" {
 		// An env file that isn't there reads as none, so the directory has to
@@ -185,24 +190,22 @@ func decideHookSettings(req HookSecretsRequest, names []string) (settingsDecisio
 			now, err := os.Stat(dir)
 			return err == nil && os.SameFile(was, now)
 		}
+		// The config was loaded before, and the env files are read only now. With
+		// an apply in between, the old kind of store would go with a new place.
+		now, err := config.Load(filepath.Join(dir, config.ConfigFile))
+		if err != nil || !sameSettings(req.Config, now.Config, want) {
+			return d, InLayer(LayerWorkspace, errChangedWhileLooking)
+		}
 	}
 	layers, err := readHookLayers(req)
 	if err != nil {
 		return d, InLayer(LayerPersonal, err)
 	}
-	want := make(map[string]bool, len(names))
-	for _, n := range names {
-		want[n] = true
-	}
 	marks := settingMarks{want: want}
 
 	// Each layer's tables are cut to the wanted names and copied, since the
 	// merges below write into what they are given.
-	merged := &config.WorkspaceConfig{Workspace: req.Config.Workspace, Vault: req.Config.Vault}
-	merged.Env = marks.env(LayerWorkspace, req.Config.Env)
-	merged.Claude.Env = marks.claudeEnv(LayerWorkspace, req.Config.Claude.Env)
-	merged.Instance.Env = marks.env(LayerWorkspace, req.Config.Instance.Env)
-	merged.Instance.Claude = marks.claude(LayerWorkspace, req.Config.Instance.Claude)
+	merged := marks.workspace(req.Config)
 	if layers.overlay != nil {
 		overlay := &config.WorkspaceOverlay{Env: marks.env(LayerOverlay, layers.overlay.Env)}
 		if merged, err = MergeWorkspaceOverlay(merged, overlay, ""); err != nil {
@@ -310,6 +313,8 @@ func overlayMayGive(n string, effective EffectiveConfig, machine *config.HostEnv
 type settingMarks struct {
 	want map[string]bool
 	refs []settingRef
+	// keep leaves the references as they are, to compare tables by.
+	keep bool
 }
 
 type settingRef struct{ layer, text string }
@@ -333,12 +338,32 @@ func (m *settingMarks) of(v string) (settingRef, bool) {
 func (m *settingMarks) table(layer string, t config.EnvVarsTable) config.EnvVarsTable {
 	t = pruneTable(t, m.want)
 	for n, v := range t.Values {
-		if strings.HasPrefix(v.Plain, "vault://") {
+		if !m.keep && strings.HasPrefix(v.Plain, "vault://") {
 			t.Values[n] = config.MaybeSecret{Plain: settingMark + strconv.Itoa(len(m.refs))}
 			m.refs = append(m.refs, settingRef{layer, v.Plain})
 		}
 	}
 	return t
+}
+
+// workspace is cfg with nothing but its tables for the wanted names.
+func (m *settingMarks) workspace(cfg *config.WorkspaceConfig) *config.WorkspaceConfig {
+	cut := &config.WorkspaceConfig{Workspace: cfg.Workspace, Vault: cfg.Vault}
+	cut.Env = m.env(LayerWorkspace, cfg.Env)
+	cut.Claude.Env = m.claudeEnv(LayerWorkspace, cfg.Claude.Env)
+	cut.Instance.Env = m.env(LayerWorkspace, cfg.Instance.Env)
+	cut.Instance.Claude = m.claude(LayerWorkspace, cfg.Instance.Claude)
+	return cut
+}
+
+// sameSettings reports whether a and b say the same about the wanted names, the
+// vaults their references go to included. What else differs doesn't count.
+func sameSettings(a, b *config.WorkspaceConfig, want map[string]bool) bool {
+	cut := settingMarks{want: want, keep: true}
+	x, y := cut.workspace(a), cut.workspace(b)
+	return x.Workspace.Name == y.Workspace.Name && reflect.DeepEqual(x.Vault, y.Vault) &&
+		reflect.DeepEqual(x.Env, y.Env) && reflect.DeepEqual(x.Claude.Env, y.Claude.Env) &&
+		reflect.DeepEqual(x.Instance.Env, y.Instance.Env) && reflect.DeepEqual(x.Instance.Claude, y.Instance.Claude)
 }
 
 func (m *settingMarks) env(layer string, e config.EnvConfig) config.EnvConfig {

@@ -12,6 +12,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/removalpass"
+	"github.com/tsukumogami/niwa/internal/sessionlist"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -339,8 +340,162 @@ func TestOnReapSaysWhatKeptItsSettingsAway(t *testing.T) {
 	if !strings.Contains(buf.String(), "STORE_BUCKET") {
 		t.Errorf("the setting isn't named:\n%s", buf.String())
 	}
+	if strings.Contains(buf.String(), "the command runs without them") {
+		t.Errorf("niwa says the command runs:\n%s", buf.String())
+	}
 	// The line that can't be parsed holds the bucket, so quoting it would fail here.
 	assertNoSettingValue(t, buf.String())
+}
+
+// removedFrom is one removed session of root's workspace.
+func removedFrom(root string, mapped bool) removalpass.RemovedSession {
+	return removalpass.RemovedSession{SessionID: reapDeadSessionID, ReapKey: reapDeadSessionID, InstancePath: root, Mapped: mapped}
+}
+
+// The settings of the configuration and the listed secret reach a command
+// together, and neither is printed when the command uses them unquoted.
+func TestRemovalCommandsGetSettingsAndSecretsAndPrintNeither(t *testing.T) {
+	const decls = "\n[vault.providers.team]\nkind = \"hooktwo\"\nproject = \"team\"\n\n[env.secrets]\nTEAM_KEY = \"vault://team/key\"\n" +
+		"\n[claude.env.vars]\nSTORE_BACKEND = \"shared-kind \"\nSTORE_BUCKET = \"  made-up  \\t bucket\"\n"
+	table := func(t *testing.T) (body, log string) {
+		log = filepath.Join(t.TempDir(), "sees")
+		return fmt.Sprintf("command = %q\nenv = %s\nsecrets = [\"TEAM_KEY\"]",
+			fmt.Sprintf(`echo at $STORE_BACKEND $STORE_BUCKET $TEAM_KEY; echo at $STORE_BUCKET >&2; echo "${#STORE_BUCKET} ${#TEAM_KEY}" > '%s'; exit 1`, log),
+			quotedList(storeEnvNames)), log
+	}
+	check := func(t *testing.T, log string, texts ...string) {
+		t.Helper()
+		if got, want := strings.TrimSpace(readCleanupLog(t, log)), fmt.Sprintf("19 %d", len(teamSecretValue)); got != want {
+			t.Errorf("the command sees values of length %q, want %q", got, want)
+		}
+		assertNoTeamValue(t, texts...)
+		for _, text := range texts {
+			if strings.Contains(text, "made-up bucket") || strings.Contains(text, "shared-kind") {
+				t.Errorf("a setting reached niwa's output:\n%s", text)
+			}
+		}
+	}
+	t.Run("before_remove", func(t *testing.T) {
+		root := optionalWorkspace(t, "")
+		unsetStore(t)
+		useTwoVaults(t, "")
+		body, log := table(t)
+		appendConfigText(t, root, decls)
+		appendBeforeRemoveConfig(t, root, body)
+		_, reason, out := askGate(t, root)
+		check(t, log, reason, out)
+	})
+	t.Run("on_reap", func(t *testing.T) {
+		root := optionalWorkspace(t, "")
+		unsetStore(t)
+		useTwoVaults(t, "")
+		body, log := table(t)
+		appendConfigText(t, root, decls)
+		appendOnReapConfig(t, root, body)
+		var buf bytes.Buffer
+		step := removalpass.NewOnReapStep(root, &buf)
+		step.Run(removedFrom(root, true))
+		check(t, log, buf.String(), step.LastWarning)
+	})
+}
+
+// A configuration that changes between niwa's reading it and the lookup of the
+// settings never gives a command the old kind of store with the new place, and
+// one that goes away is reported as missing.
+func TestRemovalCommandsDoNotMixOldAndNewSettings(t *testing.T) {
+	const kind = "STORE_BACKEND = \"shared-kind\""
+	for _, c := range []struct {
+		name   string
+		change func(t *testing.T, file string)
+		why    string
+	}{
+		{"changed", func(t *testing.T, file string) {
+			data, err := os.ReadFile(file)
+			if err != nil {
+				t.Fatal(err)
+			}
+			writeTestFile(t, file, strings.Replace(string(data), kind, "STORE_BACKEND = \"callers-kind\"", 1))
+			writeTestFile(t, filepath.Join(filepath.Dir(file), "store.env"), "STORE_BUCKET=callers-bucket\n")
+		}, "could not be had"},
+		{"gone", func(t *testing.T, file string) {
+			if err := os.Remove(file); err != nil {
+				t.Fatal(err)
+			}
+		}, "workspace.toml"},
+	} {
+		prepare := func(t *testing.T) (root, body, log string) {
+			root = optionalWorkspace(t, "")
+			unsetStore(t)
+			appendConfigText(t, root, "\n[env]\nfiles = [\"store.env\"]\n\n[claude.env]\npromote = [\"STORE_BUCKET\"]\n\n[claude.env.vars]\n"+kind+"\n")
+			writeTestFile(t, filepath.Join(filepath.Dir(sessionlist.WorkspaceConfigPath(root)), "store.env"), "STORE_BUCKET=made-up-bucket\n")
+			log = filepath.Join(t.TempDir(), "ran")
+			return root, fmt.Sprintf("command = %q\nenv = %s", "touch '"+log+"'", quotedList(storeEnvNames)), log
+		}
+		t.Run("before_remove "+c.name, func(t *testing.T) {
+			root, body, log := prepare(t)
+			appendBeforeRemoveConfig(t, root, body)
+			var buf bytes.Buffer
+			gate := removalpass.NewRemovalGate(root, "reap", &buf)
+			if !gate.Active() {
+				t.Fatal("no command is declared")
+			}
+			c.change(t, sessionlist.WorkspaceConfigPath(root))
+			for range 2 {
+				allowed, reason := gate.Check(filepath.Join(root, "test-ws-1"), nil)
+				if allowed || !strings.Contains(reason, c.why) {
+					t.Errorf("allowed = %v (%s), want it kept for %q", allowed, reason, c.why)
+				}
+				assertNoSettingValue(t, reason, buf.String())
+			}
+			assertNotStarted(t, log)
+		})
+		t.Run("on_reap "+c.name, func(t *testing.T) {
+			root, body, log := prepare(t)
+			appendOnReapConfig(t, root, body)
+			var buf bytes.Buffer
+			step := removalpass.NewOnReapStep(root, &buf)
+			if !step.Declared() {
+				t.Fatal("no command is declared")
+			}
+			c.change(t, sessionlist.WorkspaceConfigPath(root))
+			if got := step.Run(removedFrom(root, true)); got != removalpass.OnReapNotStarted {
+				t.Errorf("outcome = %v, want %v", got, removalpass.OnReapNotStarted)
+			}
+			if !strings.Contains(buf.String(), c.why) {
+				t.Errorf("niwa doesn't say %q:\n%s", c.why, buf.String())
+			}
+			assertNoSettingValue(t, buf.String())
+			assertNotStarted(t, log)
+		})
+	}
+}
+
+// niwa promises a later run only where a record is left for one.
+func TestOnReapPromisesALaterRunOnlyWithARecord(t *testing.T) {
+	for _, c := range []struct {
+		name             string
+		mapped, rootGoes bool
+		ends             string
+	}{
+		{"a record stays", true, false, "; a later reap runs it"},
+		{"the record may be gone", false, false, "; a later reap runs it if the session's record is still there"},
+		{"the workspace goes", true, true, "nothing runs the command"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			root := optionalWorkspace(t, "")
+			unsetStore(t)
+			t.Setenv("STORE_BUCKET", "callers-bucket")
+			appendConfigText(t, root, sharedStoreDecls)
+			appendOnReapConfig(t, root, fmt.Sprintf("command = \"true\"\nenv = %s", quotedList(storeEnvNames)))
+			var buf bytes.Buffer
+			step := removalpass.NewOnReapStep(root, &buf)
+			step.RootGoes = c.rootGoes
+			step.Run(removedFrom(root, c.mapped))
+			if !strings.HasSuffix(strings.TrimSpace(buf.String()), c.ends) {
+				t.Errorf("the line doesn't end in %q:\n%s", c.ends, buf.String())
+			}
+		})
+	}
 }
 
 // personalStore gives the settings in the personal config alone, the bucket as a
@@ -428,6 +583,9 @@ func TestCleanupKeepsWhenASettingCannotBeHad(t *testing.T) {
 				}
 				if want := "whose value could not be had: " + c.why; !strings.Contains(doc.Detail, want) {
 					t.Errorf("the reason lacks %q:\n%s", want, doc.Detail)
+				}
+				if want := "to unset under [claude.env] in "; !strings.Contains(doc.Detail, want) {
+					t.Errorf("the reason doesn't say how a machine does without them:\n%s", doc.Detail)
 				}
 				if !strings.Contains(errOut, c.warned) {
 					t.Errorf("no line says %q:\n%s", c.warned, errOut)

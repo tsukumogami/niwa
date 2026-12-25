@@ -560,9 +560,10 @@ const DefaultBeforeRemoveTimeout = 10 * time.Second
 // Command runs under sh -c from the workspace root with stdin empty and a
 // fixed environment: PATH, HOME, NIWA_REMOVE_PATH, NIWA_REMOVE_STEP,
 // NIWA_SESSION_IDS, NIWA_REMOVE_SESSIONS_ENDED, the names in Env and each name
-// in Secrets, both as for [session.on_reap]. Unlike that command, this one is not started when a name
-// in Secrets has no value: it couldn't answer without it, and its failure would
-// read as a decision, so the path is kept as could-not-check instead.
+// in Secrets, both as for [session.on_reap]. Unlike that command, this one is
+// not started when a name in Secrets has no value: it couldn't answer without
+// it, and its failure would read as a decision, so the path is kept as
+// could-not-check instead.
 // NIWA_REMOVE_SESSIONS_ENDED is "1" only when a reap
 // found every session mapped to the path gone, or a retire, cleanup, destroy
 // or reset found each one stopped or gone with no process left there, and empty
