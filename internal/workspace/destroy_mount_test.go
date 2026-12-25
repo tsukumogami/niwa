@@ -16,6 +16,17 @@ func useMounts(t *testing.T, list func() ([]string, error)) {
 	t.Cleanup(mounts.SetListForTest(list))
 }
 
+// mountTestWorkspace is a workspace named as the system lists a mount in it:
+// with no link in its path, which macOS's temporary directory has.
+func mountTestWorkspace(t *testing.T) string {
+	t.Helper()
+	root, err := filepath.EvalSymlinks(destroySetupWorkspace(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return root
+}
+
 func assertStillThere(t *testing.T, paths ...string) {
 	t.Helper()
 	for _, p := range paths {
@@ -34,7 +45,7 @@ func assertStoppedAtMount(t *testing.T, err error, point string) {
 }
 
 func TestDestroyInstanceStopsAtAMount(t *testing.T) {
-	root := destroySetupWorkspace(t)
+	root := mountTestWorkspace(t)
 	inst := destroySetupInstance(t, root, "alpha")
 	point := filepath.Join(inst, "disk")
 	theirs := filepath.Join(point, "theirs")
@@ -76,7 +87,7 @@ func TestDestroyInstanceStopsAtAMount(t *testing.T) {
 func TestDestroyWorkspaceStopsAtAMountBeforeAnythingGoes(t *testing.T) {
 	for _, at := range []string{"", "beta/app", "disk"} {
 		t.Run("at root/"+at, func(t *testing.T) {
-			root := destroySetupWorkspace(t)
+			root := mountTestWorkspace(t)
 			a, b := destroySetupInstance(t, root, "alpha"), destroySetupInstance(t, root, "beta")
 			point := filepath.Join(root, filepath.FromSlash(at))
 			if err := os.MkdirAll(point, 0o755); err != nil {
@@ -92,7 +103,7 @@ func TestDestroyWorkspaceStopsAtAMountBeforeAnythingGoes(t *testing.T) {
 // Something mounted while the instances go is seen before the next one, and
 // before the root.
 func TestDestroyWorkspaceLooksForAMountAgain(t *testing.T) {
-	root := destroySetupWorkspace(t)
+	root := mountTestWorkspace(t)
 	a, b := destroySetupInstance(t, root, "alpha"), destroySetupInstance(t, root, "beta")
 	disk := filepath.Join(root, "disk")
 	if err := os.Mkdir(disk, 0o755); err != nil {
