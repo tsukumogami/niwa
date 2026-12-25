@@ -2514,9 +2514,10 @@ kinds hold nothing:
   failed wake still holds, once the retry's prompt has arrived. When two of
   niwa's prompts have the same first command after them, only that command is
   taken for niwa's, and the next one holds. With no turn that may be niwa's
-  prompt, niwa takes the command for it, so it misses a person who typed one in
-  those 30 seconds when niwa's prompt never arrived, or arrived more than two
-  minutes after niwa sent it. In a
+  prompt, niwa takes the command for it, so until that prompt arrives niwa misses
+  a person who typed one then, and it misses them for good when the prompt never
+  does. A prompt that arrives more than two minutes after niwa sent it counts as
+  a person's turn itself, and holds the wake for 15 minutes from its own time. In a
   [long transcript](#long-transcripts) where niwa finds no person's turn, such a
   command holds the wake all the same, as every prompt of niwa's does there.
 

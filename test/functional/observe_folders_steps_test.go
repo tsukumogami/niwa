@@ -75,6 +75,8 @@ func theNiwaIsRelease(ctx context.Context, version string) error {
 
 var folderVariables = []string{"CLAUDE_CONFIG_DIR", "XDG_CONFIG_HOME", "XDG_STATE_HOME", "TMPDIR"}
 
+// temporaryFolders lies under the scenario's home, where the steps that write
+// and read a file reach, and outside which checkRemovable removes nothing.
 func temporaryFolders(s *testState) string { return filepath.Join(s.homeDir, "temporary-folders") }
 
 // commandsRunWithTemporaryFolders is a program that runs niwa with a data

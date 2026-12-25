@@ -266,6 +266,14 @@ func TestProgramsOwnCommand(t *testing.T) {
 			t.Errorf("%s: maybe active at %v, want %v", name, got, tc.want)
 		}
 	}
+
+	// The prompt past the claim window is a person's turn to niwa, so the
+	// command it leaves out is older than an activity it counts.
+	late := in(ClaimWindow + time.Millisecond)
+	res := scanWritten(t, head+own(3*time.Second)+typedAt(late), readNow)
+	if got := Resolve(res, readNow, program...); got.State != StateAt || !got.At.Equal(late) {
+		t.Errorf("the prompt past the claim window: activity %+v, want a person's at %v", got, late)
+	}
 }
 
 // A line that may be the entry's prompt and can't be read or dated leaves the

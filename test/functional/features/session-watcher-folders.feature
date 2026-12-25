@@ -56,9 +56,10 @@ Feature: the session watcher's folders never come from the command that starts i
     And the remembered session watcher has ended
     And the session watcher works in the temporary folders
 
-  # niwa writes every record here but the one that doesn't parse. Run it only in
-  # hosted CI: under a real home such a record would change which folders that
-  # account's watcher gets.
+  # niwa writes every record here but the one that doesn't parse. The suite gives
+  # each scenario a home of its own; running this one only in hosted CI is an
+  # extra precaution, since under a real home a record written by hand would stop
+  # that account's watcher from starting.
   @critical
   Scenario: the recorded folders are shown, refused when they can't be used, and cleared alone
     Given this scenario runs only in hosted CI
@@ -72,7 +73,8 @@ Feature: the session watcher's folders never come from the command that starts i
     And commands run with the account's folders
     When I run "niwa observe folders" at a terminal
     Then the exit code is 0
-    And the output contains "recorded in ~/.niwa/observer/watcher-folders"
+    And the output contains "recorded in "
+    And the output contains "/.niwa/observer/watcher-folders"
     And the output contains "temporary-folders/CLAUDE_CONFIG_DIR"
     And the output contains "temporary-folders/XDG_CONFIG_HOME"
     And the output contains "temporary-folders/XDG_STATE_HOME"
