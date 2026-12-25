@@ -744,9 +744,11 @@ field can be added to later without changing a signature.
 Resolved inline.
 
 Each check and test this feature adds reports passed, failed or did not
-run. Four conditions may stop one: no earlier release holds the outside
+run. Five conditions may stop one: no earlier release holds the outside
 program or the definitions; the last release can't be fetched; a needed
-program is missing; no pseudo-terminal can be opened for a standing test.
+program is missing; no pseudo-terminal can be opened for a standing test; an
+agent session, or a process that could be one, is above every program a
+standing test can start.
 In CI, did not run is a failure unless
 that check-and-condition pair is declared in a committed list, and the
 first-release case has to stop applying with no edit. niwa's unit tests use
@@ -761,8 +763,8 @@ Key assumptions:
 
 `internal/checkrun` has `DidNotRun(t, check, condition)` for tests and
 `Report(check, condition)` for the `compat/check` command, where the
-condition is one of four constants: `no-earlier-release`,
-`release-unfetchable`, `tool-missing`, `no-pty`. It
+condition is one of five constants: `no-earlier-release`,
+`release-unfetchable`, `tool-missing`, `no-pty`, `session-above`. It
 prints `<check>: did not run: <condition>`. A check name says which part
 didn't run. The compatibility command always builds the working tree's
 consumer, so the name it reports under is `compat-last-release`, the
@@ -773,7 +775,7 @@ the test skipped (or exits zero). The tests this feature adds never call `t.Skip
 themselves, and a source test over their packages fails on one. No workflow
 step for these checks has an `if:`.
 
-The helper is the whole framework: one function pair, four constants, one
+The helper is the whole framework: one function pair, five constants, one
 list file. It gets one test per condition, on the helper, plus the
 first-release case run through each of the two checks that can raise it.
 There is no test per check per condition.
@@ -1352,7 +1354,7 @@ Deliverables:
 
 ### Phase 6: Did-not-run and documentation
 
-The helper's four conditions tested, the source test that no new test skips
+The helper's five conditions tested, the source test that no new test skips
 another way, and `docs/guides/library.md` complete: the ten things the
 requirements list, the contributors' section and the hand-run commands among
 them. It says the workflow wiring comes in the follow-up pull request.
@@ -1504,7 +1506,7 @@ did-not-run pair, or an entry in the covered list or the index. Each is a
 one-line change in a file whose only purpose is that exemption, so it is
 plain in review; a ledger line is also forced into the release notes, and a
 live line that matches no break fails. A test holds `compat/did-not-run.txt`
-to pairs made of a known check name and one of the four conditions. Removing
+to pairs made of a known check name and one of the five conditions. Removing
 a line from the covered list or the index isn't a quiet way out: both are
 compared with their copies at the last release tag, and a package or
 definition that was there and is gone fails. The first-release case can't
