@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/tsukumogami/niwa"
 	"github.com/tsukumogami/niwa/internal/callerplace"
@@ -180,6 +181,40 @@ func TestAHalfRemovedInstance(t *testing.T) {
 	must(t, err)
 	if !h.Released() {
 		t.Error("the holder record doesn't say that the hold ended")
+	}
+	if said := w.pass(t, 25*time.Hour); isThere(l.Dir) {
+		t.Errorf("the next pass doesn't finish the removal:\n%s", said)
+	}
+}
+
+// Ending the hold deletes nothing. The next pass past the wait judges the folder
+// by the ordinary rules, so a commit nobody else has still keeps it.
+func TestThePassAfterEndHold(t *testing.T) {
+	for name, work := range map[string]bool{"nothing to keep": false, "a commit of its own": true} {
+		t.Run(name, func(t *testing.T) {
+			w := launchHere(t, recordedKind{name: "skips"})
+			l := w.start(t)
+			if work {
+				app := filepath.Join(l.Dir, "all", "app")
+				replace(t, filepath.Join(app, "work.txt"), "a person's work\n")
+				for _, args := range [][]string{{"add", "work.txt"}, {"commit", "-q", "-m", "work"}} {
+					cmd := exec.Command("git", append([]string{"-C", app, "-c", "user.name=person", "-c", "user.email=person@example.com"}, args...)...)
+					if out, err := cmd.CombinedOutput(); err != nil {
+						t.Fatalf("git %s: %v: %s", args[0], err, out)
+					}
+				}
+			}
+			if said := w.pass(t, 25*time.Hour); !isThere(l.Dir) {
+				t.Fatalf("a pass took the held instance:\n%s", said)
+			}
+			must(t, niwa.EndHold(t.Context(), done(l)))
+			if !isThere(filepath.Join(l.Dir, "all", "app")) {
+				t.Fatal("ending the hold took the folder")
+			}
+			if said := w.pass(t, 25*time.Hour); isThere(l.Dir) != work {
+				t.Errorf("after the pass the folder is there: %v, want %v:\n%s", isThere(l.Dir), work, said)
+			}
+		})
 	}
 }
 
