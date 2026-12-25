@@ -67,7 +67,7 @@ func TestALaterSessionStateIsLeftAsItIs(t *testing.T) {
 		"RemovalVerdict": func() error { _, err := asked(ctx, s, nil); return err },
 		"CallerStanding": func() error { CallerStanding(w.Root, ClaimNone); return nil },
 	}
-	if called, all := slices.Sorted(maps.Keys(calls)), ExportedCalls(t); !slices.Equal(called, all) {
+	if called, all := slices.Sorted(maps.Keys(calls)), callsButTheTrials(t); !slices.Equal(called, all) {
 		t.Errorf("the test makes the calls %q, and the package exports %q", called, all)
 	}
 	for name, call := range calls {

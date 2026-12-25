@@ -41,7 +41,7 @@ func library(t *testing.T) []string {
 // through checkrun and never skip.
 var neverSkip = []string{
 	".", "compat/check", "internal/apisurface", "internal/authcheck", "internal/checkrun", "internal/enginebase", "internal/filelock", "internal/formatcheck", "internal/formatdef",
-	"internal/instancelock", "internal/modserve", "internal/removalpass", "internal/sessionlist", "internal/testutil/fixturews",
+	"internal/githubclient", "internal/instancelock", "internal/launchplan", "internal/launchreg", "internal/modserve", "internal/provision", "internal/removalpass", "internal/sessionlist", "internal/testutil/fixturews",
 }
 
 // parsed keeps what parseDir returned.
@@ -93,7 +93,8 @@ func processWide(f *ast.File) []string {
 			switch n := n.(type) {
 			case *ast.SelectorExpr:
 				x, ok := n.X.(*ast.Ident)
-				if !ok {
+				// The value a type gives any logger; it writes nothing.
+				if !ok || x.Name == "slog" && (n.Sel.Name == "Value" || n.Sel.Name == "StringValue") {
 					break
 				}
 				for from, names := range notALibrarys {
@@ -131,32 +132,36 @@ func processWide(f *ast.File) []string {
 // declaration is a place of its own, with (2) after it.
 var notRunByTheLibrary = func() map[string]string {
 	const (
-		apply    = "niwa apply and niwa create, which the library doesn't call"
+		apply    = "niwa apply and the commands that write the workspace root, which the library doesn't call"
+		create   = "used when a caller of the create gives none; PrepareInstance always gives its own"
 		worktree = "niwa's worktree commands, which the library doesn't call"
 		hooks    = "niwa apply and the worktree hooks, which the library doesn't call"
-		fallback = "the writer when a caller gives none, in code only apply and the worktree commands run"
+		fallback = "the writer when a caller gives none; PrepareInstance always gives one, and the rest is code only apply and the worktree commands run"
 	)
 	return map[string]string{
-		"internal/config/swaprecover.go var: os.Stderr": "written to by config.Discover and the refresh when they put a configuration back; the library looks with config.DiscoverReadOnly",
+		"internal/config/discover.go Discover: os.Stderr":                        "written to when it puts a configuration back; the library looks with config.DiscoverReadOnly or gives config.DiscoverTo a writer",
+		"internal/workspace/snapshot.go SwapSnapshotAtomic: os.Stderr":           create,
+		"internal/workspace/snapshotwriter.go restoreInterruptedSwap: os.Stderr": create,
+		"compose.go launchEnv: NiwaBinEnv":                                       "the name ComposeLaunch leaves out of a session's variables; it isn't read",
 		// The library does call what may print here.
 		"internal/vault/infisical/bounds.go var: os.Stderr": "written to only after AllowTestTimeout, which only niwa's main calls",
 
 		"internal/watch/containment.go var: os.Executable":                                  "names niwa to a review session's guard hook, which niwa watch installs",
-		"internal/workspace/apply.go NewApplier: os.Stderr":                                 apply,
-		"internal/workspace/apply.go renderUnwiredNotices: os.Stderr":                       apply,
-		"internal/workspace/harness_compat.go WorktreeDelegationFor: os.Executable":         apply,
+		"internal/workspace/apply.go NewApplier: os.Stderr":                                 create,
+		"internal/workspace/apply.go renderUnwiredNotices: os.Stderr":                       create,
+		"internal/workspace/harness_compat.go WorktreeDelegationFor: os.Executable":         create,
 		"internal/workspace/materialize.go emitReports: os.Stderr":                          fallback,
 		"internal/workspace/materialize.go stderr: os.Stderr":                               fallback,
 		"internal/workspace/materialize.go stderr: os.Stderr (2)":                           fallback,
 		"internal/workspace/materialize.go warnPromoteUnsupplied: os.Stderr":                fallback,
-		"internal/workspace/materialize.go var: NIWA_BIN":                                   "the name apply writes niwa's path under in a settings document; it isn't read",
+		"internal/workspace/materialize.go var: NIWA_BIN":                                   "the name an apply or a create writes niwa's path under in a settings document; it isn't read",
 		"internal/watch/containment.go reviewSettingsEnvKept: NiwaBinEnv":                   "the name a review's settings may keep; only niwa's commands that stage or wake a review run this, which the library doesn't call",
-		"internal/workspace/materialize.go buildSettingsDoc: niwaBinEnv":                    "written, not read, by " + apply,
+		"internal/workspace/materialize.go buildSettingsDoc: niwaBinEnv":                    "written, not read, by an apply or a create",
 		"internal/workspace/materialize.go var: niwaBinEnv":                                 "the constant that holds the name",
 		"internal/workspace/materialize.go var: niwaBinEnv (2)":                             "the value of the exported constant",
 		"internal/workspace/materialize.go var: NiwaBinEnv":                                 "the exported constant, for niwa watch",
 		"internal/workspace/root_materializer.go MaterializeWorkspaceRoot: os.Executable":   apply,
-		"internal/workspace/session_context.go rootContextNiwaPath: os.Executable":          apply,
+		"internal/workspace/session_context.go rootContextNiwaPath: os.Executable":          create,
 		"internal/workspace/worktree_content.go reporterFor: os.Stderr":                     fallback,
 		"internal/workspace/worktree_content.go reportWorktreeWarnings: os.Stderr":          fallback,
 		"internal/workspace/worktree_content.go runWorktreeHooks: os.Stderr":                worktree,
@@ -211,7 +216,7 @@ func f() {
 	print()
 	println()
 	log.Print()
-	slog.Info("")
+	slog.Info("", slog.StringValue(""))
 	os.Executable()
 	os.Exit(1)
 	syscall.Exit(1)
@@ -326,6 +331,13 @@ var sharedParts = map[string]parts{
 			"Refuse": "internal/cli's refuse is another function, for a refused authority",
 		},
 	},
+	"internal/githubclient": {
+		names: `
+			APIURL Check LoopbackHTTP New AddressError.Error AddressError.Unwrap`,
+		was: map[string]string{
+			"APIURL": "checkedGitHubAPIURL",
+		},
+	},
 	"internal/instancelock": {
 		names: `
 			Holder HolderLine Path Reason Take Try TryFunc`,
@@ -335,6 +347,63 @@ var sharedParts = map[string]parts{
 			"Take":    "takeInstanceLock",
 			"Holder":  "instanceLockHolder",
 			"Reason":  "instanceLockReason",
+		},
+	},
+	"internal/launchplan": {
+		names: `
+			ApplyEnv AttributeEntries AttributeNames AttributeSlug AttributeWorkspace BasePath BriefDigest
+			CheckEnvironmentDir CheckEnvironmentEntry CheckPluginCopy ComposePath DeclaredCopyCheck
+			DeclaredPluginsUnusable DerivePermissionMode DroppedNameReason EnvValues EnvironmentUnusable
+			FilterMCPServerNames HostPluginStoreDir InWritableArea IsEnvironmentControl MergeDeclaredPlugins
+			NamedDifferences NiwaOwnTreeResolved PathErrCause PluginDirArgs PluginManifestPath ProgramPermissionMode
+			QuoteDroppedName QuoteEntry ReachedThroughLink ReadPluginName RenderSettings ResolveModel ResumedHook
+			SettingsOnlyEnvName ShapeEnv UnderInstance UnderManagedMarketplace ValidDispatchIdentity ValidSessionStateDir
+			WakeWatcherOnPath WithinDir WorkerWritableAreas EnvObject.Len EnvObject.MarshalJSON EnvObject.Set
+			MCPApprovalList.MarshalJSON ProgramModeError.Error UnusableError.Error UnusableError.Problem
+			UnusableError.RefusalReason UnusableError.Unwrap`,
+		was: map[string]string{
+			"ApplyEnv":         "applyLaunchEnv",
+			"AttributeEntries": "lineageEntries",
+			"RenderSettings":   "renderLaunchSettings",
+			"ResolveModel":     "resolveDispatchModel",
+			"ResumedHook":      "resumedHookHooks",
+			"ShapeEnv":         "shapeLaunchEnv",
+		},
+	},
+	"internal/launchreg": {
+		names: `
+			CreateLineageEntry HolderPath LineageEntry ListHolders NewDispatchID ReadHolder Register
+			RegisteredLaunch RemovePending StrictRecord WriteAuthorityRecord WriteLaunchRecord WriteLaunchSettings
+			WritePending WritePrepared WriteSessionMapping HolderRecord.Finished`,
+		was: map[string]string{
+			"CreateLineageEntry":   "createLineageEntryFunc",
+			"RemovePending":        "removeDispatchMarker",
+			"WriteAuthorityRecord": "writeAuthorityRecordFunc",
+			"WriteLaunchRecord":    "writeLaunchRecordFunc",
+			"WritePending":         "writeDispatchMarker",
+		},
+		left: map[string]string{
+			"NewCallerKey": "internal/cli keeps a variable of the name that its tests replace, and it holds this one",
+		},
+	},
+	"internal/provision": {
+		names: `
+			BusyError ConfigureDeveloperHome ConfigurePluginInstall DeclaredPosture GitHubToken Instance InstancePrefix
+			LookClaude NameSuffix NewToken PrewarmDeclaredPlugins PrewarmDeclaredPluginsWith RandReader
+			ReadInstanceSettings RegisteredMarketplaces RunClaudePluginCmd SessionName Slug TakeLock`,
+		was: map[string]string{
+			"ConfigurePluginInstall": "configurePluginAutoInstall",
+			"GitHubToken":            "resolveGitHubToken",
+			"Instance":               "provisionInstance",
+			"InstancePrefix":         "dispatchInstancePrefix",
+			"NewToken":               "newDispatchToken",
+			"SessionName":            "dispatchSessionName",
+			"Slug":                   "sanitizeInstanceSlug",
+			"TakeLock":               "takeInstanceLockWait",
+		},
+		left: map[string]string{
+			"LockWait": "how long TakeLock waits, which tests shorten; niwa watch has a wait of its own under the name",
+			"LockPoll": "how often TakeLock tries, which tests shorten",
 		},
 	},
 	"internal/removalpass": {
@@ -356,7 +425,7 @@ var sharedParts = map[string]parts{
 			ModeActivityFor ModeRecordFor NamedReason NewClaudeEnvFunc NewDestroyForge NewDestroyWorktrees NewOnReapStep
 			NewRemovalEnv NewRemovalGate NewScrubLineWriter NormalizePath ObservedAgentMapping ObservedRunningID OnReapShell OnReapStepBudget
 			OrderByReached OrderStoredMappings OverKillWait PassDeadline PassReviewKeeps PathWithin PreflightKept
-			PrintVerdictsJSON QuestionItems ReadNeeds ReadReviewKeeps ReadSessionRecordDoc ReadSessionsEnded
+			PrintVerdictsJSON ProvisionedNamesFromConfig QuestionItems ReadNeeds ReadReviewKeeps ReadSessionRecordDoc ReadSessionsEnded
 			RealListClaudeSessions RealRemoveClaudeSession ReapKeyFor ReapKeyPattern RecordedSessionAnswer RefusalAnswerOf
 			RegisteredConfigSourceURL ReleasedDocs RemedySentence RemovalActivity RemovalAPIURL RemovalGateNow
 			RemovalGitHubClient RemovalMode RemovalModeAnswer RemovalPolicy RemovalPrelude RemovalRecordStays
@@ -501,6 +570,56 @@ func TestSharedPartsHaveOneOwner(t *testing.T) {
 	stale.was = map[string]string{"VerdictPassFunc": "runPassFunc", "VerdictPasFunc": "mistyped"}
 	if got := stale.faults(owns, commands); !slices.Equal(got, []string{"left has Gone, which it doesn't export", "was has VerdictPasFunc, which names lacks"}) {
 		t.Errorf("with a stale entry of left and a mistyped key of was, the test finds %q", got)
+	}
+}
+
+// forbiddenImports is what a package may not reach, directly or through
+// another, and why.
+var forbiddenImports = map[string]map[string]string{
+	"internal/launchreg":  {"internal/removalpass": "it reads what launchreg writes"},
+	"internal/launchplan": {"internal/cli": "it is the command package"},
+	"internal/provision":  {"internal/cli": "it is the command package"},
+	"internal/removal":    {"internal/launchreg": "launchreg names removal's files"},
+}
+
+// reached is the module's packages that dir's files import, directly or
+// through another, with the first importer of each.
+func reached(t *testing.T, dir string) map[string]string {
+	t.Helper()
+	from := map[string]string{}
+	todo := []string{dir}
+	for len(todo) > 0 {
+		d := todo[0]
+		todo = todo[1:]
+		for _, f := range parseDir(t, d, false) {
+			for _, i := range f.Imports {
+				p, err := strconv.Unquote(i.Path.Value)
+				must(t, err)
+				p, ours := strings.CutPrefix(p, module+"/")
+				if _, seen := from[p]; ours && !seen {
+					from[p] = d
+					todo = append(todo, p)
+				}
+			}
+		}
+	}
+	return from
+}
+
+func TestTheLaunchPackagesImportInOneDirection(t *testing.T) {
+	for dir, not := range forbiddenImports {
+		from := reached(t, dir)
+		if len(from) == 0 {
+			t.Errorf("%s imports nothing of this module, so the rule reads the wrong folder", dir)
+		}
+		for p, why := range not {
+			if by, ok := from[p]; ok {
+				t.Errorf("%s reaches %s through %s: %s", dir, p, by, why)
+			}
+		}
+	}
+	if _, ok := reached(t, "internal/removalpass")["internal/removal"]; !ok {
+		t.Error("the walk doesn't find an import that is there")
 	}
 }
 
