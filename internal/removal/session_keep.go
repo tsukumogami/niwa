@@ -66,8 +66,9 @@ type SessionFacts struct {
 	UnattributedActivity time.Time
 	// UncountedActivity is the latest time a person may have been active in
 	// an entry niwa can't count: one that can't be read, that has no usable
-	// time, or that a ledger entry claimed too long after niwa sent its
-	// prompt. It keeps the unit and voids a mark as UnattributedActivity
+	// time, that a ledger entry claimed too long after niwa sent its prompt, or
+	// that records a slash command or a compaction a person may have asked
+	// for. It keeps the unit and voids a mark as UnattributedActivity
 	// does. Zero when there is no such entry newer than Activity.
 	UncountedActivity time.Time
 	// UnattributedUnreadable is true when the last unattributed turn sits

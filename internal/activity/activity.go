@@ -8,7 +8,8 @@
 // before the decoder runs, since having the decoder step over it is most of
 // what a scan would cost. Two things are read of a `message`, and only on a
 // user entry that carries no label: the kind of its content (shape) and
-// whether its text starts with a command tag (commandOn).
+// whether its text starts with a command tag (commandOn). Of a system entry's
+// `content` only the second is.
 // The scan reads at most the last MaxRead bytes of a transcript, opens it
 // without following a symlink and without blocking on a FIFO, and refuses
 // anything but a regular file: it runs inside lock-free reads like niwa
@@ -103,7 +104,8 @@ type Possible struct {
 	// on it says a person sent.
 	Command bool
 	// Opening is whether such a command is the first prompt of a transcript
-	// read from its start: the one the session was launched with.
+	// read from its start: the one the session was launched with, or one a
+	// person typed first in it. Nothing tells the two apart, and neither counts.
 	Opening bool
 	// After and By are the times of the last dated line before the entry and
 	// the first dated line after it, of any kind, each zero when there is
@@ -143,17 +145,23 @@ type Result struct {
 	FirstAt time.Time
 	// Whole is true when the scan read the transcript from its first byte,
 	// so the first human-labelled turn in Turns is the transcript's opening
-	// turn, unless Continued says otherwise, and an empty result means no turn
-	// exists at all.
+	// turn, unless Continued or OpenedUnlabelled says otherwise, and an empty
+	// result means no turn exists at all.
 	Whole bool
 	// Continued is true when a compaction summary comes before the first
 	// human-labelled turn. In a whole read, that turn is then not the opening
 	// turn. It means nothing for a read that isn't whole.
 	Continued bool
+	// OpenedUnlabelled is true when a prompt with no label comes before the
+	// first human-labelled turn of a whole read: a slash command, or any other
+	// one Claude Code didn't mark as its own. The turn is then not the opening
+	// turn. Always false for a read that isn't whole.
+	OpenedUnlabelled bool
 }
 
 // entry is the projection a transcript line is decoded into. It holds the
-// labels and the timestamp and nothing else. A new field also goes in
+// labels, what says who answered a permission prompt and the timestamp, and no
+// message text. A new field also goes in
 // trackedNames (project.go), or the projector drops it before the decoder runs.
 // `message` stays out of both, since it is most of a line: holdsToolResult
 // reads its kind from the line, for the entries that need it.
@@ -278,6 +286,8 @@ func scanAt(path string, maxBytes int64, now time.Time) (Result, error) {
 		// entry nothing labels may be a prompt, unless Claude Code marked it
 		// as its own, as it does the caveat it writes before a command.
 		begun bool
+		// labelled is whether a human-labelled turn came before.
+		labelled bool
 	)
 	limit := now.Add(FutureSlack)
 	possible := func(p Possible) {
@@ -324,7 +334,18 @@ func scanAt(path string, maxBytes int64, now time.Time) (Result, error) {
 			if command == typedCommand || command == askedCompaction {
 				possible(Possible{At: at, Turn: -1, Command: true, Opening: command == typedCommand && res.Whole && !begun})
 			}
-			begun = begun || kind != lineOther || command != noCommand || doubt && !markedLine(line)
+			// opens says that a prompt with no label here would be the first one
+			// found before the first human-labelled turn of a transcript read from
+			// its start, and unlabelled that this entry is a prompt with no label. An
+			// entry that isn't a command is decoded once more to look for the
+			// marks, so unlabelled is worked out only where the answer still
+			// changes something, and is false everywhere else.
+			opens := res.Whole && !labelled && !res.OpenedUnlabelled
+			unlabelled := kind == lineOther && (!begun || opens) &&
+				(command == typedCommand || doubt && !markedLine(line))
+			res.OpenedUnlabelled = res.OpenedUnlabelled || opens && unlabelled
+			labelled = labelled || t.Human
+			begun = begun || kind != lineOther || command != noCommand || unlabelled
 			if bounds {
 				last = at
 			}
@@ -390,7 +411,8 @@ func lineTime(e entry, ok bool) time.Time {
 
 // What judge found on a line.
 const (
-	// lineOther is anything that is neither a prompt nor a person's answer.
+	// lineOther is anything else: neither a prompt with a label nor a person's
+	// answer. A prompt with no label is one.
 	lineOther = iota
 	// lineTurn is a prompt-bearing main-chain user entry, or a line that
 	// couldn't be read and might have been one.
@@ -436,7 +458,8 @@ func judge(e entry, ok bool) (Turn, int) {
 	if e.IsCompactSummary {
 		return Turn{}, lineSummary
 	}
-	// A prompt carries at least one origin label; a tool result carries none,
+	// A prompt judged here carries at least one origin label. One with none
+	// is lineOther, and scanAt looks at it again. A tool result carries none,
 	// though one that follows a permission prompt says who answered it.
 	if e.TurnOrigin == "" && e.PromptSource == "" && e.Origin.Kind == "" {
 		if !personAnswered(e) {
@@ -553,8 +576,9 @@ func ProgramEntries(times ...time.Time) []Entry {
 // isn't dated more than FutureSlack after now. The opening turn is the first
 // human-labelled turn of a transcript read from its start: in a session niwa
 // dispatched it is the dispatch prompt, which Claude Code labels exactly like
-// typing. A transcript with a compaction summary before that turn no longer
-// holds its opening turn (Result.Continued). The opening turn's line is never
+// typing. It isn't the opening turn, and counts, when a compaction summary
+// comes before it (Result.Continued) or a prompt with no label does
+// (Result.OpenedUnlabelled). The opening turn's line is never
 // unreadable for length: a command-line argument is capped well under MaxLine.
 //
 // ledger is when programs put prompts of their own into the transcript (the
@@ -859,14 +883,26 @@ func latestAnswer(res Result, now time.Time) (time.Time, bool) {
 // a scan found, the turn a command run now is running in, is a person's by
 // the same rule Resolve applies: human-labelled and readable, not the opening
 // turn, not dated past FutureSlack after now, and neither claimed by a ledger
-// entry (as a program's or as unattributed) nor in an ambiguous window. Anything less certain is false: a scan
-// that didn't read the transcript from its start (the claims could reach
-// turns it didn't see), a scan with no turn, and a latest turn that is
-// something else (a self-wake, a message from another session, a task
-// notification, an unreadable line). Tool results and answers to permission
-// prompts carry no origin labels, so they are never the latest turn, and
-// Result.Answers isn't read: answering a prompt isn't typing one.
+// entry (as a program's or as unattributed) nor in an ambiguous window. It is
+// stricter in one thing: it takes the first human-labelled turn for the
+// opening one even after a prompt with no label (Result.OpenedUnlabelled).
+// The label is the same on a dispatch prompt and on a person's message, so each
+// takes the side it needs. Resolve's mistake there keeps a session longer, holds
+// its wake up to 15 minutes and has the watcher leave it alone for up to 30. This
+// one's would let a program's prompt pass for a person's word.
+// The cost is that a person's first message after such a prompt isn't taken for
+// theirs, so a hold or an interactive mode an agent set in that turn doesn't
+// read as one a person asked for.
+//
+// Anything less certain is false: a scan that didn't read the transcript from
+// its start (the claims could reach turns it didn't see), a scan with no turn,
+// and a latest turn that is something else (a self-wake, a message from
+// another session, a task notification, an unreadable line). Tool results and
+// answers to permission prompts carry no origin labels, so they are never the
+// latest turn, and Result.Answers isn't read: answering a prompt isn't typing
+// one.
 func PersonTyped(res Result, now time.Time, ledger ...Entry) bool {
+	res.OpenedUnlabelled = false
 	if !res.Whole || len(res.Turns) == 0 {
 		return false
 	}
@@ -902,9 +938,10 @@ type candidate struct {
 }
 
 // openingTurn is the index in Result.Turns of the transcript's opening turn,
-// the first human-labelled one of a whole read that holds it, or -1.
+// the first human-labelled one of a whole read that holds it, or -1. A
+// transcript a compaction summary or a prompt with no label opened has none.
 func openingTurn(res Result) int {
-	if !res.Whole || res.Continued {
+	if !res.Whole || res.Continued || res.OpenedUnlabelled {
 		return -1
 	}
 	return slices.IndexFunc(res.Turns, func(t Turn) bool { return t.Readable && t.Human })
