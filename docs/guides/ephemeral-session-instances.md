@@ -4252,8 +4252,9 @@ wakes such a worker in place, with no stop. All of this has to hold:
 - Claude Code lists no live process for the session: its row shows neither a
   pid nor a status.
 - The job state reads `done`, with the tempo `idle`.
-- Nothing waits on a person. A wake declines a prompt left open, so a count
-  isn't set aside for a worker that has one.
+- Nothing waits on a person, and retask could read the session's open calls to
+  tell. A wake declines a prompt left open, so a count isn't set aside for a
+  worker that has one or may have one.
 - `inFlight.queued` is there and is 0.
 - `inFlight.kinds` names `in_process_teammate`, and besides it at most
   `session_cron`, the worker's own self-wakes.
@@ -4276,8 +4277,8 @@ a background shell the session left running. `--interrupt` doesn't help, since
 there is no process to interrupt: it is refused as `state-unknown`.
 
 As with a `failed` job state, only a `niwa retask` somebody runs wakes such a
-worker. Nobody asked for the wakes niwa makes by itself, so they take the count as
-it stands and refuse it as they do any busy worker. A follow-up to a review
+worker when it has no stop note. Nobody asked for the wakes niwa makes by itself,
+so they take the count as it stands and refuse it as they do any busy worker. A follow-up to a review
 refuses it too. When `niwa authority change` can't tell such
 a worker of its change, its error names the `niwa retask` that wakes it.
 

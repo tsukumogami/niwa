@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/tsukumogami/niwa/internal/attribution"
+	"github.com/tsukumogami/niwa/internal/observe/sources"
 	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/testutil/claudestub"
 	"github.com/tsukumogami/niwa/internal/workspace"
@@ -116,6 +117,19 @@ func TestRetaskSetsAsideOnlyLeftoverHelpers(t *testing.T) {
 			})
 		}
 	}
+}
+
+// TestLeftoverHelpersAreKeptWhenTheCallsCantBeRead: the open calls are what
+// shows a question to a person that the job state doesn't. Unread, they leave
+// the count standing, and the step the refusal names still works.
+func TestLeftoverHelpersAreKeptWhenTheCallsCantBeRead(t *testing.T) {
+	rf, _ := newLeftoverFixture(t)
+	saved := readPendingCallsFunc
+	t.Cleanup(func() { readPendingCallsFunc = saved })
+	readPendingCallsFunc = func(string) ([]sources.PendingCall, error) { return nil, sources.ErrPendingUnknown }
+	_, _, err := rf.run(t, resumeTestInstance, retaskTestPrompt)
+	assertBusyWithNoProcess(t, err, retaskBusy)
+	rf.assertNoAction(t)
 }
 
 // TestRetaskLeavesALiveWorkerWithHelpersBusy: with a process the count is the
@@ -445,9 +459,9 @@ func TestPendingNoticeNamesInterruptOnlyWithAProcess(t *testing.T) {
 		name        string
 		live, shell bool
 	}{
-		{name: "process false"},
-		{name: "process false, a shell counted", shell: true},
-		{name: "process true", live: true},
+		{name: "helpers left, no process"},
+		{name: "a shell counted, no process", shell: true},
+		{name: "a live process", live: true},
 	} {
 		live := c.live
 		t.Run(c.name, func(t *testing.T) {
@@ -546,6 +560,9 @@ func TestRetaskWakeWithAnotherIDAndANote(t *testing.T) {
 			}
 			if listed, running := rf.rowRunning(t, resumeTestSessionID); !listed || !running {
 				t.Errorf("the worker is listed=%v running=%v, want running", listed, running)
+			}
+			if got := rf.transcriptPrompts(t, resumeTestSessionID); len(got) != 1 || got[0] != retaskTestPrompt {
+				t.Errorf("the worker was sent %q, want the prompt once", got)
 			}
 			rf.assertStoresUnchanged(t)
 		})

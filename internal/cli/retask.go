@@ -1790,7 +1790,9 @@ func (r *retaskRun) classify(rows []removalpass.ClaudeSessionRow) (workerSnapsho
 		busy = false
 	}
 	r.busyState = nil
-	helpersLeft := busy && !waiting && !obs.LiveProcess && onlyHelpersLeft(js)
+	// A wake declines a question left open to a person, so the count is set
+	// aside only when none is seen and the calls that would show one were read.
+	helpersLeft := busy && !waiting && !r.callsUnread && !obs.LiveProcess && onlyHelpersLeft(js)
 	if helpersLeft && r.c.Kind == retaskCallerCLI {
 		// The helpers ran inside the process that is gone.
 		busy = false

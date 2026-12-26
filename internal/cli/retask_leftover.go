@@ -12,8 +12,9 @@ import (
 // A worker whose turn is over and whose process is gone, while its job state
 // still counts helpers in flight. The helpers ran inside that process, and no
 // process is left to update the count (niwa#1993). niwa retask wakes such a
-// worker in place. No wake niwa makes by itself takes one: it still reads as
-// busy to them, as it does to every other reader of the job state.
+// worker in place. Without a stop note, no wake niwa makes by itself takes one:
+// it still reads as busy to them, as it does to every other reader of the job
+// state.
 //
 // The listing alone doesn't show that nothing runs the session, so the wake is
 // sent only after the look at Claude Code's process records that a failed job
