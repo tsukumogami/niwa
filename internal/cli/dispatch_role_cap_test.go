@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"bytes"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -496,8 +497,9 @@ func TestDispatchRoleCap_KeyedWorkerBorrowsAPreKeyRecord(t *testing.T) {
 }
 
 // TestInstanceCapUnlistableStore: when the session store can't be listed,
-// niwa can't tell whether a dispatch made the instance, so the instance
-// caps at nothing rather than counting as one no dispatch made.
+// niwa can't tell whether a dispatch made the instance. An agent session's
+// dispatch ends there with an error that names the store, and a person's goes
+// on with one warning that does.
 func TestInstanceCapUnlistableStore(t *testing.T) {
 	if os.Geteuid() == 0 {
 		t.Skip("root reads a directory whatever its mode")
@@ -513,14 +515,24 @@ func TestInstanceCapUnlistableStore(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = os.Chmod(sessions, 0o700) })
 	resetParentFrom(t)
-	cap := instanceCap(authcheck.GrantResolver{Root: root}, nil, workspace.FoundInstance{Instance: inst}, true)
-	if cap == nil {
-		t.Fatal("instanceCap = nil (no dispatcher), want a cap that holds nothing")
+	grants, found := authcheck.GrantResolver{Root: root}, workspace.FoundInstance{Instance: inst}
+
+	var warn bytes.Buffer
+	cap, err := instanceCap(grants, &dispatchRecords{root: root, warn: &warn}, nil, found, true)
+	if err == nil || !strings.Contains(err.Error(), sessions) {
+		t.Errorf("an agent session: cap %+v, err %v; want an error naming %s", cap, err, sessions)
 	}
-	if got := cap.HeldRoles(); len(got) != 0 {
-		t.Errorf("held roles = %v, want none", got)
+	if warn.Len() != 0 {
+		t.Errorf("an agent session is warned too: %s", warn.String())
 	}
-	if len(cap.Held) != 0 {
-		t.Errorf("held authorities = %v, want none", cap.Held)
+
+	person := &dispatchRecords{root: root, person: true, warn: &warn}
+	for range 2 {
+		if cap, err := instanceCap(grants, person, nil, found, true); cap != nil || err != nil {
+			t.Errorf("a person: cap %+v, err %v; want the dispatch to go on", cap, err)
+		}
+	}
+	if got := warn.String(); strings.Count(got, "warning:") != 1 || !strings.Contains(got, sessions) {
+		t.Errorf("a person's warnings = %q, want one naming %s", got, sessions)
 	}
 }

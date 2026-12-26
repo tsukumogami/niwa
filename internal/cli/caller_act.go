@@ -18,9 +18,14 @@ func findCaller(root string) callerplace.Found {
 	return f
 }
 
-// dispatchCaller is findCaller for niwa dispatch. A variable so tests can fix
-// the caller.
-var dispatchCaller = findCaller
+// dispatchCaller is findCaller for niwa dispatch, which matches the caller key
+// itself with the session records it goes by (placedAct). A variable so tests
+// can fix the caller.
+var dispatchCaller = func(string) callerplace.Found {
+	f := callerplace.FindWithoutKeyLookup()
+	f.Terminal = callerHasTerminal()
+	return f
+}
 
 // authorityChangeCaller is findCaller for niwa authority change, a variable
 // for the same reason.
