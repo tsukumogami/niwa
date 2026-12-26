@@ -1739,8 +1739,12 @@ Wait for the process to end, or end it, then run the command again; a later reap
 goes on by itself. `--force` and `--discard-unpushed` don't skip this, because
 the process could still write while the directory is being deleted. niwa looks
 when it judges the session, before the first removal step and again right before
-`claude rm`, each time once and without waiting. When the running processes can't be listed, the session stays
-too, and the reason says so. A [helper](#niwa-helper) registered for the
+`claude rm`, each time once and without waiting. When the running processes can't
+be listed, the session stays too, and the reason says so. There is one exception:
+when the session records can't be read, `niwa destroy --force` can't tell whether
+an earlier session left a job directory behind. It says so, removes the instance
+without that look, and leaves such a directory in place as long as the records
+can't be read. A [helper](#niwa-helper) registered for the
 instance keeps nothing here either, and a process niwa isn't allowed to read
 isn't seen. `niwa reap --verdict-only` gives the same answer as the reap.
 
