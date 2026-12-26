@@ -334,6 +334,9 @@ func runClaimedMake(parent context.Context, cmd *cobra.Command, sink progressSin
 		EphemeralSessionMode: true,
 		ConfigNameOverride:   name,
 	}
+	// SaveState, not SaveStateInPlace: that one takes the configuration's
+	// lock and so makes its lock file, which rb.makeFile below has to make
+	// itself for a rollback to know the run made it.
 	if err := workspace.SaveState(root, state); err != nil {
 		return "", nil, fmt.Errorf("writing the workspace root's state: %w", err)
 	}

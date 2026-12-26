@@ -37,7 +37,8 @@ const (
 //
 // A config dir an interrupted refresh left aside is put back, and a line on
 // standard error says so. DiscoverTo says it elsewhere, and DiscoverReadOnly
-// only looks.
+// only looks. Where .niwa is there without a workspace.toml and .niwa.prev holds
+// one, neither is moved, and the walk fails with ErrConfigAside.
 func Discover(startDir string) (configPath string, configDir string, err error) {
 	return DiscoverTo(os.Stderr, startDir)
 }
@@ -48,7 +49,8 @@ func DiscoverTo(notices io.Writer, startDir string) (configPath string, configDi
 }
 
 // ErrConfigAside: a refresh, running or interrupted, has moved the config dir
-// aside, and DiscoverReadOnly leaves it there.
+// aside, and it stays there: DiscoverReadOnly puts nothing back, and with
+// another .niwa in its place nothing else does either (ConfigAsideError).
 var ErrConfigAside = errors.New("a refresh has moved the workspace's configuration aside")
 
 // DiscoverReadOnly is Discover for a caller that may change nothing, print
@@ -244,6 +246,10 @@ func pathWithin(p, dir string) bool {
 // renames, so the restore takes the workspace's snapshot lock first and looks
 // again under it. A refresh that finished while we waited has put .niwa back,
 // and there's nothing to restore.
+//
+// With a .niwa in place that has no workspace config, the restore moves
+// nothing, and the walk stops with ConfigAsideError for the same reason a
+// failed restore does.
 func restoreWorkspaceConfigDir(notices io.Writer, dir string) (bool, error) {
 	if err := testfault.Maybe(discoverPrevCheckMark); err != nil {
 		return false, err
@@ -275,7 +281,7 @@ func restoreWorkspaceConfigDir(notices io.Writer, dir string) (bool, error) {
 		return false, fmt.Errorf("%s is missing and %s%s, left by an interrupted config refresh, could not be put back: %w",
 			configDir, configDir, PrevSuffix, err)
 	}
-	return false, nil
+	return false, ConfigAsideError(configDir)
 }
 
 // configAfterSnapshotSwap reports whether configDir holds a workspace config

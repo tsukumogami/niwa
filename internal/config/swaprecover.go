@@ -6,6 +6,8 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"path/filepath"
+	"syscall"
 )
 
 // PrevSuffix names the directory a config snapshot swap moves the current
@@ -46,6 +48,33 @@ func RestoreInterruptedSwap(dir string) (bool, error) {
 		return false, fmt.Errorf("restore %s from %s: %w", dir, prev, err)
 	}
 	return true, nil
+}
+
+// ConfigAsideError returns an error, wrapping ErrConfigAside, when configDir is
+// there without a workspace config and configDir.prev is beside it. Which of
+// the two a workspace should go on with is for a person to say, so the message
+// names both and gives no command. It returns nil in every other state, one it
+// can't read included.
+//
+// A swap in another process passes through states that can look like this one,
+// so the refresh and discovery hold the directory's snapshot lock when they ask.
+// Two callers in internal/workspace ask without it, since an error given in the
+// middle of a swap does no harm there: ValidateInstanceDir is meant to refuse a
+// workspace root, and an instance has no swaps; ClassifyCwd asks only once
+// Discover has already failed with ErrConfigAside.
+func ConfigAsideError(configDir string) error {
+	if _, err := os.Lstat(configDir); err != nil {
+		return nil
+	}
+	if _, err := os.Stat(filepath.Join(configDir, ConfigFile)); !errors.Is(err, fs.ErrNotExist) && !errors.Is(err, syscall.ENOTDIR) {
+		return nil
+	}
+	prev := configDir + PrevSuffix
+	if _, err := os.Lstat(prev); err != nil {
+		return nil
+	}
+	return fmt.Errorf("%w: %s has no %s, and %s is beside it. Look at what both folders hold and compare them before anything is moved, then decide which one to keep",
+		ErrConfigAside, configDir, ConfigFile, prev)
 }
 
 // RestoredSwapNotice describes a snapshot RestoreInterruptedSwap put back.
