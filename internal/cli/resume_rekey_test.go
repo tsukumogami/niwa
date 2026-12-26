@@ -78,23 +78,28 @@ func (f *rekeyFixture) launchRecordID(t *testing.T) string {
 	return rec.SessionID
 }
 
-// rekeyStops are the points a move to a new id can stop at, in the order of
-// its writes. Each does the one write that comes before its point, so a stop
-// is every step up to it.
-var rekeyStops = []struct {
+type rekeyStop struct {
 	name string
 	step func(t *testing.T, f *rekeyFixture)
 	// moved is set once the new id's session record is written: from there
 	// on the next resume finishes the move.
 	moved bool
-}{
+}
+
+// afterNewRecord names the first stop the next resume can finish.
+const afterNewRecord = "after the new session record"
+
+// rekeyStops are the points a move to a new id can stop at, in the order of
+// its writes. Each does the one write that comes before its point, so a stop
+// is every step up to it.
+var rekeyStops = []rekeyStop{
 	{name: "after the launch", step: func(*testing.T, *rekeyFixture) {}},
 	{name: "after the state file", step: func(t *testing.T, f *rekeyFixture) {
 		if err := workspace.MoveSessionState(t.Context(), f.root, resumeTestSessionID, lifecycleNewID, "test"); err != nil {
 			t.Fatal(err)
 		}
 	}},
-	{name: "after the new session record", moved: true, step: func(t *testing.T, f *rekeyFixture) {
+	{name: afterNewRecord, moved: true, step: func(t *testing.T, f *rekeyFixture) {
 		f.writeMapping(t, lifecycleNewID, resumeTestDispatchID)
 	}},
 	{name: "after the hold", moved: true, step: func(t *testing.T, f *rekeyFixture) {
@@ -109,9 +114,13 @@ var rekeyStops = []struct {
 	}},
 }
 
-// stopAt leaves the records as a resume stopped at rekeyStops[n] does.
-func (f *rekeyFixture) stopAt(t *testing.T, n int) {
+// stopAt leaves the records as a resume stopped at the named point does.
+func (f *rekeyFixture) stopAt(t *testing.T, name string) {
 	t.Helper()
+	n := slices.IndexFunc(rekeyStops, func(s rekeyStop) bool { return s.name == name })
+	if n < 0 {
+		t.Fatalf("no stop named %q", name)
+	}
 	f.writeMapping(t, resumeTestSessionID, resumeTestDispatchID)
 	seedSessionState(t, f.root, resumeTestSessionID)
 	for _, s := range rekeyStops[:n+1] {
@@ -160,7 +169,7 @@ func TestRekeyStopStartsNoCopy(t *testing.T) {
 		for _, target := range rekeyTargets {
 			t.Run(stop.name+", by "+target.name, func(t *testing.T) {
 				f := newRekeyFixture(t)
-				f.stopAt(t, n)
+				f.stopAt(t, rekeyStops[n].name)
 				f.runsNow(lifecycleNewID)
 
 				reason, detail := f.refusesRunning(t, target.arg)
@@ -253,7 +262,7 @@ func TestRekeyStopInsideTheHoldMove(t *testing.T) {
 	for _, target := range rekeyTargets {
 		t.Run("by "+target.name, func(t *testing.T) {
 			f := newRekeyFixture(t)
-			f.stopAt(t, 2)
+			f.stopAt(t, afterNewRecord)
 			if _, err := workspace.WriteHold(f.root, resumeTestSessionID, "waits on a person"); err != nil {
 				t.Fatal(err)
 			}
@@ -284,7 +293,7 @@ func TestRekeyStopHoldThatCannotBeRead(t *testing.T) {
 	for _, id := range []string{resumeTestSessionID, lifecycleNewID} {
 		t.Run(id, func(t *testing.T) {
 			f := newRekeyFixture(t)
-			f.stopAt(t, 2)
+			f.stopAt(t, afterNewRecord)
 			if _, err := workspace.WriteHold(f.root, resumeTestSessionID, "waits on a person"); err != nil {
 				t.Fatal(err)
 			}
@@ -394,7 +403,7 @@ func TestRekeyRepairLeavesAnotherDispatch(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	f.stopAt(t, 2)
+	f.stopAt(t, afterNewRecord)
 	f.runsNow(rekeyOtherSession)
 
 	// This session is stopped, so the resume repairs and continues it.
@@ -417,7 +426,7 @@ func TestRekeyRepairLeavesAnotherDispatch(t *testing.T) {
 // current, so it refuses and changes nothing.
 func TestRekeyTwoCandidatesRefuse(t *testing.T) {
 	f := newRekeyFixture(t)
-	f.stopAt(t, 2)
+	f.stopAt(t, afterNewRecord)
 	f.writeMapping(t, rekeyThirdSession, resumeTestDispatchID)
 	reason, detail := f.refusesRunning(t, resumeTestInstance)
 	if reason != retaskStateUnknown {
@@ -506,10 +515,56 @@ func TestResumeUnknownSessionInTheInstance(t *testing.T) {
 	}
 }
 
+// A session record that names no dispatch gives a running session in the
+// instance to nobody, so it blocks the resume as an unrecorded one does. One
+// that names another dispatch lets it go on.
+func TestResumeRecordedSessionInTheInstance(t *testing.T) {
+	for _, c := range []struct {
+		name, dispatch, reason string
+	}{
+		{name: "no dispatch", reason: retaskStraySession},
+		{name: "another dispatch", dispatch: "d-00000000000000000000000000000000"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			f := newRekeyFixture(t)
+			captureAs(t, resumeTestSessionID)
+			f.writeMapping(t, rekeyThirdSession, c.dispatch)
+			f.runsNow(rekeyThirdSession)
+			if c.reason != "" {
+				if reason, detail := f.refusesRunning(t, resumeTestInstance); reason != c.reason {
+					t.Errorf("reason %q (%s), want %s", reason, detail, c.reason)
+				}
+				return
+			}
+			if _, stderr, err := runResumeJSON(t, resumeTestInstance); err != nil || len(f.launches) != 1 {
+				t.Errorf("resume: %v, %d launches\n%s", err, len(f.launches), stderr)
+			}
+		})
+	}
+}
+
+// A launch record that moved on between its first read and the lock isn't
+// moved again from what was read before.
+func TestRekeyRecordChangedBeforeTheLock(t *testing.T) {
+	f := newRekeyFixture(t)
+	f.stopAt(t, afterNewRecord)
+	stale := f.record()
+	now := stale
+	now.SessionID = lifecycleNewID
+	f.writeRecord(t, now)
+	_, settled, err := settleRekey(t.Context(), f.root, resumeTestInstance, f.instancePath(), stale)
+	if settled {
+		t.Error("the move was made again")
+	}
+	if err == nil || !strings.Contains(err.Error(), "changed session "+resumeTestSessionID+"'s launch record") || !f.mapped(resumeTestSessionID) {
+		t.Errorf("want a refusal that changes nothing, got %v", err)
+	}
+}
+
 // A listing that can't be read stops a repair before it changes anything.
 func TestRekeyRepairNeedsTheListing(t *testing.T) {
 	f := newRekeyFixture(t)
-	f.stopAt(t, 2)
+	f.stopAt(t, afterNewRecord)
 	f.listErr = errors.New("claude timed out")
 	f.refusesRunning(t, resumeTestInstance)
 	if !f.mapped(resumeTestSessionID) || f.launchRecordID(t) != resumeTestSessionID {

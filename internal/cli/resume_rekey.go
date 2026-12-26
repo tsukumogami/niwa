@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"io/fs"
 	"path/filepath"
-	"reflect"
+	"slices"
 	"strings"
 
 	"github.com/tsukumogami/niwa/internal/removalpass"
@@ -49,9 +49,8 @@ func finishRekey(ctx context.Context, root string, rec workspace.LaunchRecord, i
 	return moved, nil
 }
 
-// moveRekeyHold moves old's hold to id. A move that stopped between its write
-// and its removal left the same hold under both ids, and is finished here. Any
-// other hold in the way is a person's to lift, and the error says how.
+// moveRekeyHold moves old's hold to id. A hold in the way of the move is a
+// person's to lift, and the error says how.
 func moveRekeyHold(ctx context.Context, root, old, id string) error {
 	// The move takes the new id's hold lock, after MoveSessionState released
 	// it, so a niwa wait clear there never removes a hold that moved in after
@@ -62,19 +61,12 @@ func moveRekeyHold(ctx context.Context, root, old, id string) error {
 	}
 	way := ""
 	if !errors.Is(err, workspace.ErrSessionStateBusy) {
-		from, fromErr := workspace.ReadHold(root, old)
-		to, toErr := workspace.ReadHold(root, id)
+		_, fromErr := workspace.ReadHold(root, old)
+		_, toErr := workspace.ReadHold(root, id)
 		switch {
 		case fromErr != nil && !errors.Is(fromErr, fs.ErrNotExist):
 			way = fmt.Sprintf("; a person can remove a hold niwa can't read with niwa wait clear --session %s", old)
 		case fromErr == nil && toErr == nil:
-			from.SessionID = id
-			if reflect.DeepEqual(from, to) {
-				if _, err := workspace.RemoveHold(root, old); err != nil {
-					return fmt.Errorf("could not remove session %s's hold after it moved to %s: %w", old, id, err)
-				}
-				return nil
-			}
 			way = fmt.Sprintf("; both ids have a hold, so lift the older one first with niwa wait clear --session %s", old)
 		case toErr != nil && !errors.Is(toErr, fs.ErrNotExist):
 			way = fmt.Sprintf("; a person can remove the new id's hold, which niwa can't read, with niwa wait clear --session %s", id)
@@ -97,7 +89,9 @@ func launchRecordPath(root string, rec workspace.LaunchRecord) string {
 // the launch record's own id has one too: a niwa that wrote the launch record
 // although it couldn't remove the old session record left the same pair the
 // other way round. So the session that runs decides, then the one that holds
-// the state file, which moves first. When neither does, it refuses.
+// the state file, which moves first. When neither does, it refuses, unless
+// the launch record's own id has no session record any more: then the move was
+// past that step, and is finished.
 func settleRekey(ctx context.Context, root, arg, instancePath string, rec workspace.LaunchRecord) (workspace.LaunchRecord, bool, error) {
 	unknown := func(format string, args ...any) (workspace.LaunchRecord, bool, error) {
 		return rec, false, workerRefuse(verbResume, arg, retaskStateUnknown, format, args...)
@@ -157,8 +151,6 @@ func settleRekey(ctx context.Context, root, arg, instancePath string, rec worksp
 		if own && !other {
 			return rec, false, nil
 		}
-		// Without its own session record the move was past that step, which
-		// comes after everything that could tell the two apart.
 		if ownRecord && own == other {
 			return unknown("the workspace holds two session records of this dispatch in instance %s, %s and %s, neither session is running, and nothing says which one is current; compare them with niwa sessions <id> --last-message, remove the other one's record from %s, and run niwa resume %s again",
 				rec.InstanceName, rec.SessionID+".json", id+".json", sessionsDir, shellToken(rec.InstanceName))
@@ -199,32 +191,36 @@ func hasSessionState(root, id string) bool {
 // refuseUnplacedRunning refuses the resume of rec's session when rows hold a
 // running session that may be it under an id niwa doesn't know: one that
 // works in the instance, or whose directory niwa can't place, and that no
-// session record gives to another dispatch. An earlier resume that stopped
+// session record gives to another dispatch. A record in this instance that
+// names no dispatch gives it to none. An earlier resume that stopped
 // before it wrote the new id's record, or couldn't confirm that id, leaves
 // exactly that. A session a person started in the instance reads the same,
 // and refuses too. A stopped entry never does. known are the ids the caller
 // has already checked.
 func refuseUnplacedRunning(root, arg, instancePath string, rec workspace.LaunchRecord, rows []removalpass.ClaudeSessionRow, known ...string) error {
+	var open []removalpass.ClaudeSessionRow
+	for _, r := range rows {
+		if r.Running() && (r.SessionID == "" || !slices.Contains(known, r.SessionID)) {
+			open = append(open, r)
+		}
+	}
+	if len(open) == 0 {
+		return nil
+	}
 	mappings, err := workspace.ListSessionMappings(root)
 	if err != nil {
 		return workerRefuse(verbResume, arg, retaskStateUnknown, "the workspace's session records can't be read, so niwa can't tell whether session %s runs under another id: %v", rec.SessionID, err)
 	}
-	elsewhere := map[string]bool{"": false}
-	for _, id := range known {
-		elsewhere[id] = id != ""
-	}
+	instance := workspace.CanonicalPath(instancePath)
 	for _, m := range mappings {
-		if m.DispatchID == rec.DispatchID || !workspace.ValidSessionID(m.SessionID) {
+		if m.DispatchID == rec.DispatchID || !workspace.ValidSessionID(m.SessionID) ||
+			(m.DispatchID == "" && (m.InstancePath == "" || workspace.CanonicalPath(m.InstancePath) == instance)) {
 			continue
 		}
-		elsewhere[m.SessionID] = true
-		elsewhere[removalpass.ResumedRunningID(m.SessionID, m.InstancePath, root)] = true
-	}
-	var open []removalpass.ClaudeSessionRow
-	for _, r := range rows {
-		if r.Running() && !elsewhere[r.SessionID] {
-			open = append(open, r)
-		}
+		running := removalpass.ResumedRunningID(m.SessionID, m.InstancePath, root)
+		open = slices.DeleteFunc(open, func(r removalpass.ClaudeSessionRow) bool {
+			return r.SessionID != "" && (r.SessionID == m.SessionID || r.SessionID == running)
+		})
 	}
 	if in := removalpass.SessionsRootedAtInstance(open, instancePath, ""); len(in) > 0 {
 		return workerRefuse(verbResume, arg, retaskStraySession,

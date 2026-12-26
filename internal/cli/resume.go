@@ -932,14 +932,14 @@ func runResume(cmd *cobra.Command, args []string) error {
 			// resume tie to the recorded id and makes a new state file there
 			// holding only its entry. Nothing reads that file once the move
 			// is whole: the old mapping goes and the launch record moves to
-			// the new id. If the move stops before that, the next resume
-			// goes by the running session first, and refuses when the
-			// session has ended while both ids have a session record and a
-			// state file. The
-			// resumed turn then reads as niwa's, claimed by this resume's own
-			// entry, never as a person's. And if the mapping write then
-			// fails, the move back below finds that file in the way, refuses,
-			// and the state stays under the new id, which the refusal says.
+			// the new id. The resumed turn then reads as niwa's, claimed by
+			// this resume's own entry, never as a person's. And if the
+			// mapping write then fails, the move back below finds that file
+			// in the way, refuses, and the state stays under the new id,
+			// which the refusal says. If the move stops while both ids have
+			// a session record, the next resume goes by the running session
+			// first, and refuses once that has ended, since both ids then
+			// have a state file too.
 			ctx := cmd.Context()
 			if ctx == nil {
 				ctx = context.Background()
@@ -1006,7 +1006,7 @@ func runResume(cmd *cobra.Command, args []string) error {
 	}
 	if recordChanged {
 		if err := writeLaunchRecordFunc(root, rec); err != nil {
-			fmt.Fprintf(stderr, "niwa: warning: could not update the launch record %s, so it still holds the permission mode %s rather than %s, the one the session runs in: %v; once that file can be written, the next niwa resume works the mode out again and records it\n",
+			fmt.Fprintf(stderr, "niwa: warning: could not update the launch record %s, so it still holds the permission mode %s rather than %s, the one the session runs in: %v; once that file can be written, the next niwa resume that starts the session works the mode out again and records it\n",
 				launchRecordPath(root, rec), displayMode(t.Record.PermissionMode), displayMode(rec.PermissionMode), err)
 		}
 	}
