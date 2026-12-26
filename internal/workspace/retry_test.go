@@ -413,7 +413,7 @@ func TestRetryRepo_KeepsThePreparedNiwa(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	link, err := WriteHookNiwa(filepath.Dir(instanceRoot), filepath.Base(instanceRoot), "/opt/niwa", state.Created)
+	link, err := WriteHookNiwa(CanonicalPath(filepath.Dir(instanceRoot)), filepath.Base(instanceRoot), "/opt/niwa", state.Created)
 	if err != nil {
 		t.Fatal(err)
 	}

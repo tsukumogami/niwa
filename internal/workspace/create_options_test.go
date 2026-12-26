@@ -31,6 +31,8 @@ func (f *trustFixture) createWith(t *testing.T, cfg *config.WorkspaceConfig, nam
 // the running executable and makes no link.
 func TestCreateWith_NiwaPathAndPendingMarker(t *testing.T) {
 	f := newTrustFixture(t)
+	// The temp folder can be behind a symlink; the callers resolve the root.
+	f.workspaceRoot = CanonicalPath(f.workspaceRoot)
 	f.applier.Harness = &HarnessSupport{WorktreeHooks: true}
 	cfg := f.writeConfig(t, trustOn)
 	niwa := filepath.Join(t.TempDir(), "niwa")
@@ -166,7 +168,7 @@ func withoutContextHook(t *testing.T, doc, niwa string) map[string]any {
 
 // The link's folder counts only for the instance it was made for.
 func TestPreparedHookNiwa_LaterInstanceOfTheSameName(t *testing.T) {
-	root := t.TempDir()
+	root := canonicalTempDir(t)
 	dir := filepath.Join(root, "ws+a")
 	created := time.Now()
 	if err := MarkProvisioning(dir, created); err != nil {
