@@ -50,7 +50,7 @@ func CheckStoredLogins(ctx context.Context, instance, home, pathEnv string) erro
 		for _, en := range entries {
 			if en.Scope != "command" && storesLogin(en.Key, en.Value) {
 				key := scrub.ScrubEvidence(upToLastAt.ReplaceAllString(canonicalKey(en.Key), "://"), 200)
-				return fmt.Errorf("%w: the git configuration of %s holds a login under %q. `git --no-pager config --list --show-origin --name-only`, run there, names the file: take the login out of it. If the address comes from your workspace configuration, change it there too, or the next session's clone has it again", ErrStoredLogin, name, key)
+				return fmt.Errorf("%w: the git configuration of %s holds a login under %q. If it comes from your workspace configuration or a setup script, take it out there, or the next session's clone has it again. If the instance is still there, take it out of the clone too: `git --no-pager config --list --show-origin --name-only`, run in it, names the file", ErrStoredLogin, name, key)
 			}
 		}
 	}
@@ -58,28 +58,24 @@ func CheckStoredLogins(ctx context.Context, instance, home, pathEnv string) erro
 }
 
 // storesLogin reports whether a git setting holds a login: an extra header, or
-// an address with one, in the value or in the key. Commands aren't judged.
+// an address with one, in the value or in the key. It asks that of every key,
+// since git and its extensions store addresses under many. In the key a user
+// name alone counts only under url.*: elsewhere it picks an account. Of a
+// command only the addresses in it are judged.
 func storesLogin(key, value string) bool {
-	section, rest, _ := strings.Cut(canonicalKey(key), ".")
-	last := strings.LastIndex(rest, ".")
-	address, name := rest[:max(last, 0)], rest[last+1:]
-	if (section == "http" || section == "credential") && hasLogin(address, true) {
-		return true
-	}
-	switch section + "." + name {
+	key = canonicalKey(key)
+	section, rest, _ := strings.Cut(key, ".")
+	switch section + "." + rest[strings.LastIndex(rest, ".")+1:] {
 	case "http.extraheader":
-		return value != ""
+		if value != "" {
+			return true
+		}
 	case "http.proxy", "remote.proxy":
 		if !strings.Contains(value, "://") {
 			value = "http://" + value
 		}
-		return hasLogin(value, false)
-	case "remote.url", "remote.pushurl", "submodule.url":
-		return hasLogin(value, false)
-	case "url.insteadof", "url.pushinsteadof":
-		return hasLogin(value, false) || hasLogin(address, false)
 	}
-	return false
+	return hasLogin(value, false) || hasLogin(key, section != "url")
 }
 
 // hasLogin reports whether s holds an address with a login. A token looks like

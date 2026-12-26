@@ -55,6 +55,11 @@ func TestCheckStoredLogins_Keys(t *testing.T) {
 		{"one address's extra header", "http." + web + ".extraHeader", "X-Key: " + madeUpLogin, "http.https://host.example/.extraheader"},
 		{"a password in another http key", "http." + pair + ".sslVerify", "true", "http.https://host.example/.sslverify"},
 		{"a password in a credential key", "credential." + pair + ".useHttpPath", "true", "credential.https://host.example/.usehttppath"},
+		{"a password in any other key", "remote." + pair + ".tagOpt", "--no-tags", "remote.https://host.example/.tagopt"},
+		{"a branch's remote", "branch.main.remote", web, "branch.main.remote"},
+		{"the default push remote", "remote.pushDefault", web, "remote.pushdefault"},
+		{"an address of git-lfs", "lfs.url", web, "lfs.url"},
+		{"an address inside a command", "credential.helper", "!helper --from " + web + " --quiet", "credential.helper"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			f := newFixture(t)
@@ -116,6 +121,8 @@ func TestCheckStoredLogins_OrdinaryClonePasses(t *testing.T) {
 		{"http.https://name@host.example/.sslVerify", "true"},
 		{"http.proxy", "proxy.example:80"},
 		{"http.extraHeader", ""},
+		{"credential.helper", "!helper --from https://host.example/ --quiet"},
+		{"branch.main.remote", "origin"},
 	} {
 		gitRun(t, f.clone, "config", kv[0], kv[1])
 	}
