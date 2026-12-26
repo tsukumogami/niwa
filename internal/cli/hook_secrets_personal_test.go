@@ -335,7 +335,7 @@ exit 1
 			g := newAnswerGate(f.home, answerPassBudget)
 			g.Warn = func(line string) { warned = append(warned, line) }
 			m := observe.Marker{SessionID: answerTestSession, WorkspaceRoot: f.root, Instance: f.inst}
-			if v, err := actAnswers(g, m, observe.UnstickRequest{Class: f.class}, f.now); err == nil {
+			if v, err := actAnswers(g, m, observe.UnstickRequest{Class: f.class}, f.now()); err == nil {
 				t.Errorf("a command that failed settled something: %+v", v)
 			}
 			names, _, _ := strings.Cut(c.missing, " (")

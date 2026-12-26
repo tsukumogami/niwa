@@ -257,9 +257,9 @@ func TestADisarmedActStartsNoWait(t *testing.T) {
 }
 
 // TestARefusedOwedWakeWaits has the wake a stopped session is owed refused,
-// for mode-changed and case-changed too, since finishing a wake reads neither
-// from the pass. The wake stays owed, only the stop's act stays counted, and
-// neither the wake nor the stop writes a line until the wake is tried again.
+// for mode-changed and case-changed too, unlike a dialog's act. The wake stays
+// owed, only the stop's act stays counted, and neither the wake nor the stop
+// writes a line until the wake is tried again.
 func TestARefusedOwedWakeWaits(t *testing.T) {
 	for _, why := range []DecisionReason{WhyNoAuthority, WhyModeChanged, WhyCaseChanged, "open-elsewhere"} {
 		t.Run(string(why), func(t *testing.T) {
