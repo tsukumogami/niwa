@@ -3729,7 +3729,10 @@ policy gives no mode at all, a more permissive recorded mode is replaced by
 permissive mode back.
 
 A record is read as input, not trusted because niwa wrote it. Resume refuses,
-naming the argument and before it restores, maps or launches anything, when:
+naming the argument and before it restores or launches anything, when one of
+these holds. The one thing it may have done by then is finish an earlier
+resume's move to a new id.
+
 
 - no record matches, or more than one does (it lists them);
 - the session's transcript is gone, is there and can't be used, or belongs to

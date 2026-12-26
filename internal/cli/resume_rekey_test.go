@@ -247,6 +247,82 @@ func TestRekeyStopHoldThatCannotMove(t *testing.T) {
 	f.settled(t)
 }
 
+// A stop inside the hold's own move leaves the same hold under both ids. The
+// next resume finishes it with nobody's help.
+func TestRekeyStopInsideTheHoldMove(t *testing.T) {
+	for _, target := range rekeyTargets {
+		t.Run("by "+target.name, func(t *testing.T) {
+			f := newRekeyFixture(t)
+			f.stopAt(t, 2)
+			if _, err := workspace.WriteHold(f.root, resumeTestSessionID, "waits on a person"); err != nil {
+				t.Fatal(err)
+			}
+			left, err := os.ReadFile(holdFile(f.root, resumeTestSessionID))
+			if err != nil {
+				t.Fatal(err)
+			}
+			moved := strings.ReplaceAll(string(left), resumeTestSessionID, lifecycleNewID)
+			if err := os.WriteFile(holdFile(f.root, lifecycleNewID), []byte(moved), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			f.runsNow(lifecycleNewID)
+			f.refusesRunning(t, target.arg)
+			f.settled(t)
+			if hold, err := workspace.ReadHold(f.root, lifecycleNewID); err != nil || hold.Reason != "waits on a person" {
+				t.Errorf("the hold didn't stay with the session: %+v, %v", hold, err)
+			}
+			if _, err := os.Stat(holdFile(f.root, resumeTestSessionID)); !errors.Is(err, os.ErrNotExist) {
+				t.Errorf("the hold is still under the old id: %v", err)
+			}
+		})
+	}
+}
+
+// A hold niwa can't read stops the move, and the refusal names the command
+// that removes it and the id it is under.
+func TestRekeyStopHoldThatCannotBeRead(t *testing.T) {
+	for _, id := range []string{resumeTestSessionID, lifecycleNewID} {
+		t.Run(id, func(t *testing.T) {
+			f := newRekeyFixture(t)
+			f.stopAt(t, 2)
+			if _, err := workspace.WriteHold(f.root, resumeTestSessionID, "waits on a person"); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(holdFile(f.root, id), []byte("{"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			f.runsNow(lifecycleNewID)
+			reason, detail := f.refusesRunning(t, resumeTestInstance)
+			if reason != retaskStateUnknown || !strings.Contains(detail, "niwa wait clear --session "+id) || !strings.Contains(detail, "running now") {
+				t.Errorf("reason %q, detail %s", reason, detail)
+			}
+			if _, err := workspace.RemoveHold(f.root, id); err != nil {
+				t.Fatal(err)
+			}
+			f.refusesRunning(t, resumeTestInstance)
+			f.settled(t)
+		})
+	}
+}
+
+func holdFile(root, id string) string {
+	return filepath.Join(workspace.HoldDir(root), id+".json")
+}
+
+// A leftover record of another id, with the launch record's own id holding
+// the state file and no session record, doesn't take the launch record over.
+func TestRekeyLeftoverWithoutTheOwnRecord(t *testing.T) {
+	f := newRekeyFixture(t)
+	f.writeMapping(t, rekeyThirdSession, resumeTestDispatchID)
+	seedSessionState(t, f.root, resumeTestSessionID)
+	if _, stderr, err := runResumeJSON(t, resumeTestInstance); err != nil {
+		t.Fatalf("resume: %v\n%s", err, stderr)
+	}
+	if len(f.launches) != 1 || !slices.Contains(f.launches[0], resumeTestSessionID) {
+		t.Errorf("launches %q, want one that continues %s", f.launches, resumeTestSessionID)
+	}
+}
+
 // An old session record that can't be removed stops the move there too, with
 // both records left, and the next resume starts nothing.
 func TestRekeyStopOldRecordThatCannotGo(t *testing.T) {
@@ -343,8 +419,14 @@ func TestRekeyTwoCandidatesRefuse(t *testing.T) {
 	f := newRekeyFixture(t)
 	f.stopAt(t, 2)
 	f.writeMapping(t, rekeyThirdSession, resumeTestDispatchID)
-	if reason, _ := f.refusesRunning(t, resumeTestInstance); reason != retaskStateUnknown {
+	reason, detail := f.refusesRunning(t, resumeTestInstance)
+	if reason != retaskStateUnknown {
 		t.Errorf("reason %q, want %s", reason, retaskStateUnknown)
+	}
+	for _, want := range []string{lifecycleNewID, rekeyThirdSession, "niwa sessions <id> --last-message", "niwa resume " + resumeTestInstance} {
+		if !strings.Contains(detail, want) {
+			t.Errorf("the refusal doesn't say %q: %s", want, detail)
+		}
 	}
 	if !f.mapped(resumeTestSessionID) || !f.mapped(lifecycleNewID) || !f.mapped(rekeyThirdSession) || f.launchRecordID(t) != resumeTestSessionID {
 		t.Error("a refused repair changed the records")

@@ -930,8 +930,11 @@ func runResume(cmd *cobra.Command, args []string) error {
 			// moves with the file; once the mapping below names the new id it
 			// lands there. Between the move and that write it follows the
 			// resume tie to the recorded id and makes a new state file there
-			// holding only its entry. Nothing reads that file: the old
-			// mapping goes and the launch record moves to the new id. The
+			// holding only its entry. Nothing reads that file once the move
+			// is whole: the old mapping goes and the launch record moves to
+			// the new id. If the move stops before that, the next resume
+			// goes by the running session first, and refuses when the
+			// session has ended and both ids have a state file. The
 			// resumed turn then reads as niwa's, claimed by this resume's own
 			// entry, never as a person's. And if the mapping write then
 			// fails, the move back below finds that file in the way, refuses,
@@ -1002,7 +1005,7 @@ func runResume(cmd *cobra.Command, args []string) error {
 	}
 	if recordChanged {
 		if err := writeLaunchRecordFunc(root, rec); err != nil {
-			fmt.Fprintf(stderr, "niwa: warning: could not update the launch record %s, so it still holds the permission mode %s rather than %s, the one the session runs in: %v\n",
+			fmt.Fprintf(stderr, "niwa: warning: could not update the launch record %s, so it still holds the permission mode %s rather than %s, the one the session runs in: %v; once that file can be written, the next niwa resume works the mode out again and records it\n",
 				launchRecordPath(root, rec), displayMode(t.Record.PermissionMode), displayMode(rec.PermissionMode), err)
 		}
 	}

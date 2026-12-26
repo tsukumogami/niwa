@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"io/fs"
 	"path/filepath"
+	"reflect"
+	"strings"
 
 	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/workspace"
@@ -33,15 +35,8 @@ import (
 // when it was done before, so an unfinished move is finished by the same call.
 func finishRekey(ctx context.Context, root string, rec workspace.LaunchRecord, id string) (workspace.LaunchRecord, error) {
 	old := rec.SessionID
-	// The move takes the new id's hold lock, after MoveSessionState released
-	// it, so a niwa wait clear there never removes a hold that moved in after
-	// its check.
-	if _, err := workspace.MoveHoldLocked(ctx, root, old, id, "niwa resume"); err != nil {
-		way := ""
-		if _, herr := workspace.ReadHold(root, id); herr == nil {
-			way = fmt.Sprintf("; both ids have a hold, so lift the older one first with niwa wait clear --session %s", old)
-		}
-		return rec, fmt.Errorf("could not move session %s's hold to %s: %w%s", old, id, err, way)
+	if err := moveRekeyHold(ctx, root, old, id); err != nil {
+		return rec, err
 	}
 	if err := workspace.DeleteSessionMapping(root, old); err != nil {
 		return rec, fmt.Errorf("could not remove the session record under the old id: %w", err)
@@ -52,6 +47,40 @@ func finishRekey(ctx context.Context, root string, rec workspace.LaunchRecord, i
 		return rec, fmt.Errorf("could not update the launch record %s: %w", launchRecordPath(root, rec), err)
 	}
 	return moved, nil
+}
+
+// moveRekeyHold moves old's hold to id. A move that stopped between its write
+// and its removal left the same hold under both ids, and is finished here. Any
+// other hold in the way is a person's to lift, and the error says how.
+func moveRekeyHold(ctx context.Context, root, old, id string) error {
+	// The move takes the new id's hold lock, after MoveSessionState released
+	// it, so a niwa wait clear there never removes a hold that moved in after
+	// its check.
+	_, err := workspace.MoveHoldLocked(ctx, root, old, id, "niwa resume")
+	if err == nil {
+		return nil
+	}
+	way := ""
+	if !errors.Is(err, workspace.ErrSessionStateBusy) {
+		from, fromErr := workspace.ReadHold(root, old)
+		to, toErr := workspace.ReadHold(root, id)
+		switch {
+		case fromErr != nil && !errors.Is(fromErr, fs.ErrNotExist):
+			way = fmt.Sprintf("; a person can remove a hold niwa can't read with niwa wait clear --session %s", old)
+		case fromErr == nil && toErr == nil:
+			from.SessionID = id
+			if reflect.DeepEqual(from, to) {
+				if _, err := workspace.RemoveHold(root, old); err != nil {
+					return fmt.Errorf("could not remove session %s's hold after it moved to %s: %w", old, id, err)
+				}
+				return nil
+			}
+			way = fmt.Sprintf("; both ids have a hold, so lift the older one first with niwa wait clear --session %s", old)
+		case toErr != nil && !errors.Is(toErr, fs.ErrNotExist):
+			way = fmt.Sprintf("; a person can remove the new id's hold, which niwa can't read, with niwa wait clear --session %s", id)
+		}
+	}
+	return fmt.Errorf("could not move session %s's hold to %s: %w%s", old, id, err, way)
 }
 
 func launchRecordPath(root string, rec workspace.LaunchRecord) string {
@@ -91,13 +120,14 @@ func settleRekey(ctx context.Context, root, arg, instancePath string, rec worksp
 		}
 		ids = append(ids, m.SessionID)
 	}
+	sessionsDir := filepath.Join(root, workspace.StateDir, "sessions")
 	switch len(ids) {
 	case 0:
 		return rec, false, nil
 	case 1:
 	default:
-		return unknown("the workspace holds more than one other session record of this dispatch in instance %s (%s and %s), so niwa can't tell which session is current; nothing was changed or launched",
-			rec.InstanceName, ids[0], ids[1])
+		return unknown("the workspace holds more than one other session record of this dispatch in instance %s (%s), so niwa can't tell which session is current; nothing was changed or launched; compare them with niwa sessions <id> --last-message, remove the records of the ones that aren't current from %s, and run niwa resume %s again",
+			rec.InstanceName, strings.Join(ids, ", "), sessionsDir, shellToken(rec.InstanceName))
 	}
 	id := ids[0]
 
@@ -121,22 +151,28 @@ func settleRekey(ctx context.Context, root, arg, instancePath string, rec worksp
 		// own check refuses it.
 		return rec, false, nil
 	}
-	if ownRecord && !runsUnder(rows, id, instancePath, root) {
+	running := runsUnder(rows, id, instancePath, root)
+	if !running {
 		own, other := hasSessionState(root, rec.SessionID), hasSessionState(root, id)
 		if own && !other {
 			return rec, false, nil
 		}
-		if own == other {
-			dir := filepath.Join(root, workspace.StateDir, "sessions")
+		// Without its own session record the move was past that step, which
+		// comes after everything that could tell the two apart.
+		if ownRecord && own == other {
 			return unknown("the workspace holds two session records of this dispatch in instance %s, %s and %s, neither session is running, and nothing says which one is current; compare them with niwa sessions <id> --last-message, remove the other one's record from %s, and run niwa resume %s again",
-				rec.InstanceName, rec.SessionID+".json", id+".json", dir, shellToken(rec.InstanceName))
+				rec.InstanceName, rec.SessionID+".json", id+".json", sessionsDir, shellToken(rec.InstanceName))
 		}
 	}
 
 	moved, err := finishRekey(ctx, root, now, id)
 	if err != nil {
-		return unknown("an earlier resume continued session %s under %s, and niwa couldn't finish moving its records there: %v; nothing was launched; run niwa resume %s again once that is settled",
-			rec.SessionID, id, err, shellToken(rec.InstanceName))
+		state := ""
+		if running {
+			state = ", where it is running now"
+		}
+		return unknown("an earlier resume continued session %s under %s%s, and niwa couldn't finish moving its records there: %v; nothing was launched; run niwa resume %s again once that is settled",
+			rec.SessionID, id, state, err, shellToken(rec.InstanceName))
 	}
 	return moved, true, nil
 }
@@ -198,11 +234,15 @@ func refuseUnplacedRunning(root, arg, instancePath string, rec workspace.LaunchR
 	why := removalpass.UnplacedRunningSession(open, instancePath)
 	for _, r := range open {
 		if why == "" && !filepath.IsAbs(r.Cwd) {
-			why = "Claude Code lists a running session without the directory it works in, so niwa can't tell whether it is in this instance"
+			name := "one under an unusable id"
+			if safeRetaskHandle(r.ID) {
+				name = r.ID
+			}
+			why = fmt.Sprintf("Claude Code lists a running session (%s) without the directory it works in, so niwa can't tell whether it is in this instance", name)
 		}
 	}
 	if why != "" {
-		return workerRefuse(verbResume, arg, retaskStateUnknown, "%s; nothing was launched; run niwa resume %s again once that session has ended", why, shellToken(rec.InstanceName))
+		return workerRefuse(verbResume, arg, retaskStateUnknown, "%s; nothing was launched; look at it with claude agents, and run niwa resume %s again once that session has ended", why, shellToken(rec.InstanceName))
 	}
 	return nil
 }

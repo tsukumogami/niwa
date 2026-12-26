@@ -2385,9 +2385,12 @@ id, finishes the move first and then refuses while the session runs; the
 refusal's `detail` says both. It does the same after a resume that was cut short
 between two of these steps. Until then `niwa retask` refuses the session, and
 while both session records are there, a command naming the instance can refuse
-with `ambiguous-target`. When both have a hold, the move can't finish until one
-is lifted, and the refusal says how. Two session records with nothing to say
-which one is current, or more than two, refuse with `state-unknown`.
+with `ambiguous-target`. A move that still can't be finished refuses with
+`state-unknown` and says which step failed. When both ids have a hold, or one
+has a hold niwa can't read, a person has to lift it first, and the refusal
+gives the command. Two session records with nothing to say which one is
+current, or more than two, refuse with `state-unknown` as well. A launch record
+that another command changed as this one started refuses with `concurrency`.
 
 Once the move is finished, a command naming the old id refuses with
 `unknown-target`, since the launch record names the new id and the old session
@@ -2678,7 +2681,7 @@ the state words `niwa retask` already prints in its refusal line, unchanged.
 | `wait-clear-failed` | retask | A follow-up named a `niwa watch` review whose koto wait couldn't be ended, or couldn't be read, before its turn; nothing was sent, and the text isn't queued |
 | `stray-session` | retask, resume | Another session is rooted in the instance |
 | `open-elsewhere` | retask, resume | Another program has the session open; closing it in that program frees it |
-| `concurrency` | retask, resume, stop, cleanup, retire, mode set, wait set, wait clear, authority change, kept clear | Another niwa command holds the instance's lock, the session's state lock or its authority record's lock, or the platform has no file locking |
+| `concurrency` | retask, resume, stop, cleanup, retire, mode set, wait set, wait clear, authority change, kept clear | Another niwa command holds the instance's lock, the session's state lock or its authority record's lock, or the platform has no file locking. For resume, also another command that changed the session's launch record as this one started |
 | `agent-unsupported` | retask, resume, stop, cleanup | The session's agent declares no way to do what was asked, or isn't one niwa knows |
 | `build-forks` | retask | The Claude Code build is too old to continue a session in place, or can't be read |
 | `stop-failed` | retask, stop | Claude Code's stop of the session failed |
