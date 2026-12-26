@@ -160,8 +160,9 @@ jobs:
       # of the workflow it names.
       required-checks: |
         test.yml: Test (ubuntu-latest)
-        test.yml: Test (macOS unit, internal/cli 1 of 2)
-        test.yml: Test (macOS unit, internal/cli 2 of 2)
+        test.yml: Test (macOS unit, internal/cli 1 of 3)
+        test.yml: Test (macOS unit, internal/cli 2 of 3)
+        test.yml: Test (macOS unit, internal/cli 3 of 3)
         test.yml: Test (macOS unit, other packages)
         test.yml: Test (macOS functional, 1 of 4)
         test.yml: Test (macOS functional, 2 of 4)
