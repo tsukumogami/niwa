@@ -82,8 +82,9 @@ other argument, so Claude Code re-applies the options it saved with the job.
 The wake's environment carries ANTHROPIC_MODEL set to the saved --model, which
 a copy Claude Code might start takes its model from; a session saved with no
 --model is woken without the caller's own ANTHROPIC_MODEL, and one whose saved
---model can't be carried is refused as options-drift before any stop. A worker retask
-stopped earlier that reads busy with no process is woken like a stopped one.
+--model can't be carried is refused as options-drift before any stop. A worker
+that has a stop note from an earlier retask or from niwa stop, and that reads
+busy with no process, is woken like a stopped one.
 It then checks from Claude Code's listing that the same session is running,
 removes a copy the wake started instead, checks the options Claude Code saved
 for the woken session against the launch record again, and writes nothing:
