@@ -286,8 +286,12 @@ func TestComposeResumeRefuses(t *testing.T) {
 			}
 			t.Log(err)
 			// "failed" says nothing by itself, so these messages have to say why.
-			if strings.HasSuffix(c.name, "configuration that doesn't parse") && !strings.Contains(err.Error(), "toml: line 2: expected") {
-				t.Errorf("the message lacks the cause: %v", err)
+			file := map[string]string{
+				"a workspace configuration that doesn't parse": "/work/.niwa/workspace.toml",
+				"a machine's configuration that doesn't parse": "/home/.config/niwa/config.toml",
+			}[c.name]
+			if file != "" && !strings.Contains(err.Error(), file+", line 2: not valid TOML") {
+				t.Errorf("the message lacks the file, the line or the cause: %v", err)
 			}
 			if earlier := "start hook runs only on a resume"; strings.Contains(err.Error(), earlier) != (c.name == "a launch record of an earlier niwa") {
 				t.Errorf("the message of the record of an earlier niwa, and no other, says %q: %v", earlier, err)
