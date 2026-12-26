@@ -112,7 +112,7 @@ func (r *dispatchRecords) notFound(missing, may string) error {
 	for _, s := range r.stored {
 		if s.Unread != nil {
 			return r.cantTell(fmt.Sprintf("no session record niwa can read %s, and %s can't be read: %v; it may %s", missing, r.path(s), s.Unread.Err, may),
-				"Repair the file, then run the dispatch again")
+				"Run the dispatch again in a minute; if the file still can't be read, a person has to repair it")
 		}
 	}
 	return nil
@@ -136,7 +136,7 @@ func (r *dispatchRecords) record(sessionID string) (workspace.SessionMapping, bo
 		case s.File != sessionID+".json":
 		case s.Unread != nil:
 			return workspace.SessionMapping{}, false, r.cantTell(fmt.Sprintf("the session record %s can't be read: %v", r.path(s), s.Unread.Err),
-				"Repair the file, then run the dispatch again")
+				"Run the dispatch again in a minute; if the file still can't be read, a person has to repair it")
 		default:
 			return s.Mapping, true, nil
 		}

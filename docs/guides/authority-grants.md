@@ -324,10 +324,10 @@ the dispatch goes on. Otherwise:
 
 - An agent session's dispatch ends with an error that names the file, or the
   sessions folder when none of the records can be read. Nothing is created or
-  launched. Repair the file, or wait until the folder is back, and run the
-  dispatch again. When only `CLAUDE_CODE_SESSION_ID` marks the caller, which can
-  be left over in a person's terminal, the error says so: without that variable
-  the dispatch counts as a person's.
+  launched. Run the dispatch again in a minute; if a file still can't be read, a
+  person has to repair it. When only `CLAUDE_CODE_SESSION_ID` marks the caller,
+  the error says so, and that a person whose terminal still has the variable from
+  an earlier session can run the dispatch from a new terminal.
 - A person's dispatch goes on without the record, with one warning that names
   the file or the folder. This comes up inside an instance, or with
   `--parent-from`; elsewhere at the workspace root a person's dispatch has no

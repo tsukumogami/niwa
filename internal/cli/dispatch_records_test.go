@@ -141,6 +141,9 @@ func (w *recordsWorld) wantEnded(wants ...string) {
 		w.t.Fatalf("the dispatch went on; want it ended\n%s", stderr)
 	}
 	requireAll(w.t, err.Error(), append(wants, "nothing was created or launched")...)
+	if strings.Contains(err.Error(), "counts as a person's") {
+		w.t.Errorf("the error says what the dispatch counts as:\n%v", err)
+	}
 	if w.f.provisionCalled != 0 || w.f.launchCalled != 0 {
 		w.t.Errorf("provisioned %d, launched %d; want neither", w.f.provisionCalled, w.f.launchCalled)
 	}
@@ -308,7 +311,7 @@ func TestDispatch_AnotherSessionsDamagedRecord(t *testing.T) {
 
 // onlyTheVariable is what the error says when nothing but the session variable
 // marks the caller.
-var onlyTheVariable = []string{"comes from CLAUDE_CODE_SESSION_ID", "without that variable the dispatch counts as a person's"}
+var onlyTheVariable = []string{"comes from CLAUDE_CODE_SESSION_ID", "A session can't change this for itself; a person whose terminal still has the variable from an earlier session can run the dispatch from a new terminal"}
 
 // TestDispatch_OnlyTheSessionVariable: with only CLAUDE_CODE_SESSION_ID set at
 // a terminal, the session it names is the dispatcher.
@@ -376,7 +379,7 @@ func TestDispatch_OnlyTheSessionVariableNoTerminal(t *testing.T) {
 			}
 			requireAll(t, err.Error(), w.record(storeSession))
 			if strings.Contains(err.Error(), onlyTheVariable[1]) {
-				t.Errorf("the error says the dispatch would count as a person's:\n%v", err)
+				t.Errorf("the error says what to do about the session variable:\n%v", err)
 			}
 		})
 	}

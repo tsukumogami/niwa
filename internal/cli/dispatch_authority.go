@@ -1038,7 +1038,7 @@ func agentCaller(records *dispatchRecords, caller callerSession, act attribution
 	}
 	if caller.varAlone {
 		// A person's environment may still have it from an earlier session.
-		records.hint = fmt.Sprintf(". The calling session comes from %s; without that variable the dispatch counts as a person's", caller.varName)
+		records.hint = fmt.Sprintf(". The calling session comes from %s. A session can't change this for itself; a person whose terminal still has the variable from an earlier session can run the dispatch from a new terminal", caller.varName)
 	}
 	// Placing the caller may have read them too.
 	return caller, records.storeUnread()
