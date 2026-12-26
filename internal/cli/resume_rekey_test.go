@@ -517,18 +517,35 @@ func TestResumeUnknownSessionInTheInstance(t *testing.T) {
 
 // A session record that names no dispatch gives a running session in the
 // instance to nobody, so it blocks the resume as an unrecorded one does. One
-// that names another dispatch lets it go on.
+// that names another dispatch lets it go on, and so does one whose session
+// Claude Code's own record says runs under another id now.
 func TestResumeRecordedSessionInTheInstance(t *testing.T) {
 	for _, c := range []struct {
 		name, dispatch, reason string
+		// recorded is the id the session record has when it isn't the one
+		// that runs.
+		recorded string
 	}{
 		{name: "no dispatch", reason: retaskStraySession},
-		{name: "another dispatch", dispatch: "d-00000000000000000000000000000000"},
+		{name: "another dispatch", dispatch: rekeyOtherDispatch},
+		{name: "another dispatch, resumed under another id", dispatch: rekeyOtherDispatch, recorded: rekeyOtherSession},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			f := newRekeyFixture(t)
 			captureAs(t, resumeTestSessionID)
-			f.writeMapping(t, rekeyThirdSession, c.dispatch)
+			recorded := rekeyThirdSession
+			if c.recorded != "" {
+				recorded = c.recorded
+				job := filepath.Join(os.Getenv("CLAUDE_CONFIG_DIR"), "jobs", recorded[:8])
+				if err := os.MkdirAll(job, 0o700); err != nil {
+					t.Fatal(err)
+				}
+				state := `{"sessionId":"` + recorded + `","resumeSessionId":"` + rekeyThirdSession + `","cwd":"` + f.instancePath() + `"}`
+				if err := os.WriteFile(filepath.Join(job, "state.json"), []byte(state), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			f.writeMapping(t, recorded, c.dispatch)
 			f.runsNow(rekeyThirdSession)
 			if c.reason != "" {
 				if reason, detail := f.refusesRunning(t, resumeTestInstance); reason != c.reason {
