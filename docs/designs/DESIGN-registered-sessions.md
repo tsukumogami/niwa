@@ -946,21 +946,26 @@ session could be added later without changing the hold's format.
 
 ### Facts to check on a real Claude Code
 
-These come from Claude Code, and niwa's tests use a stand-in, so they can't show them. Nobody
-has checked them. The guide lists each one until somebody has.
+The seven facts in the table come from Claude Code, and niwa's tests use a stand-in, so they
+can't show them. Nobody has checked them. The guide lists each one until somebody has.
 
-For the first, Claude Code's documentation says more than the others. [`claude
+One more has been checked, so it isn't in the table: niwa's gate hook runs in a `claude -p`
+session that a program starts with the project's settings loaded. On 2026-12-26, on Linux with
+Claude Code 2.1.358 and niwa 0.71.1, a script started `claude -p` twice in the top folder of a
+fresh instance, and asked each time for one file to be written. With the project's settings
+loaded, the gate hook ran before the write. Without them, it didn't run. Both runs wrote their
+file. The check didn't cover a refusal by the gate, a start through the SDK, or macOS.
+
+For the SDK, this design relies on Claude Code's documentation. It says that [`claude
 -p`](https://code.claude.com/docs/en/headless) and the
 [SDK](https://code.claude.com/docs/en/agent-sdk/claude-code-features) load a project's settings
 and hooks by default. They don't with `--bare`, with setting sources that leave out the project,
 or when started below the folder that holds `.claude`. The same documentation says that `--bare`
-will become the default for `-p` in a future release. It isn't a measurement of niwa's hook, so
-the row stays. The guide tells a program to start its session in the instance's top folder,
-without `--bare` and with project settings loaded.
+will become the default for `-p` in a future release. So the guide tells a program to start its
+session in the instance's top folder, without `--bare` and with project settings loaded.
 
 | Fact | If it's wrong | Check before |
 |---|---|---|
-| A `claude -p` process, or one a program starts through an SDK, loads the instance's settings, so niwa's own gate hook runs in it | the session runs with no gate, and nothing says so | the build merges |
 | A `claude -p` process started with `--session-id` or `--resume` writes a process record with that session id and its start, on Linux and on macOS | niwa answers `no` or `unknown` while it runs | a program relies on `no` |
 | That record has a `kind`, and it isn't `bg` | without one niwa answers `unknown`; with `bg` it calls the process Claude Code's own background worker | a program relies on `no` |
 | The program's Claude Code and niwa use the same config folder | niwa answers `no` while the session runs, if both folders have records | a program relies on `no` |

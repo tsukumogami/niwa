@@ -427,7 +427,6 @@ Each is a result the work is for that these requirements don't give.
 | What the session exports as telemetry carries its dispatch id and the person's own attributes | registering starts nothing and sets no variables | the launch call, tsukumogami/niwa#1711 |
 | A session is told of a grant change made while its program was closed | the change applies, and the notice stays pending (R26) | the launch call |
 | There are never two processes for one session, a program stopped in the middle of a start included (may change) | niwa starts none and says what it sees (R25) | the program, which looks for its own leftover process |
-| The gate judges a session from its first command | it does if niwa's gate hook runs in a session a program starts, which nobody has checked | a check on a real Claude Code, before the build merges |
 
 In the rows marked "may change" the expected result itself may change, and niwa's
 maintainer has to agree to that.

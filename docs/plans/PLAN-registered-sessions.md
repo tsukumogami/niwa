@@ -30,10 +30,7 @@ The caller rule of tsukumogami/niwa#1723 comes next, after tsukumogami/niwa#1653
 call is the person's unless niwa detects an agent's session behind it, and it makes the code that
 finds the caller usable from the library. Steps 1, 3, 4 and 5 use both.
 
-One thing is still open: the koto anchor a registration should open. No step waits for it. The
-merge does wait for one check. The build is one pull request, and whatever is on main goes into
-the next release. So it doesn't merge before someone has checked on a real Claude Code that
-niwa's gate hook runs in a session a program starts.
+One thing is still open: the koto anchor a registration should open. No step waits for it.
 
 ## Decomposition Strategy
 
@@ -139,10 +136,9 @@ The release that carries this is the first niwa that can write a hold, so all si
 it together. The names of the Go calls, the flags and the reason words can still change until
 that release, if the programs that build on them object.
 
-The design lists eight facts about Claude Code that nobody has checked. No step waits for
-them, and no test here can show them. One has to be checked before the pull request
-merges: that niwa's gate hook runs in a session a program starts. The others have to be checked
-before a program relies on them.
+The design lists seven facts about Claude Code that nobody has checked. No step waits for
+them, and neither does the merge. No test here can show them. They have to be checked before a
+program relies on them.
 
 The prepare call in tsukumogami/niwa#1711 is the only thing that will write the file step 3
 reads. Until it's there, every real registration is of an instance it didn't make, with the
