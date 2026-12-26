@@ -3733,7 +3733,6 @@ naming the argument and before it restores or launches anything, when one of
 these holds. The one thing it may have done by then is finish an earlier
 resume's move to a new id.
 
-
 - no record matches, or more than one does (it lists them);
 - the session's transcript is gone, is there and can't be used, or belongs to
   a directory that is gone ([where the transcript

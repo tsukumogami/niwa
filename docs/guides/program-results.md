@@ -2386,7 +2386,7 @@ refusal's `detail` says both. It does the same after a resume that was cut short
 between two of these steps. Until then `niwa retask` refuses the session, and
 while both session records are there, a command naming the instance can refuse
 with `ambiguous-target`. A move that still can't be finished refuses with
-`state-unknown` and says which step failed. When both ids have a hold, or one
+`state-unknown` and says which step failed. When the two ids have different holds, or one
 has a hold niwa can't read, a person has to lift it first, and the refusal
 gives the command. Two session records with nothing to say which one is
 current, or more than two, refuse with `state-unknown` as well. A launch record

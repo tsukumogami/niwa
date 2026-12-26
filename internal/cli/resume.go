@@ -934,7 +934,8 @@ func runResume(cmd *cobra.Command, args []string) error {
 			// is whole: the old mapping goes and the launch record moves to
 			// the new id. If the move stops before that, the next resume
 			// goes by the running session first, and refuses when the
-			// session has ended and both ids have a state file. The
+			// session has ended while both ids have a session record and a
+			// state file. The
 			// resumed turn then reads as niwa's, claimed by this resume's own
 			// entry, never as a person's. And if the mapping write then
 			// fails, the move back below finds that file in the way, refuses,
