@@ -308,7 +308,8 @@ func offendingKeys(cfg *config.WorkspaceConfig) []string {
 //
 // takesAllowFlag says whether the running command is known to take
 // --allow-plaintext-secrets. The message about an unusable marker names the
-// flag only then.
+// flag only then. The one about a public remote offers it then, and otherwise
+// names the commands that take it.
 //
 // If configDir is not a git working tree (or has no remotes at all),
 // the guardrail cannot meaningfully run and emits a single-line stderr
@@ -364,7 +365,11 @@ func CheckGitHubPublicRemoteSecrets(
 
 	var b strings.Builder
 	b.WriteString("plaintext secrets in a public-remote config repo are blocked.\n")
-	b.WriteString("niwa refuses to apply because ALL of the following are true:\n")
+	if takesAllowFlag {
+		b.WriteString("niwa refuses to apply because ALL of the following are true:\n")
+	} else {
+		b.WriteString("niwa stops because ALL of the following are true:\n")
+	}
 	fmt.Fprintf(&b, "  - the workspace config repo has a public-GitHub remote: %s\n",
 		strings.Join(remotes, ", "))
 	b.WriteString("  - [env.secrets] (or [claude.env.secrets]) contains plaintext values:\n")
@@ -373,9 +378,14 @@ func CheckGitHubPublicRemoteSecrets(
 	}
 	b.WriteString("\n")
 	b.WriteString("Move these values into a vault-backed reference (e.g., `vault://<key>`)\n")
-	b.WriteString("and re-run `niwa apply`. If you intentionally need to keep plaintext\n")
-	b.WriteString("for one exceptional run, pass `--allow-plaintext-secrets` (one-shot;\n")
-	b.WriteString("not remembered across invocations). See niwa status --audit-secrets\n")
+	if takesAllowFlag {
+		b.WriteString("and re-run `niwa apply`. If you intentionally need to keep plaintext\n")
+		b.WriteString("for one exceptional run, pass `--allow-plaintext-secrets` (one-shot;\n")
+		b.WriteString("not remembered across invocations). See niwa status --audit-secrets\n")
+	} else {
+		b.WriteString("and run the command again. Only `niwa apply` and `niwa create` take\n")
+		b.WriteString("`--allow-plaintext-secrets`, for one run. See niwa status --audit-secrets\n")
+	}
 	b.WriteString("to enumerate all plaintext values in the workspace.")
 	return fmt.Errorf("%s", b.String())
 }
