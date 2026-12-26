@@ -443,8 +443,8 @@ doesn't look for one in an instance with no mapped session.
   session's worktree lives. destroy never passes `--discard-unpushed` or
   `--force-remove-worktree` to `claude rm`. If Claude Code still refuses, destroy
   reports the refusal and the session stays listed.
-- **A listing that fails refuses.** If `claude` isn't on `PATH` or its listing
-  can't be read, destroy can't tell whether a mapped session is running, so it
+- **A listing that fails refuses.** If `claude` is neither on `PATH` nor in
+  `~/.local/bin`, or its listing can't be read, destroy can't tell whether a mapped session is running, so it
   refuses an instance that has one and says the listing failed. `--force`
   proceeds. An instance with no mapped session never needs the listing.
 - **A job directory left behind stops the teardown** when destroy can't remove
@@ -2190,8 +2190,9 @@ Bash gets past it.
   could write.** A credential helper's script, a `ProxyCommand` or
   `Match exec` target, a `PKCS11Provider` library: each runs as the person
   during a reap.
-- **Every directory niwa's filtered `PATH` searches, the programs found
-  there and the files they link to, and git's libexec directory.** niwa
+- **Every directory niwa's filtered `PATH` searches, `~/.local/bin` also when
+  it isn't on that `PATH`, the programs found there and the files they link to,
+  and git's libexec directory.** niwa
   starts `git`, `claude`, `gh` and, on macOS, `lsof` by the first match on that
   `PATH` (when no `lsof` is there, the one in `/usr/sbin`; when no `claude` is
   there, the one in `~/.local/bin`), and git in turn

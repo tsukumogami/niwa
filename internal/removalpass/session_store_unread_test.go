@@ -70,6 +70,38 @@ func TestJobDirProof_UnreadableSessionRecordsKeepIt(t *testing.T) {
 	}
 }
 
+// One damaged record doesn't hold up a workspace, but one whose file name could
+// name the job directory does keep that directory.
+func TestJobDirProof_ADamagedRecordThatCouldNameItKeepsIt(t *testing.T) {
+	for name, c := range map[string]struct {
+		file string
+		kept bool
+	}{
+		"could name it": {"11111111-9999-4333-8444-555555555555.json", true},
+		"names another": {"77777777-9999-4333-8444-555555555555.json", false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f, _, jobDir, id := leftJobDirFixture(t)
+			if err := os.WriteFile(filepath.Join(workspace.SessionsDir(f.WorkspaceRoot), c.file), []byte("{"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			kept := f.proof(context.Background(), MappedSessionRow(id), jobDir)
+			if !c.kept {
+				if kept != nil {
+					t.Fatalf("a record that can't name it kept the job directory: %v", kept)
+				}
+				return
+			}
+			if kept == nil {
+				t.Fatal("a damaged record that could name it let the job directory go")
+			}
+			if kept.Answer != clidoc.AnswerCouldNotCheck || !strings.Contains(kept.Reason, "a session record that could name it can't be read") {
+				t.Errorf("kept with %s: %s; want could-not-check naming the record", kept.Answer, kept.Reason)
+			}
+		})
+	}
+}
+
 // The pass finds the job directories left behind through the session records.
 // With them unreadable it can't tell there is none, so the unit stays.
 func TestLeftJobDirs_UnreadableSessionRecordsKeepTheUnit(t *testing.T) {

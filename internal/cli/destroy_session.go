@@ -102,8 +102,12 @@ func destroyLeftSessions(ctx context.Context, f *removalpass.JobDirFinisher, ins
 		if err != nil {
 			return nil, err
 		}
+		// The instance's registered helpers don't keep a directory, and the
+		// check reads them from the unit.
+		check := *f
+		check.Unit = removal.Unit{Name: filepath.Base(dir), InstancePath: dir}
 		for _, s := range found {
-			if _, err := f.Check(ctx, s); err != nil {
+			if _, err := check.Check(ctx, s); err != nil {
 				return nil, err
 			}
 		}

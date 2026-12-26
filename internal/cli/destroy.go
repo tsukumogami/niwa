@@ -439,9 +439,11 @@ func runDestroyInstance(cmd *cobra.Command, instanceDir, workspaceRoot, landingP
 		}
 		if force && errors.Is(vetErr, errSessionStoreUnread) {
 			// --force goes on, as it does past the same failure in the
-			// preflight. A directory found later, once the records can be read
-			// again, was never judged, so its work isn't waived.
-			fmt.Fprintf(cmd.ErrOrStderr(), "niwa: whether a session of %s left a job directory behind is unknown: %v; --force goes on without that check\n", filepath.Base(instanceDir), vetErr)
+			// preflight. Such a directory stays while the records can't be
+			// read, so a process that uses it loses nothing in it. One found
+			// later, once they can be read again, is looked at for processes
+			// then, but it was never judged, so its work isn't waived.
+			fmt.Fprintf(cmd.ErrOrStderr(), "niwa: whether a session of %s left a job directory behind is unknown: %v; --force goes on without that check and without looking for processes that use such a directory\n", filepath.Base(instanceDir), vetErr)
 			vetErr, finisher.Waive = nil, false
 		}
 		if vetErr == nil {
