@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"net/url"
 	"os/exec"
 	"path/filepath"
 	"regexp"
@@ -55,19 +56,47 @@ func remoteLineFields(line string) (string, string) {
 	return fields[0], fields[1]
 }
 
-// isGitHubPublicRemote reports whether url is a GitHub HTTPS or SSH
-// clone URL on github.com (case-insensitive). GHE hosts like
-// github.mycorp.com, gitlab.com, and bitbucket.org all return false —
-// the v1 guardrail is explicitly GitHub-only (PRD deferred scope).
-func isGitHubPublicRemote(url string) bool {
-	if url == "" {
-		return false
+// gitHubRemote reports whether remote is an address on github.com, and
+// returns it for a message: of a URL, the scheme, host and path. The host
+// counts in any mix of upper and lower case.
+//
+// An old config checkout is converted to a snapshot on its next refresh, and
+// from then on the marker written there decides. So every address that
+// conversion reads as github.com (parseRemoteURLToSource in
+// internal/workspace, which this package can't import) counts here too; a test
+// there holds the two together. The two patterns above count besides, whatever
+// the conversion makes of an address.
+//
+// GHE hosts like github.mycorp.com, gitlab.com and bitbucket.org don't count:
+// the v1 guardrail is GitHub-only (PRD deferred scope).
+func gitHubRemote(remote string) (address string, ok bool) {
+	if githubSSHRemote.MatchString(remote) {
+		return remote, true
 	}
-	return githubHTTPSRemote.MatchString(url) || githubSSHRemote.MatchString(url)
+	if rest, found := strings.CutPrefix(remote, "git@"); found {
+		host, path, _ := strings.Cut(rest, ":")
+		return remote, strings.EqualFold(host, "github.com") && namesRepository(path)
+	}
+	if strings.HasPrefix(remote, "file://") {
+		return "", false
+	}
+	u, err := url.Parse(remote)
+	if err != nil || !strings.EqualFold(u.Host, "github.com") {
+		return "", false
+	}
+	address = (&url.URL{Scheme: u.Scheme, Host: u.Host, Path: u.Path}).String()
+	return address, githubHTTPSRemote.MatchString(remote) || namesRepository(strings.TrimPrefix(u.Path, "/"))
+}
+
+// namesRepository reports whether path starts with an owner and a repository.
+func namesRepository(path string) bool {
+	owner, repo, _ := strings.Cut(strings.TrimSuffix(path, ".git"), "/")
+	return owner != "" && repo != ""
 }
 
 // EnumerateGitHubRemotes returns the sorted, deduplicated list of
-// public-GitHub clone URLs configured for the workspace at dir.
+// public-GitHub clone URLs configured for the workspace at dir, as
+// gitHubRemote returns them.
 //
 // Per PRD R31, the new-model signal is the snapshot provenance marker
 // at <dir>/.niwa-snapshot.toml; when present, the marker's host +
@@ -159,17 +188,16 @@ func enumerateFromGitRemote(dir string) (matches []string, haveGit bool) {
 
 	seen := map[string]struct{}{}
 	for _, line := range strings.Split(trimmed, "\n") {
-		_, url := remoteLineFields(line)
-		if url == "" {
+		_, remote := remoteLineFields(line)
+		address, ok := gitHubRemote(remote)
+		if !ok {
 			continue
 		}
-		if _, dup := seen[url]; dup {
+		if _, dup := seen[address]; dup {
 			continue
 		}
-		seen[url] = struct{}{}
-		if isGitHubPublicRemote(url) {
-			matches = append(matches, url)
-		}
+		seen[address] = struct{}{}
+		matches = append(matches, address)
 	}
 	sort.Strings(matches)
 	return matches, true
@@ -261,9 +289,8 @@ func offendingKeys(cfg *config.WorkspaceConfig) []string {
 // CheckGitHubPublicRemoteSecrets enforces PRD R14/R30: a workspace
 // config repo with a public GitHub remote must not carry plaintext
 // values in its *.secrets tables. The function enumerates every git
-// remote in configDir, matches them against the GitHub HTTPS/SSH
-// patterns (case-insensitive on hostname; github.com only), and if any
-// match AND cfg carries plaintext secrets:
+// remote in configDir, keeps those on github.com (see gitHubRemote), and
+// if any is left AND cfg carries plaintext secrets:
 //
 //   - When allowPlaintextSecrets is true: emits a loud stderr warning
 //     naming the offending remotes and keys, then returns nil so apply
@@ -290,7 +317,7 @@ func offendingKeys(cfg *config.WorkspaceConfig) []string {
 // was skipped.
 //
 // Non-GitHub remotes (GHE, GitLab, Bitbucket) are not flagged — v1
-// scope is strictly github.com. The regex deliberately rejects
+// scope is strictly github.com. The address test deliberately rejects
 // github.mycorp.com; future guardrails can extend the match set without
 // changing this entry point's signature.
 //

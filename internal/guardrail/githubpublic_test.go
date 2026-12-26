@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -585,8 +586,8 @@ func TestEnumerateGitHubRemotesRegexSamples(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.url, func(t *testing.T) {
-			if got := isGitHubPublicRemote(tc.url); got != tc.isGitHub {
-				t.Errorf("isGitHubPublicRemote(%q) = %v, want %v", tc.url, got, tc.isGitHub)
+			if _, got := gitHubRemote(tc.url); got != tc.isGitHub {
+				t.Errorf("gitHubRemote(%q) = %v, want %v", tc.url, got, tc.isGitHub)
 			}
 		})
 	}
@@ -601,5 +602,24 @@ func TestEnumerateGitHubRemotesRejectsUnknownPath(t *testing.T) {
 	_, haveGit, _ := EnumerateGitHubRemotes(dir)
 	if haveGit {
 		t.Error("expected haveGit=false for non-existent path")
+	}
+}
+
+// Every address the two patterns take counts, however the conversion of an
+// old checkout reads it, and each is named once and without its user.
+func TestEnumerateGitHubRemotesKeepsThePatterns(t *testing.T) {
+	dir := initGitRepo(t, t.TempDir())
+	addRemote(t, dir, "a", "GIT@GitHub.com:acme/one.git")
+	addRemote(t, dir, "b", "https://github.com/acme/.git")
+	addRemote(t, dir, "c", "https://made-up-user@github.com/acme/two.git")
+	addRemote(t, dir, "d", "https://other-user:made-up-word@github.com/acme/two.git")
+
+	matches, haveGit, err := EnumerateGitHubRemotes(dir)
+	if err != nil || !haveGit {
+		t.Fatalf("haveGit = %v, err = %v", haveGit, err)
+	}
+	want := []string{"GIT@GitHub.com:acme/one.git", "https://github.com/acme/.git", "https://github.com/acme/two.git"}
+	if !slices.Equal(matches, want) {
+		t.Errorf("matches = %q, want %q", matches, want)
 	}
 }
