@@ -78,12 +78,15 @@ func jobDirUseChecks(l *removal.Listing, helpers []removal.PidRecord, j DoomedJo
 
 // vetProcesses is the part of the vet that looks for a process in session
 // sessionID's job directory, with a listing taken now. A session with no
-// directory has none.
+// directory has none; a directory that can't be told refuses, since a process
+// may use it.
 func (cc *ClaudeCalls) vetProcesses(ctx context.Context, sessionID string) error {
 	dir, gone := removal.FindJobDir(cc.JobsRoot, sessionID)
-	if gone || dir == "" {
-		// A directory that can't be told is the vet's own refusal.
+	if gone {
 		return nil
+	}
+	if dir == "" {
+		return removal.VetInUseError(cc.JobsRoot, "the session's job directory could not be found there, so whether a process uses it is unknown", "", true)
 	}
 	// A listing alone needs no scratch directory, and the environment the
 	// claude calls run with doesn't always resolve what a listing needs.
@@ -96,7 +99,8 @@ func (cc *ClaudeCalls) vetProcesses(ctx context.Context, sessionID string) error
 }
 
 // helpers is the registered helpers of the instance sessionID is mapped to. A
-// session with no record it can read has none, so a helper's process keeps.
+// session with no record it can read has none, so a helper's process keeps. So
+// does one whose instance is gone: the helper records are in the instance.
 func (cc *ClaudeCalls) helpers(sessionID string) []removal.PidRecord {
 	if cc.Root == "" {
 		return nil

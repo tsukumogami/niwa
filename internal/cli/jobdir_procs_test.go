@@ -71,6 +71,17 @@ func assertSaysWhatToDo(t *testing.T, text, dir, want string) {
 	}
 }
 
+// assertExtraSaysWhatToDo is assertSaysWhatToDo for a session retask or resume
+// started: when the processes couldn't be listed, the person is told to look
+// for one, not to wait for the session's own.
+func assertExtraSaysWhatToDo(t *testing.T, text, dir, want string) {
+	t.Helper()
+	assertSaysWhatToDo(t, text, dir, want)
+	if !strings.HasPrefix(want, "process ") && !strings.Contains(text, "First make sure that no process uses that directory") {
+		t.Errorf("the reason doesn't say what to do when the processes can't be listed:\n%s", text)
+	}
+}
+
 func TestPassJobDirProcess_KeepsTheUnitAndThePreviewSaysSo(t *testing.T) {
 	for _, k := range jobDirKeeps {
 		t.Run(k.name, func(t *testing.T) {
@@ -439,7 +450,7 @@ func TestRetaskJobDirProcess_KeepsTheExtraCopy(t *testing.T) {
 			if _, rms, _ := actionCount(rf.stubCalls(t)); rms != 0 {
 				t.Errorf("%d claude rm calls, want none", rms)
 			}
-			assertSaysWhatToDo(t, err.Error(), dir, k.want)
+			assertExtraSaysWhatToDo(t, err.Error(), dir, k.want)
 		})
 	}
 }
@@ -475,7 +486,7 @@ func TestResumeJobDirProcess_KeepsTheJobItTakesBack(t *testing.T) {
 			if len(jobs.removed) != 0 {
 				t.Errorf("claude rm ran for %q, want no call", jobs.removed)
 			}
-			assertSaysWhatToDo(t, err.Error(), jobDir, k.want)
+			assertExtraSaysWhatToDo(t, err.Error(), jobDir, k.want)
 		})
 	}
 }

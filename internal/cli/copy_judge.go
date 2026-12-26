@@ -20,7 +20,8 @@ import (
 // keptSession is a session retask or resume started beside the one it was
 // asked for (a copy, or a resumed job it can't finish re-keying), stopped and
 // then left in place: claude rm deletes a session's job directory, and that
-// directory holds work found nowhere else, or couldn't be checked for it.
+// directory holds work found nowhere else, is used by another process, or
+// couldn't be checked for one of them.
 type keptSession struct {
 	// short is the session's short id, which passed safeRetaskHandle.
 	short string
@@ -35,11 +36,11 @@ type keptSession struct {
 	// ended is set for a session that had stopped by itself, so nothing
 	// stopped it here.
 	ended bool
-	// writing is set when its process may still run, and so may still write
-	// to the job directory.
+	// writing is set when a process, its own or another, may still write to
+	// the job directory.
 	writing bool
-	// inUse is set when another process uses the job directory: what a person
-	// does about that process, without a final period.
+	// inUse is set when another process uses the job directory, or may: what a
+	// person does about that process, without a final period.
 	inUse string
 	// dirLeft is set when the session itself is removed and only its job
 	// directory is still there: what says so and what a person does with it,
@@ -90,6 +91,10 @@ func inUseSession(ctx context.Context, short string, err error) *keptSession {
 	kept := uncheckedSession(ctx, short, removal.CheckLiveness, "make sure that no process uses the job directory", err.Error())
 	kept.writing = true
 	kept.inUse = removal.StripControls(removal.VetRemedy(err))
+	if kept.inUse == "" {
+		// The vet names no way out when it couldn't tell which process.
+		kept.inUse = "First make sure that no process uses that directory"
+	}
 	return kept
 }
 

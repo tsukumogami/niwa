@@ -1807,8 +1807,9 @@ session's id. So right before anything in it is removed, niwa checks that:
   to, and no other session record of the workspace could name it. `niwa cleanup`
   also looks for the id the session was continued under;
 - no process works in it or holds a file in it open, a registered
-  [helper](#niwa-helper) apart. A process niwa isn't allowed to read isn't seen,
-  as in every other removal;
+  [helper](#niwa-helper) apart while its instance exists, since that's where the
+  helper's record is. A process niwa isn't allowed to read isn't seen, as in
+  every other removal;
 - it passes the same check for links, owners and modes as before a `claude rm`;
 - the rule that judges every job directory lets it go;
 - nothing is mounted in it. A folder mounted from elsewhere looks like any other,
