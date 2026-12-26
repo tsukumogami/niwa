@@ -60,8 +60,9 @@ func CheckStoredLogins(ctx context.Context, instance, home, pathEnv string) erro
 // storesLogin reports whether a git setting holds a login: an extra header, or
 // an address with one, in the value or in the key. It asks that of every key,
 // since git and its extensions store addresses under many. In the key a user
-// name alone counts only under url.*: elsewhere it picks an account. Of a
-// command only the addresses in it are judged.
+// name alone counts only under url.* and remote.*, where git keeps an address
+// it uses: elsewhere it picks an account. Of a command only the addresses in
+// it are judged.
 func storesLogin(key, value string) bool {
 	key = canonicalKey(key)
 	section, rest, _ := strings.Cut(key, ".")
@@ -75,7 +76,7 @@ func storesLogin(key, value string) bool {
 			value = "http://" + value
 		}
 	}
-	return hasLogin(value, false) || hasLogin(key, section != "url")
+	return hasLogin(value, false) || hasLogin(key, section != "url" && section != "remote")
 }
 
 // hasLogin reports whether s holds an address with a login. A token looks like

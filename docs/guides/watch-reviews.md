@@ -1403,8 +1403,9 @@ of a clone, linked worktree or submodule in its instance stores a login, or
 can't be read. A login is an `http.extraHeader`, or an address with a password
 or token in it, under any key. In an `https://` address a user name alone is
 refused as well, because a token looks the same there; `ssh://git@host/` and
-`git@host:owner/repo` pass, and so does a user name in the address part of a
-key such as `credential.https://name@host.useHttpPath`. The message names the
+`git@host:owner/repo` pass. An address in the key itself counts too; outside
+`url.*` and `remote.*` it takes a password there, so
+`credential.https://name@host.useHttpPath` passes. The message names the
 repository and the key, never the login. Take the login out of the workspace
 configuration or setup script it comes from, or the next session's clone has it
 again, and out of the clone if the instance is still there. A pass skips the
