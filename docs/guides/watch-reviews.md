@@ -1401,15 +1401,16 @@ change, when:
 niwa also refuses to start, wake or open a session while the git configuration
 of a clone, linked worktree or submodule in its instance stores a login, or
 can't be read. A login is an `http.extraHeader`, or an address with a password
-or token in it: a remote's or submodule's, a proxy's, or one that `insteadOf`
-or `pushInsteadOf` names. In an `https://` address a user name alone is refused
-as well, because a token looks the same there; `ssh://git@host/` and
-`git@host:owner/repo` pass. The message names the repository and the key, never
-the login. Take the login out of the clone, and out of your workspace
-configuration if the address comes from there, or the next session's clone has
-it again. A pass skips the refused session and goes on to the next. niwa
-doesn't judge commands such as `credential.helper`, and a file included under a
-condition (`includeIf`) is checked only while the condition holds.
+or token in it, under any key. In an `https://` address a user name alone is
+refused as well, because a token looks the same there; `ssh://git@host/` and
+`git@host:owner/repo` pass, and so does a user name in the address part of a
+key such as `credential.https://name@host.useHttpPath`. The message names the
+repository and the key, never the login. Take the login out of the workspace
+configuration or setup script it comes from, or the next session's clone has it
+again, and out of the clone if the instance is still there. A pass skips the
+refused session and goes on to the next. In a command such as
+`credential.helper` niwa looks only for such an address, and a file included
+under a condition (`includeIf`) is checked only while the condition holds.
 
 A `CLAUDE_CODE_TMPDIR` that isn't an absolute path stops the staging of any
 session.
@@ -2052,6 +2053,11 @@ You're affected if any of these is true. Check before you upgrade:
   `/usr`. Move it, or passes stage nothing.
 - `CLAUDE_CODE_TMPDIR` is set to a path that isn't absolute. Set it to one, or
   unset it.
+
+Before you upgrade to the release that adds the check for stored logins to that
+section, take any user name, password or token out of the `https://` repository
+addresses in your workspace configuration, or every new session whose instance
+clones such a repository is refused.
 
 The notes below are for older releases.
 
