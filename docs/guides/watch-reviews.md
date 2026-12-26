@@ -970,8 +970,10 @@ This is for reviews only. A document session with no session id is kept.
 
 A review refuses a follow-up with `settings-drift` once a file niwa put under
 its instance's `.claude/` (`.claude/settings.json`, for one), or its
-`CLAUDE.md` or `CLAUDE.local.md`, was changed. Discard still removes such a
-review, and **it deletes the changed settings files with the instance, after
+`CLAUDE.md` or `CLAUDE.local.md`, was changed. The same word covers a follow-up
+that one of niwa's checks of the instance refuses, such as the one for stored
+logins (see [What a session can read](#what-a-session-can-read)); the message
+says which. Discard still removes a review with an edited settings file, and **it deletes the changed settings files with the instance, after
 listing them**. That includes what the workspace's setup scripts wrote under
 `.claude/`. Every file is named in full before anything is stopped or deleted
 and again in the result. `--yes` and `--json` don't wait for you to read the
@@ -1410,15 +1412,33 @@ repository and the key, never the login. Take the login out of the workspace
 configuration or setup script it comes from, or the next session's clone has it
 again, and out of the clone if the instance is still there. A pass stops at the
 first review it refuses for this, since the next one's clone most likely has
-the login too; staged documents still get their turn. When the refused review's
+the login too; staged documents still get their turn. The one exception, for
+files of the pull request that can't be read, is described below. When the refused review's
 instance is kept, the message says that this head of the pull request won't be
 reviewed. Once the cause is put right, its next commit will be.
 
-Among the files of the pull request's clone, niwa leaves out a folder that only
-looks like a git directory, with a `HEAD` file beside `objects/` and `refs/`, as
-a test fixture may. Anything named `.git` there is checked, at any depth, and so
-are the submodules and linked worktrees that belong to it. In the instance's
-other repositories such a folder is checked too.
+The message may name a git command to run in the repository. What that command
+prints can show a login, so don't paste it anywhere.
+
+In a review, niwa leaves out a folder among the files of the pull request's
+clone that only looks like a git directory, with a `HEAD` file beside `objects/`
+and `refs/`, as a test fixture may. Anything named `.git` there is checked, at
+any depth, and so are the submodules and linked worktrees that belong to it, and
+a folder a `.git` file names. In the instance's other repositories, and in a
+document session's instance, such a folder is checked too.
+
+The files of the pull request's clone are checked last, after the clone's own
+`.git` and the instance's other repositories. When something among those files
+can't be read, niwa refuses that review and the pass goes on to the next one.
+The head counts as handled, whether the instance is kept or removed, and the
+message says that it won't be reviewed; the pull request's next commit will be
+tried. The pass still ends as failed. A login found there stops the pass like
+any other.
+
+The check has a minute for an instance, and ten seconds for one repository's
+configuration. When the time runs out, niwa refuses the session and the message
+says so. If only the files of the pull request's clone were left to check by
+then, the pass goes on as above.
 
 The check doesn't read your global git configuration or the host's own, such as
 `/etc/gitconfig`. In a command such as `credential.helper` niwa looks only for
