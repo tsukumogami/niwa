@@ -16,19 +16,43 @@ import (
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
-// A registered helper keeps no job directory Claude Code left behind, in
-// destroy as in the pass. The same process unregistered does.
+// A helper registered for the session's instance keeps no job directory Claude
+// Code left behind, in destroy as in the pass. Anything short of that does: no
+// registration, one for an earlier process with the same pid, one in another
+// instance, and one that can't be read.
 func TestDestroyLeftJobDir_ARegisteredHelperKeepsNothing(t *testing.T) {
-	for _, workspaceToo := range []bool{false, true} {
-		for _, registered := range []bool{true, false} {
-			t.Run(fmt.Sprintf("workspace=%t, registered=%t", workspaceToo, registered), func(t *testing.T) {
+	started := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	for _, c := range []struct {
+		name       string
+		instance   string    // the instance it is registered in, "" for none
+		registered time.Time // the start time on its record
+		damaged    bool      // the record's bytes changed after niwa wrote it
+		kept       bool
+	}{
+		{"registered", "alpha", started, false, false},
+		{"not registered", "", started, false, true},
+		{"registered for an earlier process with its pid", "alpha", started.Add(-time.Hour), false, true},
+		{"registered in another instance", "beta", started, false, true},
+		{"its record unreadable", "alpha", started, true, true},
+	} {
+		for _, workspaceToo := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s, workspace=%t", c.name, workspaceToo), func(t *testing.T) {
 				root, jobDir := leftDestroySetup(t, false, workspaceToo, false)
-				started := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
-				if registered {
-					if err := removal.WritePidRecord(removal.NewLedgerStore(enginebase.HomeDir(), root), filepath.Join(root, "alpha"), removal.PidRecord{
-						PID: 424242, Started: started, Command: "server", Purpose: "test helper", WrittenAt: started,
+				if c.instance != "" {
+					instance := filepath.Join(root, c.instance)
+					ledger := removal.NewLedgerStore(enginebase.HomeDir(), root)
+					if err := removal.WritePidRecord(ledger, instance, removal.PidRecord{
+						PID: 424242, Started: c.registered, Command: "server", Purpose: "test helper", WrittenAt: started,
 					}); err != nil {
 						t.Fatal(err)
+					}
+					if got := removal.ReadPidRecords(ledger, instance); len(got) != 1 {
+						t.Fatalf("%s has %d registered helpers; want 1", c.instance, len(got))
+					}
+					if c.damaged {
+						if err := os.WriteFile(filepath.Join(instance, ".niwa", removal.PidRecordName(424242)), []byte("{"), 0o600); err != nil {
+							t.Fatal(err)
+						}
 					}
 				}
 				prev := removalpass.ListProcessesFunc
@@ -42,7 +66,7 @@ func TestDestroyLeftJobDir_ARegisteredHelperKeepsNothing(t *testing.T) {
 				}
 
 				err := runDestroy(destroyCmd, args)
-				if registered {
+				if !c.kept {
 					if err != nil {
 						t.Fatalf("a registered helper stopped destroy: %v", err)
 					}
