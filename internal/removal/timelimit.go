@@ -13,9 +13,11 @@ import (
 // A check that runs out of time keeps the unit, and its reason says that the
 // time ran out and how long it was. git killed at a deadline says only
 // "signal: killed", and an ended context only "context deadline exceeded", so
-// every limit is set with itself as the context's cause, and the step it ends
+// a limit is set with itself as the context's cause, and the step it ends
 // reads it back from there. The cause changes words only: ctx.Err() is what it
-// is without one, and every decision is made on that.
+// is without one, and every decision is made on that. The limits on listing
+// processes, on reading the credential helpers and on Claude Code's own
+// commands aren't set this way, and keep their older words.
 
 // TimeLimit is a time limit as the cause of the context it bounds. It reads
 // as the end of a sentence that names the step: "reading the index" + " " +

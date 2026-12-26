@@ -114,7 +114,11 @@ func lookAgain(ctx context.Context, u Unit, p Policy, v Verdict, count func(agai
 	l := LateWork{Released: again.Released, LetGo: again.LetGo}
 	l.add(count(again), v.Checks)
 	if err := ctx.Err(); err != nil {
-		l.failed = append(l.failed, lateFind{check: CheckOutside, text: "the second look at the instance didn't finish: " + err.Error()})
+		text := "the second look at the instance didn't finish: " + err.Error()
+		if ran := TimedOut(ctx); ran != "" {
+			text = "the second look at the instance " + ran
+		}
+		l.failed = append(l.failed, lateFind{check: CheckOutside, text: text})
 	}
 	return l
 }

@@ -294,15 +294,20 @@ func unitStateLines(r removal.UnitRead, now time.Time) []string {
 }
 
 // notReachedLine is the listing's line for a unit the last pass didn't finish:
-// what ran out of time when the record says so, and otherwise only that the
-// pass didn't reach it.
+// what ran out of time when the record says so, with what a person can do
+// about it, and otherwise only that the pass didn't reach it. This is the one
+// place that says what to do, since a unit cut off again and again is seen
+// here.
 func notReachedLine(r removal.UnitRead) string {
 	reason := removal.ScrubEvidence(r.CutOffReason(), removalpass.UnitEvidenceMax)
 	if reason == "" {
 		return "not reached by the last pass"
 	}
-	return "not finished by the last pass: " + reason +
-		"; the next pass tries again, and niwa apply brings the workspace's mirrors up to date, which can shorten the check"
+	line := "not finished by the last pass: " + reason + "; the next pass tries again"
+	if removal.FetchCutOff(reason) {
+		line += ", and niwa apply brings the workspace's mirrors up to date, which can shorten the check"
+	}
+	return line
 }
 
 // heldLine is the listing's line for a keep record's hold:

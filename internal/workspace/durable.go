@@ -629,7 +629,12 @@ func judgeTip(ctx context.Context, dir, tip, branch, upstream string, remotes []
 		// off, so it says nothing. The kind stays: the commits are as much
 		// at risk as before.
 		if rest, ok := strings.CutPrefix(v.reason, fmt.Sprintf("%s not on %s", unlanded, where)); ok {
-			v.reason = why + rest
+			// "them" was the commits just counted.
+			v.reason = why + strings.Replace(rest, "holds them", "holds its commits", 1)
+		} else {
+			// The count is of what another remote, one that can't be
+			// reached, isn't known to have.
+			caveats = append(caveats, why)
 		}
 	} else {
 		for _, r := range remotes {
@@ -735,11 +740,15 @@ func vouch(ctx context.Context, h liveHome, dir, tip string, cfg scanConfig) vou
 	if cfg.forge == nil {
 		return unknown("pushed to %s, but no GitHub client was available to check whether its PR merged", label)
 	}
-	lctx, cancel := context.WithTimeout(ctx, cfg.networkTimeout)
+	// The bound is the context's cause in a reason's words, for ranOut.
+	lctx, cancel := context.WithTimeoutCause(ctx, cfg.networkTimeout, fmt.Errorf("timed out after %s", cfg.networkTimeout))
 	defer cancel()
 	pr, err := cfg.forge.HeadPR(lctx, owner, repo, h.branch)
 	if errors.Is(err, ErrForgeStopped) {
 		return unknown("pushed to %s, but its PR state on GitHub wasn't checked", label)
+	}
+	if errors.Is(err, context.DeadlineExceeded) && errors.Is(lctx.Err(), context.DeadlineExceeded) {
+		return unknown("pushed to %s, but checking its PR state on GitHub %s", label, ranOut(lctx))
 	}
 	if err != nil {
 		return unknown("pushed to %s, but checking its PR state on GitHub failed: %s", label, oneLine(err))
@@ -1501,6 +1510,16 @@ func gitNetwork(cfg scanConfig, dir string, args ...string) (string, error) {
 		cfg.remoteReads.put(key, out)
 	}
 	return out, err
+}
+
+// ranOut says how the time of a pull request lookup under ctx ran out: "timed
+// out after 10s" for its own bound, and what the caller's limit says of itself
+// when that one ended first, since the lookup had less than its own bound then.
+func ranOut(ctx context.Context) string {
+	if cause := context.Cause(ctx); cause != nil && !errors.Is(cause, context.DeadlineExceeded) {
+		return cause.Error()
+	}
+	return "timed out"
 }
 
 // gitNetworkCall is gitNetwork's call itself, under the network timeout.

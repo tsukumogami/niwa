@@ -3,9 +3,13 @@ package removal
 import (
 	"context"
 	"encoding/pem"
+	"errors"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 )
@@ -43,7 +47,12 @@ func TestAListingThatNeverReturnsKeepsAndSaysHowLongItHad(t *testing.T) {
 
 	p := f.seedPolicy(t)
 	networkTimeout = 700 * time.Millisecond
-	keptFor(t, Evaluate(context.Background(), f.unit(), p), "clone URL unreachable: listing its refs timed out after 700ms")
+	v := Evaluate(context.Background(), f.unit(), p)
+	const said = "clone URL unreachable: listing its refs timed out after 700ms"
+	keptFor(t, v, said)
+	if c := keepWith(t, v, said); FetchCutOff(c.Evidence) {
+		t.Errorf("%q is read as a fetch, which a mirror would shorten", c.Evidence)
+	}
 }
 
 // The same instance, stopped by the time its checks share. The remote was
@@ -57,8 +66,13 @@ func TestAFetchTheInstancesTimeEndsNamesThatTime(t *testing.T) {
 	ctx, cancel := WithLimit(context.Background(), 3*time.Second, LimitInstance)
 	defer cancel()
 	v := Evaluate(ctx, f.unit(), p)
-	keptFor(t, v, "clone URL not checked: fetching its history timed out: the checks of this instance have 3s together")
+	const said = "clone URL not checked: fetching its history timed out: the checks of this instance have 3s together"
+	keptFor(t, v, said)
 	noKeepWith(t, v, "unreachable")
+	// niwa list knows a fetch by these words, to say that a mirror helps.
+	if c := keepWith(t, v, said); !FetchCutOff(c.Evidence) {
+		t.Errorf("%q isn't read as a fetch", c.Evidence)
+	}
 }
 
 // A fetch that failed says when the workspace's mirror should have spared it
@@ -123,5 +137,58 @@ func TestLimitWordsMatchEveryLimitAndNothingElse(t *testing.T) {
 		if limitWords.MatchString(text) {
 			t.Errorf("%q is read as a time limit", text)
 		}
+	}
+}
+
+// The second look just before a removal names the limit that ended it, and
+// keeps the instance as before.
+func TestASecondLookCutOffNamesTheLimit(t *testing.T) {
+	f := newFixture(t)
+	p := f.policy(t)
+	v := Evaluate(context.Background(), f.unit(), p)
+	ctx, cancel := WithLimit(context.Background(), time.Nanosecond, LimitPass)
+	defer cancel()
+	diffs, unread := LookAgain(ctx, f.unit(), p, v).Differences()
+	got := strings.Join(diffs, "\n")
+	if !strings.Contains(got, "the second look at the instance timed out: the pass's 1ns ran out") || strings.Contains(got, "deadline exceeded") {
+		t.Errorf("differences:\n%s\nwant the limit named", got)
+	}
+	if !slices.Equal(diffs, unread) {
+		t.Errorf("differences %q, failed reads %q; want failed reads alone", diffs, unread)
+	}
+}
+
+// A move into the kept set that ran out of time says so, and leaves every file
+// where it was.
+func TestAMoveCutOffNamesTheLimit(t *testing.T) {
+	inst := keptInstance(t, map[string]string{"a.txt": "a\n"})
+	k := testKeptSet(t)
+	ctx, cancel := WithLimit(context.Background(), time.Nanosecond, LimitPass)
+	defer cancel()
+	<-ctx.Done()
+	_, err := k.Move(ctx, KeptMove{Base: Base{Instance: inst}, Instance: "ws-1",
+		Files: []KeepFile{{Path: "a.txt", SHA256: sumOf("a\n")}}, Now: time.Now(), Window: time.Hour})
+	var r *KeptRefusal
+	if !errors.As(err, &r) || !r.CouldNotCheck || !strings.Contains(r.Evidence, "the move timed out: the pass's 1ns ran out") {
+		t.Fatalf("refusal %v; want a could-not-check that names the limit", err)
+	}
+	if _, err := os.Lstat(filepath.Join(inst, "a.txt")); err != nil {
+		t.Errorf("the file left the instance: %v", err)
+	}
+	if got := storeFiles(t, k.Dir); len(got) != 0 {
+		t.Errorf("the kept set holds %v", got)
+	}
+}
+
+// The walk that adds write bits to a job directory names the limit that ended
+// it, and still reads as a deadline to its caller.
+func TestAddingWriteBitsCutOffNamesTheLimit(t *testing.T) {
+	ctx, cancel := WithLimit(context.Background(), time.Nanosecond, LimitStep)
+	defer cancel()
+	<-ctx.Done()
+	w := writableWalk{ctx: ctx}
+	err := w.walk(-1, ".", 0)
+	if err == nil || err.Error() != "adding write bits in its job directory timed out after 1ns" || !errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("walk: %v; want its limit named, and a deadline underneath", err)
 	}
 }

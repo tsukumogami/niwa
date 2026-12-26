@@ -34,6 +34,9 @@ func TestListSaysAUnitWasCutOffOnlyWhenTheRecordShowsIt(t *testing.T) {
 	}{
 		{"cut off", []pass{{cut(why, removal.KeepCouldNotCheck), then}},
 			"not finished by the last pass: " + why + "; the next pass tries again, and niwa apply brings the workspace's mirrors up to date, which can shorten the check"},
+		// A mirror doesn't shorten a walk, so nothing is said of one.
+		{"cut off in a walk", []pass{{cut("the walk timed out: the checks of this instance have 15s together", removal.KeepCouldNotCheck), then}},
+			"not finished by the last pass: the walk timed out: the checks of this instance have 15s together; the next pass tries again"},
 		{"never started, no earlier record", []pass{{never, then}}, old},
 		// The later pass writes the earlier record again, its reason included.
 		{"never started, with an earlier pass's reason", []pass{{cut(why, removal.KeepCouldNotCheck), then}, {never, later}}, old},
