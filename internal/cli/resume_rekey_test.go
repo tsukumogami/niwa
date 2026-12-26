@@ -3,6 +3,8 @@ package cli
 import (
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -243,6 +245,48 @@ func TestRekeyStopHoldThatCannotMove(t *testing.T) {
 	}
 	f.refusesRunning(t, resumeTestSessionID)
 	f.settled(t)
+}
+
+// An old session record that can't be removed stops the move there too, with
+// both records left, and the next resume starts nothing.
+func TestRekeyStopOldRecordThatCannotGo(t *testing.T) {
+	for _, target := range rekeyTargets {
+		t.Run("by "+target.name, func(t *testing.T) {
+			f := newRekeyFixture(t)
+			// Once the new record is written, a directory that isn't empty
+			// takes the old record's place, which no file removal removes.
+			old := filepath.Join(f.root, workspace.StateDir, "sessions", resumeTestSessionID+".json")
+			prev := writeResumedMappingFunc
+			t.Cleanup(func() { writeResumedMappingFunc = prev })
+			writeResumedMappingFunc = func(root string, m workspace.SessionMapping) error {
+				if err := prev(root, m); err != nil {
+					return err
+				}
+				if err := os.Remove(old); err != nil {
+					return err
+				}
+				return os.MkdirAll(filepath.Join(old, "in-the-way"), 0o700)
+			}
+
+			_, stderr, err := runResumeJSON(t, resumeTestInstance)
+			if err != nil {
+				t.Fatalf("resume: %v\n%s", err, stderr)
+			}
+			if !strings.Contains(stderr, "could not remove the session record") || !strings.Contains(stderr, "niwa resume "+resumeTestInstance) {
+				t.Errorf("the warning doesn't say what failed and what to do: %s", stderr)
+			}
+			if got := f.launchRecordID(t); got != resumeTestSessionID {
+				t.Fatalf("the launch record moved to %s before the old session record was gone", got)
+			}
+			f.runsNow(lifecycleNewID)
+			f.refusesRunning(t, target.arg)
+			if err := os.RemoveAll(old); err != nil {
+				t.Fatal(err)
+			}
+			f.refusesRunning(t, target.arg)
+			f.settled(t)
+		})
+	}
 }
 
 // A resume that couldn't confirm the new id leaves only the old records. The

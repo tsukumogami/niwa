@@ -409,6 +409,9 @@ it. An unknown or ambiguous target gives `unknown-target` or
 `ambiguous-target`, and a refusal that carries one of the other state words
 (see [Reason words](#reason-words)) gives that word; a session whose agent
 declares no way to resume, or one niwa doesn't know, gives `agent-unsupported`.
+A session running in the instance that niwa can't tell from this one gives
+`stray-session`, one a person started there included; a running session Claude
+Code lists without a directory niwa can use gives `state-unknown`.
 A launch record whose launch environment names a PATH or plugin directory
 that no longer passes the checks `niwa dispatch --environment` makes gives
 `environment-unusable`, before anything is restored or launched.
@@ -2371,12 +2374,31 @@ person needs to finish the job in Claude Code. When the job was stopped but its 
 would delete, holds unsaved work or can't be checked for it, resume leaves the
 job there and refuses with `copy-kept`; `losses`, `removal_answer` and
 `checks` say what was found. The session can then be resumed again under the
-recorded id, once the job is removed. The hold moves after the session record, and a hold that can't move only warns,
-since resume reads it under either id.
-After a re-key a command naming the old id refuses with `unknown-target`, since
-the re-key rewrote the launch record and dropped the old session record. When
-niwa can't rewrite the launch record, resume only warns, and that record still
-carries the old id.
+recorded id, once the job is removed.
+
+After the session record under the new id, resume moves the hold, removes the
+old session record and rewrites the launch record, in that order. The first of
+these three that fails ends the move there with a warning, since the session
+runs: the launch record then still carries the old id. The warning says to run
+`niwa resume` again, by the instance name. That resume, or one naming the old
+id, finishes the move first and then refuses while the session runs; the
+refusal's `detail` says both. It does the same after a resume that was cut short
+between two of these steps. Until then `niwa retask` refuses the session, and
+while both session records are there, a command naming the instance can refuse
+with `ambiguous-target`. When both have a hold, the move can't finish until one
+is lifted, and the refusal says how. Two session records with nothing to say
+which one is current, or more than two, refuse with `state-unknown`.
+
+Once the move is finished, a command naming the old id refuses with
+`unknown-target`, since the launch record names the new id and the old session
+record is gone.
+
+A resume cut short before it wrote the new session record, or one that couldn't
+confirm the new id, leaves only the old id in niwa's records. The next resume
+then refuses with `stray-session` while Claude Code lists a running session in
+the instance that no session record gives to another dispatch, and launches
+nothing. niwa can't see a session in the moment between its launch and Claude
+Code listing it.
 
 Reap and destroy remove the file and its lock file with the session's hold and
 stop note, so a later resume of the same launch record reads the dispatched
@@ -2654,7 +2676,7 @@ the state words `niwa retask` already prints in its refusal line, unchanged.
 | `no-session-id` | retask | A follow-up named a `niwa watch` review whose staged record holds no session id, so there is no session to resume |
 | `settings-drift` | retask | A follow-up named a `niwa watch` review whose instance settings differ from the settings digest its staged record holds, or whose settings the review's gate refused when it re-applied them |
 | `wait-clear-failed` | retask | A follow-up named a `niwa watch` review whose koto wait couldn't be ended, or couldn't be read, before its turn; nothing was sent, and the text isn't queued |
-| `stray-session` | retask | Another session is rooted in the instance |
+| `stray-session` | retask, resume | Another session is rooted in the instance |
 | `open-elsewhere` | retask, resume | Another program has the session open; closing it in that program frees it |
 | `concurrency` | retask, resume, stop, cleanup, retire, mode set, wait set, wait clear, authority change, kept clear | Another niwa command holds the instance's lock, the session's state lock or its authority record's lock, or the platform has no file locking |
 | `agent-unsupported` | retask, resume, stop, cleanup | The session's agent declares no way to do what was asked, or isn't one niwa knows |

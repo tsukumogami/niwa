@@ -1,4 +1,4 @@
 exit: 1
 -- stdout --
 -- stderr --
-niwa: error: cannot resume "rs+work-0123abcd": writing the session mapping: creating sessions directory: mkdir $ROOT/.niwa/sessions: not a directory
+niwa: error: cannot resume "rs+work-0123abcd": writing the session mapping: writing session mapping: open $ROOT/.niwa/sessions/11111111-2222-4333-8444-555555555555.json.tmp: is a directory
