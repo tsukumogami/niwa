@@ -213,15 +213,21 @@ func observerUnstick(ctx context.Context, m observe.Marker, req observe.UnstickR
 	return out
 }
 
-// runsAsMarked refuses with state-unknown once Claude Code's own records no
-// longer say that the session niwa's records name runs under m's id. Between
-// the stop and the wake that leaves the session stopped and its wake owed: one
+// runsAsMarked refuses with state-unknown unless the session niwa's records
+// name runs under m's id for certain. Both reads of Claude Code's own records
+// have to say so: the pass's, in the folder the watcher reads job states from,
+// which has to be certain, and retask's, under the account's home. A failed
+// lookup of retask's answers with the recorded id, so for a session with one id
+// it can't tell a failure from an answer; the pass's read can. retask's keeps
+// $HOME and CLAUDE_CONFIG_DIR from naming a new id on their own. Between the
+// stop and the wake a refusal leaves the session stopped and its wake owed: one
 // sent to an id the session has left would start a copy.
 func runsAsMarked(m observe.Marker) error {
-	if removalpass.ResumedRunningID(m.Recorded(), m.Instance, m.WorkspaceRoot) == m.SessionID {
+	id, certain := removalpass.ObservedRunningID(m.Recorded(), m.Instance, m.WorkspaceRoot, observerRecordsRoot(enginebase.HomeDir()))
+	if certain && id == m.SessionID && removalpass.ResumedRunningID(m.Recorded(), m.Instance, m.WorkspaceRoot) == m.SessionID {
 		return nil
 	}
-	return &retaskHookRefusal{Reason: observe.OutcomeStateUnknown, Detail: "the session no longer runs under the id the pass read"}
+	return &retaskHookRefusal{Reason: observe.OutcomeStateUnknown, Detail: "niwa can't be certain the session still runs under the id the pass read"}
 }
 
 // unstickResult is what the observer records of a retask run: its state word,

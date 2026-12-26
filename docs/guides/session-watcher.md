@@ -868,8 +868,12 @@ Before the stop, and again before the wake, niwa reads Claude Code's own
 records, which have to tie the two ids to each other. When they name another
 running id or niwa can't tell, nothing is stopped, and the line is `cant-tell`
 with `state-unknown`, `invalid-record` or `no-authority`, for the check that
-noticed first. When the tie breaks after the stop, the session stays stopped and
-its wake is owed: a later pass sends it if the ids tie again within a day.
+noticed first. A session with one id is checked the same way: when its job entry
+can't be read, or names a new id niwa can't tie to it, nothing is stopped. When
+the tie breaks after the stop, the session stays stopped and its wake is owed: a
+later pass sends it if the ids tie again within a day. On a host that sets
+`CLAUDE_CONFIG_DIR` to another folder, a continued session is never acted on,
+since the tie also has to be found under the account's home.
 
 **A wake refused because of the stop.** An entry with no time of its own counts
 as written when the transcript last was, and a stop can write to the transcript.

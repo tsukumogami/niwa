@@ -379,13 +379,14 @@ func (w *Watcher) stopStanding(m Marker, now time.Time) DecisionReason {
 // PendingWakeMaxAge old, or the session is no longer stopped or its instance
 // is gone; the session is left as it is for a person. Else the decision table
 // runs again for the dialog the stop was for, with its wait already stood, so
-// mode, wait record, limits and person activity are checked again. The mode is the answer of the workspace's mode command where that has
-// final_say, asked as for a dialog (askMode): the wait then counts from when
-// the session last turned auto too, and a command that couldn't answer is a
-// cant-tell line that leaves the wake owed. An act finishes the wake without
-// a second stop and writes the state itself, which started reports; any other
-// decision is a line. A try that was refused less than RefusedWait ago isn't
-// made again yet, and that is the one case with no line and nothing started.
+// mode, wait record, limits and person activity are checked again. The mode is
+// the answer of the workspace's mode command where that has final_say, asked
+// as for a dialog (askMode): the wait then counts from when the session last
+// turned auto too, and a command that couldn't answer is a cant-tell line that
+// leaves the wake owed. An act finishes the wake without a second stop and
+// writes the state itself, which started reports; any other decision is a
+// line. A try that was refused less than RefusedWait ago isn't made again yet,
+// and that is the one case with no line and nothing started.
 func (w *Watcher) finishPending(m Marker, class Class, st *UnstickState, host **hostHistory, canAct bool, now time.Time) (lines []DecisionLine, started bool) {
 	pw := *st.PendingWake
 	dialog := pw.Class

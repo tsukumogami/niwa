@@ -12,6 +12,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/cli/sessionattach"
 	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/observe"
+	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/testutil/claudestub"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
@@ -268,6 +269,108 @@ func TestAContinuedSessionsTieBreaksAfterTheStop(t *testing.T) {
 	if stops, _, wakes := actionCount(rf.stubCalls(t)); stops != 1 || wakes != 1 {
 		t.Errorf("%d stops and %d wakes in all, want one of each", stops, wakes)
 	}
+}
+
+// oneIDAct is continuedAct's worker without a second id, with its marker.
+func oneIDAct(t *testing.T) (*retaskFixture, observe.Marker) {
+	t.Helper()
+	rf := newRetaskFixture(t, func(rf *retaskFixture, s *retaskSetup) {
+		permissionPrompt(rf, s)
+		withRecordedMode(t, config.DispatchModeAuto)(rf, s)
+	})
+	recordsUnder(t, rf.home)
+	withAuthority(t, rf, authority.Autonomous)
+	old := time.Now().Add(-3 * time.Hour)
+	rf.writeTranscriptOf(t, resumeTestSessionID, turnAt("turn-1", old), callAt("turn-2", old, "Bash"))
+	return rf, unstickMarker(rf)
+}
+
+// recordsUnder makes home the account's home, where retask looks for Claude
+// Code's records whatever CLAUDE_CONFIG_DIR says.
+func recordsUnder(t *testing.T, home string) {
+	t.Helper()
+	prev := removalpass.CallerRecordsHome
+	removalpass.CallerRecordsHome = func() string { return home }
+	t.Cleanup(func() { removalpass.CallerRecordsHome = prev })
+}
+
+// TestAnActNeedsACertainID refuses an act, right before the stop and right
+// before the wake, once niwa can't be certain which id the session runs under.
+// In the first three cases retask's own lookup fails, and so still answers with
+// the one id the marker holds.
+func TestAnActNeedsACertainID(t *testing.T) {
+	oneID := func(t *testing.T) (*retaskFixture, observe.Marker) { return oneIDAct(t) }
+	for name, tc := range map[string]struct {
+		act  func(*testing.T) (*retaskFixture, observe.Marker)
+		lose func(*testing.T, *retaskFixture)
+	}{
+		"its job entry can't be read": {oneID, func(t *testing.T, rf *retaskFixture) {
+			writeTestFile(t, rf.jobStatePath(), "{not json")
+		}},
+		"two job entries disagree": {oneID, func(t *testing.T, rf *retaskFixture) {
+			rf.runsUnder(t, retaskResumedSID)
+			rf.secondJobEntry(t, func(doc map[string]any) { doc["resumeSessionId"] = thirdID })
+		}},
+		"its entry names an id that doesn't tie": {oneID, func(t *testing.T, rf *retaskFixture) {
+			rf.runsUnder(t, retaskResumedSID)
+			rf.secondJobEntry(t, func(doc map[string]any) { doc["sessionId"] = thirdID })
+		}},
+		"only the watcher's folder ties its new id": {func(t *testing.T) (*retaskFixture, observe.Marker) {
+			rf := continuedAct(t)
+			return rf, continuedMarker(rf)
+		}, func(t *testing.T, _ *retaskFixture) { recordsUnder(t, t.TempDir()) }},
+	} {
+		for when, read := range map[string]int{"before the stop": 1, "before the wake": 2} {
+			t.Run(name+", "+when, func(t *testing.T) {
+				rf, m := tc.act(t)
+				anyAuthority(t)
+				req, reads := promptRequest(), 0
+				req.StillArmed = func() bool {
+					if reads++; reads == read {
+						tc.lose(t, rf)
+					}
+					return true
+				}
+				res := observerUnstick(context.Background(), m, req)
+				if res.State != observe.OutcomeStateUnknown || res.Stopped != (read == 2) || res.Sent {
+					t.Errorf("result = %+v, want state-unknown", res)
+				}
+				if reads != read {
+					t.Errorf("the hooks ran %d times, want %d", reads, read)
+				}
+				if stops, rms, wakes := actionCount(rf.stubCalls(t)); stops != read-1 || rms != 0 || wakes != 0 {
+					t.Errorf("%d stops, %d removals and %d wakes", stops, rms, wakes)
+				}
+			})
+		}
+	}
+}
+
+// TestAnActWithClaudesFolderMoved acts on a session with one id on a host whose
+// CLAUDE_CONFIG_DIR keeps Claude Code's records out of the account's home, and
+// leaves a continued one alone: nothing under that home ties its new id.
+func TestAnActWithClaudesFolderMoved(t *testing.T) {
+	t.Run("one id", func(t *testing.T) {
+		rf, m := oneIDAct(t)
+		recordsUnder(t, t.TempDir())
+		if res := observerUnstick(context.Background(), m, promptRequest()); res.State != observe.OutcomeDelivered || !res.Stopped {
+			t.Errorf("result = %+v, want delivered", res)
+		}
+		if stops, _, wakes := actionCount(rf.stubCalls(t)); stops != 1 || wakes != 1 {
+			t.Errorf("%d stops and %d wakes, want one of each", stops, wakes)
+		}
+	})
+	t.Run("continued", func(t *testing.T) {
+		rf := continuedAct(t)
+		recordsUnder(t, t.TempDir())
+		anyAuthority(t)
+		if res := observerUnstick(context.Background(), continuedMarker(rf), promptRequest()); res.State != observe.OutcomeStateUnknown || res.Stopped {
+			t.Errorf("result = %+v, want state-unknown and no stop", res)
+		}
+		if stops, _, wakes := actionCount(rf.stubCalls(t)); stops != 0 || wakes != 0 {
+			t.Errorf("%d stops and %d wakes, want none", stops, wakes)
+		}
+	})
 }
 
 // TestAPersonTypesWhileAContinuedSessionIsStopped sends no wake once a person
