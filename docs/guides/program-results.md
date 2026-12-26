@@ -1492,6 +1492,13 @@ the pass never started keeps its earlier record with `not_reached` set and
 `reached_at` unchanged, so the next pass takes it first: each pass takes the
 units no pass has reached first, then the ones reached longest ago.
 
+For a unit with `not_reached` set, the text of `niwa list` says `not reached by
+the last pass`. It says `not finished by the last pass:` with the stored reason
+when the record shows that the pass started on the unit and that a time limit
+ended one of its checks. The reason is that check's `evidence` in `kept_by`.
+Two passes that overlap can write the record in the same second, and the line
+can then name a check the other pass cut off in that second.
+
 ### niwa.retire/v1
 
 | Field | Value |

@@ -277,10 +277,10 @@ func unitStateLines(r removal.UnitRead, now time.Time) []string {
 			lines = append(lines, "kept")
 		}
 	case removal.UnitNotReached:
-		lines = append(lines, "not reached by the last pass")
+		lines = append(lines, notReachedLine(r))
 	}
 	if u.NotReached && u.State != removal.UnitNotReached {
-		lines = append(lines, "not reached by the last pass")
+		lines = append(lines, notReachedLine(r))
 	}
 	if u.MarkVoided != nil {
 		lines = append(lines, removal.ScrubEvidence(*u.MarkVoided, removalpass.UnitEvidenceMax))
@@ -291,6 +291,18 @@ func unitStateLines(r removal.UnitRead, now time.Time) []string {
 		lines = append(lines, heldLine(*h))
 	}
 	return lines
+}
+
+// notReachedLine is the listing's line for a unit the last pass didn't finish:
+// what ran out of time when the record says so, and otherwise only that the
+// pass didn't reach it.
+func notReachedLine(r removal.UnitRead) string {
+	reason := removal.ScrubEvidence(r.CutOffReason(), removalpass.UnitEvidenceMax)
+	if reason == "" {
+		return "not reached by the last pass"
+	}
+	return "not finished by the last pass: " + reason +
+		"; the next pass tries again, and niwa apply brings the workspace's mirrors up to date, which can shorten the check"
 }
 
 // heldLine is the listing's line for a keep record's hold:
