@@ -39,8 +39,27 @@ func refusedForLogin(t *testing.T, name, text, repo string) {
 	}
 }
 
-// A document session isn't started beside a clone that stores a login.
+// A document session isn't started beside a clone that stores a login. Its
+// instance holds no pull request's clone, so a folder named like one is judged
+// in full.
 func TestStageDocument_RefusesAStoredLogin(t *testing.T) {
+	t.Run("a repository", func(t *testing.T) {
+		stageDocumentBesideLogin(t, "public/lib", func(inst string) { storeLogin(t, filepath.Join(inst, "public", "lib")) })
+	})
+	t.Run("a folder named like a pull request's clone", func(t *testing.T) {
+		bare := watch.DefaultCloneRelDir + "/testdata/bare"
+		stageDocumentBesideLogin(t, bare, func(inst string) {
+			dir := filepath.Join(inst, filepath.FromSlash(bare))
+			passGit(t, inst, "init", "-q", "--bare", dir)
+			passGit(t, dir, "config", "remote.origin.url", "https://user:"+madeUpStoredLogin+"@host.example/")
+		})
+	})
+}
+
+// stageDocumentBesideLogin stages a document in an instance store has added a
+// login to, and checks that the stage is refused naming repo.
+func stageDocumentBesideLogin(t *testing.T, repo string, store func(inst string)) {
+	t.Helper()
 	root, home := setupWatchCharEnv(t)
 	fakes := installWatchCharFakes(t)
 	stubWatchTrust(t, home, false)
@@ -52,7 +71,7 @@ func TestStageDocument_RefusesAStoredLogin(t *testing.T) {
 	provisionInstanceFunc = func(ctx context.Context, root, cwd, namePrefix, sep string, workers int) (provisionResult, error) {
 		res, err := prev(ctx, root, cwd, namePrefix, sep, workers)
 		if err == nil {
-			storeLogin(t, filepath.Join(res.Path, "public", "lib"))
+			store(res.Path)
 		}
 		return res, err
 	}
@@ -61,7 +80,7 @@ func TestStageDocument_RefusesAStoredLogin(t *testing.T) {
 	if err == nil || len(fakes.launches) != 0 {
 		t.Fatalf("err = %v with %d launches, want a refusal and none", err, len(fakes.launches))
 	}
-	refusedForLogin(t, "the stage", err.Error(), "public/lib")
+	refusedForLogin(t, "the stage", err.Error(), repo)
 }
 
 // A pass stops at the first review whose clone stores a login: the next one

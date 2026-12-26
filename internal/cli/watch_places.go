@@ -18,8 +18,8 @@ import (
 	"github.com/tsukumogami/niwa/internal/claudeconfig"
 	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/removal"
+	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/watch"
-	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
 // checkInstanceForSession refuses to start, wake or open a session in an instance
@@ -33,13 +33,20 @@ func checkInstanceForSession(ctx context.Context, instancePath string) error {
 	if err != nil {
 		return fmt.Errorf("finding the home directory to check for stored logins: %w", err)
 	}
-	// Only niwa's own record of the instance says that it holds a pull
-	// request's clone; a directory of that name elsewhere is like any other.
-	clone := ""
-	if workspace.IsReviewInstance(instancePath) {
-		clone = watch.DefaultCloneRelDir
+	return removal.CheckStoredLogins(ctx, instancePath, recordedReviewClone(instancePath), home, os.Getenv("PATH"))
+}
+
+// recordedReviewClone is the pull request's clone in the instance, relative to
+// it, or "" when niwa's review-head record names none. The record is written
+// outside the instance before a review's fetch, and only then: a document
+// session's instance has none, though its state carries the same review marker.
+// One that can't be read counts as none, so every folder is judged.
+func recordedReviewClone(instancePath string) string {
+	heads, unread := removalpass.LoadReviewHeads(filepath.Dir(instancePath), instancePath)
+	if unread != "" || !slices.ContainsFunc(heads, func(h removal.ReviewHead) bool { return h.Repo == watch.DefaultCloneRelDir }) {
+		return ""
 	}
-	return removal.CheckStoredLogins(ctx, instancePath, clone, home, os.Getenv("PATH"))
+	return watch.DefaultCloneRelDir
 }
 
 // newSessionPlaces lists what the session about to be staged at instancePath
