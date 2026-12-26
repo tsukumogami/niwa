@@ -10,6 +10,7 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/tsukumogami/niwa/internal/attribution"
 	"github.com/tsukumogami/niwa/internal/callerplace"
+	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/workspace"
@@ -209,7 +210,10 @@ func runReset(cmd *cobra.Command, args []string) error {
 	// The authority record goes with the instance; which dispatch it
 	// belongs to is read now, so the record can come back from the root's
 	// copy once the instance is recreated.
-	authorityDispatchID := instanceDispatchID(workspaceRoot, instanceDir)
+	authorityDispatchID, err := instanceDispatchID(workspaceRoot, instanceDir)
+	if err != nil {
+		return removalpass.WithAnswer(fmt.Errorf("nothing was reset: the dispatch the instance's authority record belongs to can't be read: %w", err), clidoc.AnswerCouldNotCheck)
+	}
 
 	// The last step before the first removal, once nothing else can refuse.
 	// Forced, the sessions running in the instance are ended. Unforced, the

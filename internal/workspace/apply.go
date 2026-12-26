@@ -298,7 +298,7 @@ type Applier struct {
 	syncMarketplaces func(ctx context.Context, workspaceRoot string, marketplaces []managedMarketplace) []string
 
 	// saveState persists the instance state at the end of Create and Apply.
-	// Nil means SaveState. Tests set it to inject a failure after every
+	// Nil means SaveStateInPlace. Tests set it to inject a failure after every
 	// other step, including the Claude trust write, has run.
 	saveState func(dir string, state *InstanceState) error
 
@@ -880,7 +880,7 @@ func (a *Applier) CreateWith(ctx context.Context, cfg *config.WorkspaceConfig, c
 	// fail the equality check.
 	instanceNumber := instanceNumberFromName(configName, instanceName)
 
-	saveWorkspaceRootDisclosures(workspaceRoot, initState, result.disclosedNotices)
+	saveWorkspaceRootDisclosures(workspaceRoot, result.disclosedNotices)
 
 	// Claude trust is the last thing written, once nothing but the state save
 	// can fail: the failure path above removes a directory this create made and
@@ -1109,7 +1109,7 @@ func (a *Applier) Apply(ctx context.Context, cfg *config.WorkspaceConfig, config
 	carryProvisionedFiles(instanceRoot, existingState, result, prewarmed)
 
 	// Clean up managed files from previous state that are no longer produced.
-	a.cleanRemovedFiles(existingState, result)
+	a.cleanRemovedFiles(instanceRoot, existingState, result)
 
 	// Clean up empty group directories for repos that were removed.
 	a.cleanRemovedGroupDirs(existingState, result, instanceRoot)
@@ -1125,7 +1125,7 @@ func (a *Applier) Apply(ctx context.Context, cfg *config.WorkspaceConfig, config
 		finalOverlayCommit = result.overlayCommit
 	}
 
-	saveWorkspaceRootDisclosures(workspaceRoot, wsRootState, result.disclosedNotices)
+	saveWorkspaceRootDisclosures(workspaceRoot, result.disclosedNotices)
 
 	// Resolve the effective workspace name from the workspace-root init
 	// state on every apply so a user-given override (set by
@@ -3300,31 +3300,48 @@ func affectedPlugins(report pluginrecord.PruneReport) []string {
 	return keys
 }
 
-// cleanRemovedFiles deletes managed files from the previous state that are
-// no longer present in the current pipeline result.
-func (a *Applier) cleanRemovedFiles(existingState *InstanceState, result *pipelineResult) {
-	currentFiles := make(map[string]bool, len(result.managedFiles))
+// cleanRemovedFiles deletes the managed files of the previous state that this
+// run no longer produces. It deletes only what lies in the instance: a
+// recorded path that leads out of it, through a link that has moved say, names
+// somebody else's file now, and one niwa can't follow could be anyone's. Both
+// are left alone and named.
+//
+// The record of a file outside the instance goes with this run's state, so it
+// is named once and is the person's from then on. The record of one niwa
+// couldn't follow joins result.managedFiles, so a later run can decide.
+func (a *Applier) cleanRemovedFiles(instanceRoot string, existingState *InstanceState, result *pipelineResult) {
+	keep := newPlaceSet()
 	for _, mf := range result.managedFiles {
-		currentFiles[mf.Path] = true
+		keep.add(mf.Path)
 	}
 
 	// A path this run refused to write is a path this run did not produce, so
-	// the loop below would delete it. That is exactly backwards: the refusal
+	// it would be deleted below. That is exactly backwards: the refusal
 	// happened because the file is the repository's own, and niwa promised to
 	// leave it untouched. The record entry still goes -- the state must stop
 	// claiming niwa owns the path -- and only the deletion is exempted.
-	exempt := make(map[string]bool, len(result.exemptPaths))
 	for _, path := range result.exemptPaths {
-		exempt[filepath.Clean(path)] = true
+		keep.add(path)
 	}
 
-	for _, mf := range existingState.ManagedFiles {
-		if currentFiles[mf.Path] || exempt[filepath.Clean(mf.Path)] {
-			continue
+	stale := sortStaleFiles(instanceRoot, existingState.ManagedFiles, keep)
+	for _, path := range stale.remove {
+		if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
+			a.Reporter.DeferWarn("could not remove managed file %s: %v", path, err)
 		}
-		if err := os.Remove(mf.Path); err != nil && !os.IsNotExist(err) {
-			a.Reporter.DeferWarn("could not remove managed file %s: %v", mf.Path, err)
+	}
+	if len(stale.outside) > 0 {
+		a.Reporter.DeferWarn("niwa recorded these paths as its own files, but they now lead outside this instance, so it left them alone and no longer tracks them: %s",
+			strings.Join(stale.outside, ", "))
+	}
+	if len(stale.unknown) > 0 {
+		names := make([]string, 0, len(stale.unknown))
+		for _, u := range stale.unknown {
+			names = append(names, u.String())
+			result.managedFiles = append(result.managedFiles, u.file)
 		}
+		a.Reporter.DeferWarn("niwa can't tell where these recorded files are, so it left them alone and will look again on the next apply: %s",
+			strings.Join(names, ", "))
 	}
 }
 
@@ -3522,6 +3539,9 @@ func (a *Applier) refreshWorktreeEnvs(in worktreeRefreshInputs) ([]ManagedFile, 
 			hash, hashErr := HashFile(p)
 			if hashErr != nil {
 				a.Reporter.DeferWarn("could not hash refreshed worktree file %s: %v", p, hashErr)
+				// Without a record the file would read as stale, and the
+				// clean-up would delete what this run just wrote.
+				out = append(out, recordsOf(priorByWorktree, p)...)
 				continue
 			}
 			out = append(out, ManagedFile{
@@ -3549,10 +3569,18 @@ func priorManagedFiles(state *InstanceState) []ManagedFile {
 // worktreePath, copied verbatim (no re-hash, no byte rewrite). This is the
 // data-loss guard for skipped-but-live worktrees: re-adding their entries to the
 // current result keeps cleanRemovedFiles from deleting their live secret files.
+// An entry recorded under another spelling of the worktree's path is carried
+// too.
 func forwardCarry(prior []ManagedFile, worktreePath string) []ManagedFile {
+	dir, dirErr := ResolvePath(worktreePath)
 	var carried []ManagedFile
 	for _, mf := range prior {
-		if pathUnder(worktreePath, mf.Path) {
+		under := pathUnder(worktreePath, mf.Path)
+		if !under && dirErr == nil {
+			place, err := recordedPlace(mf.Path)
+			under = err == nil && pathUnder(dir, place)
+		}
+		if under {
 			carried = append(carried, mf)
 		}
 	}
@@ -3691,31 +3719,34 @@ func sliceContains(s []string, elem string) bool {
 // failed write only means the notice reappears on the next run — a recoverable
 // annoyance rather than a data-loss scenario.
 //
-// existing is the root state the caller loaded, nil when it couldn't. A nil
-// existing is only replaced by a fresh state when no root state file is
-// there: one that exists but can't be read is left alone, so fields like
+// The keys go on top of what the state file holds now, not of a state the
+// caller loaded earlier. A fresh state is only written when no root state file
+// is there: one that exists but can't be read is left alone, so fields like
 // OverlayURL and earlier disclosures are never overwritten by an empty state.
-func saveWorkspaceRootDisclosures(workspaceRoot string, existing *InstanceState, newNotices []string) {
+//
+// The state is read, merged and written under the root's snapshot lock (see
+// lockRootState), so a refresh can't replace .niwa/ in between. When the lock
+// can't be had within noticeSaveWait, nothing is written.
+func saveWorkspaceRootDisclosures(workspaceRoot string, newNotices []string) {
 	if len(newNotices) == 0 {
 		return
 	}
+	release, err := lockRootState(workspaceRoot, noticeSaveWait)
+	if err != nil {
+		return
+	}
+	defer release()
 	if !workspaceRootHoldsState(workspaceRoot) {
 		return
 	}
-	s := existing
-	if s == nil {
-		loaded, err := LoadState(workspaceRoot)
-		switch {
-		case err == nil:
-			s = loaded
-		case errors.Is(err, fs.ErrNotExist):
-			s = &InstanceState{}
-		default:
-			return
-		}
+	s, err := LoadState(workspaceRoot)
+	if errors.Is(err, fs.ErrNotExist) {
+		s = &InstanceState{}
+	} else if err != nil {
+		return
 	}
 	s.DisclosedNotices = mergeDisclosedNotices(s.DisclosedNotices, newNotices)
-	_ = SaveState(workspaceRoot, s)
+	_ = writeState(workspaceRoot, s)
 }
 
 // workspaceRootHoldsState reports whether workspaceRoot is a multi-instance
@@ -3725,7 +3756,7 @@ func saveWorkspaceRootDisclosures(workspaceRoot string, existing *InstanceState,
 // filepath.Dir(instanceRoot) escapes the actual workspace (e.g.,
 // instanceRoot=/tmp/myws → workspaceRoot=/tmp). In those layouts
 // the per-instance state file IS the workspace root state file —
-// disclosures get carried by the instance SaveState. We detect
+// disclosures get carried by the instance's own save. We detect
 // the layout by checking for the workspace.toml that init writes:
 // multi-instance has it at workspaceRoot/.niwa/, single-instance
 // does not.

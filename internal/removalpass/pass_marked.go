@@ -241,8 +241,9 @@ func (a *PassActor) readUnitMark(t PassUnit, sessions []removal.SessionFacts) re
 // instance's directory. Each is read strictly
 // (workspace.ReadLaunchRecordStrict). The first one that reads and names the
 // instance is the unit's; a record that exists and can't be read makes the
-// state unreadable, naming the record. With no store, or no record, the
-// unit has none.
+// state unreadable, naming the record, and so does a session store that can't
+// be read, naming the store. With no launch store, or no record, the unit has
+// none.
 func unitLaunchRecord(workspaceRoot, instancePath string) (removal.LaunchRecordState, *workspace.LaunchRecord) {
 	st := removal.LaunchRecordState{Checked: true}
 	if err := workspace.CheckLaunchStore(workspaceRoot); err != nil {
@@ -254,11 +255,14 @@ func unitLaunchRecord(workspaceRoot, instancePath string) (removal.LaunchRecordS
 	}
 	name := filepath.Base(instancePath)
 	ids := map[string]bool{}
-	if mappings, err := workspace.ListSessionMappings(workspaceRoot); err == nil {
-		for _, m := range MappingsByInstance(mappings)[filepath.Clean(instancePath)] {
-			if m.DispatchID != "" {
-				ids[m.DispatchID] = true
-			}
+	mappings, err := workspace.ListSessionMappings(workspaceRoot)
+	if err != nil {
+		st.Path, st.Unreadable = workspace.SessionsDir(workspaceRoot), err.Error()
+		return st, nil
+	}
+	for _, m := range MappingsByInstance(mappings)[filepath.Clean(instancePath)] {
+		if m.DispatchID != "" {
+			ids[m.DispatchID] = true
 		}
 	}
 	entries, err := workspace.ListLaunchRecords(workspaceRoot)
@@ -410,6 +414,11 @@ func (a *PassActor) removeMarkedSessions(f *JobDirFinisher, chosen []ClaudeSessi
 			removed, ran, answer, remedy = removed+1, true, kept.Answer, strings.TrimSuffix(VetRemedy(err), ".")
 		case errors.As(err, &left):
 			removed, ran, answer = removed+1, true, clidoc.AnswerCouldNotCheck
+		case removal.VetInUse(err):
+			// claude rm never ran, and a process found in the job directory
+			// holds the session: only one that couldn't be looked for is a
+			// check that couldn't run.
+			answer = VetAnswer(err)
 		default:
 			ran, answer = ran || !ClaudeRmNeverRan(err), clidoc.AnswerCouldNotCheck
 		}

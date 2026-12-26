@@ -198,6 +198,9 @@ func runCreate(cmd *cobra.Command, args []string) error {
 		}
 		var discoverErr error
 		configPath, configDir, discoverErr = config.Discover(cwd)
+		if errors.Is(discoverErr, config.ErrConfigAside) {
+			return discoverErr
+		}
 		if discoverErr != nil {
 			return fmt.Errorf("not inside a workspace. Pass a workspace name or run from within a workspace directory")
 		}

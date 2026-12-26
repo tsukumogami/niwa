@@ -193,7 +193,7 @@ func TestRefreshWorktreeEnvs_LockedSkippedAndForwardCarried(t *testing.T) {
 	// Simulate the next apply's cleanup: the carried entry is in the current
 	// result, so cleanRemovedFiles must NOT delete the live secret file.
 	result := &pipelineResult{managedFiles: managed}
-	a.cleanRemovedFiles(in.existingState, result)
+	a.cleanRemovedFiles(in.instanceRoot, in.existingState, result)
 	if _, statErr := os.Stat(wtEnv); statErr != nil {
 		t.Errorf("forward-carried secret file was deleted by cleanup: %v", statErr)
 	}

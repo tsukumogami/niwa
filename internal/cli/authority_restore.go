@@ -35,18 +35,19 @@ func restoreAuthorityRecord(stderr io.Writer, root, instancePath, dispatchID str
 // into the instance it recreates: the one the instance's own record names,
 // or, when that record is missing or can't be read, the one the newest
 // session mapping for the instance names. "" when neither names one, as for
-// an instance no dispatch made.
-func instanceDispatchID(root, instancePath string) string {
+// an instance no dispatch made. Mappings that are needed and can't be read are
+// an error.
+func instanceDispatchID(root, instancePath string) (string, error) {
 	if rec, found, err := workspace.ReadAuthorityRecord(instancePath); err == nil && found && authority.ValidDispatchID(rec.DispatchID) {
-		return rec.DispatchID
+		return rec.DispatchID, nil
 	}
 	resolved, err := filepath.EvalSymlinks(instancePath)
 	if err != nil {
-		return ""
+		return "", nil
 	}
 	mappings, err := workspace.ListSessionMappings(root)
 	if err != nil {
-		return ""
+		return "", err
 	}
 	var named []workspace.SessionMapping
 	for _, m := range mappings {
@@ -56,8 +57,8 @@ func instanceDispatchID(root, instancePath string) string {
 	}
 	for _, m := range workspace.NewestMappingPerInstance(named) {
 		if authority.ValidDispatchID(m.DispatchID) {
-			return m.DispatchID
+			return m.DispatchID, nil
 		}
 	}
-	return ""
+	return "", nil
 }

@@ -101,8 +101,8 @@ still running, when another program has the session open (open-elsewhere:
 close it there, then resume again), when something other than the instance
 occupies its path, and when the record fails a check: it is read as input,
 not trusted because niwa wrote it. It also refuses, without waiting, while
-another niwa command (a destroy, a reap or another resume) is acting on the
-instance, and names that command.
+another command or program (a destroy, a reap or another resume, say) is
+acting on the instance, and names the holder when it can.
 
 --json prints one niwa.resume/v1 document on a resume and one
 niwa.refusal/v1 document on a refusal. The lines about a restored instance
@@ -997,6 +997,12 @@ func runResume(cmd *cobra.Command, args []string) error {
 		}
 	}
 
+	// The watcher drops a session's marker once it has recorded the session
+	// gone, so it is handed the session again. Nothing here can fail the
+	// resume: what goes wrong is one line on stderr.
+	watchResumedSession(stderr, home, spec,
+		observerMarker(sessionID, rec.DispatchID, root, instancePath, time.Now()), recordedID)
+
 	// The session is running again because somebody asked for it, so a niwa
 	// stop of it is over. A resume with no prompt leaves nothing else that
 	// says so: it adds no turn and no ledger entry. The note is under the
@@ -1882,6 +1888,9 @@ func withdrawResumedJob(ctx context.Context, root, instancePath, newID, handle s
 			return copyVetRefused(err.Error()), stopped, nil
 		}
 		if _, err := removalpass.RemoveClaudeSessionFunc(removalpass.WithRemovalSession(ctx, newID), handle); err != nil {
+			if kept := inUseSession(ctx, handle, err); kept != nil {
+				return "", stopped, kept
+			}
 			if dirLeft = removedDirLeft(handle, err); dirLeft == nil {
 				return claudeRemovalFailed(err), stopped, nil
 			}

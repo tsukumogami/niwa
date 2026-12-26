@@ -811,7 +811,9 @@ func runDispatch(cmd *cobra.Command, args []string) (retErr error) {
 	// --parallel straight through as this call's clone concurrency. Its mirror
 	// check logs as dispatch and waits the default time for another command's
 	// restore; the warnings it prints reach this command's stderr.
-	provCtx := workspace.WithDisposableGit(withProvisionMirror(prepCtx, mirrorCommandDispatch, 0))
+	// A folder already there under the instance's name is refused, so what the
+	// rollback at (7) judges is always this dispatch's own instance.
+	provCtx := withFreeFolderOnly(workspace.WithDisposableGit(withProvisionMirror(prepCtx, mirrorCommandDispatch, 0)))
 	res, err := provisionInstanceFunc(provCtx, workspaceRoot, cwd, namePrefix, sep, dispatchParallel)
 	// Dispatch has a terminal, unlike the hook that shares this provisioner, so
 	// the report goes to stderr here rather than into the worker's context.
@@ -825,6 +827,10 @@ func runDispatch(cmd *cobra.Command, args []string) (retErr error) {
 			// Create removes the instance directory it made on any failure,
 			// this one included, and no mapping exists yet.
 			return interruptedDispatchError(prepCtx, "while provisioning its instance; no instance was created")
+		}
+		var occupied *occupiedFolderError
+		if errors.As(err, &occupied) {
+			return fmt.Errorf("niwa: error: no session was started and nothing in the folder was changed: %w. Run the command again: it takes another name", occupied)
 		}
 		return fmt.Errorf("niwa: error: provisioning dispatch instance: %w", err)
 	}
@@ -858,10 +864,11 @@ func runDispatch(cmd *cobra.Command, args []string) (retErr error) {
 	// and the rule is told so; its process listing still keeps an instance a
 	// live process works in. A keeping verdict leaves the instance, its
 	// lineage entry and the authority copy all in place and prints the first
-	// keeping check with the path it names. Only a destroy that succeeded
-	// removes the entry and the copy, so neither outlives a kept instance's
-	// record of what it was granted. An error that says the instance was
-	// removed says it was kept instead when the rule keeps it.
+	// keeping check with the path it names. This dispatch made the instance,
+	// so a damaged session store alone doesn't keep it. Only a destroy that
+	// succeeded removes the entry and the copy, so neither outlives a kept
+	// instance's record of what it was granted. An error that says the
+	// instance was removed says it was kept instead when the rule keeps it.
 	success := false
 	entryCreated := false
 	defer func() {
@@ -872,6 +879,7 @@ func runDispatch(cmd *cobra.Command, args []string) (retErr error) {
 			Name:         res.Name,
 			InstancePath: instancePath,
 			Liveness:     removal.LivenessGone,
+			JustCreated:  true,
 		}) {
 			retErr = withKeptInstance(retErr)
 			return

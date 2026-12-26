@@ -93,8 +93,8 @@ takes it up on purpose, with a turn typed in it, an answer to a permission
 prompt, niwa retask or niwa resume. Claude Code or a person can still start
 the session, and niwa doesn't stop it again. Run niwa stop on a session that
 is already down to have it left down. A niwa stop that fails promises none of
-this. While another niwa command is acting on the session, stop fails at once
-and the session isn't stopped: run it again once that is over.
+this. While another command or program is acting on the session, stop fails at
+once and the session isn't stopped: run it again once that is over.
 
 A session that set a hold with niwa wait set keeps it: stop reports the hold
 and leaves it, since a stop answers nothing.

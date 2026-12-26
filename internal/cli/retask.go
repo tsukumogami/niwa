@@ -146,8 +146,8 @@ it and names niwa resume. Retask also refuses, before it stops anything, a
 worker that is in the middle of a turn (it doesn't queue the task), a Claude
 Code build older than 2.1.314, saved options that
 differ from the launch record, a current permission policy stricter than the
-recorded mode, another session rooted in the instance, and another niwa
-command acting on the instance. Every refusal names one stable state word.
+recorded mode, another session rooted in the instance, and another command
+or program acting on the instance. Every refusal names one stable state word.
 
 A worker that another program has open is refused as open-elsewhere:
 Claude Code would answer the wake by starting a copy beside it. Close the
@@ -176,7 +176,7 @@ re-applies the review's settings. The only change to the staged record is its
 settings digest, when that re-apply rewrote .claude/settings.json, so the
 review's draft, drafted commit and dispatched head stay as they were. It
 refuses, sending nothing and leaving the review as it was, a review instance
-another niwa command holds (review-locked), a review in the middle of a turn
+another command or program holds (review-locked), a review in the middle of a turn
 (review-working), a record with no session id (no-session-id) or no launch
 options digest (invalid-record, until a niwa watch pass records one), saved
 options that changed (options-drift) and instance settings that changed
@@ -2435,6 +2435,9 @@ func (r *retaskRun) removeCopy(cp removalpass.ClaudeSessionRow, before map[strin
 			return false, copyVetRefused(err.Error()), nil
 		}
 		if out, err := removalpass.RemoveClaudeSessionFunc(removalpass.WithRemovalSession(r.ctx, cp.SessionID), cp.ID); err != nil {
+			if kept := inUseSession(r.ctx, cp.ID, err); kept != nil {
+				return keep(kept)
+			}
 			dirLeft = removedDirLeft(cp.ID, err)
 			// The vet's failure, which made no call, names the path; a call
 			// that failed gives Claude Code's message.

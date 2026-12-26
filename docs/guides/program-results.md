@@ -703,7 +703,7 @@ takes it up again on purpose
 ([what a niwa stop holds](session-watcher.md#what-a-niwa-stop-holds)). That
 goes for a session that was already stopped too.
 
-A `concurrency` refusal means another niwa command was acting on the session
+A `concurrency` refusal means another command or program was acting on the session
 and nothing was stopped: run the command again once that is over. A
 `state-unknown` refusal whose `detail` says the session is down, or still
 ending, and its stop note couldn't be written means niwa may still wake the
@@ -1392,7 +1392,7 @@ Each check:
 
 | Field | Value |
 |---|---|
-| `check` | The check that keeps the unit: `liveness`, `hold`, `records`, `repository`, `outside`, `named files`, or one of the five the removal question adds: `gate` (the workspace's before_remove command refused, or never answered: it timed out, was ended by a signal, couldn't be found or run, wasn't started because a secret it lists has no value, or ran out of the pass's time), `session` (a running Claude Code session of the instance, a session listing that couldn't be read, or a damaged session record that may name the instance when no readable one does), `forge` (a branch whose pull request merged or closed without its commits landing, or whose result couldn't be verified), `scan` (any other finding of the instance scan or of a linked worktree) and `lock` (another niwa command holds the instance's lock) |
+| `check` | The check that keeps the unit: `liveness`, `hold`, `records`, `repository`, `outside`, `named files`, or one of the five the removal question adds: `gate` (the workspace's before_remove command refused, or never answered: it timed out, was ended by a signal, couldn't be found or run, wasn't started because a secret it lists has no value, or ran out of the pass's time), `session` (a running Claude Code session of the instance, a session listing that couldn't be read, or a damaged session record that may name the instance when no readable one does), `forge` (a branch whose pull request merged or closed without its commits landing, or whose result couldn't be verified), `scan` (any other finding of the instance scan or of a linked worktree) and `lock` (another command or program holds the instance's lock) |
 | `answer` | `held` for a check that found something, `could-not-check` for one that couldn't run. The unit's `removal_answer` combines them: `held` when any check is `held` |
 | `paths` | The paths it names, relative to the instance; `job:` starts a path in the unit's job directory |
 | `items` | For a `scan` or `forge` check, what it found, one object each, built from the scan's own findings and never from `evidence`. `items` is the per-finding record and `paths` only the check's repository list, so act on `items`: `repo` (the repository or linked worktree directory in the instance, the same value as in `paths`), `kind` (one of the item kinds below) and `branch` (left out when the finding has none). Left out of every other check |
@@ -1417,7 +1417,7 @@ rule's checks. A unit's `checks` list them in the order the preview gathers
 them, which is not the order it runs the stages in: the rule's checks first,
 in the rule's own order (`liveness` first), then `gate`, `session`, the `scan`
 and `forge` items (each repository's, before the linked worktrees'), and for an
-instance another command holds the lock of, a lone `lock` check. The preview
+instance another command or program holds the lock of, a lone `lock` check. The preview
 adds liveness, which destroy doesn't read, so a unit the rule reads as having a
 live session or an unreadable one is held by `liveness` where an unforced
 destroy has no such check. An instance no session is mapped to, or one a
@@ -1429,8 +1429,8 @@ destroy does, by the session listing, the process tree and the other checks.
 The one deliberate difference from destroy is the process-tree check: a process
 whose working directory is inside the instance keeps it.
 
-It reads the instance's lock and never takes it: an instance another niwa
-command holds is a `lock` check, `could-not-check`, "the instance is being
+It reads the instance's lock and never takes it: an instance another command or
+program holds is a `lock` check, `could-not-check`, "the instance is being
 changed", and the preview reads nothing else in it. The one exception is a
 workspace that configures `[session.over]`, whose command is asked under the
 lock as a reap asks it; there the preview tries the lock once, and an instance
@@ -1521,9 +1521,9 @@ identified agent's target refuses with `session-context`, an agent niwa can't
 identify by a caller key (it has none, or the key matches no dispatched
 session) with `unbound-session`, and a caller niwa can't place with
 `caller-unplaced`. It refuses an instance that is gone (`instance-gone`). It
-then takes the instance's lock without waiting: a lock another niwa command
-holds refuses with `concurrency` and writes no mark. Under the lock it refuses
-when its working directory, or the working directory of a process it runs
+then takes the instance's lock without waiting: a lock another command or
+program holds refuses with `concurrency` and writes no mark. Under the lock it
+refuses when its working directory, or the working directory of a process it runs
 under, is inside the instance it would remove (`inside-instance`), and with
 `state-unknown` when niwa can't tell: the workspace's instances or the process
 listing can't be read, a process it runs under is missing from the listing or
@@ -1826,7 +1826,7 @@ for each:
 | 1 | `draft-not-current` | The draft, or the captured copy, may be for another commit, or its session may still be writing it; for edit, the copy changed while the editor was open |
 | 1 | `caller-in-staged-instance` | The caller is in a staged review, or niwa can't rule it out because something it checks can't be read |
 | 1 | `caller-unplaced` | The caller runs in an agent session, or may, and niwa can't identify it |
-| 1 | `instance-locked` | Another niwa command holds the instance |
+| 1 | `instance-locked` | Another command or program holds the instance |
 | 2 | `unknown-target`, `ambiguous-target`, `usage` | As for `niwa watch draft`; for edit, a `--verdict` other than the three, or `--editor` with `$EDITOR` unset, is `usage` too |
 | 8 | `draft-unreadable` | The draft opened but reading it failed |
 
@@ -2226,8 +2226,11 @@ These hold for every refusal. Some details do carry text niwa didn't write:
 - A refusal that says Claude Code's session listing couldn't be read can name
   the character where the listing's output stopped parsing.
 - Any refusal caused by a configuration file niwa couldn't load or that
-  failed a check carries the parser's or the check's message, which can quote
-  keys and values from that file. This covers the workspace's configuration
+  failed a check carries niwa's message about it. For a file that isn't valid
+  TOML, or that holds a value of the wrong type, the message gives the file and
+  the line or the value's place, and repeats no value; it can name a key. The
+  message of a failed check can quote keys and values from the file. This
+  covers the workspace's configuration
   and niwa's global config, whichever command reads them: workspace check's
   `config-syntax` and `config-invalid`, `global-config-invalid` from
   workspace list and sessions, `workspace-unknown` from stop and cleanup when
@@ -2237,9 +2240,9 @@ These hold for every refusal. Some details do carry text niwa didn't write:
   `removal-gate` when it can't read the workspace's before-removal gate
   setting (no gate ran then; the configuration's path and the message are
   scrubbed and each cut at 400 bytes). Workspace check's warning that
-  registry names were left out quotes the same message. `removal-gate` is the
-  exception for a workspace configuration that doesn't parse: it gives only the
-  file and the line, never the parser's message. For one past niwa's limits on
+  registry names were left out quotes the same message. `removal-gate` is
+  shorter for a workspace configuration that doesn't parse: it gives only the
+  file and the line, without what to look for. For one past niwa's limits on
   size and nesting it gives the file and the limit.
 
 A short id Claude Code lists is quoted only when it passes niwa's own check;
@@ -2379,7 +2382,12 @@ since resume reads it under either id.
 After a re-key a command naming the old id refuses with `unknown-target`, since
 the re-key rewrote the launch record and dropped the old session record. When
 niwa can't rewrite the launch record, resume only warns, and that record still
-carries the old id.
+carries the old id. `niwa resume` and `niwa retask` look an id up in the launch
+record, so they still find the session by the old one: resume goes on to its
+other checks, and retask refuses with `invalid-record`, since no session record
+is left under that id. A command that takes a target as `niwa stop` does reads
+the id from the session record, which holds the new one, and still refuses the
+old id with `unknown-target`.
 
 Reap and destroy remove the file and its lock file with the session's hold and
 stop note, so a later resume of the same launch record reads the dispatched
@@ -2633,7 +2641,7 @@ the state words `niwa retask` already prints in its refusal line, unchanged.
 
 | Word | Printed by | Meaning |
 |---|---|---|
-| `unknown-target` | retask, resume, stop, cleanup, retire, sessions, mode set, authority change | No session in the workspace in scope matches the target exactly, and every launch record in the store passed its file checks. For cleanup and retire, every session record in the workspace could be read too. This includes a session's old id after `niwa resume` re-keyed it, since the re-key leaves nothing under the old id |
+| `unknown-target` | retask, resume, stop, cleanup, retire, sessions, mode set, authority change | No session in the workspace in scope matches the target exactly, and every launch record in the store passed its file checks. For cleanup and retire, every session record in the workspace could be read too. This includes a session's old id after `niwa resume` re-keyed it, unless the command finds it in a record that still holds it |
 | `ambiguous-target` | retask, resume, stop, cleanup, retire, sessions, mode set, authority change | More than one session matches the target |
 | `not-dispatched` | retask, sessions, mode set, retire, cleanup, authority change, destroy, reset | The session wasn't started by `niwa dispatch`, such as a `niwa watch` review session, so it has no recorded mode or facts. A reaped or destroyed session gets this too: its launch record is kept for resume, but no session record written by dispatch is left. For `niwa destroy` and `niwa reset`, no session mapping or lineage entry records the instance an agent session named, so only a person destroys or resets it. The retask core gives it when the observer or `niwa authority change` names a `niwa watch` review, which only a follow-up or the wake pass may wake |
 | `no-transcript` | sessions | `niwa sessions <target> --last-message` found no transcript to read: its session record names no instance, the account's home can't be read or `HOME` or `CLAUDE_CONFIG_DIR` names another, or the transcript is missing, isn't a regular file, isn't owned by the caller or can't be read |
@@ -2652,14 +2660,14 @@ the state words `niwa retask` already prints in its refusal line, unchanged.
 | `busy` | retask, watch decide | The worker is in the middle of a turn |
 | `policy-tightened` | retask, resume | The recorded permission mode is looser than the one current policy gives a new dispatch, or the current policy's mode can't be ordered against it |
 | `options-drift` | retask | The options Claude Code saved for the job differ from the launch record (the model and the session name aren't compared), or hold a --model retask can't carry into the wake. For a `niwa watch` review, the options saved for its session can't be read, don't pass the review's saved-options check, or don't match the launch options digest its staged record holds |
-| `review-locked` | retask | A follow-up named a `niwa watch` review whose instance lock another niwa command holds, or the platform has no file locking; nothing was sent and the review is as it was |
+| `review-locked` | retask | A follow-up named a `niwa watch` review whose instance lock another command or program holds, or the platform has no file locking; nothing was sent and the review is as it was |
 | `review-working` | retask | A follow-up named a `niwa watch` review whose session is in the middle of a turn; a follow-up is never queued and never interrupts a review's turn |
 | `no-session-id` | retask | A follow-up named a `niwa watch` review whose staged record holds no session id, so there is no session to resume |
 | `settings-drift` | retask | A follow-up named a `niwa watch` review whose instance settings differ from the settings digest its staged record holds, or whose settings the review's gate refused when it re-applied them |
 | `wait-clear-failed` | retask | A follow-up named a `niwa watch` review whose koto wait couldn't be ended, or couldn't be read, before its turn; nothing was sent, and the text isn't queued |
 | `stray-session` | retask | Another session is rooted in the instance |
 | `open-elsewhere` | retask, resume | Another program has the session open; closing it in that program frees it |
-| `concurrency` | retask, resume, stop, cleanup, retire, mode set, wait set, wait clear, authority change, kept clear | Another niwa command holds the instance's lock, the session's state lock or its authority record's lock, or the platform has no file locking |
+| `concurrency` | retask, resume, stop, cleanup, retire, mode set, wait set, wait clear, authority change, kept clear | Another command or program holds the instance's lock, another niwa command holds the session's state lock, its authority record's lock or the kept set's lock, or the platform has no file locking. `niwa kept clear --due` also gives it when the kept set can't be read; nothing was removed |
 | `agent-unsupported` | retask, resume, stop, cleanup | The session's agent declares no way to do what was asked, or isn't one niwa knows |
 | `build-forks` | retask | The Claude Code build is too old to continue a session in place, or can't be read |
 | `stop-failed` | retask, stop | Claude Code's stop of the session failed |
@@ -2729,7 +2737,7 @@ the state words `niwa retask` already prints in its refusal line, unchanged.
 | `folder-in-instance` | workspace make | The folder is inside an existing instance |
 | `name-registered` | workspace make | The workspace name is registered at another root |
 | `instance-unknown` | workspace retry | No instance of the workspace has that name, or its state can't be read; pass the instance name, not a path |
-| `instance-locked` | workspace retry, watch review open, watch review edit | Another niwa command holds the instance |
+| `instance-locked` | workspace retry, watch review open, watch review edit | Another command or program holds the instance |
 | `repo-unknown` | workspace retry | The instance's configuration lists no repository of that name |
 | `repo-cloned` | workspace retry | The repository is already cloned |
 | `repo-path-occupied` | workspace retry | The repository's directory exists and isn't empty, or it or its group directory is a symlink |

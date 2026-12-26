@@ -99,7 +99,7 @@ func (d *storedJobDirs) finisher() *JobDirFinisher {
 		policy.Now = time.Now()
 		// No LetGo: no removal record is written for a stored session record,
 		// so a directory where the rule lets go of a leftover commit stays.
-		d.f = &JobDirFinisher{Calls: passClaudeCalls(d.env, d.jobsDir), WorkspaceRoot: d.root, Policy: policy}
+		d.f = &JobDirFinisher{Calls: passClaudeCalls(d.env, d.root, d.jobsDir), WorkspaceRoot: d.root, Policy: policy}
 	}
 	return d.f
 }

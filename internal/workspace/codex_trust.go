@@ -477,8 +477,8 @@ func parseCodexProjects(data []byte, path string) (map[string]codexProjectEntry,
 			return nil, codexConfigPastLimit(lerr)
 		}
 		return nil, fmt.Errorf(
-			"the Codex config at %s is not valid TOML (%v); niwa left it untouched and wrote no trust entries, so Codex sessions in this instance run read-only until it parses",
-			path, err)
+			"the Codex config could not be parsed (%v); niwa left it untouched and wrote no trust entries, so Codex sessions in this instance run read-only until it parses",
+			err)
 	}
 
 	raw, ok := doc[codexProjectsTable]
