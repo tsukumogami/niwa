@@ -371,7 +371,8 @@ var retaskStateWords = []string{
 // The settle and verify bounds. Settling polls the listing until the stopped
 // worker's row shows no pid and no status, since a wake issued before then
 // starts a copy; verifying polls it until the woken session is running, or a
-// copy or a vanished row decides the outcome sooner.
+// copy or a vanished row decides the outcome sooner. A new session under the
+// worker's own short id is judged only when the bound passes.
 const (
 	retaskSettleInterval = 250 * time.Millisecond
 	retaskSettleWindow   = 15 * time.Second
@@ -2281,32 +2282,53 @@ func joinWords(names []string) string {
 }
 
 // verify polls the listing after the wake. A new session rooted at the
-// instance is a copy, at once, whatever the mapped row shows; the mapped row
-// running with no copy is delivered; the mapped row gone, or the bound
-// passing, is unconfirmed. It returns "" when delivered.
+// instance under another short id than the worker's is a copy, at once,
+// whatever the mapped row shows. One under the worker's own short id is a copy
+// only when it still stands as the bound passes: Claude Code can briefly list
+// a waking session under another session id, as seen on 2.1.358 (niwa#1929).
+// Until then the mapped row may be missing. When both kinds are listed, both
+// are returned, since the wait isn't over for the second. With no new session,
+// the mapped row running is delivered; the mapped row gone, or the bound
+// passing, is unconfirmed. A listing that can't be read changes nothing: the
+// last one read stands. It returns "" when delivered.
 func (r *retaskRun) verify(before map[string]bool) (string, []removalpass.ClaudeSessionRow) {
 	v := r.v
 	deadline := time.Now().Add(retaskVerifyBound)
+	// ownShort holds the new sessions the last listing showed under the
+	// worker's own short id.
+	var ownShort []removalpass.ClaudeSessionRow
 	for {
 		if rows, err := removalpass.ListClaudeSessionsFunc(r.ctx); err == nil {
+			ownShort = nil
 			var copies []removalpass.ClaudeSessionRow
 			for _, x := range removalpass.SessionsRootedAtInstance(rows, v.InstancePath, v.running()) {
 				if !before[x.SessionID] {
 					copies = append(copies, x)
+					if x.ID == v.ShortID {
+						ownShort = append(ownShort, x)
+					}
 				}
 			}
-			if len(copies) > 0 {
+			if len(copies) > len(ownShort) {
 				return retaskCopyStarted, copies
 			}
-			row, ok := findSessionRow(rows, v.running())
-			if !ok {
-				return retaskWakeUnconfirmed, nil
-			}
-			if row.Running() && row.ID == v.ShortID {
-				return "", nil
+			if len(ownShort) == 0 {
+				row, ok := findSessionRow(rows, v.running())
+				if !ok {
+					return retaskWakeUnconfirmed, nil
+				}
+				if row.Running() && row.ID == v.ShortID {
+					return "", nil
+				}
 			}
 		}
-		if !time.Now().Before(deadline) || retaskSleep(r.ctx, retaskVerifyPoll) != nil {
+		if !time.Now().Before(deadline) {
+			if len(ownShort) > 0 {
+				return retaskCopyStarted, ownShort
+			}
+			return retaskWakeUnconfirmed, nil
+		}
+		if retaskSleep(r.ctx, retaskVerifyPoll) != nil {
 			return retaskWakeUnconfirmed, nil
 		}
 	}

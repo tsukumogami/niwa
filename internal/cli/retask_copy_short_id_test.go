@@ -4,6 +4,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/tsukumogami/niwa/internal/testutil/claudestub"
 )
@@ -28,6 +29,8 @@ func TestRetaskLeavesACopyUnderTheWorkersShortID(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			rf := newRetaskFixture(t, c.mod)
+			// verify waits its whole bound before it calls this a copy.
+			shortenRetaskBounds(t, 5*time.Second, 300*time.Millisecond)
 			setKnob(t, rf, "ALWAYS_COPY", "1")
 			setKnob(t, rf, "COPY_SHORT", "same")
 			_, _, err := rf.run(t, resumeTestInstance, retaskTestPrompt)

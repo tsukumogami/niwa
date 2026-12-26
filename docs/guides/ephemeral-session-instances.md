@@ -4008,7 +4008,10 @@ Under the instance's lock, retask:
    task names that worktree and says to run commands there with
    `env -C <worktree>` (EnterWorktree refuses a niwa worktree);
 6. checks the listing (every 500 ms, for up to 20 seconds) until the same
-   session is running, and removes a copy the wake started instead;
+   session is running, and removes a copy the wake started instead. Claude
+   Code can briefly list a waking session under another session id, as seen on
+   2.1.358, so a new session under the worker's own short id counts as a copy
+   only when it is still there after the 20 seconds;
 7. reads the options Claude Code saved for the woken session and checks them
    against the launch record again, as in step 2, and removes the stop note.
 
@@ -4088,7 +4091,9 @@ That check is niwa's: `claude rm` itself removes such a job, so the
 they are. niwa doesn't look for unsaved work in a directory this check
 refused, so look there yourself before you remove the job.
 
-Retask never removes a copy that is listed under the worker's own short id.
+Retask never removes a copy that is listed under the worker's own short id,
+and calls it one only when it is still listed there after the 20 seconds, or
+beside another copy.
 `claude stop` and `claude rm` take a short id, so what they acted on could be
 the worker's own job. It leaves both alone and refuses with `copy-left`, and
 the error names the session id the copy runs under.
