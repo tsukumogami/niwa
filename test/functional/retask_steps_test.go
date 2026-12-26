@@ -247,6 +247,19 @@ func theRetaskWorkersHostCrashed(ctx context.Context) (context.Context, error) {
 	return ctx, rs.stub.SetFailed(rs.handle)
 }
 
+// theRetaskWorkersHelpersOutliveItsProcess leaves the worker with its turn
+// over, no process and a job state that still counts helpers in flight.
+func theRetaskWorkersHelpersOutliveItsProcess(ctx context.Context, helpers int) (context.Context, error) {
+	_, rs, err := retaskState(ctx)
+	if err != nil {
+		return ctx, err
+	}
+	if err := os.MkdirAll(filepath.Join(rs.stub.Home, ".claude", "sessions"), 0o700); err != nil {
+		return ctx, err
+	}
+	return ctx, rs.stub.SetHelpersLeft(rs.handle, helpers)
+}
+
 // theWorkersTranscriptMovesToAWorktree does what Claude Code can do to a
 // session that used a worktree: the transcript goes to the worktree's project
 // folder, and its next line names the worktree. The job state still names the
@@ -612,6 +625,7 @@ func registerRetaskSteps(ctx *godog.ScenarioContext) {
 	ctx.Step(`^I retask the worker by instance name with "([^"]*)"$`, iRetaskTheWorkerByInstanceNameWith)
 	ctx.Step(`^the retask worker is stopped with its job entry kept$`, theRetaskWorkerIsStoppedWithItsJobEntryKept)
 	ctx.Step(`^the retask worker's host crashed and left its job failed$`, theRetaskWorkersHostCrashed)
+	ctx.Step(`^the retask worker's process is gone and its job still counts (\d+) helpers$`, theRetaskWorkersHelpersOutliveItsProcess)
 	ctx.Step(`^the worker's transcript holds "([^"]*)" then "([^"]*)"$`, theWorkersTranscriptHoldsThen)
 	ctx.Step(`^the worker's transcript ends with "([^"]*)"$`, theWorkersTranscriptEndsWith)
 	ctx.Step(`^the worker's last prompt is the resume line and "([^"]*)", with no authority block$`, theWorkersLastPromptLeavesOutTheBlock)

@@ -1895,8 +1895,8 @@ in the same session, through the same steps as `niwa retask`, with a notice
 naming its roles, the authorities it holds now, its level and each change.
 `notice delivered` means it was told; `notice pending: <word>` means it
 couldn't be told now, and the change stands all the same. The word is the
-retask state word that kept it from being told: `busy` for a worker in the
-middle of a turn, `held-for-person` for one holding for a person, or any
+retask state word that kept it from being told: `busy` for a worker that is, or
+reads as, in the middle of a turn, `held-for-person` for one holding for a person, or any
 other word `niwa retask` refuses with. A session `niwa stop` stopped stays
 down, and the word is `stopped-on-purpose`, or `release-unknown` or
 `stop-note-unreadable` when niwa can't tell whether the stop still stands
@@ -1909,8 +1909,10 @@ A change whose notice is pending exits 9, not 0, so a program can tell a
 change that stands but wasn't told from one that was (0) and from a refusal
 that changed nothing (1). The output is printed as for a told change, and
 standard error gets one line saying the change stands, the word and why the
-session wasn't told, and what tells it. For `busy` that line also names
-`niwa retask --interrupt <session> <prompt>`, which tells the session at once.
+session wasn't told, and what tells it. For a `busy` session with a process
+that line also names `niwa retask --interrupt <session> <prompt>`, which tells
+the session at once. For one that reads `busy` with no process to interrupt,
+the reason names `niwa stop`, then `niwa retask`.
 A program that reads any non-zero exit as a failed change should read 9 as
 the change having landed.
 
