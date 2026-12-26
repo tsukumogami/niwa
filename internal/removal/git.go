@@ -856,7 +856,7 @@ func run(cmd *exec.Cmd) ([]byte, error) {
 
 // callError is a failed call: it reads as the one line that says why, and
 // keeps how the call ended and all it wrote to standard error, which a test
-// prints. Those can name a URL, so no message uses them.
+// prints. A message carries one line of that, never the whole.
 type callError struct {
 	msg    string
 	exit   error

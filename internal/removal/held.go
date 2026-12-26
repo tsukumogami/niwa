@@ -914,7 +914,10 @@ func (e *Env) packInto(ctx context.Context, st *store, t repoTarget, o callOpts,
 // a filtered fetch marks its own (--promisor). Without the mark a newer git
 // (seen with 2.56.1, not with 2.43) fails the next filtered fetch: it packs
 // again the commits here that the new ones build on, and aborts at their
-// missing trees.
+// missing trees. To git the mark also says that a remote can send what is
+// missing. That excuses nothing here: outside fetchCommits the store's config
+// names no such remote, so no call fetches, and walkAll fails at a missing
+// commit.
 func (st *store) packFrom(ctx context.Context, r repoDirs, o callOpts, revs []string, what string, commitsOnly bool) error {
 	ctx, stop := st.capped(ctx)
 	packArgs := []string{"pack-objects", "--revs", "--stdout", "-q"}
@@ -963,9 +966,11 @@ func (st *store) packFrom(ctx context.Context, r repoDirs, o callOpts, revs []st
 	case startErr != nil:
 		return startErr
 	case pErr != nil:
-		return fmt.Errorf("packing %s: %s", what, firstNonEmpty(lastLine(packErr.String()), pErr.Error()))
+		msg := fmt.Sprintf("packing %s: %s", what, firstNonEmpty(lastLine(packErr.String()), pErr.Error()))
+		return &callError{msg: msg, exit: pErr, stderr: packErr.String()}
 	case iErr != nil:
-		return fmt.Errorf("indexing %s: %s", what, firstNonEmpty(lastLine(indexErr.String()), iErr.Error()))
+		msg := fmt.Sprintf("indexing %s: %s", what, firstNonEmpty(lastLine(indexErr.String()), iErr.Error()))
+		return &callError{msg: msg, exit: iErr, stderr: indexErr.String()}
 	}
 	return nil
 }

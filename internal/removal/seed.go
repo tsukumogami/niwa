@@ -47,11 +47,11 @@ import (
 // none. A variable so a test can watch it run out.
 var seedLocalLimit = 8 * time.Second
 
-// seedDropped, when set, is told why a store filled from a mirror was dropped
-// and everything fetched instead. The verdict is the same either way, so
-// nothing else shows it. Only tests set it, and it may be called from several
-// goroutines at once.
-var seedDropped func(err error)
+// seedDropped, when set, is told why the store at dir, filled from a mirror,
+// was dropped and everything fetched instead. Nothing else shows it: the fetch
+// takes longer, and when it can't be made the unit stays, as with no mirror.
+// Only tests set it, and it may be called from several goroutines at once.
+var seedDropped func(dir string, err error)
 
 // seedGround bounds how many commits a fetch names as already there: the
 // mirror's own default branch and the newest others, whose history covers most
@@ -152,7 +152,7 @@ func (e *Env) seededStore(ctx context.Context, prefix string, parts []fetchPart,
 		}
 		if err := st.seed(ctx, budget, mirrors[i], p, commitsOnly); err != nil {
 			if seedDropped != nil {
-				seedDropped(err)
+				seedDropped(st.dir, err)
 			}
 			st.remove()
 			return nil
@@ -229,9 +229,10 @@ func (st *store) seed(ctx context.Context, budget *localBudget, dir string, p fe
 			return err
 		}
 	}
-	// Whether or not there was a fetch: a commits-only one succeeds over a
-	// gap in what was copied, taking the missing commit for one the remote
-	// can still send.
+	// Whether or not there was a fetch: one that succeeded doesn't show that
+	// what was copied is whole. A commits-only one takes a missing commit for
+	// one the remote can still send, and any other checks only what it asked
+	// for, not the wanted ids the mirror held.
 	return budget.run(ctx, func(ctx context.Context) error {
 		return st.walkAll(ctx, p.wants, !commitsOnly)
 	})
@@ -250,7 +251,7 @@ func (e *Env) mirrorHolds(ctx context.Context, dir string, ids []string, commits
 	cmd.Stdin = strings.NewReader(strings.Join(ids, "\n") + "\n" + headSpec + "\n")
 	out, err := run(cmd)
 	if err != nil {
-		return nil, nil, "", fmt.Errorf("reading the mirror: %v", err)
+		return nil, nil, "", fmt.Errorf("reading the mirror: %w", err)
 	}
 	lines := strings.Split(strings.TrimSuffix(string(out), "\n"), "\n")
 	if len(lines) != len(ids)+1 {
@@ -273,16 +274,18 @@ func (e *Env) mirrorHolds(ctx context.Context, dir string, ids []string, commits
 	return held, missing, head, nil
 }
 
-// newest is the n newest commits ids name in the store.
+// newest is the n newest commits ids name in the store. --max-count comes
+// first: after --no-walk it turns git's walk on again, and the answer would be
+// the n newest commits of the whole history.
 func (st *store) newest(ctx context.Context, ids []string, n int) ([]string, error) {
-	cmd, err := st.storeCall(ctx, false, callOpts{}, "rev-list", "--no-walk", "--max-count="+strconv.Itoa(n), "--stdin")
+	cmd, err := st.storeCall(ctx, false, callOpts{}, "rev-list", "--max-count="+strconv.Itoa(n), "--no-walk", "--stdin")
 	if err != nil {
 		return nil, err
 	}
 	cmd.Stdin = strings.NewReader(strings.Join(ids, "\n") + "\n")
 	out, err := run(cmd)
 	if err != nil {
-		return nil, fmt.Errorf("reading the store: %v", err)
+		return nil, fmt.Errorf("reading the store: %w", err)
 	}
 	return strings.Fields(string(out)), nil
 }
@@ -301,7 +304,7 @@ func (st *store) walkAll(ctx context.Context, ids []string, objects bool) error 
 	}
 	cmd.Stdin = strings.NewReader(strings.Join(ids, "\n") + "\n")
 	if _, err := run(cmd); err != nil {
-		return fmt.Errorf("walking the store: %v", err)
+		return fmt.Errorf("walking the store: %w", err)
 	}
 	return nil
 }

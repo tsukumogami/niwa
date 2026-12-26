@@ -27,13 +27,13 @@ const smallFetch = bigFile / 10 // also far less than history's long message
 
 // logDrops logs why a copy from the mirror was dropped while t runs, with
 // git's exit status and all it wrote to standard error, URLs left out. The
-// fetch that follows gives the same verdict, so without this a failing test
+// fetch that follows usually gives the same verdict, so without this a failing test
 // shows only that more was fetched than it wanted.
 func logDrops(t *testing.T) {
 	t.Helper()
 	old := seedDropped
 	t.Cleanup(func() { seedDropped = old })
-	seedDropped = func(err error) {
+	seedDropped = func(_ string, err error) {
 		msg := "a copy from the mirror was dropped: " + err.Error()
 		var call *callError
 		if errors.As(err, &call) {
@@ -199,7 +199,14 @@ func TestSeedMarksThePackWithoutTrees(t *testing.T) {
 		t.Fatalf("%d fetches; want every pack copied, or this shows nothing", n)
 	}
 	readme := gitRun(t, f.remote, "rev-parse", "main:README")
-	for _, name := range sharedLeft(t, p.Env) {
+	names := sharedLeft(t, p.Env)
+	if len(names) != 2 {
+		t.Fatalf("the pass keeps %v; want one store of commits and one of main", names)
+	}
+	if n := storesHolding(t, p.Env, readme); n != 1 {
+		t.Fatalf("%d of the two stores hold main's files; want one", n)
+	}
+	for _, name := range names {
 		dir := filepath.Join(p.Env.Scratch.Dir, name)
 		whole := exec.Command("git", "--git-dir", dir, "cat-file", "-e", readme).Run() == nil
 		marks := marked(t, dir)
@@ -308,6 +315,8 @@ func TestSeedTheMarkExcusesNoMissingCommit(t *testing.T) {
 	if !slices.Equal(answers[true], answers[false]) {
 		t.Errorf("the mark changes an answer:\n%s\nwithout it:\n%s", strings.Join(answers[true], "\n"), strings.Join(answers[false], "\n"))
 	}
+	// The store's config names no remote, which is what keeps it from fetching
+	// a missing object. The mark alone wouldn't.
 	if n := f.fetches.Load(); n != 0 {
 		t.Errorf("reading the store fetched %d times", n)
 	}
@@ -456,12 +465,174 @@ func TestSeedAGapUnderADifferenceIsFound(t *testing.T) {
 	writeFile(t, filepath.Join(f.mirror, "shallow"), gitRun(t, f.mirror, "rev-parse", "main~1")+"\n")
 	f.squash(t)
 	p := f.seedPolicy(t)
+	drops := f.watchDrops(t, p.Env, false)
 	if v := Evaluate(context.Background(), f.unit(), p); v.Kind != Reap {
 		t.Fatalf("verdict %s %+v; want the landed work held", v.Kind, v.Checks)
 	}
 	first := gitRun(t, f.remote, "rev-list", "--max-parents=0", "main")
 	if n := storesHolding(t, p.Env, first); n != 2 {
 		t.Errorf("%d of the pass's two stores hold main's first commit; want a store with a gap thrown away", n)
+	}
+	drops(2)
+}
+
+// watchDrops has the returned function check that n copies were dropped, each
+// only after that same store asked the remote for what the mirror lacked. With
+// refuse set, the remote sends nothing more once one was. It sets e.observe.
+func (f *seedFixture) watchDrops(t *testing.T, e *Env, refuse bool) func(n int) {
+	t.Helper()
+	var mu sync.Mutex
+	dropped, asked := 0, map[string]bool{}
+	e.observe = func(r repoDirs, args []string) {
+		if slices.Contains(args, "fetch") {
+			mu.Lock()
+			defer mu.Unlock()
+			asked[r.GitDir] = true
+		}
+	}
+	log := seedDropped
+	t.Cleanup(func() { seedDropped = log })
+	seedDropped = func(dir string, err error) {
+		mu.Lock()
+		defer mu.Unlock()
+		dropped++
+		if !asked[dir] {
+			t.Errorf("a copy was dropped before its fetch for the difference: %v", err)
+		}
+		if refuse {
+			f.noFetch.Store(true)
+		}
+		if log != nil {
+			log(dir, err)
+		}
+	}
+	return func(n int) {
+		t.Helper()
+		mu.Lock()
+		defer mu.Unlock()
+		if dropped != n {
+			t.Errorf("%d copies were dropped; want %d", dropped, n)
+		}
+	}
+}
+
+// The fetch for the difference names the branches the mirror gave, and the
+// remote then leaves out all they reach, files and trees included. With a gap
+// in such a branch the fetch leaves the store incomplete, whether or not git
+// notices: it must be dropped, and with the remote sending nothing more, the
+// unit stays.
+func TestSeedAGapInANamedBranch(t *testing.T) {
+	for name, gap := range map[string]struct{ spec, like string }{
+		// In the commits of every listed ref.
+		"a commit of a branch": {"side~1", "side~2"},
+		// In main's whole history.
+		"a tree of main": {"main~2^{tree}", "main~3^{tree}"},
+		"a file of main": {"main~1:notes.txt", "main:README"},
+	} {
+		for _, c := range []struct {
+			name            string
+			refuse, unsaved bool
+			keeps           string // in the reason; empty when the unit goes
+		}{
+			{"the remote delivers", false, false, ""},
+			{"the remote sends nothing more", true, false, "clone URL unreachable"},
+			{"unsaved work", false, true, "branch feature"},
+		} {
+			t.Run(name+", "+c.name, func(t *testing.T) {
+				logDrops(t)
+				f := newSeedFixture(t)
+				f.history(t)
+				f.side(t)
+				f.feature(t)
+				f.makeMirror(t)
+				f.squash(t)
+				if c.unsaved {
+					commitFile(t, f.clone, "more.txt", "m\n", "never pushed")
+				}
+				dropObject(t, f.mirror, gap.spec, gap.like)
+				p := f.seedPolicy(t)
+				drops := f.watchDrops(t, p.Env, c.refuse)
+				v := Evaluate(context.Background(), f.unit(), p)
+				if c.keeps == "" && v.Kind != Reap {
+					t.Errorf("verdict %s %+v; want the landed work held", v.Kind, v.Checks)
+				}
+				if c.keeps != "" {
+					if v.Kind != Keep {
+						t.Errorf("verdict %s; want keep", v.Kind)
+					}
+					keepWith(t, v, c.keeps)
+				}
+				drops(1)
+			})
+		}
+	}
+}
+
+// The same for the store destroy and cleanup read through. They ask for one
+// branch; the second one here has the gap where the fetch itself doesn't look.
+// The store is whole, or there is none.
+func TestSeedAGapInABranchTheScanNames(t *testing.T) {
+	for _, refuse := range []bool{false, true} {
+		t.Run(fmt.Sprintf("refuse %v", refuse), func(t *testing.T) {
+			logDrops(t)
+			f := newSeedFixture(t)
+			f.history(t)
+			f.side(t)
+			f.feature(t)
+			f.makeMirror(t)
+			f.squash(t)
+			dropObject(t, f.mirror, "side~1:side.txt", "main:README")
+			e := f.seedPolicy(t).Env
+			drops := f.watchDrops(t, e, refuse)
+			ids := []string{gitRun(t, f.remote, "rev-parse", "main"), gitRun(t, f.remote, "rev-parse", "side")}
+			objects, err := e.ScanFetch(context.Background(), f.clone, "origin", ids)
+			drops(1)
+			if refuse {
+				if err == nil {
+					t.Error("the scan got a store with a file missing; want an error")
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			gitRun(t, filepath.Dir(objects), "rev-list", "--objects", "--quiet", ids[0], ids[1])
+		})
+	}
+}
+
+// side adds a branch of three commits to the remote, each changing one file.
+func (f *seedFixture) side(t *testing.T) {
+	t.Helper()
+	gitRun(t, f.other, "checkout", "-q", "-b", "side")
+	for _, v := range []string{"1", "2", "3"} {
+		commitFile(t, f.other, "side.txt", v+"\n", "side "+v)
+	}
+	gitRun(t, f.other, "push", "-q", "origin", "side")
+	gitRun(t, f.other, "checkout", "-q", "main")
+}
+
+// newest gives the branches' own newest commits. The history of one of them
+// must not crowd out the others.
+func TestSeedNamesBranchesAndNotTheirHistory(t *testing.T) {
+	f := newSeedFixture(t)
+	f.side(t)
+	f.history(t)
+	f.makeMirror(t)
+	main, side := gitRun(t, f.mirror, "rev-parse", "main"), gitRun(t, f.mirror, "rev-parse", "side")
+	p := f.seedPolicy(t)
+	st, err := p.Env.newStoreAs("shared-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.remove()
+	ids := []string{main, side}
+	if err := st.packFrom(context.Background(), repoDirs{GitDir: f.mirror}, callOpts{}, ids, "the mirror's objects", true); err != nil {
+		t.Fatal(err)
+	}
+	got, err := st.newest(context.Background(), ids, seedGround)
+	if err != nil || len(got) != 2 || !slices.Contains(got, main) || !slices.Contains(got, side) {
+		t.Errorf("newest gives %v, %v; want main %s and side %s alone", got, err, main, side)
 	}
 }
 
