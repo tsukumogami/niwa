@@ -334,8 +334,9 @@ func scanAt(path string, maxBytes int64, now time.Time) (Result, error) {
 			if command == typedCommand || command == askedCompaction {
 				possible(Possible{At: at, Turn: -1, Command: true, Opening: command == typedCommand && res.Whole && !begun})
 			}
-			// opens says that a prompt with no label here would come before the
-			// first labelled turn, and unlabelled that this entry is one. An
+			// opens says that a prompt with no label here would be the first one
+			// found before the first labelled turn of a transcript read from its
+			// start, and unlabelled that this entry is a prompt with no label. An
 			// entry that isn't a command is decoded once more to look for the
 			// marks, so unlabelled is worked out only where the answer still
 			// changes something, and is false everywhere else.

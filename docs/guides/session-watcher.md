@@ -2553,12 +2553,13 @@ There are four limits. A dispatch prompt has the same label as a person's
 message. niwa leaves it out when it is the first prompt in the transcript, but
 when a command or another prompt with no label comes before it, niwa takes it
 for a person's: removal keeps the session for 72 hours, a wake waits up to 15
-minutes, and the wake count starts again, though nobody was there. A skill the model runs by itself may leave an entry like
-a typed command's, and then it holds a wake for up to 15 minutes, and removal for
-up to 72 hours, though nobody was there. `niwa resume` with `/compact` can do the
-same: it may leave both the command and its compaction, and niwa takes only the
-first for its own. And a command that has moved out of the last 8 MiB of the
-transcript isn't seen
+minutes, the wake count starts again, and the watcher leaves the session alone
+for up to 30 minutes, though nobody was there. A skill the model runs by itself
+may leave an entry like a typed command's, and then it holds a wake for up to 15
+minutes, and removal for up to 72 hours, though nobody was there. `niwa resume`
+with `/compact` can do the same: it may leave both the command and its
+compaction, and niwa takes only the first for its own. And a command that has
+moved out of the last 8 MiB of the transcript isn't seen
 ([#1898](https://github.com/tsukumogami/niwa/issues/1898)).
 
 The session watcher uses the [long transcript](#long-transcripts) rule only when
