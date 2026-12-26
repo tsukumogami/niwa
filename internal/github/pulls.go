@@ -3,6 +3,7 @@ package github
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -535,6 +536,68 @@ func (c *APIClient) ListPullsByHead(ctx context.Context, repoOwner, repo, headOw
 			return all, nil
 		}
 	}
+}
+
+// PullByCommit is the part of a pull request ListPullsByCommit reports. Every
+// field is GitHub's own metadata, never text the pull request's author wrote.
+type PullByCommit struct {
+	Number int
+	Merged bool
+	// BaseRepo is the "owner/repo" the pull request is in, BaseRef the
+	// branch it targets and BaseDefault that repository's default branch.
+	BaseRepo    string
+	BaseRef     string
+	BaseDefault string
+}
+
+// ListPullsByCommit returns the pull requests GitHub names for the commit sha
+// in owner/repo (GET /repos/{owner}/{repo}/commits/{sha}/pulls), in one
+// request. A commit GitHub doesn't know, a 422, has none. An answer that can
+// be missing one, a full page or an entry without a field, is an error.
+func (c *APIClient) ListPullsByCommit(ctx context.Context, owner, repo, sha string) ([]PullByCommit, error) {
+	if !ValidAccountName(owner) || !ValidAccountName(repo) || !isCommitID(sha) {
+		return nil, fmt.Errorf("ListPullsByCommit: invalid coordinates %q/%q %q", owner, repo, sha)
+	}
+	const perPage = 100
+	reqURL := fmt.Sprintf("%s/repos/%s/%s/commits/%s/pulls?per_page=%d", c.BaseURL, url.PathEscape(owner), url.PathEscape(repo), sha, perPage)
+	var body []struct {
+		Number   int     `json:"number"`
+		MergedAt *string `json:"merged_at"`
+		Base     struct {
+			Ref  string `json:"ref"`
+			Repo *struct {
+				FullName      string `json:"full_name"`
+				DefaultBranch string `json:"default_branch"`
+			} `json:"repo"`
+		} `json:"base"`
+	}
+	if err := c.getProofJSON(ctx, "list of a commit's pull requests", reqURL, &body); err != nil {
+		var se *StatusError
+		if errors.As(err, &se) && se.StatusCode == http.StatusUnprocessableEntity {
+			return nil, nil
+		}
+		return nil, err
+	}
+	if body == nil {
+		return nil, errors.New("decoding a commit's pull requests: the answer isn't a list")
+	}
+	if len(body) >= perPage {
+		return nil, fmt.Errorf("GitHub names %d or more pull requests for commit %s, and niwa reads only that many", perPage, sha)
+	}
+	var out []PullByCommit
+	for _, p := range body {
+		if p.Number <= 0 || p.Base.Ref == "" || p.Base.Repo == nil || p.Base.Repo.FullName == "" || p.Base.Repo.DefaultBranch == "" {
+			return nil, fmt.Errorf("decoding a commit's pull requests: an entry for commit %s leaves out a field the check needs", sha)
+		}
+		out = append(out, PullByCommit{
+			Number:      p.Number,
+			Merged:      p.MergedAt != nil && *p.MergedAt != "",
+			BaseRepo:    p.Base.Repo.FullName,
+			BaseRef:     p.Base.Ref,
+			BaseDefault: p.Base.Repo.DefaultBranch,
+		})
+	}
+	return out, nil
 }
 
 // ValidAccountName reports whether s can be a GitHub owner or repository
