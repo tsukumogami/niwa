@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/tsukumogami/niwa/internal/config"
@@ -175,4 +176,74 @@ func configuredWorkspace(t *testing.T, root string) {
 		t.Fatal(err)
 	}
 	snapshotWriteFile(t, filepath.Join(root, StateDir, config.ConfigFile), "[workspace]\nname = \"ws\"\n")
+}
+
+// TestWriteSessionMapping_AnotherFolderBeside: with a .niwa that holds no
+// workspace config and a .niwa.prev beside it, a write is an error that names
+// both, and leaves both as they are.
+func TestWriteSessionMapping_AnotherFolderBeside(t *testing.T) {
+	root := recordedStoreAside(t)
+	dir := filepath.Join(root, StateDir)
+	if err := os.Mkdir(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	err := WriteSessionMapping(root, SessionMapping{SessionID: otherID, InstanceName: "two", InstancePath: filepath.Join(root, "two")})
+	if !errors.Is(err, config.ErrConfigAside) || !strings.Contains(err.Error(), dir+config.PrevSuffix) {
+		t.Errorf("err = %v, want ErrConfigAside naming both folders", err)
+	}
+	if entries, err := os.ReadDir(dir); err != nil || len(entries) != 0 {
+		t.Errorf("%s holds %v (%v), want nothing", dir, entries, err)
+	}
+	prev := filepath.Join(root, StateDir+config.PrevSuffix, sessionsDirName)
+	if entries, err := os.ReadDir(prev); err != nil || len(entries) != 1 {
+		t.Errorf("%s holds %v (%v), want its one record", prev, entries, err)
+	}
+}
+
+// TestSessionStore_LinkOutOfTheFolder: a sessions folder, or a record, that is
+// a link out of .niwa isn't followed, and the error names it.
+func TestSessionStore_LinkOutOfTheFolder(t *testing.T) {
+	const reason = "it goes through a link"
+	moveAndLink := func(t *testing.T, path string) {
+		t.Helper()
+		to := filepath.Join(t.TempDir(), filepath.Base(path))
+		if err := os.Rename(path, to); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(to, path); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Run("the sessions folder", func(t *testing.T) {
+		root := recordedStore(t)
+		sessions := filepath.Join(root, StateDir, sessionsDirName)
+		moveAndLink(t, sessions)
+		for name, list := range map[string]func(string) ([]SessionMapping, error){
+			"ListSessionMappings": ListSessionMappings, "ListSessionMappingsOrNone": ListSessionMappingsOrNone,
+		} {
+			_, err := list(root)
+			if err == nil || !strings.Contains(err.Error(), sessions+": "+reason) || errors.Is(err, fs.ErrNotExist) {
+				t.Errorf("%s: %v; want an error naming %s and the link", name, err, sessions)
+			}
+		}
+		record := filepath.Join(sessions, storedID+".json")
+		if _, err := ReadSessionMapping(root, storedID); err == nil || !strings.Contains(err.Error(), record+": "+reason) {
+			t.Errorf("ReadSessionMapping: %v; want an error naming %s and the link", err, record)
+		}
+	})
+	t.Run("a record", func(t *testing.T) {
+		root := recordedStore(t)
+		record := filepath.Join(root, StateDir, sessionsDirName, storedID+".json")
+		moveAndLink(t, record)
+		if ms, _, err := ReadSessionStore(root); err == nil || !strings.Contains(err.Error(), record+": "+reason) {
+			t.Errorf("ReadSessionStore = %v, %v; want an error naming %s and the link", ms, err, record)
+		}
+	})
+	t.Run("the whole .niwa", func(t *testing.T) {
+		root := recordedStore(t)
+		moveAndLink(t, filepath.Join(root, StateDir))
+		if ms, err := ListSessionMappings(root); err != nil || len(ms) != 1 {
+			t.Errorf("ListSessionMappings = %v, %v; want the one record", ms, err)
+		}
+	})
 }

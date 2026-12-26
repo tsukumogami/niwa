@@ -1,23 +1,27 @@
 package cli
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/tsukumogami/niwa/internal/attribution"
 	"github.com/tsukumogami/niwa/internal/config"
+	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/removalpass"
+	"github.com/tsukumogami/niwa/internal/watch"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
 // These tests start a refresh of the workspace's .niwa and hold it between its
-// two renames while a command reads the session store. A session the store
-// records keeps its instance, whether the read waits for the refresh or gives
-// up on it.
+// two renames while a command reads the session records. The read waits for a
+// refresh that ends, and is an error after one that stopped part way.
 
 const (
 	freeUnitSession = "00000002-7777-4777-8777-777777777777"
@@ -323,5 +327,80 @@ func TestSelection_DuringARefresh(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// TestReap_RefreshDuringTheStagedReviewRead: a review is staged in an instance
+// with no session record and no job entry, older than the age from which a pass
+// looks at one. The pass reads the staged records twice, for the instances with
+// a session and for the ones without. A refresh begins during the second read,
+// once the session records are read and before the staged ones are.
+func TestReap_RefreshDuringTheStagedReviewRead(t *testing.T) {
+	for name, ends := range refreshCases {
+		t.Run(name, func(t *testing.T) {
+			f := newPassFixture(t)
+			lockTestHome(t)
+			inst, _ := backstopUnit(t, f, "test-ws+watch_acme_widget_7-0a1b2c3d")
+			if err := watch.SaveStagedRecord(f.root, watch.StagedRecord{
+				Handle: "watch-acme-widget-7", Owner: "acme", Repo: "widget", Number: 7, InstancePath: inst,
+			}); err != nil {
+				t.Fatal(err)
+			}
+			realRemoval(t)
+			refresh := newHeldRefresh(t, f.root, ends)
+			read := filepath.Join(t.TempDir(), "read")
+			t.Setenv("NIWA_TEST_FAULT", os.Getenv("NIWA_TEST_FAULT")+",hold:"+read+"@reap-staged-reviews")
+			// The first read goes straight on. The pass lists the processes
+			// between the two, and from then on the read is held.
+			writeTestFile(t, read, "")
+			second, passOver, begun := make(chan struct{}), make(chan struct{}), make(chan struct{})
+			var arm sync.Once
+			list := removalpass.ListProcessesFunc
+			removalpass.ListProcessesFunc = func(context.Context, *removal.Env) *removal.Listing {
+				arm.Do(func() {
+					if err := errors.Join(os.Remove(read), os.Remove(read+".held")); err != nil {
+						t.Error(err)
+					}
+					close(second)
+				})
+				return &removal.Listing{}
+			}
+			t.Cleanup(func() { removalpass.ListProcessesFunc = list })
+			go func() {
+				defer close(begun)
+				select {
+				case <-passOver:
+					return
+				case <-second:
+				}
+				for !fileExists(read + ".held") {
+					select {
+					case <-passOver:
+						return
+					case <-time.After(5 * time.Millisecond):
+					}
+				}
+				refresh.begin()
+				if err := os.WriteFile(read, nil, 0o600); err != nil {
+					t.Error(err)
+				}
+			}()
+
+			_, err := reapWorkspace(f.root, f.jobsDir, time.Now())
+			close(passOver)
+			<-begun
+			if !refresh.began() {
+				t.Fatalf("the refresh never began: %v\n%s", err, f.stderr.String())
+			}
+			if !fileExists(inst) {
+				t.Fatalf("%s isn't there (%v)\n%s", inst, err, f.stderr.String())
+			}
+			if ends && err != nil {
+				t.Errorf("the pass: %v", err)
+			}
+			if !ends && (!errors.Is(err, config.ErrConfigDirBusy) || !strings.Contains(err.Error(), "staged review records")) {
+				t.Errorf("the pass = %v; want the error of the staged records' read", err)
+			}
+		})
 	}
 }

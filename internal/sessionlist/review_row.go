@@ -1,7 +1,6 @@
 package sessionlist
 
 import (
-	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -66,10 +65,10 @@ func StagedSessionRecords(root string) []watch.StagedRecord {
 	return recs
 }
 
-// ReadStagedReviewRecords is StagedReviewRecords for a caller that decides on
-// the answer whether something may go: a store that can't be read is an error
-// instead of no records. A single record that is damaged, or gone since the
-// listing, still gives no row; removalpass.ReadReviewKeeps answers for those.
+// ReadStagedReviewRecords is StagedReviewRecords for a caller that acts on
+// there being no records: a store that can't be read is an error instead. A
+// single record that is damaged, or gone since the listing, still gives no row;
+// removalpass.ReadReviewKeeps answers for those.
 func ReadStagedReviewRecords(root string) ([]watch.StagedRecord, error) {
 	handles, err := watch.ListStagedHandles(root)
 	if err != nil {
@@ -78,7 +77,7 @@ func ReadStagedReviewRecords(root string) ([]watch.StagedRecord, error) {
 	var recs []watch.StagedRecord
 	for _, h := range handles {
 		rec, err := watch.LoadStagedRecord(root, h)
-		if errors.Is(err, config.ErrConfigDirMissing) || errors.Is(err, config.ErrConfigDirBusy) {
+		if config.StoreUnread(err) {
 			return nil, err
 		}
 		if err != nil || rec.IsDocument() {

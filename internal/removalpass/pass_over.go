@@ -216,7 +216,10 @@ func (a *PassActor) askStoppedUnit(seam *OverSeam, u stoppedUnit) UnitOver {
 	// session holds is asked all the same, and the rule keeps it after.
 	facts, read := UnitSessionFactsFunc(a.Ctx, a.Root, u.InstancePath, a.JobsDir, a.Now, a.Out)
 	if !read {
-		rec.Skipped, rec.Reach = "the pass's time ran out", ReachCut
+		rec.Skipped, rec.Reach = "its sessions' facts could not be read", ReachCut
+		if a.Ctx.Err() != nil {
+			rec.Skipped = "the pass's time ran out"
+		}
 		return rec
 	}
 	// A unit its keep record holds isn't asked: the hold keeps it whatever

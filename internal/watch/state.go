@@ -840,8 +840,7 @@ func ListStagedHandles(workspaceRoot string) ([]string, error) {
 // ListStagedHandlesOrNone is ListStagedHandles for a caller to whom a workspace
 // without a .niwa is one without staged records, such as a look through every
 // registered workspace. A .niwa a refresh doesn't put back in time stays an
-// error. A caller that decides on an answer of "no records" whether something
-// may go uses ListStagedHandles.
+// error. A caller that acts on there being no records uses ListStagedHandles.
 func ListStagedHandlesOrNone(workspaceRoot string) ([]string, error) {
 	handles, err := ListStagedHandles(workspaceRoot)
 	if errors.Is(err, config.ErrConfigDirMissing) {

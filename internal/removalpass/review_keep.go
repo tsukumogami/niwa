@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 
 	"github.com/tsukumogami/niwa/internal/clidoc"
+	"github.com/tsukumogami/niwa/internal/config"
+	"github.com/tsukumogami/niwa/internal/testfault"
 	"github.com/tsukumogami/niwa/internal/watch"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
@@ -32,12 +34,18 @@ type reviewKeep struct {
 // record is missing keeps the instance it names, since niwa can't tell
 // whether that review was discarded or its record lost.
 //
+// While the store as a whole can't be read (config.StoreUnread), which reviews
+// are staged isn't known at all, and every instance is kept.
+//
 // Document records are not reviews and add no keep.
 type ReviewKeeps struct {
 	ByPath map[string]reviewKeep
 	// unreadable is the reason every review instance is kept, empty when
 	// every staged record read.
 	Unreadable string
+	// storeErr is the config.StoreUnread error of the staged records' store,
+	// nil when it could be read.
+	storeErr error
 }
 
 // ReadReviewKeeps reads the staged records under root and the mappings
@@ -45,6 +53,9 @@ type ReviewKeeps struct {
 func ReadReviewKeeps(root string, mappings []workspace.SessionMapping) ReviewKeeps {
 	k := ReviewKeeps{ByPath: map[string]reviewKeep{}}
 	handles, err := watch.ListStagedHandles(root)
+	if config.StoreUnread(err) {
+		return ReviewKeeps{storeErr: err}
+	}
 	if err != nil {
 		// The error goes last: the printed reason is cut at 200 characters,
 		// and a path in it mustn't push out what the line asks of a person.
@@ -54,6 +65,9 @@ func ReadReviewKeeps(root string, mappings []workspace.SessionMapping) ReviewKee
 	recorded := map[string]bool{}
 	for _, h := range handles {
 		rec, err := watch.LoadStagedRecord(root, h)
+		if config.StoreUnread(err) {
+			return ReviewKeeps{storeErr: err}
+		}
 		if err != nil {
 			if k.Unreadable == "" {
 				k.Unreadable = fmt.Sprintf("staged review record %s can't be read, so niwa can't tell which review instance it names; a person runs niwa watch discard from a terminal (%v)", h, err)
@@ -110,14 +124,20 @@ func ReadReviewKeeps(root string, mappings []workspace.SessionMapping) ReviewKee
 	return k
 }
 
-// PassReviewKeeps reads the keeps for a reap pass. A mapping store that
-// can't be listed ends the pass, as it does at selection.
+// PassReviewKeeps reads the keeps for a reap pass. A mapping store that can't
+// be listed ends the pass, as it does at selection, and so does a store of
+// staged records that can't be read as a whole.
 func PassReviewKeeps(root string) (ReviewKeeps, error) {
 	mappings, err := workspace.ListSessionMappings(root)
 	if err != nil {
 		return ReviewKeeps{}, fmt.Errorf("listing session mappings: %w", err)
 	}
-	return ReadReviewKeeps(root, mappings), nil
+	_ = testfault.Maybe("reap-staged-reviews")
+	keeps := ReadReviewKeeps(root, mappings)
+	if keeps.storeErr != nil {
+		return ReviewKeeps{}, fmt.Errorf("listing staged review records: %w", keeps.storeErr)
+	}
+	return keeps, nil
 }
 
 // StagedReviewLabel is the pull request a review record stages, as
@@ -128,11 +148,14 @@ func StagedReviewLabel(rec watch.StagedRecord) string {
 
 // keeps reports whether the instance at path is kept, and why. With a
 // staged record unread, every instance recorded as a review instance is
-// kept on that reason.
+// kept on that reason, and with the whole store unread every instance is.
 func (k ReviewKeeps) Keeps(path string) (reviewKeep, bool) {
 	path = filepath.Clean(path)
 	if keep, ok := k.ByPath[path]; ok {
 		return keep, true
+	}
+	if k.storeErr != nil {
+		return reviewKeep{Reason: fmt.Sprintf("the staged review records can't be read now, so niwa can't tell whether one names it (%v)", k.storeErr), Answer: clidoc.AnswerCouldNotCheck}, true
 	}
 	if k.Unreadable != "" && workspace.IsReviewInstance(path) {
 		return reviewKeep{Reason: k.Unreadable, Answer: clidoc.AnswerCouldNotCheck}, true

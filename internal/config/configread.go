@@ -114,7 +114,25 @@ func configDirUnread(configDir string) error {
 func AtPath(err error, path string) error {
 	var pathErr *fs.PathError
 	if errors.As(err, &pathErr) {
-		return &fs.PathError{Op: "open", Path: path, Err: pathErr.Err}
+		reason := pathErr.Err
+		// The os package has no value to compare os.Root's refusal of a link
+		// with, so its text is what is left to go by.
+		if reason.Error() == "path escapes from parent" {
+			reason = ErrLinkNotFollowed
+		}
+		return &fs.PathError{Op: "open", Path: path, Err: reason}
 	}
 	return err
+}
+
+// ErrLinkNotFollowed is why a name in the config directory can't be read when
+// it goes through a link os.Root doesn't follow. AtPath puts it in place of
+// os.Root's own error.
+var ErrLinkNotFollowed = errors.New("it goes through a link that is absolute or leads out of the workspace's configuration folder, and niwa follows neither")
+
+// StoreUnread reports whether err, from reading a folder of records in the
+// config directory or one of its records, leaves open which records there are.
+// It is false for one record that is missing or damaged.
+func StoreUnread(err error) bool {
+	return errors.Is(err, ErrConfigDirMissing) || errors.Is(err, ErrConfigDirBusy) || errors.Is(err, ErrLinkNotFollowed)
 }

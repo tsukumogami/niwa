@@ -388,8 +388,7 @@ func ScrubGateText(text string, max int) string {
 
 // SessionIDsByInstance groups the workspace's mapped session ids by instance
 // path, for the NIWA_SESSION_IDS a removal hands the gate. A store that can't
-// be read is an error, so that the gate is never told an instance has no
-// session when niwa doesn't know.
+// be read is an error, never an empty answer.
 func SessionIDsByInstance(workspaceRoot string) (map[string][]string, error) {
 	mappings, err := workspace.ListSessionMappings(workspaceRoot)
 	if err != nil {

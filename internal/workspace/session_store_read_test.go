@@ -21,7 +21,7 @@ func TestReadSessionStore_NamesTheRecordsItSkips(t *testing.T) {
 		t.Fatal(err)
 	}
 	// A link to a directory fails to read for every user, root included.
-	if err := os.Symlink(t.TempDir(), filepath.Join(dir, "linked.json")); err != nil {
+	if err := os.Symlink(".", filepath.Join(dir, "linked.json")); err != nil {
 		t.Fatal(err)
 	}
 

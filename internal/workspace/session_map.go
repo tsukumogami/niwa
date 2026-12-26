@@ -269,6 +269,8 @@ func restoreSessionStore(workspaceRoot string) error {
 //
 // The write holds the session store lock (LockSessionStore), so it waits for
 // a config refresh in progress and lands in the .niwa that refresh leaves.
+// Where a .niwa without a workspace config has a .niwa.prev beside it, nothing
+// is written and the error is config.ErrConfigAside's.
 func WriteSessionMapping(workspaceRoot string, m SessionMapping) error {
 	target, err := sessionMappingPath(workspaceRoot, m.SessionID)
 	if err != nil {
@@ -297,6 +299,9 @@ func WriteSessionMapping(workspaceRoot string, m SessionMapping) error {
 
 	if err := restoreSessionStore(workspaceRoot); err != nil {
 		return fmt.Errorf("creating sessions directory: %w", err)
+	}
+	if err := config.ConfigAsideError(filepath.Join(workspaceRoot, StateDir)); err != nil {
+		return fmt.Errorf("writing session mapping: %w", err)
 	}
 	if err := os.MkdirAll(sessionsDir(workspaceRoot), 0o700); err != nil {
 		return fmt.Errorf("creating sessions directory: %w", err)
@@ -336,8 +341,8 @@ func ReadSessionMapping(workspaceRoot, sessionID string) (SessionMapping, error)
 // ReadSessionMappingOrNone is ReadSessionMapping for a caller to whom a
 // workspace without a .niwa is one without mappings: there the error matches
 // fs.ErrNotExist. A .niwa a refresh doesn't put back in time stays an error
-// that doesn't. A caller that decides on an answer of "no mapping" whether
-// something may go uses ReadSessionMapping.
+// that doesn't. A caller that acts on there being no mapping uses
+// ReadSessionMapping.
 func ReadSessionMappingOrNone(workspaceRoot, sessionID string) (SessionMapping, error) {
 	return sessionMappingOrNone(ReadSessionMapping(workspaceRoot, sessionID))
 }
@@ -525,7 +530,8 @@ func (e *UnreadRecordError) Unwrap() error { return e.Err }
 // All records are read from one .niwa, also while a refresh replaces it. No
 // store in a .niwa that is there means no records. A .niwa that is missing, or
 // that a refresh doesn't put back in time, is an error
-// (config.ErrConfigDirMissing, config.ErrConfigDirBusy).
+// (config.ErrConfigDirMissing, config.ErrConfigDirBusy), and so is a store or
+// a record that is a link niwa doesn't follow (config.ErrLinkNotFollowed).
 func ReadSessionStore(workspaceRoot string) (mappings []SessionMapping, unread []error, err error) {
 	return readSessionStore(config.ReadConfigDir, workspaceRoot)
 }
@@ -533,8 +539,7 @@ func ReadSessionStore(workspaceRoot string) (mappings []SessionMapping, unread [
 // ReadSessionStoreOrNone is ReadSessionStore for a caller to whom a workspace
 // without a .niwa is one without records, such as a listing over every
 // registered workspace. A .niwa a refresh doesn't put back in time stays an
-// error. A caller that decides on an answer of "no records" whether something
-// may go uses ReadSessionStore.
+// error. A caller that acts on there being no records uses ReadSessionStore.
 func ReadSessionStoreOrNone(workspaceRoot string) (mappings []SessionMapping, unread []error, err error) {
 	mappings, unread, err = ReadSessionStore(workspaceRoot)
 	if errors.Is(err, config.ErrConfigDirMissing) {
@@ -574,6 +579,10 @@ func readSessionRecords(dir *os.Root, workspaceRoot string) (mappings []SessionM
 			continue
 		}
 		if err != nil {
+			atPath := config.AtPath(err, filepath.Join(sessionsDir(workspaceRoot), entry.Name()))
+			if config.StoreUnread(atPath) {
+				return nil, nil, atPath
+			}
 			// The file is named already, so the error's own path is dropped.
 			var pathErr *os.PathError
 			if errors.As(err, &pathErr) {

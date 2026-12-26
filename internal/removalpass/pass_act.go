@@ -485,10 +485,11 @@ func (a *PassActor) TakeUnit(t PassUnit, steps UnitSteps) unitTake {
 	}
 	sessions, read := UnitSessionFactsFunc(a.Ctx, a.Root, t.InstancePath, a.JobsDir, a.Now, a.Out)
 	if !read {
-		// The deadline ended the read: a unit judged on part of its facts
-		// could lose a keep, so it counts as not reached and stays. An
-		// acting pass gets the unreached verdict too, to count it.
-		out.Outcome.Reason, out.Outcome.Reach = "its sessions' facts could not be read in time", ReachCut
+		// The deadline ended the read, or the session store can't be read: a
+		// unit judged on part of its facts could lose a keep, so it counts as
+		// not reached and stays. An acting pass gets the unreached verdict
+		// too, to count it.
+		out.Outcome.Reason, out.Outcome.Reach = "its sessions' facts could not be read", ReachCut
 		out.judged = &UnitVerdict{Name: name, OutOfTime: outOfTimeSessionFacts}
 		return out
 	}

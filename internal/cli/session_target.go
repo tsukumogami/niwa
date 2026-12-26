@@ -111,10 +111,8 @@ func resolveSessionTarget(root, verb, arg string) (sessionlist.Candidate, error)
 	readStore := workspace.ReadSessionStore
 	switch verb {
 	case verbStop, verbSessions, waitSetCommand, modeSetCommand, authorityChangeCommand:
-		// These remove nothing, and to them a workspace without a .niwa is one
-		// without session records. Every other verb gets the error: cleanup and
-		// retire remove what they resolve, and a removal goes by what release
-		// and discard record.
+		// To these a workspace without a .niwa is one without session
+		// records. Every other verb gets the error.
 		readStore = workspace.ReadSessionStoreOrNone
 	}
 	mappings, unread, err := readStore(root)
