@@ -2415,7 +2415,7 @@ func watchLaunchRequest(instancePath, prompt string, passthrough []string, store
 
 // reviewWritePosture returns a human-readable suffix naming how a sandboxed
 // session's out-of-instance write is handled. It is empty without the sandbox,
-// where the session may write only its draft files.
+// which no session is started without (errSandboxOff).
 func reviewWritePosture(sandbox bool) string {
 	if !sandbox {
 		return ""

@@ -30,7 +30,9 @@ func isWatchGuardCommand(cmd *cobra.Command) bool {
 // guardToolsDocument selects a document session's tool list.
 var guardToolsDocument bool
 
-// guardToolsNoBash takes Bash off the list, for a session with no sandbox.
+// guardToolsNoBash takes Bash off the list, for a session with no sandbox. No
+// session is started that way (errSandboxOff); if one ran, it could run no
+// command.
 var guardToolsNoBash bool
 
 // guardToolsCmd is the PreToolUse hook that holds a review or document session

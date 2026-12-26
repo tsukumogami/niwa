@@ -97,10 +97,7 @@ const (
 	// that reuses the matcher with a different command can't stand in for niwa's.
 	// The hook has limits:
 	//
-	//   - With watch_sandbox = off, no sandbox holds the Bash commands that run
-	//     without approval, so for them the hook is accident prevention
-	//     only, like the post-guard.
-	//   - In sandbox mode it relies on noEgressSandboxStanza keeping unix sockets
+	//   - It relies on noEgressSandboxStanza keeping unix sockets
 	//     disallowed, which is what keeps Bash off Claude Code's local
 	//     cross-session inbox.
 	//   - Hooks load when a session starts, so it applies only after watch
@@ -266,10 +263,9 @@ func mcpDenyCommand() string {
 
 // mcpDenyHook returns the PreToolUse hook that refuses every MCP tool call (see
 // mcpDenyMatcher). It is applied and required in every containment mode, for
-// fresh stages and continuations alike. With watch_sandbox = off a review session
-// loads whatever MCP servers the user, project or instance configuration declares,
-// and neither the egress-deny hook nor --strict-mcp-config is there, so this hook
-// is what keeps the session from calling them. Like the other review hooks it
+// fresh stages and continuations alike. In settings written without the sandbox,
+// which no session is started with, neither the egress-deny hook nor
+// --strict-mcp-config is there, and this hook alone refuses the calls. Like the other review hooks it
 // blocks by exiting 2, which holds under every permission mode, including
 // bypassPermissions, and a disableAllHooks setting turns it off (which
 // ApplyReviewSettings refuses in the instance's own settings).
@@ -377,8 +373,7 @@ func sessionCommandDenyCommand() string {
 // It is a string match on the command text that catches the plain cases, not a
 // boundary. It supplements the OS sandbox, whose denial of
 // all network, unix sockets included, is what keeps a sandboxed review's Bash off
-// the Claude Code daemon those commands talk to. With watch_sandbox = off it is
-// accident prevention only, like the post-guard.
+// the Claude Code daemon those commands talk to.
 func sessionCommandDenyHook() map[string]any {
 	return map[string]any{
 		"matcher": sessionCommandDenyMatcher,

@@ -124,9 +124,8 @@ func bashMayWrite(t *testing.T, inst, target string) bool {
 // session's file.
 func TestWatchDiscard1055_ASessionCantRecordItsFileAsNiwas(t *testing.T) {
 	d, rec := prewarmedReview(t)
-	// The staged-pass harness stages with watch_sandbox off, where Bash is
-	// not contained at all. Write the settings a sandboxed stage writes, so
-	// the Bash route is judged as a contained review's is.
+	// Write the settings a stage writes with this test's own read places, so
+	// the Bash route is judged as a review's is.
 	if err := watch.ApplyReviewSettings(rec.InstancePath, true, testReadPlaces(rec.InstancePath)); err != nil {
 		t.Fatal(err)
 	}

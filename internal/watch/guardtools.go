@@ -82,7 +82,8 @@ func SessionTools(document, sandbox bool) []string {
 }
 
 // AttachmentsOffEnv is set in the env of every session's settings file. With
-// it Claude Code adds no files or other context to a session by itself.
+// it Claude Code adds no files or other context to a session by itself, so a
+// file's content comes to a session through its commands.
 const AttachmentsOffEnv = "CLAUDE_CODE_DISABLE_ATTACHMENTS"
 
 // WithheldNamesEnv is set there too, for the tool hook: the names in
@@ -175,6 +176,7 @@ func GuardSkillDecision(stdin io.Reader, stdout, stderr io.Writer, root, plugin 
 	if err := readToolInput(data, &in.ToolInput, "skill", "args"); err != nil {
 		return refuse("%v; denying", err)
 	}
+	// An "@" names a file, and a session reads files with commands only.
 	if strings.Contains(in.ToolInput.Args, "@") {
 		return refuse("a skill's arguments may not contain \"@\" in this session. Leave it out, and read the file with a command")
 	}
