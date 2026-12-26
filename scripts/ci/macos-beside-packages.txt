@@ -1,0 +1,21 @@
+# Packages the macOS unit jobs run beside a part of internal/cli.
+#
+# scripts/ci/macos-packages.sh reads this file. Each line is
+# "<index> <import path>": index 0 is the job "internal/cli 1 of 3", and so on,
+# the same index scripts/ci/cli-shard.sh takes. A package that isn't here runs
+# in the job "other packages", so one added later needs no line.
+#
+# A part's tests run one after another and leave most of that job's processors
+# idle, so a long package fits beside it. Keep the longest package beside the
+# shortest part. In seconds, in two runs on main (26 December 2026, before the
+# packages moved here):
+#
+#   internal/cli 1 of 3    978, 1008    internal/gate       781, 795
+#   internal/cli 2 of 3   1021,  971
+#   internal/cli 3 of 3    877,  877    internal/removal    932, 795
+#
+# On Linux scripts/ci/unit-suite.sh fails before any test unless each package is
+# in exactly one macOS job. A package that is renamed or removed has to be
+# changed here too.
+0 github.com/tsukumogami/niwa/internal/gate
+2 github.com/tsukumogami/niwa/internal/removal

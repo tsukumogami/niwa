@@ -25,7 +25,8 @@
 # in exactly one part. Nothing else would notice a test that no run picked. It
 # checks the macOS job's three parts the same way: the same script picks them,
 # from the whole list with the tests that read docs/ still in it, and that job
-# doesn't check them.
+# doesn't check them. The same goes for the packages of the four macOS jobs:
+# macos-packages.sh picks them there and here, from macos-beside-packages.txt.
 #
 # Each part of internal/cli gets its test names in a file, through internal/
 # cli's own test flag -test.tests-from (internal/cli/tests_from_test.go): in
@@ -105,6 +106,15 @@ for part in 1 2 3; do
   scripts/ci/cli-shard.sh $((part - 1)) "$work/tests" scripts/ci/cli-pinned-tests.txt > "$work/macos-$part" ||
     stop "cli-shard.sh failed for macOS part $part"
 done
+# The macOS jobs' packages: internal/cli with the ones beside its parts, and the
+# rest.
+cp "$work/packages-cli" "$work/macos-cli-jobs" || stop "internal/cli's name couldn't be copied"
+for part in 1 2 3; do
+  scripts/ci/macos-packages.sh beside $((part - 1)) scripts/ci/macos-beside-packages.txt >> "$work/macos-cli-jobs" ||
+    stop "macos-packages.sh failed for macOS part $part"
+done
+scripts/ci/macos-packages.sh other "$work/packages-other" scripts/ci/macos-beside-packages.txt > "$work/macos-other" ||
+  stop "macos-packages.sh failed for macOS's other packages"
 
 if grep -v -x -F -f "$work/tests" "$work/tests-docs" > "$work/docs-gone"; then
   echo "::error::unit-suite.sh: scripts/ci/cli-docs-tests.txt names tests that internal/cli doesn't have; rename or remove them there:"
@@ -116,6 +126,7 @@ scripts/ci/check-split.sh "internal/cli tests" \
   "$work/tests" "$work/tests-docs" "$work/tests-1" "$work/tests-2" "$work/tests-3" || whole=false
 scripts/ci/check-split.sh "internal/cli tests, macOS parts" \
   "$work/tests" "$work/macos-1" "$work/macos-2" "$work/macos-3" || whole=false
+scripts/ci/check-split.sh "packages, macOS jobs" "$work/packages" "$work/macos-cli-jobs" "$work/macos-other" || whole=false
 [ "$whole" = true ] || stop "the parts don't hold everything exactly once"
 
 failed=0
