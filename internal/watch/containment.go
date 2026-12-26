@@ -266,10 +266,10 @@ func mcpDenyCommand() string {
 // mcpDenyMatcher). It is applied and required in every containment mode, for
 // fresh stages and continuations alike. In settings written without the sandbox,
 // which no session is started with, neither the egress-deny hook nor
-// --strict-mcp-config is there, and this hook alone refuses the calls. Like the other review hooks it
-// blocks by exiting 2, which holds under every permission mode, including
-// bypassPermissions, and a disableAllHooks setting turns it off (which
-// ApplyReviewSettings refuses in the instance's own settings).
+// --strict-mcp-config is there, and this hook alone refuses the calls. Like the
+// other review hooks it blocks by exiting 2, which holds under every permission
+// mode, including bypassPermissions, and a disableAllHooks setting turns it off
+// (which ApplyReviewSettings refuses in the instance's own settings).
 func mcpDenyHook() map[string]any {
 	return map[string]any{
 		"matcher": mcpDenyMatcher,
