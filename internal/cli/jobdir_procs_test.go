@@ -77,8 +77,14 @@ func assertSaysWhatToDo(t *testing.T, text, dir, want string) {
 func assertExtraSaysWhatToDo(t *testing.T, text, dir, want string) {
 	t.Helper()
 	assertSaysWhatToDo(t, text, dir, want)
-	if !strings.HasPrefix(want, "process ") && !strings.Contains(text, "First make sure that no process uses that directory") {
-		t.Errorf("the reason doesn't say what to do when the processes can't be listed:\n%s", text)
+	says := []string{"which is still in use: "}
+	if !strings.HasPrefix(want, "process ") {
+		says = []string{"which a process may still use: ", "First make sure that no process uses that directory"}
+	}
+	for _, s := range says {
+		if !strings.Contains(text, s) {
+			t.Errorf("the reason doesn't say %q:\n%s", s, text)
+		}
 	}
 }
 

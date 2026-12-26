@@ -36,12 +36,15 @@ type keptSession struct {
 	// ended is set for a session that had stopped by itself, so nothing
 	// stopped it here.
 	ended bool
-	// writing is set when a process, its own or another, may still write to
-	// the job directory.
+	// writing is set when its process may still run, and so may still write
+	// to the job directory.
 	writing bool
-	// inUse is set when another process uses the job directory, or may: what a
-	// person does about that process, without a final period.
+	// inUse is set when another process uses the job directory: what a person
+	// does about that process, without a final period.
 	inUse string
+	// maybeInUse is set when niwa couldn't tell whether another process uses
+	// the job directory.
+	maybeInUse bool
 	// dirLeft is set when the session itself is removed and only its job
 	// directory is still there: what says so and what a person does with it,
 	// without a final period. Of the other fields only short and found are set
@@ -89,12 +92,9 @@ func inUseSession(ctx context.Context, short string, err error) *keptSession {
 		return nil
 	}
 	kept := uncheckedSession(ctx, short, removal.CheckLiveness, "make sure that no process uses the job directory", err.Error())
-	kept.writing = true
 	kept.inUse = removal.StripControls(removal.VetRemedy(err))
-	if kept.inUse == "" {
-		// The vet names no way out when it couldn't tell which process.
-		kept.inUse = "First make sure that no process uses that directory"
-	}
+	// The vet names a way out only for a process it found.
+	kept.maybeInUse = kept.inUse == ""
 	return kept
 }
 
@@ -295,6 +295,9 @@ func (k *keptSession) why() string {
 	if k.inUse != "" {
 		return fmt.Sprintf("removing it would delete %s, which is still in use: %s", dir, found)
 	}
+	if k.maybeInUse {
+		return fmt.Sprintf("removing it would delete %s, which a process may still use: %s", dir, found)
+	}
 	return fmt.Sprintf("removing it would delete %s, which niwa couldn't check for unsaved work: %s", dir, found)
 }
 
@@ -304,6 +307,8 @@ func (k *keptSession) wayOut() string {
 	switch {
 	case k.inUse != "":
 		save = k.inUse + ". Next save"
+	case k.maybeInUse:
+		save = "First make sure that no process uses that directory. Next save"
 	case k.writing:
 		save = "First make sure its process has exited, since it could still write there. Next save"
 	}
