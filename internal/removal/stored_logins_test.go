@@ -105,6 +105,28 @@ func TestCheckStoredLogins_Files(t *testing.T) {
 	}
 }
 
+// Each refusal says what to do next, and the one that recommends a git command
+// says what that command shows.
+func TestCheckStoredLogins_SaysWhatToDo(t *testing.T) {
+	f := newFixture(t)
+	gitRun(t, f.clone, "config", "url.https://user:"+madeUpLogin+"@host.example/.insteadOf", "https://host.example/")
+	refusedFor(t, f.checkStoredLogins(), "tools/app ", "It prints keys whole, a login in one included")
+
+	config := filepath.Join(f.clone, ".git", "config")
+	if err := os.WriteFile(config, []byte("[remote "+madeUpLogin), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	refusedFor(t, f.checkStoredLogins(), "tools/app ", "`git status`, run in it, says why")
+
+	if err := os.Rename(filepath.Join(f.clone, ".git"), filepath.Join(f.root, "elsewhere")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(f.root, "elsewhere"), filepath.Join(f.clone, ".git")); err != nil {
+		t.Fatal(err)
+	}
+	refusedFor(t, f.checkStoredLogins(), "tools/app/.git", "The configuration itself may be fine", "Put right or remove what is named")
+}
+
 // Addresses without a login pass, and so does what only the person's own
 // configuration holds.
 func TestCheckStoredLogins_OrdinaryClonePasses(t *testing.T) {
