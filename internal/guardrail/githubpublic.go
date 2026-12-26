@@ -6,8 +6,10 @@
 package guardrail
 
 import (
+	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os/exec"
 	"path/filepath"
 	"regexp"
@@ -79,23 +81,33 @@ func isGitHubPublicRemote(url string) bool {
 // means callers should skip the guardrail with a warning per
 // today's "no git remotes detected; public-repo guardrail skipped"
 // behavior.
-func EnumerateGitHubRemotes(dir string) (matches []string, haveGit bool) {
+//
+// markerErr is non-nil when the marker is there but can't be used. It names
+// the file and says why, and quotes no value from it. The other two results
+// then come from the git remotes, which say nothing about where a snapshot
+// came from: a caller with plaintext values at stake must not rely on them.
+func EnumerateGitHubRemotes(dir string) (matches []string, haveGit bool, markerErr error) {
 	// New-model path: read the snapshot provenance marker.
-	if matches, ok := enumerateFromMarker(dir); ok {
-		return matches, true
+	matches, err := enumerateFromMarker(dir)
+	if err == nil {
+		return matches, true, nil
+	}
+	if !errors.Is(err, fs.ErrNotExist) {
+		markerErr = err
 	}
 	// Legacy fallback: git remote -v.
-	return enumerateFromGitRemote(dir)
+	matches, haveGit = enumerateFromGitRemote(dir)
+	return matches, haveGit, markerErr
 }
 
 // enumerateFromMarker returns the public-GitHub URL synthesized from the
-// snapshot provenance marker, or (nil, false) if the marker is absent
-// or malformed.
-func enumerateFromMarker(dir string) ([]string, bool) {
+// snapshot provenance marker. The error is fs.ErrNotExist when there is no
+// marker; any other error means it is there but can't be used.
+func enumerateFromMarker(dir string) ([]string, error) {
 	path := filepath.Join(dir, ".niwa-snapshot.toml")
 	data, err := tomlread.ReadFile(path)
 	if err != nil {
-		return nil, false
+		return nil, err
 	}
 	var marker struct {
 		Host  string `toml:"host"`
@@ -103,10 +115,16 @@ func enumerateFromMarker(dir string) ([]string, bool) {
 		Repo  string `toml:"repo"`
 	}
 	if _, err := tomlread.Decode(path, data, &marker); err != nil {
-		return nil, false
+		return nil, err
 	}
-	if marker.Owner == "" || marker.Repo == "" {
-		return nil, false
+	// niwa never writes a marker without both.
+	switch {
+	case marker.Owner == "" && marker.Repo == "":
+		return nil, fmt.Errorf("%s: names no owner and no repository", path)
+	case marker.Owner == "":
+		return nil, fmt.Errorf("%s: names no owner", path)
+	case marker.Repo == "":
+		return nil, fmt.Errorf("%s: names no repository", path)
 	}
 	host := marker.Host
 	if host == "" {
@@ -115,12 +133,12 @@ func enumerateFromMarker(dir string) ([]string, bool) {
 	if !strings.EqualFold(host, "github.com") {
 		// Marker present but non-GitHub host: the guardrail does not
 		// fire on non-github.com sources per PRD scope. Returning a
-		// non-nil empty slice signals haveGit=true so the caller doesn't
-		// emit the "no remotes detected" warning.
-		return []string{}, true
+		// nil error signals haveGit=true so the caller doesn't emit the
+		// "no remotes detected" warning.
+		return []string{}, nil
 	}
 	url := "https://github.com/" + marker.Owner + "/" + marker.Repo + ".git"
-	return []string{url}, true
+	return []string{url}, nil
 }
 
 func enumerateFromGitRemote(dir string) (matches []string, haveGit bool) {
@@ -256,6 +274,15 @@ func offendingKeys(cfg *config.WorkspaceConfig) []string {
 //     at vault://refs as the migration path and at
 //     --allow-plaintext-secrets as the escape hatch.
 //
+// A snapshot marker that is there but can't be used leaves open whether the
+// config comes from a public repository, so plaintext secrets then block as
+// they do for a public one, whatever the git remotes say. With no plaintext
+// secrets, or no marker, the git remotes decide.
+//
+// takesAllowFlag says whether the running command is known to take
+// --allow-plaintext-secrets. The message about an unusable marker names the
+// flag only then.
+//
 // If configDir is not a git working tree (or has no remotes at all),
 // the guardrail cannot meaningfully run and emits a single-line stderr
 // warning, returning nil. This is the documented offline/unclonable
@@ -274,8 +301,14 @@ func CheckGitHubPublicRemoteSecrets(
 	cfg *config.WorkspaceConfig,
 	allowPlaintextSecrets bool,
 	stderr io.Writer,
+	takesAllowFlag bool,
 ) error {
-	remotes, haveGit := EnumerateGitHubRemotes(configDir)
+	remotes, haveGit, markerErr := EnumerateGitHubRemotes(configDir)
+	if markerErr != nil {
+		if keys := offendingKeys(cfg); len(keys) > 0 {
+			return checkUnknownSource(markerErr, keys, allowPlaintextSecrets, stderr, takesAllowFlag)
+		}
+	}
 	if !haveGit {
 		fmt.Fprintln(stderr,
 			"warning: no git remotes detected; public-repo guardrail skipped")
@@ -318,4 +351,34 @@ func CheckGitHubPublicRemoteSecrets(
 	b.WriteString("not remembered across invocations). See niwa status --audit-secrets\n")
 	b.WriteString("to enumerate all plaintext values in the workspace.")
 	return fmt.Errorf("%s", b.String())
+}
+
+// checkUnknownSource is the check's answer for plaintext secrets beside a
+// marker that can't be used: an error, or one warning when they are allowed.
+// markerErr names the marker file and the reason.
+func checkUnknownSource(markerErr error, keys []string, allowPlaintextSecrets bool, stderr io.Writer, takesAllowFlag bool) error {
+	if allowPlaintextSecrets {
+		fmt.Fprintf(stderr,
+			"warning: proceeding with plaintext secrets although the snapshot marker can't be used: %v. "+
+				"Offending keys: %s. --allow-plaintext-secrets is for this run only.\n",
+			markerErr, strings.Join(keys, ", "))
+		return nil
+	}
+
+	var b strings.Builder
+	b.WriteString("plaintext secrets are blocked: niwa can't tell whether the workspace config comes from a public repository.\n")
+	fmt.Fprintf(&b, "  - the snapshot marker can't be used: %v\n", markerErr)
+	b.WriteString("    niwa can't repair that file itself yet.\n")
+	b.WriteString("  - [env.secrets] (or [claude.env.secrets]) contains plaintext values:\n")
+	for _, k := range keys {
+		fmt.Fprintf(&b, "      - %s\n", k)
+	}
+	b.WriteString("\n")
+	b.WriteString("Move these values into a vault-backed reference (e.g., `vault://<key>`)\n")
+	b.WriteString("and run the command again.")
+	if takesAllowFlag {
+		b.WriteString(" To go on once with the plaintext values,\n")
+		b.WriteString("pass `--allow-plaintext-secrets`. It is not remembered.")
+	}
+	return errors.New(b.String())
 }

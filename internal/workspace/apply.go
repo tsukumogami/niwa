@@ -1918,8 +1918,10 @@ func (a *Applier) runPipeline(ctx context.Context, cfg *config.WorkspaceConfig, 
 	// the post-resolve cfg no longer distinguishes "was plaintext" from
 	// "was a vault ref". The original cfg still has Plain populated
 	// for plaintext entries and Secret populated only for vault-resolved
-	// ones, which is exactly the signal the guardrail reads.
-	if err := guardrail.CheckGitHubPublicRemoteSecrets(configDir, cfg, a.AllowPlaintextSecrets, a.Reporter.Writer()); err != nil {
+	// ones, which is exactly the signal the guardrail reads. Its last
+	// argument is true only for apply: create has the same flag, but reset,
+	// dispatch and others build an instance through it and don't.
+	if err := guardrail.CheckGitHubPublicRemoteSecrets(configDir, cfg, a.AllowPlaintextSecrets, a.Reporter.Writer(), opts.command == "apply"); err != nil {
 		return nil, err
 	}
 
