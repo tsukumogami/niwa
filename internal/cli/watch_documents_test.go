@@ -305,31 +305,29 @@ func TestStageDocument_ProvisionsOnReviewAllowlist(t *testing.T) {
 	}
 }
 
-// Under watch_sandbox = "off" the document source stages nothing: each
-// document is reported as needing the OS sandbox, nothing is provisioned or
-// recorded, the entry stays pending, and the launch never happens.
+// Stage refuses a plan without the sandbox before anything is created:
+// nothing is provisioned, launched or recorded, there is no koto store, and
+// the entry stays pending. A pass never brings such a plan.
 func TestDocumentSource_NoSandboxStagesNothing(t *testing.T) {
 	root, home := setupWatchCharEnv(t)
 	fakes := installWatchCharFakes(t)
 	stubKotoVersion(t, "koto 0.49.0")
 	s, key := newTestDocumentSource(t, root, false)
-	var stdout strings.Builder
-	s.out = &stdout
-	res := &watchPassResult{}
 	plans, err := s.Decide(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
-	dr := runDocumentPlans(context.Background(), &stdout, s, plans, &passStaging{root: root, budget: 5}, res)
-	if dr.failed || res.staged != 0 {
-		t.Errorf("failed=%v staged=%d; want a quiet pass that stages nothing", dr.failed, res.staged)
+	if len(plans) != 1 || plans[0].Kind != watch.Fresh {
+		t.Fatalf("plans = %+v; want the one document, to be staged", plans)
+	}
+	if err := s.Stage(context.Background(), plans[0]); err == nil || !strings.Contains(err.Error(), "needs the OS sandbox") {
+		t.Errorf("Stage: err = %v; want a refusal that names the sandbox", err)
 	}
 	if len(fakes.launches) != 0 || fakes.provisioned.path != "" {
 		t.Errorf("a document was provisioned or launched without the sandbox")
 	}
-	want := "niwa watch: documents: acme/app:docs/briefs/BRIEF-alpha.md is Accepted; not staged: a document session needs the OS sandbox"
-	if !strings.Contains(stdout.String(), want) {
-		t.Errorf("stdout lacks %q:\n%s", want, stdout.String())
+	if handles, err := watch.ListStagedHandles(root); err != nil || len(handles) != 0 {
+		t.Errorf("staged records: %v (err %v); want none", handles, err)
 	}
 	st, err := watch.LoadDocState(root)
 	if err != nil {
@@ -340,10 +338,6 @@ func TestDocumentSource_NoSandboxStagesNothing(t *testing.T) {
 	}
 	if _, err := os.Stat(kotoStoresRoot(home, root)); !os.IsNotExist(err) {
 		t.Errorf("a koto store was created without the sandbox: %v", err)
-	}
-	// A caller that skips Decide still can't launch one uncontained.
-	if err := s.Stage(context.Background(), watch.SourcePlan{Kind: watch.Fresh, Item: docPlan{key: key, entry: *st.Documents[key], topic: "alpha"}}); err == nil {
-		t.Error("Stage launched a document session without the sandbox")
 	}
 }
 
