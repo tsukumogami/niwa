@@ -195,7 +195,7 @@ func TestDestroy_LinkedSessionRecord(t *testing.T) {
 			out := stderr.String()
 			wants := []string{"could not read the session store", filepath.Base(record), "replace the link with a copy of what it points to, then run the command again"}
 			if force {
-				wants = append(wants, "--force overrides what still needs "+freeUnit)
+				wants = append(wants, "--force overrides what still needs "+freeUnit, "whether a session of "+freeUnit+" left a job directory behind is unknown")
 			} else if err == nil || !unitOnDisk(f.root, freeUnit) {
 				t.Fatalf("destroy = %v; want a refusal\n%s", err, out)
 			}
@@ -222,6 +222,72 @@ func linkedRecord(t *testing.T, root, sessionID string) {
 	}
 	linkAt(t, moved, record)
 }
+
+// TestDestroy_StoreUnreadAtTheLeftJobDirectories: the session records can be
+// read by the preflight and not when destroy looks for the job directories
+// Claude Code left. It can't tell there is none, so it refuses and names the
+// record. --force goes on and says so, and a directory it finds once the
+// records can be read again still keeps the work in it, which nothing judged.
+func TestDestroy_StoreUnreadAtTheLeftJobDirectories(t *testing.T) {
+	for name, force := range map[string]bool{"plain": false, "with --force": true} {
+		t.Run(name, func(t *testing.T) {
+			root, jobDir := leftDestroySetup(t, force, false, false)
+			clone := jobDirUnpushed(t, root, jobDir)
+			record := filepath.Join(workspace.SessionsDir(root), ownerSID+".json")
+			moved := filepath.Join(t.TempDir(), "record.json")
+			prev := removalpass.ListClaudeSessionsFunc
+			removalpass.ListClaudeSessionsFunc = func(ctx context.Context) ([]removalpass.ClaudeSessionRow, error) {
+				// The preflight's listing comes right after its read of the records.
+				if _, err := os.Lstat(moved); err != nil {
+					if err := os.Rename(record, moved); err != nil {
+						t.Error(err)
+					}
+					linkAt(t, moved, record)
+				}
+				return prev(ctx)
+			}
+			t.Cleanup(func() { removalpass.ListClaudeSessionsFunc = prev })
+			const unknown = "left a job directory behind is unknown"
+			said := false
+			destroyCmd.SetErr(writerFunc(func(p []byte) (int, error) {
+				if !said && strings.Contains(string(p), unknown) {
+					said = strings.Contains(string(p), filepath.Base(record))
+					data, err := os.ReadFile(moved)
+					if err == nil {
+						err = os.Remove(record)
+					}
+					if err == nil {
+						err = os.WriteFile(record, data, 0o600)
+					}
+					if err != nil {
+						t.Error(err)
+					}
+				}
+				return len(p), nil
+			}))
+
+			err := runDestroy(destroyCmd, []string{"alpha"})
+			if err == nil {
+				t.Fatal("destroy went on")
+			}
+			if force {
+				if !said || !names(err.Error(), jobDir) {
+					t.Errorf("err = %v, said = %v; want what couldn't be checked said with the record named, and then %s kept", err, said, jobDir)
+				}
+			} else if removalpass.RefusalAnswerOf(err) != clidoc.AnswerCouldNotCheck ||
+				!strings.Contains(err.Error(), "nothing was destroyed: could not read the session store") || !strings.Contains(err.Error(), filepath.Base(record)) {
+				t.Errorf("err = %v; want could-not-check naming the record", err)
+			}
+			assertJobDirWorkKept(t, clone, err)
+			assertInstancesExist(t, root, "alpha")
+		})
+	}
+}
+
+// writerFunc is a function as an io.Writer.
+type writerFunc func([]byte) (int, error)
+
+func (f writerFunc) Write(p []byte) (int, error) { return f(p) }
 
 // TestDestroySessionsUnchanged_StoreUnread: the last read of the sessions
 // before a destroy begins needs the session store. Without it destroy refuses

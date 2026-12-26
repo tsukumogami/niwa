@@ -57,9 +57,14 @@ func newClaudeCalls(root string) *removalpass.ClaudeCalls {
 }
 
 // destroyVetRefusal is the error destroy stops with when a job directory
-// fails its vet: the failure's text, bounded, then the way out it names.
+// fails its vet, or the session records that lead to one can't be read: the
+// failure's text, bounded, then the way out it names, with its answer.
 func destroyVetRefusal(err error) error {
-	return fmt.Errorf("nothing was destroyed: %s%s", removal.ScrubEvidence(err.Error(), 400), removalpass.VetRemedy(err))
+	answer := removalpass.VetAnswer(err)
+	if errors.Is(err, errSessionStoreUnread) {
+		answer = clidoc.AnswerCouldNotCheck
+	}
+	return removalpass.WithAnswer(fmt.Errorf("nothing was destroyed: %s%s", removal.ScrubEvidence(err.Error(), 400), removalpass.VetRemedy(err)), answer)
 }
 
 // newHandFinisher makes what removes the job directories Claude Code leaves
@@ -74,18 +79,23 @@ func newHandFinisher(cc *removalpass.ClaudeCalls, root string, waive bool) (f *r
 // no longer lists and whose job directory is still there, under the cleaned
 // path of the instance each is mapped to. claude rm has nothing to remove
 // them by, so destroy removes the directory itself: each one is shown to be
-// the session's and vetted here, and the first that fails is the error. A
-// listing or a session store that can't be read gives none, as in
-// destroySessionsByInstance.
+// the session's and vetted here, and the first that fails is the error. So is
+// a session store that can't be read (errSessionStoreUnread), since a
+// directory left behind would go unseen. A listing that can't be read gives
+// none, and removeOwningSessionsListed then leaves the directories and names
+// them; a process that uses one is still an error, since the instance goes.
 func destroyLeftSessions(ctx context.Context, f *removalpass.JobDirFinisher, instanceDirs []string, list removalpass.ClaudeSessionLister) (map[string][]removalpass.ClaudeSessionRow, error) {
 	left := map[string][]removalpass.ClaudeSessionRow{}
 	owners, err := owningClaudeMappings(f.WorkspaceRoot, instanceDirs)
-	if err != nil || len(owners) == 0 {
+	if err != nil {
+		return nil, err
+	}
+	if len(owners) == 0 {
 		return left, nil
 	}
 	rows, err := list(ctx)
 	if err != nil {
-		return left, nil
+		return left, f.CheckProcesses(ctx, owners)
 	}
 	for _, dir := range instanceDirs {
 		dir = filepath.Clean(dir)
@@ -93,8 +103,12 @@ func destroyLeftSessions(ctx context.Context, f *removalpass.JobDirFinisher, ins
 		if err != nil {
 			return nil, err
 		}
+		// The instance's registered helpers don't keep a directory, and the
+		// check reads them from the unit.
+		check := *f
+		check.Unit = removal.Unit{Name: filepath.Base(dir), InstancePath: dir}
 		for _, s := range found {
-			if _, err := f.Check(ctx, s); err != nil {
+			if _, err := check.Check(ctx, s); err != nil {
 				return nil, err
 			}
 		}
@@ -485,6 +499,11 @@ func removeOwningSessionsListed(ctx context.Context, reporter *workspace.Reporte
 				return keptRunning, settle, err
 			}
 			reporter.Log("removed the job directory Claude Code left of session %s", row.ID)
+		}
+		if removal.VetInUse(err) {
+			// A process came to use the job directory after the vet before
+			// the first removal. It may still need the instance as well.
+			return keptRunning, settle, fmt.Errorf("Claude session %s was kept: %w", row.ID, err)
 		}
 		if err != nil {
 			reporter.Warn("could not remove Claude session %s: %s; niwa cleanup %s retries the removal", row.ID, removal.ScrubEvidence(removalpass.FirstLine(out, err), 400), row.ID)

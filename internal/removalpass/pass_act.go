@@ -275,7 +275,7 @@ func (a *PassActor) Setup(ctx context.Context, instances []string) {
 			a.Policy.TrimAfter = a.Cfg.Session.Removal.TrimAfterDuration()
 		}
 		a.Policy.Processes = ListProcessesFunc(ctx, a.env)
-		a.claude = passClaudeCalls(a.env, a.JobsDir)
+		a.claude = passClaudeCalls(a.env, a.Root, a.JobsDir)
 		a.Sessions = &PassSessions{}
 	}
 	a.Policy.Processes.Attribute(a.attributed, nil)
@@ -1334,7 +1334,7 @@ func (a *PassActor) newProcesses(instanceForms []string, at string, helpers []re
 // written by niwa helper. A record that can't be read or matched is absent,
 // so its process keeps the unit.
 func (a *PassActor) unitHelpers(instancePath string) []removal.PidRecord {
-	return removal.ReadPidRecords(removal.NewLedgerStore(enginebase.HomeDir(), a.Root), instancePath)
+	return readHelpers(a.Root, instancePath)
 }
 
 // GuardLiveness is a backstop unit's liveness: gone unless either of the two

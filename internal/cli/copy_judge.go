@@ -20,7 +20,8 @@ import (
 // keptSession is a session retask or resume started beside the one it was
 // asked for (a copy, or a resumed job it can't finish re-keying), stopped and
 // then left in place: claude rm deletes a session's job directory, and that
-// directory holds work found nowhere else, or couldn't be checked for it.
+// directory holds work found nowhere else, is used by another process, or
+// couldn't be checked for one of them.
 type keptSession struct {
 	// short is the session's short id, which passed safeRetaskHandle.
 	short string
@@ -38,6 +39,12 @@ type keptSession struct {
 	// writing is set when its process may still run, and so may still write
 	// to the job directory.
 	writing bool
+	// inUse is set when another process uses the job directory: what a person
+	// does about that process, without a final period.
+	inUse string
+	// maybeInUse is set when niwa couldn't tell whether another process uses
+	// the job directory.
+	maybeInUse bool
 	// dirLeft is set when the session itself is removed and only its job
 	// directory is still there: what says so and what a person does with it,
 	// without a final period. Of the other fields only short and found are set
@@ -77,12 +84,27 @@ func uncheckedSession(ctx context.Context, short string, check removal.CheckName
 		checks: []clidoc.FailedCheck{{Check: string(check), Attempted: attempted, Reason: docReason}}}
 }
 
+// inUseSession is the session with short id short kept because err says that a
+// process uses its job directory, or that whether one does couldn't be told,
+// and nil for any other err.
+func inUseSession(ctx context.Context, short string, err error) *keptSession {
+	if !removal.VetInUse(err) {
+		return nil
+	}
+	kept := uncheckedSession(ctx, short, removal.CheckLiveness, "make sure that no process uses the job directory", err.Error())
+	kept.inUse = removal.StripControls(removal.VetRemedy(err))
+	// The vet names a way out only for a process it found.
+	kept.maybeInUse = kept.inUse == ""
+	return kept
+}
+
 // judgeExtraSession judges the job directory of s, a session stopped in the
 // instance at instanceDir, by the rule every removal uses. It returns nil when
 // claude rm may delete the directory, and the kept session when it holds
-// unsaved work or can't be checked. Call it once the session's process has
-// exited (waitExtraExited), so the session writes nothing after the check. A
-// background shell it left behind isn't waited on, and still could.
+// unsaved work, is in use or can't be checked. Call it once the session's
+// process has exited (waitExtraExited), so the session writes nothing after
+// the check. A background shell it left behind isn't waited on: one that uses
+// the directory keeps the session (inUseSession).
 //
 // An error is a job-directory vet that refused what it found, such as a
 // directory another account can write to: the removal would refuse it too, and
@@ -98,6 +120,9 @@ func judgeExtraSession(ctx context.Context, workspaceRoot, instanceDir string, s
 	}
 	// The rule reads only a directory that passed its vet.
 	if err := cc.Vet(ctx, s.SessionID, s.ID); err != nil {
+		if kept := inUseSession(ctx, s.ID, err); kept != nil {
+			return kept, nil
+		}
 		if removal.VetClass(err) == removal.KeepCouldNotCheck {
 			return uncheckedSession(ctx, s.ID, removal.CheckOutside, "check who could have written into the job directory", err.Error()), nil
 		}
@@ -267,13 +292,24 @@ func (k *keptSession) why() string {
 	if k.holdsWork() {
 		return fmt.Sprintf("removing it would delete %s, which holds work niwa didn't find anywhere else: %s", dir, found)
 	}
+	if k.inUse != "" {
+		return fmt.Sprintf("removing it would delete %s, which is still in use: %s", dir, found)
+	}
+	if k.maybeInUse {
+		return fmt.Sprintf("removing it would delete %s, which a process may still use: %s", dir, found)
+	}
 	return fmt.Sprintf("removing it would delete %s, which niwa couldn't check for unsaved work: %s", dir, found)
 }
 
 // wayOut says how to save the work and remove the session afterwards.
 func (k *keptSession) wayOut() string {
 	save := "First save"
-	if k.writing {
+	switch {
+	case k.inUse != "":
+		save = k.inUse + ". Next save"
+	case k.maybeInUse:
+		save = "First make sure that no process uses that directory. Next save"
+	case k.writing:
 		save = "First make sure its process has exited, since it could still write there. Next save"
 	}
 	return fmt.Sprintf("%s what is worth keeping there: commit and push it, or copy it somewhere else. Then a person removes the session in Claude Code (short id %s); no niwa command reaches it, since it has no session record.", save, k.short)

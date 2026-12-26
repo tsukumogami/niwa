@@ -687,7 +687,8 @@ The watcher reads, for each watched session:
   Beside it, the watcher looks at whether the session's instance directory
   still exists, without following a symlink or opening anything inside it.
 - **No process listing.** When the process listing can't be read (on a
-  host whose `PATH` hides `lsof`, say), the tree is unreadable. A session
+  Mac with no `lsof` on niwa's `PATH` or in `/usr/sbin`, say), the tree is
+  unreadable. A session
   whose instance directory is gone and which has no live row still reads
   its tree as quiet, since no process can work in a directory that doesn't
   exist, and every other check still runs: with no row and removal's gone
