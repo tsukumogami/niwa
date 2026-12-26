@@ -1404,16 +1404,27 @@ or token in it, under any key. In an `https://` address a user name alone is
 refused as well, because a token looks the same there; `ssh://git@host/` and
 `git@host:owner/repo` pass. An address in the key itself counts too; outside
 `url.*` and `remote.*` it takes a password there, so
-`credential.https://name@host.useHttpPath` passes. The message names the
+`credential.https://name@host.useHttpPath` passes. A token anywhere else in an
+address, such as `?private_token=...`, isn't found. The message names the
 repository and the key, never the login. Take the login out of the workspace
 configuration or setup script it comes from, or the next session's clone has it
 again, and out of the clone if the instance is still there. A pass stops at the
 first review it refuses for this, since the next one's clone most likely has
-the login too; staged documents still get their turn. The check doesn't read
-your global git configuration or the host's own, such as `/etc/gitconfig`. In a
-command such as `credential.helper` niwa looks only for such an address, and a
-file included under a condition (`includeIf`) is checked only while the
-condition holds.
+the login too; staged documents still get their turn. When the refused review's
+instance is kept, the message says that this head of the pull request won't be
+reviewed. Once the cause is put right, its next commit will be.
+
+Among the files of the pull request's clone, niwa leaves out a folder that only
+looks like a git directory, with a `HEAD` file beside `objects/` and `refs/`, as
+a test fixture may. Anything named `.git` there is checked, at any depth, and so
+are the submodules and linked worktrees that belong to it. In the instance's
+other repositories such a folder is checked too.
+
+The check doesn't read your global git configuration or the host's own, such as
+`/etc/gitconfig`. In a command such as `credential.helper` niwa looks only for
+such an address. A file included under a condition (`includeIf`) is checked only
+while the condition holds, because niwa reads the configuration as git gives it
+for that repository at that moment.
 
 A `CLAUDE_CODE_TMPDIR` that isn't an absolute path stops the staging of any
 session.
@@ -2060,7 +2071,9 @@ You're affected if any of these is true. Check before you upgrade:
 Before you upgrade to the release that adds the check for stored logins to that
 section, take any user name, password or token out of the `https://` repository
 addresses in your workspace configuration, or every new session whose instance
-clones such a repository is refused.
+clones such a repository is refused. Sessions staged before the upgrade are
+checked too, when one is opened, woken or sent a follow-up. Take the login out
+of their clones as well, or finish those sessions before you upgrade.
 
 The notes below are for older releases.
 
