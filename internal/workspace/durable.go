@@ -439,7 +439,13 @@ func liveDefault(cfg scanConfig, dir string, r *remoteInfo) {
 			if errors.Is(ctx.Err(), context.DeadlineExceeded) {
 				// A killed process reports only "signal: killed"; the bound
 				// is what the person can act on.
-				err = fmt.Errorf("fetching from %s timed out after %s", r.name, cfg.networkTimeout)
+				// What the fetch says about the mirror stays.
+				var noted interface{ MirrorNote() string }
+				about := ""
+				if errors.As(err, &noted) {
+					about = noted.MirrorNote()
+				}
+				err = fmt.Errorf("fetching from %s timed out after %s%s", r.name, cfg.networkTimeout, about)
 			}
 			r.refreshErr = err
 			return
@@ -618,13 +624,22 @@ func judgeTip(ctx context.Context, dir, tip, branch, upstream string, remotes []
 	}
 
 	var caveats []string
-	for _, r := range remotes {
-		if r.refreshErr != nil && r.lsErr == nil {
-			caveats = append(caveats, fmt.Sprintf("couldn't refresh %s/%s: %s", r.name, r.defaultBranch, oneLine(r.refreshErr)))
+	if why := notCompared(remotes); len(defaults) == 0 && why != "" {
+		// The count is of every commit no default branch was there to take
+		// off, so it says nothing. The kind stays: the commits are as much
+		// at risk as before.
+		if rest, ok := strings.CutPrefix(v.reason, fmt.Sprintf("%s not on %s", unlanded, where)); ok {
+			v.reason = why + rest
 		}
-	}
-	if len(defaults) == 0 {
-		caveats = append(caveats, "no remote default branch found to compare against")
+	} else {
+		for _, r := range remotes {
+			if r.refreshErr != nil && r.lsErr == nil {
+				caveats = append(caveats, fmt.Sprintf("couldn't refresh %s/%s: %s", r.name, r.defaultBranch, oneLine(r.refreshErr)))
+			}
+		}
+		if len(defaults) == 0 {
+			caveats = append(caveats, "no remote default branch found to compare against")
+		}
 	}
 	if !mergeTreeOK {
 		caveats = append(caveats, "git is older than 2.38, so a squash merge can't be recognised")
@@ -633,6 +648,18 @@ func judgeTip(ctx context.Context, dir, tip, branch, upstream string, remotes []
 		v.reason += " (" + strings.Join(caveats, "; ") + ")"
 	}
 	return v
+}
+
+// notCompared names the default branches that are there and couldn't be
+// fetched, each with why, and is "" when there is none.
+func notCompared(remotes []*remoteInfo) string {
+	var out []string
+	for _, r := range remotes {
+		if r.refreshErr != nil && r.lsErr == nil {
+			out = append(out, fmt.Sprintf("couldn't compare with %s/%s: %s", r.name, r.defaultBranch, oneLine(r.refreshErr)))
+		}
+	}
+	return strings.Join(out, "; ")
 }
 
 // liveHome is a remote branch that exists right now and contains the tip.

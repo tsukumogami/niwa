@@ -77,3 +77,43 @@ func TestDurable_FailedFetchOfDefaultBranchIsUnverifiedWithNoCount(t *testing.T)
 		requireNoCount(t, l)
 	})
 }
+
+// Commits a remote branch holds, or that were never pushed, with a default
+// branch that can't be fetched: the finding keeps the kind it has when the
+// branch can be read, says why nothing could be compared, and gives no count
+// against it. What was read from the remote itself stays.
+func TestDurable_FailedFetchOfDefaultBranchCountsNothingAgainstIt(t *testing.T) {
+	broken := WithRemoteFetch(func(context.Context, string, string, []string) (string, error) {
+		return "", errors.New("fetching from origin: fatal: unable to access")
+	})
+	for _, tc := range []struct {
+		name string
+		more bool // two commits past the pushed one
+		kind LossKind
+		want string
+	}{
+		{"on a remote branch", false, LossUnverified, "pushed to origin/feat"},
+		{"past the remote branch", true, LossUnpushedCommits, "2 commits beyond origin/feat not pushed"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newDurableFixture(t)
+			gitRun(t, f.repo, "checkout", "-q", "-b", "feat")
+			f.commit(f.repo, "f.txt", "one\n", "f1")
+			gitRun(t, f.repo, "push", "-q", "-u", "origin", "feat")
+			if tc.more {
+				f.commit(f.repo, "g.txt", "two\n", "f2")
+				f.commit(f.repo, "h.txt", "three\n", "f3")
+			}
+			requireBranchLoss(t, f.scan(WithForge(&fakeForge{})), "feat", tc.kind, "not on origin/main", tc.want)
+
+			f.pushToMainFromOther("new.txt", "theirs\n", "advance main")
+			l := requireBranchLoss(t, f.scan(WithGitCommand(plainGitCommand), broken, WithForge(&fakeForge{})), "feat", tc.kind,
+				"couldn't compare with origin/main: fetching from origin: fatal: unable to access; ", tc.want)
+			for _, bad := range []string{"not on any", "couldn't refresh", "no remote default branch"} {
+				if strings.Contains(l.Detail, bad) {
+					t.Errorf("detail %q has %q", l.Detail, bad)
+				}
+			}
+		})
+	}
+}
