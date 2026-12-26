@@ -373,17 +373,25 @@ func sameJSON(a, b any) bool {
 	return reflect.DeepEqual(out[0], out[1])
 }
 
-// CheckOwnSandboxSettings refuses a settings file of the person's own, or the
-// host's managed one, that opens the sandbox of a session's commands: it lets
-// them out, or adds a place they can write or a way they can reach something.
-// Claude Code merges these with what niwa passes, and nothing niwa passes
-// takes them back. It also adds the paths of Edit allow rules to the write
-// list and the hosts of WebFetch ones to the network's. An allowRead passes;
-// the guide says what it does. A missing file passes; one that can't be read
-// or parsed doesn't. It returns the names in the files' env, which Claude Code
-// gives every session, and no value.
-func CheckOwnSandboxSettings(files ...string) (env []string, err error) {
-	for _, path := range files {
+// CheckOwnSandboxSettings refuses a Claude Code settings file, the person's own
+// or a managed one of the host's, that loosens what niwa holds a session to.
+//
+// In any of them that's a key that lets commands out of the sandbox, or adds a
+// place they can write or a way they can reach something. Claude Code merges
+// these with what niwa passes, and nothing niwa passes takes them back. It
+// also adds the paths of Edit allow rules to the write list and the hosts of
+// WebFetch ones to the network's. An allowRead passes; the guide says what it
+// does.
+//
+// A key with one value isn't merged: niwa's wins over the person's, and a
+// managed one wins over niwa's. So a managed file is also refused for a value
+// that turns off the sandbox, niwa's hooks or its permission rules.
+//
+// A missing file passes; one that can't be read or parsed doesn't. It returns
+// the names in the files' env, which Claude Code gives every session, and no
+// value.
+func CheckOwnSandboxSettings(person string, managed ...string) (env []string, err error) {
+	for i, path := range append([]string{person}, managed...) {
 		data, err := os.ReadFile(path)
 		if errors.Is(err, fs.ErrNotExist) {
 			continue
@@ -395,20 +403,26 @@ func CheckOwnSandboxSettings(files ...string) (env []string, err error) {
 				EnableWeakerNestedSandbox    any
 				EnableWeakerNetworkIsolation any
 				AllowAppleEvents             any
+				Enabled, FailIfUnavailable   any
+				AllowUnsandboxedCommands     any
 				Filesystem                   struct{ Disabled, AllowWrite any }
 				Network                      struct {
 					AllowedDomains, AllowUnixSockets, AllowAllUnixSockets any
 					AllowLocalBinding, AllowMachLookup                    any
-					HTTPProxyPort, SocksProxyPort                         any
+					HTTPProxyPort, SocksProxyPort, StrictAllowlist        any
 				}
 			}
-			Permissions struct {
+			DisableAllHooks                 any
+			AllowManagedHooksOnly           any
+			AllowManagedPermissionRulesOnly any
+			StrictPluginOnlyCustomization   any
+			Permissions                     struct {
 				Allow                 []string
 				AdditionalDirectories any
 			}
 		}
 		if err != nil || json.Unmarshal(data, &doc) != nil {
-			return nil, fmt.Errorf("%s can't be read, so niwa can't tell whether it lets commands out of the sandbox", path)
+			return nil, fmt.Errorf("%s can't be read, so niwa can't tell whether it loosens what niwa holds a session to", path)
 		}
 		var keys []string
 		for _, k := range []struct {
@@ -437,12 +451,40 @@ func CheckOwnSandboxSettings(files ...string) (env []string, err error) {
 				keys = append(keys, k.name)
 			}
 		}
+		for _, k := range []struct {
+			name string
+			v    any
+			safe bool
+		}{
+			{"sandbox.enabled", doc.Sandbox.Enabled, true},
+			{"sandbox.failIfUnavailable", doc.Sandbox.FailIfUnavailable, true},
+			{"sandbox.allowUnsandboxedCommands", doc.Sandbox.AllowUnsandboxedCommands, false},
+			{"sandbox.network.strictAllowlist", doc.Sandbox.Network.StrictAllowlist, true},
+			{"disableAllHooks", doc.DisableAllHooks, false},
+			{"allowManagedHooksOnly", doc.AllowManagedHooksOnly, false},
+			{"allowManagedPermissionRulesOnly", doc.AllowManagedPermissionRulesOnly, false},
+			{"strictPluginOnlyCustomization", pluginHooksOnly(doc.StrictPluginOnlyCustomization), false},
+		} {
+			if i > 0 && k.v != nil && k.v != k.safe {
+				keys = append(keys, k.name)
+			}
+		}
 		if len(keys) > 0 {
-			return nil, fmt.Errorf("%s sets %s, which Claude Code applies to every session on this machine: a sandboxed review can't start with it, since it opens the sandbox to commands. Take it out of that file, then run the command again", path, strings.Join(keys, ", "))
+			return nil, fmt.Errorf("%s sets %s, which Claude Code applies to every session on this machine: a sandboxed review can't start with it, since it loosens what niwa holds the session to. Take it out of that file, then run the command again", path, strings.Join(keys, ", "))
 		}
 		env = slices.AppendSeq(env, maps.Keys(doc.Env))
 	}
 	return env, nil
+}
+
+// pluginHooksOnly reports whether a strictPluginOnlyCustomization value keeps
+// Claude Code to the hooks of plugins and managed settings: true does, and so
+// does a list that names hooks. A value of another form counts too.
+func pluginHooksOnly(v any) bool {
+	if list, ok := v.([]any); ok {
+		return slices.Contains(list, any("hooks"))
+	}
+	return v != nil && v != false
 }
 
 // hasRule reports whether a permission rule starts with prefix.

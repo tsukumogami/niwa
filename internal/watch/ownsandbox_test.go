@@ -76,6 +76,48 @@ func TestCheckOwnSandboxSettings(t *testing.T) {
 			}
 		})
 	}
+	// These win over niwa's own from a managed file only, so in the person's
+	// they pass. What repeats niwa's value, or only closes, passes everywhere.
+	for name, tc := range map[string]struct {
+		body string
+		want string // of a managed file; "" when it passes
+	}{
+		"sandbox off":              {`{"sandbox":{"enabled":false}}`, "sandbox.enabled"},
+		"no sandbox needed":        {`{"sandbox":{"failIfUnavailable":false}}`, "sandbox.failIfUnavailable"},
+		"commands outside it":      {`{"sandbox":{"allowUnsandboxedCommands":true}}`, "sandbox.allowUnsandboxedCommands"},
+		"hosts asked about":        {`{"sandbox":{"network":{"strictAllowlist":false}}}`, "sandbox.network.strictAllowlist"},
+		"no hooks":                 {`{"disableAllHooks":true}`, "disableAllHooks"},
+		"managed hooks only":       {`{"allowManagedHooksOnly":true}`, "allowManagedHooksOnly"},
+		"managed rules only":       {`{"allowManagedPermissionRulesOnly":true}`, "allowManagedPermissionRulesOnly"},
+		"plugins' own":             {`{"strictPluginOnlyCustomization":true}`, "strictPluginOnlyCustomization"},
+		"plugins' hooks":           {`{"strictPluginOnlyCustomization":["skills","hooks"]}`, "strictPluginOnlyCustomization"},
+		"plugins' skills":          {`{"strictPluginOnlyCustomization":["skills"]}`, ""},
+		"an odd value":             {`{"sandbox":{"enabled":"` + canary + `"}}`, "sandbox.enabled"},
+		"an odd plugin value":      {`{"strictPluginOnlyCustomization":"` + canary + `"}`, "strictPluginOnlyCustomization"},
+		"niwa's values":            {`{"disableAllHooks":false,"allowManagedHooksOnly":false,"allowManagedPermissionRulesOnly":false,"strictPluginOnlyCustomization":false,"sandbox":{"enabled":true,"failIfUnavailable":true,"allowUnsandboxedCommands":false,"network":{"strictAllowlist":true}}}`, ""},
+		"null values":              {`{"disableAllHooks":null,"sandbox":{"enabled":null,"network":{"strictAllowlist":null}}}`, ""},
+		"the managed lists' locks": {`{"sandbox":{"network":{"allowManagedDomainsOnly":true},"filesystem":{"allowManagedReadPathsOnly":true}}}`, ""},
+	} {
+		t.Run("managed only/"+name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "settings.json")
+			if err := os.WriteFile(path, []byte(tc.body), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := CheckOwnSandboxSettings(path); err != nil {
+				t.Errorf("in the person's file: err = %v, want none", err)
+			}
+			_, err := CheckOwnSandboxSettings(filepath.Join(t.TempDir(), "none.json"), path)
+			if tc.want == "" {
+				if err != nil {
+					t.Errorf("in a managed file: err = %v, want none", err)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), path+" sets "+tc.want+",") || strings.Contains(err.Error(), canary) {
+				t.Errorf("in a managed file: err = %v, want it to name the file and %s, and no value", err, tc.want)
+			}
+		})
+	}
 	// There, and not a file that can be read.
 	if _, err := CheckOwnSandboxSettings(t.TempDir()); err == nil {
 		t.Error("a folder in the file's place passed")

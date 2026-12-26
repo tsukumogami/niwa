@@ -105,8 +105,9 @@ const (
 	//     runs without it until then.
 	//   - A disableAllHooks setting turns it off, along with every other review
 	//     hook. ApplyReviewSettings refuses one in the instance's settings.json or
-	//     settings.local.json; one in a settings source outside the instance (the
-	//     user's own, say) isn't checked.
+	//     settings.local.json, and the false in the launch settings wins over the
+	//     user's own. One in the host's managed settings stops every session
+	//     (CheckOwnSandboxSettings).
 	sessionReachDenyMatcher = "SendMessage|SendFile|RemoteTrigger|ListAgents"
 	// sessionCommandDenyMatcher matches Bash so the session-command deny can refuse
 	// a review Bash command that runs niwa's or Claude Code's session commands

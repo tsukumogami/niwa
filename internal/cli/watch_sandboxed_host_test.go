@@ -81,6 +81,15 @@ func TestCheckSandboxedHost(t *testing.T) {
 			writeTestFile(t, path, ownSettingsBad)
 			return path
 		}, "sandbox.excludedCommands"},
+		"a managed drop-in that turns hooks off": {good, nil, func(t *testing.T, _, managed string) string {
+			path := filepath.Join(managed, "managed-settings.d", "10-x.json")
+			writeTestFile(t, path, `{"disableAllHooks":true}`)
+			return path
+		}, "disableAllHooks"},
+		"the home's settings with the sandbox off": {good, nil, func(t *testing.T, home, _ string) string {
+			writeTestFile(t, filepath.Join(home, ".claude", "settings.json"), `{"sandbox":{"enabled":false},"disableAllHooks":true}`)
+			return ""
+		}, ""},
 		"managed drop-ins that can't be listed": {good, nil, func(t *testing.T, _, managed string) string {
 			path := filepath.Join(managed, "managed-settings.d")
 			writeTestFile(t, path, "")

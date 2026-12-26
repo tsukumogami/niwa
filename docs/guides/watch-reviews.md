@@ -1376,6 +1376,15 @@ change, when:
   - `additionalDirectories` in `permissions`, and `Edit(...)` and
     `WebFetch(...)` rules in `permissions.allow`, whose folders and hosts
     Claude Code adds to the sandbox's;
+- the host's managed settings turn off the sandbox, niwa's hooks or its
+  permission rules. A managed value wins over niwa's; one in your own settings
+  doesn't, so there these keys don't matter:
+  - `sandbox.enabled`, `sandbox.failIfUnavailable` or
+    `sandbox.network.strictAllowlist` set to `false`;
+  - `sandbox.allowUnsandboxedCommands`, `disableAllHooks`,
+    `allowManagedHooksOnly` or `allowManagedPermissionRulesOnly` set to `true`;
+    or
+  - `strictPluginOnlyCustomization` set to `true`, or to a list with `hooks`;
 - one of those files can't be read, or `CLAUDE_CONFIG_DIR` isn't an absolute
   path;
 - Claude Code is older than 2.1.290, or its version can't be read; or
@@ -2009,8 +2018,9 @@ You're affected if any of these is true. Check before you upgrade:
 - Your `~/.claude/settings.json`, or the host's managed settings, open the
   sandbox, with `sandbox.excludedCommands`, `sandbox.filesystem.allowWrite`,
   `sandbox.network.allowedDomains` or an `Edit(...)` or `WebFetch(...)` allow
-  rule, for example. [What a session can read](#what-a-session-can-read) lists
-  the keys. Take each one out, or passes stage nothing.
+  rule, for example, or the managed settings turn the sandbox or hooks off.
+  [What a session can read](#what-a-session-can-read) lists the keys. Take each
+  one out, or passes stage nothing.
 - A setup script writes a `.claude/settings.json` or
   `.claude/settings.local.json` with an `env` into an instance. Take the entry
   out of the script, or the staging stops and names it.
