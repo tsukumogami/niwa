@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/sessionlist"
 	"github.com/tsukumogami/niwa/internal/watch"
@@ -167,7 +168,7 @@ func TestRemovalGate_NothingDeclaredStartsNoProcess(t *testing.T) {
 }
 
 // TestRemovalGate_FixedEnvironment: the command sees exactly PATH, HOME,
-// NIWA_REMOVE_PATH, NIWA_REMOVE_STEP, NIWA_SESSION_IDS,
+// NIWA_REMOVE_PATH, NIWA_REMOVE_STEP, NIWA_SESSION_IDS, NIWA_VERSION,
 // NIWA_REMOVE_SESSIONS_ENDED and the declared names
 // that are set, runs from the workspace root, and reads end of file on stdin.
 func TestRemovalGate_FixedEnvironment(t *testing.T) {
@@ -182,6 +183,7 @@ env = ["LISTED_MARK", "UNSET_LISTED_MARK"]`, envOut, cwdOut, stdinOut))
 	t.Setenv("UNSET_LISTED_MARK", "")
 	os.Unsetenv("UNSET_LISTED_MARK")
 	t.Setenv("UNRELATED_MARK", "unrelated-fake")
+	t.Setenv("NIWA_VERSION", "9.9.9") // niwa's own version replaces it
 
 	inst := reapableInstance(t, root, "test-ws-env", reapDeadSessionID)
 	mapEphemeral(t, root, reapLiveSessionID, inst, true) // a second mapping to the same instance
@@ -215,6 +217,7 @@ env = ["LISTED_MARK", "UNSET_LISTED_MARK"]`, envOut, cwdOut, stdinOut))
 		"HOME":             os.Getenv("HOME"),
 		"NIWA_REMOVE_PATH": inst,
 		"NIWA_REMOVE_STEP": "reap",
+		"NIWA_VERSION":     enginebase.Version(),
 		"LISTED_MARK":      "listed-fake",
 		// Both mapped sessions read gone, so the reap says they ended.
 		"NIWA_REMOVE_SESSIONS_ENDED": "1",

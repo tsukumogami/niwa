@@ -2885,6 +2885,13 @@ group, with stdin at `/dev/null` and this environment and nothing else:
   keep", unless it has a reason of its own to keep the instance. A command
   that refuses every id it doesn't know keeps such a session from ever being
   cleaned up;
+- `NIWA_VERSION`, the version of the niwa that asks, such as `0.72.0`. niwa sets
+  the value itself, before any name from `env`, and `env` can't list it. It does
+  so from 0.72.0 on. An older niwa sets nothing, so a command that depends on a
+  version should read a missing value as a niwa that's too old and refuse the
+  removal. See
+  [Which niwa is asking](over-command.md#which-niwa-is-asking) for the forms the
+  value takes;
 - `NIWA_REMOVE_SESSIONS_ENDED`, `1` when the sessions mapped to the path have
   ended, and empty otherwise. What counts depends on who asked:
   - The automatic reap sets it only when every mapped session is gone. A unit
