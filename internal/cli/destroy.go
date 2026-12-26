@@ -214,13 +214,13 @@ non-zero for it. It lists every reason, removes nothing and exits non-zero.
 anyway, leaving a running session in place. --workspace refuses as a whole
 when any instance is still needed.
 
-While another niwa command (a resume, a reap or another destroy) is acting on
-an instance, destroy keeps it, names that command and exits non-zero without
-waiting. --force does not override another niwa command holding the
-instance's lock. --workspace refuses as a whole when any instance's lock is
-held, and when an instance it didn't check appears in the workspace while it
-runs (a resume restoring one, say): it removes only the instances it checked
-and keeps the workspace root while any other is in it.
+While another command or program (a resume, a reap or another destroy, say) is
+acting on an instance, destroy keeps it, names the holder when it can and exits
+non-zero without waiting. --force does not override another command or program
+holding the instance's lock. --workspace refuses as a whole when any instance's
+lock is held, and when an instance it didn't check appears in the workspace
+while it runs (a resume restoring one, say): it removes only the instances it
+checked and keeps the workspace root while any other is in it.
 
 When the workspace declares [session.on_reap], its command runs from the
 workspace root once for each session destroy removes or finds already gone,

@@ -103,7 +103,7 @@ var watchCoreDeferReasons = map[string]string{
 	retaskOptionsDrift:      "the options saved with the review session can't be read after the stop",
 	retaskStraySession:      "another session is rooted in the review instance",
 	retaskOpenElsewhere:     "another program has the review session open; closing it there frees it",
-	retaskConcurrency:       "another niwa command is acting on the review instance",
+	retaskConcurrency:       "another command or program is acting on the review instance",
 	retaskAgentUnsupported:  "the review session's agent can't be woken in place",
 	retaskBuildForks: fmt.Sprintf("the installed Claude Code is older than %d.%d.%d, whose wake starts a copy of the session instead of continuing it",
 		retaskMinClaudeVersion[0], retaskMinClaudeVersion[1], retaskMinClaudeVersion[2]),

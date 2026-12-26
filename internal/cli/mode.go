@@ -37,15 +37,17 @@ func newModeCmd() *cobra.Command {
 	group := &cobra.Command{
 		Use:   "mode",
 		Short: "Record whether a person is expected in a dispatched session",
-		Long: `Record a dispatched session's current mode: interactive, when a person is
-expected in it, or auto, when it runs without one.
+		Long: `Record a dispatched session's mode: interactive, when a person is expected in
+it, or auto, when it runs without one.
 
 A session starts in the mode niwa dispatch gave it, the value of
 NIWA_DISPATCH_MODE. niwa mode set changes the recorded mode afterwards without
 touching the launch record, the settings Claude Code saved with the session or
 that variable, so niwa retask and niwa resume treat the session as before.
-niwa sessions <target> shows the mode now in force. Nothing in niwa acts on the
-mode: it is a recorded fact for people and the programs that read it.`,
+niwa sessions <target> shows the recorded mode. The mode has effects: niwa reap
+keeps the instance of a session set to interactive, and the session watcher
+leaves such a session alone. A mode command the workspace configures can answer
+in place of the recorded mode.`,
 		Args: cobra.NoArgs,
 	}
 	group.AddCommand(newModeSetCmd())
@@ -84,7 +86,8 @@ place neither as a person nor as an agent with caller-unplaced.
 A switch to the mode already in force changes nothing and reports changed
 false, keeping who set it and when. The mode is kept in the session's state
 record in the launch store, 0600 in a 0700 directory; a record niwa can't read
-is set aside as <id>.json.unreadable and replaced. The read and the write
+is set aside as <id>.json.unreadable and replaced, except one of a newer
+schema, which is left alone and refused. The read and the write
 happen under the record's lock, and a lock not taken within five seconds is
 refused with concurrency. The session isn't woken and nothing is added to its
 transcript.

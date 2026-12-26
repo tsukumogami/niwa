@@ -40,21 +40,21 @@ leave every other repository as it is.
 <instance> is the instance's name and <repo> a repository the workspace
 configuration lists. The workspace is the one --workspace names, by its root
 path or its registry name, or without it the one the working directory is in.
-The retry takes the instance's lock, so it refuses while another niwa command
-holds the instance. It refuses a configuration entry niwa workspace make
-would never have written (a name or group that breaks the name grammar, or a
-URL make refuses), a repository that is already cloned, one whose group
-directory or directory is a symlink, and one whose directory holds anything:
-it clones only into a missing or empty directory, and when that clone fails
-it removes what the attempt left there. When a step after the clone fails, the
+The retry takes the instance's lock, so it refuses while another command or
+program holds the instance. It refuses a configuration entry niwa workspace
+make would never have written (a name or group that breaks the name grammar, or
+a URL make refuses), a repository that is already cloned, one whose group
+directory or directory is a symlink, and one whose directory holds anything: it
+clones only into a missing or empty directory, and when that clone fails it
+removes what the attempt left there. When a step after the clone fails, the
 retry takes back what niwa's own steps wrote outside the repository
 directories, removes the clone when it made the directory, and leaves the
 repository recorded as not cloned. Whatever else changed outside the repository
 directories during the run stays as it is, and standard error names it: the
 first twenty paths and a count of the rest. Two failures take nothing back when
-no other step fails: delivering niwa's own plugin or its launch plugin list, and
-saving the instance's state. Add no files to the repository's directory until
-the retry has finished: they can be removed with its own.
+no other step fails: delivering niwa's own plugin or its launch plugin list,
+and saving the instance's state. Add no files to the repository's directory
+until the retry has finished: they can be removed with its own.
 
 The retry writes no Claude Code trust and approves no MCP server, for the
 retried repository or any other, and runs no git command in another
