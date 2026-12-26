@@ -128,6 +128,12 @@ var printScrubAllow = []printAllow{
 		why:  "onReapFailedNext builds it from niwa's own words and two counts niwa keeps",
 	},
 	{
+		file: "removalpass/on_reap.go", fn: "OnReapStep.warnWhole", what: "why the command has no settings",
+		args: []string{"reason"},
+		why: "chooseSettings builds it from niwa's own words, layer words and the names of the env list, " +
+			"which config load checked against the name pattern; it holds no value",
+	},
+	{
 		file: "removalpass/on_reap.go", fn: "OnReapStep.Run", what: "the secrets warning line",
 		args: []string{"line"},
 		why: "stepSecrets.get builds it from niwa's own words and the missing names, which config load checked " +

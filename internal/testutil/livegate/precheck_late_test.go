@@ -47,7 +47,7 @@ func TestPrecheckWaitsForALateCount(t *testing.T) {
 		Env: Env{"GORACE": "atexit_sleep_ms=0"}}
 	target := listenLate(t, time.Second)
 	r.Precheck(target)
-	if n := target.Accepts(); n != 0 {
-		t.Fatalf("accepts after the precheck = %d, want the count reset to 0", n)
+	if n, err := target.SettledAccepts(); n != 0 || err != nil {
+		t.Fatalf("accepts after the precheck = %d, %v, want the count reset to 0", n, err)
 	}
 }

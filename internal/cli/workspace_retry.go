@@ -11,13 +11,13 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/BurntSushi/toml"
 	"github.com/spf13/cobra"
 
 	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/github"
+	"github.com/tsukumogami/niwa/internal/tomlread"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -400,7 +400,7 @@ func retryEntries(configPath string, cfg *config.WorkspaceConfig) []retryEntry {
 	var names []string
 	seen := map[string]bool{}
 	var raw map[string]any
-	if md, err := toml.DecodeFile(configPath, &raw); err == nil {
+	if md, err := tomlread.DecodeFile(configPath, &raw); err == nil {
 		for _, key := range md.Keys() {
 			if len(key) != 2 || key[0] != "repos" {
 				continue

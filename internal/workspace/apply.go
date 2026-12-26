@@ -28,6 +28,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/pluginrecord"
 	"github.com/tsukumogami/niwa/internal/scrub"
 	"github.com/tsukumogami/niwa/internal/secret"
+	"github.com/tsukumogami/niwa/internal/tomlread"
 	"github.com/tsukumogami/niwa/internal/vault"
 	"github.com/tsukumogami/niwa/internal/vault/resolve"
 	"github.com/tsukumogami/niwa/internal/vault/store"
@@ -1435,9 +1436,9 @@ func (a *Applier) runPipeline(ctx context.Context, cfg *config.WorkspaceConfig, 
 
 		// Step 0.3b: parse the (possibly just-refreshed) niwa.toml.
 		overridePath := filepath.Join(a.GlobalConfigDir, GlobalConfigOverrideFile)
-		data, readErr := os.ReadFile(overridePath)
+		data, readErr := tomlread.ReadFile(overridePath)
 		if readErr == nil {
-			parsed, parseErr := config.ParseGlobalConfigOverride(data)
+			parsed, parseErr := config.ParseGlobalConfigOverrideFrom(overridePath, data)
 			if parseErr != nil {
 				return nil, fmt.Errorf("parsing global config override: %w", parseErr)
 			}
