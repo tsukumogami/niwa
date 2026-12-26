@@ -253,6 +253,25 @@ func TestCheckStoredLogins_ReviewClone(t *testing.T) {
 			gitRun(t, f.instance, "init", "-q", "--separate-git-dir", filepath.Join(clone, "store"), second)
 			gitRun(t, second, "config", "remote.origin.url", pair)
 		}, "pr-clone/a/b/second "},
+		"a submodule in a folder a .git file names": {func(t *testing.T, f fixture, clone string) {
+			store := filepath.Join(clone, "store")
+			gitRun(t, f.instance, "init", "-q", "--separate-git-dir", store, filepath.Join(clone, "second"))
+			module := filepath.Join(store, "modules", "lib")
+			gitRun(t, f.instance, "init", "-q", "--bare", module)
+			gitRun(t, module, "config", "remote.origin.url", pair)
+		}, "pr-clone/store/modules/lib "},
+		"a linked worktree of a bare repository": {func(t *testing.T, f fixture, clone string) {
+			bare, tree := filepath.Join(clone, "bare"), filepath.Join(clone, "tree")
+			gitRun(t, clone, "commit", "-q", "--allow-empty", "-m", "one")
+			gitRun(t, f.instance, "init", "-q", "--bare", bare)
+			gitRun(t, clone, "push", "-q", bare, "HEAD:refs/heads/main")
+			gitRun(t, bare, "worktree", "add", "-q", tree, "main")
+			if err := CheckStoredLogins(context.Background(), f.instance, "pr-clone", f.home, os.Getenv("PATH")); err != nil {
+				t.Errorf("refused before it holds a login: %v", err)
+			}
+			gitRun(t, bare, "config", "extensions.worktreeConfig", "true")
+			gitRun(t, tree, "config", "--worktree", "http.extraHeader", "X-Key: "+madeUpLogin)
+		}, "pr-clone/tree "},
 		"a second clone inside a fixture": {func(t *testing.T, f fixture, clone string) {
 			bare := filepath.Join(clone, "testdata", "bare")
 			fixtureAt(t, bare, "")

@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 )
 
@@ -623,6 +624,36 @@ func resolveFrom(dir, p string) string {
 	return filepath.Clean(p)
 }
 
+// scanNamed records and scans the git directories in namedOnly that the walk
+// went past and a .git file names, as the walk does with one anywhere else. The
+// outermost goes first, so one under another's modules/ is recorded once. With
+// no namedOnly the walk went past none.
+func (w *walker) scanNamed() {
+	if w.namedOnly == "" {
+		return
+	}
+	top, ok := w.f.instanceRel(w.namedOnly)
+	if !ok {
+		return
+	}
+	var dirs []string
+	for _, s := range w.sightings {
+		if rel, ok := w.f.instanceRel(s.common); ok && within(rel, top) && isGitDir(s.common) {
+			dirs = append(dirs, s.common)
+		}
+	}
+	slices.SortStableFunc(dirs, func(a, b string) int { return len(a) - len(b) })
+	for _, dir := range dirs {
+		info, err := os.Lstat(dir)
+		if err != nil {
+			continue // resolve says that it isn't there
+		}
+		if !slices.ContainsFunc(w.f.repos, func(r foundRepo) bool { return r.gitInfo != nil && os.SameFile(r.gitInfo, info) }) {
+			w.addGitDir(dir, "", info, true)
+		}
+	}
+}
+
 // resolve matches every .git file the walk read with the git directory it
 // names. A git directory a .git file names is judged with that work tree;
 // a linked worktree's admin directory is judged with its work tree and
@@ -630,6 +661,7 @@ func resolveFrom(dir, p string) string {
 // directory no .git file reached is a worktree outside the instance,
 // unless its working tree is gone, when it is judged on its own.
 func (w *walker) resolve() {
+	w.scanNamed()
 	for _, s := range w.sightings {
 		info, err := os.Lstat(s.target)
 		if err != nil {
