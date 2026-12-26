@@ -5,12 +5,14 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -322,6 +324,142 @@ func TestRunWatchOnce_GoesOnPastAReviewsFiles(t *testing.T) {
 			e.pass(t)
 			if len(clones) != 2 {
 				t.Errorf("%d fetches after a second pass, want 2", len(clones))
+			}
+		})
+	}
+}
+
+// twoReviewPasses is a pass fixture with a staged review of #7. Once second is
+// set, GitHub lists #8 as well.
+func twoReviewPasses(t *testing.T) (p *watchPassFixture, second *atomic.Bool) {
+	t.Helper()
+	p, second = newWatchPassFixture(t, nil), &atomic.Bool{}
+	serve := p.serveGitHub(t)
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.github = func(w http.ResponseWriter, r *http.Request) {
+		repoURL := p.ghURL + "/repos/acme/widget"
+		switch {
+		case r.URL.Path == "/search/issues" && second.Load():
+			w.Header().Set("Content-Type", "application/json")
+			fmt.Fprintf(w, `{"total_count":2,"items":[{"number":7,"html_url":%q,"created_at":"2026-01-01T00:00:00Z","repository_url":%q,"pull_request":{"url":%q}},{"number":8,"html_url":"https://github.com/acme/widget/pull/8","created_at":"2026-01-02T00:00:00Z","repository_url":%q,"pull_request":{"url":%q}}]}`,
+				watchCharPRURL, repoURL, repoURL+"/pulls/7", repoURL, repoURL+"/pulls/8")
+		case r.URL.Path == "/repos/acme/widget/pulls/8":
+			w.Header().Set("Content-Type", "application/json")
+			fmt.Fprintf(w, `{"state":"open","head":{"sha":%q,"repo":{"clone_url":%q}}}`, capPassHead(8), watchCharCloneURL)
+		default:
+			serve(w, r)
+		}
+	}
+	return p, second
+}
+
+// A staged review isn't woken at a head whose files can't all be checked, and
+// the next review still gets its turn. The head isn't recorded as handled. A
+// fetch that fails with those files still there wakes nothing either. Once a
+// fetch has replaced them, the review is continued.
+func TestRunWatchOnce_ContinuesAReviewOnceItsFilesCanBeChecked(t *testing.T) {
+	p, second := twoReviewPasses(t)
+	clone := filepath.Join(p.inst, watch.DefaultCloneRelDir)
+	fetches := 0
+	fetch := func() error { deepFetch(t, clone); return nil }
+	fetchPRHeadFunc = func(_ context.Context, _, _, checkoutDir, _ string) error { // installWatchCharFakes restores the original
+		if checkoutDir != clone {
+			fakePRClone(t, checkoutDir)
+			return nil
+		}
+		fetches++
+		return fetch()
+	}
+	// check is what a pass must leave: how often the staged review was
+	// fetched, its one stop, its wakes and its handled head.
+	check := func(pass string, wantFetches, wantWakes int, wantHead string) {
+		t.Helper()
+		stops, wakes := p.counts(t)
+		if got := p.handledHead(t); fetches != wantFetches || stops != 1 || wakes != wantWakes || got != wantHead {
+			t.Errorf("%s: %d fetches, %d stops, %d wakes, handled at %q, want %d, 1, %d and %q",
+				pass, fetches, stops, wakes, got, wantFetches, wantWakes, wantHead)
+		}
+	}
+	refused := func(pass string) string {
+		t.Helper()
+		out, err := p.pass(t)
+		if err != nil {
+			t.Fatalf("%s: %v\n%s", pass, err, out)
+		}
+		line := assertDeferLine(t, out, watchDeferReviewSettings)
+		if want := "something among the files of the pull request's clone can't be read"; !strings.Contains(line, want) {
+			t.Errorf("%s doesn't say %q: %s", pass, want, line)
+		}
+		return out
+	}
+
+	p.setHead(watchCharHeadSHA)
+	refused("the first pass")
+	check("the first pass", 1, 0, watchCharOldSHA)
+
+	second.Store(true)
+	out := refused("a pass at the same head")
+	check("a pass at the same head", 2, 0, watchCharOldSHA)
+	if p.provisions != 1 || len(p.fakes.launches) != 1 {
+		t.Errorf("%d instances and %d launches, want the next review staged\n%s", p.provisions, len(p.fakes.launches), out)
+	}
+
+	p.setHead(watchPassHeadB)
+	fetch = func() error { return errors.New("planted fetch failure") }
+	if out, err := p.pass(t); err == nil || !strings.Contains(err.Error(), "planted fetch failure") {
+		t.Errorf("a pass whose fetch fails: %v\n%s", err, out)
+	}
+	check("a pass whose fetch fails", 3, 0, watchCharOldSHA)
+
+	fetch = func() error {
+		if err := os.RemoveAll(clone); err != nil {
+			t.Fatal(err)
+		}
+		fakePRClone(t, clone)
+		return nil
+	}
+	if out, err := p.pass(t); err != nil || !strings.Contains(out, "niwa watch: continued review for acme/widget#7") {
+		t.Errorf("a pass at a head that can be checked: %v\n%s", err, out)
+	}
+	check("a pass at a head that can be checked", 4, 1, watchPassHeadB)
+}
+
+// Files that can't be checked in a staged review's clone let nothing else
+// through: a login in the clone's own .git, and a settings entry the session
+// may not have, still refuse before the stop and the fetch.
+func TestRunWatchOnce_RefusesAStagedReviewBeforeTheFetch(t *testing.T) {
+	for name, c := range map[string]struct {
+		put  func(t *testing.T, inst string)
+		want string
+	}{
+		"a login in the clone's own .git": {
+			func(t *testing.T, inst string) { storeLogin(t, filepath.Join(inst, watch.DefaultCloneRelDir)) },
+			watch.DefaultCloneRelDir + ` holds a login under "remote.origin.url"`,
+		},
+		"a settings entry": {
+			func(t *testing.T, inst string) {
+				writeTestFile(t, filepath.Join(inst, "public", "lib", ".claude", "settings.json"), `{"env":{"EXAMPLE_API_TOKEN":"made-up"}}`)
+			},
+			"settings env entries the review session may not have",
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			p, _ := twoReviewPasses(t)
+			deepFetch(t, filepath.Join(p.inst, watch.DefaultCloneRelDir))
+			c.put(t, p.inst)
+			fetches := 0
+			fetchPRHeadFunc = func(context.Context, string, string, string, string) error { fetches++; return nil } // installWatchCharFakes restores the original
+			p.setHead(watchCharHeadSHA)
+			out, err := p.pass(t)
+			if err != nil {
+				t.Fatalf("the pass: %v\n%s", err, out)
+			}
+			if line := assertDeferLine(t, out, watchDeferReviewSettings); !strings.Contains(line, c.want) || strings.Contains(line, madeUpStoredLogin) {
+				t.Errorf("want a refusal saying %q and no login: %s", c.want, line)
+			}
+			if stops, wakes := p.counts(t); fetches != 0 || stops != 0 || wakes != 0 {
+				t.Errorf("%d fetches, %d stops and %d wakes, want none", fetches, stops, wakes)
 			}
 		})
 	}
