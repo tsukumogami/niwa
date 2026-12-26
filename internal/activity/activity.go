@@ -335,8 +335,8 @@ func scanAt(path string, maxBytes int64, now time.Time) (Result, error) {
 				possible(Possible{At: at, Turn: -1, Command: true, Opening: command == typedCommand && res.Whole && !begun})
 			}
 			// opens says that a prompt with no label here would be the first one
-			// found before the first labelled turn of a transcript read from its
-			// start, and unlabelled that this entry is a prompt with no label. An
+			// found before the first human-labelled turn of a transcript read from
+			// its start, and unlabelled that this entry is a prompt with no label. An
 			// entry that isn't a command is decoded once more to look for the
 			// marks, so unlabelled is worked out only where the answer still
 			// changes something, and is false everywhere else.
@@ -888,8 +888,8 @@ func latestAnswer(res Result, now time.Time) (time.Time, bool) {
 // opening one even after a prompt with no label (Result.OpenedUnlabelled).
 // The label is the same on a dispatch prompt and on a person's message, so each
 // takes the side it needs. Resolve's mistake there keeps a session longer, holds
-// its wake up to 15 minutes, starts its wake count again and has the watcher leave
-// it alone. This one's would let a program's prompt pass for a person's word.
+// its wake up to 15 minutes and has the watcher leave it alone for up to 30. This
+// one's would let a program's prompt pass for a person's word.
 // The cost is that a person's first message after such a prompt isn't taken for
 // theirs, so a hold or an interactive mode an agent set in that turn doesn't
 // read as one a person asked for.
