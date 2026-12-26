@@ -2194,8 +2194,9 @@ Bash gets past it.
   there and the files they link to, and git's libexec directory.** niwa
   starts `git`, `claude`, `gh` and, on macOS, `lsof` by the first match on that
   `PATH` (when no `lsof` is there, the one in `/usr/sbin`), and git in turn
-  finds `ssh` and any `git-credential-*` helper through it. git also runs programs from its libexec directory, the exec
-  path compiled into it, which usually isn't on `PATH`: `git-remote-https`
+  finds `ssh` and any `git-credential-*` helper through it. git also runs
+  programs from its libexec directory, the exec path compiled into it, which
+  usually isn't on `PATH`: `git-remote-https`
   and the other transport helpers the proof-remote calls use, and the
   credential helpers git ships. niwa starts a program by its path in the
   `PATH` directory, so when that path is a link, the file it resolves to is
@@ -3575,8 +3576,10 @@ stand.
 
 The `[session.on_reap]` and `[session.before_remove]` commands search for
 programs on the same filtered `PATH` the removal pass starts git, ssh,
-`claude`, `gh` and `lsof` from, computed for the same workspace root. niwa takes
-its own `PATH` and drops every empty or relative entry, every entry that
+`claude`, `gh` and `lsof` from, computed for the same workspace root. (On macOS
+the pass also finds `lsof` in `/usr/sbin` when that `PATH` has none; the
+commands' `PATH` doesn't gain that directory.) niwa takes its own `PATH` and
+drops every empty or relative entry, every entry that
 doesn't resolve, every entry whose directory anyone can write (the sticky
 bit, as on `/tmp`, doesn't keep one, since anyone can still add a new
 program there), and every entry that resolves, through symbolic links,
