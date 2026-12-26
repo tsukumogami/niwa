@@ -714,3 +714,60 @@ func TestWorkspaceRetryWaitsForAHeldLockThenRefuses(t *testing.T) {
 		t.Errorf("the refused retry changed the instance's state (%v)", err)
 	}
 }
+
+// A retry doesn't refresh the snapshot, so a marker that can't be read reaches
+// its check for plaintext secrets. The retry stops there, before the clone,
+// and its message names no flag, since the command takes none. Once the value
+// is a vault reference, the same retry runs to its end.
+func TestWorkspaceRetryStopsForPlaintextBesideAnUnreadableMarker(t *testing.T) {
+	const configValue, markerValue = "config-value-0451", "marker-value-0451"
+	folder, fixture, absent := madeForRetry(t, "missing")
+	bareCloneFor(t, fixture, absent["missing"])
+	withFakeVaultBackendForCLI(t)
+	niwaDir := filepath.Join(folder, workspace.StateDir)
+	marker := filepath.Join(niwaDir, workspace.ProvenanceFile)
+	markerText := "owner = " + markerValue + "\n"
+	if err := os.WriteFile(marker, []byte(markerText), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	configPath := filepath.Join(niwaDir, workspace.WorkspaceConfigFile)
+	made, err := os.ReadFile(configPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(made) + "\n[vault.provider]\nkind = \"fake\"\n\n[vault.provider.values]\nAPI_KEY = \"vault-value-0451\"\n\n[env.secrets]\nAPI_KEY = \"" + configValue + "\"\n"
+	if err := os.WriteFile(configPath, []byte(text), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	out, stderr, err := runRetryCapturing(t, "--json", "--workspace", folder, "acme", "missing")
+	if wsExitCode(err) != 1 {
+		t.Fatalf("exit = %d (%v), want 1\n%s\n%s", wsExitCode(err), err, out, stderr)
+	}
+	for _, want := range []string{marker + ", line 1: not valid TOML", "API_KEY", "vault://"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("the message lacks %q: %v", want, err)
+		}
+	}
+	all := out + stderr + err.Error()
+	for _, unwanted := range []string{configValue, markerValue, "--allow-plaintext-secrets"} {
+		if strings.Contains(all, unwanted) {
+			t.Errorf("the output holds %q:\n%s", unwanted, all)
+		}
+	}
+	repoDir := filepath.Join(folder, "acme", "repos", "missing")
+	if _, err := os.Lstat(repoDir); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("the stopped retry left %s: %v", repoDir, err)
+	}
+
+	retryEditConfig(t, folder, "[env.secrets]", configValue, "vault://API_KEY")
+	if out, stderr, err = runRetryCapturing(t, "--json", "--workspace", folder, "acme", "missing"); err != nil {
+		t.Fatalf("the retry with a vault reference: %v\n%s\n%s", err, out, stderr)
+	}
+	if _, err := os.Lstat(filepath.Join(repoDir, ".git")); err != nil {
+		t.Errorf("the repository isn't cloned: %v", err)
+	}
+	if got, err := os.ReadFile(marker); err != nil || string(got) != markerText {
+		t.Errorf("the marker changed: %q, %v", got, err)
+	}
+}

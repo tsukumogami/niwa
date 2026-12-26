@@ -218,6 +218,10 @@ The marker is human-readable: `cat .niwa/.niwa-snapshot.toml` shows
 all fields without specialized tooling. Don't edit it; the next
 apply overwrites it.
 
+A marker that is there but can't be used stops a command when the config
+holds plaintext secrets, and niwa can't repair the file itself yet. See
+[When the marker can't be used](vault-integration.md#when-the-marker-cant-be-used).
+
 ### Atomic refresh
 
 `niwa apply` materializes the new snapshot at a sibling staging
