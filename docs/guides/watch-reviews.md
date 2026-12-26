@@ -1368,8 +1368,11 @@ change, when:
   settings can't turn them off. The message names the file and the key, never
   what the file holds. The keys are, when they hold anything:
   - `excludedCommands`, `enableWeakerNestedSandbox`,
-    `enableWeakerNetworkIsolation` and `allowAppleEvents` in `sandbox`;
-  - `disabled` and `allowWrite` in `sandbox.filesystem`;
+    `enableWeakerNetworkIsolation`, `allowAppleEvents`,
+    `allowNestedUserNamespaces` and `allowNewRepositories` in `sandbox`;
+  - `disabled`, `allowWrite` and `ask` in `sandbox.filesystem`;
+  - an entry of `sandbox.credentials.files` with the mode `mask`, which can
+    open the rest of its folder to reads;
   - `allowedDomains`, `allowUnixSockets`, `allowAllUnixSockets`,
     `allowLocalBinding`, `allowMachLookup`, `httpProxyPort` and
     `socksProxyPort` in `sandbox.network`; and
@@ -1396,8 +1399,8 @@ A `CLAUDE_CODE_TMPDIR` that isn't an absolute path stops the staging of any
 session.
 
 niwa checks the settings files named above. It doesn't see settings an
-organisation delivers to Claude Code by server or by macOS managed
-preferences.
+organisation delivers to Claude Code by server, by macOS managed preferences or
+through a `policyHelper` program.
 
 ## The staged cap: watch_max_staged
 

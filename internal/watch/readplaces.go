@@ -405,7 +405,10 @@ func CheckOwnSandboxSettings(person string, managed ...string) (env []string, er
 				AllowAppleEvents             any
 				Enabled, FailIfUnavailable   any
 				AllowUnsandboxedCommands     any
-				Filesystem                   struct{ Disabled, AllowWrite any }
+				AllowNestedUserNamespaces    any
+				AllowNewRepositories         any
+				Credentials                  struct{ Files []struct{ Mode any } }
+				Filesystem                   struct{ Disabled, AllowWrite, Ask any }
 				Network                      struct {
 					AllowedDomains, AllowUnixSockets, AllowAllUnixSockets any
 					AllowLocalBinding, AllowMachLookup                    any
@@ -442,6 +445,11 @@ func CheckOwnSandboxSettings(person string, managed ...string) (env []string, er
 			{"sandbox.network.socksProxyPort", doc.Sandbox.Network.SocksProxyPort},
 			{"sandbox.enableWeakerNetworkIsolation", doc.Sandbox.EnableWeakerNetworkIsolation},
 			{"sandbox.allowAppleEvents", doc.Sandbox.AllowAppleEvents},
+			{"sandbox.allowNestedUserNamespaces", doc.Sandbox.AllowNestedUserNamespaces},
+			{"sandbox.allowNewRepositories", doc.Sandbox.AllowNewRepositories},
+			{"sandbox.filesystem.ask", doc.Sandbox.Filesystem.Ask},
+			// Masking a file can open the rest of its folder to reads.
+			{"a mask entry in sandbox.credentials.files", slices.ContainsFunc(doc.Sandbox.Credentials.Files, func(f struct{ Mode any }) bool { return f.Mode == "mask" })},
 			{"permissions.additionalDirectories", doc.Permissions.AdditionalDirectories},
 			{"an Edit rule in permissions.allow", hasRule(doc.Permissions.Allow, "Edit(")},
 			{"a WebFetch rule in permissions.allow", hasRule(doc.Permissions.Allow, "WebFetch(")},
