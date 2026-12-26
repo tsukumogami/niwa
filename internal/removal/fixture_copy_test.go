@@ -170,7 +170,9 @@ func TestFixtureCopiesShareNothing(t *testing.T) {
 				}
 			}
 			same("the one already there", contents(second), want)
+			// Two, as making the first could be what spoils the source.
 			same("one made after", contents(fresh(t)), want)
+			same("the next one", contents(fresh(t)), want)
 		})
 	}
 }

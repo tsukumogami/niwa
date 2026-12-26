@@ -80,7 +80,8 @@ func (f fixture) build(t *testing.T, base string) {
 		}
 	}
 	remote := strings.TrimPrefix(f.remoteURL, "file://")
-	gitRun(t, base, "init", "-q", "--bare", remote)
+	// Its HEAD names a branch it doesn't have, so the clone checks nothing out.
+	gitRun(t, base, "init", "-q", "--bare", "-b", "master", remote)
 	seed := filepath.Join(base, "seed")
 	gitRun(t, base, "init", "-q", "-b", "main", seed)
 	if err := os.WriteFile(filepath.Join(seed, "README"), []byte("hi\n"), 0o644); err != nil {
