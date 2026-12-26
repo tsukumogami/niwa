@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tsukumogami/niwa/internal/activity"
 	"github.com/tsukumogami/niwa/internal/attribution"
 	"github.com/tsukumogami/niwa/internal/authority"
 	"github.com/tsukumogami/niwa/internal/cli/sessionattach"
@@ -404,6 +405,39 @@ func TestObserverStopStandingFollowsANewID(t *testing.T) {
 	appendFile(t, p, labelledTurn(at.Add(time.Second), "human"))
 	if got := observerStopStanding(unstickMarker(rf), time.Now()); got != "" {
 		t.Errorf("after a person's turn under the new id: %q, want none", got)
+	}
+}
+
+// Nobody typed a compaction's summary, though Claude Code labels it like the
+// turn it interrupted, so one written after a niwa stop doesn't lift the stop,
+// alone or on a transcript longer than niwa reads. A person's turn after it
+// does.
+func TestACompactionSummaryDoesntLiftAStop(t *testing.T) {
+	now := time.Now().UTC()
+	at := now.Add(-time.Minute)
+	opening := labelledTurn(at.Add(-3*time.Hour), "human")
+	for name, before := range map[string]string{
+		"a short transcript": opening,
+		"a long transcript":  opening + fillerAt(int(activity.MaxRead)+1000, at.Add(-time.Hour)),
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := newStopNoteSession(t)
+			s.note(t, workspace.StopNoteByNiwaStop, at)
+			v := s.snapshot().View
+			m := observe.Marker{SessionID: v.SessionID, WorkspaceRoot: v.Root, Instance: v.InstancePath}
+			body := before + compactSummary(at.Add(10*time.Second))
+			s.writeRaw(t, body)
+			if got := stopStanding(v, now); got.Word != retaskStoppedOnPurpose {
+				t.Errorf("a summary alone: %+v, want %s", got, retaskStoppedOnPurpose)
+			}
+			if got := observerStopStanding(m, now); got != observe.WhyStoppedOnPurpose {
+				t.Errorf("a summary alone, in the watcher's pass: %q, want %s", got, observe.WhyStoppedOnPurpose)
+			}
+			s.writeRaw(t, body+labelledTurn(at.Add(20*time.Second), "human"))
+			if got := stopStanding(v, now); got.Word != "" {
+				t.Errorf("with a person's turn after it: %+v, want the stop lifted", got)
+			}
+		})
 	}
 }
 
