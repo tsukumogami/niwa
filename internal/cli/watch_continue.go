@@ -569,7 +569,8 @@ func putBackReviewSettings(stderr io.Writer, putBack func() error) {
 }
 
 // runReviewWakeGate is the containment gate a review session passes before
-// every wake, in this order: seed the instance's trust; refuse when the
+// every wake, in this order: seed the instance's trust; refuse when something
+// new stands at the top of the file system (watch.ReadPlaces.CheckTop), or the
 // instance no longer matches pre at any path; re-apply the file layer
 // (watch.ReapplyReviewSettings) and verify it from disk; refuse an .mcp.json,
 // and a .claude/settings.local.json other than the one the stage recorded
@@ -586,6 +587,11 @@ func putBackReviewSettings(stderr io.Writer, putBack func() error) {
 // doesn't record the digest puts the settings back (watch.KeepReviewSettings).
 func runReviewWakeGate(stderr io.Writer, inst string, rec watch.StagedRecord, sandbox bool, opts []string, pre reviewSettingsSnapshot) (string, error) {
 	seedReviewInstanceTrust(stderr, inst, sandbox)
+
+	// Again after the stop and the fetch, which can take minutes.
+	if err := rec.ReadPlaces.CheckTop(); err != nil {
+		return "", watchDefer(watchDeferReviewSettings, "%s", err.Error())
+	}
 
 	// The re-apply merges whatever .claude/settings.json holds, and the
 	// post-apply check below can't tell that file's edits from the re-apply's.
@@ -752,8 +758,8 @@ func checkStagedDigest(rec watch.StagedRecord, cur reviewSettingsSnapshot) error
 }
 
 // reviewWakePrecheck runs, before anything is stopped or fetched, every
-// check of the wake gate that only reads the instance, after one of its own,
-// that nothing new stands at the top of the file system: the settings sources
+// check of the wake gate that only reads: that nothing new stands at the top of
+// the file system, the settings sources
 // the re-apply would refuse, .claude/settings.local.json and .mcp.json, and
 // the staged digest, that nothing the session loads from the root is a link,
 // and the secrets check over every settings file in the instance. Each refuses

@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -349,6 +350,14 @@ func TestNewTopEntryStopsASession(t *testing.T) {
 		err := reviewWakePrecheck(f.inst, record(t, f.root))
 		if err == nil {
 			t.Fatal("the continuation went on")
+		}
+		says(t, "the defer line", err.Error())
+	})
+	t.Run("the gate after the stop and the fetch", func(t *testing.T) {
+		f := newWatchContinueFixture(t, true, nil)
+		_, err := runReviewWakeGate(io.Discard, f.inst, record(t, f.root), true, nil, snapshotReviewSettings(f.inst))
+		if err == nil {
+			t.Fatal("the gate let the session run")
 		}
 		says(t, "the defer line", err.Error())
 	})
