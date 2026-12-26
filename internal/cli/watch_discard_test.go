@@ -460,7 +460,7 @@ func TestWatchDiscard_KeepsARecordWhoseInstanceAnotherCommandHolds(t *testing.T)
 	t.Cleanup(func() { instancelock.TryFunc = prevLock })
 
 	out, err := runDiscard(t, "github", true, "")
-	if err == nil || !strings.Contains(out, "acme/widget#2 (handle "+r2.Handle+"): could not check: another niwa command is acting on it") {
+	if err == nil || !strings.Contains(out, "acme/widget#2 (handle "+r2.Handle+"): could not check: another command or program is acting on it") {
 		t.Fatalf("held instance: %v\n%s", err, out)
 	}
 	if got := d.stagedNumbers(t); !slices.Equal(got, []int{2}) || slices.Contains(d.claude.stops, r2.ShortID) {

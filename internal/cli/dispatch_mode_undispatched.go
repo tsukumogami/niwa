@@ -377,7 +377,7 @@ func dispatchedTrace(roots []string, s claudeRecord) string {
 		return sessionID == s.SessionID || s.JobID != "" && (handle == s.JobID || strings.HasPrefix(sessionID, s.JobID))
 	}
 	for _, root := range roots {
-		mappings, unread, err := workspace.ReadSessionStore(root)
+		mappings, unread, err := workspace.ReadSessionStoreOrNone(root)
 		if err != nil || len(unread) > 0 {
 			return fmt.Sprintf("session mapping %s can't be read, and it may name the calling session", unreadMapping(root, unread))
 		}

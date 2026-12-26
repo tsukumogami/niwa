@@ -1317,7 +1317,7 @@ func narrowerMCPServers(anchored, session *authority.DispatcherCap) ([]string, b
 // instance is instance, symlinks resolved. A store that can't be listed is
 // an error, never "no dispatch made it".
 func dispatchMappingNaming(workspaceRoot, instance string) (workspace.SessionMapping, bool, error) {
-	mappings, err := workspace.ListSessionMappings(workspaceRoot)
+	mappings, err := workspace.ListSessionMappingsOrNone(workspaceRoot)
 	if err != nil {
 		return workspace.SessionMapping{}, false, err
 	}
