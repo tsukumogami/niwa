@@ -226,9 +226,11 @@ type Fact[T any] struct {
 // its mode, whether it holds a wait record, when a person was last active in
 // it (the zero time, read, means no person has been), and when its last
 // unattributed turn was: a human-labelled turn a resume started that niwa
-// can't tell from a person's. Package cli supplies them; the observer reads
-// nothing of the kind itself. From Config.BringBackFacts, a zero time can also
-// mean none within PersonWindow, in a transcript too long to read whole.
+// can't tell from a person's, or anything else that may be a person's and that
+// niwa can't place, such as a line it can't read or an id the session has left
+// (Marker.IDLeftAt). Package cli supplies them; the observer reads nothing of
+// the kind itself. A zero time can also mean none within PersonWindow, in a
+// transcript too long to read whole.
 //
 // An unattributed turn only ever holds: it leaves the session alone as a
 // person's turn does, and it never resets the attempt count, which a person's

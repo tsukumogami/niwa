@@ -165,10 +165,9 @@ type Config struct {
 	// every decision made from it is cant-tell.
 	Facts func(m Marker, now time.Time) SessionFacts
 	// BringBackFacts is Facts for the decision about a stopped or stalled
-	// session. Package cli's differs in one thing: activity that could only
-	// sit before the part of a long transcript it read is none once it can't
-	// be within PersonWindow, where Facts leaves it unreadable. Nil asks
-	// Facts, the stricter read.
+	// session. Package cli's gives the same facts by the same rule as its
+	// Facts; it differs only in that a pass may keep a transcript's scan for
+	// the next one. Nil asks Facts.
 	BringBackFacts func(m Marker, now time.Time) SessionFacts
 	// PromptOwner reads whether a PermissionRequest hook among the plugin
 	// directories m's session was dispatched with owns its dialogs, or that
@@ -955,7 +954,7 @@ func (w *Watcher) followIDs(markers []Marker) followed {
 			w.move(&f, byID, m, ids)
 		case ids.Certain && ids.Recorded != m.Recorded():
 			// Only the id niwa's records use changed.
-			m = m.withRecorded(ids.Recorded)
+			m = m.withRecorded(ids.Recorded).replacing(m, w.cfg.Now())
 			if err := WriteMarker(hostdir.ObserverWatchedDir(w.cfg.Home), m); err != nil {
 				w.reportOnce(err.Error())
 			}
@@ -999,7 +998,8 @@ func (w *Watcher) changedSince(f *followed, listing runner.Listing) {
 
 // move moves m's session to ids.Running, or leaves it behind. The new marker
 // is written first, naming the old id, so a watcher that ends anywhere after
-// that finds the rest of the move in it.
+// that finds the rest of the move in it. It also says when the session left an
+// id the new marker doesn't name (Marker.IDLeftAt).
 func (w *Watcher) move(f *followed, byID map[string]Marker, m Marker, ids CurrentIDs) {
 	to := ids.Running
 	if !ids.Certain || m.PreviousID != "" || w.actor.holds(m.SessionID) || w.actor.holds(to) {
@@ -1024,7 +1024,10 @@ func (w *Watcher) move(f *followed, byID map[string]Marker, m Marker, ids Curren
 	}
 	next := m
 	next.SessionID, next.PreviousID = to, m.SessionID
-	next = next.withRecorded(ids.Recorded)
+	next = next.withRecorded(ids.Recorded).replacing(m, w.cfg.Now())
+	if taken {
+		next = next.replacing(there, w.cfg.Now())
+	}
 	if err := WriteMarker(dir, next); err != nil {
 		w.reportOnce(err.Error())
 		f.leaveBehind(m, to)

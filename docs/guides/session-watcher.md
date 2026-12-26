@@ -861,6 +861,24 @@ A person's last activity is read from the transcripts of both ids, and the
 later time counts. When the first id's transcript is there and can't be read,
 the activity can't be told; when there is none, it says nothing.
 
+<a id="an-id-left"></a>
+**An id a session left.** A session can go on under a third id, or `niwa resume`
+can give it a new one. The marker then names one of the earlier ids no longer,
+the transcript under that id isn't read any more, and a person may have typed
+there right before. So the marker keeps when the watcher noticed that, or when
+the resume ran (`id_left_at`), and that time counts as an [entry niwa can't
+count](#uncountable-entries): for 30 minutes from then the watcher neither stops
+nor wakes the session, and the line reads `unattributed-active`. A wake the
+session is owed waits that long and is then sent once. A session's first move
+under the runner starts no such wait, since both its transcripts are read.
+
+Three cases aren't covered. The wake pass (`niwa wake run`) doesn't read this
+time. When a session changes its id twice before a pass sees the first change,
+the watcher never learns of the id in between. And when the marker was already
+gone, a new one may name none of the earlier ids: `niwa resume` can bring the
+session back under the id niwa's records name, or a watcher's start fills the
+marker in, and nothing says that the session last ran under another id.
+
 **Acting on a continued session.** An armed host stops and wakes a continued
 session as any other. It finds the session's launch record, hold and mode under
 the recorded id, stops it by its short id, and sends the wake to the running id.
@@ -875,11 +893,11 @@ later pass sends it if the ids tie again within a day. On a host that sets
 `CLAUDE_CONFIG_DIR` to another folder, a continued session is never acted on,
 since the tie also has to be found under the account's home.
 
-**A wake refused because of the stop.** An entry with no time of its own counts
-as written when the transcript last was, and a stop can write to the transcript.
-The wake right after such a stop is refused with `unattributed-active`, as
-somebody may be there. It stays owed, and a pass sends it once 30 minutes have
-gone by.
+**A wake refused because of the stop.** An entry with no time of its own, and no
+dated line after it, counts as written when the transcript last was, and a stop
+can write to the transcript. The wake right after such a stop is refused with
+`unattributed-active`, as somebody may be there. It stays owed, and a pass sends
+it once 30 minutes have gone by.
 
 **A session resumed after it was gone.** A session recorded gone has lost its
 marker. `niwa resume` writes a new one under the id the session runs as, with
@@ -2530,6 +2548,10 @@ watcher stopped a session itself to clear a dialog, and the entry is the last
 thing in the transcript, that stop's own write can move the entry's time. The
 wake is then refused, stays owed, and goes out once the 30 minutes are over.
 
+Any other dated prompt that carries no sender's label, or a label niwa doesn't
+know, isn't such an entry: niwa doesn't take it for a person's, and it holds
+neither a wake nor the watcher.
+
 <a id="long-transcripts"></a>
 A long transcript has one exception. niwa reads its last 8 MiB, and a
 person's turn could sit further back. That turn is no newer than the first
@@ -2593,11 +2615,11 @@ when a command or another prompt with no label comes before it, niwa takes it
 for a person's: removal keeps the session for 72 hours, a wake waits up to 15
 minutes, and the watcher leaves the session alone for up to 30 minutes, though
 nobody was there. A skill the model runs by itself may leave an entry like a
-typed command's, and then it holds a wake for up to 15 minutes, and removal for
-up to 72 hours, though nobody was there. `niwa resume` with `/compact` can do
-the same: it may leave both the command and its compaction, and niwa takes only
-the first for its own. And a command that has moved out of the last 8 MiB of the
-transcript isn't seen
+typed command's, and then it holds a wake for up to 15 minutes, the watcher for
+up to 30, and removal for up to 72 hours, though nobody was there. `niwa resume`
+with `/compact` can do the same: it may leave both the command and its
+compaction, and niwa takes only the first for its own. And a command that has
+moved out of the last 8 MiB of the transcript isn't seen
 ([#1898](https://github.com/tsukumogami/niwa/issues/1898)).
 
 The session watcher uses the [long transcript](#long-transcripts) rule too, for

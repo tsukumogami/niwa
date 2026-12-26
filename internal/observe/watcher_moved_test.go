@@ -104,6 +104,20 @@ func (r *moveRig) markers() map[string]Marker {
 	return out
 }
 
+// withoutLeft is m without the time it left an id. That time must be from the
+// passes since at when the session left one, and missing when it didn't.
+func (r *moveRig) withoutLeft(m Marker, at time.Time, left bool) Marker {
+	r.t.Helper()
+	switch got := m.IDLeftAt; {
+	case !left && !got.IsZero():
+		r.t.Fatalf("the marker says it left an id at %v, want none left", got)
+	case left && (got.Before(at) || got.After(r.clock.t)):
+		r.t.Fatalf("the marker left an id at %v, want between %v and %v", got, at, r.clock.t)
+	}
+	m.IDLeftAt = time.Time{}
+	return m
+}
+
 func (r *moveRig) mark(m Marker) {
 	r.t.Helper()
 	if err := WriteMarker(hostdir.ObserverWatchedDir(r.home), m); err != nil {
@@ -195,6 +209,7 @@ func TestASessionIsWatchedOnUnderItsNewID(t *testing.T) {
 			at := r.clock.now()
 			r.keep(sessA, keptState(at))
 			before := dialogState(t, r.home, sessA)
+			moved := r.clock.t
 			r.goesOn(c.ids)
 			r.pass()
 			r.wantMoved(2)
@@ -203,7 +218,8 @@ func TestASessionIsWatchedOnUnderItsNewID(t *testing.T) {
 			}
 			want := testMarker(sessB)
 			want.RecordedID = c.recorded
-			if got := r.markers()[sessB]; got != want {
+			// The runner's move leaves both ids in the marker, niwa resume's one.
+			if got := r.withoutLeft(r.markers()[sessB], moved, c.recorded == ""); got != want {
 				t.Fatalf("marker = %+v, want %+v", got, want)
 			}
 			r.pass()
@@ -621,12 +637,17 @@ func TestAMarkerUnderTheNewID(t *testing.T) {
 	t.Run("the same dispatch", func(t *testing.T) {
 		r := newMoveRig(t)
 		r.keep(sessA, keptState(r.clock.now()))
-		r.mark(testMarker(sessB))
+		there := testMarker(sessB)
+		there.IDLeftAt = r.clock.now()
+		r.mark(there)
 		r.keep(sessB, UnstickState{Attempts: 1, Updated: r.clock.now()})
 		r.goesOn(continued)
 		r.pass()
 		r.wantMoved(2)
 		r.wantLines("b/a/working")
+		if m := r.markers()[sessB]; !m.IDLeftAt.Equal(there.IDLeftAt) {
+			t.Errorf("left an id at %v, want the replaced marker's %v", m.IDLeftAt, there.IDLeftAt)
+		}
 	})
 	t.Run("another dispatch", func(t *testing.T) {
 		for what, change := range map[string]func(*Marker){
@@ -885,12 +906,22 @@ func TestASessionThatMovesTwiceNamesEachID(t *testing.T) {
 	r.ids[sessB] = CurrentIDs{Running: sessC, Recorded: sessA, Certain: true}
 	r.reader.set(runner.Listing{Rows: []runner.Row{busy(sessC, sessA[:8])}}, nil)
 	r.pass()
+	moved := r.clock.t
 	r.pass()
 	r.wantLines("a//working", "b/a/can't tell", "c/b/working")
 	want := testMarker(sessC)
 	want.RecordedID = sessA
-	if ms := r.markers(); len(ms) != 1 || ms[sessC] != want {
+	ms := r.markers()
+	left := ms[sessC].IDLeftAt
+	if len(ms) != 1 || r.withoutLeft(ms[sessC], moved, true) != want {
 		t.Fatalf("markers = %v, want the third id's alone, with the first as recorded", ms)
+	}
+	// No later pass and no restart moves the time the second id was left.
+	r.pass()
+	r.restart()
+	r.pass()
+	if got := r.markers()[sessC].IDLeftAt; !got.Equal(left) {
+		t.Fatalf("the second id was left at %v, and at %v after a restart", left, got)
 	}
 	if ids := sessionIDs(mustRecord(t, r.home)); !slices.Equal(ids[sessC], []string{sessA, sessB, sessC}) {
 		t.Fatalf("ids = %v, want all three as one session's", ids)
@@ -927,8 +958,9 @@ func TestARecordedIDThatChangesAloneIsKept(t *testing.T) {
 	r.goesOn(continued)
 	r.pass()
 	r.ids[sessB] = resumed
+	changed := r.clock.t
 	r.pass()
-	if got := r.markers()[sessB]; got != testMarker(sessB) {
+	if got := r.withoutLeft(r.markers()[sessB], changed, true); got != testMarker(sessB) {
 		t.Fatalf("marker = %+v, want one id for both", got)
 	}
 	r.wantLines("b/a/working")

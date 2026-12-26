@@ -493,10 +493,10 @@ func observerConfig(home, pathEnv string, log io.Writer) observe.Config {
 		CurrentID:   observerCurrentID(home),
 		FillIn:      observerFillIn(home),
 		Facts:       observerFacts,
-		// The same facts for a stopped or stalled session, where a long
-		// transcript can be settled as quiet. They and StopFacts share one
-		// memory of the transcripts they read; Facts and StopStanding, asked
-		// about a dialog, scan the transcript each time.
+		// The same facts by the same rule, for a stopped or stalled session.
+		// They and StopFacts share one memory of the transcripts they read;
+		// Facts and StopStanding, asked about a dialog, scan the transcript
+		// each time.
 		BringBackFacts: observerBringBackFacts(transcripts),
 		// Whether a PermissionRequest hook among the session's recorded
 		// plugin directories owns its dialogs (observe_prompt_owner.go).
@@ -622,14 +622,20 @@ func observerFacts(m observe.Marker, now time.Time) observe.SessionFacts {
 
 // observedFacts are the facts of m's session, c in niwa's records, as of now:
 // its session-facts document's, and the time a person may have been active at
-// that the document doesn't carry (countPossible).
+// that the document doesn't carry (countPossible). The time m's session left an
+// id whose transcript isn't read any more (observe.Marker.IDLeftAt) is one: a
+// person may have typed there right before.
 func observedFacts(c sessionlist.Candidate, m observe.Marker, now time.Time) observe.SessionFacts {
 	person, unattributed := observedActivity(c, m, now)
-	return countPossible(factsFromDocument(sessionFactsWith(c, sessionlist.ActivityDoc(person, unattributed))), person, now)
+	facts := factsFromDocument(sessionFactsWith(c, sessionlist.ActivityDoc(person, unattributed)))
+	if m.IDLeftAt.After(person.MaybeAt) {
+		person.MaybeAt = m.IDLeftAt
+	}
+	return countPossible(facts, person, now)
 }
 
 // countPossible is f with an entry niwa can't place (person.MaybeAt: a line it
-// can't read or date, a command nothing says who sent) counted as an
+// can't read or date, a command nothing says who sent, an id left) counted as an
 // unattributed turn, at the latest time it may have been written, for as long
 // as it is less than observe.PersonWindow old at now. A later unattributed turn
 // keeps its own time. It is no part of the session-facts document or of a mode
