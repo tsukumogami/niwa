@@ -91,7 +91,7 @@ func TestRunningOutOfTimeIsNotRemembered(t *testing.T) {
 	defer func() { leftoverTime = was }()
 	leftoverTime = time.Nanosecond
 	cut := h.rememberingPass(t)
-	if c := keepWith(t, cut.Verdict, "the check ran out of time"); cut.Kind != Keep || c.Class != KeepCouldNotCheck {
+	if c := keepWith(t, cut.Verdict, "the check timed out after 1ns"); cut.Kind != Keep || c.Class != KeepCouldNotCheck {
 		t.Errorf("cut short: %s, class %v; want kept as could not check", cut.Kind, c.Class)
 	}
 	leftoverTime = was

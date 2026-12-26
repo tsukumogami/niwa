@@ -449,7 +449,7 @@ func TestPassVerdictOnlyMarksUnitsPastTheDeadlineNotReached(t *testing.T) {
 	}
 	var out bytes.Buffer
 	printVerdictsText(&out, res.Verdicts)
-	if strings.Count(out.String(), ": not reached: the pass's time ran out before its turn\n") != 2 {
+	if strings.Count(out.String(), ": not reached: the pass's 0s ran out before its turn\n") != 2 {
 		t.Errorf("text %q; want both units printed as not reached, naming the pass's deadline", out.String())
 	}
 }

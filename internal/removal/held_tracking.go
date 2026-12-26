@@ -374,7 +374,7 @@ func (e *Env) logsKept(ctx context.Context, dir string) string {
 			return whyConfigBad
 		}
 	}
-	ctx, cancel := context.WithTimeout(ctx, configReadTimeout)
+	ctx, cancel := withLimit(ctx, configReadTimeout)
 	defer cancel()
 	cmd, err := e.gitCommand(ctx, repoDirs{GitDir: dir}, callOpts{}, "config", "--includes", "-z", "--get-regexp",
 		`^(core\.(logallrefupdates|bare)|extensions\.refstorage|gc\.(.*\.)?reflogexpire(unreachable)?|remote\..*\..*|url\..*\.(push)?insteadof)$`)
@@ -382,7 +382,7 @@ func (e *Env) logsKept(ctx context.Context, dir string) string {
 		return whyConfigBad
 	}
 	cmd.Env = userConfigEnv(cmd.Env, user)
-	out, err := run(cmd)
+	out, err := run(ctx, cmd)
 	if err != nil && (cmd.ProcessState == nil || cmd.ProcessState.ExitCode() != 1) {
 		return whyConfigBad
 	}

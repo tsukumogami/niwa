@@ -203,8 +203,8 @@ have its object modification times refreshed by git (a mirror whose own
 chain leads back inside the root is copied instead). Each instance gets 30
 seconds of its own, with no limit on the whole run, and each verdict is
 printed as soon as the instance is judged; one whose time ran out is printed
-as not reached, naming the check that ran out of time, and one whose instance
-was removed after the pass listed it says so. One run asks GitHub about each
+as not finished, naming the check that ran out of time and how long it had,
+and one whose instance was removed after the pass listed it says so. One run asks GitHub about each
 branch once and sends it at most 300 requests. At that limit, at a rate limit
 or when GitHub refuses the login it stops asking, and names at the end the
 instances with a branch it didn't look up. --json prints the same as a niwa.verdicts/v1
@@ -462,7 +462,7 @@ func reapWorkspacePass(workspaceRoot string, now time.Time) (removalpass.PassRes
 // feeds the two rooted-worker guards, read under each instance's lock, so a
 // live-but-unmapped instance is never reclaimed.
 func reapBackstop(workspaceRoot, jobsDir string, now time.Time) (int, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), removalpass.PassDeadline)
+	ctx, cancel := removal.WithLimit(context.Background(), removalpass.PassDeadline, removal.LimitPass)
 	defer cancel()
 	cfg, cfgErr := sessionlist.LoadWorkspaceConfig(workspaceRoot)
 	if removalpass.RemovalSettingsInvalid(reapStderr, cfgErr) {

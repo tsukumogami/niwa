@@ -423,7 +423,11 @@ func (k KeptSet) Move(ctx context.Context, m KeptMove) (string, error) {
 	}
 	for _, s := range srcs {
 		if err := ctx.Err(); err != nil {
-			return undo(keptCouldNot("the move was stopped: " + err.Error()))
+			why := "the move was stopped: " + err.Error()
+			if ran := TimedOut(ctx); ran != "" {
+				why = "the move " + ran
+			}
+			return undo(keptCouldNot(why))
 		}
 		if r := placeKept(entryFd, entryDev, s); r != nil {
 			return undo(r)

@@ -173,7 +173,7 @@ func TestPassVerdictOnlyWithoutAPassDeadlineJudgesEveryUnit(t *testing.T) {
 			}
 			var out bytes.Buffer
 			printVerdictsText(&out, []removalpass.UnitVerdict{v})
-			if want := slowName + ": not reached: the repository check ran out of time\n"; out.String() != want {
+			if want := slowName + ": not finished: the repository check timed out: the checks of this instance have 3s together\n"; out.String() != want {
 				t.Errorf("text %q; want %q", out.String(), want)
 			}
 			continue

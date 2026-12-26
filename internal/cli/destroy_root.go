@@ -245,7 +245,7 @@ func handVerdictUnlisted(ctx context.Context, env *removal.Env, workspaceRoot, n
 	policy.JudgedWorktrees = judged
 	policy.ProvisionedNames = provisionedNamesFromConfig(cfg)
 
-	ctx, cancel := context.WithTimeout(ctx, removalpass.PassDeadline)
+	ctx, cancel := removal.WithLimit(ctx, removalpass.PassDeadline, removal.LimitInstance)
 	defer cancel()
 	return removal.EvaluateHand(ctx, removal.Unit{Name: name, InstancePath: dir}, policy)
 }

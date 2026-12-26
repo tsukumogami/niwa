@@ -4,7 +4,6 @@ import (
 	"bufio"
 	"context"
 	"errors"
-	"fmt"
 	"hash/fnv"
 	"io"
 	"regexp"
@@ -461,9 +460,9 @@ func (j *leftoverJudge) saidReverted(ctx context.Context) (map[string][]string, 
 		return nil, err
 	}
 	cmd.Stdin = strings.NewReader(strings.Join(j.left, "\n") + "\n")
-	msgs, err := run(cmd)
+	msgs, err := run(ctx, cmd)
 	if err != nil {
-		return nil, fmt.Errorf("git log: %w", err)
+		return nil, stepErr("git log", err)
 	}
 	named := func(short string) []string {
 		var out []string

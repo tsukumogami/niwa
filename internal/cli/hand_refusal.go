@@ -663,7 +663,7 @@ func (j handJudgment) lookAgain(ctx context.Context) removal.LateWork {
 	defer env.Close()
 	p := j.policy
 	p.Env = env
-	ctx, cancel := context.WithTimeout(ctx, removalpass.PassDeadline)
+	ctx, cancel := removal.WithLimit(ctx, removalpass.PassDeadline, removal.LimitInstance)
 	defer cancel()
 	return removal.LookAgainByHand(ctx, j.unit, p, j.verdict)
 }
@@ -689,7 +689,7 @@ func judgeByHand(ctx context.Context, env *removal.Env, workspaceRoot, instanceD
 	unit.ReviewHeads, unit.ReviewHeadsErr = removalpass.LoadReviewHeads(workspaceRoot, instanceDir)
 	unit = withJobDir(unit, jobs)
 
-	ctx, cancel := context.WithTimeout(ctx, removalpass.PassDeadline)
+	ctx, cancel := removal.WithLimit(ctx, removalpass.PassDeadline, removal.LimitInstance)
 	defer cancel()
 	return handJudgment{
 		workspaceRoot: workspaceRoot,

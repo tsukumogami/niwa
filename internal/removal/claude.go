@@ -834,7 +834,10 @@ func (v jobDirVet) writeOK(p string, info os.FileInfo) (bool, error) {
 
 // expired fails the vet, naming where it stopped, once ctx has ended.
 func (v jobDirVet) expired(ctx context.Context, at string) error {
-	if err := ctx.Err(); err != nil {
+	if ran := TimedOut(ctx); ran != "" {
+		return vetUnreadable(at, "the vet %s, at %s", ran, at)
+	}
+	if ctx.Err() != nil {
 		return vetUnreadable(at, "the vet ran out of time at %s", at)
 	}
 	return nil

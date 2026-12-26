@@ -102,7 +102,7 @@ func (e *Env) checkHeld(ctx context.Context, t repoTarget, o callOpts, refs []re
 	}
 	st, err := e.newStore()
 	if err != nil {
-		out.errs = []string{"scratch store unusable: " + err.Error()}
+		out.errs = []string{storeText(err)}
 		return out
 	}
 	defer st.remove()
@@ -113,10 +113,10 @@ func (e *Env) checkHeld(ctx context.Context, t repoTarget, o callOpts, refs []re
 		res, storeErr := e.remoteRefs(ctx, st, pr.url)
 		switch {
 		case storeErr != nil:
-			out.errs = []string{"scratch store unusable: " + storeErr.Error()}
+			out.errs = []string{storeText(storeErr)}
 			return out
 		case res.err != nil:
-			unreachable = append(unreachable, unreachableText(pr, res.err))
+			unreachable = append(unreachable, unreachableText(pr, listingRefs, res.err))
 		default:
 			answers = append(answers, proofAnswer{pr: pr, refs: res.refs, tips: res.tips})
 		}
@@ -295,13 +295,34 @@ func isHeadLabel(name string) bool {
 	return name == "HEAD" || strings.HasPrefix(name, "HEAD of worktree ")
 }
 
-// unreachableText words a proof remote that couldn't be read. A clone URL
-// keeps the wording reap has always used.
-func unreachableText(pr proofRemote, err error) string {
-	if pr.viaPrefix {
-		return "proof remote unreachable: " + err.Error()
+// The steps of asking a proof remote, as unreachableText names them.
+const (
+	listingRefs     = "listing its refs"
+	fetchingHistory = "fetching its history"
+	fetchingDefault = "fetching its default branch"
+)
+
+// unreachableText words a proof remote that couldn't be read, and step is what
+// failed. A clone URL keeps the wording reap has always used. A remote whose
+// listing used up its own limit gave no answer in that time, so it still reads
+// as unreachable. In every other step a limit ends, the remote had answered or
+// was given only what was left of a shared limit, so it reads as not checked.
+func unreachableText(pr proofRemote, step string, err error) string {
+	said, word := stepErr(step, err), "unreachable"
+	var c *cutOffError
+	switch {
+	case errors.As(err, &c):
+		if !c.own || step != listingRefs {
+			word = "not checked"
+		}
+	case step == listingRefs:
+		said = err
 	}
-	return "clone URL unreachable: " + err.Error()
+	kind := "clone URL"
+	if pr.viaPrefix {
+		kind = "proof remote"
+	}
+	return kind + " " + word + ": " + said.Error()
 }
 
 // liveTip reports whether id is an id some proof remote lists.
@@ -389,7 +410,7 @@ func (e *Env) heldInStore(ctx context.Context, t repoTarget, o callOpts, answers
 	}
 	types, err := st.objectTypes(ctx, ids)
 	if err != nil {
-		return held, append(errs, "scratch store unusable: "+err.Error())
+		return held, append(errs, storeText(err))
 	}
 	tips := orderedCommitTips(answers, types)
 
@@ -401,7 +422,7 @@ func (e *Env) heldInStore(ctx context.Context, t repoTarget, o callOpts, answers
 		}
 		ok, err := st.isAncestorOfSome(ctx, c, tips)
 		if err != nil {
-			errs = append(errs, "scratch store unusable: "+err.Error())
+			errs = append(errs, storeText(err))
 		}
 		if ok {
 			held[c] = true
@@ -444,7 +465,7 @@ func (e *Env) heldInStore(ctx context.Context, t repoTarget, o callOpts, answers
 	}
 	e.withContentStore(ctx, answers, wants, &errs, func(cst *store) {
 		if err := e.packInto(ctx, cst, t, o, rest, defaults); err != nil {
-			errs = append(errs, "scratch store unusable: "+err.Error())
+			errs = append(errs, storeText(err))
 			return
 		}
 		if !contentEachOnly && cst.mergedByContentBatch(ctx, rest, defaults, held, &errs) {
@@ -454,7 +475,7 @@ func (e *Env) heldInStore(ctx context.Context, t repoTarget, o callOpts, answers
 			for _, d := range defaults {
 				merged, err := cst.mergedByContent(ctx, d, c)
 				if err != nil {
-					errs = append(errs, "scratch store unusable: "+err.Error())
+					errs = append(errs, storeText(err))
 					break
 				}
 				if merged {
@@ -592,7 +613,7 @@ var errStoreUnusable = errors.New("the scratch store failed its check")
 func (st *store) fetchWith(ctx context.Context, url string, wants []string, extra ...string) error {
 	if _, bounded := ctx.Deadline(); !bounded {
 		var cancel context.CancelFunc
-		ctx, cancel = context.WithTimeout(ctx, networkTimeout)
+		ctx, cancel = withLimit(ctx, networkTimeout)
 		defer cancel()
 	}
 	ctx, stop := st.capped(ctx)
@@ -604,7 +625,7 @@ func (st *store) fetchWith(ctx context.Context, url string, wants []string, extr
 		return err
 	}
 	cmd.Stdin = strings.NewReader(strings.Join(wants, "\n") + "\n")
-	_, err = run(cmd)
+	_, err = run(ctx, cmd)
 	if stop() {
 		return capError()
 	}
@@ -630,9 +651,9 @@ func (st *store) objectTypes(ctx context.Context, ids []string) (map[string]stri
 		return nil, err
 	}
 	cmd.Stdin = strings.NewReader(strings.Join(ids, "\n") + "\n")
-	out, err := run(cmd)
+	out, err := run(ctx, cmd)
 	if err != nil {
-		return nil, fmt.Errorf("reading object types: %v", err)
+		return nil, stepErr("reading object types", err)
 	}
 	for _, line := range strings.Split(strings.TrimSuffix(string(out), "\n"), "\n") {
 		id, kind, ok := strings.Cut(line, " ")
@@ -702,9 +723,9 @@ func (st *store) reachedBySome(ctx context.Context, c string, tips []string) (bo
 		in.WriteString("^" + tip + "\n")
 	}
 	cmd.Stdin = strings.NewReader(in.String())
-	out, err := run(cmd)
+	out, err := run(ctx, cmd)
 	if err != nil {
-		return false, fmt.Errorf("walking the proof remote's history: %v", err)
+		return false, stepErr("walking the proof remote's history", err)
 	}
 	// Some commit reachable from c is reachable from no tip: c itself.
 	return len(bytes.TrimSpace(out)) == 0, nil
@@ -783,9 +804,9 @@ func (st *store) ancestryPath(ctx context.Context, c, tip string) ([]string, err
 	if err != nil {
 		return nil, err
 	}
-	out, err := run(cmd)
+	out, err := run(ctx, cmd)
 	if err != nil {
-		return nil, fmt.Errorf("walking the proof remote's history: %v", err)
+		return nil, stepErr("walking the proof remote's history", err)
 	}
 	var ids []string
 	for _, id := range strings.Fields(string(out)) {
@@ -826,9 +847,9 @@ func (st *store) verifyObjects(ctx context.Context, ids []string) error {
 		return err
 	}
 	cmd.Stdin = strings.NewReader(strings.Join(ids, "\n") + "\n")
-	out, err := run(cmd)
+	out, err := run(ctx, cmd)
 	if err != nil {
-		return fmt.Errorf("reading objects to verify: %v", err)
+		return stepErr("reading objects to verify", err)
 	}
 	for _, id := range ids {
 		header, rest, ok := bytes.Cut(out, []byte("\n"))
@@ -883,6 +904,9 @@ func (st *store) exitOf(ctx context.Context, args ...string) (int, error) {
 		return 0, nil
 	case errors.As(err, &exit) && exit.ExitCode() == 1:
 		return 1, nil
+	}
+	if c := cutOff(ctx, err); c != nil {
+		return 0, stepErr(args[0], c)
 	}
 	msg := lastLine(stderr.String())
 	if msg == "" {
@@ -948,6 +972,9 @@ func (st *store) packFrom(ctx context.Context, r repoDirs, o callOpts, revs []st
 	if err := index.Start(); err != nil {
 		pr.Close()
 		pw.Close()
+		if c := cutOff(ctx, err); c != nil {
+			err = stepErr("indexing "+what, c)
+		}
 		stop()
 		return err
 	}
@@ -959,10 +986,18 @@ func (st *store) packFrom(ctx context.Context, r repoDirs, o callOpts, revs []st
 		pErr = pack.Wait()
 	}
 	iErr := index.Wait()
+	// Before stop, which ends ctx: whichever of the two the limit killed, the
+	// other then failed at a pipe that closed.
+	ended := cutOff(ctx, firstNonNil(startErr, pErr))
+	if ended == nil {
+		ended = cutOff(ctx, iErr)
+	}
 	exceeded := stop()
 	switch {
 	case exceeded:
 		return capError()
+	case ended != nil:
+		return stepErr("packing "+what, ended)
 	case startErr != nil:
 		return startErr
 	case pErr != nil:
@@ -973,6 +1008,13 @@ func (st *store) packFrom(ctx context.Context, r repoDirs, o callOpts, revs []st
 		return &callError{msg: msg, exit: iErr, stderr: indexErr.String()}
 	}
 	return nil
+}
+
+func firstNonNil(a, b error) error {
+	if a != nil {
+		return a
+	}
+	return b
 }
 
 func firstNonEmpty(a, b string) string {
@@ -989,7 +1031,7 @@ func (e *Env) unitHasCommit(ctx context.Context, t repoTarget, o callOpts, id st
 	if err != nil {
 		return false
 	}
-	out, err := run(cmd)
+	out, err := run(ctx, cmd)
 	return err == nil && strings.TrimSpace(string(out)) == "commit"
 }
 
@@ -1004,7 +1046,7 @@ func (st *store) mergedByContent(ctx context.Context, d, c string) (bool, error)
 	if err != nil {
 		return false, err
 	}
-	out, err := run(cmd)
+	out, err := run(ctx, cmd)
 	if err != nil {
 		return false, nil
 	}
@@ -1044,9 +1086,9 @@ func (st *store) mergedByContent(ctx context.Context, d, c string) (bool, error)
 	if err != nil {
 		return false, err
 	}
-	out, err = run(cmd)
+	out, err = run(ctx, cmd)
 	if err != nil {
-		return false, fmt.Errorf("reading the default branch's tree: %v", err)
+		return false, stepErr("reading the default branch's tree", err)
 	}
 	return strings.TrimSpace(string(out)) == tree, nil
 }
@@ -1073,7 +1115,7 @@ var contentEachOnly bool
 func (st *store) mergedByContentBatch(ctx context.Context, rest, defaults []string, held map[string]bool, errs *[]string) bool {
 	type pair struct{ c, d string }
 	var pairs []pair
-	failed := map[string]string{} // a commit's error, reported unless held
+	failed := map[string]error{} // a commit's error, reported unless held
 	chains := map[[2]string][]string{}
 	chainOf := func(base, end string) ([]string, error) {
 		k := [2]string{base, end}
@@ -1101,24 +1143,24 @@ prep:
 		for _, d := range defaults {
 			cmd, err := st.storeCall(ctx, false, callOpts{}, "merge-base", "--all", d, c)
 			if err != nil {
-				failed[c] = err.Error()
+				failed[c] = err
 				continue prep
 			}
-			out, err := run(cmd)
+			out, err := run(ctx, cmd)
 			if err != nil {
 				continue // no merge base: not merged
 			}
 			ids := []string{d, c}
 			for _, base := range strings.Fields(string(out)) {
 				if !isObjectID(base) {
-					failed[c] = fmt.Sprintf("finding the merge base: a line does not parse: %q", base)
+					failed[c] = fmt.Errorf("finding the merge base: a line does not parse: %q", base)
 					continue prep
 				}
 				ids = append(ids, base)
 				for _, end := range []string{d, c} {
 					chain, err := chainOf(base, end)
 					if err != nil {
-						failed[c] = err.Error()
+						failed[c] = err
 						continue prep
 					}
 					ids = append(ids, chain...)
@@ -1143,7 +1185,7 @@ prep:
 			return false
 		}
 		cmd.Stdin = strings.NewReader(in.String())
-		out, err := run(cmd)
+		out, err := run(ctx, cmd)
 		if err != nil {
 			return false
 		}
@@ -1163,7 +1205,7 @@ prep:
 			if err != nil {
 				return false
 			}
-			out, err := run(cmd)
+			out, err := run(ctx, cmd)
 			tree := strings.TrimSpace(string(out))
 			if err != nil || !isObjectID(tree) {
 				return false
@@ -1183,8 +1225,8 @@ prep:
 				break
 			}
 		}
-		if !held[c] && failed[c] != "" {
-			*errs = append(*errs, "scratch store unusable: "+failed[c])
+		if !held[c] && failed[c] != nil {
+			*errs = append(*errs, storeText(failed[c]))
 		}
 	}
 	return true
@@ -1230,7 +1272,7 @@ func (e *Env) reviewHeld(ctx context.Context, t repoTarget, o callOpts, refs []r
 	}
 	st, err := e.newStore()
 	if err != nil {
-		return still, []string{"scratch store unusable: " + err.Error()}
+		return still, []string{storeText(err)}
 	}
 	defer st.remove()
 	if err := e.packInto(ctx, st, t, o, append(append([]string(nil), walk...), have...), nil); err != nil {
@@ -1238,7 +1280,7 @@ func (e *Env) reviewHeld(ctx context.Context, t repoTarget, o callOpts, refs []r
 	}
 	types, err := st.objectTypes(ctx, append(append([]string(nil), have...), walk...))
 	if err != nil {
-		return still, []string{"scratch store unusable: " + err.Error()}
+		return still, []string{storeText(err)}
 	}
 	var tips []string
 	for _, h := range have {
@@ -1262,6 +1304,10 @@ func (e *Env) reviewHeld(ctx context.Context, t repoTarget, o callOpts, refs []r
 			continue
 		}
 		ok, err := st.isAncestorOfSome(ctx, c, tips)
+		if c := cutOff(ctx, err); c != nil {
+			errs = append(errs, storeText(c))
+			continue
+		}
 		if err != nil {
 			errs = append(errs, "the recorded pull-request head's history can't be walked in the rule's store (a shallow fetch leaves out its parents): "+err.Error())
 			continue

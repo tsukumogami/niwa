@@ -64,7 +64,7 @@ func ClearJobDir(ctx context.Context, jobsRoot, home, id, rmID string, vetTime t
 	v := defaultJobDirVet()
 	c := &ClearedJobDir{fd: -1, uid: v.uid}
 	for range maxClearRounds {
-		vctx, cancel := context.WithTimeout(ctx, vetTime)
+		vctx, cancel := withLimit(ctx, vetTime)
 		vetted, err := v.vet(vctx, jobsRoot, home, id, rmID)
 		cancel()
 		if err == nil {

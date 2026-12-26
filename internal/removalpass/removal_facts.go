@@ -45,6 +45,9 @@ func UnitSessionFacts(ctx context.Context, root, instancePath, jobsDir string, n
 	}
 	mappings, err := workspace.ListSessionMappings(root)
 	if err != nil {
+		if unread, ok := ctx.Value(storeNoteKey{}).(*bool); ok {
+			*unread = true
+		}
 		if warn != nil {
 			fmt.Fprintf(warn, "niwa: the sessions of %s can't be read: %s\n",
 				removal.ScrubEvidence(filepath.Base(instancePath), 80), removal.ScrubEvidence(err.Error(), GateReasonMax))
@@ -169,6 +172,29 @@ func KotoWaitFact(a wake.Answer, now time.Time) removal.KotoWait {
 		}
 	}
 	return w
+}
+
+// storeNoteKey is the context key of the note UnitSessionFacts leaves when the
+// session store can't be read.
+type storeNoteKey struct{}
+
+// withStoreNote is ctx with room for that note, for a caller that words the
+// failed read (unreadFacts).
+func withStoreNote(ctx context.Context) context.Context {
+	return context.WithValue(ctx, storeNoteKey{}, new(bool))
+}
+
+// unreadFacts words a facts read under ctx, from withStoreNote, that failed:
+// with the limit that ended it, or, when none did, only that the facts could
+// not be read. A store that couldn't be read gives the second even when the
+// time has run out since, as the limit isn't what ended that read.
+func unreadFacts(ctx context.Context) (string, *removal.TimeLimit) {
+	unread, ok := ctx.Value(storeNoteKey{}).(*bool)
+	limit := removal.LimitThatEnded(ctx)
+	if limit == nil || (ok && *unread) {
+		return "its sessions' facts could not be read", nil
+	}
+	return removal.StepTimedOut(ctx, "reading its sessions' facts").Error(), limit
 }
 
 // UnitSessionFactsFunc is UnitSessionFacts, called through a variable so a

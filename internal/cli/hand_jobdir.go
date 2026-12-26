@@ -85,7 +85,7 @@ func judgeWithJobDirs(ctx context.Context, u removal.Unit, p removal.Policy, job
 // is already gone.
 func judgeJobDirsAlone(ctx context.Context, env *removal.Env, workspaceRoot, instanceDir string, jobs []removalpass.DoomedJobDir) removal.Verdict {
 	policy := handPolicy(workspaceRoot, env)
-	ctx, cancel := context.WithTimeout(ctx, removalpass.PassDeadline)
+	ctx, cancel := removal.WithLimit(ctx, removalpass.PassDeadline, removal.LimitInstance)
 	defer cancel()
 	v := removal.Verdict{Kind: removal.Reap}
 	for _, j := range jobs {

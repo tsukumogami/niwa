@@ -2,7 +2,10 @@ package removalpass
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"io"
+	"net/http"
 	"strings"
 	"sync"
 
@@ -51,7 +54,48 @@ func RemovalGitHubClient(token string) *github.APIClient {
 	if u := RemovalAPIURL(); u != "" {
 		c.BaseURL = u
 	}
+	hc := *c.HTTPClient
+	hc.Transport = plainEnds{base: hc.Transport}
+	c.HTTPClient = &hc
 	return c
+}
+
+// plainEnds gives a request its context ended the context's own error. Go's
+// transport gives some of them the context's cause instead, which under a
+// removal.TimeLimit is the limit's words: a caller asking for
+// context.DeadlineExceeded wouldn't find it, and an answer units share would
+// tell one of them about another's limit.
+type plainEnds struct{ base http.RoundTripper }
+
+func (t plainEnds) RoundTrip(req *http.Request) (*http.Response, error) {
+	base := t.base
+	if base == nil {
+		base = http.DefaultTransport
+	}
+	resp, err := base.RoundTrip(req)
+	if err != nil {
+		return nil, plainEnd(req.Context(), err)
+	}
+	resp.Body = plainEndsBody{resp.Body, req.Context()}
+	return resp, nil
+}
+
+// plainEndsBody is plainEnds for an answer that breaks off part way.
+type plainEndsBody struct {
+	io.ReadCloser
+	ctx context.Context
+}
+
+func (b plainEndsBody) Read(p []byte) (int, error) {
+	n, err := b.ReadCloser.Read(p)
+	return n, plainEnd(b.ctx, err)
+}
+
+func plainEnd(ctx context.Context, err error) error {
+	if err != nil && ctx.Err() != nil && errors.Is(err, context.Cause(ctx)) {
+		return ctx.Err()
+	}
+	return err
 }
 
 func (f *GithubForge) HeadPR(ctx context.Context, owner, repo, branch string) (workspace.HeadPR, error) {

@@ -382,9 +382,9 @@ func (e *Env) readWorktrees(ctx context.Context, r repoDirs, o callOpts, lab sna
 	if err != nil {
 		return nil, err
 	}
-	out, err := run(cmd)
+	out, err := run(ctx, cmd)
 	if err != nil {
-		return nil, fmt.Errorf("listing worktrees: %v", err)
+		return nil, stepErr("listing worktrees", err)
 	}
 	// The listing is parsed by the rule's own parser first, so a record it
 	// refuses fails the read here too.

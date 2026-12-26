@@ -23,13 +23,13 @@ func (e *Env) GitHubToken(ctx context.Context) string {
 	if token := os.Getenv("GH_TOKEN"); token != "" {
 		return token
 	}
-	ctx, cancel := context.WithTimeout(ctx, networkTimeout)
+	ctx, cancel := withLimit(ctx, networkTimeout)
 	defer cancel()
 	cmd, err := e.ghCommand(ctx)
 	if err != nil {
 		return ""
 	}
-	out, err := run(cmd)
+	out, err := run(ctx, cmd)
 	if err != nil {
 		return ""
 	}

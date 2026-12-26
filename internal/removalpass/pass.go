@@ -242,14 +242,14 @@ func Run(ctx context.Context, workspaceRoot string, mode PassMode, scope PassSco
 		// before the units keeps the pass's bound.
 		unitBudget = VerdictUnitDeadline
 		var cancelSetup context.CancelFunc
-		setupCtx, cancelSetup = context.WithTimeout(ctx, PassDeadline)
+		setupCtx, cancelSetup = removal.WithLimit(ctx, PassDeadline, removal.LimitPass)
 		defer cancelSetup()
 	} else {
 		// An acting pass runs inside commands that wait on it (reap, the
 		// dispatch and launch paths, the launch refusal's way out), so it
 		// keeps one bound for the whole pass.
 		var cancel context.CancelFunc
-		ctx, cancel = context.WithTimeout(ctx, PassDeadline)
+		ctx, cancel = removal.WithLimit(ctx, PassDeadline, removal.LimitPass)
 		defer cancel()
 		setupCtx = ctx
 	}
@@ -460,7 +460,7 @@ func Run(ctx context.Context, workspaceRoot string, mode PassMode, scope PassSco
 			for _, left := range targets[i:] {
 				name := reapTargetName(left.ReapTarget)
 				if verdictOnly {
-					v := UnitVerdict{Name: name, OutOfTime: OutOfTimePass}
+					v := UnitVerdict{Name: name, OutOfTime: OutOfTimePass, Limit: removal.LimitThatEnded(ctx)}
 					res.Verdicts = append(res.Verdicts, v)
 					if scope.OnVerdict != nil {
 						scope.OnVerdict(v)
@@ -502,7 +502,7 @@ func Run(ctx context.Context, workspaceRoot string, mode PassMode, scope PassSco
 		//
 		// Filling its scratch stores from the mirrors has one limit within
 		// that budget, however many stores it fills.
-		unitCtx, cancelUnit := context.WithTimeout(removal.WithSeedLimit(ctx), unitBudget)
+		unitCtx, cancelUnit := removal.WithLimit(removal.WithSeedLimit(ctx), unitBudget, removal.LimitInstance)
 		// A copy per unit, so the unit's contexts stay with it: what units
 		// share (the listing cache, the sessions, the policy) is behind
 		// pointers set in setup, and takeUnit changes only the copy's ctx.
@@ -648,7 +648,7 @@ func (a *PassActor) Backstop(now time.Time, res *PassResult) error {
 	// is the whole question. The gate keeps its own budget.
 	steps := UnitSteps{Gate: NewRemovalGate(a.Root, RemoveStepReapBackstop, a.Out)}
 	for _, t := range targets {
-		ctx, cancel := context.WithTimeout(base, backstopTargetDeadline)
+		ctx, cancel := removal.WithLimit(base, backstopTargetDeadline, removal.LimitInstance)
 		b := *a
 		b.Ctx = ctx
 		u := PassUnit{ReapTarget: ReapTarget{InstancePath: t.InstancePath}, backstop: true}

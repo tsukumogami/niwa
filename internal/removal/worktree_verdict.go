@@ -125,7 +125,7 @@ func (e *Env) EvaluateWorktree(ctx context.Context, q WorktreeQuery, p Policy) (
 		v.Paths = append(v.Paths, res.classes...)
 	}
 	if ctx.Err() != nil && len(v.Checks) == 0 {
-		v.Checks = append(v.Checks, Check{Name: CheckRepository, Class: KeepCouldNotCheck, Evidence: w.wtRel + ": the read was cut short: " + ctx.Err().Error()})
+		v.Checks = append(v.Checks, Check{Name: CheckRepository, Class: KeepCouldNotCheck, Evidence: w.wtRel + ": " + StepTimedOut(ctx, "the read").Error()})
 	}
 	if len(v.Checks) > 0 {
 		return nil, v

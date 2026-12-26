@@ -439,7 +439,13 @@ func liveDefault(cfg scanConfig, dir string, r *remoteInfo) {
 			if errors.Is(ctx.Err(), context.DeadlineExceeded) {
 				// A killed process reports only "signal: killed"; the bound
 				// is what the person can act on.
-				err = fmt.Errorf("fetching from %s timed out after %s", r.name, cfg.networkTimeout)
+				// What the fetch says about the mirror stays.
+				var noted interface{ MirrorNote() string }
+				about := ""
+				if errors.As(err, &noted) {
+					about = noted.MirrorNote()
+				}
+				err = fmt.Errorf("fetching from %s timed out after %s%s", r.name, cfg.networkTimeout, about)
 			}
 			r.refreshErr = err
 			return
@@ -618,13 +624,27 @@ func judgeTip(ctx context.Context, dir, tip, branch, upstream string, remotes []
 	}
 
 	var caveats []string
-	for _, r := range remotes {
-		if r.refreshErr != nil && r.lsErr == nil {
-			caveats = append(caveats, fmt.Sprintf("couldn't refresh %s/%s: %s", r.name, r.defaultBranch, oneLine(r.refreshErr)))
+	if why := notCompared(remotes); len(defaults) == 0 && why != "" {
+		// The count is of every commit no default branch was there to take
+		// off, so it says nothing. The kind stays: the commits are as much
+		// at risk as before.
+		if rest, ok := strings.CutPrefix(v.reason, fmt.Sprintf("%s not on %s", unlanded, where)); ok {
+			// "them" was the commits just counted.
+			v.reason = why + strings.Replace(rest, "holds them", "holds its commits", 1)
+		} else {
+			// The count is of what another remote, one that can't be
+			// reached, isn't known to have.
+			caveats = append(caveats, why)
 		}
-	}
-	if len(defaults) == 0 {
-		caveats = append(caveats, "no remote default branch found to compare against")
+	} else {
+		for _, r := range remotes {
+			if r.refreshErr != nil && r.lsErr == nil {
+				caveats = append(caveats, fmt.Sprintf("couldn't refresh %s/%s: %s", r.name, r.defaultBranch, oneLine(r.refreshErr)))
+			}
+		}
+		if len(defaults) == 0 {
+			caveats = append(caveats, "no remote default branch found to compare against")
+		}
 	}
 	if !mergeTreeOK {
 		caveats = append(caveats, "git is older than 2.38, so a squash merge can't be recognised")
@@ -633,6 +653,18 @@ func judgeTip(ctx context.Context, dir, tip, branch, upstream string, remotes []
 		v.reason += " (" + strings.Join(caveats, "; ") + ")"
 	}
 	return v
+}
+
+// notCompared names the default branches that are there and couldn't be
+// fetched, each with why, and is "" when there is none.
+func notCompared(remotes []*remoteInfo) string {
+	var out []string
+	for _, r := range remotes {
+		if r.refreshErr != nil && r.lsErr == nil {
+			out = append(out, fmt.Sprintf("couldn't compare with %s/%s: %s", r.name, r.defaultBranch, oneLine(r.refreshErr)))
+		}
+	}
+	return strings.Join(out, "; ")
 }
 
 // liveHome is a remote branch that exists right now and contains the tip.
@@ -708,11 +740,15 @@ func vouch(ctx context.Context, h liveHome, dir, tip string, cfg scanConfig) vou
 	if cfg.forge == nil {
 		return unknown("pushed to %s, but no GitHub client was available to check whether its PR merged", label)
 	}
-	lctx, cancel := context.WithTimeout(ctx, cfg.networkTimeout)
+	// The cause carries the bound in the words ranOut puts in the reason.
+	lctx, cancel := context.WithTimeoutCause(ctx, cfg.networkTimeout, fmt.Errorf("timed out after %s", cfg.networkTimeout))
 	defer cancel()
 	pr, err := cfg.forge.HeadPR(lctx, owner, repo, h.branch)
 	if errors.Is(err, ErrForgeStopped) {
 		return unknown("pushed to %s, but its PR state on GitHub wasn't checked", label)
+	}
+	if errors.Is(err, context.DeadlineExceeded) && errors.Is(lctx.Err(), context.DeadlineExceeded) {
+		return unknown("pushed to %s, but checking its PR state on GitHub %s", label, ranOut(lctx))
 	}
 	if err != nil {
 		return unknown("pushed to %s, but checking its PR state on GitHub failed: %s", label, oneLine(err))
@@ -769,7 +805,9 @@ func vouchForkOpen(h liveHome, dir, tip, label string, pr HeadPR, cfg scanConfig
 // whyNoHome explains a tip that no live remote branch holds. final is true
 // for a verdict that is complete as returned: a tip niwa couldn't place
 // because a remote couldn't be read, which says what couldn't be checked and
-// counts no commits.
+// counts no commits. judgeTip takes "<unlanded> not on <where>" off the front
+// of a reason and rewrites "holds them" when nothing could be compared, so a
+// change to either phrase here has to be made there too.
 func whyNoHome(cfg scanConfig, dir, tip, branch, upstream string, remotes []*remoteInfo, unlanded, where string) (kind LossKind, reason string, final bool) {
 	base := fmt.Sprintf("%s not on %s", unlanded, where)
 
@@ -1474,6 +1512,16 @@ func gitNetwork(cfg scanConfig, dir string, args ...string) (string, error) {
 		cfg.remoteReads.put(key, out)
 	}
 	return out, err
+}
+
+// ranOut says how the time of a pull request lookup under ctx ran out: "timed
+// out after 10s" for its own bound, and what the caller's limit says of itself
+// when that one ended first, since the lookup had less than its own bound then.
+func ranOut(ctx context.Context) string {
+	if cause := context.Cause(ctx); cause != nil && !errors.Is(cause, context.DeadlineExceeded) {
+		return cause.Error()
+	}
+	return "timed out"
 }
 
 // gitNetworkCall is gitNetwork's call itself, under the network timeout.

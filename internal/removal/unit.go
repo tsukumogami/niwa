@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 )
 
@@ -209,6 +210,8 @@ type UnitRead struct {
 	Kind   UnitReadKind
 	Record *UnitRecord
 	Reason string
+	// WrittenAt is when niwa wrote the record, from its ledger entry.
+	WrittenAt time.Time
 }
 
 // Reached returns when a pass last reached the unit, and false when the
@@ -218,6 +221,39 @@ func (r UnitRead) Reached() (time.Time, bool) {
 		return time.Time{}, false
 	}
 	return *r.Record.ReachedAt, true
+}
+
+// CutOffReason is the stored reason of the first check a time limit ended in
+// the last pass, when that pass started on the unit and didn't finish it, and
+// "" when it never started on it or the record doesn't say for certain.
+//
+// A pass that starts on a unit stores one clock reading as both reached_at and
+// the ledger's written_at, with the checks it made; one that never starts
+// writes the earlier record again, with its earlier reached_at. Both times are
+// whole seconds and nothing keeps two passes apart, so a pass that never
+// started on the unit can write in the second another one reached it. The
+// times are then equal too, which is why a stored reason has to name a time
+// limit as well: the check it names was cut off, in that same second.
+func (r UnitRead) CutOffReason() string {
+	at, ok := r.Reached()
+	if !ok || !r.Record.NotReached || !at.Equal(r.WrittenAt) {
+		return ""
+	}
+	for _, k := range r.Record.KeptBy {
+		if k.Class == UnitClassCouldNotCheck && limitWords.MatchString(k.Evidence) {
+			return k.Evidence
+		}
+	}
+	return ""
+}
+
+// FetchCutOff reports whether a reason CutOffReason gave names the removal
+// check's own fetch of a clone's history or default branch. Only a fetch gets
+// shorter when the workspace's mirrors are up to date: a listing of refs and a
+// walk of files read nothing from one. The scan's "fetching from <remote>"
+// isn't matched, and its line does without the advice.
+func FetchCutOff(reason string) bool {
+	return strings.Contains(reason, fetchingHistory) || strings.Contains(reason, fetchingDefault)
 }
 
 // ReadUnit reads the instance's unit record through the shared reader:
@@ -258,10 +294,11 @@ func ReadUnit(ledger LedgerStore, instancePath string) UnitRead {
 	if err != nil {
 		return UnitRead{Kind: UnitUnreadable, Reason: "unit record not written by niwa: " + err.Error()}
 	}
-	if _, err := l.Verify(UnitName, b); err != nil {
+	e, err := l.Verify(UnitName, b)
+	if err != nil {
 		return UnitRead{Kind: UnitUnreadable, Reason: "unit record not written by niwa"}
 	}
-	return UnitRead{Kind: UnitValid, Record: &u}
+	return UnitRead{Kind: UnitValid, Record: &u, WrittenAt: e.WrittenAt}
 }
 
 // check refuses a decoded record that isn't one niwa writes for the

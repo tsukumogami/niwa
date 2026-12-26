@@ -2,6 +2,7 @@ package removalpass
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os/exec"
 	"path/filepath"
@@ -96,9 +97,9 @@ func RunDestroyScan(ctx context.Context, scanEnv *removal.Env, workspaceRoot, in
 			// repositories than there are. Forced or not, that is an
 			// error, which keeps.
 			if force {
-				res.Err = fmt.Errorf("the scan hit its deadline of %s", DestroyForceScanDeadline)
+				res.Err = scanCutOff(ctx)
 			} else {
-				res.Err = fmt.Errorf("the scan was cut short: %w", ctx.Err())
+				res.Err = removal.StepTimedOut(ctx, "the scan")
 			}
 		}
 		return res
@@ -119,8 +120,17 @@ func RunDestroyScan(ctx context.Context, scanEnv *removal.Env, workspaceRoot, in
 				res.Judging.Close()
 			}
 		}()
-		return DestroyScanResult{Err: fmt.Errorf("the scan hit its deadline of %s: %w", DestroyForceScanDeadline, ctx.Err())}
+		return DestroyScanResult{Err: scanCutOff(ctx)}
 	}
+}
+
+// scanCutOff is the error of a forced scan ctx's end stopped: its deadline, or
+// a caller that gave up.
+func scanCutOff(ctx context.Context) error {
+	if errors.Is(ctx.Err(), context.Canceled) {
+		return removal.StepTimedOut(ctx, "the scan")
+	}
+	return fmt.Errorf("the scan hit its deadline of %s", DestroyForceScanDeadline)
 }
 
 // ExtraScanOptions are options RunDestroyScan adds after its own, so they win.

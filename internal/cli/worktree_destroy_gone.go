@@ -138,7 +138,7 @@ func judgeGoneWorktree(cmd *cobra.Command, instanceRoot, sessionID string) (gone
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	ctx, cancel := context.WithTimeout(ctx, removalpass.PassDeadline)
+	ctx, cancel := removal.WithLimit(ctx, removalpass.PassDeadline, removal.LimitInstance)
 	defer cancel()
 	// The instance's releases, read from niwa's host store and bound to the
 	// creation time the instance's state records. One that can't be read

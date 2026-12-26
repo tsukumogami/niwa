@@ -129,6 +129,9 @@ func (w *writableWalk) walk(fd int, rel string, depth int) error {
 		return nil
 	}
 	if err := w.ctx.Err(); err != nil {
+		if errors.Is(err, context.DeadlineExceeded) {
+			return StepTimedOut(w.ctx, "adding write bits in its job directory")
+		}
 		return err
 	}
 	names, err := readDirNames(fd)

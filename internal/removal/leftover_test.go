@@ -350,7 +350,7 @@ func TestLeftoversOutOfTimeKeep(t *testing.T) {
 	leftoverTime = time.Nanosecond
 	defer func() { leftoverTime = was }()
 	v := Evaluate(context.Background(), h.unit(), h.policy(t))
-	if c := keepWith(t, v, "the check ran out of time"); c.Class != KeepCouldNotCheck {
+	if c := keepWith(t, v, "the check timed out after 1ns"); c.Class != KeepCouldNotCheck {
 		t.Errorf("class %v; want could not check", c.Class)
 	}
 }

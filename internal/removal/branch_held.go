@@ -203,6 +203,9 @@ func (e *Env) branchAbsent(ctx context.Context, r repoDirs, o callOpts, branch s
 	case err == nil:
 		return "the ref listing doesn't show branch " + branch + ", but git reads it"
 	case ctx.Err() != nil:
+		if ran := TimedOut(ctx); ran != "" {
+			return "reading branch " + branch + " " + ran
+		}
 		return "reading branch " + branch + ": " + ctx.Err().Error()
 	case errors.As(err, &exit) && exit.ExitCode() == 2 && stdout.Len() == 0 && strings.TrimSpace(stderr.String()) == refMissing:
 		return ""
