@@ -349,6 +349,24 @@ env = ["OTHER_NAME", "NIWA_REMOVE_SESSIONS_ENDED"]
 	}
 }
 
+// TestRemovalCommandsEnvRefusesVersion: a command reads a missing NIWA_VERSION
+// as a niwa too old to set it, which holds only while no configuration can pass
+// the name on from niwa's own environment.
+func TestRemovalCommandsEnvRefusesVersion(t *testing.T) {
+	for _, table := range []string{"session.before_remove", "session.over"} {
+		_, err := Parse([]byte(sessionConfigWith("[" + table + "]\ncommand = \"true\"\nenv = [\"NIWA_VERSION\"]\n")))
+		if err == nil {
+			t.Errorf("[%s] env listing NIWA_VERSION loaded without complaint", table)
+			continue
+		}
+		for _, want := range []string{table + ".env", `"NIWA_VERSION"`} {
+			if !strings.Contains(err.Error(), want) {
+				t.Errorf("the error %q does not name %s", err, want)
+			}
+		}
+	}
+}
+
 // TestBeforeRemoveParse pins the authored shape of [session.before_remove]:
 // every documented key decodes, none surfaces as an unknown field, and an
 // empty timeout reads as the default.

@@ -180,7 +180,7 @@ const (
 	// foldersOnce says each line once for the account: any command.
 	foldersOnce foldersVoice = iota
 	// foldersEachTime says it each time: the niwa observe commands, and
-	// dispatch once it has handed its session over.
+	// dispatch and resume once they have handed their session over.
 	foldersEachTime
 	// foldersLater leaves a watcher that wasn't started to the command,
 	// which makes the check again and says it itself.
@@ -189,7 +189,7 @@ const (
 
 // foldersVoiceOf is cmd's voice in the root's hook.
 func foldersVoiceOf(cmd *cobra.Command) foldersVoice {
-	if cmd == dispatchCmd || cmd == observeAlertSetCmd {
+	if cmd == dispatchCmd || cmd == resumeCmd || cmd == observeAlertSetCmd {
 		return foldersLater
 	}
 	for c := cmd; c != nil; c = c.Parent() {
@@ -206,9 +206,9 @@ var markFoldersTold = observe.MarkFoldersTold
 
 // sayFolders prints out's line about the folders, if it has one. A choice
 // that can't be used is said by every command, like any other fault of the
-// watcher's, but a dispatch that hands no session to the watcher; the other
-// two are each news only once. A mark that can't be written costs the line
-// again at the next command, and nothing else.
+// watcher's, but a dispatch or a resume that hands no session to the watcher;
+// the other two are each news only once. A mark that can't be written costs the
+// line again at the next command, and nothing else.
 func sayFolders(stderr io.Writer, home string, out watcherOutcome, voice foldersVoice) {
 	line, notice := out.refusedLine, observe.FoldersRefused
 	if out.defaulted {

@@ -559,11 +559,11 @@ const DefaultBeforeRemoveTimeout = 10 * time.Second
 //
 // Command runs under sh -c from the workspace root with stdin empty and a
 // fixed environment: PATH, HOME, NIWA_REMOVE_PATH, NIWA_REMOVE_STEP,
-// NIWA_SESSION_IDS, NIWA_REMOVE_SESSIONS_ENDED, the names in Env and each name
-// in Secrets, both as for [session.on_reap]. Unlike that command, this one is
-// not started when a name in Secrets has no value: it couldn't answer without
-// it, and its failure would read as a decision, so the path is kept as
-// could-not-check instead.
+// NIWA_SESSION_IDS, NIWA_VERSION (niwa's own version),
+// NIWA_REMOVE_SESSIONS_ENDED, the names in Env and each name in Secrets, both
+// as for [session.on_reap]. Unlike that command, this one is not started when a
+// name in Secrets has no value: it couldn't answer without it, and its failure
+// would read as a decision, so the path is kept as could-not-check instead.
 // NIWA_REMOVE_SESSIONS_ENDED is "1" only when a reap
 // found every session mapped to the path gone, or a retire, cleanup, destroy
 // or reset found each one stopped or gone with no process left there, and empty
@@ -606,8 +606,9 @@ const DefaultOverTimeout = 20 * time.Second
 // through the removal rule.
 //
 // Command runs under sh -c from the workspace root with stdin empty and a
-// fixed environment: PATH, HOME, NIWA_REMOVE_PATH, NIWA_SESSION_IDS, and each
-// name in Env that is set in niwa's environment. Timeout bounds one run,
+// fixed environment: PATH, HOME, NIWA_REMOVE_PATH, NIWA_SESSION_IDS,
+// NIWA_VERSION (niwa's own version), and each name in Env that is set in
+// niwa's environment. Timeout bounds one run,
 // "20s" when empty. Leaving the table out turns marking off.
 type SessionOverConfig struct {
 	Command string   `toml:"command,omitempty"`

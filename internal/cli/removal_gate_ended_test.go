@@ -200,7 +200,7 @@ func TestRemovalGateEnded_TheBackstopSaysEmpty(t *testing.T) {
 	if v, ok := got[config.BeforeRemoveSessionsEndedEnv]; !ok || v != "" {
 		t.Errorf("NIWA_REMOVE_SESSIONS_ENDED = %q (set %v), want present and empty", v, ok)
 	}
-	for _, name := range []string{"PATH", "HOME", "NIWA_REMOVE_PATH", "NIWA_REMOVE_STEP", "NIWA_SESSION_IDS", config.BeforeRemoveSessionsEndedEnv, "PWD", "SHLVL", "_", "OLDPWD"} {
+	for _, name := range []string{"PATH", "HOME", "NIWA_REMOVE_PATH", "NIWA_REMOVE_STEP", "NIWA_SESSION_IDS", "NIWA_VERSION", config.BeforeRemoveSessionsEndedEnv, "PWD", "SHLVL", "_", "OLDPWD"} {
 		delete(got, name)
 	}
 	if len(got) != 0 {

@@ -659,7 +659,7 @@ func (w *Watcher) Pass(ctx context.Context) error {
 	}
 
 	var values []any
-	var finished []string
+	var finished []Marker
 	next := make(map[string]Reading, len(entries))
 	nextSeen := make(map[string]bool, len(entries))
 	readings := make([]Reading, len(entries))
@@ -674,7 +674,7 @@ func (w *Watcher) Pass(ctx context.Context) error {
 				nextSeen[m.SessionID] = true
 			}
 			if r.Class == ClassFinished || r.Class == ClassGone {
-				finished = append(finished, m.SessionID)
+				finished = append(finished, m)
 			}
 			// The counts stay the dispatched sessions' alone, so a host
 			// with a route reports the same figures as one without.
@@ -833,10 +833,16 @@ func (w *Watcher) Pass(ctx context.Context) error {
 	// A finished or gone session's marker goes only once that line is on
 	// the record, so the record never loses a session it stopped watching.
 	// A marker that can't be removed is reported, and the next pass reads
-	// the session again.
-	for _, id := range finished {
-		if err := RemoveMarker(hostdir.ObserverWatchedDir(w.cfg.Home), id); err != nil {
+	// the session again. It does so too for a marker niwa resume wrote since
+	// this pass read it: the session is back, and what the watcher keeps of it
+	// stays with it.
+	for _, m := range finished {
+		id := m.SessionID
+		gone, err := removeReadMarker(hostdir.ObserverWatchedDir(w.cfg.Home), m)
+		if err != nil {
 			fmt.Fprintf(w.cfg.Log, "niwa observe: %v\n", err)
+		}
+		if !gone {
 			continue
 		}
 		delete(w.last, id)
@@ -853,11 +859,10 @@ func (w *Watcher) Pass(ctx context.Context) error {
 	// A marker that can't be written keeps it, and the next pass writes such
 	// a line again.
 	for _, m := range markers {
-		if m.PreviousID == "" || ids.unfinished[m.SessionID] || slices.Contains(finished, m.SessionID) {
+		if m.PreviousID == "" || ids.unfinished[m.SessionID] || slices.Contains(finished, m) {
 			continue
 		}
-		m.PreviousID = ""
-		if err := WriteMarker(hostdir.ObserverWatchedDir(w.cfg.Home), m); err != nil {
+		if err := forgetPreviousID(hostdir.ObserverWatchedDir(w.cfg.Home), m); err != nil {
 			w.reportOnce(err.Error())
 		}
 	}
