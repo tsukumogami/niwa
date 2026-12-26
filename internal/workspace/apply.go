@@ -1109,7 +1109,7 @@ func (a *Applier) Apply(ctx context.Context, cfg *config.WorkspaceConfig, config
 	carryProvisionedFiles(instanceRoot, existingState, result, prewarmed)
 
 	// Clean up managed files from previous state that are no longer produced.
-	a.cleanRemovedFiles(existingState, result)
+	a.cleanRemovedFiles(instanceRoot, existingState, result)
 
 	// Clean up empty group directories for repos that were removed.
 	a.cleanRemovedGroupDirs(existingState, result, instanceRoot)
@@ -3300,31 +3300,48 @@ func affectedPlugins(report pluginrecord.PruneReport) []string {
 	return keys
 }
 
-// cleanRemovedFiles deletes managed files from the previous state that are
-// no longer present in the current pipeline result.
-func (a *Applier) cleanRemovedFiles(existingState *InstanceState, result *pipelineResult) {
-	currentFiles := make(map[string]bool, len(result.managedFiles))
+// cleanRemovedFiles deletes the managed files of the previous state that this
+// run no longer produces. It deletes only what lies in the instance: a
+// recorded path that leads out of it, through a link that has moved say, names
+// somebody else's file now, and one niwa can't follow could be anyone's. Both
+// are left alone and named.
+//
+// The record of a file outside the instance goes with this run's state, so it
+// is named once and is the person's from then on. The record of one niwa
+// couldn't follow joins result.managedFiles, so a later run can decide.
+func (a *Applier) cleanRemovedFiles(instanceRoot string, existingState *InstanceState, result *pipelineResult) {
+	keep := newPlaceSet()
 	for _, mf := range result.managedFiles {
-		currentFiles[mf.Path] = true
+		keep.add(mf.Path)
 	}
 
 	// A path this run refused to write is a path this run did not produce, so
-	// the loop below would delete it. That is exactly backwards: the refusal
+	// it would be deleted below. That is exactly backwards: the refusal
 	// happened because the file is the repository's own, and niwa promised to
 	// leave it untouched. The record entry still goes -- the state must stop
 	// claiming niwa owns the path -- and only the deletion is exempted.
-	exempt := make(map[string]bool, len(result.exemptPaths))
 	for _, path := range result.exemptPaths {
-		exempt[filepath.Clean(path)] = true
+		keep.add(path)
 	}
 
-	for _, mf := range existingState.ManagedFiles {
-		if currentFiles[mf.Path] || exempt[filepath.Clean(mf.Path)] {
-			continue
+	stale := sortStaleFiles(instanceRoot, existingState.ManagedFiles, keep)
+	for _, path := range stale.remove {
+		if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
+			a.Reporter.DeferWarn("could not remove managed file %s: %v", path, err)
 		}
-		if err := os.Remove(mf.Path); err != nil && !os.IsNotExist(err) {
-			a.Reporter.DeferWarn("could not remove managed file %s: %v", mf.Path, err)
+	}
+	if len(stale.outside) > 0 {
+		a.Reporter.DeferWarn("niwa recorded these paths as its own files, but they now lead outside this instance, so it left them alone and no longer tracks them: %s",
+			strings.Join(stale.outside, ", "))
+	}
+	if len(stale.unknown) > 0 {
+		names := make([]string, 0, len(stale.unknown))
+		for _, u := range stale.unknown {
+			names = append(names, u.String())
+			result.managedFiles = append(result.managedFiles, u.file)
 		}
+		a.Reporter.DeferWarn("niwa can't tell where these recorded files are, so it left them alone and will look again on the next apply: %s",
+			strings.Join(names, ", "))
 	}
 }
 
@@ -3522,6 +3539,9 @@ func (a *Applier) refreshWorktreeEnvs(in worktreeRefreshInputs) ([]ManagedFile, 
 			hash, hashErr := HashFile(p)
 			if hashErr != nil {
 				a.Reporter.DeferWarn("could not hash refreshed worktree file %s: %v", p, hashErr)
+				// Without a record the file would read as stale, and the
+				// clean-up would delete what this run just wrote.
+				out = append(out, recordsOf(priorByWorktree, p)...)
 				continue
 			}
 			out = append(out, ManagedFile{
@@ -3549,10 +3569,18 @@ func priorManagedFiles(state *InstanceState) []ManagedFile {
 // worktreePath, copied verbatim (no re-hash, no byte rewrite). This is the
 // data-loss guard for skipped-but-live worktrees: re-adding their entries to the
 // current result keeps cleanRemovedFiles from deleting their live secret files.
+// An entry recorded under another spelling of the worktree's path is carried
+// too.
 func forwardCarry(prior []ManagedFile, worktreePath string) []ManagedFile {
+	dir, dirErr := ResolvePath(worktreePath)
 	var carried []ManagedFile
 	for _, mf := range prior {
-		if pathUnder(worktreePath, mf.Path) {
+		under := pathUnder(worktreePath, mf.Path)
+		if !under && dirErr == nil {
+			place, err := recordedPlace(mf.Path)
+			under = err == nil && pathUnder(dir, place)
+		}
+		if under {
 			carried = append(carried, mf)
 		}
 	}
