@@ -446,7 +446,8 @@ doesn't look for one in an instance with no mapped session.
 - **A listing that fails refuses.** If `claude` is neither on `PATH` nor in
   `~/.local/bin`, or its listing can't be read, destroy can't tell whether a mapped session is running, so it
   refuses an instance that has one and says the listing failed. `--force`
-  proceeds. An instance with no mapped session never needs the listing.
+  proceeds, unless a process uses the job directory of a mapped session. An
+  instance with no mapped session never needs the listing.
 - **A job directory left behind stops the teardown** when destroy can't remove
   it. See "A job directory Claude Code leaves behind" below.
 - **Other failures don't block the teardown.** If `claude rm` fails, destroy
@@ -1744,7 +1745,11 @@ be listed, the session stays too, and the reason says so. There is one exception
 when the session records can't be read, `niwa destroy --force` can't tell whether
 an earlier session left a job directory behind. It says so, removes the instance
 without that look, and leaves such a directory in place as long as the records
-can't be read. A [helper](#niwa-helper) registered for the
+can't be read. When Claude Code's sessions can't be listed, `niwa destroy
+--force` finds the job directories through the session records and still looks,
+but it can't tell a running session's own process from one that outlived its
+session, so it refuses for either: wait for the process to end, or end it. A
+[helper](#niwa-helper) registered for the
 instance keeps nothing here either, and a process niwa isn't allowed to read
 isn't seen. `niwa reap --verdict-only` gives the same answer as the reap.
 

@@ -82,7 +82,8 @@ func newHandFinisher(cc *removalpass.ClaudeCalls, root string, waive bool) (f *r
 // the session's and vetted here, and the first that fails is the error. So is
 // a session store that can't be read (errSessionStoreUnread), since a
 // directory left behind would go unseen. A listing that can't be read gives
-// none: removeOwningSessionsListed then leaves the directories and names them.
+// none, and removeOwningSessionsListed then leaves the directories and names
+// them; a process that uses one is still an error, since the instance goes.
 func destroyLeftSessions(ctx context.Context, f *removalpass.JobDirFinisher, instanceDirs []string, list removalpass.ClaudeSessionLister) (map[string][]removalpass.ClaudeSessionRow, error) {
 	left := map[string][]removalpass.ClaudeSessionRow{}
 	owners, err := owningClaudeMappings(f.WorkspaceRoot, instanceDirs)
@@ -94,7 +95,7 @@ func destroyLeftSessions(ctx context.Context, f *removalpass.JobDirFinisher, ins
 	}
 	rows, err := list(ctx)
 	if err != nil {
-		return left, nil
+		return left, f.CheckProcesses(ctx, owners)
 	}
 	for _, dir := range instanceDirs {
 		dir = filepath.Clean(dir)

@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -149,4 +150,77 @@ func TestRefuseRecordsLeftWithRoot_StoreUnread(t *testing.T) {
 	if err == nil || removalpass.RefusalAnswerOf(err) != clidoc.AnswerCouldNotCheck || !strings.Contains(err.Error(), "the workspace was kept") {
 		t.Errorf("err = %v; want the workspace kept as could-not-check", err)
 	}
+}
+
+// destroy --force goes on when Claude Code's sessions can't be listed. The
+// session records still lead to the job directories, so a process that uses
+// one stops it there as well, and so do processes that can't be listed. With
+// neither, the instance goes and the job directory stays.
+func TestDestroyForce_ListingUnreadStillLooksForProcesses(t *testing.T) {
+	setup := func(t *testing.T) (root, jobDir string, fake *fakeClaudeSessions) {
+		t.Helper()
+		root, jobDir, fake = destroyVetSetup(t, true, false, "")
+		fake.listErr = errors.New("claude agents: exit status 2")
+		return root, jobDir, fake
+	}
+	kept := func(t *testing.T, root, jobDir string, fake *fakeClaudeSessions, err error) {
+		t.Helper()
+		if err == nil || !strings.Contains(err.Error(), "nothing was destroyed") {
+			t.Fatalf("err = %v; want nothing destroyed", err)
+		}
+		if len(fake.removed) != 0 {
+			t.Errorf("claude rm ran: %q", fake.removed)
+		}
+		if _, err := os.Stat(jobDir); err != nil {
+			t.Errorf("the job directory is gone: %v", err)
+		}
+		assertInstancesExist(t, root, "alpha", "beta")
+		if !mappingExists(t, root, ownerSID) {
+			t.Error("the session's mapping is gone")
+		}
+	}
+	for _, k := range jobDirKeeps {
+		t.Run(k.name, func(t *testing.T) {
+			root, jobDir, fake := setup(t)
+			listProcessesBy(t, func(int) *removal.Listing { return k.listing(jobDir) })
+			err := runDestroy(destroyCmd, []string{"alpha"})
+			kept(t, root, jobDir, fake, err)
+			assertSaysWhatToDo(t, err.Error(), jobDir, k.want)
+			want := clidoc.AnswerHeld
+			if k.name == "processes that can't be listed" {
+				want = clidoc.AnswerCouldNotCheck
+			}
+			if got := removalpass.RefusalAnswerOf(err); got != want {
+				t.Errorf("answer = %q, want %q", got, want)
+			}
+		})
+	}
+	t.Run("a jobs root that can't be read", func(t *testing.T) {
+		root, jobDir, fake := setup(t)
+		listProcessesBy(t, func(int) *removal.Listing { return &removal.Listing{} })
+		jobs := filepath.Dir(jobDir)
+		moved := jobs + "-moved"
+		if err := os.Rename(jobs, moved); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(jobs, nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		err := runDestroy(destroyCmd, []string{"alpha"})
+		kept(t, root, filepath.Join(moved, filepath.Base(jobDir)), fake, err)
+		if got := removalpass.RefusalAnswerOf(err); got != clidoc.AnswerCouldNotCheck {
+			t.Errorf("answer = %q, want could-not-check", got)
+		}
+	})
+	t.Run("a process elsewhere", func(t *testing.T) {
+		root, jobDir, _ := setup(t)
+		listProcessesBy(t, func(int) *removal.Listing { return jobDirProcess(t.TempDir()) })
+		if err := runDestroy(destroyCmd, []string{"alpha"}); err != nil {
+			t.Fatalf("destroy --force: %v", err)
+		}
+		assertNothingAt(t, filepath.Join(root, "alpha"), "destroy --force succeeded")
+		if _, err := os.Stat(jobDir); err != nil {
+			t.Errorf("the job directory is gone: %v", err)
+		}
+	})
 }

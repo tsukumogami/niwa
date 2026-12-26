@@ -178,6 +178,28 @@ func (f *JobDirFinisher) LeftSessions(owners []workspace.SessionMapping, rows []
 	return left, nil
 }
 
+// CheckProcesses looks for a process in the job directory of each of owners,
+// for a removal that goes on though Claude Code's listing can't be read: it
+// leaves the directories, but takes the instance the process may need. Without
+// the listing, a process of a session that still runs can't be told from one
+// that outlived its session, so either is an error. So is a directory that
+// can't be looked for.
+func (f *JobDirFinisher) CheckProcesses(ctx context.Context, owners []workspace.SessionMapping) error {
+	for _, m := range owners {
+		dir, err := f.Find(m.SessionID)
+		if err != nil {
+			return err
+		}
+		if dir == "" {
+			continue
+		}
+		if err := f.Calls.vetProcesses(ctx, m.SessionID); err != nil {
+			return fmt.Errorf("the job directory of Claude session %s failed its check: %w", MappedSessionRow(m.SessionID).ID, err)
+		}
+	}
+	return nil
+}
+
 // Check is the proof and the vet of s's job directory, without the rule's
 // judgment, for a caller that has other things to remove first. It returns the
 // directory, empty with no error when there is none.
