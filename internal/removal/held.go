@@ -905,21 +905,30 @@ func (e *Env) packInto(ctx context.Context, st *store, t repoTarget, o callOpts,
 			revs = append(revs, "^"+d)
 		}
 	}
-	return st.packFrom(ctx, t.Dirs, o, revs, "the unit's commits")
+	return st.packFrom(ctx, t.Dirs, o, revs, "the unit's commits", false)
 }
 
 // packFrom packs the objects revs reach in the repository r and indexes that
 // pack into the store, under the store's size cap. what names the objects in
-// an error, and extra are more arguments for pack-objects.
-func (st *store) packFrom(ctx context.Context, r repoDirs, o callOpts, revs []string, what string, extra ...string) error {
+// an error. commitsOnly leaves trees and blobs out, and marks the pack the way
+// a filtered fetch marks its own (--promisor). Without the mark a newer git
+// (seen with 2.56.1, not with 2.43) fails the next filtered fetch: it packs
+// again the commits here that the new ones build on, and aborts at their
+// missing trees.
+func (st *store) packFrom(ctx context.Context, r repoDirs, o callOpts, revs []string, what string, commitsOnly bool) error {
 	ctx, stop := st.capped(ctx)
-	args := append([]string{"pack-objects", "--revs", "--stdout", "-q"}, extra...)
-	pack, err := st.e.gitCommand(ctx, r, o, args...)
+	packArgs := []string{"pack-objects", "--revs", "--stdout", "-q"}
+	indexArgs := []string{"index-pack", "--stdin"}
+	if commitsOnly {
+		packArgs = append(packArgs, "--filter=tree:0")
+		indexArgs = append(indexArgs, "--promisor")
+	}
+	pack, err := st.e.gitCommand(ctx, r, o, packArgs...)
 	if err != nil {
 		stop()
 		return err
 	}
-	index, err := st.storeCall(ctx, false, callOpts{}, "index-pack", "--stdin")
+	index, err := st.storeCall(ctx, false, callOpts{}, indexArgs...)
 	if err != nil {
 		stop()
 		return err

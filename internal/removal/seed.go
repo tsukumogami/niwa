@@ -199,11 +199,7 @@ func (st *store) seed(ctx context.Context, budget *localBudget, dir string, p fe
 		if len(held) == 0 {
 			return errNoSeed
 		}
-		var filter []string
-		if commitsOnly {
-			filter = []string{"--filter=tree:0"}
-		}
-		if err := st.packFrom(ctx, repoDirs{GitDir: dir}, callOpts{}, held, "the mirror's objects", filter...); err != nil {
+		if err := st.packFrom(ctx, repoDirs{GitDir: dir}, callOpts{}, held, "the mirror's objects", commitsOnly); err != nil {
 			return err
 		}
 		if len(missing) > 0 {

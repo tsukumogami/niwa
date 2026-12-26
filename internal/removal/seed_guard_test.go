@@ -180,6 +180,37 @@ func TestSeedMainIsCompleteAfterTheCommitsCame(t *testing.T) {
 	}
 }
 
+// The copied commits come without their trees, so their pack carries the mark
+// git gives a filtered fetch's pack. Without it a newer git fails the fetch of
+// the difference, which an older one here wouldn't show. The copy with main's
+// files is whole and carries none.
+func TestSeedMarksThePackWithoutTrees(t *testing.T) {
+	logDrops(t)
+	f := newSeedFixture(t)
+	f.feature(t)
+	f.squash(t)
+	f.makeMirror(t)
+	p := f.seedPolicy(t)
+	if v := Evaluate(context.Background(), f.unit(), p); v.Kind != Reap {
+		t.Fatalf("verdict %s %+v; want the landed work held", v.Kind, v.Checks)
+	}
+	if n := f.fetches.Load(); n != 0 {
+		t.Fatalf("%d fetches; want every pack copied, or this shows nothing", n)
+	}
+	readme := gitRun(t, f.remote, "rev-parse", "main:README")
+	for _, name := range sharedLeft(t, p.Env) {
+		dir := filepath.Join(p.Env.Scratch.Dir, name)
+		whole := exec.Command("git", "--git-dir", dir, "cat-file", "-e", readme).Run() == nil
+		marks, err := filepath.Glob(filepath.Join(dir, "objects", "pack", "*.promisor"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if whole != (len(marks) == 0) {
+			t.Errorf("store %s: holds main's files: %v, packs marked: %d", name, whole, len(marks))
+		}
+	}
+}
+
 // A branch deleted on the remote lives on in the mirror. Its commits are on no
 // listed ref, so they are saved nowhere the remote vouches for: the unit
 // stays, and they don't even reach a store.
