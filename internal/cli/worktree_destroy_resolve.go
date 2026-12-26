@@ -150,7 +150,7 @@ func loadMappingsForDestroy(workspaceRoot string) ([]workspace.SessionMapping, e
 	if err != nil {
 		return nil, fmt.Errorf("niwa: error: reading session mappings: %w", err)
 	}
-	all, err := workspace.ListSessionMappings(workspaceRoot)
+	all, err := workspace.ListSessionMappingsLocked(workspaceRoot)
 	release()
 	if err != nil {
 		return nil, fmt.Errorf("niwa: error: reading session mappings: %w", err)

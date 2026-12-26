@@ -71,7 +71,7 @@ Of the stopped units, niwa skips:
 - a unit the dispatch-retain marker, `.niwa/dispatch-retain`, holds;
 - a unit its keep record, `.niwa/keep.json`, holds, until a session mapped to
   it works after the record was written. `niwa list` shows the hold;
-- a unit whose instance lock another niwa command holds. The pass takes the
+- a unit whose instance lock another command or program holds. The pass takes the
   lock without waiting and asks again next time.
 
 A session keep (an interactive mode, a wait record, a person's recent turn)
@@ -103,10 +103,46 @@ niwa runs the command once per unit, under the unit's instance lock:
   - `NIWA_REMOVE_PATH`, the instance's path;
   - `NIWA_SESSION_IDS`, the Claude session ids mapped to the instance,
     space-separated, well-formed ids only;
+  - `NIWA_VERSION`, the version of the niwa that asks (see
+    [Which niwa is asking](#which-niwa-is-asking));
   - each name in `env` that is set in niwa's environment.
 - **Deadline.** The run gets `timeout`, or less when the pass's own deadline is
   closer. When it runs out, niwa sends `SIGTERM` to the whole group, then
   `SIGKILL` two seconds later if anything is still there.
+
+### Which niwa is asking
+
+`NIWA_VERSION` is the version of the niwa that runs the command. Use it when an
+answer is only safe to give from some release on. Running `niwa version` in the
+script doesn't tell, because the `niwa` on the `PATH` needn't be the one asking.
+
+The value is what `niwa version` prints after the word `niwa`. A release binary
+gives three numbers, such as `0.72.0`. Anything else isn't a release binary: a
+build of one's own gives `dev`, `dev-<commit>` or a longer version that names
+the commit, `go install` puts a `v` in front, and `unknown` means niwa couldn't
+tell. When another program asks through [niwa's library](library.md), the value
+is the version of the niwa it was built with.
+
+niwa sets the variable from 0.72.0 on. An older niwa sets nothing, so read a
+missing value as a niwa that's too old, and give the answer that keeps the unit.
+Do the same for a value the script can't compare:
+
+```sh
+case ${NIWA_VERSION-} in
+  '') echo "this niwa is too old to say its version"; exit 2 ;;
+  *[!0-9.]*) echo "can't compare niwa version $NIWA_VERSION"; exit 2 ;;
+esac
+```
+
+What's left is a release's three numbers. Compare them one by one and not as
+text, since `0.100.0` is newer than `0.72.0`. With this sample a niwa that
+`go install` built never gets a yes. To accept one, take the leading `v` off
+first.
+
+niwa sets the value itself, so a `NIWA_VERSION` in the environment niwa was
+started in never reaches the command. The name doesn't belong in `env`: niwa
+refuses a name starting with `NIWA_` there, and the configuration doesn't load.
+Older versions refuse it too, so none of them can pass on a value it found.
 
 ## The answer
 

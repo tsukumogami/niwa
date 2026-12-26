@@ -162,6 +162,9 @@ func ensureConfigSnapshotLocked(ctx context.Context, configDir string, markers c
 	if err := restoreInterruptedSwap(configDir, reporter); err != nil {
 		return false, 0, fmt.Errorf("EnsureConfigSnapshot: %w", err)
 	}
+	if err := teamConfigAside(configDir, markers); err != nil {
+		return false, 0, fmt.Errorf("EnsureConfigSnapshot: %w", err)
+	}
 
 	hasMarker := provenanceMarkerExists(configDir)
 	hasGit := dotGitExists(configDir)
@@ -182,6 +185,17 @@ func ensureConfigSnapshotLocked(ctx context.Context, configDir string, markers c
 		// Case 3: nothing to maintain.
 		return false, 0, nil
 	}
+}
+
+// teamConfigAside returns config.ConfigAsideError for a workspace's own
+// configuration folder, so a refresh stops before it writes or removes
+// anything there. The other layers' folders (the overlay's, the personal
+// global config's) hold no workspace.toml, and their refresh goes on.
+func teamConfigAside(configDir string, markers config.MarkerSet) error {
+	if markers != config.TeamConfigMarkerSet() {
+		return nil
+	}
+	return config.ConfigAsideError(configDir)
 }
 
 // pathExists reports whether p names a file system entry, without following
@@ -486,6 +500,9 @@ func materializeAndSwap(ctx context.Context, configDir string, src source.Source
 	// Restore first: the carry-over below reads local state from configDir,
 	// and a configDir an interrupted swap left as .prev would carry nothing.
 	if err := restoreInterruptedSwap(configDir, reporter); err != nil {
+		return 0, fmt.Errorf("EnsureConfigSnapshot: %w", err)
+	}
+	if err := teamConfigAside(configDir, markers); err != nil {
 		return 0, fmt.Errorf("EnsureConfigSnapshot: %w", err)
 	}
 

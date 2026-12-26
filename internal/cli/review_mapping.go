@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 
+	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/watch"
 	"github.com/tsukumogami/niwa/internal/workspace"
@@ -173,6 +174,9 @@ func syncReviewMappings(out io.Writer, root string) {
 	complete := true
 	for _, h := range handles {
 		rec, err := watch.LoadStagedRecord(root, h)
+		if config.ConfigDirUnread(err) {
+			return
+		}
 		if err != nil {
 			complete = false
 			continue

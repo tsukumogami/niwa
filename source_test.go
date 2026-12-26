@@ -400,7 +400,7 @@ var sharedParts = map[string]parts{
 			ErrDraftUnreadable ErrInstanceDir FirstNonEmpty HasReviewNeedFields Hold Identity JobEntryGone JobStateOwnerUID
 			JoinCandidates LastPersonTurn LaunchModeFact List ListWorkspaceSessions LivenessEnv LoadWorkspaceConfig
 			ModeAnswered ModeAnswers.For ModeFact NewCandidate NewModeAnswers OpenDraftWalk OpenInstanceFile OpenReviewDraft
-			OpenReviewDraftFile ProbeConfigFile ProbeWorkspaceRoot ReadHoldFunc ReadJobStateFileChecked ReadReviewDraft ReapIdleGrace
+			OpenReviewDraftFile ProbeConfigFile ProbeWorkspaceRoot ReadHoldFunc ReadJobStateFileChecked ReadReviewDraft ReadStagedReviewRecords ReapIdleGrace
 			ReapIdleGraceFloor ResolveActivity ReviewAnswerNoteText ReviewDraftReader ReviewNeedNoteText ReviewSessionRow
 			ScanPersonTurn ScanSessionTranscript StagedReviewRecords StagedSessionRecords State StateModeFact TranscriptPath TranscriptPathFor
 			WakeFact WorkspaceConfigPath WorkspaceModeCommand`,

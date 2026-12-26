@@ -280,7 +280,7 @@ func DispatchersOf(root string, entry lineage.Entry, rec *authority.Record) ([]s
 		return nil, false
 	}
 	if callerSessionLink(entry.ParentSession) && workspace.ValidSessionID(entry.ParentSession.ID) {
-		m, err := workspace.ReadSessionMapping(root, entry.ParentSession.ID)
+		m, err := workspace.ReadSessionMappingOrNone(root, entry.ParentSession.ID)
 		switch {
 		case errors.Is(err, fs.ErrNotExist):
 			// The session's mapping is gone with its instance, or it never

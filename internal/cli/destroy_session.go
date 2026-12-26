@@ -79,8 +79,8 @@ func newHandFinisher(cc *removalpass.ClaudeCalls, root string, waive bool) (f *r
 // destroySessionsByInstance.
 func destroyLeftSessions(ctx context.Context, f *removalpass.JobDirFinisher, instanceDirs []string, list removalpass.ClaudeSessionLister) (map[string][]removalpass.ClaudeSessionRow, error) {
 	left := map[string][]removalpass.ClaudeSessionRow{}
-	owners := owningClaudeMappings(workspace.NewReporter(io.Discard), f.WorkspaceRoot, instanceDirs)
-	if len(owners) == 0 {
+	owners, err := owningClaudeMappings(f.WorkspaceRoot, instanceDirs)
+	if err != nil || len(owners) == 0 {
 		return left, nil
 	}
 	rows, err := list(ctx)
@@ -209,7 +209,15 @@ func destroySessions(ctx context.Context, workspaceRoot string, instanceDirs []s
 // second read for one instance could fail, and an instance whose sessions
 // can't be read looks like one that has none.
 func destroySessionsByInstance(ctx context.Context, workspaceRoot string, instanceDirs []string, list removalpass.ClaudeSessionLister) ([]removalpass.ClaudeSessionRow, map[string][]removalpass.ClaudeSessionRow) {
-	owners := owningClaudeMappings(workspace.NewReporter(io.Discard), workspaceRoot, instanceDirs)
+	owners, err := owningClaudeMappings(workspaceRoot, instanceDirs)
+	if err != nil {
+		return nil, nil
+	}
+	return ownedSessions(ctx, owners, list)
+}
+
+// ownedSessions is destroySessionsByInstance for mappings already read.
+func ownedSessions(ctx context.Context, owners []workspace.SessionMapping, list removalpass.ClaudeSessionLister) ([]removalpass.ClaudeSessionRow, map[string][]removalpass.ClaudeSessionRow) {
 	if len(owners) == 0 {
 		return nil, nil
 	}
@@ -222,7 +230,7 @@ func destroySessionsByInstance(ctx context.Context, workspaceRoot string, instan
 	for _, m := range owners {
 		dirs[m.SessionID] = filepath.Clean(m.InstancePath)
 	}
-	byInstance := make(map[string][]removalpass.ClaudeSessionRow, len(instanceDirs))
+	byInstance := map[string][]removalpass.ClaudeSessionRow{}
 	for _, s := range remove {
 		dir := dirs[s.SessionID]
 		byInstance[dir] = append(byInstance[dir], s)
@@ -235,25 +243,31 @@ func destroySessionsByInstance(ctx context.Context, workspaceRoot string, instan
 // runs after the last judgment and before the first removal, --force
 // included: the mappings are read again and, when a session is to go, Claude
 // Code's sessions are listed again too. list is the listing chosen came from.
-func destroySessionsUnchanged(ctx context.Context, workspaceRoot string, instanceDirs []string, list removalpass.ClaudeSessionLister, chosen []removalpass.ClaudeSessionRow) error {
-	changed := func() error {
-		return removalpass.WithAnswer(errors.New("nothing was destroyed: the sessions to remove changed while destroy ran; run niwa destroy again"), clidoc.AnswerHeld)
-	}
-	if !sameSessions(chosen, destroySessions(ctx, workspaceRoot, instanceDirs, list)) {
-		return changed()
-	}
-	if len(chosen) == 0 {
+// Mappings that can't be read refuse too. force, for one instance, lets that
+// pass when no session was chosen, as it does the same failure in the preflight.
+func destroySessionsUnchanged(ctx context.Context, workspaceRoot string, instanceDirs []string, list removalpass.ClaudeSessionLister, chosen []removalpass.ClaudeSessionRow, force bool) error {
+	again := func(list removalpass.ClaudeSessionLister) error {
+		owners, err := owningClaudeMappings(workspaceRoot, instanceDirs)
+		if err != nil {
+			if force && len(chosen) == 0 {
+				return nil
+			}
+			return removalpass.WithAnswer(fmt.Errorf("nothing was destroyed: before the first removal, destroy %w; run niwa destroy again", err), clidoc.AnswerCouldNotCheck)
+		}
+		now, _ := ownedSessions(ctx, owners, list)
+		if !sameSessions(chosen, now) {
+			return removalpass.WithAnswer(errors.New("nothing was destroyed: the sessions to remove changed while destroy ran; run niwa destroy again"), clidoc.AnswerHeld)
+		}
 		return nil
+	}
+	if err := again(list); err != nil || len(chosen) == 0 {
+		return err
 	}
 	rows, err := removalpass.ListClaudeSessionsFunc(ctx)
 	if err != nil {
 		return removalpass.WithAnswer(fmt.Errorf("nothing was destroyed: Claude Code's sessions could not be listed again before the first removal: %s; run niwa destroy again", removal.ScrubEvidence(err.Error(), 400)), clidoc.AnswerCouldNotCheck)
 	}
-	fresh := func(context.Context) ([]removalpass.ClaudeSessionRow, error) { return rows, nil }
-	if !sameSessions(chosen, destroySessions(ctx, workspaceRoot, instanceDirs, fresh)) {
-		return changed()
-	}
-	return nil
+	return again(func(context.Context) ([]removalpass.ClaudeSessionRow, error) { return rows, nil })
 }
 
 // sameSessions reports whether a and b hold the same sessions under the same
@@ -374,9 +388,17 @@ func settleRemovedSessions(workspaceRoot string, out io.Writer, mappings []works
 // configuration with it. Whether it does go is known only once the root's
 // removal has run, so for a running session kept here nothing is said about
 // its on-reap command: its id is returned instead, and the caller tells
-// each one with reportKeptOnReap once it knows.
+// each one with reportKeptOnReap once it knows. With it, a session store that
+// can't be read is an error; without it, a warning.
 func removeOwningSessionsListed(ctx context.Context, reporter *workspace.Reporter, workspaceRoot string, instanceDirs []string, list removalpass.ClaudeSessionLister, judged []removalpass.ClaudeSessionRow, finisher *removalpass.JobDirFinisher, rootGoes bool) (keptRunning []string, settle []workspace.SessionMapping, err error) {
-	owners := owningClaudeMappings(reporter, workspaceRoot, instanceDirs)
+	owners, err := owningClaudeMappings(workspaceRoot, instanceDirs)
+	if err != nil {
+		if rootGoes {
+			return nil, nil, err
+		}
+		reporter.Warn("%v; left any Claude sessions these instances own in place", err)
+		return nil, nil, nil
+	}
 	if len(owners) == 0 {
 		return nil, nil, nil
 	}
@@ -506,15 +528,18 @@ func settleSessionRecord(workspaceRoot string, out io.Writer, m workspace.Sessio
 
 // owningClaudeMappings returns the Claude session mappings that name one of
 // instanceDirs. Mappings for another agent are left out: only Claude Code has
-// the background-session row this removes.
-func owningClaudeMappings(reporter *workspace.Reporter, workspaceRoot string, instanceDirs []string) []workspace.SessionMapping {
+// the background-session row this removes. An error is an errSessionStoreUnread.
+func owningClaudeMappings(workspaceRoot string, instanceDirs []string) ([]workspace.SessionMapping, error) {
 	mappings, err := workspace.ListSessionMappings(workspaceRoot)
 	if err != nil {
-		reporter.Warn("could not read the session store (%v); left any Claude sessions these instances own in place", err)
-		return nil
+		return nil, fmt.Errorf("%w (%s)", errSessionStoreUnread, removal.ScrubEvidence(err.Error(), removalpass.UnitEvidenceMax))
 	}
-	return removalpass.ClaudeOwners(mappings, instanceDirs)
+	return removalpass.ClaudeOwners(mappings, instanceDirs), nil
 }
+
+// errSessionStoreUnread is why destroy doesn't know which sessions own the
+// instances.
+var errSessionStoreUnread = errors.New("could not read the session store")
 
 // removalpass.FirstLine returns the first non-empty line of a command's output, falling
 // back to the error when the command printed nothing.

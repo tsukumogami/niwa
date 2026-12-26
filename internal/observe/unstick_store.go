@@ -53,10 +53,11 @@ type UnstickState struct {
 	Updated     time.Time    `json:"updated"`
 	// CallID is the pending call of the dialog the session stands on, ""
 	// when it couldn't be read. A changed call is a new dialog for the
-	// workspace's answers only; FirstSeen, and so niwa's own dialog wait,
-	// doesn't move with it. AnswerHold is a hold a leave-standing command
-	// gave for this dialog, and AnswerReleased the dialog whose hold a gone
-	// answer dropped (answers.go). All three go when the dialog does.
+	// workspace's answers and for RefusedAt only; FirstSeen, and so niwa's
+	// own dialog wait, doesn't move with it. AnswerHold is a hold a
+	// leave-standing command gave for this dialog, and AnswerReleased the
+	// dialog whose hold a gone answer dropped (answers.go). All three go when
+	// the dialog does.
 	CallID         string         `json:"call_id,omitempty"`
 	AnswerHold     *AnswerHold    `json:"answer_hold,omitempty"`
 	AnswerReleased *AnswerRelease `json:"answer_released,omitempty"`
@@ -65,15 +66,17 @@ type UnstickState struct {
 	// (orphan.go). It goes when the worker leaves the idle class.
 	Orphan *OrphanNote `json:"orphan,omitempty"`
 	// ModeAnswer is the last answer the workspace's mode command gave
-	// about the session on a dialog, or why it couldn't (answers.go). It
-	// is kept whatever the session's class, until the next such answer
-	// replaces it. An answer about a stop goes on its decision line alone:
-	// keeping it here would write every stopped session's state each pass.
+	// about the session on a dialog or owed a wake, or why it couldn't
+	// (answers.go). It is kept whatever the session's class, until the next
+	// such answer replaces it. An answer about any other stop goes on its
+	// decision line alone: keeping it here would write every stopped
+	// session's state each pass.
 	ModeAnswer *ModeNote `json:"mode_answer,omitempty"`
 	// AutoSince is when the session's mode last turned auto, as the last
 	// pass under a mode command with final_say read it (ModeAnswer.AutoSince).
-	// The dialog wait counts from the later of it and FirstSeen, and an act
-	// refuses with mode-changed when its re-check reads a later one.
+	// The dialog wait counts from the later of it and FirstSeen, an owed
+	// wake waits as long from it, and an act refuses with mode-changed when
+	// its re-check reads a later one.
 	AutoSince time.Time `json:"auto_since,omitzero"`
 	// RefusedAt is when an act on this dialog was last refused before it
 	// stopped or woke anything. The dialog isn't acted on again until
@@ -91,7 +94,8 @@ type UnstickState struct {
 // and the dialog the act was for. A later pass finishes it only while the
 // session is still stopped on that turn, and drops it once it is
 // PendingWakeMaxAge old. RefusedAt is when a try at it was last refused with
-// no wake sent; the next try waits until RefusedWait later.
+// no wake sent; the next try waits until RefusedWait later. A try refused
+// disarmed doesn't set it.
 type PendingWake struct {
 	StoppedAt time.Time `json:"stopped_at"`
 	TurnID    string    `json:"turn_id"`

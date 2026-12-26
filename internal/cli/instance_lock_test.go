@@ -460,7 +460,7 @@ func TestDestroyWorkspace_AnyInstanceLockHeld_RefusesWhole(t *testing.T) {
 
 func TestDestroy_HelpSaysForceDoesNotOverrideLock(t *testing.T) {
 	long := strings.Join(strings.Fields(destroyCmd.Long), " ")
-	if !strings.Contains(long, "--force does not override another niwa command holding the instance's lock") {
+	if !strings.Contains(long, "--force does not override another command or program holding the instance's lock") {
 		t.Errorf("destroy's help does not say --force leaves a held lock alone:\n%s", destroyCmd.Long)
 	}
 	if !strings.Contains(long, "--force <name> prints the reasons as overridden and destroys the instance anyway") {

@@ -688,12 +688,15 @@ func (e *Env) ScanRemoteReads() *workspace.RemoteReadCache {
 // fetches a proof remote's tips: from the store's empty run directory, in no
 // repository but the store, against the URL in the repository's own
 // remote.<name>.url, with the network settings, under the network timeout
-// and the store's size cap. Nothing is written into the repository at dir.
-// Each id must arrive as a commit. It returns the store's objects directory,
-// which the scan's later calls in that repository may name in
-// GIT_ALTERNATE_OBJECT_DIRECTORIES; ScanCommand admits it there and checks
-// the store again each time. Any failure is an error, which carries git's
-// refusal line, and the scan then judges nothing landed on that remote.
+// and the store's size cap. What the workspace's mirror of the repository
+// holds is copied from there instead of fetched (seededStore), so the store
+// can hold more than ids reach, and a commit being in it proves nothing about
+// the remote. Nothing is written into the repository at dir. Each id must
+// arrive as a commit. It returns the store's objects directory, which the
+// scan's later calls in that repository may name in
+// GIT_ALTERNATE_OBJECT_DIRECTORIES; ScanCommand admits it there and checks the
+// store again each time. Any failure is an error, which carries git's refusal
+// line, and the scan then judges nothing landed on that remote.
 func (e *Env) ScanFetch(ctx context.Context, dir, remote string, ids []string) (string, error) {
 	if !filepath.IsAbs(dir) {
 		return "", fmt.Errorf("the scan's fetch needs an absolute directory, not %q", dir)
@@ -716,13 +719,16 @@ func (e *Env) ScanFetch(ctx context.Context, dir, remote string, ids []string) (
 	if err != nil {
 		return "", err
 	}
-	st, err := e.newStore()
-	if err != nil {
-		return "", err
-	}
-	if err := st.fetch(ctx, url, ids); err != nil {
-		st.remove()
-		return "", fmt.Errorf("fetching from %s: %v", remote, err)
+	st := e.seededStore(ctx, "store-", []fetchPart{{url: url, wants: ids}}, false)
+	if st == nil {
+		st, err = e.newStore()
+		if err != nil {
+			return "", err
+		}
+		if err := st.fetch(ctx, url, ids); err != nil {
+			st.remove()
+			return "", fmt.Errorf("fetching from %s: %v", remote, err)
+		}
 	}
 	types, err := st.objectTypes(ctx, ids)
 	if err != nil {
@@ -865,10 +871,21 @@ func run(cmd *exec.Cmd) ([]byte, error) {
 		if msg == "" {
 			msg = err.Error()
 		}
-		return nil, errors.New(msg)
+		return nil, &callError{msg: msg, exit: err, stderr: stderr.String()}
 	}
 	return stdout.Bytes(), nil
 }
+
+// callError is a failed call: it reads as the one line that says why, and
+// keeps how the call ended and all it wrote to standard error, which a test
+// prints. A message carries one line of that, never the whole.
+type callError struct {
+	msg    string
+	exit   error
+	stderr string
+}
+
+func (e *callError) Error() string { return e.msg }
 
 // runWarn runs cmd like run, and also returns the last line git wrote to
 // standard error when it exited 0: a warning such as a broken ref that git

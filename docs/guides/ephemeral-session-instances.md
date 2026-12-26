@@ -2510,7 +2510,7 @@ force flag and stops no process. Then it prints one of:
 `<who>` is `a person` or `agent <session id>`.
 
 A kept unit keeps its mark, and the next `niwa reap` carries on from it. A lock
-another niwa command holds refuses and writes no mark; try again once it's
+another command or program holds refuses and writes no mark; try again once it's
 done.
 
 An instance holding a `.git` entry in another letter case, such as `.GIT`,
@@ -2902,6 +2902,13 @@ group, with stdin at `/dev/null` and this environment and nothing else:
   keep", unless it has a reason of its own to keep the instance. A command
   that refuses every id it doesn't know keeps such a session from ever being
   cleaned up;
+- `NIWA_VERSION`, the version of the niwa that asks, such as `0.72.0`. niwa sets
+  the value itself, before any name from `env`, and `env` can't list it. It does
+  so from 0.72.0 on. An older niwa sets nothing, so a command that depends on a
+  version should read a missing value as a niwa that's too old and refuse the
+  removal. See
+  [Which niwa is asking](over-command.md#which-niwa-is-asking) for the forms the
+  value takes;
 - `NIWA_REMOVE_SESSIONS_ENDED`, `1` when the sessions mapped to the path have
   ended, and empty otherwise. What counts depends on who asked:
   - The automatic reap sets it only when every mapped session is gone. A unit
@@ -3054,10 +3061,10 @@ the same `.niwa/workspace.toml`, as a key of `[env.secrets]` or
 `[claude.env.secrets]` or of one of their `required`, `recommended` or
 `optional` tables. A declaration with only a description, as above, is
 enough: the value can come from any layer that supplies workspace secrets. A
-name that isn't declared is refused at load:
+name that isn't declared is refused at load, with its place in the list:
 
 ```
-session.on_reap.secrets: "MY_TOOL_ACCESS_KEY" is not declared as a secret in this workspace config; declare it in [env.secrets] or [claude.env.secrets] (a key in [env.secrets.optional] with a description is enough) and supply its value the way the workspace supplies other secrets
+session.on_reap.secrets[0]: this name is not declared as a secret in this workspace config; declare it in [env.secrets] or [claude.env.secrets] (a key in [env.secrets.optional] with a description is enough) and supply its value the way the workspace supplies other secrets
 ```
 
 The same rules hold for `optional_secrets`, the list for a key some machines
@@ -3202,7 +3209,7 @@ parse, the gate and the commands here say which file and which line, and
 nothing the parser quoted from it: a secret pasted without its quotes is
 exactly what doesn't parse. An entry of the wrong type in a secrets table, such
 as a number where niwa wants a string, reads the same, and the line can be that
-of its table's header. `niwa apply` gives the full message, which can quote the value.
+of its table's header. `niwa apply` also says what to look for.
 A file past niwa's limits on size and nesting is named with the limit, without a line.
 
 niwa can't tell why a vault stayed silent. An expired sign-in can look like
@@ -4458,7 +4465,7 @@ so a script can act on them.
 | `options-drift` | The options Claude Code saved for the job differ from the launch record in the permission mode, settings or plugin directories, carry a flag niwa never launches a worker with, or hold a `--model` retask can't carry into the wake; the error names the flag, never its value. A changed model or session name isn't compared. | Dispatch again. |
 | `stray-session` | Another session is rooted in the instance; retask leaves it alone. | Stop or remove that session yourself. If it is a copy an earlier retask kept (`copy-kept`), save its work first. |
 | `open-elsewhere` | Another program, one that hosts Claude Code itself, has the session open, so a wake would start a copy beside it. If retask had already stopped the worker's job when it saw this, the error says so. | Close the session in that program, then retask again. |
-| `concurrency` | Another niwa command holds the instance's lock (it is named), or the platform has no file locking. | Retry once it finishes. |
+| `concurrency` | Another command or program holds the instance's lock (it is named when it can be), or the platform has no file locking. | Retry once it finishes. |
 | `agent-unsupported` | The worker's agent declares no way to hand it a task in place. | `niwa resume` once its job is gone. |
 | `build-forks` | The Claude Code build is older than 2.1.314, or can't be read. | Upgrade, or use the escape below. |
 | `stop-failed` | Claude Code's stop of the session failed. | Retry `niwa retask`. |

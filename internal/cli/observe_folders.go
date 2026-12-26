@@ -36,8 +36,11 @@ import (
 // and replaces no watcher: niwa can't tell a person who keeps their folders
 // elsewhere from a program running niwa under temporary ones, and a watcher
 // with the wrong folders misjudges every session, where a missing one is said
-// and is put right by one command. niwa observe folders clear is the exception:
-// a person ran it to choose the defaults, whatever their shell has.
+// and is put right by one command. The commands that settle the folders do
+// start or replace one from such a shell: niwa observe folders set and niwa
+// observe at-login on have recorded its folders by then, and niwa observe
+// folders clear is the exception, since a person ran it to choose the
+// defaults, whatever their shell has.
 
 // accountFolders is the folders a watcher started now gets. chosen says a
 // person chose them; from says how, for a person to read.
@@ -294,7 +297,9 @@ With none recorded and no login item, a niwa command run with
 CLAUDE_CONFIG_DIR, XDG_CONFIG_HOME or XDG_STATE_HOME set to another folder
 starts no watcher and leaves an older one running. niwa dispatch and the niwa
 observe commands say so each time, any other command once for the account.
-Only niwa observe folders clear starts or replaces one there, on the defaults.
+Only the commands that settle the folders start or replace one there: niwa
+observe folders set and niwa observe at-login on record that shell's folders
+first, and niwa observe folders clear goes by the defaults.
 If you keep your folders elsewhere, run niwa observe folders set once.
 
 This prints the folders the next watcher gets. It exits 1 when they can't be

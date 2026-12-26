@@ -209,13 +209,14 @@ watcher had.
 **If you keep any of the three somewhere else, run `niwa observe folders set`
 once, in a shell that has them.** Until you do, and with no login item, a niwa
 command run with those folders starts no watcher, so dispatched sessions
-aren't watched, and it leaves an older watcher running. Only `niwa observe
-folders clear`, which chooses the defaults, starts or replaces one there. A
-command run with none of the three set, from cron for example, still starts or
-replaces the watcher, on the defaults. `niwa dispatch`, `niwa resume` and the
-`niwa observe` commands say each time that a watcher wasn't started or replaced.
-A dispatch or a resume of another agent than Claude Code doesn't, since the
-watcher doesn't watch its session. Any
+aren't watched, and it leaves an older watcher running. Only the commands that
+settle the folders start or replace one there: `niwa observe folders set` and
+`niwa observe at-login on` record that shell's folders first, and `niwa observe
+folders clear` goes by the defaults. A command run with none of the three set,
+from cron for example, still starts or replaces the watcher, on the defaults.
+`niwa dispatch`, `niwa resume` and the `niwa observe` commands say each time
+that a watcher wasn't started or replaced. A dispatch or a resume of another
+agent than Claude Code doesn't, since the watcher doesn't watch its session. Any
 other command says so once for the account, and once that a new watcher is on
 the defaults; the marks that it did are the
 `~/.niwa/observer/watcher-folders-told-*` files. A command that runs unattended
@@ -1081,7 +1082,7 @@ own state word instead of a word listed here.
 | `stop-note-unreadable` | `cant-tell` | the session's stop note is there and couldn't be read, so whether `niwa stop` stopped it is unknown; it is neither stopped nor woken, and a wake it was owed is dropped |
 | `disarmed` | `leave` | the observer turned acting off on this host itself; the line names the condition that failed: one of the summary's four accuracy conditions, or `ledger-missing` when a delivered wake found no observe entry in the delivery ledger or the ledger couldn't be read; acting stays off until the marker is removed. On a session's line it is an act that acting being turned off (by the observer or by `niwa observe disarm`) refused before it stopped or woke the session |
 | `no-authority` | `cant-tell` | niwa's authority check (`niwa authority check`, asked about the point `observe-unstick`) refused the act, before its stop or before its wake: the session isn't its instance's dispatched session with a usable authority record, or its level gives that point to its dispatcher or a person rather than to the session itself. The watcher is neither, so it leaves the session to whoever decides for it, counts no attempt, and tries again no sooner than 10 minutes later, since authority can change in place. An act refused after its own stop leaves the session owed a wake, which the next pass decides about |
-| `authority-unreadable` | `cant-tell` | niwa's authority check couldn't answer for the session (its mapping or the authority policy couldn't be read), so the act was refused before it stopped or woke the session |
+| `authority-unreadable` | `cant-tell` | niwa's authority check couldn't answer for the session (its mapping or the authority policy couldn't be read), so the act was refused, before its stop or before its wake; an act refused after its own stop leaves the session owed a wake |
 | `transcript-undecided` | `cant-tell` | the session is recorded at a permission prompt from Claude Code's status record alone (`status-record-permission`), while its transcript grew with no call pending or couldn't be read; the table isn't run, the session's kept state is left as it is, and the observer decides again once the transcript settles the prompt |
 | `workspace-held` | `leave` | a command the workspace configures under `[session.answers]` held the session: `mode` (without `final_say`) answered `interactive`, `leave-standing` answered `leave`, or a reason it gave hasn't gone; the line names the question, the command and the reason. Under `final_say` a `mode` command's `interactive` reads `interactive`, since its answer is the session's mode. Only `mode` is asked about a stopped or stalled session |
 | `answer-failed` | `cant-tell` | a workspace answering command exited non-zero or couldn't be started; the session is left as it is, and the line names the question and the command, and quotes the last line it wrote to stderr |
@@ -1515,14 +1516,21 @@ writes the act's decision line:
   restart.
 - **Stopped without a wake.** The session is owed one, a pending wake that
   notes when the stop settled and the transcript's last turn. A later pass
-  finishes it with no second stop, once the decision table allows it again,
+  finishes it with no second stop, once the decision table allows it again
+  (with the answer of a mode command that has `final_say` as the mode),
   and only while the session is still stopped on that same turn with its
-  job entry. A try refused with no wake sent, for `mode-changed` too, waits
-  the same 10 minutes before the next one, writes no line meanwhile, and
-  doesn't count toward the host's 12 acts an hour. A session that went on,
-  finished, is gone, or whose wake is a day old has its pending wake dropped
-  with a `cant-tell` line, reason `wake-stale`, and is left for a person. A session somebody stopped with
-  `niwa stop` in the meantime has it dropped too, with a `leave` line, reason
+  job entry. A try refused with no wake sent waits the same 10 minutes before
+  the next one and doesn't count toward the host's 12 acts an hour. Meanwhile
+  a pass writes no line while the table says `act`, and its usual line once
+  the table says anything else. `mode-changed` and `case-changed` are no
+  exception here, as they are for a dialog. After `mode-changed` the next pass
+  still asks the mode command again and decides from the new `since`; the wake
+  is tried again once both waits are over, 10 minutes from the refusal and 10
+  from that `since`. `disarmed` starts no wait here either. A session that
+  went on, finished, is gone, or whose wake is a day old has its pending wake
+  dropped with a `cant-tell` line, reason `wake-stale`, and is left for a
+  person. A session somebody stopped with `niwa stop` in the
+  meantime has it dropped too, with a `leave` line, reason
   `stopped-on-purpose`, or a `cant-tell` line, reason `release-unknown` or
   `stop-note-unreadable`, and stays down ([niwa stop](#what-a-niwa-stop-holds)).
 
@@ -1846,6 +1854,20 @@ counts from the dialog alone; a `set_at` that doesn't parse is a can't tell,
 `mode-unreadable`. The session's
 kept state holds it as `auto_since`, and an act's re-check that reads a later
 one refuses with `mode-changed`.
+
+A pass asks the command about a wake it owes a session too ([Stopped without
+a wake](#acting-on-an-armed-host)), unless the pass drops that wake, and the
+answer is the session's mode there as on a dialog. `auto` lets the wake go
+out once 10 minutes have passed since `since`. With `interactive`, or a
+command that can't answer, the wake stays owed and the pass writes its line,
+on every pass as for a dialog. The stop ended the dialog, so this request,
+from the pass and from the act that finishes the wake, names the dialog's
+`kind` with `call_id` `""`, and `first_seen` is normally
+`0001-01-01T00:00:00Z`. When an act's outcome was lost, to a restart or to a
+kept state that couldn't be written, it can be the time the dialog was first
+seen instead. The wake is still dropped a day after the stop, so a
+command that gives a later `since` at every ask never has the session woken,
+and neither is one that turns auto in that day's last 10 minutes.
 
 **A mode set by hand.** When niwa's own record says a person set the mode
 by hand (`niwa mode set`, origin `hand` and `set_by` `person` in the
@@ -2179,7 +2201,7 @@ niwa neither stops nor wakes a session that was opened again and has had no
 turn yet, and leaves it down once it ends.
 
 **When niwa stop fails.** The stop holds only when the command succeeds. While
-another niwa command is acting on the session, `niwa stop` fails at once with
+another command or program is acting on the session, `niwa stop` fails at once with
 `concurrency` and has stopped nothing: run it again once that is over. It
 fails with `state-unknown` when it can't write the stop note. If the message
 says to run `niwa stop` again, the session is down or still ending, but niwa
@@ -2319,7 +2341,7 @@ session's record. It wakes a stopped session; one still running is left
 alone and never stopped (a live idle one is held `running`, as below), with
 one exception, a session waiting on a settled need's question dialog on an
 armed host, which it stops and wakes as below. A
-session whose instance lock another niwa command holds is refused, with no
+session whose instance lock another command or program holds is refused, with no
 record written, and a later pass tries again. So is a stopped session that
 another program has open (`open-elsewhere`): the wait isn't spent, and a
 pass after the session is closed there wakes it. The turn reads:
@@ -2518,9 +2540,12 @@ kinds hold nothing:
   prompts carry that label too. So a command typed just after niwa retried a
   failed wake still holds, once the retry's prompt has arrived. When two of
   niwa's prompts have the same first command after them, only that command is
-  taken for niwa's, and the next one holds. With no labelled turn in those 30
-  seconds niwa takes the command for its own prompt, so it misses a person who
-  typed one then when niwa's prompt never arrived. In a
+  taken for niwa's, and the next one holds. With no turn that may be niwa's
+  prompt, niwa takes the command for it, so until that prompt arrives niwa misses
+  a person who typed one in those 30 seconds, and it misses them for good when the
+  prompt never does. A prompt that arrives more than two minutes after niwa sent
+  it, and that no later prompt niwa sent accounts for, counts as a person's turn
+  itself, and holds the wake for 15 minutes from its own time. In a
   [long transcript](#long-transcripts) where niwa finds no person's turn, such a
   command holds the wake all the same, as every prompt of niwa's does there.
 
@@ -2973,7 +2998,7 @@ pass, writing no record and no log line, and lets go of the lock. It waits
 for the earlier wakes outside the lock, then runs again from the start, so
 the record, the wait, every limit and the quiet period are read again. It
 runs again at most three times, and waits at most the pass's 60-second
-budget in all. While it waits, another niwa command can take that
+budget in all. While it waits, another command or program can take that
 instance's lock. Once the budget has run out, a wake still waiting takes a
 free slot out of order and sends, so one stuck wake can't hold up the pass
 or cost a later one its turn. A wake that finds all eight taken claims
