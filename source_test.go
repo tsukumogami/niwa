@@ -349,7 +349,7 @@ var sharedParts = map[string]parts{
 			GlobalConfigPathUnder GuardLiveness HeldWhy InstanceHasLiveJob InstancePasteCommand InstanceSessions
 			IsDispatchInstanceName JobDirFor JobPaths JobsRoot JobsRootReason JudgedWorktreePaths JudgeJobDir KeptCheckLine
 			JobDirLeftWait JobDirLeftError.Error JobDirKeptError.Error JobDirKeptError.Unwrap JobDirFinisher.Find
-			JobDirFinisher.Finish JobDirFinisher.LeftSessions JobDirFinisher.Remove JobDirFinisher.RemoveSession
+			JobDirFinisher.CheckProcesses JobDirFinisher.Finish JobDirFinisher.LeftSessions JobDirFinisher.Remove JobDirFinisher.RemoveSession
 			KeptDiskFloor KeptRestoreWindow KeptUnitLines KeptWord KillConfiguredCommand KotoWaitFact LabelJobChecks
 			LastActivity LastLine LetGoNotIn ListClaudeSessionsFunc ListedRemovals ListJobsRoot ListProcessesFunc
 			LoadReviewHeads LookupStopText MappedSessionRow MappingNamesInstance MappingsByInstance MarkRemovingFunc

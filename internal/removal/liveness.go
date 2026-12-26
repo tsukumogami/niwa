@@ -458,7 +458,7 @@ func NewProcessEnv(pathEnv, root string) *Env {
 	return &Env{
 		Root: canonRoot,
 		PATH: FilteredPATH(pathEnv, root),
-		Lsof: lookIn(filterPATH(pathEnv, canonRoot), "lsof", canonRoot),
+		Lsof: findLsof(filterPATH(pathEnv, canonRoot), canonRoot),
 	}
 }
 

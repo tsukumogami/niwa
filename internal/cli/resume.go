@@ -1874,6 +1874,9 @@ func withdrawResumedJob(ctx context.Context, root, instancePath, newID, handle s
 			return copyVetRefused(err.Error()), stopped, nil
 		}
 		if _, err := removalpass.RemoveClaudeSessionFunc(removalpass.WithRemovalSession(ctx, newID), handle); err != nil {
+			if kept := inUseSession(ctx, handle, err); kept != nil {
+				return "", stopped, kept
+			}
 			if dirLeft = removedDirLeft(handle, err); dirLeft == nil {
 				return claudeRemovalFailed(err), stopped, nil
 			}
