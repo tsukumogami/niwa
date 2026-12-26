@@ -36,7 +36,12 @@ niwa: lets go branch feat in tools/app: merged PR #7 of acme/widget holds its co
 ```
 
 Right before the first removal those commands ask both questions again, and an
-answer that is different or missing by then keeps everything.
+answer that is different or missing by then keeps everything. Only `niwa destroy
+--force` goes on, and lists the branch with what it waives.
+
+A commit that was amended away on such a branch goes with it, as it does on any
+branch a removal lets go; the removal record lists it, and `niwa release log`
+prints it.
 
 Anything else keeps the instance, and the finding says why where there is
 something to say: one more local commit, a pull request that is open or was

@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -658,20 +659,20 @@ type handJudgment struct {
 
 // lookAgain reads the instance once more and returns what the verdict didn't
 // have (removal.LookAgainByHand). It runs last of what is read again after the
-// flip to removing, in an environment of its own, under the deadline the
-// verdict had. The unit is the verdict's, its job directory included, but what
-// is new in that directory alone is left out. What the scan let go for a
+// flip to removing, in an environment of its own, under a deadline as long as
+// the verdict's. The unit is the verdict's, its job directory included, but
+// what is new in that directory alone is left out. What the scan let go for a
 // merged pull request is asked about again first, and the second result is each
-// branch that isn't proven now; the local reads come after it, so they are as
-// close to the removal as before.
+// branch that isn't proven now. The local reads come after it, so they are as
+// close to the removal as before, and their time starts there.
 func (j handJudgment) lookAgain(ctx context.Context) (removal.LateWork, workspace.InstanceScan) {
 	env := removalpass.NewRemovalEnv(j.workspaceRoot, enginebase.HomeDir(), os.Getenv("PATH"))
 	defer env.Close()
 	p := j.policy
 	p.Env = env
+	unproven := removalpass.RecheckMerged(ctx, env, j.scan)
 	ctx, cancel := removal.WithLimit(ctx, removalpass.PassDeadline, removal.LimitInstance)
 	defer cancel()
-	unproven := removalpass.RecheckMerged(ctx, env, j.scan)
 	return removal.LookAgainByHand(ctx, j.unit, p, j.verdict), unproven
 }
 
@@ -679,6 +680,25 @@ func (j handJudgment) lookAgain(ctx context.Context) (removal.LateWork, workspac
 // with the next steps of the refusal the judgment itself gives.
 func lateRefusal(instanceDir string, late removal.LateWork, unproven workspace.InstanceScan) *handRefusal {
 	return newHandRefusal(filepath.Base(instanceDir), unproven, removal.Verdict{Checks: late.Checks()})
+}
+
+// withoutUnproven is scan without the branches it let go for a merged pull
+// request that the last look no longer has the proof of.
+func withoutUnproven(scan, unproven workspace.InstanceScan) workspace.InstanceScan {
+	lost := map[[2]string]bool{}
+	for _, r := range unproven.Repos {
+		for _, l := range r.Losses {
+			lost[[2]string{r.Name, l.Branch}] = true
+		}
+	}
+	repos := slices.Clone(scan.Repos)
+	for i, r := range repos {
+		repos[i].Merged = slices.DeleteFunc(slices.Clone(r.Merged), func(m workspace.MergedBranch) bool {
+			return lost[[2]string{r.Name, m.Branch}]
+		})
+	}
+	scan.Repos = repos
+	return scan
 }
 
 // mergedLines is one line for each branch the scan let go because a merged

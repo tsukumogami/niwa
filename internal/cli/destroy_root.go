@@ -412,7 +412,7 @@ func (j *rootJudgment) lookAgain(ctx context.Context) error {
 	env := removalpass.NewRemovalEnv(j.root, enginebase.HomeDir(), os.Getenv("PATH"))
 	defer env.Close()
 	for i, d := range j.clean {
-		unproven := j.recheckMerged(ctx, env, d.scan)
+		unproven := removalpass.RecheckMerged(ctx, env, d.scan)
 		unproven.InstanceName = d.name
 		j.clean[i].outside = outsideFiles(d.path)
 		v := d.judge(ctx, env)
@@ -435,14 +435,6 @@ func (j *rootJudgment) lookAgain(ctx context.Context) error {
 		afterDestroyLook(j.root)
 	}
 	return nil
-}
-
-// recheckMerged is removalpass.RecheckMerged under the deadline one instance's
-// second look has.
-func (j *rootJudgment) recheckMerged(ctx context.Context, env *removal.Env, scan workspace.InstanceScan) workspace.InstanceScan {
-	ctx, cancel := removal.WithLimit(ctx, removalpass.PassDeadline, removal.LimitInstance)
-	defer cancel()
-	return removalpass.RecheckMerged(ctx, env, scan)
 }
 
 // afterDestroyLook, when set, runs once lookAgain has let everything go. A

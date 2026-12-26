@@ -76,9 +76,10 @@ type instanceWork struct {
 // lookAgain is the second look at the instance, the last thing destroy and
 // reset do before the first removal: what arrived since the judgment and
 // would have kept the instance then refuses for v now. With force it refuses
-// on none of it and adds it to what is waived. What a release or the rule
-// lets go in a repository that arrived is added to what the removal record
-// lists.
+// on none of it and adds it to what is waived, and a branch whose proof is
+// gone is no longer printed as held by its pull request. What a release or
+// the rule lets go in a repository that arrived is added to what the removal
+// record lists.
 func (j *instanceWork) lookAgain(ctx context.Context, v removalpass.InstanceVerb, instanceDir string, force bool) error {
 	late, unproven := j.judgment.lookAgain(ctx)
 	refusal := lateRefusal(instanceDir, late, unproven).forVerb(v, filepath.Base(instanceDir))
@@ -87,6 +88,7 @@ func (j *instanceWork) lookAgain(ctx context.Context, v removalpass.InstanceVerb
 			return &handRefusalError{refusal: refusal, tty: IsStdinTTY()}
 		}
 		j.waived = append(j.waived, refusal.waived()...)
+		j.judgment.scan = withoutUnproven(j.judgment.scan, unproven)
 	}
 	j.released = append(j.released, removalpass.ReleasedDocs(late.Released)...)
 	j.releasedRels = append(j.releasedRels, late.Released...)

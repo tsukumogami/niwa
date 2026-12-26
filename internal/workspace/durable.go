@@ -98,8 +98,9 @@ type Forge interface {
 // ErrForgeStopped is what a Forge returns for a question it didn't send, or
 // whose answer was the one that made it stop: a refusal that covers every
 // question, or a limit of the caller's. It is no answer about the branch, so
-// the branch is unverified. The note doesn't repeat why, since the caller
-// that stopped says it once for everything it covers.
+// the branch is unverified. A caller that says why it stopped once for
+// everything it covers returns this alone; one that doesn't wraps it, with the
+// reason after its words.
 var ErrForgeStopped = errors.New("niwa had stopped asking GitHub")
 
 // ScanOption configures ScanInstance and ScanInstancesParallel.
@@ -331,7 +332,8 @@ func refuseGitCommand(context.Context, string, []string, ...string) (*exec.Cmd, 
 }
 
 // DefaultScanNetworkTimeout bounds each network operation the scan makes: one
-// ls-remote and one fetch per remote, and one forge lookup per branch.
+// ls-remote and one fetch per remote, each forge lookup, and the read and the
+// fetch of a merged pull request's head.
 const DefaultScanNetworkTimeout = 20 * time.Second
 
 // WithForge lets the scan ask a forge whether a remote branch's pull request
@@ -604,9 +606,12 @@ func judgeTip(ctx context.Context, dir, tip, branch, upstream string, remotes []
 		unverified = unverified || res.unverified
 	}
 
-	// 4. In a merged pull request. Asked last, and only for a branch.
+	// 4. In a merged pull request. Asked last, and only for a branch. The
+	// proof ends with a question to origin, so one that has just failed to
+	// answer is spared it, and the finding says that it failed.
 	var merged mergedAnswer
-	if branch != "" {
+	originFailed := slices.ContainsFunc(remotes, func(r *remoteInfo) bool { return r.name == mergedRemote && r.lsErr != nil })
+	if branch != "" && !originFailed {
 		merged = mergedPull(ctx, dir, tip, cfg)
 		if merged.pull != 0 {
 			return branchVerdict{durable: true, merged: merged}
@@ -927,10 +932,10 @@ func trackedOn(cfg scanConfig, dir, tip string, names []string) bool {
 // pushedNotMatched is what a finding adds for a branch a remote held, one
 // with an upstream configured, whose commits the remote branch no longer
 // holds and the default branch doesn't hold by ancestry or content: the
-// usual shape of a commit a squash merge landed after later commits
-// rewrote the same lines. It names the release route for that one branch.
-// A branch with no upstream, and a detached HEAD, get nothing: nothing says
-// they were ever pushed.
+// shape of a commit a squash merge landed after later commits rewrote the
+// same lines, when no merged pull request could be shown to hold it. It names
+// the release route for that one branch. A branch with no upstream, and a
+// detached HEAD, get nothing: nothing says they were ever pushed.
 func pushedNotMatched(branch, upstream string) string {
 	if branch == "" || upstream == "" {
 		return ""

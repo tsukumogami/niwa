@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
@@ -12,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
@@ -20,7 +22,8 @@ import (
 // command by which a person removes an instance.
 
 // mergedRoutes are lateRoutes' commands a person runs, and the destroy of the
-// whole workspace.
+// whole workspace: with the branch in a listed instance, in a directory niwa
+// doesn't list, and in such a directory of a workspace with no instance.
 func mergedRoutes(t *testing.T) map[string]func(t *testing.T) lateRoute {
 	t.Helper()
 	routes := map[string]func(t *testing.T) lateRoute{
@@ -35,6 +38,36 @@ func mergedRoutes(t *testing.T) map[string]func(t *testing.T) lateRoute {
 				return handLateResult(stderr.String(), err)
 			}}
 		},
+		"destroy --workspace, unlisted": func(t *testing.T) lateRoute {
+			lateTestHome(t)
+			lockTestHome(t)
+			installFakeClaudeSessions(t, &fakeClaudeSessions{})
+			root := destroyTestSetup(t, []string{"alpha"})
+			clone := unlistedClone(t, root, "loose")
+			setDestroyFlags(t, false, false, "")
+			chdirTo(t, root)
+			t.Cleanup(func() { _ = os.Chdir(filepath.Dir(root)) })
+			return lateRoute{root: root, inst: filepath.Join(root, "loose"), clone: clone, run: func(t *testing.T) (string, string, bool) {
+				stderr := quietDestroyCmd()
+				err := runDestroyWorkspace(destroyCmd, root, "testws")
+				return handLateResult(stderr.String(), err)
+			}}
+		},
+		"destroy, no instance": func(t *testing.T) lateRoute {
+			lateTestHome(t)
+			lockTestHome(t)
+			installFakeClaudeSessions(t, &fakeClaudeSessions{})
+			root := destroyTestSetup(t, nil)
+			clone := unlistedClone(t, root, "loose")
+			setDestroyFlags(t, false, false, "")
+			chdirTo(t, root)
+			t.Cleanup(func() { _ = os.Chdir(filepath.Dir(root)) })
+			return lateRoute{root: root, inst: filepath.Join(root, "loose"), clone: clone, run: func(t *testing.T) (string, string, bool) {
+				stderr := quietDestroyCmd()
+				err := runDestroy(destroyCmd, nil)
+				return handLateResult(stderr.String(), err)
+			}}
+		},
 	}
 	for _, r := range lateRoutes {
 		switch r.name {
@@ -42,8 +75,8 @@ func mergedRoutes(t *testing.T) map[string]func(t *testing.T) lateRoute {
 			routes[r.name] = r.make
 		}
 	}
-	if len(routes) != 4 {
-		t.Fatalf("found %d routes, want 4", len(routes))
+	if len(routes) != 6 {
+		t.Fatalf("found %d routes, want 6", len(routes))
 	}
 	return routes
 }
@@ -56,6 +89,8 @@ type routePull struct {
 	mu     sync.Mutex
 	merged bool
 	fail   bool
+	// hang, when set, keeps a question waiting until it is closed.
+	hang chan struct{}
 }
 
 func (p *routePull) set(merged, fail bool) {
@@ -90,6 +125,16 @@ func startRoutePull(t *testing.T, clone string) *routePull {
 
 	p := &routePull{merged: true}
 	p.gh = newFakeGitHub(t, func(w http.ResponseWriter, r *http.Request) {
+		p.mu.Lock()
+		hang := p.hang
+		p.mu.Unlock()
+		if hang != nil {
+			select {
+			case <-hang:
+			case <-r.Context().Done():
+			}
+			return
+		}
 		p.mu.Lock()
 		defer p.mu.Unlock()
 		if p.fail {
@@ -141,6 +186,8 @@ func TestRemovalByHand_AMergedPullRequestsBranch(t *testing.T) {
 		}, says: []string{"feat"}},
 		{name: "no answer from GitHub keeps", before: func(_ *testing.T, _ lateRoute, p *routePull) { p.set(true, true) },
 			says: []string{"asking GitHub whether a merged pull request holds these commits failed"}},
+		{name: "a refused login keeps", before: func(t *testing.T, _ lateRoute, _ *routePull) { newFakeGitHub(t, refusing(401, "Bad credentials")) },
+			says: []string{"wasn't checked on GitHub: GitHub refused the login"}},
 		{name: "no sign-in keeps", before: func(t *testing.T, _ lateRoute, _ *routePull) {
 			t.Setenv("GITHUB_TOKEN", "")
 			t.Setenv("GH_TOKEN", "")
@@ -159,7 +206,7 @@ func TestRemovalByHand_AMergedPullRequestsBranch(t *testing.T) {
 				}
 				ran := func() bool { return true }
 				if c.late != nil {
-					if name == "destroy --workspace" {
+					if name == "destroy, no instance" || strings.HasPrefix(name, "destroy --workspace") {
 						did, prev := false, afterDestroyJudgment
 						t.Cleanup(func() { afterDestroyJudgment = prev })
 						afterDestroyJudgment = func(string) { did = true; c.late(t, r, p) }
@@ -200,6 +247,93 @@ func TestRemovalByHand_AMergedPullRequestsBranch(t *testing.T) {
 					}
 				}
 			})
+		}
+	}
+}
+
+// forcedDestroy is mergedRoutes' destroy with --force.
+func forcedDestroy(t *testing.T) (lateRoute, *routePull) {
+	t.Helper()
+	r := mergedRoutes(t)["destroy"](t)
+	p := startRoutePull(t, r.clone)
+	setDestroyFlags(t, true, false, "")
+	return r, p
+}
+
+// A forced destroy goes on without the proof, and then doesn't say it has it.
+func TestDestroyForce_SaysNothingOfABranchNoLongerProven(t *testing.T) {
+	r, p := forcedDestroy(t)
+	ran := atTheFlip(t, func() { p.set(false, false) })
+	out, _, gone := r.run(t)
+	if !ran() || !gone {
+		t.Fatalf("changed %t, gone %t:\n%s", ran(), gone, out)
+	}
+	if strings.Contains(out, "lets go branch feat") {
+		t.Errorf("it still says the pull request holds the commits:\n%s", out)
+	}
+	if !strings.Contains(out, "merged PR #7 held these commits when niwa first asked, and that can't be shown any more") {
+		t.Errorf("it doesn't say what it deletes:\n%s", out)
+	}
+}
+
+// A GitHub that doesn't answer takes none of the time the local reads of the
+// last look have, so they still find what arrived.
+func TestRemovalByHand_ASlowGitHubLeavesTheLastLookItsTime(t *testing.T) {
+	for _, force := range []bool{false, true} {
+		t.Run(fmt.Sprintf("force %t", force), func(t *testing.T) {
+			r, p := forcedDestroy(t)
+			setDestroyFlags(t, force, false, "")
+			hang := make(chan struct{})
+			t.Cleanup(func() { close(hang) })
+			prev := removalpass.PassDeadline
+			t.Cleanup(func() { removalpass.PassDeadline = prev })
+			ran := atTheFlip(t, func() {
+				removalpass.PassDeadline = 4 * time.Second
+				p.mu.Lock()
+				p.hang = hang
+				p.mu.Unlock()
+				writeTestFile(t, filepath.Join(r.inst, "late.txt"), "late\n")
+			})
+			out, _, gone := r.run(t)
+			if !ran() || gone != force {
+				t.Fatalf("changed %t, gone %t:\n%s", ran(), gone, out)
+			}
+			for _, s := range []string{
+				"changed during the pass: late.txt",
+				"that can't be shown any more: asking GitHub whether a merged pull request holds these commits timed out after 4s",
+			} {
+				if !strings.Contains(out, s) {
+					t.Errorf("the output lacks %q:\n%s", s, out)
+				}
+			}
+			if strings.Contains(out, "lets go branch feat") {
+				t.Errorf("it still says the pull request holds the commits:\n%s", out)
+			}
+		})
+	}
+}
+
+// The routes above answer git's side themselves. This is what a removal's own
+// git builder gives for the two calls the proof adds.
+func TestRemovalEnv_AnswersTheTwoCallsOfTheMergedProof(t *testing.T) {
+	r := mergedRoutes(t)["destroy"](t)
+	startRoutePull(t, r.clone)
+	head := strings.TrimSpace(passGitOut(t, r.clone, "ls-remote", "origin", "refs/pull/7/head"))
+	env := removalpass.NewRemovalEnv(r.root, enginebase.HomeDir(), os.Getenv("PATH"))
+	defer env.Close()
+	for _, c := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"config", "--get-all", "remote.origin.url"}, strings.TrimSpace(passGitOut(t, r.clone, "remote", "get-url", "origin"))},
+		{[]string{"ls-remote", "origin", "refs/pull/7/head"}, head},
+	} {
+		cmd, err := env.ScanCommand(context.Background(), r.clone, nil, c.args...)
+		if err != nil {
+			t.Fatalf("git %v: %v", c.args, err)
+		}
+		if out, err := cmd.Output(); err != nil || c.want == "" || strings.TrimSpace(string(out)) != c.want {
+			t.Errorf("git %v gave %q and %v, want %q", c.args, out, err, c.want)
 		}
 	}
 }

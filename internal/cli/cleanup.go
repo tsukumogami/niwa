@@ -418,9 +418,10 @@ func cleanupWayOut(target string) string {
 	return fmt.Sprintf("to let this work go, %s niwa cleanup --%s %s from the workspace root, which removes the instance anyway and deletes the work", aboveOrPersonRuns, cleanupDiscardUnpushedFlag, removal.ScrubEvidence(target, 80))
 }
 
-// cleanupLateWayOut is the way out of a cleanup under --discard-unpushed that
-// work arrived during.
-const cleanupLateWayOut = "it arrived while the cleanup ran, after --" + cleanupDiscardUnpushedFlag + " was given; the same command run again deletes this too"
+// cleanupLateWayOut is the way out of a cleanup under --discard-unpushed whose
+// last look found something: work that arrived, or a branch whose merged pull
+// request can't be shown any more.
+const cleanupLateWayOut = "niwa found it only while the cleanup ran, after --" + cleanupDiscardUnpushedFlag + " was given; the same command run again deletes this too"
 
 // cleanupPlace places the caller of niwa cleanup against the workspace at
 // root, as stopPlace does for niwa stop. A variable so a test can place its
@@ -1098,10 +1099,10 @@ func cleanupInstance(ctx context.Context, cc *removalpass.ClaudeCalls, c session
 		return cleanupResult{}, err
 	}
 
-	// lookAgain is the second look at the instance. What arrived since the
-	// judgment refuses, also under --discard-unpushed: whoever gave the flag
-	// hadn't seen it. The refusal names only that, and the same command run
-	// again judges it with the rest and discards it.
+	// lookAgain is the second look at the instance. What it finds that the
+	// judgment didn't refuses, also under --discard-unpushed: whoever gave the
+	// flag hadn't seen it. The refusal names only that, and the same command
+	// run again judges it with the rest and discards it.
 	lookAgain := func() {
 		late, unproven := judgment.lookAgain(ctx)
 		wayOut := cleanupWayOut(target)

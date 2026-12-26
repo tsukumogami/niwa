@@ -35,9 +35,10 @@ type DestroyScanResult struct {
 // call the scan makes is started on ctx, whatever the scan passes, and a scan
 // still running at the deadline is given up on, with its error saying so.
 //
-// The forge it makes is new and asks GitHub again, which a removal needs: its
-// scan is the last look. opts come after niwa's own options, and only the
-// verdict-only pass gives one, its run's shared forge.
+// The forge it makes is new and asks GitHub again, so no answer of an earlier
+// scan decides a removal. RecheckMerged asks once more right before the first
+// deletion. opts come after niwa's own options, and only the verdict-only pass
+// gives one, its run's shared forge.
 func RunDestroyScan(ctx context.Context, scanEnv *removal.Env, workspaceRoot, instanceDir string, worktrees *DestroyWorktrees, releases release.Set, force bool, opts ...workspace.ScanOption) DestroyScanResult {
 	run := func() DestroyScanResult {
 		res := DestroyScanResult{Judging: worktrees}
@@ -138,7 +139,12 @@ func scanCutOff(ctx context.Context) error {
 // of every removal by hand. scanEnv and the forge it makes are new ones, so no
 // answer the scan was given is used again. It asks nothing when the scan let no
 // branch go this way.
+//
+// It has PassDeadline for itself, whatever the checks around it have: a GitHub
+// that is slow to answer must not leave them less time to find what arrived.
 func RecheckMerged(ctx context.Context, scanEnv *removal.Env, scan workspace.InstanceScan) workspace.InstanceScan {
+	ctx, cancel := removal.WithLimit(ctx, PassDeadline, removal.LimitStep)
+	defer cancel()
 	return workspace.RecheckMerged(scan, append([]workspace.ScanOption{
 		workspace.WithForge(NewDestroyForge(func() string { return scanEnv.GitHubToken(ctx) })),
 		workspace.WithGitCommand(scanEnv.ScanCommand),

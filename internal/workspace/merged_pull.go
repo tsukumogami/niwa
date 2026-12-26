@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os/exec"
 	"slices"
 	"strings"
 )
@@ -23,8 +24,10 @@ import (
 //
 // The first half alone isn't enough: GitHub can name a pull request for a
 // commit its head doesn't reach. The second alone doesn't say it merged.
-// Nothing the clone or the pass remembers stands in for either, and every
-// answer that is missing, partial or late is no proof.
+// Nothing the clone remembers stands in for either, and every answer that is
+// missing, partial or late is no proof. A run that only prints verdicts asks
+// the first about a commit once and uses the answer for every instance; the
+// second is always asked, and what removes asks both again.
 
 // mergedRemote is the one remote the proof reads: the clone URL's.
 const mergedRemote = "origin"
@@ -67,14 +70,21 @@ type mergedAnswer struct {
 }
 
 // mergedPull asks whether a merged pull request holds tip. An empty answer
-// means GitHub names none, or there is nobody to ask: origin isn't on GitHub.
+// means GitHub names no merged one, or there is nobody to ask: the scan has no
+// forge, or origin has no URL, more than one, or one that isn't on GitHub.
 func mergedPull(ctx context.Context, dir, tip string, cfg scanConfig) mergedAnswer {
 	if cfg.forge == nil {
 		return mergedAnswer{}
 	}
+	unknown := func(format string, a ...any) mergedAnswer {
+		return mergedAnswer{unverified: true, note: fmt.Sprintf(format, a...)}
+	}
 	// With more than one URL, what GitHub is asked about and what git reads
 	// could be two repositories.
 	urls, err := gitOutput(cfg, dir, "config", "--get-all", "remote."+mergedRemote+".url")
+	if err != nil && !exitedOne(err) {
+		return unknown("whether a merged pull request holds these commits wasn't checked: %s's URL couldn't be read: %s", mergedRemote, oneLine(err))
+	}
 	if err != nil || strings.Count(strings.TrimSpace(urls), "\n") > 0 {
 		return mergedAnswer{}
 	}
@@ -82,16 +92,15 @@ func mergedPull(ctx context.Context, dir, tip string, cfg scanConfig) mergedAnsw
 	if !ok {
 		return mergedAnswer{}
 	}
-	unknown := func(format string, a ...any) mergedAnswer {
-		return mergedAnswer{unverified: true, note: fmt.Sprintf(format, a...)}
-	}
 
 	lctx, cancel := context.WithTimeoutCause(ctx, cfg.networkTimeout, fmt.Errorf("timed out after %s", cfg.networkTimeout))
 	defer cancel()
 	pulls, err := cfg.forge.CommitPulls(lctx, owner, name, tip)
 	switch {
 	case errors.Is(err, ErrForgeStopped):
-		return unknown("whether a merged pull request holds these commits wasn't checked on GitHub")
+		// A forge that says why it stopped says it after the error's words.
+		_, why, _ := strings.Cut(oneLine(err), ErrForgeStopped.Error())
+		return unknown("whether a merged pull request holds these commits wasn't checked on GitHub%s", why)
 	case errors.Is(err, context.DeadlineExceeded) && errors.Is(lctx.Err(), context.DeadlineExceeded):
 		return unknown("asking GitHub whether a merged pull request holds these commits %s", ranOut(lctx))
 	case err != nil:
@@ -168,7 +177,19 @@ func pullHolds(dir, tip string, number int, cfg scanConfig) (bool, error) {
 		}
 		cfg.objectEnv = []string{"GIT_ALTERNATE_OBJECT_DIRECTORIES=" + objects}
 	}
-	return isAncestor(cfg, dir, tip, head), nil
+	_, err = gitOutput(cfg, dir, "merge-base", "--is-ancestor", tip, head)
+	if err != nil && !exitedOne(err) {
+		return false, err
+	}
+	return err == nil, nil
+}
+
+// exitedOne reports whether err is a git call that ran and exited 1, which for
+// `git config --get-all` and `git merge-base --is-ancestor` is the answer no.
+// Any other failure is no answer.
+func exitedOne(err error) bool {
+	var exit *exec.ExitError
+	return errors.As(err, &exit) && exit.ExitCode() == 1
 }
 
 // explain puts the answer's note in reason, a branch's finding, in place of

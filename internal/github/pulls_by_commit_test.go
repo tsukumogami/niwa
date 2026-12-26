@@ -31,6 +31,9 @@ func TestListPullsByCommit(t *testing.T) {
 		{name: "cut off", body: `[` + merged, fails: true},
 		{name: "no base repository", body: `[{"number": 7, "merged_at": "2026-01-02T03:04:05Z", "base": {"ref": "main", "repo": null}}]`, fails: true},
 		{name: "no default branch", body: `[{"number": 7, "base": {"ref": "main", "repo": {"full_name": "acme/widget"}}}]`, fails: true},
+		{name: "no number", body: `[{` + base + `}]`, fails: true},
+		{name: "no base branch", body: `[{"number": 7, "base": {"repo": {"full_name": "acme/widget", "default_branch": "main"}}}]`, fails: true},
+		{name: "no repository name", body: `[{"number": 7, "base": {"ref": "main", "repo": {"default_branch": "main"}}}]`, fails: true},
 		{name: "a full page", body: `[` + merged + strings.Repeat(`,`+merged, 99) + `]`, fails: true},
 	} {
 		t.Run(c.name, func(t *testing.T) {

@@ -109,15 +109,20 @@ func (f *GithubForge) HeadPR(ctx context.Context, owner, repo, branch string) (w
 
 // CommitPulls asks GitHub which pull requests name a commit. Branches at one
 // commit share the answer, and a refusal that covers every question ends the
-// asking for this forge.
+// asking for this forge. Nothing else tells a person why it ended, so the error
+// does.
 func (f *GithubForge) CommitPulls(ctx context.Context, owner, repo, sha string) ([]workspace.CommitPull, error) {
-	return f.commits.get(ctx, commitKey{newRepoKey(owner, repo), sha}, func() ([]workspace.CommitPull, error) {
+	pulls, err := f.commits.get(ctx, commitKey{newRepoKey(owner, repo), sha}, func() ([]workspace.CommitPull, error) {
 		if err := f.commitBudget.take(); err != nil {
 			return nil, err
 		}
 		pulls, err := commitPulls(ctx, f.Api(), owner, repo, sha)
 		return pulls, f.commitBudget.Settle(err)
 	})
+	if errors.Is(err, workspace.ErrForgeStopped) {
+		err = fmt.Errorf("%w: %s", workspace.ErrForgeStopped, LookupStopText(f.commitBudget.Stopped(), f.commitBudget.Limit))
+	}
+	return pulls, err
 }
 
 // commitPulls is the client's answer about sha as the scan reads it. Without a

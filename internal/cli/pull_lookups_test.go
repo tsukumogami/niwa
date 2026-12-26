@@ -186,6 +186,64 @@ func TestPullLookups_TheLimitNamesTheInstancesNotChecked(t *testing.T) {
 	}
 }
 
+// A branch no remote branch holds any more, as after a merge, is kept by the
+// scan when the run stopped before its commit's question was answered.
+func TestPullLookups_AStopWithTheRemoteBranchDeletedKeepsByTheScan(t *testing.T) {
+	f := newForgeFixture(t)
+	f.addInstance(t, "test-ws-a", "widget", "feat-x")
+	passGit(t, filepath.Join(filepath.Dir(f.root), "remote", "widget.git"), "update-ref", "-d", "refs/heads/feat-x")
+	newFakeGitHub(t, rateLimited)
+	res := f.judge(t)
+	u := verdictByName(t, res.Verdicts, "test-ws-a")
+	if len(u.Verdict.Checks) != 1 {
+		t.Fatalf("checks %+v, want one", u.Verdict.Checks)
+	}
+	c := u.Verdict.Checks[0]
+	if c.Name != "scan" || removalpass.VerdictAnswer(u.Verdict) != clidoc.AnswerHeld || len(c.Items) != 1 || c.Items[0].Kind != "unpushed" ||
+		!strings.Contains(c.Evidence, "whether a merged pull request holds these commits wasn't checked on GitHub") {
+		t.Errorf("the instance is kept by %+v", c)
+	}
+	if s := res.LookupStop; s == nil || !slices.Equal(s.NotChecked, []string{"test-ws-a"}) {
+		t.Errorf("stop = %+v, want test-ws-a named", s)
+	}
+}
+
+// An instance whose commit the run has already read about needs no question of
+// its own: it goes, and is named because its branch wasn't looked up.
+func TestPullLookups_AStoredAnswerAboutTheCommitOutlivesTheStop(t *testing.T) {
+	setVerdictLimit(t, 3)
+	f := newForgeFixture(t)
+	f.addInstance(t, "test-ws-a", "widget", "feat-x")
+	bare := filepath.Join(filepath.Dir(f.root), "remote", "widget.git")
+	passGit(t, bare, "update-ref", "refs/heads/feat-y", "refs/heads/feat-x")
+	passGit(t, bare, "update-ref", "refs/pull/7/head", "refs/heads/feat-x")
+	f.addInstance(t, "test-ws-b", "widget", "feat-y")
+	// Each clone knows only its own branch.
+	for inst, other := range map[string]string{"test-ws-a": "feat-y", "test-ws-b": "feat-x"} {
+		passGit(t, filepath.Join(f.root, inst, "tools", "widget"), "update-ref", "-d", "refs/remotes/origin/"+other)
+	}
+	newFakeGitHub(t, func(w http.ResponseWriter, r *http.Request) {
+		const merged = `"number": 7, "merged_at": "2026-01-02T03:04:05Z"`
+		switch {
+		case strings.Contains(r.URL.Path, "/commits/"):
+			_, _ = io.WriteString(w, `[{`+merged+`, "base": {"ref": "main", "repo": {"full_name": "acme/widget", "default_branch": "main"}}}]`)
+		case strings.HasSuffix(r.URL.Path, "/pulls"):
+			_, _ = fmt.Fprintf(w, `[{%s, "state": "closed", "head": {"ref": %q}}]`, merged, strings.TrimPrefix(r.URL.Query().Get("head"), "acme:"))
+		default:
+			_, _ = io.WriteString(w, `{"fork": false}`)
+		}
+	})
+	res := f.judge(t)
+	for _, n := range []string{"test-ws-a", "test-ws-b"} {
+		if u := verdictByName(t, res.Verdicts, n); removalpass.VerdictAnswer(u.Verdict) != clidoc.AnswerRemoved {
+			t.Errorf("%s was kept: %+v", n, u.Verdict.Checks)
+		}
+	}
+	if s := res.LookupStop; s == nil || s.Reason != clidoc.LookupStopLimit || len(s.NotChecked) != 1 {
+		t.Errorf("stop = %+v, want one instance named", s)
+	}
+}
+
 // The look before a removal asks GitHub again, whatever a run found: the
 // branch a run let go has merged since, and destroy must see that.
 func TestPullLookups_TheLastLookBeforeARemovalAsksAgain(t *testing.T) {

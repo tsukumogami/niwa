@@ -55,10 +55,12 @@ func printVerdictsText(w io.Writer, vs []removalpass.UnitVerdict) {
 // GitHub and which units it left without that check. A branch's own line only
 // says it wasn't checked. A name here is no verdict, which stays on the
 // instance's own line: normally a keep, but the missing lookup keeps nothing
-// when a release or another live remote branch covers the commits, an instance
-// whose time ran out prints as not finished, and in two cases a `scan` check
-// reports the commits instead of a `forge` one: commits checked out without a
-// branch (`held`) and commits niwa refused to count (`could-not-check`).
+// when a release, another live remote branch or a merged pull request the run
+// had already read covers the commits, an instance whose time ran out prints as
+// not finished, and in three cases a `scan` check reports the commits instead
+// of a `forge` one: a branch no remote branch holds (`held`), commits checked
+// out without a branch (`held`) and commits niwa refused to count
+// (`could-not-check`).
 func printLookupStop(w io.Writer, s *removalpass.LookupStop) {
 	if s == nil {
 		return

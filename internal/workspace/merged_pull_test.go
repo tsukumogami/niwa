@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
@@ -183,6 +184,9 @@ func TestMerged_WhatProvesNothingKeeps(t *testing.T) {
 			"asking GitHub whether a merged pull request holds these commits failed: no route to host"},
 		{"the run stopped asking", func(f *mergedFixture) { f.forge.err = ErrForgeStopped },
 			"whether a merged pull request holds these commits wasn't checked on GitHub"},
+		{"the run stopped asking and says why", func(f *mergedFixture) {
+			f.forge.err = fmt.Errorf("%w: GitHub refused the login", ErrForgeStopped)
+		}, "whether a merged pull request holds these commits wasn't checked on GitHub: GitHub refused the login"},
 		{"force-pushed since", func(f *mergedFixture) { f.forcePushPull() }, "its head on origin doesn't hold these commits"},
 		{"no pull ref", func(f *mergedFixture) { gitRun(f.t, f.bare, "update-ref", "-d", "refs/pull/7/head") },
 			"its head on origin doesn't hold these commits"},
@@ -232,6 +236,105 @@ func TestMerged_AHeadThatCantBeFetchedKeeps(t *testing.T) {
 	})), "PR #7 merged, but whether it still holds these commits couldn't be checked: remote hung up")
 }
 
+// failingGit is a scan's git builder that fails each call match picks with
+// code and runs the others.
+func failingGit(match func(args []string) bool, code int) ScanOption {
+	return WithGitCommand(func(ctx context.Context, dir string, env []string, args ...string) (*exec.Cmd, error) {
+		if match(args) {
+			return exec.CommandContext(ctx, "/bin/sh", "-c", fmt.Sprintf("exit %d", code)), nil
+		}
+		return plainGitCommand(ctx, dir, env, args...)
+	})
+}
+
+// A git call that fails is no answer about the commits, and says so. Git's exit
+// code 1 is one: no such setting, or not an ancestor.
+func TestMerged_AGitCallThatFailsKeepsAndSaysSo(t *testing.T) {
+	config := func(args []string) bool { return args[0] == "config" && args[1] == "--get-all" }
+	for _, c := range []struct {
+		name  string
+		match func(f *mergedFixture) func([]string) bool
+		code  int
+		says  string
+		not   string
+	}{
+		{"origin's URL can't be read", func(*mergedFixture) func([]string) bool { return config }, 3,
+			"whether a merged pull request holds these commits wasn't checked: origin's URL couldn't be read", ""},
+		{"origin has no URL", func(*mergedFixture) func([]string) bool { return config }, 1, "not matched by content", "origin's URL"},
+		{"the head can't be read", func(*mergedFixture) func([]string) bool {
+			return func(args []string) bool { return args[0] == "ls-remote" && args[len(args)-1] == "refs/pull/7/head" }
+		}, 128, "PR #7 merged, but whether it still holds these commits couldn't be checked: git ls-remote", ""},
+		{"the head's history can't be read", func(f *mergedFixture) func([]string) bool {
+			head := f.rev(f.bare, "refs/pull/7/head")
+			return func(args []string) bool { return args[0] == "merge-base" && args[len(args)-1] == head }
+		}, 128, "PR #7 merged, but whether it still holds these commits couldn't be checked: git merge-base", ""},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			f := newMergedFixture(t)
+			f.deleteRemoteBranch("feat")
+			s := f.judge(failingGit(c.match(f), c.code))
+			f.requireKept(s, c.says)
+			if d := allLosses(s)[0].Detail; c.not != "" && strings.Contains(d, c.not) {
+				t.Errorf("detail %q has %q", d, c.not)
+			}
+		})
+	}
+}
+
+// Of several pull requests one that holds the commits is enough, and without
+// one a check that couldn't run is told before a pull request that came close.
+func TestMerged_SeveralPullRequests(t *testing.T) {
+	next, holds := widgetPull(), widgetPull()
+	next.Number, next.BaseRef = 5, "next"
+	broken := failingGit(func(args []string) bool { return args[0] == "ls-remote" && args[len(args)-1] == "refs/pull/7/head" }, 128)
+	for _, pulls := range [][]CommitPull{{next, holds}, {holds, next}} {
+		f := newMergedFixture(t)
+		f.deleteRemoteBranch("feat")
+		f.answer(pulls...)
+		requireClean(t, f.judge())
+		f.requireKept(f.judge(broken), "PR #7 merged, but whether it still holds these commits couldn't be checked")
+	}
+}
+
+// What the pass remembers of the remote isn't what the remote has now.
+func TestMerged_TheHeadIsNeverAStoredAnswer(t *testing.T) {
+	f := newMergedFixture(t)
+	f.deleteRemoteBranch("feat")
+	stored := WithRemoteReadCache(NewRemoteReadCache(), func(_ context.Context, _ string, args []string) (string, bool) {
+		return strings.Join(args, " "), true
+	})
+	requireClean(t, f.judge(stored))
+	f.forcePushPull()
+	f.requireKept(f.judge(stored), "its head on origin doesn't hold these commits")
+}
+
+// ls-remote also lists a ref whose name only ends in the one asked for.
+func TestMerged_OnlyThePullRequestsOwnHeadCounts(t *testing.T) {
+	f := newMergedFixture(t)
+	f.deleteRemoteBranch("feat")
+	gitRun(t, f.bare, "update-ref", "refs/z/refs/pull/7/head", f.tip)
+	f.forcePushPull()
+	f.requireKept(f.judge(), "its head on origin doesn't hold these commits")
+}
+
+func TestMerged_AHeadTheScanHasNowhereToFetchKeeps(t *testing.T) {
+	f := newMergedFixture(t)
+	f.deleteRemoteBranch("feat")
+	f.requireKept(f.judge(WithRemoteFetch(nil)), "PR #7 merged, but whether it still holds these commits couldn't be checked: the scan has no scratch store")
+}
+
+// A branch the remote still has says both why that branch doesn't count and why
+// the pull request doesn't.
+func TestMerged_TheReasonStandsBesideALiveRemoteBranchs(t *testing.T) {
+	f := newMergedFixture(t)
+	gitRun(t, f.bare, "update-ref", "refs/heads/feat", f.tip)
+	f.forge.prs = map[string]HeadPR{"feat": {State: HeadPRMerged, Number: 7}}
+	p := widgetPull()
+	p.BaseRef = "next"
+	f.answer(p)
+	f.requireKept(f.judge(), "origin/feat", "PR #7 with these commits merged into next, not the default branch")
+}
+
 // Nobody is asked when there is nobody to ask, or nothing to ask about.
 func TestMerged_WhenGitHubIsntAsked(t *testing.T) {
 	const ghURL = "https://github.com/acme/widget.git"
@@ -242,6 +345,11 @@ func TestMerged_WhenGitHubIsntAsked(t *testing.T) {
 	}{
 		{"origin isn't on GitHub", func(f *mergedFixture) { gitRun(f.t, f.repo, "remote", "set-url", "origin", f.bare) }, true},
 		{"origin has two URLs", func(f *mergedFixture) { gitRun(f.t, f.repo, "remote", "set-url", "--add", "origin", ghURL) }, true},
+		{"origin doesn't answer", func(f *mergedFixture) {
+			if err := os.Rename(f.bare, f.bare+".away"); err != nil {
+				f.t.Fatal(err)
+			}
+		}, true},
 		{"the content is on main", func(f *mergedFixture) {
 			gitRun(f.t, f.other, "push", "-q", "-f", "origin", f.tip+":refs/heads/main")
 		}, false},

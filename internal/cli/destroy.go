@@ -134,12 +134,12 @@ index flag hides, a reviewer's commit in a pull request's clone, an unreadable
 record, a hold marker. The refusal prints one "<check> check: <evidence>" line
 for each such check, the same words niwa reap prints when it keeps the
 instance, then the scan's findings and the next step for each kind of item,
-which is to push the work or run niwa release add for it. A branch whose
-exact commit a merged pull request on GitHub holds isn't such work: destroy
-lets it go and names the pull request. Typing the instance
-name doesn't confirm past any of it. At a terminal the refusal ends with a line
-naming --force <name>, which skips these checks for one instance and deletes
-the work.
+which is to push the work or run niwa release add for it. A branch isn't such
+work when a pull request merged into the default branch of origin's own GitHub
+repository holds its exact commit: destroy lets it go and names the pull
+request. Typing the instance name doesn't confirm past any of it. At a terminal
+the refusal ends with a line naming --force <name>, which skips these checks for
+one instance and deletes the work.
 
 Linked worktrees inside the instance are removed before its session, one
 directory at a time without following a link and without git. Without
@@ -815,6 +815,9 @@ func runDestroyEmptyWorkspace(cmd *cobra.Command, workspaceRoot string) (retErr 
 	}
 	if err := judgment.writeRecords(cmd.ErrOrStderr()); err != nil {
 		return answerOr(err, clidoc.AnswerCouldNotCheck)
+	}
+	for _, line := range judgment.letGo {
+		fmt.Fprintln(cmd.ErrOrStderr(), line)
 	}
 	if !destroyKeepSession {
 		damaged = readDamagedRecords(workspaceRoot)
