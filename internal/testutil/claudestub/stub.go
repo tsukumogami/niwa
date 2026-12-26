@@ -53,6 +53,9 @@
 // the session it was made from, in place of that session: niwa#728),
 // STOP_KEEPS_STATE (1 leaves the job state alone on a
 // stop), STOP_FAIL and RM_FAIL (1 makes the verb exit 1),
+// WAKE_OTHER_ID (a count: a session a wake continues in place is listed under
+// the session id TemporaryID gives for that many listings, then under its own
+// again; Claude Code was seen to do so briefly on 2.1.358, niwa#1929),
 // WAKE ("dead" leaves the woken row with no pid and no status, "vanish" drops
 // it from the listing, "untrusted" refuses to start the session in a directory
 // Claude Code doesn't trust and exits 1), WAKE_RESPAWN (a JSON array of strings that replaces
@@ -467,6 +470,12 @@ func (s *Stub) JobEntries() ([]string, error) {
 func (s *Stub) SessionID(short string) (string, error) {
 	data, err := os.ReadFile(filepath.Join(s.State, "sessions", short, "sid"))
 	return string(data), err
+}
+
+// TemporaryID is the session id WAKE_OTHER_ID lists the session short under
+// (list in claude.sh builds the same one).
+func TemporaryID(short string) string {
+	return "0ddba11e-0000-4000-8000-0000" + short
 }
 
 // Cwd returns the working directory of the stub's session short.
