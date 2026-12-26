@@ -178,6 +178,7 @@ func TestRetaskBusyNoProcessWithStopNoteWakes(t *testing.T) {
 				s.Session.State = "working"
 				s.Session.Tempo = "active"
 			})
+			claudeSessionsDir(t)
 			if err := workspace.WriteStopNote(rf.root, workspace.StopNote{
 				SessionID:  resumeTestSessionID,
 				PriorClass: "busy",

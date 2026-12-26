@@ -1108,7 +1108,7 @@ func jobActivityFromState(js sessionlist.JobState) watch.JobActivity {
 	if tasks > 0 && len(js.InFlight.Kinds) > 0 {
 		nonCron = 0
 		for _, kind := range js.InFlight.Kinds {
-			if kind != "session_cron" {
+			if kind != kindSelfWake {
 				nonCron++
 			}
 		}

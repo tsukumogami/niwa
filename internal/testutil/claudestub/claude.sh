@@ -326,6 +326,8 @@ wake() {
   if [ -n "$wk_rs" ]; then printf '%s' "$wk_rs" > "$wk_dir/respawn"; fi
   write_job "$wk_short"
   printf 'backgrounded · %s\n' "$wk_short"
+  wk_note=$(knob WAKE_NOTE)
+  [ -z "$wk_note" ] || printf 'note: woke session %s with its saved options (%s)\n' "$wk_short" "$wk_note" >&2
 }
 
 # check_short refuses an id that can't name a session directory.

@@ -34,7 +34,8 @@ func findWorkerTranscript(verb, arg, home, instancePath, sessionID, jobID string
 		return found, workerRefuse(verb, arg, retaskTranscriptGone, "the transcript of session %s is gone, so there is nothing to %s; %v", sessionID, verb, missing)
 	case errors.As(err, &unreadable) && unreadable.AtRoot:
 		// Where the wake starts is known, and Claude Code reads the file
-		// itself. Not reading it costs retask the open calls' names only.
+		// itself. Not reading it costs retask the open calls' names, and the
+		// setting aside of a leftover helper count (classify).
 		return sessiontranscript.Found{Path: unreadable.Path, Dir: filepath.Clean(instancePath)}, nil
 	case err != nil:
 		return found, workerRefuse(verb, arg, retaskStateUnknown, "the transcript of session %s can't be used: %v", sessionID, err)

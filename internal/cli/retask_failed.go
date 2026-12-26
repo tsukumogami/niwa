@@ -48,12 +48,21 @@ func (r *retaskRun) checkFailed(state string) (retaskResult, error) {
 	if !r.wakesFailed() {
 		return r.refuse(retaskStateUnknown, "%s%s", failedNotWoken(v.SessionID), r.stoppedSuffix())
 	}
+	return r.noRecordedProcess("reads failed")
+}
+
+// noRecordedProcess refuses the wake of a session a running process still has,
+// and of one for which that can't be told. what is what its job state says
+// that made retask look.
+func (r *retaskRun) noRecordedProcess(what string) (retaskResult, error) {
+	v := r.v
+	again := fmt.Sprintf("run niwa retask %s <prompt> again once", shellToken(r.target))
 	pid, err := sessionRecordedProcess(statusRecordsDirBeside(r.jobsDir), v.ShortID, v.SessionID, v.running())
 	if err != nil {
-		return r.refuse(retaskStateUnknown, "the job state of session %s reads failed, and retask can't tell whether a process of it is still running: %v; a wake would start a copy of a running session, so retask didn't wake it%s", v.SessionID, err, r.stoppedSuffix())
+		return r.refuse(retaskStateUnknown, "the job state of session %s %s, and retask can't tell whether a process of it is still running: %v; a wake would start a copy of a running session, so retask didn't wake it; %s Claude Code's records of its processes can be read%s", v.SessionID, what, err, again, r.stoppedSuffix())
 	}
 	if pid > 0 {
-		return r.refuse(retaskStateUnknown, "the job state of session %s reads failed, but Claude Code's records show process %d still running it; a wake would start a copy, so retask didn't wake it%s", v.SessionID, pid, r.stoppedSuffix())
+		return r.refuse(retaskStateUnknown, "the job state of session %s %s, but Claude Code's records show process %d still running it; a wake would start a copy, so retask didn't wake it; %s that process has ended%s", v.SessionID, what, pid, again, r.stoppedSuffix())
 	}
 	return r.res, nil
 }
@@ -110,8 +119,9 @@ func retaskWouldTake(ctx context.Context, t workerTarget, arg string, rows []rem
 	if err != nil {
 		return err
 	}
-	// Interrupt, so a worker that reads busy with no process is refused for
-	// that and not told to pass the flag, which wouldn't help it.
+	// Interrupt, so classify takes a live worker in the middle of a turn
+	// instead of refusing it as busy: a plain retask takes it once that turn
+	// ends, and resume says so.
 	r := &retaskRun{ctx: ctx, v: v, c: retaskCaller{Kind: retaskCallerCLI, Interrupt: true}, target: arg}
 	if _, err := r.rereadUnderLock(); err != nil {
 		return err
@@ -140,13 +150,17 @@ func retaskWouldTake(ctx context.Context, t workerTarget, arg string, rows []rem
 		_, err = r.refuse(retaskStateUnknown, "the job state of session %s can't be used: %v", v.SessionID, err)
 		return err
 	}
-	_, err = r.checkFailed(js.State)
+	if _, err := r.checkFailed(js.State); err != nil {
+		return err
+	}
+	_, err = r.checkBusyState()
 	return err
 }
 
 // resumeNorRetask is resume's refusal, for the reason own, of a listed worker
-// that niwa retask refuses too, with refusal. It carries retask's reason and
-// sends nobody to retask.
+// that niwa retask refuses too, with refusal. It carries retask's reason, which
+// may say when retask would take the worker, and adds no advice to run retask
+// now.
 func resumeNorRetask(arg, own string, refusal error) error {
 	text := func(why string) string {
 		return fmt.Sprintf("%s. niwa retask doesn't take the session as it is now either: %s", own, why)

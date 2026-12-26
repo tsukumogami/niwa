@@ -136,7 +136,8 @@ the change stands, standard error says why the session wasn't told, and the
 session's next niwa wake (niwa retask, a niwa watch or observer wake, or niwa
 resume) carries one notice of every pending change, in order, ahead of its
 prompt. The end of a busy session's turn doesn't tell it by itself; niwa
-retask --interrupt tells it at once. Each change is told once.
+retask --interrupt tells it at once, when it has a process whose turn can be
+stopped. Each change is told once.
 
 --json prints one niwa.authority.change/v1 document, or a niwa.refusal/v1
 document on a refusal.
@@ -544,12 +545,13 @@ func pendingNoticeReason(werr error) (word, detail string) {
 // whose session the wake couldn't tell, apart from 0 (changed and told, or
 // nothing to change) and 1 (a refusal, nothing changed). Its one line for
 // standard error says the change stands, why the session wasn't told, and
-// what tells it.
+// what tells it. It names --interrupt only for a session with a process, since
+// no other has a turn to stop.
 func noticePendingExit(sessionID string, werr error) error {
 	word, detail := pendingNoticeReason(werr)
 	why := strings.TrimRight(strings.Join(strings.Fields(stripControlChars(detail)), " "), ".")
 	tellNow := ""
-	if word == retaskBusy {
+	if word == retaskBusy && !refusedWithNoProcess(werr) {
 		why = "it is in the middle of a turn"
 		tellNow = fmt.Sprintf("; niwa retask --interrupt %s <prompt> tells it now", shellToken(sessionID))
 	}

@@ -4006,8 +4006,12 @@ question in the job state (`needsAsk`), and the prompt goes to the worker as
 its answer. Retask then prints an `open ask:` line, and `--json` reports
 `open_ask: true`, without the question's text. A worker that reads busy with
 no live process is woken the same way when it has a stop note, left by an
-earlier retask's own stop or by `niwa stop`, with or without `--interrupt`;
-without a stop note it is still refused.
+earlier retask's own stop or by `niwa stop`, with or without `--interrupt`.
+Without a stop note it is woken only when all that makes it read busy is a
+count of [helpers that are gone](#helpers-counted-after-their-process-ended),
+and refused otherwise. Either way a `niwa retask` somebody runs first looks for
+a running process of the session, and refuses with `state-unknown` when it finds
+one or can't tell.
 
 A worker whose job state reads `failed` and that has no live process is woken
 in place too, whatever its last turn was doing. That is what a crash of the
@@ -4207,10 +4211,11 @@ or can't tell, a `model:` line names both.
 
 A busy worker is refused, not queued: send the follow-up again once its turn
 ends. A worker is busy when the listing says so, or when its job state shows a
-turn or a task still running. Self-wakes don't count. An idle worker with
-self-wakes armed keeps its job state reading `working`, and `inFlight.tasks`
-counts one task for each self-wake. `inFlight.kinds` names their kind,
-`session_cron`, once however many there are. While `session_cron` is the only
+turn or a task still running, except for [helpers counted after their process
+ended](#helpers-counted-after-their-process-ended). Self-wakes don't count. An
+idle worker with self-wakes armed keeps its job state reading `working`, and
+`inFlight.tasks` counts one task for each self-wake. `inFlight.kinds` names
+their kind, `session_cron`, once however many there are. While `session_cron` is the only
 kind listed, the tempo reads idle and nothing waits on a person, the worker is
 idle. Any other kind, such as a background shell's `local_bash`, makes it
 busy. This was read from Claude Code 2.1.337, where `kinds` named every kind
@@ -4234,6 +4239,48 @@ since Claude Code can have moved it in the meantime. A turn that begins after
 that read, in the moment before the stop lands, can still be cut. Retask can't see a
 `claude attach` viewer that is attached but silent, and stops the worker under
 it like any other live idle worker.
+
+#### Helpers counted after their process ended
+
+The helpers a worker starts inside its own session (`in_process_teammate` in
+the job state) run in the session's process and end with it. Claude Code can go
+on counting them afterwards: a worker that finished its turn and lost its
+process was seen with a job state of `done`, a tempo of `idle` and nine helpers
+in `inFlight.tasks`. Nothing is left there to run a turn, so `niwa retask`
+wakes such a worker in place, with no stop. All of this has to hold:
+
+- Claude Code lists no live process for the session: its row shows neither a
+  pid nor a status.
+- The job state reads `done`, with the tempo `idle`.
+- Nothing waits on a person, and retask could read the session's open calls to
+  tell. A wake declines a prompt left open, so a count isn't set aside for a
+  worker that has one or may have one.
+- `inFlight.queued` is there and is 0.
+- `inFlight.kinds` names `in_process_teammate`, and besides it at most
+  `session_cron`, the worker's own self-wakes.
+
+Right before the wake, retask looks for a process of the session in Claude
+Code's process records, as it does for a job state that reads `failed`, and
+reads the job state again. A job state that changed, a running process of the
+session and a look that can't tell are each refused as `state-unknown`. The last
+two refusals say when to run `niwa retask` again: once that process has ended, or
+once Claude Code's records can be read. A worker with a stop note that still
+reads busy with no live process gets the same two checks.
+
+No other kind of leftover task is set aside. A background shell (`local_bash`)
+is a process of its own and can outlive the session's, so a count of one may
+well be true. A kind niwa doesn't know, or a count that names no kinds, could be
+anything. Such a worker is refused as `busy`, and the refusal says that Claude
+Code shows no running process for it. To wake it anyway, run
+`niwa stop <target>`, then `niwa retask <target> <prompt>`. Neither command ends
+a background shell the session left running. `--interrupt` doesn't help, since
+there is no process to interrupt: it is refused as `state-unknown`.
+
+As with a `failed` job state, only a `niwa retask` somebody runs wakes such a
+worker when it has no stop note. Nobody asked for the wakes niwa makes by itself,
+so they take the count as it stands and refuse it as they do any busy worker. A follow-up to a review
+refuses it too. When `niwa authority change` can't tell such
+a worker of its change, its error names the `niwa retask` that wakes it.
 
 #### A worker waiting on a person
 
@@ -4498,7 +4545,9 @@ worker what was interrupted. The stop note names the call the stop cut, so a
 later retask still wakes the worker when the wake doesn't complete, after
 `copy-started` for example. `--interrupt` changes nothing else: a worker that holds itself for a
 person is still refused with `held-for-person`, and a worker waiting on a
-prompt doesn't need the flag.
+prompt doesn't need the flag. A worker that reads busy with no process has no
+turn to stop: a refusal doesn't name the flag for it, and with the flag retask
+still refuses it, unless a plain `niwa retask` would wake it.
 
 Use `--interrupt` rather than stopping and resuming the worker by hand. A
 `claude --bg --resume` issued before the stop has settled, or with flags of
@@ -4526,10 +4575,10 @@ so a script can act on them.
 | `hooks-missing` | The wake would start in a directory where the PreToolUse hooks your configuration declares aren't all in force, or where its settings can't be read to tell ([the hooks that have to be there](#the-hooks-that-have-to-be-there)). The error names the directory and what is missing. | Run the command the error gives, which for a worktree niwa made is `cd <instance> && niwa worktree apply <id>`, then retask again. Where the error gives none, dispatch again. |
 | `dir-not-trusted` | The wake would start in a directory, such as a worktree, that Claude Code's user configuration doesn't trust, so Claude Code wouldn't start it ([the trust a start in a worktree needs](#the-trust-a-start-in-a-worktree-needs)). The error names the directory. | Open Claude Code once in that directory and accept its trust prompt, or turn on `trust_instances` and run `niwa apply` in the instance where the error offers it, then retask again. |
 | `job-entry-gone` | Claude Code no longer lists the session. | `niwa resume <target> <prompt>`. |
-| `state-unknown` | The listing and the job state don't agree, or don't read as a state retask acts on, or the worker changed while retask was checking it. Also a job state that reads `failed` while a process of the session still runs, or when retask can't tell. | Check `niwa sessions <target>`. |
+| `state-unknown` | The listing and the job state don't agree, or don't read as a state retask acts on, or the worker changed while retask was checking it. Also a job state that reads `failed`, or reads busy with no live process listed, while a process of the session still runs or when retask can't tell; the error says which. And `--interrupt` for a worker that reads busy with no process to interrupt. | Check `niwa sessions <target>`. When a process still runs, or retask can't tell, retask again once it has ended or the records can be read. For `--interrupt` with no process, `niwa stop <target>`, then `niwa retask <target> <prompt>`. |
 | `held-for-person` | The worker set a hold with `niwa wait set`; the error quotes the reason and its age. | `niwa wait clear --session <session id>` from a terminal, or the worker's own `niwa wait clear` for a hold it set in its own turn, or a person answers in the session itself. |
 | `hold-unreadable` | The worker has a hold record that is there but can't be read, so retask can't tell whether it asked not to be woken; the error names the record's path. | `niwa wait clear --session <session id>` from a terminal, which removes an unreadable hold too. |
-| `busy` | The worker is in the middle of a turn. | Retry once it's idle, or, when the turn is stuck, `niwa retask --interrupt <target> <prompt>`. |
+| `busy` | The worker is in the middle of a turn, or its job state reads that way while Claude Code shows no running process for it; the error says which. | Retry once it's idle, or, when the turn is stuck, `niwa retask --interrupt <target> <prompt>`. With no running process, `niwa stop <target>`, then `niwa retask <target> <prompt>`. |
 | `policy-tightened` | The recorded permission mode is looser than the one current policy gives a new dispatch. | Change the policy back, or dispatch again. |
 | `options-drift` | The options Claude Code saved for the job differ from the launch record in the permission mode, settings or plugin directories, carry a flag niwa never launches a worker with, or hold a `--model` retask can't carry into the wake; the error names the flag, never its value. A changed model or session name isn't compared. | Dispatch again. |
 | `stray-session` | Another session is rooted in the instance; retask leaves it alone. | Stop or remove that session yourself. If it is a copy an earlier retask kept (`copy-kept`), save its work first. |

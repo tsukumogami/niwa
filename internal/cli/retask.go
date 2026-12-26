@@ -67,9 +67,14 @@ one that stopped with a question it asked in its last turn, which the prompt
 then answers (--json reports open_ask, never the question). So is one whose job
 state reads failed, as a crash of the host leaves it, when Claude Code's records
 of its processes show none still running the session; retask refuses it when it
-can't tell. It writes a stop
-note under .niwa-launch/stop-notes/ naming the tool calls left unanswered,
-stops a live worker, waits until Claude Code shows the stop settled (the
+can't tell. So, after the same look, is one whose turn is over (done, idle,
+nothing queued, no question to a person open) and that has no process, when its
+job state still counts in-process helpers and nothing else but self-wakes: the
+helpers went with the process. Any other kind of task left over still reads as busy, since a
+background shell can outlive the session.
+
+Retask writes a stop note under .niwa-launch/stop-notes/ naming the tool calls
+left unanswered, stops a live worker, waits until Claude Code shows the stop settled (the
 listing shows no process and the job state reads done or stopped), and wakes
 the session with
 "claude --bg --resume <session id> -- <prompt>" from the instance, with no
@@ -77,8 +82,9 @@ other argument, so Claude Code re-applies the options it saved with the job.
 The wake's environment carries ANTHROPIC_MODEL set to the saved --model, which
 a copy Claude Code might start takes its model from; a session saved with no
 --model is woken without the caller's own ANTHROPIC_MODEL, and one whose saved
---model can't be carried is refused as options-drift before any stop. A worker retask
-stopped earlier that reads busy with no process is woken like a stopped one.
+--model can't be carried is refused as options-drift before any stop. A worker
+that has a stop note from an earlier retask or from niwa stop, and that reads
+busy with no process, is woken like a stopped one.
 It then checks from Claude Code's listing that the same session is running,
 removes a copy the wake started instead, checks the options Claude Code saved
 for the woken session against the launch record again, and writes nothing:
@@ -148,6 +154,10 @@ Code build older than 2.1.314, saved options that
 differ from the launch record, a current permission policy stricter than the
 recorded mode, another session rooted in the instance, and another command
 or program acting on the instance. Every refusal names one stable state word.
+A worker refused as busy may have no process at all; the refusal then says so
+and names what wakes it: niwa stop, then niwa retask. Before it wakes a worker
+that reads busy with no process, retask looks for a running process of the
+session, and refuses with state-unknown when it finds one or can't tell.
 
 A worker that another program has open is refused as open-elsewhere:
 Claude Code would answer the wake by starting a copy beside it. Close the
@@ -157,6 +167,8 @@ the worker's job before it saw this, the refusal says so.
 --interrupt is for a worker whose turn is stuck, a tool call that never
 returns for example: retask stops the turn instead of refusing the worker as
 busy, then settles, wakes and checks it exactly as it does an idle worker.
+It refuses a worker that reads busy with no process, whose turn it can't stop,
+unless a plain niwa retask would wake that worker.
 Whatever the stopped turn was doing is cut off; the stop note names the call
 it cut, so the next retask wakes the worker.
 
@@ -1021,10 +1033,15 @@ type retaskRun struct {
 	// namesLost whether that read failed, so calls may be declined unnamed.
 	declined  []declinedCall
 	namesLost bool
-	// callsUnread is whether the last read of the open calls failed, which a
-	// refusal after the stop says (sayCallsUnread).
+	// callsUnread is whether the last read of the open calls failed. A refusal
+	// after the stop says so (sayCallsUnread), and classify then keeps a count
+	// of leftover helpers.
 	callsUnread bool
-	res         retaskResult
+	// busyState is the job state the last classification read of a worker the
+	// command wakes though that state reads busy with no live process, nil for
+	// any other worker (retask_leftover.go).
+	busyState *sessionlist.JobState
+	res       retaskResult
 }
 
 // retaskCore hands the worker v names its next task in the same session, for
@@ -1056,9 +1073,10 @@ type retaskRun struct {
 //     on, which only the result reports: neither read refuses anything;
 //  7. re-read the listing and the job state, check a launch record's
 //     environment again now the worker can't write its instance
-//     (checkRecordedEnvironmentDirs), for a job that reads failed look for a
-//     process still running the session (checkFailed), and snapshot the sessions
-//     rooted at the instance, run PreDeliver, then append the wake's entry
+//     (checkRecordedEnvironmentDirs), for a job that reads failed, or
+//     busy with no live process, look for a process still running the session
+//     (checkFailed, checkBusyState), and snapshot the sessions rooted at the
+//     instance, run PreDeliver, then append the wake's entry
 //     to the session-state ledger (retask, watch-continue or observe),
 //     refusing with concurrency when the state lock isn't taken in time;
 //  8. deliver the composed task: the commit point;
@@ -1758,8 +1776,9 @@ func (r *retaskRun) classify(rows []removalpass.ClaudeSessionRow) (workerSnapsho
 	// The transcript's open calls before any stop: label evidence, and the
 	// way an open AskUserQuestion or ExitPlanMode call shows a live worker is
 	// waiting on a person before its job state says so. A transcript that
-	// can't be read here costs the evidence, never the retask: the read after
-	// the stop names the calls, and the fallback line says when it can't.
+	// can't be read here costs the evidence, and the retask only of a worker
+	// that counts leftover helpers (helpersLeft below): for any other, the read
+	// after the stop names the calls, and the fallback line says when it can't.
 	pending, err := readPendingCallsFunc(r.transcript)
 	r.callsUnread = err != nil
 	if err == nil {
@@ -1771,6 +1790,15 @@ func (r *retaskRun) classify(rows []removalpass.ClaudeSessionRow) (workerSnapsho
 		// The job state still says what the crash interrupted, and no process
 		// is left to be doing it.
 		busy = false
+	}
+	r.busyState = nil
+	// A wake declines a question left open to a person, so the count is set
+	// aside only when none is seen and the calls that would show one were read.
+	helpersLeft := busy && !waiting && !r.callsUnread && !obs.LiveProcess && onlyHelpersLeft(js)
+	if helpersLeft && r.c.Kind == retaskCallerCLI {
+		// The helpers ran inside the process that is gone.
+		busy = false
+		r.busyState = &js
 	}
 	r.waitingPrior = stopPriorAwaitingInput
 	if obs.Activity == activityAttached {
@@ -1799,15 +1827,26 @@ func (r *retaskRun) classify(rows []removalpass.ClaudeSessionRow) (workerSnapsho
 		// A worker retask itself stopped, whose wake then started a copy, keeps
 		// a job state that reads busy with no process behind it. Its stop note
 		// says retask stopped it, so it is a stopped worker, woken in place.
+		// So is one niwa stop left a note for. The command looks for a running
+		// process of it first.
 		snap.State = stoppedWithEntry
+		if r.c.Kind == retaskCallerCLI {
+			r.busyState = &js
+		}
 	case busy && r.c.Kind == retaskCallerReviewFollowup:
 		// A review's turn is never interrupted: the follow-up waits for it.
 		return fail(retaskReviewWorking, "the review session %s is in the middle of a turn; a follow-up is sent once the review is idle, and isn't queued", v.SessionID)
+	case busy && !obs.LiveProcess:
+		// Only a live process has a turn to stop. The word without --interrupt
+		// stays busy, since a caller may hold its message on that word.
+		word := retaskBusy
+		if r.c.Interrupt {
+			word = retaskStateUnknown
+		}
+		res, err := r.refuseBusyNoProcess(word, helpersLeft)
+		return snap, res, err
 	case busy && !r.c.Interrupt:
 		return fail(retaskBusy, "session %s is in the middle of a turn; retask hands a worker its next task once it is idle and doesn't queue one. If the turn is stuck, niwa retask --interrupt %s <prompt> stops it and wakes the session in place", v.SessionID, shellToken(r.target))
-	case busy && !obs.LiveProcess:
-		// Only a live process has a turn to stop.
-		return fail(retaskStateUnknown, "session %s reads as busy but Claude Code shows no live process for it", v.SessionID)
 	case busy:
 		snap.State = liveBusy
 	case obs.LiveProcess:
@@ -1967,8 +2006,8 @@ func (r *retaskRun) waitJobSettled() (string, bool) {
 
 // finalReread is step 7: no other program has the session open, the worker is
 // still listed and stopped, nothing else is rooted at the instance, and its
-// job state is there and, when it reads failed, checkFailed lets the wake go
-// on. It returns the session ids rooted at the instance just before the wake.
+// job state is there, and checkFailed and checkBusyState let the wake go on. It
+// returns the session ids rooted at the instance just before the wake.
 func (r *retaskRun) finalReread() (map[string]bool, retaskResult, error) {
 	v := r.v
 	fail := func(state, format string, args ...any) (map[string]bool, retaskResult, error) {
@@ -2017,6 +2056,9 @@ func (r *retaskRun) finalReread() (map[string]bool, retaskResult, error) {
 	// ledger write still come after it, and a process that starts meanwhile
 	// isn't seen.
 	if res, err := r.checkFailed(js.State); err != nil {
+		return nil, res, err
+	}
+	if res, err := r.checkBusyState(); err != nil {
 		return nil, res, err
 	}
 	before := map[string]bool{v.SessionID: true, v.running(): true}

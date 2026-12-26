@@ -187,6 +187,9 @@ type workerRefusal struct {
 	State     string
 	Detail    string
 	DocDetail string
+	// NoProcess is set on a refusal of a worker that reads as mid-turn while
+	// Claude Code shows no process for it, so no turn is there to interrupt.
+	NoProcess bool
 }
 
 func (e *workerRefusal) Error() string {
