@@ -4,6 +4,7 @@ import (
 	"context"
 	"io"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -85,6 +86,33 @@ func TestRunWatchOnce_StopsAtAStoredLogin(t *testing.T) {
 	}
 	if got := e.stagedNumbers(t); fetches != 1 || e.launches != 0 || len(got) != 0 {
 		t.Errorf("%d fetches, %d launches, staged %v, want 1 and nothing started", fetches, e.launches, got)
+	}
+}
+
+// Staged documents still get their turn after a review is refused for a stored
+// login.
+func TestDocumentPass_StoredLoginLeavesDocuments(t *testing.T) {
+	e := newDocPassEnv(t, 5, "alpha", "beta")
+	e.mustRun(t)
+	e.gh.setPRs(2)
+	e.accept("alpha", "beta")
+	fetches := 0
+	fetchPRHeadFunc = func(_ context.Context, _, _, checkoutDir, _ string) error { // installWatchCharFakes restores the original
+		fetches++
+		fakePRClone(t, checkoutDir)
+		storeLogin(t, checkoutDir)
+		return nil
+	}
+	out, _, err := e.run(t)
+	if err == nil {
+		t.Fatalf("the pass doesn't say that a review was refused:\n%s", out)
+	}
+	refusedForLogin(t, "the pass", err.Error(), watch.DefaultCloneRelDir)
+	if got := stagedInPass(out); fetches != 1 || len(got) != 0 {
+		t.Errorf("%d fetches, reviews staged %v, want 1 and none", fetches, got)
+	}
+	if staged, deferred := docTopicsIn(out); !slices.Equal(staged, []string{"alpha", "beta"}) || len(deferred) != 0 {
+		t.Errorf("documents staged %v, deferred %v, want both staged\n%s", staged, deferred, out)
 	}
 }
 
