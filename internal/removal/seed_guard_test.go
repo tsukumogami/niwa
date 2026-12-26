@@ -7,6 +7,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -201,13 +202,114 @@ func TestSeedMarksThePackWithoutTrees(t *testing.T) {
 	for _, name := range sharedLeft(t, p.Env) {
 		dir := filepath.Join(p.Env.Scratch.Dir, name)
 		whole := exec.Command("git", "--git-dir", dir, "cat-file", "-e", readme).Run() == nil
-		marks, err := filepath.Glob(filepath.Join(dir, "objects", "pack", "*.promisor"))
-		if err != nil {
-			t.Fatal(err)
-		}
+		marks := marked(t, dir)
 		if whole != (len(marks) == 0) {
 			t.Errorf("store %s: holds main's files: %v, packs marked: %d", name, whole, len(marks))
 		}
+	}
+
+	// niwa destroy and cleanup name their store to git as one more place to
+	// read the clone's objects from, so that store must carry none either.
+	objects, err := p.Env.ScanFetch(context.Background(), f.clone, "origin", []string{gitRun(t, f.remote, "rev-parse", "main")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, dir := range []string{objects, f.clone, f.mirror} {
+		if marks := marked(t, dir); len(marks) != 0 {
+			t.Errorf("marked packs outside the store of commits: %v", marks)
+		}
+	}
+}
+
+// marked lists the packs under dir that carry the mark of a filtered fetch.
+func marked(t *testing.T, dir string) (found []string) {
+	t.Helper()
+	err := filepath.WalkDir(dir, func(path string, _ fs.DirEntry, err error) error {
+		if strings.HasSuffix(path, ".promisor") {
+			found = append(found, path)
+		}
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return found
+}
+
+// To git the mark on a pack means the remote can still send what is missing.
+// Here that must hold for the trees and files alone: with a parent commit
+// missing, each question the check asks of the store gets the answer it gets
+// without the mark, and none of them fetches.
+func TestSeedTheMarkExcusesNoMissingCommit(t *testing.T) {
+	f := newSeedFixture(t)
+	f.history(t)
+	f.makeMirror(t)
+	tip, below := gitRun(t, f.mirror, "rev-parse", "main"), gitRun(t, f.mirror, "rev-parse", "main~1")
+	lost, first := gitRun(t, f.mirror, "rev-parse", "main~2"), gitRun(t, f.mirror, "rev-list", "--max-parents=0", "main")
+	writeFile(t, filepath.Join(f.mirror, "shallow"), below+"\n")
+	p := f.seedPolicy(t)
+	ctx := context.Background()
+
+	answers := map[bool][]string{}
+	for _, mark := range []bool{true, false} {
+		st, err := p.Env.newStoreAs("shared-")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := st.packFrom(ctx, repoDirs{GitDir: f.mirror}, callOpts{}, []string{tip}, "the mirror's objects", true); err != nil {
+			t.Fatal(err)
+		}
+		marks := marked(t, st.dir)
+		if len(marks) != 1 {
+			t.Fatalf("marked packs %v; want the copied one", marks)
+		}
+		if !mark {
+			if err := os.Remove(marks[0]); err != nil {
+				t.Fatal(err)
+			}
+		}
+		say := func(what string, answer any, err error) {
+			answers[mark] = append(answers[mark], fmt.Sprintf("%s: %v, %v", what, answer, err))
+		}
+
+		err = st.walkAll(ctx, []string{tip}, false)
+		say("walk", nil, err)
+		if err == nil {
+			t.Errorf("mark %v: the walk passes over a missing parent commit", mark)
+		}
+		types, err := st.objectTypes(ctx, []string{tip, lost, first})
+		say("types", types, err)
+		if types[tip] != "commit" || types[lost] != "missing" {
+			t.Errorf("mark %v: types %v, %v; want the lost commit missing", mark, types, err)
+		}
+		for _, c := range []string{lost, first} {
+			held, err := st.isAncestorOfSome(ctx, c, []string{tip})
+			say("ancestor", held, err)
+			if held {
+				t.Errorf("mark %v: a commit the store lacks counts as held", mark)
+			}
+			reached, err := st.reachedBySome(ctx, c, []string{tip})
+			say("reached", reached, err)
+			path, err := st.ancestryPath(ctx, c, tip)
+			say("path", path, err)
+			err = st.verifyObjects(ctx, []string{c})
+			say("hash", nil, err)
+			if err == nil {
+				t.Errorf("mark %v: a commit the store lacks passes its hash check", mark)
+			}
+		}
+		code, err := st.exitOf(ctx, "cat-file", "-e", tip+"^{tree}")
+		say("tree", code, err)
+		if code == 0 && err == nil {
+			t.Errorf("mark %v: the store holds a tree; want none, or this shows nothing", mark)
+		}
+		st.remove()
+	}
+	if !slices.Equal(answers[true], answers[false]) {
+		t.Errorf("the mark changes an answer:\n%s\nwithout it:\n%s", strings.Join(answers[true], "\n"), strings.Join(answers[false], "\n"))
+	}
+	if n := f.fetches.Load(); n != 0 {
+		t.Errorf("reading the store fetched %d times", n)
 	}
 }
 
