@@ -231,9 +231,8 @@ host is fixed stages the review. The instance is rolled back as for a
 refused launch: the review's `pr-clone` is left out of the removal rule,
 the PR's head stays unrecorded, and a kept instance is named in the error
 with the `niwa destroy` command for it. The review source stops at a setup
-failure, as at any failed stage except one refused over a
-[stored login](#what-a-session-can-read). A document staging follows the same
-rule, described with the document staging failures below.
+failure, as at any failed stage. A document staging follows the same rule,
+described with the document staging failures below.
 
 A missing `claude` binary is caught before anything is built. Each review
 and document staging looks `claude` up on PATH first, so a host without it
@@ -1408,10 +1407,13 @@ refused as well, because a token looks the same there; `ssh://git@host/` and
 `credential.https://name@host.useHttpPath` passes. The message names the
 repository and the key, never the login. Take the login out of the workspace
 configuration or setup script it comes from, or the next session's clone has it
-again, and out of the clone if the instance is still there. A pass skips the
-refused session and goes on to the next. In a command such as
-`credential.helper` niwa looks only for such an address, and a file included
-under a condition (`includeIf`) is checked only while the condition holds.
+again, and out of the clone if the instance is still there. A pass stops at the
+first review it refuses for this, since the next one's clone most likely has
+the login too; staged documents still get their turn. The check doesn't read
+your global git configuration or the host's own, such as `/etc/gitconfig`. In a
+command such as `credential.helper` niwa looks only for such an address, and a
+file included under a condition (`includeIf`) is checked only while the
+condition holds.
 
 A `CLAUDE_CODE_TMPDIR` that isn't an absolute path stops the staging of any
 session.

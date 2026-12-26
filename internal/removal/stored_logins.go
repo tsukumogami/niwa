@@ -28,7 +28,7 @@ var (
 // CheckStoredLogins refuses an instance where the git configuration of a
 // repository stores a login: every file git reads for a clone, a linked
 // worktree or a submodule, included files too, but not the person's own global
-// configuration. What can't be read is refused as well. The error names the
+// configuration or the host's. What can't be read is refused as well. The error names the
 // repository and the key, never a value, and a login in the key is cut out.
 func CheckStoredLogins(ctx context.Context, instance, home, pathEnv string) error {
 	ctx, cancel := context.WithTimeout(ctx, storedLoginsTimeout)
@@ -50,7 +50,7 @@ func CheckStoredLogins(ctx context.Context, instance, home, pathEnv string) erro
 		for _, en := range entries {
 			if en.Scope != "command" && storesLogin(en.Key, en.Value) {
 				key := scrub.ScrubEvidence(upToLastAt.ReplaceAllString(canonicalKey(en.Key), "://"), 200)
-				return fmt.Errorf("%w: the git configuration of %s holds a login under %q. If it comes from your workspace configuration or a setup script, take it out there, or the next session's clone has it again. If the instance is still there, take it out of the clone too: `git --no-pager config --list --show-origin --name-only`, run in it, names the file", ErrStoredLogin, name, key)
+				return fmt.Errorf("%w: the git configuration of %s holds a login under %q (a user name alone in an https:// address counts too, since a token looks the same there). If it comes from your workspace configuration or a setup script, take it out there, or the next session's clone has it again. If the instance is still there, take it out of the clone too: `git --no-pager config --list --show-origin --name-only`, run in it, names the file", ErrStoredLogin, name, key)
 			}
 		}
 	}

@@ -673,10 +673,7 @@ func runWatchPass(cmd *cobra.Command, cwd, root, token string) (watchPassResult,
 
 	// The review source stops at its first failure, as it always has, but the
 	// failure stays inside the source: it charges no budget, and the document
-	// source below still runs with whatever the reviews left. A stored login is
-	// one instance's matter: it goes to loginErrs, which fail the pass once
-	// every other PR was tried.
-	var loginErrs []error
+	// source below still runs with whatever the reviews left.
 	for _, p := range plans {
 		if reviewErr != nil {
 			break
@@ -739,18 +736,10 @@ func runWatchPass(cmd *cobra.Command, cwd, root, token string) (watchPassResult,
 			// setup stopped (launchSetupFailedError) fails here too, at once
 			// and naming its cause, with no refused-launch record and the
 			// head unrecorded, so the pass after the fix stages it.
-			failed := fmt.Errorf("niwa watch: staging %s/%s#%d: %w", pr.Owner, pr.Repo, pr.Number, err)
-			if errors.Is(err, removal.ErrStoredLogin) {
-				loginErrs = append(loginErrs, failed)
-				continue
-			}
-			reviewErr = failed
+			reviewErr = fmt.Errorf("niwa watch: staging %s/%s#%d: %w", pr.Owner, pr.Repo, pr.Number, err)
 			continue
 		}
 		res.staged++
-	}
-	if len(loginErrs) > 0 {
-		reviewErr = errors.Join(append(loginErrs, reviewErr)...)
 	}
 	// The document source takes what the reviews left of the budget: the
 	// reviews staged this pass are already in res.staged, and a review that

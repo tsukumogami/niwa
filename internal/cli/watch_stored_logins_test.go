@@ -4,7 +4,6 @@ import (
 	"context"
 	"io"
 	"path/filepath"
-	"slices"
 	"strings"
 	"testing"
 
@@ -29,6 +28,9 @@ func refusedForLogin(t *testing.T, name, text, repo string) {
 	t.Helper()
 	if !strings.Contains(text, repo+` holds a login under "remote.origin.url"`) {
 		t.Errorf("%s: want a refusal naming %s and the key, got: %s", name, repo, text)
+	}
+	if !strings.Contains(text, "a user name alone in an https:// address counts too") {
+		t.Errorf("%s: the refusal doesn't say that a user name alone counts: %s", name, text)
 	}
 	if strings.Contains(text, madeUpStoredLogin) {
 		t.Errorf("%s: the refusal holds the login: %s", name, text)
@@ -60,8 +62,9 @@ func TestStageDocument_RefusesAStoredLogin(t *testing.T) {
 	refusedForLogin(t, "the stage", err.Error(), "public/lib")
 }
 
-// A pass skips the review whose clone stores a login and stages the next one.
-func TestRunWatchOnce_AStoredLoginStopsOnlyItsReview(t *testing.T) {
+// A pass stops at the first review whose clone stores a login: the next one
+// isn't fetched.
+func TestRunWatchOnce_StopsAtAStoredLogin(t *testing.T) {
 	e := newCapPassEnv(t, 2, "")
 	fetches := 0
 	fetchPRHeadFunc = func(_ context.Context, _, _, checkoutDir, _ string) error { // installWatchCharFakes restores the original
@@ -80,8 +83,8 @@ func TestRunWatchOnce_AStoredLoginStopsOnlyItsReview(t *testing.T) {
 	if strings.Contains(out.String()+errOut.String(), madeUpStoredLogin) {
 		t.Errorf("the pass printed the login:\n%s\n%s", out, errOut)
 	}
-	if got := e.stagedNumbers(t); fetches != 2 || e.launches != 1 || !slices.Equal(got, []int{2}) {
-		t.Errorf("%d fetches, %d launches, staged %v, want 2, 1 and the second review", fetches, e.launches, got)
+	if got := e.stagedNumbers(t); fetches != 1 || e.launches != 0 || len(got) != 0 {
+		t.Errorf("%d fetches, %d launches, staged %v, want 1 and nothing started", fetches, e.launches, got)
 	}
 }
 
