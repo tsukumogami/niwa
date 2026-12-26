@@ -154,7 +154,12 @@ func loadOnboardConfig() (onboardConfigBundle, error) {
 	case err == nil:
 		parsed, perr := config.ParseGlobalConfigOverrideFrom(overridePath, data)
 		if perr != nil {
-			return bundle, fmt.Errorf("onboard: parsing personal-overlay config at %s: %w", overridePath, perr)
+			// An error from reading the TOML names the file; one from the
+			// checks after that doesn't.
+			if !strings.Contains(perr.Error(), overridePath) {
+				perr = fmt.Errorf("%s: %w", overridePath, perr)
+			}
+			return bundle, fmt.Errorf("onboard: reading the personal config: %w", perr)
 		}
 		bundle.globalOverride = parsed
 	case os.IsNotExist(err):

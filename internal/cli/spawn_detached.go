@@ -163,8 +163,8 @@ func startObserver(home string) error {
 	return cmd.Process.Release()
 }
 
-// observerNotStartedLine is the one line a dispatch prints when it couldn't
-// hand its session to the watcher. The dispatch has succeeded by then, so
+// observerNotStartedLine is the one line a dispatch or a resume prints when it
+// couldn't hand its session to the watcher. The session is running by then, so
 // this is the only sign of the failure.
 const observerNotStartedLine = "niwa: the session watcher didn't start: "
 
@@ -181,10 +181,24 @@ const observerNotStartedLine = "niwa: the session watcher didn't start: "
 // its launch description's binary, the same data the dispatch path threads,
 // so the dispatch path stays neutral about which agent it launched.
 func watchDispatchedSession(stderr io.Writer, home string, launched agentplan.LaunchSpec, m observe.Marker) {
+	handOver(stderr, home, launched, func(watchedDir string) error { return observe.WriteMarker(watchedDir, m) })
+}
+
+// watchResumedSession hands a session niwa resume brought back to the watcher,
+// as watchDispatchedSession does a dispatched one: the pass that found it gone
+// removed its marker. One that still has a marker, because no pass has run
+// since it ended, gets no second one. recordedID is the id niwa's records had
+// for the session before the resume.
+func watchResumedSession(stderr io.Writer, home string, launched agentplan.LaunchSpec, m observe.Marker, recordedID string) {
+	handOver(stderr, home, launched, func(watchedDir string) error { return observe.WriteResumedMarker(watchedDir, m, recordedID) })
+}
+
+// handOver is what the two share: write writes the session's marker.
+func handOver(stderr io.Writer, home string, launched agentplan.LaunchSpec, write func(watchedDir string) error) {
 	if launched.Binary == "" || launched.Binary != claudeLaunchSpec().Binary {
 		return
 	}
-	out, err := handToObserver(home, m)
+	out, err := handToObserver(home, write)
 	if err != nil {
 		reason := strings.Join(strings.Fields(err.Error()), " ")
 		fmt.Fprintln(stderr, observerNotStartedLine+reason)
@@ -192,14 +206,14 @@ func watchDispatchedSession(stderr io.Writer, home string, launched agentplan.La
 	sayFolders(stderr, home, out, foldersEachTime)
 }
 
-func handToObserver(home string, m observe.Marker) (watcherOutcome, error) {
+func handToObserver(home string, write func(watchedDir string) error) (watcherOutcome, error) {
 	if home == "" {
 		return watcherOutcome{}, errors.New("can't find your home directory")
 	}
 	if err := hostdir.EnsureObserverTree(home); err != nil {
 		return watcherOutcome{}, err
 	}
-	if err := observe.WriteMarker(hostdir.ObserverWatchedDir(home), m); err != nil {
+	if err := write(hostdir.ObserverWatchedDir(home)); err != nil {
 		return watcherOutcome{}, err
 	}
 	return ensureWatcher(home)
@@ -272,7 +286,7 @@ type watcherOutcome struct {
 // watcher is running, it replaces it if it is from an older niwa, unless a
 // start in the last observe.SpawnedFresh may already be replacing it. It does
 // neither while the account's folders can't be told (foldersForStart).
-// Dispatch and every other command go through this same check. Two commands
+// Dispatch, resume and every other command go through this same check. Two commands
 // checking at once may both start one; the watchers' own exclusive lock keeps
 // one of them and the other exits.
 func ensureWatcher(home string) (watcherOutcome, error) {
@@ -307,7 +321,7 @@ func ensureWatcher(home string) (watcherOutcome, error) {
 	return watcherOutcome{started: true}, nil
 }
 
-// observerMarker is the marker a dispatch writes for its session.
+// observerMarker is the marker a dispatch or a resume writes for its session.
 func observerMarker(sessionID, dispatchID, workspaceRoot, instancePath string, now time.Time) observe.Marker {
 	return observe.Marker{
 		SessionID:     sessionID,

@@ -820,7 +820,7 @@ func runInit(cmd *cobra.Command, args []string) error {
 		return stateErr
 	}
 	if state != nil {
-		if saveErr := workspace.SaveState(workspaceRoot, state); saveErr != nil {
+		if saveErr := workspace.SaveStateInPlace(workspaceRoot, state); saveErr != nil {
 			fmt.Fprintf(os.Stderr, "warning: could not write instance state: %v\n", saveErr)
 		}
 	}
@@ -948,7 +948,7 @@ func preflightTargetExists(targetDir string) error {
 			return &workspace.InitConflictError{
 				Err:        workspace.ErrNiwaDirectoryExists,
 				Detail:     fmt.Sprintf("found %s directory without %s", workspace.StateDir, workspace.WorkspaceConfigFile),
-				Suggestion: fmt.Sprintf("Remove the %s directory and retry", absNiwa),
+				Suggestion: workspace.NiwaDirectorySuggestion(absNiwa),
 			}
 		}
 	}

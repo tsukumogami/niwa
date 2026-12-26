@@ -148,13 +148,13 @@ its command once its session is gone. An unmapped instance the age backstop recl
 
 When the workspace declares [session.before_remove], its command runs from
 the workspace root immediately before reap removes a mapped instance, with
-PATH, HOME, NIWA_REMOVE_PATH, NIWA_REMOVE_STEP, NIWA_SESSION_IDS and the names
-its own env list declares. Exit 0 lets the removal go ahead. Any other exit, a
-run past its timeout (10s by default), a command that can't start, or 30
-seconds of one reap's runs used up keeps the instance and its record, and reap
-prints one "niwa: kept <instance>: ..." line saying why. The next reap asks
-again. The command's own output is never printed; only its last line is
-quoted, as the reason.
+PATH, HOME, NIWA_REMOVE_PATH, NIWA_REMOVE_STEP, NIWA_SESSION_IDS, NIWA_VERSION
+and the names its own env list declares. Exit 0 lets the removal go ahead.
+Any other exit, a run past its timeout (10s by default), a command that can't
+start, or 30 seconds of one reap's runs used up keeps the instance and its
+record, and reap prints one "niwa: kept <instance>: ..." line saying why. The
+next reap asks again. The command's own output is never printed; only its last
+line is quoted, as the reason.
 
 An instance reap keeps whose session is gone or stopped loses its idle build
 trees: git-ignored directories carrying a CACHEDIR.TAG, or ones a repository
@@ -188,7 +188,7 @@ process tree and the other checks decide, not how reap would have selected
 it. The one deliberate difference from destroy is the process-tree check: a
 process whose working directory is inside the instance keeps it. The
 question reads the instance's lock and never takes it: a lock held by another
-command is a could-not-check item, "the instance is being changed". The one
+command or program is a could-not-check item, "the instance is being changed". The one
 exception is a workspace with [session.over] configured, which asks the over
 command under the lock a reap takes. That command, for a stopped unit with no
 valid mark, is asked as a reap would ask it, and its answer and the mark it

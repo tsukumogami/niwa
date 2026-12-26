@@ -127,6 +127,51 @@ func TestResumeRekeyMovesStateAndHold(t *testing.T) {
 	nothingUnder(t, f.root, resumeTestSessionID)
 }
 
+// When the launch record can't be rewritten after a re-key, resume and retask
+// still find the session by its old id there, retask then refuses for want of
+// a session record, and a command that takes a target as stop does refuses the
+// old id. docs/guides/program-results.md says so.
+func TestTheOldIDAfterARekeyThatLeftTheLaunchRecord(t *testing.T) {
+	f := newLifecycleResumeFixture(t)
+	captureAs(t, lifecycleNewID)
+	prev := writeLaunchRecordFunc
+	writeLaunchRecordFunc = func(string, workspace.LaunchRecord) error { return errors.New("disk full") }
+	t.Cleanup(func() { writeLaunchRecordFunc = prev })
+
+	_, stderr, err := runResumeJSON(t, resumeTestInstance)
+	if err != nil {
+		t.Fatalf("resume: %v\nstderr:\n%s", err, stderr)
+	}
+	if !strings.Contains(stderr, "could not update the launch record") {
+		t.Errorf("resume didn't warn about the launch record:\n%s", stderr)
+	}
+
+	for _, verb := range []string{verbResume, verbRetask} {
+		rec, err := resolveLaunchRecord(f.root, verb, resumeTestSessionID)
+		if err != nil || rec.SessionID != resumeTestSessionID {
+			t.Errorf("%s: the old id gives record %q (%v), want the session's", verb, rec.SessionID, err)
+		}
+	}
+	var refusal *workerRefusal
+	if _, err := resolveRetaskTarget(f.root, resumeTestSessionID); !errors.As(err, &refusal) || refusal.State != retaskInvalidRecord ||
+		!strings.Contains(refusal.Detail, "session mapping") {
+		t.Errorf("retask on the old id: %v, want invalid-record for want of a session mapping", err)
+	}
+
+	probeRegistry(t, probeEntry("ws", f.root))
+	t.Setenv(waitSessionEnv(), "")
+	out, err := runModeCommand(t, "interactive", "--session", resumeTestSessionID, "--workspace", f.root, "--json")
+	if err == nil {
+		t.Fatalf("a mode change naming the old id went through: %s", out)
+	}
+	if doc := decodeRefusal(t, []byte(out)); doc.Reason != retaskUnknownTarget {
+		t.Errorf("mode set on the old id: %q, want unknown-target", doc.Reason)
+	}
+	if out, err := runModeCommand(t, "interactive", "--session", lifecycleNewID, "--workspace", f.root, "--json"); err != nil {
+		t.Errorf("mode set on the new id: %v\n%s", err, out)
+	}
+}
+
 // A stop leaves the state file and the hold alone, and a resume under the
 // same id keeps them exactly as they were.
 func TestStopAndResumeKeepStateAndHold(t *testing.T) {
