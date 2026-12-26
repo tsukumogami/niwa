@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -479,7 +478,7 @@ func runDestroyInstance(cmd *cobra.Command, instanceDir, workspaceRoot, landingP
 			return answerOr(err, clidoc.AnswerCouldNotCheck)
 		}
 		if !destroyKeepSession {
-			if err := destroySessionsUnchanged(ctx, workspaceRoot, []string{instanceDir}, listSessions, sessions); err != nil {
+			if err := destroySessionsUnchanged(ctx, workspaceRoot, []string{instanceDir}, listSessions, sessions, force); err != nil {
 				return err
 			}
 		}
@@ -1024,7 +1023,10 @@ func runDestroyWorkspace(cmd *cobra.Command, workspaceRoot, confirm string) (ret
 		var closeFinisher func()
 		finisher, closeFinisher = newHandFinisher(cc, workspaceRoot, false)
 		defer closeFinisher()
-		inInstances := owningClaudeMappings(workspace.NewReporter(io.Discard), workspaceRoot, instances)
+		inInstances, err := owningClaudeMappings(workspaceRoot, instances)
+		if err != nil {
+			return removalpass.WithAnswer(fmt.Errorf("nothing was destroyed: %w; run niwa destroy --workspace again once that is settled", err), clidoc.AnswerCouldNotCheck)
+		}
 		if err := refuseRecordsLeftWithRoot(ctx, finisher, inInstances, listSessions, "niwa destroy --workspace"); err != nil {
 			return err
 		}
@@ -1138,7 +1140,7 @@ func runDestroyWorkspace(cmd *cobra.Command, workspaceRoot, confirm string) (ret
 	}
 	// The sessions are read again too: only the ones judged may go.
 	if !destroyKeepSession {
-		if err := destroySessionsUnchanged(ctx, workspaceRoot, instances, listSessions, sessions); err != nil {
+		if err := destroySessionsUnchanged(ctx, workspaceRoot, instances, listSessions, sessions, false); err != nil {
 			return err
 		}
 	}
@@ -1245,12 +1247,12 @@ func runDestroyWorkspace(cmd *cobra.Command, workspaceRoot, confirm string) (ret
 }
 
 // jobDirStop is a destroy that stopped at a job directory with its session's
-// agent entry gone: kept says what was kept, and command finds the directory
-// again.
+// agent entry gone, or before it because the session store couldn't be read:
+// kept says what was kept, and command finds the directory again.
 func jobDirStop(kept, command string, err error) error {
 	answer := removalpass.VetAnswer(err)
 	var left *removalpass.JobDirLeftError
-	if errors.As(err, &left) {
+	if errors.As(err, &left) || errors.Is(err, errSessionStoreUnread) {
 		answer = clidoc.AnswerCouldNotCheck
 	}
 	return removalpass.WithAnswer(fmt.Errorf("%s: %w%s; run %s again once that is settled", kept, err, strings.TrimSuffix(removalpass.VetRemedy(err), "."), command), answer)

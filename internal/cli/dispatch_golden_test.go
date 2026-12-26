@@ -270,6 +270,7 @@ var dispatchRefusalPaths = []dispatchRefusalPath{
 	{where: "dispatch id", wording: "niwa: error: generating the dispatch id: %w", golden: "dispatch_id_randomness_failed"},
 	{where: "disk admission", wording: "niwa: refused: free disk is under this machine's launch floor; nothing was created ...", why: "admission's text, built from the free-space reading and the machine's floor; the admission gate tests pin it"},
 	{where: "provisioning", wording: "niwa: error: dispatch %w %s", why: "needs a signal delivered while the instance is provisioned"},
+	{where: "provisioning", wording: "niwa: error: no session was started and nothing in the folder was changed: %w. Run the command again: it takes another name", why: "names the folder already there by its full path; TestDispatch_RefusesAFolderAlreadyThere pins its text and that nothing is launched or changed"},
 	{where: "provisioning", wording: "niwa: error: provisioning dispatch instance: %w", golden: "provision_failed"},
 	{where: "pending marker", wording: "niwa: error: writing dispatch pending-marker: %w", why: "needs a write inside the instance to fail, which no seam reaches"},
 	{where: "first read record", wording: "niwa: error: recording the brief's first read: %w", why: "needs a write inside the instance to fail, which no seam reaches"},
