@@ -11,6 +11,7 @@ import (
 	"os/signal"
 	"os/user"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -609,16 +610,47 @@ var observeArmedBy = func() (observe.ArmedBy, error) {
 //
 // These are the facts a dialog is decided on, and a wake still owed to a
 // session a dialog's act stopped, in the pass and again right before an act.
-// A stopped or stalled session is decided on observerBringBackFacts' instead.
-// A turn that could sit before the part of a long transcript the read reached
-// leaves the activity unreadable, however old it would be, unless a saved
-// checkpoint the read reaches back to settles it.
+// observerBringBackFacts gives a stopped or stalled session's by the same rule
+// (observedTurns), and differs only in how it reads the transcript.
 func observerFacts(m observe.Marker, now time.Time) observe.SessionFacts {
 	c, ok := observedCandidate(m)
 	if !ok {
 		return observe.SessionFacts{}
 	}
-	return factsFromDocument(sessionFactsWith(c, observedActivity(c, m, now, false)))
+	return observedFacts(c, m, now)
+}
+
+// observedFacts are the facts of m's session, c in niwa's records, as of now:
+// its session-facts document's, and the time a person may have been active at
+// that the document doesn't carry (countPossible).
+func observedFacts(c sessionlist.Candidate, m observe.Marker, now time.Time) observe.SessionFacts {
+	person, unattributed := observedActivity(c, m, now)
+	return countPossible(factsFromDocument(sessionFactsWith(c, sessionlist.ActivityDoc(person, unattributed))), person, now)
+}
+
+// countPossible is f with an entry niwa can't place (person.MaybeAt: a line it
+// can't read or date, a command nothing says who sent) counted as an
+// unattributed turn, at the latest time it may have been written, for as long
+// as it is less than observe.PersonWindow old at now. A later unattributed turn
+// keeps its own time. It is no part of the session-facts document or of a mode
+// request, whose times are of turns niwa found.
+//
+// While such an entry holds the session, and only then, a person's activity
+// that is unknown only because the read didn't reach far enough back reads as
+// none: whatever lies there, the session is held, and the entry says until
+// when. An activity unknown for any other reason stays unreadable.
+func countPossible(f observe.SessionFacts, person activity.Activity, now time.Time) observe.SessionFacts {
+	at := person.MaybeAt
+	if at.IsZero() || now.Sub(at) >= observe.PersonWindow {
+		return f
+	}
+	if last := f.LastUnattributedActivity; !last.OK || at.After(last.Value) {
+		f.LastUnattributedActivity = observe.Fact[time.Time]{Value: at, OK: true}
+	}
+	if person.State == activity.StateUnknown && person.Reason == activity.ReasonBeyondRead {
+		f.LastPersonActivity = observe.Fact[time.Time]{OK: true}
+	}
+	return f
 }
 
 // observerCurrentID is observe.Config's CurrentID: the id niwa's records name
@@ -750,28 +782,26 @@ func observedCandidate(m observe.Marker) (sessionlist.Candidate, bool) {
 // the change. Where either can't be told, neither can the whole; a transcript
 // under the recorded id that doesn't exist says nothing. The dispatch prompt
 // is in the first transcript, so the second one's opening turn counts as any
-// other does.
-//
-// With quiet, a turn that could only sit before the part of a long transcript
-// the read reached is none, as observerBringBackFacts says.
-func observedActivity(c sessionlist.Candidate, m observe.Marker, now time.Time, quiet bool) clidoc.Activity {
+// other does. The later of the two transcripts' entries niwa can't place
+// (Activity.MaybeAt) goes with the person's, whichever that is.
+func observedActivity(c sessionlist.Candidate, m observe.Marker, now time.Time) (person, unattributed activity.Activity) {
 	if c.SessionID == m.SessionID {
-		return sessionlist.ActivityDoc(observedTurns(c, now, quiet))
+		return observedTurns(c, now)
 	}
 	first := c
 	c.SessionID = m.SessionID
 	c.ScanTranscript = countOpening(c.ScanTranscript)
-	person, unattributed := observedTurns(c, now, quiet)
+	person, unattributed = observedTurns(c, now)
 	if !transcriptMissing(first) {
-		p, u := observedTurns(first, now, quiet)
+		p, u := observedTurns(first, now)
 		person, unattributed = laterActivity(person, p), laterActivity(unattributed, u)
 	}
-	return sessionlist.ActivityDoc(person, unattributed)
+	return person, unattributed
 }
 
 // countOpening is scan, or the usual one when it's nil, for a transcript that
 // doesn't begin with the session's dispatch prompt: its opening turn is a turn
-// like any other.
+// like any other, and so is a command it opens with.
 func countOpening(scan func(string) (activity.Result, error)) func(string) (activity.Result, error) {
 	return func(path string) (activity.Result, error) {
 		if scan == nil {
@@ -779,19 +809,30 @@ func countOpening(scan func(string) (activity.Result, error)) func(string) (acti
 		}
 		res, err := scan(path)
 		res.Continued = true
+		// A transcriptMemory may keep the scan, so its entries stay as they are.
+		res.Possible = slices.Clone(res.Possible)
+		for i := range res.Possible {
+			res.Possible[i].Opening = false
+		}
 		return res, err
 	}
 }
 
 // observedTurns is the person's activity and the unattributed one that c's
-// own transcript and ledger show.
-func observedTurns(c sessionlist.Candidate, now time.Time, quiet bool) (person, unattributed activity.Activity) {
+// own transcript and ledger show. It is the observer's one rule for whether
+// somebody is there: for a dialog and for a stopped or stalled session, in the
+// pass and right before an act.
+//
+// A turn that could only sit before the part of a long transcript the read
+// reached is no turn here once it can't be newer than observe.PersonWindow
+// (activity.QuietBeyondRead): the window is all a turn holds a session for.
+// Otherwise a long session nobody types in could never be got moving. Such an
+// activity has no time, and no MaybeAt either, which would be past the window.
+func observedTurns(c sessionlist.Candidate, now time.Time) (person, unattributed activity.Activity) {
 	person, unattributed, res := sessionlist.ScanPersonTurn(c, now)
-	if quiet {
-		for _, a := range []*activity.Activity{&person, &unattributed} {
-			if activity.QuietBeyondRead(res, *a, now, observe.PersonWindow) {
-				*a = activity.Activity{State: activity.StateNone}
-			}
+	for _, a := range []*activity.Activity{&person, &unattributed} {
+		if activity.QuietBeyondRead(res, *a, now, observe.PersonWindow) {
+			*a = activity.Activity{State: activity.StateNone}
 		}
 	}
 	return person, unattributed
@@ -811,28 +852,32 @@ func transcriptMissing(c sessionlist.Candidate) bool {
 }
 
 // laterActivity is the later of two activities, and unknown when either is.
+// It has the later MaybeAt of the two, whichever it is. Of two unknown ones it
+// is the one that isn't merely beyond the read, since that is the only reason
+// countPossible settles.
 func laterActivity(a, b activity.Activity) activity.Activity {
+	maybe := a.MaybeAt
+	if b.MaybeAt.After(maybe) {
+		maybe = b.MaybeAt
+	}
+	later := a
 	switch {
 	case a.State == activity.StateUnknown:
-		return a
-	case b.State == activity.StateUnknown:
-		return b
-	case b.State == activity.StateAt && (a.State != activity.StateAt || b.At.After(a.At)):
-		return b
+		if b.State == activity.StateUnknown && a.Reason == activity.ReasonBeyondRead {
+			later = b
+		}
+	case b.State == activity.StateUnknown,
+		b.State == activity.StateAt && (a.State != activity.StateAt || b.At.After(a.At)):
+		later = b
 	}
-	return a
+	later.MaybeAt = maybe
+	return later
 }
 
 // observerBringBackFacts is observerFacts for the decision about a stopped or
-// stalled session, and differs from it in one thing. A turn that could only
-// sit before the part of a long transcript the read reached is no turn here
-// once it can't be newer than observe.PersonWindow (activity.QuietBeyondRead):
-// the window is all a turn holds a session for. Otherwise a long session
-// nobody types in could never be brought back. Such a fact has no time.
-//
-// The transcript is read through transcripts, nil for a fresh read each time.
-// These facts are recorded and nothing acts on them; an act has to read them
-// again without it.
+// stalled session. The transcript is read through transcripts, nil for a fresh
+// read each time. These facts are recorded and nothing acts on them; an act has
+// to read them again without it.
 func observerBringBackFacts(transcripts *transcriptMemory) func(observe.Marker, time.Time) observe.SessionFacts {
 	return func(m observe.Marker, now time.Time) observe.SessionFacts {
 		c, ok := observedCandidate(m)
@@ -840,7 +885,7 @@ func observerBringBackFacts(transcripts *transcriptMemory) func(observe.Marker, 
 			return observe.SessionFacts{}
 		}
 		c.ScanTranscript = transcripts.scan
-		return factsFromDocument(sessionFactsWith(c, observedActivity(c, m, now, true)))
+		return observedFacts(c, m, now)
 	}
 }
 

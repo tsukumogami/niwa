@@ -729,15 +729,22 @@ func TestAContinuedSessionsActivityIsReadFromBothTranscripts(t *testing.T) {
 	}
 }
 
-// TestLaterActivity keeps the unknown one, whichever side it's on.
+// TestLaterActivity keeps the unknown one, whichever side it's on, with the
+// later time a person may have been active at.
 func TestLaterActivity(t *testing.T) {
 	early, late := time.Unix(1000, 0), time.Unix(2000, 0)
 	at := func(when time.Time) activity.Activity { return activity.Activity{State: activity.StateAt, At: when} }
 	none := activity.Activity{State: activity.StateNone}
 	unknown := activity.Activity{State: activity.StateUnknown, Reason: activity.ReasonBeyondRead}
+	ambiguous := activity.Activity{State: activity.StateUnknown, Reason: activity.ReasonAmbiguousClaim}
+	maybe := func(a activity.Activity, when time.Time) activity.Activity { a.MaybeAt = when; return a }
 	for _, tc := range []struct{ a, b, want activity.Activity }{
 		{at(early), at(late), at(late)}, {none, at(early), at(early)}, {none, none, none},
 		{unknown, at(late), unknown}, {unknown, none, unknown},
+		{maybe(at(late), early), none, maybe(at(late), early)}, {maybe(none, early), at(late), maybe(at(late), early)},
+		{maybe(none, early), maybe(none, late), maybe(none, late)}, {maybe(unknown, early), maybe(at(late), late), maybe(unknown, late)},
+		// One of these can't be settled by when an entry was written.
+		{unknown, ambiguous, ambiguous}, {maybe(unknown, late), ambiguous, maybe(ambiguous, late)},
 	} {
 		if got := laterActivity(tc.a, tc.b); got != tc.want {
 			t.Errorf("laterActivity(%+v, %+v) = %+v", tc.a, tc.b, got)

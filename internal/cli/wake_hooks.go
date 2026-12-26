@@ -1560,7 +1560,7 @@ func (w *wakeRun) unconfirmedStopStands(rec wake.Record) bool {
 // under now, where a person's turn and the wake's ledger entry land.
 //
 // A last turn that could only sit before the part of a long transcript the
-// read reached is none here, once the first dated line read, and everything
+// read reached is none here, once the first dated lines read, and everything
 // read that could be a person's, are as old as the quiet period: the turn then
 // holds no wake, and with no time known it leaves the wake count as recorded.
 // Otherwise a long session nobody types in could never be woken.
