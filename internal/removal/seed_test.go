@@ -35,6 +35,8 @@ type seedFixture struct {
 	fetches, sent atomic.Int64
 	// noFetch refuses every fetch and keeps listing refs; down refuses all.
 	noFetch, down atomic.Bool
+	// stall lists refs and never answers a fetch, until the caller hangs up.
+	stall atomic.Bool
 }
 
 type countingWriter struct {
@@ -84,6 +86,10 @@ func newSeedFixture(t *testing.T) *seedFixture {
 		if r.Method == http.MethodPost && !bytes.Contains(body, []byte("command=ls-refs")) {
 			if f.noFetch.Load() {
 				http.Error(w, "no fetch", http.StatusServiceUnavailable)
+				return
+			}
+			if f.stall.Load() {
+				<-r.Context().Done()
 				return
 			}
 			f.fetches.Add(1)
