@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"path/filepath"
 	"slices"
@@ -111,6 +112,42 @@ func TestRunWatchOnce_StagesAReviewWithABareFixture(t *testing.T) {
 				t.Errorf("staged %v, want both reviews", got)
 			}
 		})
+	}
+}
+
+// A review refused over a configuration git can't read leaves its instance and
+// its head recorded, so the refusal says that this head won't be reviewed. The
+// next pass goes on to the next review.
+func TestRunWatchOnce_SaysAKeptHeadWontBeReviewed(t *testing.T) {
+	e := newCapPassEnv(t, 2, "")
+	prev := provisionInstanceFunc // newCapPassEnv restores the original
+	provisionInstanceFunc = func(ctx context.Context, root, cwd, namePrefix, sep string, workers int) (provisionResult, error) {
+		res, err := prev(ctx, root, cwd, namePrefix, sep, workers)
+		if err == nil {
+			lib := filepath.Join(res.Path, "public", "lib")
+			passGit(t, t.TempDir(), "init", "-q", lib)
+			writeTestFile(t, filepath.Join(lib, ".git", "config"), "[remote\n")
+		}
+		return res, err
+	}
+	for num := 1; num <= 2; num++ {
+		cmd, _, _ := newWatchCharCmd()
+		err := runWatchOnce(cmd, nil)
+		if err == nil {
+			t.Fatalf("pass %d doesn't say that a review was refused", num)
+		}
+		for _, want := range []string{
+			fmt.Sprintf("staging acme/widget#%d: ", num),
+			"the git configuration of public/lib can't be read",
+			"this pull request's head " + capPassHead(num) + " won't be reviewed",
+		} {
+			if !strings.Contains(err.Error(), want) {
+				t.Errorf("pass %d doesn't say %q: %v", num, want, err)
+			}
+		}
+	}
+	if e.launches != 0 {
+		t.Errorf("%d launches, want none", e.launches)
 	}
 }
 

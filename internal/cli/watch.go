@@ -2060,6 +2060,11 @@ func stageReview(cmd *cobra.Command, root, cwd, token string, client *github.API
 		}
 		fmt.Fprintf(stderr, "niwa watch: kept the failed stage's instance for %s/%s#%d; its PR head %s won't be staged again until it moves\n",
 			pr.Owner, pr.Repo, pr.Number, head.SHA)
+		// The check's refusal says what to put right, so it also says that this
+		// head isn't reviewed once that is done.
+		if errors.Is(retErr, removal.ErrStoredLogin) {
+			retErr = fmt.Errorf("%w. The review's instance was kept, so this pull request's head %s won't be reviewed, even once that's put right; its next commit will be", retErr, head.SHA)
+		}
 	}()
 
 	// Mark the instance as a review instance, and take back any Claude trust
