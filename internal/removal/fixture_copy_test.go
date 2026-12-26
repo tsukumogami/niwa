@@ -30,10 +30,12 @@ var (
 )
 
 // buildOnce puts the tree that build makes into the empty directory base. The
-// first call for a name runs build there and remembers the outcome; later ones
-// write it out again, with base in place of the first one's path. It reports
-// whether base holds such a copy. build must make all of the tree below base,
-// and nothing else.
+// first call for a name, in each git environment, runs build there and
+// remembers the outcome; later ones write it out again, with base in place of
+// the first one's path. A copy keeps the dates of the first one's commits and
+// logs, so it can be older than its test by as long as the run has taken. It
+// reports whether base holds such a copy. build must make all of the tree below
+// base, and nothing else.
 func buildOnce(t *testing.T, name, base string, build func()) (copied bool) {
 	t.Helper()
 	key := name + "\n" + gitEnvironment()

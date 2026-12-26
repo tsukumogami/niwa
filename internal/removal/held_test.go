@@ -33,7 +33,10 @@ func newHeldFixture(t *testing.T) heldFixture {
 		gitRun(t, base, "clone", "-q", f.remoteURL, h.other)
 	})
 	if copied {
-		h.refreshIndex(t)
+		// An index knows its files by inode and time, so the copied one is made
+		// to fit, as a checkout leaves it. In other only tests write, and there
+		// checkout, add, commit and merge do it.
+		gitRun(t, h.clone, "update-index", "-q", "--refresh")
 	}
 	return h
 }

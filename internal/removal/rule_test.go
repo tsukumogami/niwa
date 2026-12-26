@@ -37,9 +37,7 @@ func gitRun(t *testing.T, dir string, args ...string) string {
 func newFixture(t *testing.T) fixture {
 	t.Helper()
 	f, base := emptyFixture(t)
-	if buildOnce(t, "fixture", base, func() { f.build(t, base) }) {
-		f.refreshIndex(t)
-	}
+	buildOnce(t, "fixture", base, func() { f.build(t, base) })
 	return f
 }
 
@@ -64,14 +62,6 @@ func emptyFixture(t *testing.T) (f fixture, base string) {
 	return f, base
 }
 
-// refreshIndex makes a copied clone's index fit the copy's own files, as a
-// checkout leaves it: an index knows its files by inode and time. The clones
-// only the tests write in need none, since checkout, add and commit do it.
-func (f fixture) refreshIndex(t *testing.T) {
-	t.Helper()
-	gitRun(t, f.clone, "update-index", "-q", "--refresh")
-}
-
 func (f fixture) build(t *testing.T, base string) {
 	t.Helper()
 	for _, d := range []string{f.home, filepath.Join(f.instance, "tools")} {
@@ -80,7 +70,8 @@ func (f fixture) build(t *testing.T, base string) {
 		}
 	}
 	remote := strings.TrimPrefix(f.remoteURL, "file://")
-	// Its HEAD names a branch it doesn't have, so the clone checks nothing out.
+	// Its HEAD names a branch it doesn't have, so the clone checks nothing out
+	// and has no index.
 	gitRun(t, base, "init", "-q", "--bare", "-b", "master", remote)
 	seed := filepath.Join(base, "seed")
 	gitRun(t, base, "init", "-q", "-b", "main", seed)
