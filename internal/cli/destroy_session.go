@@ -57,9 +57,14 @@ func newClaudeCalls(root string) *removalpass.ClaudeCalls {
 }
 
 // destroyVetRefusal is the error destroy stops with when a job directory
-// fails its vet: the failure's text, bounded, then the way out it names.
+// fails its vet, or the session records that lead to one can't be read: the
+// failure's text, bounded, then the way out it names, with its answer.
 func destroyVetRefusal(err error) error {
-	return fmt.Errorf("nothing was destroyed: %s%s", removal.ScrubEvidence(err.Error(), 400), removalpass.VetRemedy(err))
+	answer := removalpass.VetAnswer(err)
+	if errors.Is(err, errSessionStoreUnread) {
+		answer = clidoc.AnswerCouldNotCheck
+	}
+	return removalpass.WithAnswer(fmt.Errorf("nothing was destroyed: %s%s", removal.ScrubEvidence(err.Error(), 400), removalpass.VetRemedy(err)), answer)
 }
 
 // newHandFinisher makes what removes the job directories Claude Code leaves
@@ -74,13 +79,17 @@ func newHandFinisher(cc *removalpass.ClaudeCalls, root string, waive bool) (f *r
 // no longer lists and whose job directory is still there, under the cleaned
 // path of the instance each is mapped to. claude rm has nothing to remove
 // them by, so destroy removes the directory itself: each one is shown to be
-// the session's and vetted here, and the first that fails is the error. A
-// listing or a session store that can't be read gives none, as in
-// destroySessionsByInstance.
+// the session's and vetted here, and the first that fails is the error. So is
+// a session store that can't be read (errSessionStoreUnread), since a
+// directory left behind would go unseen. A listing that can't be read gives
+// none: removeOwningSessionsListed then leaves the directories and names them.
 func destroyLeftSessions(ctx context.Context, f *removalpass.JobDirFinisher, instanceDirs []string, list removalpass.ClaudeSessionLister) (map[string][]removalpass.ClaudeSessionRow, error) {
 	left := map[string][]removalpass.ClaudeSessionRow{}
 	owners, err := owningClaudeMappings(f.WorkspaceRoot, instanceDirs)
-	if err != nil || len(owners) == 0 {
+	if err != nil {
+		return nil, err
+	}
+	if len(owners) == 0 {
 		return left, nil
 	}
 	rows, err := list(ctx)

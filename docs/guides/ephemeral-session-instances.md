@@ -2193,7 +2193,8 @@ Bash gets past it.
 - **Every directory niwa's filtered `PATH` searches, the programs found
   there and the files they link to, and git's libexec directory.** niwa
   starts `git`, `claude`, `gh` and, on macOS, `lsof` by the first match on that
-  `PATH` (when no `lsof` is there, the one in `/usr/sbin`), and git in turn
+  `PATH` (when no `lsof` is there, the one in `/usr/sbin`; when no `claude` is
+  there, the one in `~/.local/bin`), and git in turn
   finds `ssh` and any `git-credential-*` helper through it. git also runs
   programs from its libexec directory, the exec path compiled into it, which
   usually isn't on `PATH`: `git-remote-https`
@@ -3583,9 +3584,10 @@ stand.
 
 The `[session.on_reap]` and `[session.before_remove]` commands search for
 programs on the same filtered `PATH` the removal pass starts git, ssh,
-`claude`, `gh` and `lsof` from, computed for the same workspace root. (On macOS
-the pass also finds `lsof` in `/usr/sbin` when that `PATH` has none; the
-commands' `PATH` doesn't gain that directory.) niwa takes its own `PATH` and
+`claude`, `gh` and `lsof` from, computed for the same workspace root. (When that
+`PATH` has no `claude`, the pass also finds the one in `~/.local/bin`, where
+Claude Code's own installer puts it, and on macOS an `lsof` in `/usr/sbin`; the
+commands' `PATH` doesn't gain either directory.) niwa takes its own `PATH` and
 drops every empty or relative entry, every entry that
 doesn't resolve, every entry whose directory anyone can write (the sticky
 bit, as on `/tmp`, doesn't keep one, since anyone can still add a new

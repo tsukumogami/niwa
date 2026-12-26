@@ -162,12 +162,13 @@ type EnvOption func(*Env)
 func WithFileRemotes() EnvOption { return func(e *Env) { e.allowFile = true } }
 
 // NewEnv resolves the pass's environment: the PATH filtered against root,
-// git, claude and gh on it, lsof as findLsof finds it, a fresh scratch
-// directory under home, git's version and the person's credential helpers. A
-// scratch directory that can't be made is recorded rather than returned as an
-// error, so a unit that never needs it can still be judged; with none, the
-// version and credential-helper reads don't run, since no network call can,
-// and a version that wasn't read counts as older than 2.45.
+// git and gh on it, lsof as findLsof and claude as findClaude find them, a
+// fresh scratch directory under home, git's version and the person's
+// credential helpers. A scratch directory that can't be made is recorded
+// rather than returned as an error, so a unit that never needs it can still be
+// judged; with none, the version and credential-helper reads don't run, since
+// no network call can, and a version that wasn't read counts as older than
+// 2.45.
 func NewEnv(root, home, pathEnv string, opts ...EnvOption) *Env {
 	canonRoot := canonical(root)
 	dirs := filterPATH(pathEnv, canonRoot)
@@ -177,7 +178,7 @@ func NewEnv(root, home, pathEnv string, opts ...EnvOption) *Env {
 		PATH:      strings.Join(dirs, string(os.PathListSeparator)),
 		Git:       lookIn(dirs, "git", canonRoot),
 		Lsof:      findLsof(dirs, canonRoot),
-		Claude:    lookIn(dirs, "claude", canonRoot),
+		Claude:    findClaude(dirs, home, canonRoot),
 		Gh:        lookIn(dirs, "gh", canonRoot),
 		allowFile: testhook.RemovalFileRemotes(),
 		caFile:    testhook.RemovalCAFile(),

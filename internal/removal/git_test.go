@@ -313,6 +313,108 @@ func TestLsofIsNotTakenFromAFixedPlaceAnyoneCanWrite(t *testing.T) {
 	}
 }
 
+// claudeEnvs builds an Env each way niwa builds one that calls claude.
+func claudeEnvs(t *testing.T, root, home, pathEnv string) map[string]*Env {
+	t.Helper()
+	full, only := NewEnv(root, home, pathEnv), NewClaudeEnv(root, home, pathEnv)
+	t.Cleanup(full.Close)
+	t.Cleanup(only.Close)
+	return map[string]*Env{"NewEnv": full, "NewClaudeEnv": only}
+}
+
+// writeClaude puts a claude in dir, making dir first.
+func writeClaude(t *testing.T, dir string) string {
+	t.Helper()
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	p := filepath.Join(dir, "claude")
+	if err := os.WriteFile(p, []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+// A niwa started with a short PATH still finds the claude its installer put in
+// ~/.local/bin. One on the PATH comes first, and the fixed place doesn't join
+// the PATH the pass's programs run with.
+func TestClaudeIsFoundAtItsFixedPlaceWithAShortPATH(t *testing.T) {
+	at := lsofDirs(t, "bin")
+	fixed := writeClaude(t, at("home/.local/bin"))
+	for name, e := range claudeEnvs(t, at("ws"), at("home"), at("bin")) {
+		if e.Claude != fixed {
+			t.Errorf("%s with no claude on the PATH: Claude = %q, want %q", name, e.Claude, fixed)
+		}
+		if e.PATH != at("bin") {
+			t.Errorf("%s: PATH = %q, want %q", name, e.PATH, at("bin"))
+		}
+	}
+
+	onPath := writeClaude(t, at("bin"))
+	for name, e := range claudeEnvs(t, at("ws"), at("home"), at("bin")) {
+		if e.Claude != onPath {
+			t.Errorf("%s with a claude on the PATH: Claude = %q, want %q", name, e.Claude, onPath)
+		}
+	}
+}
+
+// The fixed place is under the home the Env is built with. The process's own
+// home, which may hold a claude that works, is never looked in: a run with a
+// throwaway home would start the real one.
+func TestClaudeIsNeverTakenFromAnotherHome(t *testing.T) {
+	at := lsofDirs(t, "bin", "own")
+	writeClaude(t, at("own/.local/bin"))
+	t.Setenv("HOME", at("own"))
+	for _, home := range []string{at("home"), ""} {
+		for name, e := range claudeEnvs(t, at("ws"), home, at("bin")) {
+			if e.Claude != "" {
+				t.Errorf("%s with home %q: Claude = %q, want none", name, home, e.Claude)
+			}
+		}
+	}
+}
+
+// With no claude in either place a call is refused, and the refusal names both.
+func TestClaudeInNeitherPlaceRefusesTheCall(t *testing.T) {
+	at := lsofDirs(t, "bin")
+	for name, e := range claudeEnvs(t, at("ws"), at("home"), at("bin")) {
+		_, err := e.ClaudeCommand(context.Background(), "agents")
+		if err == nil {
+			t.Fatalf("%s: a call with no claude was built", name)
+		}
+		for _, want := range []string{"filtered PATH", at("home/.local/bin")} {
+			if !strings.Contains(err.Error(), want) {
+				t.Errorf("%s: the refusal %q doesn't name %q", name, err, want)
+			}
+		}
+	}
+}
+
+// The fixed place is held to the PATH's own rules: niwa starts no claude from a
+// directory anyone can write, nor one that is in the workspace.
+func TestClaudeIsNotTakenFromAFixedPlaceThePATHWouldRefuse(t *testing.T) {
+	at := lsofDirs(t, "bin")
+	writeClaude(t, at("home/.local/bin"))
+	if err := os.Chmod(at("home/.local/bin"), 0o777); err != nil {
+		t.Fatal(err)
+	}
+	for name, e := range claudeEnvs(t, at("ws"), at("home"), at("bin")) {
+		if e.Claude != "" {
+			t.Errorf("%s: Claude = %q, from a directory anyone can write", name, e.Claude)
+		}
+	}
+
+	at = lsofDirs(t, "bin", "home/.local/bin")
+	if err := os.Symlink(writeClaude(t, at("ws/tools")), at("home/.local/bin/claude")); err != nil {
+		t.Fatal(err)
+	}
+	for name, e := range claudeEnvs(t, at("ws"), at("home"), at("bin")) {
+		if e.Claude != "" {
+			t.Errorf("%s: Claude = %q, a link into the workspace", name, e.Claude)
+		}
+	}
+}
+
 // On a Mac a niwa whose PATH leaves out /usr/sbin takes a real listing.
 func TestAShortPATHStillListsProcessesOnDarwin(t *testing.T) {
 	if runtime.GOOS != "darwin" {

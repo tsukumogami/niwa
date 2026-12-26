@@ -162,6 +162,9 @@ func TestPassJobDirProcess_KeepsForOneThatStartsRightBeforeClaudeRm(t *testing.T
 	t.Cleanup(func() { removalpass.RemoveClaudeSessionFunc = prev })
 
 	f.kept(t, f.run(t), "process 424242 works in it")
+	if !strings.Contains(f.stderr.String(), "niwa: kept test-ws-pass: held: ") {
+		t.Errorf("a process that was found should hold the unit, not count as a check that couldn't run:\n%s", f.stderr.String())
+	}
 	if asked != 1 {
 		t.Fatalf("the pass came to claude rm %d times, want once", asked)
 	}
@@ -290,8 +293,13 @@ func TestCleanupJobDirProcess_LooksAgainRightBeforeTheRemoval(t *testing.T) {
 
 	late := newClearFixture(t)
 	late.procs = nil
-	vet := removalpass.RemoveClaudeSessionFunc
+	readOnly := filepath.Join(late.jobDir, "read-only")
+	if err := os.Mkdir(readOnly, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	vet, asked := removalpass.RemoveClaudeSessionFunc, 0
 	removalpass.RemoveClaudeSessionFunc = func(ctx context.Context, id string) (string, error) {
+		asked++
 		late.procs = func(int) *removal.Listing { return jobDirProcess(late.jobDir) }
 		return vet(ctx, id)
 	}
@@ -301,6 +309,11 @@ func TestCleanupJobDirProcess_LooksAgainRightBeforeTheRemoval(t *testing.T) {
 	}
 	assertSaysWhatToDo(t, err.Error(), late.jobDir, "process 424242 works in it")
 	assertCleanupKeptAll(t, late.cleanupFixture, tgtAlpha)
+	// claude rm never ran, so nothing in the directory in use is made
+	// writable for a second try.
+	if fi, err := os.Stat(readOnly); err != nil || fi.Mode().Perm() != 0o500 || asked != 1 {
+		t.Errorf("after %d tries the read-only directory in the job directory is %v, %v; want one try and mode 0500", asked, fi, err)
+	}
 }
 
 func TestDestroyJobDirProcess_KeepsTheInstanceEvenUnderForce(t *testing.T) {
@@ -352,7 +365,7 @@ func TestDestroyJobDirProcess_KeepsForOneThatStartsAfterTheFirstLook(t *testing.
 	if err == nil {
 		t.Fatal("destroy went on though a process came to use the job directory")
 	}
-	assertSaysWhatToDo(t, fmt.Sprint(err, removalpass.VetRemedy(err)), jobDir, "process 424242 works in it")
+	assertSaysWhatToDo(t, err.Error(), jobDir, "process 424242 works in it")
 	if len(fake.removed) != 0 {
 		t.Errorf("claude rm ran: %q", fake.removed)
 	}
@@ -459,6 +472,36 @@ func TestRetaskJobDirProcess_KeepsTheExtraCopy(t *testing.T) {
 			assertExtraSaysWhatToDo(t, err.Error(), dir, k.want)
 		})
 	}
+}
+
+// One that starts between retask's judgment of the copy and claude rm keeps it
+// the same way.
+func TestRetaskJobDirProcess_KeepsForOneThatStartsRightBeforeTheRemoval(t *testing.T) {
+	rf := copyingRetask(t)
+	dir := filepath.Join(testJobsRoot(), stubCopyShort)
+	stubProcessListing(t)
+	prev, asked := removalpass.RemoveClaudeSessionFunc, 0
+	removalpass.RemoveClaudeSessionFunc = func(ctx context.Context, id string) (string, error) {
+		asked++
+		removalpass.ListProcessesFunc = func(context.Context, *removal.Env) *removal.Listing { return jobDirProcess(dir) }
+		if err := removalpass.ClaudeCallsFrom(ctx).Vet(ctx, removalpass.RemovalSessionFrom(ctx), id); err != nil {
+			return "", err
+		}
+		return prev(ctx, id)
+	}
+	t.Cleanup(func() { removalpass.RemoveClaudeSessionFunc = prev })
+
+	_, _, err := rf.run(t, resumeTestInstance, retaskTestPrompt)
+	if err == nil {
+		t.Fatal("retask reported a wake that started a copy as delivered")
+	}
+	if asked != 1 {
+		t.Fatalf("retask came to claude rm %d times, want once", asked)
+	}
+	if _, rms, _ := actionCount(rf.stubCalls(t)); rms != 0 {
+		t.Errorf("%d claude rm calls, want none", rms)
+	}
+	assertExtraSaysWhatToDo(t, err.Error(), dir, "process 424242 works in it")
 }
 
 // Nor does it stop a resume that keeps the job it started.
