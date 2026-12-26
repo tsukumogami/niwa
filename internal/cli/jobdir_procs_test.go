@@ -127,6 +127,54 @@ func TestPassJobDirProcess_KeepsForOneThatStartsAfterTheJudgment(t *testing.T) {
 	f.kept(t, f.run(t), "process 424242 works in it")
 }
 
+// One that starts later still is found by the vet right before claude rm, and
+// that reason says what to do too.
+func TestPassJobDirProcess_KeepsForOneThatStartsRightBeforeClaudeRm(t *testing.T) {
+	f := newMarkedPass(t, 0, true)
+	dir := filepath.Join(f.jobsDir, passSessionID[:8])
+	stubProcessListing(t)
+	prev, asked := removalpass.RemoveClaudeSessionFunc, 0
+	removalpass.RemoveClaudeSessionFunc = func(ctx context.Context, id string) (string, error) {
+		asked++
+		removalpass.ListProcessesFunc = func(context.Context, *removal.Env) *removal.Listing { return jobDirProcess(dir) }
+		if err := removalpass.ClaudeCallsFrom(ctx).Vet(ctx, removalpass.RemovalSessionFrom(ctx), id); err != nil {
+			return "", err
+		}
+		return prev(ctx, id)
+	}
+	t.Cleanup(func() { removalpass.RemoveClaudeSessionFunc = prev })
+
+	f.kept(t, f.run(t), "process 424242 works in it")
+	if asked != 1 {
+		t.Fatalf("the pass came to claude rm %d times, want once", asked)
+	}
+	assertSaysWhatToDo(t, f.stderr.String(), dir, "process 424242 works in it")
+}
+
+// A process in a working session's directory can be the session's own, so the
+// verdict on such a unit, which stays anyway, doesn't tell anyone to end it.
+func TestPassJobDirProcess_NothingIsSaidOfAWorkingSessionsOwn(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), passSessionID[:8])
+	a := &removalpass.PassActor{Policy: removal.Policy{Processes: jobDirProcess(dir)}}
+	for _, l := range []struct {
+		name     string
+		liveness removal.Liveness
+		said     bool
+	}{
+		{"working", removal.LivenessLive, false},
+		{"unreadable", removal.LivenessUnreadable, false},
+		{"unknown", removal.LivenessUnknown, false},
+		{"stopped", removal.LivenessStopped, true},
+		{"gone", removal.LivenessGone, true},
+	} {
+		unit := removal.Unit{SessionID: passSessionID, JobDir: dir, Liveness: l.liveness}
+		v := a.WithJobDirs(removal.Verdict{}, unit, removalpass.UnitJobDirs{})
+		if said := len(v.Checks) > 0; said != l.said {
+			t.Errorf("%s: checks %+v; want one: %t", l.name, v.Checks, l.said)
+		}
+	}
+}
+
 // A second session of the unit has a job directory of its own, which goes
 // with the unit too.
 func TestPassJobDirProcess_KeepsForASecondSessionsDirectory(t *testing.T) {

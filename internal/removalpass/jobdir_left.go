@@ -226,12 +226,17 @@ func (f *JobDirFinisher) Remove(ctx context.Context, s ClaudeSessionRow) error {
 }
 
 // RemoveSession runs claude rm for s and finishes the job directory it leaves.
-// A claude rm's other errors are returned as they are.
+// A claude rm's other errors are returned as they are, a job directory that is
+// in use with what to do about it.
 func (f *JobDirFinisher) RemoveSession(ctx context.Context, s ClaudeSessionRow) error {
 	_, err := RemoveClaudeSessionFunc(WithRemovalSession(WithClaudeCalls(ctx, f.Calls), s.SessionID), s.ID)
 	var left *JobDirLeftError
 	if errors.As(err, &left) {
 		return f.Finish(ctx, s, left)
+	}
+	if removal.VetInUse(err) {
+		// The pass prints the error alone, so it names the way out itself.
+		return fmt.Errorf("%w%s", err, strings.TrimSuffix(VetRemedy(err), "."))
 	}
 	return err
 }

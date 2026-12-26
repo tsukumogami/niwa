@@ -173,9 +173,10 @@ func keepRecordJobDir(instancePath string, jobs []DoomedJobDir) (int, *removal.C
 
 // withJobDirs adds to v, the rule's verdict on the unit, what dirs adds: the
 // session each check in the unit's own job directory is about, the verdict of
-// every directory judged alone, why any couldn't be found, and any process of
-// the pass's listing that uses one. An unmarked unit's own directory, which
-// dirs doesn't hold, gets that look too.
+// every directory judged alone, why any couldn't be found, and, for a unit
+// whose session is gone or stopped, any process of the pass's listing that
+// uses one. An unmarked unit's own directory, which dirs doesn't hold, gets
+// that look too.
 func (a *PassActor) WithJobDirs(v removal.Verdict, unit removal.Unit, dirs UnitJobDirs) removal.Verdict {
 	if dirs.own.Dir != "" {
 		v = LabelJobChecks(v, dirs.own, false)
@@ -190,6 +191,11 @@ func (a *PassActor) WithJobDirs(v removal.Verdict, unit removal.Unit, dirs UnitJ
 	v = AddJobVerdict(v, removal.Verdict{})
 	for _, j := range dirs.alone {
 		v = AddJobVerdict(v, JudgeJobDir(a.Ctx, unit, a.Policy, j))
+	}
+	if unit.Liveness != removal.LivenessGone && unit.Liveness != removal.LivenessStopped {
+		// Such a unit stays, and the process found could be the session's own,
+		// which nobody should be told to end.
+		return v
 	}
 	used := dirs.alone
 	if dirs.own.Dir != "" {
