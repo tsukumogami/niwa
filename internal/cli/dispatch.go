@@ -1435,7 +1435,7 @@ func runDispatch(cmd *cobra.Command, args []string) (retErr error) {
 	// the developer's prompt stays byte-identical and a spill never moves it
 	// into the task file. A record that can't be read gives the block that
 	// says so; it never fails the dispatch.
-	promptPrefix = dispatchAuthorityPrompt(spec, renderAuthorityBlock(workspaceRoot, instancePath, dispatchID, permissionMode)) + promptPrefix
+	promptPrefix = dispatchAuthorityPrompt(spec, renderAuthorityBlock(workspaceRoot, instancePath, dispatchID, permissionMode, auth.records.lookup)) + promptPrefix
 
 	// (9b) The process model, resolved from both of its inputs: what this
 	// agent's runner is, and whether this invocation asked to detach. Reading

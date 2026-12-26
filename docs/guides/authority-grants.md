@@ -305,11 +305,12 @@ dispatcher is found the way the parent link is:
 To find its dispatcher, a dispatch reads the workspace's session records
 (`.niwa/sessions/` under the workspace root) once, and decides by that one
 answer: for the calling session and the sessions above it, for the dispatch
-that made an instance, and for the links it records. After the launch it may
-read them once more, only to say whether the calling session can stop the new
-worker, since that needs the new session's own record. While a refresh replaces
-`.niwa`, the read waits up to a second for it. The instance the dispatch runs in
-is found from the same configuration folder.
+that made an instance, for the links it records, and for the block the new
+worker starts with (see [What the block says](#what-the-block-says)). After the
+launch it may read them once more, only to say whether the calling session can
+stop the new worker, since that needs the new session's own record. While a
+refresh replaces `.niwa`, the read waits up to a second for it. The instance
+the dispatch runs in is found from the same configuration folder.
 
 A record can't be read when its file can't be opened or parsed. One with
 fields this niwa doesn't know, from a later version, is read as usual. An
@@ -2834,7 +2835,10 @@ with. It never takes text from the brief or the prompt. At launch, dispatch
 renders it after it has written the record and the lineage entry, from the
 answer for that dispatch with the grant and the level resolved live, as the
 check resolves them for a bound session, and with the permission mode
-dispatch settled. A record that can't be read gives the block that says so;
+dispatch settled. The session records it needs, for the grant and for the
+parent's address, are the ones the dispatch has already read; with a parent's
+session record that couldn't be read, the block gives no address for the
+parent. An authority record that can't be read gives the block that says so;
 it never fails the dispatch. On re-delivery the hook renders it from the
 answer the check gives the session at that moment, with the permission mode
 that answer reads from the launch record. A role widened or narrowed since

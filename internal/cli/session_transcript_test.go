@@ -408,7 +408,7 @@ func TestResumeInWorktreeCarriesTheAuthorityBlock(t *testing.T) {
 		if err != nil {
 			t.Fatalf("resume: %v\n%s", err, stderr)
 		}
-		want := renderAuthorityBlock(rf.root, rf.instancePath(), resumeTestDispatchID, "plan") + "\n" + prompt
+		want := renderAuthorityBlock(rf.root, rf.instancePath(), resumeTestDispatchID, "plan", nil) + "\n" + prompt
 		got := lastResumePrompt(t, rf.resumeFixture, 0)
 		if got != want {
 			t.Errorf("the resume carried\n%q\nwant\n%q", got, want)

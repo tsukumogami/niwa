@@ -240,6 +240,9 @@ type callerSession struct {
 	RootReason string
 	Unattended bool
 	rooted     bool // atRoot, asPerson or asAgent has run
+	// varAlone is set by atRoot when only the session variable marks the
+	// caller: no marker, no caller key and no agent among its ancestors.
+	varAlone bool
 }
 
 // callerHasTerminal reports whether the caller has a controlling terminal, for

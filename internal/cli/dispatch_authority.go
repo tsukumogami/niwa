@@ -1036,9 +1036,8 @@ func agentCaller(records *dispatchRecords, caller callerSession, act attribution
 	if err != nil {
 		return caller, err
 	}
-	if !caller.RootAgent && caller.Var != "" {
-		// Only the session variable marks this caller, and a person's
-		// terminal may still have it from an earlier session.
+	if caller.varAlone {
+		// A person's environment may still have it from an earlier session.
 		records.hint = fmt.Sprintf(". The calling session comes from %s; without that variable the dispatch counts as a person's", caller.varName)
 	}
 	// Placing the caller may have read them too.
@@ -1099,6 +1098,7 @@ func (c callerSession) atRootIn(records callerRecords) (callerSession, error) {
 	if !c.RootAgent {
 		anc = callerplace.Ancestry()
 		c.RootAgent = anc.Verdict != callerplace.AncestryNone
+		c.varAlone = !c.RootAgent && c.Var != ""
 	}
 	if !c.RootAgent {
 		if callerHasTerminal() {

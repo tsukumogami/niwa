@@ -306,6 +306,10 @@ func TestDispatch_AnotherSessionsDamagedRecord(t *testing.T) {
 	}
 }
 
+// onlyTheVariable is what the error says when nothing but the session variable
+// marks the caller.
+var onlyTheVariable = []string{"comes from CLAUDE_CODE_SESSION_ID", "without that variable the dispatch counts as a person's"}
+
 // TestDispatch_OnlyTheSessionVariable: with only CLAUDE_CODE_SESSION_ID set at
 // a terminal, the session it names is the dispatcher.
 func TestDispatch_OnlyTheSessionVariable(t *testing.T) {
@@ -318,7 +322,7 @@ func TestDispatch_OnlyTheSessionVariable(t *testing.T) {
 	for name, setUp := range unreadCases(callerSessionID) {
 		t.Run(name, func(t *testing.T) {
 			w := start(t, callerSessionID)
-			w.wantEnded(setUp(w), "comes from CLAUDE_CODE_SESSION_ID", "without that variable the dispatch counts as a person's")
+			w.wantEnded(append(onlyTheVariable, setUp(w))...)
 		})
 	}
 	t.Run("another session's record is damaged", func(t *testing.T) {
@@ -341,6 +345,41 @@ func TestDispatch_OnlyTheSessionVariable(t *testing.T) {
 			t.Errorf("grant %v, want close-issue\n%s", rec.Grant, stderr)
 		}
 	})
+}
+
+// TestDispatch_OnlyTheSessionVariableNoTerminal: with no terminal the error says
+// the same when no agent is above the caller, and without the variable the
+// dispatch is a person's. Below an agent the error doesn't mention it.
+func TestDispatch_OnlyTheSessionVariableNoTerminal(t *testing.T) {
+	start := func(t *testing.T, above callerplace.AncestryVerdict, sessionID string) *recordsWorld {
+		w := newRecordsWorld(t)
+		callerRow{above: above}.become(t)
+		t.Setenv("CLAUDE_CODE_SESSION_ID", sessionID)
+		chdir(t, w.made)
+		w.damage(storeSession)
+		return w
+	}
+	t.Run("no agent above", func(t *testing.T) {
+		w := start(t, noAgentAbove, callerSessionID)
+		w.wantEnded(append(onlyTheVariable, w.record(storeSession))...)
+	})
+	t.Run("no agent above, without the variable", func(t *testing.T) {
+		w := start(t, noAgentAbove, "")
+		w.wantOneWarning(w.record(storeSession))
+	})
+	for name, above := range map[string]callerplace.AncestryVerdict{"an agent above": agentAbove, "ancestors that can't be read": unreadAbove} {
+		t.Run(name, func(t *testing.T) {
+			w := start(t, above, callerSessionID)
+			_, _, err := runDispatchCmd(t, "do a thing")
+			if err == nil {
+				t.Fatal("the dispatch went on; want it ended")
+			}
+			requireAll(t, err.Error(), w.record(storeSession))
+			if strings.Contains(err.Error(), onlyTheVariable[1]) {
+				t.Errorf("the error says the dispatch would count as a person's:\n%v", err)
+			}
+		})
+	}
 }
 
 // TestDispatch_StartsWithWhatItsDispatchersRecordGives: the new session starts
@@ -553,6 +592,59 @@ func TestDispatch_PersonInADispatchedInstance(t *testing.T) {
 			w.wantOneWarning(workspace.SessionsDir(w.root))
 		})
 	}
+}
+
+// TestDispatch_TextGoesByTheSameRead: the text the new session starts with names
+// its dispatcher and lists its grants by the dispatch's one read.
+func TestDispatch_TextGoesByTheSameRead(t *testing.T) {
+	const dispatcher = "coordinator-1a2b3c4d"
+	start := func(t *testing.T) (*recordsWorld, func() string) {
+		w := newRecordsWorld(t)
+		m, err := workspace.ReadSessionMapping(w.root, callerSessionID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		m.SessionName = dispatcher
+		if err := workspace.WriteSessionMapping(w.root, m); err != nil {
+			t.Fatal(err)
+		}
+		var reqs []launchRequest
+		captureLaunchRequest(w.f, &reqs)
+		dispatchGrants = []string{"merge-pr"}
+		return w, func() string { return reqs[0].Prefix }
+	}
+	// lists checks that text lists exactly the grants of rec.
+	lists := func(t *testing.T, text string, rec authority.Record) {
+		t.Helper()
+		if len(rec.Grant) != 1 || strings.Count(text, "\nAuthority: ") != 1 {
+			t.Errorf("grant %v, and the text is:\n%s", rec.Grant, text)
+		}
+		requireAll(t, text, "\nAuthority: merge-pr ")
+	}
+	t.Run("a session, its record gone after the read", func(t *testing.T) {
+		w, text := start(t)
+		w.asSession()
+		w.after = func() {
+			if err := os.Remove(w.record(callerSessionID)); err != nil {
+				t.Error(err)
+			}
+		}
+		rec, _ := w.wantStarted()
+		lists(t, text(), rec)
+		requireAll(t, text(), `Parent: "`+dispatcher+`" (session "`+callerSessionID+`"`)
+	})
+	t.Run("a person, the records not read", func(t *testing.T) {
+		w, text := start(t)
+		w.asPerson()
+		w.underAnother(lineage.SourceKeyed)
+		chdir(t, w.own)
+		w.before = func() { w.beforeProvision(w.takeAway()) }
+		rec, stderr := w.wantStarted()
+		lists(t, text(), rec)
+		if strings.Contains(text(), dispatcher) || strings.Count(stderr, goesOn) != 1 {
+			t.Errorf("want no dispatcher's name and one warning; the text is:\n%s\nprinted:\n%s", text(), stderr)
+		}
+	})
 }
 
 // keyless makes the caller the dispatched session without its caller key,

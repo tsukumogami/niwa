@@ -18,9 +18,11 @@ var readDispatchRecords = workspace.ReadStoredSessions
 
 // dispatchRecords is the workspace's session records for one dispatch. They
 // are read once, at the first need, and every later step looks them up here,
-// so everything the dispatch decides goes by one and the same answer. Only
-// warnUnlinkedWorker, after the launch, reads them again: it needs the new
-// session's own record.
+// so everything the dispatch decides, and the text the new session starts
+// with, goes by one and the same answer. Only warnUnlinkedWorker, after the
+// launch, reads them again: it needs the new session's own record. The
+// clean-up steps have reads of their own, which decide nothing about the
+// caller.
 //
 // When what a step looks for isn't found and something couldn't be read, niwa
 // can't tell whether it is there. A detected agent session's dispatch then
@@ -139,9 +141,9 @@ func (r *dispatchRecords) record(sessionID string) (workspace.SessionMapping, bo
 	return workspace.SessionMapping{}, false, nil
 }
 
-// lookup is the session's own record for authcheck.GrantResolver, which has
-// its own answer for one it can't read, so this ends no dispatch and warns of
-// nothing.
+// lookup is the session's own record for authcheck.GrantResolver and
+// authcheck.BindReader, which have their own answer for one they can't read, so
+// this ends no dispatch and warns of nothing.
 func (r *dispatchRecords) lookup(sessionID string) (workspace.SessionMapping, error) {
 	stored, err := r.readOnce()
 	if err != nil {
