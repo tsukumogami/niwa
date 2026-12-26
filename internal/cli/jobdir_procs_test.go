@@ -230,9 +230,11 @@ func TestCleanupJobDirProcess_LooksAgainRightBeforeTheRemoval(t *testing.T) {
 		late.procs = func(int) *removal.Listing { return jobDirProcess(late.jobDir) }
 		return vet(ctx, id)
 	}
-	if _, _, err := late.run(t, "--json", tgtAlpha.sessionID); err == nil {
+	_, _, err = late.run(t, "--json", tgtAlpha.sessionID)
+	if err == nil {
 		t.Fatal("cleanup reported a removal though a process came to use the job directory")
 	}
+	assertSaysWhatToDo(t, err.Error(), late.jobDir, "process 424242 works in it")
 	assertCleanupKeptAll(t, late.cleanupFixture, tgtAlpha)
 }
 
@@ -391,6 +393,24 @@ func TestRetaskJobDirProcess_KeepsTheExtraCopy(t *testing.T) {
 			}
 			assertSaysWhatToDo(t, err.Error(), dir, k.want)
 		})
+	}
+}
+
+// Nor does it stop a resume that keeps the job it started.
+func TestResumeJobDirProcess_WakesASessionWithAProcessInItsOwnDirectory(t *testing.T) {
+	f := newResumeFixture(t, "")
+	f.writeRecord(t, f.record())
+	f.writeTranscript(t, resumeTestSessionID)
+	f.presentInstance(t)
+	jobDir := sessionJobDir(t, resumeTestSessionID[:8])
+	listProcessesBy(t, func(int) *removal.Listing { return jobDirProcess(jobDir) })
+
+	stdout, stderr, err := runResumeCmd(t, resumeTestSessionID)
+	if err != nil {
+		t.Fatalf("resume: %v\nstderr:\n%s", err, stderr)
+	}
+	if !strings.Contains(stdout, "Resumed session "+resumeTestSessionID) {
+		t.Errorf("stdout lacks the resumed session:\n%s", stdout)
 	}
 }
 

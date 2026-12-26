@@ -14,8 +14,9 @@ import (
 // A process that outlives its session can still work in the session's job
 // directory, which goes with the session. The instance's own process check
 // doesn't see it, so every removal of a job directory asks here: the pass's
-// judgment, the vet before the first removal step, the vet right before
-// claude rm, and the finisher of a directory claude rm left.
+// judgment and its last read before the first removal step, the vet before the
+// other removals' first step, the vet right before claude rm, and the finisher
+// of a directory claude rm left.
 //
 // Every caller has refused a running session before it asks, so the session's
 // own process needs no exception.

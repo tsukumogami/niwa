@@ -282,7 +282,8 @@ func (f *JobDirFinisher) judge(ctx context.Context, s ClaudeSessionRow, dir stri
 //     included, under its recorded id or the running one ctx names
 //     (WithContinuedRemovalSession);
 //   - no other session record of the workspace could name it;
-//   - no process works in it or holds a file in it open (jobDirInUse).
+//   - no process works in it or holds a file in it open, a registered helper
+//     apart (jobDirInUse).
 func (f *JobDirFinisher) proof(ctx context.Context, s ClaudeSessionRow, dir string) *JobDirKeptError {
 	name := filepath.Base(dir)
 	if _, err := jobstate.ReadChecked(filepath.Dir(dir), s.SessionID, os.Getuid()); err != nil && !errors.Is(err, fs.ErrNotExist) {

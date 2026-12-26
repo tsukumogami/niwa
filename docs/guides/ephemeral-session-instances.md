@@ -1738,8 +1738,8 @@ instance and the records. The reason names the process number and the directory.
 Wait for the process to end, or end it, then run the command again; a later reap
 goes on by itself. `--force` and `--discard-unpushed` don't skip this, because
 the process could still write while the directory is being deleted. niwa looks
-when it judges the session and again right before `claude rm`, each time once and
-without waiting. When the running processes can't be listed, the session stays
+when it judges the session, before the first removal step and again right before
+`claude rm`, each time once and without waiting. When the running processes can't be listed, the session stays
 too, and the reason says so. A [helper](#niwa-helper) registered for the
 instance keeps nothing here either, and a process niwa isn't allowed to read
 isn't seen. `niwa reap --verdict-only` gives the same answer as the reap.
@@ -1806,8 +1806,9 @@ session's id. So right before anything in it is removed, niwa checks that:
 - Claude Code lists neither the session nor any other the directory could belong
   to, and no other session record of the workspace could name it. `niwa cleanup`
   also looks for the id the session was continued under;
-- no process works in it or holds a file in it open. A process niwa isn't allowed
-  to read isn't seen, as in every other removal;
+- no process works in it or holds a file in it open, a registered
+  [helper](#niwa-helper) apart. A process niwa isn't allowed to read isn't seen,
+  as in every other removal;
 - it passes the same check for links, owners and modes as before a `claude rm`;
 - the rule that judges every job directory lets it go;
 - nothing is mounted in it. A folder mounted from elsewhere looks like any other,
