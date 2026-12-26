@@ -7,7 +7,6 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 )
 
@@ -228,10 +227,9 @@ type walker struct {
 	f        *found
 	instance string
 	cloneURL func(string) (string, bool)
-	// namedOnly, when set, is a directory in which only an entry named .git
-	// makes a repository: one with a git directory's structure is walked like
-	// any other directory.
-	namedOnly string
+	// review, when set, is the pull request's clone in the instance, whose
+	// files a later walk covers. Only walkReview sets it.
+	review *reviewWalk
 	// sightings are the .git files the walk read, resolved later.
 	sightings []sighting
 }
@@ -252,20 +250,26 @@ type sighting struct {
 // a git directory; under each it looks for submodule stores in modules/ at
 // any depth and worktree admin directories in worktrees/. It enters build
 // trees like any other directory, so a repository inside one is found.
-func walkUnit(ctx context.Context, u Unit, p Policy) found { return walkUnitNamedOnly(ctx, u, p, "") }
+func walkUnit(ctx context.Context, u Unit, p Policy) found {
+	w := newWalker(ctx, u, p)
+	w.walk(u, p)
+	w.resolve()
+	return *w.f
+}
 
-// walkUnitNamedOnly is walkUnit, but in the directory namedOnly, itself
-// included, a git directory recognized only by its structure is no repository:
-// it is entered, so an entry named .git at any depth is still found. An empty
-// namedOnly is walkUnit.
-func walkUnitNamedOnly(ctx context.Context, u Unit, p Policy, namedOnly string) found {
-	f := found{skip: map[string]bool{}}
-	w := &walker{ctx: ctx, f: &f, instance: u.InstancePath, cloneURL: p.CloneURL, namedOnly: namedOnly}
+// newWalker is a walker over the unit's roots that has read nothing yet.
+func newWalker(ctx context.Context, u Unit, p Policy) *walker {
+	f := &found{skip: map[string]bool{}}
 	f.roots = append(f.roots, root{given: filepath.Clean(u.InstancePath), real: canonical(u.InstancePath)})
 	if u.JobDir != "" {
 		f.roots = append(f.roots, root{given: filepath.Clean(u.JobDir), real: canonical(u.JobDir), prefix: jobPrefix})
 	}
+	return &walker{ctx: ctx, f: f, instance: u.InstancePath, cloneURL: p.CloneURL}
+}
 
+// walk reads the instance and the job directory.
+func (w *walker) walk(u Unit, p Policy) {
+	f := w.f
 	if info, err := os.Stat(u.InstancePath); err != nil {
 		f.errs = append(f.errs, Check{Class: KeepCouldNotCheck, Evidence: fmt.Sprintf("unreadable: the instance: %s", errText(err))})
 	} else if dev, ok := walkDevice(u.InstancePath, info); ok {
@@ -276,8 +280,6 @@ func walkUnitNamedOnly(ctx context.Context, u Unit, p Policy, namedOnly string) 
 	if u.JobDir != "" {
 		w.walkJobDir(u.JobDir, p.JobsRoot)
 	}
-	w.resolve()
-	return f
 }
 
 // walkJobDir walks the job directory, comparing devices with the jobs
@@ -312,7 +314,20 @@ func (w *walker) walkJobDir(jobDir, jobsRoot string) {
 
 // walkRoot walks one root, every directory of it on device dev.
 func (w *walker) walkRoot(rootDir string, dev uint64) {
-	err := filepath.WalkDir(rootDir, func(path string, d fs.DirEntry, err error) error {
+	w.walkDir(rootDir, w.visitor(rootDir, dev))
+}
+
+// walkDir calls visit for everything under dir, and records a walk that
+// stopped.
+func (w *walker) walkDir(dir string, visit fs.WalkDirFunc) {
+	if err := filepath.WalkDir(dir, visit); err != nil {
+		w.f.errs = append(w.f.errs, Check{Class: KeepCouldNotCheck, Evidence: fmt.Sprintf("the walk stopped: %v", err)})
+	}
+}
+
+// visitor judges one entry of a root's walk.
+func (w *walker) visitor(rootDir string, dev uint64) fs.WalkDirFunc {
+	return func(path string, d fs.DirEntry, err error) error {
 		if ctxErr := w.ctx.Err(); ctxErr != nil {
 			return ctxErr
 		}
@@ -356,10 +371,12 @@ func (w *walker) walkRoot(rootDir string, dev uint64) {
 				return filepath.SkipDir
 			}
 			switch {
+			case w.review != nil && path == w.review.clone && !w.review.found:
+				return w.review.leave(w, rootDir, dev)
 			case kind == gitEntryExact:
 				w.addGitDir(path, filepath.Dir(path), info, false)
 				return filepath.SkipDir
-			case w.namedOnly != "" && within(path, w.namedOnly):
+			case w.review != nil && within(path, w.review.clone):
 				return nil
 			case isGitDir(path):
 				w.addGitDir(path, "", info, true)
@@ -378,9 +395,6 @@ func (w *walker) walkRoot(rootDir string, dev uint64) {
 			}
 		}
 		return nil
-	})
-	if err != nil {
-		w.f.errs = append(w.f.errs, Check{Class: KeepCouldNotCheck, Evidence: fmt.Sprintf("the walk stopped: %v", err)})
 	}
 }
 
@@ -624,36 +638,6 @@ func resolveFrom(dir, p string) string {
 	return filepath.Clean(p)
 }
 
-// scanNamed records and scans the git directories in namedOnly that the walk
-// went past and a .git file names, as the walk does with one anywhere else. The
-// outermost goes first, so one under another's modules/ is recorded once. With
-// no namedOnly the walk went past none.
-func (w *walker) scanNamed() {
-	if w.namedOnly == "" {
-		return
-	}
-	top, ok := w.f.instanceRel(w.namedOnly)
-	if !ok {
-		return
-	}
-	var dirs []string
-	for _, s := range w.sightings {
-		if rel, ok := w.f.instanceRel(s.common); ok && within(rel, top) && isGitDir(s.common) {
-			dirs = append(dirs, s.common)
-		}
-	}
-	slices.SortStableFunc(dirs, func(a, b string) int { return len(a) - len(b) })
-	for _, dir := range dirs {
-		info, err := os.Lstat(dir)
-		if err != nil {
-			continue // resolve says that it isn't there
-		}
-		if !slices.ContainsFunc(w.f.repos, func(r foundRepo) bool { return r.gitInfo != nil && os.SameFile(r.gitInfo, info) }) {
-			w.addGitDir(dir, "", info, true)
-		}
-	}
-}
-
 // resolve matches every .git file the walk read with the git directory it
 // names. A git directory a .git file names is judged with that work tree;
 // a linked worktree's admin directory is judged with its work tree and
@@ -661,7 +645,19 @@ func (w *walker) scanNamed() {
 // directory no .git file reached is a worktree outside the instance,
 // unless its working tree is gone, when it is judged on its own.
 func (w *walker) resolve() {
-	w.scanNamed()
+	w.matchSightings()
+	for i := range w.f.admins {
+		a := &w.f.admins[i]
+		if a.reached {
+			continue
+		}
+		w.unreachedAdmin(a)
+	}
+	w.nameRepos()
+}
+
+// matchSightings matches every .git file read with the git directory it names.
+func (w *walker) matchSightings() {
 	for _, s := range w.sightings {
 		info, err := os.Lstat(s.target)
 		if err != nil {
@@ -702,13 +698,11 @@ func (w *walker) resolve() {
 			w.add(foundRepo{GitDir: s.target, WorkTree: s.workTree, Common: s.target, ViaFile: true, gitInfo: info, wtInfo: wtInfo})
 		}
 	}
-	for i := range w.f.admins {
-		a := &w.f.admins[i]
-		if a.reached {
-			continue
-		}
-		w.unreachedAdmin(a)
-	}
+}
+
+// nameRepos names every repository found in evidence, and leaves its
+// directories to the repository check.
+func (w *walker) nameRepos() {
 	for i := range w.f.repos {
 		r := &w.f.repos[i]
 		named := r.GitDir

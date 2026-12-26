@@ -2,6 +2,7 @@ package removal
 
 import (
 	"context"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -305,6 +306,102 @@ func TestCheckStoredLogins_ReviewClone(t *testing.T) {
 			refusedFor(t, f.checkStoredLogins(), "pr-clone")
 		})
 	}
+}
+
+// Only what can't be read among the files of the pull request's clone is an
+// ErrReviewFiles. The clone's own .git, the other repositories and a login
+// that is found aren't.
+func TestCheckStoredLogins_ReviewFiles(t *testing.T) {
+	breakConfig := func(t *testing.T, gitDir string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(gitDir, "config"), []byte("[remote "+madeUpLogin), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	link := func(t *testing.T, dir string) {
+		t.Helper()
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(t.TempDir(), filepath.Join(dir, ".git")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	second := func(t *testing.T, f fixture, clone, name string) string {
+		t.Helper()
+		dir := filepath.Join(clone, name)
+		gitRun(t, f.instance, "init", "-q", dir)
+		return dir
+	}
+	for name, c := range map[string]struct {
+		store func(t *testing.T, f fixture, clone string)
+		files bool
+		text  string
+	}{
+		"a second clone": {func(t *testing.T, f fixture, clone string) {
+			breakConfig(t, filepath.Join(second(t, f, clone, "second"), ".git"))
+		}, true, "the git configuration of pr-clone/second can't be read"},
+		"a .git that is a link": {func(t *testing.T, f fixture, clone string) {
+			link(t, filepath.Join(clone, "second"))
+		}, true, "pr-clone/second/.git is a symlink"},
+		"a login beside what can't be read": {func(t *testing.T, f fixture, clone string) {
+			link(t, filepath.Join(clone, "a"))
+			breakConfig(t, filepath.Join(second(t, f, clone, "b"), ".git"))
+			gitRun(t, second(t, f, clone, "c"), "config", "remote.origin.url", "https://user:"+madeUpLogin+"@host.example/")
+		}, false, "pr-clone/c holds a login"},
+		"the clone's own .git": {func(t *testing.T, f fixture, clone string) {
+			breakConfig(t, filepath.Join(clone, ".git"))
+			link(t, filepath.Join(clone, "second"))
+		}, false, "the git configuration of pr-clone can't be read"},
+		"another repository": {func(t *testing.T, f fixture, clone string) {
+			breakConfig(t, filepath.Join(f.clone, ".git"))
+			link(t, filepath.Join(clone, "second"))
+		}, false, "the git configuration of tools/app can't be read"},
+		"a worktree of another repository": {func(t *testing.T, f fixture, clone string) {
+			gitRun(t, f.clone, "worktree", "add", "-q", filepath.Join(clone, "tree"))
+			gitRun(t, f.clone, "config", "extensions.worktreeConfig", "true")
+			if err := os.WriteFile(filepath.Join(f.clone, ".git", "worktrees", "tree", "config.worktree"), []byte("[remote "+madeUpLogin), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}, false, "can't be read"},
+		"a worktree of another repository that lost its .git file": {func(t *testing.T, f fixture, clone string) {
+			tree := filepath.Join(clone, "tree")
+			gitRun(t, f.clone, "worktree", "add", "-q", tree)
+			if err := os.Remove(filepath.Join(tree, ".git")); err != nil {
+				t.Fatal(err)
+			}
+		}, false, "worktree outside the instance"},
+		"no time left for a second clone": {func(t *testing.T, f fixture, clone string) {
+			shorten(t, &StoredLoginsTimeout, 5*time.Second)
+			includeFIFO(t, second(t, f, clone, "second"))
+		}, true, "the check didn't finish within 5s, and the files of the pull request's clone weren't all searched"},
+		"no time left for another repository": {func(t *testing.T, f fixture, clone string) {
+			shorten(t, &StoredLoginsTimeout, 5*time.Second)
+			includeFIFO(t, f.clone)
+			link(t, filepath.Join(clone, "second"))
+		}, false, "the check didn't finish within 5s, so not every git configuration"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t)
+			clone := filepath.Join(f.instance, "pr-clone")
+			gitRun(t, f.instance, "init", "-q", clone)
+			c.store(t, f, clone)
+			err := CheckStoredLogins(context.Background(), f.instance, "pr-clone", f.home, os.Getenv("PATH"))
+			refusedFor(t, err, c.text)
+			if !errors.Is(err, ErrStoredLogin) || errors.Is(err, ErrReviewFiles) != c.files {
+				t.Errorf("ErrReviewFiles is %v, want %v: %v", !c.files, c.files, err)
+			}
+		})
+	}
+	t.Run("stopped by the caller", func(t *testing.T) {
+		f := newFixture(t)
+		gitRun(t, f.instance, "init", "-q", filepath.Join(f.instance, "pr-clone"))
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		if err := CheckStoredLogins(ctx, f.instance, "pr-clone", f.home, os.Getenv("PATH")); !errors.Is(err, ErrStoredLogin) || errors.Is(err, ErrReviewFiles) {
+			t.Errorf("want a refusal that isn't an ErrReviewFiles: %v", err)
+		}
+	})
 }
 
 // shorten sets one of the check's limits for a test.

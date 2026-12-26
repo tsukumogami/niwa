@@ -2,13 +2,19 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
+	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/watch"
 )
 
@@ -167,6 +173,184 @@ func TestRunWatchOnce_SaysAKeptHeadWontBeReviewed(t *testing.T) {
 	}
 	if e.launches != 0 {
 		t.Errorf("%d launches, want none", e.launches)
+	}
+}
+
+// slowGitOnce puts a git on PATH that does nothing but wait, once, when it is
+// asked about the repository at the end of repo. With gone set the repository
+// is removed first.
+func slowGitOnce(t *testing.T, repo string, gone bool) {
+	t.Helper()
+	git, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	once := filepath.Join(t.TempDir(), "once")
+	writeTestFile(t, once, "")
+	remove := ":"
+	if gone {
+		remove = `rm -rf "${dir%/.git}"`
+	}
+	dir := canonicalTempDir(t)
+	script := fmt.Sprintf(`#!/bin/sh
+for arg in "$@"; do
+	case "$arg" in
+	--git-dir=*/%s/.git)
+		dir=${arg#--git-dir=}
+		if [ -e '%s' ]; then
+			rm '%s'
+			%s
+			exec sleep 60
+		fi
+		;;
+	esac
+done
+exec '%s' "$@"
+`, repo, once, once, remove, git)
+	writeTestFile(t, filepath.Join(dir, "git"), script)
+	if err := os.Chmod(filepath.Join(dir, "git"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+}
+
+// shortLoginCheck gives the check for stored logins a limit a test can wait
+// for.
+func shortLoginCheck(t *testing.T) {
+	t.Helper()
+	prev := removal.StoredLoginsTimeout
+	removal.StoredLoginsTimeout = 5 * time.Second
+	t.Cleanup(func() { removal.StoredLoginsTimeout = prev })
+}
+
+// deepFetch fetches a pull request's head that has a file deep in folders into
+// checkoutDir, as a pass does.
+func deepFetch(t *testing.T, checkoutDir string) {
+	t.Helper()
+	if runtime.GOOS != "linux" {
+		t.Skip("the length of a path is Linux's")
+	}
+	src := filepath.Join(t.TempDir(), "src")
+	passGit(t, t.TempDir(), "init", "-q", "--bare", src)
+	file := strings.Repeat(strings.Repeat("d", 200)+"/", 20) + strings.Repeat("e", 60) + "/f"
+	cmd := exec.Command("git", "fast-import", "--quiet")
+	cmd.Dir = src
+	cmd.Stdin = strings.NewReader("commit refs/heads/main\ncommitter t <t@example.com> 0 +0000\ndata 3\none\nM 100644 inline " + file + "\ndata 2\nhi\n")
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("fast-import: %v\n%s", err, out)
+	}
+	head := strings.TrimSpace(passGitOut(t, src, "rev-parse", "refs/heads/main"))
+	if err := watch.FetchPRHead(context.Background(), src, head, checkoutDir, ""); err != nil {
+		t.Fatal(err)
+	}
+	inst := filepath.Dir(checkoutDir)
+	if err := recordReviewHead(filepath.Dir(inst), inst, head); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A review whose pull request's files can't all be searched is refused, and
+// the next one still gets its turn. The refused head is recorded as handled,
+// with the instance kept or removed, so the next pass leaves it alone.
+func TestRunWatchOnce_GoesOnPastAReviewsFiles(t *testing.T) {
+	// The second clone's commit is nowhere else, so it keeps the instance while
+	// it is there.
+	second := func(t *testing.T, checkoutDir string) {
+		fakePRClone(t, checkoutDir)
+		dir := filepath.Join(checkoutDir, "second")
+		passGit(t, checkoutDir, "init", "-q", dir)
+		passGit(t, dir, "commit", "-q", "--allow-empty", "-m", "one")
+	}
+	for name, c := range map[string]struct {
+		setup func(t *testing.T)
+		fetch func(t *testing.T, checkoutDir string)
+		text  string
+		kept  bool
+	}{
+		"a deep folder": {func(*testing.T) {}, deepFetch,
+			"something among the files of the pull request's clone can't be read", true},
+		"out of time": {func(t *testing.T) {
+			shortLoginCheck(t)
+			slowGitOnce(t, "second", false)
+		}, second, "the check didn't finish within 5s, and the files", true},
+		"out of time, the instance removed": {func(t *testing.T) {
+			shortLoginCheck(t)
+			slowGitOnce(t, "second", true)
+		}, second, "the check didn't finish within 5s, and the files", false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newCapPassEnv(t, 2, "")
+			destroyInstanceFunc = realDestroyInstance // installWatchCharFakes restores the original
+			c.setup(t)
+			var clones []string
+			fetchPRHeadFunc = func(_ context.Context, _, _, checkoutDir, _ string) error { // installWatchCharFakes restores the original
+				if clones = append(clones, checkoutDir); len(clones) == 1 {
+					c.fetch(t, checkoutDir)
+				} else {
+					fakePRClone(t, checkoutDir)
+				}
+				return nil
+			}
+			cmd, _, errOut := newWatchCharCmd()
+			err := runWatchOnce(cmd, nil)
+			if err == nil {
+				t.Fatal("the pass doesn't say that a review was refused")
+			}
+			for _, want := range []string{
+				"staging acme/widget#1: ", c.text, "The rest of the instance was checked and stores no login",
+				"This pull request's head " + capPassHead(1) + " won't be reviewed; its next commit will be tried",
+			} {
+				if !strings.Contains(err.Error(), want) {
+					t.Errorf("the pass doesn't say %q: %v", want, err)
+				}
+			}
+			if got := e.stagedNumbers(t); !slices.Equal(got, []int{2}) {
+				t.Fatalf("staged %v, want the second review\n%v\n%s", got, err, errOut)
+			}
+			if _, err := os.Stat(filepath.Dir(clones[0])); (err == nil) != c.kept {
+				t.Errorf("the first instance is there: %v, want %v\n%s", err == nil, c.kept, errOut)
+			}
+			handled, err := watch.LoadHandledSet(e.root)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for num := 1; num <= 2; num++ {
+				if got := handled[watch.HandledIdentity("acme", "widget", num)]; got != capPassHead(num) {
+					t.Errorf("#%d is recorded at %q, want its head", num, got)
+				}
+			}
+			e.pass(t)
+			if len(clones) != 2 {
+				t.Errorf("%d fetches after a second pass, want 2", len(clones))
+			}
+		})
+	}
+}
+
+// Out of time before the instance's other repositories are judged, the pass
+// stops: the next review isn't fetched.
+func TestRunWatchOnce_StopsBeforeTheRestIsJudged(t *testing.T) {
+	e := newCapPassEnv(t, 2, "")
+	shortLoginCheck(t)
+	slowGitOnce(t, "public/lib", false)
+	fetches := 0
+	fetchPRHeadFunc = func(_ context.Context, _, _, checkoutDir, _ string) error { // installWatchCharFakes restores the original
+		fetches++
+		fakePRClone(t, checkoutDir)
+		passGit(t, checkoutDir, "init", "-q", filepath.Join(checkoutDir, "second"))
+		passGit(t, checkoutDir, "init", "-q", filepath.Join(filepath.Dir(checkoutDir), "public", "lib"))
+		return nil
+	}
+	cmd, _, _ := newWatchCharCmd()
+	err := runWatchOnce(cmd, nil)
+	if !errors.Is(err, removal.ErrStoredLogin) || errors.Is(err, removal.ErrReviewFiles) {
+		t.Fatalf("want a refusal that isn't an ErrReviewFiles: %v", err)
+	}
+	if want := "the check didn't finish within 5s, so not every git configuration"; !strings.Contains(err.Error(), want) {
+		t.Errorf("the pass doesn't say %q: %v", want, err)
+	}
+	if got := e.stagedNumbers(t); fetches != 1 || e.launches != 0 || len(got) != 0 {
+		t.Errorf("%d fetches, %d launches, staged %v, want 1 and nothing started", fetches, e.launches, got)
 	}
 }
 
