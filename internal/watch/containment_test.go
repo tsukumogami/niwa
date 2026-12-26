@@ -18,9 +18,7 @@ import (
 // carries: the no-egress stanza with the filesystem block that denies the
 // instance's .niwa/ to Bash.
 func reviewSandboxStanza(inst string) map[string]any {
-	s := noEgressSandboxStanza()
-	s["filesystem"] = reviewFilesystemStanza(inst)
-	return s
+	return testReadPlaces(inst).sandboxStanza(inst, nil)
 }
 
 // readSettings reads and parses an instance's .claude/settings.json.
@@ -65,11 +63,11 @@ func countPreToolUseMatcher(t *testing.T, settings map[string]any, matcher strin
 // leaves no sandbox stanza and no egress-deny hook.
 func TestApplyReviewSettings_NoSandbox(t *testing.T) {
 	inst := t.TempDir()
-	if err := ApplyReviewSettings(inst, false); err != nil {
-		t.Fatalf("ApplyReviewSettings(false): %v", err)
+	if err := ApplyReviewSettings(inst, false, testReadPlaces(inst)); err != nil {
+		t.Fatalf("ApplyReviewSettings(false, testReadPlaces(false)): %v", err)
 	}
 	got := readSettings(t, inst)
-	if err := VerifyReviewSettings(got, inst, false); err != nil {
+	if err := VerifyReviewSettings(got, inst, false, testReadPlaces(inst)); err != nil {
 		t.Errorf("written no-sandbox settings do not verify: %v", err)
 	}
 	if _, present := got["sandbox"]; present {
@@ -83,9 +81,6 @@ func TestApplyReviewSettings_NoSandbox(t *testing.T) {
 	}
 	if n := countPreToolUseMatcher(t, got, egressDenyMatcher); n != 0 {
 		t.Errorf("no-sandbox apply must not add the egress-deny hook, got %d", n)
-	}
-	if n := countPreToolUseMatcher(t, got, fsGuardMatcher); n != 1 {
-		t.Errorf("no-sandbox apply must add the filesystem-guard hook exactly once, got %d", n)
 	}
 	if perms, ok := got["permissions"].(map[string]any); ok {
 		if _, present := perms["ask"]; present {
@@ -116,14 +111,14 @@ func TestApplyReviewSettings_Sandbox(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err := ApplyReviewSettings(inst, true); err != nil {
+	if err := ApplyReviewSettings(inst, true, testReadPlaces(inst)); err != nil {
 		t.Fatalf("ApplyReviewSettings: %v", err)
 	}
 
 	got := readSettings(t, inst)
 	// The permissive sandbox was overwritten to the no-egress profile and both
 	// required hooks are present.
-	if err := VerifyReviewSettings(got, inst, true); err != nil {
+	if err := VerifyReviewSettings(got, inst, true, testReadPlaces(inst)); err != nil {
 		t.Errorf("post-merge settings do not verify: %v", err)
 	}
 	if n := countPreToolUseHook(got, postGuardMatcher, hookCommand(postGuardHook())); n != 1 {
@@ -131,9 +126,6 @@ func TestApplyReviewSettings_Sandbox(t *testing.T) {
 	}
 	if n := countPreToolUseMatcher(t, got, egressDenyMatcher); n != 1 {
 		t.Errorf("egress-deny hook must be present exactly once, got %d", n)
-	}
-	if n := countPreToolUseMatcher(t, got, fsGuardMatcher); n != 1 {
-		t.Errorf("filesystem-guard hook must be present exactly once, got %d", n)
 	}
 	if n := countPreToolUseMatcher(t, got, sessionReachDenyMatcher); n != 1 {
 		t.Errorf("session-reach deny hook must be present exactly once, got %d", n)
@@ -176,24 +168,6 @@ func preToolUseCommand(t *testing.T, settings map[string]any, matcher string) st
 	return ""
 }
 
-// TestApplyReviewSettings_WriteGuardNeverAsks: the write guard refuses a write
-// outside the instance. It never turns one into a question.
-func TestApplyReviewSettings_WriteGuardNeverAsks(t *testing.T) {
-	for _, sandbox := range []bool{true, false} {
-		inst := t.TempDir()
-		if err := ApplyReviewSettings(inst, sandbox); err != nil {
-			t.Fatal(err)
-		}
-		cmd := preToolUseCommand(t, readSettings(t, inst), fsGuardMatcher)
-		if strings.Contains(cmd, "--ask-outside") {
-			t.Errorf("sandbox=%v: the fs-guard hook must not pass --ask-outside, got %q", sandbox, cmd)
-		}
-		if !strings.Contains(cmd, "exit 2") {
-			t.Errorf("sandbox=%v: the fs-guard hook must keep its exit-code wrapper, got %q", sandbox, cmd)
-		}
-	}
-}
-
 // TestVerifyReviewSettings_RequiresAutoAllow rejects a sandboxed doc without
 // the auto-allow hook: in ReviewPermissionMode the session's Bash calls would
 // all be refused.
@@ -203,10 +177,10 @@ func TestVerifyReviewSettings_RequiresAutoAllow(t *testing.T) {
 		"sandbox":         reviewSandboxStanza("/inst"),
 		"permissions":     sandboxedPermissions(),
 		"hooks": map[string]any{
-			"PreToolUse": []any{toolListHook(), postGuardHook(), sessionReachDenyHook(), sessionCommandDenyHook(), mcpDenyHook(), mcpResourceDenyHook(), egressDenyHook(), fsGuardHook("/inst", true, "")},
+			"PreToolUse": []any{toolListHook(), postGuardHook(), sessionReachDenyHook(), sessionCommandDenyHook(), mcpDenyHook(), mcpResourceDenyHook(), egressDenyHook()},
 		},
 	}
-	if err := VerifyReviewSettings(doc, "/inst", true); err == nil || !strings.Contains(err.Error(), "auto-allow") {
+	if err := VerifyReviewSettings(doc, "/inst", true, testReadPlaces("/inst")); err == nil || !strings.Contains(err.Error(), "auto-allow") {
 		t.Errorf("a doc without the auto-allow hook must be rejected for that reason, got %v", err)
 	}
 }
@@ -221,17 +195,17 @@ func TestVerifyReviewSettings_RequiresAutoAllow(t *testing.T) {
 // and fires regardless of posture.
 func TestAskPosture_PostGuardStillBlocksPosting(t *testing.T) {
 	inst := t.TempDir()
-	if err := ApplyReviewSettings(inst, true); err != nil {
+	if err := ApplyReviewSettings(inst, true, testReadPlaces(inst)); err != nil {
 		t.Fatalf("ApplyReviewSettings: %v", err)
 	}
 	got := readSettings(t, inst)
 
 	// The ask posture wires BOTH the post-guard (matcher "Bash") and the auto-allow
-	// (matcher "Bash|Read|Glob|Grep") as distinct entries; neither displaces the other.
+	// (on the same matcher) as distinct entries; neither displaces the other.
 	if n := countPreToolUseHook(got, postGuardMatcher, hookCommand(postGuardHook())); n != 1 {
 		t.Fatalf("post-guard hook must be present under the ask posture, got %d", n)
 	}
-	if n := countPreToolUseMatcher(t, got, autoAllowMatcher); n != 1 {
+	if n := countPreToolUseHook(got, autoAllowMatcher, hookCommand(autoAllowHook())); n != 1 {
 		t.Fatalf("auto-allow hook must be present under the ask posture, got %d", n)
 	}
 
@@ -352,10 +326,10 @@ func TestPostGuardCommand_MergesAndCloses(t *testing.T) {
 // session-command deny share the matcher Bash.
 func TestApplyReviewSettings_DedupesHooks(t *testing.T) {
 	inst := t.TempDir()
-	if err := ApplyReviewSettings(inst, true); err != nil {
+	if err := ApplyReviewSettings(inst, true, testReadPlaces(inst)); err != nil {
 		t.Fatalf("first apply: %v", err)
 	}
-	if err := ApplyReviewSettings(inst, true); err != nil {
+	if err := ApplyReviewSettings(inst, true, testReadPlaces(inst)); err != nil {
 		t.Fatalf("second apply: %v", err)
 	}
 	got := readSettings(t, inst)
@@ -364,8 +338,8 @@ func TestApplyReviewSettings_DedupesHooks(t *testing.T) {
 			t.Errorf("re-apply must leave the %s hook exactly once, got %d", h.name, n)
 		}
 	}
-	if n := countPreToolUseMatcher(t, got, postGuardMatcher); n != 2 {
-		t.Errorf("the Bash matcher must carry the post-guard and the session-command deny, got %d entries", n)
+	if n := countPreToolUseMatcher(t, got, postGuardMatcher); n != 3 {
+		t.Errorf("the Bash matcher must carry the post-guard, the session-command deny and the auto-allow, got %d entries", n)
 	}
 }
 
@@ -373,7 +347,7 @@ func TestApplyReviewSettings_DedupesHooks(t *testing.T) {
 // post-guard hook, in both modes.
 func TestVerifyReviewSettings_RequiresPostGuard(t *testing.T) {
 	// A document with every other hook, non-sandbox -> reject.
-	if err := VerifyReviewSettings(fullReviewDoc(t, "/inst", false, "post-guard"), "/inst", false); err == nil || !strings.Contains(err.Error(), "post-guard") {
+	if err := VerifyReviewSettings(fullReviewDoc(t, "/inst", false, "post-guard"), "/inst", false, testReadPlaces("/inst")); err == nil || !strings.Contains(err.Error(), "post-guard") {
 		t.Errorf("missing post-guard hook must be rejected (non-sandbox), got %v", err)
 	}
 	// A sandbox doc that has every other hook but not the post-guard -> reject.
@@ -382,10 +356,10 @@ func TestVerifyReviewSettings_RequiresPostGuard(t *testing.T) {
 		"sandbox":         reviewSandboxStanza("/inst"),
 		"permissions":     sandboxedPermissions(),
 		"hooks": map[string]any{
-			"PreToolUse": []any{toolListHook(), autoAllowHook(), sessionReachDenyHook(), sessionCommandDenyHook(), mcpDenyHook(), mcpResourceDenyHook(), egressDenyHook(), fsGuardHook("/inst", true, "")},
+			"PreToolUse": []any{toolListHook(), autoAllowHook(), sessionReachDenyHook(), sessionCommandDenyHook(), mcpDenyHook(), mcpResourceDenyHook(), egressDenyHook()},
 		},
 	}
-	if err := VerifyReviewSettings(noGuard, "/inst", true); err == nil || !strings.Contains(err.Error(), "post-guard") {
+	if err := VerifyReviewSettings(noGuard, "/inst", true, testReadPlaces("/inst")); err == nil || !strings.Contains(err.Error(), "post-guard") {
 		t.Errorf("missing post-guard hook must be rejected even with a valid sandbox and the other hooks, got %v", err)
 	}
 }
@@ -398,39 +372,18 @@ func TestVerifyReviewSettings_RequiresEgressDeny(t *testing.T) {
 		"sandbox":         reviewSandboxStanza("/inst"),
 		"permissions":     sandboxedPermissions(),
 		"hooks": map[string]any{
-			"PreToolUse": []any{toolListHook(), autoAllowHook(), postGuardHook(), sessionReachDenyHook(), sessionCommandDenyHook(), mcpDenyHook(), mcpResourceDenyHook(), fsGuardHook("/inst", true, "")},
+			"PreToolUse": []any{toolListHook(), autoAllowHook(), postGuardHook(), sessionReachDenyHook(), sessionCommandDenyHook(), mcpDenyHook(), mcpResourceDenyHook()},
 		},
 	}
-	if err := VerifyReviewSettings(noEgress, "/inst", true); err == nil || !strings.Contains(err.Error(), "egress-deny") {
+	if err := VerifyReviewSettings(noEgress, "/inst", true, testReadPlaces("/inst")); err == nil || !strings.Contains(err.Error(), "egress-deny") {
 		t.Errorf("missing egress-deny hook must be rejected under sandbox mode for that reason, got %v", err)
 	}
-	// With the other mode's filesystem guard, the same doc is fine in
-	// non-sandbox mode (egress-deny not required there).
+	// With the other mode's tool list, the same doc is fine in non-sandbox
+	// mode (egress-deny not required there).
 	hooks := noEgress["hooks"].(map[string]any)
-	hooks["PreToolUse"] = append(hooks["PreToolUse"].([]any), fsGuardHook("/inst", false, ""))
-	if err := VerifyReviewSettings(noEgress, "/inst", false); err != nil {
+	hooks["PreToolUse"] = append(hooks["PreToolUse"].([]any), hookEntry(toolListMatcher, toolListCommand(false, false)))
+	if err := VerifyReviewSettings(noEgress, "/inst", false, testReadPlaces("/inst")); err != nil {
 		t.Errorf("non-sandbox mode must not require the egress-deny hook: %v", err)
-	}
-}
-
-// TestVerifyReviewSettings_RequiresFSGuard rejects a sandbox doc that is missing
-// the filesystem-guard hook (Write/Edit/NotebookEdit could escape the instance).
-func TestVerifyReviewSettings_RequiresFSGuard(t *testing.T) {
-	noFSGuard := map[string]any{
-		"disableAllHooks": false,
-		"sandbox":         reviewSandboxStanza("/inst"),
-		"permissions":     sandboxedPermissions(),
-		"hooks": map[string]any{
-			// Has the post-guard, session-reach deny, and egress-deny hooks, but not
-			// the filesystem guard.
-			"PreToolUse": []any{toolListHook(), autoAllowHook(), postGuardHook(), sessionReachDenyHook(), sessionCommandDenyHook(), mcpDenyHook(), mcpResourceDenyHook(), egressDenyHook()},
-		},
-	}
-	if err := VerifyReviewSettings(noFSGuard, "/inst", true); err == nil || !strings.Contains(err.Error(), "filesystem-guard") {
-		t.Errorf("missing filesystem-guard hook must be rejected under sandbox mode for that reason, got %v", err)
-	}
-	if err := VerifyReviewSettings(noFSGuard, "/inst", false); err == nil || !strings.Contains(err.Error(), "filesystem-guard") {
-		t.Errorf("missing filesystem-guard hook must be rejected without the sandbox too, got %v", err)
 	}
 }
 
@@ -444,40 +397,40 @@ func TestVerifyReviewSettings_RejectsRelaxations(t *testing.T) {
 			"sandbox":         reviewSandboxStanza("/inst"),
 			"permissions":     sandboxedPermissions(),
 			"hooks": map[string]any{
-				"PreToolUse": []any{toolListHook(), autoAllowHook(), postGuardHook(), sessionReachDenyHook(), sessionCommandDenyHook(), mcpDenyHook(), mcpResourceDenyHook(), egressDenyHook(), fsGuardHook("/inst", true, "")},
+				"PreToolUse": []any{toolListHook(), autoAllowHook(), postGuardHook(), sessionReachDenyHook(), sessionCommandDenyHook(), mcpDenyHook(), mcpResourceDenyHook(), egressDenyHook()},
 			},
 		}
 	}
 	// Sanity: the base doc verifies.
-	if err := VerifyReviewSettings(base(), "/inst", true); err != nil {
+	if err := VerifyReviewSettings(base(), "/inst", true, testReadPlaces("/inst")); err != nil {
 		t.Fatalf("base sandbox doc should verify: %v", err)
 	}
 
 	// allowedDomains non-empty -> reject (egress would be permitted).
 	relaxed := base()
 	relaxed["sandbox"].(map[string]any)["network"].(map[string]any)["allowedDomains"] = []any{"evil.example.com"}
-	if err := VerifyReviewSettings(relaxed, "/inst", true); err == nil {
+	if err := VerifyReviewSettings(relaxed, "/inst", true, testReadPlaces("/inst")); err == nil {
 		t.Error("non-empty allowedDomains must be rejected")
 	}
 
 	// sandbox disabled -> reject.
 	off := base()
 	off["sandbox"].(map[string]any)["enabled"] = false
-	if err := VerifyReviewSettings(off, "/inst", true); err == nil {
+	if err := VerifyReviewSettings(off, "/inst", true, testReadPlaces("/inst")); err == nil {
 		t.Error("sandbox.enabled=false must be rejected")
 	}
 
 	// failIfUnavailable dropped -> reject (would allow silent fail-open).
 	noFail := base()
 	noFail["sandbox"].(map[string]any)["failIfUnavailable"] = false
-	if err := VerifyReviewSettings(noFail, "/inst", true); err == nil {
+	if err := VerifyReviewSettings(noFail, "/inst", true, testReadPlaces("/inst")); err == nil {
 		t.Error("sandbox.failIfUnavailable=false must be rejected")
 	}
 
 	// allowUnsandboxedCommands relaxed -> reject (unsandboxed escape hatch).
 	escape := base()
 	escape["sandbox"].(map[string]any)["allowUnsandboxedCommands"] = true
-	if err := VerifyReviewSettings(escape, "/inst", true); err == nil {
+	if err := VerifyReviewSettings(escape, "/inst", true, testReadPlaces("/inst")); err == nil {
 		t.Error("sandbox.allowUnsandboxedCommands=true must be rejected")
 	}
 
@@ -485,9 +438,9 @@ func TestVerifyReviewSettings_RejectsRelaxations(t *testing.T) {
 	noSandbox := map[string]any{
 		"disableAllHooks": false,
 		"permissions":     sandboxedPermissions(),
-		"hooks":           map[string]any{"PreToolUse": []any{toolListHook(), autoAllowHook(), postGuardHook(), sessionReachDenyHook(), sessionCommandDenyHook(), mcpDenyHook(), mcpResourceDenyHook(), egressDenyHook(), fsGuardHook("/inst", true, "")}},
+		"hooks":           map[string]any{"PreToolUse": []any{toolListHook(), autoAllowHook(), postGuardHook(), sessionReachDenyHook(), sessionCommandDenyHook(), mcpDenyHook(), mcpResourceDenyHook(), egressDenyHook()}},
 	}
-	if err := VerifyReviewSettings(noSandbox, "/inst", true); err == nil || !strings.Contains(err.Error(), "sandbox stanza missing") {
+	if err := VerifyReviewSettings(noSandbox, "/inst", true, testReadPlaces("/inst")); err == nil || !strings.Contains(err.Error(), "sandbox stanza missing") {
 		t.Errorf("missing sandbox stanza must be rejected for that reason, got %v", err)
 	}
 }
@@ -500,7 +453,7 @@ func sandboxedPermissions() map[string]any {
 
 // toolListHook is a review's tool-list entry.
 func toolListHook() map[string]any {
-	return hookEntry(toolListMatcher, toolListCommand(false))
+	return hookEntry(toolListMatcher, toolListCommand(false, true))
 }
 
 // hasPreToolUseMatcher reports whether any PreToolUse entry in a settings document
@@ -568,6 +521,47 @@ func putFile(t *testing.T, inst, rel, content string) {
 	}
 }
 
+// putLink makes inst/rel a link to target.
+func putLink(t *testing.T, target, inst, rel string) {
+	t.Helper()
+	if err := os.Symlink(target, filepath.Join(inst, rel)); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A placeholder that was there at the stage counts as absent, so content put
+// in it later is a new path and not an edit to a file niwa staged.
+func TestReviewSettingsDigestPlaceholderFilledLater(t *testing.T) {
+	inst, _ := newDigestInstance(t)
+	putFile(t, inst, "AGENTS.md", "")
+	before := mustDigest(t, inst)
+	putFile(t, inst, "AGENTS.md", "new")
+	added, err := ReviewSettingsDigestNewPaths(before, mustDigest(t, inst))
+	if err != nil || len(added) != 1 || added[0] != "AGENTS.md" {
+		t.Errorf("new paths %v, err %v; want AGENTS.md", added, err)
+	}
+}
+
+// A link under a name Claude Code loads is refused in any letter case, and no
+// other link is.
+func TestCheckSessionRoot(t *testing.T) {
+	for _, name := range []string{".claude", ".Claude", "CLAUDE.md", "claude.md", "CLAUDE.local.md", "AGENTS.md", ".git", ".GIT"} {
+		inst := t.TempDir()
+		putLink(t, t.TempDir(), inst, name)
+		if err := CheckSessionRoot(inst); err == nil || !strings.Contains(err.Error(), name) {
+			t.Errorf("%s as a link: %v, want a refusal naming it", name, err)
+		}
+	}
+	inst, outside := newDigestInstance(t)
+	putLink(t, outside, inst, "notes")
+	if err := CheckSessionRoot(inst); err != nil {
+		t.Errorf("no loaded name is a link, but: %v", err)
+	}
+	if err := CheckSessionRoot(filepath.Join(inst, "gone")); err == nil {
+		t.Error("a root that can't be listed passed")
+	}
+}
+
 // newDigestInstance builds a review instance holding every kind of path the
 // settings digest covers, a PR clone with its own Claude Code files, and two
 // symlinks under .claude/skills: one to a file inside the instance and one to
@@ -616,6 +610,23 @@ func TestReviewSettingsDigest(t *testing.T) {
 		{"agent_added", func(t *testing.T, inst, _ string) { putFile(t, inst, ".claude/agents/new.md", "new") }, true},
 		{"command_added", func(t *testing.T, inst, _ string) { putFile(t, inst, ".claude/commands/new.md", "new") }, true},
 		{"claude_md_edited", func(t *testing.T, inst, _ string) { putFile(t, inst, "CLAUDE.md", "edited") }, true},
+		{"agents_md_added", func(t *testing.T, inst, _ string) { putFile(t, inst, "AGENTS.md", "new") }, true},
+		{"git_file_added", func(t *testing.T, inst, _ string) { putFile(t, inst, ".git", "gitdir: x") }, true},
+		{"git_dir_added", func(t *testing.T, inst, _ string) { putFile(t, inst, ".git/config", "[core]") }, true},
+		{"git_link_added", func(t *testing.T, inst, outside string) { putLink(t, outside, inst, ".git") }, true},
+		{"agents_md_link_to_an_empty_file_added", func(t *testing.T, inst, outside string) {
+			putFile(t, outside, "empty", "")
+			putLink(t, filepath.Join(outside, "empty"), inst, "AGENTS.md")
+		}, true},
+		// An empty file where there was none is what the sandbox mounts a
+		// denied name on. One that had content was emptied, which is a change.
+		{"empty_files_added", func(t *testing.T, inst, _ string) {
+			for _, name := range []string{"CLAUDE.local.md", "AGENTS.md", ".git"} {
+				putFile(t, inst, name, "")
+			}
+		}, false},
+		{"claude_md_emptied", func(t *testing.T, inst, _ string) { putFile(t, inst, "CLAUDE.md", "") }, true},
+		{"empty_file_added_in_claude", func(t *testing.T, inst, _ string) { putFile(t, inst, ".claude/x", "") }, true},
 		{"claude_local_md_added", func(t *testing.T, inst, _ string) { putFile(t, inst, "CLAUDE.local.md", "new") }, true},
 		{"linked_file_inside_instance_edited", func(t *testing.T, inst, _ string) { putFile(t, inst, "shared/linked-skill.md", "edited") }, true},
 		{"file_removed", func(t *testing.T, inst, _ string) {
@@ -656,6 +667,9 @@ func TestReviewSettingsDigest(t *testing.T) {
 				t.Fatal(err)
 			}
 		}, true},
+		{"cc_writes_empty_dir_deeper", func(t *testing.T, inst, _ string) {
+			mkdirs(t, filepath.Join(inst, ".claude", "skills", ".cc-writes"))
+		}, true},
 		{"cc_writes_file", func(t *testing.T, inst, _ string) { putFile(t, inst, ".claude/.cc-writes", "x") }, true},
 		{"cc_writes_link", func(t *testing.T, inst, outside string) {
 			if err := os.Symlink(outside, filepath.Join(inst, ".claude", ".cc-writes")); err != nil {
@@ -685,6 +699,18 @@ func TestReviewSettingsDigest(t *testing.T) {
 			}
 		})
 	}
+
+	// A repository around the instance is digested file by file, so a change
+	// inside it shows, not only that it is there.
+	t.Run("git_dir_file_edited", func(t *testing.T) {
+		inst, _ := newDigestInstance(t)
+		putFile(t, inst, ".git/config", "[core]")
+		before := mustDigest(t, inst)
+		putFile(t, inst, ".git/config", "[core]\n\tpager = x")
+		if mustDigest(t, inst) == before {
+			t.Error("an edit inside .git did not change the digest")
+		}
+	})
 
 	t.Run("no_content_in_digest", func(t *testing.T) {
 		inst, _ := newDigestInstance(t)
@@ -927,7 +953,7 @@ func TestCheckReviewSettingsSources(t *testing.T) {
 			}
 			// The same instance refuses ApplyReviewSettings exactly when the
 			// check does.
-			if applyErr := ApplyReviewSettings(inst, true); (applyErr != nil) != tc.refused {
+			if applyErr := ApplyReviewSettings(inst, true, testReadPlaces(inst)); (applyErr != nil) != tc.refused {
 				t.Errorf("ApplyReviewSettings = %v, but the check refused = %v", applyErr, tc.refused)
 			}
 		})
@@ -938,10 +964,26 @@ func TestCheckReviewSavedOptions(t *testing.T) {
 	// The secret-looking marker stands in for an environment value: no
 	// refusal may print it.
 	const secret = "s3cr3t-marker"
-	doc := `{"env":{"NIWA_REAP_KEY":"` + secret + `"}}`
-	// sdoc is what a sandboxed review launch saves: env plus the
-	// strictAllowlist stanza.
-	sdoc := `{"env":{"NIWA_REAP_KEY":"` + secret + `"},"sandbox":{"network":{"strictAllowlist":true}}}`
+	inst := t.TempDir()
+	// Every --settings document below is written to the review's settings
+	// file, and the option names the file (putLaunchOption). doc is what a
+	// review without the sandbox is launched with, sdoc a sandboxed one.
+	doc := testLaunchText(inst, `{"NIWA_REAP_KEY":"`+secret+`"}`, nil, testPlainPlaces(inst))
+	sdoc := testLaunchText(inst, `{"NIWA_REAP_KEY":"`+secret+`"}`, nil, testReadPlaces(inst))
+	// edited is sdoc with one change to its sandbox block.
+	edited := func(edit func(block, network, files map[string]any)) string {
+		var d map[string]any
+		if err := json.Unmarshal([]byte(sdoc), &d); err != nil {
+			t.Fatal(err)
+		}
+		block := d["sandbox"].(map[string]any)
+		edit(block, block["network"].(map[string]any), block["filesystem"].(map[string]any))
+		b, err := json.Marshal(d)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(b)
+	}
 	cases := []struct {
 		name     string
 		opts     []string
@@ -953,9 +995,7 @@ func TestCheckReviewSavedOptions(t *testing.T) {
 		{"sandboxed_stage", []string{"--name", "watch_acme_widget_7", "--strict-mcp-config", "--settings", sdoc}, true, "", false},
 		{"unsandboxed_stage", []string{"--name", "watch_acme_widget_7", "--settings", doc}, false, "", false},
 		{"unsandboxed_with_strict", []string{"--name", "watch_acme_widget_7", "--strict-mcp-config", "--settings", doc}, false, "", false},
-		{"unsandboxed_with_stanza", []string{"--name", "watch_acme_widget_7", "--settings", sdoc}, false, "", false},
 		{"joined_values", []string{"--name=watch_acme_widget_7", "--strict-mcp-config", "--settings=" + sdoc}, true, "", false},
-		{"no_settings_doc", []string{"--name", "watch_acme_widget_7"}, false, "", false},
 		{"model", []string{"--model", "claude-opus-4-7", "--name", "watch_acme_widget_7", "--strict-mcp-config", "--settings", sdoc}, true, "", false},
 		{"model_joined", []string{"--model=opus", "--name", "watch_acme_widget_7", "--settings", doc}, false, "", false},
 		// The shape Claude Code saves for a background job launched with
@@ -969,10 +1009,19 @@ func TestCheckReviewSavedOptions(t *testing.T) {
 		// its one shape.
 		{"sandboxed_env_only", []string{"--name", "watch_acme_widget_7", "--strict-mcp-config", "--settings", doc}, true, "--settings", true},
 		{"sandboxed_no_settings", []string{"--name", "watch_acme_widget_7", "--strict-mcp-config"}, true, "--settings", true},
-		{"stanza_false", []string{"--strict-mcp-config", "--settings", `{"env":{"A":"` + secret + `"},"sandbox":{"network":{"strictAllowlist":false}}}`}, true, "--settings", true},
-		{"stanza_string_true", []string{"--strict-mcp-config", "--settings", `{"env":{"A":"` + secret + `"},"sandbox":{"network":{"strictAllowlist":"true"}}}`}, true, "--settings", true},
-		{"stanza_extra_network_key", []string{"--strict-mcp-config", "--settings", `{"env":{"A":"` + secret + `"},"sandbox":{"network":{"strictAllowlist":true,"allowedDomains":["` + secret + `"]}}}`}, true, "--settings", true},
-		{"stanza_extra_sandbox_key", []string{"--strict-mcp-config", "--settings", `{"env":{"A":"` + secret + `"},"sandbox":{"network":{"strictAllowlist":true},"enabled":false}}`}, true, "--settings", true},
+		{"unsandboxed_no_settings", []string{"--name", "watch_acme_widget_7"}, false, "--settings", true},
+		{"unsandboxed_with_stanza", []string{"--name", "watch_acme_widget_7", "--settings", sdoc}, false, "--settings", true},
+		{"no_plugin_config", []string{"--settings", `{"env":{}}`}, false, "--settings", true},
+		{"stanza_of_an_earlier_release", []string{"--strict-mcp-config", "--settings", `{"env":{"A":"` + secret + `"},"sandbox":{"network":{"strictAllowlist":true}}}`}, true, "--settings", true},
+		{"stanza_false", []string{"--strict-mcp-config", "--settings", edited(func(_, network, _ map[string]any) { network["strictAllowlist"] = false })}, true, "--settings", true},
+		{"stanza_string_true", []string{"--strict-mcp-config", "--settings", edited(func(_, network, _ map[string]any) { network["strictAllowlist"] = "true" })}, true, "--settings", true},
+		{"stanza_extra_network_key", []string{"--strict-mcp-config", "--settings", edited(func(_, network, _ map[string]any) { network["allowedDomains"] = []any{secret} })}, true, "--settings", true},
+		{"stanza_disabled", []string{"--strict-mcp-config", "--settings", edited(func(block, _, _ map[string]any) { block["enabled"] = false })}, true, "--settings", true},
+		{"stanza_excluded_commands", []string{"--strict-mcp-config", "--settings", edited(func(block, _, _ map[string]any) { block["excludedCommands"] = []any{"git"} })}, true, "--settings", true},
+		{"stanza_weaker_nested", []string{"--strict-mcp-config", "--settings", edited(func(block, _, _ map[string]any) { block["enableWeakerNestedSandbox"] = true })}, true, "--settings", true},
+		{"stanza_more_to_read", []string{"--strict-mcp-config", "--settings", edited(func(_, _, files map[string]any) { files["allowRead"] = append(files["allowRead"].([]any), "/") })}, true, "--settings", true},
+		{"stanza_without_deny_read", []string{"--strict-mcp-config", "--settings", edited(func(_, _, files map[string]any) { delete(files, "denyRead") })}, true, "--settings", true},
+		{"stanza_without_credentials", []string{"--strict-mcp-config", "--settings", edited(func(block, _, _ map[string]any) { delete(block, "credentials") })}, true, "--settings", true},
 		{"stanza_not_object", []string{"--strict-mcp-config", "--settings", `{"env":{"A":"` + secret + `"},"sandbox":true}`}, true, "--settings", true},
 		{"stanza_without_env", []string{"--strict-mcp-config", "--settings", `{"sandbox":{"network":{"strictAllowlist":true}}}`}, true, "--settings", true},
 		{"stanza_plus_other_key", []string{"--strict-mcp-config", "--settings", `{"env":{},"sandbox":{"network":{"strictAllowlist":true}},"permissions":{"allow":["` + secret + `"]}}`}, true, "--settings", true},
@@ -985,10 +1034,10 @@ func TestCheckReviewSavedOptions(t *testing.T) {
 		{"settings_null", []string{"--settings", "null"}, false, "--settings", true},
 		{"settings_twice", []string{"--settings", doc, "--settings", doc}, false, "--settings", true},
 		{"settings_missing_value", []string{"--settings"}, false, "--settings", true},
-		{"permission_mode", []string{"--name", "x", "--permission-mode", "bypassPermissions"}, false, "--permission-mode", true},
-		{"permission_mode_joined", []string{"--permission-mode=default"}, false, "--permission-mode", true},
+		{"permission_mode", []string{"--name", "x", "--settings", doc, "--permission-mode", "bypassPermissions"}, false, "--permission-mode", true},
+		{"permission_mode_joined", []string{"--settings", doc, "--permission-mode=default"}, false, "--permission-mode", true},
 		{"mcp_config", []string{"--mcp-config", "/tmp/mcp.json"}, false, "--mcp-config", true},
-		{"setting_sources", []string{"--setting-sources", "user,project"}, false, "--setting-sources", true},
+		{"setting_sources", []string{"--permission-mode", "dontAsk", "--settings", doc, "--setting-sources", "user,project"}, false, "--setting-sources", true},
 		{"add_dir", []string{"--add-dir", "/"}, false, "--add-dir", true},
 		{"plugin_dir", []string{"--plugin-dir", "/tmp/p"}, false, "--plugin-dir", true},
 		{"dangerously_skip_permissions", []string{"--dangerously-skip-permissions"}, false, "--dangerously-skip-permissions", true},
@@ -1006,11 +1055,16 @@ func TestCheckReviewSavedOptions(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			opts := tc.opts
 			if !tc.refused {
-				// Every accepted shape also names the mode; the cases that
-				// miss it are in TestSavedOptionsRequireTheMode.
-				opts = append(slices.Clone(opts), "--permission-mode", "dontAsk")
+				// Every accepted shape also names the mode and the setting
+				// sources; the cases that miss one are in
+				// TestSavedOptionsRequireTheMode.
+				opts = append(slices.Clone(opts), "--permission-mode", "dontAsk", "--setting-sources", "user")
 			}
-			err := CheckReviewSavedOptions(opts, tc.sandbox)
+			places := testPlainPlaces(inst)
+			if tc.sandbox {
+				places = testReadPlaces(inst)
+			}
+			err := CheckReviewSavedOptions(putLaunchOption(t, places, opts), inst, tc.sandbox, places)
 			if !tc.refused {
 				if err != nil {
 					t.Fatalf("refused: %v", err)

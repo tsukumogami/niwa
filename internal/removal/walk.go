@@ -355,6 +355,9 @@ func (w *walker) walkRoot(rootDir string, dev uint64) {
 			return nil
 		}
 		if kind == gitEntryExact {
+			if path == filepath.Join(w.instance, d.Name()) && emptyPlaceholder(d) {
+				return nil
+			}
 			if d.Type().IsRegular() {
 				w.readGitFile(path)
 			} else {

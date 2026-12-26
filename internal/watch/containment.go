@@ -2,6 +2,7 @@ package watch
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -9,14 +10,18 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"slices"
 	"sort"
 	"strings"
 	"syscall"
+	"time"
 
+	"github.com/tsukumogami/niwa/internal/agentplan"
 	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
@@ -51,15 +56,14 @@ const (
 	// mcp__<server>__<tool>, and the "^" makes it compare the matcher as a regular
 	// expression, so this covers every server's tools rather than only a tool
 	// literally named mcp__. MCP tools run in the MCP server's own process, outside
-	// the OS sandbox and the filesystem guard, so mcpDenyHook refuses them in every
-	// mode, sandbox on or off.
+	// the OS sandbox, so mcpDenyHook refuses them in every mode, sandbox on or off.
 	mcpDenyMatcher = "^mcp__"
 	// mcpResourceDenyMatcher matches Claude Code's two built-in tools that talk to
 	// MCP servers: ListMcpResourcesTool and ReadMcpResourceTool. Their names don't
 	// start with mcp__, so mcpDenyMatcher doesn't cover them, yet a resource read is
-	// a request to the server's own process, outside the OS sandbox and the
-	// filesystem guard. The matcher uses only letters and "|", so Claude Code
-	// compares it as an exact list of tool names.
+	// a request to the server's own process, outside the OS sandbox. The matcher
+	// uses only letters and "|", so Claude Code compares it as an exact list of
+	// tool names.
 	mcpResourceDenyMatcher = "ListMcpResourcesTool|ReadMcpResourceTool"
 	// egressDenyMatcher matches the out-of-sandbox egress channels WebFetch and
 	// WebSearch. These make network calls OUTSIDE the OS sandbox (which cages only
@@ -68,29 +72,15 @@ const (
 	// deny (mcpDenyMatcher) and the MCP resource deny (mcpResourceDenyMatcher)
 	// refuse them in every mode.
 	egressDenyMatcher = "WebFetch|WebSearch"
-	// fsGuardMatcher matches the built-in file-writing tools. Like the egress
-	// channels these run OUTSIDE the OS sandbox, so in every mode a hook decides
-	// which writes pass (see fsGuardCommand). This is the filesystem-escape
-	// counterpart to egressDenyMatcher. MultiEdit must be listed
-	// alongside Edit: under exact-list comparison "Edit" does not cover "MultiEdit".
-	fsGuardMatcher = "Write|Edit|MultiEdit|NotebookEdit"
-	// readGuardMatcher matches the built-in reading tools. They run outside the
-	// OS sandbox, whose denyRead covers Bash only, so a staged document
-	// session's read guard refuses the developer's koto home, every other
-	// handle's koto store and this handle's decided/ for them (see
-	// GuardReadDecision). It is applied to document sessions only.
-	readGuardMatcher = "Read|Glob|Grep"
 	// postGuardMatcher matches Bash so the post-guard can inspect gh commands and
 	// refuse a review/comment post. Applied in every mode (accident prevention).
 	postGuardMatcher = "Bash"
-	// autoAllowMatcher matches the normal review tools. ReviewPermissionMode refuses
-	// a call that needs approval, so in a sandboxed session these need an explicit
-	// allow decision. Bash stays caged by the OS sandbox, and a refusal from any
-	// other hook overrides this allow. Without the sandbox nothing cages Bash, so
-	// there it gets no allow and only the read-only commands Claude Code runs
-	// without approval work.
+	// autoAllowMatcher matches Bash. ReviewPermissionMode refuses a call that
+	// needs approval, so in a sandboxed session it needs an explicit allow
+	// decision. Bash stays caged by the OS sandbox, and a refusal from any other
+	// hook overrides this allow. Without the sandbox Bash is off the tool list.
 	// It shares the Bash channel with the post-guard as a distinct matcher entry.
-	autoAllowMatcher = "Bash|Read|Glob|Grep"
+	autoAllowMatcher = "Bash"
 	// sessionReachDenyMatcher matches the Claude Code tools that reach other
 	// sessions: SendMessage (messages to another session), SendFile (files onto
 	// another session's filesystem), RemoteTrigger (remote routines, whose
@@ -107,10 +97,7 @@ const (
 	// that reuses the matcher with a different command can't stand in for niwa's.
 	// The hook has limits:
 	//
-	//   - With watch_sandbox = off, no sandbox holds the Bash commands that run
-	//     without approval, so for them the hook is accident prevention
-	//     only, like the post-guard.
-	//   - In sandbox mode it relies on noEgressSandboxStanza keeping unix sockets
+	//   - It relies on noEgressSandboxStanza keeping unix sockets
 	//     disallowed, which is what keeps Bash off Claude Code's local
 	//     cross-session inbox.
 	//   - Hooks load when a session starts, so it applies only after watch
@@ -118,8 +105,9 @@ const (
 	//     runs without it until then.
 	//   - A disableAllHooks setting turns it off, along with every other review
 	//     hook. ApplyReviewSettings refuses one in the instance's settings.json or
-	//     settings.local.json; one in a settings source outside the instance (the
-	//     user's own, say) isn't checked.
+	//     settings.local.json, and the false in the launch settings wins over the
+	//     user's own. One in the host's managed settings stops every session
+	//     (CheckOwnSandboxSettings).
 	sessionReachDenyMatcher = "SendMessage|SendFile|RemoteTrigger|ListAgents"
 	// sessionCommandDenyMatcher matches Bash so the session-command deny can refuse
 	// a review Bash command that runs niwa's or Claude Code's session commands
@@ -142,16 +130,14 @@ const mcpDenyMessage = "niwa watch: review sessions don't call MCP tools"
 // (niwa retask, resume or dispatch; claude --resume, -r, attach, stop or rm).
 // Keep it stable: tests and docs quote it verbatim.
 //
-// The deny behind it is a string match on the command text. A script, a variable
-// or quoting tricks get around it, so it is a second line that catches the plain
+// The deny behind it is a string match on the command text, a line for the plain
 // cases, never a boundary. What keeps a sandboxed review's Bash off the Claude Code
 // daemon is the OS sandbox denying all network, unix sockets included (see
 // noEgressSandboxStanza).
 const sessionCommandDenyMessage = "niwa watch: review sessions don't run session commands"
 
-// guardBinPath returns the absolute path to the niwa binary the filesystem-guard
-// and session-command deny hooks invoke (as `<niwa> watch guard-fs` and `<niwa>
-// watch guard-bash`). In production it is the running executable; tests override
+// guardBinPath returns the absolute path to the niwa binary the guard hooks
+// invoke (as `<niwa> watch guard-tools`, guard-bash and guard-skill). In production it is the running executable; tests override
 // it to point at a built binary. If the executable path cannot be determined it
 // falls back to "niwa" (resolved on PATH) -- and the hook wrapper fails closed
 // (deny) if even that is not found, so a bad path can never silently allow a call.
@@ -252,7 +238,7 @@ func sessionReachDenyCommand() string {
 
 // sessionReachDenyHook returns the PreToolUse hook that refuses the tools able to
 // reach other sessions (see sessionReachDenyMatcher). It is applied in every
-// containment mode. Like the post-guard, egress-deny, and filesystem-guard hooks it
+// containment mode. Like the post-guard and egress-deny hooks it
 // blocks by exiting 2, which holds under every permission mode, including
 // bypassPermissions.
 func sessionReachDenyHook() map[string]any {
@@ -278,13 +264,12 @@ func mcpDenyCommand() string {
 
 // mcpDenyHook returns the PreToolUse hook that refuses every MCP tool call (see
 // mcpDenyMatcher). It is applied and required in every containment mode, for
-// fresh stages and continuations alike. With watch_sandbox = off a review session
-// loads whatever MCP servers the user, project or instance configuration declares,
-// and neither the egress-deny hook nor --strict-mcp-config is there, so this hook
-// is what keeps the session from calling them. Like the other review hooks it
-// blocks by exiting 2, which holds under every permission mode, including
-// bypassPermissions, and a disableAllHooks setting turns it off (which
-// ApplyReviewSettings refuses in the instance's own settings).
+// fresh stages and continuations alike. In settings written without the sandbox,
+// which no session is started with, neither the egress-deny hook nor
+// --strict-mcp-config is there, and this hook alone refuses the calls. Like the
+// other review hooks it blocks by exiting 2, which holds under every permission
+// mode, including bypassPermissions, and a disableAllHooks setting turns it off
+// (which ApplyReviewSettings refuses in the instance's own settings).
 func mcpDenyHook() map[string]any {
 	return map[string]any{
 		"matcher": mcpDenyMatcher,
@@ -314,41 +299,6 @@ func mcpResourceDenyHook() map[string]any {
 	}
 }
 
-// fsGuardHook returns the PreToolUse hook that guards the built-in
-// Write/Edit/MultiEdit/NotebookEdit tools, which run outside the OS sandbox. It
-// is applied in every mode and delegates the decision to `niwa watch guard-fs
-// --root <instancePath>`. Baking the instance path into the hook, rather than
-// letting the guard infer it, makes the containment root niwa's own record.
-//
-// A write outside the instance is a hard deny, as are writes to the instance's
-// own .claude/ tree, .mcp.json and .niwa/, through a symlink that can't be
-// resolved, or to a file with more than one hard link. What the guard approves
-// depends on the sandbox: every other in-instance write with it, and only the
-// two draft files without it (see GuardFSApprove). storeLive is the koto store
-// directory a document session may also write, or "" for a review.
-//
-// The guard runs under failClosedWrapper, which maps any non-zero exit, a
-// missing binary included, to exit 2 (block).
-func fsGuardHook(instancePath string, sandbox bool, storeLive string) map[string]any {
-	return hookEntry(fsGuardMatcher, fsGuardCommand(instancePath, sandbox, storeLive))
-}
-
-// fsGuardCommand returns the filesystem guard's hook command. It is the hook's
-// identity, so VerifyReviewSettings rebuilds it: an entry whose --root or
-// --store names another directory, or that approves something else, is not
-// niwa's guard.
-func fsGuardCommand(instancePath string, sandbox bool, storeLive string) string {
-	guard := fmt.Sprintf(`%s watch guard-fs --root %s`, shellQuote(guardBinPath()), shellQuote(instancePath))
-	if storeLive != "" {
-		guard += " --store " + shellQuote(storeLive)
-	}
-	approve := ApproveDraft
-	if sandbox {
-		approve = ApproveInside
-	}
-	return guard + " --approve " + approve + failClosedWrapper
-}
-
 // hookEntry returns a PreToolUse entry running one command.
 func hookEntry(matcher, command string) map[string]any {
 	return map[string]any{
@@ -359,8 +309,11 @@ func hookEntry(matcher, command string) map[string]any {
 
 // toolListCommand returns the tool list's hook command (see
 // GuardToolsDecision).
-func toolListCommand(document bool) string {
+func toolListCommand(document, sandbox bool) string {
 	guard := shellQuote(guardBinPath()) + " watch guard-tools"
+	if !sandbox {
+		guard += " --no-bash"
+	}
 	if document {
 		guard += " --document"
 	}
@@ -396,32 +349,6 @@ func skillGuardPlugin(merged map[string]any, instancePath string) string {
 	return ""
 }
 
-// readGuardCommand returns a document session's read guard hook command:
-// `<niwa> watch guard-read` with the store's live/ directory, the stores root
-// and the developer's koto home, under the fail-closed wrapper. The three
-// paths are part of the hook's identity.
-func readGuardCommand(store KotoStore) string {
-	return fmt.Sprintf(`%s watch guard-read --store %s --stores-root %s --koto-home %s`,
-		shellQuote(guardBinPath()), shellQuote(store.Live), shellQuote(store.StoresRoot), shellQuote(store.KotoHome)) + failClosedWrapper
-}
-
-// readGuardHook returns the PreToolUse hook that refuses a document session's
-// Read, Glob or Grep reaching the developer's koto home, another handle's
-// koto store or this handle's decided/ (see GuardReadDecision). It mirrors
-// the sandbox's denyRead for the tools the sandbox doesn't cage. Its block is
-// an exit 2, which Claude Code honors over the auto-allow hook's allow.
-func readGuardHook(store KotoStore) map[string]any {
-	return map[string]any{
-		"matcher": readGuardMatcher,
-		"hooks": []any{
-			map[string]any{
-				"type":    "command",
-				"command": readGuardCommand(store),
-			},
-		},
-	}
-}
-
 // failClosedWrapper follows a guard invocation in a hook command. It passes exit 0
 // through and turns any other exit into 2, the one code Claude Code treats as a
 // block: a guard that denies, crashes, or isn't found (exit 127) all block. On the
@@ -444,11 +371,10 @@ func sessionCommandDenyCommand() string {
 // exits 2 with sessionCommandDenyMessage on stderr; unreadable or unparseable
 // input and a missing niwa binary block too.
 //
-// It is a string match on the command text, not a boundary: a script, a variable
-// or quoting tricks get around it. It supplements the OS sandbox, whose denial of
+// It is a string match on the command text that catches the plain cases, not a
+// boundary. It supplements the OS sandbox, whose denial of
 // all network, unix sockets included, is what keeps a sandboxed review's Bash off
-// the Claude Code daemon those commands talk to. With watch_sandbox = off it is
-// accident prevention only, like the post-guard.
+// the Claude Code daemon those commands talk to.
 func sessionCommandDenyHook() map[string]any {
 	return map[string]any{
 		"matcher": sessionCommandDenyMatcher,
@@ -461,9 +387,8 @@ func sessionCommandDenyHook() map[string]any {
 	}
 }
 
-// autoAllowHook returns the PreToolUse hook that approves the normal review
-// tools (Bash/Read/Glob/Grep) in a sandboxed session, since ReviewPermissionMode
-// refuses a call that needs approval. A refusal from another hook wins over it.
+// autoAllowHook returns the PreToolUse hook that approves Bash in a sandboxed session, since ReviewPermissionMode refuses a call
+// that needs approval. A refusal from another hook wins over it.
 func autoAllowHook() map[string]any {
 	const decision = `{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"allow","permissionDecisionReason":"niwa watch review: in-instance tool auto-approved"}}`
 	return map[string]any{
@@ -553,8 +478,7 @@ const postGuardCommand = `grep -qE '"command":.*gh[[:space:]]+([^"'"'"'&;|\\]*[[
 // In every mode the settings also name ReviewPermissionMode as
 // permissions.defaultMode and set disableAllHooks to false, which keeps a true
 // in the user's own settings from turning the hooks off. The tool list's hook
-// and the filesystem guard are added in every mode, and the Bash/Read/Glob/Grep
-// auto-allow in sandbox mode.
+// is added in every mode, and the Bash auto-allow in sandbox mode.
 //
 // The re-verification is the per-instance check that runs before launch; a dropped or
 // relaxed stanza or hook means the PR must not be launched.
@@ -563,16 +487,16 @@ const postGuardCommand = `grep -qE '"command":.*gh[[:space:]]+([^"'"'"'&;|\\]*[[
 // file with the hash of the bytes written, when what it merged from was niwa's own
 // (see workspace.RecordManagedFile), so the removal rule doesn't keep the instance on a
 // file only niwa has written.
-func ApplyReviewSettings(instancePath string, sandbox bool) error {
-	return applyContainedSettings(instancePath, sandbox, nil, "", "")
+func ApplyReviewSettings(instancePath string, sandbox bool, places *ReadPlaces) error {
+	return applyContainedSettings(instancePath, sandbox, nil, places, "", "")
 }
 
 // ReapplyReviewSettings is ApplyReviewSettings before a wake. recorded is the
 // path the staged record says the review's guard hooks name niwa by, "" when it
 // holds none; hooks naming that path are replaced by this niwa's (see
 // dropGuardHooks).
-func ReapplyReviewSettings(instancePath string, sandbox bool, recorded string) error {
-	return applyContainedSettings(instancePath, sandbox, nil, "", recorded)
+func ReapplyReviewSettings(instancePath string, sandbox bool, places *ReadPlaces, recorded string) error {
+	return applyContainedSettings(instancePath, sandbox, nil, places, "", recorded)
 }
 
 // KeepReviewSettings reads the review's .claude/settings.json as it stands
@@ -587,7 +511,10 @@ func ReapplyReviewSettings(instancePath string, sandbox bool, recorded string) e
 // session: putting that back would restore an edit the re-apply undid, and
 // record it as niwa's own. The bytes read here are the ones hashed, so the
 // check is about exactly what would be put back.
-func KeepReviewSettings(instancePath, recorded string) func() error {
+//
+// The review's launch file goes back too, with places as it stood, when the
+// wake renewed it (RenewLaunchSettings).
+func KeepReviewSettings(instancePath, recorded string, places *ReadPlaces) func() error {
 	settingsPath := filepath.Join(instancePath, ".claude", "settings.json")
 	fi, err := os.Lstat(settingsPath)
 	if err != nil || !fi.Mode().IsRegular() {
@@ -602,7 +529,17 @@ func KeepReviewSettings(instancePath, recorded string) func() error {
 	if err != nil || manifest.F[".claude/settings.json"] != "f:"+hex.EncodeToString(sum[:]) {
 		return func() error { return nil }
 	}
-	return func() error {
+	was := *places
+	launch, launchErr := places.readLaunchSettings()
+	return func() (err error) {
+		if launchErr == nil && places.SettingsSum != was.SettingsSum {
+			failed := writeFileAtomic(places.Settings, launch)
+			if failed == nil {
+				*places = was
+			}
+			// settings.json goes back whatever became of this one.
+			defer func() { err = errors.Join(failed, err) }()
+		}
 		now, err := os.ReadFile(settingsPath)
 		if err != nil {
 			return err
@@ -623,24 +560,24 @@ func KeepReviewSettings(instancePath, recorded string) func() error {
 // ApplyDocumentSettings writes a staged document session's settings: the
 // review settings under the OS sandbox, always, with one write path outside
 // the instance, the handle's koto store (see KotoStore). The sandbox stanza
-// carries the store's filesystem block, and the filesystem guard hook is
-// given the same live/ directory and the same denied names, so Write and Edit
-// match what the sandbox allows Bash. The read guard hook on Read, Glob and
-// Grep refuses the paths the sandbox read-denies for Bash. A document session
+// carries the store's filesystem block. A document session
 // is never staged without the sandbox, so there is no sandbox flag. plugin is
 // the plugin the session is launched with, the only one whose skills it may
 // run (see GuardSkillDecision).
-func ApplyDocumentSettings(instancePath string, store KotoStore, plugin string) error {
+func ApplyDocumentSettings(instancePath string, store KotoStore, places *ReadPlaces, plugin string) error {
 	if err := store.validate(); err != nil {
 		return fmt.Errorf("apply document settings: %w", err)
 	}
 	if !config.DocumentPluginPattern.MatchString(plugin) {
 		return fmt.Errorf("apply document settings: plugin %q must match %s", plugin, config.DocumentPluginPattern)
 	}
-	return applyContainedSettings(instancePath, true, &store, plugin, "")
+	return applyContainedSettings(instancePath, true, &store, places, plugin, "")
 }
 
-func applyContainedSettings(instancePath string, sandbox bool, store *KotoStore, plugin, recordedGuard string) error {
+func applyContainedSettings(instancePath string, sandbox bool, store *KotoStore, places *ReadPlaces, plugin, recordedGuard string) error {
+	if !places.usable(sandbox) {
+		return errNoReadPlaces
+	}
 	// The instance's project .claude, not Claude Code's config directory, so
 	// CLAUDE_CONFIG_DIR doesn't apply.
 	claudeDir := filepath.Join(instancePath, ".claude")
@@ -666,22 +603,15 @@ func applyContainedSettings(instancePath string, sandbox bool, store *KotoStore,
 		return fmt.Errorf("apply review settings: %w", err)
 	}
 
-	// The session loads this file's env from the instance root, so it keeps
-	// nothing off the review allowlist (WithholdReviewSecrets removed the rest
-	// at stage; this keeps a re-apply from writing one back).
-	withholdSettingsEnv(settings)
+	// The file's env keeps NIWA_BIN alone (WithholdReviewSecrets removed the
+	// rest at stage; this keeps a re-apply from writing one back).
+	names, _ := settingsEnvNames(settings)
+	removeSettingsEnv(settings, names)
 
 	if sandbox {
 		// The sandbox stanza is fully owned -- overwrite it so no pre-existing
 		// sandbox config can relax the no-egress posture.
-		// Its filesystem block denies the instance's .niwa/ to Bash in every
-		// contained session, and a document session's adds its koto store.
-		stanza := noEgressSandboxStanza()
-		stanza["filesystem"] = reviewFilesystemStanza(instancePath)
-		if store != nil {
-			stanza["filesystem"] = store.filesystemStanza(instancePath)
-		}
-		settings["sandbox"] = stanza
+		settings["sandbox"] = places.sandboxStanza(instancePath, store)
 	}
 
 	// The mode is niwa's in every session, over whatever the workspace set.
@@ -726,7 +656,7 @@ func applyContainedSettings(instancePath string, sandbox bool, store *KotoStore,
 
 	// Add each review hook this mode needs, deduped by matcher AND command so a
 	// same-matcher entry running something else can't stand in for it.
-	for _, h := range containedHooks(instancePath, sandbox, store, plugin) {
+	for _, h := range containedHooks(instancePath, sandbox, store != nil, plugin) {
 		if !preToolUseHasHook(preToolUse, h.matcher, h.command) {
 			preToolUse = append(preToolUse, h.build())
 		}
@@ -757,49 +687,22 @@ func applyContainedSettings(instancePath string, sandbox bool, store *KotoStore,
 	if err := json.Unmarshal(data, &merged); err != nil {
 		return fmt.Errorf("apply review settings: re-parsing settings: %w", err)
 	}
-	return verifyContainedSettings(merged, instancePath, sandbox, store)
+	return verifyContainedSettings(merged, instancePath, sandbox, store, places)
 }
 
-// reviewSettingsEnvKept reports whether a settings env entry named name may
-// stay in a review instance: one on config.ReviewInstanceEnvAllowlist, or
-// NIWA_BIN, the path of the niwa that wrote the document, which niwa's own
-// hooks fall back to when PATH has no niwa. NIWA_BIN is niwa's, never a
-// workspace value: apply replaces whatever an env table declares for it.
-func reviewSettingsEnvKept(name string) bool {
-	return config.ReviewInstanceEnvAllowed(name) || name == workspace.NiwaBinEnv
-}
-
-// withholdSettingsEnv removes every entry of settings' env object that
-// reviewSettingsEnvKept doesn't keep, removes an env left empty, and returns
-// the removed names, sorted. A settings document with no env object, or one
-// that isn't an object, is left as it is.
-func withholdSettingsEnv(settings map[string]any) []string {
-	removed := withheldSettingsEnvNames(settings)
-	if len(removed) == 0 {
-		return nil
+// removeSettingsEnv removes the named entries of settings' env object, and an
+// env they leave empty. With no names the document is left as it is.
+func removeSettingsEnv(settings map[string]any, names []string) {
+	if len(names) == 0 {
+		return
 	}
 	env := settings["env"].(map[string]any)
-	for _, name := range removed {
+	for _, name := range names {
 		delete(env, name)
 	}
 	if len(env) == 0 {
 		delete(settings, "env")
 	}
-	return removed
-}
-
-// withheldSettingsEnvNames lists, sorted, the entries of settings' env object
-// that reviewSettingsEnvKept doesn't keep, without changing anything.
-func withheldSettingsEnvNames(settings map[string]any) []string {
-	env, _ := settings["env"].(map[string]any)
-	var names []string
-	for name := range env {
-		if !reviewSettingsEnvKept(name) {
-			names = append(names, name)
-		}
-	}
-	sort.Strings(names)
-	return names
 }
 
 // reviewSettingsFileNames are the Claude Code settings files whose env object
@@ -807,15 +710,34 @@ func withheldSettingsEnvNames(settings map[string]any) []string {
 // instance root and settings.local.json in each repository.
 var reviewSettingsFileNames = []string{"settings.json", "settings.local.json"}
 
+// isReviewSettingsName reports whether name is one of reviewSettingsFileNames
+// in any case, since a file system can ignore case.
+func isReviewSettingsName(name string) bool {
+	return slices.ContainsFunc(reviewSettingsFileNames, func(n string) bool { return strings.EqualFold(n, name) })
+}
+
 // reviewSettingsFiles lists every regular file named in
 // reviewSettingsFileNames inside a .claude directory anywhere under the
-// instance, in walk order. It skips .git and node_modules directories, which
+// instance, in walk order, both names in any case. It skips .git and node_modules directories, which
 // hold no settings niwa writes, and the PR clone, whose content is the PR
-// author's rather than this host's.
+// author's rather than this host's. A .claude directory or a settings file
+// that is a link is listed by the link's own path when it leads to a place in
+// the instance outside the clone, and is an error naming it when it doesn't.
 func reviewSettingsFiles(instancePath string) ([]string, error) {
 	clone := filepath.Join(instancePath, DefaultCloneRelDir)
+	inst, err := filepath.EvalSymlinks(instancePath)
+	if err != nil {
+		return nil, err
+	}
+	checkLink := func(path string) error {
+		real, err := filepath.EvalSymlinks(path)
+		if err != nil || !withinDir(real, inst) || withinFold(real, filepath.Join(inst, DefaultCloneRelDir)) {
+			return fmt.Errorf("%s is a link that doesn't lead to a place in the instance outside the pull request's clone, so niwa can't tell what the session could read there", instanceRel(instancePath, path))
+		}
+		return nil
+	}
 	var files []string
-	err := filepath.WalkDir(instancePath, func(path string, d fs.DirEntry, err error) error {
+	err = filepath.WalkDir(instancePath, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
@@ -825,7 +747,33 @@ func reviewSettingsFiles(instancePath string) ([]string, error) {
 			}
 			return nil
 		}
-		if d.Type().IsRegular() && filepath.Base(filepath.Dir(path)) == ".claude" && slices.Contains(reviewSettingsFileNames, d.Name()) {
+		link := d.Type()&fs.ModeSymlink != 0
+		if link && strings.EqualFold(d.Name(), ".claude") {
+			if err := checkLink(path); err != nil {
+				return err
+			}
+			entries, err := os.ReadDir(path)
+			if err != nil {
+				return fmt.Errorf("%s is a link to something that can't be listed as a folder", instanceRel(instancePath, path))
+			}
+			for _, e := range entries {
+				if !isReviewSettingsName(e.Name()) {
+					continue
+				}
+				file := filepath.Join(path, e.Name())
+				if err := checkLink(file); err != nil {
+					return err
+				}
+				files = append(files, file)
+			}
+			return nil
+		}
+		if (link || d.Type().IsRegular()) && strings.EqualFold(filepath.Base(filepath.Dir(path)), ".claude") && isReviewSettingsName(d.Name()) {
+			if link {
+				if err := checkLink(path); err != nil {
+					return err
+				}
+			}
 			files = append(files, path)
 		}
 		return nil
@@ -833,70 +781,156 @@ func reviewSettingsFiles(instancePath string) ([]string, error) {
 	return files, err
 }
 
-// WithholdReviewSecrets removes every env entry off the review allowlist
-// (reviewSettingsEnvKept) from each settings file in the review instance
-// (reviewSettingsFiles). The instance is provisioned on that allowlist
-// already (config.ReviewInstanceEnvAllowlist), so this is the backstop: an
-// instance root's settings.json, which a session started there loads into its
-// environment, and each repository's settings.local.json, which the session
-// can read, keep nothing else whatever wrote them.
+// rootSettingsPath is the settings file at the instance root, the one a
+// contained session loads.
+func rootSettingsPath(instancePath string) string {
+	return filepath.Join(instancePath, ".claude", "settings.json")
+}
+
+// readContainedSettings reads one settings file of a contained instance and
+// names the env entries that may not stay in it: each one but NIWA_BIN, the
+// path of the niwa that wrote the file, which niwa's hooks fall back to.
+// A file committed in its repository is the repository's content: it has none,
+// and nothing of it is parsed. Neither has a file of no bytes, which Claude
+// Code's sandbox can keep in place while a command runs. An error names the
+// file, never what it holds.
+func readContainedSettings(instancePath, path string) (data []byte, settings map[string]any, names []string, err error) {
+	rel := instanceRel(instancePath, path)
+	if data, err = os.ReadFile(path); err != nil {
+		return nil, nil, nil, fmt.Errorf("reading %s: %w", rel, err)
+	}
+	if path != rootSettingsPath(instancePath) && (len(data) == 0 || committedAsIs(instancePath, path, data)) {
+		return data, nil, nil, nil
+	}
+	if json.Unmarshal(data, &settings) != nil {
+		return nil, nil, nil, fmt.Errorf("%s doesn't parse as settings", rel)
+	}
+	names, ok := settingsEnvNames(settings)
+	if !ok {
+		return nil, nil, nil, fmt.Errorf("the env in %s isn't an object", rel)
+	}
+	return data, settings, names, nil
+}
+
+// instanceRel is path relative to the instance, for a message.
+func instanceRel(instancePath, path string) string {
+	rel, err := filepath.Rel(instancePath, path)
+	if err != nil {
+		return path
+	}
+	return filepath.ToSlash(rel)
+}
+
+// settingsEnvNames lists, sorted, the entries of settings' env object but
+// NIWA_BIN. It reports false when the env is there and isn't an object.
+func settingsEnvNames(settings map[string]any) ([]string, bool) {
+	if settings["env"] == nil {
+		return nil, true
+	}
+	env, ok := settings["env"].(map[string]any)
+	names := slices.Sorted(maps.Keys(env))
+	return slices.DeleteFunc(names, func(n string) bool { return n == workspace.NiwaBinEnv }), ok
+}
+
+// committedAsIs reports whether the commit checked out in path's repository
+// holds the file with exactly these bytes. git reads the object alone, so no
+// filter, hook or other program the repository's configuration names runs. Any
+// failure is a no, which leaves the file to the stricter rule. A link is
+// asked about by the file it leads to: git holds a link as its target's name.
+func committedAsIs(instancePath, path string, data []byte) bool {
+	path, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		return false
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	args := append(slices.Clone(gitHardeningConfig), "cat-file", "blob", "HEAD:./"+filepath.Base(path))
+	cmd := exec.CommandContext(ctx, "git", args...)
+	cmd.Dir = filepath.Dir(path)
+	// No repository at or above the instance is asked, and nothing is fetched.
+	cmd.Env = append(hardenedGitEnv(os.DevNull, ""), "GIT_CEILING_DIRECTORIES="+instancePath, "GIT_NO_LAZY_FETCH=1")
+	out, err := cmd.Output()
+	return err == nil && bytes.Equal(out, data)
+}
+
+// WithholdReviewSecrets removes the env entries that may not stay
+// (readContainedSettings) from each settings file in the review instance
+// (reviewSettingsFiles). The instance is provisioned on the review allowlist
+// already (config.ReviewInstanceEnvAllowlist), so what is left to remove is
+// the model credential and, as a backstop, anything that got past the list.
 //
-// It runs at stage, before ApplyReviewSettings. A file it rewrites keeps its
+// It runs at stage, before ApplyReviewSettings. In a repository it changes only
+// a file that holds niwa's own bytes; another one with such an entry is an
+// error that says what to do. A file it rewrites keeps its
 // permissions and, when its bytes were niwa's own, its managed-file record
 // moves to the new hash (workspace.RecordManagedFile), so the removal rule doesn't
-// keep the instance on a file only niwa changed. It returns the removed names,
-// sorted and once each, never a value. A settings file that can't be read or
-// parsed is an error: the stage fails rather than launch a session that
-// might load what it couldn't check.
-func WithholdReviewSecrets(instancePath string) ([]string, error) {
+// keep the instance on a file only niwa changed. It returns the removed names
+// the session goes without, sorted and once each, never a value, and the model
+// credentials the instance root's file held, by name, for the settings file
+// the session is launched with. A settings
+// file that can't be read, parsed or written is an error: the stage fails
+// rather than launch a session that might load or read what it couldn't check.
+func WithholdReviewSecrets(instancePath string) ([]string, map[string]any, error) {
 	files, err := reviewSettingsFiles(instancePath)
 	if err != nil {
-		return nil, fmt.Errorf("withholding review secrets: listing settings files: %w", err)
+		return nil, nil, fmt.Errorf("withholding review secrets: listing settings files: %w", err)
 	}
 	var all []string
+	creds := map[string]any{}
 	for _, path := range files {
-		prior, err := os.ReadFile(path)
+		prior, settings, removed, err := readContainedSettings(instancePath, path)
 		if err != nil {
-			return nil, fmt.Errorf("withholding review secrets: reading %s: %w", path, err)
+			return nil, nil, fmt.Errorf("withholding review secrets: %w", err)
 		}
-		settings := map[string]any{}
-		if err := json.Unmarshal(prior, &settings); err != nil {
-			return nil, fmt.Errorf("withholding review secrets: parsing %s: %w", path, err)
-		}
-		removed := withholdSettingsEnv(settings)
 		if len(removed) == 0 {
 			continue
 		}
+		root := path == rootSettingsPath(instancePath)
+		if !root {
+			own, err := workspace.HoldsManagedBytes(instancePath, path, prior)
+			if err != nil {
+				return nil, nil, fmt.Errorf("withholding review secrets: finding out who wrote %s: %w", instanceRel(instancePath, path), err)
+			}
+			if !own {
+				return nil, nil, fmt.Errorf("%s has env entries the session could read (%s), and niwa didn't write the file as it is, so it won't change it. Take them out of that file, or out of the setup script that writes it, then stage again", instanceRel(instancePath, path), strings.Join(removed, ", "))
+			}
+		}
+		for _, n := range removed {
+			switch {
+			case !config.ReviewInstanceEnvAllowed(n):
+				if !slices.Contains(all, n) {
+					all = append(all, n)
+				}
+			case root:
+				creds[n] = settings["env"].(map[string]any)[n]
+			}
+		}
+		removeSettingsEnv(settings, removed)
 		info, err := os.Stat(path)
 		if err != nil {
-			return nil, fmt.Errorf("withholding review secrets: %w", err)
+			return nil, nil, fmt.Errorf("withholding review secrets: %w", err)
 		}
 		out, err := json.MarshalIndent(settings, "", "  ")
 		if err != nil {
-			return nil, fmt.Errorf("withholding review secrets: encoding %s: %w", path, err)
+			return nil, nil, fmt.Errorf("withholding review secrets: encoding %s: %w", path, err)
 		}
 		if err := os.WriteFile(path, out, info.Mode().Perm()); err != nil {
-			return nil, fmt.Errorf("withholding review secrets: writing %s: %w", path, err)
+			return nil, nil, fmt.Errorf("withholding review secrets: writing %s: %w", path, err)
 		}
 		if err := workspace.RecordManagedFile(instancePath, path, prior, true, out); err != nil {
-			return nil, fmt.Errorf("withholding review secrets: recording %s: %w", path, err)
-		}
-		for _, n := range removed {
-			if !slices.Contains(all, n) {
-				all = append(all, n)
-			}
+			return nil, nil, fmt.Errorf("withholding review secrets: recording %s: %w", path, err)
 		}
 	}
 	sort.Strings(all)
-	return all, nil
+	return all, creds, nil
 }
 
 // CheckReviewSecrets refuses a review instance in which any settings file
-// (reviewSettingsFiles) holds an env entry off the review allowlist
-// (reviewSettingsEnvKept), naming the files
-// relative to the instance and the variables, never a value. A wake runs it,
-// so an entry put back after the stage refuses the wake rather than reach the
-// session.
+// (reviewSettingsFiles) holds an env entry that may not be there
+// (readContainedSettings), naming the files
+// relative to the instance and the variables, never a value. A wake and an open
+// run it, so an entry put back after the stage refuses them rather than reach
+// the session.
 func CheckReviewSecrets(instancePath string) error {
 	files, err := reviewSettingsFiles(instancePath)
 	if err != nil {
@@ -904,22 +938,16 @@ func CheckReviewSecrets(instancePath string) error {
 	}
 	var found []string
 	for _, path := range files {
-		data, err := os.ReadFile(path)
+		_, _, names, err := readContainedSettings(instancePath, path)
 		if err != nil {
-			return fmt.Errorf("reading a settings file in the review instance: %w", err)
+			return fmt.Errorf("checking the review instance's settings files: %w", err)
 		}
-		settings := map[string]any{}
-		if err := json.Unmarshal(data, &settings); err != nil {
-			rel, _ := filepath.Rel(instancePath, path)
-			return fmt.Errorf("%s in the review instance doesn't parse", filepath.ToSlash(rel))
-		}
-		if names := withheldSettingsEnvNames(settings); len(names) > 0 {
-			rel, _ := filepath.Rel(instancePath, path)
-			found = append(found, fmt.Sprintf("%s (%s)", filepath.ToSlash(rel), strings.Join(names, ", ")))
+		if len(names) > 0 {
+			found = append(found, fmt.Sprintf("%s (%s)", instanceRel(instancePath, path), strings.Join(names, ", ")))
 		}
 	}
 	if len(found) > 0 {
-		return fmt.Errorf("settings env entries off the review allowlist: %s", strings.Join(found, "; "))
+		return fmt.Errorf("settings env entries the review session may not have or read: %s. Take them out of those files; if that isn't enough, discard the session and let niwa watch stage it again", strings.Join(found, "; "))
 	}
 	return nil
 }
@@ -934,30 +962,23 @@ type reviewHook struct {
 
 // reviewHooks lists the PreToolUse hooks a review in this mode needs, in the order
 // ApplyReviewSettings adds them. The tool list, the post-guard, the session-reach
-// deny, the session-command deny, the MCP deny, the MCP resource deny and the
-// filesystem guard apply in every mode; the egress deny and the auto-allow in
-// sandbox mode.
+// deny, the session-command deny, the MCP deny and the MCP resource deny apply
+// in every mode; the egress deny and the auto-allow in sandbox mode.
 func reviewHooks(instancePath string, sandbox bool) []reviewHook {
-	return containedHooks(instancePath, sandbox, nil, "")
+	return containedHooks(instancePath, sandbox, false, "")
 }
 
-// containedHooks is reviewHooks for a session that may also hold a koto store
-// (a staged document session); its filesystem guard names the store's live/
-// directory, its tool list has Skill on it, and it adds the read guard on Read,
-// Glob and Grep and the skill guard for plugin. store is nil and plugin "" for
-// a review. The tool list refuses what the session-reach, MCP and egress denies
+// containedHooks is reviewHooks for either kind of session. A document
+// session's tool list has Skill on it, and it adds the skill guard for
+// plugin, "" for a review. The tool list refuses what the session-reach, MCP and egress denies
 // refuse too; those stay beside it, so that a mistake in one doesn't open the
 // other.
-func containedHooks(instancePath string, sandbox bool, store *KotoStore, plugin string) []reviewHook {
-	storeLive := ""
-	if store != nil {
-		storeLive = store.Live
-	}
+func containedHooks(instancePath string, sandbox, document bool, plugin string) []reviewHook {
 	cmdHook := func(name, matcher, command string) reviewHook {
 		return reviewHook{name, matcher, command, func() map[string]any { return hookEntry(matcher, command) }}
 	}
 	hooks := []reviewHook{
-		cmdHook("tool-list", toolListMatcher, toolListCommand(store != nil)),
+		cmdHook("tool-list", toolListMatcher, toolListCommand(document, sandbox)),
 		{"post-guard", postGuardMatcher, hookCommand(postGuardHook()), postGuardHook},
 		{"session-reach deny", sessionReachDenyMatcher, sessionReachDenyCommand(), sessionReachDenyHook},
 		{"session-command deny", sessionCommandDenyMatcher, sessionCommandDenyCommand(), sessionCommandDenyHook},
@@ -969,14 +990,8 @@ func containedHooks(instancePath string, sandbox bool, store *KotoStore, plugin 
 			reviewHook{"egress-deny", egressDenyMatcher, hookCommand(egressDenyHook()), egressDenyHook},
 			reviewHook{"auto-allow", autoAllowMatcher, hookCommand(autoAllowHook()), autoAllowHook})
 	}
-	fs := func() map[string]any { return fsGuardHook(instancePath, sandbox, storeLive) }
-	hooks = append(hooks, reviewHook{"filesystem-guard", fsGuardMatcher, fsGuardCommand(instancePath, sandbox, storeLive), fs})
-	if store != nil {
-		s := *store
-		rg := func() map[string]any { return readGuardHook(s) }
-		hooks = append(hooks,
-			reviewHook{"read-guard", readGuardMatcher, readGuardCommand(s), rg},
-			cmdHook("skill-guard", skillGuardMatcher, skillGuardCommand(instancePath, plugin)))
+	if document {
+		hooks = append(hooks, cmdHook("skill-guard", skillGuardMatcher, skillGuardCommand(instancePath, plugin)))
 	}
 	return hooks
 }
@@ -1071,49 +1086,27 @@ func CheckReviewSettingsSources(instancePath string) error {
 // present under PreToolUse by its identity, matcher AND exact command with a
 // handler holding only "type" and "command" (see preToolUseHasHook): the
 // post-guard, the session-reach deny, the session-command deny, the MCP deny and
-// the MCP resource deny, the tool list and the filesystem guard in every mode,
-// and in sandbox mode the egress deny and the auto-allow. A
+// the MCP resource deny and the tool list in every mode, and in sandbox mode the egress deny and the auto-allow. A
 // permissions.defaultMode other than ReviewPermissionMode fails, as does a
 // disableAllHooks that isn't false, or a missing one, which would leave it to
 // another settings file. In sandbox mode so does a relaxed no-egress stanza
 // (enabled, empty allowedDomains, failIfUnavailable, no unsandboxed escape
 // hatch) or a permissions.deny without WebFetchDenyRule.
-func VerifyReviewSettings(merged map[string]any, instancePath string, sandbox bool) error {
-	return verifyContainedSettings(merged, instancePath, sandbox, nil)
+func VerifyReviewSettings(merged map[string]any, instancePath string, sandbox bool, places *ReadPlaces) error {
+	return verifyContainedSettings(merged, instancePath, sandbox, nil, places)
 }
 
 // VerifyDocumentSettings is VerifyReviewSettings for a staged document
-// session: the sandbox is required, its filesystem block must be exactly
-// the one store's (see KotoStore.filesystemStanza), and the read guard hook
-// for the store and the skill guard must be present.
-func VerifyDocumentSettings(merged map[string]any, instancePath string, store KotoStore) error {
-	return verifyContainedSettings(merged, instancePath, true, &store)
+// session: the sandbox is required, its filesystem block must hold the one
+// store's write lists, and the skill guard must be present.
+func VerifyDocumentSettings(merged map[string]any, instancePath string, store KotoStore, places *ReadPlaces) error {
+	return verifyContainedSettings(merged, instancePath, true, &store, places)
 }
 
-// StagedKotoHome returns the developer's koto home a document session's
-// settings were written under, when that is all that keeps them from passing
-// VerifyDocumentSettings for store, and "" otherwise. The store's KotoHome
-// follows KOTO_HOME, so it differs in a shell that sets another one than the
-// pass that staged the session had.
-func StagedKotoHome(merged map[string]any, instancePath string, store KotoStore) string {
-	sb, _ := merged["sandbox"].(map[string]any)
-	fs, _ := sb["filesystem"].(map[string]any)
-	deny, _ := fs["denyRead"].([]any)
-	if len(deny) == 0 {
-		return ""
+func verifyContainedSettings(merged map[string]any, instancePath string, sandbox bool, store *KotoStore, places *ReadPlaces) error {
+	if !places.usable(sandbox) {
+		return errNoReadPlaces
 	}
-	staged, _ := deny[0].(string)
-	if staged == store.KotoHome {
-		return ""
-	}
-	store.KotoHome = staged
-	if store.validate() != nil || VerifyDocumentSettings(merged, instancePath, store) != nil {
-		return ""
-	}
-	return staged
-}
-
-func verifyContainedSettings(merged map[string]any, instancePath string, sandbox bool, store *KotoStore) error {
 	if err := refuseDisableAllHooks(merged); err != nil {
 		return err
 	}
@@ -1127,8 +1120,8 @@ func verifyContainedSettings(merged map[string]any, instancePath string, sandbox
 	if mode, _ := perms["defaultMode"].(string); mode != ReviewPermissionMode {
 		return fmt.Errorf("review settings check: permissions.defaultMode must be %q, got %q", ReviewPermissionMode, mode)
 	}
-	if names := withheldSettingsEnvNames(merged); len(names) > 0 {
-		return fmt.Errorf("review settings check: the settings env holds variables off the review allowlist: %s", strings.Join(names, ", "))
+	if names, _ := settingsEnvNames(merged); len(names) > 0 {
+		return fmt.Errorf("review settings check: the settings env holds variables it may not hold: %s", strings.Join(names, ", "))
 	}
 	if sandbox {
 		sb, ok := merged["sandbox"].(map[string]any)
@@ -1155,14 +1148,20 @@ func verifyContainedSettings(merged map[string]any, instancePath string, sandbox
 		if fail, _ := sb["failIfUnavailable"].(bool); !fail {
 			return fmt.Errorf("review settings check: sandbox.failIfUnavailable must be true")
 		}
-		if allow, _ := sb["allowUnsandboxedCommands"].(bool); allow {
+		if allow, ok := sb["allowUnsandboxedCommands"].(bool); !ok || allow {
 			return fmt.Errorf("review settings check: sandbox.allowUnsandboxedCommands must be false")
 		}
-		// The filesystem block is the only write path outside the instance a
-		// contained session can hold: none for a review, the one koto store
-		// for a document session. Both deny the instance's .niwa/ to Bash.
-		if err := verifyFilesystemStanza(sb["filesystem"], instancePath, store); err != nil {
-			return err
+		// Exactly niwa's block and nothing beside it, so no key that opens the
+		// sandbox (excludedCommands, enableWeakerNestedSandbox) can stand in it.
+		for key, want := range places.sandboxStanza(instancePath, store) {
+			if !sameJSON(sb[key], want) {
+				return fmt.Errorf("review settings check: sandbox.%s isn't the one the session was staged with", key)
+			}
+		}
+		for key := range sb {
+			if _, ok := noEgressSandboxStanza()[key]; !ok && key != "filesystem" && key != "credentials" {
+				return fmt.Errorf("review settings check: sandbox.%s must not be set", key)
+			}
 		}
 		deny, _ := perms["deny"].([]any)
 		if !slices.Contains(deny, any(WebFetchDenyRule)) {
@@ -1175,7 +1174,7 @@ func verifyContainedSettings(merged map[string]any, instancePath string, sandbox
 			return fmt.Errorf("review settings check: skill-guard PreToolUse hook (matcher %q) missing", skillGuardMatcher)
 		}
 	}
-	for _, h := range containedHooks(instancePath, sandbox, store, plugin) {
+	for _, h := range containedHooks(instancePath, sandbox, store != nil, plugin) {
 		if !hasPreToolUseHook(merged, h.matcher, h.command) {
 			return fmt.Errorf("review settings check: %s PreToolUse hook (matcher %q) missing", h.name, h.matcher)
 		}
@@ -1237,12 +1236,23 @@ func preToolUseHasHook(preToolUse []any, matcher, command string) bool {
 // recorded digest of any other version is refused rather than compared.
 const settingsDigestVersion = 1
 
-// settingsDigestRoots are the instance-relative paths whose content Claude Code
-// loads into a session started at the instance root: the .claude tree
-// (settings files, skills, agents, commands) and the two instruction files.
-// The PR clone (DefaultCloneRelDir) is not among them, so a push alone never
-// changes the digest.
-var settingsDigestRoots = []string{".claude", "CLAUDE.md", "CLAUDE.local.md"}
+// CheckSessionRoot refuses an instance where one of
+// agentplan.SessionRootNames, in any letter case, is a link, since what it
+// leads to isn't what niwa staged. The error names the
+// entry. A link put there after staging shows in ReviewSettingsDigest too;
+// this also finds one that was there at the stage or has another letter case.
+func CheckSessionRoot(instancePath string) error {
+	entries, err := os.ReadDir(instancePath)
+	if err != nil {
+		return errors.New("the instance's root can't be listed")
+	}
+	for _, e := range entries {
+		if e.Type()&fs.ModeSymlink != 0 && slices.ContainsFunc(agentplan.SessionRootNames, func(n string) bool { return strings.EqualFold(n, e.Name()) }) {
+			return fmt.Errorf("%s at the instance's root is a link, and a session would load what it leads to: take it out", e.Name())
+		}
+	}
+	return nil
+}
 
 // ccWritesDir is the directory under .claude that ReviewSettingsDigest leaves
 // out while it is empty.
@@ -1264,9 +1274,14 @@ type settingsManifest struct {
 	F map[string]string `json:"f"`
 }
 
-// ReviewSettingsDigest returns a digest of everything under the review
-// instance's root that Claude Code loads into the session: the .claude tree,
-// CLAUDE.md and CLAUDE.local.md. A root that is absent gets no entry.
+// ReviewSettingsDigest returns a digest of agentplan.SessionRootNames in the
+// review instance: what Claude Code loads from its root into the session (the
+// .claude tree and the instruction files), and .git, a whole tree too when it
+// is a directory. The PR clone (DefaultCloneRelDir) is not among them, so a
+// push alone never changes the digest. A name that is absent gets no entry,
+// and neither does an empty file a sandbox can leave there
+// (agentplan.SessionPlaceholderName): it holds nothing to load. So a file with
+// content that was emptied since reads as removed, which is a change.
 //
 // The digest is a manifest rather than a single hash, serialized as compact
 // JSON {"v":1,"f":{"<rel>":"<entry>"}}, so a continuation that finds a change
@@ -1298,7 +1313,7 @@ func ReviewSettingsDigest(instancePath string) (string, error) {
 		return "", fmt.Errorf("settings digest: resolving the instance: %w", err)
 	}
 	d := &digestWalk{inst: instancePath, realRoot: realRoot, entries: map[string]string{}}
-	for _, name := range settingsDigestRoots {
+	for _, name := range agentplan.SessionRootNames {
 		p := filepath.Join(instancePath, name)
 		fi, err := os.Lstat(p)
 		if errors.Is(err, fs.ErrNotExist) {
@@ -1307,13 +1322,16 @@ func ReviewSettingsDigest(instancePath string) (string, error) {
 		if err != nil {
 			return "", fmt.Errorf("settings digest: %w", err)
 		}
-		if name == ".claude" && fi.IsDir() {
+		if fi.Mode().IsRegular() && fi.Size() == 0 && agentplan.SessionPlaceholderName(name) {
+			continue
+		}
+		if (name == ".claude" || name == ".git") && fi.IsDir() {
 			// WalkDir reports symlinks as links and never follows them.
 			err = filepath.WalkDir(p, func(path string, de fs.DirEntry, werr error) error {
 				if werr != nil {
 					return werr
 				}
-				if de.IsDir() && path == filepath.Join(p, ccWritesDir) {
+				if de.IsDir() && path == filepath.Join(instancePath, ".claude", ccWritesDir) {
 					if ents, err := os.ReadDir(path); err == nil && len(ents) == 0 {
 						return filepath.SkipDir
 					}
@@ -1611,19 +1629,19 @@ func (e *SavedOptionsError) Error() string {
 // stage didn't put there must not ride along.
 //
 // It accepts the harmless names (harmlessSavedOptions), --strict-mcp-config
-// with no value (required when sandbox is true), and one --settings whose
-// value is a JSON object holding an "env" object and optionally a "sandbox"
-// key that is exactly ReviewLaunchSettings' stanza (it only narrows, so an
-// unsandboxed review may carry it too). A
-// sandboxed review must carry that --settings: without strictAllowlist a wake
-// would let Claude Code ask about a host off the allowlist, a prompt nobody
-// answers. Reviews staged before the stanza existed are refused here and stay
-// deferred until dismissed. Both "--x v" and
-// "--x=v" are parsed. The options must also set ReviewPermissionMode exactly
-// once (CheckSessionPermissionMode), so saved options
-// that don't are refused. Everything else is refused: --mcp-config, --setting-sources, --add-dir, --plugin-dir, any
+// with no value (required when sandbox is true), and one --settings, always
+// there, naming the settings file niwa wrote for the review, unchanged since
+// (checkSettingsOption). A settings document in the option itself is refused,
+// so reviews staged before the file existed stay deferred until dismissed.
+// Both "--x v" and
+// "--x=v" are parsed. The options must also hold the permission mode and the
+// setting sources niwa gives a session (CheckSessionOptions), so saved options
+// that don't are refused. Everything else is refused: --mcp-config, --add-dir, --plugin-dir, any
 // --dangerously-* name, unknown flags, and positional elements.
-func CheckReviewSavedOptions(opts []string, sandbox bool) error {
+func CheckReviewSavedOptions(opts []string, instancePath string, sandbox bool, places *ReadPlaces) error {
+	if !places.usable(sandbox) {
+		return errNoReadPlaces
+	}
 	sawStrict, sawSettings := false, false
 	for i := 0; i < len(opts); i++ {
 		name, value, joined := strings.Cut(opts[i], "=")
@@ -1638,8 +1656,8 @@ func CheckReviewSavedOptions(opts []string, sandbox bool) error {
 			continue
 		}
 		takesValue, harmless := harmlessSavedOptions[name]
-		if name == permissionModeFlag {
-			// CheckSessionPermissionMode judges it below, value and count.
+		if sessionOptions[name] != "" {
+			// CheckSessionOptions judges it below, value and count.
 			takesValue, harmless = true, true
 		}
 		if name == "--settings" {
@@ -1670,7 +1688,7 @@ func CheckReviewSavedOptions(opts []string, sandbox bool) error {
 			return &SavedOptionsError{Flag: name, Why: "was saved with a value that starts with a dash"}
 		}
 		if name == "--settings" {
-			if why := checkSavedSettingsDoc(value, sandbox); why != "" {
+			if why := checkSettingsOption(value, instancePath, nil, places); why != "" {
 				return &SavedOptionsError{Flag: name, Why: why}
 			}
 		}
@@ -1678,75 +1696,116 @@ func CheckReviewSavedOptions(opts []string, sandbox bool) error {
 	if sandbox && !sawStrict {
 		return &SavedOptionsError{Flag: "--strict-mcp-config", Why: "is missing, and a sandboxed review needs it to keep MCP servers from loading"}
 	}
-	if sandbox && !sawSettings {
-		return &SavedOptionsError{Flag: "--settings", Why: "is missing, and a sandboxed review needs it to carry sandbox.network.strictAllowlist"}
+	if !sawSettings {
+		return &SavedOptionsError{Flag: "--settings", Why: "is missing, and a review needs it to name the settings file niwa wrote for it"}
 	}
-	return CheckSessionPermissionMode(opts)
+	return CheckSessionOptions(opts)
 }
 
-// checkSavedSettingsDoc returns why a saved --settings value is refused, or
-// "" when it is a JSON object whose only key is an "env" object. The reason
-// never quotes the document. Decoding into a map keeps key matching exact
-// (a struct would match "ENV" or "Env" too).
-func checkSavedSettingsDoc(value string, sandbox bool) string {
-	var doc map[string]json.RawMessage
-	if err := json.Unmarshal([]byte(value), &doc); err != nil || doc == nil {
-		return "its value isn't a JSON object"
+// checkSettingsOption returns why a saved --settings value is refused, or ""
+// when it is the path of the file niwa wrote for the session and the file
+// still holds those bytes: an "env" object and beside it exactly what
+// ReviewLaunchSettings gives. The reason never quotes the value or what the
+// file holds. Decoding into a map keeps key matching exact (a struct would
+// match "ENV" or "Env" too).
+func checkSettingsOption(value, instancePath string, store *KotoStore, places *ReadPlaces) string {
+	if value != places.Settings {
+		return "its value isn't the path of the settings file niwa wrote for the session"
 	}
-	env, ok := doc["env"]
+	data, err := places.readLaunchSettings()
+	if err != nil {
+		return err.Error()
+	}
+	var doc map[string]any
+	if json.Unmarshal(data, &doc) != nil {
+		return "its file isn't a JSON object"
+	}
+	env, ok := doc["env"].(map[string]any)
 	if !ok {
-		return "its value must hold env"
+		return "its file must hold env, a JSON object"
 	}
-	var envDoc map[string]json.RawMessage
-	if err := json.Unmarshal(env, &envDoc); err != nil || envDoc == nil {
-		return "its env isn't a JSON object"
+	if !AttachmentsOff(env[AttachmentsOffEnv]) {
+		return "its file doesn't turn attachments off (" + AttachmentsOffEnv + "), as this niwa requires"
 	}
-	stanza, hasSandbox := doc["sandbox"]
-	switch {
-	case len(doc) > 2 || (len(doc) == 2 && !hasSandbox):
-		return "its value must hold env and the sandbox network setting and nothing else"
-	case sandbox && !hasSandbox:
-		return "it lacks sandbox.network.strictAllowlist, so a wake would let Claude Code ask about a host off the allowlist"
+	delete(doc, "env")
+	want := ReviewLaunchSettings(instancePath, store, places)
+	if doc["hooks"] != nil && (store == nil || places.Guard != guardBinPath()) {
+		// Another niwa's hooks, as after an upgrade, at its own path or, for a
+		// review, at this one's. A wake replaces them (RenewLaunchSettings), and
+		// an open judges them in the instance's settings, which that niwa wrote
+		// with them.
+		want["hooks"] = doc["hooks"]
 	}
-	if hasSandbox && !isStrictAllowlistStanza(stanza) {
-		return "its sandbox key must be exactly the network strictAllowlist setting, set to true"
+	if !sameJSON(doc, want) {
+		return "its file doesn't hold the settings this niwa launches the session with"
 	}
 	return ""
 }
 
-// isStrictAllowlistStanza reports whether raw is exactly
-// {"network":{"strictAllowlist":true}}: no other key at either level, and
-// true only.
-func isStrictAllowlistStanza(raw json.RawMessage) bool {
-	var sb map[string]json.RawMessage
-	if err := json.Unmarshal(raw, &sb); err != nil || len(sb) != 1 {
-		return false
+// agentsMDPlugin is the id of Claude Code's built-in plugin that decides which
+// instruction files a session loads. Claude Code 2.1.285 gave it another id
+// and still reads this one, so it covers every version niwa accepts.
+const agentsMDPlugin = "agents-md@builtin"
+
+// ReviewLaunchSettings returns the keys a session's settings file carries
+// beyond env. pluginConfigs keeps Claude Code to CLAUDE.md files, so it loads
+// no AGENTS.md; Claude Code reads that key from a --settings file and ignores
+// it in the instance's own. With the sandbox there is its whole block too
+// (ReadPlaces.sandboxStanza), with network.strictAllowlist set to true, so
+// Claude Code refuses a request to a host off the allowlist instead of asking
+// about it (a background session has nobody to answer). store is a document
+// session's, nil for a review.
+//
+// The session loads no settings of the instance's (SettingSources), so its
+// hooks, permission mode and WebFetch deny are here as well.
+func ReviewLaunchSettings(instancePath string, store *KotoStore, places *ReadPlaces) map[string]any {
+	sandbox := len(places.Closed) > 0
+	perms := map[string]any{"defaultMode": ReviewPermissionMode}
+	var hooks []any
+	for _, h := range containedHooks(instancePath, sandbox, store != nil, places.Plugin) {
+		hooks = append(hooks, h.build())
 	}
-	var network map[string]json.RawMessage
-	if err := json.Unmarshal(sb["network"], &network); err != nil || len(network) != 1 {
-		return false
+	out := map[string]any{
+		"pluginConfigs": map[string]any{
+			agentsMDPlugin: map[string]any{"options": map[string]any{"instructionFiles": "claude-md"}},
+		},
+		"permissions":     perms,
+		"disableAllHooks": false,
+		"hooks":           map[string]any{"PreToolUse": hooks},
 	}
-	var strict bool
-	v, ok := network["strictAllowlist"]
-	if !ok || json.Unmarshal(v, &strict) != nil {
-		return false
+	if sandbox {
+		perms["deny"] = append([]string{WebFetchDenyRule}, places.Keys...)
+		stanza := places.sandboxStanza(instancePath, store)
+		stanza["network"].(map[string]any)["strictAllowlist"] = true
+		out["sandbox"] = stanza
 	}
-	return strict
+	return out
 }
 
-// ReviewLaunchSettings returns the keys a review launch's --settings document
-// carries beyond env: for a sandboxed review, sandbox.network.strictAllowlist
-// set to true, so Claude Code refuses a request to a host off the allowlist
-// instead of asking about it (a background review has nobody to answer). It
-// returns nil for an unsandboxed review. CheckReviewSavedOptions accepts
-// exactly this shape, and requires it when sandboxed.
-func ReviewLaunchSettings(sandbox bool) map[string]any {
-	if !sandbox {
-		return nil
+// CheckLaunchSettings checks the --settings option in a sandboxed session's
+// options, as a launch passes them or a job saved them: there once, and
+// naming the file niwa wrote, unchanged (checkSettingsOption).
+func CheckLaunchSettings(opts []string, instancePath string, store *KotoStore, places *ReadPlaces) error {
+	if !places.usable(true) {
+		return errNoReadPlaces
 	}
-	return map[string]any{
-		"sandbox": map[string]any{
-			"network": map[string]any{"strictAllowlist": true},
-		},
+	seen := 0
+	for i := 0; i < len(opts); i++ {
+		name, value, joined := strings.Cut(opts[i], "=")
+		if name != "--settings" {
+			continue
+		}
+		seen++
+		if !joined && i+1 < len(opts) {
+			i++
+			value = opts[i]
+		}
+		if why := checkSettingsOption(value, instancePath, store, places); why != "" {
+			return &SavedOptionsError{Flag: "--settings", Why: why}
+		}
 	}
+	if seen != 1 {
+		return &SavedOptionsError{Flag: "--settings", Why: "must be there exactly once to name the settings file niwa wrote"}
+	}
+	return nil
 }

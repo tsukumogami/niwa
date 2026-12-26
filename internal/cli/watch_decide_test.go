@@ -200,18 +200,22 @@ func setupDecide(t *testing.T) *watchDecideFixture {
 		`{"schema_version":1,"template_path":"`+store.Live+`/cache/t.json"}`+"\n")
 	writeDecideFile(t, filepath.Join(store.Live, "cache", "t.json"), "{}")
 
-	if err := watch.ApplyDocumentSettings(f.inst, store, "flow"); err != nil {
+	if err := watch.ApplyDocumentSettings(f.inst, store, testDocumentPlaces(f.inst, store), "flow"); err != nil {
 		t.Fatal(err)
 	}
 	digest, err := watch.ReviewSettingsDigest(f.inst)
 	if err != nil {
 		t.Fatal(err)
 	}
+	// The settings file the session would be launched with, as every test that
+	// builds its launch again writes it.
+	testDocumentLaunch(f.inst, decideTestHandle, "p", "", "/p", store, testDocumentPlaces(f.inst, store), launchEnvShape{ReapKey: "k"})
 	f.rec = watch.StagedRecord{
 		Handle: decideTestHandle, Owner: "acme", Repo: "app", InstancePath: f.inst,
 		SettingsDigest: digest, Kind: watch.RecordKindDocument, Path: "docs/briefs/BRIEF-alpha.md",
 		Commit: "abc1234def", Topic: "briefs-alpha", KotoRoot: store.Dir(),
 		StagedSession: "niwa-staged-" + decideTestHandle, Launched: true,
+		ReadPlaces: testDocumentPlaces(f.inst, store),
 	}
 	if err := watch.SaveStagedRecord(root, f.rec); err != nil {
 		t.Fatal(err)

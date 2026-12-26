@@ -27,3 +27,16 @@ exit 3
 `
 	return os.WriteFile(filepath.Join(dir, "koto"), []byte(script), 0o755)
 }
+
+// writeFakeSandbox installs a bwrap and a socat that succeed in dir. niwa
+// watch stages, wakes and opens a session only where its probe of the OS
+// sandbox passes, and CI may have neither program. Nothing a fake claude runs
+// uses them.
+func writeFakeSandbox(dir string) error {
+	for _, name := range []string{"bwrap", "socat"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
+			return err
+		}
+	}
+	return nil
+}

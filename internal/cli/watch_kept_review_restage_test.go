@@ -100,7 +100,7 @@ func TestRunWatchOnce_AKeptReviewInstanceIsStagedAgainOnlyOnceItsHeadMoves(t *te
 
 	appendWorkspaceConfig(t, root, "\n[[sources]]\norg = \"acme\"\n")
 	writeTestFile(t, filepath.Join(os.Getenv("XDG_CONFIG_HOME"), "niwa", "config.toml"),
-		"[global]\nwatch_sandbox = \"off\"\n")
+		"[global]\nwatch_sandbox = \"required\"\n")
 	gh := newKeptRestageGitHub(t, watchCharHeadSHA)
 	t.Setenv("NIWA_GITHUB_API_URL", gh.url)
 	t.Setenv("GITHUB_TOKEN", "test-token")
@@ -225,7 +225,7 @@ func TestRunWatchOnce_AKeptReviewInstanceIsStagedAgainOnlyOnceItsHeadMoves(t *te
 	if err != nil {
 		t.Fatalf("pass 3: %v\nstderr:\n%s", err, stderr)
 	}
-	assertStdoutLine(t, stdout, "niwa watch: staged review for acme/widget#7 (handle watch_acme_widget_7)")
+	assertStdoutLine(t, stdout, watchAdmissionStaged)
 	assertCounts("pass 3", 2, 2, 2, watchCharHeadSHA, watchPassHeadB)
 	fresh := provisioned[1]
 	if fresh == kept {

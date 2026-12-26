@@ -2609,7 +2609,8 @@ func (a *Applier) runPipeline(ctx context.Context, cfg *config.WorkspaceConfig, 
 	// One resolution of the session environment for the whole apply. The values
 	// reach the generated payloads below and the settings documents at step
 	// 6.5 through the same map, so no agent's session can end up carrying a
-	// different value for a variable the workspace declared once.
+	// different value for a variable the workspace declared once. In a review
+	// instance only the settings documents get them (payloadSessionEnv).
 	sessionEnv, sessionEnvSources, err := SessionEnvVars(effectiveCfg, instanceOverrides, configDir)
 	if err != nil {
 		return nil, err
@@ -2659,7 +2660,7 @@ func (a *Applier) runPipeline(ctx context.Context, cfg *config.WorkspaceConfig, 
 			Scope:    agentplan.PayloadAtInstanceRoot,
 			Dir:      instanceRoot,
 			Servers:  mcpServers,
-			Env:      sessionEnv,
+			Env:      payloadSessionEnv(sessionEnv, opts.reviewEnv),
 			Posture:  sessionPosture,
 			Existing: existingMCP,
 			writes:   opts.writes,
@@ -2695,7 +2696,7 @@ func (a *Applier) runPipeline(ctx context.Context, cfg *config.WorkspaceConfig, 
 				Scope:             agentplan.PayloadInRepo,
 				Dir:               repoDir,
 				Servers:           mcpServers,
-				Env:               sessionEnv,
+				Env:               payloadSessionEnv(sessionEnv, opts.reviewEnv),
 				Posture:           sessionPosture,
 				Existing:          existingMCP,
 				ContextChainBytes: contextChains[contextChainKey{agent: ag, dir: repoDir}],

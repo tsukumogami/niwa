@@ -26,7 +26,7 @@ func TestReviewSettingsNameTheMode(t *testing.T) {
 	for _, mode := range reviewModes {
 		inst := t.TempDir()
 		putSettingsFile(t, inst, "settings.json", `{"permissions":{"defaultMode":"bypassPermissions","deny":["Bash(rm:*)"]}}`)
-		if err := ApplyReviewSettings(inst, mode.sandbox); err != nil {
+		if err := ApplyReviewSettings(inst, mode.sandbox, testReadPlaces(inst)); err != nil {
 			t.Fatalf("%+v: %v", mode, err)
 		}
 		got := readSettings(t, inst)
@@ -40,23 +40,23 @@ func TestReviewSettingsNameTheMode(t *testing.T) {
 		if got["disableAllHooks"] != false {
 			t.Errorf("%+v: disableAllHooks = %v, want false", mode, got["disableAllHooks"])
 		}
-		if err := VerifyReviewSettings(got, inst, mode.sandbox); err != nil {
+		if err := VerifyReviewSettings(got, inst, mode.sandbox, testReadPlaces(inst)); err != nil {
 			t.Errorf("%+v: the written settings don't verify: %v", mode, err)
 		}
 
 		for _, bad := range []any{"default", "bypassPermissions", "", nil} {
 			perms["defaultMode"] = bad
-			if err := VerifyReviewSettings(got, inst, mode.sandbox); err == nil {
+			if err := VerifyReviewSettings(got, inst, mode.sandbox, testReadPlaces(inst)); err == nil {
 				t.Errorf("%+v: settings with defaultMode %v verify", mode, bad)
 			}
 		}
 		delete(perms, "defaultMode")
-		if err := VerifyReviewSettings(got, inst, mode.sandbox); err == nil {
+		if err := VerifyReviewSettings(got, inst, mode.sandbox, testReadPlaces(inst)); err == nil {
 			t.Errorf("%+v: settings with no defaultMode verify", mode)
 		}
 		perms["defaultMode"] = ReviewPermissionMode
 		delete(got, "disableAllHooks")
-		if err := VerifyReviewSettings(got, inst, mode.sandbox); err == nil {
+		if err := VerifyReviewSettings(got, inst, mode.sandbox, testReadPlaces(inst)); err == nil {
 			t.Errorf("%+v: settings that leave disableAllHooks to another file verify", mode)
 		}
 	}
@@ -65,7 +65,7 @@ func TestReviewSettingsNameTheMode(t *testing.T) {
 func TestReviewSettingsRefuseWhatCannotCarryTheMode(t *testing.T) {
 	inst := t.TempDir()
 	putSettingsFile(t, inst, "settings.json", `{"permissions":"all"}`)
-	if err := ApplyReviewSettings(inst, false); err == nil {
+	if err := ApplyReviewSettings(inst, false, testReadPlaces(inst)); err == nil {
 		t.Error("settings whose permissions isn't an object were accepted")
 	}
 
@@ -82,13 +82,36 @@ func TestReviewSettingsRefuseWhatCannotCarryTheMode(t *testing.T) {
 		if err := CheckReviewSettingsSources(inst); (err != nil) != refused {
 			t.Errorf("settings.local.json %s: CheckReviewSettingsSources = %v, want refused %v", doc, err, refused)
 		}
-		if err := ApplyReviewSettings(inst, true); (err != nil) != refused {
+		if err := ApplyReviewSettings(inst, true, testReadPlaces(inst)); (err != nil) != refused {
 			t.Errorf("settings.local.json %s: ApplyReviewSettings = %v, want refused %v", doc, err, refused)
 		}
 	}
 }
 
-func TestCheckSessionPermissionMode(t *testing.T) {
+// Beside the mode, a session's options name the user's settings alone, once.
+func TestCheckSessionOptions_SettingSources(t *testing.T) {
+	for name, tc := range map[string]struct {
+		args []string
+		ok   bool
+	}{
+		"pair":          {[]string{"--setting-sources", "user"}, true},
+		"joined":        {[]string{"--setting-sources=user"}, true},
+		"missing":       {nil, false},
+		"with project":  {[]string{"--setting-sources", "user,project"}, false},
+		"project alone": {[]string{"--setting-sources=project"}, false},
+		"empty":         {[]string{"--setting-sources="}, false},
+		"no value":      {[]string{"--setting-sources"}, false},
+		"twice":         {[]string{"--setting-sources", "user", "--setting-sources", "user"}, false},
+		"then another":  {[]string{"--setting-sources", "user", "--setting-sources=local"}, false},
+	} {
+		err := CheckSessionOptions(append([]string{"--permission-mode", "dontAsk"}, tc.args...))
+		if (err == nil) != tc.ok || err != nil && !strings.Contains(err.Error(), "--setting-sources") {
+			t.Errorf("%s: CheckSessionOptions with %q = %v, want ok %v", name, tc.args, err, tc.ok)
+		}
+	}
+}
+
+func TestCheckSessionOptions_Mode(t *testing.T) {
 	for name, tc := range map[string]struct {
 		args []string
 		ok   bool
@@ -106,16 +129,18 @@ func TestCheckSessionPermissionMode(t *testing.T) {
 		"skips permissions":    {[]string{"--permission-mode", "dontAsk", "--dangerously-skip-permissions"}, false},
 		"allows skipping them": {[]string{"--permission-mode", "dontAsk", "--allow-dangerously-skip-permissions"}, false},
 	} {
-		if err := CheckSessionPermissionMode(tc.args); (err == nil) != tc.ok {
-			t.Errorf("%s: CheckSessionPermissionMode(%q) = %v, want ok %v", name, tc.args, err, tc.ok)
+		if err := CheckSessionOptions(append([]string{"--setting-sources", "user"}, tc.args...)); (err == nil) != tc.ok {
+			t.Errorf("%s: CheckSessionOptions(%q) = %v, want ok %v", name, tc.args, err, tc.ok)
 		}
 	}
 }
 
 // A continuation re-applies the saved options, so they have to name the mode.
 func TestSavedOptionsRequireTheMode(t *testing.T) {
-	base := []string{"--name", "watch_acme_widget_7", "--settings", `{"env":{}}`}
-	if err := CheckReviewSavedOptions(append(base[:len(base):len(base)], "--permission-mode", "dontAsk"), false); err != nil {
+	inst := t.TempDir()
+	places := testPlainPlaces(inst)
+	base := putLaunchOption(t, places, []string{"--name", "watch_acme_widget_7", "--setting-sources", "user", "--settings", testLaunchText(inst, `{}`, nil, places)})
+	if err := CheckReviewSavedOptions(append(base[:len(base):len(base)], "--permission-mode", "dontAsk"), inst, false, places); err != nil {
 		t.Errorf("saved options with the mode are refused: %v", err)
 	}
 	for _, extra := range [][]string{
@@ -124,10 +149,14 @@ func TestSavedOptionsRequireTheMode(t *testing.T) {
 		{"--permission-mode=bypassPermissions"},
 		{"--permission-mode", "dontAsk", "--permission-mode", "dontAsk"},
 	} {
-		err := CheckReviewSavedOptions(append(base[:len(base):len(base)], extra...), false)
+		err := CheckReviewSavedOptions(append(base[:len(base):len(base)], extra...), inst, false, places)
 		if err == nil || !strings.Contains(err.Error(), "--permission-mode") {
 			t.Errorf("saved options with %q: %v, want a refusal naming --permission-mode", extra, err)
 		}
+	}
+	noSources := putLaunchOption(t, places, []string{"--permission-mode", "dontAsk", "--settings", testLaunchText(inst, `{}`, nil, places)})
+	if err := CheckReviewSavedOptions(noSources, inst, false, places); err == nil || !strings.Contains(err.Error(), "--setting-sources") {
+		t.Errorf("saved options without the setting sources: %v, want a refusal naming --setting-sources", err)
 	}
 	pair, err := LaunchOptionsDigest([]string{"--permission-mode", "dontAsk"})
 	if err != nil {
@@ -142,163 +171,41 @@ func TestSavedOptionsRequireTheMode(t *testing.T) {
 	}
 }
 
-func fsPayload(t *testing.T, tool, path, cwd string) string {
-	t.Helper()
-	b, err := json.Marshal(map[string]any{"tool_name": tool, "tool_input": map[string]any{"file_path": path}, "cwd": cwd})
-	if err != nil {
-		t.Fatal(err)
-	}
-	return string(b)
-}
-
-func fsApprove(t *testing.T, payload, root, store, approve string) (int, string, string) {
-	t.Helper()
-	var out, errOut bytes.Buffer
-	code := GuardFSApprove(strings.NewReader(payload), &out, &errOut, root, store, approve)
-	return code, out.String(), errOut.String()
-}
-
-func TestGuardFSApproveInside(t *testing.T) {
-	root, outside := t.TempDir(), t.TempDir()
-	for _, p := range []string{DefaultDraftRelPath, "pr-clone/a/b.go"} {
-		code, out, _ := fsApprove(t, fsPayload(t, "Write", filepath.Join(root, p), root), root, "", ApproveInside)
-		if code != 0 || !strings.Contains(out, `"permissionDecision":"allow"`) {
-			t.Errorf("%s: exit %d, stdout %q; want an allow", p, code, out)
-		}
-	}
-	for _, p := range []string{filepath.Join(outside, "x"), "~/.bashrc", filepath.Join(root, ".claude", "settings.json"), filepath.Join(root, ".niwa", "instance.json"), ""} {
-		code, out, errOut := fsApprove(t, fsPayload(t, "Write", p, root), root, "", ApproveInside)
-		if code != 2 || out != "" || errOut == "" {
-			t.Errorf("%q: exit %d, stdout %q, stderr %q; want a refusal and no decision", p, code, out, errOut)
-		}
-	}
-}
-
-func TestGuardFSApproveDraftOnly(t *testing.T) {
-	root := t.TempDir()
-	if err := os.MkdirAll(filepath.Join(root, "pr-clone", ".git"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	drafts := []string{"watch-review-draft.md", "watch-review-draft.json"}
-	allowed := func(p, cwd string) bool {
-		code, out, _ := fsApprove(t, fsPayload(t, "Write", p, cwd), root, "", ApproveDraft)
-		if code == 0 != strings.Contains(out, `"permissionDecision":"allow"`) {
-			t.Errorf("%s: exit %d with stdout %q", p, code, out)
-		}
-		return code == 0
-	}
-	for _, d := range drafts {
-		p := filepath.Join(root, d)
-		if !allowed(p, root) || !allowed(d, root) {
-			t.Errorf("%s is refused before it exists", d)
-		}
-		if err := os.WriteFile(p, []byte("draft"), 0o644); err != nil {
-			t.Fatal(err)
-		}
-		if !allowed(p, root) {
-			t.Errorf("%s is refused once it exists", d)
-		}
-	}
-	for _, p := range []string{
-		filepath.Join(root, "notes.md"), filepath.Join(root, "WATCH-REVIEW-DRAFT.md"),
-		filepath.Join(root, "watch-review-draft.md", "x"),
-		filepath.Join(root, "pr-clone", "watch-review-draft.md"),
-		filepath.Join(root, "pr-clone", ".git", "config"), filepath.Join(t.TempDir(), "watch-review-draft.md"),
-	} {
-		if allowed(p, root) {
-			t.Errorf("%s is allowed", p)
-		}
-	}
-	// A relative name lands in the session's working directory.
-	if allowed("watch-review-draft.md", filepath.Join(root, "pr-clone")) {
-		t.Error("a relative draft name from another directory is allowed")
-	}
-
-	for _, d := range drafts {
-		p := filepath.Join(root, d)
-		target := filepath.Join(root, "pr-clone", ".git", "config")
-		if err := os.WriteFile(target, nil, 0o644); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.Remove(p); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.Symlink(target, p); err != nil {
-			t.Fatal(err)
-		}
-		if allowed(p, root) {
-			t.Errorf("%s is allowed through a link", d)
-		}
-		if err := os.Remove(p); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.Link(target, p); err != nil {
-			t.Fatal(err)
-		}
-		if allowed(p, root) {
-			t.Errorf("%s is allowed with a second hard link", d)
-		}
-	}
-}
-
-func TestGuardFSApproveUnknownValueRefuses(t *testing.T) {
-	root := t.TempDir()
-	for _, v := range []string{"", "all", "Inside"} {
-		if code, out, _ := fsApprove(t, fsPayload(t, "Write", filepath.Join(root, "x"), root), root, "", v); code != 2 || out != "" {
-			t.Errorf("--approve %q: exit %d, stdout %q; want a refusal", v, code, out)
-		}
-	}
-}
-
-// In the mode every call that needs approval is refused, so the hooks have to
-// approve what the rules let through, in each value of watch_sandbox.
+// In the mode every call that needs approval is refused, so a hook has to
+// approve Bash where the sandbox holds it, and only there.
 func TestReviewHooksApproveWhatTheModeWouldRefuse(t *testing.T) {
-	for _, tc := range []struct {
-		sandbox   bool
-		approve   string
-		autoAllow int
-	}{{true, "--approve inside", 1}, {false, "--approve draft", 0}} {
+	for sandbox, want := range map[bool]int{true: 1, false: 0} {
 		inst := t.TempDir()
-		if err := ApplyReviewSettings(inst, tc.sandbox); err != nil {
+		if err := ApplyReviewSettings(inst, sandbox, testReadPlaces(inst)); err != nil {
 			t.Fatal(err)
 		}
-		got := readSettings(t, inst)
-		cmd := preToolUseCommand(t, got, fsGuardMatcher)
-		if !strings.Contains(cmd, tc.approve) || strings.Contains(cmd, "--ask-outside") {
-			t.Errorf("sandbox=%v: the write guard runs %q, want %s", tc.sandbox, cmd, tc.approve)
-		}
-		if n := countPreToolUseMatcher(t, got, autoAllowMatcher); n != tc.autoAllow {
-			t.Errorf("sandbox=%v: %d auto-allow hooks, want %d", tc.sandbox, n, tc.autoAllow)
+		if n := countPreToolUseHook(readSettings(t, inst), autoAllowMatcher, hookCommand(autoAllowHook())); n != want {
+			t.Errorf("sandbox=%v: %d auto-allow hooks, want %d", sandbox, n, want)
 		}
 	}
 }
 
-// A review staged in the sandbox and continued after watch_sandbox was turned
-// off keeps its sandbox, whose Bash is approved, and may write only its draft
-// files. Its settings verify under the new value only once a continuation has
-// applied them.
+// Settings staged in the sandbox keep it when they are applied again without
+// it, and verify under the new value only once that is done.
 func TestReviewSettingsAfterTheSandboxIsTurnedOff(t *testing.T) {
 	inst := t.TempDir()
-	if err := ApplyReviewSettings(inst, true); err != nil {
+	if err := ApplyReviewSettings(inst, true, testReadPlaces(inst)); err != nil {
 		t.Fatal(err)
 	}
 	staged := readSettings(t, inst)
-	if err := VerifyReviewSettings(staged, inst, false); err == nil {
+	if err := VerifyReviewSettings(staged, inst, false, testReadPlaces(inst)); err == nil {
 		t.Error("settings staged under required verify under off before a continuation")
 	}
-	if err := ApplyReviewSettings(inst, false); err != nil {
+	if err := ApplyReviewSettings(inst, false, testReadPlaces(inst)); err != nil {
 		t.Fatal(err)
 	}
 	got := readSettings(t, inst)
-	if err := VerifyReviewSettings(got, inst, false); err != nil {
+	if err := VerifyReviewSettings(got, inst, false, testReadPlaces(inst)); err != nil {
 		t.Errorf("the re-applied settings don't verify: %v", err)
 	}
 	was, _ := json.Marshal(staged["sandbox"])
 	now, _ := json.Marshal(got["sandbox"])
 	if staged["sandbox"] == nil || !bytes.Equal(was, now) {
 		t.Errorf("the sandbox changed from %s to %s", was, now)
-	}
-	if !hasPreToolUseHook(got, fsGuardMatcher, fsGuardCommand(inst, false, "")) {
-		t.Error("no guard holds the review to its draft files")
 	}
 }

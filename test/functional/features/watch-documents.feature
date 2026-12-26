@@ -2,17 +2,15 @@ Feature: niwa watch stages a session for a newly accepted BRIEF
   With [watch] documents = true, each `niwa watch --once` pass also reads the
   default branch of every repository the workspace lists. The first pass
   records a baseline and stages nothing. A BRIEF that later moves from Draft
-  to Accepted gets one contained session, but only under the OS sandbox: a
-  document session holds a write path outside its instance, its koto store,
-  so a pass with watch_sandbox = "off" reports it as needing the sandbox,
-  launches nothing and leaves it pending for a sandboxed pass. A BRIEF whose
-  next-stage document already exists, whose frontmatter can't be read, or
-  whose file name isn't a topic, stages nothing.
+  to Accepted gets one contained session, only under the OS sandbox: a pass
+  with watch_sandbox = "off" refuses before it reads or launches anything. A
+  BRIEF whose next-stage document already exists, whose frontmatter can't be
+  read, or whose file name isn't a topic, stages nothing.
 
   These scenarios run the compiled binary against a local bare repository, a
   fake forge that serves it over the GitHub API shapes the pass reads, and a
   fake claude on PATH. No network and no real Claude Code are needed, and no
-  OS sandbox, so the passes run with watch_sandbox = "off". The sandboxed
+  OS sandbox: stand-ins on PATH pass the capability probe. The sandboxed
   staging itself (its settings, its koto store and its launch) is covered by
   the internal/cli and internal/watch tests.
 
@@ -21,7 +19,7 @@ Feature: niwa watch stages a session for a newly accepted BRIEF
     And a local git server is set up
     And the niwa machine config global table contains:
       """
-      watch_sandbox = "off"
+      watch_sandbox = "required"
       """
     And a fake claude for dispatch that mints a new session per launch
     And a fake document forge serves the local git server
@@ -42,7 +40,7 @@ Feature: niwa watch stages a session for a newly accepted BRIEF
       """
 
   @critical
-  Scenario: baseline, then a Draft to Accepted move under watch_sandbox off is reported and left pending
+  Scenario: baseline, then a pass under watch_sandbox off refuses and leaves a Draft to Accepted move for a later one
     Given a config repo "ws" exists with body:
       """
       [workspace]
@@ -86,17 +84,16 @@ Feature: niwa watch stages a session for a newly accepted BRIEF
       # Alpha
       MARKER-DO-NOT-FORWARD
       """
+    And the niwa machine config global table contains:
+      """
+      watch_sandbox = "off"
+      """
     When I run "niwa watch --once" from the workspace root
-    Then the exit code is 0
-    And the output contains "acme/app:docs/briefs/BRIEF-alpha.md is Accepted; not staged: a document session needs the OS sandbox"
+    Then the exit code is not 0
+    And the error output contains "only in the OS sandbox"
     And 0 document sessions were staged
-    And the document state records "docs/briefs/BRIEF-alpha.md" as "pending"
+    And the document state records "docs/briefs/BRIEF-alpha.md" as "observed"
     And the document state records "docs/briefs/BRIEF-old.md" as "observed"
-    When I run "niwa watch --once" from the workspace root
-    Then the exit code is 0
-    And the output contains "acme/app:docs/briefs/BRIEF-alpha.md is Accepted; not staged: a document session needs the OS sandbox"
-    And 0 document sessions were staged
-    And the document state records "docs/briefs/BRIEF-alpha.md" as "pending"
 
   # The scenarios that stage a document run with watch_sandbox = "required"
   # and stand-ins that pass the capability probe: a document session needs
@@ -598,11 +595,13 @@ Feature: niwa watch stages a session for a newly accepted BRIEF
       ---
       # Alpha
       """
+    # The workspace declares no workflow plugin, so the document isn't staged.
     When I run "niwa watch --once" from the workspace root
-    Then the exit code is 0
+    Then the exit code is not 0
     And 0 review sessions were staged
+    And 0 document sessions were staged
     And the output does not contain "staged review for"
-    And the output contains "acme/app:docs/briefs/BRIEF-alpha.md is Accepted; not staged: a document session needs the OS sandbox"
+    And the document state records "docs/briefs/BRIEF-alpha.md" as "pending"
     And the fake document forge received no review search
 
   @critical @watch-reviews-switch

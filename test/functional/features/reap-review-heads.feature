@@ -27,7 +27,7 @@ Feature: niwa judges a review clone against the pull-request head it recorded
     Then the exit code is 0
     Given the niwa machine config global table contains:
       """
-      watch_sandbox = "off"
+      watch_sandbox = "required"
       """
     And a fake claude for dispatch that mints a new session per launch
     And I set env "NIWA_TEST_REMOVAL_FILE_REMOTES" to "1"
@@ -58,7 +58,7 @@ Feature: niwa judges a review clone against the pull-request head it recorded
     Then the exit code is 0
     Given the niwa machine config global table contains:
       """
-      watch_sandbox = "off"
+      watch_sandbox = "required"
       """
     And a fake claude for dispatch that mints a new session per launch
     And I set env "NIWA_TEST_REMOVAL_FILE_REMOTES" to "1"
@@ -94,7 +94,7 @@ Feature: niwa judges a review clone against the pull-request head it recorded
     Then the exit code is 0
     Given the niwa machine config global table contains:
       """
-      watch_sandbox = "off"
+      watch_sandbox = "required"
       """
     And a fake claude for dispatch that mints a new session per launch
     And I set env "NIWA_TEST_REMOVAL_FILE_REMOTES" to "1"
@@ -133,7 +133,7 @@ Feature: niwa judges a review clone against the pull-request head it recorded
     Then the exit code is 0
     Given the niwa machine config global table contains:
       """
-      watch_sandbox = "off"
+      watch_sandbox = "required"
       """
     And a fake claude for dispatch that mints a new session per launch
     And I set env "NIWA_TEST_REMOVAL_FILE_REMOTES" to "1"
@@ -172,7 +172,7 @@ Feature: niwa judges a review clone against the pull-request head it recorded
     Then the exit code is 0
     Given the niwa machine config global table contains:
       """
-      watch_sandbox = "off"
+      watch_sandbox = "required"
       """
     And a fake claude for dispatch that mints a new session per launch
     And I set env "NIWA_TEST_REMOVAL_FILE_REMOTES" to "1"
@@ -209,7 +209,7 @@ Feature: niwa judges a review clone against the pull-request head it recorded
     Then the exit code is 0
     Given the niwa machine config global table contains:
       """
-      watch_sandbox = "off"
+      watch_sandbox = "required"
       """
     And a fake claude for dispatch that mints a new session per launch
     And I set env "NIWA_TEST_REMOVAL_FILE_REMOTES" to "1"
@@ -246,7 +246,7 @@ Feature: niwa judges a review clone against the pull-request head it recorded
     Then the exit code is 0
     Given the niwa machine config global table contains:
       """
-      watch_sandbox = "off"
+      watch_sandbox = "required"
       """
     And a fake claude for dispatch that mints a new session per launch
     And I set env "NIWA_TEST_REMOVAL_FILE_REMOTES" to "1"

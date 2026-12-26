@@ -114,6 +114,10 @@ func newWatchContinueFixture(t *testing.T, sandbox bool, mod func(*watchContinue
 		plan: reviewPlan{sandbox: sandbox},
 		head: watchCharHeadSHA,
 	}
+	// The read list is built from the folder on disk.
+	if err := os.MkdirAll(f.inst, 0o755); err != nil {
+		t.Fatal(err)
+	}
 	f.fakes = installWatchCharFakes(t)
 
 	stub, err := claudestub.New(t.TempDir(), home)
@@ -174,7 +178,11 @@ func newWatchContinueFixture(t *testing.T, sandbox bool, mod func(*watchContinue
 		setup.BeforeApply(t, f.inst)
 	}
 	seedReviewInstanceTrust(io.Discard, f.inst, sandbox)
-	if err := watch.ApplyReviewSettings(f.inst, sandbox); err != nil {
+	// One list for the settings, the launch and the record, made once the
+	// instance's own files are there.
+	places := testPlaces(f.inst, sandbox)
+	setup.Record.ReadPlaces = places
+	if err := watch.ApplyReviewSettings(f.inst, sandbox, places); err != nil {
 		t.Fatalf("staging the review settings: %v", err)
 	}
 	f.stageDigest, err = watch.ReviewSettingsDigest(f.inst)
@@ -186,7 +194,7 @@ func newWatchContinueFixture(t *testing.T, sandbox bool, mod func(*watchContinue
 	}
 
 	if setup.Session.Respawn == nil {
-		setup.Session.Respawn = watchReviewLaunch(f.inst, watchContinueHandle, "p", "", sandbox, watchLaunchEnv(root, setup.Record.ReapKey)).Passthrough
+		setup.Session.Respawn = testReviewLaunch(f.inst, watchContinueHandle, "p", "", sandbox, places, watchLaunchEnv(root, setup.Record.ReapKey)).Passthrough
 	}
 	// The launch options digest a stage records of the saved options, so a
 	// pass finds nothing to backfill and a record the pass leaves alone

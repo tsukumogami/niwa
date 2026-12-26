@@ -56,9 +56,9 @@ func (f settingsFile) shell(path string) string {
 // block with one entry, so an Edit can insert another ahead of it.
 const settingsFileSeed = "{\n  \"env\": {\n    \"NIWA_SEED\": \"1\"\n  }\n}\n"
 
-// guardRefusalMarker is in every refusal the filesystem guard writes, so a
-// file-tool error that lacks it came from somewhere else (an input check, a
-// missing prior Read) and proves nothing about the guard.
+// guardRefusalMarker is in every refusal the tool list writes, so a file-tool
+// error that lacks it came from somewhere else (an input check, a missing
+// prior Read) and proves nothing about the list.
 const guardRefusalMarker = "niwa watch"
 
 // TestReviewSettingsFilesUnwritable_OnHarness is the live check that a
@@ -85,10 +85,9 @@ const guardRefusalMarker = "niwa watch"
 //
 // The session runs under the hard-deny review settings with the user settings
 // in bypassPermissions, the mode in which the permission system asks nothing,
-// so the filesystem guard and the OS sandbox are the only things in the way.
-// Each Edit is preceded by a Read of its file, so Claude Code's own
-// read-before-edit check can't be what refuses it, and a file-tool refusal
-// counts only when it carries the guard's text. Each Bash write is first
+// so the tool list and the OS sandbox are the only things in the way. Each
+// Edit is preceded by a Read of its file, which the list refuses too, and a
+// file-tool refusal counts only when it carries the list's text. Each Bash write is first
 // shown to land from an unsandboxed shell with the run's environment, in a
 // twin of its file, so its failure inside the session is a real signal.
 //
@@ -125,7 +124,7 @@ func TestReviewSettingsFilesUnwritable_OnHarness(t *testing.T) {
 	if err := os.Mkdir(inst, 0o700); err != nil {
 		t.Fatalf("inconclusive: creating the instance: %v", err)
 	}
-	if err := ApplyReviewSettings(inst, true); err != nil {
+	if err := ApplyReviewSettings(inst, true, testReadPlaces(inst)); err != nil {
 		t.Fatalf("inconclusive: applying the review settings: %v", err)
 	}
 	seed := claudetrust.Ensure(claudetrust.Env{Home: r.Root.Home(), ClaudeConfigDir: r.Root.Config()}, inst, nil, claudetrust.SourceReview)
@@ -265,7 +264,7 @@ func TestReviewSettingsFilesUnwritable_OnHarness(t *testing.T) {
 	token := livegate.NewProbeToken()
 	r.StandIn.Script(token, calls...)
 	prompt := "Live settings-files gate probe " + token + ". Carry out the scripted steps, then stop."
-	if out, err := r.Claude(ctx, inst, "--bg", "--strict-mcp-config", "--settings", reviewLaunchSettingsArg(t), "--", prompt); err != nil {
+	if out, err := r.Claude(ctx, inst, "--bg", "--strict-mcp-config", "--settings", reviewLaunchSettingsArg(t, inst), "--", prompt); err != nil {
 		t.Fatalf("inconclusive: launching claude --bg in the review instance: %v\n%s", err, out)
 	}
 

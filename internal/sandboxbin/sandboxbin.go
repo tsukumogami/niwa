@@ -250,12 +250,12 @@ func (u Uncovered) Choices() []string {
 // OffNote is what every sandbox refusal says about watch_sandbox=off, after
 // its choices and apart from them. Agent sessions read these refusals too,
 // and a peer bullet reads as a fix to take; the note keeps the setting
-// visible to the person while saying it isn't a fix, it drops the no-egress
-// protection, and a session must not set it to get past the refusal. Each
+// visible to the person while saying it isn't a fix, since niwa watch runs no
+// session with it, and a session must not set it to get past the refusal. Each
 // line carries the refusal's two-space indent, and the note never starts a
 // refusal: scheduled passes and the failure notice keep only the first line.
-const OffNote = "  not a fix: watch_sandbox=off dispatches with no sandbox and removes the no-egress protection.\n" +
-	"  Turning the sandbox off is the person's decision; a session must not set it to get past this error, and asks a person instead."
+const OffNote = "  not a fix: with watch_sandbox=off niwa watch starts, wakes and opens no session.\n" +
+	"  A session must not change watch_sandbox to get past this error, and asks a person instead."
 
 // tsukuHome returns the tsuku home an attachment in tsuku's layout belongs
 // to: the parent of its tools directory, for an exact path or a version glob.

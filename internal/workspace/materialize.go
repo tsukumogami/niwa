@@ -1278,6 +1278,11 @@ func emitReports(w io.Writer, reports []string) {
 // the inputs that contributed bytes: forwarded from ResolveEnvVars
 // when any keys are promoted, plus inline vars.
 func resolveClaudeEnvVars(ctx *MaterializeContext) (map[string]string, []SourceEntry, error) {
+	if ctx.ReviewEnv && ctx.InheritedEnv != nil {
+		// A worktree in a review instance is made after the stage took the
+		// model credential out of the instance, so it gets no name at all.
+		return nil, nil, nil
+	}
 	claudeEnv := ctx.Effective.Claude.Env
 	host := hostEnvLayer(ctx)
 	promote := claudeEnv.Promote

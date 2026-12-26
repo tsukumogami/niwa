@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/tsukumogami/niwa/internal/envformat"
+	"github.com/tsukumogami/niwa/internal/hostdir"
 )
 
 // GivenIn looks for the optional names niwa found no value for in the files it has
@@ -54,6 +55,10 @@ func (h *HookSecrets) GivenIn(workspaceRoot, path string) ([]string, error) {
 	extra, err := unrecorded(inst, state.ManagedFiles)
 	if err != nil {
 		return names, fmt.Errorf(LayerInstance+" could not be looked for: %w", withoutPath(err))
+	}
+	// A session niwa watch staged gets its model credential from here.
+	if home, err := os.UserHomeDir(); err == nil {
+		extra = append(extra, hostdir.WatchSettingsPath(home, workspaceRoot, filepath.Base(inst)))
 	}
 	var files []string
 	for _, mf := range state.ManagedFiles {

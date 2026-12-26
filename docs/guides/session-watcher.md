@@ -2878,7 +2878,8 @@ the checks a follow-up to a review goes through:
 
 - The core's review guard runs first, before the instance lock. A staged
   record with no session id holds the wake `no-session-id`, one with no
-  launch options digest or settings digest `invalid-record`, saved options
+  launch options digest, no settings digest or no list of what the session may
+  read `invalid-record`, saved options
   that don't match the record's launch options digest `options-drift`, and
   instance settings that don't match its settings digest `settings-drift`.
   These are retask's own refusal words. Each is one hold for the wait, not a
@@ -2906,8 +2907,8 @@ the checks a follow-up to a review goes through:
   `niwa watch` halted is refused `state-unknown`, and one whose job state
   doesn't read idle with its turn finished `review-working`. That includes a
   job state of `stopped`, which `niwa watch` doesn't continue either.
-- Just before the send, the review's settings are applied again under this
-  host's `watch_sandbox` setting and checked, as a continuation does.
+- Just before the send, the review's settings are applied again and checked, as
+  a continuation does. With `watch_sandbox` at `off` the review isn't woken.
 
 The wake changes nothing in the staged record except the settings digest,
 and that only when applying the settings again changed them. `niwa wake

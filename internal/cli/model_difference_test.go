@@ -208,7 +208,7 @@ func TestReviewFollowupNamesBothModels(t *testing.T) {
 	for _, jsonOut := range []bool{true, false} {
 		t.Run(map[bool]string{true: "json", false: "plain"}[jsonOut], func(t *testing.T) {
 			f := newFollowupFixture(t, false, func(f *watchContinueFixture, s *watchContinueSetup) {
-				launch := watchReviewLaunch(f.inst, watchContinueHandle, "p", "", false, watchLaunchEnv(f.root, watchContinueReapKey))
+				launch := testReviewLaunch(f.inst, watchContinueHandle, "p", "", false, testPlaces(f.inst, false), watchLaunchEnv(f.root, watchContinueReapKey))
 				s.Session.Respawn = withSavedModel(launch.Passthrough, want.StartedOn)
 			})
 			writeTestFile(t, sessionattach.TranscriptPath(f.home, f.inst, watchCharSessionID),

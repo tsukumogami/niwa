@@ -467,6 +467,14 @@ func removeInstanceReleases(root, dir string, r *Reporter) {
 	if err := reviewhead.Remove(home, root, filepath.Base(dir)); err != nil && r != nil {
 		r.Warn("could not remove the review-head record of %s: %v", filepath.Base(dir), err)
 	}
+	// The settings file a watched session was launched with can hold the model
+	// credential, so a caller with no reporter gets the warning too.
+	if err := hostdir.RemoveWatchSettings(home, root, filepath.Base(dir)); err != nil {
+		if r == nil {
+			r = NewWarningReporter(os.Stderr)
+		}
+		r.Warn("could not remove the settings file of the session in %s: %v", filepath.Base(dir), err)
+	}
 }
 
 // removeInstanceLedger removes the ledger niwa kept for the instance at dir

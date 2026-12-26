@@ -45,6 +45,11 @@ func TestLaunchOptionsDigestCanonicalForm(t *testing.T) {
 			t.Errorf("LaunchOptionsDigest(%q) = the base digest, want another", opts)
 		}
 	}
+	// A settings file's path is taken as it is, in either form.
+	path := mustLaunchDigest(t, []string{"--settings", "/h/one.json"})
+	if mustLaunchDigest(t, []string{"--settings=/h/one.json"}) != path || mustLaunchDigest(t, []string{"--settings", "/h/two.json"}) == path {
+		t.Error("a --settings path isn't digested by its text")
+	}
 	// A flag saved with an empty value isn't the flag saved with none.
 	if mustLaunchDigest(t, []string{"--verbose"}) == mustLaunchDigest(t, []string{"--verbose="}) {
 		t.Error("--verbose and --verbose= digest alike")
