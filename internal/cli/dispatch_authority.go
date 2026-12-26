@@ -472,6 +472,12 @@ func resolveDispatchAuthority(warn io.Writer, cwd, workspaceRoot, wsConfigPath s
 	placed := placedAct(records, act, caller.Key)
 	if len(passOn) > 0 {
 		if err := passOnCaller(placed); err != nil {
+			if !placed.Identified() {
+				// A record that can't be read may be the session's.
+				if _, unread := agentCaller(records, caller, act); unread != nil {
+					return nil, unread
+				}
+			}
 			return nil, err
 		}
 	}
@@ -505,22 +511,11 @@ func resolveDispatchAuthority(warn io.Writer, cwd, workspaceRoot, wsConfigPath s
 	// exists. With no --level it takes the dispatcher's when that is narrower.
 	if act.IsPerson() {
 		caller = caller.asPerson()
-	} else {
-		if caller, err = caller.asAgent(records, act); err != nil {
-			return nil, err
-		}
-		if !caller.RootAgent && caller.Var != "" {
-			// Only the session variable marks this caller, and a person's
-			// terminal may still have it from an earlier session.
-			records.hint = fmt.Sprintf(". The calling session comes from %s; without that variable the dispatch counts as a person's", caller.varName)
-		}
-		// Placing the caller may have read them too.
-		if err := records.storeUnread(); err != nil {
-			return nil, err
-		}
+	} else if caller, err = agentCaller(records, caller, act); err != nil {
+		return nil, err
 	}
 	auth.callerAgent = caller.RootAgent
-	grants := authcheck.GrantResolver{Root: workspaceRoot, Policy: policy}
+	grants := authcheck.GrantResolver{Root: workspaceRoot, Policy: policy, Session: records.lookup}
 	anchored, err := instanceCap(grants, records, parent, cwdInstance, cwdInInstance)
 	if err != nil {
 		return nil, err
@@ -532,11 +527,11 @@ func resolveDispatchAuthority(warn io.Writer, cwd, workspaceRoot, wsConfigPath s
 		return nil, authorityRefusal{err}
 	}
 	auth.modes = dispatcherModes(records, caller, auth.cap, anchored)
-	if !act.IsPerson() {
-		// Finding the modes is what looks for a Codex chat with no caller key.
-		if err := records.storeUnread(); err != nil {
-			return nil, err
-		}
+	// The first read may have been one that gives no error itself: the grant
+	// resolver's, or the one for the modes, which looks for a Codex chat with
+	// no caller key.
+	if err := records.storeUnread(); err != nil {
+		return nil, err
 	}
 	// With no dispatcher to cap it, the root share does: a dispatch with no
 	// parent session starts from it, as a watch-started session does.
@@ -1032,6 +1027,22 @@ func (c callerSession) asAgent(records *dispatchRecords, act attribution.Attribu
 		return c, nil
 	}
 	return c.atRootIn(records)
+}
+
+// agentCaller is caller as asAgent settles it, with an error when the records
+// that would tell which session it is can't be read.
+func agentCaller(records *dispatchRecords, caller callerSession, act attribution.Attribution) (callerSession, error) {
+	caller, err := caller.asAgent(records, act)
+	if err != nil {
+		return caller, err
+	}
+	if !caller.RootAgent && caller.Var != "" {
+		// Only the session variable marks this caller, and a person's
+		// terminal may still have it from an earlier session.
+		records.hint = fmt.Sprintf(". The calling session comes from %s; without that variable the dispatch counts as a person's", caller.varName)
+	}
+	// Placing the caller may have read them too.
+	return caller, records.storeUnread()
 }
 
 // agentAboveReason is why a caller with an agent among its ancestors, and no

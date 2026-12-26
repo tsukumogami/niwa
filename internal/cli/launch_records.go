@@ -32,7 +32,7 @@ const evidenceUnrecordablePlacement = "placement could not be recorded"
 // caller has one, or by dispatchPlace, which knows a keyless dispatched session
 // by its Claude Code session record. A person's act, and an agent neither
 // sees, stay as they are, and so does one whose session couldn't be looked up:
-// asAgent makes the same lookup and gives the error.
+// agentCaller makes the same lookup and gives the error, for --pass-on too.
 func placedAct(records *dispatchRecords, act attribution.Attribution, key string) attribution.Attribution {
 	switch {
 	case act.IsPerson() || act.Identified():

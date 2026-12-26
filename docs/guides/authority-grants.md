@@ -303,11 +303,13 @@ dispatcher is found the way the parent link is:
 #### When the dispatcher's record can't be read
 
 To find its dispatcher, a dispatch reads the workspace's session records
-(`.niwa/sessions/` under the workspace root) once, and goes by that one answer
-throughout: for the calling session, for the dispatch that made an instance,
-and for the links it records. While a refresh replaces `.niwa`, the read waits
-up to a second for it. The instance the dispatch runs in is found from the
-same configuration folder.
+(`.niwa/sessions/` under the workspace root) once, and decides by that one
+answer: for the calling session and the sessions above it, for the dispatch
+that made an instance, and for the links it records. After the launch it may
+read them once more, only to say whether the calling session can stop the new
+worker, since that needs the new session's own record. While a refresh replaces
+`.niwa`, the read waits up to a second for it. The instance the dispatch runs in
+is found from the same configuration folder.
 
 A record can't be read when its file can't be opened or parsed. One with
 fields this niwa doesn't know, from a later version, is read as usual. An
@@ -327,6 +329,10 @@ calling](#who-is-calling)):
   `--parent-from`; elsewhere at the workspace root a person's dispatch has no
   dispatcher and needs no record. An instance's own authority record limits a
   person's dispatch from inside it either way.
+
+A damaged record of a session further up, one that dispatched the calling
+session, neither ends the dispatch nor prints a warning: the calling session
+then counts with what its own authority record gives.
 
 #### Who is calling
 

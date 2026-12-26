@@ -3,6 +3,7 @@ package cli
 import (
 	"fmt"
 	"io"
+	"io/fs"
 	"path/filepath"
 	"slices"
 
@@ -17,7 +18,9 @@ var readDispatchRecords = workspace.ReadStoredSessions
 
 // dispatchRecords is the workspace's session records for one dispatch. They
 // are read once, at the first need, and every later step looks them up here,
-// so the whole dispatch goes by one and the same answer.
+// so everything the dispatch decides goes by one and the same answer. Only
+// warnUnlinkedWorker, after the launch, reads them again: it needs the new
+// session's own record.
 //
 // When what a step looks for isn't found and something couldn't be read, niwa
 // can't tell whether it is there. A detected agent session's dispatch then
@@ -134,6 +137,27 @@ func (r *dispatchRecords) record(sessionID string) (workspace.SessionMapping, bo
 		}
 	}
 	return workspace.SessionMapping{}, false, nil
+}
+
+// lookup is the session's own record for authcheck.GrantResolver, which has
+// its own answer for one it can't read, so this ends no dispatch and warns of
+// nothing.
+func (r *dispatchRecords) lookup(sessionID string) (workspace.SessionMapping, error) {
+	stored, err := r.readOnce()
+	if err != nil {
+		// Not wrapped: a missing folder isn't a missing record.
+		return workspace.SessionMapping{}, fmt.Errorf("reading the session records: %v", err)
+	}
+	for _, s := range stored {
+		if s.File != sessionID+".json" {
+			continue
+		}
+		if s.Unread != nil {
+			return workspace.SessionMapping{}, fmt.Errorf("reading %s: %v", r.path(s), s.Unread.Err)
+		}
+		return s.Mapping, nil
+	}
+	return workspace.SessionMapping{}, fmt.Errorf("session %s has no record: %w", sessionID, fs.ErrNotExist)
 }
 
 // keySession is callerplace.KeySession on these records.

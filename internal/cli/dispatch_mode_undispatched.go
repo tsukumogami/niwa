@@ -356,6 +356,10 @@ func modeCapRoots(root string) (roots []string, why string) {
 	return roots, ""
 }
 
+// listInstanceRootMappings is a variable so a test can take that workspace's
+// .niwa away between finding the instance and reading the records.
+var listInstanceRootMappings = workspace.ListSessionMappings
+
 // dispatchedTrace says what ties s to a dispatch, or what stopped niwa
 // looking, and "" when nothing does. For the dispatch's own workspace it goes
 // by records. For any other registered one a missing .niwa is a workspace
@@ -377,7 +381,7 @@ func dispatchedTrace(records *dispatchRecords, roots []string, s claudeRecord) s
 		_, recorded, err := workspace.ReadAuthorityRecord(found.Instance)
 		list := records.list
 		if !isOwn(found.WorkspaceRoot) {
-			list = func() ([]workspace.SessionMapping, error) { return workspace.ListSessionMappings(found.WorkspaceRoot) }
+			list = func() ([]workspace.SessionMapping, error) { return listInstanceRootMappings(found.WorkspaceRoot) }
 		}
 		mappings, mapErr := list()
 		_, mapped := dispatchMappingNaming(mappings, found.Instance)

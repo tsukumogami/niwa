@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"io"
 	"io/fs"
 	"os"
@@ -12,6 +13,7 @@ import (
 
 	"github.com/tsukumogami/niwa/internal/authority"
 	"github.com/tsukumogami/niwa/internal/callerplace"
+	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/lineage"
 	"github.com/tsukumogami/niwa/internal/workspace"
@@ -264,6 +266,9 @@ func TestDispatch_PersonAtTheRoot(t *testing.T) {
 	if rec, stderr := w.wantStarted(); strings.Contains(stderr, goesOn) || rec.ParentSessionSource != lineage.SourceNone {
 		t.Errorf("parent session source %q, printed:\n%s", rec.ParentSessionSource, stderr)
 	}
+	if w.reads != 0 {
+		t.Errorf("%d reads of the session records, want none", w.reads)
+	}
 }
 
 // TestDispatch_NoSessionRecords: a dispatch from a plain terminal at the
@@ -457,4 +462,221 @@ func TestDispatchedTrace_RecordsUnread(t *testing.T) {
 	records := &dispatchRecords{root: w.root, warn: io.Discard}
 	got := dispatchedTrace(records, []string{w.root}, claudeRecord{SessionID: chatSession, Cwd: w.root})
 	requireAll(t, got, workspace.SessionsDir(w.root), "can't be read")
+}
+
+// upperSession is the session whose dispatch made the calling session's.
+const upperSession = "b7b7b7b7-4444-4444-8444-b7b7b7b7b7b7"
+
+// underAnother records, by a link of source, that upperSession dispatched the
+// calling session. Its own dispatch holds close-issue, not merge-pr.
+func (w *recordsWorld) underAnother(source string) {
+	w.t.Helper()
+	upper := installedInstance(w.t, w.root, "test-ws-upper", "")
+	writeShowRecord(w.t, upper, showRecord(otherDispatchID, authority.Supervised, authority.LayerWorkspace, authority.CloseIssue))
+	checkMapping(w.t, w.root, upperSession, upper, workspace.MappingOriginDispatch, otherDispatchID)
+	writeEntry(w.t, w.root, otherDispatchID, "test-ws-upper", noLink, noLink)
+	writeEntry(w.t, w.root, parentDispatchID, "test-ws-caller", lineage.Link{ID: upperSession, Source: source}, noLink)
+}
+
+// refused runs a dispatch asking for grant, which has to be refused before
+// anything is created.
+func (w *recordsWorld) refused(grant string) {
+	w.t.Helper()
+	dispatchGrants = []string{grant}
+	_, _, err := runDispatchCmd(w.t, "do a thing")
+	if err == nil || w.f.provisionCalled != 0 {
+		w.t.Fatalf("err %v, provisioned %d; want %s refused", err, w.f.provisionCalled, grant)
+	}
+	requireAll(w.t, err.Error(), grant)
+}
+
+// TestDispatch_LooksUpTheSessionAboveInTheSameRead: the record of the session
+// that dispatched the calling one comes from the dispatch's one read too, also
+// when .niwa goes away right after it.
+func TestDispatch_LooksUpTheSessionAboveInTheSameRead(t *testing.T) {
+	for _, source := range []string{lineage.SourceHanded, lineage.SourceKeyed} {
+		for name, away := range map[string]bool{"the folder is there": false, "the folder goes away after the read": true} {
+			t.Run(source+"/"+name, func(t *testing.T) {
+				w := newRecordsWorld(t)
+				w.asSession()
+				w.underAnother(source)
+				if away {
+					w.after = func() { w.beforeProvision(w.takeAway()) }
+				}
+				w.refused("merge-pr")
+				if w.reads != 1 {
+					t.Errorf("%d reads of the session records, want 1", w.reads)
+				}
+			})
+		}
+	}
+}
+
+// TestDispatch_SessionAbovesRecordDamaged: a damaged record of the session that
+// dispatched the calling one doesn't end the dispatch, which goes by the
+// calling session's own record.
+func TestDispatch_SessionAbovesRecordDamaged(t *testing.T) {
+	start := func(t *testing.T) *recordsWorld {
+		w := newRecordsWorld(t)
+		w.asSession()
+		w.underAnother(lineage.SourceKeyed)
+		w.damage(upperSession)
+		return w
+	}
+	t.Run("what the record gives", func(t *testing.T) {
+		w := start(t)
+		dispatchGrants = []string{"merge-pr"}
+		if rec, stderr := w.wantStarted(); len(rec.Grant) != 1 || strings.Contains(stderr, goesOn) {
+			t.Errorf("grant %v, want merge-pr\n%s", rec.Grant, stderr)
+		}
+	})
+	t.Run("what it doesn't", func(t *testing.T) { start(t).refused("close-issue") })
+}
+
+// TestDispatch_PersonInADispatchedInstance: a person's dispatch that starts
+// from a dispatched instance looks up the session above it, and goes on with
+// one warning when the records can't be read.
+func TestDispatch_PersonInADispatchedInstance(t *testing.T) {
+	for name, enter := range map[string]func(t *testing.T, w *recordsWorld){
+		"in the instance": func(t *testing.T, w *recordsWorld) { chdir(t, w.own) },
+		"at the root, naming the instance": func(_ *testing.T, w *recordsWorld) {
+			dispatchParentFrom, dispatchParentFromSet = w.own, true
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := newRecordsWorld(t)
+			w.asPerson()
+			w.underAnother(lineage.SourceKeyed)
+			enter(t, w)
+			w.before = func() { w.beforeProvision(w.takeAway()) }
+			dispatchGrants = []string{"merge-pr"}
+			w.wantOneWarning(workspace.SessionsDir(w.root))
+		})
+	}
+}
+
+// keyless makes the caller the dispatched session without its caller key,
+// which Claude Code's own record still names.
+func (w *recordsWorld) keyless() {
+	w.asSession()
+	w.t.Setenv("NIWA_CALLER_KEY", "")
+}
+
+// unnamed makes the caller an agent session whose key no record matches.
+func (w *recordsWorld) unnamed() {
+	w.asSession()
+	w.t.Setenv("NIWA_CALLER_KEY", otherTestKey)
+}
+
+// TestDispatch_SessionNotFoundWithADamagedRecord: a session's dispatch ends
+// when its own record is damaged, and when no record matches its key and one
+// is damaged. Asking for the pass-on right gives the same error.
+func TestDispatch_SessionNotFoundWithADamagedRecord(t *testing.T) {
+	for name, tc := range map[string]struct {
+		become  func(w *recordsWorld)
+		damaged string
+	}{
+		"no caller key":                 {(*recordsWorld).keyless, callerSessionID},
+		"a caller key matching nothing": {(*recordsWorld).unnamed, storeSession},
+	} {
+		for ask, passOn := range map[string][]string{"": nil, ", asking for the pass-on right": {"merge-pr"}} {
+			t.Run(name+ask, func(t *testing.T) {
+				w := newRecordsWorld(t)
+				tc.become(w)
+				w.damage(tc.damaged)
+				dispatchPassOn = passOn
+				w.wantEnded(w.record(tc.damaged))
+			})
+		}
+	}
+}
+
+// TestDispatch_PassOnRightAskedByASession: a session the records name is told
+// that only a person gives the right, and one that no record names, with every
+// record readable, that niwa can't match it.
+func TestDispatch_PassOnRightAskedByASession(t *testing.T) {
+	for name, tc := range map[string]struct {
+		become func(w *recordsWorld)
+		want   string
+	}{
+		"named":     {(*recordsWorld).asSession, clidoc.ReasonPersonOnly},
+		"not named": {(*recordsWorld).unnamed, clidoc.ReasonCallerUnplaced},
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := newRecordsWorld(t)
+			tc.become(w)
+			if tc.want == clidoc.ReasonPersonOnly {
+				w.damage(storeSession)
+			}
+			dispatchPassOn = []string{"merge-pr"}
+			w.wantEnded(tc.want)
+		})
+	}
+}
+
+// TestDispatchedTrace_AnotherWorkspacesFolderAway: a missing .niwa is an error
+// for the workspace whose instance the session runs in, and no records for any
+// other registered one.
+func TestDispatchedTrace_AnotherWorkspacesFolderAway(t *testing.T) {
+	setUp := func(t *testing.T) (w, other *recordsWorld, records *dispatchRecords) {
+		w = newRecordsWorld(t)
+		other = &recordsWorld{t: t, root: setupDispatchWorkspace(t)}
+		return w, other, &dispatchRecords{root: w.root, warn: io.Discard}
+	}
+	for name, tc := range map[string]struct {
+		away bool
+		want string
+	}{
+		"its instance, the folder there": {false, ""},
+		"its instance, the folder away":  {true, "it runs in an instance niwa dispatch made"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			w, other, records := setUp(t)
+			inst := installedInstance(t, other.root, "test-ws-made", "")
+			prev := listInstanceRootMappings
+			t.Cleanup(func() { listInstanceRootMappings = prev })
+			listInstanceRootMappings = func(root string) ([]workspace.SessionMapping, error) {
+				if tc.away {
+					defer other.takeAway()()
+				}
+				return prev(root)
+			}
+			if got := dispatchedTrace(records, []string{w.root}, claudeRecord{SessionID: chatSession, Cwd: inst}); got != tc.want {
+				t.Errorf("trace %q, want %q", got, tc.want)
+			}
+		})
+	}
+	t.Run("only registered, the folder away", func(t *testing.T) {
+		w, other, records := setUp(t)
+		other.takeAway()
+		if got := dispatchedTrace(records, []string{w.root, other.root}, claudeRecord{SessionID: chatSession, Cwd: w.root}); got != "" {
+			t.Errorf("trace %q, want none", got)
+		}
+	})
+}
+
+// TestDispatchRecords_Lookup: only a session without a record file reads as
+// having none. A damaged file and a missing folder are other errors.
+func TestDispatchRecords_Lookup(t *testing.T) {
+	w := newRecordsWorld(t)
+	w.damage(storeSession)
+	records := &dispatchRecords{root: w.root, warn: io.Discard}
+	if m, err := records.lookup(callerSessionID); err != nil || m.SessionID != callerSessionID {
+		t.Errorf("a readable record: session %q, err %v", m.SessionID, err)
+	}
+	if _, err := records.lookup(upperSession); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("no record: err %v, want fs.ErrNotExist", err)
+	}
+	if _, err := records.lookup(storeSession); err == nil || errors.Is(err, fs.ErrNotExist) || !strings.Contains(err.Error(), w.record(storeSession)) {
+		t.Errorf("a damaged record: err %v, want another error naming the file", err)
+	}
+	if w.reads != 1 {
+		t.Errorf("%d reads of the session records, want 1", w.reads)
+	}
+
+	w.takeAway()
+	records = &dispatchRecords{root: w.root, warn: io.Discard}
+	if _, err := records.lookup(callerSessionID); err == nil || errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("no folder: err %v, want an error other than fs.ErrNotExist", err)
+	}
 }
