@@ -636,8 +636,10 @@ read, that refresh stops them before this check, with or without
 plaintext values. Moving the values to `vault://` references doesn't help
 there, and neither does `--allow-plaintext-secrets`. When the marker only
 lacks an owner or a repository, the refresh of a GitHub source warns and
-goes on. Then a config without plaintext values goes on too. Moving the
-values helps, and `niwa apply` and `niwa create` take
+goes on. Then a config without plaintext values goes on too. Otherwise,
+move the values in the workspace's own `.niwa/workspace.toml`, then run
+the command again. Make the same change in the config's source, because a
+later refresh replaces that file. `niwa apply` and `niwa create` also take
 `--allow-plaintext-secrets` for one run. For any other source the refresh
 stops there too, and neither moving the values nor the flag helps.
 
@@ -662,9 +664,11 @@ goes by all of the folder's git remotes. It counts `https://`, `http://`,
 
 Reset checks a git checkout before converting it. A second remote on
 github.com therefore stops it too, even when `origin` is somewhere else.
-To go on, move the values to `vault://` references. If `origin` is
-somewhere else, removing the github.com remotes from the config folder
-works too.
+To go on, move the values to `vault://` references in the workspace's own
+`.niwa/workspace.toml`, then run the reset again. Make the same change in
+the config's source, because a later refresh replaces that file. If
+`origin` is somewhere else, removing the github.com remotes from the
+config folder works too.
 
 ### `--allow-plaintext-secrets`
 
