@@ -282,7 +282,7 @@ func (f *JobDirFinisher) judge(ctx context.Context, s ClaudeSessionRow, dir stri
 //     included, under its recorded id or the running one ctx names
 //     (WithContinuedRemovalSession);
 //   - no other session record of the workspace could name it;
-//   - no process works in it or holds a file in it open.
+//   - no process works in it or holds a file in it open (jobDirInUse).
 func (f *JobDirFinisher) proof(ctx context.Context, s ClaudeSessionRow, dir string) *JobDirKeptError {
 	name := filepath.Base(dir)
 	if _, err := jobstate.ReadChecked(filepath.Dir(dir), s.SessionID, os.Getuid()); err != nil && !errors.Is(err, fs.ErrNotExist) {
@@ -323,16 +323,12 @@ func (f *JobDirFinisher) proof(ctx context.Context, s ClaudeSessionRow, dir stri
 		}
 	}
 
-	procs := ListProcessesFunc(ctx, f.Policy.Env)
-	if procs == nil || procs.Err != nil {
-		reason := "the running processes could not be listed, so whether one uses it is unknown"
-		if procs != nil {
-			reason += ": " + procs.Err.Error()
-		}
-		return f.unread(s, dir, reason)
+	var helpers []removal.PidRecord
+	if f.Unit.InstancePath != "" {
+		helpers = readHelpers(f.WorkspaceRoot, f.Unit.InstancePath)
 	}
-	if in := procs.Within(dir); len(in) > 0 {
-		return f.kept(s, dir, fmt.Sprintf("process %d works in it or holds a file in it open", in[0].PID), clidoc.AnswerHeld)
+	if why := jobDirInUse(ListProcessesFunc(ctx, f.Policy.Env), helpers, dir); why.Reason != "" {
+		return f.kept(s, dir, why.text(), why.Answer)
 	}
 	return nil
 }

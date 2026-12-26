@@ -464,6 +464,11 @@ func removeOwningSessionsListed(ctx context.Context, reporter *workspace.Reporte
 			}
 			reporter.Log("removed the job directory Claude Code left of session %s", row.ID)
 		}
+		if removal.VetInUse(err) {
+			// A process came to use the job directory after the vet before
+			// the first removal. It may still need the instance as well.
+			return keptRunning, settle, fmt.Errorf("Claude session %s was kept: %w", row.ID, err)
+		}
 		if err != nil {
 			reporter.Warn("could not remove Claude session %s: %s; niwa cleanup %s retries the removal", row.ID, removal.ScrubEvidence(removalpass.FirstLine(out, err), 400), row.ID)
 			continue

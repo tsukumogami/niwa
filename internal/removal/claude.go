@@ -190,6 +190,9 @@ type VetError struct {
 	// check that couldn't run (VetClass), and the way out is to run the
 	// command again.
 	unreadable bool
+	// inUse is set when a process uses the job directory, or whether one does
+	// couldn't be told (VetInUse).
+	inUse bool
 }
 
 func (e *VetError) Error() string { return e.Reason }
@@ -202,6 +205,19 @@ func VetRemedy(err error) string {
 		return ve.Remedy
 	}
 	return ""
+}
+
+// VetInUseError is the vet's refusal of the job directory at dir because of
+// the running processes, for reason, with remedy as its way out. unread is
+// set when they couldn't be listed, which is a check that couldn't run.
+func VetInUseError(dir, reason, remedy string, unread bool) error {
+	return &VetError{Path: dir, Reason: vetReason(dir, "%s: %s", dir, reason), Remedy: remedy, unreadable: unread, inUse: true}
+}
+
+// VetInUse reports whether err is a VetInUseError.
+func VetInUse(err error) bool {
+	var ve *VetError
+	return errors.As(err, &ve) && ve.inUse
 }
 
 // VetClass says what kind of keep a failed job-directory vet is: a check that

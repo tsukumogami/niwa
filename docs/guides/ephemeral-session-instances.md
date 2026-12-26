@@ -1730,6 +1730,20 @@ run the command again. `niwa destroy --force` and `niwa cleanup
 `--json` document and the removal record. `niwa destroy --keep-session` leaves
 the session and its job directory alone, so it doesn't judge the directory.
 
+**A process that still uses a job directory.** A background process a session
+started can outlive it, a test run that writes to the session's job directory,
+say. While a process works in that directory or holds a file in it open, `niwa
+destroy`, `niwa cleanup` and the reap keep the session, its job directory, the
+instance and the records. The reason names the process number and the directory.
+Wait for the process to end, or end it, then run the command again; a later reap
+goes on by itself. `--force` and `--discard-unpushed` don't skip this, because
+the process could still write while the directory is being deleted. niwa looks
+when it judges the session and again right before `claude rm`, each time once and
+without waiting. When the running processes can't be listed, the session stays
+too, and the reason says so. A [helper](#niwa-helper) registered for the
+instance keeps nothing here either, and a process niwa isn't allowed to read
+isn't seen. `niwa reap --verdict-only` gives the same answer as the reap.
+
 Three cases keep everything without any unpushed work:
 
 - A linked worktree whose clone is in another of the directories being removed
@@ -3696,9 +3710,10 @@ stops and removes the job it just launched (once the listing confirms the
 captured short id is that job's), puts the mapping back, leaves the launch
 record under the recorded id and exits non-zero, so the session can be
 resumed again; a refusal names whatever it couldn't put back. A job whose job
-directory holds unsaved work, or can't be checked for it, is stopped and left
-in place instead, and the refusal is `copy-kept`: resume makes the same check
-of that directory as retask makes of a copy's (below). A hold that
+directory holds unsaved work, is still used by a process, or can't be checked
+for either, is stopped and left in place instead, and the refusal is
+`copy-kept`: resume makes the same checks of that directory as retask makes of a
+copy's (below). A hold that
 can't move only warns. A resume with a prompt also
 sets `NIWA_RESUMED_FROM` to the recorded id, so the session can read the
 resume's ledger entry before the move; the session-state section of the
@@ -4078,6 +4093,14 @@ that ended by itself right after the wake: niwa can't tell whether its process
 has finished writing. A copy retask leaves before it could judge the directory
 is `copy-left`, and the error says to look there first.
 
+A process that works in the copy's job directory, or holds a file in it open,
+keeps the copy as `copy-kept`. The error names the process number and the
+directory: wait for the process, or end it, before a person removes the copy. So
+does a listing of the running processes that fails. This is about the copy
+only. Retask never removes the worker's own job directory, so a process that
+works there doesn't keep `niwa retask` from waking the worker, and it doesn't
+keep `niwa resume` from bringing a session back.
+
 `claude rm` can report success and still leave the job directory. Once Claude
 Code no longer lists the copy, retask counts it as removed, and the error names
 the directory for you to delete by hand: Claude Code has no entry left to remove
@@ -4437,7 +4460,7 @@ so a script can act on them.
 | `settle-timeout` | The listing still showed a process, the job state didn't read `done` or `stopped`, or the worker's own process hadn't exited, within the bound, so retask didn't wake the worker. | Retry `niwa retask`. |
 | `copy-started` | Claude Code started a copy instead of continuing the session; retask removed the copy, and the worker itself is left stopped. | `niwa retask <target> <prompt>` wakes it in place; if copies keep starting, use the escape below. |
 | `copy-left` | A copy started and retask couldn't remove it; the error says why and prints the copy's short id. No niwa command reaches a copy, which has no session record. | A person stops and removes the copy in Claude Code, then retries. |
-| `copy-kept` | A copy started, and retask stopped it and left it in place, because its job directory, which the removal would delete, holds unsaved work or couldn't be checked for it. The error names the copy's short id, the directory and what is in it. The worker itself is left stopped. | Commit and push the work, or copy it elsewhere. Then a person removes the copy in Claude Code, and the next `niwa retask` wakes the worker in place. |
+| `copy-kept` | A copy started, and retask stopped it and left it in place, because its job directory, which the removal would delete, holds unsaved work, is still used by a process or couldn't be checked for either. The error names the copy's short id, the directory and what is in it, or the process. The worker itself is left stopped. | Wait for a named process to end, or end it. Commit and push the work, or copy it elsewhere. Then a person removes the copy in Claude Code, and the next `niwa retask` wakes the worker in place. |
 | `wake-unconfirmed` | The wake ran but the listing never showed the same session running. | Check `niwa sessions <target> --last-message`. |
 | `woke-with-drift` | The wake continued the same session, but the options Claude Code saved for it afterwards differ from the launch record in the permission mode, settings or plugin directories; retask stopped it again. | Dispatch again. |
 

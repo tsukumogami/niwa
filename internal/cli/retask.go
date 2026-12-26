@@ -2338,6 +2338,9 @@ func (r *retaskRun) removeCopy(cp removalpass.ClaudeSessionRow, before map[strin
 			return false, copyVetRefused(err.Error()), nil
 		}
 		if out, err := removalpass.RemoveClaudeSessionFunc(removalpass.WithRemovalSession(r.ctx, cp.SessionID), cp.ID); err != nil {
+			if kept := inUseSession(r.ctx, cp.ID, err); kept != nil {
+				return keep(kept)
+			}
 			dirLeft = removedDirLeft(cp.ID, err)
 			// The vet's failure, which made no call, names the path; a call
 			// that failed gives Claude Code's message.
