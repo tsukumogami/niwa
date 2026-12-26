@@ -300,6 +300,34 @@ dispatcher is found the way the parent link is:
   dispatcher, and the workspace's root share limits it (see [Sessions with
   no parent](#sessions-with-no-parent-the-root-share)).
 
+#### When the dispatcher's record can't be read
+
+To find its dispatcher, a dispatch reads the workspace's session records
+(`.niwa/sessions/` under the workspace root) once, and goes by that one answer
+throughout: for the calling session, for the dispatch that made an instance,
+and for the links it records. While a refresh replaces `.niwa`, the read waits
+up to a second for it. The instance the dispatch runs in is found from the
+same configuration folder.
+
+A record can't be read when its file can't be opened or parsed. One with
+fields this niwa doesn't know, from a later version, is read as usual. An
+unreadable record matters only when it's the one the dispatch looks for, or
+when that one isn't found and the unreadable one may be it. What happens then
+depends on whose act the dispatch is (see [Who is
+calling](#who-is-calling)):
+
+- An agent session's dispatch ends with an error that names the file, or the
+  sessions folder when none of the records can be read. Nothing is created or
+  launched. Repair the file, or wait until the folder is back, and run the
+  dispatch again. When only `CLAUDE_CODE_SESSION_ID` marks the caller, which can
+  be left over in a person's terminal, the error says so: without that variable
+  the dispatch counts as a person's.
+- A person's dispatch goes on without the record, with one warning that names
+  the file or the folder. This comes up inside an instance, or with
+  `--parent-from`; elsewhere at the workspace root a person's dispatch has no
+  dispatcher and needs no record. An instance's own authority record limits a
+  person's dispatch from inside it either way.
+
 #### Who is calling
 
 The ancestor walk and the caller key below are niwa's one test of who is
@@ -571,8 +599,9 @@ directory at a pre-key sibling's. So a worker that unsets its key, sets a
 wrong one or sheds every agent variable under an agent ancestor borrows
 nothing from the instance it runs in, and a session dispatched before
 caller keys holds none until it's restarted under this niwa by dispatching
-it again. When the workspace's session mappings can't be listed, niwa can't
-tell whether a dispatch made the instance, so it holds none there either.
+it again. When the workspace's session records can't be read, an agent
+session's dispatch ends (see [When the dispatcher's record can't be
+read](#when-the-dispatchers-record-cant-be-read)).
 Only a person takes an instance's cap without a key: a
 process with no agent variable and no agent among its ancestors takes the
 cap of the instance it runs in, or none in an instance no dispatch made.
