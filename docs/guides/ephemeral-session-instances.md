@@ -1090,8 +1090,10 @@ can't be copied (over the size cap, or an alternate that can't be resolved)
 is a could-not-check item, never a removable instance. See
 `program-results.md` for the document.
 
-One `niwa reap --verdict-only` run asks GitHub about a branch once, however
-many instances hold it, and sends at most 300 requests. It stops asking at that
+One `niwa reap --verdict-only` run asks GitHub about a branch once, and about a
+branch's commit once when nothing else shows the commit is safe (see
+[What niwa finds without a release](release-by-proof.md#what-niwa-finds-without-a-release)),
+however many instances hold it, and sends at most 300 requests. It stops asking at that
 limit, and at the first answer that is a rate limit or refuses the login. The
 output then ends with why the run stopped and the names of the instances with a
 branch it didn't look up. Such an instance is normally kept, with a `forge`
