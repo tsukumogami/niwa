@@ -1,0 +1,150 @@
+package removal
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+// madeUpLogin stands in every login these tests store. No output may hold it.
+const madeUpLogin = "made-up-login"
+
+func (f fixture) checkStoredLogins() error {
+	return CheckStoredLogins(context.Background(), f.instance, f.home, os.Getenv("PATH"))
+}
+
+// refusedFor checks that err names every part and holds no login.
+func refusedFor(t *testing.T, err error, parts ...string) {
+	t.Helper()
+	if err == nil {
+		t.Fatal("the instance passes, want a refusal")
+	}
+	for _, p := range parts {
+		if !strings.Contains(err.Error(), p) {
+			t.Errorf("%q isn't in: %v", p, err)
+		}
+	}
+	if strings.Contains(err.Error(), madeUpLogin) {
+		t.Errorf("the refusal holds the login: %v", err)
+	}
+}
+
+// Every setting that can hold a login is refused, by its repository and key.
+func TestCheckStoredLogins_Keys(t *testing.T) {
+	const web = "https://" + madeUpLogin + "@host.example/"
+	const pair = "https://user:" + madeUpLogin + "@host.example/"
+	for _, c := range []struct{ name, key, value, shown string }{
+		{"a user name with a password", "remote.origin.url", pair, "remote.origin.url"},
+		{"a token alone", "remote.origin.url", web, "remote.origin.url"},
+		{"a password with an @ and a space", "remote.origin.url", "https://user:x@y " + madeUpLogin + "@host.example/", "remote.origin.url"},
+		{"a scheme in capitals", "remote.origin.url", "HTTPS://" + madeUpLogin + "@host.example/", "remote.origin.url"},
+		{"a password for ssh", "remote.origin.url", "ssh://user:" + madeUpLogin + "@host.example/a", "remote.origin.url"},
+		{"a push address", "remote.origin.pushurl", pair, "remote.origin.pushurl"},
+		{"a submodule's address", "submodule.lib.url", pair, "submodule.lib.url"},
+		{"a proxy", "http.proxy", "http://user:" + madeUpLogin + "@proxy.example:80", "http.proxy"},
+		{"a proxy without a scheme", "http.proxy", "user:" + madeUpLogin + "@proxy.example:80", "http.proxy"},
+		{"one address's proxy", "http.https://host.example/.proxy", "http://" + madeUpLogin + "@proxy.example:80", "http.https://host.example/.proxy"},
+		{"a remote's proxy", "remote.origin.proxy", "http://" + madeUpLogin + "@proxy.example:80", "remote.origin.proxy"},
+		{"a replaced address", "url.https://host.example/.insteadOf", pair, "url.https://host.example/.insteadof"},
+		{"a replaced push address", "url.https://host.example/.pushInsteadOf", pair, "url.https://host.example/.pushinsteadof"},
+		{"a login in the key", "url." + pair + ".insteadOf", "https://host.example/", "url.https://host.example/.insteadof"},
+		{"a token in the key", "url." + web + ".pushInsteadOf", "https://host.example/", "url.https://host.example/.pushinsteadof"},
+		{"an extra header", "http.extraHeader", "X-Key: " + madeUpLogin, "http.extraheader"},
+		{"one address's extra header", "http." + web + ".extraHeader", "X-Key: " + madeUpLogin, "http.https://host.example/.extraheader"},
+		{"a password in another http key", "http." + pair + ".sslVerify", "true", "http.https://host.example/.sslverify"},
+		{"a password in a credential key", "credential." + pair + ".useHttpPath", "true", "credential.https://host.example/.usehttppath"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			f := newFixture(t)
+			gitRun(t, f.clone, "config", c.key, c.value)
+			refusedFor(t, f.checkStoredLogins(), "tools/app", `"`+c.shown+`"`)
+		})
+	}
+}
+
+// The check reads every file git reads for a repository in the instance.
+func TestCheckStoredLogins_Files(t *testing.T) {
+	const pair = "https://user:" + madeUpLogin + "@host.example/"
+	for name, c := range map[string]struct {
+		store func(t *testing.T, f fixture)
+		repo  string
+	}{
+		"an included file": {func(t *testing.T, f fixture) {
+			gitRun(t, f.clone, "config", "--file", filepath.Join(f.clone, ".git", "more"), "remote.origin.url", pair)
+			gitRun(t, f.clone, "config", "include.path", "more")
+		}, "tools/app"},
+		"the worktree configuration": {func(t *testing.T, f fixture) {
+			gitRun(t, f.clone, "config", "extensions.worktreeConfig", "true")
+			gitRun(t, f.clone, "config", "--worktree", "http.extraHeader", "X-Key: "+madeUpLogin)
+		}, "tools/app"},
+		"a linked worktree's configuration": {func(t *testing.T, f fixture) {
+			tree := filepath.Join(f.instance, "tree")
+			gitRun(t, f.clone, "worktree", "add", "-q", tree)
+			gitRun(t, f.clone, "config", "extensions.worktreeConfig", "true")
+			gitRun(t, tree, "config", "--worktree", "http.extraHeader", "X-Key: "+madeUpLogin)
+		}, "tree"},
+		"a submodule": {func(t *testing.T, f fixture) {
+			module := filepath.Join(f.clone, ".git", "modules", "lib")
+			gitRun(t, f.instance, "init", "-q", "--bare", module)
+			gitRun(t, module, "config", "remote.origin.url", pair)
+		}, "tools/app/.git/modules/lib"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t)
+			c.store(t, f)
+			refusedFor(t, f.checkStoredLogins(), c.repo+" ")
+		})
+	}
+}
+
+// Addresses without a login pass, and so does what only the person's own
+// configuration holds.
+func TestCheckStoredLogins_OrdinaryClonePasses(t *testing.T) {
+	f := newFixture(t)
+	if err := os.WriteFile(filepath.Join(f.home, ".gitconfig"), []byte("[http]\n\textraHeader = X-Key: "+madeUpLogin+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, kv := range [][2]string{
+		{"remote.web.url", "https://host.example/owner/repo"},
+		{"remote.at.url", "https://host.example/owner/repo@v1"},
+		{"remote.short.url", "git@host.example:owner/repo"},
+		{"remote.ssh.url", "ssh://git@host.example/owner/repo"},
+		{"url.ssh://git@host.example/.insteadOf", "https://host.example/"},
+		{"credential.https://name@host.example.useHttpPath", "true"},
+		{"http.https://name@host.example/.sslVerify", "true"},
+		{"http.proxy", "proxy.example:80"},
+		{"http.extraHeader", ""},
+	} {
+		gitRun(t, f.clone, "config", kv[0], kv[1])
+	}
+	if err := f.checkStoredLogins(); err != nil {
+		t.Errorf("an ordinary clone is refused: %v", err)
+	}
+}
+
+// What can't be read is refused, without the text of the file.
+func TestCheckStoredLogins_Unreadable(t *testing.T) {
+	t.Run("a configuration git can't read", func(t *testing.T) {
+		f := newFixture(t)
+		if err := os.WriteFile(filepath.Join(f.clone, ".git", "config"), []byte("[remote "+madeUpLogin), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		refusedFor(t, f.checkStoredLogins(), "tools/app", "can't be read")
+	})
+	t.Run("a git directory outside the instance", func(t *testing.T) {
+		f := newFixture(t)
+		if err := os.Rename(filepath.Join(f.clone, ".git"), filepath.Join(f.root, "elsewhere")); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(filepath.Join(f.root, "elsewhere"), filepath.Join(f.clone, ".git")); err != nil {
+			t.Fatal(err)
+		}
+		refusedFor(t, f.checkStoredLogins(), "tools/app/.git", "can't be read")
+	})
+	t.Run("no git", func(t *testing.T) {
+		f := newFixture(t)
+		refusedFor(t, CheckStoredLogins(context.Background(), f.instance, f.home, t.TempDir()), "can't be read")
+	})
+}
