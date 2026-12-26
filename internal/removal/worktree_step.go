@@ -76,9 +76,9 @@ func (e *Env) WorktreeStatus(ctx context.Context, w Worktree) ([]string, error) 
 	if err != nil {
 		return nil, err
 	}
-	out, warn, err := runWarn(cmd)
+	out, warn, err := runWarn(ctx, cmd)
 	if err != nil {
-		return nil, fmt.Errorf("reading status: %v", err)
+		return nil, stepErr("reading status", err)
 	}
 	if warn != "" {
 		return nil, fmt.Errorf("the status read reported a problem: %s", warn)

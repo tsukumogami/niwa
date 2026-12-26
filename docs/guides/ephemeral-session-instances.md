@@ -1102,8 +1102,9 @@ and in none of them does the missing lookup let an instance go:
   another branch on the remote holds its commits and GitHub had already
   answered for that one. The instance has no `forge` check for the branch, and
   prints as `reap` when nothing else keeps it, though it's named at the end.
-- The instance's own 30 seconds ran out. It prints as `not reached:` with what
-  ran out of time, and without its checks. It counts as kept.
+- The instance's own 30 seconds ran out. It prints as `not finished:` with what
+  ran out of time and how long it had, and without its checks. It counts as
+  kept.
 - Another check reports the commits. A commit checked out without a branch (a
   detached HEAD) is kept by a `scan` check answered `held`, whose text says the
   pull request wasn't checked. When niwa can't safely count a branch's commits, a

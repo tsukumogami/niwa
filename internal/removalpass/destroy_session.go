@@ -272,7 +272,7 @@ func (cc *ClaudeCalls) Vet(ctx context.Context, sessionID, rmID string) error {
 	if cc.JobsErr != nil {
 		return cc.JobsErr
 	}
-	ctx, cancel := context.WithTimeout(ctx, ClaudeVetTimeout)
+	ctx, cancel := removal.WithLimit(ctx, ClaudeVetTimeout, removal.LimitStep)
 	defer cancel()
 	return removal.VetJobDir(ctx, cc.JobsRoot, cc.Home, sessionID, rmID)
 }

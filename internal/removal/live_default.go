@@ -50,13 +50,13 @@ func (e *Env) LiveDefault(ctx context.Context, url, recorded string) (name, tip 
 	if recorded != "" {
 		args = append(args, "refs/heads/"+recorded)
 	}
-	ctx, cancel := context.WithTimeout(ctx, networkTimeout)
+	ctx, cancel := withLimit(ctx, networkTimeout)
 	defer cancel()
 	cmd, err := e.gitCommand(ctx, repoDirs{GitDir: filepath.Join(dir, noRepository)}, callOpts{dir: dir, config: e.networkConfig()}, args...)
 	if err != nil {
 		return "", "", err
 	}
-	out, err := run(cmd)
+	out, err := run(ctx, cmd)
 	if err != nil {
 		return "", "", err
 	}

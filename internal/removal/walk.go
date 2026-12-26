@@ -364,7 +364,7 @@ func (w *walker) walkRoot(rootDir string, dev uint64) {
 		return nil
 	})
 	if err != nil {
-		w.f.errs = append(w.f.errs, Check{Class: KeepCouldNotCheck, Evidence: fmt.Sprintf("the walk stopped: %v", err)})
+		w.f.errs = append(w.f.errs, Check{Class: KeepCouldNotCheck, Evidence: stoppedText(w.ctx, "the walk", err)})
 	}
 }
 

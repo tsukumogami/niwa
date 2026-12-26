@@ -670,7 +670,7 @@ func checkOutside(ctx context.Context, u Unit, p Policy, s *evalState) []Check {
 	})
 	var keeps []Check
 	if err != nil {
-		keeps = append(keeps, Check{Class: KeepCouldNotCheck, Evidence: fmt.Sprintf("the walk outside the repositories stopped: %v", err)})
+		keeps = append(keeps, Check{Class: KeepCouldNotCheck, Evidence: stoppedText(ctx, "the walk outside the repositories", err)})
 	}
 	keeps = append(keeps, unreadable...)
 	// A managed-files record the rule couldn't read keeps the unit here,
@@ -822,7 +822,7 @@ func checkJobDir(ctx context.Context, u Unit, p Policy, pats []string, s *evalSt
 	})
 	var keeps []Check
 	if walkErr != nil {
-		keeps = append(keeps, Check{Paths: []string{jobPrefix}, Class: KeepCouldNotCheck, Evidence: fmt.Sprintf("the job directory walk stopped: %v", walkErr)})
+		keeps = append(keeps, Check{Paths: []string{jobPrefix}, Class: KeepCouldNotCheck, Evidence: stoppedText(ctx, "the job directory walk", walkErr)})
 	}
 	for _, msg := range unreadable {
 		name, _, _ := strings.Cut(msg, ": ")

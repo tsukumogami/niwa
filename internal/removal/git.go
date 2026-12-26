@@ -24,8 +24,9 @@ import (
 // it fire without waiting ten seconds.
 var configReadTimeout = 10 * time.Second
 
-// networkTimeout bounds one network call.
-const networkTimeout = 10 * time.Second
+// networkTimeout bounds one network call. A variable so a test can watch it
+// fire without waiting ten seconds.
+var networkTimeout = 10 * time.Second
 
 // killWait is how long a killed git process group gets to exit before its
 // pipes are closed underneath it.
@@ -219,13 +220,13 @@ func (e *Env) readGitVersion(ctx context.Context) gitVersion {
 	if err != nil {
 		return gitVersion{}
 	}
-	ctx, cancel := context.WithTimeout(ctx, versionReadTimeout)
+	ctx, cancel := withLimit(ctx, versionReadTimeout)
 	defer cancel()
 	cmd, err := e.gitCommand(ctx, repoDirs{GitDir: filepath.Join(dir, noRepository)}, callOpts{dir: dir}, "version")
 	if err != nil {
 		return gitVersion{}
 	}
-	out, err := run(cmd)
+	out, err := run(ctx, cmd)
 	if err != nil {
 		return gitVersion{}
 	}
@@ -697,7 +698,7 @@ func (e *Env) ScanFetch(ctx context.Context, dir, remote string, ids []string) (
 	if err != nil {
 		return "", err
 	}
-	st := e.seededStore(ctx, "store-", []fetchPart{{url: url, wants: ids}}, false)
+	st, dropped := e.seededStore(ctx, "store-", []fetchPart{{url: url, wants: ids}}, false)
 	if st == nil {
 		st, err = e.newStore()
 		if err != nil {
@@ -705,7 +706,7 @@ func (e *Env) ScanFetch(ctx context.Context, dir, remote string, ids []string) (
 		}
 		if err := st.fetch(ctx, url, ids); err != nil {
 			st.remove()
-			return "", fmt.Errorf("fetching from %s: %v", remote, err)
+			return "", dropped.noted(0, stepErr("fetching from "+remote, err))
 		}
 	}
 	types, err := st.objectTypes(ctx, ids)
@@ -838,13 +839,17 @@ func (e *Env) scratchDir(name string) (string, error) {
 	return e.Scratch.Use(name)
 }
 
-// run runs cmd and returns its standard output, or an error carrying git's
-// refusal line from standard error (see failureLine).
-func run(cmd *exec.Cmd) ([]byte, error) {
+// run runs cmd, which ctx bounds, and returns its standard output, or an error
+// carrying git's refusal line from standard error (see failureLine). One that
+// ctx's deadline ended says so instead (cutOff).
+func run(ctx context.Context, cmd *exec.Cmd) ([]byte, error) {
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
 	if err := cmd.Run(); err != nil {
+		if c := cutOff(ctx, err); c != nil {
+			return nil, c
+		}
 		msg := failureLine(stderr.String())
 		if msg == "" {
 			msg = err.Error()
@@ -868,11 +873,14 @@ func (e *callError) Error() string { return e.msg }
 // runWarn runs cmd like run, and also returns the last line git wrote to
 // standard error when it exited 0: a warning such as a broken ref that git
 // skipped, which a caller keeps on rather than reads past.
-func runWarn(cmd *exec.Cmd) ([]byte, string, error) {
+func runWarn(ctx context.Context, cmd *exec.Cmd) ([]byte, string, error) {
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
 	if err := cmd.Run(); err != nil {
+		if c := cutOff(ctx, err); c != nil {
+			return nil, "", c
+		}
 		msg := failureLine(stderr.String())
 		if msg == "" {
 			msg = err.Error()
@@ -1071,7 +1079,7 @@ func remoteURLKey(key string) (string, bool) {
 // program, so it is safe before anything else; --includes follows every
 // include.path, which is why it is bounded.
 func (e *Env) readConfig(ctx context.Context, r repoDirs) (repoConfig, error) {
-	ctx, cancel := context.WithTimeout(ctx, configReadTimeout)
+	ctx, cancel := withLimit(ctx, configReadTimeout)
 	defer cancel()
 	// The read itself runs without the excludes override: whether to add it
 	// is what this read decides, and the setting changes nothing it prints
@@ -1080,9 +1088,9 @@ func (e *Env) readConfig(ctx context.Context, r repoDirs) (repoConfig, error) {
 	if err != nil {
 		return repoConfig{}, err
 	}
-	out, err := run(cmd)
+	out, err := run(ctx, cmd)
 	if err != nil {
-		return repoConfig{}, fmt.Errorf("reading the repository configuration: %v", err)
+		return repoConfig{}, stepErr("reading the repository configuration", err)
 	}
 	entries, err := parseConfigList(out)
 	if err != nil {
@@ -1436,13 +1444,13 @@ func (e *Env) lsRemoteFrom(ctx context.Context, dir, url string) (map[string]boo
 // under the network timeout and with the network settings, and returns
 // every ref it lists.
 func (e *Env) lsRemoteRefs(ctx context.Context, r repoDirs, dir, url string) ([]lsRef, error) {
-	ctx, cancel := context.WithTimeout(ctx, networkTimeout)
+	ctx, cancel := withLimit(ctx, networkTimeout)
 	defer cancel()
 	cmd, err := e.gitCommand(ctx, r, callOpts{dir: dir, config: e.networkConfig()}, "ls-remote", "--", url)
 	if err != nil {
 		return nil, err
 	}
-	out, err := run(cmd)
+	out, err := run(ctx, cmd)
 	if err != nil {
 		return nil, err
 	}

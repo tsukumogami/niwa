@@ -122,7 +122,7 @@ func judgeInstanceWork(ctx context.Context, w io.Writer, v removalpass.InstanceV
 	scanCtx := ctx
 	if force {
 		var cancel context.CancelFunc
-		scanCtx, cancel = context.WithTimeout(ctx, removalpass.DestroyForceScanDeadline)
+		scanCtx, cancel = removal.WithLimit(ctx, removalpass.DestroyForceScanDeadline, removal.LimitInstance)
 		defer cancel()
 	}
 	// The instance's releases, read once under the lock and bound to

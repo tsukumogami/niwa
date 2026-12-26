@@ -251,9 +251,9 @@ func (e *Env) readPrunedIndex(ctx context.Context, gitDir string) ([]string, err
 	if err != nil {
 		return nil, err
 	}
-	out, err := run(cmd)
+	out, err := run(ctx, cmd)
 	if err != nil {
-		return nil, fmt.Errorf("reading the index of a worktree whose working tree is gone: %v", err)
+		return nil, stepErr("reading the index of a worktree whose working tree is gone", err)
 	}
 	var staged []string
 	for _, name := range strings.Split(string(out), "\x00") {
@@ -1056,9 +1056,9 @@ func listRefs(ctx context.Context, e *Env, r repoDirs, o callOpts) ([]ref, strin
 	if err != nil {
 		return nil, "", err
 	}
-	out, warn, err := runWarn(cmd)
+	out, warn, err := runWarn(ctx, cmd)
 	if err != nil {
-		return nil, "", fmt.Errorf("listing refs: %v", err)
+		return nil, "", stepErr("listing refs", err)
 	}
 	refs, err := parseRefs(out)
 	return refs, warn, err
@@ -1072,9 +1072,9 @@ func refsReach(ctx context.Context, e *Env, r repoDirs, o callOpts, oid string) 
 	if err != nil {
 		return false, err
 	}
-	out, err := run(cmd)
+	out, err := run(ctx, cmd)
 	if err != nil {
-		return false, fmt.Errorf("checking which refs reach HEAD: %v", err)
+		return false, stepErr("checking which refs reach HEAD", err)
 	}
 	return len(bytes.TrimSpace(out)) > 0, nil
 }
@@ -1141,9 +1141,9 @@ func listWorktrees(ctx context.Context, e *Env, r repoDirs, o callOpts) ([]workt
 	if err != nil {
 		return nil, err
 	}
-	out, err := run(cmd)
+	out, err := run(ctx, cmd)
 	if err != nil {
-		return nil, fmt.Errorf("listing worktrees: %v", err)
+		return nil, stepErr("listing worktrees", err)
 	}
 	return parseWorktreeEntries(out)
 }
@@ -1213,9 +1213,9 @@ func listStashes(ctx context.Context, e *Env, r repoDirs, o callOpts) ([]string,
 	if err != nil {
 		return nil, err
 	}
-	out, err := run(cmd)
+	out, err := run(ctx, cmd)
 	if err != nil {
-		return nil, fmt.Errorf("listing stashes: %v", err)
+		return nil, stepErr("listing stashes", err)
 	}
 	return parseStashes(out)
 }
@@ -1241,9 +1241,9 @@ func listOwnStashes(ctx context.Context, e *Env, r repoDirs, o callOpts, nw *wor
 	if err != nil {
 		return nil, err
 	}
-	out, err := run(cmd)
+	out, err := run(ctx, cmd)
 	if err != nil {
-		return nil, fmt.Errorf("listing stashes: %v", err)
+		return nil, stepErr("listing stashes", err)
 	}
 	entries, err := parseStashMessages(out)
 	if err != nil {
@@ -1290,9 +1290,9 @@ func listStashReflog(ctx context.Context, e *Env, r repoDirs, o callOpts) ([]str
 	if err != nil {
 		return nil, err
 	}
-	out, err := run(cmd)
+	out, err := run(ctx, cmd)
 	if err != nil {
-		return nil, fmt.Errorf("listing stashes: %v", err)
+		return nil, stepErr("listing stashes", err)
 	}
 	if strings.TrimSpace(string(out)) != "refs/stash" {
 		if _, err := os.Lstat(filepath.Join(r.GitDir, "logs", "refs", "stash")); err == nil {
@@ -1308,9 +1308,9 @@ func listStashReflog(ctx context.Context, e *Env, r repoDirs, o callOpts) ([]str
 	if err != nil {
 		return nil, err
 	}
-	out, err = run(cmd)
+	out, err = run(ctx, cmd)
 	if err != nil {
-		return nil, fmt.Errorf("listing stashes: %v", err)
+		return nil, stepErr("listing stashes", err)
 	}
 	names, err := parseStashes([]byte(strings.ReplaceAll(string(out), "refs/stash@{", "stash@{")))
 	if err != nil {
@@ -1376,9 +1376,9 @@ func repoStatus(ctx context.Context, e *Env, r repoDirs, o callOpts) ([]statusEn
 	if err != nil {
 		return nil, "", err
 	}
-	out, warn, err := runWarn(cmd)
+	out, warn, err := runWarn(ctx, cmd)
 	if err != nil {
-		return nil, "", fmt.Errorf("reading status: %v", err)
+		return nil, "", stepErr("reading status", err)
 	}
 	if err := e.recheckAfter(ctx, r, "status"); err != nil {
 		return nil, "", err
@@ -1406,9 +1406,9 @@ func listIndex(ctx context.Context, e *Env, r repoDirs, o callOpts) ([]indexEntr
 	if err != nil {
 		return nil, err
 	}
-	out, err := run(cmd)
+	out, err := run(ctx, cmd)
 	if err != nil {
-		return nil, fmt.Errorf("reading the index: %v", err)
+		return nil, stepErr("reading the index", err)
 	}
 	return parseLsFiles(out)
 }

@@ -194,7 +194,7 @@ func judgeByRule(workspaceRoot string, u rollbackUnit) (verdict removal.Verdict,
 		jobsDir, jobDir = factsJobsDir, removalpass.JobDirFor(factsJobsDir, u.SessionID)
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), removalpass.PassDeadline)
+	ctx, cancel := removal.WithLimit(context.Background(), removalpass.PassDeadline, removal.LimitInstance)
 	defer cancel()
 	// One clock reading for the facts and the rule, as a pass takes one. The
 	// sessions are every dispatch mapping naming the instance, not only the

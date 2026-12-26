@@ -290,9 +290,9 @@ func (s *SweptWorktree) readRefs(ctx context.Context) (map[string]string, error)
 		if err != nil {
 			return nil, err
 		}
-		got, err := run(cmd)
+		got, err := run(ctx, cmd)
 		if err != nil {
-			return nil, fmt.Errorf("reading HEAD: %v", err)
+			return nil, stepErr("reading HEAD", err)
 		}
 		out[q.name] = strings.TrimSpace(string(got))
 	}

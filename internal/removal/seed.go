@@ -107,58 +107,120 @@ func (b *localBudget) tick(n int) time.Duration {
 }
 
 // run runs f under what is left of the budget and takes the time it used.
+// An error names the whole limit, not what this call had left of it.
 func (b *localBudget) run(ctx context.Context, f func(ctx context.Context) error) error {
-	ctx, cancel := context.WithTimeout(ctx, b.tick(1))
+	ctx, cancel := context.WithTimeoutCause(ctx, b.tick(1), &TimeLimit{D: seedLocalLimit})
 	defer cancel()
 	err := f(ctx)
 	b.tick(-1)
 	if err == nil {
 		err = ctx.Err()
 	}
+	if c := cutOff(ctx, err); c != nil {
+		return c
+	}
 	return err
+}
+
+// mirrorDropped is why a store filled from a mirror was dropped and everything
+// fetched instead, for a reader who sees that fetch fail too. A nil one, as
+// when there is no mirror or the remote was the one that failed, says nothing.
+type mirrorDropped struct {
+	part int // which part's mirror
+	why  string
+}
+
+// note is what to add to the reason part's own fetch failed for, or "".
+func (m *mirrorDropped) note(part int) string {
+	if m == nil || m.part != part {
+		return ""
+	}
+	return "; the workspace's mirror of it couldn't be used: " + m.why
+}
+
+// noted is err with note added.
+func (m *mirrorDropped) noted(part int, err error) error {
+	if note := m.note(part); note != "" {
+		return &notedError{err: err, note: note}
+	}
+	return err
+}
+
+// notedError is a failed fetch with what to add about the mirror.
+type notedError struct {
+	err  error
+	note string
+}
+
+func (e *notedError) Error() string { return e.err.Error() + e.note }
+func (e *notedError) Unwrap() error { return e.err }
+
+// MirrorNote is the part about the mirror alone, for the scan, which words a
+// fetch that ran out of its time itself.
+func (e *notedError) MirrorNote() string { return e.note }
+
+// droppedFor is the mirrorDropped for a copy that failed with err, or nil when
+// err says nothing about the mirror: it holds nothing asked for, or the time
+// the whole instance has ran out, which the fetch then says itself.
+func droppedFor(part int, err error) *mirrorDropped {
+	var c *cutOffError
+	switch {
+	case errors.Is(err, errNoSeed):
+		return nil
+	case errors.As(err, &c):
+		if !c.own {
+			return nil
+		}
+		return &mirrorDropped{part: part, why: "copying from it " + c.how}
+	}
+	return &mirrorDropped{part: part, why: err.Error()}
 }
 
 // seededStore returns a new store holding the history of every part's ids,
 // filled from the workspace's mirrors and, for what they lack, from the
 // part's URL. commitsOnly leaves trees and blobs out, as fetchCommits does.
-// It returns nil when any step fails or the local work runs past its limit;
-// the caller then fills a store from the remotes alone, and what that fetch
-// says is what the pass reports.
-func (e *Env) seededStore(ctx context.Context, prefix string, parts []fetchPart, commitsOnly bool) *store {
+// It returns a nil store when any step fails or the local work runs past its
+// limit; the caller then fills a store from the remotes alone, and what that
+// fetch says is what the pass reports. When the mirror was why, dropped says
+// so, for the caller to add should that fetch fail.
+func (e *Env) seededStore(ctx context.Context, prefix string, parts []fetchPart, commitsOnly bool) (st *store, dropped *mirrorDropped) {
 	// An older git can't fetch commits without their trees. Whole history
 	// would work there, but isn't worth a second way through for a git that
 	// old: it fetches everything, as without a mirror.
 	if !e.gitVersion.atLeast(partialFetchVersion.major, partialFetchVersion.minor) {
-		return nil
+		return nil, nil
 	}
 	var mirrors []string
 	for _, p := range parts {
 		dir := ""
 		if len(p.wants) > 0 {
 			if dir = e.mirrorOf(p.url); dir == "" {
-				return nil
+				return nil, nil
 			}
 		}
 		mirrors = append(mirrors, dir)
 	}
 	st, err := e.newStoreAs(prefix)
 	if err != nil {
-		return nil
+		return nil, nil
 	}
 	budget := seedBudget(ctx)
 	for i, p := range parts {
 		if len(p.wants) == 0 {
 			continue
 		}
-		if err := st.seed(ctx, budget, mirrors[i], p, commitsOnly); err != nil {
+		if fromRemote, err := st.seed(ctx, budget, mirrors[i], p, commitsOnly); err != nil {
 			if seedDropped != nil {
 				seedDropped(st.dir, err)
 			}
 			st.remove()
-			return nil
+			if fromRemote {
+				return nil, nil
+			}
+			return nil, droppedFor(i, err)
 		}
 	}
-	return st
+	return st, nil
 }
 
 // mirrorOf is the real path of the workspace's mirror of the repository url
@@ -181,10 +243,11 @@ func (e *Env) mirrorOf(url string) string {
 
 // seed brings p's ids and their history into the store: from the mirror at
 // dir what it holds, from p.url the rest. It fails unless every id's history
-// is then complete in the store.
-func (st *store) seed(ctx context.Context, budget *localBudget, dir string, p fetchPart, commitsOnly bool) error {
+// is then complete in the store. fromRemote is set when the fetch from p.url is
+// what failed.
+func (st *store) seed(ctx context.Context, budget *localBudget, dir string, p fetchPart, commitsOnly bool) (fromRemote bool, err error) {
 	var missing, ground []string
-	err := budget.run(ctx, func(ctx context.Context) error {
+	err = budget.run(ctx, func(ctx context.Context) error {
 		held, lacking, head, err := st.e.mirrorHolds(ctx, dir, p.wants, commitsOnly)
 		if err != nil {
 			return err
@@ -213,7 +276,7 @@ func (st *store) seed(ctx context.Context, budget *localBudget, dir string, p fe
 		return err
 	})
 	if err != nil {
-		return err
+		return false, err
 	}
 	if len(missing) > 0 {
 		var tips []string
@@ -226,14 +289,14 @@ func (st *store) seed(ctx context.Context, budget *localBudget, dir string, p fe
 			err = st.fetchWith(ctx, p.url, missing, tips...)
 		}
 		if err != nil {
-			return err
+			return true, err
 		}
 	}
 	// Whether or not there was a fetch: one that succeeded doesn't show that
 	// what was copied is whole. A commits-only one takes a missing commit for
 	// one the remote can still send, and any other checks only what it asked
 	// for, not the wanted ids the mirror held.
-	return budget.run(ctx, func(ctx context.Context) error {
+	return false, budget.run(ctx, func(ctx context.Context) error {
 		return st.walkAll(ctx, p.wants, !commitsOnly)
 	})
 }
@@ -249,9 +312,9 @@ func (e *Env) mirrorHolds(ctx context.Context, dir string, ids []string, commits
 	}
 	const headSpec = "HEAD^{commit}"
 	cmd.Stdin = strings.NewReader(strings.Join(ids, "\n") + "\n" + headSpec + "\n")
-	out, err := run(cmd)
+	out, err := run(ctx, cmd)
 	if err != nil {
-		return nil, nil, "", fmt.Errorf("reading the mirror: %w", err)
+		return nil, nil, "", stepErr("reading the mirror", err)
 	}
 	lines := strings.Split(strings.TrimSuffix(string(out), "\n"), "\n")
 	if len(lines) != len(ids)+1 {
@@ -283,9 +346,9 @@ func (st *store) newest(ctx context.Context, ids []string, n int) ([]string, err
 		return nil, err
 	}
 	cmd.Stdin = strings.NewReader(strings.Join(ids, "\n") + "\n")
-	out, err := run(cmd)
+	out, err := run(ctx, cmd)
 	if err != nil {
-		return nil, fmt.Errorf("reading the store: %w", err)
+		return nil, stepErr("reading the store", err)
 	}
 	return strings.Fields(string(out)), nil
 }
@@ -303,8 +366,8 @@ func (st *store) walkAll(ctx context.Context, ids []string, objects bool) error 
 		return err
 	}
 	cmd.Stdin = strings.NewReader(strings.Join(ids, "\n") + "\n")
-	if _, err := run(cmd); err != nil {
-		return fmt.Errorf("walking the store: %w", err)
+	if _, err := run(ctx, cmd); err != nil {
+		return stepErr("walking the store", err)
 	}
 	return nil
 }

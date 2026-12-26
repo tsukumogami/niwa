@@ -488,8 +488,8 @@ func (a *PassActor) TakeUnit(t PassUnit, steps UnitSteps) unitTake {
 		// The deadline ended the read: a unit judged on part of its facts
 		// could lose a keep, so it counts as not reached and stays. An
 		// acting pass gets the unreached verdict too, to count it.
-		out.Outcome.Reason, out.Outcome.Reach = "its sessions' facts could not be read in time", ReachCut
-		out.judged = &UnitVerdict{Name: name, OutOfTime: outOfTimeSessionFacts}
+		out.Outcome.Reason, out.Outcome.Reach = removal.StepTimedOut(a.Ctx, "reading its sessions' facts").Error(), ReachCut
+		out.judged = &UnitVerdict{Name: name, OutOfTime: outOfTimeSessionFacts, Limit: removal.LimitThatEnded(a.Ctx)}
 		return out
 	}
 	unit.Sessions = sessions
@@ -573,7 +573,7 @@ func (a *PassActor) TakeUnit(t PassUnit, steps UnitSteps) unitTake {
 		if verdict.Kind == removal.Reap {
 			verdict.Kind = removal.Keep
 			verdict.Checks = append([]removal.Check{{Name: removal.CheckName(ranOut), Class: removal.KeepCouldNotCheck,
-				Evidence: "the unit's time ran out before its judgment finished"}}, verdict.Checks...)
+				Evidence: removal.StepTimedOut(a.Ctx, "its judgment").Error()}}, verdict.Checks...)
 			out.Outcome.Checks = verdict.Checks
 		}
 	}
@@ -581,7 +581,7 @@ func (a *PassActor) TakeUnit(t PassUnit, steps UnitSteps) unitTake {
 		// A unit cut short mid-evaluation has a verdict built from checks
 		// that didn't finish: it counts as not reached, naming the check
 		// that ran out of time.
-		out.judged = &UnitVerdict{Name: name, Reached: ranOut == "", Verdict: verdict, Over: over, OutOfTime: ranOut}
+		out.judged = &UnitVerdict{Name: name, Reached: ranOut == "", Verdict: verdict, Over: over, OutOfTime: ranOut, Limit: removal.LimitThatEnded(a.Ctx)}
 		return out
 	}
 	if a.passCtx != nil {

@@ -806,9 +806,9 @@ func (j *leftoverJudge) readPast(ctx context.Context, main string) (base string,
 		in += base + "^!\n"
 	}
 	cmd.Stdin = strings.NewReader(in)
-	out, err := run(cmd)
+	out, err := run(ctx, cmd)
 	if err != nil {
-		return "", fmt.Errorf("git log: %w", err)
+		return "", stepErr("git log", err)
 	}
 	j.past, j.treeCount = map[string]pastCommit{}, map[string]int{}
 	for _, line := range strings.Split(string(out), "\n") {
@@ -1003,11 +1003,13 @@ type leftoverOutcome struct {
 // checkHeld. The remotes are asked last, about what nothing in the clone
 // explains, and a person's discard is asked after them.
 func (e *Env) checkLeftovers(ctx context.Context, t repoTarget, o callOpts, refs []ref, ps proofSet) leftoverOutcome {
-	ctx, cancel := context.WithTimeout(ctx, leftoverTime)
+	ctx, cancel := withLimit(ctx, leftoverTime)
 	defer cancel()
 	failed := func(err error) leftoverOutcome {
 		why := err.Error()
-		if ctx.Err() != nil {
+		if ran := TimedOut(ctx); ran != "" {
+			why = "the check " + ran
+		} else if ctx.Err() != nil {
 			why = "the check ran out of time"
 		}
 		return leftoverOutcome{err: "commits only its logs hold couldn't be checked: " + why}
@@ -1089,7 +1091,7 @@ func (j *leftoverJudge) askRemotes(ctx context.Context, refs []ref, ps proofSet)
 		case storeErr != nil:
 			return nil, fmt.Errorf("scratch store unusable: %w", storeErr)
 		case res.err != nil:
-			unread = errors.New(unreachableText(pr, res.err))
+			unread = errors.New(unreachableText(pr, listingRefs, res.err))
 		default:
 			answers = append(answers, proofAnswer{pr: pr, refs: res.refs, tips: res.tips})
 		}
@@ -1133,7 +1135,7 @@ func (j *leftoverJudge) words(ctx context.Context, orNone bool, in string, args 
 	if in != "" {
 		cmd.Stdin = strings.NewReader(in)
 	}
-	out, err := run(cmd)
+	out, err := run(ctx, cmd)
 	if err != nil {
 		if orNone && ctx.Err() == nil && cmd.ProcessState != nil && cmd.ProcessState.ExitCode() == 1 {
 			return nil, nil
@@ -1165,9 +1167,9 @@ func (j *leftoverJudge) types(ctx context.Context, ids []string) (map[string]str
 		return nil, err
 	}
 	cmd.Stdin = strings.NewReader(strings.Join(uniq(ids), "\n") + "\n")
-	out, err := run(cmd)
+	out, err := run(ctx, cmd)
 	if err != nil {
-		return nil, fmt.Errorf("git cat-file: %w", err)
+		return nil, stepErr("git cat-file", err)
 	}
 	types := map[string]string{}
 	for _, line := range strings.Split(string(out), "\n") {
@@ -1190,9 +1192,9 @@ func (j *leftoverJudge) read(ctx context.Context, commits []string) (map[string]
 		return nil, err
 	}
 	cmd.Stdin = strings.NewReader(strings.Join(commits, "\n") + "\n")
-	out, err := run(cmd)
+	out, err := run(ctx, cmd)
 	if err != nil {
-		return nil, fmt.Errorf("git log: %w", err)
+		return nil, stepErr("git log", err)
 	}
 	for _, line := range strings.Split(string(out), "\n") {
 		f := strings.SplitN(line, "\x00", 8)
@@ -1393,7 +1395,7 @@ func (e *Env) ownObjects(ctx context.Context, dirs repoDirs, o callOpts, common 
 			return bad(err)
 		}
 		cmd.Stdin = f
-		out, err := run(cmd)
+		out, err := run(ctx, cmd)
 		f.Close()
 		if err != nil {
 			return bad(err)

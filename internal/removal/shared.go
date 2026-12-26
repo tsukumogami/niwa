@@ -139,12 +139,12 @@ func (e *Env) ancestryStore(ctx context.Context, answers []proofAnswer) (st *sto
 	if st := sh.reuse(); st != nil {
 		return st, func() {}, nil, false
 	}
-	st = e.seededStore(ctx, "shared-", parts, true)
+	st, dropped := e.seededStore(ctx, "shared-", parts, true)
 	if st == nil {
 		var err error
 		st, err = e.newStoreAs("shared-")
 		if err != nil {
-			return nil, nil, []string{"scratch store unusable: " + err.Error()}, true
+			return nil, nil, []string{storeText(err)}, true
 		}
 		for i, a := range answers {
 			err := st.fetchCommits(ctx, a.pr.url, parts[i].wants)
@@ -153,9 +153,9 @@ func (e *Env) ancestryStore(ctx context.Context, answers []proofAnswer) (st *sto
 				// The fetch was killed; nothing the store holds is trusted to
 				// be complete, so nothing is held through it.
 				st.remove()
-				return nil, nil, append(errs, "scratch store unusable: "+err.Error()), true
+				return nil, nil, append(errs, storeText(err)), true
 			case err != nil:
-				errs = append(errs, unreachableText(a.pr, fmt.Errorf("fetching its history: %v", err)))
+				errs = append(errs, unreachableText(a.pr, fetchingHistory, err)+dropped.note(i))
 			}
 		}
 	}
@@ -195,12 +195,13 @@ func (e *Env) withContentStore(ctx context.Context, answers []proofAnswer, wants
 		// A store of its own, never the ancestry one: a commit that lacks its
 		// trees, named to the remote as already here, would make it leave
 		// them out.
-		cst = e.seededStore(ctx, "shared-", parts, false)
+		var dropped *mirrorDropped
+		cst, dropped = e.seededStore(ctx, "shared-", parts, false)
 		if cst == nil {
 			var err error
 			cst, err = e.newStoreAs("shared-")
 			if err != nil {
-				*errs = append(*errs, "scratch store unusable: "+err.Error())
+				*errs = append(*errs, storeText(err))
 				return true
 			}
 			for i, a := range answers {
@@ -208,10 +209,10 @@ func (e *Env) withContentStore(ctx context.Context, answers []proofAnswer, wants
 				switch {
 				case errors.Is(err, errStoreCap):
 					cst.remove()
-					*errs = append(*errs, "scratch store unusable: "+err.Error())
+					*errs = append(*errs, storeText(err))
 					return true
 				case err != nil:
-					fetchErrs = append(fetchErrs, unreachableText(a.pr, fmt.Errorf("fetching its default branch: %v", err)))
+					fetchErrs = append(fetchErrs, unreachableText(a.pr, fetchingDefault, err)+dropped.note(i))
 				}
 			}
 		}

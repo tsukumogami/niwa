@@ -92,7 +92,7 @@ func (e *Env) HiddenByUserIgnore(ctx context.Context, tree string, files []strin
 		return nil, err
 	}
 	cmd.Stdin = strings.NewReader(strings.Join(files, "\x00") + "\x00")
-	out, err := run(cmd)
+	out, err := run(ctx, cmd)
 	if err != nil {
 		if cmd.ProcessState != nil && cmd.ProcessState.ExitCode() == 1 {
 			// check-ignore exits 1 when it ignores none of them.
@@ -179,14 +179,14 @@ func (e *Env) userExcludesFile(ctx context.Context, r repoDirs, user UserGitEnv)
 // configuration (scope is --system or --global), includes followed. set is
 // false when that level doesn't set it.
 func (e *Env) userConfigValue(ctx context.Context, r repoDirs, user UserGitEnv, scope, key string) (value string, set bool, err error) {
-	ctx, cancel := context.WithTimeout(ctx, configReadTimeout)
+	ctx, cancel := withLimit(ctx, configReadTimeout)
 	defer cancel()
 	cmd, err := e.gitCommand(ctx, r, callOpts{}, "config", scope, "--includes", "--type=path", "--get", key)
 	if err != nil {
 		return "", false, err
 	}
 	cmd.Env = userConfigEnv(cmd.Env, user)
-	out, err := run(cmd)
+	out, err := run(ctx, cmd)
 	if err != nil {
 		if cmd.ProcessState != nil && cmd.ProcessState.ExitCode() == 1 {
 			return "", false, nil

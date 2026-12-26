@@ -2,6 +2,7 @@ package removalpass
 
 import (
 	"encoding/json"
+	"fmt"
 	"io"
 	"sort"
 	"strings"
@@ -56,6 +57,9 @@ type UnitVerdict struct {
 	// outOfTimeAfterChecks, or OutOfTimePass for a unit the pass's deadline
 	// left unstarted. Empty for a reached unit and for a gone one.
 	OutOfTime string
+	// Limit is the limit that ran out, for the label; nil when the unit was
+	// reached or its time ended without one. No document carries it.
+	Limit *removal.TimeLimit
 	// Gone is true for a unit whose instance was removed between the pass
 	// listing it and its turn: there is nothing left to judge or keep.
 	Gone bool
@@ -82,17 +86,30 @@ func (u UnitVerdict) VerdictLabel() string {
 		if u.Gone {
 			return "not reached: the instance was removed after the pass listed it"
 		}
+		ran := "ran out of time"
+		if u.Limit != nil {
+			ran = u.Limit.Error()
+		}
 		switch u.OutOfTime {
 		case "":
 			return notReachedUnrecorded
 		case OutOfTimePass:
+			if u.Limit != nil {
+				return fmt.Sprintf("not reached: the pass's %s ran out before its turn", u.Limit.D)
+			}
 			return "not reached: the pass's time ran out before its turn"
 		case outOfTimeSessionFacts:
-			return "not reached: reading its sessions' facts ran out of time"
+			return "not finished: reading its sessions' facts " + ran
 		case outOfTimeAfterChecks:
-			return "not reached: its time ran out after its checks"
+			switch {
+			case u.Limit == nil:
+				return "not finished: its time ran out after its checks"
+			case u.Limit.Scope == removal.LimitPass:
+				return fmt.Sprintf("not finished: the pass's %s ran out after its checks", u.Limit.D)
+			}
+			return fmt.Sprintf("not finished: its time ran out after its checks; they have %s together", u.Limit.D)
 		}
-		return "not reached: the " + u.OutOfTime + " check ran out of time"
+		return "not finished: the " + u.OutOfTime + " check " + ran
 	}
 	return u.Verdict.Kind.String()
 }

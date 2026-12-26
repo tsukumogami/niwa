@@ -197,7 +197,7 @@ func TestReadOnlyScan_CheapWritesStayInTheScratchCopy(t *testing.T) {
 	if !within(objects, p.Env.Scratch.Dir) {
 		t.Fatalf("the read-only merge-tree writes to %q, not under the pass's scratch directory", objects)
 	}
-	out, err := run(cmd)
+	out, err := run(context.Background(), cmd)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -45,9 +45,9 @@ func (e *Env) scanObjectsCopy(ctx context.Context, r repoDirs, dir string) (stri
 	if err != nil {
 		return "", err
 	}
-	out, err := run(cmd)
+	out, err := run(ctx, cmd)
 	if err != nil {
-		return "", fmt.Errorf("finding the repository's objects: %v", err)
+		return "", stepErr("finding the repository's objects", err)
 	}
 	src := strings.TrimSpace(string(out))
 	if !filepath.IsAbs(src) {

@@ -1530,7 +1530,7 @@ func cleanupOwnerWritable(ctx context.Context, id, rmID string) (int, error) {
 	if cc.JobsErr != nil {
 		return 0, cc.JobsErr
 	}
-	ctx, cancel := context.WithTimeout(ctx, removalpass.ClaudeVetTimeout)
+	ctx, cancel := removal.WithLimit(ctx, removalpass.ClaudeVetTimeout, removal.LimitStep)
 	defer cancel()
 	return removal.OwnerWritableJobDir(ctx, cc.JobsRoot, cc.Home, id, rmID)
 }
