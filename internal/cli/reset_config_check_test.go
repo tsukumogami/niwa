@@ -28,6 +28,8 @@ type resetConfig struct {
 	secret  string
 	marker  string
 	remotes []string // name, address, name, address
+	gitFile string   // a file in the checkout's .git that holds origin
+	gitText string
 }
 
 func (c resetConfig) write(t *testing.T, root string) {
@@ -61,6 +63,9 @@ func (c resetConfig) write(t *testing.T, root string) {
 	for i := 0; i < len(c.remotes); i += 2 {
 		passGit(t, dir, "remote", "add", c.remotes[i], c.remotes[i+1])
 	}
+	if c.gitFile != "" {
+		writeTestFile(t, filepath.Join(dir, ".git", c.gitFile), c.gitText)
+	}
 }
 
 const (
@@ -84,6 +89,9 @@ func TestReset_StopsAtPlaintextSecretsBeforeItRemovesAnything(t *testing.T) {
 		{"checkout with an ssh:// remote", resetConfig{remotes: []string{"origin", "ssh://git@" + resetPublicAddress}}, []string{resetPublicStop, "ssh://" + resetPublicAddress}},
 		{"checkout with a git:// remote", resetConfig{remotes: []string{"origin", "git://" + resetPublicAddress}}, []string{resetPublicStop, "git://" + resetPublicAddress}},
 		{"checkout with a user and password", resetConfig{remotes: []string{"origin", "https://made-up-user:made-up-word@" + resetPublicAddress}}, []string{resetPublicStop, "https://" + resetPublicAddress}},
+		{"checkout with origin in a remotes file", resetConfig{gitFile: "remotes/origin", gitText: "URL: https://" + resetPublicAddress + "\n"}, []string{resetPublicStop, "https://" + resetPublicAddress}},
+		{"checkout with origin in a branches file", resetConfig{gitFile: "branches/origin", gitText: "https://" + resetPublicAddress + "\n"}, []string{resetPublicStop, "https://" + resetPublicAddress}},
+		{"checkout with a remote without host", resetConfig{remotes: []string{"origin", "git@:acme/cfg.git"}}, []string{resetPublicStop, "git@:acme/cfg.git"}},
 		{"checkout with a second remote", resetConfig{remotes: []string{"origin", resetElsewhere, "upstream", "https://" + resetPublicAddress}}, []string{resetPublicStop, "https://" + resetPublicAddress}},
 	} {
 		tc.cfg.secret = resetConfigValue
@@ -135,6 +143,46 @@ func TestReset_StopsAtPlaintextSecretsBeforeItRemovesAnything(t *testing.T) {
 			}
 		})
 	}
+}
+
+// The check looks at the config the refresh brings, the one the rebuild uses.
+func TestReset_StopsAtPlaintextSecretsTheRefreshBrings(t *testing.T) {
+	refreshBrings := func(t *testing.T, root string) {
+		t.Helper()
+		resetConfig{marker: resetMarkerPublic}.write(t, root)
+		reconcileConfigFunc = func(_ context.Context, path string, _ workspace.FetchClient, _ *workspace.Reporter, _ *config.ParseResult) (*config.ParseResult, error) {
+			text, err := os.ReadFile(path)
+			if err != nil {
+				return nil, err
+			}
+			writeTestFile(t, path, string(text)+"\n[env.secrets]\nAPI_KEY = \""+resetConfigValue+"\"\n")
+			return config.Load(path)
+		}
+	}
+	check := func(t *testing.T, root, name string) {
+		t.Helper()
+		refreshBrings(t, root)
+		before := retryFolderTree(t, filepath.Join(root, name))
+		err, stderr := runResetCheckNamed(t, name)
+		if err == nil || !strings.Contains(err.Error(), resetPublicStop) {
+			t.Fatalf("reset = %v, want a stop at the refreshed config\nstderr:\n%s", err, stderr)
+		}
+		if changes := retryTreeChanges(before, retryFolderTree(t, filepath.Join(root, name))); len(changes) > 0 {
+			t.Errorf("the stopped reset changed the instance: %q", changes)
+		}
+	}
+	t.Run("plain", func(t *testing.T) {
+		root, _, _ := destroyReleaseFixture(t)
+		resetToSeam(t)
+		check(t, root, "alpha")
+	})
+	t.Run("force", func(t *testing.T) {
+		f := newResetStop(t)
+		check(t, f.root, "held")
+		if len(f.log) != 0 {
+			t.Errorf("the stopped reset went on to %q", f.log)
+		}
+	})
 }
 
 func TestReset_GoesOnWithoutAConfigFinding(t *testing.T) {

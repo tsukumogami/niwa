@@ -16,16 +16,17 @@ import (
 )
 
 // oldCheckout makes a config directory that is a git checkout without a
-// snapshot marker, with origin as its one remote.
+// snapshot marker, with origin as its one remote, or none for "".
 func oldCheckout(t *testing.T, origin string) string {
 	t.Helper()
 	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
 	t.Setenv("GIT_CONFIG_SYSTEM", os.DevNull)
 	dir := filepath.Join(t.TempDir(), ".niwa")
-	for _, args := range [][]string{
-		{"init", "-q", dir},
-		{"-C", dir, "remote", "add", "origin", origin},
-	} {
+	steps := [][]string{{"init", "-q", dir}}
+	if origin != "" {
+		steps = append(steps, []string{"-C", dir, "remote", "add", "origin", origin})
+	}
+	for _, args := range steps {
 		if out, err := exec.Command("git", args...).CombinedOutput(); err != nil {
 			t.Fatalf("git %v: %v\n%s", args, err, out)
 		}
@@ -53,6 +54,8 @@ func TestPlaintextCheckReadsARemoteAsTheConversionDoes(t *testing.T) {
 		{"git@github.com:acme/cfg.git", true},
 		{"git@github.com:acme/cfg", true},
 		{"git@github.com:acme/sub/cfg.git", true},
+		{"git@github.com:my org/cfg", true},
+		{"git@:acme/cfg.git", true},
 		{"ssh://git@github.com/acme/cfg.git", true},
 		{"ssh://git@github.com/acme/cfg", true},
 		{"ssh://github.com/acme/cfg.git", true},
@@ -95,30 +98,85 @@ func TestPlaintextCheckReadsARemoteAsTheConversionDoes(t *testing.T) {
 		{"https://github.com/acme", false},
 	} {
 		t.Run(tc.remote, func(t *testing.T) {
-			// What the check says once the conversion has written its marker.
-			converted := false
-			src, err := parseRemoteURLToSource(tc.remote)
-			if err == nil && src.Owner != "" && src.Repo != "" {
-				snapshot := t.TempDir()
-				if err := WriteProvenance(snapshot, Provenance{
-					SourceURL: tc.remote, Host: src.Host, Owner: src.Owner, Repo: src.Repo,
-					ResolvedCommit: "abc", FetchedAt: time.Now(), FetchMechanism: FetchMechanismGitHubTarball,
-				}); err != nil {
-					t.Fatal(err)
-				}
-				matches, _, markerErr := guardrail.EnumerateGitHubRemotes(snapshot)
-				if markerErr != nil {
-					t.Fatal(markerErr)
-				}
-				converted = len(matches) > 0
+			dir := oldCheckout(t, tc.remote)
+			if early, converted := checkoutAnswers(t, dir); early != tc.github || converted != tc.github {
+				t.Errorf("github.com by the remotes: %v, by the converted marker: %v; want %v for both", early, converted, tc.github)
 			}
+		})
+	}
+}
 
-			matches, _, markerErr := guardrail.EnumerateGitHubRemotes(oldCheckout(t, tc.remote))
+// checkoutAnswers says whether the check counts the checkout at dir as
+// github.com by its remotes, and whether it would by the marker a conversion
+// of it writes.
+func checkoutAnswers(t *testing.T, dir string) (early, converted bool) {
+	t.Helper()
+	if origin, err := readGitOrigin(dir); err == nil {
+		src, err := parseRemoteURLToSource(origin)
+		if err == nil && src.Owner != "" && src.Repo != "" {
+			snapshot := t.TempDir()
+			if err := WriteProvenance(snapshot, Provenance{
+				SourceURL: origin, Host: src.Host, Owner: src.Owner, Repo: src.Repo,
+				ResolvedCommit: "abc", FetchedAt: time.Now(), FetchMechanism: FetchMechanismGitHubTarball,
+			}); err != nil {
+				t.Fatal(err)
+			}
+			matches, _, markerErr := guardrail.EnumerateGitHubRemotes(snapshot)
 			if markerErr != nil {
 				t.Fatal(markerErr)
 			}
-			if got := len(matches) > 0; got != tc.github || converted != tc.github {
-				t.Errorf("github.com by the remote: %v, by the converted marker: %v; want %v for both", got, converted, tc.github)
+			converted = len(matches) > 0
+		}
+	}
+	matches, _, markerErr := guardrail.EnumerateGitHubRemotes(dir)
+	if markerErr != nil {
+		t.Fatal(markerErr)
+	}
+	return len(matches) > 0, converted
+}
+
+// Git finds a remote's address in more places than the list of remotes, and
+// can rewrite it. The check stops wherever the conversion would record
+// github.com. It also counts every other listed address, so it can stop where
+// the conversion records another host.
+func TestPlaintextCheckFindsOriginAsTheConversionDoes(t *testing.T) {
+	const here, elsewhere = "https://github.com/acme/cfg.git", "https://git.example/acme/cfg.git"
+	for _, tc := range []struct {
+		name             string
+		file, text       string // a file in .git
+		config           [][2]string
+		early, converted bool
+	}{
+		{name: "remotes file", file: "remotes/origin", text: "URL: " + here + "\n", early: true, converted: true},
+		{name: "branches file", file: "branches/origin", text: here + "\n", early: true, converted: true},
+		{name: "remotes file, repository elsewhere", file: "remotes/origin", text: "URL: " + elsewhere + "\n"},
+		{name: "insteadOf", config: [][2]string{{"url.https://github.com/.insteadOf", "gh:"}, {"remote.origin.url", "gh:acme/cfg.git"}}, early: true, converted: true},
+		{name: "insteadOf leading away", config: [][2]string{{"url.https://git.example/.insteadOf", "https://github.com/"}, {"remote.origin.url", here}}},
+		{name: "pushurl elsewhere", config: [][2]string{{"remote.origin.url", here}, {"remote.origin.pushurl", elsewhere}}, early: true, converted: true},
+		{name: "pushurl here", config: [][2]string{{"remote.origin.url", elsewhere}, {"remote.origin.pushurl", here}}, early: true},
+		{name: "two addresses, the first here", config: [][2]string{{"remote.origin.url", here}, {"remote.origin.url", elsewhere}}, early: true, converted: true},
+		{name: "two addresses, the second here", config: [][2]string{{"remote.origin.url", elsewhere}, {"remote.origin.url", here}}, early: true},
+		{name: "no remote"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := oldCheckout(t, "")
+			if tc.file != "" {
+				path := filepath.Join(dir, ".git", tc.file)
+				if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(path, []byte(tc.text), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			for _, kv := range tc.config {
+				if out, err := exec.Command("git", "-C", dir, "config", "--add", kv[0], kv[1]).CombinedOutput(); err != nil {
+					t.Fatalf("git config: %v\n%s", err, out)
+				}
+			}
+			early, converted := checkoutAnswers(t, dir)
+			if early != tc.early || converted != tc.converted {
+				t.Errorf("github.com by the remotes: %v, want %v; by the converted marker: %v, want %v", early, tc.early, converted, tc.converted)
 			}
 		})
 	}

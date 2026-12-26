@@ -58,7 +58,8 @@ func remoteLineFields(line string) (string, string) {
 
 // gitHubRemote reports whether remote is an address on github.com, and
 // returns it for a message: of a URL, the scheme, host and path. The host
-// counts in any mix of upper and lower case.
+// counts in any mix of upper and lower case, and git@ without a host counts
+// as github.com.
 //
 // An old config checkout is converted to a snapshot on its next refresh, and
 // from then on the marker written there decides. So every address that
@@ -75,7 +76,7 @@ func gitHubRemote(remote string) (address string, ok bool) {
 	}
 	if rest, found := strings.CutPrefix(remote, "git@"); found {
 		host, path, _ := strings.Cut(rest, ":")
-		return remote, strings.EqualFold(host, "github.com") && namesRepository(path)
+		return remote, (host == "" || strings.EqualFold(host, "github.com")) && namesRepository(path)
 	}
 	if strings.HasPrefix(remote, "file://") {
 		return "", false
@@ -170,25 +171,25 @@ func enumerateFromMarker(dir string) ([]string, error) {
 	return []string{url}, nil
 }
 
+// enumerateFromGitRemote returns the github.com addresses among dir's git
+// remotes, and whether it has any remote at all. Besides the remotes git
+// lists it reads origin by itself, whole and with the command the conversion
+// of an old checkout uses (readGitOrigin in internal/workspace): git can
+// resolve an origin it doesn't list.
 func enumerateFromGitRemote(dir string) (matches []string, haveGit bool) {
-	cmd := exec.Command("git", "-C", dir, "remote", "-v")
-	// Silence git's own "fatal: not a git repository" stderr when dir
-	// is not a git tree. The guardrail emits its own single-line
-	// "guardrail skipped" warning in that case; the raw git error would
-	// be redundant noise in test output and in the niwa apply log.
-	cmd.Stderr = io.Discard
-	out, err := cmd.Output()
-	if err != nil {
-		return nil, false
+	var remotes []string
+	if listed := gitRemoteOutput(dir, "-v"); listed != "" {
+		for _, line := range strings.Split(listed, "\n") {
+			_, remote := remoteLineFields(line)
+			remotes = append(remotes, remote)
+		}
 	}
-	trimmed := strings.TrimSpace(string(out))
-	if trimmed == "" {
-		return nil, false
+	if origin := gitRemoteOutput(dir, "get-url", "origin"); origin != "" {
+		remotes = append(remotes, origin)
 	}
 
 	seen := map[string]struct{}{}
-	for _, line := range strings.Split(trimmed, "\n") {
-		_, remote := remoteLineFields(line)
+	for _, remote := range remotes {
 		address, ok := gitHubRemote(remote)
 		if !ok {
 			continue
@@ -200,7 +201,20 @@ func enumerateFromGitRemote(dir string) (matches []string, haveGit bool) {
 		matches = append(matches, address)
 	}
 	sort.Strings(matches)
-	return matches, true
+	return matches, len(remotes) > 0
+}
+
+// gitRemoteOutput returns what `git remote` with args prints for dir, trimmed,
+// or "" when it fails. Git's own stderr ("fatal: not a git repository") is
+// dropped: the guardrail has its own one-line warning for that case.
+func gitRemoteOutput(dir string, args ...string) string {
+	cmd := exec.Command("git", append([]string{"-C", dir, "remote"}, args...)...)
+	cmd.Stderr = io.Discard
+	out, err := cmd.Output()
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(out))
 }
 
 // isPlaintextSecret reports whether v holds a plaintext secret value

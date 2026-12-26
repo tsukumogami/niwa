@@ -623,3 +623,28 @@ func TestEnumerateGitHubRemotesKeepsThePatterns(t *testing.T) {
 		t.Errorf("matches = %q, want %q", matches, want)
 	}
 }
+
+// An origin git finds outside its list of remotes is a remote like any other:
+// the check goes by it and doesn't say it found none.
+func TestCheckGoesByAnOriginGitDoesntList(t *testing.T) {
+	for address, stops := range map[string]bool{
+		"https://github.com/acme/cfg.git":  true,
+		"https://git.example/acme/cfg.git": false,
+	} {
+		dir := initGitRepo(t, t.TempDir())
+		if err := os.MkdirAll(filepath.Join(dir, ".git", "remotes"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, ".git", "remotes", "origin"), []byte("URL: "+address+"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		var stderr bytes.Buffer
+		err := CheckGitHubPublicRemoteSecrets(dir, newCfgWithPlaintextSecret("API_KEY", "abcd1234"), false, &stderr, true)
+		if (err != nil) != stops {
+			t.Errorf("%s: err = %v, want a stop: %v", address, err, stops)
+		}
+		if stderr.Len() != 0 {
+			t.Errorf("%s: the check printed:\n%s", address, stderr.String())
+		}
+	}
+}
