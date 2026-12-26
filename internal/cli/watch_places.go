@@ -17,8 +17,23 @@ import (
 
 	"github.com/tsukumogami/niwa/internal/claudeconfig"
 	"github.com/tsukumogami/niwa/internal/config"
+	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/watch"
 )
+
+// checkInstanceForSession refuses to start, wake or open a session in an instance
+// whose root holds a link the session would load (watch.CheckSessionRoot), or
+// whose repositories store a login (removal.CheckStoredLogins).
+func checkInstanceForSession(ctx context.Context, instancePath string) error {
+	if err := watch.CheckSessionRoot(instancePath); err != nil {
+		return err
+	}
+	home, err := reviewHomeDir()
+	if err != nil {
+		return fmt.Errorf("finding the home directory to check for stored logins: %w", err)
+	}
+	return removal.CheckStoredLogins(ctx, instancePath, home, os.Getenv("PATH"))
+}
 
 // newSessionPlaces lists what the session about to be staged at instancePath
 // may read (watch.NewReadPlaces). store, pluginDir and plugin, its name, are a

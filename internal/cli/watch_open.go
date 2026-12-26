@@ -16,6 +16,7 @@ import (
 
 	"github.com/tsukumogami/niwa/internal/github"
 	"github.com/tsukumogami/niwa/internal/instancelock"
+	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/watch"
 	"github.com/tsukumogami/niwa/internal/workspace"
@@ -206,7 +207,7 @@ func checkOpenContained(ctx context.Context, rec watch.StagedRecord, store *watc
 		}
 		return refusal
 	}
-	if err := checkOpenRoot(rec); err != nil {
+	if err := checkOpenRoot(ctx, rec); err != nil {
 		return err
 	}
 	if !safeShortID(rec.ShortID) {
@@ -223,11 +224,11 @@ func checkOpenContained(ctx context.Context, rec watch.StagedRecord, store *watc
 }
 
 // checkOpenRoot refuses a session whose instance root changed since staging in
-// what Claude Code loads from it, or holds a link there, as the wake does. The
-// two settings files are left to checkOpenContained, which judges what they
-// say. An empty file under .claude is a mount point, as an empty
-// settings.local.json is.
-func checkOpenRoot(rec watch.StagedRecord) error {
+// what Claude Code loads from it, or holds a link there, or whose instance
+// stores a login, as the wake does. The two settings files are left to
+// checkOpenContained, which judges what they say. An empty file under .claude
+// is a mount point, as an empty settings.local.json is.
+func checkOpenRoot(ctx context.Context, rec watch.StagedRecord) error {
 	current, err := watch.ReviewSettingsDigest(rec.InstancePath)
 	if err != nil {
 		return fmt.Errorf("what its instance's root holds %w", errCannotRead)
@@ -246,7 +247,7 @@ func checkOpenRoot(rec watch.StagedRecord) error {
 	if len(changed) > 0 {
 		return fmt.Errorf("%w (%s)", errRootChanged, digestPathList(changed))
 	}
-	return watch.CheckSessionRoot(rec.InstancePath)
+	return checkInstanceForSession(ctx, rec.InstancePath)
 }
 
 // errRootChanged is checkOpenRoot's refusal for files that differ from the
@@ -321,6 +322,8 @@ func openRefusalAdvice(rec watch.StagedRecord, err error, discard string) string
 		return fmt.Sprintf("Look at them first: someone may have changed them on purpose. Once an added one is moved out of the instance or deleted, run %s again. If that doesn't help: %s", again, discard)
 	case errors.Is(err, errSettingsFiles):
 		return fmt.Sprintf("Take what it names out of that file, or move the file out of the instance, then run %s again. If that doesn't help: %s", again, discard)
+	case errors.Is(err, removal.ErrStoredLogin):
+		return fmt.Sprintf("Put that right first, then run %s again. If that doesn't help: %s", again, discard)
 	case rec.IsDocument() && errors.Is(err, errRecordedNiwaGone):
 		return fmt.Sprintf("If its question is open, first try niwa watch decide %s with accept or discard: it doesn't need that niwa. If not: %s", rec.Handle, discard)
 	case rec.IsDocument():

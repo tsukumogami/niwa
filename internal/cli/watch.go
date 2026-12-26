@@ -673,7 +673,10 @@ func runWatchPass(cmd *cobra.Command, cwd, root, token string) (watchPassResult,
 
 	// The review source stops at its first failure, as it always has, but the
 	// failure stays inside the source: it charges no budget, and the document
-	// source below still runs with whatever the reviews left.
+	// source below still runs with whatever the reviews left. A stored login is
+	// one instance's matter: it goes to loginErrs, which fail the pass once
+	// every other PR was tried.
+	var loginErrs []error
 	for _, p := range plans {
 		if reviewErr != nil {
 			break
@@ -736,10 +739,18 @@ func runWatchPass(cmd *cobra.Command, cwd, root, token string) (watchPassResult,
 			// setup stopped (launchSetupFailedError) fails here too, at once
 			// and naming its cause, with no refused-launch record and the
 			// head unrecorded, so the pass after the fix stages it.
-			reviewErr = fmt.Errorf("niwa watch: staging %s/%s#%d: %w", pr.Owner, pr.Repo, pr.Number, err)
+			failed := fmt.Errorf("niwa watch: staging %s/%s#%d: %w", pr.Owner, pr.Repo, pr.Number, err)
+			if errors.Is(err, removal.ErrStoredLogin) {
+				loginErrs = append(loginErrs, failed)
+				continue
+			}
+			reviewErr = failed
 			continue
 		}
 		res.staged++
+	}
+	if len(loginErrs) > 0 {
+		reviewErr = errors.Join(append(loginErrs, reviewErr)...)
 	}
 	// The document source takes what the reviews left of the budget: the
 	// reviews staged this pass are already in res.staged, and a review that
@@ -2121,7 +2132,7 @@ func stageReview(cmd *cobra.Command, root, cwd, token string, client *github.API
 	// A continuation compares against it and won't wake a record without one, so
 	// a digest that can't be taken fails the stage rather than saving a review
 	// that could never be continued.
-	if err := watch.CheckSessionRoot(instancePath); err != nil {
+	if err := checkInstanceForSession(ctx, instancePath); err != nil {
 		return err
 	}
 	settingsDigest, err := watch.ReviewSettingsDigest(instancePath)
