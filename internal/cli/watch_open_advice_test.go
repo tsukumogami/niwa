@@ -125,8 +125,9 @@ func TestWatchOpen_AddedLocalSettings(t *testing.T) {
 }
 
 // A change to what Claude Code loads from the instance's root refuses open of
-// both kinds and names the path. Once it's taken back, open goes on. The empty
-// files a sandbox leaves don't refuse it.
+// both kinds and names the path, and so does a link there in any letter case.
+// Once it's taken back, open goes on. The empty files a sandbox leaves don't
+// refuse it.
 func TestWatchOpen_ChangedRoot(t *testing.T) {
 	put := func(rel, body string) func(*testing.T, string) {
 		return func(t *testing.T, inst string) {
@@ -144,16 +145,6 @@ func TestWatchOpen_ChangedRoot(t *testing.T) {
 		for rel, change := range map[string]func(*testing.T, string){
 			"CLAUDE.local.md":           put("CLAUDE.local.md", "text"),
 			".claude/skills/x/SKILL.md": put(".claude/skills/x/SKILL.md", "text"),
-			"CLAUDE.md": func(t *testing.T, inst string) {
-				if err := os.Symlink(t.TempDir(), filepath.Join(inst, "CLAUDE.md")); err != nil {
-					t.Fatal(err)
-				}
-			},
-			"claude.md": func(t *testing.T, inst string) {
-				if err := os.Symlink(t.TempDir(), filepath.Join(inst, "claude.md")); err != nil {
-					t.Fatal(err)
-				}
-			},
 		} {
 			change(t, inst)
 			attached, err := open()
@@ -167,6 +158,18 @@ func TestWatchOpen_ChangedRoot(t *testing.T) {
 			if err := os.RemoveAll(filepath.Join(inst, top)); err != nil {
 				t.Fatal(err)
 			}
+		}
+		for _, l := range rootLinks(t) {
+			want := l.spelled + " at the instance's root is a link"
+			if l.listed {
+				want = `changed since the session was staged ("` + l.name + `"`
+			}
+			takeBack := l.put(t, inst)
+			attached, err := open()
+			if err == nil || !strings.Contains(err.Error(), want) || len(attached) != 0 {
+				t.Errorf("%s as a link: attached %v, err %v, want a refusal saying %q", l.spelled, attached, err, want)
+			}
+			takeBack()
 		}
 		if attached, err := open(); err != nil || len(attached) != 1 {
 			t.Errorf("with every change taken back: attached %v, err %v", attached, err)

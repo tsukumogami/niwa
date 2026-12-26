@@ -310,9 +310,10 @@ func TestPassSweepsLaunchSettings(t *testing.T) {
 }
 
 // A stage starts no session in an instance whose root holds a link the session
-// would load through.
+// would load through, in any letter case. The refusal names the link as it is
+// spelled, also on a disk that ignores case.
 func TestStageRefusesALinkAtTheRoot(t *testing.T) {
-	setup := func(t *testing.T) (string, *watchCharFakes) {
+	setup := func(t *testing.T, l rootLink) (string, *watchCharFakes) {
 		root, home := setupWatchCharEnv(t)
 		fakes := installWatchCharFakes(t)
 		stubWatchTrust(t, home, false)
@@ -324,29 +325,33 @@ func TestStageRefusesALinkAtTheRoot(t *testing.T) {
 		provisionInstanceFunc = func(ctx context.Context, root, cwd, namePrefix, sep string, workers int) (provisionResult, error) {
 			res, err := prev(ctx, root, cwd, namePrefix, sep, workers)
 			if err == nil {
-				err = os.Symlink(filepath.Join(home, "elsewhere.md"), filepath.Join(res.Path, "AGENTS.md"))
+				if err = os.MkdirAll(filepath.Join(res.Path, ".claude"), 0o755); err == nil {
+					l.put(t, res.Path)
+				}
 			}
 			return res, err
 		}
 		return root, fakes
 	}
-	refused := func(t *testing.T, fakes *watchCharFakes, err error) {
+	refused := func(t *testing.T, l rootLink, fakes *watchCharFakes, err error) {
 		t.Helper()
-		if err == nil || !strings.Contains(err.Error(), "AGENTS.md at the instance's root is a link") || len(fakes.launches) != 0 {
+		if err == nil || !strings.Contains(err.Error(), l.spelled+" at the instance's root is a link") || len(fakes.launches) != 0 {
 			t.Errorf("err = %v with %d launches, want a refusal naming the link and none", err, len(fakes.launches))
 		}
 	}
-	t.Run("review", func(t *testing.T) {
-		root, fakes := setup(t)
-		cmd, _, _ := newWatchCharCmd()
-		refused(t, fakes, stageReview(cmd, root, root, "", newPullHeadServer(t), watchCharPR, reviewPlan{sandbox: true}))
-	})
-	t.Run("document", func(t *testing.T) {
-		root, fakes := setup(t)
-		s, _ := newTestDocumentSource(t, root, true)
-		_, err := stageOneDocument(t, s)
-		refused(t, fakes, err)
-	})
+	for _, l := range rootLinks(t) {
+		t.Run("review, "+l.spelled, func(t *testing.T) {
+			root, fakes := setup(t, l)
+			cmd, _, _ := newWatchCharCmd()
+			refused(t, l, fakes, stageReview(cmd, root, root, "", newPullHeadServer(t), watchCharPR, reviewPlan{sandbox: true}))
+		})
+		t.Run("document, "+l.spelled, func(t *testing.T) {
+			root, fakes := setup(t, l)
+			s, _ := newTestDocumentSource(t, root, true)
+			_, err := stageOneDocument(t, s)
+			refused(t, l, fakes, err)
+		})
+	}
 }
 
 // The settings file is written before the record is saved, so the record holds
@@ -384,8 +389,10 @@ func TestStagedRecordHoldsTheSettingsHash(t *testing.T) {
 	}
 }
 
-// A wake refuses a link at the instance's root that the settings digest has no
-// entry for, both before the session is stopped and again in the gate after it.
+// A wake refuses a link at the instance's root in the place of anything the
+// session loads there, both before the session is stopped and again in the gate
+// after it. The settings digest refuses one it finds under the listed name, and
+// the check of the root's links one in another letter case.
 func TestWakeRefusesALinkAtTheRoot(t *testing.T) {
 	f := newFollowupFixture(t, true, nil)
 	rec := f.loadRecord(t)
@@ -403,13 +410,21 @@ func TestWakeRefusesALinkAtTheRoot(t *testing.T) {
 	if err := gate(); err != nil {
 		t.Fatalf("the gate refuses without a link: %v", err)
 	}
-	if err := os.Symlink(t.TempDir(), filepath.Join(f.inst, "agents.md")); err != nil {
-		t.Fatal(err)
-	}
-	for name, err := range map[string]error{"precheck": reviewWakePrecheck(f.inst, rec), "gate": gate()} {
-		if err == nil || !strings.Contains(err.Error(), "agents.md at the instance's root is a link") {
-			t.Errorf("%s: err = %v, want a refusal naming the link", name, err)
+	for _, l := range rootLinks(t) {
+		want := watchDeferReviewSettings + ": " + l.spelled + " at the instance's root is a link"
+		if l.listed {
+			want = watchDeferSettingsDigest + `: the review instance changed since the review was staged ("` + l.name + `"`
 		}
+		takeBack := l.put(t, f.inst)
+		for name, err := range map[string]error{"precheck": reviewWakePrecheck(f.inst, rec), "gate": gate()} {
+			if err == nil || !strings.Contains(err.Error(), want) {
+				t.Errorf("%s, %s: err = %v, want a refusal saying %q", l.spelled, name, err, want)
+			}
+		}
+		takeBack()
+	}
+	if err := gate(); err != nil {
+		t.Errorf("the gate refuses with every link taken back: %v", err)
 	}
 }
 

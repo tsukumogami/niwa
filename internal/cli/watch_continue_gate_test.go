@@ -111,6 +111,13 @@ func TestContinueReviewGate(t *testing.T) {
 	writeClaudeMD := func(t *testing.T, inst string) {
 		writeTestFile(t, filepath.Join(inst, "CLAUDE.md"), "# Review instance\n")
 	}
+	// Another letter case is outside the digest, and the check of the root's
+	// links refuses it. On a disk that ignores case it is the listed name, and
+	// the digest refuses it first.
+	otherCaseState, otherCaseSays := watchDeferReviewSettings, "claude.md at the instance's root is a link"
+	if tempDirIgnoresCase(t) {
+		otherCaseState, otherCaseSays = watchDeferSettingsDigest, `the review instance changed since the review was staged ("CLAUDE.md")`
+	}
 	cases := []struct {
 		name string
 		// stage runs before the stage's settings and digest.
@@ -118,6 +125,8 @@ func TestContinueReviewGate(t *testing.T) {
 		// edit is the change made after the stage, before the continuation.
 		edit  func(t *testing.T, inst string)
 		state string
+		// says is what the refusal has to hold besides its state, if set.
+		says string
 	}{
 		{
 			name: "settings_local_json",
@@ -267,15 +276,14 @@ func TestContinueReviewGate(t *testing.T) {
 			state: watchDeferSettingsDigest,
 		},
 		{
-			// Another letter case is outside the digest, and a file system
-			// that ignores case serves it under the usual name.
 			name: "claude_md_link_in_another_case",
 			edit: func(t *testing.T, inst string) {
 				if err := os.Symlink(t.TempDir(), filepath.Join(inst, "claude.md")); err != nil {
 					t.Fatal(err)
 				}
 			},
-			state: watchDeferReviewSettings,
+			state: otherCaseState,
+			says:  otherCaseSays,
 		},
 		{
 			name: "skill_added",
@@ -333,7 +341,9 @@ func TestContinueReviewGate(t *testing.T) {
 			before := f.recordBytes(t)
 
 			out, _, err := f.run(t)
-			f.assertGateRefused(t, out, err, tc.state, before)
+			if line := f.assertGateRefused(t, out, err, tc.state, before); !strings.Contains(line, tc.says) {
+				t.Errorf("the refusal doesn't say %q: %s", tc.says, line)
+			}
 			// Each change was on disk before the pass began, so the refusal
 			// comes before the stop: the session keeps running and the clone
 			// isn't refreshed.

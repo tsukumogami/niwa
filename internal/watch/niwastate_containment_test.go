@@ -133,6 +133,11 @@ func TestSandboxDeniesTheRootNames(t *testing.T) {
 	if err := os.Symlink(root, link); err != nil {
 		t.Fatal(err)
 	}
+	// The temp dir itself can sit behind a link, as it does on macOS.
+	real, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		t.Fatal(err)
+	}
 	store := testKotoStore(t)
 	for name, apply := range map[string]func(inst string) error{
 		"review": func(inst string) error { return ApplyReviewSettings(inst, true, testReadPlaces(inst)) },
@@ -150,7 +155,7 @@ func TestSandboxDeniesTheRootNames(t *testing.T) {
 				if sandboxBashWrite(t, settings, inst, filepath.Join(inst, rel)) || sandboxBashWrite(t, settings, inst, filepath.Join(inst, rel, "new")) {
 					t.Errorf("%s: Bash can write %s", name, rel)
 				}
-				for _, spelling := range []string{root, inst} {
+				for _, spelling := range []string{real, inst} {
 					if !slices.Contains(listed, any(filepath.Join(spelling, rel))) {
 						t.Errorf("%s: denyWrite %v lacks %s", name, listed, filepath.Join(spelling, rel))
 					}
