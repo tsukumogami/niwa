@@ -2696,7 +2696,7 @@ the state words `niwa retask` already prints in its refusal line, unchanged.
 | `review-locked` | retask | A follow-up named a `niwa watch` review whose instance lock another command or program holds, or the platform has no file locking; nothing was sent and the review is as it was |
 | `review-working` | retask | A follow-up named a `niwa watch` review whose session is in the middle of a turn; a follow-up is never queued and never interrupts a review's turn |
 | `no-session-id` | retask | A follow-up named a `niwa watch` review whose staged record holds no session id, so there is no session to resume |
-| `settings-drift` | retask | A follow-up named a `niwa watch` review whose instance settings differ from the settings digest its staged record holds, or whose settings the review's gate refused when it re-applied them, or one of niwa's checks refused its instance, as over a login stored in a git configuration |
+| `settings-drift` | retask | A follow-up named a `niwa watch` review whose instance settings differ from the settings digest its staged record holds, or whose settings the review's gate refused when it re-applied them, or whose instance one of niwa's checks refused, as over a login stored in a git configuration |
 | `wait-clear-failed` | retask | A follow-up named a `niwa watch` review whose koto wait couldn't be ended, or couldn't be read, before its turn; nothing was sent, and the text isn't queued |
 | `stray-session` | retask, resume | Another session is rooted in the instance |
 | `open-elsewhere` | retask, resume | Another program has the session open; closing it in that program frees it |
