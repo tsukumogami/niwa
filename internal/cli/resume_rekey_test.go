@@ -536,7 +536,7 @@ func TestResumeRecordedSessionInTheInstance(t *testing.T) {
 			recorded := rekeyThirdSession
 			if c.recorded != "" {
 				recorded = c.recorded
-				job := filepath.Join(os.Getenv("CLAUDE_CONFIG_DIR"), "jobs", recorded[:8])
+				job := filepath.Join(testCallerRecordsRoot(t), recorded[:8])
 				if err := os.MkdirAll(job, 0o700); err != nil {
 					t.Fatal(err)
 				}
