@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -192,6 +193,159 @@ func TestRekeyStopStartsNoCopy(t *testing.T) {
 			})
 		}
 	}
+}
+
+// listJobNow lists the session under its new id, idle in process pid or, with
+// 0, with no process, and writes its job entry with the given state. It
+// returns the job entry's path.
+func (f *rekeyFixture) listJobNow(t *testing.T, state string, pid int) string {
+	t.Helper()
+	row := removalpass.ClaudeSessionRow{ID: lifecycleNewID[:8], SessionID: lifecycleNewID, Cwd: f.instancePath()}
+	if pid > 0 {
+		row.PID, row.Status = pid, "idle"
+	}
+	f.sessions = []removalpass.ClaudeSessionRow{row}
+	doc, err := json.Marshal(map[string]any{
+		"sessionId": lifecycleNewID, "cwd": f.instancePath(),
+		"state": state, "tempo": "idle", "respawnFlags": recordRespawn(f.record()),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(os.Getenv("CLAUDE_CONFIG_DIR"), "jobs", lifecycleNewID[:8], "state.json")
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, doc, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	prev := retaskClaudeVersionFunc
+	retaskClaudeVersionFunc = func(context.Context, string) (string, error) { return "2.1.400 (Claude Code)", nil }
+	t.Cleanup(func() { retaskClaudeVersionFunc = prev })
+	return path
+}
+
+// A resume that has just finished a move judges the session under its new id:
+// it names niwa retask, by the instance, when retask would take the session
+// there, and gives retask's reason when it wouldn't. Either way the refusal
+// opens with what was finished, and nothing is launched, stopped or removed.
+func TestRekeySettledRefusalAsksRetaskAboutTheNewID(t *testing.T) {
+	const neither = "niwa retask doesn't take the session as it is now either: "
+	for _, worker := range []struct {
+		name, state, own string
+		pid              int
+	}{
+		{name: "running", state: "done", pid: 4242, own: "still running"},
+		{name: "stopped and listed", state: "stopped", own: "still lists the job entry of session " + lifecycleNewID},
+	} {
+		for _, c := range []struct {
+			name string
+			// why is in retask's reason, empty when retask takes the session.
+			why  string
+			hold bool
+			mod  func(t *testing.T, f *rekeyFixture, job string)
+		}{
+			{name: "taken"},
+			{name: "on hold", hold: true, why: "niwa wait clear --session " + lifecycleNewID},
+			{name: "job state unreadable", why: "job state of session " + lifecycleNewID, mod: func(t *testing.T, _ *rekeyFixture, job string) {
+				if err := os.WriteFile(job, []byte("{"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}},
+			{name: "beside a stopped stray", why: "99999999", mod: func(_ *testing.T, f *rekeyFixture, _ string) {
+				f.sessions = append(f.sessions, removalpass.ClaudeSessionRow{ID: "99999999", SessionID: rekeyThirdSession, Cwd: f.instancePath()})
+			}},
+		} {
+			for _, target := range rekeyTargets {
+				t.Run(worker.name+", "+c.name+", by "+target.name, func(t *testing.T) {
+					f := newRekeyFixture(t)
+					f.stopAt(t, afterNewRecord)
+					if !c.hold {
+						if _, err := workspace.RemoveHold(f.root, resumeTestSessionID); err != nil {
+							t.Fatal(err)
+						}
+					}
+					job := f.listJobNow(t, worker.state, worker.pid)
+					if c.mod != nil {
+						c.mod(t, f, job)
+					}
+					before, err := os.ReadFile(job)
+					if err != nil {
+						t.Fatal(err)
+					}
+					acted := countStopsAndRemovals(t)
+
+					reason, detail := f.refusesRunning(t, target.arg)
+					if reason != "failed" {
+						t.Errorf("reason %q, want failed", reason)
+					}
+					note := "niwa finished moving session " + resumeTestSessionID + "'s records to " + lifecycleNewID
+					if !strings.HasPrefix(detail, note) || strings.Count(detail, note) != 1 {
+						t.Errorf("the refusal doesn't open with the finished move, once: %s", detail)
+					}
+					if !strings.Contains(detail, worker.own) {
+						t.Errorf("the refusal doesn't say %q: %s", worker.own, detail)
+					}
+					// Past the note, nothing names the old id.
+					if strings.Count(detail, resumeTestSessionID) != 1 {
+						t.Errorf("the refusal names the old id past the note: %s", detail)
+					}
+					sends := strings.Contains(detail, "with niwa retask "+resumeTestInstance+" <prompt>")
+					_, why, refused := strings.Cut(detail, neither)
+					if c.why == "" && (!sends || refused) {
+						t.Errorf("retask takes the session, and the refusal doesn't name it by the instance: %s", detail)
+					}
+					if c.why != "" && (sends || !refused || !strings.Contains(why, c.why)) {
+						t.Errorf("want no pointer to retask and its reason with %q: %s", c.why, detail)
+					}
+					if worker.pid > 0 && !strings.Contains(detail, "niwa sessions "+resumeTestInstance+" --last-message") {
+						t.Errorf("the refusal doesn't name niwa sessions by the instance: %s", detail)
+					}
+
+					f.settled(t)
+					if *acted != 0 || len(f.calls(t)) != 0 {
+						t.Errorf("resume stopped or removed a session (%d), or ran claude: %q", *acted, f.calls(t))
+					}
+					if after, err := os.ReadFile(job); err != nil || string(after) != string(before) {
+						t.Errorf("the job entry changed (%v): %s", err, after)
+					}
+				})
+			}
+		}
+	}
+}
+
+// With the instance gone, a running session's refusal after a finished move
+// opens with the note too, and sends nobody to retask.
+func TestRekeySettledRunningInstanceGone(t *testing.T) {
+	for _, target := range rekeyTargets {
+		t.Run("by "+target.name, func(t *testing.T) {
+			f := newRekeyFixture(t)
+			f.stopAt(t, afterNewRecord)
+			f.runsNow(lifecycleNewID)
+			if err := os.RemoveAll(f.instancePath()); err != nil {
+				t.Fatal(err)
+			}
+			_, detail := f.refusesRunning(t, target.arg)
+			if !strings.HasPrefix(detail, "niwa finished moving") || !strings.Contains(detail, "its instance is gone") ||
+				!strings.Contains(detail, "niwa sessions "+resumeTestInstance+" --last-message") || strings.Contains(detail, "niwa retask") {
+				t.Errorf("refusal: %s", detail)
+			}
+			f.settled(t)
+		})
+	}
+}
+
+// countStopsAndRemovals counts the sessions niwa asks Claude Code to stop or
+// remove, and lets none through.
+func countStopsAndRemovals(t *testing.T) *int {
+	t.Helper()
+	n := new(int)
+	prevStop, prevRemove := stopSessionFunc, removalpass.RemoveClaudeSessionFunc
+	t.Cleanup(func() { stopSessionFunc, removalpass.RemoveClaudeSessionFunc = prevStop, prevRemove })
+	stopSessionFunc = func(context.Context, string) error { *n++; return nil }
+	removalpass.RemoveClaudeSessionFunc = func(context.Context, string) (string, error) { *n++; return "", nil }
+	return n
 }
 
 // A launch record that can't be rewritten: the resume warns and says what to

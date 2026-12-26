@@ -1,0 +1,4 @@
+exit: 1
+-- stdout --
+-- stderr --
+niwa: error: cannot resume "rs+work-0123abcd": Claude Code still lists the job entry of session 11111111-2222-4333-8444-555555555555, which is stopped, and a resume would start a copy of it. niwa retask doesn't take the session as it is now either: the job state of session 11111111-2222-4333-8444-555555555555 doesn't read as idle

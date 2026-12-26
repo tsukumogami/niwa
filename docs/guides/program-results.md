@@ -411,7 +411,11 @@ it. An unknown or ambiguous target gives `unknown-target` or
 declares no way to resume, or one niwa doesn't know, gives `agent-unsupported`.
 A session running in the instance that niwa can't tell from this one gives
 `stray-session`, one a person started there included; a running session Claude
-Code lists without a directory niwa can use gives `state-unknown`.
+Code lists without a directory niwa can use gives `state-unknown`. Both are for
+a session resume could bring back. One that is running, or stopped in an
+instance that is there with its job entry still listed, gives `failed`, or
+`open-elsewhere` when another program has it open. When `niwa retask` wouldn't
+take it either, `detail` gives retask's reason, and `reason` stays `failed`.
 A launch record whose launch environment names a PATH or plugin directory
 that no longer passes the checks `niwa dispatch --environment` makes gives
 `environment-unusable`, before anything is restored or launched.
@@ -2160,8 +2164,8 @@ refusals exit 1 with the reason word at the end of the error line on standard
 error.
 
 `detail` is one line. A message niwa prints over several lines, such as the
-matches of an `ambiguous-target` refusal or the `claude stop` and `claude rm`
-commands of a `copy-left` one, has its lines joined with `; `.
+matches of an `ambiguous-target` refusal or the short ids of the copies in a
+`copy-left` one, has its lines joined with `; `.
 
 What `detail` leaves out, where standard error doesn't:
 
@@ -2217,6 +2221,9 @@ These hold for every refusal. Some details do carry text niwa didn't write:
   state failed quotes that read's error, which can name paths inside the same
   directory, and so do retask's `options-drift` and `woke-with-drift` when
   the options Claude Code saved for the session there can't be read.
+- A refusal from resume for a listed worker that retask wouldn't take either
+  carries retask's reason, with whatever retask's
+  own refusal can quote.
 - A `losses` entry's `detail`, in cleanup's document and in its
   `unpushed-work` and `cleanup-incomplete` refusals, quotes names from the
   repository and from the programs the scan asks (see
@@ -2385,7 +2392,8 @@ old session record and rewrites the launch record, in that order. The first of
 these three that fails ends the move there with a warning, since the session
 runs: the launch record then still carries the old id. The warning says to run
 `niwa resume` again, by the instance name. That resume, or one naming the old
-id, finishes the move first and then refuses while the session runs; the
+id, finishes the move first and then refuses while the session runs, or while
+it is stopped with its job entry still listed in an instance that is there; the
 refusal's `detail` says both. It does the same after a resume that was cut
 short between two of these steps. Until then `niwa retask` refuses the session:
 once the old session record is gone, with `invalid-record`, since no session

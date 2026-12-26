@@ -3,6 +3,7 @@ package cli
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"flag"
 	"os"
@@ -213,7 +214,12 @@ func resumeGoldenCases() []resumeGoldenCase {
 			},
 		},
 		{
-			name: "running-session",
+			name: "running-session", present: true,
+			before: func(t *testing.T, f *resumeFixture) { f.listJob(t, "done", 4242) },
+		},
+		{
+			// The same, with its instance gone, which niwa retask refuses.
+			name: "running-session-instance-gone",
 			before: func(_ *testing.T, f *resumeFixture) {
 				f.sessions = []removalpass.ClaudeSessionRow{{ID: retaskTestShort, SessionID: resumeTestSessionID, PID: 4242}}
 			},
@@ -222,9 +228,12 @@ func resumeGoldenCases() []resumeGoldenCase {
 			// A stopped session whose job entry Claude Code still lists, in
 			// an instance that is there.
 			name: "job-entry-listed", present: true,
-			before: func(_ *testing.T, f *resumeFixture) {
-				f.sessions = []removalpass.ClaudeSessionRow{{ID: retaskTestShort, SessionID: resumeTestSessionID, Cwd: f.instancePath()}}
-			},
+			before: func(t *testing.T, f *resumeFixture) { f.listJob(t, "stopped", 0) },
+		},
+		{
+			// The same, with a job state niwa retask refuses too.
+			name: "job-entry-listed-not-retasked", present: true,
+			before: func(t *testing.T, f *resumeFixture) { f.listJob(t, "starting", 0) },
 		},
 		{
 			name: "listing-failed",
@@ -334,6 +343,50 @@ func resumeGoldenCases() []resumeGoldenCase {
 			},
 		},
 	}
+}
+
+// listJob lists the recorded session, idle in process pid or, with 0, with no
+// process, and writes the session mapping and the job entry, in state, that
+// retask reads for it.
+func (f *resumeFixture) listJob(t *testing.T, state string, pid int) {
+	t.Helper()
+	row := removalpass.ClaudeSessionRow{ID: retaskTestShort, SessionID: resumeTestSessionID, Cwd: f.instancePath()}
+	if pid > 0 {
+		row.PID, row.Status = pid, "idle"
+	}
+	f.sessions = []removalpass.ClaudeSessionRow{row}
+	rec := f.record()
+	if err := workspace.WriteSessionMapping(f.root, workspace.SessionMapping{
+		SessionID:    resumeTestSessionID,
+		InstanceName: resumeTestInstance,
+		InstancePath: f.instancePath(),
+		Agent:        rec.Agent,
+		Ephemeral:    true,
+		Origin:       workspace.MappingOriginDispatch,
+		SessionName:  rec.SessionName,
+		DispatchID:   rec.DispatchID,
+		Handle:       retaskTestShort,
+		Created:      time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	doc, err := json.Marshal(map[string]any{
+		"sessionId": resumeTestSessionID, "cwd": f.instancePath(),
+		"state": state, "tempo": "idle", "respawnFlags": recordRespawn(rec),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	job := filepath.Join(os.Getenv("CLAUDE_CONFIG_DIR"), "jobs", retaskTestShort)
+	if err := os.MkdirAll(job, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(job, "state.json"), doc, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	prev := retaskClaudeVersionFunc
+	retaskClaudeVersionFunc = func(context.Context, string) (string, error) { return "2.1.400 (Claude Code)", nil }
+	t.Cleanup(func() { retaskClaudeVersionFunc = prev })
 }
 
 // installResumeGoldenSeams makes a run's output the same on every machine: the

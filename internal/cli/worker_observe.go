@@ -85,6 +85,9 @@ type workerObservation struct {
 	// JobStopped is whether the job state reads stopped, so a caller can tell
 	// a stopped job from one whose state can't be read.
 	JobStopped bool
+	// JobFailed is whether the job state reads failed. It says how the job
+	// ended, not that its process has: a live idle session can read failed.
+	JobFailed bool
 	// JobActivity is the job state projected for the activity classifier,
 	// set when the job state is readable.
 	JobActivity watch.JobActivity
@@ -118,6 +121,7 @@ func observeWorker(rows []removalpass.ClaudeSessionRow, js jobStateRead, m works
 	case js.Err == nil:
 		obs.JobStateKind = jobStateReadable
 		obs.JobStopped = js.State.State == "stopped"
+		obs.JobFailed = js.State.State == jobStateFailed
 		obs.JobActivity = jobActivityFromState(js.State)
 		obs.Activity = activityOf(obs.Row, obs.JobActivity)
 		obs.EndedWorking = obs.Activity == activityIdle && obs.JobActivity.EndedWorking()

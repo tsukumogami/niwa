@@ -568,13 +568,16 @@ func runResume(cmd *cobra.Command, args []string) error {
 		return refuse(err)
 	}
 	// The refusals below name a command to run next, and after the move the
-	// old id no longer names the session.
-	next, settledNote := shellToken(arg), ""
+	// old id no longer names the session. retaskWouldTake judges the record t
+	// holds, so t gets the moved one: the old id has no session record now.
+	target, settledNote := arg, ""
 	if settled {
-		next = shellToken(rec.InstanceName)
+		t.Record = rec
+		target = rec.InstanceName
 		settledNote = fmt.Sprintf("niwa finished moving session %s's records to %s, the id an earlier resume continued it under; ", settledFrom, rec.SessionID)
 		fmt.Fprintf(stderr, "niwa resume: finished moving session %s's records to %s, the id an earlier resume continued it under\n", settledFrom, rec.SessionID)
 	}
+	next := shellToken(target)
 
 	present, transcript, err := checkWorkerInstance(verbResume, arg, instancePath, rec.InstanceName, rec.SessionID, rec.SessionID)
 	if err != nil {
@@ -606,15 +609,29 @@ func runResume(cmd *cobra.Command, args []string) error {
 			continue
 		}
 		if r.Running() {
-			return refuse(resumeRefusal(verbResume, arg, "%s%s; hand it its next task with niwa retask %s <prompt> once its turn ends, or read what it said last with niwa sessions %s --last-message",
-				settledNote, removalpass.RunningSessionReason(r, workspace.SessionMapping{SessionID: rec.SessionID, SessionName: rec.SessionName}), next, next))
+			// A worker retask refuses as it is now isn't sent there: one whose
+			// job state can't be read or reads failed, say, or one on hold.
+			reason := settledNote + removalpass.RunningSessionReason(r, workspace.SessionMapping{SessionID: rec.SessionID, SessionName: rec.SessionName})
+			lastMessage := fmt.Sprintf("read what it said last with niwa sessions %s --last-message", next)
+			if !present {
+				return refuse(resumeRefusal(verbResume, arg, "%s, and its instance is gone; %s", reason, lastMessage))
+			}
+			if err := retaskWouldTake(cmd.Context(), t, target, rows); err != nil {
+				return refuse(resumeNorRetask(arg, reason+"; "+lastMessage, err))
+			}
+			return refuse(resumeRefusal(verbResume, arg, "%s; hand it its next task with niwa retask %s <prompt> once its turn ends, or %s",
+				reason, next, lastMessage))
 		}
 		// Claude Code still lists the stopped session's job entry and keeps
 		// its launch options with it, so a resume that passes flags of its
 		// own starts a copy rather than continuing it (#461). Continuing it in
-		// place is retask's job. An instance that is gone is still resume's:
+		// place is retask's job, which the refusal names only when retask
+		// would take the session. An instance that is gone is still resume's:
 		// it restores the instance and launches into it.
 		if present {
+			if err := retaskWouldTake(cmd.Context(), t, target, rows); err != nil {
+				return refuse(resumeNorRetask(arg, fmt.Sprintf("%sClaude Code still lists the job entry of session %s, which is stopped, and a resume would start a copy of it", settledNote, rec.SessionID), err))
+			}
 			return refuse(resumeRefusal(verbResume, arg,
 				"%sClaude Code still lists the job entry of session %s, which is stopped, and a resume would start a copy of it; hand it its next task in the same session with niwa retask %s <prompt>",
 				settledNote, rec.SessionID, next))
