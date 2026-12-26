@@ -374,10 +374,13 @@ func sameJSON(a, b any) bool {
 }
 
 // CheckOwnSandboxSettings refuses a settings file of the person's own, or the
-// host's managed one, that lets a sandboxed session's commands out of the
-// sandbox. Claude Code merges these with what niwa passes, and nothing niwa
-// passes takes them back. A missing file passes; one that can't be read or
-// parsed doesn't. It returns the names in the files' env, which Claude Code
+// host's managed one, that opens the sandbox of a session's commands: it lets
+// them out, or adds a place they can write or a way they can reach something.
+// Claude Code merges these with what niwa passes, and nothing niwa passes
+// takes them back. It also adds the paths of Edit allow rules to the write
+// list and the hosts of WebFetch ones to the network's. An allowRead passes;
+// the guide says what it does. A missing file passes; one that can't be read
+// or parsed doesn't. It returns the names in the files' env, which Claude Code
 // gives every session, and no value.
 func CheckOwnSandboxSettings(files ...string) (env []string, err error) {
 	for _, path := range files {
@@ -388,9 +391,20 @@ func CheckOwnSandboxSettings(files ...string) (env []string, err error) {
 		var doc struct {
 			Env     map[string]json.RawMessage
 			Sandbox struct {
-				ExcludedCommands          any
-				EnableWeakerNestedSandbox any
-				Filesystem                struct{ Disabled any }
+				ExcludedCommands             any
+				EnableWeakerNestedSandbox    any
+				EnableWeakerNetworkIsolation any
+				AllowAppleEvents             any
+				Filesystem                   struct{ Disabled, AllowWrite any }
+				Network                      struct {
+					AllowedDomains, AllowUnixSockets, AllowAllUnixSockets any
+					AllowLocalBinding, AllowMachLookup                    any
+					HTTPProxyPort, SocksProxyPort                         any
+				}
+			}
+			Permissions struct {
+				Allow                 []string
+				AdditionalDirectories any
 			}
 		}
 		if err != nil || json.Unmarshal(data, &doc) != nil {
@@ -404,6 +418,19 @@ func CheckOwnSandboxSettings(files ...string) (env []string, err error) {
 			{"sandbox.excludedCommands", doc.Sandbox.ExcludedCommands},
 			{"sandbox.enableWeakerNestedSandbox", doc.Sandbox.EnableWeakerNestedSandbox},
 			{"sandbox.filesystem.disabled", doc.Sandbox.Filesystem.Disabled},
+			{"sandbox.filesystem.allowWrite", doc.Sandbox.Filesystem.AllowWrite},
+			{"sandbox.network.allowedDomains", doc.Sandbox.Network.AllowedDomains},
+			{"sandbox.network.allowUnixSockets", doc.Sandbox.Network.AllowUnixSockets},
+			{"sandbox.network.allowAllUnixSockets", doc.Sandbox.Network.AllowAllUnixSockets},
+			{"sandbox.network.allowLocalBinding", doc.Sandbox.Network.AllowLocalBinding},
+			{"sandbox.network.allowMachLookup", doc.Sandbox.Network.AllowMachLookup},
+			{"sandbox.network.httpProxyPort", doc.Sandbox.Network.HTTPProxyPort},
+			{"sandbox.network.socksProxyPort", doc.Sandbox.Network.SocksProxyPort},
+			{"sandbox.enableWeakerNetworkIsolation", doc.Sandbox.EnableWeakerNetworkIsolation},
+			{"sandbox.allowAppleEvents", doc.Sandbox.AllowAppleEvents},
+			{"permissions.additionalDirectories", doc.Permissions.AdditionalDirectories},
+			{"an Edit rule in permissions.allow", hasRule(doc.Permissions.Allow, "Edit(")},
+			{"a WebFetch rule in permissions.allow", hasRule(doc.Permissions.Allow, "WebFetch(")},
 		} {
 			list, isList := k.v.([]any)
 			if k.v != nil && k.v != false && (!isList || len(list) > 0) {
@@ -411,9 +438,14 @@ func CheckOwnSandboxSettings(files ...string) (env []string, err error) {
 			}
 		}
 		if len(keys) > 0 {
-			return nil, fmt.Errorf("%s sets %s, which Claude Code applies to every session on this machine: a sandboxed review can't start with it, since it lets commands out of the sandbox. Take it out of that file, then run the command again", path, strings.Join(keys, ", "))
+			return nil, fmt.Errorf("%s sets %s, which Claude Code applies to every session on this machine: a sandboxed review can't start with it, since it opens the sandbox to commands. Take it out of that file, then run the command again", path, strings.Join(keys, ", "))
 		}
 		env = slices.AppendSeq(env, maps.Keys(doc.Env))
 	}
 	return env, nil
+}
+
+// hasRule reports whether a permission rule starts with prefix.
+func hasRule(rules []string, prefix string) bool {
+	return slices.ContainsFunc(rules, func(r string) bool { return strings.HasPrefix(strings.TrimSpace(r), prefix) })
 }

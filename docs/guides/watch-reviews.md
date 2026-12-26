@@ -1363,11 +1363,19 @@ A session is started, woken or opened only on a host where Claude
 Code applies the sandbox as niwa writes it. niwa refuses, and names what to
 change, when:
 
-- your Claude Code settings, or the host's managed settings, set
-  `sandbox.excludedCommands`, `sandbox.enableWeakerNestedSandbox` or
-  `sandbox.filesystem.disabled`. Claude Code applies these to every session on
-  the machine, and niwa's own settings can't turn them off. The message names
-  the file and the key, never what the file holds;
+- your Claude Code settings, or the host's managed settings, open the sandbox.
+  Claude Code applies these to every session on the machine, and niwa's own
+  settings can't turn them off. The message names the file and the key, never
+  what the file holds. The keys are, when they hold anything:
+  - `excludedCommands`, `enableWeakerNestedSandbox`,
+    `enableWeakerNetworkIsolation` and `allowAppleEvents` in `sandbox`;
+  - `disabled` and `allowWrite` in `sandbox.filesystem`;
+  - `allowedDomains`, `allowUnixSockets`, `allowAllUnixSockets`,
+    `allowLocalBinding`, `allowMachLookup`, `httpProxyPort` and
+    `socksProxyPort` in `sandbox.network`; and
+  - `additionalDirectories` in `permissions`, and `Edit(...)` and
+    `WebFetch(...)` rules in `permissions.allow`, whose folders and hosts
+    Claude Code adds to the sandbox's;
 - one of those files can't be read, or `CLAUDE_CONFIG_DIR` isn't an absolute
   path;
 - Claude Code is older than 2.1.290, or its version can't be read; or
@@ -1998,10 +2006,11 @@ You're affected if any of these is true. Check before you upgrade:
 - You rely on a review looking at images or PDFs. Sessions work through Bash
   only and can't.
 - `claude --version` prints a version older than 2.1.290. Update Claude Code.
-- Your `~/.claude/settings.json`, or the host's managed settings, set
-  `sandbox.excludedCommands`, `sandbox.enableWeakerNestedSandbox` or
-  `sandbox.filesystem.disabled`. Take the
-  key out, or passes stage nothing.
+- Your `~/.claude/settings.json`, or the host's managed settings, open the
+  sandbox, with `sandbox.excludedCommands`, `sandbox.filesystem.allowWrite`,
+  `sandbox.network.allowedDomains` or an `Edit(...)` or `WebFetch(...)` allow
+  rule, for example. [What a session can read](#what-a-session-can-read) lists
+  the keys. Take each one out, or passes stage nothing.
 - A setup script writes a `.claude/settings.json` or
   `.claude/settings.local.json` with an `env` into an instance. Take the entry
   out of the script, or the staging stops and names it.
