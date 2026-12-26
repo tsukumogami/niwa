@@ -255,7 +255,10 @@ func readProvisionedFile(path string) (data []byte, st *FileStat, ok bool, err e
 // A record is carried when it is flagged as provisioned, or when it names
 // the instance-root .claude/settings.local.json, which states written before
 // the flag recorded without it. A path the pipeline produced this run is the
-// pipeline's and is left to it. The file itself is never deleted: its path
+// pipeline's and is left to it, and one that leads out of the instance, or
+// can't be followed, is cleanRemovedFiles' to name. Records are compared by
+// the place they name, since an earlier apply may have been given another
+// spelling of the instance's path. The file itself is never deleted: its path
 // joins result.exemptPaths. The record is carried into result.managedFiles,
 // with the hash it had, only while the file is still a regular file holding
 // those bytes.
@@ -294,21 +297,30 @@ func carryProvisionedFiles(instanceRoot string, existing *InstanceState, result 
 	if err != nil {
 		return
 	}
-	settings := filepath.Join(root, filepath.FromSlash(ProvisionedLocalSettingsRel))
-	produced := map[string]bool{}
+	instance, err := ResolvePath(root)
+	if err != nil {
+		// cleanRemovedFiles deletes nothing then either.
+		return
+	}
+	// With an error, settings is empty and no record is taken for it; the
+	// other records are carried all the same.
+	settings, _ := recordedPlace(filepath.Join(root, filepath.FromSlash(ProvisionedLocalSettingsRel)))
+	produced := newPlaceSet()
 	for _, mf := range result.managedFiles {
-		produced[filepath.Clean(mf.Path)] = true
+		produced.add(mf.Path)
 	}
 	carried := map[string]bool{}
 	for _, mf := range existing.ManagedFiles {
-		path := filepath.Clean(mf.Path)
+		path, err := recordedPlace(mf.Path)
+		if err != nil || !pathUnder(instance, path) {
+			continue
+		}
 		if !mf.Provisioned && path != settings {
 			continue
 		}
-		if produced[path] || carried[path] {
+		if produced.has(path) || carried[path] {
 			continue
 		}
-		carried[path] = true
 		result.exemptPaths = append(result.exemptPaths, mf.Path)
 		if st, ok := provisionedFileUnchanged(path, mf.ContentHash); ok {
 			// The bytes are the recorded ones, so the size and time they
@@ -318,6 +330,9 @@ func carryProvisionedFiles(instanceRoot string, existing *InstanceState, result 
 				mf.Stat = st
 			}
 			result.managedFiles = append(result.managedFiles, mf)
+			// Set only here: a record that no longer matches the file mustn't
+			// hide one that does, made under another spelling.
+			carried[path] = true
 			if path == settings {
 				prewarmed = nil
 			}
