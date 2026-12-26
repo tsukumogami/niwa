@@ -43,6 +43,13 @@ func newRecordsWorld(t *testing.T) *recordsWorld {
 	writeShowRecord(t, w.own, showRecord(parentDispatchID, authority.Supervised, authority.LayerWorkspace, authority.MergePR))
 	keyedMapping(t, root, callerSessionID, w.own, callerTestKey)
 	w.made = installedInstance(t, root, "test-ws-made", "")
+	w.watchReads()
+	return w
+}
+
+// watchReads counts the reads of the records and runs before and after around
+// each.
+func (w *recordsWorld) watchReads() {
 	prev := readDispatchRecords
 	readDispatchRecords = func(root string) ([]workspace.StoredSession, error) {
 		w.reads++
@@ -50,8 +57,7 @@ func newRecordsWorld(t *testing.T) *recordsWorld {
 		defer w.after()
 		return prev(root)
 	}
-	t.Cleanup(func() { readDispatchRecords = prev })
-	return w
+	w.t.Cleanup(func() { readDispatchRecords = prev })
 }
 
 func (w *recordsWorld) asSession() {
@@ -418,6 +424,28 @@ func TestDispatch_InstanceFoundWithTheFolderAway(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// TestDispatch_CodexChatAtTheRoot: a Codex chat's dispatch at the workspace
+// root reads the records to look for the chat, and ends when the folder can't
+// be read.
+func TestDispatch_CodexChatAtTheRoot(t *testing.T) {
+	for name, away := range map[string]bool{"the folder is away": true, "the folder is there": false} {
+		t.Run(name, func(t *testing.T) {
+			chat := newChatWorld(t)
+			chat.codex(chat.root)
+			w := &recordsWorld{t: t, root: chat.root, f: chat.fakes, before: func() {}, after: func() {}}
+			w.watchReads()
+			if away {
+				w.before = func() { w.takeAway() }
+				w.wantEnded(workspace.SessionsDir(w.root))
+				return
+			}
+			if w.wantStarted(); w.reads != 1 {
+				t.Errorf("%d reads of the session records, want 1", w.reads)
+			}
+		})
 	}
 }
 

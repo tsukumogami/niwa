@@ -532,6 +532,12 @@ func resolveDispatchAuthority(warn io.Writer, cwd, workspaceRoot, wsConfigPath s
 		return nil, authorityRefusal{err}
 	}
 	auth.modes = dispatcherModes(records, caller, auth.cap, anchored)
+	if !act.IsPerson() {
+		// Finding the modes is what looks for a Codex chat with no caller key.
+		if err := records.storeUnread(); err != nil {
+			return nil, err
+		}
+	}
 	// With no dispatcher to cap it, the root share does: a dispatch with no
 	// parent session starts from it, as a watch-started session does.
 	if auth.cap == nil {
