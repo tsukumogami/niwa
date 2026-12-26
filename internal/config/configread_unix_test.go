@@ -116,6 +116,13 @@ func TestReadConfigDir_WaitIsLimited(t *testing.T) {
 	}
 }
 
+// TestReadConfigDir_TheWaitIsASecond: one read waits a second at most.
+func TestReadConfigDir_TheWaitIsASecond(t *testing.T) {
+	if configReadWait <= 0 || configReadWait > time.Second {
+		t.Errorf("one read waits %s, want no more than a second", configReadWait)
+	}
+}
+
 // TestReadConfigDir_LockHeldBeyondTheLimit: the folder is moved during the read
 // while the lock is held all along. With another one in its place, that one is
 // read once the limit has passed. With none, the read ends in ErrConfigDirBusy.

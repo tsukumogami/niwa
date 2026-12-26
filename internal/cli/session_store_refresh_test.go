@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -197,6 +198,9 @@ func TestDestroy_LinkedSessionRecord(t *testing.T) {
 				wants = append(wants, "--force overrides what still needs "+freeUnit)
 			} else if err == nil || !unitOnDisk(f.root, freeUnit) {
 				t.Fatalf("destroy = %v; want a refusal\n%s", err, out)
+			}
+			if force && (err != nil || unitOnDisk(f.root, freeUnit)) {
+				t.Errorf("destroy --force = %v, and %s on disk = %v; want it done", err, freeUnit, unitOnDisk(f.root, freeUnit))
 			}
 			for _, want := range wants {
 				if !strings.Contains(out, want) {
@@ -475,19 +479,68 @@ func TestAutomaticPass_RefreshBeforeTheLastSessionRead(t *testing.T) {
 	}
 }
 
+func selectStopped(root, jobsDir string) (int, error) {
+	units, err := removalpass.SelectStoppedUnits(root, jobsDir)
+	return len(units), err
+}
+
+func selectReapTargets(jobs string) func(root, _ string) (int, error) {
+	return func(root, _ string) (int, error) {
+		targets, _, err := removalpass.SelectReapTargets(root, jobs, time.Now(), idleGraceWarning)
+		return len(targets), err
+	}
+}
+
+// TestSelection_NoConfigFolder: with no .niwa, and none beside it, everything
+// that reads the session store for a pass or a destroy gives an error. With it,
+// each reads without one.
+func TestSelection_NoConfigFolder(t *testing.T) {
+	jobs := emptyJobsRoot(t)
+	for what, read := range map[string]func(root, jobsDir string) error{
+		"stopped units": func(root, jobsDir string) error { _, err := selectStopped(root, jobsDir); return err },
+		"reap targets":  func(root, _ string) error { _, err := selectReapTargets(jobs)(root, ""); return err },
+		"stored mappings": func(root, _ string) error {
+			_, err := removalpass.SelectStoredMappingTargets(root, jobs, time.Now(), idleGraceWarning)
+			return err
+		},
+		"instances without a record": func(root, _ string) error {
+			_, _, err := removalpass.SelectBackstopTargets(root, jobs, time.Now(), idleGraceWarning)
+			return err
+		},
+		"sessions by instance": func(root, _ string) error { _, err := removalpass.SessionIDsByInstance(root); return err },
+		"an instance's owners": func(root, _ string) error {
+			_, err := owningClaudeMappings(root, []string{filepath.Join(root, freeUnit)})
+			return err
+		},
+		"an instance's session facts": func(root, jobsDir string) error {
+			if _, read := removalpass.UnitSessionFacts(context.Background(), root, filepath.Join(root, freeUnit), jobsDir, time.Now(), io.Discard); !read {
+				return errors.New("not read")
+			}
+			return nil
+		},
+	} {
+		t.Run(what, func(t *testing.T) {
+			f := newOverPass(t, "done", "idle")
+			if err := read(f.root, f.jobsDir); err != nil {
+				t.Fatalf("with .niwa in place: %v", err)
+			}
+			if err := os.RemoveAll(filepath.Join(f.root, config.ConfigDir)); err != nil {
+				t.Fatal(err)
+			}
+			if err := read(f.root, f.jobsDir); err == nil {
+				t.Error("no error without .niwa")
+			}
+		})
+	}
+}
+
 // TestSelection_DuringARefresh: the units a pass looks at are read from the
 // store too. A selection waits for a refresh that ends and gives every unit,
 // and is an error after one that stopped part way, never a shorter list.
 func TestSelection_DuringARefresh(t *testing.T) {
 	selections := map[string]func(root, jobsDir string) (int, error){
-		"stopped units": func(root, jobsDir string) (int, error) {
-			units, err := removalpass.SelectStoppedUnits(root, jobsDir)
-			return len(units), err
-		},
-		"reap targets": func(root, _ string) (int, error) {
-			targets, _, err := removalpass.SelectReapTargets(root, emptyJobsRoot(t), time.Now(), idleGraceWarning)
-			return len(targets), err
-		},
+		"stopped units": selectStopped,
+		"reap targets":  selectReapTargets(emptyJobsRoot(t)),
 	}
 	for what, sel := range selections {
 		for name, ends := range refreshCases {
@@ -572,8 +625,18 @@ func TestReap_RefreshDuringTheStagedReviewRead(t *testing.T) {
 			if !fileExists(inst) {
 				t.Fatalf("%s isn't there (%v)\n%s", inst, err, f.stderr.String())
 			}
-			if ends && err != nil {
-				t.Errorf("the pass: %v", err)
+			if ends {
+				if err != nil {
+					t.Errorf("the pass: %v", err)
+				}
+				// Once the staged record is deleted, as niwa watch discard does,
+				// the next pass reclaims the instance.
+				if err := watch.DeleteStagedRecord(f.root, "watch-acme-widget-7"); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := reapWorkspace(f.root, f.jobsDir, time.Now()); err != nil || fileExists(inst) {
+					t.Errorf("the pass without the staged record: %v, and %s on disk = %v; want it done\n%s", err, inst, fileExists(inst), f.stderr.String())
+				}
 			}
 			if !ends && (!errors.Is(err, config.ErrConfigDirBusy) || !strings.Contains(err.Error(), "staged review records")) {
 				t.Errorf("the pass = %v; want the error of the staged records' read", err)

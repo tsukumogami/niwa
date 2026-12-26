@@ -524,8 +524,9 @@ func TestReset_TheAdviceForAMissingConfigWorks(t *testing.T) {
 	if err == nil || errors.Is(err, errResetSeam) {
 		t.Fatalf("the reset went ahead: %v\n%s", err, stderr)
 	}
-	if strings.Contains(err.Error(), "--force") || !strings.Contains(err.Error(), "nothing was reset") {
-		t.Errorf("refusal = %v; want nothing reset and no --force", err)
+	said := stderr + err.Error()
+	if strings.Contains(said, "--force") || strings.Contains(said, "nothing was destroyed") || !strings.Contains(err.Error(), "nothing was reset") {
+		t.Errorf("refusal = %v; want nothing reset and no --force\n%s", err, stderr)
 	}
 	assertInstancesExist(t, root, "alpha")
 	wantMissingReason(t, root, stderr+err.Error())

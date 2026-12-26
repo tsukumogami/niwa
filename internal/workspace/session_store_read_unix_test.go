@@ -137,6 +137,30 @@ func TestSessionStore_LockedReadersUnderTheLock(t *testing.T) {
 	}
 }
 
+// TestSessionStore_LockedReadersDontWait: with no .niwa while the caller holds
+// the store's lock, the Locked readers say it is missing. A reader that waited
+// for that lock would end in ErrConfigDirBusy, as ListSessionMappings does.
+func TestSessionStore_LockedReadersDontWait(t *testing.T) {
+	root := recordedStore(t)
+	release, err := LockSessionStore(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+	if err := os.RemoveAll(filepath.Join(root, StateDir)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ListSessionMappings(root); !errors.Is(err, config.ErrConfigDirBusy) {
+		t.Fatalf("ListSessionMappings: %v, want ErrConfigDirBusy", err)
+	}
+	if _, err := ListSessionMappingsLocked(root); !errors.Is(err, config.ErrConfigDirMissing) {
+		t.Errorf("ListSessionMappingsLocked: %v, want ErrConfigDirMissing", err)
+	}
+	if _, err := ReadSessionMappingLockedOrNone(root, storedID); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("ReadSessionMappingLockedOrNone: %v, want fs.ErrNotExist", err)
+	}
+}
+
 // TestWriteSessionMapping_FolderAside: a record written while .niwa is at
 // .niwa.prev lands in the restored folder, beside what it held.
 func TestWriteSessionMapping_FolderAside(t *testing.T) {
@@ -182,12 +206,26 @@ func configuredWorkspace(t *testing.T, root string) {
 // workspace config and a .niwa.prev beside it, a write is an error that names
 // both, and leaves both as they are.
 func TestWriteSessionMapping_AnotherFolderBeside(t *testing.T) {
+	anotherFolderBeside(t, func(root string) error {
+		return WriteSessionMapping(root, SessionMapping{SessionID: otherID, InstanceName: "two", InstancePath: filepath.Join(root, "two")})
+	})
+}
+
+// TestDeleteSessionMapping_AnotherFolderBeside: a delete is the same error.
+func TestDeleteSessionMapping_AnotherFolderBeside(t *testing.T) {
+	anotherFolderBeside(t, func(root string) error { return DeleteSessionMapping(root, storedID) })
+}
+
+// anotherFolderBeside runs change on a workspace whose .niwa is empty and
+// whose record is in the .niwa.prev beside it.
+func anotherFolderBeside(t *testing.T, change func(root string) error) {
+	t.Helper()
 	root := recordedStoreAside(t)
 	dir := filepath.Join(root, StateDir)
 	if err := os.Mkdir(dir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	err := WriteSessionMapping(root, SessionMapping{SessionID: otherID, InstanceName: "two", InstancePath: filepath.Join(root, "two")})
+	err := change(root)
 	if !errors.Is(err, config.ErrConfigAside) || !strings.Contains(err.Error(), dir+config.PrevSuffix) {
 		t.Errorf("err = %v, want ErrConfigAside naming both folders", err)
 	}
