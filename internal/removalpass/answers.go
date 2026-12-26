@@ -118,7 +118,7 @@ type AnswerGate struct {
 	// the registry couldn't be read.
 	roots    map[string]bool
 	rootsErr error
-	// finishOnly asks mode alone: a finishing act delivers a wake owed after
+	// FinishOnly asks mode alone: a finishing act delivers a wake owed after
 	// a stop that already ended the dialog.
 	FinishOnly bool
 	configs    map[string]answersLoad

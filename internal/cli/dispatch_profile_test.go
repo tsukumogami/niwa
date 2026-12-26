@@ -15,6 +15,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/agentplan"
 	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/enginebase"
+	"github.com/tsukumogami/niwa/internal/launchplan"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -400,19 +401,19 @@ func TestProfileEnvNamesAgreeAcrossPackages(t *testing.T) {
 
 // TestProfileDenyList: the deny list marshals to exactly {"deny":[...]},
 // inside a rendered document too, and refuses a name outside the tool-name
-// grammar, which makes renderLaunchSettings panic rather than send it.
+// grammar, which makes launchplan.RenderSettings panic rather than send it.
 func TestProfileDenyList(t *testing.T) {
-	got, err := json.Marshal(profileDenyList{names: []string{"Workflow", "Skill"}})
+	got, err := json.Marshal(launchplan.DenyList{Names: []string{"Workflow", "Skill"}})
 	if err != nil || string(got) != `{"deny":["Workflow","Skill"]}` {
 		t.Fatalf("marshal = %s, %v", got, err)
 	}
-	if got, err := json.Marshal(profileDenyList{}); err != nil || string(got) != `{"deny":[]}` {
+	if got, err := json.Marshal(launchplan.DenyList{}); err != nil || string(got) != `{"deny":[]}` {
 		t.Fatalf("empty marshal = %s, %v", got, err)
 	}
-	if _, err := json.Marshal(profileDenyList{names: []string{`Bash(rm -rf)`}}); err == nil {
+	if _, err := json.Marshal(launchplan.DenyList{Names: []string{`Bash(rm -rf)`}}); err == nil {
 		t.Fatal("a name outside the tool-name grammar marshalled")
 	}
-	doc, ok := renderLaunchSettings(map[string]any{"permissions": profileDenyList{names: []string{"Workflow"}}})
+	doc, ok := launchplan.RenderSettings(map[string]any{"permissions": launchplan.DenyList{Names: []string{"Workflow"}}})
 	if !ok || doc != `{"permissions":{"deny":["Workflow"]}}` {
 		t.Fatalf("renderLaunchSettings = (%s, %v)", doc, ok)
 	}
@@ -421,7 +422,7 @@ func TestProfileDenyList(t *testing.T) {
 			t.Error("renderLaunchSettings did not panic on a deny name outside the grammar")
 		}
 	}()
-	renderLaunchSettings(map[string]any{"permissions": profileDenyList{names: []string{"allow"}}})
+	launchplan.RenderSettings(map[string]any{"permissions": launchplan.DenyList{Names: []string{"allow"}}})
 }
 
 // withNoProfile is a prep that passes --no-profile.
@@ -468,7 +469,7 @@ func TestResolveDispatchLaunchProfile_NoProfile(t *testing.T) {
 			if skipped != "" {
 				t.Errorf("skipped = %q, want none: the skip notice is the Codex default's alone", skipped)
 			}
-			if !reflect.DeepEqual(profile, dispatchLaunchProfile{}) {
+			if !reflect.DeepEqual(profile, launchplan.Profile{}) {
 				t.Errorf("profile = %#v, want the zero profile", profile)
 			}
 		})

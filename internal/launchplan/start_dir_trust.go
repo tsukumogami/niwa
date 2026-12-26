@@ -1,4 +1,4 @@
-package cli
+package launchplan
 
 import (
 	"errors"
@@ -9,6 +9,7 @@ import (
 
 	"github.com/tsukumogami/niwa/internal/authcheck"
 	"github.com/tsukumogami/niwa/internal/claudetrust"
+	"github.com/tsukumogami/niwa/internal/shellword"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -19,19 +20,11 @@ import (
 // instance root. Only a person, or the workspace's own trust_instances, grants
 // the trust.
 
-// claudeNotTrusted is how Claude Code says it won't start a session in a
-// directory, and claudeSavedTask how it says it kept the message the session
-// was to be started with.
-const (
-	claudeNotTrusted = "Workspace not trusted"
-	claudeSavedTask  = "Your message is saved"
-)
-
-// checkStartDirTrust refuses dir, a directory in the instance at instancePath,
+// CheckStartDirTrust refuses dir, a directory in the instance at instancePath,
 // when Claude Code's user configuration can be read and says it won't start a
 // session there. One that can't be read doesn't refuse: then only Claude Code
 // can tell.
-func checkStartDirTrust(home, instancePath, dir string) error {
+func CheckStartDirTrust(home, instancePath, dir string) error {
 	env := claudetrust.EnvFor(home)
 	var trusted, known bool
 	if own := startDirTrustDirs(instancePath, dir); len(own) > 0 {
@@ -42,7 +35,7 @@ func checkStartDirTrust(home, instancePath, dir string) error {
 	if trusted || !known {
 		return nil
 	}
-	return errors.New(startDirTrustRemedy(instancePath, dir))
+	return errors.New(StartDirTrustRemedy(instancePath, dir))
 }
 
 // startDirTrustDirs are the directories whose own trust entry lets a session
@@ -52,7 +45,7 @@ func startDirTrustDirs(instancePath, dir string) []string {
 	dirs := []string{dir}
 	inRepo := false
 	instance := workspace.CanonicalPath(instancePath)
-	for d := workspace.CanonicalPath(dir); withinDir(instance, d) && d != instance; d = filepath.Dir(d) {
+	for d := workspace.CanonicalPath(dir); WithinDir(instance, d) && d != instance; d = filepath.Dir(d) {
 		if _, err := os.Lstat(filepath.Join(d, ".git")); err != nil {
 			continue
 		}
@@ -78,7 +71,7 @@ func startDirTrustDirs(instancePath, dir string) []string {
 // worktreeClone is the clone that the .git file in dir points to, "" when it
 // points somewhere else. ok is false when dir has no .git file to read.
 func worktreeClone(dir string) (clone string, ok bool) {
-	data, err := readBoundedRegularFile(filepath.Join(dir, ".git"), 64<<10)
+	data, err := ReadRegularFile(filepath.Join(dir, ".git"), 64<<10)
 	if err != nil {
 		return "", false
 	}
@@ -105,12 +98,12 @@ func instanceClone(instancePath, repo string) string {
 	return filepath.Join(instancePath, group, repo)
 }
 
-// startDirTrustRemedy says what a person can do so Claude Code starts in dir.
+// StartDirTrustRemedy says what a person can do so Claude Code starts in dir.
 // trust_instances is offered only where niwa apply would trust what dir needs.
-func startDirTrustRemedy(instancePath, dir string) string {
+func StartDirTrustRemedy(instancePath, dir string) string {
 	remedy := fmt.Sprintf("open Claude Code once in %s and accept its trust prompt", dir)
 	if applyTrustsStartDir(instancePath, dir) {
-		remedy += ", or set [claude] trust_instances = true in the workspace configuration and run: cd " + shellToken(instancePath) + " && niwa apply"
+		remedy += ", or set [claude] trust_instances = true in the workspace configuration and run: cd " + shellword.Quote(instancePath) + " && niwa apply"
 	}
 	return remedy
 }

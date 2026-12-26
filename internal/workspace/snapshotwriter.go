@@ -639,7 +639,7 @@ func materializeAndSwap(ctx context.Context, configDir string, src source.Source
 		}
 	}
 
-	if err := SwapSnapshotAtomic(configDir, staging); err != nil {
+	if err := SwapSnapshotAtomic(configDir, staging, reporter); err != nil {
 		_ = safeRemoveAll(staging)
 		return rank, fmt.Errorf("EnsureConfigSnapshot: %w", err)
 	}
@@ -657,7 +657,7 @@ func restoreInterruptedSwap(configDir string, reporter *Reporter) error {
 	if reporter != nil {
 		reporter.Warn("%s", config.RestoredSwapNotice(configDir))
 	} else {
-		config.ReportRestoredSwap(configDir)
+		config.ReportRestoredSwap(os.Stderr, configDir)
 	}
 	return nil
 }

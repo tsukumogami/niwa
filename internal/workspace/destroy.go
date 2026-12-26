@@ -193,7 +193,7 @@ func DestroyInstance(workspaceRoot, dir string, opts ...DestroyOption) error {
 	}
 	// A removal marks the marker removing before it deletes anything, so a
 	// stop leaves a directory listed as half-removed. A route that already
-	// flipped (beginRemoval) finds it so. A directory with no marker (an
+	// flipped (removalpass.BeginRemoval) finds it so. A directory with no marker (an
 	// empty .niwa/ left by a removal) has nothing to flip.
 	// A marker that can't be read can't be flipped; the commands refuse such
 	// a directory before they get here, so a caller that gets here anyway

@@ -50,20 +50,6 @@ func TestNewInteractiveApplier_SignalsTerminalFromDescriptors(t *testing.T) {
 	}
 }
 
-// TestNewProvisionApplier_NeverSignalsTerminal pins the provisioning
-// constructor: even with both descriptors on a terminal, the hook, dispatch,
-// watch and reap paths do not tell setup scripts a terminal is there.
-func TestNewProvisionApplier_NeverSignalsTerminal(t *testing.T) {
-	stubCaptureTTY(t, true, true)
-	a := newProvisionApplier(nil)
-	if a.SetupTerminal {
-		t.Error("newProvisionApplier set SetupTerminal; provisioning paths must leave it false")
-	}
-	if a.Reporter == nil {
-		t.Fatal("newProvisionApplier left Reporter nil")
-	}
-}
-
 // TestSetupTerminalWiring checks which entry points use which constructor, by
 // reading this package's source and its engines'. The constructor tests above prove what each
 // builder does; this proves the commands use the right builder, and that no
@@ -72,7 +58,7 @@ func TestNewProvisionApplier_NeverSignalsTerminal(t *testing.T) {
 // Dispatch, watch and reap reach instance creation through
 // provisionInstanceFunc, and resume through provisionInstanceNamedFunc. Both
 // production values (realProvisionInstance and realProvisionInstanceNamed)
-// share the body provisionInstance, so pinning provisionInstance covers them
+// share the body provision.Instance, so pinning provision.Instance covers them
 // along with the SessionStart hook.
 func TestSetupTerminalWiring(t *testing.T) {
 	fset := token.NewFileSet()
@@ -97,7 +83,7 @@ func TestSetupTerminalWiring(t *testing.T) {
 				switch n := n.(type) {
 				case *ast.CallExpr:
 					if id, ok := n.Fun.(*ast.Ident); ok &&
-						(id.Name == "newInteractiveApplier" || id.Name == "newProvisionApplier") {
+						(id.Name == "newInteractiveApplier" || id.Name == "newApplier") {
 						callers[id.Name] = append(callers[id.Name], name)
 					}
 				case *ast.AssignStmt:
@@ -122,9 +108,9 @@ func TestSetupTerminalWiring(t *testing.T) {
 		t.Errorf("newInteractiveApplier is called from %v, want exactly runApply and runCreate", interactive)
 	}
 
-	provision := callers["newProvisionApplier"]
-	if len(provision) != 1 || provision[0] != "provisionInstance" {
-		t.Errorf("newProvisionApplier is called from %v, want exactly provisionInstance", provision)
+	provision := callers["newApplier"]
+	if len(provision) != 1 || provision[0] != "Instance" {
+		t.Errorf("provision's newApplier is called from %v, want exactly Instance", provision)
 	}
 
 	if len(assigners) != 1 || assigners[0] != "newInteractiveApplier" {

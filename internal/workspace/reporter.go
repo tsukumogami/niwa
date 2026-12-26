@@ -1,12 +1,15 @@
 package workspace
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"os"
+	"slices"
 	"sync"
 	"time"
 
+	"github.com/tsukumogami/niwa/internal/childoutput"
 	"golang.org/x/term"
 )
 
@@ -30,6 +33,9 @@ type Reporter struct {
 	// warningsOnly drops Log lines and Defer notices, keeping warnings
 	// and deferred errors. See NewWarningReporter.
 	warningsOnly bool
+	// collected, when set, takes the warnings and errors, and nothing is
+	// written. See NewCollectingReporter.
+	collected *Collected
 
 	mu        sync.Mutex
 	spinMsg   string
@@ -65,6 +71,61 @@ func NewReporterWithTTY(w io.Writer, isTTY bool) *Reporter {
 // progress lines are noise but a warning must still surface.
 func NewWarningReporter(w io.Writer) *Reporter {
 	return &Reporter{w: w, warningsOnly: true}
+}
+
+// Collected is what a collecting Reporter kept.
+type Collected struct {
+	// Warnings are the warnings and errors, in the order they came, without
+	// the "warning: " and "error: " a terminal gets.
+	Warnings []string
+	// Failures are the failed child processes among them.
+	Failures []*childoutput.Failure
+}
+
+// NewCollectingReporter constructs a Reporter that writes nothing and keeps
+// every warning and error for Collected, along with what is written to
+// Writer(). It is for a caller with no terminal and no log of its own to
+// write to. Nothing a failed child process printed is in a warning when the
+// run's context carries childoutput.Apart's mark, or when the failure itself
+// is an argument of the warning.
+func NewCollectingReporter() *Reporter {
+	return &Reporter{w: io.Discard, collected: &Collected{}}
+}
+
+// Collected returns what a collecting Reporter has kept so far; nothing for
+// any other.
+func (r *Reporter) Collected() Collected {
+	if r.collected == nil {
+		return Collected{}
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return Collected{Warnings: slices.Clone(r.collected.Warnings), Failures: slices.Clone(r.collected.Failures)}
+}
+
+// collect keeps one warning and reports whether r is a collecting Reporter.
+func (r *Reporter) collect(format string, a ...any) bool {
+	if r.collected == nil {
+		return false
+	}
+	a = slices.Clone(a)
+	var failures []*childoutput.Failure
+	for i, arg := range a {
+		err, ok := arg.(error)
+		var f *childoutput.Failure
+		if !ok || !errors.As(err, &f) {
+			continue
+		}
+		failures = append(failures, f)
+		if f.Error() != f.Message() {
+			a[i] = f.Message()
+		}
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.collected.Warnings = append(r.collected.Warnings, fmt.Sprintf(format, a...))
+	r.collected.Failures = append(r.collected.Failures, failures...)
+	return true
 }
 
 // Status updates the current transient status message and starts the
@@ -157,6 +218,9 @@ func (r *Reporter) Log(format string, a ...any) {
 
 // line writes one permanent line, clearing the spinner first on TTY output.
 func (r *Reporter) line(format string, a ...any) {
+	if r.collected != nil {
+		return
+	}
 	if r.isTTY {
 		r.stopSpinner()
 	}
@@ -166,6 +230,9 @@ func (r *Reporter) line(format string, a ...any) {
 // Warn writes a permanent warning line. It behaves like Log but
 // prepends "warning: " to the format string.
 func (r *Reporter) Warn(format string, a ...any) {
+	if r.collect(format, a...) {
+		return
+	}
 	r.line("warning: "+format, a...)
 }
 
@@ -181,6 +248,9 @@ func (r *Reporter) Defer(format string, a ...any) {
 
 // DeferWarn queues a warning message for FlushDeferred (prepends "warning: ").
 func (r *Reporter) DeferWarn(format string, a ...any) {
+	if r.collect(format, a...) {
+		return
+	}
 	r.deferred = append(r.deferred, fmt.Sprintf("warning: "+format, a...))
 }
 
@@ -189,6 +259,9 @@ func (r *Reporter) DeferWarn(format string, a ...any) {
 // operation: the command still succeeds, but the line lands in the summary block
 // at error level rather than as a warning that is easy to scroll past.
 func (r *Reporter) DeferError(format string, a ...any) {
+	if r.collect(format, a...) {
+		return
+	}
 	r.deferred = append(r.deferred, fmt.Sprintf("error: "+format, a...))
 }
 
@@ -229,7 +302,7 @@ func (lw *logWriter) Write(p []byte) (int, error) {
 	if len(s) > 0 && s[len(s)-1] == '\n' {
 		s = s[:len(s)-1]
 	}
-	if s != "" {
+	if s != "" && !lw.r.collect("%s", s) {
 		lw.r.Log("%s", s)
 	}
 	return len(p), nil

@@ -12,6 +12,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/tsukumogami/niwa/internal/config"
+	"github.com/tsukumogami/niwa/internal/launchplan"
 	"github.com/tsukumogami/niwa/internal/observe/sources"
 	"github.com/tsukumogami/niwa/internal/workspace"
 	"github.com/tsukumogami/niwa/internal/worktree"
@@ -517,14 +518,14 @@ func TestStartDirHooksComeFromTheWorkspace(t *testing.T) {
 		_, inst := setup(t)
 		dir := addGitWorktree(t, inst, filepath.Join(inst, ".niwa", "worktrees", "app-abcd1234"))
 		writeTestFile(t, filepath.Join(inst, config.ConfigDir, config.ConfigFile), "[workspace]\nname = \"rs\"\n")
-		if err := checkStartDirHooks(inst, dir); err == nil {
+		if err := launchplan.CheckStartDirHooks(inst, dir); err == nil {
 			t.Error("a config the session can write took the hooks away")
 		}
 	})
 	t.Run("the overlay's hook", func(t *testing.T) {
 		f, inst := setup(t)
 		dir := addNiwaWorktree(t, f.root, inst)
-		if err := checkStartDirHooks(inst, dir); err != nil {
+		if err := launchplan.CheckStartDirHooks(inst, dir); err != nil {
 			t.Fatal(err)
 		}
 		const url = "file:///srv/rs-overlay.git"
@@ -537,7 +538,7 @@ func TestStartDirHooksComeFromTheWorkspace(t *testing.T) {
 		if err := workspace.SaveState(f.root, &workspace.InstanceState{SchemaVersion: workspace.SchemaVersion, OverlayURL: url}); err != nil {
 			t.Fatal(err)
 		}
-		if err := checkStartDirHooks(inst, dir); err == nil || !strings.Contains(err.Error(), "more.local.sh for Write") {
+		if err := launchplan.CheckStartDirHooks(inst, dir); err == nil || !strings.Contains(err.Error(), "more.local.sh for Write") {
 			t.Errorf("got %v, want the overlay's hook missing", err)
 		}
 	})
@@ -545,7 +546,7 @@ func TestStartDirHooksComeFromTheWorkspace(t *testing.T) {
 		f, inst := setup(t)
 		dir := addNiwaWorktree(t, f.root, inst)
 		writeTestFile(t, filepath.Join(f.root, config.ConfigDir, config.ConfigFile), "[workspace")
-		if err := checkStartDirHooks(inst, dir); err == nil || !strings.Contains(err.Error(), "workspace configuration") {
+		if err := launchplan.CheckStartDirHooks(inst, dir); err == nil || !strings.Contains(err.Error(), "workspace configuration") {
 			t.Errorf("got %v, want the configuration named", err)
 		}
 	})

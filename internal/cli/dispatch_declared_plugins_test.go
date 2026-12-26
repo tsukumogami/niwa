@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/tsukumogami/niwa/internal/clidoc"
+	"github.com/tsukumogami/niwa/internal/launchplan"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -56,9 +57,9 @@ func TestMergeDeclaredPlugins_AfterTheCallers(t *testing.T) {
 
 	callerPlugin := envTestPluginDir(t, t.TempDir(), "mine", "mine")
 	callerPath := envTestDir(t, t.TempDir(), "bin")
-	caller := &launchEnvironment{PathDirs: []string{callerPath}, PluginDirs: []string{callerPlugin}, PluginNames: []string{"mine"}}
+	caller := &launchplan.Environment{PathDirs: []string{callerPath}, PluginDirs: []string{callerPlugin}, PluginNames: []string{"mine"}}
 
-	got, err := mergeDeclaredPlugins(caller, inst, nil)
+	got, err := launchplan.MergeDeclaredPlugins(caller, inst, nil)
 	if err != nil {
 		t.Fatalf("mergeDeclaredPlugins: %v", err)
 	}
@@ -80,7 +81,7 @@ func TestMergeDeclaredPlugins_WithoutACallerEnvironment(t *testing.T) {
 	inst, demo, niwa := declaredTestInstance(t)
 	writeDeclaredTestList(t, inst, []workspace.LaunchPlugin{{Name: "demo", Root: demo}, {Name: "niwa", Root: niwa}}, nil)
 
-	got, err := mergeDeclaredPlugins(nil, inst, nil)
+	got, err := launchplan.MergeDeclaredPlugins(nil, inst, nil)
 	if err != nil {
 		t.Fatalf("mergeDeclaredPlugins: %v", err)
 	}
@@ -104,9 +105,9 @@ func TestMergeDeclaredPlugins_CallersNameWins(t *testing.T) {
 
 	callerDemo := envTestPluginDir(t, t.TempDir(), "demo", "demo")
 	callerNiwa := envTestPluginDir(t, t.TempDir(), "niwa", "niwa")
-	caller := &launchEnvironment{PluginDirs: []string{callerDemo, callerNiwa}, PluginNames: []string{"demo", "niwa"}}
+	caller := &launchplan.Environment{PluginDirs: []string{callerDemo, callerNiwa}, PluginNames: []string{"demo", "niwa"}}
 
-	got, err := mergeDeclaredPlugins(caller, inst, nil)
+	got, err := launchplan.MergeDeclaredPlugins(caller, inst, nil)
 	if err != nil {
 		t.Fatalf("mergeDeclaredPlugins: %v", err)
 	}
@@ -123,8 +124,8 @@ func TestMergeDeclaredPlugins_CallerSuppliesAnUnresolvedPlugin(t *testing.T) {
 	writeDeclaredTestList(t, inst, []workspace.LaunchPlugin{{Name: "niwa", Root: niwa}}, []string{"demo"})
 
 	callerDemo := envTestPluginDir(t, t.TempDir(), "demo", "demo")
-	caller := &launchEnvironment{PluginDirs: []string{callerDemo}, PluginNames: []string{"demo"}}
-	got, err := mergeDeclaredPlugins(caller, inst, nil)
+	caller := &launchplan.Environment{PluginDirs: []string{callerDemo}, PluginNames: []string{"demo"}}
+	got, err := launchplan.MergeDeclaredPlugins(caller, inst, nil)
 	if err != nil {
 		t.Fatalf("mergeDeclaredPlugins: %v", err)
 	}
@@ -132,8 +133,8 @@ func TestMergeDeclaredPlugins_CallerSuppliesAnUnresolvedPlugin(t *testing.T) {
 		t.Errorf("plugin dirs = %q, want %q", got.PluginDirs, want)
 	}
 
-	other := &launchEnvironment{PluginDirs: []string{envTestPluginDir(t, t.TempDir(), "mine", "mine")}, PluginNames: []string{"mine"}}
-	if _, err := mergeDeclaredPlugins(other, inst, nil); err == nil || !strings.Contains(err.Error(), `no copy of the plugin "demo"`) {
+	other := &launchplan.Environment{PluginDirs: []string{envTestPluginDir(t, t.TempDir(), "mine", "mine")}, PluginNames: []string{"mine"}}
+	if _, err := launchplan.MergeDeclaredPlugins(other, inst, nil); err == nil || !strings.Contains(err.Error(), `no copy of the plugin "demo"`) {
 		t.Errorf("mergeDeclaredPlugins with demo not supplied = %v, want the unresolved refusal", err)
 	}
 }
@@ -284,7 +285,7 @@ func TestMergeDeclaredPlugins_ManagedMarketplaceCopy(t *testing.T) {
 			niwa := niwaOwnTestTree(t, inst)
 			writeDeclaredTestList(t, inst, []workspace.LaunchPlugin{{Name: "demo", Root: demo}, {Name: "niwa", Root: niwa}}, nil)
 
-			got, err := mergeDeclaredPlugins(nil, inst, tc.repos)
+			got, err := launchplan.MergeDeclaredPlugins(nil, inst, tc.repos)
 			if tc.wantRefusal {
 				if err == nil || !strings.Contains(err.Error(), "is outside the instance") {
 					t.Fatalf("mergeDeclaredPlugins = %+v, %v; want the outside-the-instance refusal", got, err)
@@ -404,19 +405,19 @@ func TestMergeDeclaredPlugins_Refusals(t *testing.T) {
 			writeDeclaredTestList(t, inst, []workspace.LaunchPlugin{{Name: "demo", Root: demo}, {Name: "niwa", Root: niwa}}, nil)
 			tc.setup(t, inst, demo, niwa)
 
-			got, err := mergeDeclaredPlugins(nil, inst, nil)
+			got, err := launchplan.MergeDeclaredPlugins(nil, inst, nil)
 			if err == nil {
 				t.Fatalf("mergeDeclaredPlugins = %+v, want a refusal", got)
 			}
-			var unusable *errEnvironmentUnusable
+			var unusable *launchplan.UnusableError
 			if !errors.As(err, &unusable) {
 				t.Fatalf("error %T (%v), want *errEnvironmentUnusable", err, err)
 			}
 			if unusable.RefusalReason() != clidoc.ReasonEnvironmentUnusable {
 				t.Errorf("reason = %q, want %q", unusable.RefusalReason(), clidoc.ReasonEnvironmentUnusable)
 			}
-			if !strings.HasPrefix(err.Error(), declaredPluginsErrorPrefix) {
-				t.Errorf("error %q does not start with %q", err, declaredPluginsErrorPrefix)
+			if !strings.HasPrefix(err.Error(), launchplan.DeclaredPluginsErrorPrefix) {
+				t.Errorf("error %q does not start with %q", err, launchplan.DeclaredPluginsErrorPrefix)
 			}
 			if !strings.Contains(err.Error(), tc.want) {
 				t.Errorf("error %q does not contain %q", err, tc.want)

@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/tsukumogami/niwa/internal/clidoc"
+	"github.com/tsukumogami/niwa/internal/provision"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -78,9 +79,9 @@ func makeEnv(t *testing.T) string {
 	t.Setenv("XDG_CONFIG_HOME", canonicalTempDir(t))
 	t.Setenv("XDG_STATE_HOME", canonicalTempDir(t))
 	t.Setenv("CLAUDE_CONFIG_DIR", "")
-	orig := lookClaude
-	lookClaude = func() (string, error) { return "", errors.New("no claude in this test") }
-	t.Cleanup(func() { lookClaude = orig })
+	orig := provision.LookClaude
+	provision.LookClaude = func() (string, error) { return "", errors.New("no claude in this test") }
+	t.Cleanup(func() { provision.LookClaude = orig })
 
 	answering := filepath.Join(canonicalTempDir(t), "askpass")
 	script := "#!/bin/sh\ncase \"$1\" in *sername*) echo u ;; *) echo s3cret ;; esac\n"

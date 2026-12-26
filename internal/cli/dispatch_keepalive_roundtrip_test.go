@@ -6,12 +6,13 @@ import (
 	"testing"
 
 	"github.com/tsukumogami/niwa/internal/config"
+	"github.com/tsukumogami/niwa/internal/provision"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
 // TestKeepAliveKey_EndToEnd_MaterializeReadBack drives the real path a
 // downstream keep-alive decision travels: a [claude.settings].keepAliveOnDispatch
-// value -> RootSettingsMaterializer -> readInstanceSettings. A one-sided
+// value -> RootSettingsMaterializer -> provision.ReadInstanceSettings. A one-sided
 // rename of the emit key or the read-back struct tag breaks this test, exactly
 // like the remote-control mirror (TestRemoteControlKey_EndToEnd_MaterializeReadBack):
 // a silent read-back-as-absent would let the host default override a downstream
@@ -43,7 +44,7 @@ func TestKeepAliveKey_EndToEnd_MaterializeReadBack(t *testing.T) {
 			if _, err := (&workspace.RootSettingsMaterializer{}).Materialize(&workspace.MaterializeContext{Config: cfg, ConfigDir: configDir, RepoDir: instanceRoot, RepoIndex: map[string]string{}}); err != nil {
 				t.Fatalf("RootSettingsMaterializer: %v", err)
 			}
-			inst, err := readInstanceSettings(instanceRoot)
+			inst, err := provision.ReadInstanceSettings(instanceRoot)
 			if err != nil {
 				t.Fatalf("readInstanceSettings: %v", err)
 			}

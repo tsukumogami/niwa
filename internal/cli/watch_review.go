@@ -15,6 +15,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/github"
 	"github.com/tsukumogami/niwa/internal/instancelock"
+	"github.com/tsukumogami/niwa/internal/provision"
 	"github.com/tsukumogami/niwa/internal/reviewdraft"
 	"github.com/tsukumogami/niwa/internal/watch"
 	"github.com/tsukumogami/niwa/internal/workspace"
@@ -105,7 +106,7 @@ const reviewAccountTimeout = 20 * time.Second
 var reviewAccountFunc = func(ctx context.Context) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, reviewAccountTimeout)
 	defer cancel()
-	token := resolveGitHubToken()
+	token := provision.GitHubToken()
 	if token == "" {
 		return "", errors.New("no GitHub token was found in GITHUB_TOKEN, GH_TOKEN or gh")
 	}

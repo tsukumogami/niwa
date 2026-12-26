@@ -15,6 +15,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/tsukumogami/niwa/internal/callerplace"
 	"github.com/tsukumogami/niwa/internal/modserve"
 	"github.com/tsukumogami/niwa/internal/sessionlist"
 	"github.com/tsukumogami/niwa/internal/testutil/fixturews"
@@ -34,6 +35,9 @@ func TestMain(m *testing.M) {
 		}
 		shared = dir
 		defer os.RemoveAll(dir)
+		// An agent may be running these tests. TestPrepareInsideAnAgent sets
+		// its own verdicts.
+		callerplace.StubAncestry(func() callerplace.AncestryVerdict { return callerplace.AncestryVerdict{} })
 		return m.Run()
 	}())
 }

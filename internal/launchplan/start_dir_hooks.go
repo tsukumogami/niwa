@@ -1,4 +1,4 @@
-package cli
+package launchplan
 
 import (
 	"bytes"
@@ -13,7 +13,9 @@ import (
 
 	"github.com/tsukumogami/niwa/internal/authcheck"
 	"github.com/tsukumogami/niwa/internal/config"
+	"github.com/tsukumogami/niwa/internal/shellword"
 	"github.com/tsukumogami/niwa/internal/workspace"
+	"github.com/tsukumogami/niwa/internal/worktree"
 )
 
 // Claude Code reads a session's hooks from the directory it starts in. The
@@ -33,10 +35,10 @@ import (
 // startHooksFileLimit is the most read of a settings file or a hook script.
 const startHooksFileLimit = 16 << 20
 
-// checkStartDirHooks reports what keeps dir, a directory in the instance at
+// CheckStartDirHooks reports what keeps dir, a directory in the instance at
 // instancePath, from having every PreToolUse hook declared for it, with what
 // to do about it. Nil means they are all in force.
-func checkStartDirHooks(instancePath, dir string) error {
+func CheckStartDirHooks(instancePath, dir string) error {
 	root := filepath.Dir(filepath.Clean(instancePath))
 	layers, err := authcheck.LoadPolicyLayers(root)
 	if err != nil {
@@ -61,7 +63,7 @@ func checkStartDirHooks(instancePath, dir string) error {
 			continue
 		}
 		if !read {
-			entries, err = preToolUseEntries(dir)
+			entries, err = hookEntries(dir, "PreToolUse")
 			if errors.Is(err, errLocalSettings) {
 				return fmt.Errorf("%w; %s", err, startDirHooksRemedy(cfg, instancePath, dir, repo))
 			}
@@ -80,6 +82,37 @@ func checkStartDirHooks(instancePath, dir string) error {
 		return fmt.Errorf("%s; %s", problem, startDirHooksRemedy(cfg, instancePath, dir, repo))
 	}
 	return nil
+}
+
+// CheckStartHook reports what keeps dir, a directory in the instance at
+// instancePath, from having the start hook niwa writes into a prepared
+// instance, which falls back to link, with what to do about it. Nil means it's
+// there. A library call asks this of the instance's root too.
+func CheckStartHook(cfg *config.WorkspaceConfig, instancePath, dir, link string) error {
+	repo := startDirRepos(instancePath, dir)[0]
+	remedy := func() string {
+		if workspace.CanonicalPath(dir) == workspace.CanonicalPath(instancePath) {
+			return "install it with: cd " + shellword.Quote(instancePath) + " && niwa apply"
+		}
+		return startDirHooksRemedy(cfg, instancePath, dir, repo)
+	}
+	entries, err := hookEntries(dir, ResumedHookEvent)
+	if errors.Is(err, errLocalSettings) {
+		return fmt.Errorf("%w; %s", err, remedy())
+	}
+	if err != nil {
+		return err
+	}
+	want, err := json.Marshal(workspace.ContextHook(link))
+	if err != nil {
+		return err
+	}
+	for _, e := range entries {
+		if have, err := json.Marshal(e); err == nil && bytes.Equal(have, want) {
+			return nil
+		}
+	}
+	return fmt.Errorf("its settings don't have niwa's start hook; %s", remedy())
 }
 
 // startDirRepos names the repos whose hooks dir needs: the one its place in
@@ -114,7 +147,7 @@ func startDirRepos(instancePath, dir string) []string {
 			add(parts[1])
 		}
 	}
-	for d := at; withinDir(instance, d) && d != instance; d = filepath.Dir(d) {
+	for d := at; WithinDir(instance, d) && d != instance; d = filepath.Dir(d) {
 		clone, ok := worktreeClone(d)
 		if !ok {
 			continue
@@ -143,7 +176,7 @@ func installedHooks(instancePath, repo string) []workspace.DeclaredHook {
 	if clone == "" {
 		return nil
 	}
-	entries, err := preToolUseEntries(clone)
+	entries, err := hookEntries(clone, "PreToolUse")
 	if err != nil {
 		return nil
 	}
@@ -163,7 +196,7 @@ func installedHooks(instancePath, repo string) []workspace.DeclaredHook {
 					continue
 				}
 				h := workspace.DeclaredHook{Matcher: matcher, Installed: rel, Source: filepath.Join(clone, filepath.FromSlash(rel))}
-				if data, err := readBoundedRegularFile(h.Source, startHooksFileLimit); err != nil || len(data) == 0 {
+				if data, err := ReadRegularFile(h.Source, startHooksFileLimit); err != nil || len(data) == 0 {
 					return nil
 				}
 				if hooksProblem(instancePath, clone, []workspace.DeclaredHook{h}, entries) != "" {
@@ -182,12 +215,12 @@ func installedHooks(instancePath, repo string) []workspace.DeclaredHook {
 // repo's own.
 var errLocalSettings = errors.New("its settings can't be read")
 
-// preToolUseEntries reads the PreToolUse entries of dir's two Claude Code
+// hookEntries reads the entries for an event of dir's two Claude Code
 // settings files. A file that isn't there has none; one that can't be read,
 // or that turns hooks off, is an error. The documents are read into maps,
 // since encoding/json matches a struct's keys in any letter case and Claude
 // Code doesn't.
-func preToolUseEntries(dir string) ([]any, error) {
+func hookEntries(dir, event string) ([]any, error) {
 	var entries []any
 	for _, name := range []string{"settings.json", "settings.local.json"} {
 		unreadable := errors.New("its settings can't be read")
@@ -195,7 +228,7 @@ func preToolUseEntries(dir string) ([]any, error) {
 			unreadable = errLocalSettings
 		}
 		path := filepath.Join(dir, ".claude", name)
-		data, err := readBoundedRegularFile(path, startHooksFileLimit)
+		data, err := ReadRegularFile(path, startHooksFileLimit)
 		if errors.Is(err, fs.ErrNotExist) {
 			continue
 		}
@@ -210,7 +243,7 @@ func preToolUseEntries(dir string) ([]any, error) {
 			return nil, fmt.Errorf("%s turns hooks off (disableAllHooks), which niwa never writes; take that key out", path)
 		}
 		hooks, _ := doc["hooks"].(map[string]any)
-		list, _ := hooks["PreToolUse"].([]any)
+		list, _ := hooks[event].([]any)
 		entries = append(entries, list...)
 	}
 	return entries, nil
@@ -242,14 +275,14 @@ func hookProblem(instancePath, dir string, h workspace.DeclaredHook, entries []a
 		return "its settings have no PreToolUse hook " + name
 	}
 	script := filepath.Join(dir, filepath.FromSlash(h.Installed))
-	installed, err := readBoundedRegularFile(script, startHooksFileLimit)
+	installed, err := ReadRegularFile(script, startHooksFileLimit)
 	if err != nil {
 		return fmt.Sprintf("the script of its PreToolUse hook %s can't be read: %v", name, err)
 	}
 	if info, err := os.Stat(script); err != nil || info.Mode().Perm()&0o100 == 0 {
 		return "the script of its PreToolUse hook " + name + " isn't executable"
 	}
-	source, err := readBoundedRegularFile(h.Source, startHooksFileLimit)
+	source, err := ReadRegularFile(h.Source, startHooksFileLimit)
 	if err != nil {
 		return fmt.Sprintf("the workspace configuration's script for the PreToolUse hook %s can't be read: %v", name, err)
 	}
@@ -306,8 +339,8 @@ func startDirHooksRemedy(cfg *config.WorkspaceConfig, instancePath, dir, repo st
 	if repo != "" && !workspace.AgentEnabled(cfg, repo, "claude") {
 		return fmt.Sprintf("the workspace configuration turns Claude off for %s, so niwa installs no hooks there", repo)
 	}
-	inInstance := "cd " + shellToken(instancePath) + " && "
-	if id, err := resolveSessionIDByPath(instancePath, dir); err == nil {
+	inInstance := "cd " + shellword.Quote(instancePath) + " && "
+	if id := worktreeSession(instancePath, dir); id != "" {
 		return "install them with: " + inInstance + "niwa worktree apply " + id
 	}
 	if group, err := workspace.FindRepoGroup(instancePath, repo); err == nil &&
@@ -315,4 +348,24 @@ func startDirHooksRemedy(cfg *config.WorkspaceConfig, instancePath, dir, repo st
 		return "install them with: " + inInstance + "niwa apply"
 	}
 	return "niwa didn't make that directory and installs no hooks there"
+}
+
+// worktreeSession is the id of the live niwa worktree of the instance at
+// instancePath whose folder is dir, "" when there is none. "niwa worktree"
+// looks a path up the same way (resolveSessionIDByPath in internal/cli): the
+// two have to agree on which worktrees are live.
+func worktreeSession(instancePath, dir string) string {
+	states, err := worktree.ListSessionLifecycleStates(filepath.Join(instancePath, workspace.StateDir, "sessions"))
+	if err != nil {
+		return ""
+	}
+	for _, st := range states {
+		if st.WorktreePath == "" || st.Status == worktree.SessionStatusEnded || st.Status == worktree.SessionStatusAbandoned {
+			continue
+		}
+		if workspace.CanonicalPath(st.WorktreePath) == workspace.CanonicalPath(dir) {
+			return st.SessionID
+		}
+	}
+	return ""
 }

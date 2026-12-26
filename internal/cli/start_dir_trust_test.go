@@ -11,6 +11,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/claudetrust"
 	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/enginebase"
+	"github.com/tsukumogami/niwa/internal/launchplan"
 	"github.com/tsukumogami/niwa/internal/workspace"
 	"github.com/tsukumogami/niwa/internal/worktree"
 )
@@ -322,7 +323,7 @@ func TestStartDirTrustRemedyOffersOnlyWhatWorks(t *testing.T) {
 				scanInitGitRepoForCLITest(t, dir)
 			}
 			untrust(t, inst)
-			err := checkStartDirTrust(f.home, inst, dir)
+			err := launchplan.CheckStartDirTrust(f.home, inst, dir)
 			if err == nil {
 				t.Fatal("an untrusted directory passed")
 			}
@@ -343,7 +344,7 @@ func TestStartDirTrustRemedyOffersOnlyWhatWorks(t *testing.T) {
 			t.Fatal(err)
 		}
 		writeTestFile(t, path, strings.Replace(string(data), "trust_instances = true", "leave_user_config = true", 1))
-		if err := checkStartDirTrust(f.home, inst, dir); err == nil || strings.Contains(err.Error(), "trust_instances") {
+		if err := launchplan.CheckStartDirTrust(f.home, inst, dir); err == nil || strings.Contains(err.Error(), "trust_instances") {
 			t.Errorf("got %v, want a refusal that doesn't offer trust_instances", err)
 		}
 	})
@@ -366,7 +367,7 @@ func TestApplyMakesAWorktreeStartable(t *testing.T) {
 	inst := f.instancePath()
 	// The repo is cloned already, so this trusts nothing.
 	dir := addGitWorktree(t, inst, filepath.Join(inst, ".niwa", "worktrees", "app-abcd1234"))
-	if err := checkStartDirTrust(f.home, inst, dir); err == nil {
+	if err := launchplan.CheckStartDirTrust(f.home, inst, dir); err == nil {
 		t.Fatal("the worktree was startable before the option was on")
 	}
 
@@ -380,7 +381,7 @@ func TestApplyMakesAWorktreeStartable(t *testing.T) {
 	if err := applier.Apply(context.Background(), parsed.Config, filepath.Dir(path), inst); err != nil {
 		t.Fatal(err)
 	}
-	if err := checkStartDirTrust(f.home, inst, dir); err != nil {
+	if err := launchplan.CheckStartDirTrust(f.home, inst, dir); err != nil {
 		t.Errorf("after the apply: %v", err)
 	}
 }

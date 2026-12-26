@@ -16,6 +16,7 @@ import (
 
 	"github.com/tsukumogami/niwa/internal/github"
 	"github.com/tsukumogami/niwa/internal/instancelock"
+	"github.com/tsukumogami/niwa/internal/provision"
 	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/watch"
 	"github.com/tsukumogami/niwa/internal/workspace"
@@ -130,7 +131,7 @@ func runWatchOpen(cmd *cobra.Command, args []string) error {
 		return fmt.Errorf("watch open: not inside a niwa workspace")
 	}
 	return openStagedReview(cmd.Context(), cmd.OutOrStdout(), class.WorkspaceRoot, args[0],
-		newWatchOpenClientFunc(resolveGitHubToken()))
+		newWatchOpenClientFunc(provision.GitHubToken()))
 }
 
 // watchOpenContainedFunc is the check openStagedReview makes before it

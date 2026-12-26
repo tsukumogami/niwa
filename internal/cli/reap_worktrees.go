@@ -32,6 +32,11 @@ import (
 // older than the reap idle grace (NIWA_REAP_IDLE_GRACE, 24h by default), and
 // a record without the hook's marker or a base commit is left alone.
 //
+// An instance with a dispatch-retain marker keeps every worktree, with no line:
+// a program holds its session, which can go on in one of them however long
+// ago it last did, or a dispatch left work niwa couldn't track. A marker that
+// can't be read counts too.
+//
 // Before removing one it asks the workspace's pre-removal command, with step
 // worktree-sweep and the recorded Claude session id; a refusal keeps the
 // worktree for this pass and prints the gate's line.
@@ -120,6 +125,9 @@ func sweepHookWorktreesIn(workspaceRoot string, instances []string, jobsDir stri
 	var live liveReads
 	removed := 0
 	for _, instance := range instances {
+		if held, _ := removal.DispatchRetained(instance); held {
+			continue
+		}
 		// An opted-out instance's worktrees aren't niwa's to tear down, as
 		// on WorktreeRemove and SubagentStop.
 		if state, err := workspace.LoadState(instance); err == nil && state.NoWorktreeDelegation {

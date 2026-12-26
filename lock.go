@@ -7,6 +7,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/filelock"
 	"github.com/tsukumogami/niwa/internal/instancelock"
@@ -100,7 +101,7 @@ func LockInstance(instancePath, holderName string) (*InstanceLock, error) {
 // would show as a niwa command's.
 func checkHolderName(name string) error {
 	refuse := func(why string) error {
-		return enginebase.Refuse(enginebase.ReasonHolderNameInvalid, "the holder's name %q %s", name, why)
+		return enginebase.Refuse(clidoc.ReasonHolderNameInvalid, "the holder's name %q %s", name, why)
 	}
 	// The lock file keeps the name without the spaces around it.
 	trimmed := strings.TrimSpace(name)
@@ -149,12 +150,12 @@ func (l *InstanceLock) Release() {
 // it is finished.
 func (l *InstanceLock) take(ctx context.Context, instance string) (done func(), err error) {
 	if l.instance != instance {
-		return nil, enginebase.Refuse(enginebase.ReasonLockOtherInstance, "the lock is on %q, not on %s", l.instance, instance)
+		return nil, enginebase.Refuse(clidoc.ReasonLockOtherInstance, "the lock is on %q, not on %s", l.instance, instance)
 	}
 	select {
 	case release, ok := <-l.turn:
 		if !ok {
-			return nil, enginebase.Refuse(enginebase.ReasonLockReleased, "the lock on %s has been released", instance)
+			return nil, enginebase.Refuse(clidoc.ReasonLockReleased, "the lock on %s has been released", instance)
 		}
 		return func() { l.turn <- release }, nil
 	case <-ctx.Done():

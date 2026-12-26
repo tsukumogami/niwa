@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/tsukumogami/niwa/internal/config"
+	"github.com/tsukumogami/niwa/internal/launchplan"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -212,7 +213,7 @@ func TestDispatchModeInheritedValueDropped(t *testing.T) {
 func TestShapeLaunchEnvModeOnlyFromDispatch(t *testing.T) {
 	base := []string{"HOME=/h", config.DispatchModeEnv + "=interactive", "PATH=/bin"}
 	for _, mode := range []string{"", "bogus", "Interactive"} {
-		proc, env := shapeLaunchEnv(base, launchEnvShape{Mode: mode})
+		proc, env := launchplan.ShapeEnv(base, launchplan.EnvShape{Mode: mode})
 		if v, ok := envLookup(proc, config.DispatchModeEnv); ok {
 			t.Errorf("mode %q: process environment kept %s=%s", mode, config.DispatchModeEnv, v)
 		}
@@ -221,7 +222,7 @@ func TestShapeLaunchEnvModeOnlyFromDispatch(t *testing.T) {
 		}
 	}
 	for _, mode := range []string{"interactive", "auto"} {
-		proc, env := shapeLaunchEnv(base, launchEnvShape{Mode: mode})
+		proc, env := launchplan.ShapeEnv(base, launchplan.EnvShape{Mode: mode})
 		if v, _ := envLookup(proc, config.DispatchModeEnv); v != mode {
 			t.Errorf("process %s = %q, want %q", config.DispatchModeEnv, v, mode)
 		}
@@ -231,9 +232,9 @@ func TestShapeLaunchEnvModeOnlyFromDispatch(t *testing.T) {
 		}
 	}
 	// A wake or a resume puts back only what the record holds.
-	got := resumeEnv(base, nil, nil)
+	got := launchplan.ResumeEnv(base, nil, nil)
 	if v, ok := envLookup(got, config.DispatchModeEnv); ok {
-		t.Errorf("resumeEnv with no record kept the caller's %s=%s", config.DispatchModeEnv, v)
+		t.Errorf("launchplan.ResumeEnv with no record kept the caller's %s=%s", config.DispatchModeEnv, v)
 	}
 }
 

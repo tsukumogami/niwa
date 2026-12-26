@@ -40,7 +40,7 @@ type UnitJobDirs struct {
 	Keeps []removal.Check
 }
 
-// placeJobDirs finds the job directories of the unit's sessions and sets the
+// PlaceJobDirs finds the job directories of the unit's sessions and sets the
 // unit's own, with the session it belongs to. It reads every mapped Claude
 // session, not only those Claude Code lists, so a session listed later in the
 // pass has had its directory judged. With no directory to set, the unit keeps
@@ -171,7 +171,7 @@ func keepRecordJobDir(instancePath string, jobs []DoomedJobDir) (int, *removal.C
 	return own, nil
 }
 
-// withJobDirs adds to v, the rule's verdict on the unit, what dirs adds: the
+// WithJobDirs adds to v, the rule's verdict on the unit, what dirs adds: the
 // session each check in the unit's own job directory is about, the verdict of
 // every directory judged alone, and why any couldn't be found.
 func (a *PassActor) WithJobDirs(v removal.Verdict, unit removal.Unit, dirs UnitJobDirs) removal.Verdict {

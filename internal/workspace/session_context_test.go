@@ -68,6 +68,28 @@ func TestBuildRootContext(t *testing.T) {
 	}
 }
 
+// A session that starts in a clone or a worktree is told so, and gets the same
+// facts otherwise.
+func TestBuildFolderContext(t *testing.T) {
+	root := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(root, "public", "app", ".git"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	atRoot, err := BuildRootContext(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	inFolder, err := BuildFolderContext(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	first, rest, _ := strings.Cut(inFolder, "\n")
+	_, rootRest, _ := strings.Cut(atRoot, "\n")
+	if first != "This directory is part of a niwa instance and isn't the instance's root." || rest != rootRest || !strings.Contains(rest, "- public/app\n") {
+		t.Errorf("a folder's context is\n%s\nand the root's is\n%s", inFolder, atRoot)
+	}
+}
+
 // TestBuildRootContext_SizeBound checks 20 repos with 30-character
 // <group>/<repo> names stay within 2,000 characters.
 func TestBuildRootContext_SizeBound(t *testing.T) {
@@ -98,12 +120,12 @@ func TestBuildSettingsDoc_RootContextHook(t *testing.T) {
 	}
 	hooks := doc["hooks"].(map[string]any)
 	entries := hooks["SessionStart"].([]map[string]any)
-	if len(entries) != 1 || entries[0]["matcher"] != rootContextMatcher {
-		t.Fatalf("want one SessionStart entry with matcher %q, got %v", rootContextMatcher, entries)
+	if len(entries) != 1 || entries[0]["matcher"] != EveryStartMatcher {
+		t.Fatalf("want one SessionStart entry with matcher %q, got %v", EveryStartMatcher, entries)
 	}
 	for _, source := range []string{"startup", "resume", "clear", "compact"} {
-		if !regexp.MustCompile(`(^|\|)` + source + `($|\|)`).MatchString(rootContextMatcher) {
-			t.Errorf("matcher %q lacks source %q", rootContextMatcher, source)
+		if !regexp.MustCompile(`(^|\|)` + source + `($|\|)`).MatchString(EveryStartMatcher) {
+			t.Errorf("matcher %q lacks source %q", EveryStartMatcher, source)
 		}
 	}
 
@@ -158,7 +180,7 @@ func TestRootContextOnlyAtInstanceRoot(t *testing.T) {
 	doc, _ := materializeRoot(t, cfg, RootMaterializeOptions{})
 	if hooks, ok := doc["hooks"].(map[string]any); ok {
 		for _, e := range toEntries(hooks["SessionStart"]) {
-			if e["matcher"] == rootContextMatcher {
+			if e["matcher"] == EveryStartMatcher {
 				t.Errorf("workspace root settings must not carry the instance context hook")
 			}
 		}

@@ -159,7 +159,7 @@ func interruptRefresh(t *testing.T, root string) {
 		t.Fatal(err)
 	}
 	t.Setenv("NIWA_TEST_FAULT", "error:killed@snapshot-swap-mid")
-	err = workspace.SwapSnapshotAtomic(dir, staging)
+	err = workspace.SwapSnapshotAtomic(dir, staging, nil)
 	t.Setenv("NIWA_TEST_FAULT", "")
 	release()
 	if err == nil {

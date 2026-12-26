@@ -5,15 +5,16 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/tsukumogami/niwa/internal/clidoc"
-	"github.com/tsukumogami/niwa/internal/removalpass"
-	"github.com/tsukumogami/niwa/internal/sessionlist"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/tsukumogami/niwa/internal/clidoc"
+	"github.com/tsukumogami/niwa/internal/removalpass"
+	"github.com/tsukumogami/niwa/internal/sessionlist"
 
 	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/workspace"
@@ -519,7 +520,7 @@ func TestPassAct_BackstopAgeRead(t *testing.T) {
 	if err := os.WriteFile(oldMarker, []byte(now.Add(-2*removalpass.DispatchBackstopTTL).UTC().Format(time.RFC3339)), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Symlink(oldMarker, filepath.Join(young, dispatchPendingMarker)); err != nil {
+	if err := os.Symlink(oldMarker, filepath.Join(young, removal.DispatchPendingMarker)); err != nil {
 		t.Fatal(err)
 	}
 	// The directory is young, so only a followed link could make it old.
@@ -545,9 +546,6 @@ func TestPassAct_BackstopAgeRead(t *testing.T) {
 		if tg.InstancePath == young || tg.InstancePath == link {
 			t.Fatalf("candidate %s; want neither the young nor the linked instance", tg.InstancePath)
 		}
-	}
-	if removalMarker := removal.DispatchPendingMarker; removalMarker != dispatchPendingMarker {
-		t.Fatalf("removal reads %s but dispatch writes %s", removalMarker, dispatchPendingMarker)
 	}
 }
 

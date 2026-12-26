@@ -72,8 +72,10 @@ or `built-in default`, so you can tell which edit changes it. `niwa create
 
 ## The way out
 
-After the refusal, the launch runs one verdict-only pass and prints what it
-found. It removes nothing, and it runs only when a launch is refused. It asks
+After the refusal, the command runs one verdict-only pass and prints what it
+found. (The library's `PrepareInstance` runs none and prints nothing: it returns
+a `*niwa.LowDiskError` with the amounts, and what to say is the program's.) The
+pass removes nothing, and it runs only when a launch is refused. It asks
 GitHub nothing: an instance with a branch whose pull request would have to be
 looked up is listed as kept, and the block says pull requests weren't checked.
 `niwa reap --verdict-only <instance>` does look them up, for that one instance.
@@ -154,6 +156,7 @@ A failed reading leaves no line in the record.
 |---|---|---|
 | `niwa dispatch` | yes | Refuses, non-zero, nothing created. `--skip-admission` goes ahead. |
 | `niwa create` | yes | Refuses the same way, with the same flag. |
+| `PrepareInstance` in the library | yes | Refuses with `disk-floor`, nothing created. It has no flag to go ahead. |
 | `niwa watch --once` staging | yes | Defers: the PR stays unrecorded and the pass carries on. |
 | SessionStart provisioner (`niwa instance from-hook`) | yes | Warns and provisions. |
 | `niwa resume` | no | Never refused, restore included. |
@@ -208,7 +211,7 @@ and adds no line to the record. The functional scenarios in
 
 ## The record
 
-Each refusal, each bypass under the floor, each defer and each warning appends
+Each refusal by a command, each bypass under the floor, each defer and each warning appends
 one line to `~/.niwa/admission.log`. The file is one per machine, not one per
 workspace, because the floor belongs to the machine and some callers have no
 workspace yet. It's append-only, readable only by its owner (mode 0600, in a
@@ -237,7 +240,8 @@ The events go with the commands: `dispatch` and `create` write `refused` or
 no path and no session id.
 
 These leave no line: a bypass over the floor, the off switch, a failed reading,
-a launch over the floor, and `niwa resume`, `niwa reset` and `niwa init`. A
+a launch over the floor, a refusal by the library's `PrepareInstance`, and
+`niwa resume`, `niwa reset` and `niwa init`. A
 failed write to the record changes neither the verdict nor the launch.
 
 ## Checking by hand

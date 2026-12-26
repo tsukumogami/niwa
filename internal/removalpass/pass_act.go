@@ -187,20 +187,20 @@ func changedReason(diffs []string) string {
 // recorded.
 type PassActor struct {
 	Ctx context.Context
-	// passCtx, when set, is the pass's own context while ctx is a unit's
-	// budget: the unit is judged under ctx and acted on under passCtx.
+	// passCtx, when set, is the pass's own context while Ctx is a unit's
+	// budget: the unit is judged under Ctx and acted on under passCtx.
 	passCtx context.Context
 	Root    string
 	JobsDir string
-	// now is the pass's one clock reading, the rule's Policy.Now.
+	// Now is the pass's one clock reading, the rule's Policy.Now.
 	Now         time.Time
 	verdictOnly bool
 	LockHolder  string
-	// out and grace are the pass's own (PassScope.Out, PassScope.Grace).
+	// Out and Grace are the pass's own (PassScope.Out, PassScope.Grace).
 	Out   io.Writer
 	Grace *sessionlist.GraceWarning
-	// lockHeld is set when the caller holds each unit's instance lock
-	// already (a one-unit reap for a command that took it), so takeUnit
+	// LockHeld is set when the caller holds each unit's instance lock
+	// already (a one-unit reap for a command that took it), so TakeUnit
 	// doesn't take it again.
 	LockHeld bool
 	Cfg      *config.WorkspaceConfig
@@ -295,7 +295,7 @@ type UnitSteps struct {
 	Gate       *RemovalGate
 	OnReap     *OnReapStep
 	SessionIDs map[string][]string
-	// tellsEnded is set by reap and retire alone: their unit's liveness was
+	// TellsEnded is set by reap and retire alone: their unit's liveness was
 	// read for this removal, so the gate may be told, through SessionsEnded,
 	// that every session mapped to the path has ended. Every other step
 	// leaves it false, and the gate hears an empty value.
@@ -353,7 +353,7 @@ type unitTake struct {
 	trimmed int
 }
 
-// takeUnit takes one unit under its instance's lock: it reads liveness
+// TakeUnit takes one unit under its instance's lock: it reads liveness
 // again, reads its sessions' facts, asks the rule, and for a unit the rule
 // lets go, asks the gate and acts. A verdict-only pass records the verdict
 // and stops there. A unit the rule keeps is reported once for the check that
@@ -432,6 +432,11 @@ func (a *PassActor) TakeUnit(t PassUnit, steps UnitSteps) unitTake {
 		// A mapping that names the instance, or may, appeared since selection:
 		// the backstop leaves it alone, and the next pass selects or reports it.
 		out.Outcome.Reason, out.Outcome.NoRecord = "a session mapping names it now, or one niwa can't read or place may", true
+		return out
+	}
+	if t.backstop && preparedLately(t.InstancePath, a.Now) {
+		// Its prepare still ran when the pass selected it, and has ended since.
+		out.Outcome.Reason, out.Outcome.NoRecord = "a program had it prepared, and its wait isn't over", true
 		return out
 	}
 	// The records under .niwa as they are before any read the judgment
@@ -1066,7 +1071,7 @@ func worktreeConfigReason(w removal.Worktree, reason string) string {
 // guards; the two guards alone for a backstop unit), takes a fresh process
 // listing, and reads every repository the walk found again, comparing what
 // it reads with what the rule read. It compares the records under .niwa with
-// records, the hash takeUnit took before the rule judged the unit. It
+// records, the hash TakeUnit took before the rule judged the unit. It
 // returns the snapshot the check after the flip compares with, and every
 // difference it found. A unit on its mark must still read stopped, and its
 // mark must still be valid. A process in the
@@ -1201,7 +1206,7 @@ func (a *PassActor) unitOwners(t PassUnit, failed string) ([]workspace.SessionMa
 	return ClaudeOwners(mappings, []string{t.InstancePath}), KeepWhy{}
 }
 
-// sessionStep is the unit's session step: the unit's mapped Claude
+// SessionStep is the unit's session step: the unit's mapped Claude
 // sessions, read from the session store now, against the pass's one claude
 // agents listing. It returns the reason the unit keeps: a store or listing
 // that can't be read, a damaged record that may name the unit, or a mapped

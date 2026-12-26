@@ -113,19 +113,19 @@ func TestStrictSecretsForWithNoCommandReadsTheSetting(t *testing.T) {
 // (or a rewritten one) that never sets the field and silently provisions
 // tolerantly in a strict workspace; that is what this catches.
 //
-// `niwa watch --once` and the reaper are covered through instance_from_hook.go:
-// both provision via provisionInstanceFunc, whose production implementation is
+// `niwa watch --once` is covered through instance_from_hook.go: it provisions
+// via provisionInstanceFunc, whose production implementation is
 // realProvisionInstance there. The final check pins that routing, since a watch
-// or reap that grew its own applier would slip past the list.
+// that grew its own applier would slip past the list. A reap provisions
+// nothing, and the check holds it to that.
 func TestEveryProvisioningSurfaceResolvesStrictness(t *testing.T) {
 	surfaces := map[string]string{
-		"create.go":             "niwa create",
-		"apply.go":              "niwa apply",
-		"init.go":               "niwa init --bootstrap",
-		"reset.go":              "niwa reset",
-		"instance_from_hook.go": "the SessionStart hook, niwa dispatch, niwa watch and the reaper",
-		"workspace_make.go":     "niwa workspace make",
-		"workspace_retry.go":    "niwa workspace retry",
+		"create.go":          "niwa create",
+		"apply.go":           "niwa apply",
+		"init.go":            "niwa init --bootstrap",
+		"reset.go":           "niwa reset",
+		"workspace_make.go":  "niwa workspace make",
+		"workspace_retry.go": "niwa workspace retry",
 	}
 
 	for file, surface := range surfaces {
@@ -138,7 +138,17 @@ func TestEveryProvisioningSurfaceResolvesStrictness(t *testing.T) {
 		}
 	}
 
-	for _, file := range []string{"watch.go", "reap.go", "../removalpass/reap.go", "../removalpass/pass.go"} {
+	// The SessionStart hook, niwa dispatch, niwa watch and niwa resume have no
+	// flag, so what they share reads the setting alone.
+	data, err := os.ReadFile("../provision/provision.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(data), "StrictSecrets = config.ResolveStrictSecrets(cfg.Workspace.StrictSecrets,") {
+		t.Error("internal/provision provisions without resolving strictness")
+	}
+
+	for _, file := range []string{"watch.go", "instance_from_hook.go", "reap.go", "../removalpass/reap.go", "../removalpass/pass.go"} {
 		data, err := os.ReadFile(file)
 		if err != nil {
 			t.Fatalf("reading %s: %v", file, err)

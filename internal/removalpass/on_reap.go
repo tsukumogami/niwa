@@ -650,7 +650,7 @@ func (s *OnReapStep) dropHeldOnReapFailures(sessionID string) {
 // removeLaunchNotes removes the session's hold, its stop note and its state
 // file with its lock file, the per-session files niwa keeps in the launch
 // store, once the session's mapping is gone. Reap and destroy both end a
-// session through deleteMapping, so both clear them here; a session that is
+// session through DeleteMapping, so both clear them here; a session that is
 // gone can't lift its own hold, a stop note left behind would outlive the stop
 // it describes, and a state file left behind would give a later resume of the
 // same launch record a mode it didn't start with. A file that is already gone

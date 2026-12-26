@@ -13,6 +13,8 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+
+	"github.com/tsukumogami/niwa/internal/childoutput"
 )
 
 // errNotGitRepo signals that the target working tree is not a git repository,
@@ -128,7 +130,11 @@ func gitCommonDir(tree string) (string, error) {
 		if strings.Contains(stderr.String(), "not a git repository") {
 			return "", errNotGitRepo
 		}
-		return "", fmt.Errorf("git rev-parse --git-common-dir: %w: %s", err, strings.TrimSpace(stderr.String()))
+		return "", childoutput.Attached(childoutput.Child{
+			Step: childoutput.StepGit, Program: "git", Err: err, Output: stderr.String(),
+			// git's messages went to stderr, so err holds none of them.
+			Sentinel: err,
+		}, fmt.Sprintf("git rev-parse --git-common-dir: %v: %s", err, strings.TrimSpace(stderr.String())))
 	}
 	dir := strings.TrimSpace(string(out))
 	if dir == "" {

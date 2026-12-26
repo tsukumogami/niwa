@@ -26,9 +26,9 @@ const (
 	ReasonEnvironmentUnusable = "environment-unusable"
 )
 
-// ReasonGitHubAPIURLInvalid is the reason a command gives when it is about to
-// build a GitHub client and NIWA_GITHUB_API_URL fails niwa's check: dispatch,
-// resume, workspace make and workspace retry.
+// ReasonGitHubAPIURLInvalid is the reason given when niwa is about to build a
+// GitHub client and NIWA_GITHUB_API_URL fails its check: by dispatch, resume,
+// workspace make and workspace retry, and by the library's PrepareInstance.
 const ReasonGitHubAPIURLInvalid = "github-api-url-invalid"
 
 // The reasons niwa wait gives.

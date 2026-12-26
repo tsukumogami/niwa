@@ -6,6 +6,8 @@ import (
 	"io/fs"
 	"os"
 	"strings"
+
+	"github.com/tsukumogami/niwa/internal/childoutput"
 )
 
 // cloneTarget is what a clone worker found at a repository's directory when
@@ -94,7 +96,7 @@ func lookAtCloneTarget(dir string) (cloneTarget, error) {
 // there was put there after niwa's last look, and stays. It reads git's
 // English message, which CloneWith asks for.
 func gitFoundTargetOccupied(err error) bool {
-	return err != nil && strings.Contains(err.Error(), "already exists and is not an empty directory")
+	return err != nil && strings.Contains(childoutput.Text(err), "already exists and is not an empty directory")
 }
 
 // checkStillFresh is the check before each attempt at a directory that was

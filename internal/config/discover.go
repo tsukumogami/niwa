@@ -3,6 +3,7 @@ package config
 import (
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -35,9 +36,15 @@ const (
 // is refused (LinkedInstanceError).
 //
 // A config dir an interrupted refresh left aside is put back, and a line on
-// standard error says so; DiscoverReadOnly only looks.
+// standard error says so. DiscoverTo says it elsewhere, and DiscoverReadOnly
+// only looks.
 func Discover(startDir string) (configPath string, configDir string, err error) {
-	return discover(startDir, restoreWorkspaceConfigDir)
+	return DiscoverTo(os.Stderr, startDir)
+}
+
+// DiscoverTo is Discover with its one notice written to notices.
+func DiscoverTo(notices io.Writer, startDir string) (configPath string, configDir string, err error) {
+	return discover(startDir, func(dir string) (bool, error) { return restoreWorkspaceConfigDir(notices, dir) })
 }
 
 // ErrConfigAside: a refresh, running or interrupted, has moved the config dir
@@ -64,9 +71,9 @@ func DiscoverReadOnly(startDir string) (configPath string, configDir string, err
 	})
 }
 
-// discover is the walk of Discover and DiscoverReadOnly. aside is asked in a
-// directory where .niwa/workspace.toml wasn't found, and reports whether it is
-// there after all.
+// discover is the walk of Discover, DiscoverTo and DiscoverReadOnly. aside is
+// asked in a directory where .niwa/workspace.toml wasn't found, and reports
+// whether it is there after all.
 func discover(startDir string, aside func(dir string) (bool, error)) (configPath string, configDir string, err error) {
 	dir, err := filepath.Abs(startDir)
 	if err != nil {
@@ -237,7 +244,7 @@ func pathWithin(p, dir string) bool {
 // renames, so the restore takes the workspace's snapshot lock first and looks
 // again under it. A refresh that finished while we waited has put .niwa back,
 // and there's nothing to restore.
-func restoreWorkspaceConfigDir(dir string) (bool, error) {
+func restoreWorkspaceConfigDir(notices io.Writer, dir string) (bool, error) {
 	if err := testfault.Maybe(discoverPrevCheckMark); err != nil {
 		return false, err
 	}
@@ -256,7 +263,7 @@ func restoreWorkspaceConfigDir(dir string) (bool, error) {
 	}
 	restored, err := RestoreInterruptedSwap(configDir)
 	if restored {
-		ReportRestoredSwap(configDir)
+		ReportRestoredSwap(notices, configDir)
 		return true, nil
 	}
 	// Not restored, with or without an error: a refresh may have finished its

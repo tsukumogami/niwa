@@ -11,7 +11,9 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"regexp"
 	"strings"
+	"time"
 
 	"golang.org/x/sys/unix"
 
@@ -27,6 +29,37 @@ import (
 // instance on "files outside every repository".
 const stateTempPrefix = "instance.json.tmp-"
 
+// storeTemp matches the temp files three of niwa's files under .niwa are
+// written through: the settings file of a composed launch and the hold
+// (workspace.WriteStoreFile), and the authority record
+// (workspace.WriteAuthorityRecord and the record's later changes).
+var storeTemp = regexp.MustCompile(`^(launch-settings\.json|dispatch-retain)\.[0-9]+\.tmp$|^\.authority\.json\.[0-9a-f]{16}$`)
+
+// storeTempAge is how long a temp file storeTemp matches must have gone
+// without a write to count as one a kill left. The ten minutes are there for
+// niwa authority change: it writes the authority record under the record's own
+// lock and not the instance's, so nothing else stops a pass from judging a
+// stopped session's folder during that write. A dispatch and a watch write that
+// record without the instance's lock too, but in an instance they made moments
+// before, which no pass takes that soon. Resume and reset put it back under the
+// lock. ComposeLaunch writes the settings file without the lock, but there the
+// registration's hold keeps the folder. The hold itself is written under it.
+const storeTempAge = 10 * time.Minute
+
+// storeTempLeft reports whether d, an entry named name directly under an
+// instance's .niwa directory, is a temp file a killed write left. Such a file
+// holds no work, and would otherwise keep the folder for good. That goes for
+// what a killed dispatch, watch or authority change left as well as for a
+// killed registration. Any doubt keeps the folder: a link, a directory, a time
+// that can't be read or is in the future, or no clock to compare it with.
+func storeTempLeft(name string, d fs.DirEntry, now time.Time) bool {
+	if now.IsZero() || !storeTemp.MatchString(name) || !d.Type().IsRegular() {
+		return false
+	}
+	info, err := d.Info()
+	return err == nil && info.Mode().IsRegular() && !info.ModTime().After(now.Add(-storeTempAge))
+}
+
 // niwaGeneratedName reports whether name, an entry directly under an
 // instance's .niwa directory, is one niwa itself writes.
 func niwaGeneratedName(name string) bool {
@@ -37,7 +70,9 @@ func niwaGeneratedName(name string) bool {
 // instance's .niwa directory: its state and records, the plugin and
 // marketplace trees it links there, its locks and spill files, the retire
 // mark, the unit record and the discard record. Anything else found there is
-// unique, like any other loose file. A discard record is niwa's whoever wrote
+// unique, like any other loose file, unless checkOutside knows it by its name:
+// a state file's temp file, a temp file storeTempLeft accepts, what a detached
+// dispatch captured (dispatchCapture), or a pid record. A discard record is niwa's whoever wrote
 // it: what it releases is its reader's question. The mark is niwa's record of
 // an answer, not work: whether it counts is the mark reader's question, and a
 // unit holding one is no less disposable for it. The unit record is the
@@ -50,6 +85,7 @@ var niwaGenerated = map[string]bool{
 	DiscardName:            true,
 	"instance.json":        true,
 	"launch-plugins.json":  true,
+	"launch-settings.json": true,
 	"authority.json":       true,
 	"capture-pending.json": true,
 	"dispatch-pending":     true,
@@ -587,7 +623,7 @@ func checkOutside(ctx context.Context, u Unit, p Policy, s *evalState) []Check {
 			// state, extracted trees and records, and nothing in the
 			// instance's layout invites a person to put work there.
 			// Everything else under .niwa is unique.
-			if !niwaGeneratedName(name) && !dispatchCapture(name) {
+			if !niwaGeneratedName(name) && !dispatchCapture(name) && !storeTempLeft(name, d, p.Now) {
 				return uniqueAt(slash, isDir)
 			}
 			if name == DiscardName && !d.Type().IsRegular() {

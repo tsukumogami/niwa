@@ -19,6 +19,7 @@ import (
 
 	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/config"
+	"github.com/tsukumogami/niwa/internal/githubclient"
 	"github.com/tsukumogami/niwa/internal/instancelock"
 	"github.com/tsukumogami/niwa/internal/wake"
 	"github.com/tsukumogami/niwa/internal/workspace"
@@ -356,7 +357,7 @@ func TestCommandsCheckTheGitHubAPIURL(t *testing.T) {
 					}
 				}
 
-				releaseAPIURLLoopbackHTTP = func() bool { return true }
+				githubclient.LoopbackHTTP = func() bool { return true }
 				t.Setenv("NIWA_GITHUB_API_URL", "http://"+server.addr)
 				past(t, cmd.run())
 				if n := server.conns.Load(); c.asks && n == 0 {
@@ -571,7 +572,7 @@ func TestWakePassRefusesOnlyTheWaitsThatNeedGitHub(t *testing.T) {
 		t.Errorf("the refused wait has a wake record: %v", err)
 	}
 
-	releaseAPIURLLoopbackHTTP = func() bool { return true }
+	githubclient.LoopbackHTTP = func() bool { return true }
 	t.Setenv("NIWA_GITHUB_API_URL", good)
 	f.run(t)
 	if f.sent != 2 || f.cores[len(f.cores)-1] != answerTestSession {

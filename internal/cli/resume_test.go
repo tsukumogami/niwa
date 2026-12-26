@@ -21,6 +21,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/enginebase"
+	"github.com/tsukumogami/niwa/internal/launchplan"
 	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
@@ -927,7 +928,7 @@ func TestResumeRecordModelShapes(t *testing.T) {
 	} {
 		rec := f.record()
 		rec.Model = model
-		err := validateLaunchRecord(rec, spec, []string{resumeTestPassName}, dispatchLaunchProfile{})
+		err := launchplan.CheckRecord(rec, spec, []string{resumeTestPassName}, launchplan.Profile{}, ownBinaryName(), "")
 		if (err == nil) != ok {
 			t.Errorf("model %q: err = %v, want accepted = %v", model, err, ok)
 		}
@@ -1316,9 +1317,9 @@ func TestResumeLaunchEnvironmentNoLongerUsable(t *testing.T) {
 			}
 			t.Run(name, func(t *testing.T) {
 				bin, plugin, _ := envResumeDirs(t)
-				dir, field := bin, environmentPathField
+				dir, field := bin, launchplan.EnvironmentPathField
 				if c.plugin {
-					dir, field = plugin, environmentPluginField
+					dir, field = plugin, launchplan.EnvironmentPluginField
 				}
 				var launches, envs [][]string
 				rc := resumeGoldenCase{
@@ -1337,7 +1338,7 @@ func TestResumeLaunchEnvironmentNoLongerUsable(t *testing.T) {
 				if code == 0 {
 					t.Fatalf("resume succeeded; want a refusal\nstdout:\n%s", stdout)
 				}
-				want := field + " directory " + quoteEntry(dir) + " " + c.want
+				want := field + " directory " + launchplan.QuoteEntry(dir) + " " + c.want
 				if !strings.Contains(stderr, `cannot resume "`+resumeTestInstance+`"`) || !strings.Contains(stderr, want) {
 					t.Errorf("standard error doesn't name the directory (%q):\n%s", want, stderr)
 				}

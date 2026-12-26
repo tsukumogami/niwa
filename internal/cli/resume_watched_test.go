@@ -13,6 +13,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/filelock"
 	"github.com/tsukumogami/niwa/internal/hostdir"
+	"github.com/tsukumogami/niwa/internal/launchreg"
 	"github.com/tsukumogami/niwa/internal/observe"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
@@ -175,9 +176,9 @@ func TestAResumedWorkerIsWatchedWhatElseFails(t *testing.T) {
 		}},
 		"the launch record isn't written": {id: lifecycleNewID, fail: func(t *testing.T) {
 			captureAs(t, lifecycleNewID)
-			prev := writeLaunchRecordFunc
-			writeLaunchRecordFunc = func(string, workspace.LaunchRecord) error { return errors.New("disk full") }
-			t.Cleanup(func() { writeLaunchRecordFunc = prev })
+			prev := launchreg.WriteLaunchRecord
+			launchreg.WriteLaunchRecord = func(string, workspace.LaunchRecord) error { return errors.New("disk full") }
+			t.Cleanup(func() { launchreg.WriteLaunchRecord = prev })
 		}},
 		"the stop note isn't removed": {id: lifecycleNewID, wantErr: true, fail: func(t *testing.T) {
 			captureAs(t, lifecycleNewID)

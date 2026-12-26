@@ -304,7 +304,7 @@ type StagedRecord struct {
 	// InstancePath is the absolute path of the niwa instance the review session
 	// was launched in. It is the liveness anchor: the re-dispatch decision maps a
 	// staged record to a live/dead session by asking whether any Claude Code job
-	// is rooted at this path (instanceHasLiveJob). It is niwa-generated (a
+	// is rooted at this path (removalpass.InstanceHasLiveJob). It is niwa-generated (a
 	// provisioned instance directory), never author-controlled.
 	InstancePath string `json:"instance_path"`
 	// DispatchedSHA is the head SHA the review was staged against. It is the base

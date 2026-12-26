@@ -392,8 +392,9 @@ Before it removes one, the sweep asks the workspace's
 [pre-removal command](ephemeral-session-instances.md#the-pre-removal-command)
 with `NIWA_REMOVE_STEP=worktree-sweep`, and a refusal keeps the worktree for
 that reap. Worktrees from `niwa worktree create`, hook-made ones recorded
-before the hook marked them, and those in an instance created with
-`--no-worktree-delegation` are never removed this way.
+before the hook marked them, those in an instance created with
+`--no-worktree-delegation` and those in an instance that has
+`.niwa/dispatch-retain` are never removed this way.
 
 ### What keeps a worktree
 
@@ -509,7 +510,9 @@ writes the workspace root (unless you pass `--no-ephemeral-sessions`), and
 `niwa apply` run from the workspace root rewrites it. Repo settings keep the
 `WorktreeCreate`/`WorktreeRemove` hooks they've always had and never get the
 guard or the context hook, so a session launched inside a repo or inside a niwa
-worktree behaves exactly as before.
+worktree behaves exactly as before. An instance a program prepared through
+[the library](library.md) is the exception: its clones and worktrees have the
+context hook too, since a start there is confirmed by it.
 
 ### Naming the repo
 
@@ -812,7 +815,9 @@ Worktrees here are created with EnterWorktree using a name of the form <repo>/<s
 The hook is registered for the `startup`, `resume`, `clear` and `compact`
 sources, so the facts come back after a compaction instead of living in a file
 the session read once. The repo list stops at 50 entries and counts the rest. In
-an opted-out instance the last sentence is left out. The text states facts
+an opted-out instance the last sentence is left out. In a clone or a worktree of an
+instance a program prepared through [the library](library.md), the first line is
+"This directory is part of a niwa instance and isn't the instance's root." The text states facts
 rather than giving orders, because imperative text injected into a session's
 context can look like a prompt injection to the model.
 

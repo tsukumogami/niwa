@@ -25,6 +25,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/instancelock"
 	"github.com/tsukumogami/niwa/internal/jobstate"
+	"github.com/tsukumogami/niwa/internal/launchplan"
 	"github.com/tsukumogami/niwa/internal/observe"
 	"github.com/tsukumogami/niwa/internal/observe/sources"
 	"github.com/tsukumogami/niwa/internal/removal"
@@ -292,11 +293,11 @@ const (
 	retaskTranscriptDirGone = "transcript-dir-gone"
 	// retaskHooksMissing is a session that can only be continued in a
 	// directory where the hooks the workspace configuration declares, a tool
-	// gate among them, aren't all in force (checkStartDirHooks).
+	// gate among them, aren't all in force (launchplan.CheckStartDirHooks).
 	retaskHooksMissing = "hooks-missing"
 	// retaskDirNotTrusted is a session that can only be continued in a
 	// directory Claude Code won't start in, because its user configuration
-	// trusts neither it nor its repository (checkStartDirTrust).
+	// trusts neither it nor its repository (launchplan.CheckStartDirTrust).
 	retaskDirNotTrusted    = "dir-not-trusted"
 	retaskJobEntryGone     = "job-entry-gone"
 	retaskStateUnknown     = "state-unknown"
@@ -573,7 +574,7 @@ type workerView struct {
 	// the wake's environment as it is kept out of a dispatch's.
 	Unset []string
 	// WithholdCredentials keeps every credential-shaped name but the model's
-	// out of the wake's environment (launchEnvShape.WithholdCredentials).
+	// out of the wake's environment (launchplan.EnvShape.WithholdCredentials).
 	// Only watch sets it: a review's continuation is withheld what its stage
 	// was.
 	WithholdCredentials bool
@@ -1903,8 +1904,8 @@ func (r *retaskRun) checkOptionsAndPolicy(snap *workerSnapshot) (retaskResult, e
 	if st, err := workspace.LoadState(v.InstancePath); err == nil && st.ClaudePermissions == v.ConfigPosture {
 		posture = st.ClaudePermissions
 	}
-	current, _ := derivePermissionMode("", v.HostMode, posture, v.Spec.Flags)
-	if mode, tightened := stricterPermissionMode(v.Spec.PermissionModes, v.Record.PermissionMode, current); tightened {
+	current, _ := launchplan.DerivePermissionMode("", v.HostMode, posture, v.Spec.Flags)
+	if mode, tightened := launchplan.StricterPermissionMode(v.Spec.PermissionModes, v.Record.PermissionMode, current); tightened {
 		return r.refuse(retaskPolicyTightened, "the worker runs in permission mode %s and current policy gives a new dispatch %s, which is stricter; a wake keeps the recorded mode, so retask won't wake it",
 			displayMode(v.Record.PermissionMode), mode)
 	}
@@ -2015,7 +2016,7 @@ func (r *retaskRun) settleOutcome(before map[string]bool, deliverErr error) (ret
 		if deliverErr != nil && r.wakeDir != filepath.Clean(v.InstancePath) && strings.Contains(r.wakeOut.String(), claudeNotTrusted) {
 			r.res.TurnSaved = true
 			return r.refuse(retaskWakeUnconfirmed, "the worker is stopped, and Claude Code refused to start session %s again because it doesn't trust %s. %sTo have it trusted, %s",
-				v.SessionID, r.wakeDir, r.savedTaskNote(), startDirTrustRemedy(v.InstancePath, r.wakeDir)+".")
+				v.SessionID, r.wakeDir, r.savedTaskNote(), launchplan.StartDirTrustRemedy(v.InstancePath, r.wakeDir)+".")
 		}
 		why := "Claude Code didn't show it running"
 		if deliverErr != nil {
@@ -2640,7 +2641,7 @@ func savedOptionsDrift(opts []string, rec workspace.LaunchRecord) (string, strin
 			return f.name, "the saved value isn't the recorded one"
 		}
 	}
-	recordedDirs := recordedPluginDirs(rec)
+	recordedDirs := launchplan.RecordedPluginDirs(rec)
 	switch {
 	case slices.Equal(pluginDirs, recordedDirs):
 	case len(recordedDirs) == 0:

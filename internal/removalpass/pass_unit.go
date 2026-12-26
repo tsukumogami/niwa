@@ -41,7 +41,7 @@ func (a *PassActor) recordUnits(outcomes []UnitOutcome) {
 	}
 }
 
-// recordUnit writes one unit's record under its lock, taken without
+// RecordUnit writes one unit's record under its lock, taken without
 // blocking (or already held for a one-unit reap). The record carries the
 // previous one forward where this pass learned nothing new: a unit the pass
 // never started keeps its earlier record, marked not reached. Its size is

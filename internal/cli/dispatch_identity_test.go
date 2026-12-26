@@ -10,6 +10,7 @@ import (
 
 	"github.com/tsukumogami/niwa/internal/agent"
 	"github.com/tsukumogami/niwa/internal/config"
+	"github.com/tsukumogami/niwa/internal/launchplan"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -24,7 +25,7 @@ var identityShape = regexp.MustCompile(`^[A-Za-z0-9._:-]{1,128}$`)
 func TestApplyLaunchEnv_DispatchIdentity(t *testing.T) {
 	settings := map[string]any{}
 	base := []string{"PATH=/usr/bin", "NIWA_DISPATCH_ID=stale-id", "NIWA_WORKSPACE=stale-ws"}
-	env := applyLaunchEnv(claudeLaunchSpec(), settings, base, launchEnvShape{
+	env := launchplan.ApplyEnv(claudeLaunchSpec(), settings, base, launchplan.EnvShape{
 		ReapKey:    "dispatch-id-1",
 		DispatchID: "dispatch-id-1",
 		Workspace:  "test-ws",
@@ -35,7 +36,7 @@ func TestApplyLaunchEnv_DispatchIdentity(t *testing.T) {
 	if v, _ := envValue(t, env, config.WorkspaceEnv); v != "test-ws" {
 		t.Errorf("process NIWA_WORKSPACE = %q, want test-ws", v)
 	}
-	doc, _ := renderLaunchSettings(settings)
+	doc, _ := launchplan.RenderSettings(settings)
 	const want = `{"env":{"NIWA_REAP_KEY":"dispatch-id-1","NIWA_DISPATCH_ID":"dispatch-id-1","NIWA_WORKSPACE":"test-ws"}}`
 	if doc != want {
 		t.Errorf("settings = %s, want %s", doc, want)
@@ -49,7 +50,7 @@ func TestApplyLaunchEnv_DispatchIdentityOutsideAlphabet(t *testing.T) {
 	for _, bad := range []string{"", "has space", "a/b", "a@b", "a,b=c", "quote'd", "$(x)", strings.Repeat("a", 129)} {
 		settings := map[string]any{}
 		base := []string{"NIWA_DISPATCH_ID=stale-id", "NIWA_WORKSPACE=stale-ws", "HOME=/h"}
-		env := applyLaunchEnv(claudeLaunchSpec(), settings, base, launchEnvShape{DispatchID: bad, Workspace: bad})
+		env := launchplan.ApplyEnv(claudeLaunchSpec(), settings, base, launchplan.EnvShape{DispatchID: bad, Workspace: bad})
 		for _, name := range []string{config.DispatchIDEnv, config.WorkspaceEnv} {
 			if v, ok := envValue(t, env, name); ok {
 				t.Errorf("value %q: process %s = %q, want unset", bad, name, v)
@@ -107,7 +108,7 @@ func TestDispatch_IdentityEnv(t *testing.T) {
 					t.Errorf("settings %s = %q, want %q", name, settingsEnv[name], w)
 				}
 			}
-			if attrs[attrDispatchID] != dispatchID || attrs[attrWorkspace] != "test-ws" {
+			if attrs[launchplan.AttrDispatchID] != dispatchID || attrs[launchplan.AttrWorkspace] != "test-ws" {
 				t.Errorf("the lineage attributes and the variables disagree: %v", attrs)
 			}
 
@@ -271,10 +272,10 @@ func TestResume_KeepsDispatchIdentity(t *testing.T) {
 		Settings:     `{"env":{"NIWA_REAP_KEY":"` + id + `","NIWA_DISPATCH_ID":"` + id + `","NIWA_WORKSPACE":"test-ws"}}`,
 		Env:          map[string]string{config.ReapKeyEnv: id, config.DispatchIDEnv: id, config.WorkspaceEnv: "test-ws"},
 	}
-	if err := validateLaunchRecord(rec, claudeLaunchSpec(), nil, dispatchLaunchProfile{}); err != nil {
+	if err := launchplan.CheckRecord(rec, claudeLaunchSpec(), nil, launchplan.Profile{}, ownBinaryName(), ""); err != nil {
 		t.Fatalf("a record with the dispatch identity was refused: %v", err)
 	}
-	env := resumeEnv([]string{"NIWA_DISPATCH_ID=stale-id", "NIWA_WORKSPACE=stale-ws"}, nil, rec.Env)
+	env := launchplan.ResumeEnv([]string{"NIWA_DISPATCH_ID=stale-id", "NIWA_WORKSPACE=stale-ws"}, nil, rec.Env)
 	if v, _ := envValue(t, env, config.DispatchIDEnv); v != id {
 		t.Errorf("resumed NIWA_DISPATCH_ID = %q, want %q", v, id)
 	}

@@ -7,13 +7,14 @@ import (
 	"testing"
 
 	"github.com/tsukumogami/niwa/internal/config"
+	"github.com/tsukumogami/niwa/internal/provision"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
 // TestRemoteControlKey_EndToEnd_MaterializeReadBack drives the real path a
 // downstream override travels: a [claude.settings].remoteControlAtStartup value ->
 // RootSettingsMaterializer (the materializer the interactive, ephemeral, apply,
-// and dispatch-provision paths all use) -> readInstanceSettings. A one-sided rename
+// and dispatch-provision paths all use) -> provision.ReadInstanceSettings. A one-sided rename
 // of the emit key or the read-back struct tag breaks this test, which is what closes
 // the silent-override gap (read-back-as-absent would inject --settings and clobber a
 // user's explicit "false").
@@ -44,7 +45,7 @@ func TestRemoteControlKey_EndToEnd_MaterializeReadBack(t *testing.T) {
 			if _, err := (&workspace.RootSettingsMaterializer{}).Materialize(&workspace.MaterializeContext{Config: cfg, ConfigDir: configDir, RepoDir: instanceRoot, RepoIndex: map[string]string{}}); err != nil {
 				t.Fatalf("RootSettingsMaterializer: %v", err)
 			}
-			inst, err := readInstanceSettings(instanceRoot)
+			inst, err := provision.ReadInstanceSettings(instanceRoot)
 			if err != nil {
 				t.Fatalf("readInstanceSettings: %v", err)
 			}
@@ -62,7 +63,7 @@ func TestRemoteControlKey_EndToEnd_MaterializeReadBack(t *testing.T) {
 // cannot const-ify -- to config.RemoteControlAtStartupKey, so a tag rename fails here.
 func TestInstanceSettings_TagMatchesKey(t *testing.T) {
 	v := true
-	data, err := json.Marshal(instanceSettings{RemoteControlAtStartup: &v})
+	data, err := json.Marshal(provision.InstanceSettings{RemoteControlAtStartup: &v})
 	if err != nil {
 		t.Fatal(err)
 	}

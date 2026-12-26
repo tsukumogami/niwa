@@ -3,6 +3,8 @@ package cli
 import (
 	"path/filepath"
 	"testing"
+
+	"github.com/tsukumogami/niwa/internal/launchplan"
 )
 
 // passthroughFlagValues returns every value given to flag in a launch's
@@ -23,7 +25,7 @@ func passthroughFlagValues(passthrough []string, flag string) []string {
 // and carries no --model when nothing is configured, so the review then runs
 // on Claude Code's own default as a dispatch does.
 func TestWatchReviewLaunchModel(t *testing.T) {
-	resolved, _ := resolveDispatchModel(claudeLaunchSpec(), "opus")
+	resolved, _ := launchplan.ResolveModel(claudeLaunchSpec(), "opus")
 	if resolved == "" {
 		t.Fatal("the opus category resolves to nothing for Claude Code")
 	}

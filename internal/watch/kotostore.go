@@ -92,7 +92,7 @@ func ValidHandle(h string) bool {
 }
 
 // documentHandleForm is the form a document session's handle is minted in:
-// the instance slug sanitizeInstanceSlug makes of "doc-<topic>" (doc_, then
+// the instance slug provision.Slug makes of "doc-<topic>" (doc_, then
 // the topic with each dash as an underscore, at most 40 runes in all and
 // never ending in an underscore), a dash, and the dispatch token's 8 hex
 // digits.
