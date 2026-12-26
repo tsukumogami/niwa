@@ -175,22 +175,26 @@ func (w *recordsWorld) wantStarted() (authority.Record, string) {
 	return readRecord(w.t, w.f), stderr
 }
 
+// damagedFile is what the error says to do when a single record's file can't be
+// read.
+const damagedFile = "Run the dispatch again in a minute; if the file still can't be read, a person has to repair it"
+
 // unreadCases are the ways the records can't be read. Each sets one up and
-// returns the path the message has to name. damaged is the record that is
+// returns what the error has to say, the path first. damaged is the record that is
 // damaged in the last one.
-func unreadCases(damaged string) map[string]func(w *recordsWorld) string {
-	return map[string]func(w *recordsWorld) string{
-		"the folder is gone": func(w *recordsWorld) string {
+func unreadCases(damaged string) map[string]func(w *recordsWorld) []string {
+	return map[string]func(w *recordsWorld) []string{
+		"the folder is gone": func(w *recordsWorld) []string {
 			w.before = func() { w.takeAway() }
-			return workspace.SessionsDir(w.root)
+			return []string{workspace.SessionsDir(w.root)}
 		},
-		"a refresh stopped part way": func(w *recordsWorld) string {
+		"a refresh stopped part way": func(w *recordsWorld) []string {
 			w.before = newHeldRefresh(w.t, w.root, false).begin
-			return workspace.SessionsDir(w.root)
+			return []string{workspace.SessionsDir(w.root)}
 		},
-		"the record is damaged": func(w *recordsWorld) string {
+		"the record is damaged": func(w *recordsWorld) []string {
 			w.damage(damaged)
-			return w.record(damaged)
+			return []string{w.record(damaged), damagedFile}
 		},
 	}
 }
@@ -202,7 +206,7 @@ func TestDispatch_RecordUnreadAtTheRoot(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			w := newRecordsWorld(t)
 			w.asSession()
-			w.wantEnded(setUp(w))
+			w.wantEnded(setUp(w)...)
 		})
 	}
 }
@@ -216,7 +220,7 @@ func TestDispatch_RecordsUnreadInAnInstance(t *testing.T) {
 			w := newRecordsWorld(t)
 			w.asSession()
 			chdir(t, w.made)
-			w.wantEnded(setUp(w))
+			w.wantEnded(setUp(w)...)
 		})
 	}
 }
@@ -325,7 +329,7 @@ func TestDispatch_OnlyTheSessionVariable(t *testing.T) {
 	for name, setUp := range unreadCases(callerSessionID) {
 		t.Run(name, func(t *testing.T) {
 			w := start(t, callerSessionID)
-			w.wantEnded(append(onlyTheVariable, setUp(w))...)
+			w.wantEnded(append(setUp(w), onlyTheVariable...)...)
 		})
 	}
 	t.Run("another session's record is damaged", func(t *testing.T) {
@@ -364,7 +368,7 @@ func TestDispatch_OnlyTheSessionVariableNoTerminal(t *testing.T) {
 	}
 	t.Run("no agent above", func(t *testing.T) {
 		w := start(t, noAgentAbove, callerSessionID)
-		w.wantEnded(append(onlyTheVariable, w.record(storeSession))...)
+		w.wantEnded(append(onlyTheVariable, w.record(storeSession), damagedFile)...)
 	})
 	t.Run("no agent above, without the variable", func(t *testing.T) {
 		w := start(t, noAgentAbove, "")
@@ -377,7 +381,7 @@ func TestDispatch_OnlyTheSessionVariableNoTerminal(t *testing.T) {
 			if err == nil {
 				t.Fatal("the dispatch went on; want it ended")
 			}
-			requireAll(t, err.Error(), w.record(storeSession))
+			requireAll(t, err.Error(), w.record(storeSession), damagedFile)
 			if strings.Contains(err.Error(), onlyTheVariable[1]) {
 				t.Errorf("the error says what to do about the session variable:\n%v", err)
 			}
@@ -680,7 +684,7 @@ func TestDispatch_SessionNotFoundWithADamagedRecord(t *testing.T) {
 				tc.become(w)
 				w.damage(tc.damaged)
 				dispatchPassOn = passOn
-				w.wantEnded(w.record(tc.damaged))
+				w.wantEnded(w.record(tc.damaged), damagedFile)
 			})
 		}
 	}
