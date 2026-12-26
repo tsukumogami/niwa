@@ -11,6 +11,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/attribution"
 	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/testutil/claudestub"
+	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
 // newLeftoverFixture is a worker whose turn is over, whose process is gone and
@@ -247,6 +248,144 @@ func TestNoWakeWhenALeftoverWorkerChangesLate(t *testing.T) {
 	}
 }
 
+// newNotedFixture is a worker with no process whose job state reads as in the
+// middle of a turn, and a stop note retask wrote. It returns the directory
+// Claude Code's process records are read from too.
+func newNotedFixture(t *testing.T) (*retaskFixture, string) {
+	t.Helper()
+	rf := newRetaskFixture(t, func(_ *retaskFixture, s *retaskSetup) {
+		s.Session.Alive, s.Session.Status = false, ""
+		s.Session.State, s.Session.Tempo = "working", "active"
+	})
+	dir := claudeSessionsDir(t)
+	if err := workspace.WriteStopNote(rf.root, workspace.StopNote{SessionID: resumeTestSessionID, PriorClass: "busy"}); err != nil {
+		t.Fatal(err)
+	}
+	return rf, dir
+}
+
+// TestRetaskLooksForAProcessAfterAStopNote: the command looks for a running
+// process before it wakes a worker with a stop note that still reads busy. A
+// refusal says what it found and what to do next, which isn't another niwa
+// stop, and resume sends nobody to a retask that would refuse.
+func TestRetaskLooksForAProcessAfterAStopNote(t *testing.T) {
+	me := os.Getpid()
+	for _, c := range []struct {
+		name  string
+		setup func(*testing.T, *retaskFixture, string)
+		// want is text the refusal holds; none is a wake.
+		want []string
+	}{
+		{name: "no record", setup: func(*testing.T, *retaskFixture, string) {}},
+		{name: "a running process", want: []string{fmt.Sprintf("process %d still running", me), "once that process has ended"}, setup: func(t *testing.T, _ *retaskFixture, dir string) {
+			writeProcessRecord(t, dir, me, fmt.Sprintf(`{"sessionId":%q}`, resumeTestSessionID))
+		}},
+		{name: "an unreadable record of a running process", want: []string{"can't tell whether a process of it is still running", "once that can be read"}, setup: func(t *testing.T, _ *retaskFixture, dir string) {
+			writeProcessRecord(t, dir, me, "{")
+		}},
+		{name: "no directory of records", want: []string{"can't tell whether a process of it is still running", "once that can be read"}, setup: func(t *testing.T, _ *retaskFixture, dir string) {
+			if err := os.Remove(dir); err != nil {
+				t.Fatal(err)
+			}
+		}},
+		{name: "a running process and helpers counted", want: []string{fmt.Sprintf("process %d still running", me)}, setup: func(t *testing.T, rf *retaskFixture, dir string) {
+			rf.setJobFields(t, map[string]any{"state": "done", "tempo": "idle", "inFlight": leftoverHelpers()})
+			writeProcessRecord(t, dir, me, fmt.Sprintf(`{"sessionId":%q}`, resumeTestSessionID))
+		}},
+	} {
+		for _, interrupt := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s, interrupt %v", c.name, interrupt), func(t *testing.T) {
+				rf, dir := newNotedFixture(t)
+				c.setup(t, rf, dir)
+				_, _, rerr := runResumeCmd(t, resumeTestInstance, retaskTestPrompt)
+				if rerr == nil {
+					t.Fatal("resume took a session whose job entry is listed")
+				}
+				if sent := strings.Contains(rerr.Error(), "with niwa retask "+resumeTestInstance); sent != (c.want == nil) {
+					t.Errorf("resume sends the caller to retask: %v, and retask takes the worker: %v\n%v", sent, c.want == nil, rerr)
+				}
+				run := rf.run
+				if interrupt {
+					run = rf.runInterrupt
+				}
+				_, _, err := run(t, resumeTestInstance, retaskTestPrompt)
+				if c.want == nil {
+					if err != nil {
+						t.Fatal(err)
+					}
+					assertOneWake(t, rf)
+					return
+				}
+				msg := assertRefusal(t, err, resumeTestInstance, retaskStateUnknown)
+				for _, want := range c.want {
+					if !strings.Contains(msg, want) {
+						t.Errorf("refusal doesn't say %q: %s", want, msg)
+					}
+				}
+				if strings.Contains(msg, "niwa stop") || strings.Contains(msg, "--interrupt") {
+					t.Errorf("refusal sends the caller back to niwa stop or --interrupt: %s", msg)
+				}
+				rf.assertNoAction(t)
+			})
+		}
+	}
+}
+
+// TestNoWakeWhenANotedWorkerChangesLate: a process or a turn that starts after
+// the first read refuses the wake of a worker with a stop note too.
+func TestNoWakeWhenANotedWorkerChangesLate(t *testing.T) {
+	for _, c := range []struct {
+		name, want string
+		change     func(*testing.T, *retaskFixture, string)
+	}{
+		{name: "the job state changed", want: "changed while retask was checking it", change: func(t *testing.T, rf *retaskFixture, _ string) {
+			rf.setJobFields(t, map[string]any{"inFlight": leftoverHelpers()})
+		}},
+		{name: "a process started", want: "still running it", change: func(t *testing.T, _ *retaskFixture, dir string) {
+			writeProcessRecord(t, dir, os.Getpid(), fmt.Sprintf(`{"sessionId":%q}`, resumeTestSessionID))
+		}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			rf, dir := newNotedFixture(t)
+			res, err := retaskCore(context.Background(), observeView(t, rf), retaskCaller{
+				Kind: retaskCallerCLI, Prompt: retaskTestPrompt,
+				PreWake: func(context.Context, workerSnapshot) error {
+					c.change(t, rf, dir)
+					return nil
+				},
+			})
+			if err == nil || res.State != retaskStateUnknown || !strings.Contains(err.Error(), c.want) {
+				t.Errorf("refused %s: %v; want %s with %q", res.State, err, retaskStateUnknown, c.want)
+			}
+			rf.assertNoAction(t)
+		})
+	}
+}
+
+// TestOwnWakesOfANotedWorkerAreUnchanged: the look after a stop note is the
+// command's. A wake niwa makes by itself takes such a worker as it did.
+func TestOwnWakesOfANotedWorkerAreUnchanged(t *testing.T) {
+	for _, c := range []struct {
+		kind string
+		view func(*testing.T, *retaskFixture) workerView
+	}{
+		{kind: retaskCallerWatch, view: func(_ *testing.T, rf *retaskFixture) workerView { return ledgerWatchView(rf) }},
+		{kind: retaskCallerObserve, view: observeView},
+		{kind: retaskCallerWake, view: observeView},
+	} {
+		t.Run(c.kind, func(t *testing.T) {
+			rf, dir := newNotedFixture(t)
+			if err := os.Remove(dir); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := retaskCore(context.Background(), c.view(t, rf), retaskCaller{Kind: c.kind, Prompt: retaskTestPrompt}); err != nil {
+				t.Fatal(err)
+			}
+			assertOneWake(t, rf)
+		})
+	}
+}
+
 // TestOnlyTheCommandWakesALeftoverWorker: no wake niwa makes by itself takes
 // such a worker, the wake pass's among them. Each keeps the word it had.
 func TestOnlyTheCommandWakesALeftoverWorker(t *testing.T) {
@@ -316,8 +455,11 @@ func TestPendingNoticeNamesInterruptOnlyWithAProcess(t *testing.T) {
 			if got := strings.Contains(line, "--interrupt"); got != live {
 				t.Errorf("names --interrupt: %v, want %v: %s", got, live, line)
 			}
-			if got := strings.Contains(line, "niwa stop "+resumeTestSessionID); got == live {
-				t.Errorf("names niwa stop: %v, want %v: %s", got, !live, line)
+			if got := strings.Contains(line, "run niwa retask "+resumeTestSessionID); got == live {
+				t.Errorf("names the retask that wakes it: %v, want %v: %s", got, !live, line)
+			}
+			if strings.Contains(line, "niwa stop") {
+				t.Errorf("names niwa stop for a worker niwa retask alone wakes: %s", line)
 			}
 			rf.assertNoAction(t)
 		})
@@ -348,6 +490,10 @@ func TestTheStepForABusyWorkerWithNoProcessWorks(t *testing.T) {
 // TestRetaskWakeWithAnotherIDAndANote: Claude Code can print a note on a wake
 // that continued the session, while it lists that session under another id for
 // a moment. The wake counts as delivered, and nothing is stopped or removed.
+//
+// The check after a wake stops and removes a copy. A worker with leftover
+// helpers now reaches that check too, so this holds that it takes neither the
+// note nor the passing id for a copy and ends the session it just woke.
 func TestRetaskWakeWithAnotherIDAndANote(t *testing.T) {
 	for _, w := range []struct {
 		name string

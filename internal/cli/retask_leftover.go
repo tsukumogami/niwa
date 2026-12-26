@@ -2,6 +2,7 @@ package cli
 
 import (
 	"errors"
+	"fmt"
 	"reflect"
 	"slices"
 
@@ -16,7 +17,9 @@ import (
 //
 // The listing alone doesn't show that nothing runs the session, so the wake is
 // sent only after the look at Claude Code's process records that a failed job
-// gets too (noRecordedProcess).
+// gets too (noRecordedProcess). The command makes the same look before it wakes
+// a worker with a stop note whose job state still reads busy, since the refusal
+// below sends people that way.
 
 const (
 	// kindTeammate is the kind Claude Code counts a helper under that runs
@@ -41,22 +44,27 @@ func onlyHelpersLeft(js sessionlist.JobState) bool {
 		!slices.ContainsFunc(kinds, func(k string) bool { return k != kindTeammate && k != kindSelfWake })
 }
 
-// checkLeftover is the last check before the wake of a worker classify took on
-// onlyHelpersLeft's word. It refuses when a process may still run the session,
-// and when the job state isn't the one classify read: whatever wrote it may be
-// the session's process.
-func (r *retaskRun) checkLeftover() (retaskResult, error) {
-	if r.leftover == nil {
+// checkBusyState is the last check before the command wakes a worker whose job
+// state reads busy with no live process. It refuses when a process may still
+// run the session, and when the job state isn't the one classify read: whatever
+// wrote it may be the session's process.
+func (r *retaskRun) checkBusyState() (retaskResult, error) {
+	if r.busyState == nil {
 		return r.res, nil
 	}
-	if res, err := r.noRecordedProcess("still counts helpers in flight"); err != nil {
+	what := "reads as in the middle of a turn"
+	if onlyHelpersLeft(*r.busyState) {
+		what = "still counts helpers in flight"
+	}
+	again := fmt.Sprintf("; run niwa retask %s <prompt> again once ", shellToken(r.target))
+	if res, err := r.noRecordedProcess(what, again+"that process has ended", again+"that can be read"); err != nil {
 		return res, err
 	}
 	js, err := readJobStateChecked(r.jobsDir, r.v.SessionID)
 	if err != nil {
 		return r.refuse(retaskStateUnknown, "the job state of session %s can't be used: %v", r.v.SessionID, err)
 	}
-	if !reflect.DeepEqual(js, *r.leftover) {
+	if !reflect.DeepEqual(js, *r.busyState) {
 		return r.refuse(retaskStateUnknown, "the job state of session %s changed while retask was checking it, so something may be running the session and retask didn't wake it; run it again", r.v.SessionID)
 	}
 	return r.res, nil
@@ -65,10 +73,16 @@ func (r *retaskRun) checkLeftover() (retaskResult, error) {
 // refuseBusyNoProcess refuses, with word, a worker whose job state reads as
 // mid-turn while Claude Code shows no process for it. There is no turn to
 // interrupt and none that will end, so it names the step that does work: a
-// niwa stop leaves the note that lets retask wake such a worker.
-func (r *retaskRun) refuseBusyNoProcess(word string) (retaskResult, error) {
+// niwa stop leaves the note that lets retask wake such a worker. One with
+// helpersLeft, refused only because the caller isn't the command, needs just
+// the command.
+func (r *retaskRun) refuseBusyNoProcess(word string, helpersLeft bool) (retaskResult, error) {
 	t := shellToken(r.target)
-	res, err := r.refuse(word, "the job state of session %s reads as in the middle of a turn, but Claude Code shows no running process for it. To wake it anyway, run niwa stop %s, then niwa retask %s <prompt>; if the session left a background shell running, neither command ends it", r.v.SessionID, t, t)
+	step := fmt.Sprintf("To wake it anyway, run niwa stop %s, then niwa retask %s <prompt>; if the session left a background shell running, neither command ends it", t, t)
+	if helpersLeft {
+		step = fmt.Sprintf("Its turn is over and only helpers that ended with the process are still counted. To wake it, run niwa retask %s <prompt>", t)
+	}
+	res, err := r.refuse(word, "the job state of session %s reads as in the middle of a turn, but Claude Code shows no running process for it. %s", r.v.SessionID, step)
 	var wr *workerRefusal
 	if errors.As(err, &wr) {
 		wr.NoProcess = true

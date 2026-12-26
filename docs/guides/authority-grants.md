@@ -1912,7 +1912,8 @@ standard error gets one line saying the change stands, the word and why the
 session wasn't told, and what tells it. For a `busy` session with a process
 that line also names `niwa retask --interrupt <session> <prompt>`, which tells
 the session at once. For one that reads `busy` with no process to interrupt,
-the reason names `niwa stop`, then `niwa retask`.
+the reason names what wakes it: `niwa retask` when only helpers that ended with
+the process are still counted, and `niwa stop`, then `niwa retask` otherwise.
 A program that reads any non-zero exit as a failed change should read 9 as
 the change having landed.
 

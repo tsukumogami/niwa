@@ -153,7 +153,9 @@ differ from the launch record, a current permission policy stricter than the
 recorded mode, another session rooted in the instance, and another command
 or program acting on the instance. Every refusal names one stable state word.
 A worker refused as busy may have no process at all; the refusal then says so
-and names what wakes it: niwa stop, then niwa retask.
+and names what wakes it: niwa stop, then niwa retask. Before it wakes a worker
+that reads busy with no process, retask looks for a running process of the
+session, and refuses with state-unknown when it finds one or can't tell.
 
 A worker that another program has open is refused as open-elsewhere:
 Claude Code would answer the wake by starting a copy beside it. Close the
@@ -163,7 +165,8 @@ the worker's job before it saw this, the refusal says so.
 --interrupt is for a worker whose turn is stuck, a tool call that never
 returns for example: retask stops the turn instead of refusing the worker as
 busy, then settles, wakes and checks it exactly as it does an idle worker.
-It needs a process whose turn it can stop, and refuses a worker without one.
+It refuses a worker that reads busy with no process, whose turn it can't stop,
+unless a plain niwa retask would wake that worker.
 Whatever the stopped turn was doing is cut off; the stop note names the call
 it cut, so the next retask wakes the worker.
 
@@ -1031,10 +1034,11 @@ type retaskRun struct {
 	// callsUnread is whether the last read of the open calls failed, which a
 	// refusal after the stop says (sayCallsUnread).
 	callsUnread bool
-	// leftover is the job state whose count of helpers the last classification
-	// set aside, nil when it set none aside (retask_leftover.go).
-	leftover *sessionlist.JobState
-	res      retaskResult
+	// busyState is the job state the last classification read of a worker the
+	// command wakes though that state reads busy with no live process, nil for
+	// any other worker (retask_leftover.go).
+	busyState *sessionlist.JobState
+	res       retaskResult
 }
 
 // retaskCore hands the worker v names its next task in the same session, for
@@ -1067,9 +1071,9 @@ type retaskRun struct {
 //  7. re-read the listing and the job state, check a launch record's
 //     environment again now the worker can't write its instance
 //     (checkRecordedEnvironmentDirs), for a job that reads failed, or
-//     whose leftover count of helpers was set aside, look for a process still
-//     running the session (checkFailed, checkLeftover), and snapshot the sessions
-//     rooted at the instance, run PreDeliver, then append the wake's entry
+//     busy with no live process, look for a process still running the session
+//     (checkFailed, checkBusyState), and snapshot the sessions rooted at the
+//     instance, run PreDeliver, then append the wake's entry
 //     to the session-state ledger (retask, watch-continue or observe),
 //     refusing with concurrency when the state lock isn't taken in time;
 //  8. deliver the composed task: the commit point;
@@ -1783,12 +1787,12 @@ func (r *retaskRun) classify(rows []removalpass.ClaudeSessionRow) (workerSnapsho
 		// is left to be doing it.
 		busy = false
 	}
-	r.leftover = nil
-	if busy && !waiting && !obs.LiveProcess && r.c.Kind == retaskCallerCLI && onlyHelpersLeft(js) && !r.hasStopNote() {
-		// The helpers ran inside the process that is gone. A worker with a
-		// stop note is woken below without this.
+	r.busyState = nil
+	helpersLeft := busy && !waiting && !obs.LiveProcess && onlyHelpersLeft(js)
+	if helpersLeft && r.c.Kind == retaskCallerCLI {
+		// The helpers ran inside the process that is gone.
 		busy = false
-		r.leftover = &js
+		r.busyState = &js
 	}
 	r.waitingPrior = stopPriorAwaitingInput
 	if obs.Activity == activityAttached {
@@ -1817,19 +1821,23 @@ func (r *retaskRun) classify(rows []removalpass.ClaudeSessionRow) (workerSnapsho
 		// A worker retask itself stopped, whose wake then started a copy, keeps
 		// a job state that reads busy with no process behind it. Its stop note
 		// says retask stopped it, so it is a stopped worker, woken in place.
+		// So is one niwa stop left a note for. The command looks for a running
+		// process of it first.
 		snap.State = stoppedWithEntry
+		if r.c.Kind == retaskCallerCLI {
+			r.busyState = &js
+		}
 	case busy && r.c.Kind == retaskCallerReviewFollowup:
 		// A review's turn is never interrupted: the follow-up waits for it.
 		return fail(retaskReviewWorking, "the review session %s is in the middle of a turn; a follow-up is sent once the review is idle, and isn't queued", v.SessionID)
 	case busy && !obs.LiveProcess:
 		// Only a live process has a turn to stop. The word without --interrupt
-		// stays busy, since a caller may hold its message on that word, and a
-		// worker can be without a process for a moment.
+		// stays busy, since a caller may hold its message on that word.
 		word := retaskBusy
 		if r.c.Interrupt {
 			word = retaskStateUnknown
 		}
-		res, err := r.refuseBusyNoProcess(word)
+		res, err := r.refuseBusyNoProcess(word, helpersLeft)
 		return snap, res, err
 	case busy && !r.c.Interrupt:
 		return fail(retaskBusy, "session %s is in the middle of a turn; retask hands a worker its next task once it is idle and doesn't queue one. If the turn is stuck, niwa retask --interrupt %s <prompt> stops it and wakes the session in place", v.SessionID, shellToken(r.target))
@@ -1992,7 +2000,7 @@ func (r *retaskRun) waitJobSettled() (string, bool) {
 
 // finalReread is step 7: no other program has the session open, the worker is
 // still listed and stopped, nothing else is rooted at the instance, and its
-// job state is there, and checkFailed and checkLeftover let the wake go on. It
+// job state is there, and checkFailed and checkBusyState let the wake go on. It
 // returns the session ids rooted at the instance just before the wake.
 func (r *retaskRun) finalReread() (map[string]bool, retaskResult, error) {
 	v := r.v
@@ -2044,7 +2052,7 @@ func (r *retaskRun) finalReread() (map[string]bool, retaskResult, error) {
 	if res, err := r.checkFailed(js.State); err != nil {
 		return nil, res, err
 	}
-	if res, err := r.checkLeftover(); err != nil {
+	if res, err := r.checkBusyState(); err != nil {
 		return nil, res, err
 	}
 	before := map[string]bool{v.SessionID: true, v.running(): true}

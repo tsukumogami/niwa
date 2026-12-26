@@ -48,20 +48,21 @@ func (r *retaskRun) checkFailed(state string) (retaskResult, error) {
 	if !r.wakesFailed() {
 		return r.refuse(retaskStateUnknown, "%s%s", failedNotWoken(v.SessionID), r.stoppedSuffix())
 	}
-	return r.noRecordedProcess("reads failed")
+	return r.noRecordedProcess("reads failed", "", "")
 }
 
 // noRecordedProcess refuses the wake of a session a running process still has,
 // and of one for which that can't be told. what is what its job state says
-// that made retask look.
-func (r *retaskRun) noRecordedProcess(what string) (retaskResult, error) {
+// that made retask look; onceEnded and onceRead end the two refusals, each
+// with what to do next.
+func (r *retaskRun) noRecordedProcess(what, onceEnded, onceRead string) (retaskResult, error) {
 	v := r.v
 	pid, err := sessionRecordedProcess(statusRecordsDirBeside(r.jobsDir), v.ShortID, v.SessionID, v.running())
 	if err != nil {
-		return r.refuse(retaskStateUnknown, "the job state of session %s %s, and retask can't tell whether a process of it is still running: %v; a wake would start a copy of a running session, so retask didn't wake it%s", v.SessionID, what, err, r.stoppedSuffix())
+		return r.refuse(retaskStateUnknown, "the job state of session %s %s, and retask can't tell whether a process of it is still running: %v; a wake would start a copy of a running session, so retask didn't wake it%s%s", v.SessionID, what, err, onceRead, r.stoppedSuffix())
 	}
 	if pid > 0 {
-		return r.refuse(retaskStateUnknown, "the job state of session %s %s, but Claude Code's records show process %d still running it; a wake would start a copy, so retask didn't wake it%s", v.SessionID, what, pid, r.stoppedSuffix())
+		return r.refuse(retaskStateUnknown, "the job state of session %s %s, but Claude Code's records show process %d still running it; a wake would start a copy, so retask didn't wake it%s%s", v.SessionID, what, pid, onceEnded, r.stoppedSuffix())
 	}
 	return r.res, nil
 }
@@ -151,7 +152,7 @@ func retaskWouldTake(ctx context.Context, t workerTarget, arg string, rows []rem
 	if _, err := r.checkFailed(js.State); err != nil {
 		return err
 	}
-	_, err = r.checkLeftover()
+	_, err = r.checkBusyState()
 	return err
 }
 
