@@ -7,14 +7,14 @@
 #
 # A part's tests run one after another and leave most of that job's processors
 # idle, so a long package fits beside it, though the two slow each other down.
-# Keep the longest package beside the shortest part. When go test takes more
-# than about 1080 seconds for a part, move pinned tests or a package: a part
-# should stay below 1200. Do the same when a package gets near its own limit of
-# 20 minutes.
+# Put the longest package beside the part that is shortest without one. When
+# go test takes more than about 1080 seconds for a part, move pinned tests or a
+# package: a part should stay below 1200. Do the same when a package gets near
+# its own limit of 20 minutes.
 #
 # go test's seconds on 26 December 2026, in two runs on main before the packages
-# moved here, and in one run after, before four pinned tests went from part 1
-# to part 2:
+# moved here, and in one run after. That run came before four pinned tests went
+# from part 1 to part 2, and before -count=1 on the run beside a part:
 #
 #                          before       after
 #   internal/cli 1 of 3    978, 1008    1099

@@ -27,16 +27,16 @@
 # The second list is the other tests of 12 s and more on macOS: the median of
 # the 20 newest successful runs on main up to 2026-12-25, read from the
 # slowest-25 reports. They were placed the same way, by macOS's times. By those
-# times the parts come to about 900 s each on macOS. That is an estimate from
-# the two halves that ran before; no run had measured the three parts yet. Nor
-# had one measured Linux's three parts with this second list.
+# times the parts were expected to take about 900 s each on macOS, an estimate
+# from the two halves that ran before.
 #
 # Four tests of the second list then went from part 1 to part 2, because
 # internal/gate now runs beside part 1 on macOS and part 2 runs alone
 # (scripts/ci/macos-beside-packages.txt). In the run that showed it, part 1 took
 # 1099 s, part 2 955 s and the four together 72 s:
 # TestRemovalKeepsForAHiddenNewerTurn, TestRemovalKeepsForAHiddenTurnAtTheEdges,
-# TestGateParallelManyInputsWithHomeGlobs and TestRetaskJSONRefusals.
+# TestGateParallelManyInputsWithHomeGlobs and TestRetaskJSONRefusals. They moved
+# on Linux too, where they took 29 s together and the parts 392, 351 and 398 s.
 #
 # To change the lists, read the three parts' slowest-25 reports from recent
 # runs and place again the same way, keeping the unit whole.
