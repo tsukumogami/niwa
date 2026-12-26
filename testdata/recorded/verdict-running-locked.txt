@@ -33,4 +33,4 @@ exit 0
   ]
 }
 --- standard error
-niwa: kept fixture-running: could not check: another niwa command is acting on it (instance lock is held by another holder (pid 1))
+niwa: kept fixture-running: could not check: another command or program is acting on it (instance lock is held by another holder (pid 1))

@@ -74,7 +74,11 @@ func TestSessionMapping_PlacedByDirectoryAndWrittenAsRecorded(t *testing.T) {
 			if onDisk.InstancePath != tc.recorded || onDisk.OnReapFailures != 1 {
 				t.Errorf("rewritten as %+v, want the path as recorded: %q", onDisk, tc.recorded)
 			}
-			if got := ephemeralInstancePaths(root); len(got) != 1 || !got[tc.want] {
+			mappings, err := ListSessionMappings(root)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := ephemeralInstancePaths(mappings); len(got) != 1 || !got[tc.want] {
 				t.Errorf("ephemeral instances = %v, want %q", got, tc.want)
 			}
 		})

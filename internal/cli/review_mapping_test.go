@@ -10,6 +10,7 @@ import (
 
 	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/removalpass"
+	"github.com/tsukumogami/niwa/internal/sessionlist"
 	"github.com/tsukumogami/niwa/internal/watch"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
@@ -247,6 +248,9 @@ func TestReviewKeeps(t *testing.T) {
 	})
 	t.Run("a watch mapping with no record keeps its instance", func(t *testing.T) {
 		root := t.TempDir()
+		if err := os.MkdirAll(filepath.Join(root, workspace.StateDir), 0o755); err != nil {
+			t.Fatal(err)
+		}
 		inst := makeReapInstance(t, root, "test-ws+watch-acme-widget-7-0a1b2c3d")
 		mappings := []workspace.SessionMapping{{SessionID: reviewMapSession, InstancePath: inst, Origin: workspace.MappingOriginWatch}}
 		keep, ok := removalpass.ReadReviewKeeps(root, mappings).Keeps(inst)
@@ -297,11 +301,56 @@ func TestReviewKeeps(t *testing.T) {
 	})
 	t.Run("an instance no review names isn't kept", func(t *testing.T) {
 		root := t.TempDir()
+		if err := os.MkdirAll(filepath.Join(root, workspace.StateDir), 0o755); err != nil {
+			t.Fatal(err)
+		}
 		inst := makeReapInstance(t, root, "test-ws+other-0a1b2c3d")
 		if _, ok := removalpass.ReadReviewKeeps(root, nil).Keeps(inst); ok {
 			t.Error("an ordinary instance was kept as a review")
 		}
 	})
+	t.Run("a store that can't be read as a whole keeps every instance", func(t *testing.T) {
+		stores := map[string]func(t *testing.T, root string) (path string){
+			"no .niwa": func(t *testing.T, root string) string { return filepath.Join(root, workspace.StateDir) },
+			"a linked store": func(t *testing.T, root string) string {
+				path := filepath.Join(root, workspace.StateDir, "watch")
+				linkAt(t, t.TempDir(), path)
+				return path
+			},
+			"a linked record": func(t *testing.T, root string) string {
+				to := filepath.Join(t.TempDir(), "record.json")
+				writeTestFile(t, to, "{}")
+				path := filepath.Join(root, workspace.StateDir, "watch", "watch-acme-widget-7.json")
+				linkAt(t, to, path)
+				return path
+			},
+		}
+		for name, store := range stores {
+			t.Run(name, func(t *testing.T) {
+				root := t.TempDir()
+				inst := makeReapInstance(t, root, "test-ws+other-0a1b2c3d")
+				path := store(t, root)
+				keep, ok := removalpass.ReadReviewKeeps(root, nil).Keeps(inst)
+				if !ok || keep.Answer != clidoc.AnswerCouldNotCheck || !strings.Contains(keep.Reason, path) {
+					t.Errorf("keep %+v %v; want could-not-check naming %s", keep, ok, path)
+				}
+				if _, err := sessionlist.ReadStagedReviewRecords(root); err == nil || !strings.Contains(err.Error(), path) {
+					t.Errorf("ReadStagedReviewRecords: %v; want an error naming %s", err, path)
+				}
+			})
+		}
+	})
+}
+
+// linkAt makes path a link to target, and the folders above it.
+func linkAt(t *testing.T, target, path string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, path); err != nil {
+		t.Fatal(err)
+	}
 }
 
 // TestReap_KeepsAStagedReviewPastTheBackstopAge: a staged review whose

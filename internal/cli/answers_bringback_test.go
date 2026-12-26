@@ -15,7 +15,7 @@ import (
 func (f *answerFixture) askBringBack(finalSay bool) observe.ModeAnswer {
 	a := &observerAnswers{home: f.home}
 	m := observe.Marker{SessionID: answerTestSession, DispatchID: "d-answer-test", WorkspaceRoot: f.root, Instance: f.inst}
-	return a.bringBackMode(m, finalSay, f.now)
+	return a.bringBackMode(m, finalSay, f.now())
 }
 
 // A mode command is asked about a stop with a null dialog, and only the

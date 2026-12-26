@@ -36,7 +36,7 @@ const (
 // question dialog that has stood past the dialog wait, with nobody there.
 type answerFixture struct {
 	home, root, inst string
-	now              time.Time
+	clock            fixtureClock
 	facts            observe.SessionFacts
 	w                *observe.Watcher
 	class            observe.Class
@@ -44,6 +44,28 @@ type answerFixture struct {
 	// extra are further sessions addSession added, each stuck on its own
 	// question dialog in the same instance.
 	extra []string
+}
+
+// fixtureClock is a fixture's made-up time. A watcher that acts reads it from
+// a goroutine of its own while the test moves it on, so nothing but now and
+// advance touches it.
+type fixtureClock struct {
+	mu sync.Mutex
+	at time.Time
+}
+
+// now is the fixture's time, which its watcher reads as the current time.
+func (f *answerFixture) now() time.Time {
+	f.clock.mu.Lock()
+	defer f.clock.mu.Unlock()
+	return f.clock.at
+}
+
+// advance moves the fixture's time on by d.
+func (f *answerFixture) advance(d time.Duration) {
+	f.clock.mu.Lock()
+	defer f.clock.mu.Unlock()
+	f.clock.at = f.clock.at.Add(d)
 }
 
 // newAnswerFixture builds the fixture. answers is appended to the workspace
@@ -60,7 +82,7 @@ func newAnswerFixture(t testing.TB, answers string) *answerFixture {
 		home:       home,
 		root:       filepath.Join(home, "ws"),
 		inst:       filepath.Join(home, "ws", "ws-1"),
-		now:        time.Date(2026, 12, 12, 3, 30, 0, 0, time.UTC),
+		clock:      fixtureClock{at: time.Date(2026, 12, 12, 3, 30, 0, 0, time.UTC)},
 		class:      observe.ClassQuestionDialog,
 		waitingFor: "input needed",
 		facts: observe.SessionFacts{
@@ -85,13 +107,13 @@ func newAnswerFixture(t testing.TB, answers string) *answerFixture {
 	if err := os.WriteFile(transcript, []byte(body), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	m := observe.Marker{SessionID: answerTestSession, DispatchID: "d-answer-test", WorkspaceRoot: f.root, Instance: f.inst, DispatchedAt: f.now.Add(-time.Hour)}
+	m := observe.Marker{SessionID: answerTestSession, DispatchID: "d-answer-test", WorkspaceRoot: f.root, Instance: f.inst, DispatchedAt: f.now().Add(-time.Hour)}
 	if err := observe.WriteMarker(hostdir.ObserverWatchedDir(home), m); err != nil {
 		t.Fatal(err)
 	}
 	// The dialog has stood past the wait, so niwa's own table says
 	// nobody-there.
-	st := observe.UnstickState{Class: f.class, FirstSeen: f.now.Add(-observe.DialogWait - time.Minute), LastDialog: f.now.Add(-2 * time.Minute), Updated: f.now.Add(-2 * time.Minute), CallID: answerTestCall}
+	st := observe.UnstickState{Class: f.class, FirstSeen: f.now().Add(-observe.DialogWait - time.Minute), LastDialog: f.now().Add(-2 * time.Minute), Updated: f.now().Add(-2 * time.Minute), CallID: answerTestCall}
 	if err := observe.WriteUnstickState(home, answerTestSession, st); err != nil {
 		t.Fatal(err)
 	}
@@ -130,7 +152,7 @@ func (f *answerFixture) config() observe.Config {
 		rows = append(rows, runner.Row{ID: id[:8], SessionID: id, PID: 5000 + i, Status: "waiting", State: "working", WaitingFor: f.waitingFor})
 	}
 	cfg.Reader = listingRunner{runner.Listing{Rows: rows}}
-	cfg.Now = func() time.Time { return f.now }
+	cfg.Now = f.now
 	cfg.Facts = func(observe.Marker, time.Time) observe.SessionFacts { return f.facts }
 	cfg.PromptOwner = func(observe.Marker) observe.PromptOwner { return observe.PromptOwnerNone }
 	cfg.FillIn = nil
@@ -168,7 +190,7 @@ func (f *answerFixture) pass(t *testing.T) map[string]any {
 	if len(lines) == 0 {
 		t.Fatal("the pass wrote no decision line")
 	}
-	f.now = f.now.Add(2 * time.Minute)
+	f.advance(2 * time.Minute)
 	return lines[len(lines)-1]
 }
 
@@ -796,7 +818,7 @@ func TestAnswerGateReadsOnlyRegisteredWorkspaces(t *testing.T) {
 		if st := f.state(t); st.CallID != "" {
 			t.Errorf("the pass read the call %q for a workspace with no answers", st.CallID)
 		}
-		v, err := actAnswers(newActAnswerGate(f.home, false), observe.Marker{SessionID: answerTestSession, WorkspaceRoot: f.root, Instance: f.inst}, observe.UnstickRequest{Class: f.class}, f.now)
+		v, err := actAnswers(newActAnswerGate(f.home, false), observe.Marker{SessionID: answerTestSession, WorkspaceRoot: f.root, Instance: f.inst}, observe.UnstickRequest{Class: f.class}, f.now())
 		if err != nil || len(v.Answers) != 0 || removalpass.ConfiguredCommandStarts.Load() != before {
 			t.Errorf("the act path asked an unregistered root: %+v, %v", v, err)
 		}
@@ -843,11 +865,11 @@ func TestActAnswersFinishAsksModeOnly(t *testing.T) {
 	before := f.state(t)
 
 	g := newActAnswerGate(f.home, true)
-	mode, err := actMode(g, m, observe.UnstickRequest{Class: f.class, Finish: true}, f.now)
+	mode, err := actMode(g, m, observe.UnstickRequest{Class: f.class, Finish: true}, f.now())
 	if err != nil || mode.Mode != "auto" || fmt.Sprint(mode.Answers) != "[mode=auto]" {
 		t.Fatalf("finish: mode %+v, err %v", mode, err)
 	}
-	v, err := actAnswers(g, m, observe.UnstickRequest{Class: f.class, Finish: true}, f.now)
+	v, err := actAnswers(g, m, observe.UnstickRequest{Class: f.class, Finish: true}, f.now())
 	if err != nil || v.Leave || len(v.Answers) != 0 {
 		t.Fatalf("finish: verdict %+v, err %v", v, err)
 	}
@@ -855,7 +877,7 @@ func TestActAnswersFinishAsksModeOnly(t *testing.T) {
 		t.Errorf("a finishing act asked %v", got)
 	}
 
-	v, err = actAnswers(newActAnswerGate(f.home, false), m, observe.UnstickRequest{Class: f.class, CallID: answerTestCall}, f.now)
+	v, err = actAnswers(newActAnswerGate(f.home, false), m, observe.UnstickRequest{Class: f.class, CallID: answerTestCall}, f.now())
 	var hr *retaskHookRefusal
 	if !errors.As(err, &hr) || !hr.Answer || hr.Reason != string(observe.WhyWorkspaceHeld) || v.SetHold == nil {
 		t.Fatalf("first act: verdict %+v, err %v", v, err)
@@ -875,11 +897,11 @@ func (f *answerFixture) addSession(t *testing.T, id string) {
 	if err := os.WriteFile(transcript, []byte(body), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	m := observe.Marker{SessionID: id, DispatchID: "d-" + id[:8], WorkspaceRoot: f.root, Instance: f.inst, DispatchedAt: f.now.Add(-time.Hour)}
+	m := observe.Marker{SessionID: id, DispatchID: "d-" + id[:8], WorkspaceRoot: f.root, Instance: f.inst, DispatchedAt: f.now().Add(-time.Hour)}
 	if err := observe.WriteMarker(hostdir.ObserverWatchedDir(f.home), m); err != nil {
 		t.Fatal(err)
 	}
-	st := observe.UnstickState{Class: f.class, FirstSeen: f.now.Add(-observe.DialogWait - time.Minute), LastDialog: f.now.Add(-2 * time.Minute), Updated: f.now.Add(-2 * time.Minute), CallID: "toolu_01" + id[:8]}
+	st := observe.UnstickState{Class: f.class, FirstSeen: f.now().Add(-observe.DialogWait - time.Minute), LastDialog: f.now().Add(-2 * time.Minute), Updated: f.now().Add(-2 * time.Minute), CallID: "toolu_01" + id[:8]}
 	if err := observe.WriteUnstickState(f.home, id, st); err != nil {
 		t.Fatal(err)
 	}

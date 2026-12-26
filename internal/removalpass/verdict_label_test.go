@@ -21,6 +21,7 @@ func TestVerdictLabelSaysWhatRanOutAndHowLongItWas(t *testing.T) {
 		{"repository", pass, "not finished: the repository check timed out: the pass's 30s ran out"},
 		{"repository", nil, "not finished: the repository check ran out of time"},
 		{outOfTimeSessionFacts, instance, "not finished: reading its sessions' facts timed out: the checks of this instance have 15s together"},
+		{outOfTimeSessionFacts, nil, "not reached: its sessions' facts could not be read"},
 		{outOfTimeAfterChecks, instance, "not finished: its time ran out after its checks; they have 15s together"},
 		{outOfTimeAfterChecks, pass, "not finished: the pass's 30s ran out after its checks"},
 		{OutOfTimePass, pass, "not reached: the pass's 30s ran out before its turn"},

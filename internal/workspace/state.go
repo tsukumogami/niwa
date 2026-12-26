@@ -899,13 +899,28 @@ type InstanceRecord struct {
 // from the workspace-root session mapping store: an instance is ephemeral
 // when some session mapping points at its directory. Workspaces with no
 // mapping store (the common case) yield Ephemeral:false for every instance.
+//
+// A store that can't be read gives Ephemeral:false too, since `niwa list` must
+// stay usable. A caller that decides on the flag reads the store itself and
+// uses EnumerateInstanceRecordsWith.
 func EnumerateInstanceRecords(workspaceRoot string) ([]InstanceRecord, error) {
+	mappings, err := ListSessionMappings(workspaceRoot)
+	if err != nil {
+		mappings = nil
+	}
+	return EnumerateInstanceRecordsWith(workspaceRoot, mappings)
+}
+
+// EnumerateInstanceRecordsWith is EnumerateInstanceRecords with the Ephemeral
+// flag resolved from mappings, the workspace's session mappings as the caller
+// read them.
+func EnumerateInstanceRecordsWith(workspaceRoot string, mappings []SessionMapping) ([]InstanceRecord, error) {
 	dirs, err := EnumerateInstances(workspaceRoot)
 	if err != nil {
 		return nil, err
 	}
 
-	ephemeralPaths := ephemeralInstancePaths(workspaceRoot)
+	ephemeralPaths := ephemeralInstancePaths(mappings)
 
 	records := make([]InstanceRecord, 0, len(dirs))
 	for _, dir := range dirs {
@@ -939,19 +954,11 @@ func EnumerateInstanceRecords(workspaceRoot string) ([]InstanceRecord, error) {
 }
 
 // ephemeralInstancePaths returns the set of instance directories (absolute
-// paths under workspaceRoot as given) backed by an ephemeral session mapping.
-//
-// It reads the mapping store through ListSessionMappings, so a mapping's path
-// is matched as every other reader matches it. A store that is absent (the
-// common case for non-ephemeral workspaces) or can't be listed gives an empty
-// set, and a malformed entry is skipped, since `niwa list` must stay usable
-// with a partially written store.
-func ephemeralInstancePaths(workspaceRoot string) map[string]bool {
+// paths under the workspace root as given) backed by an ephemeral session
+// mapping. mappings come from ListSessionMappings, so a mapping's path is
+// matched as every other reader matches it.
+func ephemeralInstancePaths(mappings []SessionMapping) map[string]bool {
 	out := make(map[string]bool)
-	mappings, err := ListSessionMappings(workspaceRoot)
-	if err != nil {
-		return out
-	}
 	for _, m := range mappings {
 		if m.Ephemeral && m.InstancePath != "" {
 			out[m.InstancePath] = true

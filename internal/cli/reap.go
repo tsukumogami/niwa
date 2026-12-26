@@ -188,7 +188,7 @@ process tree and the other checks decide, not how reap would have selected
 it. The one deliberate difference from destroy is the process-tree check: a
 process whose working directory is inside the instance keeps it. The
 question reads the instance's lock and never takes it: a lock held by another
-command is a could-not-check item, "the instance is being changed". The one
+command or program is a could-not-check item, "the instance is being changed". The one
 exception is a workspace with [session.over] configured, which asks the over
 command under the lock a reap takes. That command, for a stopped unit with no
 valid mark, is asked as a reap would ask it, and its answer and the mark it

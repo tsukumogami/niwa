@@ -51,7 +51,7 @@ Feature: niwa wake run gives a stopped dispatched worker its turn once its koto 
     Then the last wake run woke the worker 0 times
     And the worker has no wake record
 
-    # The time has come, but another niwa command holds the instance's lock:
+    # The time has come, but another command or program holds the instance's lock:
     # the wake is refused before anything is written.
     Given a file ".niwa/answers/wait-time" in the workspace root holds "past"
     And the instance lock of the dispatch instance is held by the test

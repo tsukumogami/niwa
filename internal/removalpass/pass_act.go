@@ -483,13 +483,15 @@ func (a *PassActor) TakeUnit(t PassUnit, steps UnitSteps) unitTake {
 	default:
 		unit.Liveness, unit.LivenessReason = RereadLiveness(a.Root, t.ReapTarget, a.JobsDir, time.Now(), a.Grace)
 	}
-	sessions, read := UnitSessionFactsFunc(a.Ctx, a.Root, t.InstancePath, a.JobsDir, a.Now, a.Out)
+	factsCtx := withStoreNote(a.Ctx)
+	sessions, read := UnitSessionFactsFunc(factsCtx, a.Root, t.InstancePath, a.JobsDir, a.Now, a.Out)
 	if !read {
-		// The deadline ended the read: a unit judged on part of its facts
-		// could lose a keep, so it counts as not reached and stays. An
-		// acting pass gets the unreached verdict too, to count it.
-		out.Outcome.Reason, out.Outcome.Reach = removal.StepTimedOut(a.Ctx, "reading its sessions' facts").Error(), ReachCut
-		out.judged = &UnitVerdict{Name: name, OutOfTime: outOfTimeSessionFacts, Limit: removal.LimitThatEnded(a.Ctx)}
+		// The deadline ended the read, or the session store can't be read:
+		// the unit counts as not reached and stays. An acting pass gets the
+		// unreached verdict too, to count it.
+		reason, limit := unreadFacts(factsCtx)
+		out.Outcome.Reason, out.Outcome.Reach = reason, ReachCut
+		out.judged = &UnitVerdict{Name: name, OutOfTime: outOfTimeSessionFacts, Limit: limit}
 		return out
 	}
 	unit.Sessions = sessions

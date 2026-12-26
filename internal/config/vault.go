@@ -1,6 +1,10 @@
 package config
 
-import "fmt"
+import (
+	"fmt"
+
+	"github.com/tsukumogami/niwa/internal/tomlread"
+)
 
 // VaultRegistry is the parsed [vault] table. It accepts two mutually-
 // exclusive shapes:
@@ -51,7 +55,7 @@ type VaultProviderConfig struct {
 func (v *VaultProviderConfig) UnmarshalTOML(data any) error {
 	raw, ok := data.(map[string]any)
 	if !ok {
-		return fmt.Errorf("vault provider must be a table, got %T", data)
+		return tomlread.Errorf("vault provider must be a table, got %T", data)
 	}
 	// Reset to avoid surprising carry-over on reused pointers.
 	v.Kind = ""
@@ -60,7 +64,7 @@ func (v *VaultProviderConfig) UnmarshalTOML(data any) error {
 	if k, present := raw["kind"]; present {
 		ks, ok := k.(string)
 		if !ok {
-			return fmt.Errorf("vault provider kind must be a string, got %T", k)
+			return tomlread.Errorf("vault provider kind must be a string, got %T", k)
 		}
 		v.Kind = ks
 	}
