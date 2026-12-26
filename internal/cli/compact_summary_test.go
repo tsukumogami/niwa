@@ -197,9 +197,12 @@ func TestWakeQuietPeriodBeyondRead(t *testing.T) {
 	}{
 		"exactly 15 minutes": {fillerAt(int(activity.MaxRead)+1000, wakeTestNow.Add(-wakeQuietPeriod)), 3, ""},
 		"under 15 minutes":   {fillerAt(int(activity.MaxRead)+1000, wakeTestNow.Add(-wakeQuietPeriod+time.Second)), 3, wakeReasonCantTell},
-		"in the future":      {fillerAt(int(activity.MaxRead)+1000, wakeTestNow.Add(time.Hour)), 3, wakeReasonCantTell},
-		"nothing dated":      {undated, 3, wakeReasonCantTell},
-		"at the wake limit":  {fillerAt(int(activity.MaxRead)+1000, wakeTestNow.Add(-5*time.Hour)), wakeLimit, wakeReasonWakeLimit},
+		// The read starts in the old lines, a few before the newer ones.
+		"an old first line, newer ones after": {fillerAt(20000, wakeTestNow.Add(-5*time.Hour)) +
+			fillerAt(int(activity.MaxRead)-12000, wakeTestNow.Add(-wakeQuietPeriod+time.Second)), 3, wakeReasonCantTell},
+		"in the future":     {fillerAt(int(activity.MaxRead)+1000, wakeTestNow.Add(time.Hour)), 3, wakeReasonCantTell},
+		"nothing dated":     {undated, 3, wakeReasonCantTell},
+		"at the wake limit": {fillerAt(int(activity.MaxRead)+1000, wakeTestNow.Add(-5*time.Hour)), wakeLimit, wakeReasonWakeLimit},
 	} {
 		t.Run(name, func(t *testing.T) {
 			s := newStopNoteSession(t)

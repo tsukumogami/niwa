@@ -41,57 +41,53 @@ func hostActs(t *testing.T, home string) int {
 	return len(host.Acts)
 }
 
-// TestAContinuedSessionsDialogIsLeftAlone holds an armed host to no act for a
-// session the runner continued: ten passes leave its line and nothing in the
-// host's history, its attempts or its wakes, and another session's dialog is
-// still acted on.
-func TestAContinuedSessionsDialogIsLeftAlone(t *testing.T) {
-	const sessC = "cccccccc-3333-4333-8333-333333333333"
+// TestAContinuedSessionsDialogIsActedOn stops and wakes a session the runner
+// continued once, as any other: the acting function is given both ids, and the
+// attempt and the wake are counted under the id the session runs under.
+func TestAContinuedSessionsDialogIsActedOn(t *testing.T) {
+	var given []Marker
 	h := newActHarness(t, delivered, nil)
 	continueAct(t, h)
-	other := testMarker(sessC)
-	other.DispatchID = "d-0003"
-	if err := WriteMarker(hostdir.ObserverWatchedDir(h.home), other); err != nil {
-		t.Fatal(err)
+	h.w.cfg.Unstick = func(ctx context.Context, m Marker, req UnstickRequest) UnstickResult {
+		given = append(given, m)
+		return h.f.unstick(ctx, m, req)
 	}
-	seen := armAt.Add(-time.Hour)
-	if err := WriteUnstickState(h.home, sessC, UnstickState{Class: ClassPermissionPrompt, FirstSeen: seen, Updated: seen}); err != nil {
-		t.Fatal(err)
-	}
-	h.r.listing = runner.Listing{Rows: []runner.Row{waitingRowFor(sessA, "sandbox request"), waitingRowFor(sessC, "sandbox request")}}
-
 	pass(t, h.w)
 	h.waitAct(t)
-	h.r.listing = runner.Listing{Rows: []runner.Row{waitingRowFor(sessA, "sandbox request"), busy(sessC, sessC[:8])}}
-	for range 9 {
-		pass(t, h.w)
-	}
+	pass(t, h.w)
 
-	lines := decisionLines(t, h.home, sessA)
-	if len(lines) == 0 {
-		t.Fatal("no line for the continued session")
+	if len(given) != 1 || given[0].SessionID != sessA || given[0].Recorded() != sessFirst {
+		t.Fatalf("acted on %+v, want one act with both ids", given)
 	}
-	for _, l := range lines {
-		if l["decision"] != string(DecisionCantTell) || l["reason"] != "state-unknown" {
-			t.Fatalf("line = %v", l)
-		}
+	l := lineWithOutcome(t, h.home)
+	if l["decision"] != string(DecisionAct) || l["outcome"] != OutcomeDelivered || l["attempts"] != 1.0 {
+		t.Fatalf("line = %v", l)
 	}
-	if st := h.state(t); st.Attempts != 0 || len(st.Wakes) != 0 || !st.InFlight.IsZero() || st.PendingWake != nil || !st.FirstSeen.Equal(armAt.Add(-time.Hour)) {
+	if st := h.state(t); st.Attempts != 1 || len(st.Wakes) != 1 || !st.InFlight.IsZero() || st.PendingWake != nil {
 		t.Fatalf("state = %+v", st)
 	}
-	if st, err := ReadUnstickState(h.home, sessC); err != nil || len(st.Wakes) != 1 {
-		t.Fatalf("the other session's state = %+v, %v", st, err)
-	}
 	if n := hostActs(t, h.home); n != 1 {
-		t.Fatalf("the host's history holds %d acts, want the other session's alone", n)
-	}
-	if reqs := h.f.requests(); len(reqs) != 1 {
-		t.Fatalf("requests = %+v", reqs)
+		t.Fatalf("the host's history holds %d acts, want 1", n)
 	}
 }
 
-// TestAContinuedSessionsLineOnAnUnarmedHost is the same line where nothing
-// would act anyway.
+// TestAContinuedSessionWhoseIDsDontTieIsLeft records the acting function's
+// state-unknown as a line, and counts no attempt and no wake.
+func TestAContinuedSessionWhoseIDsDontTieIsLeft(t *testing.T) {
+	h := newActHarness(t, func(UnstickRequest) UnstickResult { return UnstickResult{State: OutcomeStateUnknown} }, nil)
+	continueAct(t, h)
+	pass(t, h.w)
+	h.waitAct(t)
+	pass(t, h.w)
+	if l := lineWithOutcome(t, h.home); l["decision"] != string(DecisionCantTell) || l["reason"] != OutcomeStateUnknown {
+		t.Fatalf("line = %v", l)
+	}
+	if st := h.state(t); st.Attempts != 0 || len(st.Wakes) != 0 || st.PendingWake != nil {
+		t.Fatalf("state = %+v", st)
+	}
+}
+
+// TestAContinuedSessionsLineOnAnUnarmedHost says what an armed host would do.
 func TestAContinuedSessionsLineOnAnUnarmedHost(t *testing.T) {
 	h := newActHarness(t, delivered, nil)
 	continueAct(t, h)
@@ -99,8 +95,11 @@ func TestAContinuedSessionsLineOnAnUnarmedHost(t *testing.T) {
 		t.Fatal(err)
 	}
 	pass(t, h.w)
-	if got := lineWords(decisionLines(t, h.home, sessA)); !reflect.DeepEqual(got, []string{"cant-tell/state-unknown"}) {
+	if got := lineWords(decisionLines(t, h.home, sessA)); !reflect.DeepEqual(got, []string{"would-act/nobody-there"}) {
 		t.Fatalf("lines = %v", got)
+	}
+	if n := len(h.f.requests()); n != 0 {
+		t.Fatalf("%d requests on an unarmed host", n)
 	}
 }
 
@@ -121,41 +120,46 @@ func TestASessionResumeMovedIsActedOn(t *testing.T) {
 	}
 }
 
-// TestAnOwedWakeOfAContinuedSessionIsKeptAndNotSent keeps the wake a stop left
-// owed while the session runs under another id than niwa's records name, and
-// drops it as stale once its day is over.
-func TestAnOwedWakeOfAContinuedSessionIsKeptAndNotSent(t *testing.T) {
-	h := newActHarness(t, delivered, nil)
-	continueAct(t, h)
-	if err := WriteUnstickState(h.home, sessA, UnstickState{
-		Class: ClassPermissionPrompt, FirstSeen: armAt.Add(-time.Hour), Updated: armAt,
-		PendingWake: &PendingWake{StoppedAt: armAt, TurnID: "turn-1", Class: ClassPermissionPrompt},
-	}); err != nil {
-		t.Fatal(err)
-	}
-	h.stop()
-	for range 3 {
-		pass(t, h.w)
-	}
-	got := lineWords(decisionLines(t, h.home, sessA))
-	if len(got) == 0 || strings.Join(got, "") != strings.Repeat("cant-tell/state-unknown", len(got)) {
-		t.Fatalf("lines = %v", got)
-	}
-	if st := h.state(t); st.PendingWake == nil || st.PendingWake.TurnID != "turn-1" || len(st.Wakes) != 0 {
-		t.Fatalf("state = %+v", st)
-	}
-
-	h.restart(delivered, armAt.Add(PendingWakeMaxAge))
-	pass(t, h.w)
-	got = lineWords(decisionLines(t, h.home, sessA))
-	if got[len(got)-1] != "cant-tell/"+string(WhyWakeStale) {
-		t.Fatalf("lines = %v", got)
-	}
-	if st := h.state(t); st.PendingWake != nil {
-		t.Fatalf("a stale wake was kept: %+v", st)
-	}
-	if n := len(h.f.requests()); n != 0 || hostActs(t, h.home) != 0 {
-		t.Fatalf("%d requests, %d acts in the host's history", n, hostActs(t, h.home))
+// TestAnOwedWakeOfAContinuedSession is sent once by itself, and dropped as
+// stale once its day is over, as any other session's is.
+func TestAnOwedWakeOfAContinuedSession(t *testing.T) {
+	for name, tc := range map[string]struct {
+		at       time.Time
+		requests int
+		line     string
+	}{
+		"a minute old": {armAt, 1, "act/nobody-there"},
+		"a day old":    {armAt.Add(PendingWakeMaxAge), 0, "cant-tell/" + string(WhyWakeStale)},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := newActHarness(t, delivered, nil)
+			continueAct(t, h)
+			if err := WriteUnstickState(h.home, sessA, UnstickState{
+				Class: ClassPermissionPrompt, FirstSeen: armAt.Add(-time.Hour), Updated: armAt,
+				PendingWake: &PendingWake{StoppedAt: armAt, TurnID: "turn-1", Class: ClassPermissionPrompt},
+			}); err != nil {
+				t.Fatal(err)
+			}
+			h.stop()
+			h.restart(delivered, tc.at)
+			pass(t, h.w)
+			if tc.requests > 0 {
+				h.waitAct(t)
+			}
+			for range 3 {
+				pass(t, h.w)
+			}
+			reqs := h.f.requests()
+			if len(reqs) != tc.requests || (len(reqs) == 1 && (!reqs[0].Finish || reqs[0].TurnID != "turn-1")) {
+				t.Fatalf("requests = %+v, want %d finishing", reqs, tc.requests)
+			}
+			if got := lineWords(decisionLines(t, h.home, sessA)); len(got) == 0 || got[0] != tc.line {
+				t.Fatalf("lines = %v, want %s first", got, tc.line)
+			}
+			if st := h.state(t); st.PendingWake != nil || len(st.Wakes) != tc.requests {
+				t.Fatalf("state = %+v", st)
+			}
+		})
 	}
 }
 

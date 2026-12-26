@@ -619,7 +619,8 @@ hook](program-results.md#the-resumed-turn-hook) has when it records nothing and
 how it prunes its entries, and [What placement leaves
 open](authority-grants.md#what-placement-leaves-open) lists what it doesn't
 cover. The watcher leaves a session alone after an unattributed turn as it
-does after a person's: see `unattributed-active` below.
+does after a person's, and after [an entry it can't
+count](#uncountable-entries) too: see `unattributed-active` below.
 
 ## The classes
 
@@ -860,11 +861,60 @@ A person's last activity is read from the transcripts of both ids, and the
 later time counts. When the first id's transcript is there and can't be read,
 the activity can't be told; when there is none, it says nothing.
 
-**No act for a continued session yet.** Where the decision table would act on a
-session whose running id isn't its recorded one, the line is `cant-tell` with
-`state-unknown`, on an armed host or not, and nothing is tried or counted. A
-wake such a session is owed is kept, unsent, until it is a day old or the
-session runs again. A session `niwa resume` moved is acted on as any other.
+<a id="an-id-left"></a>
+**An id a session left.** A session can go on under a third id, or `niwa resume`
+can give it a new one. The marker then names one of the earlier ids no longer,
+the transcript under that id isn't read any more, and a person may have typed
+there right before. So the marker keeps when the watcher noticed that, or when
+the resume ran (`id_left_at`), and that time counts as an [entry niwa can't
+count](#uncountable-entries): for 30 minutes from then the watcher neither stops
+nor wakes the session, and the line reads `unattributed-active`. A wake the
+session is owed waits that long too. It is then sent once if the transcript
+under the new id ends on the turn the stop recorded. Otherwise niwa takes it
+that the session ran in between: the wake is dropped as `wake-stale`, and the
+session stays stopped for a person. A session's first move under the runner
+starts no such wait, since both its transcripts are read.
+
+Three cases aren't covered. The wake pass (`niwa wake run`) doesn't read this
+time. When a session changes its id twice before a pass sees the first change,
+the watcher never learns of the id in between. And when the marker was already
+gone, a new one may name none of the earlier ids: `niwa resume` can bring the
+session back under the id niwa's records name, or a watcher's start fills the
+marker in, and nothing says that the session last ran under another id.
+
+The wait has two limits of its own. Each return to the id niwa's records name
+starts the 30 minutes again, so a session whose id keeps switching, and that
+returns to it at least every half hour, isn't acted on. And when the clock is
+set back after the time was written, the wait ends later by as much as the clock
+was set back.
+
+An owed wake has a limit too. When niwa reads the wrong running id, and the
+transcript under that id doesn't end on the turn the stop recorded, the wake is
+dropped although nothing happened in the session. Where the 30 minutes run, the
+wrong read has to last longer than they do. A session's first move under the
+runner starts no such wait, so there the next try to send the wake is enough.
+
+**Acting on a continued session.** An armed host stops and wakes a continued
+session as any other. It finds the session's launch record, hold and mode under
+the recorded id, stops it by its short id, and sends the wake to the running id.
+Before the stop, and again before the wake, niwa reads Claude Code's own
+records, which have to tie the two ids to each other. When they name another
+running id or niwa can't tell, nothing is stopped, and the line is `cant-tell`
+with `state-unknown`, `invalid-record` or `no-authority`, for the check that
+noticed first. A session with one id is checked the same way: when its job entry
+can't be read, or names a new id niwa can't tie to it, nothing is stopped. When
+the tie breaks after the stop, the session stays stopped and its wake is owed. A
+later pass sends it if the ids tie again within a day and the transcript still
+ends on the turn the stop recorded; otherwise the wake is dropped as
+`wake-stale`. On a host that sets
+`CLAUDE_CONFIG_DIR` to another folder, a continued session is never acted on,
+since the tie also has to be found under the account's home.
+
+**A wake refused because of the stop.** An entry with no time of its own, and no
+dated line after it, counts as written when the transcript last was, and a stop
+can write to the transcript. The wake right after such a stop is refused with
+`unattributed-active`, as somebody may be there. It stays owed, and a pass sends
+it once 30 minutes have gone by.
 
 **A session resumed after it was gone.** A session recorded gone has lost its
 marker. `niwa resume` writes a new one under the id the session runs as, with
@@ -1041,12 +1091,16 @@ first one that couldn't be read, in the order mode, wait record, attempt
 count, person activity, unattributed turn, dialog age. The unattributed turn
 reads as unreadable when the document carries `unattributed_reason`, or a
 `last_unattributed_at` that doesn't parse; a document carrying neither has no
-unattributed turn. In a transcript longer than the 8 MiB niwa reads, with no
-person's turn or permission answer in that part, person activity is
-unreadable however old the part is, unless niwa saved the session's activity
-earlier and the part reaches back to where it did. While it is unreadable, a
-session on a dialog is `cant-tell` with `activity-unreadable` and is left
-alone, unless an earlier row applies. The rows after `nobody-there`, the last
+unattributed turn. Two things the document doesn't settle by itself are
+settled here. An [entry niwa can't count](#uncountable-entries) counts as an
+unattributed turn at the latest time it may have been written, until that is 30
+minutes ago. In a transcript longer than the 8 MiB niwa reads, with no person's
+turn or permission answer in that part, person activity is unreadable only
+until no turn niwa couldn't reach can be newer than 30 minutes ([the
+rule](#long-transcripts)); after that it counts as read, with nobody there.
+While it is unreadable, a session on a dialog is `cant-tell` with
+`activity-unreadable` and is left alone, unless an earlier row applies. The rows
+after `nobody-there`, the last
 one it checks, are written outside it: by the acting path, for an idle
 worker, or for a stopped or stalled session, which has an order of its own
 ([Stopped and stalled sessions](#stopped-and-stalled-sessions)). A
@@ -1072,7 +1126,7 @@ own state word instead of a word listed here.
 | `daily-limit` | `leave` | the observer sent the session 6 wakes in the last 24 hours, one sent and not confirmed and an act still in flight each counting as one, whatever its attempt count reset to |
 | `host-limit` | `leave` | the host began 12 acts in the last hour, across every session; an act refused before it stopped or woke anything isn't counted, unless a dialog's act was refused for `mode-changed` or `case-changed` |
 | `person-active` | `leave` | a person was active in the session within the last 30 minutes |
-| `unattributed-active` | `leave` | the session had an unattributed turn within the last 30 minutes: a human-labelled turn niwa can give to neither a person nor a program, so it is left alone as a person's would be |
+| `unattributed-active` | `leave` | the session had an unattributed turn within the last 30 minutes: a human-labelled turn niwa can give to neither a person nor a program, or an entry that may be a person's and that niwa can't count, at the latest time it may have been written, so it is left alone as a person's would be |
 | `too-soon` | `leave` | the dialog has stood less than 10 minutes since the pass that first saw it, or, where a workspace `mode` command has `final_say`, since the session last turned auto (the answer's `since`, or niwa's own record's time when niwa's record decides), whichever is later. On a stopped session's line, its process died and this is the first pass in a row that finds it dead: the runner may be about to start it again itself |
 | `nobody-there` | `would-act` | nothing above applies: `act` where acting is on, `would-act` where it's off |
 | `outcome-lost` | `cant-tell` | the observer restarted during an act and found the session running again, so the act's outcome is lost; no attempt is counted |
@@ -1302,7 +1356,8 @@ The decision is the first of these that applies:
    dialogs, and leave out one refused before it stopped or woke anything
    (with two exceptions, below).
 9. A person was active in it within the last 30 minutes (`person-active`), or
-   a turn that may be a person's came within them (`unattributed-active`).
+   a turn that may be a person's, or [an entry niwa can't
+   count](#uncountable-entries), came within them (`unattributed-active`).
 10. It isn't due yet (`before-reset`, `backing-off`, `too-soon`, `no-work`), or
     whether work is queued for it can't be read (`queue-unreadable`).
 11. Another program has it open or is driving it (`held-elsewhere`), or that
@@ -1444,8 +1499,9 @@ session's facts once more and refuses with the table's own word when one no
 longer allows it: an unreadable mode, wait record or person activity, an
 unreadable time for the last unattributed turn (`unattributed-unreadable`),
 a session no longer in auto mode, a held session on a question dialog, a
-person active within the last 30 minutes, or an unattributed turn within
-the last 30 minutes (`unattributed-active`). The decision line records the
+person active within the last 30 minutes, or an unattributed turn or an entry
+niwa can't count within the last 30 minutes (`unattributed-active`). These are
+the facts the pass decides on, read by the same rules. The decision line records the
 refusal with that word. The act also checks that acting is still on: when
 the host was disarmed after the act was queued, by the observer or by
 `niwa observe disarm`, the act is refused `disarmed` before it starts,
@@ -1916,7 +1972,9 @@ niwa's own mode record and the latest person activity:
   answering one of its prompts, `label` `transcript`, or `null` when niwa read
   none. It is read under the same claiming rule `niwa sessions` uses, so the
   session's opening turn and a turn a ledger entry claims aren't reported, and
-  neither is one niwa reads as unattributed.
+  neither is one niwa reads as unattributed or [an entry it can't
+  count](#uncountable-entries). So `null` doesn't say that nobody was there. The
+  observer looks at both itself, whatever the command answers.
 
 **The answer.** As for the other questions, with two optional fields, and
 `since` (see [Final say](#the-mode-command)), which only `final_say` reads:
@@ -2448,7 +2506,9 @@ that turn, and then goes on. The session's wake count isn't started again, since
 the turn may be niwa's. So such a turn doesn't release `wake-limit` either: a
 person who answers within two minutes of the tenth wake has to type again once
 the two minutes are over. The removal keep and the session watcher don't use
-this rule.
+this rule. The watcher can't tell when a person was last active in such a
+session (`activity-unreadable`), and that has no end of its own: it leaves the
+session alone until a person types there again or answers a permission prompt.
 
 When niwa can't read the session's state file, it can't tell its own prompts
 from any typed turn, so the same wait runs from the latest one. The wake is then
@@ -2496,13 +2556,29 @@ for its own.
 An entry that a saved checkpoint already covered, and that has since moved out
 of the 8 MiB niwa reads, isn't seen: the checkpoint has no place for it.
 
+The session watcher counts such an entry the same way, with 30 minutes in place
+of 15: until then it neither stops nor wakes the session, whether the session
+stands on a dialog or is stopped, and the line reads `unattributed-active`. For
+a session that goes on under a second id, the later entry of the two transcripts
+counts, and a command that opens the second transcript counts too. When the
+watcher stopped a session itself to clear a dialog, and the entry is the last
+thing in the transcript, that stop's own write can move the entry's time. The
+wake is then refused, stays owed, and goes out once the 30 minutes are over.
+
+Any other dated prompt that carries no sender's label, or a label niwa doesn't
+know, isn't such an entry: niwa doesn't take it for a person's, and it holds
+neither a wake nor the watcher.
+
 <a id="long-transcripts"></a>
 A long transcript has one exception. niwa reads its last 8 MiB, and a
 person's turn could sit further back. That turn is no newer than the first
 dated line niwa did read, so once that line is as old as the quiet period, the
-period is over and the wake goes on, with the count left as it stands. A
-newer first line, one dated in the future or no dated line at all is still
-refused `cant-tell`. So is a wake while the part niwa read holds something
+period is over and the wake goes on, with the count left as it stands. One line
+can carry a wrong old time, so niwa looks at the first ten dated lines and goes
+on only when none of them is newer than the period; it passes over a later one
+of the ten that is dated in the future. Ten wrong old times in a row would still
+mislead it. A newer line among the ten, a first line dated in the future or no
+dated line at all is still refused `cant-tell`. So is a wake while the part niwa read holds something
 that could be a person's and may be newer than the quiet period: any turn with
 a person's label, a permission answer, a slash command or a compaction that
 [may be a person's](#typed-commands), or a line niwa can't read. An entry with
@@ -2533,8 +2609,9 @@ kinds hold nothing:
   first prompt comes from whatever started the session, and says nothing about
   a person being there later. niwa reads the transcript the session writes now,
   so when a session goes on in a new one, a command a person typed first there
-  is missed too. Only the command is left out: a person's first message after it
-  counts as usual;
+  is missed too. The session watcher does count that one, for a session that
+  goes on under a second id. Only the command is left out: a person's first
+  message after it counts as usual;
 - the first command, or compaction not known to be automatic, within 30 seconds
   after a prompt niwa sent, when no turn in the transcript may be that prompt. A
   turn with a person's label in those 30 seconds always may, since niwa's
@@ -2556,30 +2633,24 @@ when a command or another prompt with no label comes before it, niwa takes it
 for a person's: removal keeps the session for 72 hours, a wake waits up to 15
 minutes, and the watcher leaves the session alone for up to 30 minutes, though
 nobody was there. A skill the model runs by itself may leave an entry like a
-typed command's, and then it holds a wake for up to 15 minutes, and removal for
-up to 72 hours, though nobody was there. `niwa resume` with `/compact` can do
-the same: it may leave both the command and its compaction, and niwa takes only
-the first for its own. And a command that has moved out of the last 8 MiB of the
-transcript isn't seen
+typed command's, and then it holds a wake for up to 15 minutes, the watcher for
+up to 30, and removal for up to 72 hours, though nobody was there. `niwa resume`
+with `/compact` can do the same: it may leave both the command and its
+compaction, and niwa takes only the first for its own. And a command that has
+moved out of the last 8 MiB of the transcript isn't seen
 ([#1898](https://github.com/tsukumogami/niwa/issues/1898)).
 
-The session watcher uses the [long transcript](#long-transcripts) rule only when
-it decides about a [stopped or stalled session](#stopped-and-stalled-sessions),
-with 30 minutes in place of the quiet period, for the last unattributed turn as well as a person's. Once no
-turn niwa couldn't reach can be newer than that, neither is a reason to leave
-the session down; until then the decision is `cant-tell`. niwa's own last
-prompt holds here too, so a long session is left alone for 30 minutes after
-niwa last woke it. That wait only delays the decision: the next pass decides
-again. A typed command counts here too, so the watcher can leave a long session
-alone for up to 30 minutes after one. Only this rule takes such a command as a
-sign that a person may have been there. When niwa read the transcript whole, or
-found a person's turn or answer in the part it read, a command typed after that
-isn't counted, so the watcher can decide that nobody is in a stopped or stalled
-session while someone has only typed commands there.
-
-For a session standing on a dialog the watcher doesn't use this rule, in the
-pass or in its check right before an act: when it can't tell when a person last
-typed, it leaves the session alone.
+The session watcher uses the [long transcript](#long-transcripts) rule too, for
+a session standing on a dialog, for a [stopped or stalled
+one](#stopped-and-stalled-sessions) and in its check right before an act, with 30
+minutes in place of the quiet period, for the last unattributed turn as well as a
+person's. Once no turn niwa couldn't reach can be newer than that, neither is a
+reason to leave the session alone; until then the decision is `cant-tell`. An
+entry niwa can't count, a typed command among them, holds the session
+`unattributed-active` instead, for up to 30 minutes, in a short transcript as in
+a long one. niwa's own last prompt holds here too, so a session with a long
+transcript is left alone for 30 minutes after niwa last woke it. That wait only
+delays the decision: the next pass decides again.
 
 For a stopped or stalled session the watcher keeps in memory when somebody
 was last active, as times and none of the text, and doesn't read that again

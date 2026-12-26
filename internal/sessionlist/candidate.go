@@ -39,9 +39,10 @@ type Candidate struct {
 	Launch *workspace.LaunchRecord
 
 	// ScanTranscript, when set, stands in for the scan of the transcript at
-	// path. It holds the transcript reads the observer keeps between passes.
-	// Only observerBringBackFacts sets it; nil, as everywhere else, reads the
-	// file each time.
+	// path. Only the observer sets it: observerBringBackFacts to the reads it
+	// keeps between passes, and observedActivity, for a continued session, to
+	// a scan that counts the transcript's opening turn (countOpening). nil, as
+	// everywhere else, reads the file each time.
 	ScanTranscript func(path string) (activity.Result, error)
 }
 

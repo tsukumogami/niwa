@@ -203,6 +203,8 @@ Feature: the session watcher records why a session stopped, and leaves alone one
   # niwa resume moves niwa's own records to the new id, so niwa stop takes the
   # session under it. The job entry goes while the watcher is between passes.
   # The fake's calls are logged from its first listed row on, after the resume.
+  # The session just left its first id, so for 30 minutes the watcher leaves it
+  # alone, as somebody may have typed there. A niwa stop is decided before that.
   @critical
   Scenario: niwa stop keeps down a session niwa resume brought back under a new id
     Given a fake claude for dispatch with session "e3e3e3e3-0000-4000-8000-000000000009"
@@ -223,7 +225,7 @@ Feature: the session watcher records why a session stopped, and leaves alone one
     And the daemon log shows session "f7f7f7f7-0000-4000-8000-000000000009" being given a process
     And the daemon log settles session "f7f7f7f7-0000-4000-8000-000000000009" as "crashed"
     And the session watcher is restarted
-    Then the session watcher's next pass decides "cant-tell" with reason "holder-unreadable" for session "f7f7f7f7-0000-4000-8000-000000000009", stopped by "usage-limit"
+    Then the session watcher's next pass decides "leave" with reason "unattributed-active" for session "f7f7f7f7-0000-4000-8000-000000000009", stopped by "usage-limit"
     When I run "niwa stop f7f7f7f7-0000-4000-8000-000000000009" at a terminal
     Then the exit code is 0
     When the session watcher is restarted

@@ -10,7 +10,11 @@ import (
 // tail is a scan that reached back to first, and the unknown activity it
 // resolves to.
 func tail(first time.Time) (Result, Activity) {
-	return Result{FirstAt: first}, Activity{State: StateUnknown, Reason: ReasonBeyondRead}
+	res := Result{FirstAt: first}
+	if !first.IsZero() {
+		res.FirstDated = []time.Time{first}
+	}
+	return res, Activity{State: StateUnknown, Reason: ReasonBeyondRead}
 }
 
 func TestQuietBeyondRead(t *testing.T) {
@@ -48,6 +52,49 @@ func TestQuietBeyondRead(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// The part the read didn't reach is judged by the latest of the first ten dated
+// lines, so wrong old times before a right one don't make it look old. Ten of
+// them do, which is the limit of this, and an eleventh line isn't looked at. A
+// line dated ahead after the first one is passed over, and one dated within
+// FutureSlack of now is as new as now.
+func TestQuietBeyondReadGoesByTheFirstTenDatedLines(t *testing.T) {
+	const within = 30 * time.Minute
+	reply := func(ago time.Duration) string {
+		return `{"type":"assistant","timestamp":"` + readNow.Add(-ago).Format(time.RFC3339Nano) + `"}` + "\n"
+	}
+	wrong := func(n int) string { return strings.Repeat(reply(48*time.Hour), n) }
+	undated := strings.Repeat(`{"type":"progress"}`+"\n", 20)
+	recent, old := reply(within-time.Second), reply(within)
+	for name, tc := range map[string]struct {
+		tail string
+		want bool
+	}{
+		"one wrong line, then a recent one":             {wrong(1) + recent, false},
+		"nine wrong lines, then a recent one":           {wrong(9) + recent, false},
+		"ten wrong lines, then a recent one":            {wrong(10) + recent, true},
+		"undated lines among them aren't counted":       {wrong(1) + undated + wrong(8) + recent, false},
+		"a recent line, then nine wrong ones":           {recent + wrong(9), false},
+		"ten old lines, then a recent one":              {strings.Repeat(old, 10) + recent, true},
+		"fewer than ten, all old":                       {wrong(1) + old, true},
+		"fewer than ten, the last a second too new":     {wrong(3) + recent, false},
+		"an old line, then one dated ahead":             {old + reply(-time.Hour), true},
+		"an old line, one dated ahead and a recent one": {old + reply(-time.Hour) + recent, false},
+		"an old line, then one half a minute ahead":     {old + reply(-FutureSlack/2), false},
+		"the very first line dated ahead":               {reply(-time.Hour) + old, false},
+	} {
+		res, err := Scan(writeTranscript(t, reply(72*time.Hour)+tc.tail), int64(len(tc.tail)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if res.Whole {
+			t.Fatalf("%s: the read reached the start", name)
+		}
+		if got := QuietBeyondRead(res, Resolve(res, readNow), readNow, within); got != tc.want {
+			t.Errorf("%s: got %v, want %v", name, got, tc.want)
+		}
 	}
 }
 

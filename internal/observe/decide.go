@@ -226,9 +226,11 @@ type Fact[T any] struct {
 // its mode, whether it holds a wait record, when a person was last active in
 // it (the zero time, read, means no person has been), and when its last
 // unattributed turn was: a human-labelled turn a resume started that niwa
-// can't tell from a person's. Package cli supplies them; the observer reads
-// nothing of the kind itself. From Config.BringBackFacts, a zero time can also
-// mean none within PersonWindow, in a transcript too long to read whole.
+// can't tell from a person's, or anything else that may be a person's and that
+// niwa can't place, such as a line it can't read or an id the session has left
+// (Marker.IDLeftAt). Package cli supplies them; the observer reads nothing of
+// the kind itself. A zero time can also mean none within PersonWindow, in a
+// transcript too long to read whole.
 //
 // An unattributed turn only ever holds: it leaves the session alone as a
 // person's turn does, and it never resets the attempt count, which a person's
@@ -434,7 +436,7 @@ var decisionReasons = []decisionReasonRow{
 	{WhyDailyLimit, DecisionLeave, "the observer sent the session 6 wakes in the last 24 hours, one sent and not confirmed and an act still in flight each counting as one, whatever its attempt count reset to"},
 	{WhyHostLimit, DecisionLeave, "the host began 12 acts in the last hour, across every session; an act refused before it stopped or woke anything isn't counted, unless a dialog's act was refused for `mode-changed` or `case-changed`"},
 	{WhyPersonActive, DecisionLeave, "a person was active in the session within the last 30 minutes"},
-	{WhyUnattributedActive, DecisionLeave, "the session had an unattributed turn within the last 30 minutes: a human-labelled turn niwa can give to neither a person nor a program, so it is left alone as a person's would be"},
+	{WhyUnattributedActive, DecisionLeave, "the session had an unattributed turn within the last 30 minutes: a human-labelled turn niwa can give to neither a person nor a program, or an entry that may be a person's and that niwa can't count, at the latest time it may have been written, so it is left alone as a person's would be"},
 	{WhyTooSoon, DecisionLeave, "the dialog has stood less than 10 minutes since the pass that first saw it, or, where a workspace `mode` command has `final_say`, since the session last turned auto (the answer's `since`, or niwa's own record's time when niwa's record decides), whichever is later. On a stopped session's line, its process died and this is the first pass in a row that finds it dead: the runner may be about to start it again itself"},
 	{WhyNobodyThere, DecisionWouldAct, "nothing above applies: `act` where acting is on, `would-act` where it's off"},
 	{WhyOutcomeLost, DecisionCantTell, "the observer restarted during an act and found the session running again, so the act's outcome is lost; no attempt is counted"},
