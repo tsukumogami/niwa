@@ -1188,8 +1188,6 @@ func (w *Watcher) decide(m Marker, class Class, endedFree, question bool, callID
 	if decision == DecisionAct || decision == DecisionWouldAct {
 		if why := w.stopStanding(m, now); why != "" {
 			decision, reason = refusalDecision(why), why
-		} else if m.continued() {
-			decision, reason = DecisionCantTell, OutcomeStateUnknown
 		} else if decision == DecisionAct && refusedLately(st.RefusedAt, now) {
 			// The line of the refusal stands until the dialog is tried again.
 			w.writeState(m, st)

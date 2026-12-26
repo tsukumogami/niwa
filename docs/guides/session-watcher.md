@@ -861,11 +861,21 @@ A person's last activity is read from the transcripts of both ids, and the
 later time counts. When the first id's transcript is there and can't be read,
 the activity can't be told; when there is none, it says nothing.
 
-**No act for a continued session yet.** Where the decision table would act on a
-session whose running id isn't its recorded one, the line is `cant-tell` with
-`state-unknown`, on an armed host or not, and nothing is tried or counted. A
-wake such a session is owed is kept, unsent, until it is a day old or the
-session runs again. A session `niwa resume` moved is acted on as any other.
+**Acting on a continued session.** An armed host stops and wakes a continued
+session as any other. It finds the session's launch record, hold and mode under
+the recorded id, stops it by its short id, and sends the wake to the running id.
+Before the stop, and again before the wake, niwa reads Claude Code's own
+records, which have to tie the two ids to each other. When they name another
+running id or niwa can't tell, nothing is stopped, and the line is `cant-tell`
+with `state-unknown`, `invalid-record` or `no-authority`, for the check that
+noticed first. When the tie breaks after the stop, the session stays stopped and
+its wake is owed: a later pass sends it if the ids tie again within a day.
+
+**A wake refused because of the stop.** An entry with no time of its own counts
+as written when the transcript last was, and a stop can write to the transcript.
+The wake right after such a stop is refused with `unattributed-active`, as
+somebody may be there. It stays owed, and a pass sends it once 30 minutes have
+gone by.
 
 **A session resumed after it was gone.** A session recorded gone has lost its
 marker. `niwa resume` writes a new one under the id the session runs as, with
