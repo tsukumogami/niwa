@@ -36,12 +36,14 @@ A program in another language runs niwa's commands instead and reads their
 Run this in your program's own Go module:
 
 ```bash
-go get github.com/tsukumogami/niwa@main
+go get github.com/tsukumogami/niwa@latest
 ```
 
-No niwa release holds the library yet, so this takes the newest commit of the
-`main` branch. `@latest` would take the newest release, which doesn't have it.
-Until a release does, read "a niwa release" in
+This takes the newest niwa release. To take a particular one, name it, as in
+`@v0.71.1`. v0.71.0 is the first release that holds the library.
+
+Use `@main` only if you want changes that aren't released yet. It takes the
+newest commit of the `main` branch, so read "a niwa release" in
 [the advice on which one to build against](#which-niwa-release-to-build-against)
 as the commit you took.
 
