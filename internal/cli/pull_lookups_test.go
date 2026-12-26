@@ -193,19 +193,61 @@ func TestPullLookups_AStopWithTheRemoteBranchDeletedKeepsByTheScan(t *testing.T)
 	f.addInstance(t, "test-ws-a", "widget", "feat-x")
 	passGit(t, filepath.Join(filepath.Dir(f.root), "remote", "widget.git"), "update-ref", "-d", "refs/heads/feat-x")
 	newFakeGitHub(t, rateLimited)
+	requireStoppedKeep(t, f, "scan", "unpushed")
+}
+
+// A branch that was never pushed is kept by the scan too, as work only this
+// clone has.
+func TestPullLookups_AStopWithABranchNeverPushedKeepsByTheScan(t *testing.T) {
+	f := newForgeFixture(t)
+	f.addInstance(t, "test-ws-a", "widget")
+	clone := filepath.Join(f.root, "test-ws-a", "tools", "widget")
+	passGit(t, clone, "checkout", "-q", "-b", "mine")
+	writeTestFile(t, filepath.Join(clone, "mine.txt"), "mine\n")
+	passGit(t, clone, "add", "mine.txt")
+	passGit(t, clone, "commit", "-q", "-m", "mine")
+	newFakeGitHub(t, rateLimited)
+	requireStoppedKeep(t, f, "scan", "local-only")
+}
+
+// A run can stop between a branch's two questions: GitHub has said that the
+// pull request from the live remote branch merged, and not yet whether one
+// holds the commit.
+func TestPullLookups_AStopBetweenTheTwoQuestionsKeeps(t *testing.T) {
+	setVerdictLimit(t, 2)
+	f := newForgeFixture(t)
+	f.addInstance(t, "test-ws-a", "widget", "feat-x")
+	newFakeGitHub(t, func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/pulls") {
+			_, _ = io.WriteString(w, `[{"number": 7, "state": "closed", "merged_at": "2026-01-02T03:04:05Z", "head": {"ref": "feat-x"}}]`)
+			return
+		}
+		_, _ = io.WriteString(w, `{"fork": false}`)
+	})
+	if got := requireStoppedKeep(t, f, "forge", "unlanded"); strings.Contains(got, "aren't in what merged") {
+		t.Errorf("the finding says what wasn't checked: %s", got)
+	}
+}
+
+// requireStoppedKeep judges with a run that stops, and wants test-ws-a named
+// and kept by one check, answered held for one item of the kind. It returns
+// what the check says.
+func requireStoppedKeep(t *testing.T, f *forgeFixture, check, kind string) string {
+	t.Helper()
 	res := f.judge(t)
 	u := verdictByName(t, res.Verdicts, "test-ws-a")
 	if len(u.Verdict.Checks) != 1 {
 		t.Fatalf("checks %+v, want one", u.Verdict.Checks)
 	}
 	c := u.Verdict.Checks[0]
-	if c.Name != "scan" || removalpass.VerdictAnswer(u.Verdict) != clidoc.AnswerHeld || len(c.Items) != 1 || c.Items[0].Kind != "unpushed" ||
+	if string(c.Name) != check || removalpass.VerdictAnswer(u.Verdict) != clidoc.AnswerHeld || len(c.Items) != 1 || string(c.Items[0].Kind) != kind ||
 		!strings.Contains(c.Evidence, "whether a merged pull request holds these commits wasn't checked on GitHub") {
-		t.Errorf("the instance is kept by %+v", c)
+		t.Errorf("the instance is kept by %+v, want %s with %s", c, check, kind)
 	}
 	if s := res.LookupStop; s == nil || !slices.Equal(s.NotChecked, []string{"test-ws-a"}) {
 		t.Errorf("stop = %+v, want test-ws-a named", s)
 	}
+	return c.Evidence
 }
 
 // An instance whose commit the run has already read about needs no question of

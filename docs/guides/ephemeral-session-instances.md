@@ -1100,9 +1100,14 @@ branch it didn't look up. A branch that is still on the remote is normally kept
 by a `forge` check saying its pull request wasn't checked. Other cases look
 different, and in none of them does the missing lookup let an instance go:
 
-- No remote branch holds the commits any more, as after a merge that deleted the
-  branch. A `scan` check answered `held` keeps the instance, and its text says
-  that whether a merged pull request holds the commits wasn't checked.
+- No remote branch holds the commits, as after a merge that deleted the branch,
+  or when it was never pushed. A `scan` check answered `held` keeps the
+  instance, and its text says that whether a merged pull request holds the
+  commits wasn't checked.
+- The run stopped between a branch's two questions. GitHub had said that the pull
+  request from the branch on the remote merged or was closed, and hadn't been
+  asked which pull request holds the commit. The `forge` check is answered
+  `held`, and says both.
 - The missing lookup wasn't needed. A recorded release covers the branch,
   another branch on the remote holds its commits and GitHub had already answered
   for that one, or the run had already read which merged pull request holds the
@@ -2016,8 +2021,10 @@ this. Two flags change what a find does:
 In `cleanup`, `destroy` and `reset` the look is for the instance only, not for
 what is new in a session's job directory.
 
-`niwa destroy --workspace`, the removal of a single worktree and the review
-instances `niwa watch` removes itself don't take this look. Neither does
+`niwa destroy --workspace` doesn't take this look: it judges every directory a
+second time instead, and asks again about merged pull requests too. The removal
+of a single worktree and the review instances `niwa watch` removes itself don't
+take it either. Neither does
 `niwa reset --force`: it deletes the instance without checking for work, before
 or after, and without listing what it deletes.
 

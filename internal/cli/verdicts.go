@@ -60,7 +60,9 @@ func printVerdictsText(w io.Writer, vs []removalpass.UnitVerdict) {
 // not finished, and in three cases a `scan` check reports the commits instead
 // of a `forge` one: a branch no remote branch holds (`held`), commits checked
 // out without a branch (`held`) and commits niwa refused to count
-// (`could-not-check`).
+// (`could-not-check`). The `forge` check itself is answered `held`, not
+// `could-not-check`, when the run stopped after the question about the remote
+// branch and before the one about the commit.
 func printLookupStop(w io.Writer, s *removalpass.LookupStop) {
 	if s == nil {
 		return

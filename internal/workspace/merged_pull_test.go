@@ -335,6 +335,56 @@ func TestMerged_TheReasonStandsBesideALiveRemoteBranchs(t *testing.T) {
 	f.requireKept(f.judge(), "origin/feat", "PR #7 with these commits merged into next, not the default branch")
 }
 
+// With origin down, a finding about another remote's copy says that the merged
+// pull request wasn't looked for, and why; one that already says origin is
+// down doesn't say it twice.
+func TestMerged_AnOriginThatIsDownIsNamed(t *testing.T) {
+	const why = "whether a merged pull request holds these commits wasn't checked: couldn't reach origin: "
+	for _, c := range []struct {
+		name string
+		// fork is what the second remote has for the branch: "live",
+		// "deleted" or "" for never pushed there.
+		fork string
+		says string
+	}{
+		{"live on another remote", "live", "pushed to fork/feat"},
+		{"gone from another remote", "deleted", "fork/feat no longer exists on the remote"},
+		{"on no other remote", "", ""},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			f := newMergedFixture(t)
+			f.deleteRemoteBranch("feat")
+			fork := filepath.Join(t.TempDir(), "fork.git")
+			gitRun(t, filepath.Dir(fork), "clone", "-q", "--bare", f.bare, fork)
+			gitRun(t, f.repo, "remote", "add", "fork", fork)
+			if c.fork != "" {
+				gitRun(t, f.repo, "push", "-q", "-u", "fork", "feat")
+			}
+			if c.fork == "deleted" {
+				gitRun(t, fork, "update-ref", "-d", "refs/heads/feat")
+			}
+			if err := os.Rename(f.bare, f.bare+".away"); err != nil {
+				t.Fatal(err)
+			}
+			s := f.judge()
+			f.requireKept(s, "couldn't reach origin: ", c.says)
+			detail := allLosses(s)[0].Detail
+			if n := strings.Count(detail, "couldn't reach origin"); n != 1 {
+				t.Errorf("origin is named %d times, want once: %s", n, detail)
+			}
+			if got := strings.Contains(detail, why); got != (c.fork != "") {
+				t.Errorf("says the pull request wasn't looked for: %t: %s", got, detail)
+			}
+			if strings.Contains(detail, "niwa release add") {
+				t.Errorf("sends the person to a release: %s", detail)
+			}
+			if len(f.forge.askedCommit) != 0 {
+				t.Errorf("GitHub was asked about %v", f.forge.askedCommit)
+			}
+		})
+	}
+}
+
 // Nobody is asked when there is nobody to ask, or nothing to ask about.
 func TestMerged_WhenGitHubIsntAsked(t *testing.T) {
 	const ghURL = "https://github.com/acme/widget.git"

@@ -607,12 +607,17 @@ func judgeTip(ctx context.Context, dir, tip, branch, upstream string, remotes []
 	}
 
 	// 4. In a merged pull request. Asked last, and only for a branch. The
-	// proof ends with a question to origin, so one that has just failed to
-	// answer is spared it, and the finding says that it failed.
+	// proof ends with a question to origin, so when that has just failed to
+	// answer nobody is asked.
 	var merged mergedAnswer
-	originFailed := slices.ContainsFunc(remotes, func(r *remoteInfo) bool { return r.name == mergedRemote && r.lsErr != nil })
-	if branch != "" && !originFailed {
-		merged = mergedPull(ctx, dir, tip, cfg)
+	var originErr error
+	for _, r := range remotes {
+		if r.name == mergedRemote {
+			originErr = r.lsErr
+		}
+	}
+	if branch != "" {
+		merged = mergedPull(ctx, dir, tip, originErr, cfg)
 		if merged.pull != 0 {
 			return branchVerdict{durable: true, merged: merged}
 		}
@@ -786,7 +791,7 @@ func vouch(ctx context.Context, h liveHome, dir, tip string, cfg scanConfig) vou
 		}
 		return vouchForkOpen(h, dir, tip, label, pr, cfg)
 	case HeadPRMerged:
-		return vouchResult{note: fmt.Sprintf("its PR #%d merged, so %s is due for deletion, and these commits aren't in what merged", pr.Number, label)}
+		return vouchResult{note: fmt.Sprintf("its PR #%d merged, so %s is due for deletion", pr.Number, label)}
 	case HeadPRClosed:
 		return vouchResult{note: fmt.Sprintf("its PR #%d was closed without merging, so nothing keeps %s", pr.Number, label)}
 	default:
@@ -838,7 +843,7 @@ func whyNoHome(cfg scanConfig, dir, tip, branch, upstream string, remotes []*rem
 	var unreachable, unreachableNames []string
 	for _, r := range remotes {
 		if r.lsErr != nil {
-			unreachable = append(unreachable, fmt.Sprintf("couldn't reach %s: %s", r.name, oneLine(r.lsErr)))
+			unreachable = append(unreachable, couldntReach(r.name, r.lsErr))
 			unreachableNames = append(unreachableNames, r.name)
 		}
 	}

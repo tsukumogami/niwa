@@ -89,8 +89,10 @@ type routePull struct {
 	mu     sync.Mutex
 	merged bool
 	fail   bool
-	// hang, when set, keeps a question waiting until it is closed.
-	hang chan struct{}
+	// hang, when set, keeps a question waiting until it is closed, and
+	// onHang runs when one starts to wait.
+	hang   chan struct{}
+	onHang func()
 }
 
 func (p *routePull) set(merged, fail bool) {
@@ -126,9 +128,10 @@ func startRoutePull(t *testing.T, clone string) *routePull {
 	p := &routePull{merged: true}
 	p.gh = newFakeGitHub(t, func(w http.ResponseWriter, r *http.Request) {
 		p.mu.Lock()
-		hang := p.hang
+		hang, onHang := p.hang, p.onHang
 		p.mu.Unlock()
 		if hang != nil {
+			onHang()
 			select {
 			case <-hang:
 			case <-r.Context().Done():
@@ -276,8 +279,59 @@ func TestDestroyForce_SaysNothingOfABranchNoLongerProven(t *testing.T) {
 	}
 }
 
+// cleanup --discard-unpushed refuses once when the proof is lost after the flag
+// was given, and the same command run again deletes the branch.
+func TestCleanup_DiscardRefusesOnceForALostProof(t *testing.T) {
+	f := newCleanupFixture(t)
+	f.seed(t, tgtAlpha)
+	p := startRoutePull(t, cleanupCloneInto(t, f.inst))
+	ran := atTheFlip(t, func() { p.set(false, false) })
+
+	_, _, err := f.run(t, "--"+cleanupDiscardUnpushedFlag, tgtAlpha.sessionID)
+	if err == nil || !ran() {
+		t.Fatalf("changed %t, and cleanup gave %v", ran(), err)
+	}
+	for _, want := range []string{"merged PR #7 held these commits when niwa first asked", "nothing was removed", cleanupLateWayOut} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("refusal lacks %q:\n%s", want, err)
+		}
+	}
+	assertCleanupKeptAll(t, f, tgtAlpha)
+
+	if _, errOut, err := f.run(t, "--"+cleanupDiscardUnpushedFlag, tgtAlpha.sessionID); err != nil {
+		t.Fatalf("the second cleanup --discard-unpushed: %v\n%s", err, errOut)
+	}
+	if exists(f.inst) {
+		t.Error("the instance is still there")
+	}
+}
+
+// Only the branch that lost its proof loses its line, not one of the same name
+// in another repository.
+func TestWithoutUnproven(t *testing.T) {
+	merged := func(branches ...string) []workspace.MergedBranch {
+		var out []workspace.MergedBranch
+		for _, b := range branches {
+			out = append(out, workspace.MergedBranch{Branch: b, Repo: "acme/widget", Pull: 7})
+		}
+		return out
+	}
+	scan := workspace.InstanceScan{Repos: []workspace.RepoScan{{Name: "app", Merged: merged("feat", "fix")}, {Name: "lib", Merged: merged("feat")}}}
+	unproven := workspace.InstanceScan{Repos: []workspace.RepoScan{{Name: "app", Losses: []workspace.Loss{{Branch: "feat"}}}}}
+	got := strings.Join(mergedLines(withoutUnproven(scan, unproven)), "\n")
+	const want = "niwa: lets go branch fix in app: merged PR #7 of acme/widget holds its commits\n" +
+		"niwa: lets go branch feat in lib: merged PR #7 of acme/widget holds its commits"
+	if got != want {
+		t.Errorf("lines:\n%s\nwant:\n%s", got, want)
+	}
+	if n := len(mergedLines(scan)); n != 3 {
+		t.Errorf("the scan itself has %d lines left, want 3", n)
+	}
+}
+
 // A GitHub that doesn't answer takes none of the time the local reads of the
-// last look have, so they still find what arrived.
+// last look have, and they come after it, so they find what arrived while it
+// was asked.
 func TestRemovalByHand_ASlowGitHubLeavesTheLastLookItsTime(t *testing.T) {
 	for _, force := range []bool{false, true} {
 		t.Run(fmt.Sprintf("force %t", force), func(t *testing.T) {
@@ -291,8 +345,12 @@ func TestRemovalByHand_ASlowGitHubLeavesTheLastLookItsTime(t *testing.T) {
 				removalpass.PassDeadline = 4 * time.Second
 				p.mu.Lock()
 				p.hang = hang
+				p.onHang = sync.OnceFunc(func() {
+					if err := os.WriteFile(filepath.Join(r.inst, "late.txt"), []byte("late\n"), 0o644); err != nil {
+						t.Error(err)
+					}
+				})
 				p.mu.Unlock()
-				writeTestFile(t, filepath.Join(r.inst, "late.txt"), "late\n")
 			})
 			out, _, gone := r.run(t)
 			if !ran() || gone != force {

@@ -72,7 +72,9 @@ type mergedAnswer struct {
 // mergedPull asks whether a merged pull request holds tip. An empty answer
 // means GitHub names no merged one, or there is nobody to ask: the scan has no
 // forge, or origin has no URL, more than one, or one that isn't on GitHub.
-func mergedPull(ctx context.Context, dir, tip string, cfg scanConfig) mergedAnswer {
+// originErr is why origin couldn't be read just now, nil when it could or
+// wasn't tried: the proof needs its answer, so GitHub isn't asked then.
+func mergedPull(ctx context.Context, dir, tip string, originErr error, cfg scanConfig) mergedAnswer {
 	if cfg.forge == nil {
 		return mergedAnswer{}
 	}
@@ -91,6 +93,9 @@ func mergedPull(ctx context.Context, dir, tip string, cfg scanConfig) mergedAnsw
 	owner, name, ok := githubOwnerRepo(strings.TrimSpace(urls))
 	if !ok {
 		return mergedAnswer{}
+	}
+	if originErr != nil {
+		return unknown("whether a merged pull request holds these commits wasn't checked: %s", couldntReach(mergedRemote, originErr))
 	}
 
 	lctx, cancel := context.WithTimeoutCause(ctx, cfg.networkTimeout, fmt.Errorf("timed out after %s", cfg.networkTimeout))
@@ -192,10 +197,16 @@ func exitedOne(err error) bool {
 	return errors.As(err, &exit) && exit.ExitCode() == 1
 }
 
+// couldntReach says that remote didn't answer, and why.
+func couldntReach(remote string, err error) string {
+	return fmt.Sprintf("couldn't reach %s: %s", remote, oneLine(err))
+}
+
 // explain puts the answer's note in reason, a branch's finding, in place of
-// what the finding says when all that is known is that content didn't match.
+// what the finding says when all that is known is that content didn't match. A
+// finding that already says origin couldn't be reached is left as it is.
 func (a mergedAnswer) explain(reason, notMatched string) string {
-	if a.note == "" {
+	if a.note == "" || strings.Contains(reason, couldntReach(mergedRemote, errors.New(""))) {
 		return reason
 	}
 	return strings.TrimSuffix(reason, notMatched) + "; " + a.note
@@ -215,7 +226,7 @@ func RecheckMerged(scan InstanceScan, opts ...ScanOption) InstanceScan {
 		losses := make([]*Loss, len(r.Merged))
 		judgeEach(cfg, len(r.Merged), func(i int) {
 			m := r.Merged[i]
-			a := mergedPull(cfg.baseContext(), m.dir, m.Commit, cfg)
+			a := mergedPull(cfg.baseContext(), m.dir, m.Commit, nil, cfg)
 			if a.pull != 0 {
 				return
 			}
