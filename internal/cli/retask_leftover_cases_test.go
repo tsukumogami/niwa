@@ -280,10 +280,10 @@ func TestRetaskLooksForAProcessAfterAStopNote(t *testing.T) {
 		{name: "a running process", want: []string{fmt.Sprintf("process %d still running", me), "once that process has ended"}, setup: func(t *testing.T, _ *retaskFixture, dir string) {
 			writeProcessRecord(t, dir, me, fmt.Sprintf(`{"sessionId":%q}`, resumeTestSessionID))
 		}},
-		{name: "an unreadable record of a running process", want: []string{"can't tell whether a process of it is still running", "once that can be read"}, setup: func(t *testing.T, _ *retaskFixture, dir string) {
+		{name: "an unreadable record of a running process", want: []string{"can't tell whether a process of it is still running", "once Claude Code's records of its processes can be read"}, setup: func(t *testing.T, _ *retaskFixture, dir string) {
 			writeProcessRecord(t, dir, me, "{")
 		}},
-		{name: "no directory of records", want: []string{"can't tell whether a process of it is still running", "once that can be read"}, setup: func(t *testing.T, _ *retaskFixture, dir string) {
+		{name: "no directory of records", want: []string{"can't tell whether a process of it is still running", "once Claude Code's records of its processes can be read"}, setup: func(t *testing.T, _ *retaskFixture, dir string) {
 			if err := os.Remove(dir); err != nil {
 				t.Fatal(err)
 			}

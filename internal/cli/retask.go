@@ -71,9 +71,10 @@ can't tell. So, after the same look, is one whose turn is over (done, idle,
 nothing queued) and that has no process, when its job state still counts
 in-process helpers and nothing else but self-wakes: the helpers went with the
 process. Any other kind of task left over still reads as busy, since a
-background shell can outlive the session. It writes a stop
-note under .niwa-launch/stop-notes/ naming the tool calls left unanswered,
-stops a live worker, waits until Claude Code shows the stop settled (the
+background shell can outlive the session.
+
+Retask writes a stop note under .niwa-launch/stop-notes/ naming the tool calls
+left unanswered, stops a live worker, waits until Claude Code shows the stop settled (the
 listing shows no process and the job state reads done or stopped), and wakes
 the session with
 "claude --bg --resume <session id> -- <prompt>" from the instance, with no

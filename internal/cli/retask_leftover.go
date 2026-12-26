@@ -56,10 +56,11 @@ func (r *retaskRun) checkBusyState() (retaskResult, error) {
 	if onlyHelpersLeft(*r.busyState) {
 		what = "still counts helpers in flight"
 	}
-	again := fmt.Sprintf("; run niwa retask %s <prompt> again once ", shellToken(r.target))
-	if res, err := r.noRecordedProcess(what, again+"that process has ended", again+"that can be read"); err != nil {
+	if res, err := r.noRecordedProcess(what); err != nil {
 		return res, err
 	}
+	// Read after the look, though the caller has just read it too: a process
+	// that starts during the look can show only in what it writes here.
 	js, err := readJobStateChecked(r.jobsDir, r.v.SessionID)
 	if err != nil {
 		return r.refuse(retaskStateUnknown, "the job state of session %s can't be used: %v", r.v.SessionID, err)
