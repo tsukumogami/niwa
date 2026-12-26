@@ -320,8 +320,7 @@ when that one isn't found and the unreadable one may be it. What happens then
 depends on whose act the dispatch is (see [Who is
 calling](#who-is-calling)). Another session's damaged record is an exception
 for a chat with no caller key at the workspace root, a Codex chat among them:
-the dispatch goes on, and the chat counts as one a dispatch may have started
-when the [permission mode](dispatch-permission-mode.md) is settled. Otherwise:
+the dispatch goes on. Otherwise:
 
 - An agent session's dispatch ends with an error that names the file, or the
   sessions folder when none of the records can be read. Nothing is created or
