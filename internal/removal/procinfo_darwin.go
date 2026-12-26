@@ -55,7 +55,7 @@ func (e *Env) ReadProcess(ctx context.Context, pid int) (ProcessInfo, error) {
 // readCwd runs lsof over the one process for its working directory.
 func (e *Env) readCwd(ctx context.Context, pid int) (string, error) {
 	if e == nil || e.Lsof == "" {
-		return "", fmt.Errorf("no lsof on the filtered PATH (%w)", exec.ErrNotFound)
+		return "", errNoLsof()
 	}
 	ctx, cancel := context.WithTimeout(ctx, listTimeout)
 	defer cancel()

@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -76,10 +77,10 @@ const sshCommand = "ssh -o BatchMode=yes -o ForwardAgent=no"
 
 // Env is what one pass resolves once and every external program the rule
 // runs is started from: the filtered PATH, the absolute paths of git, lsof,
-// claude and gh found on it, the home directory and the pass's scratch
-// directory. A verdict-only pass reads a unit's repositories for the scan and
-// for the rule at the same time, through one Env, so anything it caches has to
-// be safe for both at once.
+// claude and gh (lsof also from the place macOS ships it in), the home
+// directory and the pass's scratch directory. A verdict-only pass reads a
+// unit's repositories for the scan and for the rule at the same time, through
+// one Env, so anything it caches has to be safe for both at once.
 type Env struct {
 	// Root is the workspace root, with symlinks resolved.
 	Root string
@@ -88,7 +89,8 @@ type Env struct {
 	// PATH is the filtered PATH, already joined.
 	PATH string
 	// Git, Lsof, Claude and Gh are absolute paths, empty when the filtered
-	// PATH has no such program.
+	// PATH has no such program and, for Lsof, neither has the place macOS
+	// ships it in (findLsof).
 	Git, Lsof, Claude, Gh string
 	// Scratch is the pass's scratch directory; nil when it couldn't be made,
 	// and then nothing that needs it runs.
@@ -160,12 +162,12 @@ type EnvOption func(*Env)
 func WithFileRemotes() EnvOption { return func(e *Env) { e.allowFile = true } }
 
 // NewEnv resolves the pass's environment: the PATH filtered against root,
-// git, lsof, claude and gh on it, a fresh scratch directory under home, git's
-// version and the person's credential helpers. A scratch directory that
-// can't be made is recorded rather than returned as an error, so a unit that
-// never needs it can still be judged; with none, the version and
-// credential-helper reads don't run, since no network call can, and a
-// version that wasn't read counts as older than 2.45.
+// git, claude and gh on it, lsof as findLsof finds it, a fresh scratch
+// directory under home, git's version and the person's credential helpers. A
+// scratch directory that can't be made is recorded rather than returned as an
+// error, so a unit that never needs it can still be judged; with none, the
+// version and credential-helper reads don't run, since no network call can,
+// and a version that wasn't read counts as older than 2.45.
 func NewEnv(root, home, pathEnv string, opts ...EnvOption) *Env {
 	canonRoot := canonical(root)
 	dirs := filterPATH(pathEnv, canonRoot)
@@ -174,7 +176,7 @@ func NewEnv(root, home, pathEnv string, opts ...EnvOption) *Env {
 		Home:      home,
 		PATH:      strings.Join(dirs, string(os.PathListSeparator)),
 		Git:       lookIn(dirs, "git", canonRoot),
-		Lsof:      lookIn(dirs, "lsof", canonRoot),
+		Lsof:      findLsof(dirs, canonRoot),
 		Claude:    lookIn(dirs, "claude", canonRoot),
 		Gh:        lookIn(dirs, "gh", canonRoot),
 		allowFile: testhook.RemovalFileRemotes(),
@@ -339,6 +341,26 @@ func lookIn(dirs []string, name, root string) string {
 		return p
 	}
 	return ""
+}
+
+// systemLsofDir is the directory macOS ships lsof in, empty where the listing
+// doesn't need lsof. A variable so a test can put its own there.
+var systemLsofDir = func() string {
+	if runtime.GOOS == "darwin" {
+		return "/usr/sbin"
+	}
+	return ""
+}()
+
+// findLsof is lsof from dirs, the filtered PATH, or else from systemLsofDir,
+// held to the same rules. A niwa a hook or a timer starts can have a PATH
+// without /usr/sbin, and with no listing every session on the machine would
+// be kept.
+func findLsof(dirs []string, root string) string {
+	if p := lookIn(dirs, "lsof", root); p != "" {
+		return p
+	}
+	return lookIn(filterPATH(systemLsofDir, root), "lsof", root)
 }
 
 // repoDirs is where one git call runs: the git directory and work tree from

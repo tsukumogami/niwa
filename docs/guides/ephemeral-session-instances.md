@@ -2193,8 +2193,8 @@ Bash gets past it.
 - **Every directory niwa's filtered `PATH` searches, the programs found
   there and the files they link to, and git's libexec directory.** niwa
   starts `git`, `claude`, `gh` and, on macOS, `lsof` by the first match on that
-  `PATH`, and git in turn finds `ssh` and any `git-credential-*` helper
-  through it. git also runs programs from its libexec directory, the exec
+  `PATH` (when no `lsof` is there, the one in `/usr/sbin`), and git in turn
+  finds `ssh` and any `git-credential-*` helper through it. git also runs programs from its libexec directory, the exec
   path compiled into it, which usually isn't on `PATH`: `git-remote-https`
   and the other transport helpers the proof-remote calls use, and the
   credential helpers git ships. niwa starts a program by its path in the
