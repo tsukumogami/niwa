@@ -271,9 +271,10 @@ func (s *OverSeam) exec(caller context.Context, command string, timeout time.Dur
 }
 
 // overEnv is the over command's whole environment: PATH and HOME from
-// niwa's, NIWA_REMOVE_PATH and NIWA_SESSION_IDS, and each name the
-// workspace lists that is set in niwa's environment. NIWA_SESSION_IDS
-// carries only well-formed session ids, space-separated.
+// niwa's, NIWA_REMOVE_PATH, NIWA_SESSION_IDS and NIWA_VERSION, and each name
+// the workspace lists that is set in niwa's environment. NIWA_SESSION_IDS
+// carries only well-formed session ids, space-separated. NIWA_VERSION is this
+// niwa's own version, never a value from its environment.
 func overEnv(declared []string, path string, sessionIDs []string) []string {
 	var env []string
 	seen := map[string]bool{}
@@ -291,6 +292,7 @@ func overEnv(declared []string, path string, sessionIDs []string) []string {
 	}
 	add("NIWA_REMOVE_PATH", path)
 	add("NIWA_SESSION_IDS", strings.Join(ValidSessionIDs(sessionIDs), " "))
+	add("NIWA_VERSION", enginebase.Version())
 	for _, name := range declared {
 		if v, ok := enginebase.LookupChildEnv(name); ok {
 			add(name, v)

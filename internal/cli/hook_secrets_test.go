@@ -231,7 +231,7 @@ secrets = ["STORE_ACCESS_KEY", "STORE_SECRET_KEY"]`, namesOut))
 	if gate.Ask(filepath.Join(root, "test-ws-1"), nil) {
 		t.Fatalf("the failing command allowed the removal: %s", buf.String())
 	}
-	want := []string{"HOME", "NIWA_REMOVE_PATH", "NIWA_REMOVE_SESSIONS_ENDED", "NIWA_REMOVE_STEP", "NIWA_SESSION_IDS", "PATH", "STORE_ACCESS_KEY", "STORE_SECRET_KEY"}
+	want := []string{"HOME", "NIWA_REMOVE_PATH", "NIWA_REMOVE_SESSIONS_ENDED", "NIWA_REMOVE_STEP", "NIWA_SESSION_IDS", "NIWA_VERSION", "PATH", "STORE_ACCESS_KEY", "STORE_SECRET_KEY"}
 	if got := commandEnvNames(t, namesOut); !slices.Equal(got, want) {
 		t.Errorf("the command's environment held %v, want exactly %v", got, want)
 	}

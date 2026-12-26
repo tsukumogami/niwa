@@ -264,6 +264,7 @@ func TestOverSeam_FixedEnvironmentAndEmptyStdin(t *testing.T) {
 	stdinOut := filepath.Join(dir, "stdin.txt")
 	t.Setenv("LISTED_MARK", "listed-fake")
 	t.Setenv("UNRELATED_MARK", "unrelated-fake")
+	t.Setenv("NIWA_VERSION", "9.9.9") // niwa's own version replaces it
 	s := f.seam(fmt.Sprintf(`env > '%s'; pwd -P > '%s'; cat > '%s'; exit 1`, envOut, cwdOut, stdinOut))
 	s.Cfg.Env = []string{"LISTED_MARK", "UNSET_LISTED_MARK"}
 	other := "66666666-6666-6666-6666-666666666666"
@@ -286,6 +287,7 @@ func TestOverSeam_FixedEnvironmentAndEmptyStdin(t *testing.T) {
 		"HOME":             os.Getenv("HOME"),
 		"NIWA_REMOVE_PATH": f.inst,
 		"NIWA_SESSION_IDS": overSessionID + " " + other,
+		"NIWA_VERSION":     enginebase.Version(),
 		"LISTED_MARK":      "listed-fake",
 	}
 	for k, v := range want {

@@ -427,9 +427,12 @@ func (e *Env) heldInStore(ctx context.Context, t repoTarget, o callOpts, answers
 	}
 	// The ancestry store holds no trees, and merge-tree needs them, so the
 	// merge by content runs in a second store that holds each default
-	// branch's whole history and nothing else: the only history merge-tree
-	// reads besides the unit's own commits, which packInto brings in. It is
-	// fetched only now, when some commit is left that ancestry didn't hold,
+	// branch's whole history, and the unit's own commits once packInto has
+	// brought them in. A store filled from a mirror that was behind also has
+	// the mirror's own default branch, history the remote may have replaced
+	// since, so being in the store proves nothing: a commit is held only by
+	// merging into one of defaults, which the remote named in this pass. It is
+	// filled only now, when some commit is left that ancestry didn't hold,
 	// or is the pass's kept one, put back after this unit's use (shared.go).
 	wants := make([][]string, len(answers))
 	for i, a := range answers {
@@ -556,8 +559,9 @@ func (st *store) fetch(ctx context.Context, url string, wants []string) error {
 // it returns, so no later call can fetch a missing object on its own. A git
 // older than partialFetchVersion, or a url the config can't name, gets fetch
 // instead, and so does a remote that doesn't filter: git then sends every
-// object, as fetch would have.
-func (st *store) fetchCommits(ctx context.Context, url string, wants []string) error {
+// object, as fetch would have. extra are more arguments for the filtered
+// fetch: the commits a seeded store already holds.
+func (st *store) fetchCommits(ctx context.Context, url string, wants []string, extra ...string) error {
 	if len(wants) == 0 {
 		return nil
 	}
@@ -573,7 +577,7 @@ func (st *store) fetchCommits(ctx context.Context, url string, wants []string) e
 	if err := st.writeConfig(cfg, cfg); err != nil {
 		return fmt.Errorf("%w: %v", errStoreUnusable, err)
 	}
-	fetchErr := st.fetchWith(ctx, url, wants, "--filter=tree:0")
+	fetchErr := st.fetchWith(ctx, url, wants, append([]string{"--filter=tree:0"}, extra...)...)
 	if err := st.writeConfig(storeConfig, nil); err != nil {
 		return fmt.Errorf("%w: %v", errStoreUnusable, err)
 	}
@@ -895,44 +899,61 @@ func (st *store) exitOf(ctx context.Context, args ...string) (int, error) {
 // packed again; if the unit's object under that id isn't the real one, the
 // pack misses objects merge-tree needs, which fails and keeps.
 func (e *Env) packInto(ctx context.Context, st *store, t repoTarget, o callOpts, commits, defaults []string) error {
-	var in strings.Builder
-	for _, c := range commits {
-		in.WriteString(c + "\n")
-	}
+	revs := append([]string(nil), commits...)
 	for _, d := range defaults {
 		if e.unitHasCommit(ctx, t, o, d) {
-			in.WriteString("^" + d + "\n")
+			revs = append(revs, "^"+d)
 		}
 	}
+	return st.packFrom(ctx, t.Dirs, o, revs, "the unit's commits", false)
+}
+
+// packFrom packs the objects revs reach in the repository r and indexes that
+// pack into the store, under the store's size cap. what names the objects in
+// an error. commitsOnly leaves trees and blobs out, and marks the pack the way
+// a filtered fetch marks its own (--promisor). Without the mark a newer git
+// (seen with 2.56.1, not with 2.43) fails the next filtered fetch: it packs
+// again the commits here that the new ones build on, and aborts at their
+// missing trees. To git the mark also says that a remote can send what is
+// missing. That excuses nothing here: outside fetchCommits the store's config
+// names no such remote, so no call fetches, and walkAll fails at a missing
+// commit.
+func (st *store) packFrom(ctx context.Context, r repoDirs, o callOpts, revs []string, what string, commitsOnly bool) error {
 	ctx, stop := st.capped(ctx)
-	pack, err := e.gitCommand(ctx, t.Dirs, o, "pack-objects", "--revs", "--stdout", "-q")
+	packArgs := []string{"pack-objects", "--revs", "--stdout", "-q"}
+	indexArgs := []string{"index-pack", "--stdin"}
+	if commitsOnly {
+		packArgs = append(packArgs, "--filter=tree:0")
+		indexArgs = append(indexArgs, "--promisor")
+	}
+	pack, err := st.e.gitCommand(ctx, r, o, packArgs...)
 	if err != nil {
 		stop()
 		return err
 	}
-	index, err := st.storeCall(ctx, false, callOpts{}, "index-pack", "--stdin")
+	index, err := st.storeCall(ctx, false, callOpts{}, indexArgs...)
 	if err != nil {
 		stop()
 		return err
 	}
-	pack.Stdin = strings.NewReader(in.String())
-	r, w, err := os.Pipe()
+	pack.Stdin = strings.NewReader(strings.Join(revs, "\n") + "\n")
+	pr, pw, err := os.Pipe()
 	if err != nil {
 		stop()
 		return err
 	}
 	var packErr, indexErr bytes.Buffer
-	pack.Stdout, pack.Stderr = w, &packErr
-	index.Stdin, index.Stdout, index.Stderr = r, nil, &indexErr
+	pack.Stdout, pack.Stderr = pw, &packErr
+	index.Stdin, index.Stdout, index.Stderr = pr, nil, &indexErr
 	if err := index.Start(); err != nil {
-		r.Close()
-		w.Close()
+		pr.Close()
+		pw.Close()
 		stop()
 		return err
 	}
-	r.Close()
+	pr.Close()
 	startErr := pack.Start()
-	w.Close()
+	pw.Close()
 	var pErr error
 	if startErr == nil {
 		pErr = pack.Wait()
@@ -945,9 +966,11 @@ func (e *Env) packInto(ctx context.Context, st *store, t repoTarget, o callOpts,
 	case startErr != nil:
 		return startErr
 	case pErr != nil:
-		return fmt.Errorf("packing the unit's commits: %s", firstNonEmpty(lastLine(packErr.String()), pErr.Error()))
+		msg := fmt.Sprintf("packing %s: %s", what, firstNonEmpty(lastLine(packErr.String()), pErr.Error()))
+		return &callError{msg: msg, exit: pErr, stderr: packErr.String()}
 	case iErr != nil:
-		return fmt.Errorf("indexing the unit's commits: %s", firstNonEmpty(lastLine(indexErr.String()), iErr.Error()))
+		msg := fmt.Sprintf("indexing %s: %s", what, firstNonEmpty(lastLine(indexErr.String()), iErr.Error()))
+		return &callError{msg: msg, exit: iErr, stderr: indexErr.String()}
 	}
 	return nil
 }
