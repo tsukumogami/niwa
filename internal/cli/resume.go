@@ -983,6 +983,12 @@ func runResume(cmd *cobra.Command, args []string) error {
 		}
 	}
 
+	// The watcher drops a session's marker once it has recorded the session
+	// gone, so it is handed the session again. Nothing here can fail the
+	// resume: what goes wrong is one line on stderr.
+	watchResumedSession(stderr, home, spec,
+		observerMarker(sessionID, rec.DispatchID, root, instancePath, time.Now()), recordedID)
+
 	// The session is running again because somebody asked for it, so a niwa
 	// stop of it is over. A resume with no prompt leaves nothing else that
 	// says so: it adds no turn and no ledger entry. The note is under the
