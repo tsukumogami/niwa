@@ -324,8 +324,9 @@ func passDecisions(t *testing.T, f *modeFixture, now time.Time, row runner.Row) 
 }
 
 // passDecisionsFor is passDecisions over f's session watched by m, whose ids
-// the caller gives.
-func passDecisionsFor(t *testing.T, f *modeFixture, now time.Time, m observe.Marker, row runner.Row) []observe.DecisionLine {
+// the caller gives. The same observer runs one more pass at each time in later,
+// and the lines are those of all its passes.
+func passDecisionsFor(t *testing.T, f *modeFixture, now time.Time, m observe.Marker, row runner.Row, later ...time.Time) []observe.DecisionLine {
 	t.Helper()
 	home := enginebase.HomeDir()
 	m.DispatchID, m.WorkspaceRoot, m.Instance, m.DispatchedAt = modeTestDispatch, f.root, filepath.Join(f.root, "inst-mode"), now.Add(-3*time.Hour)
@@ -348,7 +349,8 @@ func passDecisionsFor(t *testing.T, f *modeFixture, now time.Time, m observe.Mar
 	// records this fixture has none of.
 	cfg := observerConfig(home, "", io.Discard)
 	cfg.Reader = listingRunner{runner.Listing{Rows: []runner.Row{row}}}
-	cfg.Now = func() time.Time { return now }
+	clock := now
+	cfg.Now = func() time.Time { return clock }
 	cfg.DaemonLog = daemon
 	cfg.Trees = func(_ context.Context, queries []observe.TreeQuery) map[string]observe.TreeReading {
 		out := map[string]observe.TreeReading{}
@@ -363,8 +365,11 @@ func passDecisionsFor(t *testing.T, f *modeFixture, now time.Time, m observe.Mar
 	cfg.PromptOwner = func(observe.Marker) observe.PromptOwner { return observe.PromptOwnerNone }
 	cfg.FillIn = nil
 	cfg.Unstick = nil
-	if err := observe.NewWatcher(cfg, "v").Pass(context.Background()); err != nil {
-		t.Fatal(err)
+	w := observe.NewWatcher(cfg, "v")
+	for _, clock = range append([]time.Time{now}, later...) {
+		if err := w.Pass(context.Background()); err != nil {
+			t.Fatal(err)
+		}
 	}
 
 	entries, err := observe.ReadLog(home, observe.LogFilter{})

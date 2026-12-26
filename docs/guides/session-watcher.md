@@ -891,8 +891,8 @@ was set back.
 An owed wake has a limit too. When niwa reads the wrong running id, and the
 transcript under that id doesn't end on the turn the stop recorded, the wake is
 dropped although nothing happened in the session. Where the 30 minutes run, the
-wrong read has to last longer than they do. A session's first move starts no such
-wait, so there the next try to send the wake is enough.
+wrong read has to last longer than they do. A session's first move under the
+runner starts no such wait, so there the next try to send the wake is enough.
 
 **Acting on a continued session.** An armed host stops and wakes a continued
 session as any other. It finds the session's launch record, hold and mode under

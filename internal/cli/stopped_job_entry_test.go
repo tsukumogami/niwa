@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"slices"
+	"reflect"
 	"testing"
 	"time"
 
@@ -118,7 +118,9 @@ func TestAUsageLimitStopNeedsAReadableJobEntry(t *testing.T) {
 // A session Claude Code resumed by itself is watched and listed under its new
 // id, while niwa's records and its job entry keep the first one. Its stop is
 // decided on that entry, whether the pass that sees it stopped moves it or an
-// earlier one did, and only when the entry ties the two ids together.
+// earlier one did, and only when the entry ties the two ids together. Where it
+// just left an id whose transcript isn't read any more, it is left alone for
+// 30 minutes first, and decided as the others are from then on.
 func TestAStopUnderANewIDIsDecidedOnTheFirstIDsEntry(t *testing.T) {
 	const thirdID = "eeeeeeee-1111-4222-8333-444444444444"
 	now := time.Now().UTC().Truncate(time.Second)
@@ -133,7 +135,10 @@ func TestAStopUnderANewIDIsDecidedOnTheFirstIDsEntry(t *testing.T) {
 		// under, the second one when empty.
 		running string
 		set     func(t *testing.T, f *modeFixture, entry func(folder, sessionID, resumed, dir, fields string))
-		want    []any
+		// leftID is set where the first pass finds that the session left an
+		// id: want is then what the pass decides once the wait is over.
+		leftID bool
+		want   []any
 	}{
 		"nothing asked, moved by this pass": {marker: unmoved, want: due},
 		"nothing asked, moved before":       {marker: moved, want: due},
@@ -221,7 +226,8 @@ func TestAStopUnderANewIDIsDecidedOnTheFirstIDsEntry(t *testing.T) {
 			set: func(_ *testing.T, _ *modeFixture, entry func(folder, sessionID, resumed, dir, fields string)) {
 				entry(first, modeTestSession, thirdID, "inst-mode", "")
 			},
-			want: due,
+			leftID: true,
+			want:   due,
 		},
 		// niwa resume moves niwa's records to the new id. What Claude Code
 		// writes into the fresh entry after it is assumed, not measured.
@@ -243,7 +249,8 @@ func TestAStopUnderANewIDIsDecidedOnTheFirstIDsEntry(t *testing.T) {
 				removeJob(t, f, first)
 				entry(resumeOtherID[:8], resumeOtherID, "", "inst-mode", "")
 			},
-			want: due,
+			leftID: true,
+			want:   due,
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -268,9 +275,23 @@ func TestAStopUnderANewIDIsDecidedOnTheFirstIDsEntry(t *testing.T) {
 			}
 			writeUsageLimit(t, f, running, now)
 
-			got := passDecisionsFor(t, f, now, tc.marker, runner.Row{ID: first, SessionID: running, State: "failed"})
-			if len(got) != 1 || got[0].Session != running || !slices.Equal([]any{got[0].Cause, got[0].Decision, got[0].Reason}, tc.want) {
-				t.Fatalf("decision lines = %+v; want one for %s, %v", got, running, tc.want)
+			over := now.Add(observe.PersonWindow)
+			want := [][]any{append([]any{running, now}, tc.want...)}
+			if tc.leftID {
+				want = [][]any{
+					{running, now, observe.CauseUsageLimit, observe.DecisionLeave, observe.WhyUnattributedActive},
+					append([]any{running, over}, tc.want...),
+				}
+			}
+			// A decision is written again only when it changes, so the pass a
+			// second before the wait is over adds no line.
+			lines := passDecisionsFor(t, f, now, tc.marker, runner.Row{ID: first, SessionID: running, State: "failed"}, over.Add(-time.Second), over)
+			var got [][]any
+			for _, l := range lines {
+				got = append(got, []any{l.Session, l.T, l.Cause, l.Decision, l.Reason})
+			}
+			if !reflect.DeepEqual(got, want) {
+				t.Fatalf("decisions = %v; want %v", got, want)
 			}
 		})
 	}
