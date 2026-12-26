@@ -414,6 +414,11 @@ func (a *PassActor) removeMarkedSessions(f *JobDirFinisher, chosen []ClaudeSessi
 			removed, ran, answer, remedy = removed+1, true, kept.Answer, strings.TrimSuffix(VetRemedy(err), ".")
 		case errors.As(err, &left):
 			removed, ran, answer = removed+1, true, clidoc.AnswerCouldNotCheck
+		case removal.VetInUse(err):
+			// claude rm never ran, and a process found in the job directory
+			// holds the session: only one that couldn't be looked for is a
+			// check that couldn't run.
+			answer = VetAnswer(err)
 		default:
 			ran, answer = ran || !ClaudeRmNeverRan(err), clidoc.AnswerCouldNotCheck
 		}

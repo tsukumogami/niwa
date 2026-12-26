@@ -437,6 +437,15 @@ func runDestroyInstance(cmd *cobra.Command, instanceDir, workspaceRoot, landingP
 		if vetErr = removalpass.VetBeforeRemoval(ctx, cc, sessions); vetErr == nil {
 			left, vetErr = destroyLeftSessions(ctx, finisher, []string{instanceDir}, listSessions)
 		}
+		if force && errors.Is(vetErr, errSessionStoreUnread) {
+			// --force goes on, as it does past the same failure in the
+			// preflight. Such a directory stays while the records can't be
+			// read, so a process that uses it loses nothing in it. One found
+			// later, once they can be read again, is looked at for processes
+			// then, but it was never judged, so its work isn't waived.
+			fmt.Fprintf(cmd.ErrOrStderr(), "niwa: whether a session of %s left a job directory behind is unknown: %v; --force goes on without that check and without looking for processes that use such a directory\n", filepath.Base(instanceDir), vetErr)
+			vetErr, finisher.Waive = nil, false
+		}
 		if vetErr == nil {
 			jobs, vetErr = vettedJobDirs(cc, slices.Concat(sessions, left[filepath.Clean(instanceDir)]))
 		}
@@ -462,7 +471,7 @@ func runDestroyInstance(cmd *cobra.Command, instanceDir, workspaceRoot, landingP
 	// removal step, with the instance and every session in place. --force
 	// doesn't skip it: what it guards lies outside the instance.
 	if vetErr != nil {
-		return removalpass.WithAnswer(destroyVetRefusal(vetErr), removalpass.VetAnswer(vetErr))
+		return destroyVetRefusal(vetErr)
 	}
 
 	// The flip to removing, after the last judgment and the hooks that can
@@ -1122,7 +1131,7 @@ func runDestroyWorkspace(cmd *cobra.Command, workspaceRoot, confirm string) (ret
 	// A job directory that failed its vet, in any instance, stops the whole
 	// destroy before the first removal step, with nothing removed.
 	if vetErr != nil {
-		return removalpass.WithAnswer(destroyVetRefusal(vetErr), removalpass.VetAnswer(vetErr))
+		return destroyVetRefusal(vetErr)
 	}
 
 	// The worktrees, before the sessions, as an unforced single-instance

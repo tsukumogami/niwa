@@ -2,9 +2,12 @@ package removal
 
 import (
 	"context"
+	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -201,6 +204,232 @@ func TestNewEnvResolvesProgramsFromTheFilteredPATH(t *testing.T) {
 	}
 	if e.PATH != bin {
 		t.Fatalf("PATH = %q, want %q", e.PATH, bin)
+	}
+}
+
+// lsofEnvs builds an Env each way niwa builds one that lists processes.
+func lsofEnvs(t *testing.T, root, home, pathEnv string) map[string]*Env {
+	t.Helper()
+	full := NewEnv(root, home, pathEnv)
+	t.Cleanup(full.Close)
+	return map[string]*Env{"NewEnv": full, "NewProcessEnv": NewProcessEnv(pathEnv, root)}
+}
+
+// lsofDirs makes a workspace root, a home and a directory for each name in
+// names, and returns the path of any of them.
+func lsofDirs(t *testing.T, names ...string) func(string) string {
+	t.Helper()
+	base, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	at := func(name string) string { return filepath.Join(base, name) }
+	for _, name := range append([]string{"ws", "home"}, names...) {
+		if err := os.MkdirAll(at(name), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return at
+}
+
+// setSystemLsofDir makes dir the place lsof is looked for after the PATH.
+func setSystemLsofDir(t *testing.T, dir string) {
+	t.Helper()
+	old := systemLsofDir
+	systemLsofDir = dir
+	t.Cleanup(func() { systemLsofDir = old })
+}
+
+func writeLsof(t *testing.T, dir string) string {
+	t.Helper()
+	p := filepath.Join(dir, "lsof")
+	if err := os.WriteFile(p, []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+// A niwa started with a short PATH, as from a hook or a timer, still finds the
+// system's lsof. One on the PATH comes first, and the fixed place doesn't join
+// the PATH the pass's programs run with.
+func TestLsofIsFoundAtItsFixedPlaceWithAShortPATH(t *testing.T) {
+	at := lsofDirs(t, "bin", "system")
+	fixed := writeLsof(t, at("system"))
+	setSystemLsofDir(t, at("system"))
+
+	for name, e := range lsofEnvs(t, at("ws"), at("home"), at("bin")) {
+		if e.Lsof != fixed {
+			t.Errorf("%s with no lsof on the PATH: Lsof = %q, want %q", name, e.Lsof, fixed)
+		}
+		if e.PATH != at("bin") {
+			t.Errorf("%s: PATH = %q, want %q", name, e.PATH, at("bin"))
+		}
+	}
+
+	onPath := writeLsof(t, at("bin"))
+	for name, e := range lsofEnvs(t, at("ws"), at("home"), at("bin")) {
+		if e.Lsof != onPath {
+			t.Errorf("%s with an lsof on the PATH: Lsof = %q, want %q", name, e.Lsof, onPath)
+		}
+	}
+}
+
+// With no lsof on the PATH or at its fixed place nothing is found, and where
+// lsof is the reader the listing fails and says where it was looked for.
+func TestLsofInNeitherPlaceGivesNoListing(t *testing.T) {
+	at := lsofDirs(t, "bin", "system")
+	setSystemLsofDir(t, at("system"))
+
+	for name, e := range lsofEnvs(t, at("ws"), at("home"), at("bin")) {
+		if e.Lsof != "" {
+			t.Errorf("%s: Lsof = %q, want none", name, e.Lsof)
+		}
+		if runtime.GOOS != "darwin" {
+			continue
+		}
+		l := e.ListProcesses(context.Background())
+		if l == nil || l.Err == nil {
+			t.Fatalf("%s: a listing with no lsof decided something: %+v", name, l)
+		}
+		if !errors.Is(l.Err, exec.ErrNotFound) || !strings.Contains(l.Err.Error(), at("system")) {
+			t.Errorf("%s: the listing failed with %q, want a missing program and %s named", name, l.Err, at("system"))
+		}
+	}
+}
+
+// The fixed place is held to the PATH's own rules: niwa starts no program from
+// a directory anyone can write.
+func TestLsofIsNotTakenFromAFixedPlaceAnyoneCanWrite(t *testing.T) {
+	at := lsofDirs(t, "bin", "system")
+	writeLsof(t, at("system"))
+	if err := os.Chmod(at("system"), 0o777); err != nil {
+		t.Fatal(err)
+	}
+	setSystemLsofDir(t, at("system"))
+	for name, e := range lsofEnvs(t, at("ws"), at("home"), at("bin")) {
+		if e.Lsof != "" {
+			t.Errorf("%s: Lsof = %q, from a directory anyone can write", name, e.Lsof)
+		}
+	}
+}
+
+// claudeEnvs builds an Env each way niwa builds one that calls claude.
+func claudeEnvs(t *testing.T, root, home, pathEnv string) map[string]*Env {
+	t.Helper()
+	full, only := NewEnv(root, home, pathEnv), NewClaudeEnv(root, home, pathEnv)
+	t.Cleanup(full.Close)
+	t.Cleanup(only.Close)
+	return map[string]*Env{"NewEnv": full, "NewClaudeEnv": only}
+}
+
+// writeClaude puts a claude in dir, making dir first.
+func writeClaude(t *testing.T, dir string) string {
+	t.Helper()
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	p := filepath.Join(dir, "claude")
+	if err := os.WriteFile(p, []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+// A niwa started with a short PATH still finds the claude its installer put in
+// ~/.local/bin. One on the PATH comes first, and the fixed place doesn't join
+// the PATH the pass's programs run with.
+func TestClaudeIsFoundAtItsFixedPlaceWithAShortPATH(t *testing.T) {
+	at := lsofDirs(t, "bin")
+	fixed := writeClaude(t, at("home/.local/bin"))
+	for name, e := range claudeEnvs(t, at("ws"), at("home"), at("bin")) {
+		if e.Claude != fixed {
+			t.Errorf("%s with no claude on the PATH: Claude = %q, want %q", name, e.Claude, fixed)
+		}
+		if e.PATH != at("bin") {
+			t.Errorf("%s: PATH = %q, want %q", name, e.PATH, at("bin"))
+		}
+	}
+
+	onPath := writeClaude(t, at("bin"))
+	for name, e := range claudeEnvs(t, at("ws"), at("home"), at("bin")) {
+		if e.Claude != onPath {
+			t.Errorf("%s with a claude on the PATH: Claude = %q, want %q", name, e.Claude, onPath)
+		}
+	}
+}
+
+// The fixed place is under the home the Env is built with. The process's own
+// home, which may hold a claude that works, is never looked in: a run with a
+// throwaway home would start the real one.
+func TestClaudeIsNeverTakenFromAnotherHome(t *testing.T) {
+	at := lsofDirs(t, "bin", "own")
+	writeClaude(t, at("own/.local/bin"))
+	t.Setenv("HOME", at("own"))
+	for _, home := range []string{at("home"), ""} {
+		for name, e := range claudeEnvs(t, at("ws"), home, at("bin")) {
+			if e.Claude != "" {
+				t.Errorf("%s with home %q: Claude = %q, want none", name, home, e.Claude)
+			}
+		}
+	}
+}
+
+// With no claude in either place a call is refused, and the refusal names both.
+func TestClaudeInNeitherPlaceRefusesTheCall(t *testing.T) {
+	at := lsofDirs(t, "bin")
+	for name, e := range claudeEnvs(t, at("ws"), at("home"), at("bin")) {
+		_, err := e.ClaudeCommand(context.Background(), "agents")
+		if err == nil {
+			t.Fatalf("%s: a call with no claude was built", name)
+		}
+		for _, want := range []string{"filtered PATH", at("home/.local/bin")} {
+			if !strings.Contains(err.Error(), want) {
+				t.Errorf("%s: the refusal %q doesn't name %q", name, err, want)
+			}
+		}
+	}
+}
+
+// The fixed place is held to the PATH's own rules: niwa starts no claude from a
+// directory anyone can write, nor one that is in the workspace.
+func TestClaudeIsNotTakenFromAFixedPlaceThePATHWouldRefuse(t *testing.T) {
+	at := lsofDirs(t, "bin")
+	writeClaude(t, at("home/.local/bin"))
+	if err := os.Chmod(at("home/.local/bin"), 0o777); err != nil {
+		t.Fatal(err)
+	}
+	for name, e := range claudeEnvs(t, at("ws"), at("home"), at("bin")) {
+		if e.Claude != "" {
+			t.Errorf("%s: Claude = %q, from a directory anyone can write", name, e.Claude)
+		}
+	}
+
+	at = lsofDirs(t, "bin", "home/.local/bin")
+	if err := os.Symlink(writeClaude(t, at("ws/tools")), at("home/.local/bin/claude")); err != nil {
+		t.Fatal(err)
+	}
+	for name, e := range claudeEnvs(t, at("ws"), at("home"), at("bin")) {
+		if e.Claude != "" {
+			t.Errorf("%s: Claude = %q, a link into the workspace", name, e.Claude)
+		}
+	}
+}
+
+// On a Mac a niwa whose PATH leaves out /usr/sbin takes a real listing.
+func TestAShortPATHStillListsProcessesOnDarwin(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("lsof is the reader only on darwin")
+	}
+	at := lsofDirs(t, "work")
+	child := sleeper(t, at("work"))
+	for name, e := range lsofEnvs(t, at("ws"), at("home"), "/usr/local/bin:/usr/bin:/bin") {
+		l := e.ListProcesses(context.Background())
+		if l.Err != nil {
+			t.Fatalf("%s: %v", name, l.Err)
+		}
+		if in := l.CwdWithin(at("work")); len(in) != 1 || in[0].PID != child.Process.Pid {
+			t.Errorf("%s: processes in the child's directory: %+v, want the child %d", name, in, child.Process.Pid)
+		}
 	}
 }
 
