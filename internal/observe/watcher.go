@@ -158,11 +158,13 @@ type Config struct {
 	FillInTimeout time.Duration
 	// Facts reads a session's facts (its mode, wait record and last person
 	// activity) from the session-facts document as of now, the pass's time,
-	// for a session a pass classes as standing on a dialog and for one it
-	// owes a wake. A stopped or stalled session is read with it only when
-	// BringBackFacts is nil. Package cli supplies it, since those records
-	// aren't the watcher's to read. Nil reads every fact as unreadable, so
-	// every decision made from it is cant-tell.
+	// and adds to the activity what the document doesn't carry: an entry
+	// that may be a person's, and an id the session left (Marker.IDLeftAt).
+	// It is asked for a session a pass classes as standing on a dialog and
+	// for one it owes a wake. A stopped or stalled session is read with it
+	// only when BringBackFacts is nil. Package cli supplies it, since those
+	// records aren't the watcher's to read. Nil reads every fact as
+	// unreadable, so every decision made from it is cant-tell.
 	Facts func(m Marker, now time.Time) SessionFacts
 	// BringBackFacts is Facts for the decision about a stopped or stalled
 	// session. Package cli's gives the same facts by the same rule as its

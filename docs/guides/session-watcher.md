@@ -879,6 +879,12 @@ gone, a new one may name none of the earlier ids: `niwa resume` can bring the
 session back under the id niwa's records name, or a watcher's start fills the
 marker in, and nothing says that the session last ran under another id.
 
+The wait has two limits of its own. Each return to the id niwa's records name
+starts the 30 minutes again, so a session whose id keeps switching, and that
+returns to it at least every half hour, isn't acted on. And when the clock is
+set back after the time was written, the wait ends later by as much as the clock
+was set back.
+
 **Acting on a continued session.** An armed host stops and wakes a continued
 session as any other. It finds the session's launch record, hold and mode under
 the recorded id, stops it by its short id, and sends the wake to the running id.
@@ -2592,8 +2598,9 @@ kinds hold nothing:
   first prompt comes from whatever started the session, and says nothing about
   a person being there later. niwa reads the transcript the session writes now,
   so when a session goes on in a new one, a command a person typed first there
-  is missed too. Only the command is left out: a person's first message after it
-  counts as usual;
+  is missed too. The session watcher does count that one, for a session that
+  goes on under a second id. Only the command is left out: a person's first
+  message after it counts as usual;
 - the first command, or compaction not known to be automatic, within 30 seconds
   after a prompt niwa sent, when no turn in the transcript may be that prompt. A
   turn with a person's label in those 30 seconds always may, since niwa's

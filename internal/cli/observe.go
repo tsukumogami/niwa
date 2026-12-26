@@ -604,9 +604,10 @@ var observeArmedBy = func() (observe.ArmedBy, error) {
 
 // observerFacts reads the facts of a watched session from its
 // niwa.session.facts/v1 document, the one niwa sessions prints, built from
-// the marker's workspace the same way, as of now, the pass's time. It takes
-// no lock and writes nothing. A session the workspace's records don't
-// resolve as a dispatched session reads every fact as unreadable.
+// the marker's workspace the same way, as of now, the pass's time, with the
+// activity that document doesn't carry (observedFacts). It takes no lock and
+// writes nothing. A session the workspace's records don't resolve as a
+// dispatched session reads every fact as unreadable.
 //
 // These are the facts a dialog is decided on, and a wake still owed to a
 // session a dialog's act stopped, in the pass and again right before an act.
