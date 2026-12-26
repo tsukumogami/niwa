@@ -52,6 +52,18 @@ var recordDamage = []struct {
 	}},
 }
 
+// unopenableRecord puts a record at path that fails to read for every user,
+// root included: a link to a folder. The link stays inside .niwa, so niwa
+// follows it and the record counts as a damaged one.
+func unopenableRecord(t *testing.T, path string) {
+	t.Helper()
+	folder := filepath.Join(filepath.Dir(filepath.Dir(path)), "a-folder")
+	if err := os.MkdirAll(folder, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	linkAt(t, filepath.Join("..", "a-folder"), path)
+}
+
 // forEachDamage runs test once per kind of damage, with a function that
 // damages the record of a session in the workspace at root.
 func forEachDamage(t *testing.T, test func(t *testing.T, damage func(root, sessionID string))) {
@@ -434,9 +446,7 @@ func TestDamagedRecord_ForcedResetAsksBeforeTheRefresh(t *testing.T) {
 	if err := os.Remove(record); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Symlink(t.TempDir(), record); err != nil {
-		t.Fatal(err)
-	}
+	unopenableRecord(t, record)
 	refresh := reconcileConfigFunc
 	t.Cleanup(func() { reconcileConfigFunc = refresh })
 	refreshes := 0
@@ -449,6 +459,30 @@ func TestDamagedRecord_ForcedResetAsksBeforeTheRefresh(t *testing.T) {
 	// The reset of free refreshed, which shows the refresh was in reach.
 	if refreshes != 1 {
 		t.Errorf("the config was refreshed %d times, want once, by the reset of free alone", refreshes)
+	}
+}
+
+// A session record that is a link out of .niwa stops a forced reset of every
+// instance, also of one the record has nothing to do with, and the refusal
+// says what to do.
+func TestLinkedRecord_ForcedResetRefusesForEveryInstance(t *testing.T) {
+	f := newResetStop(t)
+	mapNamedSession(t, f.root, otherMappedID, filepath.Join(f.root, "free"), "two")
+	linkedRecord(t, f.root, ownerSID)
+	for _, name := range []string{"held", "free"} {
+		err, stderr := runResetCheckNamed(t, name)
+		if err == nil || errors.Is(err, errResetSeam) {
+			t.Fatalf("a forced reset of %s went ahead (%v)\nstderr:\n%s", name, err, stderr)
+		}
+		for _, want := range []string{"nothing was reset", ownerSID + ".json", "replace the link with a copy of what it points to, then run the command again"} {
+			if !strings.Contains(err.Error(), want) {
+				t.Errorf("the refusal for %s doesn't say %q: %v", name, want, err)
+			}
+		}
+	}
+	assertInstancesExist(t, f.root, "held", "free")
+	if len(f.log) != 0 {
+		t.Errorf("the refused resets ran %q", f.log)
 	}
 }
 

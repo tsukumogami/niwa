@@ -94,6 +94,112 @@ func TestCleanupRule_NothingHeldLetsTheUnitGo(t *testing.T) {
 	}
 }
 
+// With a file in the place of the sessions folder, only the command that made
+// the instance in the same run takes it back. Every other caller keeps it.
+func TestCleanupRule_DamagedStore(t *testing.T) {
+	for name, tc := range map[string]struct{ justCreated, locked bool }{
+		"the caller made the instance":                   {justCreated: true},
+		"the caller made the instance, the lock is held": {justCreated: true, locked: true},
+		"another caller":                                 {},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f, justCreated := newRBFixture(t), tc.justCreated
+			breakSessionStore(t, f.root)
+			if tc.locked {
+				// As a refresh holds it while it fetches, with the folder in place.
+				holdSnapshotLock(t, f.root)
+			}
+			var out bytes.Buffer
+			kept := keptByRule(&out, f.root, rollbackUnit{InstancePath: f.inst, Liveness: removal.LivenessGone, JustCreated: justCreated})
+			if kept == justCreated {
+				t.Errorf("kept = %v, want %v:\n%s", kept, !justCreated, out.String())
+			}
+			if !justCreated && !strings.Contains(out.String(), "its sessions' facts could not be read") {
+				t.Errorf("the line doesn't say why:\n%s", out.String())
+			}
+		})
+	}
+}
+
+// holdSnapshotLock holds the snapshot lock of root's .niwa until the test ends.
+func holdSnapshotLock(t *testing.T, root string) {
+	t.Helper()
+	release, err := config.AcquireSnapshotLock(filepath.Join(root, config.ConfigDir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(release)
+}
+
+// A configuration folder that is missing or being replaced, and a link niwa
+// doesn't follow, keep the instance for the command that made it too. Each
+// begins after the rule has read the workspace's configuration.
+func TestCleanupRule_StoreUnreadKeepsAJustCreatedInstance(t *testing.T) {
+	for name, begin := range map[string]func(t *testing.T, f rbFixture) func(){
+		"the folder is missing": func(t *testing.T, f rbFixture) func() {
+			return func() {
+				if err := os.Rename(filepath.Join(f.root, config.ConfigDir), filepath.Join(t.TempDir(), "away")); err != nil {
+					t.Error(err)
+				}
+			}
+		},
+		"the folder is being replaced": func(t *testing.T, f rbFixture) func() {
+			return newHeldRefresh(t, f.root, false).begin
+		},
+		"the folder is moved and the lock isn't free in time": func(t *testing.T, f rbFixture) func() {
+			holdSnapshotLock(t, f.root)
+			return func() {
+				dir := filepath.Join(f.root, config.ConfigDir)
+				if err := os.Rename(dir, dir+config.PrevSuffix); err != nil {
+					t.Error(err)
+				}
+			}
+		},
+		"an unfinished folder is in place and the lock isn't free in time": func(t *testing.T, f rbFixture) func() {
+			holdSnapshotLock(t, f.root)
+			return func() {
+				dir := filepath.Join(f.root, config.ConfigDir)
+				if err := os.Rename(dir, dir+config.PrevSuffix); err != nil {
+					t.Error(err)
+				}
+				// No configuration file, and a file where the sessions folder goes.
+				if err := os.Mkdir(dir, 0o755); err != nil {
+					t.Error(err)
+				}
+				if err := os.WriteFile(filepath.Join(dir, "sessions"), nil, 0o600); err != nil {
+					t.Error(err)
+				}
+			}
+		},
+		"a record is a link": func(t *testing.T, f rbFixture) func() {
+			f.mapDispatched(t, rbSessionA)
+			return func() { linkedRecord(t, f.root, rbSessionA) }
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newRBFixture(t)
+			change := begin(t, f)
+			prev, begun := passHomeDir, false
+			t.Cleanup(func() { passHomeDir = prev })
+			passHomeDir = func() (string, error) {
+				if !begun {
+					begun = true
+					change()
+				}
+				return prev()
+			}
+			var out bytes.Buffer
+			kept := keptByRule(&out, f.root, rollbackUnit{InstancePath: f.inst, Liveness: removal.LivenessGone, JustCreated: true})
+			if !begun {
+				t.Fatal("the change never began")
+			}
+			if !kept || !strings.Contains(out.String(), "its sessions' facts could not be read") {
+				t.Errorf("kept = %v, want it kept for its sessions:\n%s", kept, out.String())
+			}
+		})
+	}
+}
+
 func TestCleanupRule_KeepsForADispatchedSessionsWaitRecord(t *testing.T) {
 	f := newRBFixture(t)
 	f.mapDispatched(t, rbSessionA)
