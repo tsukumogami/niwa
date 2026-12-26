@@ -740,7 +740,7 @@ func vouch(ctx context.Context, h liveHome, dir, tip string, cfg scanConfig) vou
 	if cfg.forge == nil {
 		return unknown("pushed to %s, but no GitHub client was available to check whether its PR merged", label)
 	}
-	// The bound is the context's cause in a reason's words, for ranOut.
+	// The cause carries the bound in the words ranOut puts in the reason.
 	lctx, cancel := context.WithTimeoutCause(ctx, cfg.networkTimeout, fmt.Errorf("timed out after %s", cfg.networkTimeout))
 	defer cancel()
 	pr, err := cfg.forge.HeadPR(lctx, owner, repo, h.branch)
@@ -805,7 +805,9 @@ func vouchForkOpen(h liveHome, dir, tip, label string, pr HeadPR, cfg scanConfig
 // whyNoHome explains a tip that no live remote branch holds. final is true
 // for a verdict that is complete as returned: a tip niwa couldn't place
 // because a remote couldn't be read, which says what couldn't be checked and
-// counts no commits.
+// counts no commits. judgeTip takes "<unlanded> not on <where>" off the front
+// of a reason and rewrites "holds them" when nothing could be compared, so a
+// change to either phrase here has to be made there too.
 func whyNoHome(cfg scanConfig, dir, tip, branch, upstream string, remotes []*remoteInfo, unlanded, where string) (kind LossKind, reason string, final bool) {
 	base := fmt.Sprintf("%s not on %s", unlanded, where)
 

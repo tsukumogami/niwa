@@ -247,9 +247,11 @@ func (r UnitRead) CutOffReason() string {
 	return ""
 }
 
-// FetchCutOff reports whether a reason CutOffReason gave names a fetch from
-// the remote. Only a fetch gets shorter when the workspace's mirrors are up to
-// date: a listing of refs and a walk of files read nothing from one.
+// FetchCutOff reports whether a reason CutOffReason gave names the removal
+// check's own fetch of a clone's history or default branch. Only a fetch gets
+// shorter when the workspace's mirrors are up to date: a listing of refs and a
+// walk of files read nothing from one. The scan's "fetching from <remote>"
+// isn't matched, and its line does without the advice.
 func FetchCutOff(reason string) bool {
 	return strings.Contains(reason, fetchingHistory) || strings.Contains(reason, fetchingDefault)
 }
