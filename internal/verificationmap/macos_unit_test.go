@@ -6,6 +6,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 )
 
@@ -91,9 +92,11 @@ func checkMacOSUnitJobs(workflow string) error {
 
 // standInGo stands in for go in the macOS unit step. FAKE holds what a case
 // sets: package-exit and cli-exit, the status of a go test run, list-exit, that
-// of the test list, and tests, the tests that list holds. In the folder "slow",
+// of the test list, and tests, the tests that list holds. With kill-package, the
+// package's run kills the subshell that would write its status. In the folder "slow",
 // a run named there takes a second, so the other ends first; with "together",
-// each run waits for the other to start. $FAKE/runs gets a line for each run.
+// each run waits for the other to start. beside, when a case has it, is the text
+// of macos-beside-packages.txt. $FAKE/runs gets a line for each run.
 const standInGo = `#!/bin/sh
 cli=example.com/niwa/internal/cli
 status() { cat "$FAKE/$1-exit" 2>/dev/null || echo 0; }
@@ -178,8 +181,13 @@ func runMacOSUnitStep(t *testing.T, index string, fake map[string]string) (out s
 	}
 
 	tree, bin, temp, fakeDir := t.TempDir(), t.TempDir(), t.TempDir(), t.TempDir()
+	// The cases run in parallel. No process may start while a script is open for
+	// writing: it would hold the script open, and running that would fail with
+	// "text file busy".
 	write := func(path, text string) {
 		t.Helper()
+		syscall.ForkLock.RLock()
+		defer syscall.ForkLock.RUnlock()
 		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 			t.Fatal(err)
 		}
@@ -200,6 +208,9 @@ func runMacOSUnitStep(t *testing.T, index string, fake map[string]string) (out s
 	write(filepath.Join(fakeDir, "tests"), "TestD\nTestB\nTestA\nTestC\n")
 	for name, text := range fake {
 		write(filepath.Join(fakeDir, name), text)
+	}
+	if text, given := fake["beside"]; given {
+		write(filepath.Join(ci, "macos-beside-packages.txt"), text)
 	}
 	write(filepath.Join(temp, "step.sh"), script.String())
 
@@ -270,6 +281,9 @@ func TestTheMacOSUnitStepKeepsBothResults(t *testing.T) {
 			want: []string{cliOK, "ok  \texample.com/niwa/internal/removal\t"}},
 		{name: "the other packages, a new one among them", index: "", runs: []string{"package example.com/niwa/cmd example.com/niwa/internal/new"},
 			want: []string{"this shard runs 2 of 5 packages"}, lacks: []string{"::error::"}},
+		{name: "no package is left for the last job", index: "", red: true,
+			fake: map[string]string{"beside": "0 example.com/niwa/cmd\n0 example.com/niwa/internal/gate\n1 example.com/niwa/internal/new\n2 example.com/niwa/internal/removal\n"},
+			want: []string{"::error::this shard picked no packages"}},
 		{name: "one of the other packages fails", index: "", fake: map[string]string{"package-exit": "1"}, red: true,
 			runs: []string{"package example.com/niwa/cmd example.com/niwa/internal/new"}, want: []string{"FAIL\texample.com/niwa/cmd"}},
 	} {

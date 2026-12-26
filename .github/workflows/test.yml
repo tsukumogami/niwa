@@ -480,7 +480,8 @@ jobs:
             # The packages beside this part run in the background from the start
             # and leave their output, xargs' exit status (0 only when go test's is)
             # and the seconds they took in files. Without a status that run never got
-            # to its end, and counts as failed below.
+            # to its end, and counts as failed below. -skip is the one the other
+            # packages get, so any of them can be moved here.
             scripts/ci/macos-packages.sh beside "$CLI_INDEX" scripts/ci/macos-beside-packages.txt > "$RUNNER_TEMP/pkgs-beside.txt"
             beside_pkgs=$(paste -s -d ' ' "$RUNNER_TEMP/pkgs-beside.txt")
             if [ -n "$beside_pkgs" ]; then
@@ -526,8 +527,8 @@ jobs:
               # 30m, not the 20m every other package gets, is headroom: the
               # time varies a lot between runs. In two days of runs on main, when
               # these tests ran in two parts, one part took from 687 s to 1622 s.
-              # When a part passes about 60% of the limit, move pinned tests or
-              # split again.
+              # When a part passes about 60% of the limit, move pinned tests,
+              # move the package beside it or split again.
               status=0
               go test -race -timeout 30m -json -run "^($(paste -s -d '|' "$RUNNER_TEMP/cli-mine.txt"))\$" ./internal/cli > "$RUNNER_TEMP/cli-test.json" || status=$?
               report=0

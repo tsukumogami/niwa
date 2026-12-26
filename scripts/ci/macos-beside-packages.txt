@@ -7,9 +7,9 @@
 #
 # A part's tests run one after another and leave most of that job's processors
 # idle, so a long package should fit beside it, though the two may slow each
-# other down. Keep the longest package beside the shortest part. Each part is to stay
-# below 1200 seconds and each package well below its limit of 20 minutes; move
-# one when it doesn't. In seconds, in two runs on main (26 December 2026, before
+# other down. Keep the longest package beside the shortest part. Move one
+# when a part passes about 1080 seconds, 60% of its limit (1200 is too long), or
+# a package gets near its own limit of 20 minutes. In seconds, in two runs on main (26 December 2026, before
 # the packages moved here):
 #
 #   internal/cli 1 of 3    978, 1008    internal/gate       781, 795
