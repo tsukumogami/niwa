@@ -1089,11 +1089,10 @@ func remoteURLKey(key string) (string, bool) {
 	return name, true
 }
 
-// readConfig runs the configuration read, the first git call in every
-// repository, under its own short context. Reading configuration runs no
-// program, so it is safe before anything else; --includes follows every
-// include.path, which is why it is bounded.
-func (e *Env) readConfig(ctx context.Context, r repoDirs) (repoConfig, error) {
+// listConfig lists a repository's configuration, under its own short context.
+// Reading configuration runs no program, so it is safe before anything else;
+// --includes follows every include.path, which is why it is bounded.
+func (e *Env) listConfig(ctx context.Context, r repoDirs) ([]configEntry, error) {
 	ctx, cancel := context.WithTimeout(ctx, configReadTimeout)
 	defer cancel()
 	// The read itself runs without the excludes override: whether to add it
@@ -1101,13 +1100,19 @@ func (e *Env) readConfig(ctx context.Context, r repoDirs) (repoConfig, error) {
 	// beyond the command-scope line every override adds.
 	cmd, err := e.gitCommand(ctx, r, callOpts{}, "config", "--list", "--show-scope", "--includes", "-z")
 	if err != nil {
-		return repoConfig{}, err
+		return nil, err
 	}
 	out, err := run(cmd)
 	if err != nil {
-		return repoConfig{}, fmt.Errorf("reading the repository configuration: %v", err)
+		return nil, fmt.Errorf("reading the repository configuration: %v", err)
 	}
-	entries, err := parseConfigList(out)
+	return parseConfigList(out)
+}
+
+// readConfig runs the configuration read, the first git call in every
+// repository, and picks out what the rule asks about.
+func (e *Env) readConfig(ctx context.Context, r repoDirs) (repoConfig, error) {
+	entries, err := e.listConfig(ctx, r)
 	if err != nil {
 		return repoConfig{}, err
 	}

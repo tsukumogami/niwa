@@ -224,7 +224,7 @@ var reasons = []Reason{
 	{"review-locked", "A follow-up named a niwa watch review whose instance lock another command or program holds, or the platform has no file locking; nothing was sent and the review is as it was."},
 	{"review-working", "A follow-up named a niwa watch review whose session is in the middle of a turn; a follow-up is never queued and never interrupts a review's turn."},
 	{"no-session-id", "A follow-up named a niwa watch review whose staged record holds no session id, so there is no session to resume."},
-	{"settings-drift", "A follow-up named a niwa watch review whose instance settings differ from the settings digest its staged record holds, or whose settings the review's gate refused when it re-applied them."},
+	{"settings-drift", "A follow-up named a niwa watch review whose instance settings differ from the settings digest its staged record holds, or whose settings the review's gate refused when it re-applied them, or whose instance one of niwa's checks refused, as over a login stored in a git configuration."},
 	{ReasonWaitClearFailed, "A follow-up named a niwa watch review whose koto wait couldn't be ended, or couldn't be read, before its turn; nothing was sent, and the text isn't queued."},
 	{"stray-session", "Another session is rooted in the instance."},
 	{"open-elsewhere", "Another program has the session open; closing it in that program frees it."},

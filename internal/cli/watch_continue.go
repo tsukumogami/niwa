@@ -18,6 +18,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/tsukumogami/niwa/internal/github"
+	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/watch"
 	"github.com/tsukumogami/niwa/internal/workspace"
@@ -391,7 +392,9 @@ func (wc *watchContinuation) preStop(_ context.Context, snap workerSnapshot) err
 	wc.rec = cur
 	// The gate's read-only checks, before the stop: a wake the instance
 	// already refuses costs the session nothing and leaves the clone alone.
-	return reviewWakePrecheck(wc.inst, wc.rec)
+	// Files of the pull request that can't all be checked don't refuse here:
+	// the fetch replaces them, and the gate runs the full check after it.
+	return reviewPrecheck(wc.inst, wc.rec, true)
 }
 
 // preDeliver ends the review's koto wait, last before the wake and under the
@@ -636,7 +639,7 @@ func runReviewWakeGate(stderr io.Writer, inst string, rec watch.StagedRecord, sa
 	if err := checkStagedDigest(rec, pre); err != nil {
 		return "", err
 	}
-	if err := watch.CheckSessionRoot(inst); err != nil {
+	if err := checkInstanceForSession(context.Background(), inst); err != nil {
 		return "", watchDefer(watchDeferReviewSettings, "%s", err.Error())
 	}
 
@@ -761,8 +764,9 @@ func checkStagedDigest(rec watch.StagedRecord, cur reviewSettingsSnapshot) error
 // check of the wake gate that only reads: that nothing new stands at the top of
 // the file system, the settings sources
 // the re-apply would refuse, .claude/settings.local.json and .mcp.json, and
-// the staged digest, that nothing the session loads from the root is a link,
-// and the secrets check over every settings file in the instance. Each refuses
+// the staged digest, that nothing the session loads from the root is a link
+// and no repository stores a login (checkInstanceForSession), and the secrets
+// check over every settings file in the instance. Each refuses
 // in the state the gate would give the same instance, so a review that can't
 // be woken keeps its running session and its clone at the old head. The gate
 // runs them all again after the stop, since a process can still write into the
@@ -775,6 +779,14 @@ func checkStagedDigest(rec watch.StagedRecord, cur reviewSettingsSnapshot) error
 // the digest first here gives the same state. A repository's settings file
 // is outside the digest, and both refuse an entry there as review-settings.
 func reviewWakePrecheck(inst string, rec watch.StagedRecord) error {
+	return reviewPrecheck(inst, rec, false)
+}
+
+// reviewPrecheck is reviewWakePrecheck. With filesReplaced, for a caller that
+// fetches the pull request's files anew before it runs the gate, it passes over
+// a refusal that is only about those files (removal.ErrReviewFiles). Every
+// other check still refuses.
+func reviewPrecheck(inst string, rec watch.StagedRecord, filesReplaced bool) error {
 	if err := rec.ReadPlaces.CheckTop(); err != nil {
 		return watchDefer(watchDeferReviewSettings, "%s", err.Error())
 	}
@@ -788,7 +800,7 @@ func reviewWakePrecheck(inst string, rec watch.StagedRecord) error {
 	if err := checkStagedDigest(rec, cur); err != nil {
 		return err
 	}
-	if err := watch.CheckSessionRoot(inst); err != nil {
+	if err := checkInstanceForSession(context.Background(), inst); err != nil && !(filesReplaced && errors.Is(err, removal.ErrReviewFiles)) {
 		return watchDefer(watchDeferReviewSettings, "%s", err.Error())
 	}
 	if err := watch.CheckReviewSecrets(inst); err != nil {

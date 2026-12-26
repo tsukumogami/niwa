@@ -568,6 +568,8 @@ review as it was, when:
   it may not, or can't be checked (see
   [Secret-named variables](#secret-named-variables)). The message names the
   file and the entry. Take the entry out, then run open again,
+- the git configuration of one of the instance's repositories stores a login or
+  can't be read (see [What a session can read](#what-a-session-can-read)),
 - the instance's settings, or the options saved with the session, aren't what
   this niwa gives a session. That's so for a session an older niwa staged.
   The message says what to do: for a review whose
@@ -968,9 +970,12 @@ This is for reviews only. A document session with no session id is kept.
 
 A review refuses a follow-up with `settings-drift` once a file niwa put under
 its instance's `.claude/` (`.claude/settings.json`, for one), or its
-`CLAUDE.md` or `CLAUDE.local.md`, was changed. Discard still removes such a
-review, and **it deletes the changed settings files with the instance, after
-listing them**. That includes what the workspace's setup scripts wrote under
+`CLAUDE.md` or `CLAUDE.local.md`, was changed. The same word covers a follow-up
+that one of niwa's checks of the instance refuses, such as the one for stored
+logins (see [What a session can read](#what-a-session-can-read)); the message
+says which. Discard still removes a review with an edited settings file, and
+**it deletes the changed settings files with the instance, after listing
+them**. That includes what the workspace's setup scripts wrote under
 `.claude/`. Every file is named in full before anything is stopped or deleted
 and again in the result. `--yes` and `--json` don't wait for you to read the
 list, so to keep an edit, copy it out before you run either.
@@ -1394,6 +1399,58 @@ change, when:
 - something new is at the top of the file system since the session was staged,
   such as a disk you mounted. Take it away and try again, or discard the
   session.
+
+niwa also refuses to start, wake or open a session while the git configuration
+of a clone, linked worktree or submodule in its instance stores a login, or
+can't be read. A login is an `http.extraHeader`, or an address with a password
+or token in it, under any key. In an `https://` address a user name alone is
+refused as well, because a token looks the same there; `ssh://git@host/` and
+`git@host:owner/repo` pass. An address in the key itself counts too; outside
+`url.*` and `remote.*` it takes a password there, so
+`credential.https://name@host.useHttpPath` passes. A token anywhere else in an
+address, such as `?private_token=...`, isn't found. The message names the
+repository and the key, never the login. Take the login out of the workspace
+configuration or setup script it comes from, or the next session's clone has it
+again, and out of the clone if the instance is still there. A pass stops at the
+first review it refuses for this, since the next one's clone most likely has
+the login too; staged documents still get their turn. The one exception, for
+files of the pull request that can't be read, is described below. When a refusal
+stops the pass and the review's instance is kept, the message says that this
+head of the pull request won't be reviewed. Once the cause is put right, its
+next commit will be. If the instance is removed, a later pass tries the same
+head again.
+
+The message may name a git command to run in the repository. What that command
+prints can show a login, so don't paste it anywhere.
+
+In a review, niwa leaves out a folder among the files of the pull request's
+clone that only looks like a git directory, with a `HEAD` file beside `objects/`
+and `refs/`, as a test fixture may. Anything named `.git` there is checked, at
+any depth, and so are the submodules and linked worktrees that belong to it, and
+a folder a `.git` file names. In the instance's other repositories, and in a
+document session's instance, such a folder is checked too.
+
+The files of the pull request's clone are checked last, after the clone's own
+`.git` and the instance's other repositories. When something among those files
+can't be read, niwa doesn't start that review and the pass goes on to the next
+one. The head counts as handled, whether the instance is kept or removed, and
+the message says that it won't be reviewed; the pull request's next commit will
+be tried. A review that is already staged isn't continued at that head either,
+and its head doesn't count as handled. Once the pull request has a new commit
+without such files, a later pass continues the review. The pass still ends as
+failed when a review wasn't started for this. A login found there stops the pass
+like any other.
+
+The check has a minute for an instance, and ten seconds for one repository's
+configuration. When the time runs out, niwa refuses the session and the message
+says so. If only the files of the pull request's clone were left to check by
+then, the pass goes on as above.
+
+The check doesn't read your global git configuration or the host's own, such as
+`/etc/gitconfig`. In a command such as `credential.helper` niwa looks only for
+such an address. A file included under a condition (`includeIf`) is checked only
+while the condition holds, because niwa reads the configuration as git gives it
+for that repository at that moment.
 
 A `CLAUDE_CODE_TMPDIR` that isn't an absolute path stops the staging of any
 session.
@@ -2036,6 +2093,13 @@ You're affected if any of these is true. Check before you upgrade:
   `/usr`. Move it, or passes stage nothing.
 - `CLAUDE_CODE_TMPDIR` is set to a path that isn't absolute. Set it to one, or
   unset it.
+
+Before you upgrade to the release that adds the check for stored logins to that
+section, take any user name, password or token out of the `https://` repository
+addresses in your workspace configuration, or every new session whose instance
+clones such a repository is refused. Sessions staged before the upgrade are
+checked too, when one is opened, woken or sent a follow-up. Take the login out
+of their clones as well, or finish those sessions before you upgrade.
 
 The notes below are for older releases.
 
