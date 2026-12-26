@@ -12,8 +12,9 @@ import (
 	"github.com/tsukumogami/niwa/internal/scrub"
 )
 
-// storedLoginsTimeout bounds CheckStoredLogins over one instance.
-const storedLoginsTimeout = time.Minute
+// StoredLoginsTimeout bounds CheckStoredLogins over one instance. A variable so
+// a test can shorten it.
+var StoredLoginsTimeout = time.Minute
 
 // ErrStoredLogin is CheckStoredLogins's refusal: a repository's git
 // configuration holds a login, or can't be read.
@@ -37,7 +38,8 @@ var (
 // structure of a git directory is left out; anything named .git is judged there
 // too, at any depth, with its submodules and linked worktrees.
 func CheckStoredLogins(ctx context.Context, instance, reviewClone, home, pathEnv string) error {
-	ctx, cancel := context.WithTimeout(ctx, storedLoginsTimeout)
+	caller := ctx
+	ctx, cancel := context.WithTimeout(caller, StoredLoginsTimeout)
 	defer cancel()
 	root := canonical(instance)
 	dirs := filterPATH(pathEnv, root)
@@ -47,13 +49,21 @@ func CheckStoredLogins(ctx context.Context, instance, reviewClone, home, pathEnv
 		namedOnly = filepath.Join(instance, reviewClone)
 	}
 	f := walkUnitNamedOnly(ctx, Unit{InstancePath: instance}, Policy{}, namedOnly)
+	if ctx.Err() != nil {
+		return checkUnfinished(caller)
+	}
 	if unread := append(f.keeps, f.errs...); len(unread) > 0 {
 		return fmt.Errorf("%w: a git configuration can't be read (%s). The configuration itself may be fine: a worktree or git directory outside the instance, one on another filesystem or a folder niwa can't open gives this too. Put right or remove what is named, and take it out of your workspace configuration or setup script if it comes from there", ErrStoredLogin, scrub.ScrubEvidence(unread[0].Evidence, 300))
 	}
 	for _, r := range f.repos {
 		name := scrub.ScrubEvidence(r.Rel, 200)
-		entries, err := e.listConfig(ctx, r.dirs())
-		if err != nil {
+		entries, slow, err := e.listConfigTimed(ctx, r.dirs())
+		switch {
+		case err != nil && ctx.Err() != nil:
+			return checkUnfinished(caller)
+		case err != nil && slow:
+			return fmt.Errorf("%w: reading the git configuration of %s took longer than %s. A file it includes may be on a slow disk, or may be no ordinary file: look at the `include` and `includeIf` entries in its configuration file, and take out or replace the one that can't be read", ErrStoredLogin, name, configReadTimeout)
+		case err != nil:
 			// git's own message can quote the file, so it isn't passed on.
 			return fmt.Errorf("%w: the git configuration of %s can't be read. `git --no-pager config --list --name-only`, run in it, says why. Run no other git command there, and don't paste what it prints anywhere: it can show a login. If it finds nothing wrong, check that git is on niwa's PATH and try again", ErrStoredLogin, name)
 		}
@@ -65,6 +75,24 @@ func CheckStoredLogins(ctx context.Context, instance, reviewClone, home, pathEnv
 		}
 	}
 	return nil
+}
+
+// checkUnfinished is the refusal of a check that ended before it had read
+// everything: over its limit, or stopped with the caller's context.
+func checkUnfinished(caller context.Context) error {
+	if caller.Err() != nil {
+		return fmt.Errorf("%w: the check was stopped before it had read every git configuration in the instance", ErrStoredLogin)
+	}
+	return fmt.Errorf("%w: the check didn't finish within %s, so not every git configuration in the instance was read. A busy machine or a slow disk can cause that", ErrStoredLogin, StoredLoginsTimeout)
+}
+
+// listConfigTimed is listConfig, and whether a failed read ran out of its own
+// time.
+func (e *Env) listConfigTimed(ctx context.Context, r repoDirs) (entries []configEntry, slow bool, err error) {
+	ctx, cancel := context.WithTimeout(ctx, configReadTimeout)
+	defer cancel()
+	entries, err = e.listConfig(ctx, r)
+	return entries, errors.Is(ctx.Err(), context.DeadlineExceeded), err
 }
 
 // storesLogin reports whether a git setting holds a login: an extra header, or

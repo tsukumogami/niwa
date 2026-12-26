@@ -6,7 +6,9 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
+	"time"
 )
 
 // madeUpLogin stands in every login these tests store. No output may hold it.
@@ -303,6 +305,47 @@ func TestCheckStoredLogins_ReviewClone(t *testing.T) {
 			refusedFor(t, f.checkStoredLogins(), "pr-clone")
 		})
 	}
+}
+
+// shorten sets one of the check's limits for a test.
+func shorten(t *testing.T, limit *time.Duration, to time.Duration) {
+	t.Helper()
+	prev := *limit
+	*limit = to
+	t.Cleanup(func() { *limit = prev })
+}
+
+// includeFIFO makes a read of the repository's configuration wait until it is
+// stopped.
+func includeFIFO(t *testing.T, repo string) {
+	t.Helper()
+	fifo := filepath.Join(t.TempDir(), "fifo")
+	if err := syscall.Mkfifo(fifo, 0o600); err != nil {
+		t.Skipf("mkfifo: %v", err)
+	}
+	gitRun(t, repo, "config", "include.path", fifo)
+}
+
+// A check that runs out of time says so, not that a configuration is broken.
+func TestCheckStoredLogins_SaysItRanOutOfTime(t *testing.T) {
+	t.Run("one configuration", func(t *testing.T) {
+		f := newFixture(t)
+		shorten(t, &configReadTimeout, 500*time.Millisecond)
+		includeFIFO(t, f.clone)
+		refusedFor(t, f.checkStoredLogins(), "reading the git configuration of tools/app took longer than 500ms")
+	})
+	t.Run("the whole instance", func(t *testing.T) {
+		f := newFixture(t)
+		shorten(t, &StoredLoginsTimeout, 500*time.Millisecond)
+		includeFIFO(t, f.clone)
+		refusedFor(t, f.checkStoredLogins(), "the check didn't finish within 500ms")
+	})
+	t.Run("stopped by the caller", func(t *testing.T) {
+		f := newFixture(t)
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		refusedFor(t, CheckStoredLogins(ctx, f.instance, "", f.home, os.Getenv("PATH")), "the check was stopped before")
+	})
 }
 
 // What can't be read is refused, without the text of the file.
