@@ -102,10 +102,10 @@ func TestSeedLimitCountsTimeSpentSideBySideOnce(t *testing.T) {
 	}
 }
 
-// rootBranch pushes a commit with no parent to a new branch of the remote.
-func (f *seedFixture) rootBranch(t *testing.T, branch, message string, when time.Time) {
+// rootCommit makes a commit with no parent in other and returns its id.
+func (f *seedFixture) rootCommit(t *testing.T, message string, when time.Time) string {
 	t.Helper()
-	cmd := exec.Command("git", "commit-tree", "-F", "-", gitRun(t, f.other, "rev-parse", "HEAD^{tree}"))
+	cmd := exec.Command("git", "commit-tree", "-F", "-", "HEAD^{tree}")
 	cmd.Dir = f.other
 	cmd.Stdin = strings.NewReader(message)
 	date := fmt.Sprintf("%d +0000", when.Unix())
@@ -115,16 +115,22 @@ func (f *seedFixture) rootBranch(t *testing.T, branch, message string, when time
 	if err != nil {
 		t.Fatal(err)
 	}
-	gitRun(t, f.other, "push", "-q", "origin", strings.TrimSpace(string(out))+":refs/heads/"+branch)
+	return strings.TrimSpace(string(out))
 }
 
 // newerBranches gives the remote n branches with no history in common with
 // anything else, all newer than the rest.
 func (f *seedFixture) newerBranches(t *testing.T, n int) {
 	t.Helper()
-	for i := range n {
-		f.rootBranch(t, fmt.Sprintf("newer-%d", i), fmt.Sprintf("branch %d", i), time.Now().Add(time.Hour+time.Duration(i)*time.Second))
+	if n == 0 {
+		return
 	}
+	push := []string{"push", "-q", "origin"}
+	for i := range n {
+		id := f.rootCommit(t, fmt.Sprintf("branch %d", i), time.Now().Add(time.Hour+time.Duration(i)*time.Second))
+		push = append(push, fmt.Sprintf("%s:refs/heads/newer-%d", id, i))
+	}
+	gitRun(t, f.other, push...)
 }
 
 // The mirror holds more branches newer than its main than a fetch names as
@@ -170,7 +176,8 @@ func TestSeedNamingTooFewCommitsOnlyCostsBytes(t *testing.T) {
 			if _, err := rand.Read(long); err != nil {
 				t.Fatal(err)
 			}
-			f.rootBranch(t, "aside", base64.StdEncoding.EncodeToString(long), time.Now())
+			aside := f.rootCommit(t, base64.StdEncoding.EncodeToString(long), time.Now())
+			gitRun(t, f.other, "push", "-q", "origin", aside+":refs/heads/aside")
 			// A second branch stays at that commit, so the store has it from
 			// the mirror once the first has moved on.
 			gitRun(t, f.other, "fetch", "-q", "origin", "aside")
