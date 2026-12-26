@@ -101,8 +101,8 @@ still running, when another program has the session open (open-elsewhere:
 close it there, then resume again), when something other than the instance
 occupies its path, and when the record fails a check: it is read as input,
 not trusted because niwa wrote it. It also refuses, without waiting, while
-another niwa command (a destroy, a reap or another resume) is acting on the
-instance, and names that command.
+another command or program (a destroy, a reap or another resume, say) is
+acting on the instance, and names the holder when it can.
 
 --json prints one niwa.resume/v1 document on a resume and one
 niwa.refusal/v1 document on a refusal. The lines about a restored instance
@@ -1902,6 +1902,9 @@ func withdrawResumedJob(ctx context.Context, root, instancePath, newID, handle s
 			return copyVetRefused(err.Error()), stopped, nil
 		}
 		if _, err := removalpass.RemoveClaudeSessionFunc(removalpass.WithRemovalSession(ctx, newID), handle); err != nil {
+			if kept := inUseSession(ctx, handle, err); kept != nil {
+				return "", stopped, kept
+			}
 			if dirLeft = removedDirLeft(handle, err); dirLeft == nil {
 				return claudeRemovalFailed(err), stopped, nil
 			}

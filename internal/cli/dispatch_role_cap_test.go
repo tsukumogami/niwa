@@ -312,7 +312,7 @@ func TestDispatchRoleCap_WorkerInAnotherInstance(t *testing.T) {
 			keyedWorker(t, root, tc.own...)
 			body := ""
 			if tc.sibling != nil {
-				body = roleParentRecord(t, false, (*tc.sibling)...)
+				body = strings.ReplaceAll(roleParentRecord(t, false, (*tc.sibling)...), parentDispatchID, showDispatchB)
 			}
 			chdir(t, installedInstance(t, root, "test-ws-other", body))
 			dispatchRoles, dispatchGrants = tc.asked, tc.grant
@@ -453,7 +453,7 @@ func TestDispatchRoleCap_UnidentifiedWorkerInASibling(t *testing.T) {
 			resetParentFrom(t)
 			root, f := authorityWorkspace(t, roleCapWorkspace, "")
 			tc.setup(t, root)
-			chdir(t, installedInstance(t, root, "test-ws-sibling", roleParentRecord(t, false, "reviewer", "upkeep")))
+			chdir(t, installedInstance(t, root, "test-ws-sibling", strings.ReplaceAll(roleParentRecord(t, false, "reviewer", "upkeep"), parentDispatchID, showDispatchB)))
 			dispatchGrants = tc.grant
 			if tc.grant == nil {
 				dispatchRoles = []string{"upkeep"}
@@ -479,8 +479,8 @@ func TestDispatchRoleCap_KeyedWorkerBorrowsAPreKeyRecord(t *testing.T) {
 	resetParentFrom(t)
 	root, f := authorityWorkspace(t, roleCapWorkspace, "")
 	keyedWorker(t, root)
-	sibling := installedInstance(t, root, "test-ws-sibling", roleParentRecord(t, false, "reviewer", "upkeep"))
-	keyedMapping(t, root, siblingSession, sibling, "")
+	sibling := installedInstance(t, root, "test-ws-sibling", strings.ReplaceAll(roleParentRecord(t, false, "reviewer", "upkeep"), parentDispatchID, showDispatchB))
+	checkMapping(t, root, siblingSession, sibling, workspace.MappingOriginDispatch, showDispatchB)
 	agentSessionEnv(t, callerRecordDir(t, siblingSession, sibling))
 	t.Setenv("CLAUDE_CODE_SESSION_ID", siblingSession)
 	t.Setenv("NIWA_CALLER_KEY", "")

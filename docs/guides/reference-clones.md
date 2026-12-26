@@ -239,7 +239,7 @@ clone means making a fresh clone.
 
 What it refuses, with nothing changed:
 
-- another niwa command holds the instance's lock;
+- another command or program holds the instance's lock;
 - free space on the instance's volume is below the mirror pack sizes of the
   instance's repos, as the mirror state files record them, counting 1 GiB for
   a repo with no size recorded;
@@ -257,7 +257,7 @@ While it checks a clone, the command renames the clone's alternates file to
 the file still aside, then removes the file when the check passes or renames
 it back to `alternates` when it fails.
 
-The instance lock covers niwa commands only, so run `niwa dissociate` on an
+Git doesn't take the instance lock, so run `niwa dissociate` on an
 idle instance: a git command you run in the instance meanwhile isn't blocked.
 
 ## Purging a commit that must not stay on the host

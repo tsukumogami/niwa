@@ -32,7 +32,18 @@ func gitRun(t *testing.T, dir string, args ...string) string {
 	return strings.TrimSpace(string(out))
 }
 
+// newFixture gives the test a workspace of its own. The repositories are built
+// once and copied for each test after that.
 func newFixture(t *testing.T) fixture {
+	t.Helper()
+	f, base := emptyFixture(t)
+	buildOnce(t, "fixture", base, func() { f.build(t, base) })
+	return f
+}
+
+// emptyFixture names the fixture's places in a new directory, base, and makes
+// none of them.
+func emptyFixture(t *testing.T) (f fixture, base string) {
 	t.Helper()
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("git not installed")
@@ -41,19 +52,27 @@ func newFixture(t *testing.T) fixture {
 	if err != nil {
 		t.Fatal(err)
 	}
-	f := fixture{
-		root: filepath.Join(base, "ws"),
-		home: filepath.Join(base, "home"),
+	f = fixture{
+		root:      filepath.Join(base, "ws"),
+		home:      filepath.Join(base, "home"),
+		remoteURL: "file://" + filepath.Join(base, "remote", "app.git"),
 	}
 	f.instance = filepath.Join(f.root, "ws-1")
 	f.clone = filepath.Join(f.instance, "tools", "app")
+	return f, base
+}
+
+func (f fixture) build(t *testing.T, base string) {
+	t.Helper()
 	for _, d := range []string{f.home, filepath.Join(f.instance, "tools")} {
 		if err := os.MkdirAll(d, 0o755); err != nil {
 			t.Fatal(err)
 		}
 	}
-	remote := filepath.Join(base, "remote", "app.git")
-	gitRun(t, base, "init", "-q", "--bare", remote)
+	remote := strings.TrimPrefix(f.remoteURL, "file://")
+	// Its HEAD names a branch it doesn't have, so the clone checks nothing out
+	// and has no index.
+	gitRun(t, base, "init", "-q", "--bare", "-b", "master", remote)
 	seed := filepath.Join(base, "seed")
 	gitRun(t, base, "init", "-q", "-b", "main", seed)
 	if err := os.WriteFile(filepath.Join(seed, "README"), []byte("hi\n"), 0o644); err != nil {
@@ -62,9 +81,7 @@ func newFixture(t *testing.T) fixture {
 	gitRun(t, seed, "add", "README")
 	gitRun(t, seed, "commit", "-q", "-m", "init")
 	gitRun(t, seed, "push", "-q", remote, "main")
-	f.remoteURL = "file://" + remote
 	gitRun(t, base, "clone", "-q", f.remoteURL, f.clone)
-	return f
 }
 
 func (f fixture) policy(t *testing.T) Policy {

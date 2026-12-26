@@ -8,11 +8,16 @@ package watch
 import (
 	"bufio"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"sort"
 	"strings"
+
+	"github.com/tsukumogami/niwa/internal/config"
+	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
 // handledSetRelPath is the workspace-relative location of the flat handled-set.
@@ -20,7 +25,10 @@ const handledSetRelPath = ".niwa/watch-handled"
 
 // stagedRecordsRelDir is the workspace-relative directory holding one
 // staged-review record per dispatched PR, keyed by handle.
-const stagedRecordsRelDir = ".niwa/watch"
+const stagedRecordsRelDir = ".niwa/" + stagedRecordsDirName
+
+// stagedRecordsDirName is that directory's name under .niwa.
+const stagedRecordsDirName = "watch"
 
 // TriggerSemantics declares how a source's dispatch state coalesces. The PR
 // source is level-triggered: a PR has one live review that re-fires on a new
@@ -754,12 +762,21 @@ func SaveStagedRecord(workspaceRoot string, rec StagedRecord) error {
 // LoadStagedRecord resolves a handle to its staged-review record. The handle is
 // validated against a safe charset before it becomes a path component, closing
 // a traversal surface.
+//
+// A record that isn't there is an error that matches fs.ErrNotExist. A .niwa
+// that is missing, or that a refresh doesn't put back in time, is one that
+// doesn't (config.ErrConfigDirMissing, config.ErrConfigDirBusy).
 func LoadStagedRecord(workspaceRoot, handle string) (StagedRecord, error) {
 	var rec StagedRecord
 	if !isSafeHandle(handle) {
 		return rec, fmt.Errorf("unsafe handle %q", handle)
 	}
-	data, err := os.ReadFile(filepath.Join(workspaceRoot, stagedRecordsRelDir, handle+".json"))
+	var data []byte
+	err := config.ReadConfigDir(filepath.Join(workspaceRoot, workspace.StateDir), func(dir *os.Root) error {
+		var err error
+		data, err = dir.ReadFile(stagedRecordsDirName + "/" + handle + ".json")
+		return config.AtPath(err, filepath.Join(workspaceRoot, stagedRecordsRelDir, handle+".json"))
+	})
 	if err != nil {
 		return rec, fmt.Errorf("reading staged record for %q: %w", handle, err)
 	}
@@ -786,13 +803,21 @@ func DeleteStagedRecord(workspaceRoot, handle string) error {
 	return nil
 }
 
-// ListStagedHandles returns the handles of all staged records, sorted.
+// ListStagedHandles returns the handles of all staged records, sorted. No
+// record store in a .niwa that is there means none. A .niwa that is missing, or
+// that a refresh doesn't put back in time, is an error
+// (config.ErrConfigDirMissing, config.ErrConfigDirBusy).
 func ListStagedHandles(workspaceRoot string) ([]string, error) {
-	entries, err := os.ReadDir(filepath.Join(workspaceRoot, stagedRecordsRelDir))
-	if err != nil {
-		if os.IsNotExist(err) {
-			return nil, nil
+	var entries []fs.DirEntry
+	err := config.ReadConfigDir(filepath.Join(workspaceRoot, workspace.StateDir), func(dir *os.Root) error {
+		var err error
+		entries, err = fs.ReadDir(dir.FS(), stagedRecordsDirName)
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil
 		}
+		return config.AtPath(err, filepath.Join(workspaceRoot, stagedRecordsRelDir))
+	})
+	if err != nil {
 		return nil, err
 	}
 	var handles []string
@@ -810,6 +835,18 @@ func ListStagedHandles(workspaceRoot string) ([]string, error) {
 	}
 	sort.Strings(handles)
 	return handles, nil
+}
+
+// ListStagedHandlesOrNone is ListStagedHandles for a caller to whom a workspace
+// without a .niwa is one without staged records, such as a look through every
+// registered workspace. A .niwa a refresh doesn't put back in time stays an
+// error. A caller that acts on there being no records uses ListStagedHandles.
+func ListStagedHandlesOrNone(workspaceRoot string) ([]string, error) {
+	handles, err := ListStagedHandles(workspaceRoot)
+	if errors.Is(err, config.ErrConfigDirMissing) {
+		return nil, nil
+	}
+	return handles, err
 }
 
 // IsSafeHandle reports whether h passes the conservative handle charset the

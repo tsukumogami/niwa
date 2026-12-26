@@ -121,7 +121,7 @@ fail() {
 setup() {
   cp "$root"/scripts/ci/{unit-suite,check-split,cli-shard,go-test-report}.sh "$tree/scripts/ci/"
   chmod +x "$tree"/scripts/ci/*.sh
-  echo "1 2 TestA" > "$tree/scripts/ci/cli-pinned-tests.txt"
+  echo "2 TestA" > "$tree/scripts/ci/cli-pinned-tests.txt"
   echo TestGuide > "$tree/scripts/ci/cli-docs-tests.txt"
   mkdir -p "$tree/docs/guides" "$tree/internal/cli"
   echo text > "$tree/docs/guides/a.md"
@@ -171,7 +171,7 @@ suite
 expect "five runs pass, each with its time and its limit" 0 5 \
   '^packages: 2 \+ 1 = 3, each in exactly one part$' \
   '^internal/cli tests: 1 \+ 2 \+ 2 \+ 2 = 7, each in exactly one part$' \
-  '^internal/cli tests, macOS halves: 3 \+ 4 = 7, each in exactly one part$' \
+  '^internal/cli tests, macOS parts: 2 \+ 2 \+ 3 = 7, each in exactly one part$' \
   '^functional suite not run: covered by the functional job$' \
   '^every package but internal/cli: passed in [0-9]+ s; slowest package example.com/niwa/internal/cliextra took 40 s, limit 1200 s for each package$' \
   '^internal/cli, the tests that read docs/: passed in [0-9]+ s;' \
@@ -347,16 +347,18 @@ expect "internal/cli that doesn't build stops it" 1 0 \
 
 # select_first <TestName>...: replaces cli-shard.sh with a selection that picks
 # these for the first third, always TestA and TestC for the second and TestE
-# and TestF for the last, and two whole halves for macOS.
+# and TestF for the last, and three whole parts for macOS, whose list is the
+# one that still has TestGuide.
 select_first() {
-  printf '%s\n' "$@" > "$work/fake/3-0"
-  printf '%s\n' TestA TestC > "$work/fake/3-1"
-  printf '%s\n' TestE TestF > "$work/fake/3-2"
-  printf '%s\n' TestA TestB TestC TestD > "$work/fake/2-0"
-  printf '%s\n' TestE TestF TestGuide > "$work/fake/2-1"
+  printf '%s\n' "$@" > "$work/fake/linux-0"
+  printf '%s\n' TestA TestC > "$work/fake/linux-1"
+  printf '%s\n' TestE TestF > "$work/fake/linux-2"
+  printf '%s\n' TestA TestB > "$work/fake/macos-0"
+  printf '%s\n' TestC TestD > "$work/fake/macos-1"
+  printf '%s\n' TestE TestF TestGuide > "$work/fake/macos-2"
   cat > "$tree/scripts/ci/cli-shard.sh" <<'EOF'
 #!/bin/sh
-cat "$FAKE/${4-2}-$1"
+if grep -qx TestGuide "$2"; then cat "$FAKE/macos-$1"; else cat "$FAKE/linux-$1"; fi
 EOF
 }
 
@@ -382,16 +384,25 @@ expect "a selection that fails stops it" 1 0 'cli-shard.sh failed for part 1. No
 
 setup
 select_first TestB TestD
-echo TestF > "$work/fake/2-1"
+printf '%s\n' TestE TestF > "$work/fake/macos-2"
 suite
-expect "a test in neither macOS half fails before any test runs" 1 0 \
-  '^::error::check-split.sh: internal/cli tests, macOS halves: no part has these:$' \
+expect "a test in no macOS part fails before any test runs" 1 0 \
+  '^::error::check-split.sh: internal/cli tests, macOS parts: no part has these:$' \
   '^  TestGuide$' \
   'No test ran.$'
 
 setup
+select_first TestB TestD
+printf '%s\n' TestB TestC TestD > "$work/fake/macos-1"
+suite
+expect "a test in two macOS parts fails before any test runs" 1 0 \
+  '^::error::check-split.sh: internal/cli tests, macOS parts: the parts have these more than once:$' \
+  '^  TestB$' \
+  'No test ran.$'
+
+setup
 select_first TestB
-: > "$work/fake/3-0"
+: > "$work/fake/linux-0"
 suite
 expect "an empty part fails before any test runs" 1 0 \
   '^::error::check-split.sh: internal/cli tests: the part tests-1 is empty$' \

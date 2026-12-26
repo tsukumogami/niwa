@@ -321,6 +321,9 @@ func TestReapLaunchRecords(t *testing.T) {
 
 func TestReapWorkspace_SweepsLaunchRecords(t *testing.T) {
 	root, home, rec := launchRecordFixture(t, time.Now().Add(-2*removalpass.LaunchRecordGrace))
+	if err := os.MkdirAll(filepath.Join(root, workspace.StateDir), 0o755); err != nil {
+		t.Fatal(err)
+	}
 	prevHome := enginebase.HomeDir
 	enginebase.HomeDir = func() string { return home }
 	t.Cleanup(func() { enginebase.HomeDir = prevHome })

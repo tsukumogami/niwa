@@ -228,7 +228,7 @@ func TestOwnerListsHoldingARedactedSecretReadBack(t *testing.T) {
 		t.Fatal(err)
 	}
 	const workerD, parentD = "0b9a3c1e-5f2d-4a7b-8c6e-1d2f3a4b5c6d", "1c8b2d0f-6e3c-4b8a-9d7f-2e3f4a5b6c7d"
-	m := observe.Marker{SessionID: answerTestSession, DispatchID: workerD, WorkspaceRoot: f.root, Instance: f.inst, DispatchedAt: f.now.Add(-time.Hour)}
+	m := observe.Marker{SessionID: answerTestSession, DispatchID: workerD, WorkspaceRoot: f.root, Instance: f.inst, DispatchedAt: f.now().Add(-time.Hour)}
 	if err := observe.WriteMarker(hostdir.ObserverWatchedDir(f.home), m); err != nil {
 		t.Fatal(err)
 	}
@@ -260,7 +260,7 @@ func TestOwnerListsHoldingARedactedSecretReadBack(t *testing.T) {
 		if err := w.Pass(context.Background()); err != nil {
 			t.Fatal(err)
 		}
-		f.now = f.now.Add(2 * time.Minute)
+		f.advance(2 * time.Minute)
 	}
 	var words []string
 	for _, l := range f.decisionLines(t) {
@@ -280,7 +280,7 @@ func TestOwnerListsHoldingARedactedSecretReadBack(t *testing.T) {
 
 	owner := f.script(t, "owned.sh", answerJSON(ownerEcho+`,"answer":"owned","owners":["'"$STORE_ACCESS_KEY"'"]`))
 	f.writeConfig(t, answersTable("question_owner", owner, `secrets = ["STORE_ACCESS_KEY"]`)+answerSecretDecls)
-	if a := ownerAsk(f, f.now); a.Fail != "" || !slices.Equal(a.Owners, []string{"***"}) {
+	if a := ownerAsk(f, f.now()); a.Fail != "" || !slices.Equal(a.Owners, []string{"***"}) {
 		t.Fatalf("owned answer %+v, want the owner redacted", a)
 	}
 }
