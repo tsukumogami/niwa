@@ -78,8 +78,8 @@ type seedLimitKey struct{}
 
 // WithSeedLimit gives everything judged under ctx one limit for the local work
 // of filling its stores from the workspace's mirrors. Without it each store
-// has a limit of its own, as when a person's destroy or cleanup asks, which
-// has no such budget to keep to.
+// has a limit of its own, as when a person's destroy or cleanup asks: that
+// judges one instance under a longer limit than a pass gives each of its own.
 func WithSeedLimit(ctx context.Context) context.Context {
 	return context.WithValue(ctx, seedLimitKey{}, &localBudget{left: seedLocalLimit})
 }

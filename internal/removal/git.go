@@ -669,12 +669,12 @@ func (e *Env) ScanRemoteReads() *workspace.RemoteReadCache {
 // and the store's size cap. What the workspace's mirror of the repository
 // holds is copied from there instead of fetched (seededStore), so the store
 // can hold more than ids reach, and a commit being in it proves nothing about
-// the remote. Nothing is written into the repository at dir. Each id must arrive as a commit. It
-// returns the store's objects directory, which the scan's later calls in
-// that repository may name in GIT_ALTERNATE_OBJECT_DIRECTORIES; ScanCommand
-// admits it there and checks the store again each time. Any failure is an
-// error, which carries git's refusal line, and the scan then judges nothing
-// landed on that remote.
+// the remote. Nothing is written into the repository at dir. Each id must
+// arrive as a commit. It returns the store's objects directory, which the
+// scan's later calls in that repository may name in
+// GIT_ALTERNATE_OBJECT_DIRECTORIES; ScanCommand admits it there and checks the
+// store again each time. Any failure is an error, which carries git's refusal
+// line, and the scan then judges nothing landed on that remote.
 func (e *Env) ScanFetch(ctx context.Context, dir, remote string, ids []string) (string, error) {
 	if !filepath.IsAbs(dir) {
 		return "", fmt.Errorf("the scan's fetch needs an absolute directory, not %q", dir)
