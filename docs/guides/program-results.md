@@ -2223,8 +2223,11 @@ These hold for every refusal. Some details do carry text niwa didn't write:
 - A refusal that says Claude Code's session listing couldn't be read can name
   the character where the listing's output stopped parsing.
 - Any refusal caused by a configuration file niwa couldn't load or that
-  failed a check carries the parser's or the check's message, which can quote
-  keys and values from that file. This covers the workspace's configuration
+  failed a check carries niwa's message about it. For a file that isn't valid
+  TOML, or that holds a value of the wrong type, the message gives the file and
+  the line or the value's place, and repeats no value; it can name a key. The
+  message of a failed check can quote keys and values from the file. This
+  covers the workspace's configuration
   and niwa's global config, whichever command reads them: workspace check's
   `config-syntax` and `config-invalid`, `global-config-invalid` from
   workspace list and sessions, `workspace-unknown` from stop and cleanup when
@@ -2234,9 +2237,9 @@ These hold for every refusal. Some details do carry text niwa didn't write:
   `removal-gate` when it can't read the workspace's before-removal gate
   setting (no gate ran then; the configuration's path and the message are
   scrubbed and each cut at 400 bytes). Workspace check's warning that
-  registry names were left out quotes the same message. `removal-gate` is the
-  exception for a workspace configuration that doesn't parse: it gives only the
-  file and the line, never the parser's message. For one past niwa's limits on
+  registry names were left out quotes the same message. `removal-gate` is
+  shorter for a workspace configuration that doesn't parse: it gives only the
+  file and the line, without what to look for. For one past niwa's limits on
   size and nesting it gives the file and the limit.
 
 A short id Claude Code lists is quoted only when it passes niwa's own check;

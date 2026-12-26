@@ -2885,6 +2885,13 @@ group, with stdin at `/dev/null` and this environment and nothing else:
   keep", unless it has a reason of its own to keep the instance. A command
   that refuses every id it doesn't know keeps such a session from ever being
   cleaned up;
+- `NIWA_VERSION`, the version of the niwa that asks, such as `0.72.0`. niwa sets
+  the value itself, before any name from `env`, and `env` can't list it. It does
+  so from 0.72.0 on. An older niwa sets nothing, so a command that depends on a
+  version should read a missing value as a niwa that's too old and refuse the
+  removal. See
+  [Which niwa is asking](over-command.md#which-niwa-is-asking) for the forms the
+  value takes;
 - `NIWA_REMOVE_SESSIONS_ENDED`, `1` when the sessions mapped to the path have
   ended, and empty otherwise. What counts depends on who asked:
   - The automatic reap sets it only when every mapped session is gone. A unit
@@ -3037,10 +3044,10 @@ the same `.niwa/workspace.toml`, as a key of `[env.secrets]` or
 `[claude.env.secrets]` or of one of their `required`, `recommended` or
 `optional` tables. A declaration with only a description, as above, is
 enough: the value can come from any layer that supplies workspace secrets. A
-name that isn't declared is refused at load:
+name that isn't declared is refused at load, with its place in the list:
 
 ```
-session.on_reap.secrets: "MY_TOOL_ACCESS_KEY" is not declared as a secret in this workspace config; declare it in [env.secrets] or [claude.env.secrets] (a key in [env.secrets.optional] with a description is enough) and supply its value the way the workspace supplies other secrets
+session.on_reap.secrets[0]: this name is not declared as a secret in this workspace config; declare it in [env.secrets] or [claude.env.secrets] (a key in [env.secrets.optional] with a description is enough) and supply its value the way the workspace supplies other secrets
 ```
 
 The same rules hold for `optional_secrets`, the list for a key some machines
@@ -3185,7 +3192,7 @@ parse, the gate and the commands here say which file and which line, and
 nothing the parser quoted from it: a secret pasted without its quotes is
 exactly what doesn't parse. An entry of the wrong type in a secrets table, such
 as a number where niwa wants a string, reads the same, and the line can be that
-of its table's header. `niwa apply` gives the full message, which can quote the value.
+of its table's header. `niwa apply` also says what to look for.
 A file past niwa's limits on size and nesting is named with the limit, without a line.
 
 niwa can't tell why a vault stayed silent. An expired sign-in can look like

@@ -13,8 +13,10 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/BurntSushi/toml"
+	"github.com/tsukumogami/niwa/internal/testutil/brokentoml"
 )
 
 const quotes3, ticks3 = `"""`, `'''`
@@ -125,9 +127,9 @@ func TestWhatDoesNotNestIsNotCounted(t *testing.T) {
 	}
 }
 
-// Broken content gives the parser's own error, unless a limit is passed before
-// the point where it breaks.
-func TestBrokenContentKeepsTheParsersError(t *testing.T) {
+// Broken content gives an error at the parser's line, unless a limit is passed
+// before the point where it breaks.
+func TestBrokenContentGivesTheParsersLine(t *testing.T) {
 	for _, content := range []string{
 		"a = [", "a = [[1]", "a = {b = 1", `a = "[`, "a = '[\n'", "a = " + quotes3 + "[", "a = " + ticks3,
 		"a", "a =", "a = 1 2", "a = ]", "[a", "[[a]", "[a]]", "[a] b", "[]", "a..b = 1", "a = [1 2]", "a = [,]",
@@ -135,7 +137,9 @@ func TestBrokenContentKeepsTheParsersError(t *testing.T) {
 	} {
 		var v map[string]any
 		_, want := toml.Decode(content, &v)
-		if got := decode(content); want == nil || got == nil || got.Error() != want.Error() {
+		var ours *ParseError
+		var theirs toml.ParseError
+		if got := decode(content); !errors.As(want, &theirs) || !errors.As(got, &ours) || ours.Line != theirs.Position.Line {
 			t.Errorf("%q gave %v, the parser gives %v", content, got, want)
 		}
 	}
@@ -189,7 +193,12 @@ func TestTheScanMissesNothingTheParserReaches(t *testing.T) {
 		var v map[string]any
 		_, want := toml.Decode(content, &v)
 		got := decode(content)
-		if (got == nil) != (want == nil) || got != nil && got.Error() != want.Error() {
+		if (got == nil) != (want == nil) {
+			t.Fatalf("%q gave %v, the parser gives %v", content, got, want)
+		}
+		var ours *ParseError
+		var theirs toml.ParseError
+		if errors.As(got, &ours) && (!errors.As(want, &theirs) || ours.Line != theirs.Position.Line) {
 			t.Fatalf("%q gave %v, the parser gives %v", content, got, want)
 		}
 		if want == nil {
@@ -213,6 +222,146 @@ func TestTheScanMissesNothingTheParserReaches(t *testing.T) {
 	}
 	if reached < rounds/20 || loaded < rounds/100 {
 		t.Errorf("only %d of %d tails were reached and %d contents loaded; the pieces no longer test much", reached, rounds*len(tails), loaded)
+	}
+}
+
+// An error from the parser is replaced, not wrapped: nothing in its chain has
+// the parser's text.
+func TestParserErrorsAreReplaced(t *testing.T) {
+	for _, tc := range brokentoml.Cases {
+		t.Run(tc.Name, func(t *testing.T) {
+			var v map[string]any
+			_, parser := toml.Decode(tc.Content, &v)
+			if parser == nil || !strings.Contains(parser.Error(), tc.Value) {
+				t.Fatalf("the parser gives %v, which no longer quotes %q: this case tests nothing", parser, tc.Value)
+			}
+			_, err := Decode("some/file.toml", []byte(tc.Content), &v)
+			if want := "some/file.toml, line 2: " + syntaxProblem; err == nil || err.Error() != want {
+				t.Errorf("got %v, want %q", err, want)
+			}
+			if errors.Unwrap(err) != nil || errors.As(err, new(toml.ParseError)) {
+				t.Errorf("%v wraps another error", err)
+			}
+		})
+	}
+}
+
+type ownHook struct{}
+
+func (*ownHook) UnmarshalTOML(any) error { return Errorf("own words, got %T", 1) }
+
+type otherHook struct{}
+
+func (*otherHook) UnmarshalText(b []byte) error { return fmt.Errorf("bad %s", b) }
+
+// A value that doesn't fit gives the line and either the words of niwa's own
+// decode hook or general ones, never the parser's or another package's.
+func TestAValueThatDoesNotFit(t *testing.T) {
+	var v struct {
+		Own   ownHook
+		Other otherHook
+		Small int8
+		Text  string
+		Wait  time.Duration
+		When  time.Time
+		List  []struct{ Text string }
+		Tag   int8           `toml:"tagged"`
+		Names map[string]int `toml:"names"`
+		Table *struct {
+			Inner bool `toml:"inner"`
+			Last  bool `toml:"last"`
+		} `toml:"table"`
+	}
+	says := func(what string) string { return fmt.Sprintf(valueProblem, what) }
+	for content, want := range map[string]string{
+		"own = 1":               "own words, got int",
+		"other = \"fakevalue\"": says("a value"),
+		"small = 481516":        says("a value"),
+		"text = 481516":         says("a value"),
+		"wait = \"fakevalue\"":  says("a value"),
+		"when = \"fakevalue\"":  says("a value"),
+		"[[list]]\ntext = 4815": says("a value"),
+		// A key is named only by a tag in the type decoded into.
+		"tagged = \"fakevalue\"":                 says("tagged"),
+		"tagged = 481516":                        says("tagged"),
+		"names.fakevalue = \"x\"":                says("names, or a value in it,"),
+		"[table]\ninner = 481516":                says("table.inner"),
+		"[table]\nfakevalue = 1\ninner = 481516": says("table.inner"),
+	} {
+		line := 2 + strings.Count(content, "\n")
+		_, err := Decode("f.toml", []byte("\n"+content+"\n"), &v)
+		if full := fmt.Sprintf("f.toml, line %d: %s", line, want); err == nil || err.Error() != full {
+			t.Errorf("%q gave %v, want %q", content, err, full)
+		}
+		if errors.Unwrap(err) != nil {
+			t.Errorf("%q: %v wraps another error", content, err)
+		}
+	}
+}
+
+// With several values that don't fit, the line and the key are of the same one.
+func TestTheLineAndTheKeyAreOfOneValue(t *testing.T) {
+	var v struct {
+		B int `toml:"b"`
+		A int `toml:"a"`
+		C int `toml:"c"`
+	}
+	for range 50 {
+		_, err := Decode("f.toml", []byte("a = true\nb = true\nc = true\n"), &v)
+		if want := "f.toml, line 2: " + fmt.Sprintf(valueProblem, "b"); err == nil || err.Error() != want {
+			t.Fatalf("got %v, want %q", err, want)
+		}
+		_, err = Decode("f.toml", []byte("a = true\nA = true\n"), &v)
+		if want := "f.toml, line 2: " + fmt.Sprintf(valueProblem, "a"); err == nil || err.Error() != want {
+			t.Fatalf("got %v, want %q", err, want)
+		}
+	}
+}
+
+// In a list of several entries the place stands without a line, since the
+// parser's can be another entry's. A place holds no name from the file.
+func TestThePlaceInListsAndNamedTables(t *testing.T) {
+	type entry struct {
+		Org  string  `toml:"org"`
+		Hook ownHook `toml:"hook"`
+	}
+	for content, want := range map[string]string{
+		"[[list]]\norg = 4815\n[[list]]\norg = \"x\"\n": "f.toml: " + fmt.Sprintf(valueProblem, "list[0].org"),
+		"[[list]]\norg = \"x\"\n[[list]]\norg = 4815\n": "f.toml: " + fmt.Sprintf(valueProblem, "list[1].org"),
+		"[[list]]\norg = \"x\"\n[[list]]\norg.a = 1\n":  "f.toml: " + fmt.Sprintf(valueProblem, "list[1].org"),
+		"[[list]]\nhook = 1\n[[list]]\nhook.a = 1\n":    "f.toml: in list[0].hook: own words, got int",
+		"[[LIST]]\nORG = 4815\n[[LIST]]\norg = \"x\"\n": "f.toml: " + fmt.Sprintf(valueProblem, "list[0].org"),
+		"[[list]]\norg = 4815\n":                        "f.toml, line 2: " + fmt.Sprintf(valueProblem, "list[0].org"),
+		"[named.fakevalue]\norg = 4815\n":               "f.toml, line 2: " + fmt.Sprintf(valueProblem, "named.<name>.org"),
+		"[[list]]\nhook = 1\n[[list]]\norg = \"x\"\n":   "f.toml: in list[0].hook: own words, got int",
+		"list = 4815\n": "f.toml, line 1: " + fmt.Sprintf(valueProblem, "list, or a value in it,"),
+	} {
+		var v struct {
+			List  []entry          `toml:"list"`
+			Named map[string]entry `toml:"named"`
+		}
+		if _, err := Decode("f.toml", []byte(content), &v); err == nil || err.Error() != want {
+			t.Errorf("%q gave %v, want %q", content, err, want)
+		}
+	}
+}
+
+// refusingTable is a target that decodes itself and has a tag, which its hook
+// doesn't use.
+type refusingTable struct {
+	A string `toml:"a"`
+}
+
+func (*refusingTable) UnmarshalTOML(any) error { return Errorf("own words") }
+
+func TestTheTargetItself(t *testing.T) {
+	if _, err := Decode("f.toml", []byte("a = 1\n"), &refusingTable{}); err == nil || err.Error() != "f.toml: own words" {
+		t.Errorf("got %v, want the target's own words", err)
+	}
+	for _, v := range []any{nil, (*refusingTable)(nil), map[string]any{}} {
+		if _, err := Decode("f.toml", []byte("a = 1\n"), v); err == nil {
+			t.Errorf("no error for a target of %T", v)
+		}
 	}
 }
 

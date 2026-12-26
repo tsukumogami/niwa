@@ -209,13 +209,14 @@ watcher had.
 **If you keep any of the three somewhere else, run `niwa observe folders set`
 once, in a shell that has them.** Until you do, and with no login item, a niwa
 command run with those folders starts no watcher, so dispatched sessions
-aren't watched, and it leaves an older watcher running. Only `niwa observe
-folders clear`, which chooses the defaults, starts or replaces one there. A
-command run with none of the three set, from cron for example, still starts or
-replaces the watcher, on the defaults. `niwa dispatch`, `niwa resume` and the
-`niwa observe` commands say each time that a watcher wasn't started or replaced.
-A dispatch or a resume of another agent than Claude Code doesn't, since the
-watcher doesn't watch its session. Any
+aren't watched, and it leaves an older watcher running. Only the commands that
+settle the folders start or replace one there: `niwa observe folders set` and
+`niwa observe at-login on` record that shell's folders first, and `niwa observe
+folders clear` goes by the defaults. A command run with none of the three set,
+from cron for example, still starts or replaces the watcher, on the defaults.
+`niwa dispatch`, `niwa resume` and the `niwa observe` commands say each time
+that a watcher wasn't started or replaced. A dispatch or a resume of another
+agent than Claude Code doesn't, since the watcher doesn't watch its session. Any
 other command says so once for the account, and once that a new watcher is on
 the defaults; the marks that it did are the
 `~/.niwa/observer/watcher-folders-told-*` files. A command that runs unattended
@@ -2517,9 +2518,12 @@ kinds hold nothing:
   prompts carry that label too. So a command typed just after niwa retried a
   failed wake still holds, once the retry's prompt has arrived. When two of
   niwa's prompts have the same first command after them, only that command is
-  taken for niwa's, and the next one holds. With no labelled turn in those 30
-  seconds niwa takes the command for its own prompt, so it misses a person who
-  typed one then when niwa's prompt never arrived. In a
+  taken for niwa's, and the next one holds. With no turn that may be niwa's
+  prompt, niwa takes the command for it, so until that prompt arrives niwa misses
+  a person who typed one in those 30 seconds, and it misses them for good when the
+  prompt never does. A prompt that arrives more than two minutes after niwa sent
+  it, and that no later prompt niwa sent accounts for, counts as a person's turn
+  itself, and holds the wake for 15 minutes from its own time. In a
   [long transcript](#long-transcripts) where niwa finds no person's turn, such a
   command holds the wake all the same, as every prompt of niwa's does there.
 
