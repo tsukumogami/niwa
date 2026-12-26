@@ -129,7 +129,11 @@ func TestLeftoverHelpersAreKeptWhenTheCallsCantBeRead(t *testing.T) {
 	readPendingCallsFunc = func(string) ([]sources.PendingCall, error) { return nil, sources.ErrPendingUnknown }
 	_, _, err := rf.run(t, resumeTestInstance, retaskTestPrompt)
 	assertBusyWithNoProcess(t, err, retaskBusy)
+	if want := "couldn't read which tool calls the session has open"; !strings.Contains(err.Error(), want) {
+		t.Errorf("refusal doesn't say %q: %s", want, err)
+	}
 	rf.assertNoAction(t)
+	stopThenRetask(t, rf)
 }
 
 // TestRetaskLeavesALiveWorkerWithHelpersBusy: with a process the count is the
@@ -506,6 +510,13 @@ func TestTheStepForABusyWorkerWithNoProcessWorks(t *testing.T) {
 	rf.setJobFields(t, map[string]any{"inFlight": map[string]any{"tasks": 1, "queued": 0, "kinds": []string{"local_bash"}}})
 	_, _, err := rf.run(t, resumeTestInstance, retaskTestPrompt)
 	assertBusyWithNoProcess(t, err, retaskBusy)
+	stopThenRetask(t, rf)
+}
+
+// stopThenRetask follows the refusal's advice: niwa stop, then niwa retask,
+// which has to wake the worker once.
+func stopThenRetask(t *testing.T, rf *retaskFixture) {
+	t.Helper()
 	probeRegistry(t, probeEntry("ws", rf.root))
 	savedPlace := stopPlace
 	t.Cleanup(func() { stopPlace = savedPlace })

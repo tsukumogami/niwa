@@ -84,6 +84,9 @@ func (r *retaskRun) refuseBusyNoProcess(word string, helpersLeft bool) (retaskRe
 	if helpersLeft {
 		step = fmt.Sprintf("Its turn is over and only helpers that ended with the process are still counted. To wake it, run niwa retask %s <prompt>", t)
 	}
+	if r.callsUnread {
+		step += ". niwa couldn't read which tool calls the session has open; if one is a question to a person, the wake declines it"
+	}
 	res, err := r.refuse(word, "the job state of session %s reads as in the middle of a turn, but Claude Code shows no running process for it. %s", r.v.SessionID, step)
 	var wr *workerRefusal
 	if errors.As(err, &wr) {

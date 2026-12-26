@@ -68,9 +68,9 @@ then answers (--json reports open_ask, never the question). So is one whose job
 state reads failed, as a crash of the host leaves it, when Claude Code's records
 of its processes show none still running the session; retask refuses it when it
 can't tell. So, after the same look, is one whose turn is over (done, idle,
-nothing queued) and that has no process, when its job state still counts
-in-process helpers and nothing else but self-wakes: the helpers went with the
-process. Any other kind of task left over still reads as busy, since a
+nothing queued, no question to a person open) and that has no process, when its
+job state still counts in-process helpers and nothing else but self-wakes: the
+helpers went with the process. Any other kind of task left over still reads as busy, since a
 background shell can outlive the session.
 
 Retask writes a stop note under .niwa-launch/stop-notes/ naming the tool calls
@@ -1033,8 +1033,9 @@ type retaskRun struct {
 	// namesLost whether that read failed, so calls may be declined unnamed.
 	declined  []declinedCall
 	namesLost bool
-	// callsUnread is whether the last read of the open calls failed, which a
-	// refusal after the stop says (sayCallsUnread).
+	// callsUnread is whether the last read of the open calls failed. A refusal
+	// after the stop says so (sayCallsUnread), and classify then keeps a count
+	// of leftover helpers.
 	callsUnread bool
 	// busyState is the job state the last classification read of a worker the
 	// command wakes though that state reads busy with no live process, nil for
@@ -1775,8 +1776,9 @@ func (r *retaskRun) classify(rows []removalpass.ClaudeSessionRow) (workerSnapsho
 	// The transcript's open calls before any stop: label evidence, and the
 	// way an open AskUserQuestion or ExitPlanMode call shows a live worker is
 	// waiting on a person before its job state says so. A transcript that
-	// can't be read here costs the evidence, never the retask: the read after
-	// the stop names the calls, and the fallback line says when it can't.
+	// can't be read here costs the evidence, and the retask only of a worker
+	// that counts leftover helpers (helpersLeft below): for any other, the read
+	// after the stop names the calls, and the fallback line says when it can't.
 	pending, err := readPendingCallsFunc(r.transcript)
 	r.callsUnread = err != nil
 	if err == nil {
