@@ -116,6 +116,25 @@ func TestDocumentPass_StoredLoginLeavesDocuments(t *testing.T) {
 	}
 }
 
+// A wake refused for a stored login is held, and status says where the cause is
+// printed: the hold keeps only a reason word.
+func TestWakePass_HoldsAStoredLogin(t *testing.T) {
+	f := newReviewWakeFixture(t, true, nil)
+	f.turnOn(t)
+	storeLogin(t, filepath.Join(f.inst, watch.DefaultCloneRelDir))
+	if out := f.pass(t); strings.Contains(out, madeUpStoredLogin) {
+		t.Errorf("the pass printed the login:\n%s", out)
+	}
+	f.assertHeld(t, retaskSettingsDrift)
+	f.assertNothingSent(t)
+	got := wakeReleaseText(f.root, watchCharSessionID, retaskSettingsDrift)
+	for _, want := range []string{"one of niwa's checks refused", "niwa retask prints the cause"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("status doesn't say %q: %s", want, got)
+		}
+	}
+}
+
 // A login stored since the stage refuses the wake, before the session is
 // stopped and in the gate after it, and an open. With the login gone, open
 // goes on.

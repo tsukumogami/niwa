@@ -552,7 +552,7 @@ func wakeReleaseText(home, sessionID, reason string) string {
 	case retaskOptionsDrift:
 		return "; a niwa watch review whose saved launch options aren't the ones it was staged with; dismiss the review session, and a later niwa watch pass stages a fresh one"
 	case retaskSettingsDrift:
-		return "; a niwa watch review whose instance settings aren't the ones it was staged with; put them back, or dismiss the review session, and a later niwa watch pass stages a fresh one"
+		return "; a niwa watch review whose instance settings aren't the ones it was staged with, or whose instance one of niwa's checks refused, for a login stored in a clone's git configuration, say. The refusal of a niwa retask prints the cause: for changed settings put them back, for anything else do what it says, or dismiss the review session, and a later niwa watch pass stages a fresh one"
 	}
 	return ""
 }
