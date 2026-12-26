@@ -206,6 +206,7 @@ jobs:
         run: |
           scripts/ci/cli-shard_test.sh
           scripts/ci/check-split_test.sh
+          scripts/ci/macos-packages_test.sh
           scripts/ci/go-test-report_test.sh
           scripts/ci/unit-suite_test.sh
 
@@ -403,26 +404,35 @@ jobs:
           echo "OK: tsuku install/remove cycle completed successfully"
 
   # The unit suite on macOS, in four shards. internal/cli's tests take longer
-  # than one go test run's limit, so they are split in three, and every other
-  # package runs in the fourth shard. Membership is worked out at run time by
-  # scripts/ci/cli-shard.sh: `go test -list` gives internal/cli's tests,
+  # than one go test run's limit, so they are split in three. A part's tests run
+  # one after another and leave processors idle, so the longest other packages
+  # run beside a part, in a go test run and with a limit of their own; every
+  # package left runs in the fourth shard. Membership is worked out at run time
+  # by scripts/ci/cli-shard.sh: `go test -list` gives internal/cli's tests,
   # sorted. The few heavy tests listed in scripts/ci/cli-pinned-tests.txt go
   # to the part named there, so adding a test can't move them; every other
   # test goes to the shard its index modulo 3 names, over the list with the
   # pinned names removed. A test added later lands in exactly one shard
   # without touching this file, and a pinned name that no longer exists only
   # warns. scripts/ci/unit-suite.sh checks on Linux that the three parts hold
-  # every test exactly once. The fourth shard runs `go list ./...` minus
-  # internal/cli. Each shard prints what it ran out of the total. The release
-  # requires these jobs by name: rename or add one in prepare-release.yml too.
+  # every test exactly once. scripts/ci/macos-beside-packages.txt names the
+  # packages that run beside a part, and scripts/ci/macos-packages.sh reads it
+  # for all four shards: the fourth runs `go list ./...` minus internal/cli and
+  # minus those, so a package added later lands there. unit-suite.sh checks that
+  # split on Linux too. Each shard prints what it ran out of the total. The
+  # release requires these jobs by name: rename or add one in
+  # prepare-release.yml too.
   #
-  # The three internal/cli shards run go test with -json into $RUNNER_TEMP and
-  # then print it through scripts/ci/go-test-report.sh: the output of failed
-  # and unfinished tests, the package and build lines, and the 25 slowest
-  # top-level tests, so each shard's cost can be read from its log. The step
-  # still exits with go test's own status. The report prints once go test
-  # exits, as plain go test prints a package's output once the package ends;
-  # a job cancelled before then shows neither.
+  # In a shard with two go test runs, both finish and print whatever the other
+  # did, one line for each says how it ended, and either one fails the step.
+  #
+  # The three internal/cli shards run internal/cli's go test with -json into
+  # $RUNNER_TEMP and then print it through scripts/ci/go-test-report.sh: the
+  # output of failed and unfinished tests, the package and build lines, and the
+  # 25 slowest top-level tests, so each shard's cost can be read from its log.
+  # The report never changes the step's result. It prints once go test exits, as
+  # plain go test prints a package's output once the package ends; a job
+  # cancelled before then shows neither.
   macos-unit:
     name: Test (macOS unit, ${{ matrix.part }})
     if: github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event.pull_request.draft == false
@@ -467,49 +477,110 @@ jobs:
           set -euo pipefail
           cli_pkg=$(go list ./internal/cli)
           if [ -n "$CLI_INDEX" ]; then
-            go test -race -list '.*' ./internal/cli > "$RUNNER_TEMP/cli-list.txt"
-            grep -E '^(Test|Example|Fuzz)' "$RUNNER_TEMP/cli-list.txt" | LC_ALL=C sort > "$RUNNER_TEMP/cli-all.txt"
-            # The selection's own harness; a failure here warns and never
-            # changes the step's result.
-            if ! scripts/ci/cli-shard_test.sh > "$RUNNER_TEMP/shard-test.txt" 2>&1; then
-              grep '^FAIL' "$RUNNER_TEMP/shard-test.txt" || true
-              echo "::warning::scripts/ci/cli-shard_test.sh failed; this shard's selection may be wrong"
+            # The packages beside this part run in the background from the start
+            # and leave their output, xargs' exit status (0 only when go test's is)
+            # and the seconds they took in files. Without a status that run never got
+            # to its end, and counts as failed below. -skip is the one the other
+            # packages get, so any of them can be moved here. -count=1 keeps go test
+            # from saving the result for its cache: for internal/gate that took
+            # minutes after the tests, and no job used a saved result.
+            scripts/ci/macos-packages.sh beside "$CLI_INDEX" scripts/ci/macos-beside-packages.txt > "$RUNNER_TEMP/pkgs-beside.txt"
+            beside_pkgs=$(paste -s -d ' ' "$RUNNER_TEMP/pkgs-beside.txt")
+            if [ -n "$beside_pkgs" ]; then
+              echo "beside this part, in a go test run of its own: $beside_pkgs"
+              (
+                start=$SECONDS
+                status=0
+                xargs go test -race -count=1 -timeout 20m -skip '^(TestFeatures|TestDispatchAuthorityRefusalExitsNonZeroDirect)$' < "$RUNNER_TEMP/pkgs-beside.txt" > "$RUNNER_TEMP/pkgs-beside.log" 2>&1 || status=$?
+                echo "$status $((SECONDS - start))" > "$RUNNER_TEMP/pkgs-beside.status"
+              ) &
             fi
-            scripts/ci/cli-shard.sh "$CLI_INDEX" "$RUNNER_TEMP/cli-all.txt" scripts/ci/cli-pinned-tests.txt > "$RUNNER_TEMP/cli-mine.txt"
-            total=$(wc -l < "$RUNNER_TEMP/cli-all.txt" | tr -d ' ')
-            count=$(wc -l < "$RUNNER_TEMP/cli-mine.txt" | tr -d ' ')
-            echo "$cli_pkg: this shard runs $count of $total top-level tests"
-            if [ "$count" -eq 0 ]; then
-              echo "::error::this shard picked no internal/cli tests"
-              exit 1
+            # The part runs in a subshell, so whatever ends it, picking its
+            # tests included, the step still waits for the other run. set +e
+            # around it, not "|| status=$?" after it: that would turn -e off
+            # inside.
+            start=$SECONDS
+            set +e
+            (
+              set -e
+              # Part of what go test says about a failure is in the list's file.
+              go test -race -list '.*' ./internal/cli > "$RUNNER_TEMP/cli-list.txt" || { status=$?; cat "$RUNNER_TEMP/cli-list.txt"; exit "$status"; }
+              grep -E '^(Test|Example|Fuzz)' "$RUNNER_TEMP/cli-list.txt" | LC_ALL=C sort > "$RUNNER_TEMP/cli-all.txt"
+              # The selection's own harness; a failure here warns and never
+              # changes the step's result.
+              if ! scripts/ci/cli-shard_test.sh > "$RUNNER_TEMP/shard-test.txt" 2>&1; then
+                grep '^FAIL' "$RUNNER_TEMP/shard-test.txt" || true
+                echo "::warning::scripts/ci/cli-shard_test.sh failed; this shard's selection may be wrong"
+              fi
+              scripts/ci/cli-shard.sh "$CLI_INDEX" "$RUNNER_TEMP/cli-all.txt" scripts/ci/cli-pinned-tests.txt > "$RUNNER_TEMP/cli-mine.txt"
+              total=$(wc -l < "$RUNNER_TEMP/cli-all.txt" | tr -d ' ')
+              count=$(wc -l < "$RUNNER_TEMP/cli-mine.txt" | tr -d ' ')
+              echo "$cli_pkg: this shard runs $count of $total top-level tests"
+              if [ "$count" -eq 0 ]; then
+                echo "::error::this shard picked no internal/cli tests"
+                exit 1
+              fi
+              # The report's own harness; a failure here warns and never
+              # changes the step's result.
+              if ! scripts/ci/go-test-report_test.sh > "$RUNNER_TEMP/report-test.txt" 2>&1; then
+                grep '^FAIL' "$RUNNER_TEMP/report-test.txt" || true
+                echo "::warning::scripts/ci/go-test-report_test.sh failed; the report below may be wrong"
+              fi
+              # 30m, not the 20m every other package gets, is headroom: the
+              # time varies a lot between runs. In two days of runs on main, when
+              # these tests ran in two parts, one part took from 687 s to 1622 s.
+              # When a part passes about 60% of the limit, move pinned tests,
+              # move the package beside it or split again.
+              status=0
+              go test -race -timeout 30m -json -run "^($(paste -s -d '|' "$RUNNER_TEMP/cli-mine.txt"))\$" ./internal/cli > "$RUNNER_TEMP/cli-test.json" || status=$?
+              report=0
+              scripts/ci/go-test-report.sh "$RUNNER_TEMP/cli-test.json" 25 || report=$?
+              case "$report" in
+                0) ;;
+                1) echo "::warning::the go test report fell back to printing the raw -json stream" ;;
+                *) echo "::warning::the go test report could not run (exit $report)" ;;
+              esac
+              exit "$status"
+            )
+            status=$?
+            set -e
+            took=$((SECONDS - start))
+            wait
+            failed=0
+            if [ -n "$beside_pkgs" ]; then
+              echo
+              echo "== the go test run beside internal/cli: $beside_pkgs"
+              cat "$RUNNER_TEMP/pkgs-beside.log" || true
+              echo
+              beside_status=""
+              beside_took=""
+              read -r beside_status beside_took < "$RUNNER_TEMP/pkgs-beside.status" || true
+              if [ "$beside_status" = 0 ]; then
+                echo "$beside_pkgs: passed in $beside_took s, building included"
+              else
+                echo "::error::$beside_pkgs: FAILED (exit ${beside_status:-unknown: the run left no status})"
+                failed=1
+              fi
             fi
-            # The report's own harness; a failure here warns and never
-            # changes the step's result.
-            if ! scripts/ci/go-test-report_test.sh > "$RUNNER_TEMP/report-test.txt" 2>&1; then
-              grep '^FAIL' "$RUNNER_TEMP/report-test.txt" || true
-              echo "::warning::scripts/ci/go-test-report_test.sh failed; the report below may be wrong"
+            if [ "$status" -eq 0 ]; then
+              echo "$cli_pkg, this shard's part: passed in $took s, building included"
+            else
+              echo "::error::$cli_pkg, this shard's part: FAILED (exit $status)"
+              failed=1
             fi
-            # 30m, not the 20m every other package gets, is headroom: the
-            # time varies a lot between runs. In two days of runs on main, when
-            # these tests ran in two parts, one part took from 687 s to 1622 s.
-            # When a part passes about 60% of the limit, move pinned tests or
-            # split again.
-            status=0
-            go test -race -timeout 30m -json -run "^($(paste -s -d '|' "$RUNNER_TEMP/cli-mine.txt"))\$" ./internal/cli > "$RUNNER_TEMP/cli-test.json" || status=$?
-            report=0
-            scripts/ci/go-test-report.sh "$RUNNER_TEMP/cli-test.json" 25 || report=$?
-            case "$report" in
-              0) ;;
-              1) echo "::warning::the go test report fell back to printing the raw -json stream" ;;
-              *) echo "::warning::the go test report could not run (exit $report)" ;;
-            esac
-            exit "$status"
+            exit "$failed"
           else
             go list ./... > "$RUNNER_TEMP/pkgs-all.txt"
-            grep -v -x -F "$cli_pkg" "$RUNNER_TEMP/pkgs-all.txt" > "$RUNNER_TEMP/pkgs-mine.txt"
+            grep -v -x -F "$cli_pkg" "$RUNNER_TEMP/pkgs-all.txt" > "$RUNNER_TEMP/pkgs-rest.txt"
+            scripts/ci/macos-packages.sh other "$RUNNER_TEMP/pkgs-rest.txt" scripts/ci/macos-beside-packages.txt > "$RUNNER_TEMP/pkgs-mine.txt"
             total=$(wc -l < "$RUNNER_TEMP/pkgs-all.txt" | tr -d ' ')
             count=$(wc -l < "$RUNNER_TEMP/pkgs-mine.txt" | tr -d ' ')
-            echo "this shard runs $count of $total packages (all but $cli_pkg)"
+            echo "this shard runs $count of $total packages (all but $cli_pkg and those in scripts/ci/macos-beside-packages.txt)"
+            # Without this, an empty pick could end green with nothing run.
+            if [ "$count" -eq 0 ]; then
+              echo "::error::this shard picked no packages"
+              exit 1
+            fi
             # The binary tests fail under CI without the niwa binary; the
             # macOS functional shards run them with it.
             echo "functional suite not run: covered by the functional job"
