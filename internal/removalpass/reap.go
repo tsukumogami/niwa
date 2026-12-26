@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/tsukumogami/niwa/internal/clidoc"
+	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/instancelock"
 	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/sessionlist"
@@ -199,14 +200,13 @@ func RecordedSessionAnswer(reason string) string {
 func SelectReapTargets(workspaceRoot, jobsDir string, now time.Time, grace *sessionlist.GraceWarning) ([]ReapTarget, []SparedInstance, error) {
 	var unreadable []SparedInstance
 
-	records, err := workspace.EnumerateInstanceRecords(workspaceRoot)
-	if err != nil {
-		return nil, nil, fmt.Errorf("enumerating instances: %w", err)
-	}
-
 	mappings, err := workspace.ListSessionMappings(workspaceRoot)
 	if err != nil {
 		return nil, nil, fmt.Errorf("listing session mappings: %w", err)
+	}
+	records, err := workspace.EnumerateInstanceRecordsWith(workspaceRoot, mappings)
+	if err != nil {
+		return nil, nil, fmt.Errorf("enumerating instances: %w", err)
 	}
 	byPath := MappingsByInstance(mappings)
 
@@ -434,17 +434,17 @@ func otherMappingsState(named []workspace.SessionMapping, judged workspace.Sessi
 // whose session is live or can't be read is left alone without a word: it
 // names no instance a developer could act on, and the next reap asks again.
 func SelectStoredMappingTargets(workspaceRoot, jobsDir string, now time.Time, grace *sessionlist.GraceWarning) ([]workspace.SessionMapping, error) {
-	records, err := workspace.EnumerateInstanceRecords(workspaceRoot)
+	mappings, err := workspace.ListSessionMappings(workspaceRoot)
+	if err != nil {
+		return nil, fmt.Errorf("listing session mappings: %w", err)
+	}
+	records, err := workspace.EnumerateInstanceRecordsWith(workspaceRoot, mappings)
 	if err != nil {
 		return nil, fmt.Errorf("enumerating instances: %w", err)
 	}
 	onDisk := make(map[string]bool, len(records))
 	for _, rec := range records {
 		onDisk[filepath.Clean(rec.Path)] = true
-	}
-	mappings, err := workspace.ListSessionMappings(workspaceRoot)
-	if err != nil {
-		return nil, fmt.Errorf("listing session mappings: %w", err)
 	}
 
 	var out []workspace.SessionMapping
@@ -498,27 +498,33 @@ func SelectStoredMappingTargets(workspaceRoot, jobsDir string, now time.Time, gr
 // line saying so. An instance that came back or a session that is live again
 // is left alone without a word, as selection leaves it. The next reap asks
 // again in every case.
-func SettleStoredMapping(workspaceRoot, jobsDir string, m workspace.SessionMapping, onReap *OnReapStep, out io.Writer, grace *sessionlist.GraceWarning) {
+//
+// The error is only ever a config directory that can't be read
+// (config.ConfigDirUnread), which goes for every other mapping too.
+func SettleStoredMapping(workspaceRoot, jobsDir string, m workspace.SessionMapping, onReap *OnReapStep, out io.Writer, grace *sessionlist.GraceWarning) error {
 	if m.InstancePath != "" {
 		release, err := instancelock.Take(m.InstancePath, "reap")
 		if err != nil {
 			ReportInstanceLockKept(out, m.InstancePath, err)
-			return
+			return nil
 		}
 		defer release()
 
 		if _, err := os.Lstat(filepath.Clean(m.InstancePath)); !os.IsNotExist(err) {
-			return
+			return nil
 		}
 	}
 	if verdict, _ := sessionlist.State(m.Agent, m.SessionID, jobsDir, m.InstancePath, time.Now(), grace); verdict != sessionlist.IsGone {
-		return
+		return nil
 	}
 	current, err := workspace.ReadSessionMapping(workspaceRoot, m.SessionID)
+	if config.ConfigDirUnread(err) {
+		return err
+	}
 	if err != nil {
 		// Gone already (another command settled it) or unreadable: either
 		// way there is nothing this sweep can settle safely.
-		return
+		return nil
 	}
 	if !SameSessionMapping(current, m) {
 		name := m.SessionID
@@ -528,16 +534,17 @@ func SettleStoredMapping(workspaceRoot, jobsDir string, m workspace.SessionMappi
 		// Something found: the record differs from the one the reap read.
 		fmt.Fprintf(out, "niwa: kept %s: %s: its session record changed while the reap ran; the next reap asks again\n",
 			removal.ScrubEvidence(name, 80), KeptWord(clidoc.AnswerHeld))
-		return
+		return nil
 	}
 	// The record is the last thing that leads to a job directory Claude Code
 	// left behind, so the directory goes first.
 	dirs := &storedJobDirs{root: workspaceRoot, jobsDir: jobsDir}
 	defer dirs.close()
 	if !dirs.remove(current, onReap.Deadline, out) {
-		return
+		return nil
 	}
 	onReap.Settle(current)
+	return nil
 }
 
 // SameSessionMapping reports whether a and b record the same mapping, field
@@ -611,14 +618,13 @@ type backstopTarget struct {
 func SelectBackstopTargets(workspaceRoot, jobsDir string, now time.Time, grace *sessionlist.GraceWarning) ([]backstopTarget, []SparedInstance, error) {
 	var spared []SparedInstance
 
-	records, err := workspace.EnumerateInstanceRecords(workspaceRoot)
-	if err != nil {
-		return nil, nil, fmt.Errorf("enumerating instances: %w", err)
-	}
-
 	mappings, unread, err := workspace.ReadSessionStore(workspaceRoot)
 	if err != nil {
 		return nil, nil, fmt.Errorf("listing session mappings: %w", err)
+	}
+	records, err := workspace.EnumerateInstanceRecordsWith(workspaceRoot, mappings)
+	if err != nil {
+		return nil, nil, fmt.Errorf("enumerating instances: %w", err)
 	}
 	mappedPaths := make(map[string]bool, len(mappings))
 	for _, m := range mappings {

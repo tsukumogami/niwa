@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -76,10 +77,10 @@ const sshCommand = "ssh -o BatchMode=yes -o ForwardAgent=no"
 
 // Env is what one pass resolves once and every external program the rule
 // runs is started from: the filtered PATH, the absolute paths of git, lsof,
-// claude and gh found on it, the home directory and the pass's scratch
-// directory. A verdict-only pass reads a unit's repositories for the scan and
-// for the rule at the same time, through one Env, so anything it caches has to
-// be safe for both at once.
+// claude and gh (lsof also from the place macOS ships it in), the home
+// directory and the pass's scratch directory. A verdict-only pass reads a
+// unit's repositories for the scan and for the rule at the same time, through
+// one Env, so anything it caches has to be safe for both at once.
 type Env struct {
 	// Root is the workspace root, with symlinks resolved.
 	Root string
@@ -88,7 +89,8 @@ type Env struct {
 	// PATH is the filtered PATH, already joined.
 	PATH string
 	// Git, Lsof, Claude and Gh are absolute paths, empty when the filtered
-	// PATH has no such program.
+	// PATH has no such program and, for Lsof, neither has the place macOS
+	// ships it in (findLsof).
 	Git, Lsof, Claude, Gh string
 	// Scratch is the pass's scratch directory; nil when it couldn't be made,
 	// and then nothing that needs it runs.
@@ -160,12 +162,13 @@ type EnvOption func(*Env)
 func WithFileRemotes() EnvOption { return func(e *Env) { e.allowFile = true } }
 
 // NewEnv resolves the pass's environment: the PATH filtered against root,
-// git, lsof, claude and gh on it, a fresh scratch directory under home, git's
-// version and the person's credential helpers. A scratch directory that
-// can't be made is recorded rather than returned as an error, so a unit that
-// never needs it can still be judged; with none, the version and
-// credential-helper reads don't run, since no network call can, and a
-// version that wasn't read counts as older than 2.45.
+// git and gh on it, lsof as findLsof and claude as findClaude find them, a
+// fresh scratch directory under home, git's version and the person's
+// credential helpers. A scratch directory that can't be made is recorded
+// rather than returned as an error, so a unit that never needs it can still be
+// judged; with none, the version and credential-helper reads don't run, since
+// no network call can, and a version that wasn't read counts as older than
+// 2.45.
 func NewEnv(root, home, pathEnv string, opts ...EnvOption) *Env {
 	canonRoot := canonical(root)
 	dirs := filterPATH(pathEnv, canonRoot)
@@ -174,8 +177,8 @@ func NewEnv(root, home, pathEnv string, opts ...EnvOption) *Env {
 		Home:      home,
 		PATH:      strings.Join(dirs, string(os.PathListSeparator)),
 		Git:       lookIn(dirs, "git", canonRoot),
-		Lsof:      lookIn(dirs, "lsof", canonRoot),
-		Claude:    lookIn(dirs, "claude", canonRoot),
+		Lsof:      findLsof(dirs, canonRoot),
+		Claude:    findClaude(dirs, home, canonRoot),
 		Gh:        lookIn(dirs, "gh", canonRoot),
 		allowFile: testhook.RemovalFileRemotes(),
 		caFile:    testhook.RemovalCAFile(),
@@ -339,6 +342,26 @@ func lookIn(dirs []string, name, root string) string {
 		return p
 	}
 	return ""
+}
+
+// systemLsofDir is the directory macOS ships lsof in, empty where the listing
+// doesn't need lsof. A variable so a test can put its own there.
+var systemLsofDir = func() string {
+	if runtime.GOOS == "darwin" {
+		return "/usr/sbin"
+	}
+	return ""
+}()
+
+// findLsof is lsof from dirs, the filtered PATH, or else from systemLsofDir,
+// held to the same rules. A niwa a hook or a timer starts can have a PATH
+// without /usr/sbin, and with no listing every session on the machine would
+// be kept.
+func findLsof(dirs []string, root string) string {
+	if p := lookIn(dirs, "lsof", root); p != "" {
+		return p
+	}
+	return lookIn(filterPATH(systemLsofDir, root), "lsof", root)
 }
 
 // repoDirs is where one git call runs: the git directory and work tree from
@@ -666,12 +689,15 @@ func (e *Env) ScanRemoteReads() *workspace.RemoteReadCache {
 // fetches a proof remote's tips: from the store's empty run directory, in no
 // repository but the store, against the URL in the repository's own
 // remote.<name>.url, with the network settings, under the network timeout
-// and the store's size cap. Nothing is written into the repository at dir.
-// Each id must arrive as a commit. It returns the store's objects directory,
-// which the scan's later calls in that repository may name in
-// GIT_ALTERNATE_OBJECT_DIRECTORIES; ScanCommand admits it there and checks
-// the store again each time. Any failure is an error, which carries git's
-// refusal line, and the scan then judges nothing landed on that remote.
+// and the store's size cap. What the workspace's mirror of the repository
+// holds is copied from there instead of fetched (seededStore), so the store
+// can hold more than ids reach, and a commit being in it proves nothing about
+// the remote. Nothing is written into the repository at dir. Each id must
+// arrive as a commit. It returns the store's objects directory, which the
+// scan's later calls in that repository may name in
+// GIT_ALTERNATE_OBJECT_DIRECTORIES; ScanCommand admits it there and checks the
+// store again each time. Any failure is an error, which carries git's refusal
+// line, and the scan then judges nothing landed on that remote.
 func (e *Env) ScanFetch(ctx context.Context, dir, remote string, ids []string) (string, error) {
 	if !filepath.IsAbs(dir) {
 		return "", fmt.Errorf("the scan's fetch needs an absolute directory, not %q", dir)
@@ -694,13 +720,16 @@ func (e *Env) ScanFetch(ctx context.Context, dir, remote string, ids []string) (
 	if err != nil {
 		return "", err
 	}
-	st, err := e.newStore()
-	if err != nil {
-		return "", err
-	}
-	if err := st.fetch(ctx, url, ids); err != nil {
-		st.remove()
-		return "", fmt.Errorf("fetching from %s: %v", remote, err)
+	st := e.seededStore(ctx, "store-", []fetchPart{{url: url, wants: ids}}, false)
+	if st == nil {
+		st, err = e.newStore()
+		if err != nil {
+			return "", err
+		}
+		if err := st.fetch(ctx, url, ids); err != nil {
+			st.remove()
+			return "", fmt.Errorf("fetching from %s: %v", remote, err)
+		}
 	}
 	types, err := st.objectTypes(ctx, ids)
 	if err != nil {
@@ -843,10 +872,21 @@ func run(cmd *exec.Cmd) ([]byte, error) {
 		if msg == "" {
 			msg = err.Error()
 		}
-		return nil, errors.New(msg)
+		return nil, &callError{msg: msg, exit: err, stderr: stderr.String()}
 	}
 	return stdout.Bytes(), nil
 }
+
+// callError is a failed call: it reads as the one line that says why, and
+// keeps how the call ended and all it wrote to standard error, which a test
+// prints. A message carries one line of that, never the whole.
+type callError struct {
+	msg    string
+	exit   error
+	stderr string
+}
+
+func (e *callError) Error() string { return e.msg }
 
 // runWarn runs cmd like run, and also returns the last line git wrote to
 // standard error when it exited 0: a warning such as a broken ref that git

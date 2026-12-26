@@ -112,12 +112,18 @@ func TestLoadMappingsForDestroy_FiltersNonUUID(t *testing.T) {
 	}
 }
 
-// TestLoadMappingsForDestroy_MissingStoreIsEmpty pins the direction the unlocked
-// read fails in. A read taken while the root's config directory is mid-swap sees
-// the directory missing; the resolver must then report "nothing matched" rather
-// than inventing one. This is the known limitation #297 closes.
+// TestLoadMappingsForDestroy_MissingStoreIsEmpty: a workspace that has no
+// sessions folder has no mappings, and the resolver reports "nothing matched".
+// One without its config directory is an error, since what it held isn't known.
 func TestLoadMappingsForDestroy_MissingStoreIsEmpty(t *testing.T) {
-	got, err := loadMappingsForDestroy(t.TempDir())
+	if got, err := loadMappingsForDestroy(t.TempDir()); err == nil {
+		t.Errorf("no config directory: got %+v and no error", got)
+	}
+	root := t.TempDir()
+	if err := os.Mkdir(filepath.Join(root, ".niwa"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	got, err := loadMappingsForDestroy(root)
 	if err != nil {
 		t.Fatalf("a missing store is not an error: %v", err)
 	}

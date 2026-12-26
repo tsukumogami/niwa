@@ -389,11 +389,12 @@ func ScrubGateText(text string, max int) string {
 }
 
 // SessionIDsByInstance groups the workspace's mapped session ids by instance
-// path, for the NIWA_SESSION_IDS a removal hands the gate.
-func SessionIDsByInstance(workspaceRoot string) map[string][]string {
+// path, for the NIWA_SESSION_IDS a removal hands the gate. A store that can't
+// be read is an error, never an empty answer.
+func SessionIDsByInstance(workspaceRoot string) (map[string][]string, error) {
 	mappings, err := workspace.ListSessionMappings(workspaceRoot)
 	if err != nil {
-		return nil
+		return nil, fmt.Errorf("listing session mappings: %w", err)
 	}
 	byPath := make(map[string][]string, len(mappings))
 	for _, m := range mappings {
@@ -401,5 +402,5 @@ func SessionIDsByInstance(workspaceRoot string) map[string][]string {
 			byPath[m.InstancePath] = append(byPath[m.InstancePath], m.SessionID)
 		}
 	}
-	return byPath
+	return byPath, nil
 }

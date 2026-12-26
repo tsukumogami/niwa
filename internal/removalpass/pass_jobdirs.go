@@ -173,7 +173,10 @@ func keepRecordJobDir(instancePath string, jobs []DoomedJobDir) (int, *removal.C
 
 // withJobDirs adds to v, the rule's verdict on the unit, what dirs adds: the
 // session each check in the unit's own job directory is about, the verdict of
-// every directory judged alone, and why any couldn't be found.
+// every directory judged alone, why any couldn't be found, and, for a unit
+// whose session is gone or stopped, any process of the pass's listing that
+// uses one. An unmarked unit's own directory, which dirs doesn't hold, gets
+// that look too.
 func (a *PassActor) WithJobDirs(v removal.Verdict, unit removal.Unit, dirs UnitJobDirs) removal.Verdict {
 	if dirs.own.Dir != "" {
 		v = LabelJobChecks(v, dirs.own, false)
@@ -189,15 +192,30 @@ func (a *PassActor) WithJobDirs(v removal.Verdict, unit removal.Unit, dirs UnitJ
 	for _, j := range dirs.alone {
 		v = AddJobVerdict(v, JudgeJobDir(a.Ctx, unit, a.Policy, j))
 	}
+	if unit.Liveness != removal.LivenessGone && unit.Liveness != removal.LivenessStopped {
+		// Such a unit stays, and the process found could be the session's own,
+		// which nobody should be told to end.
+		return v
+	}
+	used := dirs.alone
+	if dirs.own.Dir != "" {
+		used = append([]DoomedJobDir{dirs.own}, used...)
+	} else if unit.JobDir != "" && unit.SessionID != "" {
+		used = append([]DoomedJobDir{{Session: MappedSessionRow(unit.SessionID), Dir: unit.JobDir}}, used...)
+	}
+	for _, j := range used {
+		v = AddJobVerdict(v, removal.Verdict{Checks: jobDirUseChecks(a.Policy.Processes, unit.Helpers, j)})
+	}
 	return v
 }
 
 // RecheckJobDirs is the last read of the job directories before the first
 // removal. The re-read and the check after the flip cover only repositories
 // the rule found, so it judges every directory again, for work put there since
-// (while the gate ran, say). It also checks that the directory of every
-// session in chosen, the ones claude rm is about to be given, was judged: a
-// session can be mapped, or its mapping become readable, after the unit was.
+// (while the gate ran, say), and looks in a listing taken now for a process
+// that uses one. It also checks that the directory of every session in chosen,
+// the ones claude rm is about to be given, was judged: a session can be
+// mapped, or its mapping become readable, after the unit was.
 func (a *PassActor) RecheckJobDirs(unit removal.Unit, dirs UnitJobDirs, chosen []ClaudeSessionRow, letGo []release.LetGo) KeepWhy {
 	again := dirs.alone
 	if dirs.own.Dir != "" {
@@ -221,7 +239,12 @@ func (a *PassActor) RecheckJobDirs(unit removal.Unit, dirs UnitJobDirs, chosen [
 			}
 		}
 	}
+	procs := ListProcessesFunc(a.Ctx, a.env)
 	for _, j := range again {
+		if use := jobDirInUse(procs, unit.Helpers, j.Dir); use.Reason != "" {
+			use.Reason = "changed during the pass: " + j.Label() + use.text()
+			return use.KeepWhy
+		}
 		v := JudgeJobDir(a.Ctx, unit, a.Policy, j)
 		if j == dirs.own {
 			v.Checks = slices.DeleteFunc(v.Checks, func(c removal.Check) bool {

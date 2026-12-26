@@ -298,7 +298,7 @@ type Applier struct {
 	syncMarketplaces func(ctx context.Context, workspaceRoot string, marketplaces []managedMarketplace) []string
 
 	// saveState persists the instance state at the end of Create and Apply.
-	// Nil means SaveState. Tests set it to inject a failure after every
+	// Nil means SaveStateInPlace. Tests set it to inject a failure after every
 	// other step, including the Claude trust write, has run.
 	saveState func(dir string, state *InstanceState) error
 
@@ -880,7 +880,7 @@ func (a *Applier) CreateWith(ctx context.Context, cfg *config.WorkspaceConfig, c
 	// fail the equality check.
 	instanceNumber := instanceNumberFromName(configName, instanceName)
 
-	saveWorkspaceRootDisclosures(workspaceRoot, initState, result.disclosedNotices)
+	saveWorkspaceRootDisclosures(workspaceRoot, result.disclosedNotices)
 
 	// Claude trust is the last thing written, once nothing but the state save
 	// can fail: the failure path above removes a directory this create made and
@@ -1125,7 +1125,7 @@ func (a *Applier) Apply(ctx context.Context, cfg *config.WorkspaceConfig, config
 		finalOverlayCommit = result.overlayCommit
 	}
 
-	saveWorkspaceRootDisclosures(workspaceRoot, wsRootState, result.disclosedNotices)
+	saveWorkspaceRootDisclosures(workspaceRoot, result.disclosedNotices)
 
 	// Resolve the effective workspace name from the workspace-root init
 	// state on every apply so a user-given override (set by
@@ -3720,31 +3720,34 @@ func sliceContains(s []string, elem string) bool {
 // failed write only means the notice reappears on the next run — a recoverable
 // annoyance rather than a data-loss scenario.
 //
-// existing is the root state the caller loaded, nil when it couldn't. A nil
-// existing is only replaced by a fresh state when no root state file is
-// there: one that exists but can't be read is left alone, so fields like
+// The keys go on top of what the state file holds now, not of a state the
+// caller loaded earlier. A fresh state is only written when no root state file
+// is there: one that exists but can't be read is left alone, so fields like
 // OverlayURL and earlier disclosures are never overwritten by an empty state.
-func saveWorkspaceRootDisclosures(workspaceRoot string, existing *InstanceState, newNotices []string) {
+//
+// The state is read, merged and written under the root's snapshot lock (see
+// lockRootState), so a refresh can't replace .niwa/ in between. When the lock
+// can't be had within noticeSaveWait, nothing is written.
+func saveWorkspaceRootDisclosures(workspaceRoot string, newNotices []string) {
 	if len(newNotices) == 0 {
 		return
 	}
+	release, err := lockRootState(workspaceRoot, noticeSaveWait)
+	if err != nil {
+		return
+	}
+	defer release()
 	if !workspaceRootHoldsState(workspaceRoot) {
 		return
 	}
-	s := existing
-	if s == nil {
-		loaded, err := LoadState(workspaceRoot)
-		switch {
-		case err == nil:
-			s = loaded
-		case errors.Is(err, fs.ErrNotExist):
-			s = &InstanceState{}
-		default:
-			return
-		}
+	s, err := LoadState(workspaceRoot)
+	if errors.Is(err, fs.ErrNotExist) {
+		s = &InstanceState{}
+	} else if err != nil {
+		return
 	}
 	s.DisclosedNotices = mergeDisclosedNotices(s.DisclosedNotices, newNotices)
-	_ = SaveState(workspaceRoot, s)
+	_ = writeState(workspaceRoot, s)
 }
 
 // workspaceRootHoldsState reports whether workspaceRoot is a multi-instance
@@ -3754,7 +3757,7 @@ func saveWorkspaceRootDisclosures(workspaceRoot string, existing *InstanceState,
 // filepath.Dir(instanceRoot) escapes the actual workspace (e.g.,
 // instanceRoot=/tmp/myws → workspaceRoot=/tmp). In those layouts
 // the per-instance state file IS the workspace root state file —
-// disclosures get carried by the instance SaveState. We detect
+// disclosures get carried by the instance's own save. We detect
 // the layout by checking for the workspace.toml that init writes:
 // multi-instance has it at workspaceRoot/.niwa/, single-instance
 // does not.

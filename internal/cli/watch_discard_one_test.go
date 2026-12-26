@@ -167,7 +167,7 @@ func TestWatchDiscardOne_AFailedCheckKeepsTheWholeReview(t *testing.T) {
 				}
 				t.Cleanup(release)
 			},
-			want: "another niwa command", answer: clidoc.AnswerCouldNotCheck,
+			want: "another command or program", answer: clidoc.AnswerCouldNotCheck,
 		},
 		"instance outside the workspace": {
 			arrange: func(t *testing.T, d *discardEnv, rec watch.StagedRecord) {

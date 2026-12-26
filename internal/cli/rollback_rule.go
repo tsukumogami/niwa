@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/release"
 	"github.com/tsukumogami/niwa/internal/removal"
@@ -45,6 +46,12 @@ type rollbackUnit struct {
 	// Discarded are the instance-relative paths of files a person asked to
 	// discard with the instance (removal.Unit.Discarded).
 	Discarded []string
+	// JustCreated says the caller made the instance in this same run. Only a
+	// command that did may set it, and only once its create has succeeded: no
+	// earlier session can be recorded for such an instance, so a damaged
+	// session store (storeDamaged) doesn't keep it. Without it, every error
+	// reading the store keeps.
+	JustCreated bool
 }
 
 // keptByRule asks the removal rule about u before its caller destroys the
@@ -200,9 +207,13 @@ func judgeByRule(workspaceRoot string, u rollbackUnit) (verdict removal.Verdict,
 	// sessions are every dispatch mapping naming the instance, not only the
 	// session the caller holds, so every path finds the same sessions.
 	now := time.Now()
-	sessions, read := removalpass.UnitSessionFactsFunc(ctx, workspaceRoot, u.InstancePath, factsJobsDir, now, os.Stderr)
-	if !read {
-		return keep("its sessions' facts could not be read")
+	var sessions []removal.SessionFacts
+	if !u.JustCreated || !storeDamaged(workspaceRoot) {
+		var read bool
+		sessions, read = removalpass.UnitSessionFactsFunc(ctx, workspaceRoot, u.InstancePath, factsJobsDir, now, os.Stderr)
+		if !read {
+			return keep("its sessions' facts could not be read")
+		}
 	}
 	env := removalpass.NewRemovalEnv(workspaceRoot, enginebase.HomeDir(), os.Getenv("PATH"))
 	defer env.Close()
@@ -229,6 +240,15 @@ func judgeByRule(workspaceRoot string, u rollbackUnit) (verdict removal.Verdict,
 	// launch rollbacks included.
 	unit.ReviewHeads, unit.ReviewHeadsErr = removalpass.LoadReviewHeads(workspaceRoot, u.InstancePath)
 	return removal.Evaluate(ctx, unit, policy), ""
+}
+
+// storeDamaged reports whether the session store of workspaceRoot is there and
+// can't be read, as when a file is in the folder's place. It is false when
+// the workspace's configuration folder is missing or being replaced, and when
+// the store or a record goes through a link niwa doesn't follow.
+func storeDamaged(workspaceRoot string) bool {
+	_, err := workspace.ListSessionMappings(workspaceRoot)
+	return err != nil && !config.StoreUnread(err)
 }
 
 // withdrawKeptReviewTrust withdraws the Claude trust grants a review

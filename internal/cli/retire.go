@@ -270,7 +270,11 @@ func retireSession(ctx context.Context, c sessionlist.Candidate, target string, 
 	// settles its record and its session. Retire names what keeps it, and
 	// keeps it too when niwa can't tell whether a staged record names it.
 	if keep, kept := removalpass.ReadReviewKeeps(root, mappings).Keeps(c.InstancePath); kept {
-		return refuse(clidoc.ReasonNotDispatched, "cannot retire %s: %s; no mark was written", name, removal.ScrubEvidence(keep.Reason, removalpass.UnitEvidenceMax))
+		reason := clidoc.ReasonNotDispatched
+		if keep.StoreUnread {
+			reason = retaskStateUnknown
+		}
+		return refuse(reason, "cannot retire %s: %s; no mark was written", name, removal.ScrubEvidence(keep.Reason, removalpass.UnitEvidenceMax))
 	}
 	onInstance := removalpass.MappingsByInstance(mappings)[filepath.Clean(c.InstancePath)]
 	if why := removalpass.UnreadMayName(mappings, unread, c.InstancePath); why != "" {

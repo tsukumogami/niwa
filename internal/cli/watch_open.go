@@ -60,9 +60,9 @@ not have, when watch_sandbox is off, when the niwa its hooks run is gone, when t
 keeps open from checking, or, for a document session, when KOTO_HOME names
 another koto home. The refusal says what to do and discards nothing.
 
-open refuses while another niwa command (a watcher pass, a resume, a destroy
-or a reap) holds the review instance, and when GitHub can't be read: it
-never opens a review it could not check.`,
+open refuses while another command or program (a watcher pass, a resume, a
+destroy or a reap, say) holds the review instance, and when GitHub can't be
+read: it never opens a review it could not check.`,
 	Args: cobra.ExactArgs(1),
 	RunE: runWatchOpen,
 }

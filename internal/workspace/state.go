@@ -474,7 +474,22 @@ var renameStateFile = os.Rename
 // cleanup, as a kill would. Production code never returns it.
 var errSimulatedKill = errors.New("simulated kill")
 
-// SaveState writes an InstanceState to .niwa/instance.json in dir.
+// acquireSnapshotLock is the lock SaveStateInPlace and the root's notices
+// take, with the longest each waits. A variable so a test can shorten the
+// wait and see which limit a save asks for.
+var acquireSnapshotLock = config.AcquireSnapshotLockWithin
+
+// noticeSaveWait is the longest a save that only records which one-time
+// notices were shown waits for a refresh. It is far shorter than the wait of
+// a save the command needs, because giving up only means that a notice shows
+// again, and a command may save notices twice while something with a time
+// limit of its own, such as a session's start, waits for it.
+const noticeSaveWait = time.Second
+
+// SaveState writes an InstanceState to .niwa/instance.json in dir, making
+// .niwa/ when it isn't there. It is for an instance, and for a new directory.
+// The state of a workspace root, whose .niwa/ a refresh replaces, goes through
+// SaveStateInPlace.
 //
 // The write is atomic: the state goes to a temp file in .niwa/ (created with
 // O_EXCL, so a link planted at a guessed name is never followed), is synced,
@@ -488,6 +503,54 @@ func SaveState(dir string, state *InstanceState) error {
 	if err := os.MkdirAll(stateDir, 0o755); err != nil {
 		return fmt.Errorf("creating state directory: %w", err)
 	}
+	return writeState(dir, state)
+}
+
+// SaveStateInPlace is SaveState for a directory that may be a workspace root.
+// It never makes .niwa/: where that is missing the save fails. At a workspace
+// root it holds the config snapshot lock while it writes, so the save and a
+// refresh of the folder take turns (see lockRootState). A lock that can't be
+// had within its bound is an error, and nothing is written.
+//
+// The caller must not hold the snapshot lock (see config's leaf rule); it may
+// hold an instance lock.
+func SaveStateInPlace(dir string, state *InstanceState) error {
+	release, err := lockRootState(dir, config.SnapshotLockTimeout)
+	if err != nil {
+		return fmt.Errorf("writing instance state: %w", err)
+	}
+	defer release()
+	return writeState(dir, state)
+}
+
+// lockRootState takes the config snapshot lock for a save of dir's state,
+// waiting at most limit, and returns the release. dir needs the lock when it
+// is a workspace root: its .niwa/ holds a workspace.toml, or the lock's file
+// is beside .niwa/. An instance has neither, so there it takes nothing and
+// makes no lock file.
+//
+// The workspace.toml is looked for first. A refresh makes the lock's file
+// before it moves .niwa/, so one that has moved the workspace.toml out of
+// sight has left the file for the second look.
+//
+// In a root where the lock's file isn't there and can't be made, no refresh
+// can run either, and the save goes on without the lock.
+func lockRootState(dir string, limit time.Duration) (func(), error) {
+	configDir := filepath.Join(dir, StateDir)
+	lock := config.SnapshotLockPath(configDir)
+	if !workspaceRootHoldsState(dir) && !pathExists(lock) {
+		return func() {}, nil
+	}
+	release, err := acquireSnapshotLock(configDir, limit)
+	if err != nil && !pathExists(lock) {
+		return func() {}, nil
+	}
+	return release, err
+}
+
+// writeState writes the state into dir's .niwa/, which must be there.
+func writeState(dir string, state *InstanceState) error {
+	stateDir := filepath.Join(dir, StateDir)
 
 	data, err := json.MarshalIndent(state, "", "  ")
 	if err != nil {
@@ -836,13 +899,28 @@ type InstanceRecord struct {
 // from the workspace-root session mapping store: an instance is ephemeral
 // when some session mapping points at its directory. Workspaces with no
 // mapping store (the common case) yield Ephemeral:false for every instance.
+//
+// A store that can't be read gives Ephemeral:false too, since `niwa list` must
+// stay usable. A caller that decides on the flag reads the store itself and
+// uses EnumerateInstanceRecordsWith.
 func EnumerateInstanceRecords(workspaceRoot string) ([]InstanceRecord, error) {
+	mappings, err := ListSessionMappings(workspaceRoot)
+	if err != nil {
+		mappings = nil
+	}
+	return EnumerateInstanceRecordsWith(workspaceRoot, mappings)
+}
+
+// EnumerateInstanceRecordsWith is EnumerateInstanceRecords with the Ephemeral
+// flag resolved from mappings, the workspace's session mappings as the caller
+// read them.
+func EnumerateInstanceRecordsWith(workspaceRoot string, mappings []SessionMapping) ([]InstanceRecord, error) {
 	dirs, err := EnumerateInstances(workspaceRoot)
 	if err != nil {
 		return nil, err
 	}
 
-	ephemeralPaths := ephemeralInstancePaths(workspaceRoot)
+	ephemeralPaths := ephemeralInstancePaths(mappings)
 
 	records := make([]InstanceRecord, 0, len(dirs))
 	for _, dir := range dirs {
@@ -876,19 +954,11 @@ func EnumerateInstanceRecords(workspaceRoot string) ([]InstanceRecord, error) {
 }
 
 // ephemeralInstancePaths returns the set of instance directories (absolute
-// paths under workspaceRoot as given) backed by an ephemeral session mapping.
-//
-// It reads the mapping store through ListSessionMappings, so a mapping's path
-// is matched as every other reader matches it. A store that is absent (the
-// common case for non-ephemeral workspaces) or can't be listed gives an empty
-// set, and a malformed entry is skipped, since `niwa list` must stay usable
-// with a partially written store.
-func ephemeralInstancePaths(workspaceRoot string) map[string]bool {
+// paths under the workspace root as given) backed by an ephemeral session
+// mapping. mappings come from ListSessionMappings, so a mapping's path is
+// matched as every other reader matches it.
+func ephemeralInstancePaths(mappings []SessionMapping) map[string]bool {
 	out := make(map[string]bool)
-	mappings, err := ListSessionMappings(workspaceRoot)
-	if err != nil {
-		return out
-	}
 	for _, m := range mappings {
 		if m.Ephemeral && m.InstancePath != "" {
 			out[m.InstancePath] = true

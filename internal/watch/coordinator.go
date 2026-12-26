@@ -162,7 +162,7 @@ func FindEligibleCoordinator(l CoordinatorLookup) (*EligibleCoordinator, string)
 // name. A record that can't be read fails the lookup, since its instance
 // can't be ruled out.
 func stagedInstances(root string) (map[string]bool, error) {
-	handles, err := ListStagedHandles(root)
+	handles, err := ListStagedHandlesOrNone(root)
 	if err != nil {
 		return nil, fmt.Errorf("the staged records can't be listed (%v)", err)
 	}

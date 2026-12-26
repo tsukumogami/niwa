@@ -57,9 +57,14 @@ func newClaudeCalls(root string) *removalpass.ClaudeCalls {
 }
 
 // destroyVetRefusal is the error destroy stops with when a job directory
-// fails its vet: the failure's text, bounded, then the way out it names.
+// fails its vet, or the session records that lead to one can't be read: the
+// failure's text, bounded, then the way out it names, with its answer.
 func destroyVetRefusal(err error) error {
-	return fmt.Errorf("nothing was destroyed: %s%s", removal.ScrubEvidence(err.Error(), 400), removalpass.VetRemedy(err))
+	answer := removalpass.VetAnswer(err)
+	if errors.Is(err, errSessionStoreUnread) {
+		answer = clidoc.AnswerCouldNotCheck
+	}
+	return removalpass.WithAnswer(fmt.Errorf("nothing was destroyed: %s%s", removal.ScrubEvidence(err.Error(), 400), removalpass.VetRemedy(err)), answer)
 }
 
 // newHandFinisher makes what removes the job directories Claude Code leaves
@@ -74,18 +79,23 @@ func newHandFinisher(cc *removalpass.ClaudeCalls, root string, waive bool) (f *r
 // no longer lists and whose job directory is still there, under the cleaned
 // path of the instance each is mapped to. claude rm has nothing to remove
 // them by, so destroy removes the directory itself: each one is shown to be
-// the session's and vetted here, and the first that fails is the error. A
-// listing or a session store that can't be read gives none, as in
-// destroySessionsByInstance.
+// the session's and vetted here, and the first that fails is the error. So is
+// a session store that can't be read (errSessionStoreUnread), since a
+// directory left behind would go unseen. A listing that can't be read gives
+// none, and removeOwningSessionsListed then leaves the directories and names
+// them; a process that uses one is still an error, since the instance goes.
 func destroyLeftSessions(ctx context.Context, f *removalpass.JobDirFinisher, instanceDirs []string, list removalpass.ClaudeSessionLister) (map[string][]removalpass.ClaudeSessionRow, error) {
 	left := map[string][]removalpass.ClaudeSessionRow{}
-	owners := owningClaudeMappings(workspace.NewReporter(io.Discard), f.WorkspaceRoot, instanceDirs)
+	owners, err := owningClaudeMappings(f.WorkspaceRoot, instanceDirs)
+	if err != nil {
+		return nil, err
+	}
 	if len(owners) == 0 {
 		return left, nil
 	}
 	rows, err := list(ctx)
 	if err != nil {
-		return left, nil
+		return left, f.CheckProcesses(ctx, owners)
 	}
 	for _, dir := range instanceDirs {
 		dir = filepath.Clean(dir)
@@ -93,8 +103,12 @@ func destroyLeftSessions(ctx context.Context, f *removalpass.JobDirFinisher, ins
 		if err != nil {
 			return nil, err
 		}
+		// The instance's registered helpers don't keep a directory, and the
+		// check reads them from the unit.
+		check := *f
+		check.Unit = removal.Unit{Name: filepath.Base(dir), InstancePath: dir}
 		for _, s := range found {
-			if _, err := f.Check(ctx, s); err != nil {
+			if _, err := check.Check(ctx, s); err != nil {
 				return nil, err
 			}
 		}
@@ -209,7 +223,15 @@ func destroySessions(ctx context.Context, workspaceRoot string, instanceDirs []s
 // second read for one instance could fail, and an instance whose sessions
 // can't be read looks like one that has none.
 func destroySessionsByInstance(ctx context.Context, workspaceRoot string, instanceDirs []string, list removalpass.ClaudeSessionLister) ([]removalpass.ClaudeSessionRow, map[string][]removalpass.ClaudeSessionRow) {
-	owners := owningClaudeMappings(workspace.NewReporter(io.Discard), workspaceRoot, instanceDirs)
+	owners, err := owningClaudeMappings(workspaceRoot, instanceDirs)
+	if err != nil {
+		return nil, nil
+	}
+	return ownedSessions(ctx, owners, list)
+}
+
+// ownedSessions is destroySessionsByInstance for mappings already read.
+func ownedSessions(ctx context.Context, owners []workspace.SessionMapping, list removalpass.ClaudeSessionLister) ([]removalpass.ClaudeSessionRow, map[string][]removalpass.ClaudeSessionRow) {
 	if len(owners) == 0 {
 		return nil, nil
 	}
@@ -222,7 +244,7 @@ func destroySessionsByInstance(ctx context.Context, workspaceRoot string, instan
 	for _, m := range owners {
 		dirs[m.SessionID] = filepath.Clean(m.InstancePath)
 	}
-	byInstance := make(map[string][]removalpass.ClaudeSessionRow, len(instanceDirs))
+	byInstance := map[string][]removalpass.ClaudeSessionRow{}
 	for _, s := range remove {
 		dir := dirs[s.SessionID]
 		byInstance[dir] = append(byInstance[dir], s)
@@ -235,25 +257,31 @@ func destroySessionsByInstance(ctx context.Context, workspaceRoot string, instan
 // runs after the last judgment and before the first removal, --force
 // included: the mappings are read again and, when a session is to go, Claude
 // Code's sessions are listed again too. list is the listing chosen came from.
-func destroySessionsUnchanged(ctx context.Context, workspaceRoot string, instanceDirs []string, list removalpass.ClaudeSessionLister, chosen []removalpass.ClaudeSessionRow) error {
-	changed := func() error {
-		return removalpass.WithAnswer(errors.New("nothing was destroyed: the sessions to remove changed while destroy ran; run niwa destroy again"), clidoc.AnswerHeld)
-	}
-	if !sameSessions(chosen, destroySessions(ctx, workspaceRoot, instanceDirs, list)) {
-		return changed()
-	}
-	if len(chosen) == 0 {
+// Mappings that can't be read refuse too. force, for one instance, lets that
+// pass when no session was chosen, as it does the same failure in the preflight.
+func destroySessionsUnchanged(ctx context.Context, workspaceRoot string, instanceDirs []string, list removalpass.ClaudeSessionLister, chosen []removalpass.ClaudeSessionRow, force bool) error {
+	again := func(list removalpass.ClaudeSessionLister) error {
+		owners, err := owningClaudeMappings(workspaceRoot, instanceDirs)
+		if err != nil {
+			if force && len(chosen) == 0 {
+				return nil
+			}
+			return removalpass.WithAnswer(fmt.Errorf("nothing was destroyed: before the first removal, destroy %w; run niwa destroy again", err), clidoc.AnswerCouldNotCheck)
+		}
+		now, _ := ownedSessions(ctx, owners, list)
+		if !sameSessions(chosen, now) {
+			return removalpass.WithAnswer(errors.New("nothing was destroyed: the sessions to remove changed while destroy ran; run niwa destroy again"), clidoc.AnswerHeld)
+		}
 		return nil
+	}
+	if err := again(list); err != nil || len(chosen) == 0 {
+		return err
 	}
 	rows, err := removalpass.ListClaudeSessionsFunc(ctx)
 	if err != nil {
 		return removalpass.WithAnswer(fmt.Errorf("nothing was destroyed: Claude Code's sessions could not be listed again before the first removal: %s; run niwa destroy again", removal.ScrubEvidence(err.Error(), 400)), clidoc.AnswerCouldNotCheck)
 	}
-	fresh := func(context.Context) ([]removalpass.ClaudeSessionRow, error) { return rows, nil }
-	if !sameSessions(chosen, destroySessions(ctx, workspaceRoot, instanceDirs, fresh)) {
-		return changed()
-	}
-	return nil
+	return again(func(context.Context) ([]removalpass.ClaudeSessionRow, error) { return rows, nil })
 }
 
 // sameSessions reports whether a and b hold the same sessions under the same
@@ -374,9 +402,17 @@ func settleRemovedSessions(workspaceRoot string, out io.Writer, mappings []works
 // configuration with it. Whether it does go is known only once the root's
 // removal has run, so for a running session kept here nothing is said about
 // its on-reap command: its id is returned instead, and the caller tells
-// each one with reportKeptOnReap once it knows.
+// each one with reportKeptOnReap once it knows. With it, a session store that
+// can't be read is an error; without it, a warning.
 func removeOwningSessionsListed(ctx context.Context, reporter *workspace.Reporter, workspaceRoot string, instanceDirs []string, list removalpass.ClaudeSessionLister, judged []removalpass.ClaudeSessionRow, finisher *removalpass.JobDirFinisher, rootGoes bool) (keptRunning []string, settle []workspace.SessionMapping, err error) {
-	owners := owningClaudeMappings(reporter, workspaceRoot, instanceDirs)
+	owners, err := owningClaudeMappings(workspaceRoot, instanceDirs)
+	if err != nil {
+		if rootGoes {
+			return nil, nil, err
+		}
+		reporter.Warn("%v; left any Claude sessions these instances own in place", err)
+		return nil, nil, nil
+	}
 	if len(owners) == 0 {
 		return nil, nil, nil
 	}
@@ -464,6 +500,11 @@ func removeOwningSessionsListed(ctx context.Context, reporter *workspace.Reporte
 			}
 			reporter.Log("removed the job directory Claude Code left of session %s", row.ID)
 		}
+		if removal.VetInUse(err) {
+			// A process came to use the job directory after the vet before
+			// the first removal. It may still need the instance as well.
+			return keptRunning, settle, fmt.Errorf("Claude session %s was kept: %w", row.ID, err)
+		}
 		if err != nil {
 			reporter.Warn("could not remove Claude session %s: %s; niwa cleanup %s retries the removal", row.ID, removal.ScrubEvidence(removalpass.FirstLine(out, err), 400), row.ID)
 			continue
@@ -501,15 +542,18 @@ func settleSessionRecord(workspaceRoot string, out io.Writer, m workspace.Sessio
 
 // owningClaudeMappings returns the Claude session mappings that name one of
 // instanceDirs. Mappings for another agent are left out: only Claude Code has
-// the background-session row this removes.
-func owningClaudeMappings(reporter *workspace.Reporter, workspaceRoot string, instanceDirs []string) []workspace.SessionMapping {
+// the background-session row this removes. An error is an errSessionStoreUnread.
+func owningClaudeMappings(workspaceRoot string, instanceDirs []string) ([]workspace.SessionMapping, error) {
 	mappings, err := workspace.ListSessionMappings(workspaceRoot)
 	if err != nil {
-		reporter.Warn("could not read the session store (%v); left any Claude sessions these instances own in place", err)
-		return nil
+		return nil, fmt.Errorf("%w (%s)", errSessionStoreUnread, removal.ScrubEvidence(err.Error(), removalpass.UnitEvidenceMax))
 	}
-	return removalpass.ClaudeOwners(mappings, instanceDirs)
+	return removalpass.ClaudeOwners(mappings, instanceDirs), nil
 }
+
+// errSessionStoreUnread is why destroy doesn't know which sessions own the
+// instances.
+var errSessionStoreUnread = errors.New("could not read the session store")
 
 // removalpass.FirstLine returns the first non-empty line of a command's output, falling
 // back to the error when the command printed nothing.

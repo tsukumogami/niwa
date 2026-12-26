@@ -555,7 +555,7 @@ attaches nothing.
 Open never attaches to a review it couldn't check. It refuses, leaving the
 review as it was, when:
 
-- another niwa command (a watcher pass, a resume, a destroy or a reap) holds
+- another command or program (a watcher pass, a resume, a destroy or a reap, say) holds
   the review's instance; try again once it finishes,
 - the review's continuation halted, which the pass keeps until you dismiss
   the session,
@@ -906,7 +906,7 @@ For each review, discard:
 9. deletes the session mapping, then the staged record.
 
 Nothing is forced. A review is kept, with its record, and reported with the
-reason when another niwa command holds its instance, the pre-removal command
+reason when another command or program holds its instance, the pre-removal command
 refuses it, the removal rule keeps it or can't be asked, or Claude Code won't
 stop or remove its session; discard goes on to the rest and exits 1 at the
 end. So a commit nobody pushed, in the instance or in the session's job
@@ -2218,8 +2218,8 @@ it checks each staged record:
   forward or was rewritten, the review is kept.
 - **Its continuation is halted.** It's kept for as long as its session is
   live, and the line asks you to dismiss it.
-- **Another niwa command holds its instance's lock.** A resume, destroy or
-  reap is acting on it. It's kept this pass, and the next pass asks again.
+- **Another command or program holds its instance's lock.** A resume, destroy or
+  reap, say, is acting on it. It's kept this pass, and the next pass asks again.
 
 A live, fresh review is kept as it is. Every review the pass keeps after
 checking it gets the state it found (`fresh`, `stale` or `halted`) and the

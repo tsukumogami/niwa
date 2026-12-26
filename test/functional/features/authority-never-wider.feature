@@ -57,7 +57,7 @@ Feature: niwa dispatch never grants a child more than its dispatcher holds, and 
     Examples:
       | dispatcher                         | first grant      | change                                                                                                                                  | holds                                                                      |
       | was granted nothing                |                  | I remember the workspace before the next dispatch                                                                                       | the dispatcher holds none (dispatch                                        |
-      | has a later-version record         | --grant merge-pr | the dispatch instance's authority record is replaced with '{"schema": "niwa.authority.record/v2", "dispatch_id": "99999999-9999-4999-8999-999999999999"}' | the dispatcher holds none (dispatch 99999999-9999-4999-8999-999999999999) |
+      | has a later-version record         | --grant merge-pr | the dispatch instance's authority record and the root copy of the dispatch it names are replaced with '{"schema": "niwa.authority.record/v2", "dispatch_id": "99999999-9999-4999-8999-999999999999"}' | the dispatcher holds none (dispatch 99999999-9999-4999-8999-999999999999) |
       | lost its record                    | --grant merge-pr | the dispatch instance's authority record is deleted                                                                                     | the dispatcher's record is missing or can't be used, so it holds none     |
 
   Scenario: at the workspace root a dispatched session's mapping names the dispatcher
