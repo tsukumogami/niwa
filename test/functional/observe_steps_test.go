@@ -48,6 +48,9 @@ type observeScenario struct {
 	// rememberedWatcher is the pid of the watcher a step remembered; see
 	// observe_folders_steps_test.go.
 	rememberedWatcher int
+	// madeFolders are the temporary folders the scenario made for its
+	// commands, by variable; see observe_folders_steps_test.go.
+	madeFolders map[string]string
 }
 
 type observeRun struct {

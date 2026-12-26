@@ -617,6 +617,7 @@ func initializeScenario(ctx *godog.ScenarioContext, binPath string) {
 	ctx.Step(`^a foreign directory "([^"]*)" exists in the workspace root$`, aForeignDirectoryExistsAtInstancePath)
 	ctx.Step(`^an interrupted create left "([^"]*)" in the workspace root$`, anInterruptedCreateLeftDirectory)
 	ctx.Step(`^I run "([^"]*)" from directory "([^"]*)" under workspace "([^"]*)"$`, iRunFromDirectoryUnderWorkspace)
+	ctx.Step(`^I run "([^"]*)" from instance "([^"]*)" through a link to the workspace root$`, iRunFromInstanceThroughALink)
 	ctx.Step(`^I remove "([^"]*)" under workspace root "([^"]*)"$`, iRemovePathUnderWorkspaceRoot)
 	ctx.Step(`^I write "([^"]*)" to file "([^"]*)" in repo "([^"]*)" of instance "([^"]*)"$`, func(ctx context.Context, content, relPath, groupRepo, instanceName string) (context.Context, error) {
 		return iWriteFileToRepoInInstance(ctx, content, relPath, groupRepo, instanceName)
