@@ -286,8 +286,8 @@ func ReadDeclaredMCPNames(home string, spec agentplan.MCPCollisionSpec) ([]strin
 			return nil, pastLimit(lerr)
 		}
 		return nil, fmt.Sprintf(
-			"the configuration at %s is not valid TOML (%v), so niwa could not check the MCP server names it defines against the ones this workspace declares; the agent cannot load it either, so no session sees a merged definition until it parses",
-			path, err)
+			"the agent's configuration could not be parsed (%v), so niwa could not check the MCP server names it defines against the ones this workspace declares; the agent cannot load it either, so no session sees a merged definition until it parses",
+			err)
 	}
 
 	raw, present := doc[spec.Table]

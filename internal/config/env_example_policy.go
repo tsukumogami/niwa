@@ -1,6 +1,6 @@
 package config
 
-import "fmt"
+import "github.com/tsukumogami/niwa/internal/tomlread"
 
 // Action is the response the .env.example pre-pass takes for an undeclared
 // probable-secret key: warn (continue) or fail (abort apply). A nil *Action
@@ -24,7 +24,7 @@ func (a *Action) UnmarshalText(text []byte) error {
 		*a = Action(s)
 		return nil
 	default:
-		return fmt.Errorf("invalid env_example_policy action %q (want \"warn\" or \"fail\")", s)
+		return tomlread.Errorf("invalid env_example_policy action (want \"warn\" or \"fail\")")
 	}
 }
 

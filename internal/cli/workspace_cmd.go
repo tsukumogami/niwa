@@ -361,7 +361,7 @@ func checkWorkspaceFolder(folder string) (workspaceCheckDoc, error) {
 	if _, err := tomlread.Decode(configPath, data, &generic); errors.As(err, &lerr) {
 		return workspaceCheckDoc{}, enginebase.Refuse(clidoc.ReasonConfigInvalid, "the workspace configuration fails niwa's checks: %v", lerr)
 	} else if err != nil {
-		return workspaceCheckDoc{}, enginebase.Refuse(clidoc.ReasonConfigSyntax, "the workspace configuration isn't valid TOML: %v", err)
+		return workspaceCheckDoc{}, enginebase.Refuse(clidoc.ReasonConfigSyntax, "the workspace configuration couldn't be parsed: %v", err)
 	}
 	parsed, err := config.ParseFrom(configPath, data)
 	if err != nil {

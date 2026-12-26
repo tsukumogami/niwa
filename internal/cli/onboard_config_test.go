@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/tsukumogami/niwa/internal/config"
+	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
 // writeOnboardWorkspace creates a temp instance directory with the
@@ -93,6 +94,34 @@ func TestLoadOnboardConfig_MissingIdentityFieldsNameEachOne(t *testing.T) {
 	}
 	if strings.Contains(err.Error(), "project") {
 		t.Errorf("err = %q, must not claim \"project\" is missing -- it was declared", err.Error())
+	}
+}
+
+// A personal config niwa refuses is named once, whether it isn't TOML or a
+// later check refuses it.
+func TestLoadOnboardConfig_NamesThePersonalConfigOnce(t *testing.T) {
+	for name, content := range map[string]string{
+		"not TOML":      "[global]\nx = fakevalue\n",
+		"a later check": "[global.files]\n\"a\" = \"../x\"\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			sandboxOnboardHome(t)
+			writeOnboardWorkspace(t, "[vault.provider]\nkind = \"infisical\"\nproject = \"proj-1\"\nidentity_id = \"i\"\nidentity_name = \"n\"\nenv = \"dev\"\n")
+			dir, err := config.GlobalConfigDir()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.MkdirAll(dir, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			path := filepath.Join(dir, workspace.GlobalConfigOverrideFile)
+			if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := loadOnboardConfig(); err == nil || strings.Count(err.Error(), path) != 1 {
+				t.Errorf("err = %v, want it to name %s once", err, path)
+			}
+		})
 	}
 }
 
