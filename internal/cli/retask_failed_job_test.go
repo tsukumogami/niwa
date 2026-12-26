@@ -115,21 +115,81 @@ func TestInstanceGoneWhileTheSessionRuns(t *testing.T) {
 }
 
 // TestOnlyTheCommandWakesAFailedJob: no caller that acts by itself wakes one,
-// whatever the job was doing.
+// whatever the job was doing. Each caller gets a worker it would wake if the
+// job read stopped, so nothing but the failed job refuses it. A failed job
+// left in the middle of a turn reads busy to them, since only the command
+// reads past that.
 func TestOnlyTheCommandWakesAFailedJob(t *testing.T) {
-	for _, kind := range []string{retaskCallerWatch, retaskCallerObserve, retaskCallerWake, retaskCallerAuthorityChange, retaskCallerReviewFollowup} {
-		for _, tempo := range []string{"idle", "active", "blocked"} {
-			t.Run(kind+" "+tempo, func(t *testing.T) {
-				rf := newRetaskFixture(t, func(rf *retaskFixture, s *retaskSetup) {
-					failedWorker(rf, s)
-					s.Session.Tempo = tempo
-				})
-				claudeSessionsDir(t)
-				res, err := retaskCore(context.Background(), ledgerWatchView(rf), retaskCaller{Kind: kind, Prompt: retaskTestPrompt})
+	// worker sets up a caller's worker, with a job in state and tempo, and
+	// returns its view and the stub's calls.
+	type worker func(t *testing.T, state, tempo string) (workerView, func() [][]string)
+	dispatched := func(view func(*testing.T, *retaskFixture) workerView) worker {
+		return func(t *testing.T, state, tempo string) (workerView, func() [][]string) {
+			rf := newRetaskFixture(t, func(rf *retaskFixture, s *retaskSetup) {
+				failedWorker(rf, s)
+				s.Session.State, s.Session.Tempo = state, tempo
+			})
+			claudeSessionsDir(t)
+			return view(t, rf), func() [][]string { return rf.stubCalls(t) }
+		}
+	}
+	review := func(t *testing.T, state, tempo string) (workerView, func() [][]string) {
+		f := newFollowupFixture(t, false, func(_ *watchContinueFixture, s *watchContinueSetup) {
+			s.Session.Alive, s.Session.Status = false, ""
+			s.Session.State, s.Session.Tempo = state, tempo
+		})
+		if err := os.MkdirAll(statusRecordsDirBeside(defaultJobsDir()), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		view := reviewFollowupView(reviewMatch{Root: f.root, Record: f.loadRecord(t)})
+		return view, func() [][]string { return f.calls(t) }
+	}
+	for _, c := range []struct {
+		kind   string
+		worker worker
+		// busy is the state word of a session in the middle of a turn.
+		busy string
+	}{
+		{kind: retaskCallerWatch, busy: retaskBusy, worker: dispatched(func(_ *testing.T, rf *retaskFixture) workerView { return ledgerWatchView(rf) })},
+		{kind: retaskCallerObserve, busy: retaskBusy, worker: dispatched(observeView)},
+		{kind: retaskCallerWake, busy: retaskBusy, worker: dispatched(observeView)},
+		{kind: retaskCallerAuthorityChange, busy: retaskBusy, worker: dispatched(func(t *testing.T, rf *retaskFixture) workerView {
+			// It wakes only a session with a change to tell it of.
+			writeChangedRecord(t, rf)
+			return observeView(t, rf)
+		})},
+		{kind: retaskCallerReviewFollowup, busy: retaskReviewWorking, worker: review},
+	} {
+		run := func(t *testing.T, state, tempo string) (retaskResult, error, int) {
+			v, calls := c.worker(t, state, tempo)
+			res, err := retaskCore(context.Background(), v, retaskCaller{Kind: c.kind, Prompt: retaskTestPrompt})
+			stops, rms, wakes := actionCount(calls())
+			if stops != 0 || rms != 0 {
+				t.Errorf("%d stops and %d removals, want none", stops, rms)
+			}
+			return res, err, wakes
+		}
+		t.Run(c.kind+" takes a stopped job", func(t *testing.T) {
+			if _, err, wakes := run(t, "stopped", "idle"); err != nil || wakes != 1 {
+				t.Errorf("%d wakes, err %v; want the worker woken, or the refusals below show nothing", wakes, err)
+			}
+		})
+		for _, want := range []struct{ tempo, state, text string }{
+			{"idle", retaskStateUnknown, "only for a niwa retask somebody runs"},
+			{"active", c.busy, "in the middle of a turn"},
+			{"blocked", retaskStateUnknown, "only for a niwa retask somebody runs"},
+		} {
+			t.Run(c.kind+" "+want.tempo, func(t *testing.T) {
+				res, err, wakes := run(t, "failed", want.tempo)
+				if wakes != 0 {
+					t.Errorf("%d wakes, want none", wakes)
+				}
 				if err == nil {
 					t.Fatalf("outcome %v, want a refusal", res.Outcome)
 				}
-				rf.assertNoAction(t)
+				if res.State != want.state || !strings.Contains(err.Error(), want.text) {
+					t.Errorf("refused %s: %v; want %s with %q", res.State, err, want.state, want.text)
+				}
 			})
 		}
 	}
