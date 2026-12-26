@@ -56,6 +56,9 @@ func StagedSessionRecords(root string) []watch.StagedRecord {
 	var recs []watch.StagedRecord
 	for _, h := range handles {
 		rec, err := watch.LoadStagedRecord(root, h)
+		if config.ConfigDirUnread(err) {
+			break // nor can any after it
+		}
 		if err != nil {
 			continue
 		}

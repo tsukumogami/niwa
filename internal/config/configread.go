@@ -22,9 +22,9 @@ var ErrConfigDirBusy = errors.New("the workspace's configuration folder is being
 
 // configReadWait is the longest a read waits for a refresh to put the config
 // directory back. A refresh only renames while the directory is away, so a
-// second is far more than it needs. It is also below the 1.5 s the gate hook
-// allows itself, and small beside the 30 s one removal pass has. A variable so
-// a test can shorten it.
+// second is far more than it needs. One read's wait is also below the 1.5 s the
+// gate hook allows itself, and small beside the 30 s one removal pass has;
+// several reads can each wait this long. A variable so a test can shorten it.
 var configReadWait = time.Second
 
 // ReadConfigDir calls read with configDir held open, so that everything read
@@ -33,8 +33,8 @@ var configReadWait = time.Second
 //
 // When configDir is missing, was replaced during the read, or is an unfinished
 // one (see unfinishedConfigDir), it waits up to configReadWait for the snapshot
-// lock and reads once more while holding it. After that it gives up with
-// ErrConfigDirMissing or ErrConfigDirBusy.
+// lock and reads once more while holding it, or without it when it didn't get
+// it. After that it gives up with ErrConfigDirMissing or ErrConfigDirBusy.
 //
 // read may therefore be called twice, and has to start afresh each time. Its
 // error is returned as it is when the folder it read was in place all along.
@@ -127,12 +127,20 @@ func AtPath(err error, path string) error {
 
 // ErrLinkNotFollowed is why a name in the config directory can't be read when
 // it goes through a link os.Root doesn't follow. AtPath puts it in place of
-// os.Root's own error.
-var ErrLinkNotFollowed = errors.New("it goes through a link that is absolute or leads out of the workspace's configuration folder, and niwa follows neither")
+// os.Root's own error. What to do comes before the rule, since some lines are
+// cut.
+var ErrLinkNotFollowed = errors.New("it goes through a link niwa doesn't follow: replace the link with a copy of what it points to, then run the command again (niwa follows no link that is absolute or leads out of the workspace's configuration folder)")
 
 // StoreUnread reports whether err, from reading a folder of records in the
 // config directory or one of its records, leaves open which records there are.
 // It is false for one record that is missing or damaged.
 func StoreUnread(err error) bool {
-	return errors.Is(err, ErrConfigDirMissing) || errors.Is(err, ErrConfigDirBusy) || errors.Is(err, ErrLinkNotFollowed)
+	return ConfigDirUnread(err) || errors.Is(err, ErrLinkNotFollowed)
+}
+
+// ConfigDirUnread reports whether err is ReadConfigDir finding no config
+// directory it can read. Each such read may have waited up to configReadWait,
+// so a loop that reads record after record ends at the first one.
+func ConfigDirUnread(err error) bool {
+	return errors.Is(err, ErrConfigDirMissing) || errors.Is(err, ErrConfigDirBusy)
 }

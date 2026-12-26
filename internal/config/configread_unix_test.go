@@ -116,6 +116,46 @@ func TestReadConfigDir_WaitIsLimited(t *testing.T) {
 	}
 }
 
+// TestReadConfigDir_LockHeldBeyondTheLimit: the folder is moved during the read
+// while the lock is held all along. With another one in its place, that one is
+// read once the limit has passed. With none, the read ends in ErrConfigDirBusy.
+func TestReadConfigDir_LockHeldBeyondTheLimit(t *testing.T) {
+	for name, inPlace := range map[string]bool{"another folder in place": true, "no folder in place": false} {
+		t.Run(name, func(t *testing.T) {
+			const limit = 150 * time.Millisecond
+			dir := readDirFixture(t, limit)
+			release, err := AcquireSnapshotLock(dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer release()
+			calls, got := 0, ""
+			start := time.Now()
+			err = ReadConfigDir(dir, func(d *os.Root) error {
+				if calls++; calls == 1 {
+					moveDir(t, dir, dir+PrevSuffix)
+					if inPlace {
+						fillConfigDir(t, dir, "refreshed", true)
+					}
+				}
+				data, err := d.ReadFile("value")
+				got = string(data)
+				return err
+			})
+			if took := time.Since(start); took < limit || took > 30*time.Second {
+				t.Errorf("the read took %s, want about %s", took, limit)
+			}
+			if !inPlace {
+				wantUnread(t, err, ErrConfigDirBusy)
+				return
+			}
+			if err != nil || got != "refreshed" || calls != 2 {
+				t.Errorf("read = %q, %v in %d calls; want the folder in place in two", got, err, calls)
+			}
+		})
+	}
+}
+
 // TestReadConfigDir_ReadsAgainAfterARefresh: a read that starts while the
 // folder is away gives what is in the folder the refresh leaves.
 func TestReadConfigDir_ReadsAgainAfterARefresh(t *testing.T) {

@@ -556,11 +556,17 @@ func readSessionStore(readDir configDirReader, workspaceRoot string) (mappings [
 	if err != nil {
 		return nil, nil, fmt.Errorf("reading sessions directory: %w", err)
 	}
+	// After the read, which may hold the snapshot lock: placing a path looks
+	// at the instance, and that can take long on a slow mount.
+	for i := range mappings {
+		mappings[i].placeUnder(workspaceRoot)
+	}
 	return mappings, unread, nil
 }
 
 // readSessionRecords reads every session record in the open config directory
-// of workspaceRoot. No sessions folder means no records.
+// of workspaceRoot, with the instance paths as they are recorded. No sessions
+// folder means no records.
 func readSessionRecords(dir *os.Root, workspaceRoot string) (mappings []SessionMapping, unread []error, err error) {
 	entries, err := fs.ReadDir(dir.FS(), sessionsDirName)
 	if err != nil {
@@ -596,7 +602,6 @@ func readSessionRecords(dir *os.Root, workspaceRoot string) (mappings []SessionM
 			unread = append(unread, &UnreadRecordError{File: entry.Name(), doing: "parsing", Err: err})
 			continue
 		}
-		m.placeUnder(workspaceRoot)
 		mappings = append(mappings, m)
 	}
 

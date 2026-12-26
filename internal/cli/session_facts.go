@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/tsukumogami/niwa/internal/clidoc"
+	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/sessionlist"
 	"github.com/tsukumogami/niwa/internal/watch"
@@ -61,6 +62,9 @@ func namesWatchReview(root, arg string) bool {
 			continue
 		}
 		rec, err := watch.LoadStagedRecord(root, h)
+		if config.ConfigDirUnread(err) {
+			return false
+		}
 		if err == nil && rec.SessionID == arg {
 			return true
 		}

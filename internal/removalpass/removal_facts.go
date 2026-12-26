@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/tsukumogami/niwa/internal/clidoc"
+	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/observe"
 	"github.com/tsukumogami/niwa/internal/removal"
@@ -221,7 +222,8 @@ func RemovalUnattributed(a clidoc.Activity) time.Time {
 
 // watchReviewNames is every handle and session id a niwa watch review record
 // under root names, read once. A store that can't be read names nothing, as
-// namesWatchReview reads it.
+// namesWatchReview reads it, and one that can't be read any more names nothing
+// further.
 func watchReviewNames(root string) map[string]bool {
 	handles, err := watch.ListStagedHandles(root)
 	if err != nil {
@@ -230,7 +232,11 @@ func watchReviewNames(root string) map[string]bool {
 	names := make(map[string]bool, 2*len(handles))
 	for _, h := range handles {
 		names[h] = true
-		if rec, err := watch.LoadStagedRecord(root, h); err == nil && workspace.ValidSessionID(rec.SessionID) {
+		rec, err := watch.LoadStagedRecord(root, h)
+		if config.ConfigDirUnread(err) {
+			break
+		}
+		if err == nil && workspace.ValidSessionID(rec.SessionID) {
 			names[rec.SessionID] = true
 		}
 	}

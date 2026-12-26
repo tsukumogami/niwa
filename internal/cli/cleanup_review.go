@@ -57,7 +57,11 @@ func cleanupReviewRefusal(root, target string) error {
 	keeps := removalpass.ReadReviewKeeps(root, mappings)
 	for _, p := range paths {
 		if keep, kept := keeps.Keeps(p); kept {
-			return workerRefuse(verbCleanup, target, clidoc.ReasonNotDispatched, "%s", removal.ScrubEvidence(keep.Reason, removalpass.UnitEvidenceMax))
+			reason := clidoc.ReasonNotDispatched
+			if keep.StoreUnread {
+				reason = retaskInvalidRecord
+			}
+			return workerRefuse(verbCleanup, target, reason, "%s", removal.ScrubEvidence(keep.Reason, removalpass.UnitEvidenceMax))
 		}
 	}
 	return nil

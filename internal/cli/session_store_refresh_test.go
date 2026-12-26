@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/tsukumogami/niwa/internal/attribution"
+	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/removalpass"
@@ -167,6 +168,182 @@ func TestDestroy_RefreshDuringTheSessionRead(t *testing.T) {
 	}
 }
 
+// TestDestroy_LinkedSessionRecord: a session record that is a link out of
+// .niwa makes destroy refuse. The reason names the record and what to do, and
+// --force prints it too.
+func TestDestroy_LinkedSessionRecord(t *testing.T) {
+	for name, force := range map[string]bool{"plain": false, "with --force": true} {
+		t.Run(name, func(t *testing.T) {
+			f, _ := goneConfigFixture(t)
+			if err := workspace.WriteSessionMapping(f.root, workspace.SessionMapping{
+				SessionID: freeUnitSession, InstanceName: freeUnit, InstancePath: filepath.Join(f.root, freeUnit), Ephemeral: true, Agent: "claude",
+			}); err != nil {
+				t.Fatal(err)
+			}
+			record := filepath.Join(workspace.SessionsDir(f.root), freeUnitSession+".json")
+			linkedRecord(t, f.root, freeUnitSession)
+			installFakeClaudeSessions(t, &fakeClaudeSessions{})
+			prev := destroyPlace
+			destroyPlace = func(string) attribution.Attribution { return testPerson }
+			t.Cleanup(func() { destroyPlace = prev })
+			chdirTo(t, f.root)
+			stderr := quietDestroyCmd()
+			setDestroyFlags(t, force, false, "")
+
+			err := runDestroy(destroyCmd, []string{freeUnit})
+			out := stderr.String()
+			wants := []string{"could not read the session store", filepath.Base(record), "replace the link with a copy of what it points to, then run the command again"}
+			if force {
+				wants = append(wants, "--force overrides what still needs "+freeUnit)
+			} else if err == nil || !unitOnDisk(f.root, freeUnit) {
+				t.Fatalf("destroy = %v; want a refusal\n%s", err, out)
+			}
+			for _, want := range wants {
+				if !strings.Contains(out, want) {
+					t.Errorf("the reason doesn't say %q:\n%s", want, out)
+				}
+			}
+		})
+	}
+}
+
+// linkedRecord replaces sessionID's record under root by a link to a copy
+// outside .niwa.
+func linkedRecord(t *testing.T, root, sessionID string) {
+	t.Helper()
+	record := filepath.Join(workspace.SessionsDir(root), sessionID+".json")
+	moved := filepath.Join(t.TempDir(), "record.json")
+	if err := os.Rename(record, moved); err != nil {
+		t.Fatal(err)
+	}
+	linkAt(t, moved, record)
+}
+
+// TestDestroySessionsUnchanged_StoreUnread: the last read of the sessions
+// before a destroy begins needs the session store. Without it destroy refuses
+// with could-not-check. --force goes on only when no session was chosen.
+func TestDestroySessionsUnchanged_StoreUnread(t *testing.T) {
+	root := destroyTestSetup(t, []string{"alpha"})
+	instance := filepath.Join(root, "alpha")
+	writeTestMapping(t, root, ownerSID, instance, "")
+	row := removalpass.ClaudeSessionRow{ID: ownerSID[:8], SessionID: ownerSID}
+	installFakeClaudeSessions(t, &fakeClaudeSessions{rows: []removalpass.ClaudeSessionRow{row}})
+	list := removalpass.ListClaudeSessionsFunc
+	chosen := destroySessions(context.Background(), root, []string{instance}, list)
+	if len(chosen) != 1 {
+		t.Fatalf("chose %v, want the one session", chosen)
+	}
+	if err := destroySessionsUnchanged(context.Background(), root, []string{instance}, list, chosen, false); err != nil {
+		t.Fatalf("with the store readable: %v", err)
+	}
+	linkedRecord(t, root, ownerSID)
+	for name, c := range map[string]struct {
+		chosen []removalpass.ClaudeSessionRow
+		force  bool
+		refuse bool
+	}{
+		"none chosen":               {nil, false, true},
+		"one chosen":                {chosen, false, true},
+		"one chosen, with --force":  {chosen, true, true},
+		"none chosen, with --force": {nil, true, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			err := destroySessionsUnchanged(context.Background(), root, []string{instance}, list, c.chosen, c.force)
+			if !c.refuse {
+				if err != nil {
+					t.Fatalf("got %v, want no refusal", err)
+				}
+				return
+			}
+			if err == nil || removalpass.RefusalAnswerOf(err) != clidoc.AnswerCouldNotCheck || !strings.Contains(err.Error(), "could not read the session store") {
+				t.Errorf("got %v, want could-not-check naming the session store", err)
+			}
+		})
+	}
+}
+
+// TestRemoveOwningSessions_StoreUnread: with the workspace root to go too, a
+// session store that can't be read is an error. Without, it is a warning.
+func TestRemoveOwningSessions_StoreUnread(t *testing.T) {
+	for name, rootGoes := range map[string]bool{"the root goes": true, "the root stays": false} {
+		t.Run(name, func(t *testing.T) {
+			root := destroyTestSetup(t, []string{"alpha"})
+			instance := filepath.Join(root, "alpha")
+			writeTestMapping(t, root, ownerSID, instance, "")
+			linkedRecord(t, root, ownerSID)
+			installFakeClaudeSessions(t, &fakeClaudeSessions{})
+			var out strings.Builder
+			cc := newClaudeCalls(root)
+			defer cc.Close()
+			finisher, closeFinisher := newHandFinisher(cc, root, false)
+			defer closeFinisher()
+			_, _, err := removeOwningSessionsListed(context.Background(), workspace.NewReporterWithTTY(&out, false), root, []string{instance}, removalpass.ListClaudeSessionsFunc, nil, finisher, rootGoes)
+			const want = "could not read the session store"
+			if rootGoes {
+				if !errors.Is(err, errSessionStoreUnread) {
+					t.Fatalf("got %v, want %q", err, want)
+				}
+				stop := jobDirStop("kept", "niwa destroy --workspace", err)
+				if removalpass.RefusalAnswerOf(stop) != clidoc.AnswerCouldNotCheck {
+					t.Errorf("answer = %s, want could-not-check", removalpass.RefusalAnswerOf(stop))
+				}
+				return
+			}
+			if err != nil || !strings.Contains(out.String(), want) {
+				t.Errorf("got %v and %q, want a warning that says %q", err, out.String(), want)
+			}
+		})
+	}
+}
+
+// TestRetire_LinkedReviewFolder: with the staged reviews' folder a link out of
+// .niwa, retire refuses with state-unknown: whether the instance is a review's
+// isn't known.
+func TestRetire_LinkedReviewFolder(t *testing.T) {
+	f := newRetireFixture(t, true)
+	linkAt(t, t.TempDir(), filepath.Join(f.root, config.ConfigDir, "watch"))
+	doc, _ := f.refusal(t, "test-ws-pass")
+	if doc.Reason != retaskStateUnknown || !strings.Contains(doc.Detail, "the staged review records can't be read now") {
+		t.Errorf("refusal %+v; want %s naming the staged review records", doc, retaskStateUnknown)
+	}
+	f.unmarked(t)
+}
+
+// TestInstanceDispatchID_LinkedSessionRecord: an instance without an authority
+// record of its own needs the session records, and one that is a link out of
+// .niwa is an error.
+func TestInstanceDispatchID_LinkedSessionRecord(t *testing.T) {
+	root := destroyTestSetup(t, []string{"alpha"})
+	instance := filepath.Join(root, "alpha")
+	writeTestMapping(t, root, ownerSID, instance, "")
+	if id, err := instanceDispatchID(root, instance); id != "" || err != nil {
+		t.Fatalf("got %q, %v; want none and no error", id, err)
+	}
+	linkedRecord(t, root, ownerSID)
+	if _, err := instanceDispatchID(root, instance); !config.StoreUnread(err) {
+		t.Errorf("got %v, want the link error", err)
+	}
+}
+
+// TestSettleStoredMappings_StopsWithoutTheConfigFolder: with .niwa left aside
+// by a refresh that stopped part way, the step ends at the first of two stored
+// mappings, with one line.
+func TestSettleStoredMappings_StopsWithoutTheConfigFolder(t *testing.T) {
+	f := newPassFixture(t)
+	for _, id := range []string{freeUnitSession, storeSession} {
+		mapEphemeral(t, f.root, id, filepath.Join(f.root, "test-ws-gone-"+id[:8]), true)
+	}
+	stored, err := removalpass.SelectStoredMappingTargets(f.root, f.jobsDir, time.Now(), idleGraceWarning)
+	if err != nil || len(stored) != 2 {
+		t.Fatalf("selected %d stored mappings, %v; want 2", len(stored), err)
+	}
+	newHeldRefresh(t, f.root, false).begin()
+	removalpass.SettleStoredMappings(context.Background(), f.root, f.jobsDir, stored, reapStderr, idleGraceWarning)
+	if n := strings.Count(f.stderr.String(), "were left as they are; the next reap asks again"); n != 1 {
+		t.Errorf("%d lines, want one:\n%s", n, f.stderr.String())
+	}
+}
+
 // TestCleanup_RefreshDuringTheSharingRead: two sessions are recorded for one
 // instance, and the second works in a folder outside it. Cleanup of the first
 // reads the records while a refresh is under way.
@@ -206,7 +383,7 @@ func TestCleanup_RefreshDuringTheSharingRead(t *testing.T) {
 }
 
 // passDuringRefresh runs pass over freeUnit in a workspace whose before_remove
-// command allows its removal. While the command runs, a second session with a
+// command answers yes for it. While the command runs, a second session with a
 // job entry is recorded for the unit and a refresh begins.
 func passDuringRefresh(t *testing.T, ends bool, pass func(f passFixture) (int, error)) {
 	t.Helper()
@@ -255,7 +432,7 @@ func passDuringRefresh(t *testing.T, ends bool, pass func(f passFixture) (int, e
 		t.Fatalf("the refresh never began: %v\n%s", err, f.stderr.String())
 	}
 	if n != 0 || !unitOnDisk(f.root, freeUnit) {
-		t.Fatalf("the pass removed %d, %s on disk = %v (%v); want it kept\n%s", n, freeUnit, unitOnDisk(f.root, freeUnit), err, f.stderr.String())
+		t.Fatalf("the pass = %d, %v, and %s on disk = %v; want 0 and true\n%s", n, err, freeUnit, unitOnDisk(f.root, freeUnit), f.stderr.String())
 	}
 	want := "the session store can't be read again"
 	if ends {
@@ -279,7 +456,7 @@ func writeJobStateBody(t *testing.T, jobsDir, sessionID string) {
 }
 
 // TestReap_RefreshBeforeTheLastSessionRead: a refresh begins after the
-// command allowed a unit and before the pass reads its sessions again.
+// command answered for a unit and before the pass reads its sessions again.
 func TestReap_RefreshBeforeTheLastSessionRead(t *testing.T) {
 	for name, ends := range refreshCases {
 		t.Run(name, func(t *testing.T) {

@@ -15,10 +15,12 @@ import (
 // instance in place: the staged review record that names it, or a reason
 // niwa can't tell whether one does. Answer is clidoc.AnswerHeld for a review
 // its record names and clidoc.AnswerCouldNotCheck for the two fail-closed
-// cases.
+// cases. StoreUnread is true when the staged records as a whole can't be read,
+// so that nothing is known about this instance in particular.
 type reviewKeep struct {
-	Reason string
-	Answer string
+	Reason      string
+	Answer      string
+	StoreUnread bool
 }
 
 // ReviewKeeps is every instance a staged review keeps from the reap and
@@ -155,7 +157,7 @@ func (k ReviewKeeps) Keeps(path string) (reviewKeep, bool) {
 		return keep, true
 	}
 	if k.storeErr != nil {
-		return reviewKeep{Reason: fmt.Sprintf("the staged review records can't be read now, so niwa can't tell whether one names it (%v)", k.storeErr), Answer: clidoc.AnswerCouldNotCheck}, true
+		return reviewKeep{Reason: fmt.Sprintf("the staged review records can't be read now, so niwa can't tell whether one names it (%v)", k.storeErr), Answer: clidoc.AnswerCouldNotCheck, StoreUnread: true}, true
 	}
 	if k.Unreadable != "" && workspace.IsReviewInstance(path) {
 		return reviewKeep{Reason: k.Unreadable, Answer: clidoc.AnswerCouldNotCheck}, true

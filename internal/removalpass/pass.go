@@ -984,7 +984,8 @@ const StoredShareRanOut = "the share of this reap's time kept for stored session
 // which moves it behind the mappings that haven't run, so the order moves
 // on from pass to pass and every mapping gets a run within a bounded number
 // of passes. A skip changes nothing, the count included, so a mapping that
-// is skipped keeps its place for the next pass.
+// is skipped keeps its place for the next pass. A config directory that can't
+// be read ends the step, with one line.
 func SettleStoredMappings(ctx context.Context, workspaceRoot, jobsDir string, stored []workspace.SessionMapping, out io.Writer, grace *sessionlist.GraceWarning) {
 	if len(stored) == 0 {
 		return
@@ -999,7 +1000,11 @@ func SettleStoredMappings(ctx context.Context, workspaceRoot, jobsDir string, st
 		onReap.deadlineReason = StoredShareRanOut
 	}
 	for _, m := range stored {
-		SettleStoredMapping(workspaceRoot, jobsDir, m, onReap, out, grace)
+		if err := SettleStoredMapping(workspaceRoot, jobsDir, m, onReap, out, grace); err != nil {
+			fmt.Fprintf(out, "niwa: the stored session records from %s on were left as they are; the next reap asks again: %s\n",
+				removal.ScrubEvidence(m.SessionID, 80), removal.ScrubEvidence(err.Error(), GateReasonMax))
+			return
+		}
 	}
 }
 

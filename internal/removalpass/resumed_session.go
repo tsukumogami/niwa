@@ -88,16 +88,20 @@ func resumedOriginal(sessionID string, recordsRoot RecordsRoot) (original, cwd s
 // session mapping, which must be dispatch-written and name the instance. The
 // mapping is returned as read. instance is compared symlinks resolved.
 func ResumedTie(sessionID, instance, root string) (string, workspace.SessionMapping, bool) {
-	return resumedTie(sessionID, instance, root, CallerRecordsRoot)
+	return resumedTie(sessionID, instance, root, CallerRecordsRoot, AuthorityReadSessionMapping)
 }
 
-// resumedTie is ResumedTie over the records under recordsRoot.
-func resumedTie(sessionID, instance, root string, recordsRoot RecordsRoot) (string, workspace.SessionMapping, bool) {
+// mappingReader reads one session mapping of the workspace at root.
+type mappingReader func(root, sessionID string) (workspace.SessionMapping, error)
+
+// resumedTie is ResumedTie over the records under recordsRoot, with the mapping
+// read by read.
+func resumedTie(sessionID, instance, root string, recordsRoot RecordsRoot, read mappingReader) (string, workspace.SessionMapping, bool) {
 	original, cwd, ok := resumedOriginal(sessionID, recordsRoot)
 	if !ok || !removal.PathWithin(cwd, instance) {
 		return "", workspace.SessionMapping{}, false
 	}
-	m, err := AuthorityReadSessionMapping(root, original)
+	m, err := read(root, original)
 	if err != nil || m.Origin != workspace.MappingOriginDispatch || !MappingNamesInstance(m, instance) {
 		return "", workspace.SessionMapping{}, false
 	}
@@ -124,19 +128,21 @@ func ResumedRunningID(original, instancePath, root string) string {
 // is an error instead of original. A mapping that isn't there ties nothing, as
 // before.
 func resumedRunningIDOrErr(original, instancePath, root string) (string, error) {
-	running, ok := ObservedRunningID(original, instancePath, root, CallerRecordsRoot)
+	var unread error
+	running, ok := observedRunningID(original, instancePath, root, CallerRecordsRoot, func(root, id string) (workspace.SessionMapping, error) {
+		m, err := workspace.ReadSessionMapping(root, id)
+		if err != nil && !errors.Is(err, fs.ErrNotExist) {
+			unread = err
+		}
+		return m, err
+	})
 	switch {
+	case unread != nil:
+		return "", unread
 	case ok:
 		return running, nil
-	case running == "" || running == original:
-		return original, nil
 	}
-	if _, err := workspace.ReadSessionMapping(root, original); err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return "", err
-	}
-	// The mapping can be read now. A first read that failed while a refresh
-	// was running gets one more try.
-	return ResumedRunningID(original, instancePath, root), nil
+	return original, nil
 }
 
 // ObservedRunningID is ResumedRunningID with the same checks over the records
@@ -155,6 +161,11 @@ func resumedRunningIDOrErr(original, instancePath, root string) (string, error) 
 // is, and a session can set its own $HOME, so they read under the home the
 // user database names and no other.
 func ObservedRunningID(original, instancePath, root string, recordsRoot RecordsRoot) (running string, ok bool) {
+	return observedRunningID(original, instancePath, root, recordsRoot, AuthorityReadSessionMapping)
+}
+
+// observedRunningID is ObservedRunningID with the mapping read by read.
+func observedRunningID(original, instancePath, root string, recordsRoot RecordsRoot, read mappingReader) (running string, ok bool) {
 	if !workspace.ValidSessionID(original) || instancePath == "" {
 		return "", false
 	}
@@ -200,6 +211,6 @@ func ObservedRunningID(original, instancePath, root string, recordsRoot RecordsR
 	case !workspace.ValidSessionID(running):
 		return "", false
 	}
-	o, _, tied := resumedTie(running, workspace.CanonicalPath(instancePath), root, recordsRoot)
+	o, _, tied := resumedTie(running, workspace.CanonicalPath(instancePath), root, recordsRoot, read)
 	return running, tied && o == original
 }
