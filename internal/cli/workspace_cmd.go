@@ -336,7 +336,7 @@ func checkWorkspaceFolder(folder string) (workspaceCheckDoc, error) {
 	case clidoc.RowOK:
 	case clidoc.RowMidRefresh:
 		return workspaceCheckDoc{}, enginebase.Refuse(clidoc.ReasonMidRefresh,
-			"%s was left partway through a configuration refresh: it holds %s%s but no %s", folder, config.ConfigDir, config.PrevSuffix, config.ConfigDir)
+			"%s was left partway through a configuration refresh: it holds %s%s but no %s/%s", folder, config.ConfigDir, config.PrevSuffix, config.ConfigDir, config.ConfigFile)
 	case clidoc.RowRootUnreadable:
 		return workspaceCheckDoc{}, enginebase.Refuse(clidoc.ReasonConfigUnreadable, "can't read the workspace configuration in %s", folder)
 	default:

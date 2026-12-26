@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -111,6 +112,9 @@ func resolveCurrentWorkspaceRoot(cmd *cobra.Command) (string, error) {
 		return "", err
 	}
 	_, configDir, err := config.Discover(cwd)
+	if errors.Is(err, config.ErrConfigAside) {
+		return "", err
+	}
 	if err != nil {
 		return "", formatNotInWorkspaceError()
 	}
