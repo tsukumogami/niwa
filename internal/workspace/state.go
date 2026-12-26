@@ -474,7 +474,22 @@ var renameStateFile = os.Rename
 // cleanup, as a kill would. Production code never returns it.
 var errSimulatedKill = errors.New("simulated kill")
 
-// SaveState writes an InstanceState to .niwa/instance.json in dir.
+// acquireSnapshotLock is the lock SaveStateInPlace and the root's notices
+// take, with the longest each waits. A variable so a test can shorten the
+// wait and see which limit a save asks for.
+var acquireSnapshotLock = config.AcquireSnapshotLockWithin
+
+// noticeSaveWait is the longest a save that only records which one-time
+// notices were shown waits for a refresh. It is far shorter than the wait of
+// a save the command needs, because giving up only means that a notice shows
+// again, and a command may save notices twice while something with a time
+// limit of its own, such as a session's start, waits for it.
+const noticeSaveWait = time.Second
+
+// SaveState writes an InstanceState to .niwa/instance.json in dir, making
+// .niwa/ when it isn't there. It is for an instance, and for a new directory.
+// The state of a workspace root, whose .niwa/ a refresh replaces, goes through
+// SaveStateInPlace.
 //
 // The write is atomic: the state goes to a temp file in .niwa/ (created with
 // O_EXCL, so a link planted at a guessed name is never followed), is synced,
@@ -488,6 +503,54 @@ func SaveState(dir string, state *InstanceState) error {
 	if err := os.MkdirAll(stateDir, 0o755); err != nil {
 		return fmt.Errorf("creating state directory: %w", err)
 	}
+	return writeState(dir, state)
+}
+
+// SaveStateInPlace is SaveState for a directory that may be a workspace root.
+// It never makes .niwa/: where that is missing the save fails. At a workspace
+// root it holds the config snapshot lock while it writes, so the save and a
+// refresh of the folder take turns (see lockRootState). A lock that can't be
+// had within its bound is an error, and nothing is written.
+//
+// The caller must not hold the snapshot lock (see config's leaf rule); it may
+// hold an instance lock.
+func SaveStateInPlace(dir string, state *InstanceState) error {
+	release, err := lockRootState(dir, config.SnapshotLockTimeout)
+	if err != nil {
+		return fmt.Errorf("writing instance state: %w", err)
+	}
+	defer release()
+	return writeState(dir, state)
+}
+
+// lockRootState takes the config snapshot lock for a save of dir's state,
+// waiting at most limit, and returns the release. dir needs the lock when it
+// is a workspace root: its .niwa/ holds a workspace.toml, or the lock's file
+// is beside .niwa/. An instance has neither, so there it takes nothing and
+// makes no lock file.
+//
+// The workspace.toml is looked for first. A refresh makes the lock's file
+// before it moves .niwa/, so one that has moved the workspace.toml out of
+// sight has left the file for the second look.
+//
+// In a root where the lock's file isn't there and can't be made, no refresh
+// can run either, and the save goes on without the lock.
+func lockRootState(dir string, limit time.Duration) (func(), error) {
+	configDir := filepath.Join(dir, StateDir)
+	lock := config.SnapshotLockPath(configDir)
+	if !workspaceRootHoldsState(dir) && !pathExists(lock) {
+		return func() {}, nil
+	}
+	release, err := acquireSnapshotLock(configDir, limit)
+	if err != nil && !pathExists(lock) {
+		return func() {}, nil
+	}
+	return release, err
+}
+
+// writeState writes the state into dir's .niwa/, which must be there.
+func writeState(dir string, state *InstanceState) error {
+	stateDir := filepath.Join(dir, StateDir)
 
 	data, err := json.MarshalIndent(state, "", "  ")
 	if err != nil {
