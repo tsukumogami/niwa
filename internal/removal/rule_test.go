@@ -32,7 +32,20 @@ func gitRun(t *testing.T, dir string, args ...string) string {
 	return strings.TrimSpace(string(out))
 }
 
+// newFixture gives the test a workspace of its own. The repositories are built
+// once and copied for each test after that.
 func newFixture(t *testing.T) fixture {
+	t.Helper()
+	f, base := emptyFixture(t)
+	if buildOnce(t, "fixture", base, func() { f.build(t, base) }) {
+		f.refreshIndex(t)
+	}
+	return f
+}
+
+// emptyFixture names the fixture's places in a new directory, base, and makes
+// none of them.
+func emptyFixture(t *testing.T) (f fixture, base string) {
 	t.Helper()
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("git not installed")
@@ -41,18 +54,32 @@ func newFixture(t *testing.T) fixture {
 	if err != nil {
 		t.Fatal(err)
 	}
-	f := fixture{
-		root: filepath.Join(base, "ws"),
-		home: filepath.Join(base, "home"),
+	f = fixture{
+		root:      filepath.Join(base, "ws"),
+		home:      filepath.Join(base, "home"),
+		remoteURL: "file://" + filepath.Join(base, "remote", "app.git"),
 	}
 	f.instance = filepath.Join(f.root, "ws-1")
 	f.clone = filepath.Join(f.instance, "tools", "app")
+	return f, base
+}
+
+// refreshIndex makes a copied clone's index fit the copy's own files, as a
+// checkout leaves it: an index knows its files by inode and time. The clones
+// only the tests write in need none, since checkout, add and commit do it.
+func (f fixture) refreshIndex(t *testing.T) {
+	t.Helper()
+	gitRun(t, f.clone, "update-index", "-q", "--refresh")
+}
+
+func (f fixture) build(t *testing.T, base string) {
+	t.Helper()
 	for _, d := range []string{f.home, filepath.Join(f.instance, "tools")} {
 		if err := os.MkdirAll(d, 0o755); err != nil {
 			t.Fatal(err)
 		}
 	}
-	remote := filepath.Join(base, "remote", "app.git")
+	remote := strings.TrimPrefix(f.remoteURL, "file://")
 	gitRun(t, base, "init", "-q", "--bare", remote)
 	seed := filepath.Join(base, "seed")
 	gitRun(t, base, "init", "-q", "-b", "main", seed)
@@ -62,9 +89,7 @@ func newFixture(t *testing.T) fixture {
 	gitRun(t, seed, "add", "README")
 	gitRun(t, seed, "commit", "-q", "-m", "init")
 	gitRun(t, seed, "push", "-q", remote, "main")
-	f.remoteURL = "file://" + remote
 	gitRun(t, base, "clone", "-q", f.remoteURL, f.clone)
-	return f
 }
 
 func (f fixture) policy(t *testing.T) Policy {
