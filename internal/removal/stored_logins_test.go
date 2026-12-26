@@ -308,6 +308,41 @@ func TestCheckStoredLogins_ReviewClone(t *testing.T) {
 	}
 }
 
+// The pull request's clone is found the same way when the instance is named
+// through a link.
+func TestCheckStoredLogins_ReviewCloneThroughALink(t *testing.T) {
+	const pair = "https://user:" + madeUpLogin + "@host.example/"
+	f := newFixture(t)
+	clone := filepath.Join(f.instance, "pr-clone")
+	gitRun(t, f.instance, "init", "-q", clone)
+	bare := filepath.Join(clone, "testdata", "bare")
+	gitRun(t, f.instance, "init", "-q", "--bare", bare)
+	gitRun(t, bare, "config", "remote.origin.url", pair)
+	link := filepath.Join(t.TempDir(), "linked-root")
+	if err := os.Symlink(f.root, link); err != nil {
+		t.Fatal(err)
+	}
+	rel, err := filepath.Rel(f.root, f.instance)
+	if err != nil {
+		t.Fatal(err)
+	}
+	check := func(reviewClone string) error {
+		return CheckStoredLogins(context.Background(), filepath.Join(link, rel), reviewClone, f.home, os.Getenv("PATH"))
+	}
+	if err := check("pr-clone"); err != nil {
+		t.Errorf("refused: %v", err)
+	}
+	refusedFor(t, check(""), "pr-clone/testdata/bare ")
+	store := filepath.Join(clone, "store")
+	gitRun(t, f.instance, "init", "-q", "--separate-git-dir", store, filepath.Join(clone, "second"))
+	module := filepath.Join(store, "modules", "lib")
+	gitRun(t, f.instance, "init", "-q", "--bare", module)
+	gitRun(t, module, "config", "remote.origin.url", pair)
+	refusedFor(t, check("pr-clone"), "pr-clone/store/modules/lib ")
+	gitRun(t, clone, "config", "remote.origin.url", pair)
+	refusedFor(t, check("pr-clone"), "the git configuration of pr-clone holds a login")
+}
+
 // Only what can't be read among the files of the pull request's clone is an
 // ErrReviewFiles. The clone's own .git, the other repositories and a login
 // that is found aren't.
