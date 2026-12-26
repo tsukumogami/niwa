@@ -197,6 +197,7 @@ func dispatcherModes(records *dispatchRecords, caller callerSession, cap, anchor
 	switch {
 	case anchored == nil:
 	case anchored.DispatchID == "":
+		// The record naming the instance holds no dispatch id.
 		c.dispatchers = append(c.dispatchers, dispatcherMode{unknown: "niwa can't tell which dispatch made the instance this runs in"})
 	default:
 		c.dispatchers = append(c.dispatchers, launchedMode(records.root, anchored.DispatchID))

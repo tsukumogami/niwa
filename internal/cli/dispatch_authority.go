@@ -812,7 +812,7 @@ func holdsNone(anchored *authority.DispatcherCap, reason string) *authority.Disp
 const unmappedKeySession = "the session the caller key matches has no dispatch-written mapping under its own id, so niwa can't read which dispatch caps it"
 
 // callerCap is dispatcherCap for the calling session the environment names.
-// Outside every instance, a caller in an agent session (atRoot's RootAgent)
+// Outside every instance, a caller in an agent session (atRootIn's RootAgent)
 // is capped by the dispatch of the session its caller key identifies, and
 // holds none when no key identifies one, so neither a variable nor a record
 // the caller wrote or aimed elsewhere chooses its cap. A plain terminal,
@@ -832,8 +832,8 @@ const unmappedKeySession = "the session the caller key matches has no dispatch-w
 // holds none, as it would at the workspace root.
 //
 // A dispatch passes a caller asPerson or asAgent has settled. Only a test
-// passes one that neither has, and atRoot reads it, which holds a caller it
-// can't tell to none.
+// passes one that neither has, and atRootIn reads it, which holds a caller
+// it can't tell to none.
 func callerCap(grants authcheck.GrantResolver, records *dispatchRecords, caller callerSession, anchored *authority.DispatcherCap, cwdInstance workspace.FoundInstance, cwdInInstance bool) (*authority.DispatcherCap, error) {
 	if !cwdInInstance || caller.Stripped() {
 		return callerCapAt(grants, records, caller, anchored, cwdInInstance)
@@ -1014,7 +1014,7 @@ func (c callerSession) asPerson() callerSession {
 // the ancestor that is an agent, or Codex's variable, and the share rests on
 // that same read, as the launch record does. Codex's variable counts the same
 // beside the session variable, and the reason then names Codex's, the one that
-// makes the caller an agent's. Otherwise atRoot finds which session it is. A
+// makes the caller an agent's. Otherwise atRootIn finds which session it is. A
 // caller with only the session variable set, at a terminal with no agent above
 // it, isn't held as an agent session: that session's dispatch caps it when one
 // made it. The error is that of records, which can't tell which session it is.
@@ -1161,7 +1161,7 @@ func legacySessionReason(sessionID string) string {
 // session record (RecordID) and variables point to, when they hold together,
 // or says why they don't. The error is that of records.
 // It decides no cap: a keyless caller at the root holds none whatever it
-// returns. atRoot uses it only to choose the reason printed, so a session
+// returns. atRootIn uses it only to choose the reason printed, so a session
 // dispatched before caller keys gets the restart advice rather than a
 // forgery reason. Every value it reads is one the caller can set; it takes
 // only a session record read from the agent's own record root, naming a
@@ -1251,10 +1251,10 @@ func instanceCap(grants authcheck.GrantResolver, records *dispatchRecords, paren
 }
 
 // keyBoundSession is the session the caller's key identifies, at the
-// workspace root and inside any instance: atRoot matched the key to the one
+// workspace root and inside any instance: atRootIn matched the key to the one
 // mapping that records its hash, and that session has a dispatch-written
 // mapping under its own id, the one sessionCap reads its cap from. "" when no
-// key identifies one. atRoot must have run.
+// key identifies one. atRootIn must have run.
 func (c callerSession) keyBoundSession(grants authcheck.GrantResolver, records *dispatchRecords) (string, error) {
 	if !c.RootAgent || c.KeySession == "" {
 		return "", nil

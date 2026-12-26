@@ -53,7 +53,9 @@ func (r *dispatchRecords) readOnce() ([]workspace.StoredSession, error) {
 	return r.stored, r.err
 }
 
-// list is every record that could be read.
+// list is every record that could be read. Like lookup, it says nothing to the
+// user about records that couldn't be read at all, so a step before the launch
+// whose use of either may be the first read needs a storeUnread after it.
 func (r *dispatchRecords) list() ([]workspace.SessionMapping, error) {
 	stored, err := r.readOnce()
 	var mappings []workspace.SessionMapping
@@ -65,7 +67,8 @@ func (r *dispatchRecords) list() ([]workspace.SessionMapping, error) {
 	return mappings, err
 }
 
-// unread is why each record that couldn't be read wasn't.
+// unread is why each record that couldn't be read wasn't, once list has read
+// them.
 func (r *dispatchRecords) unread() []error {
 	var unread []error
 	for _, s := range r.stored {
@@ -143,7 +146,8 @@ func (r *dispatchRecords) record(sessionID string) (workspace.SessionMapping, bo
 
 // lookup is the session's own record for authcheck.GrantResolver and
 // authcheck.BindReader, which have their own answer for one they can't read, so
-// this ends no dispatch and warns of nothing.
+// this ends no dispatch and warns of nothing. See list for the
+// storeUnread it may need after it.
 func (r *dispatchRecords) lookup(sessionID string) (workspace.SessionMapping, error) {
 	stored, err := r.readOnce()
 	if err != nil {
