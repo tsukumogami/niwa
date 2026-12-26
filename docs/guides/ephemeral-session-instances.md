@@ -4068,7 +4068,8 @@ Under the instance's lock, retask:
    session is running, and removes a copy the wake started instead. Claude
    Code can briefly list a waking session under another session id, as seen on
    2.1.358, so a new session under the worker's own short id counts as a copy
-   only when it is still there after the 20 seconds;
+   only when it is still there after the 20 seconds, or at once when another
+   copy is listed beside it;
 7. reads the options Claude Code saved for the woken session and checks them
    against the launch record again, as in step 2, and removes the stop note.
 
@@ -4143,9 +4144,9 @@ or other write is held and names the fix, `chmod go-w` on that one directory
 (not recursive), for you to run once you know nobody else has written there.
 A check that couldn't finish, such as a group file it couldn't read, is
 could-not-check: it names no `chmod` and says to run the command again.
-That check is niwa's: `claude rm` itself removes such a job, so the
-`claude stop` and `claude rm` lines the `copy-left` error prints work as
-they are. niwa doesn't look for unsaved work in a directory this check
+That check is niwa's: `claude rm` itself removes such a job, so a person can
+stop and remove the copy in Claude Code by the short id the `copy-left` error
+gives. The error prints no commands for it. niwa doesn't look for unsaved work in a directory this check
 refused, so look there yourself before you remove the job.
 
 Retask never removes a copy that is listed under the worker's own short id,

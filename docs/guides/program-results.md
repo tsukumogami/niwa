@@ -2164,8 +2164,8 @@ refusals exit 1 with the reason word at the end of the error line on standard
 error.
 
 `detail` is one line. A message niwa prints over several lines, such as the
-matches of an `ambiguous-target` refusal or the `claude stop` and `claude rm`
-commands of a `copy-left` one, has its lines joined with `; `.
+matches of an `ambiguous-target` refusal or the short ids of the copies in a
+`copy-left` one, has its lines joined with `; `.
 
 What `detail` leaves out, where standard error doesn't:
 
