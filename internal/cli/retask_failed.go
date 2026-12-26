@@ -158,8 +158,9 @@ func retaskWouldTake(ctx context.Context, t workerTarget, arg string, rows []rem
 }
 
 // resumeNorRetask is resume's refusal, for the reason own, of a listed worker
-// that niwa retask refuses too, with refusal. It carries retask's reason and
-// sends nobody to retask.
+// that niwa retask refuses too, with refusal. It carries retask's reason, which
+// may say when retask would take the worker, and adds no advice to run retask
+// now.
 func resumeNorRetask(arg, own string, refusal error) error {
 	text := func(why string) string {
 		return fmt.Sprintf("%s. niwa retask doesn't take the session as it is now either: %s", own, why)
