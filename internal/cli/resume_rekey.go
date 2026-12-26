@@ -89,9 +89,9 @@ func launchRecordPath(root string, rec workspace.LaunchRecord) string {
 // the launch record's own id has one too: a niwa that wrote the launch record
 // although it couldn't remove the old session record left the same pair the
 // other way round. So the session that runs decides, then the one that holds
-// the state file, which moves first. When neither does, it refuses, unless
-// the launch record's own id has no session record any more: then the move was
-// past that step, and is finished.
+// the state file, which moves first. When neither runs, and both or neither
+// hold a state file, it refuses, unless the launch record's own id has no
+// session record any more: then the move was past that step, and is finished.
 func settleRekey(ctx context.Context, root, arg, instancePath string, rec workspace.LaunchRecord) (workspace.LaunchRecord, bool, error) {
 	unknown := func(format string, args ...any) (workspace.LaunchRecord, bool, error) {
 		return rec, false, workerRefuse(verbResume, arg, retaskStateUnknown, format, args...)
