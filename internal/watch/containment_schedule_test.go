@@ -24,33 +24,22 @@ func scheduleTargets(home string) map[string]string {
 	}
 }
 
-// TestReviewSettings_DenyScheduleFileWrites: the file tools' writes to
-// ~/.niwa and the two unit directories are denied in the hard-deny posture
-// and become a prompt to the developer, never an allow, in the ask posture.
+// TestReviewSettings_DenyScheduleFileWrites: the staged sandbox settings give
+// Bash, the one tool that writes files, no write to ~/.niwa and the two unit
+// directories.
 func TestReviewSettings_DenyScheduleFileWrites(t *testing.T) {
 	inst := t.TempDir()
 	home := t.TempDir()
-	if err := ApplyReviewSettings(inst, true); err != nil {
+	if err := ApplyReviewSettings(inst, true, testReadPlaces(inst)); err != nil {
 		t.Fatal(err)
 	}
-	if err := VerifyReviewSettings(readSettings(t, inst), inst, true); err != nil {
+	settings := readSettings(t, inst)
+	if err := VerifyReviewSettings(settings, inst, true, testReadPlaces(inst)); err != nil {
 		t.Fatalf("review settings don't verify: %v", err)
 	}
 	for name, target := range scheduleTargets(home) {
-		for _, tool := range []string{"Write", "Edit", "MultiEdit"} {
-			payload := `{"tool_name":"` + tool + `","tool_input":{"file_path":"` + target + `"}}`
-			t.Run(name+"/"+tool, func(t *testing.T) {
-				if got := decide(t, inst, payload); got != 2 {
-					t.Errorf("a %s to %s exited %d, want 2 (denied)", tool, target, got)
-				}
-				code, out := decideAsk(t, inst, payload)
-				if code == 0 && decisionOf(t, out) == "allow" {
-					t.Errorf("the ask posture allowed a %s to %s", tool, target)
-				}
-				if code == 0 && decisionOf(t, out) != "ask" {
-					t.Errorf("the ask posture gave %q for a %s to %s, want ask", decisionOf(t, out), tool, target)
-				}
-			})
+		if sandboxBashWrite(t, settings, inst, target) {
+			t.Errorf("the sandbox settings let Bash write the %s, %s", name, target)
 		}
 	}
 }
@@ -62,7 +51,7 @@ func TestReviewSettings_DenyScheduleFileWrites(t *testing.T) {
 // allowed, and no permission rule lets crontab run.
 func TestReviewSettings_CrontabRunsSandboxed(t *testing.T) {
 	inst := t.TempDir()
-	if err := ApplyReviewSettings(inst, true); err != nil {
+	if err := ApplyReviewSettings(inst, true, testReadPlaces(inst)); err != nil {
 		t.Fatal(err)
 	}
 	got := readSettings(t, inst)

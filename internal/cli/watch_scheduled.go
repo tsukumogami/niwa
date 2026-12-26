@@ -314,9 +314,6 @@ func (p *scheduledPass) preflight(rec *watch.ScheduleRecord) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("niwa watch: %w", err)
 	}
-	if mode == "off" && !rec.AllowUncontained {
-		return "", errors.New("niwa watch: watch_sandbox is off, and the schedule was installed without --allow-uncontained; set watch_sandbox back to required or run `niwa watch schedule install --allow-uncontained`")
-	}
 	if _, err := resolveReviewPlan(ctx, mode); err != nil {
 		return "", fmt.Errorf("niwa watch: %w", err)
 	}

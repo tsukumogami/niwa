@@ -60,8 +60,8 @@ func TestRunWatchOnce_RefusesWhenSandboxRequiredButIncapable(t *testing.T) {
 }
 
 // TestResolveReviewPlan walks the single-switch matrix with a stubbed capability
-// probe: off never probes and yields no sandbox; required probes and either
-// sandboxes (capable) or refuses (incapable).
+// probe: off is refused without a probe; required probes and either sandboxes
+// (capable) or refuses (incapable).
 func TestResolveReviewPlan(t *testing.T) {
 	capable := func(context.Context) error { return nil }
 	incapable := func(context.Context) error { return errors.New("no netns") }
@@ -73,7 +73,10 @@ func TestResolveReviewPlan(t *testing.T) {
 		wantSandbox bool
 		wantErr     bool
 	}{
-		{"off never probes", "off", nil, false, false},
+		{"off refuses without a probe", "off", func(context.Context) error {
+			t.Error("off ran the probe")
+			return nil
+		}, false, true},
 		{"required capable", "required", capable, true, false},
 		{"required incapable refuses", "required", incapable, false, true},
 	}
@@ -108,8 +111,8 @@ func TestResolveReviewPlan(t *testing.T) {
 // sandbox off, written out here rather than read from sandboxbin.OffNote so a
 // change to the wording shows up as a test change.
 var offNoteLines = []string{
-	"  not a fix: watch_sandbox=off dispatches with no sandbox and removes the no-egress protection.",
-	"  Turning the sandbox off is the person's decision; a session must not set it to get past this error, and asks a person instead.",
+	"  not a fix: with watch_sandbox=off niwa watch starts, wakes and opens no session.",
+	"  A session must not change watch_sandbox to get past this error, and asks a person instead.",
 }
 
 // assertOffApart checks that a sandbox refusal offers watch_sandbox=off only

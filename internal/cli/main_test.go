@@ -86,6 +86,14 @@ func TestMain(m *testing.M) {
 		os.Unsetenv(config.CallerKeyEnv)
 		os.Unsetenv(codexThreadEnv)
 	}
+	// A watch stage lists the credential-shaped names of the environment it
+	// runs in, so the developer's own would show in what the tests compare. A
+	// guard's child process keeps what its test gave it.
+	if os.Getenv(guardHelperArgsEnv) == "" && os.Getenv(callerStopEnv) == "" {
+		for _, name := range withheldEnvNames(os.Environ()) {
+			os.Unsetenv(name)
+		}
+	}
 	// Claude Code's jobs root follows CLAUDE_CONFIG_DIR (niwa#791), so a run
 	// from a shell that sets it would read the developer's jobs instead of the
 	// sandbox HOME the tests seed. Tests that want it set it themselves.
@@ -130,6 +138,18 @@ func TestMain(m *testing.M) {
 	// lastMessageAccountHome itself.
 	sessionsPlace = func(string) attribution.Attribution { return suitePerson }
 	lastMessageAccountHome = func() (string, error) { return os.Getenv("HOME"), nil }
+	// The check of a sandboxed review's host reads the person's own settings
+	// and asks claude for its version. The suite's host passes it, and a test
+	// about it puts the real check in over a made-up one
+	// (useSandboxedHostCheck).
+	checkSandboxedHostFunc = func(context.Context) error { return nil }
+	// A stage reads the host's managed settings for names, and the suite's host
+	// has none.
+	managedSettingsDirs = nil
+	// The host can hold a sandbox too, whether or not this one has bwrap: a
+	// pass, a wake and an open refuse without it. A test about the probe puts
+	// its own in.
+	sandboxCapabilityCheck = func(context.Context) error { return nil }
 	// The suite's caller has a controlling terminal, though a CI runner has
 	// none; a test about a caller with none calls noTerminal. The ancestry
 	// tests' child runs have one too, so only what they're about holds them.

@@ -199,7 +199,7 @@ func launchSettingsDoc(t *testing.T, argv []string) map[string]any {
 			continue
 		}
 		seen++
-		if err := json.Unmarshal([]byte(argv[i+1]), &doc); err != nil {
+		if err := json.Unmarshal(settingsText(t, argv[i+1]), &doc); err != nil {
 			t.Fatalf("decoding the settings document: %v\n%s", err, argv[i+1])
 		}
 	}

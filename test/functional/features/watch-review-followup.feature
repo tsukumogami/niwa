@@ -30,7 +30,7 @@ Feature: niwa retask sends a follow-up turn to a staged review
     Then the exit code is 0
     Given the niwa machine config global table contains:
       """
-      watch_sandbox = "off"
+      watch_sandbox = "required"
       """
     And the copy-rule claude stub is on PATH
     And a fake GitHub requests my review on "acme/widget" PRs:

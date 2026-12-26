@@ -219,6 +219,9 @@ func retryRepository(cmd *cobra.Command, sink progressSink, out io.Writer, jsonO
 	if !state.IsReady() {
 		return enginebase.Refuse(clidoc.ReasonInstanceLocked, "%s", notReadyInstanceError(instancePath, state).Error())
 	}
+	if workspace.IsReviewInstance(instancePath) {
+		return enginebase.Refuse(clidoc.ReasonInstanceLocked, "%s", stagedInstanceError(instancePath).Error())
+	}
 	niwaDir := filepath.Join(root, workspace.StateDir)
 	configPath := filepath.Join(niwaDir, workspace.WorkspaceConfigFile)
 	loaded, err := config.Load(configPath)

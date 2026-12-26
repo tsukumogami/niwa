@@ -34,7 +34,7 @@ Feature: a staged review's need and its host-attested wait
     Then the exit code is 0
     Given the niwa machine config global table contains:
       """
-      watch_sandbox = "off"
+      watch_sandbox = "required"
       """
     And the copy-rule claude stub is on PATH
     And a koto stand-in that keeps review needs is first on PATH

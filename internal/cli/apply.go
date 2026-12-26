@@ -392,6 +392,8 @@ var errInstanceGone = errors.New("the instance no longer exists")
 //   - a marker that isn't ready (provisioning or removing) refuses and names
 //     `niwa destroy` as the way to finish it, with no flag to apply anyway; in a
 //     cascade the instance is skipped with a warning and the rest still apply;
+//   - an instance niwa watch staged a session in refuses (stagedInstanceError);
+//     in a cascade it is passed over with a line that says so;
 //   - a directory that is gone fails the apply without recreating it; in a
 //     cascade it is skipped with the warning an instance removed mid-run gets.
 //
@@ -431,6 +433,12 @@ func applyInstanceGuarded(cmd *cobra.Command, applier *workspace.Applier, cfg *c
 			return true, nil
 		}
 		return false, notReady
+	case loadErr == nil && workspace.IsReviewInstance(instanceRoot):
+		if cascading {
+			fmt.Fprintf(errOut, "niwa: left %s as it is: niwa watch staged a session there, so it gets none of this apply's changes to repositories, settings or environment; the next session niwa watch stages gets them, and a person removes this one with niwa watch discard, from a terminal\n", instanceRoot)
+			return true, nil
+		}
+		return false, stagedInstanceError(instanceRoot)
 	}
 	// A marker that can't be read goes on to Apply, which reports it as it
 	// always has.

@@ -31,10 +31,10 @@ var configSetWatchSandboxCmd = &cobra.Command{
 	Long: `Set [global].watch_sandbox in your personal niwa config
 (~/.config/niwa/config.toml, or $XDG_CONFIG_HOME/niwa/config.toml).
 
-  required   apply the OS no-egress sandbox to every review session that
+  required   apply the OS no-egress sandbox to every session that
              "niwa watch --once" stages, and refuse to stage when it can't be
              enforced on this host (the default)
-  off        stage review sessions with no sandbox (the trusted path)
+  off        for now, stage, wake and open no session at all
 
 "niwa config unset watch-sandbox" goes back to the default, required.
 See docs/guides/watch-reviews.md.`,

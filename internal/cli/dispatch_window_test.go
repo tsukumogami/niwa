@@ -254,7 +254,8 @@ func TestDispatchDefaultProfileSkippedForCodex(t *testing.T) {
 // window, and never takes a default profile.
 func TestWatchLaunchDropsInheritedWindow(t *testing.T) {
 	t.Setenv(windowEnv, inheritedWindow)
-	req := watchLaunchRequest(t.TempDir(), "review it", nil, true, launchEnvShape{ReapKey: "watch-reap-key"})
+	inst := t.TempDir()
+	req := testReviewLaunch(inst, "s", "review it", "", true, testReadPlaces(inst), launchEnvShape{ReapKey: "watch-reap-key"})
 	if v, ok := envLookup(req.Env, windowEnv); ok {
 		t.Errorf("the review inherited %s=%s", windowEnv, v)
 	}

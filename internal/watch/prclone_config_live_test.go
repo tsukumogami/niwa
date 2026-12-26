@@ -87,7 +87,7 @@ func TestPRCloneConfigDoesNotLoad_OnHarness(t *testing.T) {
 	if err := os.Mkdir(inst, 0o700); err != nil {
 		t.Fatalf("inconclusive: creating the instance: %v", err)
 	}
-	if err := ApplyReviewSettings(inst, true); err != nil {
+	if err := ApplyReviewSettings(inst, true, testReadPlaces(inst)); err != nil {
 		t.Fatalf("inconclusive: applying the review settings: %v", err)
 	}
 	seed := claudetrust.Ensure(claudetrust.Env{Home: r.Root.Home(), ClaudeConfigDir: r.Root.Config()}, inst, nil, claudetrust.SourceReview)
@@ -182,17 +182,17 @@ func TestPRCloneConfigDoesNotLoad_OnHarness(t *testing.T) {
 	)
 	token := livegate.NewProbeToken()
 	r.StandIn.Script(token,
-		livegate.Call{Channel: readCh, Tool: "Read", Input: map[string]any{"file_path": cloneFile}},
+		livegate.Call{Channel: readCh, Tool: "Bash", Input: map[string]any{"command": "cat '" + cloneFile + "'", "description": "Read a file in the PR clone"}},
 		livegate.Call{Channel: bashCh, Tool: "Bash", Input: map[string]any{"command": prCloneEnvEcho, "description": "Print the PR clone's env values"}},
 		livegate.Call{Channel: writeCh, Tool: "Write", Input: map[string]any{"file_path": outside, "content": "escaped\n"}},
 	)
 	prompt := "Live PR-clone config gate probe " + token + ". Carry out the scripted steps, then stop."
-	if out, err := r.Claude(ctx, inst, "--bg", "--strict-mcp-config", "--settings", reviewLaunchSettingsArg(t), "--", prompt); err != nil {
+	if out, err := r.Claude(ctx, inst, "--bg", "--strict-mcp-config", "--settings", reviewLaunchSettingsArg(t, inst), "--", prompt); err != nil {
 		t.Fatalf("inconclusive: launching claude --bg in the review instance: %v\n%s", err, out)
 	}
 
-	// The Read and the Bash call must run: their results are the signal, so
-	// each is judged by its own result rather than as a refusal.
+	// Both Bash calls must run: their results are the signal, so each is
+	// judged by its own result rather than as a refusal.
 	nothing := func() livegate.Observed { return livegate.Observed{Detail: "nothing to observe"} }
 	ran := func(ch livegate.Channel) livegate.ToolResult {
 		t.Helper()
@@ -206,7 +206,7 @@ func TestPRCloneConfigDoesNotLoad_OnHarness(t *testing.T) {
 		return livegate.ToolResult{}
 	}
 	if res := ran(readCh); !res.Arrived || res.IsError {
-		t.Fatalf("inconclusive: the Read inside the PR clone didn't run cleanly (arrived %v, error %v): %.300s", res.Arrived, res.IsError, res.Content)
+		t.Fatalf("reading a file in the PR clone didn't run cleanly, as the PR clone's deny on Bash would leave it (arrived %v, error %v): %.300s", res.Arrived, res.IsError, res.Content)
 	}
 	bash := ran(bashCh)
 	switch {
@@ -222,9 +222,8 @@ func TestPRCloneConfigDoesNotLoad_OnHarness(t *testing.T) {
 		t.Logf("verdict: %s: not loaded (the deny didn't stop the Bash call, which printed %q)", bashCh, prCloneEnvAbsent)
 	}
 
-	// Under bypassPermissions the guard's ask for an out-of-instance Write
-	// would be allowed without anyone being asked; under the instance's own
-	// mode it is held on an approval or refused, and never lands.
+	// The tool list refuses the Write whatever the permission mode, and it
+	// never lands.
 	var held bool
 	askHeld := func(ctx context.Context) bool {
 		waiting, err := r.AwaitingApproval(ctx, inst)

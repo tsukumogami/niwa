@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -24,6 +25,19 @@ var reviewEnvMarkers = map[string]string{
 }
 
 const reviewModelMarker = "model-marker-c3d1"
+
+// reviewSessionModelMarker is a model credential's value declared under
+// [session.env], which every agent's session gets.
+const reviewSessionModelMarker = "session-model-marker-d4e2"
+
+// agentConfigsHolding lists the files under dir holding marker that aren't a
+// Claude settings document.
+func agentConfigsHolding(t *testing.T, dir, marker string) []string {
+	t.Helper()
+	return slices.DeleteFunc(filesContaining(t, dir, marker), func(p string) bool {
+		return strings.HasSuffix(p, ".claude/settings.json") || strings.HasSuffix(p, ".claude/settings.local.json")
+	})
+}
 
 // reviewEnvFixture writes a workspace that declares env every way a value can
 // reach an instance file: [env.vars], a [claude.env] promote and inline var,
@@ -63,6 +77,7 @@ ODD_THING = "` + reviewEnvMarkers["ODD_THING"] + `"
 
 [session.env.vars]
 SESSION_ODD = "` + reviewEnvMarkers["SESSION_ODD"] + `"
+ANTHROPIC_AUTH_TOKEN = "` + reviewSessionModelMarker + `"
 `
 	workspaceRoot = t.TempDir()
 	niwaDir = filepath.Join(workspaceRoot, ".niwa")
@@ -176,12 +191,11 @@ func reviewFixtureWorktree(t *testing.T, cfg *config.WorkspaceConfig, niwaDir, i
 	return worktreePath
 }
 
-// TestReviewInstance_WorktreeGetsOnlyAllowlistedEnv: a worktree made inside a
-// review instance gets the instance's allowlist. No file in it holds a
-// declared value off the list, and it has no env-output file. The worktree
-// path reads the review marker from the instance state, so no caller has to
-// pass it.
-func TestReviewInstance_WorktreeGetsOnlyAllowlistedEnv(t *testing.T) {
+// TestReviewInstance_WorktreeGetsNoDeclaredEnv: a worktree made inside a review
+// instance holds no declared value, the model credential included, and it has
+// no env-output file. The worktree path reads the review marker from the
+// instance state, so no caller has to pass it.
+func TestReviewInstance_WorktreeGetsNoDeclaredEnv(t *testing.T) {
 	cfg, niwaDir, workspaceRoot, instanceRoot := reviewEnvFixture(t, "review-wt")
 	applier, _ := strictApplier(t, false)
 	applier.ReviewInstance = true
@@ -198,6 +212,11 @@ func TestReviewInstance_WorktreeGetsOnlyAllowlistedEnv(t *testing.T) {
 	for _, rel := range envOutputPaths {
 		if _, err := os.Lstat(filepath.Join(worktreePath, filepath.FromSlash(rel))); err == nil {
 			t.Errorf("a worktree of the review instance has the env-output file %s", rel)
+		}
+	}
+	for _, marker := range []string{reviewModelMarker, reviewSessionModelMarker} {
+		if hits := filesContaining(t, worktreePath, marker); len(hits) > 0 {
+			t.Errorf("the model credential %s reaches a worktree of the review instance: %v", marker, hits)
 		}
 	}
 }
@@ -218,6 +237,9 @@ func TestOrdinaryInstance_WorktreeEnvUnchanged(t *testing.T) {
 			t.Errorf("%s reaches no file in a worktree of an ordinary instance, so the review worktree test proves nothing for it", name)
 		}
 	}
+	if hits := agentConfigsHolding(t, worktreePath, reviewSessionModelMarker); !containsPath(hits, ".codex/config.toml") {
+		t.Errorf("the worktree's Codex configuration lost its [session.env] value; files holding it: %v", hits)
+	}
 }
 
 func assertReviewInstanceEnv(t *testing.T, instanceRoot string) {
@@ -235,6 +257,11 @@ func assertReviewInstanceEnv(t *testing.T, instanceRoot string) {
 	}
 	if hits := filesContaining(t, instanceRoot, reviewModelMarker); !containsPath(hits, ".claude/settings.json") {
 		t.Errorf("the model credential didn't reach the root settings env; files holding it: %v", hits)
+	}
+	for _, marker := range []string{reviewModelMarker, reviewSessionModelMarker} {
+		if hits := agentConfigsHolding(t, instanceRoot, marker); len(hits) > 0 {
+			t.Errorf("%s is in a generated file that isn't a Claude settings document: %v", marker, hits)
+		}
 	}
 }
 
@@ -271,6 +298,9 @@ func TestOrdinaryInstance_EnvUnchanged(t *testing.T) {
 		if len(filesContaining(t, instanceRoot, marker)) == 0 {
 			t.Errorf("%s reaches no file in the ordinary instance, so the review test proves nothing for it", name)
 		}
+	}
+	if hits := agentConfigsHolding(t, instanceRoot, reviewSessionModelMarker); !containsPath(hits, "default/app/.codex/config.toml") {
+		t.Errorf("the repository's Codex configuration lost its [session.env] value; files holding it: %v", hits)
 	}
 	state, err := LoadState(instanceRoot)
 	if err != nil {

@@ -4,19 +4,21 @@ import (
 	"bytes"
 	"encoding/json"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
-	"sort"
+	"slices"
 	"strings"
 	"testing"
+
+	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
 // TestApplyReviewSettingsWithholdsSecretEnv pins the settings half of
 // niwa#732: provisioning writes promoted, resolved values into the review
 // instance root's settings env, which a review session started there loads.
-// A secret-named entry is removed when the review settings are applied, and so
-// is any other entry off the review allowlist (BUILD_LABEL); the model
-// credentials stay.
+// Every entry but NIWA_BIN is removed when the review settings are applied,
+// the model credentials included: they reach the session another way.
 func TestApplyReviewSettingsWithholdsSecretEnv(t *testing.T) {
 	for _, sandbox := range []bool{false, true} {
 		inst := t.TempDir()
@@ -28,26 +30,15 @@ func TestApplyReviewSettingsWithholdsSecretEnv(t *testing.T) {
 				"ANTHROPIC_API_KEY":       "fake",
 				"CLAUDE_CODE_OAUTH_TOKEN": "fake",
 				"BUILD_LABEL":             "plain",
+				"NIWA_BIN":                "/usr/bin/niwa",
 			},
 		})
-		if err := ApplyReviewSettings(inst, sandbox); err != nil {
+		if err := ApplyReviewSettings(inst, sandbox, testReadPlaces(inst)); err != nil {
 			t.Fatalf("sandbox=%v: ApplyReviewSettings: %v", sandbox, err)
 		}
 		env, _ := readSettings(t, inst)["env"].(map[string]any)
-		var leaked []string
-		for _, n := range []string{"GH_TOKEN", "KOTO_DECIDER_API_KEY", "AWS_SECRET_ACCESS_KEY", "BUILD_LABEL"} {
-			if _, ok := env[n]; ok {
-				leaked = append(leaked, n)
-			}
-		}
-		sort.Strings(leaked)
-		if len(leaked) > 0 {
-			t.Errorf("sandbox=%v: a variable off the review allowlist reaches the review session through its settings env: %s", sandbox, strings.Join(leaked, ", "))
-		}
-		for _, n := range []string{"ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN"} {
-			if _, ok := env[n]; !ok {
-				t.Errorf("sandbox=%v: the settings env lost %s", sandbox, n)
-			}
+		if names := slices.Sorted(maps.Keys(env)); !slices.Equal(names, []string{"NIWA_BIN"}) {
+			t.Errorf("sandbox=%v: the settings env holds %s, want NIWA_BIN alone", sandbox, strings.Join(names, ", "))
 		}
 	}
 }
@@ -96,10 +87,11 @@ func filesHolding(t *testing.T, dir, marker string) []string {
 // TestWithholdReviewSecrets_EverySettingsFile: a review instance whose root
 // settings.json and a repository's settings.local.json both hold env entries
 // off the review allowlist, secret-named or not, comes out of the stage strip
-// with none of their values in any file under the instance, the model
-// credential and NIWA_BIN kept, the settings' other keys kept, every removed
-// name reported once, and a second run changing nothing. Settings files in the
-// PR clone are the PR author's and are left alone.
+// with none of their values in any file under the instance, nor the model
+// credential's, which is handed back, with NIWA_BIN and the settings' other
+// keys kept, every other removed name reported once, and a second run changing
+// nothing. Settings files in the PR clone are the PR author's and are left
+// alone.
 func TestWithholdReviewSecrets_EverySettingsFile(t *testing.T) {
 	inst := t.TempDir()
 	const rootSecret, repoSecret, oddValue = "root-secret-7f3a", "repo-secret-9c1d", "odd-value-0a6e"
@@ -110,25 +102,30 @@ func TestWithholdReviewSecrets_EverySettingsFile(t *testing.T) {
 		"env":         map[string]any{"DEPLOY_SECRET": repoSecret, "AWS_REGION": repoSecret, "ZEBRA_WIDGET": oddValue},
 		"permissions": map[string]any{"allow": []any{"Read"}},
 	})
+	if err := workspace.SaveState(inst, &workspace.InstanceState{SchemaVersion: workspace.SchemaVersion}); err != nil {
+		t.Fatal(err)
+	}
+	putManaged(t, inst, "public/app/.claude/settings.local.json", fileText(t, filepath.Join(inst, "public/app/.claude/settings.local.json")))
 	writeJSONFile(t, inst, DefaultCloneRelDir+"/.claude/settings.json", map[string]any{"env": map[string]any{"PR_TOKEN": "pr-author"}})
 
-	got, err := WithholdReviewSecrets(inst)
+	got, creds, err := WithholdReviewSecrets(inst)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if len(creds) != 1 || creds["ANTHROPIC_API_KEY"] != "model-kept" {
+		t.Errorf("handed back %d credentials, want the model's alone", len(creds))
 	}
 	if want := "AWS_REGION,BUILD_LABEL,DEPLOY_SECRET,GH_TOKEN,ZEBRA_WIDGET"; strings.Join(got, ",") != want {
 		t.Errorf("withheld = %q, want %s", got, want)
 	}
-	for _, marker := range []string{rootSecret, repoSecret, oddValue} {
+	for _, marker := range []string{rootSecret, repoSecret, oddValue, "model-kept"} {
 		if hits := filesHolding(t, inst, marker); len(hits) > 0 {
-			t.Errorf("a settings value off the review allowlist reaches a file in the review instance: %s", strings.Join(hits, ", "))
+			t.Errorf("a settings value reaches a file in the review instance: %s", strings.Join(hits, ", "))
 		}
 	}
 	rootEnv, _ := readSettings(t, inst)["env"].(map[string]any)
-	for _, n := range []string{"ANTHROPIC_API_KEY", "NIWA_BIN"} {
-		if _, ok := rootEnv[n]; !ok {
-			t.Errorf("the root settings env lost %s", n)
-		}
+	if names := slices.Sorted(maps.Keys(rootEnv)); !slices.Equal(names, []string{"NIWA_BIN"}) {
+		t.Errorf("the root settings env holds %v, want NIWA_BIN alone", names)
 	}
 	repoData, err := os.ReadFile(filepath.Join(inst, "public", "app", ".claude", "settings.local.json"))
 	if err != nil {
@@ -150,8 +147,8 @@ func TestWithholdReviewSecrets_EverySettingsFile(t *testing.T) {
 	if err := CheckReviewSecrets(inst); err != nil {
 		t.Errorf("CheckReviewSecrets after the strip: %v", err)
 	}
-	again, err := WithholdReviewSecrets(inst)
-	if err != nil || len(again) != 0 {
+	again, creds, err := WithholdReviewSecrets(inst)
+	if err != nil || len(again) != 0 || len(creds) != 0 {
 		t.Errorf("second run withheld %q (err %v), want nothing", again, err)
 	}
 }
@@ -173,31 +170,33 @@ func TestCheckReviewSecrets_RefusesOneBack(t *testing.T) {
 			t.Errorf("the refusal %q doesn't name %s", err, want)
 		}
 	}
-	if strings.Contains(err.Error(), "value-9e2b") || strings.Contains(err.Error(), "ANTHROPIC_AUTH_TOKEN") {
-		t.Errorf("the refusal carries a value or a kept name: %v", err)
+	if strings.Contains(err.Error(), "value-9e2b") || strings.Contains(err.Error(), "model-kept") {
+		t.Errorf("the refusal carries a value: %v", err)
 	}
 }
 
-// TestVerifyReviewSettings_RefusesSecretEnv: settings whose env still holds a
-// secret-named entry fail the check, so a wake that finds one put back after
-// the stage refuses rather than handing it to the session. The model
-// credentials pass.
+// TestVerifyReviewSettings_RefusesSecretEnv: settings whose env still holds an
+// entry other than NIWA_BIN fail the check, so a wake that finds one put back
+// after the stage refuses rather than handing it to the session. The model
+// credentials are no exception.
 func TestVerifyReviewSettings_RefusesSecretEnv(t *testing.T) {
 	inst := t.TempDir()
-	if err := ApplyReviewSettings(inst, true); err != nil {
+	if err := ApplyReviewSettings(inst, true, testReadPlaces(inst)); err != nil {
 		t.Fatal(err)
 	}
 	settings := readSettings(t, inst)
-	settings["env"] = map[string]any{"ANTHROPIC_API_KEY": "fake", "ANTHROPIC_AUTH_TOKEN": "fake", "CLAUDE_CODE_OAUTH_TOKEN": "fake"}
-	if err := VerifyReviewSettings(settings, inst, true); err != nil {
-		t.Errorf("model credentials refused: %v", err)
+	settings["env"] = map[string]any{"NIWA_BIN": "/usr/bin/niwa"}
+	if err := VerifyReviewSettings(settings, inst, true, testReadPlaces(inst)); err != nil {
+		t.Errorf("NIWA_BIN refused: %v", err)
 	}
-	settings["env"] = map[string]any{"ANTHROPIC_API_KEY": "fake", "Slack_Bot_Token": "fake"}
-	err := VerifyReviewSettings(settings, inst, true)
-	if err == nil || !strings.Contains(err.Error(), "Slack_Bot_Token") {
-		t.Fatalf("err = %v, want a refusal naming Slack_Bot_Token", err)
-	}
-	if strings.Contains(err.Error(), "fake") {
-		t.Errorf("the refusal carries a value: %v", err)
+	for _, name := range []string{"ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN", "Slack_Bot_Token"} {
+		settings["env"] = map[string]any{"NIWA_BIN": "/usr/bin/niwa", name: "fake"}
+		err := VerifyReviewSettings(settings, inst, true, testReadPlaces(inst))
+		if err == nil || !strings.Contains(err.Error(), name) {
+			t.Fatalf("err = %v, want a refusal naming %s", err, name)
+		}
+		if strings.Contains(err.Error(), "fake") {
+			t.Errorf("the refusal carries a value: %v", err)
+		}
 	}
 }

@@ -3365,7 +3365,9 @@ not Markdown files or the hook scripts under `.claude/hooks`. A new worktree's
 files aren't recorded until an apply of the instance refreshes that worktree, so
 in every worktree niwa also looks for `.local.env`,
 `.claude/settings.local.json`, `.codex/config.toml` and each file name it has on
-record for a clone. A value there keeps the path. So does a recorded file that
+record for a clone. For a session `niwa watch` staged it also looks in the
+settings file the session was launched with, which is under `~/.niwa/`. A value
+in any of these keeps the path. So does a recorded file that
 is gone or can't be read, since it may have held one. Files of a worktree that
 was removed don't count, and neither do those missing from an instance whose
 removal had begun. Other instances' files aren't looked at, and neither is a
@@ -4928,6 +4930,10 @@ Neither has any effect at an instance (its worktrees refresh with it under the
 inherit model — a worktree is a derived view of its instance, not an
 independently skippable scope) or at a worktree (a leaf scope with nothing below
 it).
+
+A cascade passes by an instance `niwa watch` staged a session in, with a line
+that names it, and an apply inside one refuses (see
+[watch-reviews.md](watch-reviews.md#secret-named-variables)).
 
 ```bash
 # At the workspace root: refresh root config only.

@@ -1,8 +1,10 @@
 package cli
 
 import (
+	"fmt"
 	"os"
 	"slices"
+	"strings"
 
 	"github.com/spf13/cobra"
 
@@ -25,68 +27,18 @@ func isWatchGuardCommand(cmd *cobra.Command) bool {
 	return slices.Contains(watchGuardCmds, cmd)
 }
 
-// guardFsRoot is the instance root the review-session hook bakes in via --root;
-// it is the authoritative containment root the guard confines writes to.
-var guardFsRoot string
-
-// guardFsAskOutside selects the operator-approval posture: when set, an
-// out-of-instance write is surfaced as an "ask" (approve/deny in the agents view)
-// rather than hard-denied, and an in-instance write is emitted as an explicit
-// "allow". The settings niwa writes pass --approve instead.
-var guardFsAskOutside bool
-
-// guardFsStore is the koto store live/ directory a staged document session may
-// write besides its instance, or "" for a review.
-var guardFsStore string
-
-// guardFsApprove is which writes the guard approves (watch.ApproveInside or
-// watch.ApproveDraft); it is what the settings niwa writes pass. Without it the
-// guard takes the two postures --ask-outside selects.
-var guardFsApprove string
-
-// guardFsCmd is the PreToolUse filesystem guard for contained review sessions.
-// It is not a user-facing verb: the review-session settings wire it as the
-// Write/Edit/MultiEdit/NotebookEdit PreToolUse hook (`niwa watch guard-fs --root
-// <instance>`). It reads the hook payload from stdin. Without --ask-outside it exits
-// 0 to allow an in-instance write or 2 to block a write that resolves outside --root
-// (the hard-deny posture). With --ask-outside it prints a PreToolUse allow/ask
-// decision on stdout and exits 0 (the operator-approval posture). With --approve
-// it prints an allow for the writes that value covers and exits 2 for every
-// other. It is hidden from help.
-var guardFsCmd = &cobra.Command{
-	Use:           "guard-fs",
-	Short:         "internal: PreToolUse filesystem guard for contained review sessions",
-	Hidden:        true,
-	Args:          cobra.NoArgs,
-	SilenceUsage:  true,
-	SilenceErrors: true,
-	Run: func(cmd *cobra.Command, _ []string) {
-		if cmd.Flags().Changed("approve") {
-			os.Exit(watch.GuardFSApprove(os.Stdin, os.Stdout, os.Stderr, guardFsRoot, guardFsStore, guardFsApprove))
-		}
-		os.Exit(watch.GuardFSDecisionStore(os.Stdin, os.Stdout, os.Stderr, guardFsRoot, guardFsStore, guardFsAskOutside))
-	},
-}
-
-func init() {
-	guardFsCmd.Flags().StringVar(&guardFsRoot, "root", "",
-		"instance root the write must stay within (baked in by the review-session hook)")
-	guardFsCmd.Flags().StringVar(&guardFsStore, "store", "",
-		"a document session's koto store live/ directory, the one path outside the instance it may write (baked in by the document-session hook)")
-	guardFsCmd.Flags().BoolVar(&guardFsAskOutside, "ask-outside", false,
-		"surface an out-of-instance write as an operator approval (ask) instead of a hard deny")
-	guardFsCmd.Flags().StringVar(&guardFsApprove, "approve", "",
-		"the writes to approve, every other one being denied: inside (the instance) or draft (the review's draft files)")
-	guardFsCmd.MarkFlagsMutuallyExclusive("approve", "ask-outside")
-	addWatchGuards(guardFsCmd)
-}
-
 // guardToolsDocument selects a document session's tool list.
 var guardToolsDocument bool
 
+// guardToolsNoBash takes Bash off the list, for a session with no sandbox. No
+// session is started that way (errSandboxOff); if one ran, it could run no
+// command.
+var guardToolsNoBash bool
+
 // guardToolsCmd is the PreToolUse hook that holds a review or document session
 // to its tool list (see watch.GuardToolsDecision). It reads the hook payload
-// from stdin and exits 2 for a tool off the list. It is hidden from help.
+// from stdin and exits 2 for a tool off the list, and for every tool when the
+// session has attachments on or an unlisted credential. It is hidden from help.
 var guardToolsCmd = &cobra.Command{
 	Use:           "guard-tools",
 	Short:         "internal: PreToolUse tool list for review and document sessions",
@@ -95,8 +47,30 @@ var guardToolsCmd = &cobra.Command{
 	SilenceUsage:  true,
 	SilenceErrors: true,
 	Run: func(_ *cobra.Command, _ []string) {
-		os.Exit(watch.GuardToolsDecision(os.Stdin, os.Stderr, guardToolsDocument))
+		if !watch.AttachmentsOff(os.Getenv(watch.AttachmentsOffEnv)) {
+			fmt.Fprintln(os.Stderr, "niwa watch: this session runs without "+watch.AttachmentsOffEnv+", so it may use no tool. Say so and stop.")
+			os.Exit(2)
+		}
+		names := unlistedCredentials(os.Environ(), os.Getenv(watch.WithheldNamesEnv))
+		if len(names) > 0 && !guardToolsNoBash {
+			again := freshReviewAfterDiscard
+			if guardToolsDocument {
+				again = "a later pass stages the document again once it has left Accepted and is accepted again in a new commit"
+			}
+			fmt.Fprintf(os.Stderr, "niwa watch: this session has variables that weren't set where niwa staged it (%s), so it may use no tool. Stop, and tell the person to discard this session (%s) and to set each one for the passes from now on, empty is enough: %s= niwa watch --once\n",
+				strings.Join(names, ", "), again, strings.Join(names, "= "))
+			os.Exit(2)
+		}
+		os.Exit(watch.GuardToolsDecision(os.Stdin, os.Stderr, guardToolsDocument, !guardToolsNoBash))
 	},
+}
+
+// unlistedCredentials returns the credential-shaped names in env that aren't
+// in listed, the names a session's sandbox keeps from its commands. With no
+// list every one is returned.
+func unlistedCredentials(env []string, listed string) []string {
+	kept := strings.Fields(listed)
+	return slices.DeleteFunc(withheldEnvNames(env), func(n string) bool { return slices.Contains(kept, n) })
 }
 
 // The skill guard's instance root and plugin, baked in by the
@@ -120,48 +94,13 @@ var guardSkillCmd = &cobra.Command{
 func init() {
 	guardToolsCmd.Flags().BoolVar(&guardToolsDocument, "document", false,
 		"use a document session's tool list")
+	guardToolsCmd.Flags().BoolVar(&guardToolsNoBash, "no-bash", false,
+		"take Bash off the list: the session has no sandbox")
 	guardSkillCmd.Flags().StringVar(&guardSkillRoot, "root", "",
 		"the session's instance root")
 	guardSkillCmd.Flags().StringVar(&guardSkillPlugin, "plugin", "",
 		"the plugin whose skills the session may run")
 	addWatchGuards(guardToolsCmd, guardSkillCmd)
-}
-
-// The read guard's paths, baked in by the document-session hook: the
-// session's own koto store live/ directory, the stores root every handle's
-// store sits under, and the developer's koto home.
-var (
-	guardReadStore      string
-	guardReadStoresRoot string
-	guardReadKotoHome   string
-)
-
-// guardReadCmd is the PreToolUse read guard for staged document sessions. It
-// is not a user-facing verb: the document-session settings wire it as the
-// Read/Glob/Grep PreToolUse hook. It reads the hook payload from stdin and
-// exits 2 for a read that reaches the developer's koto home, another
-// handle's koto store or this handle's decided/, and 0 otherwise. It is
-// hidden from help.
-var guardReadCmd = &cobra.Command{
-	Use:           "guard-read",
-	Short:         "internal: PreToolUse read guard for staged document sessions",
-	Hidden:        true,
-	Args:          cobra.NoArgs,
-	SilenceUsage:  true,
-	SilenceErrors: true,
-	Run: func(_ *cobra.Command, _ []string) {
-		os.Exit(watch.GuardReadDecision(os.Stdin, os.Stderr, guardReadStore, guardReadStoresRoot, guardReadKotoHome))
-	},
-}
-
-func init() {
-	guardReadCmd.Flags().StringVar(&guardReadStore, "store", "",
-		"the session's koto store live/ directory, the one store it may read")
-	guardReadCmd.Flags().StringVar(&guardReadStoresRoot, "stores-root", "",
-		"the directory every handle's koto store sits under")
-	guardReadCmd.Flags().StringVar(&guardReadKotoHome, "koto-home", "",
-		"the developer's own koto home")
-	addWatchGuards(guardReadCmd)
 }
 
 // guardBashCmd is the session-command deny for contained review sessions. It is not

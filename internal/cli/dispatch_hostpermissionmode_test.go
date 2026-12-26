@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/tsukumogami/niwa/internal/config"
+	"github.com/tsukumogami/niwa/internal/hostdir"
 )
 
 // These tests drive runDispatch with a machine config under a temporary
@@ -381,7 +382,8 @@ func TestDispatch_HostPermissionMode_NoSettingRegression(t *testing.T) {
 
 // TestWatch_IgnoresHostPermissionMode: `niwa watch` never reads the machine
 // setting. Its fresh-review launch through stageReview, and the launch
-// builder, produce identical argv with and without a machine setting present
+// builder, produce identical argv and settings files with and without a
+// machine setting present
 // -- including bypassPermissions, the value that would matter most if it
 // leaked. (A continuation's wake carries no option at all; see
 // TestWatchLaunches_CarryOnlyTheReviewMode.)
@@ -410,8 +412,20 @@ func TestWatch_IgnoresHostPermissionMode(t *testing.T) {
 			t.Fatalf("launches = %d, want 1", len(fakes.launches))
 		}
 		inst := fakes.provisioned.path
-		fresh := watchReviewLaunch(inst, "watch_acme_widget_7", "review", "", true, launchEnvShape{})
-		return homeAsPlaceholder(fakes.launches[0].Passthrough, home), homeAsPlaceholder(fresh.Passthrough, home)
+		fresh := testReviewLaunch(inst, "watch_acme_widget_7", "review", "", true, testReadPlaces(inst), launchEnvShape{})
+		// The sandboxed launch names its instance, which lies in a folder of
+		// its own for each stage, and mustReadPlaces gives it a workspace there.
+		// The text of the settings file each argv names is compared with it.
+		freshKey := hostdir.WorkspaceKey(inst + "-home/ws")
+		freshArgv := append(slices.Clone(fresh.Passthrough), launchedSettings(t, fresh.Passthrough))
+		stagedArgv := slices.Clone(fakes.launches[0].Passthrough)
+		stagedArgv = append(stagedArgv, launchedSettings(t, stagedArgv))
+		for _, argv := range [][]string{stagedArgv, freshArgv} {
+			for i, el := range argv {
+				argv[i] = normalizeBase(t, strings.ReplaceAll(el, freshKey, "w-<key>"), root, home)
+			}
+		}
+		return stagedArgv, freshArgv
 	}
 
 	baseStaged, baseFresh := stage(t, "")

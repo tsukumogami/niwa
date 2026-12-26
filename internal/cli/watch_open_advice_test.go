@@ -78,8 +78,8 @@ func TestWatchOpen_RecordedNiwaGoneRetaskRepairs(t *testing.T) {
 			watch.SetGuardBinPath("/new/niwa")
 
 			attached, err := openReviewForReal(t, f)
-			assertInOrder(t, err, "is gone or can't be run", "if watch_sandbox was changed after it was staged, change it back",
-				`try niwa retask `+rec.Handle+` "<text>"`, "sends it the text as its next turn",
+			assertInOrder(t, err, "is gone or can't be run",
+				`First try niwa retask `+rec.Handle+` "<text>"`, "sends it the text as its next turn",
 				"If retask refuses", "wait until a review at work is idle", "fix what it names", "try again",
 				"Only if that doesn't help: Read its draft in", dismissReviewHint(rec))
 			if len(attached) != 0 {
@@ -107,18 +107,138 @@ func TestWatchOpen_RecordedNiwaGoneRetaskRepairs(t *testing.T) {
 func TestWatchOpen_AddedLocalSettings(t *testing.T) {
 	f := newFollowupFixture(t, false, nil)
 	path := filepath.Join(f.inst, ".claude", "settings.local.json")
-	writeTestFile(t, path, `{"disableAllHooks":true}`)
-	_, err := openReviewForReal(t, f)
-	assertInOrder(t, err, "settings.local.json", "added or replaced since the session was staged",
-		"Look at the file first", "moved out of the instance or deleted", "run niwa watch open")
-	if strings.Contains(err.Error(), "niwa watch discard") {
-		t.Errorf("the refusal names discard, which keeps the review: %v", err)
+	for _, doc := range []string{`{"disableAllHooks":true}`, `{"env":{"DEPLOY_KEY":"value-other-2"}}`, `{"env":{"DEPLOY_KEY":"value-other-2"`} {
+		writeTestFile(t, path, doc)
+		_, err := openReviewForReal(t, f)
+		assertInOrder(t, err, "settings.local.json", "added or replaced since the session was staged",
+			"Look at the file first", "moved out of the instance or deleted", "run niwa watch open")
+		if strings.Contains(err.Error(), "niwa watch discard") || strings.Contains(err.Error(), "value-") {
+			t.Errorf("%s: the refusal names a value, or discard, which keeps the review: %v", doc, err)
+		}
 	}
 	if err := os.Remove(path); err != nil {
 		t.Fatal(err)
 	}
 	if attached, err := openReviewForReal(t, f); err != nil || len(attached) != 1 {
 		t.Errorf("open without the file: attached %v, err %v", attached, err)
+	}
+}
+
+// A change to what Claude Code loads from the instance's root refuses open of
+// both kinds and names the path, and so does a link there in any letter case.
+// Once it's taken back, open goes on. The empty files a sandbox leaves don't
+// refuse it.
+func TestWatchOpen_ChangedRoot(t *testing.T) {
+	put := func(rel, body string) func(*testing.T, string) {
+		return func(t *testing.T, inst string) {
+			writeTestFile(t, filepath.Join(inst, filepath.FromSlash(rel)), body)
+		}
+	}
+	check := func(t *testing.T, inst string, open func() ([]string, error)) {
+		t.Helper()
+		for _, rel := range []string{"AGENTS.md", ".git", ".claude/empty"} {
+			put(rel, "")(t, inst)
+		}
+		if attached, err := open(); err != nil || len(attached) != 1 {
+			t.Fatalf("with empty files: attached %v, err %v", attached, err)
+		}
+		for rel, change := range map[string]func(*testing.T, string){
+			"CLAUDE.local.md":           put("CLAUDE.local.md", "text"),
+			".claude/skills/x/SKILL.md": put(".claude/skills/x/SKILL.md", "text"),
+		} {
+			change(t, inst)
+			attached, err := open()
+			if err == nil || !strings.Contains(err.Error(), rel) || len(attached) != 0 {
+				t.Errorf("%s: attached %v, err %v, want a refusal naming it", rel, attached, err)
+			}
+			top, _, _ := strings.Cut(strings.TrimPrefix(rel, ".claude/"), "/")
+			if strings.HasPrefix(rel, ".claude/") {
+				top = filepath.Join(".claude", top)
+			}
+			if err := os.RemoveAll(filepath.Join(inst, top)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		for _, l := range rootLinks(t) {
+			want := l.spelled + " at the instance's root is a link"
+			if l.listed {
+				want = `changed since the session was staged ("` + l.name + `"`
+			}
+			takeBack := l.put(t, inst)
+			attached, err := open()
+			if err == nil || !strings.Contains(err.Error(), want) || len(attached) != 0 {
+				t.Errorf("%s as a link: attached %v, err %v, want a refusal saying %q", l.spelled, attached, err, want)
+			}
+			takeBack()
+		}
+		if attached, err := open(); err != nil || len(attached) != 1 {
+			t.Errorf("with every change taken back: attached %v, err %v", attached, err)
+		}
+	}
+	t.Run("a review", func(t *testing.T) {
+		f := newFollowupFixture(t, true, nil)
+		check(t, f.inst, func() ([]string, error) { return openReviewForReal(t, f) })
+	})
+	t.Run("a document session", func(t *testing.T) {
+		f := setupDecide(t)
+		prev := readSavedOptionsFunc
+		t.Cleanup(func() { readSavedOptionsFunc = prev })
+		readSavedOptionsFunc = func(string, string) ([]string, error) {
+			return testDocumentLaunch(f.inst, decideTestHandle, "p", "", "/p", f.store, testDocumentPlaces(f.inst, f.store), launchEnvShape{ReapKey: "k"}).Passthrough, nil
+		}
+		check(t, f.inst, func() ([]string, error) {
+			_, attached, err := f.openDocument(t)
+			return attached, err
+		})
+	})
+}
+
+// An env entry back in a repository's settings file refuses open of both kinds,
+// also when the root's settings are off too, and the refusal names that file.
+// With the entry gone, open goes on. An empty file at the root holds nothing.
+func TestWatchOpen_RepositorySettingsEntry(t *testing.T) {
+	const rel, doc = "public/app/.claude/settings.local.json", `{"env":{"NIWA_BIN":"/n","DEPLOY_KEY":"value-other-2"}}`
+	for name, start := range map[string]func(t *testing.T) (string, func() ([]string, error)){
+		"a review": func(t *testing.T) (string, func() ([]string, error)) {
+			f := newFollowupFixture(t, true, nil)
+			return f.inst, func() ([]string, error) { return openReviewForReal(t, f) }
+		},
+		"a document session": func(t *testing.T) (string, func() ([]string, error)) {
+			f := setupDecide(t)
+			prev := readSavedOptionsFunc
+			t.Cleanup(func() { readSavedOptionsFunc = prev })
+			readSavedOptionsFunc = func(string, string) ([]string, error) {
+				return testDocumentLaunch(f.inst, decideTestHandle, "p", "", "/p", f.store, testDocumentPlaces(f.inst, f.store), launchEnvShape{ReapKey: "k"}).Passthrough, nil
+			}
+			return f.inst, func() ([]string, error) { _, attached, err := f.openDocument(t); return attached, err }
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			inst, open := start(t)
+			path, root := filepath.Join(inst, filepath.FromSlash(rel)), filepath.Join(inst, ".claude", "settings.json")
+			good, err := os.ReadFile(root)
+			if err != nil {
+				t.Fatal(err)
+			}
+			writeTestFile(t, filepath.Join(inst, ".claude", "settings.local.json"), "")
+			writeTestFile(t, path, doc)
+			refused := func(what string) {
+				t.Helper()
+				attached, err := open()
+				assertInOrder(t, err, rel, "DEPLOY_KEY", "Take what it names out", "run niwa watch open", "discard")
+				if len(attached) != 0 || strings.Contains(err.Error(), "value-") || strings.Contains(err.Error(), "retask") {
+					t.Errorf("%s: attached %v, err %v", what, attached, err)
+				}
+			}
+			refused("the entry alone")
+			editReviewSettings(t, inst, func(s map[string]any) { s["disableAllHooks"] = true })
+			refused("the root's settings changed too")
+			writeTestFile(t, root, string(good))
+			writeTestFile(t, path, `{"env":{"NIWA_BIN":"/n"}}`)
+			if attached, err := open(); err != nil || len(attached) != 1 {
+				t.Errorf("open without the entry: attached %v, err %v", attached, err)
+			}
+		})
 	}
 }
 
@@ -153,41 +273,14 @@ func TestWatchOpen_LocalSettingsFromStaging(t *testing.T) {
 	assertInOrder(t, err, "added or replaced since", "Look at the file first")
 }
 
-// Settings that aren't this niwa's name the watch_sandbox change first, and
-// discard only for when neither changing it back nor retask is the way on.
+// Settings that aren't this niwa's name retask first, and discard only for
+// when that isn't the way on.
 func TestWatchOpen_OtherSettingsAdvice(t *testing.T) {
 	f := newFollowupFixture(t, false, nil)
 	f.plan.sandbox = true
 	_, err := openReviewForReal(t, f)
-	assertInOrder(t, err, "aren't the ones", "If watch_sandbox was changed after it was staged, change it back to open it.",
-		"Otherwise, try niwa retask", "If retask refuses", "try again", "Only if that doesn't help: ", "niwa watch discard")
-}
-
-// Retask refuses a review staged with watch_sandbox off while it's on, and
-// repairs it once that is changed back, so open's advice for a gone niwa names
-// the setting before retask.
-func TestWatchOpen_RecordedNiwaGoneAndSandboxChanged(t *testing.T) {
-	old := installedNiwa(t)
-	t.Cleanup(watch.SetGuardBinPath(old))
-	f := newFollowupFixture(t, false, nil)
-	if err := os.Remove(old); err != nil {
-		t.Fatal(err)
-	}
-	watch.SetGuardBinPath("/new/niwa")
-
-	f.plan.sandbox = true
-	_, err := openReviewForReal(t, f)
-	assertInOrder(t, err, "is gone or can't be run", "watch_sandbox", "change it back", "niwa retask")
-	if _, _, err := f.followup(t, false, false); err == nil {
-		t.Fatal("retask went on with watch_sandbox changed")
-	}
-	f.plan.sandbox = false
-	if _, _, err := f.followup(t, false, false); err != nil {
-		t.Fatalf("retask refused with watch_sandbox changed back: %v", err)
-	}
-	if attached, err := openReviewForReal(t, f); err != nil || len(attached) != 1 {
-		t.Errorf("open after retask: attached %v, err %v", attached, err)
-	}
+	assertInOrder(t, err, "aren't the ones", "First try niwa retask", "If retask refuses", "try again",
+		"Only if that doesn't help: ", "niwa watch discard")
 }
 
 // A file that can't be read is tried again before anything about discarding.

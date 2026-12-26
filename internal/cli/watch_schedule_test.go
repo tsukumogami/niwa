@@ -685,7 +685,11 @@ func TestScheduleInstall_Refusals(t *testing.T) {
 		{"no token", func(e *schedTestEnv) { e.fake.ghOK = false }, "gh auth login"},
 		{"sandbox off", func(e *schedTestEnv) {
 			writeTestFile(t, filepath.Join(e.home, "xdg", "niwa", "config.toml"), "[global]\nwatch_sandbox = \"off\"\n")
-		}, "--allow-uncontained"},
+		}, "niwa config unset watch-sandbox"},
+		{"sandbox off with the flag", func(e *schedTestEnv) {
+			writeTestFile(t, filepath.Join(e.home, "xdg", "niwa", "config.toml"), "[global]\nwatch_sandbox = \"off\"\n")
+			scheduleAllowUncontained = true
+		}, "niwa config unset watch-sandbox"},
 		{"proxy", func(e *schedTestEnv) { e.environ = append(e.environ, "HTTPS_PROXY=http://proxy.example:3128") }, "--allow-endpoints"},
 		{"api host", func(e *schedTestEnv) { e.environ = append(e.environ, "GH_HOST=ghe.example.com") }, "--allow-endpoints"},
 		{"proxy password", func(e *schedTestEnv) {
@@ -756,7 +760,6 @@ func TestScheduleInstall_DroppedEntriesSayWhy(t *testing.T) {
 
 func TestScheduleInstall_FlagsAreRecorded(t *testing.T) {
 	e := newScheduleTestEnv(t)
-	writeTestFile(t, filepath.Join(e.home, "xdg", "niwa", "config.toml"), "[global]\nwatch_sandbox = \"off\"\n")
 	e.environ = append(e.environ, "HTTPS_PROXY=http://proxy.example:3128")
 	scheduleAllowUncontained, scheduleAllowEndpoints = true, true
 	if _, _, err := runSchedule(t, runScheduleInstall); err != nil {

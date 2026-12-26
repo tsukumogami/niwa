@@ -353,7 +353,7 @@ func TestWakeReviewStagedWithoutTheModeIsHeld(t *testing.T) {
 		t.Run(fmt.Sprintf("sandbox=%v", sandbox), func(t *testing.T) {
 			var saved []string
 			f := newReviewWakeFixture(t, sandbox, func(f *watchContinueFixture, s *watchContinueSetup) {
-				launch := watchReviewLaunch(f.inst, watchContinueHandle, "p", "", sandbox, watchLaunchEnv(f.root, s.Record.ReapKey)).Passthrough
+				launch := testReviewLaunch(f.inst, watchContinueHandle, "p", "", sandbox, testPlaces(f.inst, sandbox), watchLaunchEnv(f.root, s.Record.ReapKey)).Passthrough
 				saved = withoutMode(launch)
 				if len(saved) != len(launch)-2 {
 					t.Fatalf("launch options %q name no permission mode", launch)
@@ -814,6 +814,10 @@ func TestWakeStatusSaysWhatReleasesAReview(t *testing.T) {
 		if !strings.Contains(got, "niwa watch review") || !strings.Contains(got, want) {
 			t.Errorf("release text for %s = %q, want it to say %q", reason, got, want)
 		}
+	}
+	// No pass helps a review an older niwa staged; discarding it does.
+	if got := wakeReleaseText(t.TempDir(), watchCharSessionID, retaskInvalidRecord); !strings.Contains(got, "older niwa staged") || !strings.Contains(got, "niwa watch discard") {
+		t.Errorf("release text for %s = %q, want it to name discard for a review staged earlier", retaskInvalidRecord, got)
 	}
 	for word := range wakeReviewDrift {
 		if wakeReleaseText(t.TempDir(), watchCharSessionID, word) == "" {

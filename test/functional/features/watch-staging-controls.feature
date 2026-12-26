@@ -25,7 +25,7 @@ Feature: staging controls for niwa watch
     Then the exit code is 0
     Given the niwa machine config global table contains:
       """
-      watch_sandbox = "off"
+      watch_sandbox = "required"
       """
     And a fake claude for dispatch that mints a new session per launch
     And a fake GitHub requests my review on "acme/widget" PRs:
@@ -65,7 +65,7 @@ Feature: staging controls for niwa watch
     Then the exit code is 0
     Given the niwa machine config global table contains:
       """
-      watch_sandbox = "off"
+      watch_sandbox = "required"
       """
     And a fake claude for dispatch that mints a new session per launch
     And the scheduler host on PATH has no schedules
@@ -113,7 +113,7 @@ Feature: staging controls for niwa watch
     Then the exit code is 0
     Given the niwa machine config global table contains:
       """
-      watch_sandbox = "off"
+      watch_sandbox = "required"
       """
     And a fake claude for dispatch that mints a new session per launch
     And a fake GitHub requests my review on "acme/widget" PRs:
@@ -162,7 +162,7 @@ Feature: staging controls for niwa watch
     Then the exit code is 0
     Given the niwa machine config global table contains:
       """
-      watch_sandbox = "off"
+      watch_sandbox = "required"
       """
     And a fake claude for dispatch that mints a new session per launch
     And the scheduler host on PATH has no schedules
@@ -202,7 +202,7 @@ Feature: staging controls for niwa watch
     Then the exit code is 0
     Given the niwa machine config global table contains:
       """
-      watch_sandbox = "off"
+      watch_sandbox = "required"
       """
     And a fake claude that refuses launches in directories containing "watch_acme_widget_1-"
     And the scheduler host on PATH has no schedules
