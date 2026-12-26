@@ -231,8 +231,9 @@ host is fixed stages the review. The instance is rolled back as for a
 refused launch: the review's `pr-clone` is left out of the removal rule,
 the PR's head stays unrecorded, and a kept instance is named in the error
 with the `niwa destroy` command for it. The review source stops at a setup
-failure, as at any failed stage. A document staging follows the same rule,
-described with the document staging failures below.
+failure, as at any failed stage except one refused over a
+[stored login](#what-a-session-can-read). A document staging follows the same
+rule, described with the document staging failures below.
 
 A missing `claude` binary is caught before anything is built. Each review
 and document staging looks `claude` up on PATH first, so a host without it
@@ -568,6 +569,8 @@ review as it was, when:
   it may not, or can't be checked (see
   [Secret-named variables](#secret-named-variables)). The message names the
   file and the entry. Take the entry out, then run open again,
+- the git configuration of one of the instance's repositories stores a login or
+  can't be read (see [What a session can read](#what-a-session-can-read)),
 - the instance's settings, or the options saved with the session, aren't what
   this niwa gives a session. That's so for a session an older niwa staged.
   The message says what to do: for a review whose
@@ -1394,6 +1397,19 @@ change, when:
 - something new is at the top of the file system since the session was staged,
   such as a disk you mounted. Take it away and try again, or discard the
   session.
+
+niwa also refuses to start, wake or open a session while the git configuration
+of a clone, linked worktree or submodule in its instance stores a login, or
+can't be read. A login is an `http.extraHeader`, or an address with a password
+or token in it: a remote's or submodule's, a proxy's, or one that `insteadOf`
+or `pushInsteadOf` names. In an `https://` address a user name alone is refused
+as well, because a token looks the same there; `ssh://git@host/` and
+`git@host:owner/repo` pass. The message names the repository and the key, never
+the login. Take the login out of the clone, and out of your workspace
+configuration if the address comes from there, or the next session's clone has
+it again. A pass skips the refused session and goes on to the next. niwa
+doesn't judge commands such as `credential.helper`, and a file included under a
+condition (`includeIf`) is checked only while the condition holds.
 
 A `CLAUDE_CODE_TMPDIR` that isn't an absolute path stops the staging of any
 session.
