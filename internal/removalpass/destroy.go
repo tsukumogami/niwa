@@ -133,7 +133,22 @@ func scanCutOff(ctx context.Context) error {
 	return fmt.Errorf("the scan hit its deadline of %s", DestroyForceScanDeadline)
 }
 
-// ExtraScanOptions are options RunDestroyScan adds after its own, so they win.
+// RecheckMerged asks again about every branch scan let go because a merged pull
+// request holds its commits, and returns what isn't proven now: the last look
+// of every removal by hand. scanEnv and the forge it makes are new ones, so no
+// answer the scan was given is used again. It asks nothing when the scan let no
+// branch go this way.
+func RecheckMerged(ctx context.Context, scanEnv *removal.Env, scan workspace.InstanceScan) workspace.InstanceScan {
+	return workspace.RecheckMerged(scan, append([]workspace.ScanOption{
+		workspace.WithForge(NewDestroyForge(func() string { return scanEnv.GitHubToken(ctx) })),
+		workspace.WithGitCommand(scanEnv.ScanCommand),
+		workspace.WithRemoteFetch(scanEnv.ScanFetch),
+		workspace.WithContext(ctx),
+	}, ExtraScanOptions...)...)
+}
+
+// ExtraScanOptions are options a removal's scan and RecheckMerged add after
+// their own, so they win.
 // Only a test sets it: the scan reaches a GitHub remote by the network, which
 // a test can't, so it hands the scan a git builder and a fetch that follow a
 // local redirect and a fake forge.

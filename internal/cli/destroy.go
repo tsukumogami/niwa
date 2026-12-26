@@ -134,7 +134,9 @@ index flag hides, a reviewer's commit in a pull request's clone, an unreadable
 record, a hold marker. The refusal prints one "<check> check: <evidence>" line
 for each such check, the same words niwa reap prints when it keeps the
 instance, then the scan's findings and the next step for each kind of item,
-which is to push the work or run niwa release add for it. Typing the instance
+which is to push the work or run niwa release add for it. A branch whose
+exact commit a merged pull request on GitHub holds isn't such work: destroy
+lets it go and names the pull request. Typing the instance
 name doesn't confirm past any of it. At a terminal the refusal ends with a line
 naming --force <name>, which skips these checks for one instance and deletes
 the work.

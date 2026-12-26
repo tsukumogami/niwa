@@ -80,8 +80,8 @@ type instanceWork struct {
 // lets go in a repository that arrived is added to what the removal record
 // lists.
 func (j *instanceWork) lookAgain(ctx context.Context, v removalpass.InstanceVerb, instanceDir string, force bool) error {
-	late := j.judgment.lookAgain(ctx)
-	refusal := lateRefusal(instanceDir, late).forVerb(v, filepath.Base(instanceDir))
+	late, unproven := j.judgment.lookAgain(ctx)
+	refusal := lateRefusal(instanceDir, late, unproven).forVerb(v, filepath.Base(instanceDir))
 	if !refusal.empty() {
 		if !force {
 			return &handRefusalError{refusal: refusal, tty: IsStdinTTY()}
@@ -168,6 +168,7 @@ func judgeInstanceWork(ctx context.Context, w io.Writer, v removalpass.InstanceV
 		// edit an index flag hides, a review clone's own commit. The
 		// scan's findings and the rule's keeps are one refusal.
 		j.judgment = judgeByHand(ctx, scanEnv, workspaceRoot, instanceDir, j.created, releases, removalpass.JudgedWorktreePaths(judging.Found), jobs)
+		j.judgment.scan = scan
 		verdict := j.judgment.verdict
 
 		// A released item is let go by the scan or by the rule's
@@ -200,10 +201,13 @@ func judgeInstanceWork(ctx context.Context, w io.Writer, v removalpass.InstanceV
 	return j, nil
 }
 
-// printReleased prints a line for each item a release let go, once the
-// removal goes ahead.
+// printReleased prints a line for each item a release let go and each branch a
+// merged pull request did, once the removal goes ahead.
 func (j instanceWork) printReleased(w io.Writer) {
 	for _, r := range j.released {
 		fmt.Fprintln(w, cleanupReleasedLine("lets go", r))
+	}
+	for _, line := range mergedLines(j.judgment.scan) {
+		fmt.Fprintln(w, line)
 	}
 }

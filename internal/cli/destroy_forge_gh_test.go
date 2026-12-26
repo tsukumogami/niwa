@@ -158,7 +158,8 @@ func TestDestroyForge_GitHubTokenStillWins(t *testing.T) {
 // removal environment, never from resolveGitHubToken, which runs gh from
 // the raw PATH.
 func TestDestroyForge_BothScansTakeTheTokenFromTheScanEnv(t *testing.T) {
-	// The instance destroy builds its forge in removalpass's destroy.go; the whole-workspace
+	// The instance destroy builds its forge in removalpass's destroy.go, and so
+	// does the last look at what a merged pull request holds; the whole-workspace
 	// scan (and the scan of an unlisted directory) in destroyScanOptions, in
 	// destroy_root.go.
 	fset := token.NewFileSet()
@@ -183,8 +184,8 @@ func TestDestroyForge_BothScansTakeTheTokenFromTheScanEnv(t *testing.T) {
 			return true
 		})
 	}
-	if calls != 2 {
-		t.Errorf("removalpass/destroy.go and destroy_root.go call newDestroyForge %d times, want 2", calls)
+	if calls != 3 {
+		t.Errorf("removalpass/destroy.go and destroy_root.go call newDestroyForge %d times, want 3", calls)
 	}
 
 	for _, name := range []string{"destroy.go", "destroy_root.go", "../removalpass/destroy.go", "../removalpass/destroy_forge.go"} {

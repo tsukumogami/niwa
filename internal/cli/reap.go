@@ -205,7 +205,8 @@ seconds of its own, with no limit on the whole run, and each verdict is
 printed as soon as the instance is judged; one whose time ran out is printed
 as not finished, naming the check that ran out of time and how long it had,
 and one whose instance was removed after the pass listed it says so. One run asks GitHub about each
-branch once and sends it at most 300 requests. At that limit, at a rate limit
+branch, and about the commit of one it can't place, once and sends it
+at most 300 requests. At that limit, at a rate limit
 or when GitHub refuses the login it stops asking, and names at the end the
 instances with a branch it didn't look up. --json prints the same as a niwa.verdicts/v1
 document, in which a reader that ignores unknown members still reads every

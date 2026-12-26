@@ -144,6 +144,11 @@ func (slowForge) HeadPR(ctx context.Context, _, _, _ string) (HeadPR, error) {
 	return HeadPR{}, fmt.Errorf("asking GitHub: %w", ctx.Err())
 }
 
+func (slowForge) CommitPulls(ctx context.Context, _, _, _ string) ([]CommitPull, error) {
+	<-ctx.Done()
+	return nil, fmt.Errorf("asking GitHub: %w", ctx.Err())
+}
+
 // A lookup of a pull request that ran out of time says how long it had: its
 // own bound, or the caller's when that one ended first.
 func TestDurable_PRLookupOutOfTimeSaysHowLongItHad(t *testing.T) {

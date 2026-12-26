@@ -651,27 +651,47 @@ type handJudgment struct {
 	unit          removal.Unit
 	policy        removal.Policy
 	verdict       removal.Verdict
+	// scan is what the scan beside the verdict found, for the branches it let
+	// go because a merged pull request holds their commits.
+	scan workspace.InstanceScan
 }
 
 // lookAgain reads the instance once more and returns what the verdict didn't
 // have (removal.LookAgainByHand). It runs last of what is read again after the
 // flip to removing, in an environment of its own, under the deadline the
 // verdict had. The unit is the verdict's, its job directory included, but what
-// is new in that directory alone is left out.
-func (j handJudgment) lookAgain(ctx context.Context) removal.LateWork {
+// is new in that directory alone is left out. What the scan let go for a
+// merged pull request is asked about again first, and the second result is each
+// branch that isn't proven now; the local reads come after it, so they are as
+// close to the removal as before.
+func (j handJudgment) lookAgain(ctx context.Context) (removal.LateWork, workspace.InstanceScan) {
 	env := removalpass.NewRemovalEnv(j.workspaceRoot, enginebase.HomeDir(), os.Getenv("PATH"))
 	defer env.Close()
 	p := j.policy
 	p.Env = env
 	ctx, cancel := removal.WithLimit(ctx, removalpass.PassDeadline, removal.LimitInstance)
 	defer cancel()
-	return removal.LookAgainByHand(ctx, j.unit, p, j.verdict)
+	unproven := removalpass.RecheckMerged(ctx, env, j.scan)
+	return removal.LookAgainByHand(ctx, j.unit, p, j.verdict), unproven
 }
 
 // lateRefusal is the refusal for what a second look found, in the words and
 // with the next steps of the refusal the judgment itself gives.
-func lateRefusal(instanceDir string, late removal.LateWork) *handRefusal {
-	return newHandRefusal(filepath.Base(instanceDir), workspace.InstanceScan{}, removal.Verdict{Checks: late.Checks()})
+func lateRefusal(instanceDir string, late removal.LateWork, unproven workspace.InstanceScan) *handRefusal {
+	return newHandRefusal(filepath.Base(instanceDir), unproven, removal.Verdict{Checks: late.Checks()})
+}
+
+// mergedLines is one line for each branch the scan let go because a merged
+// pull request holds its commits, naming the pull request.
+func mergedLines(scan workspace.InstanceScan) []string {
+	var out []string
+	for _, r := range scan.Repos {
+		for _, m := range r.Merged {
+			out = append(out, fmt.Sprintf("niwa: lets go branch %s in %s: merged PR #%d of %s holds its commits",
+				removal.ScrubEvidence(m.Branch, 80), removal.ScrubEvidence(r.Name, 80), m.Pull, removal.ScrubEvidence(m.Repo, 160)))
+		}
+	}
+	return out
 }
 
 // judgeByHand is handVerdict with what the verdict was given on.

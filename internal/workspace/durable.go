@@ -20,6 +20,8 @@
 //     branch as its head. A merged PR's head branch is about to be deleted, so
 //     only test 2 can pass its commits; that is what catches commits pushed
 //     after the merge.
+//  4. It is the tip of a local branch, and a merged pull request holds that
+//     exact commit (merged_pull.go).
 //
 // Anything else is at risk, and so is every case where a check couldn't run
 // (remote unreachable, forge unavailable, git too old for merge-tree): the
@@ -83,10 +85,14 @@ type OpenPull struct {
 	HeadSHA string
 }
 
-// Forge looks up pull requests by head branch. Implementations talk to a
-// forge's API; ScanInstance only asks for repositories on github.com.
+// Forge looks up pull requests by head branch and by commit. Implementations
+// talk to a forge's API; ScanInstance only asks for repositories on github.com.
 type Forge interface {
 	HeadPR(ctx context.Context, owner, repo, branch string) (HeadPR, error)
+	// CommitPulls is every pull request owner/repo names for the commit sha,
+	// none when it doesn't know the commit. An answer that may be missing one
+	// is an error.
+	CommitPulls(ctx context.Context, owner, repo, sha string) ([]CommitPull, error)
 }
 
 // ErrForgeStopped is what a Forge returns for a question it didn't send, or
@@ -547,6 +553,9 @@ type branchVerdict struct {
 	durable bool
 	kind    LossKind
 	reason  string
+	// merged is the pull request a durable branch's commits are in, when
+	// that is what makes them durable.
+	merged mergedAnswer
 }
 
 // judgeTip decides whether the commits reachable from tip survive deleting
@@ -595,6 +604,15 @@ func judgeTip(ctx context.Context, dir, tip, branch, upstream string, remotes []
 		unverified = unverified || res.unverified
 	}
 
+	// 4. In a merged pull request. Asked last, and only for a branch.
+	var merged mergedAnswer
+	if branch != "" {
+		merged = mergedPull(ctx, dir, tip, cfg)
+		if merged.pull != 0 {
+			return branchVerdict{durable: true, merged: merged}
+		}
+	}
+
 	// At risk. Say how much and why.
 	v := branchVerdict{}
 	count := countUnlanded(cfg, dir, tip, defaults, mergeTreeOK)
@@ -612,10 +630,11 @@ func judgeTip(ctx context.Context, dir, tip, branch, upstream string, remotes []
 		if unverified {
 			v.kind = LossUnverified
 		}
-		v.reason = fmt.Sprintf("%s not on %s; %s", unlanded, where, strings.Join(notes, "; "))
+		v.reason = merged.explain(fmt.Sprintf("%s not on %s; %s", unlanded, where, strings.Join(notes, "; ")), "")
 	} else {
 		var final bool
 		v.kind, v.reason, final = whyNoHome(cfg, dir, tip, branch, upstream, remotes, unlanded, where)
+		v.reason = merged.explain(v.reason, pushedNotMatched(branch, upstream))
 		if final {
 			// A verdict that says what couldn't be checked and gives no
 			// count has nothing a caveat would add.
