@@ -359,7 +359,7 @@ func TestRemovalCommandsEnvRefusesVersion(t *testing.T) {
 			t.Errorf("[%s] env listing NIWA_VERSION loaded without complaint", table)
 			continue
 		}
-		for _, want := range []string{table + ".env", `"NIWA_VERSION"`} {
+		for _, want := range []string{table + ".env[0]: ", "names starting NIWA_ are reserved"} {
 			if !strings.Contains(err.Error(), want) {
 				t.Errorf("the error %q does not name %s", err, want)
 			}
