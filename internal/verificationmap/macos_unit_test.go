@@ -31,7 +31,7 @@ const macOSUnitMatrix = `      matrix:
 var macOSUnitLines = []string{
 	`          CLI_INDEX: ${{ matrix.cli_index }}`,
 	`            scripts/ci/macos-packages.sh beside "$CLI_INDEX" scripts/ci/macos-beside-packages.txt > "$RUNNER_TEMP/pkgs-beside.txt"`,
-	`                xargs go test -race -timeout 20m -skip '^(TestFeatures|TestDispatchAuthorityRefusalExitsNonZeroDirect)$' < "$RUNNER_TEMP/pkgs-beside.txt" > "$RUNNER_TEMP/pkgs-beside.log" 2>&1 || status=$?`,
+	`                xargs go test -race -count=1 -timeout 20m -skip '^(TestFeatures|TestDispatchAuthorityRefusalExitsNonZeroDirect)$' < "$RUNNER_TEMP/pkgs-beside.txt" > "$RUNNER_TEMP/pkgs-beside.log" 2>&1 || status=$?`,
 	`              go test -race -list '.*' ./internal/cli > "$RUNNER_TEMP/cli-list.txt" || { status=$?; cat "$RUNNER_TEMP/cli-list.txt"; exit "$status"; }`,
 	`              grep -E '^(Test|Example|Fuzz)' "$RUNNER_TEMP/cli-list.txt" | LC_ALL=C sort > "$RUNNER_TEMP/cli-all.txt"`,
 	`              scripts/ci/cli-shard.sh "$CLI_INDEX" "$RUNNER_TEMP/cli-all.txt" scripts/ci/cli-pinned-tests.txt > "$RUNNER_TEMP/cli-mine.txt"`,
@@ -62,7 +62,8 @@ func TestTheMacOSUnitJobsRunEveryPart(t *testing.T) {
 		"the other packages are picked from fewer":      {"            go list ./... >", "            go list ./internal/... >"},
 		"the picked packages aren't the ones run":       {`$' < "$RUNNER_TEMP/pkgs-mine.txt"`, `$' < "$RUNNER_TEMP/pkgs-rest.txt"`},
 		"tests beside a part are skipped":               {`-skip '^(TestFeatures|TestDispatchAuthorityRefusalExitsNonZeroDirect)$' < "$RUNNER_TEMP/pkgs-beside.txt"`, `-skip . < "$RUNNER_TEMP/pkgs-beside.txt"`},
-		"the packages beside a part get another limit":  {`go test -race -timeout 20m -skip '^(TestFeatures|TestDispatchAuthorityRefusalExitsNonZeroDirect)$' < "$RUNNER_TEMP/pkgs-beside.txt"`, `go test -race -timeout 40m -skip '^(TestFeatures|TestDispatchAuthorityRefusalExitsNonZeroDirect)$' < "$RUNNER_TEMP/pkgs-beside.txt"`},
+		"the packages beside a part get another limit":  {`-timeout 20m -skip '^(TestFeatures|TestDispatchAuthorityRefusalExitsNonZeroDirect)$' < "$RUNNER_TEMP/pkgs-beside.txt"`, `-timeout 40m -skip '^(TestFeatures|TestDispatchAuthorityRefusalExitsNonZeroDirect)$' < "$RUNNER_TEMP/pkgs-beside.txt"`},
+		"the result beside a part is saved for a cache": {`go test -race -count=1 -timeout 20m`, `go test -race -timeout 20m`},
 	} {
 		edited := strings.Replace(workflow, edit[0], edit[1], 1)
 		if edited == workflow {
@@ -132,7 +133,8 @@ case "$*" in
     fi
     exit "$code"
     ;;
-  "test -race -timeout 20m -skip "*)
+  "test -race -count=1 -timeout 20m -skip "* | "test -race -timeout 20m -skip "*)
+    if [ "$3" = -count=1 ]; then shift; fi
     shift 6
     begin package "$*"
     if [ -e "$FAKE/kill-package" ]; then

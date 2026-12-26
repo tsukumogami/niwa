@@ -481,7 +481,9 @@ jobs:
             # and leave their output, xargs' exit status (0 only when go test's is)
             # and the seconds they took in files. Without a status that run never got
             # to its end, and counts as failed below. -skip is the one the other
-            # packages get, so any of them can be moved here.
+            # packages get, so any of them can be moved here. -count=1 keeps go test
+            # from saving the result for its cache: for internal/gate that took
+            # minutes after the tests, and no job used a saved result.
             scripts/ci/macos-packages.sh beside "$CLI_INDEX" scripts/ci/macos-beside-packages.txt > "$RUNNER_TEMP/pkgs-beside.txt"
             beside_pkgs=$(paste -s -d ' ' "$RUNNER_TEMP/pkgs-beside.txt")
             if [ -n "$beside_pkgs" ]; then
@@ -489,7 +491,7 @@ jobs:
               (
                 start=$SECONDS
                 status=0
-                xargs go test -race -timeout 20m -skip '^(TestFeatures|TestDispatchAuthorityRefusalExitsNonZeroDirect)$' < "$RUNNER_TEMP/pkgs-beside.txt" > "$RUNNER_TEMP/pkgs-beside.log" 2>&1 || status=$?
+                xargs go test -race -count=1 -timeout 20m -skip '^(TestFeatures|TestDispatchAuthorityRefusalExitsNonZeroDirect)$' < "$RUNNER_TEMP/pkgs-beside.txt" > "$RUNNER_TEMP/pkgs-beside.log" 2>&1 || status=$?
                 echo "$status $((SECONDS - start))" > "$RUNNER_TEMP/pkgs-beside.status"
               ) &
             fi

@@ -6,15 +6,22 @@
 # in the job "other packages", so one added later needs no line.
 #
 # A part's tests run one after another and leave most of that job's processors
-# idle, so a long package should fit beside it, though the two may slow each
-# other down. Keep the longest package beside the shortest part. Move one
-# when a part passes about 1080 seconds, 60% of its limit (1200 is too long), or
-# a package gets near its own limit of 20 minutes. In seconds, in two runs on main (26 December 2026, before
-# the packages moved here):
+# idle, so a long package fits beside it, though the two slow each other down.
+# Keep the longest package beside the shortest part. When go test takes more
+# than about 1080 seconds for a part, move pinned tests or a package: a part
+# should stay below 1200. Do the same when a package gets near its own limit of
+# 20 minutes.
 #
-#   internal/cli 1 of 3    978, 1008    internal/gate       781, 795
-#   internal/cli 2 of 3   1021,  971
-#   internal/cli 3 of 3    877,  877    internal/removal    932, 795
+# go test's seconds on 26 December 2026, in two runs on main before the packages
+# moved here, and in one run after, before four pinned tests went from part 1
+# to part 2:
+#
+#                          before       after
+#   internal/cli 1 of 3    978, 1008    1099
+#   internal/cli 2 of 3   1021,  971     955
+#   internal/cli 3 of 3    877,  877    1035
+#   internal/gate          781,  795     555
+#   internal/removal       932,  795     612
 #
 # On Linux scripts/ci/unit-suite.sh fails before any test unless each package is
 # in exactly one macOS job. A package that is renamed or removed has to be
