@@ -100,7 +100,8 @@ const unitCommand = "scripts/ci/unit-suite.sh"
 // keeps go test's own status. Nor are the lists of pinned tests and of tests
 // that read docs/, which can move a test from one part to another but not out
 // of all of them, nor internal/cli's flag -test.tests-from: unit-suite.sh
-// compares what a part ran with its names.
+// compares what a part ran with its names. Nor is macos-packages.sh, which picks
+// packages for the macOS jobs only.
 var unitScripts = map[string]string{
 	"scripts/ci/unit-suite.sh":  "0cbf0c3d9c925593383451aa53d40549e0f21ce8688c2ba4cb3e14d688a567f4",
 	"scripts/ci/check-split.sh": "7e09b7f8167fedd33af1408fc1e17ee2dbdaefb3bbbb71b316c395e7590131d6",

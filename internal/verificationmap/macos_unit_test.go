@@ -31,7 +31,7 @@ var macOSUnitLines = []string{
 	`          CLI_INDEX: ${{ matrix.cli_index }}`,
 	`            scripts/ci/macos-packages.sh beside "$CLI_INDEX" scripts/ci/macos-beside-packages.txt > "$RUNNER_TEMP/pkgs-beside.txt"`,
 	`                xargs go test -race -timeout 20m -skip '^(TestFeatures|TestDispatchAuthorityRefusalExitsNonZeroDirect)$' < "$RUNNER_TEMP/pkgs-beside.txt" > "$RUNNER_TEMP/pkgs-beside.log" 2>&1 || status=$?`,
-	`              go test -race -list '.*' ./internal/cli > "$RUNNER_TEMP/cli-list.txt"`,
+	`              go test -race -list '.*' ./internal/cli > "$RUNNER_TEMP/cli-list.txt" || { status=$?; cat "$RUNNER_TEMP/cli-list.txt"; exit "$status"; }`,
 	`              grep -E '^(Test|Example|Fuzz)' "$RUNNER_TEMP/cli-list.txt" | LC_ALL=C sort > "$RUNNER_TEMP/cli-all.txt"`,
 	`              scripts/ci/cli-shard.sh "$CLI_INDEX" "$RUNNER_TEMP/cli-all.txt" scripts/ci/cli-pinned-tests.txt > "$RUNNER_TEMP/cli-mine.txt"`,
 	`              go test -race -timeout 30m -json -run "^($(paste -s -d '|' "$RUNNER_TEMP/cli-mine.txt"))\$" ./internal/cli > "$RUNNER_TEMP/cli-test.json" || status=$?`,
@@ -74,8 +74,8 @@ func TestTheMacOSUnitJobsRunEveryPart(t *testing.T) {
 }
 
 // checkMacOSUnitJobs says why the macOS unit jobs may not run each part of
-// internal/cli's tests and each other package once, or nil when their matrix and macOSUnitLines are as
-// they are here. It doesn't see a line added between those.
+// internal/cli's tests and each other package once, or nil when their matrix and
+// macOSUnitLines are as they are here. It doesn't see a line added between those.
 func checkMacOSUnitJobs(workflow string) error {
 	job := block(strings.SplitAfter(withoutComments(workflow), "\n"), "  macos-unit:\n")
 	if got := block(strings.SplitAfter(job, "\n"), "      matrix:\n"); got != macOSUnitMatrix {
@@ -257,7 +257,7 @@ func TestTheMacOSUnitStepKeepsBothResults(t *testing.T) {
 		{name: "the package's run leaves no result", index: "0", fake: map[string]string{"kill-package": "", "slow/cli": ""}, red: true,
 			runs: []string{gate, part1}, want: []string{cliOK, gateFailed + "unknown", cliPassed}},
 		{name: "the part's tests can't be listed", index: "0", fake: map[string]string{"list-exit": "3", "slow/package": ""}, red: true,
-			runs: []string{gate}, want: []string{gateOK, gatePassed, cliFailed + "3)"}, lacks: []string{gateFailed}},
+			runs: []string{gate}, want: []string{"\nTestD\n", gateOK, gatePassed, cliFailed + "3)"}, lacks: []string{gateFailed}},
 		{name: "the list holds no test", index: "0", fake: map[string]string{"tests": "", "slow/package": ""}, red: true,
 			runs: []string{gate}, want: []string{gateOK, gatePassed, cliFailed}, lacks: []string{gateFailed}},
 		{name: "the part gets no test", index: "1", fake: map[string]string{"tests": "TestB\n"}, red: true,

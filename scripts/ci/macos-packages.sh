@@ -16,8 +16,8 @@
 #
 # This doesn't check that the jobs hold every package once. unit-suite.sh does,
 # on Linux and before any test, with this script and the same file. So a name
-# is printed as the file gives it: one that is there twice, or that is no
-# package, or whose index is no part's, fails there.
+# is printed as the file gives it, and it fails there when that leaves a package
+# in no job or in two, or names one that doesn't exist.
 #
 # Exit 2 for bad arguments, a file that can't be read, a line that isn't two
 # words, and a <beside-file> that names nothing.

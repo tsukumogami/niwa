@@ -56,8 +56,8 @@
 # The thirds run side by side from eight processors because that's what was
 # measured: on eight cores, in one run each, internal/cli took 428 seconds in
 # three parts at once and 936 in one piece. Fewer wasn't tried, and a part that
-# shares its processors comes closer to its limit. On macOS each part is a job of
-# its own.
+# shares its processors comes closer to its limit. On macOS each part has a job
+# of its own, shared only with the packages macos-beside-packages.txt names.
 #
 # The local race check gives the whole script 2700 seconds (timeout_secs in the
 # verification map). Measured on 25 December 2026, on six cores with the three

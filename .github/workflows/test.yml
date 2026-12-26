@@ -478,9 +478,9 @@ jobs:
           cli_pkg=$(go list ./internal/cli)
           if [ -n "$CLI_INDEX" ]; then
             # The packages beside this part run in the background from the start
-            # and leave their output, go test's exit status and the seconds they
-            # took in files. Without a status that run never got to its end, and
-            # counts as failed below.
+            # and leave their output, xargs' exit status (0 only when go test's is)
+            # and the seconds they took in files. Without a status that run never got
+            # to its end, and counts as failed below.
             scripts/ci/macos-packages.sh beside "$CLI_INDEX" scripts/ci/macos-beside-packages.txt > "$RUNNER_TEMP/pkgs-beside.txt"
             beside_pkgs=$(paste -s -d ' ' "$RUNNER_TEMP/pkgs-beside.txt")
             if [ -n "$beside_pkgs" ]; then
@@ -500,7 +500,8 @@ jobs:
             set +e
             (
               set -e
-              go test -race -list '.*' ./internal/cli > "$RUNNER_TEMP/cli-list.txt"
+              # Part of what go test says about a failure is in the list's file.
+              go test -race -list '.*' ./internal/cli > "$RUNNER_TEMP/cli-list.txt" || { status=$?; cat "$RUNNER_TEMP/cli-list.txt"; exit "$status"; }
               grep -E '^(Test|Example|Fuzz)' "$RUNNER_TEMP/cli-list.txt" | LC_ALL=C sort > "$RUNNER_TEMP/cli-all.txt"
               # The selection's own harness; a failure here warns and never
               # changes the step's result.
@@ -572,6 +573,7 @@ jobs:
             total=$(wc -l < "$RUNNER_TEMP/pkgs-all.txt" | tr -d ' ')
             count=$(wc -l < "$RUNNER_TEMP/pkgs-mine.txt" | tr -d ' ')
             echo "this shard runs $count of $total packages (all but $cli_pkg and those in scripts/ci/macos-beside-packages.txt)"
+            # Without this, an empty pick could end green with nothing run.
             if [ "$count" -eq 0 ]; then
               echo "::error::this shard picked no packages"
               exit 1
