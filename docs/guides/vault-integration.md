@@ -639,6 +639,24 @@ Move the values in the workspace's own `.niwa/workspace.toml`, then run
 the retry again. Make the same change in the config's source, because a
 later refresh replaces that file.
 
+### When the config folder is a git checkout
+
+An older config folder can be a git checkout without a marker. `niwa
+apply` and `niwa create` first convert it to a snapshot, and the marker
+then decides. When it can't be converted, for example offline, the check
+goes by all of the folder's git remotes. Every form of a github.com
+address counts: `https://`, `http://`, `ssh://`, `git://` and `git@`.
+
+### `niwa reset`
+
+`niwa reset` makes this check before it removes anything, with or without
+`--force`. A stop leaves the instance as it was.
+
+Reset checks a git checkout before converting it. A second remote on
+github.com therefore stops it too, even when `origin` is somewhere else.
+To go on, move the values to `vault://` references, or remove that remote
+from the config folder.
+
 ### `--allow-plaintext-secrets`
 
 A strictly one-shot escape hatch:
