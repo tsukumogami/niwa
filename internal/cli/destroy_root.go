@@ -69,7 +69,8 @@ type rootJudgment struct {
 	holds []*heldDir
 	kept  []*handRefusal
 
-	// letGo holds the "lets go" line of each released item the removal lets go.
+	// letGo holds the "lets go" line of each released item, and of each branch
+	// a merged pull request holds, that the removal lets go.
 	letGo []string
 	// records holds the removal records to write, one per instance.
 	records []instanceRecordPlan
@@ -93,6 +94,9 @@ type judgedDir struct {
 	// commits the first one let go.
 	judge func(context.Context, *removal.Env) removal.Verdict
 	letGo []release.LetGo
+	// scan is the first judgment's, for the branches it let go because a
+	// merged pull request holds their commits.
+	scan workspace.InstanceScan
 	// worktrees are the linked ones, removed before the instance; nil for an
 	// unlisted directory.
 	worktrees *removalpass.DestroyWorktrees
@@ -111,14 +115,14 @@ func newRootJudgment(root string) *rootJudgment { return &rootJudgment{root: roo
 // destroyScanOptions returns the options every scan of a whole-workspace destroy
 // starts from: an unforced destroy's, as runDestroyInstance builds them.
 func destroyScanOptions(ctx context.Context, scanEnv *removal.Env, walk workspace.RepositoryWalkFunc) []workspace.ScanOption {
-	return []workspace.ScanOption{
+	return append([]workspace.ScanOption{
 		workspace.WithForge(removalpass.NewDestroyForge(func() string { return scanEnv.GitHubToken(ctx) })),
 		workspace.WithRepositoryWalk(walk),
 		workspace.WithGitCommand(scanEnv.ScanCommand),
 		workspace.WithRecheck(scanEnv.ScanRecheck),
 		workspace.WithCaseTwins(removal.DropCaseTwins),
 		workspace.WithRemoteFetch(scanEnv.ScanFetch),
-	}
+	}, removalpass.ExtraScanOptions...)
 }
 
 // judgeInstance judges one listed instance as an unforced destroy of it does:
@@ -139,7 +143,8 @@ func (j *rootJudgment) judgeInstance(ctx context.Context, env *removal.Env, inst
 		j.keep(ctx, env, refusal)
 		return
 	}
-	j.clean = append(j.clean, judgedDir{name: filepath.Base(inst), path: inst, worktrees: w, judge: judge, letGo: verdict.LetGo})
+	j.clean = append(j.clean, judgedDir{name: filepath.Base(inst), path: inst, worktrees: w, judge: judge, letGo: verdict.LetGo, scan: scan})
+	j.letGo = append(j.letGo, mergedLines(scan)...)
 	for _, r := range released {
 		j.letGo = append(j.letGo, cleanupReleasedLine("lets go", r))
 	}
@@ -212,7 +217,8 @@ func (j *rootJudgment) judgeHeld(ctx context.Context, env *removal.Env, h *heldD
 		j.keep(ctx, env, refusal)
 		return
 	}
-	j.clean = append(j.clean, judgedDir{name: h.name, path: h.path, unlisted: true, judge: judge, letGo: verdict.LetGo})
+	j.clean = append(j.clean, judgedDir{name: h.name, path: h.path, unlisted: true, judge: judge, letGo: verdict.LetGo, scan: scan})
+	j.letGo = append(j.letGo, mergedLines(scan)...)
 	if len(verdict.LetGo) > 0 {
 		j.records = append(j.records, instanceRecordPlan{dir: filepath.Join(j.root, h.name), letGo: verdict.LetGo})
 	}
@@ -406,10 +412,12 @@ func (j *rootJudgment) lookAgain(ctx context.Context) error {
 	env := removalpass.NewRemovalEnv(j.root, enginebase.HomeDir(), os.Getenv("PATH"))
 	defer env.Close()
 	for i, d := range j.clean {
+		unproven := removalpass.RecheckMerged(ctx, env, d.scan)
+		unproven.InstanceName = d.name
 		j.clean[i].outside = outsideFiles(d.path)
 		v := d.judge(ctx, env)
 		j.clean[i].second = v
-		refusal := newHandRefusal(d.name, workspace.InstanceScan{InstanceName: d.name}, v)
+		refusal := newHandRefusal(d.name, unproven, v)
 		refusal.unlisted = d.unlisted
 		if !refusal.empty() {
 			j.keep(ctx, env, refusal)

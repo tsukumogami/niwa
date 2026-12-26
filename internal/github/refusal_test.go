@@ -59,6 +59,13 @@ func TestRefusals_AreToldApart(t *testing.T) {
 			},
 			"GitHub pull request list returned status ",
 		},
+		"ListPullsByCommit": {
+			func(c *APIClient) error {
+				_, err := c.ListPullsByCommit(context.Background(), "acme", "widget", "0123456789abcdef0123456789abcdef01234567")
+				return err
+			},
+			"GitHub list of a commit's pull requests returned status ",
+		},
 	}
 	for _, tc := range cases {
 		for name, read := range reads {

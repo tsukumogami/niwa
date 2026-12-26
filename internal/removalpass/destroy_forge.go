@@ -21,13 +21,18 @@ type GithubForge struct {
 	once   sync.Once
 	token  func() string
 	client *github.APIClient
+
+	// commits are the questions about commits this forge asked, each once,
+	// and at most VerdictRequestLimit of them.
+	commitBudget AskBudget
+	commits      answerStore[commitKey, []workspace.CommitPull]
 }
 
 // NewDestroyForge returns the forge the destroy scan uses, which takes its
 // token from token on the first lookup. Destroy passes the scan's removal
 // environment's GitHubToken, so gh starts only from the filtered PATH.
 func NewDestroyForge(token func() string) workspace.Forge {
-	return &GithubForge{token: token}
+	return &GithubForge{token: token, commitBudget: AskBudget{Limit: VerdictRequestLimit}}
 }
 
 // api returns the forge's client, made on the first call.
@@ -100,6 +105,42 @@ func plainEnd(ctx context.Context, err error) error {
 
 func (f *GithubForge) HeadPR(ctx context.Context, owner, repo, branch string) (workspace.HeadPR, error) {
 	return headPR(ctx, f.Api(), owner, repo, branch)
+}
+
+// CommitPulls asks GitHub which pull requests name a commit. Branches at one
+// commit share the answer, and a refusal that covers every question ends the
+// asking for this forge. Nothing else tells a person why it ended, so the error
+// does.
+func (f *GithubForge) CommitPulls(ctx context.Context, owner, repo, sha string) ([]workspace.CommitPull, error) {
+	pulls, err := f.commits.get(ctx, commitKey{newRepoKey(owner, repo), sha}, func() ([]workspace.CommitPull, error) {
+		if err := f.commitBudget.take(); err != nil {
+			return nil, err
+		}
+		pulls, err := commitPulls(ctx, f.Api(), owner, repo, sha)
+		return pulls, f.commitBudget.Settle(err)
+	})
+	if errors.Is(err, workspace.ErrForgeStopped) {
+		err = fmt.Errorf("%w: %s", workspace.ErrForgeStopped, LookupStopText(f.commitBudget.Stopped(), f.commitBudget.Limit))
+	}
+	return pulls, err
+}
+
+// commitPulls is the client's answer about sha as the scan reads it. Without a
+// sign-in nothing is asked: an answer lets a branch be removed, and GitHub
+// answers a stranger about fewer repositories and fewer times an hour.
+func commitPulls(ctx context.Context, api *github.APIClient, owner, repo, sha string) ([]workspace.CommitPull, error) {
+	if api.Token == "" {
+		return nil, errors.New("niwa has no GitHub sign-in")
+	}
+	pulls, err := api.ListPullsByCommit(ctx, owner, repo, sha)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]workspace.CommitPull, 0, len(pulls))
+	for _, p := range pulls {
+		out = append(out, workspace.CommitPull(p))
+	}
+	return out, nil
 }
 
 // headPRReads is the two reads headPR asks a branch's pull requests with.

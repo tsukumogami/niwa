@@ -10,6 +10,7 @@ import (
 	"reflect"
 	"sort"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -49,14 +50,29 @@ func instanceSnapshot(t *testing.T, dir string) map[string]string {
 	return snap
 }
 
+// countingForge keeps every question it passes on. A scan judges a
+// repository's branches side by side, so the questions have no order.
 type countingForge struct {
+	mu    sync.Mutex
 	calls []string
 	inner workspace.Forge
 }
 
+func (f *countingForge) count(call string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.calls = append(f.calls, call)
+	sort.Strings(f.calls)
+}
+
 func (f *countingForge) HeadPR(ctx context.Context, owner, repo, branch string) (workspace.HeadPR, error) {
-	f.calls = append(f.calls, owner+"/"+repo+" "+branch)
+	f.count(owner + "/" + repo + " " + branch)
 	return f.inner.HeadPR(ctx, owner, repo, branch)
+}
+
+func (f *countingForge) CommitPulls(ctx context.Context, owner, repo, sha string) ([]workspace.CommitPull, error) {
+	f.count(owner + "/" + repo + " " + sha)
+	return f.inner.CommitPulls(ctx, owner, repo, sha)
 }
 
 // scanLike runs the destroy's scan on instanceDir through removalpass.RunDestroyScan with

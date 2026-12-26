@@ -2,15 +2,58 @@
 
 A squash merge lands a branch's changes on the default branch as one new
 commit. The branch's own commits end up in no remote branch, and the default
-branch may not match them by content either, so niwa's unpushed-work check
-can't tell they were merged. It keeps the instance: a reap leaves it, cleanup
-refuses with `unpushed-work`, and destroy asks for `--force`.
+branch may not match them by content either.
+
+niwa looks for the merged pull request itself then, and lets the branch go when
+it finds one (see [What niwa finds without a release](#what-niwa-finds-without-a-release)).
+When it can't, its unpushed-work check keeps the instance: cleanup refuses with
+`unpushed-work`, and destroy asks for `--force`. A release is for those cases.
 
 A release says those commits are safe to lose. It names one branch, or one
 worktree's detached HEAD, pins it to the commit it points at now, and names the
 merged pull request that holds that commit. niwa asks the forge whether the
 proof holds before it records anything. A later removal lets the item go
 instead of keeping the instance for it, and writes down what it let go.
+
+## What niwa finds without a release
+
+`niwa destroy`, `niwa cleanup`, `niwa reset`, `niwa destroy --workspace` and
+`niwa reap --verdict-only` ask GitHub about a local branch whose commits they
+find neither on the default branch nor on a live remote branch that will stay.
+The proof is the branch's exact tip commit, never a branch name, and it has two
+parts, read in this order:
+
+1. GitHub names, for that commit, a merged pull request of the repository
+   `origin`'s URL names, merged into its default branch.
+2. After that answer, `origin` is asked what `refs/pull/<number>/head` is now.
+   That commit is the tip, or has the tip in its history.
+
+With both, the branch is let go, and the four commands that remove print which
+pull request holds it:
+
+```
+niwa: lets go branch feat in tools/app: merged PR #7 of acme/widget holds its commits
+```
+
+Right before the first removal those commands ask both questions again, and an
+answer that is different or missing by then keeps everything. Only `niwa destroy
+--force` goes on, and lists the branch with what it waives.
+
+A commit that was amended away on such a branch goes with it, as it does on any
+branch a removal lets go; the removal record lists it, and `niwa release log`
+prints it.
+
+Anything else keeps the instance, and the finding says why where there is
+something to say: one more local commit, a pull request that is open or was
+closed without merging, one merged into another branch or in another repository
+(a fork's parent included), a head that no longer holds the commit, an answer
+that failed, timed out or could be missing a pull request, no GitHub sign-in,
+an `origin` that isn't on github.com or has more than one URL. Only branches are
+let go this way. A detached HEAD, a stash, a tag and changed files are judged as
+they are without it.
+
+Each branch asked about costs one request, and branches at the same commit
+share it. One scan, and one last look, sends at most 300 of them.
 
 ## The commands
 

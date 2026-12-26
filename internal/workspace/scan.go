@@ -125,6 +125,10 @@ type RepoScan struct {
 	// a release made for their current commit lets go (WithReleases). A
 	// released item is never also a loss.
 	Released []release.Release
+
+	// Merged are the branches the scan let go because a merged pull request
+	// holds their commits (merged_pull.go).
+	Merged []MergedBranch
 }
 
 // HasLoss reports whether this repo has any findings (loss or unknown).
@@ -410,7 +414,8 @@ func scanRepo(instanceDir, primary string, cfg scanConfig) RepoScan {
 	}
 
 	// Branches and stashes, once per repo.
-	branchLosses, released := scanBranches(primary, filepath.ToSlash(rel), remotes, branchPath, cfg)
+	branchLosses, released, merged := scanBranches(primary, filepath.ToSlash(rel), remotes, branchPath, cfg)
+	scan.Merged = merged
 	scan.Losses = append(scan.Losses, branchLosses...)
 	scan.Released = append(scan.Released, released...)
 	if n, err := scanStashes(cfg, primary); err != nil {
@@ -578,12 +583,13 @@ func parsePorcelainV1Z(out string) (dirty, untracked []string, err error) {
 // but that a release made for its current tip covers (WithReleases) is
 // returned among the released items instead of as a loss. The release is
 // asked only after judgeTip, so a branch that is durable anyway is never
-// listed as released.
-func scanBranches(dir, repo string, remotes []*remoteInfo, branchPath map[string]string, cfg scanConfig) ([]Loss, []release.Release) {
+// listed as released. A branch that is durable because a merged pull request
+// holds its commits is returned among merged.
+func scanBranches(dir, repo string, remotes []*remoteInfo, branchPath map[string]string, cfg scanConfig) (losses []Loss, released []release.Release, merged []MergedBranch) {
 	const fmtSpec = "%(refname:short)|%(objectname)|%(upstream:short)"
 	out, err := gitOutput(cfg, dir, "for-each-ref", "--format="+fmtSpec, "refs/heads")
 	if err != nil {
-		return []Loss{{Kind: LossScanError, Detail: fmt.Sprintf("listing branches failed: %v", err)}}, nil
+		return []Loss{{Kind: LossScanError, Detail: fmt.Sprintf("listing branches failed: %v", err)}}, nil, nil
 	}
 	type branchLine struct{ branch, tip, upstream string }
 	var lines []branchLine
@@ -603,11 +609,12 @@ func scanBranches(dir, repo string, remotes []*remoteInfo, branchPath map[string
 		verdicts[i] = judgeTip(cfg.baseContext(), dir, l.tip, l.branch, l.upstream, remotes, cfg)
 	})
 
-	var losses []Loss
-	var released []release.Release
 	for i, l := range lines {
 		branch, tip, v := l.branch, l.tip, verdicts[i]
 		if v.durable {
+			if v.merged.pull != 0 {
+				merged = append(merged, MergedBranch{Branch: branch, Commit: tip, Repo: v.merged.repo, Pull: v.merged.pull, dir: dir})
+			}
 			continue
 		}
 		// A scan-error verdict means the check couldn't run, not that the
@@ -625,7 +632,7 @@ func scanBranches(dir, repo string, remotes []*remoteInfo, branchPath map[string
 			Path:   branchPath[branch],
 		})
 	}
-	return losses, released
+	return losses, released, merged
 }
 
 // judgeEach runs judge(i) for every i below n. The calling goroutine holds

@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/tsukumogami/niwa/internal/mirror"
 )
 
 // These tests pin, at the level of the two reap passes, that reap never
@@ -238,6 +240,110 @@ func TestReap_ReclaimsAnInstanceWhoseBranchWasSquashMerged(t *testing.T) {
 				t.Fatalf("the squash-merged instance was reported kept:\n%s", out)
 			}
 			assertNoTombstone(t, f.root)
+		})
+	}
+}
+
+// proposeFeature leaves the fixture's clone with a branch "feature" whose one
+// commit the remote holds only as pull request 1's head, over a remote whose
+// default branch is known. The commit's file is on no other ref, so content
+// can't hold it.
+func proposeFeature(t *testing.T, f passFixture) {
+	t.Helper()
+	passGit(t, passRemote(t, f), "symbolic-ref", "HEAD", "refs/heads/main")
+	passGit(t, f.clone, "checkout", "-q", "-B", "main", "origin/main")
+	passGit(t, f.clone, "checkout", "-q", "-b", "feature")
+	writeTestFile(t, filepath.Join(f.clone, "feature.txt"), "one\n")
+	passGit(t, f.clone, "add", "feature.txt")
+	passGit(t, f.clone, "commit", "-q", "-m", "the work")
+	passGit(t, f.clone, "push", "-q", "origin", "HEAD:refs/pull/1/head")
+}
+
+// forcePushPull gives pull request 1 another head on the remote, with none of
+// the old one's history.
+func forcePushPull(t *testing.T, f passFixture) {
+	t.Helper()
+	seed := filepath.Join(filepath.Dir(f.root), "seed")
+	passGit(t, seed, "checkout", "-q", "-b", "again", "main")
+	writeTestFile(t, filepath.Join(seed, "feature.txt"), "another\n")
+	passGit(t, seed, "add", "feature.txt")
+	passGit(t, seed, "commit", "-q", "-m", "the work, done again")
+	passGit(t, seed, "push", "-q", "-f", passRemote(t, f), "HEAD:refs/pull/1/head")
+}
+
+// The pass that removes runs the removal rule and not the scan destroy,
+// cleanup and `niwa reap --verdict-only` run beside it. The rule holds a
+// commit any ref of the clone URL reaches, a pull request's own ref included,
+// and asks nobody whether that pull request merged. So the same instance is
+// kept by the scan in the verdict-only answer and removed by the pass.
+func TestReap_ThePassRunsTheRuleAloneAndTheVerdictTheScanToo(t *testing.T) {
+	f := newPassFixture(t)
+	t.Setenv("HOME", filepath.Dir(f.jobsDir))
+	proposeFeature(t, f)
+
+	text, errOut, err := runReapCommand(t, f.root, "--verdict-only", filepath.Base(f.inst))
+	if err != nil {
+		t.Fatalf("niwa reap --verdict-only: %v\n%s", err, errOut)
+	}
+	if !strings.Contains(text, "scan check: ") || strings.Contains(text, "repository check: ") {
+		t.Errorf("the verdict-only answer isn't kept by the scan alone:\n%s", text)
+	}
+
+	removed := realRemoval(t)
+	if _, err := reapWorkspace(f.root, f.jobsDir, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if len(*removed) != 1 || (*removed)[0] != f.inst || exists(f.inst) {
+		t.Errorf("removed %v; want %s removed by the pass\nstderr:\n%s", *removed, f.inst, f.stderr.String())
+	}
+}
+
+// A pull request whose branch was force-pushed no longer holds the commit the
+// clone has. What the clone or the workspace's mirror still has of the old
+// head proves nothing, so the instance stays.
+func TestReap_KeepsACommitItsPullRequestNoLongerHolds(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		store func(t *testing.T, f passFixture)
+	}{
+		{"nothing stored", func(*testing.T, passFixture) {}},
+		{"as the remote-tracking branch", func(t *testing.T, f passFixture) {
+			passGit(t, f.clone, "push", "-q", "-u", "origin", "feature")
+			passGit(t, passRemote(t, f), "update-ref", "-d", "refs/heads/feature")
+		}},
+		{"as a stored pull ref", func(t *testing.T, f passFixture) {
+			passGit(t, f.clone, "fetch", "-q", "origin", "refs/pull/1/head:refs/pull/1/head",
+				"refs/pull/1/head:refs/remotes/origin/pr/1")
+		}},
+		{"in the workspace's mirror", func(t *testing.T, f passFixture) {
+			home := os.Getenv("HOME")
+			link := mirror.StablePath(home, f.root, "app")
+			target := filepath.Join(".store", "app-20260101T000000Z-0123abcd")
+			store := filepath.Join(filepath.Dir(link), target)
+			if err := os.MkdirAll(filepath.Dir(store), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			passGit(t, f.root, "clone", "-q", "--mirror", "file://"+passRemote(t, f), store)
+			// The mirror's default branch is copied into the scratch store
+			// when the mirror lacks an id the remote lists, so the old head
+			// is in the store the pass judges by.
+			passGit(t, store, "update-ref", "refs/heads/old", "refs/pull/1/head")
+			passGit(t, store, "symbolic-ref", "HEAD", "refs/heads/old")
+			if err := os.Symlink(target, link); err != nil {
+				t.Fatal(err)
+			}
+			if got, err := mirror.LinkedStore(home, f.root, "app"); err != nil || got != target {
+				t.Fatalf("the workspace's mirror is %q, %v; want %q", got, err, target)
+			}
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newPassFixture(t)
+			t.Setenv("HOME", filepath.Dir(f.jobsDir))
+			proposeFeature(t, f)
+			tc.store(t, f)
+			forcePushPull(t, f)
+			assertReapKept(t, f, f.inst, func() (int, error) { return reapWorkspace(f.root, f.jobsDir, time.Now()) }, "branch feature")
 		})
 	}
 }

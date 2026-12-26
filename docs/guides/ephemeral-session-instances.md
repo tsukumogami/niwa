@@ -1090,18 +1090,30 @@ can't be copied (over the size cap, or an alternate that can't be resolved)
 is a could-not-check item, never a removable instance. See
 `program-results.md` for the document.
 
-One `niwa reap --verdict-only` run asks GitHub about a branch once, however
-many instances hold it, and sends at most 300 requests. It stops asking at that
+One `niwa reap --verdict-only` run asks GitHub about a branch once, and about a
+branch's commit once when nothing else shows the commit is safe (see
+[What niwa finds without a release](release-by-proof.md#what-niwa-finds-without-a-release)),
+however many instances hold it, and sends at most 300 requests. It stops asking at that
 limit, and at the first answer that is a rate limit or refuses the login. The
 output then ends with why the run stopped and the names of the instances with a
-branch it didn't look up. Such an instance is normally kept, with a `forge`
-check saying its pull request wasn't checked. Some rare cases look different,
-and in none of them does the missing lookup let an instance go:
+branch it didn't look up. A branch that is still on the remote is normally kept
+by a `forge` check saying its pull request wasn't checked. Other cases look
+different, and in none of them does the missing lookup let an instance go:
 
-- The missing lookup wasn't needed. A recorded release covers the branch, or
-  another branch on the remote holds its commits and GitHub had already
-  answered for that one. The instance has no `forge` check for the branch, and
-  prints as `reap` when nothing else keeps it, though it's named at the end.
+- No remote branch holds the commits, as after a merge that deleted the branch,
+  or when it was never pushed. A `scan` check answered `held` keeps the
+  instance, and its text says that whether a merged pull request holds the
+  commits wasn't checked.
+- The run stopped between a branch's two questions. GitHub had said that the pull
+  request from the branch on the remote merged or was closed, and hadn't been
+  asked which pull request holds the commit. The `forge` check is answered
+  `held`, and says both.
+- The missing lookup wasn't needed. A recorded release covers the branch,
+  another branch on the remote holds its commits and GitHub had already answered
+  for that one, or the run had already read which merged pull request holds the
+  commit, for another branch at it. The instance has no `forge` check for the
+  branch, and prints as `reap` when nothing else keeps it, though it's named at
+  the end.
 - The instance's own 30 seconds ran out. It prints as `not finished:` with what
   ran out of time and how long it had, and without its checks. It counts as
   kept.
@@ -1983,6 +1995,13 @@ the instance for whatever they didn't find the first time:
   remote doesn't keep anything;
 - a change in a repository that was there and that the judgment could read.
 
+`cleanup`, `destroy` and `reset` also ask again about each branch they let go
+because a merged pull request holds its commits. One whose pull request can't be
+shown any more is a find like the others (see
+[What niwa finds without a release](release-by-proof.md#what-niwa-finds-without-a-release)).
+That question has 30 seconds of its own, so a slow GitHub takes no time from the
+checks after it.
+
 The kept line or the refusal names it, for example `changed during the pass:
 loose.txt`. A look that can't finish keeps the instance as "could not check".
 Either way the marker goes back to what it was, and the next removal judges the
@@ -1995,15 +2014,17 @@ this. Two flags change what a find does:
 
 - `niwa destroy --force` still removes the instance, and lists and records what
   arrived, or couldn't be read, with the rest of what it waives.
-- `niwa cleanup --discard-unpushed` refuses once and names only what arrived,
-  since nobody had seen it when the flag was given. Run again, the same command
-  deletes that too.
+- `niwa cleanup --discard-unpushed` refuses once and names only what this look
+  found, since nobody had seen it when the flag was given. Run again, the same
+  command deletes that too.
 
 In `cleanup`, `destroy` and `reset` the look is for the instance only, not for
 what is new in a session's job directory.
 
-`niwa destroy --workspace`, the removal of a single worktree and the review
-instances `niwa watch` removes itself don't take this look. Neither does
+`niwa destroy --workspace` doesn't take this look: it judges every directory a
+second time instead, and asks again about merged pull requests too. The removal
+of a single worktree and the review instances `niwa watch` removes itself don't
+take it either. Neither does
 `niwa reset --force`: it deletes the instance without checking for work, before
 or after, and without listing what it deletes.
 

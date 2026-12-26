@@ -96,11 +96,26 @@ func (f *durableFixture) scan(opts ...ScanOption) InstanceScan {
 	return s
 }
 
-// fakeForge answers HeadPR from a map, and records what it was asked.
+// fakeForge answers HeadPR from a map and CommitPulls through pulls, and
+// records what it was asked.
 type fakeForge struct {
 	prs   map[string]HeadPR
 	err   error
 	asked []string
+
+	pulls       func(sha string) ([]CommitPull, error)
+	askedCommit []string
+}
+
+func (f *fakeForge) CommitPulls(_ context.Context, owner, repo, sha string) ([]CommitPull, error) {
+	f.askedCommit = append(f.askedCommit, owner+"/"+repo+":"+sha)
+	if f.err != nil {
+		return nil, f.err
+	}
+	if f.pulls == nil {
+		return nil, nil
+	}
+	return f.pulls(sha)
 }
 
 func (f *fakeForge) HeadPR(_ context.Context, owner, repo, branch string) (HeadPR, error) {

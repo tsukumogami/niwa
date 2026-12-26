@@ -20,6 +20,8 @@
 //     branch as its head. A merged PR's head branch is about to be deleted, so
 //     only test 2 can pass its commits; that is what catches commits pushed
 //     after the merge.
+//  4. It is the tip of a local branch, and a merged pull request holds that
+//     exact commit (merged_pull.go).
 //
 // Anything else is at risk, and so is every case where a check couldn't run
 // (remote unreachable, forge unavailable, git too old for merge-tree): the
@@ -83,17 +85,22 @@ type OpenPull struct {
 	HeadSHA string
 }
 
-// Forge looks up pull requests by head branch. Implementations talk to a
-// forge's API; ScanInstance only asks for repositories on github.com.
+// Forge looks up pull requests by head branch and by commit. Implementations
+// talk to a forge's API; ScanInstance only asks for repositories on github.com.
 type Forge interface {
 	HeadPR(ctx context.Context, owner, repo, branch string) (HeadPR, error)
+	// CommitPulls is every pull request owner/repo names for the commit sha,
+	// none when it doesn't know the commit. An answer that may be missing one
+	// is an error.
+	CommitPulls(ctx context.Context, owner, repo, sha string) ([]CommitPull, error)
 }
 
 // ErrForgeStopped is what a Forge returns for a question it didn't send, or
 // whose answer was the one that made it stop: a refusal that covers every
 // question, or a limit of the caller's. It is no answer about the branch, so
-// the branch is unverified. The note doesn't repeat why, since the caller
-// that stopped says it once for everything it covers.
+// the branch is unverified. A caller that says why it stopped once for
+// everything it covers returns this alone; one that doesn't wraps it, with the
+// reason after its words.
 var ErrForgeStopped = errors.New("niwa had stopped asking GitHub")
 
 // ScanOption configures ScanInstance and ScanInstancesParallel.
@@ -325,7 +332,8 @@ func refuseGitCommand(context.Context, string, []string, ...string) (*exec.Cmd, 
 }
 
 // DefaultScanNetworkTimeout bounds each network operation the scan makes: one
-// ls-remote and one fetch per remote, and one forge lookup per branch.
+// ls-remote and one fetch per remote, each forge lookup, and the read and the
+// fetch of a merged pull request's head.
 const DefaultScanNetworkTimeout = 20 * time.Second
 
 // WithForge lets the scan ask a forge whether a remote branch's pull request
@@ -547,6 +555,9 @@ type branchVerdict struct {
 	durable bool
 	kind    LossKind
 	reason  string
+	// merged is the pull request a durable branch's commits are in, when
+	// that is what makes them durable.
+	merged mergedAnswer
 }
 
 // judgeTip decides whether the commits reachable from tip survive deleting
@@ -595,6 +606,23 @@ func judgeTip(ctx context.Context, dir, tip, branch, upstream string, remotes []
 		unverified = unverified || res.unverified
 	}
 
+	// 4. In a merged pull request. Asked last, and only for a branch. The
+	// proof ends with a question to origin, so when that has just failed to
+	// answer nobody is asked.
+	var merged mergedAnswer
+	var originErr error
+	for _, r := range remotes {
+		if r.name == mergedRemote {
+			originErr = r.lsErr
+		}
+	}
+	if branch != "" {
+		merged = mergedPull(ctx, dir, tip, originErr, cfg)
+		if merged.pull != 0 {
+			return branchVerdict{durable: true, merged: merged}
+		}
+	}
+
 	// At risk. Say how much and why.
 	v := branchVerdict{}
 	count := countUnlanded(cfg, dir, tip, defaults, mergeTreeOK)
@@ -612,10 +640,11 @@ func judgeTip(ctx context.Context, dir, tip, branch, upstream string, remotes []
 		if unverified {
 			v.kind = LossUnverified
 		}
-		v.reason = fmt.Sprintf("%s not on %s; %s", unlanded, where, strings.Join(notes, "; "))
+		v.reason = merged.explain(fmt.Sprintf("%s not on %s; %s", unlanded, where, strings.Join(notes, "; ")), "")
 	} else {
 		var final bool
 		v.kind, v.reason, final = whyNoHome(cfg, dir, tip, branch, upstream, remotes, unlanded, where)
+		v.reason = merged.explain(v.reason, pushedNotMatched(branch, upstream))
 		if final {
 			// A verdict that says what couldn't be checked and gives no
 			// count has nothing a caveat would add.
@@ -762,7 +791,7 @@ func vouch(ctx context.Context, h liveHome, dir, tip string, cfg scanConfig) vou
 		}
 		return vouchForkOpen(h, dir, tip, label, pr, cfg)
 	case HeadPRMerged:
-		return vouchResult{note: fmt.Sprintf("its PR #%d merged, so %s is due for deletion, and these commits aren't in what merged", pr.Number, label)}
+		return vouchResult{note: fmt.Sprintf("its PR #%d merged, so %s is due for deletion", pr.Number, label)}
 	case HeadPRClosed:
 		return vouchResult{note: fmt.Sprintf("its PR #%d was closed without merging, so nothing keeps %s", pr.Number, label)}
 	default:
@@ -814,7 +843,7 @@ func whyNoHome(cfg scanConfig, dir, tip, branch, upstream string, remotes []*rem
 	var unreachable, unreachableNames []string
 	for _, r := range remotes {
 		if r.lsErr != nil {
-			unreachable = append(unreachable, fmt.Sprintf("couldn't reach %s: %s", r.name, oneLine(r.lsErr)))
+			unreachable = append(unreachable, couldntReach(r.name, r.lsErr))
 			unreachableNames = append(unreachableNames, r.name)
 		}
 	}
@@ -908,10 +937,10 @@ func trackedOn(cfg scanConfig, dir, tip string, names []string) bool {
 // pushedNotMatched is what a finding adds for a branch a remote held, one
 // with an upstream configured, whose commits the remote branch no longer
 // holds and the default branch doesn't hold by ancestry or content: the
-// usual shape of a commit a squash merge landed after later commits
-// rewrote the same lines. It names the release route for that one branch.
-// A branch with no upstream, and a detached HEAD, get nothing: nothing says
-// they were ever pushed.
+// shape of a commit a squash merge landed after later commits rewrote the
+// same lines, when no merged pull request could be shown to hold it. It names
+// the release route for that one branch. A branch with no upstream, and a
+// detached HEAD, get nothing: nothing says they were ever pushed.
 func pushedNotMatched(branch, upstream string) string {
 	if branch == "" || upstream == "" {
 		return ""

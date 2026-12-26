@@ -25,8 +25,8 @@ import (
 // VerdictRequestLimit is how many requests one verdict-only run sends
 // GitHub. A login gets 5,000 an hour for everything it does, this
 // person's other tools included, and 300 is 6% of that: enough for a
-// workspace with well over a hundred unlanded branches, at one request a
-// branch and one a repository, and little enough that a few runs in an
+// workspace with well over a hundred unlanded branches, at up to two requests
+// a branch and one a repository, and little enough that a few runs in an
 // hour don't use up the login. Without a login GitHub allows 60 an hour,
 // so there its own refusal stops the run first. A variable only so that
 // a test can lower it.
@@ -220,6 +220,11 @@ type branchKey struct {
 	branch string
 }
 
+type commitKey struct {
+	repoKey
+	sha string
+}
+
 func newRepoKey(owner, repo string) repoKey {
 	return repoKey{strings.ToLower(owner), strings.ToLower(repo)}
 }
@@ -238,6 +243,8 @@ type pullLookups struct {
 	budget AskBudget
 	forks  answerStore[repoKey, forkAnswer]
 	heads  answerStore[branchKey, workspace.HeadPR]
+	// commits are the answers about a commit's pull requests.
+	commits answerStore[commitKey, []workspace.CommitPull]
 
 	mu         sync.Mutex
 	notChecked []string
@@ -300,14 +307,35 @@ func (f *unitForge) HeadPR(ctx context.Context, owner, repo, branch string) (wor
 		pr, err := headPR(ctx, f, owner, repo, branch)
 		return pr, l.budget.Settle(err)
 	})
-	if errors.Is(err, workspace.ErrForgeStopped) {
-		l.mu.Lock()
-		if !slices.Contains(l.notChecked, f.unit) {
-			l.notChecked = append(l.notChecked, f.unit)
-		}
-		l.mu.Unlock()
-	}
+	f.noteStopped(err)
 	return pr, err
+}
+
+func (f *unitForge) CommitPulls(ctx context.Context, owner, repo, sha string) ([]workspace.CommitPull, error) {
+	l := f.lookups
+	pulls, err := l.commits.get(ctx, commitKey{newRepoKey(owner, repo), sha}, func() ([]workspace.CommitPull, error) {
+		if l.budget.Stopped() != "" {
+			return nil, workspace.ErrForgeStopped
+		}
+		pulls, err := commitPulls(ctx, f.client(), owner, repo, sha)
+		return pulls, l.budget.Settle(err)
+	})
+	f.noteStopped(err)
+	return pulls, err
+}
+
+// noteStopped names the unit among those not checked when err says its
+// question wasn't answered because the run had stopped asking.
+func (f *unitForge) noteStopped(err error) {
+	if !errors.Is(err, workspace.ErrForgeStopped) {
+		return
+	}
+	l := f.lookups
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if !slices.Contains(l.notChecked, f.unit) {
+		l.notChecked = append(l.notChecked, f.unit)
+	}
 }
 
 func (f *unitForge) RepoForkInfo(ctx context.Context, owner, repo string) (bool, string, error) {

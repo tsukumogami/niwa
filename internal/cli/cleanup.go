@@ -418,9 +418,10 @@ func cleanupWayOut(target string) string {
 	return fmt.Sprintf("to let this work go, %s niwa cleanup --%s %s from the workspace root, which removes the instance anyway and deletes the work", aboveOrPersonRuns, cleanupDiscardUnpushedFlag, removal.ScrubEvidence(target, 80))
 }
 
-// cleanupLateWayOut is the way out of a cleanup under --discard-unpushed that
-// work arrived during.
-const cleanupLateWayOut = "it arrived while the cleanup ran, after --" + cleanupDiscardUnpushedFlag + " was given; the same command run again deletes this too"
+// cleanupLateWayOut is the way out of a cleanup under --discard-unpushed whose
+// last look found something: work that arrived, or a branch whose merged pull
+// request can't be shown any more.
+const cleanupLateWayOut = "niwa found it only while the cleanup ran, after --" + cleanupDiscardUnpushedFlag + " was given; the same command run again deletes this too"
 
 // cleanupPlace places the caller of niwa cleanup against the workspace at
 // root, as stopPlace does for niwa stop. A variable so a test can place its
@@ -1004,13 +1005,15 @@ func cleanupInstance(ctx context.Context, cc *removalpass.ClaudeCalls, c session
 			b.skip("the unpushed-work scan couldn't finish", rest...)
 		}
 		scan, err := workspace.ScanInstance(dir,
-			workspace.WithReleases(releases),
-			workspace.WithForge(removalpass.NewDestroyForge(func() string { return env.GitHubToken(ctx) })),
-			workspace.WithRepositoryWalk(removalpass.CleanupScanWalk(removalpass.DestroyScanWalk(env), worktrees.Found)),
-			workspace.WithGitCommand(env.ScanCommand),
-			workspace.WithRecheck(env.ScanRecheck),
-			workspace.WithCaseTwins(removal.DropCaseTwins),
-			workspace.WithRemoteFetch(env.ScanFetch))
+			append([]workspace.ScanOption{
+				workspace.WithReleases(releases),
+				workspace.WithForge(removalpass.NewDestroyForge(func() string { return env.GitHubToken(ctx) })),
+				workspace.WithRepositoryWalk(removalpass.CleanupScanWalk(removalpass.DestroyScanWalk(env), worktrees.Found)),
+				workspace.WithGitCommand(env.ScanCommand),
+				workspace.WithRecheck(env.ScanRecheck),
+				workspace.WithCaseTwins(removal.DropCaseTwins),
+				workspace.WithRemoteFetch(env.ScanFetch),
+			}, removalpass.ExtraScanOptions...)...)
 		if err != nil {
 			unfinished("the scan of instance %s couldn't finish", cleanupCheckWorktrees, cleanupCheckRule)
 			return
@@ -1027,6 +1030,7 @@ func cleanupInstance(ctx context.Context, cc *removalpass.ClaudeCalls, c session
 		// itself left out of the outside check's count. The scan's findings
 		// and the rule's keeps are one refusal, as destroy's are.
 		judgment = judgeByHand(ctx, env, root, dir, created, releases, removalpass.JudgedWorktreePaths(worktrees.Found), jobs)
+		judgment.scan = scan
 		verdict := judgment.verdict
 		released, releasedRels = handReleased(scan, verdict)
 		letGo = verdict.LetGo
@@ -1095,17 +1099,17 @@ func cleanupInstance(ctx context.Context, cc *removalpass.ClaudeCalls, c session
 		return cleanupResult{}, err
 	}
 
-	// lookAgain is the second look at the instance. What arrived since the
-	// judgment refuses, also under --discard-unpushed: whoever gave the flag
-	// hadn't seen it. The refusal names only that, and the same command run
-	// again judges it with the rest and discards it.
+	// lookAgain is the second look at the instance. What it finds that the
+	// judgment didn't refuses, also under --discard-unpushed: whoever gave the
+	// flag hadn't seen it. The refusal names only that, and the same command
+	// run again judges it with the rest and discards it.
 	lookAgain := func() {
-		late := judgment.lookAgain(ctx)
+		late, unproven := judgment.lookAgain(ctx)
 		wayOut := cleanupWayOut(target)
 		if p.discard {
 			wayOut = cleanupLateWayOut
 		}
-		refusal := lateRefusal(dir, late).withWayOut("nothing was removed", wayOut)
+		refusal := lateRefusal(dir, late, unproven).withWayOut("nothing was removed", wayOut)
 		if !refusal.empty() {
 			b.add(&handRefusalError{refusal: refusal, tty: IsStdinTTY()})
 			return
@@ -1143,6 +1147,9 @@ func cleanupInstance(ctx context.Context, cc *removalpass.ClaudeCalls, c session
 				return cleanupResult{}, removalpass.WithAnswer(cleanupRefuseWith(target, cleanupIncomplete, err.Error(), cleanupVerbFound, nil, cleanupUntouchedRecords(cleanupNotAttempted)), removalpass.RefusalAnswerOf(err))
 			}
 			return cleanupResult{}, err
+		}
+		for _, line := range mergedLines(judgment.scan) {
+			fmt.Fprintln(errOut, line)
 		}
 	}
 
