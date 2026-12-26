@@ -59,6 +59,7 @@ var resumeRefusalWords = []string{
 	retaskPolicyTightened,
 	retaskAgentUnsupported,
 	retaskCopyKept,
+	retaskStraySession,
 }
 
 // resumeGoldenCase is one recorded run. Every case starts from the fixture's
@@ -269,9 +270,26 @@ func resumeGoldenCases() []resumeGoldenCase {
 			},
 		},
 		{
-			// A regular file where the session mapping store's directory
-			// goes, so the mapping write fails.
+			// A directory where the session's record is first written, so
+			// the store can be read and the mapping write fails.
 			name: "mapping-write-failed", present: true,
+			before: func(t *testing.T, f *resumeFixture) {
+				if err := os.MkdirAll(filepath.Join(f.root, workspace.StateDir, "sessions", resumeTestSessionID+".json.tmp"), 0o755); err != nil {
+					t.Fatal(err)
+				}
+			},
+		},
+		{
+			// A session runs in the instance under an id no record has.
+			name: "stray-session", word: retaskStraySession, present: true,
+			before: func(t *testing.T, f *resumeFixture) {
+				f.sessions = []removalpass.ClaudeSessionRow{{ID: "99999999", SessionID: rekeyThirdSession, Cwd: f.instancePath(), PID: 4242}}
+			},
+		},
+		{
+			// A regular file where the session mapping store's directory
+			// goes, so niwa can't tell which id the session runs under.
+			name: "session-records-unreadable", word: retaskStateUnknown, present: true,
 			before: func(t *testing.T, f *resumeFixture) {
 				if err := os.WriteFile(filepath.Join(f.root, workspace.StateDir, "sessions"), []byte("x"), 0o644); err != nil {
 					t.Fatal(err)

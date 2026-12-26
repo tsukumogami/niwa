@@ -24,12 +24,20 @@ type heldFixture struct {
 
 func newHeldFixture(t *testing.T) heldFixture {
 	t.Helper()
-	f := newFixture(t)
-	h := heldFixture{fixture: f, remote: strings.TrimPrefix(f.remoteURL, "file://")}
-	gitRun(t, h.remote, "symbolic-ref", "HEAD", "refs/heads/main")
-	gitRun(t, f.clone, "checkout", "-q", "main")
-	h.other = filepath.Join(filepath.Dir(filepath.Dir(h.remote)), "other")
-	gitRun(t, filepath.Dir(h.other), "clone", "-q", f.remoteURL, h.other)
+	f, base := emptyFixture(t)
+	h := heldFixture{fixture: f, remote: strings.TrimPrefix(f.remoteURL, "file://"), other: filepath.Join(base, "other")}
+	copied := buildOnce(t, "held fixture", base, func() {
+		f.build(t, base)
+		gitRun(t, h.remote, "symbolic-ref", "HEAD", "refs/heads/main")
+		gitRun(t, f.clone, "checkout", "-q", "main")
+		gitRun(t, base, "clone", "-q", f.remoteURL, h.other)
+	})
+	if copied {
+		// An index knows its files by inode and time, so the copied one is made
+		// to fit, as a checkout leaves it. In other only tests write, and there
+		// checkout, add, commit and merge do it.
+		gitRun(t, h.clone, "update-index", "-q", "--refresh")
+	}
 	return h
 }
 

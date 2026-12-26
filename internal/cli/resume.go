@@ -555,6 +555,30 @@ func runResume(cmd *cobra.Command, args []string) error {
 	}
 	defer release()
 
+	// An earlier resume may have stopped part way through moving the
+	// session's records to a new id. That move is finished before anything
+	// else, so every check below reads the id the session has now.
+	settleCtx := cmd.Context()
+	if settleCtx == nil {
+		settleCtx = context.Background()
+	}
+	settledFrom := rec.SessionID
+	rec, settled, err := settleRekey(settleCtx, root, arg, instancePath, rec)
+	if err != nil {
+		return refuse(err)
+	}
+	// The refusals below name a command to run next, and after the move the
+	// old id no longer names the session. retaskWouldTake judges the record t
+	// holds, so t gets the moved one: the old id has no session record now.
+	target, settledNote := arg, ""
+	if settled {
+		t.Record = rec
+		target = rec.InstanceName
+		settledNote = fmt.Sprintf("niwa finished moving session %s's records to %s, the id an earlier resume continued it under; ", settledFrom, rec.SessionID)
+		fmt.Fprintf(stderr, "niwa resume: finished moving session %s's records to %s, the id an earlier resume continued it under\n", settledFrom, rec.SessionID)
+	}
+	next := shellToken(target)
+
 	present, transcript, err := checkWorkerInstance(verbResume, arg, instancePath, rec.InstanceName, rec.SessionID, rec.SessionID)
 	if err != nil {
 		return refuse(err)
@@ -577,7 +601,7 @@ func runResume(cmd *cobra.Command, args []string) error {
 	}
 	for _, id := range []string{rec.SessionID, running} {
 		if sessionOpenElsewhere(rows, id, jobID) {
-			return refuse(workerRefuse(verbResume, arg, retaskOpenElsewhere, "%s", openElsewhereReason(id)))
+			return refuse(workerRefuse(verbResume, arg, retaskOpenElsewhere, "%s%s", settledNote, openElsewhereReason(id)))
 		}
 	}
 	for _, r := range rows {
@@ -587,16 +611,16 @@ func runResume(cmd *cobra.Command, args []string) error {
 		if r.Running() {
 			// A worker retask refuses as it is now isn't sent there: one whose
 			// job state can't be read or reads failed, say, or one on hold.
-			reason := removalpass.RunningSessionReason(r, workspace.SessionMapping{SessionID: rec.SessionID, SessionName: rec.SessionName})
-			lastMessage := fmt.Sprintf("read what it said last with niwa sessions %s --last-message", shellToken(arg))
+			reason := settledNote + removalpass.RunningSessionReason(r, workspace.SessionMapping{SessionID: rec.SessionID, SessionName: rec.SessionName})
+			lastMessage := fmt.Sprintf("read what it said last with niwa sessions %s --last-message", next)
 			if !present {
 				return refuse(resumeRefusal(verbResume, arg, "%s, and its instance is gone; %s", reason, lastMessage))
 			}
-			if err := retaskWouldTake(cmd.Context(), t, arg, rows); err != nil {
+			if err := retaskWouldTake(cmd.Context(), t, target, rows); err != nil {
 				return refuse(resumeNorRetask(arg, reason+"; "+lastMessage, err))
 			}
 			return refuse(resumeRefusal(verbResume, arg, "%s; hand it its next task with niwa retask %s <prompt> once its turn ends, or %s",
-				reason, shellToken(arg), lastMessage))
+				reason, next, lastMessage))
 		}
 		// Claude Code still lists the stopped session's job entry and keeps
 		// its launch options with it, so a resume that passes flags of its
@@ -605,13 +629,16 @@ func runResume(cmd *cobra.Command, args []string) error {
 		// would take the session. An instance that is gone is still resume's:
 		// it restores the instance and launches into it.
 		if present {
-			if err := retaskWouldTake(cmd.Context(), t, arg, rows); err != nil {
-				return refuse(resumeNorRetask(arg, fmt.Sprintf("Claude Code still lists the job entry of session %s, which is stopped, and a resume would start a copy of it", rec.SessionID), err))
+			if err := retaskWouldTake(cmd.Context(), t, target, rows); err != nil {
+				return refuse(resumeNorRetask(arg, fmt.Sprintf("%sClaude Code still lists the job entry of session %s, which is stopped, and a resume would start a copy of it", settledNote, rec.SessionID), err))
 			}
 			return refuse(resumeRefusal(verbResume, arg,
-				"Claude Code still lists the job entry of session %s, which is stopped, and a resume would start a copy of it; hand it its next task in the same session with niwa retask %s <prompt>",
-				rec.SessionID, shellToken(arg)))
+				"%sClaude Code still lists the job entry of session %s, which is stopped, and a resume would start a copy of it; hand it its next task in the same session with niwa retask %s <prompt>",
+				settledNote, rec.SessionID, next))
 		}
+	}
+	if err := refuseUnplacedRunning(root, arg, instancePath, rec, rows, rec.SessionID, running); err != nil {
+		return refuse(err)
 	}
 
 	bin, err := lookAgentBinary(spec.Binary)
@@ -891,8 +918,9 @@ func runResume(cmd *cobra.Command, args []string) error {
 
 	// Capture the job the way dispatch does. Claude Code may report the
 	// conversation under a new id; the mapping and the launch record follow
-	// it. A capture that fails leaves the session mapped under the recorded
-	// id, since the worker was started either way.
+	// it, in the order resume_rekey.go gives. A capture that fails leaves the
+	// session mapped under the recorded id, since the worker was started
+	// either way; the next resume then finds it in the listing.
 	recordedID := rec.SessionID
 	sessionID := rec.SessionID
 	// shortID is the short id this resume's capture returned. A capture that
@@ -919,12 +947,16 @@ func runResume(cmd *cobra.Command, args []string) error {
 			// moves with the file; once the mapping below names the new id it
 			// lands there. Between the move and that write it follows the
 			// resume tie to the recorded id and makes a new state file there
-			// holding only its entry. Nothing reads that file: the old
-			// mapping goes and the launch record moves to the new id. The
-			// resumed turn then reads as niwa's, claimed by this resume's own
-			// entry, never as a person's. And if the mapping write then
-			// fails, the move back below finds that file in the way, refuses,
-			// and the state stays under the new id, which the refusal says.
+			// holding only its entry. Nothing reads that file once the move
+			// is whole: the old mapping goes and the launch record moves to
+			// the new id. The resumed turn then reads as niwa's, claimed by
+			// this resume's own entry, never as a person's. And if the
+			// mapping write then fails, the move back below finds that file
+			// in the way, refuses, and the state stays under the new id,
+			// which the refusal says. If the move stops while both ids have
+			// a session record, the next resume goes by the running session
+			// first, and refuses once that has ended, since both ids then
+			// have a state file too.
 			ctx := cmd.Context()
 			if ctx == nil {
 				ctx = context.Background()
@@ -973,27 +1005,26 @@ func runResume(cmd *cobra.Command, args []string) error {
 				return refuse(resumeRekeyRefusal(arg, rec.SessionID, id, handle, fmt.Sprintf("its session mapping couldn't be written under the new id (%v)", err), left, stopped, kept, after))
 			}
 		} else if id != rec.SessionID {
-			_ = workspace.DeleteSessionMapping(root, rec.SessionID)
-			// The hold follows the state file to the new id. A hold left
-			// under the old id is still read below, so a move that fails
-			// only warns. The move takes the new id's hold lock, after
-			// MoveSessionState released it, so a niwa wait clear there never
-			// removes a hold that moved in after its check.
+			// A step that fails here only warns, since the session runs.
+			// The launch record then stays on the recorded id, which is how
+			// the next resume knows the move isn't finished.
 			ctx := cmd.Context()
 			if ctx == nil {
 				ctx = context.Background()
 			}
-			if _, err := workspace.MoveHoldLocked(ctx, root, rec.SessionID, id, "niwa resume"); err != nil {
-				fmt.Fprintf(stderr, "niwa: warning: could not move session %s's hold to %s: %v\n", rec.SessionID, id, err)
+			moved, err := finishRekey(ctx, root, rec, id)
+			if err != nil {
+				fmt.Fprintf(stderr, "niwa: warning: %v; session %s runs under %s now, and niwa retask refuses it until its records say so; run niwa resume %s again, which finishes moving them and starts nothing while the session runs\n",
+					err, rec.SessionID, id, shellToken(rec.InstanceName))
+			} else {
+				rec, recordChanged = moved, false
 			}
-			rec.SessionID = id
-			recordChanged = true
 		}
 	}
 	if recordChanged {
 		if err := writeLaunchRecordFunc(root, rec); err != nil {
-			fmt.Fprintf(stderr, "niwa: warning: could not update the launch record %s: %v\n",
-				filepath.Join(workspace.LaunchDir(root), rec.DispatchID+".json"), err)
+			fmt.Fprintf(stderr, "niwa: warning: could not update the launch record %s, so it still holds the permission mode %s rather than %s, the one the session runs in: %v; once that file can be written, the next niwa resume that starts the session works the mode out again and records it\n",
+				launchRecordPath(root, rec), displayMode(t.Record.PermissionMode), displayMode(rec.PermissionMode), err)
 		}
 	}
 

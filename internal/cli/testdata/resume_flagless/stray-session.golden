@@ -1,0 +1,4 @@
+exit: 1
+-- stdout --
+-- stderr --
+niwa: error: cannot resume "rs+work-0123abcd": another Claude Code session is rooted in the instance (99999999), and niwa can't tell whether it is session 11111111-2222-4333-8444-555555555555 running under a new id, so nothing was launched; look at it with claude agents, and once it has ended or you have closed it run niwa resume rs+work-0123abcd again

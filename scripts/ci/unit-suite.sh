@@ -9,7 +9,7 @@
 #
 #   1. every package but internal/cli
 #   2. internal/cli's tests that read files below docs/, in cli-docs-tests.txt
-#   3. internal/cli 1 of 3    picked by cli-shard.sh, as the macOS halves are
+#   3. internal/cli 1 of 3    picked by cli-shard.sh, as macOS's three parts are
 #   4. internal/cli 2 of 3
 #   5. internal/cli 3 of 3
 #
@@ -23,8 +23,9 @@
 # Before any test runs, check-split.sh compares the parts with the full list
 # of packages and of internal/cli tests, and the script exits 1 unless each is
 # in exactly one part. Nothing else would notice a test that no run picked. It
-# checks the macOS job's two halves the same way: they come from the same list
-# of pinned tests, and that job doesn't check them.
+# checks the macOS job's three parts the same way: the same script picks them,
+# from the whole list with the tests that read docs/ still in it, and that job
+# doesn't check them.
 #
 # Each part of internal/cli gets its test names in a file, through internal/
 # cli's own test flag -test.tests-from (internal/cli/tests_from_test.go): in
@@ -54,8 +55,8 @@
 # The thirds run side by side from eight processors because that's what was
 # measured: on eight cores, in one run each, internal/cli took 428 seconds in
 # three parts at once and 936 in one piece. Fewer wasn't tried, and a part that
-# shares its processors comes closer to its limit. macOS keeps two halves, since
-# each is a job of its own there.
+# shares its processors comes closer to its limit. On macOS each part is a job of
+# its own.
 #
 # The local race check gives the whole script 2700 seconds (timeout_secs in the
 # verification map). Measured on 25 December 2026, on six cores with the three
@@ -97,12 +98,12 @@ grep -E '^(Test|Example|Fuzz)' "$work/listed" | LC_ALL=C sort > "$work/tests"
 cp scripts/ci/cli-docs-tests.txt "$work/tests-docs" || stop "the list of tests that read docs/ couldn't be read"
 grep -v -x -F -f "$work/tests-docs" "$work/tests" > "$work/tests-rest"
 for part in 1 2 3; do
-  scripts/ci/cli-shard.sh $((part - 1)) "$work/tests-rest" scripts/ci/cli-pinned-tests.txt 3 > "$work/tests-$part" ||
+  scripts/ci/cli-shard.sh $((part - 1)) "$work/tests-rest" scripts/ci/cli-pinned-tests.txt > "$work/tests-$part" ||
     stop "cli-shard.sh failed for part $part"
 done
-for half in 1 2; do
-  scripts/ci/cli-shard.sh $((half - 1)) "$work/tests" scripts/ci/cli-pinned-tests.txt > "$work/half-$half" ||
-    stop "cli-shard.sh failed for macOS half $half"
+for part in 1 2 3; do
+  scripts/ci/cli-shard.sh $((part - 1)) "$work/tests" scripts/ci/cli-pinned-tests.txt > "$work/macos-$part" ||
+    stop "cli-shard.sh failed for macOS part $part"
 done
 
 if grep -v -x -F -f "$work/tests" "$work/tests-docs" > "$work/docs-gone"; then
@@ -113,7 +114,8 @@ whole=true
 scripts/ci/check-split.sh "packages" "$work/packages" "$work/packages-other" "$work/packages-cli" || whole=false
 scripts/ci/check-split.sh "internal/cli tests" \
   "$work/tests" "$work/tests-docs" "$work/tests-1" "$work/tests-2" "$work/tests-3" || whole=false
-scripts/ci/check-split.sh "internal/cli tests, macOS halves" "$work/tests" "$work/half-1" "$work/half-2" || whole=false
+scripts/ci/check-split.sh "internal/cli tests, macOS parts" \
+  "$work/tests" "$work/macos-1" "$work/macos-2" "$work/macos-3" || whole=false
 [ "$whole" = true ] || stop "the parts don't hold everything exactly once"
 
 failed=0

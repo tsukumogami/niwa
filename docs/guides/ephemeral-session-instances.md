@@ -3677,9 +3677,19 @@ makes before it stops or wakes a worker, and when one of them refuses, the
 refusal gives retask's reason instead. A worker that is still
 running is refused too, with a pointer to `niwa retask` once its turn ends,
 under the same rule, and to `niwa sessions <target> --last-message`, which
-prints what it said last. One that
+prints what it said last. When this resume has just finished an earlier
+resume's move to a new id (below), either refusal says so first, judges the
+session under the new id and names the instance in its commands. A worker that
 another program has open is refused `open-elsewhere`; close it in that
 program, then resume again.
+
+For a worker that is resume's to bring back, a running session in the instance
+that no session record gives to another dispatch is refused `stray-session`,
+since it may be this one under an id niwa never learned. That includes a
+session you started there yourself: close it, then resume again. For a worker
+that is retask's, retask's own stricter check applies: any other session
+listed in the instance, stopped or recorded for another dispatch included,
+keeps resume from naming `niwa retask`.
 
 A resume that worked, with a prompt or without, ends a `niwa stop` of the
 worker, so niwa may wake it by itself again (see [What a niwa stop
@@ -3741,8 +3751,10 @@ resumed again; a refusal names whatever it couldn't put back. A job whose job
 directory holds unsaved work, is still used by a process, or can't be checked
 for either, is stopped and left in place instead, and the refusal is
 `copy-kept`: resume makes the same checks of that directory as retask makes of a
-copy's (below). A hold that
-can't move only warns. A resume with a prompt also
+copy's (below). The hold, the old mapping and the launch record come after
+that, in this order, and one that fails only warns: run `niwa resume` again,
+which finishes the move and starts nothing while the session runs. Until then
+`niwa retask` refuses the session. A resume with a prompt also
 sets `NIWA_RESUMED_FROM` to the recorded id, so the session can read the
 resume's ledger entry before the move; the session-state section of the
 program results guide has the read order. `niwa stop` leaves the hold alone and
@@ -3759,13 +3771,19 @@ policy gives no mode at all, a more permissive recorded mode is replaced by
 permissive mode back.
 
 A record is read as input, not trusted because niwa wrote it. Resume refuses,
-naming the argument and before it restores, maps or launches anything, when:
+naming the argument and before it restores or launches anything, when one of
+these holds. The one thing it may have done by then is finish an earlier
+resume's move to a new id.
 
 - no record matches, or more than one does (it lists them);
 - the session's transcript is gone, is there and can't be used, or belongs to
   a directory that is gone ([where the transcript
   is](#where-the-transcript-is)), or Claude Code lists the session as
   running (or can't list its sessions);
+- Claude Code lists a running session in the instance, or one whose directory
+  niwa can't place, that no session record gives to another dispatch;
+- the session records can't be read, or two of them name this dispatch and
+  nothing says which one is current;
 - the instance is there and Claude Code still lists the session's job entry,
   stopped (that worker is `niwa retask`'s);
 - something other than the instance occupies its path: a file, a symlink, or

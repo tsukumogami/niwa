@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"syscall"
 	"time"
@@ -212,7 +213,9 @@ func MoveHoldLocked(ctx context.Context, root, fromID, toID, holder string) (boo
 // there was one to move. It takes no lock; MoveHoldLocked does. A session with no hold gets false
 // and nil. A hold under fromID that fails its strict read is left where it
 // is, with an error, and so is everything when anything already sits at
-// toID's path: the move never overwrites.
+// toID's path: the move never overwrites. The one exception is the same hold
+// already under toID, which a move that stopped before its removal left: then
+// only the removal is left to do.
 func MoveHold(root, fromID, toID string) (bool, error) {
 	if _, err := holdPath(root, fromID); err != nil {
 		return false, err
@@ -231,13 +234,14 @@ func MoveHold(root, fromID, toID string) (bool, error) {
 		}
 		return false, fmt.Errorf("session %s's hold can't be read, so it wasn't moved: %w", fromID, err)
 	}
+	hold.SessionID = toID
 	if _, err := os.Lstat(target); err == nil {
-		return false, fmt.Errorf("session %s already has a hold, so session %s's wasn't moved onto it", toID, fromID)
+		if there, err := ReadHold(root, toID); err != nil || !reflect.DeepEqual(there, hold) {
+			return false, fmt.Errorf("session %s already has a hold, so session %s's wasn't moved onto it", toID, fromID)
+		}
 	} else if !errors.Is(err, fs.ErrNotExist) {
 		return false, err
-	}
-	hold.SessionID = toID
-	if err := writeHoldFile(root, target, hold); err != nil {
+	} else if err := writeHoldFile(root, target, hold); err != nil {
 		return false, err
 	}
 	if _, err := RemoveHold(root, fromID); err != nil {
