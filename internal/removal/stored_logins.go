@@ -55,12 +55,12 @@ func CheckStoredLogins(ctx context.Context, instance, reviewClone, home, pathEnv
 		entries, err := e.listConfig(ctx, r.dirs())
 		if err != nil {
 			// git's own message can quote the file, so it isn't passed on.
-			return fmt.Errorf("%w: the git configuration of %s can't be read. `git status`, run in it, says why; if it finds nothing, check that git is on niwa's PATH and try again", ErrStoredLogin, name)
+			return fmt.Errorf("%w: the git configuration of %s can't be read. `git --no-pager config --list --name-only`, run in it, says why. Run no other git command there, and don't paste what it prints anywhere: it can show a login. If it finds nothing wrong, check that git is on niwa's PATH and try again", ErrStoredLogin, name)
 		}
 		for _, en := range entries {
 			if en.Scope != "command" && storesLogin(en.Key, en.Value) {
 				key := scrub.ScrubEvidence(upToLastAt.ReplaceAllString(canonicalKey(en.Key), "://"), 200)
-				return fmt.Errorf("%w: the git configuration of %s holds a login under %q (a user name alone in an https:// address counts too, since a token looks the same there). If it comes from your workspace configuration or a setup script, take it out there, or the next session's clone has it again. If the instance is still there, take it out of the clone too: `git --no-pager config --list --show-origin --name-only`, run in it, names the file. It prints keys whole, a login in one included", ErrStoredLogin, name, key)
+				return fmt.Errorf("%w: the git configuration of %s holds a login under %q (a user name alone in an https:// address counts too, since a token looks the same there). If it comes from your workspace configuration or a setup script, take it out there, or the next session's clone has it again. If the instance is still there, take it out of the clone too: `git --no-pager config --list --show-origin --name-only`, run in it, names the file. It prints keys whole, a login in one included, so don't paste what it prints anywhere", ErrStoredLogin, name, key)
 			}
 		}
 	}

@@ -3,6 +3,7 @@ package removal
 import (
 	"context"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -116,7 +117,12 @@ func TestCheckStoredLogins_SaysWhatToDo(t *testing.T) {
 	if err := os.WriteFile(config, []byte("[remote "+madeUpLogin), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	refusedFor(t, f.checkStoredLogins(), "tools/app ", "`git status`, run in it, says why")
+	err := f.checkStoredLogins()
+	refusedFor(t, err, "tools/app ", "`git --no-pager config --list --name-only`, run in it, says why",
+		"Run no other git command there, and don't paste what it prints anywhere: it can show a login")
+	if strings.Contains(err.Error(), "git status") {
+		t.Errorf("the refusal names git status: %v", err)
+	}
 
 	if err := os.Rename(filepath.Join(f.clone, ".git"), filepath.Join(f.root, "elsewhere")); err != nil {
 		t.Fatal(err)
@@ -125,6 +131,40 @@ func TestCheckStoredLogins_SaysWhatToDo(t *testing.T) {
 		t.Fatal(err)
 	}
 	refusedFor(t, f.checkStoredLogins(), "tools/app/.git", "The configuration itself may be fine", "Put right or remove what is named")
+}
+
+// The commands the refusals name only read the configuration.
+func TestCheckStoredLogins_NamedCommandsOnlyRead(t *testing.T) {
+	f := newFixture(t)
+	marker := filepath.Join(t.TempDir(), "marker")
+	program := filepath.Join(t.TempDir(), "program")
+	if err := os.WriteFile(program, []byte("#!/bin/sh\necho ran >>"+marker+"\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{"core.fsmonitor", "core.pager", "pager.config", "core.editor", "core.sshCommand", "core.hooksPath", "credential.helper", "diff.external", "alias.config"} {
+		value := program
+		switch key {
+		case "alias.config":
+			value = "!" + program
+		case "core.hooksPath":
+			value = filepath.Dir(program)
+		}
+		gitRun(t, f.clone, "config", key, value)
+	}
+	for _, args := range [][]string{
+		{"--no-pager", "config", "--list", "--name-only"},
+		{"--no-pager", "config", "--list", "--show-origin", "--name-only"},
+	} {
+		cmd := exec.Command("git", args...)
+		cmd.Dir = f.clone
+		out, err := cmd.CombinedOutput()
+		if err != nil || !strings.Contains(string(out), "core.fsmonitor") {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+		if _, err := os.Stat(marker); err == nil {
+			t.Errorf("git %v started a program", args)
+		}
+	}
 }
 
 // Addresses without a login pass, and so does what only the person's own
