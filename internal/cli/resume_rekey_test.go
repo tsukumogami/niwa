@@ -1,0 +1,392 @@
+package cli
+
+import (
+	"context"
+	"errors"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/tsukumogami/niwa/internal/agent"
+	"github.com/tsukumogami/niwa/internal/agentplan"
+	"github.com/tsukumogami/niwa/internal/removalpass"
+	"github.com/tsukumogami/niwa/internal/workspace"
+)
+
+const (
+	rekeyOtherDispatch = "66666666-6666-4666-8666-666666666666"
+	rekeyOtherSession  = "77777777-7777-4777-8777-777777777777"
+	rekeyThirdSession  = "88888888-8888-4888-8888-888888888888"
+)
+
+// rekeyFixture is a dispatched session whose resume Claude Code reports under
+// lifecycleNewID, with every launch counted.
+type rekeyFixture struct {
+	*resumeFixture
+	launches [][]string
+}
+
+func newRekeyFixture(t *testing.T) *rekeyFixture {
+	t.Helper()
+	f := &rekeyFixture{resumeFixture: newLifecycleResumeFixture(t)}
+	f.writeTranscript(t, lifecycleNewID)
+	noProcessBehindPIDs(t)
+	captureAs(t, lifecycleNewID)
+	prev := resumeLaunchFunc
+	resumeLaunchFunc = func(_ context.Context, _ string, args []string, _ string, _ []string) error {
+		f.launches = append(f.launches, args)
+		return nil
+	}
+	t.Cleanup(func() { resumeLaunchFunc = prev })
+	return f
+}
+
+// runsNow lists id as a running session in the instance, and nothing else.
+func (f *rekeyFixture) runsNow(id string) {
+	f.sessions = []removalpass.ClaudeSessionRow{{ID: id[:8], SessionID: id, Cwd: f.instancePath(), PID: 4242, Status: "busy"}}
+}
+
+func (f *rekeyFixture) mapping(id, dispatch string) workspace.SessionMapping {
+	return workspace.SessionMapping{
+		SessionID: id, InstanceName: resumeTestInstance, InstancePath: f.instancePath(),
+		Agent: string(agent.AgentClaude), Ephemeral: true, Origin: workspace.MappingOriginDispatch,
+		Handle: id[:8], DispatchID: dispatch, Created: time.Now().UTC().Truncate(time.Second),
+	}
+}
+
+func (f *rekeyFixture) writeMapping(t *testing.T, id, dispatch string) {
+	t.Helper()
+	if err := workspace.WriteSessionMapping(f.root, f.mapping(id, dispatch)); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func (f *rekeyFixture) mapped(id string) bool {
+	_, err := workspace.ReadSessionMapping(f.root, id)
+	return err == nil
+}
+
+func (f *rekeyFixture) launchRecordID(t *testing.T) string {
+	t.Helper()
+	rec, err := workspace.ReadLaunchRecord(f.root, resumeTestDispatchID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return rec.SessionID
+}
+
+// rekeyStops are the points a move to a new id can stop at, in the order of
+// its writes. Each does the one write that comes before its point, so a stop
+// is every step up to it.
+var rekeyStops = []struct {
+	name string
+	step func(t *testing.T, f *rekeyFixture)
+	// moved is set once the new id's session record is written: from there
+	// on the next resume finishes the move.
+	moved bool
+}{
+	{name: "after the launch", step: func(*testing.T, *rekeyFixture) {}},
+	{name: "after the state file", step: func(t *testing.T, f *rekeyFixture) {
+		if err := workspace.MoveSessionState(t.Context(), f.root, resumeTestSessionID, lifecycleNewID, "test"); err != nil {
+			t.Fatal(err)
+		}
+	}},
+	{name: "after the new session record", moved: true, step: func(t *testing.T, f *rekeyFixture) {
+		f.writeMapping(t, lifecycleNewID, resumeTestDispatchID)
+	}},
+	{name: "after the hold", moved: true, step: func(t *testing.T, f *rekeyFixture) {
+		if _, err := workspace.MoveHoldLocked(t.Context(), f.root, resumeTestSessionID, lifecycleNewID, "test"); err != nil {
+			t.Fatal(err)
+		}
+	}},
+	{name: "after the old session record", moved: true, step: func(t *testing.T, f *rekeyFixture) {
+		if err := workspace.DeleteSessionMapping(f.root, resumeTestSessionID); err != nil {
+			t.Fatal(err)
+		}
+	}},
+}
+
+// stopAt leaves the records as a resume stopped at rekeyStops[n] does.
+func (f *rekeyFixture) stopAt(t *testing.T, n int) {
+	t.Helper()
+	f.writeMapping(t, resumeTestSessionID, resumeTestDispatchID)
+	seedSessionState(t, f.root, resumeTestSessionID)
+	for _, s := range rekeyStops[:n+1] {
+		s.step(t, f)
+	}
+}
+
+var rekeyTargets = []struct{ name, arg string }{
+	{"old id", resumeTestSessionID},
+	{"instance name", resumeTestInstance},
+}
+
+// refusesRunning runs a resume of arg and fails the test when it launched
+// anything or didn't refuse. It returns the refusal's document.
+func (f *rekeyFixture) refusesRunning(t *testing.T, arg string) (reason, detail string) {
+	t.Helper()
+	before := len(f.launches)
+	stdout, stderr, err := runResumeJSON(t, arg)
+	if len(f.launches) != before {
+		t.Fatalf("resume launches the session again beside the running one\nstderr:\n%s", stderr)
+	}
+	if err == nil {
+		t.Fatalf("resume of a running session didn't refuse: %s", stdout)
+	}
+	doc := decodeRefusal(t, []byte(stdout))
+	return doc.Reason, doc.Detail
+}
+
+// settled fails the test unless every record is on the new id alone.
+func (f *rekeyFixture) settled(t *testing.T) {
+	t.Helper()
+	if got := f.launchRecordID(t); got != lifecycleNewID {
+		t.Errorf("the launch record names %s, want %s", got, lifecycleNewID)
+	}
+	if f.mapped(resumeTestSessionID) || !f.mapped(lifecycleNewID) {
+		t.Errorf("session records: old %v, new %v, want the new one alone", f.mapped(resumeTestSessionID), f.mapped(lifecycleNewID))
+	}
+	nothingUnder(t, f.root, resumeTestSessionID)
+}
+
+// A move stopped after any one of its writes leaves records from which the
+// next resume, by the old id or the instance name, finds the session that
+// runs and starts nothing.
+func TestRekeyStopStartsNoCopy(t *testing.T) {
+	for n, stop := range rekeyStops {
+		for _, target := range rekeyTargets {
+			t.Run(stop.name+", by "+target.name, func(t *testing.T) {
+				f := newRekeyFixture(t)
+				f.stopAt(t, n)
+				f.runsNow(lifecycleNewID)
+
+				reason, detail := f.refusesRunning(t, target.arg)
+				if !stop.moved {
+					if reason != retaskStraySession || !strings.Contains(detail, lifecycleNewID[:8]) {
+						t.Errorf("refusal %q: %s, want %s naming the running session", reason, detail, retaskStraySession)
+					}
+					return
+				}
+				if !strings.Contains(detail, "finished moving") || !strings.Contains(detail, "running") {
+					t.Errorf("the refusal doesn't say both that the records were repaired and that the session runs: %s", detail)
+				}
+				if strings.Contains(detail, "niwa retask "+resumeTestSessionID) {
+					t.Errorf("the refusal names the old id in a command, which no longer resolves: %s", detail)
+				}
+				f.settled(t)
+				if _, err := workspace.ReadHold(f.root, lifecycleNewID); err != nil {
+					t.Errorf("the hold didn't follow the session: %v", err)
+				}
+			})
+		}
+	}
+}
+
+// A launch record that can't be rewritten: the resume warns and says what to
+// do, and the next one starts nothing, whether the write works by then or not.
+func TestRekeyStopFailedLaunchRecordWrite(t *testing.T) {
+	for _, target := range rekeyTargets {
+		t.Run("by "+target.name, func(t *testing.T) {
+			f := newRekeyFixture(t)
+			prev := writeLaunchRecordFunc
+			t.Cleanup(func() { writeLaunchRecordFunc = prev })
+			writeLaunchRecordFunc = func(string, workspace.LaunchRecord) error { return errors.New("no space left on device") }
+
+			_, stderr, err := runResumeJSON(t, resumeTestInstance)
+			if err != nil {
+				t.Fatalf("resume: %v\n%s", err, stderr)
+			}
+			for _, want := range []string{"could not update the launch record", "niwa resume " + resumeTestInstance, "niwa retask refuses"} {
+				if !strings.Contains(stderr, want) {
+					t.Errorf("the warning doesn't say %q: %s", want, stderr)
+				}
+			}
+			f.runsNow(lifecycleNewID)
+
+			// Still failing: nothing starts and nothing is lost.
+			f.refusesRunning(t, target.arg)
+			if got := f.launchRecordID(t); got != resumeTestSessionID {
+				t.Fatalf("the launch record names %s after a failed write", got)
+			}
+			writeLaunchRecordFunc = prev
+			f.refusesRunning(t, target.arg)
+			f.settled(t)
+		})
+	}
+}
+
+// A hold that can't move stops the move there: the launch record stays on the
+// old id, and the next resume starts nothing and finishes once it can.
+func TestRekeyStopHoldThatCannotMove(t *testing.T) {
+	f := newRekeyFixture(t)
+	seedSessionState(t, f.root, resumeTestSessionID)
+	if _, err := workspace.WriteHold(f.root, lifecycleNewID, "asked under the new id"); err != nil {
+		t.Fatal(err)
+	}
+	_, stderr, err := runResumeJSON(t, resumeTestInstance)
+	if err != nil {
+		t.Fatalf("resume: %v\n%s", err, stderr)
+	}
+	if !strings.Contains(stderr, "could not move") || !strings.Contains(stderr, "niwa resume "+resumeTestInstance) {
+		t.Errorf("the warning doesn't say what failed and what to do: %s", stderr)
+	}
+	if got := f.launchRecordID(t); got != resumeTestSessionID || !f.mapped(resumeTestSessionID) {
+		t.Fatalf("the move went on past the hold: launch record %s, old record %v", got, f.mapped(resumeTestSessionID))
+	}
+	f.runsNow(lifecycleNewID)
+	if _, detail := f.refusesRunning(t, resumeTestSessionID); !strings.Contains(detail, "niwa wait clear --session "+resumeTestSessionID) {
+		t.Errorf("the refusal doesn't say how to let the move finish: %s", detail)
+	}
+	if _, err := workspace.RemoveHold(f.root, resumeTestSessionID); err != nil {
+		t.Fatal(err)
+	}
+	f.refusesRunning(t, resumeTestSessionID)
+	f.settled(t)
+}
+
+// A resume that couldn't confirm the new id leaves only the old records. The
+// session that runs in the instance still keeps the next resume from
+// launching.
+func TestRekeyStopFailedCapture(t *testing.T) {
+	f := newRekeyFixture(t)
+	dispatchCapture = func(agentplan.SessionRecords, string, string, time.Duration, func() time.Time, time.Duration) (string, string, error) {
+		return "", "", errors.New("no record appeared")
+	}
+	if _, stderr, err := runResumeJSON(t, resumeTestInstance); err != nil {
+		t.Fatalf("resume: %v\n%s", err, stderr)
+	}
+	f.runsNow(lifecycleNewID)
+	for _, target := range rekeyTargets {
+		if reason, _ := f.refusesRunning(t, target.arg); reason != retaskStraySession {
+			t.Errorf("by %s: reason %q, want %s", target.name, reason, retaskStraySession)
+		}
+	}
+}
+
+// A repair touches the move's own records only: another dispatch's record in
+// the same instance stays as it is, and its running session doesn't count as
+// this one.
+func TestRekeyRepairLeavesAnotherDispatch(t *testing.T) {
+	f := newRekeyFixture(t)
+	f.writeMapping(t, rekeyOtherSession, rekeyOtherDispatch)
+	other, err := workspace.ReadSessionMapping(f.root, rekeyOtherSession)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.stopAt(t, 2)
+	f.runsNow(rekeyOtherSession)
+
+	// This session is stopped, so the resume repairs and continues it.
+	captureAs(t, lifecycleNewID)
+	_, stderr, err := runResumeJSON(t, resumeTestInstance)
+	if err != nil {
+		t.Fatalf("resume: %v\n%s", err, stderr)
+	}
+	if len(f.launches) != 1 || !slices.Contains(f.launches[0], lifecycleNewID) || slices.Contains(f.launches[0], resumeTestSessionID) {
+		t.Errorf("launches %q, want one that continues %s", f.launches, lifecycleNewID)
+	}
+	f.settled(t)
+	after, err := workspace.ReadSessionMapping(f.root, rekeyOtherSession)
+	if err != nil || after != other {
+		t.Errorf("the other dispatch's record is %+v (%v), want it unchanged: %+v", after, err, other)
+	}
+}
+
+// With two other records of the dispatch niwa can't tell which session is
+// current, so it refuses and changes nothing.
+func TestRekeyTwoCandidatesRefuse(t *testing.T) {
+	f := newRekeyFixture(t)
+	f.stopAt(t, 2)
+	f.writeMapping(t, rekeyThirdSession, resumeTestDispatchID)
+	if reason, _ := f.refusesRunning(t, resumeTestInstance); reason != retaskStateUnknown {
+		t.Errorf("reason %q, want %s", reason, retaskStateUnknown)
+	}
+	if !f.mapped(resumeTestSessionID) || !f.mapped(lifecycleNewID) || !f.mapped(rekeyThirdSession) || f.launchRecordID(t) != resumeTestSessionID {
+		t.Error("a refused repair changed the records")
+	}
+}
+
+// A record left under an older id, with the launch record on the current one,
+// is not an unfinished move: the records don't go back to the older id.
+func TestRekeyOlderLeftoverIsNotCurrent(t *testing.T) {
+	f := newRekeyFixture(t)
+	rec := f.record()
+	rec.SessionID = lifecycleNewID
+	f.writeRecord(t, rec)
+	f.writeMapping(t, resumeTestSessionID, resumeTestDispatchID)
+	f.writeMapping(t, lifecycleNewID, resumeTestDispatchID)
+	seedSessionState(t, f.root, lifecycleNewID)
+
+	if _, stderr, err := runResumeJSON(t, resumeTestInstance); err != nil {
+		t.Fatalf("resume: %v\n%s", err, stderr)
+	}
+	if len(f.launches) != 1 || !slices.Contains(f.launches[0], lifecycleNewID) {
+		t.Errorf("launches %q, want one that continues %s", f.launches, lifecycleNewID)
+	}
+	if got := f.launchRecordID(t); got != lifecycleNewID {
+		t.Errorf("the launch record went back to %s", got)
+	}
+}
+
+// Two records, neither session listed and no state file to tell them apart:
+// refuse.
+func TestRekeyUndecidedRefuses(t *testing.T) {
+	f := newRekeyFixture(t)
+	f.writeMapping(t, resumeTestSessionID, resumeTestDispatchID)
+	f.writeMapping(t, lifecycleNewID, resumeTestDispatchID)
+	reason, detail := f.refusesRunning(t, resumeTestInstance)
+	if reason != retaskStateUnknown || !strings.Contains(detail, lifecycleNewID+".json") {
+		t.Errorf("refusal %q: %s, want %s naming the records", reason, detail, retaskStateUnknown)
+	}
+}
+
+// What the listing check counts: a running session niwa can't place refuses,
+// a stopped entry or a session elsewhere doesn't, and a listing that can't be
+// read refuses.
+func TestResumeUnknownSessionInTheInstance(t *testing.T) {
+	for _, c := range []struct {
+		name    string
+		row     removalpass.ClaudeSessionRow
+		listErr error
+		reason  string // empty when the resume goes on
+	}{
+		{name: "running in a repository of the instance", row: removalpass.ClaudeSessionRow{ID: "99999999", SessionID: rekeyThirdSession, Cwd: "/app", PID: 7}, reason: retaskStraySession},
+		{name: "stopped", row: removalpass.ClaudeSessionRow{ID: "99999999", SessionID: rekeyThirdSession, Cwd: "/"}},
+		{name: "running elsewhere", row: removalpass.ClaudeSessionRow{ID: "99999999", SessionID: rekeyThirdSession, Cwd: "-elsewhere", PID: 7}},
+		{name: "running with no directory", row: removalpass.ClaudeSessionRow{ID: "99999999", SessionID: rekeyThirdSession, PID: 7}, reason: retaskStateUnknown},
+		{name: "no listing", listErr: errors.New("claude timed out"), reason: "failed"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			f := newRekeyFixture(t)
+			captureAs(t, resumeTestSessionID)
+			if c.row.Cwd != "" {
+				c.row.Cwd = f.instancePath() + c.row.Cwd
+			}
+			if c.listErr == nil {
+				f.sessions = []removalpass.ClaudeSessionRow{c.row}
+			}
+			f.listErr = c.listErr
+			if c.reason != "" {
+				if reason, detail := f.refusesRunning(t, resumeTestInstance); reason != c.reason {
+					t.Errorf("reason %q (%s), want %s", reason, detail, c.reason)
+				}
+				return
+			}
+			if _, stderr, err := runResumeJSON(t, resumeTestInstance); err != nil || len(f.launches) != 1 {
+				t.Errorf("resume: %v, %d launches\n%s", err, len(f.launches), stderr)
+			}
+		})
+	}
+}
+
+// A listing that can't be read stops a repair before it changes anything.
+func TestRekeyRepairNeedsTheListing(t *testing.T) {
+	f := newRekeyFixture(t)
+	f.stopAt(t, 2)
+	f.listErr = errors.New("claude timed out")
+	f.refusesRunning(t, resumeTestInstance)
+	if !f.mapped(resumeTestSessionID) || f.launchRecordID(t) != resumeTestSessionID {
+		t.Error("the records changed without a listing")
+	}
+}
