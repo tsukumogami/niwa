@@ -247,6 +247,9 @@ func TestReviewKeeps(t *testing.T) {
 	})
 	t.Run("a watch mapping with no record keeps its instance", func(t *testing.T) {
 		root := t.TempDir()
+		if err := os.MkdirAll(filepath.Join(root, workspace.StateDir), 0o755); err != nil {
+			t.Fatal(err)
+		}
 		inst := makeReapInstance(t, root, "test-ws+watch-acme-widget-7-0a1b2c3d")
 		mappings := []workspace.SessionMapping{{SessionID: reviewMapSession, InstancePath: inst, Origin: workspace.MappingOriginWatch}}
 		keep, ok := removalpass.ReadReviewKeeps(root, mappings).Keeps(inst)

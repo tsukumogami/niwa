@@ -1,6 +1,7 @@
 package sessionlist
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -10,6 +11,7 @@ import (
 	"time"
 
 	"github.com/tsukumogami/niwa/internal/clidoc"
+	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/watch"
 	"github.com/tsukumogami/niwa/internal/workspace"
@@ -62,6 +64,30 @@ func StagedSessionRecords(root string) []watch.StagedRecord {
 	}
 	sort.Slice(recs, func(i, j int) bool { return recs[i].Handle < recs[j].Handle })
 	return recs
+}
+
+// ReadStagedReviewRecords is StagedReviewRecords for a caller that decides on
+// the answer whether something may go: a store that can't be read is an error
+// instead of no records. A single record that is damaged, or gone since the
+// listing, still gives no row; removalpass.ReadReviewKeeps answers for those.
+func ReadStagedReviewRecords(root string) ([]watch.StagedRecord, error) {
+	handles, err := watch.ListStagedHandles(root)
+	if err != nil {
+		return nil, fmt.Errorf("listing the staged review records: %w", err)
+	}
+	var recs []watch.StagedRecord
+	for _, h := range handles {
+		rec, err := watch.LoadStagedRecord(root, h)
+		if errors.Is(err, config.ErrConfigDirMissing) || errors.Is(err, config.ErrConfigDirBusy) {
+			return nil, err
+		}
+		if err != nil || rec.IsDocument() {
+			continue
+		}
+		recs = append(recs, rec)
+	}
+	sort.Slice(recs, func(i, j int) bool { return recs[i].Handle < recs[j].Handle })
+	return recs, nil
 }
 
 // ReviewSessionRow is the niwa sessions row of one staged review, built from

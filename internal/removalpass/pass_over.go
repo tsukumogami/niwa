@@ -102,11 +102,11 @@ func SelectStoppedUnits(workspaceRoot, jobsDir string) ([]stoppedUnit, error) {
 	if jobsDir == "" {
 		return nil, nil
 	}
-	records, err := workspace.EnumerateInstanceRecords(workspaceRoot)
+	mappings, err := workspace.ListSessionMappings(workspaceRoot)
 	if err != nil {
 		return nil, err
 	}
-	mappings, err := workspace.ListSessionMappings(workspaceRoot)
+	records, err := workspace.EnumerateInstanceRecordsWith(workspaceRoot, mappings)
 	if err != nil {
 		return nil, err
 	}

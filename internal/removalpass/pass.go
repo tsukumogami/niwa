@@ -416,10 +416,11 @@ func Run(ctx context.Context, workspaceRoot string, mode PassMode, scope PassSco
 		rand.Shuffle(len(targets), func(i, j int) { targets[i], targets[j] = targets[j], targets[i] })
 		// The verdict-only mode asks the over question of the stopped units
 		// an acting pass would ask, writing nothing (verdict_over.go). A
-		// store that can't be read asks none of them.
+		// store that can't be read asks none of them, and says so.
 		if len(targets) > 0 {
 			stopped, err := SelectStoppedUnits(workspaceRoot, jobsDir)
 			if err != nil {
+				fmt.Fprintf(scope.Out, "niwa: no stopped session is asked whether its work is over: %s\n", removal.ScrubEvidence(err.Error(), GateReasonMax))
 				stopped = nil
 			}
 			deadline, _ := ctx.Deadline()
@@ -445,7 +446,11 @@ func Run(ctx context.Context, workspaceRoot string, mode PassMode, scope PassSco
 		gate.Deadline = deadline
 		steps = UnitSteps{Gate: gate, OnReap: onReap, TellsEnded: true}
 		if gate.Active() {
-			steps.SessionIDs = SessionIDsByInstance(workspaceRoot)
+			ids, err := SessionIDsByInstance(workspaceRoot)
+			if err != nil {
+				return res, err
+			}
+			steps.SessionIDs = ids
 		}
 		a.trim = a.newTrimStep(deadline)
 	}
@@ -780,13 +785,13 @@ func KeptCheckLine(c removal.Check) string {
 // target (no mapping names it, or it isn't ephemeral) carries the reason in
 // never. Like SelectReapTargets it reads and writes nothing in an instance.
 func selectVerdictUnits(workspaceRoot, instance string) ([]PassUnit, error) {
-	records, err := workspace.EnumerateInstanceRecords(workspaceRoot)
-	if err != nil {
-		return nil, fmt.Errorf("enumerating instances: %w", err)
-	}
 	mappings, err := workspace.ListSessionMappings(workspaceRoot)
 	if err != nil {
 		return nil, fmt.Errorf("listing session mappings: %w", err)
+	}
+	records, err := workspace.EnumerateInstanceRecordsWith(workspaceRoot, mappings)
+	if err != nil {
+		return nil, fmt.Errorf("enumerating instances: %w", err)
 	}
 	byPath := make(map[string]workspace.SessionMapping, len(mappings))
 	for _, m := range mappings {

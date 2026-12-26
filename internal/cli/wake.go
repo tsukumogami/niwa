@@ -686,7 +686,7 @@ func wakeCandidates(home string, errOut io.Writer) ([]wakeCandidate, error) {
 		if _, err := os.Stat(root); err != nil {
 			continue
 		}
-		maps, err := workspace.ListSessionMappings(root)
+		maps, err := workspace.ListSessionMappingsOrNone(root)
 		if err != nil {
 			fmt.Fprintf(errOut, "niwa wake: the sessions of workspace %s can't be read: %v\n", root, err)
 			continue

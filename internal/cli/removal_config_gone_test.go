@@ -3,6 +3,7 @@ package cli
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -517,8 +518,16 @@ func TestReset_TheAdviceForAMissingConfigWorks(t *testing.T) {
 		return err, stderr.String()
 	}
 
+	// A forced reset would refuse too while the session records can't be read,
+	// so the refusal doesn't name --force.
 	err, stderr := reset()
-	assertResetRefusedNamed(t, root, "alpha", err, stderr)
+	if err == nil || errors.Is(err, errResetSeam) {
+		t.Fatalf("the reset went ahead: %v\n%s", err, stderr)
+	}
+	if strings.Contains(err.Error(), "--force") || !strings.Contains(err.Error(), "nothing was reset") {
+		t.Errorf("refusal = %v; want nothing reset and no --force", err)
+	}
+	assertInstancesExist(t, root, "alpha")
 	wantMissingReason(t, root, stderr+err.Error())
 	if _, serr := os.Stat(log); serr == nil {
 		t.Error("the command ran with no configuration to declare it")

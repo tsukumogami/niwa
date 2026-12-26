@@ -2,7 +2,9 @@ package removalpass
 
 import (
 	"context"
+	"fmt"
 	"io"
+	"path/filepath"
 	"time"
 
 	"github.com/tsukumogami/niwa/internal/clidoc"
@@ -23,13 +25,12 @@ import (
 // A session counts when a mapping niwa dispatch wrote names it with a usable
 // session id and an instance path that, canonicalized, is the unit's. A
 // mapping whose session id or handle a niwa watch review record names is
-// skipped: niwa records no facts for a review session. A session store that
-// can't be read gives no sessions, as a unit with no mapping has none, and a
-// damaged record gives none either: what keeps the instance then is not this
-// but UnownedWhy, asked by the preflight, the liveness re-read or the
-// backstop's check under the lock. The bool is false when ctx ended before
-// every session was read; the caller then leaves the unit unjudged rather than
-// judge it on part of its facts.
+// skipped: niwa records no facts for a review session. A damaged record gives
+// no session: what keeps the instance then is not this but UnownedWhy, asked by
+// the preflight, the liveness re-read or the backstop's check under the lock.
+// The bool is false when the session store can't be read, which is printed on
+// warn, or when ctx ended before every session was read; the caller then leaves
+// the unit unjudged rather than judge it on part of its facts.
 //
 // jobsDir is Claude Code's jobs root, which tells a deleted Claude session
 // (SessionDeleted), and now is the clock the activity is read at, the same
@@ -43,7 +44,11 @@ func UnitSessionFacts(ctx context.Context, root, instancePath, jobsDir string, n
 	}
 	mappings, err := workspace.ListSessionMappings(root)
 	if err != nil {
-		return nil, true
+		if warn != nil {
+			fmt.Fprintf(warn, "niwa: the sessions of %s can't be read: %s\n",
+				removal.ScrubEvidence(filepath.Base(instancePath), 80), removal.ScrubEvidence(err.Error(), GateReasonMax))
+		}
+		return nil, false
 	}
 	want := workspace.CanonicalPath(instancePath)
 	var mine []workspace.SessionMapping
@@ -120,8 +125,12 @@ func removalKotoWait(gate *AnswerGate, c sessionlist.Candidate, now time.Time) r
 	if l := gate.Load(c.WorkspaceRoot); l.Err == nil && !l.Cfg.Waits.Configured() {
 		return removal.KotoWait{}
 	}
+	running, err := resumedRunningIDOrErr(c.SessionID, c.InstancePath, c.WorkspaceRoot)
+	if err != nil {
+		return removal.KotoWait{State: removal.KotoWaitCantTell, Reason: "the id the session runs under can't be told: " + err.Error(), AskedAt: now}
+	}
 	m := observe.Marker{
-		SessionID:     ResumedRunningID(c.SessionID, c.InstancePath, c.WorkspaceRoot),
+		SessionID:     running,
 		DispatchID:    c.DispatchID,
 		WorkspaceRoot: c.WorkspaceRoot,
 		Instance:      c.InstancePath,

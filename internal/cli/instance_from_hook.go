@@ -329,7 +329,7 @@ func runInstanceHookStart(cmd *cobra.Command, payload instanceHookPayload, jobsD
 	if err != nil {
 		return writeHookMirrorNotices(cmd, workspaceRoot, sessionStartLockNotice(err))
 	}
-	mapping, mapErr = workspace.ReadSessionMapping(workspaceRoot, payload.SessionID)
+	mapping, mapErr = workspace.ReadSessionMappingLockedOrNone(workspaceRoot, payload.SessionID)
 	releaseStore()
 
 	// An earlier start of this session already gave it an instance, and the

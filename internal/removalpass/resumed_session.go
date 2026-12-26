@@ -1,6 +1,8 @@
 package removalpass
 
 import (
+	"errors"
+	"io/fs"
 	"path/filepath"
 
 	"github.com/tsukumogami/niwa/internal/agent"
@@ -115,6 +117,26 @@ func ResumedRunningID(original, instancePath, root string) string {
 		return running
 	}
 	return original
+}
+
+// resumedRunningIDOrErr is ResumedRunningID for a removal, which acts on what
+// it finds under the id: a session mapping the tie needs and that can't be read
+// is an error instead of original. A mapping that isn't there ties nothing, as
+// before.
+func resumedRunningIDOrErr(original, instancePath, root string) (string, error) {
+	running, ok := ObservedRunningID(original, instancePath, root, CallerRecordsRoot)
+	switch {
+	case ok:
+		return running, nil
+	case running == "" || running == original:
+		return original, nil
+	}
+	if _, err := workspace.ReadSessionMapping(root, original); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return "", err
+	}
+	// The mapping can be read now. A first read that failed while a refresh
+	// was running gets one more try.
+	return ResumedRunningID(original, instancePath, root), nil
 }
 
 // ObservedRunningID is ResumedRunningID with the same checks over the records

@@ -199,14 +199,13 @@ func RecordedSessionAnswer(reason string) string {
 func SelectReapTargets(workspaceRoot, jobsDir string, now time.Time, grace *sessionlist.GraceWarning) ([]ReapTarget, []SparedInstance, error) {
 	var unreadable []SparedInstance
 
-	records, err := workspace.EnumerateInstanceRecords(workspaceRoot)
-	if err != nil {
-		return nil, nil, fmt.Errorf("enumerating instances: %w", err)
-	}
-
 	mappings, err := workspace.ListSessionMappings(workspaceRoot)
 	if err != nil {
 		return nil, nil, fmt.Errorf("listing session mappings: %w", err)
+	}
+	records, err := workspace.EnumerateInstanceRecordsWith(workspaceRoot, mappings)
+	if err != nil {
+		return nil, nil, fmt.Errorf("enumerating instances: %w", err)
 	}
 	byPath := MappingsByInstance(mappings)
 
@@ -434,17 +433,17 @@ func otherMappingsState(named []workspace.SessionMapping, judged workspace.Sessi
 // whose session is live or can't be read is left alone without a word: it
 // names no instance a developer could act on, and the next reap asks again.
 func SelectStoredMappingTargets(workspaceRoot, jobsDir string, now time.Time, grace *sessionlist.GraceWarning) ([]workspace.SessionMapping, error) {
-	records, err := workspace.EnumerateInstanceRecords(workspaceRoot)
+	mappings, err := workspace.ListSessionMappings(workspaceRoot)
+	if err != nil {
+		return nil, fmt.Errorf("listing session mappings: %w", err)
+	}
+	records, err := workspace.EnumerateInstanceRecordsWith(workspaceRoot, mappings)
 	if err != nil {
 		return nil, fmt.Errorf("enumerating instances: %w", err)
 	}
 	onDisk := make(map[string]bool, len(records))
 	for _, rec := range records {
 		onDisk[filepath.Clean(rec.Path)] = true
-	}
-	mappings, err := workspace.ListSessionMappings(workspaceRoot)
-	if err != nil {
-		return nil, fmt.Errorf("listing session mappings: %w", err)
 	}
 
 	var out []workspace.SessionMapping
@@ -611,14 +610,13 @@ type backstopTarget struct {
 func SelectBackstopTargets(workspaceRoot, jobsDir string, now time.Time, grace *sessionlist.GraceWarning) ([]backstopTarget, []SparedInstance, error) {
 	var spared []SparedInstance
 
-	records, err := workspace.EnumerateInstanceRecords(workspaceRoot)
-	if err != nil {
-		return nil, nil, fmt.Errorf("enumerating instances: %w", err)
-	}
-
 	mappings, unread, err := workspace.ReadSessionStore(workspaceRoot)
 	if err != nil {
 		return nil, nil, fmt.Errorf("listing session mappings: %w", err)
+	}
+	records, err := workspace.EnumerateInstanceRecordsWith(workspaceRoot, mappings)
+	if err != nil {
+		return nil, nil, fmt.Errorf("enumerating instances: %w", err)
 	}
 	mappedPaths := make(map[string]bool, len(mappings))
 	for _, m := range mappings {

@@ -48,7 +48,11 @@ func TestReadSessionStore_NamesTheRecordsItSkips(t *testing.T) {
 }
 
 func TestReadSessionStore_NoStoreIsEmpty(t *testing.T) {
-	mappings, unread, err := ReadSessionStore(t.TempDir())
+	root := t.TempDir()
+	if err := os.Mkdir(filepath.Join(root, StateDir), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	mappings, unread, err := ReadSessionStore(root)
 	if len(mappings) != 0 || len(unread) != 0 || err != nil {
 		t.Errorf("ReadSessionStore = %v, %v, %v; want nothing", mappings, unread, err)
 	}

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"sort"
@@ -248,6 +249,18 @@ func LockSessionStore(workspaceRoot string) (func(), error) {
 	return release, nil
 }
 
+// restoreSessionStore puts .niwa back when a refresh stopped between its two
+// renames, so that a change to the store lands in the folder that holds it. The
+// caller holds the store's lock, so no refresh is running.
+func restoreSessionStore(workspaceRoot string) error {
+	configDir := filepath.Join(workspaceRoot, StateDir)
+	restored, err := config.RestoreInterruptedSwap(configDir)
+	if restored {
+		config.ReportRestoredSwap(configDir)
+	}
+	return err
+}
+
 // WriteSessionMapping persists m under the workspace root at
 // .niwa/sessions/<session_id>.json. The session id is validated against the
 // UUID format before any path is constructed; an invalid id is rejected
@@ -282,6 +295,9 @@ func WriteSessionMapping(workspaceRoot string, m SessionMapping) error {
 	}
 	defer release()
 
+	if err := restoreSessionStore(workspaceRoot); err != nil {
+		return fmt.Errorf("creating sessions directory: %w", err)
+	}
 	if err := os.MkdirAll(sessionsDir(workspaceRoot), 0o700); err != nil {
 		return fmt.Errorf("creating sessions directory: %w", err)
 	}
@@ -301,15 +317,55 @@ func WriteSessionMapping(workspaceRoot string, m SessionMapping) error {
 	return nil
 }
 
+// configDirReader is how a store under .niwa reads it: config.ReadConfigDir,
+// or config.ReadConfigDirLocked for a caller that holds the store's lock.
+type configDirReader func(configDir string, read func(dir *os.Root) error) error
+
 // ReadSessionMapping reads the mapping for sessionID from the workspace
 // root. The session id is validated before any path is constructed. Returns
 // an error when the id is invalid or the mapping does not exist.
+//
+// A mapping that does not exist is an error that matches fs.ErrNotExist. A
+// .niwa that is missing, or that a refresh doesn't put back in time, is one
+// that doesn't (config.ErrConfigDirMissing, config.ErrConfigDirBusy): whether
+// there is a mapping isn't known then.
 func ReadSessionMapping(workspaceRoot, sessionID string) (SessionMapping, error) {
+	return readSessionMapping(config.ReadConfigDir, workspaceRoot, sessionID)
+}
+
+// ReadSessionMappingOrNone is ReadSessionMapping for a caller to whom a
+// workspace without a .niwa is one without mappings: there the error matches
+// fs.ErrNotExist. A .niwa a refresh doesn't put back in time stays an error
+// that doesn't. A caller that decides on an answer of "no mapping" whether
+// something may go uses ReadSessionMapping.
+func ReadSessionMappingOrNone(workspaceRoot, sessionID string) (SessionMapping, error) {
+	return sessionMappingOrNone(ReadSessionMapping(workspaceRoot, sessionID))
+}
+
+// ReadSessionMappingLockedOrNone is ReadSessionMappingOrNone for a caller that
+// holds the store's lock (LockSessionStore).
+func ReadSessionMappingLockedOrNone(workspaceRoot, sessionID string) (SessionMapping, error) {
+	return sessionMappingOrNone(readSessionMapping(config.ReadConfigDirLocked, workspaceRoot, sessionID))
+}
+
+func sessionMappingOrNone(m SessionMapping, err error) (SessionMapping, error) {
+	if errors.Is(err, config.ErrConfigDirMissing) {
+		return SessionMapping{}, fmt.Errorf("%w: %w", err, fs.ErrNotExist)
+	}
+	return m, err
+}
+
+func readSessionMapping(readDir configDirReader, workspaceRoot, sessionID string) (SessionMapping, error) {
 	path, err := sessionMappingPath(workspaceRoot, sessionID)
 	if err != nil {
 		return SessionMapping{}, err
 	}
-	data, err := os.ReadFile(path)
+	var data []byte
+	err = readDir(filepath.Join(workspaceRoot, StateDir), func(dir *os.Root) error {
+		var err error
+		data, err = dir.ReadFile(sessionsDirName + "/" + filepath.Base(path))
+		return config.AtPath(err, path)
+	})
 	if err != nil {
 		return SessionMapping{}, fmt.Errorf("reading session mapping %s: %w", sessionID, err)
 	}
@@ -425,8 +481,24 @@ func childOnDisk(root, name string) string {
 // Taking an instance because a returned mapping names it is safe. Taking one
 // because no mapping does needs ReadSessionStore instead: a skipped record may
 // name that instance.
+//
+// The error is ReadSessionStore's.
 func ListSessionMappings(workspaceRoot string) ([]SessionMapping, error) {
 	mappings, _, err := ReadSessionStore(workspaceRoot)
+	return mappings, err
+}
+
+// ListSessionMappingsOrNone is ListSessionMappings with
+// ReadSessionStoreOrNone's reading of a workspace without a .niwa.
+func ListSessionMappingsOrNone(workspaceRoot string) ([]SessionMapping, error) {
+	mappings, _, err := ReadSessionStoreOrNone(workspaceRoot)
+	return mappings, err
+}
+
+// ListSessionMappingsLocked is ListSessionMappings for a caller that holds the
+// store's lock (LockSessionStore).
+func ListSessionMappingsLocked(workspaceRoot string) ([]SessionMapping, error) {
+	mappings, _, err := readSessionStore(config.ReadConfigDirLocked, workspaceRoot)
 	return mappings, err
 }
 
@@ -449,22 +521,56 @@ func (e *UnreadRecordError) Unwrap() error { return e.Err }
 // *UnreadRecordError.
 // Which instance such a record names can't be told, so it may be any. A record
 // deleted between the listing and its read is in neither result.
+//
+// All records are read from one .niwa, also while a refresh replaces it. No
+// store in a .niwa that is there means no records. A .niwa that is missing, or
+// that a refresh doesn't put back in time, is an error
+// (config.ErrConfigDirMissing, config.ErrConfigDirBusy).
 func ReadSessionStore(workspaceRoot string) (mappings []SessionMapping, unread []error, err error) {
-	dir := sessionsDir(workspaceRoot)
-	entries, err := os.ReadDir(dir)
+	return readSessionStore(config.ReadConfigDir, workspaceRoot)
+}
+
+// ReadSessionStoreOrNone is ReadSessionStore for a caller to whom a workspace
+// without a .niwa is one without records, such as a listing over every
+// registered workspace. A .niwa a refresh doesn't put back in time stays an
+// error. A caller that decides on an answer of "no records" whether something
+// may go uses ReadSessionStore.
+func ReadSessionStoreOrNone(workspaceRoot string) (mappings []SessionMapping, unread []error, err error) {
+	mappings, unread, err = ReadSessionStore(workspaceRoot)
+	if errors.Is(err, config.ErrConfigDirMissing) {
+		return nil, nil, nil
+	}
+	return mappings, unread, err
+}
+
+func readSessionStore(readDir configDirReader, workspaceRoot string) (mappings []SessionMapping, unread []error, err error) {
+	err = readDir(filepath.Join(workspaceRoot, StateDir), func(dir *os.Root) error {
+		mappings, unread, err = readSessionRecords(dir, workspaceRoot)
+		return err
+	})
 	if err != nil {
-		if os.IsNotExist(err) {
+		return nil, nil, fmt.Errorf("reading sessions directory: %w", err)
+	}
+	return mappings, unread, nil
+}
+
+// readSessionRecords reads every session record in the open config directory
+// of workspaceRoot. No sessions folder means no records.
+func readSessionRecords(dir *os.Root, workspaceRoot string) (mappings []SessionMapping, unread []error, err error) {
+	entries, err := fs.ReadDir(dir.FS(), sessionsDirName)
+	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
 			return nil, nil, nil
 		}
-		return nil, nil, fmt.Errorf("reading sessions directory: %w", err)
+		return nil, nil, config.AtPath(err, sessionsDir(workspaceRoot))
 	}
 
 	for _, entry := range entries {
 		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".json") {
 			continue
 		}
-		data, err := os.ReadFile(filepath.Join(dir, entry.Name()))
-		if os.IsNotExist(err) {
+		data, err := dir.ReadFile(sessionsDirName + "/" + entry.Name())
+		if errors.Is(err, fs.ErrNotExist) {
 			continue
 		}
 		if err != nil {
@@ -544,7 +650,16 @@ func DeleteSessionMapping(workspaceRoot, sessionID string) error {
 		return err
 	}
 	defer release()
-	if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
+	if err := restoreSessionStore(workspaceRoot); err != nil {
+		return fmt.Errorf("deleting session mapping %s: %w", sessionID, err)
+	}
+	err = os.Remove(path)
+	if os.IsNotExist(err) {
+		// Not in this .niwa. With another one beside it, whether the mapping
+		// is gone isn't known.
+		err = config.ConfigAsideError(filepath.Join(workspaceRoot, StateDir))
+	}
+	if err != nil {
 		return fmt.Errorf("deleting session mapping %s: %w", sessionID, err)
 	}
 	return nil
