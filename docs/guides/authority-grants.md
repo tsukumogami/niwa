@@ -310,14 +310,18 @@ worker starts with (see [What the block says](#what-the-block-says)). After the
 launch it may read them once more, only to say whether the calling session can
 stop the new worker, since that needs the new session's own record. While a
 refresh replaces `.niwa`, the read waits up to a second for it. The instance
-the dispatch runs in is found from the same configuration folder.
+the dispatch runs in is found under the workspace root whose configuration the
+dispatch has already loaded, without reading that configuration again.
 
 A record can't be read when its file can't be opened or parsed. One with
 fields this niwa doesn't know, from a later version, is read as usual. An
 unreadable record matters only when it's the one the dispatch looks for, or
 when that one isn't found and the unreadable one may be it. What happens then
 depends on whose act the dispatch is (see [Who is
-calling](#who-is-calling)):
+calling](#who-is-calling)). Another session's damaged record is an exception
+for a chat with no caller key at the workspace root, a Codex chat among them:
+the dispatch goes on, and the chat counts as one a dispatch may have started
+when the [permission mode](dispatch-permission-mode.md) is settled. Otherwise:
 
 - An agent session's dispatch ends with an error that names the file, or the
   sessions folder when none of the records can be read. Nothing is created or

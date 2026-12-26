@@ -1068,12 +1068,21 @@ func (c callerSession) attended(stderr io.Writer, command, target, route string)
 	return c
 }
 
-// atRoot identifies the caller of niwa watch decide, whose check watch review
-// open and edit share, and of a dispatch niwa detected an agent session behind,
-// at the workspace root or inside an instance. It decides whether the caller is
-// held as an agent session (RootAgent): an agent variable or a caller key is
-// set, or, with neither, an ancestor process is an agent, its ancestors can't be
-// read, or it has no controlling terminal. The last is what an agent's child looks like once it
+// atRoot is atRootIn for niwa watch decide, whose check watch review open and
+// edit share. It reads the store at each lookup, and takes a record it can't
+// read as one that isn't there.
+func (c callerSession) atRoot(root string) callerSession {
+	c, _ = c.atRootIn(rootRecords(root))
+	return c
+}
+
+// atRootIn identifies the caller of niwa watch decide (atRoot), and of a
+// dispatch niwa detected an agent session behind, at the workspace root or
+// inside an instance. It looks the caller up in records, and its error is
+// theirs. It decides whether the caller is held as an agent session
+// (RootAgent): an agent variable or a caller key is set, or, with neither, an
+// ancestor process is an agent, its ancestors can't be read, or it has no
+// controlling terminal. The last is what an agent's child looks like once it
 // has left the agent's process tree and cleared its environment, and what
 // cron looks like too, so it fails closed. Such a caller is the session
 // whose dispatch-written mapping records its caller key's hash
@@ -1082,15 +1091,6 @@ func (c callerSession) attended(stderr io.Writer, command, target, route string)
 // A session dispatched before niwa minted caller keys carries none and its
 // mapping records no hash. It holds none like any other caller with no key,
 // and the reason says so, so the way out is clear.
-//
-// It takes a record it can't read as one that isn't there. A dispatch uses
-// atRootIn.
-func (c callerSession) atRoot(root string) callerSession {
-	c, _ = c.atRootIn(rootRecords(root))
-	return c
-}
-
-// atRootIn is atRoot looking the caller up in records, with their error.
 func (c callerSession) atRootIn(records callerRecords) (callerSession, error) {
 	c.rooted = true
 	c.RootAgent = c.Marker != "" || c.Key != ""
