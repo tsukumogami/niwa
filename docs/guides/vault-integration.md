@@ -619,6 +619,26 @@ no `.git/` is required.
   `[env.vars]` is allowed; that's exactly why the vars/secrets
   split exists.
 
+### When the marker can't be used
+
+The marker can be there and still not say where the config came from:
+niwa can't open it, it isn't valid TOML, it is past niwa's limits on
+size and nesting, or it names no owner or no repository. That doesn't
+count as a missing marker. If the config has plaintext values in
+`*.secrets` tables, the command stops, with or without git remotes. The
+message names the file, the reason and the keys, never a value. A config
+without plaintext values goes on.
+
+niwa can't repair the marker itself yet. To get going, move the values
+to `vault://` references. `niwa apply` and `niwa create` also take
+`--allow-plaintext-secrets` for one run, but they refresh the config
+first. When that refresh stops at the marker, the flag doesn't help.
+
+`niwa workspace retry` doesn't refresh the config and has no such flag.
+Move the values in the workspace's own `.niwa/workspace.toml`, then run
+the retry again. Make the same change in the config's source, because a
+later refresh replaces that file.
+
 ### `--allow-plaintext-secrets`
 
 A strictly one-shot escape hatch:
