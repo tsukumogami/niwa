@@ -121,6 +121,33 @@ func TestCleanupRule_DamagedStore(t *testing.T) {
 	}
 }
 
+// The command that made the instance in the same run still asks every other
+// check with a store it can't read, and with a store it can read it asks for
+// the sessions' facts as every caller does.
+func TestCleanupRule_JustCreatedStillAsksTheOtherChecks(t *testing.T) {
+	judge := func(f rbFixture) (bool, string) {
+		var out bytes.Buffer
+		kept := keptByRule(&out, f.root, rollbackUnit{InstancePath: f.inst, Liveness: removal.LivenessGone, JustCreated: true})
+		return kept, out.String()
+	}
+	t.Run("a file in the instance, the store can't be read", func(t *testing.T) {
+		f := newRBFixture(t)
+		breakSessionStore(t, f.root)
+		writeTestFile(t, filepath.Join(f.inst, "partial.txt"), "half an answer")
+		if kept, out := judge(f); !kept || !strings.Contains(out, "partial.txt") {
+			t.Errorf("kept = %v, want it kept for partial.txt:\n%s", kept, out)
+		}
+	})
+	t.Run("a session's wait, the store can be read", func(t *testing.T) {
+		f := newRBFixture(t)
+		f.mapDispatched(t, rbSessionA)
+		f.wait(t, rbSessionA, "needs a review")
+		if kept, out := judge(f); !kept || !strings.Contains(out, waitLine(rbSessionA, "needs a review")) {
+			t.Errorf("kept = %v, want it kept for the wait:\n%s", kept, out)
+		}
+	})
+}
+
 // holdSnapshotLock holds the snapshot lock of root's .niwa until the test ends.
 func holdSnapshotLock(t *testing.T, root string) {
 	t.Helper()
@@ -530,6 +557,25 @@ func TestWatchRollbackRule_KeepsForADispatchedSessionsWait(t *testing.T) {
 		if !strings.Contains(out, want) {
 			t.Errorf("the rollback's output does not say %q:\n%s", want, out)
 		}
+	}
+}
+
+// A failed stage's rollback keeps the instance when the session store can't be
+// read.
+func TestWatchRollbackRule_KeepsWithADamagedStore(t *testing.T) {
+	root, _, fakes := watchFactsEnv(t)
+	fetchPRHeadFunc = func(context.Context, string, string, string, string) error {
+		breakSessionStore(t, root)
+		return errors.New("boom")
+	}
+	client := newPullHeadServer(t)
+	cmd, stdout, stderr := newWatchCharCmd()
+	if err := stageReview(cmd, root, root, "", client, watchCharPR, reviewPlan{}); err == nil {
+		t.Fatal("stageReview succeeded, want the fetch error")
+	}
+	assertInstanceListed(t, root, fakes.provisioned.path)
+	if out := stdout.String() + stderr.String(); !strings.Contains(out, "its sessions' facts could not be read") {
+		t.Errorf("the rollback's output doesn't say why it kept the instance:\n%s", out)
 	}
 }
 

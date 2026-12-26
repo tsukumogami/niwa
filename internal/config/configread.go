@@ -132,8 +132,10 @@ func AtPath(err error, path string) error {
 var ErrLinkNotFollowed = errors.New("it goes through a link niwa doesn't follow: replace the link with a copy of what it points to, then run the command again (niwa follows no link that is absolute or leads out of the workspace's configuration folder)")
 
 // StoreUnread reports whether err, from reading a folder of records in the
-// config directory or one of its records, leaves open which records there are.
-// It is false for one record that is missing or damaged.
+// config directory or one of its records, is about a directory that is missing
+// or being replaced, or about a link niwa doesn't follow. It is false for every
+// other error: one record that is missing or damaged, and a folder of records
+// that is there and can't be read, as with a file in its place.
 func StoreUnread(err error) bool {
 	return ConfigDirUnread(err) || errors.Is(err, ErrLinkNotFollowed)
 }

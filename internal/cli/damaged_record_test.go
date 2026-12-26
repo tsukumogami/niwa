@@ -469,6 +469,13 @@ func TestLinkedRecord_ForcedResetRefusesForEveryInstance(t *testing.T) {
 	f := newResetStop(t)
 	mapNamedSession(t, f.root, otherMappedID, filepath.Join(f.root, "free"), "two")
 	linkedRecord(t, f.root, ownerSID)
+	refresh := reconcileConfigFunc
+	t.Cleanup(func() { reconcileConfigFunc = refresh })
+	refreshes := 0
+	reconcileConfigFunc = func(_ context.Context, _ string, _ workspace.FetchClient, _ *workspace.Reporter, current *config.ParseResult) (*config.ParseResult, error) {
+		refreshes++
+		return current, nil
+	}
 	for _, name := range []string{"held", "free"} {
 		err, stderr := runResetCheckNamed(t, name)
 		if err == nil || errors.Is(err, errResetSeam) {
@@ -481,6 +488,9 @@ func TestLinkedRecord_ForcedResetRefusesForEveryInstance(t *testing.T) {
 		}
 	}
 	assertInstancesExist(t, f.root, "held", "free")
+	if refreshes != 0 {
+		t.Errorf("the config was refreshed %d times, want the refusal before any refresh", refreshes)
+	}
 	if len(f.log) != 0 {
 		t.Errorf("the refused resets ran %q", f.log)
 	}
