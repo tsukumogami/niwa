@@ -372,6 +372,10 @@ func TestOwnWakesOfANotedWorkerAreUnchanged(t *testing.T) {
 		{kind: retaskCallerWatch, view: func(_ *testing.T, rf *retaskFixture) workerView { return ledgerWatchView(rf) }},
 		{kind: retaskCallerObserve, view: observeView},
 		{kind: retaskCallerWake, view: observeView},
+		{kind: retaskCallerAuthorityChange, view: func(t *testing.T, rf *retaskFixture) workerView {
+			writeChangedRecord(t, rf)
+			return observeView(t, rf)
+		}},
 	} {
 		t.Run(c.kind, func(t *testing.T) {
 			rf, dir := newNotedFixture(t)
@@ -434,10 +438,23 @@ func TestOnlyTheCommandWakesALeftoverWorker(t *testing.T) {
 
 // TestPendingNoticeNamesInterruptOnlyWithAProcess: the line niwa authority
 // change ends on takes from the refused wake whether there is a turn to stop.
+// Without one it names what does wake the worker: niwa retask alone when only
+// helpers are left, and niwa stop first for any other count.
 func TestPendingNoticeNamesInterruptOnlyWithAProcess(t *testing.T) {
-	for _, live := range []bool{false, true} {
-		t.Run(fmt.Sprintf("process %v", live), func(t *testing.T) {
+	for _, c := range []struct {
+		name        string
+		live, shell bool
+	}{
+		{name: "process false"},
+		{name: "process false, a shell counted", shell: true},
+		{name: "process true", live: true},
+	} {
+		live := c.live
+		t.Run(c.name, func(t *testing.T) {
 			rf, _ := newLeftoverFixture(t)
+			if c.shell {
+				rf.setJobFields(t, map[string]any{"inFlight": map[string]any{"tasks": 1, "queued": 0, "kinds": []string{"local_bash"}}})
+			}
 			if live {
 				if err := rf.stub.SetAlive(retaskTestShort, true, "idle"); err != nil {
 					t.Fatal(err)
@@ -455,11 +472,12 @@ func TestPendingNoticeNamesInterruptOnlyWithAProcess(t *testing.T) {
 			if got := strings.Contains(line, "--interrupt"); got != live {
 				t.Errorf("names --interrupt: %v, want %v: %s", got, live, line)
 			}
-			if got := strings.Contains(line, "run niwa retask "+resumeTestSessionID); got == live {
-				t.Errorf("names the retask that wakes it: %v, want %v: %s", got, !live, line)
+			alone, first := "run niwa retask "+resumeTestSessionID, "run niwa stop "+resumeTestSessionID+", then niwa retask "+resumeTestSessionID
+			if got, want := strings.Contains(line, alone), !live && !c.shell; got != want {
+				t.Errorf("names niwa retask alone: %v, want %v: %s", got, want, line)
 			}
-			if strings.Contains(line, "niwa stop") {
-				t.Errorf("names niwa stop for a worker niwa retask alone wakes: %s", line)
+			if got := strings.Contains(line, first); got != c.shell {
+				t.Errorf("names niwa stop, then niwa retask: %v, want %v: %s", got, c.shell, line)
 			}
 			rf.assertNoAction(t)
 		})

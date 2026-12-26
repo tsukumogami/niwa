@@ -4274,9 +4274,10 @@ a background shell the session left running. `--interrupt` doesn't help, since
 there is no process to interrupt: it is refused as `state-unknown`.
 
 As with a `failed` job state, only a `niwa retask` somebody runs wakes such a
-worker. The wakes niwa makes by itself and a follow-up to a review refuse it as
-they do any busy worker. The error of a wake niwa makes by itself says that
-`niwa retask` wakes it.
+worker. The wakes niwa makes by itself run with nobody looking at the worker, so
+they take the count as it stands and refuse it as they do any busy worker. A
+follow-up to a review refuses it too. When `niwa authority change` can't tell such
+a worker of its change, its error names the `niwa retask` that wakes it.
 
 #### A worker waiting on a person
 
