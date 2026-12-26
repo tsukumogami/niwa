@@ -441,6 +441,40 @@ func TestACompactionSummaryDoesntLiftAStop(t *testing.T) {
 	}
 }
 
+// The same holds for a session that went on under a new id: the stop note is
+// under the first, and a summary under the second, its opening line too, lifts
+// nothing. A person's turn there does.
+func TestACompactionSummaryUnderANewIDDoesntLiftAStop(t *testing.T) {
+	now := time.Now().UTC()
+	at := now.Add(-time.Minute)
+	summary := compactSummary(at.Add(10 * time.Second))
+	for name, body := range map[string]string{
+		"it opens the transcript": summary,
+		"a short transcript":      labelledTurn(at.Add(-time.Hour), "human") + summary,
+		"a long transcript":       fillerAt(int(activity.MaxRead)+1000, at.Add(-time.Hour)) + summary,
+	} {
+		t.Run(name, func(t *testing.T) {
+			rf := newRetaskFixture(t, resumedRetaskSetup(t))
+			rf.writeStopNote(t, workspace.StopNote{SessionID: resumeTestSessionID, PriorClass: stopPriorIdle, By: workspace.StopNoteByNiwaStop, WrittenAt: at})
+			writeTestFile(t, sessionattach.TranscriptPath(rf.home, rf.instancePath(), resumeTestSessionID), labelledTurn(at.Add(-3*time.Hour), "human"))
+			p := sessionattach.TranscriptPath(rf.home, rf.instancePath(), retaskResumedSID)
+			writeTestFile(t, p, body)
+			markers := map[string]observe.Marker{"both ids": continuedMarker(rf), "the first id": unstickMarker(rf)}
+			for named, m := range markers {
+				if got := observerStopStanding(m, now); got != observe.WhyStoppedOnPurpose {
+					t.Errorf("a summary alone, the marker naming %s: %q, want %s", named, got, observe.WhyStoppedOnPurpose)
+				}
+			}
+			appendFile(t, p, labelledTurn(at.Add(20*time.Second), "human"))
+			for named, m := range markers {
+				if got := observerStopStanding(m, now); got != "" {
+					t.Errorf("with a person's turn after it, the marker naming %s: %q, want the stop lifted", named, got)
+				}
+			}
+		})
+	}
+}
+
 // niwa watch defers a continuation of a review somebody stopped and opened
 // again without a turn. A note there before the core runs stops nothing; one
 // that lands during the head fetch, which follows the core's own stop, still

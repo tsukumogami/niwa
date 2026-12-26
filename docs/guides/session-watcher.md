@@ -886,9 +886,13 @@ The wait has two limits of its own. Each return to the id niwa's records name
 starts the 30 minutes again, so a session whose id keeps switching, and that
 returns to it at least every half hour, isn't acted on. And when the clock is
 set back after the time was written, the wait ends later by as much as the clock
-was set back. An owed wake has one more: when niwa reads the wrong running id for
-longer than the 30 minutes, the wake can be dropped although nothing happened in
-the session.
+was set back.
+
+An owed wake has a limit too. When niwa reads the wrong running id, and the
+transcript under that id doesn't end on the turn the stop recorded, the wake is
+dropped although nothing happened in the session. Where the 30 minutes run, the
+wrong read has to last longer than they do. A session's first move starts no such
+wait, so there the next try to send the wake is enough.
 
 **Acting on a continued session.** An armed host stops and wakes a continued
 session as any other. It finds the session's launch record, hold and mode under
@@ -899,8 +903,10 @@ running id or niwa can't tell, nothing is stopped, and the line is `cant-tell`
 with `state-unknown`, `invalid-record` or `no-authority`, for the check that
 noticed first. A session with one id is checked the same way: when its job entry
 can't be read, or names a new id niwa can't tie to it, nothing is stopped. When
-the tie breaks after the stop, the session stays stopped and its wake is owed: a
-later pass sends it if the ids tie again within a day. On a host that sets
+the tie breaks after the stop, the session stays stopped and its wake is owed. A
+later pass sends it if the ids tie again within a day and the transcript still
+ends on the turn the stop recorded; otherwise the wake is dropped as
+`wake-stale`. On a host that sets
 `CLAUDE_CONFIG_DIR` to another folder, a continued session is never acted on,
 since the tie also has to be found under the account's home.
 

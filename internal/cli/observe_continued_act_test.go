@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tsukumogami/niwa/internal/activity"
 	"github.com/tsukumogami/niwa/internal/authority"
 	"github.com/tsukumogami/niwa/internal/cli/sessionattach"
 	"github.com/tsukumogami/niwa/internal/config"
@@ -467,5 +468,34 @@ func TestAStopThatMovesAnUndatedEntrysTime(t *testing.T) {
 				t.Errorf("%d stops and %d wakes, want one of each", stops, wakes)
 			}
 		})
+	}
+}
+
+// TestAnActOnAContinuedSessionWithALongTranscript stops and wakes a session
+// whose transcript under either id is longer than niwa reads, once nobody can
+// have typed there for 30 minutes, and leaves it alone before that.
+func TestAnActOnAContinuedSessionWithALongTranscript(t *testing.T) {
+	for which, id := range map[string]string{"the first": resumeTestSessionID, "the second": retaskResumedSID} {
+		for name, tc := range map[string]struct {
+			age  time.Duration
+			want string
+			acts int
+		}{
+			"two hours old":  {2 * time.Hour, observe.OutcomeDelivered, 1},
+			"20 minutes old": {20 * time.Minute, string(observe.WhyActivityUnreadable), 0},
+		} {
+			t.Run(which+", "+name, func(t *testing.T) {
+				rf := continuedAct(t)
+				at := time.Now().Add(-tc.age)
+				rf.writeTranscriptOf(t, id, fillerAt(int(activity.MaxRead)+1000, at)+callAt("turn-2", at, "Bash"))
+				res := observerUnstick(context.Background(), continuedMarker(rf), promptRequest())
+				if res.State != tc.want || res.Stopped != (tc.acts == 1) || res.Sent != (tc.acts == 1) {
+					t.Errorf("result = %+v, want %s", res, tc.want)
+				}
+				if stops, rms, wakes := actionCount(rf.stubCalls(t)); stops != tc.acts || rms != 0 || wakes != tc.acts {
+					t.Errorf("%d stops, %d removals and %d wakes, want %d stops and wakes", stops, rms, wakes, tc.acts)
+				}
+			})
+		}
 	}
 }

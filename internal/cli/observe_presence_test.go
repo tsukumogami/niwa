@@ -11,6 +11,7 @@ import (
 
 	"github.com/tsukumogami/niwa/internal/activity"
 	"github.com/tsukumogami/niwa/internal/cli/sessionattach"
+	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/observe"
 	"github.com/tsukumogami/niwa/internal/observe/runner"
@@ -319,6 +320,48 @@ func TestAnEntryNiwaCantPlaceCountsUnderEitherID(t *testing.T) {
 			for place, facts := range presenceReads(continuedMarker(rf), now) {
 				if got := facts.LastUnattributedActivity; !got.OK || !got.Value.Equal(tc.want) {
 					t.Errorf("%s: unattributed = %+v, want %v", place, got, tc.want)
+				}
+			}
+		})
+	}
+}
+
+// Under two ids each transcript is judged by its own first lines, so one longer
+// than the read settles only once it is old enough, whichever id it is under,
+// and never hides a person's turn in the other.
+func TestALongTranscriptUnderEitherID(t *testing.T) {
+	now := time.Now().UTC().Truncate(time.Second)
+	ago := func(d time.Duration) time.Time { return now.Add(-d) }
+	prompt := labelledTurn(ago(5*time.Hour), "human")
+	long := func(d time.Duration) string { return fillerAt(int(activity.MaxRead)+1000, ago(d)) }
+	short := transcriptReply(ago(2 * time.Hour))
+	typed := labelledTurn(ago(10*time.Minute), "human")
+	for name, tc := range map[string]struct {
+		first, second string
+		want          observe.DecisionReason
+	}{
+		"the first, two hours old":                    {prompt + long(2*time.Hour), short, ""},
+		"the first, 20 minutes old":                   {prompt + long(20*time.Minute), short, observe.WhyActivityUnreadable},
+		"the second, two hours old":                   {prompt, long(2 * time.Hour), ""},
+		"the second, 20 minutes old":                  {prompt, long(20 * time.Minute), observe.WhyActivityUnreadable},
+		"both, two hours old":                         {prompt + long(2*time.Hour), long(2 * time.Hour), ""},
+		"both, the first 20 minutes old":              {prompt + long(20*time.Minute), long(2 * time.Hour), observe.WhyActivityUnreadable},
+		"the first, and a person under the second":    {prompt + long(2*time.Hour), typed, observe.WhyPersonActive},
+		"the second, and a person under the first":    {prompt + typed, long(2 * time.Hour), observe.WhyPersonActive},
+		"the first, and a person after its long part": {prompt + long(2*time.Hour) + typed, short, observe.WhyPersonActive},
+	} {
+		t.Run(name, func(t *testing.T) {
+			resumed := resumedRetaskSetup(t)
+			rf := newRetaskFixture(t, func(rf *retaskFixture, s *retaskSetup) {
+				resumed(rf, s)
+				withRecordedMode(t, config.DispatchModeAuto)(rf, s)
+			})
+			for id, body := range map[string]string{resumeTestSessionID: tc.first, retaskResumedSID: tc.second} {
+				writeTestFile(t, sessionattach.TranscriptPath(rf.home, rf.instancePath(), id), body)
+			}
+			for place, facts := range presenceReads(continuedMarker(rf), now) {
+				if got := refusedFor(t, facts, now); got != tc.want {
+					t.Errorf("%s: refused for %q, want %q", place, got, tc.want)
 				}
 			}
 		})
