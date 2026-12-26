@@ -12,7 +12,7 @@ import (
 const madeUpLogin = "made-up-login"
 
 func (f fixture) checkStoredLogins() error {
-	return CheckStoredLogins(context.Background(), f.instance, f.home, os.Getenv("PATH"))
+	return CheckStoredLogins(context.Background(), f.instance, "", f.home, os.Getenv("PATH"))
 }
 
 // refusedFor checks that err names every part and holds no login.
@@ -154,6 +154,98 @@ func TestCheckStoredLogins_OrdinaryClonePasses(t *testing.T) {
 	}
 }
 
+// In a review's clone a directory that only looks like a git directory is left
+// out, and everything named .git is judged. Outside it both are.
+func TestCheckStoredLogins_ReviewClone(t *testing.T) {
+	const (
+		pair   = "https://user:" + madeUpLogin + "@host.example/"
+		broken = "[remote " + madeUpLogin
+	)
+	login := "[remote \"origin\"]\n\turl = " + pair + "\n"
+	// fixtureAt writes the files of a bare repository to dir.
+	fixtureAt := func(t *testing.T, dir, config string) {
+		t.Helper()
+		for name, text := range map[string]string{"HEAD": "ref: refs/heads/main\n", "config": config, "objects/keep": "", "refs/keep": ""} {
+			if err := os.MkdirAll(filepath.Dir(filepath.Join(dir, name)), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(dir, name), []byte(text), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	for name, c := range map[string]struct {
+		store func(t *testing.T, f fixture, clone string)
+		repo  string // what the refusal names, "" for none
+	}{
+		"a fixture with a login": {func(t *testing.T, f fixture, clone string) {
+			fixtureAt(t, filepath.Join(clone, "testdata", "bare"), login)
+		}, ""},
+		"a fixture git can't read": {func(t *testing.T, f fixture, clone string) {
+			fixtureAt(t, filepath.Join(clone, "testdata", "bare"), broken)
+		}, ""},
+		"a fixture at the top": {func(t *testing.T, f fixture, clone string) {
+			fixtureAt(t, clone, login)
+		}, ""},
+		"the clone's own .git beside a fixture at the top": {func(t *testing.T, f fixture, clone string) {
+			fixtureAt(t, clone, "")
+			gitRun(t, clone, "config", "remote.origin.url", pair)
+		}, "pr-clone "},
+		"a submodule's store": {func(t *testing.T, f fixture, clone string) {
+			module := filepath.Join(clone, ".git", "modules", "lib")
+			gitRun(t, f.instance, "init", "-q", "--bare", module)
+			gitRun(t, module, "config", "remote.origin.url", pair)
+		}, "pr-clone/.git/modules/lib "},
+		"a linked worktree": {func(t *testing.T, f fixture, clone string) {
+			tree := filepath.Join(f.instance, "tree")
+			gitRun(t, clone, "commit", "-q", "--allow-empty", "-m", "one")
+			gitRun(t, clone, "worktree", "add", "-q", tree)
+			gitRun(t, clone, "config", "extensions.worktreeConfig", "true")
+			gitRun(t, tree, "config", "--worktree", "http.extraHeader", "X-Key: "+madeUpLogin)
+		}, "tree "},
+		"a second clone, its .git a folder": {func(t *testing.T, f fixture, clone string) {
+			second := filepath.Join(clone, "a", "b", "second")
+			gitRun(t, f.instance, "init", "-q", second)
+			gitRun(t, second, "config", "remote.origin.url", pair)
+		}, "pr-clone/a/b/second "},
+		"a second clone, its .git a file": {func(t *testing.T, f fixture, clone string) {
+			second := filepath.Join(clone, "a", "b", "second")
+			gitRun(t, f.instance, "init", "-q", "--separate-git-dir", filepath.Join(clone, "store"), second)
+			gitRun(t, second, "config", "remote.origin.url", pair)
+		}, "pr-clone/a/b/second "},
+		"a second clone inside a fixture": {func(t *testing.T, f fixture, clone string) {
+			bare := filepath.Join(clone, "testdata", "bare")
+			fixtureAt(t, bare, "")
+			second := filepath.Join(bare, "second")
+			gitRun(t, f.instance, "init", "-q", second)
+			gitRun(t, second, "config", "remote.origin.url", pair)
+		}, "pr-clone/testdata/bare/second "},
+		"a fixture in another repository": {func(t *testing.T, f fixture, clone string) {
+			fixtureAt(t, filepath.Join(f.clone, "testdata", "bare"), login)
+		}, "tools/app/testdata/bare "},
+		"a fixture beside the clone": {func(t *testing.T, f fixture, clone string) {
+			fixtureAt(t, clone+"-2", login)
+		}, "pr-clone-2 "},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t)
+			clone := filepath.Join(f.instance, "pr-clone")
+			gitRun(t, f.instance, "init", "-q", clone)
+			c.store(t, f, clone)
+			err := CheckStoredLogins(context.Background(), f.instance, "pr-clone", f.home, os.Getenv("PATH"))
+			if c.repo != "" {
+				refusedFor(t, err, c.repo)
+				return
+			}
+			if err != nil {
+				t.Errorf("refused: %v", err)
+			}
+			// The same files are judged where the instance holds no review.
+			refusedFor(t, f.checkStoredLogins(), "pr-clone")
+		})
+	}
+}
+
 // What can't be read is refused, without the text of the file.
 func TestCheckStoredLogins_Unreadable(t *testing.T) {
 	t.Run("a configuration git can't read", func(t *testing.T) {
@@ -175,6 +267,6 @@ func TestCheckStoredLogins_Unreadable(t *testing.T) {
 	})
 	t.Run("no git", func(t *testing.T) {
 		f := newFixture(t)
-		refusedFor(t, CheckStoredLogins(context.Background(), f.instance, f.home, t.TempDir()), "can't be read")
+		refusedFor(t, CheckStoredLogins(context.Background(), f.instance, "", f.home, t.TempDir()), "can't be read")
 	})
 }

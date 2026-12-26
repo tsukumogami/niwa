@@ -227,6 +227,10 @@ type walker struct {
 	f        *found
 	instance string
 	cloneURL func(string) (string, bool)
+	// namedOnly, when set, is a directory in which only an entry named .git
+	// makes a repository: one with a git directory's structure is walked like
+	// any other directory.
+	namedOnly string
 	// sightings are the .git files the walk read, resolved later.
 	sightings []sighting
 }
@@ -247,9 +251,15 @@ type sighting struct {
 // a git directory; under each it looks for submodule stores in modules/ at
 // any depth and worktree admin directories in worktrees/. It enters build
 // trees like any other directory, so a repository inside one is found.
-func walkUnit(ctx context.Context, u Unit, p Policy) found {
+func walkUnit(ctx context.Context, u Unit, p Policy) found { return walkUnitNamedOnly(ctx, u, p, "") }
+
+// walkUnitNamedOnly is walkUnit, but in the directory namedOnly, itself
+// included, a git directory recognized only by its structure is no repository:
+// it is entered, so an entry named .git at any depth is still found. An empty
+// namedOnly is walkUnit.
+func walkUnitNamedOnly(ctx context.Context, u Unit, p Policy, namedOnly string) found {
 	f := found{skip: map[string]bool{}}
-	w := &walker{ctx: ctx, f: &f, instance: u.InstancePath, cloneURL: p.CloneURL}
+	w := &walker{ctx: ctx, f: &f, instance: u.InstancePath, cloneURL: p.CloneURL, namedOnly: namedOnly}
 	f.roots = append(f.roots, root{given: filepath.Clean(u.InstancePath), real: canonical(u.InstancePath)})
 	if u.JobDir != "" {
 		f.roots = append(f.roots, root{given: filepath.Clean(u.JobDir), real: canonical(u.JobDir), prefix: jobPrefix})
@@ -348,6 +358,8 @@ func (w *walker) walkRoot(rootDir string, dev uint64) {
 			case kind == gitEntryExact:
 				w.addGitDir(path, filepath.Dir(path), info, false)
 				return filepath.SkipDir
+			case w.namedOnly != "" && within(path, w.namedOnly):
+				return nil
 			case isGitDir(path):
 				w.addGitDir(path, "", info, true)
 				return filepath.SkipDir

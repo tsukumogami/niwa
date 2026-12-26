@@ -89,6 +89,31 @@ func TestRunWatchOnce_StopsAtAStoredLogin(t *testing.T) {
 	}
 }
 
+// Among a pull request's files, a folder that only looks like a git directory
+// is left out of the check, so its reviews are staged as usual.
+func TestRunWatchOnce_StagesAReviewWithABareFixture(t *testing.T) {
+	for name, config := range map[string]string{
+		"a login":    "[remote \"origin\"]\n\turl = https://user:" + madeUpStoredLogin + "@host.example/\n",
+		"unreadable": "[remote\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newCapPassEnv(t, 2, "")
+			fetchPRHeadFunc = func(_ context.Context, _, _, checkoutDir, _ string) error { // installWatchCharFakes restores the original
+				fakePRClone(t, checkoutDir)
+				bare := filepath.Join(checkoutDir, "testdata", "bare")
+				for file, text := range map[string]string{"HEAD": "ref: refs/heads/main\n", "config": config, "objects/.gitkeep": "", "refs/.gitkeep": ""} {
+					writeTestFile(t, filepath.Join(bare, file), text)
+				}
+				return nil
+			}
+			e.pass(t)
+			if got := e.stagedNumbers(t); !slices.Equal(got, []int{1, 2}) {
+				t.Errorf("staged %v, want both reviews", got)
+			}
+		})
+	}
+}
+
 // Staged documents still get their turn after a review is refused for a stored
 // login.
 func TestDocumentPass_StoredLoginLeavesDocuments(t *testing.T) {

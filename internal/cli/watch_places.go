@@ -19,6 +19,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/watch"
+	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
 // checkInstanceForSession refuses to start, wake or open a session in an instance
@@ -32,7 +33,13 @@ func checkInstanceForSession(ctx context.Context, instancePath string) error {
 	if err != nil {
 		return fmt.Errorf("finding the home directory to check for stored logins: %w", err)
 	}
-	return removal.CheckStoredLogins(ctx, instancePath, home, os.Getenv("PATH"))
+	// Only niwa's own record of the instance says that it holds a pull
+	// request's clone; a directory of that name elsewhere is like any other.
+	clone := ""
+	if workspace.IsReviewInstance(instancePath) {
+		clone = watch.DefaultCloneRelDir
+	}
+	return removal.CheckStoredLogins(ctx, instancePath, clone, home, os.Getenv("PATH"))
 }
 
 // newSessionPlaces lists what the session about to be staged at instancePath

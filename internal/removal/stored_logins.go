@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"time"
@@ -30,13 +31,22 @@ var (
 // worktree or a submodule, included files too, but not the person's own global
 // configuration or the host's. What can't be read is refused as well. The error names the
 // repository and the key, never a value, and a login in the key is cut out.
-func CheckStoredLogins(ctx context.Context, instance, home, pathEnv string) error {
+//
+// reviewClone is the pull request's clone in a review instance, relative to the
+// instance, or "" in any other. Among its files, a directory that only has the
+// structure of a git directory is left out; anything named .git is judged there
+// too, at any depth, with its submodules and linked worktrees.
+func CheckStoredLogins(ctx context.Context, instance, reviewClone, home, pathEnv string) error {
 	ctx, cancel := context.WithTimeout(ctx, storedLoginsTimeout)
 	defer cancel()
 	root := canonical(instance)
 	dirs := filterPATH(pathEnv, root)
 	e := &Env{Root: root, Home: home, PATH: strings.Join(dirs, ":"), Git: lookIn(dirs, "git", root)}
-	f := walkUnit(ctx, Unit{InstancePath: instance}, Policy{})
+	namedOnly := ""
+	if reviewClone != "" {
+		namedOnly = filepath.Join(instance, reviewClone)
+	}
+	f := walkUnitNamedOnly(ctx, Unit{InstancePath: instance}, Policy{}, namedOnly)
 	if unread := append(f.keeps, f.errs...); len(unread) > 0 {
 		return fmt.Errorf("%w: a git configuration can't be read (%s). The configuration itself may be fine: a worktree or git directory outside the instance, one on another filesystem or a folder niwa can't open gives this too. Put right or remove what is named, and take it out of your workspace configuration or setup script if it comes from there", ErrStoredLogin, scrub.ScrubEvidence(unread[0].Evidence, 300))
 	}
