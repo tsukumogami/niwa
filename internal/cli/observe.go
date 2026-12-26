@@ -645,7 +645,10 @@ func observedFacts(c sessionlist.Candidate, m observe.Marker, now time.Time) obs
 // While such an entry holds the session, and only then, a person's activity
 // that is unknown only because the read didn't reach far enough back reads as
 // none: whatever lies there, the session is held, and the entry says until
-// when. An activity unknown for any other reason stays unreadable.
+// when. One unknown for any other reason stays unreadable, and the line names
+// it. An unattributed activity gives way to the entry whatever made it unknown:
+// the entry holds the session by itself, and once it is past the window the
+// activity reads as unknown again.
 func countPossible(f observe.SessionFacts, person activity.Activity, now time.Time) observe.SessionFacts {
 	at := person.MaybeAt
 	if at.IsZero() || now.Sub(at) >= observe.PersonWindow {

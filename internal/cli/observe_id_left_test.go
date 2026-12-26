@@ -107,6 +107,11 @@ func TestAPersonUnderAnIDTheSessionLeft(t *testing.T) {
 		t.Errorf("an owed wake: %+v, want unattributed-active and nothing sent", res)
 	}
 	m.IDLeftAt = time.Now().Add(-observe.PersonWindow)
+	ranOn := owed
+	ranOn.TurnID = "typed"
+	if res := observerUnstick(context.Background(), m, ranOn); res.State != string(observe.WhyWakeStale) || res.Sent {
+		t.Errorf("an owed wake, stopped on the second id's last turn: %+v, want wake-stale and nothing sent", res)
+	}
 	if res := observerUnstick(context.Background(), m, owed); res.State != observe.OutcomeDelivered || !res.Sent {
 		t.Errorf("an owed wake, 30 minutes later: %+v, want delivered", res)
 	}

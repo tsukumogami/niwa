@@ -869,8 +869,11 @@ there right before. So the marker keeps when the watcher noticed that, or when
 the resume ran (`id_left_at`), and that time counts as an [entry niwa can't
 count](#uncountable-entries): for 30 minutes from then the watcher neither stops
 nor wakes the session, and the line reads `unattributed-active`. A wake the
-session is owed waits that long and is then sent once. A session's first move
-under the runner starts no such wait, since both its transcripts are read.
+session is owed waits that long too. It is then sent once if the transcript
+under the new id ends on the turn the stop recorded. Otherwise niwa takes it
+that the session ran in between: the wake is dropped as `wake-stale`, and the
+session stays stopped for a person. A session's first move under the runner
+starts no such wait, since both its transcripts are read.
 
 Three cases aren't covered. The wake pass (`niwa wake run`) doesn't read this
 time. When a session changes its id twice before a pass sees the first change,
@@ -883,7 +886,9 @@ The wait has two limits of its own. Each return to the id niwa's records name
 starts the 30 minutes again, so a session whose id keeps switching, and that
 returns to it at least every half hour, isn't acted on. And when the clock is
 set back after the time was written, the wait ends later by as much as the clock
-was set back.
+was set back. An owed wake has one more: when niwa reads the wrong running id for
+longer than the 30 minutes, the wake can be dropped although nothing happened in
+the session.
 
 **Acting on a continued session.** An armed host stops and wakes a continued
 session as any other. It finds the session's launch record, hold and mode under
