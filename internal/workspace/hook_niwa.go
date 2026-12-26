@@ -82,20 +82,6 @@ func hookNiwaPlace(instanceRoot string) (root, name string) {
 	return filepath.Dir(path), filepath.Base(path)
 }
 
-// preparedRoot is instanceRoot as a prepared instance's state spells it, and
-// unchanged when link, what hookNiwaToKeep gave, says no program prepared it.
-// An apply removes a file the last one recorded and this one didn't write, by
-// the text of its path, so an apply that came through a symlink would remove
-// the settings it has just written. That's niwa#1936, which every other instance
-// still has: whoever fixes it should put the fix in place of this narrow guard,
-// not keep both.
-func preparedRoot(instanceRoot, link string) string {
-	if link == "" {
-		return instanceRoot
-	}
-	return filepath.Join(hookNiwaPlace(instanceRoot))
-}
-
 // PreparedHookNiwa returns the link the hooks of the instance at instanceRoot
 // run niwa by, when a program prepared the instance, and "" when none did or
 // the folder is an earlier instance's of the same name. An error means a folder

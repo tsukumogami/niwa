@@ -958,11 +958,8 @@ That never changes, so an update that moves the named niwa doesn't end the sessi
 
 *Limits of the trial with a symlinked root.* `niwa resume` and `niwa retask` take a held
 session only from the workspace's real path. When the shell reached the root through a
-symlink, they refuse. `niwa apply` through a symlinked path deletes files it has just
-written, which is niwa#1936 and is still open for every instance a program didn't
-prepare. The trial has a narrow guard for prepared instances only, since such an apply
-would take a held session's hooks. The fix for niwa#1936 should replace that guard, not
-stand beside it.
+symlink, they refuse. `niwa apply` through a symlinked path keeps a held session's
+hooks: niwa#1936, which had such an apply delete files it had just written, is fixed.
 
 niwa's gate protects the file `NIWA_BIN` names from being written, and what that
 resolves to, so it covers both the link and the file it leads to with no change. A niwa

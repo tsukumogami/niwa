@@ -273,10 +273,8 @@ func instanceFiles(t *testing.T, dir string) map[string]string {
 	return found
 }
 
-// In an instance no program prepared, an apply that came through a link removes
-// the files the last one recorded by their real paths, the ones it has just
-// written among them. That's niwa#1936, which is open, and nothing made for
-// prepared instances changes it. This test is meant to change with its fix.
+// An apply that comes through a link keeps every file of an instance no program
+// prepared too, the ones the last apply recorded by their real paths among them.
 func TestAnApplyThroughALinkInAnOrdinaryInstance(t *testing.T) {
 	w := launchHere(t, recordedKind{name: "skips"})
 	w.quiet(t, "dispatch", "--detach", "--name", "beside", "a task")
@@ -284,30 +282,39 @@ func TestAnApplyThroughALinkInAnOrdinaryInstance(t *testing.T) {
 	w.at(dir)
 	w.quiet(t, "apply")
 	before := instanceFiles(t, dir)
-	w.at(filepath.Join(w.throughALink(t), filepath.Base(dir)))
+	for _, name := range []string{
+		".claude/settings.json", "workspace-context.md", "all/app/.claude/settings.local.json",
+	} {
+		if _, ok := before[name]; !ok {
+			t.Errorf("an apply at the folder itself left no %s", name)
+		}
+	}
+	through := w.throughALink(t)
+	w.at(filepath.Join(through, filepath.Base(dir)))
 	w.quiet(t, "apply")
 	after := instanceFiles(t, dir)
 
-	want := maps.Clone(before)
-	for _, name := range []string{
-		".claude/rules/workspace-imports.md", ".claude/settings.json", ".mcp.json", "AGENTS.md", "workspace-context.md",
-		"all/app/.claude/settings.local.json", "all/app/.codex/config.toml",
-		"all/market/.claude/settings.local.json", "all/market/.codex/config.toml",
-	} {
-		if _, ok := want[name]; !ok {
-			t.Errorf("an apply at the folder itself left no %s", name)
-		}
-		delete(want, name)
-	}
-	// The state has the time of the apply and the paths as the link spells them.
+	// The state has the time of the apply too.
 	state := filepath.Join(".niwa", "instance.json")
 	if after[state] == before[state] {
 		t.Error("the apply through the link recorded nothing")
 	}
-	want[state] = after[state]
-	if !maps.Equal(want, after) {
-		t.Errorf("after an apply through the link the files are\n%q\nwant\n%q",
-			slices.Sorted(maps.Keys(after)), slices.Sorted(maps.Keys(want)))
+	delete(before, state)
+	delete(after, state)
+	for name, was := range before {
+		now, ok := after[name]
+		if !ok {
+			t.Errorf("the apply through the link deleted %s", name)
+			continue
+		}
+		// A file that names the workspace has its path as the link spells it.
+		if now = strings.ReplaceAll(now, through, w.root); now != was {
+			t.Errorf("the apply through the link left %s as\n%s\nwant\n%s", name, now, was)
+		}
+		delete(after, name)
+	}
+	if len(after) > 0 {
+		t.Errorf("the apply through the link added %q", slices.Sorted(maps.Keys(after)))
 	}
 }
 

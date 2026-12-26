@@ -1057,7 +1057,6 @@ func (a *Applier) Apply(ctx context.Context, cfg *config.WorkspaceConfig, config
 	if err != nil {
 		return err
 	}
-	instanceRoot = preparedRoot(instanceRoot, hookNiwa)
 
 	// Snapshot path (PRD R10-R13, R28). When the config dir holds a
 	// provenance marker, refresh via the drift-check + tarball pipeline
