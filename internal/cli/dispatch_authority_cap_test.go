@@ -44,7 +44,7 @@ func TestDispatcherCap(t *testing.T) {
 	created := w.instance(t, "ws-created")
 
 	newer := w.instance(t, "ws-newer")
-	writeRawRecord(t, newer, `{"schema": "niwa.authority.record/v2", "dispatch_id": "`+showDispatchB+`"}`)
+	writeRawRecord(t, newer, `{"schema": "niwa.authority.record/v2", "dispatch_id": "`+parentDispatchID+`"}`)
 
 	const handSession = "cccccccc-cccc-4ccc-8ccc-cccccccccccc"
 	checkMapping(t, w.root, handSession, created, "", "")
@@ -60,7 +60,7 @@ func TestDispatcherCap(t *testing.T) {
 		{"a repo inside a granted instance, any session variable", granted + "/tools/app", showSessionB, held(authority.MergePR)},
 		{"inside a dispatched instance with no record", lost, "", &authority.DispatcherCap{DispatchID: showDispatchB, Missing: true}},
 		{"inside an instance niwa create made", created, "", nil},
-		{"inside an instance with a later-version record", newer, "", &authority.DispatcherCap{DispatchID: showDispatchB, Held: []authority.Authority{}, Level: authority.CapLevel(authority.Strict)}},
+		{"inside an instance with a later-version record", newer, "", &authority.DispatcherCap{DispatchID: parentDispatchID, Held: []authority.Authority{}, Level: authority.CapLevel(authority.Strict)}},
 		{"at the root, as a mapped dispatched session", w.root, showSessionA, held(authority.MergePR)},
 		{"at the root, as a dispatched session whose record is gone", w.root, showSessionB, &authority.DispatcherCap{DispatchID: showDispatchB, Missing: true}},
 		{"at the root, as a hook-mapped session", w.root, handSession, nil},
@@ -159,5 +159,73 @@ func TestDispatcherCapThroughParentFrom(t *testing.T) {
 	want := &authority.DispatcherCap{DispatchID: showDispatchB, Missing: true}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("cap = %+v, want %+v", got, want)
+	}
+}
+
+// capCopies writes one instance whose own record and root copy are the ones
+// given, with no root copy when root is nil, and returns the workspace and
+// the instance.
+func capCopies(t *testing.T, root *authority.Record, instance authority.Record) (*showWorkspace, string) {
+	t.Helper()
+	w := newShowWorkspace(t, "")
+	inst := w.instance(t, "ws-1")
+	writeInstanceCopy(t, inst, instance)
+	if root != nil {
+		if err := workspace.WriteAuthorityCopy(w.root, *root); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return w, inst
+}
+
+// The two copies of one dispatch's record a change that stopped after its
+// first write leaves, and the cap each gives.
+func differingCopies() (wide, narrow authority.Record, wideCap, narrowCap *authority.DispatcherCap) {
+	wide = showRecord(showDispatchA, authority.Autonomous, authority.LayerWorkspace, authority.MergePR, authority.CloseIssue)
+	narrow = showRecord(showDispatchA, authority.Supervised, authority.LayerWorkspace, authority.MergePR)
+	wideCap = &authority.DispatcherCap{DispatchID: showDispatchA, Held: []authority.Authority{authority.MergePR, authority.CloseIssue}, Level: authority.CapLevel(authority.Autonomous), MayDispatch: true}
+	narrowCap = &authority.DispatcherCap{DispatchID: showDispatchA, Held: []authority.Authority{authority.MergePR}, Level: authority.CapLevel(authority.Supervised), MayDispatch: true}
+	return wide, narrow, wideCap, narrowCap
+}
+
+// TestInstanceCapReadsTheRootCopy: inside a dispatched instance whose two
+// record copies differ, the cap is the root copy's, whichever is wider. No
+// mapping names the instance.
+func TestInstanceCapReadsTheRootCopy(t *testing.T) {
+	resetParentFrom(t)
+	wide, narrow, wideCap, narrowCap := differingCopies()
+	w, inst := capCopies(t, &narrow, wide)
+	if got := capFor(t, w.root, inst, ""); !reflect.DeepEqual(got, narrowCap) {
+		t.Errorf("narrower root copy: cap = %+v, want %+v", got, narrowCap)
+	}
+	w, inst = capCopies(t, &wide, narrow)
+	if got := capFor(t, w.root, inst, ""); !reflect.DeepEqual(got, wideCap) {
+		t.Errorf("wider root copy: cap = %+v, want %+v", got, wideCap)
+	}
+}
+
+// TestSessionCapReadsTheRootCopy: at the workspace root, a mapped calling
+// session whose instance's record differs from the root copy is capped by the
+// root copy, whichever is wider, and with no root copy it holds nothing.
+func TestSessionCapReadsTheRootCopy(t *testing.T) {
+	resetParentFrom(t)
+	wide, narrow, wideCap, narrowCap := differingCopies()
+	for _, tc := range []struct {
+		name     string
+		root     *authority.Record
+		instance authority.Record
+		want     *authority.DispatcherCap
+	}{
+		{"narrower root copy", &narrow, wide, narrowCap},
+		{"wider root copy", &wide, narrow, wideCap},
+		{"no root copy", nil, wide, &authority.DispatcherCap{DispatchID: showDispatchA, Missing: true}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w, inst := capCopies(t, tc.root, tc.instance)
+			checkMapping(t, w.root, showSessionA, inst, workspace.MappingOriginDispatch, showDispatchA)
+			if got := capFor(t, w.root, w.root, showSessionA); !reflect.DeepEqual(got, tc.want) {
+				t.Errorf("cap = %+v, want %+v", got, tc.want)
+			}
+		})
 	}
 }
