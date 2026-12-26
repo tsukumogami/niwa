@@ -97,6 +97,12 @@ var expectedSkips = []expectedSkip{
 		Reason:   "the cron scheduler driver runs only on linux",
 	},
 	{
+		Feature:  "features/watch-schedule.feature",
+		Scenario: "install refuses when Claude Code gives no readable version, and leaves the crontab as it was",
+		GOOS:     "darwin",
+		Reason:   "the cron scheduler driver runs only on linux",
+	},
+	{
 		Feature:  "features/observe-at-login.feature",
 		Scenario: "on, status and off with cron, beside a watch schedule",
 		GOOS:     "darwin",
