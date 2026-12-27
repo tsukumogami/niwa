@@ -2578,7 +2578,9 @@ unclaimed. Last, `hook_evicted_through` stands for the entries the hook
 dropped unproved: every turn no entry claims, dated at or before it plus the
 120-second window, reads as unattributed. An unattributed turn is neither a
 person's nor niwa's, since niwa can't tell who resumed the session. The
-removal rule and the session watcher hold on it as they would on a person's.
+removal rule and the session watcher hold on it as they would on a person's,
+except that the removal rule lets go of [a turn an agent's retask
+sent](ephemeral-session-instances.md#a-turn-an-agents-retask-sent).
 
 **The activity checkpoint.** niwa reads no more than a transcript's last
 8 MiB, so a person's turn that a long session pushes out of that tail would

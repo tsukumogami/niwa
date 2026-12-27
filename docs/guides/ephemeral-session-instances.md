@@ -1194,9 +1194,11 @@ holds:
   (`needsAsk`). That field carries no time, so a question still marked after it
   was answered keeps the unit as before;
 - niwa could read the transcript back over the whole 72 hours, past the last
-  8 MiB when it has to, nothing else in them keeps the unit, and none of them
-  holds another turn that follows a wake of niwa's with nothing to say who asked
-  for it. One pass spends at most 5 seconds on these reads.
+  8 MiB when it has to. One pass spends at most 5 seconds on these reads;
+- nothing else in those 72 hours keeps the unit. That includes any other turn
+  within 120 seconds after a wake niwa sent, unless it passes the checks on the
+  caller and the text itself. Without the hook's `outside-resume` entry, such a
+  turn otherwise reads as niwa's own, and here it keeps the unit.
 
 If any of them fails or can't be read, the unit is kept as an unattributed turn
 keeps it. So all of these still keep it for 72 hours: a retask by a person or by
@@ -2339,9 +2341,9 @@ Bash gets past it.
   its own marker within two minutes of a resume keeps that resume's authority
   block out of its context. And it holds the records of [turns agents' retasks
   sent](#a-turn-an-agents-retask-sent): an agent that writes one can pass a
-  person's turn off as an agent's, so it no longer keeps the unit. Deny it by name even where a rule covers the
-  root's other entries, since the directory sits beside the instances rather
-  than inside `.niwa/`.
+  person's turn off as an agent's, so it no longer keeps the unit. Deny it by
+  name even where a rule covers the root's other entries, since the directory
+  sits beside the instances rather than inside `.niwa/`.
 - **The workspace root's `.niwa-lineage-authority/` and `.niwa-lineage/`.**
   The first holds the root copy of every dispatched session's authority
   record, the copy `niwa authority check`, the gate and the grant resolver
