@@ -117,10 +117,8 @@ const OutcomeHeldForPerson = "held-for-person"
 const OutcomeHoldUnreadable = "hold-unreadable"
 
 // OutcomeStateUnknown is retask's state word for a session it can't tell
-// about, and the reason on the line of a session that would be acted on and
-// that the runner continued under another id than niwa's records name. The
-// acting function takes only a session that niwa's records name by the id it
-// runs under. It would refuse this one every time, so nothing is tried.
+// about. The acting function gives it too when it can't tie the id the marker
+// says the session runs under to the one niwa's records name.
 const OutcomeStateUnknown = "state-unknown"
 
 // continued reports whether the runner has m's session under another id than
@@ -379,17 +377,16 @@ func (w *Watcher) stopStanding(m Marker, now time.Time) DecisionReason {
 // read, and the session stays down. Else it is stale, and dropped with a
 // cant-tell line naming wake-stale, when its turn id is unknown, it is
 // PendingWakeMaxAge old, or the session is no longer stopped or its instance
-// is gone; the session is left as it is for a person. A wake owed to a session
-// the runner continued under another id is kept and not sent. Else the
-// decision table runs again for the dialog the stop was for, with its wait
-// already stood, so mode, wait record, limits and person activity are checked
-// again. The mode is the answer of the workspace's mode command where that has
-// final_say, asked as for a dialog (askMode): the wait then counts from when
-// the session last turned auto too, and a command that couldn't answer is a
-// cant-tell line that leaves the wake owed. An act finishes the wake without
-// a second stop and writes the state itself, which started reports; any other
-// decision is a line. A try that was refused less than RefusedWait ago isn't
-// made again yet, and that is the one case with no line and nothing started.
+// is gone; the session is left as it is for a person. Else the decision table
+// runs again for the dialog the stop was for, with its wait already stood, so
+// mode, wait record, limits and person activity are checked again. The mode is
+// the answer of the workspace's mode command where that has final_say, asked
+// as for a dialog (askMode): the wait then counts from when the session last
+// turned auto too, and a command that couldn't answer is a cant-tell line that
+// leaves the wake owed. An act finishes the wake without a second stop and
+// writes the state itself, which started reports; any other decision is a
+// line. A try that was refused less than RefusedWait ago isn't made again yet,
+// and that is the one case with no line and nothing started.
 func (w *Watcher) finishPending(m Marker, class Class, st *UnstickState, host **hostHistory, canAct bool, now time.Time) (lines []DecisionLine, started bool) {
 	pw := *st.PendingWake
 	dialog := pw.Class
@@ -406,10 +403,6 @@ func (w *Watcher) finishPending(m Marker, class Class, st *UnstickState, host **
 		class.State() != StateStopped || class == ClassFinished || class == ClassGone {
 		st.PendingWake = nil
 		line.Decision, line.Reason = DecisionCantTell, WhyWakeStale
-		return []DecisionLine{line}, false
-	}
-	if m.continued() {
-		line.Decision, line.Reason = DecisionCantTell, OutcomeStateUnknown
 		return []DecisionLine{line}, false
 	}
 	in := w.decideInput(m, dialog, false, w.hostFor(host), canAct, now)

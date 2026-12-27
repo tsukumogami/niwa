@@ -87,14 +87,15 @@ func TestDispatchLineage_KeyBoundRootCallerIsKeyed(t *testing.T) {
 			// the child by: the keyed session's own dispatch, read from the
 			// real record and entry, so the child's current grant is still
 			// capped by it rather than falling back to its recorded grant.
-			if ids, ok := authcheck.DispatchersOf(root, e, &rec); !ok || !reflect.DeepEqual(ids, []string{parentDispatchID}) {
+			resolver := authcheck.GrantResolver{Root: root}
+			if ids, ok := resolver.DispatchersOf(e, &rec); !ok || !reflect.DeepEqual(ids, []string{parentDispatchID}) {
 				t.Errorf("DispatchersOf = %v, %v; want [%s], true", ids, ok, parentDispatchID)
 			}
 			// A record written before the record linked a keyed parent has
 			// an empty parent dispatch, and finds the same dispatchers.
 			older := rec
 			older.ParentDispatchID, older.ParentDispatchSource = "", authority.ParentSourceNone
-			if ids, ok := authcheck.DispatchersOf(root, e, &older); !ok || !reflect.DeepEqual(ids, []string{parentDispatchID}) {
+			if ids, ok := resolver.DispatchersOf(e, &older); !ok || !reflect.DeepEqual(ids, []string{parentDispatchID}) {
 				t.Errorf("DispatchersOf with an older record = %v, %v; want [%s], true", ids, ok, parentDispatchID)
 			}
 		})
@@ -287,8 +288,8 @@ func TestDispatchersOf_KeyedCapsLikeHandedAndMapped(t *testing.T) {
 			if tc.recorded != nil {
 				rec = &authority.Record{ParentDispatchID: *tc.recorded}
 			}
-			keyedIDs, keyedOK := authcheck.DispatchersOf(root, lineage.Entry{ParentSession: tc.keyedS, ParentDispatch: tc.keyedD}, rec)
-			beforeIDs, beforeOK := authcheck.DispatchersOf(root, lineage.Entry{ParentSession: tc.beforeS, ParentDispatch: tc.beforeD}, rec)
+			keyedIDs, keyedOK := authcheck.GrantResolver{Root: root}.DispatchersOf(lineage.Entry{ParentSession: tc.keyedS, ParentDispatch: tc.keyedD}, rec)
+			beforeIDs, beforeOK := authcheck.GrantResolver{Root: root}.DispatchersOf(lineage.Entry{ParentSession: tc.beforeS, ParentDispatch: tc.beforeD}, rec)
 			if keyedOK != beforeOK || !reflect.DeepEqual(keyedIDs, beforeIDs) {
 				t.Errorf("keyed: %v %v; handed/mapped: %v %v; want the same", keyedIDs, keyedOK, beforeIDs, beforeOK)
 			}

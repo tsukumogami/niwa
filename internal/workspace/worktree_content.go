@@ -517,7 +517,7 @@ func inheritEnvOutputs(cloneRepoDir, worktreeDir string, cfg *config.WorkspaceCo
 
 		planned = append(planned, plannedTarget{srcAbs: srcAbs, destAbs: destAbs, relPath: tgt.Path})
 		if !matchedByBasePattern(tgt.Path) {
-			customPatterns = append(customPatterns, tgt.Path)
+			customPatterns = append(customPatterns, gitexclude.Pattern(tgt.Path))
 		}
 	}
 
@@ -525,8 +525,10 @@ func inheritEnvOutputs(cloneRepoDir, worktreeDir string, cfg *config.WorkspaceCo
 		if !gitexclude.IsGitRepo(worktreeDir) {
 			return nil, nil, fmt.Errorf("repo %s: custom secret-output target requires a git repository to guarantee git invisibility, but %s is not a git repository", repo, worktreeDir)
 		}
-		if err := gitexclude.EnsureRepoExclude(worktreeDir, customPatterns...); err != nil {
-			return nil, nil, fmt.Errorf("repo %s: recording git exclude coverage for inherited custom secret-output targets: %w", repo, err)
+	}
+	if len(planned) > 0 {
+		if err := coverBeforeWrite(worktreeDir, envTargetNames(targets), customPatterns...); err != nil {
+			return nil, nil, err
 		}
 	}
 
@@ -823,6 +825,11 @@ func ApplyToWorktree(cfg *config.WorkspaceConfig, configDir, instanceRoot, workt
 	// would go stale the day a second agent grows a hook route.
 	materializeOwned := hookOwningAgentsEnabled(cfg, repo)
 
+	// The entries every worktree needs come before anything is written into
+	// it. A failure isn't this step's to report: whatever writes a value makes
+	// its own entry first and stops, and the call at the end warns.
+	_ = gitexclude.EnsureRepoExclude(worktreePath, worktreeRulesFile)
+
 	var written []string
 	var contentExcludes []string
 	var envOutputs []string
@@ -971,8 +978,9 @@ func ApplyToWorktree(cfg *config.WorkspaceConfig, configDir, instanceRoot, workt
 
 	// Record git-ignore coverage for any custom secret-output target names so
 	// they stay invisible to the worktree's git status, matching the instance
-	// apply path's end state. The materializer already established coverage
-	// before writing; this re-asserts the full set idempotently.
+	// apply path's end state. What can hold a value was covered before it was
+	// written, so a failure here leaves only niwa's other files showing, and
+	// is a warning.
 	//
 	// worktreeRulesFile (.claude/rules/worktree-imports.md) is the one
 	// niwa-authored worktree file under .claude/ whose name carries no ".local"
@@ -990,7 +998,7 @@ func ApplyToWorktree(cfg *config.WorkspaceConfig, configDir, instanceRoot, workt
 	excludeExtras := append([]string{worktreeRulesFile}, envOutputs...)
 	excludeExtras = append(excludeExtras, contentExcludes...)
 	if err := gitexclude.EnsureRepoExclude(worktreePath, excludeExtras...); err != nil {
-		return nil, fmt.Errorf("recording git exclude coverage for worktree %s: %w", repo, err)
+		reportWorktreeWarnings(opts.Stderr, worktreePath, []string{uncoveredWarning(repo, err)})
 	}
 
 	// 5. Worktree-event hooks, run on create/apply. Analog of the instance

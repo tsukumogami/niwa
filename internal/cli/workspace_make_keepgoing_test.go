@@ -234,22 +234,16 @@ func TestWorkspaceMakeKeepsTheWorkspaceWhenEveryCloneFails(t *testing.T) {
 // A clone failure doesn't keep a run some other step fails: with one clone
 // failing and the content step failing on the one that cloned, the run ends
 // in the failed refusal with exit 1 and takes back everything it made. The
-// content step fails because a git template turns the clone's .git/info into
-// a file, so recording the clone's git exclude coverage can't write there.
+// content step fails because that repository holds a file named .claude, where
+// niwa's settings need a folder.
 func TestWorkspaceMakeRollsBackAContentFailureAfterAFailedClone(t *testing.T) {
 	needGit(t)
-	gitconfig := makeEnv(t)
-	good := "file://" + authFixtureRepo(t)
+	makeEnv(t)
+	bare := authFixtureRepo(t)
+	failContentStep(t, bare)
+	good := "file://" + bare
 	missing := "file://" + filepath.Join(canonicalTempDir(t), "missing.git")
 	folder := filepath.Join(canonicalTempDir(t), "ws")
-
-	templates := canonicalTempDir(t)
-	if err := os.WriteFile(filepath.Join(templates, "info"), []byte("not a directory\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(gitconfig, []byte("[init]\n\ttemplateDir = "+templates+"\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
 
 	out, _, err := runMakeCapturing(t, "--json", "--repo", good, "--repo", missing, "acme", folder)
 	if wsExitCode(err) != 1 {
@@ -275,6 +269,46 @@ func TestWorkspaceMakeRollsBackAContentFailureAfterAFailedClone(t *testing.T) {
 	if global, err := config.LoadGlobalConfig(); err == nil && global.LookupWorkspace("acme") != nil {
 		t.Error("the rollback left the registry entry")
 	}
+}
+
+// A clone whose .git/info is a file can't take niwa's ignore entries. A made
+// workspace writes no value into it, so that is a warning naming the repository
+// and the file, and the make goes on.
+func TestWorkspaceMakeGoesOnWithoutIgnoreEntries(t *testing.T) {
+	needGit(t)
+	gitconfig := makeEnv(t)
+	url := "file://" + authFixtureRepo(t)
+	folder := filepath.Join(canonicalTempDir(t), "ws")
+
+	templates := canonicalTempDir(t)
+	if err := os.WriteFile(filepath.Join(templates, "info"), []byte("not a directory\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(gitconfig, []byte("[init]\n\ttemplateDir = "+templates+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	out, stderr, err := runMakeCapturing(t, "--json", "--repo", url, "acme", folder)
+	if err != nil {
+		t.Fatalf("the make failed: %v\n%s\n%s", err, out, stderr)
+	}
+	repos := madeRepos(t, schemaLines(t, out))
+	if len(repos) != 1 || repos[0]["outcome"] != clidoc.OutcomeCloned {
+		t.Errorf("the last line lists %v, want one cloned repository", repos)
+	}
+	clone := filepath.Join(folder, "acme", "repos", "fixture")
+	for _, want := range []string{
+		"warning: fixture: git can't be told to ignore niwa's files there",
+		filepath.Join(clone, ".git", "info", "exclude"),
+	} {
+		if !strings.Contains(stderr, want) {
+			t.Errorf("standard error doesn't hold %q:\n%s", want, stderr)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(clone, ".claude", "settings.local.json")); err != nil {
+		t.Errorf("the content step didn't write the settings: %v", err)
+	}
+	assertMakeKept(t, folder, []string{"fixture"}, nil)
 }
 
 // A clone URL that git's own configuration rewrites to carry user
