@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"io"
+	"os"
 	"slices"
 	"time"
 )
@@ -148,6 +149,13 @@ func ReadBackTo(ctx context.Context, path string, from int64, since, now time.Ti
 		}
 		from *= 4
 	}
+}
+
+// Unchanged reports whether a and b are the same transcript, unchanged as far as
+// its size and modification time tell. The mode counts too: taking away the
+// permission to read a file changes neither of them.
+func Unchanged(a, b os.FileInfo) bool {
+	return os.SameFile(a, b) && a.Mode() == b.Mode() && a.Size() == b.Size() && a.ModTime().Equal(b.ModTime())
 }
 
 // checkedReader is a reader that asks check before every read and fails with
