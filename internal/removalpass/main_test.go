@@ -3,6 +3,8 @@ package removalpass
 import (
 	"os"
 	"testing"
+
+	"github.com/tsukumogami/niwa/internal/testutil/fixturews"
 )
 
 // TestMain gives the tests here no home. One that reads the agents' session
@@ -12,13 +14,7 @@ func TestMain(m *testing.M) {
 	if err := os.Unsetenv("HOME"); err != nil {
 		panic(err)
 	}
-	CallerRecordsHome = func() string {
-		home := os.Getenv("HOME")
-		if home == "" {
-			panic("a test reads session records without a home of its own: set HOME to a temporary folder")
-		}
-		return home
-	}
+	CallerRecordsHome = fixturews.RecordsHome
 	os.Exit(m.Run())
 }
 

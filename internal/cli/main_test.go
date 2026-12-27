@@ -24,6 +24,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/provision"
 	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/removalpass"
+	"github.com/tsukumogami/niwa/internal/testutil/fixturews"
 	"github.com/tsukumogami/niwa/internal/testutil/ghstub"
 	"github.com/tsukumogami/niwa/internal/testutil/kotoenv"
 	"github.com/tsukumogami/niwa/internal/testutil/livegate"
@@ -88,6 +89,12 @@ func TestMain(m *testing.M) {
 		os.Unsetenv(config.CallerKeyEnv)
 		os.Unsetenv(codexThreadEnv)
 	}
+	// A run started from a background session inherits its job directory, which
+	// names that session as the caller. Tests that want one set it themselves,
+	// and a helper of theirs keeps it.
+	if os.Getenv(callerBindingHelperEnv) == "" {
+		os.Unsetenv(claudeJobDirEnv)
+	}
 	// A watch stage lists the credential-shaped names of the environment it
 	// runs in, so the developer's own would show in what the tests compare. A
 	// guard's child process keeps what its test gave it.
@@ -140,6 +147,10 @@ func TestMain(m *testing.M) {
 	// lastMessageAccountHome itself.
 	sessionsPlace = func(string) attribution.Attribution { return suitePerson }
 	lastMessageAccountHome = func() (string, error) { return os.Getenv("HOME"), nil }
+	// So are the home the agents' session records are under and the one a
+	// dispatch reads the machine configuration of.
+	removalpass.CallerRecordsHome = fixturews.RecordsHome
+	dispatchAccountHome = func() (string, error) { return os.Getenv("HOME"), nil }
 	// The check of a sandboxed review's host reads the person's own settings
 	// and asks claude for its version. The suite's host passes it, and a test
 	// about it puts the real check in over a made-up one
