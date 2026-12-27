@@ -12,6 +12,7 @@ import (
 
 	"github.com/spf13/cobra"
 	"github.com/tsukumogami/niwa/internal/config"
+	"github.com/tsukumogami/niwa/internal/githubclient"
 	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/workspace"
 	"github.com/tsukumogami/niwa/internal/worktree"
@@ -162,7 +163,7 @@ func runApply(cmd *cobra.Command, args []string) error {
 
 	// Built before anything is taken or written, so an address the check
 	// refuses changes nothing. Only a worktree apply, handled above, builds none.
-	gh, err := newGitHubClient(resolveGitHubToken)
+	gh, err := githubclient.New(resolveGitHubToken)
 	if err != nil {
 		return err
 	}

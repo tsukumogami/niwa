@@ -12,6 +12,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/callerplace"
 	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/config"
+	"github.com/tsukumogami/niwa/internal/githubclient"
 	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
@@ -120,7 +121,7 @@ func runReset(cmd *cobra.Command, args []string) error {
 	// Every reset builds a GitHub client for its create, so an address the
 	// check refuses stops it here, before the lock and before anything is
 	// written.
-	if err := checkGitHubAPIURL(); err != nil {
+	if err := githubclient.Check(); err != nil {
 		return err
 	}
 
@@ -174,7 +175,7 @@ func runReset(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return fmt.Errorf("loading workspace config: %w", config.ParseProblem(config.ConfigFile, err))
 	}
-	gh, err := newGitHubClient(resolveGitHubToken)
+	gh, err := githubclient.New(resolveGitHubToken)
 	if err != nil {
 		return err
 	}

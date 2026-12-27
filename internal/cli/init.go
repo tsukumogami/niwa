@@ -14,6 +14,7 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/github"
+	"github.com/tsukumogami/niwa/internal/githubclient"
 	"github.com/tsukumogami/niwa/internal/plugin"
 	sourcepkg "github.com/tsukumogami/niwa/internal/source"
 	"github.com/tsukumogami/niwa/internal/workspace"
@@ -155,7 +156,7 @@ func defaultRunBootstrap(ctx context.Context, cmd *cobra.Command, workspaceRoot,
 	// Step 1: visibility lookup via GetRepo. R17 soft-fail to Private=false
 	// on any error; emit the cause-classified note to stderr and keep going.
 	private := false
-	gh, err := newGitHubClient(resolveGitHubToken)
+	gh, err := githubclient.New(resolveGitHubToken)
 	if err != nil {
 		return err
 	}
@@ -607,7 +608,7 @@ func runInit(cmd *cobra.Command, args []string) error {
 	// The address is checked before anything is made. An init that fetches
 	// nothing from GitHub works whatever NIWA_GITHUB_API_URL holds.
 	if initFetchesFromGitHub(mode, source) {
-		if err := checkGitHubAPIURL(); err != nil {
+		if err := githubclient.Check(); err != nil {
 			return err
 		}
 	}

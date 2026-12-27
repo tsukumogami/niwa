@@ -17,6 +17,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/github"
+	"github.com/tsukumogami/niwa/internal/githubclient"
 	"github.com/tsukumogami/niwa/internal/sessionlist"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
@@ -225,7 +226,7 @@ func makeWorkspace(cmd *cobra.Command, sink progressSink, out io.Writer, jsonOut
 		return enginebase.Refuse(clidoc.ReasonNameRegistered, "workspace name %q is registered at %s", name, entry.Root)
 	}
 	// The last check before the claim, the run's first write.
-	gh, err := newGitHubClient(resolveGitHubToken)
+	gh, err := githubclient.New(resolveGitHubToken)
 	if err != nil {
 		return enginebase.Refuse(clidoc.ReasonGitHubAPIURLInvalid, "%v", err)
 	}

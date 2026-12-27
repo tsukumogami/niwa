@@ -17,6 +17,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/github"
+	"github.com/tsukumogami/niwa/internal/githubclient"
 	"github.com/tsukumogami/niwa/internal/tomlread"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
@@ -245,7 +246,7 @@ func retryRepository(cmd *cobra.Command, sink progressSink, out io.Writer, jsonO
 		return err
 	}
 
-	gh, err := newGitHubClient(resolveGitHubToken)
+	gh, err := githubclient.New(resolveGitHubToken)
 	if err != nil {
 		return enginebase.Refuse(clidoc.ReasonGitHubAPIURLInvalid, "%v", err)
 	}

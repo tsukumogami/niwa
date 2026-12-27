@@ -27,6 +27,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/enginebase"
+	"github.com/tsukumogami/niwa/internal/githubclient"
 	"github.com/tsukumogami/niwa/internal/hostdir"
 	"github.com/tsukumogami/niwa/internal/instancelock"
 	"github.com/tsukumogami/niwa/internal/keyreport"
@@ -662,7 +663,7 @@ func runResume(cmd *cobra.Command, args []string) error {
 	} else {
 		// Only a restore builds a GitHub client; resuming into an instance
 		// that is there never reads the address.
-		if err := checkGitHubAPIURL(); err != nil {
+		if err := githubclient.Check(); err != nil {
 			return refuse(workerRefuse(verbResume, arg, clidoc.ReasonGitHubAPIURLInvalid, "%v", err))
 		}
 		res, err := provisionInstanceNamedFunc(cmd.Context(), root, rec.InstanceName)

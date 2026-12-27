@@ -19,6 +19,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/firstread"
+	"github.com/tsukumogami/niwa/internal/githubclient"
 	"github.com/tsukumogami/niwa/internal/keyreport"
 	"github.com/tsukumogami/niwa/internal/lineage"
 	"github.com/tsukumogami/niwa/internal/promptcapture"
@@ -601,7 +602,7 @@ func runDispatch(cmd *cobra.Command, args []string) (retErr error) {
 	// (3a') Provisioning always builds a GitHub client, so an address it would
 	// refuse is refused here, before the prompt is captured or anything is
 	// created.
-	if err := checkGitHubAPIURL(); err != nil {
+	if err := githubclient.Check(); err != nil {
 		return &dispatchRefusal{err: fmt.Errorf("niwa: error: %w", err), reason: clidoc.ReasonGitHubAPIURLInvalid}
 	}
 
