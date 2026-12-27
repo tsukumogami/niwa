@@ -572,7 +572,9 @@ done.
 
 When the review's session is already gone, open discards the review the way
 the pass does, runs the workspace's on-reap command if it has one, and
-attaches nothing.
+attaches nothing. A review an older niwa staged with a list that lacks a name
+(see [Secret-named variables](#secret-named-variables)) is left to the next
+pass.
 
 ### When open refuses
 

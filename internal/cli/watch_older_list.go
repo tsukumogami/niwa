@@ -86,7 +86,8 @@ func draftPresence(rec watch.StagedRecord) (present bool, unread string) {
 
 // settle brings the pull request's handled mark in line with o. Call it only
 // once the review's record is gone: a pull request with no mark is staged even
-// beside a review that is still there.
+// beside a review that is still there. The caller holds the workspace's pass
+// lock, as the handled list is read, changed and written whole.
 func (o *olderReview) settle(out io.Writer, root string, rec watch.StagedRecord) {
 	if o == nil {
 		return

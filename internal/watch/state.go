@@ -166,7 +166,7 @@ func AppendHandled(workspaceRoot, owner, repo string, number int, sha string) er
 
 // ForgetHandled removes a PR's entry when it is recorded at sha, so a later pass
 // stages that head again. An entry at any other head is another review's and
-// stays.
+// stays. The caller holds the workspace's pass lock.
 func ForgetHandled(workspaceRoot, owner, repo string, number int, sha string) error {
 	m, sem, err := loadHandledState(workspaceRoot)
 	if err != nil {

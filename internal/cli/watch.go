@@ -1807,7 +1807,8 @@ func reapDiscardedReview(onReap *removalpass.OnReapStep, root string, rec watch.
 // koto call.
 //
 // A review with an older list has its handled mark brought in line once its
-// record is gone (olderReview.settle).
+// record is gone (olderReview.settle), so for one the caller holds the
+// workspace's pass lock too.
 func discardStagedRecord(out io.Writer, root, handle string, rec watch.StagedRecord, reason string, gate *removalpass.RemovalGate) bool {
 	// Read before the pre-removal command runs, which may move the draft.
 	older := readOlderReview(rec)

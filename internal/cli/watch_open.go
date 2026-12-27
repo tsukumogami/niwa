@@ -403,6 +403,12 @@ func openStagedReview(ctx context.Context, out io.Writer, root, handle string, c
 			endStagedDocument(ctx, out, root, handle, rec, removalpass.NewOnReapStep(root, out), gate)
 			return fmt.Errorf("watch open: the session for %s/%s:%s is gone; nothing to open", rec.Owner, rec.Repo, rec.Path)
 		}
+		if hasOlderList(rec) {
+			// Removing it can change the handled list, which only a holder of
+			// the workspace's pass lock may write, and open holds the
+			// instance's lock alone.
+			return fmt.Errorf("watch open: the review session for %s is gone; nothing to open. The next niwa watch pass removes the review (handle %s)", pr, handle)
+		}
 		if discardStagedRecord(out, root, handle, rec, "session no longer live", gate) {
 			reapDiscardedReview(removalpass.NewOnReapStep(root, out), root, rec)
 		}

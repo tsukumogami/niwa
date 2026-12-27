@@ -281,10 +281,11 @@ func TestNothingWakesAReviewWithAnOlderList(t *testing.T) {
 	}
 }
 
-// Opening a review whose session is gone removes it as a pass does, and brings
-// the mark in line the same way.
+// Opening a review whose session is gone leaves it to the next pass, which
+// holds the lock the handled list is written under: open removes nothing and
+// changes no mark, with a draft or without.
 func TestOpenOfAGoneReviewWithAnOlderList(t *testing.T) {
-	for draft, want := range map[string]string{"": "", keptRestageDraft: "aaaa111"} {
+	for _, draft := range []string{"", keptRestageDraft} {
 		f := newWatchOpenFixture(t)
 		f.live = false
 		f.rec.InstancePath, f.rec.ReadPlaces = t.TempDir(), &watch.ReadPlaces{}
@@ -292,15 +293,19 @@ func TestOpenOfAGoneReviewWithAnOlderList(t *testing.T) {
 		if err := watch.AppendHandled(f.root, "acme", "api", f.rec.Number, f.rec.DispatchedSHA); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := f.open(t, &fakeWatchOpenClient{}); err == nil {
-			t.Fatal("a review whose session is gone was opened")
+		_, err := f.open(t, &fakeWatchOpenClient{})
+		if err == nil || !strings.Contains(err.Error(), "is gone; nothing to open. The next niwa watch pass removes the review") {
+			t.Fatalf("err = %v; want a refusal that leaves the review to the next pass", err)
+		}
+		if !f.recordKept(t) || len(f.destroyed) != 0 || len(f.attached) != 0 {
+			t.Errorf("with the draft %q, record kept %v, destroyed %v, attached %v; want only the record kept", draft, f.recordKept(t), f.destroyed, f.attached)
 		}
 		handled, err := watch.LoadHandledSet(f.root)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if got := handled[watch.HandledIdentity("acme", "api", f.rec.Number)]; got != want {
-			t.Errorf("with the draft %q, handled at %q, want %q", draft, got, want)
+		if got := handled[watch.HandledIdentity("acme", "api", f.rec.Number)]; got != f.rec.DispatchedSHA {
+			t.Errorf("with the draft %q, handled at %q, want the mark unchanged", draft, got)
 		}
 	}
 }
