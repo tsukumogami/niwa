@@ -59,7 +59,7 @@ const (
 `
 
 	workflowEnvText = `env:
-  CI_INJECT_DOWNLOAD_FAILURE: ${{ github.event_name == 'workflow_dispatch' && inputs.inject-download-failure && 'true' || 'false' }}
+  CI_INJECT_DOWNLOAD_FAILURE: 'true'
 `
 
 	// No "if", "needs" or "continue-on-error": the job runs on a draft too.

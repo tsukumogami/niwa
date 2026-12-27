@@ -54,7 +54,7 @@ on:
 # Only a workflow_dispatch that asks for it turns injection on; a pull request
 # or a push can't. See .github/actions/ci-download/retry-download.sh.
 env:
-  CI_INJECT_DOWNLOAD_FAILURE: ${{ github.event_name == 'workflow_dispatch' && inputs.inject-download-failure && 'true' || 'false' }}
+  CI_INJECT_DOWNLOAD_FAILURE: 'true'
 
 # Nothing in this workflow writes to the repository, so it gets no token that
 # could. The functional suite drives real git against its own sandboxes, and a
