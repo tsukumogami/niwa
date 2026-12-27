@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"io"
-	"math"
 	"os"
 	"path/filepath"
 	"strings"
@@ -561,18 +560,7 @@ func (r *handRefusal) waived() []release.Waived {
 	return out
 }
 
-// waivedItem is one item of waived with all of its evidence, which the record
-// cuts at a length, and every file it counts, which its evidence only names
-// some of.
-type waivedItem struct {
-	release.Waived
-	whole string
-	files []string
-}
-
-// wholeEvidence is ev cleaned for a terminal and not cut.
-func wholeEvidence(ev string) string { return removal.ScrubEvidence(ev, math.MaxInt) }
-
+// waivedItems is every item of the refusal, with all it is for.
 func (r *handRefusal) waivedItems() []waivedItem {
 	var out []waivedItem
 	for _, c := range r.verdict.Checks {
@@ -582,30 +570,31 @@ func (r *handRefusal) waivedItems() []waivedItem {
 				w.Paths = append(w.Paths, v)
 			}
 		}
-		out = append(out, waivedItem{w, wholeEvidence(c.Evidence), c.Paths})
+		out = append(out, checkItem(w, c))
 	}
-	add := func(repo workspace.RepoScan, listed []string) {
-		one := func(line string, files []string) {
+	add := func(repo workspace.RepoScan) {
+		record := func(line string) release.Waived {
 			w := release.Waived{Check: string(removal.CheckRepository), Evidence: removal.ScrubEvidence(line, 400)}
 			if v, ok := clidoc.Clean(repo.Name); ok {
 				w.Paths = []string{v}
 			}
-			out = append(out, waivedItem{w, wholeEvidence(line), files})
+			return w
 		}
 		if repo.Skipped != "" {
-			one(repo.Name+": "+repo.Skipped, listed)
+			line := repo.Name + ": " + repo.Skipped
+			out = append(out, worktreeItem(record(line), repo.Name, line, r.listed[repo.Name]))
 		}
 		for _, l := range repo.Losses {
 			for _, line := range (workspace.InstanceScan{Repos: []workspace.RepoScan{{Name: repo.Name, Losses: []workspace.Loss{l}}}}).LossLines() {
-				one(line, l.Files)
+				out = append(out, lossItem(record(line), repo.Name, l, line))
 			}
 		}
 	}
 	for _, repo := range r.scan.Repos {
-		add(repo, nil)
+		add(repo)
 	}
 	for _, f := range r.worktrees {
-		add(f, r.listed[f.Name])
+		add(f)
 	}
 	return out
 }

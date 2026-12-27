@@ -132,9 +132,8 @@ type Env struct {
 	// what was fetched into them (shared.go).
 	shared map[string]*sharedStore
 
-	// nameAll makes the evidence of the repository checks name every branch,
-	// tag, stash and commit instead of the first few (NameEverything).
-	nameAll bool
+	// listWork makes the repository checks list all they keep for (ListWork).
+	listWork bool
 
 	// scanStores are the scratch stores ScanFetch filled for niwa destroy's
 	// scan, by their objects directory: the only alternates a scan's call
@@ -164,20 +163,6 @@ type EnvOption func(*Env)
 // pass it: their remotes are local bare repositories, which every other
 // caller's git calls refuse.
 func WithFileRemotes() EnvOption { return func(e *Env) { e.allowFile = true } }
-
-// NameEverything makes the checks that follow name every branch, tag, stash
-// and commit they keep for, not only the first few and a count. It is for a
-// caller that shows a person all that a removal deletes. Files are in the
-// checks' Paths either way.
-func (e *Env) NameEverything() { e.nameAll = true }
-
-// nameSome joins names, all of them after NameEverything.
-func (e *Env) nameSome(names []string) string {
-	if e.nameAll {
-		return strings.Join(names, ", ")
-	}
-	return nameSome(names)
-}
 
 // NewEnv resolves the pass's environment: the PATH filtered against root,
 // git and gh on it, lsof as findLsof and claude as findClaude find them, a

@@ -1051,19 +1051,13 @@ func (e *Env) checkLeftovers(ctx context.Context, t repoTarget, o callOpts, refs
 	for i, c := range named {
 		named[i].Unasked = unread != nil
 		label := c.label()
-		if n := len(c.With); n > 0 && e.nameAll {
-			var under []string
-			for _, w := range c.With {
-				under = append(under, w.label())
-			}
-			label += " with " + strings.Join(under, ", ") + " under it"
-		} else if n > 0 {
+		if n := len(c.With); n > 0 {
 			label += fmt.Sprintf(" and %d more under it", n)
 		}
 		labels = append(labels, label)
 	}
 	if unread != nil {
-		out.err = e.nameSome(labels) + " couldn't be checked against the clone URL: " + unread.Error()
+		out.err = nameSome(labels) + " couldn't be checked against the clone URL: " + unread.Error()
 		return out
 	}
 	dir := t.Dirs.WorkTree
@@ -1075,7 +1069,7 @@ func (e *Env) checkLeftovers(ctx context.Context, t repoTarget, o callOpts, refs
 		is, it = "are", "<commit>"
 	}
 	out.keep = fmt.Sprintf("%s %s on no branch, tag, stash or remote; to save it: git -C %s push origin %s:refs/heads/<name>",
-		e.nameSome(labels), is, dir, it)
+		nameSome(labels), is, dir, it)
 	return out
 }
 

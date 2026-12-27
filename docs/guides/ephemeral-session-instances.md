@@ -2031,21 +2031,27 @@ refused. Only cleanup makes these checks; `niwa reap`, `niwa retire` and `niwa
 destroy` don't.
 
 `--discard-unpushed` doesn't waive the stops. Given together with `--confirm`, the
-terminal lists all the work that goes too, every file, branch, tag and stash by
-name, before it asks for the code, and no work that isn't on the list goes. It does
-so whenever there is such work, also when neither stop holds any more. Files that
-never keep a session, git-ignored ones for example, go as in any cleanup and aren't
-listed. When niwa can't make the list whole,
-because git can't read a repository, a folder can't be read or a commit can't be
-compared with a remote, it asks for no code and removes nothing. The message names
-the repository and the reason: it has no remote, the remote can't be reached, or
-the remote isn't on GitHub, so niwa can't ask whether a pushed branch was merged.
+terminal lists all the work that goes too, before it asks for the code: every branch,
+tag and stash, every commit with its subject, and every file, also in a folder that
+goes whole. No work that isn't on the list goes. It does so whenever there is such
+work, also when neither stop holds any more. What never keeps a session goes as in any
+cleanup and isn't listed: git-ignored files, for example, or commits that change
+nothing, or whose changes a remote or another commit already has. The names are shown
+as they are, so one that looks like a secret can be read there.
+
+When niwa can't make the list whole, it asks for no code and removes nothing. That is
+so when git can't read a repository, a repository's configuration keeps niwa from
+running git in it, a worktree's folder is gone or outside the instance, a folder can't
+be read, or a commit can't be compared with a remote. The message names the repository
+and the reason: it has no remote, for example, or the remote can't be reached, or it
+isn't on GitHub, so niwa can't ask whether a pushed branch was merged.
 Push the work, or copy it elsewhere and delete it here, then run the command again.
-Without `--confirm`, `--discard-unpushed` still waives such a check. Work that arrives
-or changes after the list was shown keeps the session: a commit, a new file, new
-content in a listed file, in the instance or in the session's job directory. niwa
-compares after the code and once more right before its first deletion. The same
-command run again lists what is new with the rest.
+Without `--confirm`, `--discard-unpushed` still waives such a check.
+
+Work that arrives or changes after the list was shown keeps the session: a commit, a
+new file, new content in a listed file, in the instance or in the session's job
+directory. niwa compares after the code and once more right before its first deletion.
+The same command run again lists what is new with the rest.
 
 The setting is read from the workspace configuration only, not from an overlay.
 Without it nothing changes, and niwa runs no koto for a cleanup. A configuration

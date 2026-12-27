@@ -100,11 +100,18 @@ type cleanupSeen struct {
 	onDisk   bool
 	files    removal.FilePrint
 	waived   []waivedItem
+	// dir is the instance, and jobDirs the session's job directory, if any.
+	dir     string
+	jobDirs []string
 }
 
 // cleanupUnseenWayOut is the way out of a cleanup under --discard-unpushed
 // whose instance changed after the prompt.
 const cleanupUnseenWayOut = "it changed after the terminal had shown what would be deleted; the same command run again shows this too and asks for a new code"
+
+// cleanupLateUnlistedWayOut is the way out when nothing had to be listed and
+// work arrived while that cleanup ran.
+const cleanupLateUnlistedWayOut = "it arrived while the cleanup ran; the same command run again shows it and asks for a code before it deletes anything"
 
 // cleanupUnlistedWayOut is the way out of a cleanup under --discard-unpushed
 // and --confirm with a check that couldn't run.
@@ -176,23 +183,6 @@ func onDiskDir(dir string, onDisk bool) string {
 		return ""
 	}
 	return dir
-}
-
-// lines is the work --discard-unpushed lets go, for the prompt: all of it,
-// with every file of each item, since its evidence only names some.
-func (s *cleanupSeen) lines() string {
-	if s == nil || len(s.waived) == 0 {
-		return ""
-	}
-	var b strings.Builder
-	fmt.Fprintf(&b, "With --%s this goes too, and can't be brought back. Files niwa never keeps a session for, git-ignored ones for example, go as in any cleanup and aren't listed:\n", cleanupDiscardUnpushedFlag)
-	for _, w := range s.waived {
-		fmt.Fprintf(&b, "  %s check: %s\n", w.Check, w.whole)
-		for _, f := range w.files {
-			fmt.Fprintf(&b, "    %s\n", removal.ScrubEvidence(f, 4096))
-		}
-	}
-	return b.String()
 }
 
 // cleanupNeedsCode is what a cleanup given --confirm returns when every

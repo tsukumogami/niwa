@@ -147,7 +147,11 @@ tell, and keeps the session as well, unless an earlier removal had begun or
 nothing is left to delete. --confirm is the way past these and nothing else:
 once every other check has passed, a person types a code at the terminal, and
 all the checks run again, the before-removal gate included, before anything is
-removed. An agent session is refused.
+removed. An agent session is refused. With --discard-unpushed as well, the
+terminal first lists all the work that would go: every branch, commit, stash
+and file, except what cleanup never keeps a session for. Work that isn't on
+that list keeps the session, and when cleanup can't make the list whole, it
+asks for no code and removes nothing.
 
 Only once every check has passed does the removal run: the agent's entry
 through Claude Code's own removal (niwa runs it; the caller never does),
@@ -1053,7 +1057,7 @@ func cleanupInstance(ctx context.Context, cc *removalpass.ClaudeCalls, c session
 	// Once a list was confirmed it counts, whatever the configuration says now.
 	listsWork := p.discard && p.confirm.given && (gate.ConfirmsSession() || p.confirm.seen != nil)
 	if listsWork && env != nil {
-		env.NameEverything()
+		env.ListWork()
 	}
 	var jobDirs []string
 	for _, j := range jobs {
@@ -1099,14 +1103,19 @@ func cleanupInstance(ctx context.Context, cc *removalpass.ClaudeCalls, c session
 			}
 			b.skip("the unpushed-work scan couldn't finish", rest...)
 		}
-		scan, err := workspace.ScanInstance(dir,
+		options := []workspace.ScanOption{
 			workspace.WithReleases(releases),
 			workspace.WithForge(removalpass.NewDestroyForge(func() string { return env.GitHubToken(ctx) })),
 			workspace.WithRepositoryWalk(removalpass.CleanupScanWalk(removalpass.DestroyScanWalk(env), worktrees.Found)),
 			workspace.WithGitCommand(env.ScanCommand),
 			workspace.WithRecheck(env.ScanRecheck),
 			workspace.WithCaseTwins(removal.DropCaseTwins),
-			workspace.WithRemoteFetch(env.ScanFetch))
+			workspace.WithRemoteFetch(env.ScanFetch),
+		}
+		if listsWork {
+			options = append(options, workspace.WithCommits())
+		}
+		scan, err := workspace.ScanInstance(dir, options...)
 		if err != nil {
 			unfinished("the scan of instance %s couldn't finish", cleanupCheckWorktrees, cleanupCheckRule)
 			return
@@ -1192,7 +1201,7 @@ func cleanupInstance(ctx context.Context, cc *removalpass.ClaudeCalls, c session
 		if err := judgeStops(ctx, c, p, nothingLeft, listsWork && len(waivedItems) > 0, b); err != nil {
 			var need *cleanupNeedsCode
 			if errors.As(err, &need) {
-				need.seen = &cleanupSeen{judgment: judgment, onDisk: p.onDisk, files: files, waived: waivedItems}
+				need.seen = &cleanupSeen{judgment: judgment, onDisk: p.onDisk, files: files, waived: waivedItems, dir: dir, jobDirs: jobDirs}
 			}
 			return cleanupResult{}, err
 		}
@@ -1221,8 +1230,11 @@ func cleanupInstance(ctx context.Context, cc *removalpass.ClaudeCalls, c session
 		if p.discard {
 			wayOut = cleanupLateWayOut
 		}
-		if listsWork && p.confirm.seen != nil {
-			wayOut = cleanupUnseenWayOut
+		if listsWork {
+			wayOut = cleanupLateUnlistedWayOut
+			if p.confirm.seen != nil {
+				wayOut = cleanupUnseenWayOut
+			}
 		}
 		refusal := lateRefusal(dir, late).withWayOut("nothing was removed", wayOut)
 		if !refusal.empty() {

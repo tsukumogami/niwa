@@ -74,6 +74,31 @@ func (p FilePrint) read(ctx context.Context, root string, skip func(rel string, 
 	})
 }
 
+// Paths returns every path of p, in order.
+func (p FilePrint) Paths() []string {
+	out := make([]string, 0, len(p.files))
+	for path := range p.files {
+		out = append(out, path)
+	}
+	sort.Strings(out)
+	return out
+}
+
+// FilesUnder is the part of files, in order, that path holds as a directory,
+// or path itself when it holds none.
+func FilesUnder(files []string, path string) []string {
+	dir := path + string(filepath.Separator)
+	from := sort.SearchStrings(files, dir)
+	to := from
+	for to < len(files) && strings.HasPrefix(files[to], dir) {
+		to++
+	}
+	if from == to {
+		return []string{path}
+	}
+	return files[from:to]
+}
+
 // NewSince returns the paths p has that before hasn't, or has otherwise, in
 // order. A file that is gone isn't one: a removal can't lose it any more.
 func (p FilePrint) NewSince(before FilePrint) []string {
