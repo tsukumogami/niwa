@@ -1093,7 +1093,9 @@ whether a PermissionRequest hook among the session's plugin directories owns
 the dialog. The facts it reads come from the session-facts document `niwa
 sessions` prints, read as of the pass's time: the session's mode, whether it
 holds a wait record, the last time niwa found a person active in it, and the
-time of the last unattributed turn it found. An unreadable fact names the
+time of the last unattributed turn it found. For a permission prompt it also
+reads what Claude Code's own records say about the prompt ([The same prompt, and
+no other](#the-same-prompt-and-no-other)). An unreadable fact names the
 first one that couldn't be read, in the order mode, wait record, attempt
 count, person activity, unattributed turn, dialog age. The unattributed turn
 reads as unreadable when the document carries `unattributed_reason`, or a
@@ -1645,6 +1647,67 @@ The unstick state lives in `~/.niwa/observer/unstick/<session id>.json` and
 the host's act history in `host.json` beside it, both 0600 in a 0700
 directory.
 
+### The same prompt, and no other
+
+Claude Code lists a session as standing at a permission prompt while a question
+waits behind that prompt, and a subagent's open call is only in the subagent's
+own transcript. So the listing's word alone never moves a session. For a
+permission prompt the pass also reads:
+
+- the session's transcript, for the calls it holds open;
+- the transcripts in the session's `subagents` folder, for theirs. A call
+  written before the session's process started doesn't count, since an earlier
+  stop cut it off. A `subagents` entry that is a link isn't followed;
+- the session's job state (`state.json`): `needsAsk` and `block`, which mean a
+  question, and `inFlight` and `fan`, which name the subagents at work;
+- the status record of the session's process (`sessions/<pid>.json`), which has
+  to show this session at this prompt, with `"unwatched": true` and a
+  `statusUpdatedAt`.
+
+From these niwa takes which calls are open, by id and tool name, and when they
+were written. It prints, logs and stores nothing of what a call contains or
+returned, and it reads the records of no other session. A question open
+anywhere, a sandbox request, a subagent's call open beside another call, or no
+open call at all leaves the session alone. So does a record that is missing, too
+large, or in a form niwa doesn't know, and so does a missing field: if a later
+Claude Code version renames one, the observer leaves every permission prompt
+alone until niwa knows the new name. Each case has its own word in the table
+under [Decision lines](#decision-lines).
+
+**Which prompt it is** follows from two things: the open calls' ids and
+`statusUpdatedAt`, which Claude Code moves when a dialog changes. The ten minutes
+start again whenever either differs from the last pass, or when niwa can't tell.
+A session whose prompts keep changing never reaches ten minutes, and that's
+right: somebody is answering it. The unstick state keeps only a digest of the
+two, as `prompt_id`.
+
+**The last look.** Right before the stop, after every other check, the act looks
+once more. For a permission prompt it reads all of the above again, checks that
+no `claude attach` process runs for the session, and refuses unless the session
+stands on the very prompt the pass decided on. For a question that a workspace
+lets niwa act on, it checks that the listing still names a question and that the
+same call is open. A dialog that is another one now refuses with
+`dialog-changed`, and nothing is stopped. An owed wake skips this look: its
+session is already stopped, and its dialog is gone.
+
+**The time that remains.** Claude Code has no way to stop a session only if it
+still stands on a given prompt. So a short time is left between niwa's last read
+and the stop: niwa writes its stop note, and `claude stop` starts and reaches the
+session. niwa sets no limit on it. Measured with `niwa retask` on Claude Code
+2.1.353, `claude stop` started 4 to 22 milliseconds after the last listing ended,
+and the session's process was gone 0.08 to 0.56 seconds later. The observer's own
+time hasn't been measured, and its last look comes on top. If a person answers
+the prompt in that time:
+
+- the call they approved may already be running, and the stop cuts it off. What
+  it did until then stays done, and the rest never happens;
+- the session may have reached a question, and the stop closes it unanswered.
+
+The check for an attached terminal makes this rarer. It misses a terminal
+attached after the look, and an answer given anywhere but in an attached
+terminal. The list that `claude agents` shows goes unseen too, since it leaves
+`unwatched` true.
+
 ### Prompts with another owner
 
 A session dispatched with `niwa dispatch --environment` `plugin_dirs` loads
@@ -1681,7 +1744,7 @@ other owner.
 The session line is unchanged: the session still reads `waiting on a
 permission prompt` or `waiting on a question dialog`, with the class table's
 would-have action, and a person waiting on it is flagged as before. An act
-queued before the hook could be read checks again as the last read before
+queued before the hook could be read checks again before
 the stop, after the workspace answers are asked again, and is refused with
 the same word; a pending wake after a stop that already happened is still
 sent.
