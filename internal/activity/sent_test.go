@@ -214,6 +214,53 @@ func TestSettleSentShowsAnOlderDoubt(t *testing.T) {
 	})
 }
 
+// A turn in the windows of two programs' entries is settled only when records
+// of both have its text.
+func TestSettleSentInTwoWindows(t *testing.T) {
+	first := at(time.Hour)
+	second := first.Add(time.Minute)
+	ledger := []Entry{program(first), program(second), outside(second.Add(2 * time.Second))}
+	res := scanned(sentTurn(second.Add(4*time.Second), "the task"))
+	one := Sent{At: first, Text: TextDigest("the task")}
+	for name, c := range map[string]struct {
+		sent []Sent
+		want int
+	}{
+		"both sent it":            {[]Sent{one, {At: second, Text: TextDigest("the task")}}, 1},
+		"the other has no record": {[]Sent{one}, 0},
+		"the other sent another":  {[]Sent{one, {At: second, Text: TextDigest("wait")}}, 0},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if _, _, settled := SettleSent(res, at(2*time.Hour), ledger, c.sent); len(settled) != c.want {
+				t.Errorf("settled %v, want %d", settled, c.want)
+			}
+		})
+	}
+}
+
+// A turn only a program's entry claims is claimed alone. One with a resume
+// entry beside it, an unclaimed one and an old one aren't.
+func TestClaimedAlone(t *testing.T) {
+	sentAt := at(time.Hour)
+	turn := scanned(humanTurn(sentAt.Add(4 * time.Second)))
+	for name, c := range map[string]struct {
+		since  time.Time
+		ledger []Entry
+		want   bool
+	}{
+		"a program's entry alone":  {at(0), []Entry{program(sentAt)}, true},
+		"a resume entry beside it": {at(0), []Entry{program(sentAt), outside(sentAt.Add(2 * time.Second))}, false},
+		"no entry":                 {at(0), nil, false},
+		"dated before":             {sentAt.Add(time.Minute), []Entry{program(sentAt)}, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if got := ClaimedAlone(turn, at(2*time.Hour), c.since, c.ledger...); got != c.want {
+				t.Errorf("claimed alone: %v, want %v", got, c.want)
+			}
+		})
+	}
+}
+
 // SettleSent changes neither the scan nor the ledger it is given.
 func TestSettleSentLeavesItsInput(t *testing.T) {
 	sentAt := at(time.Hour)

@@ -155,18 +155,21 @@ func resolveActivity(res activity.Result, now time.Time, st workspace.SessionSta
 // ActivityApartFromRetasks is ResolveActivity without the turns an identified
 // agent session's niwa retask sent, as turns, the session's records of them
 // (workspace.ReadRetaskTurns), account for: what a person may have done apart
-// from them. ok is false when they account for no turn.
+// from them. ok is false when they account for no turn, and when one dated
+// after since is left that may be a person's though it reads as niwa's own
+// (activity.ClaimedAlone): res can reach further back than the ledger tells the
+// two apart.
 //
 // A record counts only with the ledger entry the same retask wrote, one of its
-// kind that names no other writer, and only when its caller was an agent whose
-// key identified it. A person's retask is a person's turn, and one whose
+// kind that names no other writer, and only when its caller was an identified
+// agent session. A person's retask is a person's turn, and one whose
 // caller couldn't be placed may be. activity.SettleSent says which turn a
 // record accounts for.
 //
 // The checkpoint's unattributed time is dropped when it is one of those turns.
 // An older one it stood in front of isn't known then, so the answer is good
 // only as far back as res reaches (activity.ReachesBack).
-func ActivityApartFromRetasks(res activity.Result, now time.Time, st workspace.SessionState, turns []workspace.RetaskTurn) (person, unattributed activity.Activity, ok bool) {
+func ActivityApartFromRetasks(res activity.Result, now, since time.Time, st workspace.SessionState, turns []workspace.RetaskTurn) (person, unattributed activity.Activity, ok bool) {
 	var sent []activity.Sent
 	for _, turn := range turns {
 		if !turn.By.Identified() {
@@ -179,7 +182,7 @@ func ActivityApartFromRetasks(res activity.Result, now time.Time, st workspace.S
 		}
 	}
 	res, ledger, settled := activity.SettleSent(res, now, ActivityLedger(st), sent)
-	if len(settled) == 0 {
+	if len(settled) == 0 || activity.ClaimedAlone(res, now, since, ledger...) {
 		return activity.Activity{}, activity.Activity{}, false
 	}
 	if cp := st.Checkpoint; cp != nil && cp.LastUnattributedAt != nil && slices.ContainsFunc(settled, cp.LastUnattributedAt.Equal) {

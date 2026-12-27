@@ -1048,10 +1048,9 @@ func claimBy(turns []candidate, ledger []Entry) (claimed, ambiguous, unattribute
 			}
 			continue
 		}
-		end := s.At.Add(ClaimWindow)
 		var in []int
 		for i, t := range turns {
-			if !t.at.Before(s.At) && !t.at.After(end) {
+			if inWindow(t, s) {
 				in = append(in, i)
 			}
 		}
@@ -1088,6 +1087,11 @@ func claimBy(turns []candidate, ledger []Entry) (claimed, ambiguous, unattribute
 		}
 	}
 	return claimed, ambiguous, unattributed, by
+}
+
+// inWindow reports whether t is in the window e claims a turn from.
+func inWindow(t candidate, e Entry) bool {
+	return !t.at.Before(e.At) && !t.at.After(e.At.Add(ClaimWindow))
 }
 
 // Spent reports, for each entry of ledger, whether it is an outside-resume

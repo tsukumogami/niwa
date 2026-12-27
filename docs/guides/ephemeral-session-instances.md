@@ -1186,15 +1186,17 @@ holds:
 
 - the caller was an agent session niwa identified (see [Placing the
   caller](authority-grants.md#placing-the-caller));
-- the turn's text has the digest retask recorded, and it's the only
-  human-labelled turn within 120 seconds after the retask;
+- the turn's text has the digest retask recorded, it's the only human-labelled
+  turn within 120 seconds after the retask, and no other wake niwa sent in the
+  120 seconds before it could be where it came from;
 - the session still runs under the id it was retasked under;
 - Claude Code's job state for the session can be read and shows no open question
   (`needsAsk`). That field carries no time, so a question still marked after it
   was answered keeps the unit as before;
 - niwa could read the transcript back over the whole 72 hours, past the last
-  8 MiB when it has to, and nothing else in them keeps the unit. One pass spends
-  at most 5 seconds on these reads.
+  8 MiB when it has to, nothing else in them keeps the unit, and none of them
+  holds another turn that follows a wake of niwa's with nothing to say who asked
+  for it. One pass spends at most 5 seconds on these reads.
 
 If any of them fails or can't be read, the unit is kept as an unattributed turn
 keeps it. So all of these still keep it for 72 hours: a retask by a person or by
@@ -1203,11 +1205,12 @@ retask`'s, a resume niwa didn't start, a person's turn after the retask, and two
 turns inside the 120 seconds. A session that was never retasked is read as
 before.
 
-Two things can get past this. When the retask's own turn never arrives and a
+Three things can get past this. When the retask's own turn never arrives and a
 person sends exactly the same text within the 120 seconds, authority block
-included, that turn reads as the agent's. And when a person's typing is merged
-into the agent's turn but the transcript stores only the agent's text, niwa
-can't see the person. Apart from the open question above, nothing in the
+included, that turn reads as the agent's. When a person's typing is merged into
+the agent's turn but the transcript stores only the agent's text, niwa can't see
+the person. And a retask a person types with `!` inside an agent's session is
+recorded as that agent's. Apart from the open question above, nothing in the
 removal check looks at how the session's last turn ended.
 
 The records sit beside the session's state file, as `<session id>.retask-turns`,

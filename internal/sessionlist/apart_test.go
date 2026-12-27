@@ -73,7 +73,7 @@ func TestActivityApartFromRetasks(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			u := fresh()
 			c.change(&u)
-			person, unattributed, ok := ActivityApartFromRetasks(u.res, now, u.st, u.turns)
+			person, unattributed, ok := ActivityApartFromRetasks(u.res, now, now.Add(-72*time.Hour), u.st, u.turns)
 			if ok != c.ok {
 				t.Fatalf("ok %v, want %v", ok, c.ok)
 			}
@@ -86,7 +86,7 @@ func TestActivityApartFromRetasks(t *testing.T) {
 	t.Run("a checkpoint that knows the turn", func(t *testing.T) {
 		u := partly()
 		u.st.Checkpoint = &workspace.Checkpoint{LastUnattributedAt: &turnAt, At: now}
-		_, unattributed, ok := ActivityApartFromRetasks(u.res, now, u.st, u.turns)
+		_, unattributed, ok := ActivityApartFromRetasks(u.res, now, now.Add(-72*time.Hour), u.st, u.turns)
 		if !ok || unattributed.State != activity.StateNone {
 			t.Errorf("unattributed %+v, ok %v; want none", unattributed, ok)
 		}
@@ -98,7 +98,7 @@ func TestActivityApartFromRetasks(t *testing.T) {
 		u := partly()
 		other := now.Add(-time.Minute)
 		u.st.Checkpoint = &workspace.Checkpoint{LastUnattributedAt: &other, At: now}
-		if _, unattributed, _ := ActivityApartFromRetasks(u.res, now, u.st, u.turns); !unattributed.At.Equal(other) {
+		if _, unattributed, _ := ActivityApartFromRetasks(u.res, now, now.Add(-72*time.Hour), u.st, u.turns); !unattributed.At.Equal(other) {
 			t.Errorf("unattributed %+v, want the checkpoint's %s", unattributed, other)
 		}
 	})
@@ -106,7 +106,7 @@ func TestActivityApartFromRetasks(t *testing.T) {
 		u := partly()
 		typed := now.Add(-time.Minute)
 		u.st.Checkpoint = &workspace.Checkpoint{LastPersonAt: &typed, At: now}
-		if person, _, _ := ActivityApartFromRetasks(u.res, now, u.st, u.turns); !person.At.Equal(typed) {
+		if person, _, _ := ActivityApartFromRetasks(u.res, now, now.Add(-72*time.Hour), u.st, u.turns); !person.At.Equal(typed) {
 			t.Errorf("person %+v, want the checkpoint's %s", person, typed)
 		}
 	})

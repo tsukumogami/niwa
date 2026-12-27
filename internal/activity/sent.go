@@ -62,17 +62,19 @@ func turnDigest(line []byte) string {
 // turns. Reading the rest (Resolve, Unattributed, MaybeNewer) then says what a
 // person may have done apart from them, an older doubt they hid included.
 //
-// A turn is accounted for when a program's entry claimed it, a record in sent
-// has that entry's time and the turn's digest, and it is the only candidate
-// turn in every window it falls in. Time alone never accounts for one: when a
-// program's prompt never lands, its entry claims whatever a person types next.
-// An outside-resume entry that paired with a removed entry goes with it, since
-// it recorded the same relaunch.
+// A turn is accounted for when a program's entry claimed it, it is the only
+// candidate turn in every window it falls in, and each program's entry whose
+// window that is has a record in sent with the entry's time and the turn's
+// digest: any other may be the one the turn came from. Time alone never
+// accounts for a turn: when a program's prompt never lands, its entry claims
+// whatever a person types next. An outside-resume entry that paired with a
+// removed entry goes with it. They pair by time alone, so it can be the next
+// relaunch's, whose turn is then left with no such entry: ClaimedAlone.
 //
 // res and ledger aren't changed.
 func SettleSent(res Result, now time.Time, ledger []Entry, sent []Sent) (Result, []Entry, []time.Time) {
 	turns := candidates(res, now)
-	_, ambiguous, _, by := claimBy(turns, ledger)
+	claimed, ambiguous, _, by := claimBy(turns, ledger)
 	sends := sortedEntries(ledger)
 	hookOf := make(map[int]int)
 	for hook, p := range pairs(sends) {
@@ -86,10 +88,13 @@ func SettleSent(res Result, now time.Time, ledger []Entry, sent []Sent) (Result,
 	var settled []time.Time
 	for i, t := range turns {
 		digest := res.Turns[t.index].Text
-		if digest == "" || ambiguous[i] || by[i].OutsideResume || by[i].EvictedThrough {
+		if digest == "" || !claimed[i] || ambiguous[i] || by[i].OutsideResume || by[i].EvictedThrough {
 			continue
 		}
-		if !slices.ContainsFunc(sent, func(s Sent) bool { return s.Text == digest && s.At.Equal(by[i].At) }) {
+		if slices.ContainsFunc(sends, func(e Entry) bool {
+			return !e.OutsideResume && !e.EvictedThrough && inWindow(t, e) &&
+				!slices.ContainsFunc(sent, func(s Sent) bool { return s.Text == digest && s.At.Equal(e.At) })
+		}) {
 			continue
 		}
 		k := slices.Index(sends, by[i])
@@ -121,6 +126,23 @@ func SettleSent(res Result, now time.Time, ledger []Entry, sent []Sent) (Result,
 	}
 	res.Possible = slices.DeleteFunc(slices.Clone(res.Possible), func(p Possible) bool { return turnGone[p.Turn] })
 	return res, left, settled
+}
+
+// ClaimedAlone reports whether ledger claims a turn dated after since with
+// nothing beside the claim: no outside-resume entry, which would make the turn
+// unattributed. Such a turn reads as a program's own prompt, but for a read
+// that goes further back than Scan's callers do that isn't known: Spent drops
+// an outside-resume entry once its turn is out of their reach, and the prompt
+// may be one a person had a program send.
+func ClaimedAlone(res Result, now, since time.Time, ledger ...Entry) bool {
+	turns := candidates(res, now)
+	claimed, _, unattributed := claim(turns, ledger)
+	for i, t := range turns {
+		if claimed[i] && !unattributed[i] && t.at.After(since) {
+			return true
+		}
+	}
+	return false
 }
 
 // ReachesBack reports whether res covers everything written since since: the

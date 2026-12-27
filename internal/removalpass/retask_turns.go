@@ -25,8 +25,8 @@ import (
 // retaskReadLimit is the time a pass spends reading transcripts back over the
 // activity window, for all its units together. A read stops where the lines
 // are old enough, so only very long transcripts meet the limit. What it cuts
-// off is held, and read by a later pass that has the time. A variable so a test
-// can shorten it.
+// off is held, and a later pass tries again. A variable so a test can shorten
+// it.
 var retaskReadLimit = 5 * time.Second
 
 // apartFromRetasks is what session c's activity facts are apart from the turns
@@ -72,7 +72,7 @@ func apartFromRetasks(ctx context.Context, c sessionlist.Candidate, f removal.Se
 	if err != nil {
 		return nil
 	}
-	person, unattributed, ok := sessionlist.ActivityApartFromRetasks(res, now, st, turns)
+	person, unattributed, ok := sessionlist.ActivityApartFromRetasks(res, now, since, st, turns)
 	if !ok {
 		return nil
 	}
