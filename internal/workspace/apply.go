@@ -2903,12 +2903,17 @@ func (a *Applier) runPipeline(ctx context.Context, cfg *config.WorkspaceConfig, 
 		// are covered too, along with the patterns plan entries written into
 		// this repo declared. What can hold a value was covered before it was
 		// written, so a failure here leaves only niwa's other files showing,
-		// and is a warning.
+		// and is a warning. A program's call that was given up ends here
+		// instead: later the undo would ask the removal rule, which keeps a
+		// clone whose git shows those files.
 		excludeExtras := make([]string, 0, len(envOutputs))
 		excludeExtras = append(excludeExtras, envOutputs...)
 		excludeExtras = append(excludeExtras, plans.excludesUnder(repoDir)...)
 		excludeExtras = append(excludeExtras, contentExcludes[repoDir]...)
 		if err := gitexclude.EnsureRepoExclude(ctx, repoDir, excludeExtras...); err != nil {
+			if givenUp(ctx) {
+				return nil, childoutput.For(ctx, err)
+			}
 			allWarnings = append(allWarnings, uncoveredWarning(cr.Repo.Name, childoutput.For(ctx, err)))
 		}
 	}

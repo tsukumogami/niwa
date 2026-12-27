@@ -2135,7 +2135,8 @@ func (e *EnvMaterializer) Materialize(ctx *MaterializeContext) ([]string, error)
 // first write and stops on its error, so a run that fails or is killed right
 // after leaves nothing `git add` would pick up. names is what the error says
 // isn't being written; patterns are the names "*.local*" doesn't match.
-// ctx is asked only whether the error may hold what git printed.
+// ctx says whether the error may hold what git printed, and its end stops the
+// wait for the ignore file's lock.
 func coverBeforeWrite(ctx context.Context, dir, names string, patterns ...string) error {
 	if err := gitexclude.EnsureRepoExclude(runContext(ctx), dir, patterns...); err != nil {
 		return fmt.Errorf("not writing %s in %s, because git can't be told to ignore it: %w", names, dir, childoutput.For(ctx, err))

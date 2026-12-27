@@ -1,7 +1,7 @@
 // Package gitexclude records niwa's ignore coverage in a managed repository's
 // .git/info/exclude so niwa-authored files stay invisible to the repository's
-// git status. Of niwa's it imports only the file lock and childoutput, so both
-// internal/workspace (the apply path) and internal/worktree (the
+// git status. Of niwa's it imports only the file lock, childoutput and
+// childproc, so both internal/workspace (the apply path) and internal/worktree (the
 // worktree-create path) can use it without an import cycle.
 package gitexclude
 
