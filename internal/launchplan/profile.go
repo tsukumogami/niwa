@@ -12,7 +12,8 @@ import (
 )
 
 // Profile is a dispatch profile resolved for one launch: its name, the settings
-// keys it adds to the launch document, and the env values it sets. The zero value is a launch without a profile and contributes nothing.
+// keys it adds to the launch document, and the env values it sets. The zero
+// value is a launch without a profile and contributes nothing.
 type Profile struct {
 	Name string
 	Keys map[string]any

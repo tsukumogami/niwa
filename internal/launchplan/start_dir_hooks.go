@@ -309,7 +309,7 @@ func startDirHooksRemedy(cfg *config.WorkspaceConfig, instancePath, dir, repo st
 		return fmt.Sprintf("the workspace configuration turns Claude off for %s, so niwa installs no hooks there", repo)
 	}
 	inInstance := "cd " + shellword.Token(instancePath) + " && "
-	if id, err := worktree.LiveAt(instancePath, dir); err == nil && id != "" {
+	if id, found, err := worktree.LiveAt(instancePath, dir); err == nil && found {
 		return "install them with: " + inInstance + "niwa worktree apply " + id
 	}
 	if group, err := workspace.FindRepoGroup(instancePath, repo); err == nil &&

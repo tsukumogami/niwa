@@ -556,11 +556,11 @@ func mergeWorktreeOverlay(cfg *config.WorkspaceConfig, instanceRoot string) (*co
 // The lookup is worktree.LiveAt's. An unmatched path is an explicit, actionable
 // error (exit code 3).
 func resolveSessionIDByPath(instanceRoot, wantPath string) (string, error) {
-	id, err := worktree.LiveAt(instanceRoot, wantPath)
+	id, found, err := worktree.LiveAt(instanceRoot, wantPath)
 	if err != nil {
 		return "", fmt.Errorf("niwa: error: listing sessions: %w", err)
 	}
-	if id != "" {
+	if found {
 		return id, nil
 	}
 

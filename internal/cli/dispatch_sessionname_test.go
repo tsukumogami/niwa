@@ -140,10 +140,10 @@ func TestNewDispatchToken_ReadsFourBytes(t *testing.T) {
 
 func TestDispatchInstancePrefix(t *testing.T) {
 	if got := provision.InstancePrefix("review", "abababab"); got != "review-abababab" {
-		t.Errorf(`dispatchInstancePrefix("review", ...) = %q, want "review-abababab"`, got)
+		t.Errorf(`provision.InstancePrefix("review", ...) = %q, want "review-abababab"`, got)
 	}
 	if got := provision.InstancePrefix("", "abababab"); got != "-abababab" {
-		t.Errorf(`dispatchInstancePrefix("", ...) = %q, want "-abababab"`, got)
+		t.Errorf(`provision.InstancePrefix("", ...) = %q, want "-abababab"`, got)
 	}
 
 	// The wrapper watch still calls reads the same source and gives the same
@@ -162,10 +162,10 @@ func TestDispatchInstancePrefix(t *testing.T) {
 
 func TestDispatchSessionName_EmptySlug(t *testing.T) {
 	if got := provision.SessionName("", "abababab"); got != "" {
-		t.Errorf(`dispatchSessionName("", ...) = %q, want ""`, got)
+		t.Errorf(`provision.SessionName("", ...) = %q, want ""`, got)
 	}
 	if got := provision.SessionName("review", "abababab"); got != "review-abababab" {
-		t.Errorf(`dispatchSessionName("review", ...) = %q, want "review-abababab"`, got)
+		t.Errorf(`provision.SessionName("review", ...) = %q, want "review-abababab"`, got)
 	}
 }
 

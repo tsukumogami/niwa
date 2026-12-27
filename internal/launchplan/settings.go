@@ -105,7 +105,7 @@ func RenderSettings(settings map[string]any) (string, bool) {
 		// encode, so this is a contributor's programming error. Returning no
 		// document would leave that contributor's record (rcInjected, for one)
 		// saying its key was sent, so it panics instead.
-		panic(fmt.Sprintf("renderLaunchSettings: encoding launch settings: %v", err))
+		panic(fmt.Sprintf("RenderSettings: encoding launch settings: %v", err))
 	}
 	return string(doc), true
 }
@@ -143,9 +143,8 @@ func DroppedNameReason(name string) string {
 }
 
 // MCPApprovalList is the launch settings document's enabledMcpjsonServers
-// value. Its one field is unexported and it marshals to a JSON array of
-// strings and nothing else, so no name can add a key or change the
-// document's shape.
+// value. It marshals to a JSON array of strings and nothing else, so no
+// name can add a key or change the document's shape.
 type MCPApprovalList struct{ Names []string }
 
 // MarshalJSON renders the names as a JSON array of strings, [] when empty.
@@ -189,8 +188,8 @@ func QuoteDroppedName(name string) string {
 // the agent's own default is.
 const CrossSessionInboundAccept = "accept"
 
-// HooksKey is the launch settings document's hooks key. The guard runs
-// beside the hooks in the instance's own settings files: Claude Code documents
+// HooksKey is the launch settings document's hooks key. The first-read guard
+// runs beside the hooks in the instance's own settings files: Claude Code documents
 // that hook entries merge across user, project and local settings, and a live
 // dispatch carrying this key still ran the instance's worktree guard.
 const HooksKey = "hooks"

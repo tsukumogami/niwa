@@ -106,8 +106,9 @@ func recordedKinds() []recordedKind {
 // and what differs between them is how a caller's ancestors are read, a temp
 // folder behind a link and the file system, so macOS keeps both kinds a
 // dispatched session dispatches in, and in the others the cases with another
-// instance, a launch environment, a removed instance and a long task. A kind or
-// a case added later runs on macOS until it is named here.
+// instance, a launch environment, a removed instance and a long task, and pass-on,
+// which a dispatched session is refused. A kind or a case added later runs on
+// macOS until it is named here.
 var leftOutOnMacOS = struct{ kinds, cases []string }{
 	kinds: []string{
 		"skips-plain", "skips-machine", "skips-profile", "skips-environment",
@@ -117,7 +118,7 @@ var leftOutOnMacOS = struct{ kinds, cases []string }{
 		"model", "model-category", "permission-mode-plan", "permission-mode-bypass", "name", "agent", "profile",
 		"no-profile", "purpose", "skill", "brief", "first-read", "interactive", "accept-session-messages",
 		"accept-session-messages-off", "keep-alive", "keep-alive-off", "dispatch-role", "label", "level", "grant",
-		"grant-reason", "role", "pass-on", "no-dispatch", "mcp-server", "no-mcp-server", "harness", "skip-admission",
+		"grant-reason", "role", "no-dispatch", "mcp-server", "no-mcp-server", "harness", "skip-admission",
 		"json", "resume with a prompt", "resume under a narrower mode", "dispatch attached",
 	},
 }
@@ -736,7 +737,8 @@ type fileState struct {
 }
 
 // unread is the folders whose contents aren't recorded: repositories, niwa's
-// own plugin, which changes with its text, and locks.
+// own plugin, which changes with its text, and the fixture's own programs and
+// inputs (bin, system, carried and tools).
 var unread = regexp.MustCompile(`(^|/)(\.git|market|app|\.niwa/plugin/niwa|\.codex/skills/niwa|mirrors|marketplaces/niwa)$|\.git$|^(bin|system|carried|tools)$`)
 
 // files is the state of every file under the fixture, by its path there.

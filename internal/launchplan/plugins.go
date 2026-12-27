@@ -515,11 +515,11 @@ const MaxNamedDifferences = 3
 // lie under the instance or in the workspace root's managed copy of one of
 // the instance's repos, both judged as written (underInstance,
 // underManagedMarketplace); with its links resolved it must lie in no
-// writable area, unless it is the exempt path or linkedOnly lets a real
+// writable area, unless it is the exempt path or LinkedOnly lets a real
 // directory through; a copy under the instance reached through a link must
-// resolve into linkTarget when one is given; and the resolved directory must
+// resolve into LinkTarget when one is given; and the resolved directory must
 // be one no one else can write (CheckEnvironmentDir), with a manifest naming
-// the plugin; under matchEmbedded, it must then hold exactly the tree this
+// the plugin; under MatchEmbedded, it must then hold exactly the tree this
 // niwa embeds.
 //
 // The error completes a sentence about the plugin; the caller says which

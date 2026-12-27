@@ -111,7 +111,7 @@ func TestShellTokenQuotesWhatAShellWouldReinterpret(t *testing.T) {
 		{"it's", `'it'\''s'`},
 	} {
 		if got := shellword.Token(tc.in); got != tc.want {
-			t.Errorf("shellToken(%q) = %q, want %q", tc.in, got, tc.want)
+			t.Errorf("shellword.Token(%q) = %q, want %q", tc.in, got, tc.want)
 		}
 	}
 }
@@ -136,7 +136,7 @@ func TestShellTokenAllowlistIsExact(t *testing.T) {
 		bare := shellword.Token(in) == in
 		safe := strings.ContainsRune(wantBareBytes, rune(b))
 		if bare != safe {
-			t.Errorf("shellToken(%q): passed through bare = %v, want %v", in, bare, safe)
+			t.Errorf("shellword.Token(%q): passed through bare = %v, want %v", in, bare, safe)
 		}
 	}
 }

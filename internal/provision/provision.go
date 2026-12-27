@@ -94,7 +94,7 @@ type Result struct {
 // Instance creates an instance for a session, with no person attached: the
 // SessionStart hook, dispatch, watch and resume come through it.
 func Instance(ctx context.Context, opts Options) (Result, error) {
-	configPath, configDir, err := config.Discover(opts.Dir)
+	configPath, configDir, err := config.DiscoverTo(opts.Output, opts.Dir)
 	if err != nil {
 		return Result{}, fmt.Errorf("discovering workspace config from %q: %w", opts.Dir, err)
 	}

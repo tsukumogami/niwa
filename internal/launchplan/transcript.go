@@ -28,6 +28,7 @@ func FindTranscript(verb, home, instancePath, sessionID, jobID string) (sessiont
 		JobID:     jobID,
 		Deep:      true,
 	})
+	// internal/cli holds the same reason words as its retask constants.
 	var missing *sessiontranscript.NotFoundError
 	var unreadable *sessiontranscript.UnreadableError
 	switch {

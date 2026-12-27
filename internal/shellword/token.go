@@ -13,12 +13,12 @@ import "strings"
 // dangerous, both would silently hand the binary something other than what was
 // printed.
 //
-// Two other quoters already exist in this repository, in internal/watch and
-// internal/workspace, and this is not a third by oversight. Both of those quote
-// unconditionally, because both embed a value inside a larger command string
-// where bare is never safe. This one renders a command a person reads, and
-// quoting the binary name and the session id would make the common case worse
-// for no gain. A fourth would be the one to argue with.
+// The quoters in internal/watch and internal/workspace quote unconditionally,
+// because both embed a value inside a larger command string where bare is
+// never safe. This one renders a command a person reads, and quoting the binary
+// name and the session id would make the common case worse for no gain. Quote,
+// beside it, also leaves a plain word bare, but its set of plain characters is
+// smaller: it quotes % and a leading =, which Token prints bare.
 const tokenBytes = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_@%+=:,./-"
 
 // Token renders one argv element for a command a person will paste into a

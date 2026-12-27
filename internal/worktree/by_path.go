@@ -1,11 +1,9 @@
 package worktree
 
-import (
-	"path/filepath"
-)
+import "path/filepath"
 
 // LiveAt is the id of the live niwa worktree of the instance at
-// instanceRoot whose folder is wantPath, "" when there is none.
+// instanceRoot whose folder is wantPath, and whether there is one.
 //
 // Both the requested path and each recorded WorktreePath are canonicalized
 // (EvalSymlinks + Clean) before comparison, so a path passed with `..`
@@ -16,11 +14,11 @@ import (
 //
 // Terminal sessions (ended/abandoned) are skipped: their worktree directory is
 // gone, and matching one would attempt to destroy an already-destroyed session.
-func LiveAt(instanceRoot, wantPath string) (string, error) {
+func LiveAt(instanceRoot, wantPath string) (id string, found bool, err error) {
 	sessionsDir := filepath.Join(instanceRoot, ".niwa", "sessions")
 	states, err := ListSessionLifecycleStates(sessionsDir)
 	if err != nil {
-		return "", err
+		return "", false, err
 	}
 
 	wantCanon := CanonicalPath(wantPath)
@@ -32,10 +30,10 @@ func LiveAt(instanceRoot, wantPath string) (string, error) {
 			continue
 		}
 		if CanonicalPath(st.WorktreePath) == wantCanon {
-			return st.SessionID, nil
+			return st.SessionID, true, nil
 		}
 	}
-	return "", nil
+	return "", false, nil
 }
 
 // CanonicalPath resolves symlinks and cleans path for comparison.
