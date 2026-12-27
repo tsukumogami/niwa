@@ -176,14 +176,9 @@ func TestTheWaitOutlivesARestart(t *testing.T) {
 // call after a refusal. The wait was the first call's.
 func TestAnotherDialogInTheSessionDoesNotWait(t *testing.T) {
 	h, clock := newPassHarness(t, refusedWith(WhyNoAuthority))
-	h.r.listing = runner.Listing{Rows: []runner.Row{waitingRowFor(sessA, "permission prompt")}}
 	call := func(id string) {
 		t.Helper()
-		body := `{"type":"user","uuid":"u-0","message":{}}` + "\n" +
-			`{"type":"assistant","uuid":"turn-1","message":{"stop_reason":"tool_use","content":[{"type":"tool_use","id":"` + id + `","name":"Bash","input":{}}]}}` + "\n"
-		if err := os.WriteFile(h.transcript, []byte(body), 0o600); err != nil {
-			t.Fatal(err)
-		}
+		h.open(sessA, id+" Bash")
 	}
 	call("toolu_1")
 	// The first pass has no earlier transcript size to compare with.
@@ -310,7 +305,7 @@ func TestOneActGoesBackOutOfTwoBegunTogether(t *testing.T) {
 	if err := WriteUnstickState(h.home, sessB, UnstickState{Class: ClassPermissionPrompt, FirstSeen: seen, Updated: seen}); err != nil {
 		t.Fatal(err)
 	}
-	h.r.listing = runner.Listing{Rows: []runner.Row{waitingRowFor(sessA, "sandbox request"), waitingRowFor(sessB, "sandbox request")}}
+	h.r.listing = runner.Listing{Rows: []runner.Row{h.stand(sessA), h.stand(sessB)}}
 	h.w.cfg.Unstick = func(_ context.Context, m Marker, req UnstickRequest) UnstickResult {
 		if m.SessionID == sessA {
 			return refusedWith(WhyNoAuthority)(req)

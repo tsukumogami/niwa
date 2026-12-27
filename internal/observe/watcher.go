@@ -123,10 +123,16 @@ type Config struct {
 	JobsDir string
 	// SessionsDir is the runner's per-process status record directory,
 	// <harness home>/sessions, where <pid>.json says whether a live process
-	// waits on a permission prompt. It is read only for a live row the
-	// listing shows at a permission prompt. Empty reads every record as
+	// waits on a permission prompt, since when, and whether a terminal is
+	// attached. It is read only for a live row the listing shows at a
+	// permission prompt or a sandbox request. Empty reads every record as
 	// unreadable.
 	SessionsDir string
+	// ProcessStart is when the process pid started, zero when that can't be
+	// told. A pass asks it about a session at a permission prompt. Package cli
+	// supplies it. Nil tells no start, so every open call a subagent's
+	// transcript holds counts.
+	ProcessStart func(pid int) time.Time
 	// DaemonLog is the runner's daemon log, which says how each job last
 	// settled. Empty means the runner keeps none, the same as a log that
 	// doesn't exist: no job has an event.
@@ -773,7 +779,11 @@ func (w *Watcher) Pass(ctx context.Context) error {
 			}
 			continue
 		}
-		lines, wakeWaits := w.decide(m, class, endedFree, questions[i], callIDs[i], &host, canAct, now)
+		var prompt PromptLook
+		if class == ClassPermissionPrompt {
+			prompt = w.readPrompt(m, snaps[i].Rows, ids.certain[m.SessionID])
+		}
+		lines, wakeWaits := w.decide(m, class, endedFree, questions[i], callIDs[i], prompt, &host, canAct, now)
 		for _, d := range lines {
 			values = append(values, d)
 		}
@@ -1119,7 +1129,7 @@ func (w *Watcher) renameSession(from, to string) {
 // has passed; mode-changed, case-changed and disarmed start no such wait
 // (settleAct). wakeWaits says that of a wake the session is owed, which waits
 // after mode-changed and case-changed too.
-func (w *Watcher) decide(m Marker, class Class, endedFree, question bool, callID string, host **hostHistory, canAct bool, now time.Time) (lines []DecisionLine, wakeWaits bool) {
+func (w *Watcher) decide(m Marker, class Class, endedFree, question bool, callID string, prompt PromptLook, host **hostHistory, canAct bool, now time.Time) (lines []DecisionLine, wakeWaits bool) {
 	if w.actor.holds(m.SessionID) {
 		return nil, false
 	}
@@ -1172,6 +1182,7 @@ func (w *Watcher) decide(m Marker, class Class, endedFree, question bool, callID
 	st.resetAttemptsOnActivity(in.Facts.LastPersonActivity)
 	in.StateOK, in.FirstSeen = true, st.FirstSeen
 	in.Attempts, in.Wakes, in.InFlight = st.Attempts, st.Wakes, st.InFlight
+	in.PromptRefusal = prompt.Refusal
 	var mode ModeAnswer
 	if in.PromptOwner == PromptOwnerNone {
 		mode = w.askMode(m, DialogFor(class, st.CallID, st.FirstSeen), &st, &in, now)
@@ -1807,6 +1818,28 @@ func (w *Watcher) readStatusRecord(m Marker, rows []runner.Row) sources.StatusRe
 		return rec
 	}
 	return sources.StatusRecordUnread
+}
+
+// readPrompt looks at the permission prompt m's session stands on, at the
+// live row rows hold. certain is readJob's.
+func (w *Watcher) readPrompt(m Marker, rows []runner.Row, certain bool) PromptLook {
+	s := PromptSources{Session: m.SessionID, Recorded: m.Recorded(), JobsDir: w.cfg.JobsDir, SessionsDir: w.cfg.SessionsDir, Pending: &w.pending}
+	for _, row := range rows {
+		if !row.Unusable && live(row) {
+			s.WaitingFor, s.PID = row.WaitingFor, row.PID
+			break
+		}
+	}
+	if m.continued() && !certain {
+		s.JobsDir = ""
+	}
+	if path, err := w.transcriptPath(m); err == nil {
+		s.Transcript = path
+	}
+	if w.cfg.ProcessStart != nil {
+		s.Started = w.cfg.ProcessStart(s.PID)
+	}
+	return ReadPrompt(s)
 }
 
 // readPending reads whether the last turn of m's session's transcript at path

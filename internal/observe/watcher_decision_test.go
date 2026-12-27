@@ -25,15 +25,17 @@ func decisionLines(t *testing.T, home, session string) []map[string]any {
 	return out
 }
 
-// promptWatcher watches sessA standing on a sandbox request, a permission
-// prompt read from the listing alone, with the facts facts gives.
+// promptWatcher watches sessA standing on a permission prompt every record
+// agrees on, with the facts facts gives.
 func promptWatcher(t *testing.T, facts func(Marker, time.Time) SessionFacts) (string, *Watcher, *fakeReader) {
 	t.Helper()
 	home := testHome(t, sessA)
-	r := &fakeReader{listing: runner.Listing{Rows: []runner.Row{waitingRowFor(sessA, "sandbox request")}}}
+	p := newPromptRecords(t)
+	r := &fakeReader{listing: runner.Listing{Rows: []runner.Row{p.stand(sessA)}}}
 	clock := &fakeClock{t: time.Date(2026, 12, 7, 12, 0, 0, 0, time.UTC)}
-	w := NewWatcher(Config{Home: home, Reader: r, PID: 77, Now: clock.now, Facts: facts}, "v")
-	return home, w, r
+	cfg := Config{Home: home, Reader: r, PID: 77, Now: clock.now, Facts: facts}
+	p.use(&cfg)
+	return home, NewWatcher(cfg, "v"), r
 }
 
 func TestFirstPassOnAPromptRecordsTooSoonAndKeepsFirstSeen(t *testing.T) {
@@ -165,7 +167,7 @@ func TestOnlySessionsOnADialogGetADecision(t *testing.T) {
 		t.Fatalf("leaving the dialog kept %+v (%v)", st, err)
 	}
 	// Back on a prompt, the wait counts from this pass, not the first one.
-	r.set(runner.Listing{Rows: []runner.Row{waitingRowFor(sessA, "sandbox request")}}, nil)
+	r.set(runner.Listing{Rows: []runner.Row{promptRowOf(sessA, waitingPermissionPrompt)}}, nil)
 	if err := w.Pass(context.Background()); err != nil {
 		t.Fatal(err)
 	}
@@ -184,7 +186,7 @@ func TestLogPrintsDecisionsAndSummaryIgnoresThem(t *testing.T) {
 	if err := w.Pass(ctx); err != nil {
 		t.Fatal(err)
 	}
-	r.set(runner.Listing{Rows: []runner.Row{waitingRowFor(sessA, "sandbox request")}}, nil)
+	r.set(runner.Listing{Rows: []runner.Row{promptRowOf(sessA, waitingPermissionPrompt)}}, nil)
 	for range 3 {
 		if err := w.Pass(ctx); err != nil {
 			t.Fatal(err)
@@ -332,7 +334,7 @@ func TestTheKeptFirstSeenOutlivesARestart(t *testing.T) {
 	} {
 		t.Run(c.later.String(), func(t *testing.T) {
 			facts := func(Marker, time.Time) SessionFacts { return readFacts() }
-			home, w, r := promptWatcher(t, facts)
+			home, w, _ := promptWatcher(t, facts)
 			if err := w.Pass(context.Background()); err != nil {
 				t.Fatal(err)
 			}
@@ -340,7 +342,9 @@ func TestTheKeptFirstSeenOutlivesARestart(t *testing.T) {
 			// A new watcher on the same home is the observer started again;
 			// its clock reads first+later on its first pass.
 			clock := &fakeClock{t: first.Add(c.later - time.Minute)}
-			again := NewWatcher(Config{Home: home, Reader: r, PID: 78, Now: clock.now, Facts: facts}, "v")
+			cfg := w.cfg
+			cfg.PID, cfg.Now = 78, clock.now
+			again := NewWatcher(cfg, "v")
 			if err := again.Pass(context.Background()); err != nil {
 				t.Fatal(err)
 			}

@@ -53,15 +53,26 @@ const (
 	// WhyNeedsUnreadable and WhyBlockingNeed take the place of WhyHeld where
 	// the workspace configures a needs read (needs.go): the read couldn't be
 	// used, or the dialog asks a need the read marks blocking.
-	WhyNeedsUnreadable    DecisionReason = "needs-unreadable"
-	WhyBlockingNeed       DecisionReason = "blocking-need"
-	WhyAttemptsUsed       DecisionReason = "attempts-used"
-	WhyDailyLimit         DecisionReason = "daily-limit"
-	WhyHostLimit          DecisionReason = "host-limit"
-	WhyPersonActive       DecisionReason = "person-active"
-	WhyUnattributedActive DecisionReason = "unattributed-active"
-	WhyTooSoon            DecisionReason = "too-soon"
-	WhyNobodyThere        DecisionReason = "nobody-there"
+	WhyNeedsUnreadable DecisionReason = "needs-unreadable"
+	WhyBlockingNeed    DecisionReason = "blocking-need"
+	// The words from WhyQuestionOpen to WhyTerminalAttached are ReadPrompt's:
+	// why a session at a permission prompt is left (prompt.go).
+	WhyQuestionOpen          DecisionReason = "question-open"
+	WhyQuestionRecorded      DecisionReason = "question-recorded"
+	WhySandboxRequest        DecisionReason = "sandbox-request"
+	WhyJobStateUnreadable    DecisionReason = "job-state-unreadable"
+	WhyOpenCallsUnreadable   DecisionReason = "open-calls-unreadable"
+	WhySubagentBesideCall    DecisionReason = "subagent-beside-call"
+	WhyNoOpenCall            DecisionReason = "no-open-call"
+	WhyStatusRecordUndecided DecisionReason = "status-record-undecided"
+	WhyTerminalAttached      DecisionReason = "terminal-attached"
+	WhyAttemptsUsed          DecisionReason = "attempts-used"
+	WhyDailyLimit            DecisionReason = "daily-limit"
+	WhyHostLimit             DecisionReason = "host-limit"
+	WhyPersonActive          DecisionReason = "person-active"
+	WhyUnattributedActive    DecisionReason = "unattributed-active"
+	WhyTooSoon               DecisionReason = "too-soon"
+	WhyNobodyThere           DecisionReason = "nobody-there"
 )
 
 // The reason words a decision line carries from outside the table: an act
@@ -309,6 +320,10 @@ type DecideInput struct {
 	// interactive, or a finishing wake whose dialog the stop ended).
 	NeedsConnected bool
 	Case           NeedsCase
+	// PromptRefusal is the refusal of the pass's look at a permission prompt
+	// (PromptLook.Refusal). It is "" for a question dialog and for a
+	// finishing wake, whose dialog the stop ended: neither has a look.
+	PromptRefusal DecisionReason
 }
 
 // Decide runs the decision table in its order and returns the first row that
@@ -340,6 +355,11 @@ func Decide(in DecideInput) (Decision, DecisionReason) {
 	}
 	if d, why, ok := NeedsRows(in.NeedsConnected, in.Case, in.Facts.Wait.Value && (in.Class == ClassQuestionDialog || in.QuestionPending)); ok {
 		return d, why
+	}
+	// Before the rows that only wait, so a prompt the observer won't ever
+	// move is known as one from the first pass on.
+	if in.PromptRefusal != "" {
+		return refusalDecision(in.PromptRefusal), in.PromptRefusal
 	}
 	if in.Attempts >= MaxAttempts {
 		return DecisionLeave, WhyAttemptsUsed
@@ -432,6 +452,15 @@ var decisionReasons = []decisionReasonRow{
 	{WhyHeld, DecisionLeave, "the session holds a wait record and stands on a question dialog, or on a permission prompt with a question among its pending calls; only where the workspace configures no `needs` read, whose rows below take this one's place, or on a finishing wake, which reads no case. On a stopped or stalled session's line it is any wait record the session holds"},
 	{WhyNeedsUnreadable, DecisionCantTell, "the workspace configures a `needs` read and it couldn't be used: the command failed, ran past its time limit, or printed a document niwa can't read (an unknown `v`, an error object, a document for another session, a tag that isn't `[need <identity>]` for its own entry), or the dialog's pending calls couldn't be read; the line carries `case: unreadable`, and a failed read never reads as no needs"},
 	{WhyBlockingNeed, DecisionLeave, "the workspace configures a `needs` read, and the dialog asks a need the read marks blocking: a blocking need's `[need <identity>]` tag is in the input of a pending question-tool call, or the session stands on a permission prompt while a blocking need of the permission-prompt kind is open; the line carries `case: blocking`"},
+	{WhyQuestionOpen, DecisionLeave, "the session is listed at a permission prompt or a sandbox request, and it or one of its subagents has a question or a plan open (`AskUserQuestion`, `ExitPlanMode`), alone or beside other calls"},
+	{WhyQuestionRecorded, DecisionLeave, "the session is listed at a permission prompt or a sandbox request, and its job state holds a `needsAsk` or a `block` record, which Claude Code writes for a question; `needs` alone doesn't count, since a plain prompt has it too"},
+	{WhySandboxRequest, DecisionLeave, "the session waits on a sandbox request, whose records don't say what it is about"},
+	{WhyJobStateUnreadable, DecisionCantTell, "the session is listed at a permission prompt, and its job state is missing or couldn't be read, so whether it holds a question is unknown"},
+	{WhyOpenCallsUnreadable, DecisionCantTell, "the session is listed at a permission prompt, and which calls are open couldn't be told: its transcript or a subagent's is missing, too large or in a form niwa doesn't know, its job state doesn't say which subagents are at work (`inFlight`, `fan`), or it waits for a subagent niwa finds no open call of"},
+	{WhySubagentBesideCall, DecisionLeave, "the session is listed at a permission prompt, and a subagent's call is open beside another subagent's or beside one of the session's own: Claude Code's records don't change when one of two such prompts is answered, so niwa couldn't tell. The session's own call to the tool that starts a subagent isn't counted"},
+	{WhyNoOpenCall, DecisionLeave, "the session is listed at a permission prompt, and neither it nor a subagent has a call open"},
+	{WhyStatusRecordUndecided, DecisionCantTell, "the session is listed at a permission prompt, and Claude Code's status record for its process is missing, couldn't be read, says something else or has no `statusUpdatedAt`"},
+	{WhyTerminalAttached, DecisionLeave, "a terminal is attached to the session, or niwa can't tell that none is: the status record doesn't say `unwatched: true`"},
 	{WhyAttemptsUsed, DecisionLeave, "the session's attempt count has reached 3; on a stopped or stalled session's line that is the count of bring-backs for the same cause whose wake was sent, or may have been, since a turn last ended normally"},
 	{WhyDailyLimit, DecisionLeave, "the observer sent the session 6 wakes in the last 24 hours, one sent and not confirmed and an act still in flight each counting as one, whatever its attempt count reset to"},
 	{WhyHostLimit, DecisionLeave, "the host began 12 acts in the last hour, across every session; an act refused before it stopped or woke anything isn't counted, unless a dialog's act was refused for `mode-changed` or `case-changed`"},

@@ -90,7 +90,7 @@ func TestARefusedActLeavesRoomInTheHourlyLimit(t *testing.T) {
 	if err := WriteUnstickState(h.home, sessC, UnstickState{Class: ClassPermissionPrompt, FirstSeen: seen, Updated: seen}); err != nil {
 		t.Fatal(err)
 	}
-	h.r.listing = runner.Listing{Rows: []runner.Row{waitingRowFor(sessA, "sandbox request"), waitingRowFor(sessC, "sandbox request")}}
+	h.r.listing = runner.Listing{Rows: []runner.Row{h.stand(sessA), h.stand(sessC)}}
 	pass(t, h.w)
 
 	if got := lineWords(decisionLines(t, h.home, sessC)); len(got) != 0 {
