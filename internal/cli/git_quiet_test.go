@@ -33,9 +33,7 @@ var startsMaintenance = regexp.MustCompile(`run_command: .*\b(maintenance run|gc
 // reads them back, and a commit starts no housekeeping.
 func TestCommitStartsNoGitMaintenance(t *testing.T) {
 	dir := t.TempDir()
-	// Without gitquiet's template, whose config would hold the settings too:
-	// here they can only come from the environment.
-	passGit(t, dir, "init", "-q", "--template=", "-b", "main")
+	passGit(t, dir, "init", "-q", "-b", "main")
 	for key, want := range map[string]string{"maintenance.auto": "false", "gc.auto": "0"} {
 		cmd := exec.Command("git", "config", "--get", key)
 		cmd.Dir = dir

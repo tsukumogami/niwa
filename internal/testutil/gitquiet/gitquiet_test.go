@@ -10,7 +10,6 @@ import (
 	"go/token"
 	"maps"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -18,48 +17,6 @@ import (
 	"strings"
 	"testing"
 )
-
-// TestPushStartsNoGitMaintenance pushes to a local repository, whose receiving
-// git gets no GIT_CONFIG_COUNT: only the template keeps it from starting a run.
-func TestPushStartsNoGitMaintenance(t *testing.T) {
-	starts := regexp.MustCompile(`run_command: .*\b(maintenance run|gc) .*--auto`)
-	push := func(env []string) string {
-		t.Helper()
-		root := t.TempDir()
-		src, bare, trace := filepath.Join(root, "src"), filepath.Join(root, "bare"), filepath.Join(root, "trace")
-		git := func(extra string, args ...string) {
-			t.Helper()
-			cmd := exec.Command("git", args...)
-			cmd.Env = append(os.Environ(), "HOME="+root, "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_SYSTEM=/dev/null",
-				"GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@example.com",
-				"GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@example.com", extra)
-			cmd.Env = append(cmd.Env, env...)
-			if out, err := cmd.CombinedOutput(); err != nil {
-				t.Fatalf("git %v: %v\n%s", args, err, out)
-			}
-		}
-		git("", "init", "-q", "--bare", "-b", "main", bare)
-		// A run that does start stays in the foreground, so it has ended before
-		// the test's directory goes.
-		git("", "-C", bare, "config", "gc.autoDetach", "false")
-		git("", "-C", bare, "config", "maintenance.autoDetach", "false")
-		git("", "init", "-q", "-b", "main", src)
-		git("", "-C", src, "commit", "-q", "--allow-empty", "-m", "one")
-		git("GIT_TRACE="+trace, "-C", src, "push", "-q", bare, "main")
-		body, err := os.ReadFile(trace)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return string(body)
-	}
-	if got := push(Env()); starts.MatchString(got) {
-		t.Errorf("a push started git's maintenance in the repository it went to:\n%s", got)
-	}
-	bare := slices.DeleteFunc(Env(), func(kv string) bool { return strings.HasPrefix(kv, "GIT_TEMPLATE_DIR=") })
-	if got := push(bare); !starts.MatchString(got) {
-		t.Errorf("a push without the template started no maintenance, so this test can't see one:\n%s", got)
-	}
-}
 
 // loudGitExceptions are the places TestEveryHelperKeepsGitQuiet finds that may
 // stay, by file and function, each with its reason.
@@ -69,7 +26,7 @@ var loudGitExceptions = map[string]string{
 	"gate_runs_test.go TestGateHookRunLookupEnvMovesRepo":    "command text the gate reads and nothing runs",
 	"review_followup_test.go assertPostGuardBlocks":          "the guard greps the command it's given and runs none",
 	"watch_continuation_live_test.go listing":                "starts claude, or a stand-in for it that starts no git",
-	"watch_continuation_live_test.go precheckCommand":        "starts claude, or a stand-in for it that starts no git",
+	"watch_continuation_live_test.go precheckCommand":        "a live check's network probe, which starts no git",
 	"watch_continuation_live_test.go run":                    "starts claude, or a stand-in for it that starts no git",
 	"watch_discard_hook_repro_test.go hookIn":                "the test program itself, which only sleeps",
 	"watch_discard_hooks_test.go emptyEnvHookIn":             "/bin/sleep, whose environment has to be empty",
@@ -138,7 +95,6 @@ func TestLoudGitsFindsPlantedCases(t *testing.T) {
 		{"its own count", `cmd := exec.Command("git"); cmd.Env = append(os.Environ(), "GIT_CONFIG_COUNT=1")`, "GIT_CONFIG_COUNT"},
 		{"its own count, set", `t.Setenv("GIT_CONFIG_COUNT", "1")`, "GIT_CONFIG_COUNT"},
 		{"its own first setting", `t.Setenv("GIT_CONFIG_KEY_0", "core.pager")`, "GIT_CONFIG_KEY_0"},
-		{"its own template", `t.Setenv("GIT_TEMPLATE_DIR", "/x")`, "GIT_TEMPLATE_DIR"},
 		{"a script's own count", "_ = `#!/bin/sh\nGIT_CONFIG_COUNT=1 git commit`", "GIT_CONFIG_COUNT"},
 		{"a script with no environment", `exec.Command("sh", "-c", "env -i git commit").Run()`, "env -i"},
 		{"git's variables dropped", `strings.HasPrefix(kv, "GIT_")`, `"GIT_"`},
@@ -185,7 +141,6 @@ type loudGit struct {
 var droppedSettings = []*regexp.Regexp{
 	regexp.MustCompile(`GIT_CONFIG_COUNT`),
 	regexp.MustCompile(`^GIT_CONFIG_(KEY|VALUE)_[01]\b`),
-	regexp.MustCompile(`^GIT_TEMPLATE_DIR\b`),
 	regexp.MustCompile(`\benv -i\b`),
 	regexp.MustCompile(`^GIT_(CONFIG_?)?$`),
 }

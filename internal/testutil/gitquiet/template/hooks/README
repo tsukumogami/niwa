@@ -1,2 +1,0 @@
-This file keeps the directory in git, since tests write hooks into a new
-repository's hooks directory. README is no hook's name, so git never runs it.
