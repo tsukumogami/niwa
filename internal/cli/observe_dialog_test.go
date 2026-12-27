@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -14,7 +15,9 @@ import (
 	"github.com/tsukumogami/niwa/internal/cli/sessionattach"
 	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/observe"
+	"github.com/tsukumogami/niwa/internal/observe/sources"
 	"github.com/tsukumogami/niwa/internal/removalpass"
+	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
 // The tests of the observer's last look before a stop: what a session stands
@@ -33,9 +36,10 @@ const (
 	dialogText = "text-of-a-call"
 )
 
-// standOn makes every record of Claude Code's agree that m's session stands on
-// the dialog req is for, with no terminal attached, and returns req with what
-// a pass would have read about that dialog.
+// standOn makes Claude Code's records say that m's session stands on the dialog
+// req is for, with no terminal attached, and returns req with what a pass would
+// have read about that dialog. The status record says "permission prompt" for a
+// question too: of a question's record niwa takes only the time.
 func (rf *retaskFixture) standOn(t *testing.T, m observe.Marker, req observe.UnstickRequest) observe.UnstickRequest {
 	t.Helper()
 	word := "permission prompt"
@@ -115,12 +119,17 @@ func (rf *retaskFixture) subagent(t *testing.T, agent string, calls ...string) {
 }
 
 func openCalls(uuid string, sidechain bool, calls ...string) string {
+	return openCallsAt(time.Now(), uuid, sidechain, calls...)
+}
+
+// openCallsAt is openCalls with the time the reply was written.
+func openCallsAt(at time.Time, uuid string, sidechain bool, calls ...string) string {
 	var blocks []any
 	for _, c := range calls {
 		id, name, _ := strings.Cut(c, " ")
 		blocks = append(blocks, map[string]any{"type": "tool_use", "id": id, "name": name, "input": map[string]any{"command": dialogText}})
 	}
-	return tLine(map[string]any{"type": "assistant", "uuid": uuid, "isSidechain": sidechain, "timestamp": time.Now().UTC().Format(time.RFC3339Nano),
+	return tLine(map[string]any{"type": "assistant", "uuid": uuid, "isSidechain": sidechain, "timestamp": at.UTC().Format(time.RFC3339Nano),
 		"message": map[string]any{"id": "msg-" + uuid, "model": guardModel, "stop_reason": "tool_use", "content": blocks}})
 }
 
@@ -307,6 +316,90 @@ func TestTheLastLookComesAfterTheLastListing(t *testing.T) {
 		return rows, err
 	}
 	wantLeft(t, rf, req, observe.WhyQuestionOpen)
+}
+
+// TestNothingReadsTheTranscriptAfterTheLastLook has the stop note's calls read
+// before the last look: a read after it, of up to PendingMaxBytes, would only
+// give somebody more time to answer the dialog before the stop.
+func TestNothingReadsTheTranscriptAfterTheLastLook(t *testing.T) {
+	rf, req := dialogAct(t, observe.UnstickRequest{Class: observe.ClassPermissionPrompt, CallID: "toolu_1"},
+		func(rf *retaskFixture) { rf.opens(t, "toolu_1 Bash") })
+	var order []string
+	attach, read, stop, write := attachProcessFunc, readPendingCallsFunc, stopSessionFunc, writeStopNoteFunc
+	t.Cleanup(func() {
+		attachProcessFunc, readPendingCallsFunc, stopSessionFunc, writeStopNoteFunc = attach, read, stop, write
+	})
+	attachProcessFunc = func(short string) (bool, error) {
+		order = append(order, "look")
+		return attach(short)
+	}
+	readPendingCallsFunc = func(path string) ([]sources.PendingCall, error) {
+		order = append(order, "read")
+		return read(path)
+	}
+	var noted []string
+	writeStopNoteFunc = func(root string, note workspace.StopNote) error {
+		order, noted = append(order, "note"), note.PendingCallIDs
+		return write(root, note)
+	}
+	stopSessionFunc = func(ctx context.Context, short string) error {
+		order = append(order, "stop")
+		return stop(ctx, short)
+	}
+	wantMoved(t, rf, req)
+	at := slices.Index(order, "stop")
+	if at < 3 || !slices.Equal(order[at-3:at], []string{"read", "look", "note"}) {
+		t.Errorf("order = %v, want the note's read, the last look, the note, then the stop", order)
+	}
+	if !slices.Equal(noted, []string{"toolu_1"}) {
+		t.Errorf("the stop note names %v, want the prompt's call", noted)
+	}
+}
+
+// TestTheProcessStartReachesTheReaders stands the act on a real process, this
+// test's own: a subagent's call from before it started is one an earlier stop
+// cut off and doesn't count, and one from after it does.
+func TestTheProcessStartReachesTheReaders(t *testing.T) {
+	pid := os.Getpid()
+	started := processStart(pid)
+	if started.IsZero() {
+		t.Fatal("the start of this process can't be told")
+	}
+	if c := observerConfig(t.TempDir(), "", os.Stderr); c.ProcessStart == nil || !c.ProcessStart(pid).Equal(started) {
+		t.Error("the pass isn't given the process start")
+	}
+	for _, tc := range []struct {
+		name string
+		at   time.Time
+		want observe.DecisionReason
+	}{
+		{"a call from before the start", started.Add(-time.Hour), ""},
+		{"a call from after it", time.Now(), observe.WhySubagentBesideCall},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rf, req := dialogAct(t, observe.UnstickRequest{Class: observe.ClassPermissionPrompt, CallID: "toolu_1"},
+				func(rf *retaskFixture) { rf.opens(t, "toolu_1 Bash") })
+			m := unstickMarker(rf)
+			writeTestFile(t, filepath.Join(statusRecordsDirFor(enginebase.HomeDir()), fmt.Sprintf("%d.json", pid)),
+				fmt.Sprintf(`{"pid":%d,"sessionId":%q,%s,%s,%s}`, pid, m.SessionID, statusAtPrompt, statusFirst, statusAlone))
+			transcript := sessionattach.TranscriptPath(rf.home, rf.instancePath(), m.SessionID)
+			writeTestFile(t, filepath.Join(strings.TrimSuffix(transcript, ".jsonl"), "subagents", "agent-s1.jsonl"),
+				openCallsAt(tc.at, "s-1", true, "toolu_s1 Bash")+"\n")
+			err := dialogRefusal(m, req, workerSnapshot{
+				View:       workerView{SessionID: m.SessionID, ShortID: retaskTestShort},
+				Row:        removalpass.ClaudeSessionRow{PID: pid, WaitingFor: "permission prompt"},
+				Transcript: transcript,
+			})
+			got := ""
+			var refusal *retaskHookRefusal
+			if errors.As(err, &refusal) {
+				got = refusal.Reason
+			}
+			if got != string(tc.want) {
+				t.Errorf("the last look refuses with %q, want %q (%v)", got, tc.want, err)
+			}
+		})
+	}
 }
 
 // TestAQuestionThatChangedSinceThePassIsLeft is the same for a question in a

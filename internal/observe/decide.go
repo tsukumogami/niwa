@@ -56,7 +56,10 @@ const (
 	WhyNeedsUnreadable DecisionReason = "needs-unreadable"
 	WhyBlockingNeed    DecisionReason = "blocking-need"
 	// The words from WhyQuestionOpen to WhyTerminalAttached are ReadPrompt's:
-	// why a session at a permission prompt is left (prompt.go).
+	// why a session at a permission prompt is left (prompt.go). Two more places
+	// give some of them: StillStands gives WhyOpenCallsUnreadable and
+	// WhyStatusRecordUndecided for a question too, and package cli's
+	// dialogRefusal gives WhyTerminalAttached for a claude attach process.
 	WhyQuestionOpen          DecisionReason = "question-open"
 	WhyQuestionRecorded      DecisionReason = "question-recorded"
 	WhySandboxRequest        DecisionReason = "sandbox-request"

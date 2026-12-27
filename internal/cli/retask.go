@@ -1259,14 +1259,6 @@ func retaskCore(ctx context.Context, v workerView, c retaskCaller) (res retaskRe
 		if res, err := r.checkStanding(); err != nil {
 			return res, err
 		}
-		// The observer stops a session for the dialog its pass saw, so the
-		// look at that dialog comes last: whatever is read after it only
-		// widens the time in which somebody can answer.
-		if c.Kind == retaskCallerObserve && c.PreStopFinal != nil {
-			if err := c.PreStopFinal(ctx, snap); err != nil {
-				return r.hookFailed(err)
-			}
-		}
 		prior := stopPriorIdle
 		switch snap.State {
 		case liveBusy:
@@ -1274,7 +1266,17 @@ func retaskCore(ctx context.Context, v workerView, c retaskCaller) (res retaskRe
 		case liveWaiting:
 			prior = r.waitingPrior
 		}
-		if err := noteStopSeen(v.Root, r.transcript, v.SessionID, prior, c.Kind, r.pending); err != nil {
+		note := seenStopNote(r.transcript, v.SessionID, prior, c.Kind, r.pending)
+		// The observer stops a session for the dialog its pass saw, so the
+		// look at that dialog comes last: whatever is read after it only
+		// widens the time in which somebody can answer. That's why the note
+		// has read its calls already and is only written after it.
+		if c.Kind == retaskCallerObserve && c.PreStopFinal != nil {
+			if err := c.PreStopFinal(ctx, snap); err != nil {
+				return r.hookFailed(err)
+			}
+		}
+		if err := writeStopNoteFunc(v.Root, note); err != nil {
 			return r.refuse(retaskStateUnknown, "the stop note for session %s couldn't be written (%v), and a later retask needs it to tell a call that waited on approval from one cut mid-run, so retask didn't stop it", v.SessionID, err)
 		}
 		// Read before the stop: the stopped row no longer shows the pid.
@@ -2059,7 +2061,7 @@ func (r *retaskRun) checkAfterWake() (retaskResult, error) {
 	}
 	r.res.Outcome = retaskUnconfirmed
 	stopped := "retask stopped it again"
-	if err := noteStopSeen(v.Root, r.transcript, v.SessionID, stopPriorBusy, r.c.Kind, r.pending); err != nil {
+	if err := writeStopNoteFunc(v.Root, seenStopNote(r.transcript, v.SessionID, stopPriorBusy, r.c.Kind, r.pending)); err != nil {
 		stopped = fmt.Sprintf("retask couldn't write its stop note (%v), so it didn't stop it; stop it yourself with niwa stop %s", err, shellToken(r.target))
 	} else if err := stopSessionFunc(r.ctx, v.ShortID); err != nil {
 		stopped = fmt.Sprintf("retask could not stop it (%v); stop it with niwa stop %s", err, shellToken(r.target))

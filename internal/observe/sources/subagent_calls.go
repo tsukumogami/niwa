@@ -25,7 +25,8 @@ const (
 	subagentStartSlack = 2 * time.Second
 
 	// maxSubagentFiles is the most transcripts one read opens. Each is read
-	// up to PendingMaxBytes, so the bound keeps a read short.
+	// up to PendingMaxBytes, so the bound keeps a read short. Finished
+	// subagents count, since only their files say that they are finished.
 	maxSubagentFiles = 128
 
 	subagentPrefix = "agent-"

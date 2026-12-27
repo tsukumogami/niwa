@@ -458,7 +458,8 @@ You must name one of two flags, and `alert set` refuses without one:
   characters), and cut to 200 characters.
 - `--withhold-text` sends only the first 8 characters of the session's id,
   the host's name and the kind of wait, and, for a permission prompt niwa
-  never acts on, the sentence that says so (below).
+  leaves because a subagent's call is open beside another one, the sentence
+  that says so (below).
 
 Redaction catches common shapes, not every secret. What an alert carries
 reaches the ntfy server's operator, and on Android it also passes through
@@ -1658,7 +1659,10 @@ permission prompt the pass also reads:
 - the session's transcript, for the calls it holds open;
 - the transcripts in the session's `subagents` folder, for theirs. A call
   written before the session's process started doesn't count, since an earlier
-  stop cut it off. A `subagents` entry that is a link isn't followed;
+  stop cut it off. A `subagents` entry that is a link isn't followed. One look
+  opens at most 128 of these files, and finished subagents count too: past
+  that, `open-calls-unreadable` leaves every permission prompt of the session
+  until its process starts again;
 - the session's job state (`state.json`): `needsAsk` and `block`, which mean a
   question, and `inFlight` and `fan`, which name the subagents at work;
 - the status record of the session's process (`sessions/<pid>.json`), which has
@@ -1710,6 +1714,18 @@ The check for an attached terminal makes this rarer. It misses a terminal
 attached after the look, and an answer given anywhere but in an attached
 terminal. The list that `claude agents` shows goes unseen too, since it leaves
 `unwatched` true.
+
+**A self-wake the session has armed** doesn't keep it from being acted on, and
+the stop ends the process that would have fired it. Whether it comes back
+depends on its kind. Claude Code's documentation of
+[scheduled tasks](https://code.claude.com/docs/en/scheduled-tasks) says that a
+resumed session gets back the tasks made with `CronCreate`, apart from expired
+ones and one-shot tasks whose time has passed, and that a recurring task doesn't
+make up for runs it missed. So a one-shot task that comes due before the session
+is woken can be lost. For a self-paced loop the documentation says to start it
+again after a resume, so count on losing that too. The documentation doesn't name
+`claude stop`, and niwa's own stop and wake haven't been measured for this. niwa
+doesn't arm a lost self-wake again.
 
 ### Prompts with another owner
 

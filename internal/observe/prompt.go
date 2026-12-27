@@ -17,8 +17,9 @@ import (
 // Claude Code's records say about the prompt, says why it must be left, and
 // gives it an identity. The pass and the last look before a stop both use it.
 
-// PromptSources are where ReadPrompt reads about one session's permission
-// prompt.
+// PromptSources are where to read about the dialog one session stands on.
+// ReadPrompt uses them all for a permission prompt. For a question QuestionID
+// reads the status record, and StillStands the transcript and the row's word.
 type PromptSources struct {
 	// WaitingFor and PID are the listing row's.
 	WaitingFor string

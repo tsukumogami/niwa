@@ -22,11 +22,8 @@ func dialogRefusal(m observe.Marker, req observe.UnstickRequest, s workerSnapsho
 		return &retaskHookRefusal{Reason: string(why), Detail: detail}
 	}
 	if req.Class == observe.ClassPermissionPrompt {
-		switch found, err := attachProcessFunc(s.View.ShortID); {
-		case err != nil:
-			return refuse(observe.WhyTerminalAttached, errAttachSearch.Error())
-		case found:
-			return refuse(observe.WhyTerminalAttached, "a claude attach process for the session is running")
+		if a := searchAttach(s.View.ShortID); a.reason != "" {
+			return refuse(observe.WhyTerminalAttached, a.read)
 		}
 	}
 	home := enginebase.HomeDir()

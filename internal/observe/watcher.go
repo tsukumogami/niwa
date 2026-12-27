@@ -125,13 +125,15 @@ type Config struct {
 	// <harness home>/sessions, where <pid>.json says whether a live process
 	// waits on a permission prompt, since when, and whether a terminal is
 	// attached. It is read only for a live row the listing shows at a
-	// permission prompt or a sandbox request. Empty reads every record as
+	// permission prompt, a sandbox request or a question dialog, and for a
+	// question only the time counts (QuestionID). Empty reads every record as
 	// unreadable.
 	SessionsDir string
 	// ProcessStart is when the process pid started, zero when that can't be
-	// told. A pass asks it about a session at a permission prompt. Package cli
-	// supplies it. Nil tells no start, so every open call a subagent's
-	// transcript holds counts.
+	// told. A pass asks it about a session at a dialog, and the answer counts
+	// for a permission prompt: a question's look reads no subagent's
+	// transcript. Package cli supplies it. Nil tells no start, so every open
+	// call such a transcript holds counts.
 	ProcessStart func(pid int) time.Time
 	// DaemonLog is the runner's daemon log, which says how each job last
 	// settled. Empty means the runner keeps none, the same as a log that
@@ -1831,6 +1833,8 @@ func (w *Watcher) promptSources(m Marker, rows []runner.Row, certain bool) Promp
 			break
 		}
 	}
+	// An id that isn't certain may name another session's job state, so none is
+	// read: ReadPrompt takes that for an unreadable one and leaves the prompt.
 	if m.continued() && !certain {
 		s.JobsDir = ""
 	}
@@ -1846,7 +1850,7 @@ func (w *Watcher) promptSources(m Marker, rows []runner.Row, certain bool) Promp
 // readPending reads whether the last turn of m's session's transcript at path
 // holds a tool call with no result yet, and whether one of those calls is a
 // question tool. A path refused (pathErr), a transcript that can't be read,
-// and one whose last turn starts before the part read are unreadable.
+// and one whose open calls can't be told are unreadable.
 //
 // callID is the dialog's call: a question tool's call when one is pending,
 // otherwise the first pending call, "" when none is or they couldn't be read.
@@ -1898,8 +1902,8 @@ type passEntry struct {
 	pending    *sources.PendingReader
 	callID     string
 	// leftToPerson says the pass's look at the session's permission prompt
-	// found a subagent's call open beside another one, so niwa never acts on
-	// it and an alert says so.
+	// found a subagent's call open beside another one. niwa doesn't act while
+	// that is so, and an alert says so. Each pass looks again.
 	leftToPerson bool
 }
 

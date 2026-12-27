@@ -45,7 +45,7 @@ func (p *promptRecords) transcript(session string) string {
 // of the test sessions share one.
 func promptPID(session string) int { return 4300 + int(session[0]) }
 
-// promptRow is session's listing row at a dialog named waitingFor.
+// promptRowOf is session's listing row at a dialog named waitingFor.
 func promptRowOf(session, waitingFor string) runner.Row {
 	r := waitingRowFor(session, waitingFor)
 	r.PID = promptPID(session)

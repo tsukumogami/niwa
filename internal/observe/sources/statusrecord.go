@@ -144,11 +144,15 @@ func ReadUnwatched(sessionsDir string, pid int, session string) error {
 		return errors.New("Claude Code's status record has no unwatched field")
 	case string(s.Unwatched) == "false":
 		return errors.New("Claude Code's status record reads unwatched false")
-	case string(s.Unwatched) != "true":
+	case !saysUnwatched(s.Unwatched):
 		return errors.New("Claude Code's status record holds an unwatched value other than true")
 	}
 	return nil
 }
+
+// saysUnwatched reports whether a record's unwatched field says that no terminal
+// is attached: only the JSON value true does.
+func saysUnwatched(field json.RawMessage) bool { return string(field) == "true" }
 
 // statusRecordOf judges a status record's bytes: see ReadStatusRecord.
 func statusRecordOf(data []byte, session, path string) (StatusRecord, error) {
@@ -214,7 +218,7 @@ func ReadPromptRecord(sessionsDir string, pid int, session string) (PromptRecord
 	if json.Unmarshal(data, &s) != nil {
 		return PromptRecord{Status: StatusRecordUnreadable}, fmt.Errorf("%s is not a valid status record", path)
 	}
-	rec := PromptRecord{Status: status, Unwatched: string(s.Unwatched) == "true"}
+	rec := PromptRecord{Status: status, Unwatched: saysUnwatched(s.Unwatched)}
 	var at int64
 	if json.Unmarshal(s.UpdatedAt, &at) == nil && at > 0 {
 		rec.UpdatedAt = at

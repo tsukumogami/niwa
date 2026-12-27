@@ -84,12 +84,12 @@ const PendingMaxBytes = 4 << 20
 // PendingMaxBytes of the transcript don't reach back to where the last turn's
 // calls are settled: the last line alone is longer, or the walk back ran off
 // the start of a tail cut from a longer file. Unanswered calls may lie before
-// it, so a caller must not read it as none.
-var ErrPendingUnknown = errors.New("the transcript's last turn starts before the part read, so its unanswered calls can't be told")
+// it, so a caller must not read it as none. errNoTurnRead is one too.
+var ErrPendingUnknown = errors.New("the transcript's unanswered calls can't be told from the part read")
 
 // errNoTurnRead is ErrPendingUnknown for a file read whole: nothing in it says
 // whether a call is open, and that is no answer of none.
-var errNoTurnRead = fmt.Errorf("the transcript holds no turn this reader can judge: %w", ErrPendingUnknown)
+var errNoTurnRead = fmt.Errorf("%w: it holds no turn this reader can judge", ErrPendingUnknown)
 
 // ReadPendingCalls reads the end of the transcript at path and returns the
 // calls its last main-chain turn left unanswered. The file must be a regular
