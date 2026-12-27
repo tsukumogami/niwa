@@ -86,7 +86,7 @@ func (c *modeCap) modes() []modecap.Dispatcher {
 	}
 	var out []modecap.Dispatcher
 	for _, d := range c.dispatchers {
-		out = append(out, modecap.Dispatcher{Mode: d.mode, Unknown: d.unknown != ""})
+		out = append(out, d.launched())
 		out = append(out, d.running.compared()...)
 	}
 	return append(out, c.own.compared()...)
@@ -152,7 +152,7 @@ func (c *modeCap) refuseWider(explicit string, ag agent.Agent, flags agentplan.L
 // the agent's default, and that is compared as one. It is then passed as
 // "default" spelled out, unless every dispatcher is in bypassPermissions: with
 // no flag, Claude Code takes the default mode its settings name, which can be
-// wider than the dispatcher's.
+// wider than the dispatcher's. A line says so when the mode last seen is why.
 // When no limit applies because niwa can't place the caller, one line says so.
 func (c *modeCap) narrow(warn io.Writer, mode string, source permissionSource, flags agentplan.LaunchFlags, cfgPath string) (string, permissionSource) {
 	if c != nil && c.unplaced != "" && len(c.dispatchers) == 0 {
@@ -161,6 +161,11 @@ func (c *modeCap) narrow(warn io.Writer, mode string, source permissionSource, f
 	if c == nil || !authcheck.TakesClaudeModes(flags) {
 		c.noteRunningUnknown(warn)
 		return mode, source
+	}
+	if mode == "" && c.permits(mode) && c.launchedInBypass() && !c.permits(modecap.Bypass) {
+		fmt.Fprintf(warn, "niwa dispatch: the worker launches with --permission-mode %s, though no permission mode is set for it, because a worker's mode is held within its dispatcher's: %s\n",
+			modecap.Default, c.why(""))
+		return modecap.Default, source
 	}
 	if c.permits(mode) {
 		c.noteRunningUnknown(warn)

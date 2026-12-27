@@ -35,15 +35,17 @@ type runningMode struct {
 	// unsure is why niwa can't tell which mode the session is in now, "" when
 	// seen is current.
 	unsure string
+	// asDefault says that seen counts as default (rankSeen).
+	asDefault bool
 }
 
 // compared is what the rule compares for the running mode: nothing when no mode
 // was seen. One niwa doesn't know counts as default.
 func (r runningMode) compared() []modecap.Dispatcher {
-	switch r.seen {
-	case "":
+	switch {
+	case r.seen == "":
 		return nil
-	case workspace.RunningModeUnrecognized:
+	case r.asDefault, r.seen == workspace.RunningModeUnrecognized:
 		return []modecap.Dispatcher{{Unknown: true}}
 	}
 	return []modecap.Dispatcher{{Mode: r.seen}}
@@ -62,6 +64,9 @@ func (r runningMode) tellsMore(launched string) bool {
 func (r runningMode) seenIn() string {
 	if r.seen == workspace.RunningModeUnrecognized {
 		return "a mode niwa doesn't know, which counts as " + modecap.Default
+	}
+	if r.asDefault {
+		return r.seen + ", which counts as " + modecap.Default + " here"
 	}
 	return r.seen
 }
@@ -134,6 +139,7 @@ func (c *modeCap) noteRunningUnknown(warn io.Writer) {
 // dispatcher's session under a new id niwa can't tie to it, as after /clear,
 // so its mode counts beside theirs.
 func (c *modeCap) readRunning(root string, caller callerSession) {
+	defer c.rankSeen()
 	callerID := modeSessionID(caller)
 	known := callerID == "" || len(c.dispatchers) == 0
 	for i := range c.dispatchers {
@@ -156,6 +162,44 @@ func (c *modeCap) readRunning(root string, caller callerSession) {
 			r.unsure = "the calling session runs under another id, and " + own.unsure
 		}
 	}
+}
+
+// rankSeen decides which seen modes count as default: auto and dontAsk, after a
+// launch in default or acceptEdits, or with no mode niwa knows. They don't
+// compare with those, and the only mode within both would be plan, though
+// nobody chose a stricter one. The calling session's own mode counts so when
+// any dispatcher was launched that way, since the worker is held to that one
+// anyway.
+func (c *modeCap) rankSeen() {
+	for i := range c.dispatchers {
+		d := &c.dispatchers[i]
+		d.running.asDefault = d.outranked(d.running.seen)
+		c.own.asDefault = c.own.asDefault || d.outranked(c.own.seen)
+	}
+}
+
+// outranked reports whether seen is a mode without a place in the order that
+// d's launch mode doesn't allow, though it does allow default.
+func (d dispatcherMode) outranked(seen string) bool {
+	launched := []modecap.Dispatcher{d.launched()}
+	return seen != "" && seen != workspace.RunningModeUnrecognized && !modecap.Ordered(seen) &&
+		modecap.Permits(launched, modecap.Default) && !modecap.Permits(launched, seen)
+}
+
+// launched is what the rule compares for the launch mode.
+func (d dispatcherMode) launched() modecap.Dispatcher {
+	return modecap.Dispatcher{Mode: d.mode, Unknown: d.unknown != ""}
+}
+
+// launchedInBypass reports whether every launch mode is bypassPermissions, so
+// that anything else a worker is held to comes from a mode seen since.
+func (c *modeCap) launchedInBypass() bool {
+	for _, d := range c.dispatchers {
+		if !modecap.Permits([]modecap.Dispatcher{d.launched()}, modecap.Bypass) {
+			return false
+		}
+	}
+	return true
 }
 
 // modeSessionID is the calling session's id, or "" for one whose agent names

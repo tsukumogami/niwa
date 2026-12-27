@@ -10,7 +10,6 @@ import (
 
 	"github.com/tsukumogami/niwa/internal/agent"
 	"github.com/tsukumogami/niwa/internal/authcheck"
-	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/modecap"
 	"github.com/tsukumogami/niwa/internal/workspace"
@@ -34,14 +33,22 @@ func hookSeesSession(t *testing.T, inst, sessionID, mode string) {
 
 // launchedIn records the dispatcher as launched in mode in inst, with the
 // agent's own record of its session beside it, as a real launch leaves both.
+// For dispatcherUnknown the launch record is missing.
 func launchedIn(t *testing.T, root, inst, mode string) {
 	t.Helper()
+	callerRecordDir(t, callerSessionID, inst)
+	if mode == dispatcherUnknown {
+		writeLineage(t, root, parentDispatchID, filepath.Base(inst), callerSessionID)
+		return
+	}
+	if mode == dispatcherNoMode {
+		mode = ""
+	}
 	if err := workspace.WriteLaunchRecord(root, workspace.LaunchRecord{
 		DispatchID: parentDispatchID, SessionID: callerSessionID, InstanceName: filepath.Base(inst), Agent: string(agent.AgentClaude), PermissionMode: mode,
 	}); err != nil {
 		t.Fatal(err)
 	}
-	callerRecordDir(t, callerSessionID, inst)
 }
 
 // dispatchSwitched is one dispatch by a session launched in launched whose
@@ -104,40 +111,125 @@ func TestRunningMode_NamedModeRefusedAfterASwitch(t *testing.T) {
 	}
 }
 
-// Every launch mode with every running mode: the worker is within both, so a
-// wider running mode never widens it.
+// runningModeTable is the mode a worker gets for each launch mode and each mode
+// seen since, under a machine setting of bypassPermissions. It is written out by
+// hand from the guide, so it doesn't check the rule against itself.
+var runningModeTable = []struct {
+	launched string
+	// want is by the mode seen, in the order of runningModesSeen.
+	want [7]string
+}{
+	{"plan", [7]string{"plan", "plan", "plan", "plan", "plan", "plan", "plan"}},
+	{"default", [7]string{"plan", "default", "default", "default", "default", "default", "default"}},
+	{dispatcherNoMode, [7]string{"plan", "default", "default", "default", "default", "default", "default"}},
+	{dispatcherUnknown, [7]string{"plan", "default", "default", "default", "default", "default", "default"}},
+	{"acceptEdits", [7]string{"plan", "default", "acceptEdits", "default", "default", "acceptEdits", "default"}},
+	{"auto", [7]string{"plan", "plan", "plan", "auto", "plan", "auto", "plan"}},
+	{"dontAsk", [7]string{"plan", "plan", "plan", "plan", "dontAsk", "dontAsk", "plan"}},
+	{"bypassPermissions", [7]string{"plan", "default", "acceptEdits", "auto", "dontAsk", "bypassPermissions", "default"}},
+}
+
+var runningModesSeen = [7]string{"plan", "default", "acceptEdits", "auto", "dontAsk", "bypassPermissions", "somethingNew"}
+
+// Every launch mode with every mode seen since, the dispatcher's own and that
+// of the calling session under a new id. The worker never gets more than the
+// launch mode alone allows, and a named default starts where it's allowed.
 func TestRunningMode_WithinBothModes(t *testing.T) {
-	for _, launched := range config.DispatchPermissionModes {
-		for _, seen := range append(slices.Clone(config.DispatchPermissionModes), "somethingNew") {
-			t.Run(launched+" then "+seen, func(t *testing.T) {
-				d := dispatchSwitched(t, launched, "bypassPermissions", "", seen)
-				if d.err != nil {
-					t.Fatalf("%v\n%s", d.err, d.stderr)
+	for _, row := range runningModeTable {
+		for i, seen := range runningModesSeen {
+			for _, newID := range []bool{false, true} {
+				name, saw := row.launched+" then "+seen, "niwa last saw it in "
+				run := func(host, flag string) modeDispatch { return dispatchSwitched(t, row.launched, host, flag, seen) }
+				if newID {
+					name += " under a new id"
+					saw = "niwa last saw the calling session in "
+					run = func(host, flag string) modeDispatch { return dispatchUnderNewID(t, row.launched, host, flag, seen) }
 				}
-				within := allowedChildModes[seen]
-				if seen == "somethingNew" {
-					within = allowedChildModes[dispatcherUnknown]
-				}
-				if !slices.Contains(allowedChildModes[launched], d.mode) || !slices.Contains(within, d.mode) {
-					t.Errorf("the worker launches in %q\n%s", d.mode, d.stderr)
-				}
-				// The widest one within both, by the order the guide gives.
-				want := ""
-				for _, m := range []string{"plan", "dontAsk", "auto", "default", "acceptEdits", "bypassPermissions"} {
-					if slices.Contains(allowedChildModes[launched], m) && slices.Contains(within, m) {
-						want = m
+				t.Run(name, func(t *testing.T) {
+					want := row.want[i]
+					d := run("bypassPermissions", "")
+					if d.err != nil || d.mode != want {
+						t.Errorf("the worker launches in %q, want %q: %v\n%s", d.mode, want, d.err, d.stderr)
 					}
-				}
-				if launched == "bypassPermissions" && seen != "somethingNew" {
-					want = seen
-				}
-				if seen == "bypassPermissions" {
-					want = launched
-				}
-				if d.mode != want {
-					t.Errorf("the worker launches in %q, want %q\n%s", d.mode, want, d.stderr)
-				}
-			})
+					if !slices.Contains(allowedChildModes[row.launched], d.mode) {
+						t.Errorf("a launch in %s doesn't allow %q", row.launched, d.mode)
+					}
+					counts := slices.Contains([]string{"default", dispatcherNoMode, dispatcherUnknown, "acceptEdits"}, row.launched) &&
+						(seen == "auto" || seen == "dontAsk")
+					if text := saw + seen + ", which counts as default here"; strings.Contains(d.stderr, text) != counts {
+						t.Errorf("says %q: %v, want %v\n%s", text, !counts, counts, d.stderr)
+					}
+					named := run("", "default")
+					if ok := slices.Contains([]string{"default", "acceptEdits", "bypassPermissions"}, want); ok != (named.err == nil) || ok && named.mode != "default" {
+						t.Errorf("--permission-mode default: mode %q, %v\n%s", named.mode, named.err, named.stderr)
+					}
+				})
+			}
+		}
+	}
+}
+
+// dispatchUnderNewID is one dispatch by a session launched in launched that
+// goes on under an id nothing ties to the old one and is seen in seen there.
+func dispatchUnderNewID(t *testing.T, launched, host, flag, seen string) modeDispatch {
+	t.Helper()
+	resetParentFrom(t)
+	body := ""
+	if host != "" {
+		body = hostModeTOML(host)
+	}
+	root, f := authorityWorkspace(t, r8aExample, body)
+	inst := installedInstance(t, root, "test-ws-parent", parentRecord(t))
+	levelCapRoutes[0].setup(t, root, inst)
+	launchedIn(t, root, inst, launched)
+	t.Setenv("CLAUDE_CODE_SESSION_ID", resumedSessionID)
+	hookSeesSession(t, inst, resumedSessionID, seen)
+	dispatchPermissionMode = flag
+	var pass []string
+	captureLaunchPassthrough(f, &pass)
+	_, stderr, err := runDispatchCmd(t, "do a thing")
+	return modeDispatch{mode: argvMode(t, pass), stderr: stderr, err: err, fakes: f, root: root}
+}
+
+// A seen auto that may be out of date counts as default too. The calling
+// session's own does as soon as one dispatcher's launch mode calls for it, and
+// two dispatchers launched in modes that don't compare still leave plan.
+func TestRunningMode_CountsAsDefault(t *testing.T) {
+	unsure := runningMode{seen: "auto", unsure: "it was resumed"}
+	for _, tt := range []struct {
+		name string
+		c    modeCap
+		want string
+	}{
+		{"may be out of date", modeCap{dispatchers: []dispatcherMode{{mode: "default", running: unsure}}}, "default"},
+		{"own, one launched in default", modeCap{dispatchers: []dispatcherMode{{mode: "bypassPermissions"}, {mode: "default"}}, own: unsure}, "default"},
+		{"own, the other first", modeCap{dispatchers: []dispatcherMode{{unknown: "no record"}, {mode: "bypassPermissions"}}, own: runningMode{seen: "dontAsk"}}, "default"},
+		{"own, launched in bypassPermissions", modeCap{dispatchers: []dispatcherMode{{mode: "bypassPermissions"}}, own: unsure}, "auto"},
+		{"two launch modes that don't compare", modeCap{dispatchers: []dispatcherMode{{mode: "auto"}, {mode: "acceptEdits"}}}, "plan"},
+	} {
+		tt.c.rankSeen()
+		if got := modecap.Widest(tt.c.modes()); got != tt.want {
+			t.Errorf("%s: %q, want %q", tt.name, got, tt.want)
+		}
+	}
+}
+
+// With no mode set anywhere, dispatch says that the worker is held to default
+// only when the mode last seen is why.
+func TestRunningMode_NoModeSetSaysWhy(t *testing.T) {
+	d := dispatchSwitched(t, "bypassPermissions", "", "", "default")
+	if d.err != nil || d.mode != "default" || len(capLines(d.stderr)) != 1 {
+		t.Errorf("mode %q, %v\n%s", d.mode, d.err, d.stderr)
+	}
+	requireAll(t, d.stderr, "launches with --permission-mode default, though no permission mode is set for it, because", "was launched in bypassPermissions, and niwa last saw it in default. A session")
+	if d := dispatchSwitched(t, "bypassPermissions", "", "", "bypassPermissions"); d.err != nil || d.mode != "" || len(capLines(d.stderr)) != 0 {
+		t.Errorf("still in bypassPermissions: mode %q, %v\n%s", d.mode, d.err, d.stderr)
+	}
+	for _, launched := range []string{"default", "acceptEdits", dispatcherNoMode} {
+		for _, seen := range []string{"default", "auto"} {
+			if d := dispatchSwitched(t, launched, "", "", seen); d.err != nil || d.mode != "default" || len(capLines(d.stderr)) != 0 || strings.Contains(d.stderr, "can't tell which") {
+				t.Errorf("%s then %s: mode %q, %v\n%s", launched, seen, d.mode, d.err, d.stderr)
+			}
 		}
 	}
 }
