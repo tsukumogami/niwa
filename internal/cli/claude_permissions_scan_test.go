@@ -156,7 +156,7 @@ func TestClaudePermissionsHasOneReader(t *testing.T) {
 			continue
 		}
 		if !inDispatch && !inResume {
-			t.Errorf("%s may only be called from runDispatch and runResume; found it in %s (%s)", d.detail, d.file, d.fn)
+			t.Errorf("%s may only be called from runDispatch, runResume, checkOptionsAndPolicy and ProgramPermissionMode; found it in %s (%s)", d.detail, d.file, d.fn)
 		}
 	}
 	if !slices.Equal(programMode, []string{"ProgramPermissionMode", "DerivePermissionMode"}) {

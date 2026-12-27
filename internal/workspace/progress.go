@@ -56,7 +56,8 @@ type CreateOptions struct {
 	// With it set, the create makes the instance's hook-niwa link to it, before
 	// any hook is written, and every hook and NIWA_BIN name the link
 	// (HookNiwaLink). Empty: the hooks look for niwa on the PATH, then use the
-	// running executable, which NIWA_BIN names.
+	// running executable, which NIWA_BIN names. A caller that sets it sets
+	// RemoveOnFailure too: nothing else takes the link of a failed create away.
 	NiwaPath string
 	// PendingMarker, when set, is called with the instance's directory once
 	// the instance is marked as being made and before anything else is

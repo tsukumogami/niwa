@@ -447,19 +447,28 @@ and the setup scripts.
 `NiwaPath` is the niwa the instance's hooks run. niwa refuses it when everyone can
 write to the file, to a folder that holds it or a link on the way to it, or to a
 folder above one of those, or when one of them belongs to neither root nor the
-user your program runs as, but it doesn't refuse one a group can write to.
+user your program runs as, but it doesn't refuse one a group can write to, or a
+folder further up with the sticky bit, such as `/tmp`. It reads permission bits
+only, not a macOS access control list.
 
 `Request.Name` becomes part of the instance's name. `Request.Task` is the
 session's first message, and this call writes it nowhere. A program's session
 can't have a level or a grant, so leave `Request.Authority` empty.
+`Request.Model` is checked, and the call doesn't say which model a category or the
+machine's setting stands for.
 
 Start the session in `Path`, with the permission mode in `PermissionMode`. When
 that is empty, pass no mode. `PermissionModeFrom` says what set it: `request`,
 `machine` or `workspace`. A request can name a stricter mode than the machine
-and the workspace settle on, and never a looser one.
+and the workspace settle on, and never a looser one. No call records the session
+you start, so a later removal can take its instance as one that was never used
+(see [below](#what-a-failed-or-killed-call-leaves)).
 
-`Warnings` holds what a command would print to standard error, one text for each.
-Two of them are about the session:
+`niwa reset` makes the instance anew as a command does, and its hooks then look for
+niwa on the `PATH`.
+
+`Warnings` holds what a command would print to standard error and what only this
+call has to say, one text for each. Two of them are about the session:
 
 - The folder is untrusted in Claude Code. A person has to trust it, or the
   workspace has to set `trust_instances = true` under `[claude]`.
@@ -498,11 +507,11 @@ itself use your process's own, so the two can't differ:
 
 | Reason | What to do |
 |--------|------------|
-| `request-invalid` | Correct the value the message names: a path that isn't absolute, a malformed entry of `Env`, a model or permission mode niwa doesn't know |
+| `request-invalid` | Correct the value the message names: a `WorkspaceRoot` or `CLAUDE_CONFIG_DIR` that isn't absolute, a quote or a control character in `WorkspaceRoot`, a malformed entry of `Env`, a model or permission mode niwa doesn't know |
 | `authority-unsupported` | Leave `Request.Authority` empty |
 | `environment-mismatch` | Give the variable the same value in `Env` and in your process, or leave it out if it isn't one of the four above. The error is a `*VariableError` |
 | `niwa-path-missing` | Set `NiwaPath` |
-| `niwa-path-invalid` | Name a niwa that can be run, by an absolute path with no quote in it. Neither the file nor a link or folder on the way to it may be another user's or one everyone can write to |
+| `niwa-path-invalid` | Name a niwa that can be run, by an absolute path with no quote or control character in it. Neither the file nor a link or folder on the way to it may be another user's or one everyone can write to, but for a sticky folder further up |
 | `github-api-url-invalid` | Correct or unset `NIWA_GITHUB_API_URL` in your process |
 | `claude-not-found` | Install Claude Code, or put its folder in the `PATH` in `Env` |
 | `inside-agent-session` | Run your program outside an agent's session |
@@ -549,7 +558,8 @@ taken, however long that is.
 
 `PrepareOptions` holds the person's variables and the task. Printing it with
 `fmt`, logging it with `log/slog` and encoding it as JSON, XML or gob leave both
-out. When a struct of yours has one in an unexported field, `fmt` prints them
+out, so what you encoded comes back without them, and no error says so. When a
+struct of yours has one in an unexported field, `fmt` prints them
 with it, and so does a package that reads fields by reflection. Don't log `Env`
 or `Task` by themselves.
 

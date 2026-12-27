@@ -182,8 +182,10 @@ var notRunByTheLibrary = func() map[string]string {
 
 // ownChildren lists where a package of the library starts a program without
 // internal/childproc, or through it with a context no caller gave, each with
-// why PrepareInstance doesn't get there. A test checks that the list is whole.
-// None checks the reasons: a person reads the code for those.
+// why PrepareInstance doesn't get there. A test checks that the list is whole, as
+// far as a call shows it: a context held in a variable, or handed down by a
+// caller, isn't followed. None checks the reasons: a person reads the code for
+// those.
 var ownChildren = func() map[string]string {
 	const (
 		configured = "runs a command the workspace configures, for a pass or RemovalVerdict; the check of an instance nobody was given asks for none"

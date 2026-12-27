@@ -274,9 +274,10 @@ func recordFailedCreate(instanceRoot string, unsaved *InstanceState) {
 		state.Lifecycle = LifecycleProvisioning
 		// The create has withdrawn the trust it gave.
 		state.ClaudeTrust, state.ClaudeTrustRepos = nil, nil
-		// The place is niwa's own. No state can be saved over a folder.
+		// No state can be saved over a folder. One that holds something stays,
+		// and the rule then keeps the instance.
 		if info, err := os.Lstat(statePath(instanceRoot)); err == nil && info.IsDir() {
-			_ = os.RemoveAll(statePath(instanceRoot))
+			_ = os.Remove(statePath(instanceRoot))
 		}
 		_ = SaveState(instanceRoot, &state)
 	}
@@ -311,7 +312,8 @@ func TakeBackInstance(workspaceRoot, instanceRoot string, linked bool, keep func
 }
 
 // InstanceStayed is err with the instance's folder, and its hook-niwa link when
-// there is one, named as left for the reason in why.
+// there is one, named as left for the reason in why, of which only Kept and
+// Remove are read.
 func InstanceStayed(workspaceRoot, instanceRoot string, why LeftoverError, err error) error {
 	folder, link := why, why
 	folder.What, folder.Path, folder.Err = "folder", instanceRoot, err

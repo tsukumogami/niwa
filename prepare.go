@@ -42,6 +42,9 @@ import (
 // Three things still show them: fmt's %p, fmt printing another struct that
 // holds a PrepareOptions in an unexported field, and a package that reads
 // fields by reflection and looks for no such method.
+//
+// So what was encoded can't be decoded into the same request: it comes back with
+// no task and no variables, and no error says so.
 type PrepareOptions struct {
 	// WorkspaceRoot is the workspace's root folder, an absolute path.
 	WorkspaceRoot string
@@ -67,7 +70,9 @@ type LaunchRequest struct {
 	// Name becomes part of the instance's name. It may be empty.
 	Name string
 	// Model is a model's name or one of niwa's model categories. Empty: the
-	// machine's setting, else Claude Code's own default.
+	// machine's setting, else Claude Code's own default. PrepareInstance checks
+	// it, and doesn't give back the model a category or the machine's setting
+	// stands for.
 	Model string
 	// PermissionMode is as strict as or stricter than the mode the machine and
 	// the workspace settle on. Empty: that mode.
@@ -95,9 +100,11 @@ type PreparedInstance struct {
 	// default.
 	PermissionMode string
 	// PermissionModeFrom is what set PermissionMode: request, machine or
-	// workspace. It's empty when nothing did.
+	// workspace. It's empty when nothing did. With it a program can tell the
+	// person where to change the mode.
 	PermissionModeFrom string
-	// Warnings are what the matching command would print to standard error.
+	// Warnings are what the matching command would print to standard error, and
+	// what only this call has to say.
 	Warnings []string
 	// StepFailures are the steps that failed and didn't fail the call, such as
 	// a repository's setup script.
@@ -238,7 +245,7 @@ func prepareInstance(ctx context.Context, opts PrepareOptions) (*PreparedInstanc
 		return nil, fmt.Errorf("creating the instance: %w", err)
 	}
 	inst := &PreparedInstance{Path: res.Path, Name: res.Name}
-	if err := inst.settle(req, cfg, gc, spec); err != nil {
+	if err := inst.settle(req, gc, spec); err != nil {
 		return nil, inst.remove(root, keep, err)
 	}
 	// Last, so that a call that was given up leaves no instance.
@@ -306,18 +313,18 @@ func refuseInsideAgent() error {
 }
 
 // settle checks the instance as it was created and sets its permission mode.
-func (i *PreparedInstance) settle(req LaunchRequest, cfg *config.WorkspaceConfig, gc *config.GlobalConfig, spec agentplan.LaunchSpec) error {
+func (i *PreparedInstance) settle(req LaunchRequest, gc *config.GlobalConfig, spec agentplan.LaunchSpec) error {
 	state, err := workspace.LoadState(i.Path)
 	if err != nil {
 		return fmt.Errorf("reading the instance's state: %w", err)
 	}
 	// The create may have refreshed the workspace's configuration or read a
-	// secret store, and the state holds the posture it was made with.
+	// secret store, and the state holds what it was made with.
 	i.PermissionMode, i.PermissionModeFrom, err = sessionMode(req.PermissionMode, gc, state.ClaudePermissions, spec)
 	if err != nil {
 		return err
 	}
-	if !state.LeaveUserConfig && !cfg.LeavesUserConfig() {
+	if !state.LeaveUserConfig {
 		return nil
 	}
 	// The session will have to be given its plugins, so each has to be there.

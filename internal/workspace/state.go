@@ -114,7 +114,8 @@ type InstanceState struct {
 	// (CreateOptions.NiwaPath), so that they and NIWA_BIN go through the
 	// instance's link (HookNiwaLink). It is in the first marker, before the link
 	// is made, and every apply and retry carries it. Without it nothing looks for
-	// a link, whatever the launch store holds. omitempty keeps it out of every
+	// a link, whatever the launch store holds. A reset makes the instance anew
+	// without it, as any command does. omitempty keeps it out of every
 	// other instance's state file.
 	HookNiwa bool `json:"hook_niwa,omitempty"`
 	// EphemeralSessionMode records whether the workspace root is opted in to

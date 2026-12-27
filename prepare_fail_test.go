@@ -68,7 +68,7 @@ func TestPrepareInstanceTakesBackAFailure(t *testing.T) {
 	const git = "/usr/bin/git -c user.name=a -c user.email=a@example.com "
 	const uncommitted = "echo mine > new.go\n"
 	const commits = uncommitted + git + "add new.go\n" + git + "commit --quiet -m work\n"
-	const breaksState = "rm \"$i/.niwa/instance.json\" && mkdir -p \"$i/.niwa/instance.json/full\"\n"
+	const breaksState = "rm \"$i/.niwa/instance.json\" && mkdir \"$i/.niwa/instance.json\"\n"
 	// Leaving the person's configuration alone excludes trust, and has the
 	// plugins looked for once the instance is there.
 	leaves := strings.Replace(strings.Replace(configuration, "trust_instances", "leave_user_config", 1), `"demo@market"`, `"demo@market", "missing@market"`, 1)
@@ -112,6 +112,7 @@ func TestPrepareInstanceTakesBackAFailure(t *testing.T) {
 		// The script leaves files of its own outside the repositories too, which
 		// count as the create's.
 		{name: "saving the state after a script that builds a tool", script: "echo built > \"$i/tool\"\n" + breaksState, says: "instance.json"},
+		{name: "saving the state over a folder that holds a file", script: breaksState + "echo mine > \"$i/.niwa/instance.json/mine\"\n", says: "instance.json", left: "both", why: "keeps it"},
 		{name: "saving the state after a commit", script: commits + breaksState, says: "instance.json", left: "both", why: "repository check keeps it"},
 		{name: "saving the state after a new file", script: uncommitted + breaksState, says: "instance.json", left: "both", why: "repository check keeps it"},
 		{name: "the last marker after a commit", script: commits, last: markerBlocked, says: "is a directory", left: "both", why: "repository check keeps it"},
@@ -294,6 +295,24 @@ func (w *launchFixture) refreshed(t *testing.T, text string) {
 	}))
 	must(t, os.RemoveAll(filepath.Join(w.base, "config.git")))
 	w.repository(t, "config", map[string]string{"workspace.toml": text})
+}
+
+// The plugins are looked for by the configuration the instance was made with, not
+// by the one the create replaced.
+func TestPrepareInstanceRefreshedLeaveUserConfigIsFollowed(t *testing.T) {
+	fileRemotes(t)
+	w, opts := prepareHere(t)
+	w.refreshed(t, w.workspace())
+	must(t, os.WriteFile(filepath.Join(w.root, ".niwa", "workspace.toml"), []byte(strings.Replace(w.workspace(), "[claude]\n", "[claude]\nleave_user_config = true\n", 1)), 0o644))
+	var inst *niwa.PreparedInstance
+	var err error
+	silent(t, func() { inst, err = niwa.PrepareInstance(t.Context(), opts) })
+	if err != nil {
+		t.Fatalf("the call failed: %v", err)
+	}
+	if state, err := workspace.LoadState(inst.Path); err != nil || state.LeaveUserConfig {
+		t.Errorf("the refreshed configuration wasn't used: %v", err)
+	}
 }
 
 // A create that brings a configuration under which the request may not have its
