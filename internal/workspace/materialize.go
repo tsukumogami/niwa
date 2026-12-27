@@ -91,7 +91,8 @@ type MaterializeContext struct {
 	ReviewEnv bool
 
 	// Context is the run's context, which the settings document's release
-	// lookup for a github marketplace runs under. nil reads as
+	// lookup for a github marketplace runs under. It also says whether an
+	// error may hold what git printed (childoutput.Apart). nil reads as
 	// context.Background().
 	Context context.Context
 
