@@ -457,7 +457,8 @@ You must name one of two flags, and `alert set` refuses without one:
   `Authorization:` header, and any unbroken run of 32 or more key-like
   characters), and cut to 200 characters.
 - `--withhold-text` sends only the first 8 characters of the session's id,
-  the host's name and the kind of wait.
+  the host's name and the kind of wait, and, for a permission prompt niwa
+  never acts on, the sentence that says so (below).
 
 Redaction catches common shapes, not every secret. What an alert carries
 reaches the ntfy server's operator, and on Android it also passes through
@@ -497,6 +498,12 @@ new pending call, or a change between prompt and dialog, starts a new wait
 without a cleared message for the old one. Can't tell, or a listing that
 can't be read, holds a wait as it is: nothing is sent and nothing is
 cleared.
+
+At a permission prompt with a subagent's call open beside another call, the
+first alert and each repeat add that niwa won't act on this one, however long
+it waits, and that a person has to answer. They say it with the text withheld
+too. In the record, that session's decision line reads `leave` with
+`subagent-beside-call`.
 
 Which alerts went out is kept per session in `~/.niwa/observer/alert/`, so
 a restarted watcher sends no second first alert and still owes the cleared

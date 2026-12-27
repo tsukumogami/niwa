@@ -777,6 +777,7 @@ func (w *Watcher) Pass(ctx context.Context) error {
 		var prompt PromptLook
 		if class == ClassPermissionPrompt {
 			prompt = w.readPrompt(m, snaps[i].Rows, ids.certain[m.SessionID])
+			entries[i].leftToPerson = prompt.Refusal == WhySubagentBesideCall
 		}
 		lines, wakeWaits := w.decide(m, class, endedFree, questions[i], callIDs[i], prompt, &host, canAct, now)
 		for _, d := range lines {
@@ -1891,6 +1892,10 @@ type passEntry struct {
 	transcript string
 	pending    *sources.PendingReader
 	callID     string
+	// leftToPerson says the pass's look at the session's permission prompt
+	// found a subagent's call open beside another one, so niwa never acts on
+	// it and an alert says so.
+	leftToPerson bool
 }
 
 // passEntries is the pass's sessions: one per marker, in marker order, then,
