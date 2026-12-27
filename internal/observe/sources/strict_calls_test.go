@@ -23,6 +23,8 @@ func TestReadStrict(t *testing.T) {
 		"a line cut off within the reply": {[]string{cPrompt("go"), call, `{"type":"assist`, cReply("msg_1", "t2", "Bash", nil)}, "t1,t2", false},
 		"content of another shape":        {[]string{cPrompt("go"), call, `{"type":"assistant","message":{"content":{"a":1}}}`}, "t1", false},
 		"a call with no id":               {[]string{cPrompt("go"), call, `{"type":"assistant","message":{"content":[{"type":"tool_use","name":"AskUserQuestion"}]}}`}, "t1", false},
+		"a turn line of another shape":    {[]string{cPrompt("go"), call, `{"type":"assistant","message":["a"]}`}, "t1", false},
+		"a line whose kind can't be read": {[]string{cPrompt("go"), call, `{"type":7,"message":{}}`}, "t1", false},
 		"junk alone":                      {[]string{"junk"}, "", false},
 		"no turn":                         {[]string{cl(map[string]any{"type": "system"})}, "", false},
 	} {

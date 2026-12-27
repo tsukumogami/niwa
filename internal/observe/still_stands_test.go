@@ -30,18 +30,20 @@ func TestStillStands(t *testing.T) {
 		"a word niwa doesn't know":     {class: prompt, calls: []string{"toolu_1 Bash"}, now: []string{"toolu_1 Bash"}, word: "worker request", want: WhyWaitWordUnknown},
 		"a status time that moved": {class: prompt, calls: []string{"toolu_1 Bash"}, now: []string{"toolu_1 Bash"}, word: "permission prompt",
 			change: func(p *promptRecords) { p.record(sessA, atPrompt, nextTime, unwatched) }, want: WhyDialogChanged},
+		"a prompt with lines of other kinds after the call": {class: prompt, calls: []string{"toolu_1 Bash"}, now: []string{"toolu_1 Bash"}, word: "permission prompt", change: addOtherKinds},
 
-		"the same question":               {class: question, calls: []string{"toolu_q AskUserQuestion"}, now: []string{"toolu_q AskUserQuestion"}, word: "input needed"},
-		"another question":                {class: question, calls: []string{"toolu_q AskUserQuestion"}, now: []string{"toolu_r AskUserQuestion"}, word: "input needed", want: WhyDialogChanged},
-		"a question that is a prompt":     {class: question, calls: []string{"toolu_q AskUserQuestion"}, now: []string{"toolu_1 Bash"}, word: "permission prompt", want: WhyDialogChanged},
-		"a dialog with no call, still":    {class: question, word: "dialog open"},
-		"another dialog with no call":     {class: question, word: "dialog open", change: func(p *promptRecords) { p.record(sessA, atPrompt, nextTime) }, want: WhyDialogChanged},
-		"no call and no status record":    {class: question, word: "dialog open", change: func(p *promptRecords) { _ = os.Remove(p.recordFile(sessA)) }, want: WhyStatusRecordUndecided},
-		"a next question, the same call":  {class: question, calls: []string{"toolu_1 Agent"}, now: []string{"toolu_1 Agent"}, word: "input needed", change: func(p *promptRecords) { p.record(sessA, atPrompt, nextTime) }, want: WhyDialogChanged},
-		"a call and no status record":     {class: question, calls: []string{"toolu_q AskUserQuestion"}, now: []string{"toolu_q AskUserQuestion"}, word: "input needed", change: func(p *promptRecords) { _ = os.Remove(p.recordFile(sessA)) }, want: WhyStatusRecordUndecided},
-		"a dialog with no call, asked":    {class: question, now: []string{"toolu_q AskUserQuestion"}, word: "dialog open", want: WhyDialogChanged},
-		"a question with no transcript":   {class: question, calls: []string{"toolu_q AskUserQuestion"}, word: "input needed", change: func(p *promptRecords) { _ = os.Remove(p.transcript(sessA)) }, want: WhyOpenCallsUnreadable},
-		"a question, a word nobody knows": {class: question, calls: []string{"toolu_q AskUserQuestion"}, now: []string{"toolu_q AskUserQuestion"}, word: "worker request", want: WhyWaitWordUnknown},
+		"the same question":                                   {class: question, calls: []string{"toolu_q AskUserQuestion"}, now: []string{"toolu_q AskUserQuestion"}, word: "input needed"},
+		"another question":                                    {class: question, calls: []string{"toolu_q AskUserQuestion"}, now: []string{"toolu_r AskUserQuestion"}, word: "input needed", want: WhyDialogChanged},
+		"a question that is a prompt":                         {class: question, calls: []string{"toolu_q AskUserQuestion"}, now: []string{"toolu_1 Bash"}, word: "permission prompt", want: WhyDialogChanged},
+		"a dialog with no call, still":                        {class: question, word: "dialog open"},
+		"another dialog with no call":                         {class: question, word: "dialog open", change: func(p *promptRecords) { p.record(sessA, atPrompt, nextTime) }, want: WhyDialogChanged},
+		"no call and no status record":                        {class: question, word: "dialog open", change: func(p *promptRecords) { _ = os.Remove(p.recordFile(sessA)) }, want: WhyStatusRecordUndecided},
+		"a next question, the same call":                      {class: question, calls: []string{"toolu_1 Agent"}, now: []string{"toolu_1 Agent"}, word: "input needed", change: func(p *promptRecords) { p.record(sessA, atPrompt, nextTime) }, want: WhyDialogChanged},
+		"a call and no status record":                         {class: question, calls: []string{"toolu_q AskUserQuestion"}, now: []string{"toolu_q AskUserQuestion"}, word: "input needed", change: func(p *promptRecords) { _ = os.Remove(p.recordFile(sessA)) }, want: WhyStatusRecordUndecided},
+		"a dialog with no call, asked":                        {class: question, now: []string{"toolu_q AskUserQuestion"}, word: "dialog open", want: WhyDialogChanged},
+		"a question with no transcript":                       {class: question, calls: []string{"toolu_q AskUserQuestion"}, word: "input needed", change: func(p *promptRecords) { _ = os.Remove(p.transcript(sessA)) }, want: WhyOpenCallsUnreadable},
+		"a question, a word nobody knows":                     {class: question, calls: []string{"toolu_q AskUserQuestion"}, now: []string{"toolu_q AskUserQuestion"}, word: "worker request", want: WhyWaitWordUnknown},
+		"a question with lines of other kinds after the call": {class: question, calls: []string{"toolu_q AskUserQuestion"}, now: []string{"toolu_q AskUserQuestion"}, word: "input needed", change: addOtherKinds},
 	} {
 		t.Run(name, func(t *testing.T) {
 			p := newPromptRecords(t)
@@ -67,6 +69,14 @@ func TestStillStands(t *testing.T) {
 			}
 		})
 	}
+}
+
+// addOtherKinds ends sessA's transcript with lines that are no turn. A call
+// one of them names is none of the session's.
+func addOtherKinds(p *promptRecords) {
+	p.write(p.transcript(sessA), readText(p.t, p.transcript(sessA))+
+		`{"type":"bridge-session","sessionId":"s1","bridgeSessionId":"cse_fixture","lastSequenceNum":16}`+"\n"+
+		`{"type":"api-request-blob","sessionId":"s1","hash":"h1","message":"{\"content\":[{\"type\":\"tool_use\",\"id\":\"toolu_x\"}]}"}`+"\n")
 }
 
 // TestAnUnknownPromptNeverStillStands refuses a request with no identity, such

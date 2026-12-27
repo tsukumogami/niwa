@@ -1662,9 +1662,10 @@ permission prompt the pass also reads:
 - the transcripts in the session's `subagents` folder, for theirs. A call
   written before the session's process started doesn't count, since an earlier
   stop cut it off. A `subagents` entry that is a link isn't followed. One look
-  opens at most 128 of these files, and finished subagents count too: past
-  that, `open-calls-unreadable` leaves every permission prompt of the session
-  until its process starts again;
+  opens at most 128 of these files. Every transcript changed since the process
+  started counts, a finished subagent's too. With more than 128,
+  `open-calls-unreadable` leaves every permission prompt of the session until
+  its process starts again;
 - the session's job state (`state.json`): `needsAsk` and `block`, which mean a
   question, and `inFlight` and `fan`, which name the subagents at work;
 - the status record of the session's process (`sessions/<pid>.json`), which has
@@ -1715,7 +1716,9 @@ the prompt in that time:
 The check for an attached terminal makes this rarer. It misses a terminal
 attached after the look, and an answer given anywhere but in an attached
 terminal. The list that `claude agents` shows goes unseen too, since it leaves
-`unwatched` true.
+`unwatched` true. What the status record says while somebody has the session
+open through Remote Control isn't known. A turn typed there counts as a
+person's turn.
 
 **A self-wake, a background command or a monitor of the session** doesn't keep it
 from being acted on, and the stop ends the process that would have fired the

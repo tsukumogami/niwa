@@ -348,7 +348,14 @@ func chainLine(raw []byte, c chain) (l callLine, kind lineKind) {
 	if len(raw) == 0 {
 		return l, lineOther
 	}
-	if json.Unmarshal(raw, &l) != nil {
+	err := json.Unmarshal(raw, &l)
+	// A line of another kind may give a field callLine names another shape,
+	// "message" as a string say. Its kind is decoded all the same.
+	var shape *json.UnmarshalTypeError
+	if errors.As(err, &shape) && l.Type != "" && l.Type != "user" && l.Type != "assistant" {
+		return l, lineOther
+	}
+	if err != nil {
 		if c != mainChain {
 			return l, lineUnread
 		}
