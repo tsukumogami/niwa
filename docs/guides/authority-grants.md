@@ -1156,7 +1156,7 @@ as a person, whatever its terminal (see [Who is calling](#who-is-calling)).
 | Placement | When |
 |-----------|------|
 | identified agent | `NIWA_CALLER_KEY` is set and its hash matches exactly one mapping a dispatch wrote. The caller is that session |
-| identified agent, by session record | `niwa retire`, `niwa stop`, `niwa cleanup`, `niwa destroy`, `niwa reset`, `niwa kept clear`, `niwa sessions --last-message`, and `niwa dispatch` (for the session it records as the worker's dispatcher and for `--pass-on`) only: no caller key is set, the caller is otherwise an unidentified agent, and the Claude Code session record of the nearest `claude` process above niwa names a session that exactly one dispatch-written mapping holds with no key hash, whose dispatch's launch record names the same session. See [Sessions dispatched before caller keys](#sessions-dispatched-before-caller-keys) |
+| identified agent, by session record | `niwa retire`, `niwa stop`, `niwa cleanup`, `niwa destroy`, `niwa reset`, `niwa kept clear`, `niwa sessions --last-message`, `niwa retask` (for the caller it records), and `niwa dispatch` (for the session it records as the worker's dispatcher and for `--pass-on`) only: no caller key is set, the caller is otherwise an unidentified agent, and the Claude Code session record of the nearest `claude` process above niwa names a session that exactly one dispatch-written mapping holds with no key hash, whose dispatch's launch record names the same session. See [Sessions dispatched before caller keys](#sessions-dispatched-before-caller-keys) |
 | unidentified agent | `NIWA_CALLER_KEY` is set but identifies no session, an agent variable is set in the caller's own environment, or the walk finds an agent ancestor or one that started with an agent variable set |
 | unknown | Nothing marks an agent, but an ancestor couldn't be read or the process has no controlling terminal |
 | person | Nothing marks an agent, every ancestor was read, and the process has a controlling terminal |
@@ -1466,9 +1466,10 @@ The rest are open by the same user too:
   or any other process of the user) can change what it
   lists, `[global] unattended_person_commands` included. The write-deny list
   above is the defence here too.
-- **Commands that check no caller**: `niwa retask` and `niwa resume` don't
-  place their caller, so any session can wake or resume any other it can
-  name.
+- **Commands that check no caller**: `niwa retask` and `niwa resume` refuse
+  nobody for who they are, so any session can wake or resume any other it can
+  name. `niwa retask` places its caller only to record who asked (see [A turn
+  an agent's retask sent](ephemeral-session-instances.md#a-turn-an-agents-retask-sent)).
 - **A Claude Code session record**: the commands the placement table lists
   under "by session record", `niwa retire` and `niwa stop` among them, place
   a session dispatched before caller keys through the record Claude Code keeps

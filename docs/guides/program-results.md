@@ -308,6 +308,12 @@ entry or the entry is gone. A refusal before that point records nothing. When
 another writer holds the session's state lock for more than five seconds the
 retask refuses with `concurrency` and wakes nothing.
 
+Right before the wake a retask also records who asked for it and the SHA-256 of
+the text it sends, never the text, so that a removal can tell [a turn an agent's
+retask sent](ephemeral-session-instances.md#a-turn-an-agents-retask-sent) from a
+person's. When that can't be written, a line on standard error says so and the
+retask goes out all the same. A review follow-up makes no such record.
+
 Only a delivered retask prints it, in place of the `Retasked session` line,
 the `instance:` line and the re-entry hints. A refusal prints
 `niwa.refusal/v1` whose `reason` is the state word from the refusal line (see
