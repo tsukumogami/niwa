@@ -330,7 +330,9 @@ id gives `no-session-id`; no launch options digest, no settings digest, no list
 of what the session may read or an instance path niwa didn't derive gives
 `invalid-record` (a review whose record lacks only the launch options digest
 gets one at the next `niwa watch` pass that finds the review idle; one with no
-list was staged by an older niwa and has to be discarded); saved options that can't be read or don't match
+list was staged by an older niwa and has to be discarded, as does one whose
+list of variables to keep from commands lacks [a name niwa now always
+lists](watch-reviews.md#secret-named-variables)); saved options that can't be read or don't match
 the digest give `options-drift`; instance settings that differ from the
 settings digest give `settings-drift`. Under the instance lock it reads the
 record again, refuses a lock another command holds with `review-locked` and a
