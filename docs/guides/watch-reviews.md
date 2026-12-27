@@ -431,10 +431,15 @@ It also refuses when a name in
 [What a session can't write](#what-a-session-cant-write) is a link. It runs these checks before it stops
 the session, so a refusal leaves the session running and `pr-clone/` at
 the old head, and runs them again after the stop in case something wrote
-into the instance in between. A `.claude/settings.local.json` in the
-instance passes only when it's the file niwa's plugin pre-warm wrote while
-provisioning the instance, byte for byte as staging recorded it; one written
-or changed since, and any `.mcp.json`, refuses the wake. niwa generates no
+into the instance in between. Files of the pull request's clone that can't be
+checked for a stored login
+([What a session can read](#what-a-session-can-read)) don't hold up a pass at
+first, because the pass stops the session and then replaces them. When the new
+ones can't be checked either, the session stays stopped with `pr-clone/` at the
+new head, and isn't woken. A `.claude/settings.local.json` in the instance
+passes only when it's the file niwa's plugin pre-warm wrote while provisioning
+the instance, byte for byte as staging recorded it; one written or changed
+since, and any `.mcp.json`, refuses the wake. niwa generates no
 `.mcp.json` for a review, but it copies your `[instance.files]` into the
 review instance as it does into any instance, so an entry whose destination
 is `.mcp.json` puts one in every review. When a check fails,
@@ -1418,9 +1423,12 @@ refused as well, because a token looks the same there; `ssh://git@host/` and
 address, such as `?private_token=...`, isn't found. The message names the
 repository and the key, never the login. Take the login out of the workspace
 configuration or setup script it comes from, or the next session's clone has it
-again, and out of the clone if the instance is still there. A pass stops at the
-first review it refuses for this, since the next one's clone most likely has
-the login too; staged documents still get their turn. The one exception, for
+again, and out of the clone if the instance is still there. A configuration git
+takes no setting from counts as one that can't be read: an empty file, say, or
+the repository of a newer git. A pass that is staging a new review stops at the
+first one it refuses for this, since the next one's clone most likely has the
+login too; staged documents still get their turn. A review that is already
+staged isn't continued, and the pass goes on to the next one. The exception, for
 files of the pull request that can't be read, is described below. When a refusal
 stops the pass and the review's instance is kept, the message says that this
 head of the pull request won't be reviewed. Once the cause is put right, its
@@ -1446,8 +1454,8 @@ the message says that it won't be reviewed; the pull request's next commit will
 be tried. A review that is already staged isn't continued at that head either,
 and its head doesn't count as handled. Once the pull request has a new commit
 without such files, a later pass continues the review. The pass still ends as
-failed when a review wasn't started for this. A login found there stops the pass
-like any other.
+failed when a review wasn't started for this. A login found in those files is
+treated like any other.
 
 The check has a minute for an instance, and ten seconds for one repository's
 configuration. When the time runs out, niwa refuses the session and the message

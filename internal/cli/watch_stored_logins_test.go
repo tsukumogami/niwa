@@ -572,7 +572,8 @@ func TestRunWatchOnce_StopsWhenCancelledDuringAFetch(t *testing.T) {
 
 // Files that can't be checked in a staged review's clone let nothing else
 // through: a login in the clone's own .git, and a settings entry the session
-// may not have, still refuse before the stop and the fetch.
+// may not have, still refuse before the stop and the fetch. The next review
+// gets its turn.
 func TestRunWatchOnce_RefusesAStagedReviewBeforeTheFetch(t *testing.T) {
 	for name, c := range map[string]struct {
 		put  func(t *testing.T, inst string)
@@ -590,11 +591,20 @@ func TestRunWatchOnce_RefusesAStagedReviewBeforeTheFetch(t *testing.T) {
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
-			p, _ := twoReviewPasses(t)
-			deepFetch(t, filepath.Join(p.inst, watch.DefaultCloneRelDir))
+			p, second := twoReviewPasses(t)
+			second.Store(true)
+			clone := filepath.Join(p.inst, watch.DefaultCloneRelDir)
+			deepFetch(t, clone)
 			c.put(t, p.inst)
 			fetches := 0
-			fetchPRHeadFunc = func(context.Context, string, string, string, string) error { fetches++; return nil } // installWatchCharFakes restores the original
+			fetchPRHeadFunc = func(_ context.Context, _, _, checkoutDir, _ string) error { // installWatchCharFakes restores the original
+				if checkoutDir == clone {
+					fetches++
+					return nil
+				}
+				fakePRClone(t, checkoutDir)
+				return nil
+			}
 			p.setHead(watchCharHeadSHA)
 			out, err := p.pass(t)
 			if err != nil {
@@ -605,6 +615,9 @@ func TestRunWatchOnce_RefusesAStagedReviewBeforeTheFetch(t *testing.T) {
 			}
 			if stops, wakes := p.counts(t); fetches != 0 || stops != 0 || wakes != 0 {
 				t.Errorf("%d fetches, %d stops and %d wakes, want none", fetches, stops, wakes)
+			}
+			if p.provisions != 1 || len(p.fakes.launches) != 1 {
+				t.Errorf("%d instances and %d launches, want the next review staged\n%s", p.provisions, len(p.fakes.launches), out)
 			}
 		})
 	}
