@@ -43,8 +43,9 @@ import (
 // holds a PrepareOptions in an unexported field, and a package that reads
 // fields by reflection and looks for no such method.
 //
-// So what was encoded can't be decoded into the same request: it comes back with
-// no task and no variables, and no error says so.
+// So what was encoded can't be decoded into the same request. From JSON it comes
+// back with no task and no variables, and no error says so. What was written as
+// XML or gob isn't for decoding at all.
 type PrepareOptions struct {
 	// WorkspaceRoot is the workspace's root folder, an absolute path.
 	WorkspaceRoot string

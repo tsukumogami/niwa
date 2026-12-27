@@ -558,8 +558,9 @@ taken, however long that is.
 
 `PrepareOptions` holds the person's variables and the task. Printing it with
 `fmt`, logging it with `log/slog` and encoding it as JSON, XML or gob leave both
-out, so what you encoded comes back without them, and no error says so. When a
-struct of yours has one in an unexported field, `fmt` prints them
+out. Decoded from JSON it comes back without them, and no error says so. What was
+written as XML or gob can't be decoded back into one. When a struct of yours has
+one in an unexported field, `fmt` prints them
 with it, and so does a package that reads fields by reflection. Don't log `Env`
 or `Task` by themselves.
 
