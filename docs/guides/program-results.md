@@ -739,8 +739,9 @@ no controlling terminal, no agent detected; asked by bunki
 
 The line says what was asked, not what was done: checks that come after it may
 still refuse the command. A use refused earlier, as one with
-`--discard-unpushed` or `--confirm` is, adds no line. When the line can't be written, the command is refused with
-`caller-unplaced` and nothing is stopped or removed.
+`--discard-unpushed` or `--confirm` is, adds no line. When the line can't be
+written, the command is refused with `caller-unplaced` and nothing is stopped or
+removed.
 
 ### niwa.stop/v1
 
