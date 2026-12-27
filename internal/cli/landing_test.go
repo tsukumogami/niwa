@@ -88,8 +88,8 @@ func TestWriteLandingPath_ResponseFileOutsideTmp_ReturnsError(t *testing.T) {
 	if !strings.Contains(err.Error(), "NIWA_RESPONSE_FILE") {
 		t.Errorf("error should mention NIWA_RESPONSE_FILE, got: %v", err)
 	}
-	if !strings.Contains(err.Error(), outsidePath) {
-		t.Errorf("error should mention the rejected path, got: %v", err)
+	if strings.Contains(err.Error(), outsidePath) {
+		t.Errorf("error should name the variable without its value, got: %v", err)
 	}
 
 	if _, err := os.Stat(outsidePath); err == nil {

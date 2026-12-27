@@ -24,6 +24,7 @@ import (
 
 	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/secret"
+	"github.com/tsukumogami/niwa/internal/shownurl"
 )
 
 // MaxOutput is how much of the end of a child's output Output returns.
@@ -134,7 +135,8 @@ func IsApart(ctx context.Context) bool {
 
 // Hide registers values with ctx's redactor, and gives ctx one if it has none:
 // the output kept for the caller must not hold them. A place that hands a
-// child a credential calls it before the child runs.
+// child a credential calls it before the child runs. Without Apart's mark it
+// does nothing.
 func Hide(ctx context.Context, values ...string) context.Context {
 	if !IsApart(ctx) {
 		return ctx
@@ -170,7 +172,9 @@ func Scrub(ctx context.Context, text string) string {
 }
 
 // HideURL is Hide for the user name and password in a clone or source URL. It
-// also returns the URL to show in a message, which has no user information.
+// also returns the URL to show in a message, as shownurl.Source writes it.
+// Without Apart's mark it does nothing, and returns raw as it is: a message
+// that a command can print takes its text from shownurl.
 //
 // The user name counts in an http or https URL only, where a host can take a
 // token there. In any other scheme it names an account.
@@ -179,22 +183,29 @@ func Scrub(ctx context.Context, text string) string {
 // be missed, or be hidden in part: where the host starts is a guess then. git
 // can't log in with such a URL, since it takes a part of either for the host.
 func HideURL(ctx context.Context, raw string) (context.Context, string) {
-	scheme, rest, ok := strings.Cut(raw, "://")
-	if !ok || !IsApart(ctx) {
+	if !IsApart(ctx) {
 		return ctx, raw
+	}
+	shown, readable := shownurl.Show(raw)
+	if !readable {
+		shown = shownurl.ConfiguredSource
+	}
+	scheme, rest, ok := strings.Cut(raw, "://")
+	if !ok {
+		return ctx, shown
 	}
 	authority := rest
 	if i := strings.IndexAny(rest, "/?#"); i >= 0 {
 		authority = rest[:i]
 	}
 	at := strings.LastIndex(authority, "@")
-	if _, port, found := strings.Cut(authority, ":"); at < 0 && found && !strings.HasPrefix(authority, "[") && strings.Trim(port, "0123456789") != "" {
-		// What follows the colon is no port, so it's a password that holds one
-		// of the characters that end a host.
-		at = strings.LastIndex(rest, "@")
+	if last := strings.LastIndex(rest, "@"); at < 0 && !readable && strings.Contains(rest[last+1:], "/") {
+		// The login holds one of the characters that end a host. An @ with no
+		// path after it names a ref instead, as in https://host:org/repo@v1.
+		at = last
 	}
 	if at < 0 {
-		return ctx, raw
+		return ctx, shown
 	}
 	user, password, _ := strings.Cut(rest[:at], ":")
 	values := []string{password}
@@ -206,12 +217,17 @@ func HideURL(ctx context.Context, raw string) (context.Context, string) {
 	for _, v := range values {
 		// One at a time, since git leaves a % that starts no escape as it is and
 		// decodes the rest.
-		values = append(values, urlEscape.ReplaceAllStringFunc(v, func(escape string) string {
+		decoded := urlEscape.ReplaceAllStringFunc(v, func(escape string) string {
 			decoded, _ := url.PathUnescape(escape)
 			return decoded
-		}))
+		})
+		values = append(values, decoded)
+		// A child's string ends at a NUL, so it prints a part of the value.
+		if strings.Contains(decoded, "\x00") {
+			values = append(values, strings.Split(decoded, "\x00")...)
+		}
 	}
-	return Hide(ctx, values...), scheme + "://" + rest[at+1:]
+	return Hide(ctx, values...), shown
 }
 
 // Child describes a child process that failed.

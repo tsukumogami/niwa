@@ -10,6 +10,7 @@ import (
 
 	"github.com/spf13/cobra"
 	"github.com/tsukumogami/niwa/internal/config"
+	"github.com/tsukumogami/niwa/internal/shownurl"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -218,13 +219,13 @@ func showDetailView(cmd *cobra.Command, instanceRoot string) error {
 			oid = oid[:8]
 		}
 		fmt.Fprintf(out, "Source:   %s @ %s [%s]\n",
-			state.ConfigSource.URL, ref, oid)
+			shownurl.Source(state.ConfigSource.URL), ref, oid)
 	}
 	// PRD R36: display the discovered overlay slug on its own line when
 	// an overlay was successfully cloned. NoOverlay or silent-skip cases
 	// leave state.OverlayURL empty, which suppresses the line.
 	if state.OverlayURL != "" {
-		fmt.Fprintf(out, "Overlay:  %s\n", state.OverlayURL)
+		fmt.Fprintf(out, "Overlay:  %s\n", shownurl.Source(state.OverlayURL))
 	}
 	fmt.Fprintf(out, "Root:     %s\n", status.Root)
 	fmt.Fprintf(out, "Created:  %s\n", status.Created.Format("2006-01-02 15:04"))

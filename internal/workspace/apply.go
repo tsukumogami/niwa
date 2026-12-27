@@ -29,6 +29,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/pluginrecord"
 	"github.com/tsukumogami/niwa/internal/scrub"
 	"github.com/tsukumogami/niwa/internal/secret"
+	"github.com/tsukumogami/niwa/internal/shownurl"
 	"github.com/tsukumogami/niwa/internal/tomlread"
 	"github.com/tsukumogami/niwa/internal/vault"
 	"github.com/tsukumogami/niwa/internal/vault/resolve"
@@ -905,7 +906,7 @@ func (a *Applier) CreateWith(ctx context.Context, cfg *config.WorkspaceConfig, c
 		if identifier == "" {
 			identifier = configDir
 		}
-		_, identifier = childoutput.HideURL(ctx, identifier)
+		childoutput.HideURL(ctx, identifier)
 		EmitRank2Notice(NoticeIDRank2TeamConfig, identifier, a.Reporter)
 		result.disclosedNotices = append(result.disclosedNotices, NoticeIDRank2TeamConfig)
 	}
@@ -1126,7 +1127,7 @@ func (a *Applier) Apply(ctx context.Context, cfg *config.WorkspaceConfig, config
 		if identifier == "" {
 			identifier = configDir
 		}
-		_, identifier = childoutput.HideURL(ctx, identifier)
+		childoutput.HideURL(ctx, identifier)
 		EmitRank2Notice(NoticeIDRank2TeamConfig, identifier, a.Reporter)
 		result.disclosedNotices = append(result.disclosedNotices, NoticeIDRank2TeamConfig)
 	}
@@ -1597,9 +1598,9 @@ func (a *Applier) runPipeline(ctx context.Context, cfg *config.WorkspaceConfig, 
 		case opts.overlayURL != "":
 			// Branch 2: OverlayURL was set in state — sync the existing clone.
 			dir, dirErr := config.OverlayDir(opts.overlayURL)
-			_, shown := childoutput.HideURL(ctx, opts.overlayURL)
+			childoutput.HideURL(ctx, opts.overlayURL)
+			shown := shownurl.Source(opts.overlayURL)
 			if dirErr != nil && shown != opts.overlayURL {
-				// dirErr can quote the URL.
 				return nil, fmt.Errorf("resolving overlay directory for %q", shown)
 			}
 			if dirErr != nil {
@@ -4534,14 +4535,14 @@ func (a *Applier) discoverAllRepos(ctx context.Context, sources []config.SourceC
 	for _, source := range sources {
 		repos, err := a.discoverRepos(ctx, source)
 		if err != nil {
-			return nil, fmt.Errorf("discovering repos for org %q: %w", source.Org, err)
+			return nil, fmt.Errorf("discovering repos for org %q: %w", shownurl.Source(source.Org), err)
 		}
 
 		for _, r := range repos {
 			if prevOrg, exists := seen[r.Name]; exists {
 				return nil, fmt.Errorf(
 					"duplicate repo name %q found in orgs %q and %q; rename or use explicit repos lists to resolve",
-					r.Name, prevOrg, source.Org,
+					r.Name, shownurl.Source(prevOrg), shownurl.Source(source.Org),
 				)
 			}
 			seen[r.Name] = source.Org
@@ -4602,7 +4603,7 @@ func (a *Applier) discoverRepos(ctx context.Context, source config.SourceConfig)
 		return nil, fmt.Errorf(
 			"org %q has %d repos, which exceeds the max_repos threshold of %d; "+
 				"set max_repos to a higher value in [[sources]] or provide an explicit repos list",
-			source.Org, len(repos), maxRepos,
+			shownurl.Source(source.Org), len(repos), maxRepos,
 		)
 	}
 

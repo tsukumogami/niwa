@@ -46,7 +46,7 @@ func (c *APIClient) HeadCommit(ctx context.Context, owner, repo, ref, etag strin
 		strings.TrimRight(c.BaseURL, "/"), owner, repo, url.PathEscape(ref))
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, requestURL, nil)
 	if err != nil {
-		return "", "", 0, fmt.Errorf("github: building HeadCommit request: %w", err)
+		return "", "", 0, fmt.Errorf("github: building HeadCommit request: %w", requestError(err))
 	}
 	req.Header.Set("Accept", "application/vnd.github.sha")
 	c.applyAuth(req)
@@ -56,7 +56,7 @@ func (c *APIClient) HeadCommit(ctx context.Context, owner, repo, ref, etag strin
 
 	resp, err := c.HTTPClient.Do(req)
 	if err != nil {
-		return "", "", 0, fmt.Errorf("github: HeadCommit request failed: %w", err)
+		return "", "", 0, fmt.Errorf("github: HeadCommit request failed: %w", requestError(err))
 	}
 	defer resp.Body.Close()
 
@@ -112,7 +112,7 @@ func (c *APIClient) FetchTarball(ctx context.Context, owner, repo, ref, etag str
 		strings.TrimRight(c.BaseURL, "/"), owner, repo, url.PathEscape(ref))
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, requestURL, nil)
 	if err != nil {
-		return nil, "", 0, nil, fmt.Errorf("github: building FetchTarball request: %w", err)
+		return nil, "", 0, nil, fmt.Errorf("github: building FetchTarball request: %w", requestError(err))
 	}
 	c.applyAuth(req)
 	req.Header.Set("Accept", "application/vnd.github+json")
@@ -137,7 +137,7 @@ func (c *APIClient) FetchTarball(ctx context.Context, owner, repo, ref, etag str
 
 	resp, err := client.Do(req)
 	if err != nil {
-		return nil, "", 0, nil, fmt.Errorf("github: FetchTarball request failed: %w", err)
+		return nil, "", 0, nil, fmt.Errorf("github: FetchTarball request failed: %w", requestError(err))
 	}
 
 	newETag = resp.Header.Get("ETag")

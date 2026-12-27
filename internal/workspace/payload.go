@@ -339,8 +339,7 @@ func declaredMCPConfigPath(home string, spec agentplan.MCPCollisionSpec) (path, 
 		return filepath.Join(append(append([]string{dir}, spec.ConfigDir[1:]...), spec.ConfigFile)...), ""
 	}
 	if where.HomeOverrideRefused(os.Getenv) {
-		return "", fmt.Sprintf("%s is set to %q, which isn't an absolute path, so niwa can't tell which configuration a session reads",
-			spec.ConfigDirEnv, where.HomeOverride(os.Getenv))
+		return "", fmt.Sprintf("%s is set to a path that isn't absolute, so niwa can't tell which configuration a session reads", spec.ConfigDirEnv)
 	}
 	return "", ""
 }

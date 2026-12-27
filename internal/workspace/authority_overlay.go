@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 
 	"github.com/tsukumogami/niwa/internal/config"
+	"github.com/tsukumogami/niwa/internal/shownurl"
 )
 
 // authorityMachineConfig returns the machine layer for apply's authority
@@ -68,14 +69,20 @@ func overlayChosen(state *InstanceState, configSourceURL string) (*config.Worksp
 	if state.OverlayURL != "" {
 		dir, err := config.OverlayDir(state.OverlayURL)
 		if err != nil {
-			return nil, "", fmt.Errorf("locating the workspace overlay %s: %w; run niwa apply to restore it", state.OverlayURL, err)
+			return nil, "", fmt.Errorf("locating the workspace overlay %s: %w; run niwa apply to restore it", shownurl.Source(state.OverlayURL), err)
 		}
 		if _, err := os.Stat(dir); err != nil {
-			return nil, "", fmt.Errorf("the workspace overlay %s recorded for this workspace has no local clone at %s; run niwa apply to restore it", state.OverlayURL, dir)
+			// The clone's folder is named after the URL's path as it was written, so
+			// it's named only when the whole URL is shown.
+			shown, at := shownurl.Source(state.OverlayURL), ""
+			if shown == state.OverlayURL {
+				at = " at " + dir
+			}
+			return nil, "", fmt.Errorf("the workspace overlay %s recorded for this workspace has no local clone%s; run niwa apply to restore it", shown, at)
 		}
 		o, err := config.ParseOverlay(filepath.Join(dir, "workspace-overlay.toml"))
 		if err != nil {
-			return nil, "", fmt.Errorf("reading the workspace overlay %s: %w; run niwa apply to restore it", state.OverlayURL, err)
+			return nil, "", fmt.Errorf("reading the workspace overlay %s: %w; run niwa apply to restore it", shownurl.Source(state.OverlayURL), err)
 		}
 		return o, dir, nil
 	}
@@ -95,7 +102,7 @@ func overlayChosen(state *InstanceState, configSourceURL string) (*config.Worksp
 	}
 	o, err := config.ParseOverlay(filepath.Join(dir, "workspace-overlay.toml"))
 	if err != nil {
-		return nil, "", fmt.Errorf("reading the workspace overlay %s: %w; run niwa apply to restore it", conventionURL, err)
+		return nil, "", fmt.Errorf("reading the workspace overlay %s: %w; run niwa apply to restore it", shownurl.Source(conventionURL), err)
 	}
 	return o, dir, nil
 }

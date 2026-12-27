@@ -20,6 +20,7 @@ import (
 
 	"github.com/tsukumogami/niwa/internal/childoutput"
 	"github.com/tsukumogami/niwa/internal/config"
+	"github.com/tsukumogami/niwa/internal/shownurl"
 	"github.com/tsukumogami/niwa/internal/tomlread"
 )
 
@@ -369,7 +370,8 @@ func CheckGitHubPublicRemoteSecrets(
 	}
 
 	for i, remote := range remotes {
-		_, remotes[i] = childoutput.HideURL(ctx, remote)
+		childoutput.HideURL(ctx, remote)
+		remotes[i] = shownurl.Or(remote, "a remote on github.com")
 	}
 
 	if allowPlaintextSecrets {

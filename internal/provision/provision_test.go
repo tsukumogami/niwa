@@ -67,3 +67,32 @@ func TestRunClaudePluginCmd_OutputApart(t *testing.T) {
 		t.Error("the conflict is told from one of the two errors only")
 	}
 }
+
+func TestPrewarmShowsAMarketplaceWithoutItsLogin(t *testing.T) {
+	before := RunClaudePluginCmd
+	t.Cleanup(func() { RunClaudePluginCmd = before })
+	RunClaudePluginCmd = func(context.Context, string, ...string) error { return errors.New("no route") }
+	root := t.TempDir()
+	if err := os.Mkdir(filepath.Join(root, ".claude"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	const settings = `{"extraKnownMarketplaces": {
+		"one": {"source": {"source": "github", "repo": "made-up-user:made-up-pw@host.invalid/one"}},
+		"two": {"source": {"source": "github", "repo": "made-up-user:made-up-pw@host.invalid/two", "ref": "v1"}}}}`
+	if err := os.WriteFile(filepath.Join(root, ".claude", "settings.json"), []byte(settings), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var out strings.Builder
+	r := workspace.NewReporter(&out)
+	PrewarmDeclaredPluginsWith(context.Background(), root, r, false)
+	r.FlushDeferred()
+	text := out.String()
+	for _, want := range []string{"(host.invalid/one): no route", "pre-warming host.invalid/two#v1 failed: no route"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("%q doesn't hold %q", text, want)
+		}
+	}
+	if strings.Contains(text, "made-up") {
+		t.Errorf("%q holds a part of the login", text)
+	}
+}

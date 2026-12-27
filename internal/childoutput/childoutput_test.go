@@ -287,12 +287,12 @@ func TestHideURL(t *testing.T) {
 		printed, want string
 	}{
 		"a password":                     {"https://app:made-up-pw@host/o/r.git", "https://host/o/r.git", "at https://app:made-up-pw@host/", "at https://host/"},
-		"with a port":                    {"ssh://app:made-up-pw@host:22/r", "ssh://host:22/r", "pw made-up-pw", "pw ***"},
+		"with a port":                    {"ssh://app:made-up-pw@host:22/r", "ssh://app@host:22/r", "pw made-up-pw", "pw ***"},
 		"escaped":                        {"https://app:made%2Dup%21pw@host/r", "https://host/r", "made%2Dup%21pw or made-up!pw", "*** or ***"},
 		"holds an @":                     {"https://app:one@made-up@host/r", "https://host/r", "at https://made-up@host/", "at https://host/"},
-		"holds a slash":                  {"https://app:made/up-pw@host/r", "https://host/r", "pw made/up-pw", "pw ***"},
+		"holds a slash":                  {"https://app:made/up-pw@host/r", "the configured source", "pw made/up-pw", "pw ***"},
 		"a token alone":                  {"https://made-up-token@host/r", "https://host/r", "as made-up-token", "as ***"},
-		"a user name alone":              {"ssh://deploy-user@host/r", "ssh://host/r", "as deploy-user", "as deploy-user"},
+		"a user name alone":              {"ssh://deploy-user@host/r", "ssh://deploy-user@host/r", "as deploy-user", "as deploy-user"},
 		"a token beside a password":      {"https://made-up-token:x-oauth-basic@host/r", "https://host/r", "at made-up-token:x-oauth-basic@", "at ***:***@"},
 		"a token with an empty password": {"https://made-up-token:@host/r", "https://host/r", "as made-up-token", "as ***"},
 		"a token escaped in lower case":  {"https://made%2dup%2btok%3den@host/r", "https://host/r", "made%2dup%2btok%3den, made-up+tok=en", "***, ***"},
@@ -300,9 +300,12 @@ func TestHideURL(t *testing.T) {
 		"a % beside an escape":           {"https://app:100%safe%40home@host/r", "https://host/r", "pw 100%safe%40home, 100%safe@home", "pw ***, ***"},
 		"behind a helper's name":         {"https::https://made-up-token@host/r", "https::https://host/r", "as made-up-token", "as ***"},
 		"a scheme in capitals":           {"HTTPS://made-up-token:@host/r", "HTTPS://host/r", "as made-up-token", "as ***"},
-		"a user name beside a password":  {"ssh://deploy-user:made-up-pw@host/r", "ssh://host/r", "deploy-user made-up-pw", "deploy-user ***"},
+		"a user name beside a password":  {"ssh://deploy-user:made-up-pw@host/r", "ssh://deploy-user@host/r", "deploy-user made-up-pw", "deploy-user ***"},
 		"an address in brackets":         {"https://[::1]:8443/o/r@v1", "https://[::1]:8443/o/r@v1", "at ::1", "at ::1"},
 		"no user information":            {"https://host:8443/o/r@v1", "https://host:8443/o/r@v1", "at host", "at host"},
+		"a ref after a wrong port":       {"https://github.com:org/repo@v1", "the configured source", "no org/repo at github.com", "no org/repo at github.com"},
+		"holds an escaped NUL":           {"https://app:made-up%00pw-end@host/r", "https://host/r", "pw made-up, pw-end", "pw ***, ***"},
+		"a token in the query":           {"https://host/r?token=made-up", "https://host/r", "at host", "at host"},
 		"a path":                         {"/some/folder@x", "/some/folder@x", "at x", "at x"},
 		"git's short form":               {"git@host:o/r.git", "git@host:o/r.git", "at host", "at host"},
 	} {
@@ -319,6 +322,15 @@ func TestHideURL(t *testing.T) {
 				t.Errorf("the output is %q, want %q", f.Output(), c.want)
 			}
 		})
+	}
+}
+
+// Without the mark the URL comes back as it is, and nothing is registered.
+func TestHideURLDoesNothingWithoutTheMark(t *testing.T) {
+	ctx := context.Background()
+	got, shown := HideURL(ctx, "https://app:made-up-pw@host/r")
+	if got != ctx || shown != "https://app:made-up-pw@host/r" {
+		t.Errorf("HideURL = %v, %q; want the context and the URL as they are", got, shown)
 	}
 }
 

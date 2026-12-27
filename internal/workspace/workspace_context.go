@@ -13,6 +13,7 @@ import (
 
 	"github.com/tsukumogami/niwa/internal/agentplan"
 	"github.com/tsukumogami/niwa/internal/config"
+	"github.com/tsukumogami/niwa/internal/shownurl"
 )
 
 // Marketplace track values. Track selects which version of a github
@@ -691,7 +692,7 @@ func applyGithubTrack(ctx context.Context, src map[string]any, repo, track strin
 			// No stable release: fall back to the default branch and report it.
 			return fmt.Sprintf(
 				"marketplace %q has no stable release; tracking the default branch",
-				repo,
+				shownurl.Marketplace(repo),
 			)
 		}
 		src["ref"] = tag

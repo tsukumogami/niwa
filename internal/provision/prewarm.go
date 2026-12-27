@@ -15,6 +15,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/agentplan"
 	"github.com/tsukumogami/niwa/internal/childoutput"
 	"github.com/tsukumogami/niwa/internal/pluginrecord"
+	"github.com/tsukumogami/niwa/internal/shownurl"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -145,6 +146,8 @@ func PrewarmDeclaredPluginsWith(ctx context.Context, instanceRoot string, report
 			continue
 		}
 		target := marketplaceAddTarget(mkt.Source)
+		mkt.Source.Repo = shownurl.Marketplace(mkt.Source.Repo)
+		shown := marketplaceAddTarget(mkt.Source)
 		err := RunClaudePluginCmd(ctx, instanceRoot, "marketplace", "add", target, "--scope", "local")
 		switch {
 		case err == nil:
@@ -152,9 +155,9 @@ func PrewarmDeclaredPluginsWith(ctx context.Context, instanceRoot string, report
 		case mkt.Source.Ref != "" && IsDeclaredSourceConflict(err):
 			errorPrewarm(reporter, "marketplace %q: pin %s not applied: this HOME already declares %q in ~/.claude/settings.json with a different source (earlier niwa versions wrote it), and Claude Code refuses a per-instance pin while that declaration exists, so plugins install from the registered source instead. niwa leaves that declaration alone because every project on this machine shares it; the pin applies on the next `niwa apply` once it no longer exists", name, mkt.Source.Ref, name)
 		case mkt.Source.Ref != "":
-			errorPrewarm(reporter, "marketplace %q: pin %s not applied: pre-warming %s failed: %v; plugins install from whatever is registered, or on startup", name, mkt.Source.Ref, target, err)
+			errorPrewarm(reporter, "marketplace %q: pin %s not applied: pre-warming %s failed: %v; plugins install from whatever is registered, or on startup", name, mkt.Source.Ref, shown, err)
 		default:
-			warnPrewarm(reporter, "pre-warming marketplace %q (%s): %v; it will install on startup instead", name, target, err)
+			warnPrewarm(reporter, "pre-warming marketplace %q (%s): %v; it will install on startup instead", name, shown, err)
 		}
 	}
 

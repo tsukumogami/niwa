@@ -9,6 +9,8 @@ import (
 	"net/http"
 	"os"
 	"time"
+
+	"github.com/tsukumogami/niwa/internal/shownurl"
 )
 
 // Repo represents a GitHub repository with metadata used for classification.
@@ -46,6 +48,9 @@ type APIClient struct {
 // DefaultAPIURL is GitHub's API base, used when nothing overrides it.
 const DefaultAPIURL = "https://api.github.com"
 
+// apiURLEnv is the variable that names another address than DefaultAPIURL.
+const apiURLEnv = "NIWA_GITHUB_API_URL"
+
 // NewAPIClient creates a new GitHub API client. If token is empty, requests
 // are unauthenticated (limited to public repos).
 //
@@ -55,7 +60,7 @@ const DefaultAPIURL = "https://api.github.com"
 // is supported for self-hosted endpoints the user trusts (PRD R17,
 // security model).
 func NewAPIClient(token string) *APIClient {
-	baseURL := os.Getenv("NIWA_GITHUB_API_URL")
+	baseURL := os.Getenv(apiURLEnv)
 	if baseURL == "" {
 		baseURL = DefaultAPIURL
 	}
@@ -76,7 +81,7 @@ func (c *APIClient) ListRepos(ctx context.Context, org string) ([]Repo, error) {
 		url := fmt.Sprintf("%s/orgs/%s/repos?per_page=100&page=%d", c.BaseURL, org, page)
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 		if err != nil {
-			return nil, fmt.Errorf("creating request: %w", err)
+			return nil, fmt.Errorf("creating request: %w", requestError(err))
 		}
 
 		if c.Token != "" {
@@ -86,12 +91,12 @@ func (c *APIClient) ListRepos(ctx context.Context, org string) ([]Repo, error) {
 
 		resp, err := c.HTTPClient.Do(req)
 		if err != nil {
-			return nil, fmt.Errorf("querying GitHub: %w", err)
+			return nil, fmt.Errorf("querying GitHub: %w", requestError(err))
 		}
 
 		if resp.StatusCode != http.StatusOK {
 			resp.Body.Close()
-			return nil, fmt.Errorf("GitHub API returned status %d for org %q", resp.StatusCode, org)
+			return nil, fmt.Errorf("GitHub API returned status %d for org %q", resp.StatusCode, shownurl.Source(org))
 		}
 
 		var repos []Repo
@@ -148,7 +153,7 @@ func (c *APIClient) GetRepo(ctx context.Context, owner, repo string) (*Repo, err
 	requestURL := fmt.Sprintf("%s/repos/%s/%s", c.BaseURL, owner, repo)
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, requestURL, nil)
 	if err != nil {
-		return nil, fmt.Errorf("creating request: %w", err)
+		return nil, fmt.Errorf("creating request: %w", requestError(err))
 	}
 	if c.Token != "" {
 		req.Header.Set("Authorization", "Bearer "+c.Token)
@@ -157,7 +162,7 @@ func (c *APIClient) GetRepo(ctx context.Context, owner, repo string) (*Repo, err
 
 	resp, err := c.HTTPClient.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("querying GitHub: %w", err)
+		return nil, fmt.Errorf("querying GitHub: %w", requestError(err))
 	}
 	defer resp.Body.Close()
 
@@ -165,7 +170,7 @@ func (c *APIClient) GetRepo(ctx context.Context, owner, repo string) (*Repo, err
 		return nil, &StatusError{
 			StatusCode: resp.StatusCode,
 			URL:        requestURL,
-			Message:    fmt.Sprintf("github: GetRepo returned %d for %s/%s", resp.StatusCode, owner, repo),
+			Message:    fmt.Sprintf("github: GetRepo returned %d for %s", resp.StatusCode, shownurl.Repo(owner, repo)),
 		}
 	}
 

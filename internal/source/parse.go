@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"strings"
 	"unicode"
+
+	"github.com/tsukumogami/niwa/internal/shownurl"
 )
 
 // Parse decodes a slug of the form `[host/]owner/repo[:subpath][@ref]`
@@ -22,13 +24,16 @@ import (
 // segment of the slug (which is otherwise an org name; GitHub orgs
 // cannot contain `.`). When omitted, Source.Host is left empty and
 // callers should treat it as the DefaultHost.
+//
+// An error quotes the slug as shownurl shows it, since a URL can be given in
+// its place.
 func Parse(slug string) (Source, error) {
 	if slug == "" {
 		return Source{}, fmt.Errorf("source slug is empty")
 	}
 	for _, r := range slug {
 		if unicode.IsSpace(r) {
-			return Source{}, fmt.Errorf("source slug %q contains whitespace", slug)
+			return Source{}, fmt.Errorf("source slug %q contains whitespace", shownurl.Source(slug))
 		}
 	}
 
@@ -37,7 +42,7 @@ func Parse(slug string) (Source, error) {
 	atIdx := strings.IndexByte(slug, '@')
 	colonIdx := strings.IndexByte(slug, ':')
 	if atIdx >= 0 && colonIdx >= 0 && atIdx < colonIdx {
-		return Source{}, fmt.Errorf("source slug %q has separator in wrong position (`@ref` must come after `:subpath`)", slug)
+		return Source{}, fmt.Errorf("source slug %q has separator in wrong position (`@ref` must come after `:subpath`)", shownurl.Source(slug))
 	}
 
 	// Split off ref via the rightmost-but-must-be-only `@`.
@@ -45,12 +50,12 @@ func Parse(slug string) (Source, error) {
 	var ref string
 	if i := strings.IndexByte(rest, '@'); i >= 0 {
 		if strings.Count(rest, "@") > 1 {
-			return Source{}, fmt.Errorf("source slug %q contains multiple `@` separators", slug)
+			return Source{}, fmt.Errorf("source slug %q contains multiple `@` separators", shownurl.Source(slug))
 		}
 		ref = rest[i+1:]
 		rest = rest[:i]
 		if ref == "" {
-			return Source{}, fmt.Errorf("source slug %q has empty ref after `@`", slug)
+			return Source{}, fmt.Errorf("source slug %q has empty ref after `@`", shownurl.Source(slug))
 		}
 	}
 
@@ -58,12 +63,12 @@ func Parse(slug string) (Source, error) {
 	var subpath string
 	if i := strings.IndexByte(rest, ':'); i >= 0 {
 		if strings.Count(rest, ":") > 1 {
-			return Source{}, fmt.Errorf("source slug %q contains multiple `:` separators", slug)
+			return Source{}, fmt.Errorf("source slug %q contains multiple `:` separators", shownurl.Source(slug))
 		}
 		subpath = rest[i+1:]
 		rest = rest[:i]
 		if subpath == "" {
-			return Source{}, fmt.Errorf("source slug %q has empty subpath after `:`", slug)
+			return Source{}, fmt.Errorf("source slug %q has empty subpath after `:`", shownurl.Source(slug))
 		}
 	}
 
@@ -71,12 +76,12 @@ func Parse(slug string) (Source, error) {
 	// ordering case where `@` or `:` somehow ended up in `rest`
 	// (shouldn't happen, but defensive).
 	if strings.ContainsAny(rest, "@:") {
-		return Source{}, fmt.Errorf("source slug %q has separator in wrong position", slug)
+		return Source{}, fmt.Errorf("source slug %q has separator in wrong position", shownurl.Source(slug))
 	}
 
 	parts := strings.Split(rest, "/")
 	if len(parts) < 2 {
-		return Source{}, fmt.Errorf("source slug %q must contain owner/repo", slug)
+		return Source{}, fmt.Errorf("source slug %q must contain owner/repo", shownurl.Source(slug))
 	}
 
 	var host string
@@ -84,16 +89,16 @@ func Parse(slug string) (Source, error) {
 		host = parts[0]
 		parts = parts[1:]
 	} else if len(parts) > 2 {
-		return Source{}, fmt.Errorf("source slug %q has unexpected path segments", slug)
+		return Source{}, fmt.Errorf("source slug %q has unexpected path segments", shownurl.Source(slug))
 	}
 
 	owner := parts[0]
 	repo := parts[1]
 	if owner == "" {
-		return Source{}, fmt.Errorf("source slug %q has empty owner", slug)
+		return Source{}, fmt.Errorf("source slug %q has empty owner", shownurl.Source(slug))
 	}
 	if repo == "" {
-		return Source{}, fmt.Errorf("source slug %q has empty repo", slug)
+		return Source{}, fmt.Errorf("source slug %q has empty repo", shownurl.Source(slug))
 	}
 
 	return Source{

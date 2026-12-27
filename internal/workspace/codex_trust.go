@@ -194,8 +194,7 @@ func CodexConfigPath(home string) (string, error) {
 		return filepath.Join(dir, "config.toml"), nil
 	}
 	if codexConfigHome.HomeOverrideRefused(os.Getenv) {
-		return "", fmt.Errorf("%s is set to %q, which isn't an absolute path, so niwa can't tell which Codex config a session reads",
-			codexHomeEnv, codexConfigHome.HomeOverride(os.Getenv))
+		return "", fmt.Errorf("%s is set to a path that isn't absolute, so niwa can't tell which Codex config a session reads", codexHomeEnv)
 	}
 	return "", fmt.Errorf("%s is unset and there is no home directory to resolve the Codex config under", codexHomeEnv)
 }

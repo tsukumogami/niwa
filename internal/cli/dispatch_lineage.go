@@ -8,7 +8,6 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"strconv"
 	"strings"
 	"syscall"
 
@@ -216,8 +215,8 @@ func (c callerSession) recordElsewhereReason() string {
 		return fmt.Sprintf("this runs in an agent session (%s is set) and niwa can't find the agent's session record root to check it against; %s",
 			c.recordName, callerWayOut)
 	}
-	return fmt.Sprintf("this runs in an agent session, and %s names %s, which isn't a session record directory under %s, so the session record there isn't read; %s",
-		c.recordName, strconv.Quote(c.RecordDir), c.RecordsRoot, callerWayOut)
+	return fmt.Sprintf("this runs in an agent session, and %s names no session record directory under %s, so the session record there isn't read; %s",
+		c.recordName, c.RecordsRoot, callerWayOut)
 }
 
 // callerWayOut is what every refusal for a caller that holds none says to

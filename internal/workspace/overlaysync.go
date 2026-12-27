@@ -8,8 +8,8 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/tsukumogami/niwa/internal/childoutput"
 	"github.com/tsukumogami/niwa/internal/config"
+	"github.com/tsukumogami/niwa/internal/shownurl"
 	"github.com/tsukumogami/niwa/internal/source"
 )
 
@@ -35,8 +35,7 @@ import (
 func EnsureOverlaySnapshot(ctx context.Context, urlSlug, dir string, fetcher FetchClient, reporter *Reporter) (wasFreshClone bool, rank int, err error) {
 	src, parseErr := parseOverlaySlug(urlSlug)
 	if parseErr != nil {
-		if _, shown := childoutput.HideURL(ctx, urlSlug); shown != urlSlug {
-			// parseErr quotes the URL too.
+		if shown := shownurl.Source(urlSlug); shown != urlSlug {
 			return true, 0, fmt.Errorf("overlay: %q names no repository", shown)
 		}
 		return true, 0, fmt.Errorf("overlay: parse %q: %w", urlSlug, parseErr)
@@ -113,13 +112,13 @@ func parseOverlaySlug(slug string) (source.Source, error) {
 	if strings.HasPrefix(slug, "git@") {
 		colon := strings.IndexByte(slug, ':')
 		if colon < 0 {
-			return source.Source{}, fmt.Errorf("malformed SSH URL %q", slug)
+			return source.Source{}, fmt.Errorf("malformed SSH URL %q", shownurl.Source(slug))
 		}
 		host := strings.TrimPrefix(slug[:colon], "git@")
 		ownerRepo := strings.TrimSuffix(slug[colon+1:], ".git")
 		parts := strings.SplitN(ownerRepo, "/", 2)
 		if len(parts) != 2 {
-			return source.Source{}, fmt.Errorf("malformed SSH path %q", ownerRepo)
+			return source.Source{}, fmt.Errorf("malformed SSH path %q", shownurl.Source(ownerRepo))
 		}
 		s := source.Source{Owner: parts[0], Repo: parts[1]}
 		if host != "github.com" {
@@ -140,7 +139,7 @@ func parseOverlaySlug(slug string) (source.Source, error) {
 	withoutScheme = strings.TrimSuffix(withoutScheme, ".git")
 	parts := strings.SplitN(withoutScheme, "/", 3)
 	if len(parts) < 3 {
-		return source.Source{}, fmt.Errorf("URL %q missing owner/repo", slug)
+		return source.Source{}, fmt.Errorf("URL %q missing owner/repo", shownurl.Source(slug))
 	}
 	host, owner, repo := parts[0], parts[1], parts[2]
 	s := source.Source{Owner: owner, Repo: repo}
