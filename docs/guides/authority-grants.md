@@ -1195,10 +1195,10 @@ What each placement may do:
   there.
 
   `niwa stop` and `niwa cleanup` need no key and aren't names it takes. A use of
-  either with no terminal and no sign of an agent is recorded in
-  `~/.niwa/unattended.log` as well, with the program that asked. Every line in
-  that log says what was asked, not what was done: the command's other checks
-  come after it and may still refuse.
+  either that niwa accepts with no terminal and no sign of an agent is recorded
+  in `~/.niwa/unattended.log` as well, with the program that asked. Every line
+  in that log says what was asked, not what was done: checks that come after it
+  may still refuse the command.
 - An unidentified agent acts on nothing and is refused with
   `unbound-session`. That covers an interactive chat at the workspace root
   and a Codex worker after a resume, and, outside the commands that place

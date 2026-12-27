@@ -729,9 +729,9 @@ whoever asks, an app included. At a terminal, `--confirm` is refused with
 `caller-unplaced` when niwa couldn't read a process above the caller and there
 is something to confirm.
 
-A `stop` or `cleanup` that niwa accepts from such a caller with no terminal
-adds one line to `~/.niwa/unattended.log`: the time, the command, the
-instance, and what niwa saw, such as
+A `stop` or `cleanup` that niwa accepts from a caller with no terminal and no
+sign of an agent adds one line to `~/.niwa/unattended.log`: the time, the
+command, the instance, and what niwa saw, such as
 
 ```text
 no controlling terminal, no agent detected; asked by bunki
