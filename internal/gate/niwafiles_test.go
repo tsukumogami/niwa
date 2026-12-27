@@ -75,6 +75,7 @@ var otherFiles = []string{
 	"planted.jsonl",
 	"plugin.json",
 	"pr.json",
+	"prepared.json",
 	"sdkman-init.sh",
 	"session-message-acceptance.md",
 	"settings.json",
