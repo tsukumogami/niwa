@@ -3290,8 +3290,8 @@ Anything niwa can't be sure of is the second kind. That includes:
 - the key's name anywhere else in those files, even where niwa itself reads no
   value: a `vars` table, a per-repo or instance table, a personal block for
   another workspace, a misspelled table, an env file, or the host-local tables.
-  The reason names the kind of file, and the line in a config file, never what
-  stands there;
+  The reason names the kind of file, and the line in a config file when niwa can
+  tell it, never what stands there;
 - a configuration that changed while niwa looked at it, as `niwa apply` changes
   it. The next removal asks again;
 - a workspace niwa's `config.toml` has no entry for. `niwa init` adds one when it
@@ -3316,10 +3316,14 @@ Anything niwa can't be sure of is the second kind. That includes:
 
 Some places name a key and give it no value, so they don't count: a comment, an
 empty entry, a description in a `required`, `recommended` or `optional` table,
-the `promote` list of `[claude.env]`, and the `secrets`, `optional_secrets` and
-`command` of the removal and `[session.answers]` tables. A description has to
+the `promote` list of `[claude.env]`, the `secrets`, `optional_secrets` and
+`command` of the removal and `[session.answers]` tables, and the command rules of
+the workspace config's and the overlay's `[gate.commands]`: its `deny`, `ask` and
+`role_liftable` lists and the keys of its `authority` table. A description has to
 read like one: a single word or a `vault://` reference there may be a value in
-the wrong table, and counts.
+the wrong table, and counts. A command rule has to have the shape the gate
+reads, and rules in the personal config or in niwa's own, which the gate doesn't
+read, count.
 
 niwa reads the files before it asks a vault and again after, and a change is
 another text in one of them, or one that came or went. What niwa writes beside
