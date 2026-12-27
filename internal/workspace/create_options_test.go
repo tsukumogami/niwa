@@ -1,0 +1,408 @@
+package workspace
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io/fs"
+	"maps"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/tsukumogami/niwa/internal/childoutput"
+	"github.com/tsukumogami/niwa/internal/secret"
+)
+
+// The pending marker is written once before anything else of the instance and
+// once more when the instance is ready.
+func TestCreateWith_PendingMarker(t *testing.T) {
+	f := newTrustFixture(t)
+	if err := os.RemoveAll(f.instanceRoot); err != nil {
+		t.Fatal(err)
+	}
+	var seen []string
+	_, err := createAfresh(t, f, CreateOptions{PendingMarker: func(root string) error {
+		st, err := LoadState(root)
+		if err != nil {
+			return err
+		}
+		if seen = append(seen, st.Lifecycle); len(seen) == 1 {
+			assertNoFile(t, filepath.Join(root, ".claude"))
+		}
+		return nil
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(seen) != 2 || seen[0] != LifecycleProvisioning || seen[1] != LifecycleReady {
+		t.Errorf("the marker was written with the instance %v, want provisioning and then ready", seen)
+	}
+}
+
+// A create whose pending marker can't be written fails and leaves no folder.
+func TestCreateWith_PendingMarkerFails(t *testing.T) {
+	f := newTrustFixture(t)
+	if err := os.RemoveAll(f.instanceRoot); err != nil {
+		t.Fatal(err)
+	}
+	full := errors.New("no space")
+	_, err := createAfresh(t, f, CreateOptions{PendingMarker: func(string) error { return full }})
+	if !errors.Is(err, full) {
+		t.Errorf("the create gave %v", err)
+	}
+	if _, err := os.Lstat(f.instanceRoot); !os.IsNotExist(err) {
+		t.Errorf("looking for the folder gave %v", err)
+	}
+}
+
+// createAfresh creates the fixture's instance with whatever is at its path now.
+// The fixture's own create makes the folder first.
+func createAfresh(t *testing.T, f *trustFixture, opts CreateOptions) (CreateOutcome, error) {
+	t.Helper()
+	f.applier.cloneRepo = func(_ context.Context, _, dir, _ string, _ *Reporter) (bool, error) {
+		return true, os.MkdirAll(filepath.Join(dir, ".git"), 0o755)
+	}
+	f.freshOutput()
+	return f.applier.CreateWith(context.Background(), f.writeConfig(t, trustOn), f.niwaDir, f.workspaceRoot, "posture-ws", opts)
+}
+
+// A create whose folder can't be removed names it, and says why it failed. One
+// where it can be removed doesn't.
+func TestCreateWith_NamesWhatItLeft(t *testing.T) {
+	for _, left := range []bool{true, false} {
+		t.Run(fmt.Sprintf("left %v", left), func(t *testing.T) {
+			f := newTrustFixture(t)
+			if err := os.RemoveAll(f.instanceRoot); err != nil {
+				t.Fatal(err)
+			}
+			calls := 0
+			_, err := createAfresh(t, f, CreateOptions{RemoveOnFailure: true, PendingMarker: func(root string) error {
+				if calls++; calls == 1 {
+					return nil
+				}
+				if left {
+					closed := filepath.Join(root, "closed")
+					if err := errors.Join(os.MkdirAll(filepath.Join(closed, "inside"), 0o700), os.Chmod(closed, 0o500)); err != nil {
+						return err
+					}
+					t.Cleanup(func() { _ = os.Chmod(closed, 0o700) })
+				}
+				return context.Canceled
+			}})
+			var over *LeftoverError
+			if !errors.Is(err, context.Canceled) || errors.As(err, &over) != left {
+				t.Fatalf("the create gave %v", err)
+			}
+			if over != nil && over.Path != f.instanceRoot {
+				t.Errorf("it names %s, want %s", over.Path, f.instanceRoot)
+			}
+			if _, err := os.Lstat(f.instanceRoot); os.IsNotExist(err) == left {
+				t.Errorf("looking for the folder gave %v", err)
+			}
+		})
+	}
+}
+
+// With RemoveOnFailure neither a failed state save nor a failed delivery
+// outside the instance leaves a folder or a Claude Code trust entry.
+// Without it a failed delivery leaves the folder, as it always has.
+func TestCreateWith_RemoveOnFailure(t *testing.T) {
+	// The delivery is niwa's own plugin, whose place in the instance is taken.
+	taken := func(root string) error {
+		return os.WriteFile(niwaPluginContentRoot(root), []byte("a file\n"), 0o644)
+	}
+	for name, marker := range map[string]func(string) error{"state save": nil, "delivery": taken} {
+		for _, remove := range []bool{true, false} {
+			t.Run(name, func(t *testing.T) {
+				f := newTrustFixture(t)
+				if err := os.RemoveAll(f.instanceRoot); err != nil {
+					t.Fatal(err)
+				}
+				if marker == nil {
+					f.applier.saveState = func(string, *InstanceState) error { return errors.New("injected save failure") }
+				}
+				_, err := createAfresh(t, f, CreateOptions{PendingMarker: marker, RemoveOnFailure: remove})
+				if err == nil || (marker != nil) != strings.Contains(err.Error(), "niwa plugin") {
+					t.Fatalf("the create gave %v", err)
+				}
+				_, dirErr := os.Lstat(f.instanceRoot)
+				// Every create removes a folder it made when the state save
+				// fails; a failed delivery leaves it without the option.
+				if gone := os.IsNotExist(dirErr); gone != (remove || marker == nil) {
+					t.Errorf("RemoveOnFailure %v: the folder is gone: %v", remove, gone)
+				}
+				if _, statErr := os.Stat(f.claudeJSON); statErr == nil && remove {
+					if text := string(mustRead(t, f.claudeJSON)); strings.Contains(text, f.instanceRoot) {
+						t.Errorf("a trust entry is left:\n%s", text)
+					}
+				}
+			})
+		}
+	}
+}
+
+// A create that removes what fails takes nothing it didn't make: whatever is at
+// the instance's path, before the create starts or only once it has looked,
+// stays as it was, and the error names it and says what it is. The same create
+// with nothing there fails later and leaves no folder, and one that doesn't fail
+// succeeds.
+func TestCreateWith_RemoveOnFailureKeepsWhatWasThere(t *testing.T) {
+	folder := func(path string) error {
+		if err := os.MkdirAll(filepath.Join(path, StateDir), 0o755); err != nil {
+			return err
+		}
+		return os.WriteFile(filepath.Join(path, StateDir, StateFile), []byte("theirs\n"), 0o644)
+	}
+	for _, c := range []struct {
+		name, found string
+		put         func(path string) error
+	}{
+		{"a folder", "a folder", folder},
+		{"an empty one", "a folder", func(path string) error { return os.Mkdir(path, 0o755) }},
+		{"a file", "a file", func(path string) error { return os.WriteFile(path, []byte("theirs\n"), 0o644) }},
+		{"a link to a folder", "a link", func(path string) error { return os.Symlink(".niwa", path) }},
+		{"a dangling link", "a link", func(path string) error { return os.Symlink("nowhere", path) }},
+		{"nothing", "", func(string) error { return nil }},
+	} {
+		for _, late := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s, late %v", c.name, late), func(t *testing.T) {
+				f := newTrustFixture(t)
+				f.applier.saveState = func(string, *InstanceState) error { return errors.New("injected save failure") }
+				if err := os.RemoveAll(f.instanceRoot); err != nil {
+					t.Fatal(err)
+				}
+				var before map[string]string
+				put := func() {
+					if err := c.put(f.instanceRoot); err != nil {
+						t.Fatal(err)
+					}
+					before = everythingAt(t, f.instanceRoot)
+				}
+				if late {
+					orig := createStepHook
+					t.Cleanup(func() { createStepHook = orig })
+					createStepHook = func(step string) error {
+						if step == createStepLooked {
+							put()
+						}
+						return nil
+					}
+				} else {
+					put()
+				}
+				opts := CreateOptions{RemoveOnFailure: true}
+				_, err := createAfresh(t, f, opts)
+				after := everythingAt(t, f.instanceRoot)
+				if !maps.Equal(before, after) {
+					t.Errorf("the path held %v and holds %v", before, after)
+				}
+				if c.found != "" {
+					if err == nil || !strings.Contains(err.Error(), c.found+" is already at "+f.instanceRoot) {
+						t.Errorf("the create gave %v, want a refusal that found %s at %s", err, c.found, f.instanceRoot)
+					}
+					return
+				}
+				if err == nil || !strings.Contains(err.Error(), "injected save failure") {
+					t.Errorf("a create of its own folder gave %v", err)
+				}
+				f.applier.saveState = nil
+				if _, err := createAfresh(t, f, opts); err != nil {
+					t.Errorf("a create that doesn't fail gave %v", err)
+				}
+			})
+		}
+	}
+}
+
+// everythingAt is each path at and below root with its kind, time and bytes,
+// empty when nothing is there.
+func everythingAt(t *testing.T, root string) map[string]string {
+	t.Helper()
+	held := map[string]string{}
+	if _, err := os.Lstat(root); os.IsNotExist(err) {
+		return held
+	}
+	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		fi, err := d.Info()
+		if err != nil {
+			return err
+		}
+		held[path] = fmt.Sprint(fi.Mode(), fi.ModTime())
+		if fi.Mode().IsRegular() {
+			held[path] += string(mustRead(t, path))
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return held
+}
+
+// A create killed with everything written has recorded each file a finished one
+// records, and is still being made. A file changed after its record keeps the
+// hash niwa wrote it with. Without the option the killed create records nothing.
+func TestCreateWith_RecordAsWritten(t *testing.T) {
+	for _, record := range []bool{true, false} {
+		t.Run(fmt.Sprint(record), func(t *testing.T) {
+			f := newTrustFixture(t)
+			opts := CreateOptions{RecordAsWritten: record}
+			fresh := func() {
+				if err := os.RemoveAll(f.instanceRoot); err != nil {
+					t.Fatal(err)
+				}
+			}
+			fresh()
+			if _, err := createAfresh(t, f, opts); err != nil {
+				t.Fatal(err)
+			}
+			finished, err := LoadState(f.instanceRoot)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(finished.ManagedFiles) == 0 {
+				t.Fatal("the finished create recorded no file")
+			}
+
+			fresh()
+			orig := createStepHook
+			t.Cleanup(func() { createStepHook = orig })
+			edited, was := "", ""
+			createStepHook = func(step string) error {
+				switch step {
+				case createStepRecorded:
+					st, err := LoadState(f.instanceRoot)
+					if err != nil {
+						return err
+					}
+					if edited == "" && len(st.ManagedFiles) > 0 {
+						edited, was = st.ManagedFiles[0].Path, st.ManagedFiles[0].ContentHash
+						return os.WriteFile(edited, []byte("somebody's\n"), 0o644)
+					}
+				case createStepBeforeReady:
+					return errSimulatedKill
+				}
+				return nil
+			}
+			if _, err := createAfresh(t, f, opts); !errors.Is(err, errSimulatedKill) {
+				t.Fatalf("the create gave %v", err)
+			}
+			killed, err := LoadState(f.instanceRoot)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if killed.EffectiveLifecycle() != LifecycleProvisioning {
+				t.Errorf("the lifecycle is %q", killed.EffectiveLifecycle())
+			}
+			if !record {
+				if len(killed.ManagedFiles) != 0 {
+					t.Errorf("recorded without the option: %v", killed.ManagedFiles)
+				}
+				return
+			}
+			has := map[string]string{}
+			for _, mf := range killed.ManagedFiles {
+				has[mf.Path] = mf.ContentHash
+			}
+			for _, mf := range finished.ManagedFiles {
+				if mf.Provisioned {
+					// Recorded by the walk at the end of a create, not as written.
+					continue
+				}
+				hash, ok := has[mf.Path]
+				if !ok {
+					t.Errorf("%s isn't recorded", mf.Path)
+					continue
+				}
+				if now, err := HashFile(mf.Path); err != nil || (now == hash) != (mf.Path != edited) {
+					t.Errorf("%s: recorded %s, holds %s, %v", mf.Path, hash, now, err)
+				}
+			}
+			if edited == "" || has[edited] != was {
+				t.Errorf("the edited file %q is recorded as %q, was %q", edited, has[edited], was)
+			}
+		})
+	}
+}
+
+// A setup script that fails under Apart is a warning and a failure whose
+// output is in neither; without the mark its output is printed as always.
+func TestRunSetupScripts_OutputApart(t *testing.T) {
+	repo := t.TempDir()
+	dir := filepath.Join(repo, "scripts", "setup")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "01-run.sh"), []byte("#!/bin/sh\necho planted-output a-registered-secret\nexit 3\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	red := secret.NewRedactor()
+	red.Register([]byte("a-registered-secret"))
+	r := NewCollectingReporter()
+	res := runSetupScripts(childoutput.Apart(context.Background()), repo, "scripts/setup", r, red)
+	if len(res.Scripts) != 1 || res.Scripts[0].Error == nil {
+		t.Fatalf("scripts = %+v, want one that failed", res.Scripts)
+	}
+	r.DeferWarn("setup script failed: %v", res.Scripts[0].Error)
+	kept := r.Collected()
+	if len(kept.Warnings) != 1 || strings.Contains(kept.Warnings[0], "planted-output") {
+		t.Errorf("warnings = %q", kept.Warnings)
+	}
+	if len(kept.Failures) != 1 {
+		t.Fatalf("failures = %v, want one", kept.Failures)
+	}
+	if f := kept.Failures[0]; f.Program != "scripts/setup/01-run.sh" || f.ExitStatus != 3 || !strings.Contains(f.Output(), "planted-output") {
+		t.Errorf("failure = %v with output %q", f, f.Output())
+	} else if strings.Contains(f.Output(), "a-registered-secret") {
+		t.Errorf("the output holds the secret: %q", f.Output())
+	}
+
+	out := &syncBuffer{}
+	res = RunSetupScripts(repo, "scripts/setup", NewReporterWithTTY(out, false), red)
+	if !strings.Contains(out.String(), "planted-output ***") {
+		t.Errorf("without the mark the script's output isn't printed:\n%s", out.String())
+	}
+	if len(res.Scripts) != 1 || res.Scripts[0].Error == nil || res.Scripts[0].Error.Error() != "exit status 3" {
+		t.Errorf("without the mark: %+v, want exit status 3", res.Scripts)
+	}
+}
+
+// What git says about a clone it couldn't make is in the message of a marked
+// run's error nowhere, and still decides whether niwa tries again.
+func TestCloneWith_OutputApart(t *testing.T) {
+	missing := filepath.Join(t.TempDir(), "planted-name")
+	red := secret.NewRedactor()
+	red.Register([]byte("planted-name"))
+	ctx := secret.WithRedactor(context.Background(), red)
+	clone := func(ctx context.Context) error {
+		_, err := (&Cloner{}).CloneWith(ctx, "file://"+missing, filepath.Join(t.TempDir(), "x"), CloneOptions{}, NewCollectingReporter())
+		return err
+	}
+	today := clone(ctx)
+	apart := clone(childoutput.Apart(ctx))
+	if today == nil || apart == nil {
+		t.Fatalf("clones of nothing: %v, %v", today, apart)
+	}
+	if !strings.Contains(today.Error(), "fatal:") || strings.Contains(apart.Error(), "fatal:") {
+		t.Errorf("messages: today %q, apart %q", today, apart)
+	}
+	var f *childoutput.Failure
+	if !errors.As(apart, &f) || !strings.Contains(f.Output(), "fatal:") || f.ExitStatus != 128 {
+		t.Errorf("the failure is %v", f)
+	} else if strings.Contains(f.Output(), "planted-name") {
+		t.Errorf("the output holds the secret: %q", f.Output())
+	}
+	if isPermanentCloneError(today) != isPermanentCloneError(apart) || !isPermanentCloneError(apart) {
+		t.Errorf("permanent: today %v, apart %v, want both", isPermanentCloneError(today), isPermanentCloneError(apart))
+	}
+	r1, _ := classifyCloneFailure(today)
+	r2, _ := classifyCloneFailure(apart)
+	if r1 != r2 {
+		t.Errorf("reasons: today %q, apart %q", r1, r2)
+	}
+}

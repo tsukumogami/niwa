@@ -16,6 +16,7 @@ import (
 	"strings"
 
 	"github.com/tsukumogami/niwa/internal/agentplan"
+	"github.com/tsukumogami/niwa/internal/childoutput"
 	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/envformat"
 	"github.com/tsukumogami/niwa/internal/gitexclude"
@@ -2040,7 +2041,7 @@ func (e *EnvMaterializer) Materialize(ctx *MaterializeContext) ([]string, error)
 			return nil, fmt.Errorf("repo %s: custom secret-output target requires a git repository to guarantee git invisibility, but %s is not a git repository", ctx.RepoName, ctx.RepoDir)
 		}
 		if err := gitexclude.EnsureRepoExclude(ctx.RepoDir, customPatterns...); err != nil {
-			return nil, fmt.Errorf("repo %s: recording git exclude coverage for custom secret-output targets: %w", ctx.RepoName, err)
+			return nil, fmt.Errorf("repo %s: recording git exclude coverage for custom secret-output targets: %w", ctx.RepoName, childoutput.For(ctx.Context, err))
 		}
 	}
 

@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/tsukumogami/niwa/internal/childoutput"
 	"github.com/tsukumogami/niwa/internal/config"
 )
 
@@ -392,10 +393,13 @@ func managedGit(ctx context.Context, dir string, args ...string) (string, error)
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()
 	if err != nil {
+		today := fmt.Errorf("git %s: %w", verb, err)
 		if msg := strings.TrimSpace(stderr.String()); msg != "" {
-			return "", fmt.Errorf("git %s: %w: %s", verb, err, msg)
+			today = fmt.Errorf("git %s: %w: %s", verb, err, msg)
 		}
-		return "", fmt.Errorf("git %s: %w", verb, err)
+		return "", childoutput.Error(ctx, childoutput.Child{
+			Step: childoutput.StepPlugins, Program: "git", Err: err, Output: cleanLines(stderr.String()),
+		}, today)
 	}
 	return string(out), nil
 }

@@ -473,7 +473,7 @@ func (m *RootSettingsMaterializer) Materialize(ctx *MaterializeContext) ([]strin
 	if err != nil {
 		return nil, fmt.Errorf("building workspace root settings: %w", err)
 	}
-	emitReports(nil, reports)
+	emitReports(ctx.Stderr, reports)
 	ctx.PrewarmDeclared = prewarmDeclarations(doc, instanceRoot)
 
 	// The document lands as a plan entry: the executor owns the directory, the

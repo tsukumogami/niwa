@@ -656,7 +656,7 @@ func materializeAndSwap(ctx context.Context, configDir string, src source.Source
 		}
 	}
 
-	if err := SwapSnapshotAtomic(configDir, staging); err != nil {
+	if err := SwapSnapshotAtomic(configDir, staging, reporter); err != nil {
 		_ = safeRemoveAll(staging)
 		return rank, fmt.Errorf("EnsureConfigSnapshot: %w", err)
 	}

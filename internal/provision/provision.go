@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/tsukumogami/niwa/internal/childoutput"
 	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/fallbacknotice"
 	"github.com/tsukumogami/niwa/internal/github"
@@ -43,6 +44,12 @@ type Options struct {
 	MirrorLockWait time.Duration
 	// Output takes the applier's progress and warnings.
 	Output io.Writer
+	// Collect keeps the run's warnings in the result instead: nothing is
+	// written anywhere, Output is not used, and what a failed child process
+	// printed is in no message, only in its failure.
+	Collect bool
+	// Create changes what the create does (workspace.CreateOptions).
+	Create workspace.CreateOptions
 }
 
 // Result carries the outcome of an instance provision. On success it
@@ -89,11 +96,26 @@ type Result struct {
 	// Create failure, have already been printed on stderr, and the hook puts
 	// them into the injected context after the mirror notices.
 	BorrowNotices []string
+
+	// Warnings and StepFailures are what a run with Collect kept. They come
+	// back on success and on a failure.
+	Warnings     []string
+	StepFailures []*childoutput.Failure
 }
 
 // Instance creates an instance for a session, with no person attached: the
 // SessionStart hook, dispatch, watch and resume come through it.
-func Instance(ctx context.Context, opts Options) (Result, error) {
+func Instance(ctx context.Context, opts Options) (res Result, failed error) {
+	reporter := workspace.NewReporter(opts.Output)
+	if opts.Collect {
+		ctx = childoutput.Apart(ctx)
+		reporter = workspace.NewCollectingReporter()
+		opts.Output = reporter.Writer()
+		defer func() {
+			kept := reporter.Collected()
+			res.Warnings, res.StepFailures = kept.Warnings, kept.Failures
+		}()
+	}
 	configPath, configDir, err := config.DiscoverTo(opts.Output, opts.Dir)
 	if err != nil {
 		return Result{}, fmt.Errorf("discovering workspace config from %q: %w", opts.Dir, err)
@@ -109,7 +131,10 @@ func Instance(ctx context.Context, opts Options) (Result, error) {
 		return Result{}, err
 	}
 
-	applier := newApplier(gh, opts.Output)
+	applier := newApplier(gh, reporter)
+	if opts.Collect {
+		applier.Stderr = opts.Output
+	}
 	ConfigureDeveloperHome(applier)
 	applier.ReviewInstance = opts.Review
 	// Collected rather than rendered: this path has no terminal. The caller
@@ -149,6 +174,11 @@ func Instance(ctx context.Context, opts Options) (Result, error) {
 	applier.ClaimedInstance = claimed
 
 	ConfigurePluginInstall(applier, false)
+	if opts.Collect {
+		applier.PrewarmDeclaredPlugins = func(instanceRoot string, r *workspace.Reporter, skip bool) {
+			PrewarmDeclaredPluginsWith(ctx, instanceRoot, r, skip)
+		}
+	}
 	// cloneWorkers comes from `niwa dispatch --parallel`; the hook, watch, and
 	// reap callers pass 0 (auto). It wins over clone_workers when > 0.
 	applier.CloneWorkers = opts.CloneWorkers
@@ -200,7 +230,7 @@ func Instance(ctx context.Context, opts Options) (Result, error) {
 			}
 		}
 	}
-	instancePath, err := applier.Create(ctx, cfg, configDir, opts.WorkspaceRoot, name)
+	created, err := applier.CreateWith(ctx, cfg, configDir, opts.WorkspaceRoot, name, opts.Create)
 	if err != nil {
 		// The keys collected before the failure travel with it. A strict
 		// refusal is the one failure whose explanation is the report, and the
@@ -208,7 +238,7 @@ func Instance(ctx context.Context, opts Options) (Result, error) {
 		return Result{Keys: keys.Report(), Notices: notices, Mirrors: mirrors, BorrowNotices: borrowNotices}, err
 	}
 
-	return Result{Name: name, Path: instancePath, Keys: keys.Report(), Notices: notices, Mirrors: mirrors, BorrowNotices: borrowNotices}, nil
+	return Result{Name: name, Path: created.InstanceRoot, Keys: keys.Report(), Notices: notices, Mirrors: mirrors, BorrowNotices: borrowNotices}, nil
 }
 
 // newApplier builds the Applier for provisioning an instance with no person
@@ -217,8 +247,8 @@ func Instance(ctx context.Context, opts Options) (Result, error) {
 // regardless of what the descriptors look like. A hook's stdin is a protocol
 // stream, and a dispatched worker may inherit a terminal it must not block on,
 // so a setup script there must never be invited to prompt.
-func newApplier(gh github.Client, out io.Writer) *workspace.Applier {
+func newApplier(gh github.Client, reporter *workspace.Reporter) *workspace.Applier {
 	applier := workspace.NewApplier(gh)
-	applier.Reporter = workspace.NewReporter(out)
+	applier.Reporter = reporter
 	return applier
 }
