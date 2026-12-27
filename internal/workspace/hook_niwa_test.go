@@ -38,7 +38,7 @@ func newHookNiwaHarness(t *testing.T) *setupVerdictHarness {
 	h.applier.Harness = &HarnessSupport{WorktreeHooks: true}
 	h.applier.prunePluginRecords = nil
 	h.applier.reconcileMarketplaces = nil
-	h.applier.headSHA = func(string) (string, error) { return "abc123", nil }
+	h.applier.headSHA = func(context.Context, string) (string, error) { return "abc123", nil }
 	return h
 }
 
@@ -412,7 +412,7 @@ func TestHookNiwa_AnOrdinaryInstanceNeverLooks(t *testing.T) {
 		t.Fatalf("with no store: %s", bare.errs)
 	}
 	leftover := func(root, name string, created time.Time) error {
-		_, err := WriteHookNiwa(root, name, "/opt/niwa", created)
+		_, err := writeHookNiwa(root, name, "/opt/niwa", created)
 		return err
 	}
 	for _, c := range []struct {
@@ -476,7 +476,7 @@ var hookNiwaDamage = []struct {
 		return os.Chmod(filepath.Join(dir, hookNiwaPreparedName), 0o644)
 	}},
 	{"another instance's folder", " was made for another instance of the same name", func(root, dir string) error {
-		_, err := WriteHookNiwa(root, filepath.Base(dir), "/opt/niwa", time.Now().Add(-time.Hour))
+		_, err := writeHookNiwa(root, filepath.Base(dir), "/opt/niwa", time.Now().Add(-time.Hour))
 		return err
 	}},
 	{"a link in its place", " is a symbolic link", func(root, dir string) error {
@@ -573,7 +573,7 @@ func TestDestroyInstance_HookNiwa(t *testing.T) {
 			if err := MarkProvisioning(root, now, prepared); err != nil {
 				t.Fatal(err)
 			}
-			if _, err := WriteHookNiwa(h.workspaceRoot, h.instanceName, "/opt/niwa", now); err != nil {
+			if _, err := writeHookNiwa(h.workspaceRoot, h.instanceName, "/opt/niwa", now); err != nil {
 				t.Fatal(err)
 			}
 			return root
@@ -737,6 +737,51 @@ func TestLeftoverError_FolderLinkAndBoth(t *testing.T) {
 	}
 }
 
+// Why a failed create's folder has to stay is asked only once a setup script
+// may have run. A folder that stays keeps its link, and both are named.
+func TestCreateWith_KeepOnFailure(t *testing.T) {
+	for at, scripts := range map[int]bool{1: false, 2: true} {
+		t.Run(fmt.Sprintf("pending marker %d", at), func(t *testing.T) {
+			h := newHookNiwaHarness(t)
+			root := filepath.Join(h.workspaceRoot, h.instanceName)
+			clone := h.applier.cloneRepo
+			h.applier.cloneRepo = func(ctx context.Context, url, dir, branch string, r *Reporter) (bool, error) {
+				cloned, err := clone(ctx, url, dir, branch, r)
+				writeSetupScript(t, dir, "01-setup.sh", "#!/bin/sh\n")
+				return cloned, err
+			}
+			var asked []string
+			calls := 0
+			_, err := h.applier.CreateWith(context.Background(), h.cfg, h.niwaDir, h.workspaceRoot, h.instanceName, CreateOptions{
+				NiwaPath: "/opt/niwa", RemoveOnFailure: true,
+				KeepOnFailure: func(instanceRoot string) string {
+					asked = append(asked, instanceRoot)
+					return "it holds work"
+				},
+				PendingMarker: func(string) error {
+					if calls++; calls == at {
+						return errCreateBoom
+					}
+					return nil
+				},
+			})
+			if !errors.Is(err, errCreateBoom) {
+				t.Fatalf("the create gave %v", err)
+			}
+			_, statErr := os.Stat(root)
+			linked := !noHookNiwaDir(hookNiwaDir(h.workspaceRoot, h.instanceName))
+			if (len(asked) == 1 && asked[0] == root) != scripts || (statErr == nil) != scripts || linked != scripts {
+				t.Errorf("asked about %q, the folder's error is %v and the link is there: %v, want all %v", asked, statErr, linked, scripts)
+			}
+			for _, named := range []string{"kept the folder " + root + " it had made: it holds work", "kept the link " + HookNiwaLink(h.workspaceRoot, h.instanceName)} {
+				if strings.Contains(err.Error(), named) != scripts {
+					t.Errorf("the error says %q: %v, want %v: %v", named, !scripts, scripts, err)
+				}
+			}
+		})
+	}
+}
+
 // Something niwa kept on purpose has the reason in place of a removal's error.
 func TestLeftoverError_Kept(t *testing.T) {
 	boom := errors.New("boom")
@@ -756,15 +801,15 @@ func TestWriteHookNiwa_Refuses(t *testing.T) {
 	if err := errors.Join(os.MkdirAll(LaunchDir(root), 0o700), os.Symlink(elsewhere, filepath.Join(LaunchDir(root), hookNiwaDirName))); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := WriteHookNiwa(root, "ws+a", "/opt/niwa", time.Now()); !errors.Is(err, ErrLaunchStoreRefused) {
-		t.Errorf("WriteHookNiwa through a link = %v, want a refusal", err)
+	if _, err := writeHookNiwa(root, "ws+a", "/opt/niwa", time.Now()); !errors.Is(err, ErrLaunchStoreRefused) {
+		t.Errorf("writeHookNiwa through a link = %v, want a refusal", err)
 	}
 	if entries, _ := os.ReadDir(elsewhere); len(entries) != 0 {
 		t.Errorf("something was written through the link: %v", entries)
 	}
 	for _, name := range []string{"", ".", "..", "../elsewhere", "a/b"} {
-		if _, err := WriteHookNiwa(t.TempDir(), name, "/opt/niwa", time.Now()); err == nil {
-			t.Errorf("WriteHookNiwa took the name %q", name)
+		if _, err := writeHookNiwa(t.TempDir(), name, "/opt/niwa", time.Now()); err == nil {
+			t.Errorf("writeHookNiwa took the name %q", name)
 		}
 	}
 }

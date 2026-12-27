@@ -1,5 +1,7 @@
-// Package childproc makes the commands that the library's calls reach, so that
-// one test can see each child process a call starts and the context it got.
+// Package childproc makes commands so that a test can see each one made here and
+// the context it got. PrepareInstance is meant to start its children through it.
+// The places that start one some other way are listed in the root package's
+// source_test.go, each with why the call doesn't get there.
 package childproc
 
 import (

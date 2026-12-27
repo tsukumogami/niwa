@@ -46,11 +46,11 @@ func hookNiwaSubs(instanceName string) ([]string, error) {
 	return []string{hookNiwaDirName, filepath.Join(hookNiwaDirName, instanceName)}, nil
 }
 
-// WriteHookNiwa makes the hook-niwa folder of the instance created at created,
+// writeHookNiwa makes the hook-niwa folder of the instance created at created,
 // with a link to niwaPath, and returns the link's path. Each entry is replaced
 // by a rename. The record goes last: until it's there, nothing says which
 // instance the folder is for.
-func WriteHookNiwa(workspaceRoot, instanceName, niwaPath string, created time.Time) (string, error) {
+func writeHookNiwa(workspaceRoot, instanceName, niwaPath string, created time.Time) (string, error) {
 	subs, err := hookNiwaSubs(instanceName)
 	if err != nil {
 		return "", err
@@ -82,12 +82,12 @@ func hookNiwaPlace(instanceRoot string) (root, name string) {
 	return filepath.Dir(path), filepath.Base(path)
 }
 
-// PreparedHookNiwa returns the link the hooks of the instance at instanceRoot
+// preparedHookNiwa returns the link the hooks of the instance at instanceRoot
 // run niwa by, when its state says a program prepared it with a niwa of its own
 // (InstanceState.HookNiwa), and "" when it doesn't or can't be read: the launch
 // store isn't looked at then. An error means the instance has no folder of its
 // own that niwa can use.
-func PreparedHookNiwa(instanceRoot string) (string, error) {
+func preparedHookNiwa(instanceRoot string) (string, error) {
 	state, err := LoadState(instanceRoot)
 	if err != nil || !state.HookNiwa {
 		// A state that can't be read is the caller's own error to give.
@@ -124,11 +124,11 @@ func PreparedHookNiwa(instanceRoot string) (string, error) {
 	return HookNiwaLink(root, name), nil
 }
 
-// hookNiwaToKeep is PreparedHookNiwa for a command that writes an instance's
+// hookNiwaToKeep is preparedHookNiwa for a command that writes an instance's
 // hooks again. Its error stops that before anything is written, since the hooks
 // would name another niwa, and says what a person can do.
 func hookNiwaToKeep(instanceRoot string) (string, error) {
-	link, err := PreparedHookNiwa(instanceRoot)
+	link, err := preparedHookNiwa(instanceRoot)
 	if err != nil {
 		return "", unplacedHookNiwa(instanceRoot, err, "Then run the command again")
 	}
@@ -139,7 +139,7 @@ func hookNiwaToKeep(instanceRoot string) (string, error) {
 // caller that made the worktree may keep it or take it back after the error, so
 // the text is true either way.
 func worktreeHookNiwa(instanceRoot, worktreePath string) (string, error) {
-	link, err := PreparedHookNiwa(instanceRoot)
+	link, err := preparedHookNiwa(instanceRoot)
 	if err != nil {
 		return "", unplacedHookNiwa(instanceRoot, err, fmt.Sprintf(
 			"Then run niwa apply in %s if the worktree %s is still there, or make the worktree again. Until then start no session in it: it may lack niwa's hooks",
@@ -148,7 +148,7 @@ func worktreeHookNiwa(instanceRoot, worktreePath string) (string, error) {
 	return link, nil
 }
 
-// unplacedHookNiwa says what a person can do about cause, PreparedHookNiwa's
+// unplacedHookNiwa says what a person can do about cause, preparedHookNiwa's
 // error. then is the last step of that. Moving the folder aside isn't a way on,
 // since an instance whose state asks for the link stops without it too.
 func unplacedHookNiwa(instanceRoot string, cause error, then string) error {
@@ -157,7 +157,7 @@ func unplacedHookNiwa(instanceRoot string, cause error, then string) error {
 		instanceRoot, cause, statePath(instanceRoot), then)
 }
 
-// RemoveHookNiwa removes the folder WriteHookNiwa made for the instance named
+// RemoveHookNiwa removes the folder writeHookNiwa made for the instance named
 // instanceName, once the instance is gone or its create has failed. No folder
 // there is no error.
 func RemoveHookNiwa(workspaceRoot, instanceName string) error {

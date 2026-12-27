@@ -87,6 +87,7 @@ func watchChildren(t *testing.T, w *launchFixture) *children {
 esac
 exec /usr/bin/git "$@"
 `, 0o755)
+	w.write(t, "bin/infisical", w.childScript("infisical")+`printf '[{"key":"STORED","value":"planted-secret"}]\n'`+"\n", 0o755)
 	t.Cleanup(childproc.Watch(func(ctx context.Context, argv []string) {
 		key := childKey(argv)
 		c.mu.Lock()
@@ -158,7 +159,8 @@ func TestPrepareInstanceKeepsItsChildrensOutputApart(t *testing.T) {
 				"README.md": "app\n", "AGENTS.override.md": "the repository's own\n",
 				"scripts/setup/01-ready.sh": w.childScript("01-ready.sh"),
 			})
-			text := strings.Replace(w.workspace(), "[claude.settings]", "[[claude.marketplaces]]\nsource = \"example/away\"\n\n[claude.settings]", 1)
+			text := strings.Replace(w.workspace(), "[claude.settings]", "[[claude.marketplaces]]\nsource = \"example/away\"\n\n[claude.settings]", 1) +
+				"\n[vault.provider]\nkind = \"infisical\"\nproject = \"a-project\"\n\n[env.secrets]\nSTORED = \"vault://STORED\"\n"
 			if !c.made {
 				text = strings.Replace(text, `"demo@market"`, `"demo@market", "missing@market"`, 1)
 			}
@@ -249,7 +251,7 @@ func TestPrepareInstanceKeepsItsChildrensOutputApart(t *testing.T) {
 			}
 		})
 	}
-	for _, some := range []string{"gh auth", "git clone", "git ls-remote", "git -C remote get-url", "git -C ls-files", "claude --version", "claude plugin", "01-ready.sh", "lsof", "git --no-pager status"} {
+	for _, some := range []string{"gh auth", "git clone", "git ls-remote", "git -C remote get-url", "git -C ls-files", "claude --version", "claude plugin", "01-ready.sh", "lsof", "git --no-pager status", "infisical export"} {
 		if !slices.ContainsFunc(slices.Collect(maps.Keys(tried)), func(k string) bool { return strings.HasPrefix(k, some) }) {
 			t.Errorf("no child was %s among %q", some, slices.Sorted(maps.Keys(tried)))
 		}

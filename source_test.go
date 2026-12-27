@@ -182,7 +182,8 @@ var notRunByTheLibrary = func() map[string]string {
 
 // ownChildren lists where a package of the library starts a program without
 // internal/childproc, or through it with a context no caller gave, each with
-// why PrepareInstance doesn't get there.
+// why PrepareInstance doesn't get there. A test checks that the list is whole.
+// None checks the reasons: a person reads the code for those.
 var ownChildren = func() map[string]string {
 	const (
 		configured = "runs a command the workspace configures, for a pass or RemovalVerdict; the check of an instance nobody was given asks for none"
@@ -210,7 +211,6 @@ var ownChildren = func() map[string]string {
 		"internal/watch/kotostore.go var":                                       watch,
 		"internal/workspace/apply.go gitRegistersWorktree":                      worktree,
 		"internal/workspace/bootstrap.go CommandContext":                        initOnly,
-		"internal/workspace/overlaysync.go HeadSHA":                             initOnly,
 		"internal/workspace/worktree_content.go runWorktreeHooks":               worktree,
 		"internal/worktree/worktree.go CommandContext":                          worktree,
 	}
@@ -253,10 +253,10 @@ func childFaults(f *ast.File) []string {
 	return found
 }
 
-// Every program PrepareInstance runs is made in internal/childproc, with a
-// context that comes from the call's. That context says to keep what the program
-// prints apart, and a test sees it there
-// (TestPrepareInstanceKeepsItsChildrensOutputApart).
+// A program is started through internal/childproc, with a context somebody gave,
+// or its place is listed. This reads how the code is written and follows no
+// call. What the children PrepareInstance does start are told is seen by
+// TestPrepareInstanceKeepsItsChildrensOutputApart.
 func TestTheLibraryStartsItsChildrenInOnePlace(t *testing.T) {
 	seen := map[string]bool{}
 	for _, dir := range library(t) {

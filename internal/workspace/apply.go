@@ -268,7 +268,7 @@ type Applier struct {
 
 	// headSHA is the function used to read the HEAD commit SHA of a repo.
 	// Defaults to HeadSHA. Overridable in tests.
-	headSHA func(dir string) (string, error)
+	headSHA func(ctx context.Context, dir string) (string, error)
 
 	// cloneRepo performs a single clone of one repo (no retry). When nil it
 	// falls back to a.Cloner.CloneWithBranch. Overridable in tests so the
@@ -546,6 +546,8 @@ type pipelineOpts struct {
 	// hookNiwa is the link the written hooks and NIWA_BIN name in an instance a
 	// program prepared (HookNiwaLink), empty in any other.
 	hookNiwa string
+	// scriptsRan, when set, is set to true once a setup script may have run.
+	scriptsRan *bool
 	// onlyRepos, when set, names the repositories this run clones: the
 	// others are still discovered and classified, so the instance-level
 	// steps see every repository, but the mirror step, the clone loop and
@@ -777,15 +779,19 @@ func (a *Applier) CreateWith(ctx context.Context, cfg *config.WorkspaceConfig, c
 		}
 		return CreateOutcome{}, fmt.Errorf("creating instance directory: %w", err)
 	}
+	var undo failedCreate
 	if opts.RemoveOnFailure {
 		// Something can appear there after the look above. The clean-up is set
 		// only once the folder is known to be this create's.
 		if !folder.owned {
 			return CreateOutcome{}, foundAtCreatePath(instanceRoot)
 		}
+		folder.later = true
+		undo.linked, undo.keep = opts.NiwaPath != "", opts.KeepOnFailure
 		defer func() {
 			if failed != nil {
-				failed = a.removeFailedCreate(workspaceRoot, instanceRoot, outcome.InstanceRoot != "", opts.NiwaPath != "", failed)
+				undo.delivered = outcome.InstanceRoot != ""
+				failed = a.removeFailedCreate(workspaceRoot, instanceRoot, undo, failed)
 				outcome = CreateOutcome{}
 			}
 		}()
@@ -813,7 +819,7 @@ func (a *Applier) CreateWith(ctx context.Context, cfg *config.WorkspaceConfig, c
 	}
 	var hookNiwa string
 	if opts.NiwaPath != "" {
-		hookNiwa, err = WriteHookNiwa(workspaceRoot, instanceName, opts.NiwaPath, now)
+		hookNiwa, err = writeHookNiwa(workspaceRoot, instanceName, opts.NiwaPath, now)
 		if err != nil {
 			return CreateOutcome{}, folder.discard(err)
 		}
@@ -893,6 +899,7 @@ func (a *Applier) CreateWith(ctx context.Context, cfg *config.WorkspaceConfig, c
 		reviewEnv:            a.ReviewInstance,
 		recordAsWritten:      opts.RecordAsWritten,
 		hookNiwa:             hookNiwa,
+		scriptsRan:           &undo.scripts,
 	})
 	if err != nil {
 		return CreateOutcome{}, folder.discard(err)
@@ -995,6 +1002,7 @@ func (a *Applier) CreateWith(ctx context.Context, cfg *config.WorkspaceConfig, c
 			return CreateOutcome{}, err
 		}
 		a.undoClaudeTrust(trust.undos)
+		undo.unsaved = state
 		return CreateOutcome{}, folder.discard(fmt.Errorf("saving instance state: %w", err))
 	}
 	// Provisioning is done: the pipeline, the plugin pre-warm and the setup
@@ -1630,7 +1638,7 @@ func (a *Applier) runPipeline(ctx context.Context, cfg *config.WorkspaceConfig, 
 				return nil, fmt.Errorf("workspace overlay sync failed. Use --no-overlay to skip.")
 			}
 			// Sync succeeded. Check whether the overlay has advanced.
-			sha, shaErr := a.headSHA(dir)
+			sha, shaErr := a.headSHA(ctx, dir)
 			if shaErr == nil {
 				if opts.existingState != nil && opts.existingState.OverlayCommit != "" && sha != opts.existingState.OverlayCommit {
 					a.Reporter.DeferWarn("workspace overlay has new commits since last apply (was %s, now %s)",
@@ -1668,7 +1676,7 @@ func (a *Applier) runPipeline(ctx context.Context, cfg *config.WorkspaceConfig, 
 					}
 					// Clone/sync succeeded. Record URL and commit to return via
 					// pipelineResult; Apply() will write them in the final SaveState.
-					sha, _ := a.headSHA(dir)
+					sha, _ := a.headSHA(ctx, dir)
 					pipelineOverlayURL = conventionURL
 					pipelineOverlayCommit = sha
 					overlayDir = dir
@@ -2987,6 +2995,9 @@ func (a *Applier) runPipeline(ctx context.Context, cfg *config.WorkspaceConfig, 
 		// only in worktrees would leave the fragile idiom load-bearing here.
 		result := runSetupScripts(ctx, repoDir, setupDir, a.Reporter, redactor,
 			cloneSetupEnv(instanceRoot, a.SetupTerminal)...)
+		if opts.scriptsRan != nil && len(result.Scripts) > 0 {
+			*opts.scriptsRan = true
+		}
 
 		if result.Disabled || result.Skipped {
 			continue

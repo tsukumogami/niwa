@@ -58,9 +58,35 @@ func TestPrepareInstanceGivesEachReason(t *testing.T) {
 		return func(o *niwa.PrepareOptions) {
 			w.write(t, name, "#!/bin/sh\n", file)
 			o.NiwaPath = filepath.Join(w.base, name)
+			must(t, os.Chmod(o.NiwaPath, file))
 			must(t, os.Chmod(filepath.Dir(o.NiwaPath), folder))
 		}
 	}
+	// linkedNiwa has the path reach a niwa nobody else can change through links,
+	// each a name in the fixture and what it holds.
+	linkedNiwa := func(open, path string, links ...[2]string) change {
+		return func(o *niwa.PrepareOptions) {
+			w.write(t, "kept/bin/niwa", "#!/bin/sh\n", 0o755)
+			for _, link := range links {
+				at := filepath.Join(w.base, link[0])
+				must(t, os.MkdirAll(filepath.Dir(at), 0o755))
+				must(t, os.Symlink(link[1], at))
+			}
+			if open != "" {
+				must(t, os.Chmod(filepath.Join(w.base, open), 0o777))
+			}
+			o.NiwaPath = w.base + "/" + path
+		}
+	}
+	// anothers has a niwa reached through a link, where another user owns one
+	// thing on the way.
+	anothers := func(folder, owned string) change {
+		return func(o *niwa.PrepareOptions) {
+			linkedNiwa("", folder+"/niwa", [2]string{folder + "/niwa", "../kept/bin/niwa"})(o)
+			t.Cleanup(niwa.StubOwner(os.Getuid()+1, filepath.Join(w.base, owned)))
+		}
+	}
+	through := func(name string) string { return `goes through "` + filepath.Join(w.base, name) + `"` }
 	rootAt := func(name string) change {
 		return func(o *niwa.PrepareOptions) {
 			w.write(t, name+"/.niwa/workspace.toml", w.workspace(), 0o644)
@@ -87,6 +113,20 @@ func TestPrepareInstanceGivesEachReason(t *testing.T) {
 		{"a niwa that can't run", "niwa-path-invalid", niwaAt("other/niwa", 0o644, 0o755), "can be run"},
 		{"a niwa path with a quote", "niwa-path-invalid", niwaAt("it's/niwa", 0o755, 0o755), "quote"},
 		{"a niwa anyone can replace", "niwa-path-invalid", niwaAt("open/niwa", 0o755, 0o777), "everyone"},
+		{"a niwa file anyone can write", "niwa-path-invalid", niwaAt("written/niwa", 0o777, 0o755), "file everyone can write to"},
+		{"a link to a link anyone can replace", "niwa-path-invalid", linkedNiwa("open1", "first1/niwa",
+			[2]string{"first1/niwa", "../open1/niwa"}, [2]string{"open1/niwa", w.base + "/kept/bin/niwa"}), through("open1")},
+		{"a folder that is a link anyone can replace", "niwa-path-invalid", linkedNiwa("open2", "first2/niwa",
+			[2]string{"first2/niwa", "../open2/bin/niwa"}, [2]string{"open2/bin", w.base + "/kept/bin"}), through("open2")},
+		{"a folder anyone can replace that the path leaves again", "niwa-path-invalid", linkedNiwa("open3", "open3/in/../../kept/bin/niwa",
+			[2]string{"open3/in/other", "nothing"}), through("open3")},
+		{"another user's niwa", "niwa-path-invalid", anothers("own1", "kept/bin/niwa"), "is a file"},
+		{"a niwa in another user's folder", "niwa-path-invalid", anothers("own2", "kept/bin"), through("kept/bin")},
+		{"a niwa below another user's folder", "niwa-path-invalid", anothers("own3", "kept"), through("kept")},
+		{"another user's link", "niwa-path-invalid", anothers("own4", "own4/niwa"), through("own4/niwa")},
+		{"a link in another user's folder", "niwa-path-invalid", anothers("own5", "own5"), through("own5")},
+		{"links without end", "niwa-path-invalid", linkedNiwa("", "loop/niwa",
+			[2]string{"loop/niwa", "other"}, [2]string{"loop/other", "niwa"}), "can't be read"},
 		{"a root with a quote", "request-invalid", rootAt("root's"), "quote"},
 		{"a root with a control character", "request-invalid", rootAt("a\tb"), "control character"},
 		{"a relative root", "request-invalid", func(o *niwa.PrepareOptions) { o.WorkspaceRoot = "work" }, "absolute"},

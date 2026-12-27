@@ -1335,7 +1335,7 @@ visibility = "public"
 		cloneCallCount++
 		return false, 0, nil
 	}
-	headFn := func(dir string) (string, error) {
+	headFn := func(_ context.Context, dir string) (string, error) {
 		return "abc123", nil
 	}
 
@@ -1411,7 +1411,7 @@ visibility = "public"
 	cloneFn := func(_ context.Context, url, dir string) (bool, int, error) {
 		return false, 0, fmt.Errorf("git pull failed: network error")
 	}
-	headFn := func(dir string) (string, error) {
+	headFn := func(_ context.Context, dir string) (string, error) {
 		return "", fmt.Errorf("no HEAD")
 	}
 
@@ -1500,7 +1500,7 @@ visibility = "public"
 		}
 		return false, 0, os.WriteFile(filepath.Join(dir, "workspace-overlay.toml"), data, 0o644)
 	}
-	headFn := func(dir string) (string, error) { return "deadbeef", nil }
+	headFn := func(_ context.Context, dir string) (string, error) { return "deadbeef", nil }
 
 	applier := NewApplier(mockClient)
 	applier.Cloner = &Cloner{}
@@ -1591,7 +1591,7 @@ visibility = "public"
 		}
 		return true, 0, os.WriteFile(filepath.Join(dir, "workspace-overlay.toml"), data, 0o644)
 	}
-	headFn := func(dir string) (string, error) {
+	headFn := func(_ context.Context, dir string) (string, error) {
 		return fakeHeadSHA, nil
 	}
 
@@ -1665,7 +1665,7 @@ visibility = "public"
 	cloneFn := func(_ context.Context, url, dir string) (bool, int, error) {
 		return true, 0, fmt.Errorf("repository not found")
 	}
-	headFn := func(dir string) (string, error) {
+	headFn := func(_ context.Context, dir string) (string, error) {
 		return "", fmt.Errorf("no HEAD")
 	}
 
@@ -1757,7 +1757,7 @@ visibility = "public"
 		return false, 0, os.WriteFile(filepath.Join(dir, "workspace-overlay.toml"), data, 0o644)
 	}
 	// headSHA returns a different SHA than OverlayCommit to trigger the warning.
-	headFn := func(dir string) (string, error) {
+	headFn := func(_ context.Context, dir string) (string, error) {
 		return "def456newsha", nil
 	}
 
@@ -1868,7 +1868,7 @@ visibility = "public"
 		}
 		return false, 0, os.WriteFile(filepath.Join(dir, "workspace-overlay.toml"), data, 0o644)
 	}
-	headFn := func(dir string) (string, error) {
+	headFn := func(_ context.Context, dir string) (string, error) {
 		return "def456newsha", nil
 	}
 
@@ -2003,7 +2003,7 @@ visibility = "public"
 		}
 		return false, 0, os.WriteFile(filepath.Join(dir, "workspace-overlay.toml"), data, 0o644)
 	}
-	headFn := func(dir string) (string, error) {
+	headFn := func(_ context.Context, dir string) (string, error) {
 		return fakeHeadSHA, nil
 	}
 
@@ -2123,7 +2123,7 @@ OVERLAY_SECRET = "Secret resolved by overlay vault"
 
 	applier := NewApplier(mockClient)
 	applier.cloneOrSync = cloneFn
-	applier.headSHA = func(string) (string, error) { return "deadbeef", nil }
+	applier.headSHA = func(context.Context, string) (string, error) { return "deadbeef", nil }
 	applier.vaultRegistry = newFakeVaultRegistry(t)
 
 	if err := applier.Apply(context.Background(), result.Config, niwaDir, instanceRoot); err != nil {
@@ -2213,7 +2213,7 @@ RECOMMENDED_KEY = "Should be present - resolved by overlay vault"
 
 	applier := NewApplier(mockClient)
 	applier.cloneOrSync = cloneFn
-	applier.headSHA = func(string) (string, error) { return "deadbeef", nil }
+	applier.headSHA = func(context.Context, string) (string, error) { return "deadbeef", nil }
 	applier.vaultRegistry = newFakeVaultRegistry(t)
 
 	// Apply succeeds: REQUIRED_KEY is resolved, RECOMMENDED_KEY is absent (warning only).
@@ -2411,7 +2411,7 @@ marketplaces = ["tsukumogami/shirabe"]
 	applier := NewApplier(mockClient)
 	applier.Cloner = &Cloner{}
 	applier.cloneOrSync = cloneFn
-	applier.headSHA = func(string) (string, error) { return "abc123", nil }
+	applier.headSHA = func(context.Context, string) (string, error) { return "abc123", nil }
 	// tools is a stand-in clone with no reachable remote.
 	applier.syncMarketplaces = nil
 
@@ -2582,7 +2582,7 @@ source = "claude/public.md"
 		applier := NewApplier(mockClient)
 		applier.Cloner = &Cloner{}
 		applier.cloneOrSync = cloneFn
-		applier.headSHA = func(string) (string, error) { return "abc123", nil }
+		applier.headSHA = func(context.Context, string) (string, error) { return "abc123", nil }
 
 		if err := applier.Apply(context.Background(), result.Config, niwaDir, instanceRoot); err != nil {
 			t.Fatalf("apply (with overlay) failed: %v", err)
@@ -2697,7 +2697,7 @@ plugins = ["shirabe@shirabe"]
 		applier := NewApplier(mockClient)
 		applier.Cloner = &Cloner{}
 		applier.cloneOrSync = cloneFn
-		applier.headSHA = func(string) (string, error) { return "abc123", nil }
+		applier.headSHA = func(context.Context, string) (string, error) { return "abc123", nil }
 
 		if err := applier.Apply(context.Background(), result.Config, niwaDir, instanceRoot); err != nil {
 			t.Fatalf("apply (with overlay) failed: %v", err)

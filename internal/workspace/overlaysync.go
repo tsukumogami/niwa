@@ -4,11 +4,11 @@ import (
 	"context"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 
 	"github.com/tsukumogami/niwa/internal/childoutput"
+	"github.com/tsukumogami/niwa/internal/childproc"
 	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/source"
 )
@@ -175,8 +175,8 @@ func splitLocalPath(p string) (owner, repo string) {
 // snapshot at dir. Reads the provenance marker; falls back to
 // `git -C dir rev-parse HEAD` when the dir is still a legacy working
 // tree (covers the apply window between Issue 4 and the Issue 5 lazy
-// migration).
-func HeadSHA(dir string) (string, error) {
+// migration). The end of ctx doesn't stop git.
+func HeadSHA(ctx context.Context, dir string) (string, error) {
 	if provenanceMarkerExists(dir) {
 		prov, err := ReadProvenance(dir)
 		if err != nil {
@@ -184,7 +184,7 @@ func HeadSHA(dir string) (string, error) {
 		}
 		return prov.ResolvedCommit, nil
 	}
-	out, err := exec.Command("git", "-C", dir, "rev-parse", "HEAD").Output()
+	out, err := childproc.Command(context.WithoutCancel(ctx), "git", "-C", dir, "rev-parse", "HEAD").Output()
 	if err != nil {
 		return "", fmt.Errorf("reading HEAD SHA: %w", err)
 	}

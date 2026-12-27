@@ -19,6 +19,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/childoutput"
 	"github.com/tsukumogami/niwa/internal/childproc"
 	"github.com/tsukumogami/niwa/internal/removal"
+	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -56,13 +57,15 @@ func markerBlocked(instance string) error {
 }
 
 // A failure at any step of the create, or after it, leaves no folder, no link
-// and no trust entry, or the error names what stayed and why. first and last
+// and no trust entry niwa can find, or the error names what stayed and why. first and last
 // run where the create writes its pending marker, before anything else of the
 // instance and once the instance is ready.
 func TestPrepareInstanceTakesBackAFailure(t *testing.T) {
 	w, opts, configuration, made := failing(t)
 	before := w.trusted(t)
 	const git = "/usr/bin/git -c user.name=a -c user.email=a@example.com "
+	const uncommitted = "echo mine > new.go\n"
+	const commits = uncommitted + git + "add new.go\n" + git + "commit --quiet -m work\n"
 	const breaksState = "rm \"$i/.niwa/instance.json\" && mkdir -p \"$i/.niwa/instance.json/full\"\n"
 	// Leaving the person's configuration alone excludes trust, and has the
 	// plugins looked for once the instance is there.
@@ -87,8 +90,8 @@ func TestPrepareInstanceTakesBackAFailure(t *testing.T) {
 		first, last   func(instance string) error
 		cancelled     bool   // the call is given up when the last marker is written
 		says          string // in the error
-		left          string // "folder" or "link", and why it stayed
-		why           string
+		left          string // "folder" or "link", what couldn't be removed, or "both", what the rule keeps
+		why           string // in the error, for what is left
 	}{
 		{name: "the first marker", first: markerBlocked, says: "is a directory"},
 		{name: "cloning", files: map[string]string{}, says: "git"},
@@ -98,21 +101,30 @@ func TestPrepareInstanceTakesBackAFailure(t *testing.T) {
 		{name: "the last marker", last: markerBlocked, says: "is a directory"},
 		{name: "reading the state", last: func(instance string) error {
 			return os.WriteFile(filepath.Join(instance, ".niwa", "instance.json"), []byte("{"), 0o600)
-		}, says: "state", left: "folder", why: "outside check keeps it"}, // the state says which files are niwa's
+		}, says: "state", left: "both", why: "outside check keeps it"}, // the state says which files are niwa's
 		{name: "a plugin nobody has", configuration: leaves, says: "missing"},
 		{name: "a call that was given up", cancelled: true, says: context.Canceled.Error()},
 
-		{name: "a file of someone's", configuration: leaves, script: "echo mine > notes.txt\n", says: "missing", left: "folder", why: "repository check keeps it"},
-		{name: "a commit only the clone has", configuration: leaves, script: "echo mine > new.go\n" + git + "add new.go\n" + git + "commit --quiet -m work\n",
-			says: "missing", left: "folder", why: "repository check keeps it"},
+		{name: "a file of someone's", configuration: leaves, script: "echo mine > notes.txt\n", says: "missing", left: "both", why: "repository check keeps it"},
+		{name: "a commit only the clone has", configuration: leaves, script: commits, says: "missing", left: "both", why: "repository check keeps it"},
+		// The script leaves files of its own outside the repositories too, which
+		// count as the create's.
+		{name: "saving the state after a script that builds a tool", script: "echo built > \"$i/tool\"\n" + breaksState, says: "instance.json"},
+		{name: "saving the state after a commit", script: commits + breaksState, says: "instance.json", left: "both", why: "repository check keeps it"},
+		{name: "saving the state after a new file", script: uncommitted + breaksState, says: "instance.json", left: "both", why: "repository check keeps it"},
+		{name: "the last marker after a commit", script: commits, last: markerBlocked, says: "is a directory", left: "both", why: "repository check keeps it"},
+		{name: "the last marker after a new file", script: uncommitted, last: markerBlocked, says: "is a directory", left: "both", why: "repository check keeps it"},
+		{name: "a file of niwa's a script removed", script: "rm \"$i/.claude/settings.json\"\n", says: "settings.json"},
+		{name: "a file of niwa's a script removed after a commit", script: commits + "rm \"$i/.claude/settings.json\"\n", says: "settings.json", left: "both", why: "repository check keeps it"},
+		{name: "a folder that's gone during the create", script: "/bin/rm -rf \"$i\"\n", says: "no such file"},
+		{name: "a folder that's gone after it", last: os.RemoveAll, cancelled: true, says: context.Canceled.Error()},
 		{name: "a folder that can't be emptied during the create", script: "mkdir -p \"$i/closed/in\"; /bin/chmod 500 \"$i/closed\"\n" + breaksState,
 			says: "instance.json", left: "folder", why: "permission denied"},
 		{name: "a folder that can't be emptied after it", last: closeTo(inside(".claude")), cancelled: true, says: context.Canceled.Error(), left: "folder", why: "can't move into staging"},
 		{name: "a link that can't be removed", last: closeTo(hookLinks), cancelled: true, says: context.Canceled.Error(), left: "link", why: "permission denied"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			closed := c.left != "" && !strings.Contains(c.why, "check")
-			if closed && os.Geteuid() == 0 {
+			if (c.left == "folder" || c.left == "link") && os.Geteuid() == 0 {
 				c.left, c.why = "", "" // no folder is closed to root
 			}
 			w.write(t, "work/.niwa/taken.txt", "a file where the skills folder goes\n", 0o644)
@@ -153,32 +165,46 @@ func TestPrepareInstanceTakesBackAFailure(t *testing.T) {
 
 			wantFolders, wantLinks := []string{made.Path}, []string{hookLinks(made.Path)}
 			link := workspace.HookNiwaLink(w.root, filepath.Base(instance))
-			switch c.left {
-			case "folder":
-				wantFolders, wantLinks = append(wantFolders, instance), append(wantLinks, filepath.Dir(link))
-			case "link":
-				wantLinks = append(wantLinks, filepath.Dir(link))
+			for what, path := range map[string]string{"folder": instance, "link": link} {
+				stays := c.left == what || c.left == "both"
+				if named := strings.Contains(err.Error(), "the "+what+" "+path); instance != "" && named != stays {
+					t.Errorf("the error names the %s %s: %v, want %v: %v", what, path, named, stays, err)
+				}
+				switch {
+				case stays && what == "folder":
+					wantFolders = append(wantFolders, path)
+				case stays:
+					wantLinks = append(wantLinks, filepath.Dir(path))
+				}
+			}
+			if !strings.Contains(err.Error(), c.why) {
+				t.Errorf("the error doesn't say %q: %v", c.why, err)
 			}
 			slices.Sort(wantFolders)
 			slices.Sort(wantLinks)
 			if got := w.instances(t); !slices.Equal(got, wantFolders) {
 				t.Errorf("the workspace has the instances %q, want %q", got, wantFolders)
 			}
-			// A folder that is half removed has lost its link first.
-			if got := w.links(t); !closed && !slices.Equal(got, wantLinks) || c.left == "link" && !slices.Contains(got, filepath.Dir(link)) {
+			if got := w.links(t); !slices.Equal(got, wantLinks) {
 				t.Errorf("the workspace has the links %q, want %q", got, wantLinks)
 			}
-			if c.left != "folder" {
+			// The state that says which entries are the instance's goes with a folder
+			// somebody else removed.
+			if c.left == "" && c.name != "a folder that's gone after it" || c.left == "link" {
 				if after := w.trusted(t); !slices.Equal(before, after) {
 					t.Errorf("Claude Code's trust entries went from %q to %q", before, after)
 				}
 			}
-			if stayed := map[string]string{"folder": instance, "link": link}[c.left]; c.left != "" &&
-				(!strings.Contains(err.Error(), "the "+c.left+" "+stayed) || !strings.Contains(err.Error(), c.why)) {
-				t.Errorf("the error doesn't name the %s %s and %q: %v", c.left, stayed, c.why, err)
+			if work, _ := filepath.Glob(filepath.Join(instance, "*", "app", "new.go")); strings.HasPrefix(c.script, uncommitted) && len(work) != 1 {
+				t.Errorf("the script's file is gone: %q", work)
 			}
-			if c.left == "" && strings.Contains(err.Error(), instance+" it had made") {
-				t.Errorf("the error names a folder that is gone: %v", err)
+
+			if c.left == "both" && c.why == "repository check keeps it" {
+				w.takenOnceSafe(t, instance, strings.HasPrefix(c.script, commits))
+				if left := append(w.instances(t), w.links(t)...); !slices.Equal(left, []string{made.Path, hookLinks(made.Path)}) || !slices.Equal(before, w.trusted(t)) {
+					t.Errorf("after the pass %q is there, and Claude Code trusts %q", left, w.trusted(t))
+				}
+				return
 			}
 
 			for _, path := range []string{filepath.Dir(link), filepath.Join(instance, ".claude"), filepath.Join(instance, "closed")} {
@@ -186,18 +212,12 @@ func TestPrepareInstanceTakesBackAFailure(t *testing.T) {
 					must(t, os.Chmod(path, 0o755))
 				}
 			}
-			switch c.name {
-			case "cloning":
+			if c.name == "cloning" {
 				var step *niwa.StepError
 				if !errors.As(err, &step) || step.Program != "git" || step.ExitStatus <= 0 || !strings.Contains(step.Output(), "does not appear to be") {
 					t.Fatalf("the failed step is %+v", step)
 				}
 				leavesOut(t, err, "does not appear to be")
-			case "a file of someone's":
-				// A later pass judges the folder by its marker.
-				if !isThere(filepath.Join(instance, removal.DispatchPendingMarker)) {
-					t.Error("the folder has lost its pending marker")
-				}
 			}
 			if instance != "" {
 				must(t, os.RemoveAll(instance))
@@ -205,6 +225,35 @@ func TestPrepareInstanceTakesBackAFailure(t *testing.T) {
 			}
 			before = w.trusted(t)
 		})
+	}
+}
+
+// takenOnceSafe checks that a pass past the wait leaves the kept instance while
+// it holds a script's work, and takes it once the commit is on the remote or the
+// new file is gone.
+func (w *launchFixture) takenOnceSafe(t *testing.T, instance string, committed bool) {
+	t.Helper()
+	// A later pass judges the folder by its marker.
+	if !isThere(filepath.Join(instance, removal.DispatchPendingMarker)) {
+		t.Error("the folder has lost its pending marker")
+	}
+	late := time.Now().Add(removalpass.DispatchBackstopTTL + time.Minute)
+	if said := w.pass(t, late); !isThere(instance) {
+		t.Fatalf("a pass took the folder with the work in it:\n%s", said)
+	}
+	clone := filepath.Join(instance, "all", "app")
+	if committed {
+		if r := run(t, clone, w.env, "/usr/bin/git", "push", "--quiet", "origin", "HEAD:refs/heads/kept-"+filepath.Base(instance)); r.exit != 0 {
+			t.Fatalf("pushing the commit: %s", r.stderr)
+		}
+	} else {
+		for _, name := range []string{"new.go", "notes.txt"} {
+			must(t, os.RemoveAll(filepath.Join(clone, name)))
+		}
+	}
+	if said := w.pass(t, late); isThere(instance) {
+		t.Errorf("a pass left the folder once its work was safe:\n%s", said)
+		must(t, os.RemoveAll(instance))
 	}
 }
 
@@ -324,6 +373,34 @@ func TestPrepareInstanceGivenUpTakesBackWhatItMade(t *testing.T) {
 				w.clear(t)
 			}
 		})
+	}
+}
+
+// The setup script that runs when the call is given up is let finish, no other
+// one starts, and what it committed is kept.
+func TestPrepareInstanceGivenUpStartsNoFurtherScript(t *testing.T) {
+	fileRemotes(t)
+	w, opts := prepareHere(t)
+	const git = "/usr/bin/git -c user.name=a -c user.email=a@example.com "
+	w.app(t, map[string]string{
+		"scripts/setup/01-first.sh":  "#!/bin/sh\nsleep 0.2\necho mine > new.go\n" + git + "add new.go\n" + git + "commit --quiet -m work\n",
+		"scripts/setup/02-second.sh": "#!/bin/sh\n: > " + w.base + "/second\n",
+	})
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	defer childproc.Watch(func(_ context.Context, argv []string) {
+		if filepath.Base(argv[0]) == "01-first.sh" {
+			cancel()
+		}
+	})()
+	var err error
+	silent(t, func() { _, err = niwa.PrepareInstance(ctx, opts) })
+	left := w.instances(t)
+	if !errors.Is(err, context.Canceled) || len(left) != 1 || !strings.Contains(err.Error(), "repository check keeps it") || !isThere(filepath.Join(left[0], "all", "app", "new.go")) {
+		t.Errorf("the call gave %v and left %q", err, left)
+	}
+	if isThere(filepath.Join(w.base, "second")) {
+		t.Error("the second script ran")
 	}
 }
 

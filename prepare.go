@@ -5,10 +5,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"unicode"
 
 	"github.com/tsukumogami/niwa/internal/admission"
@@ -126,7 +128,8 @@ var folderVariables = []string{"HOME", "XDG_CONFIG_HOME", "XDG_STATE_HOME", "CLA
 // secret store, and bring a permission mode the request may not have. A call
 // that fails, or whose ctx ends, removes the instance it made. Its message
 // names a folder or a link niwa couldn't remove, and a folder niwa's removal
-// rule kept.
+// rule kept with its link. A setup script that runs when ctx ends is let finish,
+// and no further one starts.
 func PrepareInstance(ctx context.Context, opts PrepareOptions) (*PreparedInstance, error) {
 	// Before anything else, so that no child runs without it.
 	ctx = childoutput.Apart(ctx)
@@ -209,6 +212,10 @@ func prepareInstance(ctx context.Context, opts PrepareOptions) (*PreparedInstanc
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
+	// The undo runs whole when ctx has ended.
+	keep := func(instanceRoot string) string {
+		return keptByRule(context.WithoutCancel(ctx), root, instanceRoot)
+	}
 	res, err := provision.Instance(workspace.WithDisposableGit(ctx), provision.Options{
 		WorkspaceRoot: root,
 		Dir:           root,
@@ -223,6 +230,7 @@ func prepareInstance(ctx context.Context, opts PrepareOptions) (*PreparedInstanc
 			NiwaPath:        opts.NiwaPath,
 			PendingMarker:   launchreg.WritePending,
 			RemoveOnFailure: true,
+			KeepOnFailure:   keep,
 			RecordAsWritten: true,
 		},
 	})
@@ -231,11 +239,11 @@ func prepareInstance(ctx context.Context, opts PrepareOptions) (*PreparedInstanc
 	}
 	inst := &PreparedInstance{Path: res.Path, Name: res.Name}
 	if err := inst.settle(req, cfg, gc, spec); err != nil {
-		return nil, inst.remove(ctx, root, err)
+		return nil, inst.remove(root, keep, err)
 	}
 	// Last, so that a call that was given up leaves no instance.
 	if err := ctx.Err(); err != nil {
-		return nil, inst.remove(ctx, root, err)
+		return nil, inst.remove(root, keep, err)
 	}
 	for _, w := range res.Warnings {
 		warn("%s", w)
@@ -324,40 +332,29 @@ func (i *PreparedInstance) settle(req LaunchRequest, cfg *config.WorkspaceConfig
 	return nil
 }
 
-// remove takes back an instance nobody was given, and returns why. A setup
-// script can have left work in it, so the removal rule is asked first. What the
-// rule keeps stays as it is, its pending marker with it, for a later pass to
-// judge. It runs whole when ctx has ended.
-func (i *PreparedInstance) remove(ctx context.Context, root string, why error) error {
-	ctx = context.WithoutCancel(ctx)
+// remove takes back an instance nobody was given, and returns why with what
+// stayed. A setup script can have left work in it, so keep, the removal rule, is
+// asked first.
+func (i *PreparedInstance) remove(root string, keep func(string) string, why error) error {
 	release, err := provision.TakeLock(i.Path, "create")
 	if err != nil {
-		return &workspace.LeftoverError{What: "folder", Path: i.Path, Err: why, Remove: err}
+		return workspace.InstanceStayed(root, i.Path, workspace.LeftoverError{Remove: err}, why)
 	}
 	defer release()
-	if kept := i.keptByRule(ctx, root); kept != "" {
-		return &workspace.LeftoverError{What: "folder", Path: i.Path, Err: why, Kept: kept}
-	}
-	// With no reporter a destroy prints.
-	quiet := workspace.WithDestroyReporter(workspace.NewCollectingReporter())
-	if err := workspace.DestroyInstance(root, i.Path, quiet); err != nil {
-		return &workspace.LeftoverError{What: "folder", Path: i.Path, Err: why, Remove: err}
-	}
-	// The destroy leaves the link when it couldn't read the instance's state.
-	if err := workspace.RemoveHookNiwa(root, i.Name); err != nil {
-		return &workspace.LeftoverError{What: "link", Path: workspace.HookNiwaLink(root, i.Name), Err: why, Remove: err}
-	}
-	return why
+	return workspace.TakeBackInstance(root, i.Path, true, keep, func() error {
+		// With no reporter a destroy prints.
+		return workspace.DestroyInstance(root, i.Path, workspace.WithDestroyReporter(workspace.NewCollectingReporter()))
+	}, why)
 }
 
-// keptByRule is why the removal rule keeps the instance, or empty when it lets
-// it go. A rule that can't be asked keeps it. What a check found isn't said: it
-// can hold what git or gh printed.
-func (i *PreparedInstance) keptByRule(ctx context.Context, root string) string {
+// keptByRule is why the removal rule keeps the instance at path, or empty when
+// it lets it go. A rule that can't be asked keeps it. What a check found isn't
+// said: it can hold what git or gh printed.
+func keptByRule(ctx context.Context, root, path string) string {
 	jobsRoot := func() (string, error) { return removal.ResolveJobsRoot(os.LookupEnv, enginebase.HomeDir()) }
 	verdict, unasked := removalpass.JudgeByRule(ctx, root, removalpass.RollbackUnit{
-		Name: i.Name, InstancePath: i.Path,
-		Liveness: removal.LivenessGone, LivenessReason: "no session was started in it",
+		InstancePath: path,
+		Liveness:     removal.LivenessGone, LivenessReason: "no session was started in it",
 		JustCreated: true,
 	}, jobsRoot, io.Discard)
 	if unasked != "" {
@@ -367,7 +364,7 @@ func (i *PreparedInstance) keptByRule(ctx context.Context, root string) string {
 		first, _ := verdict.First()
 		return fmt.Sprintf("the removal rule's %s check keeps it", first.Name)
 	}
-	if _, err := removalpass.RecordLeftoversLetGo(root, i.Path, verdict.LetGo); err != nil {
+	if _, err := removalpass.RecordLeftoversLetGo(root, path, verdict.LetGo); err != nil {
 		return err.Error()
 	}
 	return ""
@@ -426,38 +423,114 @@ func checkNiwaPath(path string) error {
 	if !filepath.IsAbs(path) {
 		return refuse("isn't an absolute path")
 	}
-	resolved, err := filepath.EvalSymlinks(path)
+	resolved, open, err := followPath(path)
 	if err != nil {
 		return refuse("isn't there or can't be read")
 	}
-	if !isProgram(resolved) {
+	if open != "" {
+		return refuse(fmt.Sprintf("goes through %s, which everyone can write to, another user owns or niwa can't read", launchplan.QuoteEntry(open)))
+	}
+	if !isProgram(path) {
 		return refuse("isn't a file that can be run")
 	}
-	for _, p := range []string{path, resolved} {
-		if unsafeInHooks(p) {
-			return refuse("holds a quote or a control character")
-		}
-		if dir := openToEveryone(filepath.Dir(p)); dir != "" {
-			return refuse(fmt.Sprintf("is in %s, which everyone can write to or niwa can't read", launchplan.QuoteEntry(dir)))
-		}
+	if info, err := os.Stat(resolved); err != nil || info.Mode().Perm()&0o002 != 0 || anothersFile(resolved, info) {
+		return refuse("is a file everyone can write to or another user owns")
+	}
+	if unsafeInHooks(path) || unsafeInHooks(resolved) {
+		return refuse("holds a quote or a control character")
 	}
 	return nil
 }
 
-// openToEveryone returns dir, or the first folder above it, in which anyone
-// can replace the next one down, and "" when there is none. A folder that can't
+// followPath goes along an absolute path one name at a time, as the system
+// does, to the file it ends at. open is the first folder on the way in which
+// someone else can put another file, folder or link in the place of the one the
+// path goes through, or the first link someone else owns, and "" when there is
+// none.
+func followPath(path string) (file, open string, err error) {
+	const most = 255 // links, as filepath.EvalSymlinks has it
+	at, names, links, climbing := "/", strings.Split(path, "/"), 0, false
+	for len(names) > 0 {
+		name := names[0]
+		names = names[1:]
+		if name == "" || name == "." {
+			continue
+		}
+		if name == ".." {
+			// The folder left here isn't above the file, so it's checked now,
+			// and those above it with it.
+			if !climbing {
+				if open := openToOthers(at); open != "" {
+					return "", open, nil
+				}
+			}
+			at, climbing = filepath.Dir(at), true
+			continue
+		}
+		climbing = false
+		next := filepath.Join(at, name)
+		info, err := os.Lstat(next)
+		if err != nil {
+			return "", "", err
+		}
+		if info.Mode()&os.ModeSymlink == 0 {
+			at = next
+			continue
+		}
+		if open := openToOthers(at); open != "" {
+			return "", open, nil
+		}
+		if anothersFile(next, info) {
+			return "", next, nil
+		}
+		if links++; links > most {
+			return "", "", errors.New("too many links")
+		}
+		target, err := os.Readlink(next)
+		if err != nil {
+			return "", "", err
+		}
+		if filepath.IsAbs(target) {
+			at = "/"
+		}
+		names = append(strings.Split(target, "/"), names...)
+	}
+	return at, openToOthers(filepath.Dir(at)), nil
+}
+
+// openToOthers returns dir, or the first folder above it, in which someone
+// other than the person or root can replace the next one down, and "" when there
+// is none: everyone can write to it, or another user owns it. A folder that can't
 // be read counts as one. A folder with the sticky bit above dir only lets a
-// name's owner replace it.
-func openToEveryone(dir string) string {
+// name's owner replace it. That a group can write to a folder is left alone:
+// package managers' folders are often so.
+func openToOthers(dir string) string {
 	for d := dir; ; d = filepath.Dir(d) {
 		info, err := os.Stat(d)
-		if err != nil || info.Mode().Perm()&0o002 != 0 && (d == dir || info.Mode()&os.ModeSticky == 0) {
+		if err != nil || anothersFile(d, info) || info.Mode().Perm()&0o002 != 0 && (d == dir || info.Mode()&os.ModeSticky == 0) {
 			return d
 		}
 		if d == filepath.Dir(d) {
 			return ""
 		}
 	}
+}
+
+// ownerOf is the user who owns the file at path. A test replaces it, since only
+// root can give a file away.
+var ownerOf = func(_ string, info fs.FileInfo) (uid int, ok bool) {
+	st, ok := info.Sys().(*syscall.Stat_t)
+	if !ok {
+		return 0, false
+	}
+	return int(st.Uid), true
+}
+
+// anothersFile says that neither the user this process runs as nor root owns the
+// file at path, or that niwa can't tell.
+func anothersFile(path string, info fs.FileInfo) bool {
+	uid, ok := ownerOf(path, info)
+	return !ok || uid != 0 && uid != os.Getuid()
 }
 
 func isProgram(path string) bool {

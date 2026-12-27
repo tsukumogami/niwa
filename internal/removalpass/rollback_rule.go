@@ -43,7 +43,8 @@ type RollbackUnit struct {
 	// discard with the instance (removal.Unit.Discarded).
 	Discarded []string
 	// JustCreated says the caller made the instance in this same run. Only a
-	// command that did may set it, and only once its create has succeeded: no
+	// caller that did may set it, once its create has succeeded, or has failed
+	// after it made the directory itself (CreateOptions.RemoveOnFailure): no
 	// earlier session can be recorded for such an instance, so a damaged
 	// session store (storeDamaged) doesn't keep it. Without it, every error
 	// reading the store keeps.

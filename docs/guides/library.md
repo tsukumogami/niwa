@@ -444,9 +444,10 @@ scripts add. It starts no session. It can take minutes, and it runs what a
 create runs: `git`, `gh`, `claude`, the program of the workspace's secret store
 and the setup scripts.
 
-`NiwaPath` is the niwa the instance's hooks run. Neither its folder nor one above
-it may be open to everyone, since whoever can replace that file runs code in the
-session.
+`NiwaPath` is the niwa the instance's hooks run. niwa refuses it when everyone can
+write to the file, to a folder that holds it or a link on the way to it, or to a
+folder above one of those, or when one of them belongs to neither root nor the
+user your program runs as, but it doesn't refuse one a group can write to.
 
 `Request.Name` becomes part of the instance's name. `Request.Task` is the
 session's first message, and this call writes it nowhere. A program's session
@@ -468,6 +469,14 @@ Two of them are about the session:
 
 A step in `StepFailures`, such as a setup script that failed, didn't stop the
 create. Show it to the person: the instance may lack what the script adds.
+
+With `leave_user_config = true` under `[claude]`, niwa neither installs nor
+enables the workspace's declared plugins in Claude Code, so a session started in
+`Path` doesn't have them by itself. `niwa dispatch` passes each one with
+`--plugin-dir`. The call lists them in `.niwa/launch-plugins.json` in the
+instance, whose format is in
+[launch-environment.md](launch-environment.md#leaving-the-claude-code-configuration-alone),
+and your program has to pass each `root` there the same way.
 
 Several calls can run at once, in one workspace too. Each makes an instance of
 its own.
@@ -493,7 +502,7 @@ itself use your process's own, so the two can't differ:
 | `authority-unsupported` | Leave `Request.Authority` empty |
 | `environment-mismatch` | Give the variable the same value in `Env` and in your process, or leave it out if it isn't one of the four above. The error is a `*VariableError` |
 | `niwa-path-missing` | Set `NiwaPath` |
-| `niwa-path-invalid` | Name a niwa that can be run, by an absolute path with no quote in it, in a folder not everyone can write to |
+| `niwa-path-invalid` | Name a niwa that can be run, by an absolute path with no quote in it. Neither the file nor a link or folder on the way to it may be another user's or one everyone can write to |
 | `github-api-url-invalid` | Correct or unset `NIWA_GITHUB_API_URL` in your process |
 | `claude-not-found` | Install Claude Code, or put its folder in the `PATH` in `Env` |
 | `inside-agent-session` | Run your program outside an agent's session |
@@ -518,10 +527,14 @@ permission mode is no longer allowed. The instance is removed again then.
 
 ### What a failed or killed call leaves
 
-A call that fails, or whose `ctx` ends, removes the instance it made. When
-something stays, the message names it and says why. Either niwa couldn't remove a
-folder or a link, or its removal rule kept the folder because it can hold
-someone's work, such as a file or a commit a setup script made.
+A call that fails, or whose `ctx` ends, removes the instance it made: its folder,
+and the link its hooks run niwa by. When something stays, the message names it
+and says why. Either niwa couldn't remove the folder or the link, or its removal
+rule kept both because the folder can hold someone's work, such as a file or a
+commit a setup script made.
+
+A setup script that runs when `ctx` ends is let finish, and the call returns
+after it. No further script starts.
 
 A process that is killed during the call can't clean up, so the folder stays.
 

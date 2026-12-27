@@ -36,6 +36,8 @@ type createFolder struct {
 	marker []byte
 	// hadStateDir says a found folder already had a .niwa, a link included.
 	hadStateDir bool
+	// later says removeFailedCreate removes the folder, so discard doesn't.
+	later bool
 }
 
 // KeptInstanceError is a failure in a folder that was there before the create:
@@ -114,7 +116,7 @@ func holdsOnlyClaim(dir string) bool {
 // marker back as it was. A simulated kill leaves everything, as a real one
 // does.
 func (f createFolder) discard(err error) error {
-	if errors.Is(err, errSimulatedKill) {
+	if errors.Is(err, errSimulatedKill) || f.later {
 		return err
 	}
 	if f.owned {
@@ -222,25 +224,81 @@ func foundAtCreatePath(path string) error {
 	return fmt.Errorf("%s is already at %s, and this create didn't make it, so niwa changed nothing there; look at what it holds and move or remove it", what, path)
 }
 
-// removeFailedCreate is what CreateOptions.RemoveOnFailure adds once a create
-// has failed with err. delivered says that the instance was finished and only
-// a delivery outside it, or the last pending marker, failed: then the Claude
-// Code trust it was given is withdrawn with it. The caller still holds the
-// instance's lock. linked says the create was given a niwa for the instance's
-// hooks, whose link goes too. The returned error is err, or err with what niwa
-// couldn't remove.
-func (a *Applier) removeFailedCreate(workspaceRoot, instanceRoot string, delivered, linked bool, err error) error {
+// failedCreate is what a create with RemoveOnFailure knew when it failed.
+type failedCreate struct {
+	// delivered says that the instance was finished and only a delivery outside
+	// it, or the last pending marker, failed: then the Claude Code trust it was
+	// given is withdrawn with it.
+	delivered bool
+	// linked says the create was given a niwa for the instance's hooks, whose
+	// link goes too.
+	linked bool
+	// scripts says that a setup script may have run, which can leave work.
+	scripts bool
+	// unsaved is the finished state, when saving it is what failed.
+	unsaved *InstanceState
+	// keep is CreateOptions.KeepOnFailure.
+	keep func(instanceRoot string) string
+}
+
+// removeFailedCreate takes back the instance of a create that has failed with
+// err. The caller still holds the instance's lock. The returned error is err, or
+// err with what stayed.
+func (a *Applier) removeFailedCreate(workspaceRoot, instanceRoot string, f failedCreate, err error) error {
 	if errors.Is(err, errSimulatedKill) {
 		return err
 	}
-	var removeErr error
-	if delivered {
-		removeErr = DestroyInstance(workspaceRoot, instanceRoot, WithDestroyReporter(a.Reporter))
-	} else {
-		removeErr = os.RemoveAll(instanceRoot)
+	keep := f.keep
+	if !f.scripts {
+		keep = nil
+	} else if keep != nil && !f.delivered {
+		recordFailedCreate(instanceRoot, f.unsaved)
 	}
-	if removeErr != nil {
-		err = &LeftoverError{What: "folder", Path: instanceRoot, Err: err, Remove: removeErr}
+	remove := func() error { return os.RemoveAll(instanceRoot) }
+	if f.delivered {
+		remove = func() error {
+			return DestroyInstance(workspaceRoot, instanceRoot, WithDestroyReporter(a.Reporter))
+		}
+	}
+	return TakeBackInstance(workspaceRoot, instanceRoot, f.linked, keep, remove, err)
+}
+
+// recordFailedCreate records what the create wrote before it failed, so that
+// the removal rule, now or in a later pass, can tell it from somebody's work.
+// unsaved is the finished state, or nil when the create didn't get that far; it
+// is saved as that of an instance still being made. What can't be recorded
+// makes the rule keep more.
+func recordFailedCreate(instanceRoot string, unsaved *InstanceState) {
+	if unsaved != nil {
+		state := *unsaved
+		state.Lifecycle = LifecycleProvisioning
+		// The create has withdrawn the trust it gave.
+		state.ClaudeTrust, state.ClaudeTrustRepos = nil, nil
+		// The place is niwa's own. No state can be saved over a folder.
+		if info, err := os.Lstat(statePath(instanceRoot)); err == nil && info.IsDir() {
+			_ = os.RemoveAll(statePath(instanceRoot))
+		}
+		_ = SaveState(instanceRoot, &state)
+	}
+	_ = RecordProvisionedFiles(instanceRoot)
+}
+
+// TakeBackInstance removes an instance nobody was given, and its hook-niwa link
+// when linked, after err. keep, when set, is asked first, and what it says keeps
+// both: a later pass judges the folder. The link goes even when the folder
+// couldn't be removed, and a folder that's gone already is no failure. The
+// returned error is err, or err with what stayed. The caller holds the
+// instance's lock.
+func TakeBackInstance(workspaceRoot, instanceRoot string, linked bool, keep func(instanceRoot string) string, remove func() error, err error) error {
+	if _, statErr := os.Lstat(instanceRoot); !errors.Is(statErr, fs.ErrNotExist) {
+		if keep != nil {
+			if kept := keep(instanceRoot); kept != "" {
+				return InstanceStayed(workspaceRoot, instanceRoot, LeftoverError{Kept: kept}, err)
+			}
+		}
+		if removeErr := remove(); removeErr != nil {
+			err = &LeftoverError{What: "folder", Path: instanceRoot, Err: err, Remove: removeErr}
+		}
 	}
 	if !linked {
 		return err
@@ -250,4 +308,20 @@ func (a *Applier) removeFailedCreate(workspaceRoot, instanceRoot string, deliver
 		err = &LeftoverError{What: "link", Path: HookNiwaLink(workspaceRoot, name), Err: err, Remove: linkErr}
 	}
 	return err
+}
+
+// InstanceStayed is err with the instance's folder, and its hook-niwa link when
+// there is one, named as left for the reason in why.
+func InstanceStayed(workspaceRoot, instanceRoot string, why LeftoverError, err error) error {
+	folder, link := why, why
+	folder.What, folder.Path, folder.Err = "folder", instanceRoot, err
+	name := filepath.Base(instanceRoot)
+	if noHookNiwaDir(hookNiwaDir(workspaceRoot, name)) {
+		return &folder
+	}
+	link.What, link.Path, link.Err = "link", HookNiwaLink(workspaceRoot, name), &folder
+	if link.Kept != "" {
+		link.Kept = "the folder's hooks run niwa by it"
+	}
+	return &link
 }

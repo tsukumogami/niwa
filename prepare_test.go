@@ -228,6 +228,31 @@ func onMarker(t *testing.T, clock func() time.Time) {
 	launchreg.MarkerClock = clock
 }
 
+// The hooks' niwa can be reached as a package manager and the system lay links:
+// one into another folder, one in the place of a folder, through folders their
+// group can write to and below one like the system's folder for temporary files.
+// Its group can write to the file too, and root owns one of the folders.
+func TestPrepareInstanceTakesALinkedNiwa(t *testing.T) {
+	fileRemotes(t)
+	w, opts := prepareHere(t)
+	w.write(t, "store/niwa-1/bin/niwa", "#!/bin/sh\n", 0o755)
+	must(t, os.Chmod(filepath.Join(w.base, "store", "niwa-1", "bin"), 0o775))
+	must(t, os.Chmod(filepath.Join(w.base, "store", "niwa-1", "bin", "niwa"), 0o775))
+	defer niwa.StubOwner(0, filepath.Join(w.base, "store"))()
+	must(t, os.Symlink("niwa-1", filepath.Join(w.base, "store", "current")))
+	linked := filepath.Join(w.base, "shared", "bin")
+	must(t, os.MkdirAll(linked, 0o775))
+	must(t, os.Chmod(linked, 0o775))
+	must(t, os.Chmod(filepath.Dir(linked), 0o777|os.ModeSticky))
+	must(t, os.Symlink("../../store/current/bin/niwa", filepath.Join(linked, "niwa")))
+	opts.NiwaPath = filepath.Join(linked, "niwa")
+	inst, err := niwa.PrepareInstance(t.Context(), opts)
+	must(t, err)
+	if target, err := os.Readlink(workspace.HookNiwaLink(w.root, inst.Name)); err != nil || target != opts.NiwaPath {
+		t.Errorf("the hooks' niwa is %q, %v", target, err)
+	}
+}
+
 // instances is the instance folders in the workspace, and links the folders of
 // the links their hooks run, one for each instance and of its name.
 func (w *launchFixture) instances(t *testing.T) []string {

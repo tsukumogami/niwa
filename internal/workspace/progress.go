@@ -69,11 +69,19 @@ type CreateOptions struct {
 	// RemoveOnFailure makes a create that fails leave no directory in the
 	// cases where it otherwise stays: a failed delivery outside the instance,
 	// and a PendingMarker that fails at the end. The link to NiwaPath goes with
-	// it. What can't be removed is named in a LeftoverError. A create that finds anything at the
-	// directory's path fails and changes nothing there. For a caller that gives
-	// nobody the directory until the create has succeeded. A directory made
-	// beforehand to claim the name (Applier.ClaimedInstance) counts as found.
+	// it. What can't be removed is named in a LeftoverError. A create that finds
+	// anything at the directory's path fails and changes nothing there. For a
+	// caller that gives nobody the directory until the create has succeeded. A
+	// directory made beforehand to claim the name (Applier.ClaimedInstance)
+	// counts as found.
 	RemoveOnFailure bool
+	// KeepOnFailure, when set, is asked by RemoveOnFailure why the directory has
+	// to stay, and says "" when it may go. It is asked only once a setup script
+	// may have run: before that nothing in the directory is anybody's work. A
+	// directory that stays keeps its pending marker and its link, and a
+	// LeftoverError names both. The caller's lock on the instance is still held,
+	// so KeepOnFailure mustn't take it.
+	KeepOnFailure func(instanceRoot string) string
 	// RecordAsWritten makes the create put the files it writes, with their
 	// hashes, into the instance's state several times on the way instead of
 	// once at its end. A create that's killed then leaves a record of what is
