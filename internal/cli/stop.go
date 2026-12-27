@@ -284,7 +284,7 @@ func stopCommand(ctx context.Context, out io.Writer, jsonOut bool, args []string
 	if err != nil {
 		return err
 	}
-	place, err := unplacedAsPerson(verbStop, target, "", c, stopPlace(c.WorkspaceRoot))
+	place, err := unplacedAsPerson(verbStop, target, terminalNeed{}, c, stopPlace(c.WorkspaceRoot))
 	if err != nil {
 		return err
 	}

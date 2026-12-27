@@ -529,7 +529,8 @@ func TestParseStatus(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []statusEntry{{Kind: "changed", Path: "src/a b.go", XY: ".M"}, {Kind: "renamed", Path: "new.go"}, {Kind: "untracked", Path: "notes\ntxt"}}
+	one := "100644 " + strings.Repeat("a", 40)
+	want := []statusEntry{{Kind: "changed", Path: "src/a b.go", XY: ".M", Index: one}, {Kind: "renamed", Path: "new.go", Index: one}, {Kind: "untracked", Path: "notes\ntxt"}}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("parseStatus = %+v, want %+v", got, want)
 	}
@@ -541,6 +542,36 @@ func TestParseStatus(t *testing.T) {
 	} {
 		if _, err := parseStatus([]byte(bad)); err == nil {
 			t.Errorf("parseStatus(%q) parsed", bad)
+		}
+	}
+}
+
+// The index's own mode and id are kept, not HEAD's or the work tree's, and an
+// unmerged path has three of each. A record without them can't be compared
+// later, so it's an error.
+func TestParseStatusReadsWhatTheIndexHolds(t *testing.T) {
+	a, b, c, long := strings.Repeat("a", 40), strings.Repeat("b", 40), strings.Repeat("c", 40), strings.Repeat("d", 64)
+	for rec, want := range map[string]string{
+		"1 M. N... 100644 100755 100600 " + a + " " + b + " f":                          "100755 " + b,
+		"1 A. N... 000000 100644 100644 " + strings.Repeat("0", 64) + " " + long + " f": "100644 " + long,
+		"2 R. N... 100644 100755 100600 " + a + " " + b + " R90 f\x00old":               "100755 " + b,
+		"u UU N... 100644 100755 120000 100600 " + a + " " + b + " " + c + " f":         "100644 100755 120000 " + a + " " + b + " " + c,
+		"? f": "",
+	} {
+		got, err := parseStatus([]byte(rec + "\x00"))
+		if err != nil || len(got) != 1 || got[0].Path != "f" || got[0].Index != want {
+			t.Errorf("parseStatus(%q) = %+v, %v; want index %q", rec, got, err, want)
+		}
+	}
+	for _, rec := range []string{
+		"1 M. N... 100644 100644 100644 " + a + " ? f",
+		"1 M. N... 100644 100644 100644 " + a + " " + b[1:] + " f",
+		"1 M. N... 100644 ? 100644 " + a + " " + b + " f",
+		"2 R. N... 100644 100644 100644 " + a + " ? R90 f\x00old",
+		"u UU N... 100644 100644 100644 100644 " + a + " " + b + " ? f",
+	} {
+		if got, err := parseStatus([]byte(rec + "\x00")); err == nil {
+			t.Errorf("parseStatus(%q) = %+v; want an error", rec, got)
 		}
 	}
 }

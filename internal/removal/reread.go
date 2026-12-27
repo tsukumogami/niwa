@@ -108,9 +108,12 @@ type repoState struct {
 	// snapshot's own read. It says so when the status had run.
 	rechecked string
 	status    []string
-	index     []string
-	staged    []string
-	prints    map[string]string
+	// versions is what the index holds for each tracked path the status
+	// names (statusEntry.Index).
+	versions map[string]string
+	index    []string
+	staged   []string
+	prints   map[string]string
 	// unread names each loose path whose fingerprint couldn't be read;
 	// the snapshot counts each as a read that failed.
 	unread    []string
@@ -330,7 +333,8 @@ func (e *Env) readRepoState(ctx context.Context, r RepoRead, instancePath, at st
 		st.index = indexKeys(index)
 		// The same filter the first read applied, so a tracked file whose
 		// case differs only on disk is no difference between the two.
-		st.status = statusKeys(dropCaseTwinEntries(dirs.WorkTree, entries, index, nil))
+		entries = dropCaseTwinEntries(dirs.WorkTree, entries, index, nil)
+		st.status, st.versions = statusKeys(entries), indexVersions(entries)
 	}
 	if r.prunable {
 		staged, err := e.readPrunedIndex(ctx, dirs.GitDir)
@@ -480,6 +484,18 @@ func statusKeys(entries []statusEntry) []string {
 	return out
 }
 
+// indexVersions maps each tracked path in entries to what the index holds
+// for it. statusKeys doesn't carry it, since its lines are shown to a person.
+func indexVersions(entries []statusEntry) map[string]string {
+	out := map[string]string{}
+	for _, en := range entries {
+		if en.Index != "" {
+			out[en.Path] = en.Index
+		}
+	}
+	return out
+}
+
 func indexKeys(entries []indexEntry) []string {
 	out := make([]string, 0, len(entries))
 	for _, en := range entries {
@@ -526,6 +542,7 @@ func (s Snapshot) RuleDifferences(v Verdict) []string {
 			continue
 		}
 		out = append(out, pathDiffs(r.Rel, statusKeys(r.status), st.status)...)
+		out = append(out, versionDiffs(r.Rel, indexVersions(r.status), st.versions)...)
 		out = append(out, printDiffs(r.Rel, r.prints, st.prints)...)
 		out = append(out, pathDiffs(r.Rel, indexKeys(r.index), st.index)...)
 		out = append(out, pathDiffs(r.Rel, sortedCopy(r.staged), st.staged)...)
@@ -556,10 +573,10 @@ func worktreeHeads(worktrees map[string]string) []string {
 // CompareSnapshots compares a later snapshot with an earlier one and
 // returns every difference. A repository in the earlier snapshot that the
 // later one lacks, a flagged key, a status, index or staged entry that is
-// new or gone, a ref that is new, has moved or is gone, a stash entry that
-// is new or gone, a worktree whose HEAD, branch or flags changed, a record
-// under .niwa that is new, changed or gone, and every read the later
-// snapshot couldn't make is a difference.
+// new or gone, a staged version that changed, a ref that is new, has moved
+// or is gone, a stash entry that is new or gone, a worktree whose HEAD,
+// branch or flags changed, a record under .niwa that is new, changed or gone,
+// and every read the later snapshot couldn't make is a difference.
 //
 // lost names the repositories a caller removed in between; their entries
 // may be gone from the later snapshot, as repositories and as entries in
@@ -595,6 +612,7 @@ func CompareSnapshots(before, after Snapshot, lost []string) []string {
 			continue
 		}
 		out = append(out, pathDiffs(rel, b.status, a.status)...)
+		out = append(out, versionDiffs(rel, b.versions, a.versions)...)
 		out = append(out, printDiffs(rel, b.prints, a.prints)...)
 		out = append(out, pathDiffs(rel, b.index, a.index)...)
 		out = append(out, pathDiffs(rel, b.staged, a.staged)...)
@@ -706,6 +724,25 @@ func (l snapshotLabeler) loose(rel, p string) string {
 		return p
 	}
 	return rel + "/" + p
+}
+
+// versionDiffs names each path both reads list whose version in the index, its
+// content or its mode, changed in between. A path only one of them lists is
+// pathDiffs' to name.
+func versionDiffs(rel string, before, after map[string]string) []string {
+	var out []string
+	for p, b := range before {
+		a, ok := after[p]
+		if !ok || a == b {
+			continue
+		}
+		if rel != "." && rel != "" {
+			p = rel + "/" + p
+		}
+		out = append(out, p+" (staged version changed)")
+	}
+	sort.Strings(out)
+	return out
 }
 
 // printDiffs names each loose path whose fingerprint changed between two

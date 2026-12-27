@@ -22,6 +22,9 @@ func registerHandRemovalSteps(ctx *godog.ScenarioContext) {
 	ctx.Step(`^I run niwa destroy on the noted review instance from the workspace root$`, iDestroyTheNotedReviewInstance)
 	ctx.Step(`^I clean up the dispatch instance from the workspace root with "([^"]*)"$`, iCleanUpTheDispatchInstanceFromTheWorkspaceRoot)
 	ctx.Step(`^I run niwa cleanup on the noted review instance from the workspace root$`, iCleanUpTheNotedReviewInstance)
+	ctx.Step(`^koto has no record of any session$`, kotoHasNoRecordOfAnySession)
+	ctx.Step(`^I clean up the dispatch instance from the workspace root with "([^"]*)", typing the code it shows$`, iCleanUpTheDispatchInstanceTypingTheCode)
+	ctx.Step(`^I clean up the dispatch instance with "([^"]*)" and no controlling terminal$`, iCleanUpTheDispatchInstanceWithNoControllingTerminal)
 	ctx.Step(`^the error output has a line "([^"]*)" for each of "([^"]*)"$`, theErrorOutputHasALineForEach)
 	ctx.Step(`^the file "([^"]*)" in the dispatch instance is made unreadable$`, theFileIsMadeUnreadable)
 	ctx.Step(`^the file "([^"]*)" in the dispatch instance is made readable again$`, theFileIsMadeReadable)
@@ -155,6 +158,49 @@ func iCleanUpTheDispatchInstanceFromTheWorkspaceRoot(ctx context.Context, flags 
 		return ctx, fmt.Errorf("no dispatch instance recorded to clean up")
 	}
 	return ctx, cleanUpAsAPerson(ctx, s, strings.TrimSpace("niwa cleanup "+flags+" "+filepath.Base(s.lastDispatchInstancePath)))
+}
+
+// kotoHasNoRecordOfAnySession makes the scenario's koto stub answer koto
+// session workflows as koto does for an id it never opened an anchor for.
+func kotoHasNoRecordOfAnySession(ctx context.Context) error {
+	s := getState(ctx)
+	if s == nil {
+		return fmt.Errorf("no test state")
+	}
+	path := filepath.Join(s.sharedBinDir, "koto")
+	stub, err := os.ReadFile(path)
+	if err != nil {
+		return err
+	}
+	const shebang = "#!/bin/sh\n"
+	body := strings.TrimPrefix(string(stub), shebang)
+	return os.WriteFile(path, []byte(shebang+"if [ \"$1 $2\" = 'session workflows' ]; then exit 4; fi\n"+body), 0o755)
+}
+
+// iCleanUpTheDispatchInstanceTypingTheCode runs niwa cleanup as a person at a
+// terminal who types the confirmation code it shows.
+func iCleanUpTheDispatchInstanceTypingTheCode(ctx context.Context, flags string) (context.Context, error) {
+	s := getState(ctx)
+	if s == nil {
+		return ctx, fmt.Errorf("no test state")
+	}
+	if s.lastDispatchInstancePath == "" {
+		return ctx, fmt.Errorf("no dispatch instance recorded to clean up")
+	}
+	return runAtATerminalTypingTheCode(ctx, "niwa cleanup "+flags+" "+filepath.Base(s.lastDispatchInstancePath), "", nil)
+}
+
+// iCleanUpTheDispatchInstanceWithNoControllingTerminal runs niwa cleanup as a
+// program with no terminal does, a desktop app say.
+func iCleanUpTheDispatchInstanceWithNoControllingTerminal(ctx context.Context, flags string) (context.Context, error) {
+	s := getState(ctx)
+	if s == nil {
+		return ctx, fmt.Errorf("no test state")
+	}
+	if s.lastDispatchInstancePath == "" {
+		return ctx, fmt.Errorf("no dispatch instance recorded to clean up")
+	}
+	return iRunWithNoControllingTerminal(ctx, "niwa cleanup "+flags+" "+filepath.Base(s.lastDispatchInstancePath))
 }
 
 // cleanUpAsAPerson runs command, a niwa cleanup, from the workspace root

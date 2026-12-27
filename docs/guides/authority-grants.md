@@ -1206,8 +1206,9 @@ What each placement may do:
   before caller keys existed. Dispatching the session again gives it a key.
 - An unknown caller acts on nothing and is refused with `caller-unplaced`,
   except by `niwa stop` and `niwa cleanup`, which take one with no sign of an
-  agent as the person. `niwa cleanup --discard-unpushed` still needs a
-  terminal from it (`no-terminal`).
+  agent as the person. `niwa cleanup` with `--discard-unpushed` or `--confirm`
+  still needs a terminal from it (`no-terminal`), and only a caller the table
+  places as a person can type the code `--confirm` asks for.
 
 `niwa wait set` is the exception: adding a hold is the safe direction, so it
 finds its session through `CLAUDE_CODE_SESSION_ID` and records whatever
@@ -1229,12 +1230,13 @@ runs into:
 - On a Linux host whose `/proc` is mounted with `hidepid`, niwa can't read
   the processes above your shell that belong to root (`sshd` and `init`
   among them), so a person there is placed unknown and refused, except by the
-  same two.
+  same two. `niwa cleanup --confirm` refuses that person too when there is
+  something to confirm.
 
 **A person's own script over ssh.** A person who runs one of these commands
 from their own script over ssh can add `-t` to that ssh command so the script
 has a terminal. `niwa stop` and `niwa cleanup` don't need it, except for
-`--discard-unpushed`.
+`--discard-unpushed` and `--confirm`.
 
 ### Sessions dispatched before caller keys
 
