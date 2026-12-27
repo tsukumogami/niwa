@@ -94,7 +94,8 @@ func (f *Failure) Unwrap() error { return f.cause }
 // credential's (config.CredentialShapedName), the user information in a URL, and
 // the user name and password of a clone or source URL (HideURL). It can hold a
 // plain-text configuration value, a value shorter than the redactor's shortest
-// fragment, or one that a file format escaped. A secret of several lines
+// fragment, one that a file format escaped, or a user name or password that git
+// encoded and that stands outside a URL. A secret of several lines
 // that starts before the part of the output niwa held, or ends after it, isn't
 // recognised.
 func (f *Failure) Output() string {
@@ -106,8 +107,12 @@ func (f *Failure) Output() string {
 
 // userInfo is the user information of a URL, whoever printed it: what stands
 // between "://" and the last @ before the next slash or white space. It's found by
-// that shape alone, since a child can encode it in more ways than one.
+// that shape alone, since a child can encode it in more ways than one. When a URL
+// has no slash after its host, ordinary text up to a later @ goes with it.
 var userInfo = regexp.MustCompile(`://[^/\s]*@`)
+
+// urlEscape is one escaped byte in a URL.
+var urlEscape = regexp.MustCompile(`%[0-9A-Fa-f]{2}`)
 
 type apartKey struct{}
 
@@ -180,8 +185,12 @@ func HideURL(ctx context.Context, raw string) (context.Context, string) {
 		values = append(values, user)
 	}
 	for _, v := range values {
-		decoded, _ := url.PathUnescape(v) // empty when it can't be decoded
-		values = append(values, decoded)
+		// One at a time, since git leaves a % that starts no escape as it is and
+		// decodes the rest.
+		values = append(values, urlEscape.ReplaceAllStringFunc(v, func(escape string) string {
+			decoded, _ := url.PathUnescape(escape)
+			return decoded
+		}))
 	}
 	return Hide(ctx, values...), scheme + "://" + rest[at+1:]
 }
