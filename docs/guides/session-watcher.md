@@ -1739,8 +1739,9 @@ niwa hasn't measured what its own stop and wake do to a self-wake.
 Claude Code's page on [agent view](https://code.claude.com/docs/en/agent-view) says
 that background shell commands and subagents carry over to a session's next process
 when its process stops or restarts, while a running monitor and a subagent's own
-shell commands stop with it. The page doesn't name `claude stop`, and niwa hasn't
-measured it for its own stop, so it doesn't count on either.
+shell commands stop with it. That passage doesn't name `claude stop`, and niwa
+hasn't measured its own stop. The two pages differ on background commands, so niwa
+counts neither on one still running nor on it being gone.
 
 niwa starts nothing of this again. The message the session is woken with asks it to
 check what is still there first, and to start again only what is missing, still
