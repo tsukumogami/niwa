@@ -293,8 +293,9 @@ func runInfisicalExport(ctx context.Context, c commander, project, env, path, to
 	if token != "" {
 		childExtras = []string{universalAuthTokenEnvVar + "=" + token}
 	}
-	// The output kept for the caller must not hold the token.
-	ctx = childoutput.Hide(ctx, token)
+	// Neither the error nor the output kept for the caller may hold the
+	// token, wherever the provider's config has it from.
+	ctx = childoutput.Register(ctx, token)
 	bound := callBound(exportTimeout)
 	callCtx, cancel := withCallDeadline(ctx, bound)
 	defer cancel()
@@ -346,7 +347,7 @@ func runInfisicalExport(ctx context.Context, c commander, project, env, path, to
 		)
 	}
 	if exitCode != 0 {
-		scrubbed := vault.ScrubStderr(ctx, stderrBytes)
+		scrubbed := childoutput.Scrub(ctx, string(stderrBytes))
 		// The error text and sentinel are the ones niwa has always
 		// returned; the class rides alongside them. The auth markers
 		// still pick the sentinel for an answered failure, but no
@@ -399,11 +400,11 @@ func runInfisicalExport(ctx context.Context, c commander, project, env, path, to
 		), vault.FailureClass{Class: vault.ClassAnswered})
 	}
 
-	values, parseErr := parseExportJSON(stdout)
+	values, parseErr := parseExportJSON(ctx, stdout)
 	if parseErr != nil {
 		// The export exited 0, so the service answered; output niwa
 		// can't read is not a lapse and needs no probe.
-		scrubbed := vault.ScrubStderr(ctx, stderrBytes)
+		scrubbed := childoutput.Scrub(ctx, string(stderrBytes))
 		return nil, vault.VersionToken{}, vault.Classify(childoutput.Error(ctx, childoutput.Child{
 			Step: childoutput.StepSecrets, Program: "infisical", Output: string(stderrBytes),
 		}, secret.Errorf(
@@ -430,12 +431,13 @@ func exportTimedOutError(bound time.Duration) error {
 //  2. An array of objects: [{"key":"KEY", "value":"value"}, ...]
 //
 // Unknown fields in shape (2) are ignored. The function returns a
-// map keyed by the secret name.
+// map keyed by the secret name. An error that names a key goes
+// through ctx's redactor first.
 //
 // A well-formed empty payload (`{}` or `[]`) returns an empty map
 // and no error — the project may legitimately have no secrets at
 // this path.
-func parseExportJSON(raw []byte) (map[string]string, error) {
+func parseExportJSON(ctx context.Context, raw []byte) (map[string]string, error) {
 	trimmed := bytes.TrimSpace(raw)
 	if len(trimmed) == 0 {
 		return map[string]string{}, nil
@@ -457,7 +459,7 @@ func parseExportJSON(raw []byte) (map[string]string, error) {
 			for k, v := range loose {
 				s, ok := v.(string)
 				if !ok {
-					return nil, fmt.Errorf("json: value for key %q is not a string (got %T)", k, v)
+					return nil, fmt.Errorf("json: value for key %q is not a string (got %T)", childoutput.Scrub(ctx, k), v)
 				}
 				out[k] = s
 			}
