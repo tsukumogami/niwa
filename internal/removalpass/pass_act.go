@@ -418,7 +418,7 @@ func (a *PassActor) TakeUnit(t PassUnit, steps UnitSteps) unitTake {
 	}
 	if why := HeldByProgram(a.Root, t.InstancePath, a.Now); why.Reason != "" {
 		// Asked before the prelude, which removes, and before the rule, whose
-		// keep still trims build trees. Nothing in a held instance is touched.
+		// keep still trims build trees. Nothing of a held instance is removed.
 		out.Outcome.Kind, out.Outcome.Reason, out.Outcome.ReasonClass = OutcomeKept, why.Reason, why.Answer
 		out.kept = []KeptUnit{{Name: name, Reason: why.Reason, Class: why.Answer}}
 		if a.verdictOnly {
@@ -1452,7 +1452,8 @@ func recoverTombstones(out io.Writer, workspaceRoot string, res *PassResult) {
 // own instance lock, checked again under it, and removed through the same
 // destroy plan every removal ends with. A directory with nothing in it at
 // all is not a leftover and is left alone, and one whose lock is held (a
-// create or a removal running) is skipped until a later pass.
+// create or a removal running) is skipped until a later pass. So is one a
+// program that hosts Claude Code holds, for as long as it does.
 func finishLeftovers(out io.Writer, workspaceRoot string, now time.Time, res *PassResult) {
 	dirs, err := workspace.EnumerateLeftovers(workspaceRoot)
 	if err != nil {
@@ -1479,10 +1480,10 @@ func finishLeftover(out io.Writer, workspaceRoot, dir string, now time.Time, res
 		ReportReapKept(out, k)
 	}
 	plan, err := workspace.PrepareDestroy(workspaceRoot, dir)
-	// Asked last before the removal, and before a refusal is printed. The
-	// backstop reports the hold of a directory it takes up as a unit, which no
-	// mapped one is, and which can be a later pass's work while the directory is
-	// young; the others are reported here.
+	// Asked last before the removal, and before a refusal is printed. A
+	// directory with a dispatch's name and no session mapped to it is left to the
+	// backstop, which prints the line once the directory is old enough. Any other
+	// is reported here, since no later step would.
 	if why := HeldByProgram(workspaceRoot, dir, now); why.Reason != "" {
 		if !IsDispatchInstanceName(name) || BackstopMapped(workspaceRoot, dir) {
 			k := KeptUnit{Name: name, Reason: why.Reason, Class: why.Answer}

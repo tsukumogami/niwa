@@ -183,9 +183,10 @@ func makeStoreDirPrivate(dir string) error {
 
 // refuseStoreDir refuses a store directory that is a symlink, isn't a
 // directory or belongs to another user, naming it and saying how to clear
-// it. Clearing it loses nothing niwa needs: the files a link points to stay
-// where they are, and niwa makes a fresh private directory on its next
-// write.
+// it. The files a link points to stay where they are, and niwa makes a fresh
+// private directory on its next write. Only the hold records are missed then,
+// since their instances aren't kept without them: removalpass.HeldByProgram,
+// which prints this, says to keep them.
 func refuseStoreDir(dir string, info fs.FileInfo) error {
 	switch {
 	case info.Mode()&fs.ModeSymlink != 0:

@@ -455,3 +455,16 @@ func TestBackstop_LeavesAnInstanceFirstMarkedAfterTheChoice(t *testing.T) {
 		}
 	}
 }
+
+// A person who repairs the folder of the holder records, by removing a link in
+// its place as the refusal says, is told to keep the records.
+func TestHold_FolderLineSaysToKeepTheRecords(t *testing.T) {
+	f := newHeldFixture(t)
+	must(t, workspace.PrepareStoreDirs(f.root))
+	dir := filepath.Join(workspace.LaunchDir(f.root), launchreg.HolderDirName)
+	must(t, os.Symlink(t.TempDir(), dir))
+	why := HeldByProgram(f.root, f.instance, time.Now())
+	if !strings.Contains(why.Reason, dir) || !strings.Contains(why.Reason, "keep the hold records") {
+		t.Errorf("the reason is %q; want one that names %s and says to keep the records", why.Reason, dir)
+	}
+}

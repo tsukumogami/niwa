@@ -21,8 +21,10 @@ import (
 // A program that hosts Claude Code can register a session before the session
 // has a conversation, a process or a job directory, so none of the signs the
 // passes read says it is needed. The holder record says it instead, and every
-// step that would remove something of an instance asks HeldByProgram first,
-// under the instance's lock, which registering a session takes too.
+// step of a pass that would remove something of an instance asks HeldByProgram
+// first, under the instance's lock, which registering a session takes too.
+// JudgeByRule asks as well, but not of an instance its caller just made, and
+// takes no lock itself. niwa destroy, cleanup and reset don't ask yet.
 
 // HeldByProgram is why a program that hosts Claude Code keeps the instance at
 // instancePath, or an empty reason when none does. A record that can't be read
@@ -40,7 +42,7 @@ func HeldByProgram(root, instancePath string, now time.Time) KeepWhy {
 	holders, unread, err := launchreg.ListHolders(root)
 	if err != nil {
 		dir := filepath.Join(workspace.LaunchDir(root), launchreg.HolderDirName)
-		return holdUnread("whether a program that hosts Claude Code holds it can't be told until niwa can read "+dir+" and the folder it is in: ", err)
+		return holdUnread("whether a program that hosts Claude Code holds it can't be told until niwa can read "+dir+" and the folder it is in (keep the hold records when you repair that): ", err)
 	}
 	var untold KeepWhy
 	for _, h := range holders {

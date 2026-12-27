@@ -35,7 +35,8 @@ type HolderRecord struct {
 	DispatchID string `json:"dispatch_id"`
 	// Instance is the instance's absolute path, as the program gave it.
 	Instance string `json:"instance"`
-	// PluginDirs are the program's own plugin folders. No other record has them.
+	// PluginDirs are the program's own plugin folders. Those in a launch record
+	// are the ones niwa dispatch was given.
 	PluginDirs []string `json:"plugin_dirs,omitempty"`
 	// PreparedAt is when registering began, not when the instance was made: a
 	// program may register an instance long after that. A record whose
@@ -160,7 +161,9 @@ func ListHolders(root string) (holders []HolderRecord, unread []UnreadHolder, er
 
 // createHolder writes the unfinished record of a new registration. It fails
 // with fs.ErrExist when the session has one, so of two registrations of one
-// session only one goes on. The record appears whole or not at all.
+// session only one goes on. The record appears whole or not at all. The caller
+// has the lock of h's instance. A record that was ended is still one, so
+// registering that session again is replaceHolder's.
 func createHolder(root string, h HolderRecord) error {
 	path, data, err := prepareHolder(root, h)
 	if err != nil {
@@ -174,7 +177,9 @@ func createHolder(root string, h HolderRecord) error {
 	return os.Link(draft, path)
 }
 
-// replaceHolder writes a session's record over the one it has.
+// replaceHolder writes a session's record over the one it has. The caller has the
+// lock of h's instance, and of the one the old record names when that is another:
+// a sweep that judges the old record under its lock would remove the new one.
 func replaceHolder(root string, h HolderRecord) error {
 	path, data, err := prepareHolder(root, h)
 	if err != nil {
