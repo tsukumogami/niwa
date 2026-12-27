@@ -57,6 +57,6 @@ func TestGateInterpreterRemovalReadsOnlyTheCallsArguments(t *testing.T) {
 			wantVerdict(t, session+": "+cmd, inRepo(session, cmd), gate.VerdictNone)
 		}
 		cmd := `python3 -c "import shutil; shutil.rmtree('.')"`
-		wantVerdict(t, session+": "+cmd, inRepo(session, cmd), gate.VerdictDeny, "removal or rename")
+		wantVerdict(t, session+": "+cmd, inRepo(session, cmd), gate.VerdictDeny, "removes or renames")
 	}
 }

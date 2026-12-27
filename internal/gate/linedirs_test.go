@@ -422,7 +422,7 @@ func TestLineDirectoryBoundsReason(t *testing.T) {
 		`f() { cd docs/many/*; rm -f a; }; f a`:       reasonLineBounds,
 		`f() { cd .niwa; rm -f instance.json; }; f a`: reasonLineDir,
 	} {
-		if _, v := decideLineDirs(t, cmd, "/bin/bash", inst, env, b); v.Reason != want {
+		if _, v := decideLineDirs(t, cmd, "/bin/bash", inst, env, b); v.LogReason != logText(want) {
 			t.Errorf("%q gives %q, want %q", cmd, v.Reason, want)
 		}
 	}
@@ -692,7 +692,7 @@ func TestLineDirectoryPastBounds(t *testing.T) {
 		moves.WriteString("cd d" + strconv.Itoa(i) + "; ")
 	}
 	for _, shell := range sedWriteShells {
-		if _, v := decideLineDirs(t, `f() { `+moves.String()+`rm -f a.txt; }; f`, shell, inst, env, b); v.Verdict != VerdictDeny || v.Reason != reasonLineBounds {
+		if _, v := decideLineDirs(t, `f() { `+moves.String()+`rm -f a.txt; }; f`, shell, inst, env, b); v.Verdict != VerdictDeny || v.LogReason != logText(reasonLineBounds) {
 			t.Errorf("%s: a relative write past the bounds gives %q (%s)", shell, v.Verdict, v.Reason)
 		}
 		if _, v := decideLineDirs(t, `f() { `+moves.String()+`rm -f /nowhere/a.txt; }; f`, shell, inst, env, b); v.Verdict != VerdictNone {
@@ -876,7 +876,7 @@ func TestLineDirectoryWayOffered(t *testing.T) {
 	writeFile(t, filepath.Join(inst, "a", "b", "x"), "")
 	writeFile(t, filepath.Join(inst, "repo", "src", "x", "a.json"), "")
 	writeFile(t, filepath.Join(inst, "repo", "src", ".cache", "a"), "")
-	if !strings.Contains(reasonLineDir, `in front of the path (/path/repo/src/**/*.o, "${tmp:?}"/*) or instead of the . (gofmt -w "$root")`) {
+	if !strings.Contains(reasonLineDir, `write its folder in front, or in place of a . (gofmt -w "$root")`) {
 		t.Fatalf("the reason offers another way than this test tries: %s", reasonLineDir)
 	}
 	// /path stands for the instance.
@@ -905,7 +905,7 @@ func TestLineDirectoryWayOffered(t *testing.T) {
 	} {
 		for _, shell := range sedWriteShells {
 			b := bound(authority.Autonomous, authority.PermissionModeNone)
-			if _, v := decideLineDirs(t, c.refused, shell, inst, env, b); v.Verdict != VerdictDeny || v.Reason != reasonLineDir {
+			if _, v := decideLineDirs(t, c.refused, shell, inst, env, b); v.Verdict != VerdictDeny || v.LogReason != logText(reasonLineDir) {
 				t.Errorf("%s: %q gives %q (%s), want a refusal with the way out", shell, c.refused, v.Verdict, v.Reason)
 			}
 			c.offered = strings.ReplaceAll(c.offered, "/path", inst)

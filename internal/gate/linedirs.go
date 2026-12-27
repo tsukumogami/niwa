@@ -143,7 +143,7 @@ func judgeLineDirs(cmds []shellops.Command, ws []shellops.WriteTarget, env PathE
 			if l.over || l.globOver {
 				why = ReasonLineBounds
 			}
-			out = append(out, shellops.Operation{Kind: shellops.GateWrite, Via: w.Via, Reason: why})
+			out = append(out, shellops.Operation{Kind: shellops.GateWrite, Via: w.Via, Shown: ShownPath(w.Path, env), Reason: why})
 		}
 	}
 	return out
