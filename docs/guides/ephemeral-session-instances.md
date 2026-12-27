@@ -1896,7 +1896,9 @@ Without that tie, a row with the session's short id and another session id is
 another session's, and cleanup refuses. The job record goes first when a job
 directory is removed, so after a removal that stopped part way niwa knows only
 the recorded id. The next cleanup then goes on only when Claude Code lists
-nothing under the recorded id or the short id.
+nothing under the recorded id or the short id. A workspace can have cleanup keep
+a session with two ids instead: see
+[Confirming the session before a cleanup](#confirming-the-session-before-a-cleanup).
 
 **A symbolic link in a job directory.** Claude Code deletes a job directory
 by its own means, which niwa can't see, so niwa can't tell whether that
@@ -1994,6 +1996,92 @@ warnings.
 > longer-lived safety-net TTL for genuinely abandoned instances is a possible future
 > addition.
 
+### Confirming the session before a cleanup
+
+A workspace can have `niwa cleanup` stop when it can't be sure about the session
+it would remove:
+
+```toml
+[session.removal]
+confirm_session = "koto"
+```
+
+Cleanup then removes nothing and says why in each of these cases:
+
+- koto has no record of the session on this computer (`session-unrecorded`). A
+  record without a run is enough.
+- niwa couldn't confirm the record (`session-unconfirmed`): koto isn't on `PATH`,
+  can't read its store, gives no usable answer within 10 seconds, or warns that one
+  of its logs ends in half a line. After that warning the same run of cleanup
+  doesn't ask koto again.
+- The session has two ids (`session-two-ids`), because Claude Code continued it
+  under a new one. The message ends with both.
+- Claude Code's record of the session is gone, so niwa can't tell whether there is
+  a second id (`session-unconfirmed`). Cleanup goes on all the same when an earlier
+  removal of the instance had already begun, or when nothing is left to delete.
+
+niwa asks `koto session workflows --harness-session <id> --json` about the
+recorded id, with koto's local store whatever backend koto is set to. The command
+writes nothing.
+
+`niwa cleanup --confirm <target>` is the way past these stops and past nothing
+else. Once every other check has passed, it shows what niwa couldn't confirm and
+asks a person to type a code at the terminal. Then it makes all its checks again,
+the pre-removal command included, and removes the session only if nothing new
+turned up. With no terminal it refuses with `no-terminal`, and an agent session is
+refused. Only cleanup makes these checks; `niwa reap`, `niwa retire` and `niwa
+destroy` don't.
+
+`--discard-unpushed` doesn't waive the stops. Given together with `--confirm`, the
+terminal lists all the work that goes too, before it asks for the code: every branch,
+tag and stash, every commit with its subject, and every file, also in a folder that
+goes whole. Work niwa finds that isn't on the list keeps the session. The terminal
+shows the list whenever there is such work, also when neither stop holds any more. What
+never keeps a session goes as in any cleanup and isn't listed: git-ignored files, for
+example, or commits that change nothing, or whose changes a remote or another commit
+already has, or a staged change of a submodule's commit. The names are shown as they
+are, so one that looks like a secret can be read there. One that holds a line break,
+an escape sequence or another character the terminal wouldn't show is quoted, with
+that character spelled out. The list is never cut, and how many of each kind it holds
+stands right above the code. If it's longer than your terminal keeps, type anything
+but the code, which removes nothing, and run the command inside `script`, which writes
+all of it to a file.
+
+When niwa can't make the list whole, it asks for no code and removes nothing. That is
+so when git can't read a repository, a repository's configuration keeps niwa from
+running git in it, a worktree's folder is gone or outside the instance, a folder can't
+be read, or a commit can't be compared with a remote. The message names the repository
+and the reason: it has no remote, for example, or the remote can't be reached, or it
+isn't on GitHub, so niwa can't ask whether a pushed branch was merged.
+Push the work, or copy it elsewhere and delete it here, then run the command again.
+Pushing doesn't help with a branch that is already on a remote outside GitHub:
+delete the local branch instead, once the remote has all of it.
+Without `--confirm`, `--discard-unpushed` still waives such a check.
+
+Work that arrives or changes after the list was shown keeps the session: a commit, a
+new file, new content in a listed file, a new staged version or mode, in the instance
+or in the session's job directory. niwa compares after the code and once more right
+before its first deletion; the next section says what can still slip in after that.
+In the instance it doesn't notice a submodule whose staged commit changed. The same
+command run again names what is new with the rest.
+
+A `before_remove` command runs again after the code. If it writes files into the
+instance or the session's job directory each time, that counts as new work, and
+`--confirm --discard-unpushed` refuses every time. Have it write somewhere else. It
+may fetch in the instance's repositories, but a fetch that brings something new after
+the list was shown makes the cleanup refuse too; run it again then.
+
+The setting is read from the workspace configuration only, not from an overlay.
+Without it nothing changes, and niwa runs no koto for a cleanup. A configuration
+that can't be read doesn't count as one without the setting: cleanup keeps the
+session and names the file.
+
+`"koto"` is the only value. Any other, an empty one included, is refused when the
+configuration loads, which stops `niwa apply` and `niwa dispatch` too. The same
+goes for a value a later niwa adds, so every machine needs that niwa before the
+workspace uses the value. A niwa from before this setting only warns about an
+unknown field, and makes neither check.
+
 ### Work that arrives during a removal
 
 A removal judges an instance and deletes it a little later, and the
@@ -2024,7 +2112,8 @@ this. Two flags change what a find does:
   deletes that too.
 
 In `cleanup`, `destroy` and `reset` the look is for the instance only, not for
-what is new in a session's job directory.
+what is new in a session's job directory. Once a person has typed the code,
+`niwa cleanup --confirm --discard-unpushed` looks there too.
 
 `niwa destroy --workspace`, the removal of a single worktree and the review
 instances `niwa watch` removes itself don't take this look. Neither does
@@ -2038,8 +2127,11 @@ moves each clone and folder into `.niwa/removing/`.
 
 After either flag has waived something, the look misses a little more, since it
 compares what it finds by name. It doesn't notice a waived file whose content
-changed, a new file in a folder that was waived whole, or a change in a
-repository that couldn't be read and was waived for that.
+on disk changed, a new file in a folder that was waived whole, or a change in a
+repository that couldn't be read and was waived for that. `niwa cleanup --confirm
+--discard-unpushed` is stricter in a workspace that sets `confirm_session`: it
+notices the first two and never waives the third ([Confirming the session before a
+cleanup](#confirming-the-session-before-a-cleanup)).
 
 ### How paths are matched
 

@@ -408,6 +408,60 @@ func TestAPendingWakeWaitsOnAnUnattributedTurn(t *testing.T) {
 	}
 }
 
+// A stop can be the last thing that wrote a session's transcript, and so move
+// the latest time an entry niwa can't place may be from. The wake is then
+// refused as somebody's possible turn: it stays owed, is asked for again only
+// once PersonWindow is over, and is sent once.
+func TestAWakeRefusedForTheStopsOwnWriteGoesOutOnce(t *testing.T) {
+	var clock *fakeClock
+	var stoppedAt time.Time
+	var finished []time.Time
+	h := newActHarness(t, func(req UnstickRequest) UnstickResult {
+		now := clock.now()
+		if req.Finish {
+			finished = append(finished, now)
+			return UnstickResult{State: OutcomeDelivered, Sent: true}
+		}
+		stoppedAt = now
+		why := string(WhyUnattributedActive)
+		return UnstickResult{State: why, Reason: why, Stopped: true, StoppedAt: now, TurnID: "turn-1"}
+	}, nil)
+	clock = &fakeClock{t: armAt}
+	h.w.cfg.Now = clock.now
+	h.w.cfg.Facts = func(Marker, time.Time) SessionFacts {
+		f := readFacts()
+		f.LastUnattributedActivity.Value = stoppedAt
+		return f
+	}
+	pass(t, h.w)
+	h.waitAct(t)
+	h.stop()
+	pass(t, h.w)
+	if st := h.state(t); st.PendingWake == nil || st.PendingWake.TurnID != "turn-1" {
+		t.Fatalf("after the stop the state = %+v, want its wake owed", st)
+	}
+	for clock.t.Before(stoppedAt.Add(PersonWindow + 2*RefusedWait)) {
+		pass(t, h.w)
+		if !h.state(t).InFlight.IsZero() {
+			h.waitAct(t)
+		}
+	}
+	if len(finished) != 1 {
+		t.Fatalf("the wake was asked for %d times, want once: %v", len(finished), finished)
+	}
+	if after := finished[0].Sub(stoppedAt); after < PersonWindow || after > PersonWindow+5*time.Minute {
+		t.Fatalf("the wake went out %v after the stop, want about %v", after, PersonWindow)
+	}
+	if st := h.state(t); st.PendingWake != nil || st.Attempts != 1 || len(st.Wakes) != 1 {
+		t.Fatalf("state = %+v, want one attempt and one wake", st)
+	}
+	for _, l := range decisionLines(t, h.home, sessA) {
+		if l["reason"] == string(WhyWakeStale) {
+			t.Fatalf("the wake went stale: %v", l)
+		}
+	}
+}
+
 // A finishing wake keeps the held rule even where a needs read is configured,
 // the same rule the act's re-check before the wake and retask's hold check
 // apply: a held session on a question dialog the stop ended is left held and

@@ -439,6 +439,14 @@ func InstallPayloadConfig(req PayloadRequest, producer agentplan.Producer) (*Pay
 		return nil, err
 	}
 
+	if req.Scope == agentplan.PayloadInRepo && plan != nil && len(req.Servers)+len(req.Env) > 0 {
+		for _, e := range plan.Entries {
+			if err := coverBeforeWrite(dir, e.Path, e.ExcludeAs); err != nil {
+				return nil, err
+			}
+		}
+	}
+
 	done := req.writes.beginPlan(plan)
 	written, excludes, err := applyPlan(plan)
 	done()

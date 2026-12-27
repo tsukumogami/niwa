@@ -26,6 +26,8 @@ const (
 	cleanupCheckRule      = "the removal rule's other checks of the instance"
 	cleanupCheckJobDir    = "the session's job directory"
 	cleanupCheckJobWork   = "unpushed work in the session's job directory"
+	// cleanupCheckConfirm is made only where the workspace switches it on.
+	cleanupCheckConfirm = "koto's record of the session and its second id"
 )
 
 // cleanupChecks is every check a cleanup makes, for a refusal that comes

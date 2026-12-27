@@ -57,28 +57,38 @@ var lookKoto = func() (string, error) { return exec.LookPath(kotoBinary) }
 // own; a non-zero exit is reported through code. A variable so tests can
 // stand in for koto.
 var runKoto = func(ctx context.Context, bin, dir string, args ...string) (stdout []byte, code int, err error) {
+	stdout, _, code, err = runKotoEnv(ctx, bin, dir, nil, args...)
+	return stdout, code, err
+}
+
+// runKotoEnv is runKoto with env, KEY=value entries, set over niwa's own
+// environment, and with what koto wrote to its standard error.
+func runKotoEnv(ctx context.Context, bin, dir string, env []string, args ...string) (stdout, stderr []byte, code int, err error) {
 	ctx, cancel := context.WithTimeout(ctx, kotoCommandTimeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, bin, args...)
 	cmd.Dir = dir
+	if len(env) > 0 {
+		cmd.Env = append(os.Environ(), env...)
+	}
 	// A process koto left behind can hold the output open after koto has
 	// gone; don't wait for it.
 	cmd.WaitDelay = 500 * time.Millisecond
-	var out bytes.Buffer
-	cmd.Stdout = &out
+	var out, errOut bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &out, &errOut
 	runErr := cmd.Run()
 	var exitErr *exec.ExitError
 	switch {
 	case runErr == nil, errors.Is(runErr, exec.ErrWaitDelay):
-		return out.Bytes(), 0, nil
+		return out.Bytes(), errOut.Bytes(), 0, nil
 	case ctx.Err() != nil:
-		return out.Bytes(), -1, fmt.Errorf("%s %w", kotoCommandName(args), errKotoNoAnswer)
+		return out.Bytes(), errOut.Bytes(), -1, fmt.Errorf("%s %w", kotoCommandName(args), errKotoNoAnswer)
 	case errors.As(runErr, &exitErr) && !exitErr.Exited():
-		return out.Bytes(), -1, fmt.Errorf("%s %w", kotoCommandName(args), errKotoKilled)
+		return out.Bytes(), errOut.Bytes(), -1, fmt.Errorf("%s %w", kotoCommandName(args), errKotoKilled)
 	case exitErr != nil:
-		return out.Bytes(), exitErr.ExitCode(), nil
+		return out.Bytes(), errOut.Bytes(), exitErr.ExitCode(), nil
 	default:
-		return out.Bytes(), -1, runErr
+		return out.Bytes(), errOut.Bytes(), -1, runErr
 	}
 }
 
