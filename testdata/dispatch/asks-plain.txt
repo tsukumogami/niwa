@@ -239,7 +239,7 @@ file work/<instance-1>/.codex/skills/demo holds 3ec91d132724f589
 file work/<instance-1>/.codex/skills/demo mode L---------
 file work/<instance-1>/.codex/skills/niwa holds b23dde5208da89be
 file work/<instance-1>/.codex/skills/niwa mode L---------
-file work/<instance-1>/.gitignore holds 9b645e92b17f330d
+file work/<instance-1>/.gitignore holds 57f104c68ccd2a2b
 file work/<instance-1>/.gitignore mode -rw-r--r--
 file work/<instance-1>/.mcp.json mode -rw-------
 file work/<instance-1>/.mcp.json:.mcpServers.first.command = "first-server"
@@ -294,7 +294,7 @@ file work/<instance-1>/.niwa/instance.json.managed_files.<base>/work/<instance-1
 file work/<instance-1>/.niwa/instance.json.managed_files.<base>/work/<instance-1>/.gitignore.hash = "sha256:<sha256>"
 file work/<instance-1>/.niwa/instance.json.managed_files.<base>/work/<instance-1>/.gitignore.provisioned = true
 file work/<instance-1>/.niwa/instance.json.managed_files.<base>/work/<instance-1>/.gitignore.stat.mtime_ns = <time>
-file work/<instance-1>/.niwa/instance.json.managed_files.<base>/work/<instance-1>/.gitignore.stat.size = 27
+file work/<instance-1>/.niwa/instance.json.managed_files.<base>/work/<instance-1>/.gitignore.stat.size = 49
 file work/<instance-1>/.niwa/instance.json.managed_files.<base>/work/<instance-1>/.mcp.json.generated = "<time>"
 file work/<instance-1>/.niwa/instance.json.managed_files.<base>/work/<instance-1>/.mcp.json.hash = "sha256:<sha256>"
 file work/<instance-1>/.niwa/instance.json.managed_files.<base>/work/<instance-1>/AGENTS.md.generated = "<time>"
