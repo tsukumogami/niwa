@@ -155,3 +155,48 @@ func TestSessionsUnknownTargetStillRefused(t *testing.T) {
 		t.Fatalf("refusal = %+v", doc)
 	}
 }
+
+// TestSessionsReviewTargetNeedUnavailable: niwa sessions <handle> says why a
+// review's need is unavailable, in words of its own for every reason, and
+// --json prints what it prints for a review with no need.
+func TestSessionsReviewTargetNeedUnavailable(t *testing.T) {
+	f := newModeFixture(t, "auto")
+	t.Setenv("CLAUDE_CONFIG_DIR", "")
+	rec := stageFactsReview(t, f)
+	facts := func(need, reason string, args ...string) string {
+		t.Helper()
+		rec.Need, rec.NeedReason = need, reason
+		if err := watch.SaveStagedRecord(f.root, rec); err != nil {
+			t.Fatal(err)
+		}
+		out, _, err := runSessionsCommand(t, append([]string{rec.Handle, "--workspace", f.root}, args...)...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	for _, need := range []string{watch.NeedNone, watch.NeedOpen} {
+		if out := facts(need, ""); strings.Contains(out, "need:") {
+			t.Errorf("a review whose need is %s shows a need line:\n%s", need, out)
+		}
+	}
+	wantJSON := facts(watch.NeedNone, "", "--json")
+	unknown := reviewNeedReasonText(clidoc.ReviewNeedReasonUnknown)
+	seen := map[string]string{}
+	for _, reason := range clidoc.ReviewNeedReasons() {
+		text := reviewNeedReasonText(reason)
+		if other, ok := seen[text]; ok {
+			t.Errorf("%s and %s read the same: %s", reason, other, text)
+		}
+		seen[text] = reason
+		if out := facts(watch.NeedUnavailable, reason); !strings.Contains(out, "\n  need:     "+text+" ("+reason+")\n") {
+			t.Errorf("%s: text facts:\n%s", reason, out)
+		}
+		if out := facts(watch.NeedUnavailable, reason, "--json"); out != wantJSON {
+			t.Errorf("%s: --json changed:\n%s\nwant\n%s", reason, out, wantJSON)
+		}
+	}
+	if out := facts(watch.NeedUnavailable, "made-up\x07"); !strings.Contains(out, "\n  need:     "+unknown+" (unknown)\n") {
+		t.Errorf("a reason niwa doesn't know: text facts:\n%s", out)
+	}
+}
