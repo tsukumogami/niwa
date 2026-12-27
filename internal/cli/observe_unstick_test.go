@@ -50,16 +50,18 @@ func withFacts(t *testing.T, facts func() observe.SessionFacts) {
 	t.Cleanup(func() { observeFactsNow = prev })
 }
 
-// TestTheWakeTellsOfLostTimers holds the wake's text to saying that the stop may
-// have ended a timer or a loop, before it allows the session to end its turn: a
-// session that paces itself would otherwise sleep on with nobody noticing. The
-// session lists what it has first, so a task that came back isn't set up twice.
-func TestTheWakeTellsOfLostTimers(t *testing.T) {
+// TestTheWakeTellsOfLostWork holds the wake's text to saying that the stop may
+// have ended a background command, a monitor, a timer or a loop, before it allows
+// the session to end its turn: a session waiting on one would otherwise sleep on
+// with nobody noticing. The session looks at what is still there first, so nothing
+// that came back or never ended is started twice.
+func TestTheWakeTellsOfLostWork(t *testing.T) {
 	at := 0
 	for _, part := range []string{
 		"Don't retry the declined call",
-		"may also have ended timers, scheduled tasks or a self-paced loop",
-		"If you had any, list your scheduled tasks first and set up again only what is missing.",
+		"may also have ended background commands, monitors, timers, scheduled tasks or a self-paced loop",
+		"If you had any, first check what is still running and list your scheduled tasks.",
+		"Start again only what is missing, still needed and safe to repeat.",
 		"end your turn if you can't",
 	} {
 		i := strings.Index(observeUnstickPrompt[at:], part)

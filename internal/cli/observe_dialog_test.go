@@ -320,7 +320,8 @@ func TestTheLastLookComesAfterTheLastListing(t *testing.T) {
 
 // TestNothingReadsTheTranscriptAfterTheLastLook has the stop note's calls read
 // before the last look: a read after it, of up to PendingMaxBytes, would only
-// give somebody more time to answer the dialog before the stop.
+// give somebody more time to answer the dialog before the stop. It sees only the
+// reads made through readPendingCallsFunc.
 func TestNothingReadsTheTranscriptAfterTheLastLook(t *testing.T) {
 	rf, req := dialogAct(t, observe.UnstickRequest{Class: observe.ClassPermissionPrompt, CallID: "toolu_1"},
 		func(rf *retaskFixture) { rf.opens(t, "toolu_1 Bash") })

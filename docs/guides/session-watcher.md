@@ -1508,9 +1508,10 @@ the session, which declines every open call, and wakes it in place under the
 same session id with one fixed message. The message says the observer
 stopped the session because a dialog stood with nobody there, that nothing
 was approved and no question was answered, that the worker shouldn't
-retry the declined call, and that a timer or loop it had set up may be gone, so
-it should list what it still has and set up only what is missing. Nothing in this
-path approves a call, answers a question or writes a permission decision.
+retry the declined call, and that background commands, monitors, timers and loops
+it had started may be gone, so it should check what is still there and start again
+only what is missing, still needed and safe to repeat. Nothing in this path
+approves a call, answers a question or writes a permission decision.
 
 The act runs beside the pass loop, so a pass is never held up by it, and a
 session has at most one act at a time. Before it starts, the act is recorded
@@ -1716,18 +1717,27 @@ attached after the look, and an answer given anywhere but in an attached
 terminal. The list that `claude agents` shows goes unseen too, since it leaves
 `unwatched` true.
 
-**A self-wake the session has armed** doesn't keep it from being acted on, and
-the stop ends the process that would have fired it. Whether it comes back
-depends on its kind. Claude Code's documentation of
+**A self-wake, a background command or a monitor of the session** doesn't keep it
+from being acted on, and the stop ends the process that would have fired the
+self-wake. Whether that comes back depends on its kind. Claude Code's documentation of
 [scheduled tasks](https://code.claude.com/docs/en/scheduled-tasks) says that a
 resumed session gets back the tasks made with `CronCreate`, apart from expired
 ones and one-shot tasks whose time has passed, and that a recurring task doesn't
 make up for runs it missed. So a one-shot task that comes due before the session
 is woken can be lost. For a self-paced loop the documentation says to start it
-again after a resume, so count on losing that too. The documentation doesn't name
-`claude stop`, and niwa's own stop and wake haven't been measured for this. niwa
-doesn't arm a lost self-wake again. The message the session is woken with asks it
-to.
+again after a resume, and that in a background session it stops if its next wakeup
+comes due while the session's process isn't running. So count on losing that too.
+
+The same page says that a session resumed with `claude --resume` or
+`claude --continue` doesn't get back the background Bash commands and monitors that
+were running when it ended. Its section on this doesn't name `claude stop`, and
+niwa's own stop and wake haven't been measured, neither for self-wakes nor for
+background commands and monitors. So niwa can't say whether a background command
+is still running after the stop.
+
+niwa starts nothing of this again. The message the session is woken with asks it to
+check what is still there first, and to start again only what is missing, still
+needed and safe to repeat.
 
 ### Prompts with another owner
 

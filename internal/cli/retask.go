@@ -480,9 +480,9 @@ func wakeStopDialogRefusal(path string) *retaskHookRefusal {
 
 // observeUnstickPrompt is the observer's whole task for the session it wakes,
 // set after retask's decline block. It is fixed: no session-written text
-// reaches a wake the observer sends. It speaks of timers because a stop can end
-// them and nothing else tells the session.
-const observeUnstickPrompt = "niwa's observer stopped this session because a dialog stood with nobody there to answer it. Nothing was approved and no question was answered. Don't retry the declined call or reach its result another way. The stop may also have ended timers, scheduled tasks or a self-paced loop you had set up. If you had any, list your scheduled tasks first and set up again only what is missing. Then carry on with work that doesn't need the declined call, or end your turn if you can't."
+// reaches a wake the observer sends. It speaks of background work and
+// timers because a stop can end them, and a session waiting on one would sleep on.
+const observeUnstickPrompt = "niwa's observer stopped this session because a dialog stood with nobody there to answer it. Nothing was approved and no question was answered. Don't retry the declined call or reach its result another way. The stop may also have ended background commands, monitors, timers, scheduled tasks or a self-paced loop you had started. If you had any, first check what is still running and list your scheduled tasks. Start again only what is missing, still needed and safe to repeat. Then carry on with work that doesn't need the declined call, or end your turn if you can't."
 
 // retaskLockCommand is the command the core names as the instance lock's
 // holder. A destroy, reap, resume or watch prune that finds the lock held
