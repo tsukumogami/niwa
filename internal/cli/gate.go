@@ -915,10 +915,12 @@ func gateWorktreeRepo(instance string) func(string) (string, bool) {
 	}
 }
 
-// lineDirLimit is the time gate.LineDirWrites may take: a fifth of the
+// lineDirLimit is the time gate.LineDirWrites, and then
+// gate.UnknownNameWrites with what is left, may take: a fifth of the
 // watchdog's, and never more than half of what the watchdog leaves, so that a
-// slow second reading costs its own findings and leaves the decision after it
-// time of its own.
+// slow reading leaves the decision after it time of its own. The first adds
+// nothing once it is out of time; the second then refuses a line that names a
+// protected folder and isn't plainly read-only.
 func (g *gateContext) lineDirLimit() time.Duration {
 	return min(gateWatchdog/5, (gateWatchdog-time.Since(g.started))/2)
 }
@@ -953,9 +955,11 @@ func (g *gateContext) route(tool string, input map[string]any, cwd string) gateR
 		res := gate.ClassifyLine(text, opts)
 		targets := append(append([]shellops.WriteTarget(nil), res.Writes...), gate.LineGlobWrites(res)...)
 		writes := gate.ResolveWrites(targets, func() ([]shellops.LiftTarget, string) { return shellops.LiftLine(text, res) }, env)
-		// A second reading that can only add a refusal. Its operations come
-		// after all others: a line refused without them keeps its reason.
-		added := gate.LineDirWrites(text, opts, res, targets, env, g.lineDirLimit())
+		// Two more readings that can only add a refusal. Their operations
+		// come after all others: a line refused without them keeps its reason.
+		until := time.Now().Add(g.lineDirLimit())
+		added := gate.LineDirWrites(text, opts, res, targets, env, time.Until(until))
+		added = append(added, gate.UnknownNameWrites(text, opts, res, env, time.Until(until))...)
 		in.Commands = res.Commands
 		in.Text = text
 		if g.policyErr != nil {
