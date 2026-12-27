@@ -73,13 +73,13 @@ func (e *dispatchInterruptedError) exit() {
 // finish or remove.
 //
 // The first signal also puts the default action back, so a second one ends
-// niwa at once, as one did before this handler existed; a git helper that
-// ignores SIGTERM can outlive that. And it starts a grace period: not every
-// stage of a dispatch watches the context (a setup script runs to its end), and
-// a caller that sends one TERM and waits must not wait on such a stage, so if
-// the dispatch hasn't released the handler within dispatchInterruptGrace of the
-// signal, niwa ends by the signal there and then, cleaned up or not, as it did
-// before.
+// niwa at once, as one did before this handler existed; a helper of git's or of
+// the agent's listing that ignores SIGTERM can outlive that. And it starts a
+// grace period: not every stage of a dispatch watches the context (a setup
+// script runs to its end), and a caller that sends one TERM and waits must not
+// wait on such a stage, so if the dispatch hasn't released the handler within
+// dispatchInterruptGrace of the signal, niwa ends by the signal there and then,
+// cleaned up or not, as it did before.
 //
 // release stops listening and stops the grace period. A signal that arrives as
 // it runs still cancels the context, so after release ctx.Err() says whether

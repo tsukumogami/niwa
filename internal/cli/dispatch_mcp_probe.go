@@ -86,9 +86,11 @@ var dispatchListMCPServers = listAgentMCPServers
 // output can carry server commands and env values, and the agent's error
 // stream quotes lines of the configuration it failed to load.
 //
-// When ctx is done or the listing's time is up, the listing is stopped with
-// its whole process group, and this returns once the group is gone, or has
-// been sent SIGKILL and waited for as long as mirror.StopProcessGroup waits.
+// When ctx is done or the listing's time is up, a listing still running is
+// stopped with its whole process group, and this returns once the group is
+// gone, or has been sent SIGKILL and waited for as long as
+// mirror.StopProcessGroup waits. A helper left by a listing that ended by
+// itself isn't signalled.
 func listAgentMCPServers(ctx context.Context, spec agentplan.LaunchSpec, dir string, env []string) ([]string, error) {
 	if len(spec.MCPListArgs) == 0 {
 		return nil, fmt.Errorf("%s declares no way to list the tool servers its configuration defines", spec.Binary)
