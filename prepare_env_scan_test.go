@@ -146,7 +146,7 @@ var plantedIn = map[string]plantedValue{
 // it, each with what it reads.
 var unnamed = map[string]string{
 	"internal/agentplan/agenthome.go homeOverride: lookupEnv(r.HomeEnv)":                   "what the test below takes from internal/agentplan",
-	"internal/callerplace/act.go Find: lookupEnv(name)":                                    "what the test below takes from internal/agentplan, and NIWA_CALLER_KEY; a message gives the name",
+	"internal/callerplace/act.go find: lookupEnv(name)":                                    "what the test below takes from internal/agentplan, and NIWA_CALLER_KEY; a message gives the name",
 	"internal/callerplace/act.go agentVariableName: get(n)":                                "the same",
 	"internal/enginebase/childenv.go LookupChildEnv: os.LookupEnv(name)":                   "what its callers name, and they are in this list",
 	"internal/envtext/envtext.go Set: os.Getenv(name)":                                     "what its callers name; it gives back the name and not the value",
