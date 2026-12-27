@@ -383,6 +383,18 @@ var sharedParts = map[string]parts{
 			"ShapeEnv":            "shapeLaunchEnv",
 		},
 	},
+	"internal/launchreg": {
+		names: `
+			CreateLineageEntry LineageEntry NewCallerKey NewDispatchID RemovePending WriteAuthorityRecord
+			WriteLaunchRecord WritePending WriteSessionMapping`,
+		was: map[string]string{
+			"CreateLineageEntry":   "createLineageEntryFunc",
+			"RemovePending":        "removeDispatchMarker",
+			"WriteAuthorityRecord": "writeAuthorityRecordFunc",
+			"WriteLaunchRecord":    "writeLaunchRecordFunc",
+			"WritePending":         "writeDispatchMarker",
+		},
+	},
 	"internal/provision": {
 		names: `
 			BusyError ConfigureDeveloperHome ConfigurePluginInstall GitHubToken Instance InstancePrefix

@@ -15,6 +15,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/agentplan"
 	"github.com/tsukumogami/niwa/internal/authority"
 	"github.com/tsukumogami/niwa/internal/authority/blocktest"
+	"github.com/tsukumogami/niwa/internal/launchreg"
 	"github.com/tsukumogami/niwa/internal/lineage"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
@@ -312,8 +313,8 @@ func TestDispatchBlock_UnreadableRecord(t *testing.T) {
 	// Both copies are spoiled once dispatch has written them, the root copy
 	// the block is read from among them: the lineage entry is written right
 	// after the copy.
-	prev := createLineageEntryFunc
-	createLineageEntryFunc = func(root string, e lineage.Entry) error {
+	prev := launchreg.CreateLineageEntry
+	launchreg.CreateLineageEntry = func(root string, e lineage.Entry) error {
 		if err := prev(root, e); err != nil {
 			return err
 		}
@@ -324,7 +325,7 @@ func TestDispatchBlock_UnreadableRecord(t *testing.T) {
 		}
 		return nil
 	}
-	t.Cleanup(func() { createLineageEntryFunc = prev })
+	t.Cleanup(func() { launchreg.CreateLineageEntry = prev })
 	dispatchRoles = []string{"coordinator"}
 	if _, stderr, err := runDispatchCmd(t, "do a thing"); err != nil {
 		t.Fatalf("dispatch: %v\n%s", err, stderr)

@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/tsukumogami/niwa/internal/launchreg"
 	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/shellword"
 	"github.com/tsukumogami/niwa/internal/workspace"
@@ -44,7 +45,7 @@ func finishRekey(ctx context.Context, root string, rec workspace.LaunchRecord, i
 	}
 	moved := rec
 	moved.SessionID = id
-	if err := writeLaunchRecordFunc(root, moved); err != nil {
+	if err := launchreg.WriteLaunchRecord(root, moved); err != nil {
 		return rec, fmt.Errorf("could not update the launch record %s: %w", launchRecordPath(root, rec), err)
 	}
 	return moved, nil
