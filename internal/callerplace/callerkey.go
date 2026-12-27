@@ -50,6 +50,12 @@ func KeyHash(key string) string {
 // each in constant time, and more than one match (a mapping copied under
 // another id) identifies nobody.
 func KeySession(root, key string) (id, reason string) {
+	return KeySessionIn(func() ([]workspace.SessionMapping, error) { return workspace.ListSessionMappingsOrNone(root) }, key)
+}
+
+// KeySessionIn is KeySession on the mappings list gives, for a caller that has
+// read them already. list is called only for a key of the right shape.
+func KeySessionIn(list func() ([]workspace.SessionMapping, error), key string) (id, reason string) {
 	if key == "" {
 		return "", "no caller key is set (a session niwa dispatch started carries one), so niwa can't verify which session is calling"
 	}
@@ -57,7 +63,7 @@ func KeySession(root, key string) (id, reason string) {
 	if want == "" {
 		return "", "the caller key isn't one niwa dispatch mints, so niwa can't verify which session is calling"
 	}
-	mappings, err := workspace.ListSessionMappingsOrNone(root)
+	mappings, err := list()
 	if err != nil {
 		return "", fmt.Sprintf("the session mappings couldn't be read (%v), so niwa can't verify which session is calling", err)
 	}

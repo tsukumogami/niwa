@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/tsukumogami/niwa/internal/agentplan"
+	"github.com/tsukumogami/niwa/internal/shellword"
 )
 
 // Every expectation in this file is written here, never read from launchSpecs.
@@ -109,20 +110,20 @@ func TestShellTokenQuotesWhatAShellWouldReinterpret(t *testing.T) {
 		{"bang!", "'bang!'"},
 		{"it's", `'it'\''s'`},
 	} {
-		if got := shellToken(tc.in); got != tc.want {
-			t.Errorf("shellToken(%q) = %q, want %q", tc.in, got, tc.want)
+		if got := shellword.Token(tc.in); got != tc.want {
+			t.Errorf("shellword.Token(%q) = %q, want %q", tc.in, got, tc.want)
 		}
 	}
 }
 
-// wantBareBytes is the set of bytes shellToken may leave unquoted, written out
+// wantBareBytes is the set of bytes shellword.Token may leave unquoted, written out
 // here rather than read from the production constant.
 //
 // That distinction is the whole value of this test. An earlier version derived
 // the expectation from shellSafeToken itself, which meant widening the constant
 // widened the expectation with it: adding `*` -- so a printed path would then
 // glob -- passed. A literal is what makes the sweep able to fail.
-// nolint: this mirrors shellSafeBytes on purpose; see the comment above.
+// nolint: this mirrors shellword.tokenBytes on purpose; see the comment above.
 const wantBareBytes = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_@%+=:,./-"
 
 // TestShellTokenAllowlistIsExact walks every printable ASCII byte and requires
@@ -132,10 +133,10 @@ const wantBareBytes = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ01234
 func TestShellTokenAllowlistIsExact(t *testing.T) {
 	for b := byte(0x20); b <= 0x7e; b++ {
 		in := string(b)
-		bare := shellToken(in) == in
+		bare := shellword.Token(in) == in
 		safe := strings.ContainsRune(wantBareBytes, rune(b))
 		if bare != safe {
-			t.Errorf("shellToken(%q): passed through bare = %v, want %v", in, bare, safe)
+			t.Errorf("shellword.Token(%q): passed through bare = %v, want %v", in, bare, safe)
 		}
 	}
 }

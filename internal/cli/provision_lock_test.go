@@ -14,6 +14,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/tsukumogami/niwa/internal/instancelock"
+	"github.com/tsukumogami/niwa/internal/provision"
 	sourcepkg "github.com/tsukumogami/niwa/internal/source"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
@@ -38,8 +39,8 @@ func assertWaitedThenBusy(t *testing.T, err error, start time.Time) {
 	if err == nil || !strings.Contains(err.Error(), "busy") {
 		t.Errorf("err = %v, want a busy refusal", err)
 	}
-	if took := time.Since(start); took < instanceLockWait-instanceLockWait/10 {
-		t.Errorf("refused after %v, before the %v lock wait ran out", took, instanceLockWait)
+	if took := time.Since(start); took < provision.LockWait-provision.LockWait/10 {
+		t.Errorf("refused after %v, before the %v lock wait ran out", took, provision.LockWait)
 	}
 }
 
@@ -71,7 +72,7 @@ func TestProvisionInstance_TakesTheInstanceLock(t *testing.T) {
 		t.Fatal(err)
 	}
 	start := time.Now()
-	_, err = provisionInstance(context.Background(), root, root, 0, true, named("fb-cli+held"))
+	_, err = provisionHere(context.Background(), root, root, 0, true, named("fb-cli+held"))
 	assertWaitedThenBusy(t, err, start)
 	if err == nil || !strings.Contains(err.Error(), "busy") {
 		t.Fatalf("provision under a held lock: err = %v, want a busy refusal", err)
@@ -81,14 +82,14 @@ func TestProvisionInstance_TakesTheInstanceLock(t *testing.T) {
 	}
 
 	// The caller that holds the lock itself doesn't take it again.
-	if _, err := provisionInstance(context.Background(), root, root, 0, false, named("fb-cli+held")); err != nil {
+	if _, err := provisionHere(context.Background(), root, root, 0, false, named("fb-cli+held")); err != nil {
 		t.Fatalf("provision by a caller holding the lock: %v", err)
 	}
 	assertMadeReady(t, held)
 	hold()
 
 	free := filepath.Join(root, "fb-cli+free")
-	if _, err := provisionInstance(context.Background(), root, root, 0, true, named("fb-cli+free")); err != nil {
+	if _, err := provisionHere(context.Background(), root, root, 0, true, named("fb-cli+free")); err != nil {
 		t.Fatalf("provision with a free lock: %v", err)
 	}
 	assertMadeReady(t, free)

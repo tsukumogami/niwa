@@ -207,7 +207,7 @@ func TestCreate_InstanceRootGetsWorktreeIntegration(t *testing.T) {
 		}
 	})
 	t.Run("applier probes when none supplied", func(t *testing.T) {
-		// The provisioning path (newProvisionApplier) and create/reset build
+		// The provisioning path (provision.Instance) and create/reset build
 		// Appliers with no Harness; the Applier must probe itself.
 		probes := 0
 		restore := probeHarness

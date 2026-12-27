@@ -49,8 +49,8 @@ func applierCallers(t *testing.T, method string) map[string]string {
 func TestProvisioningGoesThroughCreateWithZeroOptions(t *testing.T) {
 	create := applierCallers(t, "Create")
 	for fn, file := range map[string]string{
-		"runCreate":         "create.go",
-		"provisionInstance": "instance_from_hook.go",
+		"runCreate": "create.go",
+		"Instance":  "../provision/provision.go",
 	} {
 		if create[fn] != file {
 			t.Errorf("%s in %s doesn't call applier.Create (callers: %v)", fn, file, create)
@@ -74,7 +74,7 @@ func TestProvisioningGoesThroughCreateWithZeroOptions(t *testing.T) {
 		t.Errorf("applier.RetryRepo is called from %v, want only runRetryClone in workspace_retry.go", retry)
 	}
 
-	// The hook and dispatch reach provisionInstance through these two
+	// The hook and dispatch reach provision.Instance through these two
 	// variables; a production value that bypassed it would bypass Create.
 	f, err := parser.ParseFile(token.NewFileSet(), "instance_from_hook.go", nil, 0)
 	if err != nil {
@@ -86,6 +86,7 @@ func TestProvisioningGoesThroughCreateWithZeroOptions(t *testing.T) {
 	}
 	gotVars := map[string]string{}
 	callsProvision := map[string]bool{}
+	reaches := false // whether provisionHere calls provision.Instance
 	for _, decl := range f.Decls {
 		switch d := decl.(type) {
 		case *ast.GenDecl:
@@ -104,7 +105,10 @@ func TestProvisioningGoesThroughCreateWithZeroOptions(t *testing.T) {
 			}
 			ast.Inspect(d.Body, func(n ast.Node) bool {
 				if call, ok := n.(*ast.CallExpr); ok {
-					if id, ok := call.Fun.(*ast.Ident); ok && id.Name == "provisionInstance" {
+					if sel, ok := call.Fun.(*ast.SelectorExpr); ok && sel.Sel.Name == "Instance" && d.Name.Name == "provisionHere" {
+						reaches = true
+					}
+					if id, ok := call.Fun.(*ast.Ident); ok && id.Name == "provisionHere" {
 						callsProvision[d.Name.Name] = true
 					}
 				}
@@ -112,12 +116,15 @@ func TestProvisioningGoesThroughCreateWithZeroOptions(t *testing.T) {
 			})
 		}
 	}
+	if !reaches {
+		t.Error("provisionHere doesn't call provision.Instance")
+	}
 	for v, fn := range wantVars {
 		if gotVars[v] != fn {
 			t.Errorf("%s = %q, want %s", v, gotVars[v], fn)
 		}
 		if !callsProvision[fn] {
-			t.Errorf("%s doesn't call provisionInstance", fn)
+			t.Errorf("%s doesn't call provisionHere", fn)
 		}
 	}
 }

@@ -10,6 +10,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/observe"
 	"github.com/tsukumogami/niwa/internal/observe/sources"
+	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/sessionlist"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
@@ -113,9 +114,16 @@ var retaskWakeSent = map[string]bool{
 // a session that moved on, or whose instance is gone, refuses with wake-stale.
 //
 // The view is built through resolveRetaskTarget, so the host's dispatch
-// permission mode applies as it does to niwa retask. Nothing here approves,
-// denies or answers a call: retask declines every open call by stopping the
-// session, and its wake is a prompt the ledger records as the observer's.
+// permission mode applies as it does to niwa retask. It is asked for by the id
+// niwa's records name the session by, and has to name the running id m does,
+// so a session Claude Code goes on with under an id the pass didn't read, or
+// whose two ids can't be tied, is refused before anything runs. retask ties
+// them again under the instance's lock, and the hooks before the stop and
+// before the wake (runsAsMarked).
+//
+// Nothing here approves, denies or answers a call: retask declines every open
+// call by stopping the session, and its wake is a prompt the ledger records as
+// the observer's.
 func observerUnstick(ctx context.Context, m observe.Marker, req observe.UnstickRequest) observe.UnstickResult {
 	if req.Finish && instanceGone(m.Instance) {
 		return observe.UnstickResult{State: string(observe.WhyWakeStale), Reason: string(observe.WhyWakeStale)}
@@ -126,11 +134,11 @@ func observerUnstick(ctx context.Context, m observe.Marker, req observe.UnstickR
 	if err := observeAuthorityCheck(m); err != nil {
 		return unstickResult(retaskResult{Outcome: retaskRefused}, err)
 	}
-	v, err := resolveRetaskTarget(m.WorkspaceRoot, m.SessionID)
+	v, err := resolveRetaskTarget(m.WorkspaceRoot, m.Recorded())
 	if err != nil {
 		return unstickResult(retaskResult{Outcome: retaskRefused, State: refusalWord(err)}, err)
 	}
-	if v.SessionID != m.SessionID {
+	if v.SessionID != m.Recorded() || v.running() != m.SessionID {
 		return observe.UnstickResult{State: retaskStateUnknown}
 	}
 	// Each hook asks the workspace's commands again through a gate of its
@@ -143,6 +151,9 @@ func observerUnstick(ctx context.Context, m observe.Marker, req observe.UnstickR
 		// refuses it before the stop and before the wake.
 		if !req.Armed() {
 			return &retaskHookRefusal{Reason: string(observe.WhyDisarmed), Detail: "acting is off on this host"}
+		}
+		if err := runsAsMarked(m); err != nil {
+			return err
 		}
 		if err := observeAuthorityCheck(m); err != nil {
 			return err
@@ -178,7 +189,7 @@ func observerUnstick(ctx context.Context, m observe.Marker, req observe.UnstickR
 	c := retaskCaller{
 		Kind:      retaskCallerObserve,
 		Prompt:    observeUnstickPrompt,
-		Target:    m.SessionID,
+		Target:    m.Recorded(),
 		AdmitHeld: observerAdmitHeld(m, req),
 		PreStop: func(ctx context.Context, s workerSnapshot) error {
 			if req.Finish {
@@ -200,6 +211,23 @@ func observerUnstick(ctx context.Context, m observe.Marker, req observe.UnstickR
 	out := unstickResult(res, err)
 	out.Answers = answers
 	return out
+}
+
+// runsAsMarked refuses with state-unknown unless the session niwa's records
+// name runs under m's id for certain. Both reads of Claude Code's own records
+// have to say so: the pass's, in the folder the watcher reads job states from,
+// which has to be certain, and retask's, under the account's home. A failed
+// lookup of retask's answers with the recorded id, so for a session with one id
+// it can't tell a failure from an answer; the pass's read can. retask's keeps
+// $HOME and CLAUDE_CONFIG_DIR from naming a new id on their own. Between the
+// stop and the wake a refusal leaves the session stopped and its wake owed: one
+// sent to an id the session has left would start a copy.
+func runsAsMarked(m observe.Marker) error {
+	id, certain := removalpass.ObservedRunningID(m.Recorded(), m.Instance, m.WorkspaceRoot, observerRecordsRoot(enginebase.HomeDir()))
+	if certain && id == m.SessionID && removalpass.ResumedRunningID(m.Recorded(), m.Instance, m.WorkspaceRoot) == m.SessionID {
+		return nil
+	}
+	return &retaskHookRefusal{Reason: observe.OutcomeStateUnknown, Detail: "niwa can't be certain the session still runs under the id the pass read"}
 }
 
 // unstickResult is what the observer records of a retask run: its state word,
@@ -297,7 +325,7 @@ func pendingWakeStale(s workerSnapshot, req observe.UnstickRequest) error {
 		stale.Detail = "the session is no longer stopped"
 		return stale
 	}
-	id, err := sources.ReadLastTurnID(sessionlist.TranscriptPath(enginebase.HomeDir(), s.View.InstancePath, s.View.SessionID, ""))
+	id, err := sources.ReadLastTurnID(sessionlist.TranscriptPath(enginebase.HomeDir(), s.View.InstancePath, s.View.running(), s.View.SessionID))
 	if err != nil || id != req.TurnID {
 		stale.Detail = "the session's transcript no longer ends on the turn the stop recorded"
 		return stale

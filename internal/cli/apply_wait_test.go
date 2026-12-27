@@ -11,18 +11,19 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/tsukumogami/niwa/internal/instancelock"
+	"github.com/tsukumogami/niwa/internal/provision"
 	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
-// shortLockWait makes takeInstanceLockWait give up quickly and isolates the
+// shortLockWait makes provision.TakeLock give up quickly and isolates the
 // lock files under a temp home.
 func shortLockWait(t *testing.T, wait time.Duration) {
 	t.Helper()
 	t.Setenv("HOME", t.TempDir())
-	w, p := instanceLockWait, instanceLockPoll
-	instanceLockWait, instanceLockPoll = wait, 5*time.Millisecond
-	t.Cleanup(func() { instanceLockWait, instanceLockPoll = w, p })
+	w, p := provision.LockWait, provision.LockPoll
+	provision.LockWait, provision.LockPoll = wait, 5*time.Millisecond
+	t.Cleanup(func() { provision.LockWait, provision.LockPoll = w, p })
 }
 
 // holdThroughAWait takes dir's instance lock and lets go of it only once command
@@ -96,7 +97,7 @@ func TestTakeInstanceLockWait_IsBounded(t *testing.T) {
 	defer hold()
 
 	start := time.Now()
-	_, err = takeInstanceLockWait(dir, "waiter")
+	_, err = provision.TakeLock(dir, "waiter")
 	elapsed := time.Since(start)
 	if !errors.Is(err, workspace.ErrLockHeld) {
 		t.Fatalf("err = %v, want a held lock", err)
@@ -110,9 +111,9 @@ func TestTakeInstanceLockWait_TakesALockReleasedMidWait(t *testing.T) {
 	shortLockWait(t, time.Minute)
 	dir := t.TempDir()
 	waited := holdThroughAWait(t, dir, "waiter", nil)
-	release, err := takeInstanceLockWait(dir, "waiter")
+	release, err := provision.TakeLock(dir, "waiter")
 	if err != nil {
-		t.Fatalf("takeInstanceLockWait: %v", err)
+		t.Fatalf("provision.TakeLock: %v", err)
 	}
 	defer release()
 	if !waited() {
@@ -314,10 +315,10 @@ func TestBusyInstanceError_NamesARemovalOnlyWhenTheMarkerSaysSo(t *testing.T) {
 	plain := seedInstance(t, root, "plain", 2)
 	lockErr := errors.New("held")
 
-	if got := busyInstanceError(removing, lockErr).Error(); !strings.Contains(got, "being removed") {
+	if got := provision.BusyError(removing, lockErr).Error(); !strings.Contains(got, "being removed") {
 		t.Errorf("a removing marker's refusal = %q, want it to name the removal", got)
 	}
-	got := busyInstanceError(plain, lockErr).Error()
+	got := provision.BusyError(plain, lockErr).Error()
 	if strings.Contains(got, "being removed") || !strings.Contains(got, "busy") {
 		t.Errorf("a ready instance's refusal = %q, want plain busy", got)
 	}

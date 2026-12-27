@@ -20,6 +20,8 @@ import (
 	"github.com/tsukumogami/niwa/internal/callerplace"
 	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/config"
+	"github.com/tsukumogami/niwa/internal/launchplan"
+	"github.com/tsukumogami/niwa/internal/provision"
 	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/watch"
 	"github.com/tsukumogami/niwa/internal/workspace"
@@ -184,6 +186,9 @@ func setupDecide(t *testing.T) *watchDecideFixture {
 
 	f := &watchDecideFixture{root: root, home: home}
 	f.inst = filepath.Join(root, "test-ws+"+decideTestHandle)
+	if err := writeMinimalInstanceState(f.inst); err != nil {
+		t.Fatal(err)
+	}
 	writeDecideFile(t, filepath.Join(f.inst, "public", "app", "docs", "briefs", "BRIEF-alpha.md"), "# Alpha\n")
 	writeDecideFile(t, filepath.Join(f.inst, "public", "app", "README.md"), "outside docs\n")
 
@@ -209,7 +214,7 @@ func setupDecide(t *testing.T) *watchDecideFixture {
 	}
 	// The settings file the session would be launched with, as every test that
 	// builds its launch again writes it.
-	testDocumentLaunch(f.inst, decideTestHandle, "p", "", "/p", store, testDocumentPlaces(f.inst, store), launchEnvShape{ReapKey: "k"})
+	testDocumentLaunch(f.inst, decideTestHandle, "p", "", "/p", store, testDocumentPlaces(f.inst, store), launchplan.EnvShape{ReapKey: "k"})
 	f.rec = watch.StagedRecord{
 		Handle: decideTestHandle, Owner: "acme", Repo: "app", InstancePath: f.inst,
 		SettingsDigest: digest, Kind: watch.RecordKindDocument, Path: "docs/briefs/BRIEF-alpha.md",
@@ -503,7 +508,7 @@ func TestDecideRefusesABadVerbOrHandleBeforeReadingAnything(t *testing.T) {
 
 func TestDecideHandleFormMatchesMintedHandles(t *testing.T) {
 	for _, topic := range []string{"briefs-alpha", "2026-roadmap", strings.Repeat("long-topic-", 8), "a"} {
-		h, err := dispatchNameSuffix(sanitizeInstanceSlug("doc-" + topic))
+		h, err := provision.NameSuffix(provision.Slug("doc-" + topic))
 		if err != nil {
 			t.Fatal(err)
 		}

@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/spf13/cobra"
+	"github.com/tsukumogami/niwa/internal/provision"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -161,9 +162,9 @@ func TestCreateName_SanitizedIntoSlug(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()
-			slug := sanitizeInstanceSlug(tc.in)
+			slug := provision.Slug(tc.in)
 			if slug == "" {
-				t.Fatalf("sanitizeInstanceSlug(%q) returned empty, expected a usable slug", tc.in)
+				t.Fatalf("provision.Slug(%q) returned empty, expected a usable slug", tc.in)
 			}
 			got, err := computeInstanceName("tsuku", slug, "+", dir)
 			if err != nil {
@@ -180,8 +181,8 @@ func TestCreateName_SanitizedIntoSlug(t *testing.T) {
 // entirely of unusable characters sanitizes to "", which runCreate treats as a
 // hard error rather than silently falling back to the numbered name.
 func TestCreateName_UnusableAfterSanitize(t *testing.T) {
-	if slug := sanitizeInstanceSlug("!!!"); slug != "" {
-		t.Fatalf("sanitizeInstanceSlug(%q) = %q, want empty", "!!!", slug)
+	if slug := provision.Slug("!!!"); slug != "" {
+		t.Fatalf("provision.Slug(%q) = %q, want empty", "!!!", slug)
 	}
 }
 
