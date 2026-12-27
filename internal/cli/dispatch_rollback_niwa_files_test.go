@@ -140,6 +140,7 @@ func TestDispatchRollback1054_AFlaggedCloneConfigKeepsTheInstance(t *testing.T) 
 	inst, out := failedPrewarmedDispatch(t, func(inst string) {
 		remote := filepath.Join(canonicalTempDir(t), "app.git")
 		passGit(t, inst, "init", "-q", "--bare", "-b", "main", remote)
+		passGit(t, remote, "config", "receive.autogc", "false") // see gitquiet.Env
 		src := filepath.Join(canonicalTempDir(t), "seed")
 		passGit(t, inst, "init", "-q", "-b", "main", src)
 		writeTestFile(t, filepath.Join(src, "README"), "hi\n")

@@ -19,7 +19,8 @@ import (
 )
 
 // loudGitExceptions are the places TestEveryHelperKeepsGitQuiet finds that may
-// stay, by file and function, each with its reason.
+// stay, by file and function, each with its reason. An entry covers the whole
+// function, a git added to it later included.
 var loudGitExceptions = map[string]string{
 	"answers_waits_guide_test.go TestWaitsGuideExampleWorks": "the guide's script starts a stand-in koto and jq",
 	"gate_machine_roles_test.go TestGateBindRootDenied":      "command text the gate reads and nothing runs",
@@ -46,8 +47,12 @@ const cliTests = "../../cli"
 //   - an environment built in another package, niwa's own code included, or
 //     the tests of a package below internal/cli;
 //   - variables filtered out of os.Environ() by anything but the GIT_ prefix;
-//   - an environment given to a command that came from a call or a parameter,
-//     unless it's written out there.
+//   - an environment given to a command that came from a call, a parameter or
+//     an exec.Cmd literal, unless it's written out there;
+//   - which of two variables with one name in a function is meant, so a cmd
+//     built on os.Environ() vouches for another closure's cmd;
+//   - os.StartProcess, or env -i written as two arguments;
+//   - a push's receiving side (see Env), or a repository's own configuration.
 //
 // Files behind the live build tag are left out: they start a real Claude Code
 // by hand, in an environment made for that.
@@ -71,7 +76,8 @@ func TestEveryHelperKeepsGitQuiet(t *testing.T) {
 	found := loudGits(t, sources)
 	for _, f := range found {
 		if _, ok := loudGitExceptions[f.place]; !ok {
-			t.Errorf("%s:%d (%s): %s", f.file, f.line, f.place, f.why)
+			t.Errorf("%s:%d (%s): %s.\nIf no git starts there, add %q with the reason to loudGitExceptions "+
+				"in internal/testutil/gitquiet/gitquiet_test.go.", f.file, f.line, f.place, f.why, f.place)
 		}
 	}
 	for place := range loudGitExceptions {
@@ -221,13 +227,15 @@ func (s *loudScan) scan(file, place string, decl ast.Decl) {
 			}
 			for _, re := range droppedSettings {
 				if m := re.FindString(text); m != "" {
-					add(n, "names %q, which takes gitquiet's settings from a git", m)
+					add(n, "names %q, which takes gitquiet's settings from a git; "+
+						"give git a setting with -c, and keep its GIT_CONFIG_ variables", m)
 					break
 				}
 			}
 		case *ast.CallExpr:
 			if s.text(n.Fun) == "os.Clearenv" {
-				add(n, "calls os.Clearenv, which takes gitquiet's settings from every git after it")
+				add(n, "calls os.Clearenv, which takes gitquiet's settings from every git after it; "+
+					"unset the variables you mean by name")
 			}
 		case *ast.CompositeLit:
 			if n.Type == nil || s.text(n.Type) != "exec.Cmd" {

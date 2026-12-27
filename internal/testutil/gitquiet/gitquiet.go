@@ -15,7 +15,8 @@ package gitquiet
 // Git reads them over every configuration file, but drops them when it goes on
 // in another repository, as the receiving side of a push to a local one does.
 // That side still starts a run of its own, unless the repository's own
-// configuration has receive.autogc=false.
+// configuration has receive.autogc=false. So set that in a repository a test
+// pushes to and then walks, copies or clones by its path.
 func Env() []string {
 	return []string{
 		"GIT_CONFIG_COUNT=2",
