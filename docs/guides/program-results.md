@@ -865,10 +865,10 @@ before-removal gate is asked only when nothing about the instance's sessions
 blocks the cleanup (the session has stopped, its entry can be removed by its
 short id, and every other session of the instance is gone); otherwise a gate
 the workspace declares is named there too. A refusal from before the checks (a
-session record that fails one, a caller who may not clean up the session, the
-instance's lock held, or an earlier run's worktrees that can't be put back)
-names every check there, the gate among them only when the workspace declares
-one.
+session record that fails one, a caller who may not clean up the session, a flag
+that needs a person at a terminal, the instance's lock held, or an earlier run's
+worktrees that can't be put back) names every check there, the gate among them
+only when the workspace declares one.
 
 Cleanup never stops a session or ends a process: each blocker names the
 command a person runs. An `instance-in-use` one lists each process with its
