@@ -497,7 +497,8 @@ func (c endedCtx) Err() error {
 
 // A check that ends between two reads, or right after the last one, refuses as
 // unfinished: that every read so far found nothing never counts as a pass. In
-// a review it isn't an ErrReviewFiles, so the pass stops, as it does in
+// a review it is an ErrReviewFiles only when the time runs out among the pull
+// request's files. Any other stops the pass, as in
 // TestRunWatchOnce_StopsBeforeTheRestIsJudged in internal/cli.
 func TestCheckStoredLogins_EndsBetweenReads(t *testing.T) {
 	git, err := exec.LookPath("git")
@@ -508,17 +509,20 @@ func TestCheckStoredLogins_EndsBetweenReads(t *testing.T) {
 	for _, c := range []struct {
 		name   string
 		review bool
-		after  int // reads until the end, of two, or three in a review
+		after  int // reads until the end: of two, or in a review of three and then two among the files
 		login  bool
 		caller bool // the caller's context ends, not the check's own
+		files  bool // the refusal is an ErrReviewFiles
 		text   string
 	}{
-		{"out of time after the first", false, 1, true, false, slow},
-		{"out of time after the last", false, 2, false, false, slow},
-		{"stopped after the first", false, 1, true, true, stopped},
-		{"out of time after the first, in a review", true, 1, true, false, slow},
-		{"out of time after the last, in a review", true, 3, false, false, slow},
-		{"stopped after the first, in a review", true, 1, true, true, stopped},
+		{"out of time after the first", false, 1, true, false, false, slow},
+		{"out of time after the last", false, 2, false, false, false, slow},
+		{"stopped after the first", false, 1, true, true, false, stopped},
+		{"out of time after the first, in a review", true, 1, true, false, false, slow},
+		{"out of time after the last, in a review", true, 3, false, false, false, slow},
+		{"stopped after the first, in a review", true, 1, true, true, false, stopped},
+		{"out of time among the files, in a review", true, 4, false, false, true, "weren't all searched"},
+		{"stopped among the files, in a review", true, 4, false, true, false, stopped},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			f := newFixture(t)
@@ -530,6 +534,10 @@ func TestCheckStoredLogins_EndsBetweenReads(t *testing.T) {
 			if c.review {
 				clone = "pr-clone"
 				gitRun(t, f.instance, "init", "-q", filepath.Join(f.instance, clone))
+				a, b := filepath.Join(f.instance, clone, "a"), filepath.Join(f.instance, clone, "b")
+				gitRun(t, f.instance, "init", "-q", a)
+				gitRun(t, f.instance, "init", "-q", b)
+				gitRun(t, b, "config", "http.extraHeader", "X-Key: "+madeUpLogin)
 			}
 
 			bin, log := t.TempDir(), filepath.Join(t.TempDir(), "reads")
@@ -550,8 +558,8 @@ func TestCheckStoredLogins_EndsBetweenReads(t *testing.T) {
 
 			err := checkStoredLogins(caller, ctx, f.instance, clone, f.home, bin)
 			refusedFor(t, err, c.text)
-			if !errors.Is(err, ErrStoredLogin) || errors.Is(err, ErrReviewFiles) {
-				t.Errorf("want an ErrStoredLogin that isn't an ErrReviewFiles: %v", err)
+			if !errors.Is(err, ErrStoredLogin) || errors.Is(err, ErrReviewFiles) != c.files {
+				t.Errorf("ErrReviewFiles is %v, want %v: %v", !c.files, c.files, err)
 			}
 			if got := reads(); got != c.after {
 				t.Errorf("%d reads, want %d", got, c.after)
