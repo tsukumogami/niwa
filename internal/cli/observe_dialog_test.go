@@ -240,6 +240,7 @@ func TestAPromptThatChangedSinceThePassIsLeft(t *testing.T) {
 			rf.agentsAtWork(t, "a1", "a2")
 		}, observe.WhySubagentBesideCall},
 
+		{"a transcript that can't be read", plain, func(t *testing.T, rf *retaskFixture) { rf.writeTranscriptLines(t, "junk") }, observe.WhyOpenCallsUnreadable},
 		{"a subagent's transcript that can't be read", agent, func(t *testing.T, rf *retaskFixture) {
 			dir := strings.TrimSuffix(sessionattach.TranscriptPath(rf.home, rf.instancePath(), resumeTestSessionID), ".jsonl")
 			writeTestFile(t, filepath.Join(dir, "subagents", "agent-a1.jsonl"), "junk\n")

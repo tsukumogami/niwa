@@ -111,6 +111,13 @@ func TestAPromptIsMovedOnlyWhenEveryRecordAgrees(t *testing.T) {
 		// Open calls.
 		"no open call": {func(_ *testing.T, p *leftPass) { p.open(sessA) }, WhyNoOpenCall},
 
+		"a line that doesn't decode after the call": {func(_ *testing.T, p *leftPass) {
+			p.write(p.transcript(sessA), readText(p.t, p.transcript(sessA))+`{"type":"assistant","message":{"content":[{"type":"tool_use","id":"toolu_q","na`+"\n")
+		}, WhyOpenCallsUnreadable},
+		"a line of an unknown form after the call": {func(_ *testing.T, p *leftPass) {
+			p.write(p.transcript(sessA), readText(p.t, p.transcript(sessA))+`{"type":"assistant","message":{"content":{"question":"toolu_q"}}}`+"\n")
+		}, WhyOpenCallsUnreadable},
+
 		// Subagents.
 		"a subagent's prompt": {func(_ *testing.T, p *leftPass) {
 			p.open(sessA)

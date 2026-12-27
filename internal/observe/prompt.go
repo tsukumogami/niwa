@@ -76,7 +76,7 @@ func StillStands(req UnstickRequest, s PromptSources) DecisionReason {
 		}
 		return look.Refusal
 	}
-	calls, err := s.Pending.Read(s.Transcript)
+	calls, err := s.Pending.ReadStrict(s.Transcript)
 	switch {
 	case err != nil:
 		return WhyOpenCallsUnreadable
@@ -186,7 +186,7 @@ type openCalls struct {
 // agents being those its job state shows at work.
 func readOpenCalls(s PromptSources, agents sources.JobAgents) openCalls {
 	var c openCalls
-	own, ownErr := s.Pending.Read(s.Transcript)
+	own, ownErr := s.Pending.ReadStrict(s.Transcript)
 	started := 0
 	for _, call := range own {
 		c.question = c.question || questionTools[call.Name]

@@ -137,6 +137,9 @@ const (
 	// doesn't decode, or a message whose content has another shape, may hide
 	// an open call, so it makes the answer unknown.
 	subagentChain
+	// mainChainStrict is mainChain's turns, read as strictly as
+	// subagentChain's.
+	mainChainStrict
 )
 
 // pendingFrom is ReadPendingCalls over the first size bytes of f.
@@ -144,7 +147,7 @@ func pendingFrom(f io.ReaderAt, size int64) ([]PendingCall, error) {
 	return pendingOf(f, size, mainChain)
 }
 
-// pendingOf is pendingFrom for the turns of c.
+// pendingOf is pendingFrom for the turns of c, read c's way.
 func pendingOf(f io.ReaderAt, size int64, c chain) ([]PendingCall, error) {
 	for n := int64(TailBytes); ; n *= 2 {
 		tail, cut, err := tailAt(f, size, n, "the transcript")
@@ -172,7 +175,13 @@ func pendingOf(f io.ReaderAt, size int64, c chain) ([]PendingCall, error) {
 // use. A caller must not change the calls it returns.
 type PendingReader struct {
 	mu   sync.Mutex
-	seen map[string]*pendingSeen
+	seen map[pendingKey]*pendingSeen
+}
+
+// pendingKey is a transcript and the way it was read.
+type pendingKey struct {
+	path  string
+	chain chain
 }
 
 // pendingSeen is one transcript's last read: the file it was, and the answer.
@@ -185,6 +194,18 @@ type pendingSeen struct {
 
 // Read is ReadPendingCalls for the transcript at path.
 func (r *PendingReader) Read(path string) ([]PendingCall, error) {
+	return r.read(pendingKey{path, mainChain})
+}
+
+// ReadStrict is Read for a caller that acts on what isn't there. Read passes
+// over a line it can't judge, and such a line may hold another open call; here
+// it makes the answer ErrPendingUnknown, and so does a file with no turn.
+func (r *PendingReader) ReadStrict(path string) ([]PendingCall, error) {
+	return r.read(pendingKey{path, mainChainStrict})
+}
+
+func (r *PendingReader) read(key pendingKey) ([]PendingCall, error) {
+	path := key.path
 	if !filepath.IsAbs(path) || filepath.Clean(path) != path {
 		return nil, errors.New("the transcript path is not absolute and clean")
 	}
@@ -195,23 +216,23 @@ func (r *PendingReader) Read(path string) ([]PendingCall, error) {
 	defer r.mu.Unlock()
 	f, info, err := openOwned(path, "the transcript")
 	if err != nil {
-		delete(r.seen, path)
+		delete(r.seen, key)
 		return nil, err
 	}
 	defer f.Close()
-	if s := r.seen[path]; s != nil && os.SameFile(s.info, info) && s.info.Size() == info.Size() && s.info.ModTime().Equal(info.ModTime()) {
+	if s := r.seen[key]; s != nil && os.SameFile(s.info, info) && s.info.Size() == info.Size() && s.info.ModTime().Equal(info.ModTime()) {
 		s.used = true
 		return s.calls, s.err
 	}
-	calls, err := pendingFrom(f, info.Size())
+	calls, err := pendingOf(f, info.Size(), key.chain)
 	if err != nil && !errors.Is(err, ErrPendingUnknown) {
-		delete(r.seen, path)
+		delete(r.seen, key)
 		return nil, err
 	}
 	if r.seen == nil {
-		r.seen = map[string]*pendingSeen{}
+		r.seen = map[pendingKey]*pendingSeen{}
 	}
-	r.seen[path] = &pendingSeen{info: info, calls: calls, err: err, used: true}
+	r.seen[key] = &pendingSeen{info: info, calls: calls, err: err, used: true}
 	return calls, err
 }
 
@@ -221,9 +242,9 @@ func (r *PendingReader) Read(path string) ([]PendingCall, error) {
 func (r *PendingReader) Sweep() {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	for path, s := range r.seen {
+	for key, s := range r.seen {
 		if !s.used {
-			delete(r.seen, path)
+			delete(r.seen, key)
 			continue
 		}
 		s.used = false
@@ -317,7 +338,7 @@ const (
 	// lineOther is a line the walk passes over: blank, the runner's
 	// bookkeeping, or one Claude Code marked as its own (isMeta).
 	lineOther
-	// lineUnread is a line of a subagent's file that can't be judged.
+	// lineUnread is a line a strict walk can't judge.
 	lineUnread
 )
 
@@ -328,7 +349,7 @@ func chainLine(raw []byte, c chain) (l callLine, kind lineKind) {
 		return l, lineOther
 	}
 	if json.Unmarshal(raw, &l) != nil {
-		if c == subagentChain {
+		if c != mainChain {
 			return l, lineUnread
 		}
 		return l, lineOther
@@ -336,9 +357,9 @@ func chainLine(raw []byte, c chain) (l callLine, kind lineKind) {
 	switch {
 	case l.IsMeta || (l.Type != "user" && l.Type != "assistant"):
 		return l, lineOther
-	case c == mainChain && l.IsSidechain:
+	case c != subagentChain && l.IsSidechain:
 		return l, lineOfSubagent
-	case c == subagentChain && !knownContent(l.Message.Content):
+	case c != mainChain && !knownContent(l.Message.Content):
 		return l, lineUnread
 	}
 	return l, lineTurn
