@@ -432,6 +432,9 @@ func (r *retaskRun) reviewGuard() (retaskResult, error) {
 	if rec.ReadPlaces == nil {
 		return r.refuse(retaskInvalidRecord, "%s", stagedEarlierText(rec))
 	}
+	if hasOlderList(rec) {
+		return r.refuse(retaskInvalidRecord, "%s", olderListText(rec))
+	}
 	if rec.LaunchOptionsDigest == "" {
 		return r.refuse(retaskInvalidRecord, "the review's staged record holds no launch options digest: it was staged before niwa recorded one. The next niwa watch pass records it once the review is idle and its saved options pass the pass's check")
 	}

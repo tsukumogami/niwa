@@ -1050,6 +1050,9 @@ func recordContinuable(jobsDir string, rec watch.StagedRecord, now time.Time, sa
 	if rec.ContinuationHalted != "" {
 		return false // a wake may have gone out; only a dismissal clears it
 	}
+	if hasOlderList(rec) {
+		return false // it may be able to use no tool: sayOlderList says what to do
+	}
 	if rec.SettingsDigest == "" {
 		return false // nothing to compare the instance against: never woken
 	}
@@ -1353,7 +1356,10 @@ func pruneStagedRecords(ctx context.Context, out io.Writer, root string, client 
 	for _, h := range handles {
 		rec, err := watch.LoadStagedRecord(root, h)
 		if err != nil {
-			continue // skip-and-continue: a bad record is not fatal to the pass
+			// Not fatal to the pass, and nothing of the review is changed.
+			fmt.Fprintf(out, "niwa watch: the staged record %s can't be read, so the pass leaves its session as it is: %s\n",
+				safeText(h), watch.SanitizeErrorLine(err.Error()))
+			continue
 		}
 		pruneStagedRecord(ctx, out, root, h, rec, client, requested, polled, jobsDir, onReap, gate, facts)
 	}
@@ -1446,6 +1452,7 @@ func pruneStagedRecord(ctx context.Context, out io.Writer, root, h string, rec w
 	// live + fresh: keep the record and its session; only the order inputs,
 	// the state and the review facts are brought up to date.
 	recordPruneState(out, root, h, rec, watch.StateFresh, polled, facts, head)
+	sayOlderList(out, root, h, facts)
 }
 
 // recordPruneState writes what the prune found onto a kept record: the state,
@@ -1798,7 +1805,12 @@ func reapDiscardedReview(onReap *removalpass.OnReapStep, root string, rec watch.
 // aren't ones niwa writes, the whole review is kept with a line saying why,
 // and the next pass tries again. A record with no koto session makes no
 // koto call.
+//
+// A review with an older list has its handled mark brought in line once its
+// record is gone (olderReview.settle).
 func discardStagedRecord(out io.Writer, root, handle string, rec watch.StagedRecord, reason string, gate *removalpass.RemovalGate) bool {
+	// Read before the pre-removal command runs, which may move the draft.
+	older := readOlderReview(rec)
 	keepDocument := func(why string) bool {
 		fmt.Fprintf(out, "niwa watch: kept %s (handle %s): %s, but %s. %s\n",
 			stagedLabel(rec), handle, reason, why, keptDocumentAdvice(rec))
@@ -1875,6 +1887,8 @@ func discardStagedRecord(out io.Writer, root, handle string, rec watch.StagedRec
 	deleteReviewMapping(out, root, rec)
 	if err := watch.DeleteStagedRecord(root, handle); err != nil {
 		fmt.Fprintf(out, "niwa watch: warning: could not delete staged record %s: %v\n", handle, err)
+	} else {
+		older.settle(out, root, rec)
 	}
 	return !kept
 }

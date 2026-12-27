@@ -1,0 +1,389 @@
+package cli
+
+import (
+	"bytes"
+	"context"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/tsukumogami/niwa/internal/watch"
+)
+
+// listedByAnOlderNiwa saves rec with the list of an older niwa, which lacks a
+// name this one always lists.
+func listedByAnOlderNiwa(t *testing.T, root string, rec watch.StagedRecord) watch.StagedRecord {
+	t.Helper()
+	before := len(rec.ReadPlaces.Withheld)
+	rec.ReadPlaces.Withheld = slices.DeleteFunc(slices.Clone(rec.ReadPlaces.Withheld), func(n string) bool { return n == "CLAUDE_CODE_MESSAGING_TOKEN" })
+	if len(rec.ReadPlaces.Withheld) != before-1 {
+		t.Fatalf("the staged list doesn't hold the name: %v", rec.ReadPlaces.Withheld)
+	}
+	if err := watch.SaveStagedRecord(root, rec); err != nil {
+		t.Fatal(err)
+	}
+	return rec
+}
+
+// However a review staged with an older list goes, its pull request is staged
+// again at the same commit only when niwa can tell it had no draft. A review
+// with this niwa's list never is, whatever else it was refused for.
+func TestARemovedReviewIsStagedAgainOnlyWithoutADraft(t *testing.T) {
+	const saysAgain, saysUnread = "had no draft for", "couldn't be read"
+	routes := map[string]func(*testing.T, *discardEnv, watch.StagedRecord) string{
+		"discarded": func(t *testing.T, d *discardEnv, rec watch.StagedRecord) string {
+			out, errOut, err := d.discardNamed(t, rec.Handle, discardOpts{yes: true})
+			if err != nil {
+				t.Fatalf("discard: %v\n%s%s", err, out, errOut)
+			}
+			return out + errOut
+		},
+		"its session is gone": func(t *testing.T, d *discardEnv, rec watch.StagedRecord) string {
+			if err := os.RemoveAll(filepath.Join(d.jobsDir, rec.ShortID)); err != nil {
+				t.Fatal(err)
+			}
+			return d.pass(t)
+		},
+	}
+	for name, tc := range map[string]struct {
+		older, draft, unreadable bool
+		again                    bool
+		says                     string
+	}{
+		"older list, no draft":         {older: true, again: true, says: saysAgain},
+		"older list, a draft":          {older: true, draft: true},
+		"older list, unreadable draft": {older: true, draft: true, unreadable: true, says: saysUnread},
+		"this niwa's list, no draft":   {},
+	} {
+		for route, remove := range routes {
+			t.Run(name+", "+route, func(t *testing.T) {
+				d := newDiscardEnv(t, threeStagedPRs()[:1])
+				rec := d.recordFor(t, 1)
+				if tc.older {
+					rec = listedByAnOlderNiwa(t, d.root, rec)
+				} else if got := unlistedCredentials([]string{"FOO_TOKEN=x"}, strings.Join(rec.ReadPlaces.Withheld, " ")); !slices.Equal(got, []string{"FOO_TOKEN"}) {
+					t.Fatalf("the review isn't one refused for another name: %v", got)
+				}
+				if tc.draft {
+					writeTestFile(t, filepath.Join(rec.InstancePath, watch.DefaultDraftRelPath), keptRestageDraft)
+				}
+				if tc.unreadable {
+					failDraftReads(t)
+				}
+				launches := d.launches
+				out := remove(t, d, rec)
+				if now, err := watch.LoadStagedRecord(d.root, rec.Handle); err == nil && now.InstancePath == rec.InstancePath && now.SessionID == rec.SessionID {
+					t.Fatalf("the review is still staged:\n%s", out)
+				}
+				d.pass(t)
+				d.pass(t)
+				want := 0
+				if tc.again {
+					want = 1
+				}
+				if got := d.launches - launches; got != want {
+					t.Errorf("staged %d more times at the same commit, want %d:\n%s", got, want, out)
+				}
+				for _, s := range []string{saysAgain, saysUnread} {
+					if strings.Contains(out, s) != (s == tc.says) {
+						t.Errorf("output says %q: %v, want %v:\n%s", s, s != tc.says, s == tc.says, out)
+					}
+				}
+				if !tc.again {
+					return
+				}
+				// The review staged again has this niwa's list, so it isn't
+				// staged a third time.
+				d.captureSessions(t)
+				remove(t, d, d.recordFor(t, 1))
+				d.pass(t)
+				if got := d.launches - launches; got != 1 {
+					t.Errorf("staged %d times after the second review went too, want 1", got)
+				}
+			})
+		}
+	}
+}
+
+// When the list of handled pull requests can't be read, the mark stays and the
+// line says so.
+func TestAnUnreadableHandledListKeepsTheMark(t *testing.T) {
+	root, inst := t.TempDir(), t.TempDir()
+	rec := watch.StagedRecord{Handle: "old00001", Owner: "acme", Repo: "api", Number: 1, InstancePath: inst, DispatchedSHA: "aaaa111"}
+	rec.ReadPlaces = &watch.ReadPlaces{}
+	if err := os.MkdirAll(filepath.Join(root, ".niwa", "watch-handled"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	readOlderReview(rec).settle(&out, root, rec)
+	if !strings.Contains(out.String(), "acme/api#1 stays recorded as reviewed") || !strings.Contains(out.String(), "handled-set") {
+		t.Errorf("output %q doesn't say the mark stays and why", out.String())
+	}
+}
+
+// A draft an earlier turn wrote is for that turn's commit, and one written since
+// the last delivery is for the commit delivered. Anything that isn't plainly a
+// missing draft is unread.
+func TestReadOlderReview(t *testing.T) {
+	const older, newer = "aaaa111", "bbbb222"
+	delivered := time.Now().Add(time.Hour).UTC().Format(time.RFC3339Nano)
+	draftAt := func(rec watch.StagedRecord) string { return filepath.Join(rec.InstancePath, watch.DefaultDraftRelPath) }
+	for name, tc := range map[string]struct {
+		set     func(*testing.T, *watch.StagedRecord)
+		drafted string
+		unread  bool
+	}{
+		"no draft":       {},
+		"an empty draft": {set: func(t *testing.T, r *watch.StagedRecord) { writeTestFile(t, draftAt(*r), "") }},
+		"the earlier turn's draft": {drafted: older, set: func(t *testing.T, r *watch.StagedRecord) {
+			writeTestFile(t, draftAt(*r), "one")
+			r.DeliveredAt = delivered
+			r.DeliveredDraftDigest, _ = reviewDraftDigest(*r)
+		}},
+		"a draft since the delivery": {drafted: newer, set: func(t *testing.T, r *watch.StagedRecord) {
+			writeTestFile(t, draftAt(*r), "one")
+			r.DeliveredAt = delivered
+			r.DeliveredDraftDigest, _ = reviewDraftDigest(*r)
+			writeTestFile(t, draftAt(*r), "two")
+		}},
+		"no commit":        {unread: true, set: func(_ *testing.T, r *watch.StagedRecord) { r.DispatchedSHA = "" }},
+		"no instance":      {unread: true, set: func(_ *testing.T, r *watch.StagedRecord) { r.InstancePath += "-gone"; r.DraftPath = "" }},
+		"a link there":     {unread: true, set: func(t *testing.T, r *watch.StagedRecord) { linkTestFile(t, "elsewhere", draftAt(*r)) }},
+		"a folder there":   {unread: true, set: func(t *testing.T, r *watch.StagedRecord) { writeTestFile(t, filepath.Join(draftAt(*r), "x"), "x") }},
+		"outside of it":    {unread: true, set: func(_ *testing.T, r *watch.StagedRecord) { r.DraftPath = "/elsewhere/draft.md" }},
+		"reading it fails": {unread: true, set: func(t *testing.T, r *watch.StagedRecord) { writeTestFile(t, draftAt(*r), "one"); failDraftReads(t) }},
+	} {
+		t.Run(name, func(t *testing.T) {
+			rec := watch.StagedRecord{Owner: "acme", Repo: "api", Number: 1, InstancePath: t.TempDir(), DispatchedSHA: newer, DraftedCommit: older, ReadPlaces: &watch.ReadPlaces{}}
+			if tc.set != nil {
+				tc.set(t, &rec)
+			}
+			got := readOlderReview(rec)
+			if got == nil || got.drafted != tc.drafted || (got.unread != "") != tc.unread {
+				t.Errorf("read %+v, want a draft for %q, unread %v", got, tc.drafted, tc.unread)
+			}
+		})
+	}
+	rec := watch.StagedRecord{Source: watch.SourceDocuments, InstancePath: t.TempDir(), ReadPlaces: &watch.ReadPlaces{}}
+	if rec.IsDocument() && readOlderReview(rec) != nil {
+		t.Error("a document session is read as a review")
+	}
+}
+
+func linkTestFile(t *testing.T, target, path string) {
+	t.Helper()
+	if err := os.Symlink(target, path); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// When the head moves, a pass doesn't wake a review staged with an older list
+// or mark the new head, and says once what to do. A draft for the older head
+// stays, and the new head is staged once the review is gone.
+func TestAPassLeavesAReviewWithAnOlderListAsItIs(t *testing.T) {
+	for name, draft := range map[string]bool{"no draft": false, "a draft for the older head": true} {
+		t.Run(name, func(t *testing.T) {
+			p := newWatchPassFixture(t, nil)
+			rec := listedByAnOlderNiwa(t, p.root, p.loadRecord(t))
+			if draft {
+				writeTestFile(t, rec.DraftPath, keptRestageDraft)
+			}
+			first, err := p.pass(t)
+			if err != nil {
+				t.Fatal(err)
+			}
+			second, err := p.pass(t)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if stops, wakes := p.counts(t); stops != 0 || wakes != 0 {
+				t.Errorf("%d stops and %d wakes, want none", stops, wakes)
+			}
+			if got := p.handledHead(t); got != watchCharOldSHA {
+				t.Errorf("handled at %q, want the older head still", got)
+			}
+			want, not := "It has no draft. Have a person run niwa watch discard "+rec.Handle, "leave the file there"
+			if draft {
+				want, not = "is for "+shortSHA(watchCharOldSHA)+". Read it and copy what you want to keep, but leave the file there", "It has no draft"
+			}
+			for _, s := range []string{want, "CLAUDE_CODE_MESSAGING_TOKEN", "a later pass stages the pull request again at its current commit"} {
+				if strings.Count(first+second, s) != 1 {
+					t.Errorf("two passes say %q %d times, want once:\n%s%s", s, strings.Count(first+second, s), first, second)
+				}
+			}
+			if strings.Contains(first+second, not) {
+				t.Errorf("the passes say %q:\n%s%s", not, first, second)
+			}
+			if _, err := os.Stat(rec.DraftPath); (err == nil) != draft {
+				t.Errorf("draft there: %v, want %v", err == nil, draft)
+			}
+
+			provisions := p.provisions
+			p.dismiss(t)
+			for range 2 {
+				if out, err := p.pass(t); err != nil {
+					t.Fatalf("%v\n%s", err, out)
+				}
+			}
+			if got := p.provisions - provisions; got != 1 || p.handledHead(t) != watchCharHeadSHA {
+				t.Errorf("staged %d reviews with %q handled, want one at the new head", got, p.handledHead(t))
+			}
+		})
+	}
+}
+
+// A finished review with a draft for the current head needs nothing done, so
+// the pass has nothing to say.
+func TestAPassIsQuietAboutADraftForTheCurrentHead(t *testing.T) {
+	p := newWatchPassFixture(t, nil)
+	p.setHead(watchCharOldSHA)
+	rec := listedByAnOlderNiwa(t, p.root, p.loadRecord(t))
+	writeTestFile(t, rec.DraftPath, keptRestageDraft)
+	out, err := p.pass(t)
+	if err != nil || strings.Contains(out, "older niwa") {
+		t.Errorf("err %v, output:\n%s", err, out)
+	}
+	if err := os.Remove(rec.DraftPath); err != nil {
+		t.Fatal(err)
+	}
+	if out, err = p.pass(t); err != nil || !strings.Contains(out, "older niwa") {
+		t.Errorf("without the draft, err %v, output:\n%s", err, out)
+	}
+}
+
+// Every way to wake a review refuses one with an older list before it stops
+// the session.
+func TestNothingWakesAReviewWithAnOlderList(t *testing.T) {
+	f := newWatchContinueFixture(t, false, nil)
+	if len(continuableReviews(t, f)) != 1 {
+		t.Fatal("the fixture's review isn't one a pass continues")
+	}
+	rec := listedByAnOlderNiwa(t, f.root, f.loadRecord(t))
+	if got := continuableReviews(t, f); len(got) != 0 {
+		t.Errorf("a pass would continue %v", got)
+	}
+	const why = "an older niwa staged this review without CLAUDE_CODE_MESSAGING_TOKEN"
+	wc := &watchContinuation{root: f.root, rec: rec, inst: f.inst, stderr: &bytes.Buffer{}}
+	if err := wc.preStop(context.Background(), workerSnapshot{}); err == nil || !strings.Contains(err.Error(), why) {
+		t.Errorf("the continuation's check gave %v, want %q", err, why)
+	}
+
+	f = newFollowupFixture(t, false, nil)
+	listedByAnOlderNiwa(t, f.root, f.loadRecord(t))
+	before := f.recordBytes(t)
+	_, _, err := f.followup(t, false, false)
+	f.assertFollowupRefused(t, err, retaskInvalidRecord, before)
+	if err == nil || !strings.Contains(err.Error(), why) {
+		t.Errorf("the follow-up's refusal is %v, want %q", err, why)
+	}
+}
+
+// Opening a review whose session is gone removes it as a pass does, and brings
+// the mark in line the same way.
+func TestOpenOfAGoneReviewWithAnOlderList(t *testing.T) {
+	for draft, want := range map[string]string{"": "", keptRestageDraft: "aaaa111"} {
+		f := newWatchOpenFixture(t)
+		f.live = false
+		f.rec.InstancePath, f.rec.ReadPlaces = t.TempDir(), &watch.ReadPlaces{}
+		writeTestFile(t, filepath.Join(f.rec.InstancePath, watch.DefaultDraftRelPath), draft)
+		if err := watch.AppendHandled(f.root, "acme", "api", f.rec.Number, f.rec.DispatchedSHA); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := f.open(t, &fakeWatchOpenClient{}); err == nil {
+			t.Fatal("a review whose session is gone was opened")
+		}
+		handled, err := watch.LoadHandledSet(f.root)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := handled[watch.HandledIdentity("acme", "api", f.rec.Number)]; got != want {
+			t.Errorf("with the draft %q, handled at %q, want %q", draft, got, want)
+		}
+	}
+}
+
+// A record that can't be read says nothing about a draft: the mark stays, the
+// pass names the record, and nothing is staged at that commit.
+func TestAnUnreadableRecordKeepsTheMark(t *testing.T) {
+	d := newDiscardEnv(t, threeStagedPRs()[:1])
+	rec, launches := d.recordFor(t, 1), d.launches
+	writeTestFile(t, filepath.Join(d.root, ".niwa", "watch", rec.Handle+".json"), "{")
+	out := d.pass(t)
+	if !strings.Contains(out, "the staged record "+rec.Handle+" can't be read") {
+		t.Errorf("the pass doesn't name the record:\n%s", out)
+	}
+	if got := d.handledNumbers(t); !slices.Equal(got, []int{1}) || d.launches != launches {
+		t.Errorf("handled %v, %d more staged; want the mark kept and none", got, d.launches-launches)
+	}
+}
+
+// A review that was never woken for the current head has no draft for it, so a
+// discard doesn't record that head, whatever can be told of an older draft.
+func TestADiscardLeavesAHeadTheReviewWasNeverGiven(t *testing.T) {
+	const older = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	for name, tc := range map[string]struct{ draft, unreadable bool }{
+		"no draft": {}, "a draft for the older head": {draft: true}, "an unreadable draft": {draft: true, unreadable: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			d := newDiscardEnv(t, threeStagedPRs()[:1])
+			rec := d.recordFor(t, 1)
+			rec.DispatchedSHA, rec.DraftedCommit, rec.HeadCommit = older, older, capPassHead(1)
+			rec = listedByAnOlderNiwa(t, d.root, rec)
+			if tc.draft {
+				writeTestFile(t, filepath.Join(rec.InstancePath, watch.DefaultDraftRelPath), keptRestageDraft)
+			}
+			if tc.unreadable {
+				failDraftReads(t)
+			}
+			launches := d.launches
+			if out, errOut, err := d.discardNamed(t, rec.Handle, discardOpts{yes: true}); err != nil {
+				t.Fatalf("discard: %v\n%s%s", err, out, errOut)
+			}
+			d.pass(t)
+			if got := d.launches - launches; got != 1 {
+				t.Errorf("staged %d reviews at the head the review was never given, want 1", got)
+			}
+		})
+	}
+}
+
+// A draft the workspace's pre-removal command takes away was there: the mark
+// stays on either way out.
+func TestADraftThePreRemovalCommandMovesStillCounts(t *testing.T) {
+	for _, discarded := range []bool{true, false} {
+		d := newDiscardEnv(t, threeStagedPRs()[:1])
+		appendWorkspaceConfig(t, d.root, "\n[session.before_remove]\ncommand = 'rm -f \"$NIWA_REMOVE_PATH/"+watch.DefaultDraftRelPath+"\"'\n")
+		rec := listedByAnOlderNiwa(t, d.root, d.recordFor(t, 1))
+		draft := filepath.Join(rec.InstancePath, watch.DefaultDraftRelPath)
+		writeTestFile(t, draft, keptRestageDraft)
+		if discarded {
+			if out, errOut, err := d.discardNamed(t, rec.Handle, discardOpts{yes: true}); err != nil {
+				t.Fatalf("discard: %v\n%s%s", err, out, errOut)
+			}
+		} else {
+			if err := os.RemoveAll(filepath.Join(d.jobsDir, rec.ShortID)); err != nil {
+				t.Fatal(err)
+			}
+			d.pass(t)
+		}
+		if _, err := os.Stat(draft); err == nil {
+			t.Fatal("the pre-removal command didn't run")
+		}
+		if got := d.handledNumbers(t); !slices.Equal(got, []int{1}) {
+			t.Errorf("discarded %v: handled %v, want the mark kept", discarded, got)
+		}
+	}
+}
+
+// While the session is working it may still write its draft, so the pass says
+// nothing yet.
+func TestAPassIsQuietWhileTheReviewWorks(t *testing.T) {
+	d := newDiscardEnv(t, threeStagedPRs()[:1])
+	listedByAnOlderNiwa(t, d.root, d.recordFor(t, 1))
+	if out := d.pass(t); strings.Contains(out, "older niwa") || d.recordFor(t, 1).StagedEarlierSaid {
+		t.Errorf("the pass has something to say:\n%s", out)
+	}
+}

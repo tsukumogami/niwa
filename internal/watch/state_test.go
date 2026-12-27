@@ -417,3 +417,22 @@ func TestListStagedHandles_MissingDir(t *testing.T) {
 		t.Errorf("ListStagedHandles with no record store = %v, %v; want nothing", handles, err)
 	}
 }
+
+func TestForgetHandledRemovesOnlyTheEntryAtThatHead(t *testing.T) {
+	ws := t.TempDir()
+	for n, sha := range map[int]string{1: "aaaaaaa", 2: "bbbbbbb"} {
+		if err := AppendHandled(ws, "acme", "api", n, sha); err != nil {
+			t.Fatal(err)
+		}
+		if err := ForgetHandled(ws, "acme", "api", n, "aaaaaaa"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	set, err := LoadHandledSet(ws)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(set) != 1 || set["acme/api#2"] != "bbbbbbb" {
+		t.Fatalf("handled %v, want only acme/api#2 at bbbbbbb", set)
+	}
+}

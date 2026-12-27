@@ -164,6 +164,22 @@ func AppendHandled(workspaceRoot, owner, repo string, number int, sha string) er
 	return writeHandledState(workspaceRoot, m, sem)
 }
 
+// ForgetHandled removes a PR's entry when it is recorded at sha, so a later pass
+// stages that head again. An entry at any other head is another review's and
+// stays.
+func ForgetHandled(workspaceRoot, owner, repo string, number int, sha string) error {
+	m, sem, err := loadHandledState(workspaceRoot)
+	if err != nil {
+		return err
+	}
+	id := HandledIdentity(owner, repo, number)
+	if recorded, ok := m[id]; !ok || recorded != sha {
+		return nil
+	}
+	delete(m, id)
+	return writeHandledState(workspaceRoot, m, sem)
+}
+
 // writeHandledState rewrites the handled-set atomically (temp file + rename): the
 // trigger-semantics header followed by one "identity[@sha]" line per entry,
 // sorted by identity for a deterministic file. A legacy unknown-SHA entry (empty
@@ -378,7 +394,7 @@ type StagedRecord struct {
 	// its launch were written from. Nil in a record written before the field
 	// existed; open, decide and a wake refuse such a session.
 	ReadPlaces *ReadPlaces `json:"read_places,omitempty"`
-	// StagedEarlierSaid is set on a review without ReadPlaces once a pass has
+	// StagedEarlierSaid is set on a review an older niwa staged once a pass has
 	// said what to do about it, so the line comes once. It changes nothing
 	// else: the review stays staged and listed until it is discarded.
 	StagedEarlierSaid bool `json:"staged_earlier_said,omitempty"`

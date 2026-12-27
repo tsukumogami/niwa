@@ -700,6 +700,8 @@ func (d *discarder) discardWhy(row discardRow) removalpass.KeepWhy {
 	} else if d.src.DiscardsSession && (!workspace.ValidSessionID(rec.SessionID) || !watch.IsSafeHandle(rec.ShortID)) {
 		return removalpass.FailedWhy(d.unusableSessionWhy(rec))
 	}
+	// Read before the pre-removal command runs, which may move the draft.
+	older := readOlderReview(rec)
 	if present {
 		// What an earlier removal staged and didn't finish deleting would read
 		// to the rule as work.
@@ -749,8 +751,14 @@ func (d *discarder) discardWhy(row discardRow) removalpass.KeepWhy {
 	}
 
 	d.step = clidoc.DiscardStepMarkHandled
-	// A record that holds no head leaves the mark its stage made.
-	if head := watch.RecordHeadCommit(rec); head != "" && !rec.IsDocument() {
+	// A record that holds no head leaves the mark its stage made. A review with
+	// an older list was given no head after its dispatched one, and settle has
+	// the last word on its mark.
+	head := watch.RecordHeadCommit(rec)
+	if older != nil {
+		head = rec.DispatchedSHA
+	}
+	if head != "" && !rec.IsDocument() {
 		if err := watch.AppendHandled(d.root, rec.Owner, rec.Repo, rec.Number, head); err != nil {
 			return removalpass.FailedWhy("its pull request couldn't be recorded as handled, so nothing was removed: " + removal.ScrubEvidence(err.Error(), 400))
 		}
@@ -850,6 +858,7 @@ func (d *discarder) discardWhy(row discardRow) removalpass.KeepWhy {
 	if err := deleteStagedRecordFunc(d.root, row.handle); err != nil {
 		return removalpass.FailedWhy("its session and instance are gone, but its staged record couldn't be deleted: " + removal.ScrubEvidence(err.Error(), 400))
 	}
+	older.settle(d.out, d.root, rec)
 	reapDiscardedReview(d.onReap, d.root, rec)
 	if d.src.Name == watch.SourceDocuments {
 		// The record is gone and no decision was recorded, so nothing in the
