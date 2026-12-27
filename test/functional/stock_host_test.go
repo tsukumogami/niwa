@@ -81,7 +81,8 @@ func TestStockHostRemoval(t *testing.T) {
 				HOME=/home/alice USER=alice PATH=/usr/local/bin:/usr/bin:/bin LANG=C.UTF-8 \
 				NIWA_TEST_BINARY=/t/niwa NIWA_TEST_PATHS=/t/removal.feature NIWA_TEST_TAGS=`+c.tag+` \
 				/t/functional.test -test.v -test.run '^TestFeatures$'`)
-			if !strings.Contains(out, "1 scenarios (1 passed)") {
+			// Not godog's own summary, which it prints in colour.
+			if strings.Count(out, "--- PASS: TestFeatures/") != 1 {
 				t.Fatalf("the scenario didn't run and pass:\n%s", out)
 			}
 		})
