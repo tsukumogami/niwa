@@ -129,7 +129,15 @@ func Instance(ctx context.Context, opts Options) (res Result, failed error) {
 		return Result{}, err
 	}
 
-	gh, err := githubclient.New(GitHubToken)
+	token := GitHubToken
+	if opts.Collect {
+		token = func() string {
+			t := GitHubToken()
+			childoutput.Hide(ctx, t)
+			return t
+		}
+	}
+	gh, err := githubclient.New(token)
 	if err != nil {
 		return Result{}, err
 	}

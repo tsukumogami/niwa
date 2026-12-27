@@ -225,3 +225,59 @@ func TestCleanLinesSaysWhereEachByteWas(t *testing.T) {
 		}
 	}
 }
+
+// The output kept for the caller must not hold a credential the child inherited
+// or was handed, whether or not the context came with a redactor.
+func TestOutputHoldsNoCredential(t *testing.T) {
+	bare := Apart(context.Background())
+	contexts := map[string]context.Context{
+		"a redactor":  secret.WithRedactor(bare, secret.NewRedactor()),
+		"no redactor": bare,
+	}
+	output := func(err error) string {
+		var f *Failure
+		if !errors.As(err, &f) {
+			t.Fatalf("no failure in %v", err)
+		}
+		return f.Output()
+	}
+	child := Child{ExitStatus: 1, Output: "said made-up-credential"}
+	for name, ctx := range contexts {
+		if got := output(Error(Hide(ctx, "made-up-credential"), child, nil)); got != "said ***" {
+			t.Errorf("handed, %s: %q", name, got)
+		}
+	}
+	for _, v := range credentialVars {
+		t.Run(v, func(t *testing.T) {
+			t.Setenv(v, "made-up-inherited")
+			child := Child{ExitStatus: 1, Output: "said made-up-inherited"}
+			for name, ctx := range contexts {
+				if got := output(Error(ctx, child, nil)); got != "said ***" {
+					t.Errorf("%s: %q", name, got)
+				}
+				if got := output(For(ctx, Attached(child, "text"))); got != "said ***" {
+					t.Errorf("attached, %s: %q", name, got)
+				}
+			}
+		})
+	}
+}
+
+// Only a character cut at the start is taken off: a byte that is no character
+// further on stays, so that it can't hide a secret from the scrubbing.
+func TestTailTakesOffACutCharacterOnly(t *testing.T) {
+	for _, c := range []struct {
+		s    string
+		max  int
+		want string
+	}{
+		{"abc", 3, "abc"},
+		{"abc", 2, "bc"},
+		{"\u20acbc", 4, "bc"},
+		{"abc\xffd", 3, "c\xffd"},
+	} {
+		if got := tail(c.s, c.max); got != c.want {
+			t.Errorf("tail(%q, %d) = %q, want %q", c.s, c.max, got, c.want)
+		}
+	}
+}

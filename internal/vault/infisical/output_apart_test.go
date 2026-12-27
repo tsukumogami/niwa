@@ -101,3 +101,31 @@ func TestRunInfisicalExport_OutputApartScrubsOnce(t *testing.T) {
 		})
 	}
 }
+
+// The output kept for the caller must not hold the access token the client was
+// given, whether or not the context came with a redactor.
+func TestRunInfisicalExport_OutputHoldsNoToken(t *testing.T) {
+	const token = "made-up.access.token"
+	said := []byte("token " + token + " is invalid")
+	bare := childoutput.Apart(context.Background())
+	for ctxName, ctx := range map[string]context.Context{
+		"a redactor":  secret.WithRedactor(bare, secret.NewRedactor()),
+		"no redactor": bare,
+	} {
+		for name, cmd := range map[string]fakeCommander{
+			"it fails":          {stderr: said, exitCode: 1},
+			"it prints no JSON": {stdout: []byte("no json"), stderr: said},
+		} {
+			t.Run(ctxName+", "+name, func(t *testing.T) {
+				_, _, err := runInfisicalExport(ctx, &cmd, "p", "dev", "/", token)
+				var f *childoutput.Failure
+				if !errors.As(err, &f) {
+					t.Fatalf("no failure in %v", err)
+				}
+				if f.Output() != "token *** is invalid" || strings.Contains(err.Error(), token) {
+					t.Errorf("the output is %q, the error %q", f.Output(), err)
+				}
+			})
+		}
+	}
+}

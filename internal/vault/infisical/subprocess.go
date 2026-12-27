@@ -293,6 +293,8 @@ func runInfisicalExport(ctx context.Context, c commander, project, env, path, to
 	if token != "" {
 		childExtras = []string{universalAuthTokenEnvVar + "=" + token}
 	}
+	// The output kept for the caller must not hold the token.
+	ctx = childoutput.Hide(ctx, token)
 	bound := callBound(exportTimeout)
 	callCtx, cancel := withCallDeadline(ctx, bound)
 	defer cancel()

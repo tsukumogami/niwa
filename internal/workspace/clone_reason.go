@@ -87,7 +87,7 @@ func classifyCloneFailure(err error) (reason, detail string) {
 		// niwa's own message: the path in it could hold any marker's text.
 		return clidoc.CloneReasonOther, cloneDetailOf(occupied.Error())
 	}
-	return cloneReasonOf(text), cloneDetailOf(text)
+	return cloneReasonOf(text), cloneDetailOf(err.Error())
 }
 
 // cloneReasonOf is classifyCloneFailure's reason for an error's text.

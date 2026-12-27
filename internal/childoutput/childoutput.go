@@ -5,18 +5,20 @@
 // error a person reads. A program that uses niwa as a library may log an
 // error or send it somewhere, and what a child printed can hold a value the
 // program's person never agreed to share. A caller of that kind marks its
-// context with Apart: each place that runs a child then returns a *Failure,
-// whose message names the step, the program and its exit status, and whose
-// Output is the one way to what was printed. Without the mark every error is
-// the one niwa's commands have always printed.
+// context with Apart: a place that puts a child's words into its error then
+// returns a *Failure instead, whose message names the step, the program and its
+// exit status, and whose Output is the one way to what was printed. Without the
+// mark every error is the one niwa's commands have always printed.
 package childoutput
 
 import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"os/exec"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/tsukumogami/niwa/internal/secret"
 )
@@ -83,8 +85,8 @@ func (f *Failure) Unwrap() error { return f.cause }
 
 // Output returns the end of what the child printed, at most MaxOutput bytes,
 // without terminal escapes and with the run's registered secrets scrubbed. A
-// secret of several lines that starts before the part of the output niwa held
-// isn't recognised. It is untrusted text.
+// secret of several lines that starts before the part of the output niwa held,
+// or ends after it, isn't recognised. It is untrusted text.
 func (f *Failure) Output() string {
 	if f.output == nil {
 		return ""
@@ -107,6 +109,34 @@ func IsApart(ctx context.Context) bool {
 	}
 	on, _ := ctx.Value(apartKey{}).(bool)
 	return on
+}
+
+// credentialVars are the environment variables niwa knows to hold a
+// credential. The children it starts inherit them.
+var credentialVars = []string{
+	"GITHUB_TOKEN",
+	"GH_TOKEN",
+	"INFISICAL_TOKEN",
+	"INFISICAL_UNIVERSAL_AUTH_ACCESS_TOKEN",
+	"NIWA_INFISICAL_OPERATOR_TOKEN",
+}
+
+// Hide registers values with ctx's redactor, and gives ctx one if it has none:
+// the output kept for the caller must not hold them. A place that hands a
+// child a credential calls it before the child runs.
+func Hide(ctx context.Context, values ...string) context.Context {
+	if !IsApart(ctx) {
+		return ctx
+	}
+	red := secret.RedactorFrom(ctx)
+	if red == nil {
+		red = secret.NewRedactor()
+		ctx = secret.WithRedactor(ctx, red)
+	}
+	for _, v := range values {
+		red.Register([]byte(v))
+	}
+	return ctx
 }
 
 // Child describes a child process that failed.
@@ -163,6 +193,12 @@ func failure(red *secret.Redactor, c Child) *Failure {
 			status = exit.ExitCode()
 		}
 	}
+	if red == nil {
+		red = secret.NewRedactor()
+	}
+	for _, name := range credentialVars {
+		red.Register([]byte(os.Getenv(name)))
+	}
 	kept := tail(c.Output, keptOutput)
 	cut := len(c.Output) >= keptOutput
 	return &Failure{
@@ -182,10 +218,14 @@ func tail(s string, max int) string {
 	if len(s) <= max {
 		return s
 	}
-	return strings.ToValidUTF8(s[len(s)-max:], "")
+	s = s[len(s)-max:]
+	for i := 0; i < utf8.UTFMax-1 && s != "" && !utf8.RuneStart(s[0]); i++ {
+		s = s[1:]
+	}
+	return s
 }
 
-// Text is err's message with the output of every Failure it wraps, for code
+// Text is err's message with the output of the Failure it wraps, for code
 // that decides something by a child's words. It must not be shown or kept.
 func Text(err error) string {
 	if err == nil {

@@ -408,7 +408,10 @@ func TestCloneWith_OutputApart(t *testing.T) {
 		t.Errorf("permanent: today %v, apart %v, want both", isPermanentCloneError(today), isPermanentCloneError(apart))
 	}
 	r1, _ := classifyCloneFailure(today)
-	r2, _ := classifyCloneFailure(apart)
+	r2, detail := classifyCloneFailure(apart)
+	if detail != apart.Error() {
+		t.Errorf("with the mark the detail is %q, want the message", detail)
+	}
 	if r1 != r2 {
 		t.Errorf("reasons: today %q, apart %q", r1, r2)
 	}

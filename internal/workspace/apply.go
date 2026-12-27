@@ -208,9 +208,8 @@ type Applier struct {
 	Reporter *Reporter
 
 	// Stderr takes what a create or an apply writes past the Reporter: the
-	// reports on the instance root's settings document, and the fallback
-	// notices of an applier with neither a collector nor a Reporter. nil means
-	// the process's standard error.
+	// reports on the instance root's settings document. nil means the
+	// process's standard error.
 	Stderr io.Writer
 
 	// SetupTerminal tells setup scripts a terminal is available by exporting
@@ -1303,11 +1302,7 @@ func (a *Applier) renderUnwiredNotices(c *fallbacknotice.Collector) {
 		fmt.Fprint(a.Reporter.Writer(), text)
 		return
 	}
-	w := a.Stderr
-	if w == nil {
-		w = os.Stderr
-	}
-	fmt.Fprint(w, text)
+	fmt.Fprint(os.Stderr, text)
 }
 
 // runPipeline executes the shared pipeline steps: discover repos, classify,
