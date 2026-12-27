@@ -414,6 +414,8 @@ Duplicates the parallel work and can't reliably see dialog answers.
 
 ### Decision 6: Which prompt an act is for
 
+Resolved inline.
+
 Added after the decisions above had shipped. The act they describe checked only
 that the session still stood on a dialog of the same kind. But Claude Code lists
 a session as standing at a permission prompt while a question is queued behind
