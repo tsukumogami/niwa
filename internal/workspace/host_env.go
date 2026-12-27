@@ -201,25 +201,32 @@ func mapKeys(m map[string]string) []string {
 	return keys
 }
 
-// hostEnv returns the host-local env layer of the machine config: the
-// caller's MachineConfig, or the one loaded now. A machine config that can't
-// be loaded gives no layer, but unlike the authority warnings' loader it says
-// so, because a host that relies on clearing a key would otherwise get the
-// overlay's value with nothing to show why. A layer that declares something it
-// can't apply fails the apply.
-func (a *Applier) hostEnv() (*config.HostEnvLayer, error) {
-	g := a.MachineConfig
-	if g == nil {
+// LoadHostEnvLayer returns the host-local env layer of machine or, when
+// machine is nil, of the machine config loaded now. An apply and a worktree's
+// set-up both get the layer here, so both report a problem the same way.
+//
+// A machine config that can't be loaded gives no layer, but unlike the
+// authority warnings' loader this says so, through warn, because a host that
+// relies on clearing a key would otherwise get the overlay's value with nothing
+// to show why. A layer that declares something it can't apply is an error.
+func LoadHostEnvLayer(machine *config.GlobalConfig, warn func(format string, a ...any)) (*config.HostEnvLayer, error) {
+	if machine == nil {
 		loaded, err := config.LoadGlobalConfig()
 		if err != nil {
-			a.Reporter.Warn("host-local env layer not applied: %v", err)
+			warn("host-local env layer not applied: %v", err)
 			return nil, nil
 		}
-		g = loaded
+		machine = loaded
 	}
-	layer := g.HostEnv()
+	layer := machine.HostEnv()
 	if err := layer.Validate(); err != nil {
 		return nil, fmt.Errorf("machine config host-local env: %w", err)
 	}
 	return layer, nil
+}
+
+// hostEnv is the host-local env layer an apply uses, from the caller's
+// MachineConfig when it gave one.
+func (a *Applier) hostEnv() (*config.HostEnvLayer, error) {
+	return LoadHostEnvLayer(a.MachineConfig, a.Reporter.Warn)
 }
