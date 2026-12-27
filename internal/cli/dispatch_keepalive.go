@@ -4,6 +4,7 @@ import (
 	"strconv"
 
 	"github.com/tsukumogami/niwa/internal/config"
+	"github.com/tsukumogami/niwa/internal/provision"
 )
 
 // keepAliveArmingInstruction is the fixed, niwa-authored self-arm nudge
@@ -91,7 +92,7 @@ func (v triBoolValue) Type() string { return "bool" }
 // caller, not here -- resolution and eligibility are separate questions.
 //
 // inst may be nil (settings unreadable); that is treated as "downstream unset".
-func resolveDispatchKeepAlive(flag *bool, global config.GlobalSettings, inst *instanceSettings) bool {
+func resolveDispatchKeepAlive(flag *bool, global config.GlobalSettings, inst *provision.InstanceSettings) bool {
 	if flag != nil {
 		return *flag
 	}
@@ -112,7 +113,7 @@ func resolveDispatchKeepAlive(flag *bool, global config.GlobalSettings, inst *in
 // injects nothing). Keep-alive arms only when this holds -- the self-wake
 // exists to keep an RC bridge warm, so a worker without RC has nothing to
 // keep alive.
-func remoteControlEnabled(rcInjected bool, inst *instanceSettings) bool {
+func remoteControlEnabled(rcInjected bool, inst *provision.InstanceSettings) bool {
 	if rcInjected {
 		return true
 	}

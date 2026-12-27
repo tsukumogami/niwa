@@ -189,15 +189,18 @@ func TestLaunchRecordAttributionIsWhoseActItWas(t *testing.T) {
 	t.Cleanup(func() { dispatchPlace = old })
 	root := t.TempDir()
 	placed := attribution.Attribution{Kind: attribution.Unknown, Evidence: "no controlling terminal"}
-	dispatchPlace = func(string) attribution.Attribution { return placed }
+	dispatchPlace = func(string, func() ([]workspace.SessionMapping, error)) attribution.Attribution { return placed }
+	recorded := func(a attribution.Attribution) *attribution.Attribution {
+		return launchRecordAttribution(placedAct(&dispatchRecords{root: root}, a, ""))
+	}
 	unidentified := attribution.Attribution{Kind: attribution.Agent, Evidence: "CLAUDECODE is set"}
 	for _, a := range []attribution.Attribution{attrPerson, {Kind: attribution.Person, Evidence: "no controlling terminal, no agent detected; asked by cron"}, unidentified} {
-		if got := launchRecordAttribution(root, a); got == nil || *got != a {
+		if got := recorded(a); got == nil || *got != a {
 			t.Errorf("attribution = %+v; want %+v", got, a)
 		}
 	}
 	placed = attrAgent
-	if got := launchRecordAttribution(root, unidentified); got == nil || *got != attrAgent {
+	if got := recorded(unidentified); got == nil || *got != attrAgent {
 		t.Errorf("attribution = %+v; want the session dispatch placed, %+v", got, attrAgent)
 	}
 	placed = attribution.Attribution{Kind: attribution.Unknown, Evidence: "no controlling terminal"}
@@ -207,7 +210,7 @@ func TestLaunchRecordAttributionIsWhoseActItWas(t *testing.T) {
 		"evidence with a line break": {Kind: attribution.Agent, Evidence: "ancestor\nis claude"},
 		"no kind":                    {Evidence: "caller key"},
 	} {
-		got := launchRecordAttribution(root, bad)
+		got := recorded(bad)
 		if got == nil || *got != unrecordable {
 			t.Errorf("%s: attribution = %+v; want %+v", name, got, unrecordable)
 			continue
@@ -223,7 +226,7 @@ func TestLaunchRecordAttributionIsWhoseActItWas(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	rec.Attribution = launchRecordAttribution(f.root, attribution.Attribution{Kind: attribution.Person})
+	rec.Attribution = recorded(attribution.Attribution{Kind: attribution.Person})
 	if err := workspace.WriteLaunchRecord(f.root, rec); err != nil {
 		t.Fatal(err)
 	}

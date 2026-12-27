@@ -15,6 +15,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/tsukumogami/niwa/internal/instancelock"
+	"github.com/tsukumogami/niwa/internal/provision"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -380,11 +381,11 @@ func TestSessionStart_SecondStartReportsAnInstanceThatIsNotReady(t *testing.T) {
 func TestSessionStart_OverlappingStartsProvisionOnce(t *testing.T) {
 	root, jobsDir := secondStartWorkspace(t)
 	refused := make(chan struct{}, 1)
-	origTry, origWait := instancelock.TryFunc, instanceLockWait
-	t.Cleanup(func() { instancelock.TryFunc, instanceLockWait = origTry, origWait })
+	origTry, origWait := instancelock.TryFunc, provision.LockWait
+	t.Cleanup(func() { instancelock.TryFunc, provision.LockWait = origTry, origWait })
 	// The second start waits while the first provisions for real, which a slow
 	// machine can take long over.
-	instanceLockWait = time.Minute
+	provision.LockWait = time.Minute
 	instancelock.TryFunc = func(path, holder string) (func(), error) {
 		release, err := origTry(path, holder)
 		if errors.Is(err, workspace.ErrLockHeld) {
@@ -460,10 +461,10 @@ func TestSessionStart_OverlappingStartsProvisionOnce(t *testing.T) {
 // A start that can't get the session's lock in time makes nothing and says so.
 func TestSessionStart_BusySessionMakesNothing(t *testing.T) {
 	root, jobsDir := secondStartWorkspace(t)
-	origTry, origWait := instancelock.TryFunc, instanceLockWait
-	t.Cleanup(func() { instancelock.TryFunc, instanceLockWait = origTry, origWait })
+	origTry, origWait := instancelock.TryFunc, provision.LockWait
+	t.Cleanup(func() { instancelock.TryFunc, provision.LockWait = origTry, origWait })
 	instancelock.TryFunc = func(string, string) (func(), error) { return nil, workspace.ErrLockHeld }
-	instanceLockWait = 0
+	provision.LockWait = 0
 	failIfProvisioned(t)
 	out, stderr, err := startAtRoot(t, root, jobsDir)
 	if err != nil {

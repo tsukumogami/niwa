@@ -104,12 +104,6 @@ func firstReadInstance(projectDir, cwd string) string {
 	return dir
 }
 
-// launchHooksKey is the launch settings document's hooks key. The guard runs
-// beside the hooks in the instance's own settings files: Claude Code documents
-// that hook entries merge across user, project and local settings, and a live
-// dispatch carrying this key still ran the instance's worktree guard.
-const launchHooksKey = "hooks"
-
 // resolveFirstRead checks --first-read against the brief and the agent and
 // returns the declaration to record, or nil when the flag wasn't given.
 // briefPath is --brief as typed; content is what readBriefFile read from it.

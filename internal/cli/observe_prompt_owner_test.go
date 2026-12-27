@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/tsukumogami/niwa/internal/authority"
+	"github.com/tsukumogami/niwa/internal/launchplan"
 	"github.com/tsukumogami/niwa/internal/observe"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
@@ -19,8 +20,8 @@ import (
 func writePlugin(t *testing.T, files map[string]string) string {
 	t.Helper()
 	dir := t.TempDir()
-	if _, ok := files[pluginManifestPath]; !ok {
-		files[pluginManifestPath] = `{"name":"p"}`
+	if _, ok := files[launchplan.PluginManifestPath]; !ok {
+		files[launchplan.PluginManifestPath] = `{"name":"p"}`
 	}
 	for name, body := range files {
 		path := filepath.Join(dir, name)
@@ -64,46 +65,46 @@ func TestPluginHoldsPermissionHook(t *testing.T) {
 		{"hooks.json with other hooks only", map[string]string{pluginHooksDefault: otherHooks}, false, false},
 		{"no hooks at all", map[string]string{}, false, false},
 		{"a manifest naming a hooks file", map[string]string{
-			pluginManifestPath: `{"name":"p","hooks":"./config/h.json"}`,
-			"config/h.json":    bunkiStyleHooks,
+			launchplan.PluginManifestPath: `{"name":"p","hooks":"./config/h.json"}`,
+			"config/h.json":               bunkiStyleHooks,
 		}, true, false},
 		{"a manifest naming hooks files by the plugin root", map[string]string{
-			pluginManifestPath: `{"name":"p","hooks":["${CLAUDE_PLUGIN_ROOT}/a.json","./b.json"]}`,
-			"a.json":           otherHooks,
-			"b.json":           bunkiStyleHooks,
+			launchplan.PluginManifestPath: `{"name":"p","hooks":["${CLAUDE_PLUGIN_ROOT}/a.json","./b.json"]}`,
+			"a.json":                      otherHooks,
+			"b.json":                      bunkiStyleHooks,
 		}, true, false},
 		{"an inline manifest hooks object", map[string]string{
-			pluginManifestPath: `{"name":"p","hooks":{"hooks":{"PermissionRequest":[]}}}`,
+			launchplan.PluginManifestPath: `{"name":"p","hooks":{"hooks":{"PermissionRequest":[]}}}`,
 		}, true, false},
 		{"an inline manifest event map", map[string]string{
-			pluginManifestPath: `{"name":"p","hooks":{"PermissionRequest":[]}}`,
+			launchplan.PluginManifestPath: `{"name":"p","hooks":{"PermissionRequest":[]}}`,
 		}, true, false},
 		{"hooks.json beside a manifest naming another file", map[string]string{
-			pluginManifestPath: `{"name":"p","hooks":"./other.json"}`,
-			"other.json":       otherHooks,
-			pluginHooksDefault: bunkiStyleHooks,
+			launchplan.PluginManifestPath: `{"name":"p","hooks":"./other.json"}`,
+			"other.json":                  otherHooks,
+			pluginHooksDefault:            bunkiStyleHooks,
 		}, true, false},
-		{"no manifest", map[string]string{pluginManifestPath: ""}, false, true},
-		{"a manifest that doesn't parse", map[string]string{pluginManifestPath: `{`}, false, true},
+		{"no manifest", map[string]string{launchplan.PluginManifestPath: ""}, false, true},
+		{"a manifest that doesn't parse", map[string]string{launchplan.PluginManifestPath: `{`}, false, true},
 		{"a hooks.json that doesn't parse", map[string]string{pluginHooksDefault: `[`}, false, true},
 		{"a hooks value that isn't an object", map[string]string{pluginHooksDefault: `{"hooks":[]}`}, false, true},
-		{"a manifest naming a missing file", map[string]string{pluginManifestPath: `{"name":"p","hooks":"./gone.json"}`}, false, true},
-		{"a manifest naming a file outside the plugin", map[string]string{pluginManifestPath: `{"name":"p","hooks":"../x.json"}`}, false, true},
-		{"a manifest naming an absolute file", map[string]string{pluginManifestPath: `{"name":"p","hooks":"/etc/hosts"}`}, false, true},
-		{"a manifest hooks value of an odd shape", map[string]string{pluginManifestPath: `{"name":"p","hooks":3}`}, false, true},
+		{"a manifest naming a missing file", map[string]string{launchplan.PluginManifestPath: `{"name":"p","hooks":"./gone.json"}`}, false, true},
+		{"a manifest naming a file outside the plugin", map[string]string{launchplan.PluginManifestPath: `{"name":"p","hooks":"../x.json"}`}, false, true},
+		{"a manifest naming an absolute file", map[string]string{launchplan.PluginManifestPath: `{"name":"p","hooks":"/etc/hosts"}`}, false, true},
+		{"a manifest hooks value of an odd shape", map[string]string{launchplan.PluginManifestPath: `{"name":"p","hooks":3}`}, false, true},
 		{"a manifest naming as many hooks paths as are read", map[string]string{
-			pluginManifestPath: `{"name":"p","hooks":["./h.json","./h.json","./h.json","./h.json","./h.json","./h.json","./h.json","./h.json","./h.json","./h.json","./h.json","./h.json","./h.json","./h.json","./h.json","./h.json"]}`,
-			"h.json":           bunkiStyleHooks,
+			launchplan.PluginManifestPath: `{"name":"p","hooks":["./h.json","./h.json","./h.json","./h.json","./h.json","./h.json","./h.json","./h.json","./h.json","./h.json","./h.json","./h.json","./h.json","./h.json","./h.json","./h.json"]}`,
+			"h.json":                      bunkiStyleHooks,
 		}, true, false},
 		{"a manifest naming more hooks paths than are read", map[string]string{
-			pluginManifestPath: `{"name":"p","hooks":["./h.json","./h.json","./h.json","./h.json","./h.json","./h.json","./h.json","./h.json","./h.json","./h.json","./h.json","./h.json","./h.json","./h.json","./h.json","./h.json","./h.json"]}`,
-			"h.json":           bunkiStyleHooks,
+			launchplan.PluginManifestPath: `{"name":"p","hooks":["./h.json","./h.json","./h.json","./h.json","./h.json","./h.json","./h.json","./h.json","./h.json","./h.json","./h.json","./h.json","./h.json","./h.json","./h.json","./h.json","./h.json"]}`,
+			"h.json":                      bunkiStyleHooks,
 		}, false, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := writePlugin(t, tc.files)
-			if body, ok := tc.files[pluginManifestPath]; ok && body == "" {
-				if err := os.Remove(filepath.Join(dir, pluginManifestPath)); err != nil {
+			if body, ok := tc.files[launchplan.PluginManifestPath]; ok && body == "" {
+				if err := os.Remove(filepath.Join(dir, launchplan.PluginManifestPath)); err != nil {
 					t.Fatal(err)
 				}
 			}

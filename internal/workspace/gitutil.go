@@ -2,60 +2,19 @@ package workspace
 
 import (
 	"bufio"
+	"context"
 	"fmt"
 	"io"
 	"os/exec"
-	"regexp"
 	"strings"
 
+	"github.com/tsukumogami/niwa/internal/childoutput"
 	"github.com/tsukumogami/niwa/internal/secret"
 )
 
-// csiPattern matches ANSI/VT100 CSI escape sequences: ESC [, parameter bytes
-// (0x30-0x3F, which covers the private-use markers ? > < = as well as digits
-// and ;), intermediate bytes (0x20-0x2F), and a final byte (0x40-0x7E).
-var csiPattern = regexp.MustCompile(`\x1b\[[\x30-\x3f]*[\x20-\x2f]*[\x40-\x7e]`)
-
-// stringEscapePattern matches the escape sequences that carry a string
-// argument -- OSC, DCS, SOS, PM and APC -- each introduced by ESC plus one of
-// ] P X ^ _ and terminated by BEL or ST (ESC \). An unterminated sequence runs
-// to the end of the line, which is the safe reading: a terminal would swallow
-// the rest of the line too.
-var stringEscapePattern = regexp.MustCompile(`\x1b[\]P^_X][^\x07\x1b]*(?:\x07|\x1b\\)?`)
-
-// escPattern matches whatever escape sequences remain after the two patterns
-// above: two-character forms such as ESC c (RIS, a full terminal reset), an
-// ESC carrying only intermediates, and a lone trailing ESC.
-var escPattern = regexp.MustCompile(`\x1b[\x20-\x2f]*[\x30-\x7e]?`)
-
-// controlPattern matches the C0 control bytes and DEL. Tab is deliberately
-// excluded -- it is ordinary layout in subprocess output. ESC is in this range
-// too, which is why control stripping runs last, after the escape patterns
-// have had their chance to consume whole sequences.
-var controlPattern = regexp.MustCompile("[\x00-\x08\x0a-\x1f\x7f]")
-
-// stripEscapes removes escape sequences and control bytes from s, leaving text
-// that renders as itself.
-//
-// This is a security control, not a cosmetic one. Both callers print
-// repo-controlled bytes: an embedded carriage return overwrites the line
-// already drawn, so a script could erase the `[<repo>/<script>]` prefix that
-// distinguishes its output from niwa's own and forge a line such as
-// `setup incomplete for 0 repos`. And an escape sequence interleaved inside a
-// secret defeats the redactor's substring match while the terminal still
-// renders the secret contiguously.
-//
-// Newlines need no special handling here: both callers scan line by line, so
-// the splitter has already consumed them by the time this runs. They are
-// stripped anyway, along with the rest of C0, since a line that reaches here
-// carrying one is not a line the scanner produced.
-func stripEscapes(s string) string {
-	s = csiPattern.ReplaceAllString(s, "")
-	s = stringEscapePattern.ReplaceAllString(s, "")
-	s = escPattern.ReplaceAllString(s, "")
-	s = controlPattern.ReplaceAllString(s, "")
-	return s
-}
+// stripEscapes is childoutput.StripEscapes. A reporter's line is stripped before
+// it is printed, for the reasons given there.
+func stripEscapes(s string) string { return childoutput.StripEscapes(s) }
 
 // isGitErrorLine reports whether line is a git diagnostic that warrants a
 // warning. It trims leading whitespace before checking the prefix so
@@ -117,6 +76,27 @@ func runGitWithReporter(r *Reporter, cmd *exec.Cmd) error {
 		return fmt.Errorf("%w\n%s", runErr, strings.Join(errorLines, "\n"))
 	}
 	return runErr
+}
+
+// runGit is runGitWithReporter, unless ctx asks for a child's output apart
+// from its message (childoutput.Apart): then nothing git prints reaches r, and
+// the error is a *childoutput.Failure.
+func runGit(ctx context.Context, step string, r *Reporter, cmd *exec.Cmd) error {
+	if !childoutput.IsApart(ctx) {
+		return runGitWithReporter(r, cmd)
+	}
+	var out childoutput.Tail
+	err := runApart(cmd, &out)
+	if err == nil {
+		return nil
+	}
+	return childoutput.Error(ctx, childoutput.Child{Step: step, Program: "git", Err: err, Output: out.String()}, err)
+}
+
+// runApart runs cmd with everything it prints going to out.
+func runApart(cmd *exec.Cmd, out *childoutput.Tail) error {
+	cmd.Stdout, cmd.Stderr = out, out
+	return cmd.Run()
 }
 
 // maxCmdLineLen is the largest single line runCmdWithReporter will read, 1 MB.

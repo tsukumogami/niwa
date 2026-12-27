@@ -18,35 +18,44 @@ import (
 // dispatched before caller keys is recorded as the session that dispatched
 // the worker (launchRecordParentDispatch). It places the caller as niwa stop
 // and niwa cleanup do, by caller key or, for a keyless dispatched session, by
-// its Claude Code session record. Dispatch's own rules, the lineage links and
-// the authority cap among them, read the walk and the caller key directly and
-// don't change with it. A variable so tests can fix the placement.
-var dispatchPlace = func(root string) attribution.Attribution { return callerplace.PlaceWithSessionRecord(root) }
+// its Claude Code session record, looked up in the mappings it is given.
+// Dispatch's own rules, the lineage links and the authority cap among them,
+// read the walk and the caller key directly and don't change with it. A
+// variable so tests can fix the placement.
+var dispatchPlace = callerplace.PlaceWithSessionRecordIn
 
 // evidenceUnrecordablePlacement is the evidence dispatch records when its
 // caller's placement can't stand in a record.
 const evidenceUnrecordablePlacement = "placement could not be recorded"
 
-// placedAct is act with its session named: an agent's act is placed by
-// dispatchPlace, which knows a keyless dispatched session by its Claude Code
-// session record. A person's act, and an agent dispatchPlace doesn't see,
-// stay as they are.
-func placedAct(root string, act attribution.Attribution) attribution.Attribution {
-	if act.IsPerson() {
+// placedAct is act with its session named: by key, the caller key, when the
+// caller has one, or by dispatchPlace, which knows a keyless dispatched session
+// by its Claude Code session record. A person's act, and an agent neither
+// sees, stay as they are, and so does one whose session couldn't be looked up.
+// The error for that comes from agentCaller, for --pass-on too, when the
+// records can't be read at all or the caller has a key or a marker variable to
+// look up. A caller with neither stays unnamed when its own record is damaged.
+func placedAct(records *dispatchRecords, act attribution.Attribution, key string) attribution.Attribution {
+	switch {
+	case act.IsPerson() || act.Identified():
+		return act
+	case act.Evidence == callerplace.EvidenceUnmatchedKey:
+		if id, _, _ := records.keySession(key); id != "" {
+			act.Session, act.Evidence = id, callerplace.EvidenceCallerKey
+		}
 		return act
 	}
-	if placed := dispatchPlace(root); placed.Kind == attribution.Agent {
+	if placed := dispatchPlace(records.root, records.list); placed.Kind == attribution.Agent {
 		return placed
 	}
 	return act
 }
 
 // launchRecordAttribution is the attribution dispatch writes in the launch
-// record: whose act the dispatch is, or kind unknown with
+// record: whose act the dispatch is, as placedAct gives it, or kind unknown with
 // evidenceUnrecordablePlacement when the placement can't stand in a record,
 // so the record says niwa couldn't tell rather than say nothing.
-func launchRecordAttribution(root string, act attribution.Attribution) *attribution.Attribution {
-	a := placedAct(root, act)
+func launchRecordAttribution(a attribution.Attribution) *attribution.Attribution {
 	if a.Check(workspace.ValidSessionID) != nil {
 		a = attribution.Attribution{Kind: attribution.Unknown, Evidence: evidenceUnrecordablePlacement}
 	}
@@ -63,13 +72,13 @@ func launchRecordAttribution(root string, act attribution.Attribution) *attribut
 // must be dispatch-written, hold no caller key hash and name a dispatch
 // other than self, the worker's own. callerplace.ReadLinks applies the same
 // rule when it follows the link; change the two together.
-func launchRecordParentDispatch(root, self string, a *attribution.Attribution) string {
+func launchRecordParentDispatch(records *dispatchRecords, self string, a *attribution.Attribution) string {
 	if a == nil || a.Kind != attribution.Agent || a.Session == "" ||
 		!strings.HasPrefix(a.Evidence, callerplace.EvidenceSessionRecordPrefix) {
 		return ""
 	}
-	m, err := workspace.ReadSessionMapping(root, a.Session)
-	if err != nil || m.Origin != workspace.MappingOriginDispatch || m.CallerKeySHA256 != "" ||
+	m, found, _ := records.record(a.Session)
+	if !found || m.Origin != workspace.MappingOriginDispatch || m.CallerKeySHA256 != "" ||
 		!authority.ValidDispatchID(m.DispatchID) || m.DispatchID == self {
 		return ""
 	}

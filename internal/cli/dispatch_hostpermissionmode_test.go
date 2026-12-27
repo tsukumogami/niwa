@@ -11,6 +11,7 @@ import (
 
 	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/hostdir"
+	"github.com/tsukumogami/niwa/internal/launchplan"
 )
 
 // These tests drive runDispatch with a machine config under a temporary
@@ -412,7 +413,7 @@ func TestWatch_IgnoresHostPermissionMode(t *testing.T) {
 			t.Fatalf("launches = %d, want 1", len(fakes.launches))
 		}
 		inst := fakes.provisioned.path
-		fresh := testReviewLaunch(inst, "watch_acme_widget_7", "review", "", true, testReadPlaces(inst), launchEnvShape{})
+		fresh := testReviewLaunch(inst, "watch_acme_widget_7", "review", "", true, testReadPlaces(inst), launchplan.EnvShape{})
 		// The sandboxed launch names its instance, which lies in a folder of
 		// its own for each stage, and mustReadPlaces gives it a workspace there.
 		// The text of the settings file each argv names is compared with it.

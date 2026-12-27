@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/tsukumogami/niwa/internal/agentplan"
+	"github.com/tsukumogami/niwa/internal/launchplan"
 	"github.com/tsukumogami/niwa/internal/watch"
 )
 
@@ -100,7 +101,7 @@ const (
 func withSettingsFile(inst string, respawn []any) ([]any, *watch.ReadPlaces) {
 	sandbox := respawn[len(respawn)-1] == sandboxedSettings
 	places := testPlaces(inst, sandbox)
-	testReviewLaunch(inst, "s", "p", "", sandbox, places, launchEnvShape{ReapKey: "k"})
+	testReviewLaunch(inst, "s", "p", "", sandbox, places, launchplan.EnvShape{ReapKey: "k"})
 	return append(slices.Clone(respawn[:len(respawn)-1]), places.Settings), places
 }
 

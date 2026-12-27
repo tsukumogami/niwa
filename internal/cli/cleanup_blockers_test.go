@@ -17,6 +17,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/sessionlist"
+	"github.com/tsukumogami/niwa/internal/shellword"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -126,7 +127,7 @@ func TestCleanupReportsEveryBlockerInOneRun(t *testing.T) {
 		t.Errorf("processes = %+v, want 4242 (node server.js) and 4343 with no command", procs)
 	}
 	for _, part := range []string{
-		"niwa stop --workspace " + shellToken(f.root) + " " + tgtAlpha.sessionID,
+		"niwa stop --workspace " + shellword.Token(f.root) + " " + tgtAlpha.sessionID,
 		"4242 (node server.js)",
 		"kill 4242 4343",
 		"notes.txt",

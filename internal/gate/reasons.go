@@ -59,6 +59,16 @@ const (
 	// ReasonLineBounds marks one counted only because judging it from those
 	// directories passes one of LineDirWrites' bounds.
 	ReasonLineBounds = "line-bounds"
+	// ReasonUnknownName marks a gate-write whose target is in a .niwa
+	// directory, or may be a settings file of a .claude directory, with a
+	// name known only at run time (UnknownNameWrites), so its reason says to
+	// write the name out.
+	ReasonUnknownName = "unknown-name"
+	// ReasonNamesUnread marks the gate-write of a line that names a protected
+	// folder and whose unknown names the gate couldn't read to the end, for
+	// want of time or past a bound (unreadNames), so its reason says how to
+	// make the line shorter.
+	ReasonNamesUnread = "names-unread"
 	// ReasonPathSpace marks an edit tool's gate-write whose path has space
 	// around it that a role could lift without it, so its reason says to
 	// remove the space.
@@ -102,6 +112,11 @@ const (
 	reasonLineDir = "gate-write: the gate can't tell which directory this relative path is in, and in one it may be, it reaches the gate's own files; no role lifts that: in place of the cd, write the folder in front of the path (/path/repo/src/**/*.o, \"${tmp:?}\"/*) or instead of the . (gofmt -w \"$root\")"
 	// reasonLineBounds is for one that reached no protected path the gate read.
 	reasonLineBounds = "gate-write: the gate can't tell which directory this relative path is in, and there are too many directories or entries to check; no role lifts that: write a full path in place of the cd (/path/repo/src/*.o), name a smaller folder in a pattern, or split the line"
+	// reasonUnknownName is for a name in a variable, a substitution or a
+	// program's input, which the gate can't read.
+	reasonUnknownName = "gate-write: this writes in a .niwa folder, or to what may be a settings file in .claude, under a name known only when the line runs, and no role lifts that: name each file in full, one by one, with no variable, substitution or pattern in the path"
+	// reasonNamesUnread is for a line that may write nothing there.
+	reasonNamesUnread = "gate-write: the check of this line couldn't be finished, and the line names a .niwa or .claude folder or runs in one; no role lifts that: name each file in full, or run the part that touches this folder as a command of its own"
 	// reasonGateWriteEncloses is for a target that holds the gate's files
 	// rather than being one. No role lifts it, so the reason is all a
 	// session gets: it names the narrower target to use.

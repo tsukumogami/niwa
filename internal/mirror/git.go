@@ -14,6 +14,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/tsukumogami/niwa/internal/childoutput"
 	"github.com/tsukumogami/niwa/internal/testhook"
 )
 
@@ -443,10 +444,13 @@ func gitRunStreams(ctx context.Context, netCall string, env, config []string, st
 	cmd.Stderr = &stderr
 	err := cmd.Run()
 	if err != nil {
+		today := fmt.Errorf("git %s: %w", sub, err)
 		if msg := strings.TrimSpace(stderr.String()); msg != "" {
-			return "", "", fmt.Errorf("git %s: %w: %s", sub, err, msg)
+			today = fmt.Errorf("git %s: %w: %s", sub, err, msg)
 		}
-		return "", "", fmt.Errorf("git %s: %w", sub, err)
+		return "", "", childoutput.Error(ctx, childoutput.Child{
+			Step: childoutput.StepClone, Program: "git", Err: err, Output: stderr.String(),
+		}, today)
 	}
 	return stdout.String(), stderr.String(), nil
 }

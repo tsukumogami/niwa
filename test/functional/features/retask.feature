@@ -67,6 +67,28 @@ Feature: niwa retask hands a dispatched worker its next task in the same session
     And the worker's transcript ends with "FOLLOW-UP-ONE"
     And the worker is still one session under its dispatch handle
 
+  # Helpers run inside the session's process. Once it is gone, the job state can
+  # go on counting them, and nothing is left to run a turn.
+  @critical
+  Scenario: niwa retask wakes a finished worker whose job still counts helpers
+    Given a clean niwa environment
+    And a local git server is set up
+    And a config repo "myws" exists with body:
+      """
+      [workspace]
+      name = "myws"
+      """
+    When I run niwa init from config repo "myws"
+    Then the exit code is 0
+    Given the copy-rule claude stub is on PATH
+    When I dispatch the retask worker with "niwa dispatch --detach TASK-ONE"
+    And the retask worker's process is gone and its job still counts 9 helpers
+    And I retask the worker by instance name with "FOLLOW-UP-ONE"
+    Then the exit code is 0
+    And the last retask stopped nothing
+    And the worker's transcript ends with "FOLLOW-UP-ONE"
+    And the worker is still one session under its dispatch handle
+
   # Claude Code can move a session's transcript to a worktree's project folder,
   # and then finds the session only from that worktree. It starts no session in
   # a directory it doesn't trust, so niwa refuses until it does.

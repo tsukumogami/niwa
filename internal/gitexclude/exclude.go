@@ -1,6 +1,6 @@
 // Package gitexclude records niwa's ignore coverage in a managed repository's
 // .git/info/exclude so niwa-authored files stay invisible to the repository's
-// git status. It imports nothing of niwa's but the file lock, so both
+// git status. Of niwa's it imports only the file lock and childoutput, so both
 // internal/workspace (the apply path) and internal/worktree (the
 // worktree-create path) can use it without an import cycle.
 package gitexclude
@@ -18,6 +18,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/tsukumogami/niwa/internal/childoutput"
 	"github.com/tsukumogami/niwa/internal/filelock"
 )
 
@@ -255,7 +256,11 @@ func gitCommonDir(tree string) (string, error) {
 		if strings.Contains(stderr.String(), "not a git repository") {
 			return "", errNotGitRepo
 		}
-		return "", fmt.Errorf("git rev-parse --git-common-dir: %w: %s", err, strings.TrimSpace(stderr.String()))
+		return "", childoutput.Attached(childoutput.Child{
+			Step: childoutput.StepGit, Program: "git", Err: err, Output: stderr.String(),
+			// git's messages went to stderr, so err holds none of them.
+			Sentinel: err,
+		}, fmt.Sprintf("git rev-parse --git-common-dir: %v: %s", err, strings.TrimSpace(stderr.String())))
 	}
 	dir := strings.TrimSpace(string(out))
 	if dir == "" {

@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tsukumogami/niwa/internal/childoutput"
 	"github.com/tsukumogami/niwa/internal/filelock"
 	"golang.org/x/sys/unix"
 )
@@ -628,6 +629,18 @@ func TestRefresh_DeepVerifyFindsRotTheCheckCantSee(t *testing.T) {
 	}
 	if st.LastDeepVerify == "" || st.LastDeepVerify != st.LastRefresh {
 		t.Fatalf("last_deep_verify %q, last_refresh %q: want them equal", st.LastDeepVerify, st.LastRefresh)
+	}
+}
+
+// A run whose failures hold no output still tells a pack git refuses from one
+// it couldn't check, and rebuilds the mirror.
+func TestRefresh_DeepVerifyFindsRotWithOutputApart(t *testing.T) {
+	f := built(t)
+	rotPack(t, f)
+	editState(t, f, func(st *state) { st.LastDeepVerify = stateTime(time.Now().Add(-25 * time.Hour)) })
+	res := EnsureHealthy(childoutput.Apart(context.Background()), f.refreshOpts(), []Repo{f.repo()})
+	if len(res) != 1 || res[0].Fault != FaultPackChanged || res[0].Outcome != OutcomeRestored || res[0].Err != nil {
+		t.Fatalf("result = %+v, want pack-changed/restored", res)
 	}
 }
 

@@ -22,6 +22,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/instancelock"
 	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/removalpass"
+	"github.com/tsukumogami/niwa/internal/shellword"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -705,7 +706,7 @@ func TestCleanupSessionRunningHintNamesTheWorkspace(t *testing.T) {
 
 		out, _, err := f.run(t, "--json", tgtAlpha.sessionID)
 		wr, doc := assertCleanupRefused(t, out, err, tgtAlpha.sessionID, cleanupSessionRunning)
-		want := "niwa stop --workspace " + shellToken(f.root) + " " + tgtAlpha.sessionID
+		want := "niwa stop --workspace " + shellword.Token(f.root) + " " + tgtAlpha.sessionID
 		if !strings.Contains(wr.Detail, want) || !strings.Contains(doc.Detail, want) {
 			t.Errorf("detail %q (document %q), want it to suggest %q", wr.Detail, doc.Detail, want)
 		}

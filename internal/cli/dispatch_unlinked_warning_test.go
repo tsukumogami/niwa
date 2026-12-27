@@ -14,6 +14,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/callerplace"
 	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/enginebase"
+	"github.com/tsukumogami/niwa/internal/launchreg"
 	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/sessionlist"
@@ -163,9 +164,9 @@ func TestDispatchWarnsWhenItRecordsNoLinkItsCallerCanStopBy(t *testing.T) {
 			}
 
 			if tc.recordFails {
-				prev := writeLaunchRecordFunc
-				writeLaunchRecordFunc = func(string, workspace.LaunchRecord) error { return errors.New("disk full") }
-				t.Cleanup(func() { writeLaunchRecordFunc = prev })
+				prev := launchreg.WriteLaunchRecord
+				launchreg.WriteLaunchRecord = func(string, workspace.LaunchRecord) error { return errors.New("disk full") }
+				t.Cleanup(func() { launchreg.WriteLaunchRecord = prev })
 			}
 
 			_, stderr, err := runDispatchCmd(t, "do a thing")

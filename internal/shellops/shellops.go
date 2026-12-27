@@ -22,6 +22,7 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"sync/atomic"
 )
 
 // Kind names an operation in the gate's catalog.
@@ -329,6 +330,11 @@ type Command struct {
 	// word a replace string, so no literal word is known to run as
 	// written.
 	Rewritable bool
+	// LoopItem is set on a command that is one of the line's with a loop's
+	// item written into it, so its glob is expanded where that item puts it.
+	// Dir is then where one round of the loop runs it, not a directory change
+	// of the line's own.
+	LoopItem bool
 	// Emits, when set, is the source text of what the command writes where
 	// a later command could read it as shell text: the words of an echo,
 	// print or printf, or the here-document and here-string bodies a cat
@@ -397,8 +403,12 @@ type WriteTarget struct {
 	// elsewhere, set only in a probe, says a relative Path may not be one in
 	// Dir (scope.elsewhere). ownName, set only in a probe, says it is the
 	// destination of a cp that copies the match under its own name.
+	// inLoop, set only in a probe, says a loop's item was filled in
+	// (forItemPaths): a loop around that one fills in its own items in the
+	// target, and doesn't take its variable for the whole of what is written.
 	elsewhere bool
 	ownName   bool
+	inLoop    bool
 }
 
 // RefTarget is a bare-name git push refspec (git push origin vnext) that may
@@ -513,6 +523,11 @@ type Options struct {
 	// assignments somewhere on the line. Classify sets it to false, and
 	// every sub-call shares it; nil says nobody looked.
 	emptyCall *bool
+	// fillUnknown: the line is read with UnknownPart in place of what is
+	// known only at run time (ClassifyUnknown).
+	fillUnknown bool
+	// Stop, once set, ends the reading at its next step, as a limit does.
+	Stop *atomic.Bool
 	// Cwd is the working directory relative write targets and refs resolve
 	// against.
 	Cwd string
@@ -571,13 +586,35 @@ const (
 	// it many references to a value just under MaxValue, or nested loops
 	// that walk a long literal again and again, can do the same. Past
 	// either the walk stops and the line is unresolved with ReasonLimit.
-	MaxValue     = 4 * MaxInput
+	MaxValue = 4 * MaxInput
+	// MaxLoopNames caps the targets a line's for loops are filled in for
+	// (forItemPaths): a loop's items times the targets its body names
+	// through the variable, loops inside loops multiplied. A loop past it
+	// keeps its variable as a word known only at run time.
+	MaxLoopNames = 256
 	MaxExpansion = 16 * MaxInput
 )
 
 // onPanic, when set (by the fuzz target), hears a panic Classify recovered
 // from, so a bug the fail-closed answer would hide still fails a test.
 var onPanic func(any)
+
+// UnknownPart stands for a part of a word known only at run time in what
+// ClassifyUnknown returns. It is one byte, as NonLiteral is, so that reading
+// reaches the limits on a line's size where Classify does.
+const UnknownPart = "\x02"
+
+// ClassifyUnknown is Classify with UnknownPart in place of each part of a word
+// known only at run time (an unset variable, a substitution, a word xargs
+// reads), so a write target built from one is listed, with the text around the
+// part. $HOME, $PWD and $OLDPWD keep Classify's readings, and so does a
+// variable whose values are judged elsewhere (scope.held). Only the write
+// targets, RedirectGlobs and glob operands holding UnknownPart mean anything:
+// the operations are those of a line with a made-up word in it.
+func ClassifyUnknown(cmd string, opts Options) Result {
+	opts.fillUnknown = true
+	return Classify(cmd, opts)
+}
 
 // Classify parses cmd and returns the operations it would run. A panic
 // inside the walk fails closed: the whole catalog, unresolved.
@@ -778,6 +815,10 @@ func (c *classifier) inherit(from *classifier) {
 		from.swept = sweptNodes{}
 	}
 	c.swept, c.repeats = from.swept, from.repeats
+	if from.loopWork == nil {
+		from.loopWork = &loopWork{}
+	}
+	c.loopWork, c.loopDepth = from.loopWork, from.loopDepth
 }
 
 // absorb takes back a sub-call's step and expansion counts and its limit.

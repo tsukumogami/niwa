@@ -297,7 +297,7 @@ func TestDispatchBlockNamesTheWorkersRoles(t *testing.T) {
 	gateTestEnv(t)
 	w, inst := roleWorkspace(t, roleCommandsPolicy(`"claude plugin list"`), "upkeep")
 	stubMachineIdentity(t, machineTestHost, nil)
-	block := renderAuthorityBlock(w.root, inst, showDispatchA, "")
+	block := renderAuthorityBlock(w.root, inst, showDispatchA, "", nil)
 	if !hasLine(block, "Roles: upkeep") {
 		t.Errorf("no Roles line in\n%s", block)
 	}
