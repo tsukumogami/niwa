@@ -701,11 +701,16 @@ func checkOutside(ctx context.Context, u Unit, p Policy, s *evalState) []Check {
 		keeps = append(keeps, c)
 	}
 	if len(unique) > 0 {
-		keeps = append(keeps, Check{Paths: unique, Class: KeepHeld, Evidence: "files outside every repository: " + nameSome(unique)})
+		keeps = append(keeps, keepFiles("files outside every repository", unique))
 	}
 	s.briefCandidates = append(s.briefCandidates, unique...)
 	keeps = append(keeps, checkJobDir(ctx, u, p, pats, s, skip)...)
 	return append(keeps, briefFreshness(u, s, s.briefCandidates)...)
+}
+
+// keepFiles is the keep for paths, which what introduces.
+func keepFiles(what string, paths []string) Check {
+	return Check{Paths: paths, Class: KeepHeld, What: what, Evidence: what + ": " + nameSome(paths)}
 }
 
 // provisionedSets splits Policy.ProvisionedNames into the files and the
@@ -848,10 +853,10 @@ func checkJobDir(ctx context.Context, u Unit, p Policy, pats []string, s *evalSt
 		keeps = append(keeps, Check{Paths: []string{name}, Class: KeepCouldNotCheck, Evidence: "unreadable: " + msg})
 	}
 	if len(matched) > 0 {
-		keeps = append(keeps, Check{Paths: matched, Class: KeepHeld, Evidence: "files the workspace counts as unique in the job directory: " + nameSome(matched)})
+		keeps = append(keeps, keepFiles("files the workspace counts as unique in the job directory", matched))
 	}
 	if len(unique) > 0 {
-		keeps = append(keeps, Check{Paths: unique, Class: KeepHeld, Evidence: "job scratch counted as unique" + why + ": " + nameSome(unique)})
+		keeps = append(keeps, keepFiles("job scratch counted as unique"+why, unique))
 	}
 	s.briefCandidates = append(s.briefCandidates, unique...)
 	return keeps

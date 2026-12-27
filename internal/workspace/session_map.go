@@ -548,6 +548,37 @@ func ReadSessionStoreOrNone(workspaceRoot string) (mappings []SessionMapping, un
 	return mappings, unread, err
 }
 
+// StoredSession is one file of the session store: the record it holds, or in
+// Unread why that couldn't be read or parsed.
+type StoredSession struct {
+	File    string
+	Mapping SessionMapping
+	Unread  *UnreadRecordError
+}
+
+// ReadStoredSessions reads the session store once and returns each file of it,
+// in the order of their names, so that a caller can look a record up by session
+// id, by caller key and by instance in one and the same answer. It reads as
+// ReadSessionStore does, except that a record that is a link niwa doesn't
+// follow is an unread one like any other, and doesn't make the store unread.
+func ReadStoredSessions(workspaceRoot string) ([]StoredSession, error) {
+	var stored []StoredSession
+	err := config.ReadConfigDir(filepath.Join(workspaceRoot, StateDir), func(dir *os.Root) error {
+		var err error
+		stored, err = readStoredSessions(dir, workspaceRoot)
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	for i := range stored {
+		if stored[i].Unread == nil {
+			stored[i].Mapping.placeUnder(workspaceRoot)
+		}
+	}
+	return stored, nil
+}
+
 func readSessionStore(readDir configDirReader, workspaceRoot string) (mappings []SessionMapping, unread []error, err error) {
 	err = readDir(filepath.Join(workspaceRoot, StateDir), func(dir *os.Root) error {
 		mappings, unread, err = readSessionRecords(dir, workspaceRoot)
@@ -568,14 +599,40 @@ func readSessionStore(readDir configDirReader, workspaceRoot string) (mappings [
 // of workspaceRoot, with the instance paths as they are recorded. No sessions
 // folder means no records.
 func readSessionRecords(dir *os.Root, workspaceRoot string) (mappings []SessionMapping, unread []error, err error) {
+	stored, err := readStoredSessions(dir, workspaceRoot)
+	if err != nil {
+		return nil, nil, err
+	}
+	for _, s := range stored {
+		switch {
+		case s.Unread == nil:
+			mappings = append(mappings, s.Mapping)
+		case config.StoreUnread(s.Unread.Err):
+			return nil, nil, &fs.PathError{Op: "open", Path: filepath.Join(sessionsDir(workspaceRoot), s.File), Err: s.Unread.Err}
+		default:
+			unread = append(unread, s.Unread)
+		}
+	}
+
+	sort.Slice(mappings, func(i, j int) bool {
+		return mappings[i].SessionID < mappings[j].SessionID
+	})
+	return mappings, unread, nil
+}
+
+// readStoredSessions reads every file of the store in the open config directory
+// of workspaceRoot, with the instance paths as they are recorded. No sessions
+// folder means no files.
+func readStoredSessions(dir *os.Root, workspaceRoot string) ([]StoredSession, error) {
 	entries, err := fs.ReadDir(dir.FS(), sessionsDirName)
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
-			return nil, nil, nil
+			return nil, nil
 		}
-		return nil, nil, config.AtPath(err, sessionsDir(workspaceRoot))
+		return nil, config.AtPath(err, sessionsDir(workspaceRoot))
 	}
 
+	var stored []StoredSession
 	for _, entry := range entries {
 		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".json") {
 			continue
@@ -584,31 +641,21 @@ func readSessionRecords(dir *os.Root, workspaceRoot string) (mappings []SessionM
 		if errors.Is(err, fs.ErrNotExist) {
 			continue
 		}
+		s := StoredSession{File: entry.Name()}
 		if err != nil {
-			atPath := config.AtPath(err, filepath.Join(sessionsDir(workspaceRoot), entry.Name()))
-			if config.StoreUnread(atPath) {
-				return nil, nil, atPath
-			}
 			// The file is named already, so the error's own path is dropped.
+			err = config.AtPath(err, entry.Name())
 			var pathErr *os.PathError
 			if errors.As(err, &pathErr) {
 				err = pathErr.Err
 			}
-			unread = append(unread, &UnreadRecordError{File: entry.Name(), doing: "reading", Err: err})
-			continue
+			s.Unread = &UnreadRecordError{File: s.File, doing: "reading", Err: err}
+		} else if err := json.Unmarshal(data, &s.Mapping); err != nil {
+			s.Mapping, s.Unread = SessionMapping{}, &UnreadRecordError{File: s.File, doing: "parsing", Err: err}
 		}
-		var m SessionMapping
-		if err := json.Unmarshal(data, &m); err != nil {
-			unread = append(unread, &UnreadRecordError{File: entry.Name(), doing: "parsing", Err: err})
-			continue
-		}
-		mappings = append(mappings, m)
+		stored = append(stored, s)
 	}
-
-	sort.Slice(mappings, func(i, j int) bool {
-		return mappings[i].SessionID < mappings[j].SessionID
-	})
-	return mappings, unread, nil
+	return stored, nil
 }
 
 // NewestMappingPerInstance groups mappings by the instance they name and keeps

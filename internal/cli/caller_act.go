@@ -7,20 +7,26 @@ import (
 	"github.com/tsukumogami/niwa/internal/clidoc"
 )
 
-// findCaller gathers what niwa can tell about the caller of niwa dispatch,
-// niwa authority change, niwa watch --once, niwa watch discard and, on cron,
-// niwa watch schedule install. All judge it with callerplace.WhoseAct: the act
-// is the person's unless an agent session was detected behind the caller. The
-// terminal is the one a dispatch reads, which the functional suite can set.
+// findCaller gathers what niwa can tell about the caller of niwa authority
+// change, niwa watch --once, niwa watch discard and, on cron, niwa watch
+// schedule install. They and niwa dispatch (dispatchCaller) all judge it with
+// callerplace.WhoseAct: the act is the person's unless an agent session was
+// detected behind the caller. The terminal is the one a dispatch reads, which
+// the functional suite can set.
 func findCaller(root string) callerplace.Found {
 	f := callerplace.Find(root)
 	f.Terminal = callerHasTerminal()
 	return f
 }
 
-// dispatchCaller is findCaller for niwa dispatch. A variable so tests can fix
-// the caller.
-var dispatchCaller = findCaller
+// dispatchCaller is findCaller for niwa dispatch, which matches the caller key
+// itself with the session records it goes by (placedAct). A variable so tests
+// can fix the caller.
+var dispatchCaller = func(string) callerplace.Found {
+	f := callerplace.FindWithoutKeyLookup()
+	f.Terminal = callerHasTerminal()
+	return f
+}
 
 // authorityChangeCaller is findCaller for niwa authority change, a variable
 // for the same reason.

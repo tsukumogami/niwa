@@ -132,8 +132,9 @@ func keepRecordJobFiles(k removal.KeepRead, jobs []removalpass.DoomedJobDir) []r
 	var out []removal.Check
 	for i, files := range found {
 		if len(files) > 0 {
+			what := jobs[i].Label() + "it holds files the keep record names"
 			out = append(out, removal.Check{Name: removal.CheckNamedFiles, Class: removal.KeepHeld, Paths: files,
-				Evidence: jobs[i].Label() + "it holds files the keep record names: " + nameJobFiles(files)})
+				What: what, Evidence: what + ": " + nameJobFiles(files)})
 		}
 	}
 	if len(unclear) > 0 {
@@ -141,8 +142,9 @@ func keepRecordJobFiles(k removal.KeepRead, jobs []removalpass.DoomedJobDir) []r
 		for _, j := range jobs {
 			dirs = append(dirs, j.Dir)
 		}
+		what := "the keep record names files in a job directory and niwa can't tell which session's it means"
 		out = append(out, removal.Check{Name: removal.CheckNamedFiles, Class: removal.KeepHeld, Paths: unclear,
-			Evidence: "the keep record names files in a job directory and niwa can't tell which session's it means: " +
+			What: what, Evidence: what + ": " +
 				nameJobFiles(unclear) + "; it looked in " + strings.Join(dirs, ", ")})
 	}
 	return out

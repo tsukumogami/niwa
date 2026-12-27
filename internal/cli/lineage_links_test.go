@@ -45,12 +45,16 @@ func TestNewestMappedSession_AcrossSymlinkedSpellings(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			if got := newestMappedSession(root, instance); got != newer {
+			mappings, err := workspace.ListSessionMappings(root)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := newestMappedSession(mappings, instance); got != newer {
 				t.Errorf("newest = %q, want %q", got, newer)
 			}
 		})
 	}
-	if got := newestMappedSession(t.TempDir(), instance); got != "" {
+	if got := newestMappedSession(nil, instance); got != "" {
 		t.Errorf("an empty store names %q", got)
 	}
 }
