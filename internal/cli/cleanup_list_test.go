@@ -218,8 +218,9 @@ func TestCleanupList_ALongListIsCountedAboveTheCode(t *testing.T) {
 		names = append(names, strings.TrimPrefix(line, "    "))
 	}
 	listedOnce(t, names, want)
-	// The fixture has a branch with a commit, and five files, of its own.
-	sum := fmt.Sprintf("In all this deletes 2 branches, %d commits, %d files.", commits+1, files+5)
+	// The fixture has a branch with a commit, and seven files, of its own; the
+	// one it staged in the clone went into the first commit here.
+	sum := fmt.Sprintf("In all this deletes 2 branches, %d commits, %d files.", commits+1, files+7)
 	if n := len(lines); n < 2 || !strings.HasPrefix(lines[n-2], sum) || !strings.HasPrefix(lines[n-1], "type abcd2345") {
 		t.Errorf("the prompt ends with %q, want %q and the code", lines[max(0, len(lines)-2):], sum)
 	}

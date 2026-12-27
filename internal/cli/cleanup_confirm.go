@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -33,6 +34,9 @@ type cleanupStop struct {
 	what string
 	// retry is set when running the cleanup later may be enough.
 	retry bool
+	// damaged is set when koto said one of its logs is damaged. niwa then
+	// doesn't ask koto again, after the code either.
+	damaged bool
 	// ids names both ids of a session that has two.
 	ids string
 }
@@ -61,9 +65,12 @@ func (s cleanupStop) detail(target string, discard, others bool) string {
 	}
 	text += fmt.Sprintf("You can leave it as it is. %s, a person opens a terminal in the workspace folder and runs niwa %s; niwa then asks for a code before it deletes anything",
 		anyway, cleanupConfirmCommand(target, discard))
-	if s.retry && !discard {
+	if s.retry {
 		// With nothing left to confirm, --confirm asks only about a list.
 		text += ", unless it can confirm the session by then"
+		if discard {
+			text += " and there is no unpushed work to list"
+		}
 	}
 	text += "."
 	if s.ids != "" {
@@ -115,7 +122,7 @@ const cleanupLateUnlistedWayOut = "it arrived while the cleanup ran; the same co
 
 // cleanupUnlistedWayOut is the way out of a cleanup under --discard-unpushed
 // and --confirm with a check that couldn't run.
-const cleanupUnlistedWayOut = "so it can't list all the work that would go, and no code is asked for; a person pushes that work, or copies it elsewhere and deletes it here, or makes it readable, then " + cleanupRunAgain
+const cleanupUnlistedWayOut = "so it can't list all the work that would go, and no code is asked for; a person pushes that work, or copies it elsewhere and deletes it here, or makes it readable (a branch that is already pushed only has to be deleted here), then " + cleanupRunAgain
 
 // unlistedWayOut is cleanupUnlistedWayOut with what couldn't be checked and
 // why before it, since a program may show a person only the detail.
@@ -229,7 +236,11 @@ func judgeStops(ctx context.Context, c sessionlist.Candidate, p cleanupPlan, not
 // last.
 func findStops(ctx context.Context, c sessionlist.Candidate, p cleanupPlan, nothingLeft bool) []cleanupStop {
 	var stops []cleanupStop
-	switch record, why := askKotoRecord(ctx, c.WorkspaceRoot, c.SessionID); record {
+	record, why := kotoRecordUnconfirmed, kotoLogDamaged
+	if !slices.ContainsFunc(p.confirm.confirmed, func(s cleanupStop) bool { return s.damaged }) {
+		record, why = askKotoRecord(ctx, c.WorkspaceRoot, c.SessionID)
+	}
+	switch record {
 	case kotoRecordFound:
 	case kotoRecordNone:
 		stops = append(stops, cleanupStop{
@@ -242,7 +253,8 @@ func findStops(ctx context.Context, c sessionlist.Candidate, p cleanupPlan, noth
 			reason:    clidoc.ReasonSessionUnconfirmed,
 			aboutKoto: true,
 			what:      "niwa couldn't confirm koto's record of it (" + why + ").",
-			retry:     why != kotoNotOnPath,
+			retry:     why != kotoNotOnPath && why != kotoLogDamaged,
+			damaged:   why == kotoLogDamaged,
 		})
 	}
 	switch {
@@ -280,6 +292,15 @@ const kotoNoAnchor = 4
 // trying again later doesn't change.
 const kotoNotOnPath = "koto isn't on PATH"
 
+// kotoLogDamaged is why koto's answer doesn't count when it says one of its
+// logs ends in half a line. Trying again doesn't mend the log.
+const kotoLogDamaged = "koto couldn't be read: one of its logs ends in half a line"
+
+// kotoDamagedSigns are the words koto says so with, on its standard error.
+// The first comes with an answer and exit status 0. Its other warnings, about
+// its configuration say, don't touch the answer.
+var kotoDamagedSigns = [][]byte{[]byte("truncated final line"), []byte("failed to parse last event line")}
+
 // kotoRecordLimit bounds the question. A variable so a test needn't wait.
 var kotoRecordLimit = kotoCommandTimeout
 
@@ -296,9 +317,12 @@ func askKotoRecord(ctx context.Context, root, sessionID string) (record kotoReco
 	defer cancel()
 	// The local store whatever backend koto is set to, so the answer needs
 	// no network and means this computer.
-	out, code, err := runKotoEnv(ctx, bin, root, []string{"KOTO_SESSION_BACKEND=local"},
+	out, warned, code, err := runKotoEnv(ctx, bin, root, []string{"KOTO_SESSION_BACKEND=local"},
 		"session", "workflows", "--harness-session", sessionID, "--json")
+	damaged := func(sign []byte) bool { return bytes.Contains(warned, sign) }
 	switch {
+	case slices.ContainsFunc(kotoDamagedSigns, damaged):
+		return kotoRecordUnconfirmed, kotoLogDamaged
 	case err != nil:
 		return kotoRecordUnconfirmed, removal.ScrubEvidence(err.Error(), 200)
 	case code == kotoNoAnchor:

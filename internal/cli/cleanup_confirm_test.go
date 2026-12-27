@@ -194,6 +194,61 @@ func TestCleanupConfirm_KotoStops(t *testing.T) {
 	})
 }
 
+// koto can answer from a log that ends in half a line and only warn about it.
+// The session is kept whatever koto's exit status, the message doesn't suggest
+// trying again, and koto isn't asked a second time, after the code either.
+// koto's other warnings change nothing.
+func TestCleanupConfirm_ADamagedKotoLogStops(t *testing.T) {
+	const (
+		cut    = "printf 'warning: truncated final line in /s/koto-anchor-a.state.jsonl, recovering: EOF\\n' >&2; "
+		failed = "printf 'failed to parse last event line: EOF while parsing a string\\n' >&2; "
+		found  = "printf '%s' '" + kotoAnchorWithRun + "'"
+	)
+	want := "This session was not removed. niwa couldn't confirm koto's record of it (koto couldn't be read: one of its logs ends in half a line). Nothing was deleted. " + wayOutOfAlpha()
+	asked := func(t *testing.T, f *confirmCleanupFixture) int {
+		t.Helper()
+		data, err := os.ReadFile(f.kotoLog)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return strings.Count(string(data), "\n")
+	}
+	for name, answer := range map[string]string{
+		"a record all the same": cut + found,
+		"no record":             cut + "exit 4",
+		"a refused read":        failed + "exit 3",
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newConfirmCleanup(t)
+			f.answer(t, answer)
+			if got := f.refused(t, clidoc.ReasonSessionUnconfirmed); got != want {
+				t.Errorf("detail = %q\nwant     %q", got, want)
+			}
+			if n := asked(t, f); n != 1 {
+				t.Errorf("koto was asked %d times, want once", n)
+			}
+		})
+	}
+	t.Run("once with the code too", func(t *testing.T) {
+		f := newConfirmCleanup(t)
+		f.answer(t, cut+found)
+		tty := withTerminal("abcd2345\n")
+		openTerminalFunc = func() (io.ReadWriteCloser, error) { return tty, nil }
+		f.removed(t, "--confirm")
+		if said := "koto couldn't be read: one of its logs ends in half a line"; !strings.Contains(tty.shown.String(), said) {
+			t.Errorf("the prompt lacks %q:\n%s", said, tty.shown.String())
+		}
+		if n := asked(t, f); n != 1 {
+			t.Errorf("koto was asked %d times, want once", n)
+		}
+	})
+	t.Run("another warning", func(t *testing.T) {
+		f := newConfirmCleanup(t)
+		f.answer(t, "printf 'warning: project config: 1 unrecognized key(s) ignored\\n' >&2; "+found)
+		f.removed(t)
+	})
+}
+
 // A session with two ids is kept, whichever of them Claude Code lists it
 // under, and the message ends with both.
 func TestCleanupConfirm_TwoIDs(t *testing.T) {
@@ -498,7 +553,8 @@ type discardPlaces struct{ clone, worktree, inst, jobDir, scratch, remote string
 
 // newDiscardCleanup is a cleanup koto has no record of, with a listed
 // seen.txt in a clone, in a linked worktree, beside the repositories, in a
-// loose folder and in a repository of the job directory, and with a commit
+// loose folder and in a repository of the job directory, with a staged
+// staged.txt in each of the three repositories, and with a commit
 // that isn't listed since the remote's main has it. The linked worktree has
 // a commit that is listed.
 func newDiscardCleanup(t *testing.T) (*confirmCleanupFixture, discardPlaces) {
@@ -519,6 +575,10 @@ func newDiscardCleanup(t *testing.T) (*confirmCleanupFixture, discardPlaces) {
 	passGit(t, p.jobDir, "clone", "-q", "file://"+p.remote, p.scratch)
 	for _, dir := range []string{p.clone, p.worktree, p.inst, filepath.Join(p.inst, "loose"), p.scratch} {
 		writeTestFile(t, filepath.Join(dir, "seen.txt"), "seen\n")
+	}
+	for _, dir := range []string{p.clone, p.worktree, p.scratch} {
+		writeTestFile(t, filepath.Join(dir, "staged.txt"), "staged\n")
+		passGit(t, dir, "add", "staged.txt")
 	}
 	return f, p
 }
@@ -559,6 +619,48 @@ var lateWork = map[string]func(t *testing.T, p discardPlaces) func(t *testing.T)
 		passGit(t, p.jobDir, "init", "-q", filepath.Join(p.jobDir, "late"))
 		return lateFile(t, p.jobDir, "late/late.txt")
 	},
+	// Only git's index changes in these, never a file on disk.
+	"a staged version replaced": func(t *testing.T, p discardPlaces) func(*testing.T) {
+		return lateIndex(t, p.clone, "staged.txt", "update-index", "--cacheinfo", "100644,"+lateBlob(t, p.clone)+",staged.txt")
+	},
+	"a worktree's staged version replaced": func(t *testing.T, p discardPlaces) func(*testing.T) {
+		return lateIndex(t, p.worktree, "staged.txt", "update-index", "--cacheinfo", "100644,"+lateBlob(t, p.worktree)+",staged.txt")
+	},
+	"a job file's staged version replaced": func(t *testing.T, p discardPlaces) func(*testing.T) {
+		return lateIndex(t, p.scratch, "staged.txt", "update-index", "--cacheinfo", "100644,"+lateBlob(t, p.scratch)+",staged.txt")
+	},
+	"a staged file's mode changed": func(t *testing.T, p discardPlaces) func(*testing.T) {
+		return lateIndex(t, p.clone, "staged.txt", "update-index", "--chmod=+x", "staged.txt")
+	},
+	"a listed file newly staged": func(t *testing.T, p discardPlaces) func(*testing.T) {
+		return lateIndex(t, p.clone, "seen.txt", "add", "seen.txt")
+	},
+	"a staged version removed": func(t *testing.T, p discardPlaces) func(*testing.T) {
+		return lateIndex(t, p.clone, "staged.txt", "rm", "-q", "--cached", "staged.txt")
+	},
+}
+
+// lateIndex runs git args in dir, which change the index's entry for name and
+// nothing on disk, and returns the check that the entry is as they left it.
+func lateIndex(t *testing.T, dir, name string, args ...string) func(*testing.T) {
+	was := gitSays(t, dir, "ls-files", "-s", "--", name)
+	passGit(t, dir, args...)
+	entry := gitSays(t, dir, "ls-files", "-s", "--", name)
+	if entry == was {
+		t.Fatalf("git %v left the index entry at %q", args, was)
+	}
+	return func(t *testing.T) {
+		if got := gitSays(t, dir, "ls-files", "-s", "--", name); got != entry {
+			t.Errorf("the index entry is %q; want %q", got, entry)
+		}
+	}
+}
+
+// lateBlob is the id of a content that only the repository at dir holds.
+func lateBlob(t *testing.T, dir string) string {
+	path := filepath.Join(t.TempDir(), "blob")
+	writeTestFile(t, path, "staged after the list was shown\n")
+	return gitSays(t, dir, "hash-object", "-w", path)
 }
 
 func lateFile(t *testing.T, dir, name string) func(*testing.T) {
@@ -650,7 +752,7 @@ func TestCleanupConfirm_LooksOnceMoreRightBeforeTheDeletion(t *testing.T) {
 func TestCleanupConfirm_TheListComesWithNoStopLeft(t *testing.T) {
 	f, _ := newDiscardCleanup(t)
 	f.answer(t, "exit 3")
-	if detail := f.refused(t, clidoc.ReasonSessionUnconfirmed, "--discard-unpushed"); !strings.Contains(detail, "--confirm --discard-unpushed") || !strings.Contains(detail, "asks for a code before it deletes anything.") {
+	if detail := f.refused(t, clidoc.ReasonSessionUnconfirmed, "--discard-unpushed"); !strings.Contains(detail, "--confirm --discard-unpushed") || !strings.Contains(detail, "asks for a code before it deletes anything, unless it can confirm the session by then and there is no unpushed work to list.") {
 		t.Errorf("detail = %s", detail)
 	}
 	f.answer(t, "printf '%s' '"+kotoAnchorWithRun+"'")
@@ -762,7 +864,7 @@ func TestCleanupConfirm_AListThatIsNotWholeStops(t *testing.T) {
 				t.Fatalf("cleanup went through: %s", out)
 			}
 			// The detail alone says what it is, why, and what helps.
-			for _, want := range append(says, "it can't list", "a person pushes that work") {
+			for _, want := range append(says, "it can't list", "a person pushes that work", "already pushed only has to be deleted here") {
 				if !strings.Contains(refusalDetail(t, out), want) {
 					t.Errorf("detail lacks %q: %s", want, refusalDetail(t, out))
 				}
@@ -770,6 +872,21 @@ func TestCleanupConfirm_AListThatIsNotWholeStops(t *testing.T) {
 			assertUnitKept(t, f.cleanupFixture, tgtAlpha)
 		})
 	}
+}
+
+// A branch already on a remote that isn't GitHub can't be compared, and
+// pushing it again doesn't change that. Deleting the local branch does, as the
+// refusal says.
+func TestCleanupConfirm_APushedBranchIsDeletedToGetPast(t *testing.T) {
+	f, p := newDiscardCleanup(t)
+	passGit(t, p.worktree, "push", "-q", "-u", "origin", "side")
+	if detail := f.refused(t, "unpushed-work", confirmDiscardFlags...); !strings.Contains(detail, "compare branch side in app") {
+		t.Fatalf("detail names another reason: %s", detail)
+	}
+	passGit(t, p.worktree, "checkout", "-q", "--detach")
+	passGit(t, p.clone, "branch", "-q", "-D", "side")
+	withTerminal("abcd2345\n")
+	f.removed(t, confirmDiscardFlags...)
 }
 
 // Without --confirm the flag lets the same things go as it does in a

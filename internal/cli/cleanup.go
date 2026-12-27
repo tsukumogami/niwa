@@ -149,9 +149,10 @@ once every other check has passed, a person types a code at the terminal, and
 all the checks run again, the before-removal gate included, before anything is
 removed. An agent session is refused. With --discard-unpushed as well, the
 terminal first lists all the work that would go: every branch, commit, stash
-and file, except what cleanup never keeps a session for. Work that isn't on
-that list keeps the session, and when cleanup can't make the list whole, it
-asks for no code and removes nothing.
+and file, except what cleanup never keeps a session for. Work it finds that
+isn't on that list keeps the session, and when cleanup can't make the list
+whole, it asks for no code and removes nothing. In a workspace without the
+setting --confirm asks for no code.
 
 Only once every check has passed does the removal run: the agent's entry
 through Claude Code's own removal (niwa runs it; the caller never does),
@@ -195,7 +196,7 @@ document on a refusal.`,
 	}
 	cmd.Flags().StringP(cleanupWorkspaceFlag, "w", "", "the workspace, by its root path or its registry name")
 	cmd.Flags().Bool(cleanupDiscardUnpushedFlag, false, "remove the instance even when it holds work that isn't pushed, and list that work in the result")
-	cmd.Flags().Bool(cleanupConfirmFlag, false, "remove a session niwa couldn't confirm, once a person has typed a code at the terminal")
+	cmd.Flags().Bool(cleanupConfirmFlag, false, "remove a session niwa couldn't confirm, once a person has typed a code at the terminal; asks for none in a workspace without confirm_session")
 	cmd.Flags().Bool(cleanupJSONFlag, false, "print a niwa.cleanup/v1 document, or a niwa.refusal/v1 document on a refusal")
 	cmd.SetFlagErrorFunc(usageFlagError(verbCleanup, cleanupJSONFlag))
 	return cmd

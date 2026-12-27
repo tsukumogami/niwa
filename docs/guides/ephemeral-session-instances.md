@@ -2011,7 +2011,9 @@ Cleanup then removes nothing and says why in each of these cases:
 - koto has no record of the session on this computer (`session-unrecorded`). A
   record without a run is enough.
 - niwa couldn't confirm the record (`session-unconfirmed`): koto isn't on `PATH`,
-  can't read its store, or gives no usable answer within 10 seconds.
+  can't read its store, gives no usable answer within 10 seconds, or warns that one
+  of its logs ends in half a line. After that warning the same run of cleanup
+  doesn't ask koto again.
 - The session has two ids (`session-two-ids`), because Claude Code continued it
   under a new one. The message ends with both.
 - Claude Code's record of the session is gone, so niwa can't tell whether there is
@@ -2033,16 +2035,16 @@ destroy` don't.
 `--discard-unpushed` doesn't waive the stops. Given together with `--confirm`, the
 terminal lists all the work that goes too, before it asks for the code: every branch,
 tag and stash, every commit with its subject, and every file, also in a folder that
-goes whole. No work that isn't on the list goes. It does so whenever there is such
-work, also when neither stop holds any more. What never keeps a session goes as in any
-cleanup and isn't listed: git-ignored files, for example, or commits that change
-nothing, or whose changes a remote or another commit already has. The names are shown
-as they are, so one that looks like a secret can be read there. One that holds a line
-break, an escape sequence or another character the terminal wouldn't show is quoted,
-with that character spelled out. The list is never cut, and how many of each kind it
-holds stands right above the code. If it's longer than your terminal keeps, type
-anything but the code, which removes nothing, and run the command inside `script`,
-which writes all of it to a file.
+goes whole. Work niwa finds that isn't on the list keeps the session. The terminal
+shows the list whenever there is such work, also when neither stop holds any more. What
+never keeps a session goes as in any cleanup and isn't listed: git-ignored files, for
+example, or commits that change nothing, or whose changes a remote or another commit
+already has. The names are shown as they are, so one that looks like a secret can be
+read there. One that holds a line break, an escape sequence or another character the
+terminal wouldn't show is quoted, with that character spelled out. The list is never
+cut, and how many of each kind it holds stands right above the code. If it's longer
+than your terminal keeps, type anything but the code, which removes nothing, and run
+the command inside `script`, which writes all of it to a file.
 
 When niwa can't make the list whole, it asks for no code and removes nothing. That is
 so when git can't read a repository, a repository's configuration keeps niwa from
@@ -2051,12 +2053,19 @@ be read, or a commit can't be compared with a remote. The message names the repo
 and the reason: it has no remote, for example, or the remote can't be reached, or it
 isn't on GitHub, so niwa can't ask whether a pushed branch was merged.
 Push the work, or copy it elsewhere and delete it here, then run the command again.
+Pushing doesn't help with a branch that is already on a remote outside GitHub:
+delete the local branch instead, once the remote has all of it.
 Without `--confirm`, `--discard-unpushed` still waives such a check.
 
 Work that arrives or changes after the list was shown keeps the session: a commit, a
-new file, new content in a listed file, in the instance or in the session's job
-directory. niwa compares after the code and once more right before its first deletion.
+new file, new content in a listed file, a new staged version or mode, in the instance
+or in the session's job directory. niwa compares after the code and once more right
+before its first deletion; the next section says what can still slip in after that.
 The same command run again lists what is new with the rest.
+
+A `before_remove` command runs again after the code. If it writes into the instance or
+the session's job directory each time, that counts as new work, and `--confirm
+--discard-unpushed` refuses every time. Have it write somewhere else.
 
 The setting is read from the workspace configuration only, not from an overlay.
 Without it nothing changes, and niwa runs no koto for a cleanup. A configuration
