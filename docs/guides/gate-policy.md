@@ -2598,6 +2598,15 @@ in charge. A `deny` should become exit 2, which blocks even under
 nothing on stdout is a usage error or a bad `-C`. Fields may be added later
 without changing the schema string.
 
+In a dispatched instance the hook also keeps the session's `permission_mode`,
+which `niwa dispatch` holds the session's workers to (see [A mode switched while
+the session
+runs](dispatch-permission-mode.md#a-mode-switched-while-the-session-runs)). It
+does so after the verdict is printed, writes only when the mode has changed, and
+waits at most 250 ms. A write that fails or takes longer changes nothing about
+the verdict. A payload that names no mode isn't counted, and neither is one that
+carries `agent_id`, as a subagent's does.
+
 ## `niwa gate explain`
 
 ```

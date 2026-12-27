@@ -93,7 +93,9 @@ the next section instead.
 
 A session that runs `niwa dispatch` is the new worker's dispatcher, and the
 worker's mode is held within the one the dispatcher was last launched with, as
-its launch record has it:
+its launch record has it (`niwa resume` can lower that one), and within the one
+it was last seen running in (see [A mode switched while the session
+runs](#a-mode-switched-while-the-session-runs)):
 
 | Dispatcher's mode | Modes its worker may have |
 |-------------------|---------------------------|
@@ -131,6 +133,43 @@ than the dispatcher's. A dispatcher in `bypassPermissions` changes nothing.
 **Two dispatchers both apply.** The calling session's dispatch and the
 instance's can differ. The worker is held within both modes, and two that
 don't compare, such as `auto` and `acceptEdits`, leave `plan`.
+
+### A mode switched while the session runs
+
+A person can switch a Claude Code session to another permission mode while it
+runs. The gate hook ([`niwa gate hook`](gate-policy.md#niwa-gate-hook)) sees the
+mode on every tool call of a dispatched session that the workspace runs it for,
+and niwa keeps the last one. A dispatch holds the worker within that mode and
+the launch mode both:
+
+- After a switch to a stricter mode, the worker is held to the stricter one,
+  and the message names both: `dispatch 3c803591-4c01-486f-a927-f96ec399d6a7
+  was launched in bypassPermissions, and niwa last saw it in default`.
+- After a switch to a wider mode than the session was launched in, nothing
+  widens: the launch mode still limits the worker.
+- After a switch back, the next dispatch sees the mode the session is in again.
+
+Two modes that don't compare leave `plan`, as with two dispatchers. A mode niwa
+doesn't know counts as `default`.
+
+When niwa can't tell which mode the session runs in now, it holds the worker to
+the modes it does know, the launch mode and any mode it saw earlier, and says
+so. A worker that isn't narrowed gets a line of its own:
+
+```
+niwa dispatch: niwa can't tell which permission mode dispatch 3c803591-4c01-486f-a927-f96ec399d6a7 runs in now (its gate hook has recorded none), so the worker's was compared with the one it was launched with, acceptEdits
+```
+
+You'll see it when the workspace doesn't install the gate hook, when the
+session was resumed under a new id and hasn't called a tool since, when niwa
+can't tell which id the session has now, when the record can't be read, and when
+a change couldn't be written.
+
+A session can go on under a new id that niwa can't tie to its dispatch, as after
+`/clear`. The mode the calling session was last seen in then counts beside the
+others, and the message names it: `niwa last saw the calling session in
+default`. The mode last seen under the old id still counts too, so after a
+switch to a wider mode the worker is still held to the stricter one.
 
 ### When the dispatcher's mode is unknown
 
@@ -189,9 +228,18 @@ any source niwa passes none. Two cases still have one:
   ```
 
   Issue #1681 stays open for these chats.
-- **A mode switched inside a session.** niwa compares the mode the dispatcher
-  was last launched with, which `niwa resume` can lower. It doesn't see a mode
-  a person switches to afterwards.
+- **A mode switched inside a session.** Covered from the session's next tool
+  call on, where the workspace installs the gate hook: see [A mode switched
+  while the session runs](#a-mode-switched-while-the-session-runs). Not covered:
+  - A switch made since the session's last tool call.
+  - A switch the hook had no time to record. The hook waits at most 250 ms, and
+    when it is cut off before it writes anything, dispatch can't tell that the
+    mode it finds is old.
+  - A session with no gate hook. Its worker is held to the launch mode, and
+    dispatch says so. If the hook is removed after it recorded a mode, that
+    mode still counts, and dispatch can't tell that it may be old.
+  - A subagent's or teammate's own mode. It can differ from the session's, so
+    niwa doesn't count their calls.
 - **`niwa resume`, `niwa retask` and `niwa watch`.** The limit is applied by
   `niwa dispatch` only. Whoever wakes a session, `niwa resume` relaunches it in
   its recorded mode, or in the one current settings give when that's stricter,
