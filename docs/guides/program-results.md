@@ -714,11 +714,11 @@ agent behind the caller first:
   is above it or its variables reach niwa; [What placement leaves
   open](authority-grants.md#what-placement-leaves-open) lists the rest.
 
-`niwa cleanup --discard-unpushed` deletes work for good. With no terminal it is
-refused with `no-terminal` before anything is removed, whether or not there is
-such work, unless a dispatched session runs it on its own subtree. An app
-shows the person the `unpushed-work` refusal, whose `detail` names the command
-to run in a terminal.
+`niwa cleanup --discard-unpushed` deletes work for good. With no terminal and
+no sign of an agent it is refused with `no-terminal` before anything is removed,
+whether or not there is such work. A dispatched session may run it on its own
+subtree. An app shows the person the `unpushed-work` refusal, whose `detail`
+names the command to run in a terminal.
 
 `niwa cleanup --confirm` asks for a code at the terminal, so with no terminal and
 no sign of an agent it is refused with `no-terminal` too, in any workspace and
