@@ -752,12 +752,13 @@ func (d *discarder) discardWhy(row discardRow) removalpass.KeepWhy {
 	}
 
 	d.step = clidoc.DiscardStepMarkHandled
-	// A record that holds no head leaves the mark its stage made. A review with
-	// an older list isn't recorded at a head it was never given, unless its
-	// draft is for that one; settle has the last word on its mark.
+	// A record that holds no head leaves the mark its stage made. So does a
+	// review with an older list unless its draft is for the head: that head may
+	// be one it was never given, or its draft can't be read. settle has the last
+	// word on its mark.
 	head := watch.RecordHeadCommit(rec)
 	if older != nil && older.drafted != head {
-		head = rec.DispatchedSHA
+		head = ""
 	}
 	if head != "" && !rec.IsDocument() {
 		if err := watch.AppendHandled(d.root, rec.Owner, rec.Repo, rec.Number, head); err != nil {

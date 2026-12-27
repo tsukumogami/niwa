@@ -170,6 +170,9 @@ func AppendHandled(workspaceRoot, owner, repo string, number int, sha string) er
 // and stays; changed reports whether it was at sha. The caller holds the
 // workspace's pass lock.
 func ForgetHandled(workspaceRoot, owner, repo string, number int, sha, earlier string) (changed bool, err error) {
+	if key := HandledKey(owner, repo, number, earlier); earlier != "" && !isHandledKey(key) {
+		return false, fmt.Errorf("refusing to write malformed handled key %q", key)
+	}
 	m, sem, err := loadHandledState(workspaceRoot)
 	if err != nil {
 		return false, err

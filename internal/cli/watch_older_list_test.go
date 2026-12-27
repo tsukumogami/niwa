@@ -342,6 +342,9 @@ func TestADiscardLeavesAHeadTheReviewWasNeverGiven(t *testing.T) {
 			rec := d.recordFor(t, 1)
 			rec.DispatchedSHA, rec.DraftedCommit, rec.HeadCommit = older, older, capPassHead(1)
 			rec = listedByAnOlderNiwa(t, d.root, rec)
+			if err := watch.AppendHandled(d.root, rec.Owner, rec.Repo, rec.Number, older); err != nil {
+				t.Fatal(err)
+			}
 			if tc.draft {
 				writeTestFile(t, filepath.Join(rec.InstancePath, watch.DefaultDraftRelPath), keptRestageDraft)
 			}
@@ -423,6 +426,9 @@ func TestADiscardKeepsTheMarkWhereTheDraftIs(t *testing.T) {
 				t.Fatal(err)
 			}
 			rec = listedByAnOlderNiwa(t, d.root, rec)
+			if err := watch.AppendHandled(d.root, rec.Owner, rec.Repo, rec.Number, tc.dispatched); err != nil {
+				t.Fatal(err)
+			}
 			launches := d.launches
 			out, errOut, err := d.discardNamed(t, rec.Handle, discardOpts{yes: true})
 			if err != nil {
@@ -517,5 +523,44 @@ func TestOlderListTextFitsTheDraft(t *testing.T) {
 				t.Errorf("%q, want %q, then %q, and not %q", got, tc.says, tc.next, tc.not)
 			}
 		})
+	}
+}
+
+// Discarding again after the instance went but the record stayed can't read the
+// draft any more, so the mark stays on the commit the draft was for.
+func TestASecondDiscardKeepsTheMark(t *testing.T) {
+	d := newDiscardEnv(t, threeStagedPRs()[:1])
+	d.destroyForReal()
+	rec := d.recordFor(t, 1)
+	writeTestFile(t, filepath.Join(rec.InstancePath, watch.DefaultDraftRelPath), keptRestageDraft)
+	rec.DispatchedSHA, rec.DraftedCommit, rec.HeadCommit = strings.Repeat("a", 40), capPassHead(1), capPassHead(1)
+	rec.DeliveredAt = time.Now().Add(time.Hour).UTC().Format(time.RFC3339Nano)
+	var err error
+	if rec.DeliveredDraftDigest, err = reviewDraftDigest(rec); err != nil {
+		t.Fatal(err)
+	}
+	rec = listedByAnOlderNiwa(t, d.root, rec)
+	if err := watch.AppendHandled(d.root, rec.Owner, rec.Repo, rec.Number, rec.DispatchedSHA); err != nil {
+		t.Fatal(err)
+	}
+	launches := d.launches
+
+	prev := deleteStagedRecordFunc
+	t.Cleanup(func() { deleteStagedRecordFunc = prev })
+	deleteStagedRecordFunc = func(string, string) error { return errors.New("read-only file system") }
+	if _, _, err := d.discardNamed(t, rec.Handle, discardOpts{yes: true}); err == nil {
+		t.Fatal("the first discard didn't fail")
+	}
+	if _, err := os.Stat(rec.InstancePath); err == nil {
+		t.Fatal("the instance is still there")
+	}
+	deleteStagedRecordFunc = prev
+	out, errOut, err := d.discardNamed(t, rec.Handle, discardOpts{yes: true})
+	if err != nil {
+		t.Fatalf("discard: %v\n%s%s", err, out, errOut)
+	}
+	d.pass(t)
+	if d.launches != launches {
+		t.Errorf("staged %d more times, want none:\n%s%s", d.launches-launches, out, errOut)
 	}
 }

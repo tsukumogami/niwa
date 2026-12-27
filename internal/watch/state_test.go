@@ -430,6 +430,9 @@ func TestForgetHandledRemovesOnlyTheEntryAtThatHead(t *testing.T) {
 			t.Fatalf("#%d: changed %v, err %v", n, changed, err)
 		}
 	}
+	if _, err := ForgetHandled(ws, "acme", "api", 2, "bbbbbbb", "not a commit"); err == nil {
+		t.Error("an entry the list can't hold was written")
+	}
 	set, err := LoadHandledSet(ws)
 	if err != nil {
 		t.Fatal(err)
