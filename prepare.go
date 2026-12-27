@@ -115,7 +115,8 @@ type PreparedInstance struct {
 	// person where to change the mode.
 	PermissionModeFrom string
 	// Warnings are what the matching command would print to standard error, and
-	// what only this call has to say.
+	// what only this call has to say. A long name in one can be cut or taken for
+	// a secret; Path and Name have the instance's exactly.
 	Warnings []string
 	// StepFailures are the steps that failed and didn't fail the call, such as
 	// a repository's setup script.
@@ -154,7 +155,12 @@ func PrepareInstance(ctx context.Context, opts PrepareOptions) (*PreparedInstanc
 	env := slices.Concat(os.Environ(), opts.Env)
 	created, err := create(ctx, opts)
 	// Now that it's known what the call left.
-	text := cleanFor(env, slices.Concat(opts.folders(env), foldersIn(err))...)
+	left := leftIn(err)
+	folders := slices.Concat(opts.folders(env), left)
+	for _, e := range errorsOf[*throughFolder](err) {
+		folders = append(folders, e.folder)
+	}
+	text := cleanFor(env, folders, left)
 	if err != nil {
 		return nil, prepareError(ctx, text, err)
 	}
@@ -169,15 +175,43 @@ func PrepareInstance(ctx context.Context, opts PrepareOptions) (*PreparedInstanc
 }
 
 // folders is the folders and files a call with these options and the variables
-// of env works in.
+// of env works in, as far as they're there.
 func (o PrepareOptions) folders(env []string) []string {
-	all := []string{o.WorkspaceRoot, o.NiwaPath}
+	all := []string{onDisk(o.WorkspaceRoot), onDisk(o.NiwaPath)}
 	for _, kv := range env {
 		if name, value, _ := strings.Cut(kv, "="); slices.Contains(folderVariables, name) {
-			all = append(all, value)
+			all = append(all, onDisk(value))
 		}
 	}
 	return all
+}
+
+// onDisk is path when something is there, or the nearest folder above it that
+// is. The rest of such a path can be anything, such as a command's arguments with
+// a secret in them.
+func onDisk(path string) string {
+	if path == "" {
+		return ""
+	}
+	if _, err := os.Lstat(path); err == nil {
+		return path
+	}
+	for at := path; at != filepath.Dir(at); {
+		at = filepath.Dir(at)
+		if info, err := os.Stat(at); err == nil && info.IsDir() {
+			return at
+		}
+	}
+	return ""
+}
+
+// unnamed is what a refusal calls the path of an option where nothing is there:
+// by the option's name and the folder it would be in, and not by its text.
+func unnamed(option, path string) string {
+	if above := onDisk(path); filepath.IsAbs(path) && above != "" && above != "/" {
+		return fmt.Sprintf("%s (below %s)", option, strconv.Quote(above))
+	}
+	return option
 }
 
 // create is prepareInstance. A test replaces it.
@@ -473,12 +507,16 @@ func checkNiwaPath(path string) error {
 	if path == "" {
 		return enginebase.Refuse(clidoc.ReasonNiwaPathMissing, "NiwaPath is empty: name the niwa the instance's hooks run")
 	}
-	// The paths are quoted whole: the guard wouldn't know a piece of one.
-	refuse := func(why string) error {
-		return enginebase.Refuse(clidoc.ReasonNiwaPathInvalid, "NiwaPath %s %s", strconv.Quote(path), why)
-	}
 	if !filepath.IsAbs(path) {
-		return refuse("isn't an absolute path")
+		return enginebase.Refuse(clidoc.ReasonNiwaPathInvalid, "NiwaPath isn't an absolute path")
+	}
+	// A path that's there is quoted whole: the guard wouldn't know a piece of one.
+	named := "NiwaPath " + strconv.Quote(path)
+	if onDisk(path) != path {
+		named = unnamed("NiwaPath", path)
+	}
+	refuse := func(why string) error {
+		return enginebase.Refuse(clidoc.ReasonNiwaPathInvalid, "%s %s", named, why)
 	}
 	resolved, open, err := followPath(path)
 	if err != nil {
@@ -623,7 +661,11 @@ func openWorkspace(folder string) (string, *config.WorkspaceConfig, error) {
 	if unsafeInHooks(folder) || unsafeInHooks(root) {
 		return "", nil, invalid("WorkspaceRoot holds a quote or a control character, which niwa won't put in a hook's command")
 	}
-	switch sessionlist.ProbeWorkspaceRoot(root) {
+	probed := sessionlist.ProbeWorkspaceRoot(root)
+	if onDisk(folder) != folder {
+		folder = unnamed("WorkspaceRoot", folder)
+	}
+	switch probed {
 	case clidoc.RowOK:
 	case clidoc.RowRootMissing:
 		return "", nil, enginebase.Refuse(clidoc.ReasonFolderMissing, "%s doesn't exist", folder)

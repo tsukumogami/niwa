@@ -4,7 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
+	"strconv"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/tsukumogami/niwa/internal/childoutput"
 	"github.com/tsukumogami/niwa/internal/clidoc"
@@ -142,10 +146,43 @@ var guardOf = envtext.NewGuard
 
 // cleanFor is the clean of a call with the variables of env whose messages can
 // name folders. The guard comes first: a value cut to a length isn't one it
-// knows.
-func cleanFor(env []string, folders ...string) clean {
+// knows. The paths in left, of what a failed call left, stay exact:
+// enginebase.Text can take a long name for a secret, and makes one space of two.
+func cleanFor(env, folders, left []string) clean {
 	guard := guardOf(env, folders...)
-	return func(s string) string { return enginebase.Text(guard.Text(s)) }
+	// A path that is the start of another comes after it.
+	left = slices.SortedFunc(slices.Values(left), func(a, b string) int { return len(b) - len(a) })
+	return func(s string) string {
+		s = guard.Text(s)
+		var back []string
+		for i, path := range left {
+			mark := "/" + string(rune(0xF0000+i)) // a character nobody writes
+			s = strings.ReplaceAll(s, path, mark)
+			written := writtenPath(path)
+			if written != path {
+				written = written[1 : len(written)-1] // the text around it has its own quotes
+			}
+			back = append(back, mark, written)
+		}
+		s = strings.NewReplacer(back...).Replace(enginebase.Text(s))
+		if r := []rune(s); len(r) > longest {
+			s = string(r[:longest-len("...")]) + "..."
+		}
+		return s
+	}
+}
+
+// longest is the most characters enginebase.Text leaves, and so a text with the
+// paths back in it.
+const longest = 2048
+
+// writtenPath is path as a message has it: as it is, or quoted when it holds
+// something a terminal could act on or that no text can show.
+func writtenPath(path string) string {
+	if !utf8.ValidString(path) || strings.ContainsFunc(path, func(r rune) bool { return !unicode.IsPrint(r) && !unicode.Is(unicode.Zs, r) }) {
+		return strconv.Quote(path)
+	}
+	return path
 }
 
 // throughFolder is a refusal that names a folder the caller may not know, such
@@ -157,25 +194,30 @@ type throughFolder struct {
 
 func (e *throughFolder) Unwrap() error { return e.error }
 
-// foldersIn is the folders and links the errors of err name: what a failed call
-// left, and what a refusal is about.
-func foldersIn(err error) []string {
-	var found []string
-	switch e := err.(type) {
-	case *workspace.LeftoverError:
-		found = append(found, e.Path)
-	case *throughFolder:
-		found = append(found, e.folder)
-	}
+// errorsOf is the errors of type T in err, the innermost first.
+func errorsOf[T error](err error) []T {
+	var found []T
 	switch e := err.(type) {
 	case interface{ Unwrap() error }:
-		found = append(found, foldersIn(e.Unwrap())...)
+		found = errorsOf[T](e.Unwrap())
 	case interface{ Unwrap() []error }:
 		for _, one := range e.Unwrap() {
-			found = append(found, foldersIn(one)...)
+			found = append(found, errorsOf[T](one)...)
 		}
 	}
+	if e, ok := err.(T); ok {
+		found = append(found, e)
+	}
 	return found
+}
+
+// leftIn is the paths of what a failed call left.
+func leftIn(err error) []string {
+	var left []string
+	for _, e := range errorsOf[*workspace.LeftoverError](err) {
+		left = append(left, e.Path)
+	}
+	return left
 }
 
 func newStepError(text clean, f *childoutput.Failure) *StepError {
@@ -213,14 +255,20 @@ func prepareError(ctx context.Context, text clean, err error) error {
 }
 
 // splitLeft is the failure in err and what it left behind. The two are cleaned
-// and cut to length apart, so a long failure can't push out what was left.
+// and cut to length apart, so a long failure can't push out what was left. The
+// path of what was left isn't cleaned or cut: a person has to find it.
 func splitLeft(text clean, err error) (why error, left []string) {
-	var l *workspace.LeftoverError
-	if !errors.As(err, &l) {
-		return err, nil
+	for _, l := range errorsOf[*workspace.LeftoverError](err) {
+		said := workspace.LeftoverError{What: l.What, Path: writtenPath(l.Path), Kept: text(l.Kept)}
+		if l.Remove != nil {
+			said.Remove = errors.New(text(l.Remove.Error()))
+		}
+		left = append(left, said.Left())
 	}
-	why, left = splitLeft(text, l.Err)
-	return why, append(left, text(l.Left()))
+	for l := (*workspace.LeftoverError)(nil); errors.As(err, &l); {
+		err = l.Err
+	}
+	return err, left
 }
 
 func typedError(text clean, err error) *Error {

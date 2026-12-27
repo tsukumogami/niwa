@@ -1,6 +1,7 @@
 package niwa_test
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -11,11 +12,14 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
+	"unicode/utf8"
 
 	"github.com/tsukumogami/niwa"
 	"github.com/tsukumogami/niwa/internal/childoutput"
 	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/enginebase"
+	"github.com/tsukumogami/niwa/internal/instancelock"
 	"github.com/tsukumogami/niwa/internal/launchplan"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
@@ -124,24 +128,196 @@ func TestPrepareInstanceNamesTheFullDisk(t *testing.T) {
 	}
 }
 
-// A workspace below a folder that has a space, and a word of a variable's value,
-// in its name: the error names the folder that is left, and it's there.
-func TestPrepareInstanceNamesTheFolderThatIsLeft(t *testing.T) {
+// The error of a failed call has the exact path of whatever is left, wherever it
+// names it, though a name in it looks like a secret, has two spaces, or has a word
+// of a variable's value.
+func TestPrepareInstanceNamesWhatStays(t *testing.T) {
 	fileRemotes(t)
 	w, opts := prepareHere(t)
-	w.setup(t, "echo mine > new.go\nrm \"$i/.niwa/instance.json\" && mkdir \"$i/.niwa/instance.json\"\n")
-	root := filepath.Join(w.base, "my planted", "work")
+	t.Setenv("NO_PROXY", "localhost,.planted")
+	opts.Env = os.Environ()
+	const letters = "AFolder2WithManyLettersInItsLongName"
+	check := func(t *testing.T, err error, instance, link string, stay ...string) {
+		t.Helper()
+		t.Logf("the error: %v", err)
+		reasonOf(t, err)
+		for what, path := range map[string]string{"folder": instance, "link": link} {
+			stays := slices.Contains(stay, what)
+			if _, statErr := os.Lstat(path); (statErr == nil) != stays {
+				t.Errorf("the %s is there: %v, want %v", what, !stays, stays)
+			}
+			if strings.Contains(err.Error(), "the "+what+" "+path+" it had made: ") != stays {
+				t.Errorf("the error names the %s %s: %v, want %v", what, path, !stays, stays)
+			}
+			if cleaned := enginebase.Text(path); stays && cleaned != path && strings.Contains(err.Error(), cleaned) {
+				t.Errorf("the error also has the %s as %s", what, cleaned)
+			}
+		}
+		if strings.Contains(err.Error(), "NO_PROXY") {
+			t.Error("the error has a variable in the place of a folder's name")
+		}
+	}
+
+	// The errors the workspace's own code gives for a folder and a link that are
+	// there, with no create.
+	denied := func(path string) error { return &os.PathError{Op: "unlinkat", Path: path, Err: os.ErrPermission} }
+	inside := func(instance string) error { return denied(filepath.Join(instance, "all", letters)) }
+	// niwa removes nothing through a link in the place of a folder of its own.
+	replaced := func(root, instance string) {
+		folder := filepath.Dir(filepath.Dir(workspace.HookNiwaLink(root, filepath.Base(instance))))
+		must(t, os.Rename(folder, folder+"-moved"))
+		must(t, os.Symlink(folder+"-moved", folder))
+	}
+	kept := func(string) string { return "the removal rule's repository check keeps it" }
+	ended, end := context.WithCancel(t.Context())
+	end()
+	for _, names := range []struct{ name, above, workspace, request string }{
+		{"plain", "folder", "work", "fix_it"},
+		{"a workspace with a capital", "folder", "MyTeam", "fix_the_login_page_2"},
+		{"a long request", "folder", "Work", "make_every_page_of_the_2_sites_load_fast"},
+		{"a folder above", "my planted " + letters, "work", "fix_it"},
+		{"two spaces", "my  own  folder", "work", "fix_it"},
+		{"what looks like a secret", "token: my dir", "work", "fix_it"},
+		{"all of them", "token: my  planted " + letters, letters, "fix_the_login_page_2"},
+	} {
+		for _, c := range []struct {
+			name   string
+			linked bool
+			stay   []string
+			fails  func(root, instance string, err error) error
+		}{
+			{"both kept", true, []string{"folder", "link"}, func(root, instance string, err error) error {
+				return workspace.TakeBackInstance(root, instance, true, kept, nil, err)
+			}},
+			{"a folder with no link kept", false, []string{"folder"}, func(root, instance string, err error) error {
+				return workspace.TakeBackInstance(root, instance, true, kept, nil, err)
+			}},
+			{"a folder that couldn't be removed", true, []string{"folder"}, func(root, instance string, err error) error {
+				return workspace.TakeBackInstance(root, instance, true, nil, func() error { return inside(instance) }, err)
+			}},
+			{"a link that couldn't be removed", true, []string{"link"}, func(root, instance string, err error) error {
+				replaced(root, instance)
+				return workspace.TakeBackInstance(root, instance, true, nil, func() error { return os.RemoveAll(instance) }, err)
+			}},
+			{"neither could be removed", true, []string{"folder", "link"}, func(root, instance string, err error) error {
+				replaced(root, instance)
+				return workspace.TakeBackInstance(root, instance, true, nil, func() error { return inside(instance) }, err)
+			}},
+			{"a lock that couldn't be taken", true, []string{"folder", "link"}, func(root, instance string, err error) error {
+				return workspace.InstanceStayed(root, instance, workspace.LeftoverError{Remove: denied(instance)}, err)
+			}},
+		} {
+			for how, ctx := range map[string]context.Context{"a failure": t.Context(), "a call that was given up": ended} {
+				t.Run(names.name+", "+c.name+", "+how, func(t *testing.T) {
+					root := filepath.Join(w.base, "stubs", names.above, "root")
+					instance := filepath.Join(root, names.workspace+"+"+names.request+"-8e14ddf9")
+					link := workspace.HookNiwaLink(root, filepath.Base(instance))
+					must(t, os.MkdirAll(instance, 0o700))
+					defer func() { must(t, os.RemoveAll(filepath.Join(w.base, "stubs"))) }()
+					if c.linked {
+						must(t, os.MkdirAll(filepath.Dir(link), 0o700))
+						must(t, os.Symlink(w.niwa, link))
+					}
+					failed := fmt.Errorf("creating the instance: saving its state: %w", denied(filepath.Join(instance, ".niwa", "instance.json")))
+					defer niwa.StubPrepare(nil, nil, c.fails(root, instance, failed))()
+					o := opts
+					o.WorkspaceRoot = root
+					_, err := niwa.PrepareInstance(ctx, o)
+					check(t, err, instance, link, c.stay...)
+				})
+			}
+		}
+	}
+
+	// Creates, with all of those names.
+	root := filepath.Join(w.base, "token: my  planted "+letters, "work")
 	must(t, os.MkdirAll(filepath.Dir(root), 0o755))
 	must(t, os.Rename(w.root, root))
-	t.Setenv("NO_PROXY", "localhost,.planted")
-	opts.WorkspaceRoot = root
-	opts.Env = os.Environ()
-	var err error
-	silent(t, func() { _, err = niwa.PrepareInstance(t.Context(), opts) })
-	reasonOf(t, err)
-	left, _ := filepath.Glob(filepath.Join(root, "work+*"))
-	if len(left) != 1 || !strings.Contains(err.Error(), left[0]) || strings.Contains(err.Error(), "NO_PROXY") {
-		t.Errorf("%q is left, and the error says: %v", left, err)
+	w.root, opts.WorkspaceRoot, opts.Request.Name = root, root, "Fix the login page 2"
+	w.write(t, strings.TrimPrefix(root, w.base+"/")+"/.niwa/workspace.toml", strings.Replace(w.workspace(), `name = "work"`, `name = "MyTeam"`, 1), 0o644)
+	const breaksState = "rm \"$i/.niwa/instance.json\" && mkdir \"$i/.niwa/instance.json\"\n"
+	closed := func(path string) {
+		must(t, os.Chmod(path, 0o500))
+		t.Cleanup(func() { _ = os.Chmod(path, 0o700) })
+	}
+	try := instancelock.TryFunc
+	t.Cleanup(func() { instancelock.TryFunc = try })
+	for _, c := range []struct {
+		name, script string
+		last         func(instance, link string) // when all but the last look at the context is done
+		stay         []string
+	}{
+		{"a create that failed, kept", "echo mine > new.go\n" + breaksState, nil, []string{"folder", "link"}},
+		{"a create that failed, in the way", "mkdir -p \"$i/closed/in\"; /bin/chmod 500 \"$i/closed\"\n" + breaksState, nil, []string{"folder"}},
+		{"given up, in the way", "", func(instance, _ string) { closed(filepath.Join(instance, ".claude")) }, []string{"folder"}},
+		{"given up, a link in the way", "", func(_, link string) { closed(filepath.Dir(link)) }, []string{"link"}},
+		{"given up, a lock in the way", "", func(instance, _ string) {
+			instancelock.TryFunc = func(string, string) (func(), error) { return nil, denied(instance) }
+		}, []string{"folder", "link"}},
+	} {
+		if os.Geteuid() == 0 && strings.HasSuffix(c.name, "in the way") && !strings.Contains(c.name, "lock") {
+			continue // no folder is closed to root
+		}
+		t.Run(c.name, func(t *testing.T) {
+			w.setup(t, cmp.Or(c.script, "echo ready\n"))
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			var instance, link string
+			marked := 0
+			onMarker(t, func() time.Time {
+				found, _ := filepath.Glob(filepath.Join(root, "MyTeam+*"))
+				if len(found) != 1 {
+					t.Fatalf("the workspace has the instances %q", found)
+				}
+				instance, link = found[0], workspace.HookNiwaLink(root, filepath.Base(found[0]))
+				if marked++; marked == 2 && c.last != nil {
+					c.last(instance, link)
+					cancel()
+				}
+				return time.Now()
+			})
+			var err error
+			silent(t, func() { _, err = niwa.PrepareInstance(ctx, opts) })
+			instancelock.TryFunc = try
+			check(t, err, instance, link, c.stay...)
+			if errors.Is(err, context.Canceled) != (c.last != nil) {
+				t.Errorf("whether the context ended the call isn't in %v", err)
+			}
+			for _, path := range []string{filepath.Join(instance, ".claude"), filepath.Join(instance, "closed"), filepath.Dir(link)} {
+				if isThere(path) {
+					must(t, os.Chmod(path, 0o700))
+				}
+			}
+			must(t, os.RemoveAll(instance))
+			must(t, os.RemoveAll(filepath.Dir(link)))
+		})
+	}
+}
+
+// What is left is named in full beside a long failure, and what a terminal could
+// act on is written so that it can't.
+func TestPrepareInstanceWritesThePathOfWhatStays(t *testing.T) {
+	long := "/work/" + strings.Repeat("a long  folder/", 60) + "work+a"
+	for path, written := range map[string]string{
+		"/work/a\x1b[31m b\nc\u202e/work+a": `"/work/a\x1b[31m b\nc\u202e/work+a"`,
+		"/work/not\xffutf/work+a":           `"/work/not\xffutf/work+a"`,
+		"/work/año \"a\"\u00a0b/work+a":     "/work/año \"a\"\u00a0b/work+a",
+		long:                                long,
+	} {
+		why := errors.New(strings.Repeat("no room in "+path+" ", 5000))
+		restore := niwa.StubPrepare(nil, nil, &workspace.LeftoverError{What: "folder", Path: path, Err: why, Remove: why})
+		_, err := niwa.PrepareInstance(t.Context(), niwa.PrepareOptions{})
+		restore()
+		said := err.Error()
+		if !strings.Contains(said, "; niwa couldn't remove the folder "+written+" it had made: no room in ") {
+			t.Errorf("it doesn't name %s", written)
+		}
+		if strings.ContainsAny(said, "\x1b\n\u202e") {
+			t.Errorf("it holds a control character: %q", said)
+		}
+		if most := 2*2048 + len(path) + 200; utf8.RuneCountInString(said) > most {
+			t.Errorf("it has %d characters, want at most %d", utf8.RuneCountInString(said), most)
+		}
 	}
 }
 
@@ -158,8 +334,7 @@ func TestPrepareInstanceNamesTheFolderInItsLetterCase(t *testing.T) {
 	opts.WorkspaceRoot = filepath.Join(w.base, "my planted", "work")
 	opts.Env = os.Environ()
 	if !isThere(opts.WorkspaceRoot) {
-		t.Log("this volume tells letter cases apart, so no root has two; TestPrepareInstanceNamesFoldersItWasNotGiven has the same without one")
-		return
+		opts.WorkspaceRoot = root // this volume tells letter cases apart
 	}
 	var err error
 	silent(t, func() { _, err = niwa.PrepareInstance(t.Context(), opts) })
@@ -180,7 +355,10 @@ func TestPrepareInstanceNamesFoldersItWasNotGiven(t *testing.T) {
 	link := filepath.Join(base, "home")
 	must(t, os.Symlink(home, link))
 	t.Setenv("NO_PROXY", "localhost,.planted")
-	const folder, other, state = "/work/My planted/work/work+a", "/work/an other planted/link", "/work/my planted state"
+	const folder, other = "/work/My planted/work/work+a", "/work/an other planted/link"
+	records := filepath.Join(base, "my planted records")
+	must(t, os.Mkdir(records, 0o755))
+	state := filepath.Join(records, "a planted state")
 	failed := errors.New("asking planted: it failed")
 	left := func(path string, err error) error {
 		return &workspace.LeftoverError{What: "folder", Path: path, Err: err, Remove: errors.New("removing " + path)}
@@ -192,9 +370,9 @@ func TestPrepareInstanceNamesFoldersItWasNotGiven(t *testing.T) {
 	}{
 		{"what is left", left(folder, failed), []string{folder}},
 		{"one inside another", left(other, fmt.Errorf("again: %w", left(folder, failed))), []string{folder, other}},
-		{"joined errors", errors.Join(failed, left(folder, failed), fmt.Errorf("and %w", left(other, failed))), []string{folder}},
+		{"joined errors", errors.Join(failed, left(folder, failed), fmt.Errorf("and %w", left(other, failed))), []string{folder, other}},
 		{"a home that is a link", fmt.Errorf("asking planted: reading %s/x and %s/x", home, link), []string{"/my planted home/x", "/home/x"}},
-		{"a folder for records that isn't there", fmt.Errorf("asking planted: making %s", state), []string{"making " + state}},
+		{"a folder for records that isn't there", fmt.Errorf("asking planted: making %s", state), []string{"/my planted records/a NO_PROXY state"}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			defer niwa.StubPrepare(nil, nil, c.err)()
@@ -212,7 +390,57 @@ func TestPrepareInstanceNamesFoldersItWasNotGiven(t *testing.T) {
 	}
 }
 
-// A refused NiwaPath is named whole, and so is the folder it goes through.
+// A path the caller got wrong can be a whole command with a value in it, so a
+// refusal has none of its text when nothing is there: it names the option and the
+// folder above that is there. The guard doesn't take such a path for a folder
+// either.
+func TestPrepareInstanceLeavesOutAPathThatIsNotThere(t *testing.T) {
+	w, good := prepareHere(t)
+	t.Setenv("GH_TOKEN", "planted-token")
+	t.Setenv("HTTPS_PROXY", "http://daniel:planted-word@proxy.example:1")
+	good.Env = os.Environ()
+	bin := filepath.Join(w.base, "my bin")
+	program := filepath.Join(bin, "niwa")
+	w.write(t, "my bin/niwa", "#!/bin/sh\n", 0o755)
+	open := filepath.Join(w.base, "open")
+	must(t, os.Mkdir(open, 0o755))
+	must(t, os.Chmod(open, 0o777))
+	must(t, os.Symlink(bin, filepath.Join(open, "bin")))
+	below := func(option, folder string) string { return option + " (below " + strconv.Quote(folder) + ") " }
+	for _, c := range []struct{ name, niwa, root, reason, says string }{
+		{"niwa with an argument", program + " --token=planted-token", "", clidoc.ReasonNiwaPathInvalid, below("NiwaPath", bin) + "isn't there"},
+		{"niwa with an argument after a space", program + " --token planted-token", "", clidoc.ReasonNiwaPathInvalid, below("NiwaPath", bin) + "isn't there"},
+		{"niwa with an argument that has a slash", program + " --proxy http://daniel:planted-word@proxy.example:1", "", clidoc.ReasonNiwaPathInvalid, below("NiwaPath", bin) + "isn't there"},
+		{"niwa as if it were a folder", program + "/ planted-token", "", clidoc.ReasonNiwaPathInvalid, below("NiwaPath", bin) + "isn't there"},
+		{"niwa through an open folder", filepath.Join(open, "bin/niwa") + " planted-token", "", clidoc.ReasonNiwaPathInvalid, below("NiwaPath", filepath.Join(open, "bin")) + "goes through " + strconv.Quote(open)},
+		{"niwa below nothing", "/nothing planted-token/niwa", "", clidoc.ReasonNiwaPathInvalid, "NiwaPath isn't there"},
+		{"niwa not absolute", "niwa --token planted-token", "", clidoc.ReasonNiwaPathInvalid, "NiwaPath isn't an absolute path"},
+		{"niwa after a variable", "GH_TOKEN=planted-token /bin/niwa", "", clidoc.ReasonNiwaPathInvalid, "NiwaPath isn't an absolute path"},
+		{"a root with a value after a space", "", w.root + " planted-token", clidoc.ReasonFolderMissing, below("WorkspaceRoot", w.base) + "doesn't exist"},
+		{"a root below a file", "", program + "/ planted-token", clidoc.ReasonConfigUnreadable, below("WorkspaceRoot", bin)},
+		{"a root not absolute", "", "work planted-token", clidoc.ReasonRequestInvalid, "WorkspaceRoot isn't an absolute path"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			opts := good
+			opts.NiwaPath, opts.WorkspaceRoot = cmp.Or(c.niwa, good.NiwaPath), cmp.Or(c.root, good.WorkspaceRoot)
+			_, err := niwa.PrepareInstance(t.Context(), opts)
+			if reason := reasonOf(t, err); reason != c.reason || !strings.Contains(err.Error(), "niwa: "+c.says) && !strings.Contains(err.Error(), " in "+c.says[:len(c.says)-1]) {
+				t.Errorf("the reason is %s, want %s and %q in: %v", reason, c.reason, c.says, err)
+			}
+			leavesOut(t, err, "planted", "GH_TOKEN", "HTTPS_PROXY", "daniel")
+
+			defer niwa.StubPrepare(nil, nil, fmt.Errorf("running %q and %s in %s", c.niwa, c.niwa, c.root))()
+			_, err = niwa.PrepareInstance(t.Context(), opts)
+			// The part after a slash is taken for a folder's name, which the guard says.
+			if !strings.Contains(c.name, "slash") && !strings.Contains(c.name, "below") && !strings.Contains(c.name, "=") {
+				leavesOut(t, err, "planted")
+			}
+		})
+	}
+}
+
+// A refused NiwaPath that is there is named whole, and so is the folder it goes
+// through. Of one that isn't, the folder above is.
 func TestPrepareInstanceNamesTheNiwaPath(t *testing.T) {
 	w, opts := prepareHere(t)
 	t.Setenv("NO_PROXY", "localhost,.planted")
@@ -224,7 +452,11 @@ func TestPrepareInstanceNamesTheNiwaPath(t *testing.T) {
 		if reason := reasonOf(t, err); reason != clidoc.ReasonNiwaPathInvalid {
 			t.Errorf("the reason is %s", reason)
 		}
-		for _, want := range append(says, "NiwaPath "+strconv.Quote(path)) {
+		named := "NiwaPath " + strconv.Quote(path)
+		if !isThere(path) {
+			named = "NiwaPath (below " + strconv.Quote(filepath.Join(w.base, "my planted")) + ")"
+		}
+		for _, want := range append(says, named) {
 			if !strings.Contains(err.Error(), want) {
 				t.Errorf("nothing says %s: %v", want, err)
 			}
@@ -236,6 +468,7 @@ func TestPrepareInstanceNamesTheNiwaPath(t *testing.T) {
 		"long": strings.Repeat("x", 80-len("planted//niwa")),
 	} {
 		in := filepath.Join(w.base, "my planted", folder)
+		must(t, os.MkdirAll(filepath.Dir(in), 0o755))
 		path := filepath.Join(in, "niwa")
 		t.Run(name+", missing", func(t *testing.T) { refused(t, path, "isn't there") })
 		t.Run(name+", in a folder everyone can write to", func(t *testing.T) {

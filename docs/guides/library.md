@@ -468,7 +468,9 @@ you start, so a later removal can take its instance as one that was never used
 niwa on the `PATH`.
 
 `Warnings` holds what a command would print to standard error and what only this
-call has to say, one text for each. Two of them are about the session:
+call has to say, one text for each. A long name in one can be cut or taken for a
+secret and replaced; `Path` and `Name` have the instance's exactly. Two of them are
+about the session:
 
 - The folder is untrusted in Claude Code. A person has to trust it, or the
   workspace has to set `trust_instances = true` under `[claude]`.

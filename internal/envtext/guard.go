@@ -95,7 +95,7 @@ var words = []string{
 // It leaves a folder's name alone, since a message has to name the folder that
 // is there. What it can't tell:
 //   - A value anywhere after a slash in the same unbroken text, outside a URL,
-//     is taken for a folder and stays, as in "a/b@token" and "/my work:token".
+//     is taken for a folder and stays, as in "a/b@token" and "/work:token".
 //   - A folder with a space in its name that no one gave NewGuard is taken for
 //     two texts, so a part of its name that is also a piece of a value goes.
 //   - A value in upper case that wasn't, one joined to a word with "_", and a
@@ -111,7 +111,9 @@ type form struct{ text, name string }
 
 // NewGuard is the guard for the variables of environ, given as KEY=VALUE, in a
 // call that works in folders. It knows those folders, and the ones that the
-// variables of environ it isn't for hold.
+// variables of environ it isn't for hold. It takes folders at its caller's word:
+// a path somebody gave that isn't there can be a command with a secret in it,
+// and is no folder.
 func NewGuard(environ []string, folders ...string) Guard {
 	values := map[string][]string{}
 	for _, kv := range environ {

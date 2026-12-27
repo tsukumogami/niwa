@@ -110,7 +110,7 @@ func TestPrepareInstanceGivesEachReason(t *testing.T) {
 	}{
 		{"no niwa path", "niwa-path-missing", func(o *niwa.PrepareOptions) { o.NiwaPath = "" }, "NiwaPath"},
 		{"a relative niwa path", "niwa-path-invalid", func(o *niwa.PrepareOptions) { o.NiwaPath = "niwa" }, "absolute"},
-		{"a niwa that isn't there", "niwa-path-invalid", func(o *niwa.PrepareOptions) { o.NiwaPath = filepath.Join(w.base, "nothing") }, "isn't there"},
+		{"a niwa that isn't there", "niwa-path-invalid", func(o *niwa.PrepareOptions) { o.NiwaPath = filepath.Join(w.base, "nothing") }, "NiwaPath (below " + strconv.Quote(w.base) + ") isn't there"},
 		{"a niwa that can't run", "niwa-path-invalid", niwaAt("other/niwa", 0o644, 0o755), "can be run"},
 		{"a niwa path with a quote", "niwa-path-invalid", niwaAt("it's/niwa", 0o755, 0o755), "quote"},
 		{"a niwa anyone can replace", "niwa-path-invalid", niwaAt("open/niwa", 0o755, 0o777), "everyone"},
@@ -131,7 +131,7 @@ func TestPrepareInstanceGivesEachReason(t *testing.T) {
 		{"a root with a quote", "request-invalid", rootAt("root's"), "quote"},
 		{"a root with a control character", "request-invalid", rootAt("a\tb"), "control character"},
 		{"a relative root", "request-invalid", func(o *niwa.PrepareOptions) { o.WorkspaceRoot = "work" }, "absolute"},
-		{"a root that isn't there", "folder-missing", func(o *niwa.PrepareOptions) { o.WorkspaceRoot = filepath.Join(w.base, "nothing") }, "nothing"},
+		{"a root that isn't there", "folder-missing", func(o *niwa.PrepareOptions) { o.WorkspaceRoot = filepath.Join(w.base, "nothing") }, "WorkspaceRoot (below " + strconv.Quote(w.base) + ") doesn't exist"},
 		{"a folder with no configuration", "not-workspace-root", func(o *niwa.PrepareOptions) { o.WorkspaceRoot = w.home }, "home"},
 		{"a refresh that stopped halfway", "mid-refresh", func(*niwa.PrepareOptions) {
 			must(t, os.Rename(filepath.Join(w.root, ".niwa"), filepath.Join(w.root, ".niwa"+config.PrevSuffix)))
