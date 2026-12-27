@@ -358,12 +358,12 @@ var sharedParts = map[string]parts{
 			CheckStartDirTrust ComposePath DeclaredCopyCheck DerivePermissionMode
 			DroppedNameReason EnvValues EnvironmentUnusable FilterMCPServerNames FindTranscript HostPluginStoreDir
 			InWritableArea IsEnvironmentControl MergeDeclaredPlugins NamedDifferences NiwaOwnTreeResolved
-			PathErrCause PluginDirArgs PluginManifestPath QuoteDroppedName QuoteEntry ReachedThroughLink
+			PathErrCause PluginDirArgs PluginManifestPath ProgramPermissionMode QuoteDroppedName QuoteEntry ReachedThroughLink
 			ReadPluginName ReadRegularFile RecordModelRe RecordProfile RecordedEnv RecordedPluginDirs RenderSettings
 			ResolveModel ResolveProfile ResumeEnv ResumeEnvShaped ResumedHook SameJSON ShapeEnv
-			StartDirTrustRemedy StricterPermissionMode ValidDispatchIdentity
+			StartDirTrustRemedy StricterPermissionMode ValidDispatchIdentity ValidRecordModel
 			WakeWatcherOnPath WithinDir DenyList.MarshalJSON EnvObject.Len
-			EnvObject.MarshalJSON EnvObject.Set MCPApprovalList.MarshalJSON Profile.AddTo RecordFieldError.Error
+			EnvObject.MarshalJSON EnvObject.Set MCPApprovalList.MarshalJSON Profile.AddTo ProgramModeError.Error RecordFieldError.Error
 			RecordFieldError.Unwrap UnusableError.Error UnusableError.Problem UnusableError.RefusalReason
 			UnusableError.Unwrap`,
 		was: map[string]string{
@@ -397,7 +397,7 @@ var sharedParts = map[string]parts{
 	},
 	"internal/provision": {
 		names: `
-			BusyError ConfigureDeveloperHome ConfigurePluginInstall GitHubToken Instance InstancePrefix
+			BusyError ConfigureDeveloperHome ConfigurePluginInstall DeclaredPosture GitHubToken Instance InstancePrefix
 			IsDeclaredSourceConflict LookClaude NameSuffix NewToken PrewarmDeclaredPluginsWith
 			RandReader ReadInstanceSettings RegisteredMarketplaces RunClaudePluginCmd SessionName Slug TakeLock`,
 		was: map[string]string{

@@ -1,9 +1,10 @@
 package callerplace
 
 import (
+	"maps"
 	"os"
 	"path/filepath"
-	"sort"
+	"slices"
 	"strings"
 	"unicode"
 
@@ -112,18 +113,21 @@ func agentVariable(root string, get func(string) (string, bool)) (attribution.At
 		}
 		return attribution.Attribution{Kind: attribution.Agent, Evidence: EvidenceUnmatchedKey}, true
 	}
-	sig := processSignals()
-	names := make([]string, 0, len(sig.envNames))
-	for n := range sig.envNames {
-		names = append(names, n)
-	}
-	sort.Strings(names)
-	for _, n := range names {
-		if _, ok := get(n); ok {
-			return attribution.Attribution{Kind: attribution.Agent, Evidence: n + evidenceOwnVariableIsSet}, true
-		}
+	if n := agentVariableName(get); n != "" {
+		return attribution.Attribution{Kind: attribution.Agent, Evidence: n + evidenceOwnVariableIsSet}, true
 	}
 	return attribution.Attribution{}, false
+}
+
+// agentVariableName is the first, by name, of the variables an agent's session
+// sets that get says is set, or "".
+func agentVariableName(get func(string) (string, bool)) string {
+	for _, n := range slices.Sorted(maps.Keys(processSignals().envNames)) {
+		if _, ok := get(n); ok {
+			return n
+		}
+	}
+	return ""
 }
 
 // maxAskerBytes bounds the program's name in a person's evidence.

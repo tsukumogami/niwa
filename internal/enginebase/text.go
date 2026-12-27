@@ -2,7 +2,6 @@ package enginebase
 
 import (
 	"errors"
-	"slices"
 
 	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/scrub"
@@ -19,36 +18,12 @@ const maxText = 2048
 // instance's name, which has to stay what it names.
 func Text(s string) string { return scrub.ScrubEvidence(s, maxText) }
 
-// The reasons only the library gives.
-const (
-	// ReasonNotInstanceRoot: the path isn't the absolute path of an
-	// instance's root.
-	ReasonNotInstanceRoot = "not-instance-root"
-	// ReasonSessionIDInvalid: the session id isn't a lowercase UUID.
-	ReasonSessionIDInvalid = "session-id-invalid"
-	// ReasonHolderNameInvalid: a lock was asked for under a name the lock
-	// doesn't take.
-	ReasonHolderNameInvalid = "holder-name-invalid"
-	// ReasonLockOtherInstance: a verdict was asked under the lock of another
-	// instance.
-	ReasonLockOtherInstance = "lock-other-instance"
-	// ReasonLockReleased: a verdict was asked under a lock already released.
-	ReasonLockReleased = "lock-released"
-)
-
-// libraryReasons are the reasons only the library gives. A command has no use
-// for them, so clidoc's closed set doesn't hold them.
-var libraryReasons = []string{ReasonNotInstanceRoot, ReasonSessionIDInvalid, ReasonHolderNameInvalid, ReasonLockOtherInstance, ReasonLockReleased}
-
-// Reason is the reason value a command's JSON output gives for err, or one
-// of libraryReasons.
+// Reason is the reason value the library gives for err: the one a command's
+// JSON output gives for it, or one of the library's own.
 func Reason(err error) string {
 	var r *Refusal
 	if errors.As(err, &r) {
-		if slices.Contains(libraryReasons, r.Reason) {
-			return r.Reason
-		}
-		return clidoc.ReasonWord(r.Reason)
+		return clidoc.LibraryReasonWord(r.Reason)
 	}
 	return clidoc.ReasonFailed
 }
