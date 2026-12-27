@@ -1195,10 +1195,11 @@ holds:
   was answered keeps the unit as before;
 - niwa could read the transcript back over the whole 72 hours, past the last
   8 MiB when it has to. One pass spends at most 5 seconds on these reads;
-- nothing else in those 72 hours keeps the unit. That includes any other turn
-  within 120 seconds after a wake niwa sent, unless it passes the checks on the
-  caller and the text itself. Without the hook's `outside-resume` entry, such a
-  turn otherwise reads as niwa's own, and here it keeps the unit.
+- nothing else in those 72 hours keeps the unit. That includes any other
+  human-labelled turn within 120 seconds after a wake niwa sent, unless it
+  passes the checks on the caller and the text itself. Without the hook's
+  `outside-resume` entry, such a turn otherwise reads as niwa's own, and here it
+  keeps the unit.
 
 If any of them fails or can't be read, the unit is kept as an unattributed turn
 keeps it. So all of these still keep it for 72 hours: a retask by a person or by

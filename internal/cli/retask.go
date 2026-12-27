@@ -1440,12 +1440,11 @@ func retaskCore(ctx context.Context, v workerView, c retaskCaller) (res retaskRe
 		}
 	}
 	if err == nil {
-		// (7b) The ledger entry, the last step that can refuse the wake:
-		// Claude Code labels the wake's prompt like a person's typing, and
-		// the entry is how the activity read tells it apart. A wake refused
-		// before this point leaves no entry; one that can't be recorded isn't
-		// sent. After it, only a niwa retask's record of its turn (recordTurn)
-		// comes before the wake.
+		// (7b) The ledger entry, the last check before the delivery: Claude
+		// Code labels the wake's prompt like a person's typing, and the entry
+		// is how the activity read tells it apart. A wake refused before this
+		// point leaves no entry; one that can't be recorded isn't sent. The
+		// delivery of a niwa retask records its turn too (recordTurn).
 		res, err = r.recordWake()
 		if err != nil {
 			undoNotice()
