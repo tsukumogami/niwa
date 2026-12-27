@@ -19,7 +19,7 @@ var dispatchInterruptSignals = []os.Signal{syscall.SIGINT, syscall.SIGTERM}
 
 // dispatchInterruptGrace is how long a signalled dispatch has to clean up
 // before niwa ends by the signal regardless. The git commands it stops take at
-// most five seconds: two for git's process group (StopGitGroup in
+// most five seconds: two for git's process group (StopProcessGroup in
 // internal/mirror) and gitWaitDelay (internal/workspace) for its output. The
 // rollback is local work, so this is room for those with a margin, not for a
 // stage that ignores the signal. A workspace make whose clones take longer than
