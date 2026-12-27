@@ -194,6 +194,35 @@ secrets = ["OPT_KEY"]
 	assertOptional(t, h, true, "", CauseSecretNoValue)
 }
 
+// A command rule of the gate is only matched against commands, so a key it
+// names gets no value from it.
+func TestOptionalSecretInACommandRuleIsAbsent(t *testing.T) {
+	useWorkspace := func(text string) func(*testing.T, *HookSecretsRequest) {
+		return func(t *testing.T, req *HookSecretsRequest) { setHookConfig(t, req, optionalDecls+text) }
+	}
+	for name, set := range map[string]func(*testing.T, *HookSecretsRequest){
+		"ask":           useWorkspace("\n[gate.commands]\nask = [\"unset OPT_KEY\"]\n"),
+		"deny":          useWorkspace("\n[gate.commands]\ndeny = [\"printenv OPT_KEY\"]\n"),
+		"role_liftable": useWorkspace("\n[gate.commands]\nask = [\"unset\"]\nrole_liftable = [\"unset OPT_KEY\"]\n"),
+		"authority":     useWorkspace("\n[gate.commands.authority]\n\"unset OPT_KEY\" = \"merge-pr\"\n"),
+		"several lines": useWorkspace("\n[gate.commands]\nask = [\n  \"make x\",\n  \"unset OPT_KEY\",\n]\n"),
+		"inline":        useWorkspace("\n[gate]\ncommands = { ask = [\"unset OPT_KEY\"], authority = { \"OPT_KEY=x make\" = \"cut-release\" } }\n"),
+		"overlay": func(t *testing.T, req *HookSecretsRequest) {
+			useOverlay(t, req, "[gate.commands]\nask = [\"unset OPT_KEY\"]\n[gate.commands.authority]\n\"echo OPT_KEY\" = \"close-issue\"\n")
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			req := optionalRequest(t, projectVault{"team": teamAnswers}, optionalDecls)
+			set(t, &req)
+			h := ResolveHookSecrets(context.Background(), req)
+			if len(h.Missing) > 0 {
+				t.Error(h.Describe(h.Missing))
+			}
+			assertOptional(t, h, true, "", CauseSecretNoValue)
+		})
+	}
+}
+
 // A place that is there and can't be read isn't one that isn't there.
 func TestOptionalSecretIsNotAbsentBesideABrokenPlace(t *testing.T) {
 	link := func(t *testing.T, path string) {
