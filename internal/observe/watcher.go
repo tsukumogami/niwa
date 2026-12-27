@@ -223,12 +223,15 @@ type Config struct {
 	Answers func(m Marker, d Dialog, st UnstickState, now time.Time) AnswerVerdict
 	// Mode asks the mode command m's workspace configures under
 	// [session.answers.mode] with final_say about a session standing on d,
-	// before the table's own mode row, and returns its answer (ModeAnswer). The pass
-	// calls it once per session it decides about on a dialog, unless
-	// another owner holds the dialog. A configured answer is the session's
-	// mode, and one that couldn't be given is a can't tell. Package cli
-	// supplies it. Nil, or an answer that isn't Configured, leaves niwa's
-	// own mode as it is.
+	// before the table's own mode row, and returns its answer (ModeAnswer). The
+	// pass calls it once per session it decides about on a dialog, unless
+	// another owner holds the dialog, and once per session it owes a wake,
+	// with the kind of the dialog the stop ended, no call, and no first-seen
+	// time unless the act's outcome was lost, to a restart or a failed state
+	// write, and the state still holds the dialog's. A configured answer is
+	// the session's mode, and one that couldn't be given is a can't tell.
+	// Package cli supplies it. Nil, or an answer that isn't Configured, leaves
+	// niwa's own mode as it is.
 	Mode func(m Marker, d Dialog, now time.Time) ModeAnswer
 	// BringBackMode asks the same command about a stopped or stalled session,
 	// which stands on no dialog. With finalSay set it asks only a command that
@@ -659,7 +662,7 @@ func (w *Watcher) Pass(ctx context.Context) error {
 	}
 
 	var values []any
-	var finished []string
+	var finished []Marker
 	next := make(map[string]Reading, len(entries))
 	nextSeen := make(map[string]bool, len(entries))
 	readings := make([]Reading, len(entries))
@@ -674,7 +677,7 @@ func (w *Watcher) Pass(ctx context.Context) error {
 				nextSeen[m.SessionID] = true
 			}
 			if r.Class == ClassFinished || r.Class == ClassGone {
-				finished = append(finished, m.SessionID)
+				finished = append(finished, m)
 			}
 			// The counts stay the dispatched sessions' alone, so a host
 			// with a route reports the same figures as one without.
@@ -833,10 +836,16 @@ func (w *Watcher) Pass(ctx context.Context) error {
 	// A finished or gone session's marker goes only once that line is on
 	// the record, so the record never loses a session it stopped watching.
 	// A marker that can't be removed is reported, and the next pass reads
-	// the session again.
-	for _, id := range finished {
-		if err := RemoveMarker(hostdir.ObserverWatchedDir(w.cfg.Home), id); err != nil {
+	// the session again. It does so too for a marker niwa resume wrote since
+	// this pass read it: the session is back, and what the watcher keeps of it
+	// stays with it.
+	for _, m := range finished {
+		id := m.SessionID
+		gone, err := removeReadMarker(hostdir.ObserverWatchedDir(w.cfg.Home), m)
+		if err != nil {
 			fmt.Fprintf(w.cfg.Log, "niwa observe: %v\n", err)
+		}
+		if !gone {
 			continue
 		}
 		delete(w.last, id)
@@ -853,11 +862,10 @@ func (w *Watcher) Pass(ctx context.Context) error {
 	// A marker that can't be written keeps it, and the next pass writes such
 	// a line again.
 	for _, m := range markers {
-		if m.PreviousID == "" || ids.unfinished[m.SessionID] || slices.Contains(finished, m.SessionID) {
+		if m.PreviousID == "" || ids.unfinished[m.SessionID] || slices.Contains(finished, m) {
 			continue
 		}
-		m.PreviousID = ""
-		if err := WriteMarker(hostdir.ObserverWatchedDir(w.cfg.Home), m); err != nil {
+		if err := forgetPreviousID(hostdir.ObserverWatchedDir(w.cfg.Home), m); err != nil {
 			w.reportOnce(err.Error())
 		}
 	}
@@ -1103,7 +1111,9 @@ func (w *Watcher) renameSession(from, to string) {
 // then is the table's last row act, which starts the act and writes no line
 // until its outcome is drained. Where that act was refused before it stopped
 // or woke anything, the row starts no act and writes no line until RefusedWait
-// has passed. wakeWaits says that of a wake the session is owed.
+// has passed; mode-changed, case-changed and disarmed start no such wait
+// (settleAct). wakeWaits says that of a wake the session is owed, which waits
+// after mode-changed and case-changed too.
 func (w *Watcher) decide(m Marker, class Class, endedFree, question bool, callID string, host **hostHistory, canAct bool, now time.Time) (lines []DecisionLine, wakeWaits bool) {
 	if w.actor.holds(m.SessionID) {
 		return nil, false
@@ -1157,30 +1167,9 @@ func (w *Watcher) decide(m Marker, class Class, endedFree, question bool, callID
 	st.resetAttemptsOnActivity(in.Facts.LastPersonActivity)
 	in.StateOK, in.FirstSeen = true, st.FirstSeen
 	in.Attempts, in.Wakes, in.InFlight = st.Attempts, st.Wakes, st.InFlight
-	// A workspace mode command with final_say is asked before the table's
-	// own mode row: its answer is the session's mode, and an answer it
-	// couldn't give is a can't tell that leaves the session as it is.
-	// Without final_say the command isn't asked here (Config.Mode answers
-	// not Configured) but by the answer gate below, which can only hold
-	// the session back.
 	var mode ModeAnswer
-	if w.cfg.Mode != nil && in.PromptOwner == PromptOwnerNone {
-		mode = w.cfg.Mode(m, DialogFor(class, st.CallID, st.FirstSeen), now)
-		if mode.Configured {
-			st.ModeAnswer = mode.Note(now)
-			if mode.Decides() {
-				in.Facts.Mode = Fact[string]{Value: mode.Mode, OK: true}
-			}
-			if mode.Fail == "" {
-				st.AutoSince = mode.AutoSince
-			}
-		}
-	}
-	in.AutoSince = st.AutoSince
-	if !mode.Configured || !mode.FinalSay {
-		// Only a mode command with final_say counts the wait from when
-		// the mode turned auto.
-		in.AutoSince = time.Time{}
+	if in.PromptOwner == PromptOwnerNone {
+		mode = w.askMode(m, DialogFor(class, st.CallID, st.FirstSeen), &st, &in, now)
 	}
 	// The workspace's needs read is asked only once the mode reads auto: a
 	// session that reads interactive is left as interactive whatever the
@@ -1322,6 +1311,37 @@ func (w *Watcher) decideInput(m Marker, class Class, question bool, host *hostHi
 	}
 }
 
+// askMode asks m's workspace's mode command with final_say about its session,
+// before the table's own mode row, on the pass's budget: for a dialog the
+// session stands on, and for the wake a stop left it owed. The answer is the
+// session's mode in in, and st keeps it with the time the mode last turned
+// auto, which the table's wait counts from and an act's re-check compares
+// with. An answer the command couldn't give moves neither time nor mode: the
+// caller makes it a can't tell that leaves the session as it is. Without
+// final_say the command isn't asked here (Config.Mode answers not Configured)
+// and nothing changes; a dialog's answer gate asks it then, and can only hold
+// the session back.
+func (w *Watcher) askMode(m Marker, d Dialog, st *UnstickState, in *DecideInput, now time.Time) ModeAnswer {
+	if w.cfg.Mode == nil {
+		return ModeAnswer{}
+	}
+	mode := w.cfg.Mode(m, d, now)
+	if !mode.Configured {
+		return mode
+	}
+	st.ModeAnswer = mode.Note(now)
+	if mode.Decides() {
+		in.Facts.Mode = Fact[string]{Value: mode.Mode, OK: true}
+	}
+	if mode.Fail == "" {
+		st.AutoSince = mode.AutoSince
+	}
+	if mode.FinalSay {
+		in.AutoSince = st.AutoSince
+	}
+	return mode
+}
+
 // readCase asks m's workspace's needs read about its session, when one is
 // configured, nothing else owns the dialog and the session's mode reads auto,
 // and sets in's needs fields from what it gave and the dialog's pending calls,
@@ -1362,7 +1382,6 @@ func (w *Watcher) hostFor(host **hostHistory) *hostHistory {
 	return *host
 }
 
-// writeState writes m's session's kept state, reporting a write that fails.
 // dropOrphanNote removes the session's orphan note, if it has one. A state
 // that can't be read is left alone; the idle path reports it.
 func (w *Watcher) dropOrphanNote(m Marker, now time.Time) {
@@ -1375,6 +1394,8 @@ func (w *Watcher) dropOrphanNote(m Marker, now time.Time) {
 	w.writeState(m, st)
 }
 
+// writeState writes m's session's kept state and reports a write that fails.
+// It returns whether the state was written.
 func (w *Watcher) writeState(m Marker, st UnstickState) bool {
 	if err := WriteUnstickState(w.cfg.Home, m.SessionID, st); err != nil {
 		w.reportOnce(err.Error())

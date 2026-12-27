@@ -169,6 +169,24 @@ see [instance trust](instance-trust.md).
   managed-file state store, so removing a `[root.files]` entry leaves the
   previously written file in place until you delete it by hand.
 
+`niwa apply` deletes a recorded file only when all of this holds: the
+configuration no longer produces it, this run neither wrote it nor refused to
+write it, and it really lies in the instance being applied. niwa resolves
+symbolic links before it decides, so it makes no difference whether you run it
+at the workspace's real path or through a link to it. Two kinds of recorded file
+stay, each named in a warning:
+
+- **A file outside the instance.** A link that has since moved to another
+  workspace, or was removed, can lead a recorded path there. So can a
+  repository's folder in the instance that is itself a link to a place
+  elsewhere: when you remove an entry, the file niwa wrote there stays, and you
+  delete it by hand. The warning comes once, because niwa stops tracking the
+  file.
+- **A file niwa can't locate**, because a link on the way leads nowhere or a
+  folder can't be read. niwa keeps its record and decides on a later apply, so
+  the warning, which gives the reason, comes back until the path can be
+  followed.
+
 ## Limitations
 
 - **Repo-subdirectory sessions are not covered.** Claude Code loads `.mcp.json`

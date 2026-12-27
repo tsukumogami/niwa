@@ -855,7 +855,7 @@ Feature: niwa reap keeps a deleted session's instance that holds unpushed work
     And I run niwa reap from the workspace root
     Then the exit code is 0
     And the dispatch instance still exists
-    And the error output contains "another niwa command is acting on it"
+    And the error output contains "another command or program is acting on it"
     And a dispatch-origin mapping exists for session "a3a3a3a3-a3a3-4a3a-8a3a-a3a3a3a3a3a3"
     When the test releases its locks
     And I run niwa reap from the workspace root

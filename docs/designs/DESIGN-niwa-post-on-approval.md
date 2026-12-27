@@ -62,6 +62,8 @@ upstream: docs/briefs/BRIEF-niwa-post-on-approval.md
 
 Planned
 
+The file guard (`guard-fs`) this design refers to no longer exists.
+
 ## Context and Problem Statement
 
 `niwa watch` finds pull requests where the developer is the directly

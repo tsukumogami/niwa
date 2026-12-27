@@ -21,7 +21,7 @@ func TestReadSessionStore_NamesTheRecordsItSkips(t *testing.T) {
 		t.Fatal(err)
 	}
 	// A link to a directory fails to read for every user, root included.
-	if err := os.Symlink(t.TempDir(), filepath.Join(dir, "linked.json")); err != nil {
+	if err := os.Symlink(".", filepath.Join(dir, "linked.json")); err != nil {
 		t.Fatal(err)
 	}
 
@@ -48,7 +48,11 @@ func TestReadSessionStore_NamesTheRecordsItSkips(t *testing.T) {
 }
 
 func TestReadSessionStore_NoStoreIsEmpty(t *testing.T) {
-	mappings, unread, err := ReadSessionStore(t.TempDir())
+	root := t.TempDir()
+	if err := os.Mkdir(filepath.Join(root, StateDir), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	mappings, unread, err := ReadSessionStore(root)
 	if len(mappings) != 0 || len(unread) != 0 || err != nil {
 		t.Errorf("ReadSessionStore = %v, %v, %v; want nothing", mappings, unread, err)
 	}

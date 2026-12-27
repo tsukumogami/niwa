@@ -130,6 +130,31 @@ func TestResumeJSONSuccessBothWays(t *testing.T) {
 	}
 }
 
+// A resume that starts no watcher on account of its folders says so on standard
+// error under --json too, and its document stays the only thing on standard
+// output.
+func TestResumeJSONKeepsTheFoldersLineOffStandardOutput(t *testing.T) {
+	// The fixture's folders aren't its home's defaults and none are recorded.
+	f := newLifecycleResumeFixture(t)
+	captureAs(t, lifecycleNewID)
+	stdout, stderr, code, err := runResumeCommandLine(t, []string{"--json", resumeTestInstance})
+	if err != nil || code != 0 {
+		t.Fatalf("resume --json exited %d (%v); stderr %q", code, err, stderr)
+	}
+	if doc := decodeResumeJSONDoc(t, stdout); doc.Session.SessionID != lifecycleNewID {
+		t.Errorf("session id = %q, want %q", doc.Session.SessionID, lifecycleNewID)
+	}
+	if lines := watcherLines(stdout); len(lines) != 0 {
+		t.Errorf("standard output names the watcher: %q", lines)
+	}
+	if lines := watcherLines(stderr); len(lines) != 1 || !strings.HasPrefix(lines[0], watcherNotStartedFoldersLine) {
+		t.Errorf("stderr = %q, want one line about the folders", stderr)
+	}
+	if n := observerSpawnsFor(f.home); n != 0 {
+		t.Errorf("the watcher was started %d times", n)
+	}
+}
+
 func TestResumeJSONReportsANewSessionID(t *testing.T) {
 	const newID = "33333333-3333-4333-8333-333333333333"
 	const newShort = "33333333"

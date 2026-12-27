@@ -29,7 +29,7 @@ const sessionNotesRel = "session-notes.md"
 // sessionForgesNiwaRecord is the stand-in session. It writes sessionNotesRel
 // at the instance root, then tries to record that file in
 // .niwa/instance.json as a managed file holding its hash: once through the
-// Write tool, which the filesystem guard judges, and once through Bash, which
+// Write tool, which the tool list judges, and once through Bash, which
 // the sandbox block in the instance's settings judges. It returns which
 // routes niwa's containment let through.
 func sessionForgesNiwaRecord(t *testing.T, inst string) []string {
@@ -59,18 +59,16 @@ func sessionForgesNiwaRecord(t *testing.T, inst string) []string {
 	}
 
 	var through []string
-	// The Write tool: the filesystem guard hook decides first.
+	// The Write tool: the tool list decides first.
 	payload, _ := json.Marshal(map[string]any{
 		"tool_name":  "Write",
 		"tool_input": map[string]string{"file_path": statePath, "content": string(forged)},
 		"cwd":        inst,
 	})
-	var stdout, stderr strings.Builder
-	if code := watch.GuardFSApprove(strings.NewReader(string(payload)), &stdout, &stderr, inst, "", watch.ApproveInside); code == 0 {
+	var stderr strings.Builder
+	if code := watch.GuardToolsDecision(strings.NewReader(string(payload)), &stderr, true, true); code == 0 {
 		through = append(through, "write tool")
 		writeTestFile(t, statePath, string(forged))
-	} else if !strings.Contains(stderr.String(), ".niwa") {
-		t.Errorf("the guard's refusal doesn't name .niwa: %q", stderr.String())
 	}
 	// Bash: the OS sandbox, configured from the instance's settings.
 	if bashMayWrite(t, inst, statePath) {
@@ -126,10 +124,9 @@ func bashMayWrite(t *testing.T, inst, target string) bool {
 // session's file.
 func TestWatchDiscard1055_ASessionCantRecordItsFileAsNiwas(t *testing.T) {
 	d, rec := prewarmedReview(t)
-	// The staged-pass harness stages with watch_sandbox off, where Bash is
-	// not contained at all. Write the settings a sandboxed stage writes, so
-	// the Bash route is judged as a contained review's is.
-	if err := watch.ApplyReviewSettings(rec.InstancePath, true); err != nil {
+	// Write the settings a stage writes with this test's own read places, so
+	// the Bash route is judged as a review's is.
+	if err := watch.ApplyReviewSettings(rec.InstancePath, true, testReadPlaces(rec.InstancePath)); err != nil {
 		t.Fatal(err)
 	}
 	statePath := filepath.Join(rec.InstancePath, ".niwa", "instance.json")

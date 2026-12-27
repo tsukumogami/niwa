@@ -82,6 +82,10 @@ func TestLaunchContainedSession_RefusesWithoutTheMode(t *testing.T) {
 	t.Cleanup(func() { dispatchLaunch = prev })
 	launched := 0
 	dispatchLaunch = func(context.Context, launchRequest) error { launched++; return nil }
+	places := testReadPlaces(t.TempDir())
+	if err := places.WriteLaunchSettings(map[string]any{}); err != nil {
+		t.Fatal(err)
+	}
 
 	// What buildDispatchPassthrough gives for an agent with no mode flag.
 	flags := claudeLaunchSpec().Flags
@@ -92,7 +96,7 @@ func TestLaunchContainedSession_RefusesWithoutTheMode(t *testing.T) {
 		"other mode":              {"--permission-mode", "bypassPermissions"},
 		"mode twice":              {"--permission-mode", "dontAsk", "--permission-mode", "default"},
 	} {
-		err := launchContainedSession(context.Background(), launchRequest{Spec: agentplan.LaunchSpec{}, Passthrough: pass})
+		err := launchContainedSession(context.Background(), launchRequest{Spec: agentplan.LaunchSpec{}, Passthrough: pass}, places)
 		if err == nil || !strings.Contains(err.Error(), "--permission-mode") || !strings.Contains(err.Error(), "wasn't started") {
 			t.Errorf("%s: error = %v, want a refusal naming the flag", name, err)
 		}
@@ -100,8 +104,20 @@ func TestLaunchContainedSession_RefusesWithoutTheMode(t *testing.T) {
 	if launched != 0 {
 		t.Errorf("the launcher ran %d times for refused requests", launched)
 	}
-	if err := launchContainedSession(context.Background(), launchRequest{Passthrough: []string{"--permission-mode", "dontAsk"}}); err != nil || launched != 1 {
-		t.Errorf("a request with the mode: err %v, launches %d", err, launched)
+	for _, sources := range [][]string{nil, {"--setting-sources", "user,project"}} {
+		req := launchRequest{Passthrough: append([]string{"--permission-mode", "dontAsk"}, sources...)}
+		if err := launchContainedSession(context.Background(), req, places); err == nil || !strings.Contains(err.Error(), "--setting-sources") || launched != 0 {
+			t.Errorf("setting sources %q: err %v, launches %d, want a refusal naming the flag", sources, err, launched)
+		}
+	}
+	good := launchRequest{Passthrough: []string{"--permission-mode", "dontAsk", "--setting-sources", "user"}}
+	if err := launchContainedSession(context.Background(), good, places); err != nil || launched != 1 {
+		t.Errorf("a request with the mode and the setting sources: err %v, launches %d", err, launched)
+	}
+	// Nor does a session start on a settings file that isn't the one written.
+	writeTestFile(t, places.Settings, `{"permissions":{}}`)
+	if err := launchContainedSession(context.Background(), good, places); err == nil || !strings.Contains(err.Error(), places.Settings) || launched != 1 {
+		t.Errorf("a changed settings file: err %v, launches %d, want a refusal naming it", err, launched)
 	}
 }
 
@@ -152,7 +168,7 @@ func TestContinueReview_KeepsTheMode(t *testing.T) {
 // A review whose saved options don't set the mode is never woken.
 func TestContinueReview_RefusesAReviewStagedWithoutTheMode(t *testing.T) {
 	f := newWatchContinueFixture(t, false, func(f *watchContinueFixture, s *watchContinueSetup) {
-		s.Session.Respawn = withoutMode(watchReviewLaunch(f.inst, watchContinueHandle, "p", "", false, watchLaunchEnv(f.root, s.Record.ReapKey)).Passthrough)
+		s.Session.Respawn = withoutMode(testReviewLaunch(f.inst, watchContinueHandle, "p", "", false, testPlaces(f.inst, false), watchLaunchEnv(f.root, s.Record.ReapKey)).Passthrough)
 	})
 	out, _, err := f.run(t)
 	if strings.Contains(out, "niwa watch: continued review for") || slices.Contains(f.eventLog(), "wake") {
@@ -199,7 +215,7 @@ func TestDocument_OtherKotoHomeNamesTheOneToSet(t *testing.T) {
 		prev := readSavedOptionsFunc
 		t.Cleanup(func() { readSavedOptionsFunc = prev })
 		readSavedOptionsFunc = func(string, string) ([]string, error) {
-			return watchDocumentLaunch(f.inst, decideTestHandle, "p", "", "/p", launchEnvShape{}).Passthrough, nil
+			return testDocumentLaunch(f.inst, decideTestHandle, "p", "", "/p", f.store, testDocumentPlaces(f.inst, f.store), launchEnvShape{ReapKey: "k"}).Passthrough, nil
 		}
 		t.Setenv("KOTO_HOME", t.TempDir())
 		_, attached, err := f.openDocument(t)
@@ -242,6 +258,7 @@ func TestWatchOpen_UnresolvedPostureKeepsTheReview(t *testing.T) {
 			watchOpenContainedFunc = checkOpenContained
 			reviewFollowupPlanFunc = func(context.Context) (reviewPlan, error) { return reviewPlan{sandbox: true}, tt.planErr }
 			f.rec.InstancePath = t.TempDir()
+			f.rec.ReadPlaces = testReadPlaces(f.rec.InstancePath)
 			writeTestFile(t, filepath.Join(f.rec.InstancePath, ".claude", "settings.json"), `{}`)
 			_, err := f.open(t, &fakeWatchOpenClient{
 				requested:           requestedPR(7),
@@ -284,7 +301,7 @@ func TestCheckOpenContained_Review(t *testing.T) {
 		}
 	}
 	err := check(t, false, func(f *watchContinueFixture, s *watchContinueSetup) {
-		s.Session.Respawn = withoutMode(watchReviewLaunch(f.inst, watchContinueHandle, "p", "", false, watchLaunchEnv(f.root, s.Record.ReapKey)).Passthrough)
+		s.Session.Respawn = withoutMode(testReviewLaunch(f.inst, watchContinueHandle, "p", "", false, testPlaces(f.inst, false), watchLaunchEnv(f.root, s.Record.ReapKey)).Passthrough)
 	}, nil)
 	if err == nil || !strings.Contains(err.Error(), "--permission-mode") {
 		t.Errorf("saved options without the mode: %v, want a refusal naming the flag", err)
@@ -389,38 +406,6 @@ func TestDocumentStagedEarlier(t *testing.T) {
 	})
 }
 
-// guard-fs takes one posture: --approve beside --ask-outside is an error
-// before the guard runs, and an empty --approve is still an --approve, which
-// the guard refuses, rather than none.
-func TestGuardFsCmd_ApproveFlag(t *testing.T) {
-	reset := func() {
-		for _, name := range []string{"approve", "ask-outside"} {
-			f := guardFsCmd.Flags().Lookup(name)
-			if err := f.Value.Set(f.DefValue); err != nil {
-				t.Fatal(err)
-			}
-			f.Changed = false
-		}
-	}
-	t.Cleanup(reset)
-	for _, value := range []string{watch.ApproveInside, ""} {
-		reset()
-		if err := guardFsCmd.ParseFlags([]string{"--approve", value, "--ask-outside"}); err != nil {
-			t.Fatal(err)
-		}
-		if err := guardFsCmd.ValidateFlagGroups(); err == nil {
-			t.Errorf("--approve %q was accepted beside --ask-outside", value)
-		}
-	}
-	reset()
-	if err := guardFsCmd.ParseFlags([]string{"--approve", ""}); err != nil {
-		t.Fatal(err)
-	}
-	if !guardFsCmd.Flags().Changed("approve") {
-		t.Error("an empty --approve reads as no --approve, which would take the older posture")
-	}
-}
-
 // The same check for a document session: its own settings, and the mode in its
 // saved options.
 func TestCheckOpenContained_Document(t *testing.T) {
@@ -433,15 +418,21 @@ func TestCheckOpenContained_Document(t *testing.T) {
 	t.Cleanup(func() { readSavedOptionsFunc = prev })
 	check := func() error { return checkOpenContained(context.Background(), rec, &f.store) }
 
-	opts = []string{"--permission-mode", watch.ReviewPermissionMode}
+	staged := testDocumentLaunch(f.inst, decideTestHandle, "p", "", "/p", f.store, rec.ReadPlaces, launchEnvShape{ReapKey: "k"}).Passthrough
+	opts = staged
 	if err := check(); err != nil {
 		t.Errorf("a document session staged by this niwa was refused: %v", err)
 	}
-	opts = nil
+	opts = withoutMode(staged)
 	if err := check(); err == nil || !strings.Contains(err.Error(), "--permission-mode") {
 		t.Errorf("saved options without the mode: %v, want a refusal naming the flag", err)
 	}
+	// The mode alone was enough before the launch carried the sandbox.
 	opts = []string{"--permission-mode", watch.ReviewPermissionMode}
+	if err := check(); err == nil || !strings.Contains(err.Error(), "--settings") {
+		t.Errorf("saved options without the launch settings: %v, want a refusal naming the flag", err)
+	}
+	opts = staged
 	writeTestFile(t, filepath.Join(f.inst, ".claude", "settings.json"), `{}`)
 	if err := check(); err == nil || !strings.Contains(err.Error(), "settings.json") {
 		t.Errorf("settings without the mode and tool list: %v, want a refusal naming the file", err)

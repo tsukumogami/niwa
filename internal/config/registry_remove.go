@@ -12,7 +12,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/BurntSushi/toml"
+	"github.com/tsukumogami/niwa/internal/tomlread"
 )
 
 // RegistryRemoval is what RemoveRegistryEntriesFrom did.
@@ -53,14 +53,14 @@ func RemoveRegistryEntriesFrom(path string, match func(name string, entry Regist
 	}
 	defer release()
 
-	data, err := os.ReadFile(path)
+	data, err := tomlread.ReadFile(path)
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
 			return RegistryRemoval{}, nil
 		}
 		return RegistryRemoval{}, fmt.Errorf("reading global config: %w", err)
 	}
-	cfg, err := decodeGlobalConfig(data)
+	cfg, err := decodeGlobalConfig(path, data)
 	if err != nil {
 		return RegistryRemoval{}, err
 	}
@@ -76,7 +76,7 @@ func RemoveRegistryEntriesFrom(path string, match func(name string, entry Regist
 	sort.Strings(names)
 
 	var whole map[string]any
-	if _, err := toml.Decode(string(data), &whole); err != nil {
+	if _, err := tomlread.Decode(path, data, &whole); err != nil {
 		return RegistryRemoval{}, fmt.Errorf("parsing global config: %w", err)
 	}
 	want := withoutRegistryEntries(whole, names)
@@ -126,7 +126,7 @@ func withoutRegistryEntries(whole map[string]any, names []string) map[string]any
 // counting as no registry table.
 func sameTOMLData(data []byte, want map[string]any) bool {
 	var got map[string]any
-	if _, err := toml.Decode(string(data), &got); err != nil {
+	if _, err := tomlread.Decode("the edited config", data, &got); err != nil {
 		return false
 	}
 	if reg, ok := got["registry"].(map[string]any); ok && len(reg) == 0 {

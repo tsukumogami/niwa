@@ -22,7 +22,7 @@ func TestApplyReviewSettings_KeepsNiwaWorktreeGuard(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err := ApplyReviewSettings(instance, false); err != nil {
+	if err := ApplyReviewSettings(instance, false, testReadPlaces(instance)); err != nil {
 		t.Fatalf("ApplyReviewSettings: %v", err)
 	}
 

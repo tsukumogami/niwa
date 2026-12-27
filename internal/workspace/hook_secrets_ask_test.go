@@ -3,13 +3,13 @@ package workspace
 import (
 	"context"
 	"errors"
-	"fmt"
 	"maps"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/tsukumogami/niwa/internal/secret"
@@ -83,13 +83,27 @@ func storeProjectValue(t *testing.T, project, key, value string) {
 
 func resolveProjects(t *testing.T, v projectVault, limit time.Duration, body string, names ...string) *HookSecrets {
 	t.Helper()
+	h, _ := resolveProjectsTimed(t, v, limit, body, names...)
+	return h
+}
+
+// resolveProjectsTimed is resolveProjects with the time it took, on a clock of its
+// own that moves only while everything waits for it. A slow disk or a busy machine
+// takes nothing from the limit then, though a short one leaves only milliseconds
+// for the stored value.
+func resolveProjectsTimed(t *testing.T, v projectVault, limit time.Duration, body string, names ...string) (h *HookSecrets, took time.Duration) {
+	t.Helper()
 	reg := vault.NewRegistry()
 	if err := reg.Register(v); err != nil {
 		t.Fatal(err)
 	}
-	return ResolveHookSecrets(context.Background(), HookSecretsRequest{
-		Names: names, Config: parseHookConfig(t, body), Timeout: limit, Registry: reg, SkipCredentialSync: true,
+	req := HookSecretsRequest{Names: names, Config: parseHookConfig(t, body), Timeout: limit, Registry: reg, SkipCredentialSync: true}
+	synctest.Test(t, func(*testing.T) {
+		start := time.Now()
+		h = ResolveHookSecrets(context.Background(), req)
+		took = time.Since(start)
 	})
+	return h, took
 }
 
 const twoProjects = `
@@ -122,75 +136,24 @@ func TestHookSecretsAskTimeFollowsTheLimit(t *testing.T) {
 	}
 }
 
-// A very short limit still reaches the stored value, and still ends.
-//
-// Of 100ms, only 20 are left for reading the stored value, and a machine that
-// stalls can miss them through no fault of niwa's. So a first try that ends
-// without the value is made once more, but only when the machine was measured
-// to stall for 10ms or more during it. Nothing else gets a second try: not a
-// missing value without such a stall, a wrong value, a wrong notice, or a call
-// that outlasts its limit by far.
-//
-// Don't rely on this test for the time held back for stored values: with none
-// held back, a try can still get the value, and the test then passes.
-// TestHookSecretsAskTimeFollowsTheLimit checks that time itself.
+// A very short limit still reaches the stored value, and still ends: the provider
+// is given up when its own time is over, and the stored value is read in what the
+// limit has left.
 func TestResolveHookSecretsServesStoredValuesWithinAShortLimit(t *testing.T) {
 	isolateHookEnv(t)
 	const stored, limit = "fake-stored-short-7b", 100 * time.Millisecond
-	const tries, excusingStall = 2, 10 * time.Millisecond
 	storeProjectValue(t, "slow", "shared-key", stored)
-	var missed []string
-	for range tries {
-		stalled := longestStall()
-		start := time.Now()
-		h := resolveProjects(t, projectVault{"slow": {delay: time.Minute}}, limit, twoProjects, "FROM_SLOW")
-		took := time.Since(start)
-		stall := stalled()
-		if took > 2*time.Second {
-			t.Fatalf("resolution took %s with a limit of %s", took, limit)
-		}
-		got := secretEnvMap(h, []string{"FROM_SLOW"})["FROM_SLOW"]
-		if got == "" {
-			missed = append(missed, fmt.Sprintf("took %s, longest stall %s, missing %v (%s)", took, stall, h.Missing, h.CausesOf(h.Missing)))
-			if stall < excusingStall {
-				break
-			}
-			continue
-		}
-		if got != stored {
-			t.Fatalf("a value of %d bytes was used, not the stored one", len(got))
-		}
-		if len(h.Stale) != 1 || !strings.Contains(h.Stale[0], "using stored values that may be stale for hookproject project slow") ||
-			!strings.Contains(h.Stale[0], "timed out") {
-			t.Errorf("stale notices = %q", h.Stale)
-		}
-		return
+	h, took := resolveProjectsTimed(t, projectVault{"slow": {delay: time.Minute}}, limit, twoProjects, "FROM_SLOW")
+	if want := 80 * time.Millisecond; took != want {
+		t.Errorf("the provider got %s of a limit of %s, want %s", took, limit, want)
 	}
-	t.Errorf("the stored value wasn't used within %s; tries made: %d\n%s", limit, len(missed), strings.Join(missed, "\n"))
-}
-
-// longestStall wakes every millisecond until the returned function is called,
-// which gives the longest time a wake-up came late. Its clock starts when its
-// goroutine first runs, so a wait before that isn't counted, and it sees only
-// late timers: a slow disk or a slow provider doesn't show. Ten milliseconds
-// late is half of the 20 that a limit of 100 ms leaves for the stored value,
-// enough to have cost the try its value on a busy machine.
-func longestStall() func() time.Duration {
-	stop, longest := make(chan struct{}), make(chan time.Duration)
-	go func() {
-		var most time.Duration
-		for last := time.Now(); ; {
-			select {
-			case <-stop:
-				longest <- max(most, time.Since(last)-time.Millisecond)
-				return
-			case <-time.After(time.Millisecond):
-				now := time.Now()
-				most, last = max(most, now.Sub(last)-time.Millisecond), now
-			}
-		}
-	}()
-	return func() time.Duration { close(stop); return <-longest }
+	if got := secretEnvMap(h, []string{"FROM_SLOW"})["FROM_SLOW"]; got != stored {
+		t.Fatalf("the stored value wasn't used: a value of %d bytes, missing %s", len(got), h.Describe(h.Missing))
+	}
+	if len(h.Stale) != 1 || !strings.Contains(h.Stale[0], "using stored values that may be stale for hookproject project slow") ||
+		!strings.Contains(h.Stale[0], "timed out") {
+		t.Errorf("stale notices = %q", h.Stale)
+	}
 }
 
 // A slow provider costs only its own keys, whichever is asked for first: the

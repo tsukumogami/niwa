@@ -1,9 +1,10 @@
 package config
 
 import (
-	"fmt"
 	"path/filepath"
 	"strings"
+
+	"github.com/tsukumogami/niwa/internal/tomlread"
 )
 
 // OutputFormat is the serialization niwa writes a secret-output target in:
@@ -31,7 +32,7 @@ func (f *OutputFormat) UnmarshalText(text []byte) error {
 		*f = OutputFormat(s)
 		return nil
 	default:
-		return fmt.Errorf("invalid env_output format %q (want \"dotenv\", \"json\", or \"shell\")", s)
+		return tomlread.Errorf("invalid env_output format (want \"dotenv\", \"json\", or \"shell\")")
 	}
 }
 
@@ -71,7 +72,7 @@ func (t *OutputTargets) UnmarshalTOML(v interface{}) error {
 		for i, elem := range val {
 			tgt, err := outputTargetFromAny(elem)
 			if err != nil {
-				return fmt.Errorf("env_output[%d]: %w", i, err)
+				return tomlread.Errorf("env_output[%d]: %v", i, err)
 			}
 			out = append(out, tgt)
 		}
@@ -85,7 +86,7 @@ func (t *OutputTargets) UnmarshalTOML(v interface{}) error {
 		*t = OutputTargets{tgt}
 		return nil
 	default:
-		return fmt.Errorf("env_output must be a string, a list of strings/tables, or a table; got %T", v)
+		return tomlread.Errorf("env_output must be a string, a list of strings/tables, or a table; got %T", v)
 	}
 }
 
@@ -98,17 +99,17 @@ func outputTargetFromAny(v interface{}) (OutputTarget, error) {
 	case map[string]interface{}:
 		p, ok := val["path"]
 		if !ok {
-			return OutputTarget{}, fmt.Errorf("target table missing required \"path\" key")
+			return OutputTarget{}, tomlread.Errorf("target table missing required \"path\" key")
 		}
 		ps, ok := p.(string)
 		if !ok {
-			return OutputTarget{}, fmt.Errorf("target \"path\" must be a string, got %T", p)
+			return OutputTarget{}, tomlread.Errorf("target \"path\" must be a string, got %T", p)
 		}
 		tgt := OutputTarget{Path: ps}
 		if f, ok := val["format"]; ok {
 			fs, ok := f.(string)
 			if !ok {
-				return OutputTarget{}, fmt.Errorf("target \"format\" must be a string, got %T", f)
+				return OutputTarget{}, tomlread.Errorf("target \"format\" must be a string, got %T", f)
 			}
 			var of OutputFormat
 			if err := of.UnmarshalText([]byte(fs)); err != nil {
@@ -118,7 +119,7 @@ func outputTargetFromAny(v interface{}) (OutputTarget, error) {
 		}
 		return tgt, nil
 	default:
-		return OutputTarget{}, fmt.Errorf("target must be a string or a table, got %T", v)
+		return OutputTarget{}, tomlread.Errorf("target must be a string or a table, got %T", v)
 	}
 }
 

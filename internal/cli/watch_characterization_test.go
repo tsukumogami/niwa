@@ -3,6 +3,7 @@ package cli
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -44,16 +45,59 @@ const (
 	watchCharCloneURL  = "https://github.com/acme/widget.git"
 	watchCharPRURL     = "https://github.com/acme/widget/pull/7"
 
-	// The settings document the stage launch carries: its reap key and the
-	// wake launch variables (the home shown as <home>), and nothing else,
-	// since the fixture workspace declares no
-	// [session.dispatch_env]. A fresh stage mints its key from the pinned
-	// random source.
-	watchCharStageSettings = `{"env":{"NIWA_REAP_KEY":"abababab-abab-4bab-abab-abababababab","KOTO_WAKE_WATCHER":"niwa","KOTO_WAKE_WATCHER_ON":"<home>/.niwa/wake/on"}}`
-	// A sandboxed stage's document adds the strictAllowlist setting, so a
-	// request to a host off the allowlist is refused rather than asked about.
-	watchCharSandboxedStageSettings = `{"env":{"NIWA_REAP_KEY":"abababab-abab-4bab-abab-abababababab","KOTO_WAKE_WATCHER":"niwa","KOTO_WAKE_WATCHER_ON":"<home>/.niwa/wake/on"},"sandbox":{"network":{"strictAllowlist":true}}}`
+	// The settings file the stage launches with: the switch that turns
+	// attachments off, its reap key and the wake launch variables (the home
+	// shown as <home>), the hooks (shown as <hooks>), the permission mode, the instruction files Claude Code reads,
+	// and nothing else, since the fixture workspace declares no
+	// [session.dispatch_env] and its instance holds no model credential. A
+	// fresh stage mints its key from the pinned random source. The env's
+	// names are in the order applyLaunchEnv writes them.
+	watchCharStageSettings = `{"disableAllHooks":false,"env":{"CLAUDE_CODE_DISABLE_ATTACHMENTS":"1","NIWA_WATCH_WITHHELD":"CLAUDE_CODE_SESSION_ACCESS_TOKEN NIWA_CALLER_KEY","NIWA_REAP_KEY":"abababab-abab-4bab-abab-abababababab","KOTO_WAKE_WATCHER":"niwa","KOTO_WAKE_WATCHER_ON":"<home>/.niwa/wake/on"},"hooks":<hooks>,"permissions":{"defaultMode":"dontAsk"},"pluginConfigs":{"agents-md@builtin":{"options":{"instructionFiles":"claude-md"}}}}`
+	// The launch carries the file's path: assertStageSettings checks it and
+	// what the file holds.
+	watchCharSettingsPath = "<settings file>"
 )
+
+// assertStageSettings requires path to be the settings file of the instance
+// under home, the user's alone, holding watchCharStageSettings and, for a
+// sandboxed stage, the WebFetch deny and the sandbox block the staged settings
+// hold, with strictAllowlist, so a request to a host off the allowlist is refused rather
+// than asked about.
+func assertStageSettings(t *testing.T, path, inst, home string, sandbox bool) {
+	t.Helper()
+	if !strings.HasPrefix(path, home+"/.niwa/w-") || !strings.HasSuffix(path, "/watch-settings/"+filepath.Base(inst)+".json") {
+		t.Errorf("--settings names %q, want the instance's file under the home's .niwa", path)
+	}
+	if info, err := os.Stat(path); err != nil || info.Mode().Perm() != 0o600 {
+		t.Fatalf("the settings file: %v (err %v), want mode 0600", info, err)
+	}
+	doc := watch.ReviewLaunchSettings(inst, nil, recordedPlaces(t, inst))
+	hooks, err := json.Marshal(doc["hooks"])
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := strings.Replace(watchCharStageSettings, "<hooks>", strings.ReplaceAll(string(hooks), home, "<home>"), 1)
+	if sandbox {
+		rules, err := json.Marshal(append([]string{"WebFetch(domain:*)"}, recordedPlaces(t, inst).Keys...))
+		if err != nil {
+			t.Fatal(err)
+		}
+		want = strings.Replace(want, `"defaultMode":"dontAsk"`, `"defaultMode":"dontAsk","deny":`+strings.ReplaceAll(string(rules), home, "<home>"), 1)
+		block := doc["sandbox"]
+		network, _ := block.(map[string]any)["network"].(map[string]any)
+		if network["strictAllowlist"] != true {
+			t.Errorf("the sandbox lacks strictAllowlist: %v", network)
+		}
+		b, err := json.Marshal(block)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want = strings.TrimSuffix(want, "}") + `,"sandbox":` + strings.ReplaceAll(string(b), home, "<home>") + "}"
+	}
+	if got := strings.ReplaceAll(string(settingsText(t, path)), home, "<home>"); got != want {
+		t.Errorf("the settings file holds\n%s\nwant\n%s", got, want)
+	}
+}
 
 var watchCharPR = github.PRRef{Owner: "acme", Repo: "widget", Number: 7, URL: watchCharPRURL}
 
@@ -196,6 +240,9 @@ func setupWatchCharEnv(t *testing.T) (root, home string) {
 	t.Setenv("CODEX_HOME", "")
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, "xdg"))
 	root = setupDispatchWorkspace(t)
+	prev := goBuildDirsFunc
+	goBuildDirsFunc = func(context.Context) []string { return nil }
+	t.Cleanup(func() { goBuildDirsFunc = prev })
 	return root, home
 }
 
@@ -279,14 +326,14 @@ func TestWatchCharacterization_StageReview(t *testing.T) {
 		{
 			name:            "unsandboxed",
 			plan:            reviewPlan{},
-			wantPassthrough: []string{"--permission-mode", "dontAsk", "--name", "watch_acme_widget_7", "--settings", watchCharStageSettings},
+			wantPassthrough: []string{"--permission-mode", "dontAsk", "--name", "watch_acme_widget_7", "--setting-sources", "user", "--settings", watchCharSettingsPath},
 			wantLine:        "niwa watch: staged review for acme/widget#7 (handle watch_acme_widget_7)",
 			wantRecorded:    false,
 		},
 		{
 			name:            "sandboxed_ask",
 			plan:            reviewPlan{sandbox: true},
-			wantPassthrough: []string{"--permission-mode", "dontAsk", "--name", "watch_acme_widget_7", "--strict-mcp-config", "--settings", watchCharSandboxedStageSettings},
+			wantPassthrough: []string{"--permission-mode", "dontAsk", "--name", "watch_acme_widget_7", "--strict-mcp-config", "--setting-sources", "user", "--settings", watchCharSettingsPath},
 			wantLine:        "niwa watch: staged review for acme/widget#7 (handle watch_acme_widget_7) -- out-of-instance writes are hard-denied",
 			wantRecorded:    true,
 		},
@@ -294,7 +341,7 @@ func TestWatchCharacterization_StageReview(t *testing.T) {
 			name:            "sandboxed_deny",
 			plan:            reviewPlan{sandbox: true},
 			unparseable:     true,
-			wantPassthrough: []string{"--permission-mode", "dontAsk", "--name", "watch_acme_widget_7", "--strict-mcp-config", "--settings", watchCharSandboxedStageSettings},
+			wantPassthrough: []string{"--permission-mode", "dontAsk", "--name", "watch_acme_widget_7", "--strict-mcp-config", "--setting-sources", "user", "--settings", watchCharSettingsPath},
 			wantLine:        "niwa watch: staged review for acme/widget#7 (handle watch_acme_widget_7) -- out-of-instance writes are hard-denied",
 			wantRecorded:    false,
 		},
@@ -319,7 +366,12 @@ func TestWatchCharacterization_StageReview(t *testing.T) {
 				t.Fatalf("launches = %d, want 1", len(fakes.launches))
 			}
 			launch := fakes.launches[0]
-			if got := homeAsPlaceholder(launch.Passthrough, home); !reflect.DeepEqual(got, tc.wantPassthrough) {
+			got := slices.Clone(launch.Passthrough)
+			if n := len(got); n > 0 {
+				assertStageSettings(t, got[n-1], fakes.provisioned.path, home, tc.plan.sandbox)
+				got[n-1] = watchCharSettingsPath
+			}
+			if !reflect.DeepEqual(got, tc.wantPassthrough) {
 				t.Errorf("passthrough = %q, want %q", launch.Passthrough, tc.wantPassthrough)
 			}
 			assertSingleNameValue(t, launch.Passthrough, "watch_acme_widget_7")

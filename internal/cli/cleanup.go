@@ -1396,11 +1396,12 @@ func cleanupClaudeRm(ctx context.Context, c sessionlist.Candidate, target string
 	// it. The job directory is vetted again as this session's own, its
 	// directories are made writable by their owner, and claude rm runs once
 	// more, with the worktrees still aside. Nothing changed means nothing to
-	// retry.
+	// retry. A job directory a process uses isn't touched: claude rm never
+	// ran, and it keeps the session.
 	var made int
 	var writableErr error
 	var left *removalpass.JobDirLeftError
-	if rmErr != nil && !errors.As(rmErr, &left) && ctx.Err() == nil {
+	if rmErr != nil && !errors.As(rmErr, &left) && !removal.VetInUse(rmErr) && ctx.Err() == nil {
 		made, writableErr = cleanupOwnerWritable(ctx, c.SessionID, c.ShortID)
 		if writableErr == nil && made > 0 {
 			_, rmErr = removalpass.RemoveClaudeSessionFunc(ctx, c.ShortID)

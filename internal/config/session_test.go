@@ -210,8 +210,8 @@ func TestNoDispatchDeclarationLoadsAsBefore(t *testing.T) {
 }
 
 // TestSessionEnvListRefusals is every single-name load-time refusal, in each
-// list that gets it. Each case must fail to load with an error naming the
-// entry.
+// list that gets it. Each case must fail to load with an error giving the
+// entry's place, without the entry itself.
 func TestSessionEnvListRefusals(t *testing.T) {
 	refused := []struct {
 		name  string
@@ -237,22 +237,25 @@ func TestSessionEnvListRefusals(t *testing.T) {
 		{"not a name", "BAD-NAME"},
 		{"leading digit", "1NAME"},
 	}
-	lists := map[string]string{
-		"passthrough":       "[session.dispatch_env]\npassthrough",
-		"unset":             "[session.dispatch_env]\nunset",
-		"on_reap env":       "[session.on_reap]\nenv",
-		"before_remove env": "[session.before_remove]\nenv",
-		"over env":          "[session.over]\nenv",
+	lists := map[string]struct{ list, place string }{
+		"passthrough":       {"[session.dispatch_env]\npassthrough", "session.dispatch_env.passthrough[0]: "},
+		"unset":             {"[session.dispatch_env]\nunset", "session.dispatch_env.unset[0]: "},
+		"on_reap env":       {"[session.on_reap]\nenv", "session.on_reap.env[0]: "},
+		"before_remove env": {"[session.before_remove]\nenv", "session.before_remove.env[0]: "},
+		"over env":          {"[session.over]\nenv", "session.over.env[0]: "},
 	}
-	for listName, list := range lists {
+	for listName, l := range lists {
 		for _, tc := range refused {
 			t.Run(listName+"/"+tc.name, func(t *testing.T) {
-				_, err := Parse([]byte(sessionConfigWith(fmt.Sprintf("%s = [%q]\n", list, tc.entry))))
+				_, err := Parse([]byte(sessionConfigWith(fmt.Sprintf("%s = [%q]\n", l.list, tc.entry))))
 				if err == nil {
 					t.Fatalf("%q loaded without complaint", tc.entry)
 				}
-				if !strings.Contains(err.Error(), fmt.Sprintf("%q", tc.entry)) {
-					t.Errorf("the error does not name the entry: %v", err)
+				if !strings.Contains(err.Error(), l.place) {
+					t.Errorf("error = %v, want it to give the place %q", err, l.place)
+				}
+				if strings.Contains(err.Error(), fmt.Sprintf("%q", tc.entry)) {
+					t.Errorf("the error repeats the entry: %v", err)
 				}
 			})
 		}
@@ -263,54 +266,54 @@ func TestSessionEnvListRefusals(t *testing.T) {
 // more than one name: duplicates, a name in both dispatch lists, and a name
 // [session.env] already declares.
 func TestSessionEnvListStructuralRefusals(t *testing.T) {
-	cases := map[string]string{
-		"duplicate passthrough": `
+	cases := map[string]struct{ fragment, place string }{
+		"duplicate passthrough": {`
 [session.dispatch_env]
 passthrough = ["SAME_NAME", "SAME_NAME"]
-`,
-		"duplicate unset": `
+`, "session.dispatch_env.passthrough[1]: "},
+		"duplicate unset": {`
 [session.dispatch_env]
 unset = ["SAME_NAME", "SAME_NAME"]
-`,
-		"duplicate on_reap env": `
+`, "session.dispatch_env.unset[1]: "},
+		"duplicate on_reap env": {`
 [session.on_reap]
 env = ["SAME_NAME", "SAME_NAME"]
-`,
-		"passthrough and unset": `
+`, "session.on_reap.env[1]: "},
+		"passthrough and unset": {`
 [session.dispatch_env]
 passthrough = ["SAME_NAME"]
 unset = ["SAME_NAME"]
-`,
-		"also in session.env vars": `
+`, "session.dispatch_env.unset[0]: "},
+		"also in session.env vars": {`
 [session.env.vars]
 SAME_NAME = "x"
 
 [session.dispatch_env]
 passthrough = ["SAME_NAME"]
-`,
-		"also in session.env promote": `
+`, "session.dispatch_env.passthrough[0]: "},
+		"also in session.env promote": {`
 [session.env]
 promote = ["SAME_NAME"]
 
 [session.dispatch_env]
 unset = ["SAME_NAME"]
-`,
-		"on_reap env also in session.env": `
+`, "session.dispatch_env.unset[0]: "},
+		"on_reap env also in session.env": {`
 [session.env]
 promote = ["SAME_NAME"]
 
 [session.on_reap]
 env = ["SAME_NAME"]
-`,
+`, "session.on_reap.env[0]: "},
 	}
-	for name, fragment := range cases {
+	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
-			_, err := Parse([]byte(sessionConfigWith(fragment)))
+			_, err := Parse([]byte(sessionConfigWith(tc.fragment)))
 			if err == nil {
 				t.Fatal("loaded without complaint")
 			}
-			if !strings.Contains(err.Error(), `"SAME_NAME"`) {
-				t.Errorf("the error does not name the entry: %v", err)
+			if !strings.Contains(err.Error(), tc.place) || strings.Contains(err.Error(), "SAME_NAME") {
+				t.Errorf("error = %v, want it to give the place %q without the entry", err, tc.place)
 			}
 		})
 	}
@@ -329,7 +332,7 @@ env = ["SHARED_NAME"]
 
 // TestBeforeRemoveEnvRefusesSessionsEnded: niwa's removal rule alone sets
 // NIWA_REMOVE_SESSIONS_ENDED, so a configuration that lists it for the
-// before_remove command fails to load, naming the field and the name.
+// before_remove command fails to load, giving the entry's place and the reason.
 func TestBeforeRemoveEnvRefusesSessionsEnded(t *testing.T) {
 	_, err := Parse([]byte(sessionConfigWith(`
 [session.before_remove]
@@ -339,9 +342,27 @@ env = ["OTHER_NAME", "NIWA_REMOVE_SESSIONS_ENDED"]
 	if err == nil {
 		t.Fatal("a before_remove env listing NIWA_REMOVE_SESSIONS_ENDED loaded without complaint")
 	}
-	for _, want := range []string{"session.before_remove.env", `"NIWA_REMOVE_SESSIONS_ENDED"`} {
+	for _, want := range []string{"session.before_remove.env[1]: ", "names starting NIWA_ are reserved"} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("the error %q does not name %s", err, want)
+		}
+	}
+}
+
+// TestRemovalCommandsEnvRefusesVersion: a command reads a missing NIWA_VERSION
+// as a niwa too old to set it, which holds only while no configuration can pass
+// the name on from niwa's own environment.
+func TestRemovalCommandsEnvRefusesVersion(t *testing.T) {
+	for _, table := range []string{"session.before_remove", "session.over"} {
+		_, err := Parse([]byte(sessionConfigWith("[" + table + "]\ncommand = \"true\"\nenv = [\"NIWA_VERSION\"]\n")))
+		if err == nil {
+			t.Errorf("[%s] env listing NIWA_VERSION loaded without complaint", table)
+			continue
+		}
+		for _, want := range []string{table + ".env[0]: ", "names starting NIWA_ are reserved"} {
+			if !strings.Contains(err.Error(), want) {
+				t.Errorf("the error %q does not name %s", err, want)
+			}
 		}
 	}
 }
@@ -752,7 +773,8 @@ func TestDispatchProfileSingleDropLoads(t *testing.T) {
 
 // TestProfileEnvNamesRefusedInDispatchEnv: a name a dispatch profile owns
 // can't be declared in [session.dispatch_env], in either list and in any
-// letter case, and the refusal names the entry and says a profile owns it.
+// letter case, and the refusal gives the entry's place and says a profile owns
+// the name.
 func TestProfileEnvNamesRefusedInDispatchEnv(t *testing.T) {
 	if want := []string{"CLAUDE_CODE_AUTO_COMPACT_WINDOW", "ENABLE_CLAUDEAI_MCP_SERVERS"}; !slices.Equal(ProfileEnvNames, want) {
 		t.Fatalf("ProfileEnvNames = %v, want %v", ProfileEnvNames, want)
@@ -764,7 +786,7 @@ func TestProfileEnvNamesRefusedInDispatchEnv(t *testing.T) {
 				if err == nil {
 					t.Fatal("loaded without complaint")
 				}
-				for _, m := range []string{fmt.Sprintf("%q", entry), "session.dispatch_env." + list, "dispatch profile owns"} {
+				for _, m := range []string{"session.dispatch_env." + list + "[0]: ", "a dispatch profile owns ENABLE_CLAUDEAI_MCP_SERVERS"} {
 					if !strings.Contains(err.Error(), m) {
 						t.Errorf("the error does not say %s: %v", m, err)
 					}
@@ -793,8 +815,8 @@ func TestDispatchProfileMarkerRefusedInDispatchEnv(t *testing.T) {
 			if err == nil {
 				t.Fatal("loaded without complaint")
 			}
-			if !strings.Contains(err.Error(), "NIWA_DISPATCH_PROFILE") {
-				t.Errorf("the error does not name the entry: %v", err)
+			if want := "session.dispatch_env." + list + "[0]: names starting NIWA_ are reserved"; !strings.Contains(err.Error(), want) {
+				t.Errorf("error = %v, want it to contain %q", err, want)
 			}
 		})
 	}
@@ -817,8 +839,8 @@ func TestDispatchModeRefusedInDispatchEnv(t *testing.T) {
 			if err == nil {
 				t.Fatal("loaded without complaint")
 			}
-			if !strings.Contains(err.Error(), "NIWA_DISPATCH_MODE") {
-				t.Errorf("the error does not name the entry: %v", err)
+			if want := "session.dispatch_env." + list + "[0]: names starting NIWA_ are reserved"; !strings.Contains(err.Error(), want) {
+				t.Errorf("error = %v, want it to contain %q", err, want)
 			}
 		})
 	}

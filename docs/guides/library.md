@@ -426,7 +426,7 @@ gives for the same refusal, or one only the library has:
 |--------|------|
 | `workspace-unknown` | `Workspace` isn't registered, or isn't an absolute path; for `ReadLaunchRecords`, no workspace is at the path |
 | `global-config-unreadable` | the registry file can't be read |
-| `global-config-invalid` | the registry file doesn't parse |
+| `global-config-invalid` | the registry file doesn't parse, or it is past niwa's limits on size and nesting |
 | `not-instance-root` | the path isn't the absolute path of an instance's root |
 | `session-id-invalid` | the session id isn't a lowercase UUID |
 | `holder-name-invalid` | `LockInstance` doesn't take the holder's name |
@@ -443,11 +443,20 @@ a control character, invalid UTF-8 or a character that changes the direction of
 text is left out, as the command leaves it out.
 
 The library never writes to your program's standard output or standard error.
-It never ends the process either, with one known exception: a configuration file
-nested too deeply for niwa's TOML parser ends it, and your program can't recover
-from that ([niwa#1790](https://github.com/tsukumogami/niwa/issues/1790)). If
-your program has to survive any file it finds, make the calls in a process of
-their own. A warning `niwa sessions` or `niwa reap --verdict-only` prints to
+It never ends the process itself either, but reading a configuration file can
+take a lot of memory, as the next paragraph says.
+
+niwa, its commands and this library alike, reads a TOML file of at most 16 MiB,
+nested at most 64 levels deep, where each open array and each part of a table or
+key name is a level. Its table and key names can come to at most 64 MiB, written
+out in full (`table.key`) once for each part of a name and each array and inline
+table. niwa's parser never sees a file past one of these limits, and the error
+for such a file names it and says which limit it is past. No setting changes
+them. A file within the limits can still take up to about 2 GiB of memory to
+read, the most measured. If your program can't spare that, make the calls in a
+process of their own.
+
+A warning `niwa sessions` or `niwa reap --verdict-only` prints to
 standard error comes back in the `Warnings` of the `SessionList` or the `Verdict`.
 The other answers have no such field. Error messages, warnings and names other
 than an instance's have credentials and terminal escapes removed and are cut to a

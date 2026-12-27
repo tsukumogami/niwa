@@ -605,6 +605,9 @@ type discarder struct {
 	// recorded is the part of letGo already in a removal record, written
 	// before the review's session was removed.
 	recorded []release.LetGo
+	// sessionEnded is whether discard itself ended the session of the review
+	// discardWhy is on. One Claude Code merely didn't list doesn't count.
+	sessionEnded bool
 	// leftJobDirs is the job directories discardWhy left alone for the review
 	// it is on (noteLeftJobDirs).
 	leftJobDirs []string
@@ -652,7 +655,7 @@ var deleteStagedRecordFunc = watch.DeleteStagedRecord
 // couldn't finish.
 func (d *discarder) discardWhy(row discardRow) removalpass.KeepWhy {
 	rec := row.rec
-	d.step, d.edited, d.leftJobDirs, d.letGo, d.recorded = clidoc.DiscardStepChecks, row.edited, nil, nil, nil
+	d.step, d.edited, d.leftJobDirs, d.letGo, d.recorded, d.sessionEnded = clidoc.DiscardStepChecks, row.edited, nil, nil, nil, false
 	// An earlier discard, or another command, may have removed the instance.
 	// Nothing in it is left to lock or judge then.
 	present := true
@@ -816,6 +819,10 @@ func (d *discarder) discardWhy(row discardRow) removalpass.KeepWhy {
 		draft := discardedDraft(rec)
 		testhook.RemovalBeforeDelete(rec.InstancePath)
 		if err := destroyInstanceFunc(rec.InstancePath); err != nil {
+			// The rule has just found no process left in the instance.
+			if d.sessionEnded {
+				removeLaunchSettings(rec.InstancePath)
+			}
 			// An instance that is already gone is what the destroy was for,
 			// whatever the destroy says about it.
 			if _, statErr := os.Lstat(rec.InstancePath); !errors.Is(statErr, fs.ErrNotExist) {
@@ -1034,6 +1041,7 @@ func (d *discarder) removeSession(rec watch.StagedRecord) removalpass.KeepWhy {
 			return discardOpenElsewhere("; niwa had already stopped the session's background job, and the session is still open in the other program")
 		}
 		if stopped == waitGone {
+			d.sessionEnded = true
 			return removalpass.KeepWhy{}
 		}
 		if why := d.keptBeforeRemoval(rec); why.Reason != "" {
@@ -1050,6 +1058,7 @@ func (d *discarder) removeSession(rec watch.StagedRecord) removalpass.KeepWhy {
 	d.recorded = d.letGo
 	out, err := removalpass.RemoveClaudeSessionFunc(removalpass.WithRemovalSession(d.ctx, rec.SessionID), rec.ShortID)
 	if err == nil {
+		d.sessionEnded = true
 		return removalpass.KeepWhy{}
 	}
 	d.noteLeftStopped(rec)

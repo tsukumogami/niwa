@@ -180,7 +180,7 @@ func TestReviewFollowup_ContainmentHoldsAfter(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if err := watch.CheckReviewSavedOptions(opts, sandbox); err != nil {
+			if err := watch.CheckReviewSavedOptions(opts, f.inst, sandbox, rec.ReadPlaces); err != nil {
 				t.Errorf("the saved options fail the review's check after a follow-up: %v", err)
 			}
 			if d, err := watch.LaunchOptionsDigest(opts); err != nil || d != rec.LaunchOptionsDigest {
@@ -570,7 +570,7 @@ func TestLookupRetaskReviewAmbiguousExitsOne(t *testing.T) {
 // saved, and none for options that fail the review's check or a capture miss.
 func TestStagedLaunchOptionsDigest(t *testing.T) {
 	for _, sandbox := range []bool{false, true} {
-		newFollowupFixture(t, sandbox, nil)
+		f := newFollowupFixture(t, sandbox, nil)
 		opts, err := readSavedOptionsFunc(defaultJobsDir(), watchCharSessionID)
 		if err != nil {
 			t.Fatal(err)
@@ -579,18 +579,17 @@ func TestStagedLaunchOptionsDigest(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if got := stagedLaunchOptionsDigest(watchCharSessionID, sandbox); got != want {
+		if got := stagedLaunchOptionsDigest(watchCharSessionID, f.inst, sandbox, testPlaces(f.inst, sandbox)); got != want {
 			t.Errorf("sandbox=%v: staged digest = %q, want %q", sandbox, got, want)
 		}
-		if got := stagedLaunchOptionsDigest("", sandbox); got != "" {
+		if got := stagedLaunchOptionsDigest("", f.inst, sandbox, testReadPlaces(f.inst)); got != "" {
 			t.Errorf("a capture miss recorded digest %q", got)
 		}
 	}
 	f := newFollowupFixture(t, false, func(_ *watchContinueFixture, s *watchContinueSetup) {
 		s.Session.Respawn = []string{"--permission-mode", "bypassPermissions"}
 	})
-	_ = f
-	if got := stagedLaunchOptionsDigest(watchCharSessionID, false); got != "" {
+	if got := stagedLaunchOptionsDigest(watchCharSessionID, f.inst, false, testPlaces(f.inst, false)); got != "" {
 		t.Errorf("options that fail the review's check recorded digest %q", got)
 	}
 }
@@ -607,7 +606,7 @@ func TestBackfillLaunchOptionsDigest(t *testing.T) {
 			t.Fatal("the fixture recorded a digest")
 		}
 		got := backfillLaunchOptionsDigest(f.root, defaultJobsDir(), rec, false)
-		want := stagedLaunchOptionsDigest(watchCharSessionID, false)
+		want := stagedLaunchOptionsDigest(watchCharSessionID, f.inst, false, rec.ReadPlaces)
 		if want == "" || got.LaunchOptionsDigest != want {
 			t.Fatalf("backfilled digest = %q, want %q", got.LaunchOptionsDigest, want)
 		}

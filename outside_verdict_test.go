@@ -14,8 +14,12 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
+	"time"
 
+	"github.com/tsukumogami/niwa/internal/filelock"
+	"github.com/tsukumogami/niwa/internal/hostdir"
 	"github.com/tsukumogami/niwa/internal/modserve"
 	"github.com/tsukumogami/niwa/internal/testhook"
 	"github.com/tsukumogami/niwa/internal/testutil/fixturews"
@@ -339,6 +343,41 @@ func TestOutsideProgramHoldsAnInstance(t *testing.T) {
 	}
 	if _, err := os.Stat(s.Dir); !os.IsNotExist(err) {
 		t.Errorf("niwa destroy left the instance: %v", err)
+	}
+}
+
+// The watcher a real niwa resume starts is gone once the fixture is: the test
+// keeps the watcher's lock file open, and the lock is free afterwards.
+func TestTheWatcherAResumeStartsEndsWithTheFixture(t *testing.T) {
+	var lock *os.File
+	t.Run("the resume", func(t *testing.T) {
+		p := judged(t)
+		s := p.w.AddWorker(t)
+		_, release := p.w.StayOnLaunch(t, s)
+		release() // so the launch ends at once
+		r := run(t, p.w.Root, niwaEnv(p.w), p.niwa, "resume", s.ID)
+		if r.exit != 0 {
+			t.Fatalf("niwa resume gave %+v", r)
+		}
+		path := hostdir.ObserverLockPath(p.w.Home)
+		for range 600 {
+			held, _, err := filelock.ProbeFileLock(path)
+			must(t, err)
+			if held {
+				lock, err = os.Open(path)
+				must(t, err)
+				return
+			}
+			time.Sleep(50 * time.Millisecond)
+		}
+		t.Fatalf("niwa resume started no session watcher: %+v", r)
+	})
+	if lock == nil {
+		return
+	}
+	defer lock.Close()
+	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		t.Errorf("the watcher outlived the fixture: %v", err)
 	}
 }
 

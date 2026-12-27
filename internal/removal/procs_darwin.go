@@ -40,13 +40,18 @@ var processStartTime = func(pid int) (time.Time, error) {
 	return time.Unix(sec, nsec), nil
 }
 
+// errNoLsof says there is no lsof and where it was looked for.
+func errNoLsof() error {
+	return fmt.Errorf("no lsof on the filtered PATH or in %s (%w)", systemLsofDir, exec.ErrNotFound)
+}
+
 // readProcesses runs lsof once over every process it can see, then reads
 // each one's start time. lsof starts by its absolute path with nothing in its
 // environment but the filtered PATH and LANG, from /, in its own process
 // group so the context's end kills it and anything it started.
 func (e *Env) readProcesses(ctx context.Context) ([]Process, error) {
 	if e == nil || e.Lsof == "" {
-		return nil, fmt.Errorf("no lsof on the filtered PATH (%w)", exec.ErrNotFound)
+		return nil, errNoLsof()
 	}
 	cmd := exec.CommandContext(ctx, e.Lsof, "-n", "-P", "-w", "-F", "0pRn")
 	cmd.Env = []string{"PATH=" + e.PATH, "LANG=C"}

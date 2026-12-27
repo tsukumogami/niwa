@@ -268,8 +268,7 @@ the word niwa's commands use for an error with none of its own. A
 record the command skips and reports, the library skips and reports; it fails
 the whole call only where the command fails. A workspace with no sessions
 gives an empty listing and no error. No library call panics on a file's
-contents, with one known exception: a configuration file nested too deeply for
-niwa's TOML parser ends the process (tsukumogami/niwa#1790).
+contents, however large or deeply nested the file is.
 
 **R10. Reads write nothing.** Listing sessions, reading launch records and
 reading a session's authority create, change and remove no file in the

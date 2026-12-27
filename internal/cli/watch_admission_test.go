@@ -24,7 +24,7 @@ type watchAdmissionEnv struct {
 
 // newWatchAdmissionEnv builds a workspace watching the acme org with one
 // stageable PR (acme/widget#7) and a machine config holding globalBody after
-// watch_sandbox = "off".
+// watch_sandbox = "required".
 func newWatchAdmissionEnv(t *testing.T, globalBody string) *watchAdmissionEnv {
 	t.Helper()
 	e := &watchAdmissionEnv{}
@@ -62,7 +62,7 @@ func newWatchAdmissionEnv(t *testing.T, globalBody string) *watchAdmissionEnv {
 func (e *watchAdmissionEnv) setMachineConfig(t *testing.T, body string) {
 	t.Helper()
 	writeTestFile(t, filepath.Join(os.Getenv("XDG_CONFIG_HOME"), "niwa", "config.toml"),
-		"[global]\nwatch_sandbox = \"off\"\n"+body)
+		"[global]\nwatch_sandbox = \"required\"\n"+body)
 }
 
 func (e *watchAdmissionEnv) pass() (string, string, error) {
@@ -73,7 +73,7 @@ func (e *watchAdmissionEnv) pass() (string, string, error) {
 
 const (
 	watchAdmissionDeferLine = "niwa watch: deferred PR #7: disk 10.0 GiB available, floor 1000000 GiB"
-	watchAdmissionStaged    = "niwa watch: staged review for acme/widget#7 (handle watch_acme_widget_7)"
+	watchAdmissionStaged    = "niwa watch: staged review for acme/widget#7 (handle watch_acme_widget_7) -- out-of-instance writes are hard-denied"
 )
 
 // assertUnrecorded requires the PR to be in neither the handled set nor the
@@ -239,7 +239,7 @@ func TestRunWatchOnce_ANegativeMachineFloorFailsThePassBeforeStaging(t *testing.
 // A review watch is already continuing is never checked: under a floor the
 // reading is far below, the wake still goes out and no defer line prints.
 func TestRunWatchOnce_AContinuingReviewIsNeverChecked(t *testing.T) {
-	p := newWatchPassFixture(t, true, nil)
+	p := newWatchPassFixture(t, nil)
 	writeTestFile(t, filepath.Join(os.Getenv("XDG_CONFIG_HOME"), "niwa", "config.toml"),
 		"[global]\nwatch_sandbox = \"required\"\n\n[global.admission]\ndisk_floor_gib = 1000000\n")
 	stubFree(t, 10<<30, nil)

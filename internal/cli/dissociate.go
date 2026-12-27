@@ -31,19 +31,18 @@ covered too.
 If no instance name is given, the current directory is used to discover the
 enclosing instance.
 
-Dissociate refuses, with nothing changed, while another niwa command holds the
-instance's lock, and when free space on the instance's volume is below the
-mirror pack sizes of the instance's repos. Every clone is copied before any
-alternates file is removed, and a clone's file is removed only once git fsck
-passes without it, so a failure part way leaves every clone still borrowing
-and readable. A clone that doesn't borrow is left alone, and one whose
-alternates file names anything outside the workspace's mirrors is reported and
-left as it is. Running it again is safe: an instance with nothing left to
-change prints "nothing to change".
+Dissociate refuses, with nothing changed, while another command or program
+holds the instance's lock, and when free space on the instance's volume is
+below the mirror pack sizes of the instance's repos. Every clone is copied
+before any alternates file is removed, and a clone's file is removed only once
+git fsck passes without it, so a failure part way leaves every clone still
+borrowing and readable. A clone that doesn't borrow is left alone, and one
+whose alternates file names anything outside the workspace's mirrors is
+reported and left as it is. Running it again is safe: an instance with nothing
+left to change prints "nothing to change".
 
-Run it on an idle instance before copying or archiving it. The instance lock
-covers niwa commands only, so a git command run in the instance meanwhile is
-not blocked.`,
+Run it on an idle instance before copying or archiving it. Git doesn't take the
+instance lock, so a git command run in the instance meanwhile is not blocked.`,
 	Args: cobra.MaximumNArgs(1),
 	RunE: runDissociate,
 }

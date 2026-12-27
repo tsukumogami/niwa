@@ -329,7 +329,7 @@ func runInstanceHookStart(cmd *cobra.Command, payload instanceHookPayload, jobsD
 	if err != nil {
 		return writeHookMirrorNotices(cmd, workspaceRoot, sessionStartLockNotice(err))
 	}
-	mapping, mapErr = workspace.ReadSessionMapping(workspaceRoot, payload.SessionID)
+	mapping, mapErr = workspace.ReadSessionMappingLockedOrNone(workspaceRoot, payload.SessionID)
 	releaseStore()
 
 	// An earlier start of this session already gave it an instance, and the
@@ -582,9 +582,10 @@ func notReadyMappingNotice(m workspace.SessionMapping, st *workspace.InstanceSta
 type freeFolderOnlyKey struct{}
 
 // withFreeFolderOnly makes realProvisionInstance refuse, with an
-// occupiedFolderError, a name something already stands at. Only the
-// SessionStart hook asks for it: its name is the same at every start of the
-// session, so a folder there may hold the session's work.
+// occupiedFolderError, a name something already stands at. The SessionStart
+// hook asks for it because its name is the same at every start of the session,
+// so a folder there may hold the session's work. niwa dispatch asks for it
+// because its instance is always a new one.
 func withFreeFolderOnly(ctx context.Context) context.Context {
 	return context.WithValue(ctx, freeFolderOnlyKey{}, true)
 }

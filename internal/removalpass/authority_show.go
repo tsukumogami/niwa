@@ -5,5 +5,5 @@ import (
 )
 
 var (
-	AuthorityReadSessionMapping = workspace.ReadSessionMapping
+	AuthorityReadSessionMapping = workspace.ReadSessionMappingOrNone
 )

@@ -392,6 +392,9 @@ func (d *decideRun) run() (*watch.DocumentDecision, error) {
 		return nil, fmt.Errorf("niwa watch decide: the decision %s is recorded, but the staged record couldn't be marked (%v); run niwa watch decide %s again to finish", dec.DecisionID, err, d.handle)
 	}
 	d.pinAndSeal(dec.Raiser)
+	// This run stopped the session, so its settings file goes now. A run that
+	// only finishes an earlier one (finish) stops nothing and leaves the file.
+	removeLaunchSettings(d.rec.InstancePath)
 	d.report(dec)
 	return dec, nil
 }
@@ -1079,16 +1082,16 @@ func (d *decideRun) tamperCheck() error {
 	}
 	// The settings are the ones niwa staged, so the path recorded with them is
 	// the one their hooks name niwa by. That niwa may be gone: decide runs no
-	// hook. When they still don't verify, this shell's KOTO_HOME differs or an
-	// older niwa staged them, and nobody tampered with anything.
+	// hook. When they still don't verify, an older niwa staged them, and nobody
+	// tampered with anything.
 	if d.rec.GuardPath != "" {
 		watch.RenameGuardPath(merged, d.rec.GuardPath)
 	}
-	if err := watch.VerifyDocumentSettings(merged, inst, d.store); err != nil {
-		if staged := watch.StagedKotoHome(merged, inst, d.store); staged != "" {
-			return refuseDecide(decideFailed, "%s", otherKotoHomeAdvice(staged, d.store.KotoHome, "decide"))
-		}
-		return refuseDecide(decideStagedEarlier, "an older niwa staged this session, and its settings aren't the ones this niwa requires. %s", discardDocumentAdvice(d.rec))
+	if err := watch.VerifyDocumentSettings(merged, inst, d.store, d.rec.ReadPlaces); err != nil {
+		return refuseDecide(decideStagedEarlier, "%s", stagedEarlierText(d.rec))
+	}
+	if staged := d.rec.ReadPlaces.OtherKotoHome(d.store); staged != "" {
+		return refuseDecide(decideFailed, "%s", otherKotoHomeAdvice(staged, d.store.KotoHome, "decide"))
 	}
 	if err := watch.CheckStoreTree(d.store.Live); err != nil {
 		return copyRefusal(err, "checking live/")

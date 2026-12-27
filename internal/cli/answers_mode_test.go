@@ -130,7 +130,7 @@ func TestActModeRefusesWhenTheCommandCantAnswer(t *testing.T) {
 	cmd := f.script(t, "mode.sh", "cat >/dev/null\nexit 1\n")
 	f.writeConfig(t, modeFinalSay(cmd))
 	m := observe.Marker{SessionID: answerTestSession, DispatchID: "d-answer-test", WorkspaceRoot: f.root, Instance: f.inst}
-	_, err := actMode(newActAnswerGate(f.home, false), m, observe.UnstickRequest{Class: f.class, CallID: answerTestCall}, f.now)
+	_, err := actMode(newActAnswerGate(f.home, false), m, observe.UnstickRequest{Class: f.class, CallID: answerTestCall}, f.now())
 	var hr *retaskHookRefusal
 	if !errors.As(err, &hr) || hr.Reason != string(observe.WhyAnswerFailed) || !hr.Answer || hr.Question != observe.QuestionMode || hr.Command != cmd {
 		t.Fatalf("refusal %+v (%v)", hr, err)
@@ -138,7 +138,7 @@ func TestActModeRefusesWhenTheCommandCantAnswer(t *testing.T) {
 
 	// No mode command: nothing is asked and nothing refuses.
 	f.writeConfig(t, "")
-	if a, err := actMode(newActAnswerGate(f.home, false), m, observe.UnstickRequest{Class: f.class}, f.now); err != nil || a.Configured {
+	if a, err := actMode(newActAnswerGate(f.home, false), m, observe.UnstickRequest{Class: f.class}, f.now()); err != nil || a.Configured {
 		t.Fatalf("no command: %+v, %v", a, err)
 	}
 }
@@ -425,7 +425,7 @@ func TestModeAnswerFinalSayWaitCountsFromAutoSince(t *testing.T) {
 
 	// The dialog has stood past the wait, but the lease lapsed 5 minutes
 	// ago.
-	lapsed := f.now.Add(-5 * time.Minute)
+	lapsed := f.now().Add(-5 * time.Minute)
 	f.setExtra(t, "mode", `,"since":"`+lapsed.Format(time.RFC3339)+`","basis":"lease-lapsed"`)
 	// The line names the command that made the session auto, though the
 	// row it stopped at is a later one.
@@ -436,20 +436,20 @@ func TestModeAnswerFinalSayWaitCountsFromAutoSince(t *testing.T) {
 
 	// A since in the future reads as now.
 	f.setExtra(t, "mode", `,"since":"2030-01-01T00:00:00Z"`)
-	passAt := f.now
+	passAt := f.now()
 	wantLine(t, f.pass(t), map[string]any{"decision": "leave", "reason": "too-soon"})
 	if st := f.state(t); !st.AutoSince.Equal(passAt) {
 		t.Errorf("auto_since %v, want the pass's now %v", st.AutoSince, passAt)
 	}
 
 	// Long enough ago: the wait counts from the dialog again.
-	f.setExtra(t, "mode", `,"since":"`+f.now.Add(-time.Hour).Format(time.RFC3339)+`"`)
+	f.setExtra(t, "mode", `,"since":"`+f.now().Add(-time.Hour).Format(time.RFC3339)+`"`)
 	wantLine(t, f.pass(t), map[string]any{"decision": "would-act", "reason": "nobody-there", "question": "mode", "command": cmd})
 
 	// own-record: niwa's own record decides, and its time counts.
 	f.setWord(t, "mode", "own-record")
 	f.setExtra(t, "mode", "")
-	ownModeFacts(t, clidoc.ModeFact{Value: observe.ModeAuto, SetBy: clidoc.ModeSetByPerson, SetAt: f.now.Add(-3 * time.Minute).Format(time.RFC3339)})
+	ownModeFacts(t, clidoc.ModeFact{Value: observe.ModeAuto, SetBy: clidoc.ModeSetByPerson, SetAt: f.now().Add(-3 * time.Minute).Format(time.RFC3339)})
 	wantLine(t, f.pass(t), map[string]any{"decision": "leave", "reason": "too-soon", "mode_source": "niwa"})
 
 	// Without final_say nothing moves the wait.
@@ -466,17 +466,17 @@ func TestActModeRefusesWhenTheModeTurnedAutoLater(t *testing.T) {
 	cmd := f.script(t, "word.sh", wordScript)
 	f.writeConfig(t, modeFinalSay(cmd))
 	f.setWord(t, "mode", "auto")
-	decided := f.now.Add(-time.Hour)
+	decided := f.now().Add(-time.Hour)
 	f.setAutoSince(t, decided)
 	m := observe.Marker{SessionID: answerTestSession, DispatchID: "d-answer-test", WorkspaceRoot: f.root, Instance: f.inst}
 
 	f.setExtra(t, "mode", `,"since":"`+decided.Format(time.RFC3339)+`"`)
-	if _, err := actMode(newActAnswerGate(f.home, false), m, observe.UnstickRequest{Class: f.class, CallID: answerTestCall}, f.now); err != nil {
+	if _, err := actMode(newActAnswerGate(f.home, false), m, observe.UnstickRequest{Class: f.class, CallID: answerTestCall}, f.now()); err != nil {
 		t.Fatalf("the same since refused: %v", err)
 	}
 
-	f.setExtra(t, "mode", `,"since":"`+f.now.Add(-time.Minute).Format(time.RFC3339)+`"`)
-	_, err := actMode(newActAnswerGate(f.home, false), m, observe.UnstickRequest{Class: f.class, CallID: answerTestCall}, f.now)
+	f.setExtra(t, "mode", `,"since":"`+f.now().Add(-time.Minute).Format(time.RFC3339)+`"`)
+	_, err := actMode(newActAnswerGate(f.home, false), m, observe.UnstickRequest{Class: f.class, CallID: answerTestCall}, f.now())
 	var hr *retaskHookRefusal
 	if !errors.As(err, &hr) || hr.Reason != string(observe.WhyModeChanged) || hr.Question != observe.QuestionMode || hr.Command != cmd {
 		t.Fatalf("refusal %+v (%v)", hr, err)

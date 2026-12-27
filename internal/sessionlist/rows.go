@@ -56,7 +56,7 @@ type Row struct {
 // read, or ctx's when it ends.
 func ListWorkspaceSessions(ctx context.Context, root string, now time.Time, warn *GraceWarning) ([]Row, error) {
 	answers := NewModeAnswers(enginebase.HomeDir(), WorkspaceModeCommand(root))
-	mappings, err := workspace.ListSessionMappings(root)
+	mappings, err := workspace.ListSessionMappingsOrNone(root)
 	if err != nil {
 		return nil, err
 	}

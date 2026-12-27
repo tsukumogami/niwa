@@ -150,7 +150,9 @@ var notRunByTheLibrary = func() map[string]string {
 		"internal/workspace/materialize.go stderr: os.Stderr (2)":                           fallback,
 		"internal/workspace/materialize.go warnPromoteUnsupplied: os.Stderr":                fallback,
 		"internal/workspace/materialize.go var: NIWA_BIN":                                   "the name apply writes niwa's path under in a settings document; it isn't read",
-		"internal/watch/containment.go reviewSettingsEnvKept: NiwaBinEnv":                   "the name a review's settings may keep; only niwa's commands that stage or wake a review run this, which the library doesn't call",
+		"internal/watch/containment.go settingsEnvNames: NiwaBinEnv":                        "the name a review's settings may keep; only niwa's commands that stage, open, wake or decide a review or a document run this, which the library doesn't call",
+		"internal/workspace/destroy.go removeInstanceReleases: os.Stderr":                   "the writer when a caller gives no reporter; only niwa's commands that remove an instance run this, which the library doesn't call",
+		"internal/workspace/destroy_workspace.go DestroyWorkspace: os.Stderr":               "the writer when a caller gives no output; only niwa's command that removes a workspace runs this, which the library doesn't call",
 		"internal/workspace/materialize.go buildSettingsDoc: niwaBinEnv":                    "written, not read, by " + apply,
 		"internal/workspace/materialize.go var: niwaBinEnv":                                 "the constant that holds the name",
 		"internal/workspace/materialize.go var: niwaBinEnv (2)":                             "the value of the exported constant",
@@ -349,7 +351,7 @@ var sharedParts = map[string]parts{
 			GlobalConfigPathUnder GuardLiveness HeldWhy InstanceHasLiveJob InstancePasteCommand InstanceSessions
 			IsDispatchInstanceName JobDirFor JobPaths JobsRoot JobsRootReason JudgedWorktreePaths JudgeJobDir KeptCheckLine
 			JobDirLeftWait JobDirLeftError.Error JobDirKeptError.Error JobDirKeptError.Unwrap JobDirFinisher.Find
-			JobDirFinisher.Finish JobDirFinisher.LeftSessions JobDirFinisher.Remove JobDirFinisher.RemoveSession
+			JobDirFinisher.CheckProcesses JobDirFinisher.Finish JobDirFinisher.LeftSessions JobDirFinisher.Remove JobDirFinisher.RemoveSession
 			KeptDiskFloor KeptRestoreWindow KeptUnitLines KeptWord KillConfiguredCommand KotoWaitFact LabelJobChecks
 			LastActivity LastLine LetGoNotIn ListClaudeSessionsFunc ListedRemovals ListJobsRoot ListProcessesFunc
 			LoadReviewHeads LookupStopText MappedSessionRow MappingNamesInstance MappingsByInstance MarkRemovingFunc
@@ -400,7 +402,7 @@ var sharedParts = map[string]parts{
 			ErrDraftUnreadable ErrInstanceDir FirstNonEmpty HasReviewNeedFields Hold Identity JobEntryGone JobStateOwnerUID
 			JoinCandidates LastPersonTurn LaunchModeFact List ListWorkspaceSessions LivenessEnv LoadWorkspaceConfig
 			ModeAnswered ModeAnswers.For ModeFact NewCandidate NewModeAnswers OpenDraftWalk OpenInstanceFile OpenReviewDraft
-			OpenReviewDraftFile ProbeConfigFile ProbeWorkspaceRoot ReadHoldFunc ReadJobStateFileChecked ReadReviewDraft ReapIdleGrace
+			OpenReviewDraftFile ProbeConfigFile ProbeWorkspaceRoot ReadHoldFunc ReadJobStateFileChecked ReadReviewDraft ReadStagedReviewRecords ReapIdleGrace
 			ReapIdleGraceFloor ResolveActivity ReviewAnswerNoteText ReviewDraftReader ReviewNeedNoteText ReviewSessionRow
 			ScanPersonTurn ScanSessionTranscript StagedReviewRecords StagedSessionRecords State StateModeFact TranscriptPath TranscriptPathFor
 			WakeFact WorkspaceConfigPath WorkspaceModeCommand`,

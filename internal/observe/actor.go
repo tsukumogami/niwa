@@ -383,10 +383,13 @@ func (w *Watcher) stopStanding(m Marker, now time.Time) DecisionReason {
 // the runner continued under another id is kept and not sent. Else the
 // decision table runs again for the dialog the stop was for, with its wait
 // already stood, so mode, wait record, limits and person activity are checked
-// again. An act finishes the wake without a second stop and writes the state
-// itself, which started reports; any other decision is a line. A try that was
-// refused less than RefusedWait ago isn't made again yet, and that is the one
-// case with no line and nothing started.
+// again. The mode is the answer of the workspace's mode command where that has
+// final_say, asked as for a dialog (askMode): the wait then counts from when
+// the session last turned auto too, and a command that couldn't answer is a
+// cant-tell line that leaves the wake owed. An act finishes the wake without
+// a second stop and writes the state itself, which started reports; any other
+// decision is a line. A try that was refused less than RefusedWait ago isn't
+// made again yet, and that is the one case with no line and nothing started.
 func (w *Watcher) finishPending(m Marker, class Class, st *UnstickState, host **hostHistory, canAct bool, now time.Time) (lines []DecisionLine, started bool) {
 	pw := *st.PendingWake
 	dialog := pw.Class
@@ -421,7 +424,12 @@ func (w *Watcher) finishPending(m Marker, class Class, st *UnstickState, host **
 	// re-check before the wake and retask's hold check apply the same rule,
 	// so a wake the table lets through isn't refused after the stop.
 	in.NeedsConnected = false
+	// The request is the one the act's own re-check sends for this wake.
+	mode := w.askMode(m, DialogFor(dialog, "", st.FirstSeen), st, &in, now)
 	line.Decision, line.Reason = Decide(in)
+	if mode.Fail != "" {
+		line.Decision, line.Reason = DecisionCantTell, mode.Fail
+	}
 	if line.Decision == DecisionAct {
 		if refusedLately(pw.RefusedAt, now) {
 			return nil, false
@@ -432,6 +440,7 @@ func (w *Watcher) finishPending(m Marker, class Class, st *UnstickState, host **
 		}
 		line.Decision, line.Reason = DecisionCantTell, WhyAttemptsUnreadable
 	}
+	line.showMode(mode)
 	return []DecisionLine{line}, false
 }
 
@@ -484,11 +493,12 @@ func (w *Watcher) settleActs() (lines []any, ledgerMissing bool) {
 // later. Two groups of refusals differ. A dialog's act refused mode-changed or
 // case-changed leaves both as they are: the next pass reads the mode and the
 // case itself and decides again, and the hourly limit bounds a session whose
-// case keeps changing. And disarmed is about the host, not the session, so it
-// starts no wait. A state that
-// can't be read settles nothing: ok is false, and the outcome waits for a
-// pass that can read it, since writing no state would leave in_flight set
-// with nothing behind it.
+// mode or case keeps changing. An owed wake waits after those two as well, so
+// a mode command whose since keeps moving can't use up that limit for every
+// other session. And disarmed is about the host, not the session, so it starts
+// no wait. A state that can't be read settles nothing: ok is false, and the
+// outcome waits for a pass that can read it, since writing no state would
+// leave in_flight set with nothing behind it.
 func (w *Watcher) settleAct(o actOutcome, now time.Time) (line DecisionLine, ledgered, ok bool) {
 	m, res := o.m, o.res
 	actor := o.req.Actor

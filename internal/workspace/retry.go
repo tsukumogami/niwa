@@ -151,7 +151,7 @@ func (a *Applier) RetryRepo(ctx context.Context, cfg *config.WorkspaceConfig, co
 		}
 	}
 	result.managedFiles = append(result.managedFiles, carriedManagedFiles(existing, result, repoDir)...)
-	a.cleanRemovedFiles(existing, result)
+	a.cleanRemovedFiles(instanceRoot, existing, result)
 
 	overlayURL, overlayCommit := existing.OverlayURL, existing.OverlayCommit
 	if result.overlayURL != "" {

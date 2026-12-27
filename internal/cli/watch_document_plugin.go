@@ -43,7 +43,7 @@ func (e *errDocumentPluginUnavailable) Unwrap() error { return e.cause }
 //
 // The session reads the copy and must not be able to write it, since it
 // works on an untrusted document and a rewritten skill or hook would run in
-// its next turn. Its Bash sandbox and write guard let it write the instance
+// its next turn. Its Bash sandbox lets it write the instance
 // and its koto store's live directory, so the copy, with every link
 // resolved, must lie outside both the instance and the koto stores root
 // (storesRoot, KotoStore.StoresRoot). The workspace root's managed copy of a

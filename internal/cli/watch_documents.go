@@ -169,22 +169,12 @@ type docPlan struct {
 	topic string
 	// reason is why a Noop stages nothing, printed when it's committed.
 	reason string
-	// needsSandbox marks a Defer the pass's posture caused: the document
-	// would have been staged, but the pass has no OS sandbox plan.
-	needsSandbox bool
 }
-
-// documentNeedsSandbox is the line a document gets when the pass has no OS
-// sandbox plan. A document session holds a write path outside its instance,
-// its koto store, and only the sandbox confines it, so it is never staged
-// uncontained, whatever watch_sandbox says.
-const documentNeedsSandbox = "a document session needs the OS sandbox, and this pass runs without it (watch_sandbox = \"off\"); left pending for a sandboxed pass"
 
 // Decide settles any staging an earlier pass cut short, then plans every
 // pending document: Noop when a later stage's document already exists or an
 // identifier fails its form, Defer while an earlier session for the same
-// document is still live or the pass has no OS sandbox plan, and Fresh
-// otherwise.
+// document is still live, and Fresh otherwise.
 func (s *documentSource) Decide(_ context.Context) ([]watch.SourcePlan, error) {
 	if s.state == nil {
 		return nil, nil
@@ -218,11 +208,6 @@ func (s *documentSource) Decide(_ context.Context) ([]watch.SourcePlan, error) {
 			p.reason = "not staged: a later stage's document for this topic already exists"
 		case e.Handle != "" && s.recordLive(e.Handle):
 			kind = watch.Defer
-		case !s.plan.sandbox:
-			// Nothing is created and the entry stays pending, so a later
-			// sandboxed pass stages it.
-			kind = watch.Defer
-			p.needsSandbox = true
 		}
 		plans = append(plans, watch.SourcePlan{Source: documentSourceName, Key: key, Kind: kind, Item: p})
 	}
@@ -322,10 +307,11 @@ func (s *documentSource) Stage(ctx context.Context, sp watch.SourcePlan) (retErr
 	stderr := cmd.ErrOrStderr()
 	owner, repo, _ := strings.Cut(p.entry.Repo, "/")
 
-	// Decide never plans a document without the sandbox; this keeps a
-	// caller that skips Decide from launching one uncontained.
+	// A document session holds a write path outside its instance, its koto
+	// store, and only the sandbox confines it. A pass always has a sandboxed
+	// plan (resolveReviewPlan); this holds for a caller that brings another.
 	if !s.plan.sandbox {
-		return errors.New(documentNeedsSandbox)
+		return errors.New("a document session needs the OS sandbox, and this plan has none")
 	}
 	// A host without claude can't launch the session, so the stage fails
 	// with the launch's setup error before the entry is marked or anything
@@ -425,6 +411,7 @@ func (s *documentSource) Stage(ctx context.Context, sp watch.SourcePlan) (retErr
 				_ = destroyInstanceFunc(instancePath)
 				removed = true
 			}
+			removeLaunchSettings(instancePath)
 		}
 		if err := watch.SaveDocState(s.root, s.state); err != nil && kept {
 			fmt.Fprintf(stderr, "niwa watch: warning: kept the failed stage's instance for %s:%s, but could not record the document as handled, so a later pass may stage it again: %v\n",
@@ -472,10 +459,18 @@ func (s *documentSource) Stage(ctx context.Context, sp watch.SourcePlan) (retErr
 	}
 	storeCreated = true
 	seedReviewInstanceTrust(stderr, instancePath, true)
-	if err := withholdContainedSecrets(stderr, instancePath, p.entry.Repo+":"+p.entry.Path); err != nil {
+	creds, err := withholdContainedSecrets(stderr, instancePath, p.entry.Repo+":"+p.entry.Path)
+	if err != nil {
 		return err
 	}
-	if err := watch.ApplyDocumentSettings(instancePath, store, s.layout.Plugin()); err != nil {
+	places, err := newSessionPlaces(ctx, s.root, instancePath, true, &store, pluginDir, s.layout.Plugin())
+	if err != nil {
+		return err
+	}
+	if err := watch.ApplyDocumentSettings(instancePath, store, places, s.layout.Plugin()); err != nil {
+		return err
+	}
+	if err := watch.CheckSessionRoot(instancePath); err != nil {
 		return err
 	}
 	settingsDigest, err := watch.ReviewSettingsDigest(instancePath)
@@ -488,6 +483,18 @@ func (s *documentSource) Stage(ctx context.Context, sp watch.SourcePlan) (retErr
 		return fmt.Errorf("generating the document session's reap key: %w", err)
 	}
 
+	// A review launch, with the session's koto store as its KOTO_HOME and the
+	// staged-session marker naming the session decide answers as. It is built
+	// before the record is saved, since that writes the settings file whose
+	// hash the record keeps.
+	env := watchLaunchEnv(s.root, reapKey)
+	env.StagedSession = stagedSession
+	env.KotoHome = store.Live
+	req, err := watchDocumentLaunch(instancePath, slug, prompt, model, pluginDir, store, places, creds, env)
+	if err != nil {
+		return err
+	}
+
 	rec := watch.StagedRecord{
 		Handle:         handle,
 		Owner:          owner,
@@ -496,6 +503,7 @@ func (s *documentSource) Stage(ctx context.Context, sp watch.SourcePlan) (retErr
 		ReapKey:        reapKey,
 		SettingsDigest: settingsDigest,
 		GuardPath:      watch.GuardPath(),
+		ReadPlaces:     places,
 		Kind:           watch.RecordKindDocument,
 		Source:         watch.SourceDocuments,
 		Path:           p.entry.Path,
@@ -510,11 +518,6 @@ func (s *documentSource) Stage(ctx context.Context, sp watch.SourcePlan) (retErr
 	}
 	recordSaved = true
 
-	// A review launch, with the session's koto store as its KOTO_HOME and the
-	// staged-session marker naming the session decide answers as.
-	env := watchLaunchEnv(s.root, reapKey)
-	env.StagedSession = stagedSession
-	env.KotoHome = store.Live
 	// A refused launch fails the stage like any refusal after provisioning:
 	// the rollback removes the instance, puts the entry back to pending and
 	// records the failure at the accepted commit, so a launch refused on
@@ -524,7 +527,7 @@ func (s *documentSource) Stage(ctx context.Context, sp watch.SourcePlan) (retErr
 	// acceptance stages it again. A launch the host's setup stopped
 	// (launchSetupError, wrapped here) is rolled back the same way but never
 	// recorded, so nothing backs it off.
-	if err := launchContainedSession(ctx, watchDocumentLaunch(instancePath, slug, prompt, model, pluginDir, env)); err != nil {
+	if err := launchContainedSession(ctx, req, places); err != nil {
 		return fmt.Errorf("launching document session: %w", err)
 	}
 	success = true
@@ -564,10 +567,6 @@ func (s *documentSource) Commit(_ context.Context, sp watch.SourcePlan) error {
 		// check, so it's printed through the sanitizer.
 		fmt.Fprintf(s.out, "niwa watch: documents: %s:%s is Accepted; %s\n", e.Repo, watch.SanitizeErrorLine(e.Path), p.reason)
 	case watch.Defer:
-		if p.needsSandbox {
-			fmt.Fprintf(s.out, "niwa watch: documents: %s:%s is Accepted; not staged: %s\n", e.Repo, e.Path, documentNeedsSandbox)
-			return nil
-		}
 		fmt.Fprintf(s.out, "niwa watch: documents: %s:%s is Accepted again; waiting for its earlier session (handle %s) to finish\n", e.Repo, e.Path, e.Handle)
 		return nil
 	}

@@ -2,11 +2,14 @@ package watch
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/tsukumogami/niwa/internal/config"
 )
 
 func TestHandledKey_Shapes(t *testing.T) {
@@ -400,11 +403,17 @@ func TestDeleteStagedRecord_UnsafeHandleRejected(t *testing.T) {
 
 func TestListStagedHandles_MissingDir(t *testing.T) {
 	ws := t.TempDir()
-	handles, err := ListStagedHandles(ws)
-	if err != nil {
-		t.Fatalf("ListStagedHandles on missing dir: %v", err)
+	if handles, err := ListStagedHandles(ws); !errors.Is(err, config.ErrConfigDirMissing) || handles != nil {
+		t.Errorf("ListStagedHandles without a .niwa = %v, %v; want ErrConfigDirMissing", handles, err)
 	}
-	if handles != nil {
-		t.Fatalf("expected nil, got %v", handles)
+	if handles, err := ListStagedHandlesOrNone(ws); err != nil || handles != nil {
+		t.Errorf("ListStagedHandlesOrNone without a .niwa = %v, %v; want nothing", handles, err)
+	}
+
+	if err := os.Mkdir(filepath.Join(ws, ".niwa"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if handles, err := ListStagedHandles(ws); err != nil || handles != nil {
+		t.Errorf("ListStagedHandles with no record store = %v, %v; want nothing", handles, err)
 	}
 }

@@ -90,7 +90,8 @@ func resolveInstanceByName(cwd, name string) (string, error) {
 // ValidateInstanceDir checks that dir is a valid instance directory suitable
 // for destruction. It verifies that .niwa/instance.json exists (confirming it
 // is an instance) and that .niwa/workspace.toml does NOT exist (confirming it
-// is not a workspace root).
+// is not a workspace root). A .niwa.prev beside .niwa marks a workspace root
+// too, whose workspace.toml may be in there, and gives config.ErrConfigAside.
 //
 // A directory holding only an empty .niwa/ is a half-removed leftover and
 // is accepted too (IsLeftoverShape); the caller's instance lock stands in
@@ -117,7 +118,8 @@ func ValidateInstanceDir(dir string) error {
 		return fmt.Errorf("refusing to destroy workspace root: %s exists", workspacePath)
 	}
 
-	return nil
+	// No instance has a .niwa.prev: only a workspace root's .niwa is refreshed.
+	return config.ConfigAsideError(filepath.Join(dir, StateDir))
 }
 
 // destroyOptions holds the resolved configuration for a destroy operation.
@@ -464,6 +466,14 @@ func removeInstanceReleases(root, dir string, r *Reporter) {
 	}
 	if err := reviewhead.Remove(home, root, filepath.Base(dir)); err != nil && r != nil {
 		r.Warn("could not remove the review-head record of %s: %v", filepath.Base(dir), err)
+	}
+	// The settings file a watched session was launched with can hold the model
+	// credential, so a caller with no reporter gets the warning too.
+	if err := hostdir.RemoveWatchSettings(home, root, filepath.Base(dir)); err != nil {
+		if r == nil {
+			r = NewWarningReporter(os.Stderr)
+		}
+		r.Warn("could not remove the settings file of the session in %s: %v", filepath.Base(dir), err)
 	}
 }
 

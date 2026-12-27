@@ -47,8 +47,8 @@ import (
 type JobState = jobstate.State
 
 // ObservedAgent is the agent the session watcher reads liveness for. Dispatch
-// hands the watcher only sessions it launched through Claude Code's launch
-// description (watchDispatchedSession in internal/cli), so every watched
+// and resume hand the watcher only sessions they launched through Claude Code's
+// launch description (handOver in internal/cli), so every watched
 // session is that agent's, read through the same liveness rule the reaper
 // uses.
 const ObservedAgent = string(agent.AgentClaude)

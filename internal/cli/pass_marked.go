@@ -73,7 +73,11 @@ func reapOneUnit(ctx context.Context, workspaceRoot, instancePath, step string, 
 	gate := removalpass.NewRemovalGate(workspaceRoot, step, reapStderr)
 	steps := removalpass.UnitSteps{Gate: gate, OnReap: removalpass.NewOnReapStep(workspaceRoot, reapStderr), TellsEnded: true, ByName: true}
 	if gate.Active() {
-		steps.SessionIDs = removalpass.SessionIDsByInstance(workspaceRoot)
+		ids, err := removalpass.SessionIDsByInstance(workspaceRoot)
+		if err != nil {
+			return res, err
+		}
+		steps.SessionIDs = ids
 	}
 	u := removalpass.PassUnit{ReapTarget: removalpass.ReapTarget{SessionID: m.SessionID, InstancePath: instancePath, Agent: m.Agent, Mapping: m}}
 	take := a.TakeUnit(u, steps)

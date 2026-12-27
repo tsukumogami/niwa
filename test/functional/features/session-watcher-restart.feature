@@ -87,3 +87,25 @@ Feature: any niwa command restarts a killed session watcher, and the watcher end
     When I run "niwa dispatch next-one --detach" from the workspace root
     Then the exit code is 0
     And exactly 1 session watcher is running
+
+  # niwa observe log starts a watcher itself where a session is watched and none
+  # runs, so the count comes before it: the resume started this one.
+  @critical
+  Scenario: a session recorded gone is watched again once niwa resume brings it back
+    Given a fake claude for dispatch with session "f3f3f3f3-0000-4000-8000-000000000008"
+    When I run "niwa dispatch back-again --detach" from the workspace root
+    Then the exit code is 0
+    And the session watcher's log for session "f3f3f3f3-0000-4000-8000-000000000008" shows class "working" and runner "2.1.332 (Claude Code)"
+    When the dispatch session "f3f3f3f3-0000-4000-8000-000000000008" is deleted from the Agent View
+    And the session watcher is restarted
+    Then the session watcher's next pass records session "f3f3f3f3-0000-4000-8000-000000000008" as "gone" with reason "removal-gone"
+    And exactly 0 session watchers are running
+    And the session watcher has no marker for session "f3f3f3f3-0000-4000-8000-000000000008"
+    Given the Claude transcript of the dispatch session "f3f3f3f3-0000-4000-8000-000000000008" is kept
+    And the next launch of the fake claude runs as session "f9f9f9f9-0000-4000-8000-000000000008"
+    When I run "niwa resume f3f3f3f3-0000-4000-8000-000000000008" from the workspace root
+    Then the exit code is 0
+    And the error output does not contain "session watcher"
+    And exactly 1 session watcher is running
+    And the session watcher has a marker for session "f9f9f9f9-0000-4000-8000-000000000008"
+    And the session watcher's log for session "f9f9f9f9-0000-4000-8000-000000000008" shows class "working" and runner "2.1.332 (Claude Code)"

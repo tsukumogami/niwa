@@ -57,7 +57,7 @@ func KeySession(root, key string) (id, reason string) {
 	if want == "" {
 		return "", "the caller key isn't one niwa dispatch mints, so niwa can't verify which session is calling"
 	}
-	mappings, err := workspace.ListSessionMappings(root)
+	mappings, err := workspace.ListSessionMappingsOrNone(root)
 	if err != nil {
 		return "", fmt.Sprintf("the session mappings couldn't be read (%v), so niwa can't verify which session is calling", err)
 	}

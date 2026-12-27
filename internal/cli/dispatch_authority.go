@@ -105,7 +105,7 @@ type dispatchAuthority struct {
 	parentID  string
 	parentSrc string
 	// parent is the dispatcher's whole record, nil when there is none.
-	parent *authority.Record
+	parent *foundParent
 	// cap is the most this dispatch may grant: what its dispatcher holds, nil
 	// when there is no dispatcher to compare against. (2e) and (8a) both
 	// check the grant against it.
@@ -657,16 +657,27 @@ func newestMappedSession(workspaceRoot, instance string) string {
 	return workspace.NewestMappingPerInstance(named)[key].SessionID
 }
 
+// foundParent is the record dispatchParent found for the dispatcher: the
+// copy at the workspace root. With noRootCopy there is none, only DispatchID
+// is set, and the dispatcher holds nothing.
+type foundParent struct {
+	authority.Record
+	noRootCopy bool
+}
+
 // dispatchParent finds the dispatcher's own record: through --parent-from
 // when given, else from the working directory, never from the session id
-// variable (a Codex worker inherits its dispatcher's). It returns the whole
-// record and how it was found, or nil and none when the directory is in no
-// instance or the instance has no record. A record that exists but can't be
-// read refuses: recording no parent for an instance that has one would hide
-// the link later checks follow. It also returns the working directory's
-// instance and whether there is one (the zero value and false when not),
-// which the lineage links read.
-func dispatchParent(cwd, workspaceRoot string) (*authority.Record, string, workspace.FoundInstance, bool, error) {
+// variable (a Codex worker inherits its dispatcher's). The instance's record
+// says only which dispatch made it; the record returned is that dispatch's
+// copy at the workspace root, the one niwa authority change writes first. It
+// returns the whole record and how it was found, or nil and none when the
+// directory is in no instance or the instance has no record. A dispatch with
+// no root copy is still the parent, marked noRootCopy. A record that exists
+// in either place but can't be used refuses: recording no parent for an
+// instance that has one would hide the link later checks follow. It also
+// returns the working directory's instance and whether there is one (the zero
+// value and false when not), which the lineage links read.
+func dispatchParent(cwd, workspaceRoot string) (*foundParent, string, workspace.FoundInstance, bool, error) {
 	cwdInstance, cwdInInstance, err := workspace.FindInstance(cwd)
 	if err != nil {
 		return nil, "", workspace.FoundInstance{}, false, refuse("resolving the working directory for the parent link: %v", err)
@@ -688,14 +699,24 @@ func dispatchParent(cwd, workspaceRoot string) (*authority.Record, string, works
 	default:
 		return nil, authority.ParentSourceNone, cwdInstance, cwdInInstance, nil
 	}
-	rec, found, err := workspace.ReadAuthorityRecord(instance)
+	own, found, err := workspace.ReadAuthorityRecord(instance)
 	if err != nil {
 		return nil, "", cwdInstance, cwdInInstance, refuse("the dispatching instance %s has an authority record that can't be used: %v; refusing to dispatch rather than record no parent", instance, err)
 	}
 	if !found {
 		return nil, authority.ParentSourceNone, cwdInstance, cwdInInstance, nil
 	}
-	return &rec, source, cwdInstance, cwdInInstance, nil
+	rec, found, err := workspace.ReadAuthorityCopy(workspaceRoot, own.DispatchID)
+	if err == nil && found && rec.DispatchID != own.DispatchID {
+		err = errors.New("it names another dispatch")
+	}
+	if err != nil {
+		return nil, "", cwdInstance, cwdInInstance, refuse("the workspace root's copy of the authority record of the dispatching instance %s can't be used: %v; refusing to dispatch", instance, err)
+	}
+	if !found {
+		return &foundParent{Record: authority.Record{DispatchID: own.DispatchID}, noRootCopy: true}, source, cwdInstance, cwdInInstance, nil
+	}
+	return &foundParent{Record: rec}, source, cwdInstance, cwdInInstance, nil
 }
 
 // dispatcherCap finds what this dispatch's dispatcher holds, the most the
@@ -726,7 +747,7 @@ func dispatchParent(cwd, workspaceRoot string) (*authority.Record, string, works
 // A dispatch from outside every instance that names an instance with
 // --parent-from takes both: the named instance's cap and the calling
 // session's, so the anchor can narrow what the child gets but never widen it.
-func dispatcherCap(grants authcheck.GrantResolver, sessionVar string, parent *authority.Record, cwdInstance workspace.FoundInstance, cwdInInstance bool) *authority.DispatcherCap {
+func dispatcherCap(grants authcheck.GrantResolver, sessionVar string, parent *foundParent, cwdInstance workspace.FoundInstance, cwdInInstance bool) *authority.DispatcherCap {
 	anchored := instanceCap(grants, parent, cwdInstance, cwdInInstance)
 	if cwdInInstance {
 		return anchored
@@ -760,7 +781,7 @@ func dispatcherCap(grants authcheck.GrantResolver, sessionVar string, parent *au
 // A dispatch passes a caller asPerson or asAgent has settled. Only a test
 // passes one that neither has, and atRoot reads it, which holds a caller it
 // can't tell to none.
-func callerCap(grants authcheck.GrantResolver, caller callerSession, parent *authority.Record, cwdInstance workspace.FoundInstance, cwdInInstance bool) *authority.DispatcherCap {
+func callerCap(grants authcheck.GrantResolver, caller callerSession, parent *foundParent, cwdInstance workspace.FoundInstance, cwdInInstance bool) *authority.DispatcherCap {
 	if !cwdInInstance || caller.Stripped() {
 		return callerCapAt(grants, caller, parent, cwdInstance, cwdInInstance)
 	}
@@ -900,7 +921,7 @@ func accountInstanceRoles(policy authority.Policy) []authority.InstanceRoleEntry
 
 // callerCapAt is callerCap outside every instance, and for a stripped caller
 // anywhere.
-func callerCapAt(grants authcheck.GrantResolver, caller callerSession, parent *authority.Record, cwdInstance workspace.FoundInstance, cwdInInstance bool) *authority.DispatcherCap {
+func callerCapAt(grants authcheck.GrantResolver, caller callerSession, parent *foundParent, cwdInstance workspace.FoundInstance, cwdInInstance bool) *authority.DispatcherCap {
 	// holdsNone is the cap of a caller that can't be identified: no named
 	// authority and no tool server. It carries an anchored instance's
 	// withheld-dispatch note, so that refusal still wins.
@@ -1121,15 +1142,19 @@ func (c callerSession) resumedAs(id string) bool {
 }
 
 // instanceCap is the cap of the instance the dispatch runs from or names:
-// its record's grant, nothing for a dispatched instance whose record is gone,
-// and nil for an instance nothing dispatched or no instance at all.
-func instanceCap(grants authcheck.GrantResolver, parent *authority.Record, cwdInstance workspace.FoundInstance, cwdInInstance bool) *authority.DispatcherCap {
+// its record's grant, nothing for a dispatched instance whose record is gone
+// or has no copy at the workspace root, and nil for an instance nothing
+// dispatched or no instance at all.
+func instanceCap(grants authcheck.GrantResolver, parent *foundParent, cwdInstance workspace.FoundInstance, cwdInInstance bool) *authority.DispatcherCap {
 	if parent != nil {
-		cap := grants.RecordShare(*parent)
-		cap.RecordDispatch(*parent)
+		if parent.noRootCopy {
+			return &authority.DispatcherCap{DispatchID: parent.DispatchID, Missing: true}
+		}
+		cap := grants.RecordShare(parent.Record)
+		cap.RecordDispatch(parent.Record)
 		cap.WithheldByInstance = cap.WithheldBy != ""
-		cap.RecordMCPServers(*parent)
-		cap.RecordRoles(*parent)
+		cap.RecordMCPServers(parent.Record)
+		cap.RecordRoles(parent.Record)
 		return cap
 	}
 	instance := ""
@@ -1170,7 +1195,9 @@ func (c callerSession) keyBoundSession(grants authcheck.GrantResolver) string {
 // sessionCap is the cap of the dispatch the session id variable's
 // dispatch-written mapping names: that dispatch's record's grant, nothing
 // when the record is missing, unusable or names another dispatch, and nil
-// when the variable names no such mapping.
+// when the variable names no such mapping. The record is the copy at the
+// workspace root, never the instance's: niwa authority change writes the root
+// copy first, so the instance's can be a change behind.
 func sessionCap(grants authcheck.GrantResolver, sessionVar string) *authority.DispatcherCap {
 	if !workspace.ValidSessionID(sessionVar) {
 		return nil
@@ -1180,8 +1207,8 @@ func sessionCap(grants authcheck.GrantResolver, sessionVar string) *authority.Di
 		return nil
 	}
 	if m.InstancePath != "" && filepath.IsAbs(m.InstancePath) {
-		if found, ok, err := workspace.FindInstance(m.InstancePath); err == nil && ok {
-			rec, present, err := workspace.ReadAuthorityRecord(found.Instance)
+		if _, ok, err := workspace.FindInstance(m.InstancePath); err == nil && ok {
+			rec, present, err := workspace.ReadAuthorityCopy(grants.Root, m.DispatchID)
 			if err == nil && present && rec.DispatchID == m.DispatchID {
 				cap := grants.RecordShare(rec)
 				cap.RecordDispatch(rec)
@@ -1290,7 +1317,7 @@ func narrowerMCPServers(anchored, session *authority.DispatcherCap) ([]string, b
 // instance is instance, symlinks resolved. A store that can't be listed is
 // an error, never "no dispatch made it".
 func dispatchMappingNaming(workspaceRoot, instance string) (workspace.SessionMapping, bool, error) {
-	mappings, err := workspace.ListSessionMappings(workspaceRoot)
+	mappings, err := workspace.ListSessionMappingsOrNone(workspaceRoot)
 	if err != nil {
 		return workspace.SessionMapping{}, false, err
 	}

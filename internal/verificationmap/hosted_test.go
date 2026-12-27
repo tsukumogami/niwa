@@ -33,6 +33,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"runtime"
 	"slices"
 	"strings"
@@ -101,9 +102,9 @@ const unitCommand = "scripts/ci/unit-suite.sh"
 // of all of them, nor internal/cli's flag -test.tests-from: unit-suite.sh
 // compares what a part ran with its names.
 var unitScripts = map[string]string{
-	"scripts/ci/unit-suite.sh":  "8a9a5c36f31ca1796a5d0e7a1caa07e008f669e45225620835112a97f3fa1b05",
+	"scripts/ci/unit-suite.sh":  "f9f326f8aa9b7a10d6356078e79790075dcb73f54693dab2cdba480a60443f61",
 	"scripts/ci/check-split.sh": "7e09b7f8167fedd33af1408fc1e17ee2dbdaefb3bbbb71b316c395e7590131d6",
-	"scripts/ci/cli-shard.sh":   "3d7efde4d5ff155462c8c74c200bc81137a3bdccc76e89e1962a6858d24435a3",
+	"scripts/ci/cli-shard.sh":   "00be103eea3b7d705cda2be604846819c06b97865b3b834ab301b8b1a494fa6b",
 }
 
 // pairing is a local command and the hosted one that was compared with it.
@@ -370,8 +371,8 @@ func checkHosted(id string, c command, workflow string) error {
 	}
 	lines := strings.SplitAfter(withoutComments(workflow), "\n")
 	for _, l := range lines {
-		if strings.HasPrefix(l, "defaults:") {
-			return fmt.Errorf("%s: the workflow sets `defaults`, which can change how every step runs", id)
+		if key, _, _ := strings.Cut(l, ":"); l != "" && l[0] != ' ' && !slices.Contains(topLevelKeys, key) {
+			return fmt.Errorf("%s: the top level of %s has %q, and this test knows only the keys %s, written without quotes: `defaults` there, however it's spelled, can change how every step runs. If the new key changes nothing the job runs, add it to `topLevelKeys`", id, testsYML, strings.TrimSpace(l), strings.Join(topLevelKeys, ", "))
 		}
 	}
 	// checkFilter reads the paths.
@@ -397,6 +398,51 @@ func checkHosted(id string, c command, workflow string) error {
 	}
 	if !strings.Contains(p.steps[0], p.runs) {
 		return fmt.Errorf("%s: the step doesn't have the command %q", id, p.runs)
+	}
+	if err := checkJobNames(lines); err != nil {
+		return fmt.Errorf("%s: %w", id, err)
+	}
+	return nil
+}
+
+// topLevelKeys are the keys the workflow has at its top level. None of them is
+// `defaults`.
+var topLevelKeys = []string{"name", "on", "env", "permissions", "concurrency", "jobs"}
+
+// jobLine is a job's first line, with its key.
+var jobLine = regexp.MustCompile(`^  ([A-Za-z_][A-Za-z0-9_-]*):\n$`)
+
+// checkJobNames says which job but `test` could show up under the name a run
+// reads, or nil when none can. There's no YAML parser here, so it takes one
+// spelling and refuses the rest. A name is compared only up to its first
+// expression, since what that gives isn't known here. A name testJob starts
+// with is refused too: GitHub adds a matrix's values to "Test".
+func checkJobNames(lines []string) error {
+	jobs := strings.SplitAfter(block(lines, "jobs:\n"), "\n")
+	for _, l := range jobs[1:] {
+		if l == "" || strings.HasPrefix(l, "   ") {
+			continue
+		}
+		key := jobLine.FindStringSubmatch(l)
+		if key == nil {
+			return fmt.Errorf("%s: can't read %q as a job's first line: write the key without quotes, two spaces in, with nothing after its colon", testsYML, strings.TrimSpace(l))
+		}
+		if key[1] == "test" {
+			continue
+		}
+		name := ""
+		for _, l := range strings.Split(block(jobs, l), "\n") {
+			if v, ok := strings.CutPrefix(l, "    name: "); ok {
+				v, _, _ = strings.Cut(v, " #")
+				name = strings.TrimSpace(v)
+			}
+		}
+		if name == "" || strings.ContainsAny(name[:1], "\"'|>&*!{[") {
+			return fmt.Errorf("%s: can't read the name of the job %s: give it a line `name: ...` four spaces in, on one line and without quotes", testsYML, key[1])
+		}
+		if known, _, _ := strings.Cut(name, "${{"); strings.HasPrefix(testJob, known) {
+			return fmt.Errorf("%s: the job %s, named %q, could show up as %q too, and a run that reads that name couldn't tell the two apart: give it a name that differs before any ${{ }}", testsYML, key[1], name, testJob)
+		}
 	}
 	return nil
 }
@@ -453,6 +499,16 @@ func TestHostedCheckCatchesDrift(t *testing.T) {
 		{"nothing runs the two tests skipped by name", "go-test-race", "make test-functional\n", "make test-functional-critical\n", "Functional tests"},
 		{"the job checks out another commit", "functional", "persist-credentials: false\n", "persist-credentials: false\n          ref: main\n", "name: Checkout"},
 		{"every step's shell changes", "functional", "\njobs:\n", "\ndefaults:\n  run:\n    shell: bash {0}\njobs:\n", "`defaults`"},
+		{"every step's shell changes, the key in quotes", "functional", "\njobs:\n", "\n\"defaults\":\n  run:\n    shell: bash {0}\njobs:\n", "`defaults`"},
+		{"every step's shell changes, a space before the colon", "functional", "\njobs:\n", "\ndefaults :\n  run:\n    shell: bash {0}\njobs:\n", "`defaults`"},
+		{"a second job has the name", "go-test-race", "\njobs:\n", "\njobs:\n  other:\n    name: Test (ubuntu-latest)\n", "the job other"},
+		{"a second job has the name, with a comment", "go-test-race", "\njobs:\n", "\njobs:\n  other:\n    name: Test (ubuntu-latest) # again\n", "the job other"},
+		{"a second job gets the name from its matrix", "docs-cli-scan", "\njobs:\n", "\njobs:\n  other:\n    name: Test\n    strategy:\n      matrix:\n        os: [ubuntu-latest]\n", "the job other"},
+		{"a second job gets the name from an expression", "functional", "\njobs:\n", "\njobs:\n  other:\n    name: Test (${{ matrix.os }})\n", "the job other"},
+		{"a second job has the name in quotes", "functional", "\njobs:\n", "\njobs:\n  other:\n    name: \"Test (ubuntu-latest)\"\n", "can't read the name of the job other"},
+		{"a second job's name is on the next line", "functional", "\njobs:\n", "\njobs:\n  other:\n    name: >-\n      Test (ubuntu-latest)\n", "can't read the name of the job other"},
+		{"a second job has no name, so its key is one", "functional", "\njobs:\n", "\njobs:\n  Test:\n    runs-on: ubuntu-latest\n", "can't read the name of the job Test"},
+		{"a second job's key is in quotes", "functional", "\njobs:\n", "\njobs:\n  \"other\":\n    name: Test (ubuntu-latest)\n", "as a job's first line"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if !strings.Contains(workflow, tc.old) {
@@ -490,7 +546,7 @@ func TestScriptCheckCatchesDrift(t *testing.T) {
 		{"a part that ran other tests passes", suite, `fault="it didn't run the tests it was given"`, `fault=""`, "changed"},
 		{"a test outside the docs list may read docs", suite, `fault="a test outside cli-docs-tests.txt reads docs/"`, `fault=""`, "changed"},
 		{"a lost test only prints", split, `[ "$faults" -eq 0 ] || exit 1`, `[ "$faults" -eq 0 ] || exit 0`, "changed"},
-		{"the split drops tests", shard, "rest % parts == k", "rest % (parts + 1) == k", "changed"},
+		{"the split drops tests", shard, "rest % 3 == k", "rest % 4 == k", "changed"},
 		{"a comment changes", suite, "# No -e:", "# Without -e:", ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

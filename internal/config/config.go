@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/BurntSushi/toml"
+	"github.com/tsukumogami/niwa/internal/tomlread"
 )
 
 // NamePattern matches names that contain only alphanumerics, dots,
@@ -235,7 +236,7 @@ func (m *MarketplaceConfigs) UnmarshalTOML(data any) error {
 			items[i] = v[i]
 		}
 	default:
-		return fmt.Errorf("claude.marketplaces must be a TOML array, got %T", data)
+		return tomlread.Errorf("claude.marketplaces must be a TOML array, got %T", data)
 	}
 
 	out := make(MarketplaceConfigs, 0, len(items))
@@ -250,7 +251,7 @@ func (m *MarketplaceConfigs) UnmarshalTOML(data any) error {
 			}
 			out = append(out, mc)
 		default:
-			return fmt.Errorf(
+			return tomlread.Errorf(
 				"claude.marketplaces[%d] must be a string or a table, got %T",
 				i, item,
 			)
@@ -268,21 +269,21 @@ func marketplaceConfigFromTable(idx int, tbl map[string]any) (MarketplaceConfig,
 
 	rawSource, ok := tbl["source"]
 	if !ok {
-		return mc, fmt.Errorf("claude.marketplaces[%d]: missing required field \"source\"", idx)
+		return mc, tomlread.Errorf("claude.marketplaces[%d]: missing required field \"source\"", idx)
 	}
 	src, ok := rawSource.(string)
 	if !ok {
-		return mc, fmt.Errorf("claude.marketplaces[%d].source must be a string, got %T", idx, rawSource)
+		return mc, tomlread.Errorf("claude.marketplaces[%d].source must be a string, got %T", idx, rawSource)
 	}
 	if src == "" {
-		return mc, fmt.Errorf("claude.marketplaces[%d].source must not be empty", idx)
+		return mc, tomlread.Errorf("claude.marketplaces[%d].source must not be empty", idx)
 	}
 	mc.Source = src
 
 	if raw, ok := tbl["auto_update"]; ok {
 		b, ok := raw.(bool)
 		if !ok {
-			return mc, fmt.Errorf("claude.marketplaces[%d].auto_update must be a bool, got %T", idx, raw)
+			return mc, tomlread.Errorf("claude.marketplaces[%d].auto_update must be a bool, got %T", idx, raw)
 		}
 		mc.AutoUpdate = b
 	}
@@ -290,7 +291,7 @@ func marketplaceConfigFromTable(idx int, tbl map[string]any) (MarketplaceConfig,
 	if raw, ok := tbl["track"]; ok {
 		t, ok := raw.(string)
 		if !ok {
-			return mc, fmt.Errorf("claude.marketplaces[%d].track must be a string, got %T", idx, raw)
+			return mc, tomlread.Errorf("claude.marketplaces[%d].track must be a string, got %T", idx, raw)
 		}
 		mc.Track = t
 	}
@@ -833,7 +834,7 @@ func LoadForPolicy(path string) (*ParseResult, error) {
 }
 
 func load(path string, policyOnly bool) (*ParseResult, error) {
-	data, err := os.ReadFile(path)
+	data, err := tomlread.ReadFile(path)
 	if err != nil && errors.Is(err, fs.ErrNotExist) {
 		data, err = readAfterSnapshotSwap(path, err)
 	}
@@ -841,7 +842,7 @@ func load(path string, policyOnly bool) (*ParseResult, error) {
 		return nil, fmt.Errorf("reading config: %w", err)
 	}
 
-	res, err := parse(data, policyOnly)
+	res, err := parse(path, data, policyOnly)
 	var admissionErr *AdmissionSettingsError
 	if errors.As(err, &admissionErr) {
 		return nil, fmt.Errorf("%s: %w", path, err)
@@ -862,21 +863,28 @@ func readAfterSnapshotSwap(path string, missErr error) ([]byte, error) {
 		return nil, err
 	}
 	release()
-	return os.ReadFile(path)
+	return tomlread.ReadFile(path)
 }
 
 // Parse decodes TOML bytes into a WorkspaceConfig and validates it.
 // Returns warnings for unknown fields (forward-compatibility) and for the
-// deprecated [content] path.
+// deprecated [content] path. For content read from a file, use ParseFrom, so
+// that an error can name the file.
 func Parse(data []byte) (*ParseResult, error) {
-	return parse(data, false)
+	return ParseFrom("the workspace config", data)
 }
 
-// parse is Parse; policyOnly turns the unknown keys Load refuses outside
+// ParseFrom is Parse for the content of the file at source, which an error
+// for content past a size or nesting limit names.
+func ParseFrom(source string, data []byte) (*ParseResult, error) {
+	return parse(source, data, false)
+}
+
+// parse is ParseFrom; policyOnly turns the unknown keys Load refuses outside
 // [gate] and [authority] into warnings (see LoadForPolicy).
-func parse(data []byte, policyOnly bool) (*ParseResult, error) {
+func parse(source string, data []byte, policyOnly bool) (*ParseResult, error) {
 	var cfg WorkspaceConfig
-	md, err := toml.Decode(string(data), &cfg)
+	md, err := tomlread.Decode(source, data, &cfg)
 	if err != nil {
 		return nil, fmt.Errorf("parsing config: %w", err)
 	}
@@ -1212,10 +1220,18 @@ func personalPolicyWarnings(md toml.MetaData) []string {
 
 // ParseGlobalConfigOverride parses TOML bytes into a GlobalConfigOverride and
 // validates path safety: Files destination values and Env.Files source paths
-// must not contain ".." traversal or be absolute paths.
+// must not contain ".." traversal or be absolute paths. For content read from
+// a file, use ParseGlobalConfigOverrideFrom, so that an error can name the file.
 func ParseGlobalConfigOverride(data []byte) (*GlobalConfigOverride, error) {
+	return ParseGlobalConfigOverrideFrom("the personal config", data)
+}
+
+// ParseGlobalConfigOverrideFrom is ParseGlobalConfigOverride for the content
+// of the file at source, which an error for content past a size or nesting
+// limit names.
+func ParseGlobalConfigOverrideFrom(source string, data []byte) (*GlobalConfigOverride, error) {
 	var cfg GlobalConfigOverride
-	md, err := toml.Decode(string(data), &cfg)
+	md, err := tomlread.Decode(source, data, &cfg)
 	if err != nil {
 		return nil, fmt.Errorf("parsing global config override: %w", err)
 	}

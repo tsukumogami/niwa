@@ -17,7 +17,7 @@ import (
 func TestRunWatchOnce_StaleLiveReviewNeverStagesASecond(t *testing.T) {
 	for _, status := range []string{"idle", "busy"} {
 		t.Run(status+"_session_is_kept_until_dismissed", func(t *testing.T) {
-			p := newWatchPassFixture(t, false, func(_ *watchContinueFixture, s *watchContinueSetup) {
+			p := newWatchPassFixture(t, func(_ *watchContinueFixture, s *watchContinueSetup) {
 				if status == "busy" {
 					s.Session.Status = "busy"
 				}

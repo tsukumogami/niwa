@@ -49,8 +49,9 @@ than the model's own; see
 
 ## What the load refuses
 
-The configuration fails to load, with an error naming the entry, when either
-list holds:
+The configuration fails to load, with an error giving the list and the entry's
+place in it, as in `session.dispatch_env.passthrough[0]`, when either list
+holds:
 
 - a name starting `NIWA_` or `CLAUDE_`;
 - `OTEL_RESOURCE_ATTRIBUTES` or `NIWA_REAP_KEY`, which niwa sets in the same

@@ -24,10 +24,10 @@ import (
 var claudeOverrideFlags = []string{"--discard-unpushed", "--force-remove-worktree"}
 
 // NewClaudeEnv resolves what a claude call on the removal path needs and
-// nothing else: the PATH filtered against root, claude on it, and a fresh
-// scratch directory under home. It is NewEnv for a command that runs no git,
-// so it reads no credential helpers. A scratch directory that can't be made
-// is recorded, and every claude call then refuses.
+// nothing else: the PATH filtered against root, claude as findClaude finds
+// it, and a fresh scratch directory under home. It is NewEnv for a command
+// that runs no git, so it reads no credential helpers. A scratch directory
+// that can't be made is recorded, and every claude call then refuses.
 func NewClaudeEnv(root, home, pathEnv string) *Env {
 	canonRoot := canonical(root)
 	dirs := filterPATH(pathEnv, canonRoot)
@@ -35,15 +35,43 @@ func NewClaudeEnv(root, home, pathEnv string) *Env {
 		Root:     canonRoot,
 		Home:     home,
 		PATH:     strings.Join(dirs, string(os.PathListSeparator)),
-		Claude:   lookIn(dirs, "claude", canonRoot),
+		Claude:   findClaude(dirs, home, canonRoot),
 		lsRemote: map[string]lsRemoteResult{},
 	}
 	e.Scratch, e.ScratchErr = NewScratch(home, canonRoot)
 	return e
 }
 
+// claudeHomeDir is the directory under home that Claude Code's own installer
+// puts claude in.
+func claudeHomeDir(home string) string { return filepath.Join(home, ".local", "bin") }
+
+// findClaude finds claude on dirs or, when it isn't there, in home's
+// ~/.local/bin, so a niwa started with a short PATH, as from a timer, still
+// finds it. home is the one the caller's Env is built with, never the process's
+// own. The fixed place is held to the PATH's rules, and doesn't join the PATH
+// the pass's programs run with.
+func findClaude(dirs []string, home, root string) string {
+	if p := lookIn(dirs, "claude", root); p != "" {
+		return p
+	}
+	if home == "" {
+		return ""
+	}
+	return lookIn(filterPATH(claudeHomeDir(home), root), "claude", root)
+}
+
+// errNoClaude is the refusal of a claude call when claude is in neither place
+// findClaude looks.
+func (e *Env) errNoClaude() error {
+	if e == nil || e.Home == "" {
+		return errors.New("no claude on the filtered PATH")
+	}
+	return fmt.Errorf("no claude on the filtered PATH or in %s", claudeHomeDir(e.Home))
+}
+
 // ClaudeCommand builds a claude call made on the removal path: by the
-// absolute path resolved from the filtered PATH, with that PATH in its
+// absolute path findClaude found, with the filtered PATH in its
 // environment, run from the empty claude directory under the pass's scratch
 // directory, checked for owner and mode first, so no instance's project
 // settings or hooks apply to the call. The rest of the environment is the
@@ -52,7 +80,7 @@ func NewClaudeEnv(root, home, pathEnv string) *Env {
 // context's end kills.
 func (e *Env) ClaudeCommand(ctx context.Context, args ...string) (*exec.Cmd, error) {
 	if e == nil || e.Claude == "" {
-		return nil, errors.New("no claude on the filtered PATH")
+		return nil, e.errNoClaude()
 	}
 	for _, a := range args {
 		for _, flag := range claudeOverrideFlags {
@@ -190,6 +218,9 @@ type VetError struct {
 	// check that couldn't run (VetClass), and the way out is to run the
 	// command again.
 	unreadable bool
+	// inUse is set when a process uses the job directory, or whether one does
+	// couldn't be told (VetInUse).
+	inUse bool
 }
 
 func (e *VetError) Error() string { return e.Reason }
@@ -202,6 +233,21 @@ func VetRemedy(err error) string {
 		return ve.Remedy
 	}
 	return ""
+}
+
+// VetInUseError is the vet's refusal of the job directory at dir because of
+// the running processes, for reason, with remedy as its way out. unread is
+// set when whether one uses it couldn't be told, which is a check that
+// couldn't run: they couldn't be listed, or the job directory couldn't be
+// found again, and dir is then the jobs root.
+func VetInUseError(dir, reason, remedy string, unread bool) error {
+	return &VetError{Path: dir, Reason: vetReason(dir, "%s: %s", dir, reason), Remedy: remedy, unreadable: unread, inUse: true}
+}
+
+// VetInUse reports whether err is a VetInUseError.
+func VetInUse(err error) bool {
+	var ve *VetError
+	return errors.As(err, &ve) && ve.inUse
 }
 
 // VetClass says what kind of keep a failed job-directory vet is: a check that

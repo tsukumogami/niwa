@@ -19,6 +19,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/hostdir"
 	"github.com/tsukumogami/niwa/internal/mirror"
 	"github.com/tsukumogami/niwa/internal/removalpass"
+	"github.com/tsukumogami/niwa/internal/tomlread"
 	"github.com/tsukumogami/niwa/internal/workspace"
 	"github.com/tsukumogami/niwa/internal/worktree"
 )
@@ -478,11 +479,12 @@ func loadGlobalConfigOverride() *config.GlobalConfigOverride {
 	if err != nil || gDir == "" {
 		return nil
 	}
-	data, err := os.ReadFile(filepath.Join(gDir, workspace.GlobalConfigOverrideFile))
+	path := filepath.Join(gDir, workspace.GlobalConfigOverrideFile)
+	data, err := tomlread.ReadFile(path)
 	if err != nil {
 		return nil
 	}
-	parsed, err := config.ParseGlobalConfigOverride(data)
+	parsed, err := config.ParseGlobalConfigOverrideFrom(path, data)
 	if err != nil {
 		return nil
 	}

@@ -2,8 +2,10 @@
 
 package config
 
-// AcquireSnapshotLock is a no-op where flock isn't available. Refreshes on
+import "time"
+
+// AcquireSnapshotLockWithin is a no-op where flock isn't available. Refreshes on
 // these platforms are unserialized, as they were before the lock existed.
-func AcquireSnapshotLock(string) (func(), error) {
+func AcquireSnapshotLockWithin(string, time.Duration) (func(), error) {
 	return func() {}, nil
 }

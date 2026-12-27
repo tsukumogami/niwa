@@ -43,7 +43,7 @@
       "max_procs": 1024
     },
     "shell-init": {
-      "run": ["sh", "-c", "go build -o niwa-test ./cmd/niwa && for shell in bash zsh; do output=$(./niwa-test shell-init \"$shell\") && [ -n \"$output\" ] && echo \"$output\" | grep -q \"niwa()\" && echo \"$output\" | grep -q \"__complete\" || exit 1; done && rm niwa-test"],
+      "run": ["sh", "-c", "(go build -o niwa-test ./cmd/niwa && H=$(mktemp -d /tmp/niwa-shell-init.XXXXXX) && trap 'rm -rf \"$H\" niwa-test' EXIT && trap 'exit 1' HUP INT TERM && for shell in bash zsh; do output=$(env -u XDG_CONFIG_HOME -u XDG_STATE_HOME -u CLAUDE_CONFIG_DIR HOME=\"$H\" ./niwa-test shell-init \"$shell\") && [ -n \"$output\" ] && echo \"$output\" | grep -q \"niwa()\" && echo \"$output\" | grep -q \"__complete\" || exit 1; done)"],
       "network": true,
       "unattended": true
     },

@@ -1,16 +1,17 @@
 package workspace
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"sort"
 	"strings"
 
-	"github.com/BurntSushi/toml"
 	"github.com/tsukumogami/niwa/internal/agent"
 	"github.com/tsukumogami/niwa/internal/agentplan"
 	"github.com/tsukumogami/niwa/internal/config"
+	"github.com/tsukumogami/niwa/internal/tomlread"
 )
 
 // This file is the workspace half of the MCP declaration: it turns the
@@ -126,6 +127,16 @@ func payloadMCPServers(cfg *config.WorkspaceConfig, review bool) ([]agentplan.MC
 	return MCPServersFromConfig(cfg)
 }
 
+// payloadSessionEnv is the session environment a generated agent configuration
+// gets: the whole of it, or none in a review instance. Only the settings
+// documents carry one there, for every agent alike.
+func payloadSessionEnv(env map[string]string, review bool) map[string]string {
+	if review {
+		return nil
+	}
+	return env
+}
+
 // instanceRootMCPApprovals returns the names of the declared MCP servers the
 // instance root's generated payload carries for an agent whose sessions read a
 // standing approval out of the instance root's settings document. The settings
@@ -235,8 +246,11 @@ func SessionPostureFromConfig(cfg *config.WorkspaceConfig) agentplan.SessionPost
 // It is read-only and it never fails an apply. An absent file means no
 // collision is possible. A file that cannot be read, cannot be parsed, or
 // carries the table in an unexpected shape degrades to a reported skip of the
-// collision check -- which is safe on the merits, because a configuration the
-// agent itself cannot load runs no session that could see a merged server.
+// collision check. For one that doesn't parse or has the wrong shape that is
+// safe on the merits, because a configuration the agent itself cannot load
+// runs no session that could see a merged server. The agent may still load a
+// file niwa couldn't read or one past niwa's limits, so those two warnings say
+// what a session there does.
 //
 // An agent directory override that is set but isn't an absolute path is
 // reported the same way, naming the variable, and nothing is read: taken as
@@ -258,10 +272,18 @@ func ReadDeclaredMCPNames(home string, spec agentplan.MCPCollisionSpec) ([]strin
 			reason)
 	}
 
-	data, err := os.ReadFile(path)
+	pastLimit := func(err *tomlread.LimitError) string {
+		return fmt.Sprintf(
+			"%v, so niwa could not check the MCP server names it defines against the ones this workspace declares; a session there merges the two definitions field by field if they share a name",
+			err)
+	}
+	var lerr *tomlread.LimitError
+	data, err := tomlread.ReadFile(path)
 	switch {
 	case os.IsNotExist(err):
 		return nil, ""
+	case errors.As(err, &lerr):
+		return nil, pastLimit(lerr)
 	case err != nil:
 		return nil, fmt.Sprintf(
 			"the configuration at %s could not be read (%v), so niwa could not check the MCP server names it defines against the ones this workspace declares; a session there merges the two definitions field by field if they share a name",
@@ -269,10 +291,13 @@ func ReadDeclaredMCPNames(home string, spec agentplan.MCPCollisionSpec) ([]strin
 	}
 
 	var doc map[string]any
-	if _, err := toml.Decode(string(data), &doc); err != nil {
+	if _, err := tomlread.Decode(path, data, &doc); err != nil {
+		if errors.As(err, &lerr) {
+			return nil, pastLimit(lerr)
+		}
 		return nil, fmt.Sprintf(
-			"the configuration at %s is not valid TOML (%v), so niwa could not check the MCP server names it defines against the ones this workspace declares; the agent cannot load it either, so no session sees a merged definition until it parses",
-			path, err)
+			"the agent's configuration could not be parsed (%v), so niwa could not check the MCP server names it defines against the ones this workspace declares; the agent cannot load it either, so no session sees a merged definition until it parses",
+			err)
 	}
 
 	raw, present := doc[spec.Table]

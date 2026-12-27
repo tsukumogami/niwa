@@ -360,11 +360,7 @@ func TestAskedRemoval_WhatStillKeepsTheInstance(t *testing.T) {
 		{
 			name: "a session record can't be opened",
 			setup: func(t *testing.T, f askedRemoval) {
-				// A link to a directory fails to read for every user, root
-				// included.
-				if err := os.Symlink(t.TempDir(), f.recordPath(resumedRunID)); err != nil {
-					t.Fatal(err)
-				}
+				unopenableRecord(t, f.recordPath(resumedRunID))
 			},
 			want: "reading session record " + resumedRunID + ".json",
 			also: runHolds,

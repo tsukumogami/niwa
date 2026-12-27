@@ -755,7 +755,7 @@ func TestAnAnswerCommandIsGivenTheRunningID(t *testing.T) {
 	cmd := f.script(t, "mode.sh", modeAnswerScript(`"answer":"interactive"`))
 	f.writeConfig(t, modeFinalSay(cmd))
 	m := observe.Marker{SessionID: answerTestSession, RecordedID: resumeTestSessionID, PreviousID: resumeTestSessionID,
-		DispatchID: "d-answer-test", WorkspaceRoot: f.root, Instance: f.inst, DispatchedAt: f.now.Add(-time.Hour)}
+		DispatchID: "d-answer-test", WorkspaceRoot: f.root, Instance: f.inst, DispatchedAt: f.now().Add(-time.Hour)}
 	if err := observe.WriteMarker(hostdir.ObserverWatchedDir(f.home), m); err != nil {
 		t.Fatal(err)
 	}

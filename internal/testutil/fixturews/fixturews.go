@@ -10,12 +10,14 @@ package fixturews
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -23,7 +25,10 @@ import (
 	"github.com/tsukumogami/niwa/internal/callerplace"
 	"github.com/tsukumogami/niwa/internal/claudeconfig"
 	"github.com/tsukumogami/niwa/internal/config"
+	"github.com/tsukumogami/niwa/internal/filelock"
+	"github.com/tsukumogami/niwa/internal/hostdir"
 	"github.com/tsukumogami/niwa/internal/lineage"
+	"github.com/tsukumogami/niwa/internal/observe"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -82,13 +87,13 @@ type Workspace struct {
 }
 
 // New builds the fixture under a temporary directory that is removed when t
-// ends. The directory isn't t.TempDir, whose long name holds the test's: the
-// scrubbing of printed text takes a long run of mixed case for a credential.
+// ends, once the session watcher of its home has been ended. The directory
+// isn't t.TempDir, whose long name holds the test's: the scrubbing of printed
+// text takes a long run of mixed case for a credential.
 func New(t testing.TB) *Workspace {
 	t.Helper()
 	base, err := os.MkdirTemp("", "fixture-")
 	must(t, err)
-	t.Cleanup(func() { must(t, os.RemoveAll(base)) })
 	base, err = filepath.EvalSymlinks(base)
 	must(t, err)
 	w := &Workspace{
@@ -96,6 +101,10 @@ func New(t testing.TB) *Workspace {
 		Root:  filepath.Join(base, "fixture"),
 		Other: filepath.Join(base, "other"),
 	}
+	t.Cleanup(func() {
+		w.endWatcher(t)
+		must(t, os.RemoveAll(base))
+	})
 	write(t, filepath.Join(w.Root, config.ConfigDir, config.ConfigFile), workspaceConfig, 0o644)
 	write(t, filepath.Join(w.Other, config.ConfigDir, config.ConfigFile), otherConfig, 0o644)
 	w.Register(t, map[string]string{Name: w.Root, SecondName: w.Root, OtherName: w.Other})
@@ -113,6 +122,40 @@ func New(t testing.TB) *Workspace {
 	w.SetJob(t, w.OtherSession, "stopped")
 	w.writeListing(t)
 	return w
+}
+
+// endWatcher ends the session watcher of the fixture's home, if a niwa command
+// started one, and returns once it is gone. A real niwa resume starts one, and
+// it would outlive the test and write into the home while that is removed.
+//
+// The process is the one named by that home's own lifetime lock while the lock
+// is held, so no other watcher is ever ended, and the lock is free only once
+// that process has ended. A command leaves the spawned file when it starts a
+// watcher, and the watcher removes it once it holds the lock: while the file is
+// there, a watcher is still coming up and is waited for. Of two watchers started
+// at the same moment only the one that got the lock is sure to be ended; no test
+// starts two.
+func (w *Workspace) endWatcher(t testing.TB) {
+	t.Helper()
+	var starting, held bool
+	for range 600 {
+		_, err := os.Lstat(hostdir.ObserverSpawnedPath(w.Home))
+		starting = err == nil
+		var holder string
+		held, holder, err = filelock.ProbeFileLock(hostdir.ObserverLockPath(w.Home))
+		must(t, err)
+		if !starting && !held {
+			return
+		}
+		if pid := observe.HolderPID(holder); !starting && pid != 0 {
+			if err := syscall.Kill(pid, syscall.SIGKILL); err != nil && !errors.Is(err, syscall.ESRCH) {
+				t.Fatalf("ending the fixture's session watcher (pid %d): %v", pid, err)
+			}
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	log, err := os.ReadFile(filepath.Join(hostdir.ObserverDir(w.Home), "watcher.log"))
+	t.Errorf("the session watcher of the fixture's home didn't come up (still starting: %t) or didn't end (lock held: %t); the command that started it says why a start failed, and its log (%v) holds:\n%s", starting, held, err, log)
 }
 
 // noPID is a process id no system assigns.

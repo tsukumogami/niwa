@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/BurntSushi/toml"
+	"github.com/tsukumogami/niwa/internal/tomlread"
 )
 
 // reservedEnvVarsSubtables lists the sub-table keys that EnvVarsTable
@@ -39,7 +40,7 @@ func (t *EnvVarsTable) UnmarshalTOML(data any) error {
 
 	raw, ok := data.(map[string]any)
 	if !ok {
-		return fmt.Errorf("env vars/secrets table must be a TOML table, got %T", data)
+		return tomlread.Errorf("env vars/secrets table must be a TOML table, got %T", data)
 	}
 
 	for k, v := range raw {
@@ -60,7 +61,7 @@ func (t *EnvVarsTable) UnmarshalTOML(data any) error {
 		}
 		s, ok := v.(string)
 		if !ok {
-			return fmt.Errorf(
+			return tomlread.Errorf(
 				"env vars/secrets: value for %q must be a string, got %T",
 				k, v,
 			)
@@ -96,7 +97,7 @@ func coerceDescriptionMap(name string, v any) (map[string]string, error) {
 	for k, val := range tbl {
 		s, ok := val.(string)
 		if !ok {
-			return nil, fmt.Errorf(
+			return nil, tomlread.Errorf(
 				"env vars/secrets.%s[%q] description must be a string, got %T",
 				name, k, val,
 			)

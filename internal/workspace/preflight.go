@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+
+	"github.com/tsukumogami/niwa/internal/config"
 )
 
 // Sentinel errors for init conflict detection.
@@ -59,6 +61,13 @@ func (e *InitConflictError) Unwrap() error {
 // WorkspaceConfigFile is the filename for workspace configuration within StateDir.
 const WorkspaceConfigFile = "workspace.toml"
 
+// NiwaDirectorySuggestion is what init says to do about a .niwa directory that
+// has no workspace.toml. It may hold a workspace's state, or stand where a
+// refresh was moving the configuration, so the advice is to look first.
+func NiwaDirectorySuggestion(niwaDir string) string {
+	return fmt.Sprintf("Look at what %s holds, and at %s if it is there, before anything is moved; or run init in another directory", niwaDir, niwaDir+config.PrevSuffix)
+}
+
 // CheckInitConflicts checks whether the target directory is safe for niwa init.
 // It returns an InitConflictError if a conflict is detected, or nil if init can proceed.
 //
@@ -89,7 +98,7 @@ func CheckInitConflicts(dir string) error {
 		return &InitConflictError{
 			Err:        ErrNiwaDirectoryExists,
 			Detail:     fmt.Sprintf("found %s directory without %s", StateDir, WorkspaceConfigFile),
-			Suggestion: fmt.Sprintf("Remove the %s directory and retry", niwaDir),
+			Suggestion: NiwaDirectorySuggestion(niwaDir),
 		}
 	}
 

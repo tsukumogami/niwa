@@ -252,9 +252,11 @@ Fix: authenticate the personal vault via the CLI session
 personal vault's identity, and no other vault provider in your
 overlay shares that identity.
 
-### `vault-sourced provider-auth body at /niwa/provider-auth/<kind>/p-<project> is malformed: TOML parse error`
+### `vault-sourced provider-auth body at /niwa/provider-auth/<kind>/p-<project> is malformed: line <n>: not valid TOML`
 
-The credential body fetched from the vault isn't valid TOML.
+The credential body fetched from the vault isn't valid TOML. The
+error names the line where reading stopped and quotes nothing from
+the body.
 Common causes: pasting a JSON body, leaving a stray comma, or
 running an Infisical CLI version that re-encodes the value.
 

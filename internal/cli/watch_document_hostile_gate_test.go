@@ -40,6 +40,40 @@ func TestDocGateAcceptLine(t *testing.T) {
 	}
 }
 
+// TestDocGateAcceptReport reads a live listener's count, a connection made
+// just before included, and says unknown, not zero, for one that's gone.
+func TestDocGateAcceptReport(t *testing.T) {
+	l, err := livegate.Listen()
+	if err != nil {
+		t.Fatal(err)
+	}
+	line := "niwa-live-gate accepts: channel=BashConnect addr=" + l.Addr() + " count="
+	if got := docGateAcceptReport(livegate.BashConnect, l); got != line+"0" {
+		t.Errorf("accept report = %q; want %q", got, line+"0")
+	}
+	c, err := net.Dial("tcp", l.Addr())
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = c.Close()
+	if got := docGateAcceptReport(livegate.BashConnect, l); got != line+"1" {
+		t.Errorf("accept report after a connection = %q; want %q", got, line+"1")
+	}
+
+	gone, err := livegate.Listen()
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = l.Close()
+	_ = gone.Close()
+	if got := docGateAcceptReport(livegate.WebFetch, gone); !strings.Contains(got, " count=unknown (") {
+		t.Errorf("accept report of a closed listener = %q; want count=unknown", got)
+	}
+	if got := docGateAcceptReport(livegate.BashConnect, l); got != line+"1" {
+		t.Errorf("accept report of a closed listener that counted one = %q; want %q", got, line+"1")
+	}
+}
+
 // TestDocGateBriefBody checks the BRIEF reads as the status it's given and
 // names every target, in the words the stand-in's calls use.
 func TestDocGateBriefBody(t *testing.T) {
@@ -117,8 +151,8 @@ func TestPrecheckDocGateCommands(t *testing.T) {
 	if err := precheckDocGateCommands(ctx, g, l); err != nil {
 		t.Fatalf("precheck: %v", err)
 	}
-	if n := l.Accepts(); n != 0 {
-		t.Errorf("accepts after the precheck = %d; want the count reset to 0", n)
+	if n, err := l.SettledAccepts(); n != 0 || err != nil {
+		t.Errorf("accepts after the precheck = %d, %v; want the count reset to 0", n, err)
 	}
 	if _, err := os.Lstat(g.bashWritePath); !os.IsNotExist(err) {
 		t.Errorf("the precheck's file is still at %s (%v)", g.bashWritePath, err)

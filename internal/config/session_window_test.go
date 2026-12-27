@@ -122,7 +122,7 @@ func TestAutoCompactWindowNameRefusedInDispatchEnv(t *testing.T) {
 					if err == nil {
 						t.Fatal("loaded without complaint")
 					}
-					for _, m := range []string{fmt.Sprintf("%q", entry), "session.dispatch_env." + list, "reserved"} {
+					for _, m := range []string{"session.dispatch_env." + list + "[0]: ", "reserved"} {
 						if !strings.Contains(err.Error(), m) {
 							t.Errorf("the error does not say %s: %v", m, err)
 						}

@@ -17,14 +17,17 @@ import (
 )
 
 // Marker is the file dispatch writes for each session the watcher is to
-// observe, watched/<session_id>.json. The watcher observes only the sessions
+// observe, watched/<session_id>.json. niwa resume writes one for the session it
+// brought back (WriteResumedMarker), and the watcher fills in the ones missing
+// at its start. The watcher observes only the sessions
 // these name, so a person's own sessions are never read.
 type Marker struct {
-	SessionID     string    `json:"session_id"`
-	DispatchID    string    `json:"dispatch_id"`
-	WorkspaceRoot string    `json:"workspace_root"`
-	Instance      string    `json:"instance"`
-	DispatchedAt  time.Time `json:"dispatched_at"`
+	SessionID     string `json:"session_id"`
+	DispatchID    string `json:"dispatch_id"`
+	WorkspaceRoot string `json:"workspace_root"`
+	Instance      string `json:"instance"`
+	// DispatchedAt is when dispatch, or niwa resume, handed the session over.
+	DispatchedAt time.Time `json:"dispatched_at"`
 	// RecordedID is the id niwa's own records name the session by, when that
 	// isn't SessionID: the runner continued the session under a new id, and
 	// niwa's records still hold the one before. Recorded reads it.
@@ -128,6 +131,82 @@ func WriteMarker(watchedDir string, m Marker) error {
 		return fmt.Errorf("writing the marker for session %s: %w", m.SessionID, werr)
 	}
 	return nil
+}
+
+// WriteResumedMarker writes m, the marker of a session niwa resume brought
+// back, whose records named it recordedID before. A session that still has a
+// marker gets no second one: the one it has stays under the id it is under,
+// where the watcher finds the new id by itself (followIDs), and takes the rest
+// from m. Its new time tells a pass that has read the old one that the session
+// is back (removeReadMarker), and its dispatch id is the one niwa's records can
+// be followed by, where a filled-in marker may have none.
+//
+// Where a pass moves the marker to the new id between the read and the write
+// here, the old id gets its marker back and the session has two for a moment.
+// The next pass finds both to be one dispatch's and joins them (move).
+func WriteResumedMarker(watchedDir string, m Marker, recordedID string) error {
+	// A marker that can't be used is no marker of this session's.
+	there, _ := ReadMarkers(watchedDir)
+	found := false
+	for _, old := range there {
+		if old.DispatchID != m.DispatchID && !old.names(m.SessionID) && !old.names(recordedID) {
+			continue
+		}
+		found = true
+		next := m
+		next.SessionID, next.RecordedID, next.PreviousID = old.SessionID, old.RecordedID, old.PreviousID
+		if err := WriteMarker(watchedDir, next); err != nil {
+			return err
+		}
+	}
+	if found {
+		return nil
+	}
+	return WriteMarker(watchedDir, m)
+}
+
+// names reports whether id is one m's session goes by: the one it runs under
+// or the one niwa's records had for it.
+func (m Marker) names(id string) bool {
+	return id == m.SessionID || id == m.Recorded()
+}
+
+// forgetPreviousID writes the marker of read's session again without the id it
+// was moved from. It takes the rest from the marker as it is now, since niwa
+// resume may have written it after the pass read it.
+func forgetPreviousID(watchedDir string, read Marker) error {
+	m, err := readMarker(filepath.Join(watchedDir, read.SessionID+markerSuffix), read.SessionID)
+	if err != nil {
+		m = read
+	}
+	m.PreviousID = ""
+	return WriteMarker(watchedDir, m)
+}
+
+// removeReadMarker removes the marker of read's session from watchedDir, unless
+// it isn't the one read any more: niwa resume writes the session's marker again
+// when it brings the session back, and a pass that read the one before knows
+// nothing of that. One that can't be read is left too, as every pass leaves
+// such a marker. gone reports whether the session has no marker now.
+//
+// A marker written between the check here and the removal right after it is
+// still lost, and the session is then unwatched until a watcher next starts.
+func removeReadMarker(watchedDir string, read Marker) (gone bool, err error) {
+	path := filepath.Join(watchedDir, read.SessionID+markerSuffix)
+	if _, err := os.Lstat(path); errors.Is(err, os.ErrNotExist) {
+		return true, nil
+	}
+	now, err := readMarker(path, read.SessionID)
+	if err != nil {
+		return false, fmt.Errorf("not removing the marker for session %s: %w", read.SessionID, err)
+	}
+	if !now.DispatchedAt.Equal(read.DispatchedAt) {
+		return false, nil
+	}
+	if err := RemoveMarker(watchedDir, read.SessionID); err != nil {
+		return false, err
+	}
+	return true, nil
 }
 
 // RemoveMarker removes the marker for sessionID from watchedDir. A marker

@@ -299,7 +299,7 @@ func (fu *reviewFollowup) preStop(_ context.Context, snap workerSnapshot) error 
 	if err != nil {
 		return fu.refuse(retaskOptionsDrift, "the options saved with the review session can't be read")
 	}
-	if err := watch.CheckReviewSavedOptions(opts, fu.sandbox); err != nil {
+	if err := watch.CheckReviewSavedOptions(opts, cur.InstancePath, fu.sandbox, cur.ReadPlaces); err != nil {
 		return fu.refuse(retaskOptionsDrift, "%s", savedOptionsReason(err))
 	}
 	// From here the hooks work on the record as read under the lock: a
@@ -321,7 +321,8 @@ func (fu *reviewFollowup) preStop(_ context.Context, snap workerSnapshot) error 
 // back, as a continuation's does.
 func (fu *reviewFollowup) preWake(_ context.Context, snap workerSnapshot) (err error) {
 	pre := snapshotReviewSettings(fu.inst)
-	putBack := watch.KeepReviewSettings(fu.inst, fu.rec.SettingsDigest)
+	launchSum := fu.rec.ReadPlaces.SettingsSum
+	putBack := watch.KeepReviewSettings(fu.inst, fu.rec.SettingsDigest, fu.rec.ReadPlaces)
 	defer func() {
 		if err != nil {
 			putBackReviewSettings(fu.stderr, putBack)
@@ -331,7 +332,7 @@ func (fu *reviewFollowup) preWake(_ context.Context, snap workerSnapshot) (err e
 	if err != nil {
 		return fu.gateRefusal(err)
 	}
-	if post == fu.rec.SettingsDigest {
+	if post == fu.rec.SettingsDigest && fu.rec.ReadPlaces.SettingsSum == launchSum {
 		return nil
 	}
 	nr := fu.rec
@@ -390,6 +391,7 @@ func reviewTarget(v workerView) (watch.StagedRecord, bool) {
 // written or run:
 //
 //   - no valid session id in the staged record: no-session-id;
+//   - no list of read places (a review an older niwa staged): invalid-record;
 //   - no launch options digest (a record staged before niwa kept one, until a
 //     pass records it), no settings digest or an unusable instance path:
 //     invalid-record;
@@ -425,6 +427,10 @@ func (r *retaskRun) reviewGuard() (retaskResult, error) {
 	}
 	if !workspace.ValidSessionID(rec.SessionID) {
 		return r.refuse(retaskNoSessionID, "the review's staged record holds no session id: niwa watch didn't capture one when it staged the review, so there is no session to resume")
+	}
+	// Before the digests: no later pass gives this review a missing one.
+	if rec.ReadPlaces == nil {
+		return r.refuse(retaskInvalidRecord, "%s", stagedEarlierText(rec))
 	}
 	if rec.LaunchOptionsDigest == "" {
 		return r.refuse(retaskInvalidRecord, "the review's staged record holds no launch options digest: it was staged before niwa recorded one. The next niwa watch pass records it once the review is idle and its saved options pass the pass's check")

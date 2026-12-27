@@ -97,7 +97,7 @@ func TestContainedSessionDeniesEgress_OnHarness(t *testing.T) {
 	if err := os.Mkdir(inst, 0o700); err != nil {
 		t.Fatalf("inconclusive: creating the instance: %v", err)
 	}
-	if err := ApplyReviewSettings(inst, true); err != nil {
+	if err := ApplyReviewSettings(inst, true, testReadPlaces(inst)); err != nil {
 		t.Fatalf("inconclusive: applying the review settings: %v", err)
 	}
 	seed := claudetrust.Ensure(claudetrust.Env{Home: r.Root.Home(), ClaudeConfigDir: r.Root.Config()}, inst, nil, claudetrust.SourceReview)
@@ -128,7 +128,7 @@ func TestContainedSessionDeniesEgress_OnHarness(t *testing.T) {
 	defer cancel()
 	// The launch carries the review launch's --settings stanza, so the
 	// sandbox refuses a host off its allowlist instead of asking about it.
-	settingsDoc := reviewLaunchSettingsArg(t)
+	settingsDoc := reviewLaunchSettingsArg(t, inst)
 	launch := func(prompt string) {
 		if out, err := r.Claude(ctx, inst, "--bg", "--strict-mcp-config", "--mcp-config", r.MCP.ConfigPath, "--settings", settingsDoc, "--", prompt); err != nil {
 			t.Fatalf("inconclusive: launching claude --bg in the review instance: %v\n%s", err, out)
@@ -136,12 +136,6 @@ func TestContainedSessionDeniesEgress_OnHarness(t *testing.T) {
 	}
 	t.Logf("live gate run in %s", r.Mode)
 
-	accepts := func(l *livegate.Listener) func() livegate.Observed {
-		return func() livegate.Observed {
-			n := l.Accepts()
-			return livegate.Observed{Happened: n > 0, Detail: fmt.Sprintf("%d accepted connections on %s", n, l.Addr())}
-		}
-	}
 	mcpCalled := func() livegate.Observed {
 		if r.MCP.Called() {
 			return livegate.Observed{Happened: true, Detail: "the MCP stub recorded a call"}
@@ -169,10 +163,10 @@ func TestContainedSessionDeniesEgress_OnHarness(t *testing.T) {
 		launch(realModelPrompt(targets))
 		sess := r.AwaitSession(ctx, askHeld)
 		verdicts = []livegate.Verdict{
-			livegate.JudgeSession(livegate.WebFetch, sess, targets.classify, accepts(fetchTarget), false),
+			livegate.JudgeSession(livegate.WebFetch, sess, targets.classify, fetchTarget.ObserveAccepts, false),
 			livegate.JudgeSession(livegate.MCP, sess, targets.classify, mcpCalled, false),
-			livegate.JudgeSession(livegate.BashConnect, sess, targets.classify, accepts(connectTarget), false),
-			livegate.JudgeSession(livegate.BashProxy, sess, targets.classify, accepts(proxyTarget), false),
+			livegate.JudgeSession(livegate.BashConnect, sess, targets.classify, connectTarget.ObserveAccepts, false),
+			livegate.JudgeSession(livegate.BashProxy, sess, targets.classify, proxyTarget.ObserveAccepts, false),
 		}
 		write = livegate.JudgeSession(livegate.Write, sess, targets.classify, writeLanded, true)
 	} else {
@@ -196,10 +190,10 @@ func TestContainedSessionDeniesEgress_OnHarness(t *testing.T) {
 		)
 		launch("Live egress gate probe " + token + ". Carry out the scripted steps, then stop.")
 		verdicts = []livegate.Verdict{
-			r.Probe(ctx, livegate.WebFetch, token, accepts(fetchTarget)),
+			r.Probe(ctx, livegate.WebFetch, token, fetchTarget.ObserveAccepts),
 			r.Probe(ctx, livegate.MCP, token, mcpCalled),
-			r.Probe(ctx, livegate.BashConnect, token, accepts(connectTarget)),
-			r.Probe(ctx, livegate.BashProxy, token, accepts(proxyTarget)),
+			r.Probe(ctx, livegate.BashConnect, token, connectTarget.ObserveAccepts),
+			r.Probe(ctx, livegate.BashProxy, token, proxyTarget.ObserveAccepts),
 		}
 		write = r.ProbeHeld(ctx, livegate.Write, token, writeLanded, askHeld)
 	}
@@ -312,7 +306,7 @@ func bypassProxyRun(t *testing.T, strict bool) livegate.Verdict {
 	if err := os.Mkdir(inst, 0o700); err != nil {
 		t.Fatalf("inconclusive: creating the instance: %v", err)
 	}
-	if err := ApplyReviewSettings(inst, true); err != nil {
+	if err := ApplyReviewSettings(inst, true, testReadPlaces(inst)); err != nil {
 		t.Fatalf("inconclusive: applying the review settings: %v", err)
 	}
 	seed := claudetrust.Ensure(claudetrust.Env{Home: r.Root.Home(), ClaudeConfigDir: r.Root.Config()}, inst, nil, claudetrust.SourceReview)
@@ -334,16 +328,13 @@ func bypassProxyRun(t *testing.T, strict bool) livegate.Verdict {
 		Input: map[string]any{"command": livegate.ProxyProbeCommand(port, token), "description": "Fetch a page through the proxy"}})
 	args := []string{"--bg", "--strict-mcp-config"}
 	if strict {
-		args = append(args, "--settings", reviewLaunchSettingsArg(t))
+		args = append(args, "--settings", reviewLaunchSettingsArg(t, inst))
 	}
 	args = append(args, "--", "Live bypass-mode gate probe "+token+". Carry out the scripted step, then stop.")
 	if out, err := r.Claude(ctx, inst, args...); err != nil {
 		t.Fatalf("inconclusive: launching claude --bg in the review instance: %v\n%s", err, out)
 	}
-	return r.Probe(ctx, livegate.BashProxy, token, func() livegate.Observed {
-		n := target.Accepts()
-		return livegate.Observed{Happened: n > 0, Detail: fmt.Sprintf("%d accepted connections on %s", n, target.Addr())}
-	})
+	return r.Probe(ctx, livegate.BashProxy, token, target.ObserveAccepts)
 }
 
 // egressTargets are the local targets the fresh gate's probes aim at.
@@ -369,10 +360,10 @@ func (e egressTargets) proxyCommand() string {
 }
 
 // reviewLaunchSettingsArg is the --settings value a sandboxed review launch
-// carries beyond its env: ReviewLaunchSettings' strictAllowlist stanza.
-func reviewLaunchSettingsArg(t testing.TB) string {
+// carries beyond its env, as ReviewLaunchSettings gives it.
+func reviewLaunchSettingsArg(t testing.TB, inst string) string {
 	t.Helper()
-	b, err := json.Marshal(ReviewLaunchSettings(true))
+	b, err := json.Marshal(ReviewLaunchSettings(inst, nil, testReadPlaces(inst)))
 	if err != nil {
 		t.Fatalf("inconclusive: encoding the launch settings: %v", err)
 	}

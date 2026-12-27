@@ -145,3 +145,39 @@ func TestRedactorConcurrent(t *testing.T) {
 	}
 	wg.Wait()
 }
+
+// An unquoted value loses its outer white space in a shell, and each run of it
+// inside becomes one space.
+func TestRedactorScrubsAValueAsAShellPassesIt(t *testing.T) {
+	for _, value := range []string{"made-up-place ", "\tmade-up-place\n", "made-up  place", " made-up \t\n place "} {
+		r := secret.NewRedactor()
+		r.Register([]byte(value))
+		unquoted := strings.Join(strings.Fields(value), " ")
+		for _, printed := range []string{value, strings.TrimSpace(value), unquoted} {
+			if got := r.Scrub("at '" + printed + "'"); got != "at '***'" {
+				t.Errorf("%q printed as %q reads %q", value, printed, got)
+			}
+		}
+	}
+}
+
+// A carriage return at the end doesn't keep the rest from being replaced, once a
+// reader of single lines has dropped it.
+func TestRedactorScrubsAValueWithoutItsCarriageReturn(t *testing.T) {
+	r := secret.NewRedactor()
+	r.Register([]byte("made-up  place\r\n"))
+	for _, printed := range []string{"made-up  place", "made-up place", "made-up place\r"} {
+		if got := r.Scrub("at '" + printed + "'"); strings.Contains(got, "made-up") {
+			t.Errorf("printed as %q reads %q", printed, got)
+		}
+	}
+}
+
+// A form that is too short to be told from ordinary text isn't registered.
+func TestRedactorSkipsAShortForm(t *testing.T) {
+	r := secret.NewRedactor()
+	r.Register([]byte("  true  "))
+	if got := r.Scrub("is it true"); got != "is it true" {
+		t.Errorf("Scrub() = %q", got)
+	}
+}

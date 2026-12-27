@@ -108,7 +108,14 @@ func resolveSessionTarget(root, verb, arg string) (sessionlist.Candidate, error)
 	default:
 		return sessionlist.Candidate{}, workerRefuse(verb, arg, retaskInvalidRecord, "%v", err)
 	}
-	mappings, unread, err := workspace.ReadSessionStore(root)
+	readStore := workspace.ReadSessionStore
+	switch verb {
+	case verbStop, verbSessions, waitSetCommand, modeSetCommand, authorityChangeCommand:
+		// To these a workspace without a .niwa is one without session
+		// records. Every other verb gets the error.
+		readStore = workspace.ReadSessionStoreOrNone
+	}
+	mappings, unread, err := readStore(root)
 	if err != nil {
 		return sessionlist.Candidate{}, workerRefuse(verb, arg, retaskInvalidRecord, "reading the session store: %v", err)
 	}

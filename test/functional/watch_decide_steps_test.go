@@ -121,8 +121,15 @@ func plantStagedDocument(s *testState, root, ws, handle string) error {
 	if err != nil {
 		return err
 	}
+	places, err := watch.NewReadPlaces(watch.ReadPlacesInput{
+		Instance: inst, WorkspaceRoot: root, Home: s.homeDir, Sandbox: true,
+		Getenv: func(string) string { return "" }, Store: &store, PluginDir: inst,
+	})
+	if err != nil {
+		return err
+	}
 	restore := watch.SetGuardBinPath(bin)
-	err = watch.ApplyDocumentSettings(inst, store, "fixture-flow")
+	err = watch.ApplyDocumentSettings(inst, store, places, "fixture-flow")
 	restore()
 	if err != nil {
 		return err
@@ -135,6 +142,7 @@ func plantStagedDocument(s *testState, root, ws, handle string) error {
 		Handle: handle, Owner: "acme", Repo: "app", InstancePath: inst, SettingsDigest: digest,
 		Kind: watch.RecordKindDocument, Path: "docs/briefs/BRIEF-alpha.md", Commit: "0123456789abcdef0123456789abcdef01234567",
 		Topic: "briefs-alpha", KotoRoot: store.Dir(), StagedSession: staged, Launched: true,
+		ReadPlaces: places,
 	}
 	if err := watch.SaveStagedRecord(root, rec); err != nil {
 		return err

@@ -3,8 +3,9 @@
 niwa keeps one host mirror per repo and workspace, and a new clone can borrow
 git objects from it instead of downloading its own copy of the whole history.
 This guide says where the mirrors live, how to turn borrowing off, how to make
-an instance independent of the mirrors with `niwa dissociate`, and how to purge
-a commit that must not stay on the host.
+an instance independent of the mirrors with `niwa dissociate`, how to purge a
+commit that must not stay on the host, what the removal check reads from a
+mirror, and how to have a broken one rebuilt.
 
 Borrowing is on by default wherever a workspace root exists: instances that
 live in their own directories under a workspace root, the layout `niwa create`
@@ -138,6 +139,49 @@ about after five minutes on one clone. niwa tells the two apart by asking the
 remote for its `HEAD` after an answer it doesn't know: only a remote that
 fails that too counts as unreachable.
 
+## What the removal check takes from a mirror
+
+Before niwa removes an instance, it checks that every commit in its clones is
+safe on the remote, and for that it needs the remote's history. It copies that
+history from the workspace's mirror into a scratch store and fetches only what
+the mirror lacks, most often the last few commits. The mirror is only read. With
+a git older than 2.25, niwa doesn't use the mirror here and fetches the whole
+history.
+
+The mirror saves the download and answers nothing. The remote is still asked for
+its refs each time, and a commit counts as safe only when one of the commits the
+remote named reaches it, or holds the same changes. A branch that's gone from
+the remote doesn't count, though the mirror still has its commits. Neither does
+a version of the default branch the remote has since replaced. When the remote
+can't be asked, or can't send what the mirror lacks, the instance stays.
+
+niwa reads the copied history through to its first commit before it uses it. If
+anything is missing or damaged, or the work on this host takes longer than 8
+seconds (for all of an instance's repos together when a reap pass checks it),
+niwa drops the copy and fetches the whole history from the remote, as it does
+for a repo with no mirror. The time spent on the copy is lost then, and on a
+slow connection the check can run out of time, which keeps the instance.
+
+### Having a broken mirror rebuilt
+
+`niwa apply` finds and rebuilds a mirror whose link, state file or `HEAD` is
+missing or whose packs are missing or changed, and once a day it reads every
+pack for damage. It doesn't look for a `shallow` file, for an alternates file
+that names another store, or for objects missing from packs that are otherwise
+sound. niwa makes none of these itself, but a mirror that has one stays as it is
+until somebody has it rebuilt.
+
+Don't delete the mirror for that: clones borrow from it and can't be read
+without it. Delete only its state file,
+`~/.niwa/w-<key>/mirrors/.meta/<repo>.json`, and run `niwa apply`. The old store
+stays linked until the new one is complete, so the clones stay readable, and it's
+kept until no clone needs it. Every sound object in it is copied into the new
+store, commits the remote has dropped included.
+
+Do this only when `<repo>.stores` is in the same directory, and leave that file
+alone: it tells niwa which old stores to copy from. If it's missing, delete
+nothing. The removal check works without the mirror's help, only slower.
+
 ## Turning borrowing off
 
 `share_git_history` turns borrowing off for the whole workspace or for one
@@ -195,7 +239,7 @@ clone means making a fresh clone.
 
 What it refuses, with nothing changed:
 
-- another niwa command holds the instance's lock;
+- another command or program holds the instance's lock;
 - free space on the instance's volume is below the mirror pack sizes of the
   instance's repos, as the mirror state files record them, counting 1 GiB for
   a repo with no size recorded;
@@ -213,7 +257,7 @@ While it checks a clone, the command renames the clone's alternates file to
 the file still aside, then removes the file when the check passes or renames
 it back to `alternates` when it fails.
 
-The instance lock covers niwa commands only, so run `niwa dissociate` on an
+Git doesn't take the instance lock, so run `niwa dissociate` on an
 idle instance: a git command you run in the instance meanwhile isn't blocked.
 
 ## Purging a commit that must not stay on the host

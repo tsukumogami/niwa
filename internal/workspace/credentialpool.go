@@ -6,8 +6,8 @@ import (
 	"fmt"
 	"sort"
 
-	"github.com/BurntSushi/toml"
 	"github.com/tsukumogami/niwa/internal/secret/reveal"
+	"github.com/tsukumogami/niwa/internal/tomlread"
 	"github.com/tsukumogami/niwa/internal/vault"
 )
 
@@ -70,19 +70,18 @@ func parseProviderAuthBody(kind, project string, raw []byte) (*ProviderAuthEntry
 	keyedPath := CredentialSyncPathPrefix + kind + "/" + credentialSyncProjectKeyPrefix + project
 	if len(raw) > maxProviderAuthBodyBytes {
 		return nil, fmt.Errorf(
-			"vault-sourced provider-auth body at %s exceeds %d bytes (%d) and will not be parsed",
+			"vault-sourced provider-auth body at %s is too large: it exceeds %d bytes (%d) and will not be parsed",
 			keyedPath, maxProviderAuthBodyBytes, len(raw),
 		)
 	}
 	var body providerAuthBody
-	if err := toml.Unmarshal(raw, &body); err != nil {
-		// Leave the TOML parser's own error out: it can quote the body,
-		// such as the start of a value without its quotes. Only the
-		// path is said.
-		return nil, fmt.Errorf(
-			"vault-sourced provider-auth body at %s is malformed: %w",
-			keyedPath, sanitizeTOMLError(err),
-		)
+	if _, err := tomlread.Decode("vault-sourced provider-auth body at "+keyedPath, raw, &body); err != nil {
+		var perr *tomlread.ParseError
+		if errors.As(err, &perr) {
+			return nil, fmt.Errorf("vault-sourced provider-auth body at %s is malformed: %s", keyedPath, perr.Problem())
+		}
+		// It names the vault key path and quotes nothing from the body.
+		return nil, err
 	}
 	version := body.Version
 	if version == "" {
@@ -120,19 +119,6 @@ func parseProviderAuthBody(kind, project string, raw []byte) (*ProviderAuthEntry
 		Kind:   kind,
 		Config: cfg,
 	}, nil
-}
-
-// sanitizeTOMLError returns a fixed message in place of a TOML parser
-// error. The BurntSushi/toml package's errors can quote what doesn't
-// parse, such as the start of a value without its quotes, and the body
-// holds credentials.
-func sanitizeTOMLError(err error) error {
-	if err == nil {
-		return nil
-	}
-	// The vault key path in the wrapping error is enough for a user to
-	// locate the malformed body.
-	return errors.New("TOML parse error")
 }
 
 // Source classifies the authentication-source decision the

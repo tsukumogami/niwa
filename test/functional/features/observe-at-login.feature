@@ -12,7 +12,7 @@ Feature: niwa observe at-login starts the session watcher at login
     And a registered workspace "myws" exists
     And the niwa machine config global table contains:
       """
-      watch_sandbox = "off"
+      watch_sandbox = "required"
       """
     And a fake cron-only scheduler host is on PATH
     And the fake crontab holds "MAILTO=me\n"
@@ -27,7 +27,7 @@ Feature: niwa observe at-login starts the session watcher at login
     And the fake crontab contains "@reboot "
     And the fake crontab contains "observe ensure --at-login"
     And the session watcher's armed marker is absent
-    When I run "niwa watch schedule install --allow-uncontained" from workspace "myws"
+    When I run "niwa watch schedule install" from workspace "myws"
     Then the exit code is 0
     When I run "niwa watch schedule status" from workspace "myws"
     Then the exit code is 0

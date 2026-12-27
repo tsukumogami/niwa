@@ -53,7 +53,7 @@ secrets = ["SETTINGS_TOKEN"]
 }
 
 // TestHookSecretsRefusesUndeclaredName: a name the config doesn't declare as
-// a secret is refused, naming the field, the name and where to declare it. A
+// a secret is refused, giving the entry's place and where to declare it. A
 // name declared only as a plain variable doesn't count.
 func TestHookSecretsRefusesUndeclaredName(t *testing.T) {
 	for _, table := range []string{"on_reap", "before_remove"} {
@@ -70,7 +70,7 @@ secrets = [%q]
 				if err == nil {
 					t.Fatalf("%q loaded without complaint", name)
 				}
-				want := fmt.Sprintf("session.%s.secrets: %q is not declared as a secret in this workspace config; declare it in [env.secrets] or [claude.env.secrets]", table, name)
+				want := fmt.Sprintf("session.%s.secrets[0]: this name is not declared as a secret in this workspace config; declare it in [env.secrets] or [claude.env.secrets]", table)
 				if !strings.Contains(err.Error(), want) {
 					t.Errorf("error = %v\nwant it to contain %q", err, want)
 				}
@@ -103,6 +103,47 @@ func TestHookSecretsRefusals(t *testing.T) {
 	}
 }
 
+// TestListsOfNamesDontRepeatAnEntry: every refusal of an entry in a list of
+// variable names gives its place and never the entry, which holds a value when
+// someone wrote NAME=value or the value alone.
+func TestListsOfNamesDontRepeatAnEntry(t *testing.T) {
+	const good = `"FINE_NAME", `
+	for _, tc := range []struct{ name, frag, want string }{
+		{"name and value, passthrough", "[session.dispatch_env]\npassthrough = [" + good + `"THING=fakevalue"]`, "session.dispatch_env.passthrough[1]: not a variable name"},
+		{"name and value, unset", "[session.dispatch_env]\nunset = [" + good + `"THING=fakevalue"]`, "session.dispatch_env.unset[1]: not a variable name"},
+		{"name and value, on_reap env", "[session.on_reap]\ncommand = \"true\"\nenv = [" + good + `"THING=fakevalue"]`, "session.on_reap.env[1]: not a variable name"},
+		{"name and value, before_remove env", "[session.before_remove]\ncommand = \"true\"\nenv = [" + good + `"THING=fakevalue"]`, "session.before_remove.env[1]: not a variable name"},
+		{"name and value, answers env", "[session.answers.mode]\ncommand = \"true\"\nenv = [" + good + `"THING=fakevalue"]`, "session.answers.mode.env[1]: not a variable name"},
+		{"name and value, secrets", "[session.on_reap]\ncommand = \"true\"\nsecrets = [\"STORE_ACCESS_KEY\", \"THING=fakevalue\"]", "session.on_reap.secrets[1]: not a variable name"},
+		{"value alone, secrets", "[session.before_remove]\ncommand = \"true\"\nsecrets = [\"STORE_ACCESS_KEY\", \"fakevalue\"]", "session.before_remove.secrets[1]: this name is not declared as a secret"},
+		{"value alone, answers secrets", "[session.answers.mode]\ncommand = \"true\"\nsecrets = [\"fakevalue\"]", "session.answers.mode.secrets[0]: this name is not declared as a secret"},
+		{"value twice", "[session.dispatch_env]\npassthrough = [\"fakevalue\", \"fakevalue\"]", "session.dispatch_env.passthrough[1]: this name is listed more than once"},
+		{"secret twice", "[session.on_reap]\ncommand = \"true\"\nsecrets = [\"STORE_ACCESS_KEY\", \"STORE_ACCESS_KEY\"]", "session.on_reap.secrets[1]: this name is listed more than once"},
+		{"name and value, optional", "[session.on_reap]\ncommand = \"true\"\noptional_secrets = [\"STORE_ACCESS_KEY\", \"THING=fakevalue\"]", "session.on_reap.optional_secrets[1]: not a variable name"},
+		{"value alone, optional", "[session.before_remove]\ncommand = \"true\"\noptional_secrets = [\"fakevalue\"]", "session.before_remove.optional_secrets[0]: this name is not declared as a secret"},
+		{"optional twice", "[session.on_reap]\ncommand = \"true\"\noptional_secrets = [\"STORE_ACCESS_KEY\", \"STORE_ACCESS_KEY\"]", "session.on_reap.optional_secrets[1]: this name is listed more than once"},
+		{"value in env and optional", "[session.on_reap]\ncommand = \"true\"\nenv = [\"fakevalue\"]\noptional_secrets = [\"fakevalue\"]", "session.on_reap.optional_secrets[0]: this name is also in the table's env list; a secret goes in optional_secrets only"},
+		{"optional and required", "[session.on_reap]\ncommand = \"true\"\nsecrets = [\"STORE_ACCESS_KEY\"]\noptional_secrets = [\"STORE_ACCESS_KEY\"]", "session.on_reap.optional_secrets[0]: this name is also in the table's secrets list"},
+		{"a profile's name", "[session.dispatch_env]\nunset = [\"enable_claudeai_mcp_servers\"]", "session.dispatch_env.unset[0]: a dispatch profile owns"},
+		{"value in both lists", "[session.dispatch_env]\npassthrough = [\"fakevalue\"]\nunset = [\"fakevalue\"]", "session.dispatch_env.unset[0]: this name is also listed in passthrough"},
+		{"value declared elsewhere", "[session.env]\npromote = [\"fakevalue\"]\n[session.dispatch_env]\npassthrough = [\"fakevalue\"]", "session.dispatch_env.passthrough[0]: this name is also declared in [session.env]"},
+		{"value in env and secrets", "[session.on_reap]\ncommand = \"true\"\nenv = [\"fakevalue\"]\nsecrets = [\"fakevalue\"]", "session.on_reap.secrets[0]: this name is also in the table's env list"},
+		{"value like a credential's name", "[session.on_reap]\ncommand = \"true\"\nenv = [\"fakevalue_key\"]", "session.on_reap.env[0]: it looks like a credential (ends _KEY)"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := Parse([]byte(sessionConfigWith(hookSecretsDecls + "\n" + tc.frag + "\n")))
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("got %v, want an error saying %q", err, tc.want)
+			}
+			for _, entry := range []string{"fakevalue", "THING", "STORE_ACCESS_KEY", "enable_claudeai_mcp_servers"} {
+				if strings.Contains(err.Error(), entry) {
+					t.Errorf("the error repeats the entry: %v", err)
+				}
+			}
+		})
+	}
+}
+
 // TestHookSecretsLeaveEnvRefusalsUnchanged: a credential-shaped name in a
 // table's env list is refused exactly as before, even when the same config
 // lists declared secrets, and even when the name is itself a declared secret.
@@ -117,7 +158,7 @@ secrets = ["STORE_SECRET_KEY"]
 		if err == nil {
 			t.Fatalf("%s: a credential-shaped env name loaded", table)
 		}
-		want := fmt.Sprintf(`session.%s.env: "STORE_ACCESS_KEY": it looks like a credential (ends _KEY); these lists never carry credentials`, table)
+		want := fmt.Sprintf(`session.%s.env[0]: it looks like a credential (ends _KEY); these lists never carry credentials`, table)
 		if err.Error() != want {
 			t.Errorf("%s: error = %q\nwant      %q", table, err.Error(), want)
 		}

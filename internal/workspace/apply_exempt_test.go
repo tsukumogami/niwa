@@ -38,7 +38,7 @@ func TestCleanRemovedFilesSparesAnExemptPath(t *testing.T) {
 
 	// This apply produced neither path: one was refused, the other is genuinely
 	// no longer declared.
-	a.cleanRemovedFiles(prior, &pipelineResult{exemptPaths: []string{refused}})
+	a.cleanRemovedFiles(filepath.Dir(refused), prior, &pipelineResult{exemptPaths: []string{refused}})
 
 	got, err := os.ReadFile(refused)
 	if err != nil {

@@ -845,7 +845,7 @@ func TestReportInstanceLockKeptScrubsTheNameAndTheReason(t *testing.T) {
 	if leaks := scrubLeaks(line, "abc123", "hunter2", token, "u:pa55", "\x1b", "title"); len(leaks) > 0 {
 		t.Fatalf("kept line %q carries %q", line, leaks)
 	}
-	if !strings.HasPrefix(line, "niwa: kept test-ws-token=[redacted]: could not check: another niwa command is acting on it") ||
+	if !strings.HasPrefix(line, "niwa: kept test-ws-token=[redacted]: could not check: another command or program is acting on it") ||
 		!strings.Contains(line, "niwa retask (pid 4242)") || !strings.HasSuffix(line, "\n") || strings.Count(line, "\n") != 1 {
 		t.Fatalf("kept line %q; want the name and the holder kept around what was scrubbed", line)
 	}
