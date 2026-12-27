@@ -2039,8 +2039,8 @@ goes whole. Work niwa finds that isn't on the list keeps the session. The termin
 shows the list whenever there is such work, also when neither stop holds any more. What
 never keeps a session goes as in any cleanup and isn't listed: git-ignored files, for
 example, or commits that change nothing, or whose changes a remote or another commit
-already has. The names are shown as they are, so one that looks like a secret can be
-read there. One that holds a line break, an escape sequence or another character the
+already has, or a staged change of a submodule's commit. The names are shown as they
+are, so one that looks like a secret can be read there. One that holds a line break, an escape sequence or another character the
 terminal wouldn't show is quoted, with that character spelled out. The list is never
 cut, and how many of each kind it holds stands right above the code. If it's longer
 than your terminal keeps, type anything but the code, which removes nothing, and run
@@ -2067,7 +2067,8 @@ command run again names what is new with the rest.
 A `before_remove` command runs again after the code. If it writes files into the
 instance or the session's job directory each time, that counts as new work, and
 `--confirm --discard-unpushed` refuses every time. Have it write somewhere else. It
-may fetch in the instance's repositories.
+may fetch in the instance's repositories, but a fetch that brings something new after
+the list was shown makes the cleanup refuse too; run it again then.
 
 The setting is read from the workspace configuration only, not from an overlay.
 Without it nothing changes, and niwa runs no koto for a cleanup. A configuration

@@ -272,6 +272,23 @@ func TestCleanupConfirm_NoRetryBesideTwoIDs(t *testing.T) {
 	assertUnitKept(t, f.cleanupFixture, tgtAlpha)
 }
 
+// The same holds when the person has confirmed the two ids and koto fails only
+// after the code.
+func TestCleanupConfirm_NoRetryBesideConfirmedTwoIDs(t *testing.T) {
+	f, _ := newDiscardCleanup(t)
+	f.job(t, tgtAlpha.sessionID, f.continuedJob(tgtAlpha, cleanupRunningSID, stopJobStopped))
+	ran := whileTyping(t, func() { f.answer(t, "exit 3") })
+	detail := f.refused(t, clidoc.ReasonSessionUnconfirmed, confirmDiscardFlags...)
+	if !ran() {
+		t.Fatal("no code was asked for")
+	}
+	for _, not := range []string{"Trying again later", "unless it can confirm the session by then"} {
+		if strings.Contains(detail, not) {
+			t.Errorf("the refusal says %q: %s", not, detail)
+		}
+	}
+}
+
 // A session with two ids is kept, whichever of them Claude Code lists it
 // under, and the message ends with both.
 func TestCleanupConfirm_TwoIDs(t *testing.T) {

@@ -216,8 +216,9 @@ func judgeStops(ctx context.Context, c sessionlist.Candidate, p cleanupPlan, not
 		b.skip("it is checked only once nothing else blocks the cleanup", cleanupCheckConfirm)
 		return nil
 	}
+	stops := findStops(ctx, c, p, nothingLeft)
 	var open []cleanupStop
-	for _, s := range findStops(ctx, c, p, nothingLeft) {
+	for _, s := range stops {
 		if !slices.ContainsFunc(p.confirm.confirmed, s.is) {
 			open = append(open, s)
 		}
@@ -227,8 +228,9 @@ func judgeStops(ctx context.Context, c sessionlist.Candidate, p cleanupPlan, not
 	}
 	others := b.blocked()
 	for _, s := range open {
-		// Trying again can't be enough when another stop holds beside it.
-		s.retry = s.retry && len(open) == 1
+		// Trying again can't be enough when another stop holds beside it,
+		// confirmed or not.
+		s.retry = s.retry && len(stops) == 1
 		b.refuse(s.reason, "%s", s.detail(b.target, p.discard, others))
 	}
 	return nil
