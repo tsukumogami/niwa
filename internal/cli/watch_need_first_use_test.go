@@ -133,8 +133,9 @@ func TestReviewNeedRaisedAfterAFailedPass(t *testing.T) {
 	}
 }
 
-// koto starts in the pass's workflows directory, whether or not the person's
-// koto home exists, and gets the same three variables either way.
+// koto starts in the person's koto home when it exists, and in the pass's
+// workflows directory when it doesn't. It gets the same three variables
+// either way.
 func TestReviewNeedKotoStartFolder(t *testing.T) {
 	for _, exists := range []bool{false, true} {
 		t.Run(fmt.Sprintf("koto home exists %t", exists), func(t *testing.T) {
@@ -168,8 +169,17 @@ func TestReviewNeedKotoStartFolder(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if got[0] != workflows || got[1] != os.Getenv("HOME") || got[2] != folder {
-				t.Fatalf("koto started in %s with HOME, KOTO_HOME and KOTO_WORKFLOWS_DIR %q", got[0], got[1:])
+			start := workflows
+			if exists {
+				if start, err = filepath.EvalSymlinks(folder); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if got[0] != start {
+				t.Errorf("koto started in %s, want %s", got[0], start)
+			}
+			if got[1] != os.Getenv("HOME") || got[2] != folder {
+				t.Errorf("HOME, KOTO_HOME and KOTO_WORKFLOWS_DIR are %q", got[1:])
 			}
 		})
 	}
