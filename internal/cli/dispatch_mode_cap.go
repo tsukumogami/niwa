@@ -21,7 +21,8 @@ import (
 // within its dispatcher's, wherever the mode came from. It sits beside the
 // level and grant caps and names its dispatchers the same way (callerCap),
 // but it reads the mode from each dispatch's launch record, which is where
-// niwa writes the mode a worker was last launched with.
+// niwa writes the mode a worker was last launched with. The mode the session
+// was last seen in is compared beside it (running_mode.go).
 //
 // A mode that a flag asked for is refused, before anything is created: the
 // caller named it, so launching with another would ignore what it said. A
@@ -43,6 +44,8 @@ type dispatcherMode struct {
 	// unknown is why niwa has no mode for it, "" when it has one. It then
 	// counts as default (modecap.Dispatcher).
 	unknown string
+	// running is what niwa knows of the mode the session is in now.
+	running runningMode
 }
 
 // describe names the dispatcher and its mode for a message.
@@ -50,6 +53,9 @@ func (d dispatcherMode) describe() string {
 	who := "the calling session"
 	if d.dispatchID != "" {
 		who = "dispatch " + d.dispatchID
+	}
+	if d.running.tellsMore(d.mode) {
+		return d.describeRunning(who)
 	}
 	switch {
 	case d.unknown != "":
@@ -67,6 +73,9 @@ type modeCap struct {
 	// unplaced is why niwa can't say who started the calling session, when
 	// nothing about it points to a dispatch. It limits nothing.
 	unplaced string
+	// own is the mode the calling session was last seen in, when its id is
+	// no dispatcher's (readRunning).
+	own runningMode
 }
 
 // modes is what the rule compares: each dispatcher's mode, without the text
@@ -78,8 +87,9 @@ func (c *modeCap) modes() []modecap.Dispatcher {
 	var out []modecap.Dispatcher
 	for _, d := range c.dispatchers {
 		out = append(out, modecap.Dispatcher{Mode: d.mode, Unknown: d.unknown != ""})
+		out = append(out, d.running.compared()...)
 	}
-	return out
+	return append(out, c.own.compared()...)
 }
 
 // permits reports whether every dispatcher's mode has mode within it.
@@ -95,6 +105,9 @@ func (c *modeCap) why(wanted string) string {
 	for _, d := range c.dispatchers {
 		modes = append(modes, d.describe())
 		unknown = unknown || d.unknown != ""
+	}
+	if c.own.seen != "" {
+		modes = append(modes, c.own.describeOwn())
 	}
 	terminal := "run this dispatch from a terminal outside any agent session, at the workspace root"
 	if wanted != "" {
@@ -132,22 +145,25 @@ func (c *modeCap) refuseWider(explicit string, ag agent.Agent, flags agentplan.L
 
 // narrow holds the mode derivePermissionMode gave to every dispatcher's. A
 // mode within them comes back as it was with its source, and nothing is
-// printed. Any other becomes the widest one allowed, with one line saying
-// what it would have been and why, and permissionSourceNone, so the line for
-// the setting it replaces isn't printed too. With no mode from any source the
-// worker would start in the agent's default, and that is compared as one. It
-// is then passed as "default" spelled out, unless every dispatcher is in
-// bypassPermissions: with no flag, Claude Code takes the default mode its
-// settings name, which can be wider than the dispatcher's.
+// printed unless a running mode isn't known (noteRunningUnknown). Any other
+// becomes the widest one allowed, with one line saying what it would have been
+// and why, and permissionSourceNone, so the line for the setting it replaces
+// isn't printed too. With no mode from any source the worker would start in
+// the agent's default, and that is compared as one. It is then passed as
+// "default" spelled out, unless every dispatcher is in bypassPermissions: with
+// no flag, Claude Code takes the default mode its settings name, which can be
+// wider than the dispatcher's.
 // When no limit applies because niwa can't place the caller, one line says so.
 func (c *modeCap) narrow(warn io.Writer, mode string, source permissionSource, flags agentplan.LaunchFlags, cfgPath string) (string, permissionSource) {
 	if c != nil && c.unplaced != "" && len(c.dispatchers) == 0 {
 		fmt.Fprintf(warn, "niwa dispatch: no limit was applied to the worker's permission mode, because niwa can't tell who started the calling session: %s\n", c.unplaced)
 	}
 	if c == nil || !authcheck.TakesClaudeModes(flags) {
+		c.noteRunningUnknown(warn)
 		return mode, source
 	}
 	if c.permits(mode) {
+		c.noteRunningUnknown(warn)
 		if mode == "" && !c.permits(modecap.Bypass) {
 			return modecap.Default, source
 		}
@@ -213,12 +229,13 @@ func dispatcherModes(grants authcheck.GrantResolver, caller callerSession, cap *
 			c.dispatchers = append(c.dispatchers, dispatcherMode{unknown: origin.unknown})
 		}
 	}
+	c.readRunning(grants.Root, caller)
 	return c
 }
 
 // launchedMode reads the mode dispatchID's worker was last launched with, by
 // the checks resume and `niwa authority check` read it with. A mode the
-// worker's person switched to inside the session isn't on record.
+// worker's person switched to inside the session is readRunning's to find.
 func launchedMode(root, dispatchID string) dispatcherMode {
 	d := dispatcherMode{dispatchID: dispatchID}
 	if err := workspace.CheckLaunchStore(root); err != nil && !errors.Is(err, fs.ErrNotExist) {

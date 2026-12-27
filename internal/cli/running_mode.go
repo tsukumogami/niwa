@@ -1,0 +1,229 @@
+package cli
+
+import (
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"path/filepath"
+	"slices"
+	"strings"
+
+	"github.com/tsukumogami/niwa/internal/agent"
+	"github.com/tsukumogami/niwa/internal/authcheck"
+	"github.com/tsukumogami/niwa/internal/config"
+	"github.com/tsukumogami/niwa/internal/enginebase"
+	"github.com/tsukumogami/niwa/internal/modecap"
+	"github.com/tsukumogami/niwa/internal/removalpass"
+	"github.com/tsukumogami/niwa/internal/workspace"
+)
+
+// The running mode half of the permission mode cap (dispatch_mode_cap.go). A
+// person can switch a session to another mode while it runs, and the gate
+// hook keeps the last one it saw (gate_running_mode.go). A worker is held to
+// that mode and to the one its dispatcher was launched with: a stricter
+// running mode narrows what the worker may launch in, and a wider one never
+// widens it, since the launch mode is compared too.
+
+// runningMode is what niwa knows of the mode a dispatcher's session is in now.
+// The zero value is a dispatcher it doesn't apply to: one niwa can't name, or
+// one whose agent has no permission modes.
+type runningMode struct {
+	// seen is the mode the session was last seen in, "" when there is none.
+	// It can be workspace.RunningModeUnrecognized.
+	seen string
+	// unsure is why niwa can't tell which mode the session is in now, "" when
+	// seen is current.
+	unsure string
+}
+
+// compared is what the rule compares for the running mode: nothing when no mode
+// was seen. One niwa doesn't know counts as default.
+func (r runningMode) compared() []modecap.Dispatcher {
+	switch r.seen {
+	case "":
+		return nil
+	case workspace.RunningModeUnrecognized:
+		return []modecap.Dispatcher{{Unknown: true}}
+	}
+	return []modecap.Dispatcher{{Mode: r.seen}}
+}
+
+// tellsMore reports whether a message has to name the running mode beside the
+// launch mode, launched.
+func (r runningMode) tellsMore(launched string) bool {
+	if launched == "" {
+		launched = modecap.Default
+	}
+	return r.unsure != "" || r.seen != "" && r.seen != launched
+}
+
+// seenIn is the running mode as a message names it.
+func (r runningMode) seenIn() string {
+	if r.seen == workspace.RunningModeUnrecognized {
+		return "a mode niwa doesn't know, which counts as " + modecap.Default
+	}
+	return r.seen
+}
+
+// describeRunning is describe for a dispatcher whose running mode differs from
+// its launch mode, or may.
+func (d dispatcherMode) describeRunning(who string) string {
+	launched := fmt.Sprintf("%s was launched in %s", who, d.mode)
+	switch {
+	case d.unknown != "":
+		launched = fmt.Sprintf("%s has no permission mode on record (%s), so it counts as %s", who, d.unknown, modecap.Default)
+	case d.mode == "":
+		launched = fmt.Sprintf("%s was launched with no permission mode, which counts as %s", who, modecap.Default)
+	}
+	switch {
+	case d.running.unsure == "":
+		return fmt.Sprintf("%s, and niwa last saw it in %s", launched, d.running.seenIn())
+	case d.running.seen == "":
+		return fmt.Sprintf("%s, and niwa can't tell which mode it runs in now (%s)", launched, d.running.unsure)
+	}
+	return fmt.Sprintf("%s, and niwa last saw it in %s but can't tell which mode it runs in now (%s)", launched, d.running.seenIn(), d.running.unsure)
+}
+
+// describeOwn names the mode the calling session itself was last seen in, for
+// one that runs under an id no dispatcher's session is known by.
+func (r runningMode) describeOwn() string {
+	if r.unsure == "" {
+		return "niwa last saw the calling session in " + r.seenIn()
+	}
+	return fmt.Sprintf("niwa last saw the calling session in %s but can't tell which mode it runs in now (%s)", r.seenIn(), r.unsure)
+}
+
+// noteRunningUnknown prints one line for each dispatcher whose running mode
+// niwa can't tell, for a dispatch whose mode wasn't narrowed: a narrowed one
+// says it in its own line. It names the modes the worker's was compared with.
+func (c *modeCap) noteRunningUnknown(warn io.Writer) {
+	if c == nil {
+		return
+	}
+	for _, d := range c.dispatchers {
+		if d.running.unsure == "" {
+			continue
+		}
+		var with []string
+		switch {
+		case d.unknown != "":
+			with = append(with, fmt.Sprintf("%s, since it has no permission mode on record (%s)", modecap.Default, d.unknown))
+		case d.mode == "":
+			with = append(with, "the one it was launched with, which was none and counts as "+modecap.Default)
+		default:
+			with = append(with, "the one it was launched with, "+d.mode)
+		}
+		if d.running.seen != "" {
+			with = append(with, "the one niwa last saw it in, "+d.running.seenIn())
+		}
+		if c.own.seen != "" {
+			with = append(with, "the one niwa last saw the calling session in, "+c.own.seenIn())
+		}
+		fmt.Fprintf(warn, "niwa dispatch: niwa can't tell which permission mode dispatch %s runs in now (%s), so the worker's was compared with %s\n",
+			d.dispatchID, d.running.unsure, strings.Join(with, ", and with "))
+	}
+	if c.own.unsure != "" {
+		fmt.Fprintf(warn, "niwa dispatch: niwa can't tell which permission mode the calling session runs in now (%s), so the worker's was compared with the one niwa last saw it in, %s\n",
+			c.own.unsure, c.own.seenIn())
+	}
+}
+
+// readRunning reads the running mode of each dispatcher niwa can name, and
+// the calling session's own when its id is none of theirs. That one may be a
+// dispatcher's session under a new id niwa can't tie to it, as after /clear,
+// so its mode counts beside theirs.
+func (c *modeCap) readRunning(root string, caller callerSession) {
+	callerID := modeSessionID(caller)
+	known := callerID == "" || len(c.dispatchers) == 0
+	for i := range c.dispatchers {
+		if d := &c.dispatchers[i]; d.dispatchID != "" {
+			var id string
+			d.running, id = readRunningMode(root, d.dispatchID, callerID)
+			known = known || id == callerID
+		}
+	}
+	if known {
+		return
+	}
+	own := lastSeenMode(root, callerID)
+	if own.seen != "" {
+		c.own = own
+		return
+	}
+	for i := range c.dispatchers {
+		if r := &c.dispatchers[i].running; r.seen != "" && r.unsure == "" {
+			r.unsure = "the calling session runs under another id, and " + own.unsure
+		}
+	}
+}
+
+// modeSessionID is the calling session's id, or "" for one whose agent names
+// its session in no variable. No such agent has permission modes.
+func modeSessionID(caller callerSession) string {
+	if caller.varName == "" {
+		return ""
+	}
+	return caller.ID()
+}
+
+// readRunningMode finds dispatchID's session, by its launch record or, where
+// that doesn't read, its lineage entry, and the mode it was last seen in. id
+// is the session id it goes by. callerID is the calling session's, "" for none.
+func readRunningMode(root, dispatchID, callerID string) (mode runningMode, id string) {
+	var sessionID, instance, agentName string
+	if rec, err := workspace.ReadLaunchRecordChecked(root, dispatchID); err == nil {
+		sessionID, agentName = rec.SessionID, rec.Agent
+		if enginebase.ValidInstanceName(rec.InstanceName) {
+			instance = filepath.Join(root, rec.InstanceName)
+		}
+	} else if entry, ok := authcheck.ReadLineage(root, dispatchID); ok {
+		sessionID, agentName = entry.SessionID, entry.Agent
+	}
+	if agentName != "" {
+		ag, err := agent.ParseAgent(agentName)
+		if err != nil {
+			return runningMode{}, ""
+		}
+		if spec, ok := enginebase.DispatchLaunchSpec(ag); !ok || !authcheck.TakesClaudeModes(spec.Flags) {
+			return runningMode{}, ""
+		}
+	}
+	if !workspace.ValidSessionID(sessionID) {
+		return runningMode{unsure: "niwa doesn't know its session"}, ""
+	}
+	seen := lastSeenMode(root, sessionID)
+	// A session resumed under a new id is seen under that one. What was seen
+	// under the first is then from before the resume.
+	running, ok := removalpass.ObservedRunningID(sessionID, instance, root, removalpass.CallerRecordsRoot)
+	switch {
+	case ok && running != sessionID:
+		if now := lastSeenMode(root, running); now.seen != "" {
+			return now, running
+		}
+		seen.unsure = "it was resumed, and its gate hook has recorded no mode since"
+		return seen, running
+	case !ok && callerID != sessionID && seen.unsure == "":
+		seen.unsure = "niwa can't tell whether it was resumed under a new id since"
+	}
+	return seen, sessionID
+}
+
+// lastSeenMode is the mode on record for sessionID. A word that is no
+// permission mode counts as one niwa doesn't know, and is never passed on.
+func lastSeenMode(root, sessionID string) runningMode {
+	rec, err := workspace.ReadRunningMode(root, sessionID)
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		return runningMode{unsure: "its gate hook has recorded none"}
+	case err != nil:
+		return runningMode{unsure: "the record of it can't be read"}
+	}
+	if !slices.Contains(config.DispatchPermissionModes, rec.Mode) {
+		rec.Mode = workspace.RunningModeUnrecognized
+	}
+	if rec.Unsettled {
+		return runningMode{seen: rec.Mode, unsure: "it changed, and the change couldn't be recorded"}
+	}
+	return runningMode{seen: rec.Mode}
+}

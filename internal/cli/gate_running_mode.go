@@ -1,0 +1,80 @@
+package cli
+
+import (
+	"encoding/json"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/tsukumogami/niwa/internal/config"
+	"github.com/tsukumogami/niwa/internal/workspace"
+)
+
+// The gate hook sees the permission mode a session is in on every call it is
+// run for, so it keeps the last one, for dispatch to hold the session's
+// workers to (running_mode.go). Recording comes after the verdict is printed
+// and has a limit of its own: it never changes a verdict and never holds a
+// call for longer than that.
+
+// runningModeRecordLimit is how long the hook waits for the record.
+var runningModeRecordLimit = 250 * time.Millisecond
+
+// recordRunningMode writes the record. A variable so a test can fail it or
+// slow it down.
+var recordRunningMode = workspace.RecordRunningMode
+
+// seenMode is one tool call's session and the permission mode it was in.
+type seenMode struct {
+	root, sessionID, mode string
+	at                    time.Time
+}
+
+// seenMode is what this call shows of its session's permission mode. ok is
+// false for a call that shows none worth keeping: a session in no dispatched
+// instance, a payload with no mode, and a subagent's or teammate's call,
+// which can run in a mode of its own.
+func (g *gateContext) seenMode(p gatePayload) (seen seenMode, ok bool) {
+	if !g.inInst || !g.marker || p.PermissionMode == "" || p.HasAgentID {
+		return seenMode{}, false
+	}
+	mode := p.PermissionMode
+	if !slices.Contains(config.DispatchPermissionModes, mode) {
+		mode = workspace.RunningModeUnrecognized
+	}
+	return seenMode{root: g.root, sessionID: p.SessionID, mode: mode, at: g.started}, true
+}
+
+// keepSeenMode records what the call showed, if it showed anything, and
+// returns once that is done or the limit has passed. A failure is ignored:
+// where it can, the store marks the mode it couldn't change.
+func keepSeenMode(seen <-chan seenMode) {
+	var s seenMode
+	select {
+	case s = <-seen:
+	default:
+		return
+	}
+	done := make(chan struct{})
+	record := recordRunningMode
+	go func() {
+		defer close(done)
+		defer func() { _ = recover() }()
+		_ = record(s.root, s.sessionID, s.mode, s.at)
+	}()
+	select {
+	case <-done:
+	case <-time.After(runningModeRecordLimit):
+	}
+}
+
+// hasAgentID reports whether a payload's top level may name a subagent. Any
+// key that could be agent_id counts, whatever its case and value, since a
+// call that may be a subagent's says nothing certain about its session.
+func hasAgentID(top map[string]json.RawMessage) bool {
+	for key := range top {
+		if strings.EqualFold(key, "agent_id") {
+			return true
+		}
+	}
+	return false
+}

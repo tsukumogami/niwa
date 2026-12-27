@@ -133,6 +133,12 @@ machine config sets [global] on_gate_policy_failure = "closed".
 
 Ask and deny verdicts are appended to ~/.niwa/gate.log.
 
+In a dispatched instance the hook also keeps the permission mode the session
+is in, for niwa dispatch to hold the session's workers to. It writes only when
+the mode has changed, after the verdict is printed, and waits at most 250 ms
+for it. A failed write changes nothing about the verdict. A call whose payload
+carries agent_id, which a subagent's does, isn't counted.
+
 Exit codes: 0 printed a document, 2 usage or a bad -C.`,
 		Args: usageArgs(cobra.NoArgs),
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -140,8 +146,10 @@ Exit codes: 0 printed a document, 2 usage or a bad -C.`,
 				return err
 			}
 			stdin := cmd.InOrStdin()
+			seen := make(chan seenMode, 1)
+			defer keepSeenMode(seen)
 			return runGateUnderWatchdog(cmd, gate.LogCallHook, func() ([]byte, gate.LogEntry, error) {
-				doc, entry := gateHook(dir, stdin)
+				doc, entry := gateHook(dir, stdin, seen)
 				b, err := json.Marshal(doc)
 				if err != nil {
 					return nil, entry, err
@@ -356,6 +364,9 @@ type gatePayload struct {
 	ToolInput      json.RawMessage `json:"tool_input"`
 	PermissionMode string          `json:"permission_mode"`
 	Cwd            string          `json:"cwd"`
+	// HasAgentID says the call may be a subagent's (hasAgentID). It decides
+	// nothing about the call, only that the call's mode isn't kept.
+	HasAgentID bool `json:"-"`
 }
 
 // gatePayloadFields are the top-level keys the gate reads.
@@ -400,6 +411,7 @@ func readGatePayload(r io.Reader) (gatePayload, map[string]any, bool) {
 		return gatePayload{}, nil, false
 	}
 	p.ToolInput = top["tool_input"]
+	p.HasAgentID = hasAgentID(top)
 	var read []string
 	switch {
 	case gateCommandTools[p.ToolName]:
@@ -499,14 +511,18 @@ func exactObject(raw []byte, read []string) (map[string]json.RawMessage, bool) {
 }
 
 // gateHook decides one payload and returns the hook document and its log
-// entry.
-func gateHook(dir string, stdin io.Reader) (gate.HookDoc, gate.LogEntry) {
+// entry. What the call shows of its session's permission mode goes to seen,
+// which has room for it.
+func gateHook(dir string, stdin io.Reader, seen chan<- seenMode) (gate.HookDoc, gate.LogEntry) {
 	p, input, ok := readGatePayload(stdin)
 	if !ok {
 		doc := gate.FailureDoc(gate.FailurePayload)
 		return doc, gate.LogEntry{Call: gate.LogCallHook, Verdict: doc.Verdict, Reason: doc.Reason, Failure: gate.FailurePayload}
 	}
 	g := newGateContext(dir, p.SessionID)
+	if s, ok := g.seenMode(p); ok {
+		seen <- s
+	}
 	cwd := ""
 	if filepath.IsAbs(p.Cwd) {
 		cwd = filepath.Clean(p.Cwd)

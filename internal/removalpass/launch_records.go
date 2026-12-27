@@ -23,6 +23,19 @@ import (
 // transcript that is gone.
 const LaunchRecordGrace = time.Hour
 
+// sweepRunningModes removes the old running mode records of sessions no launch
+// record names. A session still running writes its own again at its next tool
+// call.
+func sweepRunningModes(workspaceRoot string, entries []workspace.LaunchRecordEntry, w io.Writer, now time.Time) {
+	owned := map[string]bool{}
+	for _, e := range entries {
+		owned[e.Record.SessionID] = true
+	}
+	if err := workspace.SweepRunningModes(workspaceRoot, owned, now); err != nil {
+		fmt.Fprintf(w, "niwa: warning: sweeping the running mode records: %s\n", removal.ScrubEvidence(err.Error(), 400))
+	}
+}
+
 // SweepLaunchRecords removes the launch records whose transcripts Claude Code
 // no longer holds, and keeps every other one. It returns how many it removed.
 //
@@ -46,6 +59,7 @@ func SweepLaunchRecords(workspaceRoot, home string, w io.Writer, now time.Time) 
 			removal.ScrubEvidence(workspace.LaunchDir(workspaceRoot), 400), removal.ScrubEvidence(err.Error(), 400))
 		return 0
 	}
+	sweepRunningModes(workspaceRoot, entries, w, now)
 	if len(entries) == 0 {
 		return 0
 	}

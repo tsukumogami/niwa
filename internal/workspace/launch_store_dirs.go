@@ -36,12 +36,12 @@ func launchStoreDirs(root string, subs []string) []string {
 }
 
 // prepareLaunchStore makes the launch store and each directory subs names
-// under it (HoldDirName, StopNoteDirName, SessionStateDirName), for a writer
-// about to put a file there. Each must be a real directory the current user
-// owns: a symlink, anything that isn't a directory and a directory another
-// user owns are refused before anything is made, written or chmodded
-// through them. A real directory with a loose mode is made 0700 through
-// its own descriptor, so the chmod can't follow a link.
+// under it (HoldDirName, StopNoteDirName, SessionStateDirName,
+// RunningModeDirName), for a writer about to put a file there. Each must be a
+// real directory the current user owns: a symlink, anything that isn't a
+// directory and a directory another user owns are refused before anything is
+// made, written or chmodded through them. A real directory with a loose mode is
+// made 0700 through its own descriptor, so the chmod can't follow a link.
 //
 // The check and the write that follows it are separate steps, so a store
 // swapped for a link between them still isn't caught; #1135 tracks that.

@@ -1,0 +1,192 @@
+package cli
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/tsukumogami/niwa/internal/authority"
+	"github.com/tsukumogami/niwa/internal/gate"
+	"github.com/tsukumogami/niwa/internal/workspace"
+)
+
+// seenPayload is a payload for one ungated Bash call in mode, with extra
+// top-level members.
+func seenPayload(t *testing.T, inst, mode string, extra map[string]any) string {
+	t.Helper()
+	p := map[string]any{
+		"session_id": showSessionA, "tool_name": "Bash", "tool_input": map[string]any{"command": "gh pr merge 1"},
+		"permission_mode": mode, "cwd": inst,
+	}
+	for k, v := range extra {
+		p[k] = v
+	}
+	b, err := json.Marshal(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
+}
+
+func wantSeen(t *testing.T, root, what, mode string) {
+	t.Helper()
+	rec, err := workspace.ReadRunningMode(root, showSessionA)
+	if mode == "" {
+		if !errors.Is(err, fs.ErrNotExist) {
+			t.Errorf("%s: recorded %+v (%v), want nothing", what, rec, err)
+		}
+		return
+	}
+	if err != nil || rec.Mode != mode || rec.Unsettled {
+		t.Errorf("%s: recorded %+v (%v), want %s", what, rec, err, mode)
+	}
+}
+
+// slowRecordLimit gives the record a minute, so a busy machine can't cut it
+// off in a test that isn't about the limit.
+func slowRecordLimit(t *testing.T) {
+	t.Helper()
+	prev := runningModeRecordLimit
+	runningModeRecordLimit = time.Minute
+	t.Cleanup(func() { runningModeRecordLimit = prev })
+}
+
+func TestGateHookKeepsTheSessionsMode(t *testing.T) {
+	gateTestEnv(t)
+	slowRecordLimit(t)
+	w, inst := gateWorkspace(t, authority.Autonomous)
+	for _, tc := range []struct{ mode, want string }{
+		{"bypassPermissions", "bypassPermissions"},
+		{"default", "default"},
+		{"", "default"}, // a payload that names no mode changes nothing
+		{"bypassPermissions", "bypassPermissions"},
+		{"somethingNew", workspace.RunningModeUnrecognized},
+	} {
+		hookDoc(t, inst, seenPayload(t, inst, tc.mode, nil))
+		wantSeen(t, w.root, "after a call in "+tc.mode, tc.want)
+	}
+}
+
+// The hook writes only when the mode has changed.
+func TestGateHookWritesTheModeOnlyOnChange(t *testing.T) {
+	gateTestEnv(t)
+	slowRecordLimit(t)
+	w, inst := gateWorkspace(t, authority.Autonomous)
+	path := filepath.Join(workspace.RunningModeDir(w.root), showSessionA+".json")
+	hookDoc(t, inst, seenPayload(t, inst, "auto", nil))
+	first, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hookDoc(t, inst, seenPayload(t, inst, "auto", nil))
+	second, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !os.SameFile(first, second) || !first.ModTime().Equal(second.ModTime()) {
+		t.Error("the hook wrote a mode that hadn't changed")
+	}
+}
+
+// A payload that may be a subagent's isn't counted, whatever form agent_id
+// has, and the gate decides it as it decides the same call without one.
+func TestGateHookLeavesOutASubagentsMode(t *testing.T) {
+	gateTestEnv(t)
+	slowRecordLimit(t)
+	w, inst := gateWorkspace(t, authority.Autonomous)
+	want := hookDoc(t, inst, seenPayload(t, inst, "", nil))
+	for name, extra := range map[string]map[string]any{
+		"a string":      {"agent_id": "a1b2"},
+		"a number":      {"agent_id": 7},
+		"an object":     {"agent_id": map[string]any{"id": "a1b2"}},
+		"null":          {"agent_id": nil},
+		"another case":  {"Agent_ID": "a1b2"},
+		"both spelled":  {"agent_id": "a1b2", "AGENT_ID": "c3d4"},
+		"an empty text": {"agent_id": ""},
+	} {
+		got := hookDoc(t, inst, seenPayload(t, inst, "bypassPermissions", extra))
+		if got.Verdict != want.Verdict || got.Reason != want.Reason || got.Failure != want.Failure {
+			t.Errorf("%s: the verdict is %+v, want %+v", name, got, want)
+		}
+		wantSeen(t, w.root, name, "")
+	}
+	hookDoc(t, inst, seenPayload(t, inst, "bypassPermissions", map[string]any{"agent_type": "reviewer"}))
+	wantSeen(t, w.root, "agent_type alone, which --agent sets", "bypassPermissions")
+}
+
+// An instance no dispatch made keeps no modes, and neither does explain.
+func TestGateHookKeepsNoModeOutsideADispatch(t *testing.T) {
+	gateTestEnv(t)
+	slowRecordLimit(t)
+	w := newShowWorkspace(t, checkPolicy)
+	inst := w.instance(t, "ws-1")
+	hookDoc(t, inst, seenPayload(t, inst, "default", nil))
+	wantSeen(t, w.root, "an instance with no authority record", "")
+
+	w, inst = gateWorkspace(t, authority.Autonomous)
+	runGate(t, "", "explain", "-C", inst, "--session", showSessionA, "--command", "gh pr merge 1")
+	wantSeen(t, w.root, "gate explain", "")
+}
+
+// A record that fails, panics or stalls leaves the verdict alone, and the
+// verdict is out before the record is tried.
+func TestGateHookRecordNeverChangesTheVerdict(t *testing.T) {
+	gateTestEnv(t)
+	_, inst := gateWorkspace(t, authority.Autonomous)
+	want := hookDoc(t, inst, seenPayload(t, inst, "default", nil))
+	if want.Verdict != gate.VerdictDeny {
+		t.Fatalf("the call is no test of a verdict: %+v", want)
+	}
+	prev, prevLimit := recordRunningMode, runningModeRecordLimit
+	t.Cleanup(func() { recordRunningMode, runningModeRecordLimit = prev, prevLimit })
+	release := make(chan struct{})
+	defer close(release)
+	for name, record := range map[string]func(string, string, string, time.Time) error{
+		"fails":  func(string, string, string, time.Time) error { return errors.New("no space left") },
+		"panics": func(string, string, string, time.Time) error { panic("in the store") },
+		"stalls": func(string, string, string, time.Time) error { <-release; return nil },
+	} {
+		t.Run(name, func(t *testing.T) {
+			called := make(chan struct{}, 1)
+			recordRunningMode = func(root, id, mode string, at time.Time) error {
+				called <- struct{}{}
+				return record(root, id, mode, at)
+			}
+			runningModeRecordLimit = 100 * time.Millisecond
+			start := time.Now()
+			got := hookDoc(t, inst, seenPayload(t, inst, "default", nil))
+			if waited := time.Since(start); waited > 20*time.Second {
+				t.Errorf("the call was held for %v", waited)
+			}
+			<-called
+			if got.Verdict != want.Verdict || got.Reason != want.Reason || got.Failure != want.Failure {
+				t.Errorf("the verdict is %+v, want %+v", got, want)
+			}
+		})
+	}
+	t.Run("comes after the verdict", func(t *testing.T) {
+		var out bytes.Buffer
+		var printed string
+		recordRunningMode = func(string, string, string, time.Time) error { printed = out.String(); return nil }
+		runningModeRecordLimit = time.Minute
+		cmd := newGateHookCmd()
+		cmd.SetIn(strings.NewReader(seenPayload(t, inst, "default", nil)))
+		cmd.SetOut(&out)
+		cmd.SetArgs([]string{"-C", inst})
+		if err := cmd.Execute(); err != nil {
+			t.Fatal(err)
+		}
+		if printed == "" || printed != out.String() {
+			t.Errorf("when the record was tried, the hook had printed %q of %q", printed, out.String())
+		}
+	})
+	if prevLimit > 250*time.Millisecond {
+		t.Errorf("the hook waits %v for the record; its help says at most 250 ms", prevLimit)
+	}
+}

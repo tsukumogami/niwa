@@ -24,7 +24,8 @@ var storeTestRecord = LaunchRecord{
 }
 
 // seedLaunchStore fills root's launch store the way niwa does: a launch
-// record, a hold, a stop note, a session-state file and a wake marker.
+// record, a hold, a stop note, a running mode, a session-state file and a wake
+// marker.
 func seedLaunchStore(t *testing.T, root string) {
 	t.Helper()
 	ctx := context.Background()
@@ -35,6 +36,9 @@ func seedLaunchStore(t *testing.T, root string) {
 		t.Fatal(err)
 	}
 	if err := WriteStopNote(root, StopNote{SessionID: storeTestSession, By: StopNoteByNiwaStop}); err != nil {
+		t.Fatal(err)
+	}
+	if err := RecordRunningMode(root, storeTestSession, "plan", time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	if err := AppendSessionLedger(ctx, root, storeTestSession, storeTestHolder, LedgerKindResume, time.Now()); err != nil {
@@ -158,6 +162,19 @@ func launchStoreOps() []storeOp {
 		}},
 		{"RemoveStopNote", []string{StopNoteDirName}, func(root string) (bool, string) {
 			return refusedBy(RemoveStopNote(root, storeTestSession))
+		}},
+		{"RecordRunningMode", []string{RunningModeDirName}, func(root string) (bool, string) {
+			return refusedBy(RecordRunningMode(root, storeTestSession2, "plan", time.Now()))
+		}},
+		{"ReadRunningMode", []string{RunningModeDirName}, func(root string) (bool, string) {
+			_, err := ReadRunningMode(root, storeTestSession)
+			return refusedRead(err)
+		}},
+		{"RemoveRunningMode", []string{RunningModeDirName}, func(root string) (bool, string) {
+			return refusedBy(RemoveRunningMode(root, storeTestSession))
+		}},
+		{"SweepRunningModes", []string{RunningModeDirName}, func(root string) (bool, string) {
+			return refusedBy(SweepRunningModes(root, nil, time.Now().Add(2*RunningModeKeep)))
 		}},
 		{"LockHold", []string{SessionStateDirName}, func(root string) (bool, string) {
 			release, err := LockHold(ctx, root, storeTestSession2, storeTestHolder)
