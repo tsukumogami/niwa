@@ -300,6 +300,23 @@ func TestResolveSessionIDByPath_UnknownPathErrors(t *testing.T) {
 	}
 }
 
+// TestResolveSessionIDByPath_NoSessionID verifies that a state file with a
+// path and no session id matches: an empty id isn't "nothing found".
+func TestResolveSessionIDByPath_NoSessionID(t *testing.T) {
+	wt := filepath.Join(t.TempDir(), "wt-a")
+	root := seedLifecycleSessions(t, nil)
+	state, err := json.Marshal(map[string]any{"v": 1, "status": worktree.SessionStatusActive, "worktree_path": wt})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, ".niwa", "sessions", "aaaaaaaa.json"), state, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if id, err := resolveSessionIDByPath(root, wt); id != "" || err != nil {
+		t.Errorf("resolveSessionIDByPath = %q, %v, want an empty id and no error", id, err)
+	}
+}
+
 // TestResolveSessionIDByPath_SkipsTerminalSessions verifies that an ended
 // session whose WorktreePath matches is NOT resolved (its directory is gone;
 // resolving it would try to destroy an already-destroyed session).
