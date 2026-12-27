@@ -743,6 +743,26 @@ func TestWatchOpen_FilesThatCantBeChecked(t *testing.T) {
 	if strings.Contains(err.Error(), "Put that right first") || len(attached) != 0 {
 		t.Errorf("attached %v: %v", attached, err)
 	}
+
+	// No pass continues a review with an older list, whatever is pushed.
+	rec := listedByAnOlderNiwa(t, f.root, f.loadRecord(t))
+	if err := watch.ApplyReviewSettings(f.inst, true, rec.ReadPlaces); err != nil {
+		t.Fatal(err)
+	}
+	if rec.SettingsDigest, err = watch.ReviewSettingsDigest(f.inst); err != nil {
+		t.Fatal(err)
+	}
+	if err := watch.SaveStagedRecord(f.root, rec); err != nil {
+		t.Fatal(err)
+	}
+	attached, err = openReviewForReal(t, f)
+	assertInOrder(t, err, "second can't be read: git took no setting from it",
+		"If the check ran out of time, run niwa watch open "+rec.Handle+" again",
+		"A new commit doesn't help here: an older niwa staged this review without CLAUDE_CODE_MESSAGING_TOKEN",
+		"Have a person run niwa watch discard "+rec.Handle)
+	if strings.Contains(err.Error(), "a pass continues this review") || len(attached) != 0 {
+		t.Errorf("attached %v: %v", attached, err)
+	}
 }
 
 // A login stored since the stage refuses the wake, before the session is
