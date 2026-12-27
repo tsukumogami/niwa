@@ -29,6 +29,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/hostdir"
 	"github.com/tsukumogami/niwa/internal/lineage"
 	"github.com/tsukumogami/niwa/internal/observe"
+	"github.com/tsukumogami/niwa/internal/testutil/gitquiet"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -267,12 +268,12 @@ func (w *Workspace) RegistryPath() string {
 // ancestor processes, which this doesn't stop: only a test file may name the
 // variable that does.
 func (w *Workspace) Env() []string {
-	return []string{
-		"HOME=" + w.Home,
-		"PATH=" + w.bin() + ":/usr/bin:/bin",
-		"TMPDIR=" + os.TempDir(),
+	return append(gitquiet.Env(),
+		"HOME="+w.Home,
+		"PATH="+w.bin()+":/usr/bin:/bin",
+		"TMPDIR="+os.TempDir(),
 		"LANG=C",
-	}
+	)
 }
 
 // Use makes Env the whole environment of the test's own process until t ends,
