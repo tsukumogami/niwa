@@ -1021,9 +1021,12 @@ where nothing above them is closed, the check refuses them. Discard then
 keeps the review as held, says the refusal is niwa's check, not Claude Code's
 removal, and after its summary lists every session it left stopped (still
 listed in Claude Code's agent view) and one `chmod go-w` command naming each refused directory.
-A check that couldn't finish (a group file it couldn't read, a directory that
-changed, a time limit) is could-not-check, names no `chmod`, and says to run
-the command again:
+A check that couldn't finish (an entry it couldn't read, a directory that
+changed, a time limit) is could-not-check and says to run the command again.
+When niwa can't tell who is in the directory's group, which running again
+doesn't change, it says what to do instead
+([What counts as your private group](ephemeral-session-instances.md#what-counts-as-your-private-group)).
+A refusal for a write bit reads:
 
 ```
 niwa watch: kept staged review for acme/api#12 (handle watch_acme_api_12): niwa's check before Claude Code's removal refused it: /home/me/.claude/jobs/<session id> is writable by group or others (mode 775)

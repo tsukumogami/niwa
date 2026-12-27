@@ -7,6 +7,7 @@ import (
 	"slices"
 
 	"github.com/tsukumogami/niwa/internal/sessionlist"
+	"github.com/tsukumogami/niwa/internal/shellword"
 )
 
 // A worker whose turn is over and whose process is gone, while its job state
@@ -79,7 +80,7 @@ func (r *retaskRun) checkBusyState() (retaskResult, error) {
 // helpersLeft, refused only because the caller isn't the command, needs just
 // the command.
 func (r *retaskRun) refuseBusyNoProcess(word string, helpersLeft bool) (retaskResult, error) {
-	t := shellToken(r.target)
+	t := shellword.Token(r.target)
 	step := fmt.Sprintf("To wake it anyway, run niwa stop %s, then niwa retask %s <prompt>; if the session left a background shell running, neither command ends it", t, t)
 	if helpersLeft {
 		step = fmt.Sprintf("Its turn is over and only helpers that ended with the process are still counted. To wake it, run niwa retask %s <prompt>", t)

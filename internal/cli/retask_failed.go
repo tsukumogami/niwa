@@ -10,6 +10,7 @@ import (
 
 	"github.com/tsukumogami/niwa/internal/callerplace"
 	"github.com/tsukumogami/niwa/internal/removalpass"
+	"github.com/tsukumogami/niwa/internal/shellword"
 	"github.com/tsukumogami/niwa/internal/worktree"
 )
 
@@ -56,7 +57,7 @@ func (r *retaskRun) checkFailed(state string) (retaskResult, error) {
 // that made retask look.
 func (r *retaskRun) noRecordedProcess(what string) (retaskResult, error) {
 	v := r.v
-	again := fmt.Sprintf("run niwa retask %s <prompt> again once", shellToken(r.target))
+	again := fmt.Sprintf("run niwa retask %s <prompt> again once", shellword.Token(r.target))
 	pid, err := sessionRecordedProcess(statusRecordsDirBeside(r.jobsDir), v.ShortID, v.SessionID, v.running())
 	if err != nil {
 		return r.refuse(retaskStateUnknown, "the job state of session %s %s, and retask can't tell whether a process of it is still running: %v; a wake would start a copy of a running session, so retask didn't wake it; %s Claude Code's records of its processes can be read%s", v.SessionID, what, err, again, r.stoppedSuffix())

@@ -15,6 +15,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/callerplace"
 	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/sessionlist"
+	"github.com/tsukumogami/niwa/internal/shellword"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -553,7 +554,7 @@ func noticePendingExit(sessionID string, werr error) error {
 	tellNow := ""
 	if word == retaskBusy && !refusedWithNoProcess(werr) {
 		why = "it is in the middle of a turn"
-		tellNow = fmt.Sprintf("; niwa retask --interrupt %s <prompt> tells it now", shellToken(sessionID))
+		tellNow = fmt.Sprintf("; niwa retask --interrupt %s <prompt> tells it now", shellword.Token(sessionID))
 	}
 	return &exitCodeError{
 		code: clidoc.ExitNoticePending,

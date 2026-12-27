@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/tsukumogami/niwa/internal/removalpass"
+	"github.com/tsukumogami/niwa/internal/shellword"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -121,7 +122,7 @@ func settleRekey(ctx context.Context, root, arg, instancePath string, rec worksp
 	case 1:
 	default:
 		return unknown("the workspace holds more than one other session record of this dispatch in instance %s (%s), so niwa can't tell which session is current; nothing was changed or launched; compare them with niwa sessions <id> --last-message, remove the records of the ones that aren't current from %s, and run niwa resume %s again",
-			rec.InstanceName, strings.Join(ids, ", "), sessionsDir, shellToken(rec.InstanceName))
+			rec.InstanceName, strings.Join(ids, ", "), sessionsDir, shellword.Token(rec.InstanceName))
 	}
 	id := ids[0]
 
@@ -133,7 +134,7 @@ func settleRekey(ctx context.Context, root, arg, instancePath string, rec worksp
 	}
 	if now.SessionID != rec.SessionID {
 		return rec, false, workerRefuse(verbResume, arg, retaskConcurrency, "another niwa command changed session %s's launch record while this one started; run niwa resume %s again",
-			rec.SessionID, shellToken(rec.InstanceName))
+			rec.SessionID, shellword.Token(rec.InstanceName))
 	}
 
 	rows, err := removalpass.ListClaudeSessionsFunc(ctx)
@@ -153,7 +154,7 @@ func settleRekey(ctx context.Context, root, arg, instancePath string, rec worksp
 		}
 		if ownRecord && own == other {
 			return unknown("the workspace holds two session records of this dispatch in instance %s, %s and %s, neither session is running, and nothing says which one is current; compare them with niwa sessions <id> --last-message, remove the other one's record from %s, and run niwa resume %s again",
-				rec.InstanceName, rec.SessionID+".json", id+".json", sessionsDir, shellToken(rec.InstanceName))
+				rec.InstanceName, rec.SessionID+".json", id+".json", sessionsDir, shellword.Token(rec.InstanceName))
 		}
 	}
 
@@ -164,7 +165,7 @@ func settleRekey(ctx context.Context, root, arg, instancePath string, rec worksp
 			state = ", where it is running now"
 		}
 		return unknown("an earlier resume continued session %s under %s%s, and niwa couldn't finish moving its records there: %v; nothing was launched; run niwa resume %s again once that is settled",
-			rec.SessionID, id, state, err, shellToken(rec.InstanceName))
+			rec.SessionID, id, state, err, shellword.Token(rec.InstanceName))
 	}
 	return moved, true, nil
 }
@@ -225,7 +226,7 @@ func refuseUnplacedRunning(root, arg, instancePath string, rec workspace.LaunchR
 	if in := removalpass.SessionsRootedAtInstance(open, instancePath, ""); len(in) > 0 {
 		return workerRefuse(verbResume, arg, retaskStraySession,
 			"%s, and niwa can't tell whether it is session %s running under a new id, so nothing was launched; look at it with claude agents, and once it has ended or you have closed it run niwa resume %s again",
-			strayNames(in), rec.SessionID, shellToken(rec.InstanceName))
+			strayNames(in), rec.SessionID, shellword.Token(rec.InstanceName))
 	}
 	why := removalpass.UnplacedRunningSession(open, instancePath)
 	for _, r := range open {
@@ -238,7 +239,7 @@ func refuseUnplacedRunning(root, arg, instancePath string, rec workspace.LaunchR
 		}
 	}
 	if why != "" {
-		return workerRefuse(verbResume, arg, retaskStateUnknown, "%s; nothing was launched; look at it with claude agents, and run niwa resume %s again once that session has ended", why, shellToken(rec.InstanceName))
+		return workerRefuse(verbResume, arg, retaskStateUnknown, "%s; nothing was launched; look at it with claude agents, and run niwa resume %s again once that session has ended", why, shellword.Token(rec.InstanceName))
 	}
 	return nil
 }

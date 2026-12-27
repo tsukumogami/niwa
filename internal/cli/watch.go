@@ -26,6 +26,8 @@ import (
 	"github.com/tsukumogami/niwa/internal/hostdir"
 	"github.com/tsukumogami/niwa/internal/instancelock"
 	"github.com/tsukumogami/niwa/internal/keyreport"
+	"github.com/tsukumogami/niwa/internal/launchplan"
+	"github.com/tsukumogami/niwa/internal/provision"
 	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/sandboxbin"
@@ -483,7 +485,7 @@ func runWatchPass(cmd *cobra.Command, cwd, root, token string) (watchPassResult,
 		return res, fmt.Errorf("niwa watch: %w", err)
 	}
 	fmt.Fprintf(cmd.OutOrStdout(), "niwa watch: %s\n", plan.posture())
-	if _, err := lookClaude(); err != nil {
+	if _, err := provision.LookClaude(); err != nil {
 		return res, fmt.Errorf("niwa watch: claude binary not found in PATH; install Claude Code before watching")
 	}
 
@@ -501,7 +503,7 @@ func runWatchPass(cmd *cobra.Command, cwd, root, token string) (watchPassResult,
 	// meets them. The document source polls only when the workspace turns it
 	// on; a pass with it off removes its state and makes no document call.
 	if token == "" {
-		token = resolveGitHubToken()
+		token = provision.GitHubToken()
 	}
 	client := github.NewAPIClient(token)
 	out := cmd.OutOrStdout()
@@ -2005,8 +2007,8 @@ func stageReview(cmd *cobra.Command, root, cwd, token string, client *github.API
 		return err
 	}
 
-	slug := sanitizeInstanceSlug(fmt.Sprintf("watch-%s-%s-%d", pr.Owner, pr.Repo, pr.Number))
-	namePrefix, err := dispatchNameSuffix(slug)
+	slug := provision.Slug(fmt.Sprintf("watch-%s-%s-%d", pr.Owner, pr.Repo, pr.Number))
+	namePrefix, err := provision.NameSuffix(slug)
 	if err != nil {
 		return fmt.Errorf("generating instance name: %w", err)
 	}
@@ -2026,7 +2028,7 @@ func stageReview(cmd *cobra.Command, root, cwd, token string, client *github.API
 	// way niwa dispatch resolves it. With nothing configured the launch carries
 	// no --model and the review runs on Claude Code's own default, as a
 	// dispatch does.
-	reviewModel, modelWarning := resolveDispatchModel(claudeLaunchSpec(), gc.Global.DispatchModel)
+	reviewModel, modelWarning := launchplan.ResolveModel(claudeLaunchSpec(), gc.Global.DispatchModel)
 	if modelWarning != "" {
 		fmt.Fprintf(cmd.ErrOrStderr(), "niwa watch: %s\n", modelWarning)
 	}
@@ -2183,7 +2185,7 @@ func stageReview(cmd *cobra.Command, root, cwd, token string, client *github.API
 	// The review's reap key, minted here and kept in its staged record, which
 	// is its source: the watch mapping written after the launch copies it
 	// from the record, never mints its own.
-	reapKey, err := newDispatchID(dispatchRandReader)
+	reapKey, err := newDispatchID(provision.RandReader)
 	if err != nil {
 		return fmt.Errorf("generating the review's reap key: %w", err)
 	}
@@ -2353,13 +2355,13 @@ func removeLaunchSettings(instancePath string) {
 // continuation's wake runs in the same mode, and its saved-options check
 // refuses a job without it.
 //
-// model is the already-resolved --model value (see resolveDispatchModel), or
+// model is the already-resolved --model value (see launchplan.ResolveModel), or
 // "" for none. Claude Code saves it with the job, so a continuation's wake
 // keeps it.
 //
 // creds are the model credentials the session's settings file carries
 // (withholdContainedSecrets). An error means that file couldn't be written.
-func watchReviewLaunch(instancePath, slug, prompt, model string, sandbox bool, places *watch.ReadPlaces, creds map[string]any, env launchEnvShape) (launchRequest, error) {
+func watchReviewLaunch(instancePath, slug, prompt, model string, sandbox bool, places *watch.ReadPlaces, creds map[string]any, env launchplan.EnvShape) (launchRequest, error) {
 	passthrough := buildDispatchPassthrough(claudeLaunchSpec().Flags, slug, model, watch.ReviewPermissionMode)
 	if sandbox {
 		// Belt-and-suspenders: reduce MCP server loading so the egress-deny hook
@@ -2391,7 +2393,7 @@ func launchContainedSession(ctx context.Context, req launchRequest, places *watc
 // a document launch carries a plugin directory. A review is woken later with
 // the options this launch saved, and its saved-options check refuses a
 // plugin directory, while a document session is never continued.
-func watchDocumentLaunch(instancePath, slug, prompt, model, pluginDir string, store watch.KotoStore, places *watch.ReadPlaces, creds map[string]any, env launchEnvShape) (launchRequest, error) {
+func watchDocumentLaunch(instancePath, slug, prompt, model, pluginDir string, store watch.KotoStore, places *watch.ReadPlaces, creds map[string]any, env launchplan.EnvShape) (launchRequest, error) {
 	spec := claudeLaunchSpec()
 	passthrough := buildDispatchPassthrough(spec.Flags, slug, model, watch.ReviewPermissionMode)
 	passthrough = append(passthrough, "--strict-mcp-config", spec.Flags.PluginDir, pluginDir)
@@ -2403,9 +2405,9 @@ func watchDocumentLaunch(instancePath, slug, prompt, model, pluginDir string, st
 // shaping `niwa dispatch` applies, and on top of it every credential-shaped
 // name but the model's withheld (config.ReviewWithheldEnvName). A review
 // carries no lineage.
-func watchLaunchEnv(root, reapKey string) launchEnvShape {
+func watchLaunchEnv(root, reapKey string) launchplan.EnvShape {
 	passthrough, unset := loadDispatchEnvLists(root)
-	return launchEnvShape{Passthrough: passthrough, Unset: unset, ReapKey: reapKey, WithholdCredentials: true, WakeWatcherOn: wakeWatcherOnPath()}
+	return launchplan.EnvShape{Passthrough: passthrough, Unset: unset, ReapKey: reapKey, WithholdCredentials: true, WakeWatcherOn: launchplan.WakeWatcherOnPath()}
 }
 
 // reportWithheldEnv tells the operator which variables a review session was
@@ -2422,16 +2424,16 @@ func reportWithheldEnv(w io.Writer, pr, kind, from string, names []string) {
 
 // watchLaunchRequest is the review stage's launch request: Claude
 // Code, backgrounded, in the review instance. Its environment goes through
-// applyLaunchEnv, the path `niwa dispatch` uses. The settings it produces, with
+// launchplan.ApplyEnv, the path `niwa dispatch` uses. The settings it produces, with
 // creds and what watch.ReviewLaunchSettings gives, go into the file places
 // names, and the launch carries that file's path, so no value is on a command
 // line. Claude Code saves the path with the session, and a continuation's
 // saved-options check holds the file to what was written here. The option that
 // leaves the instance's settings out goes with the file, which holds the
 // session's hooks and limits.
-func watchLaunchRequest(instancePath, prompt string, passthrough []string, store *watch.KotoStore, places *watch.ReadPlaces, creds map[string]any, env launchEnvShape) (launchRequest, error) {
+func watchLaunchRequest(instancePath, prompt string, passthrough []string, store *watch.KotoStore, places *watch.ReadPlaces, creds map[string]any, env launchplan.EnvShape) (launchRequest, error) {
 	spec := claudeLaunchSpec()
-	workerEnv := applyLaunchEnv(spec, map[string]any{}, os.Environ(), env)
+	workerEnv := launchplan.ApplyEnv(spec, map[string]any{}, os.Environ(), env)
 	// The settings are shaped on their own, with creds as further declared
 	// names, so creds are in the file and not in the process environment.
 	base, inFile := os.Environ(), env
@@ -2444,7 +2446,7 @@ func watchLaunchRequest(instancePath, prompt string, passthrough []string, store
 	base = append(base, watch.AttachmentsOffEnv+"=1", watch.WithheldNamesEnv+"="+strings.Join(places.Withheld, " "))
 	inFile.Passthrough = append(inFile.Passthrough, watch.AttachmentsOffEnv, watch.WithheldNamesEnv)
 	doc := watch.ReviewLaunchSettings(instancePath, store, places)
-	applyLaunchEnv(spec, doc, base, inFile)
+	launchplan.ApplyEnv(spec, doc, base, inFile)
 	if err := places.WriteLaunchSettings(doc); err != nil {
 		return launchRequest{}, err
 	}

@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 
+	"github.com/tsukumogami/niwa/internal/launchplan"
 	"github.com/tsukumogami/niwa/internal/watch"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
@@ -24,7 +25,7 @@ type errDocumentPluginUnavailable struct {
 
 func (e *errDocumentPluginUnavailable) Error() string {
 	return fmt.Sprintf("%s %s, which provides its /%s:%s command, but %v",
-		documentPluginErrorPrefix, quoteEntry(e.plugin), e.plugin, e.command, e.cause)
+		documentPluginErrorPrefix, launchplan.QuoteEntry(e.plugin), e.plugin, e.command, e.cause)
 }
 
 func (e *errDocumentPluginUnavailable) Unwrap() error { return e.cause }
@@ -34,7 +35,7 @@ func (e *errDocumentPluginUnavailable) Unwrap() error { return e.cause }
 // listed for the instance in its launch plugin list (apply writes that list
 // for every instance niwa watch provisions), and it gets the check dispatch
 // gives a declared plugin's copy before it reaches a command line
-// (checkLaunchPluginCopy, which mergeDeclaredPlugins runs too), at its
+// (launchplan.CheckPluginCopy, which launchplan.MergeDeclaredPlugins runs too), at its
 // strictest, with no real directory in the instance let through: a clean
 // absolute path under the instance or the workspace's managed copy of one of
 // the instance's repos, resolving outside every area the session can write,
@@ -91,34 +92,34 @@ func documentPluginDir(layout *watch.DocumentLayout, instancePath, storesRoot st
 	}
 
 	if storesRoot == "" {
-		return refuse("the session's koto stores root is unknown, so its copy %s can't be checked against what the session can write", quoteEntry(root))
+		return refuse("the session's koto stores root is unknown, so its copy %s can't be checked against what the session can write", launchplan.QuoteEntry(root))
 	}
 	// From here on only the resolved path is used: the listed one may run
 	// through a link inside the instance, which the session could replace
 	// after this check with a directory of its own.
-	root, err = checkLaunchPluginCopy(launchPluginCopy{
-		name:          name,
-		root:          root,
-		instancePath:  instancePath,
-		instanceRepos: stateRepos(instancePath),
-		writable:      documentSessionWritableAreas(instancePath, storesRoot),
-		writer:        "the session",
+	root, err = launchplan.CheckPluginCopy(launchplan.PluginCopy{
+		Name:          name,
+		Root:          root,
+		InstancePath:  instancePath,
+		InstanceRepos: stateRepos(instancePath),
+		Writable:      documentSessionWritableAreas(instancePath, storesRoot),
+		Writer:        "the session",
 	})
 	if err != nil {
 		return refuse("%v", err)
 	}
 	if !pluginHasCommand(root, command) {
-		return refuse("its copy %s has no %s command", quoteEntry(root), command)
+		return refuse("its copy %s has no %s command", launchplan.QuoteEntry(root), command)
 	}
 	return root, nil
 }
 
 // documentSessionWritableAreas is where a staged document session can write:
 // the instance, and the koto stores root its live directory sits in.
-func documentSessionWritableAreas(instancePath, storesRoot string) []writableArea {
-	return []writableArea{
-		{"the instance", instancePath},
-		{"the koto stores", storesRoot},
+func documentSessionWritableAreas(instancePath, storesRoot string) []launchplan.WritableArea {
+	return []launchplan.WritableArea{
+		{Desc: "the instance", Dir: instancePath},
+		{Desc: "the koto stores", Dir: storesRoot},
 	}
 }
 

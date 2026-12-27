@@ -256,7 +256,7 @@ func restoreSessionStore(workspaceRoot string) error {
 	configDir := filepath.Join(workspaceRoot, StateDir)
 	restored, err := config.RestoreInterruptedSwap(configDir)
 	if restored {
-		config.ReportRestoredSwap(configDir)
+		config.ReportRestoredSwap(os.Stderr, configDir)
 	}
 	return err
 }

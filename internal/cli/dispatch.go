@@ -2,11 +2,8 @@ package cli
 
 import (
 	"bytes"
-	"crypto/rand"
-	"encoding/hex"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -19,9 +16,12 @@ import (
 	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/firstread"
+	"github.com/tsukumogami/niwa/internal/githubclient"
 	"github.com/tsukumogami/niwa/internal/keyreport"
+	"github.com/tsukumogami/niwa/internal/launchplan"
 	"github.com/tsukumogami/niwa/internal/lineage"
 	"github.com/tsukumogami/niwa/internal/promptcapture"
+	"github.com/tsukumogami/niwa/internal/provision"
 	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/sessionlist"
 	"github.com/tsukumogami/niwa/internal/testfault"
@@ -120,12 +120,6 @@ var (
 	// triBoolValue in dispatch_keepalive.go).
 	dispatchKeepAlive *bool
 )
-
-// maxDispatchSlugRunes caps the sanitized --name slug so it cannot dominate the
-// instance directory name (which is "<config>+<slug>-<8hex>"). 40 runes is
-// generous for a human-readable label while leaving room below filesystem name
-// limits for the config prefix and the "-<8hex>" signature suffix.
-const maxDispatchSlugRunes = 40
 
 const (
 	// dispatchPendingMarker is the file dropped inside a dispatch-created
@@ -601,7 +595,7 @@ func runDispatch(cmd *cobra.Command, args []string) (retErr error) {
 	// (3a') Provisioning always builds a GitHub client, so an address it would
 	// refuse is refused here, before the prompt is captured or anything is
 	// created.
-	if err := checkGitHubAPIURL(); err != nil {
+	if err := githubclient.Check(); err != nil {
 		return &dispatchRefusal{err: fmt.Errorf("niwa: error: %w", err), reason: clidoc.ReasonGitHubAPIURLInvalid}
 	}
 
@@ -681,14 +675,14 @@ func runDispatch(cmd *cobra.Command, args []string) (retErr error) {
 	if err := validateRequestedSkill(dispatchSkill); err != nil {
 		return dispatchUsage(fmt.Errorf("niwa: error: %w", err))
 	}
-	briefID := briefDigest([]byte(prompt))
+	briefID := launchplan.BriefDigest([]byte(prompt))
 	var briefContent []byte
 	if dispatchBrief != "" {
 		content, err := readBriefFile(dispatchBrief, workspaceRoot)
 		if err != nil {
 			return fmt.Errorf("niwa: error: %w", err)
 		}
-		briefID = briefDigest(content)
+		briefID = launchplan.BriefDigest(content)
 		briefContent = content
 	}
 	// --first-read is checked here too, so a declaration the worker could
@@ -728,8 +722,8 @@ func runDispatch(cmd *cobra.Command, args []string) (retErr error) {
 	// structural signature removalpass.IsDispatchInstanceName (and thus the reaper
 	// backstop) keys on -- there is no "disp" literal. A failed read returns
 	// here, before anything is reaped or provisioned.
-	slug := sanitizeInstanceSlug(dispatchName)
-	token, err := newDispatchToken()
+	slug := provision.Slug(dispatchName)
+	token, err := provision.NewToken()
 	if err != nil {
 		return fmt.Errorf("niwa: error: generating instance name: %w", err)
 	}
@@ -738,12 +732,12 @@ func runDispatch(cmd *cobra.Command, args []string) (retErr error) {
 	// independent of it: the token only has to be unique among this
 	// workspace's instance directories, and the identity has to be unique
 	// everywhere the worker's telemetry ends up.
-	dispatchID, err := newDispatchID(dispatchRandReader)
+	dispatchID, err := newDispatchID(provision.RandReader)
 	if err != nil {
 		return fmt.Errorf("niwa: error: generating the dispatch id: %w", err)
 	}
 	parentSessionID := auth.parentSession.ID
-	namePrefix := dispatchInstancePrefix(slug, token)
+	namePrefix := provision.InstancePrefix(slug, token)
 	// The session name shares the instance's token, so it is unique for the
 	// same reason the directory is. It is forwarded only to an agent that
 	// declares a display-name flag; the gate reads a declared flag spelling,
@@ -752,7 +746,7 @@ func runDispatch(cmd *cobra.Command, args []string) (retErr error) {
 	// claims a name the agent was never given.
 	forwardedName := ""
 	if spec.Flags.DisplayName != "" {
-		forwardedName = dispatchSessionName(slug, token)
+		forwardedName = provision.SessionName(slug, token)
 	}
 	// "+" is the end-of-config marker for dispatch instances, present for every
 	// dispatch whether or not a slug is supplied: no-name dispatch is
@@ -962,12 +956,12 @@ func runDispatch(cmd *cobra.Command, args []string) (retErr error) {
 	// vendor name) is resolved against the launched agent's own vocabulary to the
 	// concrete name its --model receives, and an unrecognized value is forwarded
 	// as-is with a warning rather than blocking the launch (see
-	// resolveDispatchModel).
+	// launchplan.ResolveModel).
 	effectiveModel := dispatchModel
 	if effectiveModel == "" {
 		effectiveModel = strings.TrimSpace(gc.Global.DispatchModel)
 	}
-	resolvedModel, modelWarning := resolveDispatchModel(spec, effectiveModel)
+	resolvedModel, modelWarning := launchplan.ResolveModel(spec, effectiveModel)
 	if modelWarning != "" {
 		fmt.Fprintf(cmd.ErrOrStderr(), "niwa dispatch: %s\n", modelWarning)
 	}
@@ -1011,7 +1005,7 @@ func runDispatch(cmd *cobra.Command, args []string) (retErr error) {
 	if stateErr == nil {
 		recordedPermissions = state.ClaudePermissions
 	}
-	permissionMode, permSource := derivePermissionMode(dispatchPermissionMode, hostPermissionMode, recordedPermissions, spec.Flags)
+	permissionMode, permSource := launchplan.DerivePermissionMode(dispatchPermissionMode, hostPermissionMode, recordedPermissions, spec.Flags)
 	// An explicit --permission-mode sets the mode regardless of the posture, so
 	// the warning is skipped then: it would describe a decision that changed
 	// nothing. It still prints for an agent whose permission flag the
@@ -1023,9 +1017,9 @@ func runDispatch(cmd *cobra.Command, args []string) (retErr error) {
 	}
 	permissionMode, permSource = auth.modes.narrow(cmd.ErrOrStderr(), permissionMode, permSource, spec.Flags, cfgPath)
 	switch permSource {
-	case permissionSourceHost:
+	case launchplan.PermissionSourceHost:
 		fmt.Fprintf(cmd.ErrOrStderr(), "niwa dispatch: using --permission-mode %s from [global] dispatch_permission_mode in %s\n", permissionMode, cfgPath)
-	case permissionSourceWorkspace:
+	case launchplan.PermissionSourceWorkspace:
 		fmt.Fprintf(cmd.ErrOrStderr(), "niwa dispatch: derived --permission-mode %s from the workspace's declared permissions posture\n", permissionMode)
 	}
 
@@ -1059,7 +1053,7 @@ func runDispatch(cmd *cobra.Command, args []string) (retErr error) {
 				instanceRepos[name] = true
 			}
 		}
-		merged, err := mergeDeclaredPlugins(callerEnv, instancePath, instanceRepos)
+		merged, err := launchplan.MergeDeclaredPlugins(callerEnv, instancePath, instanceRepos)
 		if err != nil {
 			return err
 		}
@@ -1069,7 +1063,7 @@ func runDispatch(cmd *cobra.Command, args []string) (retErr error) {
 	// Read the instance's materialized settings once, for the remote-control
 	// default-fill in (9c) and the keep-alive resolution in (9d). A missing,
 	// unreadable, or malformed file degrades to "downstream unset" for both.
-	inst, _ := readInstanceSettings(instancePath)
+	inst, _ := provision.ReadInstanceSettings(instancePath)
 
 	// (9b) Build the pass-through argv. Flags become discrete argv elements --
 	// never string-concatenated -- so a crafted value cannot inject a flag
@@ -1113,7 +1107,7 @@ func runDispatch(cmd *cobra.Command, args []string) (retErr error) {
 	//
 	// The launch has one settings slot, so remote control does not append its
 	// own document. It adds its key to launchSettings, and the map is rendered
-	// once below into a single --settings element (see renderLaunchSettings).
+	// once below into a single --settings element (see launchplan.RenderSettings).
 	// rcInjected is set from remote control's own inject decision, never from
 	// whether a document was rendered: keep-alive reads it in (9d), and a
 	// document carrying some other contributor's key must not arm keep-alive on
@@ -1133,7 +1127,7 @@ func runDispatch(cmd *cobra.Command, args []string) (retErr error) {
 		// sets OTEL_RESOURCE_ATTRIBUTES and NIWA_REAP_KEY, which have no
 		// bearing on eligibility. Any other divergence between the two must
 		// be mirrored here.
-		eligibilityEnv, _ := shapeLaunchEnv(os.Environ(), launchEnvShape{Unset: unsetNames})
+		eligibilityEnv, _ := launchplan.ShapeEnv(os.Environ(), launchplan.EnvShape{Unset: unsetNames})
 		inject, warning := resolveDispatchRemoteControl(gc.Global, inst, eligibilityEnv)
 		if warning != "" {
 			fmt.Fprintf(cmd.ErrOrStderr(), "niwa dispatch: %s\n", warning)
@@ -1164,14 +1158,14 @@ func runDispatch(cmd *cobra.Command, args []string) (retErr error) {
 			fmt.Fprintf(cmd.ErrOrStderr(), inboundUndeliverableFormat+"\n", dispatchedAgent, inboundDecl.Reason)
 		}
 	default:
-		launchSettings[config.CrossSessionInboundKey] = crossSessionInboundAccept
+		launchSettings[config.CrossSessionInboundKey] = launchplan.CrossSessionInboundAccept
 		inboundApplied = true
 	}
 	// The launch environment is the third contributor, and its value is the
 	// first non-constant value this document carries (see
-	// renderLaunchSettings). It holds the lineage resource attributes, the
+	// launchplan.RenderSettings). It holds the lineage resource attributes, the
 	// names [session.dispatch_env] passes through, and the reap key, and
-	// applyLaunchEnv puts the same values into the launched process's
+	// launchplan.ApplyEnv puts the same values into the launched process's
 	// environment, so whichever of a settings env block and the launch
 	// environment the agent lets win, the worker ends up with them. Lineage
 	// is composed only where the declaration says the agent receives it and
@@ -1179,13 +1173,13 @@ func runDispatch(cmd *cobra.Command, args []string) (retErr error) {
 	lineageValue := ""
 	lineageDecl, lineageErr := agentplan.Lookup(agentplan.DispatchResourceAttributes, dispatchedAgent)
 	if lineageErr == nil && lineageDecl.State == agentplan.StateImplemented && spec.Flags.Settings != "" {
-		lineageValue = composeDispatchLineage(cmd.ErrOrStderr(), spec, lineageInputs{
+		lineageValue = composeDispatchLineage(cmd.ErrOrStderr(), spec, launchplan.AttributeInputs{
 			DispatchID:      dispatchID,
-			Slug:            lineageSlug(slug),
+			Slug:            launchplan.AttributeSlug(slug),
 			ParentSessionID: parentSessionID,
 			RequestedSkill:  dispatchSkill,
 			BriefID:         briefID,
-			Workspace:       lineageWorkspace(wsConfig, cmd.ErrOrStderr()),
+			Workspace:       launchplan.AttributeWorkspace(wsConfig, cmd.ErrOrStderr()),
 			AuthorityLevel:  authRecord.Level.String(),
 			AuthorityGrant:  grantAttribute(authRecord),
 			Purpose:         auth.purposeValue(),
@@ -1202,7 +1196,7 @@ func runDispatch(cmd *cobra.Command, args []string) (retErr error) {
 	if wsConfig != nil {
 		identityWorkspace = wsConfig.Workspace.Name
 	}
-	if identityWorkspace != "" && !validDispatchIdentity(identityWorkspace) {
+	if identityWorkspace != "" && !launchplan.ValidDispatchIdentity(identityWorkspace) {
 		fmt.Fprintf(cmd.ErrOrStderr(), "niwa dispatch: %s left out: the workspace name doesn't fit its alphabet\n", config.WorkspaceEnv)
 		identityWorkspace = ""
 	}
@@ -1213,7 +1207,7 @@ func runDispatch(cmd *cobra.Command, args []string) (retErr error) {
 	if kotoNotice != "" {
 		fmt.Fprintf(cmd.ErrOrStderr(), "niwa dispatch: %s\n", kotoNotice)
 	}
-	envShape := launchEnvShape{
+	envShape := launchplan.EnvShape{
 		KotoDispatcher:   true,
 		DispatcherAnchor: kotoAnchor,
 		DispatcherPrefix: kotoPrefix,
@@ -1231,7 +1225,7 @@ func runDispatch(cmd *cobra.Command, args []string) (retErr error) {
 		// A profile's env values and its marker ride the env shape, so they
 		// reach the settings env block and the process environment alike,
 		// except the compaction window, which goes in the settings env block
-		// only. The shape must hold them before applyLaunchEnv consumes it.
+		// only. The shape must hold them before launchplan.ApplyEnv consumes it.
 		Profile:    profile.Name,
 		ProfileEnv: profile.Env,
 		// Where the session finds its own state file, in both halves.
@@ -1239,7 +1233,7 @@ func runDispatch(cmd *cobra.Command, args []string) (retErr error) {
 		// The worker's own caller key; its hash goes in the mapping at (11).
 		CallerKey: mintCallerKey(cmd.ErrOrStderr()),
 		// niwa's wake pass is the program that ends this session's waits.
-		WakeWatcherOn: wakeWatcherOnPath(),
+		WakeWatcherOn: launchplan.WakeWatcherOnPath(),
 	}
 	// A caller's --environment PATH directories go first on the worker's
 	// PATH, in both halves. They are the worker's alone: niwa's own lookups,
@@ -1247,10 +1241,10 @@ func runDispatch(cmd *cobra.Command, args []string) (retErr error) {
 	if launchEnv != nil {
 		envShape.PathPrefix = launchEnv.PathDirs
 	}
-	workerEnv := applyLaunchEnv(spec, launchSettings, baseEnv, envShape)
+	workerEnv := launchplan.ApplyEnv(spec, launchSettings, baseEnv, envShape)
 	statePath := filepath.Join(instancePath, workspace.StateDir, workspace.StateFile)
 	// The MCP approval is the fourth contributor, and the second non-constant
-	// value (see renderLaunchSettings). A dispatched worker ignores the
+	// value (see launchplan.RenderSettings). A dispatched worker ignores the
 	// enabledMcpjsonServers list in the instance's own settings files and
 	// stops on the per-server approval prompt; the launch document outranks
 	// them, so the same list sent here lets it start the servers niwa
@@ -1297,22 +1291,22 @@ func runDispatch(cmd *cobra.Command, args []string) (retErr error) {
 		// pattern, or past the count limit) would stay approvable through the
 		// instance's own settings. Only a capped share withholds anything, so
 		// only a capped dispatch is refused here.
-		disabled, undisableable := filterMCPServerNames(withheld)
+		disabled, undisableable := launchplan.FilterMCPServerNames(withheld)
 		if len(undisableable) > 0 {
 			return undisableableWithheldError(undisableable, authRecord)
 		}
 		// A held server left out of the approval only prompts, so it warns.
 		// Only an uncapped dispatch can get here with one: a share holds
 		// names the launch pattern accepts, and no more than a list carries.
-		kept, dropped := filterMCPServerNames(held)
+		kept, dropped := launchplan.FilterMCPServerNames(held)
 		for _, name := range dropped {
-			fmt.Fprintf(cmd.ErrOrStderr(), "niwa dispatch: warning: MCP server %s left out of the launch approval: %s\n", quoteDroppedName(name), droppedNameReason(name))
+			fmt.Fprintf(cmd.ErrOrStderr(), "niwa dispatch: warning: MCP server %s left out of the launch approval: %s\n", launchplan.QuoteDroppedName(name), launchplan.DroppedNameReason(name))
 		}
 		if len(kept) > 0 {
-			launchSettings[config.EnabledMcpjsonServersKey] = mcpApprovalList{names: kept}
+			launchSettings[config.EnabledMcpjsonServersKey] = launchplan.MCPApprovalList{Names: kept}
 		}
 		if len(disabled) > 0 {
-			launchSettings[config.DisabledMcpjsonServersKey] = mcpApprovalList{names: disabled}
+			launchSettings[config.DisabledMcpjsonServersKey] = launchplan.MCPApprovalList{Names: disabled}
 		}
 	}
 	// The hooks key is the fifth contributor, shared by two hooks. The
@@ -1330,14 +1324,14 @@ func runDispatch(cmd *cobra.Command, args []string) (retErr error) {
 		if err != nil {
 			return fmt.Errorf("niwa: error: locating niwa for the first-read guard: %w", err)
 		}
-		launchSettings[launchHooksKey] = launchHooks(niwaPath, withResumed, withFirstRead)
+		launchSettings[launchplan.HooksKey] = launchHooks(niwaPath, withResumed, withFirstRead)
 	}
 	// A dispatch profile's settings keys are the sixth contributor, and its
-	// deny list the fourth non-constant value (see renderLaunchSettings). The
+	// deny list the fourth non-constant value (see launchplan.RenderSettings). The
 	// profile was resolved for this agent at (2d'), which refuses an agent
 	// whose row isn't implemented, so an agent with no settings flag never
 	// gets here with keys. Without --profile there are none.
-	if err := profile.addTo(launchSettings); err != nil {
+	if err := profile.AddTo(launchSettings); err != nil {
 		return fmt.Errorf("niwa: error: %w", err)
 	}
 	// Two discrete argv elements, and none at all when no contributor added a
@@ -1350,7 +1344,7 @@ func runDispatch(cmd *cobra.Command, args []string) (retErr error) {
 	// record saying its key was sent, and appending it would launch with an
 	// empty flag element and a stray document.
 	launchDoc := ""
-	if doc, ok := renderLaunchSettings(launchSettings); ok {
+	if doc, ok := launchplan.RenderSettings(launchSettings); ok {
 		if spec.Flags.Settings == "" {
 			return fmt.Errorf("niwa: error: internal: a launch setting was added for the %q agent, which has no settings flag", dispatchedAgent)
 		}
@@ -1365,7 +1359,7 @@ func runDispatch(cmd *cobra.Command, args []string) (retErr error) {
 	// (spec.Flags.PluginDir), so a missing spelling here is a niwa bug, and
 	// the rollback removes the instance.
 	if launchEnv != nil {
-		pluginArgs, ok := pluginDirArgs(spec, launchEnv.PluginDirs)
+		pluginArgs, ok := launchplan.PluginDirArgs(spec, launchEnv.PluginDirs)
 		if !ok {
 			return fmt.Errorf("niwa: error: internal: plugin directories were given for the %q agent, which has no plugin directory flag", dispatchedAgent)
 		}
@@ -1663,7 +1657,7 @@ func runDispatch(cmd *cobra.Command, args []string) (retErr error) {
 		SessionName:     forwardedName,
 		Model:           resolvedModel,
 		Settings:        launchDoc,
-		Env:             launchEnvValues(baseEnv, envShape),
+		Env:             launchplan.EnvValues(baseEnv, envShape),
 		DispatchProfile: profile.Name,
 		DispatchMode:    workerMode,
 		DispatchRole:    dispatchRole,
@@ -1681,7 +1675,7 @@ func runDispatch(cmd *cobra.Command, args []string) (retErr error) {
 			PluginDirs: launchEnv.PluginDirs,
 		}
 		if len(launchEnv.PathDirs) > 0 {
-			recorded.BasePath = launchBasePath(baseEnv, envShape.Unset)
+			recorded.BasePath = launchplan.BasePath(baseEnv, envShape.Unset)
 		}
 		launchRecord.Environment = recorded
 	}
@@ -1842,163 +1836,6 @@ func runDispatch(cmd *cobra.Command, args []string) (retErr error) {
 	return nil
 }
 
-// dispatchRandReader is the random source for the dispatch token. It is a
-// package variable so tests can swap it the way they swap dispatchLaunch and
-// provisionInstanceFunc; production reads crypto/rand.
-var dispatchRandReader io.Reader = rand.Reader
-
-// newDispatchToken returns 8 lowercase hex digits built from exactly 4 bytes
-// read from dispatchRandReader. io.ReadFull turns a short read into an error
-// rather than a token with zeroed bytes.
-func newDispatchToken() (string, error) {
-	var b [4]byte
-	if _, err := io.ReadFull(dispatchRandReader, b[:]); err != nil {
-		return "", err
-	}
-	return hex.EncodeToString(b[:]), nil
-}
-
-// dispatchInstancePrefix is the instance name suffix for a token: "<slug>-<token>",
-// or "-<token>" with no slug. The provision path joins it to the config name
-// with "+", so the "+" is NOT added here.
-func dispatchInstancePrefix(slug, token string) string {
-	if slug == "" {
-		return "-" + token
-	}
-	return slug + "-" + token
-}
-
-// dispatchSessionName is the display name a named dispatch forwards to the
-// agent: "<slug>-<token>", sharing the token with the instance name so the two
-// are unique together. With no slug there is no name, and it returns "". It
-// spells the join out rather than calling dispatchInstancePrefix, because the
-// two answer different questions and only agree while a slug is present.
-func dispatchSessionName(slug, token string) string {
-	if slug == "" {
-		return ""
-	}
-	return slug + "-" + token
-}
-
-// dispatchNameSuffix returns a unique name suffix ending in a mandatory "-" plus
-// 8 lowercase hex digits, read from dispatchRandReader (crypto/rand in
-// production) for collision safety under concurrency without a lock (DESIGN
-// Decision 2). The provision path joins this to the config name with "+" (the
-// end-of-config marker for dispatch instances). runDispatch mints its token
-// directly so it can share it with the session name; this wrapper serves
-// `niwa watch`'s stageReview, which needs only the instance suffix.
-//
-// With no slug the suffix is "-<8hex>", so the instance dir is "<config>+-<8hex>"
-// (the "+" then "-" sit adjacent). With a slug the suffix is "<slug>-<8hex>", so
-// the dir is "<config>+<slug>-<8hex>". The "+" is added by the join, NOT here.
-// There is no longer a "disp" literal: the dispatch signature is now purely
-// structural -- a "+", an optional dash-free slug, a "-", then exactly 8 hex --
-// which removalpass.IsDispatchInstanceName recognizes via the regex
-// "\+[a-z0-9_]*-[0-9a-f]{8}$". The mandatory "-<8hex>" is what distinguishes a
-// dispatch instance from a `create --name` instance ("<config>+<slug>", no
-// trailing "-<8hex>"); it relies on slugs being dash-free (sanitizeInstanceSlug)
-// so the only "-" after the "+" is the one this suffix adds.
-func dispatchNameSuffix(slug string) (string, error) {
-	token, err := newDispatchToken()
-	if err != nil {
-		return "", err
-	}
-	return dispatchInstancePrefix(slug, token), nil
-}
-
-// sanitizeInstanceSlug normalizes a raw --name value into a filesystem- and
-// flag-safe slug: lowercase, every run of characters outside [a-z0-9] collapsed
-// to a single underscore, leading/trailing underscores trimmed, and the result
-// capped to maxDispatchSlugRunes (re-trimming a trailing underscore the cap may
-// expose). It returns "" when nothing usable remains, signaling the caller to
-// fall back to the slug-less behavior. The result is guaranteed to contain only
-// [a-z0-9_] and to neither lead nor trail with an underscore.
-//
-// The word separator is an UNDERSCORE, never a dash: even a user-typed dash
-// (e.g. "auth-layer") collapses to "_" ("auth_layer"). This dash-free invariant
-// is load-bearing: the dispatch instance name is "<config>+<slug>-<8hex>", and
-// removalpass.IsDispatchInstanceName keys on the "-" immediately before the 8 hex digits
-// being the SOLE dash after the "+". If a slug could contain a dash, that
-// structural signature would be ambiguous (and a `create --name` instance could
-// masquerade as a dispatch one). TestSanitizeInstanceSlug pins this invariant.
-//
-// It is shared by `niwa dispatch` (which embeds the slug in the ephemeral
-// instance name) and `niwa create` (which uses it as the --name suffix), so both
-// commands normalize a custom name identically.
-func sanitizeInstanceSlug(raw string) string {
-	var b strings.Builder
-	prevSep := false
-	for _, r := range strings.ToLower(raw) {
-		if (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') {
-			b.WriteRune(r)
-			prevSep = false
-			continue
-		}
-		if !prevSep {
-			b.WriteByte('_')
-			prevSep = true
-		}
-	}
-	slug := strings.Trim(b.String(), "_")
-	if r := []rune(slug); len(r) > maxDispatchSlugRunes {
-		slug = strings.TrimRight(string(r[:maxDispatchSlugRunes]), "_")
-	}
-	return slug
-}
-
-// permissionSource says which rung of derivePermissionMode chose the mode a
-// worker launches with, once modeCap.narrow has held it to the dispatcher's.
-// The caller prints its stderr line from it, so the line can never name a
-// source the mode didn't come from.
-type permissionSource int
-
-const (
-	// permissionSourceNone: no source line to print. Either no mode is
-	// forwarded, or narrow chose the one that is. Read the mode, never this,
-	// to tell whether one is forwarded.
-	permissionSourceNone permissionSource = iota
-	// permissionSourceFlag: the operator's explicit --permission-mode.
-	permissionSourceFlag
-	// permissionSourceHost: the machine's [global] dispatch_permission_mode.
-	permissionSourceHost
-	// permissionSourceWorkspace: the instance's recorded `bypass` posture.
-	permissionSourceWorkspace
-)
-
-// derivePermissionMode decides the permission mode the flag and the settings
-// give a dispatched worker, and which source it came from. dispatch then holds
-// it to the dispatcher's own mode (modeCap.narrow). explicit is the operator's
-// --permission-mode value, host is the machine's validated [global]
-// dispatch_permission_mode ("" when unset), recorded is the instance's
-// recorded posture (InstanceState.ClaudePermissions), and flags is the
-// launched agent's flag spelling.
-//
-// An explicit value always wins, for every agent, and is returned unchanged
-// with permissionSourceFlag. The other two rungs apply only when the agent's
-// permission flag is Claude's own --permission-mode: the host value, returned
-// with permissionSourceHost, and then "bypassPermissions" with
-// permissionSourceWorkspace when the recorded posture is "bypass". The guard
-// is the same string match for both rungs, so an agent with a different
-// permission flag (Codex's --sandbox) never receives a Claude mode from either.
-// Every other case -- "ask", an empty or unrecognized posture, or a non-Claude
-// agent with no explicit flag -- yields ("", permissionSourceNone): no source
-// gives a mode.
-func derivePermissionMode(explicit, host, recorded string, flags agentplan.LaunchFlags) (mode string, source permissionSource) {
-	if explicit != "" {
-		return explicit, permissionSourceFlag
-	}
-	if flags.PermissionMode != "--permission-mode" {
-		return "", permissionSourceNone
-	}
-	if host != "" {
-		return host, permissionSourceHost
-	}
-	if recorded == "bypass" {
-		return "bypassPermissions", permissionSourceWorkspace
-	}
-	return "", permissionSourceNone
-}
-
 // globalConfigPathForError is the machine config's path as dispatch names it
 // in an error or a notice: the path config.GlobalConfigPath resolves, or the
 // conventional ~/.config/niwa/config.toml when even that cannot be resolved
@@ -2016,10 +1853,10 @@ func globalConfigPathForError() string {
 //
 // displayName is forwarded as "<flag> <displayName>" only when the agent
 // declares a display-name flag and the value is non-empty. Dispatch passes its
-// session name ("<slug>-<token>", see dispatchSessionName); `niwa watch` passes
+// session name ("<slug>-<token>", see provision.SessionName); `niwa watch` passes
 // its own review handle. An empty value forwards nothing.
 //
-// model is the already-resolved main-loop model (see resolveDispatchModel): a
+// model is the already-resolved main-loop model (see launchplan.ResolveModel): a
 // concrete versionless name, forwarded as "--model <model>", or "" to forward
 // nothing. Resolution happens in the caller so this stays a pure argv builder.
 //

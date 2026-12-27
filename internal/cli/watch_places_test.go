@@ -8,6 +8,7 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/tsukumogami/niwa/internal/launchplan"
 	"github.com/tsukumogami/niwa/internal/watch"
 )
 
@@ -49,7 +50,7 @@ func mustReadPlaces(in watch.ReadPlacesInput) *watch.ReadPlaces {
 
 // testReviewLaunch is the launch of a review with no model credential of its
 // own. It writes the settings file places names, as a stage does.
-func testReviewLaunch(inst, slug, prompt, model string, sandbox bool, places *watch.ReadPlaces, env launchEnvShape) launchRequest {
+func testReviewLaunch(inst, slug, prompt, model string, sandbox bool, places *watch.ReadPlaces, env launchplan.EnvShape) launchRequest {
 	req, err := watchReviewLaunch(inst, slug, prompt, model, sandbox, places, nil, env)
 	if err != nil {
 		panic(err)
@@ -58,7 +59,7 @@ func testReviewLaunch(inst, slug, prompt, model string, sandbox bool, places *wa
 }
 
 // testDocumentLaunch is testReviewLaunch for a document session.
-func testDocumentLaunch(inst, slug, prompt, model, pluginDir string, store watch.KotoStore, places *watch.ReadPlaces, env launchEnvShape) launchRequest {
+func testDocumentLaunch(inst, slug, prompt, model, pluginDir string, store watch.KotoStore, places *watch.ReadPlaces, env launchplan.EnvShape) launchRequest {
 	req, err := watchDocumentLaunch(inst, slug, prompt, model, pluginDir, store, places, nil, env)
 	if err != nil {
 		panic(err)
