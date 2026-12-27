@@ -24,7 +24,16 @@ func callerCapFor(t *testing.T, root, dir string, caller callerSession) *authori
 	}
 	all := authority.Authorities()
 	grants := authcheck.GrantResolver{Root: root, Policy: authority.Policy{BaseCeiling: &all}}
-	return callerCap(grants, caller, parent, cwdInstance, cwdInInstance)
+	records := &dispatchRecords{root: root}
+	anchored, err := instanceCap(grants, records, parent, cwdInstance, cwdInInstance)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cap, err := callerCap(grants, records, caller, anchored, cwdInstance, cwdInInstance)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return cap
 }
 
 // TestCallerCap: a stripped caller holds none wherever it dispatches from,

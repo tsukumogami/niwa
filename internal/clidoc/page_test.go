@@ -219,15 +219,15 @@ func TestPageRowMeaningsMatchThePackage(t *testing.T) {
 // differs from the package's is reported.
 func TestTheMeaningCheckReportsADifference(t *testing.T) {
 	rows := pageRowMeanings([]string{
-		"| `busy` | retask | The worker is in the middle of a `turn` |",
+		"| `instance-gone` | retask | The `instance` directory is gone |",
 	})
-	if got := normalizeMeaning(rows["busy"]); got != normalizeMeaning(ReasonMeaning("busy")) {
-		t.Errorf("a matching row normalizes to %q, want %q", got, normalizeMeaning(ReasonMeaning("busy")))
+	if got := normalizeMeaning(rows["instance-gone"]); got != normalizeMeaning(ReasonMeaning("instance-gone")) {
+		t.Errorf("a matching row normalizes to %q, want %q", got, normalizeMeaning(ReasonMeaning("instance-gone")))
 	}
 	rows = pageRowMeanings([]string{
-		"| `busy` | retask | The worker is idle |",
+		"| `instance-gone` | retask | The instance is there |",
 	})
-	if normalizeMeaning(rows["busy"]) == normalizeMeaning(ReasonMeaning("busy")) {
+	if normalizeMeaning(rows["instance-gone"]) == normalizeMeaning(ReasonMeaning("instance-gone")) {
 		t.Error("a differing row normalizes to the package's meaning")
 	}
 }

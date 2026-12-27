@@ -848,9 +848,10 @@ the jobs directory is one niwa trusts (a real directory you own that nobody
 else can write) and holds no entry for the session. A group-write bit, as a
 umask of 002 sets, is allowed only for your own private group, and never on
 macOS: the group must be your account's primary group with an id of 1000 or
-more, `/etc/nsswitch.conf` must name only `files` for passwd and group, and no
-other account may be a member or have it as its primary group, so a shared
-group such as macOS's `staff` or a Linux host's `users` doesn't pass. Any
+more, no other account may be a member or have it as its primary group, and
+every other account source of the host must visibly have nothing to add
+([What counts as your private group](#what-counts-as-your-private-group)), so a
+shared group such as macOS's `staff` or a Linux host's `users` doesn't pass. Any
 write bit, the group's or everyone's, is also allowed when a directory on the
 way from your home directory to the jobs directory is closed to other
 accounts: yours, with no search bit for others, and none for its group
@@ -863,7 +864,7 @@ about whether you deleted the session, so it reads as unreadable and keeps the
 instance: an entry that can't be opened, won't decode, records no `sessionId`
 or names another session, and a jobs directory that is missing, isn't a
 directory, is a symlink, isn't yours, or is writable by everyone or by a
-group that isn't your private one (or whose members can't be read), including one
+group that isn't your private one (or whose members niwa can't tell), including one
 someone deleted by hand. For a jobs directory fault, the kept line gives what
 is wrong and the directory's path first, then the ways out: fix it, set
 `CLAUDE_CONFIG_DIR` to the directory Claude Code uses, or run
@@ -917,6 +918,47 @@ session id the entry-present liveness rule can't run. The backstop never takes
 a developer instance under its usual name, since that name lacks the dispatch
 form, but an instance renamed into that form is a backstop candidate once it's
 past the TTL.
+
+### What counts as your private group
+
+niwa takes a group for your own only when the local files show no one else in
+it and every other source `/etc/nsswitch.conf` names for passwd, group and
+initgroups visibly has nothing to add at that moment. An ordinary Ubuntu host
+names `systemd` there, and `sss` too once sssd's packages are installed, so
+naming one isn't enough to refuse. niwa reads files and folder listings only;
+it runs no `getent` or `id` and asks no service, since a frozen one would keep
+it waiting.
+
+| Source | Has nothing to add when | Otherwise |
+|--------|-------------------------|-----------|
+| `files` | `/etc/group` has one line for the group and neither it nor `/etc/passwd` puts another account in it | not private when another account is there; can't tell when the line is missing or doubled, or a file can't be read |
+| `systemd` | `/etc/userdb`, `/run/userdb`, `/run/host/userdb`, `/usr/local/lib/userdb` and `/usr/lib/userdb` are missing or empty, and `/run/systemd/userdb` holds only the sockets of systemd's own services that serve no person's account | can't tell; systemd-homed's `io.systemd.Home` counts here |
+| `sss` | sssd never ran on the host, so `/var/lib/sss/pipes/nss` doesn't exist | can't tell, also while sssd is stopped |
+| `ldap`, `winbind`, `compat`, `nis` and any other | never | can't tell |
+
+A missing or malformed `/etc/nsswitch.conf`, and one that is a symbolic link,
+as on Fedora, reads as can't tell as well. niwa then keeps the job directory,
+and the refusal names the directory, the group and the cause:
+
+```
+can't tell whether another account can write to /home/alice/.claude/jobs/ab12cd34 through group alice (1500): sssd is set up here and can add members
+```
+
+Running the command again gives the same answer. When no other account is in
+the group, `chmod 700` on the folder the jobs directory is in, `~/.claude`
+unless `CLAUDE_CONFIG_DIR` says otherwise, settles it for later sessions too:
+nobody else can reach the job directories then, whatever their group holds. The
+refusal prints that command when the folder is yours and lies between your home
+directory and the jobs directory. Otherwise it says what keeps niwa from
+telling.
+
+The rule guards against mistakes, not against someone hiding a member. A
+userdb service that is stopped when niwa looks, such as systemd-homed, has no
+socket and isn't seen, though it can add members once it starts. A later
+systemd that reads another userdb folder, or an sssd built with another socket
+path, isn't seen either. Neither is an access control list: an entry that lets
+another account write shows only as the group's write bit, which a private group
+passes.
 
 ### What a session in use keeps
 
@@ -3348,10 +3390,10 @@ A wrong removal can't be undone, so niwa tells two kinds of missing value apart:
 
 - **This machine gives the key none.** niwa read the config files and env files
   it takes values from (listed below, with what it doesn't read), and the key's
-  name isn't in any of them, other than where it is described or asked for. Or
-  the machine's own config leaves the key out (below). The command runs, and the
-  variable isn't set, even when niwa's own environment has one of that name. One
-  line per step names the keys and why:
+  name isn't in any of them, other than in a place that doesn't count (listed
+  below too). Or the machine's own config leaves the key out (below). The command
+  runs, and the variable isn't set, even when niwa's own environment has one of
+  that name. One line per step names the keys and why:
 
   ```
   niwa: warning: before_remove: no value for optional secrets: MY_TOOL_BACKUP_KEY (the configuration gives no value); the command runs without them, unless a file niwa checks in the instance gives one or can't be read
@@ -3383,8 +3425,8 @@ Anything niwa can't be sure of is the second kind. That includes:
 - the key's name anywhere else in those files, even where niwa itself reads no
   value: a `vars` table, a per-repo or instance table, a personal block for
   another workspace, a misspelled table, an env file, or the host-local tables.
-  The reason names the kind of file, and the line in a config file, never what
-  stands there;
+  The reason names the kind of file, and the line in a config file when niwa can
+  tell it, never what stands there;
 - a configuration that changed while niwa looked at it, as `niwa apply` changes
   it. The next removal asks again;
 - a workspace niwa's `config.toml` has no entry for. `niwa init` adds one when it
@@ -3409,10 +3451,14 @@ Anything niwa can't be sure of is the second kind. That includes:
 
 Some places name a key and give it no value, so they don't count: a comment, an
 empty entry, a description in a `required`, `recommended` or `optional` table,
-the `promote` list of `[claude.env]`, and the `secrets`, `optional_secrets` and
-`command` of the removal and `[session.answers]` tables. A description has to
+the `promote` list of `[claude.env]`, the `secrets`, `optional_secrets` and
+`command` of the removal and `[session.answers]` tables, and the command rules of
+the workspace config's and the overlay's `[gate.commands]`: its `deny`, `ask` and
+`role_liftable` lists and the keys of its `authority` table. A description has to
 read like one: a single word or a `vault://` reference there may be a value in
-the wrong table, and counts.
+the wrong table, and counts. A command rule has to have the shape the gate
+reads, and rules in the personal config or in niwa's own, which the gate doesn't
+read, count.
 
 niwa reads the files before it asks a vault and again after, and a change is
 another text in one of them, or one that came or went. What niwa writes beside
@@ -4099,8 +4145,12 @@ question in the job state (`needsAsk`), and the prompt goes to the worker as
 its answer. Retask then prints an `open ask:` line, and `--json` reports
 `open_ask: true`, without the question's text. A worker that reads busy with
 no live process is woken the same way when it has a stop note, left by an
-earlier retask's own stop or by `niwa stop`, with or without `--interrupt`;
-without a stop note it is still refused.
+earlier retask's own stop or by `niwa stop`, with or without `--interrupt`.
+Without a stop note it is woken only when all that makes it read busy is a
+count of [helpers that are gone](#helpers-counted-after-their-process-ended),
+and refused otherwise. Either way a `niwa retask` somebody runs first looks for
+a running process of the session, and refuses with `state-unknown` when it finds
+one or can't tell.
 
 A worker whose job state reads `failed` and that has no live process is woken
 in place too, whatever its last turn was doing. That is what a crash of the
@@ -4237,8 +4287,9 @@ with nothing above the jobs closed, they are writable by group, and retask
 leaves the copy. niwa doesn't change the mode itself; every refusal for group
 or other write is held and names the fix, `chmod go-w` on that one directory
 (not recursive), for you to run once you know nobody else has written there.
-A check that couldn't finish, such as a group file it couldn't read, is
-could-not-check: it names no `chmod` and says to run the command again.
+A check that couldn't finish is could-not-check: it says to run the command
+again, or, when niwa can't tell who is in the directory's group, what to do
+instead ([What counts as your private group](#what-counts-as-your-private-group)).
 That check is niwa's: `claude rm` itself removes such a job, so a person can
 stop and remove the copy in Claude Code by the short id the `copy-left` error
 gives. The error prints no commands for it. niwa doesn't look for unsaved work in a directory this check
@@ -4300,10 +4351,11 @@ or can't tell, a `model:` line names both.
 
 A busy worker is refused, not queued: send the follow-up again once its turn
 ends. A worker is busy when the listing says so, or when its job state shows a
-turn or a task still running. Self-wakes don't count. An idle worker with
-self-wakes armed keeps its job state reading `working`, and `inFlight.tasks`
-counts one task for each self-wake. `inFlight.kinds` names their kind,
-`session_cron`, once however many there are. While `session_cron` is the only
+turn or a task still running, except for [helpers counted after their process
+ended](#helpers-counted-after-their-process-ended). Self-wakes don't count. An
+idle worker with self-wakes armed keeps its job state reading `working`, and
+`inFlight.tasks` counts one task for each self-wake. `inFlight.kinds` names
+their kind, `session_cron`, once however many there are. While `session_cron` is the only
 kind listed, the tempo reads idle and nothing waits on a person, the worker is
 idle. Any other kind, such as a background shell's `local_bash`, makes it
 busy. This was read from Claude Code 2.1.337, where `kinds` named every kind
@@ -4327,6 +4379,48 @@ since Claude Code can have moved it in the meantime. A turn that begins after
 that read, in the moment before the stop lands, can still be cut. Retask can't see a
 `claude attach` viewer that is attached but silent, and stops the worker under
 it like any other live idle worker.
+
+#### Helpers counted after their process ended
+
+The helpers a worker starts inside its own session (`in_process_teammate` in
+the job state) run in the session's process and end with it. Claude Code can go
+on counting them afterwards: a worker that finished its turn and lost its
+process was seen with a job state of `done`, a tempo of `idle` and nine helpers
+in `inFlight.tasks`. Nothing is left there to run a turn, so `niwa retask`
+wakes such a worker in place, with no stop. All of this has to hold:
+
+- Claude Code lists no live process for the session: its row shows neither a
+  pid nor a status.
+- The job state reads `done`, with the tempo `idle`.
+- Nothing waits on a person, and retask could read the session's open calls to
+  tell. A wake declines a prompt left open, so a count isn't set aside for a
+  worker that has one or may have one.
+- `inFlight.queued` is there and is 0.
+- `inFlight.kinds` names `in_process_teammate`, and besides it at most
+  `session_cron`, the worker's own self-wakes.
+
+Right before the wake, retask looks for a process of the session in Claude
+Code's process records, as it does for a job state that reads `failed`, and
+reads the job state again. A job state that changed, a running process of the
+session and a look that can't tell are each refused as `state-unknown`. The last
+two refusals say when to run `niwa retask` again: once that process has ended, or
+once Claude Code's records can be read. A worker with a stop note that still
+reads busy with no live process gets the same two checks.
+
+No other kind of leftover task is set aside. A background shell (`local_bash`)
+is a process of its own and can outlive the session's, so a count of one may
+well be true. A kind niwa doesn't know, or a count that names no kinds, could be
+anything. Such a worker is refused as `busy`, and the refusal says that Claude
+Code shows no running process for it. To wake it anyway, run
+`niwa stop <target>`, then `niwa retask <target> <prompt>`. Neither command ends
+a background shell the session left running. `--interrupt` doesn't help, since
+there is no process to interrupt: it is refused as `state-unknown`.
+
+As with a `failed` job state, only a `niwa retask` somebody runs wakes such a
+worker when it has no stop note. Nobody asked for the wakes niwa makes by itself,
+so they take the count as it stands and refuse it as they do any busy worker. A follow-up to a review
+refuses it too. When `niwa authority change` can't tell such
+a worker of its change, its error names the `niwa retask` that wakes it.
 
 #### A worker waiting on a person
 
@@ -4591,7 +4685,9 @@ worker what was interrupted. The stop note names the call the stop cut, so a
 later retask still wakes the worker when the wake doesn't complete, after
 `copy-started` for example. `--interrupt` changes nothing else: a worker that holds itself for a
 person is still refused with `held-for-person`, and a worker waiting on a
-prompt doesn't need the flag.
+prompt doesn't need the flag. A worker that reads busy with no process has no
+turn to stop: a refusal doesn't name the flag for it, and with the flag retask
+still refuses it, unless a plain `niwa retask` would wake it.
 
 Use `--interrupt` rather than stopping and resuming the worker by hand. A
 `claude --bg --resume` issued before the stop has settled, or with flags of
@@ -4619,10 +4715,10 @@ so a script can act on them.
 | `hooks-missing` | The wake would start in a directory where the PreToolUse hooks your configuration declares aren't all in force, or where its settings can't be read to tell ([the hooks that have to be there](#the-hooks-that-have-to-be-there)). The error names the directory and what is missing. | Run the command the error gives, which for a worktree niwa made is `cd <instance> && niwa worktree apply <id>`, then retask again. Where the error gives none, dispatch again. |
 | `dir-not-trusted` | The wake would start in a directory, such as a worktree, that Claude Code's user configuration doesn't trust, so Claude Code wouldn't start it ([the trust a start in a worktree needs](#the-trust-a-start-in-a-worktree-needs)). The error names the directory. | Open Claude Code once in that directory and accept its trust prompt, or turn on `trust_instances` and run `niwa apply` in the instance where the error offers it, then retask again. |
 | `job-entry-gone` | Claude Code no longer lists the session. | `niwa resume <target> <prompt>`. |
-| `state-unknown` | The listing and the job state don't agree, or don't read as a state retask acts on, or the worker changed while retask was checking it. Also a job state that reads `failed` while a process of the session still runs, or when retask can't tell. | Check `niwa sessions <target>`. |
+| `state-unknown` | The listing and the job state don't agree, or don't read as a state retask acts on, or the worker changed while retask was checking it. Also a job state that reads `failed`, or reads busy with no live process listed, while a process of the session still runs or when retask can't tell; the error says which. And `--interrupt` for a worker that reads busy with no process to interrupt. | Check `niwa sessions <target>`. When a process still runs, or retask can't tell, retask again once it has ended or the records can be read. For `--interrupt` with no process, `niwa stop <target>`, then `niwa retask <target> <prompt>`. |
 | `held-for-person` | The worker set a hold with `niwa wait set`; the error quotes the reason and its age. | `niwa wait clear --session <session id>` from a terminal, or the worker's own `niwa wait clear` for a hold it set in its own turn, or a person answers in the session itself. |
 | `hold-unreadable` | The worker has a hold record that is there but can't be read, so retask can't tell whether it asked not to be woken; the error names the record's path. | `niwa wait clear --session <session id>` from a terminal, which removes an unreadable hold too. |
-| `busy` | The worker is in the middle of a turn. | Retry once it's idle, or, when the turn is stuck, `niwa retask --interrupt <target> <prompt>`. |
+| `busy` | The worker is in the middle of a turn, or its job state reads that way while Claude Code shows no running process for it; the error says which. | Retry once it's idle, or, when the turn is stuck, `niwa retask --interrupt <target> <prompt>`. With no running process, `niwa stop <target>`, then `niwa retask <target> <prompt>`. |
 | `policy-tightened` | The recorded permission mode is looser than the one current policy gives a new dispatch. | Change the policy back, or dispatch again. |
 | `options-drift` | The options Claude Code saved for the job differ from the launch record in the permission mode, settings or plugin directories, carry a flag niwa never launches a worker with, or hold a `--model` retask can't carry into the wake; the error names the flag, never its value. A changed model or session name isn't compared. | Dispatch again. |
 | `stray-session` | Another session is rooted in the instance; retask leaves it alone. | Stop or remove that session yourself. If it is a copy an earlier retask kept (`copy-kept`), save its work first. |

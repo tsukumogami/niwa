@@ -21,6 +21,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/sessionlist"
+	"github.com/tsukumogami/niwa/internal/shellword"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -324,7 +325,7 @@ func retireSession(ctx context.Context, c sessionlist.Candidate, target string, 
 		reason = removalpass.NamedReason(reason)
 		stopHint := "niwa stop " + m.SessionID
 		if wsSet {
-			stopHint = "niwa stop --" + stopWorkspaceFlag + " " + shellToken(root) + " " + m.SessionID
+			stopHint = "niwa stop --" + stopWorkspaceFlag + " " + shellword.Token(root) + " " + m.SessionID
 		}
 		return retireResult{}, retireRefuse(cleanupSessionRunning, "cannot retire %s: %s; stop it first with %s", name, reason, stopHint)
 	case removal.LivenessUnreadable:

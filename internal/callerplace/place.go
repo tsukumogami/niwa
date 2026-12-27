@@ -47,7 +47,7 @@ func Terminal() bool { return terminal() }
 // discard ask Find and WhoseAct instead, whose default is the person. niwa stop
 // and niwa cleanup ask them about a caller Place leaves unknown.
 func Place(root string) attribution.Attribution {
-	if a, ok := agentVariable(root, lookupEnv); ok {
+	if a, ok := agentVariable(sessionOfKey(root), lookupEnv); ok {
 		return a
 	}
 	switch anc := Ancestry(); anc.Verdict {

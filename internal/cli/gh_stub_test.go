@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/tsukumogami/niwa/internal/provision"
 	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/testutil/ghstub"
 )
@@ -37,8 +38,8 @@ func TestSuiteNeverSeesTheDevelopersGh(t *testing.T) {
 		if got, err := exec.LookPath("gh"); err != nil || got != want {
 			t.Errorf("gh on PATH is %q, %v, want the stand-in %q", got, err, want)
 		}
-		if got := resolveGitHubToken(); got != "" {
-			t.Errorf("resolveGitHubToken = %q, want none", got)
+		if got := provision.GitHubToken(); got != "" {
+			t.Errorf("provision.GitHubToken = %q, want none", got)
 		}
 		env := removalpass.NewRemovalEnv(canonicalTempDir(t), canonicalTempDir(t), os.Getenv("PATH"))
 		defer env.Close()

@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/tsukumogami/niwa/internal/launchplan"
 	"github.com/tsukumogami/niwa/internal/watch"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
@@ -43,7 +44,8 @@ const docPluginRepo = "wf"
 // marketplace's plugins in a workspace of several instances, and returns the
 // copy's path as apply lists it, through the managed copy's current link. It
 // records the repo in the instance's state, since a managed copy is accepted
-// only for one of the instance's repos. skills may be empty.
+// only for one of the instance's repos, and as not cloned, since no clone is
+// made. skills may be empty.
 func placeManagedDocPlugin(t *testing.T, instancePath, name string, skills ...string) string {
 	t.Helper()
 	repoDir := filepath.Join(filepath.Dir(instancePath), workspace.StateDir, "marketplaces", docPluginRepo)
@@ -67,7 +69,7 @@ func placeManagedDocPlugin(t *testing.T, instancePath, name string, skills ...st
 	if state.Repos == nil {
 		state.Repos = map[string]workspace.RepoState{}
 	}
-	state.Repos[docPluginRepo] = workspace.RepoState{Cloned: true}
+	state.Repos[docPluginRepo] = workspace.RepoState{}
 	if err := workspace.SaveState(instancePath, state); err != nil {
 		t.Fatal(err)
 	}
@@ -395,10 +397,10 @@ func TestStageDocument_SessionCannotWriteItsPluginCopy(t *testing.T) {
 	}
 	for _, w := range writable {
 		for _, p := range []string{pluginDir, resolved} {
-			if withinDir(filepath.Clean(w), p) {
+			if launchplan.WithinDir(filepath.Clean(w), p) {
 				t.Errorf("the session's plugin copy %s lies under %s, which its sandbox lets it write", p, w)
 			}
-			if rw, err := filepath.EvalSymlinks(w); err == nil && withinDir(rw, p) {
+			if rw, err := filepath.EvalSymlinks(w); err == nil && launchplan.WithinDir(rw, p) {
 				t.Errorf("the session's plugin copy %s lies under %s (%s), which its sandbox lets it write", p, w, rw)
 			}
 		}
@@ -508,9 +510,9 @@ func TestSessionWritableArea(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			got, ok := inWritableArea(documentSessionWritableAreas(tc.instance, stores), tc.resolved)
+			got, ok := launchplan.InWritableArea(documentSessionWritableAreas(tc.instance, stores), tc.resolved)
 			if ok != (tc.want != "") || got != tc.want {
-				t.Errorf("inWritableArea(%s) = %q, %v; want %q", tc.resolved, got, ok, tc.want)
+				t.Errorf("launchplan.InWritableArea(%s) = %q, %v; want %q", tc.resolved, got, ok, tc.want)
 			}
 		})
 	}
@@ -520,7 +522,7 @@ func TestSessionWritableArea(t *testing.T) {
 // plugin directory rides the document launch alone: a review's launch is
 // woken later with its saved options, and that check refuses one.
 func TestWatchDocumentLaunch_OnlyTheDocumentCarriesAPluginDir(t *testing.T) {
-	env, inst := launchEnvShape{ReapKey: "k"}, t.TempDir()
+	env, inst := launchplan.EnvShape{ReapKey: "k"}, t.TempDir()
 	review := testReviewLaunch(inst, "s", "p", "", true, testReadPlaces(inst), env)
 	if dirs := pluginDirValues(review.Passthrough); len(dirs) != 0 {
 		t.Errorf("review launch carries --plugin-dir %q", dirs)

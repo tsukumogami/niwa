@@ -215,6 +215,12 @@ func StubSessionRecord(pid int, sessionsDir string) (restore func()) {
 // started under root. A caller key that matches nothing stays unidentified:
 // a session that carries a key is placed by it alone.
 func PlaceWithSessionRecord(root string) attribution.Attribution {
+	return PlaceWithSessionRecordIn(root, func() ([]workspace.SessionMapping, error) { return workspace.ListSessionMappings(root) })
+}
+
+// PlaceWithSessionRecordIn is PlaceWithSessionRecord on the mappings list
+// gives, for a caller without a caller key that has read them already.
+func PlaceWithSessionRecordIn(root string, list func() ([]workspace.SessionMapping, error)) attribution.Attribution {
 	a := Place(root)
 	if a.Kind != attribution.Agent || a.Identified() || a.Evidence == EvidenceUnmatchedKey || root == "" {
 		return a
@@ -227,7 +233,7 @@ func PlaceWithSessionRecord(root string) attribution.Attribution {
 	if !ok {
 		return a
 	}
-	id, err := recordSessionRead(root, claudeSessionsDir(), pid, start)
+	id, err := recordSessionRead(root, list, claudeSessionsDir(), pid, start)
 	if id != "" {
 		return attribution.Attribution{Kind: attribution.Agent, Session: id, Evidence: fmt.Sprintf("%s%d", EvidenceSessionRecordPrefix, pid)}
 	}
@@ -266,13 +272,14 @@ func withNoProcStart(evidence string) string {
 // is exactly one session niwa dispatch started under root with no caller key
 // and the launch record of its dispatch names the same session; "" otherwise.
 func recordSession(root, sessionsDir string, pid int, start uint64) string {
-	sid, _ := recordSessionRead(root, sessionsDir, pid, start)
+	list := func() ([]workspace.SessionMapping, error) { return workspace.ListSessionMappings(root) }
+	sid, _ := recordSessionRead(root, list, sessionsDir, pid, start)
 	return sid
 }
 
-// recordSessionRead is recordSession with the error reading the record
-// gave, when it gave one.
-func recordSessionRead(root, sessionsDir string, pid int, start uint64) (string, error) {
+// recordSessionRead is recordSession on the mappings list gives, with the
+// error reading the record gave, when it gave one.
+func recordSessionRead(root string, list func() ([]workspace.SessionMapping, error), sessionsDir string, pid int, start uint64) (string, error) {
 	sid, err := readSessionRecord(sessionsDir, pid, start)
 	if err != nil {
 		return "", err
@@ -280,7 +287,7 @@ func recordSessionRead(root, sessionsDir string, pid int, start uint64) (string,
 	if !workspace.ValidSessionID(sid) {
 		return "", nil
 	}
-	mappings, err := workspace.ListSessionMappings(root)
+	mappings, err := list()
 	if err != nil {
 		return "", nil
 	}
