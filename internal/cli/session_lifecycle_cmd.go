@@ -447,7 +447,8 @@ func applyContentToWorktree(instanceRoot, worktreePath, repo, purpose, branch st
 	// formats), not secret-bearing, so it is read directly from the parsed
 	// personal global override rather than from a resolve+merge pass. The
 	// inherit primitive uses it (via config.EffectiveEnvOutput) to resolve which
-	// clone targets to copy. A nil override means no global rung is set.
+	// clone targets to copy. A nil override means there is none to use; if one
+	// is there and can't be used, the loader has warned.
 	if globalOverride := loadGlobalConfigOverride(stderr); globalOverride != nil {
 		opts.GlobalEnvOutput = globalOverride.Global.EnvOutput
 	}
@@ -472,10 +473,11 @@ func applyContentToWorktree(instanceRoot, worktreePath, repo, purpose, branch st
 // never itself fails the worktree apply: it returns nil whenever there is no
 // override to use. Going on without one can still fail later, when only the
 // override named the clone's env files (workspace.inheritEnvOutputs); the
-// warning is then what tells the reader why. With no global config registered or no niwa.toml it says nothing. An
-// override that is there and can't be read or parsed, or a global config dir
-// that can't be determined, is one warning on stderr, which quotes nothing from
-// the file.
+// warning is then what tells the reader why.
+//
+// With no global config registered or no niwa.toml it says nothing. An override
+// that is there and can't be read or parsed, or a global config dir that can't
+// be determined, is one warning on stderr, which quotes nothing from the file.
 func loadGlobalConfigOverride(stderr io.Writer) *config.GlobalConfigOverride {
 	const unused = "its env_output, if it has one, wasn't used for this worktree"
 	gDir, err := config.GlobalConfigDir()

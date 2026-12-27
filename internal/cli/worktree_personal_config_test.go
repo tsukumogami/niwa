@@ -14,7 +14,7 @@ import (
 )
 
 // A personal niwa.toml that can't be used is named in one warning on standard
-// error each time a worktree is set up, and the worktree is set up anyway.
+// error each time a worktree is set up, and the set-up goes on without it.
 // Every personal config here is made up and is under the fixture's temporary
 // home.
 
