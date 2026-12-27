@@ -82,9 +82,9 @@ var interruptCases = []struct {
 // of its own, set up by the shell commands in helper, and waits for it; every
 // other command is the real git's. The helper ends by itself after a minute,
 // and the stand-in with it, so no test signals either by its process id, which
-// may be another process's by then. The stand-in and its helper write their process ids to the returned file
-// once both run and the helper is set up. restore puts the real git back on
-// PATH.
+// may be another process's by then. The stand-in writes both ids to the returned
+// file once both run and the helper is set up. restore puts the real git back
+// on PATH.
 func hangingGit(t *testing.T, hang, helper string) (pids string, restore func()) {
 	t.Helper()
 	real, err := exec.LookPath("git")
