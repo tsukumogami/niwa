@@ -684,6 +684,13 @@ rather than written unprotected. Target paths are validated: an absolute
 path, a path escaping the repo, or one escaping via a symlinked parent is
 rejected.
 
+niwa only adds to its block in `.git/info/exclude`, which a clone shares with
+its worktrees, and never takes a name out again. So a name niwa once used stays
+ignored there. `git status` doesn't show a file of your own that you later give
+that name, and `niwa worktree destroy` removes it with the worktree without
+asking. To have git show such files again, delete the name's line from
+`.git/info/exclude`; the next `niwa apply` puts back the names it still needs.
+
 ## Source layouts (rank-1, rank-2, rank-3) {#source-layouts}
 
 niwa probes each remote source for one of two recognized layouts.

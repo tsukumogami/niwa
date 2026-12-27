@@ -562,19 +562,10 @@ func TestWorkspaceRetryRefusesASymlinkedGroupDirectory(t *testing.T) {
 func TestWorkspaceRetryRestoresTheInstanceWhenAContentStepFails(t *testing.T) {
 	folder, fixture, absent := madeForRetry(t, "missing")
 	bareCloneFor(t, fixture, absent["missing"])
+	failContentStep(t, absent["missing"])
 	instancePath := filepath.Join(folder, "acme")
 	statePath := filepath.Join(instancePath, workspace.StateDir, workspace.StateFile)
 	if err := os.WriteFile(filepath.Join(instancePath, "notes.md"), []byte("mine\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-
-	// A template whose info is a file makes the clone's .git/info a file,
-	// so recording the git exclude coverage, a content step, fails.
-	templates := canonicalTempDir(t)
-	if err := os.WriteFile(filepath.Join(templates, "info"), []byte("not a directory\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(os.Getenv("GIT_CONFIG_GLOBAL"), []byte("[init]\n\ttemplateDir = "+templates+"\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 
