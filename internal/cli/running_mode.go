@@ -173,6 +173,11 @@ func (c *modeCap) readRunning(root string, caller callerSession) {
 		return
 	}
 	own := lastSeenMode(root, callerID)
+	if own.unsure == noModeRecorded {
+		// The session may belong to another workspace, whose record isn't
+		// read, so nothing is said of what its gate hook did.
+		own.unsure = "this workspace has no record of its mode"
+	}
 	if own.seen != "" {
 		c.own = own
 		return
@@ -279,13 +284,16 @@ func readRunningMode(root, dispatchID, callerID string) (mode runningMode, id st
 	return seen, sessionID
 }
 
+// noModeRecorded is lastSeenMode's reason for a session with no record.
+const noModeRecorded = "its gate hook has recorded none"
+
 // lastSeenMode is the mode on record for sessionID. A word that is no
 // permission mode counts as one niwa doesn't know, and is never passed on.
 func lastSeenMode(root, sessionID string) runningMode {
 	rec, err := workspace.ReadRunningMode(root, sessionID)
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
-		return runningMode{unsure: "its gate hook has recorded none"}
+		return runningMode{unsure: noModeRecorded}
 	case err != nil:
 		return runningMode{unsure: "the record of it can't be read"}
 	}

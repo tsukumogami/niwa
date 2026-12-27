@@ -433,7 +433,7 @@ func TestRunningMode_NewIDNotSeen(t *testing.T) {
 	if err != nil {
 		t.Fatalf("%v\n%s", err, stderr)
 	}
-	requireAll(t, stderr, "can't tell which permission mode dispatch "+parentDispatchID+" runs in now (the calling session runs under another id, and its gate hook has recorded none)")
+	requireAll(t, stderr, "can't tell which permission mode dispatch "+parentDispatchID+" runs in now (the calling session runs under another id, and this workspace has no record of its mode)")
 }
 
 // The calling session's id counts for each agent that has permission modes,
@@ -564,7 +564,7 @@ func callerNotNamed(t *testing.T) *chatWorld {
 // dispatch says once that the running mode isn't known. The worker's mode is
 // the one it had without the line.
 func TestRunningMode_CallerNotNamed(t *testing.T) {
-	const own = "niwa can't tell which mode the calling session runs in now (its gate hook has recorded none)"
+	const own = "niwa can't tell which mode the calling session runs in now (this workspace has no record of its mode)"
 
 	w := callerNotNamed(t)
 	mode, stderr := w.dispatch()
@@ -579,7 +579,7 @@ func TestRunningMode_CallerNotNamed(t *testing.T) {
 	if mode != "plan" || strings.Count(stderr, "can't tell which") != 1 {
 		t.Errorf("not narrowed: the worker launches in %q\n%s", mode, stderr)
 	}
-	requireAll(t, stderr, "niwa dispatch: niwa can't tell which permission mode the calling session runs in now (its gate hook has recorded none), so the worker's was compared with default, since its dispatcher has no permission mode on record (")
+	requireAll(t, stderr, "niwa dispatch: niwa can't tell which permission mode the calling session runs in now (this workspace has no record of its mode), so the worker's was compared with default, since its dispatcher has no permission mode on record (")
 
 	w = callerNotNamed(t)
 	dispatchPermissionMode = "bypassPermissions"
@@ -629,5 +629,25 @@ func TestRunningMode_CallerNotNamedStaysQuiet(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// A session of another workspace has its mode on record there, so dispatch
+// says only that this workspace has none.
+func TestRunningMode_CallerOfAnotherWorkspace(t *testing.T) {
+	for _, flag := range []string{"", "default"} {
+		w := newChatWorld(t)
+		other := w.secondWorkspace()
+		inst := installedInstance(t, other, "test-ws-parent", parentRecord(t))
+		checkMapping(t, other, chatSession, inst, workspace.MappingOriginDispatch, parentDispatchID)
+		if err := workspace.RecordRunningMode(other, chatSession, "plan", time.Now()); err != nil {
+			t.Fatal(err)
+		}
+		dispatchPermissionMode = flag
+		mode, stderr := w.dispatch()
+		if mode != "default" || strings.Contains(stderr, "recorded none") {
+			t.Errorf("flag %q: the worker launches in %q\n%s", flag, mode, stderr)
+		}
+		requireAll(t, stderr, "the calling session runs in now (this workspace has no record of its mode)")
 	}
 }
