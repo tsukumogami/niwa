@@ -82,13 +82,10 @@ type UnknownError struct {
 	Transient bool
 	// Cause is what keeps it from being told, as a message shows it.
 	Cause string
-
-	err error
 }
 
 // Error is the cause alone, so a caller can put its own words before it.
 func (e *UnknownError) Error() string { return e.Cause }
-func (e *UnknownError) Unwrap() error { return e.err }
 
 // GroupName is the group in a message: its name, or its id without one.
 func (e *UnknownError) GroupName() string {
@@ -140,7 +137,7 @@ func (h host) check(uid, gid uint32) (bool, error) {
 	if err != nil {
 		return false, &UnknownError{
 			GID: gid, Group: name, Transient: errors.Is(err, errChanged),
-			Cause: err.Error(), err: err,
+			Cause: err.Error(),
 		}
 	}
 	return private, nil
