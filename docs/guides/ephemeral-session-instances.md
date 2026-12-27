@@ -2027,8 +2027,15 @@ else. Once every other check has passed, it shows what niwa couldn't confirm and
 asks a person to type a code at the terminal. Then it makes all its checks again,
 the pre-removal command included, and removes the session only if nothing new
 turned up. With no terminal it refuses with `no-terminal`, and an agent session is
-refused. `--discard-unpushed` doesn't waive the stops. Only cleanup makes these
-checks; `niwa reap`, `niwa retire` and `niwa destroy` don't.
+refused. Only cleanup makes these checks; `niwa reap`, `niwa retire` and `niwa
+destroy` don't.
+
+`--discard-unpushed` doesn't waive the stops. Given together with `--confirm`, the
+terminal lists the unpushed work that goes too before it asks for the code. Work
+that arrives or changes while the code is typed keeps the session, and the same
+command run again lists it with the rest. What is compared in the session's job
+directory is the list of findings, so a file already listed there that only gets
+new content isn't noticed.
 
 The setting is read from the workspace configuration only, not from an overlay.
 Without it nothing changes, and niwa runs no koto for a cleanup. A configuration

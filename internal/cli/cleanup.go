@@ -314,7 +314,7 @@ func cleanupCommand(ctx context.Context, out, errOut io.Writer, jsonOut bool, ar
 		// The person may take minutes over the code, so the instance's lock
 		// isn't held meanwhile and everything is checked again after it, the
 		// target included.
-		if err := confirmCleanup(c, target, need.stops); err != nil {
+		if err := confirmCleanup(c, target, need); err != nil {
 			return err
 		}
 		shown := c
@@ -322,9 +322,9 @@ func cleanupCommand(ctx context.Context, out, errOut io.Writer, jsonOut bool, ar
 			return err
 		}
 		if c.SessionID != shown.SessionID || c.InstancePath != shown.InstancePath {
-			return workerRefuse(verbCleanup, target, clidoc.ReasonNotConfirmed, "the target names another session now than the one that was confirmed; nothing was removed; %s", cleanupRunAgain)
+			return confirmRefusal(shown, target, need.stops, clidoc.ReasonNotConfirmed, "the target names another session now than the one that was confirmed", "; "+cleanupRunAgain)
 		}
-		res, err = cleanupSession(ctx, c, target, discard, wsSet, cleanupConfirm{given: true, confirmed: need.stops}, errOut)
+		res, err = cleanupSession(ctx, c, target, discard, wsSet, cleanupConfirm{given: true, confirmed: need.stops, seen: need.seen}, errOut)
 	}
 	if err != nil {
 		return err
@@ -539,7 +539,12 @@ func cleanupSession(ctx context.Context, c sessionlist.Candidate, target string,
 	// The caller acts only within its own dispatch subtree. The check runs
 	// before the lock and before worktrees a previous run left aside are put
 	// back, so a caller it refuses changes nothing.
-	if err := lineageCallerRefusal(verbCleanup, "cleans up", "nothing was removed", c, target, cleanupPlace(c.WorkspaceRoot)); err != nil {
+	place := cleanupPlace(c.WorkspaceRoot)
+	if confirm.given && place.Kind == attribution.Unknown && place.Evidence == callerplace.EvidenceNoTerminal {
+		return early("a person types a code for --"+cleanupConfirmFlag, workerRefuse(verbCleanup, target, clidoc.ReasonNoTerminal,
+			"--%s asks a person for a code, and there is no terminal to ask on; %s; nothing was removed", cleanupConfirmFlag, personRuns(cleanupConfirmCommand(target, discard))))
+	}
+	if err := lineageCallerRefusal(verbCleanup, "cleans up", "nothing was removed", c, target, place); err != nil {
 		return early("this caller may not clean up the session", err)
 	}
 	found, why, onDiskAnswer := cleanupInstanceOnDisk(c.InstancePath)
@@ -1131,6 +1136,14 @@ func cleanupInstance(ctx context.Context, cc *removalpass.ClaudeCalls, c session
 	jobLosses := waivedLosses(jobWaived(waived))
 	losses = append(losses, jobLosses...)
 
+	// After the code, --discard-unpushed lets go only the work the person was
+	// shown before it.
+	if seen := p.confirm.seen; p.discard && seen != nil && !b.blocked() {
+		if refusal := seen.refuseUnseen(ctx, dir, waived); refusal != nil {
+			b.add(&handRefusalError{refusal: refusal, tty: IsStdinTTY()})
+		}
+	}
+
 	if vetErr != nil {
 		// A vet that couldn't finish is state-unknown; one that found
 		// something is held, whatever word the reason carries.
@@ -1151,6 +1164,10 @@ func cleanupInstance(ctx context.Context, cc *removalpass.ClaudeCalls, c session
 	if gate.ConfirmsSession() {
 		nothingLeft := !p.onDisk && !p.removeEntry && leftDir == ""
 		if err := judgeStops(ctx, c, p, nothingLeft, b); err != nil {
+			var need *cleanupNeedsCode
+			if errors.As(err, &need) {
+				need.seen = &cleanupSeen{judgment: judgment, onDisk: p.onDisk, waived: waived}
+			}
 			return cleanupResult{}, err
 		}
 	}

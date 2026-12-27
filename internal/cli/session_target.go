@@ -321,6 +321,9 @@ func resolveWorkspaceFlag(value string) (string, error) {
 	}
 
 	if state := sessionlist.ProbeWorkspaceRoot(root); state != clidoc.RowOK {
+		// A root whose configuration file is gone reads as no workspace. The
+		// file is named, since a person who sees the folder there would look
+		// for the fault elsewhere.
 		if path := sessionlist.WorkspaceConfigPath(root); state == clidoc.RowNotAWorkspace {
 			if _, err := os.Lstat(path); errors.Is(err, fs.ErrNotExist) {
 				return "", workspaceUnknown(value, "the workspace root %s is %s: its configuration %s is missing", root, state, path)

@@ -1632,6 +1632,10 @@ Feature: niwa destroy refuses what niwa reap keeps
     And the output is one "niwa.refusal/v1" document whose "reason" is "session-unrecorded"
     And the JSON field "removal_answer" is "held"
     And the dispatch instance still exists
+    When I clean up the dispatch instance with "--json --confirm" and no controlling terminal
+    Then the exit code is 1
+    And the output is one "niwa.refusal/v1" document whose "reason" is "no-terminal"
+    And the dispatch instance still exists
     When I clean up the dispatch instance from the workspace root with "--confirm", typing the code it shows
     Then the exit code is 0
     And the dispatch instance no longer exists

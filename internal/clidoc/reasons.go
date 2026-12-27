@@ -272,7 +272,7 @@ var reasons = []Reason{
 	// Retire.
 	{ReasonInsideInstance, "niwa retire was run from a reap's on-reap command, or with its working directory, or the working directory of a process it runs under, inside the instance it would remove. niwa kept clear was run from a dispatched session or a reap's on-reap command, or under a process whose working directory is inside an instance of the workspace, or niwa couldn't tell."},
 	{ReasonNotOver, "The over command's last answer for the unit was not over, and --override-not-over wasn't given."},
-	{ReasonNoTerminal, "--override-not-over, niwa cleanup --confirm of a session it couldn't confirm, or niwa kept clear of an entry not yet due, needs a person to type a confirmation code, and niwa has no controlling terminal to ask on."},
+	{ReasonNoTerminal, "--override-not-over, niwa cleanup --confirm, or niwa kept clear of an entry not yet due, needs a person to type a confirmation code, and niwa has no controlling terminal to ask on."},
 	{ReasonKeptEntryUnknown, "niwa kept clear was given an <instance>/<entry> name the kept set holds no entry for; nothing was removed."},
 	{ReasonNotConfirmed, "The code typed at the confirmation prompt didn't match, or nothing was typed; for cleanup, also a target that names another session by the time the code was typed."},
 

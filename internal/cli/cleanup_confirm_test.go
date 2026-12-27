@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/tsukumogami/niwa/internal/attribution"
+	"github.com/tsukumogami/niwa/internal/callerplace"
 	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/instancelock"
 	"github.com/tsukumogami/niwa/internal/removal"
@@ -148,7 +149,7 @@ func TestCleanupConfirm_KotoStops(t *testing.T) {
 	for name, tc := range map[string]struct {
 		answer, word, want string
 	}{
-		"no record":      {"exit 4", clidoc.ReasonSessionUnrecorded, "This session was not removed. koto has no record of it on this computer, so niwa can't confirm that its work is finished. Nothing was deleted. " + wayOutOfAlpha()},
+		"no record":      {"exit 4", clidoc.ReasonSessionUnrecorded, "This session was not removed. koto has no record of it on this computer, so niwa can't check it. Nothing was deleted. " + wayOutOfAlpha()},
 		"store unread":   {"exit 3", clidoc.ReasonSessionUnconfirmed, unconfirmed("koto session workflows ended with exit status 3")},
 		"bad usage":      {"exit 2", clidoc.ReasonSessionUnconfirmed, unconfirmed("koto session workflows ended with exit status 2")},
 		"no anchors":     {`printf '{"v":1,"anchors":[]}'`, clidoc.ReasonSessionUnconfirmed, noRecord},
@@ -167,7 +168,9 @@ func TestCleanupConfirm_KotoStops(t *testing.T) {
 	t.Run("koto missing", func(t *testing.T) {
 		f := newConfirmCleanup(t)
 		lookKoto = func() (string, error) { return "", errors.New("not found") }
-		if got, want := f.refused(t, clidoc.ReasonSessionUnconfirmed), unconfirmed("koto isn't on PATH"); got != want {
+		// Waiting doesn't bring koto, so the message doesn't suggest it.
+		want := strings.Replace(unconfirmed("koto isn't on PATH"), "Trying again later may be enough. ", "", 1)
+		if got := f.refused(t, clidoc.ReasonSessionUnconfirmed); got != want {
 			t.Errorf("detail = %q\nwant     %q", got, want)
 		}
 	})
@@ -317,9 +320,37 @@ func TestCleanupConfirm_WhoIsRefused(t *testing.T) {
 			f.refused(t, clidoc.ReasonNotConfirmed, "--confirm")
 		}
 	})
-	t.Run("no terminal", func(t *testing.T) {
+	t.Run("the terminal can't be opened", func(t *testing.T) {
 		f := setup(t)
 		f.refused(t, clidoc.ReasonNoTerminal, "--confirm")
+	})
+	// A caller with no terminal at all, a desktop app say, hears so and gets
+	// the command with its flags. Without --confirm it is a caller niwa can't
+	// place, as before.
+	t.Run("no terminal", func(t *testing.T) {
+		f := setup(t)
+		cleanupPlace = func(string) attribution.Attribution {
+			return attribution.Attribution{Kind: attribution.Unknown, Evidence: callerplace.EvidenceNoTerminal}
+		}
+		detail := f.refused(t, clidoc.ReasonNoTerminal, "--confirm", "--discard-unpushed")
+		if want := "a person runs niwa cleanup --confirm --discard-unpushed " + tgtAlpha.handle; !strings.Contains(detail, want) {
+			t.Errorf("detail lacks %q: %s", want, detail)
+		}
+		f.refused(t, clidoc.ReasonCallerUnplaced)
+	})
+	// The refusal lists its blocker and says what the code was asked for. It
+	// carries no removal answer, as no refusal about the caller does.
+	t.Run("the document", func(t *testing.T) {
+		f := setup(t)
+		withTerminal("no\n")
+		out, _, _ := f.run(t, "--json", "--confirm", tgtAlpha.handle)
+		doc := decodeRefusal(t, []byte(out))
+		if doc.RemovalAnswer != "" || len(doc.Blockers) != 1 || doc.Blockers[0].Reason != clidoc.ReasonNotConfirmed {
+			t.Errorf("answer %q, blockers %+v", doc.RemovalAnswer, doc.Blockers)
+		}
+		if !strings.Contains(doc.Detail, "koto has no record of it") {
+			t.Errorf("detail doesn't say what wasn't confirmed: %s", doc.Detail)
+		}
 	})
 	// The session may remove its own worker, and still can't confirm.
 	for name, tc := range map[string]struct {
@@ -402,6 +433,136 @@ func TestCleanupConfirm_ChecksRunAgainAfterTheCode(t *testing.T) {
 			}
 		})
 	}
+}
+
+// A stop confirmed for koto's record doesn't cover Claude Code's record going
+// away meanwhile, though both carry the same reason.
+func TestCleanupConfirm_TheJobRecordGoesWhileTheCodeIsTyped(t *testing.T) {
+	f := newConfirmCleanup(t)
+	lookKoto = func() (string, error) { return "", errors.New("not found") }
+	openTerminalFunc = func() (io.ReadWriteCloser, error) {
+		f.rows = nil
+		if err := os.RemoveAll(f.jobDir()); err != nil {
+			t.Error(err)
+		}
+		return &fakeTerminal{in: strings.NewReader("abcd2345\n")}, nil
+	}
+	if detail := f.refused(t, clidoc.ReasonSessionUnconfirmed, "--confirm"); !strings.Contains(detail, "Claude Code's record of it is gone") {
+		t.Errorf("detail = %s", detail)
+	}
+}
+
+// Under --discard-unpushed the prompt lists the work that goes too, and the
+// code lets only that go.
+func TestCleanupConfirm_DiscardsOnlyWhatThePromptListed(t *testing.T) {
+	flags := []string{"--confirm", "--discard-unpushed"}
+	type places struct{ clone, worktree, inst, jobDir string }
+	setup := func(t *testing.T) (*confirmCleanupFixture, places) {
+		f := newConfirmCleanup(t)
+		f.answer(t, "exit 4")
+		p := places{clone: cleanupCloneInto(t, f.inst), inst: f.inst, jobDir: f.jobDir()}
+		p.worktree = filepath.Join(f.inst, "linked")
+		passGit(t, p.clone, "worktree", "add", "-q", "-b", "side", p.worktree)
+		for _, dir := range []string{p.clone, p.worktree, p.inst} {
+			writeTestFile(t, filepath.Join(dir, "seen.txt"), "seen\n")
+		}
+		passGit(t, p.jobDir, "init", "-q", filepath.Join(p.jobDir, "scratch"))
+		writeTestFile(t, filepath.Join(p.jobDir, "scratch", "seen.txt"), "seen\n")
+		return f, p
+	}
+	t.Run("nothing changed", func(t *testing.T) {
+		f, _ := setup(t)
+		tty := withTerminal("abcd2345\n")
+		f.removed(t, flags...)
+		if got := tty.shown.String(); !strings.Contains(got, "can't be brought back") || !strings.Contains(got, "seen.txt") {
+			t.Errorf("the prompt doesn't list the work:\n%s", got)
+		}
+	})
+	for name, happen := range map[string]func(t *testing.T, p places) string{
+		"a file in a repository":       func(_ *testing.T, p places) string { return filepath.Join(p.clone, "late.txt") },
+		"a listed file changed":        func(_ *testing.T, p places) string { return filepath.Join(p.clone, "seen.txt") },
+		"a file in a linked worktree":  func(_ *testing.T, p places) string { return filepath.Join(p.worktree, "late.txt") },
+		"a worktree's file changed":    func(_ *testing.T, p places) string { return filepath.Join(p.worktree, "seen.txt") },
+		"a file beside the repository": func(_ *testing.T, p places) string { return filepath.Join(p.inst, "late.txt") },
+		"a repository in the job files": func(t *testing.T, p places) string {
+			passGit(t, p.jobDir, "init", "-q", filepath.Join(p.jobDir, "late"))
+			return filepath.Join(p.jobDir, "late", "late.txt")
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f, p := setup(t)
+			var late string
+			openTerminalFunc = func() (io.ReadWriteCloser, error) {
+				late = happen(t, p)
+				writeTestFile(t, late, "written while the code was typed\n")
+				return &fakeTerminal{in: strings.NewReader("abcd2345\n")}, nil
+			}
+			if detail := f.refused(t, "unpushed-work", flags...); !strings.Contains(detail, cleanupUnseenWayOut) {
+				t.Errorf("detail doesn't say what happened: %s", detail)
+			}
+			if got, err := os.ReadFile(late); err != nil || string(got) != "written while the code was typed\n" {
+				t.Errorf("the late work reads %q, %v", got, err)
+			}
+			withTerminal("abcd2345\n")
+			f.removed(t, flags...)
+		})
+	}
+}
+
+// With unpushed work in the way too, the stop doesn't promise that its
+// command alone removes the session.
+func TestCleanupConfirm_AStopBesideUnpushedWork(t *testing.T) {
+	f := newConfirmCleanup(t)
+	f.answer(t, "exit 4")
+	writeTestFile(t, filepath.Join(cleanupCloneInto(t, f.inst), "notes.txt"), "not committed\n")
+	detail := f.refused(t, "unpushed-work")
+	for _, want := range []string{"koto has no record of it", "To remove it anyway, once nothing else keeps it, a person"} {
+		if !strings.Contains(detail, want) {
+			t.Errorf("detail lacks %q: %s", want, detail)
+		}
+	}
+}
+
+// Only cleanup asks: the other removals go ahead without koto.
+func TestCleanupConfirm_OtherRemovalsNeverAsk(t *testing.T) {
+	const setting = "\n[session.removal]\nconfirm_session = \"koto\"\n"
+	noKoto := func(t *testing.T) {
+		prev := lookKoto
+		t.Cleanup(func() { lookKoto = prev })
+		lookKoto = func() (string, error) {
+			t.Error("koto was looked for")
+			return "", errors.New("no koto in this test")
+		}
+	}
+	t.Run("retire", func(t *testing.T) {
+		f := newRetireFixture(t, true)
+		f.appendConfig(t, setting)
+		noKoto(t)
+		if out, _, err := f.run(t, "test-ws-pass"); err != nil || !strings.Contains(out, "and removed it") {
+			t.Fatalf("retire = %v, output %q", err, out)
+		}
+	})
+	t.Run("reap", func(t *testing.T) {
+		f := newPassFixture(t)
+		t.Setenv("HOME", filepath.Dir(f.jobsDir))
+		f.appendConfig(t, setting)
+		noKoto(t)
+		if _, errOut, err := runReapCommand(t, f.root); err != nil || len(*f.destroyed) != 1 {
+			t.Fatalf("reap = %v, removed %v\n%s%s", err, *f.destroyed, errOut, f.stderr.String())
+		}
+	})
+	t.Run("destroy", func(t *testing.T) {
+		root := destroyTestSetup(t, []string{"alpha"})
+		writeTestFile(t, sessionlist.WorkspaceConfigPath(root), "[workspace]\nname = \"testws\"\n"+setting)
+		chdirTo(t, root)
+		noKoto(t)
+		destroyCmd.SetOut(io.Discard)
+		destroyCmd.SetErr(io.Discard)
+		if err := runDestroy(destroyCmd, []string{"alpha"}); err != nil {
+			t.Fatal(err)
+		}
+		assertNothingAt(t, filepath.Join(root, "alpha"), "destroy succeeded")
+	})
 }
 
 // The code confirms the session the prompt showed. When the target names

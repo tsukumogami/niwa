@@ -5,13 +5,18 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 
 	"github.com/tsukumogami/niwa/internal/attribution"
 	"github.com/tsukumogami/niwa/internal/clidoc"
+	"github.com/tsukumogami/niwa/internal/release"
 	"github.com/tsukumogami/niwa/internal/removal"
+	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/sessionlist"
+	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
 // The two stops [session.removal] confirm_session switches on in niwa
@@ -23,6 +28,9 @@ import (
 // cleanupStop is one of the two stops.
 type cleanupStop struct {
 	reason string
+	// aboutKoto is set for a stop about koto's record, unset for one about
+	// the session's ids.
+	aboutKoto bool
 	// what is the sentence that says what niwa couldn't confirm.
 	what string
 	// retry is set when running the cleanup later may be enough.
@@ -35,46 +43,116 @@ type cleanupStop struct {
 // wording can differ: koto may fail one way before the code is typed and
 // another way after it.
 func (s cleanupStop) is(o cleanupStop) bool {
-	if s.reason != o.reason || s.ids != o.ids {
-		return false
-	}
-	return s.reason != clidoc.ReasonSessionUnconfirmed || s.retry == o.retry
+	return s.reason == o.reason && s.aboutKoto == o.aboutKoto && s.ids == o.ids
 }
 
 // detail is the stop's refusal text. A desktop app may show it to a person
 // who has no terminal open, so it says what happened before it names a
 // command. The command keeps --discard-unpushed when it was given, or a session
 // with unpushed work too would send the person from one flag to the other and
-// back. The ids come last.
-func (s cleanupStop) detail(target string, discard bool) string {
+// back. others says something else blocks the cleanup too, which the command
+// doesn't get past. The ids come last.
+func (s cleanupStop) detail(target string, discard, others bool) string {
 	text := "This session was not removed. " + s.what + " Nothing was deleted. "
 	if s.retry {
 		text += "Trying again later may be enough. "
 	}
-	flags := "--" + cleanupConfirmFlag
-	if discard {
-		flags += " --" + cleanupDiscardUnpushedFlag
+	anyway := "To remove it anyway"
+	if others {
+		anyway += ", once nothing else keeps it"
 	}
-	text += fmt.Sprintf("You can leave it as it is. To remove it anyway, a person opens a terminal in the workspace folder and runs niwa cleanup %s %s; niwa then asks for a code before it deletes anything.",
-		flags, shellToken(removal.ScrubEvidence(target, 80)))
+	text += fmt.Sprintf("You can leave it as it is. %s, a person opens a terminal in the workspace folder and runs niwa %s; niwa then asks for a code before it deletes anything.",
+		anyway, cleanupConfirmCommand(target, discard))
 	if s.ids != "" {
 		text += " The two ids: " + s.ids
 	}
 	return text
 }
 
+// cleanupConfirmCommand is the cleanup of target with --confirm, without the
+// leading niwa.
+func cleanupConfirmCommand(target string, discard bool) string {
+	flags := "--" + cleanupConfirmFlag
+	if discard {
+		flags += " --" + cleanupDiscardUnpushedFlag
+	}
+	return verbCleanup + " " + flags + " " + shellToken(removal.ScrubEvidence(target, 80))
+}
+
 // cleanupConfirm is what a cleanup was told about the two stops: whether
 // --confirm was given and, once a person typed the code, the stops they were
-// shown.
+// shown and what the checks before the code had found.
 type cleanupConfirm struct {
 	given     bool
 	confirmed []cleanupStop
+	seen      *cleanupSeen
+}
+
+// cleanupSeen is what the checks before the code read of the instance and the
+// session's job directory. Under --discard-unpushed the prompt lists it, and
+// the checks after the code let nothing else go.
+type cleanupSeen struct {
+	// judgment is set only when the instance was on disk.
+	judgment handJudgment
+	onDisk   bool
+	waived   []release.Waived
+}
+
+// cleanupUnseenWayOut is the way out of a cleanup under --discard-unpushed
+// whose instance changed while the code was typed.
+const cleanupUnseenWayOut = "it changed while the code was typed, after the terminal had shown what would be deleted; the same command run again shows this too and asks for a new code"
+
+// refuseUnseen is the refusal of what changed in the instance at dir or in the
+// session's job directory since s, or nil. waived is what the checks after the
+// code found.
+//
+// The second look compares the instance itself, down to the content of a file
+// that was changed already. It leaves out the job directory and a repository
+// the first checks couldn't read, so the two rounds' findings are compared
+// too.
+func (s *cleanupSeen) refuseUnseen(ctx context.Context, dir string, waived []release.Waived) *handRefusal {
+	if s.onDisk {
+		late := lateRefusal(dir, s.judgment.lookAgain(ctx))
+		if !late.empty() {
+			return late.withWayOut("nothing was removed", cleanupUnseenWayOut)
+		}
+	}
+	var checks []removal.Check
+	for _, w := range waived {
+		if !slices.ContainsFunc(s.waived, func(o release.Waived) bool { return reflect.DeepEqual(o, w) }) {
+			checks = append(checks, removal.Check{Name: removal.CheckName(w.Check), Class: removal.KeepHeld, Evidence: w.Evidence, Paths: w.Paths})
+		}
+	}
+	if len(checks) == 0 {
+		return nil
+	}
+	return newHandRefusal(filepath.Base(dir), workspace.InstanceScan{}, removal.Verdict{Checks: checks}).withWayOut("nothing was removed", cleanupUnseenWayOut)
+}
+
+// lines is the work --discard-unpushed lets go, for the prompt.
+func (s *cleanupSeen) lines() string {
+	if s == nil || len(s.waived) == 0 {
+		return ""
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "With --%s this goes too, and can't be brought back:\n", cleanupDiscardUnpushedFlag)
+	for i, w := range s.waived {
+		if i == maxRefusalItems {
+			fmt.Fprintf(&b, "  ... and %d more\n", len(s.waived)-i)
+			break
+		}
+		fmt.Fprintf(&b, "  %s\n", removalpass.KeptCheckLine(removal.Check{Name: removal.CheckName(w.Check), Evidence: w.Evidence}))
+	}
+	return b.String()
 }
 
 // cleanupNeedsCode is what a cleanup given --confirm returns when every
 // other check passed and only stops nobody confirmed yet are left. Nothing
 // was removed. cleanupCommand asks for the code and never returns it.
-type cleanupNeedsCode struct{ stops []cleanupStop }
+type cleanupNeedsCode struct {
+	stops []cleanupStop
+	seen  *cleanupSeen
+}
 
 func (e *cleanupNeedsCode) Error() string { return "the cleanup needs a person's confirmation" }
 
@@ -101,8 +179,9 @@ func judgeStops(ctx context.Context, c sessionlist.Candidate, p cleanupPlan, not
 	if p.confirm.given && p.confirm.confirmed == nil {
 		return &cleanupNeedsCode{stops: open}
 	}
+	others := b.blocked()
 	for _, s := range open {
-		b.refuse(s.reason, "%s", s.detail(b.target, p.discard))
+		b.refuse(s.reason, "%s", s.detail(b.target, p.discard, others))
 	}
 	return nil
 }
@@ -115,14 +194,16 @@ func findStops(ctx context.Context, c sessionlist.Candidate, p cleanupPlan, noth
 	case kotoRecordFound:
 	case kotoRecordNone:
 		stops = append(stops, cleanupStop{
-			reason: clidoc.ReasonSessionUnrecorded,
-			what:   "koto has no record of it on this computer, so niwa can't confirm that its work is finished.",
+			reason:    clidoc.ReasonSessionUnrecorded,
+			aboutKoto: true,
+			what:      "koto has no record of it on this computer, so niwa can't check it.",
 		})
 	default:
 		stops = append(stops, cleanupStop{
-			reason: clidoc.ReasonSessionUnconfirmed,
-			what:   "niwa couldn't confirm koto's record of it (" + why + ").",
-			retry:  true,
+			reason:    clidoc.ReasonSessionUnconfirmed,
+			aboutKoto: true,
+			what:      "niwa couldn't confirm koto's record of it (" + why + ").",
+			retry:     why != kotoNotOnPath,
 		})
 	}
 	switch {
@@ -156,6 +237,10 @@ const (
 // opened an anchor for the id.
 const kotoNoAnchor = 4
 
+// kotoNotOnPath is why koto gave no answer when there is none to ask, which
+// trying again later doesn't change.
+const kotoNotOnPath = "koto isn't on PATH"
+
 // kotoRecordLimit bounds the question. A variable so a test needn't wait.
 var kotoRecordLimit = kotoCommandTimeout
 
@@ -166,7 +251,7 @@ var kotoRecordLimit = kotoCommandTimeout
 func askKotoRecord(ctx context.Context, root, sessionID string) (record kotoRecord, why string) {
 	bin, err := lookKoto()
 	if err != nil {
-		return kotoRecordUnconfirmed, "koto isn't on PATH"
+		return kotoRecordUnconfirmed, kotoNotOnPath
 	}
 	ctx, cancel := context.WithTimeout(ctx, kotoRecordLimit)
 	defer cancel()
@@ -206,44 +291,53 @@ func resumedUnderID(data []byte, path []string, sessionID string) string {
 	return ""
 }
 
+// confirmRefusal refuses a cleanup whose stops nobody confirmed: why, that
+// nothing was removed, then what niwa couldn't confirm, so a caller that never
+// saw the prompt learns it too.
+func confirmRefusal(c sessionlist.Candidate, target string, stops []cleanupStop, reason, why, next string) error {
+	text := why + "; nothing was removed" + next + ". What niwa couldn't confirm about session " + c.SessionID + ":"
+	for _, s := range stops {
+		text += " " + s.what
+	}
+	b := newCleanupBlockers(target, c.InstanceName)
+	b.refuse(reason, "%s", text)
+	return b.refusal()
+}
+
 // confirmCleanup shows the person at the terminal what niwa couldn't confirm
-// about c and asks for a code. nil means they typed it. An agent is refused
-// before it is asked: it can give itself a terminal, so a terminal alone
-// isn't enough. A caller niwa can't place gets no-terminal when it has none.
-func confirmCleanup(c sessionlist.Candidate, target string, stops []cleanupStop) error {
-	refuse := func(state, format string, args ...any) error {
-		return workerRefuse(verbCleanup, target, state, format+"; nothing was removed", args...)
+// about c, and the work --discard-unpushed lets go, and asks for a code. nil
+// means they typed it. An agent is refused before it is asked: it can give
+// itself a terminal, so a terminal alone isn't enough.
+func confirmCleanup(c sessionlist.Candidate, target string, need *cleanupNeedsCode) error {
+	refuse := func(reason, why string) error {
+		return confirmRefusal(c, target, need.stops, reason, why, "")
 	}
 	const decision = "removing a session niwa couldn't confirm is a person's decision"
 	place := cleanupPlace(c.WorkspaceRoot)
 	switch {
 	case place.Kind == attribution.Agent:
-		return refuse(clidoc.ReasonSessionContext, "%s, and this runs in an agent session (%s); ask a person", decision, place.Evidence)
+		return refuse(clidoc.ReasonSessionContext, decision+", and this runs in an agent session ("+place.Evidence+"); ask a person")
 	case !place.IsPerson():
-		tty, err := openTerminalFunc()
-		if err != nil {
-			return refuse(clidoc.ReasonNoTerminal, "%s, and there is no terminal to ask for the code on", decision)
-		}
-		tty.Close()
-		return refuse(clidoc.ReasonCallerUnplaced, "%s, and niwa can't place this caller as a person at a terminal (%s)", decision, place.Evidence)
+		return refuse(clidoc.ReasonCallerUnplaced, decision+", and niwa can't place this caller as a person at a terminal ("+place.Evidence+")")
 	}
 
 	var show strings.Builder
 	fmt.Fprintf(&show, "niwa: session %s in instance %s:\n", c.SessionID, removal.ScrubEvidence(c.InstanceName, 80))
-	for _, s := range stops {
+	for _, s := range need.stops {
 		show.WriteString("  " + s.what)
 		if s.ids != "" {
 			show.WriteString(" The two ids: " + s.ids)
 		}
 		show.WriteString("\n")
 	}
+	show.WriteString(need.seen.lines())
 	switch err := confirmOnTerminal(show.String(), "remove it anyway"); {
 	case errors.Is(err, errNoTerminal):
-		return refuse(clidoc.ReasonNoTerminal, "%s, and there is no terminal to ask for the code on", decision)
+		return refuse(clidoc.ReasonNoTerminal, decision+", and there is no terminal to ask for the code on")
 	case errors.Is(err, errNotConfirmed):
 		return refuse(clidoc.ReasonNotConfirmed, "the code typed didn't match")
 	case err != nil:
-		return refuse(clidoc.ReasonFailed, "%v", err)
+		return refuse(clidoc.ReasonFailed, err.Error())
 	}
 	return nil
 }

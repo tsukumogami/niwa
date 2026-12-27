@@ -24,6 +24,7 @@ func registerHandRemovalSteps(ctx *godog.ScenarioContext) {
 	ctx.Step(`^I run niwa cleanup on the noted review instance from the workspace root$`, iCleanUpTheNotedReviewInstance)
 	ctx.Step(`^koto has no record of any session$`, kotoHasNoRecordOfAnySession)
 	ctx.Step(`^I clean up the dispatch instance from the workspace root with "([^"]*)", typing the code it shows$`, iCleanUpTheDispatchInstanceTypingTheCode)
+	ctx.Step(`^I clean up the dispatch instance with "([^"]*)" and no controlling terminal$`, iCleanUpTheDispatchInstanceWithNoControllingTerminal)
 	ctx.Step(`^the error output has a line "([^"]*)" for each of "([^"]*)"$`, theErrorOutputHasALineForEach)
 	ctx.Step(`^the file "([^"]*)" in the dispatch instance is made unreadable$`, theFileIsMadeUnreadable)
 	ctx.Step(`^the file "([^"]*)" in the dispatch instance is made readable again$`, theFileIsMadeReadable)
@@ -187,6 +188,19 @@ func iCleanUpTheDispatchInstanceTypingTheCode(ctx context.Context, flags string)
 		return ctx, fmt.Errorf("no dispatch instance recorded to clean up")
 	}
 	return runAtATerminalTypingTheCode(ctx, "niwa cleanup "+flags+" "+filepath.Base(s.lastDispatchInstancePath), "", nil)
+}
+
+// iCleanUpTheDispatchInstanceWithNoControllingTerminal runs niwa cleanup as a
+// program with no terminal does, a desktop app say.
+func iCleanUpTheDispatchInstanceWithNoControllingTerminal(ctx context.Context, flags string) (context.Context, error) {
+	s := getState(ctx)
+	if s == nil {
+		return ctx, fmt.Errorf("no test state")
+	}
+	if s.lastDispatchInstancePath == "" {
+		return ctx, fmt.Errorf("no dispatch instance recorded to clean up")
+	}
+	return iRunWithNoControllingTerminal(ctx, "niwa cleanup "+flags+" "+filepath.Base(s.lastDispatchInstancePath))
 }
 
 // cleanUpAsAPerson runs command, a niwa cleanup, from the workspace root
