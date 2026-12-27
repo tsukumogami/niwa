@@ -36,6 +36,35 @@ type heldOutcome struct {
 	letGo       map[string]bool
 	errs, keeps []string
 	released    []release.Release
+	// lists says for each of keeps, by its text, what it is for in full;
+	// remotes that aren't proof remotes have none. tips are the commits the
+	// proof remotes list, and unheld names every ref none of them holds,
+	// whatever let it go.
+	lists  map[string]heldList
+	tips   []string
+	unheld map[string]bool
+}
+
+// keep adds a keep for refs, which what introduces and after follows.
+func (out *heldOutcome) keep(what string, refs []labelledRef, after string) {
+	var labels []string
+	for _, rf := range refs {
+		labels = append(labels, rf.label)
+	}
+	ev := what + ": " + nameSome(labels) + after
+	out.keeps = append(out.keeps, ev)
+	if out.lists == nil {
+		out.lists = map[string]heldList{}
+	}
+	out.lists[ev] = heldList{what: what, refs: refs}
+}
+
+// leaves notes that no proof remote holds rf.
+func (out *heldOutcome) leaves(rf ref) {
+	if out.unheld == nil {
+		out.unheld = map[string]bool{}
+	}
+	out.unheld[rf.Name] = true
 }
 
 // proofAnswer is one proof remote that answered ls-remote.
@@ -88,13 +117,19 @@ func (e *Env) checkHeld(ctx context.Context, t repoTarget, o callOpts, refs []re
 		}
 		if len(ps.remotes) == 0 {
 			out.errs = reviewErrs
-			out.keeps = reviewKeeps(refs)
+			out.tips = t.reviewHeads
+			out.reviewKeeps(refs)
 			return out
 		}
 	}
 	if len(ps.remotes) == 0 {
 		if len(ps.notes) == 0 {
 			out.errs = []string{"clone URL unreachable: no clone URL for this repository"}
+			return out
+		}
+		if e.listsWork() {
+			// Nothing says which commits another copy has.
+			out.errs = ps.notes
 			return out
 		}
 		out.keeps = append(out.keeps, ps.notes...)
@@ -119,15 +154,19 @@ func (e *Env) checkHeld(ctx context.Context, t repoTarget, o callOpts, refs []re
 			unreachable = append(unreachable, unreachableText(pr, res.err))
 		default:
 			answers = append(answers, proofAnswer{pr: pr, refs: res.refs, tips: res.tips})
+			for _, r := range res.refs {
+				out.tips = append(out.tips, r.OID)
+			}
 		}
 	}
 
-	var unheldTags []string
+	var unheldTags []labelledRef
 	var pending []ref
 	for _, rf := range refs {
 		if name, ok := strings.CutPrefix(rf.Name, "refs/tags/"); ok {
 			if !tagHeld(answers, rf) {
-				unheldTags = append(unheldTags, "tag "+name)
+				unheldTags = append(unheldTags, labelledRef{rf, "tag " + name})
+				out.leaves(rf)
 			}
 			continue
 		}
@@ -146,6 +185,9 @@ func (e *Env) checkHeld(ctx context.Context, t repoTarget, o callOpts, refs []re
 			}
 		}
 		pending = still
+	}
+	for _, rf := range pending {
+		out.leaves(rf)
 	}
 	if len(answers) > 0 {
 		pending, out.released = releasedOf(t, pending)
@@ -195,40 +237,41 @@ func (e *Env) checkHeld(ctx context.Context, t repoTarget, o callOpts, refs []re
 		for _, rf := range pending {
 			names = append(names, refLabel(rf.Name))
 		}
-		names = append(names, unheldTags...)
+		for _, rf := range unheldTags {
+			names = append(names, rf.label)
+		}
 		out.errs = append(out.errs, "couldn't be checked against the clone URL: "+nameSome(names))
 		return out
 	}
-	var labels, pushed []string
+	var labelled, pushed []labelledRef
 	for _, rf := range pending {
+		label := refLabel(rf.Name)
 		b, isBranch := strings.CutPrefix(rf.Name, "refs/heads/")
 		switch {
 		case isBranch && rf.Upstream != "":
-			labels = append(labels, "branch "+b)
-			pushed = append(pushed, "branch "+b)
+			pushed = append(pushed, labelledRef{rf, label})
 		case isBranch:
-			labels = append(labels, "branch "+b+" (isn't pushed)")
+			label = "branch " + b + " (isn't pushed)"
 		case tracking[rf.Name] != "":
-			labels = append(labels, rf.Name+" ("+tracking[rf.Name]+")")
+			label = rf.Name + " (" + tracking[rf.Name] + ")"
 		case isHeadLabel(rf.Name):
-			labels = append(labels, rf.Name+" at commit "+shortID(rf.OID))
-		default:
-			labels = append(labels, refLabel(rf.Name))
+			label = rf.Name + " at commit " + shortID(rf.OID)
 		}
+		labelled = append(labelled, labelledRef{rf, label})
 	}
-	if len(labels) > 0 {
-		what := "commits the clone URL does not show: "
+	if len(labelled) > 0 {
+		what := "commits the clone URL does not show"
 		if viaPrefix {
-			what = "commits no proof remote shows: "
+			what = "commits no proof remote shows"
 		}
-		out.keeps = append(out.keeps, what+nameSome(labels))
+		out.keep(what, labelled, "")
 	}
 	if len(pushed) > 0 {
-		out.keeps = append(out.keeps, "pushed but not matched by content: "+nameSome(pushed)+
+		out.keep("pushed but not matched by content", pushed,
 			"; if a merged pull request holds these commits, release the branch with niwa release add")
 	}
 	if len(unheldTags) > 0 {
-		out.keeps = append(out.keeps, "local tags no proof remote lists at the same object: "+nameSome(unheldTags))
+		out.keep(unheldTagsWhat, unheldTags, "")
 	}
 	return out
 }
@@ -1278,24 +1321,26 @@ func (e *Env) reviewHeld(ctx context.Context, t repoTarget, o callOpts, refs []r
 	return left, errs
 }
 
-// reviewKeeps names what a review clone with no proof remote holds beyond
+// unheldTagsWhat introduces the local tags that keep.
+const unheldTagsWhat = "local tags no proof remote lists at the same object"
+
+// reviewKeeps keeps for what a review clone with no proof remote holds beyond
 // its recorded pull-request heads: each branch or HEAD with its commit, and
 // each local tag.
-func reviewKeeps(refs []ref) []string {
-	var labels, tags []string
+func (out *heldOutcome) reviewKeeps(refs []ref) {
+	var labelled, tags []labelledRef
 	for _, rf := range refs {
+		out.leaves(rf)
 		if name, ok := strings.CutPrefix(rf.Name, "refs/tags/"); ok {
-			tags = append(tags, "tag "+name)
+			tags = append(tags, labelledRef{rf, "tag " + name})
 			continue
 		}
-		labels = append(labels, refLabel(rf.Name)+" at "+rf.OID)
+		labelled = append(labelled, labelledRef{rf, refLabel(rf.Name) + " at " + rf.OID})
 	}
-	var out []string
-	if len(labels) > 0 {
-		out = append(out, "commits after the recorded pull-request head: "+nameSome(labels))
+	if len(labelled) > 0 {
+		out.keep("commits after the recorded pull-request head", labelled, "")
 	}
 	if len(tags) > 0 {
-		out = append(out, "local tags no proof remote lists at the same object: "+nameSome(tags))
+		out.keep(unheldTagsWhat, tags, "")
 	}
-	return out
 }

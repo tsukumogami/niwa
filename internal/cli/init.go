@@ -14,7 +14,9 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/github"
+	"github.com/tsukumogami/niwa/internal/githubclient"
 	"github.com/tsukumogami/niwa/internal/plugin"
+	"github.com/tsukumogami/niwa/internal/provision"
 	sourcepkg "github.com/tsukumogami/niwa/internal/source"
 	"github.com/tsukumogami/niwa/internal/workspace"
 	"github.com/tsukumogami/niwa/internal/worktree"
@@ -155,7 +157,7 @@ func defaultRunBootstrap(ctx context.Context, cmd *cobra.Command, workspaceRoot,
 	// Step 1: visibility lookup via GetRepo. R17 soft-fail to Private=false
 	// on any error; emit the cause-classified note to stderr and keep going.
 	private := false
-	gh, err := newGitHubClient(resolveGitHubToken)
+	gh, err := githubclient.New(provision.GitHubToken)
 	if err != nil {
 		return err
 	}
@@ -195,7 +197,7 @@ func defaultRunBootstrap(ctx context.Context, cmd *cobra.Command, workspaceRoot,
 	// Step 4: build the applier and wire seam closures for RunBootstrap.
 	applier := workspace.NewApplier(gh)
 	applier.Reporter = workspace.NewReporter(cmd.ErrOrStderr())
-	configureDeveloperHome(applier)
+	provision.ConfigureDeveloperHome(applier)
 	applier.ConfigSourceURL = source
 	defer wireKeyReport(applier, cmd.ErrOrStderr())()
 	if globalCfg, gErr := config.LoadGlobalConfig(); gErr == nil {
@@ -219,9 +221,9 @@ func defaultRunBootstrap(ctx context.Context, cmd *cobra.Command, workspaceRoot,
 		// The create holds the lock of the path it builds in until it is
 		// ready. There is no marker to read and no directory to find: the
 		// create makes both.
-		releaseInstance, lockErr := takeInstanceLockWait(filepath.Join(wsRoot, instName), "init")
+		releaseInstance, lockErr := provision.TakeLock(filepath.Join(wsRoot, instName), "init")
 		if lockErr != nil {
-			return "", busyInstanceError(filepath.Join(wsRoot, instName), lockErr)
+			return "", provision.BusyError(filepath.Join(wsRoot, instName), lockErr)
 		}
 		defer releaseInstance()
 		return applier.Create(ctx, result.Config, configDir, wsRoot, instName)
@@ -607,7 +609,7 @@ func runInit(cmd *cobra.Command, args []string) error {
 	// The address is checked before anything is made. An init that fetches
 	// nothing from GitHub works whatever NIWA_GITHUB_API_URL holds.
 	if initFetchesFromGitHub(mode, source) {
-		if err := checkGitHubAPIURL(); err != nil {
+		if err := githubclient.Check(); err != nil {
 			return err
 		}
 	}

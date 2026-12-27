@@ -20,6 +20,8 @@ import (
 func registerObserveActSteps(ctx *godog.ScenarioContext) {
 	ctx.Step(`^the copy-rule claude stub serves the session watcher too$`, theStubServesTheWatcher)
 	ctx.Step(`^the retask worker stands on a permission prompt$`, theRetaskWorkerStandsOnAPermissionPrompt)
+	ctx.Step(`^the retask worker stands on a permission prompt in a long transcript nobody typed in for 40 minutes$`, theWorkerStandsInALongTranscript)
+	ctx.Step(`^the retask worker stands on a permission prompt in a long transcript with an undated prompt from a minute ago$`, theWorkerStandsAfterAnUndatedPrompt)
 	ctx.Step(`^the worker's ledger holds an observe entry$`, theWorkersLedgerHoldsAnObserveEntry)
 	ctx.Step(`^the worker was stopped and woken in place with the observer's message$`, theWorkerWasWokenWithTheObserversMessage)
 	ctx.Step(`^the session watcher's next pass decides "([^"]*)" with reason "([^"]*)" for the retask worker on "([^"]*)"$`, theNextPassDecidesForTheWorker)
@@ -142,6 +144,52 @@ func theRetaskWorkerStandsOnAPermissionPrompt(ctx context.Context) error {
 	defer f.Close()
 	_, err = f.WriteString(`{"type":"assistant","uuid":"turn-tool","message":{"role":"assistant","stop_reason":"tool_use","content":[{"type":"tool_use","id":"toolu_1","name":"Bash","input":{}}]}}` + "\n")
 	return err
+}
+
+func theWorkerStandsInALongTranscript(ctx context.Context) error {
+	return standInALongTranscript(ctx, "")
+}
+
+// theWorkerStandsAfterAnUndatedPrompt has a prompt that carries no time right
+// before the tool call, which was written a minute ago. niwa can't place the
+// prompt, and takes that minute as the latest it may be from.
+func theWorkerStandsAfterAnUndatedPrompt(ctx context.Context) error {
+	return standInALongTranscript(ctx, `{"type":"user","uuid":"turn-undated","origin":{"kind":"human"},"message":{"role":"user","content":"go on"}}`+"\n")
+}
+
+// longTranscriptBytes is more than the 8 MiB of a transcript niwa reads, so the
+// start of the one it is written to is out of reach.
+const longTranscriptBytes = 9 << 20
+
+// standInALongTranscript makes the dispatched worker stand on a sandbox
+// request, and replaces its transcript with one whose only prompt with a time
+// is three hours old and lies beyond what niwa reads. Lines 40 minutes old fill
+// what it does read, then come before and the tool call the request is for,
+// written a minute ago where before isn't empty and 40 minutes ago otherwise.
+func standInALongTranscript(ctx context.Context, before string) error {
+	s, rs, err := retaskState(ctx)
+	if err != nil {
+		return err
+	}
+	if err := rs.stub.SetWaitingOn(rs.handle, "sandbox request"); err != nil {
+		return err
+	}
+	now := time.Now().UTC()
+	quiet, last := now.Add(-40*time.Minute), now.Add(-40*time.Minute)
+	if before != "" {
+		last = now.Add(-time.Minute)
+	}
+	stamp := func(at time.Time) string { return at.Format(time.RFC3339Nano) }
+	fill := fmt.Sprintf(`{"type":"assistant","timestamp":%q,"message":{"role":"assistant","content":[{"type":"text","text":%q}]}}`+"\n",
+		stamp(quiet), strings.Repeat("a", 4000))
+	body := fmt.Sprintf(`{"type":"user","uuid":"turn-first","timestamp":%q,"origin":{"kind":"human"},"message":{"role":"user","content":"TASK-ONE"}}`+"\n", stamp(now.Add(-3*time.Hour))) +
+		strings.Repeat(fill, longTranscriptBytes/len(fill)) + before +
+		fmt.Sprintf(`{"type":"assistant","uuid":"turn-tool","timestamp":%q,"message":{"role":"assistant","stop_reason":"tool_use","content":[{"type":"tool_use","id":"toolu_1","name":"Bash","input":{}}]}}`+"\n", stamp(last))
+	path := s.transcriptPath(rs.instancePath, rs.sessionID)
+	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+		return err
+	}
+	return os.Chtimes(path, last, last)
 }
 
 // theWorkersLedgerHoldsAnObserveEntry reads the worker's session-state file

@@ -13,6 +13,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/agentplan"
 	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/github"
+	"github.com/tsukumogami/niwa/internal/launchplan"
 	"github.com/tsukumogami/niwa/internal/watch"
 )
 
@@ -215,7 +216,7 @@ func TestDocument_OtherKotoHomeNamesTheOneToSet(t *testing.T) {
 		prev := readSavedOptionsFunc
 		t.Cleanup(func() { readSavedOptionsFunc = prev })
 		readSavedOptionsFunc = func(string, string) ([]string, error) {
-			return testDocumentLaunch(f.inst, decideTestHandle, "p", "", "/p", f.store, testDocumentPlaces(f.inst, f.store), launchEnvShape{ReapKey: "k"}).Passthrough, nil
+			return testDocumentLaunch(f.inst, decideTestHandle, "p", "", "/p", f.store, testDocumentPlaces(f.inst, f.store), launchplan.EnvShape{ReapKey: "k"}).Passthrough, nil
 		}
 		t.Setenv("KOTO_HOME", t.TempDir())
 		_, attached, err := f.openDocument(t)
@@ -418,7 +419,7 @@ func TestCheckOpenContained_Document(t *testing.T) {
 	t.Cleanup(func() { readSavedOptionsFunc = prev })
 	check := func() error { return checkOpenContained(context.Background(), rec, &f.store) }
 
-	staged := testDocumentLaunch(f.inst, decideTestHandle, "p", "", "/p", f.store, rec.ReadPlaces, launchEnvShape{ReapKey: "k"}).Passthrough
+	staged := testDocumentLaunch(f.inst, decideTestHandle, "p", "", "/p", f.store, rec.ReadPlaces, launchplan.EnvShape{ReapKey: "k"}).Passthrough
 	opts = staged
 	if err := check(); err != nil {
 		t.Errorf("a document session staged by this niwa was refused: %v", err)

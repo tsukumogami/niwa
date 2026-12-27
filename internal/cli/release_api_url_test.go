@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tsukumogami/niwa/internal/githubclient"
 	"github.com/tsukumogami/niwa/internal/release"
 )
 
@@ -84,9 +85,9 @@ func TestReleaseAddChecksTheAPIURLBeforeSendingTheToken(t *testing.T) {
 // build lets through for its fake forge: plain http on a loopback address
 // with no user or password, and nothing else that fails watch's check.
 func TestReleaseAPIURL_TestBuildAcceptsOnlyLoopbackHTTP(t *testing.T) {
-	prev := releaseAPIURLLoopbackHTTP
-	t.Cleanup(func() { releaseAPIURLLoopbackHTTP = prev })
-	releaseAPIURLLoopbackHTTP = func() bool { return true }
+	prev := githubclient.LoopbackHTTP
+	t.Cleanup(func() { githubclient.LoopbackHTTP = prev })
+	githubclient.LoopbackHTTP = func() bool { return true }
 	for url, ok := range map[string]bool{
 		"http://127.0.0.1:41234":          true,
 		"http://[::1]:41234/api":          true,

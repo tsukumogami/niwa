@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/tsukumogami/niwa/internal/config"
+	"github.com/tsukumogami/niwa/internal/launchplan"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -40,7 +41,7 @@ func TestDispatchShapeSetsKotoDispatcher(t *testing.T) {
 		config.KotoDispatcherPrefixEnv + "=" + callerPrefix,
 		"HOME=/h",
 	}
-	shape := launchEnvShape{
+	shape := launchplan.EnvShape{
 		// A workspace that still passes the anchor through gets niwa's
 		// value, not the caller's.
 		Passthrough:      []string{config.KotoDispatcherAnchorEnv},
@@ -49,7 +50,7 @@ func TestDispatchShapeSetsKotoDispatcher(t *testing.T) {
 		DispatcherPrefix: testDispatcherPrefix,
 	}
 	settings := map[string]any{}
-	proc := envMap(applyLaunchEnv(claudeLaunchSpec(), settings, base, shape))
+	proc := envMap(launchplan.ApplyEnv(claudeLaunchSpec(), settings, base, shape))
 	if proc[config.KotoDispatcherAnchorEnv] != testDispatcher || proc[config.KotoDispatcherPrefixEnv] != testDispatcherPrefix {
 		t.Errorf("worker environment = %v, want the dispatcher's anchor and prefix", proc)
 	}
@@ -67,7 +68,7 @@ func TestDispatchShapeSetsKotoDispatcher(t *testing.T) {
 
 	// The launch record holds both, and they survive a write and a read.
 	root := t.TempDir()
-	rec := workspace.LaunchRecord{DispatchID: resumeTestDispatchID, SessionID: kotoTestSessionID, Env: launchEnvValues(base, shape)}
+	rec := workspace.LaunchRecord{DispatchID: resumeTestDispatchID, SessionID: kotoTestSessionID, Env: launchplan.EnvValues(base, shape)}
 	if err := workspace.WriteLaunchRecord(root, rec); err != nil {
 		t.Fatal(err)
 	}
@@ -85,7 +86,7 @@ func TestDispatchShapeWithoutDispatcherDropsCallerValues(t *testing.T) {
 		config.KotoDispatcherAnchorEnv + "=" + callerDispatcher,
 		config.KotoDispatcherPrefixEnv + "=" + callerPrefix,
 	}
-	for name, shape := range map[string]launchEnvShape{
+	for name, shape := range map[string]launchplan.EnvShape{
 		"no dispatcher":       {KotoDispatcher: true},
 		"malformed anchor":    {KotoDispatcher: true, DispatcherAnchor: "1bad", DispatcherPrefix: testDispatcherPrefix},
 		"prefix without one":  {KotoDispatcher: true, DispatcherPrefix: testDispatcherPrefix},
@@ -93,7 +94,7 @@ func TestDispatchShapeWithoutDispatcherDropsCallerValues(t *testing.T) {
 		"short prefix":        {KotoDispatcher: true, DispatcherAnchor: testDispatcher, DispatcherPrefix: "0123"},
 		"anchor with a slash": {KotoDispatcher: true, DispatcherAnchor: "anchor/x"},
 	} {
-		proc, env := shapeLaunchEnv(base, shape)
+		proc, env := launchplan.ShapeEnv(base, shape)
 		m := envMap(proc)
 		if m[config.KotoDispatcherAnchorEnv] == callerDispatcher || m[config.KotoDispatcherPrefixEnv] == callerPrefix {
 			t.Errorf("%s: the caller's value reached the worker: %v", name, m)
@@ -101,7 +102,7 @@ func TestDispatchShapeWithoutDispatcherDropsCallerValues(t *testing.T) {
 		if _, ok := m[config.KotoDispatcherPrefixEnv]; ok {
 			t.Errorf("%s: a prefix was set: %v", name, m)
 		}
-		if _, ok := env.values[config.KotoDispatcherPrefixEnv]; ok {
+		if doc := settingsEnvDoc(t, env); strings.Contains(doc, `"`+config.KotoDispatcherPrefixEnv+`"`) {
 			t.Errorf("%s: a prefix went into the settings env", name)
 		}
 	}
@@ -111,7 +112,7 @@ func TestDispatchShapeWithoutDispatcherDropsCallerValues(t *testing.T) {
 // any other variable.
 func TestWatchShapeLeavesKotoDispatcherAlone(t *testing.T) {
 	base := []string{config.KotoDispatcherAnchorEnv + "=" + callerDispatcher}
-	proc, _ := shapeLaunchEnv(base, launchEnvShape{})
+	proc, _ := launchplan.ShapeEnv(base, launchplan.EnvShape{})
 	if envMap(proc)[config.KotoDispatcherAnchorEnv] != callerDispatcher {
 		t.Errorf("a watch launch lost the inherited anchor: %v", proc)
 	}
@@ -146,7 +147,7 @@ func TestResumeEnvRestoresRecordedDispatcher(t *testing.T) {
 		config.KotoDispatcherPrefixEnv + "=" + callerPrefix,
 		"HOME=/h",
 	}
-	got := envMap(resumeEnv(base, nil, map[string]string{
+	got := envMap(launchplan.ResumeEnv(base, nil, map[string]string{
 		config.KotoDispatcherAnchorEnv: testDispatcher,
 		config.KotoDispatcherPrefixEnv: testDispatcherPrefix,
 	}))
@@ -156,7 +157,7 @@ func TestResumeEnvRestoresRecordedDispatcher(t *testing.T) {
 
 	// A record written before dispatch set the prefix restores the anchor
 	// and gives the worker no prefix at all, not the caller's.
-	got = envMap(resumeEnv(base, nil, map[string]string{config.KotoDispatcherAnchorEnv: testDispatcher}))
+	got = envMap(launchplan.ResumeEnv(base, nil, map[string]string{config.KotoDispatcherAnchorEnv: testDispatcher}))
 	if got[config.KotoDispatcherAnchorEnv] != testDispatcher {
 		t.Errorf("pre-change record: anchor = %q, want %q", got[config.KotoDispatcherAnchorEnv], testDispatcher)
 	}
@@ -165,7 +166,7 @@ func TestResumeEnvRestoresRecordedDispatcher(t *testing.T) {
 	}
 
 	// A record with no dispatcher passes neither of the caller's values.
-	got = envMap(resumeEnv(base, nil, nil))
+	got = envMap(launchplan.ResumeEnv(base, nil, nil))
 	if _, ok := got[config.KotoDispatcherAnchorEnv]; ok {
 		t.Errorf("no recorded dispatcher: the caller's anchor reached the worker")
 	}
@@ -174,10 +175,10 @@ func TestResumeEnvRestoresRecordedDispatcher(t *testing.T) {
 func TestCheckResumeEnvAdmitsKotoDispatcher(t *testing.T) {
 	none := func(string) bool { return false }
 	ok := map[string]string{config.KotoDispatcherAnchorEnv: testDispatcher, config.KotoDispatcherPrefixEnv: testDispatcherPrefix}
-	if err := checkResumeEnv(ok, none, dispatchLaunchProfile{}, "", "", false); err != nil {
+	if err := launchplan.CheckRecordedEnv(ok, none, launchplan.Profile{}, "", "", false); err != nil {
 		t.Errorf("a well-formed dispatcher was refused: %v", err)
 	}
-	if err := checkResumeEnv(map[string]string{config.KotoDispatcherAnchorEnv: testDispatcher}, none, dispatchLaunchProfile{}, "", "", false); err != nil {
+	if err := launchplan.CheckRecordedEnv(map[string]string{config.KotoDispatcherAnchorEnv: testDispatcher}, none, launchplan.Profile{}, "", "", false); err != nil {
 		t.Errorf("a pre-change record's anchor was refused: %v", err)
 	}
 	for name, env := range map[string]map[string]string{
@@ -185,7 +186,7 @@ func TestCheckResumeEnvAdmitsKotoDispatcher(t *testing.T) {
 		"bad prefix":           {config.KotoDispatcherAnchorEnv: testDispatcher, config.KotoDispatcherPrefixEnv: "nothex0123456789"},
 		"prefix and no anchor": {config.KotoDispatcherPrefixEnv: testDispatcherPrefix},
 	} {
-		if err := checkResumeEnv(env, none, dispatchLaunchProfile{}, "", "", false); err == nil {
+		if err := launchplan.CheckRecordedEnv(env, none, launchplan.Profile{}, "", "", false); err == nil {
 			t.Errorf("%s: accepted", name)
 		}
 	}
@@ -207,13 +208,13 @@ func TestWakeRestoresRecordedDispatcher(t *testing.T) {
 			config.KotoDispatcherPrefixEnv: testDispatcherPrefix,
 		}},
 	} {
-		got := envMap(resumeEnv(caller, nil, wakeRecordedEnv(workerView{Record: &rec})))
+		got := envMap(launchplan.ResumeEnv(caller, nil, wakeRecordedEnv(workerView{Record: &rec})))
 		if got[config.KotoDispatcherAnchorEnv] != testDispatcher || got[config.KotoDispatcherPrefixEnv] != testDispatcherPrefix {
 			t.Errorf("%s: wake environment = %v, want the recorded dispatcher", name, got)
 		}
 	}
 	// A watch-staged worker, with no record, gets neither of the caller's.
-	got := envMap(resumeEnv(caller, nil, wakeRecordedEnv(workerView{})))
+	got := envMap(launchplan.ResumeEnv(caller, nil, wakeRecordedEnv(workerView{})))
 	if _, ok := got[config.KotoDispatcherAnchorEnv]; ok {
 		t.Errorf("no record: the caller's anchor reached the wake")
 	}

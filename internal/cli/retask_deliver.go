@@ -15,6 +15,7 @@ import (
 
 	"github.com/tsukumogami/niwa/internal/agentplan"
 	"github.com/tsukumogami/niwa/internal/config"
+	"github.com/tsukumogami/niwa/internal/launchplan"
 	"github.com/tsukumogami/niwa/internal/lineage"
 	"github.com/tsukumogami/niwa/internal/removalpass"
 )
@@ -135,8 +136,8 @@ func (d resumeWakeDeliverer) Deliver(ctx context.Context, s workerSnapshot, prom
 		// left out of the wake.
 		unset = append(slices.Clone(unset), retaskModelEnv)
 	}
-	shape := launchEnvShape{Unset: unset, KotoDispatcher: true, WithholdCredentials: s.View.WithholdCredentials, WakeWatcherOn: wakeWatcherOnPath()}
-	env := resumeEnvShaped(os.Environ(), shape, recorded)
+	shape := launchplan.EnvShape{Unset: unset, KotoDispatcher: true, WithholdCredentials: s.View.WithholdCredentials, WakeWatcherOn: launchplan.WakeWatcherOnPath()}
+	env := launchplan.ResumeEnvShaped(os.Environ(), shape, recorded)
 	return retaskWakeFunc(ctx, bin, argv, s.wakeDir(), env, stderr)
 }
 
@@ -147,7 +148,7 @@ const retaskModelEnv = "ANTHROPIC_MODEL"
 // savedModel reads the saved --model ("--model X" or "--model=X"). present
 // reports whether any --model is saved. ok reports whether the wake can pin
 // it: exactly one, with the shape a launch record's model may have
-// (resumeModelRe, at most maxResumeTokenLen bytes).
+// (launchplan.RecordModelRe, at most launchplan.MaxRecordTokenLen bytes).
 // A saved --model the wake can't pin is refused, since a copy would then run
 // on another model; a worker saved with none has nothing to pin.
 func savedModel(opts []string) (value string, present, ok bool) {
@@ -166,7 +167,7 @@ func savedModel(opts []string) (value string, present, ok bool) {
 			value = strings.TrimPrefix(opts[i], "--model=")
 		}
 	}
-	if found != 1 || len(value) > maxResumeTokenLen || !resumeModelRe.MatchString(value) {
+	if found != 1 || len(value) > launchplan.MaxRecordTokenLen || !launchplan.RecordModelRe.MatchString(value) {
 		return "", found > 0, false
 	}
 	return value, true, true
@@ -178,7 +179,7 @@ func savedModel(opts []string) (value string, present, ok bool) {
 // the same values (the core refuses a wake whose saved --settings differs from
 // the record), so the wake's process environment and the saved settings env
 // agree, and the caller's own NIWA_DISPATCH_MODE and NIWA_DISPATCH_PURPOSE,
-// which shapeLaunchEnv drops, can't stand in for them. A record with no mode
+// which launchplan.ShapeEnv drops, can't stand in for them. A record with no mode
 // (written before dispatch set one) and a watch-staged worker put back
 // no mode or purpose. Tying the purpose to the mode check is deliberate: every
 // record that carries a purpose was written by a dispatch that also set a
@@ -186,7 +187,7 @@ func savedModel(opts []string) (value string, present, ok bool) {
 //
 // The worker's koto dispatcher, KOTO_DISPATCHER_ANCHOR and, beside it,
 // KOTO_DISPATCHER_PREFIX, comes back from the record whatever its age:
-// resumeEnv drops the caller's values, so a session Claude Code starts as a
+// launchplan.ResumeEnv drops the caller's values, so a session Claude Code starts as a
 // copy opens its koto anchor under the dispatcher the record names, never
 // under the shell that ran the retask.
 func wakeRecordedEnv(v workerView) map[string]string {
@@ -207,7 +208,7 @@ func wakeRecordedEnv(v workerView) map[string]string {
 	// the workspace's directory for a record that predates the name. Only
 	// the process environment carries it for such a record; the saved
 	// settings stay as they were, so the wake finds no drift.
-	if dir, ok := resumeRecordedEnv(v.Root, v.Record.Env)[config.SessionStateDirEnv]; ok {
+	if dir, ok := launchplan.RecordedEnv(v.Root, v.Record.Env)[config.SessionStateDirEnv]; ok {
 		env[config.SessionStateDirEnv] = dir
 	}
 	if len(env) == 0 {

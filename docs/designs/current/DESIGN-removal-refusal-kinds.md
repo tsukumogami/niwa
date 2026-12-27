@@ -288,7 +288,7 @@ account can reach anything below it, and the write bits on the jobs root and
 the job directory are moot. Claude Code creates `~/.claude` at mode 700, so
 on the usual layout this test passes on every platform, darwin included,
 whatever the umask. A directory in the chain whose group may search counts as
-closed when its group passes `groupIsPrivate` below. The test uses only the
+closed when its group passes the private-group test below. The test uses only the
 modes, owners and gids the vet has already read, and `removedIsVetted`
 re-reads the closed directory's mode and owner with the rest, so a mode
 opened between the vet and the removal refuses.
@@ -299,16 +299,30 @@ refuses unless `jobDirVet.groupIsPrivate(gid)` is true, which needs all of:
 
 - the directory's gid is the gid of the person's own account in `/etc/passwd`,
   and isn't 0 or another system group;
-- `/etc/nsswitch.conf` names only `files` for `passwd` and `group` (a missing
-  or unreadable file is could-not-check), so a group served by LDAP or sssd,
-  whose members the local files don't list, is never read as private;
+- `/etc/nsswitch.conf` names `files` for `passwd` and `group`, and every other
+  source it names for `passwd`, `group` or `initgroups` visibly has nothing to
+  add at that moment (niwa#1244). `systemd` adds nothing when its userdb folders
+  are missing or empty and `/run/systemd/userdb` holds only the sockets of
+  systemd's own services that serve no person's account (`io.systemd.Home`
+  isn't one of them); `sss` adds nothing when sssd never ran, so that its
+  socket `/var/lib/sss/pipes/nss` doesn't exist. Anything else, LDAP and
+  winbind included, a missing or unreadable file and a symbolic link are
+  could-not-check, so a group whose members the local files don't list is
+  never read as private. A stock Ubuntu names `systemd`, and one with sssd's
+  packages names `sss` too, which is why naming a source isn't enough to
+  refuse;
 - no other account is a member: neither the group's member list in
   `/etc/group` nor any `/etc/passwd` entry whose primary gid matches, leaving
-  out the person's own account. A duplicate gid line or a malformed line
-  refuses as unreadable;
+  out the person's own account. A missing or duplicate gid line or a
+  malformed line refuses as unreadable;
 - the files are read through one bounded read each (a size cap, no symlink
-  followed out of `/etc`), and a short read or a file with no final newline is
-  unreadable.
+  followed), and a short read or a file with no final newline is unreadable.
+
+The test, in `internal/privategroup`, reads files and folder listings only. It
+runs no `getent` or `id` and connects to no socket, since a frozen sssd or
+userdb service would keep any of them waiting, and `getent group` doesn't show
+a member that only systemd's userdb adds. It guards against mistakes, not
+against bad faith: a userdb service that is stopped when niwa looks isn't seen.
 
 On darwin the private-group test never passes, because its account data
 isn't in those files; a test asserts it, so a different file layout can't turn
@@ -325,9 +339,13 @@ the device and inode, so a change between the vet and the removal refuses.
 Every other failure to finish the vet (a timeout, an unreadable entry, an
 unreadable group file) sets `VetError.unreadable`; `VetClass(err)` returns
 could-not-check for those and held for a symbolic link, a foreign owner, an
-other-writable directory and a group with another member. The refusal names
-the path and the fixed file name; it prints no account or group name. niwa
-never changes a mode.
+other-writable directory and a group with another member. A refusal over a
+group niwa can't tell the members of names the path, the group and what keeps
+it from being told, before a kept line's cut at 200 characters, and prints no
+account name. Running the command again doesn't change that, so its way out is
+`chmod 700` on the folder the jobs directory is in, where the person owns it
+and it is on the way from their home directory, and otherwise what has to
+change. niwa never changes a mode.
 
 **Alternatives considered.**
 
@@ -342,8 +360,8 @@ never changes a mode.
   umask 002, even though `~/.claude` lets no one else through. Rejected in
   favour of accepting either test.
 - *Read membership with `os/user`.* Go's `os/user` can't list a group's
-  members. Rejected for the file seam, with a darwin or NSS host falling to
-  could-not-check rather than to accept.
+  members. Rejected for the file seam, with a host whose other account
+  sources niwa can't see into falling to could-not-check rather than to accept.
 
 ### Decision 6: Reap's lines, count and split (niwa#1079)
 

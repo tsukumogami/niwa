@@ -18,6 +18,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/observe/sources"
 	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/sessionlist"
+	"github.com/tsukumogami/niwa/internal/shellword"
 	"github.com/tsukumogami/niwa/internal/workspace"
 	"github.com/tsukumogami/niwa/internal/worktree"
 )
@@ -98,7 +99,7 @@ func TestRetaskWakesInTranscriptsDirectory(t *testing.T) {
 			t.Fatalf("retask: %v\n%s", err, stderr)
 		}
 		rf.assertWokeIn(t, wt)
-		if task := wakeTask(t, rf); !strings.Contains(task, "resumes in "+wt+",") || !strings.Contains(task, "env -C "+shellToken(other)+" ") {
+		if task := wakeTask(t, rf); !strings.Contains(task, "resumes in "+wt+",") || !strings.Contains(task, "env -C "+shellword.Token(other)+" ") {
 			t.Errorf("the wake task %q doesn't say it resumes in %s and worked in %s", task, wt, other)
 		}
 	})
@@ -408,7 +409,7 @@ func TestResumeInWorktreeCarriesTheAuthorityBlock(t *testing.T) {
 		if err != nil {
 			t.Fatalf("resume: %v\n%s", err, stderr)
 		}
-		want := renderAuthorityBlock(rf.root, rf.instancePath(), resumeTestDispatchID, "plan") + "\n" + prompt
+		want := renderAuthorityBlock(rf.root, rf.instancePath(), resumeTestDispatchID, "plan", nil) + "\n" + prompt
 		got := lastResumePrompt(t, rf.resumeFixture, 0)
 		if got != want {
 			t.Errorf("the resume carried\n%q\nwant\n%q", got, want)

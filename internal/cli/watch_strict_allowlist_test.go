@@ -3,6 +3,8 @@ package cli
 import (
 	"encoding/json"
 	"testing"
+
+	"github.com/tsukumogami/niwa/internal/launchplan"
 )
 
 // reviewLaunchSettingsDoc returns the decoded --settings document from a launch's
@@ -29,7 +31,7 @@ func reviewLaunchSettingsDoc(t *testing.T, passthrough []string) map[string]any 
 // about it, and that an unsandboxed launch carries no sandbox key.
 func TestWatchReviewLaunchCarriesStrictAllowlist(t *testing.T) {
 	inst := t.TempDir()
-	sandboxed := testReviewLaunch(inst, "slug", "p", "", true, testReadPlaces(inst), launchEnvShape{ReapKey: "k"})
+	sandboxed := testReviewLaunch(inst, "slug", "p", "", true, testReadPlaces(inst), launchplan.EnvShape{ReapKey: "k"})
 	doc := reviewLaunchSettingsDoc(t, sandboxed.Passthrough)
 	if doc == nil {
 		t.Fatalf("sandboxed review launch carries no --settings document, so Claude Code falls back to asking about an unlisted host")
@@ -40,7 +42,7 @@ func TestWatchReviewLaunchCarriesStrictAllowlist(t *testing.T) {
 		t.Fatalf("sandboxed review launch settings lack sandbox.network.strictAllowlist=true (got %v), so Claude Code falls back to asking about an unlisted host", network["strictAllowlist"])
 	}
 
-	unsandboxed := testReviewLaunch(inst, "slug", "p", "", false, testPlaces(inst, false), launchEnvShape{ReapKey: "k"})
+	unsandboxed := testReviewLaunch(inst, "slug", "p", "", false, testPlaces(inst, false), launchplan.EnvShape{ReapKey: "k"})
 	if doc = reviewLaunchSettingsDoc(t, unsandboxed.Passthrough); doc == nil {
 		t.Fatal("the unsandboxed review launch carries no --settings document")
 	}

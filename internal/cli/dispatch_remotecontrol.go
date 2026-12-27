@@ -5,13 +5,14 @@ import (
 	"strings"
 
 	"github.com/tsukumogami/niwa/internal/config"
+	"github.com/tsukumogami/niwa/internal/provision"
 )
 
 // remoteControlSettingsJSON is the launch settings document with remote
 // control's key alone: the exact bytes niwa passes via `claude --settings` to
 // start a dispatched worker with the Remote Control bridge on, when no other
 // contributor adds a key. Dispatch no longer appends it directly -- step (9c)
-// of runDispatch renders one map with renderLaunchSettings -- and this value
+// of runDispatch renders one map with launchplan.RenderSettings -- and this value
 // stays as the pinned rendering that output is checked against byte for byte.
 // It is built from config.RemoteControlAtStartupKey, never from user input, so
 // this pinned value, the key step (9c) adds, the materializer, and the
@@ -37,7 +38,7 @@ const apiKeyForcedWarning = "remote-control on dispatch is enabled, but ANTHROPI
 // project settings.json (spike Variant C).
 //
 // inst may be nil (settings unreadable); that is treated as "downstream unset".
-func resolveDispatchRemoteControl(global config.GlobalSettings, inst *instanceSettings, env []string) (inject bool, warning string) {
+func resolveDispatchRemoteControl(global config.GlobalSettings, inst *provision.InstanceSettings, env []string) (inject bool, warning string) {
 	if global.RemoteControlOnDispatch == nil || !*global.RemoteControlOnDispatch {
 		// Host default off or unset: never inject, exactly today's behavior.
 		return false, ""

@@ -4,12 +4,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
 	"strings"
-	"syscall"
 
+	"github.com/tsukumogami/niwa/internal/launchplan"
 	"github.com/tsukumogami/niwa/internal/observe"
 )
 
@@ -47,7 +46,7 @@ func observerPromptOwner(m observe.Marker) observe.PromptOwner {
 	if !ok {
 		return observe.PromptOwnerUnreadable
 	}
-	owned, err := pluginDirsHoldPermissionHook(recordedPluginDirs(rec))
+	owned, err := pluginDirsHoldPermissionHook(launchplan.RecordedPluginDirs(rec))
 	switch {
 	case err != nil:
 		return observe.PromptOwnerUnreadable
@@ -83,7 +82,7 @@ func pluginDirsHoldPermissionHook(dirs []string) (bool, error) {
 // that isn't a regular file, a document that doesn't parse or a value of a
 // shape the harness doesn't take is an error.
 func pluginHoldsPermissionHook(dir string) (bool, error) {
-	data, err := readBoundedRegularFile(filepath.Join(dir, pluginManifestPath), maxPluginManifestBytes)
+	data, err := launchplan.ReadRegularFile(filepath.Join(dir, launchplan.PluginManifestPath), launchplan.MaxPluginManifestBytes)
 	if err != nil {
 		return false, fmt.Errorf("plugin %s: %w", dir, err)
 	}
@@ -91,10 +90,10 @@ func pluginHoldsPermissionHook(dir string) (bool, error) {
 		Hooks json.RawMessage `json:"hooks"`
 	}
 	if err := json.Unmarshal(data, &manifest); err != nil {
-		return false, fmt.Errorf("plugin %s: %s is not a JSON object", dir, pluginManifestPath)
+		return false, fmt.Errorf("plugin %s: %s is not a JSON object", dir, launchplan.PluginManifestPath)
 	}
 	var docs [][]byte
-	switch data, err := readBoundedRegularFile(filepath.Join(dir, pluginHooksDefault), maxPluginHooksBytes); {
+	switch data, err := launchplan.ReadRegularFile(filepath.Join(dir, pluginHooksDefault), maxPluginHooksBytes); {
 	case err == nil:
 		docs = append(docs, data)
 	case !errors.Is(err, os.ErrNotExist):
@@ -112,7 +111,7 @@ func pluginHoldsPermissionHook(dir string) (bool, error) {
 		if err != nil {
 			return false, fmt.Errorf("plugin %s: %w", dir, err)
 		}
-		data, err := readBoundedRegularFile(path, maxPluginHooksBytes)
+		data, err := launchplan.ReadRegularFile(path, maxPluginHooksBytes)
 		if err != nil {
 			return false, fmt.Errorf("plugin %s: %w", dir, err)
 		}
@@ -150,7 +149,7 @@ func manifestHooks(raw json.RawMessage) (paths []string, inline []byte, err erro
 	var many []string
 	if json.Unmarshal(raw, &many) == nil {
 		if len(many) > maxManifestHooksPaths {
-			return nil, nil, fmt.Errorf("%s names %d hooks paths, more than the %d read", pluginManifestPath, len(many), maxManifestHooksPaths)
+			return nil, nil, fmt.Errorf("%s names %d hooks paths, more than the %d read", launchplan.PluginManifestPath, len(many), maxManifestHooksPaths)
 		}
 		return many, nil, nil
 	}
@@ -158,7 +157,7 @@ func manifestHooks(raw json.RawMessage) (paths []string, inline []byte, err erro
 	if json.Unmarshal(raw, &obj) == nil {
 		return nil, raw, nil
 	}
-	return nil, nil, fmt.Errorf("%s holds a hooks value that is neither a path, a list of paths nor an object", pluginManifestPath)
+	return nil, nil, fmt.Errorf("%s holds a hooks value that is neither a path, a list of paths nor an object", launchplan.PluginManifestPath)
 }
 
 // pluginHooksPath resolves a hooks path a manifest names against the plugin
@@ -168,11 +167,11 @@ func pluginHooksPath(dir, p string) (string, error) {
 		p = "." + rest
 	}
 	if p == "" || filepath.IsAbs(p) {
-		return "", fmt.Errorf("%s names a hooks path %q outside the plugin", pluginManifestPath, p)
+		return "", fmt.Errorf("%s names a hooks path %q outside the plugin", launchplan.PluginManifestPath, p)
 	}
 	rel := filepath.Clean(p)
 	if rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-		return "", fmt.Errorf("%s names a hooks path %q outside the plugin", pluginManifestPath, p)
+		return "", fmt.Errorf("%s names a hooks path %q outside the plugin", launchplan.PluginManifestPath, p)
 	}
 	return filepath.Join(dir, rel), nil
 }
@@ -200,30 +199,4 @@ func hooksDocumentHoldsPermission(data []byte) (bool, error) {
 	}
 	_, ok = events[permissionRequestEvent]
 	return ok, nil
-}
-
-// readBoundedRegularFile reads the regular file at path, at most limit bytes.
-// It opens without blocking and checks the open handle, so a FIFO put in its
-// place can't hang the pass. A file that doesn't exist wraps os.ErrNotExist.
-func readBoundedRegularFile(path string, limit int64) ([]byte, error) {
-	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK, 0)
-	if err != nil {
-		return nil, err
-	}
-	defer f.Close()
-	info, err := f.Stat()
-	if err != nil {
-		return nil, err
-	}
-	if !info.Mode().IsRegular() {
-		return nil, fmt.Errorf("%s is not a regular file", path)
-	}
-	data, err := io.ReadAll(io.LimitReader(f, limit+1))
-	if err != nil {
-		return nil, err
-	}
-	if int64(len(data)) > limit {
-		return nil, fmt.Errorf("%s is larger than %d bytes", path, limit)
-	}
-	return data, nil
 }
