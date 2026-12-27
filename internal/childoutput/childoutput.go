@@ -117,8 +117,8 @@ type Child struct {
 	Err error
 	// ExitStatus is used when Err is nil.
 	ExitStatus int
-	// Output is what it printed, not scrubbed beforehand: failure has the
-	// reason.
+	// Output is what it printed, not scrubbed beforehand:
+	// secret.Redactor.ScrubCleaned has the reason.
 	Output string
 	// Sentinel is what errors.Is has to find through the failure. It must
 	// hold nothing the child printed.
@@ -168,16 +168,7 @@ func failure(red *secret.Redactor, c Child) *Failure {
 	return &Failure{
 		Step: c.Step, Program: c.Program, ExitStatus: status, cause: c.Sentinel,
 		output: func() string {
-			// The text is scrubbed once, cleaned, against secrets cleaned the
-			// same way. Scrubbing it as printed first would replace a short
-			// secret inside a longer one that an escape splits, and the rest
-			// of the longer one would no longer be found.
-			var text string
-			if red != nil {
-				text = red.ScrubCleaned(kept, cleanLines)
-			} else {
-				text = cleanLines(kept)
-			}
+			text := red.ScrubCleaned(kept, cleanLines)
 			if cut {
 				_, text, _ = strings.Cut(text, "\n")
 			}

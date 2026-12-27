@@ -7,7 +7,9 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math/rand/v2"
 	"os/exec"
+	"slices"
 	"strings"
 	"testing"
 
@@ -171,6 +173,10 @@ func TestOutputScrubsWhatCleaningChanges(t *testing.T) {
 		"printed with them":                  {[]string{lf, "planted-body"}, crlf + "after\n", "***after\n"},
 		"holds another and is split":         {[]string{"hunter22", url}, "at postgres://app:hunter22@db\x1b[0m.internal/x\n", "at ***\n"},
 		"holds another, split by a carriage": {[]string{"hunter22", url}, "at postgres://app:hunter22@db\r.internal/x\n", "at ***\n"},
+		"after an unfinished escape":         {[]string{"hunter22"}, "at \x1b[hunter22, \x1b[0hunter22 and \x1b]hunter22\n", "at ***, *** and ***\n"},
+		"digits after an unfinished escape":  {[]string{"123456789"}, "at \x1b[123456789 end\n", "at ***nd\n"},
+		"two that overlap":                   {[]string{"planted-one", "one-planted"}, "at planted-one-planted.\n", "at ***.\n"},
+		"shorter than six once cleaned":      {[]string{"\rtrue\r"}, "it's true\n", "it's true\n"},
 		"on one line":                        {[]string{"a  planted\r\nvalue"}, "got a planted value\n", "got ***\n"},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -187,5 +193,35 @@ func TestOutputScrubsWhatCleaningChanges(t *testing.T) {
 				t.Errorf("the output is %q, want %q", f.Output(), c.want)
 			}
 		})
+	}
+}
+
+// cleanLines keeps what StripEscapes keeps of each line, and says where each
+// byte was.
+func TestCleanLinesSaysWhereEachByteWas(t *testing.T) {
+	random := rand.New(rand.NewPCG(1, 2))
+	const from = "\x1b\x1b\x1b[]P\\0;3m\x07\r\n\n\tab \xc3\xa9"
+	for range 5000 {
+		b := make([]byte, random.IntN(60))
+		for i := range b {
+			b[i] = from[random.IntN(len(from))]
+		}
+		s := string(b)
+		lines := strings.Split(s, "\n")
+		for i := range lines {
+			lines[i] = StripEscapes(lines[i])
+		}
+		text, at := cleanLines(s)
+		if want := strings.Join(lines, "\n"); text != want {
+			t.Fatalf("%q is cleaned to %q, want %q", s, text, want)
+		}
+		if len(at) != len(text) || !slices.IsSorted(at) {
+			t.Fatalf("%q: the places are %v", s, at)
+		}
+		for i := range at {
+			if s[at[i]] != text[i] {
+				t.Fatalf("%q: byte %d of %q isn't at %d", s, i, text, at[i])
+			}
+		}
 	}
 }

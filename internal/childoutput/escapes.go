@@ -2,6 +2,7 @@ package childoutput
 
 import (
 	"regexp"
+	"slices"
 	"strings"
 )
 
@@ -28,6 +29,9 @@ var escPattern = regexp.MustCompile(`\x1b[\x20-\x2f]*[\x30-\x7e]?`)
 // have had their chance to consume whole sequences.
 var controlPattern = regexp.MustCompile("[\x00-\x08\x0a-\x1f\x7f]")
 
+// stripped is what StripEscapes takes out, in the order it does.
+var stripped = []*regexp.Regexp{csiPattern, stringEscapePattern, escPattern, controlPattern}
+
 // StripEscapes removes escape sequences and control bytes from s, leaving text
 // that renders as itself.
 //
@@ -44,18 +48,36 @@ var controlPattern = regexp.MustCompile("[\x00-\x08\x0a-\x1f\x7f]")
 // stripped anyway, along with the rest of C0, since a line that reaches here
 // carrying one is not a line the splitter produced.
 func StripEscapes(s string) string {
-	s = csiPattern.ReplaceAllString(s, "")
-	s = stringEscapePattern.ReplaceAllString(s, "")
-	s = escPattern.ReplaceAllString(s, "")
-	s = controlPattern.ReplaceAllString(s, "")
+	for _, pattern := range stripped {
+		s = pattern.ReplaceAllString(s, "")
+	}
 	return s
 }
 
-// cleanLines is StripEscapes over each line of s.
-func cleanLines(s string) string {
-	lines := strings.Split(s, "\n")
-	for i, line := range lines {
-		lines[i] = StripEscapes(line)
+// cleanLines is StripEscapes over each line of s. For each byte it keeps, it
+// also returns that byte's place in s.
+func cleanLines(s string) (string, []int) {
+	var text []byte
+	var at []int
+	start := 0
+	for _, line := range strings.SplitAfter(s, "\n") {
+		body, ended := strings.CutSuffix(line, "\n")
+		kept, places := []byte(body), make([]int, len(body))
+		for i := range places {
+			places[i] = start + i
+		}
+		for _, pattern := range stripped {
+			taken := pattern.FindAllIndex(kept, -1)
+			for _, t := range slices.Backward(taken) {
+				kept = slices.Delete(kept, t[0], t[1])
+				places = slices.Delete(places, t[0], t[1])
+			}
+		}
+		if ended {
+			kept, places = append(kept, '\n'), append(places, start+len(body))
+		}
+		text, at = append(text, kept...), append(at, places...)
+		start += len(line)
 	}
-	return strings.Join(lines, "\n")
+	return string(text), at
 }
