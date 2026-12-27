@@ -45,6 +45,7 @@ var otherFiles = []string{
 	"daemon.log",
 	"documents.json",
 	"entry.json",
+	"exclude.lock",
 	"forge.json",
 	"gate.log",
 	"held.json",
