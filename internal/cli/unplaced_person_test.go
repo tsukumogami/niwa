@@ -74,10 +74,14 @@ func (c unplacedCaller) become(t *testing.T, place *func(string) attribution.Att
 
 // assertNamesSign checks the refusal gives the sign of an agent as its reason,
 // and not what kept niwa from placing the caller, which refuses nobody here.
-func (c unplacedCaller) assertNamesSign(t *testing.T, wr *workerRefusal) {
+// The document in out gives it too, since that is all a program reads.
+func (c unplacedCaller) assertNamesSign(t *testing.T, out string, wr *workerRefusal) {
 	t.Helper()
 	if !strings.Contains(wr.Detail, "("+c.sign+")") {
 		t.Errorf("refusal %q doesn't give %q as its reason", wr.Detail, c.sign)
+	}
+	if doc := decodeRefusal(t, []byte(out)); !strings.Contains(doc.Detail, "("+c.sign+")") {
+		t.Errorf("the document's detail %q doesn't give %q as its reason", doc.Detail, c.sign)
 	}
 }
 
@@ -140,7 +144,7 @@ func TestStopACallerNiwaCantPlace(t *testing.T) {
 			c.become(t, &stopPlace)
 			out, err := f.run(t, "--json", tgtAlpha.sessionID)
 			if c.refused != "" {
-				c.assertNamesSign(t, assertStopRefused(t, f, out, err, tgtAlpha.sessionID, c.refused))
+				c.assertNamesSign(t, out, assertStopRefused(t, f, out, err, tgtAlpha.sessionID, c.refused))
 			} else if err != nil || len(f.stops) != 1 {
 				t.Fatalf("claude stop ran %v, %v; want one stop", f.stops, err)
 			}
@@ -157,7 +161,7 @@ func TestCleanupACallerNiwaCantPlace(t *testing.T) {
 			c.become(t, &cleanupPlace)
 			out, _, err := f.run(t, "--json", tgtAlpha.sessionID)
 			if c.refused != "" {
-				c.assertNamesSign(t, assertCleanupLineageRefused(t, f, out, err, tgtAlpha.sessionID, c.refused))
+				c.assertNamesSign(t, out, assertCleanupLineageRefused(t, f, out, err, tgtAlpha.sessionID, c.refused))
 			} else {
 				if err != nil {
 					t.Fatalf("cleanup refused the person: %v\n%s", err, out)
@@ -166,6 +170,25 @@ func TestCleanupACallerNiwaCantPlace(t *testing.T) {
 					t.Errorf("the instance is still there: %v", err)
 				}
 			}
+			assertUse(t, verbCleanup, f.inst, c.logged)
+		})
+	}
+}
+
+// A plain cleanup without a terminal is let in and logged, and unpushed work
+// still keeps the instance. The line stays: it says what was asked.
+func TestCleanupWithoutATerminalKeepsUnpushedWork(t *testing.T) {
+	for _, c := range unplacedCallers() {
+		if c.refused != "" || c.terminal {
+			continue
+		}
+		t.Run(c.name, func(t *testing.T) {
+			f := cleanupLineageFixture(t)
+			writeTestFile(t, filepath.Join(cleanupCloneInto(t, f.inst), "notes.txt"), "not committed\n")
+			c.become(t, &cleanupPlace)
+			out, _, err := f.run(t, "--json", tgtAlpha.sessionID)
+			assertCleanupRefused(t, out, err, tgtAlpha.sessionID, "unpushed-work")
+			assertCleanupKeptAll(t, f, tgtAlpha)
 			assertUse(t, verbCleanup, f.inst, c.logged)
 		})
 	}
