@@ -330,7 +330,16 @@ func capUnder(t *testing.T, w *showWorkspace, dir, sessionVar string) (*authorit
 	if err != nil {
 		t.Fatal(err)
 	}
-	return dispatcherCap(authcheck.GrantResolver{Root: w.root, Policy: policy}, sessionVar, parent, cwdInstance, cwdInInstance), policy
+	grants, records := authcheck.GrantResolver{Root: w.root, Policy: policy}, &dispatchRecords{root: w.root}
+	anchored, err := instanceCap(grants, records, parent, cwdInstance, cwdInInstance)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cap, err := dispatcherCap(grants, records, sessionVar, anchored, cwdInInstance)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return cap, policy
 }
 
 func TestReapedCoordinatorChainTakesAWidenedRole(t *testing.T) {

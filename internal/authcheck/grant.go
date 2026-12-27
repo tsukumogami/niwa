@@ -39,6 +39,17 @@ import (
 type GrantResolver struct {
 	Root   string
 	Policy authority.Policy
+	// Session looks up a session's mapping, for a caller that has read them
+	// already: an error matching fs.ErrNotExist when there is none, and any
+	// other error when it can't be read. nil reads it from the store.
+	Session func(sessionID string) (workspace.SessionMapping, error)
+}
+
+func (r GrantResolver) session(sessionID string) (workspace.SessionMapping, error) {
+	if r.Session != nil {
+		return r.Session(sessionID)
+	}
+	return workspace.ReadSessionMappingOrNone(r.Root, sessionID)
 }
 
 // Grant is what rec's dispatch holds now.
@@ -76,7 +87,7 @@ func (r GrantResolver) DispatchersCap(id string, rec *authority.Record, seen map
 	if !ok || entry.DispatchID != id {
 		return nil, false
 	}
-	ids, ok := DispatchersOf(r.Root, entry, rec)
+	ids, ok := r.DispatchersOf(entry, rec)
 	if !ok {
 		return nil, false
 	}
@@ -153,7 +164,7 @@ func (r GrantResolver) Passable(id string, seen map[string]bool) []authority.Aut
 	for _, a := range authority.EffectivePolicy(r.Policy).GrantCeiling {
 		bound[a] = true
 	}
-	ids, ok := DispatchersOf(r.Root, entry, &rec)
+	ids, ok := r.DispatchersOf(entry, &rec)
 	if !ok {
 		return nil
 	}
@@ -258,7 +269,7 @@ func (r GrantResolver) Held(id string, seen map[string]bool) (*authority.Dispatc
 // nothing; the calling session's link is the trace it leaves, observed or
 // contradicting that instance (unverified, or keyed with the instance's
 // mapped session), and it establishes nothing either.
-func DispatchersOf(root string, entry lineage.Entry, rec *authority.Record) ([]string, bool) {
+func (r GrantResolver) DispatchersOf(entry lineage.Entry, rec *authority.Record) ([]string, bool) {
 	parent := entry.ParentDispatch
 	if rec != nil {
 		recorded := rec.ParentDispatchID
@@ -280,7 +291,7 @@ func DispatchersOf(root string, entry lineage.Entry, rec *authority.Record) ([]s
 		return nil, false
 	}
 	if callerSessionLink(entry.ParentSession) && workspace.ValidSessionID(entry.ParentSession.ID) {
-		m, err := workspace.ReadSessionMappingOrNone(root, entry.ParentSession.ID)
+		m, err := r.session(entry.ParentSession.ID)
 		switch {
 		case errors.Is(err, fs.ErrNotExist):
 			// The session's mapping is gone with its instance, or it never
@@ -402,7 +413,7 @@ func (r GrantResolver) targetDispatcherShare(rec authority.Record, withPassOn bo
 	if !ok || entry.DispatchID != rec.DispatchID {
 		return none
 	}
-	ids, ok := DispatchersOf(r.Root, entry, &rec)
+	ids, ok := r.DispatchersOf(entry, &rec)
 	if !ok {
 		return none
 	}

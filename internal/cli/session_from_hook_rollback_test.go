@@ -307,18 +307,18 @@ func TestFailedCreateRollback_AFailureInNiwasInstallRemoves(t *testing.T) {
 	}
 }
 
-// A failure in niwa's install before it records its git excludes, leaving a
-// niwa file git doesn't ignore, keeps the worktree: DestroySession's status
-// guard sees the untracked file and the rollback doesn't force past it. The
-// test makes the clone's exclude file read-only once it already holds niwa's
-// base block, so the install's one write of the rules-import file's pattern
-// (step four) fails after step three wrote that file.
+// A failure in niwa's install that leaves a niwa file git doesn't ignore keeps
+// the worktree: DestroySession's status guard sees the untracked file and the
+// rollback doesn't force past it. The test makes the clone's exclude file
+// read-only once it already holds niwa's base block, so the pattern of the
+// rules-import file step three writes isn't recorded. That alone is a warning.
+// The template step four needs is missing, and that ends the install.
 func TestFailedCreateRollback_AnUnexcludedNiwaFileKeeps(t *testing.T) {
 	if os.Geteuid() == 0 {
 		t.Skip("a read-only file doesn't stop root")
 	}
 	f := newSingleVerdictFixture(t, "")
-	putFile(t, sessionlist.WorkspaceConfigPath(f.ws), "[workspace]\nname = \"testws\"\n")
+	putFile(t, sessionlist.WorkspaceConfigPath(f.ws), "[workspace]\nname = \"testws\"\n\n[content.worktree]\nsource = \"missing.md\"\n")
 	if err := gitexclude.EnsureRepoExclude(f.repoPath); err != nil {
 		t.Fatal(err)
 	}
@@ -332,7 +332,7 @@ func TestFailedCreateRollback_AnUnexcludedNiwaFileKeeps(t *testing.T) {
 	if err == nil {
 		t.Fatalf("the hook succeeded\nstderr:\n%s", stderr)
 	}
-	if !strings.Contains(err.Error(), "recording git exclude coverage") {
+	if !strings.Contains(err.Error(), "missing.md") {
 		t.Errorf("error %q should name the install failure", err)
 	}
 	if want := "(the worktree was kept: it has uncommitted changes)"; !strings.HasSuffix(err.Error(), want) {

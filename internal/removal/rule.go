@@ -113,8 +113,15 @@ type Check struct {
 	Items    []CheckItem
 	Sessions []string
 	Evidence string
-	Review   time.Time
-	Due      bool
+	// What is Evidence without the names in it, set by a keep whose evidence
+	// may name only the first few. All of them are then in Listed, when that
+	// is set, and in Paths otherwise, a directory standing for what it holds.
+	// Listed is set only after Env.ListWork, except on a check of a prunable
+	// worktree's index, which always sets it.
+	What   string
+	Listed []Listed
+	Review time.Time
+	Due    bool
 	// Class says whether the keep is something found or a check that
 	// couldn't run. The site that makes the keep sets it; A caller reads an
 	// unset class as held (Held), so a keep nobody classified still keeps.

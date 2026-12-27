@@ -185,29 +185,30 @@ func wakeNote(mode string) string {
 
 // dispatcherModes finds the modes this dispatch is held to, from the same
 // dispatchers cap names: the dispatch of the instance it runs in or anchors
-// to, and the calling session's own. No cap is no dispatcher, and so is an
-// agent session that shows no sign of one (placeUnkeyedCaller). Every other
-// caller niwa can't verify has an unknown mode.
-func dispatcherModes(grants authcheck.GrantResolver, caller callerSession, cap *authority.DispatcherCap, parent *foundParent, cwdInstance workspace.FoundInstance, cwdInInstance bool) *modeCap {
+// to (anchored, instanceCap's), and the calling session's own. No cap is no
+// dispatcher, and so is an agent session that shows no sign of one
+// (placeUnkeyedCaller). Every other caller niwa can't verify has an unknown
+// mode.
+func dispatcherModes(records *dispatchRecords, caller callerSession, cap, anchored *authority.DispatcherCap) *modeCap {
 	if cap == nil {
 		return nil
 	}
 	c := &modeCap{}
-	anchored := instanceCap(grants, parent, cwdInstance, cwdInInstance)
 	switch {
 	case anchored == nil:
 	case anchored.DispatchID == "":
+		// The record naming the instance holds no dispatch id.
 		c.dispatchers = append(c.dispatchers, dispatcherMode{unknown: "niwa can't tell which dispatch made the instance this runs in"})
 	default:
-		c.dispatchers = append(c.dispatchers, launchedMode(grants.Root, anchored.DispatchID))
+		c.dispatchers = append(c.dispatchers, launchedMode(records.root, anchored.DispatchID))
 	}
 	switch {
 	case cap.Stripped == "":
 		if anchored == nil || cap.DispatchID != anchored.DispatchID {
-			c.dispatchers = append(c.dispatchers, launchedMode(grants.Root, cap.DispatchID))
+			c.dispatchers = append(c.dispatchers, launchedMode(records.root, cap.DispatchID))
 		}
 	default:
-		origin := placeUnkeyedCaller(grants.Root, caller)
+		origin := placeUnkeyedCaller(records, caller)
 		c.unplaced = origin.unplaced
 		if origin.unknown != "" {
 			c.dispatchers = append(c.dispatchers, dispatcherMode{unknown: origin.unknown})

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -17,8 +18,83 @@ import (
 
 	"github.com/tsukumogami/niwa/internal/claudeconfig"
 	"github.com/tsukumogami/niwa/internal/config"
+	"github.com/tsukumogami/niwa/internal/removal"
+	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/watch"
+	"github.com/tsukumogami/niwa/internal/workspace"
 )
+
+// checkInstanceForSession refuses to start, wake or open a session in an instance
+// whose root holds a link the session would load (watch.CheckSessionRoot), whose
+// repositories store a login (removal.CheckStoredLogins), or where niwa can't
+// tell (checkCloneRecords).
+func checkInstanceForSession(ctx context.Context, instancePath string) error {
+	if err := watch.CheckSessionRoot(instancePath); err != nil {
+		return err
+	}
+	home, err := reviewHomeDir()
+	if err != nil {
+		return fmt.Errorf("finding the home directory to check for stored logins: %w", err)
+	}
+	reviewClone, readErr := recordedReviewClone(instancePath)
+	err = removal.CheckStoredLogins(ctx, instancePath, reviewClone, home, os.Getenv("PATH"))
+	none := errors.Is(err, removal.ErrNoRepository)
+	if err != nil && !none {
+		return err
+	}
+	return checkCloneRecords(instancePath, reviewClone, readErr, none)
+}
+
+// checkCloneRecords refuses an instance in which no login was found when niwa's
+// own records don't bear that out: one of them can't be read, or one names a
+// clone where none was found. The clone list is written by the create, the
+// review-head record before a review's fetch. When only the pull request's clone
+// is missing the refusal is a removal.ErrReviewFiles: a fetch brings it back.
+func checkCloneRecords(instancePath, reviewClone string, readErr error, none bool) error {
+	state, err := workspace.LoadState(instancePath)
+	if err == nil && state.Repos == nil {
+		err = errors.New("no list of clones")
+	}
+	if err != nil {
+		return fmt.Errorf("%w: niwa's list of the clones in the instance, in .niwa/instance.json, is missing or can't be read, so niwa can't tell whether it checked them all", removal.ErrStoredLogin)
+	}
+	if readErr != nil {
+		return readErr
+	}
+	if !none {
+		return nil
+	}
+	for _, name := range slices.Sorted(maps.Keys(state.Repos)) {
+		if state.Repos[name].Cloned {
+			return fmt.Errorf("%w: niwa cloned %s into the instance and finds no git repository there now, so it can't tell whether a login is stored there", removal.ErrStoredLogin, name)
+		}
+	}
+	if reviewClone == "" {
+		return nil
+	}
+	// The fetch can leave the clone without its .git, and then it has no login.
+	if info, err := os.Lstat(filepath.Join(instancePath, reviewClone)); err != nil || !info.IsDir() {
+		return fmt.Errorf("%w: the pull request's clone, %s, isn't in the instance, so niwa can't tell whether a login is stored there", removal.ErrReviewFiles, reviewClone)
+	}
+	return nil
+}
+
+// recordedReviewClone is the pull request's clone in the instance, relative to
+// it, or "" when niwa's review-head record names none. The record is written
+// outside the instance before a review's fetch, and only then: a document
+// session's instance has none, though its state carries the same review marker.
+// With one that can't be read it is "", so every folder is judged, and the error
+// is the refusal for when no login is found.
+func recordedReviewClone(instancePath string) (string, error) {
+	heads, unread := removalpass.LoadReviewHeads(filepath.Dir(instancePath), instancePath)
+	if unread != "" {
+		return "", fmt.Errorf("%w: niwa's record of the pull request heads it fetched into the instance can't be read, so niwa can't tell whether it checked every clone", removal.ErrStoredLogin)
+	}
+	if !slices.ContainsFunc(heads, func(h removal.ReviewHead) bool { return h.Repo == watch.DefaultCloneRelDir }) {
+		return "", nil
+	}
+	return watch.DefaultCloneRelDir, nil
+}
 
 // newSessionPlaces lists what the session about to be staged at instancePath
 // may read (watch.NewReadPlaces). store, pluginDir and plugin, its name, are a

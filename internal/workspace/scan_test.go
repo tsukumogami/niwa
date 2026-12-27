@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -259,6 +260,52 @@ func TestScanInstance_DetachedHead(t *testing.T) {
 	}
 	if !found {
 		t.Errorf("expected LossDetachedOrphan; got %+v", scan)
+	}
+}
+
+// WithCommits lists every commit of a branch and of a detached HEAD, newest
+// first, an empty subject included.
+func TestScanInstance_WithCommits(t *testing.T) {
+	instanceDir, repoDir := setupInstanceWithRepo(t, "alpha", "myrepo")
+	commit := func(subject string) Commit {
+		gitRun(t, repoDir, "commit", "-q", "--allow-empty", "--allow-empty-message", "-m", subject)
+		out, err := exec.Command("git", "-C", repoDir, "rev-parse", "HEAD").Output()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return Commit{ID: strings.TrimSpace(string(out)), Subject: subject}
+	}
+	gitRun(t, repoDir, "checkout", "-q", "-b", "work")
+	if err := os.WriteFile(filepath.Join(repoDir, "work.txt"), []byte("work\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	gitRun(t, repoDir, "add", "work.txt")
+	first, second := commit("first"), commit("")
+	gitRun(t, repoDir, "checkout", "-q", "--detach")
+	third := commit("third")
+	want := map[LossKind][]Commit{
+		LossLocalOnlyBranch: {second, first},
+		LossDetachedOrphan:  {third, second, first},
+	}
+	for _, opts := range [][]ScanOption{{withPlainGit()}, {withPlainGit(), WithCommits()}} {
+		scan, err := ScanInstance(instanceDir, opts...)
+		if err != nil {
+			t.Fatalf("ScanInstance: %v", err)
+		}
+		got := map[LossKind][]Commit{}
+		for _, r := range scan.Repos {
+			for _, l := range r.Losses {
+				got[l.Kind] = l.Commits
+			}
+		}
+		for kind, commits := range want {
+			if len(opts) == 1 {
+				commits = nil
+			}
+			if !slices.Equal(got[kind], commits) {
+				t.Errorf("%d options: %v lists %v, want %v", len(opts), kind, got[kind], commits)
+			}
+		}
 	}
 }
 
