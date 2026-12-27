@@ -77,13 +77,26 @@ func usesVar(name string, words ...*syntax.Word) bool {
 	return false
 }
 
+// namesVar reports whether anything in n is a plain $name.
+func namesVar(name string, n syntax.Node) bool {
+	found := false
+	syntax.Walk(n, func(n syntax.Node) bool {
+		if x, ok := n.(*syntax.ParamExp); ok && !found {
+			v, plain := plainName(x)
+			found = plain && v == name
+		}
+		return !found
+	})
+	return found
+}
+
 // homeReadable reports whether $HOME in a path of the statement being walked
 // is the home directory: the statement is the line's own (a $( ), a subshell
 // or a group on it included), not text a command runs, and nothing on the
 // line so far may have changed HOME, a HOME= prefix on the command itself
 // (assigns) among them.
 func (c *classifier) homeReadable(sc *scope, depth int, via string, assigns []*syntax.Assign) bool {
-	if depth > 0 || via != "" || c.probing || c.homeUnsure || sc.homeWritten {
+	if depth > 0 || via != "" || c.probing && !c.bodyProbe || c.homeUnsure || sc.homeWritten {
 		return false
 	}
 	for _, a := range assigns {
@@ -322,9 +335,11 @@ func homeSource(call *syntax.CallExpr) bool {
 // doesn't follow the name: a word naming a variable only once it is expanded
 // or unquoted (export "HOME=/x", declare "$n=/x"), or eval of run-time text.
 // From then on $HOME isn't read. It changes nothing else: a ~ reads as it
-// did. The same goes for PWD and $PWD (pwdUnsure).
-func (c *classifier) noteHome(word string) {
+// did. The same goes for PWD and $PWD (pwdUnsure), and for a name whose value
+// is judged elsewhere (dropHeldIn).
+func (c *classifier) noteHome(word string, sc *scope) {
 	name, _, _ := strings.Cut(word, "=")
+	sc.dropHeldIn(name)
 	unnamed := !isName(name) && strings.Contains(name, NonLiteral)
 	if name == "HOME" || unnamed || !isName(name) && strings.Contains(name, "HOME") {
 		c.homeUnsure = true
@@ -336,7 +351,7 @@ func (c *classifier) noteHome(word string) {
 
 // noteHomeNames is noteHome for a builtin that writes the variables its
 // words name (argv, after builtinTarget).
-func (c *classifier) noteHomeNames(argv []arg) {
+func (c *classifier) noteHomeNames(argv []arg, sc *scope) {
 	if len(argv) == 0 || !argv[0].literal {
 		return
 	}
@@ -348,6 +363,7 @@ func (c *classifier) noteHomeNames(argv []arg) {
 		for _, a := range argv[1:] {
 			if !a.literal {
 				c.homeUnsure, c.pwdUnsure = true, true
+				sc.dropHeld("")
 			}
 		}
 		return
@@ -357,9 +373,9 @@ func (c *classifier) noteHomeNames(argv []arg) {
 	for i, a := range argv[1:] {
 		switch {
 		case !known || slots[i+1]:
-			c.noteHome(a.val)
+			c.noteHome(a.val, sc)
 		case flag != "" && len(a.val) > len(flag) && strings.HasPrefix(a.val, flag):
-			c.noteHome(a.val[len(flag):]) // printf -vHOME
+			c.noteHome(a.val[len(flag):], sc) // printf -vHOME
 		}
 	}
 }

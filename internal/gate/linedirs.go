@@ -220,9 +220,10 @@ func newLineDirs(cmds []shellops.Command, env PathEnv, stop *atomic.Bool) *lineD
 }
 
 // lineMoves returns the directory changes cmds make: each directory the line
-// reader placed a command in, the operand of each cd, chdir and pushd, and the
-// directory env, sudo and git are told to run in. One known only at run time
-// is left out; strays is whether a cd, chdir or pushd had one.
+// reader placed a command in (a loop's items apart: Command.LoopItem), the
+// operand of each cd, chdir and pushd, and the directory env, sudo and git are
+// told to run in. One known only at run time is left out; strays is whether a
+// cd, chdir or pushd had one.
 func lineMoves(cmds []shellops.Command, env PathEnv) (out []lineMove, strays bool) {
 	seen := map[lineMove]bool{}
 	add := func(m lineMove) {
@@ -232,7 +233,7 @@ func lineMoves(cmds []shellops.Command, env PathEnv) (out []lineMove, strays boo
 		}
 	}
 	for _, c := range cmds {
-		if filepath.IsAbs(c.Dir) {
+		if filepath.IsAbs(c.Dir) && !c.LoopItem {
 			add(lineMove{dir: c.Dir})
 		}
 		if len(c.Argv) == 0 {
@@ -358,7 +359,8 @@ func (l *lineDirs) reachesFrom(w shellops.WriteTarget) bool {
 
 // strayName reports whether w is a plain name in a .niwa directory the line
 // can only have strayed into, and one that means nothing there: its first
-// part isn't in the directory, whatever its case, and isn't one of niwaFiles.
+// part isn't in the directory, whatever its case, and isn't one niwa keeps
+// there (isNiwaFile).
 // A directory that can't be read, or not within the bounds, counts as
 // having it.
 func (l *lineDirs) strayName(w shellops.WriteTarget) bool {
@@ -366,12 +368,13 @@ func (l *lineDirs) strayName(w shellops.WriteTarget) bool {
 		return false
 	}
 	stray := false
+	rootNiwa := l.resolve(filepath.Join(l.env.WorkspaceRoot, ".niwa"))
 	for _, nd := range l.env.built.niwaDirs {
 		rel, in := belowNiwa(nd, filepath.Join(l.resolve(w.Dir), w.Path))
 		if !in {
 			continue
 		}
-		if len(rel) == 0 || l.named[nd] || slices.Contains(niwaFiles, rel[0]) {
+		if len(rel) == 0 || l.named[nd] || isNiwaFile(rel[0], l.resolve(nd) == rootNiwa) {
 			return false
 		}
 		if _, ok, over := l.env.globs.readDir(nd); !ok || over || slices.Contains(l.env.globs.foldedNames(nd), rel[0]) {
@@ -381,10 +384,6 @@ func (l *lineDirs) strayName(w shellops.WriteTarget) bool {
 	}
 	return stray
 }
-
-// niwaFiles are the names that count in a .niwa directory before they are
-// there.
-var niwaFiles = []string{foldKey("authority.json"), foldKey("workspace.toml")}
 
 // belowNiwa returns the folded components of p below the .niwa directory nd,
 // and whether p is nd or in it, what its worktrees and briefs hold left out.
