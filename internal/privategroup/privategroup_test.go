@@ -206,6 +206,9 @@ func TestCheck(t *testing.T) {
 				if !strings.Contains(err.Error(), c.want) {
 					t.Errorf("the error is %q, want %q in it", err, c.want)
 				}
+				if strings.Contains(strings.ReplaceAll(err.Error(), filepath.Dir(f.h.passwd), ""), "other") {
+					t.Errorf("the error names another account: %q", err)
+				}
 				if unknown.Transient {
 					t.Errorf("%q is called transient, though asking again changes nothing", err)
 				}
@@ -284,6 +287,15 @@ func TestCheckCallsAChangedFileTransient(t *testing.T) {
 	}
 	if want := changing + " changed while it was read"; err.Error() != want {
 		t.Errorf("the error is %q, want %q", err, want)
+	}
+}
+
+// Root's own group is a system group like any other, and is never private.
+func TestCheckRootGroup(t *testing.T) {
+	f := newFixture(t)
+	f.write(t)
+	if ok, err := f.h.check(0, 0); err != nil || ok {
+		t.Fatalf("= %v, %v; want false", ok, err)
 	}
 }
 
