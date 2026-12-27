@@ -118,3 +118,26 @@ func TestWorktreeSetup_ReportsAMachineConfigThatFailsToLoad(t *testing.T) {
 		}
 	}
 }
+
+// A machine config that loads but declares something niwa can't apply stops the
+// set-up, as it stops an apply, and the error doesn't quote the value.
+func TestWorktreeSetup_StopsOnAHostLayerItCannotApply(t *testing.T) {
+	for _, route := range worktreeRoutes {
+		t.Run(route.name, func(t *testing.T) {
+			f := newVerdictFixture(t, "")
+			setUp := route.ready(t, f)
+			putFile(t, machineConfigPath(t), "[claude.env.vars]\nMADE_UP_KEY = \"vault://made-up-value\"\n")
+
+			_, stderr, err := setUp()
+			if err == nil || !strings.Contains(err.Error(), "machine config host-local env: [claude.env.vars] MADE_UP_KEY: ") {
+				t.Fatalf("set-up = %v, want the refused key named", err)
+			}
+			if strings.Contains(stderr+err.Error(), "made-up-value") {
+				t.Errorf("the value is quoted: %v\nstderr:\n%s", err, stderr)
+			}
+			if got := linesWith(stderr, hostLayerNotApplied); len(got) != 0 {
+				t.Errorf("the refusal is also a warning: %q", got)
+			}
+		})
+	}
+}
