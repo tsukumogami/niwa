@@ -184,6 +184,9 @@ func setupDecide(t *testing.T) *watchDecideFixture {
 
 	f := &watchDecideFixture{root: root, home: home}
 	f.inst = filepath.Join(root, "test-ws+"+decideTestHandle)
+	if err := writeMinimalInstanceState(f.inst); err != nil {
+		t.Fatal(err)
+	}
 	writeDecideFile(t, filepath.Join(f.inst, "public", "app", "docs", "briefs", "BRIEF-alpha.md"), "# Alpha\n")
 	writeDecideFile(t, filepath.Join(f.inst, "public", "app", "README.md"), "outside docs\n")
 

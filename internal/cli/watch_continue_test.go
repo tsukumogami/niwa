@@ -282,6 +282,9 @@ func (f *watchContinueFixture) installSeams(t *testing.T) {
 		if hook != nil {
 			hook()
 		}
+		if err == nil {
+			passGit(t, filepath.Dir(checkoutDir), "init", "-q", checkoutDir)
+		}
 		return err
 	}
 	watchCapture = func(_ agentplan.SessionRecords, _, _ string, _ time.Duration, _ func() time.Time, _ time.Duration) (string, string, error) {

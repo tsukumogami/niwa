@@ -1437,6 +1437,12 @@ instance is kept, the message says that this head of the pull request won't be
 reviewed. Once the cause is put right, its next commit will be. If the instance
 is removed, a later pass tries the same head again.
 
+niwa refuses in the same way when its own records don't show that it checked
+every clone: when its list of the instance's clones, in `.niwa/instance.json`,
+is missing or can't be read, when its record of the pull request heads it
+fetched can't be read, or when one of the two names a clone and the instance
+holds no git repository at all.
+
 The message may name a git command to run in the repository. Run no other git
 command there. What that command prints can show a login, so don't paste it
 anywhere.

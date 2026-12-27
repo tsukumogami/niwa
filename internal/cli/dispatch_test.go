@@ -284,6 +284,8 @@ func writeMinimalInstanceState(dir string) error {
 		// Every instance niwa creates records when it was created; the
 		// review-head record a watch stage writes is bound to it.
 		Created: time.Now().UTC(),
+		// A create always lists the clones, none here.
+		Repos: map[string]workspace.RepoState{},
 	})
 }
 

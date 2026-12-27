@@ -17,7 +17,9 @@ import (
 	"time"
 
 	"github.com/tsukumogami/niwa/internal/removal"
+	"github.com/tsukumogami/niwa/internal/reviewhead"
 	"github.com/tsukumogami/niwa/internal/watch"
+	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
 // madeUpStoredLogin stands in every login these tests store. No output may
@@ -749,5 +751,116 @@ func TestWakeAndOpen_RefuseAStoredLogin(t *testing.T) {
 	passGit(t, clone, "config", "--unset", "remote.origin.url")
 	if attached, err := openReviewForReal(t, f); err != nil || len(attached) != 1 {
 		t.Errorf("open with the login gone: attached %v, err %v", attached, err)
+	}
+}
+
+// An instance passes only when niwa's own records can be read and don't name a
+// clone where no repository is found. A login that is found is reported first.
+func TestCheckInstanceForSession_CloneRecords(t *testing.T) {
+	const noList = "niwa's list of the clones in the instance, in .niwa/instance.json, is missing or can't be read"
+	statePath := func(inst string) string { return filepath.Join(inst, ".niwa", "instance.json") }
+	list := func(repos map[string]workspace.RepoState) func(*testing.T, string) {
+		return func(t *testing.T, inst string) {
+			t.Helper()
+			st, err := workspace.LoadState(inst)
+			if err != nil {
+				t.Fatal(err)
+			}
+			st.Repos = repos
+			if err := workspace.SaveState(inst, st); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	review := func(t *testing.T, inst string) {
+		t.Helper()
+		if err := markReviewInstance(io.Discard, inst); err != nil {
+			t.Fatal(err)
+		}
+		if err := recordReviewHead(filepath.Dir(inst), inst, watchCharHeadSHA); err != nil {
+			t.Fatal(err)
+		}
+	}
+	clone := func(t *testing.T, inst string) {
+		t.Helper()
+		passGit(t, inst, "init", "-q", filepath.Join(inst, "public", "lib"))
+	}
+	for _, c := range []struct {
+		name  string
+		put   func(t *testing.T, inst string)
+		want  string // "" for an instance that passes
+		files bool   // whether the refusal is an ErrReviewFiles
+	}{
+		{"no clones listed, none there", func(*testing.T, string) {}, "", false},
+		{"a clone listed as not made", list(map[string]workspace.RepoState{"lib": {}}), "", false},
+		{"a clone listed and there", func(t *testing.T, inst string) {
+			list(map[string]workspace.RepoState{"lib": {Cloned: true}})(t, inst)
+			clone(t, inst)
+		}, "", false},
+		{"a clone listed, none there", list(map[string]workspace.RepoState{"a": {}, "lib": {Cloned: true}}),
+			"niwa cloned lib into the instance and finds no git repository there now", false},
+		{"of two clones listed, one gone", func(t *testing.T, inst string) {
+			list(map[string]workspace.RepoState{"gone": {Cloned: true}, "lib": {Cloned: true}})(t, inst)
+			clone(t, inst)
+		}, "", false},
+		{"of two clones listed, one left without its HEAD", func(t *testing.T, inst string) {
+			list(map[string]workspace.RepoState{"gone": {Cloned: true}, "lib": {Cloned: true}})(t, inst)
+			clone(t, inst)
+			gone := filepath.Join(inst, "public", "gone")
+			passGit(t, inst, "init", "-q", "--bare", gone)
+			passGit(t, gone, "config", "remote.origin.url", "https://user:"+madeUpStoredLogin+"@host.example/")
+			if err := os.Remove(filepath.Join(gone, "HEAD")); err != nil {
+				t.Fatal(err)
+			}
+		}, "public/gone is an incomplete git directory", false},
+		{"no list", func(t *testing.T, inst string) {
+			list(nil)(t, inst)
+			clone(t, inst)
+		}, noList, false},
+		{"no instance.json", func(t *testing.T, inst string) {
+			clone(t, inst)
+			if err := os.Remove(statePath(inst)); err != nil {
+				t.Fatal(err)
+			}
+		}, noList, false},
+		{"an instance.json that can't be read", func(t *testing.T, inst string) {
+			writeTestFile(t, statePath(inst), "{ not json")
+		}, noList, false},
+		{"a login and no list", func(t *testing.T, inst string) {
+			list(nil)(t, inst)
+			storeLogin(t, filepath.Join(inst, "public", "lib"))
+		}, "public/lib holds a login", false},
+		{"a pull request's head and its clone", func(t *testing.T, inst string) {
+			review(t, inst)
+			passGit(t, inst, "init", "-q", filepath.Join(inst, watch.DefaultCloneRelDir))
+		}, "", false},
+		{"a pull request's head, no clone", review, "the pull request's clone, pr-clone, isn't in the instance", true},
+		{"a pull request's head that can't be read", func(t *testing.T, inst string) {
+			review(t, inst)
+			clone(t, inst)
+			writeTestFile(t, reviewhead.FilePath(os.Getenv("HOME"), filepath.Dir(inst), filepath.Base(inst)), "{ not json")
+		}, "niwa's record of the pull request heads it fetched into the instance can't be read", false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Setenv("HOME", t.TempDir())
+			inst := filepath.Join(t.TempDir(), "inst")
+			if err := writeMinimalInstanceState(inst); err != nil {
+				t.Fatal(err)
+			}
+			c.put(t, inst)
+			err := checkInstanceForSession(context.Background(), inst)
+			if c.want == "" {
+				if err != nil {
+					t.Errorf("refused: %v", err)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), c.want) || strings.Contains(err.Error(), madeUpStoredLogin) {
+				t.Fatalf("got %v, want a refusal saying %q", err, c.want)
+			}
+			if !errors.Is(err, removal.ErrStoredLogin) || errors.Is(err, removal.ErrReviewFiles) != c.files {
+				t.Errorf("ErrReviewFiles is %v, want %v: %v", !c.files, c.files, err)
+			}
+		})
 	}
 }

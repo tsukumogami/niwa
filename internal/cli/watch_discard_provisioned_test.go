@@ -77,7 +77,8 @@ func newSetupScriptDiscardEnv(t *testing.T) *discardEnv {
 	provisionWithSetupScript(t)
 	provisionWithPrewarm(t)
 	fetchPRHeadFunc = func(_ context.Context, _, _, checkoutDir, _ string) error {
-		return os.MkdirAll(checkoutDir, 0o755)
+		passGit(t, filepath.Dir(checkoutDir), "init", "-q", checkoutDir)
+		return nil
 	}
 	d := &discardEnv{capPassEnv: e, g: g, claude: &discardClaude{jobsDir: e.jobsDir}}
 	d.destroyed = stubDestroyAll(t)

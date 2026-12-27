@@ -2,6 +2,7 @@ package removal
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -340,5 +341,27 @@ func TestCheckStoredLogins_OrdinaryLayoutsPass(t *testing.T) {
 	}
 	if err := f.checkStoredLogins(); err != nil {
 		t.Errorf("refused: %v", err)
+	}
+}
+
+// An instance with no repository says so, and nothing else does.
+func TestCheckStoredLogins_NoRepository(t *testing.T) {
+	for _, reviewClone := range []string{"", "pr-clone"} {
+		f := newFixture(t)
+		check := func() error {
+			return CheckStoredLogins(context.Background(), f.instance, reviewClone, f.home, os.Getenv("PATH"))
+		}
+		if err := check(); err != nil {
+			t.Errorf("refused with a clone: %v", err)
+		}
+		dropAll(t, f.clone)
+		if err := check(); !errors.Is(err, ErrNoRepository) || !errors.Is(err, ErrStoredLogin) || errors.Is(err, ErrReviewFiles) {
+			t.Errorf("without a clone: %v, want ErrNoRepository", err)
+		}
+		gitRun(t, f.instance, "init", "-q", f.clone)
+		putLogin(t, f.clone)
+		if err := check(); err == nil || errors.Is(err, ErrNoRepository) {
+			t.Errorf("with a login: %v, want another refusal", err)
+		}
 	}
 }

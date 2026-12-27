@@ -25,6 +25,11 @@ var ErrStoredLogin = errors.New("the check for stored logins refuses the instanc
 // says nothing about the next review.
 var ErrReviewFiles = fmt.Errorf("%w", ErrStoredLogin)
 
+// ErrNoRepository is the ErrStoredLogin of an instance without any repository.
+// Whether that is right is for the caller to say, who knows niwa's records of
+// what belongs there.
+var ErrNoRepository = fmt.Errorf("%w: no git repository was found in the instance", ErrStoredLogin)
+
 // errLoginFound is the ErrStoredLogin over a login that is there.
 var errLoginFound = fmt.Errorf("%w", ErrStoredLogin)
 
@@ -40,7 +45,7 @@ var (
 // worktree or a submodule, included files too, but not the person's own global
 // configuration or the host's. What can't be read is refused as well. The error
 // names the repository and the key, never a value, and a login in the key is
-// cut out.
+// cut out. An instance without any repository gives ErrNoRepository.
 //
 // reviewClone is the pull request's clone in a review instance, relative to the
 // instance, or "" in any other. Among its files, a directory that only has the
@@ -62,7 +67,11 @@ func checkStoredLogins(caller, ctx context.Context, instance, reviewClone, home,
 	dirs := filterPATH(pathEnv, root)
 	e := &Env{Root: root, Home: home, PATH: strings.Join(dirs, ":"), Git: lookIn(dirs, "git", root)}
 	if reviewClone == "" {
-		return e.judgeLogins(caller, ctx, walkLogins(ctx, root), 0)
+		f := walkLogins(ctx, root)
+		if err := e.judgeLogins(caller, ctx, f, 0); err != nil {
+			return err
+		}
+		return foundNone(f)
 	}
 
 	// The pull request's files come last, so nothing among them keeps the rest
@@ -100,6 +109,14 @@ func checkStoredLogins(caller, ctx context.Context, instance, reviewClone, home,
 		return fmt.Errorf("%w: something among the files of the pull request's clone can't be read (%s), so niwa can't tell whether a login is stored there. %s", ErrReviewFiles, scrub.ScrubEvidence(unread[0].Evidence, 300), restHoldsNoLogin)
 	case err != nil:
 		return reviewFilesError{err}
+	}
+	return foundNone(*w.f)
+}
+
+// foundNone is ErrNoRepository when the walk found no repository.
+func foundNone(f found) error {
+	if len(f.repos) == 0 {
+		return ErrNoRepository
 	}
 	return nil
 }
