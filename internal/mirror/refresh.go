@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/tsukumogami/niwa/internal/childoutput"
 	"github.com/tsukumogami/niwa/internal/filelock"
 )
 
@@ -193,8 +194,14 @@ func verifyEveryPack(ctx context.Context, store string) (bad bool, err error) {
 		idx := filepath.Join(dir, strings.TrimSuffix(e.Name(), ".pack")+".idx")
 		if err := verifyPack(ctx, idx); err != nil {
 			var exit *exec.ExitError
-			refused := errors.As(err, &exit) && ctx.Err() == nil
-			return refused, fmt.Errorf("deep verify of %s: %w", e.Name(), err)
+			refused := errors.As(err, &exit)
+			// Under childoutput.Apart the error holds git's exit status only. A
+			// git that was killed has none, and has refused nothing.
+			var apart *childoutput.Failure
+			if errors.As(err, &apart) {
+				refused = apart.ExitStatus > 0
+			}
+			return refused && ctx.Err() == nil, fmt.Errorf("deep verify of %s: %w", e.Name(), err)
 		}
 	}
 	return false, nil

@@ -655,13 +655,13 @@ func findAgentWorktreeSession(instanceRoot, cwd, purpose string) (worktree.Sessi
 	if err != nil {
 		return worktree.SessionLifecycleState{}, false
 	}
-	canonCwd := canonicalizeWorktreePath(cwd)
+	canonCwd := worktree.CanonicalPath(cwd)
 	for _, st := range states {
 		if st.Status != worktree.SessionStatusActive || st.CreatedBy != worktree.CreatedByWorktreeHook ||
 			st.Purpose != purpose || st.WorktreePath == "" {
 			continue
 		}
-		wt := canonicalizeWorktreePath(st.WorktreePath)
+		wt := worktree.CanonicalPath(st.WorktreePath)
 		if canonCwd == wt || strings.HasPrefix(canonCwd, wt+string(filepath.Separator)) {
 			return st, true
 		}

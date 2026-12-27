@@ -6,6 +6,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/tsukumogami/niwa/internal/shellword"
 )
 
 // noticeWorktreeSwitch tells a Claude Code session that ran `niwa worktree
@@ -31,7 +33,7 @@ func noticeWorktreeSwitch(w io.Writer, created string) {
 	}
 	fmt.Fprintf(w, "niwa: note: if this session is isolated in %s, it can't run git in the new worktree until it leaves with ExitWorktree, action \"keep\" (\"remove\" deletes the worktree it leaves).\n"+
 		"Then run commands in the new one with env -C %s <command>, or start another session there.\n"+
-		"To edit files in another repo, call EnterWorktree with the name <repo>/<slug> instead: it makes its own worktree, so this one isn't needed.\n", current, shellToken(created))
+		"To edit files in another repo, call EnterWorktree with the name <repo>/<slug> instead: it makes its own worktree, so this one isn't needed.\n", current, shellword.Token(created))
 }
 
 // linkedWorktreeRoot is the root of the linked git worktree dir is in, or ""

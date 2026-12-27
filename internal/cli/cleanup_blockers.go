@@ -11,6 +11,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/removalpass"
+	"github.com/tsukumogami/niwa/internal/shellword"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -251,7 +252,7 @@ func otherSession(id string) string {
 func (b *cleanupBlockers) strayWayOut(id, shortID string, mapped bool) string {
 	switch {
 	case mapped && workspace.ValidSessionID(id):
-		return fmt.Sprintf("stop it with %s %s if it is running, and once neither session is needed a person runs niwa destroy %s", b.stopPrefix, id, shellToken(b.instance))
+		return fmt.Sprintf("stop it with %s %s if it is running, and once neither session is needed a person runs niwa destroy %s", b.stopPrefix, id, shellword.Token(b.instance))
 	case shortID != "" && safeRetaskHandle(shortID):
 		return fmt.Sprintf("once nobody needs it, a person stops session %s and removes it in Claude Code's agent view, then %s", shortID, cleanupRunAgain)
 	}

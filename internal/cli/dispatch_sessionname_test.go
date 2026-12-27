@@ -16,6 +16,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/agent"
 	"github.com/tsukumogami/niwa/internal/agentplan"
 	"github.com/tsukumogami/niwa/internal/authcheck"
+	"github.com/tsukumogami/niwa/internal/provision"
 	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
@@ -38,9 +39,9 @@ func (c constByteReader) Read(p []byte) (int, error) {
 // stubDispatchRand points the dispatch token at r for the rest of the test.
 func stubDispatchRand(t *testing.T, r io.Reader) {
 	t.Helper()
-	prev := dispatchRandReader
-	dispatchRandReader = r
-	t.Cleanup(func() { dispatchRandReader = prev })
+	prev := provision.RandReader
+	provision.RandReader = r
+	t.Cleanup(func() { provision.RandReader = prev })
 }
 
 // forwardedDisplayName returns the element after flag in pass, and whether the
@@ -119,9 +120,9 @@ func namedDispatchEnv(t *testing.T, r io.Reader) (string, *dispatchFakes) {
 func TestNewDispatchToken_ReadsFourBytes(t *testing.T) {
 	r := bytes.NewReader([]byte{0xde, 0xad, 0xbe, 0xef, 0x01})
 	stubDispatchRand(t, r)
-	tok, err := newDispatchToken()
+	tok, err := provision.NewToken()
 	if err != nil {
-		t.Fatalf("newDispatchToken: %v", err)
+		t.Fatalf("provision.NewToken: %v", err)
 	}
 	if tok != "deadbeef" {
 		t.Errorf("token = %q, want %q", tok, "deadbeef")
@@ -132,39 +133,39 @@ func TestNewDispatchToken_ReadsFourBytes(t *testing.T) {
 
 	// A source that runs dry before 4 bytes is an error, not a short token.
 	stubDispatchRand(t, bytes.NewReader([]byte{0x01, 0x02, 0x03}))
-	if tok, err := newDispatchToken(); err == nil {
+	if tok, err := provision.NewToken(); err == nil {
 		t.Errorf("a 3-byte source gave token %q and no error", tok)
 	}
 }
 
 func TestDispatchInstancePrefix(t *testing.T) {
-	if got := dispatchInstancePrefix("review", "abababab"); got != "review-abababab" {
-		t.Errorf(`dispatchInstancePrefix("review", ...) = %q, want "review-abababab"`, got)
+	if got := provision.InstancePrefix("review", "abababab"); got != "review-abababab" {
+		t.Errorf(`provision.InstancePrefix("review", ...) = %q, want "review-abababab"`, got)
 	}
-	if got := dispatchInstancePrefix("", "abababab"); got != "-abababab" {
-		t.Errorf(`dispatchInstancePrefix("", ...) = %q, want "-abababab"`, got)
+	if got := provision.InstancePrefix("", "abababab"); got != "-abababab" {
+		t.Errorf(`provision.InstancePrefix("", ...) = %q, want "-abababab"`, got)
 	}
 
 	// The wrapper watch still calls reads the same source and gives the same
 	// strings.
 	stubDispatchRand(t, constByteReader(0xab))
 	for slug, want := range map[string]string{"review": "review-abababab", "": "-abababab"} {
-		got, err := dispatchNameSuffix(slug)
+		got, err := provision.NameSuffix(slug)
 		if err != nil {
-			t.Fatalf("dispatchNameSuffix(%q): %v", slug, err)
+			t.Fatalf("provision.NameSuffix(%q): %v", slug, err)
 		}
 		if got != want {
-			t.Errorf("dispatchNameSuffix(%q) = %q, want %q", slug, got, want)
+			t.Errorf("provision.NameSuffix(%q) = %q, want %q", slug, got, want)
 		}
 	}
 }
 
 func TestDispatchSessionName_EmptySlug(t *testing.T) {
-	if got := dispatchSessionName("", "abababab"); got != "" {
-		t.Errorf(`dispatchSessionName("", ...) = %q, want ""`, got)
+	if got := provision.SessionName("", "abababab"); got != "" {
+		t.Errorf(`provision.SessionName("", ...) = %q, want ""`, got)
 	}
-	if got := dispatchSessionName("review", "abababab"); got != "review-abababab" {
-		t.Errorf(`dispatchSessionName("review", ...) = %q, want "review-abababab"`, got)
+	if got := provision.SessionName("review", "abababab"); got != "review-abababab" {
+		t.Errorf(`provision.SessionName("review", ...) = %q, want "review-abababab"`, got)
 	}
 }
 
@@ -238,12 +239,12 @@ func TestDispatchSessionName_ConcurrentUnique(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			tok, err := newDispatchToken()
+			tok, err := provision.NewToken()
 			if err != nil {
-				t.Errorf("newDispatchToken: %v", err)
+				t.Errorf("provision.NewToken: %v", err)
 				return
 			}
-			name := dispatchSessionName("review", tok)
+			name := provision.SessionName("review", tok)
 			mu.Lock()
 			names[name] = true
 			mu.Unlock()
@@ -298,12 +299,12 @@ func TestDispatchSessionName_SlugShapes(t *testing.T) {
 		{"one character", "x", "x"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			slug := sanitizeInstanceSlug(tc.in)
+			slug := provision.Slug(tc.in)
 			if slug != tc.wantSlug {
-				t.Fatalf("sanitizeInstanceSlug(%q) = %q, want %q", tc.in, slug, tc.wantSlug)
+				t.Fatalf("provision.Slug(%q) = %q, want %q", tc.in, slug, tc.wantSlug)
 			}
-			if tc.wantSlug == forty && len([]rune(slug)) != maxDispatchSlugRunes {
-				t.Fatalf("the long input sanitizes to %d runes, want %d", len([]rune(slug)), maxDispatchSlugRunes)
+			if tc.wantSlug == forty && len([]rune(slug)) != provision.MaxSlugRunes {
+				t.Fatalf("the long input sanitizes to %d runes, want %d", len([]rune(slug)), provision.MaxSlugRunes)
 			}
 
 			_, f := namedDispatchEnv(t, constByteReader(0xab))
@@ -319,7 +320,7 @@ func TestDispatchSessionName_SlugShapes(t *testing.T) {
 				t.Errorf("forwarded %q, want %q", got, want)
 			}
 			if got != slug+"-abababab" {
-				t.Errorf("forwarded %q, want sanitizeInstanceSlug(%q) plus the token", got, tc.in)
+				t.Errorf("forwarded %q, want provision.Slug(%q) plus the token", got, tc.in)
 			}
 			if i := strings.LastIndex(got, "-"); i < 0 || got[:i] != slug {
 				t.Errorf("cutting %q at its last dash does not give the slug %q", got, slug)
@@ -545,7 +546,7 @@ func TestDispatchSessionName_HelpAndDocText(t *testing.T) {
 // TestDispatchSessionName_CreateUnchanged pins that `niwa create --name` keeps
 // its token-free "<config>+<slug>" shape.
 func TestDispatchSessionName_CreateUnchanged(t *testing.T) {
-	got, err := computeInstanceName("tsuku", sanitizeInstanceSlug("Auth Layer"), "+", t.TempDir())
+	got, err := computeInstanceName("tsuku", provision.Slug("Auth Layer"), "+", t.TempDir())
 	if err != nil {
 		t.Fatalf("computeInstanceName: %v", err)
 	}

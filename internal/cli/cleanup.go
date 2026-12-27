@@ -25,6 +25,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/sessionlist"
+	"github.com/tsukumogami/niwa/internal/shellword"
 	"github.com/tsukumogami/niwa/internal/testhook"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
@@ -493,7 +494,7 @@ var cleanupPlace = func(root string) attribution.Attribution { return callerplac
 func cleanupSession(ctx context.Context, c sessionlist.Candidate, target string, discard, wsSet bool, confirm cleanupConfirm, errOut io.Writer) (cleanupResult, error) {
 	b := newCleanupBlockers(target, c.InstanceName)
 	if wsSet {
-		b.stopPrefix += " --" + stopWorkspaceFlag + " " + shellToken(c.WorkspaceRoot)
+		b.stopPrefix += " --" + stopWorkspaceFlag + " " + shellword.Token(c.WorkspaceRoot)
 	}
 	onDisk, jobDir := true, true
 	early := func(why string, err error) (cleanupResult, error) {
@@ -778,7 +779,7 @@ func cleanupReadEntry(ctx context.Context, c sessionlist.Candidate, spec agentpl
 		}
 
 	default:
-		b.refuse(retaskStateUnknown, "the session's agent declares no way to tell whether a session is still running; once nobody needs the session, a person runs niwa destroy %s", shellToken(c.InstanceName))
+		b.refuse(retaskStateUnknown, "the session's agent declares no way to tell whether a session is still running; once nobody needs the session, a person runs niwa destroy %s", shellword.Token(c.InstanceName))
 	}
 	return listing, runningID
 }

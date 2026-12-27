@@ -11,6 +11,7 @@ import (
 
 	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/github"
+	"github.com/tsukumogami/niwa/internal/provision"
 	"github.com/tsukumogami/niwa/internal/watch"
 )
 
@@ -25,14 +26,14 @@ const (
 func useSandboxedHostCheck(t *testing.T, version string, versionErr error) (home, managed string) {
 	t.Helper()
 	home, managed = t.TempDir(), t.TempDir()
-	prevCheck, prevHome, prevDirs, prevLook, prevVersion := checkSandboxedHostFunc, reviewHomeDir, managedSettingsDirs, lookClaude, retaskClaudeVersionFunc
+	prevCheck, prevHome, prevDirs, prevLook, prevVersion := checkSandboxedHostFunc, reviewHomeDir, managedSettingsDirs, provision.LookClaude, retaskClaudeVersionFunc
 	t.Cleanup(func() {
-		checkSandboxedHostFunc, reviewHomeDir, managedSettingsDirs, lookClaude, retaskClaudeVersionFunc = prevCheck, prevHome, prevDirs, prevLook, prevVersion
+		checkSandboxedHostFunc, reviewHomeDir, managedSettingsDirs, provision.LookClaude, retaskClaudeVersionFunc = prevCheck, prevHome, prevDirs, prevLook, prevVersion
 	})
 	checkSandboxedHostFunc = checkSandboxedHost
 	reviewHomeDir = func() (string, error) { return home, nil }
 	managedSettingsDirs = []string{filepath.Join(managed, "none"), managed}
-	lookClaude = func() (string, error) { return "/no-such-claude", nil }
+	provision.LookClaude = func() (string, error) { return "/no-such-claude", nil }
 	retaskClaudeVersionFunc = func(context.Context, string) (string, error) { return version, versionErr }
 	return home, managed
 }
@@ -124,7 +125,7 @@ func TestCheckSandboxedHost(t *testing.T) {
 	}
 	t.Run("no claude", func(t *testing.T) {
 		useSandboxedHostCheck(t, good, nil)
-		lookClaude = func() (string, error) { return "", errors.New("not in PATH") }
+		provision.LookClaude = func() (string, error) { return "", errors.New("not in PATH") }
 		if err := checkSandboxedHost(t.Context()); err == nil {
 			t.Error("a host with no claude passed")
 		}

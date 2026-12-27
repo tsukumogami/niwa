@@ -8,10 +8,11 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/tsukumogami/niwa/internal/provision"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
-// recordingClaude points lookClaude at a script that writes its environment,
+// recordingClaude points provision.LookClaude at a script that writes its environment,
 // one entry per line, to the returned file, and reads its standard input
 // into a second file beside it.
 func recordingClaude(t *testing.T) (envFile, stdinFile string) {
@@ -27,9 +28,9 @@ func recordingClaude(t *testing.T) (envFile, stdinFile string) {
 	if err := os.WriteFile(script, []byte(body), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	orig := lookClaude
-	lookClaude = func() (string, error) { return script, nil }
-	t.Cleanup(func() { lookClaude = orig })
+	orig := provision.LookClaude
+	provision.LookClaude = func() (string, error) { return script, nil }
+	t.Cleanup(func() { provision.LookClaude = orig })
 	return envFile, stdinFile
 }
 
@@ -75,7 +76,7 @@ func TestRunClaudePluginCmd_UnattendedEnvironment(t *testing.T) {
 	envFile, stdinFile := recordingClaude(t)
 
 	ctx := workspace.WithUnattendedGit(workspace.WithDisposableGit(context.Background()))
-	if err := runClaudePluginCmd(ctx, t.TempDir(), "marketplace", "add", "x"); err != nil {
+	if err := provision.RunClaudePluginCmd(ctx, t.TempDir(), "marketplace", "add", "x"); err != nil {
 		t.Fatal(err)
 	}
 	env := recordedEnv(t, envFile)
@@ -96,7 +97,7 @@ func TestRunClaudePluginCmd_UnattendedEnvironment(t *testing.T) {
 		t.Errorf("standard input = %q (%v), want empty", data, err)
 	}
 
-	if err := runClaudePluginCmd(context.Background(), t.TempDir(), "marketplace", "add", "x"); err != nil {
+	if err := provision.RunClaudePluginCmd(context.Background(), t.TempDir(), "marketplace", "add", "x"); err != nil {
 		t.Fatal(err)
 	}
 	env = recordedEnv(t, envFile)

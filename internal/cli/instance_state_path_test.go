@@ -364,7 +364,7 @@ func TestNoWriterResolvesThroughTheResumeVariable(t *testing.T) {
 		// Set on a prompted resume's launch.
 		"internal/cli/resume.go: runResume": true,
 		// Dropped from every inherited environment.
-		"internal/cli/dispatch_env.go: shapeLaunchEnv": true,
+		"internal/launchplan/env.go: ShapeEnv": true,
 		// state-path itself: its registration, its help text, the command
 		// and the reader.
 		"internal/cli/instance_state_path.go: init":                    true,
@@ -407,7 +407,7 @@ func TestNoWriterResolvesThroughTheResumeVariable(t *testing.T) {
 	for _, want := range []string{
 		"internal/cli/instance_state_path.go: instanceStatePath",
 		"internal/cli/resume.go: runResume",
-		"internal/cli/dispatch_env.go: shapeLaunchEnv",
+		"internal/launchplan/env.go: ShapeEnv",
 	} {
 		if !seen[want] {
 			t.Errorf("found no reference in %s; the scan is broken or the code moved (found %v)", want, found)
