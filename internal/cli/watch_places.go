@@ -69,7 +69,11 @@ func checkCloneRecords(instancePath, reviewClone string, readErr error, none boo
 			return fmt.Errorf("%w: niwa cloned %s into the instance and finds no git repository there now, so it can't tell whether a login is stored there", removal.ErrStoredLogin, name)
 		}
 	}
-	if reviewClone != "" {
+	if reviewClone == "" {
+		return nil
+	}
+	// The fetch can leave the clone without its .git, and then it has no login.
+	if info, err := os.Lstat(filepath.Join(instancePath, reviewClone)); err != nil || !info.IsDir() {
 		return fmt.Errorf("%w: the pull request's clone, %s, isn't in the instance, so niwa can't tell whether a login is stored there", removal.ErrReviewFiles, reviewClone)
 	}
 	return nil

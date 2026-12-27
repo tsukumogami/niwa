@@ -1422,13 +1422,16 @@ refused as well, because a token looks the same there; `ssh://git@host/` and
 `url.*` and `remote.*` it takes a password there, so
 `credential.https://name@host.useHttpPath` passes. A token anywhere else in an
 address, such as `?private_token=...`, isn't found. An address whose password
-holds an unescaped `/`, `?` or `#` isn't recognised either. The message names
+holds an unescaped `/`, `?` or `#` isn't recognised either. Addresses in git's
+old `.git/remotes` and `.git/branches` files aren't checked. A link to a
+repository outside the instance isn't followed either. The message names
 the repository and the key, never the login. Take the login out of the workspace
 configuration or setup script it comes from, or the next session's clone has it
 again, and out of the clone if the instance is still there. A configuration git
 takes no setting from counts as one that can't be read: an empty file, say, or a
 repository in a format this git doesn't know. So does an incomplete git
 directory that still holds a `config`, such as a submodule's without its `HEAD`.
+So does anything named `.git` inside a `.git` folder.
 A pass that is staging a new review stops at the first one it refuses for this,
 since the next one's clone most likely has the login too; staged documents still
 get their turn. A review that is already staged isn't continued, and the pass
@@ -1441,8 +1444,8 @@ is removed, a later pass tries the same head again.
 niwa refuses in the same way when its own records don't show that it checked
 every clone: when its list of the instance's clones, in `.niwa/instance.json`,
 is missing or can't be read, when its record of the pull request heads it
-fetched can't be read, or when one of the two names a clone and the instance
-holds no git repository at all.
+fetched can't be read, or when the instance holds no git repository at all and
+either the list names a clone or a review's `pr-clone/` folder is missing.
 
 The message may name a git command to run in the repository. Run no other git
 command there. What that command prints can show a login, so don't paste it
@@ -1453,7 +1456,8 @@ clone that only looks like a git directory, with a `HEAD` file beside `objects/`
 and `refs/`, as a test fixture may. Anything named `.git` there is checked, at
 any depth, and so are the submodules and linked worktrees that belong to it, and
 a folder a `.git` file names. In the instance's other repositories, and in a
-document session's instance, such a folder is checked too.
+document session's instance, such a folder is checked too if it has a `config`
+or a `.git` file names it.
 
 The files of the pull request's clone are checked last, after the clone's own
 `.git` and the instance's other repositories. When something among those files

@@ -166,6 +166,177 @@ func TestCheckStoredLogins_FoldersThatLookLikeAStore(t *testing.T) {
 	})
 }
 
+// The instance's own folder is looked at like any other in it. Empty files there
+// don't count, since a session's sandbox can leave some.
+func TestCheckStoredLogins_InstanceFolder(t *testing.T) {
+	parts := []string{"HEAD", "objects", "refs", "config"}
+	bare := func(t *testing.T, f fixture) {
+		gitRun(t, f.root, "init", "-q", "--bare", f.instance)
+	}
+	for _, c := range []struct {
+		name string
+		put  func(t *testing.T, f fixture)
+		text string // "" for an instance that passes
+	}{
+		{"a bare repository", bare, ""},
+		{"a bare repository with a login", func(t *testing.T, f fixture) {
+			bare(t, f)
+			putLogin(t, f.instance)
+		}, "the git configuration of . holds a login"},
+		{"one without its HEAD", func(t *testing.T, f fixture) {
+			bare(t, f)
+			putLogin(t, f.instance)
+			dropAll(t, filepath.Join(f.instance, "HEAD"))
+		}, ". is an incomplete git directory"},
+		{"one with an empty HEAD", func(t *testing.T, f fixture) {
+			bare(t, f)
+			putLogin(t, f.instance)
+			writeFile(t, filepath.Join(f.instance, "HEAD"), "")
+		}, ". is an incomplete git directory"},
+		{"a config of something else", func(t *testing.T, f fixture) {
+			writeFile(t, filepath.Join(f.instance, "config"), "text\n")
+		}, ""},
+		{"empty files", func(t *testing.T, f fixture) {
+			for _, name := range parts {
+				writeFile(t, filepath.Join(f.instance, name), "")
+			}
+		}, ""},
+		{"empty files beside a config", func(t *testing.T, f fixture) {
+			for _, name := range parts[:3] {
+				writeFile(t, filepath.Join(f.instance, name), "")
+			}
+			writeFile(t, filepath.Join(f.instance, "config"), "text\n")
+		}, ""},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			f := newFixture(t)
+			gitRun(t, f.instance, "init", "-q", filepath.Join(f.instance, "pr-clone"))
+			c.put(t, f)
+			for _, reviewClone := range []string{"", "pr-clone"} {
+				err := CheckStoredLogins(context.Background(), f.instance, reviewClone, f.home, os.Getenv("PATH"))
+				if c.text != "" {
+					refusedFor(t, err, c.text)
+				} else if err != nil {
+					t.Errorf("refused with the review clone %q: %v", reviewClone, err)
+				}
+			}
+			removalFinds(t, f, "pr-clone", "tools/app")
+		})
+	}
+}
+
+// A folder with the parts of a git directory and no configuration passes, unless
+// a .git file names it.
+func TestCheckStoredLogins_FixtureWithoutConfig(t *testing.T) {
+	f := newFixture(t)
+	bare := filepath.Join(f.clone, "testdata", "bare")
+	gitRun(t, f.instance, "init", "-q", "--bare", bare)
+	dropAll(t, filepath.Join(bare, "config"))
+	if err := f.checkStoredLogins(); err != nil {
+		t.Fatalf("refused: %v", err)
+	}
+	removalFinds(t, f, "tools/app", "tools/app/testdata/bare")
+	writeFile(t, filepath.Join(f.instance, "tools", "tree", ".git"), "gitdir: "+bare+"\n")
+	refusedFor(t, f.checkStoredLogins(), "the git configuration of tools/tree can't be read")
+}
+
+// Nothing in a .git folder is itself named .git. A linked worktree may lie in a
+// bare repository.
+func TestCheckStoredLogins_DotGitInAGitFolder(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		put  func(t *testing.T, path string)
+	}{
+		{"a folder", func(t *testing.T, path string) { gitRun(t, filepath.Dir(path), "init", "-q") }},
+		{"an empty folder", func(t *testing.T, path string) {
+			if err := os.Mkdir(path, 0o755); err != nil {
+				t.Fatal(err)
+			}
+		}},
+		{"a file", func(t *testing.T, path string) { writeFile(t, path, "text\n") }},
+		{"a link", func(t *testing.T, path string) {
+			if err := os.Symlink("nowhere", path); err != nil {
+				t.Fatal(err)
+			}
+		}},
+	} {
+		for _, dir := range []string{"tool", "refs/heads", "objects/tool"} {
+			t.Run(c.name+" in "+dir, func(t *testing.T) {
+				f := newFixture(t)
+				path := filepath.Join(f.clone, ".git", filepath.FromSlash(dir), ".git")
+				if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				c.put(t, path)
+				refusedFor(t, f.checkStoredLogins(), "tools/app/.git/"+dir+"/.git is inside a git directory")
+				removalFinds(t, f, "tools/app")
+			})
+		}
+	}
+
+	t.Run("a worktree in a bare repository", func(t *testing.T) {
+		f := newFixture(t)
+		bare := filepath.Join(f.instance, "tools", "bare")
+		gitRun(t, f.clone, "commit", "-q", "--allow-empty", "-m", "one")
+		gitRun(t, f.instance, "clone", "-q", "--bare", f.clone, bare)
+		tree := filepath.Join(bare, "tree")
+		gitRun(t, bare, "worktree", "add", "-q", "-b", "side", tree)
+		if err := f.checkStoredLogins(); err != nil {
+			t.Fatalf("refused: %v", err)
+		}
+		gitRun(t, bare, "config", "extensions.worktreeConfig", "true")
+		gitRun(t, tree, "config", "--worktree", "http.extraHeader", "X-Key: "+madeUpLogin)
+		refusedFor(t, f.checkStoredLogins(), "tools/bare/tree holds a login")
+	})
+}
+
+// Below a repository's own refs, logs and objects a whole repository is judged,
+// and nothing less counts.
+func TestCheckStoredLogins_BelowOwnFolders(t *testing.T) {
+	for _, store := range []string{"", "modules/lib/"} {
+		for _, dir := range []string{"refs/heads", "logs/refs", "objects/pack"} {
+			t.Run(store+dir, func(t *testing.T) {
+				f := newFixture(t)
+				finds := []string{"tools/app"}
+				if store != "" {
+					gitRun(t, f.instance, "init", "-q", "--bare", filepath.Join(f.clone, ".git", "modules", "lib"))
+					finds = append(finds, "tools/app/.git/modules/lib")
+				}
+				rel := store + dir + "/inner"
+				inner := filepath.Join(f.clone, ".git", filepath.FromSlash(rel))
+				gitRun(t, f.instance, "init", "-q", "--bare", inner)
+				putLogin(t, inner)
+				refusedFor(t, f.checkStoredLogins(), "tools/app/.git/"+rel+" holds a login")
+				removalFinds(t, f, finds...)
+				dropAll(t, filepath.Join(inner, "objects"))
+				if err := f.checkStoredLogins(); err != nil {
+					t.Errorf("refused for less than a repository: %v", err)
+				}
+			})
+		}
+	}
+}
+
+// A program's own config in a submodule's store passes, as it does in a clone's
+// .git.
+func TestCheckStoredLogins_OtherConfigInAStore(t *testing.T) {
+	f := newFixture(t)
+	for _, name := range []string{"lib", "third/lib"} {
+		gitRun(t, f.instance, "init", "-q", "--bare", filepath.Join(f.clone, ".git", "modules", filepath.FromSlash(name)))
+	}
+	for _, dir := range []string{"", "modules/lib", "modules/third/lib"} {
+		for _, own := range []string{"tool", "hooks", "tool/part"} {
+			writeFile(t, filepath.Join(f.clone, ".git", filepath.FromSlash(dir), filepath.FromSlash(own), "config"), "text\n")
+		}
+	}
+	if err := f.checkStoredLogins(); err != nil {
+		t.Fatalf("refused: %v", err)
+	}
+	inner := filepath.Join(f.clone, ".git", "modules", "lib", "modules", "inner")
+	writeFile(t, filepath.Join(inner, "config"), "text\n")
+	refusedFor(t, f.checkStoredLogins(), "tools/app/.git/modules/lib/modules/inner is an incomplete git directory")
+}
+
 // Every folder under a modules/ that holds a config is judged or refused.
 func TestCheckStoredLogins_Modules(t *testing.T) {
 	const modules = "tools/app/.git/modules/"

@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tsukumogami/niwa/internal/agentplan"
 	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/reviewhead"
 	"github.com/tsukumogami/niwa/internal/watch"
@@ -703,6 +704,24 @@ func TestWakePass_HoldsAStoredLogin(t *testing.T) {
 	}
 }
 
+// The empty files a session's sandbox can leave in the instance's own folder
+// don't hold its wake.
+func TestWakePass_EmptyFilesInTheInstance(t *testing.T) {
+	f := newReviewWakeFixture(t, true, nil)
+	f.turnOn(t)
+	names := []string{"HEAD", "objects", "refs", "config"}
+	for _, name := range agentplan.SessionRootNames {
+		if agentplan.SessionPlaceholderName(name) {
+			names = append(names, name)
+		}
+	}
+	for _, name := range names {
+		writeTestFile(t, filepath.Join(f.inst, name), "")
+	}
+	f.pass(t)
+	f.assertDelivered(t)
+}
+
 // Open says what comes next when files of the pull request can't be checked:
 // another try if the time ran out, or else the pull request's next commit.
 func TestWatchOpen_FilesThatCantBeChecked(t *testing.T) {
@@ -839,6 +858,14 @@ func TestCheckInstanceForSession_CloneRecords(t *testing.T) {
 			review(t, inst)
 			passGit(t, inst, "init", "-q", filepath.Join(inst, watch.DefaultCloneRelDir))
 		}, "", false},
+		{"a pull request's head and its files without a .git", func(t *testing.T, inst string) {
+			review(t, inst)
+			writeTestFile(t, filepath.Join(inst, watch.DefaultCloneRelDir, "README.md"), "text\n")
+		}, "", false},
+		{"a pull request's head, a file as its clone", func(t *testing.T, inst string) {
+			review(t, inst)
+			writeTestFile(t, filepath.Join(inst, watch.DefaultCloneRelDir), "text\n")
+		}, "the pull request's clone, pr-clone, isn't in the instance", true},
 		{"a pull request's head, no clone", review, "the pull request's clone, pr-clone, isn't in the instance", true},
 		{"a pull request's head that can't be read", func(t *testing.T, inst string) {
 			review(t, inst)

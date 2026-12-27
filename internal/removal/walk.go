@@ -343,6 +343,9 @@ func (w *walker) visitor(rootDir string, dev uint64) fs.WalkDirFunc {
 			return nil
 		}
 		if path == rootDir {
+			if w.everyStore && path == w.instance {
+				w.lookAtInstance(d)
+			}
 			return nil
 		}
 		kind := gitEntryOf(d.Name())
