@@ -42,8 +42,9 @@ func walkReview(ctx context.Context, instance, clone string) *walker {
 			}
 		default:
 			w.unreachedAdmin(a)
-			// Nothing reached it, but it is settled here: walkCloneFiles
-			// leaves alone what is marked so.
+			// Nothing reached it, but it is settled here, so walkCloneFiles
+			// doesn't return it. A .git file in the clone that names it is
+			// refused.
 			a.reached = true
 		}
 	}
@@ -73,9 +74,9 @@ func (r *reviewWalk) leave(w *walker, rootDir string, dev uint64) error {
 // walkCloneFiles walks the files of the pull request's clone and matches the
 // repositories in them. known is how many worktree admin directories the walk
 // had found before it, and unmatched are those of them that still have no work
-// tree. They aren't the files' doing, so the caller passes each to
-// unreachedAdmin and refuses for what that finds as for the rest of the
-// instance.
+// tree. They aren't the files' doing, so once the files were all read the
+// caller passes each to unreachedAdmin and refuses for what that finds as for
+// the rest of the instance.
 func (w *walker) walkCloneFiles() (unmatched []*adminDir) {
 	known := len(w.f.admins)
 	if w.review.found {
