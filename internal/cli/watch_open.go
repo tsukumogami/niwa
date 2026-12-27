@@ -323,9 +323,11 @@ func openRefusalAdvice(rec watch.StagedRecord, err error, discard string) string
 	case errors.Is(err, errSettingsFiles):
 		return fmt.Sprintf("Take what it names out of that file, or move the file out of the instance, then run %s again. If that doesn't help: %s", again, discard)
 	case errors.Is(err, removal.ErrReviewFiles) && hasOlderList(rec):
-		return fmt.Sprintf("If the check ran out of time, run %s again. A new commit doesn't help here: %s", again, olderListText(rec))
+		return fmt.Sprintf("If the check ran out of time, run %s again. A new commit alone doesn't help this review: %s. niwa starts no review at a commit whose own files can't be checked, so if they are the cause, only a new commit helps then", again, discard)
 	case errors.Is(err, removal.ErrReviewFiles):
 		return fmt.Sprintf("If the check ran out of time, run %s again. Otherwise a pass continues this review once the pull request has a new commit whose files can all be checked. If you don't want to wait: %s", again, discard)
+	case errors.Is(err, removal.ErrStoredLogin) && hasOlderList(rec):
+		return fmt.Sprintf("Put that right first, where it comes from too, or the next review can be refused for it as well. Then you can run %s again, but no pass continues this review: %s", again, discard)
 	case errors.Is(err, removal.ErrStoredLogin):
 		return fmt.Sprintf("Put that right first, then run %s again. If that doesn't help: %s", again, discard)
 	case rec.IsDocument() && errors.Is(err, errRecordedNiwaGone):
@@ -480,7 +482,11 @@ func openStagedReview(ctx context.Context, out io.Writer, root, handle string, c
 			return fmt.Errorf("watch open: not opening the staged review for %s (handle %s): %w; the review is kept: fix that, then run niwa watch open %s again", pr, handle, err, handle)
 		}
 		discard := fmt.Sprintf("Read its draft in %s, then %s, and %s", rec.InstancePath, dismissReviewHint(rec), freshReviewAfterDiscard)
-		return fmt.Errorf("watch open: not opening the staged review for %s (handle %s): %w. %s", pr, handle, err, openRefusalAdvice(rec, err, discard))
+		if hasOlderList(rec) {
+			discard = olderListText(rec)
+		}
+		advice := openRefusalAdvice(rec, err, discard)
+		return fmt.Errorf("watch open: not opening the staged review for %s (handle %s): %w. %s", pr, handle, err, strings.ToUpper(advice[:1])+advice[1:])
 	}
 
 	release()
