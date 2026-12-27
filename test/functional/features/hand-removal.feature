@@ -339,7 +339,7 @@ Feature: niwa destroy refuses what niwa reap keeps
     Then the exit code is 0
     Given the niwa machine config global table contains:
       """
-      watch_sandbox = "off"
+      watch_sandbox = "required"
       """
     And a fake claude for dispatch that mints a new session per launch
     And I set env "NIWA_TEST_REMOVAL_FILE_REMOTES" to "1"
@@ -377,7 +377,7 @@ Feature: niwa destroy refuses what niwa reap keeps
     Then the exit code is 0
     Given the niwa machine config global table contains:
       """
-      watch_sandbox = "off"
+      watch_sandbox = "required"
       """
     And a fake claude for dispatch that mints a new session per launch
     And I set env "NIWA_TEST_REMOVAL_FILE_REMOTES" to "1"
@@ -413,7 +413,7 @@ Feature: niwa destroy refuses what niwa reap keeps
     Then the exit code is 0
     Given the niwa machine config global table contains:
       """
-      watch_sandbox = "off"
+      watch_sandbox = "required"
       """
     And a fake claude for dispatch that mints a new session per launch
     And I set env "NIWA_TEST_REMOVAL_FILE_REMOTES" to "1"
@@ -449,7 +449,7 @@ Feature: niwa destroy refuses what niwa reap keeps
     Then the exit code is 0
     Given the niwa machine config global table contains:
       """
-      watch_sandbox = "off"
+      watch_sandbox = "required"
       """
     And a fake claude for dispatch that mints a new session per launch
     And I set env "NIWA_TEST_REMOVAL_FILE_REMOTES" to "1"
@@ -485,7 +485,7 @@ Feature: niwa destroy refuses what niwa reap keeps
     Then the exit code is 0
     Given the niwa machine config global table contains:
       """
-      watch_sandbox = "off"
+      watch_sandbox = "required"
       """
     And a fake claude for dispatch that mints a new session per launch
     And I set env "NIWA_TEST_REMOVAL_FILE_REMOTES" to "1"
@@ -1261,7 +1261,7 @@ Feature: niwa destroy refuses what niwa reap keeps
     Then the exit code is 0
     Given the niwa machine config global table contains:
       """
-      watch_sandbox = "off"
+      watch_sandbox = "required"
       """
     And a fake claude for dispatch that mints a new session per launch
     And I set env "NIWA_TEST_REMOVAL_FILE_REMOTES" to "1"
@@ -1300,7 +1300,7 @@ Feature: niwa destroy refuses what niwa reap keeps
     Then the exit code is 0
     Given the niwa machine config global table contains:
       """
-      watch_sandbox = "off"
+      watch_sandbox = "required"
       """
     And a fake claude for dispatch that mints a new session per launch
     And I set env "NIWA_TEST_REMOVAL_FILE_REMOTES" to "1"
@@ -1336,7 +1336,7 @@ Feature: niwa destroy refuses what niwa reap keeps
     Then the exit code is 0
     Given the niwa machine config global table contains:
       """
-      watch_sandbox = "off"
+      watch_sandbox = "required"
       """
     And a fake claude for dispatch that mints a new session per launch
     And I set env "NIWA_TEST_REMOVAL_FILE_REMOTES" to "1"
@@ -1372,7 +1372,7 @@ Feature: niwa destroy refuses what niwa reap keeps
     Then the exit code is 0
     Given the niwa machine config global table contains:
       """
-      watch_sandbox = "off"
+      watch_sandbox = "required"
       """
     And a fake claude for dispatch that mints a new session per launch
     And I set env "NIWA_TEST_REMOVAL_FILE_REMOTES" to "1"
@@ -1408,7 +1408,7 @@ Feature: niwa destroy refuses what niwa reap keeps
     Then the exit code is 0
     Given the niwa machine config global table contains:
       """
-      watch_sandbox = "off"
+      watch_sandbox = "required"
       """
     And a fake claude for dispatch that mints a new session per launch
     And I set env "NIWA_TEST_REMOVAL_FILE_REMOTES" to "1"
@@ -1598,3 +1598,44 @@ Feature: niwa destroy refuses what niwa reap keeps
     And the error output contains "branch inside-work"
     And the error output does not contain "process"
     And the dispatch instance still exists
+
+  @critical @hand-removal
+  Scenario: cleanup keeps a session it can't confirm until a person types the code
+    Given a clean niwa environment
+    And a local git server is set up
+    And a source repo "myapp" exists with a commit
+    And a config repo "myws" exists with body:
+      """
+      [workspace]
+      name = "myws"
+
+      [session.removal]
+      confirm_session = "koto"
+
+      [groups.tools]
+
+      [repos.myapp]
+      url = "{repo:myapp}"
+      group = "tools"
+      """
+    When I run niwa init from config repo "myws"
+    Then the exit code is 0
+    Given I set env "NIWA_TEST_REMOVAL_FILE_REMOTES" to "1"
+    And a fake claude for dispatch with session "e1e1e1e1-e1e1-4e1e-8e1e-e1e1e1e1e1e1"
+    When I run "niwa dispatch unconfirmed --detach" from the workspace root
+    Then the exit code is 0
+    And a dispatch instance was created with a well-formed instance file
+    Given koto has no record of any session
+    When the dispatch session "e1e1e1e1-e1e1-4e1e-8e1e-e1e1e1e1e1e1" is deleted from the Agent View
+    And I clean up the dispatch instance from the workspace root with "--json"
+    Then the exit code is 1
+    And the output is one "niwa.refusal/v1" document whose "reason" is "session-unrecorded"
+    And the JSON field "removal_answer" is "held"
+    And the dispatch instance still exists
+    When I clean up the dispatch instance with "--json --confirm" and no controlling terminal
+    Then the exit code is 1
+    And the output is one "niwa.refusal/v1" document whose "reason" is "no-terminal"
+    And the dispatch instance still exists
+    When I clean up the dispatch instance from the workspace root with "--confirm", typing the code it shows
+    Then the exit code is 0
+    And the dispatch instance no longer exists

@@ -1247,6 +1247,35 @@ func RecordManagedFile(instancePath, filePath string, prior []byte, priorExists 
 	return SaveState(instancePath, state)
 }
 
+// HoldsManagedBytes reports whether data, read from the file at filePath, is
+// what niwa wrote there: the instance's state records the path, and every
+// entry for it holds data's hash. An entry for a file that was only found
+// after provisioning (Provisioned), such as one a setup script wrote, doesn't
+// count. An instance with no state records nothing.
+func HoldsManagedBytes(instancePath, filePath string, data []byte) (bool, error) {
+	path, err := filepath.Abs(filePath)
+	if err != nil {
+		return false, err
+	}
+	state, err := LoadState(instancePath)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return false, nil
+		}
+		return false, err
+	}
+	own, hash := false, HashBytes(data)
+	for _, mf := range state.ManagedFiles {
+		if filepath.Clean(mf.Path) == path {
+			if mf.ContentHash != hash || mf.Provisioned {
+				return false, nil
+			}
+			own = true
+		}
+	}
+	return own, nil
+}
+
 // CheckDrift compares the current hash of a managed file against its recorded
 // hash in the state. Returns a DriftResult indicating whether the file has changed.
 func CheckDrift(mf ManagedFile) (DriftResult, error) {

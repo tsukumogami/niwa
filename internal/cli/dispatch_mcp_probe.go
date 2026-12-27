@@ -15,6 +15,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/agent"
 	"github.com/tsukumogami/niwa/internal/agentplan"
 	"github.com/tsukumogami/niwa/internal/authority"
+	"github.com/tsukumogami/niwa/internal/launchplan"
 )
 
 // A capped share is enforced through the launch settings document, and an
@@ -180,7 +181,7 @@ func mcpProbeFailedError(ag agent.Agent, probeErr error, rec authority.Record) e
 func agentConfigWithheldError(ag agent.Agent, withheld []string, rec authority.Record) error {
 	quoted := make([]string, len(withheld))
 	for i, name := range withheld {
-		quoted[i] = quoteDroppedName(name)
+		quoted[i] = launchplan.QuoteDroppedName(name)
 	}
 	return fmt.Errorf("niwa: error: this dispatch's share caps its tool servers (%s from %s), but the worker's own %s configuration enables %s, which the share doesn't hold, and the %s launch has no settings document to disable them (set enabled = false on them there, for Codex in config.toml under CODEX_HOME or ~/.codex); the capped dispatch is refused",
 		authority.MCPServersText(rec), rec.MCPServersSource, ag, strings.Join(quoted, ", "), ag)

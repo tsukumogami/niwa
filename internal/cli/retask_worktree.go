@@ -7,6 +7,7 @@ import (
 	"unicode"
 
 	"github.com/tsukumogami/niwa/internal/observe/sources"
+	"github.com/tsukumogami/niwa/internal/shellword"
 	"github.com/tsukumogami/niwa/internal/worktree"
 )
 
@@ -76,5 +77,5 @@ func worktreeNote(path, instance, wakeDir string) string {
 	}
 	return "Before this stop you were working in the niwa worktree " + path +
 		". This session resumes " + where + ", so run your commands in that worktree, for example with env -C " +
-		shellToken(path) + " <command>.\n\n"
+		shellword.Token(path) + " <command>.\n\n"
 }

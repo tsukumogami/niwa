@@ -346,7 +346,7 @@ func TestScheduleStatus_ReadsHeldByLimitBack(t *testing.T) {
 
 // Continuations run with the limit reached and add no ledger entry.
 func TestRunWatchOnce_ContinuationRunsWithTheLimitReached(t *testing.T) {
-	p := newWatchPassFixture(t, true, nil)
+	p := newWatchPassFixture(t, nil)
 	writeTestFile(t, filepath.Join(os.Getenv("XDG_CONFIG_HOME"), "niwa", "config.toml"),
 		"[global]\nwatch_sandbox = \"required\"\nwatch_daily_stage_limit = 0\n")
 	p.setHead(watchCharHeadSHA)

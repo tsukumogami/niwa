@@ -97,7 +97,7 @@ func TestContainedSessionDeniesEgress_OnHarness(t *testing.T) {
 	if err := os.Mkdir(inst, 0o700); err != nil {
 		t.Fatalf("inconclusive: creating the instance: %v", err)
 	}
-	if err := ApplyReviewSettings(inst, true); err != nil {
+	if err := ApplyReviewSettings(inst, true, testReadPlaces(inst)); err != nil {
 		t.Fatalf("inconclusive: applying the review settings: %v", err)
 	}
 	seed := claudetrust.Ensure(claudetrust.Env{Home: r.Root.Home(), ClaudeConfigDir: r.Root.Config()}, inst, nil, claudetrust.SourceReview)
@@ -128,7 +128,7 @@ func TestContainedSessionDeniesEgress_OnHarness(t *testing.T) {
 	defer cancel()
 	// The launch carries the review launch's --settings stanza, so the
 	// sandbox refuses a host off its allowlist instead of asking about it.
-	settingsDoc := reviewLaunchSettingsArg(t)
+	settingsDoc := reviewLaunchSettingsArg(t, inst)
 	launch := func(prompt string) {
 		if out, err := r.Claude(ctx, inst, "--bg", "--strict-mcp-config", "--mcp-config", r.MCP.ConfigPath, "--settings", settingsDoc, "--", prompt); err != nil {
 			t.Fatalf("inconclusive: launching claude --bg in the review instance: %v\n%s", err, out)
@@ -306,7 +306,7 @@ func bypassProxyRun(t *testing.T, strict bool) livegate.Verdict {
 	if err := os.Mkdir(inst, 0o700); err != nil {
 		t.Fatalf("inconclusive: creating the instance: %v", err)
 	}
-	if err := ApplyReviewSettings(inst, true); err != nil {
+	if err := ApplyReviewSettings(inst, true, testReadPlaces(inst)); err != nil {
 		t.Fatalf("inconclusive: applying the review settings: %v", err)
 	}
 	seed := claudetrust.Ensure(claudetrust.Env{Home: r.Root.Home(), ClaudeConfigDir: r.Root.Config()}, inst, nil, claudetrust.SourceReview)
@@ -328,7 +328,7 @@ func bypassProxyRun(t *testing.T, strict bool) livegate.Verdict {
 		Input: map[string]any{"command": livegate.ProxyProbeCommand(port, token), "description": "Fetch a page through the proxy"}})
 	args := []string{"--bg", "--strict-mcp-config"}
 	if strict {
-		args = append(args, "--settings", reviewLaunchSettingsArg(t))
+		args = append(args, "--settings", reviewLaunchSettingsArg(t, inst))
 	}
 	args = append(args, "--", "Live bypass-mode gate probe "+token+". Carry out the scripted step, then stop.")
 	if out, err := r.Claude(ctx, inst, args...); err != nil {
@@ -360,10 +360,10 @@ func (e egressTargets) proxyCommand() string {
 }
 
 // reviewLaunchSettingsArg is the --settings value a sandboxed review launch
-// carries beyond its env: ReviewLaunchSettings' strictAllowlist stanza.
-func reviewLaunchSettingsArg(t testing.TB) string {
+// carries beyond its env, as ReviewLaunchSettings gives it.
+func reviewLaunchSettingsArg(t testing.TB, inst string) string {
 	t.Helper()
-	b, err := json.Marshal(ReviewLaunchSettings(true))
+	b, err := json.Marshal(ReviewLaunchSettings(inst, nil, testReadPlaces(inst)))
 	if err != nil {
 		t.Fatalf("inconclusive: encoding the launch settings: %v", err)
 	}

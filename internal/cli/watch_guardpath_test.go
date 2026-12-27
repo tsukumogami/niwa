@@ -45,7 +45,7 @@ var guardPathCases = []struct {
 	{"another entry of the instance's settings changed", func(t *testing.T, inst, old string) string {
 		writeTestFile(t, filepath.Join(inst, ".claude", "notes.md"), "x")
 		return old
-	}, ""},
+	}, "changed since the session was staged"},
 }
 
 // open passes a session an earlier niwa staged when only niwa's own path
@@ -137,9 +137,9 @@ func TestCheckOpenContained_GuardPathOnly(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	weaker := strings.Replace(string(data), "--approve inside", "--approve everything", 1)
+	weaker := strings.Replace(string(data), "guard-tools --document", "guard-tools --other", 1)
 	if weaker == string(data) {
-		t.Fatal("the settings hold no --approve inside")
+		t.Fatal("the settings hold no guard-tools --document")
 	}
 	writeTestFile(t, path, weaker)
 	rec := f.rec
@@ -150,6 +150,31 @@ func TestCheckOpenContained_GuardPathOnly(t *testing.T) {
 	watch.SetGuardBinPath("/new/niwa")
 	if err := checkOpenContained(context.Background(), rec, &f.store); err == nil || !strings.Contains(err.Error(), "aren't the ones") {
 		t.Errorf("err = %v, want a refusal for a guard hook this niwa wouldn't write", err)
+	}
+}
+
+// open passes a review whose launch file holds other hooks at this niwa's own
+// path when the file is the recorded one, and refuses it when it isn't.
+func TestCheckOpenContained_LaunchFileHash(t *testing.T) {
+	f := newWatchContinueFixture(t, true, nil)
+	prev := reviewFollowupPlanFunc
+	reviewFollowupPlanFunc = func(context.Context) (reviewPlan, error) { return reviewPlan{sandbox: true}, nil }
+	t.Cleanup(func() { reviewFollowupPlanFunc = prev })
+
+	older := olderHooks(t, f)
+	rec := f.loadRecord(t)
+	if err := checkOpenContained(context.Background(), rec, nil); err != nil {
+		t.Fatalf("the recorded file was refused: %v", err)
+	}
+	edited := strings.ReplaceAll(older, "watch guard-bash --older", "watch guard-bash --other")
+	if edited == older {
+		t.Fatal("the hooks weren't changed, so the test shows nothing")
+	}
+	if err := os.WriteFile(rec.ReadPlaces.Settings, []byte(edited), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := checkOpenContained(context.Background(), rec, nil); err == nil || !strings.Contains(err.Error(), "isn't as niwa wrote it") {
+		t.Errorf("err = %v, want a refusal for a file that isn't the recorded one", err)
 	}
 }
 

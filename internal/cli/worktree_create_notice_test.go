@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/tsukumogami/niwa/internal/shellword"
 )
 
 // createSplit runs runSessionCreate from fromDir and returns its stdout and
@@ -61,7 +63,7 @@ func TestRunSessionCreate_NoticeInsideAnotherWorktree(t *testing.T) {
 			t.Fatalf("stdout isn't one JSON object: %v\n%s", err, out)
 		}
 		_, note, _ := strings.Cut(errOut, "niwa: note:")
-		for _, want := range []string{switchNotice, `ExitWorktree, action "keep"`, "env -C " + shellToken(second.WorktreePath), "EnterWorktree with the name <repo>/<slug>"} {
+		for _, want := range []string{switchNotice, `ExitWorktree, action "keep"`, "env -C " + shellword.Token(second.WorktreePath), "EnterWorktree with the name <repo>/<slug>"} {
 			if !strings.Contains(note, want) {
 				t.Errorf("from %s: the notice lacks %q:\n%s", from, want, errOut)
 			}

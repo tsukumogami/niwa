@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+
+	"github.com/tsukumogami/niwa/internal/agentplan"
 )
 
 // instanceGitignorePattern is the glob pattern that the instance-root
@@ -104,4 +106,18 @@ func instanceGitignorePatterns(data []byte) map[string]bool {
 		}
 	}
 	return present
+}
+
+// instanceExcludePatterns returns the patterns beyond "*.local*" an instance's
+// .gitignore needs: the generated configuration's, and the instance root's own
+// settings document, whose env block can hold values. The slash ties that one
+// to the instance root, so a repository's own .claude/settings.json isn't meant.
+func instanceExcludePatterns() []string {
+	return append(agentplan.InstanceExcludePatterns(), ".claude/settings.json")
+}
+
+// uncoveredWarning is the line for a repository whose exclude file couldn't be
+// brought up to date and into which no value was written.
+func uncoveredWarning(repo string, err error) string {
+	return fmt.Sprintf("%s: git can't be told to ignore niwa's files there, so `git status` may show them, and niwa may keep a worktree of it that you want removed; add files to git by name only: %v", repo, err)
 }

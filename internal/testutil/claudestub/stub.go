@@ -49,14 +49,21 @@
 //
 // Knobs, read on every invocation from the file <state>/knob-<NAME> when there
 // is one, else from FAKE_CLAUDE_<NAME>: VERSION, SETTLE_LISTINGS, ALWAYS_COPY
-// (1 copies every wake), STOP_KEEPS_STATE (1 leaves the job state alone on a
+// (1 copies every wake), COPY_SHORT ("same" lists a copy under the short id of
+// the session it was made from, in place of that session: niwa#728),
+// STOP_KEEPS_STATE (1 leaves the job state alone on a
 // stop), STOP_FAIL and RM_FAIL (1 makes the verb exit 1),
+// WAKE_OTHER_ID (a count: a session a wake continues in place is listed under
+// the session id TemporaryID gives for that many listings, then under its own
+// again; Claude Code was seen to do so briefly on 2.1.358, niwa#1929),
 // WAKE ("dead" leaves the woken row with no pid and no status, "vanish" drops
 // it from the listing, "untrusted" refuses to start the session in a directory
 // Claude Code doesn't trust and exits 1), WAKE_RESPAWN (a JSON array of strings that replaces
 // the session's saved options when a wake continues it in place, the way
 // Claude Code writes the model a session resolved at startup into its own
-// respawnFlags), ARMED (1 makes a new session an armed keep-alive worker:
+// respawnFlags), WAKE_NOTE (the options a wake that continues a session in
+// place says it kept, in the note Claude Code prints then: "note: woke session
+// <short id> with its saved options (...)"; unset prints none), ARMED (1 makes a new session an armed keep-alive worker:
 // state working, one session_cron task in flight), PROCESS ("real" gives each
 // new session, and each session a wake continues in place, a real worker
 // process whose pid the listing shows; it runs for at most a minute) and
@@ -76,6 +83,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -329,6 +337,11 @@ func (s *Stub) SetWaitingOn(short, waitingFor string) error {
 			return err
 		}
 	}
+	return s.setJobFields(short, map[string]any{"state": "working", "tempo": "blocked"})
+}
+
+// setJobFields sets fields of a job entry's state.json and keeps the others.
+func (s *Stub) setJobFields(short string, fields map[string]any) error {
 	// Under the fixture home, as in WriteJobState.
 	path := filepath.Join(s.Home, ".claude", "jobs", short, "state.json")
 	data, err := os.ReadFile(path)
@@ -339,8 +352,34 @@ func (s *Stub) SetWaitingOn(short, waitingFor string) error {
 	if err := json.Unmarshal(data, &doc); err != nil {
 		return err
 	}
-	doc["state"], doc["tempo"] = "working", "blocked"
+	maps.Copy(doc, fields)
 	return s.WriteJobState(short, doc)
+}
+
+// SetHelpersLeft leaves a session whose turn ended and whose process is gone
+// with a job state that still counts tasks helpers in flight, as Claude Code
+// was seen to leave one (niwa#1993). A wake in place writes the job state anew,
+// without them.
+func (s *Stub) SetHelpersLeft(short string, tasks int) error {
+	if err := s.SetAlive(short, false, ""); err != nil {
+		return err
+	}
+	return s.setJobFields(short, map[string]any{
+		"state": "done", "tempo": "idle",
+		"inFlight": map[string]any{"tasks": tasks, "queued": 0, "kinds": []string{"in_process_teammate"}},
+	})
+}
+
+// SetFailed leaves a session as a crash of its host does: no process, and a
+// job state that reads failed over whatever the worker was doing.
+func (s *Stub) SetFailed(short string) error {
+	if err := s.SetAlive(short, false, ""); err != nil {
+		return err
+	}
+	if err := os.WriteFile(filepath.Join(s.State, "sessions", short, "state"), []byte("failed"), 0o644); err != nil {
+		return err
+	}
+	return s.setJobFields(short, map[string]any{"state": "failed"})
 }
 
 // holdLoop is the real worker process: it runs while the file named by its
@@ -452,6 +491,12 @@ func (s *Stub) Pid(short string) (int, error) {
 		return 0, err
 	}
 	return strconv.Atoi(strings.TrimSpace(string(data)))
+}
+
+// TemporaryID is the session id WAKE_OTHER_ID lists the session short under
+// (list in claude.sh builds the same one).
+func TemporaryID(short string) string {
+	return "0ddba11e-0000-4000-8000-0000" + short
 }
 
 // Cwd returns the working directory of the stub's session short.

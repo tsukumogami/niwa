@@ -77,3 +77,32 @@ func TestProcessSession(t *testing.T) {
 		t.Errorf("no record: %q, %v; want neither", got, err)
 	}
 }
+
+// TestReadProcessRecord: the job's short id comes with the session, and an
+// earlier process's record gives neither.
+func TestReadProcessRecord(t *testing.T) {
+	pid := os.Getpid()
+	me, err := ReadProc(pid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const sid, job = "11111111-1111-4111-8111-111111111111", "0ddba115"
+	for _, tc := range []struct {
+		name, record string
+		want         ProcessRecord
+	}{
+		{"a job's process", fmt.Sprintf(`{"sessionId":%q,"jobId":%q,"procStart":%q}`, sid, job, formatProcStart(me.Start)), ProcessRecord{sid, job}},
+		{"a process of no job", fmt.Sprintf(`{"sessionId":%q}`, sid), ProcessRecord{SessionID: sid}},
+		{"an earlier process", fmt.Sprintf(`{"sessionId":%q,"jobId":%q,"procStart":%q}`, sid, job, formatProcStart(me.Start-60_000_000)), ProcessRecord{}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			if err := os.WriteFile(filepath.Join(dir, fmt.Sprintf("%d.json", pid)), []byte(tc.record), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if got, err := ReadProcessRecord(dir, pid); got != tc.want || err != nil {
+				t.Errorf("ReadProcessRecord = %+v, %v; want %+v", got, err, tc.want)
+			}
+		})
+	}
+}

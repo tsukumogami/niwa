@@ -103,6 +103,42 @@ func ReviewDraftsDir(home, workspaceRoot string) string {
 	return filepath.Join(WorkspaceDir(home, workspaceRoot), ReviewDraftsDirName)
 }
 
+// WatchSettingsDirName is the directory under a workspace key directory that
+// holds the settings file each session niwa watch staged was launched with,
+// one per instance. It can hold the model credential, so it lives outside the
+// instance, where the session can't read it.
+const WatchSettingsDirName = "watch-settings"
+
+// WatchSettingsDir is the workspace's directory of launch settings files,
+// ~/.niwa/w-<key>/watch-settings.
+func WatchSettingsDir(home, workspaceRoot string) string {
+	return filepath.Join(WorkspaceDir(home, workspaceRoot), WatchSettingsDirName)
+}
+
+// WatchSettingsPath is the launch settings file of the instance whose
+// directory is named instance.
+func WatchSettingsPath(home, workspaceRoot, instance string) string {
+	return filepath.Join(WatchSettingsDir(home, workspaceRoot), instance+".json")
+}
+
+// RemoveWatchSettings removes one instance's launch settings file. A missing
+// file is no error; any other failure names the path.
+func RemoveWatchSettings(home, workspaceRoot, instance string) error {
+	if home == "" || !plainName(instance) {
+		return nil
+	}
+	err := os.Remove(WatchSettingsPath(home, workspaceRoot, instance))
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return fmt.Errorf("%w; it can hold the model credential, so delete it by hand", err)
+	}
+	return nil
+}
+
+// plainName reports whether instance can name a file in a directory here.
+func plainName(instance string) bool {
+	return instance != "" && instance != "." && instance != ".." && !strings.ContainsAny(instance, `/\`)
+}
+
 // KeptFilesDirName is the directory under a workspace key directory that
 // holds the kept set: the files a reaped unit's keep record named, moved out
 // of the instance before it went, one entry per move. Unlike kept/, which
@@ -141,7 +177,7 @@ func RemovalsDir(home, workspaceRoot string) string {
 // RemoveLedger removes one instance's ledger file and the leftovers file
 // beside it. A missing file is no error.
 func RemoveLedger(home, workspaceRoot, instance string) error {
-	if home == "" || instance == "" || strings.ContainsAny(instance, `/\`) || instance == "." || instance == ".." {
+	if home == "" || !plainName(instance) {
 		return nil
 	}
 	var errs []error

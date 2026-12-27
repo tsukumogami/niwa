@@ -21,6 +21,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/enginebase"
+	"github.com/tsukumogami/niwa/internal/launchplan"
 	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
@@ -767,7 +768,12 @@ func TestResumeRefusesStoppedWithJobEntry(t *testing.T) {
 	f.writeRecord(t, f.record())
 	f.writeTranscript(t, resumeTestSessionID)
 	f.presentInstance(t)
-	f.sessions = []removalpass.ClaudeSessionRow{{ID: "11111111", SessionID: resumeTestSessionID, Cwd: f.instancePath()}}
+	f.listJob(t, "stopped", 0)
+	mapping := filepath.Join(f.root, workspace.StateDir, "sessions", resumeTestSessionID+".json")
+	before, err := os.ReadFile(mapping)
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	_, stderr, err := runResumeCmd(t, resumeTestInstance, "BRAVO")
 	for _, c := range f.calls(t) {
@@ -779,11 +785,11 @@ func TestResumeRefusesStoppedWithJobEntry(t *testing.T) {
 		t.Fatalf("niwa resume succeeded on a stopped worker whose job entry is still listed; want a refusal naming niwa retask\nstderr:\n%s", stderr)
 	}
 	msg := err.Error()
-	if !strings.Contains(msg, "cannot resume") || !strings.Contains(msg, "niwa retask") {
+	if !strings.Contains(msg, "cannot resume") || !strings.Contains(msg, "with niwa retask "+resumeTestInstance) {
 		t.Errorf("refusal does not say cannot resume and name niwa retask: %v", msg)
 	}
-	if _, err := workspace.ReadSessionMapping(f.root, resumeTestSessionID); err == nil {
-		t.Errorf("a session mapping was written")
+	if after, err := os.ReadFile(mapping); err != nil || !bytes.Equal(after, before) {
+		t.Errorf("the session mapping changed (%v):\n%s\nwant\n%s", err, after, before)
 	}
 }
 
@@ -794,13 +800,13 @@ func TestResumeRunningRefusalNamesRetask(t *testing.T) {
 	f.writeRecord(t, f.record())
 	f.writeTranscript(t, resumeTestSessionID)
 	f.presentInstance(t)
-	f.sessions = []removalpass.ClaudeSessionRow{{ID: "11111111", SessionID: resumeTestSessionID, Cwd: f.instancePath(), PID: 4242, Status: "idle"}}
+	f.listJob(t, "done", 4242)
 
 	_, _, err := runResumeCmd(t, resumeTestInstance)
 	if err == nil {
 		t.Fatal("resume succeeded on a running worker")
 	}
-	for _, w := range []string{"still running", "niwa sessions rs+work-0123abcd --last-message", "niwa retask"} {
+	for _, w := range []string{"still running", "niwa sessions rs+work-0123abcd --last-message", "with niwa retask rs+work-0123abcd <prompt> once its turn ends"} {
 		if !strings.Contains(err.Error(), w) {
 			t.Errorf("refusal lacks %q: %v", w, err)
 		}
@@ -927,7 +933,7 @@ func TestResumeRecordModelShapes(t *testing.T) {
 	} {
 		rec := f.record()
 		rec.Model = model
-		err := validateLaunchRecord(rec, spec, []string{resumeTestPassName}, dispatchLaunchProfile{})
+		err := launchplan.CheckRecord(rec, spec, []string{resumeTestPassName}, launchplan.Profile{})
 		if (err == nil) != ok {
 			t.Errorf("model %q: err = %v, want accepted = %v", model, err, ok)
 		}
@@ -1316,9 +1322,9 @@ func TestResumeLaunchEnvironmentNoLongerUsable(t *testing.T) {
 			}
 			t.Run(name, func(t *testing.T) {
 				bin, plugin, _ := envResumeDirs(t)
-				dir, field := bin, environmentPathField
+				dir, field := bin, launchplan.EnvironmentPathField
 				if c.plugin {
-					dir, field = plugin, environmentPluginField
+					dir, field = plugin, launchplan.EnvironmentPluginField
 				}
 				var launches, envs [][]string
 				rc := resumeGoldenCase{
@@ -1337,7 +1343,7 @@ func TestResumeLaunchEnvironmentNoLongerUsable(t *testing.T) {
 				if code == 0 {
 					t.Fatalf("resume succeeded; want a refusal\nstdout:\n%s", stdout)
 				}
-				want := field + " directory " + quoteEntry(dir) + " " + c.want
+				want := field + " directory " + launchplan.QuoteEntry(dir) + " " + c.want
 				if !strings.Contains(stderr, `cannot resume "`+resumeTestInstance+`"`) || !strings.Contains(stderr, want) {
 					t.Errorf("standard error doesn't name the directory (%q):\n%s", want, stderr)
 				}
