@@ -2,7 +2,6 @@ package childoutput
 
 import (
 	"regexp"
-	"slices"
 	"strings"
 )
 
@@ -67,11 +66,14 @@ func cleanLines(s string) (string, []int) {
 			places[i] = start + i
 		}
 		for _, pattern := range stripped {
-			taken := pattern.FindAllIndex(kept, -1)
-			for _, t := range slices.Backward(taken) {
-				kept = slices.Delete(kept, t[0], t[1])
-				places = slices.Delete(places, t[0], t[1])
+			// What stays moves forward once, over what is taken out.
+			n, from := 0, 0
+			for _, t := range append(pattern.FindAllIndex(kept, -1), []int{len(kept), len(kept)}) {
+				copy(places[n:], places[from:t[0]])
+				n += copy(kept[n:], kept[from:t[0]])
+				from = t[1]
 			}
+			kept, places = kept[:n], places[:n]
 		}
 		if ended {
 			kept, places = append(kept, '\n'), append(places, start+len(body))
