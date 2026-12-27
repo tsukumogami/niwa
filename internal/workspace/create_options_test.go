@@ -629,3 +629,44 @@ func TestGitCalls_OutputApart(t *testing.T) {
 		})
 	}
 }
+
+// Where git fails while a marked create covers a file it is about to write,
+// git's words are kept apart from the error, whichever step writes the file.
+// With no value to write, they stay out of the warning.
+func TestCreateWith_IgnoreEntriesOutputApart(t *testing.T) {
+	const head = "[workspace]\nname = \"work\"\n[[sources]]\norg = \"testorg\"\n[groups.tools]\nvisibility = \"public\"\n"
+	for name, tt := range map[string]struct{ toml, file string }{
+		"generated configuration": {stepsTOML, ".codex/config.toml"},
+		"settings":                {head + "[claude.env.vars]\nTOKEN = \"" + stepsValue + "\"\n", ".claude/settings.local.json"},
+		"environment":             {head + "[env.vars]\nTOKEN = \"" + stepsValue + "\"\n", ".local.env"},
+		"files":                   {head + "[files]\n\"files/notes\" = \"sub/notes\"\n", "sub/notes"},
+		"nothing to cover":        {head, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := newStepsWorkspace(t, t.TempDir(), tt.toml)
+			w.watch = false
+			initGitRepo(t, w.clone)
+			w.write(filepath.Join(w.clone, ".git", "config"), "[broken\n")
+			a := w.applier()
+			a.Reporter = NewCollectingReporter()
+			_, err := a.CreateWith(childoutput.Apart(context.Background()), w.config(), w.niwaDir, w.root, "work", CreateOptions{})
+			warnings := strings.Join(a.Reporter.Collected().Warnings, "\n")
+			if strings.Contains(warnings, "fatal:") {
+				t.Errorf("git's words are in a warning:\n%s", warnings)
+			}
+			if tt.file == "" {
+				if err != nil || !strings.Contains(warnings, "git can't be told to ignore niwa's files") {
+					t.Errorf("error = %v, warnings:\n%s", err, warnings)
+				}
+				return
+			}
+			var f *childoutput.Failure
+			if !errors.As(err, &f) || !strings.Contains(f.Output(), "fatal:") {
+				t.Fatalf("the error is %v, want git's failure with its words kept apart", err)
+			}
+			if msg := err.Error(); strings.Contains(msg, "fatal:") || !strings.Contains(msg, tt.file) {
+				t.Errorf("the error is %q, want %s named and none of git's words", msg, tt.file)
+			}
+		})
+	}
+}
