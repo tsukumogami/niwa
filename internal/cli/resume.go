@@ -35,6 +35,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/sessionlist"
 	"github.com/tsukumogami/niwa/internal/sessiontranscript"
+	"github.com/tsukumogami/niwa/internal/shellword"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -577,7 +578,7 @@ func runResume(cmd *cobra.Command, args []string) error {
 		settledNote = fmt.Sprintf("niwa finished moving session %s's records to %s, the id an earlier resume continued it under; ", settledFrom, rec.SessionID)
 		fmt.Fprintf(stderr, "niwa resume: finished moving session %s's records to %s, the id an earlier resume continued it under\n", settledFrom, rec.SessionID)
 	}
-	next := shellToken(target)
+	next := shellword.Token(target)
 
 	present, transcript, err := checkWorkerInstance(verbResume, arg, instancePath, rec.InstanceName, rec.SessionID, rec.SessionID)
 	if err != nil {
@@ -1015,7 +1016,7 @@ func runResume(cmd *cobra.Command, args []string) error {
 			moved, err := finishRekey(ctx, root, rec, id)
 			if err != nil {
 				fmt.Fprintf(stderr, "niwa: warning: %v; session %s runs under %s now, and niwa retask refuses it until its records say so; run niwa resume %s again, which finishes moving them and starts nothing while the session runs\n",
-					err, rec.SessionID, id, shellToken(rec.InstanceName))
+					err, rec.SessionID, id, shellword.Token(rec.InstanceName))
 			} else {
 				rec, recordChanged = moved, false
 			}

@@ -13,6 +13,7 @@ import (
 
 	"github.com/tsukumogami/niwa/internal/authcheck"
 	"github.com/tsukumogami/niwa/internal/config"
+	"github.com/tsukumogami/niwa/internal/shellword"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -306,7 +307,7 @@ func startDirHooksRemedy(cfg *config.WorkspaceConfig, instancePath, dir, repo st
 	if repo != "" && !workspace.AgentEnabled(cfg, repo, "claude") {
 		return fmt.Sprintf("the workspace configuration turns Claude off for %s, so niwa installs no hooks there", repo)
 	}
-	inInstance := "cd " + shellToken(instancePath) + " && "
+	inInstance := "cd " + shellword.Token(instancePath) + " && "
 	if id, err := resolveSessionIDByPath(instancePath, dir); err == nil {
 		return "install them with: " + inInstance + "niwa worktree apply " + id
 	}

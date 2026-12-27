@@ -13,6 +13,7 @@ import (
 
 	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/observe/sources"
+	"github.com/tsukumogami/niwa/internal/shellword"
 	"github.com/tsukumogami/niwa/internal/workspace"
 	"github.com/tsukumogami/niwa/internal/worktree"
 )
@@ -142,7 +143,7 @@ func (c startDirCase) declare(t *testing.T, root string) {
 // case, does it.
 func (c startDirCase) assertRemedy(t *testing.T, msg, inst string) {
 	t.Helper()
-	command := "cd " + shellToken(inst) + " && niwa worktree apply " + startDirWorktreeID
+	command := "cd " + shellword.Token(inst) + " && niwa worktree apply " + startDirWorktreeID
 	if got := strings.Contains(msg, command); got != c.cleared {
 		t.Errorf("names %q: %v, want %v, in %q", command, got, c.cleared, msg)
 	}

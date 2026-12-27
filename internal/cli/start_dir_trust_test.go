@@ -11,6 +11,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/claudetrust"
 	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/enginebase"
+	"github.com/tsukumogami/niwa/internal/shellword"
 	"github.com/tsukumogami/niwa/internal/workspace"
 	"github.com/tsukumogami/niwa/internal/worktree"
 )
@@ -128,7 +129,7 @@ func assertNamesTrust(t *testing.T, msg, inst, dir string) {
 	for _, want := range []string{
 		"open Claude Code once in " + dir + " and accept its trust prompt",
 		"trust_instances = true",
-		"cd " + shellToken(inst) + " && niwa apply",
+		"cd " + shellword.Token(inst) + " && niwa apply",
 	} {
 		if !strings.Contains(msg, want) {
 			t.Errorf("%q doesn't hold %q", msg, want)

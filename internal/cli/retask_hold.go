@@ -11,6 +11,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/observe/sources"
 	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/sessionlist"
+	"github.com/tsukumogami/niwa/internal/shellword"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -119,7 +120,7 @@ func (r *retaskRun) checkHoldUnder(holdID string, after bool) (retaskResult, err
 	}
 	left := ""
 	if after {
-		left = fmt.Sprintf("; retask stopped the session and left it stopped, and niwa retask %s <prompt> wakes it once the hold is lifted", shellToken(r.target))
+		left = fmt.Sprintf("; retask stopped the session and left it stopped, and niwa retask %s <prompt> wakes it once the hold is lifted", shellword.Token(r.target))
 	}
 	if err != nil {
 		path := filepath.Join(workspace.HoldDir(v.Root), holdID+".json")

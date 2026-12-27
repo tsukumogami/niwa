@@ -31,6 +31,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/sessionlist"
 	"github.com/tsukumogami/niwa/internal/sessiontranscript"
+	"github.com/tsukumogami/niwa/internal/shellword"
 	"github.com/tsukumogami/niwa/internal/watch"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
@@ -881,7 +882,7 @@ func runRetask(cmd *cobra.Command, args []string) error {
 // name the target as given, quoted for a shell; a target a shell or terminal
 // would reinterpret prints none.
 func retaskFollowHints(target string) []string {
-	t := shellToken(target)
+	t := shellword.Token(target)
 	if !printableToken(t) {
 		return nil
 	}
@@ -1292,7 +1293,7 @@ func retaskCore(ctx context.Context, v workerView, c retaskCaller) (res retaskRe
 					return res, err
 				}
 			}
-			return r.refuse(retaskJobEntryGone, "Claude Code stopped listing session %s after the stop, so there is no job entry to wake; niwa resume %s <prompt> brings it back", v.SessionID, shellToken(r.target))
+			return r.refuse(retaskJobEntryGone, "Claude Code stopped listing session %s after the stop, so there is no job entry to wake; niwa resume %s <prompt> brings it back", v.SessionID, shellword.Token(r.target))
 		default:
 			return r.refuse(retaskSettleTimeout, "session %s still showed a live process %s after Claude Code's stop, and a wake before the stop settles starts a copy, so retask didn't wake it. %s",
 				v.SessionID, retaskSettleBound, r.stoppedNote())
@@ -1594,7 +1595,7 @@ func (r *retaskRun) rereadUnderLock() (retaskResult, error) {
 		// No listing has been read yet, and resume refuses a session that
 		// still runs, so the text says when resume takes it.
 		return r.refuse(retaskInstanceGone, "instance %s is gone, and retask never restores one; once the session isn't running, niwa resume %s <prompt> restores it and brings the worker back",
-			v.InstancePath, shellToken(r.target))
+			v.InstancePath, shellword.Token(r.target))
 	}
 	home := enginebase.HomeDir()
 	// The job entries are where the agent declares its session records.
@@ -1668,7 +1669,7 @@ func (r *retaskRun) checkBuild() (retaskResult, error) {
 	}
 	if versionBefore(ver, retaskMinClaudeVersion) {
 		return r.refuse(retaskBuildForks, "Claude Code %d.%d.%d is older than %s, which retask needs: an older build starts a copy of the session instead of continuing it. Remove the worker with niwa cleanup %s, which keeps its transcript, then bring it back with niwa resume %s <prompt>",
-			ver[0], ver[1], ver[2], want, shellToken(r.target), shellToken(r.target))
+			ver[0], ver[1], ver[2], want, shellword.Token(r.target), shellword.Token(r.target))
 	}
 	return r.res, nil
 }
@@ -1726,7 +1727,7 @@ func (r *retaskRun) classify(rows []removalpass.ClaudeSessionRow) (workerSnapsho
 	}
 	switch {
 	case !obs.Listed && obs.JobStateKind == jobStateMissing:
-		return fail(retaskJobEntryGone, "Claude Code no longer lists session %s; a worker whose job entry is gone is niwa resume's: niwa resume %s <prompt>", v.SessionID, shellToken(r.target))
+		return fail(retaskJobEntryGone, "Claude Code no longer lists session %s; a worker whose job entry is gone is niwa resume's: niwa resume %s <prompt>", v.SessionID, shellword.Token(r.target))
 	case !obs.Listed:
 		return fail(retaskStateUnknown, "Claude Code doesn't list session %s, but its job state is still there", v.SessionID)
 	case obs.JobStateKind == jobStateMissing:
@@ -1804,7 +1805,7 @@ func (r *retaskRun) classify(rows []removalpass.ClaudeSessionRow) (workerSnapsho
 		// A review's turn is never interrupted: the follow-up waits for it.
 		return fail(retaskReviewWorking, "the review session %s is in the middle of a turn; a follow-up is sent once the review is idle, and isn't queued", v.SessionID)
 	case busy && !r.c.Interrupt:
-		return fail(retaskBusy, "session %s is in the middle of a turn; retask hands a worker its next task once it is idle and doesn't queue one. If the turn is stuck, niwa retask --interrupt %s <prompt> stops it and wakes the session in place", v.SessionID, shellToken(r.target))
+		return fail(retaskBusy, "session %s is in the middle of a turn; retask hands a worker its next task once it is idle and doesn't queue one. If the turn is stuck, niwa retask --interrupt %s <prompt> stops it and wakes the session in place", v.SessionID, shellword.Token(r.target))
 	case busy && !obs.LiveProcess:
 		// Only a live process has a turn to stop.
 		return fail(retaskStateUnknown, "session %s reads as busy but Claude Code shows no live process for it", v.SessionID)
@@ -1984,7 +1985,7 @@ func (r *retaskRun) finalReread() (map[string]bool, retaskResult, error) {
 	}
 	row, ok := findSessionRow(rows, v.running())
 	if !ok {
-		return fail(retaskJobEntryGone, "Claude Code stopped listing session %s before the wake; niwa resume %s <prompt> brings it back", v.running(), shellToken(r.target))
+		return fail(retaskJobEntryGone, "Claude Code stopped listing session %s before the wake; niwa resume %s <prompt> brings it back", v.running(), shellword.Token(r.target))
 	}
 	if row.Running() || row.ID != v.ShortID {
 		return fail(retaskBusy, "session %s is running again, so retask didn't wake it%s", v.running(), r.stoppedSuffix())
@@ -1995,7 +1996,7 @@ func (r *retaskRun) finalReread() (map[string]bool, retaskResult, error) {
 	js, err := readJobStateChecked(r.jobsDir, v.SessionID)
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
-			return fail(retaskJobEntryGone, "the job entry of session %s is gone; niwa resume %s <prompt> brings it back", v.SessionID, shellToken(r.target))
+			return fail(retaskJobEntryGone, "the job entry of session %s is gone; niwa resume %s <prompt> brings it back", v.SessionID, shellword.Token(r.target))
 		}
 		return fail(retaskStateUnknown, "the job state of session %s can't be used: %v%s", v.SessionID, err, r.stoppedSuffix())
 	}
@@ -2084,11 +2085,11 @@ func (r *retaskRun) checkAfterWake() (retaskResult, error) {
 	r.res.Outcome = retaskUnconfirmed
 	stopped := "retask stopped it again"
 	if err := noteStopSeen(v.Root, r.transcript, v.SessionID, stopPriorBusy, r.c.Kind, r.pending); err != nil {
-		stopped = fmt.Sprintf("retask couldn't write its stop note (%v), so it didn't stop it; stop it yourself with niwa stop %s", err, shellToken(r.target))
+		stopped = fmt.Sprintf("retask couldn't write its stop note (%v), so it didn't stop it; stop it yourself with niwa stop %s", err, shellword.Token(r.target))
 	} else if err := stopSessionFunc(r.ctx, v.ShortID); err != nil {
-		stopped = fmt.Sprintf("retask could not stop it (%v); stop it with niwa stop %s", err, shellToken(r.target))
+		stopped = fmt.Sprintf("retask could not stop it (%v); stop it with niwa stop %s", err, shellword.Token(r.target))
 	} else if r.waitStopped(v.running(), v.ShortID) == waitTimedOut {
-		stopped = fmt.Sprintf("retask stopped it, but the stop didn't settle in time; niwa stop %s stops it if it is still running", shellToken(r.target))
+		stopped = fmt.Sprintf("retask stopped it, but the stop didn't settle in time; niwa stop %s stops it if it is still running", shellword.Token(r.target))
 	}
 	return r.refuse(retaskWokeWithDrift, "the wake continued session %s, but the options Claude Code saved for it afterwards differ from its launch record at %s (%s), so %s. Dispatch the work again. %s",
 		v.SessionID, flag, why, stopped, r.actedNote())
@@ -2488,7 +2489,7 @@ func (r *retaskRun) stoppedNote() string {
 // continued, so it is stopped, and retask wakes a stopped worker in place.
 // Resuming it with claude --bg --resume instead would skip retask's checks.
 func (r *retaskRun) copyStartedNote() string {
-	note := fmt.Sprintf("The worker itself is left stopped; niwa retask %s <prompt> wakes it in place.", shellToken(r.target))
+	note := fmt.Sprintf("The worker itself is left stopped; niwa retask %s <prompt> wakes it in place.", shellword.Token(r.target))
 	if r.v.Mapping != nil && r.v.Mapping.KeepAlive {
 		note += " Its keep-alive self-wake is silent until the next wake."
 	}
@@ -2533,7 +2534,7 @@ func (r *retaskRun) savedTaskNote() string {
 
 // actedNote is what a run whose wake ran says about the prompt.
 func (r *retaskRun) actedNote() string {
-	return fmt.Sprintf("The prompt may already have been acted on: check niwa sessions %s --last-message before sending it again.", shellToken(r.target))
+	return fmt.Sprintf("The prompt may already have been acted on: check niwa sessions %s --last-message before sending it again.", shellword.Token(r.target))
 }
 
 // findSessionRow returns the listing row for sessionID.

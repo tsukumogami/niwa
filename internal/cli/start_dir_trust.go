@@ -9,6 +9,7 @@ import (
 
 	"github.com/tsukumogami/niwa/internal/authcheck"
 	"github.com/tsukumogami/niwa/internal/claudetrust"
+	"github.com/tsukumogami/niwa/internal/shellword"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -110,7 +111,7 @@ func instanceClone(instancePath, repo string) string {
 func startDirTrustRemedy(instancePath, dir string) string {
 	remedy := fmt.Sprintf("open Claude Code once in %s and accept its trust prompt", dir)
 	if applyTrustsStartDir(instancePath, dir) {
-		remedy += ", or set [claude] trust_instances = true in the workspace configuration and run: cd " + shellToken(instancePath) + " && niwa apply"
+		remedy += ", or set [claude] trust_instances = true in the workspace configuration and run: cd " + shellword.Token(instancePath) + " && niwa apply"
 	}
 	return remedy
 }
