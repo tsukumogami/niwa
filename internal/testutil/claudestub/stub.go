@@ -445,6 +445,15 @@ func (s *Stub) SessionID(short string) (string, error) {
 	return string(data), err
 }
 
+// Pid is the process id short's row lists.
+func (s *Stub) Pid(short string) (int, error) {
+	data, err := os.ReadFile(filepath.Join(s.State, "sessions", short, "pid"))
+	if err != nil {
+		return 0, err
+	}
+	return strconv.Atoi(strings.TrimSpace(string(data)))
+}
+
 // Cwd returns the working directory of the stub's session short.
 func (s *Stub) Cwd(short string) (string, error) {
 	data, err := os.ReadFile(filepath.Join(s.State, "sessions", short, "cwd"))
