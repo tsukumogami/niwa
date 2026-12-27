@@ -131,8 +131,9 @@ Feature: session commands print one versioned document under --json
     And the refusal reason is "caller-unplaced"
     And the claude stub has recorded exactly 0 stop calls for the worker
 
-  # Cleanup places its caller as stop does, and refuses one it can't place
-  # before any other check, so nothing is removed.
+  # Cleanup places its caller as stop does, and refuses one with a sign of an
+  # agent niwa can't place before it looks at the instance, so nothing is
+  # removed.
   @critical
   Scenario: niwa cleanup refuses a caller with a sign of an agent, before anything is removed
     Given a clean niwa environment

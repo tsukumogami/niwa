@@ -75,7 +75,7 @@ func iRunOnTheWorkerWithNoTerminal(ctx context.Context, command string) (context
 
 // theUnattendedLogNamesTheWorker checks that ~/.niwa/unattended.log holds one
 // line for each command listed, in order, each on the worker's instance and
-// saying the caller had no terminal. An empty list means there is no log.
+// saying the caller had no terminal.
 func theUnattendedLogNamesTheWorker(ctx context.Context, commands string) error {
 	s, rs, err := retaskState(ctx)
 	if err != nil {
