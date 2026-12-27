@@ -38,8 +38,9 @@ var (
 // CheckStoredLogins refuses an instance where the git configuration of a
 // repository stores a login: every file git reads for a clone, a linked
 // worktree or a submodule, included files too, but not the person's own global
-// configuration or the host's. What can't be read is refused as well. The error names the
-// repository and the key, never a value, and a login in the key is cut out.
+// configuration or the host's. What can't be read is refused as well. The error
+// names the repository and the key, never a value, and a login in the key is
+// cut out.
 //
 // reviewClone is the pull request's clone in a review instance, relative to the
 // instance, or "" in any other. Among its files, a directory that only has the

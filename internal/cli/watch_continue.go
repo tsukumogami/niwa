@@ -345,7 +345,8 @@ func shortSHA(sha string) string {
 // preStop runs under the lock, after the core classified the session and
 // before it stops anything. It holds every check that can refuse the wake
 // without writing: the staged record, liveness, the saved options and the
-// instance's settings (reviewWakePrecheck). Every refusal is a
+// instance's settings and repositories (reviewPrecheck, which here passes over
+// a refusal that is only about files the fetch replaces). Every refusal is a
 // *watchDeferError.
 func (wc *watchContinuation) preStop(_ context.Context, snap workerSnapshot) error {
 	// The core re-reads only a CLI caller's records, so the staged record is
@@ -790,16 +791,15 @@ func checkStagedDigest(rec watch.StagedRecord, cur reviewSettingsSnapshot) error
 
 // reviewWakePrecheck runs, before anything is stopped or fetched, every
 // check of the wake gate that only reads: that nothing new stands at the top of
-// the file system, the settings sources
-// the re-apply would refuse, .claude/settings.local.json and .mcp.json, and
-// the staged digest, that nothing the session loads from the root is a link
-// and no repository stores a login (checkInstanceForSession), and the secrets
-// check over every settings file in the instance. Each refuses
-// in the state the gate would give the same instance, so a review that can't
-// be woken keeps its running session and its clone at the old head. The gate
-// runs them all again after the stop, since a process can still write into the
-// instance in between; it alone re-applies the settings and verifies them,
-// which writes.
+// the file system, the settings sources the re-apply would refuse,
+// .claude/settings.local.json and .mcp.json, and the staged digest, that
+// nothing the session loads from the root is a link and no repository stores a
+// login (checkInstanceForSession), and the secrets check over every settings
+// file in the instance. Each refuses in the state the gate would give the same
+// instance, so a review that can't be woken keeps its running session and its
+// clone at the old head. The gate runs them all again after the stop, since a
+// process can still write into the instance in between; it alone re-applies the
+// settings and verifies them, which writes.
 //
 // The secrets check comes last. In the gate the re-apply drops an env entry
 // off the allowlist from the root's .claude/settings.json before that check
