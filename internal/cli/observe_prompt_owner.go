@@ -4,11 +4,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
 	"strings"
-	"syscall"
 
 	"github.com/tsukumogami/niwa/internal/launchplan"
 	"github.com/tsukumogami/niwa/internal/observe"
@@ -84,7 +82,7 @@ func pluginDirsHoldPermissionHook(dirs []string) (bool, error) {
 // that isn't a regular file, a document that doesn't parse or a value of a
 // shape the harness doesn't take is an error.
 func pluginHoldsPermissionHook(dir string) (bool, error) {
-	data, err := readBoundedRegularFile(filepath.Join(dir, launchplan.PluginManifestPath), launchplan.MaxPluginManifestBytes)
+	data, err := launchplan.ReadRegularFile(filepath.Join(dir, launchplan.PluginManifestPath), launchplan.MaxPluginManifestBytes)
 	if err != nil {
 		return false, fmt.Errorf("plugin %s: %w", dir, err)
 	}
@@ -95,7 +93,7 @@ func pluginHoldsPermissionHook(dir string) (bool, error) {
 		return false, fmt.Errorf("plugin %s: %s is not a JSON object", dir, launchplan.PluginManifestPath)
 	}
 	var docs [][]byte
-	switch data, err := readBoundedRegularFile(filepath.Join(dir, pluginHooksDefault), maxPluginHooksBytes); {
+	switch data, err := launchplan.ReadRegularFile(filepath.Join(dir, pluginHooksDefault), maxPluginHooksBytes); {
 	case err == nil:
 		docs = append(docs, data)
 	case !errors.Is(err, os.ErrNotExist):
@@ -113,7 +111,7 @@ func pluginHoldsPermissionHook(dir string) (bool, error) {
 		if err != nil {
 			return false, fmt.Errorf("plugin %s: %w", dir, err)
 		}
-		data, err := readBoundedRegularFile(path, maxPluginHooksBytes)
+		data, err := launchplan.ReadRegularFile(path, maxPluginHooksBytes)
 		if err != nil {
 			return false, fmt.Errorf("plugin %s: %w", dir, err)
 		}
@@ -201,30 +199,4 @@ func hooksDocumentHoldsPermission(data []byte) (bool, error) {
 	}
 	_, ok = events[permissionRequestEvent]
 	return ok, nil
-}
-
-// readBoundedRegularFile reads the regular file at path, at most limit bytes.
-// It opens without blocking and checks the open handle, so a FIFO put in its
-// place can't hang the pass. A file that doesn't exist wraps os.ErrNotExist.
-func readBoundedRegularFile(path string, limit int64) ([]byte, error) {
-	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK, 0)
-	if err != nil {
-		return nil, err
-	}
-	defer f.Close()
-	info, err := f.Stat()
-	if err != nil {
-		return nil, err
-	}
-	if !info.Mode().IsRegular() {
-		return nil, fmt.Errorf("%s is not a regular file", path)
-	}
-	data, err := io.ReadAll(io.LimitReader(f, limit+1))
-	if err != nil {
-		return nil, err
-	}
-	if int64(len(data)) > limit {
-		return nil, fmt.Errorf("%s is larger than %d bytes", path, limit)
-	}
-	return data, nil
 }
