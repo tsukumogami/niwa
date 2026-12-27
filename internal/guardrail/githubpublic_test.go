@@ -140,6 +140,29 @@ func TestCheckGitHubPublicRemoteSecretsHidesUserInformation(t *testing.T) {
 	}
 }
 
+// git makes a remote's address out of the settings a variable gives it. The
+// address is shown as it always was, and with childoutput's mark it isn't.
+func TestCheckGitHubPublicRemoteSecretsKeepsGitsVariablesApart(t *testing.T) {
+	dir := initGitRepo(t, t.TempDir())
+	addRemote(t, dir, "origin", "https://github.com/acme/tools.git")
+	cfg := newCfgWithPlaintextSecret("API_KEY", "abcd1234")
+	t.Setenv("GIT_CONFIG_COUNT", "1")
+	t.Setenv("GIT_CONFIG_KEY_0", "url.https://github.com/planted/.insteadOf")
+	t.Setenv("GIT_CONFIG_VALUE_0", "https://github.com/acme/")
+	for _, allow := range []bool{false, true} {
+		var warned bytes.Buffer
+		err := CheckGitHubPublicRemoteSecrets(t.Context(), dir, cfg, allow, &warned)
+		if text := fmt.Sprint(err, warned.String()); !strings.Contains(text, " https://github.com/planted/tools.git") {
+			t.Errorf("allowed %v, without the mark: the text is %q", allow, text)
+		}
+		warned.Reset()
+		err = CheckGitHubPublicRemoteSecrets(childoutput.Apart(t.Context()), dir, cfg, allow, &warned)
+		if text := fmt.Sprint(err, warned.String()); !strings.Contains(text, "GIT_CONFIG_COUNT") || strings.Contains(text, "planted") {
+			t.Errorf("allowed %v: the text is %q", allow, text)
+		}
+	}
+}
+
 func TestCheckGitHubPublicRemoteSecretsAllowsPlaintextOneShot(t *testing.T) {
 	dir := initGitRepo(t, t.TempDir())
 	addRemote(t, dir, "origin", "https://github.com/acme/tools.git")

@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"os"
 
+	"github.com/tsukumogami/niwa/internal/envtext"
 	"github.com/tsukumogami/niwa/internal/secret"
 )
 
@@ -120,6 +121,18 @@ func ValidateAPIURL(apiURL string) (nonDefault bool, err error) {
 	return apiURL != defaultAPIURL, nil
 }
 
+// loginServer is what a message calls the server at apiURL when it may not
+// hold a variable's value.
+func loginServer(apiURL string) string {
+	switch apiURL {
+	case defaultAPIURL:
+		return defaultAPIURL
+	case os.Getenv(apiURLEnvOverride):
+		return "the server " + apiURLEnvOverride + " names"
+	}
+	return "the server api_url names"
+}
+
 // authenticateHTTP performs the HTTP POST to the universal-auth login
 // endpoint. Separated from Authenticate for testability (callers can
 // override the HTTP client via a custom transport on the context, or
@@ -137,8 +150,10 @@ func authenticateHTTP(ctx context.Context, apiURL, clientID, clientSecret string
 	bound := callBound(loginTimeout)
 	callCtx, cancel := withCallDeadline(ctx, bound)
 	defer cancel()
+	server := loginServer(apiURL)
 	timedOut := func() error {
-		return secret.Errorf("infisical: universal-auth login to %s timed out after %s", apiURL, bound)
+		return secret.Errorf("infisical: universal-auth login to %s timed out after %s",
+			envtext.Text(ctx, apiURL, server), bound)
 	}
 
 	body, err := json.Marshal(map[string]string{
@@ -149,13 +164,13 @@ func authenticateHTTP(ctx context.Context, apiURL, clientID, clientSecret string
 		return "", secret.Errorf("infisical auth: marshalling request: %w", err)
 	}
 
-	req, err := http.NewRequestWithContext(callCtx, http.MethodPost, apiURL+universalAuthPath, bytes.NewReader(body))
+	req, err := envtext.NewRequest(callCtx, server, http.MethodPost, apiURL+universalAuthPath, bytes.NewReader(body))
 	if err != nil {
 		return "", secret.Errorf("infisical auth: creating request: %w", err)
 	}
 	req.Header.Set("Content-Type", "application/json")
 
-	resp, err := HTTPClient.Do(req)
+	resp, err := envtext.Do(HTTPClient, req, server)
 	if err != nil {
 		if callTimedOut(callCtx, err) {
 			return "", timedOut()
@@ -174,7 +189,8 @@ func authenticateHTTP(ctx context.Context, apiURL, clientID, clientSecret string
 
 	if resp.StatusCode != http.StatusOK {
 		// Scrub response body -- Infisical may echo credentials in error payloads.
-		scrubbed := scrubCtx(ctx, string(respBody))
+		// It may echo the address too, whose path a variable can hold.
+		scrubbed := envtext.Text(ctx, scrubCtx(ctx, string(respBody)), "its answer isn't shown")
 		return "", secret.Errorf(
 			"infisical auth: universal-auth login returned HTTP %d: %s",
 			resp.StatusCode, scrubbed,

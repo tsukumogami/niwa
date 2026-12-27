@@ -43,6 +43,9 @@ import (
 // holds a PrepareOptions in an unexported field, and a package that reads
 // fields by reflection and looks for no such method.
 //
+// What the call returns doesn't show the task either, and no value from Env,
+// except a folder that is part of a path the message has to name.
+//
 // So what was encoded can't be decoded into the same request. From JSON it comes
 // back with no task and no variables, and no error says so. What was written as
 // XML or gob isn't for decoding at all.
@@ -404,6 +407,14 @@ func checkEnv(env []string, spec agentplan.LaunchSpec) error {
 	for _, name := range folderVariables {
 		if _, set := os.LookupEnv(name); set && !has[name] {
 			return &VariableError{Name: name, Entry: -1}
+		}
+	}
+	// These hold what niwa keeps on this machine. One that isn't absolute names
+	// another folder for each command that reads it, and would be in every
+	// message that names a file below it.
+	for _, name := range []string{"HOME", "XDG_CONFIG_HOME"} {
+		if dir := os.Getenv(name); dir != "" && !filepath.IsAbs(dir) {
+			return invalid("Env can't be used: %s is set to a path that isn't absolute, so no later command could find what niwa keeps", name)
 		}
 	}
 	// No later command could find the session's records.

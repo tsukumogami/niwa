@@ -16,6 +16,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/callerplace"
 	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/config"
+	"github.com/tsukumogami/niwa/internal/launchplan"
 )
 
 // Every reason but failed is given before anything is written, and the message
@@ -86,7 +87,7 @@ func TestPrepareInstanceGivesEachReason(t *testing.T) {
 			t.Cleanup(niwa.StubOwner(os.Getuid()+1, filepath.Join(w.base, owned)))
 		}
 	}
-	through := func(name string) string { return `goes through "` + filepath.Join(w.base, name) + `"` }
+	through := func(name string) string { return "goes through " + launchplan.QuoteEntry(filepath.Join(w.base, name)) }
 	rootAt := func(name string) change {
 		return func(o *niwa.PrepareOptions) {
 			w.write(t, name+"/.niwa/workspace.toml", w.workspace(), 0o644)
@@ -174,6 +175,8 @@ func TestPrepareInstanceGivesEachReason(t *testing.T) {
 		{"a folder variable only the program has", "environment-mismatch", func(*niwa.PrepareOptions) {
 			must(t, os.Setenv("XDG_STATE_HOME", "/planted-other"))
 		}, "XDG_STATE_HOME"},
+		{"a relative HOME", "request-invalid", func(o *niwa.PrepareOptions) { setenv(o, "HOME", "planted-other/home") }, "HOME"},
+		{"a relative folder for settings", "request-invalid", func(o *niwa.PrepareOptions) { setenv(o, "XDG_CONFIG_HOME", "~/planted-other") }, "XDG_CONFIG_HOME"},
 		{"an entry with no name", "request-invalid", env("planted-other"), "an equals sign"},
 		{"a model that is a flag", "request-invalid", ask(func(r *niwa.LaunchRequest) { r.Model = "--model" }), "Model"},
 		{"a model that is a flag after a space", "request-invalid", ask(func(r *niwa.LaunchRequest) { r.Model = " -x" }), "Model"},
@@ -202,9 +205,10 @@ func TestPrepareInstanceGivesEachReason(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			defer func() {
 				above = callerplace.AncestryNone
-				for _, name := range []string{"NIWA_GITHUB_API_URL", "CLAUDECODE", config.CallerKeyEnv, "XDG_STATE_HOME"} {
+				for _, name := range []string{"NIWA_GITHUB_API_URL", "CLAUDECODE", config.CallerKeyEnv, "XDG_STATE_HOME", "XDG_CONFIG_HOME"} {
 					must(t, os.Unsetenv(name))
 				}
+				must(t, os.Setenv("HOME", w.home))
 				for path, text := range map[string][]byte{configured: workspaceText, machine: machineText} {
 					_ = os.Rename(filepath.Join(w.root, ".niwa"+config.PrevSuffix), filepath.Join(w.root, ".niwa"))
 					must(t, os.RemoveAll(filepath.Join(w.base, path)))
@@ -276,7 +280,7 @@ func TestPrepareInstanceGivesEachReason(t *testing.T) {
 	if reasonOf(t, err) != "failed" {
 		t.Errorf("a server that hangs up gave %v", err)
 	}
-	leavesOut(t, err, "planted-token", "first line")
+	leavesOut(t, err, "planted", "127.0.0.1", "first line")
 	select {
 	case <-asked:
 	default:

@@ -112,7 +112,7 @@ func TestDeveloperNamesAreReadReadOnly(t *testing.T) {
 	spec := agentplan.For(agent.AgentCodex).MCPCollisionSpec()
 
 	t.Run("absent", func(t *testing.T) {
-		names, warning := ReadDeclaredMCPNames(t.TempDir(), spec)
+		names, warning := ReadDeclaredMCPNames(t.Context(), t.TempDir(), spec)
 		if len(names) != 0 || warning != "" {
 			t.Errorf("an absent config produced names %v and warning %q", names, warning)
 		}
@@ -121,7 +121,7 @@ func TestDeveloperNamesAreReadReadOnly(t *testing.T) {
 	t.Run("defined names", func(t *testing.T) {
 		home := t.TempDir()
 		writeDeveloperConfig(t, home, "[mcp_servers.files]\ncommand = \"mine\"\n\n[mcp_servers.other]\ncommand = \"mine\"\n")
-		names, warning := ReadDeclaredMCPNames(home, spec)
+		names, warning := ReadDeclaredMCPNames(t.Context(), home, spec)
 		if warning != "" {
 			t.Errorf("a readable config reported %q", warning)
 		}
@@ -138,7 +138,7 @@ func TestDeveloperNamesAreReadReadOnly(t *testing.T) {
 			t.Fatalf("reading the fixture: %v", err)
 		}
 
-		names, warning := ReadDeclaredMCPNames(home, spec)
+		names, warning := ReadDeclaredMCPNames(t.Context(), home, spec)
 		if len(names) != 0 {
 			t.Errorf("a malformed config produced names %v", names)
 		}
@@ -155,7 +155,7 @@ func TestDeveloperNamesAreReadReadOnly(t *testing.T) {
 	t.Run("table of the wrong shape", func(t *testing.T) {
 		home := t.TempDir()
 		writeDeveloperConfig(t, home, "mcp_servers = \"nonsense\"\n")
-		names, warning := ReadDeclaredMCPNames(home, spec)
+		names, warning := ReadDeclaredMCPNames(t.Context(), home, spec)
 		if len(names) != 0 || warning == "" {
 			t.Errorf("names = %v, warning = %q; want no names and a report", names, warning)
 		}
@@ -171,7 +171,7 @@ func TestDeveloperNamesAreReadReadOnly(t *testing.T) {
 		}
 		t.Setenv(spec.ConfigDirEnv, override)
 
-		names, warning := ReadDeclaredMCPNames(home, spec)
+		names, warning := ReadDeclaredMCPNames(t.Context(), home, spec)
 		if warning != "" {
 			t.Errorf("reported %q", warning)
 		}
@@ -183,7 +183,7 @@ func TestDeveloperNamesAreReadReadOnly(t *testing.T) {
 	t.Run("an agent with no such layer reads nothing", func(t *testing.T) {
 		home := t.TempDir()
 		writeDeveloperConfig(t, home, "[mcp_servers.files]\ncommand = \"mine\"\n")
-		names, warning := ReadDeclaredMCPNames(home, agentplan.For(agent.AgentClaude).MCPCollisionSpec())
+		names, warning := ReadDeclaredMCPNames(t.Context(), home, agentplan.For(agent.AgentClaude).MCPCollisionSpec())
 		if len(names) != 0 || warning != "" {
 			t.Errorf("names = %v, warning = %q; a zero spec asks for nothing", names, warning)
 		}
@@ -276,7 +276,7 @@ func TestCollisionFailsTheInstall(t *testing.T) {
 	writeDeveloperConfig(t, home, "[mcp_servers.files]\ncommand = \"mine\"\nargs = [\"--theirs\"]\n")
 
 	producer := agentplan.For(agent.AgentCodex)
-	existing, warning := ReadDeclaredMCPNames(home, producer.MCPCollisionSpec())
+	existing, warning := ReadDeclaredMCPNames(t.Context(), home, producer.MCPCollisionSpec())
 	if warning != "" {
 		t.Fatalf("the collision read reported %q", warning)
 	}

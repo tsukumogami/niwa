@@ -17,6 +17,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/childoutput"
 	"github.com/tsukumogami/niwa/internal/childproc"
 	"github.com/tsukumogami/niwa/internal/config"
+	"github.com/tsukumogami/niwa/internal/envtext"
 	"github.com/tsukumogami/niwa/internal/tomlread"
 )
 
@@ -295,6 +296,10 @@ func CheckGitHubPublicRemoteSecrets(
 
 	for i, remote := range remotes {
 		_, remotes[i] = childoutput.HideURL(ctx, remote)
+		if name := envtext.Set("GIT_CONFIG_COUNT", "GIT_CONFIG_PARAMETERS"); name != "" {
+			// git may have made the address out of that variable's value.
+			remotes[i] = envtext.Text(ctx, remotes[i], "(not shown, since "+name+" is set)")
+		}
 	}
 
 	if allowPlaintextSecrets {

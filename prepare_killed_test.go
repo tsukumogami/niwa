@@ -28,8 +28,11 @@ const prepareArg = "prepare-for-a-test"
 func prepareForATest(root, niwaPath string) int {
 	defer callerplace.StubAncestry(func() callerplace.AncestryVerdict { return callerplace.AncestryVerdict{} })()
 	inst, err := niwa.PrepareInstance(context.Background(), niwa.PrepareOptions{WorkspaceRoot: root, NiwaPath: niwaPath, Env: os.Environ()})
-	fmt.Println(inst, err)
-	return 1 // a test that starts it kills it before it gets here
+	if inst != nil {
+		fmt.Printf("%+v\n%q\n", inst, inst.Warnings)
+	}
+	eachError(err, func(e error) { fmt.Printf("%v\n%+v\n%#v\n", e, e, e) })
+	return 1 // a test that kills it does so before it gets here
 }
 
 // A process that is killed during the call leaves its folder. A pass inside the

@@ -2771,7 +2771,7 @@ func (a *Applier) runPipeline(ctx context.Context, cfg *config.WorkspaceConfig, 
 		// One read of the developer's own configuration per agent, before any
 		// generation: a name it already defines merges with a generated one
 		// field by field rather than being overridden by it.
-		existingMCP, collisionWarning := ReadDeclaredMCPNames(a.DeveloperHome, producer.MCPCollisionSpec())
+		existingMCP, collisionWarning := ReadDeclaredMCPNames(ctx, a.DeveloperHome, producer.MCPCollisionSpec())
 		if collisionWarning != "" {
 			allWarnings = append(allWarnings, collisionWarning)
 		}
@@ -2927,7 +2927,7 @@ func (a *Applier) runPipeline(ctx context.Context, cfg *config.WorkspaceConfig, 
 	var trustKeys []string
 	var procErr error
 	if !opts.withholdTrust {
-		trustKeys, procErr = a.deliverDirectoryTrust(repoRoots, opts.existingState, &allWarnings)
+		trustKeys, procErr = a.deliverDirectoryTrust(ctx, repoRoots, opts.existingState, &allWarnings)
 	}
 
 	// Step 6.5b: Deliver niwa's own plugin, for whichever agents the contract
@@ -3169,7 +3169,7 @@ func (a *Applier) runPipeline(ctx context.Context, cfg *config.WorkspaceConfig, 
 // is the set of repository paths niwa vouched for; a second agent keeping its
 // own per-directory trust would vouch for the same paths in its own file, and
 // each writer only ever retracts what it finds in the file it owns.
-func (a *Applier) deliverDirectoryTrust(repoRoots []string, existing *InstanceState, warnings *[]string) ([]string, error) {
+func (a *Applier) deliverDirectoryTrust(ctx context.Context, repoRoots []string, existing *InstanceState, warnings *[]string) ([]string, error) {
 	var recorded []string
 	if existing != nil {
 		recorded = existing.TrustKeys
@@ -3191,6 +3191,7 @@ func (a *Applier) deliverDirectoryTrust(repoRoots []string, existing *InstanceSt
 			continue
 		}
 		res, err := p.Deliver(procedureInput{
+			Context:       ctx,
 			DeveloperHome: a.DeveloperHome,
 			RepoRoots:     repoRoots,
 			Recorded:      recorded,

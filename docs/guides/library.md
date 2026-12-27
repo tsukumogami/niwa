@@ -507,7 +507,7 @@ itself use your process's own, so the two can't differ:
 
 | Reason | What to do |
 |--------|------------|
-| `request-invalid` | Correct the value the message names: a `WorkspaceRoot` or `CLAUDE_CONFIG_DIR` that isn't absolute, a quote or a control character in `WorkspaceRoot`, a malformed entry of `Env`, a model or permission mode niwa doesn't know |
+| `request-invalid` | Correct the value the message names: a `WorkspaceRoot`, `HOME`, `XDG_CONFIG_HOME` or `CLAUDE_CONFIG_DIR` that isn't absolute, a quote or a control character in `WorkspaceRoot`, a malformed entry of `Env`, a model or permission mode niwa doesn't know |
 | `authority-unsupported` | Leave `Request.Authority` empty |
 | `environment-mismatch` | Give the variable the same value in `Env` and in your process, or leave it out if it isn't one of the four above. The error is a `*VariableError` |
 | `niwa-path-missing` | Set `NiwaPath` |
@@ -568,8 +568,9 @@ or `Task` by themselves.
 removes the secrets it knows, and others can be left. Treat it as text from a
 stranger: show it to the person with control sequences removed, and don't log,
 store or send it. Error messages, warnings and a `StepError` itself hold none of
-it, no value from `Env` and not the task, so you can log those. They can name
-folders, repositories and URLs.
+it, not the task and no value from `Env`, except a folder that is part of a path
+the message has to name. So you can log those. They can name folders,
+repositories and URLs.
 
 ## Errors and warnings
 

@@ -915,7 +915,7 @@ func ApplyToWorktree(cfg *config.WorkspaceConfig, configDir, instanceRoot, workt
 	sessionPosture := SessionPostureFromConfig(cfg)
 	for _, ag := range agent.All() {
 		producer := gated(ag)
-		existingMCP, collisionWarning := ReadDeclaredMCPNames(opts.DeveloperHome, producer.MCPCollisionSpec())
+		existingMCP, collisionWarning := ReadDeclaredMCPNames(context.Background(), opts.DeveloperHome, producer.MCPCollisionSpec())
 		if collisionWarning != "" {
 			payloadReports = append(payloadReports, collisionWarning)
 		}

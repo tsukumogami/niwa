@@ -10,6 +10,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/childoutput"
 	"github.com/tsukumogami/niwa/internal/childproc"
 	"github.com/tsukumogami/niwa/internal/config"
+	"github.com/tsukumogami/niwa/internal/envtext"
 	"github.com/tsukumogami/niwa/internal/source"
 )
 
@@ -33,6 +34,7 @@ import (
 // the decision and the work. The locked internals are called directly; the
 // exported wrappers would take the lock a second time and wait on it.
 func EnsureOverlaySnapshot(ctx context.Context, urlSlug, dir string, fetcher FetchClient, reporter *Reporter) (wasFreshClone bool, rank int, err error) {
+	defer func() { err = envtext.Fault(ctx, err) }()
 	src, parseErr := parseOverlaySlug(urlSlug)
 	if parseErr != nil {
 		if _, shown := childoutput.HideURL(ctx, urlSlug); shown != urlSlug {
