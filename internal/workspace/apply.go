@@ -253,8 +253,9 @@ type Applier struct {
 	// skills uninvocable. It runs for every provisioned instance, not just the
 	// dispatch path: `niwa create` followed by a manual `claude` launch hits the
 	// same race. Wired from cli (where the claude exec lives) via NewApplier's
-	// callers; nil means no-op (tests, or a surface that didn't wire it).
-	PrewarmDeclaredPlugins func(instanceRoot string, reporter *Reporter, skipInstall bool)
+	// callers; nil means no-op (tests, or a surface that didn't wire it). ctx is
+	// the create's or apply's own.
+	PrewarmDeclaredPlugins func(ctx context.Context, instanceRoot string, reporter *Reporter, skipInstall bool)
 
 	// cloneOrSync materializes or refreshes the overlay snapshot at dir.
 	// Returns wasFreshClone=true when no marker/.git was present (fresh
@@ -741,6 +742,9 @@ func (a *Applier) Create(ctx context.Context, cfg *config.WorkspaceConfig, confi
 // success, and on a procedure-routed delivery failure that leaves the
 // instance on disk. A PendingMarker that fails at the end leaves it too.
 func (a *Applier) CreateWith(ctx context.Context, cfg *config.WorkspaceConfig, configDir, workspaceRoot, instanceName string, opts CreateOptions) (outcome CreateOutcome, failed error) {
+	// A marked create has one redactor from here to its end, so that what the
+	// pipeline resolves is known to the plugin installs that follow it.
+	ctx = childoutput.Hide(ctx)
 	if opts.RemoveOnFailure {
 		// What fails is removed, so it has to be this create's own. The caller
 		// holds the lock of the instance's name.
@@ -912,7 +916,7 @@ func (a *Applier) CreateWith(ctx context.Context, cfg *config.WorkspaceConfig, c
 	// Resolving installs into the developer's Claude Code config, so
 	// leave_user_config skips it.
 	if a.PrewarmDeclaredPlugins != nil && !result.leaveUserConfig {
-		a.PrewarmDeclaredPlugins(instanceRoot, a.Reporter, a.SkipPluginInstall)
+		a.PrewarmDeclaredPlugins(ctx, instanceRoot, a.Reporter, a.SkipPluginInstall)
 	}
 
 	// Use the effective configName (resolved earlier above) for the
@@ -1140,7 +1144,7 @@ func (a *Applier) Apply(ctx context.Context, cfg *config.WorkspaceConfig, config
 		if !a.SkipPluginInstall {
 			watch = watchPrewarm(instanceRoot, existingState, result)
 		}
-		a.PrewarmDeclaredPlugins(instanceRoot, a.Reporter, a.SkipPluginInstall)
+		a.PrewarmDeclaredPlugins(ctx, instanceRoot, a.Reporter, a.SkipPluginInstall)
 		prewarmed = watch.written()
 	}
 
@@ -2113,6 +2117,12 @@ func (a *Applier) runPipeline(ctx context.Context, cfg *config.WorkspaceConfig, 
 	// clones below: a repository's clone starts when its own mirror is ready,
 	// so its finish is reported then, not once every mirror is
 	// (tsukumogami/niwa#880).
+	//
+	// The clone URLs' passwords are registered before any of it: a clone keeps
+	// its URL, so a later child, such as a setup script, can print one too.
+	for _, cr := range classified {
+		childoutput.HideURL(ctx, RepoCloneURL(effectiveCfg, cr.Repo.Name, cr.Repo.SSHURL, cr.Repo.CloneURL))
+	}
 	mirrors := a.planMirrors(effectiveCfg, cloning, instanceRoot, opts.command)
 	if mirrors != nil && repoStarted != nil {
 		for _, t := range mirrors.tasks {

@@ -110,7 +110,8 @@ func cloneAndCopy(ctx context.Context, cloneURL, ref, subpath, stagingDir string
 	}
 	defer os.RemoveAll(tmp)
 
-	if copyErr := copyFromCloneRoot(tmp, subpath, stagingDir, cloneURL); copyErr != nil {
+	_, shown := childoutput.HideURL(ctx, cloneURL)
+	if copyErr := copyFromCloneRoot(tmp, subpath, stagingDir, shown); copyErr != nil {
 		return "", copyErr
 	}
 	return oid, nil
@@ -144,12 +145,13 @@ func shallowCloneToTemp(ctx context.Context, cloneURL, ref string) (tmp, oid str
 		args = append(args, "--branch", ref)
 	}
 	args = append(args, cloneURL, tmp)
+	ctx, shown := childoutput.HideURL(ctx, cloneURL)
 
 	cmd := gitCommand(ctx, args...)
 	if out, cloneErr := cmd.CombinedOutput(); cloneErr != nil {
 		_ = os.RemoveAll(tmp)
 		if childoutput.IsApart(ctx) {
-			return "", "", fmt.Errorf("fallback: git clone %s: %w", cloneURL, childoutput.Error(ctx, childoutput.Child{
+			return "", "", fmt.Errorf("fallback: git clone %s: %w", shown, childoutput.Error(ctx, childoutput.Child{
 				Step: childoutput.StepConfig, Program: "git", Err: cloneErr, Output: string(out),
 			}, cloneErr))
 		}
@@ -300,7 +302,8 @@ func ProbeAndFetchSubpath(
 		rank = 1
 	}
 
-	if copyErr := copyFromCloneRoot(tmp, resolvedSubpath, stagingDir, cloneURL); copyErr != nil {
+	_, shown := childoutput.HideURL(ctx, cloneURL)
+	if copyErr := copyFromCloneRoot(tmp, resolvedSubpath, stagingDir, shown); copyErr != nil {
 		return "", 0, nil, "", copyErr
 	}
 	return resolvedSubpath, rank, notice, oid, nil

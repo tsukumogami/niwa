@@ -15,11 +15,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"os/exec"
 	"strings"
 	"unicode/utf8"
 
+	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/secret"
 )
 
@@ -84,9 +86,15 @@ func (f *Failure) Message() string {
 func (f *Failure) Unwrap() error { return f.cause }
 
 // Output returns the end of what the child printed, at most MaxOutput bytes,
-// without terminal escapes and with the run's registered secrets scrubbed. A
-// secret of several lines that starts before the part of the output niwa held,
-// or ends after it, isn't recognised. It is untrusted text.
+// without terminal escapes. It is untrusted text.
+//
+// It is scrubbed of what niwa resolved as a secret, what niwa hands a child as
+// a credential (Hide), the inherited variables whose name has the shape of a
+// credential's (config.CredentialShapedName), and the passwords in clone URLs
+// (HideURL). It isn't scrubbed of a plain-text configuration value, of a value
+// shorter than the redactor's shortest fragment, or of one that a file format
+// escaped. A secret of several lines that starts before the part of the output
+// niwa held, or ends after it, isn't recognised.
 func (f *Failure) Output() string {
 	if f.output == nil {
 		return ""
@@ -111,16 +119,6 @@ func IsApart(ctx context.Context) bool {
 	return on
 }
 
-// credentialVars are the environment variables niwa knows to hold a
-// credential. The children it starts inherit them.
-var credentialVars = []string{
-	"GITHUB_TOKEN",
-	"GH_TOKEN",
-	"INFISICAL_TOKEN",
-	"INFISICAL_UNIVERSAL_AUTH_ACCESS_TOKEN",
-	"NIWA_INFISICAL_OPERATOR_TOKEN",
-}
-
 // Hide registers values with ctx's redactor, and gives ctx one if it has none:
 // the output kept for the caller must not hold them. A place that hands a
 // child a credential calls it before the child runs.
@@ -137,6 +135,41 @@ func Hide(ctx context.Context, values ...string) context.Context {
 		red.Register([]byte(v))
 	}
 	return ctx
+}
+
+// HideURL is Hide for the password in a clone URL. It also returns the URL to
+// show in a message, which has no user information. In an http or https URL a
+// user name with no password is hidden too, since that is one of the ways to
+// give a host a token.
+func HideURL(ctx context.Context, raw string) (context.Context, string) {
+	scheme, rest, ok := strings.Cut(raw, "://")
+	if !ok || !IsApart(ctx) {
+		return ctx, raw
+	}
+	authority := rest
+	if i := strings.IndexAny(rest, "/?#"); i >= 0 {
+		authority = rest[:i]
+	}
+	at := strings.LastIndex(authority, "@")
+	if _, port, found := strings.Cut(authority, ":"); at < 0 && found && strings.Trim(port, "0123456789") != "" {
+		// What follows the colon is no port, so it's a password that holds one
+		// of the characters that end a host.
+		at = strings.LastIndex(rest, "@")
+	}
+	if at < 0 {
+		return ctx, raw
+	}
+	user, password, found := strings.Cut(rest[:at], ":")
+	if web := strings.ToLower(scheme); !found && (web == "http" || web == "https") {
+		password = user
+	}
+	// git takes the first @ for the end of the password and can print the rest.
+	_, afterAt, _ := strings.Cut(password, "@")
+	values := []string{password, afterAt}
+	if decoded, err := url.PathUnescape(password); err == nil {
+		values = append(values, decoded)
+	}
+	return Hide(ctx, values...), scheme + "://" + rest[at+1:]
 }
 
 // Child describes a child process that failed.
@@ -196,8 +229,11 @@ func failure(red *secret.Redactor, c Child) *Failure {
 	if red == nil {
 		red = secret.NewRedactor()
 	}
-	for _, name := range credentialVars {
-		red.Register([]byte(os.Getenv(name)))
+	// The child inherited these.
+	for _, v := range os.Environ() {
+		if name, value, _ := strings.Cut(v, "="); config.CredentialShapedName(name) {
+			red.Register([]byte(value))
+		}
 	}
 	kept := tail(c.Output, keptOutput)
 	cut := len(c.Output) >= keptOutput

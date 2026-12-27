@@ -1,6 +1,7 @@
 package workspace
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"strings"
@@ -20,7 +21,7 @@ import (
 func TestCreate_RecordsWhatProvisioningLeftOutsideTheRepositories(t *testing.T) {
 	f := newTrustFixture(t)
 	cfg := f.writeConfig(t, "")
-	f.applier.PrewarmDeclaredPlugins = func(root string, _ *Reporter, _ bool) {
+	f.applier.PrewarmDeclaredPlugins = func(_ context.Context, root string, _ *Reporter, _ bool) {
 		writeInstanceFile(t, root, ProvisionedLocalSettingsRel, provisionedSettingsBytes)
 		writeInstanceFile(t, root, setupToolRel, setupToolBody)
 	}
@@ -55,7 +56,7 @@ func TestCreate_RecordsWhatProvisioningLeftOutsideTheRepositories(t *testing.T) 
 func TestCreate_AFileWrittenAfterCreateIsNotRecorded(t *testing.T) {
 	f := newTrustFixture(t)
 	cfg := f.writeConfig(t, "")
-	f.applier.PrewarmDeclaredPlugins = func(string, *Reporter, bool) {}
+	f.applier.PrewarmDeclaredPlugins = func(context.Context, string, *Reporter, bool) {}
 
 	f.mustCreate(t, cfg)
 	later := writeInstanceFile(t, f.instanceRoot, "notes.md", "the person's notes\n")
@@ -71,7 +72,7 @@ func TestCreate_AFileWrittenAfterCreateIsNotRecorded(t *testing.T) {
 func TestCreate_ARecordThatFailsWarnsAndCreateSucceeds(t *testing.T) {
 	f := newTrustFixture(t)
 	cfg := f.writeConfig(t, "")
-	f.applier.PrewarmDeclaredPlugins = func(root string, _ *Reporter, _ bool) {
+	f.applier.PrewarmDeclaredPlugins = func(_ context.Context, root string, _ *Reporter, _ bool) {
 		writeInstanceFile(t, root, ProvisionedLocalSettingsRel, provisionedSettingsBytes)
 	}
 	prev := provisionedRecordBound

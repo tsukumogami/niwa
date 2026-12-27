@@ -417,6 +417,78 @@ func TestCloneWith_OutputApart(t *testing.T) {
 	}
 }
 
+// A marked run's clone of a URL that holds a password shows it neither in the
+// message nor in the output kept of a git that printed its arguments.
+func TestClone_HidesTheURLsPassword(t *testing.T) {
+	bin := t.TempDir()
+	if err := os.WriteFile(filepath.Join(bin, "git"), []byte("#!/bin/sh\necho \"fatal: ran $*\"\nexit 128\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	const url = "https://app:made-up-password@host.invalid/o/r.git"
+	ctx := childoutput.Apart(context.Background())
+	for name, clone := range map[string]func() error{
+		"repository": func() error {
+			_, err := (&Cloner{}).CloneWith(ctx, url, filepath.Join(t.TempDir(), "x"), CloneOptions{}, NewCollectingReporter())
+			return err
+		},
+		"configuration": func() error {
+			_, _, err := shallowCloneToTemp(ctx, url, "")
+			return err
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			err := clone()
+			var f *childoutput.Failure
+			if !errors.As(err, &f) {
+				t.Fatalf("the clone gave %v", err)
+			}
+			if !strings.Contains(err.Error(), "https://host.invalid/o/r.git") || strings.Contains(err.Error(), "made-up-password") {
+				t.Errorf("the message is %q", err)
+			}
+			if !strings.Contains(f.Output(), "https://app:***@host.invalid/o/r.git") {
+				t.Errorf("the output is %q", f.Output())
+			}
+		})
+	}
+}
+
+// What a marked create's setup script and plugin step print of a repository's
+// URL is scrubbed, with no redactor in the context the create was given.
+func TestCreateWith_HidesACloneURLsPassword(t *testing.T) {
+	f := newTrustFixture(t)
+	if err := os.RemoveAll(f.instanceRoot); err != nil {
+		t.Fatal(err)
+	}
+	f.applier.cloneRepo = func(_ context.Context, _, dir, _ string, _ *Reporter) (bool, error) {
+		scripts := filepath.Join(dir, "scripts", "setup")
+		if err := errors.Join(os.MkdirAll(filepath.Join(dir, ".git"), 0o755), os.MkdirAll(scripts, 0o755)); err != nil {
+			return false, err
+		}
+		return true, os.WriteFile(filepath.Join(scripts, "01-run.sh"), []byte("#!/bin/sh\necho said made-up-password\nexit 3\n"), 0o755)
+	}
+	f.applier.Reporter = NewCollectingReporter()
+	f.applier.PrewarmDeclaredPlugins = func(ctx context.Context, _ string, r *Reporter, _ bool) {
+		r.Warn("plugins: %v", childoutput.Error(ctx, childoutput.Child{
+			Step: childoutput.StepPlugins, Program: "claude", ExitStatus: 5, Output: "said made-up-password\n",
+		}, nil))
+	}
+	cfg := f.writeConfig(t, "\n[repos.app]\nurl = \"https://app:made-up-password@host.invalid/o/app.git\"\n")
+	if _, err := f.applier.CreateWith(childoutput.Apart(context.Background()), cfg, f.niwaDir, f.workspaceRoot, "posture-ws", CreateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	kept := f.applier.Reporter.Collected()
+	said := map[string]string{}
+	for _, failure := range kept.Failures {
+		said[failure.Step] = failure.Output()
+	}
+	for _, step := range []string{childoutput.StepSetup, childoutput.StepPlugins} {
+		if said[step] != "said ***\n" {
+			t.Errorf("%s: the output is %q, the warnings %q", step, said[step], kept.Warnings)
+		}
+	}
+}
+
 // Every other place where a create runs git keeps git's words out of a marked
 // run's message, and in an unmarked run's as always.
 func TestGitCalls_OutputApart(t *testing.T) {

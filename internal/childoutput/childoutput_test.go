@@ -247,7 +247,11 @@ func TestOutputHoldsNoCredential(t *testing.T) {
 			t.Errorf("handed, %s: %q", name, got)
 		}
 	}
-	for _, v := range credentialVars {
+	for _, v := range []string{
+		"GITHUB_TOKEN", "GH_TOKEN", "INFISICAL_TOKEN", "INFISICAL_UNIVERSAL_AUTH_ACCESS_TOKEN", "NIWA_INFISICAL_OPERATOR_TOKEN",
+		"ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN", "SOME_APIKEY", "SOME_SECRET", "SOME_PAT",
+		"SOME_PASSWORD", "SOME_PASSWD", "SOME_CREDENTIALS", "AWS_SOMETHING", "some_password",
+	} {
 		t.Run(v, func(t *testing.T) {
 			t.Setenv(v, "made-up-inherited")
 			child := Child{ExitStatus: 1, Output: "said made-up-inherited"}
@@ -258,6 +262,52 @@ func TestOutputHoldsNoCredential(t *testing.T) {
 				if got := output(For(ctx, Attached(child, "text"))); got != "said ***" {
 					t.Errorf("attached, %s: %q", name, got)
 				}
+			}
+		})
+	}
+}
+
+// A variable whose name doesn't look like a credential's stays in the output.
+func TestOutputKeepsOtherVariables(t *testing.T) {
+	t.Setenv("SOME_SETTING", "made-up-setting")
+	var f *Failure
+	if !errors.As(Error(Apart(context.Background()), Child{ExitStatus: 1, Output: "said made-up-setting"}, nil), &f) {
+		t.Fatal("no failure")
+	}
+	if f.Output() != "said made-up-setting" {
+		t.Errorf("the output is %q", f.Output())
+	}
+}
+
+// HideURL takes the user information out of the URL for a message, and the
+// output of a later child doesn't hold the password.
+func TestHideURL(t *testing.T) {
+	for name, c := range map[string]struct {
+		url, shown    string
+		printed, want string
+	}{
+		"a password":          {"https://app:made-up-pw@host/o/r.git", "https://host/o/r.git", "at https://app:made-up-pw@host/", "at https://app:***@host/"},
+		"with a port":         {"ssh://app:made-up-pw@host:22/r", "ssh://host:22/r", "pw made-up-pw", "pw ***"},
+		"escaped":             {"https://app:made%2Dup%21pw@host/r", "https://host/r", "made%2Dup%21pw or made-up!pw", "*** or ***"},
+		"holds an @":          {"https://app:one@made-up@host/r", "https://host/r", "at https://made-up@host/", "at https://***@host/"},
+		"holds a slash":       {"https://app:made/up-pw@host/r", "https://host/r", "pw made/up-pw", "pw ***"},
+		"a token alone":       {"https://made-up-token@host/r", "https://host/r", "as made-up-token", "as ***"},
+		"a user name alone":   {"ssh://deploy-user@host/r", "ssh://host/r", "as deploy-user", "as deploy-user"},
+		"no user information": {"https://host:8443/o/r@v1", "https://host:8443/o/r@v1", "at host", "at host"},
+		"a path":              {"/some/folder@x", "/some/folder@x", "at x", "at x"},
+		"git's short form":    {"git@host:o/r.git", "git@host:o/r.git", "at host", "at host"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			ctx, shown := HideURL(Apart(context.Background()), c.url)
+			if shown != c.shown {
+				t.Errorf("shown as %q, want %q", shown, c.shown)
+			}
+			var f *Failure
+			if !errors.As(Error(ctx, Child{ExitStatus: 1, Output: c.printed}, nil), &f) {
+				t.Fatal("no failure")
+			}
+			if f.Output() != c.want {
+				t.Errorf("the output is %q, want %q", f.Output(), c.want)
 			}
 		})
 	}

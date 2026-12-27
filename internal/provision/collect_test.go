@@ -8,6 +8,8 @@ import (
 	"testing"
 
 	"github.com/tsukumogami/niwa/internal/childoutput"
+	"github.com/tsukumogami/niwa/internal/config"
+	"github.com/tsukumogami/niwa/internal/githubclient"
 	"github.com/tsukumogami/niwa/internal/vault"
 	"github.com/tsukumogami/niwa/internal/vault/fake"
 	"github.com/tsukumogami/niwa/internal/workspace"
@@ -72,9 +74,10 @@ group = "g"
 	}
 }
 
-// A plugin install that fails in a collecting run is in the result, and its
-// output holds no secret the run resolved.
-func TestInstance_CollectScrubsPluginOutput(t *testing.T) {
+// pluginThatPrintsASecret writes a workspace whose create resolves a secret and
+// then runs a plugin install that prints it and fails. It returns the root.
+func pluginThatPrintsASecret(t *testing.T) string {
+	t.Helper()
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
@@ -115,6 +118,41 @@ TOKEN = "vault://TOKEN"
 	if err := os.WriteFile(filepath.Join(root, ".niwa", "workspace.toml"), []byte(config), 0o644); err != nil {
 		t.Fatal(err)
 	}
+	return root
+}
+
+// A marked create whose context has no redactor gives the plugin installs one
+// that knows what the create resolved.
+func TestCreateWith_ScrubsPluginOutput(t *testing.T) {
+	root := pluginThatPrintsASecret(t)
+	configDir := filepath.Join(root, ".niwa")
+	loaded, err := config.Load(filepath.Join(configDir, "workspace.toml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	gh, err := githubclient.New(GitHubToken)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reporter := workspace.NewCollectingReporter()
+	applier := newApplier(gh, reporter)
+	ConfigurePluginInstall(applier, false)
+	if _, err := applier.CreateWith(childoutput.Apart(t.Context()), loaded.Config, configDir, root, "w+1", workspace.CreateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	kept := reporter.Collected()
+	if len(kept.Failures) != 1 {
+		t.Fatalf("failures = %v, warnings = %q; want the plugin install", kept.Failures, kept.Warnings)
+	}
+	if out := kept.Failures[0].Output(); out != "planted-output ***\n" {
+		t.Errorf("the output is %q", out)
+	}
+}
+
+// A plugin install that fails in a collecting run is in the result, and its
+// output holds no secret the run resolved.
+func TestInstance_CollectScrubsPluginOutput(t *testing.T) {
+	root := pluginThatPrintsASecret(t)
 	res, err := Instance(t.Context(), Options{
 		WorkspaceRoot: root, Dir: root, TakeLock: true, Collect: true,
 		InstanceName: func(name string) (string, bool, error) { return name + "+1", false, nil },

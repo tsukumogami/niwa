@@ -109,8 +109,8 @@ type Result struct {
 func Instance(ctx context.Context, opts Options) (res Result, failed error) {
 	reporter := workspace.NewReporter(opts.Output)
 	if opts.Collect {
-		// The plugin installs run outside the pipeline, which registers the
-		// secrets it resolves with the redactor it finds here.
+		// The GitHub token is registered with this redactor before the create
+		// starts, and the create uses the redactor it finds.
 		ctx = secret.WithRedactor(childoutput.Apart(ctx), secret.NewRedactor())
 		reporter = workspace.NewCollectingReporter()
 		opts.Output = reporter.Writer()
@@ -185,11 +185,6 @@ func Instance(ctx context.Context, opts Options) (res Result, failed error) {
 	applier.ClaimedInstance = claimed
 
 	ConfigurePluginInstall(applier, false)
-	if opts.Collect {
-		applier.PrewarmDeclaredPlugins = func(instanceRoot string, r *workspace.Reporter, skip bool) {
-			PrewarmDeclaredPluginsWith(ctx, instanceRoot, r, skip)
-		}
-	}
 	// cloneWorkers comes from `niwa dispatch --parallel`; the hook, watch, and
 	// reap callers pass 0 (auto). It wins over clone_workers when > 0.
 	applier.CloneWorkers = opts.CloneWorkers
