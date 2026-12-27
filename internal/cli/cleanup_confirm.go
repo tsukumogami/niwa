@@ -12,7 +12,6 @@ import (
 
 	"github.com/tsukumogami/niwa/internal/attribution"
 	"github.com/tsukumogami/niwa/internal/clidoc"
-	"github.com/tsukumogami/niwa/internal/release"
 	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/sessionlist"
@@ -90,58 +89,104 @@ type cleanupConfirm struct {
 
 // cleanupSeen is what the checks before the code read of the instance and the
 // session's job directory. Under --discard-unpushed the prompt lists it, and
-// the checks after the code let nothing else go.
+// nothing else goes.
 type cleanupSeen struct {
 	// judgment is set only when the instance was on disk.
 	judgment handJudgment
 	onDisk   bool
-	waived   []release.Waived
+	files    removal.FilePrint
+	waived   []waivedItem
 }
 
 // cleanupUnseenWayOut is the way out of a cleanup under --discard-unpushed
-// whose instance changed while the code was typed.
-const cleanupUnseenWayOut = "it changed while the code was typed, after the terminal had shown what would be deleted; the same command run again shows this too and asks for a new code"
+// whose instance changed after the prompt.
+const cleanupUnseenWayOut = "it changed after the terminal had shown what would be deleted; the same command run again shows this too and asks for a new code"
 
-// refuseUnseen is the refusal of what changed in the instance at dir or in the
-// session's job directory since s, or nil. waived is what the checks after the
-// code found.
-//
-// The second look compares the instance itself, down to the content of a file
-// that was changed already. It leaves out the job directory and a repository
-// the first checks couldn't read, so the two rounds' findings are compared
-// too.
-func (s *cleanupSeen) refuseUnseen(ctx context.Context, dir string, waived []release.Waived) *handRefusal {
-	if s.onDisk {
-		late := lateRefusal(dir, s.judgment.lookAgain(ctx))
-		if !late.empty() {
-			return late.withWayOut("nothing was removed", cleanupUnseenWayOut)
+// cleanupUnlistedWayOut is the way out of a cleanup under --discard-unpushed
+// and --confirm with a check that couldn't run.
+const cleanupUnlistedWayOut = "so it can't list all the work that would go, and no code is asked for; a person pushes that work, or copies it elsewhere and deletes it here, or makes it readable, then " + cleanupRunAgain
+
+// unlistedWayOut is cleanupUnlistedWayOut with what couldn't be checked and
+// why before it, since a program may show a person only the detail.
+func unlistedWayOut(failed []clidoc.FailedCheck) string {
+	var parts []string
+	for i, c := range failed {
+		if i == maxUnlistedNamed {
+			parts = append(parts, fmt.Sprintf("%d more", len(failed)-i))
+			break
 		}
+		parts = append(parts, c.Attempted+" ("+c.Reason+")")
 	}
+	return "niwa couldn't " + strings.Join(parts, "; ") + "; " + cleanupUnlistedWayOut
+}
+
+// maxUnlistedNamed bounds the checks unlistedWayOut names.
+const maxUnlistedNamed = 5
+
+// unlisted is the refusal of the items the checks after the code would let go
+// and the prompt didn't list, or nil. An item can be new with no file changed:
+// a commit whose branch went from the remote, say.
+func (s *cleanupSeen) unlisted(dir string, items []waivedItem) *handRefusal {
 	var checks []removal.Check
-	for _, w := range waived {
-		if !slices.ContainsFunc(s.waived, func(o release.Waived) bool { return reflect.DeepEqual(o, w) }) {
-			checks = append(checks, removal.Check{Name: removal.CheckName(w.Check), Class: removal.KeepHeld, Evidence: w.Evidence, Paths: w.Paths})
+	for _, it := range items {
+		if !slices.ContainsFunc(s.waived, func(o waivedItem) bool { return reflect.DeepEqual(o, it) }) {
+			checks = append(checks, removal.Check{Name: removal.CheckName(it.Check), Class: removal.KeepHeld, Evidence: it.Evidence, Paths: it.Paths})
 		}
 	}
+	return refuseUnseen(dir, checks)
+}
+
+// refuseUnseen is the refusal of checks, or nil for none.
+func refuseUnseen(dir string, checks []removal.Check) *handRefusal {
 	if len(checks) == 0 {
 		return nil
 	}
 	return newHandRefusal(filepath.Base(dir), workspace.InstanceScan{}, removal.Verdict{Checks: checks}).withWayOut("nothing was removed", cleanupUnseenWayOut)
 }
 
-// lines is the work --discard-unpushed lets go, for the prompt.
+// unseen is the refusal of what changed in the instance at dir or in jobDirs
+// since s, or nil. It runs as the last thing before the first deletion.
+// onDisk says whether the instance is there now.
+func (s *cleanupSeen) unseen(ctx context.Context, dir string, onDisk bool, jobDirs []string) *handRefusal {
+	var checks []removal.Check
+	if onDisk && s.onDisk {
+		checks = s.judgment.lookAgain(ctx).Checks()
+	}
+	files, err := removal.ReadFilePrint(ctx, onDiskDir(dir, onDisk), jobDirs)
+	if err != nil {
+		checks = append(checks, removal.Check{Name: removal.CheckOutside, Class: removal.KeepCouldNotCheck, Evidence: "the files couldn't be read again: " + err.Error()})
+	} else if changed := files.NewSince(s.files); len(changed) > 0 {
+		for i, p := range changed {
+			if rel, err := filepath.Rel(dir, p); err == nil && filepath.IsLocal(rel) {
+				changed[i] = rel
+			}
+		}
+		checks = append(checks, removal.Check{Name: removal.CheckOutside, Class: removal.KeepHeld, Paths: changed, Evidence: "changed after the terminal had shown it: " + removal.NameSome(changed)})
+	}
+	return refuseUnseen(dir, checks)
+}
+
+// onDiskDir is dir, or "" when the instance isn't there.
+func onDiskDir(dir string, onDisk bool) string {
+	if !onDisk {
+		return ""
+	}
+	return dir
+}
+
+// lines is the work --discard-unpushed lets go, for the prompt: all of it,
+// with every file of each item, since its evidence only names some.
 func (s *cleanupSeen) lines() string {
 	if s == nil || len(s.waived) == 0 {
 		return ""
 	}
 	var b strings.Builder
 	fmt.Fprintf(&b, "With --%s this goes too, and can't be brought back:\n", cleanupDiscardUnpushedFlag)
-	for i, w := range s.waived {
-		if i == maxRefusalItems {
-			fmt.Fprintf(&b, "  ... and %d more\n", len(s.waived)-i)
-			break
-		}
+	for _, w := range s.waived {
 		fmt.Fprintf(&b, "  %s\n", removalpass.KeptCheckLine(removal.Check{Name: removal.CheckName(w.Check), Evidence: w.Evidence}))
+		for _, f := range w.files {
+			fmt.Fprintf(&b, "    %s\n", removal.ScrubEvidence(f, 4096))
+		}
 	}
 	return b.String()
 }

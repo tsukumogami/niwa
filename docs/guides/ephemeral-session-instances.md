@@ -2031,11 +2031,18 @@ refused. Only cleanup makes these checks; `niwa reap`, `niwa retire` and `niwa
 destroy` don't.
 
 `--discard-unpushed` doesn't waive the stops. Given together with `--confirm`, the
-terminal lists the unpushed work that goes too before it asks for the code. Work
-that arrives or changes while the code is typed keeps the session, and the same
-command run again lists it with the rest. What is compared in the session's job
-directory is the list of findings, so a file already listed there that only gets
-new content isn't noticed.
+terminal lists all the work that goes too, file by file, before it asks for the
+code, and no work that isn't on the list goes. When niwa can't make the list whole,
+because git can't read a repository, a folder can't be read or a commit can't be
+compared with a remote, it asks for no code and removes nothing. The message names
+the repository and the reason: it has no remote, the remote can't be reached, or
+the remote isn't on GitHub, so niwa can't ask whether a pushed branch was merged.
+Push the work, or copy it elsewhere and delete it here, then run the command again.
+Without `--confirm`, `--discard-unpushed` still waives such a check. Work that arrives
+or changes after the list was shown keeps the session: a commit, a new file, new
+content in a listed file, in the instance or in the session's job directory. niwa
+compares after the code and once more right before its first deletion. The same
+command run again lists what is new with the rest.
 
 The setting is read from the workspace configuration only, not from an overlay.
 Without it nothing changes, and niwa runs no koto for a cleanup. A configuration
@@ -2093,7 +2100,10 @@ moves each clone and folder into `.niwa/removing/`.
 After either flag has waived something, the look misses a little more, since it
 compares what it finds by name. It doesn't notice a waived file whose content
 changed, a new file in a folder that was waived whole, or a change in a
-repository that couldn't be read and was waived for that.
+repository that couldn't be read and was waived for that. `niwa cleanup --confirm
+--discard-unpushed` is stricter in a workspace that sets `confirm_session`: it
+notices the first two and never waives the third ([Confirming the session before a
+cleanup](#confirming-the-session-before-a-cleanup)).
 
 ### How paths are matched
 

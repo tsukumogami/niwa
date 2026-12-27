@@ -1,10 +1,12 @@
 package cli
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -64,6 +66,17 @@ func (f *confirmCleanupFixture) config(t *testing.T, body string) {
 	writeTestFile(t, path, string(data)+"\n"+body)
 }
 
+// dropSetting takes confirm_session out of the configuration.
+func (f *confirmCleanupFixture) dropSetting(t *testing.T) {
+	t.Helper()
+	path := sessionlist.WorkspaceConfigPath(f.root)
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeTestFile(t, path, strings.Replace(string(data), `confirm_session = "koto"`, `job_scratch = "disposable"`, 1))
+}
+
 // answer makes koto a script that logs its call and then runs body.
 func (f *confirmCleanupFixture) answer(t *testing.T, body string) {
 	t.Helper()
@@ -107,12 +120,7 @@ func wayOutOfAlpha() string { return fmt.Sprintf(confirmWayOut, tgtAlpha.handle)
 // with two ids is removed.
 func TestCleanupConfirm_OffNeverAsksKoto(t *testing.T) {
 	f := newConfirmCleanup(t)
-	path := sessionlist.WorkspaceConfigPath(f.root)
-	data, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	writeTestFile(t, path, strings.Replace(string(data), `confirm_session = "koto"`, `job_scratch = "disposable"`, 1))
+	f.dropSetting(t)
 	f.answer(t, "exit 4")
 	f.job(t, tgtAlpha.sessionID, f.continuedJob(tgtAlpha, cleanupRunningSID, stopJobStopped))
 
@@ -452,60 +460,339 @@ func TestCleanupConfirm_TheJobRecordGoesWhileTheCodeIsTyped(t *testing.T) {
 	}
 }
 
-// Under --discard-unpushed the prompt lists the work that goes too, and the
-// code lets only that go.
-func TestCleanupConfirm_DiscardsOnlyWhatThePromptListed(t *testing.T) {
-	flags := []string{"--confirm", "--discard-unpushed"}
-	type places struct{ clone, worktree, inst, jobDir string }
-	setup := func(t *testing.T) (*confirmCleanupFixture, places) {
-		f := newConfirmCleanup(t)
-		f.answer(t, "exit 4")
-		p := places{clone: cleanupCloneInto(t, f.inst), inst: f.inst, jobDir: f.jobDir()}
-		p.worktree = filepath.Join(f.inst, "linked")
-		passGit(t, p.clone, "worktree", "add", "-q", "-b", "side", p.worktree)
-		for _, dir := range []string{p.clone, p.worktree, p.inst} {
-			writeTestFile(t, filepath.Join(dir, "seen.txt"), "seen\n")
-		}
-		passGit(t, p.jobDir, "init", "-q", filepath.Join(p.jobDir, "scratch"))
-		writeTestFile(t, filepath.Join(p.jobDir, "scratch", "seen.txt"), "seen\n")
-		return f, p
+// readingTerminal is a terminal where happen runs once, when the code is
+// about to be typed: the prompt, code included, is on the screen by then.
+type readingTerminal struct {
+	*fakeTerminal
+	happen func(shown string)
+}
+
+func (r *readingTerminal) Read(p []byte) (int, error) {
+	if r.happen != nil {
+		happen := r.happen
+		r.happen = nil
+		happen(r.shown.String())
 	}
+	return r.fakeTerminal.Read(p)
+}
+
+// whileTyping makes happen run between the prompt and the code. The returned
+// function reports whether it ran.
+func whileTyping(t *testing.T, happen func()) (ran func() bool) {
+	t.Helper()
+	did := false
+	openTerminalFunc = func() (io.ReadWriteCloser, error) {
+		return &readingTerminal{&fakeTerminal{in: strings.NewReader("abcd2345\n")}, func(shown string) {
+			did = true
+			if !strings.Contains(shown, "seen.txt") || !strings.Contains(shown, "type abcd2345") {
+				t.Errorf("the list wasn't on the screen yet:\n%s", shown)
+			}
+			happen()
+		}}, nil
+	}
+	return func() bool { return did }
+}
+
+// discardPlaces are the places of a confirmed cleanup with work in each.
+type discardPlaces struct{ clone, worktree, inst, jobDir, scratch, remote string }
+
+// newDiscardCleanup is a cleanup koto has no record of, with a listed
+// seen.txt in a clone, in a linked worktree, beside the repositories, in a
+// loose folder and in a repository of the job directory, and with a commit
+// that isn't listed since the remote's main has it. The linked worktree has
+// a commit that is listed.
+func newDiscardCleanup(t *testing.T) (*confirmCleanupFixture, discardPlaces) {
+	t.Helper()
+	f := newConfirmCleanup(t)
+	f.answer(t, "exit 4")
+	p := discardPlaces{clone: cleanupCloneInto(t, f.inst), inst: f.inst, jobDir: f.jobDir()}
+	p.worktree, p.scratch = filepath.Join(f.inst, "linked"), filepath.Join(p.jobDir, "scratch")
+	p.remote = strings.TrimPrefix(gitSays(t, p.clone, "remote", "get-url", "origin"), "file://")
+	writeTestFile(t, filepath.Join(p.clone, "pushed.txt"), "pushed\n")
+	passGit(t, p.clone, "add", "pushed.txt")
+	passGit(t, p.clone, "commit", "-q", "-m", "on the remote")
+	passGit(t, p.clone, "push", "-q", "origin", "main")
+	passGit(t, p.clone, "worktree", "add", "-q", "-b", "side", p.worktree)
+	writeTestFile(t, filepath.Join(p.worktree, "side.txt"), "side\n")
+	passGit(t, p.worktree, "add", "side.txt")
+	passGit(t, p.worktree, "commit", "-q", "-m", "only here")
+	passGit(t, p.jobDir, "clone", "-q", "file://"+p.remote, p.scratch)
+	for _, dir := range []string{p.clone, p.worktree, p.inst, filepath.Join(p.inst, "loose"), p.scratch} {
+		writeTestFile(t, filepath.Join(dir, "seen.txt"), "seen\n")
+	}
+	return f, p
+}
+
+// gitSays is what git prints for args in dir.
+func gitSays(t *testing.T, dir string, args ...string) string {
+	t.Helper()
+	cmd := exec.Command("git", args...)
+	cmd.Dir = dir
+	out, err := cmd.Output()
+	if err != nil {
+		t.Fatalf("git %v in %s: %v", args, dir, err)
+	}
+	return strings.TrimSpace(string(out))
+}
+
+var confirmDiscardFlags = []string{"--confirm", "--discard-unpushed"}
+
+// lateWork is work a session might still do, one thing each. Every function
+// does it and returns the check that it is still there.
+var lateWork = map[string]func(t *testing.T, p discardPlaces) func(t *testing.T){
+	"a new commit":           func(t *testing.T, p discardPlaces) func(*testing.T) { return lateCommit(t, p.clone) },
+	"a new uncommitted file": func(t *testing.T, p discardPlaces) func(*testing.T) { return lateFile(t, p.clone, "late.txt") },
+	"a listed file changed":  func(t *testing.T, p discardPlaces) func(*testing.T) { return lateFile(t, p.clone, "seen.txt") },
+	"a commit in a worktree": func(t *testing.T, p discardPlaces) func(*testing.T) { return lateCommit(t, p.worktree) },
+	// The count of commits stays the same.
+	"a listed commit replaced": func(t *testing.T, p discardPlaces) func(*testing.T) {
+		return lateCommit(t, p.worktree, "--amend")
+	},
+	"a file in a worktree":         func(t *testing.T, p discardPlaces) func(*testing.T) { return lateFile(t, p.worktree, "late.txt") },
+	"a worktree's file changed":    func(t *testing.T, p discardPlaces) func(*testing.T) { return lateFile(t, p.worktree, "seen.txt") },
+	"a file beside the repository": func(t *testing.T, p discardPlaces) func(*testing.T) { return lateFile(t, p.inst, "late.txt") },
+	"a loose file changed":         func(t *testing.T, p discardPlaces) func(*testing.T) { return lateFile(t, p.inst, "seen.txt") },
+	"a file in a listed folder":    func(t *testing.T, p discardPlaces) func(*testing.T) { return lateFile(t, p.inst, "loose/late.txt") },
+	"a commit in the job files":    func(t *testing.T, p discardPlaces) func(*testing.T) { return lateCommit(t, p.scratch) },
+	"a job file changed":           func(t *testing.T, p discardPlaces) func(*testing.T) { return lateFile(t, p.scratch, "seen.txt") },
+	"a repository in the job files": func(t *testing.T, p discardPlaces) func(*testing.T) {
+		passGit(t, p.jobDir, "init", "-q", filepath.Join(p.jobDir, "late"))
+		return lateFile(t, p.jobDir, "late/late.txt")
+	},
+}
+
+func lateFile(t *testing.T, dir, name string) func(*testing.T) {
+	const text = "written after the list was shown\n"
+	path := filepath.Join(dir, name)
+	writeTestFile(t, path, text)
+	return func(t *testing.T) {
+		if got, err := os.ReadFile(path); err != nil || string(got) != text {
+			t.Errorf("the late file reads %q, %v", got, err)
+		}
+	}
+}
+
+func lateCommit(t *testing.T, dir string, more ...string) func(*testing.T) {
+	passGit(t, dir, append([]string{"commit", "-q", "--allow-empty", "-m", "late"}, more...)...)
+	head := gitSays(t, dir, "rev-parse", "HEAD")
+	return func(t *testing.T) {
+		if got := gitSays(t, dir, "rev-parse", "HEAD"); got != head {
+			t.Errorf("HEAD is %s; want the late commit %s", got, head)
+		}
+	}
+}
+
+// Under --discard-unpushed the prompt lists the work that goes too, and the
+// code lets only that go: each thing that happens between the list and the
+// code keeps the session by itself, and nothing is deleted.
+func TestCleanupConfirm_DiscardsOnlyWhatThePromptListed(t *testing.T) {
 	t.Run("nothing changed", func(t *testing.T) {
-		f, _ := setup(t)
+		f, _ := newDiscardCleanup(t)
 		tty := withTerminal("abcd2345\n")
-		f.removed(t, flags...)
+		f.removed(t, confirmDiscardFlags...)
 		if got := tty.shown.String(); !strings.Contains(got, "can't be brought back") || !strings.Contains(got, "seen.txt") {
 			t.Errorf("the prompt doesn't list the work:\n%s", got)
 		}
 	})
-	for name, happen := range map[string]func(t *testing.T, p places) string{
-		"a file in a repository":       func(_ *testing.T, p places) string { return filepath.Join(p.clone, "late.txt") },
-		"a listed file changed":        func(_ *testing.T, p places) string { return filepath.Join(p.clone, "seen.txt") },
-		"a file in a linked worktree":  func(_ *testing.T, p places) string { return filepath.Join(p.worktree, "late.txt") },
-		"a worktree's file changed":    func(_ *testing.T, p places) string { return filepath.Join(p.worktree, "seen.txt") },
-		"a file beside the repository": func(_ *testing.T, p places) string { return filepath.Join(p.inst, "late.txt") },
-		"a repository in the job files": func(t *testing.T, p places) string {
-			passGit(t, p.jobDir, "init", "-q", filepath.Join(p.jobDir, "late"))
-			return filepath.Join(p.jobDir, "late", "late.txt")
-		},
-	} {
+	for name, happen := range lateWork {
 		t.Run(name, func(t *testing.T) {
-			f, p := setup(t)
-			var late string
-			openTerminalFunc = func() (io.ReadWriteCloser, error) {
-				late = happen(t, p)
-				writeTestFile(t, late, "written while the code was typed\n")
-				return &fakeTerminal{in: strings.NewReader("abcd2345\n")}, nil
+			f, p := newDiscardCleanup(t)
+			var kept func(*testing.T)
+			ran := whileTyping(t, func() { kept = happen(t, p) })
+			detail := f.refused(t, "unpushed-work", confirmDiscardFlags...)
+			if !ran() {
+				t.Fatal("no code was asked for")
 			}
-			if detail := f.refused(t, "unpushed-work", flags...); !strings.Contains(detail, cleanupUnseenWayOut) {
+			if !strings.Contains(detail, cleanupUnseenWayOut) {
 				t.Errorf("detail doesn't say what happened: %s", detail)
 			}
-			if got, err := os.ReadFile(late); err != nil || string(got) != "written while the code was typed\n" {
-				t.Errorf("the late work reads %q, %v", got, err)
-			}
+			kept(t)
 			withTerminal("abcd2345\n")
-			f.removed(t, flags...)
+			f.removed(t, confirmDiscardFlags...)
 		})
+	}
+	// Nothing changes on this computer, but a commit is now only here.
+	t.Run("a commit gone from the remote", func(t *testing.T) {
+		f, p := newDiscardCleanup(t)
+		whileTyping(t, func() { passGit(t, p.remote, "update-ref", "refs/heads/main", "main~1") })
+		if detail := f.refused(t, "unpushed-work", confirmDiscardFlags...); !strings.Contains(detail, cleanupUnseenWayOut) {
+			t.Errorf("detail doesn't say what happened: %s", detail)
+		}
+	})
+}
+
+// The last comparison comes after every check, right before the first
+// deletion: work that arrives once the checks after the code are done keeps
+// the session too.
+func TestCleanupConfirm_LooksOnceMoreRightBeforeTheDeletion(t *testing.T) {
+	for name, happen := range lateWork {
+		t.Run(name, func(t *testing.T) {
+			f, p := newDiscardCleanup(t)
+			withTerminal("abcd2345\n")
+			var kept func(*testing.T)
+			ran := atTheFlip(t, func() { kept = happen(t, p) })
+			word := "unpushed-work"
+			if name == "a file in a worktree" {
+				// The worktrees' own recheck comes first and has its own word.
+				word = "state-unknown"
+			}
+			f.refused(t, word, confirmDiscardFlags...)
+			if !ran() {
+				t.Fatal("the removal never reached its flip")
+			}
+			kept(t)
+		})
+	}
+}
+
+// With the instance gone only the job directory is left to lose.
+func TestCleanupConfirm_ComparesTheJobFilesAlone(t *testing.T) {
+	f, p := newDiscardCleanup(t)
+	if err := os.RemoveAll(f.inst); err != nil {
+		t.Fatal(err)
+	}
+	var kept func(*testing.T)
+	whileTyping(t, func() { kept = lateFile(t, p.scratch, "seen.txt") })
+	out, _, err := f.run(t, append([]string{"--json"}, append(confirmDiscardFlags, tgtAlpha.handle)...)...)
+	if _, doc := assertCleanupRefused(t, out, err, tgtAlpha.handle, "unpushed-work"); !strings.Contains(doc.Detail, cleanupUnseenWayOut) {
+		t.Errorf("detail = %s", doc.Detail)
+	}
+	kept(t)
+	withTerminal("abcd2345\n")
+	f.removed(t, confirmDiscardFlags...)
+}
+
+// A list that can't be made whole is never put to a person: nothing is
+// deleted and no code is asked for.
+func TestCleanupConfirm_AListThatIsNotWholeStops(t *testing.T) {
+	for name, spoil := range spoiledLists {
+		t.Run(name, func(t *testing.T) {
+			f, p := newDiscardCleanup(t)
+			says := spoil(t, p)
+			openTerminalFunc = func() (io.ReadWriteCloser, error) {
+				t.Error("a code was asked for")
+				return nil, errors.New("no terminal in this test")
+			}
+			out, _, err := f.run(t, append([]string{"--json"}, append(confirmDiscardFlags, tgtAlpha.handle)...)...)
+			if err == nil {
+				t.Fatalf("cleanup went through: %s", out)
+			}
+			// The detail alone says what it is, why, and what helps.
+			for _, want := range append(says, "it can't list", "a person pushes that work") {
+				if !strings.Contains(refusalDetail(t, out), want) {
+					t.Errorf("detail lacks %q: %s", want, refusalDetail(t, out))
+				}
+			}
+			assertUnitKept(t, f.cleanupFixture, tgtAlpha)
+		})
+	}
+}
+
+// Without --confirm the flag lets the same things go as it does in a
+// workspace without the setting.
+func TestCleanupConfirm_DiscardAloneIsAsBefore(t *testing.T) {
+	for _, setting := range []bool{false, true} {
+		for name, spoil := range spoiledLists {
+			if strings.HasPrefix(name, "a folder") || strings.Contains(name, " folder ") {
+				// The removal itself fails on those.
+				continue
+			}
+			t.Run(fmt.Sprintf("%s, setting %v", name, setting), func(t *testing.T) {
+				f, p := newDiscardCleanup(t)
+				f.answer(t, "printf '%s' '"+kotoAnchorWithRun+"'")
+				if !setting {
+					f.dropSetting(t)
+				}
+				spoil(t, p)
+				f.removed(t, "--discard-unpushed")
+			})
+		}
+	}
+}
+
+func refusalDetail(t *testing.T, out string) string {
+	t.Helper()
+	var doc clidoc.Refusal
+	if err := json.Unmarshal([]byte(out), &doc); err != nil {
+		t.Fatalf("no refusal document: %v\n%s", err, out)
+	}
+	return doc.Detail
+}
+
+// spoiledLists each make something uncheckable and return what the refusal
+// has to say about it.
+var spoiledLists = map[string]func(t *testing.T, p discardPlaces) []string{
+	"a repository git can't read": func(t *testing.T, p discardPlaces) []string {
+		writeTestFile(t, filepath.Join(p.clone, ".git", "HEAD"), "no such thing\n")
+		return []string{"app"}
+	},
+	"a job repository git can't read": func(t *testing.T, p discardPlaces) []string {
+		writeTestFile(t, filepath.Join(p.scratch, ".git", "HEAD"), "no such thing\n")
+		return []string{"job:scratch"}
+	},
+	"a remote that can't be reached": func(t *testing.T, p discardPlaces) []string {
+		if err := os.RemoveAll(p.remote); err != nil {
+			t.Fatal(err)
+		}
+		return []string{"app", "unreachable"}
+	},
+	"a pushed branch on another host": func(t *testing.T, p discardPlaces) []string {
+		passGit(t, p.worktree, "push", "-q", "-u", "origin", "side")
+		return []string{"compare branch side in app", "isn't a GitHub remote"}
+	},
+	// Its commits can't be compared with anything.
+	"a commit in a repository with no remote": func(t *testing.T, p discardPlaces) []string {
+		passGit(t, p.scratch, "remote", "remove", "origin")
+		lateCommit(t, p.scratch)
+		return []string{"job:scratch", "no clone URL"}
+	},
+	"a folder that can't be read": func(t *testing.T, p discardPlaces) []string {
+		closeFolder(t, filepath.Join(p.inst, "loose", "closed"))
+		return []string{"closed"}
+	},
+	"a job folder that can't be read": func(t *testing.T, p discardPlaces) []string {
+		closeFolder(t, filepath.Join(p.jobDir, "tmp", "closed"))
+		return []string{"closed"}
+	},
+	"an ignored folder that can't be read": func(t *testing.T, p discardPlaces) []string {
+		writeTestFile(t, filepath.Join(p.clone, ".git", "info", "exclude"), "closed/\n")
+		closeFolder(t, filepath.Join(p.clone, "closed"))
+		return []string{"closed"}
+	},
+}
+
+// closeFolder makes a folder at dir that nobody can read.
+func closeFolder(t *testing.T, dir string) {
+	t.Helper()
+	if os.Getuid() == 0 {
+		t.Skip("root reads every folder")
+	}
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(dir, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(dir, 0o755) })
+}
+
+// The prompt names every file, however many there are.
+func TestCleanupConfirm_ThePromptNamesEveryFile(t *testing.T) {
+	f, p := newDiscardCleanup(t)
+	var want []string
+	for i := range 30 {
+		for _, dir := range []string{p.clone, p.inst, p.scratch} {
+			name := fmt.Sprintf("%s-%02d.txt", filepath.Base(dir), i)
+			writeTestFile(t, filepath.Join(dir, name), "x\n")
+			want = append(want, name)
+		}
+	}
+	tty := withTerminal("abcd2345\n")
+	f.removed(t, confirmDiscardFlags...)
+	for _, name := range want {
+		if !strings.Contains(tty.shown.String(), name) {
+			t.Errorf("the prompt doesn't name %s", name)
+		}
 	}
 }
 

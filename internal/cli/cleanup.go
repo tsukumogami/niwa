@@ -954,6 +954,8 @@ func cleanupInstance(ctx context.Context, cc *removalpass.ClaudeCalls, c session
 		released     []clidoc.Released
 		releasedRels []release.Release
 		waived       []release.Waived
+		waivedItems  []waivedItem
+		files        removal.FilePrint
 		letGo        []release.LetGo
 		created      time.Time
 		jobs         []removalpass.DoomedJobDir
@@ -1044,6 +1046,34 @@ func cleanupInstance(ctx context.Context, cc *removalpass.ClaudeCalls, c session
 		}
 	}
 
+	// With --discard-unpushed, a person confirms a list of what goes, so the
+	// list has to be whole: a check that couldn't run refuses instead of being
+	// waived. The files are read before the judgment, so one that changes
+	// while it runs is noticed later.
+	listsWork := p.discard && p.confirm.given && gate.ConfirmsSession()
+	var jobDirs []string
+	for _, j := range jobs {
+		jobDirs = append(jobDirs, j.Dir)
+	}
+	if listsWork && p.confirm.seen == nil {
+		var err error
+		if files, err = removal.ReadFilePrint(ctx, onDiskDir(dir, p.onDisk), jobDirs); err != nil {
+			b.refuse(retaskStateUnknown, "the files of instance %s couldn't all be read: %s; nothing was removed; %s", c.InstanceName, removal.ScrubEvidence(err.Error(), 400), cleanupUnlistedWayOut)
+		}
+	}
+	waive := func(refusal *handRefusal) {
+		if failed := refusal.failedChecks(); listsWork && len(failed) > 0 {
+			b.add(&handRefusalError{refusal: refusal.withWayOut("nothing was removed", unlistedWayOut(failed)), tty: IsStdinTTY()})
+			return
+		}
+		waivedItems, waived = refusal.waivedItems(), refusal.waived()
+		if seen := p.confirm.seen; listsWork && seen != nil {
+			if refusal := seen.unlisted(dir, waivedItems); refusal != nil {
+				b.add(&handRefusalError{refusal: refusal, tty: IsStdinTTY()})
+			}
+		}
+	}
+
 	// judge is the unpushed-work scan and the removal rule's judgment of the
 	// instance. It stops at a scan that can't finish, since what comes after
 	// reads what the scan found.
@@ -1101,7 +1131,7 @@ func cleanupInstance(ctx context.Context, cc *removalpass.ClaudeCalls, c session
 				b.add(&handRefusalError{refusal: refusal, tty: IsStdinTTY()})
 				return
 			}
-			waived = refusal.waived()
+			waive(refusal)
 		}
 	}
 
@@ -1127,7 +1157,7 @@ func cleanupInstance(ctx context.Context, cc *removalpass.ClaudeCalls, c session
 			withWayOut("nothing was removed", cleanupWayOut(target))
 		if !refusal.empty() {
 			if p.discard {
-				waived = refusal.waived()
+				waive(refusal)
 			} else {
 				b.add(&handRefusalError{refusal: refusal, tty: IsStdinTTY()})
 			}
@@ -1135,14 +1165,6 @@ func cleanupInstance(ctx context.Context, cc *removalpass.ClaudeCalls, c session
 	}
 	jobLosses := waivedLosses(jobWaived(waived))
 	losses = append(losses, jobLosses...)
-
-	// After the code, --discard-unpushed lets go only the work the person was
-	// shown before it.
-	if seen := p.confirm.seen; p.discard && seen != nil && !b.blocked() {
-		if refusal := seen.refuseUnseen(ctx, dir, waived); refusal != nil {
-			b.add(&handRefusalError{refusal: refusal, tty: IsStdinTTY()})
-		}
-	}
 
 	if vetErr != nil {
 		// A vet that couldn't finish is state-unknown; one that found
@@ -1166,7 +1188,7 @@ func cleanupInstance(ctx context.Context, cc *removalpass.ClaudeCalls, c session
 		if err := judgeStops(ctx, c, p, nothingLeft, b); err != nil {
 			var need *cleanupNeedsCode
 			if errors.As(err, &need) {
-				need.seen = &cleanupSeen{judgment: judgment, onDisk: p.onDisk, waived: waived}
+				need.seen = &cleanupSeen{judgment: judgment, onDisk: p.onDisk, files: files, waived: waivedItems}
 			}
 			return cleanupResult{}, err
 		}
@@ -1175,11 +1197,24 @@ func cleanupInstance(ctx context.Context, cc *removalpass.ClaudeCalls, c session
 		return cleanupResult{}, err
 	}
 
+	// refuseUnseen is, after a code, the comparison with what the terminal
+	// showed.
+	refuseUnseen := func() {
+		if seen := p.confirm.seen; listsWork && seen != nil {
+			if refusal := seen.unseen(ctx, dir, p.onDisk, jobDirs); refusal != nil {
+				b.add(&handRefusalError{refusal: refusal, tty: IsStdinTTY()})
+			}
+		}
+	}
+
 	// lookAgain is the second look at the instance. What arrived since the
 	// judgment refuses, also under --discard-unpushed: whoever gave the flag
 	// hadn't seen it. The refusal names only that, and the same command run
 	// again judges it with the rest and discards it.
 	lookAgain := func() {
+		if refuseUnseen(); b.blocked() {
+			return
+		}
 		late := judgment.lookAgain(ctx)
 		wayOut := cleanupWayOut(target)
 		if p.discard {
@@ -1224,6 +1259,8 @@ func cleanupInstance(ctx context.Context, cc *removalpass.ClaudeCalls, c session
 			}
 			return cleanupResult{}, err
 		}
+	} else if refuseUnseen(); b.blocked() {
+		return cleanupResult{}, b.refusal()
 	}
 
 	// The three records the removal acts on, each starting from what the
