@@ -149,8 +149,8 @@ func TestVetJobDirNestedDirectoryOfAnotherGroupRefuses(t *testing.T) {
 	}
 }
 
-// A group the vet can't read the answer for is a check that couldn't run,
-// with run-again as the way out and no chmod.
+// An error with no cause that lasts is a check that couldn't run, with
+// run-again as the way out and no chmod.
 func TestVetJobDirUnreadableGroupIsCouldNotCheck(t *testing.T) {
 	f := newVetFixture(t)
 	f.openChain(t)
@@ -169,8 +169,8 @@ func TestVetJobDirUnreadableGroupIsCouldNotCheck(t *testing.T) {
 }
 
 // A directory on the way that grants its group search is closed only for a
-// private group. When the group files can't be read, the vet can't say it
-// isn't closed, so a write bit below it is could-not-check, not held.
+// private group. When the group rule fails, the vet can't say it isn't
+// closed, so a write bit below it is could-not-check, not held.
 func TestVetJobDirUnreadableGroupOnTheWayIsCouldNotCheck(t *testing.T) {
 	f := newVetFixture(t)
 	chmodAll(t, 0o710, filepath.Join(f.home, ".claude"))
@@ -426,6 +426,7 @@ func TestVetGroupUnknownFitsTheKeptLine(t *testing.T) {
 		"/etc/userdb has entries that can add members",
 		"the user service io.systemd.Home can add members",
 		"/etc/nsswitch.conf also names ldap",
+		"/etc/nsswitch.conf is a symbolic link",
 	} {
 		err := vetGroupUnknown(p, "write to", &privategroup.UnknownError{GID: 1500, Group: name, Cause: cause})
 		if got := err.Error(); len(got) > 200 || !strings.HasSuffix(got, cause) || !strings.Contains(got, p) || !strings.Contains(got, name+" (1500)") {

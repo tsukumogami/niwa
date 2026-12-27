@@ -17,6 +17,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"unicode"
 
 	"golang.org/x/sys/unix"
 )
@@ -80,7 +81,9 @@ type UnknownError struct {
 	// changed while it was read. Any other cause stays until someone changes
 	// the host.
 	Transient bool
-	// Cause is what keeps it from being told, as a message shows it.
+	// Cause is what keeps it from being told, in words for a message. It and
+	// Group can hold names as the host's files and folders have them, so a
+	// caller that prints them shows unprintable characters its own way.
 	Cause string
 }
 
@@ -238,16 +241,16 @@ func (h host) sources() ([]string, error) {
 	named := map[string][]string{}
 	for _, line := range strings.Split(string(data), "\n") {
 		line, _, _ = strings.Cut(line, "#")
-		db, rest, ok := strings.Cut(line, ":")
-		db = strings.TrimSpace(db)
-		if !ok || (db != "passwd" && db != "group" && db != "initgroups") {
+		db, rest := databaseName(line)
+		if db != "passwd" && db != "group" && db != "initgroups" {
 			continue
 		}
 		if _, twice := named[db]; twice {
 			return nil, fmt.Errorf("%s names %s twice", h.nsswitch, db)
 		}
+		rest, colon := strings.CutPrefix(rest, ":")
 		fields, ok := sourceNames(rest)
-		if !ok {
+		if !colon || !ok {
 			return nil, fmt.Errorf("%s has a malformed %s line", h.nsswitch, db)
 		}
 		named[db] = fields
@@ -268,6 +271,18 @@ func (h host) sources() ([]string, error) {
 		}
 	}
 	return out, nil
+}
+
+// databaseName splits a line into its database and what follows. As in glibc,
+// white space ends the name as well as a colon does, so a line that lacks its
+// colon, which glibc reads all the same, isn't taken for another database's.
+func databaseName(line string) (db, rest string) {
+	line = strings.TrimSpace(line)
+	i := strings.IndexFunc(line, func(r rune) bool { return r == ':' || unicode.IsSpace(r) })
+	if i < 0 {
+		return line, ""
+	}
+	return line[:i], strings.TrimSpace(line[i:])
 }
 
 // sourceNames splits what follows a database's colon into its sources,
@@ -377,7 +392,7 @@ func readColonFile(path string, want int) ([][]string, error) {
 func readBounded(path string) ([]byte, error) {
 	fd, err := unix.Open(path, unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
 	if errors.Is(err, unix.ELOOP) {
-		return nil, errors.New(path + " is a symbolic link, which niwa doesn't follow")
+		return nil, errors.New(path + " is a symbolic link")
 	}
 	if err != nil {
 		return nil, fmt.Errorf("%s can't be read: %w", path, err)

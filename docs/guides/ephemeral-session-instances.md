@@ -956,7 +956,9 @@ The rule guards against mistakes, not against someone hiding a member. A
 userdb service that is stopped when niwa looks, such as systemd-homed, has no
 socket and isn't seen, though it can add members once it starts. A later
 systemd that reads another userdb folder, or an sssd built with another socket
-path, isn't seen either.
+path, isn't seen either. Neither is an access control list: an entry that lets
+another account write shows only as the group's write bit, which a private group
+passes.
 
 ### What a session in use keeps
 

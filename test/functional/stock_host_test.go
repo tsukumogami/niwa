@@ -37,6 +37,8 @@ func TestStockHostRemoval(t *testing.T) {
 	if _, err := exec.LookPath("docker"); err != nil {
 		t.Fatal("this test needs docker: ", err)
 	}
+	// NIWA_STOCK_HOST_NAME starts the containers' names, so that on a shared
+	// host it shows whose they are.
 	prefix := os.Getenv("NIWA_STOCK_HOST_NAME")
 	if prefix == "" {
 		prefix = "niwa-stock-host"

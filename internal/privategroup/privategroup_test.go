@@ -125,6 +125,14 @@ func TestCheck(t *testing.T) {
 		{name: "a source after an action", want: "nsswitch.conf also names nis", set: func(t *testing.T, f *fixture) { f.nsswitch = "passwd: files\ngroup: files [SUCCESS=merge]nis\n" }},
 		{name: "an action left open", want: "malformed group line", set: func(t *testing.T, f *fixture) { f.nsswitch = "passwd: files\ngroup: files [SUCCESS=merge ldap\n" }},
 		{name: "an action never opened", want: "malformed group line", set: func(t *testing.T, f *fixture) { f.nsswitch = "passwd: files\ngroup: files SUCCESS=merge] ldap\n" }},
+		// glibc ends a database's name at white space too, and asks the sources
+		// after it, colon or not.
+		{name: "initgroups without its colon", want: "malformed initgroups line", set: func(t *testing.T, f *fixture) { f.nsswitch += "initgroups files ldap\n" }},
+		{name: "a second group line without its colon", want: "names group twice", set: func(t *testing.T, f *fixture) { f.nsswitch += "group files ldap\n" }},
+		{name: "a second passwd line without its colon", want: "names passwd twice", set: func(t *testing.T, f *fixture) { f.nsswitch += "\tpasswd\tldap\n" }},
+		{name: "a word before the colon", want: "malformed initgroups line", set: func(t *testing.T, f *fixture) { f.nsswitch += "initgroups ldap: files\n" }},
+		{name: "ldap after a space and a colon", want: "nsswitch.conf also names ldap", set: func(t *testing.T, f *fixture) { f.nsswitch += "initgroups : files ldap\n" }},
+		{name: "another database without its colon", want: private, set: func(t *testing.T, f *fixture) { f.nsswitch += "netgroup ldap\n" }},
 		{name: "a missing nsswitch.conf", want: "can't be read: no such file", set: func(t *testing.T, f *fixture) { f.h.nsswitch += ".missing" }},
 
 		// systemd and sss, as Ubuntu names them.
@@ -233,7 +241,7 @@ func TestCheckRefusesWhatIsNoPlainFile(t *testing.T) {
 		name, want string
 		set        func(t *testing.T, h host)
 	}{
-		{"nsswitch.conf is a link", "nsswitch.conf is a symbolic link, which niwa doesn't follow", func(t *testing.T, h host) { link(t, h.nsswitch) }},
+		{"nsswitch.conf is a link", "nsswitch.conf is a symbolic link", func(t *testing.T, h host) { link(t, h.nsswitch) }},
 		{"the group file is a link", "group is a symbolic link", func(t *testing.T, h host) { link(t, h.group) }},
 		{"the passwd file is a pipe", "passwd isn't a regular file", func(t *testing.T, h host) {
 			if err := os.Remove(h.passwd); err != nil {
