@@ -190,6 +190,25 @@ func startInterruptible(t *testing.T, pids string, args ...string) *interruptibl
 	return p
 }
 
+// isRunning reports whether the process with id pid is running. One that has
+// ended and that its parent hasn't waited for yet isn't, though a signal can
+// still be sent to it: that parent is the system's first process here, and when
+// it gets to it isn't niwa's doing.
+func isRunning(t *testing.T, pid int) bool {
+	t.Helper()
+	if !worktree.IsProcessAlive(pid) {
+		return false
+	}
+	// ps exits non-zero when the process went in the meantime.
+	out, err := exec.Command("ps", "-o", "stat=", "-p", strconv.Itoa(pid)).Output()
+	var exit *exec.ExitError
+	if err != nil && !errors.As(err, &exit) {
+		t.Fatalf("running ps: %v", err)
+	}
+	state := strings.TrimSpace(string(out))
+	return state != "" && !strings.HasPrefix(state, "Z")
+}
+
 // interrupt sends sig to niwa and checks what every stopped run owes: niwa
 // ended by that signal within a bound, neither the clone's git nor its helper
 // is still running when it does, and standard output is valid up to where it stops, holds
@@ -216,12 +235,12 @@ func (p *interruptible) interrupt(t *testing.T, sig syscall.Signal, result strin
 
 	// No grace here: niwa may not end before they have. One that is gone may
 	// have its id given to another process, so the cleanup must not signal it.
-	if worktree.IsProcessAlive(p.git) {
+	if isRunning(t, p.git) {
 		t.Errorf("niwa ended and git (%d) keeps running", p.git)
 	} else {
 		p.git = 0
 	}
-	if worktree.IsProcessAlive(p.helper) {
+	if isRunning(t, p.helper) {
 		t.Errorf("niwa ended and the helper keeps running (%d)", p.helper)
 	} else {
 		p.helper = 0

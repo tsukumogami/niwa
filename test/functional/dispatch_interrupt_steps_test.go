@@ -314,8 +314,15 @@ func theStubbornHelperIsGone(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("reading the helper's pid: %w", err)
 	}
-	if err := syscall.Kill(pid, 0); !errors.Is(err, syscall.ESRCH) {
-		return fmt.Errorf("niwa ended and the helper keeps running (pid %d): %v", pid, err)
+	// A helper that has ended is a zombie until the system's first process
+	// waits for it, which isn't niwa's doing. ps exits non-zero for no process.
+	out, err := exec.Command("ps", "-o", "stat=", "-p", strconv.Itoa(pid)).Output()
+	var exit *exec.ExitError
+	if err != nil && !errors.As(err, &exit) {
+		return fmt.Errorf("running ps: %w", err)
+	}
+	if state := strings.TrimSpace(string(out)); state != "" && !strings.HasPrefix(state, "Z") {
+		return fmt.Errorf("niwa ended and the helper keeps running (pid %d, state %s)", pid, state)
 	}
 	return os.Remove(pidFile)
 }
