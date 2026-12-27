@@ -1896,7 +1896,9 @@ Without that tie, a row with the session's short id and another session id is
 another session's, and cleanup refuses. The job record goes first when a job
 directory is removed, so after a removal that stopped part way niwa knows only
 the recorded id. The next cleanup then goes on only when Claude Code lists
-nothing under the recorded id or the short id.
+nothing under the recorded id or the short id. A workspace can have cleanup keep
+a session with two ids instead: see
+[Confirming the session before a cleanup](#confirming-the-session-before-a-cleanup).
 
 **A symbolic link in a job directory.** Claude Code deletes a job directory
 by its own means, which niwa can't see, so niwa can't tell whether that
@@ -1993,6 +1995,51 @@ warnings.
 > accepts. If this ever bites you, re-run the session's work in a fresh dispatch; a
 > longer-lived safety-net TTL for genuinely abandoned instances is a possible future
 > addition.
+
+### Confirming the session before a cleanup
+
+A workspace can have `niwa cleanup` stop when it can't be sure about the session
+it would remove:
+
+```toml
+[session.removal]
+confirm_session = "koto"
+```
+
+Cleanup then removes nothing and says why in each of these cases:
+
+- koto has no record of the session on this computer (`session-unrecorded`). A
+  record without a run is enough.
+- niwa couldn't confirm the record (`session-unconfirmed`): koto isn't on `PATH`,
+  can't read its store, or gives no usable answer within 10 seconds.
+- The session has two ids (`session-two-ids`), because Claude Code continued it
+  under a new one. The message ends with both.
+- Claude Code's record of the session is gone, so niwa can't tell whether there is
+  a second id (`session-unconfirmed`). Cleanup goes on all the same when an earlier
+  removal of the instance had already begun, or when nothing is left to delete.
+
+niwa asks `koto session workflows --harness-session <id> --json` about the
+recorded id, with koto's local store whatever backend koto is set to. The command
+writes nothing.
+
+`niwa cleanup --confirm <target>` is the way past these stops and past nothing
+else. Once every other check has passed, it shows what niwa couldn't confirm and
+asks a person to type a code at the terminal. Then it makes all its checks again,
+the pre-removal command included, and removes the session only if nothing new
+turned up. With no terminal it refuses with `no-terminal`, and an agent session is
+refused. `--discard-unpushed` doesn't waive the stops. Only cleanup makes these
+checks; `niwa reap`, `niwa retire` and `niwa destroy` don't.
+
+The setting is read from the workspace configuration only, not from an overlay.
+Without it nothing changes, and niwa runs no koto for a cleanup. A configuration
+that can't be read doesn't count as one without the setting: cleanup keeps the
+session and names the file.
+
+`"koto"` is the only value. Any other, an empty one included, is refused when the
+configuration loads, which stops `niwa apply` and `niwa dispatch` too. The same
+goes for a value a later niwa adds, so every machine needs that niwa before the
+workspace uses the value. A niwa from before this setting only warns about an
+unknown field, and makes neither check.
 
 ### Work that arrives during a removal
 

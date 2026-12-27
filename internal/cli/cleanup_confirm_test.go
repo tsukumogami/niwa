@@ -244,13 +244,15 @@ func TestCleanupConfirm_JobRecordGone(t *testing.T) {
 	})
 }
 
-// --discard-unpushed waives neither stop, and both are named together.
+// --discard-unpushed waives neither stop, both are named together, and the
+// command named keeps the flag.
 func TestCleanupConfirm_DiscardUnpushedWaivesNothing(t *testing.T) {
 	f := newConfirmCleanup(t)
 	f.answer(t, "exit 4")
 	f.job(t, tgtAlpha.sessionID, f.continuedJob(tgtAlpha, cleanupRunningSID, stopJobStopped))
 	detail := f.refused(t, clidoc.ReasonSessionUnrecorded, "--discard-unpushed")
-	for _, want := range []string{"koto has no record of it", "It has two ids", cleanupRunningSID} {
+	command := "niwa cleanup --confirm --discard-unpushed " + tgtAlpha.handle + ";"
+	for _, want := range []string{"koto has no record of it", "It has two ids", cleanupRunningSID, command} {
 		if !strings.Contains(detail, want) {
 			t.Errorf("detail lacks %q: %s", want, detail)
 		}

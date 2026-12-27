@@ -43,14 +43,20 @@ func (s cleanupStop) is(o cleanupStop) bool {
 
 // detail is the stop's refusal text. A desktop app may show it to a person
 // who has no terminal open, so it says what happened before it names a
-// command. The ids come last.
-func (s cleanupStop) detail(target string) string {
+// command. The command keeps --discard-unpushed when it was given, or a session
+// with unpushed work too would send the person from one flag to the other and
+// back. The ids come last.
+func (s cleanupStop) detail(target string, discard bool) string {
 	text := "This session was not removed. " + s.what + " Nothing was deleted. "
 	if s.retry {
 		text += "Trying again later may be enough. "
 	}
-	text += fmt.Sprintf("You can leave it as it is. To remove it anyway, a person opens a terminal in the workspace folder and runs niwa cleanup --%s %s; niwa then asks for a code before it deletes anything.",
-		cleanupConfirmFlag, shellToken(removal.ScrubEvidence(target, 80)))
+	flags := "--" + cleanupConfirmFlag
+	if discard {
+		flags += " --" + cleanupDiscardUnpushedFlag
+	}
+	text += fmt.Sprintf("You can leave it as it is. To remove it anyway, a person opens a terminal in the workspace folder and runs niwa cleanup %s %s; niwa then asks for a code before it deletes anything.",
+		flags, shellToken(removal.ScrubEvidence(target, 80)))
 	if s.ids != "" {
 		text += " The two ids: " + s.ids
 	}
@@ -96,7 +102,7 @@ func judgeStops(ctx context.Context, c sessionlist.Candidate, p cleanupPlan, not
 		return &cleanupNeedsCode{stops: open}
 	}
 	for _, s := range open {
-		b.refuse(s.reason, "%s", s.detail(b.target))
+		b.refuse(s.reason, "%s", s.detail(b.target, p.discard))
 	}
 	return nil
 }
