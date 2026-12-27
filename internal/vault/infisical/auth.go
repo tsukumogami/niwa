@@ -33,6 +33,9 @@ const universalAuthPath = "/v1/auth/universal-auth/login"
 //   - "client_secret" (string, required)
 //   - "api_url" (string, optional -- defaults to "https://app.infisical.com/api")
 //
+// The JWT is registered on the context's redactor before it is returned, so
+// before any child is given it.
+//
 // Uses net/http + encoding/json (stdlib, R20 compliant). The
 // client_secret is sent in the HTTP POST body, NEVER on subprocess
 // argv (R21). Errors are scrubbed via secret.Errorf.
@@ -56,7 +59,14 @@ func Authenticate(ctx context.Context, entry map[string]any) (string, error) {
 	configVal, _ := entry["api_url"].(string)
 	apiURL := resolveAPIURL(configVal)
 
-	return authenticateHTTP(ctx, apiURL, clientID, clientSecret)
+	token, err := authenticateHTTP(ctx, apiURL, clientID, clientSecret)
+	if err != nil {
+		return "", err
+	}
+	if r := secret.RedactorFrom(ctx); r != nil {
+		r.Register([]byte(token))
+	}
+	return token, nil
 }
 
 // resolveAPIURL implements the single api_url precedence rule shared

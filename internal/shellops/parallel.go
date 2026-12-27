@@ -1726,6 +1726,23 @@ func (c *classifier) parallelWordsAs(words []arg, p *parallelLine, argvW []strin
 		}
 		c.dispatch(one, nil, sc, depth, via, nil)
 	}
+	last := runtimeArg
+	if len(jobs) == 0 || over {
+		// Inputs niwa doesn't read are in no job above.
+		last = c.runtimeWord()
+		for k, split := range parts {
+			if hasRep(split) && c.opts.fillUnknown {
+				text := ""
+				for _, t := range split {
+					if t.rep {
+						t.text = UnknownPart
+					}
+					text += t.text
+				}
+				cmd[k] = arg{val: text, literal: true, base: path.Base(text), baseLit: true}
+			}
+		}
+	}
 	if len(cmd) == 1 && cmd[0].literal && strings.ContainsAny(cmd[0].val, " ;|&") {
 		c.shellTextArg(cmd[0], sc, depth, ViaShellText)
 		return
@@ -1733,7 +1750,7 @@ func (c *classifier) parallelWordsAs(words []arg, p *parallelLine, argvW []strin
 	// With a replace string in the command the input goes into the words
 	// that hold it, and nothing is added at the end.
 	if !replaced {
-		cmd = append(cmd, runtimeArg)
+		cmd = append(cmd, last)
 	}
 	c.dispatch(cmd, nil, sc, depth, via, nil)
 }
