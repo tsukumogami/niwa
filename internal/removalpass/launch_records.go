@@ -11,6 +11,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/agent"
 	"github.com/tsukumogami/niwa/internal/claudeconfig"
 	"github.com/tsukumogami/niwa/internal/enginebase"
+	"github.com/tsukumogami/niwa/internal/instancelock"
 	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/sessiontranscript"
 	"github.com/tsukumogami/niwa/internal/workspace"
@@ -22,6 +23,10 @@ import (
 // transcript, and a reap running alongside it must not read that gap as a
 // transcript that is gone.
 const LaunchRecordGrace = time.Hour
+
+// findTranscriptFunc looks for a session's transcript. A variable so a test can
+// change the workspace while the sweep looks.
+var findTranscriptFunc = sessiontranscript.Find
 
 // SweepLaunchRecords removes the launch records whose transcripts Claude Code
 // no longer holds, and keeps every other one. It returns how many it removed.
@@ -35,8 +40,8 @@ const LaunchRecordGrace = time.Hour
 // read, a home that can't be found, a CLAUDE_CONFIG_DIR that isn't an
 // absolute path, an agent whose transcripts niwa
 // doesn't know how to find, a record younger than LaunchRecordGrace, and a
-// session a program that hosts Claude Code holds in an instance that is still
-// there all keep the record. A file that isn't a record niwa can read is kept
+// session a program that hosts Claude Code holds (launchRecordHeld) all keep the
+// record. A file that isn't a record niwa can read is kept
 // with one warning line naming it, and the sweep goes on with the others. A path
 // or error a warning names passes removal.ScrubEvidence first: a record's
 // file name and its decode error come from whatever wrote the file.
@@ -96,19 +101,41 @@ func SweepLaunchRecords(workspaceRoot, home string, w io.Writer, now time.Time) 
 		// Only a session with no file at all loses its record. One niwa can't
 		// read, or doesn't accept as this worker's, isn't proof the
 		// transcript is gone.
-		_, err := sessiontranscript.Find(sessiontranscript.Query{
+		_, err := findTranscriptFunc(sessiontranscript.Query{
 			ClaudeDir: claudeDir, Instance: filepath.Join(workspaceRoot, rec.InstanceName), SessionID: rec.SessionID, Deep: true,
 		})
 		var missing *sessiontranscript.NotFoundError
 		if !errors.As(err, &missing) || len(missing.Rejected) > 0 {
 			continue
 		}
-		if err := workspace.RemoveLaunchRecord(workspaceRoot, rec.DispatchID); err != nil {
+		gone, err := dropLaunchRecord(workspaceRoot, rec, now)
+		if err != nil {
 			fmt.Fprintf(w, "niwa: warning: could not remove launch record %s: %s\n",
 				removal.ScrubEvidence(path, 400), removal.ScrubEvidence(err.Error(), 400))
 			continue
 		}
-		removed++
+		if gone {
+			removed++
+		}
 	}
 	return removed
+}
+
+// dropLaunchRecord removes a launch record the sweep chose, and reports whether
+// it did. Registering a session takes the instance's lock, so in a workspace
+// with holder records whether the session is held is asked again under it, last
+// before the removal. A lock another command has leaves the record for a later
+// pass. A workspace without holder records takes no lock.
+func dropLaunchRecord(root string, rec workspace.LaunchRecord, now time.Time) (bool, error) {
+	if anyHolder(root) {
+		release, err := instancelock.Take(filepath.Join(root, rec.InstanceName), "reap")
+		if err != nil {
+			return false, nil
+		}
+		defer release()
+		if launchRecordHeld(root, rec, now) {
+			return false, nil
+		}
+	}
+	return true, workspace.RemoveLaunchRecord(root, rec.DispatchID)
 }

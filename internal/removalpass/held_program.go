@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/tsukumogami/niwa/internal/authority"
@@ -41,24 +42,24 @@ func HeldByProgram(root, instancePath string, now time.Time) KeepWhy {
 		dir := filepath.Join(workspace.LaunchDir(root), launchreg.HolderDirName)
 		return holdUnread("whether a program that hosts Claude Code holds it can't be told until niwa can read "+dir+" and the folder it is in: ", err)
 	}
-	var untold error
+	var untold KeepWhy
 	for _, h := range holders {
 		if !keepsInstance(h, now) {
 			continue
 		}
 		on, err := holdIsOn(h, instancePath)
 		if on && !h.Holds() {
-			return HeldWhy("a program that hosts Claude Code began to register session " + h.SessionID + " in it, and the wait for that isn't over")
+			return HeldWhy("a program that hosts Claude Code began to register session " + h.SessionID + " in it, and the wait for that isn't over " + holderNote(root, h))
 		}
 		if on {
-			return HeldWhy("a program that hosts Claude Code holds session " + h.SessionID + " in it")
+			return HeldWhy("a program that hosts Claude Code holds session " + h.SessionID + " in it " + holderNote(root, h))
 		}
-		if err != nil && untold == nil {
-			untold = err
+		if err != nil && untold.Reason == "" {
+			untold = holdUnread("whether a program that hosts Claude Code holds it can't be told "+holderNote(root, h)+": ", err)
 		}
 	}
-	if untold != nil {
-		return holdUnread("whether a program that hosts Claude Code holds it can't be told: ", untold)
+	if untold.Reason != "" {
+		return untold
 	}
 	if len(unread) == 0 {
 		return KeepWhy{}
@@ -70,6 +71,16 @@ func HeldByProgram(root, instancePath string, now time.Time) KeepWhy {
 		}
 	}
 	return KeepWhy{}
+}
+
+// holderNote names h's file and the program it says, in brackets. The program is
+// whatever wrote the record's own word, so it is scrubbed and cut.
+func holderNote(root string, h launchreg.HolderRecord) string {
+	path := filepath.Join(workspace.LaunchDir(root), launchreg.HolderDirName, h.SessionID+".json")
+	if program := strings.TrimSpace(removal.ScrubEvidence(h.Program, 60)); program != "" {
+		return "(" + program + ", " + path + ")"
+	}
+	return "(" + path + ")"
 }
 
 // keepsInstance reports whether the record keeps its instance at now.
@@ -113,10 +124,20 @@ func holdCheck(why KeepWhy) removal.Check {
 // missing or can't be read is compared as a folder: the path in h is the
 // program's spelling, which can differ in letter case or go through a link.
 func holdIsOn(h launchreg.HolderRecord, instancePath string) (bool, error) {
-	if rec, found, err := workspace.ReadAuthorityRecord(instancePath); err == nil && found && authority.ValidDispatchID(rec.DispatchID) {
-		return rec.DispatchID == h.DispatchID, nil
+	if id := dispatchOf(instancePath); id != "" {
+		return id == h.DispatchID, nil
 	}
 	return sameFolder(h.Instance, instancePath)
+}
+
+// dispatchOf is the dispatch id in the instance's own authority record, or empty
+// when it has no valid one that can be read.
+func dispatchOf(instancePath string) string {
+	rec, found, err := workspace.ReadAuthorityRecord(instancePath)
+	if err != nil || !found || !authority.ValidDispatchID(rec.DispatchID) {
+		return ""
+	}
+	return rec.DispatchID
 }
 
 // sameFolder reports whether recorded leads to the folder at instancePath. A
@@ -139,44 +160,90 @@ func sameFolder(recorded, instancePath string) (bool, error) {
 
 // unreadHoldMayBeOn reports whether a hold record that can't be read may be on
 // the instance at instancePath. The session's own mapping, written before a
-// registration finishes, says which instance it is on. Without one, the hold
+// registration finishes, says which instance it is on: by its dispatch id where
+// the instance has one too, as in holdIsOn, and otherwise by its path. A path
+// with nothing at it says nothing: the instance was removed, or renamed. Without
+// a mapping that says it, as when the file isn't named for a session, the hold
 // isn't on an instance whose mappings are all of other sessions, provided every
 // session record could be read; it may be on any other. So one damaged file
 // doesn't stop every removal in the workspace.
 func unreadHoldMayBeOn(u launchreg.UnreadHolder, mappings []workspace.SessionMapping, damaged bool, instancePath string) bool {
+	dispatchID := dispatchOf(instancePath)
 	others := false
 	for _, m := range mappings {
+		own := u.SessionID != "" && m.SessionID == u.SessionID
+		if own && dispatchID != "" && authority.ValidDispatchID(m.DispatchID) {
+			return m.DispatchID == dispatchID
+		}
 		if m.PathUnread != "" || m.InstancePath == "" {
 			damaged = damaged || m.PathUnread != ""
 			continue
 		}
 		on, err := sameFolder(m.InstancePath, instancePath)
-		if u.SessionID != "" && m.SessionID == u.SessionID {
-			return on || err != nil
+		if !own {
+			others = others || on
+			continue
 		}
-		others = others || on
+		if on || err != nil {
+			return true
+		}
+		if _, err := os.Stat(m.InstancePath); !errors.Is(err, fs.ErrNotExist) {
+			return false // it is on the instance that is there
+		}
 	}
 	return damaged || !others
 }
 
 // launchRecordHeld reports whether a launch record is of a session a program
-// that hosts Claude Code holds. Such a session may not have started yet, so its
-// missing transcript says nothing. A holder record that can't be read counts.
-// Once the instance is gone there is nothing left to hold, and the record is
-// judged like any other.
+// that hosts Claude Code holds, or registers now. Such a session may not have
+// started yet, so its missing transcript says nothing. The holder record's own
+// state decides, wherever the instance is: it may have been renamed, and a hold
+// its program hasn't ended is one the program can still use. So the record is
+// judged like any other once the hold was ended or an unfinished registration's
+// wait is over. A holder record that can't be read counts when it is the
+// session's, or when its file isn't named for a session and it may be on the
+// instance (unreadHoldMayBeOn) that is there.
 func launchRecordHeld(root string, rec workspace.LaunchRecord, now time.Time) bool {
-	h, err := launchreg.ReadHolder(root, rec.SessionID)
-	if errors.Is(err, fs.ErrNotExist) {
-		return false
-	}
+	holders, unread, err := launchreg.ListHolders(root)
 	if err != nil {
 		return true
 	}
-	if !keepsInstance(h, now) || h.DispatchID != rec.DispatchID {
+	for _, u := range unread {
+		if u.SessionID == rec.SessionID || u.SessionID == "" && namelessHoldMayBeOn(root, u, rec.InstanceName) {
+			return true
+		}
+	}
+	for _, h := range holders {
+		if h.SessionID == rec.SessionID && h.DispatchID == rec.DispatchID && keepsInstance(h, now) {
+			return true
+		}
+	}
+	return false
+}
+
+// namelessHoldMayBeOn reports whether the workspace's instance of that name is
+// there and may be the one u is on.
+func namelessHoldMayBeOn(root string, u launchreg.UnreadHolder, name string) bool {
+	instance := filepath.Join(root, name)
+	if _, err := os.Lstat(instance); errors.Is(err, fs.ErrNotExist) {
 		return false
 	}
-	on, err := holdIsOn(h, filepath.Join(root, rec.InstanceName))
-	return on || err != nil
+	mappings, damaged, err := workspace.ReadSessionStore(root)
+	return err != nil || unreadHoldMayBeOn(u, mappings, len(damaged) > 0, instance)
+}
+
+// anyHolder reports whether the workspace has a holder record, or anything else
+// in the folder of them, or whether that can't be told. Without one no program
+// that hosts Claude Code has registered a session in the workspace.
+func anyHolder(root string) bool {
+	if err := workspace.CheckStoreDirs(root, launchreg.HolderDirName); err != nil {
+		return true
+	}
+	entries, err := os.ReadDir(filepath.Join(workspace.LaunchDir(root), launchreg.HolderDirName))
+	if err != nil {
+		return !errors.Is(err, fs.ErrNotExist)
+	}
+	return len(entries) > 0
 }
 
 // sweepHolders removes the holder records that keep nothing any more: the hold
@@ -240,9 +307,11 @@ func instanceGone(root string, h launchreg.HolderRecord) bool {
 }
 
 // markedLately reports whether the instance's pending marker says that its wait
-// isn't over at now. The create of a prepared instance writes the marker again
-// when it ends, so one that took longer than the wait was selected by the time
-// it began. The answer is good only under the instance's lock.
+// isn't over at now. The backstop can choose an instance before that marker is
+// there, when its create took longer than the wait: a create that was given a
+// niwa path writes the marker again as its last step, and a plain dispatch
+// writes its first one after its create has released the lock. The answer is
+// good only under the instance's lock.
 func markedLately(instancePath string, now time.Time) bool {
 	at, ok := removal.ReadDispatchPending(instancePath)
 	return ok && now.Sub(at) < DispatchBackstopTTL

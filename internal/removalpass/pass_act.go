@@ -445,7 +445,9 @@ func (a *PassActor) TakeUnit(t PassUnit, steps UnitSteps) unitTake {
 		return out
 	}
 	if t.backstop && markedLately(t.InstancePath, a.Now) {
-		// Its create still ran when the pass selected it, and has ended since.
+		// Its create took longer than the wait, and the marker came after the
+		// pass selected it: the last one of a create given a niwa path, or the
+		// first one of a plain dispatch (markedLately).
 		out.Outcome.Reason, out.Outcome.NoRecord = "it was made a moment ago, and its wait isn't over", true
 		return out
 	}
@@ -1476,11 +1478,18 @@ func finishLeftover(out io.Writer, workspaceRoot, dir string, now time.Time, res
 		res.Kept = append(res.Kept, k)
 		ReportReapKept(out, k)
 	}
-	// The pass reports the hold when it takes the same directory as a unit.
-	if HeldByProgram(workspaceRoot, dir, now).Reason != "" {
+	plan, err := workspace.PrepareDestroy(workspaceRoot, dir)
+	// Asked last before the removal, and before a refusal is printed. The
+	// backstop reports the hold of a directory it takes up as a unit, which no
+	// mapped one is; the others are reported here.
+	if why := HeldByProgram(workspaceRoot, dir, now); why.Reason != "" {
+		if !IsDispatchInstanceName(name) || BackstopMapped(workspaceRoot, dir) {
+			k := KeptUnit{Name: name, Reason: why.Reason, Class: why.Answer}
+			res.Kept = append(res.Kept, k)
+			ReportReapKept(out, k)
+		}
 		return
 	}
-	plan, err := workspace.PrepareDestroy(workspaceRoot, dir)
 	if err != nil {
 		keep("the destroy of a half-removed directory was refused: " + err.Error())
 		return

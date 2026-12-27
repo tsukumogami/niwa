@@ -141,7 +141,15 @@ func JudgeByRule(ctx context.Context, workspaceRoot string, u RollbackUnit, jobs
 	// review with no record keeps on its clone, the refused and setup-failed
 	// launch rollbacks included.
 	unit.ReviewHeads, unit.ReviewHeadsErr = LoadReviewHeads(workspaceRoot, u.InstancePath)
-	return removal.Evaluate(ctx, unit, policy), ""
+	verdict = removal.Evaluate(ctx, unit, policy)
+	if verdict.Kind == removal.Reap && !u.JustCreated {
+		// Judging takes a while, and a program that hosts Claude Code can have
+		// begun to hold a session in the instance meanwhile.
+		if why := HeldByProgram(workspaceRoot, u.InstancePath, time.Now()); why.Reason != "" {
+			return removal.Verdict{Kind: removal.Keep, Checks: []removal.Check{holdCheck(why)}}, ""
+		}
+	}
+	return verdict, ""
 }
 
 // storeDamaged reports whether the session store of workspaceRoot is there and

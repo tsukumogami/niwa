@@ -300,7 +300,7 @@ func TestHold_UnreadRecordKeeps(t *testing.T) {
 	} {
 		for _, mapped := range []bool{false, true} {
 			if mapped && strings.HasPrefix(name, "a name") {
-				continue // the file names no session, so an instance mapped to one isn't its own
+				continue // it may only be on an instance no session is mapped to
 			}
 			if name == "no right to read it" && os.Geteuid() == 0 {
 				continue // root reads every file
@@ -311,13 +311,23 @@ func TestHold_UnreadRecordKeeps(t *testing.T) {
 					f.mapSession(t, f.instance, heldSession, heldDispatch)
 				}
 				f.write(t, f.hold())
-				set(t, f, filepath.Join(workspace.LaunchDir(f.root), launchreg.HolderDirName, heldSession+".json"))
+				path := filepath.Join(workspace.LaunchDir(f.root), launchreg.HolderDirName, heldSession+".json")
+				set(t, f, path)
+				switch name {
+				case "its folder is a link":
+					path = filepath.Dir(path)
+				case "a name that isn't a session's":
+					path = filepath.Join(filepath.Dir(path), "copy.json")
+				}
 				res, out := f.pass(t, PassActAll, f.pastTheWait())
 				if !f.there(t, f.instance) {
 					t.Fatalf("the pass took the instance\n%s", out)
 				}
 				if len(res.Kept) != 1 || res.Kept[0].Answer() != clidoc.AnswerCouldNotCheck {
 					t.Errorf("the pass answered %+v; want one kept as could-not-check", res.Kept)
+				}
+				if line := "niwa: kept " + filepath.Base(f.instance); !strings.Contains(out, line) || !strings.Contains(out[strings.Index(out, line):], path) {
+					t.Errorf("the kept line doesn't name %s: %q", path, out)
 				}
 				if mapped && !f.there(t, filepath.Join(workspace.LaunchDir(f.root), heldDispatch+".json")) {
 					t.Error("the session's launch record went")
@@ -638,27 +648,53 @@ func TestHold_BelongsToOneInstance(t *testing.T) {
 }
 
 // A held session that hasn't started has no transcript, and its launch record
-// stays. It goes when the hold is ended, is another dispatch's, or has no
-// instance left.
+// stays, wherever its instance is, until its program ends the hold. It goes when
+// the hold was ended, never finished in its wait, or is another dispatch's.
 func TestHold_KeepsTheLaunchRecord(t *testing.T) {
+	type set = func(*testing.T, *heldFixture, *launchreg.HolderRecord)
+	now := func(f *heldFixture) time.Time { return f.made.Add(LaunchRecordGrace + time.Minute) }
+	renamed := func(t *testing.T, f *heldFixture, h *launchreg.HolderRecord) {
+		must(t, os.Rename(f.instance, f.instance+"-moved"))
+	}
+	ended := func(t *testing.T, f *heldFixture, h *launchreg.HolderRecord) { h.ReleasedAt = &h.PreparedAt }
+	gone := func(t *testing.T, f *heldFixture, h *launchreg.HolderRecord) { must(t, os.RemoveAll(f.instance)) }
+	nameless := func(t *testing.T, f *heldFixture, h *launchreg.HolderRecord) { f.writeText(t, "copy", "{") }
+	unmapped := func(t *testing.T, f *heldFixture, h *launchreg.HolderRecord) {
+		must(t, workspace.DeleteSessionMapping(f.root, heldSession))
+	}
+	unfinished := func(t *testing.T, f *heldFixture, h *launchreg.HolderRecord) { h.RegisteredAt = nil }
 	for _, c := range []struct {
 		name  string
-		set   func(*heldFixture, *launchreg.HolderRecord) error
+		set   []set
 		stays bool
 	}{
-		{"held", func(*heldFixture, *launchreg.HolderRecord) error { return nil }, true},
-		{"ended", func(f *heldFixture, h *launchreg.HolderRecord) error { h.ReleasedAt = &h.PreparedAt; return nil }, false},
-		{"another dispatch", func(f *heldFixture, h *launchreg.HolderRecord) error { h.DispatchID = otherDispatch; return nil }, false},
-		{"no instance left", func(f *heldFixture, h *launchreg.HolderRecord) error { return os.RemoveAll(f.instance) }, false},
+		{"held", nil, true},
+		{"held, its instance renamed", []set{renamed}, true},
+		{"held, no instance left", []set{gone}, true},
+		{"ended", []set{ended}, false},
+		{"ended, its instance renamed", []set{ended, renamed}, false},
+		{"unfinished in its wait", []set{unfinished, func(t *testing.T, f *heldFixture, h *launchreg.HolderRecord) {
+			h.PreparedAt = now(f).Add(-time.Minute)
+		}}, true},
+		{"unfinished past its wait, its instance renamed", []set{unfinished, renamed}, false},
+		{"another dispatch", []set{func(t *testing.T, f *heldFixture, h *launchreg.HolderRecord) { h.DispatchID = otherDispatch }}, false},
+		{"ended, beside a damaged record of another session", []set{ended, func(t *testing.T, f *heldFixture, h *launchreg.HolderRecord) {
+			f.writeText(t, otherSession, "{")
+		}}, false},
+		{"ended, beside a record whose name isn't a session's", []set{ended, nameless}, false},
+		{"ended and not mapped, beside a record whose name isn't a session's", []set{ended, nameless, unmapped}, true},
+		{"ended, not mapped and no instance left, beside a record whose name isn't a session's", []set{ended, nameless, unmapped, gone}, false},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			f := newHeldFixture(t)
 			f.mapSession(t, f.instance, heldSession, heldDispatch)
 			h := f.hold()
-			must(t, c.set(f, &h))
+			for _, set := range c.set {
+				set(t, f, &h)
+			}
 			f.write(t, h)
 			var out bytes.Buffer
-			SweepLaunchRecords(f.root, filepath.Dir(f.claude), &out, f.made.Add(LaunchRecordGrace+time.Minute))
+			SweepLaunchRecords(f.root, filepath.Dir(f.claude), &out, now(f))
 			if got := f.there(t, filepath.Join(workspace.LaunchDir(f.root), heldDispatch+".json")); got != c.stays {
 				t.Errorf("the launch record stayed: %v, want %v\n%s", got, c.stays, &out)
 			}

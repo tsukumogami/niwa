@@ -27,7 +27,9 @@ import (
 //     its working directory in the tree or a file there open, keeps the tree;
 //  3. the gate, [session.before_remove], with step "trim": a refusal keeps
 //     the whole tree;
-//  4. the removal, through removal.TrimTree's no-follow walk from the
+//  4. whether a program that hosts Claude Code holds the instance now, which
+//     can have changed since the unit was judged: a hold keeps the tree;
+//  5. the removal, through removal.TrimTree's no-follow walk from the
 //     instance's directory descriptor. It stops at a repository or another
 //     filesystem it meets and keeps what's left of the tree.
 //
@@ -110,8 +112,9 @@ func (a *PassActor) trimUnit(name, instance string, v removal.Verdict) int {
 // trimTree takes one build tree through the trim's steps and returns why it
 // was kept with the answer that keep gives, or "" when it was removed: held
 // for something found (a process using the tree, a gate's refusal with a
-// reason, a stop the walk made on what it found), could-not-check for a
-// lock, a listing, a gate that never answered or a step that failed.
+// reason, a hold by a program that hosts Claude Code, a stop the walk made on
+// what it found), could-not-check for a lock, a listing, a gate that never
+// answered, a hold record that can't be read or a step that failed.
 func (a *PassActor) trimTree(instance, tree string) (string, string) {
 	if a.trim.storeUnread != "" {
 		return a.trim.storeUnread, clidoc.AnswerCouldNotCheck
@@ -145,6 +148,9 @@ func (a *PassActor) trimTree(instance, tree string) (string, string) {
 	}
 	if allowed, reason := a.trim.gate.Check(abs, a.trim.sessionIDs[instance]); !allowed {
 		return reason, GateAnswerOf(a.trim.gate)
+	}
+	if why := HeldByProgram(a.Root, instance, a.Now); why.Reason != "" {
+		return why.Reason, why.Answer
 	}
 	if err := TrimTreeFunc(instance, tree); err != nil {
 		var stop *removal.WalkStop
