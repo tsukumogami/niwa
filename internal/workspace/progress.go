@@ -65,13 +65,16 @@ type CreateOptions struct {
 	// and a PendingMarker that fails at the end. A directory that can't be
 	// removed is named in a LeftoverError. A create that finds anything at the
 	// directory's path fails and changes nothing there. For a caller that gives
-	// nobody the directory until the create has succeeded.
+	// nobody the directory until the create has succeeded. A directory made
+	// beforehand to claim the name (Applier.ClaimedInstance) counts as found.
 	RemoveOnFailure bool
 	// RecordAsWritten makes the create put the files it writes, with their
 	// hashes, into the instance's state several times on the way instead of
 	// once at its end. A create that's killed then leaves a record of what is
 	// niwa's own, by content, and a removal pass can tell its folder from one
-	// somebody has put work in.
+	// somebody has put work in. What plugin delivery writes, and the files an
+	// agent's plan entries put in place, are recorded at the end only: a
+	// create killed after them leaves a folder a removal pass may keep.
 	RecordAsWritten bool
 }
 

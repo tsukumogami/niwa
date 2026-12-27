@@ -126,7 +126,10 @@ func TestOutputHasNoEscapes(t *testing.T) {
 	ctx := secret.WithRedactor(Apart(context.Background()), red)
 	err := Error(ctx, Child{Step: StepPlugins, Program: "claude", ExitStatus: 1, Output: "one\r\nplanted\x1b[31m-secret\x1b[0m\n"}, nil)
 	var f *Failure
-	if !errors.As(err, &f) || f.Output() != "one\n***\n" {
+	if !errors.As(err, &f) {
+		t.Fatalf("the error is %v", err)
+	}
+	if f.Output() != "one\n***\n" {
 		t.Errorf("the output is %q", f.Output())
 	}
 }
@@ -142,7 +145,27 @@ func TestOutputDropsACutLine(t *testing.T) {
 	said = said[len(said)-keptOutput:]
 	err := Error(ctx, Child{Step: StepPlugins, Program: "claude", ExitStatus: 1, Output: said}, nil)
 	var f *Failure
-	if !errors.As(err, &f) || strings.Contains(f.Output(), "secret") || !strings.HasSuffix(f.Output(), "last\n") {
+	if !errors.As(err, &f) {
+		t.Fatalf("the error is %v", err)
+	}
+	if strings.Contains(f.Output(), "secret") || !strings.HasSuffix(f.Output(), "last\n") {
+		t.Errorf("the output is %q", f.Output())
+	}
+}
+
+// A secret whose lines end in a carriage return and a newline is found as it
+// was printed.
+func TestOutputScrubsASecretWithCarriageReturns(t *testing.T) {
+	const key = "-----BEGIN KEY-----\r\nplanted-body\r\n-----END KEY-----\r\n"
+	red := secret.NewRedactor()
+	red.Register([]byte(key))
+	ctx := secret.WithRedactor(Apart(context.Background()), red)
+	err := Error(ctx, Child{Step: StepSetup, Program: "x", ExitStatus: 1, Output: "before\r\n" + key + "after\r\n"}, nil)
+	var f *Failure
+	if !errors.As(err, &f) {
+		t.Fatalf("the error is %v", err)
+	}
+	if f.Output() != "before\n***after\n" {
 		t.Errorf("the output is %q", f.Output())
 	}
 }

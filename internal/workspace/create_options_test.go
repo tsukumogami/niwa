@@ -74,6 +74,9 @@ func createAfresh(t *testing.T, f *trustFixture, opts CreateOptions) (CreateOutc
 func TestCreateWith_NamesWhatItLeft(t *testing.T) {
 	for _, left := range []bool{true, false} {
 		t.Run(fmt.Sprintf("left %v", left), func(t *testing.T) {
+			if left && os.Geteuid() == 0 {
+				t.Skip("root can empty any folder")
+			}
 			f := newTrustFixture(t)
 			if err := os.RemoveAll(f.instanceRoot); err != nil {
 				t.Fatal(err)

@@ -740,7 +740,7 @@ func (a *Applier) Create(ctx context.Context, cfg *config.WorkspaceConfig, confi
 // Create runs; each option changes only what its own field documents. The
 // outcome's InstanceRoot is set where Create returns the instance path: on
 // success, and on a procedure-routed delivery failure that leaves the
-// instance on disk.
+// instance on disk. A PendingMarker that fails at the end leaves it too.
 func (a *Applier) CreateWith(ctx context.Context, cfg *config.WorkspaceConfig, configDir, workspaceRoot, instanceName string, opts CreateOptions) (outcome CreateOutcome, failed error) {
 	if opts.RemoveOnFailure {
 		// What fails is removed, so it has to be this create's own. The caller

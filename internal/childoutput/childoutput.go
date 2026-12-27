@@ -27,7 +27,9 @@ const MaxOutput = 64 << 10
 // keptOutput is how much a Failure and a Tail hold. It's more than MaxOutput so
 // that a secret cut in two where the holding starts is outside what Output
 // returns. Taking escapes and secrets out can shorten the text to less than
-// MaxOutput, so failure also drops the first line of text that was cut.
+// MaxOutput, so failure also drops the first line of text that was cut. That
+// leaves nothing of a text that is one long line, and the later lines of a
+// secret of several lines that was cut.
 const keptOutput = 4 * MaxOutput
 
 // The steps a Failure can name.
@@ -159,21 +161,28 @@ func failure(red *secret.Redactor, c Child) *Failure {
 			status = exit.ExitCode()
 		}
 	}
-	// Escapes go first: one inside a secret would hide it from the redactor.
-	kept := cleanLines(tail(c.Output, keptOutput))
-	if len(c.Output) >= keptOutput {
-		_, kept, _ = strings.Cut(kept, "\n")
-	}
+	kept := tail(c.Output, keptOutput)
+	cut := len(c.Output) >= keptOutput
 	return &Failure{
 		Step: c.Step, Program: c.Program, ExitStatus: status, cause: c.Sentinel,
 		output: func() string {
-			text := kept
-			if red != nil {
-				text = red.Scrub(text)
+			// Secrets are looked for twice: as printed, since a secret can hold
+			// a carriage return that cleaning takes out, and cleaned, since an
+			// escape inside a secret hides it.
+			text := cleanLines(scrub(red, kept))
+			if cut {
+				_, text, _ = strings.Cut(text, "\n")
 			}
-			return tail(text, MaxOutput)
+			return tail(scrub(red, text), MaxOutput)
 		},
 	}
+}
+
+func scrub(red *secret.Redactor, s string) string {
+	if red == nil {
+		return s
+	}
+	return red.Scrub(s)
 }
 
 // tail returns the last max bytes of s, starting at a whole character.

@@ -4,6 +4,7 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"slices"
 	"sort"
 	"testing"
 )
@@ -73,6 +74,14 @@ func TestProvisioningGoesThroughCreateWithZeroOptions(t *testing.T) {
 			t.Fatalf("parsing %s: %v", name, err)
 		}
 		ast.Inspect(f, func(n ast.Node) bool {
+			// Nor does a command set one after the literal.
+			if set, ok := n.(*ast.AssignStmt); ok {
+				for _, to := range set.Lhs {
+					if sel, ok := to.(*ast.SelectorExpr); ok && slices.Contains([]string{"PendingMarker", "RemoveOnFailure", "RecordAsWritten", "Collect"}, sel.Sel.Name) {
+						t.Errorf("%s assigns %s, which no command sets", name, sel.Sel.Name)
+					}
+				}
+			}
 			lit, ok := n.(*ast.CompositeLit)
 			if !ok {
 				return true
@@ -90,11 +99,10 @@ func TestProvisioningGoesThroughCreateWithZeroOptions(t *testing.T) {
 					}
 				}
 			}
-			if pkg, isIdent := (*ast.Ident)(nil), false; ok {
-				pkg, isIdent = sel.X.(*ast.Ident)
-				ok = isIdent && pkg.Name == "provision" && sel.Sel.Name == "Options"
+			if !ok || sel.Sel.Name != "Options" {
+				return true
 			}
-			if !ok {
+			if pkg, isIdent := sel.X.(*ast.Ident); !isIdent || pkg.Name != "provision" {
 				return true
 			}
 			literals++

@@ -57,7 +57,10 @@ func TestRunClaudePluginCmd_OutputApart(t *testing.T) {
 		t.Fatalf("with the mark the error is %q, want %q", apart, want)
 	}
 	var f *childoutput.Failure
-	if !errors.As(apart, &f) || !strings.Contains(f.Output(), "already declared") || strings.Contains(f.Output(), "planted-secret-value") {
+	if !errors.As(apart, &f) {
+		t.Fatalf("with the mark the error is %v", apart)
+	}
+	if !strings.Contains(f.Output(), "already declared") || strings.Contains(f.Output(), "planted-secret-value") {
 		t.Errorf("the failure is %v with output %q", f, f.Output())
 	}
 	if !IsDeclaredSourceConflict(today) || !IsDeclaredSourceConflict(apart) {

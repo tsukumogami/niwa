@@ -78,7 +78,9 @@ type Collected struct {
 	// Warnings are the warnings and errors, in the order they came, without
 	// the "warning: " and "error: " a terminal gets.
 	Warnings []string
-	// Failures are the failed child processes among them.
+	// Failures are the failed child processes that were given to a warning or
+	// an error as they are. One already put into words, as a mirror's is, is
+	// only in Warnings.
 	Failures []*childoutput.Failure
 }
 
