@@ -3255,10 +3255,10 @@ A wrong removal can't be undone, so niwa tells two kinds of missing value apart:
 
 - **This machine gives the key none.** niwa read the config files and env files
   it takes values from (listed below, with what it doesn't read), and the key's
-  name isn't in any of them, other than where it is described or asked for. Or
-  the machine's own config leaves the key out (below). The command runs, and the
-  variable isn't set, even when niwa's own environment has one of that name. One
-  line per step names the keys and why:
+  name isn't in any of them, other than in a place that doesn't count (listed
+  below too). Or the machine's own config leaves the key out (below). The command
+  runs, and the variable isn't set, even when niwa's own environment has one of
+  that name. One line per step names the keys and why:
 
   ```
   niwa: warning: before_remove: no value for optional secrets: MY_TOOL_BACKUP_KEY (the configuration gives no value); the command runs without them, unless a file niwa checks in the instance gives one or can't be read

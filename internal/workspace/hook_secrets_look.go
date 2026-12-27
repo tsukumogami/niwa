@@ -322,7 +322,8 @@ func standsIn(v any, path []string, name string) bool {
 }
 
 // givesNothing reports whether the entry v at path is one of the few that name
-// a secret and can't give it a value. Everything it doesn't list may.
+// a secret and can't give it a value. Everything it doesn't list may, except the
+// gate's command rules, which dropCommandRules has already taken out.
 func givesNothing(path []string, v any) bool {
 	text, isText := v.(string)
 	n := len(path)
@@ -443,8 +444,10 @@ func namedInEnv(text, name string) bool {
 
 // sourceLine is the line to show a person for a name standsIn found in text:
 // the first that makes the name count. It asks standsIn again, with the name
-// changed on every line after that one. The finding doesn't depend on it, and it
-// is 0 when no line can be told for sure, as for a name written with an escape.
+// changed on every line after that one. Showing the name on one more line never
+// makes it count less, so a binary search finds the line, and a file that names
+// it often is decoded only a few times. The finding doesn't depend on the line,
+// which is 0 when none can be told for sure, as for a name written with an escape.
 func sourceLine(text string, gated bool, name string) int {
 	lines := strings.SplitAfter(text, "\n")
 	var named []int
