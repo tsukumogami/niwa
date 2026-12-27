@@ -1431,7 +1431,8 @@ again, and out of the clone if the instance is still there. A configuration git
 takes no setting from counts as one that can't be read: an empty file, say, or a
 repository in a format this git doesn't know. So does an incomplete git
 directory that still holds a `config`, such as a submodule's without its `HEAD`.
-So does anything named `.git` inside a `.git` folder.
+So does anything named `.git` inside a `.git` folder that isn't a git directory
+itself.
 A pass that is staging a new review stops at the first one it refuses for this,
 since the next one's clone most likely has the login too; staged documents still
 get their turn. A review that is already staged isn't continued, and the pass

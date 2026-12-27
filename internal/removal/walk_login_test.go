@@ -3,9 +3,12 @@ package removal
 import (
 	"context"
 	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
+	"syscall"
 	"testing"
 )
 
@@ -240,14 +243,21 @@ func TestCheckStoredLogins_FixtureWithoutConfig(t *testing.T) {
 	refusedFor(t, f.checkStoredLogins(), "the git configuration of tools/tree can't be read")
 }
 
-// Nothing in a .git folder is itself named .git. A linked worktree may lie in a
-// bare repository.
+// A repository kept in a .git folder is read like any other. Anything else named
+// .git there is refused. A linked worktree may lie in a bare repository.
 func TestCheckStoredLogins_DotGitInAGitFolder(t *testing.T) {
 	for _, c := range []struct {
 		name string
 		put  func(t *testing.T, path string)
 	}{
-		{"a folder", func(t *testing.T, path string) { gitRun(t, filepath.Dir(path), "init", "-q") }},
+		{"a folder without its HEAD", func(t *testing.T, path string) {
+			gitRun(t, filepath.Dir(path), "init", "-q")
+			dropAll(t, filepath.Join(path, "HEAD"))
+		}},
+		{"a folder without a config", func(t *testing.T, path string) {
+			gitRun(t, filepath.Dir(path), "init", "-q")
+			dropAll(t, filepath.Join(path, "config"))
+		}},
 		{"an empty folder", func(t *testing.T, path string) {
 			if err := os.Mkdir(path, 0o755); err != nil {
 				t.Fatal(err)
@@ -273,6 +283,30 @@ func TestCheckStoredLogins_DotGitInAGitFolder(t *testing.T) {
 			})
 		}
 	}
+
+	for _, dir := range []string{"hooks", "refs/heads", "logs/refs", "objects/tool"} {
+		t.Run("a repository in "+dir, func(t *testing.T) {
+			f := newFixture(t)
+			inner := filepath.Join(f.clone, ".git", filepath.FromSlash(dir))
+			gitRun(t, f.instance, "init", "-q", inner)
+			if err := f.checkStoredLogins(); err != nil {
+				t.Fatalf("refused without a login: %v", err)
+			}
+			putLogin(t, inner)
+			refusedFor(t, f.checkStoredLogins(), "the git configuration of tools/app/.git/"+dir+"/.git holds a login")
+			removalFinds(t, f, "tools/app")
+		})
+	}
+
+	t.Run("one below refs with a commondir file", func(t *testing.T) {
+		f := newFixture(t)
+		outside := filepath.Join(f.root, "outside")
+		bareWithLogin(t, outside)
+		inner := filepath.Join(f.clone, ".git", "refs", "heads", ".git")
+		writeFile(t, filepath.Join(inner, "HEAD"), "ref: refs/heads/main\n")
+		writeFile(t, filepath.Join(inner, "commondir"), outside+"\n")
+		refusedFor(t, f.checkStoredLogins(), "the git configuration of tools/app/.git/refs/heads/.git ")
+	})
 
 	t.Run("a worktree in a bare repository", func(t *testing.T) {
 		f := newFixture(t)
@@ -312,6 +346,102 @@ func TestCheckStoredLogins_BelowOwnFolders(t *testing.T) {
 				if err := f.checkStoredLogins(); err != nil {
 					t.Errorf("refused for less than a repository: %v", err)
 				}
+			})
+		}
+	}
+}
+
+// A branch may be named commondir.
+func TestCheckStoredLogins_BranchNamedCommondir(t *testing.T) {
+	f := newFixture(t)
+	gitRun(t, f.clone, "commit", "-q", "--allow-empty", "-m", "one")
+	gitRun(t, f.clone, "update-ref", "refs/remotes/origin/commondir", "HEAD")
+	gitRun(t, f.clone, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/commondir")
+	if err := f.checkStoredLogins(); err != nil {
+		t.Errorf("refused: %v", err)
+	}
+}
+
+// A folder that is gone by the time the walk reads it is passed over below refs,
+// logs and objects. Anywhere else, or when it can't be read, it's refused.
+func TestStoreVisitor_FolderNotRead(t *testing.T) {
+	f := newFixture(t)
+	gitDir := filepath.Join(f.clone, ".git")
+	for _, c := range []struct {
+		dir  string
+		err  error
+		want int
+	}{
+		{"refs/heads/topic", syscall.ENOENT, 0},
+		{"logs/refs/heads", syscall.ENOENT, 0},
+		{"objects/ab", syscall.ENOENT, 0},
+		{"objects/ab", syscall.EACCES, 1},
+		{"refs", syscall.ENOENT, 1},
+		{"objects", syscall.ENOENT, 1},
+		{"hooks", syscall.ENOENT, 1},
+		{"modules/lib", syscall.ENOENT, 1},
+	} {
+		t.Run(c.dir+", "+c.err.Error(), func(t *testing.T) {
+			path := filepath.Join(gitDir, filepath.FromSlash(c.dir))
+			if err := os.MkdirAll(path, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			w, visit, entry := visitorAt(t, f, gitDir, path)
+			if got := visit(path, entry, &fs.PathError{Op: "open", Path: path, Err: c.err}); got != filepath.SkipDir {
+				t.Errorf("the walk goes on with %v, want SkipDir", got)
+			}
+			if len(w.f.errs) != c.want {
+				t.Errorf("%d folders unread, want %d", len(w.f.errs), c.want)
+			}
+		})
+	}
+}
+
+// visitorAt is a walk of gitDir and its visitor, with the entry for path.
+func visitorAt(t *testing.T, f fixture, gitDir, path string) (*walker, fs.WalkDirFunc, fs.DirEntry) {
+	t.Helper()
+	info, err := os.Lstat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := newWalker(context.Background(), Unit{InstancePath: f.instance}, Policy{})
+	w.everyStore = true
+	return w, w.storeVisitor(gitDir), fs.FileInfoToDirEntry(info)
+}
+
+// A repository that was found is refused when it, or its config, is gone before
+// it is read, below refs, logs and objects too.
+func TestCheckStoredLogins_FoundRepositoryGone(t *testing.T) {
+	for _, dir := range []string{"modules/lib", "objects/tool/lib"} {
+		t.Run("during the walk, "+dir, func(t *testing.T) {
+			f := newFixture(t)
+			gitDir := filepath.Join(f.clone, ".git")
+			store := filepath.Join(gitDir, filepath.FromSlash(dir))
+			gitRun(t, f.instance, "init", "-q", "--bare", store)
+			w, visit, entry := visitorAt(t, f, gitDir, store)
+			if err := visit(store, entry, nil); err != nil || len(w.f.repos) != 1 {
+				t.Fatalf("%d repositories found, want 1: %v", len(w.f.repos), err)
+			}
+			_ = visit(store, entry, &fs.PathError{Op: "open", Path: store, Err: syscall.ENOENT})
+			if len(w.f.errs) != 1 {
+				t.Errorf("%d folders unread, want 1", len(w.f.errs))
+			}
+		})
+		for _, gone := range []string{"", "config"} {
+			t.Run("after the walk, "+filepath.Join(dir, gone), func(t *testing.T) {
+				f := newFixture(t)
+				store := filepath.Join(f.clone, ".git", filepath.FromSlash(dir))
+				gitRun(t, f.instance, "init", "-q", "--bare", store)
+				ctx := context.Background()
+				root := canonical(f.instance)
+				dirs := filterPATH(os.Getenv("PATH"), root)
+				e := &Env{Root: root, Home: f.home, PATH: strings.Join(dirs, ":"), Git: lookIn(dirs, "git", root)}
+				found := walkLogins(ctx, root)
+				if err := e.judgeLogins(ctx, ctx, found, 0); err != nil {
+					t.Fatalf("refused while it's there: %v", err)
+				}
+				dropAll(t, filepath.Join(store, gone))
+				refusedFor(t, e.judgeLogins(ctx, ctx, found, 0), "tools/app/.git/"+dir)
 			})
 		}
 	}

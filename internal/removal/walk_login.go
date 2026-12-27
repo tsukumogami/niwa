@@ -82,11 +82,17 @@ func (w *walker) recorded(info fs.FileInfo) bool {
 // scanStores records every store in the git directory or worktree admin
 // directory dir, at any depth, and the worktrees of each. Below a store's own
 // refs, logs and objects, where a branch can have any name, only a whole store
-// counts. Nothing in a .git folder is itself named .git, so one there is refused.
+// counts. Something named .git in a .git folder is a store, such as that of a
+// repository kept in hooks, or it is refused.
 func (w *walker) scanStores(dir string) {
-	stores := map[string]bool{dir: true}
 	w.scanWorktrees(dir)
-	_ = filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
+	_ = filepath.WalkDir(dir, w.storeVisitor(dir))
+}
+
+// storeVisitor judges one entry of scanStores' walk of dir.
+func (w *walker) storeVisitor(dir string) fs.WalkDirFunc {
+	stores := map[string]bool{dir: true}
+	return func(path string, d fs.DirEntry, err error) error {
 		if ctxErr := w.ctx.Err(); ctxErr != nil {
 			return ctxErr // whoever asked for the walk asks ctx too
 		}
@@ -96,28 +102,41 @@ func (w *walker) scanStores(dir string) {
 			}
 			return nil
 		}
+		below := belowOwn(stores, path)
 		if err != nil {
-			w.unread(path, err)
+			// git tidies up below its own folders, so one that is gone there is
+			// passed over. A store that was found isn't.
+			if !below || !errors.Is(err, fs.ErrNotExist) {
+				w.unread(path, err)
+			}
 			return past()
 		}
 		if path == dir {
 			return nil
 		}
 		parent := filepath.Dir(path)
-		if gitEntryOf(d.Name()) == gitEntryExact && w.inDotGit(parent) {
-			label := w.f.label(path)
-			w.f.keep(label, "unreadable git file: "+label+" is inside a git directory")
-			return past()
+		dotGit := gitEntryOf(d.Name()) == gitEntryExact && w.inDotGit(parent)
+		if dotGit {
+			store := false
+			if d.IsDir() {
+				if store, err = w.looksLikeStore(path); store {
+					store, err = w.hasSettings(path)
+				}
+			}
+			if err != nil {
+				w.unread(path, err)
+				return past()
+			}
+			if !store {
+				label := w.f.label(path)
+				w.f.keep(label, "unreadable git file: "+label+" is inside a git directory")
+				return past()
+			}
 		}
 		if stores[parent] && d.Name() == "modules" && !w.realDir(path) {
 			return past()
 		}
 		part := partOfStore(stores, path)
-		below := false // below a folder where git keeps its own files
-		switch part {
-		case "refs", "logs", "objects":
-			below = !stores[parent]
-		}
 		rel, err := filepath.Rel(dir, parent)
 		if err != nil {
 			w.unread(path, err)
@@ -128,15 +147,13 @@ func (w *walker) scanStores(dir string) {
 		if !d.IsDir() && !link {
 			return nil
 		}
-		looks, err := w.looksLikeStore(path)
+		look := w.looksLikeStore
+		if below && !dotGit { // no branch is named .git
+			look = w.isWholeStore
+		}
+		looks, err := look(path)
 		left := false
-		switch {
-		case err != nil:
-		case below:
-			if looks {
-				looks, err = w.hasSettings(path)
-			}
-		case !looks:
+		if err == nil && !looks && !below {
 			// Under the modules/ of the innermost store every config is a
 			// store's. Elsewhere in it other programs keep a config of their own.
 			parts := 1
@@ -169,7 +186,7 @@ func (w *walker) scanStores(dir string) {
 			return past() // scanWorktrees goes through it
 		}
 		return nil
-	})
+	}
 }
 
 // partOfStore is the entry of the innermost of stores that path is or lies in.
@@ -183,6 +200,19 @@ func partOfStore(stores map[string]bool, path string) string {
 		}
 		path = parent
 	}
+}
+
+// belowOwn reports whether path is below the refs, logs or objects of the
+// innermost of stores, where git keeps its own files, and isn't a store itself.
+func belowOwn(stores map[string]bool, path string) bool {
+	if stores[path] || stores[filepath.Dir(path)] {
+		return false
+	}
+	switch partOfStore(stores, path) {
+	case "refs", "logs", "objects":
+		return true
+	}
+	return false
 }
 
 // inDotGit reports whether dir is a .git folder of the instance or lies in one.
@@ -222,6 +252,23 @@ func (w *walker) hasSettings(dir string) (bool, error) {
 		return config, err
 	}
 	return w.isThere(dir, "commondir")
+}
+
+// isWholeStore reports whether dir has every part of a store: HEAD, a config, and
+// objects and refs as folders or links to folders. Branches can be named after
+// some of them, and one named commondir says nothing about a store.
+func (w *walker) isWholeStore(dir string) (bool, error) {
+	for _, name := range []string{"HEAD", "config"} {
+		if there, err := w.isThere(dir, name); err != nil || !there {
+			return false, err
+		}
+	}
+	for _, name := range []string{"objects", "refs"} {
+		if info, err := os.Stat(filepath.Join(dir, name)); err != nil || !info.IsDir() {
+			return false, unlessGone(err)
+		}
+	}
+	return true, nil
 }
 
 // leftOfStore reports whether dir, which doesn't look like a store, has a
