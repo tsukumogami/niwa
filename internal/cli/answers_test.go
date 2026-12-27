@@ -68,6 +68,10 @@ func (f *answerFixture) advance(d time.Duration) {
 	f.clock.at = f.clock.at.Add(d)
 }
 
+// answerTestPID is the process id the listing gives the fixture's session. An
+// added session's is the next one.
+const answerTestPID = 4243
+
 // newAnswerFixture builds the fixture. answers is appended to the workspace
 // configuration as is; "" declares no [session.answers] table.
 func newAnswerFixture(t testing.TB, answers string) *answerFixture {
@@ -117,8 +121,29 @@ func newAnswerFixture(t testing.TB, answers string) *answerFixture {
 	if err := observe.WriteUnstickState(home, answerTestSession, st); err != nil {
 		t.Fatal(err)
 	}
+	writeQuestionRecords(t, home, answerTestSession, answerTestPID)
 	f.w = observe.NewWatcher(f.config(), "v")
 	return f
+}
+
+// writeQuestionRecords writes what Claude Code keeps beside the transcript of
+// a session at a question: its job state, with no subagent at work, and the
+// status record of its process pid.
+func writeQuestionRecords(t testing.TB, home, session string, pid int) {
+	t.Helper()
+	for path, body := range map[string]string{
+		filepath.Join(jobsDirFor(home), session[:8], "state.json"): fmt.Sprintf(
+			`{"sessionId":%q,"state":"working","inFlight":{"tasks":0,"queued":0,"kinds":[]}}`, session),
+		filepath.Join(statusRecordsDirFor(home), fmt.Sprintf("%d.json", pid)): fmt.Sprintf(
+			`{"pid":%d,"sessionId":%q,%s,%s}`, pid, session, statusAtQuestion, statusFirst),
+	} {
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
 }
 
 // registerAnswerWorkspace adds name at root to the workspace registry the
@@ -146,10 +171,10 @@ func registerAnswerWorkspace(t testing.TB, home, name, root string) {
 func (f *answerFixture) config() observe.Config {
 	cfg := observerConfig(f.home, os.Getenv("PATH"), &strings.Builder{})
 	rows := []runner.Row{{
-		ID: answerTestSession[:8], SessionID: answerTestSession, PID: 4243, Status: "waiting", State: "working", WaitingFor: f.waitingFor,
+		ID: answerTestSession[:8], SessionID: answerTestSession, PID: answerTestPID, Status: "waiting", State: "working", WaitingFor: f.waitingFor,
 	}}
 	for i, id := range f.extra {
-		rows = append(rows, runner.Row{ID: id[:8], SessionID: id, PID: 5000 + i, Status: "waiting", State: "working", WaitingFor: f.waitingFor})
+		rows = append(rows, runner.Row{ID: id[:8], SessionID: id, PID: answerTestPID + 1 + i, Status: "waiting", State: "working", WaitingFor: f.waitingFor})
 	}
 	cfg.Reader = listingRunner{runner.Listing{Rows: rows}}
 	cfg.Now = f.now
@@ -898,6 +923,7 @@ func (f *answerFixture) addSession(t *testing.T, id string) {
 	if err := os.WriteFile(transcript, []byte(body), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	writeQuestionRecords(t, f.home, id, answerTestPID+1+len(f.extra))
 	m := observe.Marker{SessionID: id, DispatchID: "d-" + id[:8], WorkspaceRoot: f.root, Instance: f.inst, DispatchedAt: f.now().Add(-time.Hour)}
 	if err := observe.WriteMarker(hostdir.ObserverWatchedDir(f.home), m); err != nil {
 		t.Fatal(err)
@@ -923,7 +949,7 @@ printf '{"schema":"niwa.session.answer/v1","question":"%s","session_id":"%s","ca
 // detail pass budget spent and starts nothing, and the next pass asks the
 // skipped session first.
 func TestAnswerGatePassBudget(t *testing.T) {
-	const second = "4b1c0000-2222-4111-8111-111111111111"
+	const second = "4b1c0001-2222-4111-8111-111111111111"
 	prev := answerPassBudget
 	answerPassBudget = time.Second
 	t.Cleanup(func() { answerPassBudget = prev })

@@ -57,9 +57,10 @@ const (
 	WhyBlockingNeed    DecisionReason = "blocking-need"
 	// The words from WhyQuestionOpen to WhyTerminalAttached are ReadPrompt's:
 	// why a session at a permission prompt is left (prompt.go). Two more places
-	// give some of them: StillStands gives WhyOpenCallsUnreadable and
-	// WhyStatusRecordUndecided for a question too, and package cli's
-	// dialogRefusal gives WhyTerminalAttached for a claude attach process.
+	// give some of them: ReadQuestion gives WhyOpenCallsUnreadable,
+	// WhySubagentBesideCall and WhyStatusRecordUndecided for a question, and
+	// package cli's dialogRefusal gives WhyTerminalAttached for a claude attach
+	// process.
 	WhyQuestionOpen          DecisionReason = "question-open"
 	WhyQuestionRecorded      DecisionReason = "question-recorded"
 	WhySandboxRequest        DecisionReason = "sandbox-request"
@@ -328,9 +329,9 @@ type DecideInput struct {
 	// interactive, or a finishing wake whose dialog the stop ended).
 	NeedsConnected bool
 	Case           NeedsCase
-	// PromptRefusal is the refusal of the pass's look at a permission prompt
-	// (PromptLook.Refusal). It is "" for a question dialog and for a
-	// finishing wake, whose dialog the stop ended: neither has a look.
+	// PromptRefusal is the refusal of the pass's look at the dialog
+	// (PromptLook.Refusal). It is "" for a finishing wake, whose dialog the
+	// stop ended.
 	PromptRefusal DecisionReason
 }
 
@@ -464,10 +465,10 @@ var decisionReasons = []decisionReasonRow{
 	{WhyQuestionRecorded, DecisionLeave, "the session is listed at a permission prompt or a sandbox request, and its job state holds a `needsAsk` or a `block` record, which Claude Code writes for a question; `needs` alone doesn't count, since a plain prompt has it too"},
 	{WhySandboxRequest, DecisionLeave, "the session waits on a sandbox request, whose records don't say what it is about"},
 	{WhyJobStateUnreadable, DecisionCantTell, "the session is listed at a permission prompt, and its job state is missing or couldn't be read, so whether it holds a question is unknown"},
-	{WhyOpenCallsUnreadable, DecisionCantTell, "the session is listed at a permission prompt, and which calls are open couldn't be told: its transcript or a subagent's is missing, too large or in a form niwa doesn't know, its job state doesn't say which subagents are at work (`inFlight`, `fan`), or it waits for a subagent niwa finds no open call of. For a question dialog only an act's last look before the stop gives this word, when the transcript couldn't be read"},
-	{WhySubagentBesideCall, DecisionLeave, "the session is listed at a permission prompt, and a subagent's call is open beside another subagent's or beside one of the session's own: Claude Code's records don't change when one of two such prompts is answered, so niwa couldn't tell. The session's own call to the tool that starts a subagent isn't counted"},
+	{WhyOpenCallsUnreadable, DecisionCantTell, "the session is listed at a permission prompt, and which calls are open couldn't be told: its transcript or a subagent's is missing, too large or in a form niwa doesn't know, its job state doesn't say which subagents are at work (`inFlight`, `fan`), or it waits for a subagent niwa finds no open call of. A question dialog is left the same way"},
+	{WhySubagentBesideCall, DecisionLeave, "the session is listed at a permission prompt, and a subagent's call is open beside another subagent's or beside one of the session's own: Claude Code's records don't change when one of two such prompts is answered, so niwa couldn't tell. The session's own call to the tool that starts a subagent isn't counted. At a question dialog only questions and plans count (`AskUserQuestion`, `ExitPlanMode`)"},
 	{WhyNoOpenCall, DecisionLeave, "the session is listed at a permission prompt, and neither it nor a subagent has a call open"},
-	{WhyStatusRecordUndecided, DecisionCantTell, "the session is listed at a permission prompt, and Claude Code's status record for its process is missing, couldn't be read, says something else or has no `statusUpdatedAt`. For a question dialog only an act's last look before the stop gives this word, when that look or the pass before it found no `statusUpdatedAt`"},
+	{WhyStatusRecordUndecided, DecisionCantTell, "the session is listed at a permission prompt, and Claude Code's status record for its process is missing, couldn't be read, says something else or has no `statusUpdatedAt`. At a question dialog: the record is missing, couldn't be read, has no `statusUpdatedAt`, or says a permission prompt"},
 	{WhyTerminalAttached, DecisionLeave, "a terminal is attached to the session, or niwa can't tell that none is: the status record doesn't say `unwatched: true`, or an act's last look before the stop found a `claude attach` process or couldn't search for one"},
 	{WhyAttemptsUsed, DecisionLeave, "the session's attempt count has reached 3; on a stopped or stalled session's line that is the count of bring-backs for the same cause whose wake was sent, or may have been, since a turn last ended normally"},
 	{WhyDailyLimit, DecisionLeave, "the observer sent the session 6 wakes in the last 24 hours, one sent and not confirmed and an act still in flight each counting as one, whatever its attempt count reset to"},

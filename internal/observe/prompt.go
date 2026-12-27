@@ -18,8 +18,7 @@ import (
 // gives it an identity. The pass and the last look before a stop both use it.
 
 // PromptSources are where to read about the dialog one session stands on.
-// ReadPrompt uses them all for a permission prompt. For a question QuestionID
-// reads the status record, and StillStands the transcript and the row's word.
+// ReadPrompt and ReadQuestion use them all.
 type PromptSources struct {
 	// WaitingFor and PID are the listing row's.
 	WaitingFor string
@@ -39,14 +38,15 @@ type PromptSources struct {
 	Pending *sources.PendingReader
 }
 
-// PromptLook is what one read says about a permission prompt.
+// PromptLook is what one read says about a permission prompt or a question.
 type PromptLook struct {
 	// Refusal is the first reason the prompt must be left as it is, "" when
 	// there is none.
 	Refusal DecisionReason
 	// ID is the prompt's identity: a digest of the time Claude Code last
 	// changed the session's status and of the ids of every open call, the
-	// subagents' among them. Two looks with the same ID saw the same prompt.
+	// subagents' among them. ReadQuestion says what a question's holds. Two
+	// looks with the same ID saw the same prompt.
 	// "" says niwa can't tell which prompt it is, and is never the same as
 	// anything, another "" included (SamePrompt).
 	ID string
@@ -61,9 +61,9 @@ func SamePrompt(a, b string) bool { return a != "" && a == b }
 // the records as they are now.
 //
 // A permission prompt has to pass ReadPrompt again and be the same prompt. A
-// question a workspace lets niwa act on has to be listed as a question still,
-// stand on the same call (or on none, as before) and be the same dialog by
-// QuestionID: a call that stays open can bring up one question after another.
+// question a workspace lets niwa act on has to pass ReadQuestion again, stand on
+// the same call of the session's own (or on none, as before) and be the same
+// question: a call that stays open can bring up one question after another.
 func StillStands(req UnstickRequest, s PromptSources) DecisionReason {
 	now, known := dialogOf(s.WaitingFor)
 	switch {
@@ -78,28 +78,54 @@ func StillStands(req UnstickRequest, s PromptSources) DecisionReason {
 		}
 		return look.Refusal
 	}
-	calls, err := s.Pending.ReadStrict(s.Transcript)
-	id := QuestionID(s)
+	look, callID := readQuestion(s)
 	switch {
-	case err != nil:
-		return WhyOpenCallsUnreadable
-	case dialogCall(calls) != req.CallID:
+	case look.Refusal != "":
+		return look.Refusal
+	case callID != req.CallID:
 		return WhyDialogChanged
-	case req.PromptID == "" || id == "":
+	case req.PromptID == "":
 		return WhyStatusRecordUndecided
-	case !SamePrompt(req.PromptID, id):
+	case !SamePrompt(req.PromptID, look.ID):
 		return WhyDialogChanged
 	}
 	return ""
 }
 
-// QuestionID is the identity of a question dialog, beside the call it stands
-// on: the time Claude Code last changed the session's status, "" when the
-// status record gives none.
-func QuestionID(s PromptSources) string {
+// ReadQuestion reads the question s's session stands on, from the records
+// ReadPrompt reads and in the same order. A question is left when some open
+// call couldn't be told, since it may be another question; when a subagent's
+// question is open beside another one, since Claude Code can leave the status
+// time as it is when one of the two is answered; and when the status record
+// gives no time or names a permission prompt.
+//
+// Its ID is a digest of that time and of the id of a subagent's open question.
+// A subagent's other calls come and go behind the dialog and don't count. The
+// session's own call isn't in it: StillStands compares that one with the act's.
+func ReadQuestion(s PromptSources) PromptLook {
+	look, _ := readQuestion(s)
+	return look
+}
+
+// readQuestion is ReadQuestion with the session's own call the question
+// stands on (dialogCall), "" when there is none.
+func readQuestion(s PromptSources) (look PromptLook, callID string) {
+	job := sources.ReadJobLook(s.JobsDir, s.Session, s.Recorded)
+	calls := readOpenCalls(s, job.Agents)
 	// Without a record there is no time, whatever the error.
 	rec, _ := sources.ReadPromptRecord(s.SessionsDir, s.PID, s.Session)
-	return promptID(rec.UpdatedAt, nil)
+
+	switch {
+	case !calls.known || calls.unseen:
+		look.Refusal = WhyOpenCallsUnreadable
+	case calls.questionBeside():
+		look.Refusal = WhySubagentBesideCall
+	case rec.Status == sources.StatusRecordPermission || rec.UpdatedAt == 0:
+		look.Refusal = WhyStatusRecordUndecided
+	default:
+		look.ID = promptID(rec.UpdatedAt, calls.subagentQuestions)
+	}
+	return look, calls.dialog
 }
 
 // dialogOf is the class of dialog a listing's waitingFor names, "" for a row
@@ -196,6 +222,22 @@ type openCalls struct {
 	// one of its subagents'.
 	own, subagents int
 	ids            []string
+	// unseen says the session waits for more subagents than have a call open:
+	// another one's may be open where niwa doesn't look.
+	unseen bool
+	// dialog is the session's own call a question stands on (dialogCall),
+	// ownQuestion says it is a question tool's, and subagentQuestions are the
+	// ids of the subagents' question calls.
+	dialog            string
+	ownQuestion       bool
+	subagentQuestions []string
+}
+
+// questionBeside reports whether a subagent's question is open beside another
+// question, the session's own or a subagent's.
+func (c openCalls) questionBeside() bool {
+	n := len(c.subagentQuestions)
+	return n > 1 || n == 1 && c.ownQuestion
 }
 
 // readOpenCalls reads the open calls of s's session and of its subagents,
@@ -203,9 +245,10 @@ type openCalls struct {
 func readOpenCalls(s PromptSources, agents sources.JobAgents) openCalls {
 	var c openCalls
 	own, ownErr := s.Pending.ReadStrict(s.Transcript)
+	c.dialog = dialogCall(own)
 	started := 0
 	for _, call := range own {
-		c.question = c.question || questionTools[call.Name]
+		c.ownQuestion = c.ownQuestion || questionTools[call.Name]
 		c.ids = append(c.ids, call.ID)
 		if agentTools[call.Name] {
 			started++
@@ -215,15 +258,16 @@ func readOpenCalls(s PromptSources, agents sources.JobAgents) openCalls {
 	}
 	subs, subsErr := sources.ReadSubagentCalls(s.Transcript, s.Started, agents.Working)
 	for _, call := range subs {
-		c.question = c.question || questionTools[call.Name]
+		if questionTools[call.Name] {
+			c.subagentQuestions = append(c.subagentQuestions, call.ID)
+		}
 		c.ids = append(c.ids, call.ID)
 		c.subagents++
 	}
-	// The session waits for more subagents than niwa found calls of: another
-	// one's call may be open where niwa doesn't look. With two found the
-	// prompt is left whatever else is open.
-	hidden := started > c.subagents && c.subagents < 2
-	c.known = ownErr == nil && subsErr == nil && agents.Known && !hidden
+	c.question = c.ownQuestion || len(c.subagentQuestions) > 0
+	c.unseen = started > c.subagents
+	// With two found a permission prompt is left whatever else is open.
+	c.known = ownErr == nil && subsErr == nil && agents.Known && (!c.unseen || c.subagents >= 2)
 	return c
 }
 

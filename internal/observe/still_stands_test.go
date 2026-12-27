@@ -36,9 +36,9 @@ func TestStillStands(t *testing.T) {
 		"another question":                                    {class: question, calls: []string{"toolu_q AskUserQuestion"}, now: []string{"toolu_r AskUserQuestion"}, word: "input needed", want: WhyDialogChanged},
 		"a question that is a prompt":                         {class: question, calls: []string{"toolu_q AskUserQuestion"}, now: []string{"toolu_1 Bash"}, word: "permission prompt", want: WhyDialogChanged},
 		"a dialog with no call, still":                        {class: question, word: "dialog open"},
-		"another dialog with no call":                         {class: question, word: "dialog open", change: func(p *promptRecords) { p.record(sessA, atPrompt, nextTime) }, want: WhyDialogChanged},
+		"another dialog with no call":                         {class: question, word: "dialog open", change: func(p *promptRecords) { p.record(sessA, atQuestion, nextTime) }, want: WhyDialogChanged},
 		"no call and no status record":                        {class: question, word: "dialog open", change: func(p *promptRecords) { _ = os.Remove(p.recordFile(sessA)) }, want: WhyStatusRecordUndecided},
-		"a next question, the same call":                      {class: question, calls: []string{"toolu_1 Agent"}, now: []string{"toolu_1 Agent"}, word: "input needed", change: func(p *promptRecords) { p.record(sessA, atPrompt, nextTime) }, want: WhyDialogChanged},
+		"a next question, the same call":                      {class: question, calls: []string{"toolu_q AskUserQuestion"}, now: []string{"toolu_q AskUserQuestion"}, word: "input needed", change: func(p *promptRecords) { p.record(sessA, atQuestion, nextTime) }, want: WhyDialogChanged},
 		"a call and no status record":                         {class: question, calls: []string{"toolu_q AskUserQuestion"}, now: []string{"toolu_q AskUserQuestion"}, word: "input needed", change: func(p *promptRecords) { _ = os.Remove(p.recordFile(sessA)) }, want: WhyStatusRecordUndecided},
 		"a dialog with no call, asked":                        {class: question, now: []string{"toolu_q AskUserQuestion"}, word: "dialog open", want: WhyDialogChanged},
 		"a question with no transcript":                       {class: question, calls: []string{"toolu_q AskUserQuestion"}, word: "input needed", change: func(p *promptRecords) { _ = os.Remove(p.transcript(sessA)) }, want: WhyOpenCallsUnreadable},
@@ -47,13 +47,14 @@ func TestStillStands(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			p := newPromptRecords(t)
-			p.stand(sessA)
-			p.open(sessA, tc.calls...)
 			req := UnstickRequest{Class: tc.class}
 			if tc.class == ClassPermissionPrompt {
+				p.stand(sessA)
+				p.open(sessA, tc.calls...)
 				req.PromptID = p.identity(sessA)
 			} else {
-				req.PromptID = QuestionID(PromptSources{PID: promptPID(sessA), Session: sessA, SessionsDir: p.sessions})
+				p.ask(sessA, tc.calls...)
+				req.PromptID = p.question(sessA, tc.word)
 				if len(tc.calls) > 0 {
 					req.CallID, _, _ = strings.Cut(tc.calls[0], " ")
 				}
@@ -90,7 +91,7 @@ func TestAnUnknownPromptNeverStillStands(t *testing.T) {
 		t.Errorf("StillStands = %q, want %q", got, WhyDialogChanged)
 	}
 	// A question whose status record gave the pass no time comes with none.
-	p.open(sessA)
+	p.ask(sessA)
 	got = StillStands(UnstickRequest{Class: ClassQuestionDialog}, PromptSources{WaitingFor: "dialog open", PID: promptPID(sessA),
 		Session: sessA, Recorded: sessA, Transcript: p.transcript(sessA), JobsDir: p.jobs, SessionsDir: p.sessions})
 	if got != WhyStatusRecordUndecided {
@@ -111,14 +112,13 @@ func TestAnActKnowsTheDialogItsPassSaw(t *testing.T) {
 	})
 	t.Run("a question", func(t *testing.T) {
 		h, clock := newPassHarness(t, delivered)
-		h.open(sessA, "toolu_q AskUserQuestion")
-		h.r.listing = runner.Listing{Rows: []runner.Row{promptRowOf(sessA, "input needed")}}
+		h.r.listing = runner.Listing{Rows: []runner.Row{h.ask(sessA, "toolu_q AskUserQuestion")}}
 		pass(t, h.w)
 		clock.add(11 * time.Minute)
 		pass(t, h.w)
 		h.waitAct(t)
-		want := QuestionID(PromptSources{PID: promptPID(sessA), Session: sessA, SessionsDir: h.sessions})
-		if reqs := h.f.requests(); len(reqs) != 1 || reqs[0].Class != ClassQuestionDialog || reqs[0].CallID != "toolu_q" || want == "" || reqs[0].PromptID != want {
+		want := h.question(sessA, "input needed")
+		if reqs := h.f.requests(); len(reqs) != 1 || reqs[0].Class != ClassQuestionDialog || reqs[0].CallID != "toolu_q" || reqs[0].PromptID != want {
 			t.Fatalf("requests = %+v, want one on the question's call with the identity %q", reqs, want)
 		}
 	})
@@ -129,7 +129,7 @@ func TestAnActKnowsTheDialogItsPassSaw(t *testing.T) {
 // follows another shares its wait.
 func TestAQuestionWithNoCallIsKnownByItsTime(t *testing.T) {
 	h, clock := newPassHarness(t, delivered)
-	h.open(sessA)
+	h.ask(sessA)
 	h.record(sessA, `"status":"waiting","waitingFor":"dialog open"`, firstTime)
 	h.r.listing = runner.Listing{Rows: []runner.Row{promptRowOf(sessA, "dialog open")}}
 	pass(t, h.w)
@@ -137,8 +137,8 @@ func TestAQuestionWithNoCallIsKnownByItsTime(t *testing.T) {
 	clock.add(11 * time.Minute)
 	pass(t, h.w)
 	h.waitAct(t)
-	want := QuestionID(PromptSources{PID: promptPID(sessA), Session: sessA, SessionsDir: h.sessions})
-	if reqs := h.f.requests(); len(reqs) != 1 || reqs[0].CallID != "" || want == "" || reqs[0].PromptID != want {
+	want := h.question(sessA, "dialog open")
+	if reqs := h.f.requests(); len(reqs) != 1 || reqs[0].CallID != "" || reqs[0].PromptID != want {
 		t.Fatalf("requests = %+v, want one with the identity %q", reqs, want)
 	}
 }

@@ -26,10 +26,11 @@ import (
 const (
 	stubPID = 2000004242 // the pid the stub lists its sessions with
 
-	statusAtPrompt = `"status":"waiting","waitingFor":"permission prompt"`
-	statusFirst    = `"statusUpdatedAt":1798387436192`
-	statusNext     = `"statusUpdatedAt":1798387499731`
-	statusAlone    = `"unwatched":true`
+	statusAtPrompt   = `"status":"waiting","waitingFor":"permission prompt"`
+	statusAtQuestion = `"status":"waiting","waitingFor":"input needed"`
+	statusFirst      = `"statusUpdatedAt":1798387436192`
+	statusNext       = `"statusUpdatedAt":1798387499731`
+	statusAlone      = `"unwatched":true`
 
 	// dialogText is in every call these tests write, and must turn up in
 	// nothing an act gives back.
@@ -38,17 +39,16 @@ const (
 
 // standOn makes Claude Code's records say that m's session stands on the dialog
 // req is for, with no terminal attached, and returns req with what a pass would
-// have read about that dialog. The status record says "permission prompt" for a
-// question too: of a question's record niwa takes only the time.
+// have read about that dialog.
 func (rf *retaskFixture) standOn(t *testing.T, m observe.Marker, req observe.UnstickRequest) observe.UnstickRequest {
 	t.Helper()
-	word := "permission prompt"
+	word, status := "permission prompt", statusAtPrompt
 	if req.Class == observe.ClassQuestionDialog {
-		word = "input needed"
+		word, status = "input needed", statusAtQuestion
 	}
 	rf.waitsOn(t, word)
 	rf.setJobFields(t, map[string]any{"inFlight": map[string]any{"tasks": 0, "queued": 0, "kinds": []string{}}})
-	rf.writeStatus(t, m.SessionID, statusAtPrompt, statusFirst, statusAlone)
+	rf.writeStatus(t, m.SessionID, status, statusFirst, statusAlone)
 	rf.attachSearch(t, false, nil)
 	req.PromptID = rf.promptID(m)
 	if req.Class == observe.ClassQuestionDialog {
@@ -60,17 +60,23 @@ func (rf *retaskFixture) standOn(t *testing.T, m observe.Marker, req observe.Uns
 // questionID is the identity a pass gives the question m's session stands on
 // now.
 func (rf *retaskFixture) questionID(m observe.Marker) string {
-	return observe.QuestionID(observe.PromptSources{PID: stubPID, Session: m.SessionID, SessionsDir: statusRecordsDirFor(enginebase.HomeDir())})
+	return observe.ReadQuestion(rf.dialogSources(m, "input needed")).ID
 }
 
 // promptID is the identity a pass gives the prompt m's session stands on now.
 func (rf *retaskFixture) promptID(m observe.Marker) string {
+	return observe.ReadPrompt(rf.dialogSources(m, "permission prompt")).ID
+}
+
+// dialogSources is where a pass reads about the dialog m's session stands on,
+// which the listing names word.
+func (rf *retaskFixture) dialogSources(m observe.Marker, word string) observe.PromptSources {
 	home := enginebase.HomeDir()
-	return observe.ReadPrompt(observe.PromptSources{
-		WaitingFor: "permission prompt", PID: stubPID, Session: m.SessionID, Recorded: m.Recorded(),
+	return observe.PromptSources{
+		WaitingFor: word, PID: stubPID, Session: m.SessionID, Recorded: m.Recorded(),
 		Transcript: sessionattach.TranscriptPath(rf.home, rf.instancePath(), m.SessionID),
 		JobsDir:    jobsDirFor(home), SessionsDir: statusRecordsDirFor(home),
-	}).ID
+	}
 }
 
 // waitsOn changes the word the listing gives for the dialog.
@@ -166,10 +172,12 @@ func dialogAct(t *testing.T, req observe.UnstickRequest, set func(*retaskFixture
 	m := unstickMarker(rf)
 	req = rf.standOn(t, m, req)
 	set(rf)
-	if req.Class == observe.ClassPermissionPrompt {
-		if req.PromptID = rf.promptID(m); req.PromptID == "" {
-			t.Fatal("the worker stands on no prompt niwa can tell")
-		}
+	req.PromptID = rf.promptID(m)
+	if req.Class == observe.ClassQuestionDialog {
+		req.PromptID = rf.questionID(m)
+	}
+	if req.PromptID == "" {
+		t.Fatal("the worker stands on no dialog niwa can tell")
 	}
 	return rf, req
 }
@@ -417,7 +425,7 @@ func TestAQuestionThatChangedSinceThePassIsLeft(t *testing.T) {
 		{"the same question, with a terminal attached", func(t *testing.T, rf *retaskFixture) { rf.attachSearch(t, true, nil) }, ""},
 		{"another question", func(t *testing.T, rf *retaskFixture) { rf.opens(t, "toolu_q2 AskUserQuestion") }, observe.WhyDialogChanged},
 		{"another question behind the same call", func(t *testing.T, rf *retaskFixture) {
-			rf.writeStatus(t, resumeTestSessionID, statusAtPrompt, statusNext, statusAlone)
+			rf.writeStatus(t, resumeTestSessionID, statusAtQuestion, statusNext, statusAlone)
 		}, observe.WhyDialogChanged},
 		{"answered, with no call open", func(t *testing.T, rf *retaskFixture) { rf.opens(t) }, observe.WhyDialogChanged},
 		{"a permission prompt now", func(t *testing.T, rf *retaskFixture) {

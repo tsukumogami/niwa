@@ -68,6 +68,18 @@ func (p *promptRecords) identity(session string) string {
 	return look.ID
 }
 
+// question is the identity of the question session stands on now, which the
+// listing names waitingFor.
+func (p *promptRecords) question(session, waitingFor string) string {
+	p.t.Helper()
+	look := ReadQuestion(PromptSources{WaitingFor: waitingFor, PID: promptPID(session), Session: session, Recorded: session,
+		Transcript: p.transcript(session), JobsDir: p.jobs, SessionsDir: p.sessions})
+	if look.ID == "" {
+		p.t.Fatalf("session %s stands on no question niwa can tell: %+v", session, look)
+	}
+	return look.ID
+}
+
 // write writes body to path, making its folder.
 func (p *promptRecords) write(path, body string) {
 	p.t.Helper()
@@ -153,6 +165,9 @@ const (
 	unwatched = `"unwatched":true`
 )
 
+// atQuestion are the status record fields of a session at a question.
+const atQuestion = `"status":"waiting","waitingFor":"input needed"`
+
 // record writes the status record of session's process.
 func (p *promptRecords) record(session string, fields ...string) {
 	p.t.Helper()
@@ -171,4 +186,14 @@ func (p *promptRecords) stand(session string) runner.Row {
 	p.job(session, needsApprove, noneInFlight)
 	p.record(session, atPrompt, firstTime, unwatched)
 	return promptRowOf(session, "permission prompt")
+}
+
+// ask puts session at a question with calls of its own open, every record
+// agreeing on it, and returns its listing row.
+func (p *promptRecords) ask(session string, calls ...string) runner.Row {
+	p.t.Helper()
+	p.open(session, calls...)
+	p.job(session, noneInFlight)
+	p.record(session, atQuestion, firstTime, unwatched)
+	return promptRowOf(session, "input needed")
 }

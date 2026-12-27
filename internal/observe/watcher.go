@@ -125,15 +125,13 @@ type Config struct {
 	// <harness home>/sessions, where <pid>.json says whether a live process
 	// waits on a permission prompt, since when, and whether a terminal is
 	// attached. It is read only for a live row the listing shows at a
-	// permission prompt, a sandbox request or a question dialog, and for a
-	// question only the time counts (QuestionID). Empty reads every record as
-	// unreadable.
+	// permission prompt, a sandbox request or a question dialog. Empty reads
+	// every record as unreadable.
 	SessionsDir string
 	// ProcessStart is when the process pid started, zero when that can't be
-	// told. A pass asks it about a session at a dialog, and the answer counts
-	// for a permission prompt: a question's look reads no subagent's
-	// transcript. Package cli supplies it. Nil tells no start, so every open
-	// call such a transcript holds counts.
+	// told. A pass asks it about a session at a dialog, whose look reads the
+	// subagents' transcripts. Package cli supplies it. Nil tells no start, so
+	// every open call such a transcript holds counts.
 	ProcessStart func(pid int) time.Time
 	// DaemonLog is the runner's daemon log, which says how each job last
 	// settled. Empty means the runner keeps none, the same as a log that
@@ -773,10 +771,10 @@ func (w *Watcher) Pass(ctx context.Context) error {
 		switch {
 		case class == ClassPermissionPrompt:
 			prompt = ReadPrompt(w.promptSources(m, snaps[i].Rows, ids.certain[m.SessionID]))
-			entries[i].leftToPerson = prompt.Refusal == WhySubagentBesideCall
 		case class == ClassQuestionDialog:
-			prompt.ID = QuestionID(w.promptSources(m, snaps[i].Rows, ids.certain[m.SessionID]))
+			prompt = ReadQuestion(w.promptSources(m, snaps[i].Rows, ids.certain[m.SessionID]))
 		}
+		entries[i].leftToPerson = prompt.Refusal == WhySubagentBesideCall
 		if DecidesFromRecordAlone(r) {
 			// Recorded as waiting on a person, but decided like the
 			// transcript's can't tell: no table, no kept state touched.
@@ -1834,7 +1832,7 @@ func (w *Watcher) promptSources(m Marker, rows []runner.Row, certain bool) Promp
 		}
 	}
 	// An id that isn't certain may name another session's job state, so none is
-	// read: ReadPrompt takes that for an unreadable one and leaves the prompt.
+	// read: that counts as an unreadable one, and the dialog is left.
 	if m.continued() && !certain {
 		s.JobsDir = ""
 	}
@@ -1901,8 +1899,8 @@ type passEntry struct {
 	transcript string
 	pending    *sources.PendingReader
 	callID     string
-	// leftToPerson says the pass's look at the session's permission prompt
-	// found a subagent's call open beside another one. niwa doesn't act while
+	// leftToPerson says the pass's look at the session's dialog found a
+	// subagent's call open beside another one. niwa doesn't act while
 	// that is so, and an alert says so. Each pass looks again.
 	leftToPerson bool
 }

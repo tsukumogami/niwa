@@ -32,9 +32,8 @@ import (
 type UnstickRequest struct {
 	Class  Class
 	CallID string
-	// PromptID is the identity of the permission prompt the act is for
-	// (PromptLook.ID) or of the question (QuestionID), "" when the pass
-	// couldn't tell. The last look before the stop refuses any other
+	// PromptID is the identity of the permission prompt or the question the
+	// act is for (PromptLook.ID), "" when the pass couldn't tell. The last look before the stop refuses any other
 	// dialog, and one with no identity.
 	PromptID string
 	// Case is the dialog's case the pass that decided the act read from the
