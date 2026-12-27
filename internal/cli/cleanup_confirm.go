@@ -114,7 +114,7 @@ type cleanupSeen struct {
 
 // cleanupUnseenWayOut is the way out of a cleanup under --discard-unpushed
 // whose instance changed after the prompt.
-const cleanupUnseenWayOut = "it changed after the terminal had shown what would be deleted; the same command run again shows this too and asks for a new code"
+const cleanupUnseenWayOut = "it changed after the terminal had shown what would be deleted; the same command run again names this too and asks for a new code"
 
 // cleanupLateUnlistedWayOut is the way out when nothing had to be listed and
 // work arrived while that cleanup ran.
@@ -122,7 +122,7 @@ const cleanupLateUnlistedWayOut = "it arrived while the cleanup ran; the same co
 
 // cleanupUnlistedWayOut is the way out of a cleanup under --discard-unpushed
 // and --confirm with a check that couldn't run.
-const cleanupUnlistedWayOut = "so it can't list all the work that would go, and no code is asked for; a person pushes that work, or copies it elsewhere and deletes it here, or makes it readable (a branch that is already pushed only has to be deleted here), then " + cleanupRunAgain
+const cleanupUnlistedWayOut = "so it can't list all the work that would go, and no code is asked for; a person pushes that work, or copies it elsewhere and deletes it here, or makes it readable (a branch on a remote outside GitHub can be deleted here instead, once that remote is seen to have all of it), then " + cleanupRunAgain
 
 // unlistedWayOut is cleanupUnlistedWayOut with what couldn't be checked and
 // why before it, since a program may show a person only the detail.
@@ -227,6 +227,8 @@ func judgeStops(ctx context.Context, c sessionlist.Candidate, p cleanupPlan, not
 	}
 	others := b.blocked()
 	for _, s := range open {
+		// Trying again can't be enough when another stop holds beside it.
+		s.retry = s.retry && len(open) == 1
 		b.refuse(s.reason, "%s", s.detail(b.target, p.discard, others))
 	}
 	return nil

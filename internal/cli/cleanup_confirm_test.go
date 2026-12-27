@@ -249,6 +249,29 @@ func TestCleanupConfirm_ADamagedKotoLogStops(t *testing.T) {
 	})
 }
 
+// Trying again later can't be enough when the session has two ids as well, so
+// koto's message doesn't suggest it then.
+func TestCleanupConfirm_NoRetryBesideTwoIDs(t *testing.T) {
+	f := newConfirmCleanup(t)
+	f.answer(t, "exit 3")
+	f.job(t, tgtAlpha.sessionID, f.continuedJob(tgtAlpha, cleanupRunningSID, stopJobStopped))
+	out, _, err := f.run(t, "--json", tgtAlpha.handle)
+	if err == nil {
+		t.Fatal("cleanup went through")
+	}
+	for _, want := range []string{"ended with exit status 3", "It has two ids"} {
+		if !strings.Contains(out+err.Error(), want) {
+			t.Errorf("the refusal lacks %q:\n%s", want, out)
+		}
+	}
+	for _, not := range []string{"Trying again later", "unless it can confirm the session by then"} {
+		if strings.Contains(out+err.Error(), not) {
+			t.Errorf("the refusal says %q:\n%s", not, out)
+		}
+	}
+	assertUnitKept(t, f.cleanupFixture, tgtAlpha)
+}
+
 // A session with two ids is kept, whichever of them Claude Code lists it
 // under, and the message ends with both.
 func TestCleanupConfirm_TwoIDs(t *testing.T) {
@@ -864,7 +887,7 @@ func TestCleanupConfirm_AListThatIsNotWholeStops(t *testing.T) {
 				t.Fatalf("cleanup went through: %s", out)
 			}
 			// The detail alone says what it is, why, and what helps.
-			for _, want := range append(says, "it can't list", "a person pushes that work", "already pushed only has to be deleted here") {
+			for _, want := range append(says, "it can't list", "a person pushes that work", "a branch on a remote outside GitHub can be deleted here instead, once that remote is seen to have all of it") {
 				if !strings.Contains(refusalDetail(t, out), want) {
 					t.Errorf("detail lacks %q: %s", want, refusalDetail(t, out))
 				}

@@ -2061,11 +2061,13 @@ Work that arrives or changes after the list was shown keeps the session: a commi
 new file, new content in a listed file, a new staged version or mode, in the instance
 or in the session's job directory. niwa compares after the code and once more right
 before its first deletion; the next section says what can still slip in after that.
-The same command run again lists what is new with the rest.
+In the instance it doesn't notice a submodule whose staged commit changed. The same
+command run again names what is new with the rest.
 
-A `before_remove` command runs again after the code. If it writes into the instance or
-the session's job directory each time, that counts as new work, and `--confirm
---discard-unpushed` refuses every time. Have it write somewhere else.
+A `before_remove` command runs again after the code. If it writes files into the
+instance or the session's job directory each time, that counts as new work, and
+`--confirm --discard-unpushed` refuses every time. Have it write somewhere else. It
+may fetch in the instance's repositories.
 
 The setting is read from the workspace configuration only, not from an overlay.
 Without it nothing changes, and niwa runs no koto for a cleanup. A configuration
@@ -2122,7 +2124,7 @@ moves each clone and folder into `.niwa/removing/`.
 
 After either flag has waived something, the look misses a little more, since it
 compares what it finds by name. It doesn't notice a waived file whose content
-changed, a new file in a folder that was waived whole, or a change in a
+on disk changed, a new file in a folder that was waived whole, or a change in a
 repository that couldn't be read and was waived for that. `niwa cleanup --confirm
 --discard-unpushed` is stricter in a workspace that sets `confirm_session`: it
 notices the first two and never waives the third ([Confirming the session before a
