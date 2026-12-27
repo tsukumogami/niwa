@@ -771,8 +771,16 @@ type scope struct {
 	// held are the names ClassifyUnknown keeps as run-time words, since
 	// their values are judged elsewhere: a for loop's variable once every
 	// item was filled in (forItemWrites), and a variable assigned from one,
-	// or from a function's own parameter, which its calls bind.
+	// or from a function's own parameter, which its calls bind. A name is
+	// added by keepUnknown alone, which notes it for dropHeld.
 	held map[string]bool
+	// heldFree says, for a name (or "" for every one), up to which point of
+	// heldLog neither this scope nor one around it holds it; depth is how
+	// many scopes are around it. dropHeld reads them, and keeps at most
+	// maxHeldFree names in heldFree.
+	heldFree map[string]int
+	heldLog  *heldLog
+	depth    int
 	// posFrom, when not 0, is the first positional parameter the walker
 	// can't place: a word of unknown field count was bound before it
 	// (bindPositional), or a shift it didn't follow ran (losePositional,
@@ -954,26 +962,6 @@ func (s *scope) dropVar(name string) {
 	delete(s.maybe, name)
 }
 
-// keepUnknown makes name, just forgotten, one of s.held.
-func (s *scope) keepUnknown(name string) {
-	if s.held == nil {
-		s.held = map[string]bool{}
-	}
-	s.held[name] = true
-}
-
-// dropHeld takes name, or with "" every name, out of held, here and in the
-// scopes around s: it may have been written anew, so its value is no longer
-// one judged elsewhere.
-func (s *scope) dropHeld(name string) {
-	for p := s; p != nil; p = p.up {
-		if name == "" {
-			p.held = nil
-		}
-		delete(p.held, name)
-	}
-}
-
 // dropHeldIn is dropHeld for each name in text, which writes variables the
 // walk doesn't follow by name: every one where part of text is known only at
 // run time.
@@ -1152,6 +1140,7 @@ func newScope(cwd string) *scope {
 		tags:     map[string]bool{},
 		gitCfg:   map[string]string{},
 		exported: map[string]bool{},
+		heldLog:  &heldLog{},
 	}
 }
 
@@ -1204,6 +1193,8 @@ func (s *scope) remoteScope() *scope {
 		allexport:     s.allexport,
 		lookupUnknown: s.lookupUnknown,
 		apart:         s.apart,
+		heldLog:       s.heldLog,
+		depth:         s.depth + 1,
 		up:            s,
 	}
 	for k, v := range s.gitCfg {
@@ -1232,6 +1223,8 @@ func (s *scope) spent() *scope {
 		oldWritten:    true,
 		stackBroken:   true,
 		stackWritten:  true,
+		heldLog:       s.heldLog,
+		depth:         s.depth + 1,
 		up:            s,
 	}
 }
@@ -1284,6 +1277,8 @@ func (s *scope) clone() *scope {
 		elsewhere:    s.elsewhere,
 		physical:     s.physical,
 		apart:        s.apart,
+		heldLog:      s.heldLog,
+		depth:        s.depth + 1,
 		up:           s,
 	}
 	for k := range s.exported {
