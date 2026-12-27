@@ -8,6 +8,8 @@ import (
 	"testing"
 
 	"github.com/tsukumogami/niwa/internal/childoutput"
+	"github.com/tsukumogami/niwa/internal/vault"
+	"github.com/tsukumogami/niwa/internal/vault/fake"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -67,5 +69,66 @@ group = "g"
 	}
 	if _, err := os.Lstat(filepath.Join(root, "w+1")); !os.IsNotExist(err) {
 		t.Errorf("looking for the folder gave %v", err)
+	}
+}
+
+// A plugin install that fails in a collecting run is in the result, and its
+// output holds no secret the run resolved.
+func TestInstance_CollectScrubsPluginOutput(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
+	t.Setenv("GITHUB_TOKEN", "not-a-token")
+	t.Setenv("GH_TOKEN", "not-a-token")
+	factory := fake.NewFactory()
+	if err := vault.DefaultRegistry.Register(factory); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = vault.DefaultRegistry.Unregister(factory.Kind()) })
+	script := filepath.Join(t.TempDir(), "claude")
+	if err := os.WriteFile(script, []byte("#!/bin/sh\necho planted-output resolved-secret-value\nexit 5\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	orig := LookClaude
+	LookClaude = func() (string, error) { return script, nil }
+	t.Cleanup(func() { LookClaude = orig })
+
+	root := t.TempDir()
+	config := `[workspace]
+name = "w"
+
+[claude]
+plugins = ["demo@demo"]
+
+[vault.provider]
+kind = "fake"
+
+[vault.provider.values]
+TOKEN = "resolved-secret-value"
+
+[env.secrets]
+TOKEN = "vault://TOKEN"
+`
+	if err := os.Mkdir(filepath.Join(root, ".niwa"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, ".niwa", "workspace.toml"), []byte(config), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	res, err := Instance(t.Context(), Options{
+		WorkspaceRoot: root, Dir: root, TakeLock: true, Collect: true,
+		InstanceName: func(name string) (string, bool, error) { return name + "+1", false, nil },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res.StepFailures) != 1 {
+		t.Fatalf("failures = %v, warnings = %q; want the plugin install", res.StepFailures, res.Warnings)
+	}
+	if out := res.StepFailures[0].Output(); out != "planted-output ***\n" {
+		t.Errorf("the output is %q", out)
+	}
+	if said := strings.Join(res.Warnings, "\n"); !strings.Contains(said, "claude exited with status 5") || strings.Contains(said, "planted-output") {
+		t.Errorf("the warnings are %q", said)
 	}
 }

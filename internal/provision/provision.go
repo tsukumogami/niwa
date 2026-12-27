@@ -15,6 +15,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/keyreport"
 	"github.com/tsukumogami/niwa/internal/mirror"
 	"github.com/tsukumogami/niwa/internal/removalpass"
+	"github.com/tsukumogami/niwa/internal/secret"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -108,7 +109,9 @@ type Result struct {
 func Instance(ctx context.Context, opts Options) (res Result, failed error) {
 	reporter := workspace.NewReporter(opts.Output)
 	if opts.Collect {
-		ctx = childoutput.Apart(ctx)
+		// The plugin installs run outside the pipeline, which registers the
+		// secrets it resolves with the redactor it finds here.
+		ctx = secret.WithRedactor(childoutput.Apart(ctx), secret.NewRedactor())
 		reporter = workspace.NewCollectingReporter()
 		opts.Output = reporter.Writer()
 		defer func() {

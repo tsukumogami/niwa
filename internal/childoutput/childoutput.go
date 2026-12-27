@@ -79,7 +79,8 @@ func (f *Failure) Message() string {
 func (f *Failure) Unwrap() error { return f.cause }
 
 // Output returns the end of what the child printed, at most MaxOutput bytes,
-// with the run's registered secrets scrubbed. It is untrusted text.
+// without terminal escapes and with the run's registered secrets scrubbed. It
+// is untrusted text.
 func (f *Failure) Output() string {
 	if f.output == nil {
 		return ""
@@ -157,7 +158,8 @@ func failure(red *secret.Redactor, c Child) *Failure {
 			status = exit.ExitCode()
 		}
 	}
-	kept := tail(c.Output, keptOutput)
+	// Escapes go first: one inside a secret would hide it from the redactor.
+	kept := cleanLines(tail(c.Output, keptOutput))
 	return &Failure{
 		Step: c.Step, Program: c.Program, ExitStatus: status, cause: c.Sentinel,
 		output: func() string {

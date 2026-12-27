@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/tsukumogami/niwa/internal/childoutput"
+	"github.com/tsukumogami/niwa/internal/gitexclude"
 	"github.com/tsukumogami/niwa/internal/secret"
 )
 
@@ -388,8 +389,11 @@ func TestCloneWith_OutputApart(t *testing.T) {
 	if today == nil || apart == nil {
 		t.Fatalf("clones of nothing: %v, %v", today, apart)
 	}
-	if !strings.Contains(today.Error(), "fatal:") || strings.Contains(apart.Error(), "fatal:") {
-		t.Errorf("messages: today %q, apart %q", today, apart)
+	if want := "cloning file://" + missing + ": exit status 128\nfatal: "; !strings.HasPrefix(today.Error(), want) {
+		t.Errorf("without the mark the error is %q, want it to start with %q", today, want)
+	}
+	if want := "cloning file://" + missing + ": clone: git exited with status 128"; apart.Error() != want {
+		t.Errorf("with the mark the error is %q, want %q", apart, want)
 	}
 	var f *childoutput.Failure
 	if !errors.As(apart, &f) || !strings.Contains(f.Output(), "fatal:") || f.ExitStatus != 128 {
@@ -404,5 +408,46 @@ func TestCloneWith_OutputApart(t *testing.T) {
 	r2, _ := classifyCloneFailure(apart)
 	if r1 != r2 {
 		t.Errorf("reasons: today %q, apart %q", r1, r2)
+	}
+}
+
+// Every other place where a create runs git keeps git's words out of a marked
+// run's message, and in an unmarked run's as always.
+func TestGitCalls_OutputApart(t *testing.T) {
+	// A repository whose configuration git can't read makes rev-parse fail with
+	// something other than "not a git repository".
+	broken := t.TempDir()
+	initGitRepo(t, broken)
+	if err := os.WriteFile(filepath.Join(broken, ".git", "config"), []byte("[broken\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	missing := "file://" + filepath.Join(t.TempDir(), "missing")
+	calls := map[string]func(ctx context.Context) error{
+		"marketplace": func(ctx context.Context) error {
+			_, err := managedGit(ctx, "", "clone", missing, filepath.Join(t.TempDir(), "x"))
+			return err
+		},
+		"configuration": func(ctx context.Context) error {
+			_, _, err := shallowCloneToTemp(ctx, missing, "")
+			return err
+		},
+		"fetch": func(ctx context.Context) error {
+			return FetchRepo(ctx, broken, NewCollectingReporter())
+		},
+		"exclude": func(ctx context.Context) error {
+			return childoutput.For(ctx, gitexclude.EnsureRepoExclude(broken))
+		},
+	}
+	for name, call := range calls {
+		t.Run(name, func(t *testing.T) {
+			today, apart := call(context.Background()), call(childoutput.Apart(context.Background()))
+			if today == nil || !strings.Contains(today.Error(), "fatal:") {
+				t.Errorf("without the mark the error is %v, want git's words in it", today)
+			}
+			var f *childoutput.Failure
+			if !errors.As(apart, &f) || strings.Contains(apart.Error(), "fatal:") || !strings.Contains(f.Output(), "fatal:") {
+				t.Errorf("with the mark the error is %v", apart)
+			}
+		})
 	}
 }

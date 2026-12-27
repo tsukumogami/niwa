@@ -60,12 +60,12 @@ type CreateOptions struct {
 	// long create to a pass that has the lock. An error from it fails the
 	// create.
 	PendingMarker func(instanceRoot string) error
-	// RemoveOnFailure makes a create that fails leave no directory in the one
-	// case where it otherwise stays, a failed delivery outside the instance. A
-	// directory that can't be removed is named in a LeftoverError. A create
-	// that finds anything at the directory's path fails and changes nothing
-	// there. For a caller that gives nobody the directory until the create has
-	// succeeded.
+	// RemoveOnFailure makes a create that fails leave no directory in the
+	// cases where it otherwise stays: a failed delivery outside the instance,
+	// and a PendingMarker that fails at the end. A directory that can't be
+	// removed is named in a LeftoverError. A create that finds anything at the
+	// directory's path fails and changes nothing there. For a caller that gives
+	// nobody the directory until the create has succeeded.
 	RemoveOnFailure bool
 	// RecordAsWritten makes the create put the files it writes, with their
 	// hashes, into the instance's state several times on the way instead of

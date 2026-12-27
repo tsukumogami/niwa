@@ -1329,8 +1329,15 @@ func (a *Applier) runPipeline(ctx context.Context, cfg *config.WorkspaceConfig, 
 	// the redactor. Constructing it here closes that: by the time setup
 	// scripts run, the fragment set is the set of values materialized into
 	// the repo working trees.
-	redactor := secret.NewRedactor()
-	ctx = secret.WithRedactor(ctx, redactor)
+	//
+	// A caller that runs children of its own outside the pipeline, as the
+	// plugin installs of a collecting run are, gives the context a redactor
+	// to have the same set for their output. No command does.
+	redactor := secret.RedactorFrom(ctx)
+	if redactor == nil {
+		redactor = secret.NewRedactor()
+		ctx = secret.WithRedactor(ctx, redactor)
+	}
 
 	// The run state lets a vault backend replay an earlier verdict on an
 	// unreachable domain or a logged-out principal instead of failing the

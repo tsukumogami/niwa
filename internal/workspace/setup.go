@@ -194,7 +194,7 @@ func runSetupScripts(ctx context.Context, repoDir, setupDir string, r *Reporter,
 					return nil
 				}
 				return childoutput.Error(secret.WithRedactor(ctx, red), childoutput.Child{
-					Step: childoutput.StepSetup, Program: setupDir + "/" + display, Err: err, Output: cleanLines(out.String()),
+					Step: childoutput.StepSetup, Program: setupDir + "/" + display, Err: err, Output: out.String(),
 				}, err)
 			}
 		}

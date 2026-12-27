@@ -149,7 +149,7 @@ func (f createFolder) keep(err error) error {
 
 // LeftoverError is the failure Err of a create that left the folder it made at
 // Path, since removing it failed with Remove. It's a type of its own so a
-// caller that shortens the error of a cancelled call still names what was left.
+// caller can read which folder was left.
 type LeftoverError struct {
 	Path   string
 	Err    error
@@ -210,7 +210,7 @@ func foundAtCreatePath(path string) error {
 
 // removeFailedCreate is what CreateOptions.RemoveOnFailure adds once a create
 // has failed with err. delivered says that the instance was finished and only
-// a delivery outside it failed: then the Claude Code trust it was given is
+// a delivery outside it, or the last pending marker, failed: then the Claude Code trust it was given is
 // withdrawn with it. The caller still holds the instance's lock. The returned
 // error is err, or err with what niwa couldn't remove.
 func (a *Applier) removeFailedCreate(workspaceRoot, instanceRoot string, delivered bool, err error) error {

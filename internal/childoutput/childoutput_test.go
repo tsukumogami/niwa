@@ -118,3 +118,15 @@ func TestForTakesAnAttachedTextOut(t *testing.T) {
 		t.Errorf("For of an error with no failure = %v", got)
 	}
 }
+
+// An escape sequence inside a secret doesn't hide it from the redactor.
+func TestOutputHasNoEscapes(t *testing.T) {
+	red := secret.NewRedactor()
+	red.Register([]byte("planted-secret"))
+	ctx := secret.WithRedactor(Apart(context.Background()), red)
+	err := Error(ctx, Child{Step: StepPlugins, Program: "claude", ExitStatus: 1, Output: "one\r\nplanted\x1b[31m-secret\x1b[0m\n"}, nil)
+	var f *Failure
+	if !errors.As(err, &f) || f.Output() != "one\n***\n" {
+		t.Errorf("the output is %q", f.Output())
+	}
+}

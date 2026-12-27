@@ -398,7 +398,7 @@ func managedGit(ctx context.Context, dir string, args ...string) (string, error)
 			today = fmt.Errorf("git %s: %w: %s", verb, err, msg)
 		}
 		return "", childoutput.Error(ctx, childoutput.Child{
-			Step: childoutput.StepPlugins, Program: "git", Err: err, Output: cleanLines(stderr.String()),
+			Step: childoutput.StepPlugins, Program: "git", Err: err, Output: stderr.String(),
 		}, today)
 	}
 	return string(out), nil
