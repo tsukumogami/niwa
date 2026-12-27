@@ -1497,9 +1497,11 @@ one. The head counts as handled, whether the instance is kept or removed, and
 the message says that it won't be reviewed; the pull request's next commit will
 be tried. A review that is already staged isn't continued at that head either,
 and its head doesn't count as handled. Once the pull request has a new commit
-without such files, a later pass continues the review. The pass still ends as
-failed when a review wasn't started for this. A login found in those files is
-treated like any other.
+without such files, a later pass continues the review, unless an older niwa
+staged it with a list that lacks a name (see
+[Secret-named variables](#secret-named-variables)): no pass continues that one.
+The pass still ends as failed when a review wasn't started for this. A login
+found in those files is treated like any other.
 
 The check has a minute for an instance, and ten seconds for one repository's
 configuration. When the time runs out, niwa refuses the session and the message
