@@ -103,20 +103,33 @@ func (r *Redactor) RegisterValue(v Value) {
 // Scrub is safe to call from multiple goroutines, and safe to call
 // before any fragments are registered (it returns s unchanged).
 func (r *Redactor) Scrub(s string) string {
-	if s == "" {
-		return s
-	}
-	r.mu.Lock()
-	if len(r.fragments) == 0 {
-		r.mu.Unlock()
-		return s
-	}
-	// Copy fragments under lock so Scrub can release the mutex
-	// before doing the replacement work.
-	frags := make([][]byte, len(r.fragments))
-	copy(frags, r.fragments)
-	r.mu.Unlock()
+	return scrubFragments(s, r.registered())
+}
 
+// ScrubCleaned is Scrub of clean(s), with each registered fragment
+// put through clean too. What clean takes out of the text, such as an
+// escape sequence or a carriage return, then hides no fragment, whether
+// it was in the fragment itself or was printed inside it.
+func (r *Redactor) ScrubCleaned(s string, clean func(string) string) string {
+	var frags [][]byte
+	for _, frag := range r.registered() {
+		if cleaned := clean(string(frag)); cleaned != "" {
+			frags = append(frags, []byte(cleaned))
+		}
+	}
+	return scrubFragments(clean(s), frags)
+}
+
+// registered is a copy of the fragments, so that the replacement work
+// needs no lock.
+func (r *Redactor) registered() [][]byte {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return slices.Clone(r.fragments)
+}
+
+// scrubFragments replaces every one of frags in s. It reorders frags.
+func scrubFragments(s string, frags [][]byte) string {
 	// Longest-first ordering. A stable sort keeps registration
 	// order for ties, which is irrelevant to correctness but keeps
 	// test output deterministic.

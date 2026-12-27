@@ -153,19 +153,39 @@ func TestOutputDropsACutLine(t *testing.T) {
 	}
 }
 
-// A secret whose lines end in a carriage return and a newline is found as it
-// was printed.
-func TestOutputScrubsASecretWithCarriageReturns(t *testing.T) {
-	const key = "-----BEGIN KEY-----\r\nplanted-body\r\n-----END KEY-----\r\n"
-	red := secret.NewRedactor()
-	red.Register([]byte(key))
-	ctx := secret.WithRedactor(Apart(context.Background()), red)
-	err := Error(ctx, Child{Step: StepSetup, Program: "x", ExitStatus: 1, Output: "before\r\n" + key + "after\r\n"}, nil)
-	var f *Failure
-	if !errors.As(err, &f) {
-		t.Fatalf("the error is %v", err)
-	}
-	if f.Output() != "before\n***after\n" {
-		t.Errorf("the output is %q", f.Output())
+// What cleaning takes out of the output hides no secret: not one that holds
+// carriage returns, not one an escape splits, and not one that holds another.
+func TestOutputScrubsWhatCleaningChanges(t *testing.T) {
+	const (
+		crlf = "-----BEGIN KEY-----\r\nplanted-body\r\n-----END KEY-----\r\n"
+		lf   = "-----BEGIN KEY-----\nplanted-body\n-----END KEY-----\n"
+		url  = "postgres://app:hunter22@db.internal/x"
+	)
+	for name, c := range map[string]struct {
+		secrets       []string
+		printed, want string
+	}{
+		"holds carriage returns":             {[]string{crlf}, "before\r\n" + crlf + "after\r\n", "before\n***after\n"},
+		"holds them and is split":            {[]string{crlf}, strings.Replace(crlf, "body", "bo\x1b[0mdy", 1) + "after\n", "***after\n"},
+		"holds them, printed without":        {[]string{crlf}, lf + "after\n", "***after\n"},
+		"printed with them":                  {[]string{lf, "planted-body"}, crlf + "after\n", "***after\n"},
+		"holds another and is split":         {[]string{"hunter22", url}, "at postgres://app:hunter22@db\x1b[0m.internal/x\n", "at ***\n"},
+		"holds another, split by a carriage": {[]string{"hunter22", url}, "at postgres://app:hunter22@db\r.internal/x\n", "at ***\n"},
+		"on one line":                        {[]string{"a  planted\r\nvalue"}, "got a planted value\n", "got ***\n"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			red := secret.NewRedactor()
+			for _, s := range c.secrets {
+				red.Register([]byte(s))
+			}
+			err := Error(secret.WithRedactor(Apart(context.Background()), red), Child{Step: StepSetup, Program: "x", ExitStatus: 1, Output: c.printed}, nil)
+			var f *Failure
+			if !errors.As(err, &f) {
+				t.Fatalf("the error is %v", err)
+			}
+			if f.Output() != c.want {
+				t.Errorf("the output is %q, want %q", f.Output(), c.want)
+			}
+		})
 	}
 }

@@ -76,3 +76,28 @@ func TestRunInfisicalExport_OutputApart(t *testing.T) {
 		})
 	}
 }
+
+// A registered secret that holds another and is split by an escape is out of
+// the failure's output whole.
+func TestRunInfisicalExport_OutputApartScrubsOnce(t *testing.T) {
+	red := secret.NewRedactor()
+	red.Register([]byte("hunter22"))
+	red.Register([]byte("postgres://app:hunter22@db.internal/x"))
+	ctx := childoutput.Apart(secret.WithRedactor(context.Background(), red))
+	said := []byte("at postgres://app:hunter22@db\x1b[0m.internal/x")
+	for name, cmd := range map[string]fakeCommander{
+		"it fails":          {stderr: said, exitCode: 1},
+		"it prints no JSON": {stdout: []byte("no json"), stderr: said},
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, _, err := runInfisicalExport(ctx, &cmd, "p", "dev", "/", "")
+			var f *childoutput.Failure
+			if !errors.As(err, &f) {
+				t.Fatalf("no failure in %v", err)
+			}
+			if f.Output() != "at ***" {
+				t.Errorf("the output is %q", f.Output())
+			}
+		})
+	}
+}

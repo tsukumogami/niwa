@@ -77,7 +77,7 @@ func TestProvisioningGoesThroughCreateWithZeroOptions(t *testing.T) {
 			// Nor does a command set one after the literal.
 			if set, ok := n.(*ast.AssignStmt); ok {
 				for _, to := range set.Lhs {
-					if sel, ok := to.(*ast.SelectorExpr); ok && slices.Contains([]string{"PendingMarker", "RemoveOnFailure", "RecordAsWritten", "Collect"}, sel.Sel.Name) {
+					if sel, ok := to.(*ast.SelectorExpr); ok && slices.Contains([]string{"PendingMarker", "RemoveOnFailure", "RecordAsWritten", "Create", "Collect"}, sel.Sel.Name) {
 						t.Errorf("%s assigns %s, which no command sets", name, sel.Sel.Name)
 					}
 				}

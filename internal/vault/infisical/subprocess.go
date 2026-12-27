@@ -363,7 +363,7 @@ func runInfisicalExport(ctx context.Context, c commander, project, env, path, to
 		}
 		if childoutput.IsApart(ctx) {
 			child := childoutput.Child{
-				Step: childoutput.StepSecrets, Program: "infisical", ExitStatus: exitCode, Output: scrubbed,
+				Step: childoutput.StepSecrets, Program: "infisical", ExitStatus: exitCode, Output: string(stderrBytes),
 			}
 			if errors.Is(exportErr, vault.ErrProviderUnreachable) {
 				child.Sentinel = vault.ErrProviderUnreachable
@@ -403,7 +403,7 @@ func runInfisicalExport(ctx context.Context, c commander, project, env, path, to
 		// can't read is not a lapse and needs no probe.
 		scrubbed := vault.ScrubStderr(ctx, stderrBytes)
 		return nil, vault.VersionToken{}, vault.Classify(childoutput.Error(ctx, childoutput.Child{
-			Step: childoutput.StepSecrets, Program: "infisical", Output: scrubbed,
+			Step: childoutput.StepSecrets, Program: "infisical", Output: string(stderrBytes),
 		}, secret.Errorf(
 			"infisical: parsing export output (stderr=%q): %w",
 			strings.TrimSpace(scrubbed), parseErr,

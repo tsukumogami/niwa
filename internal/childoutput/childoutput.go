@@ -82,8 +82,9 @@ func (f *Failure) Message() string {
 func (f *Failure) Unwrap() error { return f.cause }
 
 // Output returns the end of what the child printed, at most MaxOutput bytes,
-// without terminal escapes and with the run's registered secrets scrubbed. It
-// is untrusted text.
+// without terminal escapes and with the run's registered secrets scrubbed. A
+// secret of several lines that starts before the part of the output niwa held
+// isn't recognised. It is untrusted text.
 func (f *Failure) Output() string {
 	if f.output == nil {
 		return ""
@@ -116,7 +117,8 @@ type Child struct {
 	Err error
 	// ExitStatus is used when Err is nil.
 	ExitStatus int
-	// Output is what it printed.
+	// Output is what it printed, not scrubbed beforehand: failure has the
+	// reason.
 	Output string
 	// Sentinel is what errors.Is has to find through the failure. It must
 	// hold nothing the child printed.
@@ -166,23 +168,22 @@ func failure(red *secret.Redactor, c Child) *Failure {
 	return &Failure{
 		Step: c.Step, Program: c.Program, ExitStatus: status, cause: c.Sentinel,
 		output: func() string {
-			// Secrets are looked for twice: as printed, since a secret can hold
-			// a carriage return that cleaning takes out, and cleaned, since an
-			// escape inside a secret hides it.
-			text := cleanLines(scrub(red, kept))
+			// The text is scrubbed once, cleaned, against secrets cleaned the
+			// same way. Scrubbing it as printed first would replace a short
+			// secret inside a longer one that an escape splits, and the rest
+			// of the longer one would no longer be found.
+			var text string
+			if red != nil {
+				text = red.ScrubCleaned(kept, cleanLines)
+			} else {
+				text = cleanLines(kept)
+			}
 			if cut {
 				_, text, _ = strings.Cut(text, "\n")
 			}
-			return tail(scrub(red, text), MaxOutput)
+			return tail(text, MaxOutput)
 		},
 	}
-}
-
-func scrub(red *secret.Redactor, s string) string {
-	if red == nil {
-		return s
-	}
-	return red.Scrub(s)
 }
 
 // tail returns the last max bytes of s, starting at a whole character.
