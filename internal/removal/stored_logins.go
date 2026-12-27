@@ -48,9 +48,14 @@ var (
 // read once the clone's own .git and every other repository are judged, and
 // when they can't all be read the refusal is an ErrReviewFiles.
 func CheckStoredLogins(ctx context.Context, instance, reviewClone, home, pathEnv string) error {
-	caller := ctx
-	ctx, cancel := context.WithTimeout(caller, StoredLoginsTimeout)
+	limited, cancel := context.WithTimeout(ctx, StoredLoginsTimeout)
 	defer cancel()
+	return checkStoredLogins(ctx, limited, instance, reviewClone, home, pathEnv)
+}
+
+// checkStoredLogins is CheckStoredLogins under ctx, which is caller with the
+// limit.
+func checkStoredLogins(caller, ctx context.Context, instance, reviewClone, home, pathEnv string) error {
 	root := canonical(instance)
 	dirs := filterPATH(pathEnv, root)
 	e := &Env{Root: root, Home: home, PATH: strings.Join(dirs, ":"), Git: lookIn(dirs, "git", root)}
@@ -129,6 +134,9 @@ func (e *Env) judgeLogins(caller, ctx context.Context, f found, first int) error
 	}
 	var unread error
 	for _, r := range f.repos[first:] {
+		if ctx.Err() != nil {
+			break
+		}
 		err := e.judgeLogin(caller, ctx, r)
 		if errors.Is(err, errLoginFound) {
 			return err
@@ -136,9 +144,12 @@ func (e *Env) judgeLogins(caller, ctx context.Context, f found, first int) error
 		if unread == nil {
 			unread = err
 		}
-		if ctx.Err() != nil {
-			break
-		}
+	}
+	// Asked once more after the last repository, so that a loop left early can
+	// never mean that no login is stored. It also refuses when the time ran
+	// out right after the last one, which is the simple and safe answer.
+	if unread == nil && ctx.Err() != nil {
+		return checkUnfinished(caller)
 	}
 	return unread
 }

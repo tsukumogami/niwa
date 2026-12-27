@@ -480,6 +480,86 @@ func TestCheckStoredLogins_SaysItRanOutOfTime(t *testing.T) {
 	})
 }
 
+// endedCtx has ended, with end, once the stand-in for git has run reads times.
+type endedCtx struct {
+	context.Context
+	end   error
+	reads func() int
+	after int
+}
+
+func (c endedCtx) Err() error {
+	if c.reads() >= c.after {
+		return c.end
+	}
+	return nil
+}
+
+// A check that ends between two reads, or right after the last one, refuses as
+// unfinished: that every read so far found nothing never counts as a pass. In
+// a review it isn't an ErrReviewFiles, so the pass stops, as it does in
+// TestRunWatchOnce_StopsBeforeTheRestIsJudged in internal/cli.
+func TestCheckStoredLogins_EndsBetweenReads(t *testing.T) {
+	git, err := exec.LookPath("git")
+	if err != nil {
+		t.Skip("git not installed")
+	}
+	const slow, stopped = "so not every git configuration in the instance was read", "the check was stopped before it had read"
+	for _, c := range []struct {
+		name   string
+		review bool
+		after  int // reads until the end, of two, or three in a review
+		login  bool
+		caller bool // the caller's context ends, not the check's own
+		text   string
+	}{
+		{"out of time after the first", false, 1, true, false, slow},
+		{"out of time after the last", false, 2, false, false, slow},
+		{"stopped after the first", false, 1, true, true, stopped},
+		{"out of time after the first, in a review", true, 1, true, false, slow},
+		{"out of time after the last, in a review", true, 3, false, false, slow},
+		{"stopped after the first, in a review", true, 1, true, true, stopped},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			f := newFixture(t)
+			last, clone := filepath.Join(f.instance, "tools", "last"), ""
+			gitRun(t, f.instance, "init", "-q", last)
+			if c.login {
+				gitRun(t, last, "config", "http.extraHeader", "X-Key: "+madeUpLogin)
+			}
+			if c.review {
+				clone = "pr-clone"
+				gitRun(t, f.instance, "init", "-q", filepath.Join(f.instance, clone))
+			}
+
+			bin, log := t.TempDir(), filepath.Join(t.TempDir(), "reads")
+			script := "#!/bin/sh\n'" + git + "' \"$@\"\ncode=$?\necho read >>'" + log + "'\nexit $code\n"
+			if err := os.WriteFile(filepath.Join(bin, "git"), []byte(script), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			reads := func() int {
+				b, _ := os.ReadFile(log)
+				return strings.Count(string(b), "\n")
+			}
+			caller := context.Background()
+			ctx := endedCtx{caller, context.DeadlineExceeded, reads, c.after}
+			if c.caller {
+				ctx.end = context.Canceled
+				caller = ctx
+			}
+
+			err := checkStoredLogins(caller, ctx, f.instance, clone, f.home, bin)
+			refusedFor(t, err, c.text)
+			if !errors.Is(err, ErrStoredLogin) || errors.Is(err, ErrReviewFiles) {
+				t.Errorf("want an ErrStoredLogin that isn't an ErrReviewFiles: %v", err)
+			}
+			if got := reads(); got != c.after {
+				t.Errorf("%d reads, want %d", got, c.after)
+			}
+		})
+	}
+}
+
 // What can't be read is refused, without the text of the file.
 func TestCheckStoredLogins_Unreadable(t *testing.T) {
 	t.Run("a configuration git can't read", func(t *testing.T) {
