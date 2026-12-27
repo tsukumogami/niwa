@@ -135,6 +135,22 @@ func readStoreFile(path string, max int64) ([]byte, error) {
 	return data, nil
 }
 
+// PrepareStoreDirs is prepareLaunchStore, for a directory of the launch store
+// another package writes.
+func PrepareStoreDirs(root string, subs ...string) error { return prepareLaunchStore(root, subs...) }
+
+// CheckStoreDirs is checkLaunchStore, for a directory of the launch store
+// another package reads.
+func CheckStoreDirs(root string, subs ...string) error { return checkLaunchStore(root, subs...) }
+
+// WriteStoreFile is writeStoreFile, for a package that has prepared the
+// directory with PrepareStoreDirs.
+func WriteStoreFile(path string, data []byte) error { return writeStoreFile(path, data) }
+
+// ReadStoreFile is readStoreFile, for a package that has checked the directory
+// with CheckStoreDirs.
+func ReadStoreFile(path string, max int64) ([]byte, error) { return readStoreFile(path, max) }
+
 // makeStoreDirPrivate opens dir without following a link, checks the open
 // descriptor as refuseStoreDir does, and makes it 0700 if it isn't.
 func makeStoreDirPrivate(dir string) error {

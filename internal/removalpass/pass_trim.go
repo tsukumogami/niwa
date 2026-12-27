@@ -180,8 +180,9 @@ func (a *PassActor) trimStoppedUnits(units []stoppedUnit, taken map[string]bool)
 
 // trimStoppedUnit judges one stopped unit under its instance's lock, taken
 // without blocking, and trims what the verdict names. A held lock, a unit
-// gone, one the dispatch-retain marker holds, one whose sessions aren't all
-// stopped now, and one whose facts can't be read in time are left alone.
+// gone, one the dispatch-retain marker or a program that hosts Claude Code
+// holds, one whose sessions aren't all stopped now, and one whose facts can't
+// be read in time are left alone.
 func (a *PassActor) trimStoppedUnit(u stoppedUnit) int {
 	release, err := instancelock.Take(u.InstancePath, a.LockHolder)
 	if err != nil {
@@ -192,6 +193,9 @@ func (a *PassActor) trimStoppedUnit(u stoppedUnit) int {
 		return 0
 	}
 	if held, _ := removal.DispatchRetained(u.InstancePath); held {
+		return 0
+	}
+	if HeldByProgram(a.Root, u.InstancePath, a.Now).Reason != "" {
 		return 0
 	}
 	t := ReapTarget{SessionID: u.SessionID, InstancePath: u.InstancePath, Agent: u.Mapping.Agent, Mapping: u.Mapping}

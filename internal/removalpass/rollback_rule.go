@@ -46,7 +46,8 @@ type RollbackUnit struct {
 	// caller that did may set it, once its create has succeeded, or has failed
 	// after it made the directory itself (CreateOptions.RemoveOnFailure): no
 	// earlier session can be recorded for such an instance, so a damaged
-	// session store (storeDamaged) doesn't keep it. Without it, every error
+	// session store (storeDamaged) doesn't keep it, and no program can hold a
+	// session in it, so the hold records aren't asked. Without it, every error
 	// reading the store keeps.
 	JustCreated bool
 }
@@ -72,6 +73,11 @@ func JudgeByRule(ctx context.Context, workspaceRoot string, u RollbackUnit, jobs
 		return removal.Verdict{Kind: removal.Reap}, ""
 	} else if err != nil {
 		return keep("its instance can't be read: " + err.Error())
+	}
+	if !u.JustCreated {
+		if why := HeldByProgram(workspaceRoot, u.InstancePath, time.Now()); why.Reason != "" {
+			return removal.Verdict{Kind: removal.Keep, Checks: []removal.Check{holdCheck(why)}}, ""
+		}
 	}
 
 	cfg, cfgErr := sessionlist.LoadWorkspaceConfig(workspaceRoot)
