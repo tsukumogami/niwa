@@ -297,6 +297,19 @@ func (w *Workspace) Use(t testing.TB) {
 	}
 }
 
+// RecordsHome is the home a package's tests look for the agents' session
+// records under: HOME, as it is when it's asked for. TestMain puts it in
+// removalpass.CallerRecordsHome, which reads the account's home otherwise. A
+// test with no HOME of its own fails here.
+func RecordsHome() string {
+	home := os.Getenv("HOME")
+	account, _ := callerplace.AccountHome()
+	if home == "" || filepath.Clean(home) == filepath.Clean(account) {
+		panic("a test reads session records without a home of its own: set HOME to a temporary folder")
+	}
+	return home
+}
+
 // dispatch writes what niwa dispatch leaves for one session: the instance,
 // the session mapping, the launch record, the authority record, the lineage
 // entry and the session-state file, with the transcript Claude Code keeps. n
