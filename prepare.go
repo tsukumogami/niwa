@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"syscall"
 	"unicode"
@@ -150,8 +151,10 @@ var folderVariables = []string{"HOME", "XDG_CONFIG_HOME", "XDG_STATE_HOME", "CLA
 func PrepareInstance(ctx context.Context, opts PrepareOptions) (*PreparedInstance, error) {
 	// Before anything else, so that no child runs without it.
 	ctx = childoutput.Apart(ctx)
-	text := cleanFor(slices.Concat(os.Environ(), opts.Env), opts.WorkspaceRoot)
+	env := slices.Concat(os.Environ(), opts.Env)
 	created, err := create(ctx, opts)
+	// Now that it's known what the call left.
+	text := cleanFor(env, slices.Concat(opts.folders(env), foldersIn(err))...)
 	if err != nil {
 		return nil, prepareError(ctx, text, err)
 	}
@@ -163,6 +166,18 @@ func PrepareInstance(ctx context.Context, opts PrepareOptions) (*PreparedInstanc
 		inst.StepFailures = append(inst.StepFailures, newStepError(text, f))
 	}
 	return inst, nil
+}
+
+// folders is the folders and files a call with these options and the variables
+// of env works in.
+func (o PrepareOptions) folders(env []string) []string {
+	all := []string{o.WorkspaceRoot, o.NiwaPath}
+	for _, kv := range env {
+		if name, value, _ := strings.Cut(kv, "="); slices.Contains(folderVariables, name) {
+			all = append(all, value)
+		}
+	}
+	return all
 }
 
 // create is prepareInstance. A test replaces it.
@@ -458,8 +473,9 @@ func checkNiwaPath(path string) error {
 	if path == "" {
 		return enginebase.Refuse(clidoc.ReasonNiwaPathMissing, "NiwaPath is empty: name the niwa the instance's hooks run")
 	}
+	// The paths are quoted whole: the guard wouldn't know a piece of one.
 	refuse := func(why string) error {
-		return enginebase.Refuse(clidoc.ReasonNiwaPathInvalid, "NiwaPath %s %s", launchplan.QuoteEntry(path), why)
+		return enginebase.Refuse(clidoc.ReasonNiwaPathInvalid, "NiwaPath %s %s", strconv.Quote(path), why)
 	}
 	if !filepath.IsAbs(path) {
 		return refuse("isn't an absolute path")
@@ -469,7 +485,7 @@ func checkNiwaPath(path string) error {
 		return refuse("isn't there or can't be read")
 	}
 	if open != "" {
-		return refuse(fmt.Sprintf("goes through %s, which everyone can write to, another user owns or niwa can't read", launchplan.QuoteEntry(open)))
+		return &throughFolder{refuse(fmt.Sprintf("goes through %s, which everyone can write to, another user owns or niwa can't read", strconv.Quote(open))), open}
 	}
 	if !isProgram(path) {
 		return refuse("isn't a file that can be run")

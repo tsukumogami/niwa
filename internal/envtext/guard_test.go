@@ -170,6 +170,7 @@ func TestGuardKnowsFolders(t *testing.T) {
 		{"given from where the call is", nil, []string{"my planted/work"}, "my planted/work is " + folder},
 		{"in a variable", []string{"HOME=" + folder}, nil, folder + "/planted, PLANTED"},
 		{"in a variable that is a list", []string{"PATH=/bin:" + folder + ":/usr/bin"}, nil, folder + "/planted, PLANTED"},
+		{"in a variable, as a link", []string{"TMPDIR=" + link}, nil, link + "/x is " + folder + "/x, PLANTED"},
 		{"in quotes", nil, []string{folder}, `{"at":"` + folder + `/planted","for":"PLANTED"}`},
 		{"in quotes, escaped", nil, []string{"/work/my <planted>\tfolder"}, asJSON(t, "/work/my <planted>\tfolder/x") + " " + inside(strconv.Quote("/work/my <planted>\tfolder/x")) + " PLANTED"},
 		{"for a URL", nil, []string{folder}, "file://" + strings.ReplaceAll(folder, " ", "%20") + "/planted PLANTED"},

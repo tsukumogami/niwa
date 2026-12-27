@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -16,7 +17,6 @@ import (
 	"github.com/tsukumogami/niwa/internal/callerplace"
 	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/config"
-	"github.com/tsukumogami/niwa/internal/launchplan"
 )
 
 // Every reason but failed is given before anything is written, and the message
@@ -87,7 +87,7 @@ func TestPrepareInstanceGivesEachReason(t *testing.T) {
 			t.Cleanup(niwa.StubOwner(os.Getuid()+1, filepath.Join(w.base, owned)))
 		}
 	}
-	through := func(name string) string { return "goes through " + launchplan.QuoteEntry(filepath.Join(w.base, name)) }
+	through := func(name string) string { return "goes through " + strconv.Quote(filepath.Join(w.base, name)) }
 	rootAt := func(name string) change {
 		return func(o *niwa.PrepareOptions) {
 			w.write(t, name+"/.niwa/workspace.toml", w.workspace(), 0o644)

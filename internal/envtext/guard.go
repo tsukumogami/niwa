@@ -11,6 +11,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+
+	"github.com/tsukumogami/niwa/internal/filelock"
 )
 
 // holds is what a guarded variable has in it.
@@ -92,8 +94,8 @@ var words = []string{
 //
 // It leaves a folder's name alone, since a message has to name the folder that
 // is there. What it can't tell:
-//   - A value right after a slash outside a URL, as in "a/b@token", is taken for
-//     a folder and stays.
+//   - A value anywhere after a slash in the same unbroken text, outside a URL,
+//     is taken for a folder and stays, as in "a/b@token" and "/my work:token".
 //   - A folder with a space in its name that no one gave NewGuard is taken for
 //     two texts, so a part of its name that is also a piece of a value goes.
 //   - A value in upper case that wasn't, one joined to a word with "_", and a
@@ -183,13 +185,7 @@ func NewGuard(environ []string, folders ...string) Guard {
 func foldersOf(values map[string][]string, given []string) []string {
 	var all []string
 	for _, folder := range given {
-		all = append(all, folder)
-		if full, err := filepath.Abs(folder); err == nil && folder != "" {
-			all = append(all, full)
-			if resolved, err := filepath.EvalSymlinks(full); err == nil {
-				all = append(all, resolved)
-			}
-		}
+		all = append(all, spellings(folder)...)
 	}
 	for name, held := range values {
 		if strings.HasPrefix(name, "GIT_CONFIG_") {
@@ -205,7 +201,7 @@ func foldersOf(values map[string][]string, given []string) []string {
 				}
 				// A command with a value in its arguments isn't there.
 				if _, err := os.Stat(folder); err == nil {
-					all = append(all, folder)
+					all = append(all, spellings(folder)...)
 				}
 			}
 		}
@@ -224,6 +220,22 @@ func foldersOf(values map[string][]string, given []string) []string {
 		}
 	}
 	return slices.Collect(maps.Keys(written))
+}
+
+// spellings is the names a message can have for folder: as it's given, absolute,
+// with its links resolved, and with the letter case the file system has for it.
+func spellings(folder string) []string {
+	if folder == "" {
+		return nil
+	}
+	all := []string{folder, filelock.CanonicalPath(folder)}
+	if full, err := filepath.Abs(folder); err == nil {
+		all = append(all, full)
+		if resolved, err := filepath.EvalSymlinks(full); err == nil {
+			all = append(all, resolved)
+		}
+	}
+	return all
 }
 
 // Text is s with each form's variable in its place.

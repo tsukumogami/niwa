@@ -140,11 +140,42 @@ type clean func(string) string
 // guardOf makes the guard for an environment. A test replaces it.
 var guardOf = envtext.NewGuard
 
-// cleanFor is the clean of a call with the variables of env in the workspace
-// root. The guard comes first: a value cut to a length isn't one it knows.
-func cleanFor(env []string, root string) clean {
-	guard := guardOf(env, root)
+// cleanFor is the clean of a call with the variables of env whose messages can
+// name folders. The guard comes first: a value cut to a length isn't one it
+// knows.
+func cleanFor(env []string, folders ...string) clean {
+	guard := guardOf(env, folders...)
 	return func(s string) string { return enginebase.Text(guard.Text(s)) }
+}
+
+// throughFolder is a refusal that names a folder the caller may not know, such
+// as one a link of the caller's leads through.
+type throughFolder struct {
+	error
+	folder string
+}
+
+func (e *throughFolder) Unwrap() error { return e.error }
+
+// foldersIn is the folders and links the errors of err name: what a failed call
+// left, and what a refusal is about.
+func foldersIn(err error) []string {
+	var found []string
+	switch e := err.(type) {
+	case *workspace.LeftoverError:
+		found = append(found, e.Path)
+	case *throughFolder:
+		found = append(found, e.folder)
+	}
+	switch e := err.(type) {
+	case interface{ Unwrap() error }:
+		found = append(found, foldersIn(e.Unwrap())...)
+	case interface{ Unwrap() []error }:
+		for _, one := range e.Unwrap() {
+			found = append(found, foldersIn(one)...)
+		}
+	}
+	return found
 }
 
 func newStepError(text clean, f *childoutput.Failure) *StepError {
