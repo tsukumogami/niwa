@@ -87,9 +87,9 @@ func TestPrepareInstanceShowsNoVariablesValue(t *testing.T) {
 	type plant = map[string]string
 	planted := map[string]bool{}
 	together := plant{"PATH": "planted-programs:/planted-folder/programs"}
-	for name, value := range plantedIn {
-		if value != "" {
-			together[name] = value
+	for name, p := range plantedIn {
+		if p.value != "" {
+			together[name] = p.value
 		}
 	}
 	alone := func(name string) plant { return plant{name: "planted-" + strings.ToLower(name)} }

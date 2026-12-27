@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"go/ast"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -72,7 +74,6 @@ func TestPrepareInstanceGuardsEveryWayOut(t *testing.T) {
 		{"a step", t.Context(), fmt.Errorf("creating %s: %w", shown, step()), is(new(*niwa.StepError)), true},
 		{"a mode", t.Context(), &launchplan.ProgramModeError{Reason: "permission-mode-too-loose", Detail: shown, Allowed: []string{"plan"}}, is(new(*niwa.PermissionModeError)), true},
 		{"a mode that isn't one", t.Context(), &launchplan.ProgramModeError{Reason: clidoc.ReasonRequestInvalid, Detail: shown}, nil, true},
-		{"a disk", t.Context(), &niwa.LowDiskError{Path: shown}, is(new(*niwa.LowDiskError)), true},
 		{"a variable", t.Context(), &niwa.VariableError{Name: shown}, is(new(*niwa.VariableError)), true},
 		{"what is left of a call that was given up", ended, left, func(err error) bool { return errors.Is(err, context.Canceled) }, true},
 		{"what is left of a call that took too long", late, left, func(err error) bool { return errors.Is(err, context.DeadlineExceeded) }, true},
@@ -98,6 +99,48 @@ func TestPrepareInstanceGuardsEveryWayOut(t *testing.T) {
 				t.Errorf("it doesn't name the folder: %v", err)
 			}
 		})
+	}
+}
+
+// The folder of a LowDiskError is the one that was measured, letter for letter.
+// Its message is clean.
+func TestPrepareInstanceNamesTheFullDisk(t *testing.T) {
+	t.Setenv("GH_TOKEN", "planted-token")
+	const folder = "/work/a planted-token\x1b[31m folder"
+	defer niwa.StubPrepare(nil, nil, &niwa.LowDiskError{Path: folder, NeededBytes: 1})()
+	_, err := niwa.PrepareInstance(t.Context(), niwa.PrepareOptions{})
+	var low *niwa.LowDiskError
+	if !errors.As(err, &low) || low.Path != folder {
+		t.Fatalf("the folder isn't %q: %#v", folder, low)
+	}
+	for _, said := range []string{err.Error(), low.Error(), (&niwa.LowDiskError{Path: folder}).Error()} {
+		if strings.Contains(said, "\x1b") {
+			t.Errorf("the message has a terminal's code: %q", said)
+		}
+	}
+	if said := low.Error(); strings.Contains(said, "planted-token") || !strings.Contains(said, "GH_TOKEN") {
+		t.Errorf("the message shows a value: %q", said)
+	}
+}
+
+// A workspace below a folder that has a space, and a word of a variable's value,
+// in its name: the error names the folder that is left, and it's there.
+func TestPrepareInstanceNamesTheFolderThatIsLeft(t *testing.T) {
+	fileRemotes(t)
+	w, opts := prepareHere(t)
+	w.setup(t, "echo mine > new.go\nrm \"$i/.niwa/instance.json\" && mkdir \"$i/.niwa/instance.json\"\n")
+	root := filepath.Join(w.base, "my planted", "work")
+	must(t, os.MkdirAll(filepath.Dir(root), 0o755))
+	must(t, os.Rename(w.root, root))
+	t.Setenv("NO_PROXY", "localhost,.planted")
+	opts.WorkspaceRoot = root
+	opts.Env = os.Environ()
+	var err error
+	silent(t, func() { _, err = niwa.PrepareInstance(t.Context(), opts) })
+	reasonOf(t, err)
+	left, _ := filepath.Glob(filepath.Join(root, "work+*"))
+	if len(left) != 1 || !strings.Contains(err.Error(), left[0]) || strings.Contains(err.Error(), "NO_PROXY") {
+		t.Errorf("%q is left, and the error says: %v", left, err)
 	}
 }
 

@@ -47,6 +47,11 @@ import (
 // warnings hold no value of an address or credential variable, and no other
 // value from Env except a folder in a path the message has to name.
 //
+// niwa does that by putting the variable's name where it recognises such a
+// value, and it doesn't recognise every one. A value under six characters, a
+// number or a common word can stay. The other way round, any text that equals a
+// part of such a value can be replaced, a repository's owner or name included.
+//
 // So what was encoded can't be decoded into the same request. From JSON it comes
 // back with no task and no variables, and no error says so. What was written as
 // XML or gob isn't for decoding at all.
@@ -145,7 +150,7 @@ var folderVariables = []string{"HOME", "XDG_CONFIG_HOME", "XDG_STATE_HOME", "CLA
 func PrepareInstance(ctx context.Context, opts PrepareOptions) (*PreparedInstance, error) {
 	// Before anything else, so that no child runs without it.
 	ctx = childoutput.Apart(ctx)
-	text := cleanFor(slices.Concat(os.Environ(), opts.Env))
+	text := cleanFor(slices.Concat(os.Environ(), opts.Env), opts.WorkspaceRoot)
 	created, err := create(ctx, opts)
 	if err != nil {
 		return nil, prepareError(ctx, text, err)

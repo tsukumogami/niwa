@@ -27,7 +27,7 @@ func StubOwner(uid int, paths ...string) (restore func()) {
 // GuardOff has PrepareInstance take no variable's value out of what it returns
 // until restore is called, so that a test sees what its sources say.
 func GuardOff() (restore func()) {
-	guardOf = func([]string) envtext.Guard { return envtext.Guard{} }
+	guardOf = func([]string, ...string) envtext.Guard { return envtext.Guard{} }
 	return func() { guardOf = envtext.NewGuard }
 }
 

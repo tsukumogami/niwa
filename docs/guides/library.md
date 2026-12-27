@@ -569,10 +569,15 @@ removes the secrets it knows, and others can be left. Treat it as text from a
 stranger: show it to the person with control sequences removed, and don't log,
 store or send it. Error messages and warnings don't show it or the task. Error
 messages and warnings hold no value of an address or credential variable, and no
-other value from `Env` except a folder in a path the message has to name. So you
-can log those, and a `StepError` itself. They can name folders, repositories and
-URLs. Where a repository's URL has the host that such a variable holds, the
-message has the variable's name in the host's place.
+other value from `Env` except a folder in a path the message has to name. They
+can name folders, repositories and URLs, and so can a `StepError` itself.
+
+niwa does that by putting the variable's name where it recognises such a value,
+and it doesn't recognise every one. A value under six characters, a number or a
+common word can stay. The other way round, any text that equals a part of such a
+value can be replaced, a repository's owner or name included. So where a
+repository's URL has the host that such a variable holds, the message has the
+variable's name in the host's place. Log these messages with that in mind.
 
 ## Errors and warnings
 

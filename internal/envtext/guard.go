@@ -6,6 +6,7 @@ import (
 	"maps"
 	"net/url"
 	"os"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strconv"
@@ -24,13 +25,15 @@ const (
 	aCredential
 )
 
-// guarded is the variables that niwa, or a program it runs, reads as an address
-// or a credential. Where two hold the same text, a message names the first. The
-// numbered variables of git's configuration are read beside these.
-var guarded = []struct {
+type variable struct {
 	name string
 	has  holds
-}{
+}
+
+// guarded is the known variables that niwa, or a program it runs, reads as an
+// address or a credential. Where two hold the same text, a message names the
+// first. The numbered variables of git's configuration are read beside these.
+var guarded = []variable{
 	{"NIWA_GITHUB_API_URL", anAddress},    // niwa: GitHub's API
 	{"NIWA_INFISICAL_API_URL", anAddress}, // niwa: the login to a secret store
 	{"INFISICAL_API_URL", anAddress},      // infisical: the store
@@ -62,19 +65,22 @@ var guarded = []struct {
 }
 
 // shortest is the fewest characters of a value, or of a piece of one, that the
-// guard takes out. The words niwa's messages are full of and a host or a user
-// is often called too, such as "git", "vault", "proxy" and "niwa", are shorter,
-// and so is the "/api" many addresses end in. A host with a domain, such as
-// "t.corp", isn't. A shorter host still goes where its scheme or its port is
-// with it.
+// guard takes out. Many words that niwa's messages are full of, and that a host
+// or a user can be called too, are shorter, such as "git", "vault", "proxy" and
+// "niwa", and so is the "/api" many addresses end in. The longer ones are in
+// words. A host with a domain, such as "t.corp", isn't shorter. A host that is
+// still goes where its scheme or its port is with it.
 const shortest = 6
 
-// ours is what stays although it's six characters or more: the addresses niwa
-// has built in and the name each machine has for itself, which say nothing about
-// the person, and words of niwa's own messages and switches a value can be.
-var ours = []string{
-	"github.com", "api.github.com", "app.infisical.com", "app.infisical.com/api", "localhost",
-	"github", "infisical",
+// ours is the addresses that stay: those niwa has built in and the name each
+// machine has for itself. They say nothing about the person.
+var ours = []string{"github.com", "api.github.com", "app.infisical.com", "app.infisical.com/api", "localhost"}
+
+// words is the words of niwa's own messages and switches that a value, or a
+// piece of one, can be. One stays where it stands by itself, so a value that is
+// one stays too.
+var words = []string{
+	"github", "infisical", "claude", "secret", "secrets", "server", "internal",
 	"always", "enabled", "disabled",
 }
 
@@ -83,20 +89,35 @@ var ours = []string{
 // thought of. The rest of this package comes first, because a guard misses a
 // value that was cut or written in a way it doesn't know. The zero Guard takes
 // out nothing.
+//
+// It leaves a folder's name alone, since a message has to name the folder that
+// is there. What it can't tell:
+//   - A value right after a slash outside a URL, as in "a/b@token", is taken for
+//     a folder and stays.
+//   - A folder with a space in its name that no one gave NewGuard is taken for
+//     two texts, so a part of its name that is also a piece of a value goes.
+//   - A value in upper case that wasn't, one joined to a word with "_", and a
+//     host in its xn-- form stay.
+//   - Any other text that equals a piece of a value goes, such as the owner of a
+//     repository who has the name of a proxy's user.
 type Guard struct {
-	forms []form // the longest first
+	forms   []form   // the longest first
+	folders []string // those with a character a path could start after
 }
 
 type form struct{ text, name string }
 
-// NewGuard is the guard for the variables of environ, given as KEY=VALUE.
-func NewGuard(environ []string) Guard {
+// NewGuard is the guard for the variables of environ, given as KEY=VALUE, in a
+// call that works in folders. It knows those folders, and the ones that the
+// variables of environ it isn't for hold.
+func NewGuard(environ []string, folders ...string) Guard {
 	values := map[string][]string{}
 	for _, kv := range environ {
 		if name, value, ok := strings.Cut(kv, "="); ok && !slices.Contains(values[name], value) {
 			values[name] = append(values[name], value)
 		}
 	}
+	g := Guard{folders: foldersOf(values, folders)}
 	names := map[string]string{} // by form
 	add := func(name string, pieces ...string) {
 		for _, p := range pieces {
@@ -146,7 +167,6 @@ func NewGuard(environ []string) Guard {
 			}
 		}
 	}
-	var g Guard
 	for text, name := range names {
 		g.forms = append(g.forms, form{text, name})
 	}
@@ -156,13 +176,79 @@ func NewGuard(environ []string) Guard {
 	return g
 }
 
+// foldersOf is each way a message can write the folders given, those the
+// variables of values hold, and the folders above them, where the name has a
+// character that inFolder would take for the start of a path. A variable's folder
+// counts if it's there and the guard isn't for that variable.
+func foldersOf(values map[string][]string, given []string) []string {
+	var all []string
+	for _, folder := range given {
+		all = append(all, folder)
+		if full, err := filepath.Abs(folder); err == nil && folder != "" {
+			all = append(all, full)
+			if resolved, err := filepath.EvalSymlinks(full); err == nil {
+				all = append(all, resolved)
+			}
+		}
+	}
+	for name, held := range values {
+		if strings.HasPrefix(name, "GIT_CONFIG_") {
+			continue
+		}
+		if slices.ContainsFunc(guarded, func(v variable) bool { return v.name == name }) {
+			continue
+		}
+		for _, value := range held {
+			for _, folder := range append(filepath.SplitList(value), value) {
+				if !filepath.IsAbs(folder) {
+					continue
+				}
+				// A command with a value in its arguments isn't there.
+				if _, err := os.Stat(folder); err == nil {
+					all = append(all, folder)
+				}
+			}
+		}
+	}
+	written := map[string]bool{}
+	for _, folder := range all {
+		for pathStart.MatchString(folder) {
+			for _, w := range writtenAs(folder) {
+				written[w] = true
+			}
+			above := filepath.Dir(folder)
+			if above == folder {
+				break
+			}
+			folder = above
+		}
+	}
+	return slices.Collect(maps.Keys(written))
+}
+
 // Text is s with each form's variable in its place.
 func (g Guard) Text(s string) string {
 	type span struct {
 		end  int
 		name string
 	}
-	taken := make([]bool, len(s))
+	inName := make([]bool, len(s)) // what is part of a known folder
+	for _, folder := range g.folders {
+		for from := 0; ; {
+			i := strings.Index(s[from:], folder)
+			if i < 0 {
+				break
+			}
+			start, end := from+i, from+i+len(folder)
+			from = start + 1
+			if stands(s, start, end) {
+				for at := start; at < end; at++ {
+					inName[at] = true
+				}
+			}
+		}
+	}
+	taken := slices.Clone(inName)
 	spans := map[int]span{}
 	for _, f := range g.forms {
 		for from := 0; ; {
@@ -172,7 +258,7 @@ func (g Guard) Text(s string) string {
 			}
 			start, end := from+i, from+i+len(f.text)
 			from = start + 1
-			if slices.Contains(taken[start:end], true) || !stands(s, start, end) || inFolder(s, start) {
+			if slices.Contains(taken[start:end], true) || !stands(s, start, end) || inFolder(s, start, inName) {
 				continue
 			}
 			for at := start; at < end; at++ {
@@ -192,8 +278,12 @@ func (g Guard) Text(s string) string {
 }
 
 // escape is an escaped character at the end of a text, as strconv.Quote, JSON
-// and a URL write one. Its last letter is no part of the word that follows.
-var escape = regexp.MustCompile(`(?:\\[abfnrtv]|\\x[0-9a-f]{2}|\\u[0-9a-fA-F]{4}|%[0-9a-fA-F]{2})$`)
+// and a URL write one, or a terminal's code for a colour, as it is or escaped.
+// Its last letter is no part of the word that follows.
+var escape = regexp.MustCompile(`(?:\\[abfnrtv]|\\x[0-9a-f]{2}|\\u[0-9a-fA-F]{4}|%[0-9a-fA-F]{2}|(?:\x1b|\\x1b|\\u001b)\[[0-9;:]*[a-zA-Z])$`)
+
+// longestEscape is more characters than a code for a colour has.
+const longestEscape = 48
 
 // stands reports whether s[start:end] isn't part of a longer word.
 func stands(s string, start, end int) bool {
@@ -203,7 +293,7 @@ func stands(s string, start, end int) bool {
 	if end < len(s) && inWord(s[end-1]) && inWord(s[end]) {
 		return false
 	}
-	return start == 0 || !inWord(s[start]) || !inWord(s[start-1]) || escape.MatchString(s[max(0, start-6):start])
+	return start == 0 || !inWord(s[start]) || !inWord(s[start-1]) || escape.MatchString(s[max(0, start-longestEscape):start])
 }
 
 // pathStart is what stands before a path: a space, a quote, a bracket, or an
@@ -215,11 +305,15 @@ var pathStart = regexp.MustCompile("[\\s\"'`()<>\\[\\]{},;=|]|\\\\[nrt]")
 var inURL = regexp.MustCompile(`:\\?/\\?/|https?:\\?/`)
 
 // inFolder reports whether what stands at start in s is further down a path, and
-// so the name of a folder or a file, and not a piece of a URL.
-func inFolder(s string, start int) bool {
+// so the name of a folder or a file, and not a piece of a URL. A character that
+// inName has in a known folder's name starts no path.
+func inFolder(s string, start int, inName []bool) bool {
 	before := s[:start]
-	if all := pathStart.FindAllStringIndex(before, -1); all != nil {
-		before = before[all[len(all)-1][1]:]
+	for _, at := range slices.Backward(pathStart.FindAllStringIndex(before, -1)) {
+		if !inName[at[0]] {
+			before = before[at[1]:]
+			break
+		}
 	}
 	if inURL.MatchString(before) && !strings.Contains(before, "file:") {
 		return false
@@ -227,8 +321,7 @@ func inFolder(s string, start int) bool {
 	return strings.Contains(before, "/") || before != "" && s[start] == '/'
 }
 
-// formsOf is how a message can write piece: as it is, in lower case, quoted, and
-// escaped for a URL and for JSON. It's none for a piece that stays.
+// formsOf is how a message can write piece. It's none for a piece that stays.
 func formsOf(piece string) []string {
 	if len(piece) < shortest || isOurs(piece) {
 		return nil
@@ -236,12 +329,18 @@ func formsOf(piece string) []string {
 	if _, err := strconv.ParseFloat(piece, 64); err == nil {
 		return nil
 	}
+	return writtenAs(piece)
+}
+
+// writtenAs is text as it is, in lower case, quoted, and escaped for a URL and
+// for JSON.
+func writtenAs(text string) []string {
 	inQuotes := func(s string) string { return s[1 : len(s)-1] }
 	forms := []string{
-		piece, inQuotes(strconv.Quote(piece)), inQuotes(strconv.QuoteToASCII(piece)),
-		url.QueryEscape(piece), url.PathEscape(piece), (&url.URL{Path: piece}).EscapedPath(),
+		text, inQuotes(strconv.Quote(text)), inQuotes(strconv.QuoteToASCII(text)),
+		url.QueryEscape(text), url.PathEscape(text), (&url.URL{Path: text}).EscapedPath(),
 	}
-	if data, err := json.Marshal(piece); err == nil {
+	if data, err := json.Marshal(text); err == nil {
 		forms = append(forms, inQuotes(string(data)), strings.ReplaceAll(inQuotes(string(data)), "/", `\/`))
 	}
 	for _, f := range forms {
@@ -250,9 +349,13 @@ func formsOf(piece string) []string {
 	return forms
 }
 
-// isOurs reports whether piece is one of ours, or an address of one of them.
+// isOurs reports whether piece is one of words, or one of ours in any of the
+// ways to write its address.
 func isOurs(piece string) bool {
 	piece = strings.ToLower(piece)
+	if slices.Contains(words, piece) {
+		return true
+	}
 	if _, rest, ok := strings.Cut(piece, "://"); ok {
 		piece = rest
 	}
@@ -279,6 +382,11 @@ func pieces(address string) []string {
 		user, password, _ := strings.Cut(login, ":")
 		plain, query, _ := strings.Cut(path, "?")
 		all = append(all, at+path, at+plain, at, host, strings.Trim(host, "[]"), login, user, password, query)
+		query, _, _ = strings.Cut(query, "#")
+		for _, one := range strings.FieldsFunc(query, func(r rune) bool { return r == '&' || r == ';' }) {
+			_, value, _ := strings.Cut(one, "=")
+			all = append(all, value, strings.ReplaceAll(value, "+", " "))
+		}
 		if scheme != "" {
 			all = append(all, scheme+"://"+at+path, scheme+"://"+at, scheme+"://"+host)
 		}
@@ -306,7 +414,12 @@ func pieces(address string) []string {
 			all = append(all, plain)
 		}
 	}
-	return all
+	// Without its last slash, so that what a message has after it stays a path.
+	for i, p := range all {
+		all[i] = strings.TrimRight(p, "/")
+	}
+	// A scheme by itself, as git's settings can have it, is no address.
+	return slices.DeleteFunc(all, func(p string) bool { return p == scheme+":" })
 }
 
 // parameter is one setting in GIT_CONFIG_PARAMETERS: 'key'='value', or
@@ -330,8 +443,9 @@ func ofGit(key, value string) (ofKey, ofValue []string) {
 	}
 	switch last = strings.ToLower(last); {
 	case last == "extraheader":
-		// The secret is what follows the header's name and the kind of login.
-		return ofKey, []string{value, value[strings.LastIndex(value, " ")+1:]}
+		// The secret is what follows the header's name, or the kind of login too.
+		held := strings.TrimSpace(value[strings.Index(value, ":")+1:])
+		return ofKey, []string{value, held, held[strings.LastIndex(held, " ")+1:]}
 	case last == "username", last == "password":
 		return ofKey, []string{value}
 	case isFolder(value):

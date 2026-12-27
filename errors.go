@@ -59,12 +59,18 @@ type LowDiskError struct {
 	Path string
 	// AvailableBytes is what's free there, and NeededBytes what has to be.
 	AvailableBytes, NeededBytes uint64
+
+	shown string // Path as the message has it
 }
 
 func (e *LowDiskError) Error() string {
 	const gib = 1 << 30
+	at := e.shown
+	if at == "" {
+		at = enginebase.Text(e.Path)
+	}
 	return fmt.Sprintf("%.1f GiB is free on %s and an instance needs %.1f GiB",
-		float64(e.AvailableBytes)/gib, enginebase.Text(e.Path), float64(e.NeededBytes)/gib)
+		float64(e.AvailableBytes)/gib, at, float64(e.NeededBytes)/gib)
 }
 
 // VariableError is a variable that isn't the same in PrepareOptions.Env and in
@@ -134,10 +140,10 @@ type clean func(string) string
 // guardOf makes the guard for an environment. A test replaces it.
 var guardOf = envtext.NewGuard
 
-// cleanFor is the clean of a call with the variables of env. The guard comes
-// first: a value cut to a length isn't one it knows.
-func cleanFor(env []string) clean {
-	guard := guardOf(env)
+// cleanFor is the clean of a call with the variables of env in the workspace
+// root. The guard comes first: a value cut to a length isn't one it knows.
+func cleanFor(env []string, root string) clean {
+	guard := guardOf(env, root)
 	return func(s string) string { return enginebase.Text(guard.Text(s)) }
 }
 
@@ -197,7 +203,8 @@ func typedError(text clean, err error) *Error {
 	switch {
 	case errors.As(err, &disk):
 		at := *disk
-		at.Path = text(at.Path)
+		// Path stays the folder it names. Only the message is cleaned.
+		at.shown = text(at.Path)
 		return &Error{Reason: clidoc.ReasonDiskFloor, Err: &at}
 	case errors.As(err, &variable):
 		differs := *variable

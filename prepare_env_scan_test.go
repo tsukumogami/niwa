@@ -17,111 +17,129 @@ import (
 	"github.com/tsukumogami/niwa/internal/agentplan"
 )
 
+// plantedValue is what a test plants in a variable, and what the variable is for.
+type plantedValue struct {
+	holds kind
+	// value is what TestPrepareInstanceShowsNoVariablesValue plants in it beside
+	// all the others. It's empty for one that has a case of its own there, since
+	// it would stop that call or needs a value the case chooses.
+	value string
+}
+
+type kind string
+
+const (
+	neither    kind = "neither"
+	address    kind = "an address"
+	credential kind = "a credential"
+	// ofGit is git's configuration, in which each setting is one or neither. The
+	// guard reads these beside its list.
+	ofGit kind = "git's configuration"
+)
+
 // plantedIn is every variable whose value could reach a message of
 // PrepareInstance: those the source of its packages reads
 // (TestEveryVariableIsPlanted holds the list to it), and those that Go's own
 // libraries and the programs it runs read, which no scan of niwa's source
-// shows. The value is what TestPrepareInstanceShowsNoVariablesValue plants in
-// it beside all the others. With an empty one here the variable would stop that
-// call, so it's planted in a call of its own.
-var plantedIn = map[string]string{
-	"CLAUDE_CODE_PLUGIN_CACHE_DIR":   "planted-cache",
-	"CLAUDE_CODE_TMPDIR":             "planted-tmp",
-	"CLAUDE_CODE_USE_COWORK_PLUGINS": "planted-yes",
-	"CLAUDE_CONFIG_DIR":              "",
-	"CLAUDE_PROJECT_DIR":             "planted-project",
-	"CLAUDE_SESSION_ID":              "planted-session",
-	"CODEX_HOME":                     "",
-	"CODEX_THREAD_ID":                "",
-	"GH_TOKEN":                       "planted-token",
-	"GITHUB_TOKEN":                   "planted-token",
-	"GIT_CONFIG_GLOBAL":              "planted-global",
-	"GIT_CONFIG_NOSYSTEM":            "",
-	"GIT_CONFIG_SYSTEM":              "planted-system",
-	"HOME":                           "",
-	"INFISICAL_TOKEN":                "planted-token",
-	"KOTO_HOME":                      "planted-koto",
-	"NIWA_CALLER_KEY":                "",
-	"NIWA_DISPATCH_MODE":             "planted-mode",
-	"NIWA_GITHUB_API_URL":            "",
-	"NIWA_INFISICAL_API_URL":         "",
-	"NIWA_REAP_IDLE_GRACE":           "planted-grace",
-	"NIWA_RESPONSE_FILE":             "planted-response",
-	"NIWA_TEST_FAULT":                "",
-	"NIWA_TEST_VAULT_TIMEOUT":        "planted-timeout",
-	"NIWA_WORKTREE_REPO":             "planted-repo",
-	"PATH":                           "",
-	"SSL_CERT_FILE":                  "planted-certificates",
-	"XDG_CONFIG_HOME":                "",
-	"XDG_STATE_HOME":                 "planted-state",
+// shows.
+var plantedIn = map[string]plantedValue{
+	"CLAUDE_CODE_PLUGIN_CACHE_DIR":   {neither, "planted-cache"},
+	"CLAUDE_CODE_TMPDIR":             {neither, "planted-tmp"},
+	"CLAUDE_CODE_USE_COWORK_PLUGINS": {neither, "planted-yes"},
+	"CLAUDE_CONFIG_DIR":              {neither, ""},
+	"CLAUDE_PROJECT_DIR":             {neither, "planted-project"},
+	"CLAUDE_SESSION_ID":              {neither, "planted-session"},
+	"CODEX_HOME":                     {neither, ""},
+	"CODEX_THREAD_ID":                {neither, ""},
+	"GH_TOKEN":                       {credential, "planted-token"},
+	"GITHUB_TOKEN":                   {credential, "planted-token"},
+	"GIT_CONFIG_GLOBAL":              {neither, "planted-global"},
+	"GIT_CONFIG_NOSYSTEM":            {neither, ""},
+	"GIT_CONFIG_SYSTEM":              {neither, "planted-system"},
+	"HOME":                           {neither, ""},
+	"INFISICAL_TOKEN":                {credential, "planted-token"},
+	"KOTO_HOME":                      {neither, "planted-koto"},
+	"NIWA_CALLER_KEY":                {credential, ""},
+	"NIWA_DISPATCH_MODE":             {neither, "planted-mode"},
+	"NIWA_GITHUB_API_URL":            {address, ""},
+	"NIWA_INFISICAL_API_URL":         {address, ""},
+	"NIWA_REAP_IDLE_GRACE":           {neither, "planted-grace"},
+	"NIWA_RESPONSE_FILE":             {neither, "planted-response"},
+	"NIWA_TEST_FAULT":                {neither, ""},
+	"NIWA_TEST_VAULT_TIMEOUT":        {neither, "planted-timeout"},
+	"NIWA_WORKTREE_REPO":             {neither, "planted-repo"},
+	"PATH":                           {neither, ""},
+	"SSL_CERT_FILE":                  {neither, "planted-certificates"},
+	"XDG_CONFIG_HOME":                {neither, ""},
+	"XDG_STATE_HOME":                 {neither, "planted-state"},
 
 	// Read by names internal/agentplan holds: what an agent's session sets.
-	"CLAUDECODE":             "",
-	"CLAUDE_CODE_ENTRYPOINT": "",
-	"CLAUDE_CODE_SESSION_ID": "",
-	"CLAUDE_JOB_DIR":         "",
+	"CLAUDECODE":             {neither, ""},
+	"CLAUDE_CODE_ENTRYPOINT": {neither, ""},
+	"CLAUDE_CODE_SESSION_ID": {neither, ""},
+	"CLAUDE_JOB_DIR":         {neither, ""},
 
 	// Read only in the functional tests' build of niwa.
-	"NIWA_TEST_ANCESTRY_STOP_PID":    "planted-pid",
-	"NIWA_TEST_CALLER_RECORDS_HOME":  "planted-records",
-	"NIWA_TEST_CALLER_TERMINAL":      "planted-terminal",
-	"NIWA_TEST_GIT_ENV_PROBE":        "planted-probe",
-	"NIWA_TEST_MIRROR_LOCK_WAIT":     "planted-wait",
-	"NIWA_TEST_REMOVAL_CA_FILE":      "planted-ca",
-	"NIWA_TEST_REMOVAL_FILE_REMOTES": "planted-remotes",
-	"NIWA_TEST_REMOVAL_PLANT_AT":     "planted-at",
-	"NIWA_TEST_REMOVAL_PLANT_CMD":    "planted-cmd",
+	"NIWA_TEST_ANCESTRY_STOP_PID":    {neither, "planted-pid"},
+	"NIWA_TEST_CALLER_RECORDS_HOME":  {neither, "planted-records"},
+	"NIWA_TEST_CALLER_TERMINAL":      {neither, "planted-terminal"},
+	"NIWA_TEST_GIT_ENV_PROBE":        {neither, "planted-probe"},
+	"NIWA_TEST_MIRROR_LOCK_WAIT":     {neither, "planted-wait"},
+	"NIWA_TEST_REMOVAL_CA_FILE":      {neither, "planted-ca"},
+	"NIWA_TEST_REMOVAL_FILE_REMOTES": {neither, "planted-remotes"},
+	"NIWA_TEST_REMOVAL_PLANT_AT":     {neither, "planted-at"},
+	"NIWA_TEST_REMOVAL_PLANT_CMD":    {neither, "planted-cmd"},
 
 	// By hand: what Go's libraries read. net/http reads the proxies once in a
 	// process, so a process of its own has them.
-	"HTTP_PROXY": "", "HTTPS_PROXY": "", "NO_PROXY": "",
-	"http_proxy": "", "https_proxy": "", "no_proxy": "",
-	"TMPDIR":         "",
-	"GODEBUG":        "planted=1",
-	"LOCALDOMAIN":    "planted-domain",
-	"REQUEST_METHOD": "planted-method",
-	"RES_OPTIONS":    "planted-option",
-	"SSL_CERT_DIR":   "planted-certificates",
-	"TZ":             "planted-zone",
-	"ZONEINFO":       "planted-zones",
+	"HTTP_PROXY": {address, ""}, "HTTPS_PROXY": {address, ""}, "NO_PROXY": {address, ""},
+	"http_proxy": {address, ""}, "https_proxy": {address, ""}, "no_proxy": {address, ""},
+	"TMPDIR":         {neither, ""},
+	"GODEBUG":        {neither, "planted=1"},
+	"LOCALDOMAIN":    {neither, "planted-domain"},
+	"REQUEST_METHOD": {neither, "planted-method"},
+	"RES_OPTIONS":    {neither, "planted-option"},
+	"SSL_CERT_DIR":   {neither, "planted-certificates"},
+	"TZ":             {neither, "planted-zone"},
+	"ZONEINFO":       {neither, "planted-zones"},
 
 	// By hand: what git, ssh, gh and infisical read. What they print is kept
 	// apart from a message; an address git makes out of its settings isn't
 	// printed by git alone.
-	"ALL_PROXY": "", "all_proxy": "",
-	"GIT_COMMON_DIR":            "",
-	"GIT_CONFIG_PARAMETERS":     "",
-	"GIT_DIR":                   "",
-	"GIT_WORK_TREE":             "",
-	"GH_CONFIG_DIR":             "planted-gh",
-	"GH_ENTERPRISE_TOKEN":       "planted-token",
-	"GH_HOST":                   "planted-host",
-	"GIT_ASKPASS":               "planted-askpass",
-	"GIT_CONFIG_COUNT":          "1",
-	"GIT_CONFIG_KEY_0":          "url.https://planted-host/planted-path/.insteadOf",
-	"GIT_CONFIG_VALUE_0":        "planted-prefix:",
-	"GIT_SSH":                   "planted-ssh",
-	"GIT_SSH_COMMAND":           "planted-ssh",
-	"GIT_SSH_VARIANT":           "planted-variant",
-	"GIT_PROXY_COMMAND":         "planted-proxy",
-	"GIT_SSL_CAINFO":            "planted-certificates",
-	"GIT_SSL_CAPATH":            "planted-certificates",
-	"GIT_SSL_NO_VERIFY":         "planted-verify",
-	"GIT_HTTP_PROXY_AUTHMETHOD": "planted-method",
-	"INFISICAL_API_URL":         "https://planted-host/planted-path",
-	"SSH_ASKPASS":               "planted-askpass",
+	"ALL_PROXY": {address, ""}, "all_proxy": {address, ""},
+	"GIT_COMMON_DIR":            {neither, ""},
+	"GIT_CONFIG_PARAMETERS":     {ofGit, ""},
+	"GIT_DIR":                   {neither, ""},
+	"GIT_WORK_TREE":             {neither, ""},
+	"GH_CONFIG_DIR":             {neither, "planted-gh"},
+	"GH_ENTERPRISE_TOKEN":       {credential, "planted-token"},
+	"GH_HOST":                   {address, "planted-host"},
+	"GIT_ASKPASS":               {neither, "planted-askpass"},
+	"GIT_CONFIG_COUNT":          {neither, "1"},
+	"GIT_CONFIG_KEY_0":          {ofGit, "url.https://planted-host/planted-path/.insteadOf"},
+	"GIT_CONFIG_VALUE_0":        {ofGit, "planted-prefix:"},
+	"GIT_SSH":                   {neither, "planted-ssh"},
+	"GIT_SSH_COMMAND":           {neither, "planted-ssh"},
+	"GIT_SSH_VARIANT":           {neither, "planted-variant"},
+	"GIT_PROXY_COMMAND":         {neither, "planted-proxy"},
+	"GIT_SSL_CAINFO":            {neither, "planted-certificates"},
+	"GIT_SSL_CAPATH":            {neither, "planted-certificates"},
+	"GIT_SSL_NO_VERIFY":         {neither, "planted-verify"},
+	"GIT_HTTP_PROXY_AUTHMETHOD": {neither, "planted-method"},
+	"INFISICAL_API_URL":         {address, "https://planted-host/planted-path"},
+	"SSH_ASKPASS":               {neither, "planted-askpass"},
 
 	// By hand: the other addresses and credentials internal/envtext guards.
-	"ANTHROPIC_API_KEY":                      "planted-token",
-	"ANTHROPIC_AUTH_TOKEN":                   "planted-token",
-	"ANTHROPIC_BASE_URL":                     "https://planted-host/planted-path",
-	"CLAUDE_CODE_OAUTH_TOKEN":                "planted-token",
-	"GITHUB_ENTERPRISE_TOKEN":                "planted-token",
-	"INFISICAL_DOMAIN":                       "https://planted-host/planted-path",
-	"INFISICAL_UNIVERSAL_AUTH_ACCESS_TOKEN":  "planted-token",
-	"INFISICAL_UNIVERSAL_AUTH_CLIENT_ID":     "planted-id",
-	"INFISICAL_UNIVERSAL_AUTH_CLIENT_SECRET": "planted-secret",
-	"NIWA_INFISICAL_OPERATOR_TOKEN":          "planted-token",
+	"ANTHROPIC_API_KEY":                      {credential, "planted-token"},
+	"ANTHROPIC_AUTH_TOKEN":                   {credential, "planted-token"},
+	"ANTHROPIC_BASE_URL":                     {address, "https://planted-host/planted-path"},
+	"CLAUDE_CODE_OAUTH_TOKEN":                {credential, "planted-token"},
+	"GITHUB_ENTERPRISE_TOKEN":                {credential, "planted-token"},
+	"INFISICAL_DOMAIN":                       {address, "https://planted-host/planted-path"},
+	"INFISICAL_UNIVERSAL_AUTH_ACCESS_TOKEN":  {credential, "planted-token"},
+	"INFISICAL_UNIVERSAL_AUTH_CLIENT_ID":     {credential, "planted-id"},
+	"INFISICAL_UNIVERSAL_AUTH_CLIENT_SECRET": {credential, "planted-secret"},
+	"NIWA_INFISICAL_OPERATOR_TOKEN":          {credential, "planted-token"},
 }
 
 // unnamed is the reads whose variable the source doesn't name where it reads
@@ -315,7 +333,7 @@ func TestEveryVariableIsPlanted(t *testing.T) {
 		read, others := variablesRead(folders)
 		for _, name := range slices.Sorted(maps.Keys(read)) {
 			if _, listed := plantedIn[name]; !listed {
-				found = append(found, fmt.Sprintf("%s reads %s: add it to the list named plantedIn, so that a test plants a value in it. If the value then shows, keep it out of the message with internal/envtext, and add an address or a credential to the list named guarded there", read[name], name))
+				found = append(found, fmt.Sprintf("%s reads %s: (1) add it to the list named plantedIn, so that a test plants a value in it; (2) is it an address or a credential? then say so there and add it to the list named guarded in internal/envtext, whether or not a message shows it today; (3) if the value shows, keep it out of the message with internal/envtext", read[name], name))
 			}
 		}
 		for _, r := range others {
@@ -346,7 +364,8 @@ func TestEveryVariableIsPlanted(t *testing.T) {
 		}
 	}
 
-	// The scan finds each way to read one.
+	// The scan finds these ways to read one. A read under a name that readsEnv
+	// doesn't have, or through a program, it can't see.
 	f, err := parser.ParseFile(token.NewFileSet(), "p.go", `package p
 import "os"
 const named = "NEW_NAMED"
@@ -379,6 +398,47 @@ func f(getenv func(string) string, get func(string) (string, bool), in o, name s
 	for _, want := range []string{"NEW_PLAIN", "NEW_NAMED", "NEW_PARAMETER", "NEW_GOT", "NEW_FIELD", "NEW_LISTED", "NEW_THIRD", "f: os.Getenv(name)", "f: ask = os.Getenv"} {
 		if !strings.Contains(said, want) {
 			t.Errorf("the scan misses %s:\n%s", want, said)
+		}
+	}
+}
+
+// The guard's list has the planted variables that hold an address or a
+// credential, each as what it is, and no other.
+func TestTheGuardsListIsThePlantedOne(t *testing.T) {
+	kinds := map[string]kind{"anAddress": address, "addresses": address, "aCredential": credential}
+	inGuard := map[string]kind{}
+	for _, d := range parseDir(t, "internal/envtext", false)["internal/envtext/guard.go"].Decls {
+		g, ok := d.(*ast.GenDecl)
+		if !ok || g.Tok != token.VAR {
+			continue
+		}
+		for _, s := range g.Specs {
+			v := s.(*ast.ValueSpec)
+			if v.Names[0].Name != "guarded" {
+				continue
+			}
+			for _, e := range v.Values[0].(*ast.CompositeLit).Elts {
+				of := e.(*ast.CompositeLit).Elts
+				name, err := strconv.Unquote(of[0].(*ast.BasicLit).Value)
+				must(t, err)
+				inGuard[name] = kinds[asWritten(of[1])]
+			}
+		}
+	}
+	if len(inGuard) == 0 {
+		t.Fatal("internal/envtext/guard.go has no list named guarded")
+	}
+	for _, name := range slices.Sorted(maps.Keys(plantedIn)) {
+		switch is, held := plantedIn[name].holds, inGuard[name]; {
+		case (is == address || is == credential) && held != is:
+			t.Errorf("%s is %s: say so in the list named guarded in internal/envtext, which has %q for it", name, is, held)
+		case (is == neither || is == ofGit) && held != "":
+			t.Errorf("%s is %s here and %s in the list named guarded in internal/envtext", name, is, held)
+		}
+	}
+	for _, name := range slices.Sorted(maps.Keys(inGuard)) {
+		if _, listed := plantedIn[name]; !listed {
+			t.Errorf("internal/envtext guards %s: add it to the list named plantedIn, so that a test plants a value in it", name)
 		}
 	}
 }
