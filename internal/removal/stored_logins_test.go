@@ -114,7 +114,7 @@ func TestCheckStoredLogins_Files(t *testing.T) {
 func TestCheckStoredLogins_SaysWhatToDo(t *testing.T) {
 	f := newFixture(t)
 	gitRun(t, f.clone, "config", "url.https://user:"+madeUpLogin+"@host.example/.insteadOf", "https://host.example/")
-	refusedFor(t, f.checkStoredLogins(), "tools/app ", "Run no other git command there. It prints keys whole, a login in one included")
+	refusedFor(t, f.checkStoredLogins(), "tools/app ", "names the file. That command prints keys whole, a login in one included, so don't paste what it prints anywhere. Run no other git command there")
 
 	config := filepath.Join(f.clone, ".git", "config")
 	if err := os.WriteFile(config, []byte("[remote "+madeUpLogin), 0o600); err != nil {
@@ -376,6 +376,11 @@ func TestCheckStoredLogins_ReviewFiles(t *testing.T) {
 		"a second clone": {func(t *testing.T, f fixture, clone string) {
 			breakConfig(t, filepath.Join(second(t, f, clone, "second"), ".git"))
 		}, true, "the git configuration of pr-clone/second can't be read"},
+		"a second clone of an unknown format": {func(t *testing.T, f fixture, clone string) {
+			dir := second(t, f, clone, "second")
+			gitRun(t, dir, "config", "http.extraHeader", "X-Key: "+madeUpLogin)
+			gitRun(t, dir, "config", "core.repositoryFormatVersion", "99")
+		}, true, "the git configuration of pr-clone/second can't be read: git took no setting from it"},
 		"a .git that is a link": {func(t *testing.T, f fixture, clone string) {
 			link(t, filepath.Join(clone, "second"))
 		}, true, "pr-clone/second/.git is a symlink"},
@@ -566,6 +571,102 @@ func TestCheckStoredLogins_EndsBetweenReads(t *testing.T) {
 			}
 		})
 	}
+}
+
+// A repository passes only when git listed a setting of its own: git also
+// reports success over one it takes no setting from.
+func TestCheckStoredLogins_NeedsASettingOfItsOwn(t *testing.T) {
+	const unread = "can't be read: git took no setting from it"
+	configOf := func(f fixture) string { return filepath.Join(f.clone, ".git", "config") }
+	write := func(text string) func(*testing.T, fixture) {
+		return func(t *testing.T, f fixture) {
+			t.Helper()
+			if err := os.WriteFile(configOf(f), []byte(text), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	set := func(version, key string) func(*testing.T, fixture) {
+		return func(t *testing.T, f fixture) {
+			t.Helper()
+			gitRun(t, f.clone, "config", "--file", configOf(f), "http.extraHeader", "X-Key: "+madeUpLogin)
+			if key != "" {
+				gitRun(t, f.clone, "config", "--file", configOf(f), key, "true")
+			}
+			gitRun(t, f.clone, "config", "--file", configOf(f), "core.repositoryFormatVersion", version)
+		}
+	}
+	remove := func(name string) func(*testing.T, fixture) {
+		return func(t *testing.T, f fixture) {
+			t.Helper()
+			set("0", "")(t, f)
+			if err := os.Remove(filepath.Join(f.clone, ".git", name)); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	for _, c := range []struct {
+		name string
+		put  func(*testing.T, fixture)
+		text string
+	}{
+		{"an unknown extension", set("1", "extensions.madeUp"), unread},
+		// A git that knows it finds the login.
+		{"relative worktrees", set("1", "extensions.relativeWorktrees"), "the git configuration of tools/app "},
+		{"an unknown format version", set("99", ""), unread},
+		{"no HEAD", remove("HEAD"), unread},
+		{"no configuration file", remove("config"), unread},
+		{"an empty configuration file", write(""), unread},
+		{"only a comment", write("# nothing\n"), unread},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			f := newFixture(t)
+			c.put(t, f)
+			refusedFor(t, f.checkStoredLogins(), "tools/app ", c.text)
+		})
+	}
+
+	t.Run("a worktree", func(t *testing.T) {
+		f := newFixture(t)
+		gitRun(t, f.clone, "worktree", "add", "-q", filepath.Join(f.instance, "tree"))
+		if err := f.checkStoredLogins(); err != nil {
+			t.Fatalf("an ordinary worktree is refused: %v", err)
+		}
+		set("99", "")(t, f)
+		e := &Env{Root: f.instance, Home: f.home, PATH: os.Getenv("PATH")}
+		var err error
+		if e.Git, err = exec.LookPath("git"); err != nil {
+			t.Fatal(err)
+		}
+		repos := walkUnit(context.Background(), Unit{InstancePath: f.instance}, Policy{}).repos
+		if len(repos) != 2 {
+			t.Fatalf("%d repositories, want the clone and its worktree", len(repos))
+		}
+		for _, r := range repos {
+			refusedFor(t, e.judgeLogin(context.Background(), context.Background(), r), r.Rel+" ", unread)
+		}
+	})
+
+	t.Run("a folder of another user", func(t *testing.T) {
+		f := newFixture(t)
+		gitRun(t, f.clone, "config", "http.extraHeader", "X-Key: "+madeUpLogin)
+		git, err := exec.LookPath("git")
+		if err != nil {
+			t.Fatal(err)
+		}
+		bin := t.TempDir()
+		script := "#!/bin/sh\nGIT_TEST_ASSUME_DIFFERENT_OWNER=1 exec '" + git + "' \"$@\"\n"
+		if err := os.WriteFile(filepath.Join(bin, "git"), []byte(script), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		cmd := exec.Command(filepath.Join(bin, "git"), "status")
+		cmd.Dir = f.clone
+		cmd.Env = append(os.Environ(), "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL="+os.DevNull)
+		if out, err := cmd.CombinedOutput(); err == nil || !strings.Contains(string(out), "dubious ownership") {
+			t.Skipf("this git doesn't take the folder for another user's: %v\n%s", err, out)
+		}
+		refusedFor(t, CheckStoredLogins(context.Background(), f.instance, "", f.home, bin), "the git configuration of tools/app ")
+	})
 }
 
 // What can't be read is refused, without the text of the file.

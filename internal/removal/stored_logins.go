@@ -55,7 +55,8 @@ func CheckStoredLogins(ctx context.Context, instance, reviewClone, home, pathEnv
 }
 
 // checkStoredLogins is CheckStoredLogins under ctx, which is caller with the
-// limit.
+// limit. It is a function of its own so that a test can pass a context that
+// ends between two reads.
 func checkStoredLogins(caller, ctx context.Context, instance, reviewClone, home, pathEnv string) error {
 	root := canonical(instance)
 	dirs := filterPATH(pathEnv, root)
@@ -171,8 +172,14 @@ func (e *Env) judgeLogin(caller, ctx context.Context, r foundRepo) error {
 	for _, en := range entries {
 		if en.Scope != "command" && storesLogin(en.Key, en.Value) {
 			key := scrub.ScrubEvidence(upToLastAt.ReplaceAllString(canonicalKey(en.Key), "://"), 200)
-			return fmt.Errorf("%w: the git configuration of %s holds a login under %q (a user name alone in an https:// address counts too, since a token looks the same there). If it comes from your workspace configuration or a setup script, take it out there, or the next session's clone has it again. If the instance is still there, take it out of the clone too: `git --no-pager config --list --show-origin --name-only`, run in it, names the file. Run no other git command there. It prints keys whole, a login in one included, so don't paste what it prints anywhere", errLoginFound, name, key)
+			return fmt.Errorf("%w: the git configuration of %s holds a login under %q (a user name alone in an https:// address counts too, since a token looks the same there). If it comes from your workspace configuration or a setup script, take it out there, or the next session's clone has it again. If the instance is still there, take it out of the clone too: `git --no-pager config --list --show-origin --name-only`, run in it, names the file. That command prints keys whole, a login in one included, so don't paste what it prints anywhere. Run no other git command there", errLoginFound, name, key)
 		}
+	}
+	// git lists what else it has and reports success when it doesn't use the
+	// repository, so only an entry of the repository's own shows that its
+	// configuration was read. A clone always has one.
+	if !slices.ContainsFunc(entries, func(en configEntry) bool { return en.Scope == "local" }) {
+		return fmt.Errorf("%w: the git configuration of %s can't be read: git took no setting from it. The configuration file or the HEAD file beside it may be missing or empty, or a newer git may have made the repository. `git --no-pager config --list --name-only`, run in it, may print a warning that says why. Run no other git command there, and don't paste what it prints anywhere: it can show a login", ErrStoredLogin, name)
 	}
 	return nil
 }
