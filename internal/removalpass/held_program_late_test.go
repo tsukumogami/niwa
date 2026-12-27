@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -151,6 +152,31 @@ func TestHold_InJudgeByRuleBesideAnotherKeep(t *testing.T) {
 	}
 	if last := v.Checks[len(v.Checks)-1]; last.Name != removal.CheckHold || !strings.Contains(last.Evidence, heldSession) {
 		t.Errorf("the last check is %+v; want the hold's", last)
+	}
+}
+
+// A hold joins the checks of a verdict that keeps, with or without build trees
+// to trim, and takes the place of one that lets the instance go.
+func TestKeptByHold(t *testing.T) {
+	why := HeldWhy("a program holds it")
+	live := removal.Check{Name: removal.CheckLiveness}
+	for _, c := range []struct {
+		kind   removal.Kind
+		checks []removal.Check
+		want   []removal.CheckName
+	}{
+		{removal.Reap, nil, []removal.CheckName{removal.CheckHold}},
+		{removal.Keep, []removal.Check{live}, []removal.CheckName{removal.CheckLiveness, removal.CheckHold}},
+		{removal.KeepAndTrim, []removal.Check{live}, []removal.CheckName{removal.CheckLiveness, removal.CheckHold}},
+	} {
+		got := keptByHold(removal.Verdict{Kind: c.kind, Checks: c.checks, Trim: []string{"repo/target/"}}, why)
+		var names []removal.CheckName
+		for _, check := range got.Checks {
+			names = append(names, check.Name)
+		}
+		if got.Kind != removal.Keep || len(got.Trim) != 0 || !slices.Equal(names, c.want) {
+			t.Errorf("from kind %d: kind %d, checks %q, trim %q; want a keep on %q with no trim", c.kind, got.Kind, names, got.Trim, c.want)
+		}
 	}
 }
 
@@ -464,7 +490,7 @@ func TestHold_FolderLineSaysToKeepTheRecords(t *testing.T) {
 	dir := filepath.Join(workspace.LaunchDir(f.root), launchreg.HolderDirName)
 	must(t, os.Symlink(t.TempDir(), dir))
 	why := HeldByProgram(f.root, f.instance, time.Now())
-	if !strings.Contains(why.Reason, dir) || !strings.Contains(why.Reason, "keep the hold records") {
+	if !strings.Contains(why.Reason, dir) || !strings.Contains(why.Reason, "keep the holder records") {
 		t.Errorf("the reason is %q; want one that names %s and says to keep the records", why.Reason, dir)
 	}
 }

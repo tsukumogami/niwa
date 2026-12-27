@@ -146,16 +146,24 @@ func JudgeByRule(ctx context.Context, workspaceRoot string, u RollbackUnit, jobs
 	verdict = removal.Evaluate(ctx, unit, policy)
 	if !u.JustCreated {
 		// Judging takes a while, and a program that hosts Claude Code can have
-		// begun to hold a session in the instance meanwhile. A verdict that
-		// keeps gets the check too: a caller may set its other checks aside.
+		// begun to hold a session in the instance meanwhile.
 		if why := HeldByProgram(workspaceRoot, u.InstancePath, time.Now()); why.Reason != "" {
-			if verdict.Kind != removal.Keep {
-				verdict = removal.Verdict{Kind: removal.Keep}
-			}
-			verdict.Checks = append(verdict.Checks, holdCheck(why))
+			verdict = keptByHold(verdict, why)
 		}
 	}
 	return verdict, ""
+}
+
+// keptByHold is the verdict v once why keeps the instance too. One that let the
+// instance go keeps for the hold alone. One that kept it says so beside its other
+// checks, since a caller may set those aside, and trims nothing any more.
+func keptByHold(v removal.Verdict, why KeepWhy) removal.Verdict {
+	if v.Kind == removal.Reap {
+		v = removal.Verdict{}
+	}
+	v.Kind, v.Trim = removal.Keep, nil
+	v.Checks = append(v.Checks, holdCheck(why))
+	return v
 }
 
 // storeDamaged reports whether the session store of workspaceRoot is there and

@@ -28,15 +28,17 @@ const maxHolderBytes = 64 << 10
 // HolderRecord says which program holds a session. The session runs as the
 // same person and could write one, so it says who to ask and proves nothing.
 type HolderRecord struct {
-	Schema     string `json:"schema"`
-	Program    string `json:"program"`
+	Schema  string `json:"schema"`
+	Program string `json:"program"`
+	// CopyID says which running copy or installation of Program it is. The
+	// program chooses the value.
 	CopyID     string `json:"copy_id"`
 	SessionID  string `json:"session_id"`
 	DispatchID string `json:"dispatch_id"`
 	// Instance is the instance's absolute path, as the program gave it.
 	Instance string `json:"instance"`
 	// PluginDirs are the program's own plugin folders. Those in a launch record
-	// are the ones niwa dispatch was given.
+	// are the ones niwa dispatch launched the worker with.
 	PluginDirs []string `json:"plugin_dirs,omitempty"`
 	// PreparedAt is when registering began, not when the instance was made: a
 	// program may register an instance long after that. A record whose
