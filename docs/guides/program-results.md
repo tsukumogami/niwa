@@ -706,11 +706,13 @@ agent behind the caller first:
   That holds with no controlling terminal, and also when niwa couldn't read a
   process above the caller. The command's own checks are the same as from a
   terminal, so a cleanup still refuses a running session or unpushed work.
-- **Any sign of an agent** (a caller key, an agent variable, an agent process
-  above the caller, `CODEX_THREAD_ID`): niwa judges the caller as an agent's.
-  A dispatched session it can identify acts on its own dispatch subtree, and
-  any other is refused. An app that an agent session started is judged as that
-  agent.
+- **Any sign of an agent** (a caller key, an agent variable or an agent process
+  above the caller): niwa judges the caller as an agent's. A dispatched session
+  it can identify acts on its own dispatch subtree, and any other is refused.
+  `CODEX_THREAD_ID` counts when niwa can't place the caller otherwise, as with
+  no terminal. An app is judged as the agent that started it while that agent
+  is above it or its variables reach niwa; [What placement leaves
+  open](authority-grants.md#what-placement-leaves-open) lists the rest.
 
 `niwa cleanup --discard-unpushed` deletes work for good. With no terminal it is
 refused with `no-terminal` before anything is removed, whether or not there is
@@ -718,18 +720,18 @@ such work, unless a dispatched session runs it on its own subtree. An app
 shows the person the `unpushed-work` refusal, whose `detail` names the command
 to run in a terminal.
 
-Each `stop` or `cleanup` from a caller with no terminal and no sign of an
-agent adds one line to `~/.niwa/unattended.log`: the time, the command, the
+A `stop` or `cleanup` that niwa accepts from such a caller with no terminal
+adds one line to `~/.niwa/unattended.log`: the time, the command, the
 instance, and what niwa saw, such as
 
 ```text
 no controlling terminal, no agent detected; asked by bunki
 ```
 
-The line says what was asked, not what was done, because niwa writes it before
-the other checks and may still refuse the command. When the line can't be
-written, the command is refused with `caller-unplaced` and nothing is stopped
-or removed.
+The line says what was asked, not what was done: checks that come after it may
+still refuse the command. A use refused earlier, as `--discard-unpushed` is,
+adds no line. When the line can't be written, the command is refused with
+`caller-unplaced` and nothing is stopped or removed.
 
 ### niwa.stop/v1
 

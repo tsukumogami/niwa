@@ -1406,7 +1406,8 @@ calling](#who-is-calling) instead: with no agent detected, the act is yours.
   command's answer and arm the watcher. A detached process has no
   controlling terminal only when it runs in a session of its own: one started
   with `setsid`, or by a harness that runs each command in its own session.
-  Such a process is placed unknown. A process
+  Such a process is placed unknown. `niwa stop` and `niwa cleanup` take it as
+  the person when it shows no sign of an agent. A process
   that only backgrounds itself keeps whatever controlling terminal its
   session has, and one that makes a terminal its controlling one gets one; either
   reads as a person at a plain terminal.

@@ -108,9 +108,10 @@ niwa cleanup typed after ! in an agent session runs as that session.
 
 A caller with no sign of an agent is the person: a desktop app, a script or a
 cron job with no terminal, and a caller with a process above it that niwa
-can't read. Each use with no terminal is recorded in ~/.niwa/unattended.log
-with the program that asked, before the other checks; one that can't be
-recorded is refused. Such a caller needs a terminal for --discard-unpushed.
+can't read. Each use niwa accepts with no terminal is recorded in
+~/.niwa/unattended.log with the program that asked; checks after that may
+still refuse it, and one that can't be recorded is refused. Such a caller
+needs a terminal for --discard-unpushed.
 
 Every check runs before anything is removed, and one run reports everything
 that blocks the cleanup, each with what clears it. A check that couldn't be
