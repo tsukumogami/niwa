@@ -26,6 +26,8 @@ type unplacedCaller struct {
 	terminal bool
 	// refused is the refusal's word, "" when the command goes ahead.
 	refused string
+	// sign is the sign of an agent the refusal names.
+	sign string
 	// logged says the command goes ahead with a line in the unattended log,
 	// which holds each of these.
 	logged []string
@@ -41,16 +43,19 @@ func unplacedCallers() []unplacedCaller {
 			logged: []string{"no controlling terminal, no agent detected; asked by ", unreadAbove.Detail}},
 		{name: "a terminal, a process above unread", place: unread, above: unreadAbove, terminal: true},
 		{name: "a caller key that matches no session", env: map[string]string{config.CallerKeyEnv: otherTestKey}, above: noAgentAbove,
-			refused: clidoc.ReasonUnboundSession},
+			refused: clidoc.ReasonUnboundSession, sign: callerplace.EvidenceUnmatchedKey},
 		{name: "an agent variable", env: map[string]string{"CLAUDECODE": "1"}, above: noAgentAbove,
-			refused: clidoc.ReasonUnboundSession},
+			refused: clidoc.ReasonUnboundSession, sign: "CLAUDECODE is set"},
 		// An app an agent session started has the agent above it.
 		{name: "an agent above", above: agentAbove,
-			refused: clidoc.ReasonUnboundSession},
+			refused: clidoc.ReasonUnboundSession, sign: agentAbove.Detail},
+		// The placement stops at the unread process; the longer walk goes past it.
+		{name: "an agent above a process that is unread", place: unread, above: agentAbove,
+			refused: clidoc.ReasonCallerUnplaced, sign: agentAbove.Detail},
 		{name: "Codex's thread variable, no terminal", place: noTTY, env: map[string]string{callerplace.CodexThreadEnv: "t"}, above: noAgentAbove,
-			refused: clidoc.ReasonCallerUnplaced},
+			refused: clidoc.ReasonCallerUnplaced, sign: callerplace.EvidenceCodexThread},
 		{name: "Codex's thread variable, a process above unread", place: unread, env: map[string]string{callerplace.CodexThreadEnv: "t"}, above: unreadAbove, terminal: true,
-			refused: clidoc.ReasonCallerUnplaced},
+			refused: clidoc.ReasonCallerUnplaced, sign: callerplace.EvidenceCodexThread},
 	}
 }
 
@@ -64,6 +69,15 @@ func (c unplacedCaller) become(t *testing.T, place *func(string) attribution.Att
 			return c.place
 		}
 		return callerplace.PlaceWithSessionRecord(root)
+	}
+}
+
+// assertNamesSign checks the refusal gives the sign of an agent as its reason,
+// and not what kept niwa from placing the caller, which refuses nobody here.
+func (c unplacedCaller) assertNamesSign(t *testing.T, wr *workerRefusal) {
+	t.Helper()
+	if !strings.Contains(wr.Detail, "("+c.sign+")") {
+		t.Errorf("refusal %q doesn't give %q as its reason", wr.Detail, c.sign)
 	}
 }
 
@@ -126,7 +140,7 @@ func TestStopACallerNiwaCantPlace(t *testing.T) {
 			c.become(t, &stopPlace)
 			out, err := f.run(t, "--json", tgtAlpha.sessionID)
 			if c.refused != "" {
-				assertStopRefused(t, f, out, err, tgtAlpha.sessionID, c.refused)
+				c.assertNamesSign(t, assertStopRefused(t, f, out, err, tgtAlpha.sessionID, c.refused))
 			} else if err != nil || len(f.stops) != 1 {
 				t.Fatalf("claude stop ran %v, %v; want one stop", f.stops, err)
 			}
@@ -143,7 +157,7 @@ func TestCleanupACallerNiwaCantPlace(t *testing.T) {
 			c.become(t, &cleanupPlace)
 			out, _, err := f.run(t, "--json", tgtAlpha.sessionID)
 			if c.refused != "" {
-				assertCleanupLineageRefused(t, f, out, err, tgtAlpha.sessionID, c.refused)
+				c.assertNamesSign(t, assertCleanupLineageRefused(t, f, out, err, tgtAlpha.sessionID, c.refused))
 			} else {
 				if err != nil {
 					t.Fatalf("cleanup refused the person: %v\n%s", err, out)

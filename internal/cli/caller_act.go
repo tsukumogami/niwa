@@ -37,8 +37,9 @@ var watchCaller = findCaller
 
 // unplacedAsPerson is place, the placement of the caller of niwa stop or niwa
 // cleanup of c, with one it leaves unknown taken as the person's unless a sign
-// of an agent is there. Every other placement comes back as it was, and so
-// does an unknown one with such a sign, which the commands then refuse.
+// of an agent is there. Every other placement comes back as it was. An unknown
+// one with such a sign stays unknown, which the commands refuse, and the sign
+// becomes its evidence, since that is what the refusal rests on.
 //
 // A person with no terminal is logged to ~/.niwa/unattended.log with what was
 // asked, before the command's other checks, so a line doesn't say the command
@@ -52,6 +53,7 @@ func unplacedAsPerson(verb, target, terminalFor string, c sessionlist.Candidate,
 	f := findCaller(c.WorkspaceRoot)
 	act := callerplace.WhoseAct(f)
 	if !act.IsPerson() {
+		place.Evidence = act.Evidence
 		return place, nil
 	}
 	if f.Terminal {

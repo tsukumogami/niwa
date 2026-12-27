@@ -140,7 +140,7 @@ func stopCallerRefusal(c sessionlist.Candidate, target string, place attribution
 // it to a second refusal.
 const (
 	unplacedAgentRoute             = "a manager niwa dispatched before caller keys is placed by its dispatch records and may act on its own workers"
-	unplacedAgentRefusedEverywhere = "niwa stop, niwa cleanup and niwa retire each refuse a caller niwa can't place"
+	unplacedAgentRefusedEverywhere = "niwa stop, niwa cleanup and niwa retire each refuse an agent session niwa can't place"
 )
 
 // personTerminal is where the person a refusal names runs the command. A
