@@ -38,6 +38,8 @@ func sweepRunningModes(workspaceRoot string, entries []workspace.LaunchRecordEnt
 
 // SweepLaunchRecords removes the launch records whose transcripts Claude Code
 // no longer holds, and keeps every other one. It returns how many it removed.
+// The running mode records no launch record names are swept with them, and
+// aren't in the count (sweepRunningModes).
 //
 // A record is the only way back into a worker's launch posture once its
 // instance is gone, so the rule only ever removes on positive evidence: the

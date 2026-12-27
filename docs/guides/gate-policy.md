@@ -2602,10 +2602,13 @@ In a dispatched instance the hook also keeps the session's `permission_mode`,
 which `niwa dispatch` holds the session's workers to (see [A mode switched while
 the session
 runs](dispatch-permission-mode.md#a-mode-switched-while-the-session-runs)). It
-does so after the verdict is printed, writes only when the mode has changed, and
-waits at most 250 ms. A write that fails or takes longer changes nothing about
-the verdict. A payload that names no mode isn't counted, and neither is one that
-carries `agent_id`, as a subagent's does.
+does so after the verdict is printed, writes only when the mode has changed or an
+earlier change was missed, and waits at most 250 ms. A write that fails or takes
+longer changes nothing about the verdict. A payload that names no mode isn't
+counted, and neither is one that carries `agent_id`, as a subagent's does. The
+record is in `.niwa-launch/running-mode/` under the workspace root. It goes when
+the instance is removed, and `niwa reap` removes one no launch record names after
+30 days.
 
 ## `niwa gate explain`
 

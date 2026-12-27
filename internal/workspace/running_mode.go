@@ -34,7 +34,6 @@ const RunningModeKeep = 30 * 24 * time.Hour
 
 const (
 	maxRunningModeBytes = 4 << 10
-	runningModeLockWait = 100 * time.Millisecond
 	runningModeLockName = ".lock"
 
 	// A session's record is <session id>.json, and only a finished write
@@ -46,6 +45,9 @@ const (
 	runningModeTempExt   = ".tmp"
 	runningModeMissedExt = ".missed"
 )
+
+// runningModeLockWait is how long a call waits for another's write.
+var runningModeLockWait = 100 * time.Millisecond
 
 var runningModeExts = []string{runningModeRecordExt, runningModeTempExt, runningModeMissedExt}
 
@@ -60,7 +62,8 @@ type RunningMode struct {
 	// Mode is one of the agent's permission modes, or
 	// RunningModeUnrecognized.
 	Mode string `json:"mode"`
-	// SeenAt is when the call that first showed the mode began.
+	// SeenAt is when the call that wrote the record began. A later call in
+	// the same mode writes nothing, unless a change was missed in between.
 	SeenAt time.Time `json:"seen_at"`
 	// Unsettled says a later change couldn't be recorded, so the session may
 	// be in another mode by now.
@@ -80,9 +83,10 @@ func runningModePath(root, sessionID, ext string) (string, error) {
 }
 
 // RecordRunningMode records that sessionID was seen in mode by a call that
-// began at seenAt. A mode already on record is read and not written again. A
-// record of a call that began later is kept, so a slow call can't put back a
-// mode the session has left.
+// began at seenAt. A mode already on record is read and not written again,
+// unless the record is unsettled. A record written by a call that began later
+// is kept. One that only confirmed the mode on record left no time of its own,
+// so a slower, older call can still replace the mode until the next change.
 //
 // When the change can't be written, the mode on record stays and reads as
 // unsettled. A call that doesn't get the lock in time leaves the record alone
@@ -118,6 +122,13 @@ func RecordRunningMode(root, sessionID, mode string, seenAt time.Time) error {
 	data, err := json.Marshal(RunningMode{Schema: RunningModeSchema, SessionID: sessionID, Mode: mode, SeenAt: seenAt.UTC()})
 	if err != nil {
 		return fmt.Errorf("encoding the running mode: %w", err)
+	}
+	// This write takes away the .tmp of one that failed. When that one's call
+	// may have been the later of the two, its change is still missing.
+	if tmp, err := os.Lstat(base + runningModeTempExt); err == nil && tmp.ModTime().After(seenAt) {
+		if err := markRunningModeMissed(base + runningModeMissedExt); err != nil {
+			return fmt.Errorf("recording the running mode: %w", err)
+		}
 	}
 	if err := writeRunningModeFile(base+runningModeTempExt, base+runningModeRecordExt, data); err != nil {
 		return fmt.Errorf("writing the running mode: %w", err)

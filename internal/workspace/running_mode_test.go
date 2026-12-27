@@ -2,6 +2,7 @@ package workspace
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"io/fs"
 	"os"
@@ -105,12 +106,12 @@ func TestRunningMode_FailedWriteKeepsTheLastMode(t *testing.T) {
 		root, now := t.TempDir(), time.Now()
 		recordMode(t, root, "plan", now.Add(-3*time.Second))
 		unblock := block(t, root, ".tmp")
-		if err := RecordRunningMode(root, modeSID, "bypassPermissions", now.Add(-2*time.Second)); err == nil {
+		if err := RecordRunningMode(root, modeSID, "bypassPermissions", time.Now()); err == nil {
 			t.Fatal("the blocked write succeeded")
 		}
 		wantMode(t, root, "plan", true)
 		unblock()
-		recordMode(t, root, next, now.Add(-time.Second))
+		recordMode(t, root, next, time.Now())
 		wantMode(t, root, next, false)
 	}
 }
@@ -162,6 +163,74 @@ func TestRunningMode_NoLockOnlyMarks(t *testing.T) {
 	wantMode(t, root, "bypassPermissions", true)
 	recordMode(t, root, "default", time.Now())
 	wantMode(t, root, "default", false)
+}
+
+// A call that waited for the lock looks again before it writes, so it doesn't
+// replace the record of a later call that had it meanwhile.
+func TestRunningMode_LooksAgainUnderTheLock(t *testing.T) {
+	root, now := t.TempDir(), time.Now()
+	recordMode(t, root, "default", now.Add(-time.Minute))
+	prevWait := runningModeLockWait
+	runningModeLockWait = time.Minute
+	t.Cleanup(func() { runningModeLockWait = prevWait })
+	release, err := filelock.WaitFileLock(context.Background(), filepath.Join(RunningModeDir(root), runningModeLockName), "test", time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- RecordRunningMode(root, modeSID, "bypassPermissions", now.Add(-2*time.Second)) }()
+	// Long enough for the call to be waiting. If it isn't, it sees the later
+	// record at its first look and the test still holds.
+	time.Sleep(200 * time.Millisecond)
+	data, err := json.Marshal(RunningMode{Schema: RunningModeSchema, SessionID: modeSID, Mode: "plan", SeenAt: now.Add(-time.Second).UTC()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	base := filepath.Join(RunningModeDir(root), modeSID)
+	if err := writeRunningModeFile(base+runningModeTempExt, base+runningModeRecordExt, data); err != nil {
+		t.Fatal(err)
+	}
+	release()
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	wantMode(t, root, "plan", false)
+}
+
+// An older call that writes after a later one failed takes the failed one's
+// file away, and the record still reads as unsettled until a later call.
+func TestRunningMode_OlderWriteAfterAFailedOne(t *testing.T) {
+	root, now := t.TempDir(), time.Now()
+	recordMode(t, root, "default", now.Add(-time.Minute))
+	if err := os.WriteFile(filepath.Join(RunningModeDir(root), modeSID+".tmp"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	recordMode(t, root, "bypassPermissions", now.Add(-time.Second))
+	wantMode(t, root, "bypassPermissions", true)
+	recordMode(t, root, "bypassPermissions", time.Now())
+	wantMode(t, root, "bypassPermissions", false)
+
+	// A failed write from before the call that writes leaves nothing to say.
+	tmp := filepath.Join(RunningModeDir(root), modeSID+".tmp")
+	if err := os.WriteFile(tmp, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(tmp, now.Add(-time.Second), now.Add(-time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	wantMode(t, root, "bypassPermissions", true)
+	recordMode(t, root, "plan", time.Now())
+	wantMode(t, root, "plan", false)
+}
+
+// A record from the future says nothing about a change missed since.
+func TestRunningMode_FutureRecordWithAMissedChange(t *testing.T) {
+	root := t.TempDir()
+	recordMode(t, root, "bypassPermissions", time.Now().Add(time.Hour))
+	if err := markRunningModeMissed(filepath.Join(RunningModeDir(root), modeSID+runningModeMissedExt)); err != nil {
+		t.Fatal(err)
+	}
+	wantMode(t, root, "bypassPermissions", true)
 }
 
 // The write leaves a launch store that others can reach as it is, since
