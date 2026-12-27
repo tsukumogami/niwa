@@ -72,7 +72,7 @@ func TestInstanceSettings_KeepAliveTagMatchesKey(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, ok := m[config.KeepAliveOnDispatchKey]; !ok {
-		t.Fatalf("instanceSettings JSON %s lacks key %q; the struct tag drifted from the const", data, config.KeepAliveOnDispatchKey)
+		t.Fatalf("provision.InstanceSettings JSON %s lacks key %q; the struct tag drifted from the const", data, config.KeepAliveOnDispatchKey)
 	}
 }
 

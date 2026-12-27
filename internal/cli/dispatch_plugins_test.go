@@ -500,7 +500,7 @@ func TestIsDeclaredSourceConflict(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			if got := provision.IsDeclaredSourceConflict(errors.New(tc.msg)); got != tc.want {
-				t.Errorf("isDeclaredSourceConflict(%q) = %v, want %v", tc.msg, got, tc.want)
+				t.Errorf("provision.IsDeclaredSourceConflict(%q) = %v, want %v", tc.msg, got, tc.want)
 			}
 		})
 	}

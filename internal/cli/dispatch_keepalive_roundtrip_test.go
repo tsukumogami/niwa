@@ -46,7 +46,7 @@ func TestKeepAliveKey_EndToEnd_MaterializeReadBack(t *testing.T) {
 			}
 			inst, err := provision.ReadInstanceSettings(instanceRoot)
 			if err != nil {
-				t.Fatalf("readInstanceSettings: %v", err)
+				t.Fatalf("provision.ReadInstanceSettings: %v", err)
 			}
 			if inst.KeepAliveOnDispatch == nil {
 				t.Fatal("read back nil, want non-nil (emit key and read-back tag must agree)")

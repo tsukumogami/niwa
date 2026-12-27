@@ -122,7 +122,7 @@ func TestNewDispatchToken_ReadsFourBytes(t *testing.T) {
 	stubDispatchRand(t, r)
 	tok, err := provision.NewToken()
 	if err != nil {
-		t.Fatalf("newDispatchToken: %v", err)
+		t.Fatalf("provision.NewToken: %v", err)
 	}
 	if tok != "deadbeef" {
 		t.Errorf("token = %q, want %q", tok, "deadbeef")
@@ -152,10 +152,10 @@ func TestDispatchInstancePrefix(t *testing.T) {
 	for slug, want := range map[string]string{"review": "review-abababab", "": "-abababab"} {
 		got, err := provision.NameSuffix(slug)
 		if err != nil {
-			t.Fatalf("dispatchNameSuffix(%q): %v", slug, err)
+			t.Fatalf("provision.NameSuffix(%q): %v", slug, err)
 		}
 		if got != want {
-			t.Errorf("dispatchNameSuffix(%q) = %q, want %q", slug, got, want)
+			t.Errorf("provision.NameSuffix(%q) = %q, want %q", slug, got, want)
 		}
 	}
 }
@@ -241,7 +241,7 @@ func TestDispatchSessionName_ConcurrentUnique(t *testing.T) {
 			defer wg.Done()
 			tok, err := provision.NewToken()
 			if err != nil {
-				t.Errorf("newDispatchToken: %v", err)
+				t.Errorf("provision.NewToken: %v", err)
 				return
 			}
 			name := provision.SessionName("review", tok)

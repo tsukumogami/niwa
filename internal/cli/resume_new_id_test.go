@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/tsukumogami/niwa/internal/config"
+	"github.com/tsukumogami/niwa/internal/launchplan"
 	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
@@ -367,7 +368,7 @@ func TestDispatchDropsAnInheritedResumedFrom(t *testing.T) {
 		t.Errorf("the worker's environment carries %s", config.ResumedFromEnv)
 	}
 
-	proc, env := shapeLaunchEnv([]string{config.ResumedFromEnv + "=" + resumeTestSessionID}, launchEnvShape{Passthrough: []string{config.ResumedFromEnv}})
+	proc, env := launchplan.ShapeEnv([]string{config.ResumedFromEnv + "=" + resumeTestSessionID}, launchplan.EnvShape{Passthrough: []string{config.ResumedFromEnv}})
 	if len(envValues(proc, config.ResumedFromEnv)) != 0 || env.Len() != 0 {
 		t.Errorf("an inherited %s survived the shaping: %q", config.ResumedFromEnv, proc)
 	}

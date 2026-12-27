@@ -18,7 +18,7 @@ func TestReadInstanceSettings_RemoteControlAtStartup(t *testing.T) {
 			instance := writeInstanceSettings(t, tc.body)
 			s, err := provision.ReadInstanceSettings(instance)
 			if err != nil {
-				t.Fatalf("readInstanceSettings: %v", err)
+				t.Fatalf("provision.ReadInstanceSettings: %v", err)
 			}
 			got := s.RemoteControlAtStartup
 			switch {

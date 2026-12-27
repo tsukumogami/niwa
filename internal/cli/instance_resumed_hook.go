@@ -18,14 +18,15 @@ import (
 
 	"github.com/tsukumogami/niwa/internal/activity"
 	"github.com/tsukumogami/niwa/internal/claudeconfig"
+	"github.com/tsukumogami/niwa/internal/launchplan"
 	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/sessionlist"
 	"github.com/tsukumogami/niwa/internal/sessiontranscript"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
-// resumedHookSuffix, resumedHookEvent, resumedHookMatcher and
-// resumedHookTimeout describe the SessionStart hook every Claude Code
+// launchplan.ResumedHookSuffix, launchplan.ResumedHookEvent, launchplan.ResumedHookMatcher and
+// launchplan.ResumedHookTimeout describe the SessionStart hook every Claude Code
 // dispatch puts in its launch settings document. A background job's resume
 // re-applies the hooks of the settings document it was launched with, and
 // fires SessionStart with source "resume", so the hook runs on every resume
@@ -37,11 +38,6 @@ import (
 // PATH-first, so a niwa on PATH that predates the subcommand would otherwise
 // print its help there. The command prints nothing anyway.
 const (
-	resumedHookCommand = "instance resumed-hook"
-	resumedHookSuffix  = resumedHookCommand + " >/dev/null"
-	resumedHookEvent   = "SessionStart"
-	resumedHookMatcher = "resume"
-	resumedHookTimeout = 15
 	// resumedHookHolder names the hook in the state lock file.
 	resumedHookHolder = "niwa resumed hook"
 )
@@ -104,7 +100,7 @@ func runResumedHook(ctx context.Context, stdin io.Reader, stderr io.Writer, now 
 	if err := json.Unmarshal(raw, &p); err != nil {
 		return
 	}
-	if p.HookEventName != resumedHookEvent || p.Source != resumedHookMatcher {
+	if p.HookEventName != launchplan.ResumedHookEvent || p.Source != launchplan.ResumedHookMatcher {
 		return
 	}
 	if !workspace.ValidSessionID(p.SessionID) || p.Cwd == "" || !filepath.IsAbs(p.Cwd) {
@@ -202,32 +198,9 @@ func resumedHookTarget(root, instance, sessionID string) (string, bool) {
 	return "", false
 }
 
-// resumedHookHooks is the launch settings document's SessionStart entry
-// list for the resumed hook. niwaPath is the running binary's absolute path,
-// the fallback workspace.GuardedNiwaHookCommand runs when PATH has no niwa.
-//
-// Unlike the first-read guard, the hook is PATH-first: the settings document
-// is saved with the job and re-applied on every resume for the session's
-// whole life, so it must follow niwa upgrades rather than pin the binary
-// that dispatched it.
-func resumedHookHooks(niwaPath string) []any {
-	return []any{
-		map[string]any{
-			"matcher": resumedHookMatcher,
-			"hooks": []any{
-				map[string]any{
-					"type":    "command",
-					"command": workspace.GuardedNiwaHookCommand(niwaPath, resumedHookSuffix),
-					"timeout": resumedHookTimeout,
-				},
-			},
-		},
-	}
-}
-
 // checkResumeHooks admits a recorded settings document's hooks value only
 // when it is exactly the resumed hook dispatch emits, alone: one SessionStart
-// entry, as resumedHookHooks renders it, for a fallback niwa path that is
+// entry, as launchplan.ResumedHook renders it, for a fallback niwa path that is
 // absolute, holds no control character and no single quote. The path is the
 // one niwa held when it dispatched, which an upgrade may since have moved, so
 // it isn't required to be this niwa's; the hook runs it only when PATH holds
@@ -242,13 +215,13 @@ func checkResumeHooks(raw json.RawMessage) error {
 	if json.Unmarshal(raw, &hooks) != nil || len(hooks) != 1 {
 		return bad
 	}
-	entries := hooks[resumedHookEvent]
+	entries := hooks[launchplan.ResumedHookEvent]
 	if len(entries) != 1 || len(entries[0].Hooks) != 1 {
 		return bad
 	}
 	cmd := entries[0].Hooks[0].Command
-	prefix := "command -v niwa >/dev/null 2>&1 && exec niwa " + resumedHookSuffix + "; exec '"
-	suffix := "' " + resumedHookSuffix
+	prefix := "command -v niwa >/dev/null 2>&1 && exec niwa " + launchplan.ResumedHookSuffix + "; exec '"
+	suffix := "' " + launchplan.ResumedHookSuffix
 	if !strings.HasPrefix(cmd, prefix) || !strings.HasSuffix(cmd, suffix) || len(cmd) < len(prefix)+len(suffix) {
 		return bad
 	}
@@ -258,7 +231,7 @@ func checkResumeHooks(raw json.RawMessage) error {
 		path.Clean(niwaPath) != niwaPath || !resumedHookBinaryName(path.Base(niwaPath)) {
 		return bad
 	}
-	if !sameJSON(raw, map[string]any{resumedHookEvent: resumedHookHooks(niwaPath)}) {
+	if !sameJSON(raw, map[string]any{launchplan.ResumedHookEvent: launchplan.ResumedHook(niwaPath)}) {
 		return bad
 	}
 	return nil
@@ -289,7 +262,7 @@ func launchHooks(niwaPath string, withResumed, withFirstRead bool) map[string]an
 		}
 	}
 	if withResumed {
-		hooks[resumedHookEvent] = resumedHookHooks(niwaPath)
+		hooks[launchplan.ResumedHookEvent] = launchplan.ResumedHook(niwaPath)
 	}
 	if len(hooks) == 0 {
 		return nil

@@ -10,6 +10,7 @@ import (
 	"strings"
 	"syscall"
 
+	"github.com/tsukumogami/niwa/internal/launchplan"
 	"github.com/tsukumogami/niwa/internal/observe"
 )
 
@@ -83,7 +84,7 @@ func pluginDirsHoldPermissionHook(dirs []string) (bool, error) {
 // that isn't a regular file, a document that doesn't parse or a value of a
 // shape the harness doesn't take is an error.
 func pluginHoldsPermissionHook(dir string) (bool, error) {
-	data, err := readBoundedRegularFile(filepath.Join(dir, pluginManifestPath), maxPluginManifestBytes)
+	data, err := readBoundedRegularFile(filepath.Join(dir, launchplan.PluginManifestPath), launchplan.MaxPluginManifestBytes)
 	if err != nil {
 		return false, fmt.Errorf("plugin %s: %w", dir, err)
 	}
@@ -91,7 +92,7 @@ func pluginHoldsPermissionHook(dir string) (bool, error) {
 		Hooks json.RawMessage `json:"hooks"`
 	}
 	if err := json.Unmarshal(data, &manifest); err != nil {
-		return false, fmt.Errorf("plugin %s: %s is not a JSON object", dir, pluginManifestPath)
+		return false, fmt.Errorf("plugin %s: %s is not a JSON object", dir, launchplan.PluginManifestPath)
 	}
 	var docs [][]byte
 	switch data, err := readBoundedRegularFile(filepath.Join(dir, pluginHooksDefault), maxPluginHooksBytes); {
@@ -150,7 +151,7 @@ func manifestHooks(raw json.RawMessage) (paths []string, inline []byte, err erro
 	var many []string
 	if json.Unmarshal(raw, &many) == nil {
 		if len(many) > maxManifestHooksPaths {
-			return nil, nil, fmt.Errorf("%s names %d hooks paths, more than the %d read", pluginManifestPath, len(many), maxManifestHooksPaths)
+			return nil, nil, fmt.Errorf("%s names %d hooks paths, more than the %d read", launchplan.PluginManifestPath, len(many), maxManifestHooksPaths)
 		}
 		return many, nil, nil
 	}
@@ -158,7 +159,7 @@ func manifestHooks(raw json.RawMessage) (paths []string, inline []byte, err erro
 	if json.Unmarshal(raw, &obj) == nil {
 		return nil, raw, nil
 	}
-	return nil, nil, fmt.Errorf("%s holds a hooks value that is neither a path, a list of paths nor an object", pluginManifestPath)
+	return nil, nil, fmt.Errorf("%s holds a hooks value that is neither a path, a list of paths nor an object", launchplan.PluginManifestPath)
 }
 
 // pluginHooksPath resolves a hooks path a manifest names against the plugin
@@ -168,11 +169,11 @@ func pluginHooksPath(dir, p string) (string, error) {
 		p = "." + rest
 	}
 	if p == "" || filepath.IsAbs(p) {
-		return "", fmt.Errorf("%s names a hooks path %q outside the plugin", pluginManifestPath, p)
+		return "", fmt.Errorf("%s names a hooks path %q outside the plugin", launchplan.PluginManifestPath, p)
 	}
 	rel := filepath.Clean(p)
 	if rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-		return "", fmt.Errorf("%s names a hooks path %q outside the plugin", pluginManifestPath, p)
+		return "", fmt.Errorf("%s names a hooks path %q outside the plugin", launchplan.PluginManifestPath, p)
 	}
 	return filepath.Join(dir, rel), nil
 }

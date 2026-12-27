@@ -15,6 +15,7 @@ import (
 
 	"github.com/tsukumogami/niwa/internal/agentplan"
 	"github.com/tsukumogami/niwa/internal/config"
+	"github.com/tsukumogami/niwa/internal/launchplan"
 	"github.com/tsukumogami/niwa/internal/lineage"
 	"github.com/tsukumogami/niwa/internal/removalpass"
 )
@@ -135,7 +136,7 @@ func (d resumeWakeDeliverer) Deliver(ctx context.Context, s workerSnapshot, prom
 		// left out of the wake.
 		unset = append(slices.Clone(unset), retaskModelEnv)
 	}
-	shape := launchEnvShape{Unset: unset, KotoDispatcher: true, WithholdCredentials: s.View.WithholdCredentials, WakeWatcherOn: wakeWatcherOnPath()}
+	shape := launchplan.EnvShape{Unset: unset, KotoDispatcher: true, WithholdCredentials: s.View.WithholdCredentials, WakeWatcherOn: launchplan.WakeWatcherOnPath()}
 	env := resumeEnvShaped(os.Environ(), shape, recorded)
 	return retaskWakeFunc(ctx, bin, argv, s.wakeDir(), env, stderr)
 }
@@ -178,7 +179,7 @@ func savedModel(opts []string) (value string, present, ok bool) {
 // the same values (the core refuses a wake whose saved --settings differs from
 // the record), so the wake's process environment and the saved settings env
 // agree, and the caller's own NIWA_DISPATCH_MODE and NIWA_DISPATCH_PURPOSE,
-// which shapeLaunchEnv drops, can't stand in for them. A record with no mode
+// which launchplan.ShapeEnv drops, can't stand in for them. A record with no mode
 // (written before dispatch set one) and a watch-staged worker put back
 // no mode or purpose. Tying the purpose to the mode check is deliberate: every
 // record that carries a purpose was written by a dispatch that also set a

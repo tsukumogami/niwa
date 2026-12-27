@@ -47,7 +47,7 @@ func TestRemoteControlKey_EndToEnd_MaterializeReadBack(t *testing.T) {
 			}
 			inst, err := provision.ReadInstanceSettings(instanceRoot)
 			if err != nil {
-				t.Fatalf("readInstanceSettings: %v", err)
+				t.Fatalf("provision.ReadInstanceSettings: %v", err)
 			}
 			if inst.RemoteControlAtStartup == nil {
 				t.Fatal("read back nil, want non-nil (emit key and read-back tag must agree)")
@@ -72,6 +72,6 @@ func TestInstanceSettings_TagMatchesKey(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, ok := m[config.RemoteControlAtStartupKey]; !ok {
-		t.Fatalf("instanceSettings JSON %s lacks key %q; the struct tag drifted from the const", data, config.RemoteControlAtStartupKey)
+		t.Fatalf("provision.InstanceSettings JSON %s lacks key %q; the struct tag drifted from the const", data, config.RemoteControlAtStartupKey)
 	}
 }
