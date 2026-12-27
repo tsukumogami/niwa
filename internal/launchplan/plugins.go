@@ -502,9 +502,9 @@ type PluginCopy struct {
 	MatchEmbedded bool
 }
 
-// MaxNamedDifferences is how many of the differences from the embedded tree
+// maxNamedDifferences is how many of the differences from the embedded tree
 // a refusal names before it counts the rest.
-const MaxNamedDifferences = 3
+const maxNamedDifferences = 3
 
 // CheckPluginCopy checks c as the copy stands now and returns the
 // directory it resolves to. A caller that launches through the listed path
@@ -568,10 +568,10 @@ func CheckPluginCopy(c PluginCopy) (string, error) {
 
 // NamedDifferences names the first few differences and counts the rest.
 func NamedDifferences(diffs []string) string {
-	if len(diffs) <= MaxNamedDifferences {
+	if len(diffs) <= maxNamedDifferences {
 		return strings.Join(diffs, "; ")
 	}
-	return fmt.Sprintf("%s; and %d more", strings.Join(diffs[:MaxNamedDifferences], "; "), len(diffs)-MaxNamedDifferences)
+	return fmt.Sprintf("%s; and %d more", strings.Join(diffs[:maxNamedDifferences], "; "), len(diffs)-maxNamedDifferences)
 }
 
 // ReachedThroughLink reports whether root, a clean path under the instance,

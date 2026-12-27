@@ -69,7 +69,15 @@ var recordedFlags = []struct {
 	{"no-mcp-server", []string{"--no-mcp-server"}},
 	{"harness", []string{"--harness", "codex"}},
 	{"skip-admission", []string{"--skip-admission"}},
+	{"parallel", []string{"--parallel", "1"}},
 	{"json", []string{"--json"}},
+}
+
+// flagsWithoutCase is each flag of niwa dispatch that recordedFlags leaves out,
+// and why.
+var flagsWithoutCase = map[string]string{
+	"detach": "every case gives it but \"dispatch attached\", which records what leaving it out does",
+	"help":   "it prints the help and launches nothing",
 }
 
 // recordedKind is one kind of machine, workspace and caller a dispatch is
@@ -119,7 +127,7 @@ var leftOutOnMacOS = struct{ kinds, cases []string }{
 		"no-profile", "purpose", "skill", "brief", "first-read", "interactive", "accept-session-messages",
 		"accept-session-messages-off", "keep-alive", "keep-alive-off", "dispatch-role", "label", "level", "grant",
 		"grant-reason", "role", "no-dispatch", "mcp-server", "no-mcp-server", "harness", "skip-admission",
-		"json", "resume with a prompt", "resume under a narrower mode", "dispatch attached",
+		"json", "parallel", "resume with a prompt", "resume under a narrower mode", "dispatch attached",
 	},
 }
 
@@ -153,6 +161,14 @@ func TestDispatchRecorded(t *testing.T) {
 	for _, name := range leftOutOnMacOS.kinds {
 		if !slices.ContainsFunc(kinds, func(k recordedKind) bool { return k.name == name }) {
 			t.Errorf("leftOutOnMacOS names the kind %q, which doesn't exist", name)
+		}
+	}
+	checkEveryFlagHasACase(t, niwa)
+	files, err := os.ReadDir(filepath.Join("testdata", "dispatch"))
+	must(t, err)
+	for _, f := range files {
+		if !slices.ContainsFunc(kinds, func(k recordedKind) bool { return k.name+".txt" == f.Name() }) {
+			t.Errorf("testdata/dispatch holds %s, which is no kind's recording", f.Name())
 		}
 	}
 	var ran, left atomic.Int64
@@ -210,6 +226,9 @@ func TestDispatchRecorded(t *testing.T) {
 				}
 				for _, f := range recordedFlags {
 					run(f.name, []string{"dispatch " + f.name, "resume " + f.name}, func(t *testing.T, w *launchFixture) {
+						if f.name == "parallel" {
+							w.watchClones(t)
+						}
 						check(t, "dispatch "+f.name, change(dispatched, w.dispatch(t, f.args...)))
 						check(t, "resume "+f.name, change(resumed, w.resume(t)))
 					})
@@ -252,10 +271,48 @@ func TestDispatchRecorded(t *testing.T) {
 					t.Errorf("leftOutOnMacOS names the case %q, which doesn't exist", name)
 				}
 			}
+			for name := range recorded {
+				if !slices.Contains(order, name) {
+					t.Errorf("%s holds a section %q, which no case records", path, name)
+				}
+			}
 			if *record && !t.Failed() {
 				writeSections(t, path, order, got)
 			}
 		})
+	}
+}
+
+// checkEveryFlagHasACase fails for each flag in the help of niwa dispatch that
+// no case gives and flagsWithoutCase doesn't name, and for each one named there
+// that has a case or doesn't exist.
+func checkEveryFlagHasACase(t *testing.T, niwa string) {
+	t.Helper()
+	help := run(t, t.TempDir(), []string{"HOME=" + t.TempDir()}, niwa, "dispatch", "--help")
+	_, own, ok := strings.Cut(help.stdout, "\nFlags:\n")
+	if !ok {
+		t.Fatalf("the help of niwa dispatch lists no flags:\n%s%s", help.stdout, help.stderr)
+	}
+	own, _, _ = strings.Cut(own, "\nGlobal Flags:\n")
+	given, exists := map[string]bool{}, map[string]bool{}
+	for _, f := range recordedFlags {
+		for _, a := range f.args {
+			if name, ok := strings.CutPrefix(a, "--"); ok {
+				name, _, _ = strings.Cut(name, "=")
+				given[name] = true
+			}
+		}
+	}
+	for _, m := range regexp.MustCompile(`(?m)^ +(?:-\w, )?--([a-z-]+)`).FindAllStringSubmatch(own, -1) {
+		exists[m[1]] = true
+		if !given[m[1]] && flagsWithoutCase[m[1]] == "" {
+			t.Errorf("niwa dispatch has the flag --%s, which has no case in recordedFlags and no reason in flagsWithoutCase", m[1])
+		}
+	}
+	for name := range flagsWithoutCase {
+		if given[name] || !exists[name] {
+			t.Errorf("flagsWithoutCase names --%s, which has a case or doesn't exist", name)
+		}
 	}
 }
 
@@ -272,6 +329,7 @@ type launchFixture struct {
 	instance         string   // the dispatched instance's name
 	session          string   // the dispatched session
 	starts           int      // the stand-in's starts already read
+	clones           string   // where the git of watchClones leaves its marks
 }
 
 const launchTask = "first line\n--second \"line\" 'quoted' é\n"
@@ -505,6 +563,47 @@ func (w *launchFixture) repository(t *testing.T, name string, files map[string]s
 	must(t, os.RemoveAll(tree))
 }
 
+// watchClones has the next dispatch record whether niwa cloned two repositories
+// at once, which nothing it prints or writes tells. It puts a git ahead of the
+// machine's whose first clone into an instance waits, for up to five seconds,
+// until a second one has started.
+func (w *launchFixture) watchClones(t *testing.T) {
+	t.Helper()
+	w.clones = filepath.Join(w.bin, "clones")
+	must(t, os.MkdirAll(w.clones, 0o755))
+	w.write(t, "bin/git", fmt.Sprintf(`#!/bin/sh
+git=%q
+marks=%q
+case " $* " in
+*" clone "*"/all/"*) ;;
+*) exec "$git" "$@" ;;
+esac
+if ! mkdir "$marks/first" 2>/dev/null; then
+	[ -e "$marks/first-ended" ] || mkdir -p "$marks/together"
+	exec "$git" "$@"
+fi
+n=0
+while [ ! -e "$marks/together" ] && [ $n -lt 50 ]; do
+	sleep 0.1
+	n=$((n + 1))
+done
+"$git" "$@"
+status=$?
+mkdir "$marks/first-ended"
+exit $status
+`, filepath.Join(w.base, "system", "git"), w.clones), 0o755)
+}
+
+// clonedAtOnce reports whether the git of watchClones saw two clones at once.
+func (w *launchFixture) clonedAtOnce(t *testing.T) bool {
+	t.Helper()
+	if _, err := os.Stat(filepath.Join(w.clones, "first-ended")); err != nil {
+		t.Fatalf("niwa cloned nothing through the git the test put on its PATH: %v", err)
+	}
+	_, err := os.Stat(filepath.Join(w.clones, "together"))
+	return err == nil
+}
+
 // becomeChild dispatches a session and goes on as that session: in its
 // instance, with the environment it was launched with.
 func (w *launchFixture) becomeChild(t *testing.T) {
@@ -664,6 +763,9 @@ func (w *launchFixture) observe(t *testing.T, args []string) []string {
 	add("exit", float64(r.exit))
 	add("stdout", r.stdout)
 	add("stderr", r.stderr)
+	if w.clones != "" && args[0] == "dispatch" {
+		add("two clones at once", w.clonedAtOnce(t))
+	}
 	numbers := map[string]int{}
 	for _, s := range w.newStarts(t) {
 		// A detached Codex runs beside niwa, so its place among the other
@@ -736,10 +838,12 @@ type fileState struct {
 	data []byte
 }
 
-// unread is the folders whose contents aren't recorded: repositories, niwa's
-// own plugin, which changes with its text, and the fixture's own programs and
-// inputs (bin, system, carried and tools).
-var unread = regexp.MustCompile(`(^|/)(\.git|market|app|\.niwa/plugin/niwa|\.codex/skills/niwa|mirrors|marketplaces/niwa)$|\.git$|^(bin|system|carried|tools)$`)
+// unread is the folders whose contents aren't recorded: git's own, the copies
+// of repositories niwa keeps beside the instances, niwa's own plugin, which
+// changes with its text, and the fixture's own programs and inputs (bin,
+// system, carried and tools). An instance's clones are read, since niwa writes
+// settings in them.
+var unread = regexp.MustCompile(`(^|/)(\.git|\.niwa/plugin/niwa|\.codex/skills/niwa|mirrors|marketplaces/(market|niwa))$|\.git$|^(bin|system|carried|tools)$`)
 
 // files is the state of every file under the fixture, by its path there.
 func (w *launchFixture) files(t *testing.T) map[string]fileState {
@@ -975,6 +1079,9 @@ func readSections(t *testing.T, path string) map[string][]string {
 	for _, l := range strings.Split(strings.TrimSuffix(string(data), "\n"), "\n") {
 		if s, ok := strings.CutPrefix(l, "== "); ok {
 			name = s
+			if _, ok := sections[name]; ok {
+				t.Errorf("%s holds the section %q twice", path, name)
+			}
 			sections[name] = nil
 			continue
 		}

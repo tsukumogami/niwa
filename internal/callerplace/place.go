@@ -46,7 +46,7 @@ func Terminal() bool { return terminal() }
 // niwa dispatch, niwa authority change, niwa watch --once and niwa watch
 // discard ask Find and WhoseAct instead, whose default is the person.
 func Place(root string) attribution.Attribution {
-	if a, ok := agentVariable(root, lookupEnv); ok {
+	if a, ok := agentVariable(sessionOfKey(root), lookupEnv); ok {
 		return a
 	}
 	switch anc := Ancestry(); anc.Verdict {

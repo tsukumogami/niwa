@@ -417,7 +417,7 @@ func checkRecordedSettings(doc string, allowed func(string) bool, profile Profil
 			if err := CheckRecordedEnv(env, allowed, profile, mode, launchPath, true); err != nil {
 				return err
 			}
-		case PermissionsKey:
+		case permissionsKey:
 			if err := checkRecordedDenyList(raw, profile); err != nil {
 				return err
 			}
@@ -463,30 +463,30 @@ func checkRecordedSettings(doc string, allowed func(string) bool, profile Profil
 func checkRecordedDenyList(raw json.RawMessage, profile Profile) error {
 	var perms map[string]json.RawMessage
 	if err := json.Unmarshal(raw, &perms); err != nil {
-		return fmt.Errorf("%s must be an object holding only a deny list", PermissionsKey)
+		return fmt.Errorf("%s must be an object holding only a deny list", permissionsKey)
 	}
 	denyRaw, ok := perms["deny"]
 	if !ok || len(perms) != 1 {
-		return fmt.Errorf("%s must hold only a deny list", PermissionsKey)
+		return fmt.Errorf("%s must hold only a deny list", permissionsKey)
 	}
 	var deny []string
 	if err := json.Unmarshal(denyRaw, &deny); err != nil || deny == nil {
-		return fmt.Errorf("%s deny must be a list of tool names", PermissionsKey)
+		return fmt.Errorf("%s deny must be a list of tool names", permissionsKey)
 	}
 	for _, n := range deny {
 		if err := config.ValidateProfileToolName(n); err != nil {
-			return fmt.Errorf("%s deny name %q: %w", PermissionsKey, n, err)
+			return fmt.Errorf("%s deny name %q: %w", permissionsKey, n, err)
 		}
 	}
 	if profile.Name == "" {
-		return fmt.Errorf("key %q is one only a dispatch profile emits, and the record names no dispatch profile", PermissionsKey)
+		return fmt.Errorf("key %q is one only a dispatch profile emits, and the record names no dispatch profile", permissionsKey)
 	}
-	want, ok := profile.Keys[PermissionsKey].(DenyList)
+	want, ok := profile.Keys[permissionsKey].(DenyList)
 	if !ok {
-		return fmt.Errorf("%s holds a deny list, but dispatch profile %q drops no tools now", PermissionsKey, profile.Name)
+		return fmt.Errorf("%s holds a deny list, but dispatch profile %q drops no tools now", permissionsKey, profile.Name)
 	}
 	if !slices.Equal(deny, want.Names) {
-		return fmt.Errorf("%s deny %q differs from dispatch profile %q's drop_tools now (%q)", PermissionsKey, deny, profile.Name, want.Names)
+		return fmt.Errorf("%s deny %q differs from dispatch profile %q's drop_tools now (%q)", permissionsKey, deny, profile.Name, want.Names)
 	}
 	return nil
 }
@@ -535,8 +535,8 @@ func CheckRecordedHooks(raw json.RawMessage) error {
 		return bad
 	}
 	cmd := entries[0].Hooks[0].Command
-	prefix := "command -v niwa >/dev/null 2>&1 && exec niwa " + ResumedHookSuffix + "; exec '"
-	suffix := "' " + ResumedHookSuffix
+	prefix := "command -v niwa >/dev/null 2>&1 && exec niwa " + resumedHookSuffix + "; exec '"
+	suffix := "' " + resumedHookSuffix
 	if !strings.HasPrefix(cmd, prefix) || !strings.HasSuffix(cmd, suffix) || len(cmd) < len(prefix)+len(suffix) {
 		return bad
 	}

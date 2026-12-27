@@ -6,13 +6,15 @@ description: >-
 
 # The one install path for tool downloads in niwa's CI. A command download
 # (a `run:` step) goes through retry-download.sh beside this file: up to
-# three attempts, pausing 5 then 10 seconds. A `uses:` step can't loop, so an
+# three attempts, pausing 10 then 50 seconds. A `uses:` step can't loop, so an
 # action download here is a guarded pair: a guard that fails on purpose when
 # CI_INJECT_DOWNLOAD_FAILURE is `true`, attempt 1, a pause, attempt 2 only if
 # the guard or attempt 1 failed, and a closing step that fails the job with
-# the download's name when attempt 2 failed too. The guard is what lets a
-# hand-triggered run show the retry working; the workflow sets the switch
-# only on a workflow_dispatch that asks for it.
+# the download's name when attempt 2 failed too. The pair has only the one
+# pause, so it is as long as the helper's last, 50 seconds;
+# scripts/ci/retry-download_test.sh fails when the two differ. The guard is
+# what lets a hand-triggered run show the retry working; the workflow sets the
+# switch only on a workflow_dispatch that asks for it.
 #
 # The install steps carry the workflow's token, so a tool that lists releases
 # through the GitHub API isn't on the anonymous allowance the runner's address
@@ -55,8 +57,8 @@ runs:
       if: inputs.setup-tsuku == 'true' && (steps.inject-tsuku.outcome == 'failure' || steps.tsuku-1.outcome == 'failure')
       shell: bash
       run: |
-        echo "::warning title=download::tsuku 0.15.6: attempt 1 of 2 failed; retrying in 10s"
-        sleep 10
+        echo "::warning title=download::tsuku 0.15.6: attempt 1 of 2 failed; retrying in 50s"
+        sleep 50
 
     - name: Install tsuku (second and last attempt)
       id: tsuku-2

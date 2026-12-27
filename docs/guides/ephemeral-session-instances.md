@@ -1896,7 +1896,9 @@ Without that tie, a row with the session's short id and another session id is
 another session's, and cleanup refuses. The job record goes first when a job
 directory is removed, so after a removal that stopped part way niwa knows only
 the recorded id. The next cleanup then goes on only when Claude Code lists
-nothing under the recorded id or the short id.
+nothing under the recorded id or the short id. A workspace can have cleanup keep
+a session with two ids instead: see
+[Confirming the session before a cleanup](#confirming-the-session-before-a-cleanup).
 
 **A symbolic link in a job directory.** Claude Code deletes a job directory
 by its own means, which niwa can't see, so niwa can't tell whether that
@@ -1994,6 +1996,92 @@ warnings.
 > longer-lived safety-net TTL for genuinely abandoned instances is a possible future
 > addition.
 
+### Confirming the session before a cleanup
+
+A workspace can have `niwa cleanup` stop when it can't be sure about the session
+it would remove:
+
+```toml
+[session.removal]
+confirm_session = "koto"
+```
+
+Cleanup then removes nothing and says why in each of these cases:
+
+- koto has no record of the session on this computer (`session-unrecorded`). A
+  record without a run is enough.
+- niwa couldn't confirm the record (`session-unconfirmed`): koto isn't on `PATH`,
+  can't read its store, gives no usable answer within 10 seconds, or warns that one
+  of its logs ends in half a line. After that warning the same run of cleanup
+  doesn't ask koto again.
+- The session has two ids (`session-two-ids`), because Claude Code continued it
+  under a new one. The message ends with both.
+- Claude Code's record of the session is gone, so niwa can't tell whether there is
+  a second id (`session-unconfirmed`). Cleanup goes on all the same when an earlier
+  removal of the instance had already begun, or when nothing is left to delete.
+
+niwa asks `koto session workflows --harness-session <id> --json` about the
+recorded id, with koto's local store whatever backend koto is set to. The command
+writes nothing.
+
+`niwa cleanup --confirm <target>` is the way past these stops and past nothing
+else. Once every other check has passed, it shows what niwa couldn't confirm and
+asks a person to type a code at the terminal. Then it makes all its checks again,
+the pre-removal command included, and removes the session only if nothing new
+turned up. With no terminal it refuses with `no-terminal`, and an agent session is
+refused. Only cleanup makes these checks; `niwa reap`, `niwa retire` and `niwa
+destroy` don't.
+
+`--discard-unpushed` doesn't waive the stops. Given together with `--confirm`, the
+terminal lists all the work that goes too, before it asks for the code: every branch,
+tag and stash, every commit with its subject, and every file, also in a folder that
+goes whole. Work niwa finds that isn't on the list keeps the session. The terminal
+shows the list whenever there is such work, also when neither stop holds any more. What
+never keeps a session goes as in any cleanup and isn't listed: git-ignored files, for
+example, or commits that change nothing, or whose changes a remote or another commit
+already has, or a staged change of a submodule's commit. The names are shown as they
+are, so one that looks like a secret can be read there. One that holds a line break,
+an escape sequence or another character the terminal wouldn't show is quoted, with
+that character spelled out. The list is never cut, and how many of each kind it holds
+stands right above the code. If it's longer than your terminal keeps, type anything
+but the code, which removes nothing, and run the command inside `script`, which writes
+all of it to a file.
+
+When niwa can't make the list whole, it asks for no code and removes nothing. That is
+so when git can't read a repository, a repository's configuration keeps niwa from
+running git in it, a worktree's folder is gone or outside the instance, a folder can't
+be read, or a commit can't be compared with a remote. The message names the repository
+and the reason: it has no remote, for example, or the remote can't be reached, or it
+isn't on GitHub, so niwa can't ask whether a pushed branch was merged.
+Push the work, or copy it elsewhere and delete it here, then run the command again.
+Pushing doesn't help with a branch that is already on a remote outside GitHub:
+delete the local branch instead, once the remote has all of it.
+Without `--confirm`, `--discard-unpushed` still waives such a check.
+
+Work that arrives or changes after the list was shown keeps the session: a commit, a
+new file, new content in a listed file, a new staged version or mode, in the instance
+or in the session's job directory. niwa compares after the code and once more right
+before its first deletion; the next section says what can still slip in after that.
+In the instance it doesn't notice a submodule whose staged commit changed. The same
+command run again names what is new with the rest.
+
+A `before_remove` command runs again after the code. If it writes files into the
+instance or the session's job directory each time, that counts as new work, and
+`--confirm --discard-unpushed` refuses every time. Have it write somewhere else. It
+may fetch in the instance's repositories, but a fetch that brings something new after
+the list was shown makes the cleanup refuse too; run it again then.
+
+The setting is read from the workspace configuration only, not from an overlay.
+Without it nothing changes, and niwa runs no koto for a cleanup. A configuration
+that can't be read doesn't count as one without the setting: cleanup keeps the
+session and names the file.
+
+`"koto"` is the only value. Any other, an empty one included, is refused when the
+configuration loads, which stops `niwa apply` and `niwa dispatch` too. The same
+goes for a value a later niwa adds, so every machine needs that niwa before the
+workspace uses the value. A niwa from before this setting only warns about an
+unknown field, and makes neither check.
+
 ### Work that arrives during a removal
 
 A removal judges an instance and deletes it a little later, and the
@@ -2024,7 +2112,8 @@ this. Two flags change what a find does:
   deletes that too.
 
 In `cleanup`, `destroy` and `reset` the look is for the instance only, not for
-what is new in a session's job directory.
+what is new in a session's job directory. Once a person has typed the code,
+`niwa cleanup --confirm --discard-unpushed` looks there too.
 
 `niwa destroy --workspace`, the removal of a single worktree and the review
 instances `niwa watch` removes itself don't take this look. Neither does
@@ -2038,8 +2127,11 @@ moves each clone and folder into `.niwa/removing/`.
 
 After either flag has waived something, the look misses a little more, since it
 compares what it finds by name. It doesn't notice a waived file whose content
-changed, a new file in a folder that was waived whole, or a change in a
-repository that couldn't be read and was waived for that.
+on disk changed, a new file in a folder that was waived whole, or a change in a
+repository that couldn't be read and was waived for that. `niwa cleanup --confirm
+--discard-unpushed` is stricter in a workspace that sets `confirm_session`: it
+notices the first two and never waives the third ([Confirming the session before a
+cleanup](#confirming-the-session-before-a-cleanup)).
 
 ### How paths are matched
 
@@ -3255,10 +3347,10 @@ A wrong removal can't be undone, so niwa tells two kinds of missing value apart:
 
 - **This machine gives the key none.** niwa read the config files and env files
   it takes values from (listed below, with what it doesn't read), and the key's
-  name isn't in any of them, other than where it is described or asked for. Or
-  the machine's own config leaves the key out (below). The command runs, and the
-  variable isn't set, even when niwa's own environment has one of that name. One
-  line per step names the keys and why:
+  name isn't in any of them, other than in a place that doesn't count (listed
+  below too). Or the machine's own config leaves the key out (below). The command
+  runs, and the variable isn't set, even when niwa's own environment has one of
+  that name. One line per step names the keys and why:
 
   ```
   niwa: warning: before_remove: no value for optional secrets: MY_TOOL_BACKUP_KEY (the configuration gives no value); the command runs without them, unless a file niwa checks in the instance gives one or can't be read
@@ -3290,8 +3382,8 @@ Anything niwa can't be sure of is the second kind. That includes:
 - the key's name anywhere else in those files, even where niwa itself reads no
   value: a `vars` table, a per-repo or instance table, a personal block for
   another workspace, a misspelled table, an env file, or the host-local tables.
-  The reason names the kind of file, and the line in a config file, never what
-  stands there;
+  The reason names the kind of file, and the line in a config file when niwa can
+  tell it, never what stands there;
 - a configuration that changed while niwa looked at it, as `niwa apply` changes
   it. The next removal asks again;
 - a workspace niwa's `config.toml` has no entry for. `niwa init` adds one when it
@@ -3316,10 +3408,14 @@ Anything niwa can't be sure of is the second kind. That includes:
 
 Some places name a key and give it no value, so they don't count: a comment, an
 empty entry, a description in a `required`, `recommended` or `optional` table,
-the `promote` list of `[claude.env]`, and the `secrets`, `optional_secrets` and
-`command` of the removal and `[session.answers]` tables. A description has to
+the `promote` list of `[claude.env]`, the `secrets`, `optional_secrets` and
+`command` of the removal and `[session.answers]` tables, and the command rules of
+the workspace config's and the overlay's `[gate.commands]`: its `deny`, `ask` and
+`role_liftable` lists and the keys of its `authority` table. A description has to
 read like one: a single word or a `vault://` reference there may be a value in
-the wrong table, and counts.
+the wrong table, and counts. A command rule has to have the shape the gate
+reads, and rules in the personal config or in niwa's own, which the gate doesn't
+read, count.
 
 niwa reads the files before it asks a vault and again after, and a change is
 another text in one of them, or one that came or went. What niwa writes beside
@@ -4006,8 +4102,12 @@ question in the job state (`needsAsk`), and the prompt goes to the worker as
 its answer. Retask then prints an `open ask:` line, and `--json` reports
 `open_ask: true`, without the question's text. A worker that reads busy with
 no live process is woken the same way when it has a stop note, left by an
-earlier retask's own stop or by `niwa stop`, with or without `--interrupt`;
-without a stop note it is still refused.
+earlier retask's own stop or by `niwa stop`, with or without `--interrupt`.
+Without a stop note it is woken only when all that makes it read busy is a
+count of [helpers that are gone](#helpers-counted-after-their-process-ended),
+and refused otherwise. Either way a `niwa retask` somebody runs first looks for
+a running process of the session, and refuses with `state-unknown` when it finds
+one or can't tell.
 
 A worker whose job state reads `failed` and that has no live process is woken
 in place too, whatever its last turn was doing. That is what a crash of the
@@ -4207,10 +4307,11 @@ or can't tell, a `model:` line names both.
 
 A busy worker is refused, not queued: send the follow-up again once its turn
 ends. A worker is busy when the listing says so, or when its job state shows a
-turn or a task still running. Self-wakes don't count. An idle worker with
-self-wakes armed keeps its job state reading `working`, and `inFlight.tasks`
-counts one task for each self-wake. `inFlight.kinds` names their kind,
-`session_cron`, once however many there are. While `session_cron` is the only
+turn or a task still running, except for [helpers counted after their process
+ended](#helpers-counted-after-their-process-ended). Self-wakes don't count. An
+idle worker with self-wakes armed keeps its job state reading `working`, and
+`inFlight.tasks` counts one task for each self-wake. `inFlight.kinds` names
+their kind, `session_cron`, once however many there are. While `session_cron` is the only
 kind listed, the tempo reads idle and nothing waits on a person, the worker is
 idle. Any other kind, such as a background shell's `local_bash`, makes it
 busy. This was read from Claude Code 2.1.337, where `kinds` named every kind
@@ -4234,6 +4335,48 @@ since Claude Code can have moved it in the meantime. A turn that begins after
 that read, in the moment before the stop lands, can still be cut. Retask can't see a
 `claude attach` viewer that is attached but silent, and stops the worker under
 it like any other live idle worker.
+
+#### Helpers counted after their process ended
+
+The helpers a worker starts inside its own session (`in_process_teammate` in
+the job state) run in the session's process and end with it. Claude Code can go
+on counting them afterwards: a worker that finished its turn and lost its
+process was seen with a job state of `done`, a tempo of `idle` and nine helpers
+in `inFlight.tasks`. Nothing is left there to run a turn, so `niwa retask`
+wakes such a worker in place, with no stop. All of this has to hold:
+
+- Claude Code lists no live process for the session: its row shows neither a
+  pid nor a status.
+- The job state reads `done`, with the tempo `idle`.
+- Nothing waits on a person, and retask could read the session's open calls to
+  tell. A wake declines a prompt left open, so a count isn't set aside for a
+  worker that has one or may have one.
+- `inFlight.queued` is there and is 0.
+- `inFlight.kinds` names `in_process_teammate`, and besides it at most
+  `session_cron`, the worker's own self-wakes.
+
+Right before the wake, retask looks for a process of the session in Claude
+Code's process records, as it does for a job state that reads `failed`, and
+reads the job state again. A job state that changed, a running process of the
+session and a look that can't tell are each refused as `state-unknown`. The last
+two refusals say when to run `niwa retask` again: once that process has ended, or
+once Claude Code's records can be read. A worker with a stop note that still
+reads busy with no live process gets the same two checks.
+
+No other kind of leftover task is set aside. A background shell (`local_bash`)
+is a process of its own and can outlive the session's, so a count of one may
+well be true. A kind niwa doesn't know, or a count that names no kinds, could be
+anything. Such a worker is refused as `busy`, and the refusal says that Claude
+Code shows no running process for it. To wake it anyway, run
+`niwa stop <target>`, then `niwa retask <target> <prompt>`. Neither command ends
+a background shell the session left running. `--interrupt` doesn't help, since
+there is no process to interrupt: it is refused as `state-unknown`.
+
+As with a `failed` job state, only a `niwa retask` somebody runs wakes such a
+worker when it has no stop note. Nobody asked for the wakes niwa makes by itself,
+so they take the count as it stands and refuse it as they do any busy worker. A follow-up to a review
+refuses it too. When `niwa authority change` can't tell such
+a worker of its change, its error names the `niwa retask` that wakes it.
 
 #### A worker waiting on a person
 
@@ -4498,7 +4641,9 @@ worker what was interrupted. The stop note names the call the stop cut, so a
 later retask still wakes the worker when the wake doesn't complete, after
 `copy-started` for example. `--interrupt` changes nothing else: a worker that holds itself for a
 person is still refused with `held-for-person`, and a worker waiting on a
-prompt doesn't need the flag.
+prompt doesn't need the flag. A worker that reads busy with no process has no
+turn to stop: a refusal doesn't name the flag for it, and with the flag retask
+still refuses it, unless a plain `niwa retask` would wake it.
 
 Use `--interrupt` rather than stopping and resuming the worker by hand. A
 `claude --bg --resume` issued before the stop has settled, or with flags of
@@ -4526,10 +4671,10 @@ so a script can act on them.
 | `hooks-missing` | The wake would start in a directory where the PreToolUse hooks your configuration declares aren't all in force, or where its settings can't be read to tell ([the hooks that have to be there](#the-hooks-that-have-to-be-there)). The error names the directory and what is missing. | Run the command the error gives, which for a worktree niwa made is `cd <instance> && niwa worktree apply <id>`, then retask again. Where the error gives none, dispatch again. |
 | `dir-not-trusted` | The wake would start in a directory, such as a worktree, that Claude Code's user configuration doesn't trust, so Claude Code wouldn't start it ([the trust a start in a worktree needs](#the-trust-a-start-in-a-worktree-needs)). The error names the directory. | Open Claude Code once in that directory and accept its trust prompt, or turn on `trust_instances` and run `niwa apply` in the instance where the error offers it, then retask again. |
 | `job-entry-gone` | Claude Code no longer lists the session. | `niwa resume <target> <prompt>`. |
-| `state-unknown` | The listing and the job state don't agree, or don't read as a state retask acts on, or the worker changed while retask was checking it. Also a job state that reads `failed` while a process of the session still runs, or when retask can't tell. | Check `niwa sessions <target>`. |
+| `state-unknown` | The listing and the job state don't agree, or don't read as a state retask acts on, or the worker changed while retask was checking it. Also a job state that reads `failed`, or reads busy with no live process listed, while a process of the session still runs or when retask can't tell; the error says which. And `--interrupt` for a worker that reads busy with no process to interrupt. | Check `niwa sessions <target>`. When a process still runs, or retask can't tell, retask again once it has ended or the records can be read. For `--interrupt` with no process, `niwa stop <target>`, then `niwa retask <target> <prompt>`. |
 | `held-for-person` | The worker set a hold with `niwa wait set`; the error quotes the reason and its age. | `niwa wait clear --session <session id>` from a terminal, or the worker's own `niwa wait clear` for a hold it set in its own turn, or a person answers in the session itself. |
 | `hold-unreadable` | The worker has a hold record that is there but can't be read, so retask can't tell whether it asked not to be woken; the error names the record's path. | `niwa wait clear --session <session id>` from a terminal, which removes an unreadable hold too. |
-| `busy` | The worker is in the middle of a turn. | Retry once it's idle, or, when the turn is stuck, `niwa retask --interrupt <target> <prompt>`. |
+| `busy` | The worker is in the middle of a turn, or its job state reads that way while Claude Code shows no running process for it; the error says which. | Retry once it's idle, or, when the turn is stuck, `niwa retask --interrupt <target> <prompt>`. With no running process, `niwa stop <target>`, then `niwa retask <target> <prompt>`. |
 | `policy-tightened` | The recorded permission mode is looser than the one current policy gives a new dispatch. | Change the policy back, or dispatch again. |
 | `options-drift` | The options Claude Code saved for the job differ from the launch record in the permission mode, settings or plugin directories, carry a flag niwa never launches a worker with, or hold a `--model` retask can't carry into the wake; the error names the flag, never its value. A changed model or session name isn't compared. | Dispatch again. |
 | `stray-session` | Another session is rooted in the instance; retask leaves it alone. | Stop or remove that session yourself. If it is a copy an earlier retask kept (`copy-kept`), save its work first. |

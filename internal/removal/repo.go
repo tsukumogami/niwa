@@ -31,7 +31,12 @@ func checkRepositories(ctx context.Context, u Unit, p Policy, s *evalState) []Ch
 	f := walkUnit(ctx, u, p)
 	s.walk = &f
 	keeps := append([]Check(nil), f.errs...)
-	for _, k := range f.keeps {
+	found := f.keeps
+	if p.Env.listsWork() {
+		// Nothing reads what is there, so nothing can list it.
+		found = unlistable(found)
+	}
+	for _, k := range found {
 		keeps = append(keeps, k)
 		for _, path := range k.Paths {
 			s.classes.add(path, ClassUnique, "")
@@ -124,8 +129,12 @@ func checkRepositories(ctx context.Context, u Unit, p Policy, s *evalState) []Ch
 			repo:       r,
 			discards:   discards.inJobDir(),
 			shared:     shares.of(r.Common),
+			clone:      filepath.ToSlash(r.Rel),
 
 			leftoverMemory: memory,
+		}
+		if rel, ok := cloneRel[filepath.Clean(r.Common)]; ok && inInstance(r) {
+			t.clone = rel
 		}
 		if inInstance(r) {
 			t.discards = discards.inInstance()
@@ -182,8 +191,15 @@ func checkRepositories(ctx context.Context, u Unit, p Policy, s *evalState) []Ch
 			read.read = read.read && len(keeps) == 0
 		}
 		s.reads = append(s.reads, read)
+		if p.Env.listsWork() && !(res.configRead && res.workTreeRead) {
+			repoKeeps = unlistable(repoKeeps)
+		}
 		if res.listed && !r.Linked {
-			repoKeeps = append(repoKeeps, f.reach(r, res.worktrees)...)
+			reached := f.reach(r, res.worktrees)
+			if p.Env.listsWork() {
+				reached = unlistable(reached)
+			}
+			repoKeeps = append(repoKeeps, reached...)
 		}
 		for _, k := range repoKeeps {
 			if seen[k.Evidence] {
@@ -230,15 +246,20 @@ func readRepos(n, width int, read func(i int)) {
 // or a read that fails, keeps the unit. It returns what it read with the
 // keeps.
 func (e *Env) checkPrunedIndex(ctx context.Context, r foundRepo) ([]string, []Check) {
-	keep := func(class KeepClass, evidence string) []Check {
-		return []Check{{Paths: []string{r.Rel}, Class: class, Evidence: r.Rel + ": " + evidence}}
-	}
+	c := Check{Paths: []string{r.Rel}, Class: KeepCouldNotCheck}
 	staged, err := e.readPrunedIndex(ctx, r.GitDir)
 	if err != nil {
-		return nil, keep(KeepCouldNotCheck, err.Error())
+		c.Evidence = r.Rel + ": " + err.Error()
+		return nil, []Check{c}
 	}
 	if len(staged) > 0 {
-		return staged, keep(KeepHeld, "staged changes in a worktree whose working tree is gone: "+nameSome(staged))
+		c.Class = KeepHeld
+		c.What = r.Rel + ": staged changes in a worktree whose working tree is gone"
+		c.Evidence = c.What + ": " + nameSome(staged)
+		for _, name := range staged {
+			c.Listed = append(c.Listed, Listed{"staged:" + r.Rel + ":" + name, name})
+		}
+		return staged, []Check{c}
 	}
 	return nil, nil
 }
@@ -293,6 +314,9 @@ type repoTarget struct {
 	// which releases nothing. releases are the unit's releases.
 	releaseRepo string
 	releases    release.Set
+	// clone names the clone whose refs these are, for Listed.Key: Rel, or
+	// for a linked worktree in the instance its clone's.
+	clone string
 	// reviewHeads are the pull-request heads recorded for this repository,
 	// a review instance's clone: a commit one of them contains holds. Empty
 	// for every other repository.
@@ -672,6 +696,28 @@ func (e *Env) readRepo(ctx context.Context, t repoTarget, rp repoPolicy, rc repo
 		for _, ev := range held.keeps {
 			keepAt(&refKeeps, ev)
 		}
+		if e.listsWork() && len(held.errs) == 0 {
+			proved := held.provedIDs(judged)
+			for i, ev := range held.keeps {
+				l, ok := held.lists[ev]
+				if !ok {
+					continue
+				}
+				// refKeeps holds held.keeps and nothing before them.
+				c := &refKeeps[i]
+				c.What = t.Rel + ": " + l.what
+				if c.Listed, err = e.listRefWork(ctx, t, opts, l, proved); err != nil {
+					keepAt(&errs, err.Error())
+				}
+			}
+			if len(stashes) > 0 {
+				c := &stashKeeps[0]
+				c.What = t.Rel + ": stashes"
+				if c.Listed, err = e.listStashWork(ctx, t, opts, stashes, proved); err != nil {
+					keepAt(&errs, err.Error())
+				}
+			}
+		}
 		res.released = held.released
 		if len(held.errs) > 0 || len(held.keeps) > 0 {
 			gitDirClass = ClassUnique
@@ -695,7 +741,11 @@ func (e *Env) readRepo(ctx context.Context, t repoTarget, rp repoPolicy, rc repo
 				errs = append(errs, Check{Paths: paths, Class: KeepCouldNotCheck, Evidence: t.Rel + ": " + left.err})
 			}
 			if left.keep != "" {
-				refKeeps = append(refKeeps, Check{Paths: paths, Class: KeepHeld, Evidence: t.Rel + ": " + left.keep})
+				c := Check{Paths: paths, Class: KeepHeld, Evidence: t.Rel + ": " + left.keep}
+				if e.listsWork() {
+					c.What, c.Listed = t.Rel+": commits on no branch, tag, stash or remote", listLost(left.lost)
+				}
+				refKeeps = append(refKeeps, c)
 			}
 			if left.err != "" || left.keep != "" {
 				gitDirClass = ClassUnique
@@ -819,11 +869,12 @@ func (t repoTarget) workTreeChecks(ctx context.Context, e *Env, opts callOpts, r
 		}
 		return rel + "/" + p
 	}
-	keepAt := func(bucket *[]Check, evidence string, paths []string) {
-		if len(paths) == 0 {
-			paths = []string{t.Rel}
-		}
-		*bucket = append(*bucket, Check{Paths: paths, Class: KeepHeld, Evidence: t.Rel + ": " + evidence})
+	keepAt := func(bucket *[]Check, evidence string) {
+		*bucket = append(*bucket, Check{Paths: []string{t.Rel}, Class: KeepHeld, Evidence: t.Rel + ": " + evidence})
+	}
+	keepFiles := func(bucket *[]Check, what string, shown, paths []string) {
+		what = t.Rel + ": " + what
+		*bucket = append(*bucket, Check{Paths: paths, Class: KeepHeld, What: what, Evidence: what + ": " + nameSome(shown)})
 	}
 
 	testhook.RemovalBeforeStatus(testhook.StageRule, t.Dirs.GitDir, t.Dirs.WorkTree)
@@ -832,18 +883,18 @@ func (t repoTarget) workTreeChecks(ctx context.Context, e *Env, opts callOpts, r
 	if errors.As(statusErr, &refused) {
 		// The read right before the status, or the one right after it, found a
 		// key that keeps: no status answer is used, and nothing more runs here.
-		keepAt(&w.errs, statusErr.Error(), nil)
+		keepAt(&w.errs, statusErr.Error())
 		w.classes = append(w.classes, PathClass{Path: dirPath(rel), Class: ClassUnique})
 		return w
 	}
 	if statusErr != nil {
-		keepAt(&w.errs, statusErr.Error(), nil)
+		keepAt(&w.errs, statusErr.Error())
 	} else if warn != "" {
-		keepAt(&w.errs, "the status read reported a problem: "+warn, nil)
+		keepAt(&w.errs, "the status read reported a problem: "+warn)
 	}
 	index, indexErr := listIndex(ctx, e, t.Dirs, opts)
 	if indexErr != nil {
-		keepAt(&w.errs, indexErr.Error(), nil)
+		keepAt(&w.errs, indexErr.Error())
 	}
 	entries = dropCaseTwinEntries(t.Dirs.WorkTree, entries, index, indexErr)
 	w.status, w.index = entries, index
@@ -890,7 +941,7 @@ func (t repoTarget) workTreeChecks(ctx context.Context, e *Env, opts callOpts, r
 		}
 	}
 	if len(modShown) > 0 {
-		keepAt(&w.modified, "modified tracked files: "+nameSome(modShown), modPaths)
+		keepFiles(&w.modified, "modified tracked files", modShown, modPaths)
 	}
 
 	var flagged, flagPaths []string
@@ -912,16 +963,16 @@ func (t repoTarget) workTreeChecks(ctx context.Context, e *Env, opts callOpts, r
 		}
 	}
 	if len(flagged) > 0 {
-		keepAt(&w.flags, "index flag hides changes: "+nameSome(flagged), flagPaths)
+		keepFiles(&w.flags, "index flag hides changes", flagged, flagPaths)
 	}
 	if rc.sparse || sparseFileExists(t.Dirs.GitDir) {
-		keepAt(&w.flags, "sparse checkout", nil)
+		keepAt(&w.flags, "sparse checkout")
 	}
 	if len(untrackedShown) > 0 {
-		keepAt(&w.untracked, "untracked files: "+nameSome(untrackedShown), untrackedPaths)
+		keepFiles(&w.untracked, "untracked files", untrackedShown, untrackedPaths)
 	}
 	if len(ignoredShown) > 0 {
-		keepAt(&w.untracked, "git-ignored files counted as unique: "+nameSome(ignoredShown), ignoredPaths)
+		keepFiles(&w.untracked, "git-ignored files counted as unique", ignoredShown, ignoredPaths)
 	}
 	if w.read {
 		// A released path is compared too: the move takes the files the rule

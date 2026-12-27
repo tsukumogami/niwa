@@ -42,6 +42,7 @@ var teardownMessageSources = []string{
 	"stop.go",
 	"../launchplan/env.go",
 	"../launchplan/environment.go",
+	"../launchplan/permission.go",
 	"../launchplan/plugins.go",
 	"../launchplan/profile.go",
 	"../launchplan/record.go",
@@ -119,11 +120,13 @@ var watchDispatchMessageSources = []string{
 	"../launchplan/env.go",
 	"../launchplan/environment.go",
 	"../launchplan/model.go",
+	"../launchplan/permission.go",
 	"../launchplan/plugins.go",
 	"../launchplan/profile.go",
 	"../launchplan/settings.go",
 	"../provision/name.go",
 	"../removalpass/dispatch.go",
+	"../shellword/token.go",
 }
 
 // No refusal, warning or hint niwa watch or niwa dispatch prints names a

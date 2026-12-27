@@ -60,6 +60,7 @@ var dispatchPathFiles = []string{
 	"../launchplan/profile.go",
 	"../launchplan/settings.go",
 	"../provision/name.go",
+	"../shellword/token.go",
 	"../removalpass/dispatch.go",
 	"../removalpass/dispatch_env.go",
 	"../removalpass/dispatch_lineage.go",

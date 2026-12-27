@@ -166,6 +166,9 @@ type workerRefusal struct {
 	State     string
 	Detail    string
 	DocDetail string
+	// NoProcess is set on a refusal of a worker that reads as mid-turn while
+	// Claude Code shows no process for it, so no turn is there to interrupt.
+	NoProcess bool
 }
 
 func (e *workerRefusal) Error() string {
@@ -691,7 +694,7 @@ func runResume(cmd *cobra.Command, args []string) error {
 			// it: sending the block alone would start a turn nobody asked
 			// for, so the person is told instead.
 			if sent != "" {
-				sent = dispatchAuthorityPrompt(spec, renderAuthorityBlock(root, instancePath, rec.DispatchID, mode)) + sent
+				sent = dispatchAuthorityPrompt(spec, renderAuthorityBlock(root, instancePath, rec.DispatchID, mode, nil)) + sent
 			} else {
 				fmt.Fprintf(stderr, "niwa: warning: session %s starts in %s, where no hook hands it its authority block, and there is no prompt to carry it; the session can read its grant with niwa authority check\n", rec.SessionID, launchDir)
 			}
