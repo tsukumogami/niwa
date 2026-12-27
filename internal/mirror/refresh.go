@@ -195,7 +195,8 @@ func verifyEveryPack(ctx context.Context, store string) (bad bool, err error) {
 		if err := verifyPack(ctx, idx); err != nil {
 			var exit *exec.ExitError
 			refused := errors.As(err, &exit)
-			// Under childoutput.Apart the error holds git's exit status only.
+			// Under childoutput.Apart the error holds git's exit status only. A
+			// git that was killed has none, and has refused nothing.
 			var apart *childoutput.Failure
 			if errors.As(err, &apart) {
 				refused = apart.ExitStatus > 0

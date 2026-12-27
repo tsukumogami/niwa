@@ -26,7 +26,8 @@ const MaxOutput = 64 << 10
 
 // keptOutput is how much a Failure and a Tail hold. It's more than MaxOutput so
 // that a secret cut in two where the holding starts is outside what Output
-// returns.
+// returns. Taking escapes and secrets out can shorten the text to less than
+// MaxOutput, so failure also drops the first line of text that was cut.
 const keptOutput = 4 * MaxOutput
 
 // The steps a Failure can name.
@@ -160,6 +161,9 @@ func failure(red *secret.Redactor, c Child) *Failure {
 	}
 	// Escapes go first: one inside a secret would hide it from the redactor.
 	kept := cleanLines(tail(c.Output, keptOutput))
+	if len(c.Output) >= keptOutput {
+		_, kept, _ = strings.Cut(kept, "\n")
+	}
 	return &Failure{
 		Step: c.Step, Program: c.Program, ExitStatus: status, cause: c.Sentinel,
 		output: func() string {

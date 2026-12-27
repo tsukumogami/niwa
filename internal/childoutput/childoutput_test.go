@@ -130,3 +130,19 @@ func TestOutputHasNoEscapes(t *testing.T) {
 		t.Errorf("the output is %q", f.Output())
 	}
 }
+
+// Text that was cut, and that is short once its escapes are out, doesn't start
+// with the end of a secret.
+func TestOutputDropsACutLine(t *testing.T) {
+	red := secret.NewRedactor()
+	red.Register([]byte("planted-secret"))
+	ctx := secret.WithRedactor(Apart(context.Background()), red)
+	const end = "-secret\nlast\n"
+	said := "planted" + end[:len(end)-len("last\n")] + strings.Repeat("\x1b[0m", (keptOutput-len(end))/4) + "last\n"
+	said = said[len(said)-keptOutput:]
+	err := Error(ctx, Child{Step: StepPlugins, Program: "claude", ExitStatus: 1, Output: said}, nil)
+	var f *Failure
+	if !errors.As(err, &f) || strings.Contains(f.Output(), "secret") || !strings.HasSuffix(f.Output(), "last\n") {
+		t.Errorf("the output is %q", f.Output())
+	}
+}
