@@ -15,6 +15,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -251,7 +252,12 @@ func TestPrepareInstanceKeepsItsChildrensOutputApart(t *testing.T) {
 			}
 		})
 	}
-	for _, some := range []string{"gh auth", "git clone", "git ls-remote", "git -C remote get-url", "git -C ls-files", "claude --version", "claude plugin", "01-ready.sh", "lsof", "git --no-pager status", "infisical export"} {
+	wants := []string{"gh auth", "git clone", "git ls-remote", "git -C remote get-url", "git -C ls-files", "claude --version", "claude plugin", "01-ready.sh", "git --no-pager status", "infisical export"}
+	if runtime.GOOS == "darwin" {
+		// Elsewhere niwa reads /proc.
+		wants = append(wants, "lsof")
+	}
+	for _, some := range wants {
 		if !slices.ContainsFunc(slices.Collect(maps.Keys(tried)), func(k string) bool { return strings.HasPrefix(k, some) }) {
 			t.Errorf("no child was %s among %q", some, slices.Sorted(maps.Keys(tried)))
 		}

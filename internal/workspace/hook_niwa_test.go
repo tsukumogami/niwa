@@ -13,6 +13,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -503,9 +504,11 @@ func TestHookNiwa_ADamagedFolderStopsEveryWriter(t *testing.T) {
 			if err := damage.do(h.workspaceRoot, dir); err != nil {
 				t.Fatal(err)
 			}
-			clone, cloned := h.applier.cloneRepo, 0
+			// Repositories are cloned side by side.
+			var cloned atomic.Int32
+			clone := h.applier.cloneRepo
 			h.applier.cloneRepo = func(ctx context.Context, url, d, branch string, r *Reporter) (bool, error) {
-				cloned++
+				cloned.Add(1)
 				return clone(ctx, url, d, branch, r)
 			}
 			before, said := retrySnapshotTree(t, root), h.out.String()
@@ -527,8 +530,8 @@ func TestHookNiwa_ADamagedFolderStopsEveryWriter(t *testing.T) {
 					}
 				}
 			}
-			if after := retrySnapshotTree(t, root); !maps.Equal(after, before) || cloned != 0 || h.out.String() != said {
-				t.Errorf("a stopped writer changed the instance, cloned %d times or said something", cloned)
+			if after := retrySnapshotTree(t, root); !maps.Equal(after, before) || cloned.Load() != 0 || h.out.String() != said {
+				t.Errorf("a stopped writer changed the instance, cloned %d times or said something", cloned.Load())
 			}
 
 			text := strings.Replace(string(retryStateOf(t, root)), `"hook_niwa": true`, `"hook_niwa": false`, 1)

@@ -12,6 +12,8 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -353,10 +355,10 @@ func TestPrepareInstanceGivenUpTakesBackWhatItMade(t *testing.T) {
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
 			forgetMirrors(t, w)
-			reached := false
+			var reached atomic.Bool
 			stop := childproc.Watch(func(_ context.Context, argv []string) {
 				if strings.HasPrefix(childKey(argv), point) {
-					reached = true
+					reached.Store(true)
 					cancel()
 				}
 			})
@@ -365,8 +367,8 @@ func TestPrepareInstanceGivenUpTakesBackWhatItMade(t *testing.T) {
 			var err error
 			silent(t, func() { inst, err = niwa.PrepareInstance(ctx, opts) })
 			var e *niwa.Error
-			if !reached || inst != nil || !errors.As(err, &e) || e.Err != context.Canceled || e.Reason != "failed" {
-				t.Errorf("the call got there: %v, and gave %v and %v", reached, inst, err)
+			if !reached.Load() || inst != nil || !errors.As(err, &e) || e.Err != context.Canceled || e.Reason != "failed" {
+				t.Errorf("the call got there: %v, and gave %v and %v", reached.Load(), inst, err)
 			}
 			if left := append(w.instances(t), w.links(t)...); len(left) > 0 {
 				t.Errorf("the call left %q", left)
@@ -418,9 +420,13 @@ func TestPrepareInstanceUndoOutlivesTheCall(t *testing.T) {
 		}
 		return time.Now()
 	})
+	// The removal rule reads repositories side by side.
+	var mu sync.Mutex
 	var undone int
 	var faults bytes.Buffer
 	defer childproc.Watch(func(child context.Context, argv []string) {
+		mu.Lock()
+		defer mu.Unlock()
 		if ctx.Err() != nil {
 			undone++
 			if !childoutput.IsApart(child) || child.Err() != nil {
