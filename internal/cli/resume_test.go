@@ -767,7 +767,12 @@ func TestResumeRefusesStoppedWithJobEntry(t *testing.T) {
 	f.writeRecord(t, f.record())
 	f.writeTranscript(t, resumeTestSessionID)
 	f.presentInstance(t)
-	f.sessions = []removalpass.ClaudeSessionRow{{ID: "11111111", SessionID: resumeTestSessionID, Cwd: f.instancePath()}}
+	f.listJob(t, "stopped", 0)
+	mapping := filepath.Join(f.root, workspace.StateDir, "sessions", resumeTestSessionID+".json")
+	before, err := os.ReadFile(mapping)
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	_, stderr, err := runResumeCmd(t, resumeTestInstance, "BRAVO")
 	for _, c := range f.calls(t) {
@@ -779,11 +784,11 @@ func TestResumeRefusesStoppedWithJobEntry(t *testing.T) {
 		t.Fatalf("niwa resume succeeded on a stopped worker whose job entry is still listed; want a refusal naming niwa retask\nstderr:\n%s", stderr)
 	}
 	msg := err.Error()
-	if !strings.Contains(msg, "cannot resume") || !strings.Contains(msg, "niwa retask") {
+	if !strings.Contains(msg, "cannot resume") || !strings.Contains(msg, "with niwa retask "+resumeTestInstance) {
 		t.Errorf("refusal does not say cannot resume and name niwa retask: %v", msg)
 	}
-	if _, err := workspace.ReadSessionMapping(f.root, resumeTestSessionID); err == nil {
-		t.Errorf("a session mapping was written")
+	if after, err := os.ReadFile(mapping); err != nil || !bytes.Equal(after, before) {
+		t.Errorf("the session mapping changed (%v):\n%s\nwant\n%s", err, after, before)
 	}
 }
 
@@ -794,13 +799,13 @@ func TestResumeRunningRefusalNamesRetask(t *testing.T) {
 	f.writeRecord(t, f.record())
 	f.writeTranscript(t, resumeTestSessionID)
 	f.presentInstance(t)
-	f.sessions = []removalpass.ClaudeSessionRow{{ID: "11111111", SessionID: resumeTestSessionID, Cwd: f.instancePath(), PID: 4242, Status: "idle"}}
+	f.listJob(t, "done", 4242)
 
 	_, _, err := runResumeCmd(t, resumeTestInstance)
 	if err == nil {
 		t.Fatal("resume succeeded on a running worker")
 	}
-	for _, w := range []string{"still running", "niwa sessions rs+work-0123abcd --last-message", "niwa retask"} {
+	for _, w := range []string{"still running", "niwa sessions rs+work-0123abcd --last-message", "with niwa retask rs+work-0123abcd <prompt> once its turn ends"} {
 		if !strings.Contains(err.Error(), w) {
 			t.Errorf("refusal lacks %q: %v", w, err)
 		}

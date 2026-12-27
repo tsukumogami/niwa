@@ -501,6 +501,7 @@ func TestRemovalGate_BackstopRefusalKeepsAndExitZeroRemoves(t *testing.T) {
 // on-reap runs.
 func TestRemovalGate_WatchDiscardRefusalKeepsAndExitZeroDiscards(t *testing.T) {
 	root := setupDispatchWorkspace(t)
+	makeJobsDir(t)
 	onReapCmd, onReapLog := onReapLogCommand(t)
 	appendOnReapConfig(t, root, fmt.Sprintf("command = %q", onReapCmd))
 	base, err := os.ReadFile(sessionlist.WorkspaceConfigPath(root))
@@ -566,6 +567,7 @@ func TestRemovalGate_WatchDiscardRefusalKeepsAndExitZeroDiscards(t *testing.T) {
 // discard discards its review as before, and no shell starts for the gate.
 func TestRemovalGate_BackstopAndDiscardWithNothingDeclared(t *testing.T) {
 	root := setupHookWorkspace(t, true)
+	makeJobsDir(t)
 	inst := backstopInstance(t, root, dispInstOld)
 	review := filepath.Join(root, "test-ws-review")
 	if err := watch.SaveStagedRecord(root, watch.StagedRecord{Handle: "gone0001", Owner: "acme", Repo: "api", Number: 1, InstancePath: review, SessionID: reapDeadSessionID}); err != nil {

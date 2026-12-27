@@ -41,6 +41,32 @@ Feature: niwa retask hands a dispatched worker its next task in the same session
     And the worker's transcript ends with "FOLLOW-UP-THREE"
     And the worker is still one session under its dispatch handle
 
+  # A crash of the host leaves every session that ran there listed with no
+  # process and a job state that reads failed. Resume sends the caller to
+  # retask, and retask wakes the worker in its own session.
+  @critical
+  Scenario: niwa retask wakes a worker whose host crashed
+    Given a clean niwa environment
+    And a local git server is set up
+    And a config repo "myws" exists with body:
+      """
+      [workspace]
+      name = "myws"
+      """
+    When I run niwa init from config repo "myws"
+    Then the exit code is 0
+    Given the copy-rule claude stub is on PATH
+    When I dispatch the retask worker with "niwa dispatch --detach TASK-ONE"
+    And the retask worker's host crashed and left its job failed
+    And I resume the worker by instance name with "FOLLOW-UP-ONE"
+    Then the exit code is not 0
+    And the error output contains "with niwa retask"
+    When I retask the worker by instance name with "FOLLOW-UP-ONE"
+    Then the exit code is 0
+    And the last retask stopped nothing
+    And the worker's transcript ends with "FOLLOW-UP-ONE"
+    And the worker is still one session under its dispatch handle
+
   # Claude Code can move a session's transcript to a worktree's project folder,
   # and then finds the session only from that worktree. It starts no session in
   # a directory it doesn't trust, so niwa refuses until it does.

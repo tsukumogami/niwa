@@ -22,7 +22,7 @@ func TestApplyReviewSettings_WebFetchDenyPerMode(t *testing.T) {
 	for _, mode := range reviewModes {
 		t.Run(mode.name, func(t *testing.T) {
 			inst := t.TempDir()
-			if err := ApplyReviewSettings(inst, mode.sandbox); err != nil {
+			if err := ApplyReviewSettings(inst, mode.sandbox, testReadPlaces(inst)); err != nil {
 				t.Fatalf("ApplyReviewSettings: %v", err)
 			}
 			deny := denyList(readSettings(t, inst))
@@ -58,7 +58,7 @@ func TestApplyReviewSettings_WebFetchDenyMergesAndIsIdempotent(t *testing.T) {
 			"allow": []any{"Read"},
 		},
 	})
-	if err := ApplyReviewSettings(inst, true); err != nil {
+	if err := ApplyReviewSettings(inst, true, testReadPlaces(inst)); err != nil {
 		t.Fatalf("ApplyReviewSettings: %v", err)
 	}
 	got := readSettings(t, inst)
@@ -76,7 +76,7 @@ func TestApplyReviewSettings_WebFetchDenyMergesAndIsIdempotent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := ApplyReviewSettings(inst, true); err != nil {
+	if err := ApplyReviewSettings(inst, true, testReadPlaces(inst)); err != nil {
 		t.Fatalf("re-apply: %v", err)
 	}
 	second, err := os.ReadFile(path)
@@ -99,7 +99,7 @@ func TestApplyReviewSettings_RefusesMalformedDeny(t *testing.T) {
 	writeJSON(t, filepath.Join(claudeDir, "settings.json"), map[string]any{
 		"permissions": map[string]any{"deny": "WebFetch"},
 	})
-	err := ApplyReviewSettings(inst, true)
+	err := ApplyReviewSettings(inst, true, testReadPlaces(inst))
 	if err == nil || !strings.Contains(err.Error(), "permissions.deny") {
 		t.Fatalf("ApplyReviewSettings over a non-array deny = %v, want a permissions.deny refusal", err)
 	}
@@ -113,13 +113,13 @@ func TestVerifyReviewSettings_RequiresWebFetchDeny(t *testing.T) {
 		t.Run(mode.name, func(t *testing.T) {
 			inst := t.TempDir()
 			doc := fullReviewDoc(t, inst, mode.sandbox, "")
-			if err := VerifyReviewSettings(doc, inst, mode.sandbox); err != nil {
+			if err := VerifyReviewSettings(doc, inst, mode.sandbox, testReadPlaces(inst)); err != nil {
 				t.Fatalf("full document must verify: %v", err)
 			}
 			if perms, ok := doc["permissions"].(map[string]any); ok {
 				perms["deny"] = []any{"Bash(rm:*)"}
 			}
-			err := VerifyReviewSettings(doc, inst, mode.sandbox)
+			err := VerifyReviewSettings(doc, inst, mode.sandbox, testReadPlaces(inst))
 			if !mode.sandbox {
 				if err != nil {
 					t.Fatalf("unsandboxed mode must not require the WebFetch deny: %v", err)

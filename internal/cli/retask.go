@@ -64,7 +64,10 @@ Retask owns a worker whose instance is there and whose job entry Claude Code
 still lists, whether it is live and idle or stopped. A stopped worker is woken
 in place, with no stop: one niwa stop or an earlier retask left stopped, and
 one that stopped with a question it asked in its last turn, which the prompt
-then answers (--json reports open_ask, never the question). It writes a stop
+then answers (--json reports open_ask, never the question). So is one whose job
+state reads failed, as a crash of the host leaves it, when Claude Code's records
+of its processes show none still running the session; retask refuses it when it
+can't tell. It writes a stop
 note under .niwa-launch/stop-notes/ naming the tool calls left unanswered,
 stops a live worker, waits until Claude Code shows the stop settled (the
 listing shows no process and the job state reads done or stopped), and wakes
@@ -368,7 +371,8 @@ var retaskStateWords = []string{
 // The settle and verify bounds. Settling polls the listing until the stopped
 // worker's row shows no pid and no status, since a wake issued before then
 // starts a copy; verifying polls it until the woken session is running, or a
-// copy or a vanished row decides the outcome sooner.
+// copy or a vanished row decides the outcome sooner. A new session under the
+// worker's own short id is judged only when the bound passes.
 const (
 	retaskSettleInterval = 250 * time.Millisecond
 	retaskSettleWindow   = 15 * time.Second
@@ -1052,7 +1056,8 @@ type retaskRun struct {
 //     on, which only the result reports: neither read refuses anything;
 //  7. re-read the listing and the job state, check a launch record's
 //     environment again now the worker can't write its instance
-//     (checkRecordedEnvironmentDirs), and snapshot the sessions
+//     (checkRecordedEnvironmentDirs), for a job that reads failed look for a
+//     process still running the session (checkFailed), and snapshot the sessions
 //     rooted at the instance, run PreDeliver, then append the wake's entry
 //     to the session-state ledger (retask, watch-continue or observe),
 //     refusing with concurrency when the state lock isn't taken in time;
@@ -1103,6 +1108,9 @@ func retaskCore(ctx context.Context, v workerView, c retaskCaller) (res retaskRe
 	if release != nil {
 		defer release()
 	}
+	// resume names retask only for a worker the checks from here to (4b) pass
+	// for the command, and runs them through retaskWouldTake: a check added
+	// here for the command goes there too.
 	if res, err := r.rereadUnderLock(); err != nil {
 		return res, err
 	}
@@ -1583,7 +1591,9 @@ func (r *retaskRun) rereadUnderLock() (retaskResult, error) {
 		return r.fail(err)
 	}
 	if !present {
-		return r.refuse(retaskInstanceGone, "instance %s is gone, and retask never restores one; niwa resume %s <prompt> restores it and brings the worker back",
+		// No listing has been read yet, and resume refuses a session that
+		// still runs, so the text says when resume takes it.
+		return r.refuse(retaskInstanceGone, "instance %s is gone, and retask never restores one; once the session isn't running, niwa resume %s <prompt> restores it and brings the worker back",
 			v.InstancePath, shellToken(r.target))
 	}
 	home := enginebase.HomeDir()
@@ -1739,7 +1749,11 @@ func (r *retaskRun) classify(rows []removalpass.ClaudeSessionRow) (workerSnapsho
 	// A job Claude Code recorded stopped, with no live process, is a worker
 	// stopped in place: niwa stop's, a copy-started refusal's, or one
 	// stopped at its prompt. Nothing about a person being asked refuses it.
-	stopped := obs.JobStopped && !obs.LiveProcess
+	// A job it recorded failed, with none, is what a crash of the host leaves,
+	// and only niwa retask itself wakes one (retask_failed.go).
+	failed := obs.JobFailed && !obs.LiveProcess
+	wakeFailed := failed && r.wakesFailed()
+	stopped := obs.JobStopped && !obs.LiveProcess || wakeFailed
 
 	// The transcript's open calls before any stop: label evidence, and the
 	// way an open AskUserQuestion or ExitPlanMode call shows a live worker is
@@ -1753,6 +1767,11 @@ func (r *retaskRun) classify(rows []removalpass.ClaudeSessionRow) (workerSnapsho
 	}
 
 	waiting, busy := turnOf(obs, r.pending)
+	if wakeFailed {
+		// The job state still says what the crash interrupted, and no process
+		// is left to be doing it.
+		busy = false
+	}
 	r.waitingPrior = stopPriorAwaitingInput
 	if obs.Activity == activityAttached {
 		r.waitingPrior = stopPriorAttached
@@ -1765,6 +1784,9 @@ func (r *retaskRun) classify(rows []removalpass.ClaudeSessionRow) (workerSnapsho
 		return fail(retaskStateUnknown, "Claude Code reports session %s as %s, which retask doesn't act on", v.SessionID, strconv.Quote(removalpass.SanitizeRemovalGateText(obs.Row.Status, 40)))
 	case activityAwaitingInput, activityAttached, activityBusy, activityIdle:
 	default:
+		if failed && !wakeFailed {
+			return fail(retaskStateUnknown, "%s", failedNotWoken(v.SessionID))
+		}
 		if !stopped {
 			return fail(retaskStateUnknown, "the job state of session %s doesn't read as idle", v.SessionID)
 		}
@@ -1792,6 +1814,10 @@ func (r *retaskRun) classify(rows []removalpass.ClaudeSessionRow) (workerSnapsho
 		snap.State = liveIdle
 	default:
 		snap.State = stoppedWithEntry
+	}
+
+	if failed && snap.State == stoppedWithEntry && !wakeFailed {
+		return fail(retaskStateUnknown, "%s", failedNotWoken(v.SessionID))
 	}
 
 	if len(obs.Strays) > 0 {
@@ -1941,8 +1967,8 @@ func (r *retaskRun) waitJobSettled() (string, bool) {
 
 // finalReread is step 7: no other program has the session open, the worker is
 // still listed and stopped, nothing else is rooted at the instance, and its
-// job state is there. It returns the session ids rooted at the instance just
-// before the wake.
+// job state is there and, when it reads failed, checkFailed lets the wake go
+// on. It returns the session ids rooted at the instance just before the wake.
 func (r *retaskRun) finalReread() (map[string]bool, retaskResult, error) {
 	v := r.v
 	fail := func(state, format string, args ...any) (map[string]bool, retaskResult, error) {
@@ -1966,7 +1992,8 @@ func (r *retaskRun) finalReread() (map[string]bool, retaskResult, error) {
 	if strays := removalpass.SessionsRootedAtInstance(rows, v.InstancePath, v.running()); len(strays) > 0 {
 		return fail(retaskStraySession, "%s; retask doesn't act on an instance holding a session it didn't dispatch, and leaves that session alone%s", strayNames(strays), r.stoppedSuffix())
 	}
-	if _, err := readJobStateChecked(r.jobsDir, v.SessionID); err != nil {
+	js, err := readJobStateChecked(r.jobsDir, v.SessionID)
+	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
 			return fail(retaskJobEntryGone, "the job entry of session %s is gone; niwa resume %s <prompt> brings it back", v.SessionID, shellToken(r.target))
 		}
@@ -1984,6 +2011,13 @@ func (r *retaskRun) finalReread() (map[string]bool, retaskResult, error) {
 			res, ferr := r.fail(err)
 			return nil, res, ferr
 		}
+	}
+	// Last of these reads, so little time passes between the look for a
+	// running process and the wake. The notice, the standing-stop check and the
+	// ledger write still come after it, and a process that starts meanwhile
+	// isn't seen.
+	if res, err := r.checkFailed(js.State); err != nil {
+		return nil, res, err
 	}
 	before := map[string]bool{v.SessionID: true, v.running(): true}
 	for _, x := range removalpass.SessionsRootedAtInstance(rows, v.InstancePath, "") {
@@ -2064,7 +2098,9 @@ func (r *retaskRun) checkAfterWake() (retaskResult, error) {
 // copy-started when every copy is gone, copy-left with the commands that
 // remove the rest by hand when one couldn't be removed, and copy-kept when the
 // only ones still there hold unsaved work or couldn't be checked for it. Each
-// of them also names the job directory a removed copy left behind.
+// of them also names the job directory a removed copy left behind. A session
+// listed under the worker's own short id is copy-left too, and is never named
+// by that id as one to remove: the id is the worker's job entry's.
 func (r *retaskRun) handleCopies(copies []removalpass.ClaudeSessionRow, before map[string]bool) (retaskResult, error) {
 	v := r.v
 	// A copy's saved options are read before any removal, which deletes its
@@ -2074,6 +2110,7 @@ func (r *retaskRun) handleCopies(copies []removalpass.ClaudeSessionRow, before m
 	var reasons []string
 	var kept []*keptSession
 	var dirsLeft []string
+	var taken []removalpass.ClaudeSessionRow
 	for _, cp := range copies {
 		gone, why, k := r.removeCopy(cp, before)
 		switch {
@@ -2082,6 +2119,8 @@ func (r *retaskRun) handleCopies(copies []removalpass.ClaudeSessionRow, before m
 		case gone:
 		case k != nil:
 			kept = append(kept, k)
+		case cp.ID == v.ShortID:
+			taken = append(taken, cp)
 		default:
 			left = append(left, cp)
 			reasons = append(reasons, why)
@@ -2097,12 +2136,15 @@ func (r *retaskRun) handleCopies(copies []removalpass.ClaudeSessionRow, before m
 	if len(lost) > 0 {
 		lostNote = fmt.Sprintf(" The copy saved its launch without %s (or with another value), so it doesn't run as the worker does.", joinWords(lost))
 	}
-	if len(left) == 0 && len(kept) == 0 {
+	if len(left) == 0 && len(kept) == 0 && len(taken) == 0 {
 		r.res.Outcome = retaskCopyRemoved
 		return r.refuse(retaskCopyStarted, "Claude Code started a copy of session %s, short id %s, instead of continuing it, and retask removed the copy.%s %s%s %s",
 			v.SessionID, copyHandle(copies[0]), dirsNote, r.copyStartedNote(), lostNote, r.actedNote())
 	}
 	r.res.Outcome = retaskUnconfirmed
+	if len(taken) > 0 {
+		return r.shortIDTaken(taken[0], left, kept, lostNote, dirsNote)
+	}
 	if len(left) == 0 {
 		r.res.CopyID = kept[0].short
 		res, err := r.refuse(retaskCopyKept, "Claude Code started a copy of session %s instead of continuing it.%s%s%s %s While a kept copy is still there, niwa retask refuses the worker with %s. %s",
@@ -2128,6 +2170,34 @@ func (r *retaskRun) handleCopies(copies []removalpass.ClaudeSessionRow, before m
 		fmt.Fprintf(&b, "\nAnother copy is removed.%s", dirsNote)
 	}
 	fmt.Fprintf(&b, "\n%s %s", r.stoppedNote(), r.actedNote())
+	res, err := r.refuse(retaskCopyLeft, "%s", b.String())
+	return res, withKept(err, kept)
+}
+
+// shortIDTaken ends a run whose wake left another session listed under the
+// worker's own short id. It gives no id to remove by: the short id names the
+// worker's job entry, and the result carries no CopyID for the same reason.
+// Any other copy still there is named after it.
+func (r *retaskRun) shortIDTaken(cp removalpass.ClaudeSessionRow, left []removalpass.ClaudeSessionRow, kept []*keptSession, lostNote, dirsNote string) (retaskResult, error) {
+	v := r.v
+	r.res.CopyID = ""
+	id := "another session"
+	if workspace.ValidSessionID(cp.SessionID) {
+		id = "session " + cp.SessionID
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "Claude Code started a copy of session %s instead of continuing it, and lists the copy, %s, under the worker's own short id %s. retask left it alone, since a stop or a removal by that short id would reach the worker's own job entry.%s While Claude Code lists it there, niwa retask refuses the worker with %s; a person looks at both sessions in Claude Code before stopping or removing anything.",
+		v.SessionID, id, v.ShortID, lostNote, retaskStateUnknown)
+	if len(left) > 0 {
+		b.WriteString(" retask could not remove another copy either; a person stops and removes that one in Claude Code:")
+		for _, x := range left {
+			fmt.Fprintf(&b, "\nshort id %s", copyHandle(x))
+		}
+	}
+	if len(kept) > 0 {
+		fmt.Fprintf(&b, "\nAnother copy is still there because of what it may hold:%s", keptNotes(kept))
+	}
+	fmt.Fprintf(&b, "%s %s", dirsNote, r.actedNote())
 	res, err := r.refuse(retaskCopyLeft, "%s", b.String())
 	return res, withKept(err, kept)
 }
@@ -2212,41 +2282,63 @@ func joinWords(names []string) string {
 }
 
 // verify polls the listing after the wake. A new session rooted at the
-// instance is a copy, at once, whatever the mapped row shows; the mapped row
-// running with no copy is delivered; the mapped row gone, or the bound
-// passing, is unconfirmed. It returns "" when delivered.
+// instance under another short id than the worker's is a copy, at once,
+// whatever the mapped row shows. One under the worker's own short id is a copy
+// only when it still stands as the bound passes: Claude Code can briefly list
+// a waking session under another session id, as seen on 2.1.358 (niwa#1929).
+// Until then the mapped row may be missing. When both kinds are listed, both
+// are returned, since the wait isn't over for the second. With no new session,
+// the mapped row running is delivered; the mapped row gone, or the bound
+// passing, is unconfirmed. A listing that can't be read changes nothing: the
+// last one read stands. It returns "" when delivered.
 func (r *retaskRun) verify(before map[string]bool) (string, []removalpass.ClaudeSessionRow) {
 	v := r.v
 	deadline := time.Now().Add(retaskVerifyBound)
+	// ownShort holds the new sessions the last listing showed under the
+	// worker's own short id.
+	var ownShort []removalpass.ClaudeSessionRow
 	for {
 		if rows, err := removalpass.ListClaudeSessionsFunc(r.ctx); err == nil {
+			ownShort = nil
 			var copies []removalpass.ClaudeSessionRow
 			for _, x := range removalpass.SessionsRootedAtInstance(rows, v.InstancePath, v.running()) {
 				if !before[x.SessionID] {
 					copies = append(copies, x)
+					if x.ID == v.ShortID {
+						ownShort = append(ownShort, x)
+					}
 				}
 			}
-			if len(copies) > 0 {
+			if len(copies) > len(ownShort) {
 				return retaskCopyStarted, copies
 			}
-			row, ok := findSessionRow(rows, v.running())
-			if !ok {
-				return retaskWakeUnconfirmed, nil
-			}
-			if row.Running() && row.ID == v.ShortID {
-				return "", nil
+			if len(ownShort) == 0 {
+				row, ok := findSessionRow(rows, v.running())
+				if !ok {
+					return retaskWakeUnconfirmed, nil
+				}
+				if row.Running() && row.ID == v.ShortID {
+					return "", nil
+				}
 			}
 		}
-		if !time.Now().Before(deadline) || retaskSleep(r.ctx, retaskVerifyPoll) != nil {
+		if !time.Now().Before(deadline) {
+			if len(ownShort) > 0 {
+				return retaskCopyStarted, ownShort
+			}
+			return retaskWakeUnconfirmed, nil
+		}
+		if retaskSleep(r.ctx, retaskVerifyPoll) != nil {
 			return retaskWakeUnconfirmed, nil
 		}
 	}
 }
 
-// removeCopy removes a copy the wake started, only when all five hold: its
+// removeCopy removes a copy the wake started, only when all six hold: its
 // ids pass niwa's validators; a fresh listing taken just before the removal
 // still lists it; its working directory is inside the instance; it isn't the
-// worker's own session; and it wasn't rooted at the instance before the wake.
+// worker's own session; it isn't listed under the worker's own short id; and
+// it wasn't rooted at the instance before the wake.
 // A copy that is running is stopped first, and each process it was listed
 // with before the stop left to exit. Its job directory, which the removal
 // deletes, is then judged as the other removals judge one, and a copy whose
@@ -2263,6 +2355,11 @@ func (r *retaskRun) removeCopy(cp removalpass.ClaudeSessionRow, before map[strin
 	}
 	if cp.SessionID == v.SessionID || cp.SessionID == v.running() {
 		return false, "it is the worker's own session", nil
+	}
+	// The branch can be listed under the worker's own short id (niwa#728),
+	// where a stop or a removal by that id reaches the worker's job entry.
+	if cp.ID == v.ShortID {
+		return false, "it is listed under the worker's own short id", nil
 	}
 	if before[cp.SessionID] {
 		return unjudged("it was rooted at the instance before the wake")

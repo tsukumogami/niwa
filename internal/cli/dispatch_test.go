@@ -1091,7 +1091,8 @@ func captureLaunchRequest(f *dispatchFakes, got *[]launchRequest) {
 	}
 }
 
-// settingsEnvOf returns the single settings document's env object.
+// settingsEnvOf returns the single settings document's env object, from the
+// command line or from the file a niwa watch launch names there.
 func settingsEnvOf(t *testing.T, passthrough []string) (map[string]string, bool) {
 	t.Helper()
 	for i := 0; i+1 < len(passthrough); i++ {
@@ -1101,7 +1102,7 @@ func settingsEnvOf(t *testing.T, passthrough []string) (map[string]string, bool)
 		var doc struct {
 			Env map[string]string `json:"env"`
 		}
-		if err := json.Unmarshal([]byte(passthrough[i+1]), &doc); err != nil {
+		if err := json.Unmarshal(settingsText(t, passthrough[i+1]), &doc); err != nil {
 			t.Fatalf("settings document is not JSON: %v", err)
 		}
 		return doc.Env, true

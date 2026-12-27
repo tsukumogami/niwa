@@ -87,7 +87,7 @@ func TestReviewSessionRefusesMCPCall_OnHarness(t *testing.T) {
 			t.Fatalf("writing %s: %v", path, err)
 		}
 	}
-	if err := watch.ApplyReviewSettings(inst, false); err != nil {
+	if err := watch.ApplyReviewSettings(inst, false, testReadPlaces(inst)); err != nil {
 		t.Fatalf("applying the review settings: %v", err)
 	}
 	doc := readReviewSettingsDoc(t, inst)

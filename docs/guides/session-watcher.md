@@ -2533,7 +2533,8 @@ kinds hold nothing:
   first prompt comes from whatever started the session, and says nothing about
   a person being there later. niwa reads the transcript the session writes now,
   so when a session goes on in a new one, a command a person typed first there
-  is missed too;
+  is missed too. Only the command is left out: a person's first message after it
+  counts as usual;
 - the first command, or compaction not known to be automatic, within 30 seconds
   after a prompt niwa sent, when no turn in the transcript may be that prompt. A
   turn with a person's label in those 30 seconds always may, since niwa's
@@ -2549,11 +2550,16 @@ kinds hold nothing:
   [long transcript](#long-transcripts) where niwa finds no person's turn, such a
   command holds the wake all the same, as every prompt of niwa's does there.
 
-There are three limits. A skill the model runs by itself may leave an entry like
-a typed command's, and then it holds a wake for up to 15 minutes, and removal for
-up to 72 hours, though nobody was there. `niwa resume` with `/compact` can do the
-same: it may leave both the command and its compaction, and niwa takes only the
-first for its own. And a command that has moved out of the last 8 MiB of the
+There are four limits. A dispatch prompt has the same label as a person's
+message. niwa leaves it out when it is the first prompt in the transcript, but
+when a command or another prompt with no label comes before it, niwa takes it
+for a person's: removal keeps the session for 72 hours, a wake waits up to 15
+minutes, and the watcher leaves the session alone for up to 30 minutes, though
+nobody was there. A skill the model runs by itself may leave an entry like a
+typed command's, and then it holds a wake for up to 15 minutes, and removal for
+up to 72 hours, though nobody was there. `niwa resume` with `/compact` can do
+the same: it may leave both the command and its compaction, and niwa takes only
+the first for its own. And a command that has moved out of the last 8 MiB of the
 transcript isn't seen
 ([#1898](https://github.com/tsukumogami/niwa/issues/1898)).
 
@@ -2872,7 +2878,8 @@ the checks a follow-up to a review goes through:
 
 - The core's review guard runs first, before the instance lock. A staged
   record with no session id holds the wake `no-session-id`, one with no
-  launch options digest or settings digest `invalid-record`, saved options
+  launch options digest, no settings digest or no list of what the session may
+  read `invalid-record`, saved options
   that don't match the record's launch options digest `options-drift`, and
   instance settings that don't match its settings digest `settings-drift`.
   These are retask's own refusal words. Each is one hold for the wait, not a
@@ -2900,8 +2907,8 @@ the checks a follow-up to a review goes through:
   `niwa watch` halted is refused `state-unknown`, and one whose job state
   doesn't read idle with its turn finished `review-working`. That includes a
   job state of `stopped`, which `niwa watch` doesn't continue either.
-- Just before the send, the review's settings are applied again under this
-  host's `watch_sandbox` setting and checked, as a continuation does.
+- Just before the send, the review's settings are applied again and checked, as
+  a continuation does. With `watch_sandbox` at `off` the review isn't woken.
 
 The wake changes nothing in the staged record except the settings digest,
 and that only when applying the settings again changed them. `niwa wake

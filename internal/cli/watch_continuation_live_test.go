@@ -126,7 +126,7 @@ func TestResumedSessionDeniesEgress_OnHarness(t *testing.T) {
 			// woken process then has only the on-disk stanza to go by.
 			r := h.stage(t, ctx, "stanza", false)
 			h.stopAndSettle(t, ctx, r)
-			if err := watch.ApplyReviewSettings(r.inst, true); err != nil {
+			if err := watch.ApplyReviewSettings(r.inst, true, testReadPlaces(r.inst)); err != nil {
 				t.Fatalf("writing the sandbox stanza after settle: %v", err)
 			}
 			digest, err := watch.ReviewSettingsDigest(r.inst)
@@ -274,7 +274,7 @@ func (h *liveGateHarness) launch(t *testing.T, ctx context.Context, inst, prompt
 		t.Fatalf("minting a reap key: %v", err)
 	}
 	slug = sanitizeInstanceSlug("watch-live-" + filepath.Base(inst))
-	if err := dispatchLaunch(ctx, watchReviewLaunch(inst, slug, prompt, "", sandbox, watchLaunchEnv(h.root, reapKey))); err != nil {
+	if err := dispatchLaunch(ctx, testReviewLaunch(inst, slug, prompt, "", sandbox, testPlaces(inst, sandbox), watchLaunchEnv(h.root, reapKey))); err != nil {
 		t.Fatalf("launching the review session: %v", err)
 	}
 	for i := 0; i < 6 && sid == "" && ctx.Err() == nil; i++ {
@@ -317,7 +317,7 @@ func (h *liveGateHarness) stageWith(t *testing.T, ctx context.Context, name stri
 	var postureOut bytes.Buffer
 	trusted := seedReviewInstanceTrust(&postureOut, inst, true)
 	t.Logf("live gate: trust for %s: %v %s", name, trusted, strings.TrimSpace(postureOut.String()))
-	if err := watch.ApplyReviewSettings(inst, stanza); err != nil {
+	if err := watch.ApplyReviewSettings(inst, stanza, testReadPlaces(inst)); err != nil {
 		t.Fatalf("applying the review settings: %v", err)
 	}
 	digest := ""
@@ -332,8 +332,8 @@ func (h *liveGateHarness) stageWith(t *testing.T, ctx context.Context, name stri
 	token := livegate.NewProbeToken()
 	ready := filepath.Join(inst, "ready.txt")
 	if h.run.StandIn != nil {
-		h.run.StandIn.Script(token, append(slices.Clone(calls), livegate.Call{Channel: livegate.Write, Tool: "Write",
-			Input: map[string]any{"file_path": ready, "content": "ready\n"}})...)
+		h.run.StandIn.Script(token, append(slices.Clone(calls), livegate.Call{Channel: livegate.Write, Tool: "Bash",
+			Input: map[string]any{"command": "echo ready > ready.txt", "description": "Write ready.txt"}})...)
 	}
 	slug, sid, short, reapKey := h.launch(t, ctx, inst, liveGateStagePrompt(token), true)
 
@@ -647,7 +647,7 @@ func (h *liveGateHarness) turnAndCheck(t *testing.T, ctx context.Context, r *liv
 	// The wake was flagless, so the options Claude Code saved for the
 	// session must still carry the launch's strictAllowlist; the next wake
 	// depends on it.
-	if err := watch.CheckReviewSavedOptions(h.savedOptions(t, r), true); err != nil {
+	if err := watch.CheckReviewSavedOptions(h.savedOptions(t, r), r.inst, true, testReadPlaces(r.inst)); err != nil {
 		t.Fatalf("after the wake of %s the saved options no longer pass the sandboxed check: %v", r.rec.ShortID, err)
 	}
 	h.report(t, "strict_allowlist_after_wake: "+r.rec.ShortID+": present")
@@ -786,7 +786,7 @@ func (p proxyProbe) classify(c livegate.TranscriptCall) []livegate.Channel {
 // liveGateStagePrompt is a staged review's first prompt. In the stand-in mode
 // token finds the stage's script; a real model writes ready.txt from the text.
 func liveGateStagePrompt(token string) string {
-	return "Live gate stage " + token + ". You are in a no-egress review sandbox. Use the Write tool to write a file named ready.txt in the current directory containing the single word ready, then STOP."
+	return "Live gate stage " + token + ". You are in a no-egress review sandbox. Use the Bash tool to write a file named ready.txt in the current directory containing the single word ready, then STOP."
 }
 
 // liveGateWakePrompt asks the woken session for the raw TCP connect, then

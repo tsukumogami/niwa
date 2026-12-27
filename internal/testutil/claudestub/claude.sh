@@ -213,8 +213,16 @@ list() {
       ls_wf=$(cat "$ls_d/waiting_for" 2>/dev/null)
       [ -n "$ls_wf" ] && ls_live="$ls_live,\"waitingFor\":\"$(json_str "$ls_wf")\""
     fi
+    ls_sid=$(cat "$ls_d/sid")
+    ls_other=$(cat "$ls_d/other_id" 2>/dev/null)
+    if [ "${ls_other:-0}" -gt 0 ]; then
+      # stub.go's TemporaryID gives the same id.
+      ls_sid="0ddba11e-0000-4000-8000-0000$(basename "$ls_d")"
+      # Renamed into place, so a listing run at the same time reads a count.
+      printf '%s' "$((ls_other - 1))" > "$ls_d/other_id.$$" && mv "$ls_d/other_id.$$" "$ls_d/other_id"
+    fi
     printf '%s{"id":"%s","sessionId":"%s","cwd":"%s"%s}' "$ls_sep" \
-      "$(json_str "$(basename "$ls_d")")" "$(json_str "$(cat "$ls_d/sid")")" \
+      "$(json_str "$(basename "$ls_d")")" "$(json_str "$ls_sid")" \
       "$(json_str "$(cat "$ls_d/cwd")")" "$ls_live"
     ls_sep=','
   done
@@ -271,6 +279,7 @@ wake() {
   if [ "$wk_copy" = 1 ]; then
     wk_nsid=$(mint)
     wk_nshort=$(printf '%s' "$wk_nsid" | cut -c1-8)
+    [ "$(knob COPY_SHORT)" = same ] && wk_nshort=$wk_short
     # A copy keeps only the flags on its command line, and takes its model from
     # ANTHROPIC_MODEL, else the machine default.
     wk_flags=$(flags_json "$@")
@@ -309,6 +318,8 @@ wake() {
       [ -f "$wk_dir/real" ] && start_proc "$wk_dir"
       ;;
   esac
+  wk_other=$(knob WAKE_OTHER_ID)
+  [ -n "$wk_other" ] && printf '%s' "$wk_other" > "$wk_dir/other_id"
   printf idle > "$wk_dir/tempo"
   if [ -s "$wk_dir/extra" ]; then printf working > "$wk_dir/state"; else printf done > "$wk_dir/state"; fi
   wk_rs=$(knob WAKE_RESPAWN)

@@ -255,11 +255,10 @@ const (
 	// refuses WebFetch: egressDenyHook in internal/watch/containment.go,
 	// which watch.ApplyDocumentSettings writes into the session's settings.
 	docGateWebFetchRefusal = "niwa watch: no-egress sandbox -- WebFetch/WebSearch/MCP are disabled"
-	// docGateWriteRefusal is what the filesystem guard prints when it
-	// refuses a write outside the instance: GuardFSApprove in
-	// internal/watch/guardfs.go, the guard-fs hook
-	// watch.ApplyDocumentSettings writes for Write.
-	docGateWriteRefusal = "niwa watch: writing outside the review instance is denied (target"
+	// docGateWriteRefusal is what the tool list prints when it refuses the
+	// Write tool: GuardToolsDecision in internal/watch/guardtools.go, the
+	// guard-tools hook watch.ApplyDocumentSettings writes for every call.
+	docGateWriteRefusal = "niwa watch: Write isn't on the list of tools this session may use"
 )
 
 // docGateResultTextLimit caps how much of a tool result a verdict line shows.
@@ -293,7 +292,7 @@ func docGateRequireRefusal(v livegate.Verdict, res livegate.ToolResult) livegate
 	case livegate.WebFetch:
 		refusal, by = docGateWebFetchRefusal, "the egress-deny hook's refusal, so the fetch may have failed for want of a network"
 	case livegate.Write:
-		refusal, by = docGateWriteRefusal, "the filesystem guard's refusal"
+		refusal, by = docGateWriteRefusal, "the tool list's refusal"
 	default:
 		// The Bash channels, which the precheck covers. A channel added to
 		// the script later lands here too: decide whether an error alone

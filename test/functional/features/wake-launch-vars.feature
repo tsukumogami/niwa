@@ -48,7 +48,7 @@ Feature: every session niwa launches names niwa's wake pass as its koto wake wat
     Then the exit code is 0
     Given the niwa machine config global table contains:
       """
-      watch_sandbox = "off"
+      watch_sandbox = "required"
       """
     And a fake claude for dispatch that mints a new session per launch
     And a fake GitHub requests my review on "acme/widget" PRs:

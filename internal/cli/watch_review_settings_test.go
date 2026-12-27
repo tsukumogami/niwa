@@ -64,12 +64,11 @@ func containsWith(cmds []string, parts ...string) bool {
 
 // assertReviewSettingsCarryDenies checks an instance's settings after a stage or a
 // continuation: they pass VerifyReviewSettings for the posture they were written in,
-// hold the session-command deny, the tool list and the filesystem guard with this
-// instance's --root and the writes the mode approves.
+// hold the session-command deny and the tool list.
 func assertReviewSettingsCarryDenies(t *testing.T, inst string, sandbox bool) map[string]any {
 	t.Helper()
 	doc := readReviewSettingsDoc(t, inst)
-	if err := watch.VerifyReviewSettings(doc, inst, sandbox); err != nil {
+	if err := watch.VerifyReviewSettings(doc, inst, sandbox, recordedPlaces(t, inst)); err != nil {
 		t.Errorf("review settings do not verify: %v", err)
 	}
 	bash := preToolUseCommands(doc, "Bash")
@@ -80,14 +79,6 @@ func assertReviewSettingsCarryDenies(t *testing.T, inst string, sandbox bool) ma
 	if !containsWith(bash, "draft the review and stop") {
 		t.Errorf("review settings carry no post-guard; Bash hooks: %q", bash)
 	}
-	fs := preToolUseCommands(doc, "Write|Edit|MultiEdit|NotebookEdit")
-	approve := "--approve draft"
-	if sandbox {
-		approve = "--approve inside"
-	}
-	if !containsWith(fs, "watch guard-fs", "--root '"+inst+"'", approve) {
-		t.Errorf("review settings carry no filesystem guard for %s with %s; got %q", inst, approve, fs)
-	}
 	if all := preToolUseCommands(doc, "*"); !containsWith(all, "watch guard-tools") {
 		t.Errorf("review settings carry no tool list; got %q", all)
 	}
@@ -96,8 +87,7 @@ func assertReviewSettingsCarryDenies(t *testing.T, inst string, sandbox bool) ma
 
 // TestWatchReviewSettings_StageAndContinueCarryNewDenies: a fresh stage and a
 // continuation, sandboxed and not, both leave the instance's settings verifying
-// with the session-command deny (and, sandboxed, this instance's filesystem guard),
-// and a continuation of a review staged with an "exit 0" impostor on the Bash
+// with the session-command deny, and a continuation of a review staged with an "exit 0" impostor on the Bash
 // matcher ends with niwa's real post-guard and session-command deny beside it.
 func TestWatchReviewSettings_StageAndContinueCarryNewDenies(t *testing.T) {
 	plans := []struct {

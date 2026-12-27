@@ -13,6 +13,7 @@ import (
 
 	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/watch"
+	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
 // Fake values only. A failure message names variables, never their values,
@@ -103,7 +104,8 @@ func setReviewCallerEnv(t *testing.T) {
 // the rest of the plain environment) still do.
 func TestWatchReviewWithholdsSecretNamedEnv(t *testing.T) {
 	setReviewCallerEnv(t)
-	req := watchLaunchRequest(t.TempDir(), "review it", nil, false, watchLaunchEnv(t.TempDir(), "watch-reap-key"))
+	inst := t.TempDir()
+	req := testReviewLaunch(inst, "s", "review it", "", false, testPlaces(inst, false), watchLaunchEnv(t.TempDir(), "watch-reap-key"))
 
 	var procNames []string
 	for _, kv := range req.Env {
@@ -128,6 +130,77 @@ func TestWatchReviewWithholdsSecretNamedEnv(t *testing.T) {
 	}
 	if v, _ := envLookup(req.Env, config.ReapKeyEnv); v != "watch-reap-key" {
 		t.Errorf("the review session lost its reap key")
+	}
+}
+
+// The names are judged alone: an empty variable counts, the model's and the
+// reap key don't, and a key niwa names otherwise does.
+func TestWithheldEnvNames(t *testing.T) {
+	env := []string{"FOO_TOKEN=", "db_password=" + watchSecretFake, "FOO_TOKEN=" + watchSecretFake, "NIWA_REAP_KEY=x", "NIWA_REAP_KEY_KEY=x",
+		"NIWA_CALLER_KEY=x", "ANTHROPIC_API_KEY=x", "PATH=/usr/bin", "ODD.NAME_KEY=x"}
+	want := []string{"FOO_TOKEN", "NIWA_CALLER_KEY", "NIWA_REAP_KEY_KEY", "ODD.NAME_KEY", "db_password"}
+	if got := withheldEnvNames(env); !slices.Equal(got, want) {
+		t.Errorf("withheld = %q, want %q", got, want)
+	}
+	// A name the sandbox can't take is left out, so the tool hook refuses.
+	want = []string{"CLAUDE_CODE_SESSION_ACCESS_TOKEN", "FOO_TOKEN", "NIWA_CALLER_KEY", "NIWA_REAP_KEY_KEY", "db_password"}
+	if got := namesWithheldFromCommands(env); !slices.Equal(got, want) {
+		t.Errorf("kept from commands = %q, want %q", got, want)
+	}
+	if got := unlistedCredentials(env, strings.Join(want, " ")); !slices.Equal(got, []string{"ODD.NAME_KEY"}) {
+		t.Errorf("unlisted = %q, want the odd name", got)
+	}
+}
+
+// What a session's sandbox keeps from its commands and what its tool hook is
+// told are the same names, for a review and a document session, and neither
+// file nor launch has a value.
+func TestLaunchListsWithheldNames(t *testing.T) {
+	_, home := setupWatchCharEnv(t)
+	prev := reviewHomeDir
+	reviewHomeDir = func() (string, error) { return home, nil }
+	t.Cleanup(func() { reviewHomeDir = prev })
+	t.Setenv("DEPLOY_TOKEN", watchSecretFake)
+	t.Setenv("BUILD_KEY", "")
+	inst := canonicalTempDir(t)
+	want := []string{"BUILD_KEY", "CLAUDE_CODE_SESSION_ACCESS_TOKEN", "DEPLOY_TOKEN", "NIWA_CALLER_KEY"}
+	places, err := newSessionPlaces(t.Context(), filepath.Dir(inst), inst, true, nil, "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(places.Withheld, want) {
+		t.Fatalf("withheld = %q, want %q", places.Withheld, want)
+	}
+	store := watch.KotoStore{Live: filepath.Join(inst, "s"), StoresRoot: inst, KotoHome: inst}
+	for name, req := range map[string]launchRequest{
+		"review":   testReviewLaunch(inst, "s", "review it", "", true, places, watchLaunchEnv(t.TempDir(), "k")),
+		"document": testDocumentLaunch(inst, "s", "decide it", "", inst, store, places, watchLaunchEnv(t.TempDir(), "k")),
+	} {
+		text := launchedSettings(t, req.Passthrough)
+		var doc struct {
+			Env     map[string]string
+			Sandbox struct {
+				Credentials struct{ EnvVars []struct{ Name, Mode string } }
+			}
+		}
+		if err := json.Unmarshal([]byte(text), &doc); err != nil {
+			t.Fatal(err)
+		}
+		if got := doc.Env[watch.WithheldNamesEnv]; got != strings.Join(want, " ") {
+			t.Errorf("%s: the hook is told %q, want %q", name, got, want)
+		}
+		var denied []string
+		for _, v := range doc.Sandbox.Credentials.EnvVars {
+			if v.Mode == "deny" && !slices.Contains(reviewModelCredentials, v.Name) {
+				denied = append(denied, v.Name)
+			}
+		}
+		if !slices.Equal(denied, want) {
+			t.Errorf("%s: the sandbox denies %q, want %q", name, denied, want)
+		}
+		if strings.Contains(text+strings.Join(req.Env, "\n")+strings.Join(req.Passthrough, "\n"), watchSecretFake) {
+			t.Errorf("%s: a withheld value is in the launch", name)
+		}
 	}
 }
 
@@ -160,6 +233,9 @@ func TestStageReview_WithholdsSecretNamedEnv(t *testing.T) {
 			if err := os.WriteFile(p, doc, 0o600); err != nil {
 				t.Fatal(err)
 			}
+			if err := workspace.RecordManagedFile(res.Path, p, nil, false, doc); err != nil {
+				t.Fatal(err)
+			}
 		}
 		writeSettingsEnv(".claude/settings.json", map[string]string{
 			"GH_TOKEN":             watchSecretFake,
@@ -168,8 +244,9 @@ func TestStageReview_WithholdsSecretNamedEnv(t *testing.T) {
 			"ZEBRA_WIDGET":         oddValue,
 		})
 		writeSettingsEnv("public/app/.claude/settings.local.json", map[string]string{
-			"DEPLOY_SECRET": watchSecretFake,
-			"ZEBRA_WIDGET":  oddValue,
+			"DEPLOY_SECRET":     watchSecretFake,
+			"ANTHROPIC_API_KEY": watchSecretFake,
+			"ZEBRA_WIDGET":      oddValue,
 		})
 		return res, nil
 	}
@@ -198,8 +275,19 @@ func TestStageReview_WithholdsSecretNamedEnv(t *testing.T) {
 	if hits := instanceFilesHolding(t, fakes.provisioned.path, oddValue); len(hits) > 0 {
 		t.Errorf("an oddly named variable reaches files in the review instance: %s", strings.Join(hits, ", "))
 	}
-	if hits := instanceFilesHolding(t, fakes.provisioned.path, watchSecretFake); len(hits) != 1 || hits[0] != ".claude/settings.json" {
-		t.Errorf("files holding a withheld value = %v, want only the root settings (the kept ANTHROPIC_API_KEY)", hits)
+	if hits := instanceFilesHolding(t, fakes.provisioned.path, watchSecretFake); len(hits) > 0 {
+		t.Errorf("files of the instance holding a value from its settings = %v, want none", hits)
+	}
+	// The model credential reaches the session through the settings file the
+	// launch names, and no value is on the command line.
+	for _, arg := range append(slices.Clone(launch.Passthrough), launch.Body) {
+		if strings.Contains(arg, watchSecretFake) || strings.Contains(arg, oddValue) || strings.Contains(arg, config.ReapKeyEnv) {
+			t.Errorf("a settings value is on the launch's command line")
+		}
+	}
+	launchEnv := settingsEnv(t, launch.Passthrough)
+	if launchEnv["ANTHROPIC_API_KEY"] != watchSecretFake || launchEnv["DEPLOY_SECRET"] != nil || launchEnv["ZEBRA_WIDGET"] != nil {
+		t.Errorf("the launch's settings file lacks the model credential or holds more than it")
 	}
 	var procNames []string
 	for _, kv := range launch.Env {
@@ -225,15 +313,8 @@ func TestStageReview_WithholdsSecretNamedEnv(t *testing.T) {
 	if err := json.Unmarshal(data, &settings); err != nil {
 		t.Fatal(err)
 	}
-	var settingsNames []string
 	for n := range settings.Env {
-		settingsNames = append(settingsNames, n)
-	}
-	if got := withheldNamesIn(settingsNames); len(got) > 0 {
-		t.Errorf("a secret-named variable reaches the review session through the instance settings: %s", strings.Join(got, ", "))
-	}
-	if _, ok := settings.Env["ANTHROPIC_API_KEY"]; !ok {
-		t.Errorf("the instance settings lost ANTHROPIC_API_KEY")
+		t.Errorf("the instance settings keep %s", n)
 	}
 
 	out := stderr.String()

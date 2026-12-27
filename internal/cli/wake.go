@@ -546,7 +546,7 @@ func wakeReleaseText(home, sessionID, reason string) string {
 	case wakeReasonKotoUnreadable:
 		return "; koto's list of the review's needs can't be read; the next pass tries again, and a person is alerted once it has stood for 6 minutes"
 	case retaskInvalidRecord:
-		return "; a niwa watch review whose staged record niwa can't check it against; a record staged before niwa kept a launch options digest gets one from the next niwa watch pass that finds the review idle, and any other is settled by dismissing the review session, so a later pass stages a fresh one"
+		return "; a niwa watch review whose staged record niwa can't check it against; a missing launch options digest is recorded by the next niwa watch pass that finds the review idle, and any other cause, such as that an older niwa staged the review, is settled by a person with niwa watch discard, from a terminal, so a later pass stages a fresh one"
 	case retaskNoSessionID:
 		return "; a niwa watch review whose staged record holds no session id, so there is no session to wake; dismiss the review session, and a later niwa watch pass stages a fresh one"
 	case retaskOptionsDrift:
@@ -1170,7 +1170,7 @@ func deliverWake(ctx context.Context, home string, checks *wakeChecks, slots *wa
 	if c.Review {
 		// Once per wake and outside the lock, as a follow-up resolves it.
 		if plan, err = reviewFollowupPlanFunc(ctx); err != nil {
-			fmt.Fprintf(out, "%s: not woken for wait %s: %s: the sandbox posture a review's settings are checked under can't be resolved\n", c.SessionID, a.WaitID, wakeReasonCantTell)
+			fmt.Fprintf(out, "%s: not woken for wait %s: %s: the sandbox posture a review's settings are checked under can't be resolved (%s)\n", c.SessionID, a.WaitID, wakeReasonCantTell, safeText(err.Error()))
 			logRefusedWake(home, c, a.WaitID, wakeReasonCantTell)
 			return
 		}

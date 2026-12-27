@@ -94,7 +94,7 @@ func (e *capPassEnv) endSession(t *testing.T, k int) {
 }
 
 // newCapPassEnv builds a workspace watching acme with n requested PRs and a
-// machine config holding globalBody after watch_sandbox = "off".
+// machine config holding globalBody after watch_sandbox = "required".
 func newCapPassEnv(t *testing.T, n int, globalBody string) *capPassEnv {
 	t.Helper()
 	e := &capPassEnv{}
@@ -106,7 +106,7 @@ func newCapPassEnv(t *testing.T, n int, globalBody string) *capPassEnv {
 
 	appendWorkspaceConfig(t, root, "\n[[sources]]\norg = \"acme\"\n")
 	writeTestFile(t, filepath.Join(os.Getenv("XDG_CONFIG_HOME"), "niwa", "config.toml"),
-		"[global]\nwatch_sandbox = \"off\"\n"+globalBody)
+		"[global]\nwatch_sandbox = \"required\"\n"+globalBody)
 	t.Setenv("NIWA_GITHUB_API_URL", newCapPassGitHub(t, n))
 	t.Setenv("GITHUB_TOKEN", "test-token")
 
