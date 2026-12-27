@@ -109,6 +109,87 @@ func TestARemovedReviewIsStagedAgainOnlyWithoutADraft(t *testing.T) {
 	}
 }
 
+// The review staged in place of one with an older list can be refused by the
+// check for stored logins. Over the pull request's own files its head is tried
+// once and recorded, and over a login on every pass until the login is gone.
+// Either way it is staged once, at a head that can be checked.
+func TestAReviewStagedAgainMeetsTheLoginCheck(t *testing.T) {
+	for name, tc := range map[string]struct {
+		refused func(*testing.T, string) // the clone that is refused
+		says    string
+		// recorded says that the refused head isn't tried again.
+		recorded bool
+	}{
+		"files that can't be checked": {refused: deepFetch, recorded: true,
+			says: "This pull request's head " + capPassHead(1) + " won't be reviewed; its next commit will be tried"},
+		"a stored login": {refused: storeLogin, says: `holds a login under "remote.origin.url"`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			d := newDiscardEnv(t, threeStagedPRs()[:1])
+			destroyInstanceFunc = realDestroyInstance // newDiscardEnv restores the original
+			rec := listedByAnOlderNiwa(t, d.root, d.recordFor(t, 1))
+			launches, fetches, refuse := d.launches, 0, true
+			fetchPRHeadFunc = func(_ context.Context, _, _, checkoutDir, _ string) error { // newDiscardEnv restores the original
+				fetches++
+				if refuse {
+					tc.refused(t, checkoutDir)
+				} else {
+					fakePRClone(t, checkoutDir)
+				}
+				return nil
+			}
+			check := func(when string, wantFetches, wantLaunches int, wantHead string) {
+				t.Helper()
+				handled, err := watch.LoadHandledSet(d.root)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if got := handled[watch.HandledIdentity("acme", "widget", 1)]; fetches != wantFetches || d.launches-launches != wantLaunches || got != wantHead {
+					t.Errorf("%s: %d fetches, %d launches, handled at %q, want %d, %d and %q", when, fetches, d.launches-launches, got, wantFetches, wantLaunches, wantHead)
+				}
+			}
+
+			if out, errOut, err := d.discardNamed(t, rec.Handle, discardOpts{yes: true}); err != nil {
+				t.Fatalf("discard: %v\n%s%s", err, out, errOut)
+			}
+			check("after the discard", 0, 0, "")
+			pass := func() error {
+				cmd, _, _ := newWatchCharCmd()
+				return runWatchOnce(cmd, nil)
+			}
+			if err := pass(); err == nil || !strings.Contains(err.Error(), tc.says) {
+				t.Errorf("the pass doesn't say %q: %v", tc.says, err)
+			}
+			if tc.recorded {
+				check("after the refusal", 1, 0, capPassHead(1))
+				if err := pass(); err != nil {
+					t.Errorf("a pass at the recorded head: %v", err)
+				}
+				check("a pass at the recorded head", 1, 0, capPassHead(1))
+				// As when the pull request has moved on from the recorded head.
+				if err := watch.AppendHandled(d.root, "acme", "widget", 1, strings.Repeat("a", 40)); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				check("after the refusal", 1, 0, "")
+				if err := pass(); err == nil || !strings.Contains(err.Error(), tc.says) {
+					t.Errorf("the next pass doesn't say %q: %v", tc.says, err)
+				}
+				check("a second refusal", 2, 0, "")
+			}
+
+			refuse = false
+			before := fetches
+			for range 2 {
+				if err := pass(); err != nil {
+					t.Fatal(err)
+				}
+			}
+			check("once it can be checked", before+1, 1, capPassHead(1))
+		})
+	}
+}
+
 // When the list of handled pull requests can't be read, the mark stays and the
 // line says so.
 func TestAnUnreadableHandledListKeepsTheMark(t *testing.T) {
