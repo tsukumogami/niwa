@@ -26,40 +26,6 @@ import (
 	"github.com/tsukumogami/niwa/internal/hostdir"
 )
 
-// launchDifferences is everything a session started from a composed launch may
-// get differently from one niwa dispatch starts for the same request. A
-// composed launch that differs in anything else is wrong. The list is written
-// against the launches recorded in testdata/dispatch and only gets shorter,
-// apart from what the start hooks' marks add.
-var launchDifferences = []struct {
-	where string // arg, env, settings or prompt
-	name  string
-	why   string
-}{
-	{"arg", "--bg", "the program holds the session itself"},
-	{"arg", "--session-id", "the program chooses the id; a dispatch reads it back after the start"},
-	{"arg", "--settings", "a file only its owner can read, where a dispatch passes the document"},
-	{"arg", "--agent", "not offered: it's in no record, so a resume would lose it"},
-	{"arg", "prompt", "the task is the first message, and no argument holds it"},
-	{"prompt", "authority text", "not in the launch yet; the resume hook gives it"},
-	{"prompt", "keep-alive instruction", "it wakes a background session, and this one is held"},
-	{"env", "NIWA_REAP_KEY", "a value of its own for each launch"},
-	{"env", "NIWA_DISPATCH_ID", "a value of its own for each launch"},
-	{"env", "NIWA_CALLER_KEY", "a value of its own for each launch"},
-	{"env", "OTEL_RESOURCE_ATTRIBUTES", "niwa's own attributes only, with this launch's ids"},
-	{"env", "SHELL", "the shell the program names"},
-	{"env", "CLAUDE_CODE_SHELL", "the shell the program names, when the caller sets one"},
-	{"env", "CLAUDE_CODE_SIMPLE", "dropped: it turns hooks off"},
-	{"env", "KOTO_DISPATCHER_ANCHOR", "no session dispatched this one"},
-	{"env", "KOTO_DISPATCHER_PREFIX", "no session dispatched this one"},
-	{"env", "KOTO_WAKE_WATCHER", "niwa's watcher can't wake a held session"},
-	{"env", "KOTO_WAKE_WATCHER_ON", "niwa's watcher can't wake a held session"},
-	{"env", "NIWA_START_ID", "a start's own id, for the hooks' marks"},
-	{"settings", "remoteControlAtStartup", "the program is the way in"},
-	{"settings", "hooks.SessionStart", "names niwa by the instance's link, and runs on every start"},
-	{"settings", "hooks.PreToolUse", "the first-read guard isn't offered"},
-}
-
 // otherInstance stands for the instance of a session dispatched before, in an
 // argument that names one.
 const otherInstance = "the other instance"
