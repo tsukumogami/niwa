@@ -158,11 +158,11 @@ func CheckRecordedCopies(instancePath string, pluginDirs, names []string) error 
 		}
 	}
 	for i, dir := range pluginDirs {
-		if !UnderInstance(instancePath, dir) && (managedRoot == "" || !WithinDir(managedRoot, dir)) {
+		if !underInstance(instancePath, dir) && (managedRoot == "" || !WithinDir(managedRoot, dir)) {
 			continue
 		}
 		if _, err := CheckPluginCopy(DeclaredCopyCheck(names[i], dir, instancePath, instanceRepos)); err != nil {
-			return DeclaredPluginsUnusable("plugin %s: %v", QuoteEntry(names[i]), err)
+			return declaredPluginsUnusable("plugin %s: %v", QuoteEntry(names[i]), err)
 		}
 	}
 	return nil
@@ -560,7 +560,7 @@ func CheckRecordedHooks(raw json.RawMessage) error {
 // relaunched exactly as recorded, since the saved settings carry it too and a
 // different one would read as drift to the next retask.
 func sessionStateDirShape(dir string) bool {
-	return ValidSessionStateDir(dir) && filepath.Base(dir) == workspace.SessionStateDirName &&
+	return validSessionStateDir(dir) && filepath.Base(dir) == workspace.SessionStateDirName &&
 		filepath.Base(filepath.Dir(dir)) == workspace.LaunchDirName
 }
 
@@ -602,7 +602,7 @@ func RecordedEnv(root string, recorded map[string]string) map[string]string {
 		return recorded
 	}
 	dir := workspace.SessionStateDir(root)
-	if !ValidSessionStateDir(dir) {
+	if !validSessionStateDir(dir) {
 		return recorded
 	}
 	out := maps.Clone(recorded)

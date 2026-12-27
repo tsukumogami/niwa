@@ -144,9 +144,9 @@ func WakeWatcherOnPath() string {
 	return hostdir.WakeOnPath(home)
 }
 
-// ValidSessionStateDir reports whether dir may be set as
+// validSessionStateDir reports whether dir may be set as
 // NIWA_SESSION_STATE_DIR: an absolute, clean path with no control character.
-func ValidSessionStateDir(dir string) bool {
+func validSessionStateDir(dir string) bool {
 	return filepath.IsAbs(dir) && filepath.Clean(dir) == dir && strings.IndexFunc(dir, unicode.IsControl) < 0
 }
 
@@ -178,9 +178,9 @@ func BasePath(base []string, unset []string) string {
 	return path
 }
 
-// SettingsOnlyEnvName reports whether name is set only in a launch's settings
+// settingsOnlyEnvName reports whether name is set only in a launch's settings
 // env, never in its process environment or its launch record's Env.
-func SettingsOnlyEnvName(name string) bool {
+func settingsOnlyEnvName(name string) bool {
 	return slices.Contains(agentplan.SettingsOnlyProfileEnvNames(), name)
 }
 
@@ -229,7 +229,7 @@ func EnvValues(base []string, shape EnvShape) map[string]string {
 	_, env := ShapeEnv(base, shape)
 	values := make(map[string]string, env.Len())
 	for _, k := range env.keys {
-		if SettingsOnlyEnvName(k) || k == config.CallerKeyEnv {
+		if settingsOnlyEnvName(k) || k == config.CallerKeyEnv {
 			continue
 		}
 		values[k] = env.values[k]
@@ -332,7 +332,7 @@ func ShapeEnv(base []string, shape EnvShape) ([]string, EnvObject) {
 		proc = append(proc, config.DispatchPurposeEnv+"="+shape.Purpose)
 		env.Set(config.DispatchPurposeEnv, shape.Purpose)
 	}
-	if shape.SessionStateDir != "" && ValidSessionStateDir(shape.SessionStateDir) {
+	if shape.SessionStateDir != "" && validSessionStateDir(shape.SessionStateDir) {
 		proc = append(proc, config.SessionStateDirEnv+"="+shape.SessionStateDir)
 		env.Set(config.SessionStateDirEnv, shape.SessionStateDir)
 	}
@@ -371,7 +371,7 @@ func ShapeEnv(base []string, shape EnvShape) ([]string, EnvObject) {
 		for _, n := range names {
 			// The one deliberate exception to "both places": a settings-only
 			// name reaches the worker through its settings document alone.
-			if !SettingsOnlyEnvName(n) {
+			if !settingsOnlyEnvName(n) {
 				proc = append(proc, n+"="+shape.ProfileEnv[n])
 			}
 			env.Set(n, shape.ProfileEnv[n])

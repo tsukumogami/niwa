@@ -85,9 +85,9 @@ func EnvironmentUnusable(format string, args ...any) error {
 	return &UnusableError{Err: fmt.Errorf(format, args...)}
 }
 
-// DeclaredPluginsUnusable builds a refusal of the declared plugins. It is an
+// declaredPluginsUnusable builds a refusal of the declared plugins. It is an
 // *UnusableError, so it carries the same reason word.
-func DeclaredPluginsUnusable(format string, args ...any) error {
+func declaredPluginsUnusable(format string, args ...any) error {
 	return &UnusableError{Err: fmt.Errorf(format, args...), Prefix: DeclaredPluginsErrorPrefix}
 }
 
@@ -102,13 +102,13 @@ func DeclaredPluginsUnusable(format string, args ...any) error {
 // document session's copy gets, as DeclaredCopyCheck sets it up: listed
 // under the instance, or in the workspace root's managed copy of one of the
 // instance's repos, where a repo: marketplace's plugins live (see
-// UnderManagedMarketplace; instanceRepos is nil when the instance state
+// underManagedMarketplace; instanceRepos is nil when the instance state
 // can't be read, and then no managed copy is accepted), both judged on the
 // clean path as written. Then every link is resolved. A copy under the
 // instance reached through a link must resolve into the host plugin store
 // under ~/.niwa, which is how a shared marketplace appears in an instance,
 // and never into the instance itself, where the worker could write it
-// (WorkerWritableAreas). A copy named niwa inside the instance must
+// (workerWritableAreas). A copy named niwa inside the instance must
 // be niwa's own tree where apply extracts it (NiwaOwnTreeResolved). The
 // resolved directory must not be writable by everyone and must hold a
 // manifest naming that plugin. The merged list, and so the launch and its
@@ -121,7 +121,7 @@ func DeclaredPluginsUnusable(format string, args ...any) error {
 func MergeDeclaredPlugins(callerEnv *Environment, instancePath string, instanceRepos map[string]bool) (*Environment, error) {
 	lp, err := workspace.ReadLaunchPlugins(instancePath)
 	if err != nil {
-		return nil, DeclaredPluginsUnusable("%v", err)
+		return nil, declaredPluginsUnusable("%v", err)
 	}
 	supplied := make(map[string]bool)
 	if callerEnv != nil {
@@ -139,24 +139,24 @@ func MergeDeclaredPlugins(callerEnv *Environment, instancePath string, instanceR
 		}
 	}
 	if len(quoted) > 0 {
-		return nil, DeclaredPluginsUnusable("no copy of the plugin %s was found when the instance was prepared, so the worker can't be given it", strings.Join(quoted, ", "))
+		return nil, declaredPluginsUnusable("no copy of the plugin %s was found when the instance was prepared, so the worker can't be given it", strings.Join(quoted, ", "))
 	}
 
 	var dirs, names []string
 	seen := make(map[string]bool, len(lp.Plugins))
 	for _, p := range lp.Plugins {
 		if strings.TrimSpace(p.Name) == "" {
-			return nil, DeclaredPluginsUnusable("the launch plugin list holds a plugin with no name")
+			return nil, declaredPluginsUnusable("the launch plugin list holds a plugin with no name")
 		}
 		if seen[p.Name] {
-			return nil, DeclaredPluginsUnusable("the launch plugin list names the plugin %s more than once", QuoteEntry(p.Name))
+			return nil, declaredPluginsUnusable("the launch plugin list names the plugin %s more than once", QuoteEntry(p.Name))
 		}
 		seen[p.Name] = true
 		if supplied[p.Name] {
 			continue
 		}
 		if _, err := CheckPluginCopy(DeclaredCopyCheck(p.Name, p.Root, instancePath, instanceRepos)); err != nil {
-			return nil, DeclaredPluginsUnusable("plugin %s: %v", QuoteEntry(p.Name), err)
+			return nil, declaredPluginsUnusable("plugin %s: %v", QuoteEntry(p.Name), err)
 		}
 		dirs = append(dirs, p.Root)
 		names = append(names, p.Name)
@@ -195,7 +195,7 @@ func DeclaredCopyCheck(name, root, instancePath string, instanceRepos map[string
 		Root:          root,
 		InstancePath:  instancePath,
 		InstanceRepos: instanceRepos,
-		Writable:      WorkerWritableAreas(instancePath),
+		Writable:      workerWritableAreas(instancePath),
 		LinkedOnly:    name != agentplan.NiwaPluginTreeName,
 		LinkTarget:    &WritableArea{"the workspace's host plugin store", HostPluginStoreDir(instancePath)},
 		Writer:        "the worker",
@@ -221,14 +221,14 @@ func HostPluginStoreDir(instancePath string) string {
 	return pluginstore.Dir(home, filepath.Dir(filepath.Clean(instancePath)))
 }
 
-// WorkerWritableAreas is where a dispatched worker can write, for the
+// workerWritableAreas is where a dispatched worker can write, for the
 // check on a declared plugin's copy: its instance. The worker runs there, and
 // Claude Code's edit permissions cover it by default. niwa gives a
 // dispatched worker no sandbox, write guard or koto store, so there is no
 // narrower or wider list niwa itself enforces; a worker given
 // bypassPermissions can write beyond the instance, and this check doesn't
 // claim otherwise.
-func WorkerWritableAreas(instancePath string) []WritableArea {
+func workerWritableAreas(instancePath string) []WritableArea {
 	return []WritableArea{{"the instance", instancePath}}
 }
 
@@ -249,13 +249,13 @@ func NiwaOwnTreeResolved(instancePath string) string {
 	return filepath.Join(inst, rel)
 }
 
-// UnderInstance reports whether path sits under the instance, compared as
+// underInstance reports whether path sits under the instance, compared as
 // written or against the instance's own path with its links resolved. The
 // path must be clean as written: apply writes clean roots, and a "." or ".."
 // element would let a link inside the instance stand for its target's
 // parent. The path itself is never resolved, so a copy that is a link into
 // the host plugin store still counts as under the instance it appears in.
-func UnderInstance(instancePath, path string) bool {
+func underInstance(instancePath, path string) bool {
 	if path != filepath.Clean(path) {
 		return false
 	}
@@ -266,7 +266,7 @@ func UnderInstance(instancePath, path string) bool {
 	return err == nil && WithinDir(resolved, path)
 }
 
-// UnderManagedMarketplace reports whether path is in the workspace root's
+// underManagedMarketplace reports whether path is in the workspace root's
 // managed copy of one of the instance's repos. Apply lists a repo:
 // marketplace's plugins there, since niwa keeps one copy of each such repo
 // for the whole workspace rather than one per instance. Every condition must
@@ -281,7 +281,7 @@ func UnderInstance(instancePath, path string) bool {
 //   - with every link resolved, path lies inside that repo's own checkouts
 //     directory, <root>/.niwa/marketplaces/<repo>/checkouts, resolved too, so
 //     neither the current link nor anything below it can lead elsewhere.
-func UnderManagedMarketplace(instancePath, path string, instanceRepos map[string]bool) bool {
+func underManagedMarketplace(instancePath, path string, instanceRepos map[string]bool) bool {
 	root := workspace.InstanceManagedMarketplacesRoot(filepath.Clean(instancePath))
 	if root == "" || path != filepath.Clean(path) {
 		return false
@@ -475,7 +475,7 @@ type PluginCopy struct {
 	// InstancePath is the instance the session runs in.
 	InstancePath string
 	// InstanceRepos names the instance's repos; nil accepts no managed
-	// copy at the workspace root (see UnderManagedMarketplace).
+	// copy at the workspace root (see underManagedMarketplace).
 	InstanceRepos map[string]bool
 	// Writable is every area the session can write. A copy that resolves
 	// into one is refused, except as LinkedOnly says.
@@ -513,8 +513,8 @@ const MaxNamedDifferences = 3
 //
 // In order, the listed path must be a clean absolute path (CheckEnvironmentEntry),
 // lie under the instance or in the workspace root's managed copy of one of
-// the instance's repos, both judged as written (UnderInstance,
-// UnderManagedMarketplace); with its links resolved it must lie in no
+// the instance's repos, both judged as written (underInstance,
+// underManagedMarketplace); with its links resolved it must lie in no
 // writable area, unless it is the exempt path or linkedOnly lets a real
 // directory through; a copy under the instance reached through a link must
 // resolve into linkTarget when one is given; and the resolved directory must
@@ -528,8 +528,8 @@ func CheckPluginCopy(c PluginCopy) (string, error) {
 	if err := CheckEnvironmentEntry("root", c.Root); err != nil {
 		return "", fmt.Errorf("its copy: %v", err)
 	}
-	inInstance := UnderInstance(c.InstancePath, c.Root)
-	if !inInstance && !UnderManagedMarketplace(c.InstancePath, c.Root, c.InstanceRepos) {
+	inInstance := underInstance(c.InstancePath, c.Root)
+	if !inInstance && !underManagedMarketplace(c.InstancePath, c.Root, c.InstanceRepos) {
 		return "", fmt.Errorf("its copy %s is outside the instance and the workspace's managed copies of its repos", QuoteEntry(c.Root))
 	}
 	resolved, err := filepath.EvalSymlinks(c.Root)

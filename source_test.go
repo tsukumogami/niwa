@@ -343,6 +343,66 @@ var sharedParts = map[string]parts{
 			"Reason":  "instanceLockReason",
 		},
 	},
+	"internal/githubclient": {
+		names: `
+			APIURL Check LoopbackHTTP New`,
+		was: map[string]string{
+			"APIURL": "checkedGitHubAPIURL",
+		},
+	},
+	"internal/launchplan": {
+		names: `
+			ApplyEnv AttributeEntries AttributeNames AttributeSlug AttributeWorkspace BasePath BriefDigest
+			CheckEnvironmentDir CheckEnvironmentDirs CheckEnvironmentEntry CheckPluginCopy CheckRecord
+			CheckRecordedCopies CheckRecordedEnv CheckRecordedHooks CheckRecordedSessionStateDir CheckStartDirHooks
+			CheckStartDirTrust ComposePath DeclaredCopyCheck DerivePermissionMode
+			DroppedNameReason EnvValues EnvironmentUnusable FilterMCPServerNames FindTranscript HostPluginStoreDir
+			InWritableArea IsEnvironmentControl MergeDeclaredPlugins NamedDifferences NiwaOwnTreeResolved
+			PathErrCause PluginDirArgs PluginManifestPath QuoteDroppedName QuoteEntry ReachedThroughLink
+			ReadPluginName ReadRegularFile RecordModelRe RecordProfile RecordedEnv RecordedPluginDirs RenderSettings
+			ResolveModel ResolveProfile ResumeEnv ResumeEnvShaped ResumedHook SameJSON ShapeEnv
+			StartDirTrustRemedy StricterPermissionMode ValidDispatchIdentity
+			WakeWatcherOnPath WithinDir DenyList.MarshalJSON EnvObject.Len
+			EnvObject.MarshalJSON EnvObject.Set MCPApprovalList.MarshalJSON Profile.AddTo RecordFieldError.Error
+			RecordFieldError.Unwrap UnusableError.Error UnusableError.Problem UnusableError.RefusalReason
+			UnusableError.Unwrap`,
+		was: map[string]string{
+			"ApplyEnv":            "applyLaunchEnv",
+			"AttributeEntries":    "lineageEntries",
+			"CheckRecord":         "validateLaunchRecord",
+			"CheckRecordedCopies": "checkRecordedDeclaredCopies",
+			"CheckRecordedEnv":    "checkResumeEnv",
+			"CheckRecordedHooks":  "checkResumeHooks",
+			"ReadRegularFile":     "readBoundedRegularFile",
+			"RecordProfile":       "resolveRecordProfile",
+			"RecordedEnv":         "resumeRecordedEnv",
+			"RenderSettings":      "renderLaunchSettings",
+			"ResolveModel":        "resolveDispatchModel",
+			"ResolveProfile":      "resolveDispatchProfile",
+			"ResumedHook":         "resumedHookHooks",
+			"ShapeEnv":            "shapeLaunchEnv",
+		},
+	},
+	"internal/provision": {
+		names: `
+			BusyError ConfigureDeveloperHome ConfigurePluginInstall GitHubToken Instance InstancePrefix
+			IsDeclaredSourceConflict LookClaude NameSuffix NewToken PrewarmDeclaredPlugins PrewarmDeclaredPluginsWith
+			RandReader ReadInstanceSettings RegisteredMarketplaces RunClaudePluginCmd SessionName Slug TakeLock`,
+		was: map[string]string{
+			"ConfigurePluginInstall": "configurePluginAutoInstall",
+			"GitHubToken":            "resolveGitHubToken",
+			"Instance":               "provisionInstance",
+			"InstancePrefix":         "dispatchInstancePrefix",
+			"NewToken":               "newDispatchToken",
+			"SessionName":            "dispatchSessionName",
+			"Slug":                   "sanitizeInstanceSlug",
+			"TakeLock":               "takeInstanceLockWait",
+		},
+		left: map[string]string{
+			"LockWait": "how long TakeLock waits, which tests shorten; niwa watch has a wait of its own under the name",
+			"LockPoll": "how often TakeLock tries, which tests shorten",
+		},
+	},
 	"internal/removalpass": {
 		names: `
 			AddJobVerdict AnswerActBudget AnswerNow AtFlipFunc AuthorityReadSessionMapping BackstopMapped BeginRemoval
