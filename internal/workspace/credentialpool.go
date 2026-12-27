@@ -76,18 +76,12 @@ func parseProviderAuthBody(kind, project string, raw []byte) (*ProviderAuthEntry
 	}
 	var body providerAuthBody
 	if _, err := tomlread.Decode("vault-sourced provider-auth body at "+keyedPath, raw, &body); err != nil {
-		var lerr *tomlread.LimitError
-		if errors.As(err, &lerr) {
-			// It names the vault key path and quotes nothing from the body.
-			return nil, lerr
+		var perr *tomlread.ParseError
+		if errors.As(err, &perr) {
+			return nil, fmt.Errorf("vault-sourced provider-auth body at %s is malformed: %s", keyedPath, perr.Problem())
 		}
-		// Leave the TOML parser's own error out: it can quote the body,
-		// such as the start of a value without its quotes. Only the
-		// path is said.
-		return nil, fmt.Errorf(
-			"vault-sourced provider-auth body at %s is malformed: %w",
-			keyedPath, sanitizeTOMLError(err),
-		)
+		// It names the vault key path and quotes nothing from the body.
+		return nil, err
 	}
 	version := body.Version
 	if version == "" {
@@ -125,19 +119,6 @@ func parseProviderAuthBody(kind, project string, raw []byte) (*ProviderAuthEntry
 		Kind:   kind,
 		Config: cfg,
 	}, nil
-}
-
-// sanitizeTOMLError returns a fixed message in place of a TOML parser
-// error. The BurntSushi/toml package's errors can quote what doesn't
-// parse, such as the start of a value without its quotes, and the body
-// holds credentials.
-func sanitizeTOMLError(err error) error {
-	if err == nil {
-		return nil
-	}
-	// The vault key path in the wrapping error is enough for a user to
-	// locate the malformed body.
-	return errors.New("TOML parse error")
 }
 
 // Source classifies the authentication-source decision the

@@ -33,7 +33,7 @@ func (f *answerFixture) watchStops(tb testing.TB, n int) []string {
 		if err := os.WriteFile(sessionattach.TranscriptPath(f.home, f.inst, id), []byte(`{"type":"user","message":{"role":"user","content":"go"}}`+"\n"), 0o600); err != nil {
 			tb.Fatal(err)
 		}
-		m := observe.Marker{SessionID: id, DispatchID: "d-" + id[:8], WorkspaceRoot: f.root, Instance: f.inst, DispatchedAt: f.now.Add(-time.Hour)}
+		m := observe.Marker{SessionID: id, DispatchID: "d-" + id[:8], WorkspaceRoot: f.root, Instance: f.inst, DispatchedAt: f.now().Add(-time.Hour)}
 		if err := observe.WriteMarker(hostdir.ObserverWatchedDir(f.home), m); err != nil {
 			tb.Fatal(err)
 		}

@@ -234,9 +234,9 @@ var NewClaudeEnvFunc = func(root, home, pathEnv string) *removal.Env {
 
 // passClaudeCalls is the pass's ClaudeCalls: its environment and its jobs
 // root, both already resolved for the pass, which closes the environment
-// itself.
-func passClaudeCalls(env *removal.Env, jobsRoot string) *ClaudeCalls {
-	cc := &ClaudeCalls{env: env, Home: enginebase.HomeDir(), JobsRoot: jobsRoot}
+// itself. root is the workspace root.
+func passClaudeCalls(env *removal.Env, root, jobsRoot string) *ClaudeCalls {
+	cc := &ClaudeCalls{env: env, Home: enginebase.HomeDir(), Root: root, JobsRoot: jobsRoot}
 	cc.envOnce.Do(func() {})
 	return cc
 }
@@ -267,14 +267,24 @@ func (cc *ClaudeCalls) Close() {
 
 // vet runs the job-directory vet on the job directory of the session with
 // full id sessionID, which claude rm is given as rmID, under its own
-// 10-second context, cut shorter by ctx's deadline.
+// 10-second context, cut shorter by ctx's deadline. It ends with a look for a
+// process that uses the directory, which has the listing's own time limit and
+// which no flag waives. A directory whose only fault is entries niwa cleanup
+// can clear gets the look too, since those may be the process's own.
 func (cc *ClaudeCalls) Vet(ctx context.Context, sessionID, rmID string) error {
 	if cc.JobsErr != nil {
 		return cc.JobsErr
 	}
-	ctx, cancel := context.WithTimeout(ctx, ClaudeVetTimeout)
+	vetCtx, cancel := context.WithTimeout(ctx, ClaudeVetTimeout)
 	defer cancel()
-	return removal.VetJobDir(ctx, cc.JobsRoot, cc.Home, sessionID, rmID)
+	err := removal.VetJobDir(vetCtx, cc.JobsRoot, cc.Home, sessionID, rmID)
+	if err != nil && !removal.VetClearable(err) {
+		return err
+	}
+	if used := cc.vetProcesses(ctx, sessionID); used != nil {
+		return used
+	}
+	return err
 }
 
 // RealListClaudeSessions reads every background session Claude Code knows
@@ -352,11 +362,11 @@ func DecodeClaudeRows(out []byte) ([]ClaudeSessionRow, error) {
 // running id of WithContinuedRemovalSession), a call
 // whose ctx names none, and any listing that can't be read, since an
 // earlier listing can be stale by then (destroy's waits on its
-// confirmation prompt). It then vets the session's own job
-// directory, and on a failure makes no call and returns the failing path as
-// the reason. claude runs by its absolute path from the filtered PATH, from
-// the checked empty directory. It never passes --discard-unpushed or
-// --force-remove-worktree: when Claude Code refuses to delete a session's
+// confirmation prompt). It then vets the session's own job directory, the
+// look for a process that uses it included, and on a failure makes no call
+// and returns the failing path as the reason. claude runs by its absolute
+// path from the filtered PATH, from the checked empty directory. It never
+// passes --discard-unpushed or --force-remove-worktree: when Claude Code refuses to delete a session's
 // worktree, that refusal stands and is reported, rather than niwa
 // overriding it. A call that exits non-zero or times out returns an error
 // with Claude Code's message, and the caller keeps what it would have

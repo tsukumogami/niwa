@@ -32,11 +32,9 @@ var sessionCommandVerbs = map[string][]string{
 // claude rm. Unreadable or unparseable input, or a payload with no command, blocks
 // too. It always reads stdin to the end (see readHookInput).
 //
-// It is a string match, and a script, a variable or quoting tricks get around it.
-// It catches the plain cases and is accident prevention when watch_sandbox = off;
-// it is not a boundary. In sandbox mode the OS sandbox's denial of all network, unix
-// sockets included, is what keeps review Bash off the Claude Code daemon those
-// commands need.
+// It is a string match. It catches the plain cases and prevents accidents; it is
+// not a boundary. The OS sandbox's denial of all network, unix sockets included, is
+// what keeps review Bash off the Claude Code daemon those commands need.
 func GuardBashDecision(stdin io.Reader, stderr io.Writer) int {
 	data, err := readHookInput(stdin)
 	if err != nil {

@@ -85,7 +85,7 @@ func ReadProvenance(snapshotDir string) (Provenance, error) {
 	}
 	var p Provenance
 	if _, err := tomlread.Decode(path, data, &p); err != nil {
-		return Provenance{}, fmt.Errorf("provenance: parse %s: %w", path, err)
+		return Provenance{}, fmt.Errorf("provenance: %w", err)
 	}
 	return p, nil
 }

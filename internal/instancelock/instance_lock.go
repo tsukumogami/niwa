@@ -118,12 +118,17 @@ func Take(instancePath, command string) (func(), error) {
 }
 
 // Reason says why the lock wasn't taken, in words that fit after
-// "cannot resume ...:" or "kept <name>:". A held lock names its holder, which
-// filelock.TryFileLock puts in its error ("another niwa command" when the
-// holder hasn't written its line yet).
+// "cannot resume ...:" or "kept <name>:". The holder is a niwa command or a
+// program that uses the niwa library. A held lock names it when the error does.
+// A holder that hasn't written its line yet goes unnamed, since filelock then
+// calls it "another niwa command", which it may not be.
 func Reason(err error) string {
+	var held *filelock.HeldError
+	if errors.As(err, &held) && held.Line == "" {
+		err = filelock.ErrLockHeld
+	}
 	if errors.Is(err, filelock.ErrLockHeld) {
-		return fmt.Sprintf("another niwa command is acting on it (instance %v)", err)
+		return fmt.Sprintf("another command or program is acting on it (instance %v)", err)
 	}
 	return fmt.Sprintf("could not take its instance lock: %v", err)
 }

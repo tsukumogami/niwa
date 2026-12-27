@@ -102,6 +102,8 @@ type lastLaunch struct {
 	settingsEnv map[string]string
 }
 
+// readLastLaunch reads that launch back. A dispatch passes its settings
+// document itself; a session niwa watch stages gets the path of a file.
 func readLastLaunch(s *testState) (lastLaunch, error) {
 	var l lastLaunch
 	data, err := os.ReadFile(filepath.Join(s.homeDir, "dispatch-launch-argv-elements"))
@@ -120,10 +122,16 @@ func readLastLaunch(s *testState) (lastLaunch, error) {
 	if i < 0 || i+1 >= len(l.argv) {
 		return l, fmt.Errorf("the last launch passed no settings document: %q", l.argv)
 	}
+	settings := []byte(l.argv[i+1])
+	if file := l.argv[i+1]; filepath.IsAbs(file) {
+		if settings, err = os.ReadFile(file); err != nil {
+			return l, fmt.Errorf("the last launch's settings file %s can't be read: %w", file, err)
+		}
+	}
 	var doc struct {
 		Env map[string]string `json:"env"`
 	}
-	if err := json.Unmarshal([]byte(l.argv[i+1]), &doc); err != nil {
+	if err := json.Unmarshal(settings, &doc); err != nil {
 		return l, fmt.Errorf("the settings document isn't JSON: %w", err)
 	}
 	l.settingsEnv = doc.Env

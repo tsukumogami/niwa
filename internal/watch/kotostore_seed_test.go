@@ -2,7 +2,6 @@ package watch
 
 import (
 	"errors"
-	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -11,8 +10,8 @@ import (
 )
 
 // Seeding writes nothing the session may write: every denied name is still in
-// the sandbox's denyWrite, live/ is still the one write path, and the file
-// guard still refuses a Write to each denied name, the seeded config first.
+// the sandbox's denyWrite, the seeded config among them, and live/ is still the
+// one write path.
 func TestKotoStore_SeedKeepsEveryDeniedNameWriteDenied(t *testing.T) {
 	s := testKotoStore(t)
 	st := s.filesystemStanza(t.TempDir())
@@ -28,21 +27,8 @@ func TestKotoStore_SeedKeepsEveryDeniedNameWriteDenied(t *testing.T) {
 			t.Errorf("%s isn't in denyWrite", p)
 		}
 	}
-	inst := t.TempDir()
-	for _, ask := range []bool{false, true} {
-		for _, n := range KotoStoreDeniedNames {
-			p := filepath.Join(s.Live, strings.ReplaceAll(strings.TrimSuffix(n, "/"), "*", "1"))
-			if strings.HasSuffix(n, "/") {
-				p = filepath.Join(p, "x")
-			}
-			in := fmt.Sprintf(`{"tool_name":"Write","tool_input":{"file_path":%q}}`, p)
-			if got := GuardFSDecisionStore(strings.NewReader(in), &strings.Builder{}, &strings.Builder{}, inst, s.Live, ask); got != 2 {
-				t.Errorf("ask=%v: a Write to %s = %d; want 2 (denied)", ask, p, got)
-			}
-		}
-	}
-	if c := classifyStoreWrite(filepath.Join(s.Live, KotoStoreSeedName), s.Live); c != writeStoreDenied {
-		t.Errorf("a write to the seeded config classifies as %v; want writeStoreDenied", c)
+	if !deny[filepath.Join(s.Live, KotoStoreSeedName)] {
+		t.Error("the seeded config isn't in denyWrite")
 	}
 }
 

@@ -222,7 +222,27 @@ func refusalCases() []refusalCase {
 			flags:    func() { dispatchParentFrom, dispatchParentFromSet = "/nonexistent/niwa-test-dir", true },
 			contains: []string{`niwa: error: --parent-from "/nonexistent/niwa-test-dir" does not exist`},
 		},
+		{
+			name:     "dispatcher whose root copy can't be read",
+			setup:    func(t *testing.T, root string) { anchorWithRootCopy(t, root, "{") },
+			contains: []string{"niwa: error: the workspace root's copy of the authority record", "is malformed"},
+		},
+		{
+			name: "dispatcher whose root copy names another dispatch",
+			setup: func(t *testing.T, root string) {
+				anchorWithRootCopy(t, root, strings.ReplaceAll(parentRecord(t), parentDispatchID, showDispatchB))
+			},
+			contains: []string{"niwa: error: the workspace root's copy of the authority record", "names another dispatch"},
+		},
 	}
+}
+
+// anchorWithRootCopy points --parent-from at an instance whose own record is
+// parentRecord, with body as the copy of it at the workspace root.
+func anchorWithRootCopy(t *testing.T, root, body string) {
+	t.Helper()
+	dispatchParentFrom, dispatchParentFromSet = installedInstance(t, root, "test-ws-parent", parentRecord(t)), true
+	writeRootCopyFile(t, root, parentDispatchID, body)
 }
 
 // manyRoleNames returns n distinct role names of the longest allowed length.
@@ -329,7 +349,8 @@ func TestDispatchAuthority_MissingWorkspaceConfigRefuses(t *testing.T) {
 }
 
 // installedInstance creates an instance directory under root, optionally with
-// an authority record body, and returns its path.
+// an authority record body, and returns its path. As dispatch does, it keeps
+// a copy of the record at the workspace root when the body names a dispatch.
 func installedInstance(t *testing.T, root, name, record string) string {
 	t.Helper()
 	dir := filepath.Join(root, name)
@@ -339,6 +360,16 @@ func installedInstance(t *testing.T, root, name, record string) string {
 	if record != "" {
 		if err := os.WriteFile(workspace.AuthorityRecordPath(dir), []byte(record), 0o600); err != nil {
 			t.Fatal(err)
+		}
+		var named struct {
+			DispatchID string `json:"dispatch_id"`
+		}
+		_ = json.Unmarshal([]byte(record), &named)
+		if authority.ValidDispatchID(named.DispatchID) {
+			if had, err := os.ReadFile(workspace.AuthorityCopyPath(root, named.DispatchID)); err == nil && strings.TrimSpace(string(had)) != strings.TrimSpace(record) {
+				t.Fatalf("instance %s: dispatch %s already has another record; give each instance its own dispatch id", name, named.DispatchID)
+			}
+			writeRootCopyFile(t, root, named.DispatchID, record)
 		}
 	}
 	return dir
@@ -409,6 +440,73 @@ func TestDispatchAuthority_ParentLink(t *testing.T) {
 			// passes on no grant and holds the child to strict.
 			if tc.record == v2 && (len(rec.Grant) != 0 || rec.Level != authority.Strict || rec.LevelSource != authority.LayerDispatcher) {
 				t.Errorf("the child took something from a newer-version parent: %+v", rec)
+			}
+		})
+	}
+}
+
+// wideRootShare is a workspace whose root share holds the whole ceiling at
+// autonomous, so a child that took it shows.
+const wideRootShare = "[authority]\nlevel = \"autonomous\"\nceiling = [\"merge-pr\", \"close-issue\"]\n"
+
+// TestDispatchAuthority_NoRootCopyHoldsNothing: an instance whose record has
+// no copy at the workspace root, with no mapping naming the instance, is
+// still a dispatcher, one that holds nothing. The child keeps its parent link
+// and starts with no authority, at strict and without dispatching, never from
+// the root share, whatever the instance's own record says.
+func TestDispatchAuthority_NoRootCopyHoldsNothing(t *testing.T) {
+	for _, mayDispatch := range []bool{true, false} {
+		t.Run(fmt.Sprintf("instance record says may dispatch %v", mayDispatch), func(t *testing.T) {
+			root, f := authorityWorkspace(t, wideRootShare, "")
+			parent := installedInstance(t, root, "test-ws-parent", "")
+			own := showRecord(parentDispatchID, authority.Autonomous, authority.LayerWorkspace, authority.MergePR)
+			own.MayDispatch = mayDispatch
+			writeInstanceCopy(t, parent, own)
+			chdir(t, parent)
+
+			if _, stderr, err := runDispatchCmd(t, "do a thing"); err != nil {
+				t.Fatalf("dispatch: %v\n%s", err, stderr)
+			}
+			rec := readRecord(t, f)
+			if len(rec.Grant) != 0 || rec.Level != authority.Strict || rec.LevelSource != authority.LayerDispatcher || rec.MayDispatch || rec.RootShare != nil {
+				t.Errorf("grant %v, level %s from %s, may dispatch %v, root share %+v; want none at strict from dispatcher, no dispatching, no root share",
+					rec.Grant, rec.Level, rec.LevelSource, rec.MayDispatch, rec.RootShare)
+			}
+			if rec.ParentDispatchID != parentDispatchID || rec.ParentDispatchSource != authority.ParentSourceCwd {
+				t.Errorf("parent = %q from %q", rec.ParentDispatchID, rec.ParentDispatchSource)
+			}
+
+			dispatchGrants = []string{"merge-pr"}
+			_, _, err := runDispatchCmd(t, "do a thing")
+			if err == nil || !strings.Contains(err.Error(), "authority merge-pr (requested by --grant) is wider than the dispatcher's grant: the dispatcher's record is missing or can't be used") {
+				t.Errorf("--grant merge-pr: err = %v; want a refusal naming the missing record", err)
+			}
+		})
+	}
+}
+
+// TestDispatchAuthority_NothingDispatchedStartsFromTheRootShare: where no
+// record, mapping or session variable points to a dispatched session, the
+// dispatch is a person's own and starts from the root share, at the workspace
+// root and inside an instance with no record of its own.
+func TestDispatchAuthority_NothingDispatchedStartsFromTheRootShare(t *testing.T) {
+	for _, inInstance := range []bool{false, true} {
+		t.Run(fmt.Sprintf("in an instance %v", inInstance), func(t *testing.T) {
+			root, f := authorityWorkspace(t, wideRootShare, "")
+			if inInstance {
+				chdir(t, installedInstance(t, root, "test-ws-made", ""))
+			}
+			dispatchGrants = []string{"merge-pr"}
+			if _, stderr, err := runDispatchCmd(t, "do a thing"); err != nil {
+				t.Fatalf("dispatch: %v\n%s", err, stderr)
+			}
+			rec := readRecord(t, f)
+			if len(rec.Grant) != 1 || rec.Grant[0].Authority != authority.MergePR || rec.Level != authority.Autonomous || !rec.MayDispatch || rec.RootShare == nil {
+				t.Errorf("grant %v, level %s, may dispatch %v, root share %+v; want merge-pr at autonomous, dispatching, from the root share",
+					rec.Grant, rec.Level, rec.MayDispatch, rec.RootShare)
+			}
+			if rec.ParentDispatchID != "" || rec.ParentDispatchSource != authority.ParentSourceNone {
+				t.Errorf("parent = %q from %q, want none", rec.ParentDispatchID, rec.ParentDispatchSource)
 			}
 		})
 	}

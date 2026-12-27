@@ -35,12 +35,14 @@ import (
 // unit stays whatever happens to its trees, and the pass carries on.
 
 // trimStep is an acting pass's trim: its gate, the session ids the gate is
-// told, and, once an apply was found holding the apply lock, why the rest
+// told, why the gate can't be told them, when the session store couldn't be
+// read, and, once an apply was found holding the apply lock, why the rest
 // of the pass trims nothing.
 type trimStep struct {
-	gate       *RemovalGate
-	sessionIDs map[string][]string
-	applyHeld  string
+	gate        *RemovalGate
+	sessionIDs  map[string][]string
+	storeUnread string
+	applyHeld   string
 }
 
 // TryApplyLockFunc tries the workspace's apply lock, shared and without
@@ -74,7 +76,11 @@ func (a *PassActor) newTrimStep(deadline time.Time) *trimStep {
 	gate.Deadline = deadline
 	s := &trimStep{gate: gate}
 	if gate.Active() {
-		s.sessionIDs = SessionIDsByInstance(a.Root)
+		ids, err := SessionIDsByInstance(a.Root)
+		if err != nil {
+			s.storeUnread = "the instance's sessions couldn't be read: " + err.Error()
+		}
+		s.sessionIDs = ids
 	}
 	return s
 }
@@ -107,6 +113,9 @@ func (a *PassActor) trimUnit(name, instance string, v removal.Verdict) int {
 // reason, a stop the walk made on what it found), could-not-check for a
 // lock, a listing, a gate that never answered or a step that failed.
 func (a *PassActor) trimTree(instance, tree string) (string, string) {
+	if a.trim.storeUnread != "" {
+		return a.trim.storeUnread, clidoc.AnswerCouldNotCheck
+	}
 	if a.trim.applyHeld != "" {
 		return a.trim.applyHeld, clidoc.AnswerCouldNotCheck
 	}

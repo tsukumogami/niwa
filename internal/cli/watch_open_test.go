@@ -280,7 +280,7 @@ func TestWatchOpenRefusals(t *testing.T) {
 			setup: func(f *watchOpenFixture, _ *fakeWatchOpenClient) {
 				f.lockErr = fmt.Errorf("%w by niwa watch (pid 1)", workspace.ErrLockHeld)
 			},
-			reason: "another niwa command",
+			reason: "another command or program",
 		},
 		{
 			name:   "halted continuation",

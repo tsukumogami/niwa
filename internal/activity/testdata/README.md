@@ -77,6 +77,10 @@ Not measured:
 - the `compactMetadata.trigger` of a compaction started by hand (expected to
   be `manual`);
 - a command sent through `claude -p`;
+- whether `/clear` leaves a transcript that opens with a command;
+- whether a `local_command` entry, or another entry with no label and none of
+  the three members below, can come before the prompt of a session started with
+  `niwa dispatch`. After one, that prompt counts as a person's;
 - the entry of a skill the model runs by itself.
 
 Three members of an unlabelled command's entry say Claude Code wrote it, and

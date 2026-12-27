@@ -197,6 +197,7 @@ func registerDispatchAuthoritySteps(ctx *godog.ScenarioContext) {
 	ctx.Step(`^the remembered instance has no authority record$`, theRememberedInstanceHasNoAuthorityRecord)
 	ctx.Step(`^I run "([^"]*)" against the remembered instance$`, iRunAgainstTheRememberedInstance)
 	ctx.Step(`^the dispatch instance's authority record is replaced with '([^']*)'$`, theDispatchInstancesAuthorityRecordIsReplacedWith)
+	ctx.Step(`^the dispatch instance's authority record and the root copy of the dispatch it names are replaced with '([^']*)'$`, theRecordAndTheRootCopyItNamesAreReplacedWith)
 	ctx.Step(`^the workspace root's config becomes "([^"]*)"$`, theWorkspaceRootsConfigBecomes)
 	ctx.Step(`^the first dispatch instance no longer exists$`, theFirstDispatchInstanceNoLongerExists)
 	ctx.Step(`^the local clone of overlay "([^"]*)" is removed$`, theLocalCloneOfOverlayIsRemoved)
@@ -601,6 +602,25 @@ func theDispatchInstancesAuthorityRecordIsReplacedWith(ctx context.Context, body
 		}
 	}
 	return ctx, nil
+}
+
+// theRecordAndTheRootCopyItNamesAreReplacedWith replaces the record as
+// theDispatchInstancesAuthorityRecordIsReplacedWith does, and also writes the
+// root copy under the dispatch id body names. A dispatch from the instance
+// takes that id from the instance's record and reads the root copy of that
+// name, so without it the dispatcher would have no root copy, and body's own
+// content would never be read.
+func theRecordAndTheRootCopyItNamesAreReplacedWith(ctx context.Context, body string) (context.Context, error) {
+	ctx, err := theDispatchInstancesAuthorityRecordIsReplacedWith(ctx, body)
+	if err != nil {
+		return ctx, err
+	}
+	s := getState(ctx)
+	id, err := lastDispatchID(s)
+	if err != nil {
+		return ctx, err
+	}
+	return ctx, os.WriteFile(filepath.Join(s.workspaceRoot, ".niwa-lineage-authority", id+".json"), []byte(body), 0o600)
 }
 
 // theWorkspaceRootsConfigBecomes rewrites the workspace root's own config

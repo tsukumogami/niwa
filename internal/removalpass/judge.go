@@ -142,8 +142,8 @@ func preflightChecks(kept []DestroyKept) []removal.Check {
 	return items
 }
 
-// lockCheck is the item for an instance another niwa command holds the
-// lock of: the question never takes the lock, so it can't say what the
+// lockCheck is the item for an instance another command or program holds
+// the lock of: the question never takes the lock, so it can't say what the
 // instance holds while it is changed.
 func lockCheck(holder string) removal.Check {
 	evidence := "the instance is being changed"

@@ -78,7 +78,7 @@ func stagedCallerPlace(root, cwd string) *stagedCallerFinding {
 	if err != nil {
 		return stagedUnknown("the working directory can't be resolved (%v)", err)
 	}
-	handles, err := watch.ListStagedHandles(root)
+	handles, err := watch.ListStagedHandlesOrNone(root)
 	if err != nil {
 		return stagedUnknown("the staged records can't be listed to rule out a staged instance (%v)", err)
 	}
@@ -175,7 +175,7 @@ func reviewSessionIn(root string) (bool, error) {
 		if !authority.ValidSessionID(id) {
 			continue
 		}
-		m, err := workspace.ReadSessionMapping(root, id)
+		m, err := workspace.ReadSessionMappingOrNone(root, id)
 		switch {
 		case errors.Is(err, fs.ErrNotExist):
 		case err != nil:

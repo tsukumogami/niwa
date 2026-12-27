@@ -336,7 +336,7 @@ func checkWorkspaceFolder(folder string) (workspaceCheckDoc, error) {
 	case clidoc.RowOK:
 	case clidoc.RowMidRefresh:
 		return workspaceCheckDoc{}, enginebase.Refuse(clidoc.ReasonMidRefresh,
-			"%s was left partway through a configuration refresh: it holds %s%s but no %s", folder, config.ConfigDir, config.PrevSuffix, config.ConfigDir)
+			"%s was left partway through a configuration refresh: it holds %s%s but no %s/%s", folder, config.ConfigDir, config.PrevSuffix, config.ConfigDir, config.ConfigFile)
 	case clidoc.RowRootUnreadable:
 		return workspaceCheckDoc{}, enginebase.Refuse(clidoc.ReasonConfigUnreadable, "can't read the workspace configuration in %s", folder)
 	default:
@@ -361,7 +361,7 @@ func checkWorkspaceFolder(folder string) (workspaceCheckDoc, error) {
 	if _, err := tomlread.Decode(configPath, data, &generic); errors.As(err, &lerr) {
 		return workspaceCheckDoc{}, enginebase.Refuse(clidoc.ReasonConfigInvalid, "the workspace configuration fails niwa's checks: %v", lerr)
 	} else if err != nil {
-		return workspaceCheckDoc{}, enginebase.Refuse(clidoc.ReasonConfigSyntax, "the workspace configuration isn't valid TOML: %v", err)
+		return workspaceCheckDoc{}, enginebase.Refuse(clidoc.ReasonConfigSyntax, "the workspace configuration couldn't be parsed: %v", err)
 	}
 	parsed, err := config.ParseFrom(configPath, data)
 	if err != nil {

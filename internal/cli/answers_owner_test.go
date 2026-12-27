@@ -183,7 +183,7 @@ func TestOrphanEndToEnd(t *testing.T) {
 		t.Fatal(err)
 	}
 	const workerD, parentD = "0b9a3c1e-5f2d-4a7b-8c6e-1d2f3a4b5c6d", "1c8b2d0f-6e3c-4b8a-9d7f-2e3f4a5b6c7d"
-	m := observe.Marker{SessionID: answerTestSession, DispatchID: workerD, WorkspaceRoot: f.root, Instance: f.inst, DispatchedAt: f.now.Add(-time.Hour)}
+	m := observe.Marker{SessionID: answerTestSession, DispatchID: workerD, WorkspaceRoot: f.root, Instance: f.inst, DispatchedAt: f.now().Add(-time.Hour)}
 	if err := observe.WriteMarker(hostdir.ObserverWatchedDir(f.home), m); err != nil {
 		t.Fatal(err)
 	}
@@ -215,12 +215,12 @@ func TestOrphanEndToEnd(t *testing.T) {
 		t.Fatalf("the observer reads jobs from %q, want %q", cfg.JobsDir, jobs)
 	}
 	w := observe.NewWatcher(cfg, "v")
-	start := f.now
+	start := f.now()
 	for range 6 {
 		if err := w.Pass(context.Background()); err != nil {
 			t.Fatal(err)
 		}
-		f.now = f.now.Add(2 * time.Minute)
+		f.advance(2 * time.Minute)
 	}
 	lines := f.decisionLines(t)
 	var words []string

@@ -42,7 +42,7 @@ func TestOptionalSecretsRefusals(t *testing.T) {
 		"[env.secrets.optional]\nNIWA_STORE_KEY = \"x\"\nPATH = \"x\"\nSTORE_DIR = \"x\"\n", 1)
 	for _, table := range []string{"on_reap", "before_remove"} {
 		for _, tc := range []struct{ name, frag, want string }{
-			{"undeclared", `optional_secrets = ["HOST_ONLY_KEY"]`, `"HOST_ONLY_KEY" is not declared as a secret in this workspace config`},
+			{"undeclared", `optional_secrets = ["HOST_ONLY_KEY"]`, "[0]: this name is not declared as a secret in this workspace config"},
 			{"reserved", `optional_secrets = ["NIWA_STORE_KEY"]`, "names starting NIWA_ are reserved"},
 			{"path", `optional_secrets = ["PATH"]`, "niwa sets PATH itself"},
 			{"twice", `optional_secrets = ["STORE_DIR", "STORE_DIR"]`, "is listed more than once"},

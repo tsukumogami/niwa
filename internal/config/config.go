@@ -236,7 +236,7 @@ func (m *MarketplaceConfigs) UnmarshalTOML(data any) error {
 			items[i] = v[i]
 		}
 	default:
-		return fmt.Errorf("claude.marketplaces must be a TOML array, got %T", data)
+		return tomlread.Errorf("claude.marketplaces must be a TOML array, got %T", data)
 	}
 
 	out := make(MarketplaceConfigs, 0, len(items))
@@ -251,7 +251,7 @@ func (m *MarketplaceConfigs) UnmarshalTOML(data any) error {
 			}
 			out = append(out, mc)
 		default:
-			return fmt.Errorf(
+			return tomlread.Errorf(
 				"claude.marketplaces[%d] must be a string or a table, got %T",
 				i, item,
 			)
@@ -269,21 +269,21 @@ func marketplaceConfigFromTable(idx int, tbl map[string]any) (MarketplaceConfig,
 
 	rawSource, ok := tbl["source"]
 	if !ok {
-		return mc, fmt.Errorf("claude.marketplaces[%d]: missing required field \"source\"", idx)
+		return mc, tomlread.Errorf("claude.marketplaces[%d]: missing required field \"source\"", idx)
 	}
 	src, ok := rawSource.(string)
 	if !ok {
-		return mc, fmt.Errorf("claude.marketplaces[%d].source must be a string, got %T", idx, rawSource)
+		return mc, tomlread.Errorf("claude.marketplaces[%d].source must be a string, got %T", idx, rawSource)
 	}
 	if src == "" {
-		return mc, fmt.Errorf("claude.marketplaces[%d].source must not be empty", idx)
+		return mc, tomlread.Errorf("claude.marketplaces[%d].source must not be empty", idx)
 	}
 	mc.Source = src
 
 	if raw, ok := tbl["auto_update"]; ok {
 		b, ok := raw.(bool)
 		if !ok {
-			return mc, fmt.Errorf("claude.marketplaces[%d].auto_update must be a bool, got %T", idx, raw)
+			return mc, tomlread.Errorf("claude.marketplaces[%d].auto_update must be a bool, got %T", idx, raw)
 		}
 		mc.AutoUpdate = b
 	}
@@ -291,7 +291,7 @@ func marketplaceConfigFromTable(idx int, tbl map[string]any) (MarketplaceConfig,
 	if raw, ok := tbl["track"]; ok {
 		t, ok := raw.(string)
 		if !ok {
-			return mc, fmt.Errorf("claude.marketplaces[%d].track must be a string, got %T", idx, raw)
+			return mc, tomlread.Errorf("claude.marketplaces[%d].track must be a string, got %T", idx, raw)
 		}
 		mc.Track = t
 	}

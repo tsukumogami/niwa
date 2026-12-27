@@ -96,7 +96,13 @@ func TestWriteSessionMapping_BlocksWhileSnapshotLockHeld(t *testing.T) {
 	go func() { done <- WriteSessionMapping(root, mapping) }()
 
 	awaitParked(t, p, done)
-	if _, err := ReadSessionMapping(root, preservedSessionID); err == nil {
+	// The file is looked at directly: with no .niwa yet, ReadSessionMapping
+	// would come to the held lock itself.
+	target, err := sessionMappingPath(root, preservedSessionID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if faultFileExists(target) {
 		t.Fatal("the mapping was written while the snapshot lock was held")
 	}
 

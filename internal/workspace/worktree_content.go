@@ -761,7 +761,7 @@ type WorktreeApplyOptions struct {
 
 	// reviewEnv is set by ApplyToWorktree, never by a caller, from the owning
 	// instance's state: true when the instance is a niwa watch review
-	// instance, whose worktrees get the same env allowlist as the instance.
+	// instance, whose worktrees get no declared environment.
 	reviewEnv bool
 }
 
@@ -885,10 +885,9 @@ func ApplyToWorktree(cfg *config.WorkspaceConfig, configDir, instanceRoot, workt
 	//     than written as the reference it still is -- see the unresolved note
 	//     in step 2 for why cfg here can carry one.
 	//
-	//     A worktree in a review instance gets the instance's env allowlist: the
-	//     payload, the settings file and the env inherit below all see only
-	//     allowlisted names. It gets no MCP servers, as its instance doesn't
-	//     (payloadMCPServers).
+	//     A worktree in a review instance gets none of the environment, not
+	//     even the model credential: the stage took that out of the instance.
+	//     It gets no MCP servers, as its instance doesn't (payloadMCPServers).
 	opts.reviewEnv = worktreeInReviewInstance(instanceRoot)
 	mcpServers, payloadReports := payloadMCPServers(cfg, opts.reviewEnv)
 	sessionEnv, _, err := SessionEnvVars(cfg, MergeInstanceOverrides(cfg), configDir)
@@ -896,7 +895,7 @@ func ApplyToWorktree(cfg *config.WorkspaceConfig, configDir, instanceRoot, workt
 		return nil, err
 	}
 	if opts.reviewEnv {
-		sessionEnv = reviewEnvKeep(sessionEnv)
+		sessionEnv = nil
 	}
 	sessionPosture := SessionPostureFromConfig(cfg)
 	for _, ag := range agent.All() {
@@ -912,7 +911,7 @@ func ApplyToWorktree(cfg *config.WorkspaceConfig, configDir, instanceRoot, workt
 			Scope:             agentplan.PayloadInRepo,
 			Dir:               worktreePath,
 			Servers:           mcpServers,
-			Env:               sessionEnv,
+			Env:               payloadSessionEnv(sessionEnv, opts.reviewEnv),
 			Posture:           sessionPosture,
 			Existing:          existingMCP,
 			ContextChainBytes: contextChains[ag],

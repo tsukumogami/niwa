@@ -61,7 +61,7 @@ const (
 	// CheckScan is every other finding of the instance scan: work in a
 	// repository or a linked worktree, or a scan that couldn't finish.
 	CheckScan CheckName = "scan"
-	// CheckLock is another niwa command holding the instance's lock.
+	// CheckLock is another command or program holding the instance's lock.
 	CheckLock CheckName = "lock"
 )
 

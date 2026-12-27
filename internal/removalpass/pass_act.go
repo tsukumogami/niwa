@@ -275,7 +275,7 @@ func (a *PassActor) Setup(ctx context.Context, instances []string) {
 			a.Policy.TrimAfter = a.Cfg.Session.Removal.TrimAfterDuration()
 		}
 		a.Policy.Processes = ListProcessesFunc(ctx, a.env)
-		a.claude = passClaudeCalls(a.env, a.JobsDir)
+		a.claude = passClaudeCalls(a.env, a.Root, a.JobsDir)
 		a.Sessions = &PassSessions{}
 	}
 	a.Policy.Processes.Attribute(a.attributed, nil)
@@ -485,10 +485,10 @@ func (a *PassActor) TakeUnit(t PassUnit, steps UnitSteps) unitTake {
 	}
 	sessions, read := UnitSessionFactsFunc(a.Ctx, a.Root, t.InstancePath, a.JobsDir, a.Now, a.Out)
 	if !read {
-		// The deadline ended the read: a unit judged on part of its facts
-		// could lose a keep, so it counts as not reached and stays. An
-		// acting pass gets the unreached verdict too, to count it.
-		out.Outcome.Reason, out.Outcome.Reach = "its sessions' facts could not be read in time", ReachCut
+		// The deadline ended the read, or the session store can't be read:
+		// the unit counts as not reached and stays. An acting pass gets the
+		// unreached verdict too, to count it.
+		out.Outcome.Reason, out.Outcome.Reach = "its sessions' facts could not be read", ReachCut
 		out.judged = &UnitVerdict{Name: name, OutOfTime: outOfTimeSessionFacts}
 		return out
 	}
@@ -1334,7 +1334,7 @@ func (a *PassActor) newProcesses(instanceForms []string, at string, helpers []re
 // written by niwa helper. A record that can't be read or matched is absent,
 // so its process keeps the unit.
 func (a *PassActor) unitHelpers(instancePath string) []removal.PidRecord {
-	return removal.ReadPidRecords(removal.NewLedgerStore(enginebase.HomeDir(), a.Root), instancePath)
+	return readHelpers(a.Root, instancePath)
 }
 
 // GuardLiveness is a backstop unit's liveness: gone unless either of the two

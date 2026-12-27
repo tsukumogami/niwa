@@ -345,6 +345,23 @@ type managedRead struct {
 	recorded bool
 }
 
+// lists reports whether niwa's record names the file at rel.
+func (m *managedRead) lists(rel string) bool {
+	_, ok := m.files[rel]
+	return ok
+}
+
+// emptyPlaceholder reports whether d, an entry at the instance's root, is an
+// empty file a session's sandbox can leave there
+// (agentplan.SessionPlaceholderName). It holds no work.
+func emptyPlaceholder(d fs.DirEntry) bool {
+	if !d.Type().IsRegular() || !agentplan.SessionPlaceholderName(d.Name()) {
+		return false
+	}
+	info, err := d.Info()
+	return err == nil && info.Size() == 0
+}
+
 // managedFiles reads managed_files once per evaluation, so the repository
 // check and the outside check share one read and a failure is named once.
 func (s *evalState) managedFiles(instance string) *managedRead {
@@ -662,6 +679,8 @@ func checkOutside(ctx context.Context, u Unit, p Policy, s *evalState) []Check {
 		case matchAny(pats, slash, false):
 			s.classes.add(slash, ClassDisposable, "")
 		case gen(slash):
+			s.classes.add(slash, ClassGenerated, "")
+		case slash == d.Name() && emptyPlaceholder(d) && !s.managedFiles(u.InstancePath).lists(slash):
 			s.classes.add(slash, ClassGenerated, "")
 		default:
 			return uniqueAt(slash, false)

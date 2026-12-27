@@ -188,7 +188,7 @@ func wakeNote(mode string) string {
 // to, and the calling session's own. No cap is no dispatcher, and so is an
 // agent session that shows no sign of one (placeUnkeyedCaller). Every other
 // caller niwa can't verify has an unknown mode.
-func dispatcherModes(grants authcheck.GrantResolver, caller callerSession, cap *authority.DispatcherCap, parent *authority.Record, cwdInstance workspace.FoundInstance, cwdInInstance bool) *modeCap {
+func dispatcherModes(grants authcheck.GrantResolver, caller callerSession, cap *authority.DispatcherCap, parent *foundParent, cwdInstance workspace.FoundInstance, cwdInInstance bool) *modeCap {
 	if cap == nil {
 		return nil
 	}

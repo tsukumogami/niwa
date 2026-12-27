@@ -330,9 +330,10 @@ func (g *RemovalGate) exec(command string, timeout time.Duration, path string, s
 // Nothing else from niwa's environment reaches it. PATH goes first, so a PATH
 // the workspace lists is dropped as already seen. NIWA_SESSION_IDS carries only
 // ids that are well-formed session ids, space-separated, and is empty when niwa
-// maps no session to the path. NIWA_REMOVE_SESSIONS_ENDED is "1" when ended
-// and empty otherwise; it is added before the declared names, so a value of
-// the same name in niwa's own environment never reaches the command.
+// maps no session to the path. NIWA_VERSION is this niwa's own version, and
+// NIWA_REMOVE_SESSIONS_ENDED is "1" when ended and empty otherwise; both are
+// added before the declared names, so a value of the same name in niwa's own
+// environment never reaches the command.
 func removalGateEnv(declared []string, path, step string, sessionIDs []string, ended bool, commandPATH string) []string {
 	var env []string
 	seen := map[string]bool{}
@@ -356,6 +357,7 @@ func removalGateEnv(declared []string, path, step string, sessionIDs []string, e
 	add("NIWA_REMOVE_PATH", path)
 	add("NIWA_REMOVE_STEP", step)
 	add("NIWA_SESSION_IDS", strings.Join(ids, " "))
+	add("NIWA_VERSION", enginebase.Version())
 	endedValue := ""
 	if ended {
 		endedValue = "1"
@@ -387,11 +389,12 @@ func ScrubGateText(text string, max int) string {
 }
 
 // SessionIDsByInstance groups the workspace's mapped session ids by instance
-// path, for the NIWA_SESSION_IDS a removal hands the gate.
-func SessionIDsByInstance(workspaceRoot string) map[string][]string {
+// path, for the NIWA_SESSION_IDS a removal hands the gate. A store that can't
+// be read is an error, never an empty answer.
+func SessionIDsByInstance(workspaceRoot string) (map[string][]string, error) {
 	mappings, err := workspace.ListSessionMappings(workspaceRoot)
 	if err != nil {
-		return nil
+		return nil, fmt.Errorf("listing session mappings: %w", err)
 	}
 	byPath := make(map[string][]string, len(mappings))
 	for _, m := range mappings {
@@ -399,5 +402,5 @@ func SessionIDsByInstance(workspaceRoot string) map[string][]string {
 			byPath[m.InstancePath] = append(byPath[m.InstancePath], m.SessionID)
 		}
 	}
-	return byPath
+	return byPath, nil
 }

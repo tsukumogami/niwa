@@ -88,7 +88,7 @@ func (u UnitVerdict) VerdictLabel() string {
 		case OutOfTimePass:
 			return "not reached: the pass's time ran out before its turn"
 		case outOfTimeSessionFacts:
-			return "not reached: reading its sessions' facts ran out of time"
+			return "not reached: its sessions' facts could not be read"
 		case outOfTimeAfterChecks:
 			return "not reached: its time ran out after its checks"
 		}

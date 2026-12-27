@@ -167,7 +167,11 @@ func topLevelEntry(root, path string) string {
 // It does not error on missing-niwa-workspace conditions — those produce
 // CwdOutside with empty paths. It does error on filesystem-resolution
 // failures (e.g., bad permissions) so callers can distinguish "cwd is
-// fine, just outside niwa" from "I couldn't even read cwd."
+// fine, just outside niwa" from "I couldn't even read cwd." It errors too
+// (config.ErrConfigAside) at a workspace root whose .niwa has no
+// workspace.toml while the .niwa.prev beside it does, and below one: that root
+// is neither an instance nor outside a workspace. A cwd inside one of its
+// instances classifies as inside that instance, with no workspace root.
 //
 // Used by `niwa destroy` to dispatch into mode-specific runners and by
 // `niwa apply` to resolve its subtree scope.
@@ -217,6 +221,11 @@ func ClassifyCwd(cwd string) (CwdClassification, error) {
 		// it as inside-instance with no workspace root, so the caller
 		// can decide whether that's an error.
 		_, configDir, configErr := config.Discover(abs)
+		// A root whose workspace.toml is in .niwa.prev has only its state file
+		// to go by here, and is no more an instance than any other root.
+		if errors.Is(configErr, config.ErrConfigAside) && config.ConfigAsideError(filepath.Join(instanceDir, StateDir)) != nil {
+			return CwdClassification{}, configErr
+		}
 		var workspaceRoot string
 		if configErr == nil {
 			workspaceRoot = filepath.Dir(configDir)
@@ -230,7 +239,8 @@ func ClassifyCwd(cwd string) (CwdClassification, error) {
 
 	// At or inside a workspace root? config.Discover succeeds when
 	// .niwa/workspace.toml exists at or above cwd.
-	if _, configDir, err := config.Discover(abs); err == nil {
+	_, configDir, err := config.Discover(abs)
+	if err == nil {
 		root := filepath.Dir(configDir)
 		class := CwdAtWorkspaceRoot
 		if isBelowRoot(root, abs) {
@@ -240,6 +250,9 @@ func ClassifyCwd(cwd string) (CwdClassification, error) {
 			Class:         class,
 			WorkspaceRoot: root,
 		}, nil
+	}
+	if errors.Is(err, config.ErrConfigAside) {
+		return CwdClassification{}, err
 	}
 
 	// Outside both.

@@ -234,12 +234,14 @@ func TestProgramsOwnCommand(t *testing.T) {
 		ledger  []Entry
 		want    time.Time
 	}{
-		"no entry":                {head + own(3*time.Second), nil, in(3 * time.Second)},
-		"the prompt itself":       {head + own(3*time.Second), program, time.Time{}},
-		"at the window's end":     {head + own(OwnPromptWindow), program, time.Time{}},
-		"just past the window":    {head + own(OwnPromptWindow+time.Millisecond), program, in(OwnPromptWindow + time.Millisecond)},
-		"before the entry":        {head + own(-time.Second), program, in(-time.Second)},
-		"two commands, one entry": {head + own(3*time.Second) + own(10*time.Second), program, in(10 * time.Second)},
+		"no entry":                             {head + own(3*time.Second), nil, in(3 * time.Second)},
+		"the prompt itself":                    {head + own(3*time.Second), program, time.Time{}},
+		"the prompt at the claim window's end": {head + own(3*time.Second) + typedAt(in(ClaimWindow)), program, in(ClaimWindow)},
+		"the prompt past the claim window":     {head + own(3*time.Second) + typedAt(in(ClaimWindow+time.Millisecond)), program, time.Time{}},
+		"at the window's end":                  {head + own(OwnPromptWindow), program, time.Time{}},
+		"just past the window":                 {head + own(OwnPromptWindow+time.Millisecond), program, in(OwnPromptWindow + time.Millisecond)},
+		"before the entry":                     {head + own(-time.Second), program, in(-time.Second)},
+		"two commands, one entry":              {head + own(3*time.Second) + own(10*time.Second), program, in(10 * time.Second)},
 		// Both commands may be niwa's. But when the first entry's prompt never
 		// arrived, the second entry sent the first command and a person typed
 		// the second, and nothing in the transcript tells the two apart.
@@ -263,6 +265,14 @@ func TestProgramsOwnCommand(t *testing.T) {
 		if got := MaybeNewer(res, Activity{State: StateNone}, readNow, tc.ledger...); !got.Equal(tc.want) {
 			t.Errorf("%s: maybe active at %v, want %v", name, got, tc.want)
 		}
+	}
+
+	// The prompt past the claim window is a person's turn to niwa, so the
+	// command it leaves out is older than an activity it counts.
+	late := in(ClaimWindow + time.Millisecond)
+	res := scanWritten(t, head+own(3*time.Second)+typedAt(late), readNow)
+	if got := Resolve(res, readNow, program...); got.State != StateAt || !got.At.Equal(late) {
+		t.Errorf("the prompt past the claim window: activity %+v, want a person's at %v", got, late)
 	}
 }
 

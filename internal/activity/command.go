@@ -178,8 +178,8 @@ func commandOn(line []byte, e entry) int {
 
 // ownCommands reports which of res.Possible are commands a program sent: for
 // each program's entry in ledger whose prompt no turn may be, the first command
-// dated within OwnPromptWindow after it. by are the entries that claimed a turn
-// (claimBy).
+// dated within OwnPromptWindow after it. by is the entry that claimed each
+// candidate turn, the zero Entry for an unclaimed one (claimBy).
 //
 // Two entries with the same first command account for that one alone: the
 // earlier may never have been delivered, and then the next command is a
@@ -199,7 +199,6 @@ func ownCommands(res Result, limit time.Time, ledger, by []Entry) []bool {
 			sends = slices.Delete(sends, i, i+1)
 		}
 	}
-	slices.SortStableFunc(sends, func(a, b Entry) int { return a.At.Compare(b.At) })
 
 	for _, s := range sends {
 		end := s.At.Add(OwnPromptWindow)

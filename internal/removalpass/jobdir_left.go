@@ -178,6 +178,28 @@ func (f *JobDirFinisher) LeftSessions(owners []workspace.SessionMapping, rows []
 	return left, nil
 }
 
+// CheckProcesses looks for a process in the job directory of each of owners,
+// for a removal that goes on though Claude Code's listing can't be read: it
+// leaves the directories, but takes the instance the process may need. Without
+// the listing, a process of a session that still runs can't be told from one
+// that outlived its session, so either is an error. So is a directory that
+// can't be looked for.
+func (f *JobDirFinisher) CheckProcesses(ctx context.Context, owners []workspace.SessionMapping) error {
+	for _, m := range owners {
+		dir, err := f.Find(m.SessionID)
+		if err != nil {
+			return err
+		}
+		if dir == "" {
+			continue
+		}
+		if err := f.Calls.vetProcesses(ctx, m.SessionID); err != nil {
+			return fmt.Errorf("the job directory of Claude session %s failed its check: %w", MappedSessionRow(m.SessionID).ID, err)
+		}
+	}
+	return nil
+}
+
 // Check is the proof and the vet of s's job directory, without the rule's
 // judgment, for a caller that has other things to remove first. It returns the
 // directory, empty with no error when there is none.
@@ -226,12 +248,17 @@ func (f *JobDirFinisher) Remove(ctx context.Context, s ClaudeSessionRow) error {
 }
 
 // RemoveSession runs claude rm for s and finishes the job directory it leaves.
-// A claude rm's other errors are returned as they are.
+// A claude rm's other errors are returned as they are, a job directory that is
+// in use with what to do about it.
 func (f *JobDirFinisher) RemoveSession(ctx context.Context, s ClaudeSessionRow) error {
 	_, err := RemoveClaudeSessionFunc(WithRemovalSession(WithClaudeCalls(ctx, f.Calls), s.SessionID), s.ID)
 	var left *JobDirLeftError
 	if errors.As(err, &left) {
 		return f.Finish(ctx, s, left)
+	}
+	if removal.VetInUse(err) {
+		// The pass prints the error alone, so it names the way out itself.
+		return fmt.Errorf("%w%s", err, strings.TrimSuffix(VetRemedy(err), "."))
 	}
 	return err
 }
@@ -282,7 +309,8 @@ func (f *JobDirFinisher) judge(ctx context.Context, s ClaudeSessionRow, dir stri
 //     included, under its recorded id or the running one ctx names
 //     (WithContinuedRemovalSession);
 //   - no other session record of the workspace could name it;
-//   - no process works in it or holds a file in it open.
+//   - no process works in it or holds a file in it open, a registered helper
+//     apart (jobDirInUse).
 func (f *JobDirFinisher) proof(ctx context.Context, s ClaudeSessionRow, dir string) *JobDirKeptError {
 	name := filepath.Base(dir)
 	if _, err := jobstate.ReadChecked(filepath.Dir(dir), s.SessionID, os.Getuid()); err != nil && !errors.Is(err, fs.ErrNotExist) {
@@ -323,16 +351,12 @@ func (f *JobDirFinisher) proof(ctx context.Context, s ClaudeSessionRow, dir stri
 		}
 	}
 
-	procs := ListProcessesFunc(ctx, f.Policy.Env)
-	if procs == nil || procs.Err != nil {
-		reason := "the running processes could not be listed, so whether one uses it is unknown"
-		if procs != nil {
-			reason += ": " + procs.Err.Error()
-		}
-		return f.unread(s, dir, reason)
+	var helpers []removal.PidRecord
+	if f.Unit.InstancePath != "" {
+		helpers = readHelpers(f.WorkspaceRoot, f.Unit.InstancePath)
 	}
-	if in := procs.Within(dir); len(in) > 0 {
-		return f.kept(s, dir, fmt.Sprintf("process %d works in it or holds a file in it open", in[0].PID), clidoc.AnswerHeld)
+	if why := jobDirInUse(ListProcessesFunc(ctx, f.Policy.Env), helpers, dir); why.Reason != "" {
+		return f.kept(s, dir, why.text(), why.Answer)
 	}
 	return nil
 }

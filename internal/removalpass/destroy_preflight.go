@@ -93,12 +93,20 @@ func PreflightKept(r PreflightRun) []DestroyKept {
 	gate.Deadline, gate.ctx = r.deadline, r.ctx
 	if gate.Active() {
 		ids := map[string][]string{}
-		for path, sids := range SessionIDsByInstance(workspaceRoot) {
+		byPath, idsErr := SessionIDsByInstance(workspaceRoot)
+		for path, sids := range byPath {
 			ids[filepath.Clean(path)] = append(ids[filepath.Clean(path)], sids...)
 		}
 		processes := sync.OnceValue(r.Processes)
 		for _, d := range instanceDirs {
 			dir := filepath.Clean(d)
+			if idsErr != nil && gate.CfgErr == nil {
+				// The command is told an instance's sessions, so it isn't asked
+				// while niwa doesn't know them. With its declaration unread it
+				// isn't started either, and the gate says why and what to do.
+				items[dir] = append(items[dir], PreflightItem{Check: removal.CheckGate, Reason: "the instance's sessions couldn't be read: " + idsErr.Error(), Answer: clidoc.AnswerCouldNotCheck})
+				continue
+			}
 			var ended EndedReading
 			// A session item is already a reason of its own, and says the
 			// sessions haven't been read as ended.

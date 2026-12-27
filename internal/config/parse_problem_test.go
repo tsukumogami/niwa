@@ -6,7 +6,7 @@ import (
 	"io/fs"
 	"testing"
 
-	"github.com/BurntSushi/toml"
+	"github.com/tsukumogami/niwa/internal/tomlread"
 )
 
 func TestParseProblemNamesFileAndLineOnly(t *testing.T) {
@@ -21,7 +21,7 @@ func TestParseProblemNamesFileAndLineOnly(t *testing.T) {
 		want string
 	}{
 		{"with a line", parseErr, "some.toml could not be parsed (line 2)"},
-		{"without a line", fmt.Errorf("parsing: %w", toml.ParseError{Message: "found wombatgiraffe"}), "some.toml could not be parsed"},
+		{"without a line", fmt.Errorf("parsing: %w", &tomlread.ParseError{Source: "/some/folder/some.toml"}), "some.toml could not be parsed"},
 		{"another error", other, "permission denied"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -29,8 +29,8 @@ func TestParseProblemNamesFileAndLineOnly(t *testing.T) {
 			if got.Error() != c.want {
 				t.Errorf("got %q, want %q", got, c.want)
 			}
-			if errors.As(got, new(toml.ParseError)) {
-				t.Error("the parser's error can still be unwrapped")
+			if errors.As(got, new(*tomlread.ParseError)) {
+				t.Error("the longer error can still be unwrapped")
 			}
 		})
 	}

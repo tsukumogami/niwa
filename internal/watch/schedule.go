@@ -84,8 +84,8 @@ type ScheduleRecord struct {
 	ClaudeConfigDir string `json:"claude_config_dir,omitempty"`
 	// Binaries are the resolved niwa, claude, gh and git.
 	Binaries []ScheduleBinary `json:"binaries"`
-	// AllowUncontained records `--allow-uncontained`: the developer accepted
-	// scheduled passes with watch_sandbox = "off".
+	// AllowUncontained records `--allow-uncontained`, which has no effect: with
+	// watch_sandbox = "off" no pass stages anything.
 	AllowUncontained bool `json:"allow_uncontained"`
 	// AllowEndpoints records `--allow-endpoints`: the developer accepted a
 	// non-default GitHub host or a proxy.

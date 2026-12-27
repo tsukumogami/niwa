@@ -127,6 +127,16 @@ func payloadMCPServers(cfg *config.WorkspaceConfig, review bool) ([]agentplan.MC
 	return MCPServersFromConfig(cfg)
 }
 
+// payloadSessionEnv is the session environment a generated agent configuration
+// gets: the whole of it, or none in a review instance. Only the settings
+// documents carry one there, for every agent alike.
+func payloadSessionEnv(env map[string]string, review bool) map[string]string {
+	if review {
+		return nil
+	}
+	return env
+}
+
 // instanceRootMCPApprovals returns the names of the declared MCP servers the
 // instance root's generated payload carries for an agent whose sessions read a
 // standing approval out of the instance root's settings document. The settings
@@ -286,8 +296,8 @@ func ReadDeclaredMCPNames(home string, spec agentplan.MCPCollisionSpec) ([]strin
 			return nil, pastLimit(lerr)
 		}
 		return nil, fmt.Sprintf(
-			"the configuration at %s is not valid TOML (%v), so niwa could not check the MCP server names it defines against the ones this workspace declares; the agent cannot load it either, so no session sees a merged definition until it parses",
-			path, err)
+			"the agent's configuration could not be parsed (%v), so niwa could not check the MCP server names it defines against the ones this workspace declares; the agent cannot load it either, so no session sees a merged definition until it parses",
+			err)
 	}
 
 	raw, present := doc[spec.Table]
