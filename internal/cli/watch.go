@@ -674,9 +674,10 @@ func runWatchPass(cmd *cobra.Command, cwd, root, token string) (watchPassResult,
 	// The review source stops at its first failure, as it always has, but the
 	// failure stays inside the source: it charges no budget, and the document
 	// source below still runs with whatever the reviews left. A review refused
-	// over its pull request's own files says nothing about the next one: the
-	// source goes on, and the pass fails once the others were tried.
-	var filesRefused []error
+	// over its pull request's own files, or a staged one whose new head couldn't
+	// be put into its instance, says nothing about the next one: the source
+	// goes on, and the pass fails once the others were tried.
+	var passedOver []error
 	for _, p := range plans {
 		if reviewErr != nil {
 			break
@@ -685,6 +686,11 @@ func runWatchPass(cmd *cobra.Command, cwd, root, token string) (watchPassResult,
 		if p.Kind != watch.Fresh {
 			// Continue, Noop and Defer stage nothing new; Commit applies them.
 			if err := review.Commit(ctx, p); err != nil {
+				var notRefreshed *reviewNotRefreshedError
+				if errors.As(err, &notRefreshed) {
+					passedOver = append(passedOver, err)
+					continue
+				}
 				reviewErr = err
 			}
 			continue
@@ -741,7 +747,7 @@ func runWatchPass(cmd *cobra.Command, cwd, root, token string) (watchPassResult,
 			// head unrecorded, so the pass after the fix stages it.
 			err = fmt.Errorf("niwa watch: staging %s/%s#%d: %w", pr.Owner, pr.Repo, pr.Number, err)
 			if errors.Is(err, removal.ErrReviewFiles) {
-				filesRefused = append(filesRefused, err)
+				passedOver = append(passedOver, err)
 				continue
 			}
 			reviewErr = err
@@ -749,7 +755,7 @@ func runWatchPass(cmd *cobra.Command, cwd, root, token string) (watchPassResult,
 		}
 		res.staged++
 	}
-	for _, err := range slices.Backward(filesRefused) {
+	for _, err := range slices.Backward(passedOver) {
 		if reviewErr == nil {
 			reviewErr = err
 		} else {

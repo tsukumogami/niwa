@@ -225,6 +225,21 @@ func shortLoginCheck(t *testing.T) {
 	t.Cleanup(func() { removal.StoredLoginsTimeout = prev })
 }
 
+// headWithFile makes a bare repository whose one commit holds only file, and
+// returns its path and that commit.
+func headWithFile(t *testing.T, file string) (src, head string) {
+	t.Helper()
+	src = filepath.Join(t.TempDir(), "src")
+	passGit(t, t.TempDir(), "init", "-q", "--bare", src)
+	cmd := exec.Command("git", "fast-import", "--quiet")
+	cmd.Dir = src
+	cmd.Stdin = strings.NewReader("commit refs/heads/main\ncommitter t <t@example.com> 0 +0000\ndata 3\none\nM 100644 inline " + file + "\ndata 2\nhi\n")
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("fast-import: %v\n%s", err, out)
+	}
+	return src, strings.TrimSpace(passGitOut(t, src, "rev-parse", "refs/heads/main"))
+}
+
 // deepFetch fetches a pull request's head that has a file deep in folders into
 // checkoutDir, as a pass does.
 func deepFetch(t *testing.T, checkoutDir string) {
@@ -232,16 +247,7 @@ func deepFetch(t *testing.T, checkoutDir string) {
 	if runtime.GOOS != "linux" {
 		t.Skip("the length of a path is Linux's")
 	}
-	src := filepath.Join(t.TempDir(), "src")
-	passGit(t, t.TempDir(), "init", "-q", "--bare", src)
-	file := strings.Repeat(strings.Repeat("d", 200)+"/", 20) + strings.Repeat("e", 60) + "/f"
-	cmd := exec.Command("git", "fast-import", "--quiet")
-	cmd.Dir = src
-	cmd.Stdin = strings.NewReader("commit refs/heads/main\ncommitter t <t@example.com> 0 +0000\ndata 3\none\nM 100644 inline " + file + "\ndata 2\nhi\n")
-	if out, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("fast-import: %v\n%s", err, out)
-	}
-	head := strings.TrimSpace(passGitOut(t, src, "rev-parse", "refs/heads/main"))
+	src, head := headWithFile(t, strings.Repeat(strings.Repeat("d", 200)+"/", 20)+strings.Repeat("e", 60)+"/f")
 	if err := watch.FetchPRHead(context.Background(), src, head, checkoutDir, ""); err != nil {
 		t.Fatal(err)
 	}
@@ -412,17 +418,156 @@ func TestRunWatchOnce_ContinuesAReviewOnceItsFilesCanBeChecked(t *testing.T) {
 	}
 	check("a pass whose fetch fails", 3, 0, watchCharOldSHA)
 
-	fetch = func() error {
-		if err := os.RemoveAll(clone); err != nil {
-			t.Fatal(err)
-		}
-		fakePRClone(t, clone)
-		return nil
-	}
+	src, head := headWithFile(t, "change.go")
+	p.setHead(head)
+	fetch = func() error { return watch.FetchPRHead(context.Background(), src, head, clone, "") }
 	if out, err := p.pass(t); err != nil || !strings.Contains(out, "niwa watch: continued review for acme/widget#7") {
 		t.Errorf("a pass at a head that can be checked: %v\n%s", err, out)
 	}
-	check("a pass at a head that can be checked", 4, 1, watchPassHeadB)
+	check("a pass at a head that can be checked", 4, 1, head)
+}
+
+// A staged review whose new head can't be fetched, or whose old files can't be
+// removed, isn't woken, and neither its handled nor its dispatched head moves.
+// The next review still gets its turn, and the pass ends as failed. Once the
+// cause is gone, a later pass continues the review.
+func TestRunWatchOnce_GoesOnPastAReviewItCantRefresh(t *testing.T) {
+	for name, c := range map[string]struct {
+		locked string // the folder that can't be deleted, in the instance
+		mode   os.FileMode
+		want   string
+		// replaced says that the clone is already at the new head.
+		replaced bool
+	}{
+		"a failed fetch":                        {want: "fetching PR head: fetch: git fetch "},
+		"a read-only folder in the clone":       {locked: watch.DefaultCloneRelDir, mode: 0o500, want: "fetching PR head: fetch: clearing checkout dir: "},
+		"a closed folder in the clone":          {locked: watch.DefaultCloneRelDir, mode: 0, want: "fetching PR head: fetch: clearing checkout dir: "},
+		"a read-only folder in the old context": {locked: watch.DefaultContextRelDir, mode: 0o500, want: "write PR context: removing the old pr-context: ", replaced: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if c.locked != "" && os.Geteuid() == 0 {
+				t.Skip("root deletes a locked folder")
+			}
+			p, second := twoReviewPasses(t)
+			second.Store(true)
+			clone := filepath.Join(p.inst, watch.DefaultCloneRelDir)
+			if err := os.RemoveAll(clone); err != nil {
+				t.Fatal(err)
+			}
+			fakePRClone(t, clone)
+
+			src, head := headWithFile(t, "new.go")
+			from := src
+			unlock := func() { from = src }
+			if c.locked == "" {
+				from = filepath.Join(t.TempDir(), "gone")
+			} else {
+				dir := filepath.Join(p.inst, c.locked, "locked")
+				writeTestFile(t, filepath.Join(dir, "file"), "x\n")
+				if err := os.Chmod(dir, c.mode); err != nil {
+					t.Fatal(err)
+				}
+				unlock = func() {
+					// The command the error names.
+					if out, err := exec.Command("chmod", "-R", "u+rwX", filepath.Join(p.inst, c.locked)).CombinedOutput(); err != nil {
+						t.Errorf("chmod: %v\n%s", err, out)
+					}
+				}
+				t.Cleanup(func() { _ = os.Chmod(dir, 0o755) })
+			}
+			fetchPRHeadFunc = func(ctx context.Context, _, sha, checkoutDir, _ string) error { // installWatchCharFakes restores the original
+				if checkoutDir != clone {
+					fakePRClone(t, checkoutDir)
+					return nil
+				}
+				return watch.FetchPRHead(ctx, from, sha, checkoutDir, "")
+			}
+			dispatched := p.loadRecord(t).DispatchedSHA
+
+			p.setHead(head)
+			out, err := p.pass(t)
+			if err == nil {
+				t.Fatalf("the pass doesn't fail\n%s", out)
+			}
+			for _, want := range []string{
+				"niwa watch: continuing acme/widget#7: " + c.want,
+				"The review wasn't continued; a later pass tries again",
+			} {
+				if !strings.Contains(err.Error(), want) {
+					t.Errorf("the pass doesn't say %q: %v", want, err)
+				}
+			}
+			if p.provisions != 1 || len(p.fakes.launches) != 1 {
+				t.Errorf("%d instances and %d launches, want the next review staged\n%s", p.provisions, len(p.fakes.launches), out)
+			}
+			if _, wakes := p.counts(t); wakes != 0 {
+				t.Errorf("%d wakes, want none", wakes)
+			}
+			if got := p.handledHead(t); got != watchCharOldSHA {
+				t.Errorf("handled at %q, want the reviewed head", got)
+			}
+			if got := p.loadRecord(t).DispatchedSHA; got != dispatched {
+				t.Errorf("dispatched at %q, want %q", got, dispatched)
+			}
+			if c.replaced {
+				if got := strings.TrimSpace(passGitOut(t, clone, "rev-parse", "HEAD")); got != head {
+					t.Errorf("the clone is at %q, want the new head", got)
+				}
+			}
+
+			unlock()
+			out, err = p.pass(t)
+			if err != nil || !strings.Contains(out, "niwa watch: continued review for acme/widget#7") {
+				t.Errorf("the pass after that: %v\n%s", err, out)
+			}
+			if _, wakes := p.counts(t); wakes != 1 || p.handledHead(t) != head || p.loadRecord(t).DispatchedSHA != head {
+				t.Errorf("%d wakes, handled at %q, dispatched at %q, want the review continued at %q", wakes, p.handledHead(t), p.loadRecord(t).DispatchedSHA, head)
+			}
+			if _, err := os.Stat(filepath.Join(clone, "new.go")); err != nil {
+				t.Errorf("the clone doesn't hold the new files: %v", err)
+			}
+		})
+	}
+}
+
+// The error is one clean line with the advice at its end, and still wraps its
+// cause.
+func TestReviewNotRefreshedError_IsOneLine(t *testing.T) {
+	cause := fmt.Errorf("fetching PR head: unlinkat pr-clone/a\x1b[31mb\u202ec: %w\r\nfatal: second line.\n", os.ErrPermission)
+	err := notRefreshed(context.Background(), cause)
+	want := "fetching PR head: unlinkat pr-clone/a[31mbc: permission denied fatal: second line. The review wasn't continued; a later pass tries again. " +
+		"If something in pr-clone or pr-context can't be deleted, run `chmod -R u+rwX` on that one of the two folders first, not on a path from this message"
+	if err.Error() != want {
+		t.Errorf("got  %q\nwant %q", err, want)
+	}
+	if got := watch.SanitizeErrorLine(err.Error()); got != want {
+		t.Errorf("a scheduled pass keeps only %q", got)
+	}
+	if !errors.Is(err, os.ErrPermission) {
+		t.Error("the error doesn't wrap its cause")
+	}
+}
+
+// A pass cancelled during a staged review's fetch stops there.
+func TestRunWatchOnce_StopsWhenCancelledDuringAFetch(t *testing.T) {
+	p, second := twoReviewPasses(t)
+	second.Store(true)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	fetchPRHeadFunc = func(context.Context, string, string, string, string) error { // installWatchCharFakes restores the original
+		cancel()
+		return errors.New("planted fetch failure")
+	}
+	p.setHead(watchCharHeadSHA)
+	cmd, out, _ := newWatchCharCmd()
+	cmd.SetContext(ctx)
+	err := runWatchOnce(cmd, nil)
+	if err == nil || !strings.Contains(err.Error(), "continuing acme/widget#7: fetching PR head: planted fetch failure") || strings.Contains(err.Error(), "a later pass tries again") {
+		t.Errorf("want the plain fetch error: %v\n%s", err, out)
+	}
+	if _, wakes := p.counts(t); wakes != 0 || p.provisions != 0 {
+		t.Errorf("%d wakes and %d instances, want none", wakes, p.provisions)
+	}
 }
 
 // Files that can't be checked in a staged review's clone let nothing else

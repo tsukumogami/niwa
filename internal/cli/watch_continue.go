@@ -422,6 +422,30 @@ func savedOptionsReason(err error) string {
 	return "the saved options were refused"
 }
 
+// reviewNotRefreshedError is a continuation that stopped because the pull
+// request's new head or context couldn't be put into the instance. It says
+// nothing about the next review, so the pass goes on and fails at its end.
+type reviewNotRefreshedError struct{ err error }
+
+// Error is one line, whatever the cause holds: git's text can have several,
+// and a path any character.
+func (e *reviewNotRefreshedError) Error() string {
+	cause := watch.SanitizeErrorLine(strings.NewReplacer("\r", " ", "\n", " ").Replace(e.err.Error()))
+	return fmt.Sprintf("%s. The review wasn't continued; a later pass tries again. If something in %s or %s can't be deleted, run `chmod -R u+rwX` on that one of the two folders first, not on a path from this message",
+		strings.TrimRight(cause, "."), watch.DefaultCloneRelDir, watch.DefaultContextRelDir)
+}
+
+func (e *reviewNotRefreshedError) Unwrap() error { return e.err }
+
+// notRefreshed is err as a reviewNotRefreshedError, or err itself when the
+// pass was cancelled, which stops it at once.
+func notRefreshed(ctx context.Context, err error) error {
+	if ctx.Err() != nil {
+		return err
+	}
+	return &reviewNotRefreshedError{err}
+}
+
 // preWake runs under the lock, after the stop settled and before the core's
 // final re-read and wake. Its order is fixed: the instance as it stood before
 // anything is written, the head fetch, the gate, the draft's time and digest,
@@ -434,9 +458,10 @@ func (wc *watchContinuation) preWake(ctx context.Context, snap workerSnapshot) (
 	pre := snapshotReviewSettings(wc.inst)
 
 	// The fetch replaces the clone's contents, so it runs only now that no
-	// session process is running in the instance. Its failure is a plain
-	// error: the pass fails, the worker stays stopped with its job entry, and
-	// a later pass continues it.
+	// session process is running in the instance. When it fails, the worker
+	// stays stopped with its job entry, the pass goes on to the next review
+	// and fails at its end (reviewNotRefreshedError), and a later pass
+	// continues this one.
 	cloneURL := wc.head.CloneURL
 	if cloneURL == "" {
 		cloneURL = fmt.Sprintf("https://github.com/%s/%s.git", wc.pr.Owner, wc.pr.Repo)
@@ -448,12 +473,15 @@ func (wc *watchContinuation) preWake(ctx context.Context, snap workerSnapshot) (
 		return err
 	}
 	if err := fetchPRHeadFunc(ctx, cloneURL, wc.head.SHA, filepath.Join(wc.inst, watch.DefaultCloneRelDir), wc.token); err != nil {
-		return fmt.Errorf("fetching PR head: %w", err)
+		return notRefreshed(ctx, fmt.Errorf("fetching PR head: %w", err))
 	}
 	// The refreshed context replaces pr-context/ the same way, without
-	// following anything the session left there; a failure is a plain
-	// error like the head fetch's.
+	// following anything the session left there. An old one that can't be
+	// removed is like a failed fetch; any other failure stops the pass.
 	if err := watch.WritePRContext(wc.inst, wc.prContext); err != nil {
+		if errors.Is(err, watch.ErrOldPRContext) {
+			return notRefreshed(ctx, err)
+		}
 		return err
 	}
 

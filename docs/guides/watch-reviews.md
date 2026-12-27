@@ -417,6 +417,13 @@ niwa watch: continued review for acme/widgets#42 (handle watch_acme_widgets_42)
 niwa watch: open it with niwa watch open watch_acme_widgets_42
 ```
 
+When the new head can't be fetched, or the old `pr-clone/` or `pr-context/`
+can't be removed, the pass doesn't wake the session and goes on to the next
+review. It still ends as failed, and a later pass tries this review again. If
+the message names something that can't be deleted, first run `chmod -R u+rwX` on
+the instance's `pr-clone` or `pr-context` folder, whichever holds it. Don't copy
+the path from the message.
+
 Before the wake, the pass checks that the review instance's settings are
 unchanged since staging, and that the options Claude Code saved with the
 session still set the permission mode and the sandbox every review runs in.
