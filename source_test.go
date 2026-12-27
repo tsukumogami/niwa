@@ -303,11 +303,11 @@ type parts struct {
 var sharedParts = map[string]parts{
 	"internal/authcheck": {
 		names: `
-			addGateOperations addPassOn addRoleFacts Answer Bind Check checkDispatchMarker checkParent DispatchersOf
+			addGateOperations addPassOn addRoleFacts Answer Bind Check checkDispatchMarker checkParent
 			LaunchPermission LoadPolicy LoadPolicyLayers MachineIdentity MachineRoleReads MatchRecordByCwd NewBindReader
 			ReadCopy ReadLineage ReadRecord RecordLaunchPermission resumedDispatch rootSessionFact ScanLineageFor
 			SessionNameRe TakesClaudeModes TakesPermissionMode .CapturePending .CaptureRunning .ChangerShare .ChildShare
-			.DispatchersCap .DispatcherShare .Grant .Held .LaunchPermission .Lineage .NoRecordLevel .Passable .RecordShare
+			.DispatchersCap .DispatchersOf .DispatcherShare .Grant .Held .LaunchPermission .Lineage .NoRecordLevel .Passable .RecordShare
 			.RecordsMatch .ResumedDispatch .RightDispatcherShare .RootRecord .ScanLineage .SessionMapping BindReader.Parent
 			BindReader.Record`,
 		was: map[string]string{

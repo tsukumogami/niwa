@@ -470,7 +470,7 @@ func (s *documentSource) Stage(ctx context.Context, sp watch.SourcePlan) (retErr
 	if err := watch.ApplyDocumentSettings(instancePath, store, places, s.layout.Plugin()); err != nil {
 		return err
 	}
-	if err := watch.CheckSessionRoot(instancePath); err != nil {
+	if err := checkInstanceForSession(ctx, instancePath); err != nil {
 		return err
 	}
 	settingsDigest, err := watch.ReviewSettingsDigest(instancePath)

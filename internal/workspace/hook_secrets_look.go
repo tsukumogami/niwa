@@ -10,9 +10,11 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"sort"
 	"strings"
 	"time"
 
+	"github.com/tsukumogami/niwa/internal/authority"
 	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/mirror"
 	"github.com/tsukumogami/niwa/internal/source"
@@ -24,9 +26,10 @@ import (
 // nor are the files niwa writes into an instance, which GivenIn does. It doesn't
 // go by what niwa makes of a table: a name that stands anywhere outside a comment
 // may have a value there, unless the place is one that only describes or asks for
-// secrets (see givesNothing). So a misspelled table, a table for another workspace and one
-// niwa learns to read later all count, and a name can be kept for a mention
-// that gives it nothing. Nor does it go by --skip-global and --no-overlay:
+// secrets (see givesNothing) or a command rule of the gate (see dropCommandRules).
+// So a misspelled table, a table for another workspace and one niwa learns to
+// read later all count, and a name can be kept for a mention that gives it
+// nothing. Nor does it go by --skip-global and --no-overlay:
 // `niwa create` follows them and leaves them out of the instance it makes, so
 // the next apply there reads those layers for its sessions.
 //
@@ -84,7 +87,7 @@ func lookOnce(req HookSecretsRequest, names []string) (*look, error) {
 		return nil, InLayer(LayerMachine, err)
 	}
 	if _, err := os.Lstat(machine); !errors.Is(err, fs.ErrNotExist) {
-		if _, err := l.toml(machine, "niwa's own config.toml", names); err != nil {
+		if _, err := l.toml(machine, "niwa's own config.toml", false, names); err != nil {
 			return nil, InLayer(LayerMachine, err)
 		}
 		delete(l.files, machine)
@@ -153,19 +156,20 @@ func (l *look) layer(dir, file, label string, names []string) (map[string]any, e
 		return nil, InLayer(label, fmt.Errorf("%s could not be read: %w", label, config.PathLast(err)))
 	}
 	l.dirs[dir] = info
-	tree, err := l.toml(filepath.Join(dir, file), label+"'s "+file, names)
+	tree, err := l.toml(filepath.Join(dir, file), label+"'s "+file, label != LayerPersonal, names)
 	return tree, InLayer(label, err)
 }
 
-// toml reads a config file and notes which names stand in it.
-func (l *look) toml(path, label string, names []string) (map[string]any, error) {
+// toml reads a config file and notes which names stand in it. gated says that
+// the gate reads its rules from this file.
+func (l *look) toml(path, label string, gated bool, names []string) (map[string]any, error) {
 	data, err := tomlread.ReadFile(path)
 	if err != nil {
 		return nil, fmt.Errorf("%s could not be read: %w", label, config.PathLast(err))
 	}
 	l.files[path] = data
-	tree := map[string]any{}
-	if _, err := tomlread.Decode(path, data, &tree); err != nil {
+	tree, err := decodeForLook(path, data, gated)
+	if err != nil {
 		var lerr *tomlread.LimitError
 		if errors.As(err, &lerr) {
 			return nil, fmt.Errorf("%s could not be read: %w", label, lerr)
@@ -174,10 +178,47 @@ func (l *look) toml(path, label string, names []string) (map[string]any, error) 
 	}
 	for _, n := range names {
 		if standsIn(tree, nil, n) {
-			l.note(n, label, tomlLine(string(data), n))
+			l.note(n, label, sourceLine(string(data), gated, n))
 		}
 	}
 	return tree, nil
+}
+
+// decodeForLook decodes a config file. The gate's command rules are left out
+// of one it reads them from.
+func decodeForLook(path string, data []byte, gated bool) (map[string]any, error) {
+	tree := map[string]any{}
+	if _, err := tomlread.Decode(path, data, &tree); err != nil {
+		return nil, err
+	}
+	if gated {
+		dropCommandRules(tree)
+	}
+	return tree, nil
+}
+
+// dropCommandRules takes out of a decoded config the command rules of its [gate]
+// table, which are only matched against commands and give no key a value. What
+// the gate wouldn't take for a rule there stays: a list with an entry that
+// isn't a string or is blank, a key of the authority table with something else
+// than an authority, and a table of another shape.
+func dropCommandRules(tree map[string]any) {
+	gate, _ := tree["gate"].(map[string]any)
+	commands, _ := gate["commands"].(map[string]any)
+	notRule := func(v any) bool {
+		s, ok := v.(string)
+		return !ok || strings.TrimSpace(s) == ""
+	}
+	for _, k := range []string{"deny", "ask", "role_liftable"} {
+		if rules, ok := commands[k].([]any); ok && !slices.ContainsFunc(rules, notRule) {
+			delete(commands, k)
+		}
+	}
+	grants, _ := commands["authority"].(map[string]any)
+	maps.DeleteFunc(grants, func(rule string, v any) bool {
+		a, ok := v.(string)
+		return ok && authority.Authority(a).Known() && !notRule(rule)
+	})
 }
 
 // envFiles reads the listed env files, those apply finds by itself and any
@@ -281,7 +322,8 @@ func standsIn(v any, path []string, name string) bool {
 }
 
 // givesNothing reports whether the entry v at path is one of the few that name
-// a secret and can't give it a value. Everything it doesn't list may.
+// a secret and can't give it a value. Everything it doesn't list may, except the
+// gate's command rules, which dropCommandRules has already taken out.
 func givesNothing(path []string, v any) bool {
 	text, isText := v.(string)
 	n := len(path)
@@ -400,32 +442,34 @@ func namedInEnv(text, name string) bool {
 	return false
 }
 
-// tomlLine is the line to show a person for a name standsIn found: the first
-// that doesn't look like one of givesNothing's, or else the first that has the
-// name. The finding doesn't depend on it.
-func tomlLine(text, name string) int {
-	first, table, inText := 0, "", false
-	for i, line := range strings.Split(text, "\n") {
-		trimmed := strings.TrimSpace(line)
-		quotes := strings.Count(line, `"""`) + strings.Count(line, "'''")
-		was := inText
-		inText = was != (quotes%2 == 1)
-		if !was && strings.HasPrefix(trimmed, "[") {
-			table = strings.Trim(trimmed, "[] ")
+// sourceLine is the line to show a person for a name standsIn found in text:
+// the first that makes the name count. It asks standsIn again, with the name
+// changed on every line after that one. Showing the name on one more line never
+// makes it count less, so a binary search finds the line, and a file that names
+// it often is decoded only a few times. The finding doesn't depend on the line,
+// which is 0 when none can be told for sure, as for a name written with an escape.
+func sourceLine(text string, gated bool, name string) int {
+	lines := strings.SplitAfter(text, "\n")
+	var named []int
+	for i, line := range lines {
+		if hasName(line, name) {
+			named = append(named, i)
 		}
-		if strings.HasPrefix(trimmed, "#") || !hasName(line, name) {
-			continue
-		}
-		first = cmp.Or(first, i+1)
-		key, value, _ := strings.Cut(trimmed, "=")
-		parts := strings.Split(table, ".")
-		if n := len(parts); was || slices.Contains([]string{"secrets", "optional_secrets", "command", "promote"}, strings.TrimSpace(key)) ||
-			(n >= 2 && isDescriptionTable(parts[n-2], parts[n-1]) && describes(strings.Trim(value, " \"'"))) {
-			continue
-		}
-		return i + 1
 	}
-	return first
+	unsure := false
+	first := sort.Search(len(named)+1, func(n int) bool {
+		part := slices.Clone(lines)
+		for _, i := range named[n:] {
+			part[i] = strings.ReplaceAll(part[i], name, name+"_")
+		}
+		tree, err := decodeForLook("", []byte(strings.Join(part, "")), gated)
+		unsure = unsure || err != nil
+		return standsIn(tree, nil, name)
+	})
+	if unsure || first == 0 || first > len(named) {
+		return 0
+	}
+	return named[first-1] + 1
 }
 
 // errNoOverlayCopy says what an overlay is too: a workspace without one meets

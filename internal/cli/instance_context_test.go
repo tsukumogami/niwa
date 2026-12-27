@@ -548,7 +548,7 @@ func TestInstanceContextParity(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := renderAuthorityBlock(root, inst, m.DispatchID, "plan"); got != launch {
+	if got := renderAuthorityBlock(root, inst, m.DispatchID, "plan", nil); got != launch {
 		t.Fatalf("the launch block isn't the renderer's:\n%s\n%s", launch, got)
 	}
 	block := hookBlock(t, hookContext(t, inst, dispatchTestSessionID, "resume"))

@@ -43,7 +43,8 @@ const docPluginRepo = "wf"
 // marketplace's plugins in a workspace of several instances, and returns the
 // copy's path as apply lists it, through the managed copy's current link. It
 // records the repo in the instance's state, since a managed copy is accepted
-// only for one of the instance's repos. skills may be empty.
+// only for one of the instance's repos, and as not cloned, since no clone is
+// made. skills may be empty.
 func placeManagedDocPlugin(t *testing.T, instancePath, name string, skills ...string) string {
 	t.Helper()
 	repoDir := filepath.Join(filepath.Dir(instancePath), workspace.StateDir, "marketplaces", docPluginRepo)
@@ -67,7 +68,7 @@ func placeManagedDocPlugin(t *testing.T, instancePath, name string, skills ...st
 	if state.Repos == nil {
 		state.Repos = map[string]workspace.RepoState{}
 	}
-	state.Repos[docPluginRepo] = workspace.RepoState{Cloned: true}
+	state.Repos[docPluginRepo] = workspace.RepoState{}
 	if err := workspace.SaveState(instancePath, state); err != nil {
 		t.Fatal(err)
 	}
