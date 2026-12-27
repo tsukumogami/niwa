@@ -47,11 +47,19 @@ func (rf *retaskFixture) standOn(t *testing.T, m observe.Marker, req observe.Uns
 	rf.writeStatus(t, m.SessionID, statusAtPrompt, statusFirst, statusAlone)
 	rf.attachSearch(t, false, nil)
 	req.PromptID = rf.promptID(m)
+	if req.Class == observe.ClassQuestionDialog {
+		req.PromptID = rf.questionID(m)
+	}
 	return req
 }
 
-// promptID is the identity a pass gives the prompt m's session stands on now,
-// "" for a question.
+// questionID is the identity a pass gives the question m's session stands on
+// now.
+func (rf *retaskFixture) questionID(m observe.Marker) string {
+	return observe.QuestionID(observe.PromptSources{PID: stubPID, Session: m.SessionID, SessionsDir: statusRecordsDirFor(enginebase.HomeDir())})
+}
+
+// promptID is the identity a pass gives the prompt m's session stands on now.
 func (rf *retaskFixture) promptID(m observe.Marker) string {
 	home := enginebase.HomeDir()
 	return observe.ReadPrompt(observe.PromptSources{
@@ -314,6 +322,9 @@ func TestAQuestionThatChangedSinceThePassIsLeft(t *testing.T) {
 		{"the same question", func(*testing.T, *retaskFixture) {}, ""},
 		{"the same question, with a terminal attached", func(t *testing.T, rf *retaskFixture) { rf.attachSearch(t, true, nil) }, ""},
 		{"another question", func(t *testing.T, rf *retaskFixture) { rf.opens(t, "toolu_q2 AskUserQuestion") }, observe.WhyDialogChanged},
+		{"another question behind the same call", func(t *testing.T, rf *retaskFixture) {
+			rf.writeStatus(t, resumeTestSessionID, statusAtPrompt, statusNext, statusAlone)
+		}, observe.WhyDialogChanged},
 		{"answered, with no call open", func(t *testing.T, rf *retaskFixture) { rf.opens(t) }, observe.WhyDialogChanged},
 		{"a permission prompt now", func(t *testing.T, rf *retaskFixture) {
 			rf.opens(t, "toolu_1 Bash")

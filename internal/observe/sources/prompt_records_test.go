@@ -25,6 +25,8 @@ func TestReadJobLookAgents(t *testing.T) {
 		"a background shell":             {head + `"inFlight":{"tasks":1,"kinds":["local_bash"]},"fan":[{"id":"b1","kind":"shell"}]}`, true, nil},
 		"a shell and a subagent":         {head + `"inFlight":{"tasks":2,"kinds":["local_bash","local_agent"]},"fan":[{"id":"b1","kind":"shell"},` + agent + `]}`, true, []string{"a1"}},
 		"a monitor":                      {head + `"inFlight":{"tasks":1,"kinds":["monitor"]}}`, true, nil},
+		"an armed self-wake":             {head + `"inFlight":{"tasks":1,"kinds":["session_cron"]}}`, true, nil},
+		"a self-wake and a subagent":     {head + `"inFlight":{"tasks":2,"kinds":["session_cron","local_agent"]},"fan":[` + agent + `]}`, true, []string{"a1"}},
 		"work of an unknown kind":        {head + `"inFlight":{"tasks":1,"kinds":["local_other"]}}`, false, nil},
 		"an unknown kind and a subagent": {head + `"inFlight":{"tasks":2,"kinds":["local_agent","local_other"]},"fan":[` + agent + `]}`, false, nil},
 		"an unknown kind in fan":         {head + `"inFlight":{"tasks":0,"kinds":[]},"fan":[{"id":"w1","kind":"other"}]}`, false, nil},

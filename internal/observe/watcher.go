@@ -772,8 +772,8 @@ func (w *Watcher) Pass(ctx context.Context) error {
 		case class == ClassPermissionPrompt:
 			prompt = ReadPrompt(w.promptSources(m, snaps[i].Rows, ids.certain[m.SessionID]))
 			entries[i].leftToPerson = prompt.Refusal == WhySubagentBesideCall
-		case class == ClassQuestionDialog && callIDs[i] == "":
-			prompt.ID = questionID(w.promptSources(m, snaps[i].Rows, ids.certain[m.SessionID]))
+		case class == ClassQuestionDialog:
+			prompt.ID = QuestionID(w.promptSources(m, snaps[i].Rows, ids.certain[m.SessionID]))
 		}
 		if DecidesFromRecordAlone(r) {
 			// Recorded as waiting on a person, but decided like the

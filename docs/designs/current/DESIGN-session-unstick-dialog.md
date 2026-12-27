@@ -440,13 +440,19 @@ belong to one prompt, and hands it to the act. The act compares it in
 of all before the stop note: after the core's second listing and its second look
 for a standing stop. A pending wake skips it, since no stop follows. A question
 that a workspace lets the observer act on goes through the same hook, by the
-listing's word and the open call's id, or by `statusUpdatedAt` when no call is
-open.
+listing's word, the open call's id and `statusUpdatedAt`: one call can bring up
+several questions while it stays open.
 
 A field or record that's missing or unreadable leaves the session, and so does
 work in flight of a kind niwa doesn't know: it may have open calls of its own. So
 a Claude Code version that renames one stops the observer from acting on
 permission prompts, and never makes it act on the wrong one.
+
+The reader of a session's own calls, which an ordinary retask and the wake pass
+share, changed in one case: a transcript that holds only subagents' turns used to
+read as nothing open, and now reads as unknown. The old answer was wrong for any
+caller handed a subagent's file. A session's own transcript has turns of its own,
+so for those callers nothing else changes.
 
 A short time remains between the hook and the stop, because `claude stop` takes no
 condition. The guide says what can happen in it. If Claude Code gets a conditional

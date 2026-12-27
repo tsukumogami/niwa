@@ -104,8 +104,9 @@ func agentsOf(data []byte) JobAgents {
 }
 
 // callFreeKinds are the kind words of work that makes no tool calls of its
-// own: a background shell, in inFlight and in fan, and a monitor.
-var callFreeKinds = map[string]bool{"local_bash": true, "shell": true, "monitor": true}
+// own: a background shell, in inFlight and in fan, a monitor, and an armed
+// self-wake, whose turn is one of the session's own when it comes.
+var callFreeKinds = map[string]bool{"local_bash": true, "shell": true, "monitor": true, "session_cron": true}
 
 // agentKind reports whether a kind word of inFlight ("local_agent") or fan
 // ("agent") is a subagent's.

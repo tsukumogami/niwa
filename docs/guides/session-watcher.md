@@ -1138,7 +1138,7 @@ own state word instead of a word listed here.
 | `open-calls-unreadable` | `cant-tell` | the session is listed at a permission prompt, and which calls are open couldn't be told: its transcript or a subagent's is missing, too large or in a form niwa doesn't know, its job state doesn't say which subagents are at work (`inFlight`, `fan`), or it waits for a subagent niwa finds no open call of. For a question dialog only an act's last look before the stop gives this word, when the transcript couldn't be read |
 | `subagent-beside-call` | `leave` | the session is listed at a permission prompt, and a subagent's call is open beside another subagent's or beside one of the session's own: Claude Code's records don't change when one of two such prompts is answered, so niwa couldn't tell. The session's own call to the tool that starts a subagent isn't counted |
 | `no-open-call` | `leave` | the session is listed at a permission prompt, and neither it nor a subagent has a call open |
-| `status-record-undecided` | `cant-tell` | the session is listed at a permission prompt, and Claude Code's status record for its process is missing, couldn't be read, says something else or has no `statusUpdatedAt` |
+| `status-record-undecided` | `cant-tell` | the session is listed at a permission prompt, and Claude Code's status record for its process is missing, couldn't be read, says something else or has no `statusUpdatedAt`. For a question dialog only an act's last look before the stop gives this word, when that look or the pass before it found no `statusUpdatedAt` |
 | `terminal-attached` | `leave` | a terminal is attached to the session, or niwa can't tell that none is: the status record doesn't say `unwatched: true`, or an act's last look before the stop found a `claude attach` process or couldn't search for one |
 | `attempts-used` | `leave` | the session's attempt count has reached 3; on a stopped or stalled session's line that is the count of bring-backs for the same cause whose wake was sent, or may have been, since a turn last ended normally |
 | `daily-limit` | `leave` | the observer sent the session 6 wakes in the last 24 hours, one sent and not confirmed and an act still in flight each counting as one, whatever its attempt count reset to |
@@ -1588,8 +1588,9 @@ writes the act's decision line:
   says so, it writes no further line for it and doesn't ask the workspace's
   `leave_standing` command about it. The wait belongs to that dialog: another
   dialog in the same session doesn't wait for it, though a new permission
-  prompt waits its own 10 minutes from the pass that first saw it. Three
-  words differ. After
+  prompt waits its own 10 minutes from the pass that first saw it, and a
+  question niwa finds no other call for shares the wait of the question before
+  it. Three words differ. After
   `mode-changed` or `case-changed` the next pass reads the mode and the case
   again and decides from them, with no wait, and the act does count, so the
   hourly limit bounds a session whose case keeps changing. `disarmed` starts
@@ -1686,11 +1687,11 @@ two, as `prompt_id`.
 once more. For a permission prompt it reads all of the above again, checks that
 no `claude attach` process runs for the session, and refuses unless the session
 stands on the very prompt the pass decided on. For a question that a workspace
-lets niwa act on, it checks that the listing still names a question and that the
-same call is open. A question with no open call is known by `statusUpdatedAt`
-instead, and one without that either is left. A dialog that is another one now
-refuses with `dialog-changed`, and nothing is stopped. An owed wake skips this
-look: its session is already stopped, and its dialog is gone.
+lets niwa act on, it checks that the listing still names a question, that the
+same call is open, or none as before, and that `statusUpdatedAt` hasn't moved. A
+question whose status record gives no such time is left. A dialog that is another
+one now refuses with `dialog-changed`, and nothing is stopped. An owed wake skips
+this look: its session is already stopped, and its dialog is gone.
 
 **The time that remains.** Claude Code has no way to stop a session only if it
 still stands on a given prompt. So a short time is left between niwa's last read

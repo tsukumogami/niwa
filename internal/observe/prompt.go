@@ -60,9 +60,9 @@ func SamePrompt(a, b string) bool { return a != "" && a == b }
 // the records as they are now.
 //
 // A permission prompt has to pass ReadPrompt again and be the same prompt. A
-// question a workspace lets niwa act on has to be listed as a question still
-// and stand on the same call, or, when neither look found a call, be the same
-// dialog by questionID.
+// question a workspace lets niwa act on has to be listed as a question still,
+// stand on the same call (or on none, as before) and be the same dialog by
+// QuestionID: a call that stays open can bring up one question after another.
 func StillStands(req UnstickRequest, s PromptSources) DecisionReason {
 	now, known := dialogOf(s.WaitingFor)
 	switch {
@@ -78,20 +78,24 @@ func StillStands(req UnstickRequest, s PromptSources) DecisionReason {
 		return look.Refusal
 	}
 	calls, err := s.Pending.ReadStrict(s.Transcript)
+	id := QuestionID(s)
 	switch {
 	case err != nil:
 		return WhyOpenCallsUnreadable
-	case dialogCall(calls) != req.CallID,
-		req.CallID == "" && !SamePrompt(req.PromptID, questionID(s)):
+	case dialogCall(calls) != req.CallID:
+		return WhyDialogChanged
+	case req.PromptID == "" || id == "":
+		return WhyStatusRecordUndecided
+	case !SamePrompt(req.PromptID, id):
 		return WhyDialogChanged
 	}
 	return ""
 }
 
-// questionID is the identity of a question dialog that has no call to know it
-// by: the time Claude Code last changed the session's status, "" when the
+// QuestionID is the identity of a question dialog, beside the call it stands
+// on: the time Claude Code last changed the session's status, "" when the
 // status record gives none.
-func questionID(s PromptSources) string {
+func QuestionID(s PromptSources) string {
 	// Without a record there is no time, whatever the error.
 	rec, _ := sources.ReadPromptRecord(s.SessionsDir, s.PID, s.Session)
 	return promptID(rec.UpdatedAt, nil)
