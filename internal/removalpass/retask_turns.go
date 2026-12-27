@@ -86,10 +86,12 @@ func apartFromRetasks(ctx context.Context, c sessionlist.Candidate, f removal.Se
 	}
 }
 
-// readSince is how far back a turn can lie and still hold a session at now.
-// Clocks may differ by as much as the rest of the activity read allows for.
+// readSince is how far back a turn can lie and still bear on whether a session
+// is held at now. Clocks may differ by as much as the rest of the activity read
+// allows for, and a turn a claim window older than the oldest that holds can
+// share its window, which makes both ambiguous.
 func readSince(now time.Time) time.Time {
-	return now.Add(-removal.ActivityWindow - activity.FutureSlack)
+	return now.Add(-removal.ActivityWindow - activity.FutureSlack - activity.ClaimWindow)
 }
 
 // retaskReads is what one pass has read back so far and the time it has left
@@ -119,8 +121,8 @@ func newRetaskReads() *retaskReads {
 	return &retaskReads{left: retaskReadLimit, kept: map[string]readBack{}}
 }
 
-// retaskReadsIn is what ctx carries, or, for a caller that judges one unit, a
-// new one.
+// retaskReadsIn is what ctx carries, or a new one: outside a pass each session
+// has a limit of its own.
 func retaskReadsIn(ctx context.Context) *retaskReads {
 	if r, ok := ctx.Value(retaskReadsKey{}).(*retaskReads); ok {
 		return r

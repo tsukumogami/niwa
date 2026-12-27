@@ -93,6 +93,71 @@ func TestRetaskAfterAnOlderWakeWhoseResumeEntryIsGone(t *testing.T) {
 	}
 }
 
+// The ledger keeps the newest 32 of niwa's own entries. A person's retask whose
+// entry is gone for that still holds the instance by its turn, whether or not
+// its resume entry is still there.
+func TestRetaskAfterAPersonsWhoseEntryIsGone(t *testing.T) {
+	for name, hooked := range map[string]bool{"resume entry kept": true, "resume entry gone": false} {
+		t.Run(name, func(t *testing.T) {
+			k := newWoken(t)
+			if err := workspace.RemoveSessionState(k.w.Root, k.w.Stopped.ID); err != nil {
+				t.Fatal(err)
+			}
+			first := k.at.Add(-20 * time.Hour)
+			k.retask(t, first)
+			if hooked {
+				k.hook(t, first.Add(2*time.Second))
+			}
+			for i := range workspace.MaxLedgerEntries - 1 {
+				k.retask(t, first.Add(time.Duration(i+1)*10*time.Minute))
+			}
+			k.retask(t, k.at)
+			k.hook(t, k.at.Add(2*time.Second))
+			st, err := workspace.ReadSessionState(k.w.Root, k.w.Stopped.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if slices.ContainsFunc(st.Ledger, func(e workspace.LedgerEntry) bool { return e.At.Equal(first) }) {
+				t.Fatal("the person's retask is still in the ledger")
+			}
+
+			k.lines = []line{k.lines[0], {first.Add(4 * time.Second), "first follow-up"}, k.lines[1]}
+			k.sent = append([]sentTurn{{At: first, By: map[string]string{"kind": "person", "evidence": "a terminal"}, SHA256: sum("first follow-up")}}, k.sent...)
+			if held := k.holds(t); len(held) == 0 {
+				t.Error("nothing holds the instance")
+			}
+		})
+	}
+}
+
+// A person's turn holds the instance for its whole 72 hours, also when it shares
+// a claim window with an older wake's turn that is past them.
+func TestRetaskAtTheEdgeOfTheWindow(t *testing.T) {
+	for name, c := range map[string]struct {
+		typed time.Duration // the person's turn, before now
+		held  int
+	}{
+		"just inside": {72*time.Hour - 2*time.Second, 1},
+		"well past":   {72*time.Hour + 5*time.Minute, 0},
+	} {
+		t.Run(name, func(t *testing.T) {
+			k := newWoken(t)
+			if err := workspace.RemoveSessionState(k.w.Root, k.w.Stopped.ID); err != nil {
+				t.Fatal(err)
+			}
+			typed := k.now.Add(-c.typed)
+			older := typed.Add(-119 * time.Second)
+			k.retask(t, older)
+			k.retask(t, k.at)
+			k.hook(t, k.at.Add(2*time.Second))
+			k.lines = []line{k.lines[0], {older.Add(time.Second), "first follow-up"}, {typed, "wait for me"}, k.lines[1]}
+			if held := k.holds(t); len(held) != c.held {
+				t.Errorf("held by %+v, want %d", held, c.held)
+			}
+		})
+	}
+}
+
 // Resume entries pair with wakes by time, so an agent's wake with no entry of
 // its own can take the one of a person's wake right after it. The person's turn
 // still holds the instance.

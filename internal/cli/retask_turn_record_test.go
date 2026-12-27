@@ -97,7 +97,7 @@ func (rf *retaskFixture) assertAccountsFor(t *testing.T, turn workspace.RetaskTu
 		t.Fatal(err)
 	}
 	none := activity.Activity{State: activity.StateNone}
-	person, unattributed, ok := sessionlist.ActivityApartFromRetasks(res, now, st, []workspace.RetaskTurn{turn})
+	person, unattributed, ok := sessionlist.ActivityApartFromRetasks(res, now, now.Add(-72*time.Hour), st, []workspace.RetaskTurn{turn})
 	if !ok || person != none || unattributed != none {
 		t.Errorf("apart from the retask's turn: person %+v, unattributed %+v, accounted for %v; want none, none, true", person, unattributed, ok)
 	}

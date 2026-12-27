@@ -1209,9 +1209,10 @@ Three things can get past this. When the retask's own turn never arrives and a
 person sends exactly the same text within the 120 seconds, authority block
 included, that turn reads as the agent's. When a person's typing is merged into
 the agent's turn but the transcript stores only the agent's text, niwa can't see
-the person. And a retask a person types with `!` inside an agent's session is
-recorded as that agent's. Apart from the open question above, nothing in the
-removal check looks at how the session's last turn ended.
+the person. And a retask a person runs from inside an agent's session, with `!`
+or in a shell that has the session's environment, is recorded as that agent's.
+Apart from the open question above, nothing in the removal check looks at how
+the session's last turn ended.
 
 The records sit beside the session's state file, as `<session id>.retask-turns`,
 at most 32 of them, and are removed with it. An older niwa never opens that file
