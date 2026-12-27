@@ -25,6 +25,7 @@ type reviewWalk struct {
 func walkReview(ctx context.Context, instance, clone string) *walker {
 	u := Unit{InstancePath: instance}
 	w := newWalker(ctx, u, Policy{})
+	w.everyStore = true
 	w.review = &reviewWalk{clone: filepath.Join(instance, clone)}
 	w.walk(u, Policy{})
 	w.scanNamed()
@@ -124,15 +125,14 @@ func (w *walker) workTreeInClone(a *adminDir) bool {
 	return err == nil && ok && line != "" && w.inClone(filepath.Dir(resolveFrom(a.Path, line)))
 }
 
-// scanNamed records and scans the git directories in the clone that the walk
-// goes past and a .git file names, as the walk does with one anywhere else.
-// The outermost goes first, so one under another's modules/ is recorded once.
+// scanNamed records and scans every folder a .git file names that the walk
+// doesn't have yet, whatever it looks like: one among the files of the pull
+// request's clone, which the walk goes past, or one that doesn't look like a
+// store. The outermost goes first, so one in another is recorded once.
 func (w *walker) scanNamed() {
 	var dirs []string
 	for _, s := range w.sightings {
-		if w.inClone(s.common) && isGitDir(s.common) {
-			dirs = append(dirs, s.common)
-		}
+		dirs = append(dirs, s.common)
 	}
 	slices.SortStableFunc(dirs, func(a, b string) int { return len(a) - len(b) })
 	for _, dir := range dirs {
@@ -140,7 +140,7 @@ func (w *walker) scanNamed() {
 		if err != nil {
 			continue // matchSightings says that it isn't there
 		}
-		if !slices.ContainsFunc(w.f.repos, func(r foundRepo) bool { return r.gitInfo != nil && os.SameFile(r.gitInfo, info) }) {
+		if !w.recorded(info) {
 			w.addGitDir(dir, "", info, true)
 		}
 	}

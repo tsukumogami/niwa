@@ -1420,20 +1420,22 @@ refused as well, because a token looks the same there; `ssh://git@host/` and
 `git@host:owner/repo` pass. An address in the key itself counts too; outside
 `url.*` and `remote.*` it takes a password there, so
 `credential.https://name@host.useHttpPath` passes. A token anywhere else in an
-address, such as `?private_token=...`, isn't found. The message names the
-repository and the key, never the login. Take the login out of the workspace
+address, such as `?private_token=...`, isn't found. An address whose password
+holds an unescaped `/`, `?` or `#` isn't recognised either. The message names
+the repository and the key, never the login. Take the login out of the workspace
 configuration or setup script it comes from, or the next session's clone has it
 again, and out of the clone if the instance is still there. A configuration git
-takes no setting from counts as one that can't be read: an empty file, say, or
-the repository of a newer git. A pass that is staging a new review stops at the
-first one it refuses for this, since the next one's clone most likely has the
-login too; staged documents still get their turn. A review that is already
-staged isn't continued, and the pass goes on to the next one. The exception, for
-files of the pull request that can't be read, is described below. When a refusal
-stops the pass and the review's instance is kept, the message says that this
-head of the pull request won't be reviewed. Once the cause is put right, its
-next commit will be. If the instance is removed, a later pass tries the same
-head again.
+takes no setting from counts as one that can't be read: an empty file, say, or a
+repository in a format this git doesn't know. So does an incomplete git
+directory that still holds a `config`, such as a submodule's without its `HEAD`.
+A pass that is staging a new review stops at the first one it refuses for this,
+since the next one's clone most likely has the login too; staged documents still
+get their turn. A review that is already staged isn't continued, and the pass
+goes on to the next one. The exception, for files of the pull request that can't
+be read, is described below. When a refusal stops the pass and the review's
+instance is kept, the message says that this head of the pull request won't be
+reviewed. Once the cause is put right, its next commit will be. If the instance
+is removed, a later pass tries the same head again.
 
 The message may name a git command to run in the repository. Run no other git
 command there. What that command prints can show a login, so don't paste it

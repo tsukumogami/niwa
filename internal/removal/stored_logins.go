@@ -62,13 +62,12 @@ func checkStoredLogins(caller, ctx context.Context, instance, reviewClone, home,
 	dirs := filterPATH(pathEnv, root)
 	e := &Env{Root: root, Home: home, PATH: strings.Join(dirs, ":"), Git: lookIn(dirs, "git", root)}
 	if reviewClone == "" {
-		f := walkUnit(ctx, Unit{InstancePath: instance}, Policy{})
-		return e.judgeLogins(caller, ctx, f, 0)
+		return e.judgeLogins(caller, ctx, walkLogins(ctx, root), 0)
 	}
 
 	// The pull request's files come last, so nothing among them keeps the rest
 	// from being judged.
-	w := walkReview(ctx, instance, reviewClone)
+	w := walkReview(ctx, root, reviewClone)
 	if err := e.judgeLogins(caller, ctx, *w.f, 0); err != nil {
 		return err
 	}
