@@ -19,6 +19,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/agentplan"
 	"github.com/tsukumogami/niwa/internal/authcheck"
 	"github.com/tsukumogami/niwa/internal/config"
+	"github.com/tsukumogami/niwa/internal/provision"
 	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/sessionlist"
 	"github.com/tsukumogami/niwa/internal/workspace"
@@ -90,6 +91,7 @@ func installDispatchFakes(t *testing.T, workspaceRoot string) *dispatchFakes {
 	resetDispatchFlags(t)
 
 	prevLook := lookAgentBinary
+	prevLookClaude := provision.LookClaude
 	prevProvision := provisionInstanceFunc
 	prevLaunch := dispatchLaunch
 	prevCapture := dispatchCapture
@@ -98,6 +100,9 @@ func installDispatchFakes(t *testing.T, workspaceRoot string) *dispatchFakes {
 	prevListMCP := dispatchListMCPServers
 
 	lookAgentBinary = func(string) (string, error) { return "/usr/bin/claude", nil }
+	// The plugin prewarm looks the binary up for itself, so a test that makes a
+	// real instance would otherwise run the developer's own.
+	provision.LookClaude = func() (string, error) { return "/usr/bin/claude", nil }
 
 	// A capped Codex dispatch asks codex which servers its configuration
 	// enables. Here its configuration enables none; a test that wants the
@@ -141,6 +146,7 @@ func installDispatchFakes(t *testing.T, workspaceRoot string) *dispatchFakes {
 
 	t.Cleanup(func() {
 		lookAgentBinary = prevLook
+		provision.LookClaude = prevLookClaude
 		provisionInstanceFunc = prevProvision
 		dispatchLaunch = prevLaunch
 		dispatchCapture = prevCapture
@@ -284,6 +290,8 @@ func writeMinimalInstanceState(dir string) error {
 		// Every instance niwa creates records when it was created; the
 		// review-head record a watch stage writes is bound to it.
 		Created: time.Now().UTC(),
+		// A create always lists the clones, none here.
+		Repos: map[string]workspace.RepoState{},
 	})
 }
 
@@ -303,7 +311,7 @@ func writeMinimalInstanceState(dir string) error {
 // directory".
 func lockedFakeProvision(root, name string) (provisionResult, error) {
 	dir := filepath.Join(root, name)
-	release, err := takeInstanceLockWait(dir, "create")
+	release, err := provision.TakeLock(dir, "create")
 	if err != nil {
 		return provisionResult{}, err
 	}
@@ -858,9 +866,9 @@ func TestSanitizeInstanceSlug(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			got := sanitizeInstanceSlug(tc.in)
+			got := provision.Slug(tc.in)
 			if got != tc.want {
-				t.Fatalf("sanitizeInstanceSlug(%q) = %q, want %q", tc.in, got, tc.want)
+				t.Fatalf("provision.Slug(%q) = %q, want %q", tc.in, got, tc.want)
 			}
 			assertSlugShape(t, got)
 		})
@@ -868,7 +876,7 @@ func TestSanitizeInstanceSlug(t *testing.T) {
 }
 
 // TestSanitizeInstanceSlug_CapsLength verifies a very long input is capped to
-// maxDispatchSlugRunes with no trailing underscore exposed by the cut.
+// provision.MaxSlugRunes with no trailing underscore exposed by the cut.
 func TestSanitizeInstanceSlug_CapsLength(t *testing.T) {
 	// A run of words longer than the cap, with a hyphen-producing boundary
 	// positioned so a naive cut would leave a trailing hyphen.
@@ -876,9 +884,9 @@ func TestSanitizeInstanceSlug_CapsLength(t *testing.T) {
 	for i := 0; i < 60; i++ {
 		long += "ab "
 	}
-	got := sanitizeInstanceSlug(long)
-	if len([]rune(got)) > maxDispatchSlugRunes {
-		t.Fatalf("slug length = %d runes, want <= %d (%q)", len([]rune(got)), maxDispatchSlugRunes, got)
+	got := provision.Slug(long)
+	if len([]rune(got)) > provision.MaxSlugRunes {
+		t.Fatalf("slug length = %d runes, want <= %d (%q)", len([]rune(got)), provision.MaxSlugRunes, got)
 	}
 	assertSlugShape(t, got)
 }
@@ -1091,7 +1099,8 @@ func captureLaunchRequest(f *dispatchFakes, got *[]launchRequest) {
 	}
 }
 
-// settingsEnvOf returns the single settings document's env object.
+// settingsEnvOf returns the single settings document's env object, from the
+// command line or from the file a niwa watch launch names there.
 func settingsEnvOf(t *testing.T, passthrough []string) (map[string]string, bool) {
 	t.Helper()
 	for i := 0; i+1 < len(passthrough); i++ {
@@ -1101,7 +1110,7 @@ func settingsEnvOf(t *testing.T, passthrough []string) (map[string]string, bool)
 		var doc struct {
 			Env map[string]string `json:"env"`
 		}
-		if err := json.Unmarshal([]byte(passthrough[i+1]), &doc); err != nil {
+		if err := json.Unmarshal(settingsText(t, passthrough[i+1]), &doc); err != nil {
 			t.Fatalf("settings document is not JSON: %v", err)
 		}
 		return doc.Env, true

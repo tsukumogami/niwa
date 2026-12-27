@@ -677,6 +677,11 @@ unset level inherits the broader one. When nothing is set anywhere, the
 default is a single `.local.env` dotenv target — so a repo that declares
 no `env_output` keeps today's behavior byte-for-byte.
 
+When the personal override's `niwa.toml` is there but can't be read or parsed,
+`niwa apply` stops. Setting up a worktree goes on without the user level and
+prints a warning. For what that means for the worktree's env files, see
+[When your personal config can't be used](worktree.md#when-your-personal-config-cant-be-used).
+
 ### Git invisibility
 
 Whatever name you choose — including git-tracked-by-default names like
@@ -687,6 +692,13 @@ directory niwa cannot confirm is a git repository is refused (fail-closed)
 rather than written unprotected. Target paths are validated: an absolute
 path, a path escaping the repo, or one escaping via a symlinked parent is
 rejected.
+
+niwa only adds to its block in `.git/info/exclude`, which a clone shares with
+its worktrees, and never takes a name out again. So a name niwa once used stays
+ignored there. `git status` doesn't show a file of your own that you later give
+that name, and `niwa worktree destroy` removes it with the worktree without
+asking. To have git show such files again, delete the name's line from
+`.git/info/exclude`; the next `niwa apply` puts back the names it still needs.
 
 ## Source layouts (rank-1, rank-2, rank-3) {#source-layouts}
 

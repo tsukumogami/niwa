@@ -1,6 +1,7 @@
 package config
 
 import (
+	"bytes"
 	"errors"
 	"os"
 	"path/filepath"
@@ -11,7 +12,7 @@ import (
 // without a workspace.toml and .niwa.prev holds one. Discover moves neither,
 // says so, and doesn't walk on to an enclosing workspace.
 func TestDiscover_StopsWhereNiwaHasNoWorkspaceConfigButPrevDoes(t *testing.T) {
-	buf := captureRestoreNotice(t)
+	var buf bytes.Buffer
 	outer := t.TempDir()
 	writeFile(t, filepath.Join(outer, ConfigDir, ConfigFile), "name = outer")
 	root := filepath.Join(outer, "ws")
@@ -26,7 +27,7 @@ func TestDiscover_StopsWhereNiwaHasNoWorkspaceConfigButPrevDoes(t *testing.T) {
 	}
 
 	for _, dir := range []string{root, below, live, instance} {
-		path, configDir, err := Discover(dir)
+		path, configDir, err := DiscoverTo(&buf, dir)
 		if !errors.Is(err, ErrConfigAside) || path != "" || configDir != "" {
 			t.Errorf("Discover(%s) = %q, %q, %v, want ErrConfigAside", dir, path, configDir, err)
 		}
@@ -39,7 +40,7 @@ func TestDiscover_StopsWhereNiwaHasNoWorkspaceConfigButPrevDoes(t *testing.T) {
 		t.Errorf("%s changed: %q, %v", live+PrevSuffix, got, err)
 	}
 	if buf.Len() != 0 {
-		t.Errorf("Discover printed %q", buf)
+		t.Errorf("Discover printed %q", buf.String())
 	}
 }
 

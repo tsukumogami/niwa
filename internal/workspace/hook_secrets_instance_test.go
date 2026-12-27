@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/tsukumogami/niwa/internal/envformat"
+	"github.com/tsukumogami/niwa/internal/hostdir"
 )
 
 func TestGivesValue(t *testing.T) {
@@ -128,6 +129,35 @@ func TestGivenInFindsTheInstance(t *testing.T) {
 	}
 	if given, err := h.GivenIn(root, inst); err != nil || len(given) > 0 {
 		t.Errorf("half-removed: %v, %v", given, err)
+	}
+}
+
+// A session niwa watch staged is given its model credential in a file outside
+// the instance, which counts as the instance's own files do. A name the file
+// only denies isn't given.
+func TestGivenInLooksInTheWatchSettings(t *testing.T) {
+	home, root := t.TempDir(), t.TempDir()
+	t.Setenv("HOME", home)
+	inst := filepath.Join(root, "ws")
+	if err := SaveState(inst, &InstanceState{InstanceName: "ws"}); err != nil {
+		t.Fatal(err)
+	}
+	h := &HookSecrets{Absent: []string{"OPT_KEY"}}
+	for text, want := range map[string]bool{
+		`{"env":{"OPT_KEY":"x"}}`: true,
+		`{"env":{"A":"1"},"sandbox":{"credentials":{"envVars":[{"mode":"deny","name":"OPT_KEY"}]}}}`: false,
+	} {
+		path := hostdir.WatchSettingsPath(home, root, "ws")
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		given, err := h.GivenIn(root, filepath.Join(inst, "app"))
+		if err != nil || slices.Contains(given, "OPT_KEY") != want {
+			t.Errorf("%s: %v, %v, want given %v", text, given, err, want)
+		}
 	}
 }
 

@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/tsukumogami/niwa/internal/cli/sessionattach"
+	"github.com/tsukumogami/niwa/internal/launchplan"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -208,7 +209,7 @@ func TestReviewFollowupNamesBothModels(t *testing.T) {
 	for _, jsonOut := range []bool{true, false} {
 		t.Run(map[bool]string{true: "json", false: "plain"}[jsonOut], func(t *testing.T) {
 			f := newFollowupFixture(t, false, func(f *watchContinueFixture, s *watchContinueSetup) {
-				launch := watchReviewLaunch(f.inst, watchContinueHandle, "p", "", false, watchLaunchEnv(f.root, watchContinueReapKey))
+				launch := testReviewLaunch(f.inst, watchContinueHandle, "p", "", false, testPlaces(f.inst, false), watchLaunchEnv(f.root, watchContinueReapKey))
 				s.Session.Respawn = withSavedModel(launch.Passthrough, want.StartedOn)
 			})
 			writeTestFile(t, sessionattach.TranscriptPath(f.home, f.inst, watchCharSessionID),
@@ -272,7 +273,7 @@ func TestReadModelDifferenceUnreadable(t *testing.T) {
 		t.Fatal(err)
 	}
 	long := filepath.Join(dir, "long.jsonl")
-	writeTestFile(t, long, tAssistantEnd("claude-"+strings.Repeat("x", maxResumeTokenLen))+"\n")
+	writeTestFile(t, long, tAssistantEnd("claude-"+strings.Repeat("x", launchplan.MaxRecordTokenLen))+"\n")
 	if d := readModelDifference("sonnet", file, families); d == nil {
 		t.Fatal("a readable transcript gives no difference")
 	}

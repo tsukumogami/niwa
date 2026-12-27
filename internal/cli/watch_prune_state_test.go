@@ -29,6 +29,8 @@ func TestPruneStagedRecords_RecordsStateAndOrderInputs(t *testing.T) {
 		{Handle: "legacy004", Owner: "acme", Repo: "api", Number: 4, InstancePath: "/inst/legacy", DispatchedSHA: "eeee555"},
 	}
 	for _, r := range recs {
+		// With a list, no save is the note that an older niwa staged it.
+		r.ReadPlaces = testReadPlaces(r.InstancePath)
 		if err := watch.SaveStagedRecord(root, r); err != nil {
 			t.Fatal(err)
 		}

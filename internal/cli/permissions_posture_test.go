@@ -223,11 +223,11 @@ func TestReviewSettingsOverMaterializedPostures(t *testing.T) {
 			if err != nil {
 				t.Fatalf("Create: %v", err)
 			}
-			if err := watch.ApplyReviewSettings(instance, true); err != nil {
+			if err := watch.ApplyReviewSettings(instance, true, testReadPlaces(instance)); err != nil {
 				t.Fatalf("ApplyReviewSettings: %v", err)
 			}
 			merged := readPostureDoc(t, filepath.Join(instance, ".claude", "settings.json"), "")
-			if err := watch.VerifyReviewSettings(merged, instance, true); err != nil {
+			if err := watch.VerifyReviewSettings(merged, instance, true, testReadPlaces(instance)); err != nil {
 				t.Fatalf("VerifyReviewSettings: %v", err)
 			}
 			if mode, _ := postureDefaultMode(merged); mode != "dontAsk" {

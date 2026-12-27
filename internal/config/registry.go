@@ -101,11 +101,10 @@ type GlobalSettings struct {
 	DispatchModel string `toml:"dispatch_model,omitempty"`
 	// WatchSandbox is the single `niwa watch --once` containment switch. The
 	// dispatched review session always runs under the developer's real HOME,
-	// environment, and Claude daemon; this switch only decides whether the OS
-	// no-egress sandbox is applied. "required" (the default) applies the OS
+	// environment, and Claude daemon. "required" (the default) applies the OS
 	// no-egress sandbox and refuses to dispatch when it cannot be enforced on this
-	// host (bubblewrap+socat on Linux, Seatbelt on macOS); "off" dispatches with no
-	// sandbox (the trusted path). "" resolves to "required". Written by
+	// host (bubblewrap+socat on Linux, Seatbelt on macOS); with "off" no session
+	// is staged, woken or opened. "" resolves to "required". Written by
 	// `niwa config set watch-sandbox` and removed by `niwa config unset
 	// watch-sandbox`.
 	WatchSandbox string `toml:"watch_sandbox,omitempty"`

@@ -158,17 +158,18 @@ type Config struct {
 	FillInTimeout time.Duration
 	// Facts reads a session's facts (its mode, wait record and last person
 	// activity) from the session-facts document as of now, the pass's time,
-	// for a session a pass classes as standing on a dialog and for one it
-	// owes a wake. A stopped or stalled session is read with it only when
-	// BringBackFacts is nil. Package cli supplies it, since those records
-	// aren't the watcher's to read. Nil reads every fact as unreadable, so
-	// every decision made from it is cant-tell.
+	// and adds to the activity what the document doesn't carry: an entry
+	// that may be a person's, and an id the session left (Marker.IDLeftAt).
+	// It is asked for a session a pass classes as standing on a dialog and
+	// for one it owes a wake. A stopped or stalled session is read with it
+	// only when BringBackFacts is nil. Package cli supplies it, since those
+	// records aren't the watcher's to read. Nil reads every fact as
+	// unreadable, so every decision made from it is cant-tell.
 	Facts func(m Marker, now time.Time) SessionFacts
 	// BringBackFacts is Facts for the decision about a stopped or stalled
-	// session. Package cli's differs in one thing: activity that could only
-	// sit before the part of a long transcript it read is none once it can't
-	// be within PersonWindow, where Facts leaves it unreadable. Nil asks
-	// Facts, the stricter read.
+	// session. Package cli's gives the same facts by the same rule as its
+	// Facts; it differs only in that a pass may keep a transcript's scan for
+	// the next one. Nil asks Facts.
 	BringBackFacts func(m Marker, now time.Time) SessionFacts
 	// PromptOwner reads whether a PermissionRequest hook among the plugin
 	// directories m's session was dispatched with owns its dialogs, or that
@@ -955,7 +956,7 @@ func (w *Watcher) followIDs(markers []Marker) followed {
 			w.move(&f, byID, m, ids)
 		case ids.Certain && ids.Recorded != m.Recorded():
 			// Only the id niwa's records use changed.
-			m = m.withRecorded(ids.Recorded)
+			m = m.withRecorded(ids.Recorded).replacing(m, w.cfg.Now())
 			if err := WriteMarker(hostdir.ObserverWatchedDir(w.cfg.Home), m); err != nil {
 				w.reportOnce(err.Error())
 			}
@@ -999,7 +1000,8 @@ func (w *Watcher) changedSince(f *followed, listing runner.Listing) {
 
 // move moves m's session to ids.Running, or leaves it behind. The new marker
 // is written first, naming the old id, so a watcher that ends anywhere after
-// that finds the rest of the move in it.
+// that finds the rest of the move in it. It also says when the session left an
+// id the new marker doesn't name (Marker.IDLeftAt).
 func (w *Watcher) move(f *followed, byID map[string]Marker, m Marker, ids CurrentIDs) {
 	to := ids.Running
 	if !ids.Certain || m.PreviousID != "" || w.actor.holds(m.SessionID) || w.actor.holds(to) {
@@ -1024,7 +1026,10 @@ func (w *Watcher) move(f *followed, byID map[string]Marker, m Marker, ids Curren
 	}
 	next := m
 	next.SessionID, next.PreviousID = to, m.SessionID
-	next = next.withRecorded(ids.Recorded)
+	next = next.withRecorded(ids.Recorded).replacing(m, w.cfg.Now())
+	if taken {
+		next = next.replacing(there, w.cfg.Now())
+	}
 	if err := WriteMarker(dir, next); err != nil {
 		w.reportOnce(err.Error())
 		f.leaveBehind(m, to)
@@ -1188,8 +1193,6 @@ func (w *Watcher) decide(m Marker, class Class, endedFree, question bool, callID
 	if decision == DecisionAct || decision == DecisionWouldAct {
 		if why := w.stopStanding(m, now); why != "" {
 			decision, reason = refusalDecision(why), why
-		} else if m.continued() {
-			decision, reason = DecisionCantTell, OutcomeStateUnknown
 		} else if decision == DecisionAct && refusedLately(st.RefusedAt, now) {
 			// The line of the refusal stands until the dialog is tried again.
 			w.writeState(m, st)

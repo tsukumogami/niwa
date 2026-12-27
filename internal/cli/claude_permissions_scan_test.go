@@ -24,8 +24,8 @@ import (
 // never to loosen it: it reads the posture of an instance it just restored,
 // as dispatch does, and of an instance that was already there only when that
 // posture equals the one the current configuration gives. It also calls
-// derivePermissionMode, so the mode it launches with is never more permissive
-// than a new dispatch would get.
+// launchplan.DerivePermissionMode, so the mode it launches with is never more
+// permissive than a new dispatch would get.
 //
 // niwa retask's checkOptionsAndPolicy reads it the same way and for the same
 // reason, only to refuse: a worker whose recorded mode is looser than the one
@@ -37,7 +37,7 @@ import (
 // mention in a comment is not a violation. A field read anywhere else (`niwa
 // watch`, `niwa list`, the workspace-root state `niwa init` saves,
 // effective-name resolution), a field-level copy from earlier state, or any use
-// of derivePermissionMode outside runDispatch and runResume fails it. It matches syntax only: a
+// of launchplan.DerivePermissionMode outside runDispatch and runResume fails it. It matches syntax only: a
 // whole-struct copy of loaded state, or a load-modify-save round trip, carries
 // the field forward without naming it and is not caught here.
 func TestClaudePermissionsHasOneReader(t *testing.T) {
@@ -75,7 +75,7 @@ func TestClaudePermissionsHasOneReader(t *testing.T) {
 						reads = append(reads, site{rel, fn, types.ExprString(x)})
 					}
 				case *ast.Ident:
-					if x.Name == "derivePermissionMode" {
+					if x.Name == "DerivePermissionMode" {
 						derives = append(derives, site{rel, fn, x.Name})
 					}
 				case *ast.KeyValueExpr:
@@ -131,14 +131,17 @@ func TestClaudePermissionsHasOneReader(t *testing.T) {
 	// recorded posture or by calling the derivation on something it read
 	// elsewhere and appending the result after a watch launch helper returns.
 	for _, d := range derives {
-		inDispatch := d.file == "cli/dispatch.go" && (d.fn == "runDispatch" || d.fn == "derivePermissionMode")
+		if d.file == "launchplan/permission.go" && d.fn == "DerivePermissionMode" {
+			continue // its own declaration
+		}
+		inDispatch := d.file == "cli/dispatch.go" && d.fn == "runDispatch"
 		inResume := d.file == "cli/resume.go" && d.fn == "runResume"
 		if d.file == "cli/retask.go" && d.fn == "checkOptionsAndPolicy" {
 			// retask derives the current mode only to refuse a looser one.
 			continue
 		}
 		if !inDispatch && !inResume {
-			t.Errorf("derivePermissionMode may only be called from runDispatch and runResume; found it in %s (%s)", d.file, d.fn)
+			t.Errorf("DerivePermissionMode may only be called from runDispatch and runResume; found it in %s (%s)", d.file, d.fn)
 		}
 	}
 

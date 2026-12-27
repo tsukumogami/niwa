@@ -53,24 +53,24 @@ func TestApplyReviewSettings_MCPResourceDenyEveryMode(t *testing.T) {
 	for _, mode := range reviewModes {
 		t.Run(mode.name, func(t *testing.T) {
 			inst := t.TempDir()
-			if err := ApplyReviewSettings(inst, mode.sandbox); err != nil {
+			if err := ApplyReviewSettings(inst, mode.sandbox, testReadPlaces(inst)); err != nil {
 				t.Fatalf("ApplyReviewSettings: %v", err)
 			}
 			got := readSettings(t, inst)
 			if n := countPreToolUseHook(got, mcpResourceDenyMatcher, mcpDenyCommand()); n != 1 {
 				t.Errorf("MCP resource deny must be present exactly once, got %d", n)
 			}
-			if err := VerifyReviewSettings(got, inst, mode.sandbox); err != nil {
+			if err := VerifyReviewSettings(got, inst, mode.sandbox, testReadPlaces(inst)); err != nil {
 				t.Fatalf("applied settings must verify: %v", err)
 			}
-			err := VerifyReviewSettings(fullReviewDoc(t, inst, mode.sandbox, "MCP resource deny"), inst, mode.sandbox)
+			err := VerifyReviewSettings(fullReviewDoc(t, inst, mode.sandbox, "MCP resource deny"), inst, mode.sandbox, testReadPlaces(inst))
 			if want := `MCP resource deny PreToolUse hook (matcher "ListMcpResourcesTool|ReadMcpResourceTool") missing`; err == nil || !strings.Contains(err.Error(), want) {
 				t.Errorf("settings without the MCP resource deny: error = %v, want one containing %q", err, want)
 			}
 
 			staged := t.TempDir()
 			writeSettingsDoc(t, staged, fullReviewDoc(t, staged, mode.sandbox, "MCP resource deny"))
-			if err := ApplyReviewSettings(staged, mode.sandbox); err != nil {
+			if err := ApplyReviewSettings(staged, mode.sandbox, testReadPlaces(staged)); err != nil {
 				t.Fatalf("re-apply on settings staged before the hook: %v", err)
 			}
 			if n := countPreToolUseHook(readSettings(t, staged), mcpResourceDenyMatcher, mcpDenyCommand()); n != 1 {
@@ -88,11 +88,11 @@ func TestMCPResourceDeny_ImpostorCannotStandIn(t *testing.T) {
 		t.Run(mode.name, func(t *testing.T) {
 			inst := t.TempDir()
 			doc := fullReviewDoc(t, inst, mode.sandbox, "MCP resource deny", commandHook(mcpResourceDenyMatcher, "exit 0"))
-			if err := VerifyReviewSettings(doc, inst, mode.sandbox); err == nil || !strings.Contains(err.Error(), "MCP resource deny") {
+			if err := VerifyReviewSettings(doc, inst, mode.sandbox, testReadPlaces(inst)); err == nil || !strings.Contains(err.Error(), "MCP resource deny") {
 				t.Fatalf("an exit 0 entry on the resource matcher must fail verification naming the MCP resource deny, got %v", err)
 			}
 			writeSettingsDoc(t, inst, doc)
-			if err := ApplyReviewSettings(inst, mode.sandbox); err != nil {
+			if err := ApplyReviewSettings(inst, mode.sandbox, testReadPlaces(inst)); err != nil {
 				t.Fatalf("ApplyReviewSettings with an impostor present: %v", err)
 			}
 			got := readSettings(t, inst)
@@ -102,7 +102,7 @@ func TestMCPResourceDeny_ImpostorCannotStandIn(t *testing.T) {
 			if n := countPreToolUseHook(got, mcpResourceDenyMatcher, mcpDenyCommand()); n != 1 {
 				t.Errorf("niwa's MCP resource deny must be added once beside the impostor, got %d", n)
 			}
-			if err := VerifyReviewSettings(got, inst, mode.sandbox); err != nil {
+			if err := VerifyReviewSettings(got, inst, mode.sandbox, testReadPlaces(inst)); err != nil {
 				t.Errorf("settings must verify once niwa's hook is beside the impostor: %v", err)
 			}
 		})
@@ -121,7 +121,7 @@ func TestMCPResourceDenyHook_CommandRefuses(t *testing.T) {
 	for _, mode := range reviewModes {
 		t.Run(mode.name, func(t *testing.T) {
 			inst := t.TempDir()
-			if err := ApplyReviewSettings(inst, mode.sandbox); err != nil {
+			if err := ApplyReviewSettings(inst, mode.sandbox, testReadPlaces(inst)); err != nil {
 				t.Fatalf("ApplyReviewSettings: %v", err)
 			}
 			cmd := preToolUseCommand(t, readSettings(t, inst), mcpResourceDenyMatcher)

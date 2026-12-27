@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"strings"
 )
 
@@ -21,13 +22,14 @@ const launchOptionsDigestPrefix = "sha256:"
 //
 // The canonical form reads each option as a name and a value, "--x v" and
 // "--x=v" alike, with the value-taking rules CheckReviewSavedOptions uses:
-// --settings, --permission-mode, --name and --model take one, --strict-mcp-config takes none,
+// --settings, --permission-mode, --setting-sources, --name and --model take one, --strict-mcp-config takes none,
 // and any other name takes the value it was joined to with "=", if any. A
-// --settings value is re-encoded as canonical JSON (decoded, then encoded
-// with sorted keys), so a document Claude Code writes back with its keys in
-// another order reads the same. Each option becomes one record, its name
-// alone or "name=value", and the records are joined with NUL in the saved
-// order.
+// --settings value that is an absolute path is taken as it is, since
+// CheckReviewSavedOptions holds the file itself to the hash in the staged
+// record. Any other is re-encoded as canonical JSON (decoded, then encoded
+// with sorted keys), so a document written back with its keys in another
+// order reads the same. Each option becomes one record, its name alone or
+// "name=value", and the records are joined with NUL in the saved order.
 //
 // --model and --name are left out, as savedOptionsDrift leaves them out of
 // a dispatched worker's comparison: Claude Code writes the model a session
@@ -36,9 +38,9 @@ const launchOptionsDigestPrefix = "sha256:"
 // option counts.
 //
 // An element that isn't a well-formed option name, a value-taking option
-// with no value, a value holding a NUL byte, or a --settings value that isn't
-// JSON is an error, which never quotes a value: the --settings document
-// carries environment values.
+// with no value, a value holding a NUL byte, or a --settings value that is
+// neither an absolute path nor JSON is an error, which never quotes a value:
+// a --settings document carries environment values.
 func LaunchOptionsDigest(opts []string) (string, error) {
 	var records []string
 	for i := 0; i < len(opts); i++ {
@@ -46,7 +48,7 @@ func LaunchOptionsDigest(opts []string) (string, error) {
 		if !savedOptionNamePattern.MatchString(name) {
 			return "", fmt.Errorf("saved option %d isn't a well-formed option name", i+1)
 		}
-		takesValue := name == "--settings" || name == permissionModeFlag || harmlessSavedOptions[name]
+		takesValue := name == "--settings" || sessionOptions[name] != "" || harmlessSavedOptions[name]
 		if name == "--strict-mcp-config" {
 			takesValue = false
 		}
@@ -63,7 +65,7 @@ func LaunchOptionsDigest(opts []string) (string, error) {
 		if harmlessSavedOptions[name] {
 			continue
 		}
-		if name == "--settings" {
+		if name == "--settings" && !filepath.IsAbs(value) {
 			canon, err := canonicalJSON(value)
 			if err != nil {
 				return "", fmt.Errorf("saved option %s: %w", name, err)

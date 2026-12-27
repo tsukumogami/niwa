@@ -15,8 +15,8 @@ import (
 // out here, not read from sessionTools, so a change to the list has to change
 // this test and the guide's table with it.
 var wantReviewTools = []string{
-	"Bash", "Edit", "Glob", "Grep", "Read", "TaskCreate", "TaskGet",
-	"TaskList", "TaskStop", "TaskUpdate", "TodoWrite", "ToolSearch", "Write",
+	"Bash", "TaskCreate", "TaskGet", "TaskList", "TaskStop", "TaskUpdate",
+	"TodoWrite", "ToolSearch",
 }
 
 func toolPayload(t *testing.T, name string) string {
@@ -29,33 +29,50 @@ func toolPayload(t *testing.T, name string) string {
 }
 
 func TestSessionTools(t *testing.T) {
-	if got := SessionTools(false); !slices.Equal(got, wantReviewTools) {
+	if got := SessionTools(false, true); !slices.Equal(got, wantReviewTools) {
 		t.Errorf("a review's tools = %v, want %v", got, wantReviewTools)
 	}
 	want := append(slices.Clone(wantReviewTools), "Skill")
 	slices.Sort(want)
-	if got := SessionTools(true); !slices.Equal(got, want) {
+	if got := SessionTools(true, true); !slices.Equal(got, want) {
 		t.Errorf("a document session's tools = %v, want %v", got, want)
+	}
+}
+
+// Without the sandbox nothing limits what a command reads, so Bash is off.
+func TestNoBashWithoutTheSandbox(t *testing.T) {
+	want := slices.DeleteFunc(slices.Clone(wantReviewTools), func(n string) bool { return n == "Bash" })
+	if got := SessionTools(false, false); !slices.Equal(got, want) {
+		t.Errorf("tools = %v, want %v", got, want)
+	}
+	var stderr bytes.Buffer
+	if got := GuardToolsDecision(strings.NewReader(toolPayload(t, "Bash")), &stderr, false, false); got != 2 {
+		t.Errorf("Bash: exit %d, want 2", got)
+	}
+	if cmd := toolListCommand(false, false); !strings.Contains(cmd, " --no-bash;") {
+		t.Errorf("the hook command %q doesn't take Bash off the list", cmd)
 	}
 }
 
 func TestGuardToolsAllowsOnlyTheList(t *testing.T) {
 	for _, name := range wantReviewTools {
 		var stderr bytes.Buffer
-		if got := GuardToolsDecision(strings.NewReader(toolPayload(t, name)), &stderr, false); got != 0 {
+		if got := GuardToolsDecision(strings.NewReader(toolPayload(t, name)), &stderr, false, true); got != 0 {
 			t.Errorf("%s: exit %d, want 0 (%s)", name, got, stderr.String())
 		}
 	}
 	// A tool a search turned up, or a server's, is a name like any other.
 	refused := []string{
-		"Agent", "Task", "Skill", "Monitor", "Artifact", "MultiEdit", "NotebookEdit", "LSP",
+		"Agent", "Task", "Skill", "Monitor", "Artifact", "LSP",
+		// The file tools and the ones that reach the network or a person.
+		"Read", "Glob", "Grep", "Write", "Edit", "MultiEdit", "NotebookEdit",
 		"WebFetch", "WebSearch", "CronCreate", "SendMessage", "EnterWorktree", "AskUserQuestion",
 		"mcp__github__create_issue", "ListMcpResourcesTool", "ToolAddedNextYear",
 		"bash", "BASH", "Bash ", " Bash", "BashOutput", "Read|Bash",
 	}
 	for _, name := range refused {
 		var stderr bytes.Buffer
-		if got := GuardToolsDecision(strings.NewReader(toolPayload(t, name)), &stderr, false); got != 2 {
+		if got := GuardToolsDecision(strings.NewReader(toolPayload(t, name)), &stderr, false, true); got != 2 {
 			t.Errorf("%q: exit %d, want 2", name, got)
 		}
 		if !strings.Contains(stderr.String(), name) || !strings.Contains(stderr.String(), "isn't on the list") {
@@ -79,7 +96,7 @@ func TestGuardToolsRefusesInputItCannotRead(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			var stderr bytes.Buffer
-			if got := GuardToolsDecision(strings.NewReader(in), &stderr, false); got != 2 {
+			if got := GuardToolsDecision(strings.NewReader(in), &stderr, false, true); got != 2 {
 				t.Errorf("exit %d, want 2", got)
 			}
 			if stderr.Len() == 0 {
@@ -89,16 +106,57 @@ func TestGuardToolsRefusesInputItCannotRead(t *testing.T) {
 	}
 }
 
+func TestAttachmentsOff(t *testing.T) {
+	for _, on := range []any{"1", "true", "TRUE", "Yes", "on", " 1 "} {
+		if !AttachmentsOff(on) {
+			t.Errorf("%q doesn't turn attachments off", on)
+		}
+	}
+	for _, off := range []any{"", "0", "false", "no", "off", "2", "enabled", nil, true, 1.0} {
+		if AttachmentsOff(off) {
+			t.Errorf("%v (%T) turns attachments off", off, off)
+		}
+	}
+}
+
+// A session whose settings file doesn't turn attachments off, as one staged by
+// an earlier niwa, is refused by the check a wake and an open make.
+func TestCheckSettingsOption_AttachmentsOff(t *testing.T) {
+	inst, store := t.TempDir(), testKotoStore(t)
+	for name, tc := range map[string]struct {
+		env string
+		ok  bool
+	}{
+		"set":     {`{}`, true},
+		"0":       {`{"` + AttachmentsOffEnv + `":"0"}`, false},
+		"false":   {`{"` + AttachmentsOffEnv + `":"false"}`, false},
+		"empty":   {`{"` + AttachmentsOffEnv + `":""}`, false},
+		"no text": {`{"` + AttachmentsOffEnv + `":null}`, false},
+	} {
+		places, review := testDocumentPlaces(inst, store), testReadPlaces(inst)
+		document := []string{"--settings", testLaunchText(inst, tc.env, &store, places)}
+		saved := []string{"--permission-mode", ReviewPermissionMode, "--setting-sources", "user", "--strict-mcp-config", "--settings", testLaunchText(inst, tc.env, nil, review)}
+		for kind, err := range map[string]error{
+			"document": CheckLaunchSettings(putLaunchOption(t, places, document), inst, &store, places),
+			"review":   CheckReviewSavedOptions(putLaunchOption(t, review, saved), inst, true, review),
+		} {
+			if (err == nil) != tc.ok || (err != nil && !strings.Contains(err.Error(), "doesn't turn attachments off")) {
+				t.Errorf("%s, %s: err = %v, want accepted %v", kind, name, err, tc.ok)
+			}
+		}
+	}
+}
+
 // A document session's stage may need an agent, and the reason has to tell
 // the person who reads it what happened and what to do.
 func TestGuardToolsDocumentSession(t *testing.T) {
 	var stderr bytes.Buffer
-	if got := GuardToolsDecision(strings.NewReader(toolPayload(t, "Skill")), &stderr, true); got != 0 {
+	if got := GuardToolsDecision(strings.NewReader(toolPayload(t, "Skill")), &stderr, true, true); got != 0 {
 		t.Errorf("Skill: exit %d, want 0", got)
 	}
 	for _, name := range []string{"Agent", "Task"} {
 		stderr.Reset()
-		if got := GuardToolsDecision(strings.NewReader(toolPayload(t, name)), &stderr, true); got != 2 {
+		if got := GuardToolsDecision(strings.NewReader(toolPayload(t, name)), &stderr, true, true); got != 2 {
 			t.Errorf("%s: exit %d, want 2", name, got)
 		}
 		for _, want := range []string{"agent", "stop", "don't do the agent's part"} {
@@ -113,16 +171,16 @@ func TestGuardToolsDocumentSession(t *testing.T) {
 // and whatever the field holds. The same call from the session itself passes.
 func TestGuardToolsRefusesEveryCallAnAgentMakes(t *testing.T) {
 	for _, document := range []bool{false, true} {
-		for _, name := range SessionTools(document) {
+		for _, name := range SessionTools(document, true) {
 			own := `{"session_id":"s","agent_type":"reviewer","tool_name":"` + name + `","tool_input":{"note":"agent_id"}}`
 			var stderr bytes.Buffer
-			if got := GuardToolsDecision(strings.NewReader(own), &stderr, document); got != 0 {
+			if got := GuardToolsDecision(strings.NewReader(own), &stderr, document, true); got != 0 {
 				t.Errorf("document=%v %s: the session's own call exits %d, want 0 (%s)", document, name, got, stderr.String())
 			}
 			for _, id := range []string{`"agent-abc123"`, `""`, `null`, `0`, `false`, `{}`, `[]`} {
 				stderr.Reset()
 				in := `{"session_id":"s","agent_id":` + id + `,"tool_name":"` + name + `","tool_input":{}}`
-				if got := GuardToolsDecision(strings.NewReader(in), &stderr, document); got != 2 {
+				if got := GuardToolsDecision(strings.NewReader(in), &stderr, document, true); got != 2 {
 					t.Errorf("document=%v %s with agent_id %s: exit %d, want 2", document, name, id, got)
 				}
 				for _, want := range []string{"agent", "must not do the agent's part itself", "stops"} {
@@ -140,7 +198,7 @@ func TestGuardToolsRefusesEveryCallAnAgentMakes(t *testing.T) {
 func TestGuardToolsHookIsWiredForEveryTool(t *testing.T) {
 	for _, sandbox := range []bool{true, false} {
 		inst := t.TempDir()
-		if err := ApplyReviewSettings(inst, sandbox); err != nil {
+		if err := ApplyReviewSettings(inst, sandbox, testReadPlaces(inst)); err != nil {
 			t.Fatal(err)
 		}
 		got := readSettings(t, inst)
@@ -154,20 +212,18 @@ func TestGuardToolsHookIsWiredForEveryTool(t *testing.T) {
 	}
 }
 
-// What only a document session's guards are given: the longer tool list, the
-// store the write guard lets it write, and the instance and plugin its skills
-// load from. The settings and their check are built by the same code, so these
+// What only a document session's guards are given: the longer tool list, and
+// the instance and plugin its skills load from. The settings and their check are built by the same code, so these
 // commands are spelled out here.
 func TestDocumentSessionGuardsNameTheirSession(t *testing.T) {
 	inst, store := t.TempDir(), testKotoStore(t)
-	if err := ApplyDocumentSettings(inst, store, "flow"); err != nil {
+	if err := ApplyDocumentSettings(inst, store, testDocumentPlaces(inst, store), "flow"); err != nil {
 		t.Fatal(err)
 	}
 	got := readSettings(t, inst)
 	for matcher, want := range map[string]string{
-		"*":                                 " watch guard-tools --document",
-		"Write|Edit|MultiEdit|NotebookEdit": " watch guard-fs --root '" + inst + "' --store '" + store.Live + "' --approve inside",
-		"Skill":                             " watch guard-skill --root '" + inst + "' --plugin 'flow'",
+		"*":     " watch guard-tools --document",
+		"Skill": " watch guard-skill --root '" + inst + "' --plugin 'flow'",
 	} {
 		if cmd := preToolUseCommand(t, got, matcher); !strings.HasSuffix(cmd, want+failClosedWrapper) {
 			t.Errorf("the hook on %s runs %q, want it to end in %q", matcher, cmd, want)
@@ -213,6 +269,32 @@ func TestGuardSkillApprovesOnlyThePluginsOwn(t *testing.T) {
 		}
 		if out.Len() != 0 || errOut.Len() == 0 {
 			t.Errorf("%v: stdout %q, stderr %q; want only a reason", name, out.String(), errOut.String())
+		}
+	}
+}
+
+// Arguments with an "@" are refused wherever it stands.
+func TestGuardSkillRefusesArgumentsWithAnAt(t *testing.T) {
+	root := t.TempDir()
+	for args, want := range map[string]int{
+		``:                                0,
+		`,"args":null`:                    0,
+		`,"args":""`:                      0,
+		`,"args":"one-topic --draft"`:     0,
+		`,"args":"@/made/up"`:             2,
+		`,"args":"one-topic see @x"`:      2,
+		`,"args":"one\n@x"`:               2,
+		`,"args":"\u0040x"`:               2,
+		`,"args":["@x"]`:                  2,
+		`,"args":{"a":"@x"}`:              2,
+		`,"args":7`:                       2,
+		`,"Args":"@x"`:                    2,
+		`,"args":"one-topic","ARGS":"@x"`: 2,
+	} {
+		var out, errOut bytes.Buffer
+		in := `{"tool_name":"Skill","cwd":"` + root + `","tool_input":{"skill":"flow:next"` + args + `}}`
+		if got := GuardSkillDecision(strings.NewReader(in), &out, &errOut, root, "flow"); got != want || (out.Len() == 0) != (want == 2) {
+			t.Errorf("%s: exit %d, printed %q (%s), want exit %d", args, got, out.String(), errOut.String(), want)
 		}
 	}
 }
@@ -298,7 +380,7 @@ func TestGuideListsTheSessionTools(t *testing.T) {
 		}
 	}
 	slices.Sort(got)
-	if want := SessionTools(true); !slices.Equal(got, want) {
+	if want := SessionTools(true, true); !slices.Equal(got, want) {
 		t.Errorf("the guide's table lists %v, the tool list is %v", got, want)
 	}
 }
@@ -307,26 +389,10 @@ func TestGuideListsTheSessionTools(t *testing.T) {
 // spelling of it is refused, and so is a key only an earlier tool_input has.
 func TestGuardsRefuseAKeyInAnotherCase(t *testing.T) {
 	root := t.TempDir()
-	draft := filepath.Join(root, DefaultDraftRelPath)
-	for _, input := range []string{
-		`"tool_input":{"file_path":"/etc/x","FILE_PATH":"` + draft + `"}`,
-		`"tool_input":{"FILE_PATH":"` + draft + `","file_path":"/etc/x"}`,
-		`"tool_input":{"File_Path":"` + draft + `"}`,
-		`"tool_input":{"file_path":"` + draft + `","Notebook_Path":"/etc/x"}`,
-		`"tool_input":{"file_path":"` + draft + `"},"tool_input":{"content":"x"}`,
-		`"tool_input":{"FILE_PATH":"` + draft + `"},"tool_input":{"content":"x"}`,
-		`"tool_input":{"file_path":"/etc/x"},"Tool_Input":{"file_path":"` + draft + `"}`,
-	} {
-		for _, approve := range []string{ApproveInside, ApproveDraft} {
-			var out, errOut bytes.Buffer
-			in := `{"tool_name":"Write","cwd":"` + root + `",` + input + `}`
-			if got := GuardFSApprove(strings.NewReader(in), &out, &errOut, root, "", approve); got != 2 || out.Len() != 0 {
-				t.Errorf("%s %s: exit %d, printed %q, want a refusal", approve, input, got, out.String())
-			}
-		}
-	}
 	for _, input := range []string{
 		`"tool_input":{"skill":"other:next","SKILL":"flow:next"}`,
+		`"tool_input":{"SKILL":"flow:next","skill":"other:next"}`,
+		`"tool_input":{"skill":"other:next"},"Tool_Input":{"skill":"flow:next"}`,
 		`"tool_input":{"Skill":"flow:next"}`,
 		`"tool_input":{"skill":"flow:next"},"tool_input":{"args":"x"}`,
 	} {
@@ -334,19 +400,6 @@ func TestGuardsRefuseAKeyInAnotherCase(t *testing.T) {
 		in := `{"tool_name":"Skill","cwd":"` + root + `",` + input + `}`
 		if got := GuardSkillDecision(strings.NewReader(in), &out, &errOut, root, "flow"); got != 2 || out.Len() != 0 {
 			t.Errorf("%s: exit %d, printed %q, want a refusal", input, got, out.String())
-		}
-	}
-	store := testKotoStore(t)
-	denied, free := filepath.Join(store.KotoHome, "x"), filepath.Join(root, "x")
-	for _, call := range []string{
-		`"tool_name":"Read","tool_input":{"file_path":"` + denied + `","FILE_PATH":"` + free + `"}`,
-		`"tool_name":"Read","tool_input":{"file_path":"` + denied + `"},"Tool_Input":{"file_path":"` + free + `"}`,
-		`"tool_name":"Grep","tool_input":{"path":"` + denied + `","Path":"` + free + `"}`,
-		`"tool_name":"Glob","tool_input":{"path":"` + root + `","pattern":"` + denied + `","PATTERN":"*"}`,
-	} {
-		in := `{"cwd":"` + root + `",` + call + `}`
-		if got := GuardReadDecision(strings.NewReader(in), io.Discard, store.Live, store.StoresRoot, store.KotoHome); got != 2 {
-			t.Errorf("%s: exit %d, want a refusal", call, got)
 		}
 	}
 	for _, input := range []string{
@@ -369,11 +422,11 @@ func TestVerifyDocumentSettings_RequiresTheSkillGuard(t *testing.T) {
 		"no exit wrapper": func(cmd string) string { return strings.TrimSuffix(cmd, failClosedWrapper) },
 	} {
 		inst, store := t.TempDir(), testKotoStore(t)
-		if err := ApplyDocumentSettings(inst, store, "flow"); err != nil {
+		if err := ApplyDocumentSettings(inst, store, testDocumentPlaces(inst, store), "flow"); err != nil {
 			t.Fatal(err)
 		}
 		doc := readSettings(t, inst)
-		if err := VerifyDocumentSettings(doc, inst, store); err != nil {
+		if err := VerifyDocumentSettings(doc, inst, store, testDocumentPlaces(inst, store)); err != nil {
 			t.Fatalf("the settings as written: %v", err)
 		}
 		hooks := doc["hooks"].(map[string]any)
@@ -394,7 +447,7 @@ func TestVerifyDocumentSettings_RequiresTheSkillGuard(t *testing.T) {
 			kept = append(kept, raw)
 		}
 		hooks["PreToolUse"] = kept
-		if err := VerifyDocumentSettings(doc, inst, store); err == nil || !strings.Contains(err.Error(), "skill-guard") {
+		if err := VerifyDocumentSettings(doc, inst, store, testDocumentPlaces(inst, store)); err == nil || !strings.Contains(err.Error(), "skill-guard") {
 			t.Errorf("%s: err = %v, want one naming skill-guard", name, err)
 		}
 	}
@@ -404,9 +457,8 @@ func TestVerifyDocumentSettings_RequiresTheSkillGuard(t *testing.T) {
 // command turns any exit but 0 into 2.
 func TestGuardCommandsFailClosed(t *testing.T) {
 	for name, cmd := range map[string]string{
-		"filesystem":         fsGuardCommand("/inst", true, "/store"),
-		"tool list":          toolListCommand(false),
-		"document tool list": toolListCommand(true),
+		"tool list":          toolListCommand(false, true),
+		"document tool list": toolListCommand(true, true),
 		"skill":              skillGuardCommand("/inst", "flow"),
 	} {
 		if !strings.HasSuffix(cmd, "then exit 0; else cat >/dev/null 2>&1; exit 2; fi") {

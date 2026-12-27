@@ -52,12 +52,23 @@ const EvidenceCodexThread = CodexThreadEnv + evidenceOwnVariableIsSet
 // counts as not set. Codex's thread variable is read last, so that a codex
 // process above the caller is the one named.
 func Find(root string) Found {
+	return find(sessionOfKey(root))
+}
+
+// FindWithoutKeyLookup is Find for a caller that matches the caller key
+// itself: a key counts as an agent's, and the evidence is EvidenceUnmatchedKey.
+// It reads nothing of the workspace.
+func FindWithoutKeyLookup() Found {
+	return find(func(string) string { return "" })
+}
+
+func find(sessionOf func(key string) string) Found {
 	f := Found{Terminal: Terminal(), Asker: asker()}
 	set := func(name string) (string, bool) {
 		v, _ := lookupEnv(name)
 		return v, v != ""
 	}
-	if a, ok := agentVariable(root, set); ok {
+	if a, ok := agentVariable(sessionOf, set); ok {
 		f.Agent = a
 		return f
 	}
@@ -103,11 +114,11 @@ func WhoseAct(f Found) attribution.Attribution {
 
 // agentVariable is the agent session the caller's own environment marks:
 // the one its caller key identifies, or an unidentified one when the key
-// matches none or only an agent's variable is set. get says whether a
-// variable counts as set.
-func agentVariable(root string, get func(string) (string, bool)) (attribution.Attribution, bool) {
+// matches none or only an agent's variable is set. sessionOf gives a key's
+// session or "", and get says whether a variable counts as set.
+func agentVariable(sessionOf func(key string) string, get func(string) (string, bool)) (attribution.Attribution, bool) {
 	if key, ok := get(config.CallerKeyEnv); ok {
-		if id, _ := KeySession(root, key); id != "" {
+		if id := sessionOf(key); id != "" {
 			return attribution.Attribution{Kind: attribution.Agent, Session: id, Evidence: EvidenceCallerKey}, true
 		}
 		return attribution.Attribution{Kind: attribution.Agent, Evidence: EvidenceUnmatchedKey}, true
@@ -124,6 +135,14 @@ func agentVariable(root string, get func(string) (string, bool)) (attribution.At
 		}
 	}
 	return attribution.Attribution{}, false
+}
+
+// sessionOfKey is KeySession's id for the workspace at root.
+func sessionOfKey(root string) func(key string) string {
+	return func(key string) string {
+		id, _ := KeySession(root, key)
+		return id
+	}
 }
 
 // maxAskerBytes bounds the program's name in a person's evidence.

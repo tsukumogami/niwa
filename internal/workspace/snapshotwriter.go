@@ -674,7 +674,7 @@ func restoreInterruptedSwap(configDir string, reporter *Reporter) error {
 	if reporter != nil {
 		reporter.Warn("%s", config.RestoredSwapNotice(configDir))
 	} else {
-		config.ReportRestoredSwap(configDir)
+		config.ReportRestoredSwap(os.Stderr, configDir)
 	}
 	return nil
 }

@@ -294,6 +294,23 @@ var findInstanceStat = os.Stat
 // of an instance lives under that instance's .niwa/worktrees, so the walk
 // finds the instance from inside one.
 func FindInstance(dir string) (FoundInstance, bool, error) {
+	return findInstance(dir, "")
+}
+
+// FindInstanceUnder is FindInstance for a caller that has loaded
+// workspaceRoot's workspace.toml: that directory counts as a workspace root
+// without another look at the file, so the answer rests on the same reading.
+func FindInstanceUnder(workspaceRoot, dir string) (FoundInstance, bool, error) {
+	known, err := filepath.EvalSymlinks(workspaceRoot)
+	if err != nil {
+		return FoundInstance{}, false, fmt.Errorf("resolving %s: %w", workspaceRoot, err)
+	}
+	return findInstance(dir, known)
+}
+
+// findInstance is FindInstance with known, a resolved path or "", taken as a
+// workspace root.
+func findInstance(dir, known string) (FoundInstance, bool, error) {
 	abs, err := filepath.Abs(dir)
 	if err != nil {
 		return FoundInstance{}, false, fmt.Errorf("resolving %s: %w", dir, err)
@@ -309,7 +326,7 @@ func FindInstance(dir string) (FoundInstance, bool, error) {
 		if parent == d {
 			break
 		}
-		if isEnumeratedInstance(parent, d) {
+		if (parent == known || isWorkspaceRoot(parent)) && isInstanceDir(d) {
 			found, ok = FoundInstance{Instance: d, WorkspaceRoot: parent}, true
 		}
 		d = parent
@@ -317,13 +334,17 @@ func FindInstance(dir string) (FoundInstance, bool, error) {
 	return found, ok, nil
 }
 
-// isEnumeratedInstance reports, with stat calls only, whether dir is one of
-// the instances EnumerateInstances would list for root.
-func isEnumeratedInstance(root, dir string) bool {
+// isWorkspaceRoot reports whether dir holds a workspace config, with a stat
+// call only.
+func isWorkspaceRoot(dir string) bool {
+	info, err := findInstanceStat(filepath.Join(dir, StateDir, WorkspaceConfigFile))
+	return err == nil && info.Mode().IsRegular()
+}
+
+// isInstanceDir reports, with stat calls only, whether dir is one of the
+// instances EnumerateInstances would list for its parent, a workspace root.
+func isInstanceDir(dir string) bool {
 	if !ValidName(filepath.Base(dir)) {
-		return false
-	}
-	if info, err := findInstanceStat(filepath.Join(root, StateDir, WorkspaceConfigFile)); err != nil || !info.Mode().IsRegular() {
 		return false
 	}
 	if info, err := findInstanceStat(dir); err != nil || !info.IsDir() {

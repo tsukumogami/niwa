@@ -14,6 +14,7 @@ import (
 
 	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/instancelock"
+	"github.com/tsukumogami/niwa/internal/provision"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -562,19 +563,10 @@ func TestWorkspaceRetryRefusesASymlinkedGroupDirectory(t *testing.T) {
 func TestWorkspaceRetryRestoresTheInstanceWhenAContentStepFails(t *testing.T) {
 	folder, fixture, absent := madeForRetry(t, "missing")
 	bareCloneFor(t, fixture, absent["missing"])
+	failContentStep(t, absent["missing"])
 	instancePath := filepath.Join(folder, "acme")
 	statePath := filepath.Join(instancePath, workspace.StateDir, workspace.StateFile)
 	if err := os.WriteFile(filepath.Join(instancePath, "notes.md"), []byte("mine\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-
-	// A template whose info is a file makes the clone's .git/info a file,
-	// so recording the git exclude coverage, a content step, fails.
-	templates := canonicalTempDir(t)
-	if err := os.WriteFile(filepath.Join(templates, "info"), []byte("not a directory\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(os.Getenv("GIT_CONFIG_GLOBAL"), []byte("[init]\n\ttemplateDir = "+templates+"\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 
@@ -706,8 +698,8 @@ func TestWorkspaceRetryWaitsForAHeldLockThenRefuses(t *testing.T) {
 	if !strings.Contains(out, "busy") {
 		t.Errorf("the refusal doesn't say the instance is busy:\n%s", out)
 	}
-	if took < instanceLockWait-instanceLockWait/10 {
-		t.Errorf("retry refused after %v, before the %v lock wait ran out", took, instanceLockWait)
+	if took < provision.LockWait-provision.LockWait/10 {
+		t.Errorf("retry refused after %v, before the %v lock wait ran out", took, provision.LockWait)
 	}
 	after, err := os.ReadFile(statePath)
 	if err != nil || !bytes.Equal(before, after) {
