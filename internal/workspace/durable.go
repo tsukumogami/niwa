@@ -110,6 +110,9 @@ type scanConfig struct {
 	// its own releases, read when its scan starts.
 	releasesFor func(dir string) release.Set
 
+	// commits makes the scan list the commits of its findings (WithCommits).
+	commits bool
+
 	// git builds every git call the scan makes, the git version read
 	// included: nothing in the scan starts git any other way. It is the only
 	// field of its kind here.
@@ -252,6 +255,12 @@ func WithCaseTwins(fn CaseTwinFunc) ScanOption {
 // after a git call there has ended. call is its subcommand, status or
 // merge-tree. An error means the call may have run a program.
 type RecheckFunc func(ctx context.Context, dir, call string) error
+
+// WithCommits makes the scan list the commits of each branch and detached
+// HEAD it reports (Loss.Commits).
+func WithCommits() ScanOption {
+	return func(c *scanConfig) { c.commits = true }
+}
 
 // WithRecheck makes the scan run fn after every status and merge-tree it
 // starts, one that failed included, unless it failed because the scan's
@@ -1403,6 +1412,44 @@ func countNotOn(cfg scanConfig, dir, tip string, defaults []*remoteInfo) int {
 	}
 	n, _ := strconv.Atoi(strings.TrimSpace(out))
 	return n
+}
+
+// withCommits is l with the commits of tip that countNotOn counts, when the
+// scan was asked for them. Commits that can't be listed make it a finding
+// that couldn't be checked.
+func withCommits(cfg scanConfig, dir, tip string, remotes []*remoteInfo, l Loss) Loss {
+	if !cfg.commits || l.Kind == LossScanError {
+		return l
+	}
+	// git writes no line for an empty subject, so the format is never empty.
+	args := []string{"rev-list", "--topo-order", "--format=:%s", tip, "--not"}
+	defaults := 0
+	for _, r := range remotes {
+		if r.defaultRef != "" {
+			args = append(args, r.defaultRef)
+			defaults++
+		}
+	}
+	if defaults == 0 {
+		args = append(args, "--remotes")
+	}
+	out, err := gitOutput(cfg, dir, args...)
+	for err == nil && out != "" {
+		head, rest, _ := strings.Cut(out, "\n")
+		id, ok := strings.CutPrefix(head, "commit ")
+		subject, rest, whole := strings.Cut(rest, "\n")
+		subject, isSubject := strings.CutPrefix(subject, ":")
+		if !ok || !whole || !isSubject {
+			err = fmt.Errorf("git wrote a line that does not parse: %q", head)
+			break
+		}
+		l.Commits = append(l.Commits, Commit{ID: id, Subject: subject})
+		out = rest
+	}
+	if err != nil {
+		l.Kind, l.Detail, l.Commits = LossScanError, "its commits couldn't be listed: "+oneLine(err), nil
+	}
+	return l
 }
 
 func countRange(cfg scanConfig, dir, from, to string) int {

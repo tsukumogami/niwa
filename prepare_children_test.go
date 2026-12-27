@@ -267,6 +267,29 @@ func TestPrepareInstanceKeepsItsChildrensOutputApart(t *testing.T) {
 	}
 }
 
+// Where git can't say which file holds a repository's ignore patterns, and
+// nothing niwa writes there can hold a value, the instance is made with a
+// warning that has none of git's words.
+func TestPrepareInstanceWarnsOfAnIgnoreEntryWithoutGitsWords(t *testing.T) {
+	w, opts := prepareHere(t)
+	// The servers and variables that follow can hold a value, and with one of
+	// them the call fails instead.
+	plain, _, _ := strings.Cut(w.workspace(), "[mcp.servers.first]")
+	w.write(t, "work/.niwa/workspace.toml", plain, 0o644)
+	w.write(t, "bin/git", `#!/bin/sh
+case "$*" in *--git-common-dir*) echo planted-output; echo planted-output >&2; exit 7 ;; esac
+exec /usr/bin/git "$@"
+`, 0o755)
+	var inst *niwa.PreparedInstance
+	var err error
+	silent(t, func() { inst, err = niwa.PrepareInstance(t.Context(), opts) })
+	must(t, err)
+	if !slices.ContainsFunc(inst.Warnings, func(w string) bool { return strings.Contains(w, "git can't be told to ignore niwa's files") }) {
+		t.Errorf("no warning says that git shows niwa's files: %q", inst.Warnings)
+	}
+	leavesOut(t, inst, "planted")
+}
+
 // eachError calls f with err and every error it wraps.
 func eachError(err error, f func(error)) {
 	if err == nil {

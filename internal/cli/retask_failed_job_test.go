@@ -378,3 +378,16 @@ func TestObserveWorkerFailedJobState(t *testing.T) {
 		}
 	}
 }
+
+// TestResumeNamesRetaskForAWorkerInATurn: retask takes a live worker once its
+// turn ends, so resume names it for one still in the middle of a turn.
+func TestResumeNamesRetaskForAWorkerInATurn(t *testing.T) {
+	rf := newRetaskFixture(t, func(_ *retaskFixture, s *retaskSetup) {
+		s.Session.Status, s.Session.State, s.Session.Tempo = "busy", "working", "active"
+	})
+	_, _, err := runResumeCmd(t, resumeTestInstance, retaskTestPrompt)
+	if want := "with niwa retask " + resumeTestInstance + " <prompt> once its turn ends"; err == nil || !strings.Contains(err.Error(), want) {
+		t.Errorf("resume: %v; want it to say %q", err, want)
+	}
+	rf.assertNoAction(t)
+}

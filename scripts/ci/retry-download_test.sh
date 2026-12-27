@@ -4,7 +4,15 @@
 # Sources the helper, stubs the command and `sleep`, and checks attempt
 # counts, the pauses, the three message forms, exit status, the happy path's
 # silence, injection, escaping, and that a command argument never reaches the
-# helper's own output. Also runs the executed form for exit status and usage.
+# helper's own output. The stub `sleep` moves a clock, so the default pauses
+# are also held to the outage they are meant to outlast, up to a minute, and
+# to a minute in all, without the test waiting for any of it. Also runs the
+# executed form for exit status and usage.
+#
+# Then holds the tsuku install in .github/actions/ci-download/action.yml to
+# the helper. It can't use it, so it carries a pause of its own, which has to
+# be as long as the helper's last. The pause step is cut out of the action and
+# run.
 #
 # Usage: scripts/ci/retry-download_test.sh   (exit 0 when every case passes)
 
@@ -12,6 +20,7 @@ set -euo pipefail
 
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
 helper="$root/.github/actions/ci-download/retry-download.sh"
+action="$root/.github/actions/ci-download/action.yml"
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 
@@ -27,11 +36,17 @@ pass() {
   echo "PASS: $1"
 }
 
-# The stubs. `sleep` records its argument instead of sleeping. `flaky`
-# fails until its call count reaches SUCCEED_ON (0: never), exiting with
-# FAIL_STATUS, and prints nothing.
+# The stubs. `sleep` records its argument and moves the clock on by it instead
+# of sleeping. `flaky` fails until its call count reaches SUCCEED_ON (0:
+# never), exiting with FAIL_STATUS, and prints nothing. `outage` fails while
+# the clock is short of OUTAGE_SECS, as a download does while its server is
+# down. The counts are in files, since the helper runs in a subshell.
 sleep() {
   echo "$1" >> "$work/sleeps"
+  echo "$(($(cat "$work/clock") + $1))" > "$work/clock"
+}
+outage() {
+  [ "$(cat "$work/clock")" -ge "$OUTAGE_SECS" ]
 }
 flaky() {
   local n
@@ -49,6 +64,7 @@ run_case() {
   SUCCEED_ON=$1
   shift
   echo 0 > "$work/calls"
+  echo 0 > "$work/clock"
   : > "$work/sleeps"
   status=0
   out=$(retry_download "$@") || status=$?
@@ -77,16 +93,16 @@ expect_eq "success-on-1 is silent" "$out" ""
 run_case 2 tool 1.0 flaky
 expect_eq "success-on-2 status" "$status" 0
 expect_eq "success-on-2 calls" "$calls" 2
-expect_eq "success-on-2 pauses" "$sleeps" "5"
-expect_eq "success-on-2 output" "$out" "::warning title=download::tool 1.0: attempt 1 of 3 failed; retrying in 5s"
+expect_eq "success-on-2 pauses" "$sleeps" "10"
+expect_eq "success-on-2 output" "$out" "::warning title=download::tool 1.0: attempt 1 of 3 failed; retrying in 10s"
 
 # Success on the third attempt.
 run_case 3 tool 1.0 flaky
 expect_eq "success-on-3 status" "$status" 0
 expect_eq "success-on-3 calls" "$calls" 3
-expect_eq "success-on-3 pauses" "$sleeps" "5 10"
-expect_eq "success-on-3 output" "$out" "::warning title=download::tool 1.0: attempt 1 of 3 failed; retrying in 5s
-::warning title=download::tool 1.0: attempt 2 of 3 failed; retrying in 10s"
+expect_eq "success-on-3 pauses" "$sleeps" "10 50"
+expect_eq "success-on-3 output" "$out" "::warning title=download::tool 1.0: attempt 1 of 3 failed; retrying in 10s
+::warning title=download::tool 1.0: attempt 2 of 3 failed; retrying in 50s"
 
 # Every attempt fails: three calls, the last status, the error line.
 FAIL_STATUS=7
@@ -94,19 +110,41 @@ run_case 0 tool 1.0 flaky
 unset FAIL_STATUS
 expect_eq "fail-all status is the last attempt's" "$status" 7
 expect_eq "fail-all calls" "$calls" 3
-expect_eq "fail-all pauses" "$sleeps" "5 10"
-expect_eq "fail-all output" "$out" "::warning title=download::tool 1.0: attempt 1 of 3 failed; retrying in 5s
-::warning title=download::tool 1.0: attempt 2 of 3 failed; retrying in 10s
+expect_eq "fail-all pauses" "$sleeps" "10 50"
+expect_eq "fail-all output" "$out" "::warning title=download::tool 1.0: attempt 1 of 3 failed; retrying in 10s
+::warning title=download::tool 1.0: attempt 2 of 3 failed; retrying in 50s
 ::error title=download::downloading tool 1.0 failed after 3 attempts"
+
+last_pause=${sleeps##* }
+
+# CI's requirements allow a minute of waiting for one download, so that one
+# that never recovers still fails soon.
+total=$(cat "$work/clock")
+if [ "$total" -le 60 ]; then
+  pass "the default pauses add up to at most 60 seconds"
+else
+  fail "the default pauses add up to $total seconds, more than 60"
+fi
+
+# The outage the default pauses are for: the last attempt starts a minute after
+# the first failed. The attempts themselves take no time here, which is the
+# hard case: on a runner they only add to the wait.
+OUTAGE_SECS=59
+run_case 0 tool 1.0 outage
+if [ "$status" -eq 0 ]; then
+  pass "a download gets past a short outage of $OUTAGE_SECS seconds"
+else
+  fail "a download gave up during a short outage of $OUTAGE_SECS seconds: $out"
+fi
 
 # Injection: only the exact value `true` skips attempt 1.
 export CI_INJECT_DOWNLOAD_FAILURE=true
 run_case 1 tool 1.0 flaky
 expect_eq "injection status" "$status" 0
 expect_eq "injection skips attempt 1's command" "$calls" 1
-expect_eq "injection pauses" "$sleeps" "5"
+expect_eq "injection pauses" "$sleeps" "10"
 expect_eq "injection output" "$out" "download: injected failure for tool 1.0 on attempt 1 of 3
-::warning title=download::tool 1.0: attempt 1 of 3 failed; retrying in 5s"
+::warning title=download::tool 1.0: attempt 1 of 3 failed; retrying in 10s"
 for value in false TRUE 1 "" " true"; do
   export CI_INJECT_DOWNLOAD_FAILURE="$value"
   run_case 1 tool 1.0 flaky
@@ -155,6 +193,30 @@ for args in "--version v -- true" "--tool t -- true" "--tool t --version v true"
   bash "$helper" $args >/dev/null 2>&1 || status=$?
   expect_eq "executed usage error for [$args]" "$status" 64
 done
+
+# The tsuku install's own pause. The step is found by its name; when it isn't
+# there, nothing is cut out and the counts below fail.
+step="Pause before the second tsuku attempt"
+awk -v name="    - name: $step" '
+  /^    - / { in_step = ($0 == name); in_run = 0 }
+  in_step && $0 == "      run: |" { in_run = 1; next }
+  in_run && $0 != "" && substr($0, 1, 8) != "        " { in_run = 0 }
+  in_run { print substr($0, 9) }
+' "$action" > "$work/pause-step.sh"
+expect_eq "steps named [$step]" "$(grep -cFx -- "    - name: $step" "$action" || true)" 1
+: > "$work/sleeps"
+echo 0 > "$work/clock"
+# shellcheck source=/dev/null
+out=$(. "$work/pause-step.sh")
+tsuku_pause=$(paste -s -d ' ' "$work/sleeps")
+expect_eq "the tsuku pause" "$tsuku_pause" "50"
+expect_eq "the tsuku pause is the helper's last" "$tsuku_pause" "$last_pause"
+case "$out" in
+  "::warning title=download::tsuku "*": attempt 1 of 2 failed; retrying in ${tsuku_pause}s") pass "the tsuku warning names the pause it takes" ;;
+  *) fail "the tsuku warning doesn't name the pause it takes, [$tsuku_pause]: got [$out]" ;;
+esac
+# A second pause, under another name, would escape the checks above.
+expect_eq "pauses in the ci-download action" "$(grep -cE '(^|[^[:alnum:]_-])sleep +[0-9$"]' "$action" || true)" 1
 
 if [ "$failures" -ne 0 ]; then
   echo "retry-download_test: $failures case(s) failed"

@@ -554,6 +554,15 @@ func (r *handRefusal) JSON() []clidoc.Loss {
 // record say the same.
 func (r *handRefusal) waived() []release.Waived {
 	var out []release.Waived
+	for _, it := range r.waivedItems() {
+		out = append(out, it.Waived)
+	}
+	return out
+}
+
+// waivedItems is every item of the refusal, with all it is for.
+func (r *handRefusal) waivedItems() []waivedItem {
+	var out []waivedItem
 	for _, c := range r.verdict.Checks {
 		w := release.Waived{Check: string(c.Name), Evidence: removal.ScrubEvidence(c.Evidence, 400)}
 		for _, p := range c.Paths {
@@ -561,21 +570,31 @@ func (r *handRefusal) waived() []release.Waived {
 				w.Paths = append(w.Paths, v)
 			}
 		}
-		out = append(out, w)
+		out = append(out, checkItem(w, c))
 	}
-	for _, repo := range append(append([]workspace.RepoScan(nil), r.scan.Repos...), r.worktrees...) {
-		var lines []string
-		if repo.Skipped != "" {
-			lines = append(lines, repo.Name+": "+repo.Skipped)
-		}
-		lines = append(lines, workspace.InstanceScan{Repos: []workspace.RepoScan{{Name: repo.Name, Losses: repo.Losses}}}.LossLines()...)
-		for _, line := range lines {
+	add := func(repo workspace.RepoScan) {
+		record := func(line string) release.Waived {
 			w := release.Waived{Check: string(removal.CheckRepository), Evidence: removal.ScrubEvidence(line, 400)}
 			if v, ok := clidoc.Clean(repo.Name); ok {
 				w.Paths = []string{v}
 			}
-			out = append(out, w)
+			return w
 		}
+		if repo.Skipped != "" {
+			line := repo.Name + ": " + repo.Skipped
+			out = append(out, worktreeItem(record(line), repo.Name, line, r.listed[repo.Name]))
+		}
+		for _, l := range repo.Losses {
+			for _, line := range (workspace.InstanceScan{Repos: []workspace.RepoScan{{Name: repo.Name, Losses: []workspace.Loss{l}}}}).LossLines() {
+				out = append(out, lossItem(record(line), repo.Name, l, line))
+			}
+		}
+	}
+	for _, repo := range r.scan.Repos {
+		add(repo)
+	}
+	for _, f := range r.worktrees {
+		add(f)
 	}
 	return out
 }

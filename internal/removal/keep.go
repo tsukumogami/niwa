@@ -468,7 +468,7 @@ func checkNamedFiles(_ context.Context, u Unit, p Policy, s *evalState) []Check 
 	var keeps []Check
 	for _, ev := range order {
 		paths := byEvidence[ev]
-		keeps = append(keeps, Check{Paths: paths, Class: KeepHeld, Evidence: ev + ": " + nameSome(paths)})
+		keeps = append(keeps, Check{Paths: paths, Class: KeepHeld, What: ev, Evidence: ev + ": " + nameSome(paths)})
 	}
 	return append(keeps, discarded...)
 }

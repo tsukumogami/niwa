@@ -44,7 +44,7 @@ func briefFreshness(u Unit, s *evalState, paths []string) []Check {
 	if len(newer) == 0 {
 		return nil
 	}
-	return []Check{{Paths: newer, Class: KeepHeld, Evidence: EvidenceNewerThanBrief + ": " + nameSome(newer)}}
+	return []Check{{Paths: newer, Class: KeepHeld, What: EvidenceNewerThanBrief, Evidence: EvidenceNewerThanBrief + ": " + nameSome(newer)}}
 }
 
 // newerThanBrief reports whether the file at p, resolved against base with

@@ -426,11 +426,11 @@ type parts struct {
 var sharedParts = map[string]parts{
 	"internal/authcheck": {
 		names: `
-			addGateOperations addPassOn addRoleFacts Answer Bind Check checkDispatchMarker checkParent DispatchersOf
+			addGateOperations addPassOn addRoleFacts Answer Bind Check checkDispatchMarker checkParent
 			LaunchPermission LoadPolicy LoadPolicyLayers MachineIdentity MachineRoleReads MatchRecordByCwd NewBindReader
 			ReadCopy ReadLineage ReadRecord RecordLaunchPermission resumedDispatch rootSessionFact ScanLineageFor
 			SessionNameRe TakesClaudeModes TakesPermissionMode .CapturePending .CaptureRunning .ChangerShare .ChildShare
-			.DispatchersCap .DispatcherShare .Grant .Held .LaunchPermission .Lineage .NoRecordLevel .Passable .RecordShare
+			.DispatchersCap .DispatchersOf .DispatcherShare .Grant .Held .LaunchPermission .Lineage .NoRecordLevel .Passable .RecordShare
 			.RecordsMatch .ResumedDispatch .RightDispatcherShare .RootRecord .ScanLineage .SessionMapping BindReader.Parent
 			BindReader.Record`,
 		was: map[string]string{
@@ -466,7 +466,10 @@ var sharedParts = map[string]parts{
 		names: `
 			APIURL Check LoopbackHTTP New`,
 		was: map[string]string{
-			"APIURL": "checkedGitHubAPIURL",
+			"APIURL":       "checkedGitHubAPIURL",
+			"Check":        "checkGitHubAPIURL",
+			"LoopbackHTTP": "releaseAPIURLLoopbackHTTP",
+			"New":          "newGitHubClient",
 		},
 	},
 	"internal/launchplan": {
@@ -484,22 +487,56 @@ var sharedParts = map[string]parts{
 			WakeWatcherOnPath WithinDir DenyList.MarshalJSON EnvObject.Len
 			EnvObject.MarshalJSON EnvObject.Set MCPApprovalList.MarshalJSON Profile.AddTo ProgramModeError.Error RecordFieldError.Error
 			RecordFieldError.Unwrap UnusableError.Error UnusableError.Problem UnusableError.RefusalReason
-			UnusableError.Unwrap`,
+			UnusableError.Unwrap
+			attributeValuePattern checkRecordedDenyList checkRecordedEnvironment checkRecordedSettings
+			hookEntries identityPattern niwaBinaryName recordTokenRe recordedPath sessionStateDirShape
+			wakeWatcherOnShape workerWritableAreas`,
 		was: map[string]string{
-			"ApplyEnv":            "applyLaunchEnv",
-			"AttributeEntries":    "lineageEntries",
-			"CheckRecord":         "validateLaunchRecord",
-			"CheckRecordedCopies": "checkRecordedDeclaredCopies",
-			"CheckRecordedEnv":    "checkResumeEnv",
-			"CheckRecordedHooks":  "checkResumeHooks",
-			"ReadRegularFile":     "readBoundedRegularFile",
-			"RecordProfile":       "resolveRecordProfile",
-			"RecordedEnv":         "resumeRecordedEnv",
-			"RenderSettings":      "renderLaunchSettings",
-			"ResolveModel":        "resolveDispatchModel",
-			"ResolveProfile":      "resolveDispatchProfile",
-			"ResumedHook":         "resumedHookHooks",
-			"ShapeEnv":            "shapeLaunchEnv",
+			"ApplyEnv":                    "applyLaunchEnv",
+			"AttributeEntries":            "lineageEntries",
+			"AttributeNames":              "lineageAttributeNames",
+			"AttributeSlug":               "lineageSlug",
+			"AttributeWorkspace":          "lineageWorkspace",
+			"BasePath":                    "launchBasePath",
+			"CheckPluginCopy":             "checkLaunchPluginCopy",
+			"CheckRecord":                 "validateLaunchRecord",
+			"CheckRecordedCopies":         "checkRecordedDeclaredCopies",
+			"CheckRecordedEnv":            "checkResumeEnv",
+			"CheckRecordedHooks":          "checkResumeHooks",
+			"ComposePath":                 "composeLaunchPath",
+			"DenyList.MarshalJSON":        "profileDenyList.MarshalJSON",
+			"EnvObject.Len":               "launchEnv.Len",
+			"EnvObject.MarshalJSON":       "launchEnv.MarshalJSON",
+			"EnvObject.Set":               "launchEnv.Set",
+			"EnvValues":                   "launchEnvValues",
+			"Profile.AddTo":               "dispatchLaunchProfile.addTo",
+			"ReadRegularFile":             "readBoundedRegularFile",
+			"RecordFieldError.Error":      "launchRecordFieldError.Error",
+			"RecordFieldError.Unwrap":     "launchRecordFieldError.Unwrap",
+			"RecordModelRe":               "resumeModelRe",
+			"RecordProfile":               "resolveRecordProfile",
+			"RecordedEnv":                 "resumeRecordedEnv",
+			"RenderSettings":              "renderLaunchSettings",
+			"ResolveModel":                "resolveDispatchModel",
+			"ResolveProfile":              "resolveDispatchProfile",
+			"ResumedHook":                 "resumedHookHooks",
+			"ShapeEnv":                    "shapeLaunchEnv",
+			"UnusableError.Error":         "errEnvironmentUnusable.Error",
+			"UnusableError.Problem":       "errEnvironmentUnusable.Problem",
+			"UnusableError.RefusalReason": "errEnvironmentUnusable.RefusalReason",
+			"UnusableError.Unwrap":        "errEnvironmentUnusable.Unwrap",
+			"attributeValuePattern":       "lineageValuePattern",
+			"checkRecordedDenyList":       "checkResumeDenyList",
+			"checkRecordedEnvironment":    "checkRecordedLaunchEnvironment",
+			"checkRecordedSettings":       "checkResumeSettings",
+			"hookEntries":                 "preToolUseEntries",
+			"identityPattern":             "dispatchIdentityPattern",
+			"niwaBinaryName":              "resumedHookBinaryName",
+			"recordTokenRe":               "resumeTokenRe",
+			"recordedPath":                "recordedLaunchPath",
+			"sessionStateDirShape":        "recordedSessionStateDirShape",
+			"wakeWatcherOnShape":          "recordedWakeWatcherOnShape",
+			"workerWritableAreas":         "dispatchWorkerWritableAreas",
 		},
 	},
 	"internal/launchreg": {
@@ -518,16 +555,21 @@ var sharedParts = map[string]parts{
 		names: `
 			BusyError ConfigureDeveloperHome ConfigurePluginInstall DeclaredPosture GitHubToken Instance InstancePrefix
 			IsDeclaredSourceConflict LookClaude NameSuffix NewToken PrewarmDeclaredPluginsWith
-			RandReader ReadInstanceSettings RegisteredMarketplaces RunClaudePluginCmd SessionName Slug TakeLock`,
+			RandReader ReadInstanceSettings RegisteredMarketplaces RunClaudePluginCmd SessionName Slug TakeLock
+			newApplier`,
 		was: map[string]string{
+			"BusyError":              "busyInstanceError",
 			"ConfigurePluginInstall": "configurePluginAutoInstall",
 			"GitHubToken":            "resolveGitHubToken",
 			"Instance":               "provisionInstance",
 			"InstancePrefix":         "dispatchInstancePrefix",
+			"NameSuffix":             "dispatchNameSuffix",
 			"NewToken":               "newDispatchToken",
+			"RandReader":             "dispatchRandReader",
 			"SessionName":            "dispatchSessionName",
 			"Slug":                   "sanitizeInstanceSlug",
 			"TakeLock":               "takeInstanceLockWait",
+			"newApplier":             "newProvisionApplier",
 		},
 		left: map[string]string{
 			"LockWait": "how long TakeLock waits, which tests shorten; niwa watch has a wait of its own under the name",
@@ -572,6 +614,7 @@ var sharedParts = map[string]parts{
 			VerdictPassFunc VerdictRequestLimit Verdicts VerdictsDocument VerdictUnitDeadline VetAnswer VetBeforeRemoval
 			VetRemedy WithAnswer WithClaudeCalls WithContinuedRemovalSession WithheldReason WithRemovalSession WithStagedRemains WorkspaceKeptSet
 			WorktreeRemover WriteRemovalRecord WriteRemovalRecordFunc .Act .Ask .askQuestion .Backstop .Candidate .Check
+			.ConfirmsSession
 			.CheckEnded .Declared .DeleteMapping .FinalSayMode .Flush .HeadPR .Keeps .Label .LastMarkedSessionCheck
 			.LastSessionCheck .Load .MarkedSessions .NotReached .Open .PlaceJobDirs .Recheck .RecheckJobDirs .RecordUnit
 			.Remaining .RemoveChecked .RepoForkInfo .RoundTrip .SessionMode .SessionStep .Setup .Stopped .TakeUnit .ToRemove
@@ -589,7 +632,37 @@ var sharedParts = map[string]parts{
 			"NewAnswerGate": "internal/cli's newAnswerGate calls it, with the commands' own warnings and facts",
 		},
 		was: map[string]string{
+			".Label":          "rollbackUnit.name",
 			"VerdictPassFunc": "runPassFunc",
+		},
+	},
+	"internal/shellword": {
+		names: `
+			Quote Token`,
+		was: map[string]string{
+			"Token": "shellToken",
+		},
+	},
+	"internal/worktree": {
+		names: `
+			AttachLockPath AttachStatePath BaselineMatcher BranchProofDeadline CanonicalPath CreateSession
+			DestroySession DestroySessionProving DiscardingGitWorktreeRemover.RemoveWorktree
+			DiscoverClaudeSessionID ErrSessionAttached ErrSessionUnknownRole ErrWorktreeDirty
+			FindRepoInWorkspace FingerprintDiff.Empty FingerprintDiff.First FingerprintIgnoredFiles
+			GoneWorktreeRemover.RemoveWorktree IsPIDAlive IsProcessAlive ListIgnoredFiles
+			ListSessionLifecycleStates LiveAt NewSessionID NewSessionLifecycleState NewUUID PIDStartedAt
+			PIDStartTime PPIDChain ReadAttachState ReadSessionLifecycleState
+			RemoveAttachState ReserveID SessionLifecycleState.EffectiveBranchName
+			ValidateRecordFields ValidClaudeSessionID ValidRecordBranchName ValidSessionID
+			WorktreeFingerprint.Diff WorktreeUnchanged WriteAttachState WriteSessionLifecycleState`,
+		was: map[string]string{
+			"CanonicalPath": "canonicalizeWorktreePath",
+		},
+		left: map[string]string{
+			"FingerprintWorktree":          "the command package's variable of that name holds this one, for a test to replace",
+			"RecordIgnoredBaseline":        "the command package's own prints this one's error as a warning",
+			"RefreshIgnoredBaseline":       "the command package's own prints this one's error as a warning",
+			"StdGitInvoker.CommandContext": "it runs git, which other types there may do under that name",
 		},
 	},
 	"internal/sessionlist": {
