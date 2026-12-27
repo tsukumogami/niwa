@@ -1136,7 +1136,7 @@ own state word instead of a word listed here.
 | `host-limit` | `leave` | the host began 12 acts in the last hour, across every session; an act refused before it stopped or woke anything isn't counted, unless a dialog's act was refused for `mode-changed` or `case-changed` |
 | `person-active` | `leave` | a person was active in the session within the last 30 minutes |
 | `unattributed-active` | `leave` | the session had an unattributed turn within the last 30 minutes: a human-labelled turn niwa can give to neither a person nor a program, or an entry that may be a person's and that niwa can't count, at the latest time it may have been written, so it is left alone as a person's would be |
-| `too-soon` | `leave` | the dialog has stood less than 10 minutes since the pass that first saw it, or, where a workspace `mode` command has `final_say`, since the session last turned auto (the answer's `since`, or niwa's own record's time when niwa's record decides), whichever is later. On a stopped session's line, its process died and this is the first pass in a row that finds it dead: the runner may be about to start it again itself |
+| `too-soon` | `leave` | the dialog has stood less than 10 minutes since the pass that first saw it (a permission prompt that follows another is a dialog of its own, and one niwa can't tell from the last starts the time again), or, where a workspace `mode` command has `final_say`, since the session last turned auto (the answer's `since`, or niwa's own record's time when niwa's record decides), whichever is later. On a stopped session's line, its process died and this is the first pass in a row that finds it dead: the runner may be about to start it again itself |
 | `nobody-there` | `would-act` | nothing above applies: `act` where acting is on, `would-act` where it's off |
 | `outcome-lost` | `cant-tell` | the observer restarted during an act and found the session running again, so the act's outcome is lost; no attempt is counted |
 | `wake-stale` | `cant-tell` | a pending wake was cleared without a wake: the session is no longer stopped on the turn the stop recorded, its instance is gone, or the wake is 24 hours old |
@@ -1201,7 +1201,8 @@ The observer keeps what it has to remember across its own restarts under
 `~/.niwa/observer/unstick/`, a directory only its owner can reach. Each
 session it decides for has a file named for its id (schema
 `niwa.observe.unstick/v1`): the dialog it stands on and `first_seen`, the
-time of the first pass that saw it there, `last_dialog`, the time of the
+time of the first pass that saw it there, `prompt_id`, which permission
+prompt that was, `last_dialog`, the time of the
 latest pass that saw it on any dialog, with the attempt count, the latest
 attempt's time, the times of its delivered wakes in the last 24 hours,
 the start of an act still in flight and `refused_at`, the time an act on the
@@ -1210,7 +1211,13 @@ own). The dialog's wait is measured from
 `first_seen` against the pass's clock, so an observer stopped and started
 again measures from the time written before the restart. A pass that finds
 the session on no dialog drops the dialog and its time, and the next dialog
-counts from its own first pass; the wakes stay, so the daily limit holds
+counts from its own first pass. A permission prompt that follows another with
+no such pass in between counts from its own first pass too. `prompt_id` is a
+digest of the time Claude Code last changed the session's status and of the
+ids of its open calls and its subagents', and holds nothing a call says. When
+niwa can't read one of them, it can't tell whether the prompt is the same, and
+the time starts again. A question that follows another shares its time. The
+wakes stay, so the daily limit holds
 whatever the attempt count resets to. `host.json` beside them (schema
 `niwa.observe.unstick-host/v1`) holds the times of the acts the host began
 in the last hour. A file that can't be read gives `cant-tell` with
@@ -1569,10 +1576,11 @@ writes the act's decision line:
   later, once the table still says `act`. Until then, as long as the table
   says so, it writes no further line for it and doesn't ask the workspace's
   `leave_standing` command about it. The wait belongs to that dialog: another
-  dialog in the same session doesn't wait for it. The observer tells two
-  permission prompts apart by their call. For a sandbox request, or a question dialog in a workspace
-  with no answer command, it doesn't read the call, so one that follows
-  another with no pass in between shares its wait. Three words differ. After
+  dialog in the same session doesn't wait for it, though a new permission
+  prompt waits its own 10 minutes from the pass that first saw it. For a
+  question dialog in a workspace with no answer command the observer doesn't
+  read the call, so one that follows another with no pass in between shares
+  its wait. Three words differ. After
   `mode-changed` or `case-changed` the next pass reads the mode and the case
   again and decides from them, with no wait, and the act does count, so the
   hourly limit bounds a session whose case keeps changing. `disarmed` starts

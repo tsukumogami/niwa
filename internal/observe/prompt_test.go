@@ -46,6 +46,12 @@ func (p *leftPass) last(t *testing.T) (decision, reason string) {
 	t.Helper()
 	pass(t, p.w)
 	p.clock.add(11 * time.Minute)
+	return p.pass(t)
+}
+
+// pass makes one pass and is its decision line.
+func (p *leftPass) pass(t *testing.T) (decision, reason string) {
+	t.Helper()
 	pass(t, p.w)
 	lines := decisionLines(t, p.home, sessA)
 	if len(lines) == 0 {

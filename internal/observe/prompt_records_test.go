@@ -52,6 +52,22 @@ func promptRowOf(session, waitingFor string) runner.Row {
 	return r
 }
 
+// recordsOf is the stand-in cfg already reads from.
+func recordsOf(t *testing.T, cfg Config) *promptRecords {
+	return &promptRecords{t: t, jobs: cfg.JobsDir, sessions: cfg.SessionsDir, proj: filepath.Dir(cfg.Transcript(testMarker(sessA)))}
+}
+
+// identity is the identity of the prompt session stands on now.
+func (p *promptRecords) identity(session string) string {
+	p.t.Helper()
+	look := ReadPrompt(PromptSources{WaitingFor: waitingPermissionPrompt, PID: promptPID(session), Session: session, Recorded: session,
+		Transcript: p.transcript(session), JobsDir: p.jobs, SessionsDir: p.sessions})
+	if look.ID == "" {
+		p.t.Fatalf("session %s stands on no prompt niwa can tell: %+v", session, look)
+	}
+	return look.ID
+}
+
 // write writes body to path, making its folder.
 func (p *promptRecords) write(path, body string) {
 	p.t.Helper()

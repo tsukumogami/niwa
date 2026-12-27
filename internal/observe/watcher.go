@@ -1177,7 +1177,7 @@ func (w *Watcher) decide(m Marker, class Class, endedFree, question bool, callID
 		}
 		return lines, wakeWaits
 	}
-	st = st.onDialog(class, callID, now)
+	st = st.onDialog(class, callID, prompt.ID, now)
 	in := w.decideInput(m, class, question, w.hostFor(host), canAct, now)
 	st.resetAttemptsOnActivity(in.Facts.LastPersonActivity)
 	in.StateOK, in.FirstSeen = true, st.FirstSeen

@@ -300,12 +300,12 @@ func stampList(ts []time.Time) string {
 	return "[" + strings.Join(parts, ",") + "]"
 }
 
-// seedDialog seeds sessA's state: on a permission prompt since an hour
-// before now, with no attempts and the given wakes.
-func seedDialog(t *testing.T, home string, now time.Time, wakes []time.Time) {
+// seedDialog seeds sessA's state: on the permission prompt it stands on in
+// p since an hour before now, with no attempts and the given wakes.
+func seedDialog(t *testing.T, home string, p *promptRecords, now time.Time, wakes []time.Time) {
 	t.Helper()
 	seedFile(t, home, sessA+".json", `{"schema":"`+UnstickSchema+`","class":"`+string(ClassPermissionPrompt)+
-		`","first_seen":`+rfc(now.Add(-time.Hour))+`,"attempts":0,"wakes":`+stampList(wakes)+`,"updated":`+rfc(now.Add(-time.Hour))+`}`)
+		`","prompt_id":"`+p.identity(sessA)+`","first_seen":`+rfc(now.Add(-time.Hour))+`,"attempts":0,"wakes":`+stampList(wakes)+`,"updated":`+rfc(now.Add(-time.Hour))+`}`)
 }
 
 func TestTheFactsAreReadAtThePassTime(t *testing.T) {
@@ -373,7 +373,7 @@ func TestSeededWakesReachTheDailyLimit(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			home, w, _ := promptWatcher(t, func(Marker, time.Time) SessionFacts { return readFacts() })
-			seedDialog(t, home, now, c.wakes)
+			seedDialog(t, home, recordsOf(t, w.cfg), now, c.wakes)
 			if err := w.Pass(context.Background()); err != nil {
 				t.Fatal(err)
 			}
@@ -398,7 +398,7 @@ func TestSeededHostActsReachTheHostLimit(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			home, w, _ := promptWatcher(t, func(Marker, time.Time) SessionFacts { return readFacts() })
-			seedDialog(t, home, now, nil)
+			seedDialog(t, home, recordsOf(t, w.cfg), now, nil)
 			seedFile(t, home, "host.json", `{"schema":"`+UnstickHostSchema+`","acts":`+stampList(c.acts)+`,"updated":`+rfc(now.Add(-time.Minute))+`}`)
 			if err := w.Pass(context.Background()); err != nil {
 				t.Fatal(err)
