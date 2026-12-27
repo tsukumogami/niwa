@@ -1028,8 +1028,9 @@ var timeNow = time.Now
 // instance), and classify as detached-idle. A stopped session whose job state
 // still reads done after `claude stop` reads detached-idle too, so a review a
 // gate refusal left stopped is continued once the cause is gone; one whose
-// state reads stopped isn't (niwa#1384). The record must also not be halted, must carry the settings digest
-// the gate compares against, and the options Claude Code saved with the job
+// state reads stopped isn't (niwa#1384). The record must also not be halted or
+// have an older list (hasOlderList), must carry the settings digest the gate
+// compares against, and the options Claude Code saved with the job
 // must pass watch.CheckReviewSavedOptions for this pass's posture. Any failure
 // -> not continuable (Defer), and Defer stops nothing, so a cause that persists
 // doesn't stop the review on every pass. This is the fail-closed gate:

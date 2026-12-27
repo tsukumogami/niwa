@@ -621,7 +621,8 @@ type discarder struct {
 }
 
 // deleteStagedRecordFunc is the seam over watch.DeleteStagedRecord for
-// discard's last step, so a test can make the delete fail.
+// discard's last step and a pass's discardStagedRecord, so a test can make the
+// delete fail.
 var deleteStagedRecordFunc = watch.DeleteStagedRecord
 
 // discardWhy removes one staged review or document session in a fixed order.
