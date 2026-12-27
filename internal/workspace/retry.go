@@ -175,6 +175,7 @@ func (a *Applier) RetryRepo(ctx context.Context, cfg *config.WorkspaceConfig, co
 		SkipGlobal:           existing.SkipGlobal,
 		NoOverlay:            existing.NoOverlay,
 		NoWorktreeDelegation: existing.NoWorktreeDelegation,
+		HookNiwa:             existing.HookNiwa,
 		ReviewInstance:       existing.ReviewInstance,
 		OverlayURL:           overlayURL,
 		OverlayCommit:        overlayCommit,

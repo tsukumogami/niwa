@@ -48,8 +48,8 @@ func hookNiwaSubs(instanceName string) ([]string, error) {
 
 // WriteHookNiwa makes the hook-niwa folder of the instance created at created,
 // with a link to niwaPath, and returns the link's path. Each entry is replaced
-// by a rename. The record goes last: until it's there, nothing says which instance
-// the folder is for.
+// by a rename. The record goes last: until it's there, nothing says which
+// instance the folder is for.
 func WriteHookNiwa(workspaceRoot, instanceName, niwaPath string, created time.Time) (string, error) {
 	subs, err := hookNiwaSubs(instanceName)
 	if err != nil {
@@ -75,23 +75,25 @@ func WriteHookNiwa(workspaceRoot, instanceName, niwaPath string, created time.Ti
 // hookNiwaPlace is the workspace root and the name that the path of the link of
 // the instance at instanceRoot is made from. A command may come to the workspace
 // through a symlink, or to the instance in another letter case, and the hooks it
-// writes must stay the same text, so there is one spelling: the one on disk. A symlink beside the instance, under another name, isn't followed.
+// writes must stay the same text, so there is one spelling: the one on disk. A
+// symlink beside the instance, under another name, isn't followed.
 func hookNiwaPlace(instanceRoot string) (root, name string) {
 	path := childOnDisk(CanonicalPath(filepath.Dir(instanceRoot)), filepath.Base(instanceRoot))
 	return filepath.Dir(path), filepath.Base(path)
 }
 
 // PreparedHookNiwa returns the link the hooks of the instance at instanceRoot
-// run niwa by, when a program prepared the instance, and "" when none did or
-// the folder is an earlier instance's of the same name. An error means a folder
-// is there and niwa can't tell whose it is.
+// run niwa by, when its state says a program prepared it with a niwa of its own
+// (InstanceState.HookNiwa), and "" when it doesn't or can't be read: the launch
+// store isn't looked at then. An error means the instance has no folder of its
+// own that niwa can use.
 func PreparedHookNiwa(instanceRoot string) (string, error) {
-	root, name := hookNiwaPlace(instanceRoot)
-	// Nearly every instance has no folder, and nothing else about the store may
-	// matter to it.
-	if noHookNiwaDir(hookNiwaDir(root, name)) {
+	state, err := LoadState(instanceRoot)
+	if err != nil || !state.HookNiwa {
+		// A state that can't be read is the caller's own error to give.
 		return "", nil
 	}
+	root, name := hookNiwaPlace(instanceRoot)
 	subs, err := hookNiwaSubs(name)
 	if err != nil {
 		return "", err
@@ -99,26 +101,27 @@ func PreparedHookNiwa(instanceRoot string) (string, error) {
 	if err := checkLaunchStore(root, subs...); err != nil {
 		return "", err
 	}
-	link := HookNiwaLink(root, name)
-	data, err := readStoreFile(filepath.Join(filepath.Dir(link), hookNiwaPreparedName), maxHookNiwaPrepared)
+	dir := hookNiwaDir(root, name)
+	if noHookNiwaDir(dir) {
+		return "", fmt.Errorf("the folder %s isn't there", dir)
+	}
+	data, err := readStoreFile(filepath.Join(dir, hookNiwaPreparedName), maxHookNiwaPrepared)
 	if errors.Is(err, fs.ErrNotExist) {
-		return "", fmt.Errorf("%s has no %s, which says which instance it's for", filepath.Dir(link), hookNiwaPreparedName)
+		return "", fmt.Errorf("%s has no %s, which says which instance it's for", dir, hookNiwaPreparedName)
 	}
 	if err != nil {
 		return "", err
 	}
 	var rec hookNiwaPrepared
 	if err := json.Unmarshal(data, &rec); err != nil {
-		return "", fmt.Errorf("reading which instance %s is for: %w", filepath.Dir(link), err)
+		return "", fmt.Errorf("reading which instance %s is for: %w", dir, err)
 	}
-	state, err := LoadState(instanceRoot)
-	if err != nil {
-		return "", err
-	}
+	// A create killed between its first marker and its link can leave the
+	// folder of an earlier instance of the same name here.
 	if !state.Created.Equal(rec.InstanceCreated) {
-		return "", nil
+		return "", fmt.Errorf("%s was made for another instance of the same name", dir)
 	}
-	return link, nil
+	return HookNiwaLink(root, name), nil
 }
 
 // hookNiwaToKeep is PreparedHookNiwa for a command that writes an instance's
@@ -146,15 +149,12 @@ func worktreeHookNiwa(instanceRoot, worktreePath string) (string, error) {
 }
 
 // unplacedHookNiwa says what a person can do about cause, PreparedHookNiwa's
-// error. then is the last step of that: what to do once the folder is settled.
+// error. then is the last step of that. Moving the folder aside isn't a way on,
+// since an instance whose state asks for the link stops without it too.
 func unplacedHookNiwa(instanceRoot string, cause error, then string) error {
-	root, name := hookNiwaPlace(instanceRoot)
-	first := "Move the folder aside; the instance's hooks then run the niwa that writes them next"
-	if errors.Is(cause, ErrLaunchStoreRefused) {
-		first = "Put that right first"
-	}
-	return fmt.Errorf("niwa can't tell whether %s, which leads the hooks of an instance a program prepared to their niwa, is this instance's: %w. No hook was written. %s. %s",
-		hookNiwaDir(root, name), cause, first, then)
+	return fmt.Errorf("a program prepared the instance %s with a niwa of its own for its hooks, and niwa can't use the link to it: %w. No hook was written. "+
+		"Put that right, or set \"hook_niwa\" to false in %s: the instance's hooks then run the niwa on the PATH, or else the one that writes them. %s",
+		instanceRoot, cause, statePath(instanceRoot), then)
 }
 
 // RemoveHookNiwa removes the folder WriteHookNiwa made for the instance named

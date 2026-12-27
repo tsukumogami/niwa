@@ -800,7 +800,7 @@ func (a *Applier) CreateWith(ctx context.Context, cfg *config.WorkspaceConfig, c
 	// atomic, so a kill before its rename leaves only the claim marker (and
 	// perhaps an empty .niwa/ or a temp file in it), which a later create
 	// reclaims. The caller holds the instance lock for the whole create.
-	if err := MarkProvisioning(instanceRoot, now); err != nil {
+	if err := MarkProvisioning(instanceRoot, now, opts.NiwaPath != ""); err != nil {
 		return CreateOutcome{}, folder.discard(fmt.Errorf("recording the instance as being made: %w", err))
 	}
 	if opts.PendingMarker != nil {
@@ -977,6 +977,7 @@ func (a *Applier) CreateWith(ctx context.Context, cfg *config.WorkspaceConfig, c
 		// Carried from the workspace root's init state so apply, and the
 		// worktree hooks that read it at runtime, keep honoring the opt-out.
 		NoWorktreeDelegation: initNoWorktreeDelegation,
+		HookNiwa:             opts.NiwaPath != "",
 		// Recomputed from this run's config alone, like Shadows.
 		ClaudePermissions:   result.claudePermissions,
 		ApprovedMCPServers:  result.approvedMCPServers,
@@ -1238,6 +1239,7 @@ func (a *Applier) Apply(ctx context.Context, cfg *config.WorkspaceConfig, config
 		SkipGlobal:           existingState.SkipGlobal,
 		NoOverlay:            existingState.NoOverlay,
 		NoWorktreeDelegation: existingState.NoWorktreeDelegation,
+		HookNiwa:             existingState.HookNiwa,
 		ReviewInstance:       existingState.ReviewInstance,
 		OverlayURL:           finalOverlayURL,
 		OverlayCommit:        finalOverlayCommit,
