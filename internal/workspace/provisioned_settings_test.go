@@ -1,6 +1,7 @@
 package workspace
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"sync"
@@ -73,7 +74,7 @@ func TestApplyProvisionedSettings_AnUnchangedFileKeepsItsRecord(t *testing.T) {
 	cfg := f.writeConfig(t, "")
 	f.mustCreate(t, cfg)
 	path := recordProvisioned(t, f.instanceRoot, provisionedSettingsBytes)
-	f.applier.PrewarmDeclaredPlugins = func(root string, _ *Reporter, _ bool) {
+	f.applier.PrewarmDeclaredPlugins = func(_ context.Context, root string, _ *Reporter, _ bool) {
 		// The pre-warm writes the same enablement again.
 		if err := os.WriteFile(filepath.Join(root, filepath.FromSlash(ProvisionedLocalSettingsRel)), []byte(provisionedSettingsBytes), 0o644); err != nil {
 			t.Error(err)
@@ -110,7 +111,7 @@ func TestApplyProvisionedSettings_AChangedFileStaysAndLosesItsRecord(t *testing.
 	if err := os.WriteFile(path, []byte(edited), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	f.applier.PrewarmDeclaredPlugins = func(string, *Reporter, bool) {}
+	f.applier.PrewarmDeclaredPlugins = func(context.Context, string, *Reporter, bool) {}
 
 	f.mustApply(t, cfg)
 
@@ -128,7 +129,7 @@ func TestApplyProvisionedSettings_AnUndeclaredPluginDropsTheRecord(t *testing.T)
 	f.mustCreate(t, cfg)
 	path := recordProvisioned(t, f.instanceRoot, provisionedSettingsBytes)
 	const rewritten = "{\n  \"enabledPlugins\": {\n    \"shirabe@shirabe\": true,\n    \"koto@koto\": true\n  }\n}\n"
-	f.applier.PrewarmDeclaredPlugins = func(root string, _ *Reporter, _ bool) {
+	f.applier.PrewarmDeclaredPlugins = func(_ context.Context, root string, _ *Reporter, _ bool) {
 		if err := os.WriteFile(filepath.Join(root, filepath.FromSlash(ProvisionedLocalSettingsRel)), []byte(rewritten), 0o644); err != nil {
 			t.Error(err)
 		}
@@ -159,7 +160,7 @@ func TestApplyProvisionedSettings_ALinkLosesTheRecordAndStays(t *testing.T) {
 	if err := os.Symlink(elsewhere, path); err != nil {
 		t.Fatal(err)
 	}
-	f.applier.PrewarmDeclaredPlugins = func(string, *Reporter, bool) {}
+	f.applier.PrewarmDeclaredPlugins = func(context.Context, string, *Reporter, bool) {}
 
 	f.mustApply(t, cfg)
 

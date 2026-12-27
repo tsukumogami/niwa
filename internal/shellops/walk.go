@@ -1,6 +1,7 @@
 package shellops
 
 import (
+	"fmt"
 	"maps"
 	"path"
 	"slices"
@@ -62,6 +63,16 @@ type classifier struct {
 	// (walkStmt): no assignment inside one ends a copy.
 	probeRead map[string]*scope
 	probeHold int
+	// loopDepth, in a probe of a for loop's body that gives the loop's
+	// variable a mark of its own (forItemPaths), counts the loops so probed,
+	// this one included; loopName is the variable and loopMark its mark.
+	loopDepth          int
+	loopName, loopMark string
+	// bodyProbe, in forItemPaths' probe of a for loop's body, says $HOME and
+	// $PWD are read there as they are in the body itself.
+	bodyProbe bool
+	// loopWork is what filling in loop items has cost the line so far.
+	loopWork *loopWork
 	// lostRead: the shell text being walked read a positional parameter
 	// the walker can't place, so unplacedWrites probes it (shell). lostMay
 	// holds the words the parameters may have held (scope.posMay) where
@@ -381,7 +392,7 @@ func (c *classifier) result() Result {
 		Writes: dedupe(c.writes, func(x WriteTarget) string {
 			// Removes is in the key: the same path removed by name and
 			// written through stays two targets.
-			return x.Path + "|" + x.Dir + "|" + x.Via + "|" + strconv.FormatBool(x.HomeVar) + "|" + x.NameIn + "|" + x.Name + "|" + strconv.FormatBool(x.NameOwn) + "|" + x.NameSuffix + "|" + strconv.FormatBool(x.Removes)
+			return x.Path + "|" + x.Dir + "|" + x.Via + "|" + strconv.FormatBool(x.HomeVar) + "|" + x.NameIn + "|" + x.Name + "|" + strconv.FormatBool(x.NameOwn) + "|" + x.NameSuffix + "|" + strconv.FormatBool(x.NameRel) + "|" + strconv.FormatBool(x.Removes)
 		}),
 		Refs: dedupe(c.refs, func(x RefTarget) string {
 			return x.Name + "|" + x.Remote + "|" + x.Dir + "|" + x.Via + "|" + strconv.FormatBool(x.Delete) + "|" + strconv.FormatBool(x.ResolvedOnly)
@@ -406,7 +417,8 @@ func commandKey(x Command) string {
 // one word differently ($D[a] is a glob to bash and a subscript to zsh), and
 // branches can hold the same command with and without a glob (cd "$D"x and
 // cd "$D"*), so the copy kept mustn't decide whether the shell may expand
-// it.
+// it. Likewise a copy the line itself runs mustn't pass for a loop's item
+// (LoopItem), which says less about where the line goes.
 func dedupeCommands(xs []Command) []Command {
 	at := map[string]int{}
 	var out []Command
@@ -418,6 +430,7 @@ func dedupeCommands(xs []Command) []Command {
 			out = append(out, x)
 			continue
 		}
+		out[i].LoopItem = out[i].LoopItem && x.LoopItem
 		if len(x.Globbed) == 0 {
 			continue
 		}
@@ -465,7 +478,7 @@ func (c *classifier) step() bool {
 // charge counts n units of work and reports whether the budget still holds.
 func (c *classifier) charge(n int) bool {
 	c.steps += n
-	if c.steps > MaxSteps {
+	if c.steps > MaxSteps || c.opts.Stop != nil && c.opts.Stop.Load() {
 		c.tripped = true
 	}
 	return !c.tripped
@@ -755,6 +768,19 @@ type scope struct {
 	// have run (mayRun): once broken, they don't resolve (unsettled). An
 	// assignment sure to run takes its name out.
 	maybe map[string]bool
+	// held are the names ClassifyUnknown keeps as run-time words, since
+	// their values are judged elsewhere: a for loop's variable once every
+	// item was filled in (forItemWrites), and a variable assigned from one,
+	// or from a function's own parameter, which its calls bind. A name is
+	// added by keepUnknown alone, which notes it for dropHeld.
+	held map[string]bool
+	// heldFree says, for a name (or "" for every one), up to which point of
+	// heldLog neither this scope nor one around it holds it; depth is how
+	// many scopes are around it. dropHeld reads them, and keeps at most
+	// maxHeldFree names in heldFree.
+	heldFree map[string]int
+	heldLog  *heldLog
+	depth    int
 	// posFrom, when not 0, is the first positional parameter the walker
 	// can't place: a word of unknown field count was bound before it
 	// (bindPositional), or a shift it didn't follow ran (losePositional,
@@ -919,12 +945,14 @@ func (s *scope) unsetVar(name string) {
 // holdVar and dropVar change vars alone, for a caller that isn't an
 // assignment in s (a command's own prefix) or notes it another way.
 func (s *scope) holdVar(name, v string) {
+	delete(s.held, name)
 	s.ownVars()
 	s.vars[name] = v
 	delete(s.maybe, name)
 }
 
 func (s *scope) dropVar(name string) {
+	delete(s.held, name)
 	_, held := s.vars[name]
 	if !held && !s.maybe[name] {
 		return
@@ -932,6 +960,17 @@ func (s *scope) dropVar(name string) {
 	s.ownVars()
 	delete(s.vars, name)
 	delete(s.maybe, name)
+}
+
+// dropHeldIn is dropHeld for each name in text, which writes variables the
+// walk doesn't follow by name: every one where part of text is known only at
+// run time.
+func (s *scope) dropHeldIn(text string) {
+	if strings.Contains(text, NonLiteral) {
+		s.dropHeld("")
+		return
+	}
+	forNames(text, s.dropHeld)
 }
 
 // ownVars gives s a vars and maybe of its own before a change to either. A
@@ -975,6 +1014,7 @@ func (s *scope) notePWDLater() {
 }
 
 func (s *scope) noteWrite(name string) {
+	s.dropHeld(name)
 	if s != nil && (name == "" || movesGHTarget(name)) {
 		s.markGHMoved()
 	}
@@ -1100,6 +1140,7 @@ func newScope(cwd string) *scope {
 		tags:     map[string]bool{},
 		gitCfg:   map[string]string{},
 		exported: map[string]bool{},
+		heldLog:  &heldLog{},
 	}
 }
 
@@ -1113,6 +1154,7 @@ func (s *scope) childScope() *scope {
 	n := s.clone()
 	n.resetVars(map[string]string{})
 	n.posFrom, n.posMay = 0, nil // a new shell gets its own positional parameters
+	n.held = nil
 	for k := range s.exported {
 		if v, ok := s.vars[k]; ok {
 			n.vars[k] = v
@@ -1151,6 +1193,8 @@ func (s *scope) remoteScope() *scope {
 		allexport:     s.allexport,
 		lookupUnknown: s.lookupUnknown,
 		apart:         s.apart,
+		heldLog:       s.heldLog,
+		depth:         s.depth + 1,
 		up:            s,
 	}
 	for k, v := range s.gitCfg {
@@ -1179,6 +1223,8 @@ func (s *scope) spent() *scope {
 		oldWritten:    true,
 		stackBroken:   true,
 		stackWritten:  true,
+		heldLog:       s.heldLog,
+		depth:         s.depth + 1,
 		up:            s,
 	}
 }
@@ -1190,6 +1236,7 @@ func (s *scope) clone() *scope {
 	n := &scope{
 		vars:       s.vars,
 		maybe:      s.maybe,
+		held:       maps.Clone(s.held),
 		varsShared: true,
 		meter:      s.meter,
 
@@ -1230,6 +1277,8 @@ func (s *scope) clone() *scope {
 		elsewhere:    s.elsewhere,
 		physical:     s.physical,
 		apart:        s.apart,
+		heldLog:      s.heldLog,
+		depth:        s.depth + 1,
 		up:           s,
 	}
 	for k := range s.exported {
@@ -1961,7 +2010,7 @@ func (c *classifier) walkRedirects(s *syntax.Stmt, sc *scope, depth int, via str
 	for _, r := range s.Redirs {
 		if r.N != nil && strings.HasPrefix(r.N.Value, "{") {
 			// {NAME}>f sets NAME to the descriptor bash opens.
-			c.noteHome(strings.Trim(r.N.Value, "{}"))
+			c.noteHome(strings.Trim(r.N.Value, "{}"), sc)
 		}
 		switch r.Op {
 		case syntax.RdrOut, syntax.AppOut, syntax.RdrClob, syntax.RdrAll, syntax.AppAll,
@@ -2144,7 +2193,7 @@ func (c *classifier) walkStmtBody(s *syntax.Stmt, sc *scope, depth int, via stri
 		}
 		// Before the loop's walk, which may forget the variables the items
 		// and the probe read.
-		c.forItemWrites(cmd, sc, depth, via)
+		judged := c.forItemWrites(cmd, sc, depth, via)
 		round := c.loopInput(s, in)
 		c.loop(sc, func(sc *scope) {
 			if wi, ok := cmd.Loop.(*syntax.WordIter); ok && wi.Name != nil {
@@ -2159,6 +2208,9 @@ func (c *classifier) walkStmtBody(s *syntax.Stmt, sc *scope, depth int, via stri
 				// a program runs, or a special one, gets values the
 				// walker doesn't read as it.
 				c.execVar(wi.Name.Value, NonLiteral, wordInfo{}, sc, depth, via)
+				if judged && c.opts.fillUnknown {
+					sc.keepUnknown(wi.Name.Value)
+				}
 			}
 			c.walkStmtsIn(cmd.Do, sc, depth, via, round)
 		})
@@ -2301,16 +2353,21 @@ func (c *classifier) walkStmtBody(s *syntax.Stmt, sc *scope, depth int, via stri
 // glob matches. The body is probed with the variable standing for a matched
 // file. A loop with no in iterates the positional parameters, each one a
 // shell's -c text binds (bindPositional). A literal item is a write
-// target, and a glob item is one for the gate to expand.
-func (c *classifier) forItemWrites(cmd *syntax.ForClause, sc *scope, depth int, via string) {
+// target, and a glob item is one for the gate to expand. Where the variable
+// is only part of what the body writes (cp x out/$f, cd "$d" && rm x),
+// forItemPaths records the items in its place. It reports whether every
+// target the body writes through the variable was recorded with every item.
+func (c *classifier) forItemWrites(cmd *syntax.ForClause, sc *scope, depth int, via string) (all bool) {
 	wi, ok := cmd.Loop.(*syntax.WordIter)
 	if !ok || wi.Name == nil || c.tripped {
-		return
+		return false
 	}
 	var items []arg
 	// A bare for loop after a shift the walker didn't follow iterates
 	// words it can't place.
 	lost := !wi.InPos.IsValid() && sc.posFrom > 0
+	// The parameters of a function being defined are its calls' to bind.
+	bound := wi.InPos.IsValid() || c.defining != nil
 	if wi.InPos.IsValid() {
 		items = c.evalArgs(wi.Items, sc)
 	} else {
@@ -2322,6 +2379,7 @@ func (c *classifier) forItemWrites(cmd *syntax.ForClause, sc *scope, depth int, 
 		if v, ok := sc.lookup("#"); ok {
 			if n, err := strconv.Atoi(v); err == nil {
 				count = n
+				bound = bound || !lost
 			}
 		}
 		for k := 1; count >= 0 && k <= count || count < 0; k++ {
@@ -2343,7 +2401,7 @@ func (c *classifier) forItemWrites(cmd *syntax.ForClause, sc *scope, depth int, 
 		}
 	}
 	if len(items) == 0 && !lost {
-		return
+		return bound // a list of no words runs no body
 	}
 	name := wi.Name.Value
 	sub := c.probeMatch(func(sub *classifier) {
@@ -2366,8 +2424,8 @@ func (c *classifier) forItemWrites(cmd *syntax.ForClause, sc *scope, depth int, 
 		}
 		c.fillGlobs(sub.cmds, held)
 	}
-	writes := sub.matchInputs()
-	if lost && (writes.any() || slices.ContainsFunc(sub.cmds, globsMatch)) {
+	writes := matchInputsOf(slices.DeleteFunc(slices.Clone(sub.writes), func(w WriteTarget) bool { return w.inLoop }))
+	if lost && (sub.writesMatch() || slices.ContainsFunc(sub.cmds, globsMatch)) {
 		c.readLost(sc)
 	}
 	c.addInputs(writes, func() {
@@ -2377,6 +2435,233 @@ func (c *classifier) forItemWrites(cmd *syntax.ForClause, sc *scope, depth int, 
 			}
 		}
 	})
+	return c.forItemPaths(cmd, sub, name, items, sc, depth, via) && bound
+}
+
+// loopWork counts what forItemPaths does over one line: the names it filled
+// in (MaxLoopNames), and steps and expanded bytes of its own, under
+// MaxSteps and MaxExpansion. They aren't the line's, so a line reaches its
+// own limits where it would without the filling in; past these the loops left
+// keep their variables as words known only at run time. counted holds what the
+// names were counted for: a line is walked more than once, and the same loop
+// writing the same targets counts once.
+type loopWork struct {
+	steps, expanded, names int
+	counted                map[string]bool
+}
+
+// onLoopWork makes c count on its loopWork until the returned function is
+// called, which puts the line's own counts back. Inside a probe forItemPaths
+// makes, the counts are loopWork's already.
+func (c *classifier) onLoopWork() (done func()) {
+	if c.loopDepth > 0 {
+		return func() {}
+	}
+	if c.loopWork == nil {
+		c.loopWork = &loopWork{}
+	}
+	steps, expanded := c.steps, c.expanded
+	c.steps, c.expanded = c.loopWork.steps, c.loopWork.expanded
+	return func() {
+		c.loopWork.steps, c.loopWork.expanded = c.steps, c.expanded
+		c.steps, c.expanded, c.tripped = steps, expanded, false
+	}
+}
+
+// forItemPaths records what a for loop's body writes through its variable
+// where the variable is part of a path or of the directory the body is in:
+// each target once for every item, with the item in the variable's place, as
+// if the name were written out. An item holding a plain $PWD or $HOME the
+// walker may read (readItems) is the path it stands for, and is recorded
+// where the variable is the whole target too, which forItemWrites, with the
+// item only known at run time, doesn't. first is forItemWrites' probe of the
+// body. When it found such a target, or the loop names $HOME or $PWD, which it
+// doesn't read, the body is probed again, the variable holding a mark of its
+// own, so that an outer loop's variable or a parameter in the same path isn't
+// taken for this one. A target that still holds a part known only at run time
+// is left out, unless a probe around this one fills it in. A loop past
+// MaxLoopNames, or past loopWork's limits, records nothing here. It reports
+// whether no target was left out.
+func (c *classifier) forItemPaths(cmd *syntax.ForClause, first *classifier, name string, items []arg, sc *scope, depth int, via string) (all bool) {
+	holds := func(w WriteTarget, mark string) bool {
+		return strings.Contains(w.Path, mark) || strings.Contains(w.Dir, mark) || strings.Contains(w.NameIn, mark)
+	}
+	here := sc.dirOrEmpty()
+	whole := func(w WriteTarget, mark string) bool { return w.Path == mark && w.Dir == here && w.NameIn == "" }
+	isKnown := func(a arg) bool {
+		return a.val != "" && (a.literal || a.glob && !strings.Contains(a.val, NonLiteral))
+	}
+	if c.tripped {
+		return false
+	}
+	defer c.onLoopWork()()
+	filled := map[string]bool{}
+	read := c.readItems(cmd, items, sc, depth, via)
+	var known []arg
+	for i, a := range items {
+		if !isKnown(a) && isKnown(read[i]) {
+			a = read[i]
+			filled[a.val] = true
+		}
+		if isKnown(a) {
+			known = append(known, a)
+		}
+	}
+	items = known
+	part := func(w WriteTarget) bool { return holds(w, findMatch) && (len(filled) > 0 || !whole(w, findMatch)) }
+	if c.tripped || len(items) == 0 || !namesVar("HOME", cmd) && !namesVar("PWD", cmd) && !slices.ContainsFunc(first.writes, part) &&
+		!slices.ContainsFunc(first.redirectGlobs, part) && !slices.ContainsFunc(first.cmds, globsMatch) {
+		return !c.tripped
+	}
+	loops := c.loopDepth + 1
+	mark := findMatch + "-item" + strconv.Itoa(loops) + "-"
+	sub := c.probeMatch(func(sub *classifier) {
+		if !c.probing || c.bodyProbe {
+			sub.bodyProbe, sub.homeUnsure, sub.pwdUnsure = true, c.homeUnsure, c.pwdUnsure
+		}
+		bsc := sub.copy(sc)
+		bsc.setVar(name, mark)
+		sub.probeRead[name] = bsc
+		sub.loopDepth, sub.loopName, sub.loopMark = loops, name, mark
+		sub.walkStmts(cmd.Do, bsc, depth, via)
+	})
+	if c.tripped {
+		return false
+	}
+	marked := func(ws []WriteTarget) (out []WriteTarget) {
+		seen := map[WriteTarget]bool{}
+		for _, w := range ws {
+			if !seen[w] && holds(w, mark) {
+				seen[w] = true
+				out = append(out, w)
+			}
+		}
+		return out
+	}
+	writes, globs := marked(sub.writes), marked(sub.redirectGlobs)
+	cmds := slices.DeleteFunc(slices.Clone(sub.cmds), func(x Command) bool {
+		in := x.Dir + " " + strings.Join(x.Patterns, " ")
+		return !globsMatch(x) || !strings.Contains(in, mark) || !c.probing && strings.Contains(strings.ReplaceAll(in, mark, ""), findMatch)
+	})
+	// An inner loop's targets are among these already, one for each of its
+	// items, so the product is of all the loops around the body.
+	names := len(items) * (len(writes) + len(globs) + len(cmds))
+	if names > MaxLoopNames {
+		return false
+	}
+	if key := fmt.Sprint(items, writes, globs, cmds); !c.probing && !c.loopWork.counted[key] {
+		if names += c.loopWork.names; names > MaxLoopNames {
+			return false
+		}
+		if c.loopWork.counted == nil {
+			c.loopWork.counted = map[string]bool{}
+		}
+		c.loopWork.names, c.loopWork.counted[key] = names, true
+	}
+	all = true
+	lost := false
+	fill := func(ws []WriteTarget, globs bool) (out []WriteTarget) {
+		for _, w := range ws {
+			for _, a := range items {
+				t, ok := w, true
+				if whole(w, mark) {
+					if !filled[a.val] || globs {
+						continue
+					}
+					t.Path = a.pattern()
+				} else {
+					t, ok = fillItem(w, mark, a, here, globs)
+				}
+				if !ok || !c.probing && holds(t, findMatch) {
+					all = false
+					continue
+				}
+				if !c.step() || !c.grow(0, len(t.Path)+len(t.Dir)+len(t.NameIn)) {
+					all = false
+					return out
+				}
+				t.elsewhere, t.ownName, t.inLoop = w.elsewhere && c.probing, false, c.probing
+				lost = lost || t.Dir == "" && !path.IsAbs(t.Path)
+				out = append(out, t)
+			}
+		}
+		return out
+	}
+	c.writes = append(c.writes, fill(writes, false)...)
+	c.redirectGlobs = append(c.redirectGlobs, fill(globs, true)...)
+	literal := slices.DeleteFunc(slices.Clone(items), func(a arg) bool { return !a.literal })
+	all = all && (len(cmds) == 0 || len(literal) == len(items))
+	from := len(c.cmds)
+	c.fillGlobsAt(cmds, mark, literal)
+	for i := range c.cmds[from:] {
+		c.cmds[from+i].LoopItem = true
+	}
+	// A relative target where the shell may be anywhere is unresolved
+	// (addWrite), which the probe recorded.
+	for _, o := range sub.ops {
+		if lost && o.Kind == Unresolved && moveRank(o.Reason) > 0 {
+			c.addOp(o)
+		}
+	}
+	return all
+}
+
+// readItems returns items, the words of cmd's list, with a plain $HOME and
+// $PWD read as the directories they hold where that is known (homeReadable,
+// pwdReadable), as an operand of a command is read.
+func (c *classifier) readItems(cmd *syntax.ForClause, items []arg, sc *scope, depth int, via string) []arg {
+	wi, ok := cmd.Loop.(*syntax.WordIter)
+	if !ok || !wi.InPos.IsValid() || !usesVar("HOME", wi.Items...) && !usesVar("PWD", wi.Items...) {
+		return items
+	}
+	var out []arg
+	read := func() { out = c.evalArgs(wi.Items, sc) }
+	if inner := read; c.homeReadable(sc, depth, via, nil) {
+		read = func() { c.withHome(inner) }
+	}
+	if inner := read; c.pwdReadable(sc, depth, via) {
+		read = func() { c.withPWD(inner) }
+	}
+	if read(); len(out) != len(items) {
+		return items
+	}
+	return out
+}
+
+// fillItem returns w, a target holding mark, with the loop item a in mark's
+// place, for a loop in the directory here. pattern says w's Path is itself a
+// glob. A glob item expands in here before the body runs, so it is filled in
+// only where that can be said: as the start of the path, or as what the body
+// writes in a directory (WriteTarget.NameRel).
+func fillItem(w WriteTarget, mark string, a arg, here string, pattern bool) (WriteTarget, bool) {
+	t := w
+	if a.literal {
+		t.Path, t.NameIn = strings.ReplaceAll(w.Path, mark, a.val), fillDirAt(w.NameIn, mark, a.val)
+		t.Dir = fillDirAt(w.Dir, mark, a.val)
+		return t, t.Path != ""
+	}
+	if pattern || w.NameIn != "" {
+		return t, false
+	}
+	item := a.pattern()
+	switch in, last := strings.CutSuffix(w.Path, mark); {
+	case strings.Contains(w.Dir, mark):
+		if path.IsAbs(w.Path) {
+			return t, false
+		}
+		t.Path = fillDirAt(w.Dir, mark, item) + "/" + strings.ReplaceAll(w.Path, mark, item)
+	case last && !strings.Contains(in, mark) && (in == "" || strings.HasSuffix(in, "/")) && (path.IsAbs(in) || w.Dir != ""):
+		if !path.IsAbs(in) {
+			in = w.Dir + "/" + in
+		}
+		t.Path, t.NameIn, t.NameRel = item, in, true
+	case strings.HasPrefix(w.Path, mark):
+		t.Path = strings.ReplaceAll(w.Path, mark, item)
+	default:
+		return t, false
+	}
+	t.Dir = here
+	return t, true
 }
 
 // unmodelled marks a syntax node or word part the walker has no case for:
@@ -2584,6 +2869,7 @@ func (c *classifier) funcScope(sc *scope) *scope {
 	n := c.copy(sc)
 	n.resetVars(map[string]string{})
 	n.broken, n.sealed = false, false
+	n.held = nil
 	n.apart = true
 	// A call binds the body's own positional parameters, so the words a
 	// set before the definition may have bound aren't what the body reads.
@@ -3247,6 +3533,10 @@ func (c *classifier) arith(e syntax.ArithmExpr, sc *scope, via string) {
 		if strings.Contains(text, "IFS") {
 			c.ifsSet = true
 		}
+		// Likewise any name such text writes (let "n=1", $((v)) with v=n++).
+		if strings.Contains(text, "=") || strings.Contains(text, "++") || strings.Contains(text, "--") {
+			forNames(text, sc.dropHeld)
+		}
 		if hasSubstText(text) {
 			c.unresolved(ReasonEvalSink, c.catalog(), nil, sc, via)
 		}
@@ -3612,7 +3902,8 @@ func (c *classifier) declWord(a *syntax.Assign, sc *scope, via string) {
 	// A quoted or expanded NAME=value can set any variable, IFS included.
 	// A literal one ("v=text") assigns its text, for arithVerdict.
 	c.ifsSet = true
-	c.noteHome(v)
+	c.noteHome(v, sc)
+	sc.dropHeldIn(v)
 	if name, val, ok := strings.Cut(v, "="); ok && info.literal {
 		name, _, _ = strings.Cut(name, "[")
 		c.noteValue(name, val)
@@ -3797,6 +4088,9 @@ func (c *classifier) assign(a *syntax.Assign, sc *scope, depth int, via string) 
 		}
 	}
 	c.execVar(name, v, info, sc, depth, via)
+	if !info.literal && c.opts.fillUnknown {
+		sc.keepUnknown(name) // what the value is built from is
+	}
 }
 
 // execVars are variables git or a shell runs as a command.
@@ -4548,6 +4842,10 @@ func (c *classifier) wordParts(w *syntax.Word, sc *scope) (string, []bool, wordI
 				write(v, true)
 				continue
 			}
+			if c.fills(x, sc) {
+				write(UnknownPart, false)
+				continue
+			}
 			info.literal = false
 			info.split = true
 			write(NonLiteral, false)
@@ -4564,6 +4862,10 @@ func (c *classifier) wordParts(w *syntax.Word, sc *scope) (string, []bool, wordI
 			write(NonLiteral, false)
 		case *syntax.CmdSubst, *syntax.ArithmExp:
 			// Run-time text; the sweep walks what it runs.
+			if c.opts.fillUnknown {
+				write(UnknownPart, false)
+				continue
+			}
 			info.literal = false
 			info.split = true
 			write(NonLiteral, false)
@@ -4755,9 +5057,17 @@ func (c *classifier) dblValue(parts []syntax.WordPart, sc *scope) (string, wordI
 				b.WriteString(v)
 				continue
 			}
+			if c.fills(x, sc) {
+				b.WriteString(UnknownPart)
+				continue
+			}
 			info.literal = false
 			b.WriteString(NonLiteral)
 		case *syntax.CmdSubst, *syntax.ArithmExp:
+			if c.opts.fillUnknown {
+				b.WriteString(UnknownPart)
+				continue
+			}
 			info.literal = false
 			b.WriteString(NonLiteral)
 		default:
@@ -4796,6 +5106,24 @@ func (c *classifier) paramValue(p *syntax.ParamExp, sc *scope) (string, bool) {
 		return c.pwdValue(sc)
 	}
 	return "", false
+}
+
+// fills reports whether ClassifyUnknown puts UnknownPart in p's place, once
+// paramValue gave no value the word can take. A value held back only because
+// IFS may have changed is known, and a function's own parameters are its
+// calls' to bind.
+func (c *classifier) fills(p *syntax.ParamExp, sc *scope) bool {
+	if !c.opts.fillUnknown {
+		return false
+	}
+	name, plain := plainName(p)
+	if !plain {
+		return true
+	}
+	if _, known := sc.lookup(name); known || sc.held[name] {
+		return false
+	}
+	return name != "HOME" && name != "PWD" && name != "OLDPWD" && (c.defining == nil || !positionalName(name))
 }
 
 // probeParam is what a parameter stands for in a probe (probeWrites): a
@@ -4858,6 +5186,10 @@ func isParamName(v string) bool {
 func (c *classifier) probeName(name string, sc *scope) (string, bool) {
 	v, ok := sc.lookup(name)
 	switch {
+	case c.loopMark != "" && ok && strings.Contains(v, findMatch):
+		return v, true
+	case c.loopMark != "" && !ok && name == c.loopName && c.probeRead[name] != nil:
+		return c.loopMark, true
 	case c.probeRead[name] != nil, !ok && positionalName(name):
 		return findMatch, true
 	case ok && strings.Contains(v, findMatch):

@@ -51,7 +51,7 @@ func newSettingsRecordWorkspace(t *testing.T) *settingsRecordWorkspace {
 	w.applier.Reporter = workspace.NewReporterWithTTY(io.Discard, false)
 	w.applier.Cloner = &workspace.Cloner{}
 	w.applier.DeveloperHome = t.TempDir()
-	w.applier.PrewarmDeclaredPlugins = provision.PrewarmDeclaredPlugins
+	w.applier.PrewarmDeclaredPlugins = provision.PrewarmDeclaredPluginsWith
 	return w
 }
 

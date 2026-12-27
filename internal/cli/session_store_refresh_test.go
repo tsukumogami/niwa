@@ -61,7 +61,7 @@ func newHeldRefresh(t *testing.T, root string, ends bool) heldRefresh {
 			return
 		}
 		if !ends {
-			err := workspace.SwapSnapshotAtomic(dir, staging)
+			err := workspace.SwapSnapshotAtomic(dir, staging, nil)
 			release()
 			if err == nil || fileExists(dir) || !fileExists(dir+config.PrevSuffix) {
 				t.Errorf("the refresh didn't stop between its renames: %v", err)
@@ -71,7 +71,7 @@ func newHeldRefresh(t *testing.T, root string, ends bool) heldRefresh {
 			return
 		}
 		swapped := make(chan error, 1)
-		go func() { swapped <- workspace.SwapSnapshotAtomic(dir, staging) }()
+		go func() { swapped <- workspace.SwapSnapshotAtomic(dir, staging, nil) }()
 		for !fileExists(mid + ".held") {
 			select {
 			case err := <-swapped:

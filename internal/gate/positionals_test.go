@@ -90,12 +90,14 @@ func TestFunctionPositionalUnplaced(t *testing.T) {
 	}
 }
 
-// A positional bound to a word known only at run time is unknown, as "$X"
-// is: neither is refused.
+// A positional bound to a word known only at run time is unknown, as "$X" is:
+// one in a folder it names isn't refused, and a name in .claude it gives is.
 func TestFunctionPositionalUnknown(t *testing.T) {
 	env, _ := protectFixture(t)
 	positionalTwins(t, env, true, []struct{ line, like string }{
 		{`f() { echo x > "$1"/settings.json; }; f "$X"`, `echo x > "$X"/settings.json`},
+	})
+	positionalTwins(t, env, false, []struct{ line, like string }{
 		{`f() { echo x > .claude/"$1"; }; f "$X"`, `echo x > .claude/"$X"`},
 	})
 }

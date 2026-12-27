@@ -445,6 +445,7 @@ func newLaunchFixture(t *testing.T, niwa, agent string, kind recordedKind) *laun
 		"GIT_CONFIG_SYSTEM=/dev/null",
 		"NIWA_TEST_CALLER_TERMINAL=1",
 		fmt.Sprintf("NIWA_TEST_ANCESTRY_STOP_PID=%d", os.Getpid()),
+		recordsHomeVar + "=" + w.home,
 		"OTEL_RESOURCE_ATTRIBUTES=shell=recorded",
 		"PASSED_THROUGH=passed",
 		"TAKEN_AWAY=taken",
@@ -790,6 +791,9 @@ func (w *launchFixture) observe(t *testing.T, args []string) []string {
 		lines = append(lines, name+" args = "+strings.Join(shape, " "))
 		for _, kv := range s.Env {
 			key, value, _ := strings.Cut(kv, "=")
+			if key == recordsHomeVar {
+				continue // The test's own, which niwa passes on.
+			}
 			add(name+" env "+key, value)
 		}
 	}

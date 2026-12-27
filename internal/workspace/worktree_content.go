@@ -527,7 +527,8 @@ func inheritEnvOutputs(cloneRepoDir, worktreeDir string, cfg *config.WorkspaceCo
 		}
 	}
 	if len(planned) > 0 {
-		if err := coverBeforeWrite(worktreeDir, envTargetNames(targets), customPatterns...); err != nil {
+		// No create that keeps child output apart makes a worktree.
+		if err := coverBeforeWrite(context.Background(), worktreeDir, envTargetNames(targets), customPatterns...); err != nil {
 			return nil, nil, err
 		}
 	}

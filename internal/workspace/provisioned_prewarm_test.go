@@ -1,6 +1,7 @@
 package workspace
 
 import (
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
@@ -156,7 +157,7 @@ func TestApplyPrewarm_RecordsOnlyWhatNiwaWrote(t *testing.T) {
 				recordProvisioned(t, f.instanceRoot, tt.record)
 			}
 			writeSettings(t, path, tt.before)
-			f.applier.PrewarmDeclaredPlugins = func(string, *Reporter, bool) { writeSettings(t, path, tt.after) }
+			f.applier.PrewarmDeclaredPlugins = func(context.Context, string, *Reporter, bool) { writeSettings(t, path, tt.after) }
 
 			apply()
 
@@ -176,7 +177,7 @@ func TestApplyPrewarm_RecordsOnlyWhatNiwaWrote(t *testing.T) {
 func TestApplyPrewarm_ASettingsFileOnDiskVouchesForNothing(t *testing.T) {
 	f, path, apply := prewarmFixture(t)
 	recordProvisioned(t, f.instanceRoot, recordedV1)
-	f.applier.PrewarmDeclaredPlugins = func(root string, _ *Reporter, _ bool) {
+	f.applier.PrewarmDeclaredPlugins = func(_ context.Context, root string, _ *Reporter, _ bool) {
 		body := strings.Replace(generatedV2, `"enabledPlugins":{`, `"enabledPlugins":{"planted@pinned":true,`, 1)
 		writeSettings(t, filepath.Join(root, ".claude", "settings.json"), body)
 		writeSettings(t, path, body)
@@ -193,7 +194,7 @@ func TestApplyPrewarm_ALinkIsNotRecorded(t *testing.T) {
 	recordProvisioned(t, f.instanceRoot, recordedV1)
 	elsewhere := filepath.Join(t.TempDir(), "elsewhere.json")
 	writeSettings(t, elsewhere, generatedV2)
-	f.applier.PrewarmDeclaredPlugins = func(string, *Reporter, bool) {
+	f.applier.PrewarmDeclaredPlugins = func(context.Context, string, *Reporter, bool) {
 		if err := os.Remove(path); err != nil {
 			t.Error(err)
 		}
@@ -212,7 +213,7 @@ func TestApplyPrewarm_SkippedRecordsNothing(t *testing.T) {
 	f, path, apply := prewarmFixture(t)
 	writeSettings(t, path, generatedV2)
 	f.applier.SkipPluginInstall = true
-	f.applier.PrewarmDeclaredPlugins = func(string, *Reporter, bool) {}
+	f.applier.PrewarmDeclaredPlugins = func(context.Context, string, *Reporter, bool) {}
 	apply()
 	if _, ok := provisionedEntry(t, f.instanceRoot, path); ok {
 		t.Error("an apply that skipped the pre-warm recorded the file")
@@ -233,7 +234,7 @@ func TestApplyPrewarm_AFailedOrStoppedApplyRecordsNothing(t *testing.T) {
 			f, path, apply := prewarmFixture(t)
 			recordProvisioned(t, f.instanceRoot, recordedV1)
 			cfg := f.writeConfig(t, prewarmConfigTOML)
-			f.applier.PrewarmDeclaredPlugins = func(string, *Reporter, bool) {
+			f.applier.PrewarmDeclaredPlugins = func(context.Context, string, *Reporter, bool) {
 				writeSettings(t, path, generatedV2)
 				if stopped {
 					panic("stopped")
@@ -260,7 +261,7 @@ func TestApplyPrewarm_AFailedOrStoppedApplyRecordsNothing(t *testing.T) {
 
 			// The next apply that finishes records what the pre-warm wrote.
 			f.applier.saveState = nil
-			f.applier.PrewarmDeclaredPlugins = func(string, *Reporter, bool) {}
+			f.applier.PrewarmDeclaredPlugins = func(context.Context, string, *Reporter, bool) {}
 			apply()
 			if !recorded(t, f.instanceRoot, path) {
 				t.Error("the next finished apply didn't record the generated file")

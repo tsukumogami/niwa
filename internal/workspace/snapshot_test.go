@@ -17,7 +17,7 @@ func TestSwapSnapshotAtomic_FreshTarget(t *testing.T) {
 	}
 	snapshotWriteFile(t, filepath.Join(staging, "marker"), "v1")
 
-	if err := SwapSnapshotAtomic(target, staging); err != nil {
+	if err := SwapSnapshotAtomic(target, staging, nil); err != nil {
 		t.Fatalf("swap: %v", err)
 	}
 
@@ -41,7 +41,7 @@ func TestSwapSnapshotAtomic_ReplacesExisting(t *testing.T) {
 	}
 	snapshotWriteFile(t, filepath.Join(staging, "marker"), "new")
 
-	if err := SwapSnapshotAtomic(target, staging); err != nil {
+	if err := SwapSnapshotAtomic(target, staging, nil); err != nil {
 		t.Fatalf("swap: %v", err)
 	}
 
@@ -72,7 +72,7 @@ func TestSwapSnapshotAtomic_PreflightCleansStalePrev(t *testing.T) {
 	}
 	snapshotWriteFile(t, filepath.Join(staging, "marker"), "new")
 
-	if err := SwapSnapshotAtomic(target, staging); err != nil {
+	if err := SwapSnapshotAtomic(target, staging, nil); err != nil {
 		t.Fatalf("swap: %v", err)
 	}
 
@@ -96,7 +96,7 @@ func TestSwapSnapshotAtomic_FaultInjectionLeavesPrevious(t *testing.T) {
 	snapshotWriteFile(t, filepath.Join(staging, "marker"), "new")
 
 	t.Setenv("NIWA_TEST_FAULT", "error:simulated@snapshot-swap")
-	err := SwapSnapshotAtomic(target, staging)
+	err := SwapSnapshotAtomic(target, staging, nil)
 	if err == nil {
 		t.Fatal("expected error from fault injection")
 	}
@@ -111,13 +111,13 @@ func TestSwapSnapshotAtomic_FaultInjectionLeavesPrevious(t *testing.T) {
 }
 
 func TestSwapSnapshotAtomic_RejectsBadInput(t *testing.T) {
-	if err := SwapSnapshotAtomic("", "/some/path"); err == nil {
+	if err := SwapSnapshotAtomic("", "/some/path", nil); err == nil {
 		t.Error("expected error for empty target")
 	}
-	if err := SwapSnapshotAtomic("/some/path", ""); err == nil {
+	if err := SwapSnapshotAtomic("/some/path", "", nil); err == nil {
 		t.Error("expected error for empty staging")
 	}
-	if err := SwapSnapshotAtomic("/same", "/same"); err == nil {
+	if err := SwapSnapshotAtomic("/same", "/same", nil); err == nil {
 		t.Error("expected error for identical paths")
 	}
 }
@@ -132,7 +132,7 @@ func TestSwapSnapshotAtomic_TargetIsFile(t *testing.T) {
 		t.Fatalf("mkdir staging: %v", err)
 	}
 
-	if err := SwapSnapshotAtomic(target, staging); err == nil {
+	if err := SwapSnapshotAtomic(target, staging, nil); err == nil {
 		t.Error("expected error for non-directory target")
 	}
 }

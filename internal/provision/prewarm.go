@@ -13,6 +13,7 @@ import (
 
 	"github.com/tsukumogami/niwa/internal/agent"
 	"github.com/tsukumogami/niwa/internal/agentplan"
+	"github.com/tsukumogami/niwa/internal/childoutput"
 	"github.com/tsukumogami/niwa/internal/pluginrecord"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
@@ -25,7 +26,7 @@ import (
 // network is not cut off.
 const prewarmCmdTimeout = 120 * time.Second
 
-// PrewarmDeclaredPlugins resolves an instance's workspace-declared Claude
+// PrewarmDeclaredPluginsWith resolves an instance's workspace-declared Claude
 // marketplaces and plugins to disk so the FIRST Claude session started in the
 // instance finds them already installed when it enumerates skills. It is the
 // implementation wired onto workspace.Applier.PrewarmDeclaredPlugins (see
@@ -50,13 +51,10 @@ const prewarmCmdTimeout = 120 * time.Second
 // pin could not be applied: Claude still installs from settings.json at startup, so
 // pre-warming only removes the race -- a provision must never be less robust than
 // before when the plugin CLI is unavailable. reporter may be nil.
-func PrewarmDeclaredPlugins(instanceRoot string, reporter *workspace.Reporter, skipInstall bool) {
-	PrewarmDeclaredPluginsWith(context.Background(), instanceRoot, reporter, skipInstall)
-}
-
-// PrewarmDeclaredPluginsWith is PrewarmDeclaredPlugins with each plugin
-// command started under ctx, so a run marked by workspace.WithUnattendedGit
-// gives those commands its environment (see RunClaudePluginCmd).
+//
+// Each plugin command is started under ctx, so a run marked by
+// workspace.WithUnattendedGit gives those commands its environment (see
+// RunClaudePluginCmd).
 //
 // What these commands write to settings.local.json is modelled in
 // internal/workspace/provisioned_prewarm.go, where an apply decides whether the
@@ -233,7 +231,7 @@ var declaredSourceConflictPhrases = []string{
 // marketplace name. It keys on the CLI's wording, so a future rewording degrades
 // the report to the generic "pin not applied" form rather than hiding it.
 func IsDeclaredSourceConflict(err error) bool {
-	msg := err.Error()
+	msg := childoutput.Text(err)
 	for _, phrase := range declaredSourceConflictPhrases {
 		if strings.Contains(msg, phrase) {
 			return true
@@ -309,10 +307,13 @@ var RunClaudePluginCmd = func(ctx context.Context, dir string, args ...string) e
 	}
 	out, err := cmd.CombinedOutput()
 	if err != nil {
+		today := err
 		if trimmed := strings.TrimSpace(string(out)); trimmed != "" {
-			return fmt.Errorf("%w: %s", err, trimmed)
+			today = fmt.Errorf("%w: %s", err, trimmed)
 		}
-		return err
+		return childoutput.Error(ctx, childoutput.Child{
+			Step: childoutput.StepPlugins, Program: "claude", Err: err, Output: string(out),
+		}, today)
 	}
 	return nil
 }
