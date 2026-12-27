@@ -404,6 +404,37 @@ func TestCleanupConfirm_ChecksRunAgainAfterTheCode(t *testing.T) {
 	}
 }
 
+// The code confirms the session the prompt showed. When the target names
+// another one by then, that one isn't removed, though the same stop holds
+// for it.
+func TestCleanupConfirm_TheTargetNamesAnotherSessionAfterTheCode(t *testing.T) {
+	f := newConfirmCleanup(t)
+	f.answer(t, "exit 4")
+	name := tgtAlpha.sessionName
+	tty := &fakeTerminal{in: strings.NewReader("abcd2345\n")}
+	openTerminalFunc = func() (io.ReadWriteCloser, error) {
+		renamed, other := tgtAlpha, tgtBeta
+		renamed.sessionName, other.sessionName = "renamed", name
+		tgtSeed(t, f.root, renamed)
+		f.seed(t, other)
+		return tty, nil
+	}
+
+	out, _, err := f.run(t, "--json", "--confirm", name)
+	_, doc := assertCleanupRefused(t, out, err, name, clidoc.ReasonNotConfirmed)
+	if want := "the target names another session now"; !strings.Contains(doc.Detail, want) {
+		t.Errorf("detail lacks %q: %s", want, doc.Detail)
+	}
+	if !strings.Contains(tty.shown.String(), tgtAlpha.sessionID) {
+		t.Errorf("the prompt doesn't show the first session:\n%s", tty.shown.String())
+	}
+	assertUnitKept(t, f.cleanupFixture, tgtAlpha)
+	assertUnitKept(t, f.cleanupFixture, tgtBeta)
+	if rms := f.claudeRms(t); len(rms) != 0 {
+		t.Errorf("claude rm ran: %q", rms)
+	}
+}
+
 // A configuration that can't be read, or that holds a word niwa doesn't
 // know, never reads as off: cleanup removes nothing and names the file, and
 // for the word its key too.
