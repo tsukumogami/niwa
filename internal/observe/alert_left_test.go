@@ -4,6 +4,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/tsukumogami/niwa/internal/observe/runner"
 )
 
 // TestAnAlertSaysAPersonMustAnswer holds the first alert and a repeat about a
@@ -53,6 +55,36 @@ func TestAnAlertSaysAPersonMustAnswer(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// TestTheFirstAlertSaysAPersonMustAnswerOverAGrownTranscript holds the first
+// alert to it in a pass that decides nothing yet: the session's own transcript
+// grew since the last pass, with no call of its own open, so only the status
+// record names the prompt.
+func TestTheFirstAlertSaysAPersonMustAnswerOverAGrownTranscript(t *testing.T) {
+	p := newLeftPass(t)
+	setTestRoute(t, p.home, true)
+	send := &recordingSend{}
+	p.w.cfg.Send, p.w.cfg.Host = send.send, "devbox"
+	working := promptRowOf(sessA, "")
+	working.Status = "busy"
+	p.open(sessA)
+	p.r.listing = runner.Listing{Rows: []runner.Row{working}}
+	pass(t, p.w)
+
+	p.write(p.transcript(sessA), readText(t, p.transcript(sessA))+callTurn("turn-1", false, armAt, "toolu_1 Agent")+resultLine("toolu_1"))
+	p.subagent(sessA, "a1", armAt, "toolu_s1 Bash")
+	p.subagent(sessA, "a2", armAt, "toolu_s2 Bash")
+	p.job(sessA, agentsInFlight("a1", "a2"))
+	p.waitsFor("permission prompt")
+	p.clock.add(time.Minute)
+	if decision, reason := p.pass(t); reason != string(WhyTranscriptUndecided) {
+		t.Fatalf("decided %s %s, want a pass that decides nothing", decision, reason)
+	}
+	got := send.sent()
+	if len(got) != 1 || got[0].Kind != AlertFirst || !strings.Contains(got[0].Body, personMustAnswer) {
+		t.Fatalf("sent %+v, want a first alert that says a person must answer", got)
 	}
 }
 

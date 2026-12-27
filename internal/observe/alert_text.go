@@ -135,9 +135,9 @@ func alertLabel(e passEntry) string {
 }
 
 // personMustAnswer is what an alert adds about a permission prompt niwa
-// leaves for good because a subagent's call is open beside another one. It
-// says nothing of what the session wrote, so it goes out withheld too.
-const personMustAnswer = "niwa won't act on this one, however long it waits: a subagent's call is open beside another call, so a person has to answer."
+// leaves for as long as a subagent's call is open beside another one. It says
+// nothing of what the session wrote, so it goes out withheld too.
+const personMustAnswer = "niwa won't act on this one while a subagent's call is open beside another call, however long it waits, so a person has to answer."
 
 // alertText builds an alert's title and body. host is the host's name; the
 // detail is read from the transcript only while text is included. With

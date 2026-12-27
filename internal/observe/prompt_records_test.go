@@ -94,6 +94,11 @@ func callTurn(uuid string, sidechain bool, at time.Time, calls ...string) string
 // up in nothing niwa writes.
 const callText = "text-of-a-call"
 
+// resultLine is the line that answers call id, with callText in the result.
+func resultLine(id string) string {
+	return fmt.Sprintf(`{"type":"user","uuid":"r-%s","message":{"content":[{"type":"tool_result","tool_use_id":%q,"content":%q}]}}`, id, id, callText) + "\n"
+}
+
 // open writes session's transcript, whose last turn has calls open.
 func (p *promptRecords) open(session string, calls ...string) {
 	p.t.Helper()

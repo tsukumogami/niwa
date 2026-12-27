@@ -61,7 +61,8 @@ func SamePrompt(a, b string) bool { return a != "" && a == b }
 //
 // A permission prompt has to pass ReadPrompt again and be the same prompt. A
 // question a workspace lets niwa act on has to be listed as a question still
-// and stand on the same call.
+// and stand on the same call, or, when neither look found a call, be the same
+// dialog by questionID.
 func StillStands(req UnstickRequest, s PromptSources) DecisionReason {
 	now, known := dialogOf(s.WaitingFor)
 	switch {
@@ -80,10 +81,20 @@ func StillStands(req UnstickRequest, s PromptSources) DecisionReason {
 	switch {
 	case err != nil:
 		return WhyOpenCallsUnreadable
-	case dialogCall(calls) != req.CallID:
+	case dialogCall(calls) != req.CallID,
+		req.CallID == "" && !SamePrompt(req.PromptID, questionID(s)):
 		return WhyDialogChanged
 	}
 	return ""
+}
+
+// questionID is the identity of a question dialog that has no call to know it
+// by: the time Claude Code last changed the session's status, "" when the
+// status record gives none.
+func questionID(s PromptSources) string {
+	// Without a record there is no time, whatever the error.
+	rec, _ := sources.ReadPromptRecord(s.SessionsDir, s.PID, s.Session)
+	return promptID(rec.UpdatedAt, nil)
 }
 
 // dialogOf is the class of dialog a listing's waitingFor names, "" for a row
@@ -203,9 +214,10 @@ func readOpenCalls(s PromptSources, agents sources.JobAgents) openCalls {
 		c.ids = append(c.ids, call.ID)
 		c.subagents++
 	}
-	// The session waits for a subagent it started, and niwa found no call of
-	// one: the subagent's call may be open where niwa doesn't look.
-	hidden := started > 0 && c.subagents == 0
+	// The session waits for more subagents than niwa found calls of: another
+	// one's call may be open where niwa doesn't look. With two found the
+	// prompt is left whatever else is open.
+	hidden := started > c.subagents && c.subagents < 2
 	c.known = ownErr == nil && subsErr == nil && agents.Known && !hidden
 	return c
 }

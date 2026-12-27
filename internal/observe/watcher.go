@@ -765,6 +765,16 @@ func (w *Watcher) Pass(ctx context.Context) error {
 		// stopped (DecidedClass): those readings change nothing here.
 		class := DecidedClass(r)
 		endedFree := class.State() == StateIdle && !r.WaitingOnPerson
+		// The look comes before anything is decided: a prompt nothing is
+		// decided about yet can still get its first alert this pass.
+		var prompt PromptLook
+		switch {
+		case class == ClassPermissionPrompt:
+			prompt = ReadPrompt(w.promptSources(m, snaps[i].Rows, ids.certain[m.SessionID]))
+			entries[i].leftToPerson = prompt.Refusal == WhySubagentBesideCall
+		case class == ClassQuestionDialog && callIDs[i] == "":
+			prompt.ID = questionID(w.promptSources(m, snaps[i].Rows, ids.certain[m.SessionID]))
+		}
 		if DecidesFromRecordAlone(r) {
 			// Recorded as waiting on a person, but decided like the
 			// transcript's can't tell: no table, no kept state touched.
@@ -773,11 +783,6 @@ func (w *Watcher) Pass(ctx context.Context) error {
 				values = append(values, DecisionLine{T: now, Kind: kindDecision, Session: m.SessionID, Class: r.Class, Decision: DecisionCantTell, Reason: WhyTranscriptUndecided})
 			}
 			continue
-		}
-		var prompt PromptLook
-		if class == ClassPermissionPrompt {
-			prompt = w.readPrompt(m, snaps[i].Rows, ids.certain[m.SessionID])
-			entries[i].leftToPerson = prompt.Refusal == WhySubagentBesideCall
 		}
 		lines, wakeWaits := w.decide(m, class, endedFree, questions[i], callIDs[i], prompt, &host, canAct, now)
 		for _, d := range lines {
@@ -1219,7 +1224,7 @@ func (w *Watcher) decide(m Marker, class Class, endedFree, question bool, callID
 		}
 	}
 	if decision == DecisionAct {
-		if w.startAct(m, UnstickRequest{Class: class, CallID: st.CallID, PromptID: st.PromptID, Case: in.Case}, &st, *host, now) {
+		if w.startAct(m, UnstickRequest{Class: class, CallID: st.CallID, PromptID: prompt.ID, Case: in.Case}, &st, *host, now) {
 			return lines, wakeWaits
 		}
 		// The act couldn't be recorded as begun, so it doesn't start.
@@ -1816,9 +1821,9 @@ func (w *Watcher) readStatusRecord(m Marker, rows []runner.Row) sources.StatusRe
 	return sources.StatusRecordUnread
 }
 
-// readPrompt looks at the permission prompt m's session stands on, at the
-// live row rows hold. certain is readJob's.
-func (w *Watcher) readPrompt(m Marker, rows []runner.Row, certain bool) PromptLook {
+// promptSources is where to read about the dialog m's session stands on, at
+// the live row rows hold. certain is readJob's.
+func (w *Watcher) promptSources(m Marker, rows []runner.Row, certain bool) PromptSources {
 	s := PromptSources{Session: m.SessionID, Recorded: m.Recorded(), JobsDir: w.cfg.JobsDir, SessionsDir: w.cfg.SessionsDir, Pending: &w.pending}
 	for _, row := range rows {
 		if !row.Unusable && live(row) {
@@ -1835,7 +1840,7 @@ func (w *Watcher) readPrompt(m Marker, rows []runner.Row, certain bool) PromptLo
 	if w.cfg.ProcessStart != nil {
 		s.Started = w.cfg.ProcessStart(s.PID)
 	}
-	return ReadPrompt(s)
+	return s
 }
 
 // readPending reads whether the last turn of m's session's transcript at path

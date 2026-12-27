@@ -33,8 +33,9 @@ type UnstickRequest struct {
 	Class  Class
 	CallID string
 	// PromptID is the identity of the permission prompt the act is for
-	// (PromptLook.ID), "" for a question. The last look before the stop
-	// refuses any other prompt.
+	// (PromptLook.ID), or of a question with no CallID (questionID), ""
+	// for any other question. The last look before the stop refuses any
+	// other dialog.
 	PromptID string
 	// Case is the dialog's case the pass that decided the act read from the
 	// workspace's needs read, "" without one; the act's re-checks refuse

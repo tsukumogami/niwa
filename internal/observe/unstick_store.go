@@ -293,13 +293,16 @@ func moveUnstickState(home, from, to string) error {
 //
 // prompt is a permission prompt's identity as this pass read it. One prompt
 // can follow another with no pass in between, so one not known to be the
-// kept one (SamePrompt) is a new dialog. A question's isn't read: any
+// kept one (SamePrompt) is a new dialog. A question's isn't kept: any
 // question that follows another shares its wait.
 //
 // callID is the dialog's pending call as this pass read it. A new dialog, or
 // a call that changed under the same one, drops the answers' hold and
 // release and the time an act was refused, since they are about another dialog.
 func (st UnstickState) onDialog(class Class, callID, prompt string, now time.Time) UnstickState {
+	if class != ClassPermissionPrompt {
+		prompt = ""
+	}
 	another := class == ClassPermissionPrompt && !SamePrompt(st.PromptID, prompt)
 	if st.Class != class || st.FirstSeen.IsZero() || another {
 		st.Class, st.PromptID = class, prompt

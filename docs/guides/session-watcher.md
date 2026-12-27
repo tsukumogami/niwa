@@ -500,9 +500,9 @@ can't be read, holds a wait as it is: nothing is sent and nothing is
 cleared.
 
 At a permission prompt with a subagent's call open beside another call, the
-first alert and each repeat add that niwa won't act on this one, however long
-it waits, and that a person has to answer. They say it with the text withheld
-too. In the record, that session's decision line reads `leave` with
+first alert and each repeat add that niwa won't act on this one while that is so,
+however long it waits, and that a person has to answer. They say it with the text
+withheld too. In the record, that session's decision line reads `leave` with
 `subagent-beside-call`.
 
 Which alerts went out is kept per session in `~/.niwa/observer/alert/`, so
@@ -1669,10 +1669,11 @@ were written. It prints, logs and stores nothing of what a call contains or
 returned, and it reads the records of no other session. A question open
 anywhere, a sandbox request, a subagent's call open beside another call, or no
 open call at all leaves the session alone. So does a record that is missing, too
-large, or in a form niwa doesn't know, and so does a missing field: if a later
-Claude Code version renames one, the observer leaves every permission prompt
-alone until niwa knows the new name. Each case has its own word in the table
-under [Decision lines](#decision-lines).
+large, or in a form niwa doesn't know, and so does work beside the turn of a kind
+niwa doesn't know, or an open agent call whose subagent niwa finds no call of.
+So does a missing field: if a later Claude Code version renames one, the
+observer leaves every permission prompt alone until niwa knows the new name. Each
+case has its own word in the table under [Decision lines](#decision-lines).
 
 **Which prompt it is** follows from two things: the open calls' ids and
 `statusUpdatedAt`, which Claude Code moves when a dialog changes. The ten minutes
@@ -1686,9 +1687,10 @@ once more. For a permission prompt it reads all of the above again, checks that
 no `claude attach` process runs for the session, and refuses unless the session
 stands on the very prompt the pass decided on. For a question that a workspace
 lets niwa act on, it checks that the listing still names a question and that the
-same call is open. A dialog that is another one now refuses with
-`dialog-changed`, and nothing is stopped. An owed wake skips this look: its
-session is already stopped, and its dialog is gone.
+same call is open. A question with no open call is known by `statusUpdatedAt`
+instead, and one without that either is left. A dialog that is another one now
+refuses with `dialog-changed`, and nothing is stopped. An owed wake skips this
+look: its session is already stopped, and its dialog is gone.
 
 **The time that remains.** Claude Code has no way to stop a session only if it
 still stands on a given prompt. So a short time is left between niwa's last read

@@ -161,6 +161,28 @@ func TestAPromptIsMovedOnlyWhenEveryRecordAgrees(t *testing.T) {
 		"a subagent at work with no transcript": {func(_ *testing.T, p *leftPass) { p.job(sessA, agentsInFlight("a1")) }, WhyOpenCallsUnreadable},
 		"an agent call and no subagent's":       {func(_ *testing.T, p *leftPass) { p.open(sessA, "toolu_1 Agent") }, WhyOpenCallsUnreadable},
 		"an older agent call and no subagent's": {func(_ *testing.T, p *leftPass) { p.open(sessA, own, "toolu_2 Task") }, WhyOpenCallsUnreadable},
+		"two agent calls and one subagent's": {func(_ *testing.T, p *leftPass) {
+			p.open(sessA, "toolu_1 Agent", "toolu_2 Agent")
+			p.subagent(sessA, "a1", armAt, sub)
+			p.job(sessA, `"inFlight":{"tasks":2,"kinds":["local_agent","local_bash"]},"fan":[{"id":"a1","kind":"agent"}]`)
+		}, WhyOpenCallsUnreadable},
+		"three agent calls and two subagents'": {func(_ *testing.T, p *leftPass) {
+			p.open(sessA, "toolu_1 Agent", "toolu_2 Agent", "toolu_3 Agent")
+			p.subagent(sessA, "a1", armAt, sub)
+			p.subagent(sessA, "a2", armAt, "toolu_s2 Bash")
+			p.job(sessA, agentsInFlight("a1", "a2"))
+		}, WhySubagentBesideCall},
+		"work of a kind niwa doesn't know": {func(_ *testing.T, p *leftPass) {
+			p.job(sessA, `"inFlight":{"tasks":1,"kinds":["local_other"]}`)
+		}, WhyOpenCallsUnreadable},
+		"a call answered before the open one": {func(_ *testing.T, p *leftPass) {
+			p.write(p.transcript(sessA), callTurn("turn-0", false, armAt, "toolu_0 Bash")+resultLine("toolu_0")+callTurn("turn-1", false, armAt, own))
+		}, ""},
+		"a subagent's answered call before its open one": {func(_ *testing.T, p *leftPass) {
+			p.open(sessA)
+			p.write(p.agentFile(sessA, "a1"), callTurn("s-0", true, armAt, "toolu_s0 Bash")+resultLine("toolu_s0")+callTurn("s-1", true, armAt, sub))
+			p.job(sessA, agentsInFlight("a1"))
+		}, ""},
 		"a subagent's transcript in no known form": {func(_ *testing.T, p *leftPass) {
 			p.write(p.agentFile(sessA, "a1"), `{"kind":"new"}`+"\n")
 		}, WhyOpenCallsUnreadable},

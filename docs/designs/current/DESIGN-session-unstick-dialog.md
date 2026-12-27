@@ -438,11 +438,13 @@ belong to one prompt, and hands it to the act. The act compares it in
 of all before the stop note: after the core's second listing and its second look
 for a standing stop. A pending wake skips it, since no stop follows. A question
 that a workspace lets the observer act on goes through the same hook, by the
-listing's word and the open call's id.
+listing's word and the open call's id, or by `statusUpdatedAt` when no call is
+open.
 
-A field or record that's missing or unreadable leaves the session. So a Claude
-Code version that renames one stops the observer from acting on permission
-prompts, and never makes it act on the wrong one.
+A field or record that's missing or unreadable leaves the session, and so does
+work in flight of a kind niwa doesn't know: it may have open calls of its own. So
+a Claude Code version that renames one stops the observer from acting on
+permission prompts, and never makes it act on the wrong one.
 
 A short time remains between the hook and the stop, because `claude stop` takes no
 condition. The guide says what can happen in it. If Claude Code gets a conditional

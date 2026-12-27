@@ -48,8 +48,9 @@ func ReadJobLook(jobsDir, running, recorded string) JobLook {
 // agentsOf judges a state file's inFlight and fan. A missing fan is normal
 // while inFlight counts no subagent; everything else missing, of another type
 // or at odds with the rest leaves the answer unknown: a missing inFlight, a
-// count with no kinds, a subagent counted that fan doesn't show at work, and a
-// fan entry that names no kind, or no id for a subagent.
+// count with no kinds, a subagent counted that fan doesn't show at work, a
+// fan entry that names no kind, or no id for a subagent, and work of a kind
+// niwa doesn't know, which may have calls of its own where niwa doesn't look.
 func agentsOf(data []byte) JobAgents {
 	var s struct {
 		InFlight json.RawMessage `json:"inFlight"`
@@ -81,12 +82,15 @@ func agentsOf(data []byte) JobAgents {
 		switch {
 		case e.Kind == "":
 			return JobAgents{}
-		case !agentKind(e.Kind) || !absent(bytes.TrimSpace(e.DoneAt)):
+		case !absent(bytes.TrimSpace(e.DoneAt)) || callFreeKinds[e.Kind]:
 			continue
-		case e.ID == "":
+		case !agentKind(e.Kind) || e.ID == "":
 			return JobAgents{}
 		}
 		working = append(working, e.ID)
+	}
+	if slices.ContainsFunc(*f.Kinds, func(k string) bool { return !agentKind(k) && !callFreeKinds[k] }) {
+		return JobAgents{}
 	}
 	if slices.ContainsFunc(*f.Kinds, agentKind) {
 		// With other kinds in flight the count doesn't say how many are
@@ -98,6 +102,10 @@ func agentsOf(data []byte) JobAgents {
 	}
 	return JobAgents{Known: true, Working: working}
 }
+
+// callFreeKinds are the kind words of work that makes no tool calls of its
+// own: a background shell, in inFlight and in fan, and a monitor.
+var callFreeKinds = map[string]bool{"local_bash": true, "shell": true, "monitor": true}
 
 // agentKind reports whether a kind word of inFlight ("local_agent") or fan
 // ("agent") is a subagent's.
