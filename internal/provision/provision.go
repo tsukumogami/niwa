@@ -132,7 +132,7 @@ func Instance(ctx context.Context, opts Options) (res Result, failed error) {
 	token := GitHubToken
 	if opts.Collect {
 		token = func() string {
-			t := GitHubToken()
+			t := gitHubToken(ctx)
 			childoutput.Hide(ctx, t)
 			return t
 		}

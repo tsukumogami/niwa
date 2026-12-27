@@ -22,7 +22,7 @@ fetch_mechanism = "github-tarball"
 		t.Fatal(err)
 	}
 
-	matches, haveGit := EnumerateGitHubRemotes(dir)
+	matches, haveGit := EnumerateGitHubRemotes(t.Context(), dir)
 	if !haveGit {
 		t.Fatal("expected haveGit=true when marker present")
 	}
@@ -50,7 +50,7 @@ fetch_mechanism = "git-clone-fallback"
 		t.Fatal(err)
 	}
 
-	matches, haveGit := EnumerateGitHubRemotes(dir)
+	matches, haveGit := EnumerateGitHubRemotes(t.Context(), dir)
 	if !haveGit {
 		t.Error("expected haveGit=true (marker present), the guardrail just doesn't fire")
 	}
@@ -65,7 +65,7 @@ func TestEnumerateGitHubRemotes_MalformedMarkerFallsThroughToGit(t *testing.T) {
 		t.Fatal(err)
 	}
 	// No git either, so haveGit should be false (fell through, found nothing).
-	_, haveGit := EnumerateGitHubRemotes(dir)
+	_, haveGit := EnumerateGitHubRemotes(t.Context(), dir)
 	if haveGit {
 		t.Error("malformed marker + no git should yield haveGit=false")
 	}
@@ -74,7 +74,7 @@ func TestEnumerateGitHubRemotes_MalformedMarkerFallsThroughToGit(t *testing.T) {
 func TestEnumerateGitHubRemotes_MissingMarkerFallsThroughToGit(t *testing.T) {
 	dir := t.TempDir()
 	// Empty dir, no marker, no git.
-	_, haveGit := EnumerateGitHubRemotes(dir)
+	_, haveGit := EnumerateGitHubRemotes(t.Context(), dir)
 	if haveGit {
 		t.Error("empty dir should yield haveGit=false")
 	}

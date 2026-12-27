@@ -8,6 +8,9 @@ import (
 	"encoding/xml"
 	"errors"
 	"fmt"
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"log/slog"
 	"maps"
 	"os"
@@ -23,6 +26,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/launchreg"
 	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/removalpass"
+	"github.com/tsukumogami/niwa/internal/sessionlist"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -30,7 +34,13 @@ import (
 // environment is the fixture's until the test ends, and no agent is above it.
 func prepareHere(t *testing.T) (*launchFixture, niwa.PrepareOptions) {
 	t.Helper()
-	w := newLaunchFixture(t, buildNiwa(t), buildTool(t, "./test/standin/agent"), recordedKind{name: "skips"})
+	return prepareKind(t, recordedKind{name: "skips"})
+}
+
+// prepareKind is prepareHere on a workspace of kind.
+func prepareKind(t *testing.T, kind recordedKind) (*launchFixture, niwa.PrepareOptions) {
+	t.Helper()
+	w := newLaunchFixture(t, buildNiwa(t), buildTool(t, "./test/standin/agent"), kind)
 	before := os.Environ()
 	set := func(env []string) {
 		os.Clearenv()
@@ -49,17 +59,30 @@ func prepareHere(t *testing.T) (*launchFixture, niwa.PrepareOptions) {
 	}
 }
 
-// silent calls f and fails the test if it writes to standard output or error.
+// silent calls f and fails the test if it writes to standard output or error,
+// or leaves this process's environment or working folder changed.
 func silent(t *testing.T, f func()) {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "printed")
 	file, err := os.Create(path)
 	must(t, err)
+	// A caller compares the files of its fixture, and this is among them.
+	defer os.Remove(path)
 	defer file.Close()
-	stdout, stderr := os.Stdout, os.Stderr
+	where := func() []string {
+		dir, err := os.Getwd()
+		must(t, err)
+		return append(os.Environ(), dir)
+	}
+	stdout, stderr, before := os.Stdout, os.Stderr, where()
 	os.Stdout, os.Stderr = file, file
-	defer func() { os.Stdout, os.Stderr = stdout, stderr }()
-	f()
+	func() {
+		defer func() { os.Stdout, os.Stderr = stdout, stderr }()
+		f()
+	}()
+	if !slices.Equal(before, where()) {
+		t.Error("the call changed the process's environment or its working folder")
+	}
 	if said := contents(t, path); len(said) > 0 {
 		t.Errorf("the call printed %q", said)
 	}
@@ -73,12 +96,10 @@ func TestPrepareInstance(t *testing.T) {
 	w, opts := prepareHere(t)
 	end := time.Date(2027, 1, 2, 3, 4, 5, 0, time.UTC)
 	marked := 0
-	clock := launchreg.MarkerClock
-	t.Cleanup(func() { launchreg.MarkerClock = clock })
-	launchreg.MarkerClock = func() time.Time {
+	onMarker(t, func() time.Time {
 		marked++
 		return end.Add(time.Duration(marked-2) * time.Hour)
-	}
+	})
 
 	var inst *niwa.PreparedInstance
 	var err error
@@ -122,35 +143,24 @@ func TestPrepareInstance(t *testing.T) {
 // A call that is given up once the instance is made removes it and its link.
 func TestPrepareInstanceTakesBackWhatItMade(t *testing.T) {
 	w, opts := prepareHere(t)
-	// The fixture's remotes are on this disk.
-	newEnv := removalpass.NewRemovalEnv
-	t.Cleanup(func() { removalpass.NewRemovalEnv = newEnv })
-	removalpass.NewRemovalEnv = func(root, home, path string) *removal.Env {
-		return removal.NewEnv(root, home, path, removal.WithFileRemotes())
-	}
+	fileRemotes(t)
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	clock := launchreg.MarkerClock
-	t.Cleanup(func() { launchreg.MarkerClock = clock })
 	marked := 0
-	launchreg.MarkerClock = func() time.Time {
+	onMarker(t, func() time.Time {
 		if marked++; marked == 2 {
 			cancel()
 		}
 		return time.Now()
-	}
+	})
 
 	var err error
 	silent(t, func() { _, err = niwa.PrepareInstance(ctx, opts) })
 	if !errors.Is(err, context.Canceled) || marked != 2 {
 		t.Errorf("the call gave %v, having marked the instance %d times", err, marked)
 	}
-	for _, pattern := range []string{filepath.Join(w.root, "work+*"), filepath.Dir(workspace.HookNiwaLink(w.root, "*"))} {
-		left, globErr := filepath.Glob(pattern)
-		must(t, globErr)
-		if len(left) > 0 {
-			t.Errorf("the call left %q: %v", left, err)
-		}
+	if left := append(w.instances(t), w.links(t)...); len(left) > 0 {
+		t.Errorf("the call left %q: %v", left, err)
 	}
 }
 
@@ -196,4 +206,130 @@ func TestPrepareInstanceRefuses(t *testing.T) {
 			t.Errorf("%s shows a value or the task: %s", form, text)
 		}
 	}
+}
+
+// fileRemotes lets the removal rule read the fixture's repositories, which are
+// on this disk, until the test ends.
+func fileRemotes(t *testing.T) {
+	t.Helper()
+	newEnv := removalpass.NewRemovalEnv
+	t.Cleanup(func() { removalpass.NewRemovalEnv = newEnv })
+	removalpass.NewRemovalEnv = func(root, home, path string, opts ...removal.EnvOption) *removal.Env {
+		return removal.NewEnv(root, home, path, append(opts, removal.WithFileRemotes())...)
+	}
+}
+
+// onMarker sets the clock the pending marker is written by until the test
+// ends. A create asks it twice: first and last.
+func onMarker(t *testing.T, clock func() time.Time) {
+	t.Helper()
+	before := launchreg.MarkerClock
+	t.Cleanup(func() { launchreg.MarkerClock = before })
+	launchreg.MarkerClock = clock
+}
+
+// instances is the instance folders in the workspace, and links the folders of
+// the links their hooks run, one for each instance and of its name.
+func (w *launchFixture) instances(t *testing.T) []string {
+	t.Helper()
+	found, err := filepath.Glob(filepath.Join(w.root, "work+*"))
+	must(t, err)
+	return found
+}
+
+func (w *launchFixture) links(t *testing.T) []string {
+	t.Helper()
+	found, err := filepath.Glob(filepath.Dir(workspace.HookNiwaLink(w.root, "*")))
+	must(t, err)
+	return found
+}
+
+// clear removes every instance and its link.
+func (w *launchFixture) clear(t *testing.T) {
+	t.Helper()
+	for _, path := range append(w.instances(t), w.links(t)...) {
+		must(t, os.RemoveAll(path))
+	}
+}
+
+// setup gives the workspace's repository a setup script that runs in the clone
+// with i set to the instance's folder.
+func (w *launchFixture) setup(t *testing.T, script string) {
+	t.Helper()
+	w.app(t, map[string]string{"README.md": "app\n", "scripts/setup/01-ready.sh": "#!/bin/sh\ni=$(cd \"$PWD/../..\" && pwd)\n" + script})
+}
+
+// app replaces the workspace's repository with one that holds files.
+func (w *launchFixture) app(t *testing.T, files map[string]string) {
+	t.Helper()
+	must(t, os.RemoveAll(filepath.Join(w.base, "app.git")))
+	w.repository(t, "app", files)
+}
+
+// pass runs a removal pass on the workspace as one at that time would, and
+// returns what it said.
+func (w *launchFixture) pass(t *testing.T, at time.Time) string {
+	t.Helper()
+	jobs := filepath.Join(w.home, ".claude", "jobs")
+	must(t, os.MkdirAll(jobs, 0o700))
+	var out bytes.Buffer
+	_, err := removalpass.Run(t.Context(), w.root, removalpass.PassActAll, removalpass.PassScope{
+		JobsDir: jobs, Now: at, Out: &out, Grace: &sessionlist.GraceWarning{Out: &out},
+	})
+	must(t, err)
+	return out.String()
+}
+
+func isThere(path string) bool {
+	_, err := os.Lstat(path)
+	return err == nil
+}
+
+// eventually waits for path to be there.
+func eventually(t *testing.T, path string) {
+	t.Helper()
+	for deadline := time.Now().Add(time.Minute); !isThere(path); time.Sleep(20 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("%s never appeared", path)
+		}
+	}
+}
+
+// reasonOf is the reason of an error of PrepareInstance, which has to be a
+// *niwa.Error with a reason its documentation names.
+func reasonOf(t *testing.T, err error) string {
+	t.Helper()
+	var e *niwa.Error
+	if !errors.As(err, &e) {
+		t.Fatalf("the call gave %v, want a *niwa.Error", err)
+	}
+	if !slices.Contains(documentedReasons(t), e.Reason) {
+		t.Errorf("the call gave the reason %s, which its documentation doesn't name", e.Reason)
+	}
+	return e.Reason
+}
+
+// documentedReasons is the reasons in the documentation of PrepareInstance,
+// sorted.
+func documentedReasons(t *testing.T) []string {
+	t.Helper()
+	f, err := parser.ParseFile(token.NewFileSet(), "prepare.go", nil, parser.ParseComments|parser.SkipObjectResolution)
+	must(t, err)
+	for _, d := range f.Decls {
+		if fn, ok := d.(*ast.FuncDecl); ok && fn.Name.Name == "PrepareInstance" {
+			_, list, _ := strings.Cut(fn.Doc.Text(), "reasons of its error are")
+			list, _, _ = strings.Cut(list, ".\n")
+			list = regexp.MustCompile(`\([^)]*\)`).ReplaceAllString(list, ",")
+			var reasons []string
+			for _, r := range regexp.MustCompile(`,|\band\b`).Split(list, -1) {
+				if r = strings.TrimSpace(r); r != "" {
+					reasons = append(reasons, r)
+				}
+			}
+			slices.Sort(reasons)
+			return reasons
+		}
+	}
+	t.Fatal("no function PrepareInstance")
+	return nil
 }

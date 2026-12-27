@@ -25,7 +25,7 @@ func generatedCodexPayload(t *testing.T, req PayloadRequest) (string, map[string
 	req.Scope = agentplan.PayloadInRepo
 	req.Dir = repo
 
-	install, err := InstallPayloadConfig(req, agentplan.For(agent.AgentCodex))
+	install, err := InstallPayloadConfig(t.Context(), req, agentplan.For(agent.AgentCodex))
 	if err != nil {
 		t.Fatalf("InstallPayloadConfig: %v", err)
 	}
@@ -123,7 +123,7 @@ func TestTheGeneratedFileNeverDerivesASandboxFromApprovals(t *testing.T) {
 // nothing partial for a session to choke on.
 func TestARefusedPostureLeavesNoFileBehind(t *testing.T) {
 	repo := t.TempDir()
-	install, err := InstallPayloadConfig(PayloadRequest{
+	install, err := InstallPayloadConfig(t.Context(), PayloadRequest{
 		Scope:   agentplan.PayloadInRepo,
 		Dir:     repo,
 		Servers: []agentplan.MCPServer{{Name: "files", Command: "npx"}},

@@ -4,12 +4,12 @@ import (
 	"context"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"sort"
 	"strings"
 
 	"github.com/tsukumogami/niwa/internal/childoutput"
+	"github.com/tsukumogami/niwa/internal/childproc"
 	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/secret"
 )
@@ -181,7 +181,7 @@ func runSetupScripts(ctx context.Context, repoDir, setupDir string, r *Reporter,
 		r.Log("running setup script %s/%s", repoName, display)
 		prefix := fmt.Sprintf("[%s/%s] ", repoName, display)
 
-		cmd := exec.Command(scriptPath)
+		cmd := childproc.Command(context.WithoutCancel(ctx), scriptPath)
 		cmd.Dir = repoDir
 		cmd.Env = setupScriptEnv(os.Environ(), extraEnv)
 

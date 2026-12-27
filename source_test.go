@@ -180,6 +180,116 @@ var notRunByTheLibrary = func() map[string]string {
 	}
 }()
 
+// ownChildren lists where a package of the library starts a program without
+// internal/childproc, or through it with a context no caller gave, each with
+// why PrepareInstance doesn't get there.
+var ownChildren = func() map[string]string {
+	const (
+		configured = "runs a command the workspace configures, for a pass or RemovalVerdict; the check of an instance nobody was given asks for none"
+		sessions   = "lists Claude Code's sessions for niwa destroy, niwa reset and a pass"
+		worktree   = "for worktrees, and a new instance has none"
+		initOnly   = "niwa init's"
+		watch      = "niwa watch's"
+		observed   = "asks tmux and the like about a running session"
+		functional = "a hook of the functional tests' build"
+	)
+	return map[string]string{
+		"internal/childproc/childproc.go Command": "the one place",
+
+		"internal/observe/runner/runner.go run":                                 observed,
+		"internal/removalpass/destroy_session.go RealListClaudeSessions":        sessions,
+		"internal/removalpass/on_reap.go exec":                                  configured,
+		"internal/removalpass/over.go exec":                                     configured,
+		"internal/removalpass/workspace_command.go runConfiguredCommand":        configured,
+		"internal/testhook/removal_status_functional.go RemovalAfterRecord":     functional,
+		"internal/testhook/removal_status_functional.go RemovalAtTombstoneLock": functional,
+		"internal/testhook/removal_status_functional.go RemovalBeforeDelete":    functional,
+		"internal/testhook/removal_status_functional.go RemovalBeforeStatus":    functional,
+		"internal/watch/containment.go committedAsIs":                           watch,
+		"internal/watch/fetch.go runGit":                                        watch,
+		"internal/watch/kotostore.go var":                                       watch,
+		"internal/workspace/apply.go gitRegistersWorktree":                      worktree,
+		"internal/workspace/bootstrap.go CommandContext":                        initOnly,
+		"internal/workspace/overlaysync.go HeadSHA":                             initOnly,
+		"internal/workspace/worktree_content.go runWorktreeHooks":               worktree,
+		"internal/worktree/worktree.go CommandContext":                          worktree,
+	}
+}()
+
+// childFaults lists the places in f that ownChildren has to list.
+func childFaults(f *ast.File) []string {
+	isSel := func(n ast.Node, x string, names ...string) bool {
+		s, ok := n.(*ast.SelectorExpr)
+		if !ok {
+			return false
+		}
+		id, ok := s.X.(*ast.Ident)
+		return ok && id.Name == x && slices.Contains(names, s.Sel.Name)
+	}
+	var found []string
+	for _, d := range f.Decls {
+		in := "var"
+		if fn, ok := d.(*ast.FuncDecl); ok {
+			in = fn.Name.Name
+		}
+		ast.Inspect(d, func(n ast.Node) bool {
+			if isSel(n, "exec", "Command", "CommandContext") || isSel(n, "os", "StartProcess") {
+				found = append(found, in)
+			}
+			call, ok := n.(*ast.CallExpr)
+			if !ok || len(call.Args) == 0 {
+				return true
+			}
+			fn, _ := call.Fun.(*ast.Ident)
+			if !isSel(call.Fun, "childproc", "Command") && (fn == nil || fn.Name != "gitCommand") {
+				return true
+			}
+			if ctx, ok := call.Args[0].(*ast.CallExpr); ok && isSel(ctx.Fun, "context", "Background", "TODO") {
+				found = append(found, in)
+			}
+			return true
+		})
+	}
+	return found
+}
+
+// Every program PrepareInstance runs is made in internal/childproc, with a
+// context that comes from the call's. That context says to keep what the program
+// prints apart, and a test sees it there
+// (TestPrepareInstanceKeepsItsChildrensOutputApart).
+func TestTheLibraryStartsItsChildrenInOnePlace(t *testing.T) {
+	seen := map[string]bool{}
+	for _, dir := range library(t) {
+		for path, f := range parseDir(t, dir, false) {
+			for _, in := range childFaults(f) {
+				seen[filepath.ToSlash(path)+" "+in] = true
+			}
+		}
+	}
+	for place := range seen {
+		if ownChildren[place] == "" {
+			t.Errorf("%s starts a program of its own, and ownChildren doesn't say why it may", place)
+		}
+	}
+	for place := range ownChildren {
+		if !seen[place] {
+			t.Errorf("ownChildren lists %s, which is gone", place)
+		}
+	}
+	f, err := parser.ParseFile(token.NewFileSet(), "planted.go", `package p
+
+func a() { exec.Command("git") }
+func b() { x := exec.CommandContext; x(ctx, "git") }
+func c() { childproc.Command(context.Background(), "git") }
+func d() { gitCommand(context.TODO(), "status") }
+func e() { childproc.Command(context.WithoutCancel(ctx), "git"); gitCommand(ctx) }
+`, 0)
+	must(t, err)
+	if got := childFaults(f); !slices.Equal(got, []string{"a", "b", "c", "d"}) {
+		t.Errorf("childFaults found %q", got)
+	}
+}
+
 // The library never prints for its caller, ends its caller's process or
 // looks for a niwa binary.
 func TestTheLibraryLeavesTheProcessAlone(t *testing.T) {

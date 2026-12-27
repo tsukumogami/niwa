@@ -440,7 +440,7 @@ func TestCleanupLooksInAWorktreeNothingRecorded(t *testing.T) {
 			wt := cleanupNiwaWorktree(t, m.inst, "app-"+id)
 			measuredClaudeRm(m.cleanupFixture, wt)
 			for _, dir := range []string{filepath.Join(m.inst, "app"), wt} {
-				if err := gitexclude.EnsureRepoExclude(dir); err != nil {
+				if err := gitexclude.EnsureRepoExclude(t.Context(), dir); err != nil {
 					t.Fatal(err)
 				}
 			}

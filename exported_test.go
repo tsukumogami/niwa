@@ -33,17 +33,11 @@ func ExportedCalls(t *testing.T) []string {
 	return names
 }
 
-// overlapsNone is the exported calls that no other call has to run beside.
-// PrepareInstance makes an instance, and the others answer from what's there.
-var overlapsNone = []string{"PrepareInstance"}
-
-// overlapsEvery fails the test unless overlapped names every exported call but
-// those in overlapsNone.
+// overlapsEvery fails the test unless overlapped names every exported call.
 func overlapsEvery(t *testing.T, overlapped []string) {
 	t.Helper()
 	slices.Sort(overlapped)
-	want := slices.DeleteFunc(ExportedCalls(t), func(name string) bool { return slices.Contains(overlapsNone, name) })
-	if !slices.Equal(overlapped, want) {
-		t.Errorf("the test overlaps the calls %q, and the package exports %q beside those that need none", overlapped, want)
+	if want := ExportedCalls(t); !slices.Equal(overlapped, want) {
+		t.Errorf("the test overlaps the calls %q, and the package exports %q", overlapped, want)
 	}
 }

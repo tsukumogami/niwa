@@ -616,7 +616,7 @@ func TestGitCalls_OutputApart(t *testing.T) {
 			return FetchRepo(ctx, broken, NewCollectingReporter())
 		},
 		"exclude": func(ctx context.Context) error {
-			return childoutput.For(ctx, gitexclude.EnsureRepoExclude(broken))
+			return childoutput.For(ctx, gitexclude.EnsureRepoExclude(ctx, broken))
 		},
 	}
 	for name, call := range calls {

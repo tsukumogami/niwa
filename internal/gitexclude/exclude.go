@@ -7,14 +7,15 @@ package gitexclude
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 
 	"github.com/tsukumogami/niwa/internal/childoutput"
+	"github.com/tsukumogami/niwa/internal/childproc"
 )
 
 // errNotGitRepo signals that the target working tree is not a git repository,
@@ -53,8 +54,8 @@ var niwaExcludePatterns = []string{"*.local*", ".niwa/"}
 // secret-output target paths whose names are not matched by the base
 // "*.local*") unioned into the managed block, deduplicated against the base set
 // in stable order. Callers that pass none get exactly the historical behavior.
-func EnsureRepoExclude(tree string, extraPatterns ...string) error {
-	commonDir, err := gitCommonDir(tree)
+func EnsureRepoExclude(ctx context.Context, tree string, extraPatterns ...string) error {
+	commonDir, err := gitCommonDir(ctx, tree)
 	if err != nil {
 		if errors.Is(err, errNotGitRepo) {
 			return nil
@@ -110,8 +111,8 @@ func unionPatterns(extra []string) []string {
 // callers that must positively confirm git-ignore coverage can be recorded
 // before writing a custom-named secret file (a non-git tree means
 // EnsureRepoExclude would no-op, leaving the file uncovered).
-func IsGitRepo(tree string) bool {
-	_, err := gitCommonDir(tree)
+func IsGitRepo(ctx context.Context, tree string) bool {
+	_, err := gitCommonDir(ctx, tree)
 	return err == nil
 }
 
@@ -119,8 +120,8 @@ func IsGitRepo(tree string) bool {
 // For a primary checkout this is <tree>/.git; for a linked worktree it is the
 // primary repository's .git. git's --git-common-dir output may be relative to
 // tree, in which case it is resolved against tree.
-func gitCommonDir(tree string) (string, error) {
-	cmd := exec.Command("git", "-C", tree, "rev-parse", "--git-common-dir")
+func gitCommonDir(ctx context.Context, tree string) (string, error) {
+	cmd := childproc.Command(context.WithoutCancel(ctx), "git", "-C", tree, "rev-parse", "--git-common-dir")
 	// Force the C locale so git's error text is stable for the not-a-repo check.
 	cmd.Env = append(os.Environ(), "LC_ALL=C")
 	var stderr bytes.Buffer

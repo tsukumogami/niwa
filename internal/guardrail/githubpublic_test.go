@@ -616,7 +616,7 @@ func TestEnumerateGitHubRemotesRegexSamples(t *testing.T) {
 // top-level "guardrail skipped" warning.
 func TestEnumerateGitHubRemotesRejectsUnknownPath(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "nope")
-	_, haveGit := EnumerateGitHubRemotes(dir)
+	_, haveGit := EnumerateGitHubRemotes(t.Context(), dir)
 	if haveGit {
 		t.Error("expected haveGit=false for non-existent path")
 	}

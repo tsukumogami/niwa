@@ -231,11 +231,11 @@ func prepareInstance(ctx context.Context, opts PrepareOptions) (*PreparedInstanc
 	}
 	inst := &PreparedInstance{Path: res.Path, Name: res.Name}
 	if err := inst.settle(req, cfg, gc, spec); err != nil {
-		return nil, inst.remove(root, err)
+		return nil, inst.remove(ctx, root, err)
 	}
 	// Last, so that a call that was given up leaves no instance.
 	if err := ctx.Err(); err != nil {
-		return nil, inst.remove(root, err)
+		return nil, inst.remove(ctx, root, err)
 	}
 	for _, w := range res.Warnings {
 		warn("%s", w)
@@ -317,21 +317,25 @@ func (i *PreparedInstance) settle(req LaunchRequest, cfg *config.WorkspaceConfig
 	for name := range state.Repos {
 		repos[name] = true
 	}
-	_, err = launchplan.MergeDeclaredPlugins(nil, i.Path, repos)
-	return err
+	if _, err = launchplan.MergeDeclaredPlugins(nil, i.Path, repos); err != nil {
+		// The message is one a command prints as it is.
+		return errors.New(strings.TrimPrefix(err.Error(), "niwa: error: "))
+	}
+	return nil
 }
 
 // remove takes back an instance nobody was given, and returns why. A setup
 // script can have left work in it, so the removal rule is asked first. What the
 // rule keeps stays as it is, its pending marker with it, for a later pass to
-// judge. It takes no context: it also runs when the call's has ended.
-func (i *PreparedInstance) remove(root string, why error) error {
+// judge. It runs whole when ctx has ended.
+func (i *PreparedInstance) remove(ctx context.Context, root string, why error) error {
+	ctx = context.WithoutCancel(ctx)
 	release, err := provision.TakeLock(i.Path, "create")
 	if err != nil {
 		return &workspace.LeftoverError{What: "folder", Path: i.Path, Err: why, Remove: err}
 	}
 	defer release()
-	if kept := i.keptByRule(root); kept != "" {
+	if kept := i.keptByRule(ctx, root); kept != "" {
 		return &workspace.LeftoverError{What: "folder", Path: i.Path, Err: why, Kept: kept}
 	}
 	// With no reporter a destroy prints.
@@ -349,9 +353,9 @@ func (i *PreparedInstance) remove(root string, why error) error {
 // keptByRule is why the removal rule keeps the instance, or empty when it lets
 // it go. A rule that can't be asked keeps it. What a check found isn't said: it
 // can hold what git or gh printed.
-func (i *PreparedInstance) keptByRule(root string) string {
+func (i *PreparedInstance) keptByRule(ctx context.Context, root string) string {
 	jobsRoot := func() (string, error) { return removal.ResolveJobsRoot(os.LookupEnv, enginebase.HomeDir()) }
-	verdict, unasked := removalpass.JudgeByRule(root, removalpass.RollbackUnit{
+	verdict, unasked := removalpass.JudgeByRule(ctx, root, removalpass.RollbackUnit{
 		Name: i.Name, InstancePath: i.Path,
 		Liveness: removal.LivenessGone, LivenessReason: "no session was started in it",
 		JustCreated: true,
@@ -381,7 +385,7 @@ func checkEnv(env []string, spec agentplan.LaunchSpec) error {
 	for i, kv := range env {
 		name, value, ok := strings.Cut(kv, "=")
 		if !ok || name == "" || strings.ContainsRune(kv, 0) {
-			return invalid("entry %d of Env isn't KEY=VALUE", i)
+			return invalid("entry %d of Env isn't a name, an equals sign and a value", i)
 		}
 		own, set := os.LookupEnv(name)
 		if !set && !slices.Contains(folderVariables, name) {

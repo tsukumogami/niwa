@@ -1,6 +1,7 @@
 package workspace
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -415,8 +416,8 @@ type PayloadRequest struct {
 // -- comes back as an error here, and the caller fails the apply with it. That
 // is deliberate: the alternative to a loud failure is a file that takes the
 // developer's whole session down when the agent tries to load it.
-func InstallPayloadConfig(req PayloadRequest, producer agentplan.Producer) (*PayloadInstall, error) {
-	probe, err := probeContextTree(producer.PayloadProbeSpec(req.Scope, req.Dir))
+func InstallPayloadConfig(ctx context.Context, req PayloadRequest, producer agentplan.Producer) (*PayloadInstall, error) {
+	probe, err := probeContextTree(ctx, producer.PayloadProbeSpec(req.Scope, req.Dir))
 	if err != nil {
 		return nil, err
 	}
@@ -440,7 +441,7 @@ func InstallPayloadConfig(req PayloadRequest, producer agentplan.Producer) (*Pay
 	}
 
 	done := req.writes.beginPlan(plan)
-	written, excludes, err := applyPlan(plan)
+	written, excludes, err := applyPlanIn(ctx, plan)
 	done()
 	if err != nil {
 		return nil, err

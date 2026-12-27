@@ -208,7 +208,7 @@ func TestInstallWritesTheGeneratedConfiguration(t *testing.T) {
 	repo := t.TempDir()
 	producer := agentplan.For(agent.AgentCodex)
 
-	install, err := InstallPayloadConfig(PayloadRequest{Scope: agentplan.PayloadInRepo, Dir: repo, Servers: codexServers(), Existing: nil}, producer)
+	install, err := InstallPayloadConfig(t.Context(), PayloadRequest{Scope: agentplan.PayloadInRepo, Dir: repo, Servers: codexServers(), Existing: nil}, producer)
 	if err != nil {
 		t.Fatalf("InstallPayloadConfig: %v", err)
 	}
@@ -235,7 +235,7 @@ func TestInstallWritesTheGeneratedConfiguration(t *testing.T) {
 		t.Errorf("the generated file does not define the declared server:\n%s", first)
 	}
 
-	if _, err := InstallPayloadConfig(PayloadRequest{Scope: agentplan.PayloadInRepo, Dir: repo, Servers: codexServers(), Existing: nil}, producer); err != nil {
+	if _, err := InstallPayloadConfig(t.Context(), PayloadRequest{Scope: agentplan.PayloadInRepo, Dir: repo, Servers: codexServers(), Existing: nil}, producer); err != nil {
 		t.Fatalf("second install: %v", err)
 	}
 	second, err := os.ReadFile(path)
@@ -257,7 +257,7 @@ func TestValidationFailureWritesNoFile(t *testing.T) {
 		{Name: "streamed", Transport: agentplan.MCPTransportSSE, URL: "https://h/mcp"},
 	}
 
-	if _, err := InstallPayloadConfig(PayloadRequest{Scope: agentplan.PayloadInRepo, Dir: repo, Servers: servers, Existing: nil}, agentplan.For(agent.AgentCodex)); err == nil {
+	if _, err := InstallPayloadConfig(t.Context(), PayloadRequest{Scope: agentplan.PayloadInRepo, Dir: repo, Servers: servers, Existing: nil}, agentplan.For(agent.AgentCodex)); err == nil {
 		t.Fatal("an unmappable declaration installed without an error")
 	}
 	if _, err := os.Stat(filepath.Join(repo, ".codex", "config.toml")); !os.IsNotExist(err) {
@@ -282,7 +282,7 @@ func TestCollisionFailsTheInstall(t *testing.T) {
 	}
 
 	repo := t.TempDir()
-	_, err := InstallPayloadConfig(PayloadRequest{Scope: agentplan.PayloadInRepo, Dir: repo, Servers: codexServers(), Existing: existing}, producer)
+	_, err := InstallPayloadConfig(t.Context(), PayloadRequest{Scope: agentplan.PayloadInRepo, Dir: repo, Servers: codexServers(), Existing: existing}, producer)
 	if err == nil {
 		t.Fatal("a colliding name installed without an error")
 	}
@@ -310,7 +310,7 @@ func TestARepositorysOwnConfigurationIsLeftAlone(t *testing.T) {
 		t.Fatalf("writing %s: %v", path, err)
 	}
 
-	install, err := InstallPayloadConfig(PayloadRequest{Scope: agentplan.PayloadInRepo, Dir: repo, Servers: codexServers(), Existing: nil}, agentplan.For(agent.AgentCodex))
+	install, err := InstallPayloadConfig(t.Context(), PayloadRequest{Scope: agentplan.PayloadInRepo, Dir: repo, Servers: codexServers(), Existing: nil}, agentplan.For(agent.AgentCodex))
 	if err != nil {
 		t.Fatalf("InstallPayloadConfig: %v", err)
 	}
@@ -335,13 +335,13 @@ func TestARepositorysOwnConfigurationIsLeftAlone(t *testing.T) {
 func TestGeneratedConfigurationIsRefreshedInPlace(t *testing.T) {
 	repo := t.TempDir()
 	producer := agentplan.For(agent.AgentCodex)
-	if _, err := InstallPayloadConfig(PayloadRequest{Scope: agentplan.PayloadInRepo, Dir: repo, Servers: codexServers(), Existing: nil}, producer); err != nil {
+	if _, err := InstallPayloadConfig(t.Context(), PayloadRequest{Scope: agentplan.PayloadInRepo, Dir: repo, Servers: codexServers(), Existing: nil}, producer); err != nil {
 		t.Fatalf("first install: %v", err)
 	}
 
 	changed := codexServers()
 	changed[0].Command = "uvx"
-	if _, err := InstallPayloadConfig(PayloadRequest{Scope: agentplan.PayloadInRepo, Dir: repo, Servers: changed, Existing: nil}, producer); err != nil {
+	if _, err := InstallPayloadConfig(t.Context(), PayloadRequest{Scope: agentplan.PayloadInRepo, Dir: repo, Servers: changed, Existing: nil}, producer); err != nil {
 		t.Fatalf("second install: %v", err)
 	}
 
@@ -360,7 +360,7 @@ func TestGeneratedConfigurationIsRefreshedInPlace(t *testing.T) {
 func TestInstanceRootTakesTheClaudeDocument(t *testing.T) {
 	root := t.TempDir()
 
-	install, err := InstallPayloadConfig(PayloadRequest{Scope: agentplan.PayloadAtInstanceRoot, Dir: root, Servers: codexServers(), Existing: nil}, agentplan.For(agent.AgentClaude))
+	install, err := InstallPayloadConfig(t.Context(), PayloadRequest{Scope: agentplan.PayloadAtInstanceRoot, Dir: root, Servers: codexServers(), Existing: nil}, agentplan.For(agent.AgentClaude))
 	if err != nil {
 		t.Fatalf("InstallPayloadConfig(claude): %v", err)
 	}
@@ -376,7 +376,7 @@ func TestInstanceRootTakesTheClaudeDocument(t *testing.T) {
 		t.Errorf("the generated document is not an .mcp.json:\n%s", data)
 	}
 
-	codex, err := InstallPayloadConfig(PayloadRequest{Scope: agentplan.PayloadAtInstanceRoot, Dir: root, Servers: codexServers(), Existing: nil}, agentplan.For(agent.AgentCodex))
+	codex, err := InstallPayloadConfig(t.Context(), PayloadRequest{Scope: agentplan.PayloadAtInstanceRoot, Dir: root, Servers: codexServers(), Existing: nil}, agentplan.For(agent.AgentCodex))
 	if err != nil {
 		t.Fatalf("InstallPayloadConfig(codex): %v", err)
 	}

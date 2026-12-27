@@ -2605,7 +2605,7 @@ func (a *Applier) runPipeline(ctx context.Context, cfg *config.WorkspaceConfig, 
 		repoDir := filepath.Join(instanceRoot, cr.Group, cr.Repo.Name)
 		for _, ag := range agent.All() {
 			producer := agentplan.For(ag).Gated(AgentEnabled(effectiveCfg, cr.Repo.Name, string(ag)))
-			result, err := InstallRepoContentTo(effectiveCfg, configDir, overlayDir, instanceRoot, repoDir, cr.Group, cr.Repo.Name, producer)
+			result, err := InstallRepoContentTo(ctx, effectiveCfg, configDir, overlayDir, instanceRoot, repoDir, cr.Group, cr.Repo.Name, producer)
 			if err != nil {
 				return nil, fmt.Errorf("installing repo content for %q: %w", cr.Repo.Name, err)
 			}
@@ -2771,7 +2771,7 @@ func (a *Applier) runPipeline(ctx context.Context, cfg *config.WorkspaceConfig, 
 			allWarnings = append(allWarnings, report)
 		}
 
-		rootPayload, err := InstallPayloadConfig(PayloadRequest{
+		rootPayload, err := InstallPayloadConfig(ctx, PayloadRequest{
 			Scope:    agentplan.PayloadAtInstanceRoot,
 			Dir:      instanceRoot,
 			Servers:  mcpServers,
@@ -2807,7 +2807,7 @@ func (a *Applier) runPipeline(ctx context.Context, cfg *config.WorkspaceConfig, 
 		for _, cr := range repoSteps {
 			repoDir := filepath.Join(instanceRoot, cr.Group, cr.Repo.Name)
 			repoProducer := agentplan.For(ag).Gated(AgentEnabled(effectiveCfg, cr.Repo.Name, string(ag)))
-			repoPayload, err := InstallPayloadConfig(PayloadRequest{
+			repoPayload, err := InstallPayloadConfig(ctx, PayloadRequest{
 				Scope:             agentplan.PayloadInRepo,
 				Dir:               repoDir,
 				Servers:           mcpServers,
@@ -2888,7 +2888,7 @@ func (a *Applier) runPipeline(ctx context.Context, cfg *config.WorkspaceConfig, 
 		excludeExtras = append(excludeExtras, envOutputs...)
 		excludeExtras = append(excludeExtras, plans.excludesUnder(repoDir)...)
 		excludeExtras = append(excludeExtras, contentExcludes[repoDir]...)
-		if err := gitexclude.EnsureRepoExclude(repoDir, excludeExtras...); err != nil {
+		if err := gitexclude.EnsureRepoExclude(ctx, repoDir, excludeExtras...); err != nil {
 			return nil, fmt.Errorf("recording git exclude coverage for repo %s: %w", cr.Repo.Name, childoutput.For(ctx, err))
 		}
 	}

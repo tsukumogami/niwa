@@ -525,10 +525,10 @@ func inheritEnvOutputs(cloneRepoDir, worktreeDir string, cfg *config.WorkspaceCo
 	}
 
 	if len(customPatterns) > 0 {
-		if !gitexclude.IsGitRepo(worktreeDir) {
+		if !gitexclude.IsGitRepo(context.Background(), worktreeDir) {
 			return nil, nil, fmt.Errorf("repo %s: custom secret-output target requires a git repository to guarantee git invisibility, but %s is not a git repository", repo, worktreeDir)
 		}
-		if err := gitexclude.EnsureRepoExclude(worktreeDir, customPatterns...); err != nil {
+		if err := gitexclude.EnsureRepoExclude(context.Background(), worktreeDir, customPatterns...); err != nil {
 			return nil, nil, fmt.Errorf("repo %s: recording git exclude coverage for inherited custom secret-output targets: %w", repo, err)
 		}
 	}
@@ -853,7 +853,7 @@ func ApplyToWorktree(cfg *config.WorkspaceConfig, configDir, instanceRoot, workt
 	//    sized to absorb far more than that.
 	contextChains := map[agent.Agent]int{}
 	for _, ag := range agent.All() {
-		result, err := InstallRepoContentTo(cfg, configDir, opts.OverlayDir, instanceRoot, worktreePath, group, repo, gated(ag))
+		result, err := InstallRepoContentTo(context.Background(), cfg, configDir, opts.OverlayDir, instanceRoot, worktreePath, group, repo, gated(ag))
 		if err != nil {
 			return nil, fmt.Errorf("installing repo content into worktree: %w", err)
 		}
@@ -922,7 +922,7 @@ func ApplyToWorktree(cfg *config.WorkspaceConfig, configDir, instanceRoot, workt
 		if report := producer.PostureReport(sessionPosture); report != "" {
 			payloadReports = append(payloadReports, report)
 		}
-		install, err := InstallPayloadConfig(PayloadRequest{
+		install, err := InstallPayloadConfig(context.Background(), PayloadRequest{
 			Scope:             agentplan.PayloadInRepo,
 			Dir:               worktreePath,
 			Servers:           mcpServers,
@@ -1004,7 +1004,7 @@ func ApplyToWorktree(cfg *config.WorkspaceConfig, configDir, instanceRoot, workt
 	// reason to leave that behind.
 	excludeExtras := append([]string{worktreeRulesFile}, envOutputs...)
 	excludeExtras = append(excludeExtras, contentExcludes...)
-	if err := gitexclude.EnsureRepoExclude(worktreePath, excludeExtras...); err != nil {
+	if err := gitexclude.EnsureRepoExclude(context.Background(), worktreePath, excludeExtras...); err != nil {
 		return nil, fmt.Errorf("recording git exclude coverage for worktree %s: %w", repo, err)
 	}
 
@@ -1296,7 +1296,7 @@ func installWorktreeContextLayer(cfg *config.WorkspaceConfig, configDir, instanc
 	// worktree has run, because whether this section joins a document that
 	// already exists or has to stand as one is decided by what that install
 	// wrote.
-	probe, err := probeContextTree(producer.ContextProbeSpec(worktreePath))
+	probe, err := probeContextTree(context.Background(), producer.ContextProbeSpec(worktreePath))
 	if err != nil {
 		return nil, nil, err
 	}
@@ -1314,7 +1314,7 @@ func installWorktreeContextLayer(cfg *config.WorkspaceConfig, configDir, instanc
 		return nil, nil, fmt.Errorf("worktree context layer: %w", err)
 	}
 
-	written, excludes, err := applyPlan(plan)
+	written, excludes, err := applyPlanIn(context.Background(), plan)
 	if err != nil {
 		return nil, nil, err
 	}

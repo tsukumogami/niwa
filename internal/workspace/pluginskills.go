@@ -14,6 +14,7 @@ import (
 	"strings"
 
 	"github.com/tsukumogami/niwa/internal/agentplan"
+	"github.com/tsukumogami/niwa/internal/childproc"
 	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/fallbacknotice"
 	"github.com/tsukumogami/niwa/internal/github"
@@ -858,7 +859,7 @@ func lsRemoteTips(ctx context.Context, owner, repo string) (map[string]string, e
 	url := "https://github.com/" + owner + "/" + repo
 	cmd, ok := unattendedLsRemote(ctx, url)
 	if !ok {
-		cmd = exec.CommandContext(ctx, "git", "ls-remote", url)
+		cmd = childproc.Command(ctx, "git", "ls-remote", url)
 	}
 	out, err := lsRemoteOutput(cmd)
 	if err != nil {

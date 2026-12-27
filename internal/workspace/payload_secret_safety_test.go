@@ -38,7 +38,7 @@ func TestSecretSafetyTravelsWithTheFirstSecretWrite(t *testing.T) {
 	producer := agentplan.For(agent.AgentCodex)
 
 	env := map[string]string{"API_TOKEN": "s3cr3t"}
-	install, err := InstallPayloadConfig(PayloadRequest{
+	install, err := InstallPayloadConfig(t.Context(), PayloadRequest{
 		Scope: agentplan.PayloadInRepo,
 		Dir:   repo,
 		Env:   env,
@@ -124,7 +124,7 @@ func TestPayloadModeIsTheSecretModeForEveryAgent(t *testing.T) {
 		producer := agentplan.For(ag)
 		for _, scope := range []agentplan.PayloadScope{agentplan.PayloadAtInstanceRoot, agentplan.PayloadInRepo} {
 			dir := t.TempDir()
-			install, err := InstallPayloadConfig(PayloadRequest{
+			install, err := InstallPayloadConfig(t.Context(), PayloadRequest{
 				Scope:   scope,
 				Dir:     dir,
 				Servers: servers,

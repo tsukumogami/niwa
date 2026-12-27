@@ -8,12 +8,12 @@ import (
 	"net/http"
 	"net/url"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"time"
 
 	"github.com/tsukumogami/niwa/internal/childoutput"
+	"github.com/tsukumogami/niwa/internal/childproc"
 	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/github"
 	"github.com/tsukumogami/niwa/internal/mirror"
@@ -385,7 +385,7 @@ func headCommitWithRetry(ctx context.Context, fetcher FetchClient, src source.So
 // must be gated on DisclosedNotices to fire once per workspace, not
 // once per apply).
 func lazyConvertWorkingTree(ctx context.Context, configDir string, markers config.MarkerSet, fetcher FetchClient, reporter *Reporter) (converted bool, rank int, err error) {
-	originURL, originErr := readGitOrigin(configDir)
+	originURL, originErr := readGitOrigin(ctx, configDir)
 	if originErr != nil {
 		// No origin remote means this is a local-only workspace that
 		// happens to be tracked in git. Don't attempt conversion.
@@ -983,8 +983,8 @@ func materializeFromFallback(ctx context.Context, src source.Source, staging str
 	}
 }
 
-func readGitOrigin(dir string) (string, error) {
-	out, err := exec.Command("git", "-C", dir, "remote", "get-url", "origin").Output()
+func readGitOrigin(ctx context.Context, dir string) (string, error) {
+	out, err := childproc.Command(context.WithoutCancel(ctx), "git", "-C", dir, "remote", "get-url", "origin").Output()
 	if err != nil {
 		return "", fmt.Errorf("git remote get-url: %w", err)
 	}

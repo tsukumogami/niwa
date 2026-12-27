@@ -3,10 +3,11 @@ package workspace
 import (
 	"context"
 	"os"
-	"os/exec"
 	"regexp"
 	"strconv"
 	"strings"
+
+	"github.com/tsukumogami/niwa/internal/childproc"
 )
 
 // claudeBaselineVersion is the known-good Claude Code version for per-repo
@@ -35,7 +36,7 @@ var claudeVersionPattern = regexp.MustCompile(`(\d+)\.(\d+)\.(\d+)`)
 // be probed. The deliberate fallback to unsupported only happens when a version
 // is successfully parsed and is below the baseline.
 func SupportsWorktreeHooks(ctx context.Context) bool {
-	out, err := exec.CommandContext(ctx, "claude", "--version").Output()
+	out, err := childproc.Command(ctx, "claude", "--version").Output()
 	if err != nil {
 		// claude not on PATH or probe failed: optimistic — assume supported.
 		return true

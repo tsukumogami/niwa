@@ -9,13 +9,13 @@ import (
 	"context"
 	"fmt"
 	"io"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"sort"
 	"strings"
 
 	"github.com/tsukumogami/niwa/internal/childoutput"
+	"github.com/tsukumogami/niwa/internal/childproc"
 	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/tomlread"
 )
@@ -81,13 +81,13 @@ func isGitHubPublicRemote(url string) bool {
 // means callers should skip the guardrail with a warning per
 // today's "no git remotes detected; public-repo guardrail skipped"
 // behavior.
-func EnumerateGitHubRemotes(dir string) (matches []string, haveGit bool) {
+func EnumerateGitHubRemotes(ctx context.Context, dir string) (matches []string, haveGit bool) {
 	// New-model path: read the snapshot provenance marker.
 	if matches, ok := enumerateFromMarker(dir); ok {
 		return matches, true
 	}
 	// Legacy fallback: git remote -v.
-	return enumerateFromGitRemote(dir)
+	return enumerateFromGitRemote(ctx, dir)
 }
 
 // enumerateFromMarker returns the public-GitHub URL synthesized from the
@@ -125,8 +125,8 @@ func enumerateFromMarker(dir string) ([]string, bool) {
 	return []string{url}, true
 }
 
-func enumerateFromGitRemote(dir string) (matches []string, haveGit bool) {
-	cmd := exec.Command("git", "-C", dir, "remote", "-v")
+func enumerateFromGitRemote(ctx context.Context, dir string) (matches []string, haveGit bool) {
+	cmd := childproc.Command(context.WithoutCancel(ctx), "git", "-C", dir, "remote", "-v")
 	// Silence git's own "fatal: not a git repository" stderr when dir
 	// is not a git tree. The guardrail emits its own single-line
 	// "guardrail skipped" warning in that case; the raw git error would
@@ -278,7 +278,7 @@ func CheckGitHubPublicRemoteSecrets(
 	allowPlaintextSecrets bool,
 	stderr io.Writer,
 ) error {
-	remotes, haveGit := EnumerateGitHubRemotes(configDir)
+	remotes, haveGit := EnumerateGitHubRemotes(ctx, configDir)
 	if !haveGit {
 		fmt.Fprintln(stderr,
 			"warning: no git remotes detected; public-repo guardrail skipped")

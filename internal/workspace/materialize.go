@@ -2080,10 +2080,10 @@ func (e *EnvMaterializer) Materialize(ctx *MaterializeContext) ([]string, error)
 		}
 	}
 	if len(customPatterns) > 0 {
-		if !gitexclude.IsGitRepo(ctx.RepoDir) {
+		if !gitexclude.IsGitRepo(runContext(ctx.Context), ctx.RepoDir) {
 			return nil, fmt.Errorf("repo %s: custom secret-output target requires a git repository to guarantee git invisibility, but %s is not a git repository", ctx.RepoName, ctx.RepoDir)
 		}
-		if err := gitexclude.EnsureRepoExclude(ctx.RepoDir, customPatterns...); err != nil {
+		if err := gitexclude.EnsureRepoExclude(runContext(ctx.Context), ctx.RepoDir, customPatterns...); err != nil {
 			return nil, fmt.Errorf("repo %s: recording git exclude coverage for custom secret-output targets: %w", ctx.RepoName, childoutput.For(ctx.Context, err))
 		}
 	}
