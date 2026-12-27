@@ -905,6 +905,7 @@ func (a *Applier) CreateWith(ctx context.Context, cfg *config.WorkspaceConfig, c
 		if identifier == "" {
 			identifier = configDir
 		}
+		_, identifier = childoutput.HideURL(ctx, identifier)
 		EmitRank2Notice(NoticeIDRank2TeamConfig, identifier, a.Reporter)
 		result.disclosedNotices = append(result.disclosedNotices, NoticeIDRank2TeamConfig)
 	}
@@ -1041,6 +1042,8 @@ func (a *Applier) CreateWith(ctx context.Context, cfg *config.WorkspaceConfig, c
 // EnsureConfigSnapshotWithStatus call below still runs per instance, so the
 // config DIRECTORY runPipeline reads can rotate mid-run if upstream moves.
 func (a *Applier) Apply(ctx context.Context, cfg *config.WorkspaceConfig, configDir, instanceRoot string) error {
+	// One redactor serves the run from here to its end, as in CreateWith.
+	ctx = childoutput.Hide(ctx)
 	now := time.Now()
 
 	// Snapshot path (PRD R10-R13, R28). When the config dir holds a
@@ -1125,6 +1128,7 @@ func (a *Applier) Apply(ctx context.Context, cfg *config.WorkspaceConfig, config
 		if identifier == "" {
 			identifier = configDir
 		}
+		_, identifier = childoutput.HideURL(ctx, identifier)
 		EmitRank2Notice(NoticeIDRank2TeamConfig, identifier, a.Reporter)
 		result.disclosedNotices = append(result.disclosedNotices, NoticeIDRank2TeamConfig)
 	}
@@ -1595,6 +1599,11 @@ func (a *Applier) runPipeline(ctx context.Context, cfg *config.WorkspaceConfig, 
 		case opts.overlayURL != "":
 			// Branch 2: OverlayURL was set in state — sync the existing clone.
 			dir, dirErr := config.OverlayDir(opts.overlayURL)
+			_, shown := childoutput.HideURL(ctx, opts.overlayURL)
+			if dirErr != nil && shown != opts.overlayURL {
+				// dirErr can quote the URL.
+				return nil, fmt.Errorf("resolving overlay directory for %q", shown)
+			}
 			if dirErr != nil {
 				return nil, fmt.Errorf("resolving overlay directory: %w", dirErr)
 			}
@@ -1621,7 +1630,7 @@ func (a *Applier) runPipeline(ctx context.Context, cfg *config.WorkspaceConfig, 
 			// whole-repo layout. Gated on DisclosedNotices so the
 			// notice fires once per workspace.
 			if overlayRank == 2 && !sliceContains(opts.disclosedNotices, NoticeIDRank2Overlay) {
-				EmitRank2Notice(NoticeIDRank2Overlay, opts.overlayURL, a.Reporter)
+				EmitRank2Notice(NoticeIDRank2Overlay, shown, a.Reporter)
 				newDisclosures = append(newDisclosures, NoticeIDRank2Overlay)
 			}
 
@@ -2118,8 +2127,9 @@ func (a *Applier) runPipeline(ctx context.Context, cfg *config.WorkspaceConfig, 
 	// so its finish is reported then, not once every mirror is
 	// (tsukumogami/niwa#880).
 	//
-	// The clone URLs' passwords are registered before any of it: a clone keeps
-	// its URL, so a later child, such as a setup script, can print one too.
+	// The clone URLs' user names and passwords are registered before any of it: a
+	// clone keeps its URL, so a later child, such as a setup script, can print
+	// one too.
 	for _, cr := range classified {
 		childoutput.HideURL(ctx, RepoCloneURL(effectiveCfg, cr.Repo.Name, cr.Repo.SSHURL, cr.Repo.CloneURL))
 	}

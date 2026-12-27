@@ -26,7 +26,7 @@ import (
 // network is not cut off.
 const prewarmCmdTimeout = 120 * time.Second
 
-// PrewarmDeclaredPlugins resolves an instance's workspace-declared Claude
+// PrewarmDeclaredPluginsWith resolves an instance's workspace-declared Claude
 // marketplaces and plugins to disk so the FIRST Claude session started in the
 // instance finds them already installed when it enumerates skills. It is the
 // implementation wired onto workspace.Applier.PrewarmDeclaredPlugins (see
@@ -51,13 +51,10 @@ const prewarmCmdTimeout = 120 * time.Second
 // pin could not be applied: Claude still installs from settings.json at startup, so
 // pre-warming only removes the race -- a provision must never be less robust than
 // before when the plugin CLI is unavailable. reporter may be nil.
-func PrewarmDeclaredPlugins(instanceRoot string, reporter *workspace.Reporter, skipInstall bool) {
-	PrewarmDeclaredPluginsWith(context.Background(), instanceRoot, reporter, skipInstall)
-}
-
-// PrewarmDeclaredPluginsWith is PrewarmDeclaredPlugins with each plugin
-// command started under ctx, so a run marked by workspace.WithUnattendedGit
-// gives those commands its environment (see RunClaudePluginCmd).
+//
+// Each plugin command is started under ctx, so a run marked by
+// workspace.WithUnattendedGit gives those commands its environment (see
+// RunClaudePluginCmd).
 //
 // What these commands write to settings.local.json is modelled in
 // internal/workspace/provisioned_prewarm.go, where an apply decides whether the

@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/tsukumogami/niwa/internal/childoutput"
 	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/source"
 )
@@ -34,6 +35,10 @@ import (
 func EnsureOverlaySnapshot(ctx context.Context, urlSlug, dir string, fetcher FetchClient, reporter *Reporter) (wasFreshClone bool, rank int, err error) {
 	src, parseErr := parseOverlaySlug(urlSlug)
 	if parseErr != nil {
+		if _, shown := childoutput.HideURL(ctx, urlSlug); shown != urlSlug {
+			// parseErr quotes the URL too.
+			return true, 0, fmt.Errorf("overlay: %q names no repository", shown)
+		}
 		return true, 0, fmt.Errorf("overlay: parse %q: %w", urlSlug, parseErr)
 	}
 

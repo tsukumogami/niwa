@@ -280,22 +280,33 @@ func TestOutputKeepsOtherVariables(t *testing.T) {
 }
 
 // HideURL takes the user information out of the URL for a message, and the
-// output of a later child doesn't hold the password.
+// output of a later child holds no credential of it, in any form git prints.
 func TestHideURL(t *testing.T) {
 	for name, c := range map[string]struct {
 		url, shown    string
 		printed, want string
 	}{
-		"a password":          {"https://app:made-up-pw@host/o/r.git", "https://host/o/r.git", "at https://app:made-up-pw@host/", "at https://app:***@host/"},
-		"with a port":         {"ssh://app:made-up-pw@host:22/r", "ssh://host:22/r", "pw made-up-pw", "pw ***"},
-		"escaped":             {"https://app:made%2Dup%21pw@host/r", "https://host/r", "made%2Dup%21pw or made-up!pw", "*** or ***"},
-		"holds an @":          {"https://app:one@made-up@host/r", "https://host/r", "at https://made-up@host/", "at https://***@host/"},
-		"holds a slash":       {"https://app:made/up-pw@host/r", "https://host/r", "pw made/up-pw", "pw ***"},
-		"a token alone":       {"https://made-up-token@host/r", "https://host/r", "as made-up-token", "as ***"},
-		"a user name alone":   {"ssh://deploy-user@host/r", "ssh://host/r", "as deploy-user", "as deploy-user"},
-		"no user information": {"https://host:8443/o/r@v1", "https://host:8443/o/r@v1", "at host", "at host"},
-		"a path":              {"/some/folder@x", "/some/folder@x", "at x", "at x"},
-		"git's short form":    {"git@host:o/r.git", "git@host:o/r.git", "at host", "at host"},
+		"a password":                     {"https://app:made-up-pw@host/o/r.git", "https://host/o/r.git", "at https://app:made-up-pw@host/", "at https://app:***@host/"},
+		"with a port":                    {"ssh://app:made-up-pw@host:22/r", "ssh://host:22/r", "pw made-up-pw", "pw ***"},
+		"escaped":                        {"https://app:made%2Dup%21pw@host/r", "https://host/r", "made%2Dup%21pw or made-up!pw", "*** or ***"},
+		"holds an @":                     {"https://app:one@made-up@host/r", "https://host/r", "at https://made-up@host/", "at https://***@host/"},
+		"holds a slash":                  {"https://app:made/up-pw@host/r", "https://host/r", "pw made/up-pw", "pw ***"},
+		"a token alone":                  {"https://made-up-token@host/r", "https://host/r", "as made-up-token", "as ***"},
+		"a user name alone":              {"ssh://deploy-user@host/r", "ssh://host/r", "as deploy-user", "as deploy-user"},
+		"a token beside a password":      {"https://made-up-token:x-oauth-basic@host/r", "https://host/r", "at made-up-token:x-oauth-basic@", "at ***:***@"},
+		"a token with an empty password": {"https://made-up-token:@host/r", "https://host/r", "as made-up-token", "as ***"},
+		"a token git encodes":            {"https://made-up+tok=en@host/r", "https://host/r", "for 'https://made-up%2Btok%3Den@host'", "for 'https://***@host'"},
+		"a token escaped in lower case":  {"https://made%2dup%2btok%3den@host/r", "https://host/r", "made%2dup%2btok%3den, made-up+tok=en, made-up%2Btok%3Den", "***, ***, ***"},
+		"a % that starts no escape":      {"https://made-up%zz%2Btoken@host/r", "https://host/r", "made-up%zz+token, made-up%25zz%2Btoken", "***, ***"},
+		"a token that holds an @":        {"https://made+up@a-token@host/r", "https://host/r", "at https://made%2Bup@a-token@host", "at https://***@***@host"},
+		"a password git encodes":         {"https://app:made-up+pw=@host/r", "https://host/r", "pw made-up%2Bpw%3D", "pw ***"},
+		"behind a helper's name":         {"https::https://made-up-token@host/r", "https::https://host/r", "as made-up-token", "as ***"},
+		"a scheme in capitals":           {"HTTPS://made-up-token:@host/r", "HTTPS://host/r", "as made-up-token", "as ***"},
+		"a user name beside a password":  {"ssh://deploy-user:made-up-pw@host/r", "ssh://host/r", "deploy-user made-up-pw", "deploy-user ***"},
+		"an address in brackets":         {"https://[::1]:8443/o/r@v1", "https://[::1]:8443/o/r@v1", "at ::1", "at ::1"},
+		"no user information":            {"https://host:8443/o/r@v1", "https://host:8443/o/r@v1", "at host", "at host"},
+		"a path":                         {"/some/folder@x", "/some/folder@x", "at x", "at x"},
+		"git's short form":               {"git@host:o/r.git", "git@host:o/r.git", "at host", "at host"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			ctx, shown := HideURL(Apart(context.Background()), c.url)

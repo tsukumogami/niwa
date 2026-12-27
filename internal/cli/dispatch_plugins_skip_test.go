@@ -41,7 +41,7 @@ func TestPrewarm_RunsNothingWhenEverythingIsInstalledAtItsPin(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	provision.PrewarmDeclaredPlugins(f.Instance, nil, false)
+	provision.PrewarmDeclaredPluginsWith(context.Background(), f.Instance, nil, false)
 
 	if len(*calls) != 0 {
 		t.Errorf("ran %v, want no command", *calls)
@@ -120,7 +120,7 @@ func TestPrewarm_RunsTheCommandsWithoutProof(t *testing.T) {
 				ref = pinnedplugin.Ref
 			}
 
-			provision.PrewarmDeclaredPlugins(f.Instance, nil, false)
+			provision.PrewarmDeclaredPluginsWith(context.Background(), f.Instance, nil, false)
 
 			if want := pinnedCommands(f, ref); !reflect.DeepEqual(*calls, want) {
 				t.Errorf("ran %v, want %v", *calls, want)
@@ -137,7 +137,7 @@ func TestPrewarm_OneMissingPluginRunsItsMarketplacesCommands(t *testing.T) {
 		pinnedplugin.Replace(t, path, `"demo@demo": true`, `"demo@demo": true, "extra@demo": true`)
 	}
 
-	provision.PrewarmDeclaredPlugins(f.Instance, nil, false)
+	provision.PrewarmDeclaredPluginsWith(context.Background(), f.Instance, nil, false)
 
 	want := append(pinnedCommands(f, pinnedplugin.Ref),
 		[]string{f.Instance, "install", "extra@demo", "--scope", "local"},
@@ -218,7 +218,7 @@ func TestPrewarm_UnpinnedMarketplacesKeepTheirCommands(t *testing.T) {
 	  }
 	}`)
 
-	provision.PrewarmDeclaredPlugins(f.Instance, nil, false)
+	provision.PrewarmDeclaredPluginsWith(context.Background(), f.Instance, nil, false)
 
 	want := [][]string{
 		{f.Instance, "marketplace", "add", "org/branch", "--scope", "local"},

@@ -15,9 +15,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"net/url"
 	"os"
 	"os/exec"
+	"strconv"
 	"strings"
 	"unicode/utf8"
 
@@ -90,11 +90,12 @@ func (f *Failure) Unwrap() error { return f.cause }
 //
 // It is scrubbed of what niwa resolved as a secret, what niwa hands a child as
 // a credential (Hide), the inherited variables whose name has the shape of a
-// credential's (config.CredentialShapedName), and the passwords in clone URLs
-// (HideURL). It isn't scrubbed of a plain-text configuration value, of a value
-// shorter than the redactor's shortest fragment, or of one that a file format
-// escaped. A secret of several lines that starts before the part of the output
-// niwa held, or ends after it, isn't recognised.
+// credential's (config.CredentialShapedName), and the user name and password in
+// a clone or source URL (HideURL). It isn't scrubbed of a plain-text
+// configuration value, of a value shorter than the redactor's shortest
+// fragment, or of one that a file format escaped. A secret of several lines
+// that starts before the part of the output niwa held, or ends after it, isn't
+// recognised.
 func (f *Failure) Output() string {
 	if f.output == nil {
 		return ""
@@ -137,10 +138,15 @@ func Hide(ctx context.Context, values ...string) context.Context {
 	return ctx
 }
 
-// HideURL is Hide for the password in a clone URL. It also returns the URL to
-// show in a message, which has no user information. In an http or https URL a
-// user name with no password is hidden too, since that is one of the ways to
-// give a host a token.
+// HideURL is Hide for the user name and password in a clone or source URL. It
+// also returns the URL to show in a message, which has no user information.
+//
+// The user name counts in an http or https URL only, where a host can take a
+// token there. In any other scheme it names an account.
+//
+// A user name or password with an @, a slash, a ? or a # that isn't escaped can
+// be missed, or be hidden in part: where the host starts is a guess then. git
+// can't log in with such a URL, since it takes a part of either for the host.
 func HideURL(ctx context.Context, raw string) (context.Context, string) {
 	scheme, rest, ok := strings.Cut(raw, "://")
 	if !ok || !IsApart(ctx) {
@@ -151,7 +157,7 @@ func HideURL(ctx context.Context, raw string) (context.Context, string) {
 		authority = rest[:i]
 	}
 	at := strings.LastIndex(authority, "@")
-	if _, port, found := strings.Cut(authority, ":"); at < 0 && found && strings.Trim(port, "0123456789") != "" {
+	if _, port, found := strings.Cut(authority, ":"); at < 0 && found && !strings.HasPrefix(authority, "[") && strings.Trim(port, "0123456789") != "" {
 		// What follows the colon is no port, so it's a password that holds one
 		// of the characters that end a host.
 		at = strings.LastIndex(rest, "@")
@@ -159,17 +165,59 @@ func HideURL(ctx context.Context, raw string) (context.Context, string) {
 	if at < 0 {
 		return ctx, raw
 	}
-	user, password, found := strings.Cut(rest[:at], ":")
-	if web := strings.ToLower(scheme); !found && (web == "http" || web == "https") {
-		password = user
-	}
-	// git takes the first @ for the end of the password and can print the rest.
-	_, afterAt, _ := strings.Cut(password, "@")
-	values := []string{password, afterAt}
-	if decoded, err := url.PathUnescape(password); err == nil {
-		values = append(values, decoded)
+	user, password, _ := strings.Cut(rest[:at], ":")
+	values := printedForms(password)
+	// git takes "https::https://host" too, the name of a helper before the URL.
+	switch strings.ToLower(scheme[strings.LastIndex(scheme, ":")+1:]) {
+	case "http", "https":
+		values = append(values, printedForms(user)...)
 	}
 	return Hide(ctx, values...), scheme + "://" + rest[at+1:]
+}
+
+// printedForms returns the ways a child can print half, the user name or the
+// password of a URL: as written, decoded, and as git encodes it again. git takes
+// the first @ for the end of the user information, so what stands on either
+// side of one can be printed without the other.
+func printedForms(half string) []string {
+	before, after, _ := strings.Cut(half, "@")
+	var forms []string
+	for _, v := range []string{half, before, after} {
+		decoded := unescape(v)
+		forms = append(forms, v, decoded, gitEscape(decoded))
+	}
+	return forms
+}
+
+// unescape decodes s as git does: a % that starts no escape stays as it is.
+func unescape(s string) string {
+	var b strings.Builder
+	for i := 0; i < len(s); i++ {
+		if s[i] == '%' && i+2 < len(s) {
+			if n, err := strconv.ParseUint(s[i+1:i+3], 16, 8); err == nil {
+				b.WriteByte(byte(n))
+				i += 2
+				continue
+			}
+		}
+		b.WriteByte(s[i])
+	}
+	return b.String()
+}
+
+// gitEscape encodes s as git does when it names a URL it has no password for.
+// net/url's functions leave characters alone that git escapes.
+func gitEscape(s string) string {
+	var b strings.Builder
+	for i := 0; i < len(s); i++ {
+		switch c := s[i]; {
+		case 'a' <= c && c <= 'z', 'A' <= c && c <= 'Z', '0' <= c && c <= '9', strings.IndexByte("-._~", c) >= 0:
+			b.WriteByte(c)
+		default:
+			fmt.Fprintf(&b, "%%%02X", c)
+		}
+	}
+	return b.String()
 }
 
 // Child describes a child process that failed.

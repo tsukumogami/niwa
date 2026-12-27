@@ -88,8 +88,7 @@ type Collected struct {
 // every warning and error for Collected, along with what is written to
 // Writer(). It is for a caller with no terminal and no log of its own to
 // write to. Nothing a failed child process printed is in a warning when the
-// run's context carries childoutput.Apart's mark, or when the failure itself
-// is an argument of the warning.
+// run's context carries childoutput.Apart's mark.
 func NewCollectingReporter() *Reporter {
 	return &Reporter{w: io.Discard, collected: &Collected{}}
 }
@@ -110,17 +109,11 @@ func (r *Reporter) collect(format string, a ...any) bool {
 	if r.collected == nil {
 		return false
 	}
-	a = slices.Clone(a)
 	var failures []*childoutput.Failure
-	for i, arg := range a {
-		err, ok := arg.(error)
+	for _, arg := range a {
 		var f *childoutput.Failure
-		if !ok || !errors.As(err, &f) {
-			continue
-		}
-		failures = append(failures, f)
-		if f.Error() != f.Message() {
-			a[i] = f.Message()
+		if err, ok := arg.(error); ok && errors.As(err, &f) {
+			failures = append(failures, f)
 		}
 	}
 	r.mu.Lock()
