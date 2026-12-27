@@ -113,17 +113,21 @@ var kill = syscall.Kill
 // Wait on such a command doesn't return before Cancel has, so whoever ran git,
 // and with it niwa, doesn't go on while a helper of git's still runs. Only
 // niwa's own end cuts it short: a second Ctrl-C ends niwa at once, and a helper
-// that ignores SIGTERM can outlive that.
+// that ignores SIGTERM can outlive that. And Cancel runs only while git does: a
+// helper left by a git that had ended before the cancel isn't signalled, since
+// the group's id is no longer known to be git's.
 //
-// A process that has ended counts as part of the group until its parent has
-// waited for it. For a helper that git left behind that is the system's first
-// process, so in a container whose first process waits for no one, a stop takes
-// the whole two seconds.
+// On Linux a process that has ended counts as part of the group until its
+// parent has waited for it, and no signal tells it from a running one. For a
+// helper that git left behind that parent is the system's first process, so in a
+// container whose first process waits for no one even a normal stop takes the
+// whole two seconds.
 //
 // The group's id can't pass to another process while git hasn't been waited
 // for or a process of the group is left. Once both are over it can, so nothing
 // is sent after a look that found the group gone, or found a process under
-// git's own id again after git had been waited for.
+// git's own id again after git had been waited for. Only an id given away
+// and taken again between two looks, gitGroupPoll apart, goes unnoticed.
 func StopGitGroup(pgid int) error {
 	if err := kill(-pgid, syscall.SIGTERM); err != nil {
 		if errors.Is(err, syscall.ESRCH) {
