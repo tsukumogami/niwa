@@ -21,8 +21,10 @@ var dispatchInterruptSignals = []os.Signal{syscall.SIGINT, syscall.SIGTERM}
 // before niwa ends by the signal regardless. The git commands it stops take at
 // most five seconds: two for git's process group (StopProcessGroup in
 // internal/mirror) and gitWaitDelay (internal/workspace) for its output. The
-// rollback is local work, so this is room for those with a margin, not for a
-// stage that ignores the signal. A workspace make whose clones take longer than
+// listing of an agent's tool servers takes at most four, two of them
+// mcpProbeWaitDelay, and never runs at the same time as those. The rollback is
+// local work, so this is room for either with a margin, not for a stage that
+// ignores the signal. A workspace make whose clones take longer than
 // this to remove is cut off part way, as a second signal would cut it off. A
 // variable so tests can shorten it.
 var dispatchInterruptGrace = 10 * time.Second
