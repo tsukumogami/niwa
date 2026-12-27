@@ -72,7 +72,7 @@ func TestProvisionInstance_TakesTheInstanceLock(t *testing.T) {
 		t.Fatal(err)
 	}
 	start := time.Now()
-	_, err = provisionInstance(context.Background(), root, root, 0, true, named("fb-cli+held"))
+	_, err = provisionHere(context.Background(), root, root, 0, true, named("fb-cli+held"))
 	assertWaitedThenBusy(t, err, start)
 	if err == nil || !strings.Contains(err.Error(), "busy") {
 		t.Fatalf("provision under a held lock: err = %v, want a busy refusal", err)
@@ -82,14 +82,14 @@ func TestProvisionInstance_TakesTheInstanceLock(t *testing.T) {
 	}
 
 	// The caller that holds the lock itself doesn't take it again.
-	if _, err := provisionInstance(context.Background(), root, root, 0, false, named("fb-cli+held")); err != nil {
+	if _, err := provisionHere(context.Background(), root, root, 0, false, named("fb-cli+held")); err != nil {
 		t.Fatalf("provision by a caller holding the lock: %v", err)
 	}
 	assertMadeReady(t, held)
 	hold()
 
 	free := filepath.Join(root, "fb-cli+free")
-	if _, err := provisionInstance(context.Background(), root, root, 0, true, named("fb-cli+free")); err != nil {
+	if _, err := provisionHere(context.Background(), root, root, 0, true, named("fb-cli+free")); err != nil {
 		t.Fatalf("provision with a free lock: %v", err)
 	}
 	assertMadeReady(t, free)
