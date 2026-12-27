@@ -2,11 +2,13 @@ package niwa_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -55,31 +57,37 @@ func TestAKilledPrepareIsTakenBack(t *testing.T) {
 	fileRemotes(t)
 	w, opts := prepareHere(t)
 	reached, killed := filepath.Join(w.base, "reached"), filepath.Join(w.base, "killed")
-	// It ends by itself too, should the test not get to its kill.
-	stop := ": > " + reached + "\nwhile [ -e " + w.base + " ] && [ ! -e " + killed + " ]; do sleep 0.05; done\n"
+	// Each script that waits leaves a file named for its process in reached. It
+	// ends by itself too, should the test not get to its kill.
+	stop := ": > " + reached + "/$$\nwhile [ -e " + w.base + " ] && [ ! -e " + killed + " ]; do sleep 0.05; done\n"
 	for _, c := range []struct {
 		name  string
+		waits int // how many scripts wait at once
 		setup func(t *testing.T)
 		put   string // a file someone writes in what's left
 	}{
 		// Only the first marker is there, and what git leaves when it's killed
 		// while it fetches: a repository with no commit and part of a pack.
-		{"while cloning", func(t *testing.T) {
+		// The two repositories are cloned at once, each by a git in a session of
+		// its own, which the kill doesn't reach. This one is slow to end.
+		{"while cloning", 2, func(t *testing.T) {
 			w.write(t, "bin/git", `#!/bin/sh
 for last; do :; done
 case " $* " in *" clone "*) case "$last" in `+w.root+`/work+*)
 	/usr/bin/git init --quiet "$last" && printf PACK > "$last/.git/objects/pack/tmp_pack_x"
-	`+stop+`;; esac ;; esac
+	`+stop+`	cd "$last" && sleep 1
+	exit 1 ;; esac ;; esac
 exec /usr/bin/git "$@"
 `, 0o755)
 		}, ""},
-		{"once niwa's files were written", func(t *testing.T) { w.setup(t, stop) }, ""},
-		{"with a file of someone's", func(t *testing.T) { w.setup(t, stop) }, "notes.txt"},
+		{"once niwa's files were written", 1, func(t *testing.T) { w.setup(t, stop) }, ""},
+		{"with a file of someone's", 1, func(t *testing.T) { w.setup(t, stop) }, "notes.txt"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			for _, path := range []string{reached, killed, filepath.Join(w.bin, "git")} {
 				must(t, os.RemoveAll(path))
 			}
+			must(t, os.Mkdir(reached, 0o755))
 			c.setup(t)
 			cmd := exec.Command(testProgram(t), prepareArg, w.root, opts.NiwaPath)
 			cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
@@ -89,7 +97,12 @@ exec /usr/bin/git "$@"
 			must(t, cmd.Start())
 			ended := make(chan struct{})
 			go func() { _ = cmd.Wait(); close(ended) }()
-			for !isThere(reached) {
+			waiting := func() []os.DirEntry {
+				found, err := os.ReadDir(reached)
+				must(t, err)
+				return found
+			}
+			for len(waiting()) < c.waits {
 				select {
 				case <-ended:
 					t.Fatalf("the call ended before it was killed:\n%s", said.String())
@@ -100,6 +113,13 @@ exec /usr/bin/git "$@"
 			<-ended
 			must(t, os.WriteFile(killed, nil, 0o600))
 			must(t, os.RemoveAll(filepath.Join(w.bin, "git")))
+			// A pass keeps a folder a process works in, so none may be left.
+			groupEnded(t, cmd.Process.Pid)
+			for _, script := range waiting() {
+				pid, err := strconv.Atoi(script.Name())
+				must(t, err)
+				groupEnded(t, pid)
+			}
 			if status := cmd.ProcessState.Sys().(syscall.WaitStatus); status.Signal() != syscall.SIGKILL {
 				t.Fatalf("the process ended with %v:\n%s", cmd.ProcessState, said.String())
 			}
@@ -132,6 +152,16 @@ exec /usr/bin/git "$@"
 				w.clear(t)
 			}
 		})
+	}
+}
+
+// groupEnded waits until no process is left in the group pid led, if it led one.
+func groupEnded(t *testing.T, pid int) {
+	t.Helper()
+	for deadline := time.Now().Add(time.Minute); !errors.Is(syscall.Kill(-pid, 0), syscall.ESRCH); time.Sleep(20 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("the group of process %d never ended", pid)
+		}
 	}
 }
 
