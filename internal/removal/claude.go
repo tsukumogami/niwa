@@ -217,7 +217,7 @@ type VetError struct {
 	// unreadable is set when the vet couldn't finish: a timeout, an entry
 	// or a file it couldn't read. Nothing was found, so the refusal is a
 	// check that couldn't run (VetClass), and the way out is to run the
-	// command again.
+	// command again, unless group says what lasts.
 	unreadable bool
 	// inUse is set when a process uses the job directory, or whether one does
 	// couldn't be told (VetInUse).

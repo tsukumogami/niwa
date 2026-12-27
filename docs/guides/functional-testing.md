@@ -138,7 +138,8 @@ NIWA_STOCK_HOST_TEST=1 go test -count=1 -run '^TestStockHostRemoval$' ./test/fun
 
 It needs docker and, the first time, the network to build the images
 `niwa-stock-host-test:*`, which stay on the machine. The containers have no
-network and are removed at the end. The scenarios are in
+network and are removed at the end; set `NIWA_STOCK_HOST_NAME` to start their
+names with a word of your own on a shared host. The scenarios are in
 `test/functional/stockhost/removal.feature`, outside `features/`, so no other
 run selects them.
 

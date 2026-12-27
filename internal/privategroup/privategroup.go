@@ -147,7 +147,10 @@ func (h host) check(uid, gid uint32) (bool, error) {
 }
 
 // local answers from the passwd and group files alone, and gives the group's
-// name when it found one.
+// name when it found one. It reads the group file first, so an error in the
+// passwd file can still name the group. It looks for another account before it
+// counts the group's lines, since one found on a second line settles the
+// answer.
 func (h host) local(uid, gid uint32) (name string, private bool, err error) {
 	group, err := readColonFile(h.group, 4)
 	if err != nil {
