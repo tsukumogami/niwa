@@ -80,8 +80,9 @@ var interruptCases = []struct {
 // hangingGit puts a stand-in git first on PATH. A clone naming a URL that
 // holds hang writes part of a clone into its target, starts a helper process
 // of its own, set up by the shell commands in helper, and waits for it; every
-// other command is the real git's. The helper ends by itself after a minute.
-// The stand-in and its helper write their process ids to the returned file
+// other command is the real git's. The helper ends by itself after a minute,
+// and the stand-in with it, so no test signals either by its process id, which
+// may be another process's by then. The stand-in and its helper write their process ids to the returned file
 // once both run and the helper is set up. restore puts the real git back on
 // PATH.
 func hangingGit(t *testing.T, hang, helper string) (pids string, restore func()) {
@@ -105,7 +106,12 @@ if [ -n "$clone" ] && [ -n "$hang" ]; then
 	mkdir -p "$last/.git"
 	echo partial > "$last/.git/partial"
 	( ` + helper + `; : > '` + pids + `.ready'; exec sleep 60 ) &
-	while [ ! -e '` + pids + `.ready' ]; do sleep 0.05; done
+	tries=0
+	while [ ! -e '` + pids + `.ready' ]; do
+		tries=$((tries + 1))
+		[ "$tries" -lt 600 ] || exit 1
+		sleep 0.05
+	done
 	echo "$$ $!" > '` + pids + `.tmp'
 	mv '` + pids + `.tmp' '` + pids + `'
 	wait
@@ -176,14 +182,6 @@ func startInterruptible(t *testing.T, pids string, args ...string) *interruptibl
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
-	// Whatever the test finds, the two processes it started don't outlive it.
-	t.Cleanup(func() {
-		for _, pid := range []int{p.git, p.helper} {
-			if pid > 0 && worktree.IsProcessAlive(pid) {
-				_ = syscall.Kill(pid, syscall.SIGKILL)
-			}
-		}
-	})
 	if !worktree.IsProcessAlive(p.git) || !worktree.IsProcessAlive(p.helper) {
 		t.Fatalf("the stand-in git (%d) and its helper (%d) aren't both running before the signal", p.git, p.helper)
 	}
@@ -211,8 +209,8 @@ func isRunning(t *testing.T, pid int) bool {
 
 // interrupt sends sig to niwa and checks what every stopped run owes: niwa
 // ended by that signal within a bound, neither the clone's git nor its helper
-// is still running when it does, and standard output is valid up to where it stops, holds
-// no result, and reports no repository as one that failed to clone.
+// is still running when it does, and standard output is valid up to where it
+// stops, holds no result, and reports no repository as one that failed to clone.
 func (p *interruptible) interrupt(t *testing.T, sig syscall.Signal, result string) {
 	t.Helper()
 	if err := p.cmd.Process.Signal(sig); err != nil {
@@ -233,17 +231,12 @@ func (p *interruptible) interrupt(t *testing.T, sig syscall.Signal, result strin
 		t.Errorf("niwa ended with %v, want it ended by %v\n%s", p.cmd.ProcessState, sig, p.stderr)
 	}
 
-	// No grace here: niwa may not end before they have. One that is gone may
-	// have its id given to another process, so the cleanup must not signal it.
+	// No grace here: niwa may not end before they have.
 	if isRunning(t, p.git) {
 		t.Errorf("niwa ended and git (%d) keeps running", p.git)
-	} else {
-		p.git = 0
 	}
 	if isRunning(t, p.helper) {
 		t.Errorf("niwa ended and the helper keeps running (%d)", p.helper)
-	} else {
-		p.helper = 0
 	}
 
 	docs := schemaLines(t, p.stdout.String())

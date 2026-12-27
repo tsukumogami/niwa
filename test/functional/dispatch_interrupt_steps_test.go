@@ -237,8 +237,10 @@ func processesMentioning(text string) ([]string, error) {
 // aGitWhoseCloneLeavesAStubbornHelper puts a git first on PATH whose clone of
 // the repo name starts a helper that ignores SIGTERM and holds none of git's
 // output, records the helper's pid and waits. Every other command is the real
-// git's. The helper ends by itself after a minute. It goes in front of the
-// fakes already installed, so it comes after them in a scenario.
+// git's. The helper ends by itself after a minute, and the git with it, so
+// nothing here signals them by a process id that may be another process's by
+// then. This git goes in front of the fakes already installed, so its step
+// comes after theirs in a scenario.
 func aGitWhoseCloneLeavesAStubbornHelper(ctx context.Context, name string) (context.Context, error) {
 	s := getState(ctx)
 	if s == nil {
@@ -267,7 +269,12 @@ done
 if [ -n "$clone" ] && [ -n "$hang" ]; then
 	( trap '' TERM; exec </dev/null >/dev/null 2>&1; : > '%[2]s.ready'; exec sleep 60 ) &
 	helper=$!
-	while [ ! -e '%[2]s.ready' ]; do sleep 0.05; done
+	tries=0
+	while [ ! -e '%[2]s.ready' ]; do
+		tries=$((tries + 1))
+		[ "$tries" -lt 600 ] || exit 1
+		sleep 0.05
+	done
 	echo "$helper" > '%[2]s.tmp'
 	mv '%[2]s.tmp' '%[2]s'
 	wait
@@ -283,13 +290,6 @@ exec '%[3]s' "$@"
 	} else {
 		s.pathPrefix = binDir + string(os.PathListSeparator) + s.pathPrefix
 	}
-	s.cleanups = append(s.cleanups, func() {
-		// The file goes once the helper is known to be gone, so its pid is
-		// never signalled after another process may have it.
-		if pid, err := pidIn(pidFile); err == nil {
-			_ = syscall.Kill(pid, syscall.SIGKILL)
-		}
-	})
 	return ctx, nil
 }
 
@@ -309,8 +309,11 @@ func theStubbornHelperIsGone(ctx context.Context) error {
 	if s == nil {
 		return fmt.Errorf("no test state")
 	}
-	pidFile := filepath.Join(s.homeDir, stubbornHelperPidFile)
-	pid, err := pidIn(pidFile)
+	data, err := os.ReadFile(filepath.Join(s.homeDir, stubbornHelperPidFile))
+	if err != nil {
+		return fmt.Errorf("reading the helper's pid: %w", err)
+	}
+	pid, err := strconv.Atoi(strings.TrimSpace(string(data)))
 	if err != nil {
 		return fmt.Errorf("reading the helper's pid: %w", err)
 	}
@@ -324,16 +327,7 @@ func theStubbornHelperIsGone(ctx context.Context) error {
 	if state := strings.TrimSpace(string(out)); state != "" && !strings.HasPrefix(state, "Z") {
 		return fmt.Errorf("niwa ended and the helper keeps running (pid %d, state %s)", pid, state)
 	}
-	return os.Remove(pidFile)
-}
-
-// pidIn reads the process id a fake wrote to path.
-func pidIn(path string) (int, error) {
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return 0, err
-	}
-	return strconv.Atoi(strings.TrimSpace(string(data)))
+	return nil
 }
 
 // dispatchFakeCodexLingeringScript is a codex whose `exec` worker records its
