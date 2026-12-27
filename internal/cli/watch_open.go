@@ -322,6 +322,8 @@ func openRefusalAdvice(rec watch.StagedRecord, err error, discard string) string
 		return fmt.Sprintf("Look at them first: someone may have changed them on purpose. Once an added one is moved out of the instance or deleted, run %s again. If that doesn't help: %s", again, discard)
 	case errors.Is(err, errSettingsFiles):
 		return fmt.Sprintf("Take what it names out of that file, or move the file out of the instance, then run %s again. If that doesn't help: %s", again, discard)
+	case errors.Is(err, removal.ErrReviewFiles):
+		return fmt.Sprintf("If the check ran out of time, run %s again. Otherwise a pass continues this review once the pull request has a new commit whose files can all be checked. If you don't want to wait: %s", again, discard)
 	case errors.Is(err, removal.ErrStoredLogin):
 		return fmt.Sprintf("Put that right first, then run %s again. If that doesn't help: %s", again, discard)
 	case rec.IsDocument() && errors.Is(err, errRecordedNiwaGone):

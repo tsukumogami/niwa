@@ -683,6 +683,29 @@ func TestWakePass_HoldsAStoredLogin(t *testing.T) {
 	}
 }
 
+// Open says what comes next when files of the pull request can't be checked:
+// another try if the time ran out, or else the pull request's next commit.
+func TestWatchOpen_FilesThatCantBeChecked(t *testing.T) {
+	f := newFollowupFixture(t, true, nil)
+	// niwa's record of the fetched head is what names the pull request's clone.
+	if err := recordReviewHead(f.root, f.inst, f.loadRecord(t).DispatchedSHA); err != nil {
+		t.Fatal(err)
+	}
+	second := filepath.Join(f.inst, watch.DefaultCloneRelDir, "second")
+	passGit(t, f.inst, "init", "-q", second)
+	if err := os.WriteFile(filepath.Join(second, ".git", "config"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	attached, err := openReviewForReal(t, f)
+	assertInOrder(t, err, "second can't be read: git took no setting from it",
+		"If the check ran out of time, run niwa watch open "+f.loadRecord(t).Handle+" again",
+		"Otherwise a pass continues this review once the pull request has a new commit whose files can all be checked",
+		"If you don't want to wait: Read its draft in", dismissReviewHint(f.loadRecord(t)))
+	if strings.Contains(err.Error(), "Put that right first") || len(attached) != 0 {
+		t.Errorf("attached %v: %v", attached, err)
+	}
+}
+
 // A login stored since the stage refuses the wake, before the session is
 // stopped and in the gate after it, and an open. With the login gone, open
 // goes on.
