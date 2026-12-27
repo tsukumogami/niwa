@@ -48,7 +48,7 @@ func observerPromptOwner(m observe.Marker) observe.PromptOwner {
 	if !ok {
 		return observe.PromptOwnerUnreadable
 	}
-	owned, err := pluginDirsHoldPermissionHook(recordedPluginDirs(rec))
+	owned, err := pluginDirsHoldPermissionHook(launchplan.RecordedPluginDirs(rec))
 	switch {
 	case err != nil:
 		return observe.PromptOwnerUnreadable

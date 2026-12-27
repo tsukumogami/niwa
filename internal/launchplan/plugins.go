@@ -461,11 +461,10 @@ type WritableArea struct {
 // A plugin copy from an instance's launch plugin list reaches a launch as a
 // plugin directory, so the session it launches loads its skills and hooks.
 // niwa dispatch (MergeDeclaredPlugins), niwa resume and niwa retask
-// (internal/cli's checkRecordedDeclaredCopies) and a niwa watch document
-// session (internal/cli's documentPluginDir) check each copy with
-// CheckPluginCopy before it reaches a command line. Each passes the areas its
-// own session can write and says how strictly they apply; the rest of the
-// sequence is the same for all.
+// (CheckRecordedCopies) and a niwa watch document session (internal/cli's
+// documentPluginDir) check each copy with CheckPluginCopy before it reaches a
+// command line. Each passes the areas its own session can write and says how
+// strictly they apply; the rest of the sequence is the same for all.
 
 // PluginCopy is one copy to check.
 type PluginCopy struct {

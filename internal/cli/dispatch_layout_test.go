@@ -53,6 +53,7 @@ var dispatchPathFiles = []string{
 	"../authcheck/records.go",
 	"../launchplan/attributes.go",
 	"../launchplan/env.go",
+	"../launchplan/environment.go",
 	"../launchplan/model.go",
 	"../launchplan/permission.go",
 	"../launchplan/plugins.go",

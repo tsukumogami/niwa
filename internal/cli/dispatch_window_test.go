@@ -272,12 +272,12 @@ func TestWatchLaunchDropsInheritedWindow(t *testing.T) {
 // TestResumeEnvDropsInheritedWindow: the environment resume and retask's wake
 // start from loses an inherited window.
 func TestResumeEnvDropsInheritedWindow(t *testing.T) {
-	env := resumeEnv([]string{windowEnv + "=" + inheritedWindow, "HOME=/h"}, nil, map[string]string{config.ReapKeyEnv: resumeTestDispatchID})
+	env := launchplan.ResumeEnv([]string{windowEnv + "=" + inheritedWindow, "HOME=/h"}, nil, map[string]string{config.ReapKeyEnv: resumeTestDispatchID})
 	if v, ok := envLookup(env, windowEnv); ok {
-		t.Errorf("resumeEnv kept %s=%s", windowEnv, v)
+		t.Errorf("launchplan.ResumeEnv kept %s=%s", windowEnv, v)
 	}
 	if v, _ := envLookup(env, "HOME"); v != "/h" {
-		t.Errorf("resumeEnv lost HOME: %q", env)
+		t.Errorf("launchplan.ResumeEnv lost HOME: %q", env)
 	}
 }
 
@@ -412,11 +412,11 @@ func checkWindowRecord(t *testing.T, decl string, rec workspace.LaunchRecord) er
 	if err != nil {
 		t.Fatalf("parsing %q: %v", decl, err)
 	}
-	profile, err := resolveRecordProfile(rec, result.Config, agent.AgentClaude)
+	profile, err := launchplan.RecordProfile(rec, result.Config, agent.AgentClaude)
 	if err != nil {
 		return err
 	}
-	return validateLaunchRecord(rec, claudeLaunchSpec(), nil, profile)
+	return launchplan.CheckRecord(rec, claudeLaunchSpec(), nil, profile)
 }
 
 // TestRecordedWindowChecks: a recorded window passes when it is a decimal

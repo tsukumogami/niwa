@@ -139,17 +139,17 @@ func TestWakeLaunchVarsResumeEnv(t *testing.T) {
 	base := []string{"HOME=" + home, config.KotoWakeWatcherEnv + "=other"}
 	current := filepath.Join(home, ".niwa", "wake", "on")
 
-	got := wakeVars(resumeEnv(base, nil, nil))
+	got := wakeVars(launchplan.ResumeEnv(base, nil, nil))
 	if want := []string{config.KotoWakeWatcherEnv + "=niwa", config.KotoWakeWatcherOnEnv + "=" + current}; !slices.Equal(got, want) {
 		t.Errorf("pre-change record: wake vars = %q, want %q", got, want)
 	}
 
 	const recorded = "/old/home/.niwa/wake/on"
-	got = wakeVars(resumeEnv(base, nil, map[string]string{config.KotoWakeWatcherEnv: "niwa", config.KotoWakeWatcherOnEnv: recorded}))
+	got = wakeVars(launchplan.ResumeEnv(base, nil, map[string]string{config.KotoWakeWatcherEnv: "niwa", config.KotoWakeWatcherOnEnv: recorded}))
 	if !slices.Contains(got, config.KotoWakeWatcherOnEnv+"="+recorded) || slices.Contains(got, config.KotoWakeWatcherEnv+"=other") {
 		t.Errorf("recorded values: wake vars = %q, want the recorded path and no inherited value", got)
 	}
-	if v, _ := envLookup(resumeEnv(base, nil, map[string]string{config.KotoWakeWatcherEnv: "niwa", config.KotoWakeWatcherOnEnv: recorded}), config.KotoWakeWatcherOnEnv); v != recorded {
+	if v, _ := envLookup(launchplan.ResumeEnv(base, nil, map[string]string{config.KotoWakeWatcherEnv: "niwa", config.KotoWakeWatcherOnEnv: recorded}), config.KotoWakeWatcherOnEnv); v != recorded {
 		t.Errorf("resumed %s = %q, want the recorded %q", config.KotoWakeWatcherOnEnv, v, recorded)
 	}
 }
@@ -161,7 +161,7 @@ func TestWakeLaunchVarsCheckResumeEnv(t *testing.T) {
 	none := func(string) bool { return false }
 	ok := map[string]string{config.KotoWakeWatcherEnv: "niwa", config.KotoWakeWatcherOnEnv: "/home/dev/.niwa/wake/on"}
 	for _, inSettings := range []bool{false, true} {
-		if err := checkResumeEnv(ok, none, dispatchLaunchProfile{}, "", "", inSettings); err != nil {
+		if err := launchplan.CheckRecordedEnv(ok, none, launchplan.Profile{}, "", "", inSettings); err != nil {
 			t.Errorf("dispatched values refused (settings %v): %v", inSettings, err)
 		}
 	}
@@ -174,7 +174,7 @@ func TestWakeLaunchVarsCheckResumeEnv(t *testing.T) {
 		"unclean path":        {config.KotoWakeWatcherEnv: "niwa", config.KotoWakeWatcherOnEnv: "/home/dev/x/../.niwa/wake/on"},
 		"control in the path": {config.KotoWakeWatcherEnv: "niwa", config.KotoWakeWatcherOnEnv: "/home/dev\t/.niwa/wake/on"},
 	} {
-		if err := checkResumeEnv(env, none, dispatchLaunchProfile{}, "", "", false); err == nil {
+		if err := launchplan.CheckRecordedEnv(env, none, launchplan.Profile{}, "", "", false); err == nil {
 			t.Errorf("%s: record %v accepted", name, env)
 		}
 	}

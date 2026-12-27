@@ -176,7 +176,7 @@ func (c *modeCap) narrow(warn io.Writer, mode string, source launchplan.Permissi
 }
 
 // wakeNote says what a worker narrowed to mode loses: resume and retask refuse
-// a recorded mode they can't order (validateLaunchRecord). "" for one they can.
+// a recorded mode they can't order (launchplan.CheckRecord). "" for one they can.
 func wakeNote(mode string) string {
 	if mode == "" || modecap.Ordered(mode) {
 		return ""

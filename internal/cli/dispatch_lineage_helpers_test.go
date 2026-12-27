@@ -69,7 +69,7 @@ func stripLineageSettings(pass []string) ([]string, error) {
 // stripResumedHook takes the resumed hook's SessionStart entry out of doc's
 // hooks key, and the key out of doc when nothing else is left under it.
 func stripResumedHook(doc map[string]json.RawMessage) error {
-	raw, ok := doc[launchHooksKey]
+	raw, ok := doc[launchplan.HooksKey]
 	if !ok {
 		return nil
 	}
@@ -79,14 +79,14 @@ func stripResumedHook(doc map[string]json.RawMessage) error {
 	}
 	delete(hooks, launchplan.ResumedHookEvent)
 	if len(hooks) == 0 {
-		delete(doc, launchHooksKey)
+		delete(doc, launchplan.HooksKey)
 		return nil
 	}
 	rendered, err := json.Marshal(hooks)
 	if err != nil {
 		return err
 	}
-	doc[launchHooksKey] = rendered
+	doc[launchplan.HooksKey] = rendered
 	return nil
 }
 
@@ -101,5 +101,5 @@ func settingsHooks(t *testing.T, doc string) json.RawMessage {
 	if err := stripResumedHook(m); err != nil {
 		t.Fatalf("launch settings hooks: %v", err)
 	}
-	return m[launchHooksKey]
+	return m[launchplan.HooksKey]
 }

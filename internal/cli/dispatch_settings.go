@@ -1,13 +1,11 @@
 package cli
 
 import (
-	"encoding/json"
 	"fmt"
 	"strings"
 
 	"github.com/tsukumogami/niwa/internal/agent"
 	"github.com/tsukumogami/niwa/internal/authority"
-	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/launchplan"
 )
 
@@ -78,27 +76,4 @@ func shareMCPApproval(approved []string, rec authority.Record) (held, withheld [
 		}
 	}
 	return held, withheld
-}
-
-// profileDenyList is the launch settings document's permissions value for a
-// profiled launch. Its one field is unexported, and it marshals to exactly
-// {"deny":[...]} over names that pass config.ValidateProfileToolName, so no
-// name can add a key, an allow rule, or change the document's shape.
-type profileDenyList struct{ names []string }
-
-// MarshalJSON renders {"deny":[...]}, [] when empty, and refuses a name
-// outside the tool-name grammar.
-func (l profileDenyList) MarshalJSON() ([]byte, error) {
-	names := l.names
-	if names == nil {
-		names = []string{}
-	}
-	for _, n := range names {
-		if err := config.ValidateProfileToolName(n); err != nil {
-			return nil, err
-		}
-	}
-	return json.Marshal(struct {
-		Deny []string `json:"deny"`
-	}{Deny: names})
 }

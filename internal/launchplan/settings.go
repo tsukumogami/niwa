@@ -82,7 +82,7 @@ import (
 // either: it reads the session's id and directory from the hook's own
 // payload when it runs.
 //
-// The fourth is a dispatch profile's permissions key, a profileDenyList that
+// The fourth is a dispatch profile's permissions key, a DenyList that
 // can marshal to nothing but {"deny":[...]}. Its names come from the
 // workspace config's [session.dispatch_profiles], which config load accepted
 // only as names passing config.ValidateProfileToolName, and the list checks
@@ -182,3 +182,15 @@ func QuoteDroppedName(name string) string {
 	}
 	return `""...`
 }
+
+// CrossSessionInboundAccept is the value config.CrossSessionInboundKey takes in
+// the launch settings document when the behavior is on. Off is expressed by
+// leaving the key out, never by another value, so the worker keeps whatever
+// the agent's own default is.
+const CrossSessionInboundAccept = "accept"
+
+// HooksKey is the launch settings document's hooks key. The guard runs
+// beside the hooks in the instance's own settings files: Claude Code documents
+// that hook entries merge across user, project and local settings, and a live
+// dispatch carrying this key still ran the instance's worktree guard.
+const HooksKey = "hooks"

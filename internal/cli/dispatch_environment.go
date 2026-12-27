@@ -25,12 +25,6 @@ import (
 // larger than this is refused rather than cut.
 const maxEnvironmentBytes = 64 << 10
 
-// The document's two fields, as they appear in messages.
-const (
-	environmentPathField   = "path"
-	environmentPluginField = "plugin_dirs"
-)
-
 // environmentDocument is the --environment document's shape. The decoder
 // refuses any other field.
 type environmentDocument struct {
@@ -57,7 +51,7 @@ func quoteMessage(s string) string {
 //
 // The checks run in a fixed order: the read, the decode, the agent's
 // capability, each entry's shape, duplicates within each list, then the
-// filesystem and the plugin manifests (checkEnvironmentDirs).
+// filesystem and the plugin manifests (launchplan.CheckEnvironmentDirs).
 func resolveLaunchEnvironment(source string, stdin io.Reader, ag agent.Agent, spec agentplan.LaunchSpec) (*launchplan.Environment, error) {
 	if source == "" {
 		return nil, nil
@@ -89,8 +83,8 @@ func resolveLaunchEnvironment(source string, stdin io.Reader, ag agent.Agent, sp
 		field   string
 		entries []string
 	}{
-		{environmentPathField, doc.Path},
-		{environmentPluginField, doc.PluginDirs},
+		{launchplan.EnvironmentPathField, doc.Path},
+		{launchplan.EnvironmentPluginField, doc.PluginDirs},
 	} {
 		seen := make(map[string]bool, len(list.entries))
 		for _, entry := range list.entries {
@@ -104,7 +98,7 @@ func resolveLaunchEnvironment(source string, stdin io.Reader, ag agent.Agent, sp
 		}
 	}
 
-	names, err := checkEnvironmentDirs(doc.Path, doc.PluginDirs)
+	names, err := launchplan.CheckEnvironmentDirs(doc.Path, doc.PluginDirs)
 	if err != nil {
 		return nil, err
 	}
@@ -160,13 +154,13 @@ func decodeEnvironmentDocument(data []byte) (environmentDocument, error) {
 	var doc environmentDocument
 	trimmed := bytes.TrimSpace(data)
 	if len(trimmed) == 0 || trimmed[0] != '{' {
-		return doc, launchplan.EnvironmentUnusable("the document must be a JSON object holding %s and %s", environmentPathField, environmentPluginField)
+		return doc, launchplan.EnvironmentUnusable("the document must be a JSON object holding %s and %s", launchplan.EnvironmentPathField, launchplan.EnvironmentPluginField)
 	}
 	dec := json.NewDecoder(bytes.NewReader(trimmed))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&doc); err != nil {
 		return environmentDocument{}, launchplan.EnvironmentUnusable("the document must be a JSON object holding only %s and %s, each a list of strings: %s",
-			environmentPathField, environmentPluginField, quoteMessage(err.Error()))
+			launchplan.EnvironmentPathField, launchplan.EnvironmentPluginField, quoteMessage(err.Error()))
 	}
 	if _, err := dec.Token(); err != io.EOF {
 		return environmentDocument{}, launchplan.EnvironmentUnusable("the document holds more than one JSON value")
@@ -193,8 +187,8 @@ func checkEnvironmentKeys(data []byte) error {
 			return launchplan.EnvironmentUnusable("the document can't be read: %v", err)
 		}
 		key, _ := tok.(string)
-		if key != environmentPathField && key != environmentPluginField {
-			return launchplan.EnvironmentUnusable("the document's key %s must be spelled exactly %s or %s", launchplan.QuoteEntry(key), environmentPathField, environmentPluginField)
+		if key != launchplan.EnvironmentPathField && key != launchplan.EnvironmentPluginField {
+			return launchplan.EnvironmentUnusable("the document's key %s must be spelled exactly %s or %s", launchplan.QuoteEntry(key), launchplan.EnvironmentPathField, launchplan.EnvironmentPluginField)
 		}
 		if seen[key] {
 			return launchplan.EnvironmentUnusable("the document gives %s more than once", key)
@@ -206,38 +200,4 @@ func checkEnvironmentKeys(data []byte) error {
 		}
 	}
 	return nil
-}
-
-// checkEnvironmentDirs checks every directory against the filesystem, then
-// reads each plugin directory's manifest, and returns the plugin names in
-// order. Dispatch runs it before anything is created; it takes only paths so
-// a later check of a recorded environment can run it again.
-func checkEnvironmentDirs(pathDirs, pluginDirs []string) ([]string, error) {
-	for _, list := range []struct {
-		field string
-		dirs  []string
-	}{
-		{environmentPathField, pathDirs},
-		{environmentPluginField, pluginDirs},
-	} {
-		for _, dir := range list.dirs {
-			if err := launchplan.CheckEnvironmentDir(dir); err != nil {
-				return nil, launchplan.EnvironmentUnusable("%s directory %s %v", list.field, launchplan.QuoteEntry(dir), err)
-			}
-		}
-	}
-	names := make([]string, 0, len(pluginDirs))
-	owner := make(map[string]string, len(pluginDirs))
-	for _, dir := range pluginDirs {
-		name, err := launchplan.ReadPluginName(dir)
-		if err != nil {
-			return nil, launchplan.EnvironmentUnusable("%s directory %s: %v", environmentPluginField, launchplan.QuoteEntry(dir), err)
-		}
-		if prev, dup := owner[name]; dup {
-			return nil, launchplan.EnvironmentUnusable("%s directories %s and %s both name the plugin %s", environmentPluginField, launchplan.QuoteEntry(prev), launchplan.QuoteEntry(dir), launchplan.QuoteEntry(name))
-		}
-		owner[name] = dir
-		names = append(names, name)
-	}
-	return names, nil
 }

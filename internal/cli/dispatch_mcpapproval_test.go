@@ -311,8 +311,8 @@ func TestDispatch_MCPApproval_CoexistsInOneDocument(t *testing.T) {
 	if v, ok := doc[config.RemoteControlAtStartupKey]; !ok || v != true {
 		t.Fatalf("document lacks %s true: %v", config.RemoteControlAtStartupKey, doc)
 	}
-	if v, ok := doc[config.CrossSessionInboundKey]; !ok || v != crossSessionInboundAccept {
-		t.Fatalf("document lacks %s %q: %v", config.CrossSessionInboundKey, crossSessionInboundAccept, doc)
+	if v, ok := doc[config.CrossSessionInboundKey]; !ok || v != launchplan.CrossSessionInboundAccept {
+		t.Fatalf("document lacks %s %q: %v", config.CrossSessionInboundKey, launchplan.CrossSessionInboundAccept, doc)
 	}
 	env, ok := doc["env"].(map[string]any)
 	if !ok || env["OTEL_RESOURCE_ATTRIBUTES"] == nil {

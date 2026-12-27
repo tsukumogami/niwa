@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"sort"
 	"strings"
 	"unicode"
 
@@ -88,7 +89,7 @@ type EnvShape struct {
 	// finds its own state file. Only dispatch fills it; a value that isn't an
 	// absolute, clean path sets nothing, and an inherited value is removed
 	// either way. Resume and a retask's wake put it back from the launch
-	// record (resumeRecordedEnv, wakeRecordedEnv).
+	// record (RecordedEnv, internal/cli's wakeRecordedEnv).
 	SessionStateDir string
 	// CallerKey is the value NIWA_CALLER_KEY gets: the caller key dispatch
 	// minted for this worker (newCallerKey). Only dispatch fills it; a value
@@ -431,4 +432,41 @@ func (e EnvObject) MarshalJSON() ([]byte, error) {
 	}
 	buf.WriteByte('}')
 	return buf.Bytes(), nil
+}
+
+// ResumeEnv is the resumed worker's environment: the parent's, less the
+// workspace's unset names, the reap key and an inherited compaction window,
+// with the recorded names set to their recorded values. A recorded window
+// rides the recorded settings document, never this environment.
+//
+// The caller's KOTO_DISPATCHER_ANCHOR and KOTO_DISPATCHER_PREFIX are
+// removed too: the worker's dispatcher is the one its launch record names,
+// and a record that names none (or, written before dispatch set the prefix,
+// names the anchor alone) gets nothing from the shell that resumes it.
+func ResumeEnv(base, unset []string, recorded map[string]string) []string {
+	return ResumeEnvShaped(base, EnvShape{Unset: unset, KotoDispatcher: true, WakeWatcherOn: WakeWatcherOnPath()}, recorded)
+}
+
+// ResumeEnvShaped is ResumeEnv with the shaping of base given whole, for a
+// wake that removes more than the unset names (a niwa watch continuation
+// withholds credentials too). The recorded names are set after the shaping.
+func ResumeEnvShaped(base []string, shape EnvShape, recorded map[string]string) []string {
+	proc, _ := ShapeEnv(base, shape)
+	out := make([]string, 0, len(proc)+len(recorded))
+	for _, kv := range proc {
+		name, _, _ := strings.Cut(kv, "=")
+		if _, ok := recorded[name]; ok {
+			continue
+		}
+		out = append(out, kv)
+	}
+	names := make([]string, 0, len(recorded))
+	for n := range recorded {
+		names = append(names, n)
+	}
+	sort.Strings(names)
+	for _, n := range names {
+		out = append(out, n+"="+recorded[n])
+	}
+	return out
 }

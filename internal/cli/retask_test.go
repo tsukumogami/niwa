@@ -1158,7 +1158,7 @@ func TestRetaskAllowedSavedOptions(t *testing.T) {
 	argv = append(argv, buildDispatchPassthrough(spec.Flags, "work-0123abcd", "opus", "default")...)
 	doc, ok := launchplan.RenderSettings(map[string]any{
 		config.RemoteControlAtStartupKey: true,
-		config.CrossSessionInboundKey:    crossSessionInboundAccept,
+		config.CrossSessionInboundKey:    launchplan.CrossSessionInboundAccept,
 		config.EnabledMcpjsonServersKey:  launchplan.MCPApprovalList{Names: []string{"docs"}},
 		"env":                            map[string]string{config.ReapKeyEnv: "x"},
 	})
@@ -1377,9 +1377,9 @@ func TestRetaskLaunchEnvironmentNoLongerUsable(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			bin, plugin, _ := envResumeDirs(t)
-			dir, field := bin, environmentPathField
+			dir, field := bin, launchplan.EnvironmentPathField
 			if c.plugin {
-				dir, field = plugin, environmentPluginField
+				dir, field = plugin, launchplan.EnvironmentPluginField
 			}
 			rf := newRetaskFixture(t, envRetaskSetup(t, bin, plugin))
 			c.spoil(t, dir)

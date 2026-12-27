@@ -232,9 +232,9 @@ func TestShapeLaunchEnvModeOnlyFromDispatch(t *testing.T) {
 		}
 	}
 	// A wake or a resume puts back only what the record holds.
-	got := resumeEnv(base, nil, nil)
+	got := launchplan.ResumeEnv(base, nil, nil)
 	if v, ok := envLookup(got, config.DispatchModeEnv); ok {
-		t.Errorf("resumeEnv with no record kept the caller's %s=%s", config.DispatchModeEnv, v)
+		t.Errorf("launchplan.ResumeEnv with no record kept the caller's %s=%s", config.DispatchModeEnv, v)
 	}
 }
 
