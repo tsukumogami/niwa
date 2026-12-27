@@ -1734,9 +1734,13 @@ comes due while the session's process isn't running. So count on losing that too
 The same page says that a session resumed with `claude --resume` or
 `claude --continue` doesn't get back the background Bash commands and monitors that
 were running when it ended. Its section on this doesn't name `claude stop`, and
-niwa's own stop and wake haven't been measured, neither for self-wakes nor for
-background commands and monitors. So niwa can't say whether a background command
-is still running after the stop.
+niwa hasn't measured what its own stop and wake do to a self-wake.
+
+Claude Code's page on [agent view](https://code.claude.com/docs/en/agent-view) says
+that background shell commands and subagents carry over to a session's next process
+when its process stops or restarts, while a running monitor and a subagent's own
+shell commands stop with it. The page doesn't name `claude stop`, and niwa hasn't
+measured it for its own stop, so it doesn't count on either.
 
 niwa starts nothing of this again. The message the session is woken with asks it to
 check what is still there first, and to start again only what is missing, still
