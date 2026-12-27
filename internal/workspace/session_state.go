@@ -787,7 +787,8 @@ var removeStateFile = os.Remove
 // MoveSessionState moves fromID's state file to toID, for a resume that
 // Claude Code reported under a new session id: the mode, its set_by, via and
 // set_at, and the ledger move unchanged, and only the file's session id
-// changes. It takes the old id's lock and then the new id's, so a writer of
+// changes. The retask turns (RetaskTurnsPath) name the session they were sent
+// to, so they go rather than move. It takes the old id's lock and then the new id's, so a writer of
 // either waits for it. A session with no state file has nothing to move and
 // gets nil. A file under fromID that fails its strict read is left where it
 // is, with an error, and so is one of a newer schema than this niwa writes,
@@ -822,6 +823,9 @@ func MoveSessionState(ctx context.Context, root, fromID, toID, holder string) er
 		if moved {
 			if lockPath, err := sessionStateLockPath(root, fromID); err == nil {
 				_ = os.Remove(lockPath)
+			}
+			if turnsPath, err := RetaskTurnsPath(root, fromID); err == nil {
+				_ = os.Remove(turnsPath)
 			}
 		}
 	}()
@@ -866,9 +870,9 @@ func MoveSessionState(ctx context.Context, root, fromID, toID, holder string) er
 	return nil
 }
 
-// RemoveSessionState removes sessionID's state file, its lock file and its
-// wake-authority marker (MarkWakeAuthority), for a session that was reaped
-// or destroyed. A file that is already gone is no error, and a symlink in
+// RemoveSessionState removes sessionID's state file, its lock file, its
+// wake-authority marker (MarkWakeAuthority) and its retask turns
+// (RecordRetaskTurn), for a session that was reaped or destroyed. A file that is already gone is no error, and a symlink in
 // any of those places is removed, never followed. A session-state store that
 // is a symlink, isn't a directory or belongs to another user is an error,
 // and nothing is removed.
@@ -888,7 +892,11 @@ func RemoveSessionState(root, sessionID string) error {
 	if err != nil {
 		return err
 	}
-	for _, p := range []string{path, lockPath, markerPath} {
+	turnsPath, err := RetaskTurnsPath(root, sessionID)
+	if err != nil {
+		return err
+	}
+	for _, p := range []string{path, lockPath, markerPath, turnsPath} {
 		if err := os.Remove(p); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return err
 		}
