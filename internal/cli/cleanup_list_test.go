@@ -174,8 +174,55 @@ func TestCleanupList_NamesAsTheyAre(t *testing.T) {
 	}
 	writeTestFile(t, filepath.Join(p.inst, "a\x1b[2Kb.txt"), "x\n")
 	writeTestFile(t, filepath.Join(p.inst, "a\u202eb.txt"), "x\n")
-	want = append(want, `"a\x1b[2Kb.txt"`, `"a\u202eb.txt"`)
-	listedOnce(t, shownLines(t, f), want)
+	writeTestFile(t, filepath.Join(p.inst, "a\n    b.txt"), "x\n")
+	want = append(want, `"a\x1b[2Kb.txt"`, `"a\u202eb.txt"`, `"a\n    b.txt"`)
+
+	// The same in a branch, a tag, a commit's subject and a stash's message.
+	passGit(t, p.clone, "checkout", "-q", "--no-track", "-b", "a\u202eb", "origin/main")
+	commitFile(t, p.clone, "sub\x1b[2Aject\r\u202e")
+	want = append(want, `"branch a\u202eb (isn't pushed)"`,
+		"commit "+gitSays(t, p.clone, "rev-parse", "HEAD")[:12]+` "sub\x1b[2Aject\r\u202e"`)
+	passGit(t, p.clone, "tag", "t\u202eg")
+	want = append(want, `"tag t\u202eg"`)
+	writeTestFile(t, filepath.Join(p.clone, "work.txt"), "stashed\n")
+	passGit(t, p.clone, "stash", "push", "-q", "-m", "me\x1b[2Ass", "--", "work.txt")
+	names := shownLines(t, f)
+	listedOnce(t, names, want)
+	if !slices.ContainsFunc(names, func(n string) bool {
+		return strings.HasPrefix(n, "stash@{0} ") && strings.Contains(n, `me\x1b[2Ass`)
+	}) {
+		t.Error("the prompt doesn't spell out the escape sequence in the stash's message")
+	}
+}
+
+// However long the list is, all of it is written, and how many of each kind
+// it holds stands right above the code.
+func TestCleanupList_ALongListIsCountedAboveTheCode(t *testing.T) {
+	f, p := newDiscardCleanup(t)
+	const files, commits = 3000, 200
+	var want []string
+	for i := range files {
+		name := fmt.Sprintf("many/%04d.txt", i)
+		writeTestFile(t, filepath.Join(p.inst, name), "x\n")
+		want = append(want, name)
+	}
+	passGit(t, p.clone, "checkout", "-q", "--no-track", "-b", "long", "origin/main")
+	for i := range commits {
+		want = append(want, commitFile(t, p.clone, fmt.Sprintf("number %d", i)))
+	}
+	tty := withTerminal("abcd2345\n")
+	f.removed(t, confirmDiscardFlags...)
+	lines := strings.Split(tty.shown.String(), "\n")
+	var names []string
+	for _, line := range lines {
+		names = append(names, strings.TrimPrefix(line, "    "))
+	}
+	listedOnce(t, names, want)
+	// The fixture has a branch with a commit, and five files, of its own.
+	sum := fmt.Sprintf("In all this deletes 2 branches, %d commits, %d files.", commits+1, files+5)
+	if n := len(lines); n < 2 || !strings.HasPrefix(lines[n-2], sum) || !strings.HasPrefix(lines[n-1], "type abcd2345") {
+		t.Errorf("the prompt ends with %q, want %q and the code", lines[max(0, len(lines)-2):], sum)
+	}
 }
 
 // What niwa can't read it can't list, so nobody is asked for a code: a
@@ -250,6 +297,7 @@ func TestCleanupList_ScanFindings(t *testing.T) {
     commit cccccccccccc "third"
   hold check: a hold marker
     .niwa/dispatch-retain
+In all this deletes 2 branches, 1 stash, 3 commits, 1 other item. Every one is listed above: scroll up to read them. Anything but the code removes nothing.
 `
 	if got != want {
 		t.Errorf("the list is\n%swant\n%s", got, want)

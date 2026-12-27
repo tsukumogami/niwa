@@ -101,20 +101,22 @@ func under(dir string, files []string) []string {
 }
 
 // lines is the work --discard-unpushed lets go, for the prompt: every commit,
-// ref, stash and file, each once, under the check that found it first.
+// ref, stash and file, each once, under the check that found it first, and
+// last, so that it stays in sight above the code, how many of each there are.
 func (s *cleanupSeen) lines() string {
 	if s == nil || len(s.waived) == 0 {
 		return ""
 	}
 	var b strings.Builder
 	fmt.Fprintf(&b, "With --%s this goes too, and can't be brought back. What niwa never keeps a session for goes as in any cleanup and isn't listed: git-ignored files, for example, or commits whose changes are on the remote or in another commit:\n", cleanupDiscardUnpushedFlag)
-	shown := map[string]bool{}
+	shown, counts := map[string]bool{}, map[string]int{}
 	files := s.files.Paths()
 	for _, w := range s.waived {
 		var names []string
 		show := func(key, text string) {
 			if !shown[key] {
 				shown[key] = true
+				counts[kindOf(key)]++
 				names = append(names, terminalText(text))
 			}
 		}
@@ -135,12 +137,53 @@ func (s *cleanupSeen) lines() string {
 		if w.nameless && len(names) == 0 {
 			continue
 		}
+		if !w.nameless {
+			counts["other item"]++
+		}
 		fmt.Fprintf(&b, "  %s check: %s\n", w.Check, terminalText(w.what))
 		for _, n := range names {
 			b.WriteString("    " + n + "\n")
 		}
 	}
+	var in []string
+	for _, k := range listedKinds {
+		switch n := counts[k.one]; n {
+		case 0:
+		case 1:
+			in = append(in, "1 "+k.one)
+		default:
+			in = append(in, fmt.Sprintf("%d %s", n, k.many))
+		}
+	}
+	fmt.Fprintf(&b, "In all this deletes %s. Every one is listed above: scroll up to read them. Anything but the code removes nothing.\n", strings.Join(in, ", "))
 	return b.String()
+}
+
+// listedKinds are the kinds the prompt counts, in the order it names them.
+var listedKinds = []struct{ one, many string }{
+	{"branch", "branches"}, {"tag", "tags"}, {"other ref", "other refs"}, {"detached HEAD", "detached HEADs"},
+	{"stash", "stashes"}, {"commit", "commits"}, {"file", "files"}, {"other item", "other items"},
+}
+
+// kindOf is the kind of what key, a removal.Listed's or a file's, stands for.
+func kindOf(key string) string {
+	kind, name, _ := strings.Cut(key, ":")
+	switch kind {
+	case "ref":
+		_, name, _ = strings.Cut(name, ":refs/")
+		if strings.HasPrefix(name, "heads/") {
+			return "branch"
+		}
+		if strings.HasPrefix(name, "tags/") {
+			return "tag"
+		}
+		return "other ref"
+	case "head":
+		return "detached HEAD"
+	case "stash", "commit":
+		return kind
+	}
+	return "file"
 }
 
 // abs is where the path p of a check is.
