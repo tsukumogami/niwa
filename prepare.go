@@ -1,0 +1,525 @@
+package niwa
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"unicode"
+
+	"github.com/tsukumogami/niwa/internal/admission"
+	"github.com/tsukumogami/niwa/internal/agent"
+	"github.com/tsukumogami/niwa/internal/agentplan"
+	"github.com/tsukumogami/niwa/internal/callerplace"
+	"github.com/tsukumogami/niwa/internal/childoutput"
+	"github.com/tsukumogami/niwa/internal/clidoc"
+	"github.com/tsukumogami/niwa/internal/config"
+	"github.com/tsukumogami/niwa/internal/enginebase"
+	"github.com/tsukumogami/niwa/internal/githubclient"
+	"github.com/tsukumogami/niwa/internal/keyreport"
+	"github.com/tsukumogami/niwa/internal/launchplan"
+	"github.com/tsukumogami/niwa/internal/launchreg"
+	"github.com/tsukumogami/niwa/internal/provision"
+	"github.com/tsukumogami/niwa/internal/removal"
+	"github.com/tsukumogami/niwa/internal/removalpass"
+	"github.com/tsukumogami/niwa/internal/sessionlist"
+	"github.com/tsukumogami/niwa/internal/tomlread"
+	"github.com/tsukumogami/niwa/internal/workspace"
+)
+
+// PrepareOptions says where PrepareInstance creates an instance and what the
+// session in it is for. It holds the person's variables and the task. Printing
+// it with fmt, logging it with log/slog, and encoding it as JSON, XML or gob
+// leave both out, by value, by pointer and in an exported field of another
+// struct. An encoder for another format does too when it uses MarshalText.
+//
+// Three things still show them: fmt's %p, fmt printing another struct that
+// holds a PrepareOptions in an unexported field, and a package that reads
+// fields by reflection and looks for no such method.
+type PrepareOptions struct {
+	// WorkspaceRoot is the workspace's root folder, an absolute path.
+	WorkspaceRoot string
+	// NiwaPath is the niwa the instance's hooks run, an absolute path.
+	NiwaPath string
+	// Env is the environment the session will have, as KEY=VALUE. Each
+	// variable has to equal the calling process's, which is what git and a
+	// setup script get. HOME, XDG_CONFIG_HOME, XDG_STATE_HOME and
+	// CLAUDE_CONFIG_DIR also can't be left out when the calling process has
+	// them. claude is looked for on its PATH.
+	Env []string
+	// Request is what the session is for.
+	Request LaunchRequest
+}
+
+// LaunchRequest is what a session is asked for. It holds the task, which it
+// leaves out where PrepareOptions leaves it out, and shows it where
+// PrepareOptions does.
+type LaunchRequest struct {
+	// Task is the session's first message. It may be empty. PrepareInstance
+	// doesn't write it anywhere.
+	Task string
+	// Name becomes part of the instance's name. It may be empty.
+	Name string
+	// Model is a model's name or one of niwa's model categories. Empty: the
+	// machine's setting, else Claude Code's own default.
+	Model string
+	// PermissionMode is as strict as or stricter than the mode the machine and
+	// the workspace settle on. Empty: that mode.
+	PermissionMode string
+	// NoProfile says that the session does without the workspace's default
+	// dispatch profile. No program's session gets the profile, and without
+	// NoProfile a warning says so.
+	NoProfile bool
+	// Authority is refused when it isn't empty.
+	Authority AuthorityRequest
+}
+
+// AuthorityRequest asks for a level or grants. No program can have either yet.
+type AuthorityRequest struct {
+	Level  string
+	Grants []string
+}
+
+// PreparedInstance is an instance created for a session that isn't there yet.
+type PreparedInstance struct {
+	// Path is the instance's folder and Name its name.
+	Path, Name string
+	// PermissionMode is the mode to start the session with. When nothing sets
+	// one it is empty: pass no mode, and Claude Code takes its own settings'
+	// default.
+	PermissionMode string
+	// PermissionModeFrom is what set PermissionMode: request, machine or
+	// workspace. It's empty when nothing did.
+	PermissionModeFrom string
+	// Warnings are what the matching command would print to standard error.
+	Warnings []string
+	// StepFailures are the steps that failed and didn't fail the call, such as
+	// a repository's setup script.
+	StepFailures []*StepError
+}
+
+// folderVariables move the folders niwa and Claude Code keep their records in.
+// niwa finds its records through the process's own, so setting one on one side
+// only would write a session's records where no later command looks.
+var folderVariables = []string{"HOME", "XDG_CONFIG_HOME", "XDG_STATE_HOME", "CLAUDE_CONFIG_DIR"}
+
+// PrepareInstance creates an instance for a session the program will start.
+// An instance in which no session is recorded is removed by a later niwa
+// command, after the wait niwa dispatch's instances have. The wait begins when
+// PrepareInstance returns.
+//
+// The reasons of its error are request-invalid, authority-unsupported,
+// environment-mismatch (a *VariableError), niwa-path-missing,
+// niwa-path-invalid, github-api-url-invalid, claude-not-found,
+// inside-agent-session, caller-unplaced, folder-missing, not-workspace-root,
+// mid-refresh, config-unreadable, config-syntax, config-invalid,
+// global-config-unreadable, global-config-invalid, disk-floor (a
+// *LowDiskError), permission-mode-unsupported and permission-mode-too-loose (a
+// *PermissionModeError) and failed (a *StepError when a child process failed).
+//
+// Every one but failed is given before anything is created, except that the
+// create can refresh the workspace's configuration, or read a value from a
+// secret store, and bring a permission mode the request may not have. A call
+// that fails, or whose ctx ends, removes the instance it made. Its message
+// names a folder or a link niwa couldn't remove, and a folder niwa's removal
+// rule kept.
+func PrepareInstance(ctx context.Context, opts PrepareOptions) (*PreparedInstance, error) {
+	// Before anything else, so that no child runs without it.
+	ctx = childoutput.Apart(ctx)
+	inst, err := prepareInstance(ctx, opts)
+	if err != nil {
+		return nil, prepareError(ctx, err)
+	}
+	return inst, nil
+}
+
+func prepareInstance(ctx context.Context, opts PrepareOptions) (*PreparedInstance, error) {
+	var warnings []string
+	warn := func(format string, args ...any) {
+		warnings = append(warnings, enginebase.Text(fmt.Sprintf(format, args...)))
+	}
+	spec, ok := enginebase.DispatchLaunchSpec(agent.AgentClaude)
+	if !ok {
+		return nil, errors.New("niwa has no launch description for Claude Code")
+	}
+	req := opts.Request
+	if req.Authority.Level != "" || len(req.Authority.Grants) > 0 {
+		return nil, enginebase.Refuse(clidoc.ReasonAuthorityUnsupported, "a program's session can't have a level or a grant; leave Request.Authority empty")
+	}
+	if !usableModel(spec, req.Model, warn) {
+		return nil, invalid("Request.Model isn't a model's name")
+	}
+	env := slices.Clone(opts.Env)
+	if err := checkEnv(env, spec); err != nil {
+		return nil, err
+	}
+	if err := checkNiwaPath(opts.NiwaPath); err != nil {
+		return nil, err
+	}
+	// The create builds the client the person's token goes out with.
+	if err := githubclient.Check(); err != nil {
+		return nil, enginebase.Refuse(clidoc.ReasonGitHubAPIURLInvalid, "%v", err)
+	}
+	if err := findProgram(spec.Binary, env); err != nil {
+		return nil, err
+	}
+	if err := refuseInsideAgent(); err != nil {
+		return nil, err
+	}
+	root, cfg, err := openWorkspace(opts.WorkspaceRoot)
+	if err != nil {
+		return nil, err
+	}
+	gc, err := enginebase.LoadRegistry()
+	if err != nil {
+		return nil, err
+	}
+	if req.Model == "" && !usableModel(spec, gc.Global.DispatchModel, warn) {
+		return nil, enginebase.Refuse(clidoc.ReasonGlobalConfigInvalid, "niwa's global config: dispatch_model isn't a model's name")
+	}
+	if name := cfg.Session.DefaultDispatchProfile; name != "" && !req.NoProfile {
+		warn("the workspace's default dispatch profile %q isn't applied: a program's session can't use a profile yet", name)
+	}
+
+	readings := admission.Read(gc, root)
+	if v, short := admission.FirstShort(readings); short {
+		return nil, &LowDiskError{Path: v.At, AvailableBytes: v.AvailableBytes, NeededBytes: uint64(v.FloorGiB) << 30}
+	}
+	for _, v := range readings {
+		if v.Err != nil {
+			warn("%s", strings.TrimPrefix(admission.SkipLine(v), "niwa: "))
+		}
+	}
+	posture, err := provision.DeclaredPosture(root, cfg, gc)
+	if err != nil {
+		return nil, fmt.Errorf("reading the workspace's permissions setting: %w", err)
+	}
+	if _, _, err := sessionMode(req.PermissionMode, gc, posture, spec); err != nil {
+		return nil, err
+	}
+
+	token, err := provision.NewToken()
+	if err != nil {
+		return nil, fmt.Errorf("generating the instance's name: %w", err)
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	res, err := provision.Instance(workspace.WithDisposableGit(ctx), provision.Options{
+		WorkspaceRoot: root,
+		Dir:           root,
+		// The name niwa dispatch would give it, by which a removal pass knows
+		// an instance that may be left over.
+		InstanceName: func(configName string) (string, bool, error) {
+			return configName + "+" + provision.InstancePrefix(provision.Slug(req.Name), token), false, nil
+		},
+		TakeLock: true,
+		Collect:  true,
+		Create: workspace.CreateOptions{
+			NiwaPath:        opts.NiwaPath,
+			PendingMarker:   launchreg.WritePending,
+			RemoveOnFailure: true,
+			RecordAsWritten: true,
+		},
+	})
+	if err != nil {
+		return nil, fmt.Errorf("creating the instance: %w", err)
+	}
+	inst := &PreparedInstance{Path: res.Path, Name: res.Name}
+	if err := inst.settle(req, cfg, gc, spec); err != nil {
+		return nil, inst.remove(root, err)
+	}
+	// Last, so that a call that was given up leaves no instance.
+	if err := ctx.Err(); err != nil {
+		return nil, inst.remove(root, err)
+	}
+	for _, w := range res.Warnings {
+		warn("%s", w)
+	}
+	for _, text := range []string{keyreport.RenderText(res.Keys), res.Notices.RenderText()} {
+		if text = strings.TrimSpace(text); text != "" {
+			warn("%s", strings.TrimPrefix(text, "niwa: "))
+		}
+	}
+	inst.Warnings = warnings
+	for _, f := range res.StepFailures {
+		inst.StepFailures = append(inst.StepFailures, newStepError(f))
+	}
+	return inst, nil
+}
+
+// usableModel reports whether a session can be recorded with the model asked
+// for, or with none. A resume checks the recorded model, so one it would refuse
+// can't be started.
+func usableModel(spec agentplan.LaunchSpec, asked string, warn func(string, ...any)) bool {
+	model, unknown := launchplan.ResolveModel(spec, asked)
+	if model == "" {
+		return true
+	}
+	if !launchplan.ValidRecordModel(model) {
+		return false
+	}
+	if unknown != "" {
+		warn("%s", unknown)
+	}
+	return true
+}
+
+// sessionMode is the permission mode a session gets on this machine, in a
+// workspace whose permissions setting is posture, and what set it.
+func sessionMode(requested string, gc *config.GlobalConfig, posture string, spec agentplan.LaunchSpec) (mode, from string, err error) {
+	host, err := gc.DispatchPermissionMode()
+	if err != nil {
+		return "", "", enginebase.Refuse(clidoc.ReasonGlobalConfigInvalid, "niwa's global config: %v", err)
+	}
+	return launchplan.ProgramPermissionMode(requested, host, posture, spec.Flags)
+}
+
+// refuseInsideAgent refuses a program that runs in an agent's session, or may:
+// the session it started could have a looser mode than the agent has. It reads
+// the names of variables and never a value.
+func refuseInsideAgent() error {
+	const wayOut = "an instance is prepared only outside an agent's session"
+	if name := callerplace.OwnAgentVariable(); name != "" {
+		return enginebase.Refuse(clidoc.ReasonInsideAgentSession, "this program runs in an agent's session (%s is set); %s", name, wayOut)
+	}
+	switch above := callerplace.Ancestry(); above.Verdict {
+	case callerplace.AncestryNone:
+		return nil
+	case callerplace.AncestryAgent:
+		return enginebase.Refuse(clidoc.ReasonInsideAgentSession, "this program runs in an agent's session (%s); %s", above.Detail, wayOut)
+	default:
+		return enginebase.Refuse(clidoc.ReasonCallerUnplaced, "niwa can't tell whether this program runs in an agent's session (%s); %s", above.Detail, wayOut)
+	}
+}
+
+// settle checks the instance as it was created and sets its permission mode.
+func (i *PreparedInstance) settle(req LaunchRequest, cfg *config.WorkspaceConfig, gc *config.GlobalConfig, spec agentplan.LaunchSpec) error {
+	state, err := workspace.LoadState(i.Path)
+	if err != nil {
+		return fmt.Errorf("reading the instance's state: %w", err)
+	}
+	// The create may have refreshed the workspace's configuration or read a
+	// secret store, and the state holds the posture it was made with.
+	i.PermissionMode, i.PermissionModeFrom, err = sessionMode(req.PermissionMode, gc, state.ClaudePermissions, spec)
+	if err != nil {
+		return err
+	}
+	if !state.LeaveUserConfig && !cfg.LeavesUserConfig() {
+		return nil
+	}
+	// The session will have to be given its plugins, so each has to be there.
+	repos := make(map[string]bool, len(state.Repos))
+	for name := range state.Repos {
+		repos[name] = true
+	}
+	_, err = launchplan.MergeDeclaredPlugins(nil, i.Path, repos)
+	return err
+}
+
+// remove takes back an instance nobody was given, and returns why. A setup
+// script can have left work in it, so the removal rule is asked first. What the
+// rule keeps stays as it is, its pending marker with it, for a later pass to
+// judge. It takes no context: it also runs when the call's has ended.
+func (i *PreparedInstance) remove(root string, why error) error {
+	release, err := provision.TakeLock(i.Path, "create")
+	if err != nil {
+		return &workspace.LeftoverError{What: "folder", Path: i.Path, Err: why, Remove: err}
+	}
+	defer release()
+	if kept := i.keptByRule(root); kept != "" {
+		return &workspace.LeftoverError{What: "folder", Path: i.Path, Err: why, Kept: kept}
+	}
+	// With no reporter a destroy prints.
+	quiet := workspace.WithDestroyReporter(workspace.NewCollectingReporter())
+	if err := workspace.DestroyInstance(root, i.Path, quiet); err != nil {
+		return &workspace.LeftoverError{What: "folder", Path: i.Path, Err: why, Remove: err}
+	}
+	// The destroy leaves the link when it couldn't read the instance's state.
+	if err := workspace.RemoveHookNiwa(root, i.Name); err != nil {
+		return &workspace.LeftoverError{What: "link", Path: workspace.HookNiwaLink(root, i.Name), Err: why, Remove: err}
+	}
+	return why
+}
+
+// keptByRule is why the removal rule keeps the instance, or empty when it lets
+// it go. A rule that can't be asked keeps it. What a check found isn't said: it
+// can hold what git or gh printed.
+func (i *PreparedInstance) keptByRule(root string) string {
+	jobsRoot := func() (string, error) { return removal.ResolveJobsRoot(os.LookupEnv, enginebase.HomeDir()) }
+	verdict, unasked := removalpass.JudgeByRule(root, removalpass.RollbackUnit{
+		Name: i.Name, InstancePath: i.Path,
+		Liveness: removal.LivenessGone, LivenessReason: "no session was started in it",
+		JustCreated: true,
+	}, jobsRoot, io.Discard)
+	if unasked != "" {
+		return unasked
+	}
+	if verdict.Kind != removal.Reap {
+		first, _ := verdict.First()
+		return fmt.Sprintf("the removal rule's %s check keeps it", first.Name)
+	}
+	if _, err := removalpass.RecordLeftoversLetGo(root, i.Path, verdict.LetGo); err != nil {
+		return err.Error()
+	}
+	return ""
+}
+
+func invalid(format string, args ...any) error {
+	return enginebase.Refuse(clidoc.ReasonRequestInvalid, format, args...)
+}
+
+// checkEnv refuses variables niwa can't use or that differ from this
+// process's, which git, setup scripts and niwa's own reads still see. A value
+// is in no message.
+func checkEnv(env []string, spec agentplan.LaunchSpec) error {
+	has := map[string]bool{}
+	for i, kv := range env {
+		name, value, ok := strings.Cut(kv, "=")
+		if !ok || name == "" || strings.ContainsRune(kv, 0) {
+			return invalid("entry %d of Env isn't KEY=VALUE", i)
+		}
+		own, set := os.LookupEnv(name)
+		if !set && !slices.Contains(folderVariables, name) {
+			return &VariableError{Entry: i}
+		}
+		if !set || own != value {
+			return &VariableError{Name: name, Entry: i}
+		}
+		has[name] = true
+	}
+	for _, name := range folderVariables {
+		if _, set := os.LookupEnv(name); set && !has[name] {
+			return &VariableError{Name: name, Entry: -1}
+		}
+	}
+	// No later command could find the session's records.
+	if why := removal.StoreRootUnresolved(spec.Records, enginebase.HomeDir(), os.Getenv); why != "" {
+		return invalid("Env can't be used: %s", why)
+	}
+	return nil
+}
+
+// unsafeInHooks reports a character that niwa won't put in, or behind, a
+// hook's command.
+func unsafeInHooks(path string) bool {
+	return strings.ContainsFunc(path, func(r rune) bool { return unicode.IsControl(r) || strings.ContainsRune("'\"`", r) })
+}
+
+// checkNiwaPath checks the niwa the hooks will run, as it was given and as it
+// resolves.
+func checkNiwaPath(path string) error {
+	if path == "" {
+		return enginebase.Refuse(clidoc.ReasonNiwaPathMissing, "NiwaPath is empty: name the niwa the instance's hooks run")
+	}
+	refuse := func(why string) error {
+		return enginebase.Refuse(clidoc.ReasonNiwaPathInvalid, "NiwaPath %s %s", launchplan.QuoteEntry(path), why)
+	}
+	if !filepath.IsAbs(path) {
+		return refuse("isn't an absolute path")
+	}
+	resolved, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		return refuse("isn't there or can't be read")
+	}
+	if !isProgram(resolved) {
+		return refuse("isn't a file that can be run")
+	}
+	for _, p := range []string{path, resolved} {
+		if unsafeInHooks(p) {
+			return refuse("holds a quote or a control character")
+		}
+		if dir := openToEveryone(filepath.Dir(p)); dir != "" {
+			return refuse(fmt.Sprintf("is in %s, which everyone can write to or niwa can't read", launchplan.QuoteEntry(dir)))
+		}
+	}
+	return nil
+}
+
+// openToEveryone returns dir, or the first folder above it, in which anyone
+// can replace the next one down, and "" when there is none. A folder that can't
+// be read counts as one. A folder with the sticky bit above dir only lets a
+// name's owner replace it.
+func openToEveryone(dir string) string {
+	for d := dir; ; d = filepath.Dir(d) {
+		info, err := os.Stat(d)
+		if err != nil || info.Mode().Perm()&0o002 != 0 && (d == dir || info.Mode()&os.ModeSticky == 0) {
+			return d
+		}
+		if d == filepath.Dir(d) {
+			return ""
+		}
+	}
+}
+
+func isProgram(path string) bool {
+	info, err := os.Stat(path)
+	return err == nil && info.Mode().IsRegular() && info.Mode().Perm()&0o111 != 0
+}
+
+// findProgram refuses an env in whose PATH no absolute folder has the program
+// name.
+func findProgram(name string, env []string) error {
+	path := ""
+	for _, kv := range env {
+		if v, ok := strings.CutPrefix(kv, "PATH="); ok {
+			path = v
+		}
+	}
+	for _, dir := range filepath.SplitList(path) {
+		if filepath.IsAbs(dir) && isProgram(filepath.Join(dir, name)) {
+			return nil
+		}
+	}
+	return enginebase.Refuse(clidoc.ReasonClaudeNotFound, "no %s in the absolute folders of the PATH in Env", name)
+}
+
+// openWorkspace checks that folder is a workspace root with a configuration
+// niwa can use. The root it returns is spelled as every later command spells
+// it.
+func openWorkspace(folder string) (string, *config.WorkspaceConfig, error) {
+	if !filepath.IsAbs(folder) {
+		return "", nil, invalid("WorkspaceRoot isn't an absolute path")
+	}
+	root := workspace.CanonicalPath(folder)
+	if unsafeInHooks(folder) || unsafeInHooks(root) {
+		return "", nil, invalid("WorkspaceRoot holds a quote or a control character, which niwa won't put in a hook's command")
+	}
+	switch sessionlist.ProbeWorkspaceRoot(root) {
+	case clidoc.RowOK:
+	case clidoc.RowRootMissing:
+		return "", nil, enginebase.Refuse(clidoc.ReasonFolderMissing, "%s doesn't exist", folder)
+	case clidoc.RowMidRefresh:
+		return "", nil, enginebase.Refuse(clidoc.ReasonMidRefresh, "%s was left partway through a configuration refresh", folder)
+	case clidoc.RowRootUnreadable:
+		return "", nil, enginebase.Refuse(clidoc.ReasonConfigUnreadable, "can't read the workspace configuration in %s", folder)
+	default:
+		return "", nil, enginebase.Refuse(clidoc.ReasonNotWorkspaceRoot, "%s isn't the root of a niwa workspace", folder)
+	}
+	configPath := filepath.Join(root, config.ConfigDir, config.ConfigFile)
+	data, err := tomlread.ReadFile(configPath)
+	// A file past a limit on size or nesting may be fine TOML, so it fails
+	// niwa's checks rather than its syntax.
+	var past *tomlread.LimitError
+	if errors.As(err, &past) {
+		return "", nil, enginebase.Refuse(clidoc.ReasonConfigInvalid, "the workspace configuration fails niwa's checks: %v", past)
+	}
+	if err != nil {
+		return "", nil, enginebase.Refuse(clidoc.ReasonConfigUnreadable, "can't read the workspace configuration: %v", err)
+	}
+	var generic map[string]any
+	if _, err := tomlread.Decode(configPath, data, &generic); errors.As(err, &past) {
+		return "", nil, enginebase.Refuse(clidoc.ReasonConfigInvalid, "the workspace configuration fails niwa's checks: %v", past)
+	} else if err != nil {
+		return "", nil, enginebase.Refuse(clidoc.ReasonConfigSyntax, "the workspace configuration isn't valid TOML: %v", err)
+	}
+	parsed, err := config.ParseFrom(configPath, data)
+	if err != nil {
+		return "", nil, enginebase.Refuse(clidoc.ReasonConfigInvalid, "the workspace configuration fails niwa's checks: %v", err)
+	}
+	return root, parsed.Config, nil
+}

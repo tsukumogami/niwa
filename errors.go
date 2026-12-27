@@ -3,8 +3,14 @@ package niwa
 import (
 	"context"
 	"errors"
+	"fmt"
+	"strings"
 
+	"github.com/tsukumogami/niwa/internal/childoutput"
+	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/enginebase"
+	"github.com/tsukumogami/niwa/internal/launchplan"
+	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
 // Error is a refusal or a failure of one of this package's calls.
@@ -14,7 +20,8 @@ type Error struct {
 	// global-config-invalid. It is failed for an error the command has no
 	// value for.
 	//
-	// Five reasons are the library's own, and no command prints them:
+	// Some reasons are the library's own, and no command prints them. The
+	// documentation of PrepareInstance lists the ones it gives. The others are:
 	//   - not-instance-root: the path isn't the absolute path of an
 	//     instance's root
 	//   - session-id-invalid: the session id isn't a lowercase UUID
@@ -23,7 +30,8 @@ type Error struct {
 	//   - lock-released: VerdictOptions.Lock has been released
 	Reason string
 	// Err says what went wrong, with credentials and terminal escapes
-	// removed. It is the context's error when the context ended the call.
+	// removed. It is the context's error when the context ended the call, or
+	// wraps it when PrepareInstance has something left to name.
 	Err error
 }
 
@@ -41,4 +49,148 @@ func newError(err error) error {
 		}
 	}
 	return &Error{Reason: enginebase.Reason(err), Err: errors.New(enginebase.Message(err))}
+}
+
+// LowDiskError refuses to create an instance on a volume with too little room.
+// Its reason is disk-floor.
+type LowDiskError struct {
+	// Path is where the room was measured.
+	Path string
+	// AvailableBytes is what's free there, and NeededBytes what has to be.
+	AvailableBytes, NeededBytes uint64
+}
+
+func (e *LowDiskError) Error() string {
+	const gib = 1 << 30
+	return fmt.Sprintf("%.1f GiB is free on %s and an instance needs %.1f GiB",
+		float64(e.AvailableBytes)/gib, enginebase.Text(e.Path), float64(e.NeededBytes)/gib)
+}
+
+// VariableError is a variable that isn't the same in PrepareOptions.Env and in
+// the calling process, though it has to be. Its reason is environment-mismatch.
+// No value is in it.
+type VariableError struct {
+	// Name is the variable's name. It's empty for an entry of Env whose name
+	// the calling process doesn't have: such a name can be a piece of another
+	// variable's value, when that value was split at its line breaks.
+	Name string
+	// Entry is the index in Env of the entry that differs, or -1 when Env
+	// lacks the variable.
+	Entry int
+}
+
+func (e *VariableError) Error() string {
+	switch {
+	case e.Entry < 0:
+		return enginebase.Text(e.Name) + " is set in this process and missing from Env"
+	case e.Name == "":
+		return fmt.Sprintf("entry %d of Env names a variable that isn't set in this process", e.Entry)
+	}
+	return fmt.Sprintf("%s, entry %d of Env, isn't the same in this process", enginebase.Text(e.Name), e.Entry)
+}
+
+// PermissionModeError refuses a session's permission mode. Its reason is
+// permission-mode-unsupported or permission-mode-too-loose.
+type PermissionModeError struct {
+	// Allowed is the modes a request may name in this workspace, strictest
+	// first. It's empty when there are none.
+	Allowed []string
+
+	detail string
+}
+
+func (e *PermissionModeError) Error() string { return e.detail }
+
+// StepError is a step whose child process failed. Its reason is failed.
+type StepError struct {
+	// Step is what niwa was doing and Program what it ran.
+	Step, Program string
+	// ExitStatus is the program's, or -1 when it was killed or never started.
+	ExitStatus int
+
+	output func() string
+}
+
+func (e *StepError) Error() string {
+	return (&childoutput.Failure{Step: e.Step, Program: e.Program, ExitStatus: e.ExitStatus}).Message()
+}
+
+// Output returns the last 64 KiB of what the program printed, after niwa's own
+// redaction. It can still hold the person's secrets and is untrusted text: show
+// it to the person with control sequences removed, and don't log, store or
+// send it. It's in no message or encoding of the error.
+func (e *StepError) Output() string {
+	if e.output == nil {
+		return ""
+	}
+	return e.output()
+}
+
+func newStepError(f *childoutput.Failure) *StepError {
+	return &StepError{
+		Step:       enginebase.Text(f.Step),
+		Program:    enginebase.Text(f.Program),
+		ExitStatus: f.ExitStatus,
+		output:     f.Output,
+	}
+}
+
+// explained is an error a caller can look for, under a longer message.
+type explained struct {
+	message string
+	cause   error
+}
+
+func (e *explained) Error() string { return e.message }
+func (e *explained) Unwrap() error { return e.cause }
+
+// prepareError is the *Error for an error of prepareInstance, with the typed
+// error a caller can read fields from. When ctx ended the call, what a step
+// said about being stopped gives way to ctx's error. What was left on disk is
+// named whichever it is.
+func prepareError(ctx context.Context, err error) error {
+	why, left := splitLeft(err)
+	e := typedError(why)
+	if end := ctx.Err(); end != nil && e.Reason == clidoc.ReasonFailed {
+		e.Err = end
+	}
+	if len(left) > 0 {
+		e.Err = &explained{e.Err.Error() + "; " + strings.Join(left, "; "), e.Err}
+	}
+	return e
+}
+
+// splitLeft is the failure in err and what it left behind. The two are cleaned
+// and cut to length apart, so a long failure can't push out what was left.
+func splitLeft(err error) (why error, left []string) {
+	var l *workspace.LeftoverError
+	if !errors.As(err, &l) {
+		return err, nil
+	}
+	why, left = splitLeft(l.Err)
+	return why, append(left, enginebase.Text(l.Left()))
+}
+
+func typedError(err error) *Error {
+	message := enginebase.Message(err)
+	var (
+		disk     *LowDiskError
+		variable *VariableError
+		mode     *launchplan.ProgramModeError
+		step     *childoutput.Failure
+	)
+	switch {
+	case errors.As(err, &disk):
+		return &Error{Reason: clidoc.ReasonDiskFloor, Err: disk}
+	case errors.As(err, &variable):
+		return &Error{Reason: clidoc.ReasonEnvironmentMismatch, Err: variable}
+	case errors.As(err, &mode):
+		if mode.Reason == clidoc.ReasonRequestInvalid {
+			return &Error{Reason: mode.Reason, Err: errors.New(message)}
+		}
+		return &Error{Reason: clidoc.LibraryReasonWord(mode.Reason), Err: &PermissionModeError{Allowed: mode.Allowed, detail: message}}
+	case errors.As(err, &step):
+		return &Error{Reason: clidoc.ReasonFailed, Err: &explained{message, newStepError(step)}}
+	}
+	return &Error{Reason: enginebase.Reason(err), Err: errors.New(message)}
 }

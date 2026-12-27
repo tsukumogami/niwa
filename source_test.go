@@ -79,6 +79,10 @@ var notALibrarys = map[string][]string{
 	"log/slog": nil, // as log's does
 }
 
+// allowed is what a library may use of a package notALibrarys names whole:
+// these hold a value to log, and log nothing.
+var allowed = []string{"slog.Value", "slog.StringValue"}
+
 // processWide lists what in f belongs to the process a caller runs, and not
 // to a library in it, each with the declaration that holds it.
 func processWide(f *ast.File) []string {
@@ -97,7 +101,7 @@ func processWide(f *ast.File) []string {
 					break
 				}
 				for from, names := range notALibrarys {
-					if x.Name == path.Base(from) && (names == nil || slices.Contains(names, n.Sel.Name)) {
+					if x.Name == path.Base(from) && !slices.Contains(allowed, x.Name+"."+n.Sel.Name) && (names == nil || slices.Contains(names, n.Sel.Name)) {
 						add(x.Name + "." + n.Sel.Name)
 					}
 				}
@@ -131,38 +135,41 @@ func processWide(f *ast.File) []string {
 // declaration is a place of its own, with (2) after it.
 var notRunByTheLibrary = func() map[string]string {
 	const (
-		apply    = "niwa apply and niwa create, which the library doesn't call"
+		apply    = "niwa apply and niwa init, which the library doesn't call"
+		create   = "the writer when there is no collecting reporter; PrepareInstance creates and destroys with one"
+		named    = "run when no program named the hooks' niwa; PrepareInstance names one"
 		worktree = "niwa's worktree commands, which the library doesn't call"
-		hooks    = "niwa apply and the worktree hooks, which the library doesn't call"
-		restored = "written to when a refresh or a change to the session store puts a configuration back; only niwa's commands do either, and the library doesn't call them"
-		fallback = "the writer when a caller gives none, in code only apply and the worktree commands run"
+		hooks    = "logs a worktree record it can't read; an instance PrepareInstance creates has none, and the library calls neither apply nor the worktree hooks"
+		restored = "written to when a change to the session store puts a configuration back; the library makes no such change"
+		fallback = "the writer when a caller gives none; PrepareInstance's create gives its reporter's, and only niwa's commands make worktrees"
 	)
 	return map[string]string{
 		"internal/config/discover.go Discover: os.Stderr":                        "written to when it puts a configuration back; the library looks with config.DiscoverReadOnly",
-		"internal/workspace/snapshot.go SwapSnapshotAtomic: os.Stderr":           restored,
-		"internal/workspace/snapshotwriter.go restoreInterruptedSwap: os.Stderr": restored,
+		"internal/workspace/snapshot.go SwapSnapshotAtomic: os.Stderr":           create,
+		"internal/workspace/snapshotwriter.go restoreInterruptedSwap: os.Stderr": create,
 		"internal/workspace/session_map.go restoreSessionStore: os.Stderr":       restored,
 		// The library does call what may print here.
-		"internal/vault/infisical/bounds.go var: os.Stderr": "written to only after AllowTestTimeout, which only niwa's main calls",
+		"internal/launchplan/record.go niwaBinaryName: os.Executable": "read for a base name, to check a recorded launch; it isn't run",
+		"internal/vault/infisical/bounds.go var: os.Stderr":           "written to only after AllowTestTimeout, which only niwa's main calls",
 
 		"internal/watch/containment.go var: os.Executable":                                  "names niwa to a review session's guard hook, which niwa watch installs",
-		"internal/workspace/apply.go NewApplier: os.Stderr":                                 apply,
-		"internal/workspace/apply.go renderUnwiredNotices: os.Stderr":                       apply,
-		"internal/workspace/harness_compat.go WorktreeDelegationFor: os.Executable":         apply,
+		"internal/workspace/apply.go NewApplier: os.Stderr":                                 create,
+		"internal/workspace/apply.go renderUnwiredNotices: os.Stderr":                       create,
+		"internal/workspace/harness_compat.go WorktreeDelegationFor: os.Executable":         named,
 		"internal/workspace/materialize.go emitReports: os.Stderr":                          fallback,
 		"internal/workspace/materialize.go stderr: os.Stderr":                               fallback,
 		"internal/workspace/materialize.go stderr: os.Stderr (2)":                           fallback,
 		"internal/workspace/materialize.go warnPromoteUnsupplied: os.Stderr":                fallback,
 		"internal/workspace/materialize.go var: NIWA_BIN":                                   "the name apply writes niwa's path under in a settings document; it isn't read",
 		"internal/watch/containment.go settingsEnvNames: NiwaBinEnv":                        "the name a review's settings may keep; only niwa's commands that stage, open, wake or decide a review or a document run this, which the library doesn't call",
-		"internal/workspace/destroy.go removeInstanceReleases: os.Stderr":                   "the writer when a caller gives no reporter; only niwa's commands that remove an instance run this, which the library doesn't call",
+		"internal/workspace/destroy.go removeInstanceReleases: os.Stderr":                   create,
 		"internal/workspace/destroy_workspace.go DestroyWorkspace: os.Stderr":               "the writer when a caller gives no output; only niwa's command that removes a workspace runs this, which the library doesn't call",
-		"internal/workspace/materialize.go buildSettingsDoc: niwaBinEnv":                    "written, not read, by " + apply,
+		"internal/workspace/materialize.go buildSettingsDoc: niwaBinEnv":                    "written, not read",
 		"internal/workspace/materialize.go var: niwaBinEnv":                                 "the constant that holds the name",
 		"internal/workspace/materialize.go var: niwaBinEnv (2)":                             "the value of the exported constant",
 		"internal/workspace/materialize.go var: NiwaBinEnv":                                 "the exported constant, for niwa watch",
 		"internal/workspace/root_materializer.go MaterializeWorkspaceRoot: os.Executable":   apply,
-		"internal/workspace/session_context.go rootContextNiwaPath: os.Executable":          apply,
+		"internal/workspace/session_context.go rootContextNiwaPath: os.Executable":          named,
 		"internal/workspace/worktree_content.go reporterFor: os.Stderr":                     fallback,
 		"internal/workspace/worktree_content.go reportWorktreeWarnings: os.Stderr":          fallback,
 		"internal/workspace/worktree_content.go runWorktreeHooks: os.Stderr":                worktree,
@@ -217,7 +224,7 @@ func f() {
 	print()
 	println()
 	log.Print()
-	slog.Info("")
+	slog.Info("", slog.StringValue(""))
 	os.Executable()
 	os.Exit(1)
 	syscall.Exit(1)
@@ -385,7 +392,7 @@ var sharedParts = map[string]parts{
 	},
 	"internal/launchreg": {
 		names: `
-			CreateLineageEntry LineageEntry NewCallerKey NewDispatchID RemovePending WriteAuthorityRecord
+			CreateLineageEntry LineageEntry NewCallerKey MarkerClock NewDispatchID RemovePending WriteAuthorityRecord
 			WriteLaunchRecord WritePending WriteSessionMapping`,
 		was: map[string]string{
 			"CreateLineageEntry":   "createLineageEntryFunc",

@@ -159,11 +159,14 @@ type LeftoverError struct {
 	Kept   string
 }
 
-func (e *LeftoverError) Error() string {
+func (e *LeftoverError) Error() string { return fmt.Sprintf("%v; %s", e.Err, e.Left()) }
+
+// Left is the part of Error that names what was left, without Err.
+func (e *LeftoverError) Left() string {
 	if e.Remove == nil {
-		return fmt.Sprintf("%v; niwa kept the %s %s it had made: %s", e.Err, e.What, e.Path, e.Kept)
+		return fmt.Sprintf("niwa kept the %s %s it had made: %s", e.What, e.Path, e.Kept)
 	}
-	return fmt.Sprintf("%v; niwa couldn't remove the %s %s it had made: %v", e.Err, e.What, e.Path, e.Remove)
+	return fmt.Sprintf("niwa couldn't remove the %s %s it had made: %v", e.What, e.Path, e.Remove)
 }
 
 // Unwrap returns the errors there are.
