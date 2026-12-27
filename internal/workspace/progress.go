@@ -52,6 +52,12 @@ type CreateOptions struct {
 	// failure that isn't a clone still ends the run and removes an instance the
 	// run made.
 	KeepGoing bool
+	// NiwaPath is the niwa the instance's hooks run and its NIWA_BIN leads to.
+	// With it set, the create makes the instance's hook-niwa link to it, before
+	// any hook is written, and every hook and NIWA_BIN name the link
+	// (HookNiwaLink). Empty: the hooks look for niwa on the PATH, then use the
+	// running executable, which NIWA_BIN names.
+	NiwaPath string
 	// PendingMarker, when set, is called with the instance's directory once
 	// the instance is marked as being made and before anything else is
 	// written into it, and again as the last thing of a create that made it.
@@ -62,8 +68,8 @@ type CreateOptions struct {
 	PendingMarker func(instanceRoot string) error
 	// RemoveOnFailure makes a create that fails leave no directory in the
 	// cases where it otherwise stays: a failed delivery outside the instance,
-	// and a PendingMarker that fails at the end. A directory that can't be
-	// removed is named in a LeftoverError. A create that finds anything at the
+	// and a PendingMarker that fails at the end. The link to NiwaPath goes with
+	// it. What can't be removed is named in a LeftoverError. A create that finds anything at the
 	// directory's path fails and changes nothing there. For a caller that gives
 	// nobody the directory until the create has succeeded. A directory made
 	// beforehand to claim the name (Applier.ClaimedInstance) counts as found.

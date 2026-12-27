@@ -219,6 +219,8 @@ const worktreeContextHeading = "## Worktree Context (niwa worktree)"
 // of these and call runRepoMaterializers, so the two paths share the exact same
 // materializer invocation logic (no forked installer).
 type repoMaterializeInputs struct {
+	// HookNiwa is MaterializeContext.HookNiwa.
+	HookNiwa              string
 	Cfg                   *config.WorkspaceConfig
 	ConfigDir             string
 	RepoName              string
@@ -360,6 +362,7 @@ func runRepoMaterializers(materializers []Materializer, in repoMaterializeInputs
 	effective.Claude.Hooks = hooks
 
 	mctx := &MaterializeContext{
+		HookNiwa:              in.HookNiwa,
 		Config:                in.Cfg,
 		Effective:             effective,
 		RepoName:              in.RepoName,
@@ -823,6 +826,18 @@ func ApplyToWorktree(cfg *config.WorkspaceConfig, configDir, instanceRoot, workt
 	// would go stale the day a second agent grows a hook route.
 	materializeOwned := hookOwningAgentsEnabled(cfg, repo)
 
+	// Asked here, before anything is written, so that every way a worktree is
+	// made or refreshed keeps a prepared instance's own niwa in its hooks.
+	hookNiwa, err := worktreeHookNiwa(instanceRoot, worktreePath)
+	if err != nil {
+		return nil, err
+	}
+	if hookNiwa != "" && opts.WorktreeDelegation != nil {
+		delegation := *opts.WorktreeDelegation
+		delegation.NiwaPath, delegation.NamedNiwa = hookNiwa, true
+		opts.WorktreeDelegation = &delegation
+	}
+
 	var written []string
 	var contentExcludes []string
 	var envOutputs []string
@@ -930,7 +945,7 @@ func ApplyToWorktree(cfg *config.WorkspaceConfig, configDir, instanceRoot, workt
 	//    behind that agent's gate. It is a separate function rather than an
 	//    indented block so the gate reads as one decision at one place.
 	if materializeOwned {
-		matFiles, matEnvOutputs, err := installWorktreeMaterialization(cfg, configDir, instanceRoot, worktreePath, group, repo, sessionEnv, opts)
+		matFiles, matEnvOutputs, err := installWorktreeMaterialization(cfg, configDir, instanceRoot, worktreePath, group, repo, hookNiwa, sessionEnv, opts)
 		if err != nil {
 			return nil, err
 		}
@@ -1069,7 +1084,7 @@ func ApplyToWorktree(cfg *config.WorkspaceConfig, configDir, instanceRoot, workt
 // rather than unconditionally. Everything in it was inline in ApplyToWorktree
 // before the gate restructure; the split is what keeps that gate a single
 // readable decision instead of a ninety-line indentation.
-func installWorktreeMaterialization(cfg *config.WorkspaceConfig, configDir, instanceRoot, worktreePath, group, repo string, sessionEnv map[string]string, opts WorktreeApplyOptions) ([]string, []string, error) {
+func installWorktreeMaterialization(cfg *config.WorkspaceConfig, configDir, instanceRoot, worktreePath, group, repo, hookNiwa string, sessionEnv map[string]string, opts WorktreeApplyOptions) ([]string, []string, error) {
 	var written []string
 
 	// 2. Repo materializers (settings, files, hooks) targeted at the worktree.
@@ -1133,6 +1148,7 @@ func installWorktreeMaterialization(cfg *config.WorkspaceConfig, configDir, inst
 	}
 
 	matFiles, envOutputs, err := runRepoMaterializers(materializers, repoMaterializeInputs{
+		HookNiwa:        hookNiwa,
 		Cfg:             cfg,
 		ConfigDir:       configDir,
 		RepoName:        repo,

@@ -543,6 +543,9 @@ type pipelineOpts struct {
 	keepGoing bool
 	// recordAsWritten is CreateOptions.RecordAsWritten.
 	recordAsWritten bool
+	// hookNiwa is the link the written hooks and NIWA_BIN name in an instance a
+	// program prepared (HookNiwaLink), empty in any other.
+	hookNiwa string
 	// onlyRepos, when set, names the repositories this run clones: the
 	// others are still discovered and classified, so the instance-level
 	// steps see every repository, but the mirror step, the clone loop and
@@ -782,7 +785,7 @@ func (a *Applier) CreateWith(ctx context.Context, cfg *config.WorkspaceConfig, c
 		}
 		defer func() {
 			if failed != nil {
-				failed = a.removeFailedCreate(workspaceRoot, instanceRoot, outcome.InstanceRoot != "", failed)
+				failed = a.removeFailedCreate(workspaceRoot, instanceRoot, outcome.InstanceRoot != "", opts.NiwaPath != "", failed)
 				outcome = CreateOutcome{}
 			}
 		}()
@@ -807,6 +810,13 @@ func (a *Applier) CreateWith(ctx context.Context, cfg *config.WorkspaceConfig, c
 	}
 	if err := createStepHook(createStepMarker); err != nil {
 		return CreateOutcome{}, folder.discard(err)
+	}
+	var hookNiwa string
+	if opts.NiwaPath != "" {
+		hookNiwa, err = WriteHookNiwa(workspaceRoot, instanceName, opts.NiwaPath, now)
+		if err != nil {
+			return CreateOutcome{}, folder.discard(err)
+		}
 	}
 
 	// Ensure the instance root's .gitignore covers *.local* and the
@@ -882,6 +892,7 @@ func (a *Applier) CreateWith(ctx context.Context, cfg *config.WorkspaceConfig, c
 		keepGoing:            opts.KeepGoing,
 		reviewEnv:            a.ReviewInstance,
 		recordAsWritten:      opts.RecordAsWritten,
+		hookNiwa:             hookNiwa,
 	})
 	if err != nil {
 		return CreateOutcome{}, folder.discard(err)
@@ -1044,6 +1055,11 @@ func (a *Applier) CreateWith(ctx context.Context, cfg *config.WorkspaceConfig, c
 func (a *Applier) Apply(ctx context.Context, cfg *config.WorkspaceConfig, configDir, instanceRoot string) error {
 	now := time.Now()
 
+	hookNiwa, err := hookNiwaToKeep(instanceRoot)
+	if err != nil {
+		return err
+	}
+
 	// Snapshot path (PRD R10-R13, R28). When the config dir holds a
 	// provenance marker, refresh via the drift-check + tarball pipeline
 	// (GitHub) or shallow-clone fallback (everything else). When it
@@ -1103,6 +1119,7 @@ func (a *Applier) Apply(ctx context.Context, cfg *config.WorkspaceConfig, config
 		configSourceURL:      a.ConfigSourceURL,
 		disclosedNotices:     wsDisclosedNotices,
 		reviewEnv:            a.ReviewInstance || existingState.isReviewInstance(),
+		hookNiwa:             hookNiwa,
 	})
 	if err != nil {
 		return err
@@ -2501,7 +2518,7 @@ func (a *Applier) runPipeline(ctx context.Context, cfg *config.WorkspaceConfig, 
 			harness = &probed
 		}
 		var niwaPathErr error
-		worktreeDelegation, niwaPathErr = WorktreeDelegationFor(*harness)
+		worktreeDelegation, niwaPathErr = worktreeDelegationAt(*harness, opts.hookNiwa)
 		if niwaPathErr != nil {
 			a.Reporter.DeferWarn("could not resolve niwa binary path for worktree hooks (%v); installing deny fallback", niwaPathErr)
 		}
@@ -2533,6 +2550,7 @@ func (a *Applier) runPipeline(ctx context.Context, cfg *config.WorkspaceConfig, 
 		WorktreeDelegation: worktreeDelegation,
 		Context:            ctx,
 		ReviewEnv:          opts.reviewEnv,
+		HookNiwa:           opts.hookNiwa,
 		writes:             opts.writes,
 	}
 	rootSettingsFiles, err := rootSettings.Materialize(rootSettingsCtx)
@@ -2830,6 +2848,7 @@ func (a *Applier) runPipeline(ctx context.Context, cfg *config.WorkspaceConfig, 
 	for _, cr := range repoSteps {
 		repoDir := filepath.Join(instanceRoot, cr.Group, cr.Repo.Name)
 		files, envOutputs, err := runRepoMaterializers(a.Materializers, repoMaterializeInputs{
+			HookNiwa:              opts.hookNiwa,
 			Cfg:                   effectiveCfg,
 			ConfigDir:             configDir,
 			RepoName:              cr.Repo.Name,
