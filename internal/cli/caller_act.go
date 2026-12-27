@@ -50,7 +50,7 @@ type terminalNeed struct {
 // becomes its evidence, since that is what the refusal rests on.
 //
 // A person with no terminal is logged to ~/.niwa/unattended.log with what was
-// asked, before the command's other checks, so a line doesn't say the command
+// asked, before the checks that follow, so a line doesn't say the command
 // went through. A use that can't be logged leaves the caller unknown. When
 // needs says the command needs a person at a terminal, such a person is
 // refused instead, and nothing is logged.
