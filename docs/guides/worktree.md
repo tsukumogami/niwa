@@ -100,7 +100,8 @@ choice, niwa doesn't read your personal config for its worktrees at all: its
 `niwa init --skip-global` records the choice at the workspace root. `niwa create`
 follows it but doesn't yet record it in the instance it makes
 ([#1915](https://github.com/tsukumogami/niwa/issues/1915)), so worktrees of such
-an instance still use your personal config.
+an instance still use your personal config. When that config sets `env_output`,
+their set-up can stop on the `no materialized env output` error above.
 
 If that state is there but can't be read, or a newer niwa wrote it, niwa can't
 tell whether the choice was made. It then leaves your personal config out and
@@ -113,7 +114,9 @@ niwa: warning: /home/you/.config/niwa/global/niwa.toml: the personal config was 
 
 Set-up can stop after this warning too, on the same
 `no materialized env output` error, when only your personal config set
-`env_output`.
+`env_output`. Another warning, about the worktree-delegation opt-out, says what
+is wrong with the state. If a newer niwa wrote it, upgrade this one: until the
+state can be read, `niwa apply` doesn't work in the instance either.
 
 ### When your machine config can't be loaded
 
@@ -127,9 +130,20 @@ warning on standard error, with the same text `niwa apply` uses:
 niwa: warning: host-local env layer not applied: parsing global config: /home/you/.config/niwa/config.toml, line 2: not valid TOML; on that line or above it, look for a missing quote, a missing "=" or a name used twice
 ```
 
-The warning never quotes the file. A session in that worktree can have a key this
-machine clears or changes, with the value it has everywhere else. Correct the
-file, then run `niwa worktree apply <id>` or `niwa apply`. A file that loads but
+The warning never quotes a value from the host-local tables. What a session in
+that worktree lacks is `[claude.env]`: it can have a key this machine clears or
+changes, with the value it has everywhere else. The worktree's env files are
+copied from the clone, so they have `[env]` if the clone's last apply could load
+the file.
+
+An apply that can't load the file leaves out your personal config too, while a
+worktree still reads it. When that config sets `env_output`, a worktree set up
+after such an apply can stop on `no materialized env output`, as in the section
+above.
+
+Correct the file, then run `niwa apply`, which repairs the clone and its
+worktrees. If no apply ran while the file was broken,
+`niwa worktree apply <id>` is enough for that worktree. A file that loads but
 sets and clears the same key, or gives a `vault://` reference as a value, stops
 the set-up, as it stops an apply. `--skip-global` is about your personal config
 only: the machine config's tables apply either way.
