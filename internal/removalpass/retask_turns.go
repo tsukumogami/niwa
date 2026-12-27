@@ -24,9 +24,9 @@ import (
 
 // retaskReadLimit is the time a pass spends reading transcripts back over the
 // activity window, for all its units together. A read stops where the lines
-// are old enough, and one of 8 MiB takes about 20 ms, so a pass only meets it
-// with transcripts of a gigabyte or more. What it cuts off is held, and read
-// by a later pass that has the time. A variable so a test can shorten it.
+// are old enough, so only very long transcripts meet the limit. What it cuts
+// off is held, and read by a later pass that has the time. A variable so a test
+// can shorten it.
 var retaskReadLimit = 5 * time.Second
 
 // apartFromRetasks is what session c's activity facts are apart from the turns

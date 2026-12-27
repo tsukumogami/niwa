@@ -1207,8 +1207,8 @@ Two things can get past this. When the retask's own turn never arrives and a
 person sends exactly the same text within the 120 seconds, authority block
 included, that turn reads as the agent's. And when a person's typing is merged
 into the agent's turn but the transcript stores only the agent's text, niwa
-can't see the person. Nothing in the removal check looks at how the session's
-last turn ended.
+can't see the person. Apart from the open question above, nothing in the
+removal check looks at how the session's last turn ended.
 
 The records sit beside the session's state file, as `<session id>.retask-turns`,
 at most 32 of them, and are removed with it. An older niwa never opens that file
