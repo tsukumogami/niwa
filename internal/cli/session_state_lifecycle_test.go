@@ -13,6 +13,7 @@ import (
 
 	"github.com/tsukumogami/niwa/internal/agentplan"
 	"github.com/tsukumogami/niwa/internal/clidoc"
+	"github.com/tsukumogami/niwa/internal/launchreg"
 	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
@@ -134,9 +135,9 @@ func TestResumeRekeyMovesStateAndHold(t *testing.T) {
 func TestTheOldIDAfterARekeyThatLeftTheLaunchRecord(t *testing.T) {
 	f := newLifecycleResumeFixture(t)
 	captureAs(t, lifecycleNewID)
-	prev := writeLaunchRecordFunc
-	writeLaunchRecordFunc = func(string, workspace.LaunchRecord) error { return errors.New("disk full") }
-	t.Cleanup(func() { writeLaunchRecordFunc = prev })
+	prev := launchreg.WriteLaunchRecord
+	launchreg.WriteLaunchRecord = func(string, workspace.LaunchRecord) error { return errors.New("disk full") }
+	t.Cleanup(func() { launchreg.WriteLaunchRecord = prev })
 
 	_, stderr, err := runResumeJSON(t, resumeTestInstance)
 	if err != nil {

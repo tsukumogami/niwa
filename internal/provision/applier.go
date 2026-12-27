@@ -1,10 +1,12 @@
 package provision
 
 import (
+	"context"
 	"os"
 	"os/exec"
 	"strings"
 
+	"github.com/tsukumogami/niwa/internal/childoutput"
 	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
@@ -53,7 +55,13 @@ func ConfigurePluginInstall(applier *workspace.Applier, flagOptOut bool) {
 		skipFromGlobal = globalCfg.SkipPluginInstall()
 	}
 	applier.SkipPluginInstall = flagOptOut || skipFromGlobal
-	applier.PrewarmDeclaredPlugins = PrewarmDeclaredPlugins
+	applier.PrewarmDeclaredPlugins = func(ctx context.Context, instanceRoot string, r *workspace.Reporter, skip bool) {
+		if !childoutput.IsApart(ctx) {
+			// These installs don't end with the caller's context.
+			ctx = context.Background()
+		}
+		PrewarmDeclaredPluginsWith(ctx, instanceRoot, r, skip)
+	}
 }
 
 // GitHubToken returns a GitHub API token from the environment or by

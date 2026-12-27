@@ -18,6 +18,7 @@ import (
 
 	"github.com/tsukumogami/niwa/internal/agentplan"
 	"github.com/tsukumogami/niwa/internal/authority"
+	"github.com/tsukumogami/niwa/internal/launchreg"
 	"github.com/tsukumogami/niwa/internal/lineage"
 	"github.com/tsukumogami/niwa/internal/observe"
 	"github.com/tsukumogami/niwa/internal/promptcapture"
@@ -185,18 +186,18 @@ func dispatchGoldenCases() []dispatchGoldenCase {
 			name: "authority_record_write_failed",
 			args: []string{"--detach", "do a thing"},
 			setup: func(t *testing.T, _ *dispatchFakes) {
-				prev := writeAuthorityRecordFunc
-				writeAuthorityRecordFunc = func(string, authority.Record) error { return boom }
-				t.Cleanup(func() { writeAuthorityRecordFunc = prev })
+				prev := launchreg.WriteAuthorityRecord
+				launchreg.WriteAuthorityRecord = func(string, authority.Record) error { return boom }
+				t.Cleanup(func() { launchreg.WriteAuthorityRecord = prev })
 			},
 		},
 		{
 			name: "lineage_entry_write_failed",
 			args: []string{"--detach", "do a thing"},
 			setup: func(t *testing.T, _ *dispatchFakes) {
-				prev := createLineageEntryFunc
-				createLineageEntryFunc = func(string, lineage.Entry) error { return boom }
-				t.Cleanup(func() { createLineageEntryFunc = prev })
+				prev := launchreg.CreateLineageEntry
+				launchreg.CreateLineageEntry = func(string, lineage.Entry) error { return boom }
+				t.Cleanup(func() { launchreg.CreateLineageEntry = prev })
 			},
 		},
 		{

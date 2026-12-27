@@ -10,6 +10,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/tsukumogami/niwa/internal/childoutput"
 	"github.com/tsukumogami/niwa/internal/clidoc"
 )
 
@@ -74,19 +75,21 @@ const maxCloneDetail = 300
 // detail is git's last kept line with the user information cut from every
 // URL in it, escape sequences, control bytes and format characters removed,
 // and cut to 300 bytes. It is "" when nothing is left or clidoc.Clean
-// rejects what is. For a repository's folder that held something already, it is
-// niwa's own message naming the folder, cleaned the same way.
+// rejects what is. In a run marked by childoutput.Apart it is the last line of
+// the error's own message, which holds none of git's words, treated the same
+// way. For a repository's folder that held something already, it is niwa's own
+// message naming the folder, cleaned the same way.
 func classifyCloneFailure(err error) (reason, detail string) {
 	if err == nil {
 		return clidoc.CloneReasonOther, ""
 	}
-	text := err.Error()
+	text := childoutput.Text(err)
 	var occupied *occupiedTargetError
 	if errors.As(err, &occupied) {
 		// niwa's own message: the path in it could hold any marker's text.
 		return clidoc.CloneReasonOther, cloneDetailOf(occupied.Error())
 	}
-	return cloneReasonOf(text), cloneDetailOf(text)
+	return cloneReasonOf(text), cloneDetailOf(err.Error())
 }
 
 // cloneReasonOf is classifyCloneFailure's reason for an error's text.
