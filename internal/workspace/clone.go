@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+
+	"github.com/tsukumogami/niwa/internal/childoutput"
 )
 
 // CloneOptions controls clone behavior.
@@ -55,6 +57,7 @@ func (c *Cloner) CloneWith(ctx context.Context, url, targetDir string, opts Clon
 	}
 
 	sha := isCommitSHA(opts.Ref)
+	ctx, shown := childoutput.HideURL(ctx, url)
 
 	cmd := gitCommand(ctx, cloneArgs(ctx, url, targetDir, opts)...)
 	if cmd.Env == nil {
@@ -63,13 +66,13 @@ func (c *Cloner) CloneWith(ctx context.Context, url, targetDir string, opts Clon
 	// Untranslated, since isPermanentCloneError, gitFoundTargetOccupied and
 	// classifyCloneFailure read git's words.
 	cmd.Env = append(cmd.Env, "LC_ALL=C")
-	if err := runGitWithReporter(r, cmd); err != nil {
-		return false, fmt.Errorf("cloning %s: %w", url, err)
+	if err := runGit(ctx, childoutput.StepClone, r, cmd); err != nil {
+		return false, fmt.Errorf("cloning %s: %w", shown, err)
 	}
 
 	if sha {
 		checkout := gitCommand(ctx, "-C", targetDir, "checkout", opts.Ref)
-		if err := runGitWithReporter(r, checkout); err != nil {
+		if err := runGit(ctx, childoutput.StepClone, r, checkout); err != nil {
 			return false, fmt.Errorf("checking out %s: %w", opts.Ref, err)
 		}
 	}

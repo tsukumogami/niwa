@@ -92,7 +92,7 @@ type EnvShape struct {
 	// record (RecordedEnv, internal/cli's wakeRecordedEnv).
 	SessionStateDir string
 	// CallerKey is the value NIWA_CALLER_KEY gets: the caller key dispatch
-	// minted for this worker (newCallerKey). Only dispatch fills it; a value
+	// minted for this worker (launchreg.NewCallerKey). Only dispatch fills it; a value
 	// that isn't a well-formed key sets nothing, and an inherited value is
 	// removed either way, so a worker never carries its dispatcher's key. It
 	// goes in both halves, as the other identity values do: a background

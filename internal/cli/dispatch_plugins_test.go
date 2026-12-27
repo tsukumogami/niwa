@@ -69,7 +69,7 @@ func TestPrewarm_GithubMarketplacesAndPlugins(t *testing.T) {
 	}`)
 	calls := recordPluginCalls(t, nil)
 
-	provision.PrewarmDeclaredPlugins(instance, nil, false)
+	provision.PrewarmDeclaredPluginsWith(context.Background(), instance, nil, false)
 
 	want := [][]string{
 		{instance, "marketplace", "add", "tsukumogami/shirabe#v0.13.0", "--scope", "local"},
@@ -97,7 +97,7 @@ func TestPrewarm_MarketplaceAddCarriesResolvedRef(t *testing.T) {
 	}`)
 	calls := recordPluginCalls(t, nil)
 
-	provision.PrewarmDeclaredPlugins(instance, nil, false)
+	provision.PrewarmDeclaredPluginsWith(context.Background(), instance, nil, false)
 
 	want := [][]string{
 		{instance, "marketplace", "add", "tsukumogami/koto#v0.13.0", "--scope", "local"},
@@ -128,7 +128,7 @@ func TestPrewarm_NeverTouchesUserScope(t *testing.T) {
 	}`)
 	calls := recordPluginCalls(t, nil)
 
-	provision.PrewarmDeclaredPlugins(instance, nil, false)
+	provision.PrewarmDeclaredPluginsWith(context.Background(), instance, nil, false)
 
 	if len(*calls) == 0 {
 		t.Fatal("pre-warm issued no commands; the scope assertions below would pass vacuously")
@@ -185,7 +185,7 @@ func TestPrewarm_UpdatesOnlyPinnedMarketplacesAfterASuccessfulAdd(t *testing.T) 
 	}
 	t.Cleanup(func() { provision.RunClaudePluginCmd = prev })
 
-	provision.PrewarmDeclaredPlugins(instance, nil, false)
+	provision.PrewarmDeclaredPluginsWith(context.Background(), instance, nil, false)
 
 	var updates []string
 	for _, c := range calls {
@@ -259,7 +259,7 @@ func TestPrewarm_RefusedPinIsReportedByName(t *testing.T) {
 
 			reporter := workspace.NewReporter(&buf)
 
-			provision.PrewarmDeclaredPlugins(instance, reporter, false)
+			provision.PrewarmDeclaredPluginsWith(context.Background(), instance, reporter, false)
 
 			if buf.Len() != 0 {
 				t.Errorf("unapplied pin reported inline instead of in the summary block:\n%s", buf.String())
@@ -294,7 +294,7 @@ func TestPrewarm_InstallsAtLocalScopeNotProject(t *testing.T) {
 	}`)
 	calls := recordPluginCalls(t, nil)
 
-	provision.PrewarmDeclaredPlugins(instance, nil, false)
+	provision.PrewarmDeclaredPluginsWith(context.Background(), instance, nil, false)
 
 	for _, c := range *calls {
 		if len(c) >= 2 && c[1] == "install" {
@@ -315,7 +315,7 @@ func TestPrewarm_SkipsDisabledPlugins(t *testing.T) {
 	}`)
 	calls := recordPluginCalls(t, nil)
 
-	provision.PrewarmDeclaredPlugins(instance, nil, false)
+	provision.PrewarmDeclaredPluginsWith(context.Background(), instance, nil, false)
 
 	want := [][]string{{instance, "install", "on@mkt", "--scope", "local"}}
 	if !reflect.DeepEqual(*calls, want) {
@@ -338,7 +338,7 @@ func TestPrewarm_RegistersUnregisteredDirectoryMarketplace(t *testing.T) {
 	calls := recordPluginCalls(t, nil)
 	stubRegisteredMarketplaces(t, map[string]bool{"shirabe": true}, nil)
 
-	provision.PrewarmDeclaredPlugins(instance, nil, false)
+	provision.PrewarmDeclaredPluginsWith(context.Background(), instance, nil, false)
 
 	want := [][]string{
 		{instance, "marketplace", "add", "/local/tools", "--scope", "local"},
@@ -362,7 +362,7 @@ func TestPrewarm_SkipsRegisteredDirectoryMarketplace(t *testing.T) {
 	calls := recordPluginCalls(t, nil)
 	stubRegisteredMarketplaces(t, map[string]bool{"tsukumogami": true}, nil)
 
-	provision.PrewarmDeclaredPlugins(instance, nil, false)
+	provision.PrewarmDeclaredPluginsWith(context.Background(), instance, nil, false)
 
 	want := [][]string{{instance, "install", "tsukumogami@tsukumogami", "--scope", "local"}}
 	if !reflect.DeepEqual(*calls, want) {
@@ -380,7 +380,7 @@ func TestPrewarm_UnreadableRegistryStillRegistersDirectoryMarketplace(t *testing
 	calls := recordPluginCalls(t, nil)
 	stubRegisteredMarketplaces(t, nil, errors.New("malformed"))
 
-	provision.PrewarmDeclaredPlugins(instance, nil, false)
+	provision.PrewarmDeclaredPluginsWith(context.Background(), instance, nil, false)
 
 	want := [][]string{{instance, "marketplace", "add", "/local/tools", "--scope", "local"}}
 	if !reflect.DeepEqual(*calls, want) {
@@ -399,7 +399,7 @@ func TestPrewarm_DirectoryAddFailureWarns(t *testing.T) {
 	var buf bytes.Buffer
 	reporter := workspace.NewReporter(&buf)
 
-	provision.PrewarmDeclaredPlugins(instance, reporter, false)
+	provision.PrewarmDeclaredPluginsWith(context.Background(), instance, reporter, false)
 
 	if out := buf.String(); !strings.Contains(out, `pre-warming marketplace "tsukumogami" (/local/tools)`) || !strings.Contains(out, "boom") {
 		t.Errorf("want a warning naming the marketplace and the error, got %q", out)
@@ -415,7 +415,7 @@ func TestPrewarm_OptOutShortCircuits(t *testing.T) {
 
 	// skipInstall=true (the opt-out the caller computes from --no-install-plugins +
 	// auto_install_plugins) must issue no plugin commands.
-	provision.PrewarmDeclaredPlugins(instance, nil, true)
+	provision.PrewarmDeclaredPluginsWith(context.Background(), instance, nil, true)
 
 	if len(*calls) != 0 {
 		t.Errorf("opt-out should issue no plugin commands, got %v", *calls)
@@ -426,7 +426,7 @@ func TestPrewarm_MissingSettingsIsNoOp(t *testing.T) {
 	calls := recordPluginCalls(t, nil)
 
 	// A temp dir with no .claude/settings.json.
-	provision.PrewarmDeclaredPlugins(t.TempDir(), nil, false)
+	provision.PrewarmDeclaredPluginsWith(context.Background(), t.TempDir(), nil, false)
 
 	if len(*calls) != 0 {
 		t.Errorf("missing settings should issue no commands, got %v", *calls)
@@ -444,7 +444,7 @@ func TestPrewarm_ExecFailureIsNonFatalAndWarns(t *testing.T) {
 
 	// Must not panic and must attempt both the marketplace add and the install
 	// even though the first call fails.
-	provision.PrewarmDeclaredPlugins(instance, reporter, false)
+	provision.PrewarmDeclaredPluginsWith(context.Background(), instance, reporter, false)
 
 	if len(*calls) != 2 {
 		t.Errorf("expected 2 attempts despite failures, got %d: %v", len(*calls), *calls)
@@ -461,7 +461,7 @@ func TestPrewarm_NilReporterDoesNotPanic(t *testing.T) {
 	recordPluginCalls(t, errors.New("boom"))
 
 	// A nil reporter (allowed by the seam contract) must not panic on warning.
-	provision.PrewarmDeclaredPlugins(instance, nil, false)
+	provision.PrewarmDeclaredPluginsWith(context.Background(), instance, nil, false)
 }
 
 // TestConfigurePluginAutoInstall_WiresPrewarm guards the load-bearing wiring: if the

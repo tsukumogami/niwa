@@ -16,6 +16,7 @@ import (
 	"strings"
 
 	"github.com/tsukumogami/niwa/internal/agentplan"
+	"github.com/tsukumogami/niwa/internal/childoutput"
 	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/envformat"
 	"github.com/tsukumogami/niwa/internal/gitexclude"
@@ -90,7 +91,8 @@ type MaterializeContext struct {
 	ReviewEnv bool
 
 	// Context is the run's context, which the settings document's release
-	// lookup for a github marketplace runs under. nil reads as
+	// lookup for a github marketplace runs under. It also says whether an
+	// error may hold what git printed (childoutput.Apart). nil reads as
 	// context.Background().
 	Context context.Context
 
@@ -1690,7 +1692,7 @@ func (s *SettingsMaterializer) Materialize(ctx *MaterializeContext) ([]string, e
 	}
 	if secretSetting || len(resolvedEnv) > 0 {
 		for _, e := range plan.Entries {
-			if err := coverBeforeWrite(ctx.RepoDir, e.Path, e.ExcludeAs); err != nil {
+			if err := coverBeforeWrite(ctx.Context, ctx.RepoDir, e.Path, e.ExcludeAs); err != nil {
 				return nil, err
 			}
 		}
@@ -2052,7 +2054,7 @@ func (e *EnvMaterializer) Materialize(ctx *MaterializeContext) ([]string, error)
 		}
 	}
 	if len(vars) > 0 {
-		if err := coverBeforeWrite(ctx.RepoDir, envTargetNames(targets), customPatterns...); err != nil {
+		if err := coverBeforeWrite(ctx.Context, ctx.RepoDir, envTargetNames(targets), customPatterns...); err != nil {
 			return nil, err
 		}
 	}
@@ -2090,9 +2092,10 @@ func (e *EnvMaterializer) Materialize(ctx *MaterializeContext) ([]string, error)
 // first write and stops on its error, so a run that fails or is killed right
 // after leaves nothing `git add` would pick up. names is what the error says
 // isn't being written; patterns are the names "*.local*" doesn't match.
-func coverBeforeWrite(dir, names string, patterns ...string) error {
+// ctx is asked only whether the error may hold what git printed.
+func coverBeforeWrite(ctx context.Context, dir, names string, patterns ...string) error {
 	if err := gitexclude.EnsureRepoExclude(dir, patterns...); err != nil {
-		return fmt.Errorf("not writing %s in %s, because git can't be told to ignore it: %w", names, dir, err)
+		return fmt.Errorf("not writing %s in %s, because git can't be told to ignore it: %w", names, dir, childoutput.For(ctx, err))
 	}
 	return nil
 }
@@ -2317,7 +2320,7 @@ func (f *FilesMaterializer) Materialize(ctx *MaterializeContext) ([]string, erro
 		}
 	}
 	if len(dests) > 0 {
-		if err := coverBeforeWrite(ctx.RepoDir, "[files] "+strings.Join(dests, ", ")); err != nil {
+		if err := coverBeforeWrite(ctx.Context, ctx.RepoDir, "[files] "+strings.Join(dests, ", ")); err != nil {
 			return nil, err
 		}
 	}

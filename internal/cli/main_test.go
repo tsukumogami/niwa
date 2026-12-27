@@ -120,7 +120,7 @@ func TestMain(m *testing.M) {
 	// reader itself, and the ancestry tests' child runs keep the real one.
 	// Every dispatch mints a fresh caller key; the suite's are fixed, so a
 	// test comparing two launches compares what it changed.
-	newCallerKey = func() (string, error) { return suiteCallerKey, nil }
+	callerKeyFunc = func() (string, error) { return suiteCallerKey, nil }
 	// The same goes for niwa mode set's and niwa wait's caller: the suite
 	// places it as a person at a terminal, and a test about placement sets
 	// sessionCallerPlace itself.

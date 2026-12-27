@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/tsukumogami/niwa/internal/childoutput"
 	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/github"
 	"github.com/tsukumogami/niwa/internal/mirror"
@@ -237,6 +238,8 @@ func refreshSnapshot(ctx context.Context, configDir string, markers config.Marke
 		return 0, fmt.Errorf("EnsureConfigSnapshot: %w", err)
 	}
 
+	ctx, shown := childoutput.HideURL(ctx, prov.SourceURL)
+
 	src := source.Source{
 		Host:    prov.Host,
 		Owner:   prov.Owner,
@@ -278,7 +281,7 @@ func refreshSnapshot(ctx context.Context, configDir string, markers config.Marke
 				reporter.Warn("%s", globalSourceGoneWarning(prov, time.Now()))
 			} else {
 				reporter.Warn("could not refresh config snapshot for %s: %v; using cached snapshot fetched at %s",
-					prov.SourceURL, err, prov.FetchedAt.Format(time.RFC3339))
+					shown, err, prov.FetchedAt.Format(time.RFC3339))
 			}
 		}
 		return priorRank, nil
@@ -496,6 +499,8 @@ func MaterializeFromSource(ctx context.Context, src source.Source, sourceURL, co
 func materializeAndSwap(ctx context.Context, configDir string, src source.Source, sourceURL string, markers config.MarkerSet, fetcher FetchClient, reporter *Reporter) (rank int, err error) {
 	parent := filepath.Dir(configDir)
 	staging := configDir + ".next"
+	// The provenance marker records the URL as it is; a message gets shown.
+	ctx, shown := childoutput.HideURL(ctx, sourceURL)
 
 	// Restore first: the carry-over below reads local state from configDir,
 	// and a configDir an interrupted swap left as .prev would carry nothing.
@@ -525,9 +530,9 @@ func materializeAndSwap(ctx context.Context, configDir string, src source.Source
 	if src.IsGitHub() {
 		if fetcher == nil {
 			_ = safeRemoveAll(staging)
-			return 0, fmt.Errorf("EnsureConfigSnapshot: GitHub source %s requires a fetch client", sourceURL)
+			return 0, fmt.Errorf("EnsureConfigSnapshot: GitHub source %s requires a fetch client", shown)
 		}
-		resolvedOID, redirect, probedSubpath, probedRank, ghErr := materializeFromGitHub(ctx, src, sourceURL, staging, markers, fetcher)
+		resolvedOID, redirect, probedSubpath, probedRank, ghErr := materializeFromGitHub(ctx, src, shown, staging, markers, fetcher)
 		if ghErr != nil {
 			_ = safeRemoveAll(staging)
 			return 0, ghErr
@@ -656,7 +661,7 @@ func materializeAndSwap(ctx context.Context, configDir string, src source.Source
 		}
 	}
 
-	if err := SwapSnapshotAtomic(configDir, staging); err != nil {
+	if err := SwapSnapshotAtomic(configDir, staging, reporter); err != nil {
 		_ = safeRemoveAll(staging)
 		return rank, fmt.Errorf("EnsureConfigSnapshot: %w", err)
 	}
@@ -857,10 +862,12 @@ func preserveWatchState(configDir, staging string) error {
 // with rank=1 (explicit subpaths never fire the rank-2 deprecation
 // notice — see materializeAndSwap doc case 2).
 //
+// shownURL is the source URL for the messages (childoutput.HideURL).
+//
 // Returns the resolved commit oid (best-effort), any rename-redirect
 // observed, the resolved subpath (relative to repo root), and the
 // resulting rank.
-func materializeFromGitHub(ctx context.Context, src source.Source, sourceURL, staging string, markers config.MarkerSet, fetcher FetchClient) (string, *github.RenameRedirect, string, int, error) {
+func materializeFromGitHub(ctx context.Context, src source.Source, shownURL, staging string, markers config.MarkerSet, fetcher FetchClient) (string, *github.RenameRedirect, string, int, error) {
 	ref := src.Ref
 	if ref == "" {
 		ref = "HEAD"
@@ -868,7 +875,7 @@ func materializeFromGitHub(ctx context.Context, src source.Source, sourceURL, st
 
 	body, _, status, redirect, err := fetcher.FetchTarball(ctx, src.Owner, src.Repo, ref, "")
 	if err != nil {
-		return "", nil, "", 0, fmt.Errorf("EnsureConfigSnapshot: fetch %s: %w", sourceURL, err)
+		return "", nil, "", 0, fmt.Errorf("EnsureConfigSnapshot: fetch %s: %w", shownURL, err)
 	}
 	if body != nil {
 		defer body.Close()
@@ -878,17 +885,17 @@ func materializeFromGitHub(ctx context.Context, src source.Source, sourceURL, st
 		// by leaving the staging dir empty. Caller will fail on empty
 		// WriteProvenance if it reaches that point, but the swap
 		// won't promote.
-		return "", nil, "", 0, fmt.Errorf("EnsureConfigSnapshot: fetch %s returned 304 unexpectedly", sourceURL)
+		return "", nil, "", 0, fmt.Errorf("EnsureConfigSnapshot: fetch %s returned 304 unexpectedly", shownURL)
 	}
 	if status != 200 {
 		// Construct a typed *github.StatusError so callers can reach the
 		// status code via errors.As. Wrap with %w through the same
 		// "EnsureConfigSnapshot: fetch <url>" framing the err-bearing
 		// branch (line 490) already uses.
-		return "", nil, "", 0, fmt.Errorf("EnsureConfigSnapshot: fetch %s: %w", sourceURL,
+		return "", nil, "", 0, fmt.Errorf("EnsureConfigSnapshot: fetch %s: %w", shownURL,
 			&github.StatusError{
 				StatusCode: status,
-				URL:        sourceURL,
+				URL:        shownURL,
 				Message:    fmt.Sprintf("github: FetchTarball returned %d", status),
 			})
 	}

@@ -38,7 +38,7 @@ const (
 // <repo>#<ref>` registers and clones at the ref, and a session starting in a
 // project re-points the marketplace clone to the ref that project declares.
 // The pin is applied per instance by the plugin pre-install
-// (PrewarmDeclaredPlugins in internal/provision), which registers at local scope; it
+// (PrewarmDeclaredPluginsWith in internal/provision), which registers at local scope; it
 // does not apply on a machine whose user settings already declare the
 // marketplace with another source.
 var resolveLatestStableRelease = defaultResolveLatestStableRelease
@@ -473,7 +473,7 @@ func (m *RootSettingsMaterializer) Materialize(ctx *MaterializeContext) ([]strin
 	if err != nil {
 		return nil, fmt.Errorf("building workspace root settings: %w", err)
 	}
-	emitReports(nil, reports)
+	emitReports(ctx.Stderr, reports)
 	ctx.PrewarmDeclared = prewarmDeclarations(doc, instanceRoot)
 
 	// The document lands as a plan entry: the executor owns the directory, the

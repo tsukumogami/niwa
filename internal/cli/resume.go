@@ -25,6 +25,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/instancelock"
 	"github.com/tsukumogami/niwa/internal/keyreport"
 	"github.com/tsukumogami/niwa/internal/launchplan"
+	"github.com/tsukumogami/niwa/internal/launchreg"
 	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/sessionlist"
@@ -815,11 +816,11 @@ func runResume(cmd *cobra.Command, args []string) error {
 	if downgraded {
 		narrowed := rec
 		narrowed.PermissionMode = mode
-		if err := writeLaunchRecordFunc(root, narrowed); err != nil {
+		if err := launchreg.WriteLaunchRecord(root, narrowed); err != nil {
 			recordChanged = true
 		} else {
 			recorded := rec
-			unrecordMode = func() { _ = writeLaunchRecordFunc(root, recorded) }
+			unrecordMode = func() { _ = launchreg.WriteLaunchRecord(root, recorded) }
 		}
 		rec.PermissionMode = mode
 	}
@@ -957,7 +958,7 @@ func runResume(cmd *cobra.Command, args []string) error {
 		}
 	}
 	if recordChanged {
-		if err := writeLaunchRecordFunc(root, rec); err != nil {
+		if err := launchreg.WriteLaunchRecord(root, rec); err != nil {
 			fmt.Fprintf(stderr, "niwa: warning: could not update the launch record %s, so it still holds the permission mode %s rather than %s, the one the session runs in: %v; once that file can be written, the next niwa resume that starts the session works the mode out again and records it\n",
 				launchRecordPath(root, rec), displayMode(t.Record.PermissionMode), displayMode(rec.PermissionMode), err)
 		}

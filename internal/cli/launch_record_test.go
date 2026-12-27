@@ -13,6 +13,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/claudeconfig"
 	"github.com/tsukumogami/niwa/internal/cli/sessionattach"
 	"github.com/tsukumogami/niwa/internal/enginebase"
+	"github.com/tsukumogami/niwa/internal/launchreg"
 	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
@@ -98,9 +99,9 @@ func TestDispatchLaunchRecord_RecordsWhatTheWorkerWasLaunchedWith(t *testing.T) 
 
 func TestDispatchLaunchRecord_FailedWriteWarnsAndGoesOn(t *testing.T) {
 	root, f := authorityWorkspace(t, "", "")
-	prev := writeLaunchRecordFunc
-	writeLaunchRecordFunc = func(string, workspace.LaunchRecord) error { return errors.New("disk full") }
-	t.Cleanup(func() { writeLaunchRecordFunc = prev })
+	prev := launchreg.WriteLaunchRecord
+	launchreg.WriteLaunchRecord = func(string, workspace.LaunchRecord) error { return errors.New("disk full") }
+	t.Cleanup(func() { launchreg.WriteLaunchRecord = prev })
 	_, stderr, err := runDispatchCmd(t, "do a thing")
 	if err != nil {
 		t.Fatalf("dispatch failed: %v\n%s", err, stderr)

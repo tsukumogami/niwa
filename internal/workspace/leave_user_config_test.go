@@ -2,6 +2,7 @@ package workspace
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
@@ -117,7 +118,7 @@ func TestBuildSettingsDoc_LeaveUserConfig(t *testing.T) {
 // returns the counts: prewarm calls and heal calls.
 func leaveCounters(f *trustFixture) (prewarms, heals *int) {
 	prewarms, heals = new(int), new(int)
-	f.applier.PrewarmDeclaredPlugins = func(string, *Reporter, bool) { *prewarms++ }
+	f.applier.PrewarmDeclaredPlugins = func(context.Context, string, *Reporter, bool) { *prewarms++ }
 	f.applier.prunePluginRecords = func() (pluginrecord.PruneReport, error) {
 		*heals++
 		return pluginrecord.PruneReport{}, nil
