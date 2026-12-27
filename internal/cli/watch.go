@@ -1707,7 +1707,8 @@ func stagedLabel(rec watch.StagedRecord) string {
 // session: a person runs niwa watch discard with the record's handle, or its
 // short id when the handle can't be printed. Discard records the pull request
 // as handled at its head, so a caller that promises a fresh review says it
-// comes once the head moves (freshReviewAfterDiscard).
+// comes once the head moves (freshReviewAfterDiscard). A review with an older
+// list is the exception (olderListText).
 func dismissReviewHint(rec watch.StagedRecord) string {
 	for _, name := range []string{rec.Handle, rec.ShortID} {
 		if safeShortID(name) {
@@ -1886,7 +1887,7 @@ func discardStagedRecord(out io.Writer, root, handle string, rec watch.StagedRec
 		}
 	}
 	deleteReviewMapping(out, root, rec)
-	if err := watch.DeleteStagedRecord(root, handle); err != nil {
+	if err := deleteStagedRecordFunc(root, handle); err != nil {
 		fmt.Fprintf(out, "niwa watch: warning: could not delete staged record %s: %v\n", handle, err)
 	} else {
 		older.settle(out, root, rec)

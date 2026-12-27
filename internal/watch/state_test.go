@@ -420,19 +420,21 @@ func TestListStagedHandles_MissingDir(t *testing.T) {
 
 func TestForgetHandledRemovesOnlyTheEntryAtThatHead(t *testing.T) {
 	ws := t.TempDir()
-	for n, sha := range map[int]string{1: "aaaaaaa", 2: "bbbbbbb"} {
-		if err := AppendHandled(ws, "acme", "api", n, sha); err != nil {
+	for n, tc := range map[int]struct{ sha, earlier string }{
+		1: {"aaaaaaa", ""}, 2: {"bbbbbbb", ""}, 3: {"aaaaaaa", "ccccccc"}, 4: {"bbbbbbb", "ccccccc"},
+	} {
+		if err := AppendHandled(ws, "acme", "api", n, tc.sha); err != nil {
 			t.Fatal(err)
 		}
-		if err := ForgetHandled(ws, "acme", "api", n, "aaaaaaa"); err != nil {
-			t.Fatal(err)
+		if changed, err := ForgetHandled(ws, "acme", "api", n, "aaaaaaa", tc.earlier); err != nil || changed != (tc.sha == "aaaaaaa") {
+			t.Fatalf("#%d: changed %v, err %v", n, changed, err)
 		}
 	}
 	set, err := LoadHandledSet(ws)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(set) != 1 || set["acme/api#2"] != "bbbbbbb" {
-		t.Fatalf("handled %v, want only acme/api#2 at bbbbbbb", set)
+	if len(set) != 3 || set["acme/api#2"] != "bbbbbbb" || set["acme/api#3"] != "ccccccc" || set["acme/api#4"] != "bbbbbbb" {
+		t.Fatalf("handled %v, want #2 and #4 at bbbbbbb and #3 at ccccccc", set)
 	}
 }

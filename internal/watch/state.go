@@ -165,19 +165,25 @@ func AppendHandled(workspaceRoot, owner, repo string, number int, sha string) er
 }
 
 // ForgetHandled removes a PR's entry when it is recorded at sha, so a later pass
-// stages that head again. An entry at any other head is another review's and
-// stays. The caller holds the workspace's pass lock.
-func ForgetHandled(workspaceRoot, owner, repo string, number int, sha string) error {
+// stages that head again. With earlier, a head handled before sha, the entry
+// goes back to that one instead. An entry at any other head is another review's
+// and stays; changed reports whether it was at sha. The caller holds the
+// workspace's pass lock.
+func ForgetHandled(workspaceRoot, owner, repo string, number int, sha, earlier string) (changed bool, err error) {
 	m, sem, err := loadHandledState(workspaceRoot)
 	if err != nil {
-		return err
+		return false, err
 	}
 	id := HandledIdentity(owner, repo, number)
 	if recorded, ok := m[id]; !ok || recorded != sha {
-		return nil
+		return false, nil
 	}
-	delete(m, id)
-	return writeHandledState(workspaceRoot, m, sem)
+	if earlier == "" {
+		delete(m, id)
+	} else {
+		m[id] = earlier
+	}
+	return true, writeHandledState(workspaceRoot, m, sem)
 }
 
 // writeHandledState rewrites the handled-set atomically (temp file + rename): the

@@ -405,6 +405,8 @@ run `niwa watch discard <handle>` from a terminal:
   couldn't read.
 
 The same goes for a review whose session you removed in Claude Code's agent view.
+A halted review is different: whether or not it had a draft, a later pass stages
+a fresh review only once the head moves.
 
 The list holds only names made of letters, digits and underscores that don't
 start with a digit. With any other name of these shapes in a session's

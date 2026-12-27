@@ -26,9 +26,11 @@ func missingFromList(listed []string) []string {
 }
 
 // hasOlderList reports whether rec is a review staged with a list that lacks
-// one of those names. A record with no list at all is errStagedEarlier's.
+// one of those names. A record with no list at all is errStagedEarlier's. A
+// halted review isn't one either: its last wake may have gone out, so which
+// commit its draft is for can't be told, and it is never woken as it is.
 func hasOlderList(rec watch.StagedRecord) bool {
-	return !rec.IsDocument() && rec.ReadPlaces != nil && len(missingFromList(rec.ReadPlaces.Withheld)) > 0
+	return !rec.IsDocument() && rec.ContinuationHalted == "" && rec.ReadPlaces != nil && len(missingFromList(rec.ReadPlaces.Withheld)) > 0
 }
 
 // olderReview is what niwa can tell of the draft of a review with an older list.
@@ -101,16 +103,14 @@ func (o *olderReview) settle(out io.Writer, root string, rec watch.StagedRecord)
 	if o.drafted == head {
 		return
 	}
-	var err error
-	if o.drafted == "" {
-		err = watch.ForgetHandled(root, rec.Owner, rec.Repo, rec.Number, rec.DispatchedSHA)
-	} else {
-		err = watch.AppendHandled(root, rec.Owner, rec.Repo, rec.Number, o.drafted)
-	}
+	changed, err := watch.ForgetHandled(root, rec.Owner, rec.Repo, rec.Number, rec.DispatchedSHA, o.drafted)
 	if err != nil {
 		fmt.Fprintf(out, "niwa watch: warning: %s stays recorded as reviewed, though its review had no draft for %s: %s\n",
 			pr, shortSHA(head), watch.SanitizeErrorLine(err.Error()))
 		return
+	}
+	if !changed {
+		return // a later step recorded another commit, and that stands
 	}
 	fmt.Fprintf(out, "niwa watch: the review of %s had no draft for %s, so niwa stages it again while its review is still requested\n", pr, shortSHA(head))
 }

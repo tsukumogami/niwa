@@ -634,7 +634,8 @@ var deleteStagedRecordFunc = watch.DeleteStagedRecord
 //     koto confirms none is left open (withdrawReviewNeeds). A review kept
 //     here is whole.
 //  3. mark-handled: the pull request is recorded at the head the last pass
-//     saw, so the next pass doesn't stage it again.
+//     saw, so the next pass doesn't stage it again. For a review with an older
+//     list see olderReview.
 //  4. wait: the review's koto wait is ended.
 //  5. session: claude stop and claude rm, with the rule asked in between.
 //  6. instance: for a document the decision read on the stopped session, then
@@ -752,10 +753,10 @@ func (d *discarder) discardWhy(row discardRow) removalpass.KeepWhy {
 
 	d.step = clidoc.DiscardStepMarkHandled
 	// A record that holds no head leaves the mark its stage made. A review with
-	// an older list was given no head after its dispatched one, and settle has
-	// the last word on its mark.
+	// an older list isn't recorded at a head it was never given, unless its
+	// draft is for that one; settle has the last word on its mark.
 	head := watch.RecordHeadCommit(rec)
-	if older != nil {
+	if older != nil && older.drafted != head {
 		head = rec.DispatchedSHA
 	}
 	if head != "" && !rec.IsDocument() {
