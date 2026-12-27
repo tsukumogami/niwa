@@ -9,6 +9,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/childoutput"
 	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/enginebase"
+	"github.com/tsukumogami/niwa/internal/envtext"
 	"github.com/tsukumogami/niwa/internal/launchplan"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
@@ -126,10 +127,24 @@ func (e *StepError) Output() string {
 	return e.output()
 }
 
-func newStepError(f *childoutput.Failure) *StepError {
+// clean makes a text of PrepareInstance safe to return. Every message, warning
+// and step failure of that call goes through the one its guard makes.
+type clean func(string) string
+
+// guardOf makes the guard for an environment. A test replaces it.
+var guardOf = envtext.NewGuard
+
+// cleanFor is the clean of a call with the variables of env. The guard comes
+// first: a value cut to a length isn't one it knows.
+func cleanFor(env []string) clean {
+	guard := guardOf(env)
+	return func(s string) string { return enginebase.Text(guard.Text(s)) }
+}
+
+func newStepError(text clean, f *childoutput.Failure) *StepError {
 	return &StepError{
-		Step:       enginebase.Text(f.Step),
-		Program:    enginebase.Text(f.Program),
+		Step:       text(f.Step),
+		Program:    text(f.Program),
 		ExitStatus: f.ExitStatus,
 		output:     f.Output,
 	}
@@ -148,9 +163,9 @@ func (e *explained) Unwrap() error { return e.cause }
 // error a caller can read fields from. When ctx ended the call, what a step
 // said about being stopped gives way to ctx's error. What was left on disk is
 // named whichever it is.
-func prepareError(ctx context.Context, err error) error {
-	why, left := splitLeft(err)
-	e := typedError(why)
+func prepareError(ctx context.Context, text clean, err error) error {
+	why, left := splitLeft(text, err)
+	e := typedError(text, why)
 	if end := ctx.Err(); end != nil && e.Reason == clidoc.ReasonFailed {
 		e.Err = end
 	}
@@ -162,17 +177,17 @@ func prepareError(ctx context.Context, err error) error {
 
 // splitLeft is the failure in err and what it left behind. The two are cleaned
 // and cut to length apart, so a long failure can't push out what was left.
-func splitLeft(err error) (why error, left []string) {
+func splitLeft(text clean, err error) (why error, left []string) {
 	var l *workspace.LeftoverError
 	if !errors.As(err, &l) {
 		return err, nil
 	}
-	why, left = splitLeft(l.Err)
-	return why, append(left, enginebase.Text(l.Left()))
+	why, left = splitLeft(text, l.Err)
+	return why, append(left, text(l.Left()))
 }
 
-func typedError(err error) *Error {
-	message := enginebase.Message(err)
+func typedError(text clean, err error) *Error {
+	message := text(enginebase.Detail(err))
 	var (
 		disk     *LowDiskError
 		variable *VariableError
@@ -181,16 +196,20 @@ func typedError(err error) *Error {
 	)
 	switch {
 	case errors.As(err, &disk):
-		return &Error{Reason: clidoc.ReasonDiskFloor, Err: disk}
+		at := *disk
+		at.Path = text(at.Path)
+		return &Error{Reason: clidoc.ReasonDiskFloor, Err: &at}
 	case errors.As(err, &variable):
-		return &Error{Reason: clidoc.ReasonEnvironmentMismatch, Err: variable}
+		differs := *variable
+		differs.Name = text(differs.Name)
+		return &Error{Reason: clidoc.ReasonEnvironmentMismatch, Err: &differs}
 	case errors.As(err, &mode):
 		if mode.Reason == clidoc.ReasonRequestInvalid {
 			return &Error{Reason: mode.Reason, Err: errors.New(message)}
 		}
 		return &Error{Reason: clidoc.LibraryReasonWord(mode.Reason), Err: &PermissionModeError{Allowed: mode.Allowed, detail: message}}
 	case errors.As(err, &step):
-		return &Error{Reason: clidoc.ReasonFailed, Err: &explained{message, newStepError(step)}}
+		return &Error{Reason: clidoc.ReasonFailed, Err: &explained{message, newStepError(text, step)}}
 	}
 	return &Error{Reason: enginebase.Reason(err), Err: errors.New(message)}
 }

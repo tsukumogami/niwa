@@ -567,10 +567,12 @@ or `Task` by themselves.
 `StepError.Output` returns the last 64 KiB of what a program printed. niwa
 removes the secrets it knows, and others can be left. Treat it as text from a
 stranger: show it to the person with control sequences removed, and don't log,
-store or send it. Error messages, warnings and a `StepError` itself hold none of
-it, not the task and no value from `Env`, except a folder that is part of a path
-the message has to name. So you can log those. They can name folders,
-repositories and URLs.
+store or send it. Error messages and warnings don't show it or the task. Error
+messages and warnings hold no value of an address or credential variable, and no
+other value from `Env` except a folder in a path the message has to name. So you
+can log those, and a `StepError` itself. They can name folders, repositories and
+URLs. Where a repository's URL has the host that such a variable holds, the
+message has the variable's name in the host's place.
 
 ## Errors and warnings
 

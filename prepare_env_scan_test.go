@@ -89,21 +89,39 @@ var plantedIn = map[string]string{
 	// apart from a message; an address git makes out of its settings isn't
 	// printed by git alone.
 	"ALL_PROXY": "", "all_proxy": "",
-	"GIT_COMMON_DIR":        "",
-	"GIT_CONFIG_PARAMETERS": "",
-	"GIT_DIR":               "",
-	"GIT_WORK_TREE":         "",
-	"GH_CONFIG_DIR":         "planted-gh",
-	"GH_ENTERPRISE_TOKEN":   "planted-token",
-	"GH_HOST":               "planted-host",
-	"GIT_ASKPASS":           "planted-askpass",
-	"GIT_CONFIG_COUNT":      "1",
-	"GIT_CONFIG_KEY_0":      "url.https://planted-host/planted-path/.insteadOf",
-	"GIT_CONFIG_VALUE_0":    "planted-prefix:",
-	"GIT_SSH":               "planted-ssh",
-	"GIT_SSH_COMMAND":       "planted-ssh",
-	"INFISICAL_API_URL":     "https://planted-host/planted-path",
-	"SSH_ASKPASS":           "planted-askpass",
+	"GIT_COMMON_DIR":            "",
+	"GIT_CONFIG_PARAMETERS":     "",
+	"GIT_DIR":                   "",
+	"GIT_WORK_TREE":             "",
+	"GH_CONFIG_DIR":             "planted-gh",
+	"GH_ENTERPRISE_TOKEN":       "planted-token",
+	"GH_HOST":                   "planted-host",
+	"GIT_ASKPASS":               "planted-askpass",
+	"GIT_CONFIG_COUNT":          "1",
+	"GIT_CONFIG_KEY_0":          "url.https://planted-host/planted-path/.insteadOf",
+	"GIT_CONFIG_VALUE_0":        "planted-prefix:",
+	"GIT_SSH":                   "planted-ssh",
+	"GIT_SSH_COMMAND":           "planted-ssh",
+	"GIT_SSH_VARIANT":           "planted-variant",
+	"GIT_PROXY_COMMAND":         "planted-proxy",
+	"GIT_SSL_CAINFO":            "planted-certificates",
+	"GIT_SSL_CAPATH":            "planted-certificates",
+	"GIT_SSL_NO_VERIFY":         "planted-verify",
+	"GIT_HTTP_PROXY_AUTHMETHOD": "planted-method",
+	"INFISICAL_API_URL":         "https://planted-host/planted-path",
+	"SSH_ASKPASS":               "planted-askpass",
+
+	// By hand: the other addresses and credentials internal/envtext guards.
+	"ANTHROPIC_API_KEY":                      "planted-token",
+	"ANTHROPIC_AUTH_TOKEN":                   "planted-token",
+	"ANTHROPIC_BASE_URL":                     "https://planted-host/planted-path",
+	"CLAUDE_CODE_OAUTH_TOKEN":                "planted-token",
+	"GITHUB_ENTERPRISE_TOKEN":                "planted-token",
+	"INFISICAL_DOMAIN":                       "https://planted-host/planted-path",
+	"INFISICAL_UNIVERSAL_AUTH_ACCESS_TOKEN":  "planted-token",
+	"INFISICAL_UNIVERSAL_AUTH_CLIENT_ID":     "planted-id",
+	"INFISICAL_UNIVERSAL_AUTH_CLIENT_SECRET": "planted-secret",
+	"NIWA_INFISICAL_OPERATOR_TOKEN":          "planted-token",
 }
 
 // unnamed is the reads whose variable the source doesn't name where it reads
@@ -142,6 +160,13 @@ func variablesRead(folders map[string]map[string]*ast.File) (read map[string]str
 	// texts is what a constant or a variable of a package holds, by the
 	// package's folder and the name. "=" goes before another one's name.
 	texts := map[string]string{}
+	lists := map[string][]string{} // the same, for a list of them
+	found := func(name string) string {
+		for strings.HasPrefix(name, "=") {
+			name = texts[name[1:]]
+		}
+		return name
+	}
 	named := func(dir string, f *ast.File, e ast.Expr) string {
 		switch e := e.(type) {
 		case *ast.BasicLit:
@@ -163,8 +188,19 @@ func variablesRead(folders map[string]map[string]*ast.File) (read map[string]str
 					for _, s := range g.Specs {
 						v := s.(*ast.ValueSpec)
 						for i, value := range v.Values {
-							if i < len(v.Names) {
-								texts[dir+" "+v.Names[i].Name] = named(dir, f, value)
+							if i >= len(v.Names) {
+								continue
+							}
+							texts[dir+" "+v.Names[i].Name] = named(dir, f, value)
+							list, ok := value.(*ast.CompositeLit)
+							if !ok {
+								continue
+							}
+							for _, e := range list.Elts {
+								if kv, ok := e.(*ast.KeyValueExpr); ok {
+									e = kv.Key
+								}
+								lists[dir+" "+v.Names[i].Name] = append(lists[dir+" "+v.Names[i].Name], named(dir, f, e))
 							}
 						}
 					}
@@ -180,7 +216,25 @@ func variablesRead(folders map[string]map[string]*ast.File) (read map[string]str
 				if fn, ok := d.(*ast.FuncDecl); ok {
 					in = fn.Name.Name
 				}
+				// A function that takes KEY=VALUE apart may pick those of a list
+				// out of what it found, with no call that has a name.
+				splits := false
 				ast.Inspect(d, func(n ast.Node) bool {
+					call, ok := n.(*ast.CallExpr)
+					splits = splits || ok && asWritten(call.Fun) == "strings.Cut" && named(dir, f, call.Args[1]) == "="
+					return true
+				})
+				ast.Inspect(d, func(n ast.Node) bool {
+					if each, ok := n.(*ast.RangeStmt); ok && splits && each.Value != nil {
+						ast.Inspect(each.Body, func(n ast.Node) bool {
+							if at, ok := n.(*ast.IndexExpr); ok && asWritten(at.Index) == asWritten(each.Value) {
+								for _, name := range lists[strings.TrimPrefix(named(dir, f, each.X), "=")] {
+									read[found(name)] = file + " " + in
+								}
+							}
+							return true
+						})
+					}
 					// A reader kept under another name would hide its calls.
 					if a, ok := n.(*ast.AssignStmt); ok && len(a.Lhs) == len(a.Rhs) {
 						for i, r := range a.Rhs {
@@ -205,10 +259,7 @@ func variablesRead(folders map[string]map[string]*ast.File) (read map[string]str
 					if !ok {
 						return true
 					}
-					name := named(dir, f, call.Args[0])
-					for strings.HasPrefix(name, "=") {
-						name = texts[name[1:]]
-					}
+					name := found(named(dir, f, call.Args[0]))
 					if name == "" {
 						others = append(others, fmt.Sprintf("%s %s: %s", file, in, asWritten(call)))
 					} else {
@@ -264,7 +315,7 @@ func TestEveryVariableIsPlanted(t *testing.T) {
 		read, others := variablesRead(folders)
 		for _, name := range slices.Sorted(maps.Keys(read)) {
 			if _, listed := plantedIn[name]; !listed {
-				found = append(found, fmt.Sprintf("%s reads %s: add it to the list named plantedIn, so that a test plants a value in it", read[name], name))
+				found = append(found, fmt.Sprintf("%s reads %s: add it to the list named plantedIn, so that a test plants a value in it. If the value then shows, keep it out of the message with internal/envtext, and add an address or a credential to the list named guarded there", read[name], name))
 			}
 		}
 		for _, r := range others {
@@ -300,6 +351,18 @@ func TestEveryVariableIsPlanted(t *testing.T) {
 import "os"
 const named = "NEW_NAMED"
 const again = named
+const third = "NEW_THIRD"
+var list = []string{"NEW_LISTED", third}
+func pick(environ []string) {
+	vals := map[string]string{}
+	for _, kv := range environ {
+		name, value, _ := strings.Cut(kv, "=")
+		vals[name] = value
+	}
+	for _, name := range list {
+		_, _ = vals[name]
+	}
+}
 type o struct { Getenv func(string) string }
 func f(getenv func(string) string, get func(string) (string, bool), in o, name string) {
 	os.Getenv("NEW_PLAIN")
@@ -313,7 +376,7 @@ func f(getenv func(string) string, get func(string) (string, bool), in o, name s
 }`, 0)
 	must(t, err)
 	said := strings.Join(faults(map[string]map[string]*ast.File{"p": {"p.go": f}}), "\n")
-	for _, want := range []string{"NEW_PLAIN", "NEW_NAMED", "NEW_PARAMETER", "NEW_GOT", "NEW_FIELD", "f: os.Getenv(name)", "f: ask = os.Getenv"} {
+	for _, want := range []string{"NEW_PLAIN", "NEW_NAMED", "NEW_PARAMETER", "NEW_GOT", "NEW_FIELD", "NEW_LISTED", "NEW_THIRD", "f: os.Getenv(name)", "f: ask = os.Getenv"} {
 		if !strings.Contains(said, want) {
 			t.Errorf("the scan misses %s:\n%s", want, said)
 		}

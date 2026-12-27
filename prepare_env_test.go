@@ -48,6 +48,9 @@ func (w *launchFixture) withAStore(t *testing.T) {
 // the value, the message names the variable. Each planted value has the word in
 // each of its parts, so a part that is cut, quoted or escaped still shows it; an
 // address of this machine is looked for by its host and its port.
+//
+// The guard is off, so that it hides no message that shows one, and on again for
+// a few of the cases.
 func TestPrepareInstanceShowsNoVariablesValue(t *testing.T) {
 	fileRemotes(t)
 	hangsUp, err := net.Listen("tcp", "127.0.0.1:0")
@@ -130,7 +133,10 @@ func TestPrepareInstanceShowsNoVariablesValue(t *testing.T) {
 		for name := range c.plant {
 			planted[name] = true
 		}
-		t.Run(c.name, func(t *testing.T) {
+		with := func(t *testing.T, guard bool) {
+			if !guard {
+				defer niwa.GuardOff()()
+			}
 			w, opts := prepareHere(t)
 			if c.setup != nil {
 				c.setup(w, t)
@@ -165,7 +171,11 @@ func TestPrepareInstanceShowsNoVariablesValue(t *testing.T) {
 			if !strings.Contains(said, c.says) {
 				t.Errorf("nothing says %q:\n%s", c.says, said)
 			}
-		})
+		}
+		t.Run(c.name, func(t *testing.T) { with(t, false) })
+		if slices.Contains([]string{"all the call goes on with", "an organization's repositories", "a store's address that is a word", "a store that repeats its address"}, c.name) {
+			t.Run(c.name+", with the guard", func(t *testing.T) { with(t, true) })
+		}
 	}
 
 	// net/http reads these once in a process and asks no proxy for an address
@@ -189,7 +199,7 @@ func TestPrepareInstanceShowsNoVariablesValue(t *testing.T) {
 			for name, value := range c.plant {
 				env = append(env, name+"="+value)
 			}
-			r := run(t, w.root, env, testProgram(t), prepareArg, w.root, w.niwa)
+			r := run(t, w.root, env, testProgram(t), prepareArg, w.root, w.niwa, noGuard)
 			if said := r.stdout + r.stderr; !strings.Contains(said, "HTTP_PROXY or HTTPS_PROXY") {
 				t.Errorf("nothing names the variables:\n%s", said)
 			}

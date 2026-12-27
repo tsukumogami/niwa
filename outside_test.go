@@ -26,8 +26,8 @@ import (
 var shared string
 
 func TestMain(m *testing.M) {
-	if len(os.Args) == 4 && os.Args[1] == prepareArg {
-		os.Exit(prepareForATest(os.Args[2], os.Args[3]))
+	if len(os.Args) >= 4 && os.Args[1] == prepareArg {
+		os.Exit(prepareForATest(os.Args[2], os.Args[3], os.Args[4:]...))
 	}
 	os.Exit(func() int {
 		dir, err := os.MkdirTemp("", "niwa-outside-")

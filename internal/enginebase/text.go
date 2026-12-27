@@ -28,12 +28,15 @@ func Reason(err error) string {
 	return clidoc.ReasonFailed
 }
 
-// Message is err's message as the library returns it: a refusal's detail,
-// without the prefix a command prints it after.
-func Message(err error) string {
+// Message is err's message as the library returns it.
+func Message(err error) string { return Text(Detail(err)) }
+
+// Detail is err's message before Text: a refusal's detail, without the prefix a
+// command prints it after.
+func Detail(err error) string {
 	var r *Refusal
 	if errors.As(err, &r) {
-		return Text(r.Detail)
+		return r.Detail
 	}
-	return Text(err.Error())
+	return err.Error()
 }

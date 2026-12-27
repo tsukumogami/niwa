@@ -17,15 +17,28 @@ import (
 	"github.com/tsukumogami/niwa/internal/callerplace"
 	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/removalpass"
+	"github.com/tsukumogami/niwa/internal/vault/infisical"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
 // prepareArg, as the first argument of the test program, has it make one call
 // instead of running tests: the process a test kills. The workspace's root and
-// the niwa for its hooks follow it.
-const prepareArg = "prepare-for-a-test"
+// the niwa for its hooks follow it, and then what of these it does without.
+const (
+	prepareArg = "prepare-for-a-test"
+	// noGuard: what a source says of a variable reaches the caller.
+	noGuard = "no-guard"
+	// noWait: NIWA_TEST_VAULT_TIMEOUT cuts the wait for a secret store.
+	noWait = "no-wait"
+)
 
-func prepareForATest(root, niwaPath string) int {
+func prepareForATest(root, niwaPath string, without ...string) int {
+	if slices.Contains(without, noGuard) {
+		defer niwa.GuardOff()()
+	}
+	if slices.Contains(without, noWait) {
+		infisical.AllowTestTimeout()
+	}
 	defer callerplace.StubAncestry(func() callerplace.AncestryVerdict { return callerplace.AncestryVerdict{} })()
 	inst, err := niwa.PrepareInstance(context.Background(), niwa.PrepareOptions{WorkspaceRoot: root, NiwaPath: niwaPath, Env: os.Environ()})
 	if inst != nil {

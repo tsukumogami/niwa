@@ -16,6 +16,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/mirror"
 	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/secret"
+	"github.com/tsukumogami/niwa/internal/vault/infisical"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -154,6 +155,9 @@ func Instance(ctx context.Context, opts Options) (res Result, failed error) {
 	keys := keyreport.New()
 	applier.Keys = keys
 	notices := fallbacknotice.New(nil)
+	if opts.Collect {
+		notices.ShowDomains(infisical.ShownDomain)
+	}
 	applier.Notices = notices
 	var mirrors []mirror.Result
 	applier.MirrorResults = &mirrors

@@ -43,8 +43,9 @@ import (
 // holds a PrepareOptions in an unexported field, and a package that reads
 // fields by reflection and looks for no such method.
 //
-// What the call returns doesn't show the task either, and no value from Env,
-// except a folder that is part of a path the message has to name.
+// What the call returns doesn't show the task either. Error messages and
+// warnings hold no value of an address or credential variable, and no other
+// value from Env except a folder in a path the message has to name.
 //
 // So what was encoded can't be decoded into the same request. From JSON it comes
 // back with no task and no variables, and no error says so. What was written as
@@ -144,17 +145,36 @@ var folderVariables = []string{"HOME", "XDG_CONFIG_HOME", "XDG_STATE_HOME", "CLA
 func PrepareInstance(ctx context.Context, opts PrepareOptions) (*PreparedInstance, error) {
 	// Before anything else, so that no child runs without it.
 	ctx = childoutput.Apart(ctx)
-	inst, err := prepareInstance(ctx, opts)
+	text := cleanFor(slices.Concat(os.Environ(), opts.Env))
+	created, err := create(ctx, opts)
 	if err != nil {
-		return nil, prepareError(ctx, err)
+		return nil, prepareError(ctx, text, err)
+	}
+	inst := &created.PreparedInstance
+	for _, w := range created.warnings {
+		inst.Warnings = append(inst.Warnings, text(w))
+	}
+	for _, f := range created.failures {
+		inst.StepFailures = append(inst.StepFailures, newStepError(text, f))
 	}
 	return inst, nil
 }
 
-func prepareInstance(ctx context.Context, opts PrepareOptions) (*PreparedInstance, error) {
+// create is prepareInstance. A test replaces it.
+var create = prepareInstance
+
+// uncleaned is an instance whose warnings and failed steps can still show a
+// variable's value. Its PreparedInstance has none of them.
+type uncleaned struct {
+	PreparedInstance
+	warnings []string
+	failures []*childoutput.Failure
+}
+
+func prepareInstance(ctx context.Context, opts PrepareOptions) (*uncleaned, error) {
 	var warnings []string
 	warn := func(format string, args ...any) {
-		warnings = append(warnings, enginebase.Text(fmt.Sprintf(format, args...)))
+		warnings = append(warnings, fmt.Sprintf(format, args...))
 	}
 	spec, ok := enginebase.DispatchLaunchSpec(agent.AgentClaude)
 	if !ok {
@@ -248,7 +268,7 @@ func prepareInstance(ctx context.Context, opts PrepareOptions) (*PreparedInstanc
 	if err != nil {
 		return nil, fmt.Errorf("creating the instance: %w", err)
 	}
-	inst := &PreparedInstance{Path: res.Path, Name: res.Name}
+	inst := &uncleaned{PreparedInstance: PreparedInstance{Path: res.Path, Name: res.Name}}
 	if err := inst.settle(req, gc, spec); err != nil {
 		return nil, inst.remove(root, keep, err)
 	}
@@ -264,10 +284,7 @@ func prepareInstance(ctx context.Context, opts PrepareOptions) (*PreparedInstanc
 			warn("%s", strings.TrimPrefix(text, "niwa: "))
 		}
 	}
-	inst.Warnings = warnings
-	for _, f := range res.StepFailures {
-		inst.StepFailures = append(inst.StepFailures, newStepError(f))
-	}
+	inst.warnings, inst.failures = warnings, res.StepFailures
 	return inst, nil
 }
 

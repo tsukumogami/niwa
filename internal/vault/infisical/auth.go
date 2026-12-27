@@ -12,6 +12,7 @@ import (
 
 	"github.com/tsukumogami/niwa/internal/envtext"
 	"github.com/tsukumogami/niwa/internal/secret"
+	"github.com/tsukumogami/niwa/internal/vault"
 )
 
 // defaultAPIURL is the Infisical cloud API endpoint used when the
@@ -131,6 +132,20 @@ func loginServer(apiURL string) string {
 		return "the server " + apiURLEnvOverride + " names"
 	}
 	return "the server api_url names"
+}
+
+// ShownDomain is what a message says for a store's API domain, as
+// vault.NormalizeIdentity gives it, when it may not hold a variable's value.
+// niwa's own default and a domain from the workspace's configuration are no
+// variable's.
+func ShownDomain(domain string) string {
+	of := func(address string) string {
+		return vault.NormalizeIdentity(vault.Identity{APIDomain: address}).APIDomain
+	}
+	if value := os.Getenv(apiURLEnvOverride); value != "" && domain == of(value) && domain != of(defaultAPIURL) {
+		return "the server " + apiURLEnvOverride + " names"
+	}
+	return domain
 }
 
 // authenticateHTTP performs the HTTP POST to the universal-auth login
