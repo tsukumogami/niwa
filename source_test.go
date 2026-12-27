@@ -134,10 +134,14 @@ var notRunByTheLibrary = func() map[string]string {
 		apply    = "niwa apply and niwa create, which the library doesn't call"
 		worktree = "niwa's worktree commands, which the library doesn't call"
 		hooks    = "niwa apply and the worktree hooks, which the library doesn't call"
+		restored = "written to when a refresh or a change to the session store puts a configuration back; only niwa's commands do either, and the library doesn't call them"
 		fallback = "the writer when a caller gives none, in code only apply and the worktree commands run"
 	)
 	return map[string]string{
-		"internal/config/swaprecover.go var: os.Stderr": "written to by config.Discover and the refresh when they put a configuration back; the library looks with config.DiscoverReadOnly",
+		"internal/config/discover.go Discover: os.Stderr":                        "written to when it puts a configuration back; the library looks with config.DiscoverReadOnly",
+		"internal/workspace/snapshot.go SwapSnapshotAtomic: os.Stderr":           restored,
+		"internal/workspace/snapshotwriter.go restoreInterruptedSwap: os.Stderr": restored,
+		"internal/workspace/session_map.go restoreSessionStore: os.Stderr":       restored,
 		// The library does call what may print here.
 		"internal/vault/infisical/bounds.go var: os.Stderr": "written to only after AllowTestTimeout, which only niwa's main calls",
 
