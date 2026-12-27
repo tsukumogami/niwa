@@ -432,7 +432,7 @@ type reviewNotRefreshedError struct{ err error }
 // and a path any character.
 func (e *reviewNotRefreshedError) Error() string {
 	cause := watch.SanitizeErrorLine(strings.NewReplacer("\r", " ", "\n", " ").Replace(e.err.Error()))
-	return fmt.Sprintf("%s. The review wasn't continued; a later pass tries again. If something in %s or %s can't be deleted, run `chmod -R u+rwX` on that one of the two folders first, not on a path from this message",
+	return fmt.Sprintf("%s. The review wasn't continued; a later pass tries again. If something in %s or %s can't be deleted, look at that one of the two folders first. If it's a link, delete only the link. Otherwise run `chmod -R u+rwX` on it, then delete it. Don't use a path from this message",
 		strings.TrimRight(cause, "."), watch.DefaultCloneRelDir, watch.DefaultContextRelDir)
 }
 

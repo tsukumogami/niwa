@@ -444,6 +444,7 @@ func TestRunWatchOnce_GoesOnPastAReviewItCantRefresh(t *testing.T) {
 		"a failed fetch":                        {want: "fetching PR head: fetch: git fetch "},
 		"a read-only folder in the clone":       {locked: watch.DefaultCloneRelDir, mode: 0o500, want: "fetching PR head: fetch: clearing checkout dir: "},
 		"a closed folder in the clone":          {locked: watch.DefaultCloneRelDir, mode: 0, want: "fetching PR head: fetch: clearing checkout dir: "},
+		"a read-only .git in the clone":         {locked: filepath.Join(watch.DefaultCloneRelDir, ".git"), mode: 0o500, want: "fetching PR head: fetch: clearing checkout dir: "},
 		"a read-only folder in the old context": {locked: watch.DefaultContextRelDir, mode: 0o500, want: "write PR context: removing the old pr-context: ", replaced: true},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -470,9 +471,13 @@ func TestRunWatchOnce_GoesOnPastAReviewItCantRefresh(t *testing.T) {
 					t.Fatal(err)
 				}
 				unlock = func() {
-					// The command the error names.
-					if out, err := exec.Command("chmod", "-R", "u+rwX", filepath.Join(p.inst, c.locked)).CombinedOutput(); err != nil {
+					// What the error says to do.
+					folder := filepath.Join(p.inst, strings.TrimSuffix(c.locked, "/.git"))
+					if out, err := exec.Command("chmod", "-R", "u+rwX", folder).CombinedOutput(); err != nil {
 						t.Errorf("chmod: %v\n%s", err, out)
+					}
+					if err := os.RemoveAll(folder); err != nil {
+						t.Error(err)
 					}
 				}
 				t.Cleanup(func() { _ = os.Chmod(dir, 0o755) })
@@ -538,7 +543,7 @@ func TestReviewNotRefreshedError_IsOneLine(t *testing.T) {
 	cause := fmt.Errorf("fetching PR head: unlinkat pr-clone/a\x1b[31mb\u202ec: %w\r\nfatal: second line.\n", os.ErrPermission)
 	err := notRefreshed(context.Background(), cause)
 	want := "fetching PR head: unlinkat pr-clone/a[31mbc: permission denied fatal: second line. The review wasn't continued; a later pass tries again. " +
-		"If something in pr-clone or pr-context can't be deleted, run `chmod -R u+rwX` on that one of the two folders first, not on a path from this message"
+		"If something in pr-clone or pr-context can't be deleted, look at that one of the two folders first. If it's a link, delete only the link. Otherwise run `chmod -R u+rwX` on it, then delete it. Don't use a path from this message"
 	if err.Error() != want {
 		t.Errorf("got  %q\nwant %q", err, want)
 	}
