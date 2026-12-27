@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"os"
 	"path/filepath"
 	"strings"
 
@@ -320,6 +321,11 @@ func resolveWorkspaceFlag(value string) (string, error) {
 	}
 
 	if state := sessionlist.ProbeWorkspaceRoot(root); state != clidoc.RowOK {
+		if path := sessionlist.WorkspaceConfigPath(root); state == clidoc.RowNotAWorkspace {
+			if _, err := os.Lstat(path); errors.Is(err, fs.ErrNotExist) {
+				return "", workspaceUnknown(value, "the workspace root %s is %s: its configuration %s is missing", root, state, path)
+			}
+		}
 		return "", workspaceUnknown(value, "the workspace root %s is %s", root, state)
 	}
 	return root, nil

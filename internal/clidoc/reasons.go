@@ -163,6 +163,15 @@ const (
 	ReasonNotConfirmed   = "not-confirmed"
 )
 
+// The reasons niwa cleanup gives in a workspace that has it confirm the
+// session it removes. It gives session-context, caller-unplaced, no-terminal
+// and not-confirmed too, for --confirm.
+const (
+	ReasonSessionUnrecorded  = "session-unrecorded"
+	ReasonSessionUnconfirmed = "session-unconfirmed"
+	ReasonSessionTwoIDs      = "session-two-ids"
+)
+
 // ReasonKeptEntryUnknown is the reason niwa kept clear gives for a name the
 // kept set holds no entry for.
 const ReasonKeptEntryUnknown = "kept-entry-unknown"
@@ -254,6 +263,11 @@ var reasons = []Reason{
 	{"unpushed-work", "The instance holds unpushed work or work the removal rule keeps it for; the refusal's losses lists it; for cleanup, its detail also names niwa cleanup --discard-unpushed <target> as what a session above the worker in its dispatch lineage, or a person from a terminal outside any agent session, runs to let the work go."},
 	{ReasonCheckFailed, "No item is held, but a check couldn't run, so the instance was kept; the refusal's removal_answer is could-not-check and its checks lists each check that couldn't run. Run the command again."},
 	{"cleanup-incomplete", "Something is mounted in the instance, or niwa couldn't tell or couldn't begin the removal, and nothing was removed; a removal step failed partway through; or a linked worktree moved aside for Claude Code's removal of the session, by this cleanup or an earlier one, couldn't be moved or put back, or its journal can't be trusted; the refusal's records says what happened to each record, its detail names any worktree not back at both its paths, and under --discard-unpushed, once the instance's removal has started, its losses names the work the scan found."},
+
+	// Cleanup, where the workspace sets confirm_session.
+	{ReasonSessionUnrecorded, "koto has no record of the session on this computer. niwa cleanup --confirm <target>, run by a person at a terminal, removes it anyway."},
+	{ReasonSessionUnconfirmed, "niwa couldn't confirm koto's record of the session, or Claude Code's record of it is gone, so niwa can't tell whether it has a second id. niwa cleanup --confirm <target>, run by a person at a terminal, removes it anyway."},
+	{ReasonSessionTwoIDs, "Claude Code's record of the session gives it two ids; the refusal's detail ends with both. niwa cleanup --confirm <target>, run by a person at a terminal, removes it anyway."},
 
 	// Retire.
 	{ReasonInsideInstance, "niwa retire was run from a reap's on-reap command, or with its working directory, or the working directory of a process it runs under, inside the instance it would remove. niwa kept clear was run from a dispatched session or a reap's on-reap command, or under a process whose working directory is inside an instance of the workspace, or niwa couldn't tell."},

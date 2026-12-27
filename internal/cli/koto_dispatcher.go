@@ -57,10 +57,19 @@ var lookKoto = func() (string, error) { return exec.LookPath(kotoBinary) }
 // own; a non-zero exit is reported through code. A variable so tests can
 // stand in for koto.
 var runKoto = func(ctx context.Context, bin, dir string, args ...string) (stdout []byte, code int, err error) {
+	return runKotoEnv(ctx, bin, dir, nil, args...)
+}
+
+// runKotoEnv is runKoto with env, KEY=value entries, set over niwa's own
+// environment.
+func runKotoEnv(ctx context.Context, bin, dir string, env []string, args ...string) (stdout []byte, code int, err error) {
 	ctx, cancel := context.WithTimeout(ctx, kotoCommandTimeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, bin, args...)
 	cmd.Dir = dir
+	if len(env) > 0 {
+		cmd.Env = append(os.Environ(), env...)
+	}
 	// A process koto left behind can hold the output open after koto has
 	// gone; don't wait for it.
 	cmd.WaitDelay = 500 * time.Millisecond

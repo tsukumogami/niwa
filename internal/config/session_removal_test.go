@@ -345,3 +345,41 @@ func TestSessionRemovalWaitKeep(t *testing.T) {
 		})
 	}
 }
+
+// confirm_session takes one word. Any other value is refused, the empty one
+// included, so a mistyped one never reads as off.
+func TestSessionRemovalConfirmSession(t *testing.T) {
+	for _, tc := range []struct {
+		name, body string
+		want       bool
+		refused    bool
+	}{
+		{name: "absent", body: ""},
+		{name: "absent beside another key", body: "[session.removal]\njob_scratch = \"unique\"\n"},
+		{name: "koto", body: "[session.removal]\nconfirm_session = \"koto\"\n", want: true},
+		{name: "empty", body: "[session.removal]\nconfirm_session = \"\"\n", refused: true},
+		{name: "unknown word", body: "[session.removal]\nconfirm_session = \"kotto\"\n", refused: true},
+		{name: "other case", body: "[session.removal]\nconfirm_session = \"Koto\"\n", refused: true},
+		{name: "space around it", body: "[session.removal]\nconfirm_session = \" koto\"\n", refused: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			res, err := Parse([]byte(removalTestHeader + tc.body))
+			if tc.refused {
+				var settings *RemovalSettingsError
+				if err == nil || !errors.As(err, &settings) || !strings.Contains(err.Error(), "session.removal.confirm_session") {
+					t.Fatalf("Parse error = %v, want a refusal that names session.removal.confirm_session", err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("Parse: %v", err)
+			}
+			if got := res.Config.Session.Removal.ConfirmsSession(); got != tc.want {
+				t.Errorf("ConfirmsSession() = %v, want %v", got, tc.want)
+			}
+			if len(res.Warnings) != 0 {
+				t.Errorf("warnings = %v, want none", res.Warnings)
+			}
+		})
+	}
+}
