@@ -442,7 +442,7 @@ var sharedParts = map[string]parts{
 	},
 	"internal/enginebase": {
 		names: `
-			ChildEnviron DispatchLaunchSpec GroupRegistryRoots HomeDir LoadRegistry LookupChildEnv Message Reason Text
+			ChildEnviron Detail DispatchLaunchSpec GroupRegistryRoots HomeDir LoadRegistry LookupChildEnv Message Reason Text
 			ValidInstanceName ValidSessionID Version .RefusalRoot Refusal.Error Refusal.RefusalReason`,
 		was: map[string]string{
 			"HomeDir": "userHomeDir",

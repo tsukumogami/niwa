@@ -70,8 +70,8 @@ var guarded = []struct {
 const shortest = 6
 
 // ours is what stays although it's six characters or more: the addresses niwa
-// has built in, which say nothing about the person, and words of niwa's own
-// messages that a value can be.
+// has built in and the name each machine has for itself, which say nothing about
+// the person, and words of niwa's own messages and switches a value can be.
 var ours = []string{
 	"github.com", "api.github.com", "app.infisical.com", "app.infisical.com/api", "localhost",
 	"github", "infisical",
