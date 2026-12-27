@@ -1427,6 +1427,18 @@ func TestEnvMaterializerSortedKeys(t *testing.T) {
 	}
 }
 
+// Every name [files] writes in a repository matches niwa's ignore pattern,
+// whatever name the entry gives.
+func TestFilesNamesMatchTheIgnorePattern(t *testing.T) {
+	for _, name := range []string{"app.json", "app", ".env", ".env.local", "a.localhost", "local", "my.locale.txt", "x.LOCAL", "a.b.c", "with space.txt", "end."} {
+		for _, got := range []string{injectLocalInfix(name), localRename(name)} {
+			if ok, err := filepath.Match("*.local*", got); err != nil || !ok {
+				t.Errorf("%q becomes %q, which *.local* doesn't match", name, got)
+			}
+		}
+	}
+}
+
 // --- localRename tests ---
 
 func TestLocalRename(t *testing.T) {

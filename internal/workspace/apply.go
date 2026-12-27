@@ -767,7 +767,7 @@ func (a *Applier) CreateWith(ctx context.Context, cfg *config.WorkspaceConfig, c
 	// generated-configuration names that cannot carry the infix
 	// because they have to sit where their agent reads them; running
 	// create twice on the same instance is a no-op after the first run.
-	if err := EnsureInstanceGitignore(instanceRoot, agentplan.InstanceExcludePatterns()...); err != nil {
+	if err := EnsureInstanceGitignore(instanceRoot, instanceExcludePatterns()...); err != nil {
 		return CreateOutcome{}, folder.discard(fmt.Errorf("preparing instance .gitignore: %w", err))
 	}
 	if err := createStepHook(createStepGitignore); err != nil {
@@ -1007,7 +1007,7 @@ func (a *Applier) Apply(ctx context.Context, cfg *config.WorkspaceConfig, config
 	// this during initial scaffolding, but an instance created before a given
 	// pattern landed won't carry it; running it here closes the upgrade-path
 	// gap. The helper is idempotent, so no-op on subsequent applies.
-	if err := EnsureInstanceGitignore(instanceRoot, agentplan.InstanceExcludePatterns()...); err != nil {
+	if err := EnsureInstanceGitignore(instanceRoot, instanceExcludePatterns()...); err != nil {
 		return fmt.Errorf("preparing instance .gitignore: %w", err)
 	}
 
@@ -2289,6 +2289,15 @@ func (a *Applier) runPipeline(ctx context.Context, cfg *config.WorkspaceConfig, 
 		}
 	}
 
+	// The entries every repository needs come before anything is written into
+	// one, so a run that fails further on leaves the repositories it never
+	// reached covered too. A failure isn't this step's to report: whatever
+	// writes a value makes its own entry first and stops, and the call after
+	// the materializers warns.
+	for _, cr := range repoSteps {
+		_ = gitexclude.EnsureRepoExclude(filepath.Join(instanceRoot, cr.Group, cr.Repo.Name))
+	}
+
 	// Every clone is done; what follows installs content.
 	if opts.progress != nil {
 		opts.progress.StepFinished(StepClone, true)
@@ -2763,14 +2772,15 @@ func (a *Applier) runPipeline(ctx context.Context, cfg *config.WorkspaceConfig, 
 		// independent of its committed .gitignore. Custom secret-output target
 		// names (not matched by the base *.local* pattern) are passed so they
 		// are covered too, along with the patterns plan entries written into
-		// this repo declared. Fail closed: a repo we cannot keep clean surfaces
-		// the error rather than leaking niwa-authored files.
+		// this repo declared. What can hold a value was covered before it was
+		// written, so a failure here leaves only niwa's other files showing,
+		// and is a warning.
 		excludeExtras := make([]string, 0, len(envOutputs))
 		excludeExtras = append(excludeExtras, envOutputs...)
 		excludeExtras = append(excludeExtras, plans.excludesUnder(repoDir)...)
 		excludeExtras = append(excludeExtras, contentExcludes[repoDir]...)
 		if err := gitexclude.EnsureRepoExclude(repoDir, excludeExtras...); err != nil {
-			return nil, fmt.Errorf("recording git exclude coverage for repo %s: %w", cr.Repo.Name, err)
+			allWarnings = append(allWarnings, uncoveredWarning(cr.Repo.Name, err))
 		}
 	}
 
