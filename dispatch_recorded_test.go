@@ -14,10 +14,12 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"testing"
 
@@ -99,6 +101,38 @@ func recordedKinds() []recordedKind {
 	return kinds
 }
 
+// leftOutOnMacOS is what a run on macOS leaves out: these cases, in these
+// kinds. Linux runs every case. The two systems compare with the same files,
+// and what differs between them is how a caller's ancestors are read, a temp
+// folder behind a link and the file system, so macOS keeps both kinds a
+// dispatched session dispatches in, and in the others the cases with another
+// instance, a launch environment, a removed instance and a long task. A kind or
+// a case added later runs on macOS until it is named here.
+var leftOutOnMacOS = struct{ kinds, cases []string }{
+	kinds: []string{
+		"skips-plain", "skips-machine", "skips-profile", "skips-environment",
+		"asks-plain", "asks-machine", "asks-profile", "asks-environment",
+	},
+	cases: []string{
+		"model", "model-category", "permission-mode-plan", "permission-mode-bypass", "name", "agent", "profile",
+		"no-profile", "purpose", "skill", "brief", "first-read", "interactive", "accept-session-messages",
+		"accept-session-messages-off", "keep-alive", "keep-alive-off", "dispatch-role", "label", "level", "grant",
+		"grant-reason", "role", "pass-on", "no-dispatch", "mcp-server", "no-mcp-server", "harness", "skip-admission",
+		"json", "resume with a prompt", "resume under a narrower mode", "dispatch attached",
+	},
+}
+
+// everyRecordedCase is the variable that, set to anything, has a run on macOS
+// leave nothing out.
+const everyRecordedCase = "NIWA_TEST_EVERY_RECORDED_CASE"
+
+// leftOut reports whether this run leaves out the case name of kind. A run that
+// records leaves out none, since it writes whole files.
+func leftOut(kind, name string) bool {
+	return runtime.GOOS == "darwin" && !*record && os.Getenv(everyRecordedCase) == "" &&
+		slices.Contains(leftOutOnMacOS.kinds, kind) && slices.Contains(leftOutOnMacOS.cases, name)
+}
+
 // TestDispatchRecorded runs niwa dispatch and then niwa resume against a
 // stand-in for the agent, and compares what each handed over and wrote with
 // testdata/dispatch, recorded before the code behind them moved out of the
@@ -107,10 +141,24 @@ func recordedKinds() []recordedKind {
 //
 // A change to what niwa launches is recorded again with -record, and shows in
 // the diff.
+//
+// On macOS it runs part of the cases (leftOutOnMacOS). To run them all there:
+//
+//	NIWA_TEST_EVERY_RECORDED_CASE=1 go test -v -run TestDispatchRecorded .
 func TestDispatchRecorded(t *testing.T) {
 	syscall.Umask(0o022)
 	niwa, agent := buildNiwa(t), buildTool(t, "./test/standin/agent")
-	for _, kind := range recordedKinds() {
+	kinds := recordedKinds()
+	for _, name := range leftOutOnMacOS.kinds {
+		if !slices.ContainsFunc(kinds, func(k recordedKind) bool { return k.name == name }) {
+			t.Errorf("leftOutOnMacOS names the kind %q, which doesn't exist", name)
+		}
+	}
+	var ran, left atomic.Int64
+	t.Cleanup(func() {
+		t.Logf("%s: %d recorded cases ran and %d were left out", runtime.GOOS, ran.Load(), left.Load())
+	})
+	for _, kind := range kinds {
 		t.Run(kind.name, func(t *testing.T) {
 			t.Parallel()
 			path := filepath.Join("testdata", "dispatch", kind.name+".txt")
@@ -144,12 +192,23 @@ func TestDispatchRecorded(t *testing.T) {
 			resumed := base.resume(t)
 			check(t, "resume", resumed)
 
+			var names []string
 			t.Run("cases", func(t *testing.T) {
-				for _, f := range recordedFlags {
-					order = append(order, "dispatch "+f.name, "resume "+f.name)
-					t.Run(f.name, func(t *testing.T) {
+				run := func(name string, sections []string, test func(*testing.T, *launchFixture)) {
+					names = append(names, name)
+					order = append(order, sections...)
+					if leftOut(kind.name, name) {
+						left.Add(1)
+						return
+					}
+					t.Run(name, func(t *testing.T) {
 						t.Parallel()
-						w := newLaunchFixture(t, niwa, agent, kind)
+						ran.Add(1)
+						test(t, newLaunchFixture(t, niwa, agent, kind))
+					})
+				}
+				for _, f := range recordedFlags {
+					run(f.name, []string{"dispatch " + f.name, "resume " + f.name}, func(t *testing.T, w *launchFixture) {
 						check(t, "dispatch "+f.name, change(dispatched, w.dispatch(t, f.args...)))
 						check(t, "resume "+f.name, change(resumed, w.resume(t)))
 					})
@@ -158,42 +217,40 @@ func TestDispatchRecorded(t *testing.T) {
 					name string
 					run  func(*testing.T, *launchFixture) []string
 				}{
-					{"with a prompt", func(t *testing.T, w *launchFixture) []string {
+					{"resume with a prompt", func(t *testing.T, w *launchFixture) []string {
 						return w.resume(t, "carry on\nwith \"this\"")
 					}},
-					{"of a removed instance", func(t *testing.T, w *launchFixture) []string {
+					{"resume of a removed instance", func(t *testing.T, w *launchFixture) []string {
 						must(t, os.RemoveAll(filepath.Join(w.root, w.instance)))
 						return w.resume(t)
 					}},
-					{"under a narrower mode", func(t *testing.T, w *launchFixture) []string {
+					{"resume under a narrower mode", func(t *testing.T, w *launchFixture) []string {
 						w.writeMachine(t, "dispatch_permission_mode = \"plan\"\n")
 						return w.resume(t)
 					}},
 				} {
-					order = append(order, "resume "+c.name)
-					t.Run("resume "+c.name, func(t *testing.T) {
-						t.Parallel()
-						w := newLaunchFixture(t, niwa, agent, kind)
+					run(c.name, []string{c.name}, func(t *testing.T, w *launchFixture) {
 						w.dispatch(t)
-						check(t, "resume "+c.name, change(resumed, c.run(t, w)))
+						check(t, c.name, change(resumed, c.run(t, w)))
 					})
 				}
-				order = append(order, "dispatch with a long task", "dispatch attached")
-				t.Run("dispatch with a long task", func(t *testing.T) {
-					t.Parallel()
-					w := newLaunchFixture(t, niwa, agent, kind)
+				const long, attached = "dispatch with a long task", "dispatch attached"
+				run(long, []string{long}, func(t *testing.T, w *launchFixture) {
 					w.task = longTask(t)
 					lines := w.dispatch(t)
 					checkLongTaskFiled(t, dispatched, lines, w.task)
-					check(t, "dispatch with a long task", change(dispatched, lines))
+					check(t, long, change(dispatched, lines))
 				})
-				t.Run("dispatch attached", func(t *testing.T) {
-					t.Parallel()
-					w := newLaunchFixture(t, niwa, agent, kind)
+				run(attached, []string{attached}, func(t *testing.T, w *launchFixture) {
 					w.attached = true
-					check(t, "dispatch attached", change(dispatched, w.dispatch(t)))
+					check(t, attached, change(dispatched, w.dispatch(t)))
 				})
 			})
+			for _, name := range leftOutOnMacOS.cases {
+				if !slices.Contains(names, name) {
+					t.Errorf("leftOutOnMacOS names the case %q, which doesn't exist", name)
+				}
+			}
 			if *record && !t.Failed() {
 				writeSections(t, path, order, got)
 			}
