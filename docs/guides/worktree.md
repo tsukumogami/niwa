@@ -62,6 +62,28 @@ already-materialized env when writing `settings.local.json`, rather than
 re-resolving it. So a worktree's promoted Claude env matches the clone's without
 the worktree path ever touching a secret source.
 
+### When your personal config can't be used
+
+Which env files a worktree gets can depend on `env_output` in your personal
+config, the `niwa.toml` that `niwa config set global` brings in (see
+[the `env_output` setting](workspace-config-sources.md#the-env_output-setting)).
+If that file is there but can't be read or parsed, niwa still sets the worktree
+up, without the file's `env_output`, and prints one warning on standard error:
+
+```
+niwa: warning: /home/you/.config/niwa/global/niwa.toml: the personal config could not be parsed (line 4); its env_output, if it has one, wasn't used for this worktree
+```
+
+The warning gives the file and the kind of problem. It never quotes the file,
+which can hold secrets. A worktree made by an agent's `WorktreeCreate` hook gets
+the same warning, and the hook's standard output is still only the worktree's
+path. If neither `HOME` nor `XDG_CONFIG_HOME` is set, niwa can't tell where the
+file would be, and the warning says that instead. With no personal config
+registered, or no `niwa.toml` in it, nothing is printed.
+
+`niwa apply` stops on the same file. Correct it at its source, then refresh the
+worktree as below.
+
 ### Refreshing a worktree's environment
 
 `niwa apply` in the instance is the refresh (at the workspace root, use

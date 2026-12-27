@@ -673,6 +673,11 @@ unset level inherits the broader one. When nothing is set anywhere, the
 default is a single `.local.env` dotenv target — so a repo that declares
 no `env_output` keeps today's behavior byte-for-byte.
 
+When the personal override's `niwa.toml` is there but can't be read or parsed,
+`niwa apply` stops. Setting up a worktree doesn't: it skips the user level and
+prints a warning. See
+[When your personal config can't be used](worktree.md#when-your-personal-config-cant-be-used).
+
 ### Git invisibility
 
 Whatever name you choose — including git-tracked-by-default names like
