@@ -11,7 +11,9 @@ import (
 )
 
 // bookkeepingLines are made-up lines of each kind Claude Code writes beside
-// the turns, in the shapes of its version 2.1.358, by name.
+// the turns, by name. They have the fields its version 2.1.358 writes, except
+// those named "odd": no version is known to write these, but the kinds aren't
+// niwa's and can change.
 func bookkeepingLines() map[string]string {
 	const at = "2026-12-20T10:00:05Z"
 	line := func(kind string, fields map[string]any) string {
@@ -42,10 +44,12 @@ func bookkeepingLines() map[string]string {
 			"compactMetadata": map[string]any{"trigger": "auto"}, "isSidechain": false, "timestamp": at, "version": "2.1.358"}),
 		"call-started": line("call-started", map[string]any{"toolUseId": "t1", "name": "Bash", "input": map[string]any{"command": "invented"},
 			"lastRowUuid": "u2", "promptUuid": "u1", "timestamp": at}),
-		"api-request-blob with one message": line("api-request-blob", map[string]any{"hash": "h1", "message": asked}),
-		"api-request-blob with a list":      line("api-request-blob", map[string]any{"hash": "h1", "message": []any{asked}}),
-		"api-request-blob with a string":    line("api-request-blob", map[string]any{"hash": "h1", "message": cl(asked)}),
-		"api-request-blob with other parts": line("api-request-blob", map[string]any{"hash": "h1", "message": map[string]any{"id": 7, "model": nil, "content": map[string]any{"a": 1}}}),
+		"api-request-blob with a list of content": line("api-request-blob", map[string]any{"hash": "h1", "message": map[string]any{"role": "assistant", "content": asked["content"]}}),
+		"api-request-blob with text as content":   line("api-request-blob", map[string]any{"hash": "h1", "message": map[string]any{"role": "user", "content": "invented"}}),
+		"odd api-request-blob, a whole reply":     line("api-request-blob", map[string]any{"hash": "h1", "message": asked}),
+		"odd api-request-blob, a list":            line("api-request-blob", map[string]any{"hash": "h1", "message": []any{asked}}),
+		"odd api-request-blob, a string":          line("api-request-blob", map[string]any{"hash": "h1", "message": cl(asked)}),
+		"odd api-request-blob, other parts":       line("api-request-blob", map[string]any{"hash": "h1", "message": map[string]any{"id": 7, "model": nil, "content": map[string]any{"a": 1}}}),
 		"a large api-request-blob": line("api-request-blob", map[string]any{"hash": "h1",
 			"message": map[string]any{"role": "user", "content": strings.Repeat("x", 3*TailBytes)}}),
 		"api-request": line("api-request", map[string]any{"account": "invented", "base": "h0", "cacheControl": map[string]any{}, "echoWireToolInputs": false,
@@ -68,7 +72,7 @@ func bookkeepingLines() map[string]string {
 		"file-history-delta":  cl(map[string]any{"type": "file-history-delta", "messageId": "m1", "timestamp": at}),
 		"file-history-snapshot": cl(map[string]any{"type": "file-history-snapshot", "messageId": "m1", "timestamp": at,
 			"snapshot": map[string]any{}, "isSnapshotUpdate": false}),
-		"a kind of a later version": line("invented-kind", map[string]any{"message": 7, "isMeta": "invented", "isSidechain": 7}),
+		"odd kind niwa doesn't know": line("invented-kind", map[string]any{"message": 7, "isMeta": "invented", "isSidechain": 7}),
 	}
 }
 
