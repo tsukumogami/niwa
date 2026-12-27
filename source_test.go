@@ -420,10 +420,22 @@ var sharedParts = map[string]parts{
 			"workerWritableAreas":         "dispatchWorkerWritableAreas",
 		},
 	},
+	"internal/launchreg": {
+		names: `
+			CreateLineageEntry LineageEntry NewCallerKey NewDispatchID RemovePending WriteAuthorityRecord
+			WriteLaunchRecord WritePending WriteSessionMapping`,
+		was: map[string]string{
+			"CreateLineageEntry":   "createLineageEntryFunc",
+			"RemovePending":        "removeDispatchMarker",
+			"WriteAuthorityRecord": "writeAuthorityRecordFunc",
+			"WriteLaunchRecord":    "writeLaunchRecordFunc",
+			"WritePending":         "writeDispatchMarker",
+		},
+	},
 	"internal/provision": {
 		names: `
 			BusyError ConfigureDeveloperHome ConfigurePluginInstall GitHubToken Instance InstancePrefix
-			IsDeclaredSourceConflict LookClaude NameSuffix NewToken PrewarmDeclaredPlugins PrewarmDeclaredPluginsWith
+			IsDeclaredSourceConflict LookClaude NameSuffix NewToken PrewarmDeclaredPluginsWith
 			RandReader ReadInstanceSettings RegisteredMarketplaces RunClaudePluginCmd SessionName Slug TakeLock
 			newApplier`,
 		was: map[string]string{

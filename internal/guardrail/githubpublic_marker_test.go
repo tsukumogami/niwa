@@ -2,6 +2,7 @@ package guardrail
 
 import (
 	"bytes"
+	"context"
 	"os"
 	"path/filepath"
 	"strings"
@@ -192,7 +193,7 @@ func TestCheckStopsForAnUnusableMarker(t *testing.T) {
 		cfg := newCfgWithPlaintextSecret("API_KEY", configValue)
 		for _, takesAllowFlag := range []bool{true, false} {
 			var stderr bytes.Buffer
-			err := CheckGitHubPublicRemoteSecrets(dir, cfg, false, &stderr, takesAllowFlag)
+			err := CheckGitHubPublicRemoteSecrets(context.Background(), dir, cfg, false, &stderr, takesAllowFlag)
 			if err == nil {
 				t.Fatalf("the check went on; stderr: %s", stderr.String())
 			}
@@ -221,7 +222,7 @@ func TestCheckStopsForAnUnusableMarker(t *testing.T) {
 func TestCheckAllowsPlaintextWithAnUnusableMarker(t *testing.T) {
 	eachUnusableMarker(t, func(t *testing.T, dir, reason, _ string) {
 		var stderr bytes.Buffer
-		if err := CheckGitHubPublicRemoteSecrets(dir, newCfgWithPlaintextSecret("API_KEY", configValue), true, &stderr, true); err != nil {
+		if err := CheckGitHubPublicRemoteSecrets(context.Background(), dir, newCfgWithPlaintextSecret("API_KEY", configValue), true, &stderr, true); err != nil {
 			t.Fatalf("the flag didn't let the run go on: %v", err)
 		}
 		got := stderr.String()
@@ -246,7 +247,7 @@ func TestCheckGoesOnWithoutPlaintextWhateverTheMarker(t *testing.T) {
 			want = "warning: no git remotes detected; public-repo guardrail skipped\n"
 		}
 		var stderr bytes.Buffer
-		if err := CheckGitHubPublicRemoteSecrets(dir, newCfgWithResolvedSecret("API_KEY", configValue), false, &stderr, true); err != nil {
+		if err := CheckGitHubPublicRemoteSecrets(context.Background(), dir, newCfgWithResolvedSecret("API_KEY", configValue), false, &stderr, true); err != nil {
 			t.Fatalf("a config without plaintext values stopped: %v", err)
 		}
 		if got := stderr.String(); got != want {
@@ -279,7 +280,7 @@ func TestCheckWithAUsableOrMissingMarker(t *testing.T) {
 			dir := t.TempDir()
 			tc.put(t, filepath.Join(dir, ".niwa-snapshot.toml"))
 			var stderr bytes.Buffer
-			err := CheckGitHubPublicRemoteSecrets(dir, newCfgWithPlaintextSecret("API_KEY", configValue), false, &stderr, true)
+			err := CheckGitHubPublicRemoteSecrets(context.Background(), dir, newCfgWithPlaintextSecret("API_KEY", configValue), false, &stderr, true)
 			if (err != nil) != tc.stops {
 				t.Fatalf("err = %v, want a stop: %v", err, tc.stops)
 			}

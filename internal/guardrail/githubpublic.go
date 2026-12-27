@@ -6,6 +6,7 @@
 package guardrail
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -17,6 +18,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/tsukumogami/niwa/internal/childoutput"
 	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/tomlread"
 )
@@ -339,6 +341,7 @@ func offendingKeys(cfg *config.WorkspaceConfig) []string {
 // No secret values are ever emitted by this function (PRD R22). Error
 // and warning text includes remote URLs and env-var KEY names only.
 func CheckGitHubPublicRemoteSecrets(
+	ctx context.Context,
 	configDir string,
 	cfg *config.WorkspaceConfig,
 	allowPlaintextSecrets bool,
@@ -363,6 +366,10 @@ func CheckGitHubPublicRemoteSecrets(
 	keys := offendingKeys(cfg)
 	if len(keys) == 0 {
 		return nil
+	}
+
+	for i, remote := range remotes {
+		_, remotes[i] = childoutput.HideURL(ctx, remote)
 	}
 
 	if allowPlaintextSecrets {

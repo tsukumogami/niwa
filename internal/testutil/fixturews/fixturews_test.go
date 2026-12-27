@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tsukumogami/niwa/internal/callerplace"
 	"github.com/tsukumogami/niwa/internal/filelock"
 	"github.com/tsukumogami/niwa/internal/hostdir"
 )
@@ -91,5 +92,27 @@ func TestUseKeepsCIAlone(t *testing.T) {
 				t.Errorf("after Use the environment is %q, want %q", got, want)
 			}
 		})
+	}
+}
+
+// The home for session records is the test's own, or none.
+func TestRecordsHomeIsNeverTheAccounts(t *testing.T) {
+	account, err := callerplace.AccountHome()
+	must(t, err)
+	for _, home := range []string{"", account, account + "/"} {
+		t.Run(home, func(t *testing.T) {
+			t.Setenv("HOME", home)
+			defer func() {
+				if recover() == nil {
+					t.Error("the test got a home that isn't its own")
+				}
+			}()
+			RecordsHome()
+		})
+	}
+	own := t.TempDir()
+	t.Setenv("HOME", own)
+	if got := RecordsHome(); got != own {
+		t.Errorf("RecordsHome() = %q, want %q", got, own)
 	}
 }

@@ -219,7 +219,7 @@ func runReset(cmd *cobra.Command, args []string) error {
 	// with the instance already gone, so the same check runs here first, and
 	// --force doesn't reach it. The create prints the check's warnings; here
 	// they are dropped.
-	if err := guardrail.CheckGitHubPublicRemoteSecrets(configDir, cfg, false, io.Discard, false); err != nil {
+	if err := guardrail.CheckGitHubPublicRemoteSecrets(ctx, configDir, cfg, false, io.Discard, false); err != nil {
 		return err
 	}
 

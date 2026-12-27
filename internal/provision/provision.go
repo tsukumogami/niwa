@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/tsukumogami/niwa/internal/childoutput"
 	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/fallbacknotice"
 	"github.com/tsukumogami/niwa/internal/github"
@@ -14,6 +15,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/keyreport"
 	"github.com/tsukumogami/niwa/internal/mirror"
 	"github.com/tsukumogami/niwa/internal/removalpass"
+	"github.com/tsukumogami/niwa/internal/secret"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -44,6 +46,12 @@ type Options struct {
 	// Output takes the applier's progress and warnings, and the notice that an
 	// interrupted refresh's copy of the workspace's configuration was put back.
 	Output io.Writer
+	// Collect keeps the run's warnings in the result instead: nothing is
+	// written anywhere, Output is not used, and what a failed child process
+	// printed is in no message, only in its failure.
+	Collect bool
+	// Create changes what the create does (workspace.CreateOptions).
+	Create workspace.CreateOptions
 }
 
 // Result carries the outcome of an instance provision. On success it
@@ -79,17 +87,23 @@ type Result struct {
 	// about each, and the healthy ones whose mirror log couldn't be written;
 	// a healthy mirror with a working log isn't listed (see
 	// Applier.MirrorResults). Like Keys they come back on success and on a
-	// Create failure. The run has already warned about each on
-	// Options.Output; the hook also puts their notices into the injected context, the only place
-	// a session sees them.
+	// Create failure. The run has already warned about each on Options.Output,
+	// or with Options.Collect in Warnings; the hook also puts their notices
+	// into the injected context, the only place a session sees them.
 	Mirrors []mirror.Result
 
 	// BorrowNotices are the warning lines for the new clones that were to
 	// borrow from their host mirror and were made in full instead (see
 	// Applier.BorrowNotices). Like Mirrors they come back on success and on a
-	// Create failure, have already been written to Options.Output, and the hook puts
-	// them into the injected context after the mirror notices.
+	// Create failure, have already been written to Options.Output, or with
+	// Options.Collect to Warnings, and the hook puts them into the injected
+	// context after the mirror notices.
 	BorrowNotices []string
+
+	// Warnings and StepFailures are what a run with Collect kept. They come
+	// back on success and on a failure.
+	Warnings     []string
+	StepFailures []*childoutput.Failure
 }
 
 // Instance creates an instance for a session, with no person attached: the
@@ -97,7 +111,19 @@ type Result struct {
 // Options.TakeLock it holds the instance's lock while it creates, and returns
 // with the lock released, whether it failed or not. Without, the lock stays
 // with the caller.
-func Instance(ctx context.Context, opts Options) (Result, error) {
+func Instance(ctx context.Context, opts Options) (res Result, failed error) {
+	reporter := workspace.NewReporter(opts.Output)
+	if opts.Collect {
+		// The GitHub token is registered with this redactor before the create
+		// starts, and the create uses the redactor it finds.
+		ctx = secret.WithRedactor(childoutput.Apart(ctx), secret.NewRedactor())
+		reporter = workspace.NewCollectingReporter()
+		opts.Output = reporter.Writer()
+		defer func() {
+			kept := reporter.Collected()
+			res.Warnings, res.StepFailures = kept.Warnings, kept.Failures
+		}()
+	}
 	configPath, configDir, err := config.DiscoverTo(opts.Output, opts.Dir)
 	if err != nil {
 		return Result{}, fmt.Errorf("discovering workspace config from %q: %w", opts.Dir, err)
@@ -108,12 +134,23 @@ func Instance(ctx context.Context, opts Options) (Result, error) {
 		return Result{}, err
 	}
 
-	gh, err := githubclient.New(GitHubToken)
+	token := GitHubToken
+	if opts.Collect {
+		token = func() string {
+			t := GitHubToken()
+			childoutput.Hide(ctx, t)
+			return t
+		}
+	}
+	gh, err := githubclient.New(token)
 	if err != nil {
 		return Result{}, err
 	}
 
-	applier := newApplier(gh, opts.Output)
+	applier := newApplier(gh, reporter)
+	if opts.Collect {
+		applier.Stderr = opts.Output
+	}
 	ConfigureDeveloperHome(applier)
 	applier.ReviewInstance = opts.Review
 	// Collected rather than rendered: this path has no terminal. The caller
@@ -204,7 +241,7 @@ func Instance(ctx context.Context, opts Options) (Result, error) {
 			}
 		}
 	}
-	instancePath, err := applier.Create(ctx, cfg, configDir, opts.WorkspaceRoot, name)
+	created, err := applier.CreateWith(ctx, cfg, configDir, opts.WorkspaceRoot, name, opts.Create)
 	if err != nil {
 		// The keys collected before the failure travel with it. A strict
 		// refusal is the one failure whose explanation is the report, and the
@@ -212,7 +249,7 @@ func Instance(ctx context.Context, opts Options) (Result, error) {
 		return Result{Keys: keys.Report(), Notices: notices, Mirrors: mirrors, BorrowNotices: borrowNotices}, err
 	}
 
-	return Result{Name: name, Path: instancePath, Keys: keys.Report(), Notices: notices, Mirrors: mirrors, BorrowNotices: borrowNotices}, nil
+	return Result{Name: name, Path: created.InstanceRoot, Keys: keys.Report(), Notices: notices, Mirrors: mirrors, BorrowNotices: borrowNotices}, nil
 }
 
 // newApplier builds the Applier for provisioning an instance with no person
@@ -221,8 +258,8 @@ func Instance(ctx context.Context, opts Options) (Result, error) {
 // regardless of what the descriptors look like. A hook's stdin is a protocol
 // stream, and a dispatched worker may inherit a terminal it must not block on,
 // so a setup script there must never be invited to prompt.
-func newApplier(gh github.Client, out io.Writer) *workspace.Applier {
+func newApplier(gh github.Client, reporter *workspace.Reporter) *workspace.Applier {
 	applier := workspace.NewApplier(gh)
-	applier.Reporter = workspace.NewReporter(out)
+	applier.Reporter = reporter
 	return applier
 }

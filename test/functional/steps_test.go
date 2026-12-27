@@ -164,6 +164,7 @@ func (s *testState) buildEnv() []string {
 		// says when a caller had none. A scenario about that caller
 		// runs through iRunWithNoControllingTerminal, which drops this.
 		callerTerminalVar+"=1",
+		callerRecordsHomeVar+"="+s.homeDir,
 	)
 	if overridePath {
 		inherited := os.Getenv("PATH")

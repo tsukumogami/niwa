@@ -363,7 +363,7 @@ func runClaimedMake(parent context.Context, cmd *cobra.Command, sink progressSin
 	provision.ConfigureDeveloperHome(applier)
 	defer wireKeyReport(applier, cmd.ErrOrStderr())()
 	provision.ConfigurePluginInstall(applier, false)
-	applier.PrewarmDeclaredPlugins = func(instanceRoot string, r *workspace.Reporter, skipInstall bool) {
+	applier.PrewarmDeclaredPlugins = func(_ context.Context, instanceRoot string, r *workspace.Reporter, skipInstall bool) {
 		provision.PrewarmDeclaredPluginsWith(ctx, instanceRoot, r, skipInstall)
 	}
 	applier.CloneWorkers = globalCfg.CloneWorkers()
