@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/tsukumogami/niwa/internal/attribution"
+	"github.com/tsukumogami/niwa/internal/callerplace"
 	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/instancelock"
 	"github.com/tsukumogami/niwa/internal/removal"
@@ -449,6 +450,28 @@ func TestCleanupConfirm_WhoIsRefused(t *testing.T) {
 				assertUse(t, verbCleanup, f.inst, nil)
 			})
 		}
+	}
+	// With a sign of an agent the caller isn't the person, so it hears that and
+	// not that a terminal is missing.
+	for _, flags := range [][]string{{"--confirm"}, {"--confirm", "--discard-unpushed"}} {
+		t.Run("no terminal, Codex's thread variable, "+strings.Join(flags, " "), func(t *testing.T) {
+			f := setup(t)
+			tty := withTerminal("abcd2345\n")
+			c := unplacedCaller{
+				place: attribution.Attribution{Kind: attribution.Unknown, Evidence: callerplace.EvidenceNoTerminal},
+				env:   map[string]string{callerplace.CodexThreadEnv: "t"},
+				above: noAgentAbove,
+			}
+			c.become(t, &cleanupPlace)
+			detail := f.refused(t, clidoc.ReasonCallerUnplaced, flags...)
+			if want := "(" + callerplace.EvidenceCodexThread + ")"; !strings.Contains(detail, want) {
+				t.Errorf("detail lacks %q: %s", want, detail)
+			}
+			if tty.shown.Len() != 0 {
+				t.Errorf("it prompted: %q", tty.shown.String())
+			}
+			assertUse(t, verbCleanup, f.inst, nil)
+		})
 	}
 	// At a terminal, a process above that couldn't be read leaves the caller
 	// the person for a plain cleanup, and it still can't confirm.
