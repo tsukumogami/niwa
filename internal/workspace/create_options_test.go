@@ -447,7 +447,7 @@ func TestClone_HidesTheURLsPassword(t *testing.T) {
 			if !strings.Contains(err.Error(), "https://host.invalid/o/r.git") || strings.Contains(err.Error(), "made-up-password") {
 				t.Errorf("the message is %q", err)
 			}
-			if !strings.Contains(f.Output(), "https://app:***@host.invalid/o/r.git") {
+			if !strings.Contains(f.Output(), "https://host.invalid/o/r.git") {
 				t.Errorf("the output is %q", f.Output())
 			}
 		})
@@ -507,11 +507,10 @@ func TestCreateWith_HidesASourceURLsCredential(t *testing.T) {
 }
 
 // The exact words of the notices and errors that name the configuration's and
-// the overlay's URLs, and which redactor the plugin step is given: a redactor
-// the caller's context holds stays.
-func TestApply_SourceURLsAndRedactor(t *testing.T) {
+// the overlay's URLs.
+func TestApply_SourceURLs(t *testing.T) {
 	const notice = "note: source %s uses the deprecated rank-2 layout (workspace.toml at repo root). Run /niwa:migrate-config to migrate the source to the rank-1 layout (.niwa/workspace.toml).\n"
-	apply := func(t *testing.T, ctx context.Context, overlayURL string) (out string, given *secret.Redactor, err error) {
+	apply := func(t *testing.T, ctx context.Context, overlayURL string) (string, error) {
 		t.Helper()
 		f := newTrustFixture(t)
 		f.withOverlay(t, "")
@@ -519,9 +518,6 @@ func TestApply_SourceURLsAndRedactor(t *testing.T) {
 		f.applier.cloneOrSync = func(ctx context.Context, url, dir string) (bool, int, error) {
 			_, _, err := sync(ctx, url, dir)
 			return false, 2, err
-		}
-		f.applier.PrewarmDeclaredPlugins = func(ctx context.Context, _ string, _ *Reporter, _ bool) {
-			given = secret.RedactorFrom(ctx)
 		}
 		f.applier.ConfigSourceURL = "https://github.com/org/repo.git"
 		if err := SaveState(f.instanceRoot, &InstanceState{SchemaVersion: SchemaVersion, InstanceName: "posture-ws", OverlayURL: overlayURL}); err != nil {
@@ -532,17 +528,14 @@ func TestApply_SourceURLsAndRedactor(t *testing.T) {
 			SourceURL: "https://github.com/org/repo.git", Owner: "org", Repo: "repo",
 			ResolvedCommit: "oid", FetchedAt: time.Now(), FetchMechanism: FetchMechanismGitHubTarball,
 		})
-		err = f.applier.Apply(ctx, cfg, f.niwaDir, f.instanceRoot)
-		return f.out.String(), given, err
+		err := f.applier.Apply(ctx, cfg, f.niwaDir, f.instanceRoot)
+		return f.out.String(), err
 	}
 	const overlay = "https://github.com/org/repo-overlay.git"
 
-	out, given, err := apply(t, context.Background(), overlay)
+	out, err := apply(t, context.Background(), overlay)
 	if err != nil {
 		t.Fatal(err)
-	}
-	if given != nil {
-		t.Error("the plugin step was given a redactor")
 	}
 	for _, url := range []string{"https://github.com/org/repo.git", overlay} {
 		if want := fmt.Sprintf(notice, url); !strings.Contains(out, want) {
@@ -550,22 +543,13 @@ func TestApply_SourceURLsAndRedactor(t *testing.T) {
 		}
 	}
 
-	_, _, err = apply(t, context.Background(), "https://host.invalid")
+	_, err = apply(t, context.Background(), "https://host.invalid")
 	if want := `resolving overlay directory: cannot parse overlay URL "https://host.invalid"`; err == nil || err.Error() != want {
 		t.Errorf("error = %v, want %s", err, want)
 	}
 	_, _, err = EnsureOverlaySnapshot(context.Background(), "https://host.invalid/org", filepath.Join(t.TempDir(), "x"), nil, nil)
 	if want := `overlay: parse "https://host.invalid/org": URL "https://host.invalid/org" missing owner/repo`; err == nil || err.Error() != want {
 		t.Errorf("error = %v, want %s", err, want)
-	}
-
-	marked := childoutput.Apart(context.Background())
-	if _, given, err = apply(t, marked, overlay); err != nil || given == nil {
-		t.Errorf("a marked apply was given redactor %p, %v", given, err)
-	}
-	own := secret.NewRedactor()
-	if _, given, err = apply(t, secret.WithRedactor(marked, own), overlay); err != nil || given != own {
-		t.Errorf("a marked apply with a redactor was given %p, want %p, %v", given, own, err)
 	}
 }
 

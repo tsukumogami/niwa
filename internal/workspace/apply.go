@@ -1042,8 +1042,6 @@ func (a *Applier) CreateWith(ctx context.Context, cfg *config.WorkspaceConfig, c
 // EnsureConfigSnapshotWithStatus call below still runs per instance, so the
 // config DIRECTORY runPipeline reads can rotate mid-run if upstream moves.
 func (a *Applier) Apply(ctx context.Context, cfg *config.WorkspaceConfig, configDir, instanceRoot string) error {
-	// One redactor serves the run from here to its end, as in CreateWith.
-	ctx = childoutput.Hide(ctx)
 	now := time.Now()
 
 	// Snapshot path (PRD R10-R13, R28). When the config dir holds a
@@ -2002,7 +2000,7 @@ func (a *Applier) runPipeline(ctx context.Context, cfg *config.WorkspaceConfig, 
 	// "was a vault ref". The original cfg still has Plain populated
 	// for plaintext entries and Secret populated only for vault-resolved
 	// ones, which is exactly the signal the guardrail reads.
-	if err := guardrail.CheckGitHubPublicRemoteSecrets(configDir, cfg, a.AllowPlaintextSecrets, a.Reporter.Writer()); err != nil {
+	if err := guardrail.CheckGitHubPublicRemoteSecrets(ctx, configDir, cfg, a.AllowPlaintextSecrets, a.Reporter.Writer()); err != nil {
 		return nil, err
 	}
 

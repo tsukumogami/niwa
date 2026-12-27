@@ -130,12 +130,9 @@ func (r *Redactor) Scrub(s string) string {
 // replacement is made before both searches are done, since replacing a
 // short fragment inside a longer one hides the longer one. A fragment
 // that is both split and partly taken gets past, as one a command changed
-// in any other way does. A nil Redactor only cleans.
+// in any other way does.
 func (r *Redactor) ScrubCleaned(s string, clean func(string) (string, []int)) string {
 	text, at := clean(s)
-	if r == nil {
-		return text
-	}
 	var found [][2]int // where fragments are in s
 	for _, frag := range r.registered() {
 		for _, i := range occurrences(s, string(frag)) {

@@ -88,7 +88,7 @@ type Collected struct {
 // every warning and error for Collected, along with what is written to
 // Writer(). It is for a caller with no terminal and no log of its own to
 // write to. Nothing a failed child process printed is in a warning when the
-// run's context carries childoutput.Apart's mark.
+// context of a create carries childoutput.Apart's mark.
 func NewCollectingReporter() *Reporter {
 	return &Reporter{w: io.Discard, collected: &Collected{}}
 }

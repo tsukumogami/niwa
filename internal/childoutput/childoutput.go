@@ -15,9 +15,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"os/exec"
-	"strconv"
+	"regexp"
 	"strings"
 	"unicode/utf8"
 
@@ -90,10 +91,10 @@ func (f *Failure) Unwrap() error { return f.cause }
 //
 // It is scrubbed of what niwa resolved as a secret, what niwa hands a child as
 // a credential (Hide), the inherited variables whose name has the shape of a
-// credential's (config.CredentialShapedName), and the user name and password in
-// a clone or source URL (HideURL). It isn't scrubbed of a plain-text
-// configuration value, of a value shorter than the redactor's shortest
-// fragment, or of one that a file format escaped. A secret of several lines
+// credential's (config.CredentialShapedName), the user information in a URL, and
+// the user name and password of a clone or source URL (HideURL). It can hold a
+// plain-text configuration value, a value shorter than the redactor's shortest
+// fragment, or one that a file format escaped. A secret of several lines
 // that starts before the part of the output niwa held, or ends after it, isn't
 // recognised.
 func (f *Failure) Output() string {
@@ -103,10 +104,16 @@ func (f *Failure) Output() string {
 	return f.output()
 }
 
+// userInfo is the user information of a URL, whoever printed it: what stands
+// between "://" and the last @ before the next slash or white space. It's found by
+// that shape alone, since a child can encode it in more ways than one.
+var userInfo = regexp.MustCompile(`://[^/\s]*@`)
+
 type apartKey struct{}
 
 // Apart marks ctx so that a failed child is reported with its output apart
-// from the message.
+// from the message. That holds for a create. It isn't promised for an Apply over
+// an existing instance, where some children run without the mark.
 func Apart(ctx context.Context) context.Context {
 	return context.WithValue(ctx, apartKey{}, true)
 }
@@ -166,58 +173,17 @@ func HideURL(ctx context.Context, raw string) (context.Context, string) {
 		return ctx, raw
 	}
 	user, password, _ := strings.Cut(rest[:at], ":")
-	values := printedForms(password)
+	values := []string{password}
 	// git takes "https::https://host" too, the name of a helper before the URL.
 	switch strings.ToLower(scheme[strings.LastIndex(scheme, ":")+1:]) {
 	case "http", "https":
-		values = append(values, printedForms(user)...)
+		values = append(values, user)
+	}
+	for _, v := range values {
+		decoded, _ := url.PathUnescape(v) // empty when it can't be decoded
+		values = append(values, decoded)
 	}
 	return Hide(ctx, values...), scheme + "://" + rest[at+1:]
-}
-
-// printedForms returns the ways a child can print half, the user name or the
-// password of a URL: as written, decoded, and as git encodes it again. git takes
-// the first @ for the end of the user information, so what stands on either
-// side of one can be printed without the other.
-func printedForms(half string) []string {
-	before, after, _ := strings.Cut(half, "@")
-	var forms []string
-	for _, v := range []string{half, before, after} {
-		decoded := unescape(v)
-		forms = append(forms, v, decoded, gitEscape(decoded))
-	}
-	return forms
-}
-
-// unescape decodes s as git does: a % that starts no escape stays as it is.
-func unescape(s string) string {
-	var b strings.Builder
-	for i := 0; i < len(s); i++ {
-		if s[i] == '%' && i+2 < len(s) {
-			if n, err := strconv.ParseUint(s[i+1:i+3], 16, 8); err == nil {
-				b.WriteByte(byte(n))
-				i += 2
-				continue
-			}
-		}
-		b.WriteByte(s[i])
-	}
-	return b.String()
-}
-
-// gitEscape encodes s as git does when it names a URL it has no password for.
-// net/url's functions leave characters alone that git escapes.
-func gitEscape(s string) string {
-	var b strings.Builder
-	for i := 0; i < len(s); i++ {
-		switch c := s[i]; {
-		case 'a' <= c && c <= 'z', 'A' <= c && c <= 'Z', '0' <= c && c <= '9', strings.IndexByte("-._~", c) >= 0:
-			b.WriteByte(c)
-		default:
-			fmt.Fprintf(&b, "%%%02X", c)
-		}
-	}
-	return b.String()
 }
 
 // Child describes a child process that failed.
@@ -288,7 +254,7 @@ func failure(red *secret.Redactor, c Child) *Failure {
 	return &Failure{
 		Step: c.Step, Program: c.Program, ExitStatus: status, cause: c.Sentinel,
 		output: func() string {
-			text := red.ScrubCleaned(kept, cleanLines)
+			text := userInfo.ReplaceAllString(red.ScrubCleaned(kept, cleanLines), "://")
 			if cut {
 				_, text, _ = strings.Cut(text, "\n")
 			}

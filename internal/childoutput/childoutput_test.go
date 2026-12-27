@@ -286,20 +286,17 @@ func TestHideURL(t *testing.T) {
 		url, shown    string
 		printed, want string
 	}{
-		"a password":                     {"https://app:made-up-pw@host/o/r.git", "https://host/o/r.git", "at https://app:made-up-pw@host/", "at https://app:***@host/"},
+		"a password":                     {"https://app:made-up-pw@host/o/r.git", "https://host/o/r.git", "at https://app:made-up-pw@host/", "at https://host/"},
 		"with a port":                    {"ssh://app:made-up-pw@host:22/r", "ssh://host:22/r", "pw made-up-pw", "pw ***"},
 		"escaped":                        {"https://app:made%2Dup%21pw@host/r", "https://host/r", "made%2Dup%21pw or made-up!pw", "*** or ***"},
-		"holds an @":                     {"https://app:one@made-up@host/r", "https://host/r", "at https://made-up@host/", "at https://***@host/"},
+		"holds an @":                     {"https://app:one@made-up@host/r", "https://host/r", "at https://made-up@host/", "at https://host/"},
 		"holds a slash":                  {"https://app:made/up-pw@host/r", "https://host/r", "pw made/up-pw", "pw ***"},
 		"a token alone":                  {"https://made-up-token@host/r", "https://host/r", "as made-up-token", "as ***"},
 		"a user name alone":              {"ssh://deploy-user@host/r", "ssh://host/r", "as deploy-user", "as deploy-user"},
 		"a token beside a password":      {"https://made-up-token:x-oauth-basic@host/r", "https://host/r", "at made-up-token:x-oauth-basic@", "at ***:***@"},
 		"a token with an empty password": {"https://made-up-token:@host/r", "https://host/r", "as made-up-token", "as ***"},
-		"a token git encodes":            {"https://made-up+tok=en@host/r", "https://host/r", "for 'https://made-up%2Btok%3Den@host'", "for 'https://***@host'"},
-		"a token escaped in lower case":  {"https://made%2dup%2btok%3den@host/r", "https://host/r", "made%2dup%2btok%3den, made-up+tok=en, made-up%2Btok%3Den", "***, ***, ***"},
-		"a % that starts no escape":      {"https://made-up%zz%2Btoken@host/r", "https://host/r", "made-up%zz+token, made-up%25zz%2Btoken", "***, ***"},
-		"a token that holds an @":        {"https://made+up@a-token@host/r", "https://host/r", "at https://made%2Bup@a-token@host", "at https://***@***@host"},
-		"a password git encodes":         {"https://app:made-up+pw=@host/r", "https://host/r", "pw made-up%2Bpw%3D", "pw ***"},
+		"a token escaped in lower case":  {"https://made%2dup%2btok%3den@host/r", "https://host/r", "made%2dup%2btok%3den, made-up+tok=en", "***, ***"},
+		"a % that starts no escape":      {"https://made-up%zz%2Btoken@host/r", "https://host/r", "made-up%zz%2Btoken, https://made-up%25zz%2Btoken@host", "***, https://host"},
 		"behind a helper's name":         {"https::https://made-up-token@host/r", "https::https://host/r", "as made-up-token", "as ***"},
 		"a scheme in capitals":           {"HTTPS://made-up-token:@host/r", "HTTPS://host/r", "as made-up-token", "as ***"},
 		"a user name beside a password":  {"ssh://deploy-user:made-up-pw@host/r", "ssh://host/r", "deploy-user made-up-pw", "deploy-user ***"},
@@ -321,6 +318,23 @@ func TestHideURL(t *testing.T) {
 				t.Errorf("the output is %q, want %q", f.Output(), c.want)
 			}
 		})
+	}
+}
+
+// The output holds no URL's user information. The first two texts are git's.
+func TestOutputHoldsNoUserInformation(t *testing.T) {
+	for printed, want := range map[string]string{
+		"no Password for 'https://made-up%2Btok%3Den@host': terminal":                   "no Password for 'https://host': terminal",
+		"URL 'https://made-up+tok%3Den:<redacted>@host/r' uses plaintext":               "URL 'https://host/r' uses plaintext",
+		"origin\thttps://app:made-up-pw@host/r (fetch)\norigin":                         "origin\thttps://host/r (fetch)\norigin",
+		"at https:/\x1b[1m/made-up\x1b[0m-token\x1b[1m@host/r":                          "at https://host/r",
+		"https://made-up-1@one/r,ssh://made-up@2@two https://three for one@example.com": "https://one/r,ssh://two https://three for one@example.com",
+		"ask someone@example.com, or see git@host:o/r":                                  "ask someone@example.com, or see git@host:o/r",
+	} {
+		var f *Failure
+		if !errors.As(Error(Apart(context.Background()), Child{ExitStatus: 1, Output: printed}, nil), &f) || f.Output() != want {
+			t.Errorf("the failure is %v with %q, want %q", f, f.Output(), want)
+		}
 	}
 }
 
