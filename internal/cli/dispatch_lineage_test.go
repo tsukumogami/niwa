@@ -16,6 +16,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/agentplan"
 	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/lineage"
+	"github.com/tsukumogami/niwa/internal/provision"
 )
 
 // TestLineageAttributeNamesArePinned pins the nine names and their order. Other
@@ -124,11 +125,11 @@ func TestNewDispatchIDFailsOnAShortRead(t *testing.T) {
 }
 
 func TestLineageSlugMapsUnderscores(t *testing.T) {
-	slug := sanitizeInstanceSlug("auth layer")
+	slug := provision.Slug("auth layer")
 	if got := lineageSlug(slug); got != "auth-layer" {
 		t.Fatalf("lineageSlug(%q) = %q, want auth-layer", slug, got)
 	}
-	if got := lineageSlug(sanitizeInstanceSlug("!!!")); got != "" {
+	if got := lineageSlug(provision.Slug("!!!")); got != "" {
 		t.Fatalf("a slug with nothing usable must stay empty, got %q", got)
 	}
 }

@@ -51,6 +51,7 @@ var dispatchPathFiles = []string{
 	"dispatch_spill.go",
 	"session_records.go",
 	"../authcheck/records.go",
+	"../provision/name.go",
 	"../removalpass/dispatch.go",
 	"../removalpass/dispatch_env.go",
 	"../removalpass/dispatch_lineage.go",
@@ -61,11 +62,7 @@ var dispatchPathFiles = []string{
 // scanned, each because the capability it delivers exists for one agent by
 // declaration rather than by omission:
 //
-//	dispatch_plugins.go  registers plugins with Claude Code's own plugin
-//	                     system. MarketplaceRegistration (row 6) is declared
-//	                     AgentCannotReceive for Codex, so there is no second
-//	                     agent for this file to be neutral about. It also holds
-//	                     claudeLaunchSpec, which the other Claude-only paths
+//	dispatch_plugins.go  holds claudeLaunchSpec, which the Claude-only paths
 //	                     (job_state.go's callers, `niwa watch`) read Claude
 //	                     Code's binary and management verbs through -- one
 //	                     place naming that agent, reading the same table the
@@ -503,7 +500,7 @@ func violationsName(vs []dispatchViolation, value string) bool {
 // rather than a gap. Membership is a recorded human decision, which is the
 // whole reason the map holds a reason string rather than just a name.
 var excusedAgentNamingFiles = map[string]string{
-	"dispatch_plugins.go": "drives one agent's own plugin subcommand and, for the same reason, hosts the accessor the other agent-specific paths read that agent's launch description through; MarketplaceRegistration (row 6) is declared AgentCannotReceive for the other agent",
+	"dispatch_plugins.go": "hosts the accessor the agent-specific paths read one agent's launch description through; the plugin registration it was written for, MarketplaceRegistration (row 6), is declared AgentCannotReceive for the other agent and lives in internal/provision/prewarm.go",
 	// This justification named row 17 for the whole file and left its largest
 	// consumer out, which is the same conflation row 17's own reason carried:
 	// the hook guard is row 17's, but the reaper reads this file about a

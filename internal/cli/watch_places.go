@@ -17,6 +17,7 @@ import (
 
 	"github.com/tsukumogami/niwa/internal/claudeconfig"
 	"github.com/tsukumogami/niwa/internal/config"
+	"github.com/tsukumogami/niwa/internal/provision"
 	"github.com/tsukumogami/niwa/internal/watch"
 )
 
@@ -125,7 +126,7 @@ func checkSandboxedHost(ctx context.Context) error {
 	if _, err := ownEnvNames(); err != nil {
 		return err
 	}
-	bin, err := lookClaude()
+	bin, err := provision.LookClaude()
 	if err != nil {
 		return errors.New("claude binary not found in PATH, so its version can't be read")
 	}

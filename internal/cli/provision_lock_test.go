@@ -14,6 +14,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/tsukumogami/niwa/internal/instancelock"
+	"github.com/tsukumogami/niwa/internal/provision"
 	sourcepkg "github.com/tsukumogami/niwa/internal/source"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
@@ -38,8 +39,8 @@ func assertWaitedThenBusy(t *testing.T, err error, start time.Time) {
 	if err == nil || !strings.Contains(err.Error(), "busy") {
 		t.Errorf("err = %v, want a busy refusal", err)
 	}
-	if took := time.Since(start); took < instanceLockWait-instanceLockWait/10 {
-		t.Errorf("refused after %v, before the %v lock wait ran out", took, instanceLockWait)
+	if took := time.Since(start); took < provision.LockWait-provision.LockWait/10 {
+		t.Errorf("refused after %v, before the %v lock wait ran out", took, provision.LockWait)
 	}
 }
 

@@ -14,6 +14,7 @@ import (
 
 	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/github"
+	"github.com/tsukumogami/niwa/internal/provision"
 	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/watch"
@@ -335,8 +336,8 @@ func (s *documentSource) Stage(ctx context.Context, sp watch.SourcePlan) (retErr
 		return err
 	}
 
-	slug := sanitizeInstanceSlug("doc-" + p.topic)
-	namePrefix, err := dispatchNameSuffix(slug)
+	slug := provision.Slug("doc-" + p.topic)
+	namePrefix, err := provision.NameSuffix(slug)
 	if err != nil {
 		return fmt.Errorf("generating instance name: %w", err)
 	}
@@ -478,7 +479,7 @@ func (s *documentSource) Stage(ctx context.Context, sp watch.SourcePlan) (retErr
 		return fmt.Errorf("recording the document instance's settings digest: %w", err)
 	}
 	prompt := s.layout.BuildDocumentPrompt(p.topic, p.entry.Repo, p.entry.Path, p.entry.Commit)
-	reapKey, err := newDispatchID(dispatchRandReader)
+	reapKey, err := newDispatchID(provision.RandReader)
 	if err != nil {
 		return fmt.Errorf("generating the document session's reap key: %w", err)
 	}

@@ -159,7 +159,7 @@ func newDispatchID(r io.Reader) (string, error) {
 
 // lineageSlug is the dispatch slug as an attribute value. The instance slug
 // separates words with '_', which the attribute alphabet leaves out, so each
-// '_' is written as '-'. The slug has no '-' of its own (sanitizeInstanceSlug
+// '_' is written as '-'. The slug has no '-' of its own (provision.Slug
 // collapses every other character to '_'), so the mapping is one-to-one.
 func lineageSlug(slug string) string {
 	return strings.ReplaceAll(slug, "_", "-")

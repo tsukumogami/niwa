@@ -21,6 +21,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/hostdir"
 	"github.com/tsukumogami/niwa/internal/keyreport"
 	"github.com/tsukumogami/niwa/internal/mirror"
+	"github.com/tsukumogami/niwa/internal/provision"
 	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/workspace"
@@ -496,11 +497,11 @@ const sessionStartBusyNotice = "Another start of this session is still making it
 	"Don't work at the launch directory: wait for the other start to finish, then restart or resume the session to get its instance."
 
 // takeSessionStartLock takes the lock a SessionStart hook holds while it
-// decides on and makes sessionID's instance, waiting as takeInstanceLockWait
+// decides on and makes sessionID's instance, waiting as provision.TakeLock
 // does. Its key is a path that never exists, so it is no instance's lock. It
 // is taken before the instance's lock and the session store's, never after.
 func takeSessionStartLock(workspaceRoot, sessionID string) (func(), error) {
-	return takeInstanceLockWait(filepath.Join(workspace.SessionsDir(workspaceRoot), sessionID), "instance from-hook")
+	return provision.TakeLock(filepath.Join(workspace.SessionsDir(workspaceRoot), sessionID), "instance from-hook")
 }
 
 // sessionStartLockNotice tells a session that a lock its start needs couldn't
@@ -1001,13 +1002,13 @@ func provisionInstance(ctx context.Context, workspaceRoot, cwd string, cloneWork
 		return provisionResult{}, err
 	}
 
-	gh, err := githubclient.New(resolveGitHubToken)
+	gh, err := githubclient.New(provision.GitHubToken)
 	if err != nil {
 		return provisionResult{}, err
 	}
 
 	applier := newProvisionApplier(gh)
-	configureDeveloperHome(applier)
+	provision.ConfigureDeveloperHome(applier)
 	applier.ReviewInstance = isReviewProvisioning(ctx)
 	// Collected rather than rendered: this path has no terminal. The caller
 	// decides where the report and the fallback notices go — into the hook's
@@ -1050,7 +1051,7 @@ func provisionInstance(ctx context.Context, workspaceRoot, cwd string, cloneWork
 	}
 	applier.ClaimedInstance = claimed
 
-	configurePluginAutoInstall(applier, false)
+	provision.ConfigurePluginInstall(applier, false)
 	// cloneWorkers comes from `niwa dispatch --parallel`; the hook, watch, and
 	// reap callers pass 0 (auto). It wins over clone_workers when > 0.
 	applier.CloneWorkers = cloneWorkers
@@ -1088,9 +1089,9 @@ func provisionInstance(ctx context.Context, workspaceRoot, cwd string, cloneWork
 	// before it restores a missing instance, and the lock isn't reentrant.
 	// The name is already claimed or checked free by the caller.
 	if takeLock {
-		releaseInstance, lockErr := takeInstanceLockWait(filepath.Join(workspaceRoot, name), "create")
+		releaseInstance, lockErr := provision.TakeLock(filepath.Join(workspaceRoot, name), "create")
 		if lockErr != nil {
-			return provisionResult{Keys: keys.Report(), Notices: notices, Mirrors: mirrors, BorrowNotices: borrowNotices}, busyInstanceError(filepath.Join(workspaceRoot, name), lockErr)
+			return provisionResult{Keys: keys.Report(), Notices: notices, Mirrors: mirrors, BorrowNotices: borrowNotices}, provision.BusyError(filepath.Join(workspaceRoot, name), lockErr)
 		}
 		defer releaseInstance()
 		// The name was checked before the wait for the lock, and its holder
