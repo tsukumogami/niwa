@@ -116,7 +116,8 @@ type Check struct {
 	// What is Evidence without the names in it, set by a keep whose evidence
 	// may name only the first few. All of them are then in Listed, when that
 	// is set, and in Paths otherwise, a directory standing for what it holds.
-	// Listed is set only after Env.ListWork.
+	// Listed is set only after Env.ListWork, except on a check of a prunable
+	// worktree's index, which always sets it.
 	What   string
 	Listed []Listed
 	Review time.Time

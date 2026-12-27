@@ -703,6 +703,7 @@ func (e *Env) readRepo(ctx context.Context, t repoTarget, rp repoPolicy, rc repo
 				if !ok {
 					continue
 				}
+				// refKeeps holds held.keeps and nothing before them.
 				c := &refKeeps[i]
 				c.What = t.Rel + ": " + l.what
 				if c.Listed, err = e.listRefWork(ctx, t, opts, l, proved); err != nil {

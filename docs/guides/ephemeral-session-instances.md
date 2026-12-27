@@ -2040,11 +2040,12 @@ shows the list whenever there is such work, also when neither stop holds any mor
 never keeps a session goes as in any cleanup and isn't listed: git-ignored files, for
 example, or commits that change nothing, or whose changes a remote or another commit
 already has, or a staged change of a submodule's commit. The names are shown as they
-are, so one that looks like a secret can be read there. One that holds a line break, an escape sequence or another character the
-terminal wouldn't show is quoted, with that character spelled out. The list is never
-cut, and how many of each kind it holds stands right above the code. If it's longer
-than your terminal keeps, type anything but the code, which removes nothing, and run
-the command inside `script`, which writes all of it to a file.
+are, so one that looks like a secret can be read there. One that holds a line break,
+an escape sequence or another character the terminal wouldn't show is quoted, with
+that character spelled out. The list is never cut, and how many of each kind it holds
+stands right above the code. If it's longer than your terminal keeps, type anything
+but the code, which removes nothing, and run the command inside `script`, which writes
+all of it to a file.
 
 When niwa can't make the list whole, it asks for no code and removes nothing. That is
 so when git can't read a repository, a repository's configuration keeps niwa from
@@ -2111,7 +2112,8 @@ this. Two flags change what a find does:
   deletes that too.
 
 In `cleanup`, `destroy` and `reset` the look is for the instance only, not for
-what is new in a session's job directory.
+what is new in a session's job directory. `niwa cleanup --confirm
+--discard-unpushed` in a workspace that sets `confirm_session` looks there too.
 
 `niwa destroy --workspace`, the removal of a single worktree and the review
 instances `niwa watch` removes itself don't take this look. Neither does
