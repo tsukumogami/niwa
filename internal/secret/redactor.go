@@ -133,7 +133,43 @@ func (r *Redactor) Scrub(s string) string {
 // in any other way does.
 func (r *Redactor) ScrubCleaned(s string, clean func(string) (string, []int)) string {
 	text, at := clean(s)
-	var found [][2]int // where fragments are in s
+	spans := r.spans(s, text, at, clean)
+
+	var out strings.Builder
+	for i := range len(text) {
+		for len(spans) > 0 && spans[0][1] <= at[i] {
+			out.WriteString(redactedPlaceholder)
+			spans = spans[1:]
+		}
+		if len(spans) == 0 || at[i] < spans[0][0] {
+			out.WriteByte(text[i])
+		}
+	}
+	for range spans {
+		out.WriteString(redactedPlaceholder)
+	}
+	return out.String()
+}
+
+// ScrubInPlace replaces what ScrubCleaned does, and returns every other byte
+// of s as it was.
+func (r *Redactor) ScrubInPlace(s string, clean func(string) (string, []int)) string {
+	text, at := clean(s)
+	var out strings.Builder
+	from := 0
+	for _, span := range r.spans(s, text, at, clean) {
+		out.WriteString(s[from:span[0]])
+		out.WriteString(redactedPlaceholder)
+		from = span[1]
+	}
+	out.WriteString(s[from:])
+	return out.String()
+}
+
+// spans is where fragments are in s, in order and without overlaps. text and
+// at are what clean returned for s.
+func (r *Redactor) spans(s, text string, at []int, clean func(string) (string, []int)) [][2]int {
+	var found [][2]int
 	for _, frag := range r.registered() {
 		for _, i := range occurrences(s, string(frag)) {
 			found = append(found, [2]int{i, i + len(frag)})
@@ -155,21 +191,7 @@ func (r *Redactor) ScrubCleaned(s string, clean func(string) (string, []int)) st
 		}
 		spans = append(spans, f)
 	}
-
-	var out strings.Builder
-	for i := range len(text) {
-		for len(spans) > 0 && spans[0][1] <= at[i] {
-			out.WriteString(redactedPlaceholder)
-			spans = spans[1:]
-		}
-		if len(spans) == 0 || at[i] < spans[0][0] {
-			out.WriteByte(text[i])
-		}
-	}
-	for range spans {
-		out.WriteString(redactedPlaceholder)
-	}
-	return out.String()
+	return spans
 }
 
 // occurrences is where frag starts in s, overlapping ones included.
