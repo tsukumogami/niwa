@@ -63,7 +63,9 @@ func (u RollbackUnit) Label() string {
 // JudgeByRule asks the removal rule about u and returns its verdict, or in
 // unasked why the rule couldn't be asked, which keeps. An instance that isn't
 // on disk reads as Reap with no check. It writes and removes nothing, so a
-// caller can ask it before its first step. jobsRoot resolves Claude Code's jobs
+// caller can ask it before its first step. It takes no lock: the answer that no
+// program that hosts Claude Code holds the instance is good only while the
+// caller has the instance's lock (HeldByProgram). jobsRoot resolves Claude Code's jobs
 // root, and warnings of the reads go to warn. Every git call runs under ctx,
 // and an instance is kept when ctx ends first.
 func JudgeByRule(ctx context.Context, workspaceRoot string, u RollbackUnit, jobsRoot func() (string, error), warn io.Writer) (verdict removal.Verdict, unasked string) {
@@ -142,11 +144,15 @@ func JudgeByRule(ctx context.Context, workspaceRoot string, u RollbackUnit, jobs
 	// launch rollbacks included.
 	unit.ReviewHeads, unit.ReviewHeadsErr = LoadReviewHeads(workspaceRoot, u.InstancePath)
 	verdict = removal.Evaluate(ctx, unit, policy)
-	if verdict.Kind == removal.Reap && !u.JustCreated {
+	if !u.JustCreated {
 		// Judging takes a while, and a program that hosts Claude Code can have
-		// begun to hold a session in the instance meanwhile.
+		// begun to hold a session in the instance meanwhile. A verdict that
+		// keeps gets the check too: a caller may set its other checks aside.
 		if why := HeldByProgram(workspaceRoot, u.InstancePath, time.Now()); why.Reason != "" {
-			return removal.Verdict{Kind: removal.Keep, Checks: []removal.Check{holdCheck(why)}}, ""
+			if verdict.Kind != removal.Keep {
+				verdict = removal.Verdict{Kind: removal.Keep}
+			}
+			verdict.Checks = append(verdict.Checks, holdCheck(why))
 		}
 	}
 	return verdict, ""

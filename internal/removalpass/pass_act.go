@@ -1481,7 +1481,8 @@ func finishLeftover(out io.Writer, workspaceRoot, dir string, now time.Time, res
 	plan, err := workspace.PrepareDestroy(workspaceRoot, dir)
 	// Asked last before the removal, and before a refusal is printed. The
 	// backstop reports the hold of a directory it takes up as a unit, which no
-	// mapped one is; the others are reported here.
+	// mapped one is, and which can be a later pass's work while the directory is
+	// young; the others are reported here.
 	if why := HeldByProgram(workspaceRoot, dir, now); why.Reason != "" {
 		if !IsDispatchInstanceName(name) || BackstopMapped(workspaceRoot, dir) {
 			k := KeptUnit{Name: name, Reason: why.Reason, Class: why.Answer}

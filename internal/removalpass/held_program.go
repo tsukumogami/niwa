@@ -232,18 +232,12 @@ func namelessHoldMayBeOn(root string, u launchreg.UnreadHolder, name string) boo
 	return err != nil || unreadHoldMayBeOn(u, mappings, len(damaged) > 0, instance)
 }
 
-// anyHolder reports whether the workspace has a holder record, or anything else
-// in the folder of them, or whether that can't be told. Without one no program
-// that hosts Claude Code has registered a session in the workspace.
+// anyHolder reports whether the workspace has a holder record, one that can't be
+// read included, or whether that can't be told. Without one no program that hosts
+// Claude Code has registered a session in the workspace.
 func anyHolder(root string) bool {
-	if err := workspace.CheckStoreDirs(root, launchreg.HolderDirName); err != nil {
-		return true
-	}
-	entries, err := os.ReadDir(filepath.Join(workspace.LaunchDir(root), launchreg.HolderDirName))
-	if err != nil {
-		return !errors.Is(err, fs.ErrNotExist)
-	}
-	return len(entries) > 0
+	holders, unread, err := launchreg.ListHolders(root)
+	return err != nil || len(holders)+len(unread) > 0
 }
 
 // sweepHolders removes the holder records that keep nothing any more: the hold

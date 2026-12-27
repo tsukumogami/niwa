@@ -139,6 +139,21 @@ func TestHold_InJudgeByRuleMappedAndLate(t *testing.T) {
 	}
 }
 
+// A caller can set the liveness check of a verdict that keeps aside, so a hold
+// written while the instance is judged is in that verdict too, beside the check.
+func TestHold_InJudgeByRuleBesideAnotherKeep(t *testing.T) {
+	f := newHeldFixture(t)
+	onProcesses(t, func() { f.write(t, f.hold()) })
+	v, unasked := JudgeByRule(t.Context(), f.root, RollbackUnit{InstancePath: f.instance, Liveness: removal.LivenessLive},
+		func() (string, error) { return filepath.Join(f.claude, "jobs"), nil }, io.Discard)
+	if unasked != "" || v.Kind != removal.Keep || len(v.Checks) < 2 {
+		t.Fatalf("the verdict is %+v (unasked %q); want a keep on liveness and on the hold", v, unasked)
+	}
+	if last := v.Checks[len(v.Checks)-1]; last.Name != removal.CheckHold || !strings.Contains(last.Evidence, heldSession) {
+		t.Errorf("the last check is %+v; want the hold's", last)
+	}
+}
+
 // The sweep asks for a hold again once it has looked for the transcript, under
 // the instance's lock. A lock another command has keeps the record, silently,
 // with its instance there or gone.
@@ -205,6 +220,10 @@ func TestHold_LaunchRecordSweepLocksOnlyBesideHolderRecords(t *testing.T) {
 		{"no folder", func(*testing.T, *heldFixture) {}, false},
 		{"an empty folder", func(t *testing.T, f *heldFixture) {
 			must(t, workspace.PrepareStoreDirs(f.root, launchreg.HolderDirName))
+		}, false},
+		{"a write's temporary file", func(t *testing.T, f *heldFixture) {
+			must(t, workspace.PrepareStoreDirs(f.root, launchreg.HolderDirName))
+			must(t, os.WriteFile(filepath.Join(workspace.LaunchDir(f.root), launchreg.HolderDirName, heldSession+".json.tmp"), nil, 0o600))
 		}, false},
 		{"a record of another session", func(t *testing.T, f *heldFixture) { f.writeText(t, otherSession, "{") }, true},
 	} {
