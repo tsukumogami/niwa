@@ -41,7 +41,8 @@ type Options struct {
 	// values keep the applier's defaults.
 	MirrorCommand  string
 	MirrorLockWait time.Duration
-	// Output takes the applier's progress and warnings.
+	// Output takes the applier's progress and warnings, and the notice that an
+	// interrupted refresh's copy of the workspace's configuration was put back.
 	Output io.Writer
 }
 
@@ -78,21 +79,24 @@ type Result struct {
 	// about each, and the healthy ones whose mirror log couldn't be written;
 	// a healthy mirror with a working log isn't listed (see
 	// Applier.MirrorResults). Like Keys they come back on success and on a
-	// Create failure. The run has already warned about each on stderr; the
-	// hook also puts their notices into the injected context, the only place
+	// Create failure. The run has already warned about each on
+	// Options.Output; the hook also puts their notices into the injected context, the only place
 	// a session sees them.
 	Mirrors []mirror.Result
 
 	// BorrowNotices are the warning lines for the new clones that were to
 	// borrow from their host mirror and were made in full instead (see
 	// Applier.BorrowNotices). Like Mirrors they come back on success and on a
-	// Create failure, have already been printed on stderr, and the hook puts
+	// Create failure, have already been written to Options.Output, and the hook puts
 	// them into the injected context after the mirror notices.
 	BorrowNotices []string
 }
 
 // Instance creates an instance for a session, with no person attached: the
-// SessionStart hook, dispatch, watch and resume come through it.
+// SessionStart hook, dispatch, watch and resume come through it. With
+// Options.TakeLock it holds the instance's lock while it creates, and returns
+// with the lock released, whether it failed or not. Without, the lock stays
+// with the caller.
 func Instance(ctx context.Context, opts Options) (Result, error) {
 	configPath, configDir, err := config.DiscoverTo(opts.Output, opts.Dir)
 	if err != nil {

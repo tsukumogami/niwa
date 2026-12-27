@@ -72,18 +72,18 @@ func ResolveProfile(name string, cfg *config.WorkspaceConfig, ag agent.Agent) (P
 	if err != nil {
 		return Profile{}, err
 	}
-	if perms, ok := keys[PermissionsKey]; ok {
+	if perms, ok := keys[permissionsKey]; ok {
 		deny, err := profileDenyNames(perms)
 		if err != nil {
 			return Profile{}, fmt.Errorf("dispatch profile %q: %w", name, err)
 		}
-		keys[PermissionsKey] = DenyList{Names: deny}
+		keys[permissionsKey] = DenyList{Names: deny}
 	}
 	return Profile{Name: name, Keys: keys, Env: env}, nil
 }
 
-// PermissionsKey is the settings key a profile's deny list rides.
-const PermissionsKey = "permissions"
+// permissionsKey is the settings key a profile's deny list rides.
+const permissionsKey = "permissions"
 
 // profileDenyNames takes the deny names out of the permissions value
 // agentplan spells, refusing any other shape.

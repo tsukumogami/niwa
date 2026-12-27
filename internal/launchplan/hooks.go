@@ -4,8 +4,8 @@ import (
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
-// ResumedHookSuffix, ResumedHookEvent, ResumedHookMatcher and
-// ResumedHookTimeout describe the SessionStart hook every Claude Code
+// resumedHookSuffix, ResumedHookEvent, ResumedHookMatcher and
+// resumedHookTimeout describe the SessionStart hook every Claude Code
 // dispatch puts in its launch settings document. A background job's resume
 // re-applies the hooks of the settings document it was launched with, and
 // fires SessionStart with source "resume", so the hook runs on every resume
@@ -18,10 +18,10 @@ import (
 // print its help there. The command prints nothing anyway.
 const (
 	ResumedHookCommand = "instance resumed-hook"
-	ResumedHookSuffix  = ResumedHookCommand + " >/dev/null"
+	resumedHookSuffix  = ResumedHookCommand + " >/dev/null"
 	ResumedHookEvent   = "SessionStart"
 	ResumedHookMatcher = "resume"
-	ResumedHookTimeout = 15
+	resumedHookTimeout = 15
 )
 
 // ResumedHook is the launch settings document's SessionStart entry
@@ -39,8 +39,8 @@ func ResumedHook(niwaPath string) []any {
 			"hooks": []any{
 				map[string]any{
 					"type":    "command",
-					"command": workspace.GuardedNiwaHookCommand(niwaPath, ResumedHookSuffix),
-					"timeout": ResumedHookTimeout,
+					"command": workspace.GuardedNiwaHookCommand(niwaPath, resumedHookSuffix),
+					"timeout": resumedHookTimeout,
 				},
 			},
 		},

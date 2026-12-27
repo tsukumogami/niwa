@@ -371,7 +371,7 @@ func TestLaunchSettingsEnvHasOneWriter(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, dir := range []string{"authcheck", "launchplan", "removalpass"} {
+	for _, dir := range []string{"authcheck", "githubclient", "launchplan", "provision", "removalpass", "shellword", "worktree"} {
 		engine, err := filepath.Glob(filepath.Join(packageDir, "..", dir, "*.go"))
 		if err != nil || len(engine) == 0 {
 			t.Fatalf("%s's files are %v: %v", dir, engine, err)
