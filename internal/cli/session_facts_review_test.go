@@ -182,13 +182,23 @@ func TestSessionsReviewTargetNeedUnavailable(t *testing.T) {
 	}
 	wantJSON := facts(watch.NeedNone, "", "--json")
 	unknown := reviewNeedReasonText(clidoc.ReviewNeedReasonUnknown)
-	seen := map[string]string{}
+	says := map[string]string{
+		clidoc.ReviewNeedReasonKotoVersion:    "koto was missing or older than " + watch.KotoReviewNeedMinVersion,
+		clidoc.ReviewNeedReasonNoSessionID:    "no usable session id",
+		clidoc.ReviewNeedReasonAnchorForeign:  "opened with a key that isn't this review's",
+		clidoc.ReviewNeedReasonInvalidRecord:  "the need fields in its record",
+		clidoc.ReviewNeedReasonTooManyNeeds:   "the limit on open needs",
+		clidoc.ReviewNeedReasonRaiseFailed:    "need may not have been raised",
+		clidoc.ReviewNeedReasonWithdrawFailed: "replacing an earlier draft's need",
+		clidoc.ReviewNeedReasonWaitFailed:     "couldn't read or record",
+		clidoc.ReviewNeedReasonClearFailed:    "couldn't read or clear",
+		clidoc.ReviewNeedReasonUnknown:        "no reason this niwa knows",
+	}
 	for _, reason := range clidoc.ReviewNeedReasons() {
 		text := reviewNeedReasonText(reason)
-		if other, ok := seen[text]; ok {
-			t.Errorf("%s and %s read the same: %s", reason, other, text)
+		if says[reason] == "" || !strings.Contains(text, says[reason]) {
+			t.Errorf("%s reads %q, want it to say %q", reason, text, says[reason])
 		}
-		seen[text] = reason
 		if out := facts(watch.NeedUnavailable, reason); !strings.Contains(out, "\n  need:     "+text+" ("+reason+")\n") {
 			t.Errorf("%s: text facts:\n%s", reason, out)
 		}
