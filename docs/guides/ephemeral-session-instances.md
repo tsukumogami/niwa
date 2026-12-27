@@ -2112,8 +2112,8 @@ this. Two flags change what a find does:
   deletes that too.
 
 In `cleanup`, `destroy` and `reset` the look is for the instance only, not for
-what is new in a session's job directory. `niwa cleanup --confirm
---discard-unpushed` in a workspace that sets `confirm_session` looks there too.
+what is new in a session's job directory. Once a person has typed the code,
+`niwa cleanup --confirm --discard-unpushed` looks there too.
 
 `niwa destroy --workspace`, the removal of a single worktree and the review
 instances `niwa watch` removes itself don't take this look. Neither does
