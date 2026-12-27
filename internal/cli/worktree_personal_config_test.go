@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/tsukumogami/niwa/internal/sessionlist"
 	"github.com/tsukumogami/niwa/internal/tomlread"
 	"github.com/tsukumogami/niwa/internal/workspace"
 	"github.com/tsukumogami/niwa/internal/worktree"
@@ -76,6 +77,14 @@ var brokenPersonalConfigs = []struct {
 		name: "a value of the wrong type",
 		put: func(t *testing.T, path string) {
 			putFile(t, path, "[global]\nenv_output = \".env.local\"\nenv = \""+personalValue+"\"\n")
+		},
+		problem: "could not be parsed (line 3)",
+	},
+	{
+		// The parse error's own text names the key.
+		name: "a variable that isn't a string",
+		put: func(t *testing.T, path string) {
+			putFile(t, path, "[global]\nenv_output = \".env.local\"\n[global.env.vars]\n"+personalKey+" = [\""+personalValue+"\"]\n")
 		},
 		problem: "could not be parsed (line 3)",
 	},
@@ -201,6 +210,34 @@ func TestWorktreeApply_NamesABrokenPersonalConfig(t *testing.T) {
 		}
 		checkPersonalWarning(t, path, broken.problem, out.String(), errOut.String())
 	})
+}
+
+// When only the personal config named the clone's env file, going on without it
+// leaves nothing to inherit and the set-up fails, as it did before there was a
+// warning. The warning is what says why.
+func TestWorktreeCreate_NamesTheBrokenPersonalConfigBehindAMissingEnvFile(t *testing.T) {
+	f := newVerdictFixture(t, "\n[env.vars]\nPLAIN = \"yes\"\n")
+	// The fixture turns Claude off for the repo, and its env files with it.
+	wsPath := sessionlist.WorkspaceConfigPath(f.ws)
+	ws, err := os.ReadFile(wsPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	putFile(t, wsPath, strings.Replace(string(ws), "enabled = false", "enabled = true", 1))
+	putFile(t, filepath.Join(f.repoPath, ".env.local"), "PLAIN=yes\n")
+	path := personalConfigPath(os.Getenv("HOME"))
+	putFile(t, path, "[global]\nenv_output = \".env.local\"\n")
+	if _, stderr, err := f.run(t, f.repoPath, "worktree", "create", f.repo, "before"); err != nil {
+		t.Fatalf("worktree create with a valid file: %v\nstderr:\n%s", err, stderr)
+	}
+
+	broken := brokenPersonalConfigs[0]
+	broken.put(t, path)
+	stdout, stderr, err := f.run(t, f.repoPath, "worktree", "create", f.repo, "after")
+	if err == nil || !strings.Contains(err.Error(), "no materialized env output at ") {
+		t.Fatalf("worktree create = %v, want the missing env file named", err)
+	}
+	checkPersonalWarning(t, path, broken.problem, stdout, stderr+err.Error())
 }
 
 func TestWorktreeCreate_SaysNothingWithNoBrokenPersonalConfig(t *testing.T) {

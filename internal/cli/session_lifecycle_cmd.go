@@ -469,8 +469,10 @@ func applyContentToWorktree(instanceRoot, worktreePath, repo, purpose, branch st
 // loadGlobalConfigOverride reads the already-synced personal global config
 // override (niwa.toml under the registered global config dir) and returns the
 // parsed value. It does NOT sync the snapshot (apply/create already did) and
-// never fails the worktree apply: it returns nil whenever there is no override
-// to use. With no global config registered or no niwa.toml it says nothing. An
+// never itself fails the worktree apply: it returns nil whenever there is no
+// override to use. Going on without one can still fail later, when only the
+// override named the clone's env files (workspace.inheritEnvOutputs); the
+// warning is then what tells the reader why. With no global config registered or no niwa.toml it says nothing. An
 // override that is there and can't be read or parsed, or a global config dir
 // that can't be determined, is one warning on stderr, which quotes nothing from
 // the file.

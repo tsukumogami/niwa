@@ -67,8 +67,8 @@ the worktree path ever touching a secret source.
 Which env files a worktree gets can depend on `env_output` in your personal
 config, the `niwa.toml` that `niwa config set global` brings in (see
 [the `env_output` setting](workspace-config-sources.md#the-env_output-setting)).
-If that file is there but can't be read or parsed, niwa still sets the worktree
-up, without the file's `env_output`, and prints one warning on standard error:
+If that file is there but can't be read or parsed, niwa goes on without the
+file's `env_output` and prints one warning on standard error:
 
 ```
 niwa: warning: /home/you/.config/niwa/global/niwa.toml: the personal config could not be parsed (line 4); its env_output, if it has one, wasn't used for this worktree
@@ -81,8 +81,18 @@ path. If neither `HOME` nor `XDG_CONFIG_HOME` is set, niwa can't tell where the
 file would be, and the warning says that instead. With no personal config
 registered, or no `niwa.toml` in it, nothing is printed.
 
-`niwa apply` stops on the same file. Correct it at its source, then refresh the
-worktree as below.
+The warning by itself never stops the worktree. Going on without `env_output`
+can: if only your personal config set it, niwa looks in the clone for the default
+`.local.env`, and the last apply wrote other names. When the repo has env
+configured and the clone has no `.local.env`, set-up fails with
+`no materialized env output at ... to inherit; run niwa apply`, as in
+[Creating a worktree before the first apply](#creating-a-worktree-before-the-first-apply).
+The warning printed above that error is the cause.
+
+Either way, correct the file at its source and then run `niwa apply`, which
+fetches it again and refreshes the worktrees you have. Until the file is
+corrected, `niwa apply` stops on it too, and `niwa worktree apply` doesn't fetch
+it.
 
 ### Refreshing a worktree's environment
 
