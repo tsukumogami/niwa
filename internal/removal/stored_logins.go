@@ -34,8 +34,9 @@ var ErrNoRepository = fmt.Errorf("%w: no git repository was found in the instanc
 var errLoginFound = fmt.Errorf("%w", ErrStoredLogin)
 
 var (
-	// addressUser is the user part of an address: its scheme, then the part.
-	addressUser = regexp.MustCompile(`([A-Za-z][A-Za-z0-9+.-]*)://([^/?#]+)@`)
+	// addressUser is the user part of an address: its scheme, the slashes, then
+	// the part. git takes more slashes than two and still sends the login.
+	addressUser = regexp.MustCompile(`([A-Za-z][A-Za-z0-9+.-]*):(/{2,})([^/?#]+)@`)
 	// upToLastAt is what is cut out of a key before it is shown.
 	upToLastAt = regexp.MustCompile(`(?s)://.*@`)
 )
@@ -242,10 +243,15 @@ func storesLogin(key, value string) bool {
 
 // hasLogin reports whether s holds an address with a login. A token looks like
 // a user name, so any user part counts, except where a plain name is ordinary:
-// for ssh, and with onlyPassword, it takes a password.
+// for ssh, and with onlyPassword, it takes a password. After file:/// comes a
+// path, which has no user part.
 func hasLogin(s string, onlyPassword bool) bool {
 	for _, m := range addressUser.FindAllStringSubmatch(s, -1) {
-		if strings.Contains(m[2], ":") || !onlyPassword && !strings.Contains(strings.ToLower(m[1]), "ssh") {
+		scheme, slashes, user := strings.ToLower(m[1]), m[2], m[3]
+		if scheme == "file" && len(slashes) > 2 {
+			continue
+		}
+		if strings.Contains(user, ":") || !onlyPassword && !strings.Contains(scheme, "ssh") {
 			return true
 		}
 	}
