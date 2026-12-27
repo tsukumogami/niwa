@@ -1427,8 +1427,9 @@ head of the pull request won't be reviewed. Once the cause is put right, its
 next commit will be. If the instance is removed, a later pass tries the same
 head again.
 
-The message may name a git command to run in the repository. What that command
-prints can show a login, so don't paste it anywhere.
+The message may name a git command to run in the repository. Run no other git
+command there. What that command prints can show a login, so don't paste it
+anywhere.
 
 In a review, niwa leaves out a folder among the files of the pull request's
 clone that only looks like a git directory, with a `HEAD` file beside `objects/`
@@ -1897,7 +1898,8 @@ export are yours to delete once you've published.
 
 **Don't run git or an agent in the staged instance.** Its clone was written by
 a session that read untrusted content, and its hooks, configuration and files
-are the session's. Publish the exported draft from your own clone.
+are the session's. The one exception is a command that a refusal by the check
+for stored logins names. Publish the exported draft from your own clone.
 
 Decide exits 0 once the decision is recorded. Otherwise it exits non-zero with
 one of these words, as the `reason` of a `niwa.refusal/v1` document under

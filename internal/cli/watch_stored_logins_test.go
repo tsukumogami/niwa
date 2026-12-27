@@ -305,7 +305,7 @@ func TestRunWatchOnce_GoesOnPastAReviewsFiles(t *testing.T) {
 				t.Fatal("the pass doesn't say that a review was refused")
 			}
 			for _, want := range []string{
-				"staging acme/widget#1: ", c.text, "The rest of the instance was checked and stores no login",
+				"staging acme/widget#1: ", c.text, "The rest of the instance was checked and stores no login. A new commit whose files can all be checked can be reviewed. ",
 				"This pull request's head " + capPassHead(1) + " won't be reviewed; its next commit will be tried",
 			} {
 				if !strings.Contains(err.Error(), want) {

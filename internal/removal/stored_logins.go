@@ -105,8 +105,8 @@ type reviewFilesError struct{ error }
 func (e reviewFilesError) Unwrap() []error { return []error{e.error, ErrReviewFiles} }
 
 // restHoldsNoLogin is what a refusal over the pull request's files says of
-// everything else.
-const restHoldsNoLogin = "The rest of the instance was checked and stores no login"
+// everything else, and of what comes next.
+const restHoldsNoLogin = "The rest of the instance was checked and stores no login. A new commit whose files can all be checked can be reviewed"
 
 // unreadLogin refuses what the walk couldn't read, nil when it read all.
 func unreadLogin(f found) error {
@@ -159,7 +159,7 @@ func (e *Env) judgeLogin(caller, ctx context.Context, r foundRepo) error {
 	for _, en := range entries {
 		if en.Scope != "command" && storesLogin(en.Key, en.Value) {
 			key := scrub.ScrubEvidence(upToLastAt.ReplaceAllString(canonicalKey(en.Key), "://"), 200)
-			return fmt.Errorf("%w: the git configuration of %s holds a login under %q (a user name alone in an https:// address counts too, since a token looks the same there). If it comes from your workspace configuration or a setup script, take it out there, or the next session's clone has it again. If the instance is still there, take it out of the clone too: `git --no-pager config --list --show-origin --name-only`, run in it, names the file. It prints keys whole, a login in one included, so don't paste what it prints anywhere", errLoginFound, name, key)
+			return fmt.Errorf("%w: the git configuration of %s holds a login under %q (a user name alone in an https:// address counts too, since a token looks the same there). If it comes from your workspace configuration or a setup script, take it out there, or the next session's clone has it again. If the instance is still there, take it out of the clone too: `git --no-pager config --list --show-origin --name-only`, run in it, names the file. Run no other git command there. It prints keys whole, a login in one included, so don't paste what it prints anywhere", errLoginFound, name, key)
 		}
 	}
 	return nil

@@ -114,7 +114,7 @@ func TestCheckStoredLogins_Files(t *testing.T) {
 func TestCheckStoredLogins_SaysWhatToDo(t *testing.T) {
 	f := newFixture(t)
 	gitRun(t, f.clone, "config", "url.https://user:"+madeUpLogin+"@host.example/.insteadOf", "https://host.example/")
-	refusedFor(t, f.checkStoredLogins(), "tools/app ", "It prints keys whole, a login in one included")
+	refusedFor(t, f.checkStoredLogins(), "tools/app ", "Run no other git command there. It prints keys whole, a login in one included")
 
 	config := filepath.Join(f.clone, ".git", "config")
 	if err := os.WriteFile(config, []byte("[remote "+madeUpLogin), 0o600); err != nil {
