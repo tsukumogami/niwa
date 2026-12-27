@@ -2117,6 +2117,15 @@ in a new commit.
 
 ### Upgrade notes
 
+**The release that always lists `CLAUDE_CODE_MESSAGING_TOKEN` (see
+[Secret-named variables](#secret-named-variables)).** Before you upgrade to it,
+finish the staged reviews you want; `niwa watch staged` lists them. After the
+upgrade, a review an older niwa staged with a list that lacks that name isn't
+woken for a new commit or sent a follow-up. If it has a draft, `niwa watch draft
+<handle>` still prints it. Discard what's left after the upgrade, not before:
+an older niwa doesn't stage the same commit again for a review that had no
+draft.
+
 **The release that adds [What a session can read](#what-a-session-can-read)
 to this guide.** Reviews and document sessions staged before this release
 have to be discarded. This release checks a session against the list in its
