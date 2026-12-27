@@ -552,3 +552,33 @@ func TestStartDirHooksComeFromTheWorkspace(t *testing.T) {
 		}
 	})
 }
+
+// TestStartDirHooksRemedyReadsTheWorktreeRecords: a worktree's record that
+// holds its path and no session id still names niwa worktree apply, and records
+// that can't be read name no command rather than an error.
+func TestStartDirHooksRemedyReadsTheWorktreeRecords(t *testing.T) {
+	for _, c := range []struct {
+		name  string
+		write func(t *testing.T, sessions, wt string)
+		want  string
+	}{
+		{"a record with no session id", func(t *testing.T, sessions, wt string) {
+			writeTestFile(t, filepath.Join(sessions, startDirWorktreeID+".json"), `{"v":1,"status":"active","worktree_path":"`+wt+`"}`)
+		}, "&& niwa worktree apply "},
+		{"records that can't be read", func(t *testing.T, sessions, _ string) {
+			writeTestFile(t, sessions, "")
+		}, "niwa didn't make that directory and installs no hooks there"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			f := newResumeFixture(t, "")
+			declareStartDirGate(t, f.root)
+			f.presentInstance(t)
+			inst := f.instancePath()
+			wt := addGitWorktree(t, inst, filepath.Join(inst, ".niwa", "worktrees", "app-"+startDirWorktreeID))
+			c.write(t, filepath.Join(inst, ".niwa", "sessions"), wt)
+			if err := launchplan.CheckStartDirHooks(inst, wt); err == nil || !strings.Contains(err.Error(), c.want) {
+				t.Errorf("got %v, want it to say %q", err, c.want)
+			}
+		})
+	}
+}

@@ -317,6 +317,18 @@ func TestResolveSessionIDByPath_NoSessionID(t *testing.T) {
 	}
 }
 
+// TestResolveSessionIDByPath_UnreadableRecords verifies that records that can't
+// be read are that error, not exit 3's "nothing matched".
+func TestResolveSessionIDByPath_UnreadableRecords(t *testing.T) {
+	root := t.TempDir()
+	writeTestFile(t, filepath.Join(root, ".niwa", "sessions"), "")
+	_, err := resolveSessionIDByPath(root, filepath.Join(root, "wt-a"))
+	var ece *sessionattach.ExitCodeError
+	if err == nil || errors.As(err, &ece) || !strings.Contains(err.Error(), "listing sessions") {
+		t.Errorf("err = %v, want the listing's own error", err)
+	}
+}
+
 // TestResolveSessionIDByPath_SkipsTerminalSessions verifies that an ended
 // session whose WorktreePath matches is NOT resolved (its directory is gone;
 // resolving it would try to destroy an already-destroyed session).

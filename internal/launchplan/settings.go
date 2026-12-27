@@ -105,7 +105,7 @@ func RenderSettings(settings map[string]any) (string, bool) {
 		// encode, so this is a contributor's programming error. Returning no
 		// document would leave that contributor's record (rcInjected, for one)
 		// saying its key was sent, so it panics instead.
-		panic(fmt.Sprintf("RenderSettings: encoding launch settings: %v", err))
+		panic(fmt.Sprintf("renderLaunchSettings: encoding launch settings: %v", err))
 	}
 	return string(doc), true
 }
