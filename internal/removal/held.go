@@ -88,7 +88,7 @@ func (e *Env) checkHeld(ctx context.Context, t repoTarget, o callOpts, refs []re
 		}
 		if len(ps.remotes) == 0 {
 			out.errs = reviewErrs
-			out.keeps = reviewKeeps(refs)
+			out.keeps = e.reviewKeeps(refs)
 			return out
 		}
 	}
@@ -196,7 +196,7 @@ func (e *Env) checkHeld(ctx context.Context, t repoTarget, o callOpts, refs []re
 			names = append(names, refLabel(rf.Name))
 		}
 		names = append(names, unheldTags...)
-		out.errs = append(out.errs, "couldn't be checked against the clone URL: "+nameSome(names))
+		out.errs = append(out.errs, "couldn't be checked against the clone URL: "+e.nameSome(names))
 		return out
 	}
 	var labels, pushed []string
@@ -221,14 +221,14 @@ func (e *Env) checkHeld(ctx context.Context, t repoTarget, o callOpts, refs []re
 		if viaPrefix {
 			what = "commits no proof remote shows: "
 		}
-		out.keeps = append(out.keeps, what+nameSome(labels))
+		out.keeps = append(out.keeps, what+e.nameSome(labels))
 	}
 	if len(pushed) > 0 {
-		out.keeps = append(out.keeps, "pushed but not matched by content: "+nameSome(pushed)+
+		out.keeps = append(out.keeps, "pushed but not matched by content: "+e.nameSome(pushed)+
 			"; if a merged pull request holds these commits, release the branch with niwa release add")
 	}
 	if len(unheldTags) > 0 {
-		out.keeps = append(out.keeps, "local tags no proof remote lists at the same object: "+nameSome(unheldTags))
+		out.keeps = append(out.keeps, "local tags no proof remote lists at the same object: "+e.nameSome(unheldTags))
 	}
 	return out
 }
@@ -1281,7 +1281,7 @@ func (e *Env) reviewHeld(ctx context.Context, t repoTarget, o callOpts, refs []r
 // reviewKeeps names what a review clone with no proof remote holds beyond
 // its recorded pull-request heads: each branch or HEAD with its commit, and
 // each local tag.
-func reviewKeeps(refs []ref) []string {
+func (e *Env) reviewKeeps(refs []ref) []string {
 	var labels, tags []string
 	for _, rf := range refs {
 		if name, ok := strings.CutPrefix(rf.Name, "refs/tags/"); ok {
@@ -1292,10 +1292,10 @@ func reviewKeeps(refs []ref) []string {
 	}
 	var out []string
 	if len(labels) > 0 {
-		out = append(out, "commits after the recorded pull-request head: "+nameSome(labels))
+		out = append(out, "commits after the recorded pull-request head: "+e.nameSome(labels))
 	}
 	if len(tags) > 0 {
-		out = append(out, "local tags no proof remote lists at the same object: "+nameSome(tags))
+		out = append(out, "local tags no proof remote lists at the same object: "+e.nameSome(tags))
 	}
 	return out
 }

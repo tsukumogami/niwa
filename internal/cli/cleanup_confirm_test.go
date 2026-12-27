@@ -151,7 +151,7 @@ func TestCleanupConfirm_ARecordedSessionIsRemoved(t *testing.T) {
 // usable answer about. The two say different things.
 func TestCleanupConfirm_KotoStops(t *testing.T) {
 	unconfirmed := func(why string) string {
-		return "This session was not removed. niwa couldn't confirm koto's record of it (" + why + "). Nothing was deleted. Trying again later may be enough. " + wayOutOfAlpha()
+		return "This session was not removed. niwa couldn't confirm koto's record of it (" + why + "). Nothing was deleted. Trying again later may be enough. " + strings.TrimSuffix(wayOutOfAlpha(), ".") + ", unless it can confirm the session by then."
 	}
 	noRecord := unconfirmed("koto's answer names no record")
 	for name, tc := range map[string]struct {
@@ -177,7 +177,7 @@ func TestCleanupConfirm_KotoStops(t *testing.T) {
 		f := newConfirmCleanup(t)
 		lookKoto = func() (string, error) { return "", errors.New("not found") }
 		// Waiting doesn't bring koto, so the message doesn't suggest it.
-		want := strings.Replace(unconfirmed("koto isn't on PATH"), "Trying again later may be enough. ", "", 1)
+		want := "This session was not removed. niwa couldn't confirm koto's record of it (koto isn't on PATH). Nothing was deleted. " + wayOutOfAlpha()
 		if got := f.refused(t, clidoc.ReasonSessionUnconfirmed); got != want {
 			t.Errorf("detail = %q\nwant     %q", got, want)
 		}
@@ -642,6 +642,90 @@ func TestCleanupConfirm_LooksOnceMoreRightBeforeTheDeletion(t *testing.T) {
 			}
 			kept(t)
 		})
+	}
+}
+
+// koto fails once, the refusal names the command with both flags and says it
+// asks for a code; by then koto answers. The work is still shown first.
+func TestCleanupConfirm_TheListComesWithNoStopLeft(t *testing.T) {
+	f, _ := newDiscardCleanup(t)
+	f.answer(t, "exit 3")
+	if detail := f.refused(t, clidoc.ReasonSessionUnconfirmed, "--discard-unpushed"); !strings.Contains(detail, "--confirm --discard-unpushed") || !strings.Contains(detail, "asks for a code before it deletes anything.") {
+		t.Errorf("detail = %s", detail)
+	}
+	f.answer(t, "printf '%s' '"+kotoAnchorWithRun+"'")
+	if detail := f.refused(t, clidoc.ReasonNoTerminal, confirmDiscardFlags...); strings.Contains(detail, "couldn't confirm") || !strings.Contains(detail, "unpushed work") {
+		t.Errorf("detail = %s", detail)
+	}
+	tty := withTerminal("wrong\n")
+	f.refused(t, clidoc.ReasonNotConfirmed, confirmDiscardFlags...)
+	if got := tty.shown.String(); !strings.Contains(got, "seen.txt") {
+		t.Errorf("the prompt doesn't list the work:\n%s", got)
+	}
+	// A stop that comes back while the code is typed wasn't shown.
+	whileTyping(t, func() { f.answer(t, "exit 4") })
+	f.refused(t, clidoc.ReasonSessionUnrecorded, confirmDiscardFlags...)
+	f.answer(t, "printf '%s' '"+kotoAnchorWithRun+"'")
+	withTerminal("abcd2345\n")
+	f.removed(t, confirmDiscardFlags...)
+}
+
+// The list counts even when the setting goes while the code is typed.
+func TestCleanupConfirm_TheSettingGoesWhileTheCodeIsTyped(t *testing.T) {
+	f, p := newDiscardCleanup(t)
+	var kept func(*testing.T)
+	whileTyping(t, func() {
+		f.dropSetting(t)
+		kept = lateFile(t, p.inst, "late.txt")
+	})
+	f.refused(t, "unpushed-work", confirmDiscardFlags...)
+	kept(t)
+}
+
+// Branches, tags, stashes and commits on no branch are all named, however
+// many there are and however long their names.
+func TestCleanupConfirm_ThePromptNamesEveryRef(t *testing.T) {
+	f, p := newDiscardCleanup(t)
+	var want []string
+	long := strings.Repeat("long-", 15)
+	for where, dir := range map[string]string{"clone": p.clone, "job": p.scratch} {
+		main := gitSays(t, dir, "rev-parse", "HEAD")
+		commit := func(subject string) {
+			writeTestFile(t, filepath.Join(dir, "work.txt"), subject+"\n")
+			passGit(t, dir, "add", "work.txt")
+			passGit(t, dir, "commit", "-q", "-m", subject)
+		}
+		for i := range 8 {
+			branch := fmt.Sprintf("%s-branch-%s%d", where, long, i)
+			passGit(t, dir, "checkout", "-q", "-b", branch, main)
+			commit(branch)
+			tag := fmt.Sprintf("%s-tag-%s%d", where, long, i)
+			passGit(t, dir, "tag", "-a", "-m", tag, tag)
+			writeTestFile(t, filepath.Join(dir, "stashed.txt"), tag)
+			passGit(t, dir, "add", "stashed.txt")
+			passGit(t, dir, "stash", "push", "-q", "--", "stashed.txt")
+			want = append(want, branch, tag, fmt.Sprintf("stash@{%d}", i))
+		}
+		// One line of commits and seven more, all on no branch.
+		for i := range 7 {
+			dropped := fmt.Sprintf("%s-dropped-%d", where, i)
+			passGit(t, dir, "checkout", "-q", "--detach", main)
+			commit(dropped)
+			commit(dropped + "-top")
+			want = append(want, dropped+`"`, dropped+"-top")
+		}
+		passGit(t, dir, "checkout", "-q", "main")
+	}
+	tty := withTerminal("abcd2345\n")
+	f.removed(t, confirmDiscardFlags...)
+	shown := tty.shown.String()
+	for _, w := range want {
+		if !strings.Contains(shown, w) {
+			t.Errorf("the prompt doesn't name %q", w)
+		}
+	}
+	if strings.Contains(shown, " more") {
+		t.Errorf("the prompt counts what it doesn't name:\n%s", shown)
 	}
 }
 

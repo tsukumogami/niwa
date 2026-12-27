@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"path/filepath"
 	"strings"
@@ -560,12 +561,17 @@ func (r *handRefusal) waived() []release.Waived {
 	return out
 }
 
-// waivedItem is one item of waived with every file it counts, which its
-// evidence only names some of.
+// waivedItem is one item of waived with all of its evidence, which the record
+// cuts at a length, and every file it counts, which its evidence only names
+// some of.
 type waivedItem struct {
 	release.Waived
+	whole string
 	files []string
 }
+
+// wholeEvidence is ev cleaned for a terminal and not cut.
+func wholeEvidence(ev string) string { return removal.ScrubEvidence(ev, math.MaxInt) }
 
 func (r *handRefusal) waivedItems() []waivedItem {
 	var out []waivedItem
@@ -576,7 +582,7 @@ func (r *handRefusal) waivedItems() []waivedItem {
 				w.Paths = append(w.Paths, v)
 			}
 		}
-		out = append(out, waivedItem{w, c.Paths})
+		out = append(out, waivedItem{w, wholeEvidence(c.Evidence), c.Paths})
 	}
 	add := func(repo workspace.RepoScan, listed []string) {
 		one := func(line string, files []string) {
@@ -584,7 +590,7 @@ func (r *handRefusal) waivedItems() []waivedItem {
 			if v, ok := clidoc.Clean(repo.Name); ok {
 				w.Paths = []string{v}
 			}
-			out = append(out, waivedItem{w, files})
+			out = append(out, waivedItem{w, wholeEvidence(line), files})
 		}
 		if repo.Skipped != "" {
 			one(repo.Name+": "+repo.Skipped, listed)

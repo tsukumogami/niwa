@@ -2031,8 +2031,11 @@ refused. Only cleanup makes these checks; `niwa reap`, `niwa retire` and `niwa
 destroy` don't.
 
 `--discard-unpushed` doesn't waive the stops. Given together with `--confirm`, the
-terminal lists all the work that goes too, file by file, before it asks for the
-code, and no work that isn't on the list goes. When niwa can't make the list whole,
+terminal lists all the work that goes too, every file, branch, tag and stash by
+name, before it asks for the code, and no work that isn't on the list goes. It does
+so whenever there is such work, also when neither stop holds any more. Files that
+never keep a session, git-ignored ones for example, go as in any cleanup and aren't
+listed. When niwa can't make the list whole,
 because git can't read a repository, a folder can't be read or a commit can't be
 compared with a remote, it asks for no code and removes nothing. The message names
 the repository and the reason: it has no remote, the remote can't be reached, or

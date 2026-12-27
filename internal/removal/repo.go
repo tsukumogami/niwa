@@ -598,7 +598,7 @@ func (e *Env) readRepo(ctx context.Context, t repoTarget, rp repoPolicy, rc repo
 	if stashErr != nil {
 		keepAt(&errs, stashErr.Error())
 	} else if len(stashes) > 0 {
-		keepAt(&stashKeeps, "stashes: "+nameSome(stashes))
+		keepAt(&stashKeeps, "stashes: "+e.nameSome(stashes))
 		gitDirClass = ClassUnique
 	}
 

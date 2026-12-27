@@ -13,7 +13,6 @@ import (
 	"github.com/tsukumogami/niwa/internal/attribution"
 	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/removal"
-	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/sessionlist"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
@@ -60,8 +59,13 @@ func (s cleanupStop) detail(target string, discard, others bool) string {
 	if others {
 		anyway += ", once nothing else keeps it"
 	}
-	text += fmt.Sprintf("You can leave it as it is. %s, a person opens a terminal in the workspace folder and runs niwa %s; niwa then asks for a code before it deletes anything.",
+	text += fmt.Sprintf("You can leave it as it is. %s, a person opens a terminal in the workspace folder and runs niwa %s; niwa then asks for a code before it deletes anything",
 		anyway, cleanupConfirmCommand(target, discard))
+	if s.retry && !discard {
+		// With nothing left to confirm, --confirm asks only about a list.
+		text += ", unless it can confirm the session by then"
+	}
+	text += "."
 	if s.ids != "" {
 		text += " The two ids: " + s.ids
 	}
@@ -80,7 +84,7 @@ func cleanupConfirmCommand(target string, discard bool) string {
 
 // cleanupConfirm is what a cleanup was told about the two stops: whether
 // --confirm was given and, once a person typed the code, the stops they were
-// shown and what the checks before the code had found.
+// shown, if any, and what the checks before the code had found.
 type cleanupConfirm struct {
 	given     bool
 	confirmed []cleanupStop
@@ -181,9 +185,9 @@ func (s *cleanupSeen) lines() string {
 		return ""
 	}
 	var b strings.Builder
-	fmt.Fprintf(&b, "With --%s this goes too, and can't be brought back:\n", cleanupDiscardUnpushedFlag)
+	fmt.Fprintf(&b, "With --%s this goes too, and can't be brought back. Files niwa never keeps a session for, git-ignored ones for example, go as in any cleanup and aren't listed:\n", cleanupDiscardUnpushedFlag)
 	for _, w := range s.waived {
-		fmt.Fprintf(&b, "  %s\n", removalpass.KeptCheckLine(removal.Check{Name: removal.CheckName(w.Check), Evidence: w.Evidence}))
+		fmt.Fprintf(&b, "  %s check: %s\n", w.Check, w.whole)
 		for _, f := range w.files {
 			fmt.Fprintf(&b, "    %s\n", removal.ScrubEvidence(f, 4096))
 		}
@@ -192,8 +196,9 @@ func (s *cleanupSeen) lines() string {
 }
 
 // cleanupNeedsCode is what a cleanup given --confirm returns when every
-// other check passed and only stops nobody confirmed yet are left. Nothing
-// was removed. cleanupCommand asks for the code and never returns it.
+// other check passed and only stops nobody confirmed yet are left, or work
+// --discard-unpushed lets go that nobody was shown yet. Nothing was removed.
+// cleanupCommand asks for the code and never returns it.
 type cleanupNeedsCode struct {
 	stops []cleanupStop
 	seen  *cleanupSeen
@@ -203,11 +208,13 @@ func (e *cleanupNeedsCode) Error() string { return "the cleanup needs a person's
 
 // judgeStops looks for the two stops and adds each one nobody confirmed to
 // b. nothingLeft says neither the instance, a job directory nor an agent
-// entry is there to delete. It returns a cleanupNeedsCode instead when
-// --confirm was given and no code was typed yet. With --confirm, something
-// else blocking the cleanup comes first, and the stops are named as not
-// checked.
-func judgeStops(ctx context.Context, c sessionlist.Candidate, p cleanupPlan, nothingLeft bool, b *cleanupBlockers) error {
+// entry is there to delete. work says --discard-unpushed lets something go,
+// which a person has to be shown first. It returns a cleanupNeedsCode instead
+// when --confirm was given and no code was typed yet, for such work with no
+// stop too: koto may have failed only when the person was told to use the
+// flags. With --confirm, something else blocking the cleanup comes first, and
+// the stops are named as not checked.
+func judgeStops(ctx context.Context, c sessionlist.Candidate, p cleanupPlan, nothingLeft, work bool, b *cleanupBlockers) error {
 	if p.confirm.given && b.blocked() {
 		b.skip("it is checked only once nothing else blocks the cleanup", cleanupCheckConfirm)
 		return nil
@@ -218,10 +225,7 @@ func judgeStops(ctx context.Context, c sessionlist.Candidate, p cleanupPlan, not
 			open = append(open, s)
 		}
 	}
-	if len(open) == 0 {
-		return nil
-	}
-	if p.confirm.given && p.confirm.confirmed == nil {
+	if p.confirm.given && p.confirm.seen == nil && (len(open) > 0 || work) {
 		return &cleanupNeedsCode{stops: open}
 	}
 	others := b.blocked()
@@ -337,10 +341,13 @@ func resumedUnderID(data []byte, path []string, sessionID string) string {
 }
 
 // confirmRefusal refuses a cleanup whose stops nobody confirmed: why, that
-// nothing was removed, then what niwa couldn't confirm, so a caller that never
-// saw the prompt learns it too.
+// nothing was removed, then, if there are any, what niwa couldn't confirm, so
+// a caller that never saw the prompt learns it too.
 func confirmRefusal(c sessionlist.Candidate, target string, stops []cleanupStop, reason, why, next string) error {
-	text := why + "; nothing was removed" + next + ". What niwa couldn't confirm about session " + c.SessionID + ":"
+	text := why + "; nothing was removed" + next + "."
+	if len(stops) > 0 {
+		text += " What niwa couldn't confirm about session " + c.SessionID + ":"
+	}
 	for _, s := range stops {
 		text += " " + s.what
 	}
@@ -357,7 +364,10 @@ func confirmCleanup(c sessionlist.Candidate, target string, need *cleanupNeedsCo
 	refuse := func(reason, why string) error {
 		return confirmRefusal(c, target, need.stops, reason, why, "")
 	}
-	const decision = "removing a session niwa couldn't confirm is a person's decision"
+	decision := "removing a session niwa couldn't confirm is a person's decision"
+	if len(need.stops) == 0 {
+		decision = "with --" + cleanupConfirmFlag + ", deleting unpushed work is a person's decision"
+	}
 	place := cleanupPlace(c.WorkspaceRoot)
 	switch {
 	case place.Kind == attribution.Agent:

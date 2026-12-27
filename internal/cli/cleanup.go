@@ -1050,7 +1050,11 @@ func cleanupInstance(ctx context.Context, cc *removalpass.ClaudeCalls, c session
 	// list has to be whole: a check that couldn't run refuses instead of being
 	// waived. The files are read before the judgment, so one that changes
 	// while it runs is noticed later.
-	listsWork := p.discard && p.confirm.given && gate.ConfirmsSession()
+	// Once a list was confirmed it counts, whatever the configuration says now.
+	listsWork := p.discard && p.confirm.given && (gate.ConfirmsSession() || p.confirm.seen != nil)
+	if listsWork && env != nil {
+		env.NameEverything()
+	}
 	var jobDirs []string
 	for _, j := range jobs {
 		jobDirs = append(jobDirs, j.Dir)
@@ -1185,7 +1189,7 @@ func cleanupInstance(ctx context.Context, cc *removalpass.ClaudeCalls, c session
 	}
 	if gate.ConfirmsSession() {
 		nothingLeft := !p.onDisk && !p.removeEntry && leftDir == ""
-		if err := judgeStops(ctx, c, p, nothingLeft, b); err != nil {
+		if err := judgeStops(ctx, c, p, nothingLeft, listsWork && len(waivedItems) > 0, b); err != nil {
 			var need *cleanupNeedsCode
 			if errors.As(err, &need) {
 				need.seen = &cleanupSeen{judgment: judgment, onDisk: p.onDisk, files: files, waived: waivedItems}
@@ -1212,13 +1216,13 @@ func cleanupInstance(ctx context.Context, cc *removalpass.ClaudeCalls, c session
 	// hadn't seen it. The refusal names only that, and the same command run
 	// again judges it with the rest and discards it.
 	lookAgain := func() {
-		if refuseUnseen(); b.blocked() {
-			return
-		}
 		late := judgment.lookAgain(ctx)
 		wayOut := cleanupWayOut(target)
 		if p.discard {
 			wayOut = cleanupLateWayOut
+		}
+		if listsWork && p.confirm.seen != nil {
+			wayOut = cleanupUnseenWayOut
 		}
 		refusal := lateRefusal(dir, late).withWayOut("nothing was removed", wayOut)
 		if !refusal.empty() {
@@ -1228,6 +1232,9 @@ func cleanupInstance(ctx context.Context, cc *removalpass.ClaudeCalls, c session
 		released = append(released, removalpass.ReleasedDocs(late.Released)...)
 		releasedRels = append(releasedRels, late.Released...)
 		letGo = append(letGo, late.LetGo...)
+		// Last, so that nothing niwa does itself comes between the read of
+		// the files and the first deletion.
+		refuseUnseen()
 	}
 
 	restoreMarker := func() {}
