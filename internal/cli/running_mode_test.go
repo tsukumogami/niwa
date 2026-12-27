@@ -268,6 +268,18 @@ func TestRunningMode_NotSeen(t *testing.T) {
 		t.Fatalf("mode %q, %v\n%s", d.mode, d.err, d.stderr)
 	}
 	requireAll(t, d.stderr, "was launched in acceptEdits, and niwa can't tell which mode it runs in now (its gate hook has recorded none)")
+
+	d = dispatchSwitched(t, dispatcherNoMode, "default", "")
+	if d.err != nil || d.mode != "default" || strings.Count(d.stderr, "can't tell which") != 1 {
+		t.Fatalf("mode %q, %v\n%s", d.mode, d.err, d.stderr)
+	}
+	requireAll(t, d.stderr, "so the worker's was compared with the one it was launched with, which was none and counts as default\n")
+
+	d = dispatchSwitched(t, "acceptEdits", "", "bypassPermissions")
+	if d.err == nil || d.fakes.launchCalled != 0 {
+		t.Fatalf("launched %d, %v\n%s", d.fakes.launchCalled, d.err, d.stderr)
+	}
+	requireAll(t, d.err.Error(), "was launched in acceptEdits, and niwa can't tell which mode it runs in now (its gate hook has recorded none)")
 }
 
 // A change the hook couldn't record leaves the stricter mode it had seen, and
@@ -537,4 +549,85 @@ func TestRunningMode_CodexWorker(t *testing.T) {
 	var warn strings.Builder
 	c.narrow(&warn, "", permissionSourceNone, spec.Flags, "")
 	requireAll(t, warn.String(), "can't tell which permission mode", "launched with, bypassPermissions")
+}
+
+// callerNotNamed is a chat in an instance a dispatch made, running dispatch
+// from the workspace root: niwa can't say which dispatch started it.
+func callerNotNamed(t *testing.T) *chatWorld {
+	t.Helper()
+	w := newChatWorld(t)
+	w.record(chatPID, chatSession, "interactive", w.dispatched(w.root), "")
+	return w
+}
+
+// When niwa can name no dispatch for the caller and saw no mode for it,
+// dispatch says once that the running mode isn't known. The worker's mode is
+// the one it had without the line.
+func TestRunningMode_CallerNotNamed(t *testing.T) {
+	const own = "niwa can't tell which mode the calling session runs in now (its gate hook has recorded none)"
+
+	w := callerNotNamed(t)
+	mode, stderr := w.dispatch()
+	if mode != "default" || strings.Count(stderr, "can't tell which mode") != 1 || strings.Contains(stderr, "can't tell which permission mode") {
+		t.Errorf("narrowed: the worker launches in %q\n%s", mode, stderr)
+	}
+	requireAll(t, strings.Join(capLines(stderr), "\n"), own)
+
+	w = callerNotNamed(t)
+	dispatchPermissionMode = "plan"
+	mode, stderr = w.dispatch()
+	if mode != "plan" || strings.Count(stderr, "can't tell which") != 1 {
+		t.Errorf("not narrowed: the worker launches in %q\n%s", mode, stderr)
+	}
+	requireAll(t, stderr, "niwa dispatch: niwa can't tell which permission mode the calling session runs in now (its gate hook has recorded none), so the worker's was compared with default, since its dispatcher has no permission mode on record (")
+
+	w = callerNotNamed(t)
+	dispatchPermissionMode = "bypassPermissions"
+	_, _, err := runDispatchCmd(t, "do a thing")
+	if err == nil || w.fakes.launchCalled != 0 {
+		t.Fatalf("refused: launched %d, %v", w.fakes.launchCalled, err)
+	}
+	requireAll(t, err.Error(), own)
+}
+
+// The line is for a session whose mode niwa can't tell. One it saw, one that
+// has no permission modes and a person's own chat get none, and beside a
+// dispatcher whose own line says it there is no second one.
+func TestRunningMode_CallerNotNamedStaysQuiet(t *testing.T) {
+	for name, tc := range map[string]struct {
+		setup func(t *testing.T) *chatWorld
+		want  int
+	}{
+		"seen": {func(t *testing.T) *chatWorld {
+			w := callerNotNamed(t)
+			if err := workspace.RecordRunningMode(w.root, chatSession, "plan", time.Now()); err != nil {
+				t.Fatal(err)
+			}
+			return w
+		}, 0},
+		"a Codex session": {func(t *testing.T) *chatWorld {
+			w := newChatWorld(t)
+			w.codex(w.dispatched(w.root))
+			return w
+		}, 0},
+		"a person's chat": {newChatWorld, 0},
+		"beside a named dispatcher": {func(t *testing.T) *chatWorld {
+			w := callerNotNamed(t)
+			other := installedInstance(t, w.root, "test-ws-other", strings.ReplaceAll(parentRecord(t), parentDispatchID, otherDispatchID))
+			recordLaunchMode(t, w.root, otherDispatchID, "bypassPermissions")
+			chdir(t, other)
+			return w
+		}, 1},
+	} {
+		for _, flag := range []string{"", "plan"} {
+			t.Run(name+" "+flag, func(t *testing.T) {
+				w := tc.setup(t)
+				dispatchPermissionMode = flag
+				mode, stderr := w.dispatch()
+				if got := strings.Count(stderr, "can't tell which mode") + strings.Count(stderr, "can't tell which permission mode"); got != tc.want {
+					t.Errorf("said %d times, want %d; the worker launches in %q\n%s", got, tc.want, mode, stderr)
+				}
+			})
+		}
+	}
 }

@@ -74,7 +74,7 @@ type modeCap struct {
 	// nothing about it points to a dispatch. It limits nothing.
 	unplaced string
 	// own is the mode the calling session was last seen in, when its id is
-	// no dispatcher's (readRunning).
+	// no dispatcher's, or only why niwa knows none (readRunning).
 	own runningMode
 }
 
@@ -106,7 +106,7 @@ func (c *modeCap) why(wanted string) string {
 		modes = append(modes, d.describe())
 		unknown = unknown || d.unknown != ""
 	}
-	if c.own.seen != "" {
+	if c.own != (runningMode{}) {
 		modes = append(modes, c.own.describeOwn())
 	}
 	terminal := "run this dispatch from a terminal outside any agent session, at the workspace root"

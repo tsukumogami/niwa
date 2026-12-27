@@ -93,8 +93,11 @@ func (d dispatcherMode) describeRunning(who string) string {
 // describeOwn names the mode the calling session itself was last seen in, for
 // one that runs under an id no dispatcher's session is known by.
 func (r runningMode) describeOwn() string {
-	if r.unsure == "" {
+	switch {
+	case r.unsure == "":
 		return "niwa last saw the calling session in " + r.seenIn()
+	case r.seen == "":
+		return fmt.Sprintf("niwa can't tell which mode the calling session runs in now (%s)", r.unsure)
 	}
 	return fmt.Sprintf("niwa last saw the calling session in %s but can't tell which mode it runs in now (%s)", r.seenIn(), r.unsure)
 }
@@ -128,16 +131,33 @@ func (c *modeCap) noteRunningUnknown(warn io.Writer) {
 		fmt.Fprintf(warn, "niwa dispatch: niwa can't tell which permission mode dispatch %s runs in now (%s), so the worker's was compared with %s\n",
 			d.dispatchID, d.running.unsure, strings.Join(with, ", and with "))
 	}
-	if c.own.unsure != "" {
+	switch {
+	case c.own.unsure == "":
+	case c.own.seen == "":
+		fmt.Fprintf(warn, "niwa dispatch: niwa can't tell which permission mode the calling session runs in now (%s), so the worker's was compared with %s, since its dispatcher has no permission mode on record (%s)\n",
+			c.own.unsure, modecap.Default, c.unrecorded())
+	default:
 		fmt.Fprintf(warn, "niwa dispatch: niwa can't tell which permission mode the calling session runs in now (%s), so the worker's was compared with the one niwa last saw it in, %s\n",
 			c.own.unsure, c.own.seenIn())
 	}
 }
 
+// unrecorded is why the first dispatcher with no launch mode on record has
+// none, "" when each has one.
+func (c *modeCap) unrecorded() string {
+	for _, d := range c.dispatchers {
+		if d.unknown != "" {
+			return d.unknown
+		}
+	}
+	return ""
+}
+
 // readRunning reads the running mode of each dispatcher niwa can name, and
 // the calling session's own when its id is none of theirs. That one may be a
 // dispatcher's session under a new id niwa can't tie to it, as after /clear,
-// so its mode counts beside theirs.
+// so its mode counts beside theirs. With no mode seen for either, own keeps
+// only the reason, so that dispatch says the running mode isn't known.
 func (c *modeCap) readRunning(root string, caller callerSession) {
 	defer c.rankSeen()
 	callerID := modeSessionID(caller)
@@ -157,10 +177,16 @@ func (c *modeCap) readRunning(root string, caller callerSession) {
 		c.own = own
 		return
 	}
+	said := false
 	for i := range c.dispatchers {
-		if r := &c.dispatchers[i].running; r.seen != "" && r.unsure == "" {
+		r := &c.dispatchers[i].running
+		if r.seen != "" && r.unsure == "" {
 			r.unsure = "the calling session runs under another id, and " + own.unsure
 		}
+		said = said || r.unsure != ""
+	}
+	if !said && c.unrecorded() != "" {
+		c.own = own
 	}
 }
 
