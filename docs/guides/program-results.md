@@ -1024,8 +1024,9 @@ The flag can be given more than once, and then keeps the rows of every role
 it names, each row once. `workspaces` is the same with or without it. Any
 other word, an empty one, or the flag with a target is a usage error, exit 2:
 no rows are printed, and under `--json` the refusal's reason is `usage`. The
-text listing and `--json` give the same rows. A workspace where no review was
-ever staged lists no row under `--session-role pr-reviewer` and exits 0.
+text listing and `--json` give the same rows. When no review was ever staged in
+any workspace registered on the host, `--session-role pr-reviewer` lists no row
+and exits 0.
 
 Each `workspaces` entry:
 

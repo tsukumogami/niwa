@@ -848,9 +848,10 @@ the jobs directory is one niwa trusts (a real directory you own that nobody
 else can write) and holds no entry for the session. A group-write bit, as a
 umask of 002 sets, is allowed only for your own private group, and never on
 macOS: the group must be your account's primary group with an id of 1000 or
-more, `/etc/nsswitch.conf` must name only `files` for passwd and group, and no
-other account may be a member or have it as its primary group, so a shared
-group such as macOS's `staff` or a Linux host's `users` doesn't pass. Any
+more, no other account may be a member or have it as its primary group, and
+every other account source of the host must visibly have nothing to add
+([What counts as your private group](#what-counts-as-your-private-group)), so a
+shared group such as macOS's `staff` or a Linux host's `users` doesn't pass. Any
 write bit, the group's or everyone's, is also allowed when a directory on the
 way from your home directory to the jobs directory is closed to other
 accounts: yours, with no search bit for others, and none for its group
@@ -863,7 +864,7 @@ about whether you deleted the session, so it reads as unreadable and keeps the
 instance: an entry that can't be opened, won't decode, records no `sessionId`
 or names another session, and a jobs directory that is missing, isn't a
 directory, is a symlink, isn't yours, or is writable by everyone or by a
-group that isn't your private one (or whose members can't be read), including one
+group that isn't your private one (or whose members niwa can't tell), including one
 someone deleted by hand. For a jobs directory fault, the kept line gives what
 is wrong and the directory's path first, then the ways out: fix it, set
 `CLAUDE_CONFIG_DIR` to the directory Claude Code uses, or run
@@ -917,6 +918,47 @@ session id the entry-present liveness rule can't run. The backstop never takes
 a developer instance under its usual name, since that name lacks the dispatch
 form, but an instance renamed into that form is a backstop candidate once it's
 past the TTL.
+
+### What counts as your private group
+
+niwa takes a group for your own only when the local files show no one else in
+it and every other source `/etc/nsswitch.conf` names for passwd, group and
+initgroups visibly has nothing to add at that moment. An ordinary Ubuntu host
+names `systemd` there, and `sss` too once sssd's packages are installed, so
+naming one isn't enough to refuse. niwa reads files and folder listings only;
+it runs no `getent` or `id` and asks no service, since a frozen one would keep
+it waiting.
+
+| Source | Has nothing to add when | Otherwise |
+|--------|-------------------------|-----------|
+| `files` | `/etc/group` has one line for the group and neither it nor `/etc/passwd` puts another account in it | not private when another account is there; can't tell when the line is missing or doubled, or a file can't be read |
+| `systemd` | `/etc/userdb`, `/run/userdb`, `/run/host/userdb`, `/usr/local/lib/userdb` and `/usr/lib/userdb` are missing or empty, and `/run/systemd/userdb` holds only the sockets of systemd's own services that serve no person's account | can't tell; systemd-homed's `io.systemd.Home` counts here |
+| `sss` | sssd never ran on the host, so `/var/lib/sss/pipes/nss` doesn't exist | can't tell, also while sssd is stopped |
+| `ldap`, `winbind`, `compat`, `nis` and any other | never | can't tell |
+
+A missing or malformed `/etc/nsswitch.conf`, and one that is a symbolic link,
+as on Fedora, reads as can't tell as well. niwa then keeps the job directory,
+and the refusal names the directory, the group and the cause:
+
+```
+can't tell whether another account can write to /home/alice/.claude/jobs/ab12cd34 through group alice (1500): sssd is set up here and can add members
+```
+
+Running the command again gives the same answer. When no other account is in
+the group, `chmod 700` on the folder the jobs directory is in, `~/.claude`
+unless `CLAUDE_CONFIG_DIR` says otherwise, settles it for later sessions too:
+nobody else can reach the job directories then, whatever their group holds. The
+refusal prints that command when the folder is yours and lies between your home
+directory and the jobs directory. Otherwise it says what keeps niwa from
+telling.
+
+The rule guards against mistakes, not against someone hiding a member. A
+userdb service that is stopped when niwa looks, such as systemd-homed, has no
+socket and isn't seen, though it can add members once it starts. A later
+systemd that reads another userdb folder, or an sssd built with another socket
+path, isn't seen either. Neither is an access control list: an entry that lets
+another account write shows only as the group's write bit, which a private group
+passes.
 
 ### What a session in use keeps
 
@@ -4244,8 +4286,9 @@ with nothing above the jobs closed, they are writable by group, and retask
 leaves the copy. niwa doesn't change the mode itself; every refusal for group
 or other write is held and names the fix, `chmod go-w` on that one directory
 (not recursive), for you to run once you know nobody else has written there.
-A check that couldn't finish, such as a group file it couldn't read, is
-could-not-check: it names no `chmod` and says to run the command again.
+A check that couldn't finish is could-not-check: it says to run the command
+again, or, when niwa can't tell who is in the directory's group, what to do
+instead ([What counts as your private group](#what-counts-as-your-private-group)).
 That check is niwa's: `claude rm` itself removes such a job, so a person can
 stop and remove the copy in Claude Code by the short id the `copy-left` error
 gives. The error prints no commands for it. niwa doesn't look for unsaved work in a directory this check
