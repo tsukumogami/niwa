@@ -231,6 +231,37 @@ func TestCleanupDiscardUnpushedNeedsATerminal(t *testing.T) {
 	}
 }
 
+// The checks a refusal of the caller left out say why: a terminal is missing,
+// or the caller may not clean up the session, whatever flags it gave.
+func TestCleanupSaysWhyACallersChecksWereNotMade(t *testing.T) {
+	confirm, discard := "--"+cleanupConfirmFlag, "--"+cleanupDiscardUnpushedFlag
+	for _, c := range unplacedCallers() {
+		for _, flags := range [][]string{nil, {confirm}, {discard}, {confirm, discard}} {
+			word, want := c.refused, "this caller may not clean up the session"
+			if word == "" {
+				if c.terminal || flags == nil {
+					continue // The caller is let in.
+				}
+				word, want = clidoc.ReasonNoTerminal, "this command needs a person at a terminal"
+			}
+			t.Run(strings.Join(append([]string{c.name}, flags...), " "), func(t *testing.T) {
+				f := cleanupLineageFixture(t)
+				c.become(t, &cleanupPlace)
+				out, _, err := f.run(t, append(append([]string{"--json"}, flags...), tgtAlpha.sessionID)...)
+				_, doc := assertCleanupRefused(t, out, err, tgtAlpha.sessionID, word)
+				if len(doc.NotChecked) == 0 {
+					t.Error("the document names no check as not made")
+				}
+				for _, n := range doc.NotChecked {
+					if n.Reason != want {
+						t.Errorf("%q wasn't made because %q, want %q", n.Check, n.Reason, want)
+					}
+				}
+			})
+		}
+	}
+}
+
 // A use without a terminal that can't be written to the log isn't let
 // through. One at a terminal writes no line, so the log doesn't matter to it.
 func TestStopAndCleanupNeedTheLogOnlyWithoutATerminal(t *testing.T) {

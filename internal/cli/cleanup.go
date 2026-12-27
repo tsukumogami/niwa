@@ -567,10 +567,10 @@ func cleanupSession(ctx context.Context, c sessionlist.Candidate, target string,
 		}
 	}
 	place, err := unplacedAsPerson(verbCleanup, target, needs, c, cleanupPlace(c.WorkspaceRoot))
-	if err == nil {
-		err = lineageCallerRefusal(verbCleanup, "cleans up", "nothing was removed", c, target, place)
-	}
 	if err != nil {
+		return early("this command needs a person at a terminal", err)
+	}
+	if err := lineageCallerRefusal(verbCleanup, "cleans up", "nothing was removed", c, target, place); err != nil {
 		return early("this caller may not clean up the session", err)
 	}
 	found, why, onDiskAnswer := cleanupInstanceOnDisk(c.InstancePath)
