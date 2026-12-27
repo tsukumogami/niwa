@@ -362,13 +362,12 @@ func acceptRecordedGuardPath(rec watch.StagedRecord, merged map[string]any) erro
 	return nil
 }
 
-// openStagedReview is watch open's decision for one staged review. It mirrors
-// pruneStagedRecord's order, so open and the prune agree about a record:
-// lock, liveness, halted, freshness. It differs in what a keep means: the
-// prune keeps a record and moves on, open keeps it and refuses to attach. The
-// one exception is a review with an older list whose session is gone: the
-// prune removes it, and open leaves it to the prune, since removing it can
-// change the handled list and open doesn't hold the workspace's pass lock.
+// openStagedReview is watch open's decision for one staged review. It follows
+// pruneStagedRecord's order: lock, liveness, halted, freshness. It differs in
+// what a keep means: the prune keeps a record and moves on, open keeps it and
+// refuses to attach. A review with an older list whose session is gone is left
+// to the prune, since removing it can change the handled list and open doesn't
+// hold the workspace's pass lock.
 //
 // The lock is held through the check and released before the attach, which
 // lasts as long as the developer stays attached and must not block a watcher
