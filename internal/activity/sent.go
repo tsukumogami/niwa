@@ -147,7 +147,7 @@ func ReadBackTo(ctx context.Context, path string, from int64, since, now time.Ti
 		if err != nil || ReachesBack(res, since, now) {
 			return res, err
 		}
-		from *= 4
+		from = max(from, 1) * 4
 	}
 }
 

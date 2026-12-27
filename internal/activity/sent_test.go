@@ -250,6 +250,13 @@ func TestReadBackTo(t *testing.T) {
 	if err != nil || !res.Whole || len(res.Turns) != 600 {
 		t.Errorf("read %d turns, whole %v, %v; want all of it", len(res.Turns), res.Whole, err)
 	}
+	// Starting from nothing grows too. The deadline ends a read that doesn't.
+	soon, stop := context.WithTimeout(t.Context(), 20*time.Second)
+	defer stop()
+	res, err = ReadBackTo(soon, path, 0, since, at(10*time.Hour))
+	if err != nil || !ReachesBack(res, since, at(10*time.Hour)) {
+		t.Errorf("starting from nothing: read from %d, %v; want a part that reaches back", res.Start, err)
+	}
 
 	ended, cancel := context.WithCancel(t.Context())
 	cancel()
