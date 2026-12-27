@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -21,9 +22,10 @@ import (
 // lock, right before it creates the instance.
 func TestWorkspaceMakeKeepsAFolderMadeFromOutside(t *testing.T) {
 	needGit(t)
-	gitconfig := makeEnv(t)
-	url := "file://" + authFixtureRepo(t)
-	failContentStep(t, gitconfig)
+	makeEnv(t)
+	bare := authFixtureRepo(t)
+	failContentStep(t, bare)
+	url := "file://" + bare
 
 	folder := filepath.Join(canonicalTempDir(t), "ws")
 	notes := filepath.Join(folder, "acme", "notes.txt")
@@ -61,9 +63,10 @@ func TestWorkspaceMakeKeepsAFolderMadeFromOutside(t *testing.T) {
 // gives the instance's lock back, which comes between the two.
 func TestWorkspaceMakeKeepsAFolderMadeAfterItsOwnWent(t *testing.T) {
 	needGit(t)
-	gitconfig := makeEnv(t)
-	url := "file://" + authFixtureRepo(t)
-	failContentStep(t, gitconfig)
+	makeEnv(t)
+	bare := authFixtureRepo(t)
+	failContentStep(t, bare)
+	url := "file://" + bare
 
 	folder := filepath.Join(canonicalTempDir(t), "ws")
 	instance := filepath.Join(folder, "acme")
@@ -120,9 +123,10 @@ func (s *putAtCloneStepSink) StepStarted(step string) {
 // must keep it too.
 func TestWorkspaceMakeKeepsAFolderTheCreateKept(t *testing.T) {
 	needGit(t)
-	gitconfig := makeEnv(t)
-	url := "file://" + authFixtureRepo(t)
-	failContentStep(t, gitconfig)
+	makeEnv(t)
+	bare := authFixtureRepo(t)
+	failContentStep(t, bare)
+	url := "file://" + bare
 
 	folder := filepath.Join(canonicalTempDir(t), "ws")
 	notes := filepath.Join(folder, "acme", "notes.txt")
@@ -169,12 +173,25 @@ func TestWorkspaceMakeKeepsAFolderNotItsOwnWhenAPluginListIsNotDelivered(t *test
 	}
 }
 
-// failContentStep makes a make's content step fail: a git template turns a
-// clone's .git/info into a file (see
-// TestWorkspaceMakeRollsBackAContentFailureAfterAFailedClone).
-func failContentStep(t *testing.T, gitconfig string) {
+// failContentStep makes the content step of a run that clones the bare
+// repository at bare fail: the repository's last commit holds a file named
+// .claude, so the clone has no folder there for niwa's settings.
+func failContentStep(t *testing.T, bare string) {
 	t.Helper()
-	templates := canonicalTempDir(t)
-	probeWriteFile(t, filepath.Join(templates, "info"), "not a directory\n")
-	probeWriteFile(t, gitconfig, "[init]\n\ttemplateDir = "+templates+"\n")
+	work := filepath.Join(canonicalTempDir(t), "work")
+	git := func(args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", args...)
+		cmd.Env = append(os.Environ(),
+			"GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@example.invalid",
+			"GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@example.invalid")
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %s: %v\n%s", strings.Join(args, " "), err, out)
+		}
+	}
+	git("clone", "--quiet", bare, work)
+	probeWriteFile(t, filepath.Join(work, ".claude"), "not a directory\n")
+	git("-C", work, "add", ".claude")
+	git("-C", work, "commit", "--quiet", "-m", "a file named .claude")
+	git("-C", work, "push", "--quiet", "origin", "HEAD")
 }

@@ -56,6 +56,15 @@ const (
 	// and still count. A turn dated later is ignored, so a forged timestamp
 	// can't pin the activity ahead.
 	FutureSlack = time.Minute
+	// firstDated is how many of the first dated lines a scan read
+	// QuietBeyondRead goes by (Result.FirstDated). With more than one, a line
+	// with a wrong old time, or a short run of them, doesn't make what the
+	// read didn't reach look old. It is small because only lines near the
+	// start of the read say how late the part before it may run: each later
+	// line counted makes that part look newer than it is. When every one of
+	// the ten has a wrong old time, the read is taken as old: nothing in it
+	// says otherwise.
+	firstDated = 10
 )
 
 // ErrNotRegular is returned for a transcript path that is a symlink, a FIFO,
@@ -143,6 +152,10 @@ type Result struct {
 	// FirstAt is the time of the first dated line the scan could decode,
 	// whatever kind of line it is; zero when there is none.
 	FirstAt time.Time
+	// FirstDated are the times of the first dated lines the scan could decode,
+	// FirstAt the first of them: at most firstDated, and fewer when the scan
+	// read fewer.
+	FirstDated []time.Time
 	// Whole is true when the scan read the transcript from its first byte,
 	// so the first human-labelled turn in Turns is the transcript's opening
 	// turn, unless Continued or OpenedUnlabelled says otherwise, and an empty
@@ -302,6 +315,9 @@ func scanAt(path string, maxBytes int64, now time.Time) (Result, error) {
 			at := lineTime(e, ok)
 			if res.FirstAt.IsZero() {
 				res.FirstAt = at
+			}
+			if !at.IsZero() && len(res.FirstDated) < firstDated {
+				res.FirstDated = append(res.FirstDated, at)
 			}
 			bounds := usable(at, limit)
 			if bounds {
@@ -695,9 +711,11 @@ func ApplyCheckpoint(a Activity, res Result, cp *Checkpoint) Activity {
 // the same scan (Unattributed): what makes this false covers both.
 //
 // It relies on a transcript's lines being in time order, so that everything
-// the scan didn't reach was written no later than the first dated line it did
-// (Result.FirstAt). It is false when no line it read is dated, when that first
-// line is dated after now, and for every other activity: a known one, an
+// the scan didn't reach was written no later than the first dated lines it did.
+// It goes by the latest of those (Result.FirstDated), since one may carry a
+// wrong old time, and passes over a later one dated ahead of now, which says
+// nothing. It is false when no line it read is dated, when the very first one
+// is dated after now, and for every other activity: a known one, an
 // ambiguous claim, or a transcript that couldn't be read. It says nothing of
 // when the turn was, so an activity it settles is still unknown.
 //
@@ -714,6 +732,11 @@ func QuietBeyondRead(res Result, a Activity, now time.Time, within time.Duration
 	old := func(at time.Time) bool { return !at.IsZero() && !now.Before(at.Add(within)) }
 	for _, p := range res.Possible {
 		if !old(p.latest(res.Modified, now)) {
+			return false
+		}
+	}
+	for _, at := range res.FirstDated {
+		if usable(at, now.Add(FutureSlack)) && !old(at) {
 			return false
 		}
 	}

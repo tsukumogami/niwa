@@ -111,8 +111,8 @@ type MaterializeContext struct {
 	// rung consulted by EffectiveEnvOutput. Empty means no global rung is set.
 	GlobalEnvOutput config.OutputTargets
 
-	// EnvOutputs accumulates the repo-relative paths of the secret-output
-	// targets the EnvMaterializer wrote, so the apply/worktree caller can pass
+	// EnvOutputs accumulates the ignore patterns (gitexclude.Pattern) of the
+	// secret-output targets the EnvMaterializer wrote, so the apply/worktree caller can pass
 	// them to gitexclude.EnsureRepoExclude as ignore coverage for any custom
 	// target name not matched by the base "*.local*" pattern.
 	EnvOutputs []string
@@ -1684,6 +1684,17 @@ func (s *SettingsMaterializer) Materialize(ctx *MaterializeContext) ([]string, e
 		return nil, fmt.Errorf("declaring settings: %w", err)
 	}
 
+	secretSetting := false
+	for _, v := range settings {
+		secretSetting = secretSetting || v.IsSecret()
+	}
+	if secretSetting || len(resolvedEnv) > 0 {
+		for _, e := range plan.Entries {
+			if err := coverBeforeWrite(ctx.RepoDir, e.Path, e.ExcludeAs); err != nil {
+				return nil, err
+			}
+		}
+	}
 	written, _, err := applyPlan(plan)
 	if err != nil {
 		return nil, fmt.Errorf("writing settings file: %w", err)
@@ -2032,15 +2043,17 @@ func (e *EnvMaterializer) Materialize(ctx *MaterializeContext) ([]string, error)
 		}
 		absTargets[i] = abs
 		if !matchedByBasePattern(tgt.Path) {
-			customPatterns = append(customPatterns, tgt.Path)
+			customPatterns = append(customPatterns, gitexclude.Pattern(tgt.Path))
 		}
 	}
 	if len(customPatterns) > 0 {
 		if !gitexclude.IsGitRepo(ctx.RepoDir) {
 			return nil, fmt.Errorf("repo %s: custom secret-output target requires a git repository to guarantee git invisibility, but %s is not a git repository", ctx.RepoName, ctx.RepoDir)
 		}
-		if err := gitexclude.EnsureRepoExclude(ctx.RepoDir, customPatterns...); err != nil {
-			return nil, fmt.Errorf("repo %s: recording git exclude coverage for custom secret-output targets: %w", ctx.RepoName, err)
+	}
+	if len(vars) > 0 {
+		if err := coverBeforeWrite(ctx.RepoDir, envTargetNames(targets), customPatterns...); err != nil {
+			return nil, err
 		}
 	}
 
@@ -2064,12 +2077,33 @@ func (e *EnvMaterializer) Materialize(ctx *MaterializeContext) ([]string, error)
 		// managed block for repos that configured nothing -- so a repo with no
 		// env_output keeps the exact pre-feature exclude coverage.
 		if !matchedByBasePattern(tgt.Path) {
-			ctx.EnvOutputs = append(ctx.EnvOutputs, tgt.Path)
+			ctx.EnvOutputs = append(ctx.EnvOutputs, gitexclude.Pattern(tgt.Path))
 		}
 		written = append(written, abs)
 	}
 
 	return written, nil
+}
+
+// coverBeforeWrite makes sure git ignores what is about to be written into the
+// repository at dir. A writer whose file can hold a value calls it before the
+// first write and stops on its error, so a run that fails or is killed right
+// after leaves nothing `git add` would pick up. names is what the error says
+// isn't being written; patterns are the names "*.local*" doesn't match.
+func coverBeforeWrite(dir, names string, patterns ...string) error {
+	if err := gitexclude.EnsureRepoExclude(dir, patterns...); err != nil {
+		return fmt.Errorf("not writing %s in %s, because git can't be told to ignore it: %w", names, dir, err)
+	}
+	return nil
+}
+
+// envTargetNames lists the targets' paths for a message.
+func envTargetNames(targets []config.ResolvedTarget) string {
+	names := make([]string, len(targets))
+	for i, t := range targets {
+		names[i] = t.Path
+	}
+	return strings.Join(names, ", ")
 }
 
 // matchedByBasePattern reports whether a target path is already covered by the
@@ -2273,6 +2307,20 @@ func (f *FilesMaterializer) Materialize(ctx *MaterializeContext) ([]string, erro
 		sources = append(sources, src)
 	}
 	sort.Strings(sources)
+
+	// niwa can't tell what a distributed file holds, so each counts as one
+	// that can hold a value.
+	var dests []string
+	for _, src := range sources {
+		if files[src] != "" {
+			dests = append(dests, files[src])
+		}
+	}
+	if len(dests) > 0 {
+		if err := coverBeforeWrite(ctx.RepoDir, "[files] "+strings.Join(dests, ", ")); err != nil {
+			return nil, err
+		}
+	}
 
 	for _, src := range sources {
 		dest := files[src]
