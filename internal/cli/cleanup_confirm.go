@@ -15,6 +15,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/sessionlist"
+	"github.com/tsukumogami/niwa/internal/shellword"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -86,7 +87,7 @@ func cleanupConfirmCommand(target string, discard bool) string {
 	if discard {
 		flags += " --" + cleanupDiscardUnpushedFlag
 	}
-	return verbCleanup + " " + flags + " " + shellToken(removal.ScrubEvidence(target, 80))
+	return verbCleanup + " " + flags + " " + shellword.Token(removal.ScrubEvidence(target, 80))
 }
 
 // cleanupConfirm is what a cleanup was told about the two stops: whether

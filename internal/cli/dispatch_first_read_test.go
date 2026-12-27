@@ -14,6 +14,7 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/tsukumogami/niwa/internal/agent"
 	"github.com/tsukumogami/niwa/internal/firstread"
+	"github.com/tsukumogami/niwa/internal/launchplan"
 )
 
 // firstReadLaunch captures the launch's settings document hooks and the
@@ -37,7 +38,7 @@ func captureFirstReadLaunch(f *dispatchFakes, got *firstReadLaunch) {
 			// own tests check it, so only the guard's entry is kept here.
 			var doc map[string]json.RawMessage
 			if err := json.Unmarshal([]byte(req.Passthrough[i+1]), &doc); err == nil && stripResumedHook(doc) == nil {
-				got.hooks = doc[launchHooksKey]
+				got.hooks = doc[launchplan.HooksKey]
 			}
 		}
 		return nil

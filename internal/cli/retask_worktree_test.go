@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/tsukumogami/niwa/internal/shellword"
 	"github.com/tsukumogami/niwa/internal/worktree"
 )
 
@@ -70,8 +71,8 @@ func TestRetaskNamesWorkersWorktree(t *testing.T) {
 	if !strings.Contains(task, wt) {
 		t.Fatalf("retask woke the worker at the instance root, losing the worktree it was working in: the wake task %q doesn't name %s", task, wt)
 	}
-	if !strings.Contains(task, "env -C "+shellToken(wt)+" ") {
-		t.Errorf("the wake task %q doesn't say to run commands with env -C %s", task, shellToken(wt))
+	if !strings.Contains(task, "env -C "+shellword.Token(wt)+" ") {
+		t.Errorf("the wake task %q doesn't say to run commands with env -C %s", task, shellword.Token(wt))
 	}
 	if !strings.HasSuffix(task, retaskTestPrompt) || task == retaskTestPrompt {
 		t.Errorf("the wake task %q doesn't end with the prompt %q behind the note", task, retaskTestPrompt)

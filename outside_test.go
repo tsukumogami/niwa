@@ -16,6 +16,7 @@ import (
 	"testing"
 
 	"github.com/tsukumogami/niwa/internal/modserve"
+	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/sessionlist"
 	"github.com/tsukumogami/niwa/internal/testutil/fixturews"
 	"github.com/tsukumogami/niwa/internal/workspace"
@@ -26,6 +27,7 @@ import (
 var shared string
 
 func TestMain(m *testing.M) {
+	removalpass.CallerRecordsHome = fixturews.RecordsHome
 	os.Exit(func() int {
 		dir, err := os.MkdirTemp("", "niwa-outside-")
 		if err != nil {

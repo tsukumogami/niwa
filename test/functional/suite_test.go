@@ -432,13 +432,7 @@ func initializeScenario(ctx *godog.ScenarioContext, binPath string) {
 		// on a machine where it is installed, contacts the network / demands a
 		// login and fails the run). See writeFakeInfisical.
 		sharedBinDir := filepath.Join(sandbox, "shared-bin")
-		if err := writeFakeInfisical(sharedBinDir); err != nil {
-			return ctx, err
-		}
-		if err := writeFakeKoto(sharedBinDir); err != nil {
-			return ctx, err
-		}
-		if err := writeFakeSandbox(sharedBinDir); err != nil {
+		if err := writeStandIns(sharedBinDir); err != nil {
 			return ctx, err
 		}
 

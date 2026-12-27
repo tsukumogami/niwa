@@ -14,6 +14,7 @@ import (
 
 	"github.com/tsukumogami/niwa/internal/agent"
 	"github.com/tsukumogami/niwa/internal/authority"
+	"github.com/tsukumogami/niwa/internal/launchplan"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -128,7 +129,7 @@ func TestDispatch_Lineage_FullSet(t *testing.T) {
 		"niwa.dispatch.slug":     "auth-layer",
 		"niwa.parent.session.id": "caller-session-0001",
 		"niwa.requested.skill":   "shirabe:scope",
-		"niwa.brief.id":          briefDigest([]byte("the brief\n")),
+		"niwa.brief.id":          launchplan.BriefDigest([]byte("the brief\n")),
 		"niwa.workspace":         "test-ws",
 		"niwa.authority.level":   "autonomous",
 		"niwa.authority.grant":   "none",
@@ -172,7 +173,7 @@ func TestDispatch_Lineage_DefaultsWithoutFlags(t *testing.T) {
 		t.Fatalf("dispatch: %v", err)
 	}
 	attrs, order := attributeMap(t, got.settings)
-	if attrs["niwa.brief.id"] != briefDigest([]byte("do a thing")) {
+	if attrs["niwa.brief.id"] != launchplan.BriefDigest([]byte("do a thing")) {
 		t.Errorf("without --brief the brief id is the prompt's digest, got %q", attrs["niwa.brief.id"])
 	}
 	for _, absent := range []string{"niwa.dispatch.slug", "niwa.parent.session.id", "niwa.requested.skill"} {
@@ -360,7 +361,7 @@ func TestDispatch_Lineage_DispatchIDReadFailureProvisionsNothing(t *testing.T) {
 	}
 }
 
-// TestLaunchSettingsEnvHasOneWriter: applyLaunchEnv assigns the settings
+// TestLaunchSettingsEnvHasOneWriter: launchplan.ApplyEnv assigns the settings
 // document's "env" object whole, so a second production line that assigned it
 // would silently drop every entry the first one wrote. A second writer has to
 // merge into the one object instead; this test is where that gets noticed.
@@ -370,7 +371,7 @@ func TestLaunchSettingsEnvHasOneWriter(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, dir := range []string{"authcheck", "removalpass"} {
+	for _, dir := range []string{"authcheck", "githubclient", "launchplan", "provision", "removalpass", "shellword", "worktree"} {
 		engine, err := filepath.Glob(filepath.Join(packageDir, "..", dir, "*.go"))
 		if err != nil || len(engine) == 0 {
 			t.Fatalf("%s's files are %v: %v", dir, engine, err)
@@ -392,7 +393,7 @@ func TestLaunchSettingsEnvHasOneWriter(t *testing.T) {
 			}
 		}
 	}
-	if len(writers) != 1 || !strings.HasPrefix(writers[0], "dispatch_env.go:") {
-		t.Errorf("want one assignment of a settings \"env\" object, in dispatch_env.go; found %v", writers)
+	if len(writers) != 1 || !strings.HasPrefix(writers[0], "env.go:") {
+		t.Errorf("want one assignment of a settings \"env\" object, in launchplan/env.go; found %v", writers)
 	}
 }

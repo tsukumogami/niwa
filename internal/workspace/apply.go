@@ -78,7 +78,7 @@ type Applier struct {
 	// The unit suites build Appliers by the dozen against temp directories,
 	// and a default that resolved the real home would have each of them edit
 	// the developer's own files. Every CLI surface that constructs an Applier
-	// sets it (see cli.configureDeveloperHome), so a real create or apply
+	// sets it (see provision.ConfigureDeveloperHome), so a real create or apply
 	// delivers what a session needs.
 	DeveloperHome string
 

@@ -7,6 +7,7 @@ import (
 
 	"github.com/tsukumogami/niwa/internal/agent"
 	"github.com/tsukumogami/niwa/internal/agentplan"
+	"github.com/tsukumogami/niwa/internal/launchplan"
 )
 
 // TestResolveDispatchModel pins the resolution contract under Claude: categories
@@ -44,12 +45,12 @@ func TestResolveDispatchModel(t *testing.T) {
 				if !ok {
 					t.Fatalf("no launch spec for agent %q", ag)
 				}
-				gotModel, gotWarn := resolveDispatchModel(spec, tc.in)
+				gotModel, gotWarn := launchplan.ResolveModel(spec, tc.in)
 				if gotModel != tc.wantModel {
-					t.Errorf("resolveDispatchModel(%q, %q) model = %q, want %q", ag, tc.in, gotModel, tc.wantModel)
+					t.Errorf("launchplan.ResolveModel(%q, %q) model = %q, want %q", ag, tc.in, gotModel, tc.wantModel)
 				}
 				if (gotWarn != "") != tc.wantWarn {
-					t.Errorf("resolveDispatchModel(%q, %q) warning = %q, want warn=%v", ag, tc.in, gotWarn, tc.wantWarn)
+					t.Errorf("launchplan.ResolveModel(%q, %q) warning = %q, want warn=%v", ag, tc.in, gotWarn, tc.wantWarn)
 				}
 			}
 		})
@@ -82,12 +83,12 @@ func TestResolveDispatchModelReadsTheSpecItIsGiven(t *testing.T) {
 		{"haiku", "haiku", true},
 		{"", "", false},
 	} {
-		gotModel, gotWarn := resolveDispatchModel(spec, tc.in)
+		gotModel, gotWarn := launchplan.ResolveModel(spec, tc.in)
 		if gotModel != tc.wantModel {
-			t.Errorf("resolveDispatchModel(synthetic, %q) model = %q, want %q", tc.in, gotModel, tc.wantModel)
+			t.Errorf("launchplan.ResolveModel(synthetic, %q) model = %q, want %q", tc.in, gotModel, tc.wantModel)
 		}
 		if (gotWarn != "") != tc.wantWarn {
-			t.Errorf("resolveDispatchModel(synthetic, %q) warning = %q, want warn=%v", tc.in, gotWarn, tc.wantWarn)
+			t.Errorf("launchplan.ResolveModel(synthetic, %q) warning = %q, want warn=%v", tc.in, gotWarn, tc.wantWarn)
 		}
 		if tc.wantWarn && !strings.Contains(gotWarn, spec.Binary) {
 			t.Errorf("warning %q does not name the binary the value is forwarded to (%q)", gotWarn, spec.Binary)
@@ -121,10 +122,10 @@ func TestResolveDispatchModelPerAgent(t *testing.T) {
 			// name, and does so case-insensitively.
 			for _, category := range agentplan.ModelCategories() {
 				want := spec.ModelCategories[category]
-				if got, warn := resolveDispatchModel(spec, category); got != want || warn != "" {
+				if got, warn := launchplan.ResolveModel(spec, category); got != want || warn != "" {
 					t.Errorf("category %q resolved to %q (warning %q), want %q with no warning", category, got, warn, want)
 				}
-				if got, _ := resolveDispatchModel(spec, strings.ToUpper(category)); got != want {
+				if got, _ := launchplan.ResolveModel(spec, strings.ToUpper(category)); got != want {
 					t.Errorf("category %q resolved to %q when upper-cased, want %q", category, got, want)
 				}
 			}
@@ -132,7 +133,7 @@ func TestResolveDispatchModelPerAgent(t *testing.T) {
 			// Every name this agent knows passes through unchanged and
 			// unremarked.
 			for _, known := range spec.KnownModelNames() {
-				if got, warn := resolveDispatchModel(spec, known); got != known || warn != "" {
+				if got, warn := launchplan.ResolveModel(spec, known); got != known || warn != "" {
 					t.Errorf("known name %q resolved to %q (warning %q), want it forwarded silently", known, got, warn)
 				}
 			}
@@ -153,7 +154,7 @@ func TestResolveDispatchModelPerAgent(t *testing.T) {
 					if slices.Contains(spec.KnownModelNames(), name) {
 						continue
 					}
-					got, warn := resolveDispatchModel(spec, name)
+					got, warn := launchplan.ResolveModel(spec, name)
 					if got != name {
 						t.Errorf("%s's name %q was not forwarded under %s: got %q", other, name, ag, got)
 					}
@@ -184,7 +185,7 @@ func TestDispatchModelCategoriesDifferByAgent(t *testing.T) {
 			if !ok {
 				t.Fatalf("no launch spec for %s", ag)
 			}
-			got, _ := resolveDispatchModel(spec, category)
+			got, _ := launchplan.ResolveModel(spec, category)
 			if got == "" {
 				t.Fatalf("category %q resolved empty for %s", category, ag)
 			}

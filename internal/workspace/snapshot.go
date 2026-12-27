@@ -62,7 +62,7 @@ func SwapSnapshotAtomic(target, staging string) error {
 		return fmt.Errorf("swap: %w", err)
 	}
 	if restored {
-		config.ReportRestoredSwap(target)
+		config.ReportRestoredSwap(os.Stderr, target)
 	}
 	// Any .prev still here sits beside a live target and is a leftover.
 	// Use os.Lstat-aware removal so a planted symlink can't trick the

@@ -18,6 +18,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/tsukumogami/niwa/internal/github"
+	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/watch"
 	"github.com/tsukumogami/niwa/internal/workspace"
@@ -344,7 +345,8 @@ func shortSHA(sha string) string {
 // preStop runs under the lock, after the core classified the session and
 // before it stops anything. It holds every check that can refuse the wake
 // without writing: the staged record, liveness, the saved options and the
-// instance's settings (reviewWakePrecheck). Every refusal is a
+// instance's settings and repositories (reviewPrecheck, which here passes over
+// a refusal that is only about files the fetch replaces). Every refusal is a
 // *watchDeferError.
 func (wc *watchContinuation) preStop(_ context.Context, snap workerSnapshot) error {
 	// The core re-reads only a CLI caller's records, so the staged record is
@@ -391,7 +393,9 @@ func (wc *watchContinuation) preStop(_ context.Context, snap workerSnapshot) err
 	wc.rec = cur
 	// The gate's read-only checks, before the stop: a wake the instance
 	// already refuses costs the session nothing and leaves the clone alone.
-	return reviewWakePrecheck(wc.inst, wc.rec)
+	// Files of the pull request that can't all be checked don't refuse here:
+	// the fetch replaces them, and the gate runs the full check after it.
+	return reviewPrecheck(wc.inst, wc.rec, true)
 }
 
 // preDeliver ends the review's koto wait, last before the wake and under the
@@ -419,6 +423,30 @@ func savedOptionsReason(err error) string {
 	return "the saved options were refused"
 }
 
+// reviewNotRefreshedError is a continuation that stopped because the pull
+// request's new head or context couldn't be put into the instance. It says
+// nothing about the next review, so the pass goes on and fails at its end.
+type reviewNotRefreshedError struct{ err error }
+
+// Error is one line, whatever the cause holds: git's text can have several,
+// and a path any character.
+func (e *reviewNotRefreshedError) Error() string {
+	cause := watch.SanitizeErrorLine(strings.NewReplacer("\r", " ", "\n", " ").Replace(e.err.Error()))
+	return fmt.Sprintf("%s. The review wasn't continued; a later pass tries again. If something in %s or %s can't be deleted, look at that one of the two folders first. If it's a link, delete only the link. Otherwise run `chmod -R u+rwX` on it, then delete it. Don't use a path from this message",
+		strings.TrimRight(cause, "."), watch.DefaultCloneRelDir, watch.DefaultContextRelDir)
+}
+
+func (e *reviewNotRefreshedError) Unwrap() error { return e.err }
+
+// notRefreshed is err as a reviewNotRefreshedError, or err itself when the
+// pass was cancelled, which stops it at once.
+func notRefreshed(ctx context.Context, err error) error {
+	if ctx.Err() != nil {
+		return err
+	}
+	return &reviewNotRefreshedError{err}
+}
+
 // preWake runs under the lock, after the stop settled and before the core's
 // final re-read and wake. Its order is fixed: the instance as it stood before
 // anything is written, the head fetch, the gate, the draft's time and digest,
@@ -431,9 +459,10 @@ func (wc *watchContinuation) preWake(ctx context.Context, snap workerSnapshot) (
 	pre := snapshotReviewSettings(wc.inst)
 
 	// The fetch replaces the clone's contents, so it runs only now that no
-	// session process is running in the instance. Its failure is a plain
-	// error: the pass fails, the worker stays stopped with its job entry, and
-	// a later pass continues it.
+	// session process is running in the instance. When it fails, the worker
+	// stays stopped with its job entry, the pass goes on to the next review
+	// and fails at its end (reviewNotRefreshedError), and a later pass
+	// continues this one.
 	cloneURL := wc.head.CloneURL
 	if cloneURL == "" {
 		cloneURL = fmt.Sprintf("https://github.com/%s/%s.git", wc.pr.Owner, wc.pr.Repo)
@@ -445,12 +474,15 @@ func (wc *watchContinuation) preWake(ctx context.Context, snap workerSnapshot) (
 		return err
 	}
 	if err := fetchPRHeadFunc(ctx, cloneURL, wc.head.SHA, filepath.Join(wc.inst, watch.DefaultCloneRelDir), wc.token); err != nil {
-		return fmt.Errorf("fetching PR head: %w", err)
+		return notRefreshed(ctx, fmt.Errorf("fetching PR head: %w", err))
 	}
 	// The refreshed context replaces pr-context/ the same way, without
-	// following anything the session left there; a failure is a plain
-	// error like the head fetch's.
+	// following anything the session left there. An old one that can't be
+	// removed is like a failed fetch; any other failure stops the pass.
 	if err := watch.WritePRContext(wc.inst, wc.prContext); err != nil {
+		if errors.Is(err, watch.ErrOldPRContext) {
+			return notRefreshed(ctx, err)
+		}
 		return err
 	}
 
@@ -636,7 +668,7 @@ func runReviewWakeGate(stderr io.Writer, inst string, rec watch.StagedRecord, sa
 	if err := checkStagedDigest(rec, pre); err != nil {
 		return "", err
 	}
-	if err := watch.CheckSessionRoot(inst); err != nil {
+	if err := checkInstanceForSession(context.Background(), inst); err != nil {
 		return "", watchDefer(watchDeferReviewSettings, "%s", err.Error())
 	}
 
@@ -759,15 +791,15 @@ func checkStagedDigest(rec watch.StagedRecord, cur reviewSettingsSnapshot) error
 
 // reviewWakePrecheck runs, before anything is stopped or fetched, every
 // check of the wake gate that only reads: that nothing new stands at the top of
-// the file system, the settings sources
-// the re-apply would refuse, .claude/settings.local.json and .mcp.json, and
-// the staged digest, that nothing the session loads from the root is a link,
-// and the secrets check over every settings file in the instance. Each refuses
-// in the state the gate would give the same instance, so a review that can't
-// be woken keeps its running session and its clone at the old head. The gate
-// runs them all again after the stop, since a process can still write into the
-// instance in between; it alone re-applies the settings and verifies them,
-// which writes.
+// the file system, the settings sources the re-apply would refuse,
+// .claude/settings.local.json and .mcp.json, and the staged digest, that
+// nothing the session loads from the root is a link and no repository stores a
+// login (checkInstanceForSession), and the secrets check over every settings
+// file in the instance. Each refuses in the state the gate would give the same
+// instance, so a review that can't be woken keeps its running session and its
+// clone at the old head. The gate runs them all again after the stop, since a
+// process can still write into the instance in between; it alone re-applies the
+// settings and verifies them, which writes.
 //
 // The secrets check comes last. In the gate the re-apply drops an env entry
 // off the allowlist from the root's .claude/settings.json before that check
@@ -775,6 +807,14 @@ func checkStagedDigest(rec watch.StagedRecord, cur reviewSettingsSnapshot) error
 // the digest first here gives the same state. A repository's settings file
 // is outside the digest, and both refuse an entry there as review-settings.
 func reviewWakePrecheck(inst string, rec watch.StagedRecord) error {
+	return reviewPrecheck(inst, rec, false)
+}
+
+// reviewPrecheck is reviewWakePrecheck. With filesReplaced, for a caller that
+// fetches the pull request's files anew before it runs the gate, it passes over
+// a refusal that is only about those files (removal.ErrReviewFiles). Every
+// other check still refuses.
+func reviewPrecheck(inst string, rec watch.StagedRecord, filesReplaced bool) error {
 	if err := rec.ReadPlaces.CheckTop(); err != nil {
 		return watchDefer(watchDeferReviewSettings, "%s", err.Error())
 	}
@@ -788,7 +828,7 @@ func reviewWakePrecheck(inst string, rec watch.StagedRecord) error {
 	if err := checkStagedDigest(rec, cur); err != nil {
 		return err
 	}
-	if err := watch.CheckSessionRoot(inst); err != nil {
+	if err := checkInstanceForSession(context.Background(), inst); err != nil && !(filesReplaced && errors.Is(err, removal.ErrReviewFiles)) {
 		return watchDefer(watchDeferReviewSettings, "%s", err.Error())
 	}
 	if err := watch.CheckReviewSecrets(inst); err != nil {
