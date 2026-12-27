@@ -188,7 +188,12 @@ func installWatchCharFakes(t *testing.T) *watchCharFakes {
 
 	fetchPRHeadFunc = func(_ context.Context, remoteURL, sha, checkoutDir, token string) error {
 		f.fetches = append(f.fetches, watchCharFetch{url: remoteURL, sha: sha, dir: checkoutDir, token: token})
-		return f.fetchErr
+		if f.fetchErr != nil {
+			return f.fetchErr
+		}
+		// A fetch leaves a repository, or the check for stored logins refuses.
+		passGit(t, filepath.Dir(checkoutDir), "init", "-q", checkoutDir)
+		return nil
 	}
 	fetchPRContextFunc = func(_ context.Context, _ watch.PRContextSource, pr github.PRRef, headSHA string) (watch.PRContext, error) {
 		f.contextFetches++

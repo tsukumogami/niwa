@@ -36,7 +36,8 @@ func FindTranscript(verb, home, instancePath, sessionID, jobID string) (sessiont
 		return found, enginebase.Refuse("transcript-gone", "the transcript of session %s is gone, so there is nothing to %s; %v", sessionID, verb, missing)
 	case errors.As(err, &unreadable) && unreadable.AtRoot:
 		// Where the wake starts is known, and Claude Code reads the file
-		// itself. Not reading it costs retask the open calls' names only.
+		// itself. Not reading it costs retask the open calls' names, and the
+		// setting aside of a leftover helper count (its classify).
 		return sessiontranscript.Found{Path: unreadable.Path, Dir: filepath.Clean(instancePath)}, nil
 	case err != nil:
 		return found, enginebase.Refuse("state-unknown", "the transcript of session %s can't be used: %v", sessionID, err)
