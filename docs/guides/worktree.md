@@ -94,6 +94,46 @@ fetches it again and refreshes the worktrees you have. Until the file is
 corrected, `niwa apply` stops on it too, and `niwa worktree apply` doesn't fetch
 it.
 
+When the instance's state (`.niwa/instance.json`) holds the `--skip-global`
+choice, niwa doesn't read your personal config for its worktrees at all: its
+`env_output` isn't used, and nothing is printed about a file that can't be used.
+`niwa init --skip-global` records the choice at the workspace root. `niwa create`
+follows it but doesn't yet record it in the instance it makes
+([#1915](https://github.com/tsukumogami/niwa/issues/1915)), so worktrees of such
+an instance still use your personal config.
+
+If that state is there but can't be read, or a newer niwa wrote it, niwa can't
+tell whether the choice was made. It then leaves your personal config out and
+still makes the worktree. When you have a personal `niwa.toml`, a warning says
+so:
+
+```
+niwa: warning: /home/you/.config/niwa/global/niwa.toml: the personal config was left out, because without the instance's state niwa can't tell whether --skip-global was chosen; its env_output, if it has one, wasn't used for this worktree
+```
+
+Set-up can stop after this warning too, on the same
+`no materialized env output` error, when only your personal config set
+`env_output`.
+
+### When your machine config can't be loaded
+
+The host-local tables in your machine's own niwa config,
+`~/.config/niwa/config.toml`, change what a worktree's Claude session gets in its
+env (see [Host-local overrides](vault-integration.md#host-local-overrides)). If
+niwa can't load that file, it sets the worktree up without them and prints one
+warning on standard error, with the same text `niwa apply` uses:
+
+```
+niwa: warning: host-local env layer not applied: parsing global config: /home/you/.config/niwa/config.toml, line 2: not valid TOML; on that line or above it, look for a missing quote, a missing "=" or a name used twice
+```
+
+The warning never quotes the file. A session in that worktree can have a key this
+machine clears or changes, with the value it has everywhere else. Correct the
+file, then run `niwa worktree apply <id>` or `niwa apply`. A file that loads but
+sets and clears the same key, or gives a `vault://` reference as a value, stops
+the set-up, as it stops an apply. `--skip-global` is about your personal config
+only: the machine config's tables apply either way.
+
 ### Refreshing a worktree's environment
 
 `niwa apply` in the instance is the refresh (at the workspace root, use
