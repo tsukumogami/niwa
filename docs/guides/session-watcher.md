@@ -1507,9 +1507,10 @@ the session moving through `niwa retask`'s path, as its own caller: it stops
 the session, which declines every open call, and wakes it in place under the
 same session id with one fixed message. The message says the observer
 stopped the session because a dialog stood with nobody there, that nothing
-was approved and no question was answered, and that the worker shouldn't
-retry the declined call. Nothing in this path approves a call, answers a
-question or writes a permission decision.
+was approved and no question was answered, that the worker shouldn't
+retry the declined call, and that a timer or loop it had set up may be gone, so
+it should list what it still has and set up only what is missing. Nothing in this
+path approves a call, answers a question or writes a permission decision.
 
 The act runs beside the pass loop, so a pass is never held up by it, and a
 session has at most one act at a time. Before it starts, the act is recorded
@@ -1725,7 +1726,8 @@ make up for runs it missed. So a one-shot task that comes due before the session
 is woken can be lost. For a self-paced loop the documentation says to start it
 again after a resume, so count on losing that too. The documentation doesn't name
 `claude stop`, and niwa's own stop and wake haven't been measured for this. niwa
-doesn't arm a lost self-wake again.
+doesn't arm a lost self-wake again. The message the session is woken with asks it
+to.
 
 ### Prompts with another owner
 
