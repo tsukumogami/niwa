@@ -62,8 +62,22 @@ func TestGateLineDirNoTimeLeft(t *testing.T) {
 	if _, second := writes(missed, 0); second == 0 {
 		t.Errorf("%s: no write found with time to spare", missed)
 	}
-	if all, _ := writes(missed, 2*time.Hour); all != 0 {
-		t.Errorf("%s: %d writes found with no time left", missed, all)
+	if _, second := writes(missed, 2*time.Hour); second != 0 {
+		t.Errorf("%s: %d writes found with no time left", missed, second)
+	}
+	// The line names a protected folder; one that doesn't isn't refused.
+	const reads, elsewhere = `make test && cat .niwa/a`, `make test && cat out/a`
+	for _, spent := range []time.Duration{0, 2 * time.Hour} {
+		want := 0
+		if spent > 0 {
+			want = 1
+		}
+		if all, _ := writes(reads, spent); all != want {
+			t.Errorf("%s: %d writes after %v, want %d", reads, all, spent, want)
+		}
+		if all, _ := writes(elsewhere, spent); all != 0 {
+			t.Errorf("%s: %d writes after %v, want none", elsewhere, all, spent)
+		}
 	}
 	if all, second := writes(refused, 2*time.Hour); all == 0 || second != 0 {
 		t.Errorf("%s: %d writes, %d from the second reading, with no time left; want the first answer's alone", refused, all, second)

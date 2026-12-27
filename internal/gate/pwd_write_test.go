@@ -3,6 +3,7 @@ package gate
 import (
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/tsukumogami/niwa/internal/authority"
 	"github.com/tsukumogami/niwa/internal/shellops"
@@ -10,7 +11,8 @@ import (
 
 // decideHookLine decides a Bash line run in dir as the hook classifies it:
 // ~ expanded against env.Home, every write target and glob write target
-// resolved, and the line's own operations kept.
+// resolved, the line's own operations kept, and the writes under a name known
+// only at run time added.
 func decideHookLine(cmd, shell, dir string, env PathEnv, b Binding) Verdict {
 	o := Floor().ShellopsOptions()
 	o.Cwd = dir
@@ -24,6 +26,7 @@ func decideHookLine(cmd, shell, dir string, env PathEnv, b Binding) Verdict {
 	ws := append(append([]shellops.WriteTarget{}, r.Writes...), LineGlobWrites(r)...)
 	ops = append(ops, ResolveWrites(ws, func() ([]shellops.LiftTarget, string) { return shellops.LiftLine(cmd, r) }, e)...)
 	ops = append(ops, ResolveRefs(r.Refs)...)
+	ops = append(ops, UnknownNameWrites(cmd, o, r, e, time.Minute)...)
 	return Decide(Input{Operations: ops, Commands: r.Commands, Instance: env.Instance, Text: cmd}, Floor(), binder(b), "default")
 }
 

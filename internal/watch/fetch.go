@@ -8,6 +8,8 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+
+	"github.com/tsukumogami/niwa/internal/childoutput"
 )
 
 // commitSHAPattern matches a full or abbreviated commit SHA. The PR head SHA
@@ -112,6 +114,10 @@ func FetchPRHead(ctx context.Context, remoteURL, sha, checkoutDir, token string)
 	// local user via `ps` / /proc/<pid>/cmdline). The environment is only
 	// readable by the process owner and root.
 	env := hardenedGitEnv(gitHome, token)
+	if token != "" {
+		// Both forms: git holds the header's, and a server can answer with either.
+		ctx = childoutput.Register(ctx, token, basicLogin(token))
+	}
 
 	// 1. init an empty repo we control, outside checkoutDir (its config is clean).
 	repo := filepath.Join(gitHome, "repo")
@@ -198,23 +204,28 @@ func hardenedGitEnv(gitHome, token string) []string {
 		base = append(base, "PATH="+p)
 	}
 	if token != "" {
-		cred := base64.StdEncoding.EncodeToString([]byte("x-access-token:" + token))
 		base = append(base,
 			"GIT_CONFIG_COUNT=1",
 			"GIT_CONFIG_KEY_0=http.extraheader",
-			"GIT_CONFIG_VALUE_0=Authorization: Basic "+cred,
+			"GIT_CONFIG_VALUE_0=Authorization: Basic "+basicLogin(token),
 		)
 	}
 	return base
 }
 
-// runGit runs a git command in dir with the given environment.
+// basicLogin is the login the auth header carries for token.
+func basicLogin(token string) string {
+	return base64.StdEncoding.EncodeToString([]byte("x-access-token:" + token))
+}
+
+// runGit runs a git command in dir with the given environment. Its error has
+// what git printed, without the values ctx's redactor knows.
 func runGit(ctx context.Context, dir string, env []string, args ...string) error {
 	cmd := exec.CommandContext(ctx, "git", args...)
 	cmd.Dir = dir
 	cmd.Env = env
 	if out, err := cmd.CombinedOutput(); err != nil {
-		return fmt.Errorf("%w: %s", err, string(out))
+		return fmt.Errorf("%w: %s", err, childoutput.Scrub(ctx, string(out)))
 	}
 	return nil
 }

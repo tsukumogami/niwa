@@ -139,6 +139,12 @@ func Hide(ctx context.Context, values ...string) context.Context {
 	if !IsApart(ctx) {
 		return ctx
 	}
+	return Register(ctx, values...)
+}
+
+// Register is Hide with or without Apart's mark, for a place whose message
+// takes the child's words through Scrub.
+func Register(ctx context.Context, values ...string) context.Context {
 	red := secret.RedactorFrom(ctx)
 	if red == nil {
 		red = secret.NewRedactor()
@@ -148,6 +154,19 @@ func Hide(ctx context.Context, values ...string) context.Context {
 		red.Register([]byte(v))
 	}
 	return ctx
+}
+
+// Scrub returns text, which a child printed, with "***" for each value that
+// ctx's redactor knows, one that an escape sequence or a carriage return splits
+// included. Every other byte stays. A value that is both split and partly
+// taken, its first bytes being what cleaning takes for the end of a sequence,
+// gets past, as one a command changed in any other way does.
+func Scrub(ctx context.Context, text string) string {
+	red := secret.RedactorFrom(ctx)
+	if red == nil {
+		return text
+	}
+	return red.ScrubInPlace(text, cleanLines)
 }
 
 // HideURL is Hide for the user name and password in a clone or source URL. It
