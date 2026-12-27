@@ -375,9 +375,9 @@ func TestWorkspaceMakeSignalledAfterItsClonesTakesEverythingBack(t *testing.T) {
 // A failure of the make's own that comes with the signal is shown beside it.
 func TestWorkspaceMakeSignalledShowsItsOwnFailureToo(t *testing.T) {
 	needGit(t)
-	gitconfig := makeEnv(t)
+	makeEnv(t)
 	fixture := authFixtureRepo(t)
-	failContentStep(t, gitconfig)
+	failContentStep(t, fixture)
 	folder := filepath.Join(canonicalTempDir(t), "ws")
 	cmd := newWorkspaceMakeCmd()
 	var out, errOut bytes.Buffer
