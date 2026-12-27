@@ -167,13 +167,14 @@ func flagNames(c *cobra.Command) []string {
 }
 
 // The two commands list the flags they listed at 4cd56de06, before the hand
-// refusal reached cleanup: no flag was added or dropped.
+// refusal reached cleanup, and cleanup --confirm, which came later: no other
+// flag was added or dropped.
 func TestCleanupAndDestroyListTheFlagsTheyListedBefore(t *testing.T) {
 	cases := []struct {
 		cmd  *cobra.Command
 		want []string
 	}{
-		{newCleanupCmd(), []string{"discard-unpushed", "json", "workspace/w"}},
+		{newCleanupCmd(), []string{"confirm", "discard-unpushed", "json", "workspace/w"}},
 		{destroyCmd, []string{"confirm", "force", "json", "keep-session", "workspace"}},
 	}
 	for _, c := range cases {

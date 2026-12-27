@@ -36,6 +36,7 @@ const (
 	cleanupJSONFlag            = "json"
 	cleanupWorkspaceFlag       = "workspace"
 	cleanupDiscardUnpushedFlag = "discard-unpushed"
+	cleanupConfirmFlag         = "confirm"
 )
 
 // The refusal words only cleanup prints. The others it shares with retask
@@ -80,7 +81,7 @@ func init() {
 // package variable so each test gets its own flags.
 func newCleanupCmd() *cobra.Command {
 	cmd := &cobra.Command{
-		Use:   "cleanup [--workspace <root-or-name>] [--discard-unpushed] [--json] <target>",
+		Use:   "cleanup [--workspace <root-or-name>] [--discard-unpushed] [--confirm] [--json] <target>",
 		Short: "Remove one finished session's agent entry, instance and session record",
 		Long: `Remove what one finished session leaves behind in a workspace: its entry in
 the agent's own session list, its instance directory and its session record.
@@ -138,6 +139,21 @@ link under tmp/ in that directory doesn't block when nothing else does:
 cleanup removes it itself right before Claude Code's removal, without opening
 or following it, and puts the links back when the entry is kept.
 
+A workspace can have cleanup confirm the session too, with [session.removal]
+confirm_session = "koto" in its configuration. Cleanup then keeps a session
+koto has no record of on this computer, or whose record it can't confirm, and
+one Claude Code's job record gives two ids. When that record is gone it can't
+tell, and keeps the session as well, unless an earlier removal had begun or
+nothing is left to delete. --confirm is the way past these and nothing else:
+once every other check has passed, a person types a code at the terminal, and
+all the checks run again, the before-removal gate included, before anything is
+removed. An agent session is refused. With --discard-unpushed as well, the
+terminal first lists all the work that would go: every branch, commit, stash
+and file, except what cleanup never keeps a session for. Work it finds that
+isn't on that list keeps the session, and when cleanup can't make the list
+whole, it asks for no code and removes nothing. In a workspace without the
+setting --confirm asks for no code.
+
 Only once every check has passed does the removal run: the agent's entry
 through Claude Code's own removal (niwa runs it; the caller never does),
 which lists the session again and refuses one that is
@@ -180,6 +196,7 @@ document on a refusal.`,
 	}
 	cmd.Flags().StringP(cleanupWorkspaceFlag, "w", "", "the workspace, by its root path or its registry name")
 	cmd.Flags().Bool(cleanupDiscardUnpushedFlag, false, "remove the instance even when it holds work that isn't pushed, and list that work in the result")
+	cmd.Flags().Bool(cleanupConfirmFlag, false, "remove a session niwa couldn't confirm, once a person has typed a code at the terminal; asks for none in a workspace without confirm_session")
 	cmd.Flags().Bool(cleanupJSONFlag, false, "print a niwa.cleanup/v1 document, or a niwa.refusal/v1 document on a refusal")
 	cmd.SetFlagErrorFunc(usageFlagError(verbCleanup, cleanupJSONFlag))
 	return cmd
@@ -235,6 +252,7 @@ func runCleanup(cmd *cobra.Command, args []string) error {
 	wsValue, _ := cmd.Flags().GetString(cleanupWorkspaceFlag)
 	wsSet := cmd.Flags().Changed(cleanupWorkspaceFlag)
 	discard, _ := cmd.Flags().GetBool(cleanupDiscardUnpushedFlag)
+	confirm, _ := cmd.Flags().GetBool(cleanupConfirmFlag)
 	out := cmd.OutOrStdout()
 
 	request := map[string]string{}
@@ -247,12 +265,15 @@ func runCleanup(cmd *cobra.Command, args []string) error {
 	if discard {
 		request["discard_unpushed"] = "true"
 	}
+	if confirm {
+		request["confirm"] = "true"
+	}
 
 	ctx := cmd.Context()
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	err := cleanupCommand(ctx, out, cmd.ErrOrStderr(), jsonOut, args, wsSet, wsValue, discard)
+	err := cleanupCommand(ctx, out, cmd.ErrOrStderr(), jsonOut, args, wsSet, wsValue, discard, confirm)
 	return emitRefusalIfJSON(jsonOut, out, verbCleanup, request, err)
 }
 
@@ -260,7 +281,7 @@ func runCleanup(cmd *cobra.Command, args []string) error {
 // up the session the target names and prints the result. Every error it
 // returns is the refusal runCleanup reports. errOut takes the gate's and the
 // on-reap command's lines, so standard output holds only the result.
-func cleanupCommand(ctx context.Context, out, errOut io.Writer, jsonOut bool, args []string, wsSet bool, wsValue string, discard bool) error {
+func cleanupCommand(ctx context.Context, out, errOut io.Writer, jsonOut bool, args []string, wsSet bool, wsValue string, discard, confirm bool) error {
 	switch {
 	case len(args) == 0:
 		return &usageRefusal{err: usageError("niwa: error: %s needs a target", verbCleanup)}
@@ -282,14 +303,34 @@ func cleanupCommand(ctx context.Context, out, errOut io.Writer, jsonOut bool, ar
 	if err != nil {
 		return err
 	}
-	if err := cleanupReviewRefusal(root, target); err != nil {
-		return err
+	find := func() (sessionlist.Candidate, error) {
+		if err := cleanupReviewRefusal(root, target); err != nil {
+			return sessionlist.Candidate{}, err
+		}
+		return resolveSessionTarget(root, verbCleanup, target)
 	}
-	c, err := resolveSessionTarget(root, verbCleanup, target)
+	c, err := find()
 	if err != nil {
 		return err
 	}
-	res, err := cleanupSession(ctx, c, target, discard, wsSet, errOut)
+	res, err := cleanupSession(ctx, c, target, discard, wsSet, cleanupConfirm{given: confirm}, errOut)
+	var need *cleanupNeedsCode
+	if errors.As(err, &need) {
+		// The person may take minutes over the code, so the instance's lock
+		// isn't held meanwhile and everything is checked again after it, the
+		// target included.
+		if err := confirmCleanup(c, target, need); err != nil {
+			return err
+		}
+		shown := c
+		if c, err = find(); err != nil {
+			return err
+		}
+		if c.SessionID != shown.SessionID || c.InstancePath != shown.InstancePath {
+			return confirmRefusal(shown, target, need.stops, clidoc.ReasonNotConfirmed, "the target names another session now than the one that was confirmed", "; "+cleanupRunAgain)
+		}
+		res, err = cleanupSession(ctx, c, target, discard, wsSet, cleanupConfirm{given: true, confirmed: need.stops, seen: need.seen}, errOut)
+	}
 	if err != nil {
 		return err
 	}
@@ -396,6 +437,15 @@ type cleanupPlan struct {
 	// entryGone is set when the agent's entry is gone already and the job
 	// directory it stood for may not be.
 	entryGone bool
+
+	// What the two stops of confirm_session are judged from (findStops).
+	// secondID is the other id the session's job record holds, and
+	// jobRecordGone is set when an agent that keeps one has none. removalBegan
+	// is set when the instance's marker already read removing.
+	confirm       cleanupConfirm
+	secondID      string
+	jobRecordGone bool
+	removalBegan  bool
 }
 
 // cleanupVetFunc is the job-directory vet cleanup runs, among its checks, on
@@ -440,7 +490,7 @@ var cleanupPlace = func(root string) attribution.Attribution { return callerplac
 // The checks under the lock report everything they find in one refusal
 // (cleanupBlockers). A refusal that comes before them names them all as not
 // made.
-func cleanupSession(ctx context.Context, c sessionlist.Candidate, target string, discard, wsSet bool, errOut io.Writer) (cleanupResult, error) {
+func cleanupSession(ctx context.Context, c sessionlist.Candidate, target string, discard, wsSet bool, confirm cleanupConfirm, errOut io.Writer) (cleanupResult, error) {
 	b := newCleanupBlockers(target, c.InstanceName)
 	if wsSet {
 		b.stopPrefix += " --" + stopWorkspaceFlag + " " + shellToken(c.WorkspaceRoot)
@@ -450,6 +500,9 @@ func cleanupSession(ctx context.Context, c sessionlist.Candidate, target string,
 		b.add(err)
 		gate := removalpass.NewRemovalGate(c.WorkspaceRoot, removalpass.RemoveStepDestroy, errOut)
 		b.skip(why, cleanupChecks(gate.Active(), onDisk, jobDir)...)
+		if gate.ConfirmsSession() {
+			b.skip(why, cleanupCheckConfirm)
+		}
 		return cleanupResult{}, b.refusal()
 	}
 	badRecord := func(state, format string, args ...any) (cleanupResult, error) {
@@ -491,7 +544,12 @@ func cleanupSession(ctx context.Context, c sessionlist.Candidate, target string,
 	// The caller acts only within its own dispatch subtree. The check runs
 	// before the lock and before worktrees a previous run left aside are put
 	// back, so a caller it refuses changes nothing.
-	if err := lineageCallerRefusal(verbCleanup, "cleans up", "nothing was removed", c, target, cleanupPlace(c.WorkspaceRoot)); err != nil {
+	place := cleanupPlace(c.WorkspaceRoot)
+	if confirm.given && place.Kind == attribution.Unknown && place.Evidence == callerplace.EvidenceNoTerminal {
+		return early("a person types a code for --"+cleanupConfirmFlag, workerRefuse(verbCleanup, target, clidoc.ReasonNoTerminal,
+			"--%s asks a person for a code, and there is no terminal to ask on; %s; nothing was removed", cleanupConfirmFlag, personRuns(cleanupConfirmCommand(target, discard))))
+	}
+	if err := lineageCallerRefusal(verbCleanup, "cleans up", "nothing was removed", c, target, place); err != nil {
 		return early("this caller may not clean up the session", err)
 	}
 	found, why, onDiskAnswer := cleanupInstanceOnDisk(c.InstancePath)
@@ -540,7 +598,11 @@ func cleanupSession(ctx context.Context, c sessionlist.Candidate, target string,
 	defer cc.Close()
 	ctx = removalpass.WithClaudeCalls(ctx, cc)
 
-	plan := cleanupPlan{onDisk: onDisk, discard: discard}
+	plan := cleanupPlan{onDisk: onDisk, discard: discard, confirm: confirm}
+	if onDisk {
+		state, err := workspace.LoadState(c.InstancePath)
+		plan.removalBegan = err == nil && state.EffectiveLifecycle() == workspace.LifecycleRemoving
+	}
 	others := readCleanupSharing(c)
 	listing, runningID := cleanupReadEntry(ctx, c, spec, others, &plan, b)
 	// Every removal below is of this one session, listed under runningID.
@@ -644,13 +706,18 @@ func cleanupReadEntry(ctx context.Context, c sessionlist.Candidate, spec agentpl
 		plan.unplaced = removalpass.UnplacedRunningSession(rows, c.InstancePath)
 		js := jobStateRead{Err: errors.New("the home directory can't be resolved")}
 		if jobsDir != "" {
-			js.State, js.Err = readJobStateChecked(jobsDir, c.SessionID)
+			var data []byte
+			js.State, data, js.Err = sessionlist.ReadJobStateFileChecked(jobsDir, c.SessionID)
+			if js.Err == nil {
+				plan.secondID = resumedUnderID(data, spec.Records.ResumeIDPath, c.SessionID)
+			}
 		}
 		obs := observeWorker(rows, js, workspace.SessionMapping{
 			SessionID:    runningID,
 			Handle:       c.ShortID,
 			InstancePath: c.InstancePath,
 		})
+		plan.jobRecordGone = obs.JobStateKind == jobStateMissing
 		if obs.LiveProcess {
 			running(obs.Row)
 		}
@@ -892,6 +959,8 @@ func cleanupInstance(ctx context.Context, cc *removalpass.ClaudeCalls, c session
 		released     []clidoc.Released
 		releasedRels []release.Release
 		waived       []release.Waived
+		waivedItems  []waivedItem
+		files        removal.FilePrint
 		letGo        []release.LetGo
 		created      time.Time
 		jobs         []removalpass.DoomedJobDir
@@ -982,6 +1051,38 @@ func cleanupInstance(ctx context.Context, cc *removalpass.ClaudeCalls, c session
 		}
 	}
 
+	// With --discard-unpushed, a person confirms a list of what goes, so the
+	// list has to be whole: a check that couldn't run refuses instead of being
+	// waived. The files are read before the judgment, so one that changes
+	// while it runs is noticed later.
+	// Once a list was confirmed it counts, whatever the configuration says now.
+	listsWork := p.discard && p.confirm.given && (gate.ConfirmsSession() || p.confirm.seen != nil)
+	if listsWork && env != nil {
+		env.ListWork()
+	}
+	var jobDirs []string
+	for _, j := range jobs {
+		jobDirs = append(jobDirs, j.Dir)
+	}
+	if listsWork && p.confirm.seen == nil {
+		var err error
+		if files, err = removal.ReadFilePrint(ctx, onDiskDir(dir, p.onDisk), jobDirs); err != nil {
+			b.refuse(retaskStateUnknown, "the files of instance %s couldn't all be read: %s; nothing was removed; %s", c.InstanceName, removal.ScrubEvidence(err.Error(), 400), cleanupUnlistedWayOut)
+		}
+	}
+	waive := func(refusal *handRefusal) {
+		if failed := refusal.failedChecks(); listsWork && len(failed) > 0 {
+			b.add(&handRefusalError{refusal: refusal.withWayOut("nothing was removed", unlistedWayOut(failed)), tty: IsStdinTTY()})
+			return
+		}
+		waivedItems, waived = refusal.waivedItems(), refusal.waived()
+		if seen := p.confirm.seen; listsWork && seen != nil {
+			if refusal := seen.unlisted(dir, waivedItems); refusal != nil {
+				b.add(&handRefusalError{refusal: refusal, tty: IsStdinTTY()})
+			}
+		}
+	}
+
 	// judge is the unpushed-work scan and the removal rule's judgment of the
 	// instance. It stops at a scan that can't finish, since what comes after
 	// reads what the scan found.
@@ -1003,14 +1104,19 @@ func cleanupInstance(ctx context.Context, cc *removalpass.ClaudeCalls, c session
 			}
 			b.skip("the unpushed-work scan couldn't finish", rest...)
 		}
-		scan, err := workspace.ScanInstance(dir,
+		options := []workspace.ScanOption{
 			workspace.WithReleases(releases),
 			workspace.WithForge(removalpass.NewDestroyForge(func() string { return env.GitHubToken(ctx) })),
 			workspace.WithRepositoryWalk(removalpass.CleanupScanWalk(removalpass.DestroyScanWalk(env), worktrees.Found)),
 			workspace.WithGitCommand(env.ScanCommand),
 			workspace.WithRecheck(env.ScanRecheck),
 			workspace.WithCaseTwins(removal.DropCaseTwins),
-			workspace.WithRemoteFetch(env.ScanFetch))
+			workspace.WithRemoteFetch(env.ScanFetch),
+		}
+		if listsWork {
+			options = append(options, workspace.WithCommits())
+		}
+		scan, err := workspace.ScanInstance(dir, options...)
 		if err != nil {
 			unfinished("the scan of instance %s couldn't finish", cleanupCheckWorktrees, cleanupCheckRule)
 			return
@@ -1039,7 +1145,7 @@ func cleanupInstance(ctx context.Context, cc *removalpass.ClaudeCalls, c session
 				b.add(&handRefusalError{refusal: refusal, tty: IsStdinTTY()})
 				return
 			}
-			waived = refusal.waived()
+			waive(refusal)
 		}
 	}
 
@@ -1065,7 +1171,7 @@ func cleanupInstance(ctx context.Context, cc *removalpass.ClaudeCalls, c session
 			withWayOut("nothing was removed", cleanupWayOut(target))
 		if !refusal.empty() {
 			if p.discard {
-				waived = refusal.waived()
+				waive(refusal)
 			} else {
 				b.add(&handRefusalError{refusal: refusal, tty: IsStdinTTY()})
 			}
@@ -1091,8 +1197,28 @@ func cleanupInstance(ctx context.Context, cc *removalpass.ClaudeCalls, c session
 		b.refuseAnswered(answer, retaskStateUnknown, "%s, so niwa won't %s; nothing was removed%s", removal.ScrubEvidence(vetErr.Error(), 400), doing, wayOut)
 		b.skip("the job directory failed its check", cleanupCheckJobWork)
 	}
+	if gate.ConfirmsSession() {
+		nothingLeft := !p.onDisk && !p.removeEntry && leftDir == ""
+		if err := judgeStops(ctx, c, p, nothingLeft, listsWork && len(waivedItems) > 0, b); err != nil {
+			var need *cleanupNeedsCode
+			if errors.As(err, &need) {
+				need.seen = &cleanupSeen{judgment: judgment, onDisk: p.onDisk, files: files, waived: waivedItems, dir: dir, jobDirs: jobDirs}
+			}
+			return cleanupResult{}, err
+		}
+	}
 	if err := b.refusal(); err != nil {
 		return cleanupResult{}, err
+	}
+
+	// refuseUnseen is, after a code, the comparison with what the terminal
+	// showed.
+	refuseUnseen := func() {
+		if seen := p.confirm.seen; listsWork && seen != nil {
+			if refusal := seen.unseen(ctx, dir, p.onDisk, jobDirs); refusal != nil {
+				b.add(&handRefusalError{refusal: refusal, tty: IsStdinTTY()})
+			}
+		}
 	}
 
 	// lookAgain is the second look at the instance. What arrived since the
@@ -1105,6 +1231,12 @@ func cleanupInstance(ctx context.Context, cc *removalpass.ClaudeCalls, c session
 		if p.discard {
 			wayOut = cleanupLateWayOut
 		}
+		if listsWork {
+			wayOut = cleanupLateUnlistedWayOut
+			if p.confirm.seen != nil {
+				wayOut = cleanupUnseenWayOut
+			}
+		}
 		refusal := lateRefusal(dir, late).withWayOut("nothing was removed", wayOut)
 		if !refusal.empty() {
 			b.add(&handRefusalError{refusal: refusal, tty: IsStdinTTY()})
@@ -1113,6 +1245,9 @@ func cleanupInstance(ctx context.Context, cc *removalpass.ClaudeCalls, c session
 		released = append(released, removalpass.ReleasedDocs(late.Released)...)
 		releasedRels = append(releasedRels, late.Released...)
 		letGo = append(letGo, late.LetGo...)
+		// Last, so that nothing niwa does itself comes between the read of
+		// the files and the first deletion.
+		refuseUnseen()
 	}
 
 	restoreMarker := func() {}
@@ -1144,6 +1279,8 @@ func cleanupInstance(ctx context.Context, cc *removalpass.ClaudeCalls, c session
 			}
 			return cleanupResult{}, err
 		}
+	} else if refuseUnseen(); b.blocked() {
+		return cleanupResult{}, b.refusal()
 	}
 
 	// The three records the removal acts on, each starting from what the

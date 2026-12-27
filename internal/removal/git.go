@@ -8,7 +8,9 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -131,6 +133,9 @@ type Env struct {
 	// shared are the scratch stores the held check keeps for the pass, by
 	// what was fetched into them (shared.go).
 	shared map[string]*sharedStore
+
+	// listWork makes the repository checks list all they keep for (ListWork).
+	listWork bool
 
 	// scanStores are the scratch stores ScanFetch filled for niwa destroy's
 	// scan, by their objects directory: the only alternates a scan's call
@@ -1479,6 +1484,21 @@ type statusEntry struct {
 	Kind string // "changed", "renamed", "unmerged", "untracked" or "ignored"
 	Path string
 	XY   string
+	// Index is what the index holds for a tracked path, its modes and object
+	// ids: one of each, or three when the path is unmerged. The letters and
+	// the file on disk can stay the same while it changes.
+	Index string
+}
+
+// indexModeRE and objectIDRE are a mode and an object id as git status
+// prints them.
+var (
+	indexModeRE = regexp.MustCompile(`^[0-7]{6}$`)
+	objectIDRE  = regexp.MustCompile(`^([0-9a-f]{40}|[0-9a-f]{64})$`)
+)
+
+func allMatch(re *regexp.Regexp, list []string) bool {
+	return !slices.ContainsFunc(list, func(s string) bool { return !re.MatchString(s) })
 }
 
 // parseStatus reads git status --porcelain=v2 -z output. A record that
@@ -1518,6 +1538,17 @@ func parseStatus(out []byte) ([]statusEntry, error) {
 			return nil, fmt.Errorf("status has a record that does not parse: %q", rec)
 		}
 		en := statusEntry{Kind: kind, Path: parts[fields]}
+		var modes, ids []string
+		switch rec[0] {
+		case '1', '2':
+			modes, ids = parts[4:5], parts[7:8]
+		case 'u':
+			modes, ids = parts[3:6], parts[7:10]
+		}
+		if !allMatch(indexModeRE, modes) || !allMatch(objectIDRE, ids) {
+			return nil, fmt.Errorf("status has a record without the index's mode or object id: %q", rec)
+		}
+		en.Index = strings.Join(append(slices.Clone(modes), ids...), " ")
 		if kind == "changed" {
 			en.XY = parts[1]
 		}
