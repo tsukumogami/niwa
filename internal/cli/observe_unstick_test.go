@@ -57,7 +57,7 @@ func TestObserverUnstickWakesAsTheObserver(t *testing.T) {
 	withFacts(t, autoFacts)
 	m := unstickMarker(rf)
 	before := time.Now()
-	res := observerUnstick(context.Background(), m, observe.UnstickRequest{Class: observe.ClassPermissionPrompt, StillArmed: armedNow})
+	res := observerUnstick(context.Background(), m, rf.standOn(t, m, observe.UnstickRequest{Class: observe.ClassPermissionPrompt, StillArmed: armedNow}))
 	if res.State != observe.OutcomeDelivered || !res.Sent || !res.Stopped || res.Reason != "" {
 		t.Fatalf("result = %+v, want delivered after a stop", res)
 	}
@@ -145,7 +145,7 @@ func TestObserverUnstickRefusesAWakeAPersonTurnedUpFor(t *testing.T) {
 		}
 		return f
 	})
-	res := observerUnstick(context.Background(), unstickMarker(rf), observe.UnstickRequest{Class: observe.ClassPermissionPrompt, StillArmed: armedNow})
+	res := observerUnstick(context.Background(), unstickMarker(rf), rf.standOn(t, unstickMarker(rf), observe.UnstickRequest{Class: observe.ClassPermissionPrompt, StillArmed: armedNow}))
 	if res.Reason != string(observe.WhyPersonActive) || !res.Stopped || res.Sent || res.TurnID != "turn-2" {
 		t.Fatalf("result = %+v, want person-active after a stop, with its turn id", res)
 	}
@@ -178,7 +178,7 @@ func TestObserverUnstickRefusesOnADisarmedHost(t *testing.T) {
 				reads := 0
 				req.StillArmed = func() bool { reads++; return tc.armed(reads) }
 			}
-			res := observerUnstick(context.Background(), unstickMarker(rf), req)
+			res := observerUnstick(context.Background(), unstickMarker(rf), rf.standOn(t, unstickMarker(rf), req))
 			if res.Reason != string(observe.WhyDisarmed) || res.Sent || res.Stopped != tc.wantStopped {
 				t.Fatalf("result = %+v, want disarmed with stopped=%v and no wake", res, tc.wantStopped)
 			}

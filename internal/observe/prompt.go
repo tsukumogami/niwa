@@ -54,6 +54,52 @@ type PromptLook struct {
 // SamePrompt reports whether a and b are known to be one prompt's identity.
 func SamePrompt(a, b string) bool { return a != "" && a == b }
 
+// StillStands looks once more at the dialog req's act is for, right before the
+// stop, and gives the reason the act must be refused, "" when the session still
+// stands on the very dialog the pass decided on. s holds the listing row and
+// the records as they are now.
+//
+// A permission prompt has to pass ReadPrompt again and be the same prompt. A
+// question a workspace lets niwa act on has to be listed as a question still
+// and stand on the same call.
+func StillStands(req UnstickRequest, s PromptSources) DecisionReason {
+	now, known := dialogOf(s.WaitingFor)
+	switch {
+	case !known:
+		return WhyWaitWordUnknown
+	case now != req.Class:
+		return WhyDialogChanged
+	case now == ClassPermissionPrompt:
+		look := ReadPrompt(s)
+		if look.Refusal == "" && !SamePrompt(req.PromptID, look.ID) {
+			return WhyDialogChanged
+		}
+		return look.Refusal
+	}
+	calls, err := s.Pending.Read(s.Transcript)
+	switch {
+	case err != nil:
+		return WhyOpenCallsUnreadable
+	case dialogCall(calls) != req.CallID:
+		return WhyDialogChanged
+	}
+	return ""
+}
+
+// dialogOf is the class of dialog a listing's waitingFor names, "" for a row
+// that waits on nothing. known is false for a word niwa doesn't know.
+func dialogOf(waitingFor string) (class Class, known bool) {
+	switch {
+	case waitingFor == "":
+		return "", true
+	case permissionWaits[waitingFor]:
+		return ClassPermissionPrompt, true
+	case questionWaits[waitingFor]:
+		return ClassQuestionDialog, true
+	}
+	return "", false
+}
+
 // agentTools are the names Claude Code has given the tool that starts a
 // subagent. The session's own call to it stays open while a subagent it waits
 // for works, so it is no second thing the prompt could be about.

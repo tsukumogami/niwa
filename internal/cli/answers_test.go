@@ -704,7 +704,7 @@ func TestAnswerGateRefusesTheAct(t *testing.T) {
 			}
 			t.Setenv("LEAVE_FROM", tc.leaveFrom)
 
-			res := observerUnstick(context.Background(), unstickMarker(rf), observe.UnstickRequest{Class: observe.ClassPermissionPrompt, CallID: "toolu_01act", StillArmed: armedNow})
+			res := observerUnstick(context.Background(), unstickMarker(rf), rf.standOn(t, unstickMarker(rf), observe.UnstickRequest{Class: observe.ClassPermissionPrompt, CallID: "toolu_01act", StillArmed: armedNow}))
 			if res.Reason != string(observe.WhyWorkspaceHeld) || res.Question != "leave-standing" || res.Command != ".niwa/answers/count.sh" ||
 				res.Detail != "engine says wait" || res.Sent || res.Stopped != tc.stopped {
 				t.Fatalf("result = %+v", res)
@@ -731,7 +731,7 @@ func TestAnswerGateRefusesTheAct(t *testing.T) {
 		rf.writeTranscriptLines(t, promptLines()...)
 		withFacts(t, autoFacts)
 		before := removalpass.ConfiguredCommandStarts.Load()
-		res := observerUnstick(context.Background(), unstickMarker(rf), observe.UnstickRequest{Class: observe.ClassPermissionPrompt, StillArmed: armedNow})
+		res := observerUnstick(context.Background(), unstickMarker(rf), rf.standOn(t, unstickMarker(rf), observe.UnstickRequest{Class: observe.ClassPermissionPrompt, StillArmed: armedNow}))
 		if res.State != observe.OutcomeDelivered || res.Question != "" || len(res.Answers) != 0 {
 			t.Fatalf("result = %+v", res)
 		}
@@ -774,7 +774,7 @@ func TestActHooksEachHaveTheirOwnBudget(t *testing.T) {
 	}
 	t.Setenv("LEAVE_FROM", "99")
 
-	res := observerUnstick(context.Background(), unstickMarker(rf), observe.UnstickRequest{Class: observe.ClassPermissionPrompt, CallID: "toolu_01act", StillArmed: armedNow})
+	res := observerUnstick(context.Background(), unstickMarker(rf), rf.standOn(t, unstickMarker(rf), observe.UnstickRequest{Class: observe.ClassPermissionPrompt, CallID: "toolu_01act", StillArmed: armedNow}))
 	if res.State != observe.OutcomeDelivered || !res.Stopped || !res.Sent || fmt.Sprint(res.Answers) != "[leave-standing=go leave-standing=go]" {
 		t.Fatalf("result = %+v, want a delivered wake after both hooks' asks", res)
 	}
@@ -814,9 +814,10 @@ func TestAnswerGateReadsOnlyRegisteredWorkspaces(t *testing.T) {
 		if n := removalpass.ConfiguredCommandStarts.Load() - before; n != 0 {
 			t.Errorf("%d commands started for an unregistered root", n)
 		}
-		// With nothing to ask, the pass didn't read the question's call.
-		if st := f.state(t); st.CallID != "" {
-			t.Errorf("the pass read the call %q for a workspace with no answers", st.CallID)
+		// An act on the question compares its call right before the stop, so the
+		// pass keeps it with nothing to ask too.
+		if st := f.state(t); st.CallID != answerTestCall {
+			t.Errorf("the pass kept the call %q, want %q", st.CallID, answerTestCall)
 		}
 		v, err := actAnswers(newActAnswerGate(f.home, false), observe.Marker{SessionID: answerTestSession, WorkspaceRoot: f.root, Instance: f.inst}, observe.UnstickRequest{Class: f.class}, f.now())
 		if err != nil || len(v.Answers) != 0 || removalpass.ConfiguredCommandStarts.Load() != before {

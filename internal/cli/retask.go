@@ -706,10 +706,11 @@ type retaskCaller struct {
 	// refuses after PreWake returned nil, so the caller can undo what PreWake
 	// wrote.
 	PostCommit func(ctx context.Context, s workerSnapshot, r retaskResult) error
-	// PreStopFinal runs right before the stop of a live idle worker, after
-	// the listing and the job state were read again: the wake pass's last
-	// read of its own conditions. Only the wake pass sets it, and the core
-	// runs it only for a live idle worker.
+	// PreStopFinal is the caller's last read of its own conditions before
+	// the stop, after the listing and the job state were read again. The
+	// wake pass sets it, and the core runs it for a live idle worker only.
+	// The observer sets it for every stop, and the core runs it as the last
+	// thing before the stop note.
 	PreStopFinal func(ctx context.Context, s workerSnapshot) error
 	// Actor names who is acting, for the wake's ledger entry and the
 	// instance lock's holder. Only the observer sets it.
@@ -1041,7 +1042,8 @@ type retaskRun struct {
 //     note and step 7 right before the wake;
 //  5. for a live worker, list it, find its transcript and classify it again
 //     unless it is busy under --interrupt (recheckBeforeStop), and refuse
-//     when a turn started or anything else changed since step 3; stop it by
+//     when a turn started or anything else changed since step 3; run
+//     PreStopFinal (the observer, last of all, and the wake pass); stop it by
 //     its short id after matching the row's full session id, wait for the
 //     stop to settle, and find the transcript once more, noting the stop's
 //     time and the transcript's last turn id;
@@ -1256,6 +1258,14 @@ func retaskCore(ctx context.Context, v workerView, c retaskCaller) (res retaskRe
 		// stop's is looked for once more.
 		if res, err := r.checkStanding(); err != nil {
 			return res, err
+		}
+		// The observer stops a session for the dialog its pass saw, so the
+		// look at that dialog comes last: whatever is read after it only
+		// widens the time in which somebody can answer.
+		if c.Kind == retaskCallerObserve && c.PreStopFinal != nil {
+			if err := c.PreStopFinal(ctx, snap); err != nil {
+				return r.hookFailed(err)
+			}
 		}
 		prior := stopPriorIdle
 		switch snap.State {

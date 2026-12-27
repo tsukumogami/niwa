@@ -257,11 +257,6 @@ type Config struct {
 	// leaves niwa's own wait record deciding, as before.
 	NeedsConnected func(m Marker) bool
 	Needs          func(m Marker, now time.Time) Needs
-	// AnswersActive reports whether Answers can do anything for m's session
-	// but carry on: its workspace configures a command, or its configuration
-	// can't be read. The pass reads a question dialog's call from the
-	// transcript only then. Nil with Answers set reads as always active.
-	AnswersActive func(m Marker) bool
 	// PassBegin and PassEnd bracket every pass's decisions, so the answer
 	// gate can reset its per-pass budget and configuration cache. PassBegin
 	// returns the sessions whose asks the last pass skipped for want of
@@ -618,7 +613,7 @@ func (w *Watcher) Pass(ctx context.Context) error {
 					snaps[i].Pending, questions[i], callIDs[i] = w.readPending(m, path, err)
 					snaps[i].Record = w.readStatusRecord(m, rows)
 					e.callID = alertCallID(callIDs[i])
-				} else if e.watched && w.cfg.Answers != nil && waitsOnQuestion(rows) && (w.cfg.AnswersActive == nil || w.cfg.AnswersActive(m)) {
+				} else if e.watched && waitsOnQuestion(rows) {
 					callIDs[i] = w.readQuestionCall(path, err)
 				}
 			}
@@ -1223,7 +1218,7 @@ func (w *Watcher) decide(m Marker, class Class, endedFree, question bool, callID
 		}
 	}
 	if decision == DecisionAct {
-		if w.startAct(m, UnstickRequest{Class: class, CallID: st.CallID, Case: in.Case}, &st, *host, now) {
+		if w.startAct(m, UnstickRequest{Class: class, CallID: st.CallID, PromptID: st.PromptID, Case: in.Case}, &st, *host, now) {
 			return lines, wakeWaits
 		}
 		// The act couldn't be recorded as begun, so it doesn't start.
@@ -1976,9 +1971,9 @@ func dialogCall(calls []sources.PendingCall) string {
 }
 
 // readQuestionCall reads the call a session on a question dialog stands on,
-// for the answer gate's request only: nothing classifies from it, and a
-// transcript that can't be read gives "" without a report, since the dialog
-// is then known by its class and first-seen time, as it was before.
+// for the answer gate's request and for the act, whose last look before the
+// stop compares it (StillStands): nothing classifies from it, and a transcript
+// that can't be read gives "" without a report.
 func (w *Watcher) readQuestionCall(path string, pathErr error) string {
 	if pathErr != nil {
 		return ""

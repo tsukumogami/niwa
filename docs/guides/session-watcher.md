@@ -1126,11 +1126,11 @@ own state word instead of a word listed here.
 | `question-recorded` | `leave` | the session is listed at a permission prompt or a sandbox request, and its job state holds a `needsAsk` or a `block` record, which Claude Code writes for a question; `needs` alone doesn't count, since a plain prompt has it too |
 | `sandbox-request` | `leave` | the session waits on a sandbox request, whose records don't say what it is about |
 | `job-state-unreadable` | `cant-tell` | the session is listed at a permission prompt, and its job state is missing or couldn't be read, so whether it holds a question is unknown |
-| `open-calls-unreadable` | `cant-tell` | the session is listed at a permission prompt, and which calls are open couldn't be told: its transcript or a subagent's is missing, too large or in a form niwa doesn't know, its job state doesn't say which subagents are at work (`inFlight`, `fan`), or it waits for a subagent niwa finds no open call of |
+| `open-calls-unreadable` | `cant-tell` | the session is listed at a permission prompt, and which calls are open couldn't be told: its transcript or a subagent's is missing, too large or in a form niwa doesn't know, its job state doesn't say which subagents are at work (`inFlight`, `fan`), or it waits for a subagent niwa finds no open call of. For a question dialog only an act's last look before the stop gives this word, when the transcript couldn't be read |
 | `subagent-beside-call` | `leave` | the session is listed at a permission prompt, and a subagent's call is open beside another subagent's or beside one of the session's own: Claude Code's records don't change when one of two such prompts is answered, so niwa couldn't tell. The session's own call to the tool that starts a subagent isn't counted |
 | `no-open-call` | `leave` | the session is listed at a permission prompt, and neither it nor a subagent has a call open |
 | `status-record-undecided` | `cant-tell` | the session is listed at a permission prompt, and Claude Code's status record for its process is missing, couldn't be read, says something else or has no `statusUpdatedAt` |
-| `terminal-attached` | `leave` | a terminal is attached to the session, or niwa can't tell that none is: the status record doesn't say `unwatched: true` |
+| `terminal-attached` | `leave` | a terminal is attached to the session, or niwa can't tell that none is: the status record doesn't say `unwatched: true`, or an act's last look before the stop found a `claude attach` process or couldn't search for one |
 | `attempts-used` | `leave` | the session's attempt count has reached 3; on a stopped or stalled session's line that is the count of bring-backs for the same cause whose wake was sent, or may have been, since a turn last ended normally |
 | `daily-limit` | `leave` | the observer sent the session 6 wakes in the last 24 hours, one sent and not confirmed and an act still in flight each counting as one, whatever its attempt count reset to |
 | `host-limit` | `leave` | the host began 12 acts in the last hour, across every session; an act refused before it stopped or woke anything isn't counted, unless a dialog's act was refused for `mode-changed` or `case-changed` |
@@ -1154,6 +1154,8 @@ own state word instead of a word listed here.
 | `answer-unreadable` | `cant-tell` | a workspace answering command's answer couldn't be read: not one JSON object, over 64 KiB, an answer word the question doesn't take, a `session_id`, `call_id` or `question` that doesn't echo the request, a `leave` with no reason, or, from a `mode` command with `final_say`, an `auto` with no valid `since` |
 | `mode-changed` | `cant-tell` | an act's re-check asked the workspace's `mode` command (with `final_say`) again and its answer says the session turned auto later than the pass that decided the act read: the mode changed between the decision and the act, so the act is refused before the stop or the wake, and the next pass decides again. An act that only finishes a wake the session was already owed is tried again no sooner than 10 minutes later instead |
 | `case-changed` | `cant-tell` | an act's re-check read the workspace's `needs` read and the dialog's pending calls again, and the dialog's case is no longer the one the pass that decided the act saw: the act is refused before the stop or the wake and the next pass decides again |
+| `dialog-changed` | `leave` | an act's last look before the stop found the session on another dialog than the one the pass decided on, or on none: another prompt, another question, or one become the other |
+| `wait-word-unknown` | `cant-tell` | an act's last look before the stop found the session waiting on something the listing names with a word niwa doesn't know |
 | `answers-config-unreadable` | `cant-tell` | the workspace's `.niwa/workspace.toml` exists but couldn't be read or parsed, so its `[session.answers]` couldn't be; no command starts |
 | `lineage-unreadable` | `cant-tell` | an idle worker's dispatch lineage couldn't be read, so its parent couldn't be named |
 | `parent-unknown` | `leave` | an idle worker's lineage names no parent niwa can check: no parent link, a link whose source isn't `observed` or `keyed`, a `keyed` link with a `mapped_session_id`, or a parent that isn't a Claude session; written only when it ends a line before it |
@@ -1577,10 +1579,8 @@ writes the act's decision line:
   says so, it writes no further line for it and doesn't ask the workspace's
   `leave_standing` command about it. The wait belongs to that dialog: another
   dialog in the same session doesn't wait for it, though a new permission
-  prompt waits its own 10 minutes from the pass that first saw it. For a
-  question dialog in a workspace with no answer command the observer doesn't
-  read the call, so one that follows another with no pass in between shares
-  its wait. Three words differ. After
+  prompt waits its own 10 minutes from the pass that first saw it. Three
+  words differ. After
   `mode-changed` or `case-changed` the next pass reads the mode and the case
   again and decides from them, with no wait, and the act does count, so the
   hourly limit bounds a session whose case keeps changing. `disarmed` starts
