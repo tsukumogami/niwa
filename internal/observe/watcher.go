@@ -1142,9 +1142,9 @@ func (w *Watcher) renameSession(from, to string) {
 // It leaves a stopped session with the pending wake it held, a new one, the mark
 // of a dropped wake or none of them: recoverLostAct says when. Where no wake is
 // owed then, a cant-tell line says outcome-lost, and no attempt is counted. A
-// pending wake is finished while the session is still stopped (finishPending). The mark a
-// dropped wake leaves goes once a turn has run since the stop (checkMark). A
-// session standing on a dialog goes through the decision table; the first pass
+// pending wake is finished while the session is still stopped (finishPending).
+// The mark a dropped wake leaves goes once a turn has run since the stop
+// (checkMark). A session standing on a dialog goes through the decision table; the first pass
 // on a dialog keeps its first-seen time, and a pass on no dialog drops it. A
 // can't tell pass leaves the state as it is, since it doesn't say the dialog is
 // gone, though it drops an orphan note as any class other than idle does. The

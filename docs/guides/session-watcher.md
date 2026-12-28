@@ -1805,6 +1805,11 @@ stay whatever became of the instance.
   the question it stood on. A `niwa stop` prevents that, and so does an
   interruption that left its marker. The wake still waits until the last activity
   of a person that niwa sees is 30 minutes old.
+- A session is also owed a wake when the act's own stop failed, or when somebody
+  resumed it without a prompt after the stop. If somebody then uses `claude stop`
+  before a pass has seen it running, the wake stays owed, and the watcher can wake
+  a session that person stopped. The same wait applies, and a `niwa stop` prevents
+  this too.
 - When no watcher runs any more, nobody clears a mark. It stays until the
   session gets a prompt, answers it, and a watcher looks again, or until a
   person removes the instance with `niwa destroy --force`.
