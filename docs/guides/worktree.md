@@ -143,11 +143,11 @@ above.
 
 Correct the file, then run `niwa apply`, which repairs the clone and its
 worktrees. If neither `niwa create` nor `niwa apply` ran while the file was
-broken, `niwa worktree apply <id>` is enough for that worktree. A file that loads
-but
-sets and clears the same key, or gives a `vault://` reference as a value, stops
-the set-up, as it stops an apply. `--skip-global` is about your personal config
-only: the machine config's tables apply either way.
+broken, `niwa worktree apply <id>` is enough for that worktree.
+
+A file that loads but sets and clears the same key, or gives a `vault://`
+reference as a value, stops the set-up, as it stops an apply. `--skip-global` is
+about your personal config only: the machine config's tables apply either way.
 
 ### Refreshing a worktree's environment
 
