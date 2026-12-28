@@ -143,6 +143,15 @@ func (g *RemovalGate) Active() bool {
 	return g.CfgErr != nil || strings.TrimSpace(g.cfg.Command) != ""
 }
 
+// ConfirmsSession reports whether the configuration the gate read has niwa
+// cleanup confirm the session it removes ([session.removal] confirm_session).
+// It is false for one that couldn't be read: the gate then refuses the
+// removal itself, naming the file, so the setting never reads as off.
+func (g *RemovalGate) ConfirmsSession() bool {
+	g.load()
+	return g.wsCfg != nil && g.wsCfg.Session.Removal.ConfirmsSession()
+}
+
 // check runs the command for one path and returns whether the removal may go
 // ahead and, when it may not, why, in the words the spare line uses after the
 // instance name. It prints nothing, for a caller that reports reasons its own

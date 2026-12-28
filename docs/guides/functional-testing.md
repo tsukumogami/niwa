@@ -122,6 +122,27 @@ What CI does check is the part niwa controls. `TestApplyCharacterization` in
 `.claude/rules/workspace-imports.md` and of each file it imports. It doesn't
 show that Claude Code loads them.
 
+### The stock host containers are hand-run
+
+Whether a job directory's group is private depends on the host's own account
+files, which a scenario can't change on the machine it runs on.
+`TestStockHostRemoval` builds three Ubuntu images and removes a finished,
+made-up session in each, as an account whose umask is 002: Ubuntu as installed,
+with sssd's packages and no domain set up, and with an entry in `/etc/userdb`,
+where the session has to stay. No CI job runs it. Run it by hand when you
+change `internal/privategroup` or the check before `claude rm`:
+
+```
+NIWA_STOCK_HOST_TEST=1 go test -count=1 -run '^TestStockHostRemoval$' ./test/functional/
+```
+
+It needs docker and, the first time, the network to build the images
+`niwa-stock-host-test:*`, which stay on the machine. The containers have no
+network and are removed at the end; set `NIWA_STOCK_HOST_NAME` to start their
+names with a word of your own on a shared host. The scenarios are in
+`test/functional/stockhost/removal.feature`, outside `features/`, so no other
+run selects them.
+
 ### What a run reports
 
 The suite runs godog in strict mode, so an undefined or pending step fails

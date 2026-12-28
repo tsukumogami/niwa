@@ -397,6 +397,34 @@ func TestPrepareInstanceGivenUpTakesBackWhatItMade(t *testing.T) {
 	}
 }
 
+// A call given up while niwa's ignore entries fail is taken back too, though the
+// clone's git would show niwa's own files as nobody's.
+func TestPrepareInstanceGivenUpAtAnIgnoreEntry(t *testing.T) {
+	w, opts := prepareHere(t)
+	// With servers and variables the entries come earlier, and the call fails.
+	plain, _, _ := strings.Cut(w.workspace(), "[mcp.servers.first]")
+	w.write(t, "work/.niwa/workspace.toml", plain, 0o644)
+	w.write(t, "bin/git", `#!/bin/sh
+case "$*" in *--git-common-dir*) exit 7 ;; esac
+exec /usr/bin/git "$@"
+`, 0o755)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	defer childproc.Watch(func(_ context.Context, argv []string) {
+		if slices.Contains(argv, "--git-common-dir") {
+			cancel()
+		}
+	})()
+	var err error
+	silent(t, func() { _, err = niwa.PrepareInstance(ctx, opts) })
+	if ctx.Err() == nil || !errors.Is(err, context.Canceled) {
+		t.Errorf("the call given up: %v, gave %v", ctx.Err() != nil, err)
+	}
+	if left := append(w.instances(t), w.links(t)...); len(left) > 0 {
+		t.Errorf("the call left %q", left)
+	}
+}
+
 // The setup script that runs when the call is given up is let finish, no other
 // one starts, and what it committed is kept.
 func TestPrepareInstanceGivenUpStartsNoFurtherScript(t *testing.T) {

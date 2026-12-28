@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -211,6 +212,63 @@ func TestCompareSnapshotsNamesWhatChangedOnTheTombstone(t *testing.T) {
 			d := CompareSnapshots(before, after, nil)
 			if !containsPart(d, c.want) {
 				t.Fatalf("differences %v; want one naming %q", d, c.want)
+			}
+		})
+	}
+}
+
+// A staged version can change with the same path, letters and file on disk.
+// Both comparisons name it: the one with the rule's read, and the one between
+// two snapshots that a pass makes after the flip.
+func TestTheStagedVersionIsCompared(t *testing.T) {
+	for name, tc := range map[string]struct {
+		change func(t *testing.T, clone string)
+		want   string
+	}{
+		"replaced": {func(t *testing.T, clone string) {
+			other := filepath.Join(t.TempDir(), "other")
+			writeFile(t, other, "staged later\n")
+			id := strings.TrimSpace(gitRun(t, clone, "hash-object", "-w", other))
+			gitRun(t, clone, "update-index", "--cacheinfo", "100644,"+id+",staged.txt")
+		}, "tools/app/staged.txt (staged version changed)"},
+		"its mode": {func(t *testing.T, clone string) {
+			gitRun(t, clone, "update-index", "--chmod=+x", "staged.txt")
+		}, "tools/app/staged.txt (staged version changed)"},
+		"removed": {func(t *testing.T, clone string) {
+			gitRun(t, clone, "rm", "-q", "-f", "--cached", "staged.txt")
+		}, "tools/app/staged.txt (gone)"},
+		"newly staged": {func(t *testing.T, clone string) {
+			gitRun(t, clone, "add", "loose.txt")
+		}, "tools/app/loose.txt"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t)
+			checkoutMain(t, f)
+			writeFile(t, filepath.Join(f.clone, "staged.txt"), "staged\n")
+			gitRun(t, f.clone, "add", "staged.txt")
+			writeFile(t, filepath.Join(f.clone, "staged.txt"), "on disk\n")
+			writeFile(t, filepath.Join(f.clone, "loose.txt"), "loose\n")
+			p := f.policy(t)
+			ctx := context.Background()
+			v := Evaluate(ctx, f.unit(), p)
+			before := p.Env.TakeSnapshot(ctx, v, f.instance, f.instance, nil)
+			if d := before.RuleDifferences(v); len(d) != 0 {
+				t.Fatalf("differences before the change: %v", d)
+			}
+			tc.change(t, f.clone)
+			after := p.Env.TakeSnapshot(ctx, v, f.instance, f.instance, nil)
+			for how, d := range map[string][]string{
+				"RuleDifferences":  after.RuleDifferences(v),
+				"CompareSnapshots": CompareSnapshots(before, after, nil),
+				"WorkSince":        after.WorkSince(before, nil),
+			} {
+				// A path that left the status is a removal's own doing there.
+				if how == "WorkSince" && name == "removed" {
+					continue
+				}
+				if !slices.Contains(d, tc.want) {
+					t.Errorf("%s = %v; want %q", how, d, tc.want)
+				}
 			}
 		})
 	}

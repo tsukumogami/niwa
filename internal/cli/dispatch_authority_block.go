@@ -14,11 +14,15 @@ import (
 // renderAuthorityBlock renders the authority block for the session dispatchID
 // launched in instancePath, through the same reads `niwa authority check`
 // makes, with permissionMode as the launch mode. It reads only local files.
+// session looks up the session records a dispatch has read already; nil, for a
+// resume or a retask, reads them now.
 // It is a seam so a test can render the block a record it broke gives, or
 // none at all for the cost comparison.
-var renderAuthorityBlock = func(root, instancePath, dispatchID, permissionMode string) string {
+var renderAuthorityBlock = func(root, instancePath, dispatchID, permissionMode string, session func(string) (workspace.SessionMapping, error)) string {
 	inst := authority.Instance{WorkspaceRoot: root, Path: instancePath}
-	return authority.RenderDispatchBlock(dispatchID, inst, permissionMode, authcheck.NewBindReader())
+	reads := authcheck.NewBindReader()
+	reads.Session = session
+	return authority.RenderDispatchBlock(dispatchID, inst, permissionMode, reads)
 }
 
 // dispatchAuthorityPrompt is the block as it heads a prompt niwa sends: the
@@ -50,7 +54,7 @@ func authorityWakePrompt(spec agentplan.LaunchSpec, root, instancePath, dispatch
 	if !spec.AuthorityInPrompt || prompt == "" {
 		return prompt
 	}
-	return dispatchAuthorityPrompt(spec, renderAuthorityBlock(root, instancePath, dispatchID, permissionMode)) + prompt
+	return dispatchAuthorityPrompt(spec, renderAuthorityBlock(root, instancePath, dispatchID, permissionMode, nil)) + prompt
 }
 
 // claudeWakePrompt is the prompt a retask wake sends a worker whose block

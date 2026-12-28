@@ -428,9 +428,9 @@ func TestDispatchBlock_CostBudget(t *testing.T) {
 	render := renderAuthorityBlock
 	t.Cleanup(func() { renderAuthorityBlock = render })
 	var took []time.Duration
-	renderAuthorityBlock = func(root, instancePath, dispatchID, permissionMode string) string {
+	renderAuthorityBlock = func(root, instancePath, dispatchID, permissionMode string, session func(string) (workspace.SessionMapping, error)) string {
 		start := time.Now()
-		block := render(root, instancePath, dispatchID, permissionMode)
+		block := render(root, instancePath, dispatchID, permissionMode, session)
 		took = append(took, time.Since(start))
 		return block
 	}
@@ -462,7 +462,7 @@ func TestAuthorityWakePrompt(t *testing.T) {
 	render := renderAuthorityBlock
 	t.Cleanup(func() { renderAuthorityBlock = render })
 	var gotMode, gotID string
-	renderAuthorityBlock = func(_, _, id, mode string) string {
+	renderAuthorityBlock = func(_, _, id, mode string, _ func(string) (workspace.SessionMapping, error)) string {
 		gotID, gotMode = id, mode
 		return authority.BlockHeader + "\nAuthority: none\n"
 	}
@@ -489,7 +489,7 @@ func TestAuthorityWakePrompt(t *testing.T) {
 func TestRetaskWakeCarriesTheBlockForAPromptAgent(t *testing.T) {
 	render := renderAuthorityBlock
 	t.Cleanup(func() { renderAuthorityBlock = render })
-	renderAuthorityBlock = func(_, _, id, mode string) string {
+	renderAuthorityBlock = func(_, _, id, mode string, _ func(string) (workspace.SessionMapping, error)) string {
 		return authority.BlockHeader + "\nfor " + id + " " + mode + "\n"
 	}
 	prevLook, prevWake := lookAgentBinary, retaskWakeFunc

@@ -806,6 +806,7 @@ func setupHookMirror(t *testing.T, built bool) hookMirror {
 	h.remote = filepath.Join(base, "remote.git")
 	work := filepath.Join(base, "work")
 	hookMirrorGit(t, base, "init", "--quiet", "--bare", h.remote)
+	hookMirrorGit(t, h.remote, "config", "receive.autogc", "false") // see gitquiet.Env
 	hookMirrorGit(t, base, "init", "--quiet", work)
 	if err := os.WriteFile(filepath.Join(work, "a.txt"), []byte("a\n"), 0o644); err != nil {
 		t.Fatal(err)

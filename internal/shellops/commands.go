@@ -170,7 +170,7 @@ func (c *classifier) walkCall(call *syntax.CallExpr, sc *scope, depth int, via s
 	} else if sc.homeAt != "" {
 		c.homeGlobs(homeArgv, sc, via)
 	}
-	c.noteHomeNames(builtinTarget(argv))
+	c.noteHomeNames(builtinTarget(argv), sc)
 	// eval text and a trap handler run in this shell, so the directory they
 	// leave unfollowed (ranText, trap) is the line's own.
 	if !env.dirKnown {
@@ -2334,7 +2334,7 @@ func (c *classifier) cd(argv []arg, sc *scope, prefixHome, prefixOld bool) {
 	if m, ok := c.cdGlob(a, sc); ok {
 		a = m
 	}
-	if !a.literal || strings.HasPrefix(a.val, "-") {
+	if !a.literal || strings.HasPrefix(a.val, "-") || strings.HasPrefix(a.val, UnknownPart) {
 		sc.dirKnown = false
 		return
 	}
@@ -3149,6 +3149,29 @@ func fdPlaceholder(s string) bool {
 // runtimeArg is a word that only exists at run time (xargs input, find's {}).
 var runtimeArg = arg{val: NonLiteral, literal: false}
 
+// runtimeWord is runtimeArg, or in ClassifyUnknown's reading the word
+// UnknownPart stands for.
+func (c *classifier) runtimeWord() arg {
+	if c.opts.fillUnknown {
+		return arg{val: UnknownPart, literal: true, base: UnknownPart, baseLit: true}
+	}
+	return runtimeArg
+}
+
+// runtimeIn is a, a word a program fills an input into where it holds one of
+// reps: runtimeArg, or in ClassifyUnknown's reading a with UnknownPart in the
+// input's place. bare says an input that is the whole word is judged another
+// way (find's search paths), and stays runtimeArg.
+func (c *classifier) runtimeIn(a arg, bare bool, reps ...string) arg {
+	if !c.opts.fillUnknown || !a.literal || bare && slices.Contains(reps, a.val) {
+		return runtimeArg
+	}
+	for _, r := range reps {
+		a.val = strings.ReplaceAll(a.val, r, UnknownPart)
+	}
+	return arg{val: a.val, literal: true, base: path.Base(a.val), baseLit: true}
+}
+
 // Tables. Program names are compared case-folded on their base name.
 
 var shells = map[string]dialect{
@@ -3436,7 +3459,7 @@ func (c *classifier) dispatch(argv []arg, assigns []string, sc *scope, depth int
 	if w.glob && !w.literal {
 		argvW[0] = NonLiteral
 	}
-	c.cmds = push(c.cmds, Command{Argv: argvW, Patterns: patterns(argv), Globbed: globbed(argv), Assigns: assigns, Dir: sc.dirOrEmpty(), Via: nameVia, First: c.inFirst && nameVia == "" && len(assigns) == 0, Rewritable: c.rewritable})
+	c.cmds = push(c.cmds, Command{Argv: argvW, Patterns: patterns(argv), Dest: copyDest(argv), Globbed: globbed(argv), Assigns: assigns, Dir: sc.dirOrEmpty(), Via: nameVia, First: c.inFirst && nameVia == "" && len(assigns) == 0, Rewritable: c.rewritable})
 	c.inFirst = false
 	for _, a := range argv {
 		// A qualifier chooses matches by what they are or lead to, and its
@@ -5219,8 +5242,13 @@ func (c *classifier) producer(base string, rest []arg, argvW []string, sc *scope
 		}
 		cmd := append([]arg(nil), rest[i:]...)
 		probe := append([]arg(nil), cmd...)
+		found := in != nil && len(in.findPaths) > 0
 		if !rep.set {
-			cmd, probe = append(cmd, runtimeArg), append(probe, matchArg)
+			word := runtimeArg
+			if !found {
+				word = c.runtimeWord()
+			}
+			cmd, probe = append(cmd, word), append(probe, matchArg)
 		} else {
 			// With a replace string the input goes into the words that
 			// hold it, and nothing is added at the end.
@@ -5230,7 +5258,7 @@ func (c *classifier) producer(base string, rest []arg, argvW []string, sc *scope
 			}
 			for k := range cmd {
 				if (rep.whole && cmd[k].val == rep.s) || (!rep.whole && strings.Contains(cmd[k].val, rep.s)) {
-					cmd[k], probe[k] = runtimeArg, matchArg
+					cmd[k], probe[k] = c.runtimeIn(cmd[k], found, rep.s), matchArg
 				}
 			}
 		}
@@ -5332,7 +5360,7 @@ func (c *classifier) producer(base string, rest []arg, argvW []string, sc *scope
 						continue
 					}
 					holders = append(holders, len(cmd))
-					cmd = append(cmd, runtimeArg)
+					cmd = append(cmd, c.runtimeIn(rest[j], true, "{}"))
 					if rest[j].literal && j > i+1 {
 						probe = append(probe, arg{val: strings.ReplaceAll(rest[j].val, "{}", findMatch), literal: true})
 					} else {
@@ -5390,6 +5418,7 @@ func (c *classifier) producer(base string, rest []arg, argvW []string, sc *scope
 			v := rest[i].val
 			if v == "-x" || v == "-X" || v == "--exec" || v == "--exec-batch" {
 				var cmd []arg
+				last := c.runtimeWord()
 				for _, a := range rest[i+1:] {
 					if a.val == ";" {
 						break
@@ -5397,13 +5426,14 @@ func (c *classifier) producer(base string, rest []arg, argvW []string, sc *scope
 					if fdPlaceholder(a.val) {
 						// fd fills a placeholder in anywhere in a word,
 						// as find does {}.
-						cmd = append(cmd, runtimeArg)
+						cmd = append(cmd, c.runtimeIn(a, false, fdPlaceholders...))
+						last = runtimeArg
 					} else {
 						cmd = append(cmd, a)
 					}
 				}
 				if len(cmd) > 0 && c.handOn(cmd) {
-					c.dispatch(append(cmd, runtimeArg), nil, sc, depth, via, nil)
+					c.dispatch(append(cmd, last), nil, sc, depth, via, nil)
 				}
 				return
 			}
@@ -6094,9 +6124,12 @@ func (w inputWrites) any() bool { return w.always || len(w.nameIn) > 0 }
 
 // matchInputs returns how a probe wrote the matched file. A name a glob gives
 // (WriteTarget.Name) is a file of the directory it is in, and not the match.
-func (c *classifier) matchInputs() inputWrites {
+func (c *classifier) matchInputs() inputWrites { return matchInputsOf(c.writes) }
+
+// matchInputsOf is matchInputs for the targets ws.
+func matchInputsOf(ws []WriteTarget) inputWrites {
 	var out inputWrites
-	for _, w := range c.writes {
+	for _, w := range ws {
 		switch {
 		case w.Name != "" || !strings.Contains(w.Path, findMatch):
 		case w.NameIn == "" || strings.Contains(w.NameIn, findMatch):
@@ -6143,21 +6176,29 @@ func globsMatch(cmd Command) bool {
 // fillMatch puts word in the match's place in s.
 func fillMatch(s, word string) string { return strings.ReplaceAll(s, findMatch, word) }
 
-// fillDir is fillMatch for a directory, where an absolute word starts the
-// path again, as cd "$1" does.
-func fillDir(s, word string) string {
-	if at := strings.Index(s, findMatch); at >= 0 && path.IsAbs(word) {
+// fillDir is fillMatch for a directory (fillDirAt).
+func fillDir(s, word string) string { return fillDirAt(s, findMatch, word) }
+
+// fillDirAt puts word in mark's place in the directory s, where an absolute
+// word starts the path again, as cd "$1" does.
+func fillDirAt(s, mark, word string) string {
+	if at := strings.Index(s, mark); at >= 0 && path.IsAbs(word) {
 		s = s[at:]
 	}
-	return fillMatch(s, word)
+	return strings.ReplaceAll(s, mark, word)
 }
 
 // fillGlobs records each of a probe's commands that globsMatch holds for,
 // once for every literal or glob word, with the word in the match's place.
 func (c *classifier) fillGlobs(cmds []Command, words []arg) {
+	c.fillGlobsAt(cmds, findMatch, words)
+}
+
+// fillGlobsAt is fillGlobs with mark, which holds findMatch, for the match.
+func (c *classifier) fillGlobsAt(cmds []Command, mark string, words []arg) {
 	seen := map[string]bool{}
 	for _, cmd := range cmds {
-		if !globsMatch(cmd) || seen[commandKey(cmd)] {
+		if !globsMatch(cmd) || !strings.Contains(cmd.Dir+" "+strings.Join(cmd.Patterns, " "), mark) || seen[commandKey(cmd)] {
 			continue
 		}
 		seen[commandKey(cmd)] = true
@@ -6166,15 +6207,15 @@ func (c *classifier) fillGlobs(cmds []Command, words []arg) {
 				continue
 			}
 			t := cmd
-			t.Dir, t.First, t.Assigns, t.Emits = fillDir(cmd.Dir, a.val), false, nil, ""
+			t.Dir, t.First, t.Assigns, t.Emits = fillDirAt(cmd.Dir, mark, a.val), false, nil, ""
 			t.Argv, t.Patterns = make([]string, len(cmd.Argv)), make([]string, len(cmd.Patterns))
 			size := len(t.Dir)
 			for i, w := range cmd.Argv {
-				t.Argv[i] = fillMatch(w, a.val)
+				t.Argv[i] = strings.ReplaceAll(w, mark, a.val)
 				size += len(t.Argv[i])
 			}
 			for i, p := range cmd.Patterns {
-				t.Patterns[i] = fillMatch(p, a.val)
+				t.Patterns[i] = strings.ReplaceAll(p, mark, a.val)
 				size += len(t.Patterns[i])
 			}
 			if !c.step() || !c.grow(0, size) {
@@ -7742,6 +7783,7 @@ func (c *classifier) writer(base string, rest []arg, sc *scope, via string) {
 		}
 	}
 	copies := base == "cp" || base == "install" || base == "mv" || base == "ln"
+	modes := base == "chmod" || base == "chown" || base == "chgrp"
 	// late are the target directories named after an operand. GNU reads the
 	// option there; a BSD command, or POSIXLY_CORRECT, reads the word as one
 	// more operand and still writes the last one. So the directory counts as
@@ -7751,10 +7793,13 @@ func (c *classifier) writer(base string, rest []arg, sc *scope, via string) {
 	// last is the command's last word when an option after an operand takes
 	// it as its value: for the same commands it is the destination.
 	var last *arg
-	ended := false
+	// at are the places in rest of the operands.
+	var at []int
+	// referenced is whether a --reference was read already.
+	ended, referenced := false, false
 	for i := 0; i < len(rest); i++ {
 		a := rest[i]
-		if copies && !ended && a.literal && a.val == "--" {
+		if (copies || modes) && !ended && a.literal && a.val == "--" {
 			ended = true
 			continue
 		}
@@ -7798,12 +7843,28 @@ func (c *classifier) writer(base string, rest []arg, sc *scope, via string) {
 			}
 		}
 		if option && (len(operands) == 0 || strings.HasPrefix(a.val, "--")) {
-			if valueOpts[a.val] {
+			// An abbreviated --reference takes the next word only before the
+			// first operand: after it a BSD command reads both as files. And
+			// only the first one does: a value that becomes no word or several
+			// when the line runs moves the ones after it.
+			reference := modes && isReference(a.val)
+			if valueOpts[a.val] || reference && !referenced && len(operands) == 0 {
 				i++
 			}
+			referenced = referenced || reference
 			continue
 		}
-		operands = append(operands, a)
+		operands, at = append(operands, a), append(at, i)
+	}
+	// other are the operands of a copy, move or link where GNU, which reads
+	// options wherever they stand, has others than those above.
+	var other []arg
+	if copies {
+		if g, dir := gnuOperands(base, rest); !dir && !slices.Equal(g, at) {
+			for _, i := range g {
+				other = append(other, rest[i])
+			}
+		}
 	}
 	switch base {
 	case "tee":
@@ -7830,11 +7891,16 @@ func (c *classifier) writer(base string, rest []arg, sc *scope, via string) {
 			write(operands[len(operands)-1], false)
 			c.ownName = prev
 		}
+		if i := gnuDest(base, rest); i >= 0 && (targetSet || len(at) == 0 || i != at[len(at)-1]) {
+			write(rest[i], false)
+		}
 	case "chmod", "chown", "chgrp":
-		if len(operands) > 1 {
-			for _, o := range operands[1:] {
-				write(o, false)
-			}
+		// The first operand is the mode or owner, unless an option gives it.
+		if !modeInOption(base, rest) && len(operands) > 0 {
+			operands = operands[1:]
+		}
+		for _, o := range operands {
+			write(o, false)
 		}
 	case "dd":
 		for _, o := range operands {
@@ -7854,7 +7920,92 @@ func (c *classifier) writer(base string, rest []arg, sc *scope, via string) {
 		if last != nil {
 			c.copiedContent(base, append(slices.Clone(operands), *last), "", false, false, trees, sc, via)
 		}
+		if other != nil {
+			c.copiedContent(base, other, "", false, false, trees, sc, via)
+		}
 	}
+}
+
+// gnuOperands returns the places in rest of the operands of a cp, install, mv
+// or ln as GNU reads them: an option is one wherever it stands before a --,
+// and takes its value with it. dir is whether an option names the target
+// directory. A BSD command, or POSIXLY_CORRECT, stops reading options at the
+// first operand, so writer reads the words that way too.
+func gnuOperands(base string, rest []arg) (at []int, dir bool) {
+	for i := 0; i < len(rest); i++ {
+		word, _, runTime := strings.Cut(rest[i].val, NonLiteral)
+		if word == "--" && !runTime {
+			for i++; i < len(rest); i++ {
+				at = append(at, i)
+			}
+			break
+		}
+		if !strings.HasPrefix(word, "-") || word == "-" && !runTime {
+			at = append(at, i)
+			continue
+		}
+		o := readCopyOption(base, word)
+		dir = dir || o.target
+		// What follows the letter in the same word is the value (-m"$M").
+		if !runTime && (o.value || o.target && !o.attached) {
+			i++
+		}
+	}
+	return at, dir
+}
+
+// gnuDest is the place in rest of the operand a GNU cp or install writes, or
+// -1 when an option names the directory, or when a cp has one operand only,
+// which is its source. It is the one reader of that place: writer, the glob
+// readers (homeGlobs, pwdWrites) and Command.Dest all ask it.
+func gnuDest(base string, rest []arg) int {
+	if name, ok := gnuWriterNames[base]; ok {
+		base = name
+	}
+	if base != "cp" && base != "install" {
+		return -1
+	}
+	at, dir := gnuOperands(base, rest)
+	if dir || len(at) == 0 || base == "cp" && len(at) == 1 && rest[at[0]].literal {
+		return -1
+	}
+	return at[len(at)-1]
+}
+
+// copyDest is Command.Dest for argv.
+func copyDest(argv []arg) int {
+	if len(argv) < 2 || !argv[0].literal {
+		return 0
+	}
+	return gnuDest(foldName(path.Base(argv[0].val)), argv[1:]) + 1
+}
+
+// isReference reports whether word is --reference or an abbreviation of it,
+// without a value.
+func isReference(word string) bool {
+	return len(word) >= len("--ref") && strings.HasPrefix("--reference", word)
+}
+
+// modeInOption reports whether an option of a chmod, chown or chgrp stands for
+// the operand that says what to set, so every operand is a file: --reference
+// or an abbreviation of it, and for chmod a mode that starts with a dash
+// (-x, -w, -rwx) or macOS's -N, -E, -I or -i, before or after the files and
+// after a -- too.
+func modeInOption(base string, rest []arg) bool {
+	for _, a := range rest {
+		name, _, _ := strings.Cut(a.val, "=")
+		switch {
+		case strings.HasPrefix(name, "--"):
+			if isReference(name) {
+				return true
+			}
+		case base == "chmod" && strings.HasPrefix(a.val, "-"):
+			if strings.ContainsAny(a.val, "rwxXstugoa,+=01234567NEIi"+NonLiteral) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // copiesOwnName reports whether a probed cp, given rest and its operands,

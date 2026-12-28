@@ -829,7 +829,7 @@ func (a *Applier) CreateWith(ctx context.Context, cfg *config.WorkspaceConfig, c
 	// generated-configuration names that cannot carry the infix
 	// because they have to sit where their agent reads them; running
 	// create twice on the same instance is a no-op after the first run.
-	if err := EnsureInstanceGitignore(instanceRoot, agentplan.InstanceExcludePatterns()...); err != nil {
+	if err := EnsureInstanceGitignore(instanceRoot, instanceExcludePatterns()...); err != nil {
 		return CreateOutcome{}, folder.discard(fmt.Errorf("preparing instance .gitignore: %w", err))
 	}
 	if err := createStepHook(createStepGitignore); err != nil {
@@ -1085,7 +1085,7 @@ func (a *Applier) Apply(ctx context.Context, cfg *config.WorkspaceConfig, config
 	// this during initial scaffolding, but an instance created before a given
 	// pattern landed won't carry it; running it here closes the upgrade-path
 	// gap. The helper is idempotent, so no-op on subsequent applies.
-	if err := EnsureInstanceGitignore(instanceRoot, agentplan.InstanceExcludePatterns()...); err != nil {
+	if err := EnsureInstanceGitignore(instanceRoot, instanceExcludePatterns()...); err != nil {
 		return fmt.Errorf("preparing instance .gitignore: %w", err)
 	}
 
@@ -2026,8 +2026,10 @@ func (a *Applier) runPipeline(ctx context.Context, cfg *config.WorkspaceConfig, 
 	// the post-resolve cfg no longer distinguishes "was plaintext" from
 	// "was a vault ref". The original cfg still has Plain populated
 	// for plaintext entries and Secret populated only for vault-resolved
-	// ones, which is exactly the signal the guardrail reads.
-	if err := guardrail.CheckGitHubPublicRemoteSecrets(ctx, configDir, cfg, a.AllowPlaintextSecrets, a.Reporter.Writer()); err != nil {
+	// ones, which is exactly the signal the guardrail reads. Its last
+	// argument is true only for apply: create has the same flag, but reset,
+	// dispatch and others build an instance through it and don't.
+	if err := guardrail.CheckGitHubPublicRemoteSecrets(ctx, configDir, cfg, a.AllowPlaintextSecrets, a.Reporter.Writer(), opts.command == "apply"); err != nil {
 		return nil, err
 	}
 
@@ -2402,6 +2404,15 @@ func (a *Applier) runPipeline(ctx context.Context, cfg *config.WorkspaceConfig, 
 				repoSteps = append(repoSteps, cr)
 			}
 		}
+	}
+
+	// The entries every repository needs come before anything is written into
+	// one, so a run that fails further on leaves the repositories it never
+	// reached covered too. A failure isn't this step's to report: whatever
+	// writes a value makes its own entry first and stops, and the call after
+	// the materializers warns.
+	for _, cr := range repoSteps {
+		_ = gitexclude.EnsureRepoExclude(ctx, filepath.Join(instanceRoot, cr.Group, cr.Repo.Name))
 	}
 
 	// Every clone is done; what follows installs content.
@@ -2779,7 +2790,8 @@ func (a *Applier) runPipeline(ctx context.Context, cfg *config.WorkspaceConfig, 
 			allWarnings = append(allWarnings, report)
 		}
 
-		rootPayload, err := InstallPayloadConfig(ctx, PayloadRequest{
+		rootPayload, err := InstallPayloadConfig(PayloadRequest{
+			Context:  ctx,
 			Scope:    agentplan.PayloadAtInstanceRoot,
 			Dir:      instanceRoot,
 			Servers:  mcpServers,
@@ -2815,7 +2827,8 @@ func (a *Applier) runPipeline(ctx context.Context, cfg *config.WorkspaceConfig, 
 		for _, cr := range repoSteps {
 			repoDir := filepath.Join(instanceRoot, cr.Group, cr.Repo.Name)
 			repoProducer := agentplan.For(ag).Gated(AgentEnabled(effectiveCfg, cr.Repo.Name, string(ag)))
-			repoPayload, err := InstallPayloadConfig(ctx, PayloadRequest{
+			repoPayload, err := InstallPayloadConfig(PayloadRequest{
+				Context:           ctx,
 				Scope:             agentplan.PayloadInRepo,
 				Dir:               repoDir,
 				Servers:           mcpServers,
@@ -2890,14 +2903,20 @@ func (a *Applier) runPipeline(ctx context.Context, cfg *config.WorkspaceConfig, 
 		// independent of its committed .gitignore. Custom secret-output target
 		// names (not matched by the base *.local* pattern) are passed so they
 		// are covered too, along with the patterns plan entries written into
-		// this repo declared. Fail closed: a repo we cannot keep clean surfaces
-		// the error rather than leaking niwa-authored files.
+		// this repo declared. What can hold a value was covered before it was
+		// written, so a failure here leaves only niwa's other files showing,
+		// and is a warning. A program's call that was given up ends here
+		// instead: later the undo would ask the removal rule, which keeps a
+		// clone whose git shows those files.
 		excludeExtras := make([]string, 0, len(envOutputs))
 		excludeExtras = append(excludeExtras, envOutputs...)
 		excludeExtras = append(excludeExtras, plans.excludesUnder(repoDir)...)
 		excludeExtras = append(excludeExtras, contentExcludes[repoDir]...)
 		if err := gitexclude.EnsureRepoExclude(ctx, repoDir, excludeExtras...); err != nil {
-			return nil, fmt.Errorf("recording git exclude coverage for repo %s: %w", cr.Repo.Name, childoutput.For(ctx, err))
+			if givenUp(ctx) {
+				return nil, childoutput.For(ctx, err)
+			}
+			allWarnings = append(allWarnings, uncoveredWarning(cr.Repo.Name, childoutput.For(ctx, err)))
 		}
 	}
 	if err := recordWritten(); err != nil {

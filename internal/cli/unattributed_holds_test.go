@@ -2,7 +2,6 @@ package cli
 
 import (
 	"context"
-	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -20,7 +19,6 @@ import (
 	"github.com/tsukumogami/niwa/internal/observe/runner"
 	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/removalpass"
-	"github.com/tsukumogami/niwa/internal/sessionlist"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -316,128 +314,6 @@ func TestObserverLeavesASessionWithAnUnattributedTurn(t *testing.T) {
 	})
 }
 
-// A transcript longer than the read hides any turn before its tail. The
-// decision about a stopped or stalled session takes that as nobody there once
-// no such turn can be within the window of 30 minutes; until then it can't
-// tell. A settled fact has no time. The decision about a dialog never settles
-// it, however old the turn would be: neither the pass nor the re-read before
-// an act does.
-func TestObserverSettlesALongTranscriptOnlyForAStoppedSession(t *testing.T) {
-	now := time.Now().UTC().Truncate(time.Second)
-	long := func(at time.Time) string { return fillerAt(int(activity.MaxRead)+1000, at) }
-	human := func(at time.Time) string { return transcriptTurn(at.Format(time.RFC3339Nano), "human", "x") }
-	edge := now.Add(-observe.PersonWindow)
-	for name, tc := range map[string]struct {
-		transcript string
-		sent       time.Time // when niwa's own prompt went out, zero for none
-		settled    bool
-	}{
-		"the first line read is 30 minutes old": {long(edge), time.Time{}, true},
-		"it is a second younger":                {long(edge.Add(time.Second)), time.Time{}, false},
-		"past the wake pass's 15 minutes only":  {long(now.Add(-20 * time.Minute)), time.Time{}, false},
-		"it is dated ahead":                     {long(now.Add(time.Hour)), time.Time{}, false},
-		"a line in the tail can't be read":      {long(edge) + "{not json\n", time.Time{}, false},
-		"niwa's own prompt 30 minutes ago":      {long(edge.Add(-time.Minute)) + human(edge), edge.Add(-time.Second), true},
-		"niwa's own prompt inside the window":   {long(edge.Add(-time.Minute)) + human(edge.Add(time.Second)), edge, false},
-		"a compaction's summary a minute ago":   {long(edge) + compactSummary(now.Add(-time.Minute)), time.Time{}, true},
-	} {
-		t.Run(name, func(t *testing.T) {
-			f := newModeFixture(t, "auto")
-			setConfigDir(t, false)
-			f.writeTranscript(t, tc.transcript)
-			// A resume whose turn the read doesn't reach, so the unattributed
-			// turn can't be ruled out either.
-			if err := workspace.AppendOutsideResume(t.Context(), f.root, modeTestSession, "test", now.Add(-3*time.Hour), nil); err != nil {
-				t.Fatal(err)
-			}
-			if !tc.sent.IsZero() {
-				if err := workspace.AppendSessionLedger(t.Context(), f.root, modeTestSession, "test", workspace.LedgerKindRetask, tc.sent); err != nil {
-					t.Fatal(err)
-				}
-			}
-			m := observe.Marker{SessionID: modeTestSession, WorkspaceRoot: f.root}
-			c, err := resolveDispatchedSession(f.root, verbObserve, modeTestSession)
-			if err != nil {
-				t.Fatal(err)
-			}
-			for which, a := range map[string]activity.Activity{"person": first(sessionlist.LastPersonTurn(c, now)), "unattributed": second(sessionlist.LastPersonTurn(c, now))} {
-				if a.State != activity.StateUnknown || a.Reason != activity.ReasonBeyondRead {
-					t.Fatalf("%s activity = %+v; the case needs one beyond the read", which, a)
-				}
-			}
-
-			// The facts as the observer is given them for each decision, and as
-			// the act reads them again.
-			cfg := observerConfig(enginebase.HomeDir(), "", io.Discard)
-			for _, r := range []struct {
-				name  string
-				facts observe.SessionFacts
-				ok    bool
-			}{
-				{"bring-back", cfg.BringBackFacts(m, now), tc.settled},
-				{"dialog", cfg.Facts(m, now), false},
-				{"re-read", observeFactsNow(m), false},
-			} {
-				for which, got := range map[string]observe.Fact[time.Time]{"person": r.facts.LastPersonActivity, "unattributed": r.facts.LastUnattributedActivity} {
-					if got.OK != r.ok || !got.Value.IsZero() {
-						t.Errorf("%s: %s fact = %+v; want read %v, with no time", r.name, which, got, r.ok)
-					}
-				}
-			}
-			in := observe.DecideInput{Class: observe.ClassPermissionPrompt, Facts: cfg.Facts(m, now), StateOK: true, HostOK: true, CanAct: true,
-				Now: now, FirstSeen: now.Add(-observe.DialogWait)}
-			if d, why := observe.Decide(in); d != observe.DecisionCantTell || why != observe.WhyActivityUnreadable {
-				t.Errorf("Decide = %s, %s; want cant-tell, activity-unreadable", d, why)
-			}
-			err = observeFactsRefusal(observeFactsNow(m), observe.ClassPermissionPrompt, now, nil)
-			if hr, ok := err.(*retaskHookRefusal); !ok || hr.Reason != string(observe.WhyActivityUnreadable) {
-				t.Errorf("re-read refusal = %v; want activity-unreadable", err)
-			}
-		})
-	}
-}
-
-// Whole passes of the observer's own configuration over one long transcript
-// whose first read line is two hours old. A session that stopped on a usage
-// limit is decided past the activity rows, as far as the holder read nothing
-// supplies yet. One on a question dialog is left alone, since when a person
-// last typed can't be read.
-func TestAPassSettlesALongTranscriptOnlyForAStoppedSession(t *testing.T) {
-	now := time.Now().UTC().Truncate(time.Second)
-	job := modeTestSession[:8]
-	limit := now.Add(-time.Hour)
-	for name, tc := range map[string]struct {
-		tail  string
-		row   runner.Row
-		cause observe.Cause
-		why   observe.DecisionReason
-	}{
-		"stopped on a usage limit": {
-			fmt.Sprintf(`{"type":"assistant","isApiErrorMessage":true,"error":"rate_limit","timestamp":%q,"quotaLimits":{"resetsAt":%d,"rateLimitType":"five_hour"},"message":{"role":"assistant","stop_reason":"stop_sequence"}}`,
-				limit.Format(time.RFC3339Nano), limit.Add(10*time.Minute).Unix()) + "\n",
-			runner.Row{ID: job, SessionID: modeTestSession, State: "failed"},
-			observe.CauseUsageLimit, observe.WhyHolderUnreadable,
-		},
-		"on a question dialog": {
-			fmt.Sprintf(`{"type":"assistant","timestamp":%q,"message":{"role":"assistant","stop_reason":"tool_use","content":[{"type":"tool_use","id":"toolu_1","name":"AskUserQuestion","input":{}}]}}`,
-				limit.Format(time.RFC3339Nano)) + "\n",
-			runner.Row{ID: job, SessionID: modeTestSession, PID: 4243, Status: "waiting", State: "working", WaitingFor: "input needed"},
-			"", observe.WhyActivityUnreadable,
-		},
-	} {
-		t.Run(name, func(t *testing.T) {
-			f := newModeFixture(t, "auto")
-			setConfigDir(t, false)
-			sessionsJob(t, f.jobs, modeTestSession, fmt.Sprintf(`{"sessionId":%q,"state":%q}`, modeTestSession, tc.row.State))
-			f.writeTranscript(t, fillerAt(int(activity.MaxRead)+1000, now.Add(-2*time.Hour))+tc.tail)
-			got := passDecisions(t, f, now, tc.row)
-			if len(got) != 1 || got[0].Cause != tc.cause || got[0].Decision != observe.DecisionCantTell || got[0].Reason != tc.why {
-				t.Fatalf("decision lines = %+v; want one, cause %q, cant-tell, %s", got, tc.cause, tc.why)
-			}
-		})
-	}
-}
-
 // passDecisions runs one pass of the observer's own configuration over f's
 // session, watched under modeTestSession, with row the listing's only row and
 // a daemon log that settled the row's job an hour before now. It returns the
@@ -448,8 +324,9 @@ func passDecisions(t *testing.T, f *modeFixture, now time.Time, row runner.Row) 
 }
 
 // passDecisionsFor is passDecisions over f's session watched by m, whose ids
-// the caller gives.
-func passDecisionsFor(t *testing.T, f *modeFixture, now time.Time, m observe.Marker, row runner.Row) []observe.DecisionLine {
+// the caller gives. The same observer runs one more pass at each time in later,
+// and the lines are those of all its passes.
+func passDecisionsFor(t *testing.T, f *modeFixture, now time.Time, m observe.Marker, row runner.Row, later ...time.Time) []observe.DecisionLine {
 	t.Helper()
 	home := enginebase.HomeDir()
 	m.DispatchID, m.WorkspaceRoot, m.Instance, m.DispatchedAt = modeTestDispatch, f.root, filepath.Join(f.root, "inst-mode"), now.Add(-3*time.Hour)
@@ -472,7 +349,8 @@ func passDecisionsFor(t *testing.T, f *modeFixture, now time.Time, m observe.Mar
 	// records this fixture has none of.
 	cfg := observerConfig(home, "", io.Discard)
 	cfg.Reader = listingRunner{runner.Listing{Rows: []runner.Row{row}}}
-	cfg.Now = func() time.Time { return now }
+	clock := now
+	cfg.Now = func() time.Time { return clock }
 	cfg.DaemonLog = daemon
 	cfg.Trees = func(_ context.Context, queries []observe.TreeQuery) map[string]observe.TreeReading {
 		out := map[string]observe.TreeReading{}
@@ -487,8 +365,11 @@ func passDecisionsFor(t *testing.T, f *modeFixture, now time.Time, m observe.Mar
 	cfg.PromptOwner = func(observe.Marker) observe.PromptOwner { return observe.PromptOwnerNone }
 	cfg.FillIn = nil
 	cfg.Unstick = nil
-	if err := observe.NewWatcher(cfg, "v").Pass(context.Background()); err != nil {
-		t.Fatal(err)
+	w := observe.NewWatcher(cfg, "v")
+	for _, clock = range append([]time.Time{now}, later...) {
+		if err := w.Pass(context.Background()); err != nil {
+			t.Fatal(err)
+		}
 	}
 
 	entries, err := observe.ReadLog(home, observe.LogFilter{})

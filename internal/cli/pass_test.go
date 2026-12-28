@@ -53,6 +53,7 @@ func newPassFixture(t *testing.T) passFixture {
 	base := canonicalTempDir(t)
 	remote := filepath.Join(base, "remote", "app.git")
 	passGit(t, base, "init", "-q", "--bare", remote)
+	passGit(t, remote, "config", "receive.autogc", "false") // see gitquiet.Env
 	seed := filepath.Join(base, "seed")
 	passGit(t, base, "init", "-q", "-b", "main", seed)
 	if err := os.WriteFile(filepath.Join(seed, "README"), []byte("hi\n"), 0o644); err != nil {

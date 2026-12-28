@@ -4,9 +4,12 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/tsukumogami/niwa/internal/privategroup"
 )
 
 // openChain makes every directory on the way to the job directory open to
@@ -146,8 +149,8 @@ func TestVetJobDirNestedDirectoryOfAnotherGroupRefuses(t *testing.T) {
 	}
 }
 
-// A group the vet can't read the answer for is a check that couldn't run,
-// with run-again as the way out and no chmod.
+// An error with no cause that lasts is a check that couldn't run, with
+// run-again as the way out and no chmod.
 func TestVetJobDirUnreadableGroupIsCouldNotCheck(t *testing.T) {
 	f := newVetFixture(t)
 	f.openChain(t)
@@ -166,8 +169,8 @@ func TestVetJobDirUnreadableGroupIsCouldNotCheck(t *testing.T) {
 }
 
 // A directory on the way that grants its group search is closed only for a
-// private group. When the group files can't be read, the vet can't say it
-// isn't closed, so a write bit below it is could-not-check, not held.
+// private group. When the group rule fails, the vet can't say it isn't
+// closed, so a write bit below it is could-not-check, not held.
 func TestVetJobDirUnreadableGroupOnTheWayIsCouldNotCheck(t *testing.T) {
 	f := newVetFixture(t)
 	chmodAll(t, 0o710, filepath.Join(f.home, ".claude"))
@@ -284,141 +287,152 @@ func TestVetJobDirRefusesWhenThePrivateGroupGainsAMemberAfterTheVet(t *testing.T
 	}
 }
 
-// groupFixture writes passwd, group and nsswitch.conf files for the person
-// (uid 1500, named me) and returns the account files.
-type groupFixture struct {
-	dir                     string
-	passwd, group, nsswitch string
+// unknown is a group test that can't tell who is in alice's group, for cause.
+func unknown(cause string, transient bool) func(uint32) (bool, error) {
+	return func(gid uint32) (bool, error) {
+		return false, &privategroup.UnknownError{GID: gid, Group: "alice", Cause: cause, Transient: transient}
+	}
 }
 
-func newGroupFixture(t *testing.T) groupFixture {
+const sssdCause = "sssd is set up here and can add members"
+
+// A group niwa can't tell the members of is named with the directory and the
+// cause, and the way out closes the folder the jobs root sits in, since
+// running again changes nothing.
+func TestVetJobDirUnknownGroupNamesTheCauseAndClosesTheFolder(t *testing.T) {
+	f := newVetFixture(t)
+	f.openChain(t)
+	chmodAll(t, 0o775, f.jobDir)
+	run := func() error {
+		return vetWith(unknown(sssdCause, false)).run(context.Background(), f.jobs, f.home, f.id, f.id)
+	}
+	err := run()
+	ve := vetErr(t, err)
+	if want := "can't tell whether another account can write to " + f.jobDir + " through group alice (1500): " + sssdCause; strings.Replace(ve.Reason, gidLabel(t, f.jobDir), "(1500)", 1) != want {
+		t.Errorf("reason %q, want %q", ve.Reason, want)
+	}
+	if VetClass(err) != KeepCouldNotCheck || VetWritablePath(err) != "" {
+		t.Errorf("class %v, writable path %q; want could-not-check and none", VetClass(err), VetWritablePath(err))
+	}
+	config := filepath.Join(f.home, ".claude")
+	want := "Running this again gives the same answer. If no other account is in group alice, run chmod 700 " + ShellWord(config) +
+		" and then run this again. That closes the folder to other accounts, for later sessions too."
+	if ve.Remedy != want || VetRemedyByHand(err) != want {
+		t.Errorf("remedy\n%q and\n%q, want\n%q", ve.Remedy, VetRemedyByHand(err), want)
+	}
+	// The way out works: the same group test, asked of nothing.
+	chmodAll(t, 0o700, config)
+	if err := run(); err != nil {
+		t.Errorf("refused after the way out was taken: %v", err)
+	}
+}
+
+// gidLabel is the group id of the directory at p as a message shows it.
+func gidLabel(t *testing.T, p string) string {
 	t.Helper()
-	g := groupFixture{
-		dir: t.TempDir(),
-		passwd: "root:x:0:0:root:/root:/bin/sh\n" +
-			"me:x:1500:1500:me:/home/me:/bin/sh\n" +
-			"other:x:1600:1600:other:/home/other:/bin/sh\n",
-		group:    "root:x:0:\nme:x:1500:\nother:x:1600:\nstaff:x:50:me,other\n",
-		nsswitch: "# a comment\npasswd:         files systemd\nhosts: files dns\n",
+	info, err := os.Lstat(p)
+	if err != nil {
+		t.Fatal(err)
 	}
-	g.nsswitch = "passwd: files\ngroup: files\nhosts: files dns\n"
-	return g
+	gid, ok := statGID(info)
+	if !ok {
+		t.Fatal("no group id")
+	}
+	return "(" + strconv.FormatUint(uint64(gid), 10) + ")"
 }
 
-func (g groupFixture) files(t *testing.T) accountFiles {
-	t.Helper()
-	write := func(name, content string) string {
-		p := filepath.Join(g.dir, name)
-		if err := os.WriteFile(p, []byte(content), 0o644); err != nil {
-			t.Fatal(err)
-		}
-		return p
+// A directory on the way that its group may search is the one niwa can't call
+// closed, so the refusal names it.
+func TestVetJobDirUnknownGroupOnTheWay(t *testing.T) {
+	f := newVetFixture(t)
+	config := filepath.Join(f.home, ".claude")
+	chmodAll(t, 0o770, config)
+	chmodAll(t, 0o777, f.jobs)
+	err := vetWith(unknown(sssdCause, false)).run(context.Background(), f.jobs, f.home, f.id, f.id)
+	ve := vetErr(t, err)
+	if !strings.HasPrefix(ve.Reason, "can't tell whether another account can reach "+config+" through group alice (") || !strings.HasSuffix(ve.Reason, sssdCause) {
+		t.Errorf("reason %q", ve.Reason)
 	}
-	return accountFiles{
-		passwd:   write("passwd", g.passwd),
-		group:    write("group", g.group),
-		nsswitch: write("nsswitch.conf", g.nsswitch),
-		goos:     "linux",
+	if VetClass(err) != KeepCouldNotCheck || !strings.Contains(ve.Remedy, "chmod 700 "+ShellWord(config)) {
+		t.Errorf("class %v, remedy %q", VetClass(err), ve.Remedy)
 	}
 }
 
-func TestGroupIsPrivate(t *testing.T) {
-	t.Run("the person's own group with no other member", func(t *testing.T) {
-		g := newGroupFixture(t)
-		ok, err := g.files(t).groupIsPrivate(1500, 1500)
-		if err != nil || !ok {
-			t.Fatalf("= %v, %v; want true", ok, err)
-		}
-	})
-	t.Run("a second member in the group file", func(t *testing.T) {
-		g := newGroupFixture(t)
-		g.group = strings.Replace(g.group, "me:x:1500:", "me:x:1500:other", 1)
-		if ok, err := g.files(t).groupIsPrivate(1500, 1500); err != nil || ok {
-			t.Fatalf("= %v, %v; want false", ok, err)
-		}
-	})
-	t.Run("another account has it as its primary group", func(t *testing.T) {
-		g := newGroupFixture(t)
-		g.passwd = strings.Replace(g.passwd, "other:x:1600:1600", "other:x:1600:1500", 1)
-		if ok, err := g.files(t).groupIsPrivate(1500, 1500); err != nil || ok {
-			t.Fatalf("= %v, %v; want false", ok, err)
-		}
-	})
-	t.Run("a group that isn't the person's primary group", func(t *testing.T) {
-		g := newGroupFixture(t)
-		if ok, err := g.files(t).groupIsPrivate(1500, 1600); err != nil || ok {
-			t.Fatalf("= %v, %v; want false", ok, err)
-		}
-	})
-	t.Run("root and system groups", func(t *testing.T) {
-		g := newGroupFixture(t)
-		g.passwd = strings.Replace(g.passwd, "me:x:1500:1500", "me:x:1500:50", 1)
-		if ok, err := g.files(t).groupIsPrivate(1500, 50); err != nil || ok {
-			t.Fatalf("system group = %v, %v; want false", ok, err)
-		}
-		if ok, err := g.files(t).groupIsPrivate(0, 0); err != nil || ok {
-			t.Fatalf("root = %v, %v; want false", ok, err)
-		}
-	})
-	t.Run("darwin never passes", func(t *testing.T) {
-		g := newGroupFixture(t)
-		f := g.files(t)
-		f.goos = "darwin"
-		if ok, err := f.groupIsPrivate(1500, 1500); err != nil || ok {
-			t.Fatalf("= %v, %v; want false, whatever the files say", ok, err)
-		}
-	})
+// A file that changed while it was read may read well the next time.
+func TestVetJobDirGroupFileThatChangedSaysRunAgain(t *testing.T) {
+	f := newVetFixture(t)
+	f.openChain(t)
+	chmodAll(t, 0o775, f.jobDir)
+	err := vetWith(unknown("/etc/group changed while it was read", true)).run(context.Background(), f.jobs, f.home, f.id, f.id)
+	if ve := vetErr(t, err); ve.Remedy != unreadableRemedy {
+		t.Errorf("remedy %q, want %q", ve.Remedy, unreadableRemedy)
+	}
+}
+
+// Where closing the folder isn't the person's to do, or wouldn't count, the
+// way out names what keeps the check from passing, and no command.
+func TestVetJobDirUnknownGroupWithNoFolderToClose(t *testing.T) {
 	for _, c := range []struct {
-		name   string
-		break_ func(*groupFixture)
+		name string
+		vet  func(v *jobDirVet, f vetFixture)
+		home func(f vetFixture) string
 	}{
-		{"a source besides files for group", func(g *groupFixture) { g.nsswitch = "passwd: files\ngroup: files sss\n" }},
-		{"a source besides files for passwd", func(g *groupFixture) { g.nsswitch = "passwd: ldap files\ngroup: files\n" }},
-		{"no line for group", func(g *groupFixture) { g.nsswitch = "passwd: files\n" }},
-		{"two group lines for the id", func(g *groupFixture) { g.group += "dup:x:1500:\n" }},
-		{"a malformed group line", func(g *groupFixture) { g.group += "broken\n" }},
-		{"a malformed passwd line", func(g *groupFixture) { g.passwd += "broken:x\n" }},
-		{"no final newline", func(g *groupFixture) { g.group = strings.TrimSuffix(g.group, "\n") }},
-		{"no account for the person", func(g *groupFixture) { g.passwd = strings.Replace(g.passwd, "me:x:1500", "me:x:1501", 1) }},
-	} {
-		t.Run(c.name+" is an error", func(t *testing.T) {
-			g := newGroupFixture(t)
-			c.break_(&g)
-			ok, err := g.files(t).groupIsPrivate(1500, 1500)
-			if err == nil || ok {
-				t.Fatalf("= %v, %v; want false and an error", ok, err)
+		{"the folder belongs to another account", func(v *jobDirVet, f vetFixture) {
+			v.ids = func(info os.FileInfo) (uint32, uint64, bool) {
+				uid, dev, ok := statIDs(info)
+				if info.Name() == ".claude" {
+					uid++
+				}
+				return uid, dev, ok
 			}
-			if strings.Contains(err.Error(), "other") && !strings.Contains(err.Error(), g.dir) {
-				t.Errorf("the error names an account: %v", err)
+		}, func(f vetFixture) string { return f.home }},
+		{"the jobs root is right in the home directory", func(*jobDirVet, vetFixture) {},
+			func(f vetFixture) string { return filepath.Join(f.home, ".claude") }},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			f := newVetFixture(t)
+			f.openChain(t)
+			chmodAll(t, 0o775, f.jobDir)
+			v := vetWith(unknown(sssdCause, false))
+			c.vet(&v, f)
+			ve := vetErr(t, v.run(context.Background(), f.jobs, c.home(f), f.id, f.id))
+			if want := "Running this again gives the same answer until niwa can tell who is in group alice: " + sssdCause + "."; ve.Remedy != want {
+				t.Errorf("remedy %q, want %q", ve.Remedy, want)
 			}
 		})
 	}
-	t.Run("a missing file and a symbolic link are errors", func(t *testing.T) {
-		g := newGroupFixture(t)
-		f := g.files(t)
-		f.nsswitch = filepath.Join(g.dir, "missing")
-		if ok, err := f.groupIsPrivate(1500, 1500); err == nil || ok {
-			t.Fatalf("a missing nsswitch.conf = %v, %v; want an error", ok, err)
+}
+
+// A folder whose name doesn't show as it is gets no command to paste.
+func TestVetJobDirUnknownGroupPrintsNoCommandForAHiddenName(t *testing.T) {
+	v := vetWith(unknown(sssdCause, false))
+	dir := filepath.Join(t.TempDir(), "con\u202efig")
+	if err := os.MkdirAll(filepath.Join(dir, "jobs"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	got := v.groupWayOut(filepath.Join(dir, "jobs"), "", &privategroup.UnknownError{GID: 1500, Group: "alice", Cause: sssdCause})
+	if !strings.Contains(got, "no command is printed") || !strings.Contains(got, "<U+202E>") || strings.Contains(got, "run chmod") {
+		t.Errorf("way out %q", got)
+	}
+}
+
+// A kept line cuts the reason at 200 characters. The folder, the group and
+// the cause all stand before that, with a long name in the home path too.
+func TestVetGroupUnknownFitsTheKeptLine(t *testing.T) {
+	const name = "maximiliane.oberhuber"
+	p := "/home/" + name + "/.claude/jobs/ab12cd34"
+	for _, cause := range []string{
+		sssdCause,
+		"/etc/userdb has entries that can add members",
+		"the user service io.systemd.Home can add members",
+		"/etc/nsswitch.conf also names ldap",
+		"/etc/nsswitch.conf is a symbolic link",
+	} {
+		err := vetGroupUnknown(p, "write to", &privategroup.UnknownError{GID: 1500, Group: name, Cause: cause})
+		if got := err.Error(); len(got) > 200 || !strings.HasSuffix(got, cause) || !strings.Contains(got, p) || !strings.Contains(got, name+" (1500)") {
+			t.Errorf("%d characters: %s", len(got), got)
 		}
-		f = g.files(t)
-		real := f.group + ".real"
-		if err := os.Rename(f.group, real); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.Symlink(real, f.group); err != nil {
-			t.Fatal(err)
-		}
-		if ok, err := f.groupIsPrivate(1500, 1500); err == nil || ok {
-			t.Fatalf("a linked group file = %v, %v; want an error", ok, err)
-		}
-	})
-	t.Run("a file larger than the bound is an error", func(t *testing.T) {
-		g := newGroupFixture(t)
-		g.group += strings.Repeat("x", maxAccountFile) + "\n"
-		if ok, err := g.files(t).groupIsPrivate(1500, 1500); err == nil || ok {
-			t.Fatalf("= %v, %v; want an error", ok, err)
-		}
-	})
+	}
 }
 
 // A context that has run out is checked at the start, so a vet over a

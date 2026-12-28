@@ -70,6 +70,15 @@ func buildGitTemplate() (string, string, error) {
 	if _, err := git("init", "--bare", "--initial-branch=main", bare); err != nil {
 		return "", "", err
 	}
+	// The push below would start a background run in this repository, where
+	// gitquiet's settings don't reach, and setTreeWritable then walks it: a file
+	// gone between its listing and its stat would fail every test that uses the
+	// template. Each copy's bare repository has the settings too.
+	for _, setting := range [][]string{{"receive.autogc", "false"}, {"maintenance.auto", "false"}, {"gc.auto", "0"}} {
+		if _, err := git("-C", bare, "config", setting[0], setting[1]); err != nil {
+			return "", "", err
+		}
+	}
 	if _, err := git("-C", src, "init", "--initial-branch=main"); err != nil {
 		return "", "", err
 	}

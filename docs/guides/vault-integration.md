@@ -619,6 +619,57 @@ no `.git/` is required.
   `[env.vars]` is allowed; that's exactly why the vars/secrets
   split exists.
 
+### When the marker can't be used
+
+The marker can be there and still not say where the config came from:
+niwa can't open it, it isn't valid TOML, it is past niwa's limits on
+size and nesting, or it names no owner or no repository. That doesn't
+count as a missing marker. If the config has plaintext values in
+`*.secrets` tables, the command stops, with or without git remotes. The
+message names the file, the reason and the keys, never a value.
+
+niwa can't repair the marker itself yet. What gets a command going
+depends on whether it refreshes the config first.
+
+`niwa apply`, `create`, `reset` and `dispatch` do. At a marker niwa can't
+read, that refresh stops them before this check, with or without
+plaintext values. Moving the values to `vault://` references doesn't help
+there, and neither does `--allow-plaintext-secrets`. When the marker only
+lacks an owner or a repository, the refresh of a GitHub source warns and
+goes on. Then a config without plaintext values goes on too. Otherwise,
+move the values in the workspace's own `.niwa/workspace.toml`, then run
+the command again. Make the same change in the config's source, because a
+later refresh replaces that file. `niwa apply` and `niwa create` also take
+`--allow-plaintext-secrets` for one run. For any other source the refresh
+stops there too, and neither moving the values nor the flag helps.
+
+`niwa workspace retry` doesn't refresh the config and has no such flag.
+Without plaintext values it goes on, whatever is wrong with the marker.
+Move the values in the workspace's own `.niwa/workspace.toml`, then run
+the retry again. Make the same change in the config's source, because a
+later refresh replaces that file.
+
+### When the config folder is a git checkout
+
+An older config folder can be a git checkout without a marker. `niwa
+apply` and `niwa create` first convert it to a snapshot, and the marker
+then decides. When it can't be converted, for example offline, the check
+goes by all of the folder's git remotes. It counts `https://`, `http://`,
+`ssh://` and `git://` addresses on github.com, and `git@github.com:`.
+
+### `niwa reset`
+
+`niwa reset` makes this check before it removes anything, with or without
+`--force`. A stop leaves the instance as it was.
+
+Reset checks a git checkout before converting it. A second remote on
+github.com therefore stops it too, even when `origin` is somewhere else.
+To go on, move the values to `vault://` references in the workspace's own
+`.niwa/workspace.toml`, then run the reset again. Make the same change in
+the config's source, because a later refresh replaces that file. If
+`origin` is somewhere else, removing the github.com remotes from the
+config folder works too.
+
 ### `--allow-plaintext-secrets`
 
 A strictly one-shot escape hatch:

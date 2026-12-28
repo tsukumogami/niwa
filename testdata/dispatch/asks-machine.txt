@@ -252,7 +252,7 @@ file work/<instance-1>/.codex/skills/demo holds 3ec91d132724f589
 file work/<instance-1>/.codex/skills/demo mode L---------
 file work/<instance-1>/.codex/skills/niwa holds b23dde5208da89be
 file work/<instance-1>/.codex/skills/niwa mode L---------
-file work/<instance-1>/.gitignore holds 9b645e92b17f330d
+file work/<instance-1>/.gitignore holds 57f104c68ccd2a2b
 file work/<instance-1>/.gitignore mode -rw-r--r--
 file work/<instance-1>/.mcp.json mode -rw-------
 file work/<instance-1>/.mcp.json:.mcpServers.first.command = "first-server"
@@ -307,7 +307,7 @@ file work/<instance-1>/.niwa/instance.json.managed_files.<base>/work/<instance-1
 file work/<instance-1>/.niwa/instance.json.managed_files.<base>/work/<instance-1>/.gitignore.hash = "sha256:<sha256>"
 file work/<instance-1>/.niwa/instance.json.managed_files.<base>/work/<instance-1>/.gitignore.provisioned = true
 file work/<instance-1>/.niwa/instance.json.managed_files.<base>/work/<instance-1>/.gitignore.stat.mtime_ns = <time>
-file work/<instance-1>/.niwa/instance.json.managed_files.<base>/work/<instance-1>/.gitignore.stat.size = 27
+file work/<instance-1>/.niwa/instance.json.managed_files.<base>/work/<instance-1>/.gitignore.stat.size = 49
 file work/<instance-1>/.niwa/instance.json.managed_files.<base>/work/<instance-1>/.mcp.json.generated = "<time>"
 file work/<instance-1>/.niwa/instance.json.managed_files.<base>/work/<instance-1>/.mcp.json.hash = "sha256:<sha256>"
 file work/<instance-1>/.niwa/instance.json.managed_files.<base>/work/<instance-1>/AGENTS.md.generated = "<time>"
@@ -354,8 +354,49 @@ file work/<instance-1>/.niwa/launch-plugins.json:.unresolved = []
 file work/<instance-1>/.niwa/plugin/niwa/ mode d---------
 file work/<instance-1>/AGENTS.md holds fae5cc16564d0821
 file work/<instance-1>/AGENTS.md mode -rw-r--r--
-file work/<instance-1>/all/app/ mode d---------
-file work/<instance-1>/all/market/ mode d---------
+file work/<instance-1>/all/app/.claude/settings.local.json mode -rw-------
+file work/<instance-1>/all/app/.claude/settings.local.json:.env.DECLARED = "declared"
+file work/<instance-1>/all/app/.claude/settings.local.json:.env.NIWA_BIN = "<niwa>"
+file work/<instance-1>/all/app/.claude/settings.local.json:.hooks.SubagentStop[0].hooks[0].command = "command -v niwa >/dev/null 2>&1 && exec niwa worktree from-hook; exec '<niwa>' worktree from-hook"
+file work/<instance-1>/all/app/.claude/settings.local.json:.hooks.SubagentStop[0].hooks[0].timeout = 90
+file work/<instance-1>/all/app/.claude/settings.local.json:.hooks.SubagentStop[0].hooks[0].type = "command"
+file work/<instance-1>/all/app/.claude/settings.local.json:.hooks.WorktreeCreate[0].hooks[0].command = "command -v niwa >/dev/null 2>&1 && exec niwa worktree from-hook; exec '<niwa>' worktree from-hook"
+file work/<instance-1>/all/app/.claude/settings.local.json:.hooks.WorktreeCreate[0].hooks[0].type = "command"
+file work/<instance-1>/all/app/.claude/settings.local.json:.hooks.WorktreeRemove[0].hooks[0].command = "command -v niwa >/dev/null 2>&1 && exec niwa worktree from-hook; exec '<niwa>' worktree from-hook"
+file work/<instance-1>/all/app/.claude/settings.local.json:.hooks.WorktreeRemove[0].hooks[0].type = "command"
+file work/<instance-1>/all/app/.claude/settings.local.json:.permissions.defaultMode = "default"
+file work/<instance-1>/all/app/.codex/config.toml holds f44618e54b0ed07b
+file work/<instance-1>/all/app/.codex/config.toml mode -rw-------
+file work/<instance-1>/all/app/.codex/skills/demo holds 3ec91d132724f589
+file work/<instance-1>/all/app/.codex/skills/demo mode L---------
+file work/<instance-1>/all/app/.git/ mode d---------
+file work/<instance-1>/all/app/README.md holds 8a8f60ecb09b7e64
+file work/<instance-1>/all/app/README.md mode -rw-r--r--
+file work/<instance-1>/all/app/scripts/setup/01-ready.sh holds 4cd170152c4cdc85
+file work/<instance-1>/all/app/scripts/setup/01-ready.sh mode -rwxr-xr-x
+file work/<instance-1>/all/market/.claude-plugin/marketplace.json mode -rw-r--r--
+file work/<instance-1>/all/market/.claude-plugin/marketplace.json:.name = "market"
+file work/<instance-1>/all/market/.claude-plugin/marketplace.json:.plugins[0].name = "demo"
+file work/<instance-1>/all/market/.claude-plugin/marketplace.json:.plugins[0].source = "./plugins/demo"
+file work/<instance-1>/all/market/.claude/settings.local.json mode -rw-------
+file work/<instance-1>/all/market/.claude/settings.local.json:.env.DECLARED = "declared"
+file work/<instance-1>/all/market/.claude/settings.local.json:.env.NIWA_BIN = "<niwa>"
+file work/<instance-1>/all/market/.claude/settings.local.json:.hooks.SubagentStop[0].hooks[0].command = "command -v niwa >/dev/null 2>&1 && exec niwa worktree from-hook; exec '<niwa>' worktree from-hook"
+file work/<instance-1>/all/market/.claude/settings.local.json:.hooks.SubagentStop[0].hooks[0].timeout = 90
+file work/<instance-1>/all/market/.claude/settings.local.json:.hooks.SubagentStop[0].hooks[0].type = "command"
+file work/<instance-1>/all/market/.claude/settings.local.json:.hooks.WorktreeCreate[0].hooks[0].command = "command -v niwa >/dev/null 2>&1 && exec niwa worktree from-hook; exec '<niwa>' worktree from-hook"
+file work/<instance-1>/all/market/.claude/settings.local.json:.hooks.WorktreeCreate[0].hooks[0].type = "command"
+file work/<instance-1>/all/market/.claude/settings.local.json:.hooks.WorktreeRemove[0].hooks[0].command = "command -v niwa >/dev/null 2>&1 && exec niwa worktree from-hook; exec '<niwa>' worktree from-hook"
+file work/<instance-1>/all/market/.claude/settings.local.json:.hooks.WorktreeRemove[0].hooks[0].type = "command"
+file work/<instance-1>/all/market/.claude/settings.local.json:.permissions.defaultMode = "default"
+file work/<instance-1>/all/market/.codex/config.toml holds f44618e54b0ed07b
+file work/<instance-1>/all/market/.codex/config.toml mode -rw-------
+file work/<instance-1>/all/market/.codex/skills/demo holds 3ec91d132724f589
+file work/<instance-1>/all/market/.codex/skills/demo mode L---------
+file work/<instance-1>/all/market/.git/ mode d---------
+file work/<instance-1>/all/market/plugins/demo/.claude-plugin/plugin.json mode -rw-r--r--
+file work/<instance-1>/all/market/plugins/demo/.claude-plugin/plugin.json:.name = "demo"
+file work/<instance-1>/all/market/plugins/demo/.claude-plugin/plugin.json:.version = "0.1.0"
 file work/<instance-1>/workspace-context.md holds fae5cc16564d0821
 file work/<instance-1>/workspace-context.md mode -rw-r--r--
 == resume
@@ -1386,6 +1427,9 @@ file work/.niwa/sessions/00000001-0000-4000-8000-000000000000.json:.transcript_p
 = stderr = "niwa: error: cannot resume \"00000001-0000-4000-8000-000000000000\": niwa can't resume a codex worker\n"
 == dispatch skip-admission
 == resume skip-admission
+== dispatch parallel
++ two clones at once = false
+== resume parallel
 == dispatch json
 - stdout|001 "Dispatched session 00000001-0000-4000-8000-000000000000"
 - stdout|002 "  instance: <base>/work/<instance-1>"

@@ -17,8 +17,8 @@ import (
 
 // callerRecordsHomeVar names the home the test build looks for the agent's
 // session records under (testhook.CallerRecordsHome). niwa takes that home
-// from the user database, so a scenario that has niwa follow a session to its
-// new id sets it before its dispatch: otherwise niwa reads the real records.
+// from the user database, so buildEnv names the scenario's own for every
+// command.
 const callerRecordsHomeVar = "NIWA_TEST_CALLER_RECORDS_HOME"
 
 func niwaLooksForSessionRecordsUnderTheScenariosHome(ctx context.Context) (context.Context, error) {

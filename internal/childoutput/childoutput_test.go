@@ -357,3 +357,23 @@ func TestTailTakesOffACutCharacterOnly(t *testing.T) {
 		}
 	}
 }
+
+// Scrub replaces a registered value, split or not, and keeps every other byte.
+func TestScrubKeepsEveryOtherByte(t *testing.T) {
+	ctx := Register(context.Background(), "hunter22", "postgres://app:hunter22@db.internal/x")
+	for printed, want := range map[string]string{
+		"\x1b[1mhunter22\x1b[0m\r\n":                    "\x1b[1m***\x1b[0m\r\n",
+		"a hun\rter22 b\r\n":                            "a *** b\r\n",
+		"a hun\x1b[0mter22 b":                           "a *** b",
+		"at postgres://app:hunter22@db\r.internal/x \r": "at *** \r",
+		"hunter22hunter22":                              "******",
+		"\x1b]0;title\x07nothing\r here\x1b[":           "\x1b]0;title\x07nothing\r here\x1b[",
+	} {
+		if got := Scrub(ctx, printed); got != want {
+			t.Errorf("Scrub(%q) = %q, want %q", printed, got, want)
+		}
+	}
+	if got := Scrub(context.Background(), "hunter22\r"); got != "hunter22\r" {
+		t.Errorf("Scrub without a redactor = %q", got)
+	}
+}

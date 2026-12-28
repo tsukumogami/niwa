@@ -374,6 +374,9 @@ type PayloadInstall struct {
 // offered the same request, and which half of it that agent reads out of this
 // document is the producer's answer rather than the caller's.
 type PayloadRequest struct {
+	// Context is the run's context, as MaterializeContext.Context is.
+	Context context.Context
+
 	// Scope selects which tree this is.
 	Scope agentplan.PayloadScope
 
@@ -419,7 +422,8 @@ type PayloadRequest struct {
 // -- comes back as an error here, and the caller fails the apply with it. That
 // is deliberate: the alternative to a loud failure is a file that takes the
 // developer's whole session down when the agent tries to load it.
-func InstallPayloadConfig(ctx context.Context, req PayloadRequest, producer agentplan.Producer) (*PayloadInstall, error) {
+func InstallPayloadConfig(req PayloadRequest, producer agentplan.Producer) (*PayloadInstall, error) {
+	ctx := runContext(req.Context)
 	probe, err := probeContextTree(ctx, producer.PayloadProbeSpec(req.Scope, req.Dir))
 	if err != nil {
 		return nil, err
@@ -441,6 +445,14 @@ func InstallPayloadConfig(ctx context.Context, req PayloadRequest, producer agen
 	dir := req.Dir
 	if err := checkPlanContainment(plan, dir); err != nil {
 		return nil, err
+	}
+
+	if req.Scope == agentplan.PayloadInRepo && plan != nil && len(req.Servers)+len(req.Env) > 0 {
+		for _, e := range plan.Entries {
+			if err := coverBeforeWrite(req.Context, dir, e.Path, e.ExcludeAs); err != nil {
+				return nil, err
+			}
+		}
 	}
 
 	done := req.writes.beginPlan(plan)

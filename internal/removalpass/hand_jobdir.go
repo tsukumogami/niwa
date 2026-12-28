@@ -91,6 +91,9 @@ func LabelJobChecks(v removal.Verdict, j DoomedJobDir, all bool) removal.Verdict
 			continue
 		}
 		c.Evidence = j.Label() + c.Evidence
+		if c.What != "" {
+			c.What = j.Label() + c.What
+		}
 		if !JobPaths(c.Paths) {
 			c.Paths = append([]string{JobPathPrefix}, c.Paths...)
 		}
