@@ -390,8 +390,9 @@ type gatePayload struct {
 
 // gatePayloadFields are the top-level keys the gate reads by their exact name.
 // A payload with one of them in another case, or with any key twice, can't be
-// read and is denied. agent_id is left out on purpose: it is read too
-// (hasAgentID), but neither its case nor its value may change a verdict.
+// read and is denied. agent_id is left out on purpose: it is read too, for
+// HasAgentID and Subagent, but neither its case nor its value may change a
+// verdict.
 var gatePayloadFields = []string{"session_id", "tool_name", "tool_input", "permission_mode", "cwd"}
 
 // gateInputFields are the tool_input keys the gate reads for a command tool

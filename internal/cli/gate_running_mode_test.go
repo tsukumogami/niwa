@@ -14,6 +14,7 @@ import (
 
 	"golang.org/x/sys/unix"
 
+	"github.com/tsukumogami/niwa/internal/authcheck"
 	"github.com/tsukumogami/niwa/internal/authority"
 	"github.com/tsukumogami/niwa/internal/filelock"
 	"github.com/tsukumogami/niwa/internal/gate"
@@ -244,19 +245,25 @@ func (p *printTime) Write(b []byte) (int, error) {
 
 // The mode and the step's entry wait for their locks at the same time. With
 // both locks held, a call prints the verdict it would have, marks the change it
-// missed and is over within the one limit. One wait after the other would take
-// at least 110 ms: 50 for the store's lock and 60 for the record's.
+// missed and is over in about 60 ms, the longer of the two waits (50 for the
+// store's lock, 60 for the record's). One after the other they would take 110,
+// or the whole limit of 100 if that ends them first.
 func TestGateHookWaitsForBothLocksAtOnce(t *testing.T) {
 	home := gateTestEnv(t)
 	w, inst := gateWorkspace(t, authority.Autonomous)
 	prev := afterVerdictLimit
 	t.Cleanup(func() { afterVerdictLimit = prev })
 	afterVerdictLimit = time.Minute
-	want := hookDoc(t, inst, seenPayload(t, inst, "bypassPermissions", nil))
-	wantSeen(t, w.root, "before the locks are held", "bypassPermissions")
-	if n := len(recordOf(t, home, showSessionA).Entries); n != 1 {
-		t.Fatalf("%d entries, want the call's one", n)
+	// The record's file has to be there to be locked. Its own limit isn't
+	// widened, so a busy machine may need more than one call.
+	var want gate.HookDoc
+	for try := 0; try < 20; try++ {
+		want = hookDoc(t, inst, seenPayload(t, inst, "bypassPermissions", nil))
+		if _, err := os.Stat(filepath.Join(gaterecord.Dir(home), showSessionA+".jsonl")); err == nil {
+			break
+		}
 	}
+	wantSeen(t, w.root, "before the locks are held", "bypassPermissions")
 	afterVerdictLimit = prev
 
 	release, err := filelock.WaitFileLock(t.Context(), filepath.Join(workspace.RunningModeDir(w.root), ".lock"), "test", time.Second)
@@ -274,7 +281,7 @@ func TestGateHookWaitsForBothLocksAtOnce(t *testing.T) {
 	}
 
 	// The shortest of several calls, since a busy machine only adds time.
-	const limit = 105 * time.Millisecond
+	const limit = 90 * time.Millisecond
 	shortest := time.Hour
 	for try := 0; try < 20 && shortest >= limit; try++ {
 		var out printTime
@@ -306,6 +313,79 @@ func TestGateHookWaitsForBothLocksAtOnce(t *testing.T) {
 		if time.Now().After(end) {
 			t.Fatalf("recorded %+v (%v), want bypassPermissions marked as out of date", rec, err)
 		}
+	}
+}
+
+// closedOutput refuses every write.
+type closedOutput struct{}
+
+func (closedOutput) Write([]byte) (int, error) { return 0, errors.New("closed") }
+
+// stalledReader answers only once release is closed.
+type stalledReader struct {
+	emptyCountingReader
+	release chan struct{}
+}
+
+func (s stalledReader) SessionMapping(string, string, string) (authority.BindMapping, bool, error) {
+	<-s.release
+	return authority.BindMapping{}, false, nil
+}
+
+// The mode was seen before the verdict was decided, so it is kept in every
+// ending: when deciding panics or stalls, and when the verdict can't be
+// written. None of them leaves an entry in the step record.
+func TestGateHookKeepsTheModeWithoutAVerdict(t *testing.T) {
+	cases := []struct {
+		name    string
+		failure string // the failure printed, empty when nothing can be
+	}{
+		{"panic", gate.FailurePanic},
+		{"stall", gate.FailureTimeout},
+		{"closed output", ""},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			home := gateTestEnv(t)
+			wideAfterVerdictLimit(t)
+			w, inst := gateWorkspace(t, authority.Autonomous)
+			prev := gateBindReader
+			t.Cleanup(func() { gateBindReader = prev })
+
+			var out bytes.Buffer
+			cmd := newGateHookCmd()
+			cmd.SilenceErrors, cmd.SilenceUsage = true, true
+			cmd.SetIn(strings.NewReader(seenPayload(t, inst, "plan", nil)))
+			cmd.SetOut(&out)
+			cmd.SetErr(&bytes.Buffer{})
+			cmd.SetArgs([]string{"-C", inst})
+			switch tc.failure {
+			case gate.FailurePanic:
+				gateBindReader = func(*authcheck.LoadedPolicy) authority.BindReader { return panickyReader{} }
+			case gate.FailureTimeout:
+				release, finished := make(chan struct{}), make(chan struct{})
+				started := watchdogWorkStarted
+				watchdogWorkStarted = func(f <-chan struct{}) { go func() { <-f; close(finished) }() }
+				gateWatchdog = 2 * time.Second
+				gateBindReader = func(*authcheck.LoadedPolicy) authority.BindReader { return stalledReader{release: release} }
+				defer func() { close(release); <-finished; watchdogWorkStarted = started }()
+			default:
+				cmd.SetOut(closedOutput{})
+			}
+
+			err := cmd.Execute()
+			if (err != nil) != (tc.failure == "") {
+				t.Errorf("error %v", err)
+			}
+			if tc.failure != "" {
+				var doc gate.HookDoc
+				if err := json.Unmarshal(out.Bytes(), &doc); err != nil || doc.Failure != tc.failure {
+					t.Errorf("printed %q (%v), want failure %s", out.String(), err, tc.failure)
+				}
+			}
+			wantSeen(t, w.root, tc.name, "plan")
+			noEntry(t, home, tc.name)
+		})
 	}
 }
 

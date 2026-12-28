@@ -63,7 +63,8 @@ func keepAfterVerdict(seen <-chan seenMode, step *gaterecord.Entry) {
 	default:
 	}
 	if step != nil {
-		writes = append(writes, func() { appendGateRecord(*step) })
+		dir := gaterecord.Dir(gateRecordHome())
+		writes = append(writes, func() { gaterecord.AppendWithin(gateRecordLimit, dir, *step) })
 	}
 	writeAfterVerdict(writes...)
 }
