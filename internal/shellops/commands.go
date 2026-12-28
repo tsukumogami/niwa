@@ -3459,7 +3459,7 @@ func (c *classifier) dispatch(argv []arg, assigns []string, sc *scope, depth int
 	if w.glob && !w.literal {
 		argvW[0] = NonLiteral
 	}
-	c.cmds = push(c.cmds, Command{Argv: argvW, Patterns: patterns(argv), Globbed: globbed(argv), Assigns: assigns, Dir: sc.dirOrEmpty(), Via: nameVia, First: c.inFirst && nameVia == "" && len(assigns) == 0, Rewritable: c.rewritable})
+	c.cmds = push(c.cmds, Command{Argv: argvW, Patterns: patterns(argv), Dest: copyDest(argv), Globbed: globbed(argv), Assigns: assigns, Dir: sc.dirOrEmpty(), Via: nameVia, First: c.inFirst && nameVia == "" && len(assigns) == 0, Rewritable: c.rewritable})
 	c.inFirst = false
 	for _, a := range argv {
 		// A qualifier chooses matches by what they are or lead to, and its
@@ -7783,6 +7783,7 @@ func (c *classifier) writer(base string, rest []arg, sc *scope, via string) {
 		}
 	}
 	copies := base == "cp" || base == "install" || base == "mv" || base == "ln"
+	modes := base == "chmod" || base == "chown" || base == "chgrp"
 	// late are the target directories named after an operand. GNU reads the
 	// option there; a BSD command, or POSIXLY_CORRECT, reads the word as one
 	// more operand and still writes the last one. So the directory counts as
@@ -7792,10 +7793,13 @@ func (c *classifier) writer(base string, rest []arg, sc *scope, via string) {
 	// last is the command's last word when an option after an operand takes
 	// it as its value: for the same commands it is the destination.
 	var last *arg
-	ended := false
+	// at are the places in rest of the operands.
+	var at []int
+	// referenced is whether a --reference was read already.
+	ended, referenced := false, false
 	for i := 0; i < len(rest); i++ {
 		a := rest[i]
-		if copies && !ended && a.literal && a.val == "--" {
+		if (copies || modes) && !ended && a.literal && a.val == "--" {
 			ended = true
 			continue
 		}
@@ -7839,12 +7843,28 @@ func (c *classifier) writer(base string, rest []arg, sc *scope, via string) {
 			}
 		}
 		if option && (len(operands) == 0 || strings.HasPrefix(a.val, "--")) {
-			if valueOpts[a.val] {
+			// An abbreviated --reference takes the next word only before the
+			// first operand: after it a BSD command reads both as files. And
+			// only the first one does: a value that becomes no word or several
+			// when the line runs moves the ones after it.
+			reference := modes && isReference(a.val)
+			if valueOpts[a.val] || reference && !referenced && len(operands) == 0 {
 				i++
 			}
+			referenced = referenced || reference
 			continue
 		}
-		operands = append(operands, a)
+		operands, at = append(operands, a), append(at, i)
+	}
+	// other are the operands of a copy, move or link where GNU, which reads
+	// options wherever they stand, has others than those above.
+	var other []arg
+	if copies {
+		if g, dir := gnuOperands(base, rest); !dir && !slices.Equal(g, at) {
+			for _, i := range g {
+				other = append(other, rest[i])
+			}
+		}
 	}
 	switch base {
 	case "tee":
@@ -7871,11 +7891,16 @@ func (c *classifier) writer(base string, rest []arg, sc *scope, via string) {
 			write(operands[len(operands)-1], false)
 			c.ownName = prev
 		}
+		if i := gnuDest(base, rest); i >= 0 && (targetSet || len(at) == 0 || i != at[len(at)-1]) {
+			write(rest[i], false)
+		}
 	case "chmod", "chown", "chgrp":
-		if len(operands) > 1 {
-			for _, o := range operands[1:] {
-				write(o, false)
-			}
+		// The first operand is the mode or owner, unless an option gives it.
+		if !modeInOption(base, rest) && len(operands) > 0 {
+			operands = operands[1:]
+		}
+		for _, o := range operands {
+			write(o, false)
 		}
 	case "dd":
 		for _, o := range operands {
@@ -7895,7 +7920,92 @@ func (c *classifier) writer(base string, rest []arg, sc *scope, via string) {
 		if last != nil {
 			c.copiedContent(base, append(slices.Clone(operands), *last), "", false, false, trees, sc, via)
 		}
+		if other != nil {
+			c.copiedContent(base, other, "", false, false, trees, sc, via)
+		}
 	}
+}
+
+// gnuOperands returns the places in rest of the operands of a cp, install, mv
+// or ln as GNU reads them: an option is one wherever it stands before a --,
+// and takes its value with it. dir is whether an option names the target
+// directory. A BSD command, or POSIXLY_CORRECT, stops reading options at the
+// first operand, so writer reads the words that way too.
+func gnuOperands(base string, rest []arg) (at []int, dir bool) {
+	for i := 0; i < len(rest); i++ {
+		word, _, runTime := strings.Cut(rest[i].val, NonLiteral)
+		if word == "--" && !runTime {
+			for i++; i < len(rest); i++ {
+				at = append(at, i)
+			}
+			break
+		}
+		if !strings.HasPrefix(word, "-") || word == "-" && !runTime {
+			at = append(at, i)
+			continue
+		}
+		o := readCopyOption(base, word)
+		dir = dir || o.target
+		// What follows the letter in the same word is the value (-m"$M").
+		if !runTime && (o.value || o.target && !o.attached) {
+			i++
+		}
+	}
+	return at, dir
+}
+
+// gnuDest is the place in rest of the operand a GNU cp or install writes, or
+// -1 when an option names the directory, or when a cp has one operand only,
+// which is its source. It is the one reader of that place: writer, the glob
+// readers (homeGlobs, pwdWrites) and Command.Dest all ask it.
+func gnuDest(base string, rest []arg) int {
+	if name, ok := gnuWriterNames[base]; ok {
+		base = name
+	}
+	if base != "cp" && base != "install" {
+		return -1
+	}
+	at, dir := gnuOperands(base, rest)
+	if dir || len(at) == 0 || base == "cp" && len(at) == 1 && rest[at[0]].literal {
+		return -1
+	}
+	return at[len(at)-1]
+}
+
+// copyDest is Command.Dest for argv.
+func copyDest(argv []arg) int {
+	if len(argv) < 2 || !argv[0].literal {
+		return 0
+	}
+	return gnuDest(foldName(path.Base(argv[0].val)), argv[1:]) + 1
+}
+
+// isReference reports whether word is --reference or an abbreviation of it,
+// without a value.
+func isReference(word string) bool {
+	return len(word) >= len("--ref") && strings.HasPrefix("--reference", word)
+}
+
+// modeInOption reports whether an option of a chmod, chown or chgrp stands for
+// the operand that says what to set, so every operand is a file: --reference
+// or an abbreviation of it, and for chmod a mode that starts with a dash
+// (-x, -w, -rwx) or macOS's -N, -E, -I or -i, before or after the files and
+// after a -- too.
+func modeInOption(base string, rest []arg) bool {
+	for _, a := range rest {
+		name, _, _ := strings.Cut(a.val, "=")
+		switch {
+		case strings.HasPrefix(name, "--"):
+			if isReference(name) {
+				return true
+			}
+		case base == "chmod" && strings.HasPrefix(a.val, "-"):
+			if strings.ContainsAny(a.val, "rwxXstugoa,+=01234567NEIi"+NonLiteral) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // copiesOwnName reports whether a probed cp, given rest and its operands,

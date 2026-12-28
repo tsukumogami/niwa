@@ -3,6 +3,7 @@ package sessionlist
 import (
 	"errors"
 	"io/fs"
+	"slices"
 	"time"
 
 	"github.com/tsukumogami/niwa/internal/activity"
@@ -140,14 +141,61 @@ func ScanSessionTranscript(c Candidate) (activity.Result, bool) {
 // among them, whether a turn or a checkpoint gave the activity, and, for an
 // ambiguous claim, when the turn in doubt was (Activity.DoubtAt).
 func ResolveActivity(res activity.Result, now time.Time, st workspace.SessionState, known bool) (person, unattributed activity.Activity) {
-	person, unattributed = countedActivity(res, now, st, known)
-	person.MaybeAt = activity.MaybeNewer(res, person, now, ActivityLedger(st)...)
-	person.DoubtAt = activity.LatestDoubt(res, person, now, ActivityLedger(st)...)
+	return resolveActivity(res, now, st, known, ActivityLedger(st))
+}
+
+// resolveActivity is ResolveActivity with ledger standing in for st's own.
+func resolveActivity(res activity.Result, now time.Time, st workspace.SessionState, known bool, ledger []activity.Entry) (person, unattributed activity.Activity) {
+	person, unattributed = countedActivity(res, now, st, known, ledger)
+	person.MaybeAt = activity.MaybeNewer(res, person, now, ledger...)
+	person.DoubtAt = activity.LatestDoubt(res, person, now, ledger...)
 	return person, unattributed
 }
 
-// countedActivity is ResolveActivity from the entries niwa can count.
-func countedActivity(res activity.Result, now time.Time, st workspace.SessionState, known bool) (person, unattributed activity.Activity) {
+// ActivityApartFromRetasks is ResolveActivity without the turns an identified
+// agent session's niwa retask sent, as turns, the session's records of them
+// (workspace.ReadRetaskTurns), account for: what a person may have done apart
+// from them. ok is false when they account for no turn, and when one dated
+// after since is left that may be a person's though it reads as niwa's own
+// (activity.ClaimedAlone): res can reach further back than the ledger tells the
+// two apart.
+//
+// A record counts only with the ledger entry the same retask wrote, one of its
+// kind that names no other writer, and only when its caller was an identified
+// agent session. A person's retask is a person's turn, and one whose
+// caller couldn't be placed may be. activity.SettleSent says which turn a
+// record accounts for.
+//
+// The checkpoint's unattributed time is dropped when it is one of those turns.
+// An older one it stood in front of isn't known then, so the answer is good
+// only as far back as res reaches (activity.ReachesBack).
+func ActivityApartFromRetasks(res activity.Result, now, since time.Time, st workspace.SessionState, turns []workspace.RetaskTurn) (person, unattributed activity.Activity, ok bool) {
+	var sent []activity.Sent
+	for _, turn := range turns {
+		if !turn.By.Identified() {
+			continue
+		}
+		if slices.ContainsFunc(st.Ledger, func(e workspace.LedgerEntry) bool {
+			return e.Kind == workspace.LedgerKindRetask && e.By == nil && e.At.Equal(turn.At)
+		}) {
+			sent = append(sent, activity.Sent{At: turn.At, Text: turn.TextSHA256})
+		}
+	}
+	res, ledger, settled := activity.SettleSent(res, now, ActivityLedger(st), sent)
+	if len(settled) == 0 || activity.ClaimedAlone(res, now, since, ledger...) {
+		return activity.Activity{}, activity.Activity{}, false
+	}
+	if cp := st.Checkpoint; cp != nil && cp.LastUnattributedAt != nil && slices.ContainsFunc(settled, cp.LastUnattributedAt.Equal) {
+		apart := *cp
+		apart.LastUnattributedAt = nil
+		st.Checkpoint = &apart
+	}
+	person, unattributed = resolveActivity(res, now, st, true, ledger)
+	return person, unattributed, true
+}
+
+// countedActivity is resolveActivity from the entries niwa can count.
+func countedActivity(res activity.Result, now time.Time, st workspace.SessionState, known bool, ledger []activity.Entry) (person, unattributed activity.Activity) {
 	if !known {
 		turnsOnly := res
 		turnsOnly.Answers = nil
@@ -165,7 +213,6 @@ func countedActivity(res activity.Result, now time.Time, st workspace.SessionSta
 		}
 		return typed, unattributed
 	}
-	ledger := ActivityLedger(st)
 	person = activity.Resolve(res, now, ledger...)
 	unattributed = activity.Unattributed(res, now, ledger...)
 	if cp := st.Checkpoint; cp != nil {
