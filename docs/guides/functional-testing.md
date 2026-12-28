@@ -46,8 +46,9 @@ did, naming which.
 
 On a pull request the Linux run is the job `Test (Linux functional)`. The check
 `Test (ubuntu-latest)` runs nothing itself: it passes when every job named
-`Test (Linux ...)` passed. When it shows as skipped, one of those jobs didn't
-pass, so look at them.
+`Test (Linux ...)` passed. While it's missing from the list, the run isn't
+finished. When it shows as skipped, one of those jobs didn't pass, so look at
+them. Neither is a pass.
 
 Two tests run the niwa binary: `TestFeatures` and
 `TestDispatchAuthorityRefusalExitsNonZeroDirect`. With `NIWA_TEST_BINARY`
