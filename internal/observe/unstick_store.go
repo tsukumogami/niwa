@@ -40,8 +40,8 @@ const unstickMax = 64 << 10
 // are the times of its delivered wakes in the last DailyWindow, which no
 // reset of the count clears. InFlight is the start of an act whose outcome
 // isn't drained yet, zero when none is. PendingWake is set while the session
-// is stopped by an act whose wake wasn't delivered, and DroppedWake once such a
-// wake was given up on.
+// is stopped by an act whose wake wasn't delivered. DroppedWake is for such a
+// wake once it was given up on: a removal reads it, and nothing here writes it.
 type UnstickState struct {
 	Schema      string       `json:"schema"`
 	Class       Class        `json:"class,omitempty"`
@@ -117,7 +117,10 @@ const PendingWakeMaxAge = 24 * time.Hour
 // DroppedWake is the mark a wake leaves when it is given up on: the session
 // was stopped in the middle of its work and nobody woke it. StoppedAt and
 // TurnID are the dropped wake's, DroppedAt is when it was dropped and Why a
-// word for the reason. The mark stands until a turn ran after the stop.
+// word for the reason. The mark stands until a turn ran after the stop. A
+// removal finds it through the session's marker, or through the session's own id
+// when no marker is there, so whoever writes it keeps the marker and this file
+// for as long as it stands, also for a session that is gone or finished.
 type DroppedWake struct {
 	StoppedAt time.Time `json:"stopped_at"`
 	TurnID    string    `json:"turn_id"`
@@ -126,8 +129,8 @@ type DroppedWake struct {
 }
 
 // WakeStanding is whether a session is still cut off where niwa stopped it. A
-// removal keeps the session's instance on every answer but WakeOver, and only
-// WakeOver lets the watcher clear a DroppedWake.
+// removal keeps the session's instance on every answer but WakeOver, and a
+// writer may clear a DroppedWake on WakeOver only.
 type WakeStanding int
 
 const (
