@@ -154,6 +154,50 @@ func TestDamagedSubmoduleKeeps(t *testing.T) {
 	}
 }
 
+// Loose objects alone may still hold commits. What only looks like a folder of them
+// is judged as what it is.
+func TestOnlyLooseObjectsLeftKeeps(t *testing.T) {
+	left := []string{"HEAD", "config", "refs", "logs", "index", "packed-refs", "objects/pack", "objects/info"}
+	for _, rel := range []string{"modules/moved", "modules/lib/inner"} {
+		t.Run("left at "+rel, func(t *testing.T) {
+			f := newModuleFixture(t)
+			dir := f.moduleBelow(t, rel)
+			for _, name := range left {
+				dropAll(t, filepath.Join(dir, name))
+			}
+			f.keptFor(t, rel, "is what is left of a repository")
+		})
+	}
+	t.Run("a submodule named objects/ab", func(t *testing.T) {
+		f := newModuleFixture(t)
+		f.addModule(t, "objects/ab")
+		gitRun(t, f.clone, "submodule", "deinit", "-q", "-f", "objects/ab")
+		f.goes(t)
+
+		gitRun(t, f.clone, "-c", "protocol.file.allow=always", "submodule", "update", "-q", "--init")
+		commitWork(t, filepath.Join(f.clone, "objects", "ab"))
+		gitRun(t, f.clone, "submodule", "deinit", "-q", "-f", "objects/ab")
+		f.keptFor(t, "modules/objects/ab", "has an unpushed commit")
+
+		dropAll(t, f.store("modules/objects/ab/HEAD"))
+		f.keptFor(t, "modules/objects/ab", "is what is left of a repository")
+	})
+	t.Run("folders with no loose object", func(t *testing.T) {
+		f := newModuleFixture(t)
+		f.addModule(t, "lib")
+		gitRun(t, f.clone, "submodule", "deinit", "-q", "-f", "lib")
+		for _, rel := range []string{"modules/gone/objects/ab", "modules/lib/gone/objects/ab"} {
+			if err := os.MkdirAll(f.store(rel), 0o755); err != nil {
+				t.Fatal(err)
+			}
+		}
+		// Git LFS keeps its files one folder deeper.
+		oid := strings.Repeat("ab", 32)
+		writeFile(t, f.store("modules/lib/lfs/objects/ab/ab/"+oid), "large\n")
+		f.goes(t)
+	})
+}
+
 // moduleBelow puts the repository of a submodule with an unpushed commit at rel in
 // the clone's .git folder, inside the repository of the submodule lib. Neither is
 // checked out. git can leave this layout when it clones two submodules at once whose

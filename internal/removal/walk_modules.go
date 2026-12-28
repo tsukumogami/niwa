@@ -24,7 +24,8 @@ const maxStoreConfigBytes = 1 << 20
 // directory or a worktree admin directory, whether or not a submodule is checked
 // out from it. A store can lie at any depth, since a submodule's name may hold a
 // slash, and directly in another submodule's store. What is left of a store
-// (leftOfModule says what counts), and what can't be read, keeps the unit.
+// (leftOfModule says what counts, and leftBelowLogs below a store's logs and
+// objects), and what can't be read, keeps the unit.
 func (w *walker) scanModules(gitDir string) {
 	modules := filepath.Join(gitDir, "modules")
 	if w.realDir(modules) {
@@ -211,6 +212,10 @@ func leftBelowLogs(dir string) (bool, error) {
 // looseFolder matches the folders git keeps loose objects in.
 var looseFolder = regexp.MustCompile(`^[0-9a-f]{2}$`)
 
+// looseFile matches the name of a loose object in its folder: the rest of an id of
+// 40 digits or of 64.
+var looseFile = regexp.MustCompile(`^(?:[0-9a-f]{38}|[0-9a-f]{62})$`)
+
 // logStart matches the start of a line in git's logs: the commit ids before and
 // after a change, of 40 digits or of 64.
 var logStart = regexp.MustCompile(`^(?:[0-9a-f]{40} [0-9a-f]{40}|[0-9a-f]{64} [0-9a-f]{64}) `)
@@ -263,8 +268,9 @@ func notALog(path string) (bool, error) {
 }
 
 // holdsObjects reports whether dir is a folder of git objects: git makes a pack/
-// and an info/ in each. A submodule may be named objects, or objects/pack, so one
-// that is a git directory itself doesn't count.
+// and an info/ in each, and puts loose objects in folders beside them. A submodule
+// may be named objects, or objects/pack, so one that is a git directory itself
+// doesn't count. One named objects/ab holds no file named as a loose object is.
 func holdsObjects(dir string) (bool, error) {
 	if whole, err := gitDirAt(dir); err != nil || whole {
 		return false, err
@@ -280,6 +286,24 @@ func holdsObjects(dir string) (bool, error) {
 		}
 		if whole, err := gitDirAt(sub); err != nil || !whole {
 			return err == nil, err
+		}
+	}
+	folders, err := entriesOf(dir)
+	if err != nil {
+		return false, err
+	}
+	for _, folder := range folders {
+		if !folder.IsDir() || !looseFolder.MatchString(folder.Name()) {
+			continue
+		}
+		files, err := entriesOf(filepath.Join(dir, folder.Name()))
+		if err != nil {
+			return false, err
+		}
+		for _, file := range files {
+			if file.Type().IsRegular() && looseFile.MatchString(file.Name()) {
+				return true, nil
+			}
 		}
 	}
 	return false, nil

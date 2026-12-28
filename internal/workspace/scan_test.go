@@ -407,8 +407,8 @@ func TestScanInstance_WorktreeUnderSymlinkedInstancePath(t *testing.T) {
 }
 
 // Git lists a repository's main working tree first. The scan leaves that entry out
-// only when it is the scanned repository's own git directory, as for a submodule: the
-// clone behind a scanned worktree is another place, and is named.
+// when it is the scanned working tree or, as for a submodule, the scanned repository's
+// own git directory: the clone behind a scanned worktree is another place, and is named.
 func TestScanInstance_TheCloneBehindAWorktreeIsNamed(t *testing.T) {
 	_, clone := setupInstanceWithRepo(t, "alpha", "myrepo")
 	root := filepath.Dir(filepath.Dir(clone))
