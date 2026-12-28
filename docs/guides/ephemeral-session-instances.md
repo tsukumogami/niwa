@@ -1207,7 +1207,8 @@ session's ids the file is under, and keeps the instance for any of these:
   niwa has a session recorded for, and the reason names the file. The markers are
   in `~/.niwa/observer/watched/`. Look at that file before you remove any instance
   with `--force`: once it can be read again, it keeps no instance but its own
-  session's.
+  session's. State files that can't be listed keep every instance, whether niwa
+  has a session recorded for it or not, and the reason names their folder.
 
 A state file names its session and no instance. niwa finds the instance through
 the watcher's marker, its own session and launch records, Claude Code's job entry,
@@ -1216,20 +1217,27 @@ names folders in two instances keeps both. When no record says where the session
 worked, and one of them can't be read, the file could belong to any instance, so
 it keeps every one that niwa is asked to remove. The reason then reads `session
 <id>: niwa may owe it a wake, and which instance it worked in can't be told:`,
-followed by the file or folder to look at. Once that can be read again, only the
-session's own instance is kept.
+followed by what to do and the file or folder it's about. Once a file or folder
+that couldn't be read can be read again, only the session's own instance is kept.
+Where nothing can be repaired, as with a folder that isn't there, a person ends the
+keep with `niwa destroy --force <name>`. A path too long to show is left out, and
+the reason gives only the name it ends in.
 
 A session that is gone for good keeps nothing, because nothing can wake it. That
-is one with no job entry, no transcript and no running process, where niwa could
-read all three places: `jobs/`, `projects/` and `sessions/` in `~/.claude`. If one
-of them is missing, or `CLAUDE_CONFIG_DIR` points somewhere else, niwa can't tell,
-and the instance stays.
+is one with no job entry, no transcript and no running process under any id niwa
+knows for it, where niwa could read all three places: `jobs/`, `projects/` and
+`sessions/` in `~/.claude`. If one of them is missing, or `CLAUDE_CONFIG_DIR` points
+somewhere else, niwa can't tell, and the instance stays. The reason then names the
+folder niwa looked in.
 
 The keep ends with the session's next turn: an answer to a prompt that a person
 typed or a program sent. A prompt from a schedule or from another session doesn't
 settle it, and the instance then stays as one niwa can't tell about. The same
 holds while niwa's act on the session has no recorded outcome and the turn since
-didn't run to its end, because a second stop may have cut it off. So for a
+didn't run to its end, because a second stop may have cut it off. It also holds
+when the state file doesn't say which turn was stopped, or when a session has more
+than one transcript and the one niwa reads doesn't hold that turn: niwa then goes by
+time, and only a turn that ran to its end settles the wake. So for a
 session nobody will wake, the way to keep its work is to resume it and have it go
 on. The keep applies to a deleted session too, as long as its transcript is there,
 and to one somebody stopped with `niwa stop`, for as long as the watcher's record
