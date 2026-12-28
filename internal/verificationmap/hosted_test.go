@@ -105,7 +105,7 @@ const unitCommand = "scripts/ci/unit-suite.sh"
 var unitScripts = map[string]string{
 	"scripts/ci/unit-suite.sh":  "4549808249c8ee99fa2578e60d3280d3cc39a184963dc36f8a14f92c9c250475",
 	"scripts/ci/check-split.sh": "7e09b7f8167fedd33af1408fc1e17ee2dbdaefb3bbbb71b316c395e7590131d6",
-	"scripts/ci/cli-shard.sh":   "cc19e3c702777ee81de903ccfb5a1e568485eac8cec762e7996afef6957e1849",
+	"scripts/ci/cli-shard.sh":   "584ce811d67e4f1451afe5d6840b2f9158324f6e783bfd448a75f300710fced6",
 }
 
 // pairing is a local command and the hosted one that was compared with it.

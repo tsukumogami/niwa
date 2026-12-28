@@ -6,6 +6,10 @@
 # number modulo the number of parts is its part. So a test or a pin that's added,
 # renamed or removed moves no other test. The parts aren't quite equal in size.
 #
+# On macOS each part runs as two halves side by side, a and b, each a process of
+# its own. An index with a letter after it, "0a", pins to that half too. Any other
+# test, pinned to a part or not, goes to the half its name gives.
+#
 # On Linux scripts/ci/unit-suite.sh runs three parts and reads this file too.
 # There the pins to 0, 1 and 2 hold, and a test pinned to 3 goes by its name. The
 # tests that read docs/ run apart on Linux (scripts/ci/cli-docs-tests.txt), so
@@ -18,9 +22,9 @@
 # internal/cli/apply_pipeline_test.go and apply_pipeline_probe_test.go. They
 # share pipelineTypes, whose sync.Once source importer type-checks the standard
 # library, cobra and internal/workspace once per test process, and the first of
-# them to run pays for it. Split across parts, each process pays. Keep these
-# five in the same part. A new test that calls pipelineFileSet belongs with them,
-# and isn't placed there on its own: list the callers with
+# them to run pays for it. Split across processes, each process pays. Keep these
+# five in the same half of one part. A new test that calls pipelineFileSet
+# belongs with them, and isn't placed there on its own: list the callers with
 #   grep -n 'pipelineFileSet()' internal/cli/*_test.go
 # (the function's own definition and checkPipelinePackage's check show too).
 #
@@ -65,11 +69,11 @@
 # again. Don't move single tests after one run: the runner's speed changes a
 # part's time more than they do.
 
-0 TestPipelineWalkProbes                                             # unit; 35.4 s
-0 TestApplyPipelineReachersAreAnnotated                              # unit; 32.7 s
-0 TestApplyPipelineSinksCalledOnlyFromCLI                            # unit; 50.8 s
-0 TestSinkUsesProbe                                                  # unit; imports internal/workspace; in no report
-0 TestWorkspaceReachersProbe                                         # unit; shares the importer only; in no report
+0a TestPipelineWalkProbes                                            # unit; 35.4 s
+0a TestApplyPipelineReachersAreAnnotated                             # unit; 32.7 s
+0a TestApplyPipelineSinksCalledOnlyFromCLI                           # unit; 50.8 s
+0a TestSinkUsesProbe                                                 # unit; imports internal/workspace; in no report
+0a TestWorkspaceReachersProbe                                        # unit; shares the importer only; in no report
 3 TestCleanupConfirm_DiscardsOnlyWhatThePromptListed                 # 167.0 s
 1 TestObserverHoldsForAnEntryItCantPlace                             # 142.6 s
 3 TestAMirrorWithAGapNeverLosesWork                                  # 82.4 s

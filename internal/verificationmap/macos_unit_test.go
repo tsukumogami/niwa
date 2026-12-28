@@ -14,7 +14,8 @@ import (
 // unit-suite.sh checks that the four parts cli-shard.sh picks hold every
 // internal/cli test once. The matrix gives each macOS job one of the four
 // indexes, and macOSUnitLines are the lines that turn it into the tests the job
-// runs: the index, the full list, the part picked from it, and go test over it.
+// runs: the index, the full list, the part picked from it, the part's two halves,
+// the check that they hold the part once, and go test over each half.
 // It checks the packages the same way: the other lines pick the ones that run
 // beside a part and the ones left for the fifth job, and run go test over them.
 const macOSUnitMatrix = `      matrix:
@@ -38,7 +39,9 @@ var macOSUnitLines = []string{
 	`              go test -race -list '.*' ./internal/cli > "$RUNNER_TEMP/cli-list.txt" || { status=$?; cat "$RUNNER_TEMP/cli-list.txt"; exit "$status"; }`,
 	`              grep -E '^(Test|Example|Fuzz)' "$RUNNER_TEMP/cli-list.txt" | LC_ALL=C sort > "$RUNNER_TEMP/cli-all.txt"`,
 	`              scripts/ci/cli-shard.sh "$CLI_INDEX" 4 "$RUNNER_TEMP/cli-all.txt" scripts/ci/cli-pinned-tests.txt > "$RUNNER_TEMP/cli-mine.txt"`,
-	`              go test -race -timeout 30m -json -run "^($(paste -s -d '|' "$RUNNER_TEMP/cli-mine.txt"))\$" ./internal/cli > "$RUNNER_TEMP/cli-test.json" || status=$?`,
+	`                scripts/ci/cli-shard.sh "$CLI_INDEX$half" 4 "$RUNNER_TEMP/cli-all.txt" scripts/ci/cli-pinned-tests.txt > "$RUNNER_TEMP/cli-mine-$half.txt"`,
+	`              scripts/ci/check-split.sh "$cli_pkg, this shard's halves" "$RUNNER_TEMP/cli-mine.txt" "$RUNNER_TEMP/cli-mine-a.txt" "$RUNNER_TEMP/cli-mine-b.txt"`,
+	`                  TMPDIR="${tmp%/}/cli-$half" go test -race -count=1 -timeout 30m -json -run "^($(paste -s -d '|' "$RUNNER_TEMP/cli-mine-$half.txt"))\$" ./internal/cli > "$RUNNER_TEMP/cli-test-$half.json" || status=$?`,
 	`            go list ./... > "$RUNNER_TEMP/pkgs-all.txt"`,
 	`            grep -v -x -F "$cli_pkg" "$RUNNER_TEMP/pkgs-all.txt" > "$RUNNER_TEMP/pkgs-rest.txt"`,
 	`            scripts/ci/macos-packages.sh other "$RUNNER_TEMP/pkgs-rest.txt" scripts/ci/macos-beside-packages.txt > "$RUNNER_TEMP/pkgs-mine.txt"`,
@@ -58,7 +61,14 @@ func TestTheMacOSUnitJobsRunEveryPart(t *testing.T) {
 		"examples are dropped":  {"grep -E '^(Test|Example|Fuzz)'", "grep -E '^(Test|Fuzz)'"},
 		"another list is used":  {`cli-shard.sh "$CLI_INDEX" 4 "$RUNNER_TEMP/cli-all.txt"`, `cli-shard.sh "$CLI_INDEX" 4 "$RUNNER_TEMP/cli-some.txt"`},
 		"the call splits in 3":  {`cli-shard.sh "$CLI_INDEX" 4`, `cli-shard.sh "$CLI_INDEX" 3`},
-		"tests are skipped":     {"go test -race -timeout 30m -json -run", "go test -race -timeout 30m -json -skip TestReap -run"},
+		"tests are skipped":     {"go test -race -count=1 -timeout 30m -json -run", "go test -race -count=1 -timeout 30m -json -skip TestReap -run"},
+
+		"one half runs twice":               {`cli-shard.sh "$CLI_INDEX$half" 4`, `cli-shard.sh "${CLI_INDEX}a" 4`},
+		"the halves are of another split":   {`cli-shard.sh "$CLI_INDEX$half" 4`, `cli-shard.sh "$CLI_INDEX$half" 3`},
+		"the halves aren't checked":         {`              scripts/ci/check-split.sh "$cli_pkg`, `              true "$cli_pkg`},
+		"both processes run the whole part": {`"$RUNNER_TEMP/cli-mine-$half.txt"))`, `"$RUNNER_TEMP/cli-mine.txt"))`},
+		"the halves get another limit":      {"-count=1 -timeout 30m -json", "-count=1 -timeout 60m -json"},
+		"the halves share a folder":         {`TMPDIR="${tmp%/}/cli-$half" go test`, "go test"},
 
 		"a part runs another part's packages":           {`macos-packages.sh beside "$CLI_INDEX"`, `macos-packages.sh beside 0`},
 		"the packages beside come from another list":    {`"$CLI_INDEX" scripts/ci/macos-beside-packages.txt`, `"$CLI_INDEX" scripts/ci/macos-some-packages.txt`},
@@ -159,12 +169,15 @@ func checkMacOSPartCount(workflow, suite string) error {
 }
 
 // standInGo stands in for go in the macOS unit step. FAKE holds what a case
-// sets: package-exit and cli-exit, the status of a go test run, list-exit, that
-// of the test list, and tests, the tests that list holds. With kill-package, the
-// package's run kills the subshell that would write its status. In the folder "slow",
-// a run named there takes a second, so the other ends first; with "together",
-// each run waits for the other to start. beside, when a case has it, is the text
-// of macos-beside-packages.txt. $FAKE/runs gets a line for each run.
+// sets: package-exit, cli-a-exit and cli-b-exit, the status of a go test run,
+// list-exit, that of the test list, and tests, the tests that list holds. A run
+// is named package, or cli-a or cli-b after the half's folder for temporary
+// files. The run that kill names kills the subshell that would write its status.
+// In the folder "slow", a run named there takes a second, so the others end
+// first; with "together", each run waits for the ones named there to start.
+// beside, when a case has it, is the text of macos-beside-packages.txt, and shard
+// a script in the place of cli-shard.sh, which is then real-shard.sh.
+// $FAKE/runs gets a line for each run.
 const standInGo = `#!/bin/sh
 cli=example.com/niwa/internal/cli
 status() { cat "$FAKE/$1-exit" 2>/dev/null || echo 0; }
@@ -174,13 +187,16 @@ begin() {
   if [ -e "$FAKE/slow/$1" ]; then sleep 1; fi
   if [ -e "$FAKE/together" ]; then
     n=0
-    while [ ! -e "$FAKE/package-started" ] || [ ! -e "$FAKE/cli-started" ]; do
-      n=$((n + 1))
-      if [ "$n" -gt 200 ]; then echo "the other run never started"; exit 9; fi
-      sleep 0.1
+    for other in $(cat "$FAKE/together"); do
+      while [ ! -e "$FAKE/$other-started" ]; do
+        n=$((n + 1))
+        if [ "$n" -gt 200 ]; then echo "$other never started"; exit 9; fi
+        sleep 0.1
+      done
     done
   fi
 }
+killed() { [ "$(cat "$FAKE/kill" 2>/dev/null)" = "$1" ]; }
 case "$*" in
   "list ./internal/cli") echo "$cli" ;;
   "list ./...") printf '%s\n' example.com/niwa/cmd "$cli" example.com/niwa/internal/gate example.com/niwa/internal/new example.com/niwa/internal/removal ;;
@@ -189,13 +205,19 @@ case "$*" in
     printf 'ok  \t%s\t0.01s\n' "$cli"
     exit "$(status list)"
     ;;
-  "test -race -timeout 30m -json -run "*" ./internal/cli")
-    begin cli "$7"
-    code=$(status cli)
+  "test -race -count=1 -timeout 30m -json -run "*" ./internal/cli")
+    half=${TMPDIR##*/}
+    if [ ! -d "$TMPDIR" ]; then echo "no folder $TMPDIR"; exit 9; fi
+    begin "$half" "$8"
+    if killed "$half"; then
+      kill -9 "$PPID"
+      exit 0
+    fi
+    code=$(status "$half")
     if [ "$code" = 0 ]; then
       printf '{"Action":"output","Output":"ok  \\t%s\\t901.4s\\n"}\n' "$cli"
     else
-      printf '{"Action":"run","Test":"TestE"}\n{"Action":"output","Test":"TestE","Output":"TestE says why\\n"}\n{"Action":"fail","Test":"TestE","Elapsed":1}\n'
+      printf '{"Action":"run","Test":"TestE"}\n{"Action":"output","Test":"TestE","Output":"%s says why\\n"}\n{"Action":"fail","Test":"TestE","Elapsed":1}\n' "$half"
       printf '{"Action":"output","Output":"FAIL\\t%s\\t77.0s\\n"}\n' "$cli"
     fi
     exit "$code"
@@ -204,7 +226,7 @@ case "$*" in
     if [ "$3" = -count=1 ]; then shift; fi
     shift 6
     begin package "$*"
-    if [ -e "$FAKE/kill-package" ]; then
+    if killed package; then
       # Ends the subshell that would write the status: xargs' parent.
       kill -9 "$(ps -o ppid= -p "$PPID" | tr -d ' ')"
       exit 0
@@ -249,7 +271,7 @@ func runMacOSUnitStep(t *testing.T, index string, fake map[string]string) (out s
 		script.WriteString(strings.TrimPrefix(line, indent))
 	}
 
-	tree, bin, temp, fakeDir := t.TempDir(), t.TempDir(), t.TempDir(), t.TempDir()
+	tree, bin, temp, tmp, fakeDir := t.TempDir(), t.TempDir(), t.TempDir(), t.TempDir(), t.TempDir()
 	// The cases run in parallel. No process may start while a script is open for
 	// writing: it would hold the script open, and running that would fail with
 	// "text file busy".
@@ -265,7 +287,7 @@ func runMacOSUnitStep(t *testing.T, index string, fake map[string]string) (out s
 		}
 	}
 	ci := filepath.Join(tree, "scripts", "ci")
-	for _, name := range []string{"cli-shard.sh", "macos-packages.sh", "go-test-report.sh"} {
+	for _, name := range []string{"cli-shard.sh", "check-split.sh", "macos-packages.sh", "go-test-report.sh"} {
 		write(filepath.Join(ci, name), readRepo(t, "scripts/ci/"+name))
 	}
 	// Their own tests take seconds, and the Linux job runs them.
@@ -274,12 +296,16 @@ func runMacOSUnitStep(t *testing.T, index string, fake map[string]string) (out s
 	write(filepath.Join(ci, "cli-pinned-tests.txt"), "2 TestA\n")
 	write(filepath.Join(ci, "macos-beside-packages.txt"), "0 example.com/niwa/internal/gate\n2 example.com/niwa/internal/removal\n")
 	write(filepath.Join(bin, "go"), standInGo)
-	write(filepath.Join(fakeDir, "tests"), "TestD\nTestB\nTestA\nTestC\nTestE\n")
+	write(filepath.Join(fakeDir, "tests"), "TestD\nTestB\nTestA\nTestC\nTestE\nTestF\nTestG\nTestJ\nTestI\nTestH\n")
 	for name, text := range fake {
 		write(filepath.Join(fakeDir, name), text)
 	}
 	if text, given := fake["beside"]; given {
 		write(filepath.Join(ci, "macos-beside-packages.txt"), text)
+	}
+	if text, given := fake["shard"]; given {
+		write(filepath.Join(ci, "real-shard.sh"), readRepo(t, "scripts/ci/cli-shard.sh"))
+		write(filepath.Join(ci, "cli-shard.sh"), text)
 	}
 	write(filepath.Join(temp, "step.sh"), script.String())
 
@@ -290,6 +316,7 @@ func runMacOSUnitStep(t *testing.T, index string, fake map[string]string) (out s
 		"RUNNER_TEMP="+temp,
 		"CLI_INDEX="+index,
 		"FAKE="+fakeDir,
+		"TMPDIR="+tmp+"/", // macOS has the slash
 	)
 	b, err := cmd.CombinedOutput()
 	if text, readErr := os.ReadFile(filepath.Join(fakeDir, "runs")); readErr == nil {
@@ -298,10 +325,12 @@ func runMacOSUnitStep(t *testing.T, index string, fake map[string]string) (out s
 	return string(b), runs, err
 }
 
-// TestTheMacOSUnitStepKeepsBothResults runs the step's own lines: a job with
-// two go test runs lets both finish, prints both, says which one failed, and is
-// red when either one is, or never got to a result.
-func TestTheMacOSUnitStepKeepsBothResults(t *testing.T) {
+// TestTheMacOSUnitStepKeepsEveryResult runs the step's own lines: a job with
+// more than one go test run, the two halves of a part and the packages beside
+// it, lets each finish, prints each, says which one failed, and is red when any
+// of them is, or never got to a result. No test runs when the halves don't hold
+// the part's tests once.
+func TestTheMacOSUnitStepKeepsEveryResult(t *testing.T) {
 	const (
 		gateOK     = "ok  \texample.com/niwa/internal/gate\t795.4s\n"
 		gateFail   = "TestG says why\nFAIL\texample.com/niwa/internal/gate\t66.0s\n"
@@ -312,7 +341,21 @@ func TestTheMacOSUnitStepKeepsBothResults(t *testing.T) {
 		cliPassed  = "\nexample.com/niwa/internal/cli, this shard's part: passed in "
 		cliFailed  = "::error::example.com/niwa/internal/cli, this shard's part: FAILED (exit "
 	)
-	part1, gate := "cli ^(TestE)$", "package example.com/niwa/internal/gate"
+	half := func(half, result string) string {
+		if result == "passed" {
+			return "\nexample.com/niwa/internal/cli, half " + half + ": passed in "
+		}
+		return "::error::example.com/niwa/internal/cli, half " + half + ": FAILED (exit " + result
+	}
+	const wholeSplit = "example.com/niwa/internal/cli, this shard's halves: 1 + 1 = 2, each in exactly one part\n"
+	gate := "package example.com/niwa/internal/gate"
+	part1, part2 := []string{"cli-a ^(TestE)$", "cli-b ^(TestI)$"}, []string{"cli-a ^(TestF)$", "cli-b ^(TestB|TestJ)$"}
+	// dropped leaves TestI out of the half that has it, repeated has TestI in
+	// the other half too.
+	const (
+		dropped  = "#!/bin/bash\nset -o pipefail\nif [ \"$1\" = 0b ]; then \"${0%/*}/real-shard.sh\" \"$@\" | sed s/TestI/TestE/; else \"${0%/*}/real-shard.sh\" \"$@\"; fi\n"
+		repeated = "#!/bin/bash\n\"${0%/*}/real-shard.sh\" \"$@\"\nif [ \"$1\" = 0a ]; then echo TestI; fi\n"
+	)
 	for _, tc := range []struct {
 		name  string
 		index string
@@ -322,34 +365,48 @@ func TestTheMacOSUnitStepKeepsBothResults(t *testing.T) {
 		want  []string // in this order in the output
 		lacks []string
 	}{
-		{name: "both pass, side by side", index: "0", fake: map[string]string{"together": ""},
-			runs: []string{gate, part1}, want: []string{cliOK, "Slowest 25", gateOK, gatePassed, cliPassed}, lacks: []string{"::error::"}},
-		{name: "the package fails first", index: "0", fake: map[string]string{"package-exit": "1", "slow/cli": ""}, red: true,
-			runs: []string{gate, part1}, want: []string{cliOK, gateFail, gateFailed, cliPassed}, lacks: []string{cliFailed}},
+		{name: "all pass, side by side", index: "0", fake: map[string]string{"together": "package cli-a cli-b"},
+			runs: append(part1, gate), want: []string{wholeSplit, cliOK, "Slowest 25", half("a", "passed"), cliOK, "Slowest 25", half("b", "passed"), gateOK, gatePassed, cliPassed}, lacks: []string{"::error::"}},
+		{name: "the package fails first", index: "0", fake: map[string]string{"package-exit": "1", "slow/cli-a": "", "slow/cli-b": ""}, red: true,
+			runs: append(part1, gate), want: []string{cliOK, cliOK, gateFail, gateFailed, cliPassed}, lacks: []string{cliFailed}},
 		{name: "the package fails last", index: "0", fake: map[string]string{"package-exit": "1", "slow/package": ""}, red: true,
-			runs: []string{gate, part1}, want: []string{cliOK, gateFail, gateFailed, cliPassed}, lacks: []string{cliFailed}},
-		{name: "the part fails first", index: "0", fake: map[string]string{"cli-exit": "1", "slow/package": ""}, red: true,
-			runs: []string{gate, part1}, want: []string{"TestE says why\n", cliFail, gateOK, gatePassed, cliFailed + "1)"}, lacks: []string{gateFailed}},
-		{name: "the part fails last", index: "0", fake: map[string]string{"cli-exit": "1", "slow/cli": ""}, red: true,
-			runs: []string{gate, part1}, want: []string{cliFail, gateOK, gatePassed, cliFailed + "1)"}, lacks: []string{gateFailed}},
-		{name: "both fail", index: "0", fake: map[string]string{"cli-exit": "2", "package-exit": "1"}, red: true,
-			runs: []string{gate, part1}, want: []string{cliFail, gateFail, gateFailed, cliFailed + "2)"}},
-		{name: "the package's run leaves no result", index: "0", fake: map[string]string{"kill-package": "", "slow/cli": ""}, red: true,
-			runs: []string{gate, part1}, want: []string{cliOK, gateFailed + "unknown", cliPassed}},
+			runs: append(part1, gate), want: []string{cliOK, cliOK, gateFail, gateFailed, cliPassed}, lacks: []string{cliFailed}},
+		{name: "half a fails first", index: "0", fake: map[string]string{"cli-a-exit": "1", "slow/package": "", "slow/cli-b": ""}, red: true,
+			runs: append(part1, gate), want: []string{"cli-a says why\n", cliFail, half("a", "1)"), cliOK, half("b", "passed"), gateOK, gatePassed, cliFailed + "1)"}, lacks: []string{gateFailed, half("b", "")}},
+		{name: "half a fails last", index: "0", fake: map[string]string{"cli-a-exit": "1", "slow/cli-a": ""}, red: true,
+			runs: append(part1, gate), want: []string{"cli-a says why\n", cliFail, half("a", "1)"), cliOK, half("b", "passed"), gateOK, gatePassed, cliFailed + "1)"}, lacks: []string{gateFailed, half("b", "")}},
+		{name: "half b fails first", index: "0", fake: map[string]string{"cli-b-exit": "1", "slow/package": "", "slow/cli-a": ""}, red: true,
+			runs: append(part1, gate), want: []string{cliOK, half("a", "passed"), "cli-b says why\n", cliFail, half("b", "1)"), gateOK, gatePassed, cliFailed + "1)"}, lacks: []string{gateFailed, half("a", "")}},
+		{name: "half b fails last", index: "0", fake: map[string]string{"cli-b-exit": "1", "slow/cli-b": ""}, red: true,
+			runs: append(part1, gate), want: []string{cliOK, half("a", "passed"), "cli-b says why\n", cliFail, half("b", "1)"), gateOK, gatePassed, cliFailed + "1)"}, lacks: []string{gateFailed, half("a", "")}},
+		{name: "all fail", index: "0", fake: map[string]string{"cli-a-exit": "2", "cli-b-exit": "1", "package-exit": "1"}, red: true,
+			runs: append(part1, gate), want: []string{cliFail, half("a", "2)"), cliFail, half("b", "1)"), gateFail, gateFailed, cliFailed + "1)"}},
+		{name: "the package's run leaves no result", index: "0", fake: map[string]string{"kill": "package", "slow/cli-a": ""}, red: true,
+			runs: append(part1, gate), want: []string{cliOK, cliOK, gateFailed + "unknown", cliPassed}},
+		{name: "half a leaves no result", index: "0", fake: map[string]string{"kill": "cli-a", "slow/cli-b": ""}, red: true,
+			runs: append(part1, gate), want: []string{half("a", "unknown"), cliOK, half("b", "passed"), gatePassed, cliFailed + "1)"}, lacks: []string{half("b", "")}},
+		{name: "half b leaves no result", index: "0", fake: map[string]string{"kill": "cli-b", "slow/cli-a": ""}, red: true,
+			runs: append(part1, gate), want: []string{cliOK, half("a", "passed"), half("b", "unknown"), gatePassed, cliFailed + "1)"}, lacks: []string{half("a", "")}},
 		{name: "the part's tests can't be listed", index: "0", fake: map[string]string{"list-exit": "3", "slow/package": ""}, red: true,
 			runs: []string{gate}, want: []string{"\nTestD\n", gateOK, gatePassed, cliFailed + "3)"}, lacks: []string{gateFailed}},
 		{name: "the list holds no test", index: "0", fake: map[string]string{"tests": "", "slow/package": ""}, red: true,
 			runs: []string{gate}, want: []string{gateOK, gatePassed, cliFailed}, lacks: []string{gateFailed}},
 		{name: "the part gets no test", index: "1", fake: map[string]string{"tests": "TestE\n"}, red: true,
 			want: []string{"::error::this shard picked no internal/cli tests", cliFailed + "1)"}},
-		{name: "a part with nothing beside it", index: "1", runs: []string{"cli ^(TestB)$"},
-			want: []string{cliOK, cliPassed}, lacks: []string{"beside", "::error::"}},
-		{name: "a part with nothing beside it fails", index: "1", fake: map[string]string{"cli-exit": "1"}, red: true,
-			runs: []string{"cli ^(TestB)$"}, want: []string{cliFail, cliFailed + "1)"}},
-		{name: "the third part", index: "2", runs: []string{"package example.com/niwa/internal/removal", "cli ^(TestA|TestC)$"},
-			want: []string{cliOK, "ok  \texample.com/niwa/internal/removal\t"}},
-		{name: "the fourth part", index: "3", fake: map[string]string{"tests": "TestD\nTestB\nTestA\nTestC\nTestE\n"},
-			runs: []string{"cli ^(TestD)$"}, want: []string{cliOK, cliPassed}, lacks: []string{"beside", "::error::"}},
+		{name: "a half gets no test", index: "0", fake: map[string]string{"tests": "TestE\n"}, red: true,
+			runs: []string{gate}, want: []string{"the part cli-mine-b.txt is empty", gatePassed, cliFailed + "1)"}},
+		{name: "a test is in no half", index: "0", fake: map[string]string{"shard": dropped}, red: true,
+			runs: []string{gate}, want: []string{"no part has these:\n  TestI\n", gatePassed, cliFailed + "1)"}},
+		{name: "a test is in both halves", index: "0", fake: map[string]string{"shard": repeated}, red: true,
+			runs: []string{gate}, want: []string{"the parts have these more than once:\n  TestI\n", gatePassed, cliFailed + "1)"}},
+		{name: "a part with nothing beside it", index: "1", fake: map[string]string{"together": "cli-a cli-b"}, runs: part2,
+			want: []string{cliOK, cliOK, cliPassed}, lacks: []string{"beside", "::error::"}},
+		{name: "a part with nothing beside it fails", index: "1", fake: map[string]string{"cli-b-exit": "1"}, red: true,
+			runs: part2, want: []string{cliOK, cliFail, cliFailed + "1)"}},
+		{name: "the third part", index: "2", runs: []string{"package example.com/niwa/internal/removal", "cli-a ^(TestG)$", "cli-b ^(TestA|TestC)$"},
+			want: []string{cliOK, cliOK, "ok  \texample.com/niwa/internal/removal\t"}},
+		{name: "the fourth part", index: "3",
+			runs: []string{"cli-a ^(TestH)$", "cli-b ^(TestD)$"}, want: []string{cliOK, cliOK, cliPassed}, lacks: []string{"beside", "::error::"}},
 		{name: "the other packages, a new one among them", index: "", runs: []string{"package example.com/niwa/cmd example.com/niwa/internal/new"},
 			want: []string{"this shard runs 2 of 5 packages"}, lacks: []string{"::error::"}},
 		{name: "no package is left for the last job", index: "", red: true,
