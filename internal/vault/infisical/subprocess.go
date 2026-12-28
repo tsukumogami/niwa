@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/tsukumogami/niwa/internal/childoutput"
+	"github.com/tsukumogami/niwa/internal/childproc"
 	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/secret"
 	"github.com/tsukumogami/niwa/internal/vault"
@@ -146,7 +147,7 @@ func (defaultCommander) Run(ctx context.Context, name string, args []string, env
 	}
 	defer devNull.Close()
 
-	cmd := exec.CommandContext(ctx, name, args...)
+	cmd := childproc.Command(ctx, name, args...)
 	// With no extras, Env stays nil and the child inherits the parent's
 	// environment unchanged (but see below for NIWA_RESPONSE_FILE), so
 	// the Infisical CLI sees INFISICAL_TOKEN

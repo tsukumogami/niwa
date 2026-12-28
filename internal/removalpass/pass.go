@@ -42,8 +42,8 @@ var VerdictUnitDeadline = 30 * time.Second
 
 // NewRemovalEnv resolves the rule's environment for a pass. A variable so a
 // test can admit its local file remotes.
-var NewRemovalEnv = func(root, home, pathEnv string) *removal.Env {
-	return removal.NewEnv(root, home, pathEnv)
+var NewRemovalEnv = func(root, home, pathEnv string, opts ...removal.EnvOption) *removal.Env {
+	return removal.NewEnv(root, home, pathEnv, opts...)
 }
 
 // PassMode is what a pass does with the units it reaches.

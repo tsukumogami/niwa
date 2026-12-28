@@ -246,7 +246,7 @@ func newCharacterizationApplier(t *testing.T, fx *characterizationFixture) *Appl
 	applier.cloneOrSync = func(_ context.Context, _, dir string) (bool, int, error) {
 		return false, 0, copyTreeForCharacterization(fx.overlaySrc, dir)
 	}
-	applier.headSHA = func(string) (string, error) { return "0123456789abcdef", nil }
+	applier.headSHA = func(context.Context, string) (string, error) { return "0123456789abcdef", nil }
 
 	// The plugin registry heal and the marketplace reconcile both target the
 	// real ~/.claude. Neither writes a managed file, so stub them rather than

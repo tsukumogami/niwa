@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/tsukumogami/niwa/internal/buildinfo"
+	"github.com/tsukumogami/niwa/internal/envtext"
 	"github.com/tsukumogami/niwa/internal/filelock"
 	"github.com/tsukumogami/niwa/internal/github"
 	"github.com/tsukumogami/niwa/internal/hostdir"
@@ -170,6 +171,7 @@ func (s Store) Held(r Release) (bool, Condition) {
 // isn't the store's (the source couldn't be fetched, say, or the link
 // couldn't be written); nothing partly written is marked held either way.
 func (s Store) Ensure(ctx context.Context, r Release, link string, declared map[string]bool, reachable Reachable) (restored bool, cond Condition, err error) {
+	defer func() { err = envtext.Fault(ctx, err) }()
 	if !r.Valid() {
 		return false, CondNone, fmt.Errorf("release %q is not a name the store can hold", r.ID())
 	}

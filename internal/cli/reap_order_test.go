@@ -223,8 +223,8 @@ func TestDestroyOrder_AConfigurationReasonStopsTheDestroyBeforeAWorktreeGoes(t *
 			name: "failed read",
 			plant: func(t *testing.T, clone string) {
 				prev := removalpass.NewRemovalEnv
-				removalpass.NewRemovalEnv = func(r, home, pathEnv string) *removal.Env {
-					return removal.NewEnv(r, home, "", removal.WithFileRemotes())
+				removalpass.NewRemovalEnv = func(r, home, pathEnv string, opts ...removal.EnvOption) *removal.Env {
+					return removal.NewEnv(r, home, "", append(opts, removal.WithFileRemotes())...)
 				}
 				t.Cleanup(func() { removalpass.NewRemovalEnv = prev })
 			},

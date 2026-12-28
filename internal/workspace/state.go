@@ -110,6 +110,14 @@ type InstanceState struct {
 	// omitempty keeps the field invisible to old binaries reading new state
 	// files.
 	NoWorktreeDelegation bool `json:"no_worktree_delegation,omitempty"`
+	// HookNiwa records that the create was given a niwa for the instance's hooks
+	// (CreateOptions.NiwaPath), so that they and NIWA_BIN go through the
+	// instance's link (HookNiwaLink). It is in the first marker, before the link
+	// is made, and every apply and retry carries it. Without it nothing looks for
+	// a link, whatever the launch store holds. A reset makes the instance anew
+	// without it, as any command does. omitempty keeps it out of every
+	// other instance's state file.
+	HookNiwa bool `json:"hook_niwa,omitempty"`
 	// EphemeralSessionMode records whether the workspace root is opted in to
 	// per-session ephemeral instance provisioning (the master switch of the
 	// `niwa instance from-hook` SessionStart guard). It is only meaningful on
@@ -647,8 +655,8 @@ func sweepStaleStateTemps(stateDir string) {
 // the creation time, through the atomic SaveState. The create writes the
 // finished state, with lifecycle ready, over it as its last step. Until then
 // the directory is listed, as half-made when nothing holds the create's
-// instance lock.
-func MarkProvisioning(dir string, created time.Time) error {
+// instance lock. hookNiwa is InstanceState.HookNiwa.
+func MarkProvisioning(dir string, created time.Time, hookNiwa bool) error {
 	root, err := filepath.Abs(dir)
 	if err != nil {
 		root = dir
@@ -657,6 +665,7 @@ func MarkProvisioning(dir string, created time.Time) error {
 		SchemaVersion: SchemaVersion,
 		InstanceName:  filepath.Base(dir),
 		Root:          root,
+		HookNiwa:      hookNiwa,
 		Created:       created,
 		LastApplied:   created,
 		ManagedFiles:  []ManagedFile{},
