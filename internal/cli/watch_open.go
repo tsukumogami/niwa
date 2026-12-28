@@ -52,10 +52,9 @@ force-pushed off the commit the review was staged against.
 A stale review is not opened. Its session is still live, so it is kept, as
 the prune keeps it, and the reason is printed with how to dismiss the
 session. A review whose session is gone is discarded the way the prune
-discards it. A review whose session is gone is kept when a program that
-hosts Claude Code holds it. In each case open exits non-zero and attaches
-nothing. A review whose continuation halted is refused too, as the prune
-keeps it.
+discards it, unless a program that hosts Claude Code holds it: then it is
+kept. In each case open exits non-zero and attaches nothing. A review whose
+continuation halted is refused too, as the prune keeps it.
 
 open also checks that the session still runs under what niwa gave it, and
 attaches nothing when its settings or saved options aren't the ones this niwa

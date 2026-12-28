@@ -300,7 +300,9 @@ func sameFolder(recorded, instancePath string) (bool, error) {
 }
 
 // sameGoneFolder is sameFolder for an instancePath with nothing at it: recorded
-// has to have the same last name, in any letter case, in the same folder.
+// has to have the same last name in the same folder. Letter case doesn't count:
+// a disk may ignore it, and with no folder there to compare, a refusal too many
+// is safer than a hold not seen.
 func sameGoneFolder(recorded, instancePath string) (bool, error) {
 	if !strings.EqualFold(filepath.Base(recorded), filepath.Base(instancePath)) {
 		return false, nil
