@@ -4155,6 +4155,10 @@ resume's move to a new id.
   niwa can't place, that no session record gives to another dispatch;
 - the session records can't be read, or two of them name this dispatch and
   nothing says which one is current;
+- a program that hosts Claude Code holds the session, or another session in the
+  instance, or niwa can't tell whether one does (see [An instance a program
+  holds](#an-instance-a-program-holds); under `--json` the reason is
+  `held-by-program`);
 - the instance is there and Claude Code still lists the session's job entry,
   stopped (that worker is `niwa retask`'s);
 - something other than the instance occupies its path: a file, a symlink, or

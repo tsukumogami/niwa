@@ -1503,10 +1503,12 @@ func pruneStagedRecord(ctx context.Context, out io.Writer, root, h string, rec w
 // noteHeldHead writes the newest commit of rec's pull request to the record of a
 // review a program holds, and nothing else of it. A discard once the hold is over
 // marks that commit handled, so one that stayed behind would have the next pass
-// stage the pull request again. It writes nothing for a review recordPruneState
-// would keep the commit of: one whose session is gone, whose continuation is
-// halted or whose pull request isn't requested, or when a read failed. The caller
-// has the instance's lock.
+// stage the pull request again. It writes nothing where the prune of a live
+// review no program holds leaves the commit as it is: the continuation is halted,
+// the pull request isn't requested, or the poll or the read of the head failed.
+// It writes nothing for a review whose session is gone either: with no hold the
+// prune goes to discard that one, and never calls recordPruneState for it. The
+// caller has the instance's lock.
 func noteHeldHead(ctx context.Context, out io.Writer, root, h string, rec watch.StagedRecord, client prFreshnessClient, requested map[string]bool, jobsDir string) {
 	if !requested[watch.HandledIdentity(rec.Owner, rec.Repo, rec.Number)] || rec.ContinuationHalted != "" ||
 		!stagedInstanceLiveFunc(jobsDir, rec.InstancePath) {

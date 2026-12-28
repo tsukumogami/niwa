@@ -1157,12 +1157,10 @@ func retaskCore(ctx context.Context, v workerView, c retaskCaller) (res retaskRe
 		return res, err
 	}
 	// The hold is asked for every caller, before the checks below that depend on
-	// who calls: a session a program holds is neither stopped nor started.
-	dispatchID := ""
-	if v.Record != nil {
-		dispatchID = v.Record.DispatchID
-	}
-	if err := refuseHeldStart(verbRetask, r.target, v.Root, v.InstancePath, dispatchID, v.SessionID, v.running()); err != nil {
+	// who calls: a session a program holds is neither stopped nor started. No
+	// dispatch id is given: it only serves to ask about an instance whose folder
+	// is gone, which rereadUnderLock has refused.
+	if err := refuseHeldStart(verbRetask, r.target, v.Root, v.InstancePath, "", v.SessionID, v.running()); err != nil {
 		return r.fail(err)
 	}
 	// (1a) niwa authority change wakes a session only to tell it of a

@@ -74,7 +74,8 @@ func workerHoldRefusal(verb, target string, why removalpass.KeepWhy, after strin
 // under a new id is asked about under both: sessionID is the recorded one, and
 // runningID the one it runs under, which may be the same. An instance whose
 // folder is gone is asked about too, by its path and by dispatchID, the launch
-// record's, which is empty for a session with no launch record.
+// record's. It is empty for a session with no launch record, and from a caller
+// that has already refused an instance whose folder is gone.
 func refuseHeldStart(verb, target, root, instancePath, dispatchID, sessionID, runningID string) error {
 	err := refuseWorkerHold(verb, target, root, instancePath, sessionID, "")
 	if err == nil && runningID != sessionID {
