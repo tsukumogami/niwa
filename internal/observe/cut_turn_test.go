@@ -239,13 +239,15 @@ func TestALostActOwesAWakeOnlyForItsOwnStop(t *testing.T) {
 			}
 		})
 	}
-	// A stop in the middle of an answer leaves a prompt with no answer.
+	// A stop in the middle of an answer leaves a prompt with no answer. The act
+	// wrote its note after that prompt, right before the stop.
+	late := own(func(n *NoteFact) { n.WrittenAt = armAt.Add(-45 * time.Second) })
 	unanswered := []string{cutPrompt(-50*time.Second, "u-3", "human")}
 	for name, lines := range map[string][]string{
 		"a prompt since, unanswered":             unanswered,
 		"a clean turn, then a prompt unanswered": cutLines([]string{cutPrompt(-58*time.Second, "u-2", "human"), cutAnswer(-55*time.Second, "turn-2", "end_turn")}, unanswered),
 	} {
-		for note, facts := range map[string]StopFacts{"its note": ownNote(began), "no note": {StopNote: NoteFact{Kind: NoteNone}}} {
+		for note, facts := range map[string]StopFacts{"its note": late, "no note": {StopNote: NoteFact{Kind: NoteNone}}} {
 			t.Run(name+", "+note, func(t *testing.T) {
 				h, _ := newMarkHarness(t, delivered)
 				h.noted(facts)
