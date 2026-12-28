@@ -248,7 +248,7 @@ var rewriteHints = map[string]string{
 	ReasonForgeTool:                  "use a tool the gate lists",
 	ReasonRunLookup:                  "gh is missing or not logged in, or GitHub couldn't be reached or gave an error, or this folder has no GitHub repository; check gh, name the repository with -R if none is, then run the command again",
 	ReasonRunNotFound:                "GitHub has no such workflow, or gh's login can't see the repository; check the file's name and the repository, since the same command stays refused",
-	ReasonRunTimeLimit:               "the gate's time limit for reading a workflow (1 s at most) passed before GitHub had answered; run the command again",
+	ReasonRunTimeLimit:               hintTimeLimit,
 	ReasonRunAnswer:                  "GitHub's answers don't settle one workflow and its name, or the gate can't read the file; check that it's laid out in plain block style with each top-level key on a line of its own, and that it gives its name on one line, simple text in quotes",
 	ReasonRunLimit:                   "reading its workflow takes more gh calls than the gate makes for one command; name one run, job or workflow",
 	ReasonHomeUnread:                 "neither HOME nor the account's home can be read, so this may be GNU parallel's configuration; set HOME in the session's launch environment",
@@ -382,7 +382,7 @@ func unresolvedReason(op shellops.Operation, hint bool) string {
 	case why == ReasonRunAnswer && unlistedHint(op.Argv) == hintRerunForm:
 		h = hintRerunAnswer
 	case why == ReasonRunTimeLimit && unlistedHint(op.Argv) == hintRerunForm && namesJob(op.Argv):
-		h = hintJobTimeLimit
+		h = hintTimeLimit + hintJobByRun
 	case why == ReasonRunNotFound && op.NoFile != nil:
 		h = noFileHint(*op.NoFile)
 	case why == ReasonRunNotFound && unlistedHint(op.Argv) == hintRerunForm:

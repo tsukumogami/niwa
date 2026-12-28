@@ -137,9 +137,12 @@ func ResolveRuns(ops []shellops.Operation, lookup RunLookup, isRelease func(stri
 // help.
 const hintRerunAnswer = "GitHub's answers about the run, its job and its workflow are incomplete or don't agree, or the run has no jobs, so the gate can't tell its workflow; a new push or dispatch can start a fresh run, or a session holding cut-release can run it"
 
-// hintJobTimeLimit is ReasonRunTimeLimit's hint for a job's re-run, which can
-// take a round trip more than its run's.
-const hintJobTimeLimit = "the gate's time limit for reading a workflow (1 s at most) passed before GitHub had answered; run the command again, or gh run rerun <run id> --failed if it stays refused"
+// hintTimeLimit is ReasonRunTimeLimit's hint. A job's re-run can take a round
+// trip more than its run's, so its hint goes on with hintJobByRun.
+const (
+	hintTimeLimit = "the gate's time limit for reading a workflow (1 s at most) passed before GitHub had answered; run the command again"
+	hintJobByRun  = ", or if it stays refused, re-run its run's failed jobs: gh run rerun <run id> --failed, with the same repository"
+)
 
 // namesJob reports whether a re-run's words name a job. It only words the
 // refusal.
