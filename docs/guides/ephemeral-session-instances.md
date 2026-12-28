@@ -1211,7 +1211,9 @@ runs under now, and keeps the instance for any of these:
 
 The keep ends with the session's next turn: an answer to a prompt that a person
 typed or a program sent. A prompt from a schedule or from another session doesn't
-settle it, and the instance then stays as one niwa can't tell about. So for a
+settle it, and the instance then stays as one niwa can't tell about. The same
+holds while niwa's act on the session has no recorded outcome and the turn since
+didn't run to its end, because a second stop may have cut it off. So for a
 session nobody will wake, the way to keep its work is to resume it and have it go
 on. The keep applies to a deleted session too, and to one somebody stopped with
 `niwa stop`, for as long as the watcher's record says a wake is owed or was given

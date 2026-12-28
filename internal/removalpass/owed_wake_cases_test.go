@@ -3,6 +3,7 @@ package removalpass_test
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"io/fs"
@@ -14,6 +15,7 @@ import (
 
 	"github.com/tsukumogami/niwa/internal/hostdir"
 	"github.com/tsukumogami/niwa/internal/observe"
+	"github.com/tsukumogami/niwa/internal/observe/sources"
 	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/sessionlist"
@@ -50,10 +52,15 @@ func (c *cut) prompt(t *testing.T, id string, at time.Time) string {
 	}) + "\n"
 }
 
+// answer's line ends the turn unless its content calls a tool.
 func (c *cut) answer(t *testing.T, id string, at time.Time, content map[string]any) string {
+	stop := "end_turn"
+	if content["type"] == "tool_use" {
+		stop = "tool_use"
+	}
 	return marshal(t, map[string]any{
 		"type": "assistant", "uuid": id, "timestamp": at.Format(time.RFC3339Nano),
-		"message": map[string]any{"id": "msg-" + id, "role": "assistant", "model": "a-model", "content": []any{content}},
+		"message": map[string]any{"id": "msg-" + id, "role": "assistant", "model": "a-model", "stop_reason": stop, "content": []any{content}},
 	}) + "\n"
 }
 
@@ -71,6 +78,14 @@ func (c *cut) transcript(t *testing.T, id string, more ...string) {
 func (c *cut) laterTurn(t *testing.T) string {
 	at := c.stopped.Add(10 * time.Hour)
 	return c.prompt(t, "prompt-2", at) + c.answer(t, "answer-2", at.Add(time.Minute), map[string]any{"type": "text", "text": "done"})
+}
+
+// laterCut is a prompt that long after the stop whose turn was cut off in the
+// middle of a tool call.
+func (c *cut) laterCut(t *testing.T, after time.Duration) string {
+	at := c.stopped.Add(after)
+	call := map[string]any{"type": "tool_use", "id": "tool-2", "name": "Bash", "input": map[string]string{"command": "true"}}
+	return c.prompt(t, "prompt-2", at) + c.answer(t, "call-2", at.Add(time.Second), call)
 }
 
 func (c *cut) pending() *observe.PendingWake {
@@ -126,6 +141,7 @@ const (
 	owes     = "still owes it a wake"
 	gaveUp   = "gave up on waking it"
 	turnOpen = "whether it has had a turn since can't be told"
+	cutOff   = "whether the turn it has had since ran to its end can't be told"
 )
 
 // Each case is one state of the watcher's records and of the transcript. The
@@ -207,6 +223,22 @@ func TestOwedWakes(t *testing.T) {
 			c.transcript(t, c.w.Stopped.ID, c.laterTurn(t))
 			c.state(t, c.w.Stopped.ID, observe.UnstickState{InFlight: c.stopped})
 		}, ""},
+		"an act left open, the turn since cut off": {func(t *testing.T, c *cut) {
+			c.transcript(t, c.w.Stopped.ID, c.laterCut(t, 10*time.Hour))
+			c.state(t, c.w.Stopped.ID, observe.UnstickState{InFlight: c.stopped})
+		}, cutOff},
+		// The prompt came between the act's start and its stop, and no wake followed.
+		"an act left open, a prompt answered while it stopped the session": {func(t *testing.T, c *cut) {
+			c.transcript(t, c.w.Stopped.ID, c.laterCut(t, time.Second))
+			c.state(t, c.w.Stopped.ID, observe.UnstickState{InFlight: c.stopped})
+		}, cutOff},
+		"an act left open, a turn since whose end can't be read": {func(t *testing.T, c *cut) {
+			c.transcript(t, c.w.Stopped.ID, c.laterTurn(t))
+			c.state(t, c.w.Stopped.ID, observe.UnstickState{InFlight: c.stopped})
+			removalpass.SetReadTurnEnd(t, func(string, ...string) (sources.TurnEnd, error) {
+				return sources.TurnEndUnreadable, errors.New("made up")
+			})
+		}, cutOff},
 		"an act that ended with its wake sent": {func(t *testing.T, c *cut) {
 			c.state(t, c.w.Stopped.ID, observe.UnstickState{Attempts: 1, LastAttempt: c.stopped, Wakes: []time.Time{c.stopped}})
 		}, ""},
@@ -318,39 +350,55 @@ func TestOwedWakesReadsAMoveAgain(t *testing.T) {
 	}
 }
 
-// A pass that finds the wake owed from the start keeps the instance by its
-// session's facts: it never begins the removal, and says why.
+// A pass that finds the wake owed from the start, or an act left open whose wake
+// started a turn that was cut off, keeps the instance by its session's facts: it
+// never begins the removal, and says why.
 func TestRun_KeepsAnInstanceOwedAWakeFromTheStart(t *testing.T) {
-	w := inOwnFolder(t)
-	c := newCut(t, w)
-	c.state(t, w.Stopped.ID, observe.UnstickState{PendingWake: c.pending()})
-	prev, flips := removalpass.AtFlipFunc, 0
-	t.Cleanup(func() { removalpass.AtFlipFunc = prev })
-	removalpass.AtFlipFunc = func(dir string) {
-		if dir == w.Stopped.Dir {
-			flips++
-		}
-	}
-	jobs, err := removal.ResolveJobsRoot(os.LookupEnv, w.Home)
-	if err != nil {
-		t.Fatal(err)
-	}
+	for name, k := range map[string]struct {
+		set  func(t *testing.T, c *cut)
+		want string
+	}{
+		"owed": {func(t *testing.T, c *cut) {
+			c.state(t, c.w.Stopped.ID, observe.UnstickState{PendingWake: c.pending()})
+		}, owes},
+		"an act left open, the turn since cut off": {func(t *testing.T, c *cut) {
+			c.transcript(t, c.w.Stopped.ID, c.laterCut(t, 10*time.Hour))
+			c.state(t, c.w.Stopped.ID, observe.UnstickState{InFlight: c.stopped})
+		}, cutOff},
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := inOwnFolder(t)
+			c := newCut(t, w)
+			k.set(t, c)
+			prev, flips := removalpass.AtFlipFunc, 0
+			t.Cleanup(func() { removalpass.AtFlipFunc = prev })
+			removalpass.AtFlipFunc = func(dir string) {
+				if dir == w.Stopped.Dir {
+					flips++
+				}
+			}
+			jobs, err := removal.ResolveJobsRoot(os.LookupEnv, w.Home)
+			if err != nil {
+				t.Fatal(err)
+			}
 
-	var out bytes.Buffer
-	res, err := removalpass.Run(context.Background(), w.Root, removalpass.PassActAll, removalpass.PassScope{
-		JobsDir: jobs, Now: time.Now(), Out: &out, Grace: &sessionlist.GraceWarning{Out: &out},
-	})
-	if err != nil {
-		t.Fatalf("the pass failed: %v\n%s", err, &out)
-	}
-	if flips != 0 || res.Reaped != 0 {
-		t.Errorf("the pass began %d removals and removed %d instances, want none: %+v", flips, res.Reaped, res.Outcomes)
-	}
-	if _, err := os.Stat(w.Stopped.Dir); err != nil {
-		t.Errorf("the instance is gone: %v", err)
-	}
-	if !strings.Contains(out.String(), owes) {
-		t.Errorf("the pass doesn't say why it kept the instance:\n%s", &out)
+			var out bytes.Buffer
+			res, err := removalpass.Run(context.Background(), w.Root, removalpass.PassActAll, removalpass.PassScope{
+				JobsDir: jobs, Now: time.Now(), Out: &out, Grace: &sessionlist.GraceWarning{Out: &out},
+			})
+			if err != nil {
+				t.Fatalf("the pass failed: %v\n%s", err, &out)
+			}
+			if flips != 0 || res.Reaped != 0 {
+				t.Errorf("the pass began %d removals and removed %d instances, want none: %+v", flips, res.Reaped, res.Outcomes)
+			}
+			if _, err := os.Stat(w.Stopped.Dir); err != nil {
+				t.Errorf("the instance is gone: %v", err)
+			}
+			if !strings.Contains(out.String(), k.want) {
+				t.Errorf("the pass doesn't say why it kept the instance:\n%s", &out)
+			}
+		})
 	}
 }
 

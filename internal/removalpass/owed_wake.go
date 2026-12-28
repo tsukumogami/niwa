@@ -22,6 +22,7 @@ import (
 const (
 	wakeTurnUnknown   = "niwa stopped it, and whether it has had a turn since can't be told"
 	wakeActUnknown    = "niwa began to act on it, and whether it has had a turn since can't be told"
+	wakeActCutOff     = "niwa began to act on it, and whether the turn it has had since ran to its end can't be told"
 	wakeStateUnread   = "the watcher's state file can't be read, so whether niwa owes it a wake can't be told: "
 	wakeTwoMarkers    = "two of the watcher's markers name it, so whether niwa owes it a wake can't be told"
 	wakeMarkersUnread = "whether niwa owes it a wake can't be told: "
@@ -30,6 +31,10 @@ const (
 // readMarkersFunc reads the watcher's markers. A variable so a test can have one
 // move between two readings.
 var readMarkersFunc = observe.ReadMarkers
+
+// readTurnEndFunc reads how a transcript's last turn ended. A variable so a test
+// can have it fail on a transcript whose turns can be read.
+var readTurnEndFunc = sources.ReadTurnEnd
 
 // owedWakes is the sessions of the instance at instancePath that the session
 // watcher stopped and that had no turn since, by the id niwa's records name
@@ -151,9 +156,14 @@ func (r wakeReading) session(m observe.Marker) (wake removal.OwedWake, gone bool
 			unknown = wakeTurnUnknown
 		}
 	}
-	if !st.InFlight.IsZero() && unknown == "" &&
-		observe.InFlightStanding(sources.ReadTurnAfter(path, "", st.InFlight)) != observe.WakeOver {
-		unknown = wakeActUnknown
+	if !st.InFlight.IsZero() && unknown == "" {
+		// The turn since may be the act's own wake, cut off by a second stop
+		// whose outcome nobody recorded, so it has to have ended by itself.
+		if observe.InFlightStanding(sources.ReadTurnAfter(path, "", st.InFlight)) != observe.WakeOver {
+			unknown = wakeActUnknown
+		} else if end, err := readTurnEndFunc(path, m.Instance); err != nil || end != sources.TurnEndClean {
+			unknown = wakeActCutOff
+		}
 	}
 	if unknown != "" {
 		return removal.OwedWake{State: removal.OwedWakeCantTell, Reason: unknown}, false
