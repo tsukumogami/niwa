@@ -5,9 +5,12 @@ import (
 	"os"
 	"os/user"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/tsukumogami/niwa/internal/privategroup"
 )
 
 // hostHasUserPrivateGroup reports whether the test user's primary group is a
@@ -88,5 +91,36 @@ func TestCheckScheduleEnv_KeepsHostUserPrivateGroupDir(t *testing.T) {
 	}
 	if len(got.Dropped) != 0 {
 		t.Errorf("dropped %v, want nothing dropped", got.Dropped)
+	}
+}
+
+// TestCheckPathValue_AgreesWithPrivateGroupRule: for each group the test user
+// is in, a 0775 directory the user owns passes exactly when privategroup.Check,
+// the rule niwa's removal commands use, calls that group private. A group such
+// as Ubuntu's adm or docker is a system group and not the user's primary one,
+// so it never is, even when the user is its only member.
+func TestCheckPathValue_AgreesWithPrivateGroupRule(t *testing.T) {
+	groups, err := os.Getgroups()
+	if err != nil {
+		t.Fatal(err)
+	}
+	groups = append(groups, os.Getgid())
+	slices.Sort(groups)
+	uid := os.Getuid()
+	for _, gid := range slices.Compact(groups) {
+		t.Run(strconv.Itoa(gid), func(t *testing.T) {
+			dir := privateDir(t)
+			if err := os.Chown(dir, -1, gid); err != nil {
+				t.Skipf("can't give a directory to group %d: %v", gid, err)
+			}
+			if err := os.Chmod(dir, 0o775); err != nil {
+				t.Fatal(err)
+			}
+			private, unknown := privategroup.Check(uint32(uid), uint32(gid))
+			got := CheckPathValue("X", dir, t.TempDir(), uid)
+			if (got == nil) != private {
+				t.Errorf("CheckPathValue = %v, but privategroup.Check = %v, %v", got, private, unknown)
+			}
+		})
 	}
 }
