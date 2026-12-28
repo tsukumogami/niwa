@@ -2,8 +2,10 @@ package removal
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -487,4 +489,196 @@ func TestScanRepositories_NamesASubmodulePutAway(t *testing.T) {
 		}
 	}
 	t.Errorf("the scan doesn't name %s", rel)
+}
+
+// eachCheckout runs test for a checked-out submodule of the clone and for one of
+// a linked worktree, everything pushed. lib is its folder and rel its repository
+// in the clone's .git folder.
+func eachCheckout(t *testing.T, test func(t *testing.T, f moduleFixture, lib, rel string)) {
+	t.Helper()
+	t.Run("in the clone", func(t *testing.T) {
+		f := newModuleFixture(t)
+		f.addModule(t, "lib")
+		test(t, f, filepath.Join(f.clone, "lib"), "modules/lib")
+	})
+	t.Run("in a worktree", func(t *testing.T) {
+		f := newModuleFixture(t)
+		f.addModule(t, "lib")
+		tree := f.addWorktree(t)
+		gitRun(t, tree, "push", "-q", "origin", "side")
+		test(t, f, filepath.Join(tree, "lib"), "worktrees/side/modules/lib")
+	})
+}
+
+func TestCheckedOutSubmoduleDoesntKeep(t *testing.T) {
+	eachCheckout(t, func(t *testing.T, f moduleFixture, _, _ string) { f.goes(t) })
+}
+
+func TestCheckedOutSubmoduleKeepsItsWork(t *testing.T) {
+	for _, c := range []struct {
+		name, why string
+		put       func(t *testing.T, f moduleFixture, lib string)
+	}{
+		{"an unpushed commit", "branch work (isn't pushed)", func(t *testing.T, _ moduleFixture, lib string) {
+			gitRun(t, lib, "checkout", "-q", "-B", "work")
+			commitWork(t, lib)
+		}},
+		{"an uncommitted change", "modified tracked files: lib.txt", func(t *testing.T, _ moduleFixture, lib string) {
+			writeFile(t, filepath.Join(lib, "lib.txt"), "changed\n")
+		}},
+		{"an untracked file", "untracked files: new.txt", func(t *testing.T, _ moduleFixture, lib string) {
+			writeFile(t, filepath.Join(lib, "new.txt"), "new\n")
+		}},
+		{"a stash", "stash@{0}", func(t *testing.T, _ moduleFixture, lib string) {
+			writeFile(t, filepath.Join(lib, "lib.txt"), "stashed\n")
+			gitRun(t, lib, "stash", "-q")
+		}},
+		{"an unpushed commit in a worktree of its own", "branch own (isn't pushed)", func(t *testing.T, f moduleFixture, lib string) {
+			own := filepath.Join(f.instance, "tools", "own")
+			gitRun(t, lib, "worktree", "add", "-q", "-b", "own", own)
+			commitWork(t, own)
+		}},
+		{"a worktree of its own outside the instance", "worktree outside the instance", func(t *testing.T, f moduleFixture, lib string) {
+			gitRun(t, lib, "worktree", "add", "-q", "-b", "own", filepath.Join(filepath.Dir(f.root), "own"))
+		}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			eachCheckout(t, func(t *testing.T, f moduleFixture, lib, _ string) {
+				c.put(t, f, lib)
+				v := Evaluate(context.Background(), f.unit(), f.policy(t))
+				if v.Kind == Reap || !strings.Contains(fmt.Sprintf("%+v", v.Checks), c.why) {
+					t.Errorf("verdict %s, checks %+v; want one with %q", v.Kind, v.Checks, c.why)
+				}
+			})
+		})
+	}
+}
+
+// A worktree made from a submodule keeps the instance with nothing to lose too:
+// it shares the submodule's configuration, and the work tree named there isn't
+// its own.
+func TestCheckedOutSubmodulesOwnWorktreeKeeps(t *testing.T) {
+	eachCheckout(t, func(t *testing.T, f moduleFixture, lib, _ string) {
+		gitRun(t, lib, "worktree", "add", "-q", "--detach", filepath.Join(f.instance, "tools", "own"))
+		v := Evaluate(context.Background(), f.unit(), f.policy(t))
+		if v.Kind == Reap || !strings.Contains(fmt.Sprintf("%+v", v.Checks), "tools/own: configured work tree is not the one the walk found") {
+			t.Errorf("verdict %s, checks %+v; want one for tools/own", v.Kind, v.Checks)
+		}
+	})
+}
+
+// A submodule's repository that names another folder as its work tree is kept,
+// whether files are checked out from it or not.
+func TestSubmoduleWithAnotherWorkTreeKeeps(t *testing.T) {
+	const checkedOut = "configured work tree is not the one the walk found"
+	for _, c := range []struct {
+		name, why string
+		other     func(f moduleFixture) string
+	}{
+		{"in the instance", checkedOut, func(f moduleFixture) string { return filepath.Join(f.instance, "tools", "other") }},
+		{"outside the instance", "work tree outside the instance", func(f moduleFixture) string { return filepath.Join(filepath.Dir(f.root), "other") }},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			eachCheckout(t, func(t *testing.T, f moduleFixture, _, rel string) {
+				other := c.other(f)
+				if err := os.MkdirAll(other, 0o755); err != nil {
+					t.Fatal(err)
+				}
+				gitRun(t, f.clone, "config", "--file", filepath.Join(f.store(rel), "config"), "core.worktree", other)
+				v := Evaluate(context.Background(), f.unit(), f.policy(t))
+				if v.Kind == Reap || !strings.Contains(fmt.Sprintf("%+v", v.Checks), c.why) {
+					t.Errorf("verdict %s, checks %+v; want one with %q", v.Kind, v.Checks, c.why)
+				}
+			})
+		})
+	}
+}
+
+// A submodule can have submodules of its own, checked out in it.
+func TestNestedCheckedOutSubmodule(t *testing.T) {
+	nest := func(t *testing.T) (moduleFixture, string) {
+		f := newModuleFixture(t)
+		f.addModule(t, "lib")
+		lib := filepath.Join(f.clone, "lib")
+		gitRun(t, lib, "-c", "protocol.file.allow=always", "submodule", "add", "-q", f.libURL, "nested")
+		gitRun(t, lib, "commit", "-q", "-m", "add nested")
+		gitRun(t, lib, "push", "-q", "origin", "HEAD:main")
+		return f, filepath.Join(lib, "nested")
+	}
+	t.Run("everything pushed", func(t *testing.T) {
+		f, _ := nest(t)
+		f.goes(t)
+	})
+	t.Run("an unpushed commit", func(t *testing.T) {
+		f, nested := nest(t)
+		gitRun(t, nested, "checkout", "-q", "-B", "work")
+		commitWork(t, nested)
+		v := Evaluate(context.Background(), f.unit(), f.policy(t))
+		if v.Kind == Reap || !strings.Contains(fmt.Sprintf("%+v", v.Checks), "lib/nested: commits the clone URL does not show: branch work") {
+			t.Errorf("verdict %s, checks %+v; want the nested submodule's branch", v.Kind, v.Checks)
+		}
+	})
+}
+
+// With nothing checked out, a store whose work tree can't be read off its
+// configuration or can't be looked at is kept as one that couldn't be checked.
+func TestSubmoduleWhoseWorkTreeCantBeToldKeeps(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		put  func(t *testing.T, f moduleFixture)
+	}{
+		{"its configuration can't be read", func(t *testing.T, f moduleFixture) {
+			dropAll(t, filepath.Join(f.clone, "deep", "lib"))
+			writeFile(t, filepath.Join(f.store("modules/deep/lib"), "config"), "[core\n\tworktree = ../../../../deep/lib\n")
+		}},
+		{"its folder can't be looked at", func(t *testing.T, f moduleFixture) {
+			closeDir(t, filepath.Join(f.clone, "deep"), 0o600)
+		}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			f := newModuleFixture(t)
+			f.addModule(t, "deep/lib")
+			c.put(t, f)
+			v := Evaluate(context.Background(), f.unit(), f.policy(t))
+			if v.Kind == Reap || !slices.ContainsFunc(v.Checks, func(k Check) bool { return !k.Held() }) {
+				t.Errorf("verdict %s, checks %+v; want one that couldn't be checked", v.Kind, v.Checks)
+			}
+		})
+	}
+}
+
+// Only a submodule's own store may stand for its work tree in git's listing: no
+// other folder in the instance, no link to the store, and no repository that
+// isn't a submodule.
+func TestListedStoreHasToBeTheSubmodulesOwn(t *testing.T) {
+	f := newModuleFixture(t)
+	f.addModule(t, "lib")
+	f.addModule(t, "other")
+	link := filepath.Join(f.instance, "link")
+	if err := os.Symlink(f.store("modules/lib"), link); err != nil {
+		t.Fatal(err)
+	}
+	w := walkUnit(context.Background(), f.unit(), Policy{})
+	i := slices.IndexFunc(w.repos, func(r foundRepo) bool { return r.GitDir == f.store("modules/lib") })
+	if i < 0 {
+		t.Fatalf("the walk didn't find the submodule: %+v", w.repos)
+	}
+	lib := w.repos[i]
+	noModule := lib
+	noModule.InModules = false
+	for _, c := range []struct {
+		name, path string
+		repo       foundRepo
+		keeps      bool
+	}{
+		{"its own store", f.store("modules/lib"), lib, false},
+		{"another submodule's store", f.store("modules/other"), lib, true},
+		{"a link to its store", link, lib, true},
+		{"a folder that isn't there", filepath.Join(f.instance, "gone"), lib, true},
+		{"the git directory of a repository that isn't a submodule", f.store("modules/lib"), noModule, true},
+	} {
+		if keeps := w.reach(c.repo, []worktreeEntry{{Path: c.path, Main: true}}); (len(keeps) != 0) != c.keeps {
+			t.Errorf("%s: keeps %+v, want a keep = %v", c.name, keeps, c.keeps)
+		}
+	}
 }

@@ -50,6 +50,12 @@ type foundRepo struct {
 	wtInfo, gitInfo fs.FileInfo
 }
 
+// isGitDir reports whether path is, on disk, the git directory the walk found.
+func (r foundRepo) isGitDir(path string) bool {
+	info, err := os.Lstat(path)
+	return err == nil && r.gitInfo != nil && os.SameFile(info, r.gitInfo)
+}
+
 // dirs is where the repository's git calls run.
 func (r foundRepo) dirs() repoDirs {
 	return repoDirs{GitDir: r.GitDir, WorkTree: r.WorkTree, NoTree: r.submodule && r.WorkTree == ""}
@@ -825,9 +831,11 @@ func (w *walker) adminCommonInside(a *adminDir) bool {
 // entry git lists must be one the walk reached in the instance or the job
 // directory. The main entry is reached only at the work tree the walk
 // found for that git directory, or, for a bare repository or a store with
-// no work tree, with none; any other entry only where the walk found a
-// .git file naming its admin directory under this common directory, or as
-// a prunable admin directory the walk judged.
+// no work tree, with none. For a checked-out submodule git lists the store
+// itself as the main entry, so that is reached too; the work tree the store
+// names is checkWorkTreeConfig's to check. Any other entry is reached only
+// where the walk found a .git file naming its admin directory under this
+// common directory, or as a prunable admin directory the walk judged.
 func (f *found) reach(r foundRepo, entries []worktreeEntry) []Check {
 	var keeps []Check
 	add := func(path, evidence string) {
@@ -842,6 +850,7 @@ func (f *found) reach(r foundRepo, entries []worktreeEntry) []Check {
 					add(r.Rel, r.Rel+": the repository is bare but the walk found a work tree")
 				}
 			case r.WorkTree != "" && f.samePath(e.Path, r.WorkTree):
+			case r.WorkTree != "" && r.InModules && r.isGitDir(e.Path):
 			case !f.inside(e.Path):
 				add(r.Rel, r.Rel+": work tree outside the instance: "+e.Path)
 			case r.WorkTree != "":

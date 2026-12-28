@@ -666,7 +666,8 @@ The removal rule also judges submodules that aren't checked out: after `git
 submodule deinit`, in a linked worktree whose folder is gone, or in the
 repository of another submodule. In one with nothing checked out it looks for
 unpushed commits, stashes and staged changes, and one with none of these doesn't
-keep the instance.
+keep the instance. A linked worktree made from a submodule keeps it, also with
+everything pushed: remove that worktree with `git worktree remove` first.
 
 What is left of a submodule's repository, such as a folder with only a `config`
 after a failed `git submodule update`, keeps the instance. The kept line names
@@ -2522,9 +2523,8 @@ Bash gets past it.
   session's job directory, which only destroy deletes, doesn't refuse it. And
   a repository whose only change is the commit it records for a submodule that
   isn't checked out no longer refuses: the check doesn't read that pointer, for
-  destroy either. A checked-out submodule is judged as a repository of its own,
-  and one whose git directory is under the parent's `.git/modules`, as git sets
-  it up, keeps the instance even when it is clean and pushed.
+  destroy either. A checked-out submodule is judged as a repository of its own, and
+  one that is clean and pushed doesn't keep the instance.
   A file that only your global excludes ignore counts as untracked work. A
   `.DS_Store` matched by `~/.config/git/ignore` or by a global
   `core.excludesFile` is the usual case: the check's git doesn't read global

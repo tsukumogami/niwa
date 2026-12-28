@@ -372,9 +372,12 @@ func scanRepo(instanceDir, primary string, cfg scanConfig) RepoScan {
 			Detail: fmt.Sprintf("worktree enumeration failed: %v", listErr),
 		})
 	}
-	for _, wt := range wts {
+	for i, wt := range wts {
+		// For a submodule git's first entry is the repository's own git
+		// directory, not its working tree.
+		own := i == 0 && isGitDirOf(cfg, primary, wt.path)
 		wt.path = resolveForCompare(wt.path)
-		if wt.path == primary {
+		if wt.path == primary || own {
 			if wt.branch != "" {
 				branchPath[wt.branch] = ""
 			}
@@ -717,6 +720,24 @@ func scanDetachedOrphan(treeDir, repo, name string, remotes []*remoteInfo, cfg s
 	}
 	l := withCommits(cfg, treeDir, head, remotes, Loss{Kind: LossDetachedOrphan, Detail: v.reason})
 	return &l, nil, nil
+}
+
+// isGitDirOf reports whether path is, on disk, the git directory of the working
+// tree at tree. It asks git only when path isn't the tree itself.
+func isGitDirOf(cfg scanConfig, tree, path string) bool {
+	if resolveForCompare(path) == tree {
+		return false
+	}
+	out, err := gitOutput(cfg, tree, "rev-parse", "--absolute-git-dir")
+	if err != nil {
+		return false
+	}
+	gitDir, err := os.Lstat(strings.TrimSuffix(out, "\n"))
+	if err != nil {
+		return false
+	}
+	listed, err := os.Lstat(path)
+	return err == nil && os.SameFile(listed, gitDir)
 }
 
 // listWorktrees parses `git worktree list --porcelain` and returns every
