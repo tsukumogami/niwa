@@ -1451,12 +1451,13 @@ func pruneStagedRecord(ctx context.Context, out io.Writer, root, h string, rec w
 		}
 		defer release()
 	}
-	if keptByProgram(out, root, h, rec, jobsDir) {
+	live := stagedInstanceLiveFunc(jobsDir, rec.InstancePath)
+	if keptByProgram(out, root, h, rec, jobsDir, live) {
 		noteHeldHead(ctx, out, root, h, rec, client, requested, jobsDir)
 		return
 	}
 
-	if !stagedInstanceLiveFunc(jobsDir, rec.InstancePath) {
+	if !live {
 		if keptUnreadSession(out, h, rec) {
 			return
 		}
@@ -1582,7 +1583,8 @@ func pruneStagedDocument(ctx context.Context, out io.Writer, root, h string, rec
 		}
 		defer release()
 	}
-	if keptByProgram(out, root, h, rec, jobsDir) {
+	live := stagedInstanceLiveFunc(jobsDir, rec.InstancePath)
+	if keptByProgram(out, root, h, rec, jobsDir, live) {
 		return
 	}
 	_, store, storeOK := documentStoreFor(root, h, rec)
@@ -1591,7 +1593,7 @@ func pruneStagedDocument(ctx context.Context, out io.Writer, root, h string, rec
 		pruneDecidedDocument(out, root, h, rec, store, storeOK, rec.Decided.Outcome, onReap, gate)
 		return
 	}
-	if stagedInstanceLiveFunc(jobsDir, rec.InstancePath) {
+	if live {
 		// A store staged before the config seed is kept like any live one,
 		// since its session is still listed, but the line says it can't go
 		// on and what clears it.
@@ -1698,10 +1700,11 @@ func pruneDecidedDocument(out io.Writer, root, h string, rec watch.StagedRecord,
 
 // stagedOpenHold is why rec's session or instance is in use by a program niwa
 // didn't start, or an empty reason (removalpass.OpenHold), from a new read of
-// Claude Code's records beside jobsDir.
-func stagedOpenHold(root string, rec watch.StagedRecord, jobsDir string) removalpass.KeepWhy {
+// Claude Code's records beside jobsDir. registeredOnly asks for the holds a
+// program registered with niwa and reads no process.
+func stagedOpenHold(root string, rec watch.StagedRecord, jobsDir string, registeredOnly bool) removalpass.KeepWhy {
 	return removalpass.OpenHold(removalpass.OpenQuestion{
-		Root: root, Instance: rec.InstancePath, JobsDir: jobsDir, Now: time.Now(),
+		Root: root, Instance: rec.InstancePath, JobsDir: jobsDir, Now: time.Now(), RegisteredOnly: registeredOnly,
 		Sessions: []removalpass.OpenSession{{ID: rec.SessionID, ShortID: rec.ShortID}},
 	})
 }
@@ -1710,9 +1713,11 @@ func stagedOpenHold(root string, rec watch.StagedRecord, jobsDir string) removal
 // or that can't be told, after a line that says so (stagedOpenHold). The
 // background worker of a review itself doesn't count. The pass keeps such a
 // record and its instance, and writes at most a review's newest commit
-// (noteHeldHead). The caller has the instance's lock.
-func keptByProgram(out io.Writer, root, h string, rec watch.StagedRecord, jobsDir string) bool {
-	why := stagedOpenHold(root, rec, jobsDir)
+// (noteHeldHead). While the review's session is live the pass removes nothing,
+// so only a registered hold keeps it from bringing the record up to date. The
+// caller has the instance's lock.
+func keptByProgram(out io.Writer, root, h string, rec watch.StagedRecord, jobsDir string, live bool) bool {
+	why := stagedOpenHold(root, rec, jobsDir, live)
 	if why.Reason == "" {
 		return false
 	}
@@ -1929,7 +1934,7 @@ func discardStagedRecord(out io.Writer, root, handle string, rec watch.StagedRec
 	} else if rec.InstancePath != "" && !gate.Ask(rec.InstancePath, recordSessionIDs(rec)) {
 		return false
 	}
-	if keptByProgram(out, root, handle, rec, defaultJobsDir()) {
+	if keptByProgram(out, root, handle, rec, defaultJobsDir(), false) {
 		return false
 	}
 	if rec.KotoSession != "" && !rec.IsDocument() {

@@ -167,6 +167,38 @@ func TestOpenElsewhere_KeepsAReview(t *testing.T) {
 	}
 }
 
+// A pass removes nothing of a review whose session is live, so it brings the
+// record up to date whoever has the session open, and also when the record gives
+// no session id.
+func TestOpenElsewhere_ALiveReviewIsKeptUpToDate(t *testing.T) {
+	for state := range openStates {
+		for _, noID := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/no session id %v", state, noID), func(t *testing.T) {
+				p := newOpenReviews(t)
+				rec := p.held
+				writeJobStateFile(t, p.jobsDir, rec.ShortID, rec.SessionID, rec.InstancePath, map[string]any{"state": "running"})
+				openedBy(t, state, p.jobsDir, rec.SessionID)
+				if noID {
+					rec.SessionID = ""
+				}
+				if err := watch.SaveStagedRecord(p.root, rec); err != nil {
+					t.Fatal(err)
+				}
+				var out bytes.Buffer
+				pruneStagedRecord(t.Context(), &out, p.root, rec.Handle, rec, nil, map[string]bool{}, nil, p.jobsDir,
+					removalpass.NewOnReapStep(p.root, &out), removalpass.NewRemovalGate(p.root, removeStepWatchDiscard, &out), nil)
+				got, err := watch.LoadStagedRecord(p.root, rec.Handle)
+				if err != nil || !exists(rec.InstancePath) {
+					t.Fatalf("the review went: %v\n%s", err, &out)
+				}
+				if got.State != watch.StateStale || !strings.Contains(out.String(), "still live") {
+					t.Errorf("the record's state is %q, want %q\n%s", got.State, watch.StateStale, &out)
+				}
+			})
+		}
+	}
+}
+
 // A pass reads who has the session open once before anything, once after the
 // pre-removal command and twice in the removal rule. A program that opens it
 // before the second read or before the last one still keeps the whole review.

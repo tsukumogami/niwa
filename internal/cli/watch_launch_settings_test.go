@@ -113,8 +113,8 @@ func TestLaunchSettingsOfAnInstanceThatStays(t *testing.T) {
 			}
 			failDestroy(t)
 			prunePass(t, root)
-			if _, err := watch.LoadStagedRecord(root, rec.Handle); err == nil {
-				t.Error("the pass didn't discard the review, so this shows nothing")
+			if _, err := watch.LoadStagedRecord(root, rec.Handle); err != nil {
+				t.Errorf("the pass discarded a review it can't tell about: %v", err)
 			}
 			return rec.InstancePath
 		},

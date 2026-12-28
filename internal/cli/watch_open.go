@@ -422,7 +422,7 @@ func openStagedReview(ctx context.Context, out io.Writer, root, handle string, c
 	if !stagedInstanceLiveFunc(defaultJobsDir(), rec.InstancePath) {
 		// The hold is asked before the first thing that changes anything, and
 		// before the next pass is said to remove the review, which it won't.
-		if why := stagedOpenHold(root, rec, defaultJobsDir()); why.Reason != "" {
+		if why := stagedOpenHold(root, rec, defaultJobsDir(), false); why.Reason != "" {
 			session, kept := "the review session for "+pr, "review"
 			if rec.IsDocument() {
 				session, kept = fmt.Sprintf("the session for %s/%s:%s", rec.Owner, rec.Repo, rec.Path), "document"

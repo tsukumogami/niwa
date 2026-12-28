@@ -12,7 +12,8 @@ state="${FAKE_CLAUDE_STATE:?FAKE_CLAUDE_STATE is not set}"
 log="${FAKE_CLAUDE_LOG:?FAKE_CLAUDE_LOG is not set}"
 sessions="$state/sessions"
 jobs="$HOME/.claude/jobs"
-mkdir -p "$sessions" "$jobs"
+# Claude Code keeps its process records in a sessions folder beside its jobs.
+mkdir -p "$sessions" "$jobs" "$HOME/.claude/sessions"
 
 # Every invocation is logged first: a record marker, then each argument, each
 # terminated by a NUL byte.
