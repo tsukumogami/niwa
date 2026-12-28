@@ -43,7 +43,7 @@ type foundRepo struct {
 	// directory; ViaFile is one a .git file names.
 	Structural, InModules, ViaFile bool
 	// submodule is a store scanModules found, which can be read with no work
-	// tree. InModules alone doesn't say so.
+	// tree. InModules alone doesn't say so: the login check's walk sets it too.
 	submodule bool
 	// wtInfo and gitInfo are what the walk saw at the work tree and the git
 	// directory, so the check can tell the directory git is about to run

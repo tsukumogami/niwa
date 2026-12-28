@@ -62,9 +62,9 @@ func DropCaseTwins(workTree string, tracked, untracked []string) []string {
 }
 
 // dropCaseTwinEntries is DropCaseTwins over status entries: only untracked
-// entries are candidates, and an index that wasn't read drops nothing.
-func dropCaseTwinEntries(workTree string, entries []statusEntry, index []indexEntry, indexErr error) []statusEntry {
-	if indexErr != nil || len(index) == 0 {
+// entries are candidates.
+func dropCaseTwinEntries(workTree string, entries []statusEntry, index []indexEntry) []statusEntry {
+	if len(index) == 0 {
 		return entries
 	}
 	var untracked []string
@@ -97,9 +97,10 @@ func dropCaseTwinEntries(workTree string, entries []statusEntry, index []indexEn
 // settleEntries is what git's status printed, less the tracked files whose case
 // differs only on disk, with an untracked entry for what the status leaves out
 // where a submodule has no repository (workspace.UnseenInSubmodules). Every status
-// this package reads goes through it, so that two reads of the same tree compare.
+// this package judges or compares goes through it, so that two reads of the same
+// tree compare.
 func settleEntries(workTree string, entries []statusEntry, index []indexEntry) ([]statusEntry, error) {
-	entries = dropCaseTwinEntries(workTree, entries, index, nil)
+	entries = dropCaseTwinEntries(workTree, entries, index)
 	var submodules []string
 	for _, ie := range index {
 		if ie.Submodule {
