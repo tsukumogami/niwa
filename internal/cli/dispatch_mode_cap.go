@@ -54,8 +54,11 @@ type dispatcherMode struct {
 // describe names the dispatcher and its mode for a message.
 func (d dispatcherMode) describe() string {
 	who := "the calling session"
-	if d.dispatchID != "" {
+	switch {
+	case d.dispatchID != "":
 		who = "dispatch " + d.dispatchID
+	case d.madeInstance:
+		who = "the dispatch that made the instance"
 	}
 	if d.running.tellsMore(d.mode) {
 		return d.describeRunning(who)
