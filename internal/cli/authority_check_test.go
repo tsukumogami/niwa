@@ -233,7 +233,8 @@ func TestCheckRecordUnusable(t *testing.T) {
     "instance": "ws-1"
   },
 `
-	// Asked no --point, the answer is today's with only the session added.
+	// Asked no --point, the answer has the session and whether niwa knows the
+	// untold changes, and no points.
 	const noPoints = head + `  "grant": [],
   "untold_changes_state": "unknown"
 }
@@ -372,7 +373,7 @@ func TestCheckPlainText(t *testing.T) {
 	if r.stdout != want {
 		t.Errorf("stdout =\n%s\nwant\n%s", r.stdout, want)
 	}
-	// Asked no --point, the plain answer is today's bytes in every state:
+	// Asked no --point, the plain answer has no point line in any state, and
 	// the session member is JSON only.
 	r = runAuthorityCmd(t, inst, "check", "--session", showSessionA, "-C", inst).mustSucceed(t)
 	if r.stdout != boundHead {

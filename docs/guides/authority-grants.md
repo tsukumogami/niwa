@@ -2230,7 +2230,8 @@ since-when members and a point's `operations` and `refused`.
 since-when members, `gate_table`, a point's `operations` and `refused`, and
 `roles`, `machine` and `root_session` (see [Roles, the machine and the root
 session](#roles-the-machine-and-the-root-session)) came after the first v1
-answers, each left out where it has nothing to say.
+answers, each left out where it has nothing to say. So did `untold_changes`
+and `untold_changes_state`; the state is in every answer (see below).
 A reader ignores a member it doesn't know, and reads a missing `since` as
 unknown and a missing `refused` as false.
 
@@ -2359,9 +2360,9 @@ Any source but `observed` is followed by "not observed", as in `(handed, not
 observed)`, and an id with no source prints `(no source, not observed)`.
 
 Asked no `--point`, a non-bound answer is the same as before points were
-answered outside `bound`: the plain text is unchanged in every state, and the
-JSON differs only by the `session` member, apart from the roles, machine and
-root session facts below.
+answered outside `bound`, apart from the untold changes above and the roles,
+machine and root session facts below: the plain text is unchanged in every
+state, and the JSON differs only by the `session` member.
 
 It exits 0 for every state. It exits 1 with nothing on stdout for a `-C`
 that is empty, relative, missing or in no instance, a session id that isn't
