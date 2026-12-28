@@ -130,11 +130,11 @@ warning on standard error, with the same text `niwa apply` uses:
 niwa: warning: host-local env layer not applied: parsing global config: /home/you/.config/niwa/config.toml, line 2: not valid TOML; on that line or above it, look for a missing quote, a missing "=" or a name used twice
 ```
 
-The warning never quotes a value from the host-local tables. What a session in
-that worktree lacks is `[claude.env]`: it can have a key this machine clears or
-changes, with the value it has everywhere else. The worktree's env files are
-copied from the clone, so they have `[env]` if the clone's last apply could load
-the file.
+The warning never quotes a value from the host-local tables. A session in that
+worktree can have a key this machine clears or changes, with the value it has
+everywhere else. The worktree's env files are copied from the clone, so they
+still follow the machine's `[env]` table if the clone's last apply could load the
+file.
 
 An apply that can't load the file leaves out your personal config too, while a
 worktree still reads it. When that config sets `env_output`, a worktree set up
@@ -142,8 +142,9 @@ after such an apply can stop on `no materialized env output`, as in the section
 above.
 
 Correct the file, then run `niwa apply`, which repairs the clone and its
-worktrees. If no apply ran while the file was broken,
-`niwa worktree apply <id>` is enough for that worktree. A file that loads but
+worktrees. If neither `niwa create` nor `niwa apply` ran while the file was
+broken, `niwa worktree apply <id>` is enough for that worktree. A file that loads
+but
 sets and clears the same key, or gives a `vault://` reference as a value, stops
 the set-up, as it stops an apply. `--skip-global` is about your personal config
 only: the machine config's tables apply either way.
