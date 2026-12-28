@@ -2703,12 +2703,16 @@ in the [step record](#the-step-record) together. A write that fails or takes
 longer changes nothing about the verdict. A payload that names no mode isn't
 counted, and neither is one that carries `agent_id`, as a subagent's does. The mode
 is recorded in `.niwa-launch/running-mode/` under the workspace root. The file for
-the id the session was dispatched under goes when the instance is removed. One
-that no launch record names, as for a session resumed under a new id, is removed
-by `niwa reap` 30 days after its last change, unless a program holds the session.
-None is removed that way while niwa can't read one of the launch records, while
-one names no valid session, or while a file beside them has a name that is no
-dispatch's. Folders there, and files whose names end in `.tmp`, don't count.
+the id niwa has on record for the session goes when the instance is removed. One
+that no launch record names is removed by `niwa reap` 30 days after its last
+change, unless a program holds the session. That is the file for the new id when
+Claude Code alone resumed the session under one, and for the old id when `niwa
+resume` moved the session to a new one. None is removed that way while niwa can't
+read one of the launch records, while one names no valid session, or while a file
+beside them has a name that is no dispatch's. Folders there, and files whose names
+end in `.tmp`, don't count. Nor is any removed while niwa can't list the records of
+the programs that hold sessions, or can't read one of those records whose file name
+is no session id.
 
 ### The path a refusal shows
 

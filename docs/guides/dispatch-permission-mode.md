@@ -171,8 +171,9 @@ says so. A worker that isn't narrowed gets a line of its own:
 niwa dispatch: niwa can't tell which permission mode dispatch 3c803591-4c01-486f-a927-f96ec399d6a7 runs in now (its gate hook has recorded none), so dispatch went by the one it was launched with, acceptEdits
 ```
 
-When niwa can't name the calling session's dispatch and has seen no mode for the
-session, the line is about the calling session, and dispatch went by `default`:
+When niwa can't name the calling session's dispatch, has seen no mode for the
+session and prints no such line for another dispatcher, the line is about the
+calling session, and dispatch went by `default`:
 
 ```
 niwa dispatch: niwa can't tell which permission mode the calling session runs in now (this workspace has no record of its mode), so dispatch went by default, since its dispatcher has no permission mode on record (no Claude Code session record names the calling session)

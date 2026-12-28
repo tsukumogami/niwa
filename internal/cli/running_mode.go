@@ -230,9 +230,10 @@ func (c *modeCap) readRunning(records *dispatchRecords, caller callerSession) {
 	}
 	// The calling session has no mode of its own on record. It may be a
 	// dispatcher's session under the new id, so a mode seen under the old one
-	// isn't called current. A record that can't be read is the reason to give,
-	// also where nothing was seen under the old id. When a dispatcher's line
-	// gives a reason already, own isn't kept: dispatch would say the same twice.
+	// isn't called current. A record that can't be read is the reason to give
+	// also where the gate hook has recorded nothing under the old id. Any other
+	// reason a dispatcher has already stays. When a dispatcher's line gives a
+	// reason, own isn't kept: dispatch would say the same twice.
 	said := false
 	for i := range c.dispatchers {
 		r := &c.dispatchers[i].running
@@ -284,8 +285,8 @@ func (c *modeCap) launchedInBypass() bool {
 	return true
 }
 
-// modeSessionID is the calling session's id, or "" for one whose agent names
-// its session in no variable. No such agent has permission modes.
+// modeSessionID is the calling session's id, or "" for one whose agent's launch
+// spec declares no session variable. No such agent has permission modes.
 func modeSessionID(caller callerSession) string {
 	if caller.varName == "" {
 		return ""
