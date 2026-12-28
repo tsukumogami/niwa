@@ -36,8 +36,11 @@
 #                           many seconds; it counts as failed. One that
 #                           ignores the signal is killed 10 seconds later. The
 #                           call then takes at most its pauses plus this limit
-#                           and 10 seconds for each attempt. Needs GNU timeout,
-#                           which the Linux runners have.
+#                           and 10 seconds for each attempt. (Not so, with
+#                           --short-on, for a command that leaves a child
+#                           behind which ignores the signal and holds the
+#                           output open; tsuku is a single process.) Needs GNU
+#                           timeout, which the Linux runners have.
 #   --short-on <regex>      a failed attempt whose output has a line matching
 #                           this extended regular expression can't be helped by
 #                           waiting (a wrong checksum, say), so no retry
