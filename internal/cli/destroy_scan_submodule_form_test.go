@@ -7,6 +7,36 @@ import (
 	"testing"
 )
 
+// The scan can't tell which files are a submodule's when its repository names another
+// folder, or when two folders name its repository. It has a finding, clean or not.
+func TestDestroyScanSubmodule_FormsWithAFindingEvenWhenClean(t *testing.T) {
+	for _, c := range []struct {
+		name  string
+		shape func(t *testing.T, s scanSubmodules, other string)
+	}{
+		{"core.worktree names another folder", func(t *testing.T, s scanSubmodules, other string) {
+			passGit(t, s.root, "config", "--file", filepath.Join(s.clone, ".git", "modules", "sub", "config"), "core.worktree", other)
+		}},
+		{"two folders name its repository", func(t *testing.T, s scanSubmodules, other string) {
+			writeTestFile(t, filepath.Join(other, ".git"), "gitdir: "+filepath.Join(s.clone, ".git", "modules", "sub")+"\n")
+		}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			s := newScanSubmodules(t)
+			other := filepath.Join(s.root, "alpha", "other")
+			if err := os.MkdirAll(other, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			c.shape(t, s, other)
+			if got, err := s.tryScan(t); err == nil && len(got) == 0 {
+				t.Error("no finding; want one")
+			} else {
+				t.Logf("findings %q, error %v", got, err)
+			}
+		})
+	}
+}
+
 // The forms a submodule's repository can have in which a clean, pushed one has no
 // finding. Each has to have one for work.
 func TestDestroyScanSubmodule_FormsWithNoFindingWhenClean(t *testing.T) {
@@ -57,6 +87,21 @@ func TestDestroyScanSubmodule_FormsWithNoFindingWhenClean(t *testing.T) {
 				t.Fatal(err)
 			}
 			config(t, s, gitDir, "--unset", "core.worktree")
+			return s.nested
+		}},
+		{"its own .git folder, moved by absorbgitdirs", func(t *testing.T, s scanSubmodules) string {
+			gitDir, stored := filepath.Join(s.nested, ".git"), filepath.Join(store(s), "modules", "nested")
+			if err := os.Remove(gitDir); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Rename(stored, gitDir); err != nil {
+				t.Fatal(err)
+			}
+			config(t, s, gitDir, "--unset", "core.worktree")
+			passGit(t, s.sub, "submodule", "absorbgitdirs", "nested")
+			if _, err := os.Stat(stored); err != nil {
+				t.Fatal(err)
+			}
 			return s.nested
 		}},
 	} {
