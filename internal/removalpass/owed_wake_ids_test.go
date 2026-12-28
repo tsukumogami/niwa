@@ -755,6 +755,11 @@ func TestOwedWakes_WithoutAMarker(t *testing.T) {
 			c.turnIn(t, c.w.Running.Dir)
 			writeFile(t, claudePath(c, "jobs", "88888888", "state.json"), "{")
 		}},
+		// A folder that isn't there holds no entry that could name this instance.
+		"no jobs folder, its transcript in another instance": {set: func(t *testing.T, c *cut) {
+			c.movedOn(t)
+			remove(t, claudePath(c, "jobs"))
+		}},
 		"a line of its transcript doesn't parse": {set: func(t *testing.T, c *cut) {
 			c.movedOn(t)
 			c.brokenLine(t)
