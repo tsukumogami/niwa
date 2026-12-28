@@ -190,6 +190,11 @@ func OwedWakeItems(root, instancePath string) []PreflightItem {
 	if err != nil {
 		return []PreflightItem{{Check: removal.CheckHold, Reason: "the session store can't be read, so whether niwa owes one of its sessions a wake can't be told: " + err.Error(), Answer: clidoc.AnswerCouldNotCheck}}
 	}
+	return owedWakeItems(mappings, instancePath)
+}
+
+// owedWakeItems is OwedWakeItems over the store's mappings, already read.
+func owedWakeItems(mappings []workspace.SessionMapping, instancePath string) []PreflightItem {
 	var items []PreflightItem
 	facts := withOwedWakes(nil, owedWakes(enginebase.HomeDir(), mappings, filepath.Clean(instancePath)))
 	for _, k := range removal.SessionKeeps(facts, time.Now()) {

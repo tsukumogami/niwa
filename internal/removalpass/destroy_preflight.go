@@ -58,8 +58,9 @@ type PreflightRun struct {
 	deadline  time.Time
 	Out       io.Writer
 	Grace     *sessionlist.GraceWarning
-	// OwedWakes adds what OwedWakeItems finds. The verdict-only question
-	// leaves it off: the rule it asks too reads the same from the facts.
+	// OwedWakes adds what OwedWakeItems finds, for a run with a List. The
+	// verdict-only question leaves it off: the rule it asks too reads the same
+	// from the facts.
 	OwedWakes bool
 	ctx       context.Context // as RemovalGate's
 }
@@ -78,9 +79,9 @@ func PreflightKept(r PreflightRun) []DestroyKept {
 	var (
 		mappings      []workspace.SessionMapping
 		unreadRecords []error
+		storeErr      error
 	)
 	if r.List != nil {
-		var storeErr error
 		mappings, unreadRecords, storeErr = workspace.ReadSessionStore(workspaceRoot)
 		rows := sync.OnceValues(func() ([]ClaudeSessionRow, error) { return r.List(context.Background()) })
 		for _, d := range instanceDirs {
@@ -127,10 +128,11 @@ func PreflightKept(r PreflightRun) []DestroyKept {
 		}
 	}
 
-	if r.OwedWakes {
+	// A session store that can't be read is a reason of its own already.
+	if r.OwedWakes && storeErr == nil {
 		for _, d := range instanceDirs {
 			dir := filepath.Clean(d)
-			items[dir] = append(items[dir], OwedWakeItems(workspaceRoot, dir)...)
+			items[dir] = append(items[dir], owedWakeItems(mappings, dir)...)
 		}
 	}
 

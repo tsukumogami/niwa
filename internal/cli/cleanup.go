@@ -1024,9 +1024,15 @@ func cleanupInstance(ctx context.Context, cc *removalpass.ClaudeCalls, c session
 
 	// A wake niwa owes a session of the instance, or gave up on, is asked about
 	// before the gate, which isn't run once the sessions keep the instance.
-	// Neither --discard-unpushed nor --confirm waives it.
+	// Neither --discard-unpushed nor --confirm waives it. What can't be told adds
+	// nothing to a cleanup that is refused already: what stopped the check may be
+	// what refused it, and running cleanup again asks afresh.
 	checkOwedWakes := func() {
+		refused := b.blocked()
 		for _, it := range removalpass.OwedWakeItems(root, dir) {
+			if refused && it.Answer == clidoc.AnswerCouldNotCheck {
+				continue
+			}
 			b.refuseAnswered(it.Answer, retaskStateUnknown, "instance %s was kept: %s; nothing was removed; %s", c.InstanceName, it.Reason, owedWakeWay([]string{dir}))
 		}
 	}
