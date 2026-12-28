@@ -5,6 +5,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -51,7 +52,7 @@ func WaysOnFromWake(root, dir string, several bool) WakeWay {
 		return way
 	}
 	if cmd, ok := DestroyPasteCommand(base, "--force"); ok && onlyOneNamed(root, base) {
-		way.Remove = cmd
+		way.Remove = cmd + " from the workspace root"
 	}
 	return way
 }
@@ -86,33 +87,35 @@ func wayPast(root, dir string) string {
 	return "`niwa destroy --force` inside the instance's folder removes it anyway, unpushed work too"
 }
 
-// missingFolder is a folder directly under the workspace root that a record of
-// session id names and that is gone, or "". It looks only for a directory whose
+// missingFolder is a folder directly under the workspace root that a record of the
+// session known under ids names and that is gone, or "". It looks only for a directory whose
 // instance state is missing or can't be read: a readable one holds its earlier path. A half-removed
 // instance has none either, but there is nothing left in it to lose.
-func (r wakeReading) missingFolder(id string) string {
+func (r wakeReading) missingFolder(ids []string) string {
 	if !r.noState {
 		return ""
 	}
-	paths := []string{r.others[id]}
+	var paths []string
+	for _, id := range ids {
+		paths = append(paths, r.others[id])
+	}
 	for _, m := range r.markers {
-		if id == m.SessionID || id == m.Recorded() || id == m.PreviousID {
+		if slices.ContainsFunc(ids, func(id string) bool { return markerNames(m, id) }) {
 			paths = append(paths, m.Instance)
 		}
 	}
 	for _, rec := range sessionlist.CheckedLaunchRecords(r.root) {
-		if rec.SessionID == id && rec.InstanceName != "" {
+		if slices.Contains(ids, rec.SessionID) && rec.InstanceName != "" {
 			paths = append(paths, filepath.Join(r.root, rec.InstanceName))
 		}
 	}
 	jobs, _ := r.claude.jobEntries()
 	for _, j := range jobs {
-		if j.names(id) {
+		if slices.ContainsFunc(ids, j.names) {
 			paths = append(paths, j.dirs...)
 		}
 	}
-	transcripts, _ := r.claude.transcripts(id)
-	for _, path := range transcripts {
+	for _, path := range r.transcriptsOf(ids) {
 		dirs, _, _ := transcriptDirs(path)
 		paths = append(paths, dirs...)
 	}

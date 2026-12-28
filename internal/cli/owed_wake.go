@@ -47,6 +47,17 @@ const unpushedToo = ", which deletes unpushed work in it too, so push or copy th
 // person can repair.
 const repairFirst = "repair or make readable what is named above, and then run the same command again"
 
+// repairWholeFirst is repairFirst for a destroy of the whole workspace. A reason
+// can name a removal of its own, so it says that the repair comes before that. When
+// one of the instances is kept, a destroy of that one says more.
+func repairWholeFirst(instances bool) string {
+	way := "before anything is removed, " + repairFirst
+	if instances {
+		way += "; where that can't be done, niwa destroy on one instance named above says what else there is to do"
+	}
+	return way
+}
+
 // repairable reports whether one of items names something a person can repair.
 func repairable(items []removalpass.PreflightItem) bool {
 	return slices.ContainsFunc(items, func(it removalpass.PreflightItem) bool { return it.Repair })
@@ -166,7 +177,7 @@ func owedWakesInWorkspace(workspaceRoot string, instances []string) error {
 	// The whole workspace names no removal while a repair can tell more: what it
 	// would remove may be the one the wake belongs to.
 	if repairable(items) {
-		ways = []string{repairFirst}
+		ways = []string{repairWholeFirst(len(owing) > 0)}
 	}
 	return owedWakeError("nothing was destroyed", items, strings.Join(ways, "; "))
 }
@@ -197,7 +208,7 @@ func owedWakeWayUnheld(workspaceRoot string, owing []removalpass.DestroyKept) st
 		items = append(items, wakesOwed(k)...)
 	}
 	if repairable(items) {
-		ways = append(ways, repairFirst)
+		ways = append(ways, repairWholeFirst(true))
 	} else if len(free) > 0 {
 		ways = append(ways, "for a session niwa owes a wake, one by one, before --workspace: "+owedWakeWay(workspaceRoot, free, items))
 	}

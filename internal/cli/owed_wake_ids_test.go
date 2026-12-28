@@ -60,6 +60,61 @@ var owedUnderAnotherID = map[string]struct {
 	"another instance's launch record can't be read": {func(t *testing.T, dir string) {
 		oweMovedOn(t, dir, "elsewhere")
 	}, ""},
+	// Every record can be read, and the one that puts the session here names it by
+	// an id it had before it was woken, once or twice.
+	"its launch record names the id before":           {func(t *testing.T, dir string) { oweWentOn(t, dir, "", earlierSID) }, owedText},
+	"its launch record names the first of three ids":  {func(t *testing.T, dir string) { oweWentOn(t, dir, "", earlierSID, betweenSID) }, owedText},
+	"its transcript is under the id before":           {func(t *testing.T, dir string) { oweWentOn(t, dir, earlierSID, earlierSID) }, owedText},
+	"its transcript is under the first of three ids":  {func(t *testing.T, dir string) { oweWentOn(t, dir, earlierSID, earlierSID, betweenSID) }, owedText},
+	"its transcript is under the second of three ids": {func(t *testing.T, dir string) { oweWentOn(t, dir, betweenSID, earlierSID, betweenSID) }, owedText},
+	"none of three ids is here": {func(t *testing.T, dir string) {
+		oweWentOn(t, dir, "33333333-0000-4000-8000-000000000003", earlierSID, betweenSID)
+	}, ""},
+}
+
+const (
+	// earlierSID is the id a session had first, and betweenSID the one it had
+	// between that and laterSID when it was woken twice.
+	earlierSID = "88888888-0000-4000-8000-000000000008"
+	betweenSID = "55555555-0000-4000-8000-000000000005"
+)
+
+// oweWentOn has laterSID, whose records are all of another instance, owed a wake,
+// with a job entry from each of ids to the next one. The instance at dir has the
+// transcript of id at, or, when at is empty, the launch record of the first of ids.
+func oweWentOn(t *testing.T, dir, at string, ids ...string) {
+	t.Helper()
+	root := filepath.Dir(dir)
+	there := filepath.Join(root, "elsewhere")
+	claude := claudeconfig.Dir(enginebase.HomeDir(), os.Getenv)
+	oweWake(t, there, laterSID)
+	writeTestFile(t, claudeconfig.TranscriptPath(claude, there, laterSID), `{"type":"assistant","uuid":"call-1","cwd":"`+there+`"}`+"\n")
+	for i, id := range ids {
+		next := laterSID
+		if i+1 < len(ids) {
+			next = ids[i+1]
+		}
+		writeTestFile(t, filepath.Join(claude, "jobs", id[:8], "state.json"), `{"sessionId":"`+id+`","resumeSessionId":"`+next+`","cwd":"`+there+`"}`)
+	}
+	if at != "" {
+		writeTestFile(t, claudeconfig.TranscriptPath(claude, dir, at), `{"type":"assistant","uuid":"call-0","cwd":"`+dir+`"}`+"\n")
+		return
+	}
+	// An instance has one launch record, so one that is there takes the id.
+	rec := workspace.LaunchRecord{DispatchID: "d0000000-0000-4000-8000-000000000008", Agent: "claude", InstanceName: filepath.Base(dir), WrittenAt: time.Now()}
+	records, err := workspace.ListLaunchRecords(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range records {
+		if r.Err == nil && r.Record.InstanceName == rec.InstanceName {
+			rec = r.Record
+		}
+	}
+	rec.SessionID = ids[0]
+	if err := workspace.WriteLaunchRecord(root, rec); err != nil {
+		t.Fatal(err)
+	}
 }
 
 // oweMovedOn has a session that went on in another instance than dir owed a wake,

@@ -1037,11 +1037,16 @@ func cleanupInstance(ctx context.Context, cc *removalpass.ClaudeCalls, c session
 	// what refused it, and running cleanup again asks afresh.
 	checkOwedWakes := func() {
 		refused := b.blocked()
-		for _, it := range removalpass.OwedWakeItems(root, dir) {
-			if refused && it.Answer == clidoc.AnswerCouldNotCheck {
-				continue
+		items := slices.DeleteFunc(removalpass.OwedWakeItems(root, dir), func(it removalpass.PreflightItem) bool {
+			return refused && it.Answer == clidoc.AnswerCouldNotCheck
+		})
+		for i, it := range items {
+			// The ways on are for all of them, so they come once, after the last.
+			way := ""
+			if i == len(items)-1 {
+				way = "; " + owedWakeWay(root, []string{dir}, items)
 			}
-			b.refuseAnswered(it.Answer, retaskStateUnknown, "instance %s was kept: %s; nothing was removed; %s", c.InstanceName, it.Reason, owedWakeWay(root, []string{dir}, []removalpass.PreflightItem{it}))
+			b.refuseAnswered(it.Answer, retaskStateUnknown, "instance %s was kept: %s; nothing was removed%s", c.InstanceName, it.Reason, way)
 		}
 	}
 	if p.onDisk {

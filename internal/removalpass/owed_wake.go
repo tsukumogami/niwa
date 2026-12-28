@@ -216,26 +216,29 @@ func (r wakeReading) read() (wakes map[string]removal.OwedWake, again bool) {
 		}
 		own := observe.Marker{SessionID: id, Instance: r.dir}
 		var why obstacle
-		var later []string
+		ids := r.linked(id)
 		if m, ok := before[id]; ok {
-			here, later = true, []string{m.SessionID, m.PreviousID}
+			here = true
 			own.Instance, own.RecordedID = m.Instance, m.Recorded()
 		} else {
-			here, why = r.place(id, elsewhere || r.others[id] != "")
+			here, why = r.place(id, ids, elsewhere || r.others[id] != "")
 		}
 		var wake removal.OwedWake
 		if here {
 			var gone bool
-			wake, gone = r.session(own, later...)
+			wake, gone = r.session(own, ids...)
 			again = again || gone
-		} else if why != (obstacle{}) && (err != nil || !r.settled(id, st)) {
+		} else if why != (obstacle{}) && (err != nil || !r.settled(id, ids, st)) {
 			wake = removal.OwedWake{State: removal.OwedWakeCantTell, Reason: wakeUnplaced + why.text("session "+id+": "+wakeUnplaced), Repair: why.repair}
-		} else if gone := r.missingFolder(id); gone != "" {
+		} else if gone := r.missingFolder(ids); gone != "" {
 			own.Instance = gone
-			owed, moved := r.session(own)
+			owed, moved := r.session(own, ids...)
 			again = again || moved
-			if owed.State != removal.OwedWakeNone {
-				o := obstacle{step: "this directory has no readable instance state and may be the folder that session worked in, which is gone", path: gone}
+			if owed.Repair {
+				// Repaired, it may say that nothing is owed.
+				wake = owed
+			} else if owed.State != removal.OwedWakeNone {
+				o := obstacle{step: "this directory has no readable instance state and may be the folder that session worked in, unless somebody removed that one, which is gone", path: gone}
 				wake = removal.OwedWake{State: removal.OwedWakeCantTell, Reason: wakeFolderGone + o.text("session "+id+": "+wakeFolderGone)}
 			}
 		}
@@ -264,13 +267,14 @@ func (r wakeReading) read() (wakes map[string]removal.OwedWake, again bool) {
 // whether it has no state file under the id m has it running under.
 func (r wakeReading) session(m observe.Marker, known ...string) (wake removal.OwedWake, gone bool) {
 	st, err := readStateFunc(r.home, m.SessionID)
+	var unread obstacle
 	if err != nil {
 		wake = removal.OwedWake{State: removal.OwedWakeCantTell, Reason: wakeStateUnread + err.Error(), Repair: true}
 	} else if owesNothing(st) {
 		// Every state the watcher writes says when.
 		return removal.OwedWake{}, st.Updated.IsZero()
 	} else {
-		wake = r.standing(st, m, known...)
+		wake, unread = r.standing(st, m, known...)
 	}
 	if wake.State == removal.OwedWakeNone {
 		return wake, false
@@ -284,6 +288,9 @@ func (r wakeReading) session(m observe.Marker, known ...string) (wake removal.Ow
 		}
 		why = obstacle{step: "it may have gone on as another session of this instance; look at that one", path: why.path, then: r.claude.past(), unread: true}
 	}
+	if unread != (obstacle{}) {
+		why = unread
+	}
 	if err == nil && wake.State == removal.OwedWakeCantTell && why.unread {
 		wake.Reason += "; " + why.text("session "+m.Recorded()+": "+wake.Reason+"; ")
 		wake.Repair = why.repair
@@ -293,18 +300,25 @@ func (r wakeReading) session(m observe.Marker, known ...string) (wake removal.Ow
 
 // standing is the wake st holds for m's session, by its transcripts: the one in
 // m's instance, then any other under the same id, and then those under its other
-// ids. A turn since in any of them settles the wake.
-func (r wakeReading) standing(st observe.UnstickState, m observe.Marker, known ...string) removal.OwedWake {
-	first := sessionlist.TranscriptPath(r.home, m.Instance, m.SessionID, m.Recorded())
-	wake := standingBy(st, first, m.Instance)
+// ids. A turn since in any of them settles the wake. unread names the first of them
+// that can't be read, which may hold that turn.
+func (r wakeReading) standing(st observe.UnstickState, m observe.Marker, known ...string) (wake removal.OwedWake, unread obstacle) {
+	by := func(path string) removal.OwedWake {
+		wake, err := standingBy(st, path, m.Instance)
+		if err != nil && unread == (obstacle{}) {
+			unread = transcriptUnread(path, err)
+		}
+		return wake
+	}
+	wake = by(sessionlist.TranscriptPath(r.home, m.Instance, m.SessionID, m.Recorded()))
 	same, _ := r.claude.transcripts(m.SessionID)
 	for _, path := range same {
 		if wake.State == removal.OwedWakeNone {
-			return wake
+			return wake, unread
 		}
-		w := standingBy(st, path, m.Instance)
+		w := by(path)
 		if len(same) > 1 && w.State == removal.OwedWakeCantTell && !holdsStop(path, st) {
-			if standingBy(byTime(st), path, m.Instance).State == removal.OwedWakeNone {
+			if timed, _ := standingBy(byTime(st), path, m.Instance); timed.State == removal.OwedWakeNone {
 				w = removal.OwedWake{}
 			}
 		}
@@ -316,17 +330,17 @@ func (r wakeReading) standing(st observe.UnstickState, m observe.Marker, known .
 	// is this session's. A time alone could be another session's.
 	p, d := st.PendingWake, st.DroppedWake
 	if wake.State == removal.OwedWakeNone || !st.InFlight.IsZero() || p != nil && p.TurnID == "" || d != nil && d.TurnID == "" {
-		return wake
+		return wake, unread
 	}
 	for _, id := range append(r.otherIDs(m), known...) {
 		paths, _ := r.claude.transcripts(id)
 		for _, path := range paths {
-			if w := standingBy(st, path, m.Instance); w.State == removal.OwedWakeNone {
-				return w
+			if w := by(path); w.State == removal.OwedWakeNone {
+				return w, unread
 			}
 		}
 	}
-	return wake
+	return wake, unread
 }
 
 // byTime is st judged by the time of its stops alone. A session that went on in
@@ -365,13 +379,17 @@ func endedByItself(path, instance string) bool {
 }
 
 // standingBy is the wake st holds, by the transcript at path of a session of the
-// instance at instance. With both a wake and a mark, each has to be over.
-func standingBy(st observe.UnstickState, path, instance string) removal.OwedWake {
+// instance at instance. With both a wake and a mark, each has to be over. unread is
+// why the transcript can't be read, or nil, as for one that isn't there.
+func standingBy(st observe.UnstickState, path, instance string) (_ removal.OwedWake, unread error) {
 	// look is how one stop stands. cut is whether it stays open because a turn
 	// since may not have run to its end, which only matters where no line names
 	// the stopped turn.
 	look := func(turnID string, at time.Time, standing func(sources.TurnAfter, error) observe.WakeStanding) (_ observe.WakeStanding, cut bool) {
 		after, err := sources.ReadTurnAfter(path, turnID, at)
+		if err != nil && !errors.Is(err, fs.ErrNotExist) {
+			unread = err
+		}
 		stands := standing(after, err)
 		if turnID == "" && (err == nil && after == sources.TurnCutAfter || stands == observe.WakeOver && !endedByItself(path, instance)) {
 			return observe.WakeCantTell, true
@@ -385,7 +403,7 @@ func standingBy(st observe.UnstickState, path, instance string) removal.OwedWake
 		case p.UnconfirmedStop:
 			unknown = wakeStopUnconfirmed
 		case stands == observe.WakeCounts:
-			return removal.OwedWake{State: removal.OwedWakePending, StoppedAt: p.StoppedAt}
+			return removal.OwedWake{State: removal.OwedWakePending, StoppedAt: p.StoppedAt}, unread
 		case cut:
 			unknown = wakeTurnCutOff
 		default:
@@ -400,9 +418,9 @@ func standingBy(st observe.UnstickState, path, instance string) removal.OwedWake
 		case d.UnconfirmedStop:
 			unknown = wakeStopUnconfirmed
 		case stands == observe.WakeCounts && unproven:
-			return removal.OwedWake{State: removal.OwedWakeDropped, StoppedAt: d.StoppedAt, Reason: wakeActNoTurn}
+			return removal.OwedWake{State: removal.OwedWakeDropped, StoppedAt: d.StoppedAt, Reason: wakeActNoTurn}, unread
 		case stands == observe.WakeCounts:
-			return removal.OwedWake{State: removal.OwedWakeDropped, StoppedAt: d.StoppedAt}
+			return removal.OwedWake{State: removal.OwedWakeDropped, StoppedAt: d.StoppedAt}, unread
 		case cut && unproven:
 			unknown = wakeActCutOff
 		case cut:
@@ -423,9 +441,9 @@ func standingBy(st observe.UnstickState, path, instance string) removal.OwedWake
 		}
 	}
 	if unknown != "" {
-		return removal.OwedWake{State: removal.OwedWakeCantTell, Reason: unknown}
+		return removal.OwedWake{State: removal.OwedWakeCantTell, Reason: unknown}, unread
 	}
-	return removal.OwedWake{}
+	return removal.OwedWake{}, unread
 }
 
 // withOwedWakes is facts with the wakes added: each one to its session's facts,

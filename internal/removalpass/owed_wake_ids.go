@@ -103,38 +103,47 @@ func (o obstacle) text(before string) string {
 // the session here, so each leaves the doubt whatever the others say, but a marker
 // not beside one that names the session. An instance a mapping names has an entry
 // for a marker that can't be read already (read).
-func (r wakeReading) place(id string, elsewhere bool) (here bool, why obstacle) {
+//
+// Each time a session is woken it can go on under a new id, and a record keeps the
+// one it was written with. So a record puts the session here by any of ids, which
+// is what linked gives. Another instance is ruled in by id's own records alone:
+// under an id before, the session may have worked somewhere else.
+func (r wakeReading) place(id string, ids []string, elsewhere bool) (here bool, why obstacle) {
 	launches, launchesWhy := r.launches()
 	for _, rec := range launches {
-		if rec.SessionID != id || rec.InstanceName == "" {
+		if !slices.Contains(ids, rec.SessionID) || rec.InstanceName == "" {
 			continue
 		}
 		if r.is(filepath.Join(r.root, rec.InstanceName)) {
 			return true, obstacle{}
 		}
-		elsewhere = true
+		elsewhere = elsewhere || rec.SessionID == id
 	}
-	// ids is id and what the job entries and the markers link to it.
-	ids := []string{id}
+	if slices.ContainsFunc(ids, func(id string) bool { return r.mapped[id] != "" }) {
+		return true, obstacle{}
+	}
 	marked := false
 	for _, m := range r.markers {
-		if id == m.SessionID || id == m.Recorded() || id == m.PreviousID {
-			ids, marked = append(ids, m.SessionID, m.Recorded(), m.PreviousID), true
+		if !slices.ContainsFunc(ids, func(id string) bool { return markerNames(m, id) }) {
+			continue
 		}
+		if r.is(m.Instance) {
+			return true, obstacle{}
+		}
+		marked = marked || markerNames(m, id)
 	}
 	jobs, jobsWhy := r.claude.jobEntries()
 	for _, j := range jobs {
-		if !j.names(id) {
+		if !slices.ContainsFunc(ids, j.names) {
 			continue
 		}
-		ids = append(ids, j.id, j.resumed)
-		if r.mapped[j.id] != "" || r.mapped[j.resumed] != "" || slices.ContainsFunc(j.dirs, r.inside) {
+		if slices.ContainsFunc(j.dirs, r.inside) {
 			return true, obstacle{}
 		}
-		elsewhere = elsewhere || len(j.dirs) > 0
+		elsewhere = elsewhere || j.names(id) && len(j.dirs) > 0
 	}
-	paths, transcriptsWhy := r.claude.transcripts(id)
-	for _, path := range paths {
+	own, transcriptsWhy := r.claude.transcripts(id)
+	for _, path := range r.transcriptsOf(ids) {
 		in, doubt := r.holds(path)
 		if in {
 			return true, obstacle{}
@@ -160,11 +169,11 @@ func (r wakeReading) place(id string, elsewhere bool) (here bool, why obstacle) 
 		records = obstacle{step: "one of the watcher's markers can't be read (" + r.badMarker.Error() + "); repair it", unread: true, repair: true}
 	}
 	switch {
-	case records != (obstacle{}) && r.claude.stillThere(id) != (obstacle{}):
+	case records != (obstacle{}) && r.claude.stillThere(ids...) != (obstacle{}):
 		return false, records
-	case len(paths) > 0 && !elsewhere && jobsWhy.repair:
+	case len(own) > 0 && !elsewhere && jobsWhy.repair:
 		return false, jobsWhy
-	case len(paths) > 0:
+	case len(own) > 0:
 		return false, obstacle{}
 	case !elsewhere:
 		return false, r.claude.stillThere(id)
@@ -174,6 +183,48 @@ func (r wakeReading) place(id string, elsewhere bool) (here bool, why obstacle) 
 		return false, transcriptsWhy
 	}
 	return false, jobsWhy
+}
+
+// markerNames reports whether m is of the session that runs or ran under id.
+func markerNames(m observe.Marker, id string) bool {
+	return id != "" && (id == m.SessionID || id == m.Recorded() || id == m.PreviousID)
+}
+
+// linked is id and every other id its session is known under. Only a marker and a
+// job entry hold two of them, an earlier one and a later one, so a session woken
+// more than once takes several to follow. An id in between that none of them
+// names breaks the chain.
+func (r wakeReading) linked(id string) []string {
+	ids := []string{id}
+	jobs, _ := r.claude.jobEntries()
+	for i := 0; i < len(ids); i++ {
+		var more []string
+		for _, m := range r.markers {
+			if markerNames(m, ids[i]) {
+				more = append(more, m.SessionID, m.Recorded(), m.PreviousID)
+			}
+		}
+		for _, j := range jobs {
+			if j.names(ids[i]) {
+				more = append(more, j.id, j.resumed)
+			}
+		}
+		for _, id := range more {
+			if id != "" && !slices.Contains(ids, id) {
+				ids = append(ids, id)
+			}
+		}
+	}
+	return ids
+}
+
+// transcriptsOf is the transcripts under any of ids.
+func (r wakeReading) transcriptsOf(ids []string) (paths []string) {
+	for _, id := range ids {
+		under, _ := r.claude.transcripts(id)
+		paths = append(paths, under...)
+	}
+	return paths
 }
 
 // launches is the readable launch records. why names the first that can't be read
@@ -242,12 +293,12 @@ func (r wakeReading) damagedMappings() (map[string]obstacle, obstacle) {
 	return damaged, obstacle{}
 }
 
-// settled reports whether the wake st holds for session id, whose instance can't
-// be told, is over wherever it worked. Only its transcripts say so, and only when
-// each of them could be read whole.
-func (r wakeReading) settled(id string, st observe.UnstickState) bool {
-	paths, why := r.claude.transcripts(id)
-	if len(paths) == 0 || why != (obstacle{}) {
+// settled reports whether the wake st holds for session id, known under ids, whose
+// instance can't be told, is over wherever it worked. Only its transcripts say so,
+// and only when each of them could be read whole.
+func (r wakeReading) settled(id string, ids []string, st observe.UnstickState) bool {
+	paths := r.transcriptsOf(ids)
+	if _, why := r.claude.transcripts(id); len(paths) == 0 || why != (obstacle{}) {
 		return false
 	}
 	for _, path := range paths {
@@ -255,7 +306,8 @@ func (r wakeReading) settled(id string, st observe.UnstickState) bool {
 			return false
 		}
 	}
-	return r.standing(st, observe.Marker{SessionID: id, Instance: r.dir}).State == removal.OwedWakeNone
+	wake, _ := r.standing(st, observe.Marker{SessionID: id, Instance: r.dir}, ids...)
+	return wake.State == removal.OwedWakeNone
 }
 
 func (r wakeReading) inside(dir string) bool {
@@ -285,12 +337,7 @@ func (r wakeReading) holds(path string) (in bool, doubt obstacle) {
 	}
 	dirs, broken, err := transcriptDirs(path)
 	if err != nil {
-		// The path has a place of its own, so the error goes without it.
-		var pe *fs.PathError
-		if errors.As(err, &pe) {
-			err = pe.Err
-		}
-		return false, obstacle{step: "its transcript can't be read (" + err.Error() + "); repair it or make it readable", path: path, unread: true, repair: true}
+		return false, transcriptUnread(path, err)
 	}
 	if slices.ContainsFunc(dirs, r.inside) {
 		return true, obstacle{}
@@ -305,6 +352,16 @@ func (r wakeReading) holds(path string) (in bool, doubt obstacle) {
 		return false, obstacle{}
 	}
 	return false, obstacle{step: "its transcript doesn't name the folder it was in", path: path, then: r.claude.past()}
+}
+
+// transcriptUnread is the obstacle of a transcript that can't be read. The path has
+// a place of its own in it, so the error goes without it.
+func transcriptUnread(path string, err error) obstacle {
+	var pe *fs.PathError
+	if errors.As(err, &pe) {
+		err = pe.Err
+	}
+	return obstacle{step: "its transcript can't be read (" + err.Error() + "); repair it or make it readable", path: path, unread: true, repair: true}
 }
 
 // transcriptDirs is the distinct working directories the lines of the transcript
@@ -490,7 +547,7 @@ func (c *claudeRecords) jobEntries() ([]jobEntry, obstacle) {
 		}
 		if err != nil {
 			if c.jobs.why == (obstacle{}) {
-				c.jobs.why = obstacle{step: "a job entry can't be read; repair it or have Claude Code remove it", path: path, unread: true, repair: true}
+				c.jobs.why = obstacle{step: "a job entry can't be read; repair it", path: path, unread: true, repair: true}
 			}
 			continue
 		}
@@ -556,7 +613,7 @@ func (c *claudeRecords) sessions() ([]runningSession, obstacle) {
 		id, err := callerplace.ProcessSession(dir, pid)
 		if err != nil {
 			if c.running.why == (obstacle{}) {
-				c.running.why = obstacle{step: fmt.Sprintf("the record of running process %d can't be read; end that process or repair the record", pid), path: filepath.Join(dir, e.Name()), unread: true, repair: true}
+				c.running.why = obstacle{step: fmt.Sprintf("the record of running process %d can't be read; repair it", pid), path: filepath.Join(dir, e.Name()), unread: true, repair: true}
 			}
 			continue
 		}
@@ -597,7 +654,7 @@ func (c *claudeRecords) stillThere(ids ...string) obstacle {
 		transcriptsWhy = why
 		for _, p := range running {
 			if p.id == id {
-				return obstacle{step: fmt.Sprintf("process %d still runs it; end that process first", p.pid)}
+				return obstacle{step: fmt.Sprintf("process %d still runs it; let it finish its work first", p.pid)}
 			}
 		}
 	}

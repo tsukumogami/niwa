@@ -218,6 +218,18 @@ func (c *cut) movedOn(t *testing.T) {
 	c.inFolder(t, c.w.Running.Dir, c.w.Running.Dir)
 }
 
+// midID is an id a session woken twice ran under between newID and strayID.
+const midID = "55555555-0000-4000-8000-000000000005"
+
+// wentOn has a job entry, which names the running session's instance, say that
+// the session went on from one id to the next, for each pair of ids.
+func (c *cut) wentOn(t *testing.T, ids ...string) {
+	t.Helper()
+	for i := 1; i < len(ids); i++ {
+		writeFile(t, claudePath(c, "jobs", ids[i-1][:8], "state.json"), marshal(t, map[string]any{"sessionId": ids[i-1], "resumeSessionId": ids[i], "cwd": c.w.Running.Dir}))
+	}
+}
+
 func launchPath(s fixturews.Session) string {
 	return filepath.Join(workspace.LaunchDir(s.Root), s.DispatchID+".json")
 }
@@ -628,6 +640,69 @@ func TestOwedWakes_WithoutAMarker(t *testing.T) {
 			c.movedOn(t)
 			c.breakMapping(t, newID, "{")
 		}},
+		// Every record can be read, and the one that puts the session here names it
+		// by an id it had before.
+		"only its launch record names the instance, by the id before": {set: func(t *testing.T, c *cut) {
+			c.movedOn(t)
+			c.wentOn(t, newID, strayID)
+			c.launched(t)
+		}, want: owes},
+		"only its launch record names the instance, by the first of three ids": {set: func(t *testing.T, c *cut) {
+			c.movedOn(t)
+			c.wentOn(t, newID, midID, strayID)
+			c.launched(t)
+		}, want: owes},
+		"only its launch record names the instance, by an id a marker links": {set: func(t *testing.T, c *cut) {
+			c.movedOn(t)
+			c.wentOn(t, midID, strayID)
+			m := c.marker(midID)
+			m.Instance, m.RecordedID, m.PreviousID = c.w.Running.Dir, newID, newID
+			c.mark(t, m)
+			c.launched(t)
+		}, want: owes},
+		"only its transcript names the instance, under the id before": {set: func(t *testing.T, c *cut) {
+			c.movedOn(t)
+			c.wentOn(t, newID, strayID)
+			c.transcript(t, newID)
+		}, want: owes},
+		"only its transcript names the instance, under the first of three ids": {set: func(t *testing.T, c *cut) {
+			c.movedOn(t)
+			c.wentOn(t, newID, midID, strayID)
+			c.transcript(t, newID)
+		}, want: owes},
+		"only its transcript names the instance, under the second of three ids": {set: func(t *testing.T, c *cut) {
+			c.movedOn(t)
+			c.wentOn(t, newID, midID, strayID)
+			c.transcript(t, midID)
+		}, want: owes},
+		"only a job entry names the instance, for the first of three ids": {set: func(t *testing.T, c *cut) {
+			c.movedOn(t)
+			c.wentOn(t, newID, midID, strayID)
+			writeFile(t, claudePath(c, "jobs", newID[:8], "state.json"), marshal(t, map[string]any{"sessionId": newID, "resumeSessionId": midID, "cwd": c.w.Stopped.Dir}))
+		}, want: owes},
+		"the transcript under the id before can't be read": {set: func(t *testing.T, c *cut) {
+			c.movedOn(t)
+			c.wentOn(t, newID, strayID)
+			if err := os.MkdirAll(filepath.Join(filepath.Dir(c.w.TranscriptPath(c.w.Stopped)), newID+".jsonl"), 0o700); err != nil {
+				t.Fatal(err)
+			}
+		}, want: unplaced, names: newID + ".jsonl"},
+		"three ids, and none of them here": {set: func(t *testing.T, c *cut) {
+			c.movedOn(t)
+			c.wentOn(t, newID, midID, strayID)
+		}},
+		"three ids, the first of them here, a turn since": {set: func(t *testing.T, c *cut) {
+			c.movedOn(t)
+			c.wentOn(t, newID, midID, strayID)
+			c.launched(t)
+			c.turnIn(t, c.w.Running.Dir)
+		}},
+		"three ids, the first of them here, a turn since under the last": {set: func(t *testing.T, c *cut) {
+			c.movedOn(t)
+			c.wentOn(t, strayID, midID, newID)
+			c.launched(t)
+			c.transcript(t, newID, c.laterTurn(t))
+		}},
 		"its mapping can't be read, a turn since": {set: func(t *testing.T, c *cut) {
 			c.movedOn(t)
 			c.turnIn(t, c.w.Running.Dir)
@@ -914,6 +989,55 @@ func TestOwedWakes_ALaunchRecordOfAMissingFolderThatCantBeRead(t *testing.T) {
 		if len(items) != 1 || !strings.Contains(items[0].Reason, "a launch record can't be read") {
 			t.Errorf("the renamed folder's items %s are %+v, want one for the launch record", what, items)
 		}
+	}
+}
+
+// What a reason says to do must not lose the wake. The entry and the record are
+// read again after somebody did it, and the instance stays.
+func TestOwedWakes_WhatAReasonSaysToDoKeepsTheWake(t *testing.T) {
+	for name, k := range map[string]struct {
+		set    func(t *testing.T, c *cut)
+		says   string
+		follow func(t *testing.T, c *cut)
+	}{
+		"repair a job entry": {func(t *testing.T, c *cut) {
+			c.movedOn(t)
+			writeFile(t, claudePath(c, "jobs", strayID[:8], "state.json"), `{"sessionId":`)
+		}, "a job entry can't be read; repair it: ", func(t *testing.T, c *cut) {
+			writeFile(t, claudePath(c, "jobs", strayID[:8], "state.json"), marshal(t, map[string]any{"sessionId": strayID, "cwd": c.w.Stopped.Dir}))
+		}},
+		"repair a process's record": {func(t *testing.T, c *cut) {
+			c.folders(t)
+			c.stray(t)
+			c.process(t, os.Getpid(), "{")
+		}, "can't be read; repair it: ", func(t *testing.T, c *cut) {
+			c.process(t, os.Getpid(), marshal(t, map[string]any{"sessionId": strayID}))
+		}},
+		"wait for a process": {func(t *testing.T, c *cut) {
+			c.folders(t)
+			c.stray(t)
+			c.process(t, os.Getpid(), marshal(t, map[string]any{"sessionId": strayID}))
+		}, fmt.Sprintf("process %d still runs it; let it finish its work first", os.Getpid()), func(*testing.T, *cut) {}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := fixturews.New(t)
+			w.Use(t)
+			c := newCut(t, w)
+			k.set(t, c)
+			items := removalpass.OwedWakeItems(w.Root, w.Stopped.Dir)
+			if len(items) != 1 || !strings.Contains(items[0].Reason, k.says) {
+				t.Fatalf("the instance's items are %+v, want one that says %q", items, k.says)
+			}
+			for _, not := range []string{"remove it", "end that process"} {
+				if strings.Contains(items[0].Reason, not) {
+					t.Errorf("the reason says %q: %s", not, items[0].Reason)
+				}
+			}
+			k.follow(t, c)
+			if items := removalpass.OwedWakeItems(w.Root, w.Stopped.Dir); len(items) != 1 || !strings.Contains(items[0].Reason, strayID) {
+				t.Errorf("after doing what the reason says, the items are %+v, want one for %s", items, strayID)
+			}
+		})
 	}
 }
 

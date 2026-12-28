@@ -12,6 +12,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/tsukumogami/niwa/internal/claudeconfig"
 	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/hostdir"
 	"github.com/tsukumogami/niwa/internal/observe"
@@ -270,6 +271,53 @@ func TestDestroyWorkspace_KeepsADirectoryThatMayBeAMissingInstance(t *testing.T)
 			assertDirGone(t, root)
 		})
 	}
+}
+
+// While the state file can't be read, repairing it can tell more than removing the
+// directory by hand, which could be the instance the wake is for.
+func TestDestroyWorkspace_ADirectoryThatMayBeAMissingInstanceAndAnUnreadableStateFile(t *testing.T) {
+	root, held := owedPair(t)
+	oweWake(t, held, ownerSID)
+	state := filepath.Join(observe.UnstickDir(enginebase.HomeDir()), ownerSID+".json")
+	whole, err := os.ReadFile(state)
+	if err != nil {
+		t.Fatal(err)
+	}
+	moved := filepath.Join(root, "moved")
+	rename(t, held, moved)
+	if err := os.Remove(filepath.Join(moved, workspace.StateDir, workspace.StateFile)); err != nil {
+		t.Fatal(err)
+	}
+	writeTestFile(t, state, "{")
+	err, stderr := destroyWhole(t, root, false)
+	out := assertWakeKept(t, err, stderr, "directory moved: ", ownerSID, "the watcher's state file can't be read", "repair or make readable", sameAgain)
+	for _, not := range []string{"--force", "by hand"} {
+		if strings.Contains(out, not) {
+			t.Errorf("the refusal says %q:\n%s", not, out)
+		}
+	}
+
+	writeTestFile(t, state, string(whole))
+	err, stderr = destroyWhole(t, root, false)
+	assertWakeKept(t, err, stderr, "directory moved: ", ownerSID, "which is gone")
+	if _, err := os.Stat(filepath.Join(moved, "app", "README")); err != nil {
+		t.Errorf("part of the directory is gone: %v", err)
+	}
+}
+
+// Whoever does what the refusal says about a job entry still finds the wake kept.
+func TestDestroy_RepairingAJobEntryKeepsTheWake(t *testing.T) {
+	root, held := owedPair(t)
+	oweMovedOn(t, held, "elsewhere")
+	entry := filepath.Join(claudeconfig.Dir(enginebase.HomeDir(), os.Getenv), "jobs", laterSID[:8], "state.json")
+	writeTestFile(t, entry, `{"sessionId":`)
+	err, stderr := destroyHeld(t, false)
+	if out := assertWakeKept(t, err, stderr, laterSID, "a job entry can't be read; repair it: ", sameAgain); strings.Contains(out, "have Claude Code remove it") {
+		t.Errorf("the refusal advises removing the entry:\n%s", out)
+	}
+	writeTestFile(t, entry, `{"sessionId":"`+laterSID+`","cwd":"`+held+`"}`)
+	err, stderr = destroyHeld(t, false)
+	assertOwedRefusal(t, root, err, stderr, owedText, laterSID)
 }
 
 // A directory niwa doesn't list goes by hand too, and then the root goes.
@@ -576,10 +624,59 @@ func TestOwedWake_TheWaysOnForTwoSessions(t *testing.T) {
 	}
 }
 
+const jobsUnlisted = "the job entries can't be listed"
+
 // unreadRecords is what somebody can repair, after which niwa can tell whether it
 // owes a wake: each breaks one record beside the instance at held and gives what
-// the refusal has to name and how to undo it.
+// the refusal has to name and what to remove, after which nothing is owed.
 var unreadRecords = map[string]func(t *testing.T, held string) (names, broken string){
+	"its state file can't be read": func(t *testing.T, held string) (string, string) {
+		oweWake(t, held, ownerSID)
+		state := filepath.Join(observe.UnstickDir(enginebase.HomeDir()), ownerSID+".json")
+		writeTestFile(t, state, "{")
+		return ownerSID + ".json", state
+	},
+	"its own transcript can't be read": func(t *testing.T, held string) (string, string) {
+		oweWake(t, held, ownerSID)
+		transcript := claudeconfig.TranscriptPath(claudeconfig.Dir(enginebase.HomeDir(), os.Getenv), held, ownerSID)
+		if err := os.Remove(transcript); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Mkdir(transcript, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		return ownerSID + ".jsonl", filepath.Join(observe.UnstickDir(enginebase.HomeDir()), ownerSID+".json")
+	},
+	"another transcript can't be read": func(t *testing.T, held string) (string, string) {
+		oweMovedOn(t, held, "elsewhere")
+		transcript := claudeconfig.TranscriptPath(claudeconfig.Dir(enginebase.HomeDir(), os.Getenv), filepath.Join(filepath.Dir(held), "third"), laterSID)
+		if err := os.MkdirAll(transcript, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		return laterSID + ".jsonl", transcript
+	},
+	"a launch record can't be read": func(t *testing.T, held string) (string, string) {
+		const name = "d0000000-0000-4000-8000-000000000007.json"
+		oweMovedOn(t, held, "elsewhere")
+		record := filepath.Join(workspace.LaunchDir(filepath.Dir(held)), name)
+		writeTestFile(t, record, "{")
+		return name, record
+	},
+	"a job entry can't be read": func(t *testing.T, held string) (string, string) {
+		oweMovedOn(t, held, "elsewhere")
+		entry := filepath.Join(claudeconfig.Dir(enginebase.HomeDir(), os.Getenv), "jobs", laterSID[:8], "state.json")
+		writeTestFile(t, entry, "{")
+		return filepath.Join(laterSID[:8], "state.json"), entry
+	},
+	jobsUnlisted: func(t *testing.T, held string) (string, string) {
+		oweMovedOn(t, held, "elsewhere")
+		jobs := filepath.Join(claudeconfig.Dir(enginebase.HomeDir(), os.Getenv), "jobs")
+		if err := os.RemoveAll(jobs); err != nil {
+			t.Fatal(err)
+		}
+		writeTestFile(t, jobs, "not a directory")
+		return "a folder of Claude Code's records can't be read", jobs
+	},
 	"the state files can't be listed": func(t *testing.T, held string) (string, string) {
 		states := observe.UnstickDir(enginebase.HomeDir())
 		writeTestFile(t, states, "not a directory")
@@ -601,7 +698,7 @@ var unreadRecords = map[string]func(t *testing.T, held string) (names, broken st
 // What can be repaired is named first, with running the command again. Only then,
 // and only for one instance, comes the removal, with what it deletes.
 func TestOwedWake_TheRepairComesBeforeTheForce(t *testing.T) {
-	const again, force = "repair or make readable what is named above, and then run the same command again", "niwa destroy --force held"
+	const again, force = "repair or make readable what is named above, and then run the same command again", "niwa destroy --force held from the workspace root"
 	for name, breakIt := range unreadRecords {
 		for verb, run := range map[string]func(t *testing.T, root string) (error, string){
 			"destroy": func(t *testing.T, _ string) (error, string) { return destroyHeld(t, false) },
@@ -641,6 +738,55 @@ func TestOwedWake_TheRepairComesBeforeTheForce(t *testing.T) {
 	}
 }
 
+// The whole workspace asks for the repair before any removal, also where a wake is
+// owed for certain beside it, and says where to look when nothing can be repaired.
+func TestDestroyWorkspace_TheRepairComesBeforeAnythingIsRemoved(t *testing.T) {
+	root, held := owedPair(t)
+	free := filepath.Join(root, "free")
+	mapNamedSession(t, root, strayWakeSID, free, "other-thing")
+	oweWake(t, free, strayWakeSID)
+	oweWake(t, held, ownerSID)
+	state := filepath.Join(observe.UnstickDir(enginebase.HomeDir()), ownerSID+".json")
+	writeTestFile(t, state, "{")
+	for _, force := range []bool{false, true} {
+		err, stderr := destroyWhole(t, root, force)
+		assertWakeKept(t, err, stderr, ownerSID+".json", strayWakeSID, owedText,
+			"before anything is removed, repair or make readable what is named above, and then run the same command again; where that can't be done, niwa destroy on one instance named above says what else there is to do")
+		assertInstancesExist(t, root, "held", "free")
+	}
+	err, stderr := destroyHeld(t, false)
+	assertWakeKept(t, err, stderr, "if that can't be done, ", "niwa destroy --force held from the workspace root")
+}
+
+// The command that names the instance works at the workspace root only, so the
+// refusal says so to somebody inside the folder.
+func TestOwedWake_TheCommandByNameSaysWhereToRunIt(t *testing.T) {
+	root, held := owedPair(t)
+	oweWake(t, held, ownerSID)
+	err, stderr := destroyInside(t, held, false)
+	out := assertWakeKept(t, err, stderr, owedText, "niwa destroy --force held from the workspace root"+unpushedToo)
+	chdirTo(t, root)
+	follow(t, root, out)
+	assertDirGone(t, held)
+}
+
+// cleanup gives every reason and the ways on once.
+func TestCleanup_GivesTheWaysOnFromSeveralWakesOnce(t *testing.T) {
+	f := newCleanupFixture(t)
+	f.seed(t, tgtAlpha)
+	oweWake(t, f.inst, tgtAlpha.sessionID)
+	oweMovedOn(t, f.inst, "elsewhere")
+	breakMapping(t, f.inst, laterSID)
+	_, stderr, err := f.run(t, tgtAlpha.sessionID)
+	out := assertWakeKept(t, err, stderr, tgtAlpha.sessionID, owedText, laterSID+".json", "resume each session named above")
+	for _, once := range []string{"repair or make readable what is named above", "niwa destroy --force"} {
+		if n := strings.Count(out, once); n != 1 {
+			t.Errorf("the refusal says %q %d times, want once:\n%s", once, n, out)
+		}
+	}
+	assertCleanupKeptAll(t, f, tgtAlpha)
+}
+
 // cleanup and retire name the repair first too.
 func TestOwedWake_TheRepairComesBeforeTheForceOfCleanupAndRetire(t *testing.T) {
 	const again = "repair or make readable what is named above, and then run the same command again"
@@ -649,6 +795,13 @@ func TestOwedWake_TheRepairComesBeforeTheForceOfCleanupAndRetire(t *testing.T) {
 			f := newCleanupFixture(t)
 			f.seed(t, tgtAlpha)
 			names, _ := breakIt(t, f.inst)
+			if name == jobsUnlisted {
+				// The session's own job entry can't be read either, which cleanup says.
+				_, stderr, err := f.run(t, tgtAlpha.sessionID)
+				assertWakeKept(t, err, stderr, "job record can't be read")
+				assertCleanupKeptAll(t, f, tgtAlpha)
+				return
+			}
 			_, stderr, err := f.run(t, tgtAlpha.sessionID)
 			out := assertWakeKept(t, err, stderr, names, again, unpushedToo)
 			if strings.Index(out, "--force") < strings.Index(out, again) {

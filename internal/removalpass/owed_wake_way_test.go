@@ -111,6 +111,24 @@ func TestOwedWake_OfADirectoryWithoutState(t *testing.T) {
 		"the transcript":  func(*testing.T, *heldFixture) {},
 		"a launch record": func(t *testing.T, f *heldFixture) { f.launchedOnly(t) },
 		"a job entry":     func(t *testing.T, f *heldFixture) { f.launchedOnly(t); f.dropLaunch(t); f.job(t, "done") },
+		// The session went on under another id since, and only the one before names
+		// the folder.
+		"a launch record of the id before": func(t *testing.T, f *heldFixture) {
+			f.launchedOnly(t)
+			f.dropLaunch(t)
+			must(t, workspace.WriteLaunchRecord(f.root, workspace.LaunchRecord{
+				DispatchID: heldDispatch, SessionID: otherSession, Agent: "claude", InstanceName: filepath.Base(f.instance), WrittenAt: f.made}))
+			f.wentOn(t)
+		},
+		"the transcript under the id before": func(t *testing.T, f *heldFixture) {
+			from := sessionlist.TranscriptPath(f.home(), f.instance, heldSession, heldSession)
+			data, err := os.ReadFile(from)
+			must(t, err)
+			f.launchedOnly(t)
+			f.dropLaunch(t)
+			must(t, os.WriteFile(filepath.Join(filepath.Dir(from), otherSession+".jsonl"), data, 0o600))
+			f.wentOn(t)
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newHeldFixture(t)
@@ -136,6 +154,31 @@ func TestOwedWake_OfADirectoryWithoutState(t *testing.T) {
 			must(t, observe.RemoveUnstickState(f.home(), heldSession))
 			f.assertFree(t, moved)
 		})
+	}
+}
+
+// wentOn has a job entry, which names no folder of the workspace, say that the
+// session went on from otherSession.
+func (f *heldFixture) wentOn(t *testing.T) {
+	t.Helper()
+	dir := filepath.Join(f.claude, "jobs", otherSession[:8])
+	must(t, os.MkdirAll(dir, 0o700))
+	must(t, os.WriteFile(filepath.Join(dir, "state.json"),
+		[]byte(`{"sessionId":"`+otherSession+`","resumeSessionId":"`+heldSession+`","cwd":"`+filepath.Join(f.home(), "elsewhere")+`"}`), 0o600))
+}
+
+// When the state file can't be read either, repairing it can tell more, so the
+// reason for a directory without instance state names that.
+func TestOwedWake_OfADirectoryWithoutStateAndAnUnreadableStateFile(t *testing.T) {
+	f := newHeldFixture(t)
+	f.owe(t, f.instance)
+	moved := filepath.Join(f.root, "renamed")
+	must(t, os.Rename(f.instance, moved))
+	must(t, os.Remove(filepath.Join(moved, workspace.StateDir, workspace.StateFile)))
+	must(t, os.WriteFile(filepath.Join(observe.UnstickDir(f.home()), heldSession+".json"), []byte("{"), 0o600))
+	items := OwedWakeItems(f.root, moved)
+	if len(items) != 1 || !items[0].Repair || !strings.Contains(items[0].Reason, "the watcher's state file can't be read") || !strings.Contains(items[0].Reason, heldSession) {
+		t.Errorf("the items are %+v, want one to repair that says the state file of %s can't be read", items, heldSession)
 	}
 }
 

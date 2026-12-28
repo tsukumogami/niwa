@@ -1299,18 +1299,22 @@ session's ids the file is under, and keeps the instance for any of these:
 
 A state file names its session and no instance. niwa finds the instance through
 the watcher's marker, its own session and launch records, Claude Code's job entry,
-or the folders that the session's transcript names. A session whose transcript
+or the folders that the session's transcript names. A session that was woken can go
+on under a new id, while a record keeps the id it was written with. So niwa follows
+the ids that job entries and markers tie together, over as many wakes as there were,
+and a record under any of them counts. An id in between that none of them names
+breaks that chain. A session whose transcript
 names folders in two instances keeps both. The file could belong to any instance
 when no record says where the session worked and one of them can't be read. The
-same goes, even when a record names another instance, for a transcript of the
-session that can't be read or has a line that doesn't parse, and for transcripts
+same goes, even when a record names another instance, for a transcript under any of
+the session's ids that can't be read or has a line that doesn't parse, and for transcripts
 that can't be looked for. It goes for a job entry that can't be read, unless one of
 niwa's own records or another job entry names another instance as well. It goes too for a launch
 record that can't be read, unless the dispatch's lineage entry says that the record
 is another instance's, and for a `.niwa-launch/` folder that niwa can't read or that
 isn't private to you. And it goes for the session's own record in `.niwa/sessions/`
-when that file can't be read or names no instance, and for the record of another id
-that a job entry or a marker ties to the session. The file then keeps
+when that file can't be read or names no instance, and for the record of any other id
+of the session. The file then keeps
 every instance that niwa is asked to remove, unless the session has had a turn
 since. A session that is owed nothing keeps none. The reason reads `session
 <id>: niwa may owe it a wake, and which instance it worked in can't be told:`,
@@ -1326,8 +1330,8 @@ knows for it, where niwa could read all three places: `jobs/`, `projects/` and
 `sessions/` in `~/.claude`. If one of them is missing, or `CLAUDE_CONFIG_DIR` points
 somewhere else, niwa can't tell, and the instance stays. Where niwa can't tell
 either whether the session has had a turn since, the reason names the folder it
-looked in. One limit: when the only transcript niwa finds names another instance
-and nothing else names this one, this one isn't kept, also with `CLAUDE_CONFIG_DIR`
+looked in, or the session's transcript when that can't be read. One limit: when the
+only transcript niwa finds names another instance and nothing else names this one, this one isn't kept, also with `CLAUDE_CONFIG_DIR`
 set, unless a record that may name this one can't be read, as above. A session with
 nothing left but another session of the same instance keeps it too, because it may have
 gone on as that one, unless niwa has a session record for each of the two there.
@@ -1358,10 +1362,12 @@ neither does `--force` on `niwa reset`. The one command that goes past it is:
 niwa destroy --force <name>
 ```
 
-It prints the reason as a warning and removes the instance, along with any work in it
+A name works from the workspace root only. The command prints the reason as a warning and removes the instance, along with any work in it
 that isn't pushed: push that or copy it out first. When the reason names something
 that can't be read, repair that before you use `--force`, and run the first command again:
-niwa can then tell whether the wake is this instance's. `niwa destroy <name>`
+niwa can then tell whether the wake is this instance's. Repair such a file and don't
+delete it, because it may be the only record of where the session worked. And let a
+process that still runs the session finish its work. `niwa destroy <name>`
 takes the first instance whose own state holds that name. When the folder has another
 name than its state, or two instances hold the same one, the refusal gives no name:
 run `niwa destroy --force` without one, inside the folder. A niwa worktree below the
@@ -1375,7 +1381,9 @@ copy it.
 
 `niwa destroy --workspace` deletes nothing while one of its instances is kept this
 way, also with `--force`. It names each of them, so you can destroy those one by one first.
-When a reason names something that can't be read, it asks for that repair alone.
+When a reason names something that can't be read, it asks for that repair before
+anything is removed. Where the repair can't be done, `niwa destroy` on one of the
+instances it names says what else there is to do.
 Where a program that hosts Claude Code holds one of them as well, it names what
 ends the hold instead, since `--force` doesn't go past a hold.
 
