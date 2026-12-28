@@ -1441,8 +1441,9 @@ has no network, so a build that needs a module you haven't downloaded fails. A
 session staged by a niwa that didn't do this yet has no `go-build-cache` folder,
 and `go test` still fails there.
 
-niwa sets up a cache for Go only. `cargo` and `npm` get none and haven't been
-tried in a session, so don't count on a build or test that runs them.
+niwa sets up a cache for Go only. `cargo` and `npm` get none. They haven't been
+tried in a session, so it isn't known whether a build or test that runs them
+works.
 
 The settings file a session is launched with also denies Claude Code's own
 reads where keys and logins are kept: `~/.ssh`, `~/.aws`, `~/.gnupg`,
