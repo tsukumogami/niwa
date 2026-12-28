@@ -1,7 +1,7 @@
 // Package gitexclude records niwa's ignore coverage in a managed repository's
 // .git/info/exclude so niwa-authored files stay invisible to the repository's
-// git status. Of niwa's it imports only the file lock and childoutput, so both
-// internal/workspace (the apply path) and internal/worktree (the
+// git status. Of niwa's it imports only the file lock, childoutput and
+// childproc, so both internal/workspace (the apply path) and internal/worktree (the
 // worktree-create path) can use it without an import cycle.
 package gitexclude
 
@@ -12,13 +12,13 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"syscall"
 	"time"
 
 	"github.com/tsukumogami/niwa/internal/childoutput"
+	"github.com/tsukumogami/niwa/internal/childproc"
 	"github.com/tsukumogami/niwa/internal/filelock"
 )
 
@@ -66,11 +66,14 @@ var niwaExcludePatterns = []string{"*.local*", ".niwa/"}
 // write that was to follow. A tree that is not a git repository at all is a
 // silent no-op: there is no git status to pollute.
 //
+// ctx ends the wait for the lock, and then nothing is written. The git that
+// finds the repository runs to its end whatever ctx says.
+//
 // extraPatterns are ignore patterns beyond the base set (e.g. operator-chosen
 // secret-output target paths whose names are not matched by "*.local*"). A
 // path has to go through Pattern first.
-func EnsureRepoExclude(tree string, extraPatterns ...string) error {
-	commonDir, err := gitCommonDir(tree)
+func EnsureRepoExclude(ctx context.Context, tree string, extraPatterns ...string) error {
+	commonDir, err := gitCommonDir(ctx, tree)
 	if err != nil {
 		if errors.Is(err, errNotGitRepo) {
 			return nil
@@ -83,11 +86,11 @@ func EnsureRepoExclude(tree string, extraPatterns ...string) error {
 		return err
 	}
 
-	unlock, err := filelock.WaitFileLock(context.Background(), filepath.Join(commonDir, "niwa", "exclude.lock"), "niwa", lockTimeout)
+	unlock, err := filelock.WaitFileLock(ctx, filepath.Join(commonDir, "niwa", "exclude.lock"), "niwa", lockTimeout)
 	switch {
 	case err == nil:
 		defer unlock()
-	case errors.Is(err, filelock.ErrLockHeld):
+	case errors.Is(err, filelock.ErrLockHeld), ctx.Err() != nil:
 		return fmt.Errorf("locking %s: %w", path, err)
 	default:
 		// No lock can be had here, on a file system without locks say. Go on
@@ -236,8 +239,8 @@ func unionPatterns(extra []string) []string {
 // callers that must positively confirm git-ignore coverage can be recorded
 // before writing a custom-named secret file (a non-git tree means
 // EnsureRepoExclude would no-op, leaving the file uncovered).
-func IsGitRepo(tree string) bool {
-	_, err := gitCommonDir(tree)
+func IsGitRepo(ctx context.Context, tree string) bool {
+	_, err := gitCommonDir(ctx, tree)
 	return err == nil
 }
 
@@ -245,8 +248,8 @@ func IsGitRepo(tree string) bool {
 // For a primary checkout this is <tree>/.git; for a linked worktree it is the
 // primary repository's .git. git's --git-common-dir output may be relative to
 // tree, in which case it is resolved against tree.
-func gitCommonDir(tree string) (string, error) {
-	cmd := exec.Command("git", "-C", tree, "rev-parse", "--git-common-dir")
+func gitCommonDir(ctx context.Context, tree string) (string, error) {
+	cmd := childproc.Command(context.WithoutCancel(ctx), "git", "-C", tree, "rev-parse", "--git-common-dir")
 	// Force the C locale so git's error text is stable for the not-a-repo check.
 	cmd.Env = append(os.Environ(), "LC_ALL=C")
 	var stderr bytes.Buffer

@@ -219,6 +219,8 @@ const worktreeContextHeading = "## Worktree Context (niwa worktree)"
 // of these and call runRepoMaterializers, so the two paths share the exact same
 // materializer invocation logic (no forked installer).
 type repoMaterializeInputs struct {
+	// HookNiwa is MaterializeContext.HookNiwa.
+	HookNiwa              string
 	Cfg                   *config.WorkspaceConfig
 	ConfigDir             string
 	RepoName              string
@@ -360,6 +362,7 @@ func runRepoMaterializers(materializers []Materializer, in repoMaterializeInputs
 	effective.Claude.Hooks = hooks
 
 	mctx := &MaterializeContext{
+		HookNiwa:              in.HookNiwa,
 		Config:                in.Cfg,
 		Effective:             effective,
 		RepoName:              in.RepoName,
@@ -522,7 +525,7 @@ func inheritEnvOutputs(cloneRepoDir, worktreeDir string, cfg *config.WorkspaceCo
 	}
 
 	if len(customPatterns) > 0 {
-		if !gitexclude.IsGitRepo(worktreeDir) {
+		if !gitexclude.IsGitRepo(context.Background(), worktreeDir) {
 			return nil, nil, fmt.Errorf("repo %s: custom secret-output target requires a git repository to guarantee git invisibility, but %s is not a git repository", repo, worktreeDir)
 		}
 	}
@@ -826,10 +829,22 @@ func ApplyToWorktree(cfg *config.WorkspaceConfig, configDir, instanceRoot, workt
 	// would go stale the day a second agent grows a hook route.
 	materializeOwned := hookOwningAgentsEnabled(cfg, repo)
 
+	// Asked here, before anything is written, so that every way a worktree is
+	// made or refreshed keeps a prepared instance's own niwa in its hooks.
+	hookNiwa, err := worktreeHookNiwa(instanceRoot, worktreePath)
+	if err != nil {
+		return nil, err
+	}
+	if hookNiwa != "" && opts.WorktreeDelegation != nil {
+		delegation := *opts.WorktreeDelegation
+		delegation.NiwaPath, delegation.NamedNiwa = hookNiwa, true
+		opts.WorktreeDelegation = &delegation
+	}
+
 	// The entries every worktree needs come before anything is written into
 	// it. A failure isn't this step's to report: whatever writes a value makes
 	// its own entry first and stops, and the call at the end warns.
-	_ = gitexclude.EnsureRepoExclude(worktreePath, worktreeRulesFile)
+	_ = gitexclude.EnsureRepoExclude(context.Background(), worktreePath, worktreeRulesFile)
 
 	var written []string
 	var contentExcludes []string
@@ -846,7 +861,7 @@ func ApplyToWorktree(cfg *config.WorkspaceConfig, configDir, instanceRoot, workt
 	//    sized to absorb far more than that.
 	contextChains := map[agent.Agent]int{}
 	for _, ag := range agent.All() {
-		result, err := InstallRepoContentTo(cfg, configDir, opts.OverlayDir, instanceRoot, worktreePath, group, repo, gated(ag))
+		result, err := InstallRepoContentTo(context.Background(), cfg, configDir, opts.OverlayDir, instanceRoot, worktreePath, group, repo, gated(ag))
 		if err != nil {
 			return nil, fmt.Errorf("installing repo content into worktree: %w", err)
 		}
@@ -908,7 +923,7 @@ func ApplyToWorktree(cfg *config.WorkspaceConfig, configDir, instanceRoot, workt
 	sessionPosture := SessionPostureFromConfig(cfg)
 	for _, ag := range agent.All() {
 		producer := gated(ag)
-		existingMCP, collisionWarning := ReadDeclaredMCPNames(opts.DeveloperHome, producer.MCPCollisionSpec())
+		existingMCP, collisionWarning := ReadDeclaredMCPNames(context.Background(), opts.DeveloperHome, producer.MCPCollisionSpec())
 		if collisionWarning != "" {
 			payloadReports = append(payloadReports, collisionWarning)
 		}
@@ -938,7 +953,7 @@ func ApplyToWorktree(cfg *config.WorkspaceConfig, configDir, instanceRoot, workt
 	//    behind that agent's gate. It is a separate function rather than an
 	//    indented block so the gate reads as one decision at one place.
 	if materializeOwned {
-		matFiles, matEnvOutputs, err := installWorktreeMaterialization(cfg, configDir, instanceRoot, worktreePath, group, repo, sessionEnv, opts)
+		matFiles, matEnvOutputs, err := installWorktreeMaterialization(cfg, configDir, instanceRoot, worktreePath, group, repo, hookNiwa, sessionEnv, opts)
 		if err != nil {
 			return nil, err
 		}
@@ -998,7 +1013,7 @@ func ApplyToWorktree(cfg *config.WorkspaceConfig, configDir, instanceRoot, workt
 	// reason to leave that behind.
 	excludeExtras := append([]string{worktreeRulesFile}, envOutputs...)
 	excludeExtras = append(excludeExtras, contentExcludes...)
-	if err := gitexclude.EnsureRepoExclude(worktreePath, excludeExtras...); err != nil {
+	if err := gitexclude.EnsureRepoExclude(context.Background(), worktreePath, excludeExtras...); err != nil {
 		reportWorktreeWarnings(opts.Stderr, worktreePath, []string{uncoveredWarning(repo, err)})
 	}
 
@@ -1078,7 +1093,7 @@ func ApplyToWorktree(cfg *config.WorkspaceConfig, configDir, instanceRoot, workt
 // rather than unconditionally. Everything in it was inline in ApplyToWorktree
 // before the gate restructure; the split is what keeps that gate a single
 // readable decision instead of a ninety-line indentation.
-func installWorktreeMaterialization(cfg *config.WorkspaceConfig, configDir, instanceRoot, worktreePath, group, repo string, sessionEnv map[string]string, opts WorktreeApplyOptions) ([]string, []string, error) {
+func installWorktreeMaterialization(cfg *config.WorkspaceConfig, configDir, instanceRoot, worktreePath, group, repo, hookNiwa string, sessionEnv map[string]string, opts WorktreeApplyOptions) ([]string, []string, error) {
 	var written []string
 
 	// 2. Repo materializers (settings, files, hooks) targeted at the worktree.
@@ -1142,6 +1157,7 @@ func installWorktreeMaterialization(cfg *config.WorkspaceConfig, configDir, inst
 	}
 
 	matFiles, envOutputs, err := runRepoMaterializers(materializers, repoMaterializeInputs{
+		HookNiwa:        hookNiwa,
 		Cfg:             cfg,
 		ConfigDir:       configDir,
 		RepoName:        repo,
@@ -1289,7 +1305,7 @@ func installWorktreeContextLayer(cfg *config.WorkspaceConfig, configDir, instanc
 	// worktree has run, because whether this section joins a document that
 	// already exists or has to stand as one is decided by what that install
 	// wrote.
-	probe, err := probeContextTree(producer.ContextProbeSpec(worktreePath))
+	probe, err := probeContextTree(context.Background(), producer.ContextProbeSpec(worktreePath))
 	if err != nil {
 		return nil, nil, err
 	}
@@ -1307,7 +1323,7 @@ func installWorktreeContextLayer(cfg *config.WorkspaceConfig, configDir, instanc
 		return nil, nil, fmt.Errorf("worktree context layer: %w", err)
 	}
 
-	written, excludes, err := applyPlan(plan)
+	written, excludes, err := applyPlanIn(context.Background(), plan)
 	if err != nil {
 		return nil, nil, err
 	}

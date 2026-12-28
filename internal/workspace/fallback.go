@@ -11,6 +11,7 @@ import (
 
 	"github.com/tsukumogami/niwa/internal/childoutput"
 	"github.com/tsukumogami/niwa/internal/config"
+	"github.com/tsukumogami/niwa/internal/envtext"
 	"github.com/tsukumogami/niwa/internal/source"
 	"github.com/tsukumogami/niwa/internal/testfault"
 )
@@ -137,7 +138,8 @@ func cloneAndCopy(ctx context.Context, cloneURL, ref, subpath, stagingDir string
 func shallowCloneToTemp(ctx context.Context, cloneURL, ref string) (tmp, oid string, err error) {
 	tmp, err = os.MkdirTemp("", "niwa-fallback-")
 	if err != nil {
-		return "", "", fmt.Errorf("fallback: create temp dir: %w", err)
+		return "", "", envtext.Error(ctx, fmt.Errorf("fallback: create temp dir: %w", err),
+			"fallback: the folder for temporary files, which TMPDIR can name, can't be used")
 	}
 
 	args := []string{"clone", "--depth", "1"}

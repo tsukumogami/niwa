@@ -44,7 +44,8 @@ var writeStopNoteFunc = workspace.WriteStopNote
 // keeps niwa from waking the session by itself (stopped-on-purpose). It
 // returns the note for noteStopAgain.
 func noteStop(root, transcript, sessionID, prior string) (workspace.StopNote, error) {
-	return writeNote(root, transcript, sessionID, prior, workspace.StopNoteByNiwaStop, nil)
+	note := stopNoteNow(transcript, sessionID, prior, workspace.StopNoteByNiwaStop, nil)
+	return note, writeStopNoteFunc(root, note)
 }
 
 // noteStopAgain writes note once more with the time it is now, for niwa stop
@@ -64,24 +65,24 @@ func noteStopDown(root, sessionID string) error {
 	})
 }
 
-// noteStopSeen is noteStop for retask, which names only the calls that are
-// still unanswered now and that its own first read saw unanswered. A call
+// seenStopNote is the note retask writes before a stop. It names only the calls
+// that are still unanswered now and that its own first read saw unanswered. A call
 // made between that read and this one was never part of what retask judged
 // the session to be waiting on, so the note leaves it out and a later retask
 // labels it cut. A busy worker's turn moves on between the two reads, which
 // is why the note isn't that read's list as it stood. by is the retask
 // caller kind, so the note never reads as a person's niwa stop.
-func noteStopSeen(root, transcript, sessionID, prior, by string, seen []sources.PendingCall) error {
+func seenStopNote(transcript, sessionID, prior, by string, seen []sources.PendingCall) workspace.StopNote {
 	ids := pendingIDs(seen)
-	_, err := writeNote(root, transcript, sessionID, prior, by, func(c sources.PendingCall) bool {
+	return stopNoteNow(transcript, sessionID, prior, by, func(c sources.PendingCall) bool {
 		return slices.Contains(ids, c.ID)
 	})
-	return err
 }
 
-// writeNote reads the transcript's unanswered calls and writes the stop note
-// naming those keep allows, or all of them when keep is nil, written by by.
-func writeNote(root, transcript, sessionID, prior, by string, keep func(sources.PendingCall) bool) (workspace.StopNote, error) {
+// stopNoteNow reads the transcript's unanswered calls and gives the stop note
+// naming those keep allows, or all of them when keep is nil, as by's. It writes
+// nothing.
+func stopNoteNow(transcript, sessionID, prior, by string, keep func(sources.PendingCall) bool) workspace.StopNote {
 	// A transcript that can't be read leaves the note naming no call.
 	// Returning the error instead would refuse the stop itself, which a stuck
 	// worker may need.
@@ -89,13 +90,12 @@ func writeNote(root, transcript, sessionID, prior, by string, keep func(sources.
 	if keep != nil {
 		calls = slices.DeleteFunc(calls, func(c sources.PendingCall) bool { return !keep(c) })
 	}
-	note := workspace.StopNote{
+	return workspace.StopNote{
 		SessionID:      sessionID,
 		PendingCallIDs: pendingIDs(calls),
 		PriorClass:     prior,
 		By:             by,
 	}
-	return note, writeStopNoteFunc(root, note)
 }
 
 // pendingIDs are the ids of calls.

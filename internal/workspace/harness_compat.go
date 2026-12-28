@@ -3,10 +3,11 @@ package workspace
 import (
 	"context"
 	"os"
-	"os/exec"
 	"regexp"
 	"strconv"
 	"strings"
+
+	"github.com/tsukumogami/niwa/internal/childproc"
 )
 
 // claudeBaselineVersion is the known-good Claude Code version for per-repo
@@ -35,7 +36,7 @@ var claudeVersionPattern = regexp.MustCompile(`(\d+)\.(\d+)\.(\d+)`)
 // be probed. The deliberate fallback to unsupported only happens when a version
 // is successfully parsed and is below the baseline.
 func SupportsWorktreeHooks(ctx context.Context) bool {
-	out, err := exec.CommandContext(ctx, "claude", "--version").Output()
+	out, err := childproc.Command(ctx, "claude", "--version").Output()
 	if err != nil {
 		// claude not on PATH or probe failed: optimistic — assume supported.
 		return true
@@ -136,4 +137,13 @@ func WorktreeDelegationFor(h HarnessSupport) (*WorktreeDelegation, error) {
 		return &WorktreeDelegation{Supported: false}, err
 	}
 	return &WorktreeDelegation{Supported: h.WorktreeHooks, NiwaPath: niwaPath}, nil
+}
+
+// worktreeDelegationAt is WorktreeDelegationFor with hooks that run the niwa a
+// program named, by its link hookNiwa, or the running niwa's when it's empty.
+func worktreeDelegationAt(h HarnessSupport, hookNiwa string) (*WorktreeDelegation, error) {
+	if hookNiwa == "" {
+		return WorktreeDelegationFor(h)
+	}
+	return &WorktreeDelegation{Supported: h.WorktreeHooks, NiwaPath: hookNiwa, NamedNiwa: true}, nil
 }

@@ -88,8 +88,8 @@ func TestVerdictPassSharesOneEnvBesideTheRule(t *testing.T) {
 	t.Cleanup(func() {
 		removalpass.NewRemovalEnv, removalpass.EvaluateFunc, removalpass.ExtraScanOptions = prevEnv, prevEval, prevScan
 	})
-	removalpass.NewRemovalEnv = func(root, home, pathEnv string) *removal.Env {
-		env = prevEnv(root, home, pathEnv)
+	removalpass.NewRemovalEnv = func(root, home, pathEnv string, opts ...removal.EnvOption) *removal.Env {
+		env = prevEnv(root, home, pathEnv, opts...)
 		return env
 	}
 	scanning := make(chan struct{})

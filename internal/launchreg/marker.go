@@ -8,6 +8,9 @@ import (
 	"github.com/tsukumogami/niwa/internal/removal"
 )
 
+// MarkerClock gives the time WritePending writes. A test sets it.
+var MarkerClock = time.Now
+
 // WritePending writes the pending marker, removal.DispatchPendingMarker,
 // holding an RFC3339 creation timestamp. It is dropped inside a dispatch's
 // instance when the instance is made and removed only once the session mapping
@@ -22,7 +25,7 @@ func WritePending(instancePath string) error {
 	if err := os.MkdirAll(filepath.Dir(marker), 0o700); err != nil {
 		return err
 	}
-	ts := time.Now().UTC().Format(time.RFC3339)
+	ts := MarkerClock().UTC().Format(time.RFC3339)
 	return os.WriteFile(marker, []byte(ts+"\n"), 0o600)
 }
 

@@ -2,7 +2,6 @@ package observe
 
 import (
 	"os"
-	"path/filepath"
 	"sync"
 	"testing"
 	"time"
@@ -43,20 +42,11 @@ func newResetHarness(t *testing.T) *resetHarness {
 	if err := RemoveUnstickState(h.home, sessA); err != nil {
 		t.Fatal(err)
 	}
-	jobs := t.TempDir()
-	dir := filepath.Join(jobs, sessA[:8])
-	if err := os.Mkdir(dir, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(dir, "state.json"), []byte(`{"sessionId":"`+sessA+`"}`), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	h.w.cfg.JobsDir = jobs
 	return h
 }
 
 func (h *resetHarness) dialog() {
-	h.r.listing = runner.Listing{Rows: []runner.Row{waitingRowFor(sessA, "sandbox request")}}
+	h.r.listing = runner.Listing{Rows: []runner.Row{h.stand(sessA)}}
 }
 
 func (h *resetHarness) working() {
@@ -64,6 +54,7 @@ func (h *resetHarness) working() {
 }
 
 func (h *resetHarness) idle() {
+	h.job(sessA, noneInFlight)
 	h.r.listing = runner.Listing{Rows: []runner.Row{{ID: sessA[:8], SessionID: sessA, PID: 4243, Status: "idle", State: "working"}}}
 }
 

@@ -105,18 +105,18 @@ func (c *Collector) notices() []notice {
 	var out []notice
 	now := c.now()
 	for _, n := range c.ServedNotes() {
-		kind, project, env, path, domain := fields(n.Identity)
+		kind, project, env, path, domain := c.fields(n.Identity)
 		out = append(out, notice{
 			text:       fmt.Sprintf(servedFormat, kind, project, env, path, domain, reasonClause(n.Reason), formatAge(now.Sub(n.OldestResolvedAt))),
 			needsLogin: true,
 		})
 	}
 	for _, id := range c.Misses() {
-		kind, project, env, path, domain := fields(id)
+		kind, project, env, path, domain := c.fields(id)
 		out = append(out, notice{text: fmt.Sprintf(missFormat, kind, project, env, path, domain), needsLogin: true})
 	}
 	for _, id := range c.LockTimeouts() {
-		kind, project, env, path, domain := fields(id)
+		kind, project, env, path, domain := c.fields(id)
 		out = append(out, notice{text: fmt.Sprintf(lockTimeoutFormat, kind, project, env, path, domain)})
 	}
 	if dir, ok := c.WorkTreeDir(); ok {
@@ -296,12 +296,16 @@ func plural(n int64, unit string) string {
 
 // fields returns an identity's fields cleaned for display. An empty kind
 // reads as "vault" so the sentence still parses.
-func fields(id Identity) (kind, project, env, path, domain string) {
+func (c *Collector) fields(id Identity) (kind, project, env, path, domain string) {
 	kind = clean(id.Kind)
 	if kind == "" {
 		kind = "vault"
 	}
-	return kind, clean(id.ProjectID), clean(id.Environment), clean(id.FolderPath), clean(id.APIDomain)
+	domain = id.APIDomain
+	if c.showDomain != nil {
+		domain = c.showDomain(domain)
+	}
+	return kind, clean(id.ProjectID), clean(id.Environment), clean(id.FolderPath), clean(domain)
 }
 
 // clean strips control and line-separator characters from a field and caps
