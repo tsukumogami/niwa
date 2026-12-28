@@ -125,7 +125,10 @@ read, an instance another session uses or might, an instance a live process
 is using (each is named by its pid, program and first argument, with nothing
 shown after the argument's first space, colon, =, comma or semicolon, or a
 full-width or small form of one), and an
-instance the workspace's before-removal gate keeps. The gate
+instance the workspace's before-removal gate keeps. So is an instance with a
+session niwa stopped and still owes a wake, gave up on waking or can't tell
+about; no flag of cleanup goes past that, and niwa destroy --force <name> is
+what removes it anyway. The gate
 is asked with step destroy, as niwa destroy asks it, and only when nothing
 about the instance's sessions blocks the cleanup; otherwise a gate the
 workspace declares is named as not checked. An instance holding work

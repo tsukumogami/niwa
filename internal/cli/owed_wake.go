@@ -49,6 +49,9 @@ func owedWakeWay(instanceDirs []string) string {
 }
 
 // owesWake reports whether one of the reasons k was kept for is an owed wake.
+// It goes by the check's name: the owed wakes are the only items of the
+// preflight that carry CheckHold, so another kind of hold added there needs a
+// mark of its own here.
 func owesWake(k removalpass.DestroyKept) bool {
 	for _, it := range k.Items {
 		if it.Check == removal.CheckHold {

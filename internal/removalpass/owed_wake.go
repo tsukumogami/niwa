@@ -184,7 +184,7 @@ func withOwedWakes(facts []removal.SessionFacts, wakes map[string]removal.OwedWa
 // niwa still owes a wake, or gave up on waking, and which it can't tell about:
 // one item for each, in the words the removal rule keeps the instance with.
 // destroy, reset and cleanup ask it, before they start and again right before
-// the first removal.
+// the first removal, and so does the pass in its last look (owedWakeWhy).
 func OwedWakeItems(root, instancePath string) []PreflightItem {
 	mappings, _, err := workspace.ReadSessionStore(root)
 	if err != nil {

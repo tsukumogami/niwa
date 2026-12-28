@@ -20,7 +20,8 @@ import (
 
 // UnitSessionFacts reads the facts of every session mapped to the instance at
 // instancePath, for the removal rule's Unit.Sessions. It is the one place
-// removal reads a session's facts, and it reads them with the readers niwa
+// removal reads a session's facts, but for the owed wakes OwedWakeItems reads
+// again on its own, and it reads them with the readers niwa
 // sessions uses, so the two can't disagree. It writes nothing.
 //
 // A session counts when a mapping niwa dispatch wrote names it with a usable
@@ -95,8 +96,8 @@ func UnitSessionFacts(ctx context.Context, root, instancePath, jobsDir string, n
 		deleted := SessionDeleted(jobsDir, c)
 		var koto removal.KotoWait
 		if !deleted {
-			// A deleted session keeps nothing, so neither its mode nor its
-			// wait is asked.
+			// A deleted session keeps nothing but for an owed wake, which
+			// is read below, so neither its mode nor its wait is asked.
 			m := observe.Marker{SessionID: c.SessionID, DispatchID: c.DispatchID, WorkspaceRoot: c.WorkspaceRoot, Instance: c.InstancePath}
 			mode.Answer = RemovalModeAnswer(gate.Mode(m, nil, func() (clidoc.ModeFact, clidoc.Activity) { return own, act }), now)
 			koto = removalKotoWait(gate, c, now)
