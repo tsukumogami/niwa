@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/tsukumogami/niwa/internal/removalpass"
@@ -94,6 +95,46 @@ func useFailingVault(t *testing.T, v failingVault, limit time.Duration) {
 	t.Setenv("XDG_STATE_HOME", t.TempDir())
 }
 
+// stoodStill is how long, on the machine's clock, one resolution on the fake one
+// may take. It is no measure of speed, only an end for one that hangs.
+const stoodStill = time.Minute
+
+// useFailingVaultOnFakeClock is useFailingVault with the resolution, and only
+// that, on synctest's clock: the workspace's command runs after it, on the real
+// one. The fake clock moves only while everything in the bubble waits, so a
+// silent vault's time runs out as it does in niwa, and a busy machine takes
+// nothing from the short rest of the limit niwa keeps for the stored values.
+func useFailingVaultOnFakeClock(t *testing.T, v failingVault, limit time.Duration) {
+	t.Helper()
+	useFailingVault(t, v, limit)
+	resolve := removalpass.ResolveHookSecrets
+	removalpass.ResolveHookSecrets = func(ctx context.Context, req workspace.HookSecretsRequest) *workspace.HookSecrets {
+		now := time.Now().Round(0)
+		resolved := make(chan *workspace.HookSecrets, 1)
+		go func() {
+			defer close(resolved)
+			var h *workspace.HookSecrets
+			synctest.Test(t, func(*testing.T) {
+				// The bubble's clock starts in 2000, before the values were stored.
+				time.Sleep(time.Until(now))
+				// The caller's context runs on the clock outside, and synctest
+				// panics when something outside ends a wait in the bubble.
+				h = resolve(context.WithoutCancel(ctx), req)
+			})
+			resolved <- h
+		}()
+		select {
+		case h := <-resolved:
+			return h
+		case <-time.After(stoodStill):
+			// A wait for something outside the bubble stops its clock. Every later
+			// resolution would hang as well, so this ends the run, as synctest does
+			// when it finds a deadlock.
+			panic(fmt.Sprintf("%s: resolving the secrets hung for %s: something in it waits for more than the fake clock", t.Name(), stoodStill))
+		}
+	}
+}
+
 // storeValues remembers a value for each key, resolved age ago.
 func storeValues(t *testing.T, age time.Duration, values map[string]string) {
 	t.Helper()
@@ -158,7 +199,7 @@ func assertNoStoredValue(t *testing.T, texts ...string) {
 func TestCleanupRunsTheGateWithStoredSecretsWhenTheProviderIsSlow(t *testing.T) {
 	f := newCleanupFixture(t)
 	f.seed(t, tgtAlpha)
-	useFailingVault(t, failingVault{answers: 5 * time.Second, err: loggedOut()}, time.Second)
+	useFailingVaultOnFakeClock(t, failingVault{answers: 5 * time.Second, err: loggedOut()}, time.Second)
 	storeValues(t, 3*time.Hour, map[string]string{"store-access": storedAccessValue, "store-secret": storedSecretValue})
 	body, log := lengthsGate(t)
 	appendConfigText(t, f.root, failingVaultDecls)
