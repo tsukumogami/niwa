@@ -671,7 +671,9 @@ every removal pass leaves the instance whole, and `niwa stop`, `niwa cleanup`,
 `niwa retire`, `niwa destroy`, `niwa reset`, `niwa resume` and `niwa retask` refuse
 with `held-by-program`. Apart from a `niwa watch` review, which retask takes too,
 resume and retask take only a session with a launch record, so they give
-`unknown-target` for one you registered and haven't composed a launch for yet. What
+`unknown-target` for one you registered and haven't composed a launch for yet. For
+one whose launch you composed, retask gives `invalid-record`, during the hold and
+after it: niwa has no short id of a session it didn't start. What
 the hold covers, and how a person ends the hold of a program that is gone, is in
 [the instance guide](ephemeral-session-instances.md#an-instance-a-program-holds).
 
@@ -756,6 +758,10 @@ prompt and no `--`, so you can add the flags that choose how your program talks 
 Claude Code. Then send `FirstMessage`, unless it is empty.
 
 Put no secret in a launch's arguments.
+
+`ComposeLaunch` too takes the instance's lock without waiting for it. When another
+session was held in the instance before, `niwa.ErrLockHeld` can also mean that a
+change of that session's authority is under way. Call again a little later.
 
 Compose once for each start, right before it. Each call has a `StartID` of its own,
 which the session has as `NIWA_START_ID`, and otherwise gives the same launch, as

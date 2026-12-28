@@ -100,7 +100,9 @@ type Composing struct {
 // authority record is never replaced, since a person can have changed it.
 //
 // A write that fails takes back what this call wrote, last first, and puts back
-// what it replaced. The hold and the session mapping stay.
+// what it replaced. When one can't be taken back, the ones before it stay too: the
+// authority record is the first, so an earlier session's is never put back beside
+// records that name this one. The hold and the session mapping stay.
 //
 // The instance's lock is held throughout, and the authority record's while an
 // earlier session's is replaced. Neither is waited for: a taken one is an error
@@ -133,6 +135,7 @@ func Compose(ctx context.Context, c Composing) error {
 			for _, w := range slices.Backward(writes[:i+1]) {
 				if err := w.undo(); err != nil {
 					why = fmt.Errorf("%w; and taking back %s: %v", why, w.what, err)
+					break
 				}
 			}
 			return why
@@ -176,10 +179,14 @@ func (c Composing) plan(now time.Time) (writes []composeWrite, release func(), e
 	if err != nil {
 		return nil, nil, err
 	}
-	// The instance has composed this session before when its lineage entry or its
-	// launch record names the session, and so stays as it is. A resume that got a
-	// new id moves the launch record to it, but not the entry.
-	same := len(entry) == 0 || len(record) == 0
+	// The authority record stays as it is when it's this session's already. It
+	// isn't yet after a call that was killed before the launch record: what it
+	// wrote is written anew.
+	owner, err := workspace.AuthorityRecordSession(c.Root, c.DispatchID)
+	if err != nil {
+		return nil, nil, err
+	}
+	same := owner == c.SessionID
 	release = func() {}
 	if !same {
 		if release, err = c.lockAuthority(); err != nil {
@@ -206,7 +213,7 @@ func (c Composing) lockAuthority() (release func(), err error) {
 
 // planAuthority gives the writes of the authority record and its copy: both,
 // when what is there isn't of the same session. When only one of the two is
-// there, as after a killed call, the other is made from it.
+// there, the other is made from it.
 func (c Composing) planAuthority(same bool) ([]composeWrite, error) {
 	inInstance, haveRecord, err := workspace.ReadAuthorityRecord(c.Instance)
 	if err != nil {

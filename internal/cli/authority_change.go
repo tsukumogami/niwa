@@ -380,6 +380,11 @@ func authorityChange(ctx context.Context, out, stderr io.Writer, jsonOut, target
 	grants := authcheck.GrantResolver{Root: root, Policy: policy}
 	var entry authority.HistoryEntry
 	err = workspace.RewriteAuthorityRecord(root, c.InstancePath, c.DispatchID, func(rec *authority.Record) error {
+		// The session was resolved before the lock was taken, and another one
+		// can have been given the instance since.
+		if err := checkRecordSession(root, c); err != nil {
+			return err
+		}
 		// Every check that reads the target's record reads the copy at
 		// the workspace root, under its lock: the copy in the target's
 		// instance is one the target could edit.
@@ -585,6 +590,25 @@ func (ch *authorityChanger) checkTarget(targetSession string, rec authority.Reco
 	if ch.dispatchID == "" || rec.ParentDispatchID != ch.dispatchID {
 		return waitRefuse(authorityChangeCommand, clidoc.ReasonNotDispatcher,
 			"the session's record at the workspace root names another parent dispatch, and a session can change only the sessions it dispatched itself; ask that session's dispatcher or a person, so nothing changed")
+	}
+	return nil
+}
+
+// checkRecordSession refuses when the authority record of c's dispatch belongs
+// to another session than c by now. One that no record gives to a session yet,
+// as right after a dispatch, is c's.
+func checkRecordSession(root string, c sessionlist.Candidate) error {
+	owner, err := workspace.AuthorityRecordSession(root, c.DispatchID)
+	var unread *workspace.AuthoritySessionError
+	switch {
+	case errors.As(err, &unread):
+		return waitRefuse(authorityChangeCommand, clidoc.ReasonTargetUnusable,
+			"niwa can't read %s, which says which session this authority record belongs to (%s), so nothing was changed", unread.Path, unread.Class)
+	case err != nil:
+		return err
+	case owner != "" && owner != c.SessionID:
+		return waitRefuse(authorityChangeCommand, clidoc.ReasonTargetUnusable,
+			"session %s's instance now belongs to session %s, so nothing was changed; to change that session's authority, name it with --session", c.SessionID, owner)
 	}
 	return nil
 }

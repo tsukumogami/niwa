@@ -92,8 +92,9 @@ type launching struct {
 // The session stays held, so the program can compose again or end the hold. What
 // a call wrote whose process was killed stays, and the session is held then too.
 //
-// It takes the instance's lock and doesn't wait for it: ErrLockHeld matches the
-// error, and the call can be made again. ErrLockUnsupported matches it on a
+// It takes the instance's lock, and that of the authority record when the record
+// is of a session the instance held before. It doesn't wait for them: ErrLockHeld
+// matches the error, and the call can be made again. ErrLockUnsupported matches it on a
 // platform without locks. Any other error is an *Error. The reasons are
 // session-not-registered (reg isn't one RegisterSession returned in this
 // process), shell-missing (the instance was prepared without a shell; end the

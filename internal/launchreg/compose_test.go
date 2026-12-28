@@ -200,6 +200,11 @@ func TestCompose_ErrorAtEachWrite(t *testing.T) {
 func composedAndChanged(t *testing.T, r Registering) {
 	t.Helper()
 	must(t, Compose(t.Context(), r.composing()))
+	raiseLevel(t, r)
+}
+
+func raiseLevel(t *testing.T, r Registering) {
+	t.Helper()
 	rec, _, err := workspace.ReadAuthorityRecord(r.Instance)
 	must(t, err)
 	rec.Level, rec.LevelCeiling = authority.Autonomous, authority.Autonomous
@@ -239,6 +244,16 @@ func TestCompose_AfterAnotherSession(t *testing.T) {
 	c := anotherSession(t, r)
 	paths := composePaths(t, c)
 	before := tree(t, r.Root)
+	// The lock a change of the authority record takes is held at every write.
+	eachWrite(t, func(n int, write func() error) error {
+		if release, err := filelock.TryFileLock(workspace.AuthorityLockPath(r.Root, r.DispatchID), "a test"); !errors.Is(err, filelock.ErrLockHeld) {
+			t.Errorf("at write %d the authority record's lock is free: %v", n, err)
+			if err == nil {
+				release()
+			}
+		}
+		return write()
+	})
 	must(t, Compose(t.Context(), c))
 	after := tree(t, r.Root)
 	for _, path := range paths {
@@ -287,6 +302,85 @@ func TestCompose_AnAuthorityRecordOfNoKnownSession(t *testing.T) {
 	must(t, os.Remove(paths[3]))
 	must(t, Compose(t.Context(), r.composing()))
 	wantLevel(t, r, authority.Strict)
+}
+
+// A process killed before or after any write of a second session's launch leaves
+// the authority record the earlier session's until the launch record names the
+// second one, and by then the record is the strictest. A level raised in between
+// is the earlier session's, and composing again starts the second one without it.
+func TestCompose_AfterADeathOfASecondSessionsCall(t *testing.T) {
+	for n := 1; n <= 5; n++ {
+		for _, did := range []bool{false, true} {
+			t.Run(fmt.Sprintf("write %d, made %v", n, did), func(t *testing.T) {
+				r := registered(t)
+				c := anotherSession(t, r)
+				killed := false
+				eachWrite(t, func(i int, write func() error) error {
+					if i != n || killed {
+						return write()
+					}
+					killed = true
+					if did {
+						must(t, write())
+					}
+					panic("killed")
+				})
+				func() {
+					defer func() { _ = recover() }()
+					_ = Compose(t.Context(), c)
+				}()
+				if !killed {
+					t.Fatal("the call never got there")
+				}
+				want := holderSession
+				if n == 5 || n == 4 && did {
+					want = secondSession
+					wantLevel(t, r, authority.Strict)
+				}
+				if owner, err := workspace.AuthorityRecordSession(r.Root, r.DispatchID); err != nil || owner != want {
+					t.Errorf("the authority record is of %s, %v, want %s", owner, err, want)
+				}
+				if want == holderSession {
+					raiseLevel(t, r)
+				}
+				must(t, Compose(t.Context(), c))
+				wantLevel(t, r, authority.Strict)
+			})
+		}
+	}
+}
+
+// When a write fails and one before it can't be taken back, the earlier session's
+// authority isn't put back either, and the second one never gets it.
+func TestCompose_WhatCannotBeTakenBack(t *testing.T) {
+	for name, tc := range map[string]struct{ fails, stays int }{
+		"the lineage entry": {4, 2},
+		"the launch record": {5, 3},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := registered(t)
+			c := anotherSession(t, r)
+			stays := composePaths(t, c)[tc.stays]
+			failed := false
+			eachWrite(t, func(i int, write func() error) error {
+				if i != tc.fails || failed {
+					return write()
+				}
+				failed = true
+				// A folder at its path can't be replaced by a file.
+				must(t, os.Remove(stays))
+				must(t, os.MkdirAll(filepath.Join(stays, "in the way"), 0o700))
+				return errDisk
+			})
+			if err := Compose(t.Context(), c); !errors.Is(err, errDisk) || !strings.Contains(err.Error(), "taking back the session's "+strings.TrimPrefix(name, "the ")) {
+				t.Errorf("the error is %v", err)
+			}
+			wantLevel(t, r, authority.Strict)
+			must(t, os.RemoveAll(stays))
+			must(t, Compose(t.Context(), c))
+			wantLevel(t, r, authority.Strict)
+		})
+	}
 }
 
 // While an earlier session's authority is being changed its record isn't
