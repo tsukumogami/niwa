@@ -339,6 +339,33 @@ func TestHold_SweepKeepsTheRunningMode(t *testing.T) {
 	}
 }
 
+// A launch record that can't be read may be the one that names the session, so
+// the sweep leaves every old mode while there is one.
+func TestSweep_KeepsRunningModesBesideAnUnreadableLaunchRecord(t *testing.T) {
+	for _, c := range []struct {
+		name  string
+		text  string
+		stays bool
+	}{
+		{"none", "", false},
+		{"a damaged one", "{", true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			f := newHeldFixture(t)
+			must(t, workspace.RecordRunningMode(f.root, heldSession, "plan", time.Now()))
+			old := time.Now().Add(-2 * workspace.RunningModeKeep)
+			must(t, os.Chtimes(filepath.Join(workspace.RunningModeDir(f.root), heldSession+".json"), old, old))
+			if c.text != "" {
+				must(t, os.WriteFile(filepath.Join(workspace.LaunchDir(f.root), heldDispatch+".json"), []byte(c.text), 0o600))
+			}
+			SweepLaunchRecords(f.root, filepath.Dir(f.claude), io.Discard, time.Now())
+			if _, err := workspace.ReadRunningMode(f.root, heldSession); (err == nil) != c.stays {
+				t.Errorf("the mode after the sweep: %v, want it kept: %v", err, c.stays)
+			}
+		})
+	}
+}
+
 // A folder can be missing because its disk isn't mounted. A hold ended
 // meanwhile stays ended once it is back, and the pass that finds it then goes
 // by its ordinary rules. A hold nobody ended still keeps it.

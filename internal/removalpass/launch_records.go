@@ -31,12 +31,16 @@ var findTranscriptFunc = sessiontranscript.Find
 
 // sweepRunningModes removes the old running mode records of sessions no launch
 // record names and no program holds. A session still running writes its own again
-// at its next tool call. Nothing is swept when niwa can't tell which sessions are
-// held: the holder records can't be listed, or one that can't be read has no
-// session id in its file name.
+// at its next tool call. Nothing is swept when niwa can't tell which sessions
+// those are: a launch record can't be read, the holder records can't be listed,
+// or one that can't be read has no session id in its file name.
 func sweepRunningModes(workspaceRoot string, entries []workspace.LaunchRecordEntry, w io.Writer, now time.Time) {
 	owned := map[string]bool{}
 	for _, e := range entries {
+		// Its file name gives a dispatch id at most, not whose session it is.
+		if e.Err != nil && e.Record.SessionID == "" {
+			return
+		}
 		owned[e.Record.SessionID] = true
 	}
 	// A folder that can't be listed is named in the kept line of every instance.
