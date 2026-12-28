@@ -112,16 +112,21 @@ func useFailingVaultOnFakeClock(t *testing.T, v failingVault, limit time.Duratio
 	useFailingVault(t, v, limit)
 	resolve := removalpass.ResolveHookSecrets
 	removalpass.ResolveHookSecrets = func(ctx context.Context, req workspace.HookSecretsRequest) *workspace.HookSecrets {
+		// Round(0) leaves only the wall clock: the bubble's clock can't be compared
+		// with a monotonic reading taken outside it.
 		now := time.Now().Round(0)
 		resolved := make(chan *workspace.HookSecrets, 1)
 		go func() {
 			defer func() {
 				// synctest panics when a goroutine is left behind, and its message
-				// names neither the test nor what still waits.
+				// names neither the test nor what still waits. This adds the test's
+				// name, and SetTraceback the stacks of the other goroutines.
 				if p := recover(); p != nil {
 					debug.SetTraceback("all")
 					panic(fmt.Sprintf("%s: resolving the secrets on the fake clock: %v; the stacks below show what still waits", t.Name(), p))
 				}
+				// When synctest fails the test instead, nothing was sent: closing
+				// ends the wait below at once, not after stoodStill.
 				close(resolved)
 			}()
 			var h *workspace.HookSecrets
@@ -232,7 +237,8 @@ func TestCleanupRunsTheGateWithStoredSecretsWhenTheProviderIsSlow(t *testing.T) 
 }
 
 // The control: when the same provider fails inside the limit, its stored values
-// are used too. Only the time it takes differs from the test above.
+// are used too. It resolves on the real clock, unlike the test above, whose
+// provider takes its whole share of the limit.
 func TestCleanupRunsTheGateWithStoredSecretsWhenTheProviderFailsInTime(t *testing.T) {
 	f := newCleanupFixture(t)
 	f.seed(t, tgtAlpha)
