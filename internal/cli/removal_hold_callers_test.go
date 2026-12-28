@@ -115,9 +115,9 @@ var sessionHoldAskers = map[string]holdAsker{
 	"watch.go:launchContainedSession": {why: "its callers are listed here"},
 
 	"watch_open.go:openStagedReview": {asks: []holdAsk{{"watch_open.go:openStagedReview", "programHoldFunc", 1}},
-		why: "it asks when the session is gone, and attaches to a live one without asking"},
-	"watch_decide.go:stop":                        {why: "it stops the session the staged document was made in without asking"},
-	"session_attach_register.go:runSessionAttach": {why: "it attaches to the worktree a person names without asking"},
+		why: "it asks when the session is gone. It doesn't ask yet before it attaches to a review whose job entry is still there, which can start a second process: niwa#1713"},
+	"watch_decide.go:stop":                        {why: "it doesn't ask yet before it stops the session the staged document was made in: niwa#2137"},
+	"session_attach_register.go:runSessionAttach": {why: "it can't start a session today: nothing writes the conversation id it resumes on (niwa#265)"},
 }
 
 // holdWrappers is where the functions the two lists name as asks reach the
