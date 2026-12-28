@@ -8,10 +8,10 @@ import (
 	"errors"
 	"io"
 	"io/fs"
-	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -171,6 +171,23 @@ func contents(t *testing.T, dir string) map[string]string {
 	return held
 }
 
+// changed is every path that came, went or holds something else in after.
+func changed(before, after map[string]string) []string {
+	var paths []string
+	for p, held := range before {
+		if now, there := after[p]; !there || now != held {
+			paths = append(paths, p)
+		}
+	}
+	for p := range after {
+		if _, there := before[p]; !there {
+			paths = append(paths, p)
+		}
+	}
+	slices.Sort(paths)
+	return paths
+}
+
 // A finished, unreleased hold keeps its instance as it is, whatever niwa and
 // Claude Code know of the session. The same instance goes without the hold.
 func TestHold_KeepsItsInstance(t *testing.T) {
@@ -212,8 +229,8 @@ func TestHold_KeepsItsInstance(t *testing.T) {
 			f.write(t, f.hold())
 			before := contents(t, f.root)
 			res, out := f.pass(t, PassActAll, f.pastTheWait())
-			if after := contents(t, f.root); !maps.Equal(before, after) {
-				t.Errorf("the pass changed the workspace: %d entries before, %d after\n%s", len(before), len(after), out)
+			if c := changed(before, contents(t, f.root)); len(c) != 0 {
+				t.Errorf("the pass changed %v\n%s", c, out)
 			}
 			if res.Reaped != 0 || len(res.Kept) != 1 || res.Kept[0].Answer() != clidoc.AnswerHeld || !strings.Contains(out, "a program that hosts Claude Code holds session "+heldSession) {
 				t.Errorf("the pass answered %+v and said %q; want one kept line naming the hold", res, out)
@@ -763,8 +780,13 @@ func TestHold_WrittenDuringAPass(t *testing.T) {
 		if !f.there(t, f.instance) || !strings.Contains(out, "holds session "+heldSession) {
 			t.Fatalf("written before the removal, mapped %v: %+v\n%s", mapped, res, out)
 		}
-		if state, err := workspace.LoadState(f.instance); err != nil || !state.IsReady() || len(before) != len(contents(t, f.instance)) {
-			t.Errorf("the instance isn't as it was: %+v, %v", state, err)
+		if state, err := workspace.LoadState(f.instance); err != nil || !state.IsReady() {
+			t.Errorf("the marker isn't restored: %+v, %v", state, err)
+		}
+		// The marker was written twice, and its state is read above.
+		marker := filepath.Join(f.instance, workspace.StateDir, workspace.StateFile)
+		if c := changed(before, contents(t, f.instance)); len(c) != 0 && !slices.Equal(c, []string{marker}) {
+			t.Errorf("mapped %v: the pass changed %v", mapped, c)
 		}
 	}
 }

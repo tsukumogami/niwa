@@ -155,7 +155,8 @@ func JudgeByRule(ctx context.Context, workspaceRoot string, u RollbackUnit, jobs
 }
 
 // judgeByRuleFunc is the rule JudgeByRule judges with; a test swaps it for a
-// verdict the rule doesn't give there.
+// verdict the rule doesn't give there. It isn't EvaluateFunc, which only the
+// passes judge with: swapping that one changes nothing here.
 var judgeByRuleFunc = removal.Evaluate
 
 // keptByHold is the verdict v once why keeps the instance too. One that let the

@@ -137,5 +137,8 @@ func dropLaunchRecord(root string, rec workspace.LaunchRecord, now time.Time) (b
 			return false, nil
 		}
 	}
-	return true, workspace.RemoveLaunchRecord(root, rec.DispatchID)
+	if err := workspace.RemoveLaunchRecord(root, rec.DispatchID); err != nil {
+		return false, err
+	}
+	return true, nil
 }

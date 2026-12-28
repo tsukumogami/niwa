@@ -27,8 +27,9 @@ import (
 //     its working directory in the tree or a file there open, keeps the tree;
 //  3. the gate, [session.before_remove], with step "trim": a refusal keeps
 //     the whole tree;
-//  4. whether a program that hosts Claude Code holds the instance now, which
-//     can have changed since the unit was judged: a hold keeps the tree;
+//  4. whether a program that hosts Claude Code holds the instance now: a hold
+//     keeps the tree. It is asked again here, although the unit was judged with
+//     it, so that the answer is the last thing read before the removal;
 //  5. the removal, through removal.TrimTree's no-follow walk from the
 //     instance's directory descriptor. It stops at a repository or another
 //     filesystem it meets and keeps what's left of the tree.
