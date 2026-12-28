@@ -1188,8 +1188,8 @@ The session watcher can stop a session that is stuck in the middle of its work
 and wake it again (see [the session watcher guide](session-watcher.md)). Between
 the two, the session looks finished: nothing runs, and its job entry may be gone.
 Its work isn't over, though, so its instance stays. Before a removal, niwa reads
-the watcher's state file of every session in the instance, by the id the session
-runs under now, and keeps the instance for any of these:
+the watcher's state file of every session in the instance, whichever of the
+session's ids the file is under, and keeps the instance for any of these:
 
 - **Owed.** niwa stopped the session and still means to wake it. The reason
   reads `held by session <id>: niwa stopped it and still owes it a wake`.
@@ -1209,15 +1209,31 @@ runs under now, and keeps the instance for any of these:
   with `--force`: once it can be read again, it keeps no instance but its own
   session's.
 
+A state file names its session and no instance. niwa finds the instance through
+the watcher's marker, its own session and launch records, Claude Code's job entry,
+or the folders that the session's transcript names. A session whose transcript
+names folders in two instances keeps both. When no record says where the session
+worked, and one of them can't be read, the file could belong to any instance, so
+it keeps every one that niwa is asked to remove. The reason then reads `session
+<id>: niwa may owe it a wake, and which instance it worked in can't be told:`,
+followed by the file or folder to look at. Once that can be read again, only the
+session's own instance is kept.
+
+A session that is gone for good keeps nothing, because nothing can wake it. That
+is one with no job entry, no transcript and no running process, where niwa could
+read all three places: `jobs/`, `projects/` and `sessions/` in `~/.claude`. If one
+of them is missing, or `CLAUDE_CONFIG_DIR` points somewhere else, niwa can't tell,
+and the instance stays.
+
 The keep ends with the session's next turn: an answer to a prompt that a person
 typed or a program sent. A prompt from a schedule or from another session doesn't
 settle it, and the instance then stays as one niwa can't tell about. The same
 holds while niwa's act on the session has no recorded outcome and the turn since
 didn't run to its end, because a second stop may have cut it off. So for a
 session nobody will wake, the way to keep its work is to resume it and have it go
-on. The keep applies to a deleted session too, and to one somebody stopped with
-`niwa stop`, for as long as the watcher's record says a wake is owed or was given
-up on. An instance the watcher has no record for is judged as it would be without
+on. The keep applies to a deleted session too, as long as its transcript is there,
+and to one somebody stopped with `niwa stop`, for as long as the watcher's record
+says a wake is owed or was given up on. An instance the watcher has no record for is judged as it would be without
 this check, and nothing is printed about it. The check is for the stops of the
 session watcher only: it doesn't read the records `niwa wake run` keeps.
 
