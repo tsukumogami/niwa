@@ -43,6 +43,9 @@ const (
 // Every other state is an authority check's own.
 const StateUnknown = "unknown"
 
+// FailureBind is the Failure of a step whose session's grant couldn't be read.
+const FailureBind = "bind"
+
 // Bounds on what one entry holds.
 const (
 	// MaxSteps is how many distinct steps one entry lists; More counts the
@@ -72,7 +75,7 @@ type Entry struct {
 
 	// Verdict is a step's verdict for the whole call: none, ask or deny.
 	Verdict string `json:"verdict,omitempty"`
-	// Failure is "bind" on a step whose session's grant couldn't be read.
+	// Failure is FailureBind on a step whose session's grant couldn't be read.
 	Failure string `json:"failure,omitempty"`
 	// State is the authority check's own state, before the gate judges a
 	// dispatch marker. It is empty on a step decided without the grant.
@@ -161,27 +164,28 @@ func (e Entry) clean() Entry {
 // it too: any program of the user can write to a record.
 func (e Entry) printable() Entry {
 	for _, f := range []*string{&e.Dispatch, &e.Instance, &e.Kind, &e.Verdict, &e.Failure, &e.State, &e.ReasonCode, &e.Level} {
-		*f = CleanField(*f)
+		*f = cleanField(*f)
 	}
 	e.Authorities = slices.Clone(e.Authorities)
 	for i := range e.Authorities {
-		e.Authorities[i] = CleanField(e.Authorities[i])
+		e.Authorities[i] = cleanField(e.Authorities[i])
 	}
 	e.Steps = slices.Clone(e.Steps)
 	for i := range e.Steps {
 		s := &e.Steps[i]
-		s.Operation, s.Verdict, s.Reason = CleanField(s.Operation), CleanField(s.Verdict), cleanTo(s.Reason, MaxReason)
+		s.Operation, s.Verdict, s.Reason = cleanField(s.Operation), cleanField(s.Verdict), cleanTo(s.Reason, MaxReason)
 		s.Needs = slices.Clone(s.Needs)
 		for j := range s.Needs {
-			s.Needs[j].Authority = CleanField(s.Needs[j].Authority)
+			s.Needs[j].Authority = cleanField(s.Needs[j].Authority)
 		}
 	}
 	return e
 }
 
-// CleanField keeps a name printable and short, as gate.log does: a rune that
-// doesn't print or shows as nothing becomes '?'.
-func CleanField(s string) string { return cleanTo(s, maxField) }
+// cleanField keeps a name printable and short: a rune that doesn't print or
+// shows as nothing becomes '?'. The rule is the one internal/gate keeps
+// gate.log by, written again because that package imports this one.
+func cleanField(s string) string { return cleanTo(s, maxField) }
 
 func cleanTo(s string, n int) string {
 	s = scrub.CapMarks(strings.Map(func(r rune) rune {

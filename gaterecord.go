@@ -92,7 +92,7 @@ type GateEntry struct {
 // GuardedStep is one guarded step of a call.
 type GuardedStep struct {
 	// Operation is the gate's name for it, such as pr-merge, or command-rule
-	// for a match of one of the workspace's command rules.
+	// for a match of a command rule, the workspace's or niwa's own.
 	Operation string
 	Verdict   string // none, ask or deny
 	Needs     []NeededAuthority
@@ -120,7 +120,9 @@ type NeededAuthority struct {
 //
 // The error is an *Error. An id that isn't a lowercase UUID has the reason
 // session-id-invalid, and a record that is there and can't be read the reason
-// failed. The record is under HOME, as the command's is.
+// failed. Another session's record that can't be read gives failed too, for a
+// dispatched session: niwa can't tell whether it holds entries of the same
+// dispatch. The record is under HOME, as the command's is.
 //
 // It sets no time limit of its own. Once ctx has ended the call returns ctx's
 // error, though a single read of a file isn't cut short. Several goroutines
@@ -168,7 +170,7 @@ func projectGateEntry(e gaterecord.Read) GateEntry {
 		Level:          e.Level,
 		Held:           slices.Clone(e.Authorities),
 		Verdict:        e.Verdict,
-		GrantUnread:    e.Failure != "",
+		GrantUnread:    e.Failure == gaterecord.FailureBind,
 		JudgedByMarker: e.JudgedByMarker,
 		Subagent:       e.Subagent,
 		MoreSteps:      e.More,

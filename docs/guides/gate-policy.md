@@ -3174,12 +3174,15 @@ The record can have gaps: an entry that couldn't be written in time is missing, 
 
 `--session` takes a lowercase UUID, and any id the session ran under. A session
 resumed under a new id keeps its dispatch, so its entries are shown with those
-of the id it was dispatched with, whichever you ask for. Entries that name no
-dispatch are shown under their own id only. `--json` prints one
+of the id it was dispatched with, whichever you ask for. An id's
+entries are brought in when at least one of them names the dispatch, and then
+all of them are. `--json` prints one
 [`niwa.gate.record/v1` document](program-results.md#niwagaterecordv1), and
 [`ReadGateRecord`](library.md#what-the-gate-decided) gives a Go program the same.
 The command exits 0 with a record, an empty one included, 1 when a record is
-there and can't be read, and 2 on a usage error.
+there and can't be read, and 2 on a usage error. For a dispatched session it
+also exits 1 when another session's record can't be read, since niwa can't tell
+whether that one holds entries of the same dispatch.
 
 ### What is recorded
 

@@ -68,7 +68,7 @@ func TestEveryGateRecordMemberIsProjectedOrListed(t *testing.T) {
 		case v.Kind() == reflect.Bool:
 			v.SetBool(!v.Bool())
 		case name == "failure":
-			v.SetString("") // the field says only whether there is one
+			v.SetString(gaterecord.FailureBind) // the field stands for this word alone
 		default:
 			fill(v, &n)
 		}

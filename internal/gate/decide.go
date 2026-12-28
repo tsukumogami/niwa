@@ -292,7 +292,9 @@ type item struct {
 	grant bool
 	// guards gives the guarded operations the item stands for, as the
 	// session's record names them. Only the record's own code calls it, so
-	// a fault in it can't reach the verdict.
+	// a fault in it can't reach the verdict. Every item with a rule must
+	// set it: without it the steps of the whole call go unrecorded, and
+	// nothing reports that.
 	guards func() []guard
 	// noPrompt is set when the item's ask became a deny because the
 	// session's permission mode doesn't prompt.

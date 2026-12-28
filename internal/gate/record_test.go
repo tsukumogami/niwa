@@ -165,10 +165,14 @@ func TestStepFaultChangesNoVerdict(t *testing.T) {
 	}
 }
 
-// The record cuts a reason to its own limit, which must hold the gate's.
-func TestRecordHoldsAWholeReason(t *testing.T) {
+// The record can't import the gate, so its limit for a reason and its word for
+// an unread grant are its own, and must agree with the gate's.
+func TestRecordAgreesWithTheGate(t *testing.T) {
 	if MaxReason > gaterecord.MaxReason {
 		t.Errorf("a gate reason has up to %d bytes and the record keeps %d", MaxReason, gaterecord.MaxReason)
+	}
+	if FailureBind != gaterecord.FailureBind {
+		t.Errorf("the gate's word for an unread grant is %q and the record's %q", FailureBind, gaterecord.FailureBind)
 	}
 }
 

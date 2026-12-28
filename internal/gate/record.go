@@ -227,7 +227,9 @@ func (g guard) grantWords(r reading) string {
 }
 
 // writeSentences are the gate-write reasons that are fixed text but for the
-// path's mark.
+// path's mark. A new one belongs here, or the record gives a vaguer reason.
+// Left out are the three reason...Liftable ones, which tell a person how to
+// set a role up: the record says recordWriteLiftable for all of them.
 var writeSentences = []string{
 	reasonGateWrite, reasonWakeWrite, reasonSessionEnvWrite, reasonSessionRecordWrite,
 	reasonParallelConfig, reasonParallelUnplaced, reasonLinkUnread, reasonParallelName,

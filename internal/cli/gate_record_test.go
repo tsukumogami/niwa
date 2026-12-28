@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -431,6 +432,32 @@ func TestGateRecordOfAResumedSession(t *testing.T) {
 		for _, has := range []string{"sessions of one dispatch: " + id, "answered for this session", "passed the gate"} {
 			if !strings.Contains(r.stdout, has) {
 				t.Errorf("%s: printed %q, want %q in it", id, r.stdout, has)
+			}
+		}
+	}
+}
+
+// The help and the guides write the record's limits out, so a changed constant
+// has to change them.
+func TestGateRecordLimitsInTheTexts(t *testing.T) {
+	steps := fmt.Sprintf("at most %d different steps", gaterecord.MaxSteps)
+	days := fmt.Sprintf("%d days", gaterecord.Keep/(24*time.Hour))
+	size := fmt.Sprintf("newest %d KiB", gaterecord.MaxFileSize>>10)
+	texts := map[string][]string{"the help": {steps, days, size}}
+	bodies := map[string]string{"the help": newGateRecordCmd().Long}
+	for guide, limits := range map[string][]string{"gate-policy.md": {steps, days, size}, "program-results.md": {fmt.Sprintf("guarded steps, at most %d,", gaterecord.MaxSteps)}} {
+		b, err := os.ReadFile(filepath.Join("..", "..", "docs", "guides", guide))
+		if err != nil {
+			t.Fatal(err)
+		}
+		texts[guide], bodies[guide] = limits, string(b)
+	}
+	for name, limits := range texts {
+		// A line may break inside a limit.
+		body := strings.Join(strings.Fields(bodies[name]), " ")
+		for _, limit := range limits {
+			if !strings.Contains(body, limit) {
+				t.Errorf("%s doesn't say %q", name, limit)
 			}
 		}
 	}

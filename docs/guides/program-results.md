@@ -2037,7 +2037,7 @@ too; ignore one you don't know. Every member but `v`, `time`, `session` and
 | `level` | A bound session's level |
 | `subagent` | `true` when the call came from an agent inside the session |
 | `authorities` | On an answer, the authorities the session holds. Left out for a bound session that holds none |
-| `steps` | The call's guarded steps, at most 8, each with `operation` (the gate's name for it, or `command-rule` for a match of one of the workspace's command rules), `verdict`, `needs` (a list of `authority` and `held`), `possible` (`true` when niwa couldn't tell whether the step is that operation) and `reason`, text for a person |
+| `steps` | The call's guarded steps, at most 8, each with `operation` (the gate's name for it, or `command-rule` for a match of a command rule, the workspace's or niwa's own), `verdict`, `needs` (a list of `authority` and `held`), `possible` (`true` when niwa couldn't tell whether the step is that operation) and `reason`, text for a person |
 | `more` | How many more guarded steps the call holds |
 | `disagrees` | On a step, what it read otherwise than the last answer before it from the same instance: any of `state`, `level` and `authority`. niwa works this out as it reads and never stores it |
 
