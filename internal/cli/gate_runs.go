@@ -185,6 +185,7 @@ func (r *ghReader) dispatch() gate.RunInfo {
 		Data struct {
 			Repository map[string]*object `json:"repository"`
 		} `json:"data"`
+		Errors []json.RawMessage `json:"errors"`
 	}
 	known := r.get("actions/workflows/"+r.target.Workflow, &w)
 	read := r.files(path, &files)
@@ -194,7 +195,7 @@ func (r *ghReader) dispatch() gate.RunInfo {
 	if why := read.wait(); why != "" {
 		return gate.RunInfo{Reason: why}
 	}
-	if !allDigitsID(w.ID.String()) || w.Path != path || w.Name == "" {
+	if !allDigitsID(w.ID.String()) || w.Path != path || w.Name == "" || len(files.Errors) > 0 {
 		return unsettledRun
 	}
 	info := gate.RunInfo{Path: w.Path, Name: w.Name}

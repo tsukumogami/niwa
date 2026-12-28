@@ -11,8 +11,8 @@ import (
 )
 
 // ghReply is how the stand-in gh answers one read: with body after delay
-// (seconds, as sleep takes them), by exiting 1 when fail is set, or never
-// when hang is.
+// (seconds, as sleep takes them), by exiting 1 when fail is set, after body
+// if there is one, or never when hang is.
 type ghReply struct {
 	body  string
 	delay string
@@ -114,7 +114,7 @@ func stubGHReplies(t *testing.T, r ghReplies) {
 			b.WriteString("/bin/sleep " + v.delay + "\n")
 		}
 		if v.fail {
-			b.WriteString("exit 1 ;;\n")
+			b.WriteString("printf '%s\\n' '" + strings.ReplaceAll(v.body, "'", `'\''`) + "'; exit 1 ;;\n")
 			continue
 		}
 		if v.missing {

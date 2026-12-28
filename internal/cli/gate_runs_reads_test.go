@@ -289,9 +289,12 @@ func TestGateHookRunLookupSaysWhatIsMissing(t *testing.T) {
 			stubGHReplies(t, good.with(read, missing))
 			wantVerdict(t, read+" missing: "+f.cmd, bash(t, inst, showSessionA, f.cmd, "bypassPermissions"),
 				gate.VerdictDeny, "unresolved (run-not-found)", "release-workflow", "any branch named")
-			stubGHReplies(t, good.with(read, ghReply{fail: true}))
-			wantVerdict(t, read+" failing: "+f.cmd, bash(t, inst, showSessionA, f.cmd, "bypassPermissions"),
-				gate.VerdictDeny, "unresolved (run-lookup)", "release-workflow", "run the command again")
+			// A gh that fails gave no answer, even when it printed a whole one.
+			for _, body := range []string{"", good[read].body} {
+				stubGHReplies(t, good.with(read, ghReply{fail: true, body: body}))
+				wantVerdict(t, read+" failing: "+f.cmd, bash(t, inst, showSessionA, f.cmd, "bypassPermissions"),
+					gate.VerdictDeny, "unresolved (run-lookup)", "release-workflow", "run the command again")
+			}
 		}
 	}
 }
@@ -332,6 +335,7 @@ func TestGateHookRunLookupUnsettledAnswersRefused(t *testing.T) {
 		{"workflow without a name", "workflow", `{"id":9,"path":"` + ciFile + `"}`, dispatch},
 		{"workflow at another path", "workflow", `{"id":9,"name":"CI","path":".github/workflows/other.yml"}`, dispatch},
 		{"no such repository", "file", `{"data":{"repository":null}}`, dispatch},
+		{"an error beside the files", "file", `{"data":{"repository":{"branch":` + named + `,"tag":null,"ref":` + named + `}},"errors":[{"path":["repository","tag"]}]}`, dispatch},
 		{"the tag left out", "file", `{"data":{"repository":{"branch":` + named + `,"ref":` + named + `}}}`, dispatch},
 		{"a directory", "file", fileReplies(`{"__typename":"Tree"}`, "null", `{"__typename":"Tree"}`), dispatch},
 		{"a cut-off file", "file", fileReplies(`{"__typename":"Blob","text":"name: CI","isTruncated":true}`, "null", named), dispatch},
