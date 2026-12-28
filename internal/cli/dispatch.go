@@ -712,7 +712,8 @@ func runDispatch(cmd *cobra.Command, args []string) (retErr error) {
 	// from it. The instance suffix is passed as the customName branch of the
 	// existing provision path, sidestepping the racy numbered scan (DESIGN
 	// Decision 2). When dispatchSlug gave a slug above, from a usable --name
-	// or from --throwaway, it is prepended, so the suffix is "<slug>-<8hex>" and the name becomes "<config>+<slug>-<8hex>";
+	// or from --throwaway, it is prepended, so the suffix is "<slug>-<8hex>"
+	// and the name becomes "<config>+<slug>-<8hex>";
 	// with no slug the suffix is "-<8hex>" and the name is "<config>+-<8hex>".
 	// The random hex is always kept, and the mandatory "-<8hex>" is the
 	// structural signature removalpass.IsDispatchInstanceName (and thus the reaper
