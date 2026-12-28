@@ -238,7 +238,13 @@ func notInName(c rune) bool {
 // or repo:<name>/<path> for a file in a repository of the workspace.
 func Marketplace(source string) string {
 	if ref, found := strings.CutPrefix(source, "repo:"); found {
-		return "repo:" + Or(ref, "<name>/<path>")
+		const form = "<name>/<path>"
+		shown := Or(ref, form)
+		if holdsLogin(shown) {
+			// A path has no ref, so this @ can be a login's.
+			shown = form
+		}
+		return "repo:" + shown
 	}
 	return Or(source, ConfiguredSource)
 }

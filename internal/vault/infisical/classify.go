@@ -37,8 +37,8 @@ var loggedOutWordings = []string{
 const malformedTokenMarker = "token is malformed"
 
 // exportFailure is what the classifier needs from a failed export. The
-// output fields are already scrubbed; none of them is ever copied into
-// a message by the classifier.
+// output fields are scrubbed of vault values only (vault.ScrubStderr);
+// none of them is ever copied into a message by the classifier.
 type exportFailure struct {
 	stdout, stderr string
 	// timedOut is true when the export reached its bound.

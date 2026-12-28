@@ -212,6 +212,12 @@ func TestCleanLinesSaysWhereEachByteWas(t *testing.T) {
 			lines[i] = StripEscapes(lines[i])
 		}
 		text, at := cleanLines(s)
+		if at == nil {
+			if text != s {
+				t.Fatalf("%q is cleaned to %q, and no places are given", s, text)
+			}
+			continue
+		}
 		if want := strings.Join(lines, "\n"); text != want {
 			t.Fatalf("%q is cleaned to %q, want %q", s, text, want)
 		}
@@ -250,7 +256,9 @@ func TestOutputHoldsNoCredential(t *testing.T) {
 	for _, v := range []string{
 		"GITHUB_TOKEN", "GH_TOKEN", "INFISICAL_TOKEN", "INFISICAL_UNIVERSAL_AUTH_ACCESS_TOKEN", "NIWA_INFISICAL_OPERATOR_TOKEN",
 		"ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN", "SOME_APIKEY", "SOME_SECRET", "SOME_PAT",
-		"SOME_PASSWORD", "SOME_PASSWD", "SOME_CREDENTIALS", "AWS_SOMETHING", "some_password",
+		"SOME_PASSWORD", "SOME_PASSWD", "SOME_CREDENTIALS", "AWS_SECRET_ACCESS_KEY", "AWS_ACCESS_KEY_ID", "AWS_SESSION_TOKEN", "AWS_BEARER_TOKEN_BEDROCK", "some_password",
+		"SOME_PASSPHRASE", "SOME_CREDENTIAL", "SOME_PASS", "SOME_PWD", "SOME_COOKIE", "SOME_AUTH", "SOME_JWT",
+		"TOKEN", "SECRET", "PASSWORD", "APIKEY", "JWT", "cookie", "PGPASSWORD", "MYTOKEN", "someapikey",
 	} {
 		t.Run(v, func(t *testing.T) {
 			t.Setenv(v, "made-up-inherited")
@@ -267,15 +275,64 @@ func TestOutputHoldsNoCredential(t *testing.T) {
 	}
 }
 
-// A variable whose name doesn't look like a credential's stays in the output.
-func TestOutputKeepsOtherVariables(t *testing.T) {
-	t.Setenv("SOME_SETTING", "made-up-setting")
+// The output kept for the caller holds no value that config.CredentialShapedName
+// takes, and none that was registered, whatever else it looks like.
+func TestOutputHoldsNoRegisteredPath(t *testing.T) {
+	folder := t.TempDir()
+	t.Setenv("DEPLOY_KEY", folder)
+	t.Setenv("NIWA_REAP_KEY", "made-up-session")
+	t.Setenv("AWS_REGION", "made-up-region")
+	other := t.TempDir()
 	var f *Failure
-	if !errors.As(Error(Apart(context.Background()), Child{ExitStatus: 1, Output: "said made-up-setting"}, nil), &f) {
+	child := Child{ExitStatus: 1, Output: "in " + folder + " and " + other + ": made-up-session made-up-region"}
+	if !errors.As(Error(Hide(Apart(context.Background()), other), child, nil), &f) {
 		t.Fatal("no failure")
 	}
-	if f.Output() != "said made-up-setting" {
-		t.Errorf("the output is %q", f.Output())
+	if want := "in *** and ***: *** ***"; f.Output() != want {
+		t.Errorf("the output is %q, want %q", f.Output(), want)
+	}
+}
+
+// The output kept for the caller holds no login of six bytes, whichever way niwa
+// knows it.
+func TestOutputHoldsNoShortLogin(t *testing.T) {
+	const login = "pw-six"
+	apart := Apart(context.Background())
+	byURL, _ := HideURL(apart, "https://app:"+login+"@host/r")
+	for name, ctx := range map[string]context.Context{
+		"Hide": Hide(apart, login), "HideURL": byURL, "Register": Register(apart, login), "inherited": apart,
+	} {
+		t.Run(name, func(t *testing.T) {
+			if name == "inherited" {
+				t.Setenv("SOME_TOKEN", login)
+			}
+			var f *Failure
+			if !errors.As(Error(ctx, Child{ExitStatus: 1, Output: "said " + login}, nil), &f) {
+				t.Fatal("no failure")
+			}
+			if f.Output() != "said ***" {
+				t.Errorf("the output is %q", f.Output())
+			}
+		})
+	}
+	if got := Scrub(Register(context.Background(), login), "said "+login); got != "said ***" {
+		t.Errorf("registered without the mark: %q", got)
+	}
+}
+
+// A variable whose name isn't a credential's stays in the output.
+func TestOutputKeepsOtherVariables(t *testing.T) {
+	for _, name := range []string{"SOME_SETTING", "PWD", "KEY", "PASS", "KEYBOARD_LAYOUT", "TOKENS", "MONKEY", "COMPASS"} {
+		t.Run(name, func(t *testing.T) {
+			t.Setenv(name, "made-up-setting")
+			var f *Failure
+			if !errors.As(Error(Apart(context.Background()), Child{ExitStatus: 1, Output: "said made-up-setting"}, nil), &f) {
+				t.Fatal("no failure")
+			}
+			if f.Output() != "said made-up-setting" {
+				t.Errorf("the output is %q", f.Output())
+			}
+		})
 	}
 }
 
@@ -305,7 +362,7 @@ func TestHideURL(t *testing.T) {
 		"no user information":            {"https://host:8443/o/r@v1", "https://host:8443/o/r@v1", "at host", "at host"},
 		"a ref after a wrong port":       {"https://github.com:org/repo@v1", "the configured source", "no org/repo at github.com", "no *** at ***"},
 		"holds a slash, with no path":    {"https://app:made/up-pw@host", "the configured source", "pw made/up-pw", "pw ***"},
-		"holds an escaped NUL":           {"https://app:made-up%00pw-end@host/r", "https://host/r", "pw made-up, pw-end", "pw ***, ***"},
+		"holds an escaped NUL":           {"https://app:made-up-pw%00another-end@host/r", "https://host/r", "pw made-up-pw, another-end", "pw ***, ***"},
 		"a token in the query":           {"https://host/r?token=made-up", "https://host/r", "at host", "at host"},
 		"a path":                         {"/some/folder@x", "/some/folder@x", "at x", "at x"},
 		"git's short form":               {"git@host:o/r.git", "git@host:o/r.git", "at host", "at host"},
@@ -349,12 +406,21 @@ func TestShownURL(t *testing.T) {
 	}
 }
 
-// Without the mark the URL comes back as it is, and nothing is registered.
-func TestHideURLDoesNothingWithoutTheMark(t *testing.T) {
-	ctx := context.Background()
-	got, shown := HideURL(ctx, "https://app:made-up-pw@host/r")
-	if got != ctx || shown != "https://app:made-up-pw@host/r" {
-		t.Errorf("HideURL = %v, %q; want the context and the URL as they are", got, shown)
+// Without the mark the URL comes back as it is, and its login is known all the
+// same.
+func TestHideURLShowsTheURLWithoutTheMark(t *testing.T) {
+	const raw = "https://app:made-up-pw@host/r"
+	ctx, shown := HideURL(context.Background(), raw)
+	if shown != raw {
+		t.Errorf("shown as %q, want it as it is", shown)
+	}
+	if got := Scrub(ctx, "pw made-up-pw"); got != "pw ***" {
+		t.Errorf("Scrub = %q", got)
+	}
+	// This can be a ref, which a command's output keeps.
+	ctx, _ = HideURL(context.Background(), "https://github.com:org/repo@v1")
+	if got := Scrub(ctx, "no org/repo at github.com"); got != "no org/repo at github.com" {
+		t.Errorf("Scrub = %q", got)
 	}
 }
 

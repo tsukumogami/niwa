@@ -139,9 +139,9 @@ func cloneSetupEnv(instanceRoot string, terminal bool) []string {
 // a hand-written list of tables that would go stale the first time someone adds
 // a secret-capable field.
 //
-// A nil return means there is nothing to scrub, which RunSetupScripts treats as
-// no redaction. That is correct rather than a fallback: it happens when the repo
-// declares no secret-capable keys at all.
+// A nil return means the tree holds no secret, and RunSetupScripts then scrubs
+// only what a script inherits. That is correct rather than a fallback: it
+// happens when the repo declares no secret-capable keys at all.
 //
 // The minimum-fragment-length guard inside Register stays underneath, so a
 // short declared value does not turn every occurrence of a common word into a

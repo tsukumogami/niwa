@@ -6,8 +6,10 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime/debug"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/tsukumogami/niwa/internal/removalpass"
@@ -94,6 +96,60 @@ func useFailingVault(t *testing.T, v failingVault, limit time.Duration) {
 	t.Setenv("XDG_STATE_HOME", t.TempDir())
 }
 
+// stoodStill is how long, on the machine's clock, one resolution on the fake one
+// may take. It is no measure of speed, only an end for one that hangs.
+const stoodStill = time.Minute
+
+// useFailingVaultOnFakeClock is useFailingVault with the resolution, and only
+// that, on synctest's clock: the workspace's command runs after it, on the real
+// one. The fake clock moves only while everything in the bubble waits, so a
+// silent vault's time runs out as it does in niwa, and a busy machine takes
+// nothing from the short rest of the limit niwa keeps for the stored values. Use
+// it for a vault that takes its whole share of a short limit. The resolution
+// doesn't see its caller's cancel, so a test of that needs useFailingVault.
+func useFailingVaultOnFakeClock(t *testing.T, v failingVault, limit time.Duration) {
+	t.Helper()
+	useFailingVault(t, v, limit)
+	resolve := removalpass.ResolveHookSecrets
+	removalpass.ResolveHookSecrets = func(ctx context.Context, req workspace.HookSecretsRequest) *workspace.HookSecrets {
+		now := time.Now()
+		resolved := make(chan *workspace.HookSecrets, 1)
+		go func() {
+			defer func() {
+				// synctest panics when a goroutine is left behind, and its message
+				// names neither the test nor what still waits. This adds the test's
+				// name, and SetTraceback the stacks of the other goroutines.
+				if p := recover(); p != nil {
+					debug.SetTraceback("all")
+					panic(fmt.Sprintf("%s: resolving the secrets on the fake clock: %v; the stacks below show what still waits", t.Name(), p))
+				}
+				// When synctest fails the test instead, nothing was sent: closing
+				// ends the wait below at once, not after stoodStill.
+				close(resolved)
+			}()
+			var h *workspace.HookSecrets
+			synctest.Test(t, func(*testing.T) {
+				// The bubble's clock starts in 2000, before the values were stored.
+				time.Sleep(time.Until(now))
+				// The caller's context runs on the clock outside, and synctest
+				// panics when something outside ends a wait in the bubble.
+				h = resolve(context.WithoutCancel(ctx), req)
+			})
+			resolved <- h
+		}()
+		select {
+		case h := <-resolved:
+			return h
+		case <-time.After(stoodStill):
+			// A wait for something outside the bubble stops its clock. The bubble
+			// can't be ended from here and still uses t, so this ends the run, as
+			// synctest does when it finds a deadlock.
+			debug.SetTraceback("all")
+			panic(fmt.Sprintf("%s: resolving the secrets hung for %s: something in it waits for more than the fake clock; the stacks below show what", t.Name(), stoodStill))
+		}
+	}
+}
+
 // storeValues remembers a value for each key, resolved age ago.
 func storeValues(t *testing.T, age time.Duration, values map[string]string) {
 	t.Helper()
@@ -158,7 +214,7 @@ func assertNoStoredValue(t *testing.T, texts ...string) {
 func TestCleanupRunsTheGateWithStoredSecretsWhenTheProviderIsSlow(t *testing.T) {
 	f := newCleanupFixture(t)
 	f.seed(t, tgtAlpha)
-	useFailingVault(t, failingVault{answers: 5 * time.Second, err: loggedOut()}, time.Second)
+	useFailingVaultOnFakeClock(t, failingVault{answers: 5 * time.Second, err: loggedOut()}, time.Second)
 	storeValues(t, 3*time.Hour, map[string]string{"store-access": storedAccessValue, "store-secret": storedSecretValue})
 	body, log := lengthsGate(t)
 	appendConfigText(t, f.root, failingVaultDecls)
@@ -179,7 +235,8 @@ func TestCleanupRunsTheGateWithStoredSecretsWhenTheProviderIsSlow(t *testing.T) 
 }
 
 // The control: when the same provider fails inside the limit, its stored values
-// are used too. Only the time it takes differs from the test above.
+// are used too. It resolves on the real clock, unlike the test above, whose
+// provider takes its whole share of the limit.
 func TestCleanupRunsTheGateWithStoredSecretsWhenTheProviderFailsInTime(t *testing.T) {
 	f := newCleanupFixture(t)
 	f.seed(t, tgtAlpha)

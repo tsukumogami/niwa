@@ -54,6 +54,7 @@ var dispatchPathFiles = []string{
 	"../launchplan/attributes.go",
 	"../launchplan/env.go",
 	"../launchplan/environment.go",
+	"../launchplan/inherited.go",
 	"../launchplan/model.go",
 	"../launchplan/permission.go",
 	"../launchplan/plugins.go",

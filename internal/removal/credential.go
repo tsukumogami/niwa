@@ -55,7 +55,7 @@ func (e *Env) readCredentialHelpers(ctx context.Context) ([]string, error) {
 		// The key isn't set: the person has no helper.
 		return nil, nil
 	default:
-		msg := lastLine(stderr.String())
+		msg := lastLine(scrubbed(cmd, &stderr))
 		if msg == "" {
 			msg = err.Error()
 		}

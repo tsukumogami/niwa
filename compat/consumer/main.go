@@ -4,7 +4,8 @@
 // it prints an instance's removal verdict as niwa reap --verdict-only --json
 // does, and with -lock it takes an instance's lock first. With -authority it
 // prints what a session holds as niwa authority check --json does, with
-// -launches a workspace's launch records, and with -standing who is running it.
+// -launches a workspace's launch records, with -gate-record a session's guarded
+// steps as niwa gate record --json does, and with -standing who is running it.
 // With -prepare it creates an instance for a session, with -program and -copy it
 // registers -session there too, and with -end it ends that hold.
 //
@@ -43,12 +44,13 @@ func main() {
 		return nil
 	})
 	flag.StringVar(&o.launches, "launches", "", "print the launch records of the workspace with this root")
+	flag.StringVar(&o.record, "gate-record", "", "print what niwa's gate decided and the authority check answered about the session with this id")
 	flag.StringVar(&o.claim, "standing", "", "print who is running this program, narrowed by a claim of `none`, person, agent or unknown; -workspace names the workspace")
 	flag.StringVar(&o.prepare, "prepare", "", "create the instance this JSON file describes and print it")
 	flag.StringVar(&o.program, "program", "", "with -prepare or -end, the name of the program that holds -session")
 	flag.StringVar(&o.copyID, "copy", "", "with -program, which copy of the program it is")
 	flag.StringVar(&o.end, "end", "", "end the hold on the instance with this root")
-	flag.StringVar(&o.fields, "fields", "", "write the fields of the verdict or the authority to this file, one per line")
+	flag.StringVar(&o.fields, "fields", "", "write the fields of the verdict, the authority or the gate record to this file, one per line")
 	flag.StringVar(&o.warnings, "warnings", "", "write the answer's warnings to this file, one per line")
 	flag.Parse()
 	err := o.run()
@@ -73,8 +75,8 @@ func main() {
 
 type options struct {
 	workspace, verdict, lock, holder, fields, warnings string
-	authority, session, launches, claim, prepare       string
-	program, copyID, end                               string
+	authority, session, launches, record, claim        string
+	prepare, program, copyID, end                      string
 	points                                             []string
 	hold                                               bool
 }
@@ -97,6 +99,8 @@ func (o options) run() error {
 		return o.held()
 	case o.launches != "":
 		return o.launched()
+	case o.record != "":
+		return o.steps()
 	case o.claim != "":
 		return o.who()
 	case o.prepare != "":

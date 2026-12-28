@@ -291,3 +291,26 @@ func TestStripControlsAndCutTextMatchTheirParts(t *testing.T) {
 		t.Errorf("CutText = %q", got)
 	}
 }
+
+// A whole value counts as a token by the start of a known one with enough after
+// it, or as a long run of letters and digits. A name, an id and a word don't.
+func TestTokenShaped(t *testing.T) {
+	made := strings.Repeat("madeup", 4)
+	for _, s := range []string{
+		"ghp_" + made, "glpat-" + made, "sk_live_" + made, "sk-" + made,
+		"ATCTT" + made, "BBDC-" + made, "ATATT" + made, "gldt-" + made, "glptt-" + made, "hf_" + made,
+		strings.Repeat("made0up1", 4),
+	} {
+		if !TokenShaped(s) {
+			t.Errorf("%s isn't taken for a token", s)
+		}
+	}
+	for _, s := range []string{
+		"", "contoso-team", "hf_team", "BBDC-team", "ATATT", "gldt-bot", "glptt-ci", "my-hf_" + made,
+		"01234567-89ab-cdef-0123-456789abcdef", "madeupmadeupmadeup01", strings.Repeat("madeup", 6),
+	} {
+		if TokenShaped(s) {
+			t.Errorf("%s is taken for a token", s)
+		}
+	}
+}
