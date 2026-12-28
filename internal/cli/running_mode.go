@@ -109,24 +109,26 @@ func (r runningMode) describeOwn() string {
 // niwa can't tell, and one for the calling session's own (readRunning), for a
 // dispatch whose mode wasn't narrowed: a narrowed one says it in its own line.
 // Each names the modes dispatch went by, and speaks of no comparison: a worker
-// whose agent has no permission modes was allowed by them, not compared.
+// whose agent has no permission modes was allowed by them, not compared. A
+// dispatcher with no line of its own has its modes in the calling session's.
 func (c *modeCap) noteRunningUnknown(warn io.Writer) {
 	if c == nil {
 		return
 	}
+	var others []string
 	for _, d := range c.dispatchers {
 		if d.running.unsure == "" {
+			who := "its dispatcher"
+			if d.dispatchID != "" {
+				who = "dispatch " + d.dispatchID
+			}
+			others = append(others, d.launchedWith(who))
+			if d.running.tellsMore(d.mode) {
+				others = append(others, fmt.Sprintf("the one niwa last saw %s in, %s", who, d.running.seenIn()))
+			}
 			continue
 		}
-		var by []string
-		switch {
-		case d.unknown != "":
-			by = append(by, fmt.Sprintf("%s, since it has no permission mode on record (%s)", modecap.Default, d.unknown))
-		case d.mode == "":
-			by = append(by, "the one it was launched with, which was none and counts as "+modecap.Default)
-		default:
-			by = append(by, "the one it was launched with, "+d.mode)
-		}
+		by := []string{d.launchedWith("it")}
 		if d.running.seen != "" {
 			by = append(by, "the one niwa last saw it in, "+d.running.seenIn())
 		}
@@ -143,11 +145,20 @@ func (c *modeCap) noteRunningUnknown(warn io.Writer) {
 	if c.own.seen != "" {
 		by = append(by, "the one niwa last saw it in, "+c.own.seenIn())
 	}
-	if why := c.unrecorded(); why != "" || c.own.seen == "" {
-		by = append(by, fmt.Sprintf("%s, since its dispatcher has no permission mode on record (%s)", modecap.Default, why))
-	}
 	fmt.Fprintf(warn, "niwa dispatch: niwa can't tell which permission mode the calling session runs in now (%s), so dispatch went by %s\n",
-		c.own.unsure, strings.Join(by, ", and by "))
+		c.own.unsure, strings.Join(append(by, others...), ", and by "))
+}
+
+// launchedWith names d's launch mode as something dispatch went by. who is the
+// dispatcher, as the line names it.
+func (d dispatcherMode) launchedWith(who string) string {
+	switch {
+	case d.unknown != "":
+		return fmt.Sprintf("%s, since %s has no permission mode on record (%s)", modecap.Default, who, d.unknown)
+	case d.mode == "":
+		return fmt.Sprintf("the one %s was launched with, which was none and counts as %s", who, modecap.Default)
+	}
+	return fmt.Sprintf("the one %s was launched with, %s", who, d.mode)
 }
 
 // unrecorded is why the first dispatcher with no launch mode on record has

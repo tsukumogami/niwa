@@ -154,9 +154,9 @@ func TestRunningMode_NoLockOnlyMarks(t *testing.T) {
 	if err := RecordRunningMode(root, modeSID, "default", now); err == nil {
 		t.Fatal("the call got a lock that is held")
 	}
-	// The gate hook gives the whole write 100 ms.
-	if runningModeLockWait > 50*time.Millisecond {
-		t.Errorf("a call waits %v for the lock, too long to mark the change in the time left", runningModeLockWait)
+	// The gate hook gives the whole write 100 ms, and the lock is polled every 50.
+	if runningModeLockWait <= 0 || runningModeLockWait > 50*time.Millisecond {
+		t.Errorf("a call waits %v for the lock; it should try twice and leave time to mark the change", runningModeLockWait)
 	}
 	release()
 	if after, err := os.Stat(path); err != nil || !os.SameFile(before, after) || !after.ModTime().Equal(before.ModTime()) {

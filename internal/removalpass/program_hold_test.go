@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"os"
@@ -339,24 +340,33 @@ func TestHold_SweepKeepsTheRunningMode(t *testing.T) {
 	}
 }
 
-// A launch record that can't be read may be the one that names the session, so
-// the sweep leaves every old mode while there is one.
+// A launch record niwa can't read, or that names no valid session, may be the
+// session's own, and so may a file under a name that is no dispatch's. The
+// sweep leaves every old mode while there is one.
 func TestSweep_KeepsRunningModesBesideAnUnreadableLaunchRecord(t *testing.T) {
+	record := func(session string) string {
+		return fmt.Sprintf(`{"schema": %q, "dispatch_id": %q, "session_id": %q}`, workspace.LaunchRecordSchema, heldDispatch, session)
+	}
 	for _, c := range []struct {
 		name  string
+		file  string
 		text  string
 		stays bool
 	}{
-		{"none", "", false},
-		{"a damaged one", "{", true},
+		{"none", "", "", false},
+		{"a damaged one", heldDispatch + ".json", "{", true},
+		{"one that names no session", heldDispatch + ".json", record(""), true},
+		{"one whose session id isn't valid", heldDispatch + ".json", record("../x"), true},
+		{"one that names another session", heldDispatch + ".json", record("99999999-9999-4999-8999-999999999999"), false},
+		{"a copy under another name", heldDispatch + ".json.bak", "{}", true},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			f := newHeldFixture(t)
 			must(t, workspace.RecordRunningMode(f.root, heldSession, "plan", time.Now()))
 			old := time.Now().Add(-2 * workspace.RunningModeKeep)
 			must(t, os.Chtimes(filepath.Join(workspace.RunningModeDir(f.root), heldSession+".json"), old, old))
-			if c.text != "" {
-				must(t, os.WriteFile(filepath.Join(workspace.LaunchDir(f.root), heldDispatch+".json"), []byte(c.text), 0o600))
+			if c.file != "" {
+				must(t, os.WriteFile(filepath.Join(workspace.LaunchDir(f.root), c.file), []byte(c.text), 0o600))
 			}
 			SweepLaunchRecords(f.root, filepath.Dir(f.claude), io.Discard, time.Now())
 			if _, err := workspace.ReadRunningMode(f.root, heldSession); (err == nil) != c.stays {

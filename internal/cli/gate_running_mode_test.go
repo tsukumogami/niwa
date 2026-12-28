@@ -49,9 +49,9 @@ func wantSeen(t *testing.T, root, what, mode string) {
 	}
 }
 
-// slowRecordLimit gives the record a minute, so a busy machine can't cut it
-// off in a test that isn't about the limit.
-func slowRecordLimit(t *testing.T) {
+// wideAfterVerdictLimit gives what the hook writes after the verdict a minute,
+// so a busy machine can't cut it off in a test that isn't about the limit.
+func wideAfterVerdictLimit(t *testing.T) {
 	t.Helper()
 	prev := afterVerdictLimit
 	afterVerdictLimit = time.Minute
@@ -60,7 +60,7 @@ func slowRecordLimit(t *testing.T) {
 
 func TestGateHookKeepsTheSessionsMode(t *testing.T) {
 	gateTestEnv(t)
-	slowRecordLimit(t)
+	wideAfterVerdictLimit(t)
 	w, inst := gateWorkspace(t, authority.Autonomous)
 	for _, tc := range []struct{ mode, want string }{
 		{"bypassPermissions", "bypassPermissions"},
@@ -77,7 +77,7 @@ func TestGateHookKeepsTheSessionsMode(t *testing.T) {
 // The hook writes only when the mode has changed.
 func TestGateHookWritesTheModeOnlyOnChange(t *testing.T) {
 	gateTestEnv(t)
-	slowRecordLimit(t)
+	wideAfterVerdictLimit(t)
 	w, inst := gateWorkspace(t, authority.Autonomous)
 	path := filepath.Join(workspace.RunningModeDir(w.root), showSessionA+".json")
 	hookDoc(t, inst, seenPayload(t, inst, "auto", nil))
@@ -99,7 +99,7 @@ func TestGateHookWritesTheModeOnlyOnChange(t *testing.T) {
 // has, and the gate decides it as it decides the same call without one.
 func TestGateHookLeavesOutASubagentsMode(t *testing.T) {
 	gateTestEnv(t)
-	slowRecordLimit(t)
+	wideAfterVerdictLimit(t)
 	w, inst := gateWorkspace(t, authority.Autonomous)
 	want := hookDoc(t, inst, seenPayload(t, inst, "", nil))
 	for name, extra := range map[string]map[string]any{
@@ -124,7 +124,7 @@ func TestGateHookLeavesOutASubagentsMode(t *testing.T) {
 // An instance no dispatch made keeps no modes, and neither does explain.
 func TestGateHookKeepsNoModeOutsideADispatch(t *testing.T) {
 	gateTestEnv(t)
-	slowRecordLimit(t)
+	wideAfterVerdictLimit(t)
 	w := newShowWorkspace(t, checkPolicy)
 	inst := w.instance(t, "ws-1")
 	hookDoc(t, inst, seenPayload(t, inst, "default", nil))
@@ -159,7 +159,6 @@ func TestGateHookRecordNeverChangesTheVerdict(t *testing.T) {
 				called <- struct{}{}
 				return record(root, id, mode, at)
 			}
-			afterVerdictLimit = 100 * time.Millisecond
 			start := time.Now()
 			got := hookDoc(t, inst, seenPayload(t, inst, "default", nil))
 			if waited := time.Since(start); waited > 20*time.Second {
@@ -192,9 +191,9 @@ func TestGateHookRecordNeverChangesTheVerdict(t *testing.T) {
 	}
 }
 
-// What the hook writes after the verdict has one limit in common: two writes
-// that both stall hold the call for one limit, not for two, and a write beside
-// a stalled one is still made.
+// The writes given to writeAfterVerdict have one limit in common: two that both
+// stall hold the call for one limit, not for two, and a write beside a stalled
+// one is still made. It returns when all are done, not when the first is.
 func TestGateHookAfterVerdictWritesShareOneLimit(t *testing.T) {
 	prev := afterVerdictLimit
 	afterVerdictLimit = 3 * time.Second
@@ -209,12 +208,22 @@ func TestGateHookAfterVerdictWritesShareOneLimit(t *testing.T) {
 		t.Errorf("two stalled writes held the call for %v, want one limit of %v", waited, afterVerdictLimit)
 	}
 
+	afterVerdictLimit = prev
 	made := make(chan struct{})
 	writeAfterVerdict(stalled, func() { close(made) })
 	select {
 	case <-made:
-	default:
+	case <-time.After(20 * time.Second):
 		t.Error("the write beside a stalled one wasn't made")
+	}
+
+	afterVerdictLimit = time.Minute
+	slower := make(chan struct{})
+	writeAfterVerdict(func() {}, func() { time.Sleep(100 * time.Millisecond); close(slower) })
+	select {
+	case <-slower:
+	default:
+		t.Error("the hook went on when the first of two writes was done")
 	}
 }
 
@@ -222,7 +231,7 @@ func TestGateHookAfterVerdictWritesShareOneLimit(t *testing.T) {
 // mode on record stays and dispatch says that it may be old.
 func TestGateHookMarksAChangeWhileTheLockIsHeld(t *testing.T) {
 	gateTestEnv(t)
-	slowRecordLimit(t)
+	wideAfterVerdictLimit(t)
 	w, inst := gateWorkspace(t, authority.Autonomous)
 	hookDoc(t, inst, seenPayload(t, inst, "bypassPermissions", nil))
 	release, err := filelock.WaitFileLock(t.Context(), filepath.Join(workspace.RunningModeDir(w.root), ".lock"), "test", time.Second)

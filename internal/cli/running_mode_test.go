@@ -30,7 +30,7 @@ func hookSeesSession(t *testing.T, inst, sessionID, mode string) {
 	prev := gateWatchdog
 	gateWatchdog = time.Minute
 	defer func() { gateWatchdog = prev }()
-	slowRecordLimit(t)
+	wideAfterVerdictLimit(t)
 	hookDoc(t, inst, gatePayloadJSON(t, sessionID, "Bash", map[string]any{"command": "niwa dispatch 'do a thing'"}, mode, inst))
 }
 
@@ -497,7 +497,7 @@ func TestRunningMode_NewIDBesideTheOld(t *testing.T) {
 		t.Fatalf("%v\n%s", err, stderr)
 	}
 	requireAll(t, stderr, "and by the one niwa last saw the calling session in, bypassPermissions",
-		"can't tell which permission mode the calling session runs in now (it changed, and the change couldn't be recorded), so dispatch went by the one niwa last saw it in, bypassPermissions")
+		"can't tell which permission mode the calling session runs in now (it changed, and the change couldn't be recorded), so dispatch went by the one niwa last saw it in, bypassPermissions\n")
 }
 
 // With no mode recorded under the new id, the old id's isn't called current.
@@ -599,6 +599,53 @@ func TestRunningMode_SeenBesideADispatcherNotNamed(t *testing.T) {
 	var warn strings.Builder
 	c.noteRunningUnknown(&warn)
 	requireAll(t, warn.String(), "so dispatch went by the one niwa last saw it in, acceptEdits, and by default, since its dispatcher has no permission mode on record (no Claude Code session record names the calling session)\n")
+}
+
+// The line about the calling session's mode names what else dispatch went by:
+// the modes of each dispatcher that has no line of its own, once.
+func TestRunningMode_CallersLineNamesTheDispatchersModes(t *testing.T) {
+	for _, c := range []struct{ launched, seen, also string }{
+		{dispatcherNoMode, "default", "the one dispatch " + parentDispatchID + " was launched with, which was none and counts as default"},
+		{"default", "default", "the one dispatch " + parentDispatchID + " was launched with, default"},
+		{"acceptEdits", "default", "the one dispatch " + parentDispatchID + " was launched with, acceptEdits, and by the one niwa last saw dispatch " + parentDispatchID + " in, default"},
+	} {
+		t.Run(c.launched, func(t *testing.T) {
+			resetParentFrom(t)
+			root, f := authorityWorkspace(t, r8aExample, hostModeTOML("default"))
+			inst := installedInstance(t, root, "test-ws-parent", parentRecord(t))
+			levelCapRoutes[0].setup(t, root, inst)
+			launchedIn(t, root, inst, c.launched)
+			hookSees(t, inst, c.seen)
+			t.Setenv("CLAUDE_CODE_SESSION_ID", resumedSessionID)
+			hookSeesSession(t, inst, resumedSessionID, "acceptEdits")
+			if err := os.WriteFile(filepath.Join(workspace.RunningModeDir(root), resumedSessionID+".tmp"), nil, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			var pass []string
+			captureLaunchPassthrough(f, &pass)
+			_, stderr, err := runDispatchCmd(t, "do a thing")
+			if err != nil {
+				t.Fatalf("%v\n%s", err, stderr)
+			}
+			requireAll(t, stderr, "can't tell which permission mode the calling session runs in now (it changed, and the change couldn't be recorded), so dispatch went by the one niwa last saw it in, acceptEdits, and by "+c.also+"\n")
+			if n := strings.Count(stderr, "so dispatch went by"); n != 1 {
+				t.Errorf("%d lines about a mode niwa can't tell, want one\n%s", n, stderr)
+			}
+		})
+	}
+
+	// A dispatcher with a line of its own isn't named again in this one.
+	c := &modeCap{
+		dispatchers: []dispatcherMode{
+			{dispatchID: parentDispatchID, unknown: "its launch record is missing", running: runningMode{unsure: "its gate hook has recorded none"}},
+			{dispatchID: showDispatchA, mode: "default", running: runningMode{seen: "default"}},
+		},
+		own: runningMode{seen: "acceptEdits", unsure: "it changed, and the change couldn't be recorded"},
+	}
+	var warn strings.Builder
+	c.noteRunningUnknown(&warn)
+	requireAll(t, warn.String(), "so dispatch went by default, since it has no permission mode on record (its launch record is missing), and by the one niwa last saw the calling session in, acceptEdits\n",
+		"so dispatch went by the one niwa last saw it in, acceptEdits, and by the one dispatch "+showDispatchA+" was launched with, default\n")
 }
 
 // Without a readable launch record the lineage entry names the session, and

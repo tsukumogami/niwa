@@ -15,10 +15,12 @@ import (
 // workers to (running_mode.go). Recording comes after the verdict is printed
 // and never changes it, and it never holds a call past afterVerdictLimit.
 
-// afterVerdictLimit is how long the hook waits for everything it writes after
-// the verdict, all of it together. It has to stay above the time the store
-// waits for its lock (runningModeLockWait, in the workspace package): a call
-// that doesn't get the lock still has to mark the change it missed.
+// afterVerdictLimit is how long the hook waits for the writes it gives to
+// writeAfterVerdict, all of them together. The verdict log isn't among them:
+// it is written before them, waits for no lock and has no limit. The limit has
+// to stay above the time the store waits for its lock (runningModeLockWait, in
+// the workspace package): a call that doesn't get the lock still has to mark
+// the change it missed.
 var afterVerdictLimit = 100 * time.Millisecond
 
 // recordRunningMode writes the record. A variable so a test can fail it or

@@ -2694,7 +2694,9 @@ record is in `.niwa-launch/running-mode/` under the workspace root. The one for
 the id the session was dispatched under goes when the instance is removed. One
 that no launch record names, as for a session resumed under a new id, is removed
 by `niwa reap` 30 days after its last change, unless a program holds the session.
-While niwa can't read one of the launch records, none is removed that way.
+None is removed that way while niwa can't read one of the launch records, while
+one names no valid session, or while a file beside them has a name that is no
+dispatch's.
 
 ### The path a refusal shows
 

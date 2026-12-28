@@ -49,10 +49,11 @@ const (
 	runningModeMissedExt = ".missed"
 )
 
-// runningModeLockWait is how long a call waits for another's write. It has to
-// stay below the time the gate hook gives what it writes after the verdict
-// (100 ms, afterVerdictLimit in the cli package), or a call that doesn't get
-// the lock is cut off before it can mark the change it missed.
+// runningModeLockWait is how long a call waits for another's write: one poll of
+// the file lock (waitPoll in the filelock package, 50 ms), so it tries twice.
+// Any longer wait lasts two polls, which is all the time the gate hook has for
+// the write (100 ms, afterVerdictLimit in the cli package), and a call that
+// doesn't get the lock is cut off before it can mark the change it missed.
 var runningModeLockWait = 50 * time.Millisecond
 
 var runningModeExts = []string{runningModeRecordExt, runningModeTempExt, runningModeMissedExt}
@@ -261,7 +262,9 @@ func readRunningModeFile(path, sessionID string) (RunningMode, error) {
 // RemoveRunningMode removes what niwa recorded of sessionID's running mode.
 // Files already gone are no error, and a symlink is removed, never followed.
 // It takes no lock, so that a removal never waits for the gate hook. What a
-// write going on beside it leaves is SweepRunningModes' to remove.
+// write going on beside it leaves can count for a resume until the hook records
+// a mode again. SweepRunningModes removes it once it is old and no launch
+// record names the session.
 func RemoveRunningMode(root, sessionID string) error {
 	base, err := runningModeBase(root, sessionID)
 	if err != nil {
