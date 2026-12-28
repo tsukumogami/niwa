@@ -499,7 +499,10 @@ never keep it. A worktree is kept when it holds:
   reaches and that the clone's remote can't vouch for. niwa makes no network call
   for it when the clone's remote URL isn't the workspace's clone URL: an edited
   remote keeps the worktree;
-- a stash entry made from its session branch, or from a detached HEAD.
+- a stash entry made from its session branch, or from a detached HEAD;
+- anything in the folder of a submodule that has no repository checked out. git's
+  status doesn't show it, and the line names the folder. `niwa reap` keeps such a
+  worktree too.
 
 Commits on the session branch don't keep the worktree, since removal leaves the
 branch in place.

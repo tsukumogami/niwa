@@ -697,9 +697,11 @@ delete the repository.
 
 A linked worktree that still exists keeps the instance when it has a submodule
 checked out, or one put away whose repository is still there, also when everything
-is clean and pushed. niwa deletes such a worktree before the instance, and that step
-stops at any repository inside it or in its folder under the clone's
-`.git/worktrees/`. To get past it, look into each submodule of the worktree, nested
+is clean and pushed. That is so for `niwa reap` and `niwa retire`, and for `niwa
+cleanup`, `niwa reset` and `niwa destroy` without `--force` or `--discard-unpushed`;
+with those flags the instance goes, submodules included. niwa deletes such a worktree
+before the instance, and that step stops at any repository inside it or in its folder
+under the clone's `.git/worktrees/`. To get past it, look into each submodule of the worktree, nested
 ones first. In one that is checked out, so that its folder has a `.git`, first run
 `git fetch --all --prune`, since a branch deleted on the remote still counts as
 pushed until then. After that, none of these may print anything:
