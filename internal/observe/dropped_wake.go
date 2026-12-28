@@ -31,8 +31,9 @@ const (
 	// before the wake.
 	DropTranscriptUnreadable = "transcript-unreadable"
 	// DropTurnUnproven is a transcript that ended on another line than the
-	// stop left it on, with no turn shown to have run, or an act whose outcome
-	// was lost and whose stop can't be told from a person's (recoverLostAct).
+	// stop left it on, with no turn shown to have run, or an act whose stop
+	// can't be told from a person's: its outcome was lost (recoverLostAct), or
+	// its stop command failed (settleAct).
 	DropTurnUnproven = "turn-unproven"
 	// DropNotStopped is a session that was running again.
 	DropNotStopped = "not-stopped"

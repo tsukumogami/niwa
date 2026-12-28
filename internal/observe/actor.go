@@ -140,6 +140,10 @@ const OutcomeHoldUnreadable = "hold-unreadable"
 // says the session runs under to the one niwa's records name.
 const OutcomeStateUnknown = "state-unknown"
 
+// OutcomeStopFailed is retask's state word for a session whose stop command
+// failed, which doesn't say whether the session stopped.
+const OutcomeStopFailed = "stop-failed"
+
 // continued reports whether the runner has m's session under another id than
 // niwa's records name.
 func (m Marker) continued() bool { return m.Recorded() != m.SessionID }
@@ -517,22 +521,24 @@ func (w *Watcher) settleActs() (lines []any, ledgerMissing bool) {
 
 // settleAct writes one act's outcome into its session's state and returns its
 // decision line, whose outcome is retask's state word. A delivered wake is an
-// attempt: act, nobody-there, the count and the last attempt moved on, and
-// the wake's time added to the session's wakes; its ledger entry is looked
-// for in the window from the act's start to now. A hook's refusal is recorded
-// with its own reason word, leave or cant-tell as the decision table gives
-// that word; held-for-person is leave with held; any other word is cant-tell
-// with that word. A wake sent but not confirmed is counted among the wakes
-// and owes nothing more. A session the act stopped without sending a wake is
-// owed one: a pending wake with the stop's time and turn id, or, when retask
-// stopped before it noted them, the act's start and the transcript's last
-// turn id. A wake-stale refusal drops the pending wake, and so does one for a
-// niwa stop that stands, which leaves none owed even when the act stopped the
-// session first. So does a wake that was sent and not confirmed. Each leaves a
-// mark (dropWake) about the stop the wake was for. A wake that arrived leaves
-// one only when retask then stopped the session again over changed options, and
-// it is about that second stop. Once the session was stopped, the dialog and
-// its first-seen time are dropped.
+// attempt: act, nobody-there, the count and the last attempt moved on, and the
+// wake's time added to the session's wakes; its ledger entry is looked for in
+// the window from the act's start to now. A hook's refusal is recorded with
+// its own reason word, leave or cant-tell as the decision table gives that
+// word; held-for-person is leave with held; any other word is cant-tell with
+// that word. A wake sent but not confirmed is counted among the wakes and owes
+// nothing more. A session the act stopped without sending a wake is owed one:
+// a pending wake with the stop's time and turn id, or, when retask stopped
+// before it noted them, the act's start and the transcript's last turn id.
+// After a stop command that failed niwa can't tell its own stop from one a
+// person makes next, so that act leaves a mark and no wake. A wake-stale
+// refusal drops the pending wake, and so does one for a niwa stop that stands,
+// which leaves none owed even when the act stopped the session first. So does
+// a wake that was sent and not confirmed. Each leaves a mark (dropWake) about
+// the stop the wake was for. A wake that arrived leaves one only when retask
+// then stopped the session again over changed options, and it is about that
+// second stop. Once the session was stopped, the dialog and its first-seen
+// time are dropped.
 //
 // An act that was refused before it stopped or woke anything doesn't count
 // toward the host's hourly limit: once the state is written, its entry is
@@ -610,6 +616,8 @@ func (w *Watcher) settleAct(o actOutcome, now time.Time) (line DecisionLine, led
 		w.dropActWake(o, &st, why, o.at)
 	case stopStands(line.Reason):
 		w.dropActWake(o, &st, string(line.Reason), o.at)
+	case res.State == OutcomeStopFailed && res.Stopped && !o.req.Finish:
+		w.dropActWake(o, &st, DropTurnUnproven, o.at)
 	case res.Stopped && !o.req.Finish:
 		pw, _ := w.actStop(o)
 		st.PendingWake, st.DroppedWake = &pw, nil

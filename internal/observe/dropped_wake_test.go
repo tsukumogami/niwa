@@ -238,18 +238,18 @@ func TestAnActsOwnStopLeavesAMark(t *testing.T) {
 	}
 }
 
-// A stop that failed or didn't settle owes a wake marked unconfirmed. A pass
-// that sees the session running drops both; one that sees it stopped takes the
-// stop as made.
+// A stop that didn't settle owes a wake marked unconfirmed. A pass that sees
+// the session running drops both; one that sees it stopped takes the stop as
+// made.
 func TestAnUnconfirmedStop(t *testing.T) {
-	failed := func(req UnstickRequest) UnstickResult {
+	unsettled := func(req UnstickRequest) UnstickResult {
 		if req.Finish {
 			return UnstickResult{State: string(WhyWakeStale), Reason: string(WhyWakeStale), Stale: DropTurnUnproven}
 		}
-		return UnstickResult{State: "stop-failed", Stopped: true}
+		return UnstickResult{State: "settle-timeout", Stopped: true}
 	}
 	t.Run("running", func(t *testing.T) {
-		h, _ := newMarkHarness(t, failed)
+		h, _ := newMarkHarness(t, unsettled)
 		pass(t, h.w)
 		h.waitAct(t)
 		h.run()
@@ -257,7 +257,7 @@ func TestAnUnconfirmedStop(t *testing.T) {
 		h.wantNoMark(t)
 	})
 	t.Run("stopped", func(t *testing.T) {
-		h, _ := newMarkHarness(t, failed)
+		h, _ := newMarkHarness(t, unsettled)
 		pass(t, h.w)
 		began := h.state(t).InFlight
 		h.waitAct(t)
@@ -272,13 +272,79 @@ func TestAnUnconfirmedStop(t *testing.T) {
 		h.wantMark(t, DropTurnUnproven, began, "turn-1", false)
 	})
 	t.Run("nobody has looked", func(t *testing.T) {
-		h, _ := newMarkHarness(t, failed)
+		h, _ := newMarkHarness(t, unsettled)
 		pass(t, h.w)
 		h.waitAct(t)
 		h.r.set(runner.Listing{}, os.ErrPermission)
 		pass(t, h.w)
 		if p := h.state(t).PendingWake; p == nil || !p.UnconfirmedStop {
 			t.Fatalf("owed = %+v, want one with its stop unconfirmed", p)
+		}
+	})
+}
+
+// A stop command that failed may have stopped the session all the same, or a
+// person did since: niwa can't tell. The session is owed no wake and keeps a
+// mark, which goes when a pass sees it running.
+func TestAFailedStopOwesNoWake(t *testing.T) {
+	failed := func(UnstickRequest) UnstickResult {
+		return UnstickResult{State: OutcomeStopFailed, Stopped: true}
+	}
+	begin := func(t *testing.T) (h *actHarness, clock *passClock, began time.Time) {
+		h, _ = newMarkHarness(t, failed)
+		clock = &passClock{t: armAt.Add(time.Minute)}
+		h.w.cfg.Now = clock.now
+		pass(t, h.w)
+		began = h.state(t).InFlight
+		h.waitAct(t)
+		clock.add(passEvery)
+		return h, clock, began
+	}
+	t.Run("stopped", func(t *testing.T) {
+		h, clock, began := begin(t)
+		h.stop()
+		for range 2 {
+			pass(t, h.w)
+			h.wantMark(t, DropTurnUnproven, began, "turn-1", false)
+			clock.add(passEvery)
+		}
+		clock.add(RefusedWait)
+		pass(t, h.w)
+		h.wantMark(t, DropTurnUnproven, began, "turn-1", false)
+		h.wantRequests(t, "on a stopped session", 1)
+	})
+	t.Run("running", func(t *testing.T) {
+		h, _, _ := begin(t)
+		h.run()
+		pass(t, h.w)
+		h.wantNoMark(t)
+	})
+	t.Run("still on its dialog", func(t *testing.T) {
+		h, clock, _ := begin(t)
+		pass(t, h.w)
+		h.wantNoMark(t)
+		h.wantRequests(t, "right after the act", 1)
+		clock.add(10 * time.Minute)
+		pass(t, h.w)
+		h.waitAct(t)
+		h.wantRequests(t, "ten minutes on the dialog later", 2)
+	})
+	t.Run("nobody has looked", func(t *testing.T) {
+		h, _, began := begin(t)
+		h.r.set(runner.Listing{}, os.ErrPermission)
+		pass(t, h.w)
+		h.wantMark(t, DropTurnUnproven, began, "turn-1", true)
+	})
+	t.Run("finishing an owed wake", func(t *testing.T) {
+		h, _ := newMarkHarness(t, failed)
+		h.seed(t, UnstickState{PendingWake: owed()})
+		h.stop()
+		pass(t, h.w)
+		h.waitAct(t)
+		pass(t, h.w)
+		st := h.state(t)
+		if p := st.PendingWake; p == nil || p.TurnID != "turn-1" || !p.StoppedAt.Equal(owed().StoppedAt) || st.DroppedWake != nil {
+			t.Fatalf("state = %+v, want the owed wake and no mark", st)
 		}
 	})
 }

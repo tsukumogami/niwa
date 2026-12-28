@@ -1618,6 +1618,12 @@ writes the act's decision line:
   no wait either, since it is about the host. An act whose stop failed or
   couldn't be confirmed counts, and so does one whose outcome was lost in a
   restart.
+- **The stop command failed** (`stop-failed`). The session may be running, or
+  stopped by the act or by a person. It is owed no wake: the state keeps
+  [a mark](#a-dropped-wake) with `turn-unproven`, which goes when a pass sees
+  the session running. A session that did stop stays down until somebody wakes
+  it, for example with `niwa retask`. An act that was finishing an owed wake
+  stops nothing, so none of this applies to it.
 - **Stopped without a wake.** The session is owed one, a pending wake that
   notes when the stop settled and the transcript's last turn. A later pass
   finishes it with no second stop, once the decision table allows it again
@@ -1717,7 +1723,7 @@ A `pending_wake` can carry `unconfirmed_stop` too. The words for `why`:
 | `too-old` | it was 24 hours old |
 | `turn-unknown` | the transcript's last turn at the stop couldn't be read |
 | `transcript-unreadable` | the transcript couldn't be read right before the wake |
-| `turn-unproven` | the transcript no longer ended on the turn the stop recorded, which alone doesn't show that a turn ran; or a restart lost an act, and niwa can't tell its stop from a person's |
+| `turn-unproven` | the transcript no longer ended on the turn the stop recorded, which alone doesn't show that a turn ran; or a restart lost an act or its stop command failed, and niwa can't tell its stop from a person's |
 | `not-stopped` | the session was running again |
 | `finished` | the session read finished |
 | `entry-gone` | the session has no job entry left to wake |
@@ -1805,11 +1811,12 @@ stay whatever became of the instance.
   the question it stood on. A `niwa stop` prevents that, and so does an
   interruption that left its marker. The wake still waits until the last activity
   of a person that niwa sees is 30 minutes old.
-- A session is also owed a wake when the act's own stop failed, or when somebody
-  resumed it without a prompt after the stop. If somebody then uses `claude stop`
-  before a pass has seen it running, the wake stays owed, and the watcher can wake
-  a session that person stopped. The same wait applies, and a `niwa stop` prevents
-  this too.
+- When somebody resumes a stopped session without a prompt and then uses
+  `claude stop` before a pass has seen it running, the wake stays owed, and the
+  watcher can wake a session that person stopped. The same wait applies, and a
+  `niwa stop` prevents this too.
+- A session whose stop command reported an error but worked gets only a mark and
+  no wake. `niwa retask` wakes it.
 - When no watcher runs any more, nobody clears a mark. It stays until the
   session gets a prompt, answers it, and a watcher looks again, or until a
   person removes the instance with `niwa destroy --force`.
@@ -2561,6 +2568,8 @@ As with the mode adapter, the wrapper is the workspace's own code, and niwa
 never calls koto itself.
 
 ## What a niwa stop holds
+
+To stop a session so that the watcher doesn't wake it, use `niwa stop`.
 
 A session stopped with `niwa stop` stays down as far as niwa is concerned. The
 watcher (a dialog it would act on, or a wake it owes), the wake pass and a
