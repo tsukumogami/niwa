@@ -16,8 +16,8 @@ import (
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
-// seenPayload is a payload for one ungated Bash call in mode, with extra
-// top-level members.
+// seenPayload is a payload for one Bash call in mode that the gate gives a
+// verdict on, with extra top-level members.
 func seenPayload(t *testing.T, inst, mode string, extra map[string]any) string {
 	t.Helper()
 	p := map[string]any{

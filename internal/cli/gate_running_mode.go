@@ -16,7 +16,10 @@ import (
 // and has a limit of its own: it never changes a verdict and never holds a
 // call for longer than that.
 
-// runningModeRecordLimit is how long the hook waits for the record.
+// runningModeRecordLimit is how long the hook waits for the record. It has to
+// stay above the time the store waits for its lock (runningModeLockWait, in the
+// workspace package): a call that doesn't get the lock still has to mark the
+// change it missed.
 var runningModeRecordLimit = 250 * time.Millisecond
 
 // recordRunningMode writes the record. A variable so a test can fail it or

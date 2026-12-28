@@ -165,7 +165,15 @@ so. A worker that isn't narrowed gets a line of its own:
 niwa dispatch: niwa can't tell which permission mode dispatch 3c803591-4c01-486f-a927-f96ec399d6a7 runs in now (its gate hook has recorded none), so the worker's was compared with the one it was launched with, acceptEdits
 ```
 
-You'll see it when the workspace doesn't install the gate hook, when the
+When niwa can't name the calling session's dispatch and has seen no mode for the
+session, the line is about the calling session, and the worker's mode was
+compared with `default`:
+
+```
+niwa dispatch: niwa can't tell which permission mode the calling session runs in now (this workspace has no record of its mode), so the worker's was compared with default, since its dispatcher has no permission mode on record (no Claude Code session record names the calling session)
+```
+
+You'll see one of these when the workspace doesn't install the gate hook, when the
 session was resumed under a new id and hasn't called a tool since, when niwa
 can't tell which id the session has now, when the record can't be read, and when
 a change couldn't be written but niwa could still mark that.
@@ -231,8 +239,6 @@ any source niwa passes none. Two cases still have one:
   ```
   niwa dispatch: no limit was applied to the worker's permission mode, because niwa can't tell who started the calling session: it is a background session, or runs under one, and nothing records which session started it
   ```
-
-  Issue #1681 stays open for these chats.
 - **A mode switched inside a session.** Covered from the session's next tool
   call on, where the workspace installs the gate hook: see [A mode switched
   while the session runs](#a-mode-switched-while-the-session-runs). Not covered:

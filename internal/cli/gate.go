@@ -135,8 +135,8 @@ Ask and deny verdicts are appended to ~/.niwa/gate.log.
 
 In a dispatched instance the hook also keeps the permission mode the session
 is in, for niwa dispatch to hold the session's workers to. It writes only when
-the mode has changed, after the verdict is printed, and waits at most 250 ms
-for it. A failed write changes nothing about the verdict. A call whose payload
+the mode has changed or an earlier change was missed, after the verdict is
+printed, and waits at most 250 ms for it. A failed write changes nothing about the verdict. A call whose payload
 carries agent_id, which a subagent's does, isn't counted.
 
 Exit codes: 0 printed a document, 2 usage or a bad -C.`,
@@ -369,7 +369,10 @@ type gatePayload struct {
 	HasAgentID bool `json:"-"`
 }
 
-// gatePayloadFields are the top-level keys the gate reads.
+// gatePayloadFields are the top-level keys the gate reads by their exact name.
+// A payload with one of them twice, or in another case, can't be read and is
+// denied. agent_id is left out on purpose: it is read too (hasAgentID), but
+// nothing about it may change a verdict.
 var gatePayloadFields = []string{"session_id", "tool_name", "tool_input", "permission_mode", "cwd"}
 
 // gateInputFields are the tool_input keys the gate reads for a command tool

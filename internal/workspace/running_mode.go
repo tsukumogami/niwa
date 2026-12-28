@@ -29,7 +29,10 @@ const RunningModeDirName = "running-mode"
 const RunningModeUnrecognized = "unrecognized"
 
 // RunningModeKeep is how long SweepRunningModes keeps a record that no launch
-// record's session owns, such as one of a session resumed under a new id.
+// record's session owns, such as one of a session resumed under a new id. Such
+// a session may still be running, and nothing here can tell, so its record goes
+// by age only. A record is as old as the last change of mode, not the last
+// tool call, since a call in the same mode writes nothing.
 const RunningModeKeep = 30 * 24 * time.Hour
 
 const (
@@ -46,7 +49,10 @@ const (
 	runningModeMissedExt = ".missed"
 )
 
-// runningModeLockWait is how long a call waits for another's write.
+// runningModeLockWait is how long a call waits for another's write. It has to
+// stay below the time the gate hook gives the whole record (250 ms,
+// runningModeRecordLimit in the cli package), or a call that doesn't get the
+// lock is cut off before it can mark the change it missed.
 var runningModeLockWait = 100 * time.Millisecond
 
 var runningModeExts = []string{runningModeRecordExt, runningModeTempExt, runningModeMissedExt}
@@ -75,11 +81,12 @@ func RunningModeDir(root string) string {
 	return filepath.Join(LaunchDir(root), RunningModeDirName)
 }
 
-func runningModePath(root, sessionID, ext string) (string, error) {
+// runningModeBase is the path of sessionID's files without their ending.
+func runningModeBase(root, sessionID string) (string, error) {
 	if !ValidSessionID(sessionID) {
 		return "", errors.New("not a session id")
 	}
-	return filepath.Join(RunningModeDir(root), sessionID+ext), nil
+	return filepath.Join(RunningModeDir(root), sessionID), nil
 }
 
 // RecordRunningMode records that sessionID was seen in mode by a call that
@@ -88,11 +95,13 @@ func runningModePath(root, sessionID, ext string) (string, error) {
 // is kept. One that only confirmed the mode on record left no time of its own,
 // so a slower, older call can still replace the mode until the next change.
 //
-// When the change can't be written, the mode on record stays and reads as
-// unsettled. A call that doesn't get the lock in time leaves the record alone
-// too, and only says it missed a change.
+// When the change can't be written, the mode on record stays. It reads as
+// unsettled when the failed write left its file, or when a call that didn't get
+// the lock in time could mark the change it missed. With neither, as when the
+// store is refused or can't be written, or the hook is stopped first, nothing
+// says that the record is out of date.
 func RecordRunningMode(root, sessionID, mode string, seenAt time.Time) error {
-	base, err := runningModePath(root, sessionID, "")
+	base, err := runningModeBase(root, sessionID)
 	if err != nil {
 		return err
 	}
@@ -186,7 +195,7 @@ func writeRunningModeFile(tmp, target string, data []byte) error {
 // no record wraps fs.ErrNotExist; a record that fails its checks is another
 // error.
 func ReadRunningMode(root, sessionID string) (RunningMode, error) {
-	base, err := runningModePath(root, sessionID, "")
+	base, err := runningModeBase(root, sessionID)
 	if err != nil {
 		return RunningMode{}, err
 	}
@@ -251,7 +260,7 @@ func readRunningModeFile(path, sessionID string) (RunningMode, error) {
 // RemoveRunningMode removes what niwa recorded of sessionID's running mode.
 // Files already gone are no error, and a symlink is removed, never followed.
 func RemoveRunningMode(root, sessionID string) error {
-	base, err := runningModePath(root, sessionID, "")
+	base, err := runningModeBase(root, sessionID)
 	if err != nil {
 		return err
 	}
