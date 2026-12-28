@@ -286,6 +286,17 @@ it only if `git fsck` passes without it. If the repack fails, as when the disk i
 full, nothing has changed. If the check fails, the file goes back. Either way the
 clone still borrows and can be read where it is, so don't delete the directory yet.
 
+If the commands stopped part way and left
+`.git/objects/info/alternates.niwa-dissociate`, the copying is done: run only the
+part from `if git fsck` to `fi`. Without that file, run them all again.
+
+Where `.git` is a file, as in a linked worktree, the history is in another clone,
+unpushed commits included. `git rev-parse --git-common-dir` prints that clone's git
+directory: make that clone independent and copy it too. The worktree's folder is
+needed only for changes that aren't committed. If the worktree is on a detached
+HEAD, run `git branch <name>` in it first: git doesn't find the worktree where the
+copy looks for it, and sooner or later deletes commits that no branch holds.
+
 ## Purging a commit that must not stay on the host
 
 The mirror keeps commits the remote has dropped, so a secret pushed by mistake

@@ -10,9 +10,8 @@ import (
 	"github.com/tsukumogami/niwa/internal/hostdir"
 )
 
-// byHandSteps is the commands the guide gives for making one clone independent by
-// hand, so what the guide says is what these tests run.
-func byHandSteps(t *testing.T) string {
+// byHandSection is what the guide says about making one clone independent by hand.
+func byHandSection(t *testing.T) string {
 	t.Helper()
 	guide, err := os.ReadFile(filepath.Join("..", "..", "docs", "guides", "reference-clones.md"))
 	if err != nil {
@@ -22,7 +21,15 @@ func byHandSteps(t *testing.T) string {
 	if !ok {
 		t.Fatal("the guide has no section on making one clone independent by hand")
 	}
-	_, rest, _ := strings.Cut(section, "\n```sh\n")
+	section, _, _ = strings.Cut(section, "\n## ")
+	return section
+}
+
+// byHandSteps is the commands the section gives, so what the guide says is what
+// these tests run.
+func byHandSteps(t *testing.T) string {
+	t.Helper()
+	_, rest, _ := strings.Cut(byHandSection(t), "\n```sh\n")
 	steps, _, ok := strings.Cut(rest, "\n```\n")
 	if !ok || !strings.Contains(steps, "repack") {
 		t.Fatal("the section holds no commands")
@@ -111,4 +118,95 @@ func TestByHand_AFailedCheckPutsTheFileBack(t *testing.T) {
 		t.Errorf("the commands say they worked:\n%s", out)
 	}
 	requireStillBorrows(t, clone)
+}
+
+// When the commands stopped after the alternates file was set aside, the part the
+// guide names finishes them: the file goes if the check passes, and else goes back.
+func TestByHand_FinishesAfterAnInterruption(t *testing.T) {
+	const from, to = "if git fsck", "fi"
+	if says := "run only the\npart from `" + from + "` to `" + to + "`"; !strings.Contains(byHandSection(t), says) {
+		t.Fatalf("the guide doesn't say %q", says)
+	}
+	steps := byHandSteps(t)
+	first, part, ok := strings.Cut(steps, "\n"+from)
+	if part = from + part; !ok || !strings.HasSuffix(part, "\n"+to) {
+		t.Fatalf("the guide's commands have no part from %q to %q:\n%s", from, to, steps)
+	}
+	copied := strings.TrimSuffix(first, "&&")
+	_, moveOnly, _ := strings.Cut(copied, "&&\n")
+
+	t.Run("the check passes", func(t *testing.T) {
+		f := newDissociateFixture(t)
+		clone := f.clones[0]
+		if out, err := runByHand(t, clone, "", copied); err != nil {
+			t.Fatalf("the commands before the check: %v\n%s", err, out)
+		}
+		if out, err := runByHand(t, clone, "", part); err != nil {
+			t.Fatalf("the part from the check on: %v\n%s", err, out)
+		}
+		requireNoAlternatesFiles(t, clone)
+		f.deleteMirrors(t)
+		requireReadsAll(t, clone)
+	})
+	t.Run("the check fails", func(t *testing.T) {
+		f := newDissociateFixture(t)
+		clone := f.clones[0]
+		if out, err := runByHand(t, clone, "", moveOnly); err != nil {
+			t.Fatalf("setting the file aside: %v\n%s", err, out)
+		}
+		if out, err := runByHand(t, clone, "", part); err == nil {
+			t.Errorf("the part from the check on says it worked:\n%s", out)
+		}
+		requireStillBorrows(t, clone)
+	})
+}
+
+// The copy of a clone holds the unpushed commits of its linked worktrees, and still
+// does once git has dropped the entries of worktrees it can't find.
+func TestByHand_ACopiedCloneKeepsItsWorktreesCommits(t *testing.T) {
+	section := byHandSection(t)
+	for _, says := range []string{"`git rev-parse --git-common-dir`", "run `git branch <name>` in it first"} {
+		if !strings.Contains(section, says) {
+			t.Fatalf("the guide doesn't say %q", says)
+		}
+	}
+	f := newDissociateFixture(t)
+	clone := f.clones[0]
+	trees := t.TempDir()
+	onBranch, detached := filepath.Join(trees, "on-branch"), filepath.Join(trees, "detached")
+	testGit(t, clone, "worktree", "add", "--quiet", "-b", "topic", onBranch)
+	testGit(t, clone, "worktree", "add", "--quiet", "--detach", detached)
+	var commits []string
+	for _, dir := range []string{onBranch, detached} {
+		name := filepath.Base(dir)
+		writeFile(t, filepath.Join(dir, name+".txt"), name+"\n")
+		testGit(t, dir, "add", name+".txt")
+		testGit(t, dir, "commit", "--quiet", "-m", name)
+		commits = append(commits, testGit(t, dir, "rev-parse", "HEAD"))
+		if got, want := testGit(t, dir, "rev-parse", "--path-format=absolute", "--git-common-dir"), testGit(t, clone, "rev-parse", "--absolute-git-dir"); got != want {
+			t.Fatalf("the common git directory of %s is %s, want %s", name, got, want)
+		}
+	}
+	testGit(t, detached, "branch", "kept")
+
+	if out, err := runByHand(t, clone, "", byHandSteps(t)); err != nil {
+		t.Fatalf("the guide's commands: %v\n%s", err, out)
+	}
+	away := filepath.Join(t.TempDir(), "copy")
+	if err := os.CopyFS(away, os.DirFS(clone)); err != nil {
+		t.Fatal(err)
+	}
+	for _, dir := range []string{clone, trees} {
+		if err := os.RemoveAll(dir); err != nil {
+			t.Fatal(err)
+		}
+	}
+	f.deleteMirrors(t)
+	testGit(t, away, "worktree", "prune", "--expire", "now")
+	testGit(t, away, "reflog", "expire", "--expire=now", "--expire-unreachable=now", "--all")
+	testGit(t, away, "gc", "--quiet", "--prune=now")
+	for _, c := range commits {
+		testGit(t, away, "cat-file", "-e", c+"^{commit}")
+	}
+	requireReadsAll(t, away)
 }
