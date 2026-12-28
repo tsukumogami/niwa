@@ -167,20 +167,36 @@ type composeWrite struct {
 // checkLaunched refuses sessionID when another session was launched in the
 // instance, which is so once Compose wrote a record that names it, or when that
 // can't be told. launched says whether sessionID itself was. A session that a
-// resume gave a new id counts under that one only. The caller has the instance's
-// lock.
+// resume gave a new id counts under that one only, also while the records above
+// still name the old id: when the resume was cut short, or the launch record that
+// had the new one is gone. The new id's session mapping tells then, since the first
+// Compose left no other in the instance. The caller has the instance's lock.
 func checkLaunched(root, instance, dispatchID, sessionID string) (launched bool, err error) {
 	id, _, err := workspace.AuthorityRecordSession(root, dispatchID)
 	var unread *workspace.AuthoritySessionError
+	another := func(id string) error {
+		return enginebase.Refuse(clidoc.ReasonInstanceUsed, "session %s was launched in %s already; prepare a new instance for another session", id, instance)
+	}
 	switch {
 	case errors.As(err, &unread):
 		return false, fmt.Errorf("niwa can't read %s, the record of the session launched in %s (%s); have a person repair it, or prepare a new instance", unread.Path, instance, unread.Class)
 	case err != nil:
 		return false, err
-	case id != "" && id != sessionID:
-		return false, enginebase.Refuse(clidoc.ReasonInstanceUsed, "session %s was launched in %s already; prepare a new instance for another session", id, instance)
+	case id == "":
+		return false, nil
+	case id != sessionID:
+		return false, another(id)
 	}
-	return id != "", nil
+	mappings, err := workspace.ListSessionMappings(root)
+	if err != nil {
+		return false, fmt.Errorf("reading the workspace's session records: %w", err)
+	}
+	for _, m := range mappings {
+		if m.DispatchID == dispatchID && m.SessionID != sessionID {
+			return false, another(m.SessionID)
+		}
+	}
+	return true, nil
 }
 
 // plan reads what is there and gives the writes that are still to be made, in

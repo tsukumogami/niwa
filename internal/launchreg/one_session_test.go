@@ -209,6 +209,48 @@ func TestOneSession_AfterAResumeWithANewID(t *testing.T) {
 	wantLevel(t, r, authority.Autonomous)
 }
 
+// The old id is refused as well while the launch's own records still name it and
+// the new one has a session mapping.
+func TestOneSession_AfterAResumeTheRecordsDontShow(t *testing.T) {
+	refused := func(t *testing.T, r Registering, call func() error) {
+		t.Helper()
+		before := tree(t, r.Root)
+		err := call()
+		wantReason(t, err, clidoc.ReasonInstanceUsed)
+		want := "session " + secondSession + " was launched in " + r.Instance + " already; prepare a new instance for another session"
+		if err == nil || !strings.HasSuffix(err.Error(), want) {
+			t.Errorf("the refusal is %v, want %s", err, want)
+		}
+		wantTree(t, r.Root, before)
+	}
+	composed := func(t *testing.T) Registering {
+		t.Helper()
+		r := registered(t)
+		must(t, Compose(t.Context(), r.composing()))
+		m, err := workspace.ReadSessionMapping(r.Root, r.SessionID)
+		must(t, err)
+		m.SessionID = secondSession
+		must(t, workspace.WriteSessionMapping(r.Root, m))
+		return r
+	}
+	t.Run("the resume was cut short", func(t *testing.T) {
+		r := composed(t)
+		refused(t, r, func() error { return Compose(t.Context(), r.composing()) })
+		must(t, EndHold(t.Context(), r.ending(t)))
+		refused(t, r, func() error { return Register(t.Context(), r) })
+	})
+	t.Run("a removal pass took the launch record", func(t *testing.T) {
+		r := composed(t)
+		must(t, workspace.DeleteSessionMapping(r.Root, r.SessionID))
+		path, err := workspace.LaunchRecordPath(r.Root, r.DispatchID)
+		must(t, err)
+		must(t, os.Remove(path))
+		refused(t, r, func() error { return Compose(t.Context(), r.composing()) })
+		must(t, EndHold(t.Context(), r.ending(t)))
+		refused(t, r, func() error { return Register(t.Context(), r) })
+	})
+}
+
 // A record that says which session was launched and can't be read refuses every
 // session, and nothing is written.
 func TestOneSession_ARecordNobodyCanRead(t *testing.T) {
