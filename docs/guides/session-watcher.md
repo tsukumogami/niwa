@@ -2839,15 +2839,21 @@ the two minutes are over. The removal keep and the session watcher don't use
 this rule. The watcher can't tell when a person was last active in such a
 session (`activity-unreadable`), and leaves it alone however much time passes.
 
-When a person types there again or answers a permission prompt, the watcher knows
-when they were last active, but usually still not when the last doubtful turn was
+When a person answers a permission prompt there, or types again more than two
+minutes after any resume or prompt of niwa's, the watcher knows when they were
+last active. But usually it still can't tell when the last doubtful turn was
 (`unattributed-unreadable`), so it goes on leaving the session alone. To have it
 looked after again, run `niwa retask` too, before or after the person's own turn
-or answer. niwa then knows its own prompt as the latest doubtful turn, leaves the
-session alone for 30 minutes after it (`unattributed-active`), and decides as
-usual from then on. Two things keep that from working: somebody types within two
-minutes after the retask's prompt, or niwa's hook didn't record the session's
-resume in its state file. Either way the session stays left alone.
+or answer and more than two minutes after niwa's last prompt. niwa then knows its
+own prompt as the latest doubtful turn, leaves the session alone for 30 minutes
+after it (`unattributed-active`) and 30 minutes after the person was last active
+(`person-active`), and decides as usual from then on.
+
+The session stays left alone all the same when, for example, somebody types
+within two minutes after the retask's prompt, or niwa's hook didn't record the
+resume in the session's state file. A session that has gone on under a new id
+stays left alone too when the doubtful turn is in its old transcript: the
+watcher reads both, and nothing written under the new id changes the old one.
 
 When niwa can't read the session's state file, it can't tell its own prompts
 from any typed turn, so the same wait runs from the latest one. The wake is then

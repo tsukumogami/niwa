@@ -118,14 +118,16 @@ func TestReadTurnAfterACutTurn(t *testing.T) {
 		return fmt.Sprintf(`{"type":"assistant",%s,"message":{"role":"assistant","model":"a-model","stop_reason":"tool_use","content":[{"type":"tool_use","id":"t2","name":"Bash","input":{}}]}}`, stamp(m))
 	}
 	bookkeeping := []string{`{"type":"last-prompt","lastPrompt":"go on"}`, fmt.Sprintf(`{"type":"system","subtype":"a-note",%s}`, stamp(3))}
-	callResult := func(m int, kind, text string) string {
-		return fmt.Sprintf(`{"type":"user",%s,"toolDenialKind":%q,"message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"t2","is_error":true,"content":%q}]}}`, stamp(m), kind, text)
+	callResult := func(m int, id, kind, text string) string {
+		return fmt.Sprintf(`{"type":"user",%s,"toolDenialKind":%q,"message":{"role":"user","content":[{"type":"tool_result","tool_use_id":%q,"is_error":true,"content":%q}]}}`, stamp(m), kind, id, text)
 	}
 	stopLeaves := append([]string{human(1), call(2)}, bookkeeping...)
-	escapeLeaves := []string{human(1), call(2), callResult(3, "user-rejected", "The tool use was rejected"),
+	escapeLeaves := []string{human(1), call(2), callResult(3, "t2", "user-rejected", "The tool use was rejected"),
 		fmt.Sprintf(`{"type":"user","rowSource":"harness",%s,"message":{"role":"user","content":[{"type":"text","text":%q}]}}`, stamp(4), interrupted)}
-	wakeWrites := []string{callResult(5, "interrupted", "[Tool call interrupted: the session ended before it finished]"),
-		fmt.Sprintf(`{"type":"assistant",%s,"message":{"role":"assistant","model":"<synthetic>","stop_reason":"stop_sequence","content":[{"type":"text","text":"No response requested."}]}}`, stamp(6))}
+	wakeWrites := func(id string) []string {
+		return []string{callResult(5, id, "interrupted", "[Tool call interrupted: the session ended before it finished]"),
+			fmt.Sprintf(`{"type":"assistant",%s,"message":{"role":"assistant","model":"<synthetic>","stop_reason":"stop_sequence","content":[{"type":"text","text":"No response requested."}]}}`, stamp(6))}
+	}
 	wakeTurn := []string{laterPrompt(7, `"turnOrigin":"human","origin":{"kind":"human"},"promptSource":"typed","promptId":"p-7","parentUuid":"a-6"`, "go on"), laterAnswer(8)}
 	for name, c := range map[string]struct {
 		after        []string
@@ -154,10 +156,10 @@ func TestReadTurnAfterACutTurn(t *testing.T) {
 
 		"seen: a stop":                               {stopLeaves, TurnRanAfter, TurnCutAfter},
 		"seen: a person's Escape":                    {escapeLeaves, TurnRanAfter, TurnInterruptedAfter},
-		"seen: a stop, and what a wake writes first": {slices.Concat(stopLeaves, wakeWrites), TurnRanAfter, TurnCutAfter},
-		"seen: a stop, and the wake's turn":          {slices.Concat(stopLeaves, wakeWrites, wakeTurn), TurnRanAfter, TurnRanAfter},
-		"seen: the wake after the turn stopped":      {slices.Concat(wakeWrites, wakeTurn), TurnRanAfter, TurnRanAfter},
-		"seen: only what a wake writes first":        {wakeWrites, TurnAfterUnknown, TurnAfterUnknown},
+		"seen: a stop, and what a wake writes first": {slices.Concat(stopLeaves, wakeWrites("t2")), TurnRanAfter, TurnCutAfter},
+		"seen: a stop, and the wake's turn":          {slices.Concat(stopLeaves, wakeWrites("t2"), wakeTurn), TurnRanAfter, TurnRanAfter},
+		"seen: the wake after the turn stopped":      {slices.Concat(wakeWrites("t1"), wakeTurn), TurnRanAfter, TurnRanAfter},
+		"seen: only what a wake writes first":        {wakeWrites("t1"), TurnAfterUnknown, TurnAfterUnknown},
 
 		// Claude Code's own unlabelled note doesn't begin a turn; a session's
 		// message, marked the same way, does. So a cut before a note does not show,
