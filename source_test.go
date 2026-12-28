@@ -598,7 +598,7 @@ var sharedParts = map[string]parts{
 			MissingConfigReason
 			ModeActivityFor ModeRecordFor MountRefusal NamedReason NewClaudeEnvFunc NewDestroyForge NewDestroyWorktrees NewOnReapStep
 			NewRemovalEnv NewRemovalGate NewScrubLineWriter NormalizePath ObservedAgentMapping ObservedRunningID OnReapShell OnReapStepBudget
-			OrderByReached OrderStoredMappings OverKillWait PassDeadline PassReviewKeeps PathWithin PreflightKept
+			OrderByReached OrderStoredMappings OverKillWait OwedWakeItems PassDeadline PassReviewKeeps PathWithin PreflightKept
 			PrintVerdictsJSON ProgramHold ProvisionedNamesFromConfig QuestionItems ReadNeeds ReadReviewKeeps ReadSessionRecordDoc ReadSessionsEnded
 			RealListClaudeSessions RealRemoveClaudeSession ReapKeyFor ReapKeyPattern RecordedSessionAnswer RecordLeftoversLetGo RefusalAnswerOf
 			RegisteredConfigSourceURL ReleasedDocs RemedySentence RemovalActivity RemovalAPIURL RemovalGateNow

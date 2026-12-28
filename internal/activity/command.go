@@ -63,6 +63,11 @@ func markedLine(line []byte) bool {
 	return json.Unmarshal(bytes.TrimSpace(line), &l) == nil && l.marked()
 }
 
+// WrittenByClaudeCode is whether line, one entry of a transcript, carries a mark
+// that says Claude Code wrote it by itself. It is false for a line that can't
+// be decoded.
+func WrittenByClaudeCode(line []byte) bool { return markedLine(line) }
+
 // flag is whether a member is true, false for a value of any other type.
 type flag bool
 

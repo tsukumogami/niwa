@@ -23,12 +23,12 @@ import (
 // this one copy, each worded for its own verb.
 
 // refuseStillNeeded refuses while something still needs the instance: a
-// running session, or the workspace's [session.before_remove] command, which
-// is asked under destroy's step for either verb, so a command that branches
-// on the step answers both alike. Each reason is printed to w, and so is what
-// resolving that command's secrets warns of, also when nothing keeps the
-// instance. With force the reasons are printed as overridden and nothing is
-// refused.
+// running session, a wake niwa owes one or gave up on, or the workspace's
+// [session.before_remove] command, which is asked under destroy's step for
+// either verb, so a command that branches on the step answers both alike. Each
+// reason is printed to w, and so is what resolving that command's secrets warns
+// of, also when nothing keeps the instance. With force the reasons are printed
+// as overridden and nothing is refused.
 func refuseStillNeeded(w io.Writer, v removalpass.InstanceVerb, workspaceRoot, instanceDir string, list removalpass.ClaudeSessionLister, force bool) error {
 	kept := destroyPreflight(w, workspaceRoot, []string{instanceDir}, removalpass.RemoveStepDestroy, list)
 	if len(kept) == 0 {
@@ -47,13 +47,19 @@ func refuseStillNeeded(w io.Writer, v removalpass.InstanceVerb, workspaceRoot, i
 	// points at running the command again, not at --force. Neither answer names
 	// --force for reset: its caller adds that line to both, unless the session
 	// records would make a forced reset refuse too (resetRefused).
+	// An owed wake may still be there then, and only a forced destroy goes past
+	// it, so owedWakeWay names that in place of the --force line, for destroy too.
+	way := ""
+	if owesWake(kept[0]) {
+		way = "; " + owedWakeWay([]string{instanceDir})
+	}
 	if answer == clidoc.AnswerCouldNotCheck {
 		first := kept[0].Items[0]
-		return removalpass.WithAnswer(fmt.Errorf("nothing was %s: a check couldn't run: %s; run niwa %s again", v.Past, removal.ScrubEvidence(first.Reason, removalpass.CheckEvidenceMax(first.Check)), v.Cmd), answer)
+		return removalpass.WithAnswer(fmt.Errorf("nothing was %s: a check couldn't run: %s; run niwa %s again%s", v.Past, removal.ScrubEvidence(first.Reason, removalpass.CheckEvidenceMax(first.Check)), v.Cmd, way), answer)
 	}
 	again := fmt.Errorf("nothing was %s; once nothing needs it, run niwa %s again", v.Past, v.Cmd)
-	if v == verbReset {
-		return removalpass.WithAnswer(again, answer)
+	if v == verbReset || way != "" {
+		return removalpass.WithAnswer(fmt.Errorf("%w%s", again, way), answer)
 	}
 	return removalpass.WithAnswer(fmt.Errorf("%w, or use --force to %s it anyway", again, v.Cmd), answer)
 }

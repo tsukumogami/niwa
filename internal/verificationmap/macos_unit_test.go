@@ -17,6 +17,7 @@ import (
 // runs: the index, the full list, the part picked from it, and go test over it.
 // It checks the packages the same way: the other lines pick the ones that run
 // beside a part and the ones left for the fifth job, and run go test over them.
+// macos-removal.sh runs internal/removal in two halves, beside two of the parts.
 const macOSUnitMatrix = `      matrix:
         include:
           - part: internal/cli 1 of 4
@@ -43,6 +44,8 @@ var macOSUnitLines = []string{
 	`            grep -v -x -F "$cli_pkg" "$RUNNER_TEMP/pkgs-all.txt" > "$RUNNER_TEMP/pkgs-rest.txt"`,
 	`            scripts/ci/macos-packages.sh other "$RUNNER_TEMP/pkgs-rest.txt" scripts/ci/macos-beside-packages.txt > "$RUNNER_TEMP/pkgs-mine.txt"`,
 	`            xargs go test -race -timeout 20m -skip '^(TestFeatures|TestDispatchAuthorityRefusalExitsNonZeroDirect)$' < "$RUNNER_TEMP/pkgs-mine.txt"`,
+	`            scripts/ci/macos-removal.sh run "$CLI_INDEX" "$RUNNER_TEMP/removal" &`,
+	`            scripts/ci/macos-removal.sh report "$CLI_INDEX" "$RUNNER_TEMP/removal" || failed=1`,
 }
 
 func TestTheMacOSUnitJobsRunEveryPart(t *testing.T) {
@@ -67,6 +70,9 @@ func TestTheMacOSUnitJobsRunEveryPart(t *testing.T) {
 		"the picked packages aren't the ones run":       {`$' < "$RUNNER_TEMP/pkgs-mine.txt"`, `$' < "$RUNNER_TEMP/pkgs-rest.txt"`},
 		"tests beside a part are skipped":               {`-skip '^(TestFeatures|TestDispatchAuthorityRefusalExitsNonZeroDirect)$' < "$RUNNER_TEMP/pkgs-beside.txt"`, `-skip . < "$RUNNER_TEMP/pkgs-beside.txt"`},
 		"the packages beside a part get another limit":  {`-timeout 20m -skip '^(TestFeatures|TestDispatchAuthorityRefusalExitsNonZeroDirect)$' < "$RUNNER_TEMP/pkgs-beside.txt"`, `-timeout 40m -skip '^(TestFeatures|TestDispatchAuthorityRefusalExitsNonZeroDirect)$' < "$RUNNER_TEMP/pkgs-beside.txt"`},
+		"a job runs another job's half of removal":      {`macos-removal.sh run "$CLI_INDEX"`, `macos-removal.sh run 2`},
+		"no job runs removal's halves":                  {`macos-removal.sh run "$CLI_INDEX"`, `macos-removal.sh pick "$CLI_INDEX"`},
+		"a failed half of removal passes":               {`macos-removal.sh report "$CLI_INDEX" "$RUNNER_TEMP/removal" || failed=1`, `macos-removal.sh report "$CLI_INDEX" "$RUNNER_TEMP/removal" || true`},
 		"the result beside a part is saved for a cache": {`go test -race -count=1 -timeout 20m`, `go test -race -timeout 20m`},
 	} {
 		edited := strings.Replace(workflow, edit[0], edit[1], 1)
@@ -163,8 +169,10 @@ func checkMacOSPartCount(workflow, suite string) error {
 // of the test list, and tests, the tests that list holds. With kill-package, the
 // package's run kills the subshell that would write its status. In the folder "slow",
 // a run named there takes a second, so the other ends first; with "together",
-// each run waits for the other to start. beside, when a case has it, is the text
-// of macos-beside-packages.txt. $FAKE/runs gets a line for each run.
+// each run waits for the other to start. removal-exit and removal-tests are the
+// status of internal/removal's half and the names that finish in it. beside,
+// when a case has it, is the text of macos-beside-packages.txt. $FAKE/runs gets
+// a line for each run.
 const standInGo = `#!/bin/sh
 cli=example.com/niwa/internal/cli
 status() { cat "$FAKE/$1-exit" 2>/dev/null || echo 0; }
@@ -188,6 +196,19 @@ case "$*" in
     cat "$FAKE/tests"
     printf 'ok  \t%s\t0.01s\n' "$cli"
     exit "$(status list)"
+    ;;
+  "test -race -list .* ./internal/removal") printf '%s\n' TestR TestS TestT TestU ;;
+  "test -race -count=1 -timeout 20m -json -run "*" ./internal/removal")
+    echo "removal $8" >> "$FAKE/runs"
+    code=$(status removal)
+    names=$(cat "$FAKE/removal-tests" 2>/dev/null || echo "$8" | tr -d '^()$' | tr '|' ' ')
+    for name in $names; do printf '{"Action":"pass","Test":"%s","Elapsed":1}\n' "$name"; done
+    if [ "$code" = 0 ]; then
+      printf '{"Action":"output","Output":"ok  \\texample.com/niwa/internal/removal\\t401.4s\\n"}\n'
+    else
+      printf '{"Action":"output","Output":"FAIL\\texample.com/niwa/internal/removal\\t55.0s\\n"}\n'
+    fi
+    exit "$code"
     ;;
   "test -race -timeout 30m -json -run "*" ./internal/cli")
     begin cli "$7"
@@ -265,14 +286,15 @@ func runMacOSUnitStep(t *testing.T, index string, fake map[string]string) (out s
 		}
 	}
 	ci := filepath.Join(tree, "scripts", "ci")
-	for _, name := range []string{"cli-shard.sh", "macos-packages.sh", "go-test-report.sh"} {
+	for _, name := range []string{"cli-shard.sh", "check-split.sh", "macos-packages.sh", "macos-removal.sh", "go-test-report.sh"} {
 		write(filepath.Join(ci, name), readRepo(t, "scripts/ci/"+name))
 	}
 	// Their own tests take seconds, and the Linux job runs them.
 	write(filepath.Join(ci, "cli-shard_test.sh"), "#!/bin/sh\n")
 	write(filepath.Join(ci, "go-test-report_test.sh"), "#!/bin/sh\n")
 	write(filepath.Join(ci, "cli-pinned-tests.txt"), "2 TestA\n")
-	write(filepath.Join(ci, "macos-beside-packages.txt"), "0 example.com/niwa/internal/gate\n2 example.com/niwa/internal/removal\n")
+	write(filepath.Join(ci, "removal-pinned-tests.txt"), "2 TestR\n3 TestS\n")
+	write(filepath.Join(ci, "macos-beside-packages.txt"), "0 example.com/niwa/internal/gate\n2,3 example.com/niwa/internal/removal\n")
 	write(filepath.Join(bin, "go"), standInGo)
 	write(filepath.Join(fakeDir, "tests"), "TestD\nTestB\nTestA\nTestC\nTestE\n")
 	for name, text := range fake {
@@ -311,7 +333,10 @@ func TestTheMacOSUnitStepKeepsBothResults(t *testing.T) {
 		gateFailed = "::error::example.com/niwa/internal/gate: FAILED (exit "
 		cliPassed  = "\nexample.com/niwa/internal/cli, this shard's part: passed in "
 		cliFailed  = "::error::example.com/niwa/internal/cli, this shard's part: FAILED (exit "
+
+		removalFailed = "::error::internal/removal, the half beside internal/cli "
 	)
+	half3, half4 := "removal ^(TestR|TestU)$", "removal ^(TestS|TestT)$"
 	part1, gate := "cli ^(TestE)$", "package example.com/niwa/internal/gate"
 	for _, tc := range []struct {
 		name  string
@@ -346,14 +371,20 @@ func TestTheMacOSUnitStepKeepsBothResults(t *testing.T) {
 			want: []string{cliOK, cliPassed}, lacks: []string{"beside", "::error::"}},
 		{name: "a part with nothing beside it fails", index: "1", fake: map[string]string{"cli-exit": "1"}, red: true,
 			runs: []string{"cli ^(TestB)$"}, want: []string{cliFail, cliFailed + "1)"}},
-		{name: "the third part", index: "2", runs: []string{"package example.com/niwa/internal/removal", "cli ^(TestA|TestC)$"},
-			want: []string{cliOK, "ok  \texample.com/niwa/internal/removal\t"}},
-		{name: "the fourth part", index: "3", fake: map[string]string{"tests": "TestD\nTestB\nTestA\nTestC\nTestE\n"},
-			runs: []string{"cli ^(TestD)$"}, want: []string{cliOK, cliPassed}, lacks: []string{"beside", "::error::"}},
+		{name: "the third part, with half of removal", index: "2", runs: []string{half3, "cli ^(TestA|TestC)$"},
+			want: []string{cliOK, "ok  \texample.com/niwa/internal/removal\t", "3 of 4: passed in ", cliPassed}, lacks: []string{"::error::"}},
+		{name: "the fourth part, with the other half", index: "3", runs: []string{half4, "cli ^(TestD)$"},
+			want: []string{cliOK, "ok  \texample.com/niwa/internal/removal\t", "4 of 4: passed in ", cliPassed}, lacks: []string{"::error::"}},
+		{name: "half of removal fails", index: "3", fake: map[string]string{"removal-exit": "1", "slow/cli": ""}, red: true,
+			runs: []string{half4, "cli ^(TestD)$"}, want: []string{cliOK, "FAIL\texample.com/niwa/internal/removal\t", removalFailed + "4 of 4: FAILED (exit 1)", cliPassed}},
+		{name: "half of removal passes and leaves a test out", index: "2", fake: map[string]string{"removal-tests": "TestR"}, red: true,
+			runs: []string{half3, "cli ^(TestA|TestC)$"}, want: []string{cliOK, "no part has these:\n  TestU\n", removalFailed + "3 of 4: FAILED (it didn't run the tests it was given)", cliPassed}},
+		{name: "the part beside half of removal fails", index: "2", fake: map[string]string{"cli-exit": "1"}, red: true,
+			runs: []string{half3, "cli ^(TestA|TestC)$"}, want: []string{cliFail, "3 of 4: passed in ", cliFailed + "1)"}, lacks: []string{removalFailed}},
 		{name: "the other packages, a new one among them", index: "", runs: []string{"package example.com/niwa/cmd example.com/niwa/internal/new"},
 			want: []string{"this shard runs 2 of 5 packages"}, lacks: []string{"::error::"}},
 		{name: "no package is left for the last job", index: "", red: true,
-			fake: map[string]string{"beside": "0 example.com/niwa/cmd\n0 example.com/niwa/internal/gate\n1 example.com/niwa/internal/new\n2 example.com/niwa/internal/removal\n"},
+			fake: map[string]string{"beside": "0 example.com/niwa/cmd\n0 example.com/niwa/internal/gate\n1 example.com/niwa/internal/new\n2,3 example.com/niwa/internal/removal\n"},
 			want: []string{"::error::this shard picked no packages"}},
 		{name: "one of the other packages fails", index: "", fake: map[string]string{"package-exit": "1"}, red: true,
 			runs: []string{"package example.com/niwa/cmd example.com/niwa/internal/new"}, want: []string{"FAIL\texample.com/niwa/cmd"}},

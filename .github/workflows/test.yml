@@ -361,6 +361,7 @@ jobs:
           scripts/ci/cli-shard_test.sh
           scripts/ci/check-split_test.sh
           scripts/ci/macos-packages_test.sh
+          scripts/ci/macos-removal_test.sh
           scripts/ci/go-test-report_test.sh
           scripts/ci/unit-suite_test.sh
 
@@ -547,8 +548,8 @@ jobs:
   # release requires these jobs by name: rename or add one in
   # prepare-release.yml too. The number of parts is in this matrix, in the call
   # of cli-shard.sh below and in unit-suite.sh, and internal/verificationmap
-  # fails when they differ. A fifth part also needs cli-shard.sh and
-  # macos-packages.sh changed: they refuse an index above 3.
+  # fails when they differ. A fifth part also needs cli-shard.sh,
+  # macos-packages.sh and macos-removal.sh changed: they refuse an index above 3.
   #
   # In a shard with two go test runs, both finish and print whatever the other
   # did, one line for each says how it ended, and either one fails the step.
@@ -560,6 +561,11 @@ jobs:
   # The report never changes the step's result. It prints once go test exits, as
   # plain go test prints a package's output once the package ends; a job
   # cancelled before then shows neither.
+  #
+  # internal/removal alone came near its limit of 20 minutes, so its tests run in
+  # two halves, beside parts 3 and 4: scripts/ci/macos-removal.sh picks and runs
+  # them, and scripts/ci/removal-pinned-tests.txt places the slow ones.
+  # unit-suite.sh checks that split on Linux too, before any test runs.
   macos-unit:
     name: Test (macOS unit, ${{ matrix.part }})
     if: github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event.pull_request.draft == false
@@ -624,6 +630,9 @@ jobs:
                 echo "$status $((SECONDS - start))" > "$RUNNER_TEMP/pkgs-beside.status"
               ) &
             fi
+            # Half of internal/removal's tests, beside parts 3 and 4 only; for the
+            # others this does nothing. It leaves its result in files too.
+            scripts/ci/macos-removal.sh run "$CLI_INDEX" "$RUNNER_TEMP/removal" &
             # The part runs in a subshell, so whatever ends it, picking its
             # tests included, the step still waits for the other run. set +e
             # around it, not "|| status=$?" after it: that would turn -e off
@@ -691,6 +700,7 @@ jobs:
                 failed=1
               fi
             fi
+            scripts/ci/macos-removal.sh report "$CLI_INDEX" "$RUNNER_TEMP/removal" || failed=1
             if [ "$status" -eq 0 ]; then
               echo "$cli_pkg, this shard's part: passed in $took s, building included"
             else

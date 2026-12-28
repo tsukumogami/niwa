@@ -1,0 +1,162 @@
+package sources
+
+import (
+	"errors"
+	"fmt"
+	"io/fs"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+// afterStop is when the made-up session was stopped.
+var afterStop = time.Date(2026, 3, 4, 12, 0, 0, 0, time.UTC)
+
+// stamp is the timestamp member of a line written minutes after the stop.
+func stamp(minutes int) string {
+	return fmt.Sprintf(`"timestamp":%q`, afterStop.Add(time.Duration(minutes)*time.Minute).Format(time.RFC3339Nano))
+}
+
+func laterPrompt(minutes int, labels, text string) string {
+	return fmt.Sprintf(`{"type":"user",%s,%s,"message":{"role":"user","content":%q}}`, stamp(minutes), labels, text)
+}
+
+func laterAnswer(minutes int) string {
+	return fmt.Sprintf(`{"type":"assistant",%s,"message":{"role":"assistant","model":"a-model","content":[{"type":"text","text":"done"}]}}`, stamp(minutes))
+}
+
+const (
+	byHuman = `"turnOrigin":"human","promptSource":"typed","origin":{"kind":"human"}`
+	// resultText is the message of the result Claude Code writes for a call a stop cut.
+	resultText = `"message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"t1","is_error":true,"content":"[Tool call interrupted"}]}`
+)
+
+// Only a prompt somebody or a program sent, and the model's answer to that
+// prompt, show that a stopped session went on. Anything else after the stop
+// leaves it open, and nothing after it says it didn't.
+func TestReadTurnAfter(t *testing.T) {
+	const stopped = `{"type":"assistant","uuid":"stop-1","timestamp":"2026-03-04T11:59:00Z","message":{"role":"assistant","model":"a-model","stop_reason":"tool_use","content":[{"type":"tool_use","id":"t1","name":"Bash","input":{}}]}}`
+	result := fmt.Sprintf(`{"type":"user",%s,%s}`, stamp(1), resultText)
+	harness := laterPrompt(2, `"isMeta":true`, "a note")
+	for name, c := range map[string]struct {
+		after []string
+		want  TurnAfter
+	}{
+		"nothing":                                  {nil, NoLineAfter},
+		"bookkeeping":                              {[]string{`{"type":"file-history-snapshot"}`, `{"type":"system","subtype":"local_command"}`, ""}, NoLineAfter},
+		"a subagent's turn":                        {[]string{laterPrompt(1, byHuman+`,"isSidechain":true`, "go"), strings.Replace(laterAnswer(2), `"type":"assistant",`, `"type":"assistant","isSidechain":true,`, 1)}, NoLineAfter},
+		"a prompt, answered":                       {[]string{laterPrompt(1, byHuman, "go on"), laterAnswer(2)}, TurnRanAfter},
+		"a prompt, answered after its tools":       {[]string{laterPrompt(1, byHuman, "go on"), result, `{"type":"attachment"}`, laterAnswer(2)}, TurnRanAfter},
+		"a program's prompt":                       {[]string{laterPrompt(1, `"turnOrigin":"sdk"`, "go on"), laterAnswer(2)}, TurnRanAfter},
+		"a prompt from a build with no turnOrigin": {[]string{laterPrompt(1, `"origin":{"kind":"human"}`, "go on"), laterAnswer(2)}, TurnRanAfter},
+		"a skill's command, labelled human":        {[]string{laterPrompt(1, `"origin":{"kind":"human"}`, "<command-message>work-on</command-message>"), laterAnswer(2)}, TurnRanAfter},
+		// No captured line shows whether Claude Code writes one here.
+		"a skill's command, a harness line, an answer":         {[]string{laterPrompt(1, `"origin":{"kind":"human"}`, "<command-message>work-on</command-message>"), harness, laterAnswer(3)}, TurnAfterUnknown},
+		"a turn, and notes after it":                           {[]string{laterPrompt(1, byHuman, "go on"), laterAnswer(2), harness}, TurnRanAfter},
+		"a turn after an unfinished one":                       {[]string{laterPrompt(1, byHuman, "go"), laterPrompt(2, byHuman, "go on"), laterAnswer(3)}, TurnRanAfter},
+		"the cut call's result":                                {[]string{result}, TurnAfterUnknown},
+		"a prompt with no answer yet":                          {[]string{laterPrompt(1, byHuman, "go on")}, TurnAfterUnknown},
+		"an answer with no prompt":                             {[]string{laterAnswer(1)}, TurnAfterUnknown},
+		"a harness line, answered":                             {[]string{harness, laterAnswer(3)}, TurnAfterUnknown},
+		"a line marked as the harness's, labelled human":       {[]string{laterPrompt(1, byHuman+`,"rowSource":"harness"`, "a note"), laterAnswer(2)}, TurnAfterUnknown},
+		"a skill the model ran":                                {[]string{laterPrompt(1, byHuman+`,"sourceToolUseID":"t1"`, "a skill"), laterAnswer(2)}, TurnAfterUnknown},
+		"a compaction's summary":                               {[]string{laterPrompt(1, byHuman+`,"isCompactSummary":true`, "a summary"), laterAnswer(2)}, TurnAfterUnknown},
+		"a keep-alive's prompt":                                {[]string{laterPrompt(1, `"turnOrigin":"scheduled"`, "keep going"), laterAnswer(2)}, TurnAfterUnknown},
+		"another session's message":                            {[]string{laterPrompt(1, `"turnOrigin":"peer"`, "hello"), laterAnswer(2)}, TurnAfterUnknown},
+		"a task's notification":                                {[]string{laterPrompt(1, `"origin":{"kind":"task-notification"}`, "it ended"), laterAnswer(2)}, TurnAfterUnknown},
+		"a label nobody knows":                                 {[]string{laterPrompt(1, `"turnOrigin":"brand-new","origin":{"kind":"human"}`, "go on"), laterAnswer(2)}, TurnAfterUnknown},
+		"an unlabelled command":                                {[]string{laterPrompt(1, `"rowSource":"local"`, "<command-name>/model</command-name>"), laterAnswer(2)}, TurnAfterUnknown},
+		"Claude Code's own command, a harness line, an answer": {[]string{laterPrompt(1, byHuman, "<command-name>/model</command-name>"), harness, laterAnswer(3)}, TurnAfterUnknown},
+		"a prompt, a summary, an answer":                       {[]string{laterPrompt(1, byHuman, "go on"), laterPrompt(2, byHuman+`,"isCompactSummary":true`, "a summary"), laterAnswer(3)}, TurnAfterUnknown},
+		"a prompt, an API error":                               {[]string{laterPrompt(1, byHuman, "go on"), fmt.Sprintf(`{"type":"assistant","isApiErrorMessage":true,%s,"message":{"model":"a-model"}}`, stamp(2))}, TurnAfterUnknown},
+		"a prompt, a line Claude Code wrote":                   {[]string{laterPrompt(1, byHuman, "go on"), fmt.Sprintf(`{"type":"assistant",%s,"message":{"model":"<synthetic>"}}`, stamp(2))}, TurnAfterUnknown},
+		"a line that can't be decoded":                         {[]string{`{"type":"us`}, TurnAfterUnknown},
+		"a prompt, an undecodable line, an answer":             {[]string{laterPrompt(1, byHuman, "go on"), `{"type":"us`, laterAnswer(2)}, TurnAfterUnknown},
+	} {
+		t.Run(name, func(t *testing.T) {
+			path := writeTranscript(t, append([]string{userLine, stopped}, c.after...)...)
+			// By the line the session was stopped on, whatever the time says.
+			if got, err := ReadTurnAfter(path, "stop-1", afterStop.Add(time.Hour)); err != nil || got != c.want {
+				t.Errorf("after the line: %v, %v; want %v", got, err, c.want)
+			}
+			// By the time of the stop, when the line isn't known.
+			if got, err := ReadTurnAfter(path, "", afterStop); err != nil || got != c.want {
+				t.Errorf("after the time: %v, %v; want %v", got, err, c.want)
+			}
+		})
+	}
+}
+
+// With no turn id only dates tell the lines after the stop from those before.
+func TestReadTurnAfterWithoutATurnID(t *testing.T) {
+	undated := `{"type":"user",` + byHuman + `,"message":{"role":"user","content":"go on"}}`
+	for name, c := range map[string]struct {
+		lines []string
+		at    time.Time
+		want  TurnAfter
+	}{
+		"an empty transcript":                   {nil, afterStop, NoLineAfter},
+		"a turn before the stop":                {[]string{laterPrompt(-3, byHuman, "go"), laterAnswer(-2)}, afterStop, NoLineAfter},
+		"a turn at the stop":                    {[]string{laterPrompt(-1, byHuman, "go"), laterAnswer(0)}, afterStop, NoLineAfter},
+		"a prompt before and an answer after":   {[]string{laterPrompt(-1, byHuman, "go"), laterAnswer(1)}, afterStop, TurnAfterUnknown},
+		"an undated prompt":                     {[]string{laterPrompt(-3, byHuman, "go"), undated, laterAnswer(2)}, afterStop, TurnAfterUnknown},
+		"only undated lines":                    {[]string{undated}, afterStop, TurnAfterUnknown},
+		"a turn after an undated line":          {[]string{undated, laterPrompt(1, byHuman, "go on"), laterAnswer(2)}, afterStop, TurnRanAfter},
+		"a stop at a time that isn't known":     {[]string{laterPrompt(1, byHuman, "go on"), laterAnswer(2)}, time.Time{}, TurnAfterUnknown},
+		"an empty transcript and no known time": {nil, time.Time{}, TurnAfterUnknown},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if got, err := ReadTurnAfter(writeTranscript(t, c.lines...), "", c.at); err != nil || got != c.want {
+				t.Errorf("got %v, %v; want %v", got, err, c.want)
+			}
+		})
+	}
+}
+
+// A line the transcript doesn't hold, or holds further back than is read,
+// leaves it open whatever the lines read say.
+func TestReadTurnAfterDoesntFindTheLine(t *testing.T) {
+	turn := []string{laterPrompt(1, byHuman, "go on"), laterAnswer(2)}
+	if got, err := ReadTurnAfter(writeTranscript(t, turn...), "stop-1", afterStop); err != nil || got != TurnAfterUnknown {
+		t.Errorf("a line that isn't there: %v, %v; want unknown", got, err)
+	}
+	if got, err := ReadTurnAfter(writeTranscript(t), "stop-1", afterStop); err != nil || got != TurnAfterUnknown {
+		t.Errorf("an empty transcript: %v, %v; want unknown", got, err)
+	}
+
+	keep := turnIDMaxRead
+	turnIDMaxRead = 2 * turnIDChunk
+	t.Cleanup(func() { turnIDMaxRead = keep })
+	stop := `{"type":"user","uuid":"stop-1",` + stamp(-1) + `}`
+	attachment := `{"type":"attachment","text":"` + strings.Repeat("a", 1000) + `"}`
+	lines := func(n int) string { return strings.TrimSuffix(strings.Repeat(attachment+"\n", n), "\n") }
+	// More than the bound, and more than one read but within it.
+	fill, some := lines(2500), lines(1500)
+	for name, c := range map[string]struct {
+		lines []string
+		id    string
+		want  TurnAfter
+	}{
+		"beyond the bound, by its id":              {append([]string{stop, fill}, turn...), "stop-1", TurnAfterUnknown},
+		"beyond the bound, by its time":            {[]string{stop, fill}, "", TurnAfterUnknown},
+		"beyond the bound, with a turn after":      {append([]string{stop, fill}, turn...), "", TurnRanAfter},
+		"within the bound, across several reads":   {[]string{fill, stop, some}, "stop-1", NoLineAfter},
+		"within the bound, with a turn after that": {append([]string{fill, stop, some}, turn...), "stop-1", TurnRanAfter},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if got, err := ReadTurnAfter(writeTranscript(t, c.lines...), c.id, afterStop); err != nil || got != c.want {
+				t.Errorf("got %v, %v; want %v", got, err, c.want)
+			}
+		})
+	}
+}
+
+func TestReadTurnAfterRefuses(t *testing.T) {
+	if got, err := ReadTurnAfter(filepath.Join(t.TempDir(), "gone.jsonl"), "stop-1", afterStop); got != TurnAfterUnknown || !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("a missing transcript: %v, %v; want unknown and not-exist", got, err)
+	}
+	if got, err := ReadTurnAfter("relative.jsonl", "stop-1", afterStop); got != TurnAfterUnknown || err == nil {
+		t.Errorf("a relative path: %v, %v; want a refusal", got, err)
+	}
+}
