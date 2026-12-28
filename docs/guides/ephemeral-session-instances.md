@@ -345,7 +345,9 @@ doesn't look for one in an instance with no mapped session.
   store or a listing that can't be read keeps the instance too, with the reason
   under `was kept because a check couldn't run`. The workspace's pre-removal
   command is asked too (see [The pre-removal command](#the-pre-removal-command)),
-  and destroy lists every reason it found, exits non-zero and removes nothing:
+  and so is whether a session of the instance is
+  [owed a wake](#a-wake-niwa-still-owes). destroy lists every reason it found,
+  exits non-zero and removes nothing:
 
   ```
   niwa: my-ws+fix-0123abcd is still needed:
@@ -418,13 +420,15 @@ doesn't look for one in an instance with no mapped session.
     names both the holding name and the original name, the root stays, and the
     exit status is the refusal's.
   - A refusal removes nothing and names each kept instance and directory. Its next
-    steps never offer `--force` or `--discard-unpushed`: for an instance they are
+    steps never offer `--discard-unpushed`, and they offer `--force` only for an
+    instance with a session that is [owed a wake](#a-wake-niwa-still-owes), as
+    `niwa destroy --force <name>` on that instance: for any other instance they are
     the steps a destroy of that instance names, and for a directory they are to
     read or copy out what it holds, remove it by hand, and run destroy again. A
     directory that appears under the root after the judgment and before the
     removal refuses too, naming it.
   - `--workspace` without `--confirm` still asks for the workspace name at a
-    terminal, after the judgment, and `--force` with `--workspace` is still refused.
+    terminal, after the judgment, and `--force` changes nothing with `--workspace`.
 
   **Known limitations.** A directory with no record of the files niwa managed in
   it is judged by what provisioning writes at its top level: `CLAUDE.md`,
@@ -1330,9 +1334,10 @@ this check, and nothing is printed about it. The check is for the stops of the
 session watcher only: it doesn't read the records `niwa wake run` keeps.
 
 `niwa reap`, `niwa retire`, `niwa cleanup`, `niwa destroy` and `niwa reset` all
-keep the instance, and each looks once more right before its first deletion. Neither
-`--discard-unpushed` nor `--confirm` changes that, and neither does `--force` on
-`niwa reset`. The one way past it is to name the instance:
+keep the instance, and each looks once more right before its first deletion. Only
+`niwa reset --force` takes its last look earlier, before it ends the instance's
+sessions. Neither `--discard-unpushed` nor `--confirm` changes any of that, and
+neither does `--force` on `niwa reset`. The one way past it is to name the instance:
 
 ```
 niwa destroy --force <name>
@@ -1341,6 +1346,19 @@ niwa destroy --force <name>
 It prints the reason as a warning and removes the instance. `niwa destroy
 --workspace` deletes nothing while one of its instances is kept this way, also
 with `--force`. It names each of them, so you can destroy those one by one first.
+Where a program that hosts Claude Code holds one of them as well, it names what
+ends the hold instead, since `--force` doesn't go past a hold.
+
+A directory under the root that niwa doesn't list as an instance goes with the
+root, so a wake owed for work in it stops `niwa destroy --workspace` too, and
+`niwa destroy` at a root with no instances. No `--force` applies to such a directory:
+resume the session, or read or copy out what the directory holds and remove it by
+hand.
+
+An instance whose folder somebody renamed by hand is still kept, because its own
+state holds the old path until the next `niwa apply`. After that apply, niwa finds
+only what names the new path. A renamed directory that has no instance state, or one
+that can't be read, isn't matched to its old path at all.
 
 #### A turn an agent's retask sent
 
@@ -2716,7 +2734,8 @@ Bash gets past it.
   is listed as unverified.
   Without `--force`, `niwa reset` runs the check `niwa destroy` runs, the
   same code, and refuses whatever destroy would refuse: a session running in
-  the instance, the `[session.before_remove]` command keeping it, uncommitted
+  the instance, the `[session.before_remove]` command keeping it, a session
+  [owed a wake](#a-wake-niwa-still-owes), uncommitted
   changes, commits no remote has, and any repository or path the check can't
   read. It names each one, says nothing was reset and gives the
   `niwa reset --force <name>` command. It leaves that command out when the
@@ -2763,7 +2782,8 @@ Bash gets past it.
   `niwa reset --force` refuses, with the instance untouched, when a session
   can't be ended, when Claude Code's sessions or the running processes can't be
   listed, when a damaged session record may name the instance (see
-  [When a session record is damaged](#when-a-session-record-is-damaged)), and
+  [When a session record is damaged](#when-a-session-record-is-damaged)), when a
+  session in it is [owed a wake](#a-wake-niwa-still-owes) or niwa can't tell, and
   when it's run from the instance's own session, which it would end along with
   itself. A Codex session isn't seen by either form, as with
   destroy.
