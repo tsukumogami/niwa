@@ -53,8 +53,7 @@ var moduleWork = []struct {
 		writeFile(t, filepath.Join(dir, "new.txt"), "new\n")
 	}, true},
 	{"an ignored file the workspace counts as work", "git-ignored files counted as unique: run.log", func(t *testing.T, dir string) {
-		gitDir := gitRun(t, dir, "rev-parse", "--absolute-git-dir")
-		exclude := filepath.Join(strings.TrimSpace(gitDir), "info", "exclude")
+		exclude := strings.TrimSpace(gitRun(t, dir, "rev-parse", "--path-format=absolute", "--git-path", "info/exclude"))
 		if err := os.MkdirAll(filepath.Dir(exclude), 0o755); err != nil {
 			t.Fatal(err)
 		}
