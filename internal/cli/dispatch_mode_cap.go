@@ -110,6 +110,11 @@ func (c *modeCap) why(wanted string) string {
 	var modes []string
 	unknown := false
 	for _, d := range c.dispatchers {
+		// d is a copy, so this changes only what is said. The calling session
+		// may be this dispatcher's, whose old id's mode is then out of date.
+		if c.own.seen != "" && d.running.seen != "" && d.running.unsure == "" {
+			d.running.unsure = "the calling session runs under another id"
+		}
 		modes = append(modes, d.describe())
 		unknown = unknown || d.unknown != ""
 	}

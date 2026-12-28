@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -422,6 +423,19 @@ func TestRunningMode_ResumedByTheRecordsReadOnce(t *testing.T) {
 	}
 }
 
+// A switch to a wider mode than the launch's doesn't let a worker be asked for
+// in it by name.
+func TestRunningMode_NamedModeRefusedAfterAWiderSwitch(t *testing.T) {
+	for _, launched := range []string{"plan", "default", "acceptEdits", "auto", "dontAsk"} {
+		d := dispatchSwitched(t, launched, "", "bypassPermissions", launched, "bypassPermissions")
+		if d.err == nil || d.fakes.provisionCalled != 0 {
+			t.Errorf("launched in %s: err %v, provisioned %d\n%s", launched, d.err, d.fakes.provisionCalled, d.stderr)
+			continue
+		}
+		requireAll(t, d.err.Error(), "was launched in "+launched+", and niwa last saw it in bypassPermissions")
+	}
+}
+
 // newIDSession is a dispatcher launched in bypassPermissions and seen in first,
 // whose session then goes on under an id nothing ties to the old one, as after
 // /clear. With named, the agent's record still names the old id.
@@ -464,6 +478,80 @@ func TestRunningMode_NewIDNotTied(t *testing.T) {
 		_, stderr, err = runDispatchCmd(t, "do a thing")
 		if err == nil || !strings.Contains(err.Error(), "niwa last saw the calling session in default") || f.provisionCalled != 0 {
 			t.Errorf("named %v: err %v, provisioned %d\n%s", named, err, f.provisionCalled, stderr)
+		}
+	}
+}
+
+// The old id's mode is from before the change of id, so the line doesn't say
+// that the dispatcher runs in it now. A dispatch that isn't narrowed prints no
+// line because of that.
+func TestRunningMode_NewIDOldModeNotCurrent(t *testing.T) {
+	for _, named := range []bool{true, false} {
+		_, inst, f := newIDSession(t, "bypassPermissions", named)
+		hookSeesSession(t, inst, resumedSessionID, "default")
+		var pass []string
+		captureLaunchPassthrough(f, &pass)
+		_, stderr, err := runDispatchCmd(t, "do a thing")
+		if err != nil {
+			t.Fatalf("named %v: %v\n%s", named, err, stderr)
+		}
+		if got := argvMode(t, pass); got != "default" {
+			t.Errorf("named %v: the worker launches in %q, want default", named, got)
+		}
+		why := "the calling session runs under another id"
+		if !named {
+			why = "niwa can't tell whether it was resumed under a new id since"
+		}
+		requireAll(t, stderr, "dispatch "+parentDispatchID+" was launched in bypassPermissions, and niwa last saw it in bypassPermissions but can't tell which mode it runs in now ("+why+"); niwa last saw the calling session in default. ")
+	}
+
+	_, inst, _ := newIDSession(t, "bypassPermissions", true)
+	hookSeesSession(t, inst, resumedSessionID, "bypassPermissions")
+	_, stderr, err := runDispatchCmd(t, "do a thing")
+	if err != nil {
+		t.Fatalf("%v\n%s", err, stderr)
+	}
+	if strings.Contains(stderr, "which permission mode") {
+		t.Errorf("a dispatch that isn't narrowed prints a line about the running mode:\n%s", stderr)
+	}
+}
+
+// For a session under a new id, the launch mode and the modes seen under both
+// ids all count: the worker gets the strictest of them, and a wider one asked
+// for by name is refused.
+func TestRunningMode_NewIDHeldToTheStrictest(t *testing.T) {
+	order := map[string]int{"plan": 0, "default": 1, "bypassPermissions": 2}
+	seen := []string{"", "plan", "default", "bypassPermissions"}
+	for _, launched := range []string{"default", "bypassPermissions"} {
+		for _, old := range seen {
+			for _, now := range seen {
+				want := launched
+				for _, mode := range []string{old, now} {
+					if mode != "" && order[mode] < order[want] {
+						want = mode
+					}
+				}
+				root, inst, f := newIDSession(t, old, true)
+				launchedIn(t, root, inst, launched)
+				hookSeesSession(t, inst, resumedSessionID, now)
+				at := fmt.Sprintf("launched in %q, seen in %q, then in %q under the new id", launched, old, now)
+
+				dispatchPermissionMode = "bypassPermissions"
+				_, stderr, err := runDispatchCmd(t, "do a thing")
+				if refused := err != nil; refused != (want != "bypassPermissions") || refused && f.provisionCalled != 0 {
+					t.Errorf("%s: bypassPermissions by name: err %v, provisioned %d\n%s", at, err, f.provisionCalled, stderr)
+				}
+
+				dispatchPermissionMode = ""
+				var pass []string
+				captureLaunchPassthrough(f, &pass)
+				if _, stderr, err = runDispatchCmd(t, "do a thing"); err != nil {
+					t.Fatalf("%s: %v\n%s", at, err, stderr)
+				}
+				if got := argvMode(t, pass); got != want {
+					t.Errorf("%s: the worker launches in %q, want %q\n%s", at, got, want, stderr)
+				}
+			}
 		}
 	}
 }
