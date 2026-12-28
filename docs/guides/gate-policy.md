@@ -6,7 +6,8 @@ it would run (a merge, an issue close, a release, a tag push), and decides
 each one from the workspace's `[gate]` table and, where an operation needs
 an authority, from the grant the session's dispatch holds. A PreToolUse hook
 calls `niwa gate hook` and acts on the verdict; a script or a person can ask
-the same question with `niwa gate explain`.
+the same question with `niwa gate explain`. `niwa gate record` shows what the
+hook decided for a session.
 
 niwa doesn't install the hook. A workspace's own hook script (dot-niwa's
 `gate-online.sh`, for example) pipes the payload to `niwa gate hook` and turns
@@ -3180,6 +3181,108 @@ the log never changes a verdict.
 The log is a record, not a control. A session that floods it pushes old lines
 out, and `~/.niwa/` is a protected path, so a session can't edit it with a
 tool, but anything outside the gate's view can.
+
+## The step record
+
+The verdict log leaves out what passed. The step record keeps, for each session,
+every guarded step the hook decided, the ones that passed included, beside every
+answer `niwa authority check` gave about the session. It is there to find a
+mistake: a step that was refused though the session seemed to hold the
+authority, or a gate and a check that read a grant differently.
+
+```
+$ niwa gate record --session 5b1e0c9a-2d7f-4e3a-9c41-7a0e8f6d2b13
+2026-12-14 10:01:58  answered for this session: bound, autonomous; holds merge-pr
+2026-12-14 10:02:11  pr-merge            passed the gate  holds merge-pr
+2026-12-14 10:09:40  pr-merge            denied           holds none; needs merge-pr (pr-merge)   [<< disagrees: authority]
+
+The record can have gaps: an entry that couldn't be written in time is missing, so a step that isn't listed doesn't mean nothing happened.
+```
+
+`--session` takes a lowercase UUID, and any id the session ran under. A session
+resumed under a new id keeps its dispatch, so its entries are shown with those
+of the id it was dispatched with, whichever you ask for. An id's
+entries are brought in when at least one of them names the dispatch, and then
+all of them are. `--json` prints one
+[`niwa.gate.record/v1` document](program-results.md#niwagaterecordv1), and
+[`ReadGateRecord`](library.md#what-the-gate-decided) gives a Go program the same.
+The command exits 0 with a record, an empty one included, 1 when a record is
+there and can't be read, and 2 on a usage error. When the session's
+record names a dispatch, it also exits 1 when another session's record can't be
+read, since niwa can't tell whether that one holds entries of the same dispatch.
+
+### What is recorded
+
+- **A step**: a hook call with at least one guarded step, whether the verdict is
+  `none`, `ask` or `deny`. A guarded step is an operation the `[gate]` table or
+  niwa's floor decides, or a match of a command rule, the workspace's or niwa's
+  own. The entry has the time, the session, the call's verdict and each step's
+  name, verdict, reason and the authorities it needs, held or not. It also says
+  when the call came from an agent inside the session: such a call carries the
+  session's own id, so nothing else tells the two apart. "Passed the gate" isn't
+  "ran": the agent's own permissions still decide. An entry lists at most 8
+  different steps, the refused and asked ones first, and counts the rest.
+- **An answer**: each answer of `niwa authority check`, with the session's state,
+  level and authorities, or `unknown` when the check couldn't give one. It was
+  given *for* the session; the record doesn't say who asked. A check refused for
+  its arguments, or that failed before it found the instance, leaves nothing.
+
+A command with no guarded step leaves no entry, and neither does `niwa gate
+explain`. When there is no step the command says "no step recorded". A hook call
+that failed before a decision, for a `[gate]` policy or a payload niwa couldn't
+read or the watchdog, isn't in the record: those are only in [the verdict
+log](#the-verdict-log). A call refused because the session's grant couldn't be
+read, for an `[authority]` table that can't load say, is in the record, and its
+steps say so. One whose session id isn't a lowercase UUID is not: the record has
+no file to put it in.
+
+An entry holds no command text, no argument and no path. Where a refusal shows
+the path it is about, the record says `this path`, and a match of a command rule
+is recorded as `command-rule` without the rule's words. A match of a rule in
+`[gate.tools]` is recorded under the operation it stands for.
+
+The record can have gaps: an entry that couldn't be written in time is missing, so a step that isn't listed doesn't mean nothing happened.
+
+### What a mark means
+
+A step is marked `disagrees` when it read the session's state, its level, or
+whether an authority it needs is held, otherwise than the last answer before it
+from the same instance. An `unknown` answer is passed over. A mark means look
+here, not that something is wrong: a grant that was changed between the two
+gives one too. A step refused although its authority is held gives none, since
+the two read the same. After an entry of a version this niwa doesn't know, a
+step isn't compared until the next answer. Only the steps an entry lists are
+compared, not the ones it counts.
+
+The mark compares with an answer before the step. The gate decides a whole
+command line before any of it runs, so in a line that runs `niwa authority check`
+and then a merge, the merge is compared with the answer before that line, not
+with the one the line itself asks for.
+
+### How long it's kept, and how large it gets
+
+Each session id has a file under `~/.niwa/gate-record/`, which only your account
+can read. niwa keeps it for 14 days after its last entry, whether the instance is
+still there or not, and removes older ones about once a day when it writes to the
+record. So the entries of a session that ended are readable for days after. The
+one exception is a session that was quiet for its last 13 days or more: its
+entries can go within a day of its end.
+
+A file that reaches 512 KiB is set aside and replaces the one set aside before,
+so a session keeps at least its newest 512 KiB, about 1,070 long entries, and
+takes at most about 1 MiB. A step is around 385 bytes, one with a long reason
+around 490, a call with four steps around 790 and an answer around 300. In a
+session of 400 tool calls about 64 left an entry, 31 KB in all. At 100 such
+sessions a day, 14 days come to 1,400 files and about 44 MB. If every one of
+them filled its record it would be about 1.5 GB.
+
+### What it doesn't do
+
+The entry is written after the verdict or the answer has been printed, and
+changes neither. The write gives up after 100 ms, on a lock another process
+holds, a full disk or a folder it can't write to, and says nothing: that entry is
+one of the gaps. The record isn't a control and proves nothing, since nothing
+signs it.
 
 ## What the gate doesn't cover
 

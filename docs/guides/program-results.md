@@ -245,6 +245,7 @@ marked unverified.
 | `niwa.workspace.make/v1` | `niwa workspace make --json`, as the stream's last line |
 | `niwa.workspace.retry/v1` | `niwa workspace retry --json`, as the stream's last line |
 | `niwa.verdicts/v1` | `niwa reap --verdict-only --json` |
+| `niwa.gate.record/v1` | `niwa gate record --json` |
 | `niwa.retire/v1` | `niwa retire --json` |
 | `niwa.watch.schedule.status/v1` | `niwa watch schedule status --json` |
 | `niwa.watch.staged/v1` | `niwa watch staged --json` |
@@ -261,7 +262,7 @@ marked unverified.
 | `niwa.worktree.destroy/v1` | `niwa worktree destroy --json`, destroying one worktree |
 | `niwa.authority.change/v1` | `niwa authority change --json` |
 | `niwa.kept.clear/v1` | `niwa kept clear --json` |
-| `niwa.refusal/v1` | Every command above but `niwa reap`, `niwa watch schedule status` and `niwa watch staged`, when it refuses |
+| `niwa.refusal/v1` | Every command above but `niwa gate record`, `niwa reap`, `niwa watch schedule status` and `niwa watch staged`, when it refuses |
 
 ### The session object
 
@@ -2071,6 +2072,51 @@ workspace with no instance, it is a usage refusal.
 
 `--json` covers one worktree, named by its id or `--by-path`. With a session
 id or handle, which can name several, it is a usage refusal.
+
+### niwa.gate.record/v1
+
+`niwa gate record --session <id> --json` prints this: the guarded steps niwa's
+gate decided for the session, the ones that passed included, beside what `niwa
+authority check` answered about it. [The step
+record](gate-policy.md#the-step-record) says what is recorded, how long it's
+kept and how to read it.
+
+The record can have gaps: an entry that couldn't be written in time is missing, so a step that isn't listed doesn't mean nothing happened.
+
+| Field | Value |
+|---|---|
+| `schema` | `niwa.gate.record/v1` |
+| `sessions` | The session ids whose entries are here: the one asked for, then each other id its dispatch also ran under |
+| `entries` | The entries, oldest first; empty when nothing is recorded |
+| `unread` | How many lines of the record hold no entry niwa can read, such as one a full disk cut off |
+
+Each entry is printed as it was stored, so a member a later niwa added is there
+too; ignore one you don't know. Every member but `v`, `time`, `session` and
+`entry` is left out when it has nothing to say:
+
+| Field | Value |
+|---|---|
+| `v` | The entry's version, `1` |
+| `time` | When the session's grant was read, or for a step decided without the grant when it was decided; RFC 3339 in UTC |
+| `session` | The id the call came with |
+| `dispatch` | The dispatch the session was tied to |
+| `instance` | The instance's directory name |
+| `entry` | `step` for a call the gate decided, `answer` for an answer of the check |
+| `verdict` | On a step, the gate's verdict on the whole call: `none`, `ask` or `deny`. `none` means it passed the gate, not that it ran |
+| `failure` | `bind` on a step refused because the session's grant couldn't be read |
+| `state` | `bound`, `not-dispatched` or `record-unusable`, as `niwa authority check` gives it. On an answer, `unknown` when the check couldn't give one. Left out on a step decided without the grant |
+| `reason_code` | On an answer, the check's reason for a state other than `bound` |
+| `judged_by_marker` | `true` when the gate judged a `not-dispatched` session as `record-unusable`, because it carries a dispatch marker |
+| `level` | A bound session's level |
+| `subagent` | `true` when the call came from an agent inside the session |
+| `authorities` | On an answer, the authorities the session holds. Left out for a bound session that holds none |
+| `steps` | The call's guarded steps, at most 8, each with `operation` (the gate's name for it, or `command-rule` for a match of a command rule, the workspace's or niwa's own), `verdict`, `needs` (a list of `authority` and `held`), `possible` (`true` when niwa couldn't tell whether the step is that operation) and `reason`, text for a person |
+| `more` | How many more guarded steps the call holds |
+| `disagrees` | On a step, what it read otherwise than the last answer before it from the same instance: any of `state`, `level` and `authority`. niwa works this out as it reads and never stores it |
+
+The command prints no refusal document. A session id that isn't a lowercase
+UUID is an error line on standard error and exit 2, and a record that can't be
+read is one and exit 1.
 
 ### niwa.authority.change/v1
 

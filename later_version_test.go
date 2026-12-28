@@ -79,6 +79,7 @@ func TestALaterSessionStateIsLeftAsItIs(t *testing.T) {
 			_, err := ReadLaunchRecords(ctx, s.Root)
 			return err
 		},
+		"ReadGateRecord":  func() error { _, err := ReadGateRecord(ctx, s.ID); return err },
 		"RemovalVerdict":  func() error { _, err := asked(ctx, s, nil); return err },
 		"CallerStanding":  func() error { CallerStanding(w.Root, ClaimNone); return nil },
 		"PrepareInstance": func() error { _, err := PrepareInstance(ctx, prepareIn(t, w)); return err },
