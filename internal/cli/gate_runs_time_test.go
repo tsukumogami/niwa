@@ -37,7 +37,8 @@ var ghReads = []struct{ name, pattern string }{
 
 // workflowReplies answers every read about job 77 of run 123 of workflow 9,
 // whose file and name are given. The run's own name is a title, which a
-// workflow can set to anything.
+// workflow can set to anything. The file on the branch a dispatch names has
+// the same name.
 func workflowReplies(path, name string) ghReplies {
 	wf := `{"id":9,"name":"` + name + `","path":"` + path + `"}`
 	return ghReplies{
@@ -46,7 +47,25 @@ func workflowReplies(path, name string) ghReplies {
 		"run":      {body: `{"id":123,"workflow_id":9,"path":"` + path + `","name":"bump deps"}`},
 		"list":     {body: `{"total_count":2,"workflows":[{"id":8,"name":"Docs","path":".github/workflows/docs.yml"},` + wf + `]}`},
 		"workflow": {body: wf},
+		"file":     {body: fileReply("name: " + name + "\\non: push\\n")},
 	}
+}
+
+// fileReply answers the query for a workflow's file on a branch that shares
+// its name with no tag. text is the file as a JSON string holds it.
+func fileReply(text string) string {
+	return fileReplies(blob(text), "null", blob(text))
+}
+
+// fileReplies answers the query with what the branch, the tag and the ref as
+// written have.
+func fileReplies(branch, tag, ref string) string {
+	return `{"data":{"repository":{"branch":` + branch + `,"tag":` + tag + `,"ref":` + ref + `}}}`
+}
+
+// blob is a whole file in the query's answer.
+func blob(text string) string {
+	return `{"__typename":"Blob","text":"` + text + `","isTruncated":false}`
 }
 
 // slowed is r with every answer taking delay seconds.

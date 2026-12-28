@@ -11,29 +11,17 @@ import (
 	"github.com/tsukumogami/niwa/internal/gate"
 )
 
-// stubRunGH writes a gh into the stub-bin directory gateTestEnv puts on PATH.
-// It logs its arguments to $HOME/gh-calls and answers a job read with run
-// 123, a run read with workflow 9 at the path given under a run title of
-// its own (a workflow's run-name can be anything), and a workflow read with
-// the path and name given; exit, when not zero, makes it fail instead. It
-// uses shell builtins only: PATH holds nothing else.
+// stubRunGH writes a gh into the stub-bin directory gateTestEnv puts on PATH
+// that answers every read about run 123, and its job 77, of the workflow with
+// the path and name given (see workflowReplies). When exit is not 0, every
+// read fails instead.
 func stubRunGH(t *testing.T, wfPath, wfName string, exit int) {
 	t.Helper()
-	home := os.Getenv("HOME")
-	body := "#!/bin/sh\n" +
-		"echo \"$*\" >> \"$HOME/gh-calls\"\n"
 	if exit != 0 {
-		body += "exit " + itoa(exit) + "\n"
-	} else {
-		body += "case \"$*\" in\n" +
-			"*actions/jobs/*) printf '%s\\n' '{\"id\":77,\"run_id\":123}' ;;\n" +
-			"*actions/runs/*) printf '%s\\n' '{\"id\":123,\"workflow_id\":9,\"path\":\"" + wfPath + "\",\"name\":\"bump deps\"}' ;;\n" +
-			"*) printf '%s\\n' '{\"id\":9,\"path\":\"" + wfPath + "\",\"name\":\"" + wfName + "\"}' ;;\n" +
-			"esac\n"
+		stubGHReplies(t, nil)
+		return
 	}
-	if err := os.WriteFile(filepath.Join(home, "stub-bin", "gh"), []byte(body), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	stubGHReplies(t, workflowReplies(wfPath, wfName))
 }
 
 // ghCalls is what the stub gh logged, one line per call.
@@ -73,7 +61,7 @@ var rerunForms = []string{
 
 // A re-run of a run whose workflow isn't a release workflow is a plain CI
 // re-run: allowed for a dispatched session that holds nothing. The gate
-// reads the run once to learn its workflow.
+// reads the run to learn its workflow.
 func TestGateHookRunRerunCIWorkflowAllowed(t *testing.T) {
 	gateTestEnv(t)
 	_, inst := gateWorkspace(t, authority.Autonomous)
@@ -344,13 +332,14 @@ func TestGateHookRunLookupNotSkippedWhenReleaseIsStricter(t *testing.T) {
 func TestGateHookUnlistedWorkflowFileAllowed(t *testing.T) {
 	gateTestEnv(t)
 	_, inst := gateWorkspace(t, authority.Autonomous)
-	stubRunGH(t, ".github/workflows/ci.yml", "CI", 0)
-	for _, c := range []string{
-		"gh workflow run claude-code-conventions.yml -f version=latest",
-		"gh workflow run test.yml",
-		"gh workflow run ci.yaml --ref feat",
-		"gh api -X POST repos/o/r/actions/workflows/test.yml/dispatches -f ref=main",
+	for _, tc := range [][2]string{
+		{"claude-code-conventions.yml", "gh workflow run claude-code-conventions.yml -f version=latest"},
+		{"test.yml", "gh workflow run test.yml"},
+		{"ci.yaml", "gh workflow run ci.yaml --ref feat"},
+		{"test.yml", "gh api -X POST repos/o/r/actions/workflows/test.yml/dispatches -f ref=main"},
 	} {
+		c := tc[1]
+		stubRunGH(t, ".github/workflows/"+tc[0], "CI", 0)
 		wantVerdict(t, c, bash(t, inst, showSessionA, c, "bypassPermissions"), gate.VerdictNone)
 	}
 	for _, c := range []string{"gh workflow run 4242", "gh workflow run Nightly", "gh workflow run"} {
@@ -399,7 +388,7 @@ func TestGateHookUnlistedWorkflowFileLookupFails(t *testing.T) {
 
 // A gh that never answers costs the gate its lookup budget and no more: the
 // whole process group is killed at the deadline, a child it started
-// included, and the re-run is decided as a failed lookup, not as a gate
+// included, and the re-run is refused for the time limit, not as a gate
 // failure.
 func TestGateHookRunRerunLookupBudget(t *testing.T) {
 	gateTestEnv(t)
@@ -421,7 +410,7 @@ func TestGateHookRunRerunLookupBudget(t *testing.T) {
 	if d := time.Since(start); d > time.Second {
 		t.Errorf("%s: took %v, past the 300ms lookup budget", c, d)
 	}
-	wantVerdict(t, c, doc, gate.VerdictDeny, "unresolved (run-lookup)", "release-workflow")
+	wantVerdict(t, c, doc, gate.VerdictDeny, "unresolved (run-time-limit)", "release-workflow")
 	if doc.Failure != "" {
 		t.Errorf("%s: failure %q, want a decided verdict", c, doc.Failure)
 	}
