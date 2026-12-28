@@ -48,7 +48,7 @@ func TestResetCheck_AWorktreeGoesOnceItsSubmodulesRepositoryIsDeleted(t *testing
 	root, tree, store := worktreeWithSubmodule(t)
 	sub := filepath.Join(tree, "sub")
 	for _, look := range [][]string{
-		{"status", "--short", "--ignored"},
+		{"status", "--short", "--ignored", "--untracked-files=normal"},
 		{"diff-index", "--cached", "HEAD"},
 		{"log", "--oneline", "--reflog", "--all", "HEAD", "--not", "--remotes"},
 	} {

@@ -689,7 +689,8 @@ while a submodule's repository has nothing checked out, whatever it holds. To ge
 past it, first save what you need from the repository the message names. If its
 submodule and the clone it belongs to are still there, run `git submodule update
 --init --recursive` in that clone: this discards changes staged in the submodule, and
-overwrites a file in its folder that has the name of one of its own. Otherwise delete the repository.
+overwrites a file in its folder that has the name of one of its own. Otherwise
+delete the repository.
 
 A linked worktree that still exists keeps the instance when it has a submodule
 checked out, or one put away whose repository is still there, also when everything
@@ -700,14 +701,18 @@ ones first. In one that is checked out, so that its folder has a `.git`, none of
 these may print anything:
 
 ```bash
-git status --short --ignored
+git status --short --ignored --untracked-files=normal
 git ls-files -v | grep -v '^H'
 git diff-index --cached HEAD
 git log --oneline --reflog --all HEAD --not --remotes
 ```
 
-The last one shows stashes too. It doesn't show a tag that only this repository has,
-so compare `git for-each-ref refs/tags` with `git ls-remote --tags origin`.
+In a sparse checkout the second one prints `S` for each file that was left out: that
+is fine for a file that isn't on disk. The last one shows stashes too. It doesn't
+show a tag that only this repository has, so compare `git for-each-ref refs/tags`
+with `git ls-remote --tags origin`. If `git worktree list` names a worktree made
+from the submodule, look into that one the same way, then remove it with `git
+worktree remove`.
 
 Don't run these in the folder of a submodule that isn't checked out: git would answer
 for the repository around it. Look into that folder by hand, since putting away the
@@ -715,11 +720,13 @@ submodule around it deletes a file there without a word.
 
 Find the submodule's repository: `git rev-parse --git-dir` in the worktree prints a
 folder, and the repository is `modules/<name>` in it, where `<name>` is the
-submodule's name in `.gitmodules`. Look for other repositories in its own `modules/`:
-one of a submodule that the current commit no longer has is still there, and goes with
-it. In the repository of a submodule that isn't checked out, the last two commands
-and the two for tags work. When they fail with `cannot chdir`, the submodule's folder
-was deleted: make it again, empty.
+submodule's name in `.gitmodules`. For a nested submodule, run it in the submodule
+around it. Look for other repositories in its own `modules/`: one of a submodule that
+the current commit no longer has is still there, and goes with it. In the repository
+of a submodule that isn't checked out, `git diff-index`, `git log`, `git worktree
+list` and the two commands for tags work. When they fail with `cannot chdir`, the
+submodule's folder was deleted: make it again, empty, and delete it once you have
+looked.
 
 Then run `git submodule deinit <submodule>` in the worktree, without `-f`, and delete
 that repository. Checking the submodule out again doesn't help here.
