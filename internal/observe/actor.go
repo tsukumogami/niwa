@@ -537,10 +537,11 @@ func (w *Watcher) settleActs() (lines []any, ledgerMissing bool) {
 // refusal drops the pending wake, and so does one for a niwa stop that stands,
 // which leaves none owed even when the act stopped the session first. So does
 // a wake that was sent and not confirmed. Each leaves a mark (dropWake) about
-// the stop the wake was for. A wake that arrived leaves one only when retask
-// then stopped the session again over changed options, and it is about that
-// second stop, whatever mark there was before. Once the session was stopped, the dialog and its first-seen
-// time are dropped.
+// the stop the wake was for, unless that stop wasn't confirmed and an older mark
+// stands. A wake that arrived leaves one only when retask then stopped the
+// session again over changed options, and it is about that second stop, whatever
+// mark there was before. Once the session was stopped, the dialog and its
+// first-seen time are dropped.
 //
 // An act that was refused before it stopped or woke anything doesn't count
 // toward the host's hourly limit: once the state is written, its entry is

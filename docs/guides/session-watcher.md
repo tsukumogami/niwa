@@ -1655,7 +1655,7 @@ writes the act's decision line:
   dropped with a `cant-tell` line, reason `wake-stale`, and is left for a
   person. That is also what becomes of a wake owed to a session that a program
   hosting Claude Code holds for a day or more: it is refused while the hold
-  lasts, and then dropped with a `too-old` mark. A session somebody stopped with `niwa stop` in the
+  lasts, and dropped with a `too-old` mark once it is a day old. A session somebody stopped with `niwa stop` in the
   meantime has it dropped too, with a `leave` line, reason
   `stopped-on-purpose`, or a `cant-tell` line, reason `release-unknown` or
   `stop-note-unreadable`, and stays down ([niwa stop](#what-a-niwa-stop-holds)).
@@ -1779,8 +1779,8 @@ once that stop is known to have taken effect. Until then a mark without
   and the mark stays.
 - When the later act owes none, as after `stop-failed`, only the mark about the
   earlier stop is kept, also when the later stop did take effect. After
-  `woke-with-drift` it is the other way round: a wake arrived since the earlier
-  stop, so only the mark about the second stop is kept.
+  `woke-with-drift` with a second stop it is the other way round: a wake arrived
+  since the earlier stop, so only the mark about the second stop is kept.
 
 A mark that has `unconfirmed_stop` itself is replaced either way. When a session
 goes on under a new id and both ids' states hold a wake or a mark, the state with
