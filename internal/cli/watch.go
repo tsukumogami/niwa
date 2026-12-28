@@ -2533,9 +2533,11 @@ func watchLaunchRequest(instancePath, prompt string, passthrough []string, store
 	workerEnv := launchplan.ApplyEnv(spec, map[string]any{}, os.Environ(), env)
 	// The settings are shaped on their own, with creds as further declared
 	// names, so creds are in the file and not in the process environment.
+	// A workspace's unset list can't take out creds or the build cache, which
+	// the session needs whatever that list says.
 	base, inFile := os.Environ(), env
 	inFile.Passthrough = slices.Clone(env.Passthrough)
-	inFile.Unset = slices.DeleteFunc(slices.Clone(env.Unset), func(n string) bool { return creds[n] != nil || n == "GOCACHE" })
+	inFile.Unset = slices.DeleteFunc(slices.Clone(env.Unset), func(n string) bool { return creds[n] != nil || n == watch.BuildCacheEnv })
 	for _, name := range slices.Sorted(maps.Keys(creds)) {
 		base = append(base, fmt.Sprintf("%s=%v", name, creds[name]))
 		inFile.Passthrough = append(inFile.Passthrough, name)
@@ -2543,8 +2545,8 @@ func watchLaunchRequest(instancePath, prompt string, passthrough []string, store
 	base = append(base, watch.AttachmentsOffEnv+"=1", watch.WithheldNamesEnv+"="+strings.Join(places.Withheld, " "))
 	// go test writes to the build cache, and the person's own can't be written
 	// to here.
-	base = append(base, "GOCACHE="+watch.BuildCacheDir(instancePath))
-	inFile.Passthrough = append(inFile.Passthrough, watch.AttachmentsOffEnv, watch.WithheldNamesEnv, "GOCACHE")
+	base = append(base, watch.BuildCacheEnv+"="+watch.BuildCacheDir(instancePath))
+	inFile.Passthrough = append(inFile.Passthrough, watch.AttachmentsOffEnv, watch.WithheldNamesEnv, watch.BuildCacheEnv)
 	doc := watch.ReviewLaunchSettings(instancePath, store, places)
 	launchplan.ApplyEnv(spec, doc, base, inFile)
 	if err := places.WriteLaunchSettings(doc); err != nil {

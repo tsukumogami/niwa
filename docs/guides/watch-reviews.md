@@ -1437,9 +1437,12 @@ That's all a Go command has to set. `go test` also writes to Go's build cache,
 so each session has its own: `go-build-cache` at the instance root, which niwa
 makes when it stages the session and names as `GOCACHE` in the session's
 settings. A session can't write to your own build cache or module cache, so a
-build that needs a module you haven't downloaded fails. niwa sets up a cache
-for Go only, and only in sessions staged since it began to: in an older one,
-`go test` still fails.
+build that needs a module you haven't downloaded fails. A session staged by a
+niwa that didn't do this yet has no `go-build-cache` folder, and `go test`
+still fails there.
+
+niwa sets up a cache for Go only. `cargo` and `npm` get none and haven't been
+tried in a session, so don't count on a build or test that runs them.
 
 The settings file a session is launched with also denies Claude Code's own
 reads where keys and logins are kept: `~/.ssh`, `~/.aws`, `~/.gnupg`,

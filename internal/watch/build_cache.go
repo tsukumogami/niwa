@@ -7,10 +7,13 @@ import (
 )
 
 // BuildCacheRelDir is the folder (relative to the instance root) a staged
-// session's Go build cache is in. The launch settings name it as GOCACHE, and
+// session's Go build cache is in. The launch settings name it as BuildCacheEnv, and
 // discarding the session lets the files in it go, since a build can make them
 // again (removal.Unit.DiscardedDirs says what in it still keeps an instance).
 const BuildCacheRelDir = "go-build-cache"
+
+// BuildCacheEnv is the variable that tells go where its build cache is.
+const BuildCacheEnv = "GOCACHE"
 
 // BuildCacheDir is the absolute path of the build cache of the session in the
 // instance at instancePath.
