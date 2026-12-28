@@ -232,6 +232,59 @@ func TestHolderRecord_LinksAreNotFollowed(t *testing.T) {
 	}
 }
 
+// What killed writes left goes once it is old. Nothing else in the folder does.
+func TestRemoveDrafts(t *testing.T) {
+	root := t.TempDir()
+	before := time.Now().Add(time.Hour)
+	if err := RemoveDrafts(root, before); err != nil {
+		t.Errorf("a workspace with no holders folder: %v", err)
+	}
+	record := putHolder(t, root, "{", 0o600)
+	put := func(name string) string {
+		path := filepath.Join(holdersDir(root), name)
+		if err := os.WriteFile(path, []byte("{"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	draft := holderSession + ".json." + holderDispatch + ".tmp"
+	goes := []string{put(draft), put(draft + ".123.tmp"), put(holderSession + ".json.456.tmp")}
+
+	young := put("22222222-2222-4222-8222-222222222222.json." + holderDispatch + ".tmp")
+	if err := os.Chtimes(young, before.Add(time.Minute), before.Add(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	stays := []string{
+		record, young, put(holderSession + ".json.tmp"), put(holderSession + ".json.12x.tmp"),
+		put(holderSession + ".json.456.tmp.bak"), put("notes.json.456.tmp"), put("x" + draft),
+		put(strings.Repeat("a", 36) + ".json.456.tmp"),
+		put(holderSession + ".json." + strings.Repeat("a", 36) + ".tmp"),
+	}
+	target := filepath.Join(t.TempDir(), "target")
+	if err := os.WriteFile(target, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(holdersDir(root), holderSession+".json.789.tmp")
+	if err := os.Symlink(target, link); err != nil {
+		t.Fatal(err)
+	}
+	stays = append(stays, target, link)
+
+	if err := RemoveDrafts(root, before); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range goes {
+		if _, err := os.Lstat(path); !errors.Is(err, fs.ErrNotExist) {
+			t.Errorf("the draft %s stayed: %v", filepath.Base(path), err)
+		}
+	}
+	for _, path := range stays {
+		if _, err := os.Lstat(path); err != nil {
+			t.Errorf("%s went: %v", filepath.Base(path), err)
+		}
+	}
+}
+
 // Of many registrations of one session at once one goes on, and a read beside a
 // write finds a whole record every time.
 func TestHolderRecord_AtOnce(t *testing.T) {

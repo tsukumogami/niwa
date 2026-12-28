@@ -151,9 +151,9 @@ func keepsInstance(h launchreg.HolderRecord, now time.Time) bool {
 
 // registering reports whether the record is of a registration that hasn't
 // finished and whose wait, DispatchBackstopTTL from PreparedAt, isn't over at
-// now. A time that is missing or still to come gives no wait, so no record can
-// keep an instance for longer than that. now is when a pass began, and a
-// registration can begin after it: what is still to come is told by the clock.
+// now. A time that is missing or still to come gives no wait, so no unfinished
+// record can keep an instance for longer than that. now is when a pass began, and
+// a registration can begin after it: what is still to come is told by the clock.
 func registering(h launchreg.HolderRecord, now time.Time) bool {
 	if h.RegisteredAt != nil || h.ReleasedAt != nil || h.PreparedAt.IsZero() {
 		return false
@@ -183,7 +183,10 @@ func holdCheck(why KeepWhy) removal.Check {
 // record outlived by its instance doesn't keep another made at the same path,
 // and an instance somebody moved stays held. An instance whose record is
 // missing or can't be read is compared as a folder: the path in h is the
-// program's spelling, which can differ in letter case or go through a link.
+// program's spelling, which can differ in letter case or go through a link. So an
+// instance without an id, made at the path of an old hold nobody ended, is kept
+// by that hold: nothing tells it from the one the hold was made for. A person
+// ends the hold with niwa hold end.
 func holdIsOn(h launchreg.HolderRecord, instancePath string) (bool, error) {
 	if id := dispatchOf(instancePath); id != "" {
 		return id == h.DispatchID, nil
@@ -306,12 +309,17 @@ func anyHolder(root string) bool {
 // at the instance's path, and no session mapping names the session. One that
 // can't be read stays, and so does one that can't be placed (instanceGone). A
 // finished hold nobody ended stays too, with or without its instance: only its
-// program ends it.
+// program ends it. The drafts killed writes left go as well, records or not, once
+// they are as old as that wait.
 func sweepHolders(root string, w io.Writer, now time.Time) {
 	// A folder that can't be listed is named in the kept line of every instance.
 	holders, _, err := launchreg.ListHolders(root)
 	if err != nil {
 		return
+	}
+	if err := launchreg.RemoveDrafts(root, now.Add(-DispatchBackstopTTL)); err != nil {
+		fmt.Fprintf(w, "niwa: warning: could not remove a leftover draft of a holder record: %s\n",
+			removal.ScrubEvidence(err.Error(), 400))
 	}
 	for _, h := range holders {
 		if keepsInstance(h, now) || !instanceGone(root, h) {
@@ -325,12 +333,12 @@ func sweepHolders(root string, w io.Writer, now time.Time) {
 }
 
 // sweepHolder removes one record sweepHolders chose. A registration takes the
-// instance's lock, so the record is read and judged again under it. A lock
-// another command has leaves the record for a later pass.
+// instance's lock, so the record is read and judged again under it. Without the
+// lock the record is left for a later pass (lockUntaken).
 func sweepHolder(root string, h launchreg.HolderRecord, now time.Time) error {
 	release, err := instancelock.Take(h.Instance, "reap")
 	if err != nil {
-		return nil
+		return lockUntaken(err)
 	}
 	defer release()
 	again, err := launchreg.ReadHolder(root, h.SessionID)
@@ -347,6 +355,16 @@ func sweepHolder(root string, h launchreg.HolderRecord, now time.Time) error {
 		}
 	}
 	return launchreg.RemoveHolder(root, h.SessionID)
+}
+
+// lockUntaken is the error of a sweep that leaves a record because it didn't get
+// the instance's lock: none when another command has it, since a later pass gets
+// it, and otherwise why, since that can last until somebody repairs it.
+func lockUntaken(err error) error {
+	if errors.Is(err, workspace.ErrLockHeld) {
+		return nil
+	}
+	return errors.New(instancelock.Reason(err))
 }
 
 // instanceGone reports whether nothing is at the path of h's instance. A path

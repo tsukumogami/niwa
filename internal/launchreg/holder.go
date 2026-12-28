@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"time"
 
@@ -34,10 +35,12 @@ type HolderRecord struct {
 	// program chooses the value.
 	CopyID    string `json:"copy_id"`
 	SessionID string `json:"session_id"`
-	// DispatchID is the instance's own, the one its authority record names. A
+	// DispatchID is the launch's. An instance PrepareInstance made has no
+	// authority record that names one, and its hold goes by the folder. A
 	// hold whose instance names another keeps nothing, since nothing tells that
-	// from a new instance at the old path. So a hold needs its instance's id to
-	// stay as it is for as long as it lasts.
+	// from a new instance at the old path. So a registration with another id is
+	// refused (checkDispatch), and a hold needs its instance's id to stay as it
+	// is for as long as it lasts.
 	DispatchID string `json:"dispatch_id"`
 	// MappingDispatchID is another launch of this holder's that the session's
 	// mapping can still name: the one before, while a registration goes on, or
@@ -172,7 +175,14 @@ func ListHolders(root string) (holders []HolderRecord, unread []UnreadHolder, er
 // session only one goes on. The record appears whole or not at all. The caller
 // has the lock of h's instance. A record that was ended is still one, so
 // registering that session again is replaceHolder's.
+//
+// A record that would keep nothing (checkDispatch) is refused before anything is
+// written. replaceHolder doesn't ask: it also puts back an earlier record, whose
+// instance may be gone or another by now.
 func createHolder(root string, h HolderRecord) error {
+	if err := checkDispatch(h.Instance, h.DispatchID); err != nil {
+		return err
+	}
 	path, data, err := prepareHolder(root, h)
 	if err != nil {
 		return err
@@ -211,6 +221,48 @@ func RemoveHolder(root, sessionID string) error {
 		return err
 	}
 	return nil
+}
+
+// draftName is what a killed write can leave beside the records: createHolder's
+// draft, or the temporary file WriteStoreFile makes for a record or that draft.
+var draftName = regexp.MustCompile(`^([0-9a-f-]{36})\.json\.(?:([0-9a-f-]{36})\.tmp(?:\.[0-9]+\.tmp)?|[0-9]+\.tmp)$`)
+
+func isDraft(name string) bool {
+	m := draftName.FindStringSubmatch(name)
+	return m != nil && workspace.ValidSessionID(m[1]) && (m[2] == "" || authority.ValidDispatchID(m[2]))
+}
+
+// RemoveDrafts removes the drafts killed writes left beside the holder records:
+// regular files with a draft's name, last written before the given time. It
+// touches nothing else there. It takes no lock: a write takes moments, and one
+// that was suspended for longer fails when it finds its draft gone.
+func RemoveDrafts(root string, before time.Time) error {
+	if err := workspace.CheckStoreDirs(root, HolderDirName); err != nil {
+		return err
+	}
+	dir := filepath.Join(workspace.LaunchDir(root), HolderDirName)
+	entries, err := os.ReadDir(dir)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	var failed error
+	for _, e := range entries {
+		if !isDraft(e.Name()) {
+			continue
+		}
+		// Info is of the entry itself, not of what a link leads to.
+		info, err := e.Info()
+		if err != nil || !info.Mode().IsRegular() || !info.ModTime().Before(before) {
+			continue
+		}
+		if err := os.Remove(filepath.Join(dir, e.Name())); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			failed = errors.Join(failed, err)
+		}
+	}
+	return failed
 }
 
 // prepareHolder checks a record, then its folders, and returns where it goes

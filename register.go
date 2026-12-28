@@ -68,11 +68,11 @@ type Registration struct {
 // and the call can be made again. ErrLockUnsupported matches it on a platform
 // without locks. Any other error is an *Error. The reasons are
 // instance-not-prepared, request-invalid, session-id-invalid,
-// inside-agent-session, caller-unplaced, instance-gone, instance-removing (its
-// removal has begun), held-by-program (the session is another holder's, or is
-// held in another instance, or the instance holds another session),
-// session-in-use (niwa started a session with the id), hold-unreadable,
-// hold-unsettled and failed.
+// inside-agent-session, caller-unplaced, instance-gone (it isn't there, or
+// another instance is at its path), instance-removing (its removal has begun),
+// held-by-program (the session is another holder's, or is held in another
+// instance, or the instance holds another session), session-in-use (niwa started
+// a session with the id), hold-unreadable, hold-unsettled and failed.
 //
 // Once ctx has ended nothing is written; after the first write the call runs to
 // its end. Several goroutines may call it at once.

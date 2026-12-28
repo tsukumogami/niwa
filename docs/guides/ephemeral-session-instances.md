@@ -3888,6 +3888,31 @@ record is under an hour old, and for an agent whose transcripts niwa doesn't
 know how to find. A file it can't read, or whose name isn't a dispatch id, is
 left in place with one warning line naming it.
 
+The store's `holders/` folder has the records of programs that
+[hold an instance](#an-instance-a-program-holds). A pass that keeps an instance
+for one prints:
+
+```text
+niwa: kept <instance>: held: a program that hosts Claude Code holds session <session id> in it (<program>, <root>/.niwa-launch/holders/<session id>.json)
+```
+
+The session id is the one `niwa hold end` takes. For a registration that isn't
+finished, the line says that the program began to register the session. When niwa
+can't read a record, it says `could not check` in place of `held`.
+
+A hold goes by the instance's dispatch id where the instance has one of its own
+that niwa can read, and otherwise by its folder. An instance `PrepareInstance`
+made has none, so its hold goes by the folder. An instance without one, made at
+the path of an old hold nobody ended, is therefore kept by that hold, and
+`niwa hold end` is the way out.
+
+A reap removes a holder record that keeps nothing once its instance is gone and no
+session mapping names the session. When it can't take the instance's lock, that
+record and the session's launch record stay, with one warning each that gives the
+reason. When another command has the lock, they stay without a word, and a later
+reap removes them. Temporary files that interrupted writes left in `holders/` go
+after 30 minutes.
+
 Keep `.niwa-launch/` out of anything published from the workspace root, next
 to `.niwa-lineage/`: the records hold the values of the names your
 `[session.dispatch_env]` passes through.

@@ -37,7 +37,7 @@ func launchStoreDirs(root string, subs []string) []string {
 }
 
 // prepareLaunchStore makes the launch store and each directory subs names
-// under it (HoldDirName, say, or launchreg.HolderDirName), for a writer about
+// under it (HoldDirName, say, or one another package keeps), for a writer about
 // to put a file there. Each must be a real directory the current user
 // owns: a symlink, anything that isn't a directory and a directory another
 // user owns are refused before anything is made, written or chmodded
@@ -186,7 +186,7 @@ func makeStoreDirPrivate(dir string) error {
 // it. The files a link points to stay where they are, and niwa makes a fresh
 // private directory on its next write. niwa no longer finds the records left
 // behind the link. A removal misses the holder records among them, which keep
-// instances, so removalpass.HeldByProgram, which prints this, says to keep them.
+// instances, so a caller that prints this about those records says to keep them.
 func refuseStoreDir(dir string, info fs.FileInfo) error {
 	switch {
 	case info.Mode()&fs.ModeSymlink != 0:

@@ -653,7 +653,7 @@ holds that lock from `LockInstance`.
 | `session-id-invalid` | both | Give a lowercase UUID |
 | `inside-agent-session` | both | Run your program outside an agent's session |
 | `caller-unplaced` | both | niwa couldn't tell whether an agent runs your program. Start it another way, such as from a terminal of your own |
-| `instance-gone` | `RegisterSession` | Prepare another instance |
+| `instance-gone` | `RegisterSession` | Prepare another instance: this one isn't there, or another is at its path |
 | `instance-removing` | `RegisterSession` | Prepare another instance: the removal of this one has begun |
 | `session-in-use` | `RegisterSession` | Make a new session id: niwa has a session with this one |
 | `held-by-program` | both | Another program or copy has the session. From `RegisterSession` it can also be that the session is held in another instance, or that the instance holds another session: end that hold first |

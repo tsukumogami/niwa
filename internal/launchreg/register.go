@@ -10,6 +10,7 @@ import (
 	"regexp"
 	"time"
 
+	"github.com/tsukumogami/niwa/internal/authority"
 	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/instancelock"
@@ -120,8 +121,9 @@ func Register(ctx context.Context, r Registering) error {
 	return nil
 }
 
-// checkInstance refuses an instance that isn't there whole. The caller has its
-// lock, which every removal takes, so the answer stays true until the lock goes.
+// checkInstance refuses an instance that isn't there whole, or isn't the one that
+// was prepared. The caller has its lock, which every removal takes, so the answer
+// stays true until the lock goes.
 func (r Registering) checkInstance() error {
 	switch info, err := os.Lstat(r.Instance); {
 	case errors.Is(err, fs.ErrNotExist):
@@ -140,7 +142,19 @@ func (r Registering) checkInstance() error {
 	case !state.IsReady():
 		return enginebase.Refuse(clidoc.ReasonInstanceRemoving, "%s is marked as being removed", r.Instance)
 	}
-	return nil
+	return checkDispatch(r.Instance, r.DispatchID)
+}
+
+// checkDispatch refuses an instance whose own authority record has another
+// dispatch id than the hold would have. A removal goes by the instance's id, so
+// that hold would keep nothing. An instance with no id that can be read is let
+// through: a removal compares that one by its folder, so the hold does keep it.
+func checkDispatch(instance, dispatchID string) error {
+	rec, found, err := workspace.ReadAuthorityRecord(instance)
+	if err != nil || !found || !authority.ValidDispatchID(rec.DispatchID) || rec.DispatchID == dispatchID {
+		return nil
+	}
+	return enginebase.Refuse(clidoc.ReasonInstanceGone, "another instance, with a dispatch id of its own, is at %s now", instance)
 }
 
 // lockOld reads the record the session has already, nil when it has none, and

@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tsukumogami/niwa/internal/authority"
 	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/instancelock"
 	"github.com/tsukumogami/niwa/internal/removal"
@@ -132,6 +133,10 @@ func TestRegister_Refusals(t *testing.T) {
 		"no program":          {func(t *testing.T, r *Registering) { r.Program = "" }, clidoc.ReasonRequestInvalid},
 		"a copy with a slash": {func(t *testing.T, r *Registering) { r.CopyID = "a/b" }, clidoc.ReasonRequestInvalid},
 		"no instance":         {func(t *testing.T, r *Registering) { must(t, os.RemoveAll(r.Instance)) }, clidoc.ReasonInstanceGone},
+		"another instance at the path of a hold": {func(t *testing.T, r *Registering) {
+			must(t, Register(t.Context(), *r))
+			ownID(t, r.Instance, secondDispatch)
+		}, clidoc.ReasonInstanceGone},
 		"an instance being removed": {func(t *testing.T, r *Registering) {
 			must(t, workspace.RestoreLifecycle(r.Instance, workspace.LifecycleRemoving))
 		}, clidoc.ReasonInstanceRemoving},
@@ -177,6 +182,68 @@ func TestRegister_Refusals(t *testing.T) {
 				t.Errorf("the record went from %+v, %v to %+v, %v", had, hadErr, has, hasErr)
 			}
 		})
+	}
+}
+
+// ownID gives the instance at dir an authority record with a dispatch id.
+func ownID(t *testing.T, dir, dispatchID string) {
+	t.Helper()
+	rec := authority.RootRecord(authority.Policy{})
+	rec.DispatchID = dispatchID
+	must(t, workspace.WriteAuthorityRecord(dir, rec))
+}
+
+// A hold with another dispatch id than its instance's would keep nothing, so
+// nothing of it is written. An instance with no id is held by its folder.
+func TestRegister_GoesByTheInstancesOwnID(t *testing.T) {
+	for own, refused := range map[string]bool{"": false, holderDispatch: false, secondDispatch: true} {
+		for name, call := range map[string]func(Registering) error{
+			"Register": func(r Registering) error { return Register(t.Context(), r) },
+			"createHolder": func(r Registering) error {
+				h := aHolder(r.Root)
+				h.Instance = r.Instance
+				return createHolder(r.Root, h)
+			},
+		} {
+			t.Run(fmt.Sprintf("%s, the instance's id is %q", name, own), func(t *testing.T) {
+				r := newRegistering(t, newRoot(t), "ws+a", holderDispatch)
+				if own != "" {
+					ownID(t, r.Instance, own)
+				}
+				err := call(r)
+				if !refused {
+					must(t, err)
+					readHold(t, r)
+					return
+				}
+				wantReason(t, err, clidoc.ReasonInstanceGone)
+				if _, err := os.Lstat(holdersDir(r.Root)); !errors.Is(err, fs.ErrNotExist) {
+					t.Errorf("the holders folder was made: %v", err)
+				}
+				if _, err := workspace.ReadSessionMapping(r.Root, r.SessionID); err == nil {
+					t.Error("the session was recorded")
+				}
+			})
+		}
+	}
+}
+
+// An ended record goes back as it was, though another instance is at its path.
+func TestRegister_ErrorPutsBackARecordWhoseInstanceIsAnother(t *testing.T) {
+	root := newRoot(t)
+	first := newRegistering(t, root, "ws+a", holderDispatch)
+	must(t, Register(t.Context(), first))
+	must(t, EndHold(t.Context(), first.ending(t)))
+	had := readHold(t, first)
+	ownID(t, first.Instance, "00000000-0000-4000-8000-000000000003")
+	second := newRegistering(t, root, "ws+b", secondDispatch)
+	failAt(t, 2, false)
+	if err := Register(t.Context(), second); !errors.Is(err, errDisk) {
+		t.Errorf("the error is %v", err)
+	}
+	has := readHold(t, first)
+	if has.ReleasedAt == nil || !has.ReleasedAt.Equal(*had.ReleasedAt) || has.DispatchID != had.DispatchID || has.Instance != had.Instance {
+		t.Errorf("the record went from %+v to %+v", had, has)
 	}
 }
 
