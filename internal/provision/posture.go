@@ -1,6 +1,7 @@
 package provision
 
 import (
+	"context"
 	"errors"
 	"io/fs"
 	"path/filepath"
@@ -17,12 +18,12 @@ import (
 // and the person's own file as they are on this machine, without fetching
 // either or asking a vault. A workspace set up to skip the person's own file
 // skips it here too. The state the create saves has the last word.
-func DeclaredPosture(root string, cfg *config.WorkspaceConfig, gc *config.GlobalConfig) (string, error) {
+func DeclaredPosture(ctx context.Context, root string, cfg *config.WorkspaceConfig, gc *config.GlobalConfig) (string, error) {
 	url, err := removalpass.RegisteredConfigSourceURL(root, cfg, gc)
 	if err != nil {
 		return "", err
 	}
-	overlay, overlayDir, err := workspace.ResolveOverlayDir(root, url)
+	overlay, overlayDir, err := workspace.ResolveOverlayDir(ctx, root, url)
 	if err != nil {
 		return "", err
 	}

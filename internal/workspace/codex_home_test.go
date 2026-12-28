@@ -149,8 +149,8 @@ func TestCodexTrustRefusesANonAbsoluteCodexHome(t *testing.T) {
 					if len(res.Added) != 0 || len(res.Recorded) != 0 {
 						t.Errorf("added %v, recorded %v; a refused CODEX_HOME writes and records nothing", res.Added, res.Recorded)
 					}
-					if !warningsNaming(res.Warnings, "CODEX_HOME", value) {
-						t.Errorf("no reason naming CODEX_HOME and its value was printed: %q", res.Warnings)
+					if !warningsNaming(res.Warnings, "CODEX_HOME is set to a path that isn't absolute") || warningsNaming(res.Warnings, value) {
+						t.Errorf("want a reason naming CODEX_HOME without its value: %q", res.Warnings)
 					}
 				})
 
@@ -187,8 +187,8 @@ func TestCodexTrustRefusesANonAbsoluteCodexHome(t *testing.T) {
 					if len(res.Recorded) != 1 || res.Recorded[0] != repoKey {
 						t.Errorf("record = %v, want [%s] carried forward for a later apply to retract", res.Recorded, repoKey)
 					}
-					if !warningsNaming(res.Warnings, "CODEX_HOME", value) {
-						t.Errorf("no reason naming CODEX_HOME and its value was printed: %q", res.Warnings)
+					if !warningsNaming(res.Warnings, "CODEX_HOME is set to a path that isn't absolute") || warningsNaming(res.Warnings, value) {
+						t.Errorf("want a reason naming CODEX_HOME without its value: %q", res.Warnings)
 					}
 				})
 			})
@@ -331,8 +331,8 @@ func TestDeclaredMCPNamesUnderCodexHome(t *testing.T) {
 				if len(names) != 0 {
 					t.Errorf("names = %v; a refused CODEX_HOME reads neither the working directory nor home", names)
 				}
-				if !strings.Contains(warning, "CODEX_HOME") || !strings.Contains(warning, value) {
-					t.Errorf("the skip is not reported with the variable and its value: %q", warning)
+				if !strings.Contains(warning, "CODEX_HOME is set to a path that isn't absolute") || strings.Contains(warning, value) {
+					t.Errorf("want the skip reported with the variable and without its value: %q", warning)
 				}
 			})
 		}

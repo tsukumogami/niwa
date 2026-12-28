@@ -71,7 +71,7 @@ func writeLandingPath(path string) error {
 // overwrite files outside the temp directory.
 func validateResponseFilePath(f string) error {
 	if !filepath.IsAbs(f) {
-		return fmt.Errorf("%s %q is not an absolute path", niwaResponseFileEnv, f)
+		return fmt.Errorf("%s is set to a path that isn't absolute", niwaResponseFileEnv)
 	}
 	cleaned := filepath.Clean(f)
 	tmpDir := strings.TrimRight(os.Getenv("TMPDIR"), "/")
@@ -85,7 +85,7 @@ func validateResponseFilePath(f string) error {
 	if cleaned == fallback || strings.HasPrefix(cleaned, fallback+string(filepath.Separator)) {
 		return nil
 	}
-	return fmt.Errorf("%s %q is outside temp directory", niwaResponseFileEnv, f)
+	return fmt.Errorf("%s is set to a path outside temp directory", niwaResponseFileEnv)
 }
 
 // validateLandingPath ensures the path is safe for the landing-path protocol.

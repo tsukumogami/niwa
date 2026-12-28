@@ -29,8 +29,8 @@ func (f renamedFetcher) FetchTarball(ctx context.Context, owner, repo, ref, etag
 	return body, tag, status, f.to, err
 }
 
-// Each text that quotes a variable is what it always was, and with
-// childoutput's mark it names the variable and leaves the value out.
+// Each text that depends on a variable is the one niwa's commands print, and
+// with childoutput's mark it names the variable and leaves the value out.
 func TestTextsKeepAVariablesValueApart(t *testing.T) {
 	for _, c := range []struct {
 		name         string
@@ -40,14 +40,14 @@ func TestTextsKeepAVariablesValueApart(t *testing.T) {
 		text         func(t *testing.T, ctx context.Context) string
 	}{
 		{"the Codex configuration a session reads", "CODEX_HOME", "planted/codex",
-			`CODEX_HOME is set to "planted/codex", which isn't an absolute path, so niwa can't tell which Codex config a session reads`,
+			"CODEX_HOME is set to a path that isn't absolute, so niwa can't tell which Codex config a session reads",
 			"CODEX_HOME isn't set to an absolute path, so niwa can't tell which Codex config a session reads",
 			func(t *testing.T, ctx context.Context) string {
 				_, err := CodexConfigPath(ctx, t.TempDir())
 				return fmt.Sprint(err)
 			}},
 		{"the names of the declared servers", "CODEX_HOME", "planted/codex",
-			`CODEX_HOME is set to "planted/codex", which isn't an absolute path, so niwa can't tell which configuration a session reads`,
+			"CODEX_HOME is set to a path that isn't absolute, so niwa can't tell which configuration a session reads",
 			"CODEX_HOME isn't set to an absolute path, so niwa can't tell which configuration a session reads",
 			func(t *testing.T, ctx context.Context) string {
 				_, reason := declaredMCPConfigPath(ctx, t.TempDir(), agentplan.For(agent.AgentCodex).MCPCollisionSpec())

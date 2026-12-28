@@ -16,6 +16,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/github"
 	"github.com/tsukumogami/niwa/internal/githubclient"
 	"github.com/tsukumogami/niwa/internal/provision"
+	"github.com/tsukumogami/niwa/internal/shownurl"
 	"github.com/tsukumogami/niwa/internal/source"
 )
 
@@ -116,11 +117,11 @@ func runSourceInspect(cmd *cobra.Command, args []string) error {
 
 	src, err := source.Parse(slug)
 	if err != nil {
-		return fmt.Errorf("could not parse slug %q: %w", slug, err)
+		return fmt.Errorf("could not parse slug %q: %w", shownurl.Source(slug), err)
 	}
 
 	if !src.IsGitHub() {
-		return fmt.Errorf("source inspect currently only supports GitHub sources (got host=%q)", src.Host)
+		return fmt.Errorf("source inspect currently only supports GitHub sources (got host=%q)", shownurl.Host(src.Host))
 	}
 
 	result := inspectResult{
@@ -144,13 +145,13 @@ func runSourceInspect(cmd *cobra.Command, args []string) error {
 
 	body, _, status, _, err := fetcher.FetchTarball(cmd.Context(), src.Owner, src.Repo, ref, "")
 	if err != nil {
-		return fmt.Errorf("fetching tarball for %s/%s: %w", src.Owner, src.Repo, err)
+		return fmt.Errorf("fetching tarball for %s: %w", shownurl.Repo(src.Owner, src.Repo), err)
 	}
 	if body != nil {
 		defer body.Close()
 	}
 	if status != 200 {
-		return fmt.Errorf("fetching tarball for %s/%s: status %d", src.Owner, src.Repo, status)
+		return fmt.Errorf("fetching tarball for %s: status %d", shownurl.Repo(src.Owner, src.Repo), status)
 	}
 
 	markers := config.TeamConfigMarkerSet()
@@ -250,10 +251,10 @@ func effectiveHost(s source.Source) string {
 }
 
 func printInspectText(w io.Writer, r inspectResult) {
-	fmt.Fprintf(w, "Source: %s\n", r.Slug)
-	fmt.Fprintf(w, "  host:    %s\n", r.Host)
-	fmt.Fprintf(w, "  owner:   %s\n", r.Owner)
-	fmt.Fprintf(w, "  repo:    %s\n", r.Repo)
+	fmt.Fprintf(w, "Source: %s\n", shownurl.Source(r.Slug))
+	fmt.Fprintf(w, "  host:    %s\n", shownurl.Host(r.Host))
+	fmt.Fprintf(w, "  owner:   %s\n", shownurl.Or(r.Owner, "the configured owner"))
+	fmt.Fprintf(w, "  repo:    %s\n", shownurl.Or(r.Repo, "the configured repository"))
 	if r.ExplicitSubpath != "" {
 		fmt.Fprintf(w, "  subpath: %s (explicit)\n", r.ExplicitSubpath)
 	}

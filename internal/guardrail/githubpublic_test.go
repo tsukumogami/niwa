@@ -126,23 +126,86 @@ func TestCheckGitHubPublicRemoteSecretsOriginPrivateUpstreamPublic(t *testing.T)
 	}
 }
 
-// Neither the error nor the warning holds a URL's user information.
+// Neither the error nor the warning holds a URL's user information, whether or
+// not the caller keeps a child's output apart.
 func TestCheckGitHubPublicRemoteSecretsHidesUserInformation(t *testing.T) {
 	dir := initGitRepo(t, t.TempDir())
 	addRemote(t, dir, "origin", "https://made-up-token@github.com/acme/tools.git")
 	cfg := newCfgWithPlaintextSecret("API_KEY", "abcd1234")
-	for _, allow := range []bool{false, true} {
-		var warned bytes.Buffer
-		err := CheckGitHubPublicRemoteSecrets(childoutput.Apart(context.Background()), dir, cfg, allow, &warned, true)
-		text := fmt.Sprint(err, warned.String())
-		if !strings.Contains(text, " https://github.com/acme/tools.git") || strings.Contains(text, "made-up") {
-			t.Errorf("allowed %v: the text is %q", allow, text)
+	for _, ctx := range []context.Context{context.Background(), childoutput.Apart(context.Background())} {
+		for _, allow := range []bool{false, true} {
+			var warned bytes.Buffer
+			err := CheckGitHubPublicRemoteSecrets(ctx, dir, cfg, allow, &warned, true)
+			text := fmt.Sprint(err, warned.String())
+			if !strings.Contains(text, " https://github.com/acme/tools.git") || strings.Contains(text, "made-up") {
+				t.Errorf("apart %v, allowed %v: the text is %q", childoutput.IsApart(ctx), allow, text)
+			}
+		}
+	}
+}
+
+// The marker of a source with its login in a place no URL has one gives an
+// address that can't be taken apart, and the message names the remote.
+func TestCheckGitHubPublicRemoteSecretsNamesARemoteItCannotTakeApart(t *testing.T) {
+	for source, marker := range map[string]string{
+		"git@:app:made-up-pw@github.com/acme/cfg":                  "owner = \"app:made-up-pw@github.com\"\nrepo = \"acme/cfg\"\n",
+		"https://github.com/https://app:made-up-pw@github.com/a/b": "owner = \"https:\"\nrepo = \"/app:made-up-pw@github.com/a/b\"\n",
+	} {
+		dir := t.TempDir()
+		if err := os.WriteFile(filepath.Join(dir, ".niwa-snapshot.toml"), []byte(marker), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		for _, ctx := range []context.Context{context.Background(), childoutput.Apart(context.Background())} {
+			for _, allow := range []bool{false, true} {
+				var warned bytes.Buffer
+				err := CheckGitHubPublicRemoteSecrets(ctx, dir, newCfgWithPlaintextSecret("API_KEY", "abcd1234"), allow, &warned, true)
+				text := fmt.Sprint(err, warned.String())
+				if !strings.Contains(text, " a remote on github.com") || strings.Contains(text, "made-up") {
+					t.Errorf("%s, apart %v, allowed %v: the text is %q", source, childoutput.IsApart(ctx), allow, text)
+				}
+			}
+		}
+	}
+}
+
+// A recorded repository can hold a URL's query, or characters no URL has.
+func TestCheckGitHubPublicRemoteSecretsShowsARecordedRepository(t *testing.T) {
+	for repo, want := range map[string]string{
+		`tools?token=made-up`:  "public-GitHub remote: https://github.com/acme/tools\n",
+		`tools\u0007made-up@x`: "public-GitHub remote: a remote on github.com\n",
+	} {
+		dir := t.TempDir()
+		marker := "owner = \"acme\"\nrepo = \"" + repo + "\"\n"
+		if err := os.WriteFile(filepath.Join(dir, ".niwa-snapshot.toml"), []byte(marker), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		err := CheckGitHubPublicRemoteSecrets(context.Background(), dir, newCfgWithPlaintextSecret("API_KEY", "abcd1234"), false, &bytes.Buffer{}, true)
+		if err == nil || !strings.Contains(err.Error(), want) || strings.Contains(err.Error(), "made-up") {
+			t.Errorf("the error is %v, want %q in it", err, want)
+		}
+	}
+}
+
+// So is a git remote's address, whichever way the check read it.
+func TestCheckGitHubPublicRemoteSecretsShowsAGitRemote(t *testing.T) {
+	for remote, want := range map[string]string{
+		"git@github.com:acme/tools?token=made-up":                  "public-GitHub remote: git@github.com:acme/tools\n",
+		"ssh://git:made-up-pw@github.com/acme/tools?token=made-up": "public-GitHub remote: ssh://github.com/acme/tools\n",
+		"https://github.com/https://app:made-up-pw@host.invalid/o": "public-GitHub remote: a remote on github.com\n",
+	} {
+		dir := initGitRepo(t, t.TempDir())
+		addRemote(t, dir, "origin", remote)
+		for _, takesFlag := range []bool{false, true} {
+			err := CheckGitHubPublicRemoteSecrets(context.Background(), dir, newCfgWithPlaintextSecret("API_KEY", "abcd1234"), false, &bytes.Buffer{}, takesFlag)
+			if err == nil || !strings.Contains(err.Error(), want) || strings.Contains(err.Error(), "made-up") {
+				t.Errorf("%s: the error is %v, want %q in it", remote, err, want)
+			}
 		}
 	}
 }
 
 // git makes a remote's address out of the settings a variable gives it. The
-// address is shown as it always was, and with childoutput's mark it isn't.
+// address is shown to a command, and with childoutput's mark it isn't.
 func TestCheckGitHubPublicRemoteSecretsKeepsGitsVariablesApart(t *testing.T) {
 	dir := initGitRepo(t, t.TempDir())
 	addRemote(t, dir, "origin", "https://github.com/acme/tools.git")

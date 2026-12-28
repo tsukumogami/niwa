@@ -34,14 +34,14 @@ func (c *APIClient) CurrentLogin(ctx context.Context) (string, error) {
 	url := c.BaseURL + "/user"
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
-		return "", fmt.Errorf("creating request: %w", err)
+		return "", fmt.Errorf("creating request: %w", requestError(err))
 	}
 	c.applyAuth(req)
 	req.Header.Set("Accept", "application/vnd.github+json")
 
 	resp, err := c.HTTPClient.Do(req)
 	if err != nil {
-		return "", fmt.Errorf("querying GitHub: %w", err)
+		return "", fmt.Errorf("querying GitHub: %w", requestError(err))
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
@@ -93,14 +93,14 @@ func (c *APIClient) SearchReviewRequestedPRs(ctx context.Context, login string) 
 			c.BaseURL, url.QueryEscape(query), page)
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, reqURL, nil)
 		if err != nil {
-			return nil, fmt.Errorf("creating request: %w", err)
+			return nil, fmt.Errorf("creating request: %w", requestError(err))
 		}
 		c.applyAuth(req)
 		req.Header.Set("Accept", "application/vnd.github+json")
 
 		resp, err := c.HTTPClient.Do(req)
 		if err != nil {
-			return nil, fmt.Errorf("querying GitHub search: %w", err)
+			return nil, fmt.Errorf("querying GitHub search: %w", requestError(err))
 		}
 		if resp.StatusCode != http.StatusOK {
 			resp.Body.Close()
@@ -162,14 +162,14 @@ func (c *APIClient) GetPullHead(ctx context.Context, owner, repo string, number 
 	url := fmt.Sprintf("%s/repos/%s/%s/pulls/%d", c.BaseURL, owner, repo, number)
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
-		return ph, fmt.Errorf("creating request: %w", err)
+		return ph, fmt.Errorf("creating request: %w", requestError(err))
 	}
 	c.applyAuth(req)
 	req.Header.Set("Accept", "application/vnd.github+json")
 
 	resp, err := c.HTTPClient.Do(req)
 	if err != nil {
-		return ph, fmt.Errorf("querying PR: %w", err)
+		return ph, fmt.Errorf("querying PR: %w", requestError(err))
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
@@ -225,14 +225,14 @@ func (c *APIClient) GetPullDetail(ctx context.Context, owner, repo string, numbe
 	reqURL := fmt.Sprintf("%s/repos/%s/%s/pulls/%d", c.BaseURL, url.PathEscape(owner), url.PathEscape(repo), number)
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, reqURL, nil)
 	if err != nil {
-		return pd, fmt.Errorf("creating request: %w", err)
+		return pd, fmt.Errorf("creating request: %w", requestError(err))
 	}
 	c.applyAuth(req)
 	req.Header.Set("Accept", "application/vnd.github+json")
 
 	resp, err := c.HTTPClient.Do(req)
 	if err != nil {
-		return pd, fmt.Errorf("querying PR: %w", err)
+		return pd, fmt.Errorf("querying PR: %w", requestError(err))
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
@@ -294,14 +294,14 @@ func (c *APIClient) GetPullDiff(ctx context.Context, owner, repo string, number 
 	reqURL := fmt.Sprintf("%s/repos/%s/%s/pulls/%d", c.BaseURL, url.PathEscape(owner), url.PathEscape(repo), number)
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, reqURL, nil)
 	if err != nil {
-		return nil, false, fmt.Errorf("creating request: %w", err)
+		return nil, false, fmt.Errorf("creating request: %w", requestError(err))
 	}
 	c.applyAuth(req)
 	req.Header.Set("Accept", "application/vnd.github.diff")
 
 	resp, err := c.HTTPClient.Do(req)
 	if err != nil {
-		return nil, false, fmt.Errorf("querying PR diff: %w", err)
+		return nil, false, fmt.Errorf("querying PR diff: %w", requestError(err))
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
@@ -369,14 +369,14 @@ func (c *APIClient) CompareCommits(ctx context.Context, owner, repo, base, head 
 	url := fmt.Sprintf("%s/repos/%s/%s/compare/%s...%s", c.BaseURL, owner, repo, base, head)
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
-		return AncestryUnknown, fmt.Errorf("creating request: %w", err)
+		return AncestryUnknown, fmt.Errorf("creating request: %w", requestError(err))
 	}
 	c.applyAuth(req)
 	req.Header.Set("Accept", "application/vnd.github+json")
 
 	resp, err := c.HTTPClient.Do(req)
 	if err != nil {
-		return AncestryUnknown, fmt.Errorf("querying compare: %w", err)
+		return AncestryUnknown, fmt.Errorf("querying compare: %w", requestError(err))
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
@@ -422,14 +422,14 @@ func (c *APIClient) RepoForkInfo(ctx context.Context, owner, repo string) (fork 
 	reqURL := fmt.Sprintf("%s/repos/%s/%s", c.BaseURL, url.PathEscape(owner), url.PathEscape(repo))
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, reqURL, nil)
 	if err != nil {
-		return false, "", fmt.Errorf("creating request: %w", err)
+		return false, "", fmt.Errorf("creating request: %w", requestError(err))
 	}
 	c.applyAuth(req)
 	req.Header.Set("Accept", "application/vnd.github+json")
 
 	resp, err := c.HTTPClient.Do(req)
 	if err != nil {
-		return false, "", fmt.Errorf("querying repository: %w", err)
+		return false, "", fmt.Errorf("querying repository: %w", requestError(err))
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
@@ -488,14 +488,14 @@ func (c *APIClient) ListPullsByHead(ctx context.Context, repoOwner, repo, headOw
 			c.BaseURL, url.PathEscape(repoOwner), url.PathEscape(repo), page, url.QueryEscape(headOwner+":"+branch))
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, reqURL, nil)
 		if err != nil {
-			return nil, fmt.Errorf("creating request: %w", err)
+			return nil, fmt.Errorf("creating request: %w", requestError(err))
 		}
 		c.applyAuth(req)
 		req.Header.Set("Accept", "application/vnd.github+json")
 
 		resp, err := c.HTTPClient.Do(req)
 		if err != nil {
-			return nil, fmt.Errorf("querying pull requests: %w", err)
+			return nil, fmt.Errorf("querying pull requests: %w", requestError(err))
 		}
 		if resp.StatusCode != http.StatusOK {
 			refusal := refusalOf(resp)
@@ -604,14 +604,14 @@ type RepoDefault struct {
 func (c *APIClient) getProofJSON(ctx context.Context, what, reqURL string, out any) error {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, reqURL, nil)
 	if err != nil {
-		return fmt.Errorf("creating request: %w", err)
+		return fmt.Errorf("creating request: %w", requestError(err))
 	}
 	c.applyAuth(req)
 	req.Header.Set("Accept", "application/vnd.github+json")
 
 	resp, err := c.HTTPClient.Do(req)
 	if err != nil {
-		return fmt.Errorf("querying %s: %w", what, err)
+		return fmt.Errorf("querying %s: %w", what, requestError(err))
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {

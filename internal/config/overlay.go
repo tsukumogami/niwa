@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/tsukumogami/niwa/internal/shownurl"
 	"github.com/tsukumogami/niwa/internal/tomlread"
 )
 
@@ -192,7 +193,7 @@ func validateOverlay(o *WorkspaceOverlay) error {
 			return fmt.Errorf("overlay sources[%d]: org is required", i)
 		}
 		if len(src.Repos) == 0 {
-			return fmt.Errorf("overlay sources[%d] (org %q): repos list is required; auto-discovery is not permitted in overlay sources", i, src.Org)
+			return fmt.Errorf("overlay sources[%d] (org %q): repos list is required; auto-discovery is not permitted in overlay sources", i, shownurl.Source(src.Org))
 		}
 	}
 
@@ -440,7 +441,7 @@ func OverlayDir(overlayURL string) (string, error) {
 	} else {
 		org, repo, ok := parseOrgRepo(s)
 		if !ok {
-			return "", fmt.Errorf("cannot parse overlay URL %q", overlayURL)
+			return "", fmt.Errorf("cannot parse overlay URL %q", shownurl.Source(overlayURL))
 		}
 		dirName = org + "-" + repo
 	}
