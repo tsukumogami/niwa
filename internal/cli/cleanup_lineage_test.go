@@ -133,16 +133,16 @@ func TestCleanupARecordNamingAKeyedSessionPlacesNobody(t *testing.T) {
 	assertUnplacedAgentRefusalExplains(t, wr.Detail)
 }
 
-// Each caller niwa can't place as a person or as a session with a subtree is
+// Each agent niwa can't place, and each session the target isn't below, is
 // refused before anything is removed, and the refusal names the cleanup a
-// person runs.
+// person runs. TestCleanupACallerNiwaCantPlace has the callers niwa can't
+// tell.
 func TestCleanupRefusesCallersThatMayNotCleanUp(t *testing.T) {
 	for _, tc := range []struct {
 		name  string
 		place attribution.Attribution
 		want  string
 	}{
-		{"unknown", attribution.Attribution{Kind: attribution.Unknown, Evidence: callerplace.EvidenceNoTerminal}, clidoc.ReasonCallerUnplaced},
 		{"unidentified agent", attribution.Attribution{Kind: attribution.Agent, Evidence: "CLAUDECODE is set"}, clidoc.ReasonUnboundSession},
 		{"unmatched key", attribution.Attribution{Kind: attribution.Agent, Evidence: callerplace.EvidenceUnmatchedKey}, clidoc.ReasonUnboundSession},
 		{"identified agent with no subtree", attribution.Attribution{Kind: attribution.Agent, Session: lineageManagerB, Evidence: callerplace.EvidenceCallerKey}, clidoc.ReasonSessionContext},

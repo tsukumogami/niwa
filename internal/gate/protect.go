@@ -714,7 +714,8 @@ func (a *anchors) holdsBelow(q string) bool {
 }
 
 // globWriters are the write-capable commands whose operands GlobWrites
-// reads; lastOnly marks the ones that write only their last operand.
+// reads; lastOnly marks the ones that write only their last operand: the last
+// word, or Command.Dest where options follow it.
 var globWriters = map[string]bool{
 	"rm": false, "rmdir": false, "mv": false, "unlink": false, "ln": false, "tee": false,
 	"truncate": false, "chmod": false, "chown": false, "chgrp": false,
@@ -739,7 +740,7 @@ func GlobWrites(cmds []shellops.Command) []shellops.WriteTarget {
 		}
 		removes := base == "rm" || base == "rmdir" || base == "unlink"
 		for i := 1; i < len(c.Argv) && i < len(c.Patterns); i++ {
-			if c.Patterns[i] == "" || lastOnly && i != len(c.Argv)-1 {
+			if c.Patterns[i] == "" || lastOnly && i != len(c.Argv)-1 && i != c.Dest {
 				continue
 			}
 			out = append(out, shellops.WriteTarget{Path: c.Patterns[i], Dir: c.Dir, Via: c.Via, Removes: removes})

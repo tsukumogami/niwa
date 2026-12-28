@@ -301,6 +301,11 @@ type Command struct {
 	// names (cu*l, GH_TOK?N), or "". A command rule whose word matches the
 	// pattern could match the command.
 	Patterns []string
+	// Dest, for a cp, gcp or install, is the place in Argv of the operand a
+	// GNU one writes, which reads options wherever they stand (cp a b -p).
+	// It is 0 when there is none, as when an option names the directory. A
+	// BSD one writes the last word.
+	Dest int
 	// Globbed, when set, has one entry per Argv word: whether the shell may
 	// expand the word to file names, run-time part or not. Patterns has no
 	// entry for a glob behind a run-time part ("$D"/*), since no rule can be

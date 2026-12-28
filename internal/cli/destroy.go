@@ -94,12 +94,12 @@ Behavior depends on where you run it from and which arguments are provided:
   Anywhere else under the workspace root (a directory that is not an
   instance, a worktree, or the root itself), destroy refuses.
 
-Before anything else, destroy places its caller, as niwa cleanup does. A
-person at a terminal outside any agent session may destroy any instance and
-the workspace. A dispatched agent session may destroy an instance only when
-at least one session records it and every such session is in the caller's
-own dispatch subtree; a worker that has ended and been reaped still counts
-through its lineage entry. Every other caller is refused, with nothing
+Before anything else, destroy places its caller. A person at a terminal
+outside any agent session may destroy any instance and the workspace. A
+dispatched agent session may destroy an instance only when at least one
+session records it and every such session is in the caller's own dispatch
+subtree; a worker that has ended and been reaped still counts through its
+lineage entry. Every other caller is refused, with nothing
 removed and no lock taken: an agent session aimed at another session's
 instance, at an instance no session records (one made by hand, or before
 lineage) or at the whole workspace, an agent session niwa can't identify,
