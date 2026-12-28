@@ -7,7 +7,7 @@
 // form that works instead, and to report the refusal to whoever dispatched it
 // rather than look for another route. The refusals for a hand-run worktree and
 // for a clone also name the one copy that is allowed, a git archive export for
-// tests or a build.
+// tests or a build, and give its command.
 //
 // The guard steers agents; it is not a security boundary. It reads simple
 // commands only (see splitSimpleCommands), and the WorktreeCreate hook stays
@@ -132,7 +132,7 @@ const maxListedInstances = 20
 // copyLine names the copy that is allowed: a commit's files exported with git
 // archive, to read and run. It has no .git, so it isn't a second checkout. The
 // rule it states is in docs/guides/worktree.md, "A copy for tests or a build".
-const copyLine = " If you only need a commit's files to run tests or a build, export them with git archive into a new folder in your own temporary folder; never edit, commit or push from that copy."
+const copyLine = " If you only need a commit's files to run tests or a build, export them with `git archive <commit> -- . ':(exclude).claude' ':(exclude).niwa'` into a new folder in your own temporary folder; never edit, commit or push from that copy."
 
 // refusal builds the reason text: what went wrong, the form that works, the
 // repos (or instances) available, the copy sentence when the caller passes

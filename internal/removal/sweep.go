@@ -195,7 +195,7 @@ func (e *Env) sweepWorktree(ctx context.Context, instance, workTree string, p Po
 		if heldKeep {
 			w.keepClass = KeepHeld
 		}
-		return w, strings.Join(keeps, "; ")
+		return w, f.showNames(strings.Join(keeps, "; "))
 	}
 
 	s := &SweptWorktree{

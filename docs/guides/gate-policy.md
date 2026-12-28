@@ -1651,6 +1651,33 @@ file shares its inode with, so any existing file with more than one link
 counts as protected. A non-literal target (`> "$F"`) isn't treated as a gate
 write.
 
+Two git commands take files git ignores along, and those are judged by what
+the folder they cover holds: `git clean` with `-x` or `-X`, unless it is a dry
+run (`-n`), and `git stash` with `--all` or `-a`, `push` and `save` included.
+`git clean` covers the folder it runs in, or the paths it names; `git stash
+--all` covers the whole repository, or the paths `push` names. A file or
+folder named by itself (`git clean -fdx build`) is judged as `rm -rf` of it
+is. Without a path, or with a pattern, the gate looks all the way through the
+folder, without following links, for a file or folder with a protected name
+(`.claude`, `.niwa`, `.niwa-launch`, the lineage directories, `.mcp.json`,
+`.git`) and for the places niwa keeps its own files, and refuses the command
+as a `gate-write` when it finds one. The repository's own `.git` doesn't
+count, and a repository inside the folder is passed over unless `git clean`
+has two `-f`, which removes it. The names decide, so a tracked `.claude`
+counts as an ignored one does, and `-e` changes nothing. A path with a pattern
+is looked at from the folder before the first special character (`'build/*'`
+is `build`, `'*.log'` the whole folder).
+
+The look ends after 100,000 files and folders or half a second; a larger
+folder is refused, and so is one the gate can't read. A line whose loops name
+more than 256 folders for these commands, or that names more files than the
+gate can check in that time, is refused too: name fewer in each command. No
+role lifts any of this. For `git clean`, name the files or folders to remove;
+for `git stash`, use `-u`, or commit. In a function body, or after a call to
+one or a sourced file, the folders looked at are the one the line starts in
+and those its own `cd`s lead to. A folder or path known only at run time (`cd
+"$(mktemp -d)" && git clean -fdx`) isn't looked at.
+
 A target that starts with an unquoted `~` or `~name` is expanded the way the
 shell would before the check: `~` to `HOME`, `~+` to `PWD`, and `~name` to
 that account's home from the user database, up to the first `/`. The same
