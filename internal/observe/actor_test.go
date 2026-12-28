@@ -522,6 +522,7 @@ func TestARestartFindsTheActItLost(t *testing.T) {
 			t.Fatal(err)
 		}
 		h.stop()
+		h.noted(ownNote(armAt))
 		pass(t, h.w)
 		h.waitAct(t)
 		reqs := h.f.requests()

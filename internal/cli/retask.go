@@ -170,6 +170,11 @@ Claude Code would answer the wake by starting a copy beside it. Close the
 session in that program, then retask again. When retask had already stopped
 the worker's job before it saw this, the refusal says so.
 
+A worker is refused as held-by-program, before anything is stopped, while a
+program that hosts Claude Code holds its session or its instance. The program
+ends its hold, or a person does with niwa hold end. No flag waives it,
+--interrupt included.
+
 --interrupt is for a worker whose turn is stuck, a tool call that never
 returns for example: retask stops the turn instead of refusing the worker as
 busy, then settles, wakes and checks it exactly as it does an idle worker.
@@ -295,11 +300,13 @@ func retaskSessionIdentity(v workerView) clidoc.Session {
 // words are a stable contract: scripts and the guide read them, so one is
 // never renamed or dropped, and retaskStateWords lists exactly these.
 //
-// One refusal carries a word from outside this list: a recorded launch
-// environment whose directories no longer pass dispatch's checks gives
-// dispatch's own environment-unusable (clidoc.ReasonEnvironmentUnusable), in
-// retask's text and resume's alike (checkRecordedEnvironmentDirs). It isn't
-// a retask word, so it isn't listed here.
+// Two refusals carry a word from outside this list, in retask's text and
+// resume's alike. A recorded launch environment whose directories no longer
+// pass dispatch's checks gives dispatch's own environment-unusable
+// (clidoc.ReasonEnvironmentUnusable, checkRecordedEnvironmentDirs), and a
+// session a program holds gives the held-by-program every command refuses a
+// hold with (clidoc.ReasonHeldByProgram, refuseHeldStart). Neither is a retask
+// word, so neither is listed here.
 const (
 	retaskUnknownTarget    = "unknown-target"
 	retaskAmbiguousTarget  = "ambiguous-target"
@@ -537,6 +544,8 @@ type retaskHookRefusal struct {
 	Answer   bool
 	Question string
 	Command  string
+	// Stale is what a wake-stale refusal found (observe.UnstickResult.Stale).
+	Stale string
 }
 
 func (e *retaskHookRefusal) Error() string {
@@ -817,6 +826,9 @@ type retaskResult struct {
 	// without a stop carries neither.
 	StoppedAt time.Time
 	TurnID    string
+	// SecondStop is the stop checkAfterWake made, nil when it made none. One
+	// whose command failed is not settled.
+	SecondStop *observe.SecondStop
 	// CutShort says the transcript's last turn changed between the read
 	// right before the stop and the read after it: a message reached the
 	// worker in between, and the stop cut its turn short. Only a wake's stop
@@ -1064,7 +1076,8 @@ type retaskRun struct {
 // lock, then these steps in order, all under the instance's lock:
 //
 //  1. take the lock, re-read the launch record and mapping, check the
-//     instance and the transcript;
+//     instance and the transcript, and refuse a session or an instance a
+//     program that hosts Claude Code holds;
 //  2. check the Claude Code build (`claude --version`) before any stop;
 //  3. list once, read the job state and the transcript and classify the
 //     worker as live idle, live waiting on a person, live busy (under
@@ -1144,9 +1157,17 @@ func retaskCore(ctx context.Context, v workerView, c retaskCaller) (res retaskRe
 	}
 	// resume names retask only for a worker the checks from here to (4b) pass
 	// for the command, and runs them through retaskWouldTake: a check added
-	// here for the command goes there too.
+	// here for the command goes there too. The hold check below is the
+	// exception: resume has asked for the hold itself, under the same lock.
 	if res, err := r.rereadUnderLock(); err != nil {
 		return res, err
+	}
+	// The hold is asked for every caller, before the checks below that depend on
+	// who calls: a session a program holds is neither stopped nor started. No
+	// dispatch id is given: it only serves to ask about an instance whose folder
+	// is gone, which rereadUnderLock has refused.
+	if err := refuseHeldStart(verbRetask, r.target, v.Root, v.InstancePath, "", v.SessionID, v.running()); err != nil {
+		return r.fail(err)
 	}
 	// (1a) niwa authority change wakes a session only to tell it of a
 	// change. When another wake has told it already, nothing is stopped.
@@ -2175,12 +2196,30 @@ func (r *retaskRun) checkAfterWake() (retaskResult, error) {
 	if err := writeStopNoteFunc(v.Root, seenStopNote(r.transcript, v.SessionID, stopPriorBusy, r.c.Kind, r.pending)); err != nil {
 		stopped = fmt.Sprintf("retask couldn't write its stop note (%v), so it didn't stop it; stop it yourself with niwa stop %s", err, shellword.Token(r.target))
 	} else if err := stopSessionFunc(r.ctx, v.ShortID); err != nil {
+		// A stop command that failed may have stopped the session all the same.
+		r.noteSecondStop(false)
 		stopped = fmt.Sprintf("retask could not stop it (%v); stop it with niwa stop %s", err, shellword.Token(r.target))
-	} else if r.waitStopped(v.running(), v.ShortID) == waitTimedOut {
+	} else if settled := r.secondStop(); !settled {
 		stopped = fmt.Sprintf("retask stopped it, but the stop didn't settle in time; niwa stop %s stops it if it is still running", shellword.Token(r.target))
 	}
 	return r.refuse(retaskWokeWithDrift, "the wake continued session %s, but the options Claude Code saved for it afterwards differ from its launch record at %s (%s), so %s. Dispatch the work again. %s",
 		v.SessionID, flag, why, stopped, r.actedNote())
+}
+
+// secondStop waits for the stop checkAfterWake made and notes it. It reports
+// whether the stop settled.
+func (r *retaskRun) secondStop() (settled bool) {
+	settled = r.waitStopped(r.v.running(), r.v.ShortID) != waitTimedOut
+	r.noteSecondStop(settled)
+	return settled
+}
+
+// noteSecondStop notes when the stop checkAfterWake made was, the turn it left
+// the transcript on, and whether it was seen to settle.
+func (r *retaskRun) noteSecondStop(settled bool) {
+	s := &observe.SecondStop{At: time.Now(), Settled: settled}
+	s.TurnID, _ = sources.ReadLastTurnID(r.transcript)
+	r.res.SecondStop = s
 }
 
 // handleCopies removes the copies the wake started and ends the run:

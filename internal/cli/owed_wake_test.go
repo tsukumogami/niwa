@@ -84,7 +84,7 @@ func owedPair(t *testing.T) (root, held string) {
 // held whole.
 func assertOwedRefusal(t *testing.T, root string, err error, stderr string, want ...string) {
 	t.Helper()
-	assertOwedRefusalTo(t, "resume the session so that its work goes on", root, err, stderr, want...)
+	assertOwedRefusalTo(t, "resume the session, or have the program that registered it launch it if it never ran, so that its work goes on", root, err, stderr, want...)
 }
 
 // assertOwedRefusalTo is assertOwedRefusal with the words for resuming.
@@ -203,7 +203,7 @@ func TestDestroyWorkspace_KeepsEverythingForAnOwedWake(t *testing.T) {
 			dropWake(t, free, otherSID)
 
 			err, stderr := run(t, root, force)
-			assertOwedRefusalTo(t, "resume each session named above so that their work goes on", root, err, stderr, owedText, gaveUpText, "nothing was destroyed",
+			assertOwedRefusalTo(t, "resume each session named above, or have the program that registered one launch it if it never ran, so that their work goes on", root, err, stderr, owedText, gaveUpText, "nothing was destroyed",
 				"niwa destroy --force held", "niwa destroy --force free", "one by one")
 			assertInstancesExist(t, root, "free")
 
@@ -472,7 +472,7 @@ func TestRetire_KeepsAnInstanceOwedAWake(t *testing.T) {
 	if !strings.Contains(out, "kept by ") || !strings.Contains(out, owedText) {
 		t.Errorf("output %q; want the instance kept because niwa %s", out, owedText)
 	}
-	const way = "resume the session so that its work goes on, or remove the instance anyway with niwa destroy --force test-ws-pass"
+	const way = "resume the session, or have the program that registered it launch it if it never ran, so that its work goes on, or remove the instance anyway with niwa destroy --force test-ws-pass"
 	if !strings.Contains(out, way) {
 		t.Errorf("output %q doesn't name the ways on: %q", out, way)
 	}

@@ -93,6 +93,13 @@ func owedWakesInWorkspace(workspaceRoot string, instances []string) error {
 	if err != nil {
 		return removalpass.WithAnswer(fmt.Errorf("nothing was destroyed: %w", err), clidoc.AnswerCouldNotCheck)
 	}
+	// Without the store nothing can be told of any directory, so the way out is to
+	// repair it and not to remove one.
+	if len(instances)+len(unlisted) > 0 {
+		if _, _, err := workspace.ReadSessionStore(workspaceRoot); err != nil {
+			return removalpass.WithAnswer(fmt.Errorf("nothing was destroyed: the session store can't be read, so whether niwa owes a session a wake can't be told: %w; make it readable, and then run the same command again", err), clidoc.AnswerCouldNotCheck)
+		}
+	}
 	var items []removalpass.PreflightItem
 	ask := func(what, dir, at string) bool {
 		found := removalpass.OwedWakeItemsAt(workspaceRoot, dir, at)

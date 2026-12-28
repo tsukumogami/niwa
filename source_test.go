@@ -489,8 +489,8 @@ var sharedParts = map[string]parts{
 			RecordFieldError.Unwrap UnusableError.Error UnusableError.Problem UnusableError.RefusalReason
 			UnusableError.Unwrap
 			attributeParserSafe attributeValuePattern checkRecordedDenyList checkRecordedEnvironment checkRecordedSettings
-			hookEntries identityPattern niwaBinaryName recordTokenRe recordedPath sessionStateDirShape
-			splitInheritedAttributes wakeWatcherOnShape workerWritableAreas`,
+			hookEntries identityPattern niwaBinaryName notRegularError.Error recordTokenRe recordedPath sessionStateDirShape
+			splitInheritedAttributes tooLargeError.Error wakeWatcherOnShape workerWritableAreas`,
 		was: map[string]string{
 			"ApplyEnv":                    "applyLaunchEnv",
 			"AttributeEntries":            "lineageEntries",
@@ -588,7 +588,7 @@ var sharedParts = map[string]parts{
 			ConfiguredCommandStarts DecodeClaudeRows DefaultRemovalGateBudget DestroyForceScanDeadline DestroyPasteCommand
 			DestroyScanWalk DestroyWay DirectoryAnswer DisagreementReason DispatchInstanceAge DispatchInstanceNameRe EncodeVerdicts ErrText
 			EvaluateFunc ExtraScanOptions FailedWhy FindWorktreesFunc FirstEphemeral FirstLine GateAnswerOf
-			GlobalConfigPathUnder GuardLiveness HeldByProgram HeldWhy InstanceHasLiveJob InstancePasteCommand InstanceSessions
+			GlobalConfigPathUnder GoneInstanceHold GuardLiveness HeldByProgram HeldWhy InstanceHasLiveJob InstancePasteCommand InstanceSessions
 			IsDispatchInstanceName JobDirFor JobPaths JobsRoot JobsRootReason JudgedWorktreePaths JudgeJobDir KeptCheckLine
 			JobDirLeftWait JobDirLeftError.Error JobDirKeptError.Error JobDirKeptError.Unwrap JobDirFinisher.Find
 			JobDirFinisher.CheckProcesses JobDirFinisher.Finish JobDirFinisher.LeftSessions JobDirFinisher.Remove JobDirFinisher.RemoveSession

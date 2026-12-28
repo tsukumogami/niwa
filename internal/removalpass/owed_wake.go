@@ -21,16 +21,21 @@ import (
 
 // The words of a wake niwa can't tell about, after "session <id>: ".
 const (
-	wakeTurnUnknown   = "niwa stopped it, and whether it has had a turn since can't be told"
-	wakeTurnCutOff    = "niwa stopped it, and whether the turn it has had since ran to its end can't be told"
-	wakeActUnknown    = "niwa began to act on it, and whether it has had a turn since can't be told"
-	wakeActCutOff     = "niwa began to act on it, and whether the turn it has had since ran to its end can't be told"
-	wakeStateUnread   = "the watcher's state file can't be read, so whether niwa owes it a wake can't be told: "
-	wakeTwoMarkers    = "two of the watcher's markers name it, so whether niwa owes it a wake can't be told"
-	wakeMarkersUnread = "whether niwa owes it a wake can't be told: "
-	wakeUnplaced      = "niwa may owe it a wake, and which instance it worked in can't be told: "
-	wakeFolderGone    = "niwa may owe it a wake: "
+	wakeStopUnconfirmed = "niwa tried to stop it in the middle of its work, and whether the stop took effect can't be told"
+	wakeTurnUnknown     = "niwa stopped it, and whether it has had a turn since can't be told"
+	wakeTurnCutOff      = "niwa stopped it, and whether the turn it has had since ran to its end can't be told"
+	wakeActUnknown      = "niwa began to act on it, and whether it has had a turn since can't be told"
+	wakeActCutOff       = "niwa began to act on it, and whether the turn it has had since ran to its end can't be told"
+	wakeStateUnread     = "the watcher's state file can't be read, so whether niwa owes it a wake can't be told: "
+	wakeTwoMarkers      = "two of the watcher's markers name it, so whether niwa owes it a wake can't be told"
+	wakeMarkersUnread   = "whether niwa owes it a wake can't be told: "
+	wakeUnplaced        = "niwa may owe it a wake, and which instance it worked in can't be told: "
+	wakeFolderGone      = "niwa may owe it a wake: "
 )
+
+// wakeActNoTurn is what a mark says, after "held by session <id>: ", when the
+// stop it is about may not have been niwa's.
+const wakeActNoTurn = "niwa began to act on it, and no turn since shows that it went on"
 
 // unknownSession stands for the session of a state file niwa can't even list.
 const unknownSession = "unknown"
@@ -346,29 +351,50 @@ func endedByItself(path, instance string) bool {
 }
 
 // standingBy is the wake st holds, by the transcript at path of a session of the
-// instance at instance.
+// instance at instance. With both a wake and a mark, each has to be over.
 func standingBy(st observe.UnstickState, path, instance string) removal.OwedWake {
+	// look is how one stop stands. cut is whether it stays open because a turn
+	// since may not have run to its end, which only matters where no line names
+	// the stopped turn.
+	look := func(turnID string, at time.Time, standing func(sources.TurnAfter, error) observe.WakeStanding) (_ observe.WakeStanding, cut bool) {
+		after, err := sources.ReadTurnAfter(path, turnID, at)
+		stands := standing(after, err)
+		if turnID == "" && (err == nil && after == sources.TurnCutAfter || stands == observe.WakeOver && !endedByItself(path, instance)) {
+			return observe.WakeCantTell, true
+		}
+		return stands, false
+	}
 	unknown := ""
 	if p := st.PendingWake; p != nil {
-		switch p.Standing(sources.ReadTurnAfter(path, p.TurnID, p.StoppedAt)) {
-		case observe.WakeCounts:
+		switch stands, cut := look(p.TurnID, p.StoppedAt, p.Standing); {
+		case stands == observe.WakeOver:
+		case p.UnconfirmedStop:
+			unknown = wakeStopUnconfirmed
+		case stands == observe.WakeCounts:
 			return removal.OwedWake{State: removal.OwedWakePending, StoppedAt: p.StoppedAt}
-		case observe.WakeOver:
-			if p.TurnID == "" && !endedByItself(path, instance) {
-				unknown = wakeTurnCutOff
-			}
+		case cut:
+			unknown = wakeTurnCutOff
 		default:
 			unknown = wakeTurnUnknown
 		}
 	}
 	if d := st.DroppedWake; d != nil {
-		switch d.Standing(sources.ReadTurnAfter(path, d.TurnID, d.StoppedAt)) {
-		case observe.WakeCounts:
+		// With this word niwa can't say that the stop was its own.
+		unproven := d.Why == observe.DropTurnUnproven
+		switch stands, cut := look(d.TurnID, d.StoppedAt, d.Standing); {
+		case stands == observe.WakeOver:
+		case d.UnconfirmedStop:
+			unknown = wakeStopUnconfirmed
+		case stands == observe.WakeCounts && unproven:
+			return removal.OwedWake{State: removal.OwedWakeDropped, StoppedAt: d.StoppedAt, Reason: wakeActNoTurn}
+		case stands == observe.WakeCounts:
 			return removal.OwedWake{State: removal.OwedWakeDropped, StoppedAt: d.StoppedAt}
-		case observe.WakeOver:
-			if d.TurnID == "" && !endedByItself(path, instance) {
-				unknown = wakeTurnCutOff
-			}
+		case cut && unproven:
+			unknown = wakeActCutOff
+		case cut:
+			unknown = wakeTurnCutOff
+		case unproven:
+			unknown = wakeActUnknown
 		default:
 			unknown = wakeTurnUnknown
 		}
@@ -376,10 +402,10 @@ func standingBy(st observe.UnstickState, path, instance string) removal.OwedWake
 	if !st.InFlight.IsZero() && unknown == "" {
 		// The turn since may be the act's own wake, cut off by a second stop
 		// whose outcome nobody recorded, so it has to have ended by itself.
-		if observe.InFlightStanding(sources.ReadTurnAfter(path, "", st.InFlight)) != observe.WakeOver {
-			unknown = wakeActUnknown
-		} else if !endedByItself(path, instance) {
+		if stands, cut := look("", st.InFlight, observe.InFlightStanding); cut {
 			unknown = wakeActCutOff
+		} else if stands != observe.WakeOver {
+			unknown = wakeActUnknown
 		}
 	}
 	if unknown != "" {

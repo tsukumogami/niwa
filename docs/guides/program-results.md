@@ -38,6 +38,12 @@ Without `--json` nothing here applies: each command prints its usual text.
   formatting character, and a value read from a record that doesn't match the
   format niwa writes for that field. Even so, render every string as plain
   text, never as markup and never as a link.
+- [`niwa.gate.record/v1`](#niwagaterecordv1) is an exception to leaving such a
+  value out: it prints each entry as it was stored. An entry niwa wrote holds no
+  control or bidirectional character, but another program can have written to the
+  file. The line shows such a character escaped and a JSON decoder gives it back
+  to you, so clean an entry's strings before you show them. A byte that isn't
+  valid UTF-8 comes as U+FFFD, the replacement character.
 - Treat the output as local. The host-wide listings print absolute paths that
   show the home directory and the layout of every registered workspace.
 - Run niwa with an explicit `PATH` you control. The commands that stop or
@@ -78,8 +84,8 @@ error and nothing to standard output.
 | Code | Meaning |
 |---|---|
 | 0 | Success, including work already done: a stop of a session that was already stopped, a cleanup that found nothing left to remove |
-| 1 | A refusal; standard output holds a `niwa.refusal/v1` document |
-| 2 | A usage error on `niwa stop`, `niwa cleanup`, `niwa retire`, `niwa discard` and `niwa hold end` (which have no `--json`), `niwa sessions`, `niwa workspace list`, `niwa workspace check`, `niwa workspace make`, `niwa workspace retry`, `niwa watch decide` (where a verb other than `accept` or `discard`, or a handle niwa doesn't mint, is one too), `niwa watch draft`, `niwa watch review open` and `niwa watch review edit` (where a name no review has, or one more than one review has, is one too, with the reason `unknown-target` or `ambiguous-target`), `niwa watch discard` (where a name no review or document session has, one more than one has, a name given with `--source`, and no `--yes` or `--json` with no terminal to ask on are each one too), `niwa release add`, `niwa release list`, `niwa release withdraw`, `niwa release log`, `niwa authority change` and `niwa worktree destroy`, and `--json` given to `niwa destroy` with `--workspace` or at the root of a workspace with no instance: a missing, empty or extra argument, an argument that starts with a dash, an unknown flag or a flag whose value is missing or empty. Under `--json` standard output holds a refusal whose reason is `usage`, except for a flag error where `--json` comes after the flag that failed (below), and except for `niwa workspace make` and `niwa workspace retry`, whose standard output stays empty on every usage error |
+| 1 | A refusal; standard output holds a `niwa.refusal/v1` document. `niwa gate record` prints none: its error is a line on standard error. The row of `niwa.refusal/v1` under [Kinds](#kinds) names the other commands that print none |
+| 2 | A usage error on `niwa stop`, `niwa cleanup`, `niwa retire`, `niwa discard` and `niwa hold end` (which have no `--json`), `niwa sessions`, `niwa workspace list`, `niwa workspace check`, `niwa workspace make`, `niwa workspace retry`, `niwa watch decide` (where a verb other than `accept` or `discard`, or a handle niwa doesn't mint, is one too), `niwa watch draft`, `niwa watch review open` and `niwa watch review edit` (where a name no review has, or one more than one review has, is one too, with the reason `unknown-target` or `ambiguous-target`), `niwa watch discard` (where a name no review or document session has, one more than one has, a name given with `--source`, and no `--yes` or `--json` with no terminal to ask on are each one too), `niwa release add`, `niwa release list`, `niwa release withdraw`, `niwa release log`, `niwa authority change`, `niwa gate record` (where a session id that isn't a lowercase UUID is one too) and `niwa worktree destroy`, and `--json` given to `niwa destroy` with `--workspace` or at the root of a workspace with no instance: a missing, empty or extra argument, an argument that starts with a dash, an unknown flag or a flag whose value is missing or empty. Under `--json` standard output holds a refusal whose reason is `usage`, except for a flag error where `--json` comes after the flag that failed (below), and except for `niwa workspace make` and `niwa workspace retry`, whose standard output stays empty on every usage error, as it does for `niwa gate record` |
 | 7 | `niwa workspace make` and `niwa workspace retry` only: the workspace was made, or the retry ran, but at least one repository isn't cloned. The last line is the command's result, which names each repository's outcome |
 | 8 | `niwa watch draft` and `niwa watch review open` only: the review's draft is there but can't be read. The refusal's reason is `draft-unreadable`, and nothing of the draft is printed |
 | 9 | `niwa authority change` only: the change was written and stands, but the session wasn't told of it. The result is printed as for a change that was told, its `notice` reads `pending` with the word that kept it from being told, and standard error says why and what tells the session |
@@ -362,6 +368,9 @@ records the declared plugins) is checked again before anything is stopped or
 woken: when a PATH or plugin directory its launch record names no longer passes dispatch's checks, the refusal line carries
 `environment-unusable` and so does the document.
 
+A worker or a review a program that hosts Claude Code holds gives
+`held-by-program` the same way, before anything is stopped or woken.
+
 ### The models object
 
 A retask wakes a worker on the `--model` Claude Code saved with its job, and a
@@ -430,7 +439,9 @@ instance that is there with its job entry still listed, gives `failed`, or
 take it either, `detail` gives retask's reason, and `reason` stays `failed`.
 A launch record whose launch environment names a PATH or plugin directory
 that no longer passes the checks `niwa dispatch --environment` makes gives
-`environment-unusable`, before anything is restored or launched.
+`environment-unusable`, before anything is restored or launched. A session that
+a program that hosts Claude Code holds gives `held-by-program`, also before
+anything is restored or launched.
 An empty prompt, a prompt too long for one argument, a prompt holding a NUL
 byte and a wrong argument count give `usage`; run outside a workspace, resume
 gives `not-in-workspace`. A resume with a prompt records it in the session's
@@ -2844,7 +2855,7 @@ the state words `niwa retask` already prints in its refusal line, unchanged.
 | `session-running` | cleanup, retire | The session is still running; stop it first with `niwa stop` |
 | `instance-shared` | cleanup | Another session that exists, or might, uses the same instance |
 | `instance-in-use` | cleanup | A live process is still using the instance |
-| `held-by-program` | stop, cleanup, retire, destroy, reset | A program that hosts Claude Code holds a session in the instance, or began to register one a moment ago, or a holder record that may name the instance can't be read. No flag waives it. The program ends its hold when it is done, and if the program is gone, a person ends it with `niwa hold end` |
+| `held-by-program` | retask, resume, stop, cleanup, retire, destroy, reset | A program that hosts Claude Code holds a session in the instance or the session the command names, or began to register one a moment ago, or a holder record that may name the instance can't be read. Retask and resume give it before they stop or start anything. No flag waives it. The program ends its hold when it is done, and if the program is gone, a person ends it with `niwa hold end` |
 | `removal-gate` | cleanup | The workspace's before-removal gate refused, or its setting couldn't be read |
 | `unpushed-work` | cleanup, destroy | The instance holds unpushed work or work the removal rule keeps it for; the refusal's `losses` lists it; for cleanup, its `detail` also names `niwa cleanup --discard-unpushed <target>` as what a session above the worker in its dispatch lineage, or a person from a terminal outside any agent session, runs to let the work go |
 | `session-unrecorded` | cleanup | The workspace sets `confirm_session` and koto has no record of the session on this computer. A person at a terminal removes it anyway with `niwa cleanup --confirm <target>` |

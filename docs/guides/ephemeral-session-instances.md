@@ -1278,10 +1278,14 @@ session's ids the file is under, and keeps the instance for any of these:
 - **Given up on.** niwa stopped the session, and the state file says that it gave
   up on waking it. The reason reads `held by session <id>: niwa stopped it in the
   middle of its work and gave up on waking it`. Nobody will wake this session,
-  so a person decides what happens to its work.
+  so a person decides what happens to its work. Where niwa can't show that the stop
+  was its own, the reason reads `niwa began to act on it, and no turn since shows
+  that it went on`.
 - **Can't tell.** The state file or one of the watcher's markers can't be read,
   two markers name one session, or niwa can't tell whether the session has had a
-  turn since. The reason can also say that niwa began to act on the session. A
+  turn since. The same goes for a stop that nothing confirmed: `niwa tried to stop
+  it in the middle of its work, and whether the stop took effect can't be told`.
+  The reason can also say that niwa began to act on the session. A
   running watcher (`niwa observe ensure` starts a missing one) usually clears
   that on its first pass after the act has ended. The instance may then be kept as
   owed a wake until the session has its next turn or the watcher drops the wake.
@@ -1306,8 +1310,8 @@ since. A session that is owed nothing keeps none. The reason reads `session
 followed by what to do and the file or folder it's about. Once a file or folder
 that couldn't be read can be read again, only the session's own instance is kept.
 Where nothing can be repaired, as with a folder that isn't there, a person can
-remove the instance anyway, as described below. A path too long to show is left
-out, and the reason gives only the name it ends in.
+remove the instance anyway, as described below. In this reason a path too long to show
+is left out, and only the name it ends in is given.
 
 A session that is gone for good keeps nothing, because nothing can wake it. That
 is one with no job entry, no transcript and no running process under any id niwa
@@ -1327,7 +1331,8 @@ holds while niwa's act on the session has no recorded outcome and the turn since
 didn't run to its end, because a second stop may have cut it off. It also holds
 when the state file doesn't say which turn was stopped, or when a session has more
 than one transcript and the one niwa reads doesn't hold that turn: niwa then goes by
-time, and only a turn that ran to its end settles the wake. So for a
+time, and only a turn that ran to its end settles the wake. A scheduled turn that
+ends well after one that was cut off doesn't settle it either. So for a
 session nobody will wake, the way to keep its work is to resume it and have it go
 on. The keep applies to a deleted session too, as long as its transcript is there,
 and to one somebody stopped with `niwa stop`, for as long as the watcher's record
@@ -1367,7 +1372,9 @@ root, so a wake owed for work in it stops `niwa destroy --workspace` too, and
 `niwa destroy` at a root with no instances. No `--force` applies to such a directory:
 read or copy out what it holds, its git clones as above, remove it by hand, and then
 run the same command again. The refusal names every such directory, since a wake owed
-for work in one that is gone keeps the others.
+for work in one that is gone keeps the others. While niwa can't read the workspace's
+session store, it can't tell for any of them. The refusal then names the store: make it
+readable and run the command again. There's no need to remove a directory.
 
 Such a directory may also be an instance that somebody renamed and that lost its
 state. So it stays as well while a wake is owed for work in a folder of the workspace
@@ -1375,8 +1382,8 @@ that is gone. The reason names the session and that folder. This holds for every
 directory niwa doesn't list, since niwa can't tell which one it was, and also when the
 folder is gone because you removed it. The exception is a [half-removed
 instance](half-made-and-half-removed.md) with nothing left but an empty `.niwa/`: it
-has nothing to lose, so running the same removal again finishes it, unless its own
-session is still owed a wake.
+has nothing to lose. `niwa reap` finishes it even while a wake is owed. Running `niwa destroy`
+again finishes it too, unless its own session is still owed a wake.
 
 An instance whose folder somebody renamed by hand is still kept, because its own
 state holds the old path until the next `niwa apply`. After that apply, niwa finds
@@ -1769,6 +1776,17 @@ file for each session. While a program holds a session:
 - `niwa stop`, `niwa cleanup`, `niwa retire`, `niwa destroy`, `niwa reset` and
   `niwa watch discard` refuse the instance, with the reason `held-by-program` where
   they print one. No flag waives it, `--force` included.
+- `niwa resume` and `niwa retask` refuse the session with the same reason, since
+  they would give it a second process. Nothing is stopped or started first, and
+  `--interrupt` doesn't waive it. A wake niwa sends itself, such as the notice of
+  an authority change, isn't sent either. When the instance's folder is gone,
+  `niwa resume` still refuses while a program holds a session in that instance,
+  whichever session it is, and restores nothing. It knows the instance by the
+  dispatch id in the launch record or by its path.
+- When `niwa watch` finds the hold on a review, it doesn't continue the review,
+  and when `niwa watch open` finds it, open keeps the review and says what holds
+  it ([the watch guide](watch-reviews.md#pruning-and-keeping-staged-reviews) says
+  what a pass still does).
 - `niwa destroy --workspace` refuses the whole workspace.
 
 `niwa worktree destroy` still removes the one worktree a person names.
@@ -1801,11 +1819,12 @@ decide about the instance. When the program is gone, a person ends the hold:
 niwa hold end [--workspace <root-or-name>] <session-id>
 ```
 
-The session id is the one niwa names when it keeps the instance. The command shows
-the program, the session and the instance, and asks for a code typed at the
-controlling terminal. No flag skips the code. It removes nothing: a later
-`niwa reap` may, by the ordinary rules. A record that can't be read has nothing to
-write the end into, so ending that hold removes the record.
+The session id is the one niwa names when it keeps the instance. The instance's
+folder doesn't have to be there. The command shows the program, the session and
+the instance, and asks for a code typed at the controlling terminal. No flag
+skips the code. It removes nothing: a later `niwa reap` may, by the ordinary
+rules. A record that can't be read has nothing to write the end into, so ending
+that hold removes the record.
 
 It refuses while a process of the session runs, or one works in the instance,
 and when niwa can't tell. The message has the id of the process it found. Like `niwa discard`,
@@ -4280,6 +4299,10 @@ resume's move to a new id.
   niwa can't place, that no session record gives to another dispatch;
 - the session records can't be read, or two of them name this dispatch and
   nothing says which one is current;
+- a program that hosts Claude Code holds the session, or another session in the
+  instance, or niwa can't tell whether one does (see [An instance a program
+  holds](#an-instance-a-program-holds); under `--json` the reason is
+  `held-by-program`);
 - the instance is there and Claude Code still lists the session's job entry,
   stopped (that worker is `niwa retask`'s);
 - something other than the instance occupies its path: a file, a symlink, or
@@ -5089,8 +5112,12 @@ so a script can act on them.
 | `wake-unconfirmed` | The wake ran but the listing never showed the same session running. | Check `niwa sessions <target> --last-message`. |
 | `woke-with-drift` | The wake continued the same session, but the options Claude Code saved for it afterwards differ from the launch record in the permission mode, settings or plugin directories; retask stopped it again. | Dispatch again. |
 
-One more word can follow the target: `environment-unusable`, the word
-`niwa dispatch --environment` refuses with. Retask gives it, before it stops
+Two more words can follow the target. `held-by-program` says that a program that
+hosts Claude Code holds the session or its instance (see [An instance a program
+holds](#an-instance-a-program-holds)). Retask gives it before it stops or wakes
+anything, and takes the worker again once the hold is over. The other is
+`environment-unusable`, the word `niwa dispatch --environment` refuses with.
+Retask gives it, before it stops
 or wakes anything, when a PATH or plugin directory the launch record's
 launch environment names no longer passes dispatch's checks, and the error
 names the directory. Put the directory back as it was, or dispatch again.

@@ -289,6 +289,63 @@ func TestDestroyWorkspace_TheWayOutOfAnUnlistedDirectory(t *testing.T) {
 	assertDirGone(t, root)
 }
 
+// While the session store can't be read, niwa can't tell what is owed for any
+// directory. The refusal says to repair the store and never to remove a directory.
+func TestDestroyWorkspace_TheWayOutOfAnUnreadableSessionStore(t *testing.T) {
+	for name, run := range map[string]func(t *testing.T, root string) (error, string){
+		"--workspace": func(t *testing.T, root string) (error, string) { return destroyWhole(t, root, false) },
+		"an empty root, --keep-session": func(t *testing.T, root string) (error, string) {
+			prev := destroyKeepSession
+			t.Cleanup(func() { destroyKeepSession = prev })
+			destroyKeepSession = true
+			return destroyInside(t, root, false)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			lateTestHome(t)
+			root := destroyTestSetup(t, nil)
+			installFakeClaudeSessions(t, &fakeClaudeSessions{})
+			chdirTo(t, root)
+			loose := filepath.Join(root, "loose")
+			if err := os.Mkdir(loose, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			store := filepath.Join(root, workspace.StateDir, "sessions")
+			if err := os.RemoveAll(store); err != nil {
+				t.Fatal(err)
+			}
+			breakSessionStore(t, root)
+
+			err, stderr := run(t, root)
+			if err == nil {
+				t.Fatalf("the workspace was destroyed; want it kept\n%s", stderr)
+			}
+			out := stderr + "\n" + err.Error()
+			for _, w := range []string{"nothing was destroyed", "the session store can't be read", "make it readable", sameAgain} {
+				if !strings.Contains(out, w) {
+					t.Errorf("the refusal doesn't say %q:\n%s", w, out)
+				}
+			}
+			for _, not := range []string{unlistedCopy, "by hand", "--force"} {
+				if strings.Contains(out, not) {
+					t.Errorf("the refusal says %q:\n%s", not, out)
+				}
+			}
+			if _, err := os.Stat(loose); err != nil {
+				t.Errorf("the directory is gone: %v", err)
+			}
+
+			if err := os.RemoveAll(store); err != nil {
+				t.Fatal(err)
+			}
+			if err, stderr = run(t, root); err != nil {
+				t.Fatalf("destroy once the store can be read: %v\n%s", err, stderr)
+			}
+			assertDirGone(t, root)
+		})
+	}
+}
+
 // Each directory niwa doesn't list blocks --workspace, and once one of them is
 // gone the wake owed for work in it blocks the others. So the refusal names them
 // all, and removing them is enough. It names no instance among them.

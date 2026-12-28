@@ -448,6 +448,17 @@ func TestOwedWakes_WithoutAMarker(t *testing.T) {
 			d.TurnID = ""
 			c.state(t, c.w.Stopped.ID, observe.UnstickState{DroppedWake: d})
 		}, want: cutOff},
+		// A clean turn of a schedule after it doesn't show that the work went on.
+		"no turn id, the turn since cut off, and a keep-alive's after it": {set: func(t *testing.T, c *cut) {
+			c.transcript(t, c.w.Stopped.ID, c.laterCut(t, 10*time.Hour), c.keepAlive(t))
+			c.state(t, c.w.Stopped.ID, observe.UnstickState{PendingWake: &observe.PendingWake{StoppedAt: c.stopped}})
+		}, want: cutOff},
+		"no turn id, given up on, the turn since cut off, and a keep-alive's after it": {set: func(t *testing.T, c *cut) {
+			c.transcript(t, c.w.Stopped.ID, c.laterCut(t, 10*time.Hour), c.keepAlive(t))
+			d := c.dropped()
+			d.TurnID = ""
+			c.state(t, c.w.Stopped.ID, observe.UnstickState{DroppedWake: d})
+		}, want: cutOff},
 
 		// The session is gone for good.
 		"gone for good": {set: func(t *testing.T, c *cut) {
@@ -751,11 +762,7 @@ func TestOwedWakes_AStateFileMovedWhileItIsPlaced(t *testing.T) {
 // The recorded time of a stop can lie before the turn that was stopped. That
 // turn is no turn since the stop, whatever follows it.
 func TestOwedWakes_InTwoInstancesCutTurnDatedLater(t *testing.T) {
-	keepAlive := func(t *testing.T, c *cut) string {
-		at := c.stopped.Add(11 * time.Hour)
-		return strings.ReplaceAll(c.prompt(t, "prompt-3", at), `"human"`, `"scheduled"`) +
-			c.answer(t, "answer-3", at.Add(time.Minute), map[string]any{"type": "text", "text": "done"})
-	}
+	keepAlive := func(t *testing.T, c *cut) string { return c.keepAlive(t) }
 	unanswered := func(t *testing.T, c *cut) string { return c.prompt(t, "prompt-3", c.stopped.Add(11*time.Hour)) }
 	for name, k := range map[string]struct {
 		after, there func(t *testing.T, c *cut) string
@@ -799,6 +806,11 @@ func TestRun_KeepsAnInstanceOwedAWakeWithoutAMarker(t *testing.T) {
 			c.owe(t, c.w.Stopped.ID)
 		}, owes},
 		{"under a later id, a turn since", func(t *testing.T, c *cut) { c.owe(t, newID, c.laterTurn(t)) }, ""},
+		{"the stop unconfirmed", func(t *testing.T, c *cut) {
+			d := c.dropped()
+			d.UnconfirmedStop = true
+			c.state(t, c.w.Stopped.ID, observe.UnstickState{DroppedWake: d})
+		}, unsure},
 		{"no record says where", func(t *testing.T, c *cut) {
 			c.folders(t)
 			c.stray(t)

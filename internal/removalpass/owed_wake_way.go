@@ -30,15 +30,16 @@ type WakeWay struct {
 // Remove gives the name only when it is the folder's own and no other instance
 // holds it, and else has the command run inside the folder. Somebody who renamed
 // the folder has to undo that first, since resuming looks for the old one. several
-// is whether the text before it names more than one session.
+// is whether the text before it names more than one session. A program can have
+// registered a session it never started, and niwa resume doesn't take that one.
 func WaysOnFromWake(root, dir string, several bool) WakeWay {
 	st, err := workspace.LoadState(dir)
 	if err != nil || workspace.ValidateInstanceDir(dir) != nil {
 		return WakeWay{}
 	}
-	resume, so := "resume the session", " so that its work goes on"
+	resume, so := "resume the session, or have the program that registered it launch it if it never ran", ", so that its work goes on"
 	if several {
-		resume, so = "resume each session named above", " so that their work goes on"
+		resume, so = "resume each session named above, or have the program that registered one launch it if it never ran", ", so that their work goes on"
 	}
 	base := filepath.Base(dir)
 	folder := SanitizeRemovalGateText(base, 80)
