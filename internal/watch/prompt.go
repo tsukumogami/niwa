@@ -67,7 +67,7 @@ const bashOnlyNote = "Read, search, write and edit files with Bash only: this se
 // goTestNote is the sentence both review prompts carry about go test. niwa
 // gives the session a build cache (see BuildCacheDir), so a temporary folder
 // is all the command itself has to set.
-const goTestNote = "Run go test with a temporary folder in this instance: mkdir -p tmp && TMPDIR=\"$PWD/tmp\" go test ./..."
+const goTestNote = "When you run go test, give it a temporary folder in this instance: mkdir -p tmp && TMPDIR=\"$PWD/tmp\" go test ./..."
 
 // refusedToolNote is the sentence both review prompts carry about a refused
 // tool. The session may use only the tools on niwa's list (see SessionTools),
