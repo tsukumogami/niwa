@@ -235,6 +235,15 @@ func TestProgramHold_KeepsAReviewFromThePass(t *testing.T) {
 	if out := prune(); !strings.Contains(out, "niwa watch: kept ") || !strings.Contains(out, rec.SessionID) {
 		t.Errorf("the pass said %q", out)
 	}
+	// A draft that was decided is kept the same way.
+	decided := rec
+	decided.Decided = &watch.DocumentDecision{}
+	var said bytes.Buffer
+	pruneStagedDocument(t.Context(), &said, d.root, rec.Handle, decided, d.jobsDir,
+		removalpass.NewOnReapStep(d.root, &said), removalpass.NewRemovalGate(d.root, removeStepWatchDiscard, &said))
+	if !strings.Contains(said.String(), "niwa watch: kept ") || !strings.Contains(said.String(), rec.SessionID) {
+		t.Errorf("of a decided draft the pass said %q", &said)
+	}
 	if got := d.stagedNumbers(t); !slices.Contains(got, 2) || len(*d.destroyed) != 0 {
 		t.Errorf("staged %v, destroyed %v", got, *d.destroyed)
 	}

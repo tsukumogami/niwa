@@ -35,6 +35,11 @@ type HolderRecord struct {
 	CopyID     string `json:"copy_id"`
 	SessionID  string `json:"session_id"`
 	DispatchID string `json:"dispatch_id"`
+	// MappingDispatchID is another launch of this holder's that the session's
+	// mapping can still name: the one before, while a registration goes on, or
+	// one that failed and couldn't take its mapping back. With it the holder can
+	// register the session again.
+	MappingDispatchID string `json:"mapping_dispatch_id,omitempty"`
 	// Instance is the instance's absolute path, as the program gave it.
 	Instance string `json:"instance"`
 	// PluginDirs are the program's own plugin folders. Those in a launch record

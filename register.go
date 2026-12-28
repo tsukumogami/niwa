@@ -48,7 +48,7 @@ type Registration struct {
 // Call it before the session starts.
 //
 // Calling it again with the same instance, session and holder succeeds and
-// writes no record while the hold is on. A session whose hold was ended, or
+// leaves the hold as it is. A session whose hold was ended, or
 // whose instance is gone, can be registered again by the same holder, in another
 // instance too.
 //
@@ -60,7 +60,8 @@ type Registration struct {
 // Then call RegisterSession again, or end the hold with EndHold. A call that
 // failed or whose process was killed can also leave the record of a registration
 // that didn't finish, which keeps the instance for the wait an instance without
-// a session has and no longer.
+// a session has and no longer. The same holder can register the session again
+// after it, in another instance too.
 //
 // It takes the instance's lock, and the one of the instance the session was
 // registered in before, and waits for neither: ErrLockHeld matches the error,

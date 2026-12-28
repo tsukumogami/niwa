@@ -156,13 +156,22 @@ func TestRegister_Refusals(t *testing.T) {
 				DispatchID: secondDispatch, SessionID: r.SessionID, Agent: "claude", InstanceName: "ws+b", WrittenAt: time.Now(),
 			}))
 		}, clidoc.ReasonSessionInUse},
+		"an instance whose other session's record can't be read": {func(t *testing.T, r *Registering) {
+			must(t, Register(t.Context(), *r))
+			putHolder(t, r.Root, "{", 0o600)
+			r.SessionID = secondSession
+		}, clidoc.ReasonHoldUnreadable},
 		"a record that can't be read": {func(t *testing.T, r *Registering) { putHolder(t, r.Root, "{", 0o600) }, clidoc.ReasonHoldUnreadable},
 	} {
 		t.Run(name, func(t *testing.T) {
 			r := newRegistering(t, newRoot(t), "ws+a", holderDispatch)
 			tc.change(t, &r)
 			had, hadErr := ReadHolder(r.Root, holderSession)
+			mapped, _ := workspace.ReadSessionMapping(r.Root, r.SessionID)
 			wantReason(t, Register(t.Context(), r), tc.reason)
+			if now, _ := workspace.ReadSessionMapping(r.Root, r.SessionID); now.DispatchID != mapped.DispatchID || now.InstancePath != mapped.InstancePath {
+				t.Errorf("the session's record went from %+v to %+v", mapped, now)
+			}
 			has, hasErr := ReadHolder(r.Root, holderSession)
 			if had.Holds() != has.Holds() || had.DispatchID != has.DispatchID || (hadErr == nil) != (hasErr == nil) {
 				t.Errorf("the record went from %+v, %v to %+v, %v", had, hadErr, has, hasErr)
@@ -259,15 +268,16 @@ func TestRegister_ErrorAtEachWrite(t *testing.T) {
 // A call that fails leaves an earlier call's hold, here of an instance that is
 // gone, as it was.
 func TestRegister_ErrorKeepsTheEarlierHold(t *testing.T) {
-	for n := 1; n <= 3; n++ {
-		t.Run(fmt.Sprintf("write %d", n), func(t *testing.T) {
+	for n, did := range map[int]bool{1: false, 2: false, 3: false, -1: true, -2: true} {
+		n = max(n, -n)
+		t.Run(fmt.Sprintf("write %d, made %v", n, did), func(t *testing.T) {
 			root := newRoot(t)
 			first := newRegistering(t, root, "ws+a", holderDispatch)
 			must(t, Register(t.Context(), first))
 			had := readHold(t, first)
 			must(t, os.RemoveAll(first.Instance))
 			second := newRegistering(t, root, "ws+b", secondDispatch)
-			failAt(t, n, false)
+			failAt(t, n, did)
 			if err := Register(t.Context(), second); !errors.Is(err, errDisk) {
 				t.Errorf("the error is %v", err)
 			}
@@ -323,6 +333,153 @@ func TestRegister_AfterADeath(t *testing.T) {
 	must(t, Register(t.Context(), other))
 	if _, err := ReadHolder(r.Root, secondSession); !errors.Is(err, fs.ErrNotExist) {
 		t.Errorf("the other session's unfinished record: %v", err)
+	}
+}
+
+// wantHold fails the test unless r's session is held in r's instance and its
+// mapping says so too.
+func wantHold(t *testing.T, r Registering) {
+	t.Helper()
+	if h := readHold(t, r); !h.Holds() || h.DispatchID != r.DispatchID || h.Instance != r.Instance || h.MappingDispatchID != "" {
+		t.Errorf("the record is %+v", h)
+	}
+	if m, err := workspace.ReadSessionMapping(r.Root, r.SessionID); err != nil || m.DispatchID != r.DispatchID || m.InstancePath != r.Instance {
+		t.Errorf("the session's record is %+v, %v", m, err)
+	}
+}
+
+// die makes a registration stop where it would make write n, counting from 1,
+// as if its process were killed there. The locks go, as they do then.
+func die(t *testing.T, r Registering, n int) {
+	t.Helper()
+	c, p, m := createRecord, replaceRecord, writeMapping
+	defer func() { createRecord, replaceRecord, writeMapping = c, p, m }()
+	count := 0
+	step := func() {
+		if count++; count == n {
+			panic("killed")
+		}
+	}
+	createRecord = func(root string, h HolderRecord) error { step(); return c(root, h) }
+	replaceRecord = func(root string, h HolderRecord) error { step(); return p(root, h) }
+	writeMapping = func(root string, s workspace.SessionMapping, key string, at time.Time) error {
+		step()
+		return m(root, s, key, at)
+	}
+	defer func() {
+		if recover() == nil {
+			t.Errorf("the registration never got to write %d", n)
+		}
+	}()
+	_ = Register(t.Context(), r)
+}
+
+// A registration killed between two writes holds nothing, and the session can
+// be registered again, in the same instance or another. That goes for a first
+// registration and for one after an earlier hold, and when the next one is
+// killed too.
+func TestRegister_AfterADeathBetweenWrites(t *testing.T) {
+	for _, earlier := range []bool{false, true} {
+		for n := 2; n <= 3; n++ {
+			for _, again := range []string{"the same instance", "another", "another, after a second death"} {
+				t.Run(fmt.Sprintf("earlier hold %v, before write %d, then %s", earlier, n, again), func(t *testing.T) {
+					root := newRoot(t)
+					if earlier {
+						first := newRegistering(t, root, "ws+a", holderDispatch)
+						must(t, Register(t.Context(), first))
+						must(t, EndHold(t.Context(), first.ending(t)))
+					}
+					r := newRegistering(t, root, "ws+b", secondDispatch)
+					die(t, r, n)
+					if readHold(t, r).Holds() {
+						t.Error("the killed registration holds")
+					}
+					if again != "the same instance" {
+						if again != "another" {
+							die(t, newRegistering(t, root, "ws+c", "00000000-0000-4000-8000-000000000003"), n)
+						}
+						r = newRegistering(t, root, "ws+d", "00000000-0000-4000-8000-000000000004")
+					}
+					must(t, Register(t.Context(), r))
+					wantHold(t, r)
+				})
+			}
+		}
+	}
+}
+
+// Another instance's registration of the session can finish between this one's
+// look and its first write. When that write fails, the other's hold stays.
+func TestRegister_FailsBesideAnotherInstances(t *testing.T) {
+	root := newRoot(t)
+	r := newRegistering(t, root, "ws+a", holderDispatch)
+	other := newRegistering(t, root, "ws+b", secondDispatch)
+	prev := createRecord
+	t.Cleanup(func() { createRecord = prev })
+	for _, fails := range []error{errDisk, nil} {
+		createRecord = func(root string, h HolderRecord) error {
+			createRecord = prev
+			must(t, Register(t.Context(), other))
+			if fails != nil {
+				return fails
+			}
+			return prev(root, h)
+		}
+		err := Register(t.Context(), r)
+		if fails != nil && !errors.Is(err, fails) {
+			t.Errorf("the error is %v", err)
+		}
+		if fails == nil {
+			wantReason(t, err, clidoc.ReasonHeldByProgram)
+		}
+		wantHold(t, other)
+		must(t, RemoveHolder(root, holderSession))
+		must(t, workspace.DeleteSessionMapping(root, holderSession))
+	}
+}
+
+// A held session without its own record gets it back when it is registered
+// again.
+func TestRegister_AgainWritesAMissingMapping(t *testing.T) {
+	r := newRegistering(t, newRoot(t), "ws+a", holderDispatch)
+	must(t, Register(t.Context(), r))
+	must(t, workspace.DeleteSessionMapping(r.Root, r.SessionID))
+	t.Run("a write that fails", func(t *testing.T) {
+		failAt(t, 1, false)
+		wantReason(t, Register(t.Context(), r), clidoc.ReasonHoldUnsettled)
+	})
+	must(t, Register(t.Context(), r))
+	wantHold(t, r)
+}
+
+// When the session's record can't be put back either, no hold of the failed call
+// is left, an earlier one stays, and the session can be registered elsewhere.
+func TestRegister_MappingThatStays(t *testing.T) {
+	for _, earlier := range []bool{false, true} {
+		t.Run(fmt.Sprintf("earlier hold %v", earlier), func(t *testing.T) {
+			root := newRoot(t)
+			if earlier {
+				first := newRegistering(t, root, "ws+a", holderDispatch)
+				must(t, Register(t.Context(), first))
+				must(t, os.RemoveAll(first.Instance))
+			}
+			r := newRegistering(t, root, "ws+b", secondDispatch)
+			failAt(t, 3, false)
+			back, gone := restoreMapping, deleteMapping
+			restoreMapping = func(string, workspace.SessionMapping) error { return errDisk }
+			deleteMapping = func(string, string) error { return errDisk }
+			err := Register(t.Context(), r)
+			restoreMapping, deleteMapping = back, gone
+			if !errors.Is(err, errDisk) || reasonOf(err) != "" {
+				t.Errorf("the error is %v", err)
+			}
+			if h := readHold(t, r); h.Holds() != earlier || earlier != (h.DispatchID == holderDispatch) {
+				t.Errorf("the record is %+v", h)
+			}
+			next := newRegistering(t, root, "ws+c", "00000000-0000-4000-8000-000000000003")
+			must(t, Register(t.Context(), next))
+			wantHold(t, next)
+		})
 	}
 }
 

@@ -157,3 +157,26 @@ func TestHold_FolderAwayAndBack(t *testing.T) {
 		}
 	}
 }
+
+// A pass that chose a session's old instance settles nothing once the session is
+// registered in another one: its record is the new instance's.
+func TestSettle_LeavesASessionThatMoved(t *testing.T) {
+	f := newHeldFixture(t)
+	other := f.addInstance(t, "ws+b-bbbbbbbb", otherDispatch)
+	f.mapSession(t, f.instance, heldSession, heldDispatch)
+	chosen, err := workspace.ReadSessionMapping(f.root, heldSession)
+	must(t, err)
+
+	f.mapSession(t, other, heldSession, otherDispatch)
+	var out bytes.Buffer
+	NewOnReapStep(f.root, &out).Settle(chosen)
+	if m, err := workspace.ReadSessionMapping(f.root, heldSession); err != nil || m.InstancePath != other {
+		t.Errorf("the session's record is %+v, %v\n%s", m, err, &out)
+	}
+
+	f.mapSession(t, f.instance, heldSession, heldDispatch)
+	NewOnReapStep(f.root, &out).Settle(chosen)
+	if _, err := workspace.ReadSessionMapping(f.root, heldSession); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("one that didn't move stayed: %v\n%s", err, &out)
+	}
+}

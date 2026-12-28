@@ -157,6 +157,9 @@ func endHoldByPerson(ctx context.Context, out, errOut io.Writer, root, sessionID
 		return refuse("%w", err)
 	}
 	if err := launchreg.EndAnyHold(ctx, root, instance, sessionID, claudeDir); err != nil {
+		if h, readErr := launchreg.ReadHolder(root, sessionID); errors.Is(readErr, fs.ErrNotExist) || readErr == nil && h.ReleasedAt != nil {
+			return fmt.Errorf("niwa: ending the hold on session %s: %w; no hold is there now", sessionID, err)
+		}
 		return refuse("%w", err)
 	}
 	fmt.Fprintf(out, "niwa: ended the hold on session %s; niwa now judges its instance by the ordinary rules\n", sessionID)

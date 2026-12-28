@@ -19,10 +19,12 @@ import (
 // The writes of Register. A test replaces one to make it fail, before or after
 // it did its work.
 var (
-	createRecord  = createHolder
-	replaceRecord = replaceHolder
-	removeRecord  = RemoveHolder
-	writeMapping  = WriteSessionMapping
+	createRecord   = createHolder
+	replaceRecord  = replaceHolder
+	removeRecord   = RemoveHolder
+	writeMapping   = WriteSessionMapping
+	restoreMapping = workspace.WriteSessionMapping
+	deleteMapping  = workspace.DeleteSessionMapping
 )
 
 // Registering is a session a program wants to hold in an instance prepared for
@@ -60,8 +62,9 @@ func CheckHolder(program, copyID string) error {
 //
 // A write that fails takes back what this call wrote, and puts back the record
 // and the mapping the session had before. The error of the last write counts
-// only when the finished record isn't there. What can't be made sure is refused
-// with hold-unsettled.
+// only when the finished record isn't there. When it can't be made sure that no
+// hold of this call is left, or that an earlier one is as it was, the refusal is
+// hold-unsettled.
 //
 // The instance's lock is held throughout, and so is that of the instance the
 // session was registered in before. Neither is waited for: a taken one is an
@@ -89,6 +92,12 @@ func Register(ctx context.Context, r Registering) error {
 	defer unlockOld()
 	if before != nil && before.Holds() && before.DispatchID == r.DispatchID &&
 		before.Program == r.Program && before.CopyID == r.CopyID {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if err := r.mapAgain(began); err != nil {
+			return err
+		}
 		RemovePending(r.Instance)
 		return nil
 	}
@@ -191,9 +200,19 @@ func (r Registering) checkFree(before *HolderRecord) (*workspace.SessionMapping,
 			}
 		}
 	}
-	holders, _, err := ListHolders(r.Root)
+	holders, unread, err := ListHolders(r.Root)
 	if err != nil {
 		return nil, unreadable(r.SessionID, err)
+	}
+	// One that no session mapping puts in this instance keeps instances as it
+	// did before, and doesn't stop another session here.
+	for _, u := range unread {
+		if u.SessionID == "" {
+			continue
+		}
+		if m, err := workspace.ReadSessionMapping(r.Root, u.SessionID); err == nil && m.DispatchID == r.DispatchID {
+			return nil, unreadable(u.SessionID, u.Err)
+		}
 	}
 	for _, h := range holders {
 		if h.SessionID != r.SessionID && h.DispatchID == r.DispatchID && h.Holds() {
@@ -205,7 +224,8 @@ func (r Registering) checkFree(before *HolderRecord) (*workspace.SessionMapping,
 		return enginebase.Refuse(clidoc.ReasonSessionInUse, "session id %s is in use: %s", r.SessionID, by)
 	}
 	ours := func(dispatchID string) bool {
-		return dispatchID == r.DispatchID || before != nil && dispatchID == before.DispatchID
+		return dispatchID == r.DispatchID ||
+			before != nil && dispatchID != "" && (dispatchID == before.DispatchID || dispatchID == before.MappingDispatchID)
 	}
 	records, err := workspace.ListLaunchRecords(r.Root)
 	if err != nil {
@@ -250,6 +270,32 @@ func (r Registering) dropUnfinished() {
 	}
 }
 
+// mapAgain writes the session's mapping when a finished hold is without it, as
+// after a call that could take the mapping back and not the hold.
+func (r Registering) mapAgain(now time.Time) error {
+	m, err := workspace.ReadSessionMapping(r.Root, r.SessionID)
+	switch {
+	case err == nil && m.DispatchID == r.DispatchID:
+		return nil
+	case err != nil && !errors.Is(err, fs.ErrNotExist):
+		return fmt.Errorf("the session is held already; reading its record: %w", err)
+	}
+	if err := writeMapping(r.Root, r.mapping(), r.CallerKey, now); err != nil {
+		return enginebase.Refuse(clidoc.ReasonHoldUnsettled, "the session is held already, and its record couldn't be written: %v", err)
+	}
+	return nil
+}
+
+func (r Registering) mapping() workspace.SessionMapping {
+	return workspace.SessionMapping{
+		SessionID:    r.SessionID,
+		InstanceName: filepath.Base(r.Instance),
+		InstancePath: r.Instance,
+		Agent:        r.Agent,
+		DispatchID:   r.DispatchID,
+	}
+}
+
 // write makes the three writes, or undoes those it made. before and mapped are
 // what the session had, nil for nothing.
 func (r Registering) write(began time.Time, before *HolderRecord, mapped *workspace.SessionMapping) error {
@@ -257,7 +303,11 @@ func (r Registering) write(began time.Time, before *HolderRecord, mapped *worksp
 		Program: r.Program, CopyID: r.CopyID, SessionID: r.SessionID, DispatchID: r.DispatchID,
 		Instance: r.Instance, PreparedAt: began,
 	}
-	undo := func(why error) error { return r.undo(why, before, mapped) }
+	if mapped != nil && mapped.DispatchID != r.DispatchID {
+		record.MappingDispatchID = mapped.DispatchID
+	}
+	triedMapping := false
+	undo := func(why error) error { return r.undo(why, record, before, mapped, triedMapping) }
 
 	if before == nil {
 		if err := createRecord(r.Root, record); errors.Is(err, fs.ErrExist) {
@@ -270,19 +320,15 @@ func (r Registering) write(began time.Time, before *HolderRecord, mapped *worksp
 		return undo(fmt.Errorf("writing the holder record: %w", err))
 	}
 
-	if err := writeMapping(r.Root, workspace.SessionMapping{
-		SessionID:    r.SessionID,
-		InstanceName: filepath.Base(r.Instance),
-		InstancePath: r.Instance,
-		Agent:        r.Agent,
-		DispatchID:   r.DispatchID,
-	}, r.CallerKey, began); err != nil {
+	triedMapping = true
+	if err := writeMapping(r.Root, r.mapping(), r.CallerKey, began); err != nil {
 		return undo(fmt.Errorf("writing the session's record: %w", err))
 	}
 
 	now := time.Now().UTC()
-	record.RegisteredAt = &now
-	if err := replaceRecord(r.Root, record); err != nil {
+	finished := record
+	finished.RegisteredAt, finished.MappingDispatchID = &now, ""
+	if err := replaceRecord(r.Root, finished); err != nil {
 		// The error doesn't say whether the record is there, so look.
 		if is, readErr := r.readOld(); readErr == nil && is != nil && is.DispatchID == r.DispatchID && is.Holds() {
 			return nil
@@ -292,24 +338,48 @@ func (r Registering) write(began time.Time, before *HolderRecord, mapped *worksp
 	return nil
 }
 
-// undo takes back what write wrote, last write first, and returns why. An
-// unfinished record of this call may stay, since it keeps the instance for the
-// ordinary wait only. Anything else that isn't as it was is hold-unsettled.
-func (r Registering) undo(why error, before *HolderRecord, mapped *workspace.SessionMapping) error {
+// undo takes back what write wrote, last write first, and returns why. record is
+// this call's unfinished record, and triedMapping says whether it got as far as
+// writing the mapping.
+//
+// A mapping that can't be put back does no lasting harm: the holder record is
+// then left so that it names this launch, unfinished or as MappingDispatchID,
+// and the holder can register the session again. A hold that isn't as it was is
+// hold-unsettled.
+func (r Registering) undo(why error, record HolderRecord, before *HolderRecord, mapped *workspace.SessionMapping, triedMapping bool) error {
 	unsettled := func(what string, err error) error {
 		return enginebase.Refuse(clidoc.ReasonHoldUnsettled, "%v; and %s: %v", why, what, err)
 	}
 	var mapErr error
-	if mapped != nil {
-		mapErr = workspace.WriteSessionMapping(r.Root, *mapped)
-	} else {
-		mapErr = workspace.DeleteSessionMapping(r.Root, r.SessionID)
+	switch {
+	case !triedMapping:
+	case mapped != nil:
+		mapErr = restoreMapping(r.Root, *mapped)
+	default:
+		mapErr = deleteMapping(r.Root, r.SessionID)
 	}
 
 	var recErr error
-	if before != nil {
-		recErr = replaceRecord(r.Root, *before)
-	} else {
+	switch {
+	case before != nil:
+		old := *before
+		if mapErr != nil {
+			old.MappingDispatchID = r.DispatchID
+		}
+		recErr = replaceRecord(r.Root, old)
+	case mapErr != nil:
+		recErr = replaceRecord(r.Root, record)
+	default:
+		// The first write can fail without having made a record. One that is
+		// there may then be of another instance's registration, whose lock this
+		// call doesn't have.
+		is, err := r.readOld()
+		if err != nil {
+			return unsettled("whether the hold is there can't be told", err)
+		}
+		if is == nil || is.DispatchID != r.DispatchID {
+			return why
+		}
 		recErr = removeRecord(r.Root, r.SessionID)
 	}
 	if recErr != nil {

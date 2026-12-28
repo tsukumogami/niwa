@@ -9,6 +9,7 @@ import (
 
 	"github.com/tsukumogami/niwa/internal/claudeconfig"
 	"github.com/tsukumogami/niwa/internal/clidoc"
+	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/launchreg"
 	"github.com/tsukumogami/niwa/internal/workspace"
@@ -85,11 +86,15 @@ func instancePlace(path string) (root, instance string, err error) {
 	}
 	instance = workspace.CanonicalPath(path)
 	root = filepath.Dir(instance)
-	config := filepath.Join(root, workspace.StateDir, workspace.WorkspaceConfigFile)
-	switch _, err := os.Stat(config); {
+	// A read that waits for a refresh, which replaces the whole folder.
+	err = config.ReadConfigDir(filepath.Join(root, workspace.StateDir), func(dir *os.Root) error {
+		_, err := dir.Stat(workspace.WorkspaceConfigFile)
+		return err
+	})
+	switch {
 	case err == nil && workspace.ValidName(filepath.Base(instance)):
 		return root, instance, nil
-	case err == nil, errors.Is(err, fs.ErrNotExist), notFolder(root):
+	case err == nil, errors.Is(err, fs.ErrNotExist), errors.Is(err, config.ErrConfigDirMissing), notFolder(root):
 		return "", "", wrong("%s isn't directly in a niwa workspace's root folder", path)
 	default:
 		return "", "", enginebase.Refuse(clidoc.ReasonHoldUnreadable, "niwa can't read the workspace %s is in: %v", path, err)

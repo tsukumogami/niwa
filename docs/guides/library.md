@@ -630,7 +630,8 @@ an earlier call stays as it was. When niwa can't make sure of that, the reason i
 `hold-unsettled`. A call whose process was killed can leave the start of a
 registration, which keeps the instance for 30 minutes and no longer. When you
 don't know whether a call got through, make it again: registering what is
-registered already succeeds.
+registered already succeeds. After a call that failed or was killed, you can also
+register the session in another instance.
 
 `EndHold` takes plain values, so it works after your program was restarted. It
 removes nothing, and it refuses while a process of the session runs. Ending a hold
@@ -656,7 +657,7 @@ holds that lock from `LockInstance`.
 | `instance-removing` | `RegisterSession` | Prepare another instance: the removal of this one has begun |
 | `session-in-use` | `RegisterSession` | Make a new session id: niwa has a session with this one |
 | `held-by-program` | both | Another program or copy has the session. From `RegisterSession` it can also be that the session is held in another instance, or that the instance holds another session: end that hold first |
-| `hold-unreadable` | both | Have a person look at the file the message names, or end the hold with `niwa hold end` |
+| `hold-unreadable` | both | Have a person look at what the message names, or end the hold with `niwa hold end`. When the message says the workspace's configuration is being replaced, call again |
 | `hold-unsettled` | `RegisterSession` | niwa can't tell whether the hold is on. Call `RegisterSession` again, or `EndHold` |
 | `session-running` | `EndHold` | End the process the message names, then call again |
 | `state-unknown` | `EndHold` | niwa can't tell whether a process of the session runs. Call again later |
