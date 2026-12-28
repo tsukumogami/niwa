@@ -416,6 +416,16 @@ func (a *PassActor) TakeUnit(t PassUnit, steps UnitSteps) unitTake {
 		}
 		return out
 	}
+	if why := HeldByProgram(a.Root, t.InstancePath, a.Now); why.Reason != "" {
+		// Asked before the prelude, which removes, and before the rule, whose
+		// keep still trims build trees. Nothing of a held instance is removed.
+		out.Outcome.Kind, out.Outcome.Reason, out.Outcome.ReasonClass = OutcomeKept, why.Reason, why.Answer
+		out.kept = []KeptUnit{{Name: name, Reason: why.Reason, Class: why.Answer}}
+		if a.verdictOnly {
+			out.judged = &UnitVerdict{Name: name, Reached: true, Verdict: removal.Verdict{Kind: removal.Keep, Checks: []removal.Check{holdCheck(why)}}}
+		}
+		return out
+	}
 	if !a.verdictOnly {
 		// Under the lock and before any judgment: an earlier removal's
 		// staged remains and begun worktree removals are finished, and
@@ -432,6 +442,13 @@ func (a *PassActor) TakeUnit(t PassUnit, steps UnitSteps) unitTake {
 		// A mapping that names the instance, or may, appeared since selection:
 		// the backstop leaves it alone, and the next pass selects or reports it.
 		out.Outcome.Reason, out.Outcome.NoRecord = "a session mapping names it now, or one niwa can't read or place may", true
+		return out
+	}
+	if t.backstop && markedLately(t.InstancePath, a.Now) {
+		// Its create took longer than the wait, and the marker came after the
+		// pass selected it: the last one of a create given a niwa path, or the
+		// first one of a plain dispatch (markedLately).
+		out.Outcome.Reason, out.Outcome.NoRecord = "it was made a moment ago, and its wait isn't over", true
 		return out
 	}
 	// The records under .niwa as they are before any read the judgment
@@ -779,8 +796,9 @@ func (a *PassActor) actReap(t PassUnit, unit removal.Unit, p removal.Policy, dir
 	// lifecycle left out of the hash, since the flip changed it on
 	// purpose), each worktree's configuration, the session store and
 	// listing, and last the instance judged again for a file or a repository
-	// that wasn't there when the rule read it. A read that finds a change
-	// restores the marker and keeps the unit with nothing removed.
+	// that wasn't there when the rule read it, and whether a program that
+	// hosts Claude Code holds it now. A read that finds a change restores the
+	// marker and keeps the unit with nothing removed.
 	lastCheck := a.LastSessionCheck
 	if marked {
 		lastCheck = func(t PassUnit) KeepWhy {
@@ -813,6 +831,10 @@ func (a *PassActor) actReap(t PassUnit, unit removal.Unit, p removal.Policy, dir
 		}
 		v.Released = append(slices.Clip(v.Released), late.Released...)
 		v.LetGo = append(slices.Clip(v.LetGo), late.LetGo...)
+		if why := HeldByProgram(a.Root, t.InstancePath, a.Now); why.Reason != "" {
+			postFlip = why
+			return errors.New(why.Reason)
+		}
 		return nil
 	})
 	if err != nil {
@@ -1430,18 +1452,19 @@ func recoverTombstones(out io.Writer, workspaceRoot string, res *PassResult) {
 // own instance lock, checked again under it, and removed through the same
 // destroy plan every removal ends with. A directory with nothing in it at
 // all is not a leftover and is left alone, and one whose lock is held (a
-// create or a removal running) is skipped until a later pass.
-func finishLeftovers(out io.Writer, workspaceRoot string, res *PassResult) {
+// create or a removal running) is skipped until a later pass. So is one a
+// program that hosts Claude Code holds, for as long as it does.
+func finishLeftovers(out io.Writer, workspaceRoot string, now time.Time, res *PassResult) {
 	dirs, err := workspace.EnumerateLeftovers(workspaceRoot)
 	if err != nil {
 		return
 	}
 	for _, dir := range dirs {
-		finishLeftover(out, workspaceRoot, dir, res)
+		finishLeftover(out, workspaceRoot, dir, now, res)
 	}
 }
 
-func finishLeftover(out io.Writer, workspaceRoot, dir string, res *PassResult) {
+func finishLeftover(out io.Writer, workspaceRoot, dir string, now time.Time, res *PassResult) {
 	name := filepath.Base(dir)
 	release, err := instancelock.Take(dir, "reap")
 	if err != nil {
@@ -1457,6 +1480,18 @@ func finishLeftover(out io.Writer, workspaceRoot, dir string, res *PassResult) {
 		ReportReapKept(out, k)
 	}
 	plan, err := workspace.PrepareDestroy(workspaceRoot, dir)
+	// Asked last before the removal, and before a refusal is printed. A
+	// directory with a dispatch's name and no session mapped to it is left to the
+	// backstop, which prints the line once the directory is old enough. Any other
+	// is reported here, since no later step would.
+	if why := HeldByProgram(workspaceRoot, dir, now); why.Reason != "" {
+		if !IsDispatchInstanceName(name) || BackstopMapped(workspaceRoot, dir) {
+			k := KeptUnit{Name: name, Reason: why.Reason, Class: why.Answer}
+			res.Kept = append(res.Kept, k)
+			ReportReapKept(out, k)
+		}
+		return
+	}
 	if err != nil {
 		keep("the destroy of a half-removed directory was refused: " + err.Error())
 		return
