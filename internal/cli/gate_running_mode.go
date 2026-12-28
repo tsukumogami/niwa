@@ -13,14 +13,13 @@ import (
 // The gate hook sees the permission mode a session is in on every call it is
 // run for, so it keeps the last one, for dispatch to hold the session's
 // workers to (running_mode.go). Recording comes after the verdict is printed
-// and has a limit of its own: it never changes a verdict and never holds a
-// call for longer than that.
+// and never changes it, and it never holds a call past afterVerdictLimit.
 
-// runningModeRecordLimit is how long the hook waits for the record. It has to
-// stay above the time the store waits for its lock (runningModeLockWait, in the
-// workspace package): a call that doesn't get the lock still has to mark the
-// change it missed.
-var runningModeRecordLimit = 250 * time.Millisecond
+// afterVerdictLimit is how long the hook waits for everything it writes after
+// the verdict, all of it together. It has to stay above the time the store
+// waits for its lock (runningModeLockWait, in the workspace package): a call
+// that doesn't get the lock still has to mark the change it missed.
+var afterVerdictLimit = 100 * time.Millisecond
 
 // recordRunningMode writes the record. A variable so a test can fail it or
 // slow it down.
@@ -57,16 +56,32 @@ func keepSeenMode(seen <-chan seenMode) {
 	default:
 		return
 	}
-	done := make(chan struct{})
 	record := recordRunningMode
-	go func() {
-		defer close(done)
-		defer func() { _ = recover() }()
-		_ = record(s.root, s.sessionID, s.mode, s.at)
-	}()
-	select {
-	case <-done:
-	case <-time.After(runningModeRecordLimit):
+	writeAfterVerdict(func() { _ = record(s.root, s.sessionID, s.mode, s.at) })
+}
+
+// writeAfterVerdict starts writes side by side and returns once they are done
+// or afterVerdictLimit has passed, however many there are. Side by side, one
+// that waits for a lock takes no time from another. One that panics counts as
+// done.
+func writeAfterVerdict(writes ...func()) {
+	limit := time.After(afterVerdictLimit)
+	done := make(chan struct{}, len(writes))
+	for _, write := range writes {
+		go func() {
+			defer func() {
+				_ = recover()
+				done <- struct{}{}
+			}()
+			write()
+		}()
+	}
+	for range writes {
+		select {
+		case <-done:
+		case <-limit:
+			return
+		}
 	}
 }
 

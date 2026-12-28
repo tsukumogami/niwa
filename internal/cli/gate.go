@@ -138,7 +138,7 @@ Ask and deny verdicts are appended to ~/.niwa/gate.log.
 In a dispatched instance the hook also keeps the permission mode the session
 is in, for niwa dispatch to hold the session's workers to. It writes only when
 the mode has changed or an earlier change was missed, after the verdict is
-printed, and waits at most 250 ms for it. A failed write changes nothing about
+printed, and waits at most 100 ms for it. A failed write changes nothing about
 the verdict. A call whose payload carries agent_id, which a subagent's does,
 isn't counted.
 

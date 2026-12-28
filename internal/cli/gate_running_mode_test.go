@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/tsukumogami/niwa/internal/authority"
+	"github.com/tsukumogami/niwa/internal/filelock"
 	"github.com/tsukumogami/niwa/internal/gate"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
@@ -52,9 +53,9 @@ func wantSeen(t *testing.T, root, what, mode string) {
 // off in a test that isn't about the limit.
 func slowRecordLimit(t *testing.T) {
 	t.Helper()
-	prev := runningModeRecordLimit
-	runningModeRecordLimit = time.Minute
-	t.Cleanup(func() { runningModeRecordLimit = prev })
+	prev := afterVerdictLimit
+	afterVerdictLimit = time.Minute
+	t.Cleanup(func() { afterVerdictLimit = prev })
 }
 
 func TestGateHookKeepsTheSessionsMode(t *testing.T) {
@@ -143,8 +144,8 @@ func TestGateHookRecordNeverChangesTheVerdict(t *testing.T) {
 	if want.Verdict != gate.VerdictDeny {
 		t.Fatalf("the call is no test of a verdict: %+v", want)
 	}
-	prev, prevLimit := recordRunningMode, runningModeRecordLimit
-	t.Cleanup(func() { recordRunningMode, runningModeRecordLimit = prev, prevLimit })
+	prev, prevLimit := recordRunningMode, afterVerdictLimit
+	t.Cleanup(func() { recordRunningMode, afterVerdictLimit = prev, prevLimit })
 	release := make(chan struct{})
 	defer close(release)
 	for name, record := range map[string]func(string, string, string, time.Time) error{
@@ -158,7 +159,7 @@ func TestGateHookRecordNeverChangesTheVerdict(t *testing.T) {
 				called <- struct{}{}
 				return record(root, id, mode, at)
 			}
-			runningModeRecordLimit = 100 * time.Millisecond
+			afterVerdictLimit = 100 * time.Millisecond
 			start := time.Now()
 			got := hookDoc(t, inst, seenPayload(t, inst, "default", nil))
 			if waited := time.Since(start); waited > 20*time.Second {
@@ -174,7 +175,7 @@ func TestGateHookRecordNeverChangesTheVerdict(t *testing.T) {
 		var out bytes.Buffer
 		var printed string
 		recordRunningMode = func(string, string, string, time.Time) error { printed = out.String(); return nil }
-		runningModeRecordLimit = time.Minute
+		afterVerdictLimit = time.Minute
 		cmd := newGateHookCmd()
 		cmd.SetIn(strings.NewReader(seenPayload(t, inst, "default", nil)))
 		cmd.SetOut(&out)
@@ -186,7 +187,52 @@ func TestGateHookRecordNeverChangesTheVerdict(t *testing.T) {
 			t.Errorf("when the record was tried, the hook had printed %q of %q", printed, out.String())
 		}
 	})
-	if prevLimit > 250*time.Millisecond {
-		t.Errorf("the hook waits %v for the record; its help says at most 250 ms", prevLimit)
+	if prevLimit != 100*time.Millisecond || !strings.Contains(newGateHookCmd().Long, "waits at most 100 ms") {
+		t.Errorf("the hook waits %v after the verdict; it and its help should say 100 ms", prevLimit)
+	}
+}
+
+// What the hook writes after the verdict has one limit in common: two writes
+// that both stall hold the call for one limit, not for two, and a write beside
+// a stalled one is still made.
+func TestGateHookAfterVerdictWritesShareOneLimit(t *testing.T) {
+	prev := afterVerdictLimit
+	afterVerdictLimit = 3 * time.Second
+	t.Cleanup(func() { afterVerdictLimit = prev })
+	release := make(chan struct{})
+	defer close(release)
+	stalled := func() { <-release }
+
+	start := time.Now()
+	writeAfterVerdict(stalled, stalled)
+	if waited := time.Since(start); waited < afterVerdictLimit || waited >= 2*afterVerdictLimit {
+		t.Errorf("two stalled writes held the call for %v, want one limit of %v", waited, afterVerdictLimit)
+	}
+
+	made := make(chan struct{})
+	writeAfterVerdict(stalled, func() { close(made) })
+	select {
+	case <-made:
+	default:
+		t.Error("the write beside a stalled one wasn't made")
+	}
+}
+
+// A call that doesn't get the store's lock marks the change it missed, so the
+// mode on record stays and dispatch says that it may be old.
+func TestGateHookMarksAChangeWhileTheLockIsHeld(t *testing.T) {
+	gateTestEnv(t)
+	slowRecordLimit(t)
+	w, inst := gateWorkspace(t, authority.Autonomous)
+	hookDoc(t, inst, seenPayload(t, inst, "bypassPermissions", nil))
+	release, err := filelock.WaitFileLock(t.Context(), filepath.Join(workspace.RunningModeDir(w.root), ".lock"), "test", time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+	hookDoc(t, inst, seenPayload(t, inst, "default", nil))
+	rec, err := workspace.ReadRunningMode(w.root, showSessionA)
+	if err != nil || rec.Mode != "bypassPermissions" || !rec.Unsettled {
+		t.Errorf("recorded %+v (%v), want bypassPermissions marked as out of date", rec, err)
 	}
 }
