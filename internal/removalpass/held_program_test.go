@@ -22,6 +22,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/launchreg"
 	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/sessionlist"
+	"github.com/tsukumogami/niwa/internal/stagedremove"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -188,6 +189,11 @@ func TestHold_KeepsItsInstance(t *testing.T) {
 			f.mapSession(t, f.instance, heldSession, heldDispatch)
 			_, err := workspace.MarkRemoving(f.instance)
 			must(t, err)
+			// What a pass clears away before it judges.
+			staged := filepath.Join(f.instance, filepath.FromSlash(stagedremove.StagingRel))
+			must(t, os.Mkdir(staged, 0o700))
+			must(t, os.WriteFile(filepath.Join(staged, "notes.txt"), []byte("work\n"), 0o600))
+			must(t, os.WriteFile(filepath.Join(f.instance, workspace.StateDir, workspace.StateTempPrefix+"1"), nil, 0o600))
 		},
 		"a folder with nothing but its .niwa": func(t *testing.T, f *heldFixture) {
 			must(t, os.RemoveAll(filepath.Join(f.instance, ".niwa")))

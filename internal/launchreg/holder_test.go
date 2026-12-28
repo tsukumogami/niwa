@@ -120,7 +120,7 @@ func TestHolderRecord_RefusedBeforeAnyWrite(t *testing.T) {
 		"a session id with a line":    func(h *HolderRecord) { h.SessionID += "\n" },
 		"a dispatch id that climbs":   func(h *HolderRecord) { h.DispatchID = "../../" + holderDispatch },
 		"an instance that's a name":   func(h *HolderRecord) { h.Instance = "ws+a" },
-		"more than a read would take": func(h *HolderRecord) { h.PluginDirs = []string{strings.Repeat("p", maxHolderBytes)} },
+		"more than a read would take": func(h *HolderRecord) { h.Program = strings.Repeat("p", maxHolderBytes) },
 	} {
 		t.Run(name, func(t *testing.T) {
 			root := filepath.Join(t.TempDir(), "ws")
@@ -265,7 +265,7 @@ func TestHolderRecord_AtOnce(t *testing.T) {
 	wg.Go(func() {
 		defer close(done)
 		for i := range 200 {
-			h.PluginDirs = []string{strings.Repeat("p", 1+i*50)}
+			h.Program = strings.Repeat("p", 1+i*50)
 			if err := replaceHolder(root, h); err != nil {
 				t.Error(err)
 			}
