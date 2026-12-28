@@ -541,8 +541,8 @@ var sharedParts = map[string]parts{
 	},
 	"internal/launchreg": {
 		names: `
-			CreateLineageEntry LineageEntry NewCallerKey MarkerClock NewDispatchID RemovePending WriteAuthorityRecord
-			WriteLaunchRecord WritePending WriteSessionMapping`,
+			CreateLineageEntry LineageEntry ListHolders NewCallerKey MarkerClock NewDispatchID ReadHolder RemoveHolder RemovePending
+			WriteAuthorityRecord WriteLaunchRecord WritePending WriteSessionMapping HolderRecord.Holds`,
 		was: map[string]string{
 			"CreateLineageEntry":   "createLineageEntryFunc",
 			"RemovePending":        "removeDispatchMarker",
@@ -585,7 +585,7 @@ var sharedParts = map[string]parts{
 			ConfiguredCommandStarts DecodeClaudeRows DefaultRemovalGateBudget DestroyForceScanDeadline DestroyPasteCommand
 			DestroyScanWalk DestroyWay DirectoryAnswer DisagreementReason DispatchInstanceAge DispatchInstanceNameRe EncodeVerdicts ErrText
 			EvaluateFunc ExtraScanOptions FailedWhy FindWorktreesFunc FirstEphemeral FirstLine GateAnswerOf
-			GlobalConfigPathUnder GuardLiveness HeldWhy InstanceHasLiveJob InstancePasteCommand InstanceSessions
+			GlobalConfigPathUnder GuardLiveness HeldByProgram HeldWhy InstanceHasLiveJob InstancePasteCommand InstanceSessions
 			IsDispatchInstanceName JobDirFor JobPaths JobsRoot JobsRootReason JudgedWorktreePaths JudgeJobDir KeptCheckLine
 			JobDirLeftWait JobDirLeftError.Error JobDirKeptError.Error JobDirKeptError.Unwrap JobDirFinisher.Find
 			JobDirFinisher.CheckProcesses JobDirFinisher.Finish JobDirFinisher.LeftSessions JobDirFinisher.Remove JobDirFinisher.RemoveSession

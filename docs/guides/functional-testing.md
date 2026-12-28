@@ -95,8 +95,15 @@ leading or trailing `:`), a line with no file before it (`12:a.feature`), and
 two lines in a row (`a.feature:12:34`).
 
 A run whose paths and tags select no scenario at all fails with `no scenario
-selected`. godog on its own passes such a run, so a misspelt tag or a line
-that holds no scenario would otherwise look like a green suite.
+selected`, followed by the filters it was given, exactly as given:
+
+```
+no scenario selected: NIWA_TEST_TAGS='@critcal' NIWA_TEST_PATHS='features/install-integration.feature'
+```
+
+A variable that is unset or empty is left out. godog on its own passes a run
+that selects nothing, so a misspelt tag or a line that holds no scenario would
+otherwise look like a green suite.
 
 ### The live Claude scenario is hand-run
 

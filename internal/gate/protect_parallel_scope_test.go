@@ -100,8 +100,8 @@ func TestParallelConfigReason(t *testing.T) {
 	env, inst := protectFixture(t)
 	repo := filepath.Join(inst, "repo")
 	writeFile(t, filepath.Join(env.Home, ".parallel", "config"), "\n")
-	nothing := []string{"GNU parallel's configuration", "later parallel runs", "a person changes it from a terminal", "nothing lifts it for a session"}
-	liftable := []string{"GNU parallel's configuration", "later parallel run", "[authority.roles.<name>] writes"}
+	nothing := []string{"GNU parallel's configuration", "later parallel runs", "ask a person to change it", "nothing lifts that for a session"}
+	liftable := []string{"GNU parallel's configuration", "[authority.roles.<name>] writes"}
 	for _, c := range []struct {
 		cmd      string
 		parallel bool
@@ -133,8 +133,8 @@ func TestParallelConfigReason(t *testing.T) {
 				t.Errorf("%s: reason %q doesn't say %q", c.cmd, v.Reason, want)
 			}
 		}
-		if c.parallel && strings.Contains(v.Reason, "the gate's own files") {
-			t.Errorf("%s: reason %q names the gate's own files", c.cmd, v.Reason)
+		if c.parallel && strings.Contains(v.Reason, "is a file or folder the gate protects") {
+			t.Errorf("%s: reason %q names a protected file in general", c.cmd, v.Reason)
 		}
 	}
 }

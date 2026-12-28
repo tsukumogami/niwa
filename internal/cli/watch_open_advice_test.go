@@ -103,6 +103,55 @@ func TestWatchOpen_RecordedNiwaGoneRetaskRepairs(t *testing.T) {
 	}
 }
 
+// Retask refuses a review with an older list, so open never sends one there:
+// the message goes from the refusal to the discard.
+func TestWatchOpen_OlderListIsNotSentToRetask(t *testing.T) {
+	for name, c := range map[string]struct {
+		put  func(t *testing.T, inst, old string)
+		says string
+		want error
+	}{
+		"recorded niwa gone": {func(t *testing.T, _, old string) {
+			if err := os.Remove(old); err != nil {
+				t.Fatal(err)
+			}
+			watch.SetGuardBinPath("/new/niwa")
+		}, "is gone or can't be run", errRecordedNiwaGone},
+		"other settings": {func(t *testing.T, inst, _ string) {
+			editReviewSettings(t, inst, func(s map[string]any) { s["permissions"].(map[string]any)["defaultMode"] = "default" })
+		}, "aren't the ones this niwa gives a session", errOtherSettings},
+	} {
+		for list, older := range map[string]bool{"older list": true, "this niwa's list": false} {
+			t.Run(name+", "+list, func(t *testing.T) {
+				old := installedNiwa(t)
+				t.Cleanup(watch.SetGuardBinPath(old))
+				f := newFollowupFixture(t, true, nil)
+				rec := f.loadRecord(t)
+				if older {
+					rec = stagedByAnOlderNiwa(t, f)
+				}
+				c.put(t, f.inst, old)
+				attached, err := openReviewForReal(t, f)
+				if !errors.Is(err, c.want) || len(attached) != 0 {
+					t.Fatalf("attached %v, err %v, want %v", attached, err, c.want)
+				}
+				if !older {
+					assertInOrder(t, err, c.says, "First try niwa retask "+rec.Handle, "Only if that doesn't help: Read its draft in")
+					return
+				}
+				assertInOrder(t, err, c.says, ". An older niwa staged this review without CLAUDE_CODE_MESSAGING_TOKEN",
+					"Have a person run niwa watch discard "+rec.Handle, "stages the pull request again at its current commit")
+				if strings.Contains(err.Error(), "retask") {
+					t.Errorf("open names retask, which refuses this review: %v", err)
+				}
+				if _, _, err := f.followup(t, false, false); err == nil || !strings.Contains(err.Error(), "an older niwa staged this review") {
+					t.Errorf("retask: %v, want its refusal of an older list", err)
+				}
+			})
+		}
+	}
+}
+
 // A .claude/settings.local.json added after staging is looked at and taken
 // out, and open then goes on. Discard would keep the review for it.
 func TestWatchOpen_AddedLocalSettings(t *testing.T) {

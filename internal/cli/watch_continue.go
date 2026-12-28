@@ -364,6 +364,9 @@ func (wc *watchContinuation) preStop(_ context.Context, snap workerSnapshot) err
 	if cur.ReadPlaces == nil {
 		return watchDefer(watchDeferReviewSettings, "%s", stagedEarlierText(cur))
 	}
+	if hasOlderList(cur) {
+		return watchDefer(watchDeferReviewSettings, "%s", olderListText(cur))
+	}
 
 	// The two-way liveness cross-check, read fresh under the lock.
 	jobsDir := defaultJobsDir()

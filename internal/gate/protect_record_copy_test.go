@@ -152,6 +152,15 @@ func TestRecordCopyWalkFailsClosed(t *testing.T) {
 	if !ProtectedWrite(linked, env) {
 		t.Error("a multiply-linked file isn't protected past the copies' budget")
 	}
+	// Its refusal says what niwa couldn't tell, not that it is protected.
+	b := bound(authority.Autonomous, authority.PermissionModeNone)
+	v := decideHookLine("echo y > repo/linked.txt", "/bin/bash", inst, env, b)
+	wantVerdict(t, "a file with another name", v, VerdictDeny, "too many launch record copies to tell")
+	if strings.Contains(v.Reason, "the gate protects") {
+		t.Errorf("reason %q says the file is protected", v.Reason)
+	}
+	v = decideHookLine("echo y > .niwa/authority.json", "/bin/bash", inst, env, b)
+	wantVerdict(t, "a protected file", v, VerdictDeny, "is a file or folder the gate protects")
 }
 
 // TestHardLinkFormsAreWrites: every way of asking cp for a hard link, and

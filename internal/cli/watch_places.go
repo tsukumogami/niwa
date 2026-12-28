@@ -125,9 +125,10 @@ var plainEnvName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 
 // namesWithheldFromCommands lists the variables a session's sandbox keeps from
 // its commands besides the model credentials: the credential-shaped names in
-// env, and two a session can be given whatever env holds.
+// env, and three a session can be given whatever env holds.
 func namesWithheldFromCommands(env []string) []string {
-	names := append(withheldEnvNames(env), config.CallerKeyEnv, "CLAUDE_CODE_SESSION_ACCESS_TOKEN")
+	names := append(withheldEnvNames(env), config.CallerKeyEnv,
+		"CLAUDE_CODE_MESSAGING_TOKEN", "CLAUDE_CODE_SESSION_ACCESS_TOKEN")
 	names = slices.DeleteFunc(names, func(n string) bool { return !plainEnvName.MatchString(n) })
 	slices.Sort(names)
 	return slices.Compact(names)
