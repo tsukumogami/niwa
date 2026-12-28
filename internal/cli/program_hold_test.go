@@ -118,8 +118,8 @@ func assertHoldersFolderRefusal(t *testing.T, err error) {
 	if got := removalpass.RefusalAnswerOf(err); got != clidoc.AnswerCouldNotCheck {
 		t.Errorf("the answer is %q, want %q: %v", got, clidoc.AnswerCouldNotCheck, err)
 	}
-	if !strings.Contains(err.Error(), holdersFolder) {
-		t.Errorf("the refusal doesn't name the folder: %v", err)
+	if !strings.Contains(err.Error(), holdersFolder) || strings.Contains(err.Error(), "niwa hold end") {
+		t.Errorf("the refusal has to name the folder and not niwa hold end, which can't use it either: %v", err)
 	}
 }
 
@@ -201,6 +201,30 @@ func TestProgramHold_KeepsTheWorkspace(t *testing.T) {
 	repair()
 	if err := runDestroy(destroyCmd, nil); err != nil || !f.removedFromDisk(t) {
 		t.Errorf("with no hold the workspace is kept: %v", err)
+	}
+}
+
+// niwa destroy at a root with no instance left removes the workspace, and keeps
+// it for a hold as --workspace does.
+func TestProgramHold_KeepsAnEmptyWorkspace(t *testing.T) {
+	root := destroyTestSetup(t, nil)
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	stubNoSchedule(t)
+	installFakeClaudeSessions(t, &fakeClaudeSessions{})
+	chdirTo(t, root)
+	quietDestroyCmd()
+	setDestroyFlags(t, false, false, "")
+	const away = "eeeeeeee-0000-4000-8000-00000000000e"
+	holdSession(t, root, filepath.Join(root, "test-ws-away"), away)
+	assertHoldRefusal(t, runDestroy(destroyCmd, nil), clidoc.AnswerHeld)
+	if h, err := launchreg.ReadHolder(root, away); err != nil || !h.Holds() {
+		t.Fatalf("the hold reads %+v, %v", h, err)
+	}
+	dropHold(t, root, away)
+	err := runDestroy(destroyCmd, nil)
+	if _, gone := os.Lstat(root); err != nil || !errors.Is(gone, os.ErrNotExist) {
+		t.Errorf("with no hold the workspace is kept: %v, %v", err, gone)
 	}
 }
 
@@ -368,7 +392,8 @@ func TestProgramHold_TheSweepPassesALockedInstance(t *testing.T) {
 	holdRealInstanceLock(t, os.Getenv("HOME"), locked, "a test")
 	var said bytes.Buffer
 	n := sweepHookWorktreesIn(f.root, []string{locked, f.root}, jobs, time.Now(), &said)
-	if n != len(sts) || strings.Count(said.String(), "niwa: kept locked: ") != 1 {
+	if n != len(sts) || strings.Count(said.String(), "niwa: kept the worktrees of locked: could not check: ") != 1 ||
+		!strings.Contains(said.String(), "; the next reap tries again\n") {
 		t.Errorf("the sweep removed %d of %d:\n%s", n, len(sts), &said)
 	}
 	left, err := os.ReadDir(filepathJoinSessions(locked))

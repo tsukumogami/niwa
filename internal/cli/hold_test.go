@@ -113,6 +113,25 @@ func TestHoldEnd_UnreadRecord(t *testing.T) {
 	}
 }
 
+// With a folder of holder records it can't use, the command names the folder and
+// asks for no code, since it could end nothing.
+func TestHoldEnd_FolderThatCannotBeUsed(t *testing.T) {
+	f := newHoldFixture(t)
+	repair := spoilHolders(t, f.root)
+	_, _, err := f.end(t, passSessionID)
+	if err == nil || !strings.Contains(err.Error(), holdersFolder) || !strings.Contains(err.Error(), "repair that first") {
+		t.Errorf("it says %v", err)
+	}
+	if f.tty.shown.Len() != 0 {
+		t.Errorf("it asked %q", f.tty.shown.String())
+	}
+	repair()
+	holdSession(t, f.root, f.inst, passSessionID)
+	if _, _, err := f.end(t, passSessionID); err != nil || f.holds(t) {
+		t.Errorf("with the folder repaired: %v", err)
+	}
+}
+
 // A file that names no session is said with its path, whatever the command is
 // given, since no session id reaches it.
 func TestHoldEnd_NamesAStrayFile(t *testing.T) {

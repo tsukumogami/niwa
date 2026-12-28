@@ -24,10 +24,15 @@ import (
 // step of a pass that would remove something of an instance asks HeldByProgram
 // first, under the instance's lock, which registering a session takes too.
 // JudgeByRule asks as well, but not of an instance its caller just made, and
-// takes no lock itself. The commands a person or an agent gives for one instance
-// (destroy, reset, stop, retire, cleanup) and niwa watch ask ProgramHold, and a
-// removal of the whole workspace asks AnyProgramHold. Removing a named worktree
-// asks nothing.
+// takes no lock itself. ProgramHold is asked by the commands a person or an
+// agent gives for one instance (destroy, reset, stop, retire, cleanup), by niwa
+// watch, by the sweep of worktrees whose session ended, and by
+// SettleStoredMapping before a session's record goes. A removal of the whole
+// workspace asks AnyProgramHold. Removing a named worktree asks nothing.
+
+// listHolders is launchreg.ListHolders. A test replaces it to make one read
+// fail.
+var listHolders = launchreg.ListHolders
 
 // HeldByProgram is why a program that hosts Claude Code keeps the instance at
 // instancePath, or an empty reason when none does. A record that can't be read
@@ -42,10 +47,9 @@ import (
 // by the backstop, DispatchBackstopTTL after its pending marker's time, and one
 // with a mapping goes by the reap once its session is gone.
 func HeldByProgram(root, instancePath string, now time.Time) KeepWhy {
-	holders, unread, err := launchreg.ListHolders(root)
+	holders, unread, err := listHolders(root)
 	if err != nil {
-		dir := filepath.Join(workspace.LaunchDir(root), launchreg.HolderDirName)
-		return holdUnread("whether a program that hosts Claude Code holds it can't be told until niwa can read "+dir+" and the folder it is in (keep the holder records when you repair that): ", err)
+		return holdersUnread(root, err)
 	}
 	var untold KeepWhy
 	for _, h := range holders {
@@ -60,7 +64,8 @@ func HeldByProgram(root, instancePath string, now time.Time) KeepWhy {
 			return HeldWhy("a program that hosts Claude Code holds session " + h.SessionID + " in it " + holderNote(root, h))
 		}
 		if err != nil && untold.Reason == "" {
-			untold = holdUnread("whether a program that hosts Claude Code holds it can't be told "+holderNote(root, h)+": ", err)
+			untold = holdUnread("whether a program that hosts Claude Code holds it can't be told "+holderNote(root, h)+
+				"; the program ends its hold when it is done with the session, and if the program is gone, a person ends it with niwa hold end "+h.SessionID+": ", err)
 		}
 	}
 	if untold.Reason != "" {
@@ -72,7 +77,7 @@ func HeldByProgram(root, instancePath string, now time.Time) KeepWhy {
 	mappings, damaged, err := workspace.ReadSessionStore(root)
 	for _, u := range unread {
 		if err != nil || unreadHoldMayBeOn(u, mappings, len(damaged) > 0, instancePath) {
-			return holdUnread("a holder record niwa can't read may name it; repair the file, or end its hold with niwa hold end once no program uses the session: ", u.Err)
+			return recordUnread(root, "a holder record niwa can't read may name it", u)
 		}
 	}
 	return KeepWhy{}
@@ -99,7 +104,8 @@ func ProgramHold(root, instancePath, sessionID string, now time.Time) KeepWhy {
 	case errors.Is(err, fs.ErrNotExist):
 		return KeepWhy{}
 	case err != nil:
-		return holdUnread("whether a program that hosts Claude Code holds session "+sessionID+" can't be told, since its holder record can't be read; repair the file, or end its hold with niwa hold end once no program uses the session: ", err)
+		return recordUnread(root, "whether a program that hosts Claude Code holds session "+sessionID+" can't be told, since its holder record can't be read",
+			launchreg.UnreadHolder{SessionID: sessionID, Err: err})
 	case !keepsInstance(h, now):
 		return KeepWhy{}
 	}
@@ -108,11 +114,12 @@ func ProgramHold(root, instancePath, sessionID string, now time.Time) KeepWhy {
 
 // AnyProgramHold is why a program that hosts Claude Code keeps the workspace at
 // root: any hold in it, any registration whose wait isn't over and any holder
-// record that can't be read.
+// record that can't be read. Holder records that couldn't be listed keep it too,
+// whatever another read would say.
 func AnyProgramHold(root string, now time.Time) KeepWhy {
-	holders, unread, err := launchreg.ListHolders(root)
+	holders, unread, err := listHolders(root)
 	if err != nil {
-		return HeldByProgram(root, root, now)
+		return holdersUnread(root, err)
 	}
 	for _, h := range holders {
 		if keepsInstance(h, now) {
@@ -120,7 +127,7 @@ func AnyProgramHold(root string, now time.Time) KeepWhy {
 		}
 	}
 	if len(unread) > 0 {
-		return holdUnread("a holder record can't be read; repair the file, or end its hold with niwa hold end once no program uses the session: ", unread[0].Err)
+		return recordUnread(root, "a holder record can't be read", unread[0])
 	}
 	return KeepWhy{}
 }
@@ -163,6 +170,27 @@ func registering(h launchreg.HolderRecord, now time.Time) bool {
 		latest = clock
 	}
 	return !h.PreparedAt.After(latest) && now.Sub(h.PreparedAt) < DispatchBackstopTTL
+}
+
+// holdersUnread is the answer when err is of the folder of the holder records,
+// which niwa hold end can't use either.
+func holdersUnread(root string, err error) KeepWhy {
+	dir := filepath.Join(workspace.LaunchDir(root), launchreg.HolderDirName)
+	return holdUnread("whether a program that hosts Claude Code holds it can't be told until niwa can read "+dir+" and the folder it is in (keep the holder records when you repair that): ", err)
+}
+
+// recordUnread is the answer for one record that can't be read, said by what. It
+// names niwa hold end only where that can end the hold: not when the folder is
+// what can't be read, and not for a file no session id leads to.
+func recordUnread(root, what string, u launchreg.UnreadHolder) KeepWhy {
+	var folder *launchreg.FolderError
+	switch {
+	case errors.As(u.Err, &folder):
+		return holdersUnread(root, u.Err)
+	case u.SessionID == "":
+		return holdUnread(what+"; no session id leads to it, so move the file out of its folder or delete it: ", u.Err)
+	}
+	return holdUnread(what+"; repair the file, or end its hold with niwa hold end once no program uses the session: ", u.Err)
 }
 
 func holdUnread(what string, err error) KeepWhy {

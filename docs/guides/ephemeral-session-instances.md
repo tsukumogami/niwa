@@ -1563,10 +1563,16 @@ file for each session. While a program holds a session:
 
 `niwa worktree destroy` still removes the one worktree a person names.
 
-The reap's worktree sweep takes the instance's lock before it removes a first
-worktree there, in every workspace, so that no program can begin to hold the
+The sweep of worktrees whose session ended, which `niwa reap` runs and niwa also
+runs before it launches a session, takes the instance's lock before it removes a
+first worktree there, in every workspace, so that no program can begin to hold the
 instance meanwhile. When another command has the lock, the sweep leaves the
 instance's worktrees for the next reap and says so. It doesn't wait for the lock.
+
+A session that ended can be registered again in another instance. A pass that is
+still settling its old one, running the `[session.on_reap]` command and removing
+the session's record, then leaves the session alone, since its record is the new
+instance's.
 
 A registration the program began and never finished does the same for 30 minutes.
 A record niwa can't read counts as a hold. When niwa can't tell which instance it
@@ -1574,8 +1580,9 @@ is of, it keeps every instance it may be of.
 
 When `.niwa-launch` or its `holders/` folder can't be used, because it is a
 symbolic link for example, every instance counts as held. The passes and the
-worktree sweep keep it all, and the commands above refuse and name the path. Keep
-the records in the folder when you repair it.
+worktree sweep keep it all, and the commands above refuse and name the path.
+`niwa hold end` can't end a hold until the folder is repaired. Keep the records in
+the folder when you repair it.
 
 The program ends its hold when the session is over, and the ordinary rules then
 decide about the instance. When the program is gone, a person ends the hold:

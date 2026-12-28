@@ -85,6 +85,116 @@ func TestProgramHold(t *testing.T) {
 	}
 }
 
+// Holder records that couldn't be listed once keep the instance and the
+// workspace, and the answer names their folder, though every later read works
+// and finds no hold.
+func TestHold_OneFailedListingKeeps(t *testing.T) {
+	f := newHeldFixture(t)
+	prev := listHolders
+	t.Cleanup(func() { listHolders = prev })
+	for of, ask := range map[string]func() KeepWhy{
+		"the workspace": func() KeepWhy { return AnyProgramHold(f.root, time.Now()) },
+		"the instance":  func() KeepWhy { return ProgramHold(f.root, f.instance, heldSession, time.Now()) },
+	} {
+		failed := false
+		listHolders = func(root string) ([]launchreg.HolderRecord, []launchreg.UnreadHolder, error) {
+			if !failed {
+				failed = true
+				return nil, nil, errors.New("too many open files")
+			}
+			return prev(root)
+		}
+		why := ask()
+		if why.Answer != clidoc.AnswerCouldNotCheck || !strings.Contains(why.Reason, holdersOf(f)) {
+			t.Errorf("asked of %s: %+v; want the folder of the holder records named", of, why)
+		}
+		if why := ask(); why.Reason != "" {
+			t.Errorf("asked of %s with a read that works: %+v", of, why)
+		}
+	}
+}
+
+func holdersOf(f *heldFixture) string {
+	return filepath.Join(workspace.LaunchDir(f.root), launchreg.HolderDirName)
+}
+
+// An answer names niwa hold end where a person can end the hold with it, and
+// otherwise the path of what has to be repaired.
+func TestHold_NamesAWayOutThatWorks(t *testing.T) {
+	const command = "niwa hold end"
+	for name, tc := range map[string]struct {
+		set func(t *testing.T, f *heldFixture)
+		// session asks by the session alone, as of an instance that isn't there.
+		session bool
+		ends    bool
+		// path is what the answer names, under the folder of the holder records.
+		path string
+	}{
+		"a record that can't be read": {ends: true, path: heldSession + ".json",
+			set: func(t *testing.T, f *heldFixture) { f.writeText(t, heldSession, "{") }},
+		"the same, by the session": {session: true, ends: true, path: heldSession + ".json",
+			set: func(t *testing.T, f *heldFixture) { f.writeText(t, heldSession, "{") }},
+		"a hold whose folder can't be looked at": {ends: true, path: heldSession + ".json",
+			set: func(t *testing.T, f *heldFixture) {
+				// Without an id of its own the instance goes by its folder.
+				must(t, os.RemoveAll(f.instance))
+				must(t, workspace.MarkProvisioning(f.instance, time.Now(), false))
+				must(t, workspace.RestoreLifecycle(f.instance, workspace.LifecycleReady))
+				h := f.hold()
+				h.Instance = filepath.Join(f.root, "loop")
+				must(t, os.Symlink(h.Instance, h.Instance))
+				f.write(t, h)
+			}},
+		"a file that names no session": {path: "notes.json",
+			set: func(t *testing.T, f *heldFixture) { f.writeText(t, "notes", "x") }},
+		"a folder that is a link": {
+			set: func(t *testing.T, f *heldFixture) { spoil(t, f) }},
+		"the same, by the session's folder": {session: true,
+			set: func(t *testing.T, f *heldFixture) { spoil(t, f) }},
+		"a folder whose files can't be reached": {session: true,
+			set: func(t *testing.T, f *heldFixture) {
+				f.write(t, f.hold())
+				must(t, os.Chmod(holdersOf(f), 0o400))
+				t.Cleanup(func() { must(t, os.Chmod(holdersOf(f), 0o700)) })
+			}},
+	} {
+		if strings.HasSuffix(name, "can't be reached") && os.Geteuid() == 0 {
+			continue // root reaches every file
+		}
+		t.Run(name, func(t *testing.T) {
+			f := newHeldFixture(t)
+			tc.set(t, f)
+			why := ProgramHold(f.root, f.instance, "", time.Now())
+			if tc.session {
+				why = ProgramHold(f.root, "", heldSession, time.Now())
+			}
+			if why.Answer != clidoc.AnswerCouldNotCheck {
+				t.Fatalf("the answer is %+v", why)
+			}
+			if got := strings.Contains(why.Reason, command); got != tc.ends {
+				t.Errorf("it names %s: %v, want %v: %s", command, got, tc.ends, why.Reason)
+			}
+			if path := filepath.Join(holdersOf(f), tc.path); !strings.Contains(why.Reason, path) {
+				t.Errorf("it doesn't name %s: %s", path, why.Reason)
+			}
+			if tc.session || name == "a hold whose folder can't be looked at" {
+				return
+			}
+			if why := AnyProgramHold(f.root, time.Now()); why.Answer != clidoc.AnswerCouldNotCheck || strings.Contains(why.Reason, command) != tc.ends {
+				t.Errorf("asked of the workspace: %+v", why)
+			}
+		})
+	}
+}
+
+// spoil puts a link where the holder records are.
+func spoil(t *testing.T, f *heldFixture) {
+	t.Helper()
+	must(t, workspace.PrepareStoreDirs(f.root, launchreg.HolderDirName))
+	must(t, os.RemoveAll(holdersOf(f)))
+	must(t, os.Symlink(t.TempDir(), holdersOf(f)))
+}
+
 // An instance made anew at the path of a hold nobody ended is kept by it when it
 // has no id of its own, until the hold is ended.
 func TestHeldByProgram_NewInstanceAtTheOldPath(t *testing.T) {

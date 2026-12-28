@@ -626,6 +626,99 @@ func TestRegister_MappingThatStays(t *testing.T) {
 	}
 }
 
+// The session's record can still be of a launch before the one that was killed
+// last. When the next registration fails and can't put that record back, the
+// session can still be registered, whichever launch the record names then.
+func TestRegister_OlderMappingThatStays(t *testing.T) {
+	for _, written := range []bool{false, true} {
+		t.Run(fmt.Sprintf("the new mapping written %v", written), func(t *testing.T) {
+			root := newRoot(t)
+			first := newRegistering(t, root, "ws+a", holderDispatch)
+			must(t, Register(t.Context(), first))
+			must(t, EndHold(t.Context(), first.ending(t)))
+			die(t, newRegistering(t, root, "ws+b", secondDispatch), 2)
+
+			third := newRegistering(t, root, "ws+c", "00000000-0000-4000-8000-000000000003")
+			failAt(t, 2, written)
+			back := restoreMapping
+			restoreMapping = func(string, workspace.SessionMapping) error { return errDisk }
+			err := Register(t.Context(), third)
+			restoreMapping = back
+			if !errors.Is(err, errDisk) || reasonOf(err) != "" {
+				t.Errorf("the error is %v", err)
+			}
+			want := map[bool]string{false: first.DispatchID, true: third.DispatchID}[written]
+			if m, err := workspace.ReadSessionMapping(root, first.SessionID); err != nil || m.DispatchID != want {
+				t.Errorf("the session's record is %+v, %v; want it of %s", m, err, want)
+			}
+			if h := readHold(t, first); h.Holds() || h.DispatchID != secondDispatch || h.MappingDispatchID != want {
+				t.Errorf("the record is %+v; want the killed launch's, with its mapping of %s", h, want)
+			}
+
+			next := newRegistering(t, root, "ws+d", "00000000-0000-4000-8000-000000000004")
+			must(t, Register(t.Context(), next))
+			wantHold(t, next)
+		})
+	}
+}
+
+// An earlier hold that can't be put back is hold-unsettled, and so is a hold
+// this call wrote that can't be taken back.
+func TestRegister_UnsettledHoldSaysWhich(t *testing.T) {
+	restore := func(t *testing.T) {
+		p, w, d, rm := replaceRecord, writeMapping, deleteMapping, removeRecord
+		t.Cleanup(func() { replaceRecord, writeMapping, deleteMapping, removeRecord = p, w, d, rm })
+	}
+	t.Run("the earlier one", func(t *testing.T) {
+		root := newRoot(t)
+		first := newRegistering(t, root, "ws+a", holderDispatch)
+		must(t, Register(t.Context(), first))
+		must(t, os.RemoveAll(first.Instance))
+		second := newRegistering(t, root, "ws+b", secondDispatch)
+		restore(t)
+		writeMapping = func(string, workspace.SessionMapping, string, time.Time) error { return errDisk }
+		write, writes := replaceRecord, 0
+		replaceRecord = func(root string, h HolderRecord) error {
+			if writes++; writes > 1 {
+				return errDisk
+			}
+			return write(root, h)
+		}
+		err := Register(t.Context(), second)
+		wantReason(t, err, clidoc.ReasonHoldUnsettled)
+		if err == nil || !strings.Contains(err.Error(), "the hold it had in "+first.Instance+" couldn't be put back") {
+			t.Errorf("it says %v", err)
+		}
+	})
+	t.Run("the one it wrote", func(t *testing.T) {
+		r := newRegistering(t, newRoot(t), "ws+a", holderDispatch)
+		restore(t)
+		path, err := holderPath(r.Root, r.SessionID)
+		must(t, err)
+		// The finished record is there and can't be read until the mapping is
+		// taken back.
+		write, drop := replaceRecord, deleteMapping
+		replaceRecord = func(root string, h HolderRecord) error {
+			must(t, write(root, h))
+			must(t, os.Chmod(path, 0o640))
+			return errDisk
+		}
+		deleteMapping = func(root, sessionID string) error {
+			must(t, os.Chmod(path, 0o600))
+			return drop(root, sessionID)
+		}
+		removeRecord = func(string, string) error { return errDisk }
+		err = Register(t.Context(), r)
+		wantReason(t, err, clidoc.ReasonHoldUnsettled)
+		if err == nil || !strings.Contains(err.Error(), "the hold it wrote couldn't be taken back") {
+			t.Errorf("it says %v", err)
+		}
+		if !readHold(t, r).Holds() {
+			t.Error("no hold is there")
+		}
+	})
+}
+
 func TestRegister_EndedContextWritesNothing(t *testing.T) {
 	r := newRegistering(t, newRoot(t), "ws+a", holderDispatch)
 	ctx, cancel := context.WithCancel(t.Context())

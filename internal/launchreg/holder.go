@@ -92,6 +92,14 @@ type UnreadHolder struct {
 	Err       error
 }
 
+// FolderError is ReadHolder's error when the folder of the holder records, or
+// the one it is in, is what can't be used. No record can be read, written or
+// removed then.
+type FolderError struct{ Err error }
+
+func (e *FolderError) Error() string { return e.Err.Error() }
+func (e *FolderError) Unwrap() error { return e.Err }
+
 var errNotSessionID = errors.New("not a session id")
 
 // holderPath is the path of a session's holder record. The id is checked before
@@ -106,18 +114,22 @@ func holderPath(root, sessionID string) (string, error) {
 // ReadHolder reads the holder record of a session. One that isn't there is an
 // error that wraps fs.ErrNotExist, and every other error is of a record that
 // counts as a hold: a link, a file or folder of another kind or owner, another
-// version, or text that isn't a record. Fields this niwa doesn't know are
-// ignored.
+// version, or text that isn't a record. A *FolderError says that it isn't the
+// record that is at fault. Fields this niwa doesn't know are ignored.
 func ReadHolder(root, sessionID string) (HolderRecord, error) {
 	path, err := holderPath(root, sessionID)
 	if err != nil {
 		return HolderRecord{}, err
 	}
 	if err := workspace.CheckStoreDirs(root, HolderDirName); err != nil {
-		return HolderRecord{}, err
+		return HolderRecord{}, &FolderError{err}
 	}
 	data, err := workspace.ReadStoreFile(path, maxHolderBytes)
 	if err != nil {
+		// A file that can't even be looked at is in a folder niwa may not use.
+		if _, look := os.Lstat(path); look != nil && !errors.Is(look, fs.ErrNotExist) {
+			return HolderRecord{}, &FolderError{err}
+		}
 		return HolderRecord{}, err
 	}
 	var h HolderRecord

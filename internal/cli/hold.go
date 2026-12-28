@@ -116,7 +116,12 @@ func endHoldByPerson(ctx context.Context, out, errOut io.Writer, root, sessionID
 
 	h, err := launchreg.ReadHolder(root, sessionID)
 	var show, instance string
+	var folder *launchreg.FolderError
 	switch {
+	case errors.As(err, &folder):
+		// Nothing can be written or removed there, so nothing is asked.
+		return refuse("niwa can't use %s or the folder it is in; repair that first, and keep the holder records in it: %s",
+			filepath.Join(workspace.LaunchDir(root), launchreg.HolderDirName), removal.ScrubEvidence(err.Error(), 600))
 	case errors.Is(err, fs.ErrNotExist):
 		return fmt.Errorf("niwa: cannot end the hold on session %s: no program holds it in this workspace", sessionID)
 	case err != nil:

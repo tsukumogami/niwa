@@ -361,9 +361,10 @@ func (r Registering) write(began time.Time, before *HolderRecord, mapped *worksp
 // writing the mapping.
 //
 // A mapping that can't be put back does no lasting harm: the holder record is
-// then left so that it names this launch, unfinished or as MappingDispatchID,
-// and the holder can register the session again. A hold that isn't as it was is
-// hold-unsettled.
+// then left so that it names the launch the mapping is of, and the holder can
+// register the session again. That is this launch only when its mapping was
+// written. Otherwise the mapping is still the one the earlier record goes with.
+// A hold that isn't as it was is hold-unsettled.
 func (r Registering) undo(why error, record HolderRecord, before *HolderRecord, mapped *workspace.SessionMapping, triedMapping bool) error {
 	unsettled := func(what string, err error) error {
 		return enginebase.Refuse(clidoc.ReasonHoldUnsettled, "%v; and %s: %v", why, what, err)
@@ -382,7 +383,9 @@ func (r Registering) undo(why error, record HolderRecord, before *HolderRecord, 
 	case before != nil:
 		old := *before
 		if mapErr != nil {
-			old.MappingDispatchID = r.DispatchID
+			if m, err := workspace.ReadSessionMapping(r.Root, r.SessionID); err != nil || m.DispatchID == r.DispatchID {
+				old.MappingDispatchID = r.DispatchID
+			}
 		}
 		recErr = replaceRecord(r.Root, old)
 	case mapErr != nil:

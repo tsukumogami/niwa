@@ -151,7 +151,8 @@ func sweepHookWorktreesIn(workspaceRoot string, instances []string, jobsDir stri
 			if !locked {
 				release, err := instancelock.Take(instance, "worktree sweep")
 				if err != nil {
-					removalpass.ReportInstanceLockKept(stderr, instance, err)
+					fmt.Fprintf(stderr, "niwa: kept the worktrees of %s: %s: %s; the next reap tries again\n",
+						removal.ScrubEvidence(filepath.Base(instance), 80), removalpass.KeptWord(clidoc.AnswerCouldNotCheck), removal.ScrubEvidence(instancelock.Reason(err), 200))
 					break
 				}
 				letGo, locked = release, true

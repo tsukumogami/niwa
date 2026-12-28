@@ -38,8 +38,6 @@ type Registration struct {
 	SessionID string
 	// InstancePath is the instance's folder. EndHold takes it.
 	InstancePath string
-	// Warnings are what the caller should show a person.
-	Warnings []string
 }
 
 // RegisterSession ties a session to the instance made for it and holds the
