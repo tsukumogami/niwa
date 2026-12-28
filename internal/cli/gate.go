@@ -616,7 +616,7 @@ func gateRank(v string) int {
 // policies from one config load, the dispatch marker and the binding, read
 // at most once.
 type gateContext struct {
-	// started is when the call's work began, for lineDirLimit.
+	// started is when the call's work began, for lineDirLimit and takeLimit.
 	started time.Time
 	// called is when the call itself began, before the hook had read its
 	// payload, for the workflow lookup's deadline.

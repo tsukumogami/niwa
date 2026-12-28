@@ -246,7 +246,7 @@ var rewriteHints = map[string]string{
 	shellops.ReasonParallelWord:      "write out the words of parallel's command: one the gate can't read may hold a {= =} string, which parallel runs as code",
 	ReasonRef:                        "push a full refs/heads/ or refs/tags/ refspec",
 	ReasonForgeTool:                  "use a tool the gate lists",
-	ReasonRunLookup:                  "gh is missing or not logged in, or GitHub couldn't be reached or gave an error, or this folder has no GitHub repository; check gh, name the repository with -R if none is, then run the command again",
+	ReasonRunLookup:                  "gh is missing or not logged in, or GitHub couldn't be reached or gave an error, or this folder has no GitHub repository; check gh, name the repository, with -R or in a REST path, if none is, then run the command again",
 	ReasonRunNotFound:                "GitHub has no such workflow, or gh's login can't see the repository; check the file's name and the repository, since the same command stays refused",
 	ReasonRunTimeLimit:               hintTimeLimit,
 	ReasonRunAnswer:                  "GitHub's answers don't settle one workflow and its name, or the gate can't read the file; check that it's laid out in plain block style with each top-level key on a line of its own, and that it gives its name on one line, simple text in quotes",
@@ -376,17 +376,19 @@ func commandReason(m CommandMatch) string {
 func unresolvedReason(op shellops.Operation, hint bool) string {
 	why := op.Reason
 	h, known := rewriteHints[why]
+	t := op.LookedUp
+	rerun := t != nil && t.ID != ""
 	switch {
 	case why == shellops.ReasonUnlistedWorkflow:
 		h = unlistedHint(op.Argv)
-	case why == ReasonRunAnswer && unlistedHint(op.Argv) == hintRerunForm:
+	case why == ReasonRunAnswer && rerun:
 		h = hintRerunAnswer
-	case why == ReasonRunTimeLimit && unlistedHint(op.Argv) == hintRerunForm && namesJob(op.Argv):
+	case why == ReasonRunTimeLimit && rerun && t.Job:
 		h = hintTimeLimit + hintJobByRun
-	case why == ReasonRunNotFound && op.NoFile != nil:
-		h = noFileHint(*op.NoFile)
-	case why == ReasonRunNotFound && unlistedHint(op.Argv) == hintRerunForm:
+	case why == ReasonRunNotFound && rerun:
 		h = hintRerunNotFound
+	case why == ReasonRunNotFound && t != nil && op.NoFile:
+		h = noFileHint(*t)
 	}
 	r := "unresolved (" + vocab(why, known) + "); could be " + couldBeText(op.CouldBe)
 	if hint {

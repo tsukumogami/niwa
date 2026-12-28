@@ -283,10 +283,11 @@ type Operation struct {
 	// operation stays unresolved here, and a caller that can look the run
 	// up (the gate's route) decides it from the run's workflow.
 	Run *RunTarget
-	// NoFile, set by the gate and for wording only, is the dispatch whose
-	// workflow file GitHub doesn't have on the branch or tag it names. Its
-	// names are ones the classifier has checked, character by character.
-	NoFile *RunTarget
+	// LookedUp, set by the gate and for wording only, is what Run was when
+	// the lookup didn't settle it. NoFile says that GitHub doesn't have the
+	// dispatch's workflow file on the branch or tag it names.
+	LookedUp *RunTarget
+	NoFile   bool
 }
 
 // RunTarget is a workflow run, or a job of one, that a re-run names, or the

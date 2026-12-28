@@ -27,7 +27,8 @@ import (
 //
 // The hint of gate.ReasonRunTimeLimit and docs/guides/gate-policy.md give the
 // budget as a number, and the guide the reserve and the number of calls:
-// change them with it.
+// change them with it. No command needs more than four calls today, so
+// gateRunLookupMax only guards against a read added later.
 var (
 	gateRunLookupBudget  = time.Second
 	gateRunLookupReserve = 200 * time.Millisecond

@@ -116,6 +116,22 @@ func TestResolveRunsNamesAndReasons(t *testing.T) {
 	}
 }
 
+// refusedLookup is the reason cmd gets when its lookup failed with info.
+func refusedLookup(t *testing.T, cmd string, info RunInfo) string {
+	t.Helper()
+	in, looked := classify(cmd, Floor()), 0
+	in.Operations = ResolveRuns(in.Operations, func(shellops.RunTarget) (RunInfo, bool) {
+		looked++
+		return info, false
+	}, Floor().ShellopsOptions().IsReleaseWorkflow)
+	if looked != 1 {
+		t.Fatalf("%s: looked up %d times, want 1", cmd, looked)
+	}
+	v := Decide(in, Floor(), binder(notDispatched(true)), "bypassPermissions")
+	wantVerdict(t, cmd, v, VerdictDeny, "unresolved ("+info.Reason+"); could be release-workflow; ")
+	return v.Reason
+}
+
 // A lookup whose answers don't settle the workflow gets the hint for its own
 // form: only a dispatch is told about a file.
 func TestRunAnswerHintFitsTheCommand(t *testing.T) {
@@ -128,12 +144,7 @@ func TestRunAnswerHintFitsTheCommand(t *testing.T) {
 		"gh workflow run x.yml -R o/r --ref rerun":                               false,
 		"gh api -X POST repos/o/r/actions/workflows/x.yml/dispatches -f ref=dev": false,
 	} {
-		op := shellops.Operation{Kind: shellops.Unresolved, CouldBe: []shellops.Kind{shellops.ReleaseWorkflow},
-			Reason: ReasonRunAnswer, Argv: strings.Fields(cmd)}
-		got := unresolvedReason(op, true)
-		if !strings.HasPrefix(got, "unresolved (run-answer); could be release-workflow; ") {
-			t.Errorf("%s: reason %q", cmd, got)
-		}
+		got := refusedLookup(t, cmd, RunInfo{Reason: ReasonRunAnswer})
 		if strings.Contains(got, file) == rerun || strings.Contains(got, "a session holding cut-release can run it") != rerun {
 			t.Errorf("%s: reason %q has the other form's hint", cmd, got)
 		}
@@ -177,12 +188,17 @@ func TestUnlistedHintFitsTheCommand(t *testing.T) {
 // The reason of a re-run or a dispatch the gate refuses is under MaxReason
 // whatever the cause, so no hint is cut.
 func TestRunReasonsAreWhole(t *testing.T) {
-	for _, cmd := range []string{"gh run rerun 1", "gh workflow run x.yml", "gh api repos/o/r/dispatches"} {
+	for cmd, target := range map[string]*shellops.RunTarget{
+		"gh run rerun 1":              {ID: "1"},
+		"gh run rerun --job 7":        {ID: "7", Job: true},
+		"gh workflow run x.yml":       {Workflow: "x.yml"},
+		"gh api repos/o/r/dispatches": nil,
+	} {
 		for _, why := range []string{
 			shellops.ReasonUnlistedWorkflow, ReasonRunLookup, ReasonRunNotFound, ReasonRunTimeLimit, ReasonRunAnswer, ReasonRunLimit,
 		} {
 			op := shellops.Operation{Kind: shellops.Unresolved, CouldBe: []shellops.Kind{shellops.ReleaseWorkflow},
-				Reason: why, Argv: strings.Fields(cmd)}
+				Reason: why, Argv: strings.Fields(cmd), LookedUp: target}
 			if r := unresolvedReason(op, true); len(r) >= MaxReason || strings.Count(r, "; ") < 2 {
 				t.Errorf("%s, %s: a reason of %d bytes, want a hint and under %d: %s", cmd, why, len(r), MaxReason, r)
 			}
@@ -194,23 +210,20 @@ func TestRunReasonsAreWhole(t *testing.T) {
 		cmd, why, want string
 		has            bool
 	}{
-		{"gh run rerun 1", ReasonRunAnswer, "or the run has no jobs", true},
-		{"gh run rerun 1", ReasonRunAnswer, "a new push or dispatch can start a fresh run", true},
-		{"gh run rerun --job 7", ReasonRunTimeLimit, byRun, true},
-		{"gh run rerun --job=7", ReasonRunTimeLimit, byRun, true},
-		{"gh run rerun -j 7", ReasonRunTimeLimit, byRun, true},
+		{"gh run rerun 1 -R o/r", ReasonRunAnswer, "or the run has no jobs", true},
+		{"gh run rerun 1 -R o/r", ReasonRunAnswer, "a new push or dispatch can start a fresh run", true},
+		{"gh run rerun --job 7 -R o/r", ReasonRunTimeLimit, byRun, true},
+		{"gh run rerun -dj7 -R o/r", ReasonRunTimeLimit, byRun, true},
 		{"gh api -X POST repos/o/r/actions/jobs/7/rerun", ReasonRunTimeLimit, byRun, true},
-		{"gh run rerun 1", ReasonRunTimeLimit, byRun, false},
-		{"gh workflow run x.yml", ReasonRunTimeLimit, byRun, false},
+		{"gh run rerun 1 -R o/r", ReasonRunTimeLimit, byRun, false},
+		{"gh workflow run x.yml -R o/r", ReasonRunTimeLimit, byRun, false},
 	} {
-		op := shellops.Operation{Kind: shellops.Unresolved, CouldBe: []shellops.Kind{shellops.ReleaseWorkflow},
-			Reason: tc.why, Argv: strings.Fields(tc.cmd)}
-		if r := unresolvedReason(op, true); strings.Contains(r, tc.want) != tc.has || len(r) >= MaxReason {
+		if r := refusedLookup(t, tc.cmd, RunInfo{Reason: tc.why}); strings.Contains(r, tc.want) != tc.has || len(r) >= MaxReason {
 			t.Errorf("%s, %s: reason %q, want %q in it: %v", tc.cmd, tc.why, r, tc.want, tc.has)
 		}
 	}
 	op := shellops.Operation{Kind: shellops.Unresolved, CouldBe: []shellops.Kind{shellops.ReleaseWorkflow}, Reason: ReasonRunNotFound,
-		NoFile: &shellops.RunTarget{Workflow: strings.Repeat("w", 200) + ".yml", Ref: "start/" + strings.Repeat("r", 200) + "/end"}}
+		NoFile: true, LookedUp: &shellops.RunTarget{Workflow: strings.Repeat("w", 200) + ".yml", Ref: "start/" + strings.Repeat("r", 200) + "/end"}}
 	if r := unresolvedReason(op, true); len(r) >= MaxReason || !strings.Contains(r, `.yml" on a branch`) || !strings.Contains(r, `"start/`) || !strings.Contains(r, `/end"; `) {
 		t.Errorf("long names: a reason of %d bytes, want both ends of each name and under %d: %s", len(r), MaxReason, r)
 	}

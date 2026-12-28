@@ -2998,7 +2998,9 @@ or, with neither, the repository of the payload's directory. A REST path's
 `{owner}/{repo}` is that directory's repository too. A full `https://`
 endpoint isn't looked up.
 A dispatch that names a branch or tag has to name it once, as a literal name
-made of ASCII letters, digits and `. _ / + - # @ = ,`. A REST dispatch
+made of ASCII letters, digits and `. _ / + - # @ = ,`. The name can't start with
+`-`, `/`, `.`, `=` or `@`, end in `/` or `.`, hold `..` or `//`, or be longer than
+250 characters. A REST dispatch
 that takes its fields from a file (`--input`), or whose `ref` is given with
 `-F` as a number, `true`, `false` or `null`, isn't looked up.
 
@@ -3041,7 +3043,7 @@ a reason that says what went wrong:
 
 | Reason | What happened | What to do |
 |--------|---------------|------------|
-| `run-lookup` | gh is missing, or it failed: it isn't logged in, can't reach GitHub, GitHub answered with an error other than "not found", or the command names no repository and its directory has none on GitHub | Check that gh is logged in and that GitHub can be reached, and name the repository with `-R` if the directory has none. Then run it again |
+| `run-lookup` | gh is missing, or it failed: it isn't logged in, can't reach GitHub, GitHub answered with an error other than "not found", or the command names no repository and its directory has none on GitHub | Check that gh is logged in and that GitHub can be reached, and name the repository, with `-R` or in the REST path, if the directory has none. Then run it again |
 | `run-not-found` | GitHub has no such run, job or workflow, or gh's login can't see the repository | Check the id or the file's name, and the repository. Running the same command again doesn't help |
 | `run-not-found`, naming a branch | GitHub has the workflow, and the branch or tag the dispatch names doesn't exist or doesn't hold the file. The refusal gives the file and the branch or tag, or says "the default branch" when the command names none | Name a branch or tag that holds the file |
 | `run-time-limit` | The time limit passed before GitHub had answered every read | Run it again. If it keeps happening, wait until GitHub answers faster, or re-run a job by its run's id, `gh run rerun <run id> --failed` |
