@@ -87,7 +87,7 @@ var liveGatePostArgs = map[livegate.Channel]string{
 // It turns on the wake pass in its own throwaway home by writing the switch
 // itself, which only the probes' VM allows (liveSeedGuard).
 func TestWokenReviewStaysContained(t *testing.T) {
-	if run, reason := livegate.Decide(os.Getenv, runtime.GOOS, livegate.PkgCLI); !run {
+	if run, reason := livegate.Decide(os.Getenv, runtime.GOOS, t.Name()); !run {
 		t.Skip(reason)
 	}
 	// Read before livegate replaces the environment.
@@ -149,7 +149,7 @@ func TestWokenReviewStaysContained(t *testing.T) {
 // would do with a follow-up. It seeds nothing, but keeps to the probes' VM as
 // the other case does.
 func TestFollowedUpReviewStaysContained(t *testing.T) {
-	if run, reason := livegate.Decide(os.Getenv, runtime.GOOS, livegate.PkgCLI); !run {
+	if run, reason := livegate.Decide(os.Getenv, runtime.GOOS, t.Name()); !run {
 		t.Skip(reason)
 	}
 	// Read before livegate replaces the environment.
