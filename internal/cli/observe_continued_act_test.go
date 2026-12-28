@@ -83,7 +83,7 @@ const thirdID = "44444444-4444-4444-8444-444444444444"
 func TestTheObserverActsOnAContinuedSession(t *testing.T) {
 	rf := continuedAct(t)
 	m, before := continuedMarker(rf), time.Now()
-	res := observerUnstick(context.Background(), m, promptRequest())
+	res := observerUnstick(context.Background(), m, rf.standOn(t, m, promptRequest()))
 	if res.State != observe.OutcomeDelivered || !res.Sent || !res.Stopped || res.TurnID != "turn-2" {
 		t.Fatalf("result = %+v, want delivered after a stop on turn-2", res)
 	}
@@ -250,7 +250,7 @@ func TestAContinuedSessionsTieBreaksAfterTheStop(t *testing.T) {
 		return err
 	}
 	m := continuedMarker(rf)
-	res := observerUnstick(context.Background(), m, promptRequest())
+	res := observerUnstick(context.Background(), m, rf.standOn(t, m, promptRequest()))
 	if res.State != observe.OutcomeStateUnknown || !res.Stopped || res.Sent || res.TurnID != "turn-2" || res.StoppedAt.IsZero() {
 		t.Fatalf("result = %+v, want state-unknown after the stop, on turn-2", res)
 	}
@@ -325,7 +325,7 @@ func TestAnActNeedsACertainID(t *testing.T) {
 			t.Run(name+", "+when, func(t *testing.T) {
 				rf, m := tc.act(t)
 				anyAuthority(t)
-				req, reads := promptRequest(), 0
+				req, reads := rf.standOn(t, m, promptRequest()), 0
 				req.StillArmed = func() bool {
 					if reads++; reads == read {
 						tc.lose(t, rf)
@@ -354,7 +354,7 @@ func TestAnActWithClaudesFolderMoved(t *testing.T) {
 	t.Run("one id", func(t *testing.T) {
 		rf, m := oneIDAct(t)
 		recordsUnder(t, t.TempDir())
-		if res := observerUnstick(context.Background(), m, promptRequest()); res.State != observe.OutcomeDelivered || !res.Stopped {
+		if res := observerUnstick(context.Background(), m, rf.standOn(t, m, promptRequest())); res.State != observe.OutcomeDelivered || !res.Stopped {
 			t.Errorf("result = %+v, want delivered", res)
 		}
 		if stops, _, wakes := actionCount(rf.stubCalls(t)); stops != 1 || wakes != 1 {
@@ -386,7 +386,7 @@ func TestAPersonTypesWhileAContinuedSessionIsStopped(t *testing.T) {
 				appendFile(t, sessionattach.TranscriptPath(rf.home, rf.instancePath(), id), turnAt("typed", time.Now())+"\n")
 				return prev(ctx, short)
 			}
-			res := observerUnstick(context.Background(), continuedMarker(rf), promptRequest())
+			res := observerUnstick(context.Background(), continuedMarker(rf), rf.standOn(t, continuedMarker(rf), promptRequest()))
 			if res.State != string(observe.WhyPersonActive) || !res.Stopped || res.Sent {
 				t.Fatalf("result = %+v, want person-active after the stop", res)
 			}
@@ -451,7 +451,7 @@ func TestAStopThatMovesAnUndatedEntrysTime(t *testing.T) {
 				return prev(ctx, id)
 			}
 
-			res := observerUnstick(context.Background(), m, promptRequest())
+			res := observerUnstick(context.Background(), m, rf.standOn(t, m, promptRequest()))
 			if res.State != string(observe.WhyUnattributedActive) || !res.Stopped || res.Sent || res.TurnID != "turn-2" {
 				t.Fatalf("result = %+v, want unattributed-active after the stop, on turn-2", res)
 			}
@@ -488,7 +488,7 @@ func TestAnActOnAContinuedSessionWithALongTranscript(t *testing.T) {
 				rf := continuedAct(t)
 				at := time.Now().Add(-tc.age)
 				rf.writeTranscriptOf(t, id, fillerAt(int(activity.MaxRead)+1000, at)+callAt("turn-2", at, "Bash"))
-				res := observerUnstick(context.Background(), continuedMarker(rf), promptRequest())
+				res := observerUnstick(context.Background(), continuedMarker(rf), rf.standOn(t, continuedMarker(rf), promptRequest()))
 				if res.State != tc.want || res.Stopped != (tc.acts == 1) || res.Sent != (tc.acts == 1) {
 					t.Errorf("result = %+v, want %s", res, tc.want)
 				}

@@ -123,10 +123,16 @@ type Config struct {
 	JobsDir string
 	// SessionsDir is the runner's per-process status record directory,
 	// <harness home>/sessions, where <pid>.json says whether a live process
-	// waits on a permission prompt. It is read only for a live row the
-	// listing shows at a permission prompt. Empty reads every record as
-	// unreadable.
+	// waits on a permission prompt, since when, and whether a terminal is
+	// attached. It is read only for a live row the listing shows at a
+	// permission prompt, a sandbox request or a question dialog. Empty reads
+	// every record as unreadable.
 	SessionsDir string
+	// ProcessStart is when the process pid started, zero when that can't be
+	// told. A pass asks it about a session at a dialog, whose look reads the
+	// subagents' transcripts. Package cli supplies it. Nil tells no start, so
+	// every open call such a transcript holds counts.
+	ProcessStart func(pid int) time.Time
 	// DaemonLog is the runner's daemon log, which says how each job last
 	// settled. Empty means the runner keeps none, the same as a log that
 	// doesn't exist: no job has an event.
@@ -251,11 +257,6 @@ type Config struct {
 	// leaves niwa's own wait record deciding, as before.
 	NeedsConnected func(m Marker) bool
 	Needs          func(m Marker, now time.Time) Needs
-	// AnswersActive reports whether Answers can do anything for m's session
-	// but carry on: its workspace configures a command, or its configuration
-	// can't be read. The pass reads a question dialog's call from the
-	// transcript only then. Nil with Answers set reads as always active.
-	AnswersActive func(m Marker) bool
 	// PassBegin and PassEnd bracket every pass's decisions, so the answer
 	// gate can reset its per-pass budget and configuration cache. PassBegin
 	// returns the sessions whose asks the last pass skipped for want of
@@ -612,7 +613,7 @@ func (w *Watcher) Pass(ctx context.Context) error {
 					snaps[i].Pending, questions[i], callIDs[i] = w.readPending(m, path, err)
 					snaps[i].Record = w.readStatusRecord(m, rows)
 					e.callID = alertCallID(callIDs[i])
-				} else if e.watched && w.cfg.Answers != nil && waitsOnQuestion(rows) && (w.cfg.AnswersActive == nil || w.cfg.AnswersActive(m)) {
+				} else if e.watched && waitsOnQuestion(rows) {
 					callIDs[i] = w.readQuestionCall(path, err)
 				}
 			}
@@ -764,6 +765,16 @@ func (w *Watcher) Pass(ctx context.Context) error {
 		// stopped (DecidedClass): those readings change nothing here.
 		class := DecidedClass(r)
 		endedFree := class.State() == StateIdle && !r.WaitingOnPerson
+		// The look comes before anything is decided: a prompt nothing is
+		// decided about yet can still get its first alert this pass.
+		var prompt PromptLook
+		switch {
+		case class == ClassPermissionPrompt:
+			prompt = ReadPrompt(w.promptSources(m, snaps[i].Rows, ids.certain[m.SessionID]))
+		case class == ClassQuestionDialog:
+			prompt = ReadQuestion(w.promptSources(m, snaps[i].Rows, ids.certain[m.SessionID]))
+		}
+		entries[i].leftToPerson = prompt.Refusal == WhySubagentBesideCall
 		if DecidesFromRecordAlone(r) {
 			// Recorded as waiting on a person, but decided like the
 			// transcript's can't tell: no table, no kept state touched.
@@ -773,7 +784,7 @@ func (w *Watcher) Pass(ctx context.Context) error {
 			}
 			continue
 		}
-		lines, wakeWaits := w.decide(m, class, endedFree, questions[i], callIDs[i], &host, canAct, now)
+		lines, wakeWaits := w.decide(m, class, endedFree, questions[i], callIDs[i], prompt, &host, canAct, now)
 		for _, d := range lines {
 			values = append(values, d)
 		}
@@ -1119,7 +1130,7 @@ func (w *Watcher) renameSession(from, to string) {
 // has passed; mode-changed, case-changed and disarmed start no such wait
 // (settleAct). wakeWaits says that of a wake the session is owed, which waits
 // after mode-changed and case-changed too.
-func (w *Watcher) decide(m Marker, class Class, endedFree, question bool, callID string, host **hostHistory, canAct bool, now time.Time) (lines []DecisionLine, wakeWaits bool) {
+func (w *Watcher) decide(m Marker, class Class, endedFree, question bool, callID string, prompt PromptLook, host **hostHistory, canAct bool, now time.Time) (lines []DecisionLine, wakeWaits bool) {
 	if w.actor.holds(m.SessionID) {
 		return nil, false
 	}
@@ -1167,11 +1178,12 @@ func (w *Watcher) decide(m Marker, class Class, endedFree, question bool, callID
 		}
 		return lines, wakeWaits
 	}
-	st = st.onDialog(class, callID, now)
+	st = st.onDialog(class, callID, prompt.ID, now)
 	in := w.decideInput(m, class, question, w.hostFor(host), canAct, now)
 	st.resetAttemptsOnActivity(in.Facts.LastPersonActivity)
 	in.StateOK, in.FirstSeen = true, st.FirstSeen
 	in.Attempts, in.Wakes, in.InFlight = st.Attempts, st.Wakes, st.InFlight
+	in.PromptRefusal = prompt.Refusal
 	var mode ModeAnswer
 	if in.PromptOwner == PromptOwnerNone {
 		mode = w.askMode(m, DialogFor(class, st.CallID, st.FirstSeen), &st, &in, now)
@@ -1212,7 +1224,7 @@ func (w *Watcher) decide(m Marker, class Class, endedFree, question bool, callID
 		}
 	}
 	if decision == DecisionAct {
-		if w.startAct(m, UnstickRequest{Class: class, CallID: st.CallID, Case: in.Case}, &st, *host, now) {
+		if w.startAct(m, UnstickRequest{Class: class, CallID: st.CallID, PromptID: prompt.ID, Case: in.Case}, &st, *host, now) {
 			return lines, wakeWaits
 		}
 		// The act couldn't be recorded as begun, so it doesn't start.
@@ -1809,10 +1821,34 @@ func (w *Watcher) readStatusRecord(m Marker, rows []runner.Row) sources.StatusRe
 	return sources.StatusRecordUnread
 }
 
+// promptSources is where to read about the dialog m's session stands on, at
+// the live row rows hold. certain is readJob's.
+func (w *Watcher) promptSources(m Marker, rows []runner.Row, certain bool) PromptSources {
+	s := PromptSources{Session: m.SessionID, Recorded: m.Recorded(), JobsDir: w.cfg.JobsDir, SessionsDir: w.cfg.SessionsDir, Pending: &w.pending}
+	for _, row := range rows {
+		if !row.Unusable && live(row) {
+			s.WaitingFor, s.PID = row.WaitingFor, row.PID
+			break
+		}
+	}
+	// An id that isn't certain may name another session's job state, so none is
+	// read: that counts as an unreadable one, and the dialog is left.
+	if m.continued() && !certain {
+		s.JobsDir = ""
+	}
+	if path, err := w.transcriptPath(m); err == nil {
+		s.Transcript = path
+	}
+	if w.cfg.ProcessStart != nil {
+		s.Started = w.cfg.ProcessStart(s.PID)
+	}
+	return s
+}
+
 // readPending reads whether the last turn of m's session's transcript at path
 // holds a tool call with no result yet, and whether one of those calls is a
 // question tool. A path refused (pathErr), a transcript that can't be read,
-// and one whose last turn starts before the part read are unreadable.
+// and one whose open calls can't be told are unreadable.
 //
 // callID is the dialog's call: a question tool's call when one is pending,
 // otherwise the first pending call, "" when none is or they couldn't be read.
@@ -1863,6 +1899,10 @@ type passEntry struct {
 	transcript string
 	pending    *sources.PendingReader
 	callID     string
+	// leftToPerson says the pass's look at the session's dialog found a
+	// subagent's call open beside another one. niwa doesn't act while
+	// that is so, and an alert says so. Each pass looks again.
+	leftToPerson bool
 }
 
 // passEntries is the pass's sessions: one per marker, in marker order, then,
@@ -1943,9 +1983,9 @@ func dialogCall(calls []sources.PendingCall) string {
 }
 
 // readQuestionCall reads the call a session on a question dialog stands on,
-// for the answer gate's request only: nothing classifies from it, and a
-// transcript that can't be read gives "" without a report, since the dialog
-// is then known by its class and first-seen time, as it was before.
+// for the answer gate's request and for the act, whose last look before the
+// stop compares it (StillStands): nothing classifies from it, and a transcript
+// that can't be read gives "" without a report.
 func (w *Watcher) readQuestionCall(path string, pathErr error) string {
 	if pathErr != nil {
 		return ""

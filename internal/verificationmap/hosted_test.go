@@ -100,11 +100,12 @@ const unitCommand = "scripts/ci/unit-suite.sh"
 // keeps go test's own status. Nor are the lists of pinned tests and of tests
 // that read docs/, which can move a test from one part to another but not out
 // of all of them, nor internal/cli's flag -test.tests-from: unit-suite.sh
-// compares what a part ran with its names.
+// compares what a part ran with its names. Nor is macos-packages.sh, which picks
+// packages for the macOS jobs only.
 var unitScripts = map[string]string{
-	"scripts/ci/unit-suite.sh":  "f9f326f8aa9b7a10d6356078e79790075dcb73f54693dab2cdba480a60443f61",
+	"scripts/ci/unit-suite.sh":  "4549808249c8ee99fa2578e60d3280d3cc39a184963dc36f8a14f92c9c250475",
 	"scripts/ci/check-split.sh": "7e09b7f8167fedd33af1408fc1e17ee2dbdaefb3bbbb71b316c395e7590131d6",
-	"scripts/ci/cli-shard.sh":   "00be103eea3b7d705cda2be604846819c06b97865b3b834ab301b8b1a494fa6b",
+	"scripts/ci/cli-shard.sh":   "dc6a0196bf34e2030243559710e3c7f78278a2b21b466613b4b409778949b68c",
 }
 
 // pairing is a local command and the hosted one that was compared with it.
@@ -546,7 +547,8 @@ func TestScriptCheckCatchesDrift(t *testing.T) {
 		{"a part that ran other tests passes", suite, `fault="it didn't run the tests it was given"`, `fault=""`, "changed"},
 		{"a test outside the docs list may read docs", suite, `fault="a test outside cli-docs-tests.txt reads docs/"`, `fault=""`, "changed"},
 		{"a lost test only prints", split, `[ "$faults" -eq 0 ] || exit 1`, `[ "$faults" -eq 0 ] || exit 0`, "changed"},
-		{"the split drops tests", shard, "rest % 3 == k", "rest % 4 == k", "changed"},
+		{"the split drops tests", shard, "rest % parts == k", "rest % 5 == k", "changed"},
+		{"the macOS check has three parts", suite, "macos_parts=4", "macos_parts=3", "changed"},
 		{"a comment changes", suite, "# No -e:", "# Without -e:", ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

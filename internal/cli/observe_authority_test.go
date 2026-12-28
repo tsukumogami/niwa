@@ -94,7 +94,7 @@ func TestObserverUnstickChecksAuthorityBeforeTheWake(t *testing.T) {
 		return prev(m)
 	}
 	t.Cleanup(func() { observeAuthorityCheck = prev })
-	res := observerUnstick(context.Background(), unstickMarker(rf), observe.UnstickRequest{Class: observe.ClassPermissionPrompt, StillArmed: armedNow})
+	res := observerUnstick(context.Background(), unstickMarker(rf), rf.standOn(t, unstickMarker(rf), observe.UnstickRequest{Class: observe.ClassPermissionPrompt, StillArmed: armedNow}))
 	_, _, wakes := actionCount(rf.stubCalls(t))
 	if res.Reason != string(observe.WhyNoAuthority) || res.Sent || !res.Stopped || wakes != 0 {
 		t.Fatalf("result %+v with %d wake calls after %d checks; want a stopped session refused no-authority before the wake", res, wakes, calls)
@@ -122,7 +122,7 @@ func TestObserverUnstickRecordsWhoActed(t *testing.T) {
 	}
 	t.Cleanup(func() { instancelock.TryFunc = prevLock })
 	actor := observe.Actor{Host: "host-1", PID: 4242, Started: time.Date(2026, 12, 7, 12, 0, 0, 0, time.UTC), ArmedBy: observe.ArmedBy{User: "arming-user", Principal: "arming-principal"}}
-	res := observerUnstick(context.Background(), unstickMarker(rf), observe.UnstickRequest{Class: observe.ClassPermissionPrompt, StillArmed: armedNow, Actor: actor})
+	res := observerUnstick(context.Background(), unstickMarker(rf), rf.standOn(t, unstickMarker(rf), observe.UnstickRequest{Class: observe.ClassPermissionPrompt, StillArmed: armedNow, Actor: actor}))
 	if res.State != observe.OutcomeDelivered {
 		t.Fatalf("result = %+v, want delivered", res)
 	}

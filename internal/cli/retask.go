@@ -501,8 +501,9 @@ func wakeStopDialogRefusal(path string) *retaskHookRefusal {
 
 // observeUnstickPrompt is the observer's whole task for the session it wakes,
 // set after retask's decline block. It is fixed: no session-written text
-// reaches a wake the observer sends.
-const observeUnstickPrompt = "niwa's observer stopped this session because a dialog stood with nobody there to answer it. Nothing was approved and no question was answered. Don't retry the declined call or reach its result another way; carry on with work that doesn't need it, or end your turn if you can't."
+// reaches a wake the observer sends. It speaks of background work and
+// timers because a stop can end them, and a session waiting on one would sleep on.
+const observeUnstickPrompt = "niwa's observer stopped this session because a dialog stood with nobody there to answer it. Nothing was approved and no question was answered. Don't retry the declined call or reach its result another way. The stop may also have ended background commands, monitors, timers, scheduled tasks or a self-paced loop you had started. If you had any, first check what is still running and list your scheduled tasks. Start again only what is missing, still needed and safe to repeat. Then carry on with work that doesn't need the declined call, or end your turn if you can't."
 
 // retaskLockCommand is the command the core names as the instance lock's
 // holder. A destroy, reap, resume or watch prune that finds the lock held
@@ -731,10 +732,11 @@ type retaskCaller struct {
 	// refuses after PreWake returned nil, so the caller can undo what PreWake
 	// wrote.
 	PostCommit func(ctx context.Context, s workerSnapshot, r retaskResult) error
-	// PreStopFinal runs right before the stop of a live idle worker, after
-	// the listing and the job state were read again: the wake pass's last
-	// read of its own conditions. Only the wake pass sets it, and the core
-	// runs it only for a live idle worker.
+	// PreStopFinal is the caller's last read of its own conditions before
+	// the stop, after the listing and the job state were read again. The
+	// wake pass sets it, and the core runs it for a live idle worker only.
+	// The observer sets it for every stop, and the core runs it as the last
+	// thing before the stop note.
 	PreStopFinal func(ctx context.Context, s workerSnapshot) error
 	// Actor names who is acting, for the wake's ledger entry and the
 	// instance lock's holder. Only the observer sets it.
@@ -1073,7 +1075,8 @@ type retaskRun struct {
 //     note and step 7 right before the wake;
 //  5. for a live worker, list it, find its transcript and classify it again
 //     unless it is busy under --interrupt (recheckBeforeStop), and refuse
-//     when a turn started or anything else changed since step 3; stop it by
+//     when a turn started or anything else changed since step 3; run
+//     PreStopFinal (the observer, last of all, and the wake pass); stop it by
 //     its short id after matching the row's full session id, wait for the
 //     stop to settle, and find the transcript once more, noting the stop's
 //     time and the transcript's last turn id;
@@ -1301,7 +1304,17 @@ func retaskCore(ctx context.Context, v workerView, c retaskCaller) (res retaskRe
 		case liveWaiting:
 			prior = r.waitingPrior
 		}
-		if err := noteStopSeen(v.Root, r.transcript, v.SessionID, prior, c.Kind, r.pending); err != nil {
+		note := seenStopNote(r.transcript, v.SessionID, prior, c.Kind, r.pending)
+		// The observer stops a session for the dialog its pass saw, so the
+		// look at that dialog comes last: whatever is read after it only
+		// widens the time in which somebody can answer. That's why the note
+		// has read its calls already and is only written after it.
+		if c.Kind == retaskCallerObserve && c.PreStopFinal != nil {
+			if err := c.PreStopFinal(ctx, snap); err != nil {
+				return r.hookFailed(err)
+			}
+		}
+		if err := writeStopNoteFunc(v.Root, note); err != nil {
 			return r.refuse(retaskStateUnknown, "the stop note for session %s couldn't be written (%v), and a later retask needs it to tell a call that waited on approval from one cut mid-run, so retask didn't stop it", v.SessionID, err)
 		}
 		// Read before the stop: the stopped row no longer shows the pid.
@@ -2157,7 +2170,7 @@ func (r *retaskRun) checkAfterWake() (retaskResult, error) {
 	}
 	r.res.Outcome = retaskUnconfirmed
 	stopped := "retask stopped it again"
-	if err := noteStopSeen(v.Root, r.transcript, v.SessionID, stopPriorBusy, r.c.Kind, r.pending); err != nil {
+	if err := writeStopNoteFunc(v.Root, seenStopNote(r.transcript, v.SessionID, stopPriorBusy, r.c.Kind, r.pending)); err != nil {
 		stopped = fmt.Sprintf("retask couldn't write its stop note (%v), so it didn't stop it; stop it yourself with niwa stop %s", err, shellword.Token(r.target))
 	} else if err := stopSessionFunc(r.ctx, v.ShortID); err != nil {
 		stopped = fmt.Sprintf("retask could not stop it (%v); stop it with niwa stop %s", err, shellword.Token(r.target))
