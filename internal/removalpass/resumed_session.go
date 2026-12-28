@@ -21,7 +21,8 @@ import (
 // authority check` (resumedDispatch in internal/authcheck), retask and resume
 // (ResumedRunningID and the running-id match in resolveLaunchRecord), and stop
 // and cleanup (stopRunningID, which asks ResumedRunningID). Cleanup removes the
-// session on that answer.
+// session on that answer. Dispatch asks CallerRunningID for the mode a
+// dispatcher's session was last seen in.
 // The observer asks ObservedRunningID, which ResumedRunningID is built on: it
 // says whether the tie is certain, and the observer alone gives it a
 // directory of its own to read.

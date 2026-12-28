@@ -22,10 +22,11 @@ import (
 // person can switch a session to another mode while it runs, and the gate
 // hook keeps the last one it saw (gate_running_mode.go). A worker is held
 // within that mode and the one its dispatcher was launched with, both, so a
-// wider running mode never lifts the limit the launch mode sets. A running mode
-// that doesn't compare with the mode a setting gives replaces it, as a launch
-// mode does: with a setting of default, a dispatcher launched in
-// bypassPermissions and last seen in auto starts its worker in auto.
+// wider running mode never lifts the limit the launch mode sets. After a launch
+// in bypassPermissions, a session last seen in auto or dontAsk starts its worker
+// in that mode, as a launch in it does, also where a setting names default or
+// acceptEdits. After a launch in one of those, or with no mode niwa knows, the
+// two count as default (rankSeen).
 
 // runningMode is what niwa knows of the mode a dispatcher's session is in now.
 // The zero value is a dispatcher it doesn't apply to: one niwa can't name, or
