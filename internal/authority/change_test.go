@@ -289,6 +289,47 @@ func TestCurrentGrant_AChangedRecordWithNothingWithheldReadsAsBefore(t *testing.
 	}
 }
 
+// The number of changes a session hasn't been told of is told apart from one
+// the record can't give.
+func TestUntoldChanges(t *testing.T) {
+	changed := func(changes int) Record {
+		rec := grantedMergePR()
+		for i := range changes {
+			req := ChangeRequest{Add: []Authority{CloseIssue}}
+			if i%2 == 1 {
+				req = ChangeRequest{Remove: []Authority{CloseIssue}}
+			}
+			if _, err := Apply(&rec, req, changeAt, personAtTerminal); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return rec
+	}
+	with := func(rec Record, edit func(*Record)) Record {
+		edit(&rec)
+		return rec
+	}
+	for name, c := range map[string]struct {
+		rec   Record
+		n     int
+		known bool
+	}{
+		"no change":                      {changed(0), 0, true},
+		"one untold":                     {changed(1), 1, true},
+		"several untold":                 {changed(3), 3, true},
+		"all told":                       {with(changed(3), func(r *Record) { r.Change.Noticed = 3 }), 0, true},
+		"one told and two not":           {with(changed(3), func(r *Record) { r.Change.Noticed = 1 }), 2, true},
+		"some dropped from the history":  {with(changed(1), func(r *Record) { r.Change.Dropped, r.Change.Noticed = 4, 2 }), 3, true},
+		"changes that can't be read":     {with(changed(0), func(r *Record) { r.ChangeUnreadable = true }), 0, false},
+		"a later schema":                 {with(changed(0), func(r *Record) { r.NewerVersion = "niwa.authority.record/v2" }), 0, false},
+		"more told than there were ever": {with(changed(1), func(r *Record) { r.Change.Noticed = 2 }), 0, false},
+	} {
+		if n, known := UntoldChanges(c.rec); n != c.n || known != c.known {
+			t.Errorf("%s: got %d, known %t, want %d, %t", name, n, known, c.n, c.known)
+		}
+	}
+}
+
 func TestNotice(t *testing.T) {
 	rec := grantedMergePR()
 	if Notice(rec, HeldAuthorities(rec.Grant), nil) != "" || Pending(rec) != 0 {

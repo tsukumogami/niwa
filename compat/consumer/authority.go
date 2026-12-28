@@ -23,6 +23,7 @@ func (o options) held() error {
 		"level " + a.Level,
 		"permission mode " + a.PermissionMode,
 		"permission mode source " + a.PermissionModeSource,
+		"untold changes " + untold(a.UntoldChanges),
 	}
 	for _, g := range a.Grant {
 		lines = append(lines, fmt.Sprintf("grant %s from %q since %s or earlier %t: %s (%s)",
@@ -45,6 +46,14 @@ func state(s string) string {
 		return s
 	}
 	return "unknown to this program: " + s
+}
+
+// untold is the number of changes the session hasn't been told about.
+func untold(n *int) string {
+	if n == nil {
+		return "unknown"
+	}
+	return fmt.Sprint(*n)
 }
 
 // launched prints the workspace's launch records as one JSON object.

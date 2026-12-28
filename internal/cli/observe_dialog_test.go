@@ -365,6 +365,18 @@ func TestNothingReadsTheTranscriptAfterTheLastLook(t *testing.T) {
 	}
 }
 
+// TestAStopCommandThatFailedReachesTheWatcher holds what the watcher is told of
+// one: its own word for it, and no time or turn of a stop.
+func TestAStopCommandThatFailedReachesTheWatcher(t *testing.T) {
+	rf, req := dialogAct(t, observe.UnstickRequest{Class: observe.ClassPermissionPrompt, CallID: "toolu_1"},
+		func(rf *retaskFixture) { rf.opens(t, "toolu_1 Bash") })
+	setKnob(t, rf, "STOP_FAIL", "1")
+	res := observerUnstick(context.Background(), unstickMarker(rf), req)
+	if res.State != observe.OutcomeStopFailed || !res.Stopped || res.Sent || !res.StoppedAt.IsZero() || res.TurnID != "" {
+		t.Fatalf("result = %+v, want stop-failed with no stop noted", res)
+	}
+}
+
 // TestTheProcessStartReachesTheReaders stands the act on a real process, this
 // test's own: a subagent's call from before it started is one an earlier stop
 // cut off and doesn't count, and one from after it does.

@@ -114,6 +114,13 @@ and, for a session niwa didn't dispatch whose project directory is the
 instance root, the session's own id from its Claude Code session record
 and whether the root binding names it.
 
+The JSON answer's "untold_changes" is how many changes made with "niwa
+authority change" the session hasn't been told about, 0 included. It is there
+only when "untold_changes_state" is "counted". When that is "unknown", niwa
+doesn't know the number: never read it as 0. The plain answer has an "untold
+changes" line only for a dispatched session, when there are any or niwa
+doesn't know.
+
 --json prints one ` + authority.CheckSchemaV1 + ` document. Treat an authority as
 held only when this exits 0 and prints a document with that schema, "state":
 "bound" and the authority in its grant.

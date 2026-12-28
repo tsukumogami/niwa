@@ -157,7 +157,7 @@ func leftOut(kind, name string) bool {
 //	NIWA_TEST_EVERY_RECORDED_CASE=1 go test -v -run TestDispatchRecorded .
 func TestDispatchRecorded(t *testing.T) {
 	syscall.Umask(0o022)
-	niwa, agent := buildNiwa(t), buildTool(t, "./test/standin/agent")
+	niwa, agent := buildNiwa(t), buildStandIn(t)
 	kinds := recordedKinds()
 	for _, name := range leftOutOnMacOS.kinds {
 		if !slices.ContainsFunc(kinds, func(k recordedKind) bool { return k.name == name }) {
@@ -396,6 +396,8 @@ func newLaunchFixture(t *testing.T, niwa, agent string, kind recordedKind) *laun
 	w.dir = w.root
 
 	must(t, os.MkdirAll(w.bin, 0o755))
+	// All tests share the agent: a test may replace these names, but never write
+	// to them in place.
 	for _, name := range []string{"claude", "codex"} {
 		must(t, os.Link(agent, filepath.Join(w.bin, name)))
 	}
