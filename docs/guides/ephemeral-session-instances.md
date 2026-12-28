@@ -1315,7 +1315,9 @@ knows for it, where niwa could read all three places: `jobs/`, `projects/` and
 `sessions/` in `~/.claude`. If one of them is missing, or `CLAUDE_CONFIG_DIR` points
 somewhere else, niwa can't tell, and the instance stays. Where niwa can't tell
 either whether the session has had a turn since, the reason names the folder it
-looked in. A session with nothing left but another session of the same instance
+looked in. One limit: when the only transcript niwa finds names another instance
+and nothing else names this one, this one isn't kept, also with `CLAUDE_CONFIG_DIR`
+set. A session with nothing left but another session of the same instance
 keeps it too, because it may have gone on as that one.
 
 The keep ends with the session's next turn: an answer to a prompt that a person
@@ -1346,9 +1348,10 @@ niwa destroy --force <name>
 It prints the reason as a warning and removes the instance. `niwa destroy <name>`
 takes the first instance whose own state holds that name. When the folder has another
 name than its state, or two instances hold the same one, the refusal gives no name:
-run `niwa destroy --force` without one, inside the folder. No command removes an
-instance whose state can't be read. Copy out what you need from the folder and remove
-it by hand.
+run `niwa destroy --force` without one, inside the folder. A niwa worktree below the
+folder doesn't count as inside it, and `niwa destroy` doesn't run there. No command
+removes an instance whose state can't be read, or whose `.niwa` or state file is a
+symlink. Copy out what you need from the folder and remove it by hand.
 
 `niwa destroy --workspace` deletes nothing while one of its instances is kept this
 way, also with `--force`. It names each of them, so you can destroy those one by one first.
@@ -1358,13 +1361,18 @@ ends the hold instead, since `--force` doesn't go past a hold.
 A directory under the root that niwa doesn't list as an instance goes with the
 root, so a wake owed for work in it stops `niwa destroy --workspace` too, and
 `niwa destroy` at a root with no instances. No `--force` applies to such a directory:
-read or copy out what it holds, remove it by hand and run `niwa destroy` again.
+move it out of the workspace, or read or copy out what it holds and remove it by
+hand, and then run the same command again. The refusal names every such directory,
+since a wake owed for work in one that is gone keeps the others. Don't move an
+instance out this way: niwa finds an instance's sessions by where it is.
 
 Such a directory may also be an instance that somebody renamed and that lost its
 state. So it stays as well while a wake is owed for work in a folder of the workspace
 that is gone. The reason names the session and that folder. This holds for every
 directory niwa doesn't list, since niwa can't tell which one it was, and also when the
-folder is gone because you removed it.
+folder is gone because you removed it. The exception is a [half-removed
+instance](half-made-and-half-removed.md) with nothing left but an empty `.niwa/`: it
+has nothing to lose, so running the same removal again finishes it.
 
 An instance whose folder somebody renamed by hand is still kept, because its own
 state holds the old path until the next `niwa apply`. After that apply, niwa finds
