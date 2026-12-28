@@ -33,7 +33,7 @@ var ghBoolFlags = opts(
 
 const maxGhReadings = 8
 
-// ReasonGhFlags: a gh command whose flags can't be read for certain.
+// ReasonGhFlags: a gh command whose flags or words can't be read for certain.
 const ReasonGhFlags = "gh-flags"
 
 // ReasonGhMethodHeader: a gh api header that names a method, or whose name
@@ -65,8 +65,8 @@ func ghFlagsOf(words string) ghFlagSet {
 }
 
 // ghFlags are the flags of each gh command that can take a guarded step,
-// from the source of gh v2.108.0 (pkg/cmd). Each takes a value, or takes
-// none, in the manual of gh 2.100.0 as well.
+// from the source of gh v2.108.0 (pkg/cmd). The manual of gh 2.100.0 gives a
+// value to the same ones, of those it lists.
 var ghFlags = map[string]ghFlagSet{
 	"pr merge": ghFlagsOf("repo/R= admin author-email/A= auto body/b= body-file/F= delete-branch/d disable-auto " +
 		"match-head-commit= merge/m rebase/r squash/s subject/t="),
@@ -136,7 +136,8 @@ type ghPath struct {
 // flag before it takes the next word unless its value is in its own word,
 // several short flags share the word, or it is --help or --version. Any
 // other flag than --repo, and one with a run-time part, is read the other
-// way too. The second return is false past maxGhReadings.
+// way too, unless its value is in its own word. Unlike the library it goes on
+// after a --. The second return is false past maxGhReadings.
 func ghPaths(rest []arg) ([]ghPath, bool) {
 	type state struct {
 		words []int
@@ -276,9 +277,9 @@ func readGhFlags(words, args []arg, set ghFlagSet) ghReading {
 }
 
 // ghLeadingFlagsKnown reports whether every flag before gh's command group
-// is one the readers know. An unknown one (or a word that may expand to a
+// is in ghValueFlags or ghBoolFlags. An unknown one (or a word that may expand to a
 // flag) there could take the group as its value and move the verb, which
-// the forked readings can miss when both readings land in ungated groups.
+// ghPaths can miss when both ways land in ungated groups.
 func ghLeadingFlagsKnown(rest []arg) bool {
 	for i := 0; i < len(rest); i++ {
 		a := rest[i]
@@ -368,7 +369,7 @@ func (r ghReading) mayHideFlag(takes int) bool {
 }
 
 // The gh command groups and their subcommands. A gated group's subcommand
-// list is complete for gh 2.x: a word not in it under that group is
+// list holds the ones the gate knows: a word not in it under that group is
 // unresolved rather than guessed at.
 var ghGated = map[string]map[string]bool{
 	"pr": opts("list", "ls", "view", "create", "new", "checkout", "co", "checks", "close", "comment",
@@ -464,9 +465,12 @@ func (c *classifier) ghReading(r ghReading, argvW []string, sc *scope, depth int
 		return
 	}
 	group := g.val
-	if !c.noHelp && r.help() && (ghUngated[group] || ghGated[group] != nil) {
+	subs, gated := ghGated[group]
+	known := ghUngated[group] || gated && (len(r.pos) < 2 || subs[r.pos[1].val])
+	if !c.noHelp && r.help() && known {
 		// A built-in command asked for its help prints it and runs
-		// nothing. An extension gets --help as one of its own words.
+		// nothing. An extension or an alias gets --help as one of its own
+		// words.
 		return
 	}
 	switch group {
@@ -477,7 +481,6 @@ func (c *classifier) ghReading(r ghReading, argvW []string, sc *scope, depth int
 		c.ghAlias(r, argvW, sc, depth, via)
 		return
 	}
-	subs, gated := ghGated[group]
 	if !gated {
 		if ghUngated[group] {
 			return
@@ -535,7 +538,8 @@ func (c *classifier) ghReading(r ghReading, argvW []string, sc *scope, depth int
 	case "repo edit", "repo archive", "repo rename":
 		op(ForgeSettings)
 	case "repo sync":
-		if _, on, sure := r.switched("--force"); !sure || r.unknown || r.mayHideFlag(3) {
+		// The repository may be left out, so a run-time word may be a flag.
+		if _, on, sure := r.switched("--force"); !sure || r.unknown || r.mayHideFlag(2) {
 			unres(ReasonGhFlags, ForcePush)
 		} else if on {
 			op(ForcePush)
@@ -909,8 +913,7 @@ func (c *classifier) ghAPI(r ghReading, argvW []string, sc *scope, via string) {
 	if len(fields) > 0 || !fieldsKnown {
 		method = "POST"
 	}
-	// gh api takes one endpoint; with two words it isn't clear which is it.
-	unsure := r.hidden || len(r.pos) > 2
+	unsure := r.hidden
 	if ms := r.flagsNamed("--method"); len(ms) > 0 {
 		body := method == "POST"
 		method = "GET"
@@ -928,6 +931,14 @@ func (c *classifier) ghAPI(r ghReading, argvW []string, sc *scope, via string) {
 		}
 	}
 	read := method == "GET" || method == "HEAD"
+	if len(r.pos) > 2 {
+		// gh api takes one endpoint. Of two it isn't clear which is meant,
+		// which matters unless both are known and the call only reads.
+		for _, w := range r.pos[1:] {
+			segs := normaliseEndpoint(w.val)
+			unsure = unsure || !read || !w.literal || w.glob || len(segs) == 1 && segs[0] == "graphql"
+		}
+	}
 	if unsure || r.unknown && !read {
 		unres(ReasonGhFlags, ghKinds...)
 	}

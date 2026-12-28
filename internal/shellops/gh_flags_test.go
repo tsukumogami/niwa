@@ -6,7 +6,8 @@ import (
 )
 
 // Each guarded gh command reads the same with its flags as words of their
-// own, joined in one word, and written --flag=value.
+// own, joined in one word, and written --flag=value. A command with nothing to
+// join has another order of its words in place of the joined form.
 func TestGhGuardedCommandForms(t *testing.T) {
 	const rerun = "?release-workflow"
 	for _, tc := range []struct{ plain, joined, equals, want string }{
@@ -94,11 +95,24 @@ func TestGhFlagRules(t *testing.T) {
 		{name: "draft as True", cmd: "gh api -XPATCH -F draft=True repos/o/r/releases/1", want: ""},
 		{name: "force as 1", cmd: "gh api -XPATCH -F force=1 repos/o/r/git/refs/heads/x", want: "?force-push"},
 		{name: "force as FALSE", cmd: "gh api -XPATCH -F force=FALSE repos/o/r/git/refs/heads/x", want: ""},
-		{name: "two endpoints", cmd: "gh api -XDELETE user repos/o/r", want: ghAll},
+		{name: "two endpoints and a write", cmd: "gh api -XDELETE user repos/o/r", want: ghAll},
+		{name: "two endpoints and a field", cmd: "gh api -f a=b user repos/o/r", want: ghAll},
+		{name: "two endpoints and an input", cmd: "gh api --input x user repos/o/r", want: ghAll},
+		{name: "two endpoints, graphql second", cmd: "gh api user graphql", want: ghAll},
+		{name: "two endpoints, graphql first", cmd: "gh api graphql user", want: ghAll},
+		{name: "two endpoints, one run-time", cmd: `gh api user "repos/$X"`, want: ghAll},
+		{name: "two endpoints and a read", cmd: "gh api user repos/o/r", want: ""},
+		{name: "two endpoints and a GET with a field", cmd: "gh api -XGET -f a=b user repos/o/r", want: ""},
+		{name: "a helper's own api word", cmd: "q api a b c d e", want: ""},
 		{name: "a run-time word beside an alias", cmd: `gh alias set "$X" 'pr view' 'pr merge 1'`, want: ghAll},
 
 		{name: "an unknown flag of release edit", cmd: "gh release edit v1 --other", want: "?release-create"},
 		{name: "an unknown letter of release edit", cmd: "gh release edit v1 -zn x", want: "?release-create"},
+		{name: "a run-time word of repo sync", cmd: `gh repo sync "$X"`, want: "?force-push"},
+		{name: "a run-time word beside a branch", cmd: "gh repo sync -b main ${X:+--force}", want: "?force-push"},
+		{name: "a run-time branch", cmd: `gh repo sync o/r -b "$X"`, want: ""},
+		{name: "help of a subcommand the gate knows", cmd: "gh pr merge 1 --help", want: ""},
+		{name: "help after a word that is no subcommand", cmd: "gh pr other 1 --help", want: "?pr-close,pr-merge"},
 		{name: "an unknown flag of repo sync", cmd: "gh repo sync --other", want: "?force-push"},
 		{name: "an unknown flag of a write", cmd: "gh api --other -X DELETE repos/o/r/labels/x", want: ghAll},
 		{name: "an unknown letter with others", cmd: "gh api -zi repos/o/r", want: ghAll},

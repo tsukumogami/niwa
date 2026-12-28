@@ -2,8 +2,8 @@ package shellops
 
 import "testing"
 
-// A re-run names its job once, with flags gh run rerun has, or it carries no
-// target. A dispatch's flags are read the same way.
+// A re-run names its run, or its job once, with flags gh run rerun has, or it
+// carries no target. A dispatch's flags are read the same way.
 func TestRunTargetFlags(t *testing.T) {
 	job := &RunTarget{ID: "77", Job: true, Repo: "o/r"}
 	run := &RunTarget{ID: "5", Repo: "o/r"}

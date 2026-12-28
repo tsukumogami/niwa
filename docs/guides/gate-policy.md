@@ -1261,9 +1261,10 @@ read.
 
 niwa reads joined short flags of a gh command one by one, by the rules of gh's
 own flag library and with the flags of gh v2.108.0. On a command that can take a
-guarded step, a word it can't read for certain is refused, and so is a command
-that names the same flag twice, since it isn't clear which one counts. That
-holds for the flags that decide the step; others, such as `--label`, may repeat.
+guarded step, a word that could change the step and can't be read for certain is
+refused, and so is a command that names the same flag twice, since it isn't
+clear which one counts. That holds for the flags that decide the step; others,
+such as `--label`, may repeat.
 `gh api` takes its method from `-X` only: a header that names one is refused.
 
 A script listed in `[gate.scripts]` is a `script` operation, decided by the
