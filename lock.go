@@ -14,15 +14,17 @@ import (
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
-// ErrLockHeld matches, with errors.Is, the error LockInstance returns while
-// another holder has the instance's lock. That error is a *LockHeldError.
+// ErrLockHeld matches, with errors.Is, the error LockInstance, RegisterSession
+// and EndHold return while another holder has the instance's lock. That error is
+// a *LockHeldError.
 var ErrLockHeld = errors.New("niwa: the instance's lock is held")
 
-// ErrLockUnsupported matches the error LockInstance returns on a platform
-// niwa has no lock for. niwa's commands run unlocked there.
+// ErrLockUnsupported matches the error the same calls return on a platform niwa
+// has no lock for. niwa's commands run unlocked there.
 var ErrLockUnsupported = errors.New("niwa: locking an instance isn't supported on this platform")
 
-// LockHeldError is LockInstance's error while another holder has the lock.
+// LockHeldError is the error of a call that needs an instance's lock while
+// another holder has it.
 type LockHeldError struct {
 	// Holder is the line the holder wrote in the lock file: for a niwa
 	// command, "niwa resume (pid 123)". It is at most 256 bytes, with any
@@ -83,18 +85,25 @@ func LockInstance(instancePath, holderName string) (*InstanceLock, error) {
 		return nil, newError(err)
 	}
 	release, err := instancelock.TryFunc(found.Instance, instancelock.HolderLine(holderName))
-	var held *filelock.HeldError
-	switch {
-	case errors.As(err, &held):
-		return nil, &LockHeldError{Holder: holderLine(held.Line)}
-	case errors.Is(err, filelock.ErrLockUnsupported):
-		return nil, ErrLockUnsupported
-	case err != nil:
-		return nil, newError(err)
+	if err != nil {
+		return nil, lockError(err)
 	}
 	l := &InstanceLock{instance: found.Instance, turn: make(chan func(), 1)}
 	l.turn <- release
 	return l, nil
+}
+
+// lockError is a call's error for err: an instance's lock another holder has or
+// this platform hasn't got, and otherwise an *Error.
+func lockError(err error) error {
+	var held *filelock.HeldError
+	switch {
+	case errors.As(err, &held):
+		return &LockHeldError{Holder: holderLine(held.Line)}
+	case errors.Is(err, filelock.ErrLockUnsupported):
+		return ErrLockUnsupported
+	}
+	return newError(err)
 }
 
 // checkHolderName refuses a name that niwa's messages couldn't show, or

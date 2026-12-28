@@ -176,8 +176,21 @@ func TestHolderRecord_Unread(t *testing.T) {
 		t.Fatal(err)
 	}
 	holders, unread, err := ListHolders(root)
-	if err != nil || len(holders) != 1 || len(unread) != 1 || unread[0].SessionID != "" {
+	if err != nil || len(holders) != 1 || len(unread) != 1 || unread[0].SessionID != "" || unread[0].File != "notes.json" {
 		t.Errorf("listed %v, %v, %v; want the record, notes.json unread and the temporary file skipped", holders, unread, err)
+	}
+
+	// Names that can be listed say nothing when no record can be reached.
+	if os.Geteuid() == 0 {
+		return // root reaches every file
+	}
+	if err := os.Chmod(holdersDir(root), 0o400); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(holdersDir(root), 0o700) })
+	var folder *FolderError
+	if holders, unread, err := ListHolders(root); !errors.As(err, &folder) || len(holders)+len(unread) != 0 {
+		t.Errorf("listed %v, %v, %v; want the folder's error", holders, unread, err)
 	}
 }
 
@@ -229,6 +242,59 @@ func TestHolderRecord_LinksAreNotFollowed(t *testing.T) {
 				t.Errorf("behind the link there is %v, %v", left, err)
 			}
 		})
+	}
+}
+
+// What killed writes left goes once it is old. Nothing else in the folder does.
+func TestRemoveDrafts(t *testing.T) {
+	root := t.TempDir()
+	before := time.Now().Add(time.Hour)
+	if err := RemoveDrafts(root, before); err != nil {
+		t.Errorf("a workspace with no holders folder: %v", err)
+	}
+	record := putHolder(t, root, "{", 0o600)
+	put := func(name string) string {
+		path := filepath.Join(holdersDir(root), name)
+		if err := os.WriteFile(path, []byte("{"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	draft := holderSession + ".json." + holderDispatch + ".tmp"
+	goes := []string{put(draft), put(draft + ".123.tmp"), put(holderSession + ".json.456.tmp")}
+
+	young := put("22222222-2222-4222-8222-222222222222.json." + holderDispatch + ".tmp")
+	if err := os.Chtimes(young, before.Add(time.Minute), before.Add(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	stays := []string{
+		record, young, put(holderSession + ".json.tmp"), put(holderSession + ".json.12x.tmp"),
+		put(holderSession + ".json.456.tmp.bak"), put("notes.json.456.tmp"), put("x" + draft),
+		put(strings.Repeat("a", 36) + ".json.456.tmp"),
+		put(holderSession + ".json." + strings.Repeat("a", 36) + ".tmp"),
+	}
+	target := filepath.Join(t.TempDir(), "target")
+	if err := os.WriteFile(target, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(holdersDir(root), holderSession+".json.789.tmp")
+	if err := os.Symlink(target, link); err != nil {
+		t.Fatal(err)
+	}
+	stays = append(stays, target, link)
+
+	if err := RemoveDrafts(root, before); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range goes {
+		if _, err := os.Lstat(path); !errors.Is(err, fs.ErrNotExist) {
+			t.Errorf("the draft %s stayed: %v", filepath.Base(path), err)
+		}
+	}
+	for _, path := range stays {
+		if _, err := os.Lstat(path); err != nil {
+			t.Errorf("%s went: %v", filepath.Base(path), err)
+		}
 	}
 }
 

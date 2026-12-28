@@ -86,12 +86,12 @@ var printScrubAllow = []printAllow{
 	},
 	{
 		file: "removalpass/reap.go", fn: "SettleStoredMapping", what: "the answer word",
-		args: []string{"KeptWord(clidoc.AnswerHeld)"},
+		args: []string{"KeptWord(clidoc.AnswerHeld)", "KeptWord(why.Answer)"},
 		why:  "one of two fixed words niwa chose",
 	},
 	{
 		file: "reap_worktrees.go", fn: "sweepHookWorktreesIn", what: "the answer word",
-		args: []string{"removalpass.KeptWord(clidoc.AnswerHeld)", "removalpass.KeptWord(clidoc.AnswerCouldNotCheck)"},
+		args: []string{"removalpass.KeptWord(clidoc.AnswerHeld)", "removalpass.KeptWord(clidoc.AnswerCouldNotCheck)", "removalpass.KeptWord(why.Answer)"},
 		why:  "one of two fixed words niwa chose",
 	},
 	{

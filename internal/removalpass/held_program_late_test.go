@@ -50,15 +50,17 @@ func onProcesses(t *testing.T, do func()) {
 	})
 }
 
-// A hold written after the unit was judged keeps its build trees, both of a
-// stopped session's unit and of one the pass took up and kept.
+// A hold written after the unit was judged keeps its build trees: of a stopped
+// session's unit, and of one the pass took up and kept, mapped or not.
 func TestHold_WrittenBeforeATrim(t *testing.T) {
-	for _, stopped := range []bool{true, false} {
+	for _, unit := range []string{"stopped", "gone", "unmapped"} {
 		for _, when := range []string{"never", "during the process listing", "during the gate"} {
-			t.Run(fmt.Sprintf("stopped %v, %s", stopped, when), func(t *testing.T) {
+			t.Run(unit+", "+when, func(t *testing.T) {
 				f := newHeldFixture(t)
-				f.mapSession(t, f.instance, heldSession, heldDispatch)
-				if stopped {
+				if unit != "unmapped" {
+					f.mapSession(t, f.instance, heldSession, heldDispatch)
+				}
+				if unit == "stopped" {
 					f.job(t, "stopped")
 				}
 				judged := false
@@ -85,13 +87,13 @@ func TestHold_WrittenBeforeATrim(t *testing.T) {
 				trimmed := 0
 				swap(t, &TrimTreeFunc, func(string, string) error { trimmed++; return nil })
 
-				res, out := f.pass(t, PassActAll, f.pastTheWait())
+				_, out := f.pass(t, PassActAll, f.pastTheWait())
 				want := 0
 				if when == "never" {
 					want = 1
 				}
-				if !judged || trimmed != want || res.Trimmed != want {
-					t.Errorf("judged %v, %d build trees went and the pass counted %d, want %d\n%s", judged, trimmed, res.Trimmed, want, out)
+				if named := strings.Count(out, "niwa: trimmed repo/target/ in "); !judged || trimmed != want || named != want {
+					t.Errorf("judged %v, %d build trees went and the pass named %d, want %d\n%s", judged, trimmed, named, want, out)
 				}
 				if said := strings.Contains(out, "niwa: kept build tree repo/target/ in ") && strings.Contains(out, "holds session "+heldSession); said != (want == 0) {
 					t.Errorf("the pass said %q", out)
@@ -445,6 +447,29 @@ func TestHold_OnALeftover(t *testing.T) {
 					t.Errorf("the pass answered %+v and said %q; want one kept line naming the hold", res.Kept, out)
 				}
 			})
+		}
+	}
+}
+
+// A held leftover whose name isn't a dispatch's is named here, since the
+// backstop, which names the others, never looks at one.
+func TestHold_OnALeftoverWithAnOrdinaryName(t *testing.T) {
+	for _, held := range []bool{false, true} {
+		f := newHeldFixture(t)
+		dir := f.addInstance(t, "ws-2", otherDispatch)
+		must(t, os.RemoveAll(filepath.Join(dir, ".niwa")))
+		must(t, os.Mkdir(filepath.Join(dir, ".niwa"), 0o755))
+		if held {
+			h := f.hold()
+			h.Instance, h.DispatchID = dir, otherDispatch
+			f.write(t, h)
+		}
+		res, out := f.pass(t, PassActAll, f.pastTheWait())
+		if got := f.there(t, dir); got != held {
+			t.Fatalf("held %v: the leftover stayed: %v\n%s", held, got, out)
+		}
+		if held && (len(res.Kept) != 1 || !strings.Contains(out, "niwa: kept ws-2: ") || !strings.Contains(out, "holds session "+heldSession)) {
+			t.Errorf("the pass answered %+v and said %q; want one kept line naming the hold", res.Kept, out)
 		}
 	}
 }
