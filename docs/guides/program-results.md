@@ -42,7 +42,8 @@ Without `--json` nothing here applies: each command prints its usual text.
   value out: it prints each entry as it was stored. An entry niwa wrote holds no
   control or bidirectional character, but another program can have written to the
   file. The line shows such a character escaped and a JSON decoder gives it back
-  to you, so clean an entry's strings before you show them.
+  to you, so clean an entry's strings before you show them. A byte that isn't
+  valid UTF-8 comes as U+FFFD, the replacement character.
 - Treat the output as local. The host-wide listings print absolute paths that
   show the home directory and the layout of every registered workspace.
 - Run niwa with an explicit `PATH` you control. The commands that stop or
@@ -83,7 +84,7 @@ error and nothing to standard output.
 | Code | Meaning |
 |---|---|
 | 0 | Success, including work already done: a stop of a session that was already stopped, a cleanup that found nothing left to remove |
-| 1 | A refusal; standard output holds a `niwa.refusal/v1` document. `niwa gate record` prints none: its error is a line on standard error |
+| 1 | A refusal; standard output holds a `niwa.refusal/v1` document. `niwa gate record` prints none, its error is a line on standard error; the row of `niwa.refusal/v1` under [Kinds](#kinds) names the other commands that print none |
 | 2 | A usage error on `niwa stop`, `niwa cleanup`, `niwa retire`, `niwa discard` and `niwa hold end` (which have no `--json`), `niwa sessions`, `niwa workspace list`, `niwa workspace check`, `niwa workspace make`, `niwa workspace retry`, `niwa watch decide` (where a verb other than `accept` or `discard`, or a handle niwa doesn't mint, is one too), `niwa watch draft`, `niwa watch review open` and `niwa watch review edit` (where a name no review has, or one more than one review has, is one too, with the reason `unknown-target` or `ambiguous-target`), `niwa watch discard` (where a name no review or document session has, one more than one has, a name given with `--source`, and no `--yes` or `--json` with no terminal to ask on are each one too), `niwa release add`, `niwa release list`, `niwa release withdraw`, `niwa release log`, `niwa authority change`, `niwa gate record` (where a session id that isn't a lowercase UUID is one too) and `niwa worktree destroy`, and `--json` given to `niwa destroy` with `--workspace` or at the root of a workspace with no instance: a missing, empty or extra argument, an argument that starts with a dash, an unknown flag or a flag whose value is missing or empty. Under `--json` standard output holds a refusal whose reason is `usage`, except for a flag error where `--json` comes after the flag that failed (below), and except for `niwa workspace make` and `niwa workspace retry`, whose standard output stays empty on every usage error, as it does for `niwa gate record` |
 | 7 | `niwa workspace make` and `niwa workspace retry` only: the workspace was made, or the retry ran, but at least one repository isn't cloned. The last line is the command's result, which names each repository's outcome |
 | 8 | `niwa watch draft` and `niwa watch review open` only: the review's draft is there but can't be read. The refusal's reason is `draft-unreadable`, and nothing of the draft is printed |

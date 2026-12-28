@@ -13,9 +13,15 @@ import (
 // record loses the steps of the whole call, and nothing reports it. The test
 // reads the package's source, so an item no other test makes is found too.
 //
-// An item is made with &item{...} and names guards there. The one other way
-// is a function that leaves guards out and whose every caller in the package
-// sets them on the result, or only compares the result with nil.
+// An item is made with &item{...} and names guards there, as a function
+// written in place, so that a nil can't come in through a variable. An item
+// whose rule is still empty needs them too: the rule can be set later. The one
+// other way is a function that leaves guards out and whose every caller in the
+// package sets them on the result, or only compares the result with nil.
+//
+// Two things pass unseen: a caller that sets guards on one branch only, and an
+// item written without its type in a list of lists or in a list type with a
+// name of its own.
 func TestEveryItemNamesItsGuards(t *testing.T) {
 	names, err := filepath.Glob("*.go")
 	if err != nil {
@@ -34,23 +40,28 @@ func TestEveryItemNamesItsGuards(t *testing.T) {
 		files = append(files, f)
 	}
 	for _, problem := range itemsWithoutGuards(fset, files) {
-		t.Error(problem)
+		t.Errorf("%s: write guards: func() []guard {...} inside &item{...}, or the step record loses the steps of the whole call", problem)
 	}
 }
 
-// The reading finds each way an item can be made without guards.
+// The reading finds the ways an item is likely to be made without guards.
 func TestItemsWithoutGuardsAreFound(t *testing.T) {
-	const caller = "\nfunc use() { it := mk(); it.guards = f; other := mk(); _ = other }"
+	const (
+		f      = "func() []guard { return nil }"
+		set    = "func use() { it := mk(); it.guards = " + f + " }"
+		forget = "func use() { it := mk(); it.guards = " + f + "; other := mk(); _ = other }"
+		bare   = "func mk() *item { return &item{} }; "
+	)
 	for name, c := range map[string]struct {
 		src  string
 		want int
 	}{
-		"guards":                    {`func mk() *item { return &item{guards: f} }`, 0},
-		"guards of a function":      {`func mk() *item { return &item{guards: func() []guard { return nil }} }`, 0},
+		"guards":                    {`func mk() *item { return &item{guards: ` + f + `} }`, 0},
+		"guards from a parameter":   {`func mk(g func() []guard) *item { return &item{guards: g} }`, 1},
 		"none":                      {`func mk() *item { return &item{rule: "r"} }`, 1},
 		"nil":                       {`func mk() *item { return &item{rule: "r", guards: nil} }`, 1},
 		"by position":               {`func mk() *item { return &item{f} }`, 1},
-		"in a list":                 {`func mk() []*item { return []*item{{rule: "r"}, {guards: f}} }`, 1},
+		"in a list":                 {`func mk() []*item { return []*item{{rule: "r"}, {guards: ` + f + `}} }`, 1},
 		"in a map":                  {`func mk() map[string]*item { return map[string]*item{"a": {rule: "r"}} }`, 1},
 		"outside a function":        {`var it = &item{rule: "r"}`, 1},
 		"in a method":               {`func (p T) mk() *item { return &item{rule: "r"} }`, 1},
@@ -59,14 +70,14 @@ func TestItemsWithoutGuardsAreFound(t *testing.T) {
 		"values":                    {`func mk() []item { return make([]item, 1) }`, 2},
 		"another name":              {`type alias = item`, 1},
 		"taken away":                {`func mk(it *item) { it.guards = nil }`, 1},
-		"set by the caller":         {`func mk() *item { return &item{} }; func use() { it := mk(); it.guards = f }`, 0},
-		"set in an if":              {`func mk() *item { return &item{} }; func use() { if it := mk(); it != nil { it.guards = f } }`, 0},
-		"compared with nil":         {`func mk() *item { return &item{} }; func use() { it := mk(); it.guards = f }; func is() bool { return mk() != nil }`, 0},
-		"only compared with nil":    {`func mk() *item { return &item{} }; func is() bool { return mk() != nil }`, 0},
-		"one caller forgets":        {`func mk() *item { return &item{} }` + caller, 1},
-		"the caller passes it on":   {`func mk() *item { return &item{} }; func use() []*item { return append(l, mk()) }`, 1},
-		"the function passed on":    {`func mk() *item { return &item{} }; var g = mk`, 1},
-		"set on another variable":   {`func mk() *item { return &item{} }; func use() { it := mk(); { it := x; it.guards = f }; _ = it }`, 1},
+		"set by the caller":         {bare + set, 0},
+		"set in an if":              {bare + `func use() { if it := mk(); it != nil { it.guards = ` + f + ` } }`, 0},
+		"compared with nil":         {bare + set + `; func is() bool { return mk() != nil }`, 0},
+		"only compared with nil":    {bare + `func is() bool { return mk() != nil }`, 0},
+		"one caller forgets":        {bare + forget, 1},
+		"the caller passes it on":   {bare + `func use() []*item { return append(l, mk()) }`, 1},
+		"the function passed on":    {bare + `var g = mk`, 1},
+		"set on another variable":   {bare + `func use() { it := mk(); { it := x; it.guards = ` + f + ` }; _ = it }`, 1},
 		"not made, only pointed to": {`func use(it *item, l []*item) *item { var x *item; return x }`, 0},
 	} {
 		fset := token.NewFileSet()
@@ -123,8 +134,8 @@ func itemsWithoutGuards(fset *token.FileSet, files []*ast.File) (problems []stri
 				report(n, "an item not made with &item{...}, which this test can't follow")
 			}
 		case *ast.AssignStmt:
-			if sel, value := setsGuards(n); sel != nil && isNil(value) {
-				report(n, "guards taken away from an item")
+			if sel, value := setsGuards(n); sel != nil && !isFunc(value) {
+				report(n, "guards set to something other than a function written in place")
 			}
 		}
 	})
@@ -177,12 +188,13 @@ func makesItem(lit *ast.CompositeLit, stack []ast.Node) bool {
 	return ok && id.Name == "item"
 }
 
-// namesGuards reports whether lit sets guards by name.
+// namesGuards reports whether lit sets guards by name, to a function written
+// in place.
 func namesGuards(lit *ast.CompositeLit) bool {
 	for _, e := range lit.Elts {
 		if kv, ok := e.(*ast.KeyValueExpr); ok {
 			if key, ok := kv.Key.(*ast.Ident); ok && key.Name == "guards" {
-				return !isNil(kv.Value)
+				return isFunc(kv.Value)
 			}
 		}
 	}
@@ -205,7 +217,7 @@ func guardsSetOn(call *ast.CallExpr, stack []ast.Node) bool {
 		set := false
 		ast.Inspect(fn, func(n ast.Node) bool {
 			if as, ok := n.(*ast.AssignStmt); ok {
-				if on, value := setsGuards(as); on != nil && on.Obj == result.Obj && !isNil(value) {
+				if on, value := setsGuards(as); on != nil && on.Obj == result.Obj && isFunc(value) {
 					set = true
 				}
 			}
@@ -237,6 +249,11 @@ func enclosing(stack []ast.Node) *ast.FuncDecl {
 		}
 	}
 	return nil
+}
+
+func isFunc(e ast.Expr) bool {
+	_, ok := e.(*ast.FuncLit)
+	return ok
 }
 
 func isNil(e ast.Expr) bool {
