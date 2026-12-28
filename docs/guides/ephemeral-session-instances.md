@@ -675,7 +675,9 @@ What is left of a submodule's repository keeps the instance: a folder under
 `modules/` that still has its `HEAD`, its `config` or git's folder of objects. The
 kept line names the folder: delete it if nothing in it is needed. Inside another
 submodule's repository, a `HEAD` without a `config` or objects doesn't keep, and a
-`config` alone keeps only if git wrote it or niwa can't read it.
+`config` alone keeps only if git wrote it or niwa can't read it. Below that
+repository's `logs/` or `objects/` it's simpler: a `HEAD`, a `config` or a file
+among git's objects keeps, unless it's empty or starts like one of git's logs.
 
 Anything in a submodule's folder that has no repository keeps the instance too: one
 never initialized, put away since, or whose `.git` file is gone. So does a file or

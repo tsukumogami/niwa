@@ -115,7 +115,7 @@ func TestSubmoduleOfAWorktreeKeepsItsUnpushedCommit(t *testing.T) {
 }
 
 // A repository can lie directly in another submodule's, as lib/inner does in lib.
-// git 2.43.0 doesn't make one there itself, so the test moves one that git made.
+// git seldom leaves one there, so the test moves one that git made.
 func TestSubmoduleInAnotherKeepsItsUnpushedCommit(t *testing.T) {
 	f := newModuleFixture(t)
 	f.addModule(t, "lib")
@@ -150,6 +150,248 @@ func TestDamagedSubmoduleKeeps(t *testing.T) {
 				dropAll(t, f.store("modules/lib/"+name))
 			}
 			f.keptFor(t, "modules/lib", "isn't a usable repository")
+		})
+	}
+}
+
+// moduleBelow puts the repository of a submodule with an unpushed commit at rel in
+// the clone's .git folder, inside the repository of the submodule lib. Neither is
+// checked out. git can leave this layout when it clones two submodules at once whose
+// names lie in each other, such as lib and lib/logs/b.
+func (f moduleFixture) moduleBelow(t *testing.T, rel string) string {
+	t.Helper()
+	f.addModule(t, "lib")
+	f.addModule(t, "inner")
+	commitWork(t, filepath.Join(f.clone, "inner"))
+	gitRun(t, f.clone, "submodule", "deinit", "-q", "-f", "lib", "inner")
+	to := f.store(rel)
+	if err := os.MkdirAll(filepath.Dir(to), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(f.store("modules/inner"), to); err != nil {
+		t.Fatal(err)
+	}
+	return to
+}
+
+// A damaged repository keeps the instance below another one's logs and objects too.
+func TestDamagedSubmoduleBelowLogsAndObjectsKeeps(t *testing.T) {
+	garbage := func(t *testing.T, pattern string) {
+		t.Helper()
+		files, err := filepath.Glob(pattern)
+		if err != nil || len(files) == 0 {
+			t.Fatalf("no file at %s: %v", pattern, err)
+		}
+		for _, file := range files {
+			dropAll(t, file)
+			writeFile(t, file, "\x00\x01\x02\x03 garbage\n")
+		}
+	}
+	rest := []string{"HEAD", "config", "refs", "logs", "index", "packed-refs"}
+	for _, at := range []string{"logs/b", "logs/refs/b", "objects/b", "objects/info/b"} {
+		for _, c := range []struct {
+			name   string
+			damage func(t *testing.T, dir string)
+		}{
+			{"no HEAD", func(t *testing.T, dir string) { dropAll(t, filepath.Join(dir, "HEAD")) }},
+			{"no config", func(t *testing.T, dir string) { dropAll(t, filepath.Join(dir, "config")) }},
+			{"no HEAD, refs packed", func(t *testing.T, dir string) {
+				gitRun(t, t.TempDir(), "--git-dir="+dir, "--work-tree=.", "pack-refs", "--all")
+				dropAll(t, filepath.Join(dir, "HEAD"))
+			}},
+			{"no config, refs packed", func(t *testing.T, dir string) {
+				gitRun(t, t.TempDir(), "--git-dir="+dir, "--work-tree=.", "pack-refs", "--all")
+				dropAll(t, filepath.Join(dir, "config"))
+			}},
+			{"only loose objects", func(t *testing.T, dir string) {
+				for _, name := range append([]string{"objects/pack", "objects/info"}, rest...) {
+					dropAll(t, filepath.Join(dir, name))
+				}
+			}},
+			{"only a pack", func(t *testing.T, dir string) {
+				gitRun(t, t.TempDir(), "--git-dir="+dir, "--work-tree=.", "repack", "-q", "-a", "-d")
+				for _, name := range rest {
+					dropAll(t, filepath.Join(dir, name))
+				}
+			}},
+			{"only a HEAD of garbage", func(t *testing.T, dir string) {
+				garbage(t, filepath.Join(dir, "HEAD"))
+				for _, name := range append([]string{"objects"}, rest[1:]...) {
+					dropAll(t, filepath.Join(dir, name))
+				}
+			}},
+			{"only packs of garbage", func(t *testing.T, dir string) {
+				gitRun(t, t.TempDir(), "--git-dir="+dir, "--work-tree=.", "repack", "-q", "-a", "-d")
+				garbage(t, filepath.Join(dir, "objects", "pack", "*"))
+				for _, name := range rest {
+					dropAll(t, filepath.Join(dir, name))
+				}
+			}},
+		} {
+			t.Run(at+"/"+c.name, func(t *testing.T) {
+				f := newModuleFixture(t)
+				rel := "modules/lib/" + at
+				c.damage(t, f.moduleBelow(t, rel))
+				got := f.keptFor(t, rel, "is what is left of a repository")
+				if !strings.HasSuffix(got.Evidence, " is an incomplete git directory; delete that folder if nothing in it is needed") {
+					t.Errorf("kept with %q", got.Evidence)
+				}
+			})
+		}
+	}
+}
+
+// When git can't make the outer of two such submodules, it leaves a folder without a
+// HEAD in its place. A damaged repository in there is named all the same.
+func TestDamagedSubmoduleInAHalfMadeOneKeeps(t *testing.T) {
+	for _, own := range []string{"logs", "objects"} {
+		for _, config := range []bool{true, false} {
+			t.Run(fmt.Sprintf("%s, config %v", own, config), func(t *testing.T) {
+				f := newModuleFixture(t)
+				rel := "modules/lib/" + own + "/b"
+				inner := f.moduleBelow(t, rel)
+				for _, name := range []string{"HEAD", "config", "refs", "index", "packed-refs", "hooks", "info", "description", "logs/HEAD", "logs/refs"} {
+					if name != "config" || !config {
+						dropAll(t, f.store("modules/lib/"+name))
+					}
+				}
+				if own == "logs" {
+					dropAll(t, f.store("modules/lib/objects"))
+				} else {
+					entries, err := os.ReadDir(f.store("modules/lib/objects"))
+					if err != nil {
+						t.Fatal(err)
+					}
+					for _, e := range entries {
+						if e.Name() != "b" {
+							dropAll(t, f.store("modules/lib/objects/"+e.Name()))
+						}
+					}
+				}
+				dropAll(t, filepath.Join(inner, "HEAD"))
+				f.keptFor(t, rel, "is what is left of a repository")
+			})
+		}
+	}
+}
+
+// A branch may be named after any part of a repository. Its log, an empty one too,
+// isn't what is left of one.
+func TestLogsOfBranchesNamedAfterPartsDontKeep(t *testing.T) {
+	names := []string{"a/HEAD", "b/config", "c/objects/pack/y", "d/objects/ab/y", "e/HEAD/y", "f/objects"}
+	for _, c := range []struct {
+		name  string
+		empty bool
+	}{{"written", false}, {"empty", true}} {
+		t.Run(c.name, func(t *testing.T) {
+			f := newModuleFixture(t)
+			f.addModule(t, "lib")
+			lib := filepath.Join(f.clone, "lib")
+			for _, name := range names {
+				gitRun(t, lib, "branch", name)
+				gitRun(t, lib, "push", "-q", "origin", name)
+			}
+			gitRun(t, f.clone, "submodule", "deinit", "-q", "-f", "lib")
+			for _, name := range names {
+				log := f.store("modules/lib/logs/refs/heads/" + name)
+				if b, err := os.ReadFile(log); err != nil || len(b) == 0 {
+					t.Fatalf("git wrote no log for %s: %q, %v", name, b, err)
+				}
+				if c.empty {
+					writeFile(t, log, "")
+				}
+			}
+			f.goes(t)
+		})
+	}
+}
+
+// startsLikeLog's answer for commit ids of both lengths.
+func TestStartsLikeLog(t *testing.T) {
+	short, long := strings.Repeat("0a", 20), strings.Repeat("0a", 32)
+	for text, want := range map[string]bool{
+		short + " " + short + " A <a@example.com>": true,
+		long + " " + long + " A <a@example.com>":   true,
+		short + "\n":                               false,
+		long + "\n":                                false,
+		short + " " + long + " A":                  false,
+		short + " " + short:                        false,
+		short + "\t" + short + " A":                false,
+		"ref: refs/heads/main\n":                   false,
+		"[core]\n":                                 false,
+		"PACK\x00\x00\x00\x02":                     false,
+		strings.ToUpper(short) + " ":               false,
+	} {
+		if got := startsLikeLog([]byte(text)); got != want {
+			t.Errorf("startsLikeLog(%q) = %v, want %v", text, got, want)
+		}
+	}
+}
+
+// A repository with commit ids of 64 digits is judged by the same rule.
+func TestLongCommitIDsBelowLogs(t *testing.T) {
+	f := newModuleFixture(t)
+	f.addModule(t, "lib")
+	gitRun(t, f.clone, "submodule", "deinit", "-q", "-f", "lib")
+	made := filepath.Join(t.TempDir(), "made")
+	gitRun(t, filepath.Dir(made), "init", "-q", "-b", "main", "--object-format=sha256", made)
+	commitWork(t, made)
+	gitRun(t, made, "branch", "x/HEAD")
+	log, err := os.ReadFile(filepath.Join(made, ".git", "logs", "refs", "heads", "x", "HEAD"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Its log alone, below another repository's logs.
+	writeFile(t, f.store("modules/lib/logs/refs/heads/x/HEAD"), string(log))
+	f.goes(t)
+
+	gitRun(t, made, "checkout", "-q", "--detach")
+	if err := os.Rename(filepath.Join(made, ".git"), f.store("modules/lib/logs/b")); err != nil {
+		t.Fatal(err)
+	}
+	dropAll(t, f.store("modules/lib/logs/b/config"), f.store("modules/lib/logs/b/objects"))
+	f.keptFor(t, "modules/lib/logs/b", "is what is left of a repository")
+}
+
+// A link, or anything that can't be read, in the place of a repository's part keeps.
+func TestUnreadablePartBelowLogsKeeps(t *testing.T) {
+	for _, c := range []struct {
+		name, part string
+		put        func(t *testing.T, path string)
+	}{
+		{"HEAD is a link", "HEAD", nil},
+		{"config is a link", "config", nil},
+		{"objects is a link", "objects", nil},
+		{"pack is a link", "objects/pack", nil},
+		{"a folder of loose objects is a link", "objects/ab", nil},
+		{"a pack is a link", "objects/pack/x.pack", nil},
+		{"HEAD can't be read", "HEAD", func(t *testing.T, path string) {
+			writeFile(t, path, "ref: refs/heads/main\n")
+			closeDir(t, path, 0)
+		}},
+		{"pack can't be read", "objects/pack", func(t *testing.T, path string) {
+			writeFile(t, filepath.Join(path, "x.pack"), "PACK")
+			closeDir(t, path, 0)
+		}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			f := newModuleFixture(t)
+			f.addModule(t, "lib")
+			gitRun(t, f.clone, "submodule", "deinit", "-q", "-f", "lib")
+			path := f.store("modules/lib/logs/b/" + c.part)
+			if c.put != nil {
+				c.put(t, path)
+			} else {
+				if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Symlink("nowhere", path); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if got := f.keptFor(t, "modules/lib/logs/b", "can't be read"); got.Class != KeepCouldNotCheck {
+				t.Errorf("kept as %+v, want as one that couldn't be checked", got)
+			}
 		})
 	}
 }

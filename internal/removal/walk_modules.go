@@ -3,11 +3,15 @@ package removal
 import (
 	"bytes"
 	"errors"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
+
+	"golang.org/x/sys/unix"
 
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
@@ -68,13 +72,18 @@ func (w *walker) modulesVisitor(gitDir string) fs.WalkDirFunc {
 		whole, err := gitDirAt(path)
 		if err == nil && whole && below {
 			// A branch may be named after any part of a store, so all of them
-			// have to be there. What is left of a store can't be told from
-			// git's own files here, so leftOfModule isn't asked.
+			// have to be there.
 			whole, err = isFile(path, "config")
 		}
 		left := false
-		if err == nil && !whole && !below {
+		switch {
+		case err != nil || whole:
+		case !below:
 			left, err = leftOfModule(path, inStore)
+		case partOfStore(stores, path) != "refs":
+			// What is left of a store can't be told from git's own files
+			// below its refs. Below its logs and objects it can.
+			left, err = leftBelowLogs(path)
 		}
 		if err != nil {
 			w.unread(path, err)
@@ -164,6 +173,93 @@ func leftOfModule(dir string, inStore bool) (bool, error) {
 		return file, statErr
 	}
 	return bytes.Contains(bytes.ToLower(b), []byte("repositoryformatversion")), nil
+}
+
+// leftBelowLogs reports whether dir, a folder below the logs or objects of a store,
+// is what is left of another store. A branch may be named after any part of a
+// store, and then git keeps a log under that name, so a part counts by what it
+// holds: a HEAD, a config, or a file where git keeps objects, that isn't a log. An
+// empty file may be a log. A part that is a link, or can't be read, is an error.
+func leftBelowLogs(dir string) (bool, error) {
+	for _, name := range []string{"HEAD", "config"} {
+		if other, err := notALog(filepath.Join(dir, name)); err != nil || other {
+			return other, err
+		}
+	}
+	objects := filepath.Join(dir, "objects")
+	folders, err := entriesOf(objects)
+	if err != nil {
+		return false, err
+	}
+	for _, folder := range folders {
+		if name := folder.Name(); name != "pack" && !looseFolder.MatchString(name) {
+			continue
+		}
+		files, err := entriesOf(filepath.Join(objects, folder.Name()))
+		if err != nil {
+			return false, err
+		}
+		for _, file := range files {
+			if other, err := notALog(filepath.Join(objects, folder.Name(), file.Name())); err != nil || other {
+				return other, err
+			}
+		}
+	}
+	return false, nil
+}
+
+// looseFolder matches the folders git keeps loose objects in.
+var looseFolder = regexp.MustCompile(`^[0-9a-f]{2}$`)
+
+// logStart matches the start of a line in git's logs: the commit ids before and
+// after a change, of 40 digits or of 64.
+var logStart = regexp.MustCompile(`^(?:[0-9a-f]{40} [0-9a-f]{40}|[0-9a-f]{64} [0-9a-f]{64}) `)
+
+// startsLikeLog reports whether b starts as one of git's logs does.
+func startsLikeLog(b []byte) bool {
+	return logStart.Match(b)
+}
+
+// entriesOf lists the folder dir, or nothing when it is a file or gone. A link is an
+// error.
+func entriesOf(dir string) ([]fs.DirEntry, error) {
+	info, err := os.Lstat(dir)
+	if err != nil {
+		return nil, unlessGone(err)
+	}
+	if info.Mode()&fs.ModeSymlink != 0 {
+		return nil, findingf("%s is a symlink", filepath.Base(dir))
+	}
+	if !info.IsDir() {
+		return nil, nil
+	}
+	entries, err := os.ReadDir(dir)
+	return entries, unlessGone(err)
+}
+
+// notALog reports whether there is a file at path that holds something and doesn't
+// start as one of git's logs does. A link is an error, as is anything else that is
+// neither a file nor a folder.
+func notALog(path string) (bool, error) {
+	info, err := os.Lstat(path)
+	if err != nil || info.IsDir() {
+		return false, unlessGone(err)
+	}
+	fd, err := retryEINTR(func() (int, error) { return unix.Open(path, readOpenFlags, 0) })
+	if err != nil {
+		return false, unlessGone(openError(filepath.Base(path), err))
+	}
+	f := os.NewFile(uintptr(fd), path)
+	defer f.Close()
+	if info, err = f.Stat(); err != nil {
+		return false, err
+	}
+	if !info.Mode().IsRegular() {
+		return false, findingf("%s is not a regular file", filepath.Base(path))
+	}
+	// Two commit ids of 64 digits, each with the space after it.
+	b, err := io.ReadAll(io.LimitReader(f, 2*(64+1)))
+	return err == nil && len(b) > 0 && !startsLikeLog(b), err
 }
 
 // holdsObjects reports whether dir is a folder of git objects: git makes a pack/
