@@ -1566,7 +1566,7 @@ file for each session. While a program holds a session:
 The reap's worktree sweep takes the instance's lock before it removes a first
 worktree there, in every workspace, so that no program can begin to hold the
 instance meanwhile. When another command has the lock, the sweep leaves the
-instance's worktrees for the next reap and says so.
+instance's worktrees for the next reap and says so. It doesn't wait for the lock.
 
 A registration the program began and never finished does the same for 30 minutes.
 A record niwa can't read counts as a hold. When niwa can't tell which instance it

@@ -274,6 +274,28 @@ func TestProgramHold_KeepsWorktreesFromTheSweep(t *testing.T) {
 	}
 }
 
+// With no holder record in the workspace, a lock another command has makes the
+// sweep leave that instance's worktrees and go on to the next instance, whose
+// unchanged worktrees go as they always did.
+func TestProgramHold_TheSweepPassesALockedInstance(t *testing.T) {
+	f, sts, jobs := newSweepLimitFixture(t, 2)
+	newFakeGitHub(t, rateLimited)
+	locked := filepath.Join(t.TempDir(), "locked")
+	if err := os.CopyFS(filepathJoinSessions(locked), os.DirFS(filepathJoinSessions(f.root))); err != nil {
+		t.Fatal(err)
+	}
+	holdRealInstanceLock(t, os.Getenv("HOME"), locked, "a test")
+	var said bytes.Buffer
+	n := sweepHookWorktreesIn(f.root, []string{locked, f.root}, jobs, time.Now(), &said)
+	if n != len(sts) || strings.Count(said.String(), "niwa: kept locked: ") != 1 {
+		t.Errorf("the sweep removed %d of %d:\n%s", n, len(sts), &said)
+	}
+	left, err := os.ReadDir(filepathJoinSessions(locked))
+	if err != nil || len(left) == 0 {
+		t.Errorf("the locked instance's records are %v, %v", left, err)
+	}
+}
+
 // A lock another command has spares the instance's worktrees too.
 func TestProgramHold_TheSweepNeedsTheInstanceLock(t *testing.T) {
 	f, sts, jobs := newSweepLimitFixture(t, 1)

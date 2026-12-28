@@ -408,33 +408,65 @@ func TestRegister_AfterADeathBetweenWrites(t *testing.T) {
 	}
 }
 
-// Another instance's registration of the session can finish between this one's
-// look and its first write. When that write fails, the other's hold stays.
-func TestRegister_FailsBesideAnotherInstances(t *testing.T) {
-	root := newRoot(t)
-	r := newRegistering(t, root, "ws+a", holderDispatch)
-	other := newRegistering(t, root, "ws+b", secondDispatch)
-	prev := createRecord
-	t.Cleanup(func() { createRecord = prev })
-	for _, fails := range []error{errDisk, nil} {
-		createRecord = func(root string, h HolderRecord) error {
-			createRecord = prev
-			must(t, Register(t.Context(), other))
-			if fails != nil {
-				return fails
+// Two registrations of one session in two instances, both of which looked before
+// either wrote. The interleaving is fixed, not left to two goroutines, and
+// covers both orders of the last writes: the late one's only write comes before
+// the winner's last write or after it. The late one never gets further, since
+// the first write is made only where no record is. So the winner's hold stays,
+// also when that first write fails for another reason. One that looks only now
+// finds the instance of the record locked.
+func TestRegister_TwoInstancesAtOnce(t *testing.T) {
+	for name, tc := range map[string]struct {
+		before bool
+		fails  error
+	}{
+		"before the winner's last write":          {before: true},
+		"after it":                                {},
+		"before it, and the late one's own fails": {before: true, fails: errDisk},
+		"after it, and the late one's own fails":  {fails: errDisk},
+	} {
+		t.Run(name, func(t *testing.T) {
+			root := newRoot(t)
+			late := newRegistering(t, root, "ws+a", holderDispatch)
+			winner := newRegistering(t, root, "ws+b", secondDispatch)
+			third := newRegistering(t, root, "ws+c", "00000000-0000-4000-8000-000000000003")
+			c, p := createRecord, replaceRecord
+			t.Cleanup(func() { createRecord, replaceRecord = c, p })
+			createRecord = func(root string, h HolderRecord) error {
+				createRecord = c
+				write := func() error {
+					if tc.fails != nil {
+						return tc.fails
+					}
+					return c(root, h)
+				}
+				var err error
+				if tc.before {
+					replaceRecord = func(root string, last HolderRecord) error {
+						replaceRecord = p
+						err = write()
+						if e := Register(t.Context(), third); e == nil || reasonOf(e) != "" {
+							t.Errorf("one that looks during the winner's: %v", e)
+						}
+						return p(root, last)
+					}
+				}
+				must(t, Register(t.Context(), winner))
+				if !tc.before {
+					err = write()
+				}
+				return err
 			}
-			return prev(root, h)
-		}
-		err := Register(t.Context(), r)
-		if fails != nil && !errors.Is(err, fails) {
-			t.Errorf("the error is %v", err)
-		}
-		if fails == nil {
-			wantReason(t, err, clidoc.ReasonHeldByProgram)
-		}
-		wantHold(t, other)
-		must(t, RemoveHolder(root, holderSession))
-		must(t, workspace.DeleteSessionMapping(root, holderSession))
+			err := Register(t.Context(), late)
+			if tc.fails != nil {
+				if !errors.Is(err, tc.fails) {
+					t.Errorf("the error is %v", err)
+				}
+			} else {
+				wantReason(t, err, clidoc.ReasonHeldByProgram)
+			}
+			wantHold(t, winner)
+		})
 	}
 }
 

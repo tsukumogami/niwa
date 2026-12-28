@@ -191,3 +191,19 @@ func TestHoldEnd_Refusals(t *testing.T) {
 		})
 	}
 }
+
+// When the hold goes while the person is asked, the message doesn't say that it
+// stands.
+func TestHoldEnd_GoneMeanwhile(t *testing.T) {
+	f := newHoldFixture(t)
+	launchreg.ListProcesses = func(context.Context, string) *removal.Listing {
+		if err := launchreg.RemoveHolder(f.root, passSessionID); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			t.Error(err)
+		}
+		return f.procs
+	}
+	_, _, err := f.end(t, passSessionID)
+	if err == nil || !strings.Contains(err.Error(), "no hold is there now") || strings.Contains(err.Error(), "the hold stands") {
+		t.Errorf("it says %v", err)
+	}
+}

@@ -2,12 +2,14 @@ package niwa_test
 
 import (
 	"errors"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/tsukumogami/niwa"
+	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/launchreg"
 	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/workspace"
@@ -101,7 +103,8 @@ func TestRegisterSessionAndEndHold(t *testing.T) {
 }
 
 // What isn't the path of an instance is refused before anything is read of the
-// hold, and a wrong path never reads as a session niwa doesn't know.
+// hold, and a wrong path never reads as a session niwa doesn't know. While the
+// workspace's configuration is being replaced, a right path isn't called wrong.
 func TestEndHoldRefusesAPathNoInstanceHas(t *testing.T) {
 	w, _ := prepareHere(t)
 	for name, path := range map[string]string{
@@ -116,8 +119,16 @@ func TestEndHoldRefusesAPathNoInstanceHas(t *testing.T) {
 			}), "not-instance-root")
 		})
 	}
-	reasonIs(t, niwa.EndHold(t.Context(), niwa.EndHoldOptions{
+	right := niwa.EndHoldOptions{
 		InstancePath: filepath.Join(w.root, "work+gone-12345678"), SessionID: registeredSession,
 		Holder: niwa.Holder{Program: "a.program", CopyID: "copy-1"},
-	}), "session-unknown")
+	}
+	reasonIs(t, niwa.EndHold(t.Context(), right), "session-unknown")
+
+	// A refresh moves the old folder aside before the new one is in place.
+	folder := filepath.Join(w.root, ".niwa")
+	must(t, os.Rename(folder, folder+config.PrevSuffix))
+	reasonIs(t, niwa.EndHold(t.Context(), right), "hold-unreadable")
+	must(t, os.Rename(folder+config.PrevSuffix, folder))
+	reasonIs(t, niwa.EndHold(t.Context(), right), "session-unknown")
 }
