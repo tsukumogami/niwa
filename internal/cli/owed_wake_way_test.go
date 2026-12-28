@@ -313,7 +313,7 @@ func moveAway(t *testing.T, dir string) string {
 	return to
 }
 
-const movedOut = " out of the workspace root, which deletes nothing but gives up waking or resuming a session there, and then run the same command again"
+const movedOut = " out of the workspace root, which deletes nothing but gives up waking or resuming a session there; " + unshareFirst + "; and then run the same command again"
 
 // When the watcher's state file can't be repaired and the instance is gone, a
 // folder niwa doesn't list may be that instance as far as niwa can tell. The refusal
@@ -337,7 +337,7 @@ func TestDestroyWorkspace_TheWayOnWhenNothingCanBeRepaired(t *testing.T) {
 
 	err, stderr = destroyWhole(t, root, false)
 	out := assertWakeKept(t, err, stderr, "directory notes: ", "repair or make readable",
-		"where that can't be done, a person can move notes"+movedOut, unshareFirst)
+		"where that can't be done, a person can move notes"+movedOut)
 	for _, not := range []string{"--force", "by hand", "inside the folder"} {
 		if strings.Contains(out, not) {
 			t.Errorf("the refusal says %q:\n%s", not, out)
@@ -394,6 +394,80 @@ func TestOwedWake_TheWayOnFromTwoUnreadableStates(t *testing.T) {
 				t.Errorf("part of the instance is gone: %v", err)
 			}
 		})
+	}
+}
+
+// Once an instance is moved away, a folder niwa doesn't list may be the one the
+// session worked in, as far as niwa can tell. So the refusal names it right away.
+func TestDestroyWorkspace_MovingAnInstanceOutTakesOneRefusal(t *testing.T) {
+	root, held := owedPair(t)
+	oweWake(t, held, ownerSID)
+	writeTestFile(t, claudeconfig.TranscriptPath(claudeconfig.Dir(enginebase.HomeDir(), os.Getenv), held, ownerSID),
+		`{"type":"assistant","uuid":"call-1","cwd":"`+held+`"}`+"\n")
+	writeTestFile(t, filepath.Join(observe.UnstickDir(enginebase.HomeDir()), ownerSID+".json"), "{")
+	writeTestFile(t, filepath.Join(held, workspace.StateDir, workspace.StateFile), "{")
+	notes := filepath.Join(root, "notes")
+	if err := os.MkdirAll(filepath.Join(notes, "todo"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	err, stderr := destroyWhole(t, root, false)
+	assertWakeKept(t, err, stderr, "a person can move held and notes"+movedOut,
+		"niwa doesn't list notes, and with held gone it can't tell whether the session worked there")
+	moveAway(t, held)
+	moveAway(t, notes)
+	if err, stderr = destroyWhole(t, root, false); err != nil {
+		t.Fatalf("destroy --workspace once both were moved out: %v\n%s", err, stderr)
+	}
+	assertDirGone(t, root)
+}
+
+// The same after a forced destroy of the instance: the refusal that leads there says
+// that the next run can ask for the folder niwa doesn't list.
+func TestDestroyWorkspace_ForcingAnInstanceAwayAnnouncesTheUnlistedFolder(t *testing.T) {
+	for name, state := range map[string]string{"readable state file": "", "unreadable state file": "{"} {
+		t.Run(name, func(t *testing.T) {
+			root, held := owedPair(t)
+			oweWake(t, held, ownerSID)
+			writeTestFile(t, claudeconfig.TranscriptPath(claudeconfig.Dir(enginebase.HomeDir(), os.Getenv), held, ownerSID),
+				`{"type":"assistant","uuid":"call-1","cwd":"`+held+`"}`+"\n")
+			if state != "" {
+				writeTestFile(t, filepath.Join(observe.UnstickDir(enginebase.HomeDir()), ownerSID+".json"), state)
+			}
+			if err := os.MkdirAll(filepath.Join(root, "notes", "todo"), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			err, stderr := destroyWhole(t, root, false)
+			assertWakeKept(t, err, stderr, "niwa doesn't list notes, and with held gone it can't tell whether the session worked there, so the next run can ask to have that out of the way too")
+
+			if err, stderr = destroyInside(t, held, true); err != nil {
+				t.Fatalf("destroy --force: %v\n%s", err, stderr)
+			}
+			err, stderr = destroyWhole(t, root, false)
+			assertWakeKept(t, err, stderr, "directory notes: ")
+			moveAway(t, filepath.Join(root, "notes"))
+			if err, stderr = destroyWhole(t, root, false); err != nil {
+				t.Fatalf("destroy --workspace once the folder was moved out: %v\n%s", err, stderr)
+			}
+			assertDirGone(t, root)
+		})
+	}
+}
+
+// A directory under a holding name gets its own name back when a destroy stops, or
+// keeps the holding one after a crash, so the refusal gives both.
+func TestDestroyWorkspace_ADirectoryToMoveOutUnderAHoldingName(t *testing.T) {
+	root, held := owedPair(t)
+	oweWake(t, held, ownerSID)
+	writeTestFile(t, filepath.Join(observe.UnstickDir(enginebase.HomeDir()), ownerSID+".json"), "{")
+	moved := filepath.Join(root, workspace.HoldingName("notes", "0a1b2c3d"))
+	rename(t, held, moved)
+	if err := os.Remove(filepath.Join(moved, workspace.StateDir, workspace.StateFile)); err != nil {
+		t.Fatal(err)
+	}
+	err := owedWakesInWorkspace(root, nil)
+	if err == nil || !strings.Contains(err.Error(), "a person can move notes (or "+filepath.Base(moved)+", if it has that name)"+movedOut) {
+		t.Errorf("the refusal doesn't give both names of the directory: %v", err)
 	}
 }
 

@@ -713,7 +713,7 @@ func TestOwedWakes_WithoutAMarker(t *testing.T) {
 			c.wentOn(t, c.w.Stopped.ID, midID, newID)
 			c.transcript(t, newID)
 		}, want: owes},
-		"mapped, woken twice, only the last id's transcript left": {set: func(t *testing.T, c *cut) {
+		"mapped, woken twice, only a transcript under the last id": {set: func(t *testing.T, c *cut) {
 			c.folders(t)
 			c.state(t, c.w.Stopped.ID, observe.UnstickState{PendingWake: c.pending()})
 			c.forget(t)
