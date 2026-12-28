@@ -124,13 +124,13 @@ func SweepLaunchRecords(workspaceRoot, home string, w io.Writer, now time.Time) 
 // dropLaunchRecord removes a launch record the sweep chose, and reports whether
 // it did. Registering a session takes the instance's lock, so in a workspace
 // with holder records whether the session is held is asked again under it, last
-// before the removal. A lock another command has leaves the record for a later
-// pass. A workspace without holder records takes no lock.
+// before the removal. Without the lock the record is left for a later pass
+// (lockUntaken). A workspace without holder records takes no lock.
 func dropLaunchRecord(root string, rec workspace.LaunchRecord, now time.Time) (bool, error) {
 	if anyHolder(root) {
 		release, err := instancelock.Take(filepath.Join(root, rec.InstanceName), "reap")
 		if err != nil {
-			return false, nil
+			return false, lockUntaken(err)
 		}
 		defer release()
 		if launchRecordHeld(root, rec, now) {

@@ -312,12 +312,12 @@ var RunClaudePluginCmd = func(ctx context.Context, dir string, args ...string) e
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		today := err
-		if trimmed := strings.TrimSpace(string(out)); trimmed != "" {
+		if trimmed := strings.TrimSpace(childoutput.Scrub(childoutput.Handed(ctx, cmd), string(out))); trimmed != "" {
 			today = fmt.Errorf("%w: %s", err, trimmed)
 		}
 		return childoutput.Error(ctx, childoutput.Child{
 			Step: childoutput.StepPlugins, Program: "claude", Err: err, Output: string(out),
-		}, today)
+		}, childoutput.Said(today, string(out)))
 	}
 	return nil
 }

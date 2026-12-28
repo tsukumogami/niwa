@@ -263,16 +263,22 @@ func TestHold_StoppedSessionIsNeitherTrimmedNorAsked(t *testing.T) {
 			f.write(t, f.hold())
 		}
 		prevRule, prevTrim := EvaluateFunc, TrimTreeFunc
+		judged, trimmed := 0, 0
 		EvaluateFunc = func(context.Context, removal.Unit, removal.Policy) removal.Verdict {
+			judged++
 			return removal.Verdict{Kind: removal.KeepAndTrim, Trim: []string{"repo/target/"}}
 		}
-		trimmed := 0
 		TrimTreeFunc = func(string, string) error { trimmed++; return nil }
 		t.Cleanup(func() { EvaluateFunc, TrimTreeFunc = prevRule, prevTrim })
 
 		res, out := f.pass(t, PassActAll, f.pastTheWait())
 		if want := map[bool]int{false: 1, true: 0}[held]; trimmed != want || res.Trimmed != want {
 			t.Errorf("held %v: %d build trees went, the pass counted %d, want %d\n%s", held, trimmed, res.Trimmed, want, out)
+		}
+		// The trim asks again before each tree and names what it keeps. A unit
+		// that is held from the start isn't even judged.
+		if (judged == 0) != held || strings.Contains(out, "kept build tree") {
+			t.Errorf("held %v: judged %d times\n%s", held, judged, out)
 		}
 		if len(res.Over) != 1 || strings.Contains(res.Over[0].Skipped, "holds session") != held {
 			t.Errorf("held %v: the over question: %+v", held, res.Over)
@@ -512,10 +518,17 @@ func TestHold_FolderThatCannotBeUsedIsNamed(t *testing.T) {
 				if kept := strings.Join(strings.Fields(res.Kept[0].Reason), " "); !strings.Contains(kept, dir) {
 					t.Errorf("the kept line doesn't name %s: %q", dir, kept)
 				}
+				printed := 0
 				for line := range strings.Lines(out) {
-					if strings.HasPrefix(line, "niwa: kept "+filepath.Base(f.instance)) && !strings.Contains(line, dir) {
+					if !strings.HasPrefix(line, "niwa: kept "+filepath.Base(f.instance)) {
+						continue
+					}
+					if printed++; !strings.Contains(line, dir) {
 						t.Errorf("the printed line doesn't name %s: %q", dir, line)
 					}
+				}
+				if printed == 0 {
+					t.Errorf("no kept line was printed\n%s", out)
 				}
 			})
 		}
@@ -610,6 +623,81 @@ func TestHold_SweepReadsTheRecordAgain(t *testing.T) {
 	must(t, sweepHolder(f.root, chosen, f.pastTheWait()))
 	if _, err := launchreg.ReadHolder(f.root, heldSession); !errors.Is(err, fs.ErrNotExist) {
 		t.Errorf("a record that keeps nothing stayed: %v", err)
+	}
+}
+
+// The sweep leaves an ended record and a launch record when it doesn't get the
+// instance's lock. It says why, unless another command has the lock.
+func TestHold_SweepWithoutTheLock(t *testing.T) {
+	f := newHeldFixture(t)
+	h := f.hold()
+	h.ReleasedAt = &h.PreparedAt
+	f.write(t, h)
+	must(t, workspace.WriteLaunchRecord(f.root, workspace.LaunchRecord{
+		DispatchID: heldDispatch, SessionID: heldSession, Agent: "claude", InstanceName: filepath.Base(f.instance), WrittenAt: f.made,
+	}))
+	must(t, os.RemoveAll(f.instance))
+	home := filepath.Dir(f.claude)
+	// sweep returns what was said and how many of the two records stayed.
+	sweep := func() (string, int) {
+		t.Helper()
+		var out bytes.Buffer
+		SweepLaunchRecords(f.root, home, &out, f.made.Add(LaunchRecordGrace+time.Minute))
+		stayed := 0
+		for _, path := range []string{
+			filepath.Join(workspace.LaunchDir(f.root), launchreg.HolderDirName, heldSession+".json"), f.launchRecord(heldDispatch),
+		} {
+			if f.there(t, path) {
+				stayed++
+			}
+		}
+		return out.String(), stayed
+	}
+
+	release, err := instancelock.Take(f.instance, "register")
+	must(t, err)
+	out, stayed := sweep()
+	release()
+	if stayed != 2 || out != "" {
+		t.Errorf("with the lock taken %d records stayed and the sweep said %q; want both and no word", stayed, out)
+	}
+
+	locks := filepath.Join(home, ".niwa", "locks")
+	must(t, os.RemoveAll(locks))
+	must(t, os.WriteFile(locks, nil, 0o600))
+	if out, stayed = sweep(); stayed != 2 {
+		t.Errorf("without the lock %d records stayed, want both", stayed)
+	}
+	for _, says := range []string{"could not remove the holder record of session " + heldSession + ": ", "could not remove launch record "} {
+		if strings.Count(out, says) != 1 {
+			t.Errorf("the sweep said %q; want one line with %q", out, says)
+		}
+	}
+	if strings.Count(out, "could not take its instance lock") != 2 {
+		t.Errorf("the sweep said %q; want the reason in both lines", out)
+	}
+
+	must(t, os.Remove(locks))
+	if out, stayed = sweep(); stayed != 0 || out != "" {
+		t.Errorf("with the lock free %d records stayed and the sweep said %q", stayed, out)
+	}
+}
+
+// A draft a killed write left goes once the wait is over, in a workspace with no
+// holder record too.
+func TestHold_OldDraftsAreSweptUp(t *testing.T) {
+	f := newHeldFixture(t)
+	path := f.writeText(t, heldSession, "{")
+	draft := path + "." + heldDispatch + ".tmp"
+	must(t, os.Rename(path, draft))
+	for _, c := range []struct {
+		now    time.Time
+		stayed bool
+	}{{f.made.Add(DispatchBackstopTTL - time.Minute), true}, {f.pastTheWait(), false}} {
+		SweepLaunchRecords(f.root, filepath.Dir(f.claude), io.Discard, c.now)
+		if got := f.there(t, draft); got != c.stayed {
+			t.Errorf("%v after it was written the draft stayed: %v", c.now.Sub(f.made), got)
+		}
 	}
 }
 

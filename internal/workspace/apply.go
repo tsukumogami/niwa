@@ -748,8 +748,8 @@ func (a *Applier) Create(ctx context.Context, cfg *config.WorkspaceConfig, confi
 // success, and on a procedure-routed delivery failure that leaves the
 // instance on disk. A PendingMarker that fails at the end leaves it too.
 func (a *Applier) CreateWith(ctx context.Context, cfg *config.WorkspaceConfig, configDir, workspaceRoot, instanceName string, opts CreateOptions) (outcome CreateOutcome, failed error) {
-	// A marked create has one redactor from here to its end, so that what the
-	// pipeline resolves is known to the plugin installs that follow it.
+	// One redactor from here to the end, so that what the pipeline resolves is
+	// known to the plugin installs that follow it.
 	ctx = childoutput.Hide(ctx)
 	if opts.RemoveOnFailure {
 		// What fails is removed, so it has to be this create's own. The caller
@@ -1067,6 +1067,8 @@ func (a *Applier) CreateWith(ctx context.Context, cfg *config.WorkspaceConfig, c
 // EnsureConfigSnapshotWithStatus call below still runs per instance, so the
 // config DIRECTORY runPipeline reads can rotate mid-run if upstream moves.
 func (a *Applier) Apply(ctx context.Context, cfg *config.WorkspaceConfig, configDir, instanceRoot string) error {
+	// As in CreateWith.
+	ctx = childoutput.Hide(ctx)
 	now := time.Now()
 
 	hookNiwa, err := hookNiwaToKeep(instanceRoot)
@@ -1363,9 +1365,9 @@ func (a *Applier) runPipeline(ctx context.Context, cfg *config.WorkspaceConfig, 
 	// scripts run, the fragment set is the set of values materialized into
 	// the repo working trees.
 	//
-	// A caller that runs children of its own outside the pipeline, as the
-	// plugin installs of a collecting run are, gives the context a redactor
-	// to have the same set for their output. No command does.
+	// CreateWith and Apply give the context one, so that the children they run
+	// after the pipeline, the plugin installs, have the same set for their
+	// output.
 	redactor := secret.RedactorFrom(ctx)
 	if redactor == nil {
 		redactor = secret.NewRedactor()

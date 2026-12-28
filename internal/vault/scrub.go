@@ -12,14 +12,14 @@ import (
 // route raw stderr through ScrubStderr before interpolating it into
 // any error string, log line, or user-facing output.
 //
-// ScrubStderr applies two layers in sequence:
+// ScrubStderr looks for the fragments of two layers in one pass:
 //
 //  1. The Redactor attached to ctx via secret.WithRedactor, if any.
 //     This catches fragments registered earlier in the resolve-call
 //     lifecycle — e.g., values successfully fetched for other keys
 //     before the failing one.
 //
-//  2. A fresh Redactor seeded with every Value in known. This catches
+//  2. Every Value in known, on a Redactor of its own. This catches
 //     fragments that may appear in the stderr even though the Value
 //     was not registered on the context redactor (e.g., an auth-
 //     failure stderr that echoes part of a supplied token).
@@ -36,24 +36,12 @@ func ScrubStderr(ctx context.Context, raw []byte, known ...secret.Value) string 
 	if len(raw) == 0 {
 		return ""
 	}
-	out := string(raw)
-
-	// Layer 1: context-scoped redactor, if present.
-	if r := secret.RedactorFrom(ctx); r != nil {
-		out = r.Scrub(out)
+	// One pass, since a value of one layer can hold a value of the other.
+	// The clone keeps the caller's known fragments out of the
+	// context's redactor.
+	local := secret.RedactorFrom(ctx).Clone()
+	for _, v := range known {
+		local.RegisterValue(v)
 	}
-
-	// Layer 2: a fresh redactor seeded with the known-fragments
-	// deny-list. A fresh redactor avoids accidentally mutating the
-	// context's redactor with fragments the caller only wanted to
-	// apply here.
-	if len(known) > 0 {
-		local := secret.NewRedactor()
-		for _, v := range known {
-			local.RegisterValue(v)
-		}
-		out = local.Scrub(out)
-	}
-
-	return out
+	return local.Scrub(string(raw))
 }

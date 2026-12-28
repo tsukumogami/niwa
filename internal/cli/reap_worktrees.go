@@ -7,10 +7,12 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"path/filepath"
 	"time"
 
 	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/enginebase"
+	"github.com/tsukumogami/niwa/internal/instancelock"
 	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/sessionlist"
@@ -119,7 +121,13 @@ func sweepHookWorktreesIn(workspaceRoot string, instances []string, jobsDir stri
 	var env *removal.Env
 	var live liveReads
 	removed := 0
+	// letGo releases the lock of the instance the sweep is at, if it took it.
+	letGo := func() {}
+	defer func() { letGo() }()
 	for _, instance := range instances {
+		letGo()
+		letGo = func() {}
+		locked := false
 		// An opted-out instance's worktrees aren't niwa's to tear down, as
 		// on WorktreeRemove and SubagentStop.
 		if state, err := workspace.LoadState(instance); err == nil && state.NoWorktreeDelegation {
@@ -135,6 +143,24 @@ func sweepHookWorktreesIn(workspaceRoot string, instances []string, jobsDir stri
 			}
 			if !hookSessionEnded(st, jobsDir, now, grace) {
 				continue
+			}
+			// The lock is taken for the first worktree that may go, so an
+			// instance with none is left out of it. While a program that hosts
+			// Claude Code holds a session in the instance, or registers one,
+			// every worktree in it stays.
+			if !locked {
+				release, err := instancelock.Take(instance, "worktree sweep")
+				if err != nil {
+					fmt.Fprintf(stderr, "niwa: kept the worktrees of %s: %s: %s; the next reap tries again\n",
+						removal.ScrubEvidence(filepath.Base(instance), 80), removalpass.KeptWord(clidoc.AnswerCouldNotCheck), removal.ScrubEvidence(instancelock.Reason(err), 200))
+					break
+				}
+				letGo, locked = release, true
+				if why := programHoldFunc(workspaceRoot, instance, ""); why.Reason != "" {
+					fmt.Fprintf(stderr, "niwa: kept the worktrees of %s: %s: %s\n",
+						removal.ScrubEvidence(filepath.Base(instance), 80), removalpass.KeptWord(why.Answer), removal.ScrubEvidence(why.Reason, 400))
+					break
+				}
 			}
 			// The record's fields are checked first, the check DestroySession
 			// makes, so a worktree path outside the instance's worktrees

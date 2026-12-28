@@ -1281,7 +1281,7 @@ func (j *leftoverJudge) stream(ctx context.Context, in string, read func(io.Read
 		_, _ = io.Copy(io.Discard, out)
 	}
 	if err := cmd.Wait(); err != nil {
-		return fmt.Errorf("git %s: %s", args[0], firstNonEmpty(lastLine(stderr.String()), err.Error()))
+		return fmt.Errorf("git %s: %s", args[0], firstNonEmpty(lastLine(scrubbed(cmd, &stderr)), err.Error()))
 	}
 	return readErr
 }

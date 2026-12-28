@@ -16,6 +16,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/tsukumogami/niwa/internal/childoutput"
 	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/hostdir"
@@ -396,8 +397,11 @@ func (s *OnReapStep) exec(command string, timeout time.Duration, cutBy string, r
 	cmd.Env = s.secrets.commandEnv(func(declared []string) []string {
 		return onReapEnv(declared, r, ConfiguredCommandPATH(s.WorkspaceRoot))
 	}, s.cfg.Env, slices.Concat(s.cfg.Secrets, s.cfg.OptionalSecrets))
-	cmd.Stdout = stdout
-	cmd.Stderr = stderr
+	// What the command was given and inherited goes before either is cut.
+	handed := childoutput.Handed(hideSecrets(ctx, s.secrets.secrets), cmd)
+	out, errOut := childoutput.NewWriter(handed, stdout), childoutput.NewWriter(handed, stderr)
+	cmd.Stdout = out
+	cmd.Stderr = errOut
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.Cancel = func() error {
 		// The group id is the shell's pid (Setpgid with Pgid 0).
@@ -411,6 +415,8 @@ func (s *OnReapStep) exec(command string, timeout time.Duration, cutBy string, r
 	}
 	s.Ran = true
 	err := cmd.Wait()
+	out.Close()
+	errOut.Close()
 	var exitErr *exec.ExitError
 	switch {
 	case err == nil:
@@ -473,7 +479,16 @@ func onReapEnv(declared []string, r RemovedSession, commandPATH string) []string
 //
 // A mapping already at the limit, which an earlier settle gave up on but
 // couldn't remove, gets no run: only its removal is tried again.
+//
+// A session that was registered in another instance since m was read isn't
+// removed, so nothing is run for it and its mapping stays. Such a registration
+// takes the lock of m's instance, so none comes in between while the caller has
+// it.
 func (s *OnReapStep) Settle(m workspace.SessionMapping) {
+	if now, err := workspace.ReadSessionMapping(s.WorkspaceRoot, m.SessionID); err == nil &&
+		m.InstancePath != "" && now.InstancePath != "" && filepath.Clean(now.InstancePath) != filepath.Clean(m.InstancePath) {
+		return
+	}
 	if s.pastOnReapLimit(m) {
 		s.giveUp(m)
 		return

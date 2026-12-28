@@ -301,6 +301,9 @@ func retireSession(ctx context.Context, c sessionlist.Candidate, target string, 
 		return refuse(retaskConcurrency, "%s; try again once it is done; no mark was written", instancelock.Reason(err))
 	}
 	defer release()
+	if err := refuseWorkerHold(verbRetire, target, root, c.InstancePath, c.SessionID, "; no mark was written"); err != nil {
+		return retireResult{}, err
+	}
 
 	// The not-under-target check runs with the instance lock held, so no
 	// other niwa command acts on the instance between the check and the mark.

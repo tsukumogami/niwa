@@ -18,6 +18,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/agent"
 	"github.com/tsukumogami/niwa/internal/agentplan"
 	"github.com/tsukumogami/niwa/internal/authority"
+	"github.com/tsukumogami/niwa/internal/childoutput"
 	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/enginebase"
@@ -94,7 +95,9 @@ so and exits non-zero.
 Resume refuses, before it restores or launches anything, when no record or
 more than one matches, when the session's transcript is gone or the session is
 still running, when another program has the session open (open-elsewhere:
-close it there, then resume again), when something other than the instance
+close it there, then resume again), while a program that hosts Claude Code
+holds the session or its instance (held-by-program: the program ends its hold,
+or a person does with niwa hold end), when something other than the instance
 occupies its path, and when the record fails a check: it is read as input,
 not trusted because niwa wrote it. It also refuses, without waiting, while
 another command or program (a destroy, a reap or another resume, say) is
@@ -491,6 +494,12 @@ func runResume(cmd *cobra.Command, args []string) error {
 	}
 	defer release()
 
+	// The hold comes before settleRekey, which writes. No flag waives it.
+	if err := refuseHeldStart(verbResume, arg, root, instancePath, rec.DispatchID, rec.SessionID,
+		removalpass.ResumedRunningID(rec.SessionID, instancePath, root)); err != nil {
+		return refuse(err)
+	}
+
 	// An earlier resume may have stopped part way through moving the
 	// session's records to a new id. That move is finished before anything
 	// else, so every check below reads the id the session has now.
@@ -833,7 +842,7 @@ func runResume(cmd *cobra.Command, args []string) error {
 		undoLaunch()
 		// The error carries what the agent printed, which the document
 		// leaves to standard error.
-		if launchDir != filepath.Clean(instancePath) && strings.Contains(err.Error(), claudeNotTrusted) {
+		if launchDir != filepath.Clean(instancePath) && strings.Contains(childoutput.Text(err), claudeNotTrusted) {
 			trust := fmt.Sprintf("Claude Code doesn't trust %s, the directory the session has to start in; to have it trusted, %s", launchDir, launchplan.StartDirTrustRemedy(instancePath, launchDir))
 			return refuse(&documentedError{
 				err:    fmt.Errorf("niwa: error: launching the resumed worker: %w\n%s", err, trust),
@@ -1467,14 +1476,15 @@ func realResumeLaunch(ctx context.Context, bin string, args []string, dir string
 	cmd.Dir = dir
 	cmd.Env = env
 	if out, err := cmd.CombinedOutput(); err != nil {
-		msg := strings.TrimSpace(string(out))
+		msg := strings.TrimSpace(childoutput.Scrub(childoutput.Handed(ctx, cmd), string(out)))
 		if len(msg) > 2048 {
 			msg = msg[len(msg)-2048:]
 		}
+		err = fmt.Errorf("launching %s: %w", filepath.Base(bin), err)
 		if msg != "" {
-			return fmt.Errorf("launching %s: %w: %s", filepath.Base(bin), err, msg)
+			err = fmt.Errorf("%w: %s", err, msg)
 		}
-		return fmt.Errorf("launching %s: %w", filepath.Base(bin), err)
+		return childoutput.Said(err, string(out))
 	}
 	return nil
 }

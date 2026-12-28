@@ -8,6 +8,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/childoutput"
 	"github.com/tsukumogami/niwa/internal/childproc"
 	"github.com/tsukumogami/niwa/internal/config"
+	"github.com/tsukumogami/niwa/internal/secret"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -57,8 +58,9 @@ func ConfigurePluginInstall(applier *workspace.Applier, flagOptOut bool) {
 	applier.SkipPluginInstall = flagOptOut || skipFromGlobal
 	applier.PrewarmDeclaredPlugins = func(ctx context.Context, instanceRoot string, r *workspace.Reporter, skip bool) {
 		if !childoutput.IsApart(ctx) {
-			// These installs don't end with the caller's context.
-			ctx = context.Background()
+			// These installs don't end with the caller's context, and
+			// know what it resolved.
+			ctx = secret.WithRedactor(context.Background(), secret.RedactorFrom(ctx))
 		}
 		PrewarmDeclaredPluginsWith(ctx, instanceRoot, r, skip)
 	}

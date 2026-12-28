@@ -12,7 +12,7 @@ import (
 // a worktree is after a copy of the files.
 func TestDecide_RefusalText(t *testing.T) {
 	const (
-		copyLine      = " If you only need a commit's files to run tests or a build, export them with git archive into a new folder in your own temporary folder; never edit, commit or push from that copy."
+		copyLine      = " If you only need a commit's files to run tests or a build, export them with `git archive <commit> -- . ':(exclude).claude' ':(exclude).niwa'` into a new folder in your own temporary folder; never edit, commit or push from that copy."
 		reportNeither = " If neither form fits what you were asked to do, report this refusal to whoever dispatched you; don't look for another way to get the checkout."
 		reportThat    = " If that form doesn't fit what you were asked to do, report this refusal to whoever dispatched you; don't look for another way to get the checkout."
 		inInstance    = " Instead, use EnterWorktree with name koto/<slug> (or <group>/<repo>/<slug>); niwa creates and tracks the worktree. Repos in this instance: koto, niwa."
@@ -78,6 +78,9 @@ func TestDecide_ArchiveCopyPasses(t *testing.T) {
 		"git -C " + instance + "/public/niwa archive HEAD | tar -x -C /tmp/job/niwa-copy",
 		"mkdir /tmp/job/niwa-copy && git -C public/niwa archive HEAD | tar -x -C /tmp/job/niwa-copy",
 		"git -C public/niwa archive HEAD -- . ':(exclude,glob)**/.claude/**' ':(exclude,glob)**/.niwa/**' ':(exclude,glob)**/.mcp.json' | tar -x -C /tmp/job/niwa-copy",
+		// The form the refusals give, piped and written to a file.
+		"git -C public/niwa archive HEAD -- . ':(exclude).claude' ':(exclude).niwa' | tar -x -C /tmp/job/niwa-clone",
+		"git -C public/niwa archive --output=/tmp/job/niwa-clone.tar HEAD -- . ':(exclude).claude' ':(exclude).niwa'",
 		// Text with the words the hook looks closer at.
 		"git -C .niwa/worktrees/niwa-abc archive HEAD | tar -x -C /tmp/job/niwa-clone",
 	} {

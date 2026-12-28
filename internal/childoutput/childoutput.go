@@ -1,21 +1,24 @@
-// Package childoutput keeps what a failed child process printed apart from
-// the message of the error that reports the failure.
+// Package childoutput takes credentials out of what a child process printed, and
+// keeps what a failed one printed apart from the message of the error that
+// reports the failure.
 //
-// niwa's commands put git's own words, or a plugin installer's, into the
-// error a person reads. A program that uses niwa as a library may log an
+// niwa's commands print git's own words, or a plugin installer's, or put them
+// into the error a person reads. They go through Scrub first, or through a
+// Writer when they are passed on while the child runs.
+//
+// A program that uses niwa as a library may log an
 // error or send it somewhere, and what a child printed can hold a value the
 // program's person never agreed to share. A caller of that kind marks its
 // context with Apart: a place that puts a child's words into its error then
 // returns a *Failure instead, whose message names the step, the program and its
 // exit status, and whose Output is the one way to what was printed. Without the
-// mark every error is the one niwa's commands have always printed.
+// mark the error is the one niwa's commands print.
 package childoutput
 
 import (
 	"context"
 	"errors"
 	"fmt"
-	"net/url"
 	"os"
 	"os/exec"
 	"regexp"
@@ -62,6 +65,7 @@ type Failure struct {
 	text   string
 	apart  func(context.Context) *Failure // set by Attached, for For
 	output func() string
+	words  func() string // what Output returns, not scrubbed, for Text
 }
 
 // Error names the step, the program and its exit status. A Failure made by
@@ -91,10 +95,10 @@ func (f *Failure) Unwrap() error { return f.cause }
 // without terminal escapes. It is untrusted text.
 //
 // It is scrubbed of what niwa resolved as a secret, what niwa hands a child as
-// a credential (Hide), the inherited variables whose name has the shape of a
-// credential's (config.CredentialShapedName), the user information in a URL, and
-// the user name and password of a clone or source URL (HideURL). It can hold a
-// plain-text configuration value, a value shorter than the redactor's shortest
+// a credential (Hide, HideEnv), the inherited variables that hold one
+// (credentialName and config.CredentialShapedName), the user information in a
+// URL, and the user name and password of a clone or source URL (HideURL). It can
+// hold a plain-text configuration value, a value shorter than the redactor's shortest
 // fragment, one that a file format escaped, or a user name or password that git
 // encoded and that stands outside a URL. A secret of several lines
 // that starts before the part of the output niwa held, or ends after it, isn't
@@ -111,9 +115,6 @@ func (f *Failure) Output() string {
 // that shape alone, since a child can encode it in more ways than one. When a URL
 // has no slash after its host, ordinary text up to a later @ goes with it.
 var userInfo = regexp.MustCompile(`://[^/\s]*@`)
-
-// urlEscape is one escaped byte in a URL.
-var urlEscape = regexp.MustCompile(`%[0-9A-Fa-f]{2}`)
 
 type apartKey struct{}
 
@@ -135,106 +136,59 @@ func IsApart(ctx context.Context) bool {
 }
 
 // Hide registers values with ctx's redactor, and gives ctx one if it has none:
-// the output kept for the caller must not hold them. A place that hands a
-// child a credential calls it before the child runs. Without Apart's mark it
-// does nothing.
+// what a child prints is shown without them (Scrub), and so is the output kept
+// for a caller. A place that hands a child a credential calls it before the
+// child runs. A value of fewer than minCredential bytes stays, or, with Apart's
+// mark, one under the redactor's own minimum length.
 func Hide(ctx context.Context, values ...string) context.Context {
-	if !IsApart(ctx) {
-		return ctx
+	if IsApart(ctx) {
+		return Register(ctx, values...)
 	}
-	return Register(ctx, values...)
+	ctx, red := redactorOf(ctx)
+	for _, v := range values {
+		red.RegisterMin([]byte(v), minCredential)
+	}
+	return ctx
 }
 
-// Register is Hide with or without Apart's mark, for a place whose message
-// takes the child's words through Scrub.
+// Register is Hide for a credential niwa resolved or made itself. Like any value
+// a redactor knows from there, it goes from the redactor's own minimum length.
 func Register(ctx context.Context, values ...string) context.Context {
-	red := secret.RedactorFrom(ctx)
-	if red == nil {
-		red = secret.NewRedactor()
-		ctx = secret.WithRedactor(ctx, red)
-	}
+	ctx, red := redactorOf(ctx)
 	for _, v := range values {
 		red.Register([]byte(v))
 	}
 	return ctx
 }
 
-// Scrub returns text, which a child printed, with "***" for each value that
-// ctx's redactor knows, one that an escape sequence or a carriage return splits
-// included. Every other byte stays. A value that is both split and partly
-// taken, its first bytes being what cleaning takes for the end of a sequence,
-// gets past, as one a command changed in any other way does.
-func Scrub(ctx context.Context, text string) string {
-	red := secret.RedactorFrom(ctx)
-	if red == nil {
-		return text
-	}
-	return red.ScrubInPlace(text, cleanLines)
+// HideEnv is Hide for the credentials in env, the environment a child is given
+// when it isn't this process's own.
+func HideEnv(ctx context.Context, env []string) context.Context {
+	ctx, red := redactorOf(ctx)
+	learnEnv(red, env)
+	return ctx
 }
 
-// HideURL is Hide for the user name and password in a clone or source URL. It
-// also returns the URL to show in a message, as ShownURL writes it.
-// Without Apart's mark it does nothing, and returns raw as it is: a message
-// that a command can print takes its text from shownurl.
-//
-// The user name counts in an http or https URL only, where a host can take a
-// token there. In any other scheme it names an account.
-//
-// A user name or password with an @, a slash, a ? or a # that isn't escaped can
-// be missed, or be hidden in part: where the host starts is a guess then. git
-// can't log in with such a URL, since it takes a part of either for the host.
+// redactorOf is ctx's redactor, and ctx with a new one if it has none.
+func redactorOf(ctx context.Context) (context.Context, *secret.Redactor) {
+	if red := secret.RedactorFrom(ctx); red != nil {
+		return ctx, red
+	}
+	red := secret.NewRedactor()
+	return secret.WithRedactor(ctx, red), red
+}
+
+// HideURL is Hide for the user name and password in a clone or source URL
+// (logins). Without Apart's mark a user name alone counts only as credentials
+// says. It also returns the URL to show in a message, as ShownURL
+// writes it. Without Apart's mark it returns raw there, as it is: a message that
+// a command can print takes its text from shownurl.
 func HideURL(ctx context.Context, raw string) (context.Context, string) {
+	ctx = hideLogin(ctx, raw)
 	if !IsApart(ctx) {
 		return ctx, raw
 	}
-	shown, readable := shownurl.Show(raw)
-	if !readable {
-		shown = shownurl.ConfiguredSource
-	}
-	shown = ShownURL(ctx, shown)
-	scheme, rest, ok := strings.Cut(raw, "://")
-	if !ok {
-		return ctx, shown
-	}
-	authority := rest
-	if i := strings.IndexAny(rest, "/?#"); i >= 0 {
-		authority = rest[:i]
-	}
-	at := strings.LastIndex(authority, "@")
-	if last := strings.LastIndex(rest, "@"); at < 0 && !readable {
-		// The login holds one of the characters that end a host. With no path
-		// after the @ it can't be told from a ref, as in https://host:org/repo@v1,
-		// so it's hidden when what follows the first colon is no port.
-		_, port, _ := strings.Cut(authority, ":")
-		notPort := !strings.HasPrefix(authority, "[") && strings.Trim(port, "0123456789") != ""
-		if notPort || strings.Contains(rest[last+1:], "/") {
-			at = last
-		}
-	}
-	if at < 0 {
-		return ctx, shown
-	}
-	user, password, _ := strings.Cut(rest[:at], ":")
-	values := []string{password}
-	// git takes "https::https://host" too, the name of a helper before the URL.
-	switch strings.ToLower(scheme[strings.LastIndex(scheme, ":")+1:]) {
-	case "http", "https":
-		values = append(values, user)
-	}
-	for _, v := range values {
-		// One at a time, since git leaves a % that starts no escape as it is and
-		// decodes the rest.
-		decoded := urlEscape.ReplaceAllStringFunc(v, func(escape string) string {
-			decoded, _ := url.PathUnescape(escape)
-			return decoded
-		})
-		values = append(values, decoded)
-		// A child's string ends at a NUL, so it prints a part of the value.
-		if strings.Contains(decoded, "\x00") {
-			values = append(values, strings.Split(decoded, "\x00")...)
-		}
-	}
-	return Hide(ctx, values...), shown
+	return ctx, ShownURL(ctx, shownurl.Source(raw))
 }
 
 // ShownURL returns shown, a URL as shownurl writes it, for a message under ctx.
@@ -271,7 +225,8 @@ type Child struct {
 }
 
 // Error returns today, the error niwa's commands print, unless ctx carries
-// Apart's mark. With the mark it returns a *Failure.
+// Apart's mark. What the child printed goes into today through Scrub. With the
+// mark it returns a *Failure.
 func Error(ctx context.Context, c Child, today error) error {
 	if !IsApart(ctx) {
 		return today
@@ -280,7 +235,8 @@ func Error(ctx context.Context, c Child, today error) error {
 }
 
 // Attached returns a *Failure whose Error is text, for a place that has no
-// context to look at. A caller that has one passes the error through For.
+// context to look at. A caller that has one passes the error through For. What
+// the child printed goes into text through Scrub.
 func Attached(c Child, text string) error {
 	f := failure(nil, c)
 	f.text = text
@@ -311,22 +267,29 @@ func failure(red *secret.Redactor, c Child) *Failure {
 	if red == nil {
 		red = secret.NewRedactor()
 	}
-	// The child inherited these.
-	for _, v := range os.Environ() {
-		if name, value, _ := strings.Cut(v, "="); config.CredentialShapedName(name) {
+	// The child inherited these. In the output kept for a caller, each value whose
+	// name config.CredentialShapedName takes goes, from the redactor's own minimum.
+	learnEnv(red, os.Environ())
+	for _, kv := range os.Environ() {
+		if name, value, _ := strings.Cut(kv, "="); config.CredentialShapedName(name) {
 			red.Register([]byte(value))
 		}
 	}
 	kept := tail(c.Output, keptOutput)
-	cut := len(c.Output) >= keptOutput
+	end := func(text string) string {
+		if len(c.Output) >= keptOutput {
+			_, text, _ = strings.Cut(text, "\n")
+		}
+		return tail(text, MaxOutput)
+	}
 	return &Failure{
 		Step: c.Step, Program: c.Program, ExitStatus: status, cause: c.Sentinel,
 		output: func() string {
-			text := userInfo.ReplaceAllString(red.ScrubCleaned(kept, cleanLines), "://")
-			if cut {
-				_, text, _ = strings.Cut(text, "\n")
-			}
-			return tail(text, MaxOutput)
+			return end(userInfo.ReplaceAllString(red.ScrubCleaned(kept, cleanLines), "://"))
+		},
+		words: func() string {
+			text, _ := cleanLines(kept)
+			return end(text)
 		},
 	}
 }
@@ -343,17 +306,41 @@ func tail(s string, max int) string {
 	return s
 }
 
-// Text is err's message with the output of the Failure it wraps, for code
-// that decides something by a child's words. It must not be shown or kept.
+// said is an error with the words of the child it's about. They are in a
+// function, so that no way to print the error prints them.
+type said struct {
+	error
+	words func() string
+}
+
+func (s *said) Unwrap() error { return s.error }
+
+// Said returns err with what the child printed, not scrubbed, for Text to find.
+// err's message stays as it is.
+func Said(err error, output string) error {
+	if err == nil {
+		return nil
+	}
+	return &said{err, func() string { return output }}
+}
+
+// Text is err's message with what the child printed, for code that decides
+// something by a child's words: a credential that Scrub takes out can hold one
+// of them. The words are those of the Failure err wraps, or those Said was given.
+// They aren't scrubbed, so the text must not be shown or kept.
 func Text(err error) string {
 	if err == nil {
 		return ""
 	}
 	var f *Failure
-	if !errors.As(err, &f) || f.text != "" {
-		return err.Error()
+	if errors.As(err, &f) && f.words != nil {
+		return err.Error() + "\n" + f.words()
 	}
-	return err.Error() + "\n" + f.Output()
+	var s *said
+	if errors.As(err, &s) {
+		return err.Error() + "\n" + s.words()
+	}
+	return err.Error()
 }
 
 // Tail is a writer that keeps the end of what's written to it.

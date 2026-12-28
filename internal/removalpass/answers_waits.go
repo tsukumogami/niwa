@@ -65,7 +65,7 @@ func (g *AnswerGate) Waits(m observe.Marker) wake.Answer {
 	}
 	a := wake.ReadWaits(run.stdout.Buf, m.SessionID)
 	if a.Reason != "" {
-		a.Reason = ScrubGateText(redactWith(run.redact, a.Reason), maxAnswerReason)
+		a.Reason = ScrubGateText(run.shown(a.Reason), maxAnswerReason)
 	}
 	return a
 }
