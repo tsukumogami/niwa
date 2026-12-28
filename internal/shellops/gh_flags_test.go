@@ -149,6 +149,11 @@ func TestGhFlagBesideOpenWord(t *testing.T) {
 		{name: "a filter joined, then a body from standard input", cmd: `gh api repos/o/r/labels -q"$Q" --input -`, want: ""},
 		{name: "a repository joined, then a word with a run-time end", cmd: `gh release edit v1 -R"$R" -n "-$X"`, want: "?release-create"},
 
+		{name: "draft written out, then a number as notes", cmd: `gh release edit v1 --draft=false -t"$T" -n '-5 a'`, want: "release-create ?release-create"},
+		{name: "draft written out, then a flag as notes", cmd: `gh release edit v1 --draft=false -t"$T" -n --x`, want: "release-create ?release-create"},
+		{name: "draft written out after a dash word", cmd: `gh release edit v1 -n"$X" -n -- --draft=false`, want: "release-create ?release-create"},
+		{name: "force written out, then a flag as source", cmd: `gh repo sync --force -b"$B" -s -x`, want: "force-push ?force-push"},
+
 		{name: "a state beside a body", cmd: "gh api -X PATCH repos/o/r/pulls/1 -f state=open --input body.json", want: "?pr-close"},
 		{name: "a color beside a body", cmd: "gh api -X PATCH repos/o/r/labels/x -f color=fff --input body.json", want: ""},
 		{name: "a force beside a body", cmd: "gh api -X PATCH repos/o/r/git/refs/heads/x -F force=false --input body.json", want: "?force-push"},

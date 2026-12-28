@@ -345,26 +345,27 @@ func (r ghReading) flagsNamed(names ...string) []ghFlag {
 	return out
 }
 
-// switched reads a flag that takes no value: on when the command has it,
-// alone or with a value the library reads as true. sure is false when it
-// is there twice or its value can't be read.
-func (r ghReading) switched(name string) (set, on, sure bool) {
+// written reads a flag that takes no value and is written out once on the
+// line: on alone or with a value the library reads as true. ok is false for
+// one that isn't there, is there twice or has a value that can't be read.
+func (r ghReading) written(name string) (on, ok bool) {
 	fs := r.flagsNamed(name)
-	if r.shifted {
-		return true, false, false
-	}
-	if len(fs) == 0 {
-		return false, false, true
+	if len(fs) != 1 || fs[0].unsure {
+		return false, false
 	}
 	f := fs[0]
-	if len(fs) > 1 || f.unsure {
-		return true, false, false
-	}
 	if !f.has {
-		return true, true, true
+		return true, true
 	}
 	on, err := strconv.ParseBool(f.value.val)
-	return true, on, err == nil && f.value.literal && !f.value.glob
+	return on, err == nil && f.value.literal && !f.value.glob
+}
+
+// switched reports whether a flag that takes no value is on. sure is false
+// when another word may set it too, or written can't read it.
+func (r ghReading) switched(name string) (on, sure bool) {
+	on, ok := r.written(name)
+	return on, !r.shifted && (ok || len(r.flagsNamed(name)) == 0)
 }
 
 // mayHideFlag reports a word only known at run time that may be a flag:
@@ -527,11 +528,12 @@ func (c *classifier) ghReading(r ghReading, argvW []string, sc *scope, depth int
 	case "release create", "release new":
 		op(ReleaseCreate)
 	case "release edit":
-		set, on, sure := r.switched("--draft")
-		if !sure || r.unknown || r.mayHideFlag(3) {
-			unres(ReasonGhFlags, ReleaseCreate)
-		} else if set && !on {
+		// A flag written out gives its step, whatever another word may be.
+		if on, ok := r.written("--draft"); ok && !on {
 			op(ReleaseCreate)
+		}
+		if _, sure := r.switched("--draft"); !sure || r.unknown || r.mayHideFlag(3) {
+			unres(ReasonGhFlags, ReleaseCreate)
 		}
 	case "workflow run":
 		if len(r.pos) < 3 {
@@ -552,11 +554,13 @@ func (c *classifier) ghReading(r ghReading, argvW []string, sc *scope, depth int
 	case "repo edit", "repo archive", "repo rename":
 		op(ForgeSettings)
 	case "repo sync":
-		// The repository may be left out, so a run-time word may be a flag.
-		if _, on, sure := r.switched("--force"); !sure || r.unknown || r.mayHideFlag(2) {
-			unres(ReasonGhFlags, ForcePush)
-		} else if on {
+		on, sure := r.switched("--force")
+		if on {
 			op(ForcePush)
+		}
+		// The repository may be left out, so a run-time word may be a flag.
+		if !sure || r.unknown || r.mayHideFlag(2) {
+			unres(ReasonGhFlags, ForcePush)
 		}
 	}
 }
@@ -825,7 +829,7 @@ func (c *classifier) ghAlias(r ghReading, argvW []string, sc *scope, depth int, 
 		c.unresolved(ReasonNonLiteralText, ghKinds, argvW, sc, ViaExecSlot)
 		return
 	}
-	_, shell, sure := r.switched("--shell")
+	shell, sure := r.switched("--shell")
 	if !sure || r.unknown || r.mayHideFlag(4) || exp.val == "-" {
 		// - reads the expansion from standard input.
 		c.unresolved(ReasonGhFlags, ghKinds, argvW, sc, via)
