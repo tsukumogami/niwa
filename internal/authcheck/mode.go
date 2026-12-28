@@ -34,10 +34,19 @@ func TakesPermissionMode(spec agentplan.LaunchSpec, mode string) bool {
 // its agent doesn't take reads as not found: the mode is then reported
 // unrecorded, never as the agent's default.
 func LaunchPermission(root, dispatchID string) authority.LaunchPermission {
+	return launchPermission(root, dispatchID, workspace.ReadLaunchRecordChecked)
+}
+
+// launchRecordReader reads the launch record of dispatchID in the workspace at
+// root.
+type launchRecordReader func(root, dispatchID string) (workspace.LaunchRecord, error)
+
+// launchPermission is LaunchPermission with the record read by read.
+func launchPermission(root, dispatchID string, read launchRecordReader) authority.LaunchPermission {
 	if err := workspace.CheckLaunchStore(root); err != nil {
 		return authority.LaunchPermission{}
 	}
-	rec, err := workspace.ReadLaunchRecordChecked(root, dispatchID)
+	rec, err := read(root, dispatchID)
 	if err != nil {
 		return authority.LaunchPermission{}
 	}

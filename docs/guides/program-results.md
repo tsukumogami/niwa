@@ -647,7 +647,17 @@ person's call without `--session` and a flag error give `usage`.
 | Field | Value |
 |---|---|
 | `schema` | `niwa.dispatch/v1` |
-| `session` | The worker just launched: `dispatch_id`, `session_id`, `short_id`, `session_name`, `instance_name`, `instance_path`, `workspace_root` and `agent`. `session_name` is there only when the dispatch was named and the agent takes a display name; it's the instance slug with hyphens and other separators written as `_`, then `-` and the token, so `--name fix-it` gives `fix_it-<token>` |
+| `session` | The worker just launched: `dispatch_id`, `session_id`, `short_id`, `session_name`, `instance_name`, `instance_path`, `workspace_root` and `agent`. `session_name` is there only when the dispatch was named, with `--name` or `--throwaway`, and the agent takes a display name; it's the instance slug with hyphens and other separators written as `_`, then `-` and the token, so `--name fix-it` gives `fix_it-<token>` |
+
+Give `--throwaway` to a session that exists only for a test and is removed
+afterwards, never to one that does real work. Its name then begins with
+`throwaway_dont_approve_`, so a person who sees one of its permission prompts
+knows not to approve it. For an agent that takes no display name, the
+instance's name carries the mark. The flag only sets the name: it doesn't start, stop
+or remove anything. The `--name` that follows the beginning may be at most 17
+characters as a slug; a longer one is refused with `usage` before anything is
+created. Without `--name` the session is `throwaway_dont_approve_test-<token>`,
+and a name that already begins that way isn't given the beginning again.
 
 `--json` needs `--detach`. `niwa dispatch --detach --json "<task>"` prints the
 document in place of the `Dispatched session` line, the `instance:` line and
@@ -1104,6 +1114,7 @@ Each `sessions` row:
 | `created` | When niwa made or remade the session record, RFC 3339 |
 | `dispatch_role` | The role the session was dispatched in: `director`, `manager`, `worker` or `none`. Always present |
 | `session_role` | The work the session does: `pr-reviewer` or `none`. Always present |
+| `throwaway` | Whether the session was dispatched under a name that begins with `throwaway_dont_approve_`, so it exists only for a test: `true` or `false`. Always present |
 | `mode` | On a row for a session `niwa dispatch` started: the same object as `mode` in [niwa.session.facts/v1](#niwasessionfactsv1). On a review row: the mode its staged record holds |
 | `activity` | Only on a row for a session `niwa dispatch` started: the same object as `activity` in niwa.session.facts/v1 |
 | `wake` | Only on a row for a session `niwa dispatch` started that has a wake record: `state`, and when the record can be read `wait_id`, `since` (RFC 3339) and `reason` when it holds one |
@@ -1194,6 +1205,13 @@ one of the three. A review row's `dispatch_role` is `none` too; its
 the session's name, its `current_name` or the sessions it dispatched, and
 nothing changes it after launch: a rename leaves it as it is, and `niwa
 resume` keeps the one in the launch record.
+
+`throwaway` is read from the name `niwa dispatch` recorded, in the instance's
+name, so it holds for an agent that takes no display name too. A name given
+by hand with that beginning counts as well, and a later rename doesn't change
+it. It is `false` on a review row and on a row for a session `niwa dispatch`
+didn't start. The text listing doesn't show it, and no removal reads it: a
+throwaway session is kept or removed as any other.
 
 The text listing has a ROLE column after SESSION. It reads `pr-reviewer` on a
 review row and the row's `dispatch_role` on every other row, with a dash for
