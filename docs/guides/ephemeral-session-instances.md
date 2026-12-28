@@ -1351,7 +1351,11 @@ name than its state, or two instances hold the same one, the refusal gives no na
 run `niwa destroy --force` without one, inside the folder. A niwa worktree below the
 folder doesn't count as inside it, and `niwa destroy` doesn't run there. No command
 removes an instance whose state can't be read, or whose `.niwa` or state file is a
-symlink. Copy out what you need from the folder and remove it by hand.
+symlink. Copy out what you need from the folder and remove it by hand. A git clone
+in it may borrow its history from the workspace's mirrors, which
+`niwa destroy --workspace` removes too, so [make it
+independent](reference-clones.md#making-one-clone-independent-by-hand) before you
+copy it.
 
 `niwa destroy --workspace` deletes nothing while one of its instances is kept this
 way, also with `--force`. It names each of them, so you can destroy those one by one first.
@@ -1361,10 +1365,9 @@ ends the hold instead, since `--force` doesn't go past a hold.
 A directory under the root that niwa doesn't list as an instance goes with the
 root, so a wake owed for work in it stops `niwa destroy --workspace` too, and
 `niwa destroy` at a root with no instances. No `--force` applies to such a directory:
-move it out of the workspace, or read or copy out what it holds and remove it by
-hand, and then run the same command again. The refusal names every such directory,
-since a wake owed for work in one that is gone keeps the others. Don't move an
-instance out this way: niwa finds an instance's sessions by where it is.
+read or copy out what it holds, its git clones as above, remove it by hand, and then
+run the same command again. The refusal names every such directory, since a wake owed
+for work in one that is gone keeps the others.
 
 Such a directory may also be an instance that somebody renamed and that lost its
 state. So it stays as well while a wake is owed for work in a folder of the workspace
@@ -1372,7 +1375,8 @@ that is gone. The reason names the session and that folder. This holds for every
 directory niwa doesn't list, since niwa can't tell which one it was, and also when the
 folder is gone because you removed it. The exception is a [half-removed
 instance](half-made-and-half-removed.md) with nothing left but an empty `.niwa/`: it
-has nothing to lose, so running the same removal again finishes it.
+has nothing to lose, so running the same removal again finishes it, unless its own
+session is still owed a wake.
 
 An instance whose folder somebody renamed by hand is still kept, because its own
 state holds the old path until the next `niwa apply`. After that apply, niwa finds

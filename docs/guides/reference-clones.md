@@ -260,6 +260,32 @@ it back to `alternates` when it fails.
 Git doesn't take the instance lock, so run `niwa dissociate` on an
 idle instance: a git command you run in the instance meanwhile isn't blocked.
 
+### Making one clone independent by hand
+
+`niwa dissociate` works on an instance niwa can read. For a clone in a directory
+niwa doesn't list, or in an instance whose state can't be read, do the same by
+hand before you copy the clone. A copy that still borrows can't read its history
+once the workspace's mirrors are gone, and `niwa destroy --workspace` removes them.
+
+A clone borrows when it has the file `.git/objects/info/alternates`. Run this at
+the top of the clone while nothing else uses it:
+
+```sh
+git repack -a -d &&
+mv .git/objects/info/alternates .git/objects/info/alternates.niwa-dissociate &&
+if git fsck; then
+  rm .git/objects/info/alternates.niwa-dissociate
+else
+  mv .git/objects/info/alternates.niwa-dissociate .git/objects/info/alternates
+  false
+fi
+```
+
+It copies what the clone borrows into the clone, sets the file aside, and deletes
+it only if `git fsck` passes without it. If the repack fails, as when the disk is
+full, nothing has changed. If the check fails, the file goes back. Either way the
+clone still borrows and can be read where it is, so don't delete the directory yet.
+
 ## Purging a commit that must not stay on the host
 
 The mirror keeps commits the remote has dropped, so a secret pushed by mistake
