@@ -362,6 +362,9 @@ records the declared plugins) is checked again before anything is stopped or
 woken: when a PATH or plugin directory its launch record names no longer passes dispatch's checks, the refusal line carries
 `environment-unusable` and so does the document.
 
+A worker or a review a program that hosts Claude Code holds gives
+`held-by-program` the same way, before anything is stopped or woken.
+
 ### The models object
 
 A retask wakes a worker on the `--model` Claude Code saved with its job, and a
@@ -430,7 +433,9 @@ instance that is there with its job entry still listed, gives `failed`, or
 take it either, `detail` gives retask's reason, and `reason` stays `failed`.
 A launch record whose launch environment names a PATH or plugin directory
 that no longer passes the checks `niwa dispatch --environment` makes gives
-`environment-unusable`, before anything is restored or launched.
+`environment-unusable`, before anything is restored or launched. A session that
+a program that hosts Claude Code holds gives `held-by-program`, also before
+anything is restored or launched.
 An empty prompt, a prompt too long for one argument, a prompt holding a NUL
 byte and a wrong argument count give `usage`; run outside a workspace, resume
 gives `not-in-workspace`. A resume with a prompt records it in the session's
@@ -2844,7 +2849,7 @@ the state words `niwa retask` already prints in its refusal line, unchanged.
 | `session-running` | cleanup, retire | The session is still running; stop it first with `niwa stop` |
 | `instance-shared` | cleanup | Another session that exists, or might, uses the same instance |
 | `instance-in-use` | cleanup | A live process is still using the instance |
-| `held-by-program` | stop, cleanup, retire, destroy, reset | A program that hosts Claude Code holds a session in the instance, or began to register one a moment ago, or a holder record that may name the instance can't be read. No flag waives it. The program ends its hold when it is done, and if the program is gone, a person ends it with `niwa hold end` |
+| `held-by-program` | retask, resume, stop, cleanup, retire, destroy, reset | A program that hosts Claude Code holds a session in the instance or the session the command names, or began to register one a moment ago, or a holder record that may name the instance can't be read. Retask and resume give it before they stop or start anything. No flag waives it. The program ends its hold when it is done, and if the program is gone, a person ends it with `niwa hold end` |
 | `removal-gate` | cleanup | The workspace's before-removal gate refused, or its setting couldn't be read |
 | `unpushed-work` | cleanup, destroy | The instance holds unpushed work or work the removal rule keeps it for; the refusal's `losses` lists it; for cleanup, its `detail` also names `niwa cleanup --discard-unpushed <target>` as what a session above the worker in its dispatch lineage, or a person from a terminal outside any agent session, runs to let the work go |
 | `session-unrecorded` | cleanup | The workspace sets `confirm_session` and koto has no record of the session on this computer. A person at a terminal removes it anyway with `niwa cleanup --confirm <target>` |

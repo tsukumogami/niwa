@@ -95,7 +95,9 @@ so and exits non-zero.
 Resume refuses, before it restores or launches anything, when no record or
 more than one matches, when the session's transcript is gone or the session is
 still running, when another program has the session open (open-elsewhere:
-close it there, then resume again), when something other than the instance
+close it there, then resume again), while a program that hosts Claude Code
+holds the session or its instance (held-by-program: the program ends its hold,
+or a person does with niwa hold end), when something other than the instance
 occupies its path, and when the record fails a check: it is read as input,
 not trusted because niwa wrote it. It also refuses, without waiting, while
 another command or program (a destroy, a reap or another resume, say) is
@@ -491,6 +493,12 @@ func runResume(cmd *cobra.Command, args []string) error {
 		return refuse(resumeRefusal(verbResume, arg, "%s", instancelock.Reason(err)))
 	}
 	defer release()
+
+	// The hold comes before settleRekey, which writes. No flag waives it.
+	if err := refuseHeldStart(verbResume, arg, root, instancePath, rec.DispatchID, rec.SessionID,
+		removalpass.ResumedRunningID(rec.SessionID, instancePath, root)); err != nil {
+		return refuse(err)
+	}
 
 	// An earlier resume may have stopped part way through moving the
 	// session's records to a new id. That move is finished before anything
