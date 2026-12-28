@@ -157,6 +157,11 @@ later `auto` or `dontAsk` counts as `default`. Other pairs that don't compare
 leave `plan`, as with two dispatchers. A mode niwa doesn't know counts as
 `default`.
 
+For a session launched in `bypassPermissions`, a later `auto` or `dontAsk` holds
+the worker as a launch in that mode does. With a machine setting of `default` or
+`acceptEdits`, the worker launches in `auto` or `dontAsk`, and
+`--permission-mode default` is refused.
+
 When niwa can't tell which mode the session runs in now, it holds the worker to
 the modes it does know, the launch mode and any mode it saw earlier, and says
 so. A worker that isn't narrowed gets a line of its own:
@@ -277,8 +282,9 @@ The explicit flag still reaches Codex: `niwa dispatch --harness codex
 unvalidated, whatever the machine setting says.
 
 niwa can't compare a Codex sandbox with a permission mode, so a dispatcher
-starts a Codex worker only when it's recorded in `bypassPermissions`. Any other
-is refused before anything is created, with or without the flag:
+starts a Codex worker only when it was launched in `bypassPermissions` and wasn't
+last seen in another mode. Any other is refused before anything is created, with
+or without the flag:
 
 ```
 niwa: error: only a dispatcher in bypassPermissions can start a codex worker, since niwa can't compare that agent's sandbox with a permission mode: dispatch 3c803591-4c01-486f-a927-f96ec399d6a7 runs in auto. A session can't change this for itself; a person can run this dispatch from a terminal outside any agent session, at the workspace root

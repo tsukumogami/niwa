@@ -198,11 +198,10 @@ func TestStopAndResumeKeepStateAndHold(t *testing.T) {
 
 // Reap and destroy end a session through deleteMapping, which removes its
 // state file and lock file with the hold, the stop note and the running mode.
-// A mode change
-// naming it is then refused with not-dispatched: the launch record outlives
-// the removal (it is the way back in for resume), so the target still
-// resolves, but no session record says dispatch started it, and nothing is
-// written.
+// A mode change naming it is then refused with not-dispatched: the launch
+// record outlives the removal (it is the way back in for resume), so the
+// target still resolves, but no session record says dispatch started it, and
+// nothing is written.
 func TestReapRemovesTheSessionState(t *testing.T) {
 	f := newModeFixture(t, "interactive")
 	if out, err := f.set(t, "auto", "--session", modeTestSession, "--json"); err != nil {

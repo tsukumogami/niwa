@@ -2656,9 +2656,10 @@ does so after the verdict is printed, writes only when the mode has changed or a
 earlier change was missed, and waits at most 250 ms. A write that fails or takes
 longer changes nothing about the verdict. A payload that names no mode isn't
 counted, and neither is one that carries `agent_id`, as a subagent's does. The
-record is in `.niwa-launch/running-mode/` under the workspace root. It goes when
-the instance is removed, and `niwa reap` removes one no launch record names after
-30 days.
+record is in `.niwa-launch/running-mode/` under the workspace root. The one for
+the id the session was dispatched under goes when the instance is removed. One
+that no launch record names, as for a session resumed under a new id, is removed
+by `niwa reap` 30 days after its last change.
 
 ## `niwa gate explain`
 
