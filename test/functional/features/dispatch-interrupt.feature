@@ -37,6 +37,34 @@ Feature: niwa dispatch stops cleanly on SIGTERM
     And niwa was ended by SIGTERM
     And the error output contains "interrupted by SIGTERM while provisioning its instance"
 
+  Scenario: a TERM during a clone whose helper ignores it leaves no helper behind
+    Given a clean niwa environment
+    And a local git server is set up
+    And a never-answering https remote "stubborn" is listening
+    And a config repo "myws" exists with body:
+      """
+      [workspace]
+      name = "myws"
+
+      [groups.tools]
+
+      [repos.stubborn]
+      url = "{repo:stubborn}"
+      group = "tools"
+      """
+    When I run niwa init from config repo "myws"
+    Then the exit code is 0
+    Given a fake claude for dispatch with session "abcdabcd-abcd-4bcd-8bcd-abcdabcdabcd"
+    And a git whose clone of "stubborn" leaves a helper that ignores SIGTERM
+    When I start "niwa dispatch stubborn-task --detach" from the workspace root in the background
+    And the clone's helper has started
+    And niwa is sent SIGTERM
+    Then niwa exits within 15 seconds
+    And the clone's helper is gone
+    And no dispatch instance remains
+    And niwa was ended by SIGTERM
+    And the error output contains "interrupted by SIGTERM while provisioning its instance"
+
   Scenario: a TERM after a detached worker is launched leaves the worker running
     Given a clean niwa environment
     And a local git server is set up

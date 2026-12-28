@@ -170,7 +170,7 @@ func (c *classifier) walkCall(call *syntax.CallExpr, sc *scope, depth int, via s
 	} else if sc.homeAt != "" {
 		c.homeGlobs(homeArgv, sc, via)
 	}
-	c.noteHomeNames(builtinTarget(argv))
+	c.noteHomeNames(builtinTarget(argv), sc)
 	// eval text and a trap handler run in this shell, so the directory they
 	// leave unfollowed (ranText, trap) is the line's own.
 	if !env.dirKnown {
@@ -2334,7 +2334,7 @@ func (c *classifier) cd(argv []arg, sc *scope, prefixHome, prefixOld bool) {
 	if m, ok := c.cdGlob(a, sc); ok {
 		a = m
 	}
-	if !a.literal || strings.HasPrefix(a.val, "-") {
+	if !a.literal || strings.HasPrefix(a.val, "-") || strings.HasPrefix(a.val, UnknownPart) {
 		sc.dirKnown = false
 		return
 	}
@@ -3148,6 +3148,29 @@ func fdPlaceholder(s string) bool {
 
 // runtimeArg is a word that only exists at run time (xargs input, find's {}).
 var runtimeArg = arg{val: NonLiteral, literal: false}
+
+// runtimeWord is runtimeArg, or in ClassifyUnknown's reading the word
+// UnknownPart stands for.
+func (c *classifier) runtimeWord() arg {
+	if c.opts.fillUnknown {
+		return arg{val: UnknownPart, literal: true, base: UnknownPart, baseLit: true}
+	}
+	return runtimeArg
+}
+
+// runtimeIn is a, a word a program fills an input into where it holds one of
+// reps: runtimeArg, or in ClassifyUnknown's reading a with UnknownPart in the
+// input's place. bare says an input that is the whole word is judged another
+// way (find's search paths), and stays runtimeArg.
+func (c *classifier) runtimeIn(a arg, bare bool, reps ...string) arg {
+	if !c.opts.fillUnknown || !a.literal || bare && slices.Contains(reps, a.val) {
+		return runtimeArg
+	}
+	for _, r := range reps {
+		a.val = strings.ReplaceAll(a.val, r, UnknownPart)
+	}
+	return arg{val: a.val, literal: true, base: path.Base(a.val), baseLit: true}
+}
 
 // Tables. Program names are compared case-folded on their base name.
 
@@ -5219,8 +5242,13 @@ func (c *classifier) producer(base string, rest []arg, argvW []string, sc *scope
 		}
 		cmd := append([]arg(nil), rest[i:]...)
 		probe := append([]arg(nil), cmd...)
+		found := in != nil && len(in.findPaths) > 0
 		if !rep.set {
-			cmd, probe = append(cmd, runtimeArg), append(probe, matchArg)
+			word := runtimeArg
+			if !found {
+				word = c.runtimeWord()
+			}
+			cmd, probe = append(cmd, word), append(probe, matchArg)
 		} else {
 			// With a replace string the input goes into the words that
 			// hold it, and nothing is added at the end.
@@ -5230,7 +5258,7 @@ func (c *classifier) producer(base string, rest []arg, argvW []string, sc *scope
 			}
 			for k := range cmd {
 				if (rep.whole && cmd[k].val == rep.s) || (!rep.whole && strings.Contains(cmd[k].val, rep.s)) {
-					cmd[k], probe[k] = runtimeArg, matchArg
+					cmd[k], probe[k] = c.runtimeIn(cmd[k], found, rep.s), matchArg
 				}
 			}
 		}
@@ -5332,7 +5360,7 @@ func (c *classifier) producer(base string, rest []arg, argvW []string, sc *scope
 						continue
 					}
 					holders = append(holders, len(cmd))
-					cmd = append(cmd, runtimeArg)
+					cmd = append(cmd, c.runtimeIn(rest[j], true, "{}"))
 					if rest[j].literal && j > i+1 {
 						probe = append(probe, arg{val: strings.ReplaceAll(rest[j].val, "{}", findMatch), literal: true})
 					} else {
@@ -5390,6 +5418,7 @@ func (c *classifier) producer(base string, rest []arg, argvW []string, sc *scope
 			v := rest[i].val
 			if v == "-x" || v == "-X" || v == "--exec" || v == "--exec-batch" {
 				var cmd []arg
+				last := c.runtimeWord()
 				for _, a := range rest[i+1:] {
 					if a.val == ";" {
 						break
@@ -5397,13 +5426,14 @@ func (c *classifier) producer(base string, rest []arg, argvW []string, sc *scope
 					if fdPlaceholder(a.val) {
 						// fd fills a placeholder in anywhere in a word,
 						// as find does {}.
-						cmd = append(cmd, runtimeArg)
+						cmd = append(cmd, c.runtimeIn(a, false, fdPlaceholders...))
+						last = runtimeArg
 					} else {
 						cmd = append(cmd, a)
 					}
 				}
 				if len(cmd) > 0 && c.handOn(cmd) {
-					c.dispatch(append(cmd, runtimeArg), nil, sc, depth, via, nil)
+					c.dispatch(append(cmd, last), nil, sc, depth, via, nil)
 				}
 				return
 			}
@@ -6094,9 +6124,12 @@ func (w inputWrites) any() bool { return w.always || len(w.nameIn) > 0 }
 
 // matchInputs returns how a probe wrote the matched file. A name a glob gives
 // (WriteTarget.Name) is a file of the directory it is in, and not the match.
-func (c *classifier) matchInputs() inputWrites {
+func (c *classifier) matchInputs() inputWrites { return matchInputsOf(c.writes) }
+
+// matchInputsOf is matchInputs for the targets ws.
+func matchInputsOf(ws []WriteTarget) inputWrites {
 	var out inputWrites
-	for _, w := range c.writes {
+	for _, w := range ws {
 		switch {
 		case w.Name != "" || !strings.Contains(w.Path, findMatch):
 		case w.NameIn == "" || strings.Contains(w.NameIn, findMatch):
@@ -6143,21 +6176,29 @@ func globsMatch(cmd Command) bool {
 // fillMatch puts word in the match's place in s.
 func fillMatch(s, word string) string { return strings.ReplaceAll(s, findMatch, word) }
 
-// fillDir is fillMatch for a directory, where an absolute word starts the
-// path again, as cd "$1" does.
-func fillDir(s, word string) string {
-	if at := strings.Index(s, findMatch); at >= 0 && path.IsAbs(word) {
+// fillDir is fillMatch for a directory (fillDirAt).
+func fillDir(s, word string) string { return fillDirAt(s, findMatch, word) }
+
+// fillDirAt puts word in mark's place in the directory s, where an absolute
+// word starts the path again, as cd "$1" does.
+func fillDirAt(s, mark, word string) string {
+	if at := strings.Index(s, mark); at >= 0 && path.IsAbs(word) {
 		s = s[at:]
 	}
-	return fillMatch(s, word)
+	return strings.ReplaceAll(s, mark, word)
 }
 
 // fillGlobs records each of a probe's commands that globsMatch holds for,
 // once for every literal or glob word, with the word in the match's place.
 func (c *classifier) fillGlobs(cmds []Command, words []arg) {
+	c.fillGlobsAt(cmds, findMatch, words)
+}
+
+// fillGlobsAt is fillGlobs with mark, which holds findMatch, for the match.
+func (c *classifier) fillGlobsAt(cmds []Command, mark string, words []arg) {
 	seen := map[string]bool{}
 	for _, cmd := range cmds {
-		if !globsMatch(cmd) || seen[commandKey(cmd)] {
+		if !globsMatch(cmd) || !strings.Contains(cmd.Dir+" "+strings.Join(cmd.Patterns, " "), mark) || seen[commandKey(cmd)] {
 			continue
 		}
 		seen[commandKey(cmd)] = true
@@ -6166,15 +6207,15 @@ func (c *classifier) fillGlobs(cmds []Command, words []arg) {
 				continue
 			}
 			t := cmd
-			t.Dir, t.First, t.Assigns, t.Emits = fillDir(cmd.Dir, a.val), false, nil, ""
+			t.Dir, t.First, t.Assigns, t.Emits = fillDirAt(cmd.Dir, mark, a.val), false, nil, ""
 			t.Argv, t.Patterns = make([]string, len(cmd.Argv)), make([]string, len(cmd.Patterns))
 			size := len(t.Dir)
 			for i, w := range cmd.Argv {
-				t.Argv[i] = fillMatch(w, a.val)
+				t.Argv[i] = strings.ReplaceAll(w, mark, a.val)
 				size += len(t.Argv[i])
 			}
 			for i, p := range cmd.Patterns {
-				t.Patterns[i] = fillMatch(p, a.val)
+				t.Patterns[i] = strings.ReplaceAll(p, mark, a.val)
 				size += len(t.Patterns[i])
 			}
 			if !c.step() || !c.grow(0, size) {

@@ -432,7 +432,7 @@ func gitRunStreams(ctx context.Context, netCall string, env, config []string, st
 		testhook.ProbeGitEnv(testhook.KindLocal, sub, procEnv)
 	}
 	cmd := exec.CommandContext(ctx, "git", full...)
-	exited := makeDisposable(ctx, cmd)
+	makeDisposable(ctx, cmd)
 	cmd.Env = procEnv
 	// Under WithUnattendedGit a call that sends git nothing leaves Stdin nil,
 	// which exec opens as the null device.
@@ -443,7 +443,6 @@ func gitRunStreams(ctx context.Context, netCall string, env, config []string, st
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
 	err := cmd.Run()
-	exited()
 	if err != nil {
 		today := fmt.Errorf("git %s: %w", sub, err)
 		if msg := strings.TrimSpace(stderr.String()); msg != "" {

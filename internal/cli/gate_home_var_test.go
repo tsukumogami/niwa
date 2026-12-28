@@ -259,15 +259,16 @@ func TestGateHookHomeVariableInText(t *testing.T) {
 		`ssh h 'rm -rf $HOME/.claude'`,
 		// Nor is a path that reaches $HOME through something else.
 		`D="$HOME/.claude"; echo x > "$D/settings.json"`,
-		`cd "$HOME/.claude" && echo x > "$F"`,
-		`for f in "$HOME/.claude/settings.json"; do rm "$f"; done`,
 		"alias r='rm $HOME/.claude/settings.json'\nr",
 	} {
 		wantVerdict(t, c, bash(t, inst, showSessionA, c, "default"), gate.VerdictNone)
 	}
 	// A writer a wrapper, find or xargs starts gets its words from the
-	// shell, $HOME filled in, so it is read as its ~ spelling is.
+	// shell, $HOME filled in, so it is read as its ~ spelling is. So is a
+	// loop's item, and a name known only at run time may be any in its folder.
 	for _, c := range []string{
+		`cd "$HOME/.claude" && echo x > "$F"`,
+		`for f in "$HOME/.claude/settings.json"; do rm "$f"; done`,
 		`sudo tee "$HOME/.claude/settings.json" < x`,
 		`env cp x "$HOME/.claude/settings.json"`,
 		`find "$HOME/.claude" -exec rm {} \;`,

@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/tsukumogami/niwa/internal/testutil/gitquiet"
 )
 
 // The marketplace a Fixture pins and the plugin it enables from it.
@@ -124,12 +126,12 @@ func (f *Fixture) Git(t testing.TB, args ...string) string {
 	t.Helper()
 	cmd := exec.Command("git", args...)
 	cmd.Dir = f.Clone
-	cmd.Env = []string{
-		"PATH=" + os.Getenv("PATH"), "HOME=" + f.Home,
+	cmd.Env = append(gitquiet.Env(),
+		"PATH="+os.Getenv("PATH"), "HOME="+f.Home,
 		"GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_SYSTEM=/dev/null",
 		"GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@example.com",
 		"GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@example.com",
-	}
+	)
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		t.Fatalf("git %v: %v\n%s", args, err, out)

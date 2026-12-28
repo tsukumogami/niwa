@@ -83,7 +83,7 @@ func (c *classifier) pwdSame(sc *scope) bool {
 // is the directory the walker follows: the statement is the line's own, not
 // text a command runs, and pwdDir can read it.
 func (c *classifier) pwdReadable(sc *scope, depth int, via string) bool {
-	if depth > 0 || via != "" || c.probing {
+	if depth > 0 || via != "" || c.probing && !c.bodyProbe {
 		return false
 	}
 	_, ok := c.pwdDir(sc)
@@ -94,7 +94,7 @@ func (c *classifier) pwdReadable(sc *scope, depth int, via string) bool {
 // is read as the relative path at that point: pwdReadable doesn't hold, but
 // PWD still holds the shell's directory.
 func (c *classifier) pwdRelative(sc *scope, depth int, via string) bool {
-	return !c.probing && !c.pwdReadable(sc, depth, via) && c.pwdSame(sc)
+	return (!c.probing || c.bodyProbe) && !c.pwdReadable(sc, depth, via) && c.pwdSame(sc)
 }
 
 // pwdShaped reports whether every $PWD in words starts the word it lands
