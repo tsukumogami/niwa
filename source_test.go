@@ -489,8 +489,8 @@ var sharedParts = map[string]parts{
 			RecordFieldError.Unwrap UnusableError.Error UnusableError.Problem UnusableError.RefusalReason
 			UnusableError.Unwrap
 			attributeParserSafe attributeValuePattern checkRecordedDenyList checkRecordedEnvironment checkRecordedSettings
-			hookEntries identityPattern niwaBinaryName recordTokenRe recordedPath sessionStateDirShape
-			splitInheritedAttributes wakeWatcherOnShape workerWritableAreas`,
+			hookEntries identityPattern niwaBinaryName notRegularError.Error recordTokenRe recordedPath sessionStateDirShape
+			splitInheritedAttributes tooLargeError.Error wakeWatcherOnShape workerWritableAreas`,
 		was: map[string]string{
 			"ApplyEnv":                    "applyLaunchEnv",
 			"AttributeEntries":            "lineageEntries",

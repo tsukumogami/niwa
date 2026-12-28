@@ -41,7 +41,8 @@ const unstickMax = 64 << 10
 // reset of the count clears. InFlight is the start of an act whose outcome
 // isn't drained yet, zero when none is. PendingWake is set while the session
 // is stopped by an act whose wake wasn't delivered. DroppedWake is for such a
-// wake once it was given up on: a removal reads it, and nothing here writes it.
+// wake once it was given up on: the watcher writes and clears it
+// (dropped_wake.go), and a removal reads it.
 type UnstickState struct {
 	Schema      string       `json:"schema"`
 	Class       Class        `json:"class,omitempty"`
@@ -93,6 +94,10 @@ type UnstickState struct {
 	// stalled session (bringback.go). No dialog field moves with it, and
 	// nothing that clears those touches it.
 	BringBack *BringBackState `json:"bring_back,omitempty"`
+
+	// extra are the members of the file niwa doesn't know, written back as
+	// they were read (extra_members.go).
+	extra *extraMembers
 }
 
 // PendingWake is the wake still owed to a session an act stopped without
@@ -102,12 +107,17 @@ type UnstickState struct {
 // session is still stopped on that turn, and drops it once it is
 // PendingWakeMaxAge old. RefusedAt is when a try at it was last refused with
 // no wake sent; the next try waits until RefusedWait later. A try refused
-// disarmed doesn't set it.
+// disarmed doesn't set it. UnconfirmedStop says the stop wasn't seen to settle,
+// and no pass has read the session as stopped since.
 type PendingWake struct {
 	StoppedAt time.Time `json:"stopped_at"`
 	TurnID    string    `json:"turn_id"`
 	Class     Class     `json:"class,omitempty"`
 	RefusedAt time.Time `json:"refused_at,omitzero"`
+
+	UnconfirmedStop bool `json:"unconfirmed_stop,omitempty"`
+
+	extra *extraMembers
 }
 
 // PendingWakeMaxAge is how long a pending wake is kept before it is dropped
@@ -117,22 +127,33 @@ const PendingWakeMaxAge = 24 * time.Hour
 // DroppedWake is the mark a wake leaves when it is given up on: the session
 // was stopped in the middle of its work and nobody woke it. StoppedAt and
 // TurnID are the dropped wake's, DroppedAt is when it was dropped and Why a
-// word for the reason. The mark stands until a turn ran after the stop. A
+// word for the reason (the Drop words, dropped_wake.go). UnconfirmedStop is
+// PendingWake's, and set for a stop command that failed too; Standing doesn't
+// look at it. The mark stands until a turn ran
+// after the stop. A
 // removal finds it through the session's marker, or through the session's own id
 // when no marker is there, so whoever writes it keeps the marker and this file
 // for as long as it stands, also for a session that is gone or finished.
-// Both go once the instance's folder is gone, since nothing is left to protect
-// then; a look at the folder that fails for any other reason leaves them.
+// Both go once the instance's folder is gone, or another dispatch's instance is
+// at its path, and a pass reads the session finished or gone with no act under
+// way, since nothing is left to protect then; a look at the folder that fails for any other reason
+// leaves them.
 type DroppedWake struct {
 	StoppedAt time.Time `json:"stopped_at"`
 	TurnID    string    `json:"turn_id"`
 	DroppedAt time.Time `json:"dropped_at"`
 	Why       string    `json:"why"`
+
+	UnconfirmedStop bool `json:"unconfirmed_stop,omitempty"`
+
+	extra *extraMembers
 }
 
 // WakeStanding is whether a session is still cut off where niwa stopped it. A
 // removal keeps the session's instance on every answer but WakeOver, and a
-// writer may clear a DroppedWake on WakeOver only.
+// writer may clear a DroppedWake on WakeOver only, but for one whose stop was
+// never confirmed: that one goes too when a pass sees the session running
+// (checkMark).
 type WakeStanding int
 
 const (
@@ -349,6 +370,10 @@ func RemoveUnstickState(home, sessionID string) error {
 // rename, so a crash leaves the state under one id or the other, never both,
 // and a state that can't be read moves as it is. No state under from is no
 // error, which makes a move that was cut short safe to run again.
+//
+// The replaced state's owed wake or mark isn't lost: when its stop is the
+// later one, or the moved state has neither, it is written into the moved
+// state before the rename. A move cut short between the two finds it there.
 func moveUnstickState(home, from, to string) error {
 	src, err := unstickPath(home, from)
 	if err != nil {
@@ -356,6 +381,9 @@ func moveUnstickState(home, from, to string) error {
 	}
 	dst, err := unstickPath(home, to)
 	if err != nil {
+		return err
+	}
+	if err := keepLaterCut(home, from, to); err != nil {
 		return err
 	}
 	if err := os.Rename(src, dst); err != nil && !errors.Is(err, os.ErrNotExist) {

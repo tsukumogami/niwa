@@ -6,6 +6,10 @@
 # number modulo the number of parts is its part. So a test or a pin that's added,
 # renamed or removed moves no other test. The parts aren't quite equal in size.
 #
+# On macOS each part runs as two halves side by side, a and b, each a process of
+# its own. An index with a letter after it, "0a", pins to that half too. Any other
+# test, pinned to a part or not, goes to the half its name gives.
+#
 # On Linux scripts/ci/unit-suite.sh runs three parts and reads this file too.
 # There the pins to 0, 1 and 2 hold, and a test pinned to 3 goes by its name. The
 # tests that read docs/ run apart on Linux (scripts/ci/cli-docs-tests.txt), so
@@ -18,9 +22,9 @@
 # internal/cli/apply_pipeline_test.go and apply_pipeline_probe_test.go. They
 # share pipelineTypes, whose sync.Once source importer type-checks the standard
 # library, cobra and internal/workspace once per test process, and the first of
-# them to run pays for it. Split across parts, each process pays. Keep these
-# five in the same part. A new test that calls pipelineFileSet belongs with them,
-# and isn't placed there on its own: list the callers with
+# them to run pays for it. Split across processes, each process pays. Keep these
+# five in the same half of one part. A new test that calls pipelineFileSet
+# belongs with them, and isn't placed there on its own: list the callers with
 #   grep -n 'pipelineFileSet()' internal/cli/*_test.go
 # (the function's own definition and checkPipelinePackage's check show too).
 #
@@ -33,12 +37,23 @@
 # least time, when the others still went by their place in the list. A part
 # beside a package (scripts/ci/macos-beside-packages.txt) counted as slower.
 #
-# They stayed where they were when the others began to go by their names, since
-# no part comes near 1500 s that way (see below). With the 5365 tests macOS had
-# at 049b281ec the parts get 1352, 1367, 1350 and 1296, the 50 pinned ones among
-# them. Their go test time is estimated from three runs of main in four parts:
-# 52216114939 (5a14fbc71), 52225151233 (ba14865dc) and 52228668130 (049b281ec).
-# The times beside the pins below are still those of the older runs.
+# They stayed where they were when the others began to go by their names: the
+# estimate below puts each part well below its limit of 30 minutes. They stayed
+# again when each part became two halves. Only the unit is pinned to a half. The
+# other pins go to the half their name gives: in run 52284997826, the one run that
+# had timed all the halves on macOS by then, the two of a part were at most 58 s
+# apart. All of internal/removal ran beside part 3 then, and nothing beside part 4.
+#
+# With the 5365 tests macOS had at 049b281ec the parts get 1352, 1367, 1350 and
+# 1296, the 50 pinned ones among them. Their go test time is estimated from three
+# runs of main in four parts: 52216114939 (5a14fbc71), 52225151233 (ba14865dc)
+# and 52228668130 (049b281ec). The times beside the pins below are still those of
+# the older runs.
+#
+# These are times for a part run as one process, as it was in those runs. As two
+# halves side by side a part takes less: in run 52262399993 the slower half of
+# part 2 took 605, 721 and 878 s, where the whole part had taken 1147, 1185 and 965
+# s on main just before.
 #
 # What a part's time counts:
 #   - The tests that go there and were in a report: 115 in all, 48 of them pinned.
@@ -53,25 +68,27 @@
 # those three runs one part took from 1015 to 1214 s, so a run can put the parts
 # in another order.
 #
-# When parts take 1500 s or more, read the reports of the last few complete runs
-# and place every pin again: count first what the tests that aren't pinned bring
-# to each part, then add the pins, largest first, each to the part that then has
-# the least time, keeping the unit whole. Which part a test without a pin goes to
-# is what cli-shard.sh prints for each index of 4, over the sorted list of tests
-# and this file.
+# go test should take less than 800 s for each half. When halves often take
+# longer, read the reports of the last few complete runs and place every pin
+# again: count first what the tests that aren't pinned bring to each half, then
+# add the pins, largest first, each to the half that then has the least time (the
+# index with its letter), keeping the unit whole. Which half a test without a pin
+# goes to is what cli-shard.sh prints for each index of 4 and letter, over the
+# sorted list of tests and this file.
 #
 # A pin that goes from a part with no package beside it to one that has one takes
 # longer there: at most 1.07 times as long beside internal/gate (run 51979612150)
 # and 1.24 times beside internal/removal (run 51991116385), and as much less the
-# other way. If placing the pins again isn't enough, move a package or split
-# again. Don't move single tests after one run: the runner's speed changes a
-# part's time more than they do.
+# other way. In both runs a part was still one process, and all of
+# internal/removal ran beside it, not half as now. If placing the pins again
+# isn't enough, move a package or split again. Don't move single tests after one
+# run: the runner's speed changes a part's time more than they do.
 
-0 TestPipelineWalkProbes                                             # unit; 35.4 s
-0 TestApplyPipelineReachersAreAnnotated                              # unit; 32.7 s
-0 TestApplyPipelineSinksCalledOnlyFromCLI                            # unit; 50.8 s
-0 TestSinkUsesProbe                                                  # unit; imports internal/workspace; in no report
-0 TestWorkspaceReachersProbe                                         # unit; shares the importer only; in no report
+0a TestPipelineWalkProbes                                            # unit; 35.4 s
+0a TestApplyPipelineReachersAreAnnotated                             # unit; 32.7 s
+0a TestApplyPipelineSinksCalledOnlyFromCLI                           # unit; 50.8 s
+0a TestSinkUsesProbe                                                 # unit; imports internal/workspace; in no report
+0a TestWorkspaceReachersProbe                                        # unit; shares the importer only; in no report
 3 TestCleanupConfirm_DiscardsOnlyWhatThePromptListed                 # 167.0 s
 1 TestObserverHoldsForAnEntryItCantPlace                             # 142.6 s
 3 TestAMirrorWithAGapNeverLosesWork                                  # 82.4 s

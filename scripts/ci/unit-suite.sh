@@ -28,7 +28,9 @@
 # in exactly one part. Nothing else would notice a test that no run picked. It
 # checks the macOS job's four parts the same way: the same script picks them,
 # from the whole list with the tests that read docs/ still in it, and that job
-# doesn't check them. The same goes for the packages of the five macOS jobs:
+# doesn't check them. (The two halves each part runs in are the other way round:
+# only that job checks them.) This script checks the packages of the five macOS
+# jobs too:
 # macos-packages.sh picks them there and here, from macos-beside-packages.txt.
 # internal/removal's tests run there in two halves, beside two of the parts, and
 # are compared with its full list here too: macos-removal.sh picks them, there
@@ -67,7 +69,8 @@
 # measured: on eight cores, in one run each, internal/cli took 428 seconds in
 # three parts at once and 936 in one piece. Fewer wasn't tried, and a part that
 # shares its processors comes closer to its limit. On macOS each part has a job
-# of its own, shared only with the packages macos-beside-packages.txt names.
+# of its own, where its two halves share the processors with each other and with
+# what macos-beside-packages.txt names.
 #
 # The local race check gives the whole script 2700 seconds (timeout_secs in the
 # verification map). Measured on 25 December 2026, on six cores with the three
