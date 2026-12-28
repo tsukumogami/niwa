@@ -289,6 +289,25 @@ func TestLaunchStoreRefusesANonDirectoryOrAnotherOwner(t *testing.T) {
 	})
 }
 
+// A file of another user in the store is refused, and not as one that isn't
+// there. A holder record like that counts as one niwa can't read.
+// Not parallel: currentUID is package state.
+func TestReadStoreFileRefusesAnotherOwnersFile(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "record.json")
+	if err := WriteStoreFile(path, []byte("{}")); err != nil {
+		t.Fatal(err)
+	}
+	if data, err := ReadStoreFile(path, 16); err != nil || string(data) != "{}" {
+		t.Fatalf("its owner reads %q, %v", data, err)
+	}
+	other := os.Getuid() + 1
+	currentUID = func() int { return other }
+	t.Cleanup(func() { currentUID = os.Getuid })
+	if _, err := ReadStoreFile(path, 16); err == nil || errors.Is(err, fs.ErrNotExist) || !strings.Contains(err.Error(), "not owned by the current user") {
+		t.Errorf("read error = %v, want an owner refusal", err)
+	}
+}
+
 // A writer repairs a loose mode on a real store directory rather than
 // refusing it, and a missing store still reads as nothing there.
 func TestLaunchStoreWriterRepairsALooseModeAndAMissingStoreReadsAsNone(t *testing.T) {

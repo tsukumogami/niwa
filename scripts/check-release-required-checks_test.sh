@@ -15,8 +15,9 @@
 # lines) or by all but one combination of two axes, one listed in both forms,
 # a name with a backslash or that reads as a number, a workflow that can't be
 # read a second time, matrices nobody listed, a job of the same name in
-# another workflow, a combination whose name can't be worked out, and
-# a line for a part the matrix no longer has.
+# another workflow, a combination whose name can't be worked out,
+# a line for a part the matrix no longer has, and the jobs that a job needs
+# together with a listed one.
 #
 # Usage: bash scripts/check-release-required-checks_test.sh (from the repository root)
 # Needs yq (mikefarah v4) and jq.
@@ -236,24 +237,31 @@ printf '%s\n' "$filtered_dispatch" >"$d/test.yml"
 expect "a job whose if: excludes workflow_dispatch is skipped on a dispatch" 1 "^skipped-on-dispatch: 'test.yml: Negated'" "$d"
 
 # --- from the jobs back to the list ------------------------------------------
-# The repository's own workflows, with the last internal/cli part of the macOS
-# unit matrix taken out of the list and nothing else changed.
+# without <directory> <the line's text>: the repository's own workflows, with
+# that line taken out of the list and nothing else changed, have that one line
+# missing.
 own="$root/.github/workflows/prepare-release.yml"
-d="$work/ownmissing"; mkdir -p "$d"
-cp "$root"/.github/workflows/*.yml "$d/"
-gone=$(grep -E '^ *test\.yml: Test \(macOS unit, internal/cli ' "$own" | tail -n 1 | sed 's/^ *//')
-awk -v n="$gone" '{ l = $0; sub(/^ */, "", l) } l != n' "$own" >"$d/prepare-release.yml"
-if [ -z "$gone" ] || [ "$(diff "$own" "$d/prepare-release.yml" | grep -c '^[<>]')" -ne 1 ]; then
-  fail "the repository's own list has no macOS unit internal/cli line to take out"
-else
+without() {
+  local d="$work/$1" gone=$2 out got
+  mkdir -p "$d"
+  cp "$root"/.github/workflows/*.yml "$d/"
+  awk -v n="$gone" '{ l = $0; sub(/^ */, "", l) } l != n' "$own" >"$d/prepare-release.yml"
+  if [ -z "$gone" ] || [ "$(diff "$own" "$d/prepare-release.yml" | grep -c '^[<>]')" -ne 1 ]; then
+    fail "the repository's own list has no line '$gone' to take out"
+    return
+  fi
   out=$(bash "$check" "$d/prepare-release.yml" "$d" 2>&1)
   got=$?
   if [ "$got" -eq 1 ] && [ "$(grep -c . <<<"$out")" -eq 1 ] && grep -qF -- "missing: '$gone'" <<<"$out"; then
-    pass "a part taken out of the repository's own list is missing"
+    pass "'$gone' taken out of the repository's own list is missing"
   else
-    fail "a part taken out of the repository's own list: exit $got, want 1 and only '$gone' missing; output: $out"
+    fail "'$gone' taken out of the repository's own list: exit $got, want 1 and only that line missing; output: $out"
   fi
-fi
+}
+without ownmacos "$(grep -E '^ *test\.yml: Test \(macOS unit, internal/cli ' "$own" | tail -n 1 | sed 's/^ *//')"
+without ownunit "test.yml: Test (Linux unit, internal/cli 2 of 3)"
+without ownfunctional "test.yml: Test (Linux functional)"
+without ownchecks "test.yml: Test (Linux checks)"
 
 d=$(fixture partbare 'Test (b)')
 printf '%s\n' 'on: {push: {branches: [main]}}' 'jobs: {test: {name: Test, strategy: {matrix: {os: [a, b, c]}}, runs-on: x, steps: [{run: "true"}]}}' >"$d/ci.yml"
@@ -280,16 +288,20 @@ printf '%s\n' 'on: workflow_dispatch' 'jobs: {n: {name: "1.0", runs-on: x, steps
 expect "a line 1 doesn't stand for a job named 1.0" 1 "^unknown: 'ci.yml: 1' is not a job" "$d"
 
 # A yq that fails the third time it is given test.yml, which is when the check
-# goes back from the jobs to the list.
+# goes back from the jobs to the list, or the fourth, when it reads what each
+# job needs.
 d=$(fixture unread 'test.yml: Mac 1')
 printf '%s\n' "$filtered_dispatch" >"$d/test.yml"
 mkdir "$d/bin"
 printf '%s\n' '#!/usr/bin/env bash' \
-  'case "$*" in *test.yml) echo read >>"$READS"; [ "$(wc -l <"$READS")" -lt 3 ] || exit 1 ;; esac' \
+  'case "$*" in *test.yml) echo read >>"$READS"; [ "$(wc -l <"$READS")" -lt "$FAIL_AT" ] || exit 1 ;; esac' \
   'exec "$REAL_YQ" "$@"' >"$d/bin/yq"
 chmod +x "$d/bin/yq"
-READS="$d/reads" REAL_YQ=$(command -v yq) PATH="$d/bin:$PATH" \
-  expect "a workflow that can't be read again is an error, not a whole list" 2 "cannot read .*/test.yml" "$d"
+for n in 3 4; do
+  : >"$d/reads"
+  FAIL_AT=$n READS="$d/reads" REAL_YQ=$(command -v yq) PATH="$d/bin:$PATH" \
+    expect "a workflow that can't be read a time $n is an error, not a whole list" 2 "cannot read .*/test.yml" "$d"
+done
 
 d=$(fixture unlisted 'test.yml: Mac 1\ntest.yml: Mac 2\nTests')
 printf '%s\n' "$filtered_dispatch" >"$d/test.yml"
@@ -317,6 +329,38 @@ d=$(fixture stalepart 'test.yml: Mac 1\ntest.yml: Mac 3')
 printf '%s\n' "$filtered_dispatch" >"$d/test.yml"
 expect "a line for a part the matrix no longer has is unknown" 1 "^unknown: 'test.yml: Mac 3' is not a job of test.yml" "$d"
 expect "and the part it stood for is missing" 1 "^missing: 'test.yml: Mac 2'" "$d"
+
+# --- the jobs a job needs together with a listed one --------------------------
+collected='on: {push: {branches: [main]}, workflow_dispatch: }
+jobs:
+  a: {name: A, runs-on: x, steps: [{run: "true"}]}
+  b: {name: "B ${{ matrix.n }}", strategy: {matrix: {n: [1, 2]}}, runs-on: x, steps: [{run: "true"}]}
+  c: {name: C, runs-on: x, steps: [{run: "true"}]}
+  all: {name: All, needs: [a, b, c], runs-on: x, steps: [{run: "true"}]}
+  alone: {name: Alone, runs-on: x, steps: [{run: "true"}]}
+  after: {name: After, needs: alone, runs-on: x, steps: [{run: "true"}]}'
+# collect <directory> <list>: that workflow, with this list.
+collect() {
+  d=$(fixture "$1" "$2")
+  printf '%s\n' "$collected" >"$d/ci.yml"
+}
+collect needswhole 'ci.yml: A\nci.yml: B 1\nci.yml: B 2\nci.yml: C'
+expect "every job a job needs has a line, and that job needs none" 0 - "$d"
+collect needsone 'ci.yml: A\nci.yml: B 1\nci.yml: B 2'
+expect "a job needed together with a listed one is missing" 1 "^missing: 'ci.yml: C' of ci.yml is needed by the job all " "$d"
+collect needsmatrix 'ci.yml: A\nci.yml: C'
+expect "so is each job of a matrix that isn't listed at all" 1 "^missing: 'ci.yml: B 1'" "$d"
+expect "and its last one in the same run" 1 "^missing: 'ci.yml: B 2'" "$d"
+collect needsbare 'A\nB 1\nB 2'
+expect "a bare line's neighbour is missing as a bare line" 1 "^missing: 'C' of ci.yml" "$d"
+collect needscollector 'ci.yml: All'
+expect "a list that names only the waiting job is accepted" 0 - "$d"
+collect needsnone 'ci.yml: Alone'
+expect "a job that waits for the listed one alone asks for nothing" 0 - "$d"
+
+d=$(fixture needscall 'ci.yml: A')
+printf '%s\n' "$collected" | sed 's/^  c: .*/  c: {name: C, uses: .\/.github\/workflows\/other.yml}/; s/\[a, b, c\]/[a, c]/' >"$d/ci.yml"
+expect "a needed call of a reusable workflow can't be compared" 1 "^unknowable: the job c of ci.yml is needed by the job all " "$d"
 
 if [ "$failures" -eq 0 ]; then
   echo "check-release-required-checks_test: all cases passed"

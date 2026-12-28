@@ -85,6 +85,7 @@ type gitInvocation struct {
 	cfg        map[string]arg // -c and GIT_CONFIG_* keys, lower-cased
 	cfgUnknown bool           // a non-literal key
 	dir        *scope
+	takes      takesDir // for ClassifyTakes
 }
 
 // gitConfigPairs reads the GIT_CONFIG_KEY_n / GIT_CONFIG_VALUE_n pairs git
@@ -180,6 +181,7 @@ func (c *classifier) git(rest []arg, argvW []string, sc *scope, depth int, via s
 		// exported leaves the configuration unknown.
 		inv.cfgUnknown = true
 	}
+	rest = c.takesWords(rest)
 	i := 0
 	for i < len(rest) {
 		a := rest[i]
@@ -211,6 +213,7 @@ func (c *classifier) git(rest []arg, argvW []string, sc *scope, depth int, via s
 			// git -C - names a directory called -, not OLDPWD, so the
 			// previous directory isn't read (prefixOld).
 			c.cd([]arg{{val: "cd", literal: true}, rest[i+1]}, inv.dir, false, true)
+			c.takesMove(&inv, rest[i+1])
 			i += 2
 		case v == "--config-env" || strings.HasPrefix(v, "--config-env="):
 			// --config-env=<key>=<VAR> sets key from the variable VAR, whose
@@ -277,6 +280,7 @@ func (c *classifier) git(rest []arg, argvW []string, sc *scope, depth int, via s
 	if !c.noHelp && gitHelp(args) {
 		return
 	}
+	c.gitTakes(name, args, &inv, via)
 	// Of the text git runs from its options, only rebase -x is handed to
 	// sh as it stands (exactShellTextArg). filter-branch evals its filters
 	// in its own shell's environment, difftool and mergetool -x get the

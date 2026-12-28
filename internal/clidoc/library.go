@@ -44,6 +44,16 @@ const (
 	ReasonLockOtherInstance = "lock-other-instance"
 	// ReasonLockReleased: a verdict was asked under a lock already released.
 	ReasonLockReleased = "lock-released"
+	// ReasonInstanceNotPrepared: the instance isn't one PrepareInstance
+	// returned in this process.
+	ReasonInstanceNotPrepared = "instance-not-prepared"
+	// ReasonInstanceRemoving: the removal of the instance has begun.
+	ReasonInstanceRemoving = "instance-removing"
+	// ReasonSessionInUse: niwa started a session with the session id.
+	ReasonSessionInUse = "session-in-use"
+	// ReasonHoldUnsettled: a call failed, and niwa couldn't make sure that no
+	// hold of it is left and that an earlier one is as it was.
+	ReasonHoldUnsettled = "hold-unsettled"
 )
 
 var libraryReasons = []string{
@@ -61,6 +71,10 @@ var libraryReasons = []string{
 	ReasonNotInstanceRoot,
 	ReasonLockOtherInstance,
 	ReasonLockReleased,
+	ReasonInstanceNotPrepared,
+	ReasonInstanceRemoving,
+	ReasonSessionInUse,
+	ReasonHoldUnsettled,
 }
 
 // LibraryReasons returns the words only the library gives.

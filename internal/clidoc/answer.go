@@ -73,6 +73,7 @@ var reasonAnswers = []ReasonAnswer{
 	{"cleanup-incomplete", AnswerByCaller},
 	{ReasonRemovalRecordUnwritten, AnswerCouldNotCheck},
 	{"state-unknown", AnswerByCaller},
+	{ReasonHeldByProgram, AnswerByCaller},
 	{"removal-gate", AnswerByCaller},
 }
 

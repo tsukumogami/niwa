@@ -2,6 +2,10 @@
 // .claude/shirabe-extensions/verification-map.json, the map of local checks
 // /work-on runs, against the workflow job it names.
 //
+// That job, "Test (ubuntu-latest)", runs no suite. It needs the jobs that do,
+// has no condition, and so passes only when all of them passed. What is held
+// here is that job, the ones it needs, and that each suite runs in one of them.
+//
 // A `hosted` entry says a pull-request job runs the tests a local command
 // does. A run leaves the command to that job from the start, and trusts it to
 // settle one that timed out here. At run time only the job's name and result
@@ -48,8 +52,8 @@ const (
 	testJob   = "Test (ubuntu-latest)"
 )
 
-// The parts of the Tests workflow that decide whether the job runs and what it
-// tests, without their comments. They don't cover the trigger's paths, which
+// The parts of the Tests workflow that decide whether the jobs run and what they
+// test, without their comments. They don't cover the trigger's paths, which
 // checkFilter reads, what another step does to the checkout or the environment
 // first, or what `make test-functional` itself runs.
 const (
@@ -62,15 +66,41 @@ const (
   CI_INJECT_DOWNLOAD_FAILURE: ${{ github.event_name == 'workflow_dispatch' && inputs.inject-download-failure && 'true' || 'false' }}
 `
 
-	// No "if", "needs" or "continue-on-error": the job runs on a draft too.
-	// The matrix gives the check its name, "Test (ubuntu-latest)".
-	jobText = `  test:
-    name: Test
-    runs-on: ${{ matrix.os }}
+	// The jobs collectJob waits for, without their steps. No "if", "needs" or
+	// "continue-on-error": they start at once, on a draft too, and a failure
+	// counts.
+	unitJobText = `  linux-unit:
+    name: Test (Linux unit, ${{ matrix.part }})
+    runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest]
+        part:
+          - other packages
+          - internal/cli 1 of 3
+          - internal/cli 2 of 3
+          - internal/cli 3 of 3
+`
+
+	functionalJobText = `  linux-functional:
+    name: Test (Linux functional)
+    runs-on: ubuntu-latest
+`
+
+	checksJobText = `  linux-checks:
+    name: Test (Linux checks)
+    runs-on: ubuntu-latest
+`
+
+	// The job a run reads, all of it. With no "if", GitHub skips it unless every
+	// job it needs passed. With always() it would run and pass beside a failure.
+	collectJobText = `  test:
+    name: Test (ubuntu-latest)
+    needs: [linux-unit, linux-functional, linux-checks]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Every Linux job passed
+        run: echo "The unit suite, the functional suite and the short checks passed"
 `
 
 	checkoutStep = `      - name: Checkout
@@ -80,11 +110,11 @@ const (
 `
 
 	unitStep = `      - name: Test (sentinel HOME)
-        if: matrix.os == 'ubuntu-latest'
         env:
           NIWA_SHELLOPS_REQUIRE_SHELLS: '1'
+          PART: ${{ matrix.part }}
         run: |
-          umask 0002 && HOME="$SENTINEL_HOME" XDG_STATE_HOME="$SENTINEL_STATE" XDG_CONFIG_HOME="$SENTINEL_CONFIG" scripts/ci/unit-suite.sh
+          umask 0002 && HOME="$SENTINEL_HOME" XDG_STATE_HOME="$SENTINEL_STATE" XDG_CONFIG_HOME="$SENTINEL_CONFIG" scripts/ci/unit-suite.sh "$PART"
 `
 
 	functionalStep = `      - name: Functional tests
@@ -92,7 +122,23 @@ const (
 `
 )
 
-const unitCommand = "scripts/ci/unit-suite.sh"
+const (
+	unitCommand   = "scripts/ci/unit-suite.sh"
+	unitJob       = "linux-unit"
+	functionalJob = "linux-functional"
+	checksJob     = "linux-checks"
+	collectJob    = "test"
+)
+
+// guardSteps are the steps around a suite that show it wrote neither to the
+// caller's folders nor to the checkout. Both jobs that run one have the same.
+var guardSteps = []string{
+	"Point HOME and XDG_STATE_HOME at sentinels",
+	"Install zsh",
+	"Snapshot repository state",
+	"Verify the suite left the sentinels alone",
+	"Verify the suite left the checkout alone",
+}
 
 // unitScripts are the scripts that decide which tests the unit step runs and
 // whether a failure fails it, with the SHA-256 of each one's text without its
@@ -103,7 +149,7 @@ const unitCommand = "scripts/ci/unit-suite.sh"
 // compares what a part ran with its names. Nor is macos-packages.sh, which picks
 // packages for the macOS jobs only.
 var unitScripts = map[string]string{
-	"scripts/ci/unit-suite.sh":  "4549808249c8ee99fa2578e60d3280d3cc39a184963dc36f8a14f92c9c250475",
+	"scripts/ci/unit-suite.sh":  "5bdc2b8466b87987013bd48fb54db70277449a7a5bbabcea08188091e40fc4ea",
 	"scripts/ci/check-split.sh": "7e09b7f8167fedd33af1408fc1e17ee2dbdaefb3bbbb71b316c395e7590131d6",
 	"scripts/ci/cli-shard.sh":   "cc19e3c702777ee81de903ccfb5a1e568485eac8cec762e7996afef6957e1849",
 }
@@ -111,10 +157,12 @@ var unitScripts = map[string]string{
 // pairing is a local command and the hosted one that was compared with it.
 // The differences found are listed in the prose half of the map.
 type pairing struct {
-	local string   // the row's argv, joined with spaces
-	runs  string   // the entry's `runs`
-	steps []string // the steps that together run the same tests
+	local string       // the row's argv, joined with spaces
+	runs  string       // the entry's `runs`
+	steps []hostedStep // the steps that together run the same tests
 }
+
+type hostedStep struct{ job, text string }
 
 // The hosted unit script leaves two tests out by name. They need the niwa
 // binary, and the functional step runs them.
@@ -122,17 +170,17 @@ var compared = map[string]pairing{
 	"go-test-race": {
 		local: unitCommand,
 		runs:  unitCommand,
-		steps: []string{unitStep, functionalStep},
+		steps: []hostedStep{{unitJob, unitStep}, {functionalJob, functionalStep}},
 	},
 	"docs-cli-scan": {
 		local: "go test -count=1 -timeout 30m ./internal/cli/ -test.tests-from=../../scripts/ci/cli-docs-tests.txt",
 		runs:  unitCommand,
-		steps: []string{unitStep},
+		steps: []hostedStep{{unitJob, unitStep}},
 	},
 	"functional": {
 		local: `sh -c H=$(git rev-parse HEAD) && S=$(git status --porcelain) && NIWA_TEST_TAGS='~@codex-discovery && ~@codex-live && ~@claude-integration' make test-functional && [ "$(git rev-parse HEAD)" = "$H" ] && [ "$(git status --porcelain)" = "$S" ]`,
 		runs:  "make test-functional",
-		steps: []string{functionalStep},
+		steps: []hostedStep{{functionalJob, functionalStep}},
 	},
 }
 
@@ -189,6 +237,12 @@ func TestHostedEntriesMatchTheWorkflow(t *testing.T) {
 			t.Error(err)
 		}
 	}
+	if err := checkParts(workflow, readRepo(t, unitCommand)); err != nil {
+		t.Error(err)
+	}
+	if err := checkCollected(workflow); err != nil {
+		t.Error(err)
+	}
 	if err := checkFilter(m, workflow); err != nil {
 		t.Error(err)
 	}
@@ -211,8 +265,70 @@ func checkScript(path, text string) error {
 	return nil
 }
 
+// scriptPart is one of the parts unit-suite.sh knows, on a line of its own.
+var scriptPart = regexp.MustCompile(`(?m)^  "([^"]+)"$`)
+
+// checkParts says which part of the suites has no Linux job or more than one,
+// or nil when each has one.
+func checkParts(workflow, script string) error {
+	_, list, _ := strings.Cut(script, "\nparts=(\n")
+	list, _, ok := strings.Cut(list, "\n)\n")
+	known := scriptPart.FindAllStringSubmatch(list, -1)
+	if !ok || len(known) != strings.Count(list, "\n")+1 {
+		return fmt.Errorf("can't read the list `parts` of %s", unitCommand)
+	}
+	lines := strings.SplitAfter(withoutComments(workflow), "\n")
+	matrix := block(strings.SplitAfter(block(lines, "  "+unitJob+":\n"), "\n"), "        part:\n")
+	jobs := map[string]int{}
+	for _, l := range strings.Split(matrix, "\n")[1:] {
+		if l != "" {
+			jobs[strings.TrimPrefix(l, "          - ")]++
+		}
+	}
+	for _, part := range known {
+		if n := jobs[part[1]]; n != 1 {
+			return fmt.Errorf("%s: %d jobs of %s run the part %q of %s, and one has to", testsYML, n, unitJob, part[1], unitCommand)
+		}
+		delete(jobs, part[1])
+	}
+	for part := range jobs {
+		return fmt.Errorf("%s: %s has a job for %q, which is no part of %s", testsYML, unitJob, part, unitCommand)
+	}
+	// The macOS jobs run the functional suite too, in shards of their own.
+	linux := strings.Replace(strings.Join(lines, ""), block(lines, "  macos-functional:\n"), "", 1)
+	for _, suite := range []string{unitCommand, "make test-functional"} {
+		if n := strings.Count(linux, suite); n != 1 {
+			return fmt.Errorf("%s: the Linux jobs run %q in %d places, and it has to be one", testsYML, suite, n)
+		}
+	}
+	return nil
+}
+
+// checkCollected says which Linux job collectJob doesn't need, or nil when it
+// needs every job but itself and the macOS ones, which don't run on a draft.
+func checkCollected(workflow string) error {
+	lines := strings.SplitAfter(withoutComments(workflow), "\n")
+	var needs string
+	for _, l := range strings.Split(block(lines, "  "+collectJob+":\n"), "\n") {
+		if v, ok := strings.CutPrefix(l, "    needs: "); ok {
+			needs = v
+		}
+	}
+	needed := strings.Split(strings.Trim(needs, "[]"), ", ")
+	for _, l := range strings.SplitAfter(block(lines, "jobs:\n"), "\n") {
+		key := jobLine.FindStringSubmatch(l)
+		if key == nil || key[1] == collectJob || strings.HasPrefix(key[1], "macos-") {
+			continue
+		}
+		if !slices.Contains(needed, key[1]) {
+			return fmt.Errorf("%s: %q doesn't need the job %s, so it passes when that one fails: add it to `needs`", testsYML, testJob, key[1])
+		}
+	}
+	return nil
+}
+
 // alwaysStart are the files whose edits this package checks, the rest of
-// scripts/ci, whose tests the job runs, and the action the workflow's
+// scripts/ci, whose tests linux-checks runs, and the action the workflow's
 // downloads go through. The recipes are here because they always started it:
 // the map's own check of one runs only on a developer's machine. A change to one of these alone has to start the workflow, whatever
 // the map selects for it.
@@ -379,31 +495,50 @@ func checkHosted(id string, c command, workflow string) error {
 	// checkFilter reads the paths.
 	trigger := block(lines, "  pull_request:\n")
 	trigger = strings.Replace(trigger, block(strings.SplitAfter(trigger, "\n"), "    paths:\n"), "", 1)
-	job := block(lines, "  test:\n")
-	// Keys can follow the steps, so what's compared is all of the job but them.
-	settings := strings.Replace(job, block(strings.SplitAfter(job, "\n"), "    steps:\n"), "", 1)
 	for _, part := range []struct{ what, got, want string }{
 		{"pull_request trigger, apart from its paths,", trigger, pullRequestText},
 		{"env", block(lines, "env:\n"), workflowEnvText},
-		{"test job, apart from its steps,", settings, jobText},
+		{unitJob + " job, apart from its steps,", settings(lines, unitJob), unitJobText},
+		{functionalJob + " job, apart from its steps,", settings(lines, functionalJob), functionalJobText},
+		{checksJob + " job, apart from its steps,", settings(lines, checksJob), checksJobText},
+		{collectJob + " job, which waits for the others,", block(lines, "  "+collectJob+":\n"), collectJobText},
 	} {
 		if part.got != part.want {
 			return changed(id, part.what, part.got, part.want)
 		}
 	}
-	for _, want := range append([]string{checkoutStep}, p.steps...) {
-		name, _, _ := strings.Cut(want, "\n")
-		if got := block(strings.SplitAfter(job, "\n"), name+"\n"); got != want {
-			return changed(id, strings.TrimSpace(name), got, want)
+	for _, s := range p.steps {
+		for _, want := range []string{checkoutStep, s.text} {
+			name, _, _ := strings.Cut(want, "\n")
+			if got := step(lines, s.job, name); got != want {
+				return changed(id, strings.TrimSpace(name)+" step of "+s.job, got, want)
+			}
 		}
 	}
-	if !strings.Contains(p.steps[0], p.runs) {
+	for _, name := range guardSteps {
+		unit, functional := step(lines, unitJob, "      - name: "+name), step(lines, functionalJob, "      - name: "+name)
+		if unit == "" || unit != functional {
+			return fmt.Errorf("%s: %s: the step %q has to be in both %s and %s, and the same in both", id, testsYML, name, unitJob, functionalJob)
+		}
+	}
+	if !strings.Contains(p.steps[0].text, p.runs) {
 		return fmt.Errorf("%s: the step doesn't have the command %q", id, p.runs)
 	}
 	if err := checkJobNames(lines); err != nil {
 		return fmt.Errorf("%s: %w", id, err)
 	}
 	return nil
+}
+
+// settings returns all of a job but its steps. Keys can follow the steps.
+func settings(lines []string, job string) string {
+	text := block(lines, "  "+job+":\n")
+	return strings.Replace(text, block(strings.SplitAfter(text, "\n"), "    steps:\n"), "", 1)
+}
+
+// step returns the step of a job that starts with that line.
+func step(lines []string, job, first string) string {
+	return block(strings.SplitAfter(block(lines, "  "+job+":\n"), "\n"), first+"\n")
 }
 
 // topLevelKeys are the keys the workflow has at its top level. None of them is
@@ -428,7 +563,7 @@ func checkJobNames(lines []string) error {
 		if key == nil {
 			return fmt.Errorf("%s: can't read %q as a job's first line: write the key without quotes, two spaces in, with nothing after its colon", testsYML, strings.TrimSpace(l))
 		}
-		if key[1] == "test" {
+		if key[1] == collectJob {
 			continue
 		}
 		name := ""
@@ -486,16 +621,25 @@ func block(lines []string, first string) string {
 func TestHostedCheckCatchesDrift(t *testing.T) {
 	workflow := readRepo(t, testsYML)
 	for _, tc := range []struct{ name, id, old, new, want string }{
-		{"the job is renamed", "go-test-race", "    name: Test\n", "    name: Unit\n", "test job"},
-		{"the job skips drafts", "go-test-race", "    name: Test\n", "    name: Test\n    if: github.event.pull_request.draft == false\n", "test job"},
-		{"a condition follows the steps", "go-test-race", "  macos-unit:\n", "    if: false\n  macos-unit:\n", "test job"},
-		{"a failure is ignored, set after the steps", "docs-cli-scan", "  macos-unit:\n", "    continue-on-error: true\n  macos-unit:\n", "test job"},
-		{"env follows the steps", "functional", "  macos-unit:\n", "    env:\n      GOFLAGS: -short\n  macos-unit:\n", "test job"},
-		{"defaults follow the steps", "functional", "  macos-unit:\n", "    defaults:\n      run:\n        shell: bash {0}\n  macos-unit:\n", "test job"},
+		{"the job is renamed", "go-test-race", "    name: Test (ubuntu-latest)\n", "    name: Test Linux\n", "test job, which waits"},
+		{"the job skips drafts", "go-test-race", "    name: Test (ubuntu-latest)\n", "    name: Test (ubuntu-latest)\n    if: github.event.pull_request.draft == false\n", "test job, which waits"},
+		{"the job runs whatever the others did", "functional", "linux-checks]\n", "linux-checks]\n    if: always()\n", "test job, which waits"},
+		{"the job doesn't wait for the unit suite", "go-test-race", "needs: [linux-unit, ", "needs: [", "test job, which waits"},
+		{"the job doesn't wait for the functional suite", "functional", "linux-unit, linux-functional, ", "linux-unit, ", "test job, which waits"},
+		{"the job doesn't wait for the short checks", "docs-cli-scan", ", linux-checks]", "]", "test job, which waits"},
+		{"the unit jobs skip drafts", "go-test-race", "    name: Test (Linux unit, ${{ matrix.part }})\n", "    name: Test (Linux unit, ${{ matrix.part }})\n    if: github.event.pull_request.draft == false\n", "linux-unit job"},
+		{"a part has no job", "docs-cli-scan", "          - internal/cli 2 of 3\n", "", "linux-unit job"},
+		{"a condition follows the steps", "go-test-race", "  linux-functional:\n", "    if: false\n  linux-functional:\n", "linux-unit job"},
+		{"a failure is ignored, set after the steps", "docs-cli-scan", "  linux-functional:\n", "    continue-on-error: true\n  linux-functional:\n", "linux-unit job"},
+		{"env follows the steps", "functional", "  linux-checks:\n", "    env:\n      GOFLAGS: -short\n  linux-checks:\n", "linux-functional job"},
+		{"defaults follow the steps", "functional", "  linux-checks:\n", "    defaults:\n      run:\n        shell: bash {0}\n  linux-checks:\n", "linux-functional job"},
+		{"a failure of the short checks is ignored", "go-test-race", "    name: Test (Linux checks)\n", "    name: Test (Linux checks)\n    continue-on-error: true\n", "linux-checks job"},
+		{"a suite's job doesn't look at the checkout afterwards", "functional", "      - name: Verify the suite left the checkout alone\n", "      - name: Look at the checkout\n", "has to be in both"},
 		{"pull requests no longer start it", "go-test-race", "  pull_request:\n", "  pull_request_target:\n", "pull_request trigger"},
 		{"a second filter joins the paths", "go-test-race", "ready_for_review]\n", "ready_for_review]\n    paths-ignore: ['docs/**']\n", "pull_request trigger"},
-		{"the step runs one package", "go-test-race", " scripts/ci/unit-suite.sh\n", " go test -race ./internal/watch\n", "Test (sentinel HOME)"},
-		{"the step ignores the script's result", "docs-cli-scan", " scripts/ci/unit-suite.sh\n", " scripts/ci/unit-suite.sh || true\n", "Test (sentinel HOME)"},
+		{"the step runs one package", "go-test-race", " scripts/ci/unit-suite.sh \"$PART\"\n", " go test -race ./internal/watch\n", "Test (sentinel HOME)"},
+		{"the step ignores the script's result", "docs-cli-scan", " scripts/ci/unit-suite.sh \"$PART\"\n", " scripts/ci/unit-suite.sh \"$PART\" || true\n", "Test (sentinel HOME)"},
+		{"every unit job runs the same part", "go-test-race", "PART: ${{ matrix.part }}", "PART: other packages", "Test (sentinel HOME)"},
 		{"the script can exit before the command", "docs-cli-scan", "          umask 0002", "          if git diff --quiet; then exit 0; fi\n          umask 0002", "Test (sentinel HOME)"},
 		{"nothing runs the two tests skipped by name", "go-test-race", "make test-functional\n", "make test-functional-critical\n", "Functional tests"},
 		{"the job checks out another commit", "functional", "persist-credentials: false\n", "persist-credentials: false\n          ref: main\n", "name: Checkout"},
@@ -532,6 +676,39 @@ func TestHostedCheckCatchesDrift(t *testing.T) {
 			c := readMap(t).Commands["go-test-race"]
 			tc.edit(&c)
 			wantError(t, checkHosted("go-test-race", c, workflow), tc.want)
+		})
+	}
+}
+
+// TestPartsCheckCatchesDrift edits a copy of the workflow or of the unit script
+// the ways that would leave a part without a job, run one twice, or let the job
+// a run reads pass without a Linux job.
+func TestPartsCheckCatchesDrift(t *testing.T) {
+	const first, second = "          - internal/cli 1 of 3\n", "          - internal/cli 2 of 3\n"
+	for _, tc := range []struct{ name, path, old, new, want string }{
+		{"a part has no job", testsYML, second, "", `0 jobs of linux-unit run the part "internal/cli 2 of 3"`},
+		{"a part has two jobs", testsYML, second, first + second, `2 jobs of linux-unit run the part "internal/cli 1 of 3"`},
+		{"a job runs a part that isn't there", testsYML, second, second + "          - internal/cli 4 of 3\n", `"internal/cli 4 of 3", which is no part`},
+		{"the script gets a part more", unitCommand, "  \"other packages\"\n", "  \"other packages\"\n  \"internal/gate\"\n", `0 jobs of linux-unit run the part "internal/gate"`},
+		{"a second job runs the unit suite", testsYML, "        run: go vet ./...\n", "        run: scripts/ci/unit-suite.sh\n", "in 2 places"},
+		{"a second job runs the functional suite", testsYML, "        run: go vet ./...\n", "        run: make test-functional\n", "in 2 places"},
+		{"no job runs the functional suite", testsYML, "XDG_CONFIG_HOME=\"$SENTINEL_CONFIG\" make test-functional\n", "true\n", "in 0 places"},
+		{"a new job isn't waited for", testsYML, "\njobs:\n", "\njobs:\n  linux-new:\n    name: Test (Linux new)\n", "doesn't need the job linux-new"},
+		{"the functional job isn't waited for", testsYML, "linux-unit, linux-functional, ", "linux-unit, ", "doesn't need the job linux-functional"},
+		{"nothing is waited for", testsYML, "    needs: [linux-unit, linux-functional, linux-checks]\n", "", "doesn't need the job linux-unit"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			text := map[string]string{testsYML: readRepo(t, testsYML), unitCommand: readRepo(t, unitCommand)}
+			edited := strings.Replace(text[tc.path], tc.old, tc.new, 1)
+			if edited == text[tc.path] {
+				t.Fatalf("%s no longer has %q; update this case", tc.path, tc.old)
+			}
+			text[tc.path] = edited
+			err := checkParts(text[testsYML], text[unitCommand])
+			if err == nil {
+				err = checkCollected(text[testsYML])
+			}
+			wantError(t, err, tc.want)
 		})
 	}
 }

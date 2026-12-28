@@ -541,8 +541,9 @@ var sharedParts = map[string]parts{
 	},
 	"internal/launchreg": {
 		names: `
-			CreateLineageEntry LineageEntry ListHolders NewCallerKey MarkerClock NewDispatchID ReadHolder RemoveHolder RemovePending
-			WriteAuthorityRecord WriteLaunchRecord WritePending WriteSessionMapping HolderRecord.Holds`,
+			CheckHolder CreateLineageEntry EndAnyHold EndHold LineageEntry ListHolders ListProcesses NewCallerKey MarkerClock NewDispatchID
+			ReadHolder RefuseRunning Register RemoveDrafts RemoveHolder RemovePending WriteAuthorityRecord WriteLaunchRecord WritePending WriteSessionMapping HolderRecord.Holds
+			FolderError.Error FolderError.Unwrap`,
 		was: map[string]string{
 			"CreateLineageEntry":   "createLineageEntryFunc",
 			"RemovePending":        "removeDispatchMarker",
@@ -578,7 +579,7 @@ var sharedParts = map[string]parts{
 	},
 	"internal/removalpass": {
 		names: `
-			AddJobVerdict AnswerActBudget AnswerNow AtFlipFunc AuthorityReadSessionMapping BackstopMapped BeginRemoval
+			AddJobVerdict AnswerActBudget AnswerNow AnyProgramHold AtFlipFunc AuthorityReadSessionMapping BackstopMapped BeginRemoval
 			BudgetedClient BuildUnitRecord CallerRecordOwnerUID CallerRecordsHome CallerRecordsRoot ChangeKeep
 			CheckEvidenceMax ClassifyHeadPulls ClaudeCallsFrom ClaudeOwners ClaudeRemovalCause ClaudeRmNeverRan CleanupGitDir CleanupScanWalk
 			CloneURLListFromConfig CloneURLsFromConfig CollapsePaths CombineAnswers ConfigAnswer ConfiguredCommandPATH
@@ -596,7 +597,7 @@ var sharedParts = map[string]parts{
 			ModeActivityFor ModeRecordFor MountRefusal NamedReason NewClaudeEnvFunc NewDestroyForge NewDestroyWorktrees NewOnReapStep
 			NewRemovalEnv NewRemovalGate NewScrubLineWriter NormalizePath ObservedAgentMapping ObservedRunningID OnReapShell OnReapStepBudget
 			OrderByReached OrderStoredMappings OverKillWait PassDeadline PassReviewKeeps PathWithin PreflightKept
-			PrintVerdictsJSON ProvisionedNamesFromConfig QuestionItems ReadNeeds ReadReviewKeeps ReadSessionRecordDoc ReadSessionsEnded
+			PrintVerdictsJSON ProgramHold ProvisionedNamesFromConfig QuestionItems ReadNeeds ReadReviewKeeps ReadSessionRecordDoc ReadSessionsEnded
 			RealListClaudeSessions RealRemoveClaudeSession ReapKeyFor ReapKeyPattern RecordedSessionAnswer RecordLeftoversLetGo RefusalAnswerOf
 			RegisteredConfigSourceURL ReleasedDocs RemedySentence RemovalActivity RemovalAPIURL RemovalGateNow
 			RemovalGitHubClient RemovalMode RemovalModeAnswer RemovalPolicy RemovalPrelude RemovalRecordStays

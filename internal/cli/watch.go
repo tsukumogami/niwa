@@ -1435,6 +1435,9 @@ func pruneStagedRecord(ctx context.Context, out io.Writer, root, h string, rec w
 		}
 		defer release()
 	}
+	if keptByProgram(out, root, h, rec) {
+		return
+	}
 
 	if !stagedInstanceLiveFunc(jobsDir, rec.InstancePath) {
 		if keptUnreadSession(out, h, rec) {
@@ -1537,6 +1540,9 @@ func pruneStagedDocument(ctx context.Context, out io.Writer, root, h string, rec
 			return
 		}
 		defer release()
+	}
+	if keptByProgram(out, root, h, rec) {
+		return
 	}
 	_, store, storeOK := documentStoreFor(root, h, rec)
 
@@ -1647,6 +1653,18 @@ func pruneDecidedDocument(out io.Writer, root, h string, rec watch.StagedRecord,
 		fmt.Fprintf(out, "niwa watch: kept %s (handle %s): its record holds an outcome niwa doesn't know (%q)\n",
 			label, h, watch.SanitizeErrorLine(outcome))
 	}
+}
+
+// keptByProgram reports whether a program that hosts Claude Code holds rec's
+// session or instance, after a line that says so. The pass leaves such a record
+// alone. The caller has the instance's lock.
+func keptByProgram(out io.Writer, root, h string, rec watch.StagedRecord) bool {
+	why := programHoldFunc(root, rec.InstancePath, rec.SessionID)
+	if why.Reason == "" {
+		return false
+	}
+	fmt.Fprintf(out, "niwa watch: kept %s (handle %s): %s\n", stagedLabel(rec), h, removal.ScrubEvidence(programHoldText(why), 600))
+	return true
 }
 
 // discardDecidedDraft tears down a draft its decider discarded: the

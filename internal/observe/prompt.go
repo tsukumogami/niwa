@@ -115,8 +115,8 @@ func ReadQuestion(s PromptSources) PromptLook {
 func readQuestion(s PromptSources) (look PromptLook, callID string) {
 	job := sources.ReadJobLook(s.JobsDir, s.Session, s.Recorded)
 	calls := readOpenCalls(s, job.Agents)
-	// Read last on purpose, as in ReadPrompt: its time vouches for the calls
-	// read before it. Without a record there is no time, whatever the error.
+	// Read last on purpose, as in ReadPrompt, and with the same limit. Without
+	// a record there is no time, whatever the error.
 	rec, _ := sources.ReadPromptRecord(s.SessionsDir, s.PID, s.Session)
 
 	switch {
@@ -154,13 +154,18 @@ var agentTools = map[string]bool{"Agent": true, "Task": true}
 
 // ReadPrompt reads the permission prompt s's session stands on. It opens the
 // session's own records and nothing else, and what it returns holds nothing
-// from a call or its result. A field that is missing, a file that can't be
-// read and a form niwa doesn't know all give a refusal: only a prompt every
-// record agrees on has none.
+// from a call or its result. A file that can't be read, a form niwa doesn't
+// know and a missing field that every such session carries all give a refusal.
 //
 // The status record is read last. Its time moves when the session goes from
-// one dialog to the next, so one that still gives the old time vouches for
-// what was read before it.
+// one dialog to the next, so a dialog that changed before this read shows,
+// unless the time stood still: it can when one of two waiting subagents is
+// answered. A subagent whose call came after its transcript was read is then
+// missed.
+//
+// A renamed field that says a question is open isn't noticed: a job state with
+// no needsAsk and no block reads as one that asks nothing, and a question tool
+// under another name reads as an ordinary call.
 func ReadPrompt(s PromptSources) PromptLook {
 	job := sources.ReadJobLook(s.JobsDir, s.Session, s.Recorded)
 	calls := readOpenCalls(s, job.Agents)

@@ -42,14 +42,25 @@ type foundRepo struct {
 	// rather than by a .git entry; InModules is one under a modules/
 	// directory; ViaFile is one a .git file names.
 	Structural, InModules, ViaFile bool
+	// submodule is a store scanModules found, which can be read with no work
+	// tree. InModules alone doesn't say so: the login check's walk sets it too.
+	submodule bool
 	// wtInfo and gitInfo are what the walk saw at the work tree and the git
 	// directory, so the check can tell the directory git is about to run
 	// in is still the one the walk found.
 	wtInfo, gitInfo fs.FileInfo
 }
 
+// isGitDir reports whether path is, on disk, the git directory the walk found.
+func (r foundRepo) isGitDir(path string) bool {
+	info, err := os.Lstat(path)
+	return err == nil && r.gitInfo != nil && os.SameFile(info, r.gitInfo)
+}
+
 // dirs is where the repository's git calls run.
-func (r foundRepo) dirs() repoDirs { return repoDirs{GitDir: r.GitDir, WorkTree: r.WorkTree} }
+func (r foundRepo) dirs() repoDirs {
+	return repoDirs{GitDir: r.GitDir, WorkTree: r.WorkTree, NoTree: r.submodule && r.WorkTree == ""}
+}
 
 // adminDir is a worktree admin directory under a common directory's
 // worktrees/.
@@ -77,6 +88,8 @@ type found struct {
 	// gitVariants are the .git entries in another letter case the walk kept
 	// on, by label.
 	gitVariants []string
+	// gitEntries is the path of each .git entry the walk came to.
+	gitEntries map[string]bool
 	// errs are paths the walk couldn't read, each with its error.
 	errs []Check
 	// skip holds every directory the outside checks leave to the
@@ -262,7 +275,7 @@ func walkUnit(ctx context.Context, u Unit, p Policy) found {
 
 // newWalker is a walker over the unit's roots that has read nothing yet.
 func newWalker(ctx context.Context, u Unit, p Policy) *walker {
-	f := &found{skip: map[string]bool{}}
+	f := &found{skip: map[string]bool{}, gitEntries: map[string]bool{}}
 	f.roots = append(f.roots, root{given: filepath.Clean(u.InstancePath), real: canonical(u.InstancePath)})
 	if u.JobDir != "" {
 		f.roots = append(f.roots, root{given: filepath.Clean(u.JobDir), real: canonical(u.JobDir), prefix: jobPrefix})
@@ -358,6 +371,9 @@ func (w *walker) visitor(rootDir string, dev uint64) fs.WalkDirFunc {
 			}
 			return nil
 		}
+		if kind == gitEntryExact {
+			w.f.gitEntries[path] = true
+		}
 		if d.Type()&fs.ModeSymlink != 0 {
 			// Never followed. A .git that is a link can't be judged.
 			if kind == gitEntryExact {
@@ -411,17 +427,8 @@ func (w *walker) visitor(rootDir string, dev uint64) fs.WalkDirFunc {
 // regular HEAD file beside objects/ and refs/ directories, none of them a
 // link.
 func isGitDir(dir string) bool {
-	head, err := os.Lstat(filepath.Join(dir, "HEAD"))
-	if err != nil || !head.Mode().IsRegular() {
-		return false
-	}
-	for _, sub := range []string{"objects", "refs"} {
-		info, err := os.Lstat(filepath.Join(dir, sub))
-		if err != nil || !info.IsDir() {
-			return false
-		}
-	}
-	return true
+	is, err := gitDirAt(dir)
+	return is && err == nil
 }
 
 // addGitDir records a git directory and scans it for submodule stores and
@@ -473,54 +480,21 @@ func (w *walker) add(r foundRepo) {
 	w.f.repos = append(w.f.repos, r)
 }
 
-// scanGitDir looks under a git directory for submodule stores, at any
-// depth of modules/, and for worktree admin directories in worktrees/.
-// Nothing under it is followed through a link: a modules/ or worktrees/
-// that is a link or not a directory, or a link inside modules/, keeps the
-// unit as an unreadable git file. With everyStore, scanStores looks instead.
+// scanGitDir looks under a git directory for submodule stores in modules/, and
+// for worktree admin directories in worktrees/. Nothing under it is followed
+// through a link. With everyStore, scanStores looks instead.
 func (w *walker) scanGitDir(gitDir string) {
 	if w.everyStore {
 		w.scanStores(gitDir)
 		return
 	}
-	modules := filepath.Join(gitDir, "modules")
-	if w.realDir(modules) {
-		_ = filepath.WalkDir(modules, func(path string, d fs.DirEntry, err error) error {
-			if ctxErr := w.ctx.Err(); ctxErr != nil {
-				return ctxErr
-			}
-			if err != nil {
-				label := w.f.label(path)
-				w.f.errs = append(w.f.errs, Check{Paths: []string{label}, Class: KeepCouldNotCheck, Evidence: fmt.Sprintf("unreadable: %s: %s", label, errText(err))})
-				if d != nil && d.IsDir() {
-					return filepath.SkipDir
-				}
-				return nil
-			}
-			if d.Type()&fs.ModeSymlink != 0 {
-				label := w.f.label(path)
-				w.f.keep(label, "unreadable git file: "+label+" is a symlink")
-				return nil
-			}
-			if path == modules || !d.IsDir() {
-				return nil
-			}
-			if isGitDir(path) {
-				info, err := d.Info()
-				if err != nil {
-					return filepath.SkipDir
-				}
-				w.add(foundRepo{GitDir: path, Common: path, Structural: true, InModules: true, gitInfo: info})
-				w.scanGitDir(path)
-				return filepath.SkipDir
-			}
-			return nil
-		})
-	}
+	w.scanModules(gitDir)
 	w.scanWorktrees(gitDir)
 }
 
-// scanWorktrees records the worktree admin directories in gitDir's worktrees/.
+// scanWorktrees records the worktree admin directories in gitDir's worktrees/,
+// and the stores of the submodules checked out there now or earlier, which git
+// keeps in the admin directory.
 func (w *walker) scanWorktrees(gitDir string) {
 	trees := filepath.Join(gitDir, "worktrees")
 	if !w.realDir(trees) {
@@ -541,14 +515,14 @@ func (w *walker) scanWorktrees(gitDir string) {
 		}
 		info, err := e.Info()
 		if err != nil {
-			if w.everyStore {
-				w.unread(path, err)
-			}
+			w.unread(path, err)
 			continue
 		}
 		w.f.admins = append(w.f.admins, adminDir{Path: path, Common: gitDir, info: info})
 		if w.everyStore {
 			w.scanStores(path)
+		} else {
+			w.scanModules(path)
 		}
 	}
 }
@@ -863,9 +837,11 @@ func (w *walker) adminCommonInside(a *adminDir) bool {
 // entry git lists must be one the walk reached in the instance or the job
 // directory. The main entry is reached only at the work tree the walk
 // found for that git directory, or, for a bare repository or a store with
-// no work tree, with none; any other entry only where the walk found a
-// .git file naming its admin directory under this common directory, or as
-// a prunable admin directory the walk judged.
+// no work tree, with none. For a checked-out submodule git lists the store
+// itself as the main entry, so that is reached too; the work tree the store
+// names is checkWorkTreeConfig's to check. Any other entry is reached only
+// where the walk found a .git file naming its admin directory under this
+// common directory, or as a prunable admin directory the walk judged.
 func (f *found) reach(r foundRepo, entries []worktreeEntry) []Check {
 	var keeps []Check
 	add := func(path, evidence string) {
@@ -880,6 +856,7 @@ func (f *found) reach(r foundRepo, entries []worktreeEntry) []Check {
 					add(r.Rel, r.Rel+": the repository is bare but the walk found a work tree")
 				}
 			case r.WorkTree != "" && f.samePath(e.Path, r.WorkTree):
+			case r.WorkTree != "" && r.InModules && r.isGitDir(e.Path):
 			case !f.inside(e.Path):
 				add(r.Rel, r.Rel+": work tree outside the instance: "+e.Path)
 			case r.WorkTree != "":

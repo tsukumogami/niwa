@@ -62,14 +62,33 @@ func closeDir(t *testing.T, dir string, mode os.FileMode) {
 // instance, and that it keeps on nothing.
 func removalFinds(t *testing.T, f fixture, want ...string) {
 	t.Helper()
+	if w := removalWalk(t, f, want); len(w.keeps)+len(w.errs) != 0 {
+		t.Errorf("a removal's walk keeps on %v and can't read %v, want neither", w.keeps, w.errs)
+	}
+}
+
+// removalKeeps is removalFinds for a walk that keeps on the folder kept alone.
+func removalKeeps(t *testing.T, f fixture, kept string, want ...string) {
+	t.Helper()
+	w := removalWalk(t, f, want)
+	if len(w.errs) != 0 || len(w.keeps) != 1 || !slices.Equal(w.keeps[0].Paths, []string{kept}) {
+		t.Errorf("a removal's walk keeps on %v and can't read %v, want a keep on %s alone", w.keeps, w.errs, kept)
+	}
+}
+
+// removalWalk is a removal's walk of the instance, which must find the
+// repositories in want.
+func removalWalk(t *testing.T, f fixture, want []string) found {
+	t.Helper()
 	w := walkUnit(context.Background(), Unit{InstancePath: f.instance}, Policy{})
 	var got []string
 	for _, r := range w.repos {
 		got = append(got, r.Rel)
 	}
-	if !slices.Equal(got, want) || len(w.keeps)+len(w.errs) != 0 {
-		t.Errorf("a removal's walk finds %v, keeps on %v and can't read %v, want %v and neither", got, w.keeps, w.errs, want)
+	if !slices.Equal(got, want) {
+		t.Errorf("a removal's walk finds %v, want %v", got, want)
 	}
+	return w
 }
 
 // Outside git directories, a folder with the parts of a git directory in any
@@ -332,11 +351,11 @@ func TestCheckStoredLogins_BelowOwnFolders(t *testing.T) {
 			t.Run(store+dir, func(t *testing.T) {
 				f := newFixture(t)
 				finds := []string{"tools/app"}
+				rel := store + dir + "/inner"
 				if store != "" {
 					gitRun(t, f.instance, "init", "-q", "--bare", filepath.Join(f.clone, ".git", "modules", "lib"))
-					finds = append(finds, "tools/app/.git/modules/lib")
+					finds = append(finds, "tools/app/.git/modules/lib", "tools/app/.git/"+rel)
 				}
-				rel := store + dir + "/inner"
 				inner := filepath.Join(f.clone, ".git", filepath.FromSlash(rel))
 				gitRun(t, f.instance, "init", "-q", "--bare", inner)
 				putLogin(t, inner)
@@ -475,41 +494,43 @@ func TestCheckStoredLogins_Modules(t *testing.T) {
 		store string // the store that is made, under modules/
 		put   func(t *testing.T, f fixture, dir string)
 		text  string
-		// removal is what a removal's walk finds beside the clone.
+		// removal is what a removal's walk finds beside the clone, and kept what it
+		// keeps on, under modules/.
 		removal []string
+		kept    string
 	}{
 		{"no HEAD", "lib", func(t *testing.T, _ fixture, dir string) {
 			dropAll(t, filepath.Join(dir, "HEAD"))
-		}, modules + "lib is an incomplete git directory", nil},
+		}, modules + "lib is an incomplete git directory", nil, "lib"},
 		{"no objects", "lib", func(t *testing.T, _ fixture, dir string) {
 			dropAll(t, filepath.Join(dir, "objects"))
-		}, modules + "lib is an incomplete git directory", nil},
+		}, modules + "lib is an incomplete git directory", nil, "lib"},
 		{"only a config", "lib", func(t *testing.T, _ fixture, dir string) {
 			dropAll(t, filepath.Join(dir, "HEAD"), filepath.Join(dir, "objects"), filepath.Join(dir, "refs"))
-		}, modules + "lib is an incomplete git directory", nil},
+		}, modules + "lib is an incomplete git directory", nil, "lib"},
 		{"no HEAD, a / in the name", "third/lib", func(t *testing.T, _ fixture, dir string) {
 			dropAll(t, filepath.Join(dir, "HEAD"))
-		}, modules + "third/lib is an incomplete git directory", nil},
+		}, modules + "third/lib is an incomplete git directory", nil, "third/lib"},
 		{"a commondir file", "lib", func(t *testing.T, f fixture, dir string) {
 			outside := filepath.Join(f.root, "outside")
 			bareWithLogin(t, outside)
 			dropAll(t, filepath.Join(dir, "config"), filepath.Join(dir, "objects"), filepath.Join(dir, "refs"))
 			writeFile(t, filepath.Join(dir, "commondir"), outside+"\n")
-		}, "the git configuration of " + modules + "lib ", nil},
+		}, "the git configuration of " + modules + "lib ", nil, "lib"},
 		{"a store in another", "lib/inner", func(t *testing.T, f fixture, dir string) {
 			gitRun(t, f.instance, "init", "-q", "--bare", filepath.Dir(dir))
-		}, modules + "lib/inner holds a login", []string{modules + "lib"}},
+		}, modules + "lib/inner holds a login", []string{modules + "lib", modules + "lib/inner"}, ""},
 		{"a store in another's logs", "lib/logs", func(t *testing.T, f fixture, dir string) {
 			gitRun(t, f.instance, "init", "-q", "--bare", filepath.Dir(dir))
-		}, modules + "lib/logs holds a login", []string{modules + "lib"}},
+		}, modules + "lib/logs holds a login", []string{modules + "lib", modules + "lib/logs"}, ""},
 		{"what is left of one in another's objects", "lib/objects", func(t *testing.T, f fixture, dir string) {
 			gitRun(t, f.instance, "init", "-q", "--bare", filepath.Dir(dir))
 			dropAll(t, filepath.Join(dir, "HEAD"))
-		}, modules + "lib/objects is an incomplete git directory", []string{modules + "lib"}},
+		}, modules + "lib/objects is an incomplete git directory", []string{modules + "lib"}, "lib/objects"},
 		{"a link to a store in another", "lib/inner", func(t *testing.T, f fixture, dir string) {
 			gitRun(t, f.instance, "init", "-q", "--bare", filepath.Dir(dir))
 			replaceByLink(t, filepath.Dir(dir), "inner")
-		}, modules + "lib/inner is a symlink", []string{modules + "lib"}},
+		}, modules + "lib/inner is a symlink", []string{modules + "lib", modules + "lib/inner-real"}, ""},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			f := newFixture(t)
@@ -518,7 +539,12 @@ func TestCheckStoredLogins_Modules(t *testing.T) {
 			putLogin(t, dir)
 			c.put(t, f, dir)
 			refusedFor(t, f.checkStoredLogins(), c.text)
-			removalFinds(t, f, append([]string{"tools/app"}, c.removal...)...)
+			finds := append([]string{"tools/app"}, c.removal...)
+			if c.kept == "" {
+				removalFinds(t, f, finds...)
+			} else {
+				removalKeeps(t, f, modules+c.kept, finds...)
+			}
 		})
 	}
 
