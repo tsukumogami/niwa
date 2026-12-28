@@ -98,6 +98,18 @@ func TestGhFlagRules(t *testing.T) {
 		{name: "a branch gh fills in under pulls", cmd: "gh api -XPUT repos/{owner}/{repo}/pulls/1/{branch}", want: ghAll},
 		{name: "a branch gh fills in under runs", cmd: "gh api -XPOST repos/{owner}/{repo}/actions/runs/1/{branch}", want: ghAll},
 		{name: "a branch gh fills in under branches", cmd: "gh api -XPUT repos/{owner}/{repo}/branches/x/{branch}", want: ghAll},
+		{name: "a branch gh fills in as a pull request", cmd: "gh api -XPATCH repos/{owner}/{repo}/pulls/{branch}", want: ghAll},
+		{name: "a branch gh fills in as an issue", cmd: "gh api -XPATCH repos/{owner}/{repo}/issues/{branch}", want: ghAll},
+		{name: "a branch gh fills in under issues", cmd: "gh api -XPOST repos/{owner}/{repo}/issues/1/{branch}", want: ghAll},
+		{name: "a branch gh fills in under actions", cmd: "gh api -XPOST repos/{owner}/{repo}/actions/{branch}", want: ghAll},
+		{name: "a branch gh fills in as a run", cmd: "gh api -XPOST repos/{owner}/{repo}/actions/runs/{branch}", want: ghAll},
+		{name: "a branch gh fills in as a job", cmd: "gh api -XPOST repos/{owner}/{repo}/actions/jobs/{branch}", want: ghAll},
+		{name: "a branch gh fills in under jobs", cmd: "gh api -XPOST repos/{owner}/{repo}/actions/jobs/1/{branch}", want: ghAll},
+		{name: "a branch gh fills in as a workflow", cmd: "gh api -XPOST repos/{owner}/{repo}/actions/workflows/{branch}", want: ghAll},
+		{name: "a branch gh fills in under workflows", cmd: "gh api -XPOST repos/{owner}/{repo}/actions/workflows/ci.yml/{branch}", want: ghAll},
+		{name: "a branch gh fills in under git", cmd: "gh api -XPOST repos/{owner}/{repo}/git/{branch}", want: ghAll},
+		{name: "a branch gh fills in as an owner", cmd: "gh api -XPOST repos/{branch}/r/labels", want: ghAll},
+		{name: "a branch gh fills in as a repository", cmd: "gh api -XPOST repos/o/{branch}/labels", want: ghAll},
 		{name: "a new name for a branch gh fills in", cmd: "gh api repos/{owner}/{repo}/branches/{branch}/rename -f new_name=y", want: ""},
 		{name: "the protection of a branch gh fills in", cmd: "gh api -XPUT repos/{owner}/{repo}/branches/{branch}/protection", want: "forge-settings"},
 		{name: "a comment on a branch gh fills in", cmd: "gh api repos/{owner}/{repo}/commits/{branch}/comments -f body=x", want: ""},
@@ -135,6 +147,7 @@ func TestGhFlagRules(t *testing.T) {
 		{name: "a helper's own api word, a switch and a method", cmd: "q api users --debug -X POST -f a=b", want: ""},
 		{name: "a helper's own api word and a field twice", cmd: "q api repos/o/r/issues/1 -XPATCH -f state=open -f state=x", want: ""},
 		{name: "a helper's own api word and a filled-in branch", cmd: "q api -X DELETE projects/:id/repository/branches/:branch", want: ""},
+		{name: "a helper's own api word and a filled-in branch under heads", cmd: "q api -XPATCH repos/o/r/git/refs/heads/{branch}", want: ""},
 		{name: "a run-time word beside an alias", cmd: `gh alias set "$X" 'pr view' 'pr merge 1'`, want: ghAll},
 
 		{name: "an unknown flag of release edit", cmd: "gh release edit v1 --other", want: "?release-create"},
@@ -154,6 +167,17 @@ func TestGhFlagRules(t *testing.T) {
 		{name: "a run-time value that may be empty", cmd: `gh api -q"$Q" -XGET -f state=closed repos/o/r/issues/1`, want: ghAll},
 		{name: "an alias from standard input", cmd: "gh alias set x -", want: ghAll},
 	})
+}
+
+// A branch gh fills in under git/refs/heads says nothing where no branch is
+// protected.
+func TestGhFilledBranchNoneProtected(t *testing.T) {
+	opts := testOpts()
+	opts.ProtectedBranches = nil
+	const cmd = "gh api -XPATCH repos/{owner}/{repo}/git/refs/heads/{branch}"
+	if got := summary(Classify(cmd, opts)); got != "" {
+		t.Errorf("Classify(%q) = %q, want no operation", cmd, got)
+	}
 }
 
 // An unquoted glob stands for the names of files, so one that starts with a

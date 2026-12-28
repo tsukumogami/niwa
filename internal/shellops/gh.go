@@ -871,10 +871,12 @@ type apiField struct {
 // the endpoint and in a typed field.
 var ghFilled = regexp.MustCompile(`:(owner|repo|branch)\b|\{(owner|repo|branch)\}`)
 
-// ghOpenPaths are the paths under repos/{owner}/{repo} whose next segment may
-// decide the step; * is any one segment.
+// ghOpenPaths are the paths under repos/{owner}/{repo} whose next segments may
+// decide the step; * is any one segment. branches isn't one of them, so that a
+// new name for {branch} and its protection are read by the rest of the path.
 var ghOpenPaths = []string{"", "pulls", "pulls/*", "issues", "issues/*", "branches/*",
-	"actions", "actions/runs", "actions/runs/*", "actions/jobs/*", "actions/workflows/*", "git", "git/refs"}
+	"actions", "actions/runs", "actions/runs/*", "actions/jobs", "actions/jobs/*",
+	"actions/workflows", "actions/workflows/*", "git", "git/refs"}
 
 // ghFillsPath reports a path in which a name gh fills in may decide the step:
 // the first segment, one right after a path of ghOpenPaths, or the one after
