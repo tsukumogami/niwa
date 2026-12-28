@@ -1,0 +1,131 @@
+package removalpass
+
+import (
+	"errors"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/tsukumogami/niwa/internal/observe"
+	"github.com/tsukumogami/niwa/internal/removal"
+	"github.com/tsukumogami/niwa/internal/sessionlist"
+	"github.com/tsukumogami/niwa/internal/workspace"
+)
+
+// WakeWay is the two ways on from a wake that keeps a directory. Both are empty
+// when niwa can't read the directory's instance state: then no session can be
+// resumed in it and no command removes it, and a person does so by hand.
+type WakeWay struct {
+	// Resume is how the session's work goes on.
+	Resume string
+	// Remove is the command that removes the instance anyway.
+	Remove string
+}
+
+// WaysOnFromWake is the ways on for the instance at dir under root, by its state.
+// niwa destroy <name> takes the first instance whose state holds that name. So
+// Remove gives the name only when it is the folder's own and no other instance
+// holds it, and else has the command run inside the folder. Somebody who renamed
+// the folder has to undo that first, since resuming looks for the old one.
+func WaysOnFromWake(root, dir string) WakeWay {
+	st, err := workspace.LoadState(dir)
+	if err != nil {
+		return WakeWay{}
+	}
+	base := filepath.Base(dir)
+	folder := SanitizeRemovalGateText(base, 80)
+	way := WakeWay{Resume: "resume the session so that its work goes on",
+		Remove: "niwa destroy --force (with no name, inside the folder " + folder + ")"}
+	if st.InstanceName != base {
+		if _, err := os.Lstat(filepath.Join(root, st.InstanceName)); errors.Is(err, fs.ErrNotExist) {
+			way.Resume = "rename the folder " + folder + " back to " + SanitizeRemovalGateText(st.InstanceName, 80) + " and then resume the session"
+		}
+		return way
+	}
+	if cmd, ok := DestroyPasteCommand(base, "--force"); ok && onlyOneNamed(root, base) {
+		way.Remove = cmd
+	}
+	return way
+}
+
+// onlyOneNamed reports whether at most one instance under root holds name in its
+// state.
+func onlyOneNamed(root, name string) bool {
+	instances, err := workspace.EnumerateInstances(root)
+	if err != nil {
+		return false
+	}
+	n := 0
+	for _, dir := range instances {
+		if st, err := workspace.LoadState(dir); err == nil && st.InstanceName == name {
+			n++
+		}
+	}
+	return n <= 1
+}
+
+// wayPast is the way past a keep that nothing can repair, as a reason names it.
+// It leaves out the instance's name, which could be too long for a reason or
+// another instance's too. It is empty while a program holds the instance, since
+// --force doesn't go past that and the hold's own reason names what does.
+func wayPast(root, dir string) string {
+	if WaysOnFromWake(root, dir).Remove == "" {
+		return "a person can copy out what the directory holds and remove it by hand"
+	}
+	if HeldByProgram(root, dir, time.Now()).Reason != "" {
+		return ""
+	}
+	return "`niwa destroy --force` inside the instance's folder removes it anyway"
+}
+
+// missingFolder is a folder directly under the workspace root that a record of
+// session id names and that is gone, or "". It looks only for a directory without
+// instance state: an instance's own state holds its earlier path.
+func (r wakeReading) missingFolder(id string, markers []observe.Marker) string {
+	if !r.noState {
+		return ""
+	}
+	paths := []string{r.others[id]}
+	for _, m := range markers {
+		if id == m.SessionID || id == m.Recorded() || id == m.PreviousID {
+			paths = append(paths, m.Instance)
+		}
+	}
+	for _, rec := range sessionlist.CheckedLaunchRecords(r.root) {
+		if rec.SessionID == id && rec.InstanceName != "" {
+			paths = append(paths, filepath.Join(r.root, rec.InstanceName))
+		}
+	}
+	jobs, _ := r.claude.jobEntries()
+	for _, j := range jobs {
+		if j.names(id) {
+			paths = append(paths, j.dirs...)
+		}
+	}
+	transcripts, _ := r.claude.transcripts(id)
+	for _, path := range transcripts {
+		dirs, _ := transcriptDirs(path)
+		paths = append(paths, dirs...)
+	}
+	root := workspace.CanonicalPath(r.root)
+	for _, p := range paths {
+		if !filepath.IsAbs(p) {
+			continue
+		}
+		rest, ok := strings.CutPrefix(removal.NormalizePath(p), root+string(filepath.Separator))
+		if !ok {
+			continue
+		}
+		name, _, _ := strings.Cut(rest, string(filepath.Separator))
+		if name == workspace.StateDir {
+			continue
+		}
+		dir := filepath.Join(root, name)
+		if _, err := os.Lstat(dir); errors.Is(err, fs.ErrNotExist) {
+			return dir
+		}
+	}
+	return ""
+}

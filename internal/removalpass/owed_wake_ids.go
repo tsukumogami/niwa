@@ -121,8 +121,8 @@ func (r wakeReading) place(id string, elsewhere bool) (here bool, why obstacle) 
 		return false, why
 	case !elsewhere:
 		return false, r.claude.stillThere(id)
-	case r.claude.moved != (obstacle{}):
-		return false, r.claude.moved
+	case r.claude.elsewhere:
+		return false, r.claude.moved()
 	case transcriptsWhy != (obstacle{}):
 		return false, transcriptsWhy
 	}
@@ -189,7 +189,7 @@ func (r wakeReading) holds(path string) (in bool, doubt obstacle) {
 	case own:
 		return true, obstacle{}
 	}
-	return false, obstacle{step: "its transcript doesn't name the folder it was in", path: path, then: r.claude.force}
+	return false, obstacle{step: "its transcript doesn't name the folder it was in", path: path, then: r.claude.past()}
 }
 
 // transcriptDirs is the distinct working directories the lines of the transcript
@@ -287,12 +287,12 @@ func (r wakeReading) ownIDs(m observe.Marker) []string {
 // they are in. Each part is read once, when it is first asked for: most
 // readings meet no owed wake and need none of it.
 type claudeRecords struct {
-	// dir is Claude Code's directory, moved says why its records may lie in
-	// another place as well, and force is the way out where nothing can be
-	// repaired.
-	dir   string
-	moved obstacle
-	force string
+	// dir is Claude Code's directory, elsewhere is whether its records may lie
+	// in another place as well, and past is the way out where nothing can be
+	// repaired, or empty.
+	dir       string
+	elsewhere bool
+	past      func() string
 
 	jobs    *listed[jobEntry]
 	folders *listed[string]
@@ -318,14 +318,21 @@ type runningSession struct {
 	id  string
 }
 
-func newClaudeRecords(home, force string) *claudeRecords {
-	c := &claudeRecords{dir: claudeconfig.Dir(home, os.Getenv), force: force}
-	if claudeconfig.IgnoredRelative(os.Getenv) || filepath.Clean(c.dir) != filepath.Join(home, ".claude") {
-		// No advice to unset it: read from the default folder, a session that
-		// ran under the other one looks gone.
-		c.moved = obstacle{step: claudeconfig.EnvVar + " is set, and niwa looked in this folder only", path: c.dir, then: "check the other one too; " + force, unread: true}
-	}
+func newClaudeRecords(home string, past func() string) *claudeRecords {
+	c := &claudeRecords{dir: claudeconfig.Dir(home, os.Getenv), past: past}
+	c.elsewhere = claudeconfig.IgnoredRelative(os.Getenv) || filepath.Clean(c.dir) != filepath.Join(home, ".claude")
 	return c
+}
+
+// moved says that Claude Code's records may lie in another place as well. It
+// gives no advice to unset the variable: read from the default folder, a session
+// that ran under the other one looks gone.
+func (c *claudeRecords) moved() obstacle {
+	then := "check the other one too"
+	if past := c.past(); past != "" {
+		then += "; " + past
+	}
+	return obstacle{step: claudeconfig.EnvVar + " is set, and niwa looked in this folder only", path: c.dir, then: then, unread: true}
 }
 
 // jobEntries is the readable job entries. why names the folder when it can't be
@@ -442,7 +449,7 @@ func (c *claudeRecords) sessions() ([]runningSession, obstacle) {
 
 func (c *claudeRecords) folderWhy(dir string, err error) obstacle {
 	if errors.Is(err, fs.ErrNotExist) {
-		return obstacle{step: "a folder of Claude Code's records isn't there", path: dir, then: c.force, unread: true}
+		return obstacle{step: "a folder of Claude Code's records isn't there", path: dir, then: c.past(), unread: true}
 	}
 	return obstacle{step: "a folder of Claude Code's records can't be read; make it readable", path: dir, unread: true}
 }
@@ -451,8 +458,8 @@ func (c *claudeRecords) folderWhy(dir string, err error) obstacle {
 // for good. It is empty only when no job entry, no transcript and no process of
 // it is left and all three places were read. Nothing can wake such a session.
 func (c *claudeRecords) stillThere(ids ...string) obstacle {
-	if c.moved != (obstacle{}) {
-		return c.moved
+	if c.elsewhere {
+		return c.moved()
 	}
 	jobs, jobsWhy := c.jobEntries()
 	running, runningWhy := c.sessions()
@@ -460,7 +467,7 @@ func (c *claudeRecords) stillThere(ids ...string) obstacle {
 	for _, id := range ids {
 		for _, j := range jobs {
 			if j.names(id) {
-				return obstacle{step: "its job entry doesn't name the folder it worked in", path: j.path, then: c.force}
+				return obstacle{step: "its job entry doesn't name the folder it worked in", path: j.path, then: c.past()}
 			}
 		}
 		paths, why := c.transcripts(id)

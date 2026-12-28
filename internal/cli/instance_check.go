@@ -51,7 +51,7 @@ func refuseStillNeeded(w io.Writer, v removalpass.InstanceVerb, workspaceRoot, i
 	// it, so owedWakeWay names that in place of the --force line, for destroy too.
 	way := ""
 	if owesWake(kept[0]) {
-		way = "; " + owedWakeWay([]string{instanceDir})
+		way = "; " + owedWakeWay(workspaceRoot, []string{instanceDir})
 	}
 	if answer == clidoc.AnswerCouldNotCheck {
 		first := kept[0].Items[0]

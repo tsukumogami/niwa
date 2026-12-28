@@ -15,14 +15,14 @@ import (
 // owedWakeRefusal refuses for v while niwa owes a session of the instance a
 // wake, gave up on waking one it stopped in the middle of its work, or can't
 // tell (removalpass.OwedWakeItems, read afresh by every call). Only niwa
-// destroy --force on the instance goes past it, so that is the way out it
-// names whatever v is, a forced reset included.
+// destroy --force on the instance goes past it, so owedWakeWay names that
+// whatever v is, a forced reset included.
 func owedWakeRefusal(v removalpass.InstanceVerb, workspaceRoot, instanceDir string) error {
 	items := removalpass.OwedWakeItems(workspaceRoot, instanceDir)
 	if len(items) == 0 {
 		return nil
 	}
-	return owedWakeError("nothing was "+v.Past, items, owedWakeWay([]string{instanceDir}))
+	return owedWakeError("nothing was "+v.Past, items, owedWakeWay(workspaceRoot, []string{instanceDir}))
 }
 
 // owedWakeError is the refusal that starts with lead, gives every reason of
@@ -35,20 +35,32 @@ func owedWakeError(lead string, items []removalpass.PreflightItem, way string) e
 	return removalpass.WithAnswer(fmt.Errorf("%s: %s; %s", lead, strings.Join(reasons, "; "), way), removalpass.CombineAnswers(answers...))
 }
 
-// owedWakeWay names the two ways on from an owed wake: to resume the session,
-// which keeps its work, or the one command that goes past the wake, for each of
-// instanceDirs.
-func owedWakeWay(instanceDirs []string) string {
-	ways := make([]string, len(instanceDirs))
-	for i, dir := range instanceDirs {
-		name := filepath.Base(dir)
-		if cmd, ok := removalpass.DestroyPasteCommand(name, "--force"); ok {
-			ways[i] = cmd
+// owedWakeWay names the ways on from an owed wake for each of instanceDirs, as
+// removalpass.WaysOnFromWake decides them: how the session's work goes on, or the
+// one command that goes past the wake. An instance whose state can't be read has
+// neither, and a person removes it by hand.
+func owedWakeWay(workspaceRoot string, instanceDirs []string) string {
+	var resumes, byHand []string
+	removes := map[string][]string{}
+	for _, dir := range instanceDirs {
+		w := removalpass.WaysOnFromWake(workspaceRoot, dir)
+		if w.Remove == "" {
+			byHand = append(byHand, removalpass.SanitizeRemovalGateText(filepath.Base(dir), 80))
 			continue
 		}
-		ways[i] = "niwa destroy --force, naming " + removalpass.SanitizeRemovalGateText(name, 80) + " (" + removalpass.NoCommandNote + ")"
+		if removes[w.Resume] == nil {
+			resumes = append(resumes, w.Resume)
+		}
+		removes[w.Resume] = append(removes[w.Resume], w.Remove)
 	}
-	return "a person can resume the session so that its work goes on, or remove the instance anyway with " + strings.Join(ways, " and ")
+	var ways []string
+	for _, resume := range resumes {
+		ways = append(ways, "a person can "+resume+", or remove the instance anyway with "+strings.Join(removes[resume], " and "))
+	}
+	if len(byHand) > 0 {
+		ways = append(ways, "niwa can't read the instance state of "+strings.Join(byHand, " and ")+", so a person can copy out what the directory holds and remove it by hand")
+	}
+	return strings.Join(ways, "; ")
 }
 
 // owesWake reports whether one of the reasons k was kept for is an owed wake.
@@ -90,7 +102,7 @@ func owedWakesInWorkspace(workspaceRoot string, instances []string) error {
 		}
 	}
 	if len(owing) > 0 {
-		ways = append(ways, owedWakeWay(owing))
+		ways = append(ways, owedWakeWay(workspaceRoot, owing))
 	}
 	inUnlisted := false
 	for _, dir := range unlisted {
@@ -100,7 +112,7 @@ func owedWakesInWorkspace(workspaceRoot string, instances []string) error {
 		inUnlisted = ask("directory ", dir) || inUnlisted
 	}
 	if inUnlisted {
-		ways = append(ways, "for a directory niwa doesn't list, a person can resume the session so that its work goes on, or "+unlistedNextStep)
+		ways = append(ways, "for a directory niwa doesn't list, a person can "+unlistedNextStep)
 	}
 	if len(items) == 0 {
 		return nil
@@ -122,7 +134,7 @@ func owedWakeWayUnheld(workspaceRoot string, owing []string) string {
 		free = append(free, inst)
 	}
 	if len(free) > 0 {
-		ways = append(ways, "for a session niwa owes a wake, "+owedWakeWay(free)+", one by one, before --workspace")
+		ways = append(ways, "for a session niwa owes a wake, "+owedWakeWay(workspaceRoot, free)+", one by one, before --workspace")
 	}
 	return strings.Join(ways, "; ")
 }
