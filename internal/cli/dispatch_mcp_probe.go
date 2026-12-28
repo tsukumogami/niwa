@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"os"
 	"os/exec"
 	"strings"
 	"syscall"
@@ -16,6 +15,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/agentplan"
 	"github.com/tsukumogami/niwa/internal/authority"
 	"github.com/tsukumogami/niwa/internal/launchplan"
+	"github.com/tsukumogami/niwa/internal/mirror"
 )
 
 // A capped share is enforced through the launch settings document, and an
@@ -40,9 +40,10 @@ import (
 var mcpProbeTimeout = 30 * time.Second
 
 const (
-	// mcpProbeKillDelay is how long the listing's process group has between
-	// TERM and KILL once the timeout fires.
-	mcpProbeKillDelay = 2 * time.Second
+	// mcpProbeWaitDelay bounds the wait for the listing's output once the
+	// listing has been stopped and its process group with it. Only a process
+	// that left the group can still hold the output then.
+	mcpProbeWaitDelay = 2 * time.Second
 
 	// maxMCPProbeOutputBytes caps the listing's output, which is held in
 	// memory only.
@@ -85,6 +86,12 @@ var dispatchListMCPServers = listAgentMCPServers
 // servers. An error never quotes the listing's output or its stderr: the
 // output can carry server commands and env values, and the agent's error
 // stream quotes lines of the configuration it failed to load.
+//
+// When ctx is done or the listing's time is up, a listing still running is
+// stopped with its whole process group, and this returns once the group is
+// gone, or has been sent SIGKILL and waited for as long as
+// mirror.StopProcessGroup waits. A helper left by a listing that ended by
+// itself isn't signalled.
 func listAgentMCPServers(ctx context.Context, spec agentplan.LaunchSpec, dir string, env []string) ([]string, error) {
 	if len(spec.MCPListArgs) == 0 {
 		return nil, fmt.Errorf("%s declares no way to list the tool servers its configuration defines", spec.Binary)
@@ -109,17 +116,10 @@ func listAgentMCPServers(ctx context.Context, spec agentplan.LaunchSpec, dir str
 	cmd.Stderr = nil
 	out := &cappedBuffer{max: maxMCPProbeOutputBytes}
 	cmd.Stdout = out
+	// Setsid also makes the listing's pid its process group id.
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
-	cmd.Cancel = func() error {
-		pgid := cmd.Process.Pid
-		err := syscall.Kill(-pgid, syscall.SIGTERM)
-		if errors.Is(err, syscall.ESRCH) {
-			return os.ErrProcessDone
-		}
-		time.AfterFunc(mcpProbeKillDelay, func() { _ = syscall.Kill(-pgid, syscall.SIGKILL) })
-		return err
-	}
-	cmd.WaitDelay = mcpProbeKillDelay
+	cmd.Cancel = func() error { return mirror.StopProcessGroup(cmd.Process.Pid) }
+	cmd.WaitDelay = mcpProbeWaitDelay
 
 	runErr := cmd.Run()
 	switch {
