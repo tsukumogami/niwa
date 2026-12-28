@@ -107,8 +107,8 @@ type UnstickState struct {
 // session is still stopped on that turn, and drops it once it is
 // PendingWakeMaxAge old. RefusedAt is when a try at it was last refused with
 // no wake sent; the next try waits until RefusedWait later. A try refused
-// disarmed doesn't set it. UnconfirmedStop says the stop failed or wasn't seen
-// to settle, and no pass has read the session as stopped since.
+// disarmed doesn't set it. UnconfirmedStop says the stop wasn't seen to settle,
+// and no pass has read the session as stopped since.
 type PendingWake struct {
 	StoppedAt time.Time `json:"stopped_at"`
 	TurnID    string    `json:"turn_id"`
@@ -128,7 +128,8 @@ const PendingWakeMaxAge = 24 * time.Hour
 // was stopped in the middle of its work and nobody woke it. StoppedAt and
 // TurnID are the dropped wake's, DroppedAt is when it was dropped and Why a
 // word for the reason (the Drop words, dropped_wake.go). UnconfirmedStop is
-// PendingWake's; Standing doesn't look at it. The mark stands until a turn ran
+// PendingWake's, and set for a stop command that failed too; Standing doesn't
+// look at it. The mark stands until a turn ran
 // after the stop. A
 // removal finds it through the session's marker, or through the session's own id
 // when no marker is there, so whoever writes it keeps the marker and this file

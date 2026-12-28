@@ -1621,9 +1621,9 @@ writes the act's decision line:
 - **The stop command failed** (`stop-failed`). The session may be running, or
   stopped by the act or by a person. It is owed no wake: the state keeps
   [a mark](#a-dropped-wake) with `turn-unproven`, which goes when a pass sees
-  the session running. A session that did stop stays down until somebody wakes
-  it, for example with `niwa retask`. An act that was finishing an owed wake
-  stops nothing, so none of this applies to it.
+  the session running. The watcher doesn't wake a session that did stop;
+  `niwa retask` does. An act that was finishing an owed wake stops nothing, so
+  none of this applies to it.
 - **Stopped without a wake.** The session is owed one, a pending wake that
   notes when the stop settled and the transcript's last turn. A later pass
   finishes it with no second stop, once the decision table allows it again
@@ -1805,16 +1805,18 @@ stay whatever became of the instance.
 - When somebody else wakes the session and that turn is cut off too, the turn
   still ends an old mark or owed wake that has a `turn_id`, and nothing records the
   new cut.
-- When the watcher ended between writing its stop note and stopping the session,
-  and the session stopped another way before the next pass, it is owed a wake:
+- When the watcher ended after writing its stop note and before recording the
+  act's outcome, its stop never took effect, and the session stopped another way
+  before the next pass, it is owed a wake:
   somebody used `claude stop`, or its process died, even after somebody answered
   the question it stood on. A `niwa stop` prevents that, and so does an
   interruption that left its marker. The wake still waits until the last activity
   of a person that niwa sees is 30 minutes old.
-- When somebody resumes a stopped session without a prompt and then uses
-  `claude stop` before a pass has seen it running, the wake stays owed, and the
-  watcher can wake a session that person stopped. The same wait applies, and a
-  `niwa stop` prevents this too.
+- A wake also stays owed when somebody resumes a stopped session without a
+  prompt, or when Claude Code accepted the act's stop and the session kept
+  running (`settle-timeout`), and somebody then uses `claude stop` before a pass
+  has seen the session running. The watcher can wake a session that person
+  stopped. The same wait applies, and a `niwa stop` prevents this too.
 - A session whose stop command reported an error but worked gets only a mark and
   no wake. `niwa retask` wakes it.
 - When no watcher runs any more, nobody clears a mark. It stays until the
