@@ -28,8 +28,9 @@
 # in exactly one part. Nothing else would notice a test that no run picked. It
 # checks the macOS job's four parts the same way: the same script picks them,
 # from the whole list with the tests that read docs/ still in it, and that job
-# doesn't check them. That job does check the two halves it runs each part in,
-# and nothing here does. The same goes for the packages of the five macOS jobs:
+# doesn't check them. (The two halves each part runs in are the other way round:
+# only that job checks them.) This script checks the packages of the five macOS
+# jobs too:
 # macos-packages.sh picks them there and here, from macos-beside-packages.txt.
 # internal/removal's tests run there in two halves, beside two of the parts, and
 # are compared with its full list here too: macos-removal.sh picks them, there

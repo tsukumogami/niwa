@@ -187,10 +187,10 @@ func checkMacOSPartCount(workflow, suite string) error {
 // no JSON. A run is named package, or cli-a or cli-b after the half's folder for
 // temporary files. The run that kill names kills what would write its status: the
 // subshell, or macos-removal.sh for removal. In the folder "slow", a run named
-// there takes a second, so the
-// others end first; with "together", each run waits for the ones named there to
-// start. removal-exit and removal-tests are the status of internal/removal's half,
-// a run named removal, and the names that finish in it.
+// there takes a second, so the others end first; with "together", each run waits
+// for the ones named there to start. removal-exit and removal-tests are the
+// status of internal/removal's half, a run named removal, and the names that
+// finish in it.
 // beside, when a case has it, is the text of macos-beside-packages.txt, and shard
 // a script in the place of cli-shard.sh, which is then real-shard.sh.
 // $FAKE/runs gets a line for each run.

@@ -550,8 +550,9 @@ jobs:
   # release requires these jobs by name: rename or add one in
   # prepare-release.yml too. The number of parts is in this matrix, in both calls
   # of cli-shard.sh below (the part's and the halves') and in unit-suite.sh, and
-  # internal/verificationmap fails when they differ. A fifth part also needs cli-shard.sh,
-  # macos-packages.sh and macos-removal.sh changed: they refuse an index above 3.
+  # internal/verificationmap fails when they differ. A fifth part also needs
+  # cli-shard.sh, macos-packages.sh and macos-removal.sh changed: they refuse an
+  # index above 3.
   #
   # In a shard with more than one go test run, all of them finish and print
   # whatever the others did, one line for each says how it ended, and any one of
