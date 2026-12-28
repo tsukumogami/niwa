@@ -173,8 +173,6 @@ func TestAnActsUnconfirmedStopBesideAnOlderMark(t *testing.T) {
 		"stop-failed":    {UnstickResult{State: OutcomeStopFailed, Stopped: true}, false},
 		"wake-stale":     {UnstickResult{State: string(WhyWakeStale), Reason: string(WhyWakeStale), Stale: DropNotStopped, Stopped: true}, false},
 		"on purpose":     {UnstickResult{State: string(WhyStoppedOnPurpose), Reason: string(WhyStoppedOnPurpose), Stopped: true}, false},
-		"unconfirmed":    {UnstickResult{State: "wake-unconfirmed", Sent: true, Stopped: true}, false},
-		"drifted":        {UnstickResult{State: DropWokeWithDrift, Sent: true, Drifted: true, Stopped: true, StoppedAt: armAt, TurnID: "turn-1", SecondStop: &SecondStop{At: armAt.Add(time.Second), TurnID: "turn-1"}}, false},
 	} {
 		for _, ran := range []bool{true, false} {
 			seen := "stopped"

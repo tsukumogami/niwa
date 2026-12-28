@@ -70,7 +70,8 @@ type markLook struct {
 //
 // A stop that wasn't confirmed leaves an older mark as it is (cutBefore), even
 // when it did stop the session: the state holds one mark, and the older one
-// keeps the session all the same.
+// keeps the session all the same. That holds only while no wake arrived since
+// the older stop, whose turn would end that mark (settleAct sees to it).
 func (st *UnstickState) dropWake(stop DroppedWake, why string, now time.Time) {
 	st.PendingWake = nil
 	if stop.UnconfirmedStop && st.cutBefore() {

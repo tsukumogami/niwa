@@ -1653,9 +1653,9 @@ writes the act's decision line:
   from that `since`. `disarmed` starts no wait here either. A session that
   went on, finished, is gone, or whose wake is a day old has its pending wake
   dropped with a `cant-tell` line, reason `wake-stale`, and is left for a
-  person. That is also how a hold of a day or more by a program that hosts
-  Claude Code ends: the wake is refused while the hold lasts, and then dropped
-  with a `too-old` mark. A session somebody stopped with `niwa stop` in the
+  person. That is also what becomes of a wake owed to a session that a program
+  hosting Claude Code holds for a day or more: it is refused while the hold
+  lasts, and then dropped with a `too-old` mark. A session somebody stopped with `niwa stop` in the
   meantime has it dropped too, with a `leave` line, reason
   `stopped-on-purpose`, or a `cant-tell` line, reason `release-unknown` or
   `stop-note-unreadable`, and stays down ([niwa stop](#what-a-niwa-stop-holds)).
@@ -1773,14 +1773,20 @@ once that stop is known to have taken effect. Until then a mark without
 
 - When the later act owes a wake, the state holds both, the `pending_wake` about
   the later stop and the mark about the earlier one. A pass that sees the session
-  stopped removes the mark and goes on with the wake. One that sees it running
-  drops the wake, and the mark stays.
+  stopped, finished or gone takes the later stop as having taken effect and
+  removes the mark. It then goes on with the wake or, when the wake is given up,
+  leaves a mark about the later stop. One that sees it running drops the wake,
+  and the mark stays.
 - When the later act owes none, as after `stop-failed`, only the mark about the
-  earlier stop is kept, also when the later stop did take effect.
+  earlier stop is kept, also when the later stop did take effect. After
+  `woke-with-drift` it is the other way round: a wake arrived since the earlier
+  stop, so only the mark about the second stop is kept.
 
 A mark that has `unconfirmed_stop` itself is replaced either way. When a session
 goes on under a new id and both ids' states hold a wake or a mark, the state with
-the later stop known to have taken effect wins, with both its entries.
+the later stop known to have taken effect wins, with both its entries. When
+neither holds such a stop, the later stop wins. What the other state held is
+dropped, a wake it owed included.
 
 **A marked session that finished.** Its marker and state file stay while its
 instance's folder is there, or while niwa can't look at that folder, so the

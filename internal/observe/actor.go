@@ -539,7 +539,7 @@ func (w *Watcher) settleActs() (lines []any, ledgerMissing bool) {
 // a wake that was sent and not confirmed. Each leaves a mark (dropWake) about
 // the stop the wake was for. A wake that arrived leaves one only when retask
 // then stopped the session again over changed options, and it is about that
-// second stop. Once the session was stopped, the dialog and its first-seen
+// second stop, whatever mark there was before. Once the session was stopped, the dialog and its first-seen
 // time are dropped.
 //
 // An act that was refused before it stopped or woke anything doesn't count
@@ -604,7 +604,11 @@ func (w *Watcher) settleAct(o actOutcome, now time.Time) (line DecisionLine, led
 		case delivered:
 		case res.Drifted:
 			// The wake arrived, so without a second stop the session runs.
+			// It was sent after a stop that took effect, so an older mark is
+			// over, and the wake's own turn would end it although the second
+			// stop may have cut that turn off.
 			if s := res.SecondStop; s != nil {
+				st.DroppedWake = nil
 				st.dropWake(DroppedWake{StoppedAt: s.At, TurnID: s.TurnID, UnconfirmedStop: !s.Settled}, DropWokeWithDrift, o.at)
 			}
 		default:
