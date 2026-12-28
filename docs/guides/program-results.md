@@ -642,12 +642,13 @@ person's call without `--session` and a flag error give `usage`.
 | Field | Value |
 |---|---|
 | `schema` | `niwa.dispatch/v1` |
-| `session` | The worker just launched: `dispatch_id`, `session_id`, `short_id`, `session_name`, `instance_name`, `instance_path`, `workspace_root` and `agent`. `session_name` is there only when the dispatch was named and the agent takes a display name; it's the instance slug with hyphens and other separators written as `_`, then `-` and the token, so `--name fix-it` gives `fix_it-<token>` |
+| `session` | The worker just launched: `dispatch_id`, `session_id`, `short_id`, `session_name`, `instance_name`, `instance_path`, `workspace_root` and `agent`. `session_name` is there only when the dispatch was named, with `--name` or `--throwaway`, and the agent takes a display name; it's the instance slug with hyphens and other separators written as `_`, then `-` and the token, so `--name fix-it` gives `fix_it-<token>` |
 
 Give `--throwaway` to a session that exists only for a test and is removed
 afterwards, never to one that does real work. Its name then begins with
 `throwaway_dont_approve_`, so a person who sees one of its permission prompts
-knows not to approve it. The flag only sets the name: it doesn't start, stop
+knows not to approve it. For an agent that takes no display name, the
+instance's name carries the mark. The flag only sets the name: it doesn't start, stop
 or remove anything. The `--name` that follows the beginning may be at most 17
 characters as a slug; a longer one is refused with `usage` before anything is
 created. Without `--name` the session is `throwaway_dont_approve_test-<token>`,
