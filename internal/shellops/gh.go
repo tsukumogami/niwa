@@ -303,9 +303,19 @@ func ghLeadingFlags(rest []arg) string {
 	for i := 0; i < len(rest); i++ {
 		a := rest[i]
 		v := a.val
+		name, _, has := strings.Cut(v, "=")
+		// own: a flag that holds its value in its own word, which is one
+		// word however it expands. One joined to its letter at run time
+		// counts only when a word that isn't a flag follows.
+		own := has && strings.HasPrefix(v, "--") && ghValueFlags[name] ||
+			len(v) > 2 && v[1] != '-' && ghValueFlags[v[:2]] &&
+				(!strings.HasPrefix(v[2:], NonLiteral) ||
+					i+1 < len(rest) && rest[i+1].literal && !strings.HasPrefix(rest[i+1].val, "-"))
+		own = own && (a.literal || a.oneField)
 		switch {
 		case !a.literal && strings.HasPrefix(v, NonLiteral):
 			return ReasonUnmodelled
+		case own:
 		case !a.literal && strings.HasPrefix(v, "-"):
 			return ReasonGhFlags
 		case !a.literal || v == "--" || !strings.HasPrefix(v, "-") || len(v) < 2:
@@ -314,11 +324,7 @@ func ghLeadingFlags(rest []arg) string {
 		case ghValueFlags[v]:
 			i++
 		default:
-			name, _, has := strings.Cut(v, "=")
-			attached := len(v) > 2 && v[1] != '-' && ghValueFlags[v[:2]]
-			if !(has && strings.HasPrefix(v, "--") && ghValueFlags[name]) && !attached {
-				return ReasonGhFlags
-			}
+			return ReasonGhFlags
 		}
 	}
 	return ""

@@ -68,6 +68,13 @@ func TestGhFlagRules(t *testing.T) {
 		{name: "joined flags before the subcommand", cmd: "gh pr -db merge view 1", want: "pr-merge"},
 		{name: "a repository before the subcommand", cmd: "gh pr -R o/r merge 1", want: "pr-merge"},
 		{name: "a run-time flag before the subcommand", cmd: `gh pr "-$X" view merge 1`, want: "pr-merge"},
+		{name: "a run-time repository after = before the group", cmd: `gh --repo="$R" pr merge 1`, want: "pr-merge"},
+		{name: "a run-time repository joined before the group", cmd: `gh -R"$R" pr merge 1`, want: "pr-merge"},
+		{name: "a run-time repository without quotes before the group", cmd: `gh --repo=$R pr view 1`, want: ghAll},
+		{name: "a run-time repository joined, then a flag before the group", cmd: `gh -R"$R" -- pr view 1`, want: ghAll},
+		{name: "a run-time repository joined, then a flag before the group", cmd: `gh -R"$R" -R o/r pr view 1`, want: ghAll},
+		{name: "a flag's name with a run-time end before the group", cmd: `gh --re"$X"=o/r pr view 1`, want: ghAll},
+		{name: "a run-time word before the group", cmd: `gh "$X" pr view 1`, want: ghAll},
 
 		{name: "true and false: false", cmd: "gh release edit v1 --draft=false", want: "release-create"},
 		{name: "true and false: 0", cmd: "gh release edit v1 --draft=0", want: "release-create"},

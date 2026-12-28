@@ -30,6 +30,8 @@ func TestGhOrdinaryReads(t *testing.T) {
 		`gh pr view "$N" --json title --jq "$Q"`,
 		`gh pr "-R$REPO" view 1`,
 		`gh pr --repo="$REPO" view 1`,
+		`gh --repo="$REPO" pr view 1`,
+		`gh -R"$REPO" pr view 1`,
 		"gh pr list -L 5 -s all -l bug -l docs",
 		"gh pr list -L5 -sall --label=bug --label=docs",
 		"gh pr diff 1 --name-only",
