@@ -354,7 +354,7 @@ func TestRoleWritesCopyIntoDirectory(t *testing.T) {
 		"cp \"scratch/$X\" H/",
 		"install -m 755 -- \"$SRC\" H/",
 		"ln -s -- \"$SRC\" H/",
-	}, denied(b, "a source not spelled out (write the destination file in full)", "the role's entries"))
+	}, denied(b, "a source not spelled out (write the file in full)", "the role's entries"))
 	inHooks([]string{
 		// A name on the never-list.
 		"cp s1/.mcp.json H/",
@@ -592,7 +592,7 @@ func TestRoleWritesOffTheList(t *testing.T) {
 		"rsync a.sh H/":           "the program rsync",
 		"cp -P a.sh H/a.sh":       "the option -P",
 		"cp -t H/ a.sh":           "the option -t",
-		"rm --force H/pre.sh":     "the option --force",
+		"rm --force H/pre.sh":     "a long option stops the lift",
 		"mv a.sh H/":              "a path outside the role's entries",
 	} {
 		inHooks([]string{cmd}, func(cmd string) {
@@ -705,9 +705,9 @@ func TestRoleWritesCopyIntoHeldDirectory(t *testing.T) {
 		"cd H && cp ../../../../a.sh n/",
 	}, func(cmd string) {
 		v := decideWrite(t, cmd, inst, env, b)
-		wantVerdict(t, cmd, v, VerdictDeny, "write the destination file in full", "in the role's entries")
+		wantVerdict(t, cmd, v, VerdictDeny, "write the file in full", "in the role's entries")
 	})
-	wantVerdict(t, "the .niwa directory", decideWrite(t, "cp a.sh public/dot-niwa/.niwa/", inst, env, b), VerdictDeny, "write the destination file in full")
+	wantVerdict(t, "the .niwa directory", decideWrite(t, "cp a.sh public/dot-niwa/.niwa/", inst, env, b), VerdictDeny, "write the file in full")
 	inHooks([]string{"cp a.sh H/n/a.sh", "cp -R tmpl H/n/tmpl"}, func(cmd string) {
 		wantVerdict(t, cmd, decideWrite(t, cmd, inst, env, b), VerdictNone)
 	})

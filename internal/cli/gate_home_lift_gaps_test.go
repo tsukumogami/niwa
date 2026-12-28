@@ -79,10 +79,10 @@ func TestGateEditToolUnexpandedTildeSaysWhy(t *testing.T) {
 			t.Errorf("%s %s = %+v, want a gate-write deny", tool, p, got)
 			return
 		}
-		if strings.Contains(got.Reason, "a write to the gate's own files") {
+		if strings.Contains(got.Reason, "is a file or folder the gate protects") {
 			t.Errorf("%s %s: reason %q calls it a write to the gate's files", tool, p, got.Reason)
 		}
-		for _, want := range []string{"can't expand this ~ prefix", "write the path out in full"} {
+		for _, want := range []string{"can't expand the ~ in", "write the path out in full"} {
 			if !strings.Contains(got.Reason, want) {
 				t.Errorf("%s %s: reason %q lacks %q", tool, p, got.Reason, want)
 			}
