@@ -3,8 +3,10 @@ package cli
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -71,10 +73,28 @@ func (e *watchAdmissionEnv) pass() (string, string, error) {
 	return out.String(), errOut.String(), err
 }
 
-const (
-	watchAdmissionDeferLine = "niwa watch: deferred PR #7: disk 10.0 GiB available, floor 1000000 GiB"
-	watchAdmissionStaged    = "niwa watch: staged review for acme/widget#7 (handle watch_acme_widget_7) -- out-of-instance writes are hard-denied"
-)
+const watchAdmissionDeferLine = "niwa watch: deferred PR #7: disk 10.0 GiB available, floor 1000000 GiB"
+
+// assertReviewStaged requires stdout to hold one staged line for
+// acme/widget#number, in a sandboxed pass's words, and returns the review's
+// name: its short form and number, then its own random digits.
+func assertReviewStaged(t *testing.T, stdout string, number int) string {
+	t.Helper()
+	line := regexp.MustCompile(fmt.Sprintf(`(?m)^niwa watch: staged review for acme/widget#%[1]d \(handle (watch_acme_widget_%[1]d-[0-9a-f]{8})\) -- out-of-instance writes are hard-denied$`, number))
+	found := line.FindAllStringSubmatch(stdout, -1)
+	if len(found) != 1 {
+		t.Fatalf("%d staged lines for acme/widget#%d, want 1; stdout:\n%s", len(found), number, stdout)
+	}
+	return found[0][1]
+}
+
+// assertNoReviewRecord requires the workspace to hold no staged record.
+func assertNoReviewRecord(t *testing.T, root string) {
+	t.Helper()
+	if handles, err := watch.ListStagedHandles(root); err != nil || len(handles) != 0 {
+		t.Errorf("staged records %v (%v), want none", handles, err)
+	}
+}
 
 // assertUnrecorded requires the PR to be in neither the handled set nor the
 // staged records.
@@ -84,9 +104,7 @@ func (e *watchAdmissionEnv) assertUnrecorded(t *testing.T) {
 	if err == nil && strings.Contains(string(b), "acme/widget#7") {
 		t.Errorf("the handled set records the deferred PR:\n%s", b)
 	}
-	if _, err := watch.LoadStagedRecord(e.root, "watch_acme_widget_7"); err == nil {
-		t.Error("a staged record exists for the deferred PR")
-	}
+	assertNoReviewRecord(t, e.root)
 	if len(*e.saved) != 0 {
 		t.Errorf("%d staged record write(s) for a deferred PR", len(*e.saved))
 	}
@@ -148,7 +166,7 @@ func TestRunWatchOnce_UnderTheFloorDefersThenStagesOnceFreeSpaceReturns(t *testi
 	if err != nil {
 		t.Fatalf("pass after the floor was lowered: %v\nstderr:\n%s", err, stderr)
 	}
-	assertStdoutLine(t, stdout, watchAdmissionStaged)
+	name := assertReviewStaged(t, stdout, 7)
 	assertNoAdmissionOutput(t, stdout, stderr)
 	if e.provisions != 1 {
 		t.Errorf("provisioned %d instances, want 1", e.provisions)
@@ -156,7 +174,7 @@ func TestRunWatchOnce_UnderTheFloorDefersThenStagesOnceFreeSpaceReturns(t *testi
 	if got := readHandledFile(t, e.root); !strings.Contains(got, "acme/widget#7@"+watchCharHeadSHA+"\n") {
 		t.Errorf("handled set after the stage:\n%s\nwant acme/widget#7 at %s", got, watchCharHeadSHA)
 	}
-	if _, err := watch.LoadStagedRecord(e.root, "watch_acme_widget_7"); err != nil {
+	if _, err := watch.LoadStagedRecord(e.root, name); err != nil {
 		t.Errorf("no staged record after the stage: %v", err)
 	}
 }
@@ -178,7 +196,7 @@ func TestRunWatchOnce_TheOffSwitchStagesUnderTheFloorWithNoAdmissionOutput(t *te
 	if err != nil {
 		t.Fatalf("pass: %v\nstderr:\n%s", err, stderr)
 	}
-	assertStdoutLine(t, stdout, watchAdmissionStaged)
+	assertReviewStaged(t, stdout, 7)
 	assertNoAdmissionOutput(t, stdout, stderr)
 	if e.provisions != 1 {
 		t.Errorf("provisioned %d instances, want 1", e.provisions)
@@ -193,7 +211,7 @@ func TestRunWatchOnce_OverTheFloorStagesAsBefore(t *testing.T) {
 	if err != nil {
 		t.Fatalf("pass: %v\nstderr:\n%s", err, stderr)
 	}
-	assertStdoutLine(t, stdout, watchAdmissionStaged)
+	assertReviewStaged(t, stdout, 7)
 	assertNoAdmissionOutput(t, stdout, stderr)
 }
 
@@ -205,7 +223,7 @@ func TestRunWatchOnce_AFailedReadingPrintsTheSkipLineAndStages(t *testing.T) {
 	if err != nil {
 		t.Fatalf("pass: %v\nstderr:\n%s", err, stderr)
 	}
-	assertStdoutLine(t, stdout, watchAdmissionStaged)
+	assertReviewStaged(t, stdout, 7)
 	if got := strings.Count(stderr, "niwa: admission check skipped: could not read free disk on "); got != 1 {
 		t.Errorf("stderr carries %d skip lines, want 1:\n%s", got, stderr)
 	}

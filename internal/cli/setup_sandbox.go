@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"os"
@@ -12,6 +13,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/tsukumogami/niwa/internal/childoutput"
 	"github.com/tsukumogami/niwa/internal/sandboxbin"
 )
 
@@ -349,9 +351,12 @@ func applyApparmorProfile(ctx context.Context, cmd *cobra.Command, bwrapPath str
 	pctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	load := exec.CommandContext(pctx, "apparmor_parser", "-r", apparmorProfilePath)
-	load.Stdout = out
-	load.Stderr = cmd.ErrOrStderr()
-	if err := load.Run(); err != nil {
+	var said, warned bytes.Buffer
+	load.Stdout, load.Stderr = &said, &warned
+	err := load.Run()
+	fmt.Fprint(out, childoutput.Scrub(ctx, said.String()))
+	fmt.Fprint(cmd.ErrOrStderr(), childoutput.Scrub(ctx, warned.String()))
+	if err != nil {
 		return fmt.Errorf("setup-sandbox: loading the AppArmor profile failed: %w", err)
 	}
 

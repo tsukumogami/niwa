@@ -341,8 +341,7 @@ func declaredMCPConfigPath(ctx context.Context, home string, spec agentplan.MCPC
 	}
 	if where.HomeOverrideRefused(os.Getenv) {
 		return "", envtext.Text(ctx,
-			fmt.Sprintf("%s is set to %q, which isn't an absolute path, so niwa can't tell which configuration a session reads",
-				spec.ConfigDirEnv, where.HomeOverride(os.Getenv)),
+			spec.ConfigDirEnv+" is set to a path that isn't absolute, so niwa can't tell which configuration a session reads",
 			spec.ConfigDirEnv+" isn't set to an absolute path, so niwa can't tell which configuration a session reads")
 	}
 	return "", ""

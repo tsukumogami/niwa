@@ -14,6 +14,11 @@
 # be as long as the helper's last. The pause step is cut out of the action and
 # run.
 #
+# Last, the flags that change one call: --pauses, --attempt-limit and
+# --short-on. The script of the step "Install Infisical CLI" is cut out of
+# .github/workflows/test.yml and run with a stand-in for tsuku, so its real
+# attempts and pauses are what is checked, and no other step may use the flags.
+#
 # Usage: scripts/ci/retry-download_test.sh   (exit 0 when every case passes)
 
 set -euo pipefail
@@ -21,6 +26,7 @@ set -euo pipefail
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
 helper="$root/.github/actions/ci-download/retry-download.sh"
 action="$root/.github/actions/ci-download/action.yml"
+workflow="$root/.github/workflows/test.yml"
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 
@@ -217,6 +223,135 @@ case "$out" in
 esac
 # A second pause, under another name, would escape the checks above.
 expect_eq "pauses in the ci-download action" "$(grep -cE '(^|[^[:alnum:]_-])sleep +[0-9$"]' "$action" || true)" 1
+
+# The flags. These cases run the executed form, so the stand-ins are programs
+# on a PATH of their own: `sleep` records its argument, and `tsuku` fails with
+# the text in $work/says until its call count reaches SUCCEED_ON (0: never),
+# then installs an infisical that reports SHIPS.
+mkdir -p "$work/bin" "$work/runner"
+cat > "$work/bin/sleep" <<'EOS'
+#!/usr/bin/env bash
+echo "$1" >> "$WORK/sleeps"
+EOS
+cat > "$work/bin/tsuku" <<'EOS'
+#!/usr/bin/env bash
+n=$(($(cat "$WORK/calls") + 1))
+echo "$n" > "$WORK/calls"
+echo "$TSUKU_HOME|$*" > "$WORK/called-with"
+if [ "$SUCCEED_ON" -eq 0 ] || [ "$n" -lt "$SUCCEED_ON" ]; then
+  cat "$WORK/says" >&2
+  exit 6
+fi
+mkdir -p "$TSUKU_HOME/tools/current"
+printf '#!/bin/sh\necho "infisical version %s"\n' "$SHIPS" > "$TSUKU_HOME/tools/current/infisical"
+chmod +x "$TSUKU_HOME/tools/current/infisical"
+EOS
+chmod +x "$work/bin/sleep" "$work/bin/tsuku"
+
+# run_program <command>...: like run_case, for a program.
+run_program() {
+  echo 0 > "$work/calls"
+  : > "$work/sleeps"
+  status=0
+  out=$(WORK="$work" PATH="$work/bin:$PATH" "$@" 2>&1) || status=$?
+  calls=$(cat "$work/calls")
+  sleeps=$(paste -s -d ' ' "$work/sleeps")
+}
+
+# The Infisical step's script, and the version it pins.
+step="Install Infisical CLI"
+awk -v name="      - name: $step" '
+  /^      - / { in_step = ($0 == name); in_run = 0 }
+  in_step && $0 == "        run: |" { in_run = 1; next }
+  in_run && $0 != "" && substr($0, 1, 10) != "          " { in_run = 0 }
+  in_run { print substr($0, 11) }
+' "$workflow" > "$work/infisical-step.sh"
+expect_eq "steps named [$step]" "$(grep -cFx -- "      - name: $step" "$workflow" || true)" 1
+pinned=$(sed -n 's/^          INFISICAL_CLI_VERSION: //p' "$workflow")
+
+# run_step <succeed_on> <what a failed attempt says> [version it installs]
+run_step() {
+  rm -rf "$work/runner/infisical-tsuku"
+  printf '%s\n' "$2" > "$work/says"
+  run_program env SUCCEED_ON="$1" SHIPS="${3:-$pinned}" RUNNER_TEMP="$work/runner" \
+    GITHUB_WORKSPACE="$root" INFISICAL_CLI_VERSION="$pinned" bash "$work/infisical-step.sh"
+}
+
+run_step 1 ""
+expect_eq "infisical: success-on-1" "$status/$calls/$sleeps" "0/1/"
+expect_eq "infisical: success-on-1 output" "$out" "infisical version $pinned"
+expect_eq "infisical: tsuku's home and arguments" "$(cat "$work/called-with")" "$work/runner/infisical-tsuku|install infisical@$pinned"
+
+# A failure --short-on doesn't know counts as an outage.
+run_step 4 "a message nobody foresaw"
+expect_eq "infisical: fails a few times, then works" "$status/$calls/$sleeps" "0/4/10 50 60"
+run_step 0 "a message nobody foresaw"
+expect_eq "infisical: never works" "$status/$calls/$sleeps" "6/6/10 50 60 60 120"
+expect_eq "infisical: the error names the download" "$(printf '%s\n' "$out" | tail -n 1)" \
+  "::error title=download::downloading infisical $pinned failed after 6 attempts"
+total=0
+for pause in $sleeps; do total=$((total + pause)); done
+if [ "$total" -gt 60 ] && [ "$total" -le 300 ]; then
+  pass "infisical: the pauses add up to $total seconds, at most 300"
+else
+  fail "infisical: the pauses add up to $total seconds, want more than 60 and at most 300"
+fi
+
+# What waiting can't mend gets the usual attempts and pauses.
+for says in "upstream checksum mismatch for cli.tar.gz:" \
+  "installation verification failed: pattern not found" \
+  "version 9.9.9 not found for Infisical/cli"; do
+  run_step 0 "$says"
+  expect_eq "infisical: [$says] stops after 3" "$status/$calls/$sleeps" "6/3/10 50"
+  expect_eq "infisical: [$says] error line" "$(printf '%s\n' "$out" | tail -n 1)" \
+    "::error title=download::downloading infisical $pinned failed after 3 attempts"
+done
+
+# Another version than the pinned one is refused at once.
+run_step 1 "" 0.0.1
+expect_eq "infisical: a wrong version isn't retried" "$status/$calls/$sleeps" "1/1/"
+expect_eq "infisical: a wrong version's error" "$(printf '%s\n' "$out" | tail -n 1)" \
+  "::error::expected infisical $pinned, got: infisical version 0.0.1"
+
+# --attempt-limit ends an attempt that hangs. The real timeout runs here.
+if command -v timeout >/dev/null 2>&1; then
+  start=$SECONDS
+  run_program bash "$helper" --tool t --version v --pauses "1 2 3" --attempt-limit 1 --short-on x -- tail -f /dev/null
+  expect_eq "a hanging attempt is stopped and retried" "$status/$sleeps" "124/1 2 3"
+  expect_eq "a hanging attempt's error" "$(printf '%s\n' "$out" | tail -n 1)" "::error title=download::downloading t v failed after 4 attempts"
+  run_program bash "$helper" --tool t --version v --attempt-limit 1 -- tail -f /dev/null
+  expect_eq "--attempt-limit alone keeps the usual attempts and pauses" "$status/$sleeps" "124/10 50"
+  if [ $((SECONDS - start)) -lt 30 ]; then
+    pass "seven hanging attempts end soon"
+  else
+    fail "seven hanging attempts took $((SECONDS - start)) seconds"
+  fi
+else
+  echo "SKIP: --attempt-limit needs GNU timeout, which isn't here"
+fi
+
+# --pauses wins over the variable the other cases shorten the pauses with.
+run_program env RETRY_DOWNLOAD_PAUSES="7 7" bash "$helper" --tool t --version v --pauses "1 2 3" -- false
+expect_eq "--pauses wins over RETRY_DOWNLOAD_PAUSES" "$status/$sleeps" "1/1 2 3"
+
+# The environment can't set what the flags set, and without them the executed
+# form keeps today's attempts and pauses.
+run_program env _retry_download_pauses="1 1 1 1" _retry_download_limit=1 _retry_download_short_on=. \
+  bash "$helper" --tool t --version v -- false
+expect_eq "no flags: the usual attempts and pauses" "$status/$sleeps" "1/10 50"
+for flags in "--pauses|" "--pauses|a b" "--pauses|1  2" "--attempt-limit|0" "--attempt-limit|x" "--short-on|"; do
+  run_program bash "$helper" --tool t --version v "${flags%%|*}" "${flags#*|}" -- true
+  expect_eq "usage error for [$flags]" "$status" 64
+done
+
+# One exception, for one download: only that step may use the flags.
+users=$(grep -rnE --include='*.yml' --include='*.yaml' -e '--(pauses|attempt-limit|short-on)' \
+  "$root/.github/workflows" "$root/.github/actions" | grep -vE '^[^:]+:[0-9]+: *#' || true)
+expect_eq "calls that use the flags" "$(printf '%s\n' "$users" | grep -c .)" 1
+case "$users" in
+  "$workflow":*"--tool infisical "*) pass "the one call with the flags is infisical's" ;;
+  *) fail "the flags are used outside the infisical install: $users" ;;
+esac
 
 if [ "$failures" -ne 0 ]; then
   echo "retry-download_test: $failures case(s) failed"

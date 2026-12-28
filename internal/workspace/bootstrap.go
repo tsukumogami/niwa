@@ -10,6 +10,8 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/tsukumogami/niwa/internal/childoutput"
+	"github.com/tsukumogami/niwa/internal/shownurl"
 	"github.com/tsukumogami/niwa/internal/source"
 	"github.com/tsukumogami/niwa/internal/worktree"
 )
@@ -184,7 +186,7 @@ func RunBootstrap(ctx context.Context, params BootstrapParams) (BootstrapResult,
 	// records ZERO git invocations.
 	if !params.Src.IsGitHub() {
 		return BootstrapResult{}, fmt.Errorf("%w: bootstrap supports only GitHub sources in v1; got host=%s",
-			ErrBootstrapNonGitHub, params.Src.Host)
+			ErrBootstrapNonGitHub, shownurl.Host(params.Src.Host))
 	}
 
 	if params.GitInvoker == nil {
@@ -252,7 +254,7 @@ func RunBootstrap(ctx context.Context, params BootstrapParams) (BootstrapResult,
 	// Step 7: git add + git commit. Both flow through GitInvoker.
 	addCmd := params.GitInvoker.CommandContext(ctx, "-C", wtPath, "add", ".niwa/")
 	if out, addErr := addCmd.CombinedOutput(); addErr != nil {
-		return BootstrapResult{}, fmt.Errorf("bootstrap step=session-create: git add: %w\n%s", addErr, out)
+		return BootstrapResult{}, fmt.Errorf("bootstrap step=session-create: git add: %w\n%s", addErr, childoutput.Scrub(ctx, string(out)))
 	}
 	commitCmd := params.GitInvoker.CommandContext(ctx, "-C", wtPath, "commit", "-m", "Initial niwa workspace config")
 	// R18 argv-layer invariant: filter GIT_AUTHOR_* / GIT_COMMITTER_*
@@ -260,7 +262,7 @@ func RunBootstrap(ctx context.Context, params BootstrapParams) (BootstrapResult,
 	// identity through inheritance.
 	commitCmd.Env = sanitizeCommitEnv(os.Environ())
 	if out, commitErr := commitCmd.CombinedOutput(); commitErr != nil {
-		return BootstrapResult{}, fmt.Errorf("bootstrap step=session-create: git commit: %w\n%s", commitErr, out)
+		return BootstrapResult{}, fmt.Errorf("bootstrap step=session-create: git commit: %w\n%s", commitErr, childoutput.Scrub(ctx, string(out)))
 	}
 
 	// All steps succeeded — disarm the session defer.

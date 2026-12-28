@@ -189,10 +189,10 @@ func TestHiddenByUserIgnore_FailuresSayWhy(t *testing.T) {
 		}, "reading core.excludesFile from your git configuration: fatal: bad config line 1"},
 		{"GIT_CONFIG_NOSYSTEM git can't read", func(t *testing.T, home string) UserGitEnv {
 			return UserGitEnv{ConfigNoSystem: "maybe"}
-		}, `GIT_CONFIG_NOSYSTEM "maybe"`},
+		}, "your GIT_CONFIG_NOSYSTEM isn't a boolean value git reads"},
 		{"relative GIT_CONFIG_GLOBAL", func(t *testing.T, home string) UserGitEnv {
 			return UserGitEnv{ConfigGlobal: "global.gitconfig", ConfigNoSystem: "1"}
-		}, `GIT_CONFIG_GLOBAL "global.gitconfig" isn't an absolute path`},
+		}, `GIT_CONFIG_GLOBAL is set to a path that isn't absolute`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			e, repo, home := userIgnoreFixture(t)

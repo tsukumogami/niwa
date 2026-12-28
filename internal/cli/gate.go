@@ -20,6 +20,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/gate"
+	"github.com/tsukumogami/niwa/internal/gaterecord"
 	"github.com/tsukumogami/niwa/internal/shellops"
 	"github.com/tsukumogami/niwa/internal/workspace"
 	"github.com/tsukumogami/niwa/internal/worktree"
@@ -67,7 +68,9 @@ workspace's [gate] policy and the authority the session's dispatch holds.
 
 hook is what a PreToolUse hook calls: it reads Claude Code's payload on stdin
 and prints one ` + gate.HookSchemaV1 + ` verdict. explain runs the same decision on
-commands or a tool call it is given and prints ` + gate.ExplainSchemaV1 + `.`,
+commands or a tool call it is given and prints ` + gate.ExplainSchemaV1 + `.
+record shows what the hook decided for a session's guarded steps, beside what
+niwa authority check answered about it.`,
 	// No persistent pre-run of its own: one would shadow the root's and keep
 	// NIWA_RESPONSE_FILE in the environment of everything the gate starts.
 	// The root's hook skips its setup for the gate instead (isGateCommand).
@@ -87,7 +90,7 @@ func isGateCommand(cmd *cobra.Command) bool {
 }
 
 func init() {
-	gateCmd.AddCommand(newGateHookCmd(), newGateExplainCmd())
+	gateCmd.AddCommand(newGateHookCmd(), newGateExplainCmd(), newGateRecordCmd())
 	gateCmd.SetFlagErrorFunc(func(_ *cobra.Command, err error) error {
 		return &exitCodeError{code: 2, err: err}
 	})
@@ -111,9 +114,11 @@ matched against [gate.tools]; any other tool gets none. The session is bound
 to its dispatch only when an operation needs it.
 
 It prints one ` + gate.HookSchemaV1 + ` line: verdict none, ask or deny, a reason
-built from niwa's own vocabularies (never the command's text) and the
-operation kinds. A dispatched session's ask is turned to deny unless the
-payload's permission mode, and the one recorded at launch, prompt.
+built from niwa's own vocabularies and the operation kinds. Of the command's
+text, a reason shows only the path of a refused write and the program or
+option that stopped a role's lift. A dispatched session's ask is turned to
+deny unless the payload's permission mode, and the one recorded at launch,
+prompt.
 
 The payload's keys are read exactly: a duplicate key, a key matching a field
 the gate reads only when case is ignored, a Bash or Monitor command that
@@ -131,7 +136,9 @@ and niwa gate explain still get none, so a blocked session can read why, and
 so do a fixed set of exact read-only git, gh and niwa forms unless the
 machine config sets [global] on_gate_policy_failure = "closed".
 
-Ask and deny verdicts are appended to ~/.niwa/gate.log.
+Ask and deny verdicts are appended to ~/.niwa/gate.log. A call with a guarded
+step, one that passed included, also leaves an entry in the session's record,
+which niwa gate record shows.
 
 Exit codes: 0 printed a document, 2 usage or a bad -C.`,
 		Args: usageArgs(cobra.NoArgs),
@@ -140,13 +147,13 @@ Exit codes: 0 printed a document, 2 usage or a bad -C.`,
 				return err
 			}
 			stdin := cmd.InOrStdin()
-			return runGateUnderWatchdog(cmd, gate.LogCallHook, func() ([]byte, gate.LogEntry, error) {
-				doc, entry := gateHook(dir, stdin)
+			return runGateUnderWatchdog(cmd, gate.LogCallHook, func() ([]byte, gate.LogEntry, *gaterecord.Entry, error) {
+				doc, entry, step := gateHook(dir, stdin)
 				b, err := json.Marshal(doc)
 				if err != nil {
-					return nil, entry, err
+					return nil, entry, nil, err
 				}
-				return append(b, '\n'), entry, nil
+				return append(b, '\n'), entry, step, nil
 			})
 		},
 	}
@@ -209,14 +216,14 @@ Exit codes: 0 printed a document, 2 usage or a bad -C.`,
 				}
 			}
 			diags := make(chan []authority.RoleDiagnostic, 1)
-			err := runGateUnderWatchdog(cmd, gate.LogCallExplain, func() ([]byte, gate.LogEntry, error) {
+			err := runGateUnderWatchdog(cmd, gate.LogCallExplain, func() ([]byte, gate.LogEntry, *gaterecord.Entry, error) {
 				doc, entry, d := gateExplain(sessionID, dir, commands, tool, toolInput)
 				diags <- d
 				b, err := json.Marshal(doc)
 				if err != nil {
-					return nil, entry, err
+					return nil, entry, nil, err
 				}
-				return append(b, '\n'), entry, nil
+				return append(b, '\n'), entry, nil, nil
 			})
 			// The role diagnostics of the policy the verdicts were
 			// decided on, when the work finished in time.
@@ -255,16 +262,18 @@ func gateAnchor(cmd *cobra.Command, dir string) error {
 }
 
 // runGateUnderWatchdog runs work under the gate's watchdog. work's document
-// is printed, and logged when gate.ShouldLog says so. A stall past
+// is printed, and logged when gate.ShouldLog says so, and its step, if any,
+// goes to the session's record. A stall past
 // gateWatchdog or a panic prints the failure document instead and still
 // exits 0: the hook's caller reads a document, never a missing answer. A
 // panic's value is never printed; stderr gets a fixed line. Work the
 // watchdog gave up on keeps running; a test waits for it through
 // watchdogWorkStarted.
-func runGateUnderWatchdog(cmd *cobra.Command, call string, work func() ([]byte, gate.LogEntry, error)) error {
+func runGateUnderWatchdog(cmd *cobra.Command, call string, work func() ([]byte, gate.LogEntry, *gaterecord.Entry, error)) error {
 	type result struct {
 		out      []byte
 		entry    gate.LogEntry
+		step     *gaterecord.Entry
 		err      error
 		panicked bool
 	}
@@ -283,8 +292,8 @@ func runGateUnderWatchdog(cmd *cobra.Command, call string, work func() ([]byte, 
 				done <- result{panicked: true}
 			}
 		}()
-		out, entry, err := work()
-		done <- result{out: out, entry: entry, err: err}
+		out, entry, step, err := work()
+		done <- result{out: out, entry: entry, step: step, err: err}
 	}()
 	select {
 	case r := <-done:
@@ -299,6 +308,9 @@ func runGateUnderWatchdog(cmd *cobra.Command, call string, work func() ([]byte, 
 			return readError("writing the verdict: %v", err)
 		}
 		gateLog(r.entry)
+		if r.step != nil {
+			appendGateRecord(*r.step)
+		}
 		return nil
 	case <-timer.C:
 		return printGateFailure(cmd, call, gate.FailureTimeout, timeoutCause(time.Since(start), gateWatchdog))
@@ -356,6 +368,12 @@ type gatePayload struct {
 	ToolInput      json.RawMessage `json:"tool_input"`
 	PermissionMode string          `json:"permission_mode"`
 	Cwd            string          `json:"cwd"`
+	// Subagent is set when the call names an agent inside the session, for
+	// the step record: a subagent's calls carry the session's own id, so
+	// nothing else tells the two apart. It is read apart from the fields
+	// above, which must be exact: whatever agent_id holds, it never makes a
+	// payload unreadable.
+	Subagent bool `json:"-"`
 }
 
 // gatePayloadFields are the top-level keys the gate reads.
@@ -400,6 +418,8 @@ func readGatePayload(r io.Reader) (gatePayload, map[string]any, bool) {
 		return gatePayload{}, nil, false
 	}
 	p.ToolInput = top["tool_input"]
+	var agent string
+	p.Subagent = json.Unmarshal(top["agent_id"], &agent) == nil && agent != ""
 	var read []string
 	switch {
 	case gateCommandTools[p.ToolName]:
@@ -498,13 +518,13 @@ func exactObject(raw []byte, read []string) (map[string]json.RawMessage, bool) {
 	return out, true
 }
 
-// gateHook decides one payload and returns the hook document and its log
-// entry.
-func gateHook(dir string, stdin io.Reader) (gate.HookDoc, gate.LogEntry) {
+// gateHook decides one payload and returns the hook document, its log entry
+// and, for a call with a guarded step, the entry for the session's record.
+func gateHook(dir string, stdin io.Reader) (gate.HookDoc, gate.LogEntry, *gaterecord.Entry) {
 	p, input, ok := readGatePayload(stdin)
 	if !ok {
 		doc := gate.FailureDoc(gate.FailurePayload)
-		return doc, gate.LogEntry{Call: gate.LogCallHook, Verdict: doc.Verdict, Reason: doc.Reason, Failure: gate.FailurePayload}
+		return doc, gate.LogEntry{Call: gate.LogCallHook, Verdict: doc.Verdict, Reason: doc.Reason, Failure: gate.FailurePayload}, nil
 	}
 	g := newGateContext(dir, p.SessionID)
 	cwd := ""
@@ -517,16 +537,17 @@ func gateHook(dir string, stdin io.Reader) (gate.HookDoc, gate.LogEntry) {
 	if r.failure != "" {
 		doc := gate.FailureDocCause(r.failure, r.cause)
 		entry.Verdict, entry.Reason, entry.Failure, entry.Cause = doc.Verdict, doc.Reason, r.failure, doc.Cause
-		return doc, entry
+		return doc, entry, nil
 	}
 	_, v := g.decide(r.in, gate.PayloadMode(p.PermissionMode))
+	step := g.recordStep(v, p.Subagent)
 	if v.Failure != "" {
 		doc := gate.FailureDoc(v.Failure)
 		entry.Verdict, entry.Reason, entry.Failure, entry.Operations = doc.Verdict, doc.Reason, v.Failure, v.Operations
-		return doc, entry
+		return doc, entry, step
 	}
-	entry.Verdict, entry.Rule, entry.Reason, entry.Operations = v.Verdict, v.Rule, v.Reason, v.Operations
-	return gate.NewHookDoc(v), entry
+	entry.Verdict, entry.Rule, entry.Reason, entry.Operations = v.Verdict, v.Rule, v.LogReason, v.Operations
+	return gate.NewHookDoc(v), entry, step
 }
 
 // gateExplain decides each command and the tool call as sessionID would see
@@ -543,7 +564,7 @@ func gateExplain(sessionID, dir string, commands []string, tool string, input ma
 		var v gate.Verdict
 		if r.failure != "" {
 			f := gate.FailureDocCause(r.failure, r.cause)
-			v = gate.Verdict{Verdict: f.Verdict, Reason: f.Reason}
+			v = gate.Verdict{Verdict: f.Verdict, Reason: f.Reason, LogReason: f.Reason}
 			entry.Failure, entry.Cause = r.failure, f.Cause
 		} else {
 			r.in, v = g.decide(r.in, gate.ModeUnknown)
@@ -558,7 +579,7 @@ func gateExplain(sessionID, dir string, commands []string, tool string, input ma
 		// The most restrictive verdict wins; at the same verdict the first
 		// that names a rule does, so a role's lift is named in the log.
 		if gateRank(v.Verdict) > gateRank(entry.Verdict) || gateRank(v.Verdict) == gateRank(entry.Verdict) && entry.Rule == "" {
-			entry.Verdict, entry.Rule, entry.Reason = v.Verdict, v.Rule, v.Reason
+			entry.Verdict, entry.Rule, entry.Reason = v.Verdict, v.Rule, v.LogReason
 		}
 	}
 	for _, c := range commands {
@@ -611,7 +632,9 @@ type gateContext struct {
 	defaultHarness string
 	marker         bool
 
-	bound   bool
+	bound bool
+	// readAt is when the lookup of the session's grant began.
+	readAt  time.Time
 	binding gate.Binding
 	bindErr error
 }
@@ -747,7 +770,7 @@ func (g *gateContext) bind() (gate.Binding, error) {
 	if g.bound {
 		return g.binding, g.bindErr
 	}
-	g.bound = true
+	g.bound, g.readAt = true, time.Now()
 	if !workspace.ValidSessionID(g.sessionID) {
 		g.bindErr = errGateSession
 		return g.binding, g.bindErr
@@ -925,6 +948,13 @@ func (g *gateContext) lineDirLimit() time.Duration {
 	return min(gateWatchdog/5, (gateWatchdog-time.Since(g.started))/2)
 }
 
+// takeLimit is the time gate.TakeWrites may take, the last of the readings:
+// gate.TakeLimit, or less when a fifth of the watchdog's time wouldn't be left
+// after it for the verdict.
+func (g *gateContext) takeLimit() time.Duration {
+	return min(gate.TakeLimit, gateWatchdog*4/5-time.Since(g.started))
+}
+
 // route turns a tool call into the gate's input: a Bash or Monitor command
 // through the classifier and the write and ref resolvers, an edit tool's
 // path through the protected-path check, a tool-server call through
@@ -955,11 +985,12 @@ func (g *gateContext) route(tool string, input map[string]any, cwd string) gateR
 		res := gate.ClassifyLine(text, opts)
 		targets := append(append([]shellops.WriteTarget(nil), res.Writes...), gate.LineGlobWrites(res)...)
 		writes := gate.ResolveWrites(targets, func() ([]shellops.LiftTarget, string) { return shellops.LiftLine(text, res) }, env)
-		// Two more readings that can only add a refusal. Their operations
+		// Three more readings that can only add a refusal. Their operations
 		// come after all others: a line refused without them keeps its reason.
 		until := time.Now().Add(g.lineDirLimit())
 		added := gate.LineDirWrites(text, opts, res, targets, env, time.Until(until))
 		added = append(added, gate.UnknownNameWrites(text, opts, res, env, time.Until(until))...)
+		added = append(added, gate.TakeWrites(text, opts, res, env, g.takeLimit())...)
 		in.Commands = res.Commands
 		in.Text = text
 		if g.policyErr != nil {
@@ -1013,7 +1044,7 @@ func (g *gateContext) route(tool string, input map[string]any, cwd string) gateR
 			if g.policyErr != nil {
 				return g.policyFailure()
 			}
-			op := shellops.Operation{Kind: shellops.GateWrite, Argv: []string{tool}}
+			op := shellops.Operation{Kind: shellops.GateWrite, Argv: []string{tool}, Shown: gate.ShownPath(p, env)}
 			switch {
 			case !known:
 				// The path may or may not be protected: say why it is
@@ -1027,6 +1058,7 @@ func (g *gateContext) route(tool string, input map[string]any, cwd string) gateR
 				// the path is given in full (gate.LiftPath).
 				if known && gate.ParallelConfigWrite(expanded, env) {
 					op.Reason = gate.ReasonParallelConfig
+					op.Unplaced = !filepath.IsAbs(expanded) && !filepath.IsAbs(env.Cwd)
 				}
 				// No role lifts a path starting with ~: the tool may take
 				// it literally, and the lift is judged on the path as given.
@@ -1059,6 +1091,9 @@ func (g *gateContext) route(tool string, input map[string]any, cwd string) gateR
 			// names it.
 			if known && op.Reason == "" && op.LiftPaths == nil && op.LiftFull == nil {
 				op.Reason = gate.ClaudeSessionWrite(expanded, env)
+			}
+			if known && op.Reason == "" && op.LiftStop == "" && op.LiftPaths == nil && op.LiftFull == nil && gate.LinkUnread(expanded, env) {
+				op.Reason = gate.ReasonLinkUnread
 			}
 			in.Operations = []shellops.Operation{op}
 		} else if gate.HomeUnreadParallel(expanded, env) || expanded != p && gate.HomeUnreadParallel(p, env) {

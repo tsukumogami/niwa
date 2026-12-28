@@ -22,6 +22,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/gitexclude"
 	"github.com/tsukumogami/niwa/internal/keyreport"
 	"github.com/tsukumogami/niwa/internal/secret/reveal"
+	"github.com/tsukumogami/niwa/internal/shownurl"
 )
 
 // secretFileMode is the permission bits used for any file that may
@@ -1265,7 +1266,7 @@ func buildSettingsDoc(cfg BuildSettingsConfig) (map[string]any, error) {
 			source := mc.Source
 			name, entry, report, err := mapMarketplaceSourceWithIndex(runContext(cfg.Context), source, cfg.RepoIndex, mc.AutoUpdate, mc.Track)
 			if err != nil {
-				return nil, fmt.Errorf("marketplace %q: %w", source, err)
+				return nil, fmt.Errorf("marketplace %q: %w", childoutput.ShownURL(runContext(cfg.Context), shownurl.Marketplace(source)), err)
 			}
 			if report != "" && cfg.Reports != nil {
 				*cfg.Reports = append(*cfg.Reports, report)

@@ -64,31 +64,34 @@ func TestAPromptKeepsItsTime(t *testing.T) {
 // A prompt that follows another with no pass in between waits its own ten
 // minutes, and so does one niwa can't tell from the last.
 func TestTheNextPromptWaitsItsOwnTime(t *testing.T) {
-	for name, next := range map[string]func(*waitRig){
-		"another call":                    func(r *waitRig) { r.open(sessA, "toolu_2 Bash"); r.record(sessA, atPrompt, nextTime, unwatched) },
-		"another call, the time the same": func(r *waitRig) { r.open(sessA, "toolu_2 Bash") },
-		"the same call, asked again":      func(r *waitRig) { r.record(sessA, atPrompt, nextTime, unwatched) },
-		"the first of two approved": func(r *waitRig) {
+	for name, c := range map[string]struct{ start, next func(*waitRig) }{
+		"another call":                    {next: func(r *waitRig) { r.open(sessA, "toolu_2 Bash"); r.record(sessA, atPrompt, nextTime, unwatched) }},
+		"another call, the time the same": {next: func(r *waitRig) { r.open(sessA, "toolu_2 Bash") }},
+		"the same call, asked again":      {next: func(r *waitRig) { r.record(sessA, atPrompt, nextTime, unwatched) }},
+		"the first of two approved": {
 			// Both stood open from the start, the way one turn asks for them.
-			r.record(sessA, atPrompt, nextTime, unwatched)
+			start: func(r *waitRig) { r.open(sessA, "toolu_1 Bash", "toolu_2 Bash") },
+			next:  func(r *waitRig) { r.record(sessA, atPrompt, nextTime, unwatched) },
 		},
-		"a subagent's next call": func(r *waitRig) { r.subagent(sessA, "a1", armAt, "toolu_s2 Bash") },
-	} {
-		t.Run(name, func(t *testing.T) {
-			r := newWaitRig(t)
-			switch name {
-			case "the first of two approved":
-				r.open(sessA, "toolu_1 Bash", "toolu_2 Bash")
-			case "a subagent's next call":
+		"a subagent's next call": {
+			start: func(r *waitRig) {
 				r.open(sessA)
 				r.job(sessA, agentsInFlight("a1"))
 				r.subagent(sessA, "a1", armAt, "toolu_s1 Bash")
+			},
+			next: func(r *waitRig) { r.subagent(sessA, "a1", armAt, "toolu_s2 Bash") },
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := newWaitRig(t)
+			if c.start != nil {
+				c.start(r)
 			}
 			for range 5 {
 				r.due(t)
 				r.clock.add(passEvery)
 			}
-			next(r)
+			c.next(r)
 			r.waitsFull(t)
 		})
 	}

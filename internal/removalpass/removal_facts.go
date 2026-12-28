@@ -20,7 +20,8 @@ import (
 
 // UnitSessionFacts reads the facts of every session mapped to the instance at
 // instancePath, for the removal rule's Unit.Sessions. It is the one place
-// removal reads a session's facts, and it reads them with the readers niwa
+// removal reads a session's facts, but for the owed wakes OwedWakeItems reads
+// again on its own, and it reads them with the readers niwa
 // sessions uses, so the two can't disagree. It writes nothing.
 //
 // A session counts when a mapping niwa dispatch wrote names it with a usable
@@ -32,6 +33,9 @@ import (
 // The bool is false when the session store can't be read, which is printed on
 // warn, or when ctx ended before every session was read; the caller then leaves
 // the unit unjudged rather than judge it on part of its facts.
+//
+// A session niwa owes a wake counts whoever started it (owedWakes). One that
+// isn't a dispatched session has no other fact here.
 //
 // jobsDir is Claude Code's jobs root, which tells a deleted Claude session
 // (SessionDeleted), and now is the clock the activity is read at, the same
@@ -62,8 +66,10 @@ func UnitSessionFacts(ctx context.Context, root, instancePath, jobsDir string, n
 		}
 		mine = append(mine, m)
 	}
+	// Read first, so a session deleted or gone since is still in the reading.
+	wakes := owedWakes(enginebase.HomeDir(), mappings, instancePath)
 	if len(mine) == 0 {
-		return nil, true
+		return withOwedWakes(nil, wakes), true
 	}
 	review := watchReviewNames(root)
 	// The workspace's mode command, when one is configured, answers for
@@ -90,8 +96,8 @@ func UnitSessionFacts(ctx context.Context, root, instancePath, jobsDir string, n
 		deleted := SessionDeleted(jobsDir, c)
 		var koto removal.KotoWait
 		if !deleted {
-			// A deleted session keeps nothing, so neither its mode nor its
-			// wait is asked.
+			// A deleted session keeps nothing but for an owed wake, which
+			// was read above, so neither its mode nor its wait is asked.
 			m := observe.Marker{SessionID: c.SessionID, DispatchID: c.DispatchID, WorkspaceRoot: c.WorkspaceRoot, Instance: c.InstancePath}
 			mode.Answer = RemovalModeAnswer(gate.Mode(m, nil, func() (clidoc.ModeFact, clidoc.Activity) { return own, act }), now)
 			koto = removalKotoWait(gate, c, now)
@@ -113,7 +119,7 @@ func UnitSessionFacts(ctx context.Context, root, instancePath, jobsDir string, n
 		f.Apart = apartFromRetasks(ctx, c, f, jobsDir, now)
 		facts = append(facts, f)
 	}
-	return facts, true
+	return withOwedWakes(facts, wakes), true
 }
 
 // removalKotoWait asks the workspace's waits command about session c's koto

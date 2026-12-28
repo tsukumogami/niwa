@@ -2,6 +2,7 @@ package workspace
 
 import (
 	"bytes"
+	"context"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -403,6 +404,32 @@ func TestScanInstance_WorktreeUnderSymlinkedInstancePath(t *testing.T) {
 	if dirtyPrimary != 1 {
 		t.Errorf("dirty primary reported %d times, want 1; got %+v", dirtyPrimary, scan)
 	}
+}
+
+// Git lists a repository's main working tree first. The scan leaves that entry out
+// when it is the scanned working tree or, as for a submodule, the scanned repository's
+// own git directory: the clone behind a scanned worktree is another place, and is named.
+func TestScanInstance_TheCloneBehindAWorktreeIsNamed(t *testing.T) {
+	_, clone := setupInstanceWithRepo(t, "alpha", "myrepo")
+	root := filepath.Dir(filepath.Dir(clone))
+	beta := destroySetupInstance(t, root, "beta")
+	tree := filepath.Join(beta, "tree")
+	gitRun(t, clone, "worktree", "add", "-q", "--detach", tree)
+
+	scan, err := ScanInstance(beta, withPlainGit(), WithRepositoryWalk(func(context.Context, string) []WalkedRepository {
+		return []WalkedRepository{{Name: "tree", WorkTree: tree}}
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range scan.Repos {
+		for _, l := range r.Losses {
+			if l.Kind == LossExternalWorktree && l.Path == resolveForCompare(clone) {
+				return
+			}
+		}
+	}
+	t.Errorf("no loss names the clone %s: %+v", clone, scan)
 }
 
 func TestScanInstance_OrphanInstanceDir(t *testing.T) {

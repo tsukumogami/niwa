@@ -6,7 +6,8 @@ it would run (a merge, an issue close, a release, a tag push), and decides
 each one from the workspace's `[gate]` table and, where an operation needs
 an authority, from the grant the session's dispatch holds. A PreToolUse hook
 calls `niwa gate hook` and acts on the verdict; a script or a person can ask
-the same question with `niwa gate explain`.
+the same question with `niwa gate explain`. `niwa gate record` shows what the
+hook decided for a session.
 
 niwa doesn't install the hook. A workspace's own hook script (dot-niwa's
 `gate-online.sh`, for example) pipes the payload to `niwa gate hook` and turns
@@ -911,7 +912,8 @@ mv a.sh public/dot-niwa/.niwa/hooks/
 ```
 
 The refusal of any other Bash write names the option, program or form that
-stopped it and gives this list, the edit tools first. A write refused for
+stopped it and gives this list, the edit tools first. For a mode that starts
+with a dash it names the one to write (`chmod a-x`). A write refused for
 its path names what would lift it: the declared role whose entry names it, or
 the base `[authority.roles.<name>] writes` key when no entry does, or that no
 role lifts it. A link one command makes doesn't exist yet when the gate
@@ -1650,6 +1652,33 @@ file shares its inode with, so any existing file with more than one link
 counts as protected. A non-literal target (`> "$F"`) isn't treated as a gate
 write.
 
+Two git commands take files git ignores along, and those are judged by what
+the folder they cover holds: `git clean` with `-x` or `-X`, unless it is a dry
+run (`-n`), and `git stash` with `--all` or `-a`, `push` and `save` included.
+`git clean` covers the folder it runs in, or the paths it names; `git stash
+--all` covers the whole repository, or the paths `push` names. A file or
+folder named by itself (`git clean -fdx build`) is judged as `rm -rf` of it
+is. Without a path, or with a pattern, the gate looks all the way through the
+folder, without following links, for a file or folder with a protected name
+(`.claude`, `.niwa`, `.niwa-launch`, the lineage directories, `.mcp.json`,
+`.git`) and for the places niwa keeps its own files, and refuses the command
+as a `gate-write` when it finds one. The repository's own `.git` doesn't
+count, and a repository inside the folder is passed over unless `git clean`
+has two `-f`, which removes it. The names decide, so a tracked `.claude`
+counts as an ignored one does, and `-e` changes nothing. A path with a pattern
+is looked at from the folder before the first special character (`'build/*'`
+is `build`, `'*.log'` the whole folder).
+
+The look ends after 100,000 files and folders or half a second; a larger
+folder is refused, and so is one the gate can't read. A line whose loops name
+more than 256 folders for these commands, or that names more files than the
+gate can check in that time, is refused too: name fewer in each command. No
+role lifts any of this. For `git clean`, name the files or folders to remove;
+for `git stash`, use `-u`, or commit. In a function body, or after a call to
+one or a sourced file, the folders looked at are the one the line starts in
+and those its own `cd`s lead to. A folder or path known only at run time (`cd
+"$(mktemp -d)" && git clean -fdx`) isn't looked at.
+
 A target that starts with an unquoted `~` or `~name` is expanded the way the
 shell would before the check: `~` to `HOME`, `~+` to `PWD`, and `~name` to
 that account's home from the user database, up to the first `/`. The same
@@ -1804,8 +1833,8 @@ option or run-time word that could make it the destination. A glob source
 rsync only reads (`rsync -a .claude/* /tmp/backup/`) doesn't count. With
 `$HOME`, an rsync or in-place edit glob is expanded under the `$HOME` rules
 below. A glob past that is refused, since
-a protected path may be among the rest, and its reason says the glob is past
-the expansion bounds. Only a removal through one can be lifted, by a role's
+a protected path may be among the rest, and its reason says the glob
+matches more than the gate can check. Only a removal through one can be lifted, by a role's
 `glob_writes` entry (see "Letting a role remove through a glob past the
 bounds"). One that only `$HOME` places
 (`rm -rf "$HOME/cache/"*`, or `cd "$HOME/cache" && rm -f *.o`) is refused past
@@ -2058,7 +2087,7 @@ loop is past its limit of 256 paths. It counts from inside the directory too
 counts, and only one that may be a settings file: `cp x .claude/$N` is refused, while
 `.claude/$N.md`, `.claude/rules/$N` and `.claude/skills/$N/SKILL.md` aren't.
 The rule is `gate-write`, no role lifts it, and the reason says what to do:
-name each file in full, one by one.
+write each file name in full.
 
 Two directories of a `.niwa` directory are left out, `worktrees` and
 `dispatch-briefs`: a write to a checkout's own file (`cp x
@@ -2270,8 +2299,8 @@ so the literal paths count as written then (`find .niwa $X`); so does a
 run-time word among the paths after a literal one. When only such a word
 makes the `find` count, the refusal gives its place after `find`, counted
 once the gate has expanded what it can, names the kind of character that
-stops the word being read (an unquoted parenthesis, say, or a variable or a
-command's output) and says what lifts it. An unquoted
+stops the word being read (an unquoted parenthesis, say) or says that the word
+is known only when the line runs, and says what lifts it. An unquoted
 glob or group (`( -name a -o -name b )`) is lifted by quoting or escaping
 it. A word with a run-time part (`$X`, `"$X"`, `$(cmd)`) may be `-delete`
 quoted too, so it has to be written out. The refusal never quotes the word,
@@ -2447,8 +2476,11 @@ binds nothing.
 So `find . -name '*.pyc' -delete` or `rsync -a src/ .` run from an instance
 or workspace root is `gate-write`, as `rm -rf .` is, since `.` holds `.niwa/`.
 No role lifts a write to a directory holding the gate's files, so the reason
-says so and to name the repository directory instead. The one `gate-write` a
-role can lift is a write under a repository's own `.niwa/` (see [Letting a
+names what the directory holds and says to name the other files or folders in
+it. Where the directory is itself a repository, the reason says to leave it and
+name it in the session's report; where the command may be something other than a
+removal, it adds that a file to put in it is written by its full path. The one
+`gate-write` a role can lift is a write under a repository's own `.niwa/` (see [Letting a
 role write under a repository's
 `.niwa`](#letting-a-role-write-under-a-repositorys-niwa)).
 
@@ -2553,8 +2585,8 @@ the call, doesn't count: `print('.')`, `'.'.join(...)`,
 `sys.path.insert(0, '.')` or `os.rename(f, f.split('.')[0] + '.txt')`. The
 call isn't tied to a directory word with a dot or a slash, so
 `os.remove('/tmp/x'); os.path.isdir('.git')` is refused. The reason for
-this reading says to run the removal as its own Bash `rm` or `mv`, which the
-gate reads, or to check the directory with `test -d` or `ls`. The arguments
+this reading says to run another file's removal as its own Bash `rm` or `mv`,
+which the gate reads, or to check the directory with `test -d` or `ls`. The arguments
 after a script or a `python -m` module are read with no code, so a bare
 directory among them never counts.
 
@@ -2562,7 +2594,8 @@ The gate doesn't parse the language, so it can't tell a read from a write:
 the name alone counts. Nothing lifts a protected write from interpreter
 code: no role, not even for a repository's own `.niwa/`, and no machine
 setting. The reason names the forms the gate can see instead: read the file
-with `cat`, `jq` or `git config`, or write it with the edit tools. Code that
+with `cat`, `jq` or `git config`, or, for a file a role's entry could name, write
+it with the edit tools. Code that
 names only ordinary paths (`json.load(open('package.json'))`, a test
 fixture under `tests/`) gets no verdict from this.
 
@@ -2636,7 +2669,7 @@ niwa binds the session to its dispatch only when an operation needs it.
 |---|---|
 | `schema` | `niwa.gate/v1` |
 | `verdict` | `none`, `ask` or `deny` |
-| `reason` | Built only from niwa's own vocabularies (operation and authority names, the matched entry), never from the command's text; at most 300 bytes |
+| `reason` | Built only from niwa's own vocabularies (operation and authority names, the matched entry), never from the command's text, except that a `gate-write`'s reason shows the path it refuses and the program, option or mode that stopped a role's lift ([the path a refusal shows](#the-path-a-refusal-shows)); at most 300 bytes |
 | `operations` | The operation kinds found, sorted |
 | `failure` | Present only on a failure document: `timeout`, `panic`, `internal`, `policy`, `payload` or `bind` |
 | `cause` | Present only on a `policy` or `timeout` failure. For `policy`, the error that stopped the policy loading, which names the key (and, for a load error, the file); an error for a file that isn't valid TOML names the file and the line; for `timeout`, how many milliseconds the gate waited and how many the watchdog allows. Control characters are replaced and it's at most 1 KiB |
@@ -2647,6 +2680,33 @@ in charge. A `deny` should become exit 2, which blocks even under
 `bypassPermissions`. Exit 0 with a document is the only success; exit 2 with
 nothing on stdout is a usage error or a bad `-C`. Fields may be added later
 without changing the schema string.
+
+### The path a refusal shows
+
+A `gate-write`'s reason names the path it is about, in double quotes. Of the
+command's text, only the path is shown (and, where one stopped a role's lift,
+the program, option or mode), with every part niwa can't know as `$...`, cleaned and
+shortened: `cp x .niwa/$N` is refused for `".niwa/$..."`. It is the path as the
+line writes it, with a loop's item filled in, and never where a link leads. For
+a glob it is the match that is refused, or the glob itself where it has no
+match or too many. The folder is shown with it where the unknown part is in the
+folder. Where a role's entries name some of a command's files and not all, it
+is the first file they don't name, from the instance's folder. `$HOME` and
+`$PWD` are the only variables whose value niwa reads, so they're filled in, and
+the home directory is shown as `~`. Another variable's value shows only where
+the line itself gives it (`N=notes`), and a command's output never does.
+
+A reason says that a path is protected, or what a folder holds, only where the
+gate found it. Where it couldn't finish looking (a pattern with too many matches,
+a folder known only at run time, a hard link among too many record copies), it
+says what it couldn't tell and that the path may be protected.
+
+A character that doesn't print or shows as nothing, and a double quote, is
+shown as `?`. A path over 72 bytes keeps its first 20 and about its last 49,
+with `...` between them, and a `$...` if it had one. `niwa gate explain` shows
+the path too. [The verdict log](#the-verdict-log) says `this path` in its place,
+and leaves out the name of a program from the command that stopped a role's lift,
+a mode and an option's value. It may name the option's letter.
 
 ## `niwa gate explain`
 
@@ -3100,7 +3160,8 @@ logged.
 | `cause` | On a `policy` or `timeout` failure line only, as in the hook document |
 
 The log never holds command text or arguments: `rule` and `reason` come from
-closed vocabularies, and the free-form fields are capped at 128 bytes each.
+closed vocabularies (where a `gate-write`'s reason shows a path, the log's says
+`this path`), and the free-form fields are capped at 128 bytes each.
 In those fields a character that doesn't print or shows as nothing (a
 control, a bidi mark, a zero-width character, a Hangul filler or a variation
 selector) is written as `?`, and no character keeps more than 30 combining
@@ -3120,6 +3181,108 @@ the log never changes a verdict.
 The log is a record, not a control. A session that floods it pushes old lines
 out, and `~/.niwa/` is a protected path, so a session can't edit it with a
 tool, but anything outside the gate's view can.
+
+## The step record
+
+The verdict log leaves out what passed. The step record keeps, for each session,
+every guarded step the hook decided, the ones that passed included, beside every
+answer `niwa authority check` gave about the session. It is there to find a
+mistake: a step that was refused though the session seemed to hold the
+authority, or a gate and a check that read a grant differently.
+
+```
+$ niwa gate record --session 5b1e0c9a-2d7f-4e3a-9c41-7a0e8f6d2b13
+2026-12-14 10:01:58  answered for this session: bound, autonomous; holds merge-pr
+2026-12-14 10:02:11  pr-merge            passed the gate  holds merge-pr
+2026-12-14 10:09:40  pr-merge            denied           holds none; needs merge-pr (pr-merge)   [<< disagrees: authority]
+
+The record can have gaps: an entry that couldn't be written in time is missing, so a step that isn't listed doesn't mean nothing happened.
+```
+
+`--session` takes a lowercase UUID, and any id the session ran under. A session
+resumed under a new id keeps its dispatch, so its entries are shown with those
+of the id it was dispatched with, whichever you ask for. An id's
+entries are brought in when at least one of them names the dispatch, and then
+all of them are. `--json` prints one
+[`niwa.gate.record/v1` document](program-results.md#niwagaterecordv1), and
+[`ReadGateRecord`](library.md#what-the-gate-decided) gives a Go program the same.
+The command exits 0 with a record, an empty one included, 1 when a record is
+there and can't be read, and 2 on a usage error. When the session's
+record names a dispatch, it also exits 1 when another session's record can't be
+read, since niwa can't tell whether that one holds entries of the same dispatch.
+
+### What is recorded
+
+- **A step**: a hook call with at least one guarded step, whether the verdict is
+  `none`, `ask` or `deny`. A guarded step is an operation the `[gate]` table or
+  niwa's floor decides, or a match of a command rule, the workspace's or niwa's
+  own. The entry has the time, the session, the call's verdict and each step's
+  name, verdict, reason and the authorities it needs, held or not. It also says
+  when the call came from an agent inside the session: such a call carries the
+  session's own id, so nothing else tells the two apart. "Passed the gate" isn't
+  "ran": the agent's own permissions still decide. An entry lists at most 8
+  different steps, the refused and asked ones first, and counts the rest.
+- **An answer**: each answer of `niwa authority check`, with the session's state,
+  level and authorities, or `unknown` when the check couldn't give one. It was
+  given *for* the session; the record doesn't say who asked. A check refused for
+  its arguments, or that failed before it found the instance, leaves nothing.
+
+A command with no guarded step leaves no entry, and neither does `niwa gate
+explain`. When there is no step the command says "no step recorded". A hook call
+that failed before a decision, for a `[gate]` policy or a payload niwa couldn't
+read or the watchdog, isn't in the record: those are only in [the verdict
+log](#the-verdict-log). A call refused because the session's grant couldn't be
+read, for an `[authority]` table that can't load say, is in the record, and its
+steps say so. One whose session id isn't a lowercase UUID is not: the record has
+no file to put it in.
+
+An entry holds no command text, no argument and no path. Where a refusal shows
+the path it is about, the record says `this path`, and a match of a command rule
+is recorded as `command-rule` without the rule's words. A match of a rule in
+`[gate.tools]` is recorded under the operation it stands for.
+
+The record can have gaps: an entry that couldn't be written in time is missing, so a step that isn't listed doesn't mean nothing happened.
+
+### What a mark means
+
+A step is marked `disagrees` when it read the session's state, its level, or
+whether an authority it needs is held, otherwise than the last answer before it
+from the same instance. An `unknown` answer is passed over. A mark means look
+here, not that something is wrong: a grant that was changed between the two
+gives one too. A step refused although its authority is held gives none, since
+the two read the same. After an entry of a version this niwa doesn't know, a
+step isn't compared until the next answer. Only the steps an entry lists are
+compared, not the ones it counts.
+
+The mark compares with an answer before the step. The gate decides a whole
+command line before any of it runs, so in a line that runs `niwa authority check`
+and then a merge, the merge is compared with the answer before that line, not
+with the one the line itself asks for.
+
+### How long it's kept, and how large it gets
+
+Each session id has a file under `~/.niwa/gate-record/`, which only your account
+can read. niwa keeps it for 14 days after its last entry, whether the instance is
+still there or not, and removes older ones about once a day when it writes to the
+record. So the entries of a session that ended are readable for days after. The
+one exception is a session that was quiet for its last 13 days or more: its
+entries can go within a day of its end.
+
+A file that reaches 512 KiB is set aside and replaces the one set aside before,
+so a session keeps at least its newest 512 KiB, about 1,070 long entries, and
+takes at most about 1 MiB. A step is around 385 bytes, one with a long reason
+around 490, a call with four steps around 790 and an answer around 300. In a
+session of 400 tool calls about 64 left an entry, 31 KB in all. At 100 such
+sessions a day, 14 days come to 1,400 files and about 44 MB. If every one of
+them filled its record it would be about 1.5 GB.
+
+### What it doesn't do
+
+The entry is written after the verdict or the answer has been printed, and
+changes neither. The write gives up after 100 ms, on a lock another process
+holds, a full disk or a folder it can't write to, and says nothing: that entry is
+one of the gaps. The record isn't a control and proves nothing, since nothing
+signs it.
 
 ## What the gate doesn't cover
 

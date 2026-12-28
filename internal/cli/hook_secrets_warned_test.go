@@ -136,7 +136,7 @@ func TestEveryAskingCommandSaysStoredSecretsMayBeStale(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			probeRegistry(t, "")
 			root := c.setup(t)
-			useFailingVault(t, failingVault{answers: time.Minute, err: loggedOut()}, time.Second)
+			useFailingVaultOnFakeClock(t, failingVault{answers: time.Minute, err: loggedOut()}, time.Second)
 			storeValues(t, 3*time.Hour, map[string]string{"store-access": storedAccessValue, "store-secret": storedSecretValue})
 			body, log := lengthsGate(t)
 			appendConfigText(t, root, failingVaultDecls)

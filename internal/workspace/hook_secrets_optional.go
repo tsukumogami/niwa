@@ -102,6 +102,10 @@ type absence struct {
 // first look looked for. The error is what niwa couldn't read, or be sure of;
 // the names' values may be there, so none of them is judged missing.
 func newAbsence(req HookSecretsRequest, names []string, tables []hookSecretLayer, first *look, firstErr error) (*absence, error) {
+	if config.ConfigDirUnread(firstErr) {
+		// Every further read would wait for the same refresh again.
+		return &absence{unread: firstErr}, firstErr
+	}
 	last, err := lookForNames(req, names)
 	if err == nil {
 		err = firstErr
@@ -111,7 +115,7 @@ func newAbsence(req HookSecretsRequest, names []string, tables []hookSecretLayer
 	}
 	// Asked last, and told first: a layer niwa looks for in the wrong place is
 	// often why one is missing.
-	if req.Unseen != nil {
+	if req.Unseen != nil && !config.ConfigDirUnread(err) {
 		if unseen := req.Unseen(); unseen != nil {
 			err = unseen
 		}

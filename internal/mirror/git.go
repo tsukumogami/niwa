@@ -445,7 +445,7 @@ func gitRunStreams(ctx context.Context, netCall string, env, config []string, st
 	err := cmd.Run()
 	if err != nil {
 		today := fmt.Errorf("git %s: %w", sub, err)
-		if msg := strings.TrimSpace(stderr.String()); msg != "" {
+		if msg := strings.TrimSpace(childoutput.Scrub(ctx, stderr.String())); msg != "" {
 			today = fmt.Errorf("git %s: %w: %s", sub, err, msg)
 		}
 		return "", "", childoutput.Error(ctx, childoutput.Child{
@@ -601,6 +601,7 @@ const fetchReflogAction = "GIT_REFLOG_ACTION=niwa mirror refresh"
 // written to the store: the reflog message is fixed, and no FETCH_HEAD, which
 // would name the URL, is written.
 func fetchMirror(ctx context.Context, store, url string) error {
+	ctx, _ = childoutput.HideURL(ctx, url)
 	_, err := gitExecNetwork(ctx, callFetch, []string{fetchReflogAction}, nil, "",
 		"--git-dir="+store, "fetch", "--no-prune", "--no-write-fetch-head", "--quiet", "--", url, "+refs/*:refs/*")
 	return err
@@ -629,6 +630,7 @@ func fetchByID(ctx context.Context, store, url string, ids []string) error {
 	}
 	args := append([]string{"--git-dir=" + store,
 		"fetch", "--no-write-fetch-head", "--no-tags", "--quiet", "--", url}, ids...)
+	ctx, _ = childoutput.HideURL(ctx, url)
 	_, err := gitExecNetwork(ctx, callFetchByID, []string{fetchReflogAction}, []string{"protocol.version=2"}, "", args...)
 	return err
 }
@@ -656,6 +658,7 @@ func headCommitReadable(ctx context.Context, store string) error {
 // config, which the restore then replaces whole with the fixed one
 // (writeStoreConfig) before anything else reads the store.
 func cloneMirror(ctx context.Context, url, dir string) error {
+	ctx, _ = childoutput.HideURL(ctx, url)
 	_, err := gitExecNetwork(ctx, callClone, nil,
 		[]string{
 			"transfer.fsckObjects=true",

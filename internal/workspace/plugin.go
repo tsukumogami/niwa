@@ -5,6 +5,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/tsukumogami/niwa/internal/shownurl"
 )
 
 const repoRefPrefix = "repo:"
@@ -18,10 +20,11 @@ func ResolveMarketplaceSource(source string, repoIndex map[string]string) (strin
 		return source, nil
 	}
 
+	shown := shownurl.Marketplace(source)
 	ref := strings.TrimPrefix(source, repoRefPrefix)
 	slashIdx := strings.IndexByte(ref, '/')
 	if slashIdx < 0 {
-		return "", fmt.Errorf("invalid repo ref %q: expected \"repo:<name>/<path>\"", source)
+		return "", fmt.Errorf("invalid repo ref %q: expected \"repo:<name>/<path>\"", shown)
 	}
 
 	repoName := ref[:slashIdx]
@@ -29,21 +32,21 @@ func ResolveMarketplaceSource(source string, repoIndex map[string]string) (strin
 
 	repoDir, ok := repoIndex[repoName]
 	if !ok {
-		return "", fmt.Errorf("marketplace %q: repo %q is not managed by this workspace", source, repoName)
+		return "", fmt.Errorf("marketplace %q: repo %q is not managed by this workspace", shown, shownurl.Or(repoName, "<name>"))
 	}
 
 	if _, err := os.Stat(repoDir); os.IsNotExist(err) {
-		return "", fmt.Errorf("marketplace %q: repo %q has not been cloned", source, repoName)
+		return "", fmt.Errorf("marketplace %q: repo %q has not been cloned", shown, repoName)
 	}
 
 	absPath := filepath.Join(repoDir, filePath)
 
 	if err := checkContainment(absPath, repoDir); err != nil {
-		return "", fmt.Errorf("marketplace %q: path escapes repo directory", source)
+		return "", fmt.Errorf("marketplace %q: path escapes repo directory", shown)
 	}
 
 	if _, err := os.Stat(absPath); os.IsNotExist(err) {
-		return "", fmt.Errorf("marketplace %q: file not found at %s", source, absPath)
+		return "", fmt.Errorf("marketplace %q: file not found in repo %q", shown, repoName)
 	}
 
 	return absPath, nil

@@ -70,6 +70,9 @@ type RepoRead struct {
 	status []statusEntry
 	index  []indexEntry
 	staged []string
+	// checkouts are the submodules with a .git entry in their folder that the
+	// walk came to.
+	checkouts []string
 	// prints are the rule's fingerprints of the untracked and git-ignored
 	// paths it counted as unique, keyed by the path status printed. The
 	// re-read takes the same paths again.
@@ -113,7 +116,9 @@ type repoState struct {
 	versions map[string]string
 	index    []string
 	staged   []string
-	prints   map[string]string
+	// checkouts are the submodules with a .git entry in their folder.
+	checkouts []string
+	prints    map[string]string
 	// unread names each loose path whose fingerprint couldn't be read;
 	// the snapshot counts each as a read that failed.
 	unread    []string
@@ -199,9 +204,11 @@ const maxRecordEntries = 4096
 // For every repository it checks the directories are still the ones the
 // walk found (the same device and inode, no link on the way down), runs a
 // fresh configuration check, and reads git status and the index flags of a
-// work tree, the staged entries of a worktree whose working tree is gone,
-// every ref for-each-ref lists, each worktree's HEAD from git worktree list
-// and the stash list. It hashes every record under .niwa at at.
+// work tree, the staged entries of a worktree whose working tree is gone or of
+// a submodule's store with nothing checked out, which submodules have a
+// .git entry in their folder, every ref for-each-ref lists, each worktree's HEAD
+// from git worktree list and the stash list. It hashes every record under .niwa
+// at at.
 func (e *Env) TakeSnapshot(ctx context.Context, v Verdict, instancePath, at string, skip []string) Snapshot {
 	return e.takeSnapshot(ctx, v, instancePath, at, skip)
 }
@@ -331,13 +338,17 @@ func (e *Env) readRepoState(ctx context.Context, r RepoRead, instancePath, at st
 			return nil, err
 		}
 		st.index = indexKeys(index)
-		// The same filter the first read applied, so a tracked file whose
-		// case differs only on disk is no difference between the two.
-		entries = dropCaseTwinEntries(dirs.WorkTree, entries, index, nil)
+		// As the first read did it, so that only a change is a difference.
+		if entries, err = settleEntries(dirs.WorkTree, entries, index); err != nil {
+			return nil, err
+		}
 		st.status, st.versions = statusKeys(entries), indexVersions(entries)
+		if st.checkouts, err = checkoutsAt(dirs.WorkTree, index); err != nil {
+			return nil, err
+		}
 	}
-	if r.prunable {
-		staged, err := e.readPrunedIndex(ctx, dirs.GitDir)
+	if r.prunable || dirs.NoTree {
+		staged, err := e.readTreelessIndex(ctx, dirs)
 		if err != nil {
 			return nil, err
 		}
@@ -546,6 +557,7 @@ func (s Snapshot) RuleDifferences(v Verdict) []string {
 		out = append(out, printDiffs(r.Rel, r.prints, st.prints)...)
 		out = append(out, pathDiffs(r.Rel, indexKeys(r.index), st.index)...)
 		out = append(out, pathDiffs(r.Rel, sortedCopy(r.staged), st.staged)...)
+		out = append(out, checkoutDiffs(r.Rel, r.checkouts, st.checkouts)...)
 		if r.logs != st.logs {
 			out = append(out, "git's logs in "+r.Rel)
 		}
@@ -573,7 +585,8 @@ func worktreeHeads(worktrees map[string]string) []string {
 // CompareSnapshots compares a later snapshot with an earlier one and
 // returns every difference. A repository in the earlier snapshot that the
 // later one lacks, a flagged key, a status, index or staged entry that is
-// new or gone, a staged version that changed, a ref that is new, has moved
+// new or gone, a staged version that changed, a .git entry that is new in a
+// submodule's folder, a ref that is new, has moved
 // or is gone, a stash entry that is new or gone, a worktree whose HEAD,
 // branch or flags changed, a record under .niwa that is new, changed or gone,
 // and every read the later snapshot couldn't make is a difference.
@@ -616,6 +629,7 @@ func CompareSnapshots(before, after Snapshot, lost []string) []string {
 		out = append(out, printDiffs(rel, b.prints, a.prints)...)
 		out = append(out, pathDiffs(rel, b.index, a.index)...)
 		out = append(out, pathDiffs(rel, b.staged, a.staged)...)
+		out = append(out, checkoutDiffs(rel, b.checkouts, a.checkouts)...)
 		out = append(out, mapDiffs("ref ", rel, b.refs, a.refs, nil)...)
 		out = append(out, mapDiffs("worktree ", rel, b.worktrees, a.worktrees, gone)...)
 		out = append(out, listDiffs("stash ", rel, b.stashes, a.stashes)...)

@@ -2,7 +2,8 @@
 // niwa workspace config source and the parser for the slug grammar
 // `[host/]owner/repo[:subpath][@ref]`.
 //
-// This is a leaf package: it imports nothing from the rest of niwa.
+// This is a leaf package: from the rest of niwa it imports only shownurl, a
+// leaf itself.
 // All consumers (init, config-set, fetcher, registry, state, status,
 // guardrail, reset) receive a typed Source rather than parsing slug
 // strings ad hoc.

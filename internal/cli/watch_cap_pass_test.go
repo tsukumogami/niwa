@@ -308,9 +308,10 @@ func TestRunWatchOnce_ARepeatPassAtAnUnchangedHeadStagesNothing(t *testing.T) {
 		t.Errorf("the repeat pass changed the handled set:\nbefore:\n%s\nafter:\n%s", handled, after)
 	}
 
+	handle := e.recordFor(t, 1).Handle
 	e.endSession(t, 1)
 	out = e.pass(t)
-	if !strings.Contains(out, "niwa watch: discarding staged review for acme/widget#1 (handle watch_acme_widget_1): session no longer live") {
+	if !strings.Contains(out, "niwa watch: discarding staged review for acme/widget#1 (handle "+handle+"): session no longer live") {
 		t.Errorf("the pass after the session ended didn't discard its record:\n%s", out)
 	}
 	if got := stagedInPass(out); len(got) != 0 {

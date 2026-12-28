@@ -28,7 +28,8 @@ const (
 )
 
 // HookDoc is the niwa.gate/v1 document niwa gate hook prints: one line, the
-// verdict, a reason from closed vocabularies and the operation kinds.
+// verdict, a reason from closed vocabularies, but for the path a gate-write's
+// shows (ShownPath), and the operation kinds.
 // Failure is set only on a failure document, and Cause only on a failure
 // document whose failure niwa can name the source of: for a policy failure,
 // the config load or validation error, which names the file and the key.

@@ -105,6 +105,21 @@ func TestGateExplainRoleWrites(t *testing.T) {
 	}
 }
 
+// niwa gate explain names the option that stopped a role's lift without its
+// value.
+func TestGateExplainNamesTheOptionOnly(t *testing.T) {
+	gateTestEnv(t)
+	_, inst := roleWorkspace(t, roleWritesPolicy, "config-edit")
+	roleWritesInstance(t, inst)
+	const to = " a.sh public/dot-niwa/.niwa/hooks/"
+	want := []string{"the option -S stops", "an option in -p… stops", "the option --suffix stops", "a long option niwa doesn't know stops"}
+	for i, got := range explainResults(t, inst, showSessionA, "cp -SQZ7"+to, "cp -pQZ7"+to, "cp --suffix=QZ7"+to, "cp --token=QZ7"+to) {
+		if got.Verdict != gate.VerdictDeny || !strings.Contains(got.Reason, want[i]) || strings.Contains(got.Reason, "QZ7") {
+			t.Errorf("%+v, want a deny saying %q without the value", got, want[i])
+		}
+	}
+}
+
 // An edit tool's path that starts with ~ is never lifted, whatever follows
 // and wherever the session stands: the tool writes under a home directory,
 // not to a file of that name inside the lifted tree. Nor is one with space
@@ -230,7 +245,7 @@ func TestGateRoleWritesEditToolLinkedDirectory(t *testing.T) {
 					if got.Verdict != gate.VerdictDeny || got.Rule != gate.RuleGateWrite {
 						t.Errorf("%s %s under %s, %s = %+v, want gate-write deny", tool, p, dir, who, got)
 					}
-					if !strings.Contains(got.Reason, "write the file's full path, with no .. and no link on the way") {
+					if !strings.Contains(got.Reason, wantRoleWriteFullPath) {
 						t.Errorf("%s %s under %s, %s: reason %q, want one saying to write the full path", tool, p, dir, who, got.Reason)
 					}
 				}
@@ -262,7 +277,7 @@ func roleWriteCalls(p string) []roleWriteCall {
 	}
 }
 
-const wantRoleWriteFullPath = "write the file's full path, with no .. and no link on the way"
+const wantRoleWriteFullPath = "write the file's full path without them"
 
 // A working directory the payload writes with a .. in it lifts nothing, an
 // absolute path included: past a link, the .. names another directory than

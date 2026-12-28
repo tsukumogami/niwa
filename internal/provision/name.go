@@ -56,7 +56,8 @@ func SessionName(slug, token string) string {
 // Decision 2). The provision path joins this to the config name with "+" (the
 // end-of-config marker for dispatch instances). runDispatch mints its token
 // directly so it can share it with the session name; this wrapper serves
-// `niwa watch`'s stageReview, which needs only the instance suffix.
+// `niwa watch`, whose reviews and document sessions take the whole suffix as
+// their handle.
 //
 // With no slug the suffix is "-<8hex>", so the instance dir is "<config>+-<8hex>"
 // (the "+" then "-" sit adjacent). With a slug the suffix is "<slug>-<8hex>", so
@@ -96,6 +97,15 @@ func NameSuffix(slug string) (string, error) {
 // instance name) and `niwa create` (which uses it as the --name suffix), so both
 // commands normalize a custom name identically.
 func Slug(raw string) string {
+	slug := uncutSlug(raw)
+	if r := []rune(slug); len(r) > MaxSlugRunes {
+		slug = strings.TrimRight(string(r[:MaxSlugRunes]), "_")
+	}
+	return slug
+}
+
+// uncutSlug is Slug before the cap.
+func uncutSlug(raw string) string {
 	var b strings.Builder
 	prevSep := false
 	for _, r := range strings.ToLower(raw) {
@@ -109,9 +119,5 @@ func Slug(raw string) string {
 			prevSep = true
 		}
 	}
-	slug := strings.Trim(b.String(), "_")
-	if r := []rune(slug); len(r) > MaxSlugRunes {
-		slug = strings.TrimRight(string(r[:MaxSlugRunes]), "_")
-	}
-	return slug
+	return strings.Trim(b.String(), "_")
 }

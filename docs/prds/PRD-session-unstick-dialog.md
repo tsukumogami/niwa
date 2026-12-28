@@ -204,13 +204,21 @@ treat the next 30 minutes as a person being present.
   history, so either being unreadable gives `attempts-unreadable`. Because the
   attempt count is checked before dialog age, an unreadable session state
   file gives `attempts-unreadable`, never `age-unknown`.
+  Between checks 3 and 4, #2025 added the ones that leave a dialog niwa can't be
+  sure of: at a permission prompt a question open anywhere behind it, a sandbox
+  request, no open call or an attached terminal, and at either dialog a
+  subagent's call niwa can't tell from another open one or a record it can't
+  read. Check 8's 10 minutes belong to one permission prompt and start again
+  with the next. The reason words are in the guide's decision table, and
+  Decision 6 of DESIGN-session-unstick-dialog.md says why.
   The two limits hold whatever the attempt count resets to (R8): the daily
   limit counts every delivered wake in 24 hours, and the host limit bounds a
   host at 288 acts a day.
 - **R7.** A wait record leaves a question dialog standing (order 3) but not a
   permission prompt: a prompt on a held session goes on through the table and
   can be acted on, unless one of the calls pending with it is a question, in
-  which case it's left standing with `held` like a question dialog. An
+  which case it's left standing with `held` like a question dialog. A question
+  that only a subagent has open leaves it too, with a word of its own. An
   unreadable wait record gives `cant-tell`, `hold-unreadable`. The hold stays
   in place after such an act and still leaves a later question dialog
   standing.
@@ -237,7 +245,9 @@ treat the next 30 minutes as a person being present.
   repeat. Then carry on with work that doesn't need the declined call, or end
   your turn if you can't." No other mechanism moves the session.
 - **R11.** Immediately before the stop, the observer reads the facts again and
-  goes ahead only if the table still gives `act`. After the stop and before the
+  goes ahead only if the table still gives `act`. Last of all it looks at the
+  dialog once more and refuses unless the session still stands on the one the
+  pass decided on (#2025). After the stop and before the
   wake, it reads mode, wait record and person activity again; if those now
   forbid acting, it leaves the session stopped with a pending wake (R15) and
   records `leave` with the table's reason word (`interactive`, `held` or

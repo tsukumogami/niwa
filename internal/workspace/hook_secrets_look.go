@@ -29,9 +29,9 @@ import (
 // secrets (see givesNothing) or a command rule of the gate (see dropCommandRules).
 // So a misspelled table, a table for another workspace and one niwa learns to
 // read later all count, and a name can be kept for a mention that gives it
-// nothing. Nor does it go by --skip-global and --no-overlay:
-// `niwa create` follows them and leaves them out of the instance it makes, so
-// the next apply there reads those layers for its sessions.
+// nothing. Nor does it go by --skip-global and --no-overlay: an instance made
+// before `niwa create` recorded them in its state has neither, so its applies
+// read those layers for its sessions.
 //
 // Two looks, one before the layers are resolved and one after, show whether
 // anything changed in between. What counts as a change is the text of a file the
@@ -58,7 +58,9 @@ func (l *look) same(o *look) bool {
 }
 
 // A look that meets a layer being swapped is made again. The swap is two
-// renames, so a short wait is enough.
+// renames, so a short wait is enough. For the workspace's own folder the next
+// look starts with a read that waits for a refresh (ReadRootRecords); one that
+// waited in vain ends the look.
 const (
 	lookTries = 3
 	lookPause = 20 * time.Millisecond
@@ -69,6 +71,9 @@ const (
 // that is there and couldn't be read, or that may be there and wasn't found, and
 // is marked with its layer.
 func lookForNames(req HookSecretsRequest, names []string) (l *look, err error) {
+	if config.ConfigDirUnread(req.GlobalConfigErr) {
+		return nil, req.GlobalConfigErr
+	}
 	for try := range lookTries {
 		if try > 0 {
 			time.Sleep(lookPause)
@@ -76,9 +81,17 @@ func lookForNames(req HookSecretsRequest, names []string) (l *look, err error) {
 		if l, err = lookOnce(req, names); err == nil {
 			return l, nil
 		}
+		if config.ConfigDirUnread(err) {
+			// That read has waited for the refresh already.
+			break
+		}
 	}
 	return nil, err
 }
+
+// lookReads is a test seam, called before a look reads the workspace's config
+// file and before it reads the env files.
+var lookReads = func(what string) {}
 
 func lookOnce(req HookSecretsRequest, names []string) (*look, error) {
 	l := &look{files: map[string][]byte{}, dirs: map[string]os.FileInfo{}, named: map[string]string{}}
@@ -123,11 +136,13 @@ func lookOnce(req HookSecretsRequest, names []string) (*look, error) {
 			envFiles = append(envFiles, listedFiles(tree)...)
 		}
 		configDir := filepath.Join(req.WorkspaceRoot, config.ConfigDir)
+		lookReads(config.ConfigFile)
 		tree, err := l.layer(configDir, config.ConfigFile, LayerWorkspace, names)
 		if err != nil {
 			return nil, err
 		}
 		envFiles = append(envFiles, listedFiles(tree)...)
+		lookReads("env files")
 		if err := l.envFiles(configDir, envFiles, foreign, names); err != nil {
 			return nil, InLayer(LayerEnvFile, err)
 		}
@@ -481,22 +496,23 @@ var errNoOverlayCopy = errors.New("this machine has no copy of a workspace overl
 // overlayCopies are the directories of the local copies of every overlay a
 // session of this workspace may have got a value from: the workspace's own, and
 // those its instances were applied with. An instance directory that is a link
-// isn't one EnumerateInstances lists. The two can differ. `niwa create`
-// doesn't hand a workspace's choice of --no-overlay on to the instance it makes,
-// so a later apply there finds the overlay by the workspace's source all the
-// same. For such a workspace a copy of that overlay is read when there is one.
+// isn't one EnumerateInstances lists. The two can differ. An instance made
+// before `niwa create` recorded a workspace's choice of --no-overlay doesn't have
+// it, so an apply there finds the overlay by the workspace's source all the same.
+// For such a workspace a copy of that overlay is read when there is one.
 //
 // The shared lookup passes over an overlay that has no copy, as apply passes over
 // a derived one it has never been able to fetch. A failed fetch leaves nothing
 // behind that tells an overlay that doesn't exist from one this machine didn't
 // reach, so here that is an error, unless the workspace chose to have none.
 func overlayCopies(req HookSecretsRequest) ([]string, error) {
-	state, err := LoadState(req.WorkspaceRoot)
-	switch {
-	case errors.Is(err, fs.ErrNotExist):
-		state = &InstanceState{}
-	case err != nil:
-		return nil, fmt.Errorf("the workspace's state could not be read: %w", config.PathLast(err))
+	recorded, err := ReadRootRecords(req.WorkspaceRoot)
+	if err != nil {
+		return nil, err
+	}
+	state, err := recorded.StateOrNone()
+	if err != nil {
+		return nil, err
 	}
 	var copies []string
 	if state.OverlayURL != "" && !state.NoOverlay {

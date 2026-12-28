@@ -143,7 +143,7 @@ Feature: choosing which agent niwa launches
     When I run "niwa dispatch some-task --detach" from the workspace root
     Then the exit code is 0
     And the error output contains "NIWA_AGENT"
-    And the error output contains "NIWA_DISPATCH_HARNESS=codex"
+    And the error output contains "Set NIWA_DISPATCH_HARNESS to the value NIWA_AGENT has"
     # The notice reports; it never resolves. The launched agent is still the one
     # the rungs niwa reads resolve to.
     And the dispatch mapping for session "01a30000-0000-7000-8000-00000000ba5e" records agent "claude"

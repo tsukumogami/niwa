@@ -135,9 +135,15 @@ Each staged review prints a line with its handle, then the command that
 opens it:
 
 ```
-niwa watch: staged review for acme/widgets#42 (handle watch_acme_widgets_42) -- out-of-instance writes are hard-denied
-niwa watch: open it with niwa watch open watch_acme_widgets_42
+niwa watch: staged review for acme/widgets#42 (handle watch_acme_widgets_42-5ef21fd9) -- out-of-instance writes are hard-denied
+niwa watch: open it with niwa watch open watch_acme_widgets_42-5ef21fd9
 ```
+
+The handle is the review's own name: the PR's owner, repository and number,
+then eight random hex digits. A long owner and repository are cut short, never
+the number. The review's session has the same name, and its instance's name
+ends with it. A review an older niwa staged keeps its name without the digits,
+and every command still takes it.
 
 A PR the launch floor turns away is deferred: nothing is created, the PR
 stays unrecorded, and the pass carries on. See
@@ -160,7 +166,7 @@ command that removes it:
 
 ```
 niwa watch: Claude Code refused the review launch for acme/widgets#42 at head 4e2c6ba...: dispatch: launching claude: exit status 1: Workspace not trusted; the head stays unrecorded and the next pass retries it
-niwa watch: the refused launch's instance /home/me/ws/ws+watch_acme_widgets_42-5ef21fd9 was kept; run `niwa destroy ws+watch_acme_widgets_42-5ef21fd9` once you no longer need it
+niwa watch: the refused launch's instance /home/me/ws/ws+watch_acme_widgets_42-b20d94e6 was kept; run `niwa destroy ws+watch_acme_widgets_42-b20d94e6` once you no longer need it
 ```
 
 A stage that fails after its session started is different: the session may
@@ -360,32 +366,58 @@ reads no other settings for this, so a name that comes from somewhere else, such
 as settings delivered by a server or by macOS managed preferences, isn't listed.
 The list is made when the session is staged.
 
+The list also always holds `CLAUDE_CODE_MESSAGING_TOKEN`,
+`CLAUDE_CODE_SESSION_ACCESS_TOKEN` and `NIWA_CALLER_KEY`, which a session can be
+given after the stage. Claude Code sets the first one itself for the sessions it
+starts, so you don't have to set anything for it.
+
 The sandbox keeps each of the listed variables, and the three model
 credentials, from the session's `Bash` commands, whether the variable has a
 value or is empty. The hook that holds the session to its tools checks the
 session's own environment against the same list. If a variable of these shapes
 is there that niwa didn't list, one you added after the stage for example, the
-hook refuses every tool and says which. A name in those settings files is listed
-from the next stage on. To have any other name listed, set it for good where
-your passes run; empty is enough:
+hook refuses every tool, says which variable it is and what to do about it. A
+name in those settings files is listed from the next stage on. To have any other
+name listed, set it for good where your passes run; empty is enough.
+
+For passes you run by hand, that's your shell:
 
 ```
 NPM_TOKEN= niwa watch --once
 ```
 
+For passes run from a schedule, set it in the environment your system starts the
+timer's programs with. Setting it in your shell doesn't reach a scheduled pass,
+and `niwa watch schedule install` [captures only the variables it
+names](watch-scheduling.md#the-environment-a-pass-runs-in).
+
 Then run `niwa watch discard <handle>` from a terminal. A later pass stages a
 fresh review once the pull request's head moves, and a document once it has left
 Accepted and is accepted again in a new commit.
+
+A review staged by an older niwa keeps the list it was staged with, which can
+lack one of the three names above. Such a review may be able to use no tool, so
+niwa doesn't wake it when the pull request's head moves, and `niwa retask`
+refuses to send it a follow-up. Once the review is idle without a draft for the
+current head, a pass says so and tells you what to do. If it has a draft for an
+earlier head, copy what you want to keep and leave the file where it is. Then
+run `niwa watch discard <handle>` from a terminal:
+
+- If the review had no draft for the pull request's head, niwa stages that head
+  again while your review is still requested.
+- If it had one, a later pass stages a fresh review once the head moves.
+- If niwa can't tell whether there was a draft, because the file or the instance
+  can't be read, it leaves the pull request recorded as it was and says what it
+  couldn't read.
+
+The same goes for a review whose session you removed in Claude Code's agent view.
+Discarding a halted review is different: whether or not it had a draft, a later
+pass stages a fresh review only once the head moves.
 
 The list holds only names made of letters, digits and underscores that don't
 start with a digit. With any other name of these shapes in a session's
 environment, such as `my.api_key`, the hook refuses too, and setting it for a
 pass doesn't help. Take it out of the environment Claude Code runs in.
-
-Setting the name in your shell doesn't reach a scheduled pass, and
-`niwa watch schedule install` [captures only the variables it
-names](watch-scheduling.md#the-environment-a-pass-runs-in). Set it in the
-environment your system starts the timer's programs with.
 
 What the rules don't cover: a credential in your own environment under a
 name with none of those shapes (a `DATABASE_URL` with a password in it,
@@ -413,8 +445,8 @@ session keeps everything it learned from the earlier revision. The pass
 prints the same open command after its line:
 
 ```
-niwa watch: continued review for acme/widgets#42 (handle watch_acme_widgets_42)
-niwa watch: open it with niwa watch open watch_acme_widgets_42
+niwa watch: continued review for acme/widgets#42 (handle watch_acme_widgets_42-5ef21fd9) -- out-of-instance writes are hard-denied
+niwa watch: open it with niwa watch open watch_acme_widgets_42-5ef21fd9
 ```
 
 When the new head can't be fetched, or the old `pr-clone/` or `pr-context/`
@@ -520,7 +552,7 @@ Open or resume a staged review with `niwa watch open`, passing the handle
 the pass printed:
 
 ```
-niwa watch open watch_acme_widgets_42
+niwa watch open watch_acme_widgets_42-5ef21fd9
 ```
 
 It checks that the review is still worth doing before it puts you in the
@@ -561,7 +593,9 @@ done.
 
 When the review's session is already gone, open discards the review the way
 the pass does, runs the workspace's on-reap command if it has one, and
-attaches nothing.
+attaches nothing. A review an older niwa staged with a list that lacks a name
+(see [Secret-named variables](#secret-named-variables)) is left to the next
+pass.
 
 ### When open refuses
 
@@ -585,8 +619,10 @@ review as it was, when:
   can't be read (see [What a session can read](#what-a-session-can-read)),
 - the instance's settings, or the options saved with the session, aren't what
   this niwa gives a session. That's so for a session an older niwa staged.
-  The message says what to do: for a review whose
-  settings differ, try `niwa retask` first, as below; else it names the
+  The message says what to do. For a review whose settings differ, that's to
+  try `niwa retask` first, as below, unless an older niwa staged it with a list
+  that lacks a name (see [Secret-named variables](#secret-named-variables)).
+  For such a review, and in every other case, it names the
   `niwa watch discard` command,
 - the settings file the session was started with, under
   `~/.niwa/w-<key>/watch-settings/`, is missing or changed. The message names
@@ -611,10 +647,13 @@ review as it was, when:
   review, try `niwa retask <handle> "<text>"`: it gives the review the running
   niwa's settings and sends it the text as its next turn. If retask refuses,
   its message says why: wait until a review at work is idle, or fix what it
-  names, and try again. Discard the review only if that doesn't help. For a
-  document session whose question is open, try `niwa watch decide` first: it
-  doesn't need that version. While that version is still installed, open
-  attaches as before, and the session keeps running that version's checks.
+  names, and try again. Discard the review only if that doesn't help. Retask
+  always refuses a review an older niwa staged with a list that lacks a name
+  (see [Secret-named variables](#secret-named-variables)), so discard that one,
+  as the message says. For a document session whose question is open, try
+  `niwa watch decide` first: it doesn't need that version. While that version is
+  still installed, open attaches as before, and the session keeps running that
+  version's checks.
 
 ### Where the check runs
 
@@ -640,10 +679,10 @@ at first on top:
 
 ```
 $ niwa watch staged
-SOURCE  REQUEST          HANDLE                 STATE  REASON                              OPEN
-github  acme/widgets#42  watch_acme_widgets_42  fresh  ready, opened 2026-12-02T09:00:00Z  niwa watch open watch_acme_widgets_42
-github  acme/widgets#45  watch_acme_widgets_45  stale  ready, opened 2026-12-03T14:10:00Z  niwa watch open watch_acme_widgets_45
-github  acme/api#7       watch_acme_api_7       fresh  draft, opened 2026-12-01T08:00:00Z  niwa watch open watch_acme_api_7
+SOURCE  REQUEST          HANDLE                          STATE  REASON                              OPEN
+github  acme/widgets#42  watch_acme_widgets_42-5ef21fd9  fresh  ready, opened 2026-12-02T09:00:00Z  niwa watch open watch_acme_widgets_42-5ef21fd9
+github  acme/widgets#45  watch_acme_widgets_45-0c7be3a4  stale  ready, opened 2026-12-03T14:10:00Z  niwa watch open watch_acme_widgets_45-0c7be3a4
+github  acme/api#7       watch_acme_api_7-9a1f60d2       fresh  draft, opened 2026-12-01T08:00:00Z  niwa watch open watch_acme_api_7-9a1f60d2
 ```
 
 Ready pull requests come before drafts. Within each group the one that has
@@ -667,6 +706,13 @@ A review staged before niwa recorded these details lists as source `github`,
 last among the ready reviews with `opened unknown`, and as `halted` if its
 continuation halted or `fresh` otherwise. The next pass fills them in.
 
+A pull request can have an ended review listed beside its new one, each with
+its own name: a review whose session is gone can stay listed, for example while
+the workspace's pre-removal command keeps its instance, and a later pass can
+stage the pull request again at a new commit. The list doesn't say which is
+which. `niwa watch draft <handle> --json` does: its `drafted_commit` is the
+commit that review's draft is for.
+
 The list reads only the staged records in `.niwa/watch/`: it makes no
 network call, needs no GitHub token and no installed schedule, and takes no
 lock, so it works offline and while a pass is running. With nothing staged
@@ -680,7 +726,7 @@ it prints `nothing staged`. `--json` prints the same rows as one
 instance or attaching to its session:
 
 ```
-$ niwa watch draft watch_acme_widgets_45
+$ niwa watch draft watch_acme_widgets_45-0c7be3a4
 draft is out of date: it was written for 1f3c9a0e..., and the pull request's head is now 8d27b4c1... as of the last watch pass
 The retry loop in fetch.go never backs off...
 ```
@@ -717,7 +763,7 @@ last time niwa found a person active in it, and
 and shows the copy with the pull request, commit and account it's for:
 
 ```
-$ niwa watch review open watch_acme_widgets_45
+$ niwa watch review open watch_acme_widgets_45-0c7be3a4
 pull request: acme/widgets#45
 title: Retry failed fetches
 commit: 1f3c9a0e...
@@ -799,7 +845,7 @@ refuse when another workspace names its session.
 prints the result with its new digest:
 
 ```
-$ niwa watch review edit watch_acme_widgets_45
+$ niwa watch review edit watch_acme_widgets_45-0c7be3a4
 ```
 
 At a terminal it opens `$EDITOR` on the copy's text as a JSON draft, in a
@@ -892,11 +938,11 @@ discard changes nothing and exits 2.
 ```
 $ niwa watch discard --source github --yes
 niwa watch: 2 staged reviews from github, in the order niwa watch staged shows:
-  acme/api#12  watch_acme_api_12  ready, opened 2026-12-02T09:00:00Z  (has an unsubmitted review draft)
-  acme/api#7   watch_acme_api_7   draft, opened 2026-12-01T08:00:00Z
-niwa watch: discarding staged review for acme/api#12 (handle watch_acme_api_12): discarded by niwa watch discard
-niwa watch: removed review draft watch-review-draft.md with the instance of staged review for acme/api#12 (handle watch_acme_api_12)
-niwa watch: discarding staged review for acme/api#7 (handle watch_acme_api_7): discarded by niwa watch discard
+  acme/api#12  watch_acme_api_12-e83b57c1  ready, opened 2026-12-02T09:00:00Z  (has an unsubmitted review draft)
+  acme/api#7   watch_acme_api_7-9a1f60d2   draft, opened 2026-12-01T08:00:00Z
+niwa watch: discarding staged review for acme/api#12 (handle watch_acme_api_12-e83b57c1): discarded by niwa watch discard
+niwa watch: removed review draft watch-review-draft.md with the instance of staged review for acme/api#12 (handle watch_acme_api_12-e83b57c1)
+niwa watch: discarding staged review for acme/api#7 (handle watch_acme_api_7-9a1f60d2): discarded by niwa watch discard
 niwa watch: discarded 2 of 2 staged reviews from github
 ```
 
@@ -909,7 +955,8 @@ For each review, discard:
    directory, which `claude rm` deletes. Only the check for live processes
    is left out, since the session may still be running;
 4. records the pull request as handled at the head the last pass saw, so the
-   next pass doesn't stage it again;
+   next pass doesn't stage it again. If this review has ended and a later one
+   was given another commit, the pull request stays recorded at that commit;
 5. stops the review's Claude Code session if it's running and asks the rule
    again, in case the session wrote something before it stopped;
 6. removes the session from the agent view with `claude rm`, never with the
@@ -1029,7 +1076,7 @@ doesn't change, it says what to do instead
 A refusal for a write bit reads:
 
 ```
-niwa watch: kept staged review for acme/api#12 (handle watch_acme_api_12): niwa's check before Claude Code's removal refused it: /home/me/.claude/jobs/<session id> is writable by group or others (mode 775)
+niwa watch: kept staged review for acme/api#12 (handle watch_acme_api_12-e83b57c1): niwa's check before Claude Code's removal refused it: /home/me/.claude/jobs/<session id> is writable by group or others (mode 775)
 niwa watch: discarded 1 of 2 staged reviews from github
 niwa watch: left stopped, still listed in Claude Code's agent view: <short id> (acme/api#12)
 niwa watch: niwa removes a Claude Code job directory only when no other account can write into it, and a Claude Code daemon running under umask 0002 creates them writable by its group. If nobody else has written to it, remove that write with chmod go-w /home/me/.claude/jobs/<session id> (not recursive) and run this again.
@@ -1096,7 +1143,7 @@ interrupted, and the instance waits for the normal lifecycle instead. The
 rule itself is unchanged, and asked the same way after the wait:
 
 ```
-niwa watch: staged review for acme/api#12 (handle watch_acme_api_12): discard didn't wait for pid 4182 in the instance: niwa can't tie it to the review's session: its environment holds no Claude Code session id
+niwa watch: staged review for acme/api#12 (handle watch_acme_api_12-e83b57c1): discard didn't wait for pid 4182 in the instance: niwa can't tie it to the review's session: its environment holds no Claude Code session id
 ```
 
 When only that last time keeps the instance, for a process still running in
@@ -1105,9 +1152,11 @@ instance, its session mapping and its record, and discard exits 1. The line
 says the rule kept the instance and why. Run discard again once the process
 has ended.
 
-A discarded pull request stays recorded at the head it was staged against,
-so the next pass doesn't stage it again. Once it gets a new head, a pass
-stages it fresh. Discard doesn't read or change the pause: a paused
+A discarded pull request stays recorded at the commit step 4 names, so the
+next pass doesn't stage it again. Once it gets a new head, a pass
+stages it fresh. The exception is a review staged by an older niwa that ended
+without a draft (see [Secret-named variables](#secret-named-variables)).
+Discard doesn't read or change the pause: a paused
 workspace can still be discarded.
 
 Discard takes the workspace's pass lock, waiting up to 60 seconds for a
@@ -1470,9 +1519,11 @@ one. The head counts as handled, whether the instance is kept or removed, and
 the message says that it won't be reviewed; the pull request's next commit will
 be tried. A review that is already staged isn't continued at that head either,
 and its head doesn't count as handled. Once the pull request has a new commit
-without such files, a later pass continues the review. The pass still ends as
-failed when a review wasn't started for this. A login found in those files is
-treated like any other.
+without such files, a later pass continues the review, unless an older niwa
+staged it with a list that lacks a name (see
+[Secret-named variables](#secret-named-variables)): no pass continues that one.
+The pass still ends as failed when a review wasn't started for this. A login
+found in those files is treated like any other.
 
 The check has a minute for an instance, and ten seconds for one repository's
 configuration. When the time runs out, niwa refuses the session and the message
@@ -2088,6 +2139,15 @@ in a new commit.
 
 ### Upgrade notes
 
+**The release that always lists `CLAUDE_CODE_MESSAGING_TOKEN` (see
+[Secret-named variables](#secret-named-variables)).** Before you upgrade to it,
+finish the staged reviews you want; `niwa watch staged` lists them. After the
+upgrade, a review an older niwa staged with a list that lacks that name isn't
+woken for a new commit or sent a follow-up. If it has a draft, `niwa watch draft
+<handle>` still prints it. Discard what's left after the upgrade, not before:
+an older niwa doesn't stage the same commit again for a review that had no
+draft.
+
 **The release that adds [What a session can read](#what-a-session-can-read)
 to this guide.** Reviews and document sessions staged before this release
 have to be discarded. This release checks a session against the list in its
@@ -2330,7 +2390,7 @@ it checks each staged record:
   waits for you:
 
   ```
-  niwa watch: kept staged review for acme/widgets#42 (handle watch_acme_widgets_42): PR was force-pushed/rebased off the dispatched head, but its review session is still live; the record is discarded only once that session's job entry is gone, so have a person run niwa watch discard watch_acme_widgets_42 from a terminal
+  niwa watch: kept staged review for acme/widgets#42 (handle watch_acme_widgets_42-5ef21fd9): PR was force-pushed/rebased off the dispatched head, but its review session is still live; the record is discarded only once that session's job entry is gone, so have a person run niwa watch discard watch_acme_widgets_42-5ef21fd9 from a terminal
   ```
 
   A head that only moved forward isn't stale. That's a continuation or a

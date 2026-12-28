@@ -23,7 +23,9 @@ import (
 	"regexp"
 	"strings"
 
+	"github.com/tsukumogami/niwa/internal/childoutput"
 	"github.com/tsukumogami/niwa/internal/config"
+	"github.com/tsukumogami/niwa/internal/shownurl"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -440,7 +442,7 @@ func WritePersonalOverlayVaultProvider(ctx context.Context, gitInvoker workspace
 
 	addCmd := gitInvoker.CommandContext(ctx, "-C", overlayDir, "add", workspace.GlobalConfigOverrideFile)
 	if out, err := addCmd.CombinedOutput(); err != nil {
-		return WriteResult{}, fmt.Errorf("git add %s: %w\n%s", workspace.GlobalConfigOverrideFile, err, out)
+		return WriteResult{}, fmt.Errorf("git add %s: %w\n%s", workspace.GlobalConfigOverrideFile, err, childoutput.Scrub(ctx, string(out)))
 	}
 
 	// git diff --cached --quiet exits 0 when nothing is staged relative
@@ -464,7 +466,7 @@ func WritePersonalOverlayVaultProvider(ctx context.Context, gitInvoker workspace
 	commitCmd := gitInvoker.CommandContext(ctx, "-C", overlayDir, "commit", "-m", "onboard: update personal-overlay vault provider")
 	commitCmd.Env = commitEnvForCommit(ctx, gitInvoker, overlayDir)
 	if out, err := commitCmd.CombinedOutput(); err != nil {
-		return WriteResult{}, fmt.Errorf("git commit: %w\n%s", err, out)
+		return WriteResult{}, fmt.Errorf("git commit: %w\n%s", err, childoutput.Scrub(ctx, string(out)))
 	}
 
 	return WriteResult{
@@ -546,7 +548,7 @@ func WriteLocalPointer(repo string) (WriteResult, error) {
 			Landed:   LandedOperatorLocal,
 			Location: path,
 			Changed:  false,
-			Message:  fmt.Sprintf("operator-local: %s already points at %s; no change", path, repo),
+			Message:  fmt.Sprintf("operator-local: %s already points at %s; no change", path, shownurl.Or(repo, "that repository")),
 		}, nil
 	}
 
@@ -555,7 +557,7 @@ func WriteLocalPointer(repo string) (WriteResult, error) {
 		Landed:   LandedOperatorLocal,
 		Location: path,
 		Changed:  true,
-		Message:  fmt.Sprintf("operator-local: registered personal-overlay repo %s in %s (no git)", repo, path),
+		Message:  fmt.Sprintf("operator-local: registered personal-overlay repo %s in %s (no git)", shownurl.Or(repo, "as given"), path),
 	}, nil
 }
 

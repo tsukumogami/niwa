@@ -477,20 +477,20 @@ var sharedParts = map[string]parts{
 			ApplyEnv AttributeEntries AttributeNames AttributeSlug AttributeWorkspace BasePath BriefDigest
 			CheckEnvironmentDir CheckEnvironmentDirs CheckEnvironmentEntry CheckPluginCopy CheckRecord
 			CheckRecordedCopies CheckRecordedEnv CheckRecordedHooks CheckRecordedSessionStateDir CheckStartDirHooks
-			CheckStartDirTrust ComposePath DeclaredCopyCheck DerivePermissionMode
+			CheckStartDirTrust ComposePath ComposeResourceAttributes DeclaredCopyCheck DerivePermissionMode
 			DroppedNameReason EnvValues EnvironmentUnusable FilterMCPServerNames FindTranscript HostPluginStoreDir
 			InWritableArea IsEnvironmentControl MergeDeclaredPlugins NamedDifferences NiwaOwnTreeResolved
 			PathErrCause PluginDirArgs PluginManifestPath ProgramPermissionMode QuoteDroppedName QuoteEntry ReachedThroughLink
 			ReadPluginName ReadRegularFile RecordModelRe RecordProfile RecordedEnv RecordedPluginDirs RenderSettings
 			ResolveModel ResolveProfile ResumeEnv ResumeEnvShaped ResumedHook SameJSON ShapeEnv
-			StartDirTrustRemedy StricterPermissionMode ValidDispatchIdentity ValidRecordModel
+			StartDirTrustRemedy StricterPermissionMode UserSettingsAttributes ValidDispatchIdentity ValidRecordModel
 			WakeWatcherOnPath WithinDir DenyList.MarshalJSON EnvObject.Len
-			EnvObject.MarshalJSON EnvObject.Set MCPApprovalList.MarshalJSON Profile.AddTo ProgramModeError.Error RecordFieldError.Error
+			EnvObject.MarshalJSON EnvObject.Set InheritedAttributesError.Error MCPApprovalList.MarshalJSON Profile.AddTo ProgramModeError.Error RecordFieldError.Error
 			RecordFieldError.Unwrap UnusableError.Error UnusableError.Problem UnusableError.RefusalReason
 			UnusableError.Unwrap
-			attributeValuePattern checkRecordedDenyList checkRecordedEnvironment checkRecordedSettings
+			attributeParserSafe attributeValuePattern checkRecordedDenyList checkRecordedEnvironment checkRecordedSettings
 			hookEntries identityPattern niwaBinaryName recordTokenRe recordedPath sessionStateDirShape
-			wakeWatcherOnShape workerWritableAreas`,
+			splitInheritedAttributes wakeWatcherOnShape workerWritableAreas`,
 		was: map[string]string{
 			"ApplyEnv":                    "applyLaunchEnv",
 			"AttributeEntries":            "lineageEntries",
@@ -537,12 +537,15 @@ var sharedParts = map[string]parts{
 			"sessionStateDirShape":        "recordedSessionStateDirShape",
 			"wakeWatcherOnShape":          "recordedWakeWatcherOnShape",
 			"workerWritableAreas":         "dispatchWorkerWritableAreas",
+
+			"InheritedAttributesError.Error": "errInheritedAttributes.Error",
 		},
 	},
 	"internal/launchreg": {
 		names: `
-			CreateLineageEntry LineageEntry NewCallerKey MarkerClock NewDispatchID RemovePending WriteAuthorityRecord
-			WriteLaunchRecord WritePending WriteSessionMapping`,
+			CheckHolder CreateLineageEntry EndAnyHold EndHold LineageEntry ListHolders ListProcesses NewCallerKey MarkerClock NewDispatchID
+			ReadHolder RefuseRunning Register RemoveDrafts RemoveHolder RemovePending WriteAuthorityRecord WriteLaunchRecord WritePending WriteSessionMapping HolderRecord.Holds
+			FolderError.Error FolderError.Unwrap`,
 		was: map[string]string{
 			"CreateLineageEntry":   "createLineageEntryFunc",
 			"RemovePending":        "removeDispatchMarker",
@@ -556,7 +559,7 @@ var sharedParts = map[string]parts{
 			BusyError ConfigureDeveloperHome ConfigurePluginInstall DeclaredPosture GitHubToken Instance InstancePrefix
 			IsDeclaredSourceConflict LookClaude NameSuffix NewToken PrewarmDeclaredPluginsWith
 			RandReader ReadInstanceSettings RegisteredMarketplaces RunClaudePluginCmd SessionName Slug TakeLock
-			newApplier`,
+			ThrowawaySlug newApplier`,
 		was: map[string]string{
 			"BusyError":              "busyInstanceError",
 			"ConfigurePluginInstall": "configurePluginAutoInstall",
@@ -578,14 +581,14 @@ var sharedParts = map[string]parts{
 	},
 	"internal/removalpass": {
 		names: `
-			AddJobVerdict AnswerActBudget AnswerNow AtFlipFunc AuthorityReadSessionMapping BackstopMapped BeginRemoval
+			AddJobVerdict AnswerActBudget AnswerNow AnyProgramHold AtFlipFunc AuthorityReadSessionMapping BackstopMapped BeginRemoval
 			BudgetedClient BuildUnitRecord CallerRecordOwnerUID CallerRecordsHome CallerRecordsRoot ChangeKeep
 			CheckEvidenceMax ClassifyHeadPulls ClaudeCallsFrom ClaudeOwners ClaudeRemovalCause ClaudeRmNeverRan CleanupGitDir CleanupScanWalk
 			CloneURLListFromConfig CloneURLsFromConfig CollapsePaths CombineAnswers ConfigAnswer ConfiguredCommandPATH
 			ConfiguredCommandStarts DecodeClaudeRows DefaultRemovalGateBudget DestroyForceScanDeadline DestroyPasteCommand
 			DestroyScanWalk DestroyWay DirectoryAnswer DisagreementReason DispatchInstanceAge DispatchInstanceNameRe EncodeVerdicts ErrText
 			EvaluateFunc ExtraScanOptions FailedWhy FindWorktreesFunc FirstEphemeral FirstLine GateAnswerOf
-			GlobalConfigPathUnder GuardLiveness HeldWhy InstanceHasLiveJob InstancePasteCommand InstanceSessions
+			GlobalConfigPathUnder GuardLiveness HeldByProgram HeldWhy InstanceHasLiveJob InstancePasteCommand InstanceSessions
 			IsDispatchInstanceName JobDirFor JobPaths JobsRoot JobsRootReason JudgedWorktreePaths JudgeJobDir KeptCheckLine
 			JobDirLeftWait JobDirLeftError.Error JobDirKeptError.Error JobDirKeptError.Unwrap JobDirFinisher.Find
 			JobDirFinisher.CheckProcesses JobDirFinisher.Finish JobDirFinisher.LeftSessions JobDirFinisher.Remove JobDirFinisher.RemoveSession
@@ -595,8 +598,8 @@ var sharedParts = map[string]parts{
 			MissingConfigReason
 			ModeActivityFor ModeRecordFor MountRefusal NamedReason NewClaudeEnvFunc NewDestroyForge NewDestroyWorktrees NewOnReapStep
 			NewRemovalEnv NewRemovalGate NewScrubLineWriter NormalizePath ObservedAgentMapping ObservedRunningID OnReapShell OnReapStepBudget
-			OrderByReached OrderStoredMappings OverKillWait PassDeadline PassReviewKeeps PathWithin PreflightKept
-			PrintVerdictsJSON ProvisionedNamesFromConfig QuestionItems ReadNeeds ReadReviewKeeps ReadSessionRecordDoc ReadSessionsEnded
+			OrderByReached OrderStoredMappings OverKillWait OwedWakeItems PassDeadline PassReviewKeeps PathWithin PreflightKept
+			PrintVerdictsJSON ProgramHold ProvisionedNamesFromConfig QuestionItems ReadNeeds ReadReviewKeeps ReadSessionRecordDoc ReadSessionsEnded
 			RealListClaudeSessions RealRemoveClaudeSession ReapKeyFor ReapKeyPattern RecordedSessionAnswer RecordLeftoversLetGo RefusalAnswerOf
 			RegisteredConfigSourceURL ReleasedDocs RemedySentence RemovalActivity RemovalAPIURL RemovalGateNow
 			RemovalGitHubClient RemovalMode RemovalModeAnswer RemovalPolicy RemovalPrelude RemovalRecordStays
@@ -929,7 +932,11 @@ func TestTheExportedSurfaceCanGrow(t *testing.T) {
 // checkrun, so it can't go unmade in CI undeclared.
 func TestNoTestSkipsItself(t *testing.T) {
 	for _, dir := range neverSkip {
-		for path, f := range parseDir(t, dir, true) {
+		files := parseDir(t, dir, true)
+		if len(files) == 0 {
+			t.Errorf("%s has no test file, so its line in neverSkip holds nothing", dir)
+		}
+		for path, f := range files {
 			ast.Inspect(f, func(n ast.Node) bool {
 				call, ok := n.(*ast.CallExpr)
 				if !ok {

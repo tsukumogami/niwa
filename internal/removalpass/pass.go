@@ -280,7 +280,7 @@ func Run(ctx context.Context, workspaceRoot string, mode PassMode, scope PassSco
 		recoverTombstones(scope.Out, workspaceRoot, &res)
 		// A directory a removal left holding nothing but an empty .niwa/ has
 		// no marker to judge; its last steps are finished here.
-		finishLeftovers(scope.Out, workspaceRoot, &res)
+		finishLeftovers(scope.Out, workspaceRoot, now, &res)
 	}
 	var targets []PassUnit
 	var stored []workspace.SessionMapping

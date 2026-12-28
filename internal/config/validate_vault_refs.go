@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+
+	"github.com/tsukumogami/niwa/internal/shownurl"
 )
 
 // vaultURIPrefix is the prefix that identifies a vault reference. It
@@ -42,7 +44,7 @@ func validateNoVaultRefs(cfg *WorkspaceConfig) error {
 	}
 	for i, src := range cfg.Sources {
 		if hasVaultPrefix(src.Org) {
-			return fmt.Errorf("sources[%d].org must not be a vault:// reference: %q", i, src.Org)
+			return fmt.Errorf("sources[%d].org must not be a vault:// reference: %q", i, shownurl.Source(src.Org))
 		}
 	}
 	for name, ov := range cfg.Repos {
@@ -50,7 +52,7 @@ func validateNoVaultRefs(cfg *WorkspaceConfig) error {
 			return fmt.Errorf("repos: key %q must not be a vault:// reference", name)
 		}
 		if hasVaultPrefix(ov.URL) {
-			return fmt.Errorf("repos.%s.url must not be a vault:// reference: %q", name, ov.URL)
+			return fmt.Errorf("repos.%s.url must not be a vault:// reference: %q", name, shownurl.Source(ov.URL))
 		}
 		if hasVaultPrefix(ov.Group) {
 			return fmt.Errorf("repos.%s.group must not be a vault:// reference: %q", name, ov.Group)
