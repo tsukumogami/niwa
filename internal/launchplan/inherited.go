@@ -37,6 +37,7 @@ const (
 	InheritedNotRegular    = "the file isn't a regular file"
 	InheritedTooLarge      = "the file is larger than 1 MiB"
 	InheritedInvalidJSON   = "the file isn't valid JSON"
+	InheritedEnvNotObject  = "its env isn't an object"
 	InheritedNotString     = "its env.OTEL_RESOURCE_ATTRIBUTES isn't a string"
 	InheritedRejectedEntry = "it has an entry the attribute parser rejects"
 )
@@ -52,9 +53,10 @@ func (e InheritedAttributesError) Error() string {
 // the agent's user settings file, located by its launch spec's Lineage. Only
 // the env object is decoded, and only that one key is used. A missing file, or
 // a file without the key, is not an error: it contributes "". A file that isn't
-// a regular file under the size cap holding valid JSON, or a key that isn't a
-// string, is InheritedAttributesError with the reason; the caller then sends
-// nothing at all, as after an error of ComposeResourceAttributes.
+// a regular file under the size cap holding valid JSON, an env that isn't an
+// object, or a key that isn't a string, is InheritedAttributesError with the
+// reason; the caller then sends nothing at all, as after an error of
+// ComposeResourceAttributes.
 //
 // getenv gives the variable that moves the agent's directory, which counts when
 // it holds an absolute path. Otherwise the directory is looked for under home;
@@ -86,25 +88,30 @@ func UserSettingsAttributes(spec agentplan.LaunchSpec, home string, getenv func(
 		return "", InheritedAttributesError{Source: "the user settings file", Reason: reason}
 	}
 
-	info, err := os.Stat(path)
+	data, err := ReadRegularFile(path, MaxLineageFileBytes)
 	switch {
+	case err == nil:
 	case errors.Is(err, os.ErrNotExist):
 		return "", nil
-	case err != nil:
-		return refuse(InheritedUnreadable)
-	case !info.Mode().IsRegular():
+	case errors.As(err, new(notRegularError)):
 		return refuse(InheritedNotRegular)
-	case info.Size() > MaxLineageFileBytes:
+	case errors.As(err, new(tooLargeError)):
 		return refuse(InheritedTooLarge)
-	}
-	data, err := os.ReadFile(path)
-	if err != nil {
+	default:
+		// What can't be opened may not be a file at all, such as a socket.
+		// The look only picks the reason; nothing is read after it.
+		if info, statErr := os.Stat(path); statErr == nil && !info.Mode().IsRegular() {
+			return refuse(InheritedNotRegular)
+		}
 		return refuse(InheritedUnreadable)
 	}
 	var doc struct {
 		Env map[string]json.RawMessage `json:"env"`
 	}
 	if err := json.Unmarshal(data, &doc); err != nil {
+		if wrong := (*json.UnmarshalTypeError)(nil); errors.As(err, &wrong) && wrong.Field == "env" {
+			return refuse(InheritedEnvNotObject)
+		}
 		return refuse(InheritedInvalidJSON)
 	}
 	raw, ok := doc.Env["OTEL_RESOURCE_ATTRIBUTES"]

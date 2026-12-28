@@ -2779,6 +2779,9 @@ decided for the session and marks a step that read the grant differently. The
 entry is written after the answer is printed and never changes it, a record that
 can't be written included. A call refused for its arguments, or that failed
 before it found the instance, leaves none, and neither does `show`, `decide` or the Go library's `SessionAuthority`.
+The record can have gaps: an entry that couldn't be written in time is missing,
+so an answer that isn't listed doesn't mean `check` wasn't asked. The [step
+record](gate-policy.md#the-step-record)'s section says more.
 
 ### `niwa list --json`
 

@@ -18,6 +18,7 @@ import (
 
 	"github.com/tsukumogami/niwa/internal/agentplan"
 	"github.com/tsukumogami/niwa/internal/cli/sessionattach"
+	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/github"
 	"github.com/tsukumogami/niwa/internal/instancelock"
@@ -739,7 +740,7 @@ func TestWatchDeferReasonsCoverCoreStates(t *testing.T) {
 		}
 	}
 	for w := range watchCoreDeferReasons {
-		if !slices.Contains(retaskStateWords, w) && !slices.Contains(standing, w) {
+		if !slices.Contains(retaskStateWords, w) && !slices.Contains(standing, w) && w != clidoc.ReasonHeldByProgram {
 			t.Errorf("defer reason for %s, which is no core state word", w)
 		}
 	}

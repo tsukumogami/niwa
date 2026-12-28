@@ -18,7 +18,11 @@ import (
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
-const holdTestDispatch = "0e000000-0000-4000-8000-00000000000e"
+const (
+	holdTestDispatch = "0e000000-0000-4000-8000-00000000000e"
+	// holdTestProgram is the program each hold's record names.
+	holdTestProgram = "a.program"
+)
 
 // holderRecord writes text as the holder record of name, a session id in every
 // real one, and returns its path.
@@ -37,10 +41,16 @@ func holderRecord(t *testing.T, root, name, text string) string {
 // holdSession makes a program hold the session in instance.
 func holdSession(t *testing.T, root, instance, sessionID string) {
 	t.Helper()
+	holdDispatch(t, root, instance, sessionID, holdTestDispatch)
+}
+
+// holdDispatch is holdSession for a record that names the dispatch id.
+func holdDispatch(t *testing.T, root, instance, sessionID, dispatchID string) {
+	t.Helper()
 	at := time.Now().Add(-time.Minute)
 	data, err := json.Marshal(launchreg.HolderRecord{
-		Schema: launchreg.HolderSchema, Program: "a.program", CopyID: "copy-1", SessionID: sessionID,
-		DispatchID: holdTestDispatch, Instance: instance, PreparedAt: at, RegisteredAt: &at,
+		Schema: launchreg.HolderSchema, Program: holdTestProgram, CopyID: "copy-1", SessionID: sessionID,
+		DispatchID: dispatchID, Instance: instance, PreparedAt: at, RegisteredAt: &at,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -59,7 +69,9 @@ func dropHold(t *testing.T, root, sessionID string) {
 }
 
 // assertHoldRefusal checks that err is the refusal a hold gives: its reason
-// word, its answer, the session, and what ends the hold.
+// word, its answer, what ends the hold, and the program the holder record names.
+// A record that can't be read names no program, so the refusal for one has to
+// name the folder the record is in.
 func assertHoldRefusal(t *testing.T, err error, answer string) {
 	t.Helper()
 	if err == nil {
@@ -73,6 +85,13 @@ func assertHoldRefusal(t *testing.T, err error, answer string) {
 	}
 	if !strings.Contains(err.Error(), "niwa hold end") {
 		t.Errorf("the refusal doesn't say how the hold ends: %v", err)
+	}
+	if answer == clidoc.AnswerCouldNotCheck {
+		if !strings.Contains(err.Error(), holdersFolder) {
+			t.Errorf("the refusal doesn't name the folder of the record it can't read: %v", err)
+		}
+	} else if !strings.Contains(err.Error(), holdTestProgram) {
+		t.Errorf("the refusal doesn't name the program %q: %v", holdTestProgram, err)
 	}
 }
 

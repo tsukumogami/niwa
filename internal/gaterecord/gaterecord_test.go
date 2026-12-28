@@ -246,6 +246,58 @@ func TestParallelWriters(t *testing.T) {
 	}
 }
 
+// On macOS an open that creates the file can answer ENOENT while another
+// writer creates it.
+func TestAppendWhenTheOpenFindsNoFile(t *testing.T) {
+	// with appends one entry and runs before ahead of each open, whose
+	// answer is before's error when it has one.
+	with := func(dir string, before func(try int) error) (tries int, err error) {
+		err = appendWith(func(d int, name string, flags int) (*os.File, unix.Stat_t, error) {
+			tries++
+			if err := before(tries); err != nil {
+				return nil, unix.Stat_t{}, err
+			}
+			return openFile(d, name, flags)
+		}, dir, step(sessA, 1))
+		return tries, err
+	}
+	t.Run("once", func(t *testing.T) {
+		dir := recordDir(t)
+		tries, err := with(dir, func(try int) error {
+			if try == 1 {
+				return unix.ENOENT
+			}
+			return nil
+		})
+		if err != nil || tries != 2 {
+			t.Fatalf("Append: %v after %d tries, want no error after 2", err, tries)
+		}
+		if r := mustRead(t, dir, sessA); len(r.Entries) != 1 || r.Unread != 0 {
+			t.Errorf("%d entries, %d unread, want 1 and 0", len(r.Entries), r.Unread)
+		}
+	})
+	t.Run("folder gone", func(t *testing.T) {
+		dir := recordDir(t)
+		tries, err := with(dir, func(try int) error {
+			if try == 1 {
+				if err := os.Remove(dir); err != nil {
+					t.Fatal(err)
+				}
+			}
+			return nil
+		})
+		if !errors.Is(err, unix.ENOENT) || tries != maxReopen {
+			t.Errorf("Append: %v after %d tries, want ENOENT after %d", err, tries, maxReopen)
+		}
+	})
+	t.Run("another error", func(t *testing.T) {
+		tries, err := with(recordDir(t), func(int) error { return unix.EACCES })
+		if !errors.Is(err, unix.EACCES) || tries != 1 {
+			t.Errorf("Append: %v after %d tries, want EACCES after 1", err, tries)
+		}
+	})
+}
+
 // A write that fails or waits is dropped within the limit.
 func TestAppendWithinGivesUp(t *testing.T) {
 	const limit = 100 * time.Millisecond

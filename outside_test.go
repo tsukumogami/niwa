@@ -39,7 +39,14 @@ func TestMain(m *testing.M) {
 		}
 		shared = dir
 		defer os.RemoveAll(dir)
-		return m.Run()
+		code := m.Run()
+		for _, b := range []*sharedBuild{builtNiwa, builtStandIn} {
+			if err := b.changed(); err != nil {
+				fmt.Fprintln(os.Stderr, err)
+				code = max(code, 1)
+			}
+		}
+		return code
 	}())
 }
 

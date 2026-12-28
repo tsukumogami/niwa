@@ -2580,7 +2580,9 @@ armed host, which it stops and wakes as below. A
 session whose instance lock another command or program holds is refused, with no
 record written, and a later pass tries again. So is a stopped session that
 another program has open (`open-elsewhere`): the wait isn't spent, and a
-pass after the session is closed there wakes it. The turn reads:
+pass after the session is closed there wakes it. A session a program that
+hosts Claude Code holds (`held-by-program`) is refused the same way, and a
+pass after the hold is over wakes it. The turn reads:
 
 ```text
 niwa wake: wait w-3f9a1c2b7d4e has a met item.
