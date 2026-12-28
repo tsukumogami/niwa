@@ -40,12 +40,12 @@ var macOSUnitLines = []string{
 	`              grep -E '^(Test|Example|Fuzz)' "$RUNNER_TEMP/cli-list.txt" | LC_ALL=C sort > "$RUNNER_TEMP/cli-all.txt"`,
 	`              scripts/ci/cli-shard.sh "$CLI_INDEX" 4 "$RUNNER_TEMP/cli-all.txt" scripts/ci/cli-pinned-tests.txt > "$RUNNER_TEMP/cli-mine.txt"`,
 	`              go test -race -timeout 30m -json -run "^($(paste -s -d '|' "$RUNNER_TEMP/cli-mine.txt"))\$" ./internal/cli > "$RUNNER_TEMP/cli-test.json" || status=$?`,
-	`            scripts/ci/macos-removal.sh run "$CLI_INDEX" "$RUNNER_TEMP/removal" &`,
-	`            scripts/ci/macos-removal.sh report "$CLI_INDEX" "$RUNNER_TEMP/removal" || failed=1`,
 	`            go list ./... > "$RUNNER_TEMP/pkgs-all.txt"`,
 	`            grep -v -x -F "$cli_pkg" "$RUNNER_TEMP/pkgs-all.txt" > "$RUNNER_TEMP/pkgs-rest.txt"`,
 	`            scripts/ci/macos-packages.sh other "$RUNNER_TEMP/pkgs-rest.txt" scripts/ci/macos-beside-packages.txt > "$RUNNER_TEMP/pkgs-mine.txt"`,
 	`            xargs go test -race -timeout 20m -skip '^(TestFeatures|TestDispatchAuthorityRefusalExitsNonZeroDirect)$' < "$RUNNER_TEMP/pkgs-mine.txt"`,
+	`            scripts/ci/macos-removal.sh run "$CLI_INDEX" "$RUNNER_TEMP/removal" &`,
+	`            scripts/ci/macos-removal.sh report "$CLI_INDEX" "$RUNNER_TEMP/removal" || failed=1`,
 }
 
 func TestTheMacOSUnitJobsRunEveryPart(t *testing.T) {
@@ -170,8 +170,9 @@ func checkMacOSPartCount(workflow, suite string) error {
 // package's run kills the subshell that would write its status. In the folder "slow",
 // a run named there takes a second, so the other ends first; with "together",
 // each run waits for the other to start. removal-exit and removal-tests are the
-// status of internal/removal's half and the names that finish in it. beside, when a case has it, is the text
-// of macos-beside-packages.txt. $FAKE/runs gets a line for each run.
+// status of internal/removal's half and the names that finish in it. beside,
+// when a case has it, is the text of macos-beside-packages.txt. $FAKE/runs gets
+// a line for each run.
 const standInGo = `#!/bin/sh
 cli=example.com/niwa/internal/cli
 status() { cat "$FAKE/$1-exit" 2>/dev/null || echo 0; }

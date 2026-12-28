@@ -551,11 +551,6 @@ jobs:
   # fails when they differ. A fifth part also needs cli-shard.sh and
   # macos-packages.sh changed: they refuse an index above 3.
   #
-  # internal/removal alone came near its limit of 20 minutes, so its tests run in
-  # two halves, beside parts 3 and 4: scripts/ci/macos-removal.sh picks and runs
-  # them, and scripts/ci/removal-pinned-tests.txt places the slow ones.
-  # unit-suite.sh checks that split on Linux too, before any test runs.
-  #
   # In a shard with two go test runs, both finish and print whatever the other
   # did, one line for each says how it ended, and either one fails the step.
   #
@@ -566,6 +561,11 @@ jobs:
   # The report never changes the step's result. It prints once go test exits, as
   # plain go test prints a package's output once the package ends; a job
   # cancelled before then shows neither.
+  #
+  # internal/removal alone came near its limit of 20 minutes, so its tests run in
+  # two halves, beside parts 3 and 4: scripts/ci/macos-removal.sh picks and runs
+  # them, and scripts/ci/removal-pinned-tests.txt places the slow ones.
+  # unit-suite.sh checks that split on Linux too, before any test runs.
   macos-unit:
     name: Test (macOS unit, ${{ matrix.part }})
     if: github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event.pull_request.draft == false
