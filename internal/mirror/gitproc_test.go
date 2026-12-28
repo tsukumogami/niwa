@@ -33,7 +33,7 @@ func TestMakeDisposable_OnlyUnderTheMark(t *testing.T) {
 	}
 }
 
-// sentSignals counts the signals StopGitGroup sends a group, probes left out.
+// sentSignals counts the signals StopProcessGroup sends a group, probes left out.
 type sentSignals struct {
 	mu   sync.Mutex
 	sent map[syscall.Signal]int
@@ -100,11 +100,11 @@ func TestMakeDisposable_NormalStopIsQuickAndSendsNoKill(t *testing.T) {
 	began := time.Now()
 	cancel()
 	_ = cmd.Wait()
-	if took := time.Since(began); took >= gitKillDelay {
-		t.Errorf("the stop took %s, want less than the %s before a SIGKILL", took, gitKillDelay)
+	if took := time.Since(began); took >= groupKillDelay {
+		t.Errorf("the stop took %s, want less than the %s before a SIGKILL", took, groupKillDelay)
 	}
 
-	time.Sleep(gitKillDelay + 300*time.Millisecond)
+	time.Sleep(groupKillDelay + 300*time.Millisecond)
 	if n := sent.count(syscall.SIGTERM); n != 1 {
 		t.Errorf("the cancelled group got %d SIGTERMs, want 1", n)
 	}
@@ -126,8 +126,8 @@ func TestMakeDisposable_WaitOutlastsAHelperThatIgnoresTerm(t *testing.T) {
 	if err := syscall.Kill(-cmd.Process.Pid, 0); err == nil {
 		t.Errorf("Wait returned after %s and the helper keeps running", took)
 	}
-	if took < gitKillDelay || took >= gitKillDelay+gitKilledWait {
-		t.Errorf("the stop took %s, want the helper to have %s to end and to be gone within %s of the SIGKILL", took, gitKillDelay, gitKilledWait)
+	if took < groupKillDelay || took >= groupKillDelay+groupKilledWait {
+		t.Errorf("the stop took %s, want the helper to have %s to end and to be gone within %s of the SIGKILL", took, groupKillDelay, groupKilledWait)
 	}
 	if n := sent.count(syscall.SIGKILL); n != 1 {
 		t.Errorf("the group got %d SIGKILLs, want 1", n)
@@ -136,14 +136,14 @@ func TestMakeDisposable_WaitOutlastsAHelperThatIgnoresTerm(t *testing.T) {
 
 // A group that never goes, not even on SIGKILL, holds the stop no longer than
 // its two limits.
-func TestStopGitGroup_GivesUpOnAGroupThatNeverGoes(t *testing.T) {
+func TestStopProcessGroup_GivesUpOnAGroupThatNeverGoes(t *testing.T) {
 	const pgid = 4242
 	sent := replaceKill(t, func(int, syscall.Signal) error { return nil })
 	began := time.Now()
-	if err := StopGitGroup(pgid); err != nil {
-		t.Errorf("StopGitGroup: %v", err)
+	if err := StopProcessGroup(pgid); err != nil {
+		t.Errorf("StopProcessGroup: %v", err)
 	}
-	limit := gitKillDelay + gitKilledWait
+	limit := groupKillDelay + groupKilledWait
 	if took := time.Since(began); took < limit || took > limit+time.Second {
 		t.Errorf("the stop took %s, want about %s", took, limit)
 	}
@@ -154,7 +154,7 @@ func TestStopGitGroup_GivesUpOnAGroupThatNeverGoes(t *testing.T) {
 
 // Each answer that says git's group is gone ends the stop at once, with no
 // further signal to a group that may be another process's.
-func TestStopGitGroup_SignalsNoGroupThatIsGone(t *testing.T) {
+func TestStopProcessGroup_SignalsNoGroupThatIsGone(t *testing.T) {
 	const pgid = 4242
 	for _, c := range []struct {
 		name string
@@ -188,10 +188,10 @@ func TestStopGitGroup_SignalsNoGroupThatIsGone(t *testing.T) {
 				return nil
 			})
 			began := time.Now()
-			if err := StopGitGroup(pgid); err != nil {
-				t.Errorf("StopGitGroup: %v", err)
+			if err := StopProcessGroup(pgid); err != nil {
+				t.Errorf("StopProcessGroup: %v", err)
 			}
-			if took := time.Since(began); took >= gitKillDelay {
+			if took := time.Since(began); took >= groupKillDelay {
 				t.Errorf("the stop took %s, want it to end at once", took)
 			}
 			if n := sent.count(syscall.SIGKILL); n != 0 {
@@ -203,9 +203,9 @@ func TestStopGitGroup_SignalsNoGroupThatIsGone(t *testing.T) {
 
 // A group that is gone before the SIGTERM is reported as such, so Wait gives
 // the command's own result.
-func TestStopGitGroup_NoGroupLeft(t *testing.T) {
+func TestStopProcessGroup_NoGroupLeft(t *testing.T) {
 	replaceKill(t, func(int, syscall.Signal) error { return syscall.ESRCH })
-	if err := StopGitGroup(4242); !errors.Is(err, os.ErrProcessDone) {
-		t.Errorf("StopGitGroup = %v, want os.ErrProcessDone", err)
+	if err := StopProcessGroup(4242); !errors.Is(err, os.ErrProcessDone) {
+		t.Errorf("StopProcessGroup = %v, want os.ErrProcessDone", err)
 	}
 }
