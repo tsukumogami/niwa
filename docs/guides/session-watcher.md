@@ -1658,10 +1658,10 @@ it holds already stays, unless a turn since `in_flight` didn't end by itself: th
 lost act most likely delivered that wake, and a new one is owed for the turn cut
 off. A new one is owed too when the transcript can't be read, since such a turn
 may be in it. If its last turn can't be read either, that wake isn't sent: the
-same pass drops it, with a `turn-unknown` mark. When the session is running, or it holds no `pending_wake` yet and
-its transcript shows a turn since `in_flight` and ends on one the model ended
-itself, nothing is owed: the line is `cant-tell` with `outcome-lost`, and no
-attempt is counted.
+same pass drops it, with a `turn-unknown` mark. When the session is running, or
+it holds no `pending_wake` yet and its transcript shows a turn since `in_flight`
+and ends on one the model ended itself, nothing is owed: the line is `cant-tell`
+with `outcome-lost`, and no attempt is counted.
 
 The unstick state lives in `~/.niwa/observer/unstick/<session id>.json` and
 the host's act history in `host.json` beside it, both 0600 in a 0700

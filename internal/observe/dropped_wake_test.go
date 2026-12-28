@@ -848,13 +848,15 @@ func TestWhatIsKeptOfACutSession(t *testing.T) {
 	}
 }
 
-// A lost act that was finishing an owed wake may have cut another turn, and a
-// transcript that can't be read doesn't rule that out. What is kept then
-// doesn't end on that turn once it can be read, only on one after it.
-func TestALostFinishingActWithNoTranscriptToRead(t *testing.T) {
-	seeded := func(t *testing.T) *actHarness {
+// A lost act may have cut a turn, a second one when it was finishing an owed
+// wake, and a transcript that can't be read doesn't rule that out. What is kept
+// then doesn't end on that turn once it can be read, only on one after it.
+func TestALostActWithNoTranscriptToRead(t *testing.T) {
+	began := armAt.Add(-time.Minute)
+	finishing := UnstickState{InFlight: began, PendingWake: owed()}
+	seeded := func(t *testing.T, st UnstickState) *actHarness {
 		h, _ := newMarkHarness(t, delivered)
-		h.seed(t, UnstickState{InFlight: armAt.Add(-time.Minute), PendingWake: owed()})
+		h.seed(t, st)
 		at := func(d time.Duration, line string) string {
 			for _, old := range []time.Duration{48 * time.Hour, 49 * time.Hour} {
 				line = strings.Replace(line, armAt.Add(old).Format(time.RFC3339Nano), armAt.Add(d).Format(time.RFC3339Nano), 1)
@@ -905,26 +907,32 @@ func TestALostFinishingActWithNoTranscriptToRead(t *testing.T) {
 		}
 		stays(t, h, "", DropTurnUnknown)
 	}
-	t.Run("in the whole pass, gone", func(t *testing.T) {
-		h := seeded(t)
-		unreadable(t, h)
-		if ids := watchedIDs(t, h.home); len(ids) != 0 {
-			t.Fatalf("still watching %v after a turn ran", ids)
-		}
-	})
-	t.Run("in the whole pass, its process died", func(t *testing.T) {
-		h := seeded(t)
-		died(t, h)
-		unreadable(t, h)
-		if l := lastReading(t, h.home, sessA); l["class"] != string(ClassProcessDied) {
-			t.Fatalf("reading = %v, want %s", l, ClassProcessDied)
-		}
-		if n := len(h.f.requests()); n != 0 {
-			t.Fatalf("%d acts, want none", n)
-		}
-	})
+	for name, st := range map[string]UnstickState{
+		"a wake owed":  finishing,
+		"nothing else": {InFlight: began},
+		"a mark":       {InFlight: began, DroppedWake: &DroppedWake{StoppedAt: owed().StoppedAt, TurnID: "turn-1", DroppedAt: armAt, Why: DropTooOld}},
+	} {
+		t.Run("in the whole pass, gone, "+name, func(t *testing.T) {
+			h := seeded(t, st)
+			unreadable(t, h)
+			if ids := watchedIDs(t, h.home); len(ids) != 0 {
+				t.Fatalf("still watching %v after a turn ran", ids)
+			}
+		})
+		t.Run("in the whole pass, its process died, "+name, func(t *testing.T) {
+			h := seeded(t, st)
+			died(t, h)
+			unreadable(t, h)
+			if l := lastReading(t, h.home, sessA); l["class"] != string(ClassProcessDied) {
+				t.Fatalf("reading = %v, want %s", l, ClassProcessDied)
+			}
+			if n := len(h.f.requests()); n != 0 {
+				t.Fatalf("%d acts, want none", n)
+			}
+		})
+	}
 	t.Run("in the one look for a turn", func(t *testing.T) {
-		h := seeded(t)
+		h := seeded(t, finishing)
 		keep := readTurnAfter
 		readTurnAfter = func(string, string, time.Time) (sources.TurnAfter, error) {
 			return sources.TurnAfterUnknown, os.ErrPermission
