@@ -319,14 +319,20 @@ if command -v timeout >/dev/null 2>&1; then
   run_program bash "$helper" --tool t --version v --pauses "1 2 3" --attempt-limit 1 --short-on x -- tail -f /dev/null
   expect_eq "a hanging attempt is stopped and retried" "$status/$sleeps" "124/1 2 3"
   expect_eq "a hanging attempt's error" "$(printf '%s\n' "$out" | tail -n 1)" "::error title=download::downloading t v failed after 4 attempts"
+  run_program bash "$helper" --tool t --version v --attempt-limit 1 -- tail -f /dev/null
+  expect_eq "--attempt-limit alone keeps the usual attempts and pauses" "$status/$sleeps" "124/10 50"
   if [ $((SECONDS - start)) -lt 30 ]; then
-    pass "four hanging attempts end soon"
+    pass "seven hanging attempts end soon"
   else
-    fail "four hanging attempts took $((SECONDS - start)) seconds"
+    fail "seven hanging attempts took $((SECONDS - start)) seconds"
   fi
 else
   echo "SKIP: --attempt-limit needs GNU timeout, which isn't here"
 fi
+
+# --pauses wins over the variable the other cases shorten the pauses with.
+run_program env RETRY_DOWNLOAD_PAUSES="7 7" bash "$helper" --tool t --version v --pauses "1 2 3" -- false
+expect_eq "--pauses wins over RETRY_DOWNLOAD_PAUSES" "$status/$sleeps" "1/1 2 3"
 
 # The environment can't set what the flags set, and without them the executed
 # form keeps today's attempts and pauses.

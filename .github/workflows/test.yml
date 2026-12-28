@@ -181,7 +181,7 @@ jobs:
       #
       # This download alone is retried for longer than a minute, because the
       # long suites come after it: 6 attempts with 300 seconds of pauses, each
-      # attempt stopped after 60 seconds. A normal install takes about 6. A
+      # attempt stopped after 60 seconds. A normal install takes 6 seconds. A
       # wrong checksum, a version that isn't there or a failed verification
       # gets the usual 3 attempts. At most 12 minutes in all; the step's
       # own limit is only a last stop.

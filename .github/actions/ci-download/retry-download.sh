@@ -31,7 +31,8 @@
 # the job: the Infisical CLI in .github/workflows/test.yml, the one exception
 # to the minute that CI's requirements name.
 #   --pauses "<s> <s> ..."  this call's pauses, whole seconds, in place of 10
-#                           and 50. There is one attempt more than pauses.
+#                           and 50, and of RETRY_DOWNLOAD_PAUSES when that is
+#                           set. There is one attempt more than pauses.
 #   --attempt-limit <s>     stop an attempt that is still running after this
 #                           many seconds; it counts as failed. One that
 #                           ignores the signal is killed 10 seconds later. The
@@ -89,7 +90,8 @@ retry_download() {
     echo "usage: retry_download <tool> <version> <command> [args...]" >&2
     return 64
   fi
-  local tool version max_attempts=3 attempt=1 status=0 pause
+  local usual_attempts=3
+  local tool version max_attempts=$usual_attempts attempt=1 status=0 pause
   local -a pauses
   tool=$(_retry_download_escape "$1")
   version=$(_retry_download_escape "$2")
@@ -111,7 +113,7 @@ retry_download() {
     else
       status=$?
     fi
-    if [ "$attempt" -ge "$max_attempts" ] || { [ "$_retry_download_short" -eq 1 ] && [ "$attempt" -ge 3 ]; }; then
+    if [ "$attempt" -ge "$max_attempts" ] || { [ "$_retry_download_short" -eq 1 ] && [ "$attempt" -ge "$usual_attempts" ]; }; then
       echo "::error title=download::downloading ${tool} ${version} failed after ${attempt} attempts"
       return "$status"
     fi

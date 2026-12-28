@@ -513,8 +513,8 @@ Each repository gets one install path in two parts: a helper,
 `retry-download.sh`, for any download a shell command makes, and a composite
 action for the downloads that are actions. Both behave the same way. A command
 download (but Decision 2's one exception) gets three attempts with 5- and
-10-second pauses; an action download
-gets two attempts with a 10-second pause. Each failed attempt with a retry
+10-second pauses, or 10 and 50 seconds in niwa; an action download gets two
+attempts with a 10-second pause, or 50 seconds in niwa. Each failed attempt with a retry
 left warns with `attempt <n> of <N> failed`, the last failure raises
 `downloading <tool> <version> failed after <N> attempts` and fails the step,
 and a first attempt that works costs nothing extra. The composite action sets
@@ -567,12 +567,17 @@ safe when sourced.
 - Sourced: `retry_download <tool> <version> <command> [args...]`, the same
   behavior as a function, for scripts that need a shell function or several
   commands as one attempt (the caller passes a function name as the command).
-- Constants: `max_attempts=3`, pauses `5` then `10` seconds. Tests may
+- Constants: 3 attempts, pauses `5` then `10` seconds (`10` then `50` in
+  niwa). Tests may
   shorten the pauses through `RETRY_DOWNLOAD_PAUSES` (a space-separated list);
   workflows never set it.
 - In niwa only, the executed form takes `--pauses`, `--attempt-limit` and
   `--short-on`, which change that one call. They exist for Decision 2's
-  exception, and niwa's test fails when another step uses them.
+  exception, and niwa's test fails when another step uses them. An attempt
+  stopped by `--attempt-limit` ends with GNU timeout's status, 124 or 137.
+  With `--short-on` the command's error output goes to standard output, an
+  attempt's output appears when the attempt ends, and the call can end after
+  three attempts although its warnings count to more.
 - Reads `CI_INJECT_DOWNLOAD_FAILURE`; only the exact value `true` injects.
 - Escapes `%`, CR and LF in the tool and version before printing them in a
   workflow command, as GitHub's workflow-command encoding requires, so a
@@ -658,7 +663,7 @@ change. "Helper" means a call of `retry-download.sh` or `retry_download`;
 | File | Job | Step | Download | After |
 |------|-----|------|----------|-------|
 | `.github/workflows/test.yml` | test | Install tsuku | setup-tsuku 0.15.6 | ci-download action pair |
-| `.github/workflows/test.yml` | test | Install Infisical CLI | `tsuku install infisical@0.43.132` | helper, token already set |
+| `.github/workflows/test.yml` | test | Install Infisical CLI | `tsuku install infisical@0.43.132` | helper with Decision 2's exception, before the suites; a later step adds it to PATH |
 | `.github/workflows/test.yml` | test | Verify recipe installs via tsuku | `tsuku install tsukumogami/niwa:niwa --force` (latest) | helper, token added (niwa#556) |
 
 **koto** (proof: dispatch `validate.yml` with the input on; its
