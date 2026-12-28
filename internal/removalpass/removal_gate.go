@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/tsukumogami/niwa/internal/childoutput"
 	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/removal"
@@ -278,15 +279,17 @@ func (g *RemovalGate) exec(command string, timeout time.Duration, path string, s
 	env := g.secrets.commandEnv(func(declared []string) []string {
 		return removalGateEnv(declared, path, g.step, sessionIDs, ended, ConfiguredCommandPATH(g.workspaceRoot))
 	}, g.cfg.Env, slices.Concat(g.cfg.Secrets, g.cfg.OptionalSecrets))
+	scrubbed := childoutput.NewWriter(childoutput.HideEnv(hideSecrets(context.Background(), g.secrets.secrets), env), output)
 	run := runConfiguredCommand(configuredCommand{
 		Caller:  callerOf(g.ctx),
 		Dir:     g.workspaceRoot,
 		Command: command,
 		Env:     env,
 		Timeout: timeout,
-		Stdout:  output,
-		Stderr:  output,
+		Stdout:  scrubbed,
+		Stderr:  scrubbed,
 	})
+	scrubbed.Close()
 	err := run.Err
 	var exitErr *exec.ExitError
 	switch {

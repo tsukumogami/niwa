@@ -5,6 +5,7 @@ import (
 	"errors"
 	"strings"
 
+	"github.com/tsukumogami/niwa/internal/childoutput"
 	"github.com/tsukumogami/niwa/internal/secret"
 	"github.com/tsukumogami/niwa/internal/vault"
 )
@@ -94,8 +95,8 @@ func CreateSecretsFolder(ctx context.Context, c commander, projectID, env, path 
 		)
 	}
 	if exitCode != 0 {
-		scrubbed := vault.ScrubStderr(ctx, stderrBytes)
-		if looksLikePlanGate(scrubbed) {
+		scrubbed := childoutput.Scrub(ctx, string(stderrBytes))
+		if looksLikePlanGate(vault.ScrubStderr(ctx, stderrBytes)) {
 			return secret.Errorf(
 				"infisical: secrets folders create exited %d: %s: %w",
 				exitCode, strings.TrimSpace(scrubbed), ErrPlanGated,

@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/tsukumogami/niwa/internal/config"
+	"github.com/tsukumogami/niwa/internal/secret"
 	"github.com/tsukumogami/niwa/internal/shownurl"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
@@ -382,6 +383,14 @@ func secretsRedactor(h *workspace.HookSecrets) func(string) string {
 		return nil
 	}
 	return h.Redact
+}
+
+// hideSecrets gives ctx a redactor that knows h's values too, so that the output
+// of a command that was given one is searched for all of them at once.
+func hideSecrets(ctx context.Context, h *workspace.HookSecrets) context.Context {
+	red := secret.RedactorFrom(ctx).Clone()
+	h.Register(red)
+	return secret.WithRedactor(ctx, red)
 }
 
 // withSecrets is env with each resolved secret appended, skipping a name env

@@ -156,8 +156,8 @@ const ReasonPersonOnly = "person-only"
 const ReasonTargetUnusable = "target-unusable"
 
 // Reasons that several commands and the library give. ReasonHeldByProgram is
-// every command's word for an instance it leaves alone because a program that
-// hosts Claude Code holds a session in it.
+// every command's word for an instance or a session it leaves alone because a
+// program that hosts Claude Code holds it.
 const (
 	ReasonHeldByProgram  = "held-by-program"
 	ReasonHoldUnreadable = "hold-unreadable"
@@ -272,7 +272,7 @@ var reasons = []Reason{
 	{"session-running", "The session is still running; stop it first with niwa stop."},
 	{"instance-shared", "Another session that exists, or might, uses the same instance."},
 	{"instance-in-use", "A live process is still using the instance."},
-	{ReasonHeldByProgram, "A program that hosts Claude Code holds a session in the instance, or began to register one a moment ago, or a holder record that may name the instance can't be read. No flag waives it. The program ends its hold when it is done, and if the program is gone, a person ends it with niwa hold end."},
+	{ReasonHeldByProgram, "A program that hosts Claude Code holds a session in the instance or the session the command names, or began to register one a moment ago, or a holder record that may name the instance can't be read. Retask and resume give it before they stop or start anything. No flag waives it. The program ends its hold when it is done, and if the program is gone, a person ends it with niwa hold end."},
 	{"removal-gate", "The workspace's before-removal gate refused, or its setting couldn't be read."},
 	{"unpushed-work", "The instance holds unpushed work or work the removal rule keeps it for; the refusal's losses lists it; for cleanup, its detail also names niwa cleanup --discard-unpushed <target> as what a session above the worker in its dispatch lineage, or a person from a terminal outside any agent session, runs to let the work go."},
 	{ReasonCheckFailed, "No item is held, but a check couldn't run, so the instance was kept; the refusal's removal_answer is could-not-check and its checks lists each check that couldn't run. Run the command again."},

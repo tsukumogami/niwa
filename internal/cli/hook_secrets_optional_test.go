@@ -132,7 +132,7 @@ func TestCleanupKeepsWhenAnOptionalSecretCouldNotBeHad(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			f := newCleanupFixture(t)
 			f.seed(t, tgtAlpha)
-			useFailingVault(t, c.vault, 300*time.Millisecond)
+			useFailingVaultOnFakeClock(t, c.vault, 300*time.Millisecond)
 			if c.stored != nil {
 				storeValues(t, time.Hour, c.stored)
 			}
@@ -192,7 +192,7 @@ func TestOptionalSecretReasonNamesTheConfigFile(t *testing.T) {
 func TestRemovalGateBesideAnUnreachableVault(t *testing.T) {
 	for _, referred := range []bool{false, true} {
 		t.Run(fmt.Sprintf("one referred %v", referred), func(t *testing.T) {
-			useFailingVault(t, failingVault{answers: time.Minute, err: loggedOut()}, 300*time.Millisecond)
+			useFailingVaultOnFakeClock(t, failingVault{answers: time.Minute, err: loggedOut()}, 300*time.Millisecond)
 			root := optionalWorkspace(t, "")
 			decls := failingVaultDecls
 			if referred {

@@ -85,6 +85,74 @@ func TestProgramHold(t *testing.T) {
 	}
 }
 
+// An instance whose folder is gone is asked about by its dispatch id and by its
+// path, and the records that can't be read by the sessions' own records.
+func TestGoneInstanceHold(t *testing.T) {
+	loop := func(t *testing.T) string {
+		at := filepath.Join(t.TempDir(), "loop")
+		must(t, os.Symlink(at, at))
+		return at
+	}
+	for name, tc := range map[string]struct {
+		write func(t *testing.T, f *heldFixture)
+		want  string
+	}{
+		"no record":        {write: func(*testing.T, *heldFixture) {}},
+		"its id and path":  {func(t *testing.T, f *heldFixture) { f.write(t, f.hold()) }, clidoc.AnswerHeld},
+		"an ended hold":    {write: func(t *testing.T, f *heldFixture) { f.write(t, ended(f.hold())) }},
+		"a registration":   {func(t *testing.T, f *heldFixture) { f.write(t, unfinished(f.hold(), time.Minute)) }, clidoc.AnswerHeld},
+		"its wait is over": {write: func(t *testing.T, f *heldFixture) { f.write(t, unfinished(f.hold(), DispatchBackstopTTL+time.Minute)) }},
+		"its id, elsewhere": {func(t *testing.T, f *heldFixture) {
+			h := f.hold()
+			h.Instance = filepath.Join(f.root, "elsewhere")
+			f.write(t, h)
+		}, clidoc.AnswerHeld},
+		"its path, another id": {func(t *testing.T, f *heldFixture) {
+			h := f.hold()
+			h.DispatchID, h.Instance = otherDispatch, filepath.Join(f.root, strings.ToUpper(filepath.Base(f.instance)))
+			f.write(t, h)
+		}, clidoc.AnswerHeld},
+		"its name in another folder": {write: func(t *testing.T, f *heldFixture) {
+			h := f.hold()
+			h.DispatchID, h.Instance = otherDispatch, filepath.Join(t.TempDir(), filepath.Base(f.instance))
+			f.write(t, h)
+		}},
+		"its name in a folder that can't be looked at": {func(t *testing.T, f *heldFixture) {
+			h := f.hold()
+			h.DispatchID, h.Instance = otherDispatch, filepath.Join(loop(t), filepath.Base(f.instance))
+			f.write(t, h)
+		}, clidoc.AnswerCouldNotCheck},
+		"unread":               {func(t *testing.T, f *heldFixture) { f.writeText(t, heldSession, "{") }, clidoc.AnswerCouldNotCheck},
+		"unread, no session's": {func(t *testing.T, f *heldFixture) { f.writeText(t, "notes", "x") }, clidoc.AnswerCouldNotCheck},
+		"unread, mapped to it": {func(t *testing.T, f *heldFixture) {
+			f.mapSession(t, f.instance, heldSession, heldDispatch)
+			f.writeText(t, heldSession, "{")
+		}, clidoc.AnswerCouldNotCheck},
+		"unread, mapped elsewhere": {write: func(t *testing.T, f *heldFixture) {
+			f.mapSession(t, f.addInstance(t, "ws+b-bbbbbbbb", otherDispatch), heldSession, otherDispatch)
+			f.writeText(t, heldSession, "{")
+		}},
+		"unread, and the instance is another session's": {write: func(t *testing.T, f *heldFixture) {
+			f.mapSession(t, f.instance, otherSession, heldDispatch)
+			f.writeText(t, heldSession, "{")
+		}},
+		"a folder that can't be used": {spoil, clidoc.AnswerCouldNotCheck},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newHeldFixture(t)
+			tc.write(t, f)
+			if why := GoneInstanceHold(f.root, f.instance, heldDispatch, time.Now()); why.Reason != "" {
+				t.Errorf("the folder is there, and the answer is %+v", why)
+			}
+			must(t, os.RemoveAll(f.instance))
+			why := GoneInstanceHold(f.root, f.instance, heldDispatch, time.Now())
+			if why.Answer != tc.want || (why.Reason == "") != (tc.want == "") {
+				t.Errorf("%+v, want answer %q", why, tc.want)
+			}
+		})
+	}
+}
+
 // Holder records that couldn't be listed once keep the instance and the
 // workspace, and the answer names their folder, though every later read works
 // and finds no hold.

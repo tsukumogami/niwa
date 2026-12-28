@@ -16,6 +16,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/tsukumogami/niwa/internal/childoutput"
 	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/enginebase"
@@ -442,13 +443,13 @@ func (g *AnswerGate) runRequest(v *observe.AnswerVerdict, m observe.Marker, ques
 	if !ok {
 		return answerDoc{}, false
 	}
-	a, why := readAnswer(run.stdout, question, m.SessionID, callID, run.redact, run.secrets)
+	a, why := readAnswer(run.stdout, question, m.SessionID, callID, run.shown, run.secrets)
 	if why != "" {
 		run.fail(observe.WhyAnswerUnreadable, why)
 		return answerDoc{}, false
 	}
+	a.Reason = run.shown(a.Reason)
 	if redact := run.redact; redact != nil {
-		a.Reason = redact(a.Reason)
 		for i := range a.Identities {
 			a.Identities[i] = redact(a.Identities[i])
 		}
@@ -470,6 +471,7 @@ func (g *AnswerGate) runRequest(v *observe.AnswerVerdict, m observe.Marker, ques
 type answerRun struct {
 	stdout  *CapBuffer
 	redact  func(string) string
+	shown   func(string) string // redact, and childoutput.Scrub
 	secrets *workspace.HookSecrets
 	fail    func(why observe.DecisionReason, detail string)
 }
@@ -520,17 +522,21 @@ func (g *AnswerGate) exec(v *observe.AnswerVerdict, m observe.Marker, question s
 
 	stdout := &CapBuffer{Max: maxAnswerOutput}
 	stderr := &TailBuffer{Max: maxAnswerStderr}
+	env := withSecrets(answerEnv(c, question, m), secrets, c.Secrets)
+	handed := childoutput.HideEnv(hideSecrets(context.Background(), secrets), env)
+	errOut := childoutput.NewWriter(handed, stderr)
 	start := AnswerNow()
 	r := runConfiguredCommand(configuredCommand{
 		Caller:  callerOf(g.ctx),
 		Dir:     m.WorkspaceRoot,
 		Command: strings.TrimSpace(c.Command),
-		Env:     withSecrets(answerEnv(c, question, m), secrets, c.Secrets),
+		Env:     env,
 		Timeout: timeout,
 		Stdin:   bytes.NewReader(body),
 		Stdout:  stdout,
-		Stderr:  stderr,
+		Stderr:  errOut,
 	})
+	errOut.Close()
 	g.Spend(AnswerNow().Sub(start))
 
 	var exitErr *exec.ExitError
@@ -546,7 +552,8 @@ func (g *AnswerGate) exec(v *observe.AnswerVerdict, m observe.Marker, question s
 	default:
 		return fail(observe.WhyAnswerFailed, "could not start: "+ScrubGateText(redactWith(redact, r.Err.Error()), maxAnswerReason))
 	}
-	return answerRun{stdout: stdout, redact: redact, secrets: secrets, fail: failed}, true
+	shown := func(s string) string { return childoutput.Scrub(handed, s) }
+	return answerRun{stdout: stdout, redact: redact, shown: shown, secrets: secrets, fail: failed}, true
 }
 
 // readAnswer reads one answer from out, checked against the request: one JSON

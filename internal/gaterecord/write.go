@@ -26,11 +26,12 @@ const (
 	// lockWait is how long a writer tries for the file's lock before it
 	// gives its entry up, and lockRetry the pause between two tries. It is
 	// shorter than the limit the hook and the check give AppendWithin, so a
-	// held lock ends inside that limit.
+	// held lock ends inside that limit. lockRetry is also the pause after an
+	// open that found no file.
 	lockWait  = 60 * time.Millisecond
 	lockRetry = time.Millisecond
-	// maxReopen bounds how often a file is opened again because it was
-	// rotated or removed after it was opened.
+	// maxReopen bounds the tries at a file: it is opened again when it was
+	// rotated or removed after the open, or when a writer's open found none.
 	maxReopen = 8
 )
 
@@ -83,7 +84,12 @@ func DropOnFault[T any](out *T) {
 // Writers and the removal of expired files hold the same lock, on the file
 // itself, and look under it whether the name still means the file they
 // opened, so an entry never lands in a file that is gone.
-func Append(dir string, e Entry) error {
+func Append(dir string, e Entry) error { return appendWith(openFile, dir, e) }
+
+// opener is openFile, or a test's stand-in for it.
+type opener func(d int, name string, flags int) (*os.File, unix.Stat_t, error)
+
+func appendWith(open opener, dir string, e Entry) error {
 	name, ok := fileName(e.Session)
 	if !ok {
 		return errSession
@@ -104,11 +110,20 @@ func Append(dir string, e Entry) error {
 	}
 	defer unix.Close(d)
 	deadline := time.Now().Add(lockWait)
+	var last error
 	for range maxReopen {
-		f, st, err := openFile(d, name, unix.O_WRONLY|unix.O_APPEND|unix.O_CREAT)
+		f, st, err := open(d, name, unix.O_WRONLY|unix.O_APPEND|unix.O_CREAT)
+		if errors.Is(err, unix.ENOENT) {
+			// macOS can answer this while another writer creates the file.
+			// A folder that is gone answers it at every try.
+			last = err
+			time.Sleep(lockRetry)
+			continue
+		}
 		if err != nil {
 			return err
 		}
+		last = errMoving
 		done, err := appendLocked(d, f, name, st, line, deadline)
 		if cerr := f.Close(); done && err == nil {
 			err = cerr
@@ -117,7 +132,7 @@ func Append(dir string, e Entry) error {
 			return err
 		}
 	}
-	return errMoving
+	return last
 }
 
 // appendLocked writes line to f under f's lock. done is false when f isn't

@@ -52,8 +52,10 @@ force-pushed off the commit the review was staged against.
 A stale review is not opened. Its session is still live, so it is kept, as
 the prune keeps it, and the reason is printed with how to dismiss the
 session. A review whose session is gone is discarded the way the prune
-discards it. Either way open exits non-zero and attaches nothing. A review
-whose continuation halted is refused too, as the prune keeps it.
+discards it. When niwa finds that a program that hosts Claude Code holds it,
+open keeps it and says what holds it. In each case open exits non-zero and
+attaches nothing. A review whose
+continuation halted is refused too, as the prune keeps it.
 
 open also checks that the session still runs under what niwa gave it, and
 attaches nothing when its settings or saved options aren't the ones this niwa
@@ -379,7 +381,11 @@ func acceptRecordedGuardPath(rec watch.StagedRecord, merged map[string]any) erro
 // what a keep means: the prune keeps a record and moves on, open keeps it and
 // refuses to attach. A review with an older list whose session is gone is left
 // to the prune, since removing it can change the handled list and open doesn't
-// hold the workspace's pass lock.
+// hold the workspace's pass lock. Whether a program holds the review or the
+// document is asked only when its session is gone, and one niwa finds a hold on
+// is kept whole, as the prune keeps it. Not asking about one whose session is live is
+// a known gap (niwa#1713): the attach can start a second process for a session
+// a program holds.
 //
 // The lock is held through the check and released before the attach, which
 // lasts as long as the developer stays attached and must not block a watcher
@@ -412,6 +418,15 @@ func openStagedReview(ctx context.Context, out io.Writer, root, handle string, c
 	defer release()
 
 	if !stagedInstanceLiveFunc(defaultJobsDir(), rec.InstancePath) {
+		// The hold is asked before the first thing that changes anything, and
+		// before the next pass is said to remove the review, which it won't.
+		if why := programHoldFunc(root, rec.InstancePath, rec.SessionID); why.Reason != "" {
+			session, kept := "the review session for "+pr, "review"
+			if rec.IsDocument() {
+				session, kept = fmt.Sprintf("the session for %s/%s:%s", rec.Owner, rec.Repo, rec.Path), "document"
+			}
+			return fmt.Errorf("watch open: Claude Code no longer lists %s; nothing to open. The %s (handle %s) was kept: %s", session, kept, handle, programHoldText(why))
+		}
 		gate := removalpass.NewRemovalGate(root, removeStepWatchDiscard, out)
 		if rec.IsDocument() {
 			endStagedDocument(ctx, out, root, handle, rec, removalpass.NewOnReapStep(root, out), gate)

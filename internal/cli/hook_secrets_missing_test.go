@@ -69,7 +69,7 @@ func TestCleanupDoesNotStartTheGateWithoutItsSecrets(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			f := newCleanupFixture(t)
 			f.seed(t, tgtAlpha)
-			useFailingVault(t, c.vault, 300*time.Millisecond)
+			useFailingVaultOnFakeClock(t, c.vault, 300*time.Millisecond)
 			if c.stored != nil {
 				storeValues(t, time.Hour, c.stored)
 			}
@@ -159,7 +159,7 @@ func TestReapAndVerdictOnlyGiveTheSameMissingSecretReason(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			f := newPassFixture(t)
 			t.Setenv("HOME", filepath.Dir(f.jobsDir))
-			useFailingVault(t, c.vault, 300*time.Millisecond)
+			useFailingVaultOnFakeClock(t, c.vault, 300*time.Millisecond)
 			if c.stored != nil {
 				storeValues(t, time.Hour, c.stored)
 			}
@@ -398,7 +398,7 @@ func TestRemovalGateRepeatsTheMissingSecretReason(t *testing.T) {
 // a command that prints one has it redacted, stored or not.
 func TestOnReapRunsWithStoredSecretsWhenTheProviderIsSlow(t *testing.T) {
 	root := setupHookWorkspace(t, true)
-	useFailingVault(t, failingVault{answers: 5 * time.Second, err: loggedOut()}, 300*time.Millisecond)
+	useFailingVaultOnFakeClock(t, failingVault{answers: 5 * time.Second, err: loggedOut()}, 300*time.Millisecond)
 	storeValues(t, 3*time.Hour, bothStored)
 	log := filepath.Join(t.TempDir(), "lengths.log")
 	appendConfigText(t, root, failingVaultDecls)
@@ -427,7 +427,7 @@ func TestOnReapStillRunsWithoutAMissingSecret(t *testing.T) {
 	for _, c := range missingSecretCases {
 		t.Run(c.name, func(t *testing.T) {
 			root := setupHookWorkspace(t, true)
-			useFailingVault(t, c.vault, 300*time.Millisecond)
+			useFailingVaultOnFakeClock(t, c.vault, 300*time.Millisecond)
 			if c.stored != nil {
 				storeValues(t, time.Hour, c.stored)
 			}

@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/tsukumogami/niwa/internal/childoutput"
 	"github.com/tsukumogami/niwa/internal/mirror"
 )
 
@@ -153,7 +154,7 @@ func dropRef(ctx context.Context, repoDir string, r unreadableRef, gone goneFrom
 		return "a store of the host mirror still holds the commit"
 	}
 	if out, err := boundedGit(ctx, "-C", repoDir, "update-ref", "--no-deref", "-d", r.Ref, r.Commit); err != nil {
-		return "deleting it failed: " + mirror.CleanText(strings.TrimSpace(out+" "+err.Error()))
+		return "deleting it failed: " + mirror.CleanText(strings.TrimSpace(childoutput.Scrub(ctx, out)+" "+err.Error()))
 	}
 	return ""
 }
@@ -197,7 +198,7 @@ func askRemote(ctx context.Context, repoDir, commit string) (answer remoteAnswer
 		if !remoteReachable(ctx, repoDir) {
 			return remoteUnreachable, ""
 		}
-		words = gitComplaint(out)
+		words = gitComplaint(childoutput.Scrub(ctx, out))
 	}
 	return remoteUnclear, words
 }

@@ -1022,6 +1022,17 @@ func liveStagedSessions(ctx context.Context, root string, sandbox bool) (live ma
 		if !recordContinuable(jobsDir, rec, now, sandbox, rows) {
 			continue
 		}
+		// A review a program holds is live and never continued. One that could be
+		// continued but for the hold keeps every other review of its pull request
+		// from it too, as two that could be continued do without a hold. A held
+		// one the check above turned down doesn't, since a review that couldn't
+		// be continued, held or not, is no choice between two. The prune has said
+		// it is held, and the retask core asks again under the instance's lock.
+		if programHoldFunc(root, rec.InstancePath, rec.SessionID).Reason != "" {
+			delete(continuable, id)
+			ambiguous[id] = true
+			continue
+		}
 		// A continuable record's saved options passed CheckReviewSavedOptions
 		// just now, so a record staged before launch options digests were kept
 		// gets its digest here, and a follow-up through niwa retask no longer
@@ -1209,9 +1220,10 @@ func launchOptionsDigestFor(jobsDir, sessionID, instancePath string, sandbox boo
 // and found them passing watch.CheckReviewSavedOptions, so a follow-up stops
 // refusing the review with invalid-record from that pass on. The write takes
 // the instance lock, re-reads the record under it and writes only a record
-// that still has no digest and names the same session; a lock another
-// command holds, or any read or write that fails, leaves the record as it
-// was for a later pass. It returns the record as it then stands.
+// that still has no digest, names the same session and isn't held by a
+// program; a lock another command holds, or any read or write that fails,
+// leaves the record as it was for a later pass. It returns the record as it
+// then stands.
 func backfillLaunchOptionsDigest(root, jobsDir string, rec watch.StagedRecord, sandbox bool) watch.StagedRecord {
 	if rec.LaunchOptionsDigest != "" || !workspace.ValidSessionID(rec.SessionID) || rec.InstancePath == "" || !filepath.IsAbs(rec.InstancePath) {
 		return rec
@@ -1225,6 +1237,9 @@ func backfillLaunchOptionsDigest(root, jobsDir string, rec watch.StagedRecord, s
 	}
 	cur, err := watch.LoadStagedRecord(root, rec.Handle)
 	if err != nil || cur.LaunchOptionsDigest != "" || cur.SessionID != rec.SessionID || cur.InstancePath != rec.InstancePath {
+		return rec
+	}
+	if programHoldFunc(root, cur.InstancePath, cur.SessionID).Reason != "" {
 		return rec
 	}
 	d := launchOptionsDigestFor(jobsDir, cur.SessionID, cur.InstancePath, sandbox, cur.ReadPlaces)
@@ -1414,7 +1429,8 @@ func pruneStagedRecords(ctx context.Context, out io.Writer, root string, client 
 // found written to it (recordPruneState), under the instance lock when it
 // names an instance, so niwa watch staged can show the state without a
 // network call. A discarded record, and one kept because another command
-// holds its lock, is left as it is. A document record goes to
+// holds its lock, is left as it is. One a program holds gets at most its pull
+// request's newest commit (noteHeldHead). A document record goes to
 // pruneStagedDocument, which judges it by its draft's state.
 func pruneStagedRecord(ctx context.Context, out io.Writer, root, h string, rec watch.StagedRecord, client prFreshnessClient, requested map[string]bool, polled map[string]github.PRRef, jobsDir string, onReap *removalpass.OnReapStep, gate *removalpass.RemovalGate, facts *reviewFactsPass) {
 	// A document record written before its launch returned is a staging cut
@@ -1436,6 +1452,7 @@ func pruneStagedRecord(ctx context.Context, out io.Writer, root, h string, rec w
 		defer release()
 	}
 	if keptByProgram(out, root, h, rec) {
+		noteHeldHead(ctx, out, root, h, rec, client, requested, jobsDir)
 		return
 	}
 
@@ -1481,6 +1498,30 @@ func pruneStagedRecord(ctx context.Context, out io.Writer, root, h string, rec w
 	// the state and the review facts are brought up to date.
 	recordPruneState(out, root, h, rec, watch.StateFresh, polled, facts, head)
 	sayOlderList(out, root, h, facts)
+}
+
+// noteHeldHead writes the newest commit of rec's pull request to the record of a
+// review a program holds, and nothing else of it. A discard once the hold is over
+// marks that commit handled, so one that stayed behind would have the next pass
+// stage the pull request again. It writes nothing where the prune of a live
+// review no program holds leaves the commit as it is: the continuation is halted,
+// the pull request isn't requested, or the poll or the read of the head failed.
+// It writes nothing for a review whose session is gone either: with no hold the
+// prune goes to discard that one, and never calls recordPruneState for it. The
+// caller has the instance's lock.
+func noteHeldHead(ctx context.Context, out io.Writer, root, h string, rec watch.StagedRecord, client prFreshnessClient, requested map[string]bool, jobsDir string) {
+	if !requested[watch.HandledIdentity(rec.Owner, rec.Repo, rec.Number)] || rec.ContinuationHalted != "" ||
+		!stagedInstanceLiveFunc(jobsDir, rec.InstancePath) {
+		return
+	}
+	head, err := client.GetPullHead(ctx, rec.Owner, rec.Repo, rec.Number)
+	if err != nil || head.SHA == "" || head.SHA == watch.RecordHeadCommit(rec) {
+		return
+	}
+	rec.HeadCommit = head.SHA
+	if err := saveStagedRecordFunc(root, rec); err != nil {
+		fmt.Fprintf(out, "niwa watch: warning: could not update staged record %s: %v\n", h, err)
+	}
 }
 
 // recordPruneState writes what the prune found onto a kept record: the state,
@@ -1656,8 +1697,9 @@ func pruneDecidedDocument(out io.Writer, root, h string, rec watch.StagedRecord,
 }
 
 // keptByProgram reports whether a program that hosts Claude Code holds rec's
-// session or instance, after a line that says so. The pass leaves such a record
-// alone. The caller has the instance's lock.
+// session or instance, after a line that says so. The pass keeps such a record
+// and its instance, and writes at most a review's newest commit (noteHeldHead).
+// The caller has the instance's lock.
 func keptByProgram(out io.Writer, root, h string, rec watch.StagedRecord) bool {
 	why := programHoldFunc(root, rec.InstancePath, rec.SessionID)
 	if why.Reason == "" {

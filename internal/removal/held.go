@@ -927,7 +927,7 @@ func (st *store) exitOf(ctx context.Context, args ...string) (int, error) {
 	case errors.As(err, &exit) && exit.ExitCode() == 1:
 		return 1, nil
 	}
-	msg := lastLine(stderr.String())
+	msg := lastLine(scrubbed(cmd, &stderr))
 	if msg == "" {
 		msg = err.Error()
 	}
@@ -1009,11 +1009,13 @@ func (st *store) packFrom(ctx context.Context, r repoDirs, o callOpts, revs []st
 	case startErr != nil:
 		return startErr
 	case pErr != nil:
-		msg := fmt.Sprintf("packing %s: %s", what, firstNonEmpty(lastLine(packErr.String()), pErr.Error()))
-		return &callError{msg: msg, exit: pErr, stderr: packErr.String()}
+		said := scrubbed(pack, &packErr)
+		msg := fmt.Sprintf("packing %s: %s", what, firstNonEmpty(lastLine(said), pErr.Error()))
+		return &callError{msg: msg, exit: pErr, stderr: said}
 	case iErr != nil:
-		msg := fmt.Sprintf("indexing %s: %s", what, firstNonEmpty(lastLine(indexErr.String()), iErr.Error()))
-		return &callError{msg: msg, exit: iErr, stderr: indexErr.String()}
+		said := scrubbed(index, &indexErr)
+		msg := fmt.Sprintf("indexing %s: %s", what, firstNonEmpty(lastLine(said), iErr.Error()))
+		return &callError{msg: msg, exit: iErr, stderr: said}
 	}
 	return nil
 }
