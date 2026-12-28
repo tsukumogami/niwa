@@ -11,15 +11,14 @@ import (
 // WorkflowName reads the top-level name of a GitHub Actions workflow file:
 // "" when the file gives none, since GitHub then goes by the file's path. ok
 // is false when the file doesn't give it plainly. It isn't a YAML parser: it
-// takes the layout every workflow file normally has, a mapping whose keys
-// start their lines, and anything that could hide or change the name is
-// refused rather than guessed at.
+// takes the layout workflow files normally have, a mapping whose keys start
+// their lines, and a name it can't read plainly is refused rather than guessed
+// at.
 //
 // So every line that starts at the left margin must be blank, a comment, a
 // plain or simply quoted key, or a list item below one, with one ---
-// allowed before them all. In that layout a key of the file itself can't be
-// anywhere but at the start of such a line. The name must be there once, as
-// one line of plain or simply quoted text that YAML reads as a string.
+// allowed before them all. The name must be there once, as one line of plain
+// or simply quoted text that YAML reads as a string.
 func WorkflowName(text string) (name string, ok bool) {
 	text = strings.ReplaceAll(text, "\r\n", "\n")
 	// The other line breaks YAML versions know, and a byte order mark.

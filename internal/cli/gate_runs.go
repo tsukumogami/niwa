@@ -59,8 +59,8 @@ func ghRunLookup(called time.Time) gate.RunLookup {
 // other's answer run side by side, so a job takes two round trips and a run
 // or a dispatch one. A re-run takes one more when the repository's list
 // doesn't give its workflow. A read that fails ends the lookup with its
-// reason, except the list's; the others are ended and waited for, so nothing
-// outlives the call.
+// reason, except the list's; the others are ended and waited for, so no gh
+// started here outlives the call.
 func readRunTarget(t shellops.RunTarget, calls *int, deadline time.Time) gate.RunInfo {
 	ctx, cancel := context.WithDeadline(context.Background(), deadline)
 	r := &ghReader{ctx: ctx, target: t, calls: calls, deadline: deadline}
@@ -85,7 +85,7 @@ type ghWorkflow struct {
 // one the run's workflow_id names, and its own path and name are what
 // decide; neither the job's workflow_name nor the run's path clears it alone. A
 // run's name is its run-name, which the workflow can set to anything, so it
-// isn't read. The run's path has to be the workflow's.
+// isn't read. The run's path, without its ref, has to be the workflow's.
 //
 // The name the job reports counts too. When two names of one run differ, the
 // stricter one decides, so this can only make a re-run a release.

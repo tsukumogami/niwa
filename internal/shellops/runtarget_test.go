@@ -1,6 +1,7 @@
 package shellops
 
 import (
+	"strings"
 	"testing"
 )
 
@@ -224,6 +225,14 @@ func TestDispatchTargetRef(t *testing.T) {
 		{wf + " --ref main..dev", nil},
 		{wf + " --ref /dev", nil},
 		{wf + " --ref dev/", nil},
+		{wf + " --ref dev.", nil},
+		{wf + " --ref=-dev", nil},
+		{wf + " --ref .dev", nil},
+		{wf + " --ref '=dev'", nil},
+		{wf + " --ref @dev", nil},
+		{wf + " --ref a//b", nil},
+		{wf + " --ref " + strings.Repeat("a", 250), run(strings.Repeat("a", 250))},
+		{wf + " --ref " + strings.Repeat("a", 251), nil},
 		{wf + " --unknown", nil},
 		{wf + " --json", run("")},
 		{wf + " --json=true", nil},
