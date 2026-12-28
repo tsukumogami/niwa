@@ -104,6 +104,42 @@ func TestCreateWith_FailureBeforeTheSetupScripts(t *testing.T) {
 	}
 }
 
+// The create's last write, of the finished instance's state, can fail with the
+// marker from before it still readable. The folder then stays only for work,
+// and niwa destroy can take it.
+func TestCreateWith_FailedLastWriteWithAReadableMarker(t *testing.T) {
+	for _, reason := range []string{"", "alpha holds a commit"} {
+		t.Run("reason "+reason, func(t *testing.T) {
+			h, dir := newScriptedCreate(t, leaveNote)
+			orig := saveStateBeforeRename
+			saveStateBeforeRename = func(tmp string) error {
+				if strings.Contains(readFileString(t, tmp), `"lifecycle": "ready"`) {
+					return errCreateBoom
+				}
+				return nil
+			}
+			t.Cleanup(func() { saveStateBeforeRename = orig })
+			err := h.createWith(CreateOptions{KeepOnFailure: answer(reason)})
+			if !errors.Is(err, errCreateBoom) || !strings.Contains(err.Error(), "saving instance state") {
+				t.Fatalf("the create gave %v", err)
+			}
+			var kept *KeptInstanceError
+			if reason == "" {
+				if _, statErr := os.Lstat(dir); !os.IsNotExist(statErr) || errors.As(err, &kept) {
+					t.Errorf("the folder was kept: %v, %v", statErr, err)
+				}
+				return
+			}
+			if !errors.As(err, &kept) || kept.Path != dir || kept.Reason != reason || kept.ByHand {
+				t.Fatalf("the create gave %#v, want %s kept because %q", err, dir, reason)
+			}
+			if st, err := LoadState(dir); err != nil || st.Lifecycle != LifecycleProvisioning {
+				t.Errorf("the kept folder's marker is %+v, %v; want it half-made", st, err)
+			}
+		})
+	}
+}
+
 // A delivery outside the instance can fail after the instance is finished.
 // RemoveOnFailure then takes it back, unless it holds work.
 func TestCreateWith_FailedDeliveryAfterASetupScript(t *testing.T) {

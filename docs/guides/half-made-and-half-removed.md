@@ -38,7 +38,9 @@ it, so the error links to the steps for removing it by hand instead, and
 `niwa list` shows it with no state, or not at all when the marker is gone. A
 dispatch that fails or is interrupted while its instance is being made keeps it
 the same way. No session belongs to it, so `niwa cleanup` can't take it, and a
-reap keeps it while the checks still find something.
+reap keeps it while the checks still find something. A restore by `niwa resume`
+keeps it too, and no resume starts the session in it: after the `niwa destroy`,
+the next `niwa resume` restores the instance and continues the session.
 
 A directory that was there before the create is kept: its own marker goes back as
 it was, and the error says the folder was kept. That doesn't mean nothing in it
