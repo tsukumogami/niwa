@@ -2923,13 +2923,17 @@ set to anything, so it isn't used. The forms it reads are:
 In these forms, a dispatch is decided by the file its run will use, so the gate
 reads that file's name. A dispatch whose file or name it can't read is refused.
 It reads a file in the layout workflow files normally have: each line that
-starts at the left margin is blank, a comment, a key of its own or a `- ` list
-item, with at most one bare `---` before them all. A bracket closing at the
-margin, a `%YAML` line or a byte order mark isn't read. The `name` is one line:
-text in quotes with no escapes, or plain text that starts with a letter or
-digit and that YAML can only read as text, which `on`, `2026` and `a: b`
-aren't. No indented line follows it. The name GitHub gives the workflow counts
-too, and when a branch and a tag share the name given, so do both files' names.
+starts at the left margin is blank, a comment, a key of its own with the colon
+right after it, or a `- ` list item, with at most one bare `---` before them
+all. A bracket closing at the margin, a `%YAML` line or a byte order mark isn't
+read. The `name` is given once, on one line: text in quotes with no escapes and
+no space at either end, or plain text that starts with a letter or digit, holds
+no `: ` and doesn't end in `:`. A YAML word such as `on` isn't read, nor is a
+name that starts with a digit and holds only characters a number or date can
+have, the letters A to F included, such as `2026` or `404 Bad`. The next line
+that isn't blank is neither indented nor a list item. The name GitHub gives the
+workflow counts too, and when a branch and a tag share the name given, so do
+both files' names.
 A file with no `name` goes by its path.
 
 In these forms, a re-run's workflow is the entry in the list with the run's
@@ -2981,8 +2985,8 @@ session's own environment, and that's what the lookup reads. Anything around it
 could move gh to another repository or host: an assignment to `HOME`, a `GH_`
 or `GIT_` variable or `XDG_CONFIG_HOME`, arithmetic that writes one, a `cd`, a
 wrapper that changes the directory, the user or the environment. So one of the
-forms above with anything around it isn't looked up and is refused with
-`unlisted-workflow`, even where it's harmless: `cd sub && gh run rerun 123` and
+forms above isn't looked up when the command holds anything else, even where
+it's harmless: `cd sub && gh run rerun 123` and
 `gh run rerun 123 -R o/r; echo done` are both refused for a session that
 doesn't hold `cut-release`. Run the re-run as a command of its own to have it
 looked up.
@@ -3004,11 +3008,12 @@ from a file (`--input`), or whose `ref` is given with `-F` as a whole number,
 
 Some spellings of a dispatch that passed before are refused now, because they
 aren't looked up: a branch or tag that is empty, given twice or breaks one of
-those rules, `--json=true`, a REST body from `--input`, a REST `ref` given with
-`-F` as a whole number, `true`, `false` or `null`, and a REST path with a `?`,
-a `%` or a `#` in it; write `gh workflow run ci.yml --ref dev -f key=value`
-instead. A branch whose real name breaks those rules needs another name, or a
-session holding `cut-release` to dispatch on it.
+those rules, `--json=true`, a REST field that writes `ref` in another case or
+as `ref[]`, a REST body from `--input`, a REST `ref` given with `-F` as a whole
+number, `true`, `false` or `null`, and a REST path with a `?`, a `%` or a `#`
+in it; write `gh workflow run ci.yml --ref dev -f key=value` instead. A branch
+whose name breaks those rules even when written as `refs/heads/<name>` needs
+another name, or a session holding `cut-release` to dispatch on it.
 
 The gate also keeps its earlier checks behind that rule: a line that writes
 one of those variables, runs `env` with an option or runs a program that
@@ -3055,7 +3060,7 @@ unresolved (run-time-limit); could be release-workflow; the gate's time limit fo
 ```
 
 A refusal with `unlisted-workflow` is for a command that wasn't looked up, and
-its hint is the form that would be: for a re-run one run or one `--job` by its
+its hint gives a form that would be: for a re-run one run or one `--job` by its
 id in digits, for a dispatch the workflow by its file. A repository dispatch
 (`repos/<owner>/<repo>/dispatches`) can start any workflow that listens for it,
 so its hint is to dispatch the one you mean by its file.
