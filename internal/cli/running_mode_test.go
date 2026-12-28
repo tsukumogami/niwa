@@ -523,6 +523,13 @@ func TestRunningMode_NewIDWithADamagedRecord(t *testing.T) {
 		}
 		requireAll(t, stderr, "can't tell which permission mode dispatch "+parentDispatchID+" runs in now (the calling session runs under another id, and the record of it can't be read)")
 	}
+	// With no record under either id, the reason stays that there is none.
+	newIDSession(t, "", true)
+	_, stderr, err := runDispatchCmd(t, "do a thing")
+	if err != nil {
+		t.Fatalf("%v\n%s", err, stderr)
+	}
+	requireAll(t, stderr, "can't tell which permission mode dispatch "+parentDispatchID+" runs in now (its gate hook has recorded none)")
 }
 
 // The calling session's id counts for each agent that has permission modes,
