@@ -77,6 +77,12 @@ func WriteProvenance(snapshotDir string, p Provenance) error {
 func ReadProvenance(snapshotDir string) (Provenance, error) {
 	path := filepath.Join(snapshotDir, ProvenanceFile)
 	data, err := tomlread.ReadFile(path)
+	return parseProvenance(path, data, err)
+}
+
+// parseProvenance is ReadProvenance once the marker at path was read, as data
+// and err say.
+func parseProvenance(path string, data []byte, err error) (Provenance, error) {
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
 			return Provenance{}, fmt.Errorf("provenance: %s: %w", path, err)
