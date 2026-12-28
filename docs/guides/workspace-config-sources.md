@@ -526,7 +526,7 @@ again. The new instance can get another name: for one made with
 `--name`, pass the same `--name` again.
 
 If a removal keeps the instance because of a key on `optional_secrets`, see
-[the removal guide](ephemeral-session-instances.md).
+[the removal guide](ephemeral-session-instances.md#secrets-for-the-removal-commands).
 
 ### Which workspace a command binds
 
