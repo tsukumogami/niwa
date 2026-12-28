@@ -10,6 +10,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/agent"
 	"github.com/tsukumogami/niwa/internal/agentplan"
 	"github.com/tsukumogami/niwa/internal/config"
+	"github.com/tsukumogami/niwa/internal/shownurl"
 	"github.com/tsukumogami/niwa/internal/vault"
 )
 
@@ -333,7 +334,7 @@ func CheckVaultScopeAmbiguity(cfg *config.WorkspaceConfig, globalOverride *confi
 	// candidate list to pick from when writing vault_scope.
 	orgs := make([]string, 0, len(cfg.Sources))
 	for _, s := range cfg.Sources {
-		orgs = append(orgs, s.Org)
+		orgs = append(orgs, shownurl.Source(s.Org))
 	}
 	return fmt.Errorf(
 		"[workspace].vault_scope is required for multi-source workspaces "+
@@ -756,7 +757,7 @@ func MergeWorkspaceOverlay(ws *config.WorkspaceConfig, overlay *config.Workspace
 	// Sources: append overlay sources; error on duplicate org.
 	for _, src := range overlay.Sources {
 		if baseOrgs[src.Org] {
-			return nil, fmt.Errorf("overlay source org %q already exists in base workspace config", src.Org)
+			return nil, fmt.Errorf("overlay source org %q already exists in base workspace config", shownurl.Source(src.Org))
 		}
 		merged.Sources = append(merged.Sources, config.SourceConfig{
 			Org:   src.Org,

@@ -327,8 +327,8 @@ func TestWatchStagedReviewNamesOpen(t *testing.T) {
 		t.Fatalf("stageReview: %v", err)
 	}
 	lines := strings.Split(stdout.String(), "\n")
-	staged := "niwa watch: staged review for acme/widget#7 (handle watch_acme_widget_7)"
-	hint := "niwa watch: open it with niwa watch open watch_acme_widget_7"
+	staged := "niwa watch: staged review for acme/widget#7 (handle watch_acme_widget_7-abababab)"
+	hint := "niwa watch: open it with niwa watch open watch_acme_widget_7-abababab"
 	for i, line := range lines {
 		if line == staged {
 			if i+1 >= len(lines) || lines[i+1] != hint {

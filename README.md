@@ -241,6 +241,11 @@ niwa init my-team --from my-org/workspace-config --no-overlay
 
 `--overlay` and `--no-overlay` are mutually exclusive.
 
+Every instance keeps the choice its workspace was made with. The same goes for
+`niwa init --skip-global`, which leaves out your personal config. If you used
+either flag with an older niwa, see
+[instances made before the choice was recorded](docs/guides/workspace-config-sources.md#instances-made-before-the-choice-was-recorded).
+
 ### Overlay content
 
 When the overlay repo provides content files, `niwa apply` integrates them into the

@@ -160,8 +160,8 @@ func TestEnsureRefusesRelativeConfigDir(t *testing.T) {
 	f := newFixture(t)
 	prior := &Grant{ConfigFile: f.file, Key: f.key, Mode: ModeCreated, Source: SourceWorkspace}
 	out := Ensure(Env{Home: f.env.Home, ClaudeConfigDir: "rel-claude-dir"}, f.root, prior, SourceWorkspace)
-	if out.Warning == "" || !strings.Contains(out.Warning, "rel-claude-dir") {
-		t.Errorf("warning = %q, want one naming the relative dir", out.Warning)
+	if !strings.Contains(out.Warning, "CLAUDE_CONFIG_DIR is set to a path that isn't absolute") || strings.Contains(out.Warning, "rel-claude-dir") {
+		t.Errorf("warning = %q, want one naming the variable without its value", out.Warning)
 	}
 	if out.Grant != prior || out.Changed {
 		t.Errorf("outcome = %+v, want prior unchanged", out)

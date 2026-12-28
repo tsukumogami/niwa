@@ -24,6 +24,7 @@ import (
 	"strings"
 
 	"github.com/tsukumogami/niwa/internal/config"
+	"github.com/tsukumogami/niwa/internal/shownurl"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -546,7 +547,7 @@ func WriteLocalPointer(repo string) (WriteResult, error) {
 			Landed:   LandedOperatorLocal,
 			Location: path,
 			Changed:  false,
-			Message:  fmt.Sprintf("operator-local: %s already points at %s; no change", path, repo),
+			Message:  fmt.Sprintf("operator-local: %s already points at %s; no change", path, shownurl.Or(repo, "that repository")),
 		}, nil
 	}
 
@@ -555,7 +556,7 @@ func WriteLocalPointer(repo string) (WriteResult, error) {
 		Landed:   LandedOperatorLocal,
 		Location: path,
 		Changed:  true,
-		Message:  fmt.Sprintf("operator-local: registered personal-overlay repo %s in %s (no git)", repo, path),
+		Message:  fmt.Sprintf("operator-local: registered personal-overlay repo %s in %s (no git)", shownurl.Or(repo, "as given"), path),
 	}, nil
 }
 

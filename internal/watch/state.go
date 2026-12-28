@@ -326,8 +326,10 @@ func parseSemanticsHeader(line string) (TriggerSemantics, bool) {
 
 // StagedRecord is discoverability metadata niwa persists at dispatch time so a
 // handle can be resolved to its PR and drafted review (e.g. to find the draft a
-// contained session wrote). The handle is the dispatch session's short id (shown
-// in the agent view).
+// contained session wrote). For a pull request the handle is the review's own
+// name, watch_<owner>_<repo>_<number>- and eight random hex digits, which its
+// session has in the agent view too. A record from an older niwa has no digits.
+// The session's short id is ShortID.
 type StagedRecord struct {
 	Handle    string `json:"handle"`
 	Owner     string `json:"owner"`
