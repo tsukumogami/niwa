@@ -427,19 +427,70 @@ func TestCleanupConfirm_WhoIsRefused(t *testing.T) {
 		f := setup(t)
 		f.refused(t, clidoc.ReasonNoTerminal, "--confirm")
 	})
-	// A caller with no terminal at all, a desktop app say, hears so and gets
-	// the command with its flags. Without --confirm it is a caller niwa can't
-	// place, as before.
-	t.Run("no terminal", func(t *testing.T) {
+	// A caller with no terminal and no sign of an agent, a desktop app say, is
+	// the person for a plain cleanup and still can't confirm, though a terminal
+	// could be opened. It hears so and gets the command with its flags, and the
+	// refused use isn't logged.
+	for _, c := range unplacedCallers() {
+		if c.refused != "" || c.terminal {
+			continue
+		}
+		for _, flags := range [][]string{{"--confirm"}, {"--confirm", "--discard-unpushed"}} {
+			t.Run(c.name+", "+strings.Join(flags, " "), func(t *testing.T) {
+				f := setup(t)
+				tty := withTerminal("abcd2345\n")
+				c.become(t, &cleanupPlace)
+				detail := f.refused(t, clidoc.ReasonNoTerminal, flags...)
+				if want := "a person runs niwa cleanup " + strings.Join(flags, " ") + " " + tgtAlpha.handle; !strings.Contains(detail, want) {
+					t.Errorf("detail lacks %q: %s", want, detail)
+				}
+				if tty.shown.Len() != 0 {
+					t.Errorf("it prompted: %q", tty.shown.String())
+				}
+				assertUse(t, verbCleanup, f.inst, nil)
+			})
+		}
+	}
+	// With a sign of an agent the caller isn't the person, so it hears that and
+	// not that a terminal is missing.
+	for _, flags := range [][]string{{"--confirm"}, {"--confirm", "--discard-unpushed"}} {
+		t.Run("no terminal, Codex's thread variable, "+strings.Join(flags, " "), func(t *testing.T) {
+			f := setup(t)
+			tty := withTerminal("abcd2345\n")
+			c := unplacedCaller{
+				place: attribution.Attribution{Kind: attribution.Unknown, Evidence: callerplace.EvidenceNoTerminal},
+				env:   map[string]string{callerplace.CodexThreadEnv: "t"},
+				above: noAgentAbove,
+			}
+			c.become(t, &cleanupPlace)
+			detail := f.refused(t, clidoc.ReasonCallerUnplaced, flags...)
+			if want := "(" + callerplace.EvidenceCodexThread + ")"; !strings.Contains(detail, want) {
+				t.Errorf("detail lacks %q: %s", want, detail)
+			}
+			if tty.shown.Len() != 0 {
+				t.Errorf("it prompted: %q", tty.shown.String())
+			}
+			assertUse(t, verbCleanup, f.inst, nil)
+		})
+	}
+	// At a terminal, a process above that couldn't be read leaves the caller
+	// the person for a plain cleanup, and it still can't confirm.
+	t.Run("a terminal, a process above unread", func(t *testing.T) {
 		f := setup(t)
-		cleanupPlace = func(string) attribution.Attribution {
-			return attribution.Attribution{Kind: attribution.Unknown, Evidence: callerplace.EvidenceNoTerminal}
+		tty := withTerminal("abcd2345\n")
+		c := unplacedCaller{
+			place: attribution.Attribution{Kind: attribution.Unknown, Evidence: unreadAbove.Detail},
+			above: unreadAbove, terminal: true,
 		}
-		detail := f.refused(t, clidoc.ReasonNoTerminal, "--confirm", "--discard-unpushed")
-		if want := "a person runs niwa cleanup --confirm --discard-unpushed " + tgtAlpha.handle; !strings.Contains(detail, want) {
-			t.Errorf("detail lacks %q: %s", want, detail)
+		c.become(t, &cleanupPlace)
+		f.refused(t, clidoc.ReasonSessionUnrecorded)
+		for _, flags := range [][]string{{"--confirm"}, {"--confirm", "--discard-unpushed"}} {
+			f.refused(t, clidoc.ReasonCallerUnplaced, flags...)
 		}
-		f.refused(t, clidoc.ReasonCallerUnplaced)
+		if tty.shown.Len() != 0 {
+			t.Errorf("it prompted: %q", tty.shown.String())
+		}
+		assertUse(t, verbCleanup, f.inst, nil)
 	})
 	// The refusal lists its blocker and says what the code was asked for. It
 	// carries no removal answer, as no refusal about the caller does.
@@ -478,6 +529,36 @@ func TestCleanupConfirm_WhoIsRefused(t *testing.T) {
 				t.Errorf("it prompted: %q", tty.shown.String())
 			}
 		})
+	}
+}
+
+// The stops hold for a caller taken as the person without a terminal: it is
+// let in, which its log line shows, and the stop still keeps the session.
+func TestCleanupConfirm_TheStopsHoldWithoutATerminal(t *testing.T) {
+	stops := map[string]struct {
+		word string
+		set  func(*testing.T, *confirmCleanupFixture)
+	}{
+		"koto has no record": {clidoc.ReasonSessionUnrecorded, func(t *testing.T, f *confirmCleanupFixture) {
+			f.answer(t, "exit 4")
+		}},
+		"two ids": {clidoc.ReasonSessionTwoIDs, func(t *testing.T, f *confirmCleanupFixture) {
+			f.job(t, tgtAlpha.sessionID, f.continuedJob(tgtAlpha, cleanupRunningSID, stopJobStopped))
+		}},
+	}
+	for _, c := range unplacedCallers() {
+		if c.refused != "" || c.terminal {
+			continue
+		}
+		for name, stop := range stops {
+			t.Run(c.name+", "+name, func(t *testing.T) {
+				f := newConfirmCleanup(t)
+				stop.set(t, f)
+				c.become(t, &cleanupPlace)
+				f.refused(t, stop.word)
+				assertUse(t, verbCleanup, f.inst, c.logged)
+			})
+		}
 	}
 }
 

@@ -6,10 +6,11 @@
 // timestamp, so message text (`message`, `origin.body`) is never kept and
 // can't reach any output. A projector (project.go) drops most of that text
 // before the decoder runs, since having the decoder step over it is most of
-// what a scan would cost. Two things are read of a `message`, and only on a
-// user entry that carries no label: the kind of its content (shape) and
-// whether its text starts with a command tag (commandOn). Of a system entry's
-// `content` only the second is.
+// what a scan would cost. Two things are read of a `message` on a user entry
+// that carries no label: the kind of its content (shape) and whether its text
+// starts with a command tag (commandOn). Of a system entry's `content` only the
+// second is. Of a person-labelled entry's `message` the digest of its text is
+// taken (turnDigest), and the text dropped.
 // The scan reads at most the last MaxRead bytes of a transcript, opens it
 // without following a symlink and without blocking on a FIFO, and refuses
 // anything but a regular file: it runs inside lock-free reads like niwa
@@ -94,6 +95,9 @@ type Turn struct {
 	At       time.Time
 	Human    bool
 	Readable bool
+	// Text is the TextDigest of a person-labelled turn's text, empty when its
+	// message isn't one text and for every other turn.
+	Text string
 }
 
 // Possible is an entry that is a person's turn or answer, or may be one: a
@@ -244,6 +248,12 @@ func Scan(path string, maxBytes int64) (Result, error) {
 // scanAt is Scan run at now, which only decides the dated lines too far ahead
 // to bound a Possible entry.
 func scanAt(path string, maxBytes int64, now time.Time) (Result, error) {
+	return scanWith(path, maxBytes, now, func() error { return nil })
+}
+
+// scanWith is scanAt that asks check before each part of the transcript it
+// reads, and stops with the error check returns.
+func scanWith(path string, maxBytes int64, now time.Time, check func() error) (Result, error) {
 	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
 	if err != nil {
 		if errors.Is(err, syscall.ELOOP) {
@@ -267,7 +277,7 @@ func scanAt(path string, maxBytes int64, now time.Time) (Result, error) {
 		start = size - maxBytes
 	}
 	res.Start = start
-	r := bufio.NewReaderSize(io.NewSectionReader(f, start, size-start), 64<<10)
+	r := bufio.NewReaderSize(checkedReader{io.NewSectionReader(f, start, size-start), check}, 64<<10)
 	if start > 0 {
 		// The tail starts mid-file. Its first line is whole only when the
 		// byte before it ends a line; otherwise it's the end of a line the
@@ -328,6 +338,9 @@ func scanAt(path string, maxBytes int64, now time.Time) (Result, error) {
 			t, kind := judge(e, ok)
 			switch kind {
 			case lineTurn:
+				if t.Human {
+					t.Text = turnDigest(line)
+				}
 				res.Turns = append(res.Turns, t)
 				if t.Human || !t.Readable {
 					possible(Possible{At: t.At, Turn: len(res.Turns) - 1})
@@ -1013,37 +1026,31 @@ func claim(turns []candidate, ledger []Entry) (claimed, ambiguous, unattributed 
 // an unclaimed one, and the outside-resume or evicted entry for a turn one of
 // those claimed on its own.
 func claimBy(turns []candidate, ledger []Entry) (claimed, ambiguous, unattributed []bool, by []Entry) {
-	sends := slices.Clone(ledger)
-	slices.SortStableFunc(sends, func(a, b Entry) int { return a.At.Compare(b.At) })
+	sends := sortedEntries(ledger)
+	partners := pairs(sends)
 
 	claimed = make([]bool, len(turns))
 	ambiguous = make([]bool, len(turns))
 	unattributed = make([]bool, len(turns))
 	by = make([]Entry, len(turns))
 	// claimOf is the turn each entry's claim landed on, through its partner
-	// for a paired entry, or -1. paired marks the niwa entries an
-	// outside-resume entry has already paired with.
+	// for a paired entry, or -1.
 	claimOf := make([]int, len(sends))
-	paired := make([]bool, len(sends))
 	for k, s := range sends {
 		claimOf[k] = -1
 		if s.EvictedThrough {
 			continue
 		}
-		if s.OutsideResume {
-			if p := partner(sends, paired, k); p >= 0 {
-				paired[p] = true
-				claimOf[k] = claimOf[p]
-				if i := claimOf[k]; i >= 0 {
-					unattributed[i] = true
-				}
-				continue
+		if p := partners[k]; p >= 0 {
+			claimOf[k] = claimOf[p]
+			if i := claimOf[k]; i >= 0 {
+				unattributed[i] = true
 			}
+			continue
 		}
-		end := s.At.Add(ClaimWindow)
 		var in []int
 		for i, t := range turns {
-			if !t.at.Before(s.At) && !t.at.After(end) {
+			if inWindow(t, s) {
 				in = append(in, i)
 			}
 		}
@@ -1080,6 +1087,11 @@ func claimBy(turns []candidate, ledger []Entry) (claimed, ambiguous, unattribute
 		}
 	}
 	return claimed, ambiguous, unattributed, by
+}
+
+// inWindow reports whether t is in the window e claims a turn from.
+func inWindow(t candidate, e Entry) bool {
+	return !t.at.Before(e.At) && !t.at.After(e.At.Add(ClaimWindow))
 }
 
 // Spent reports, for each entry of ledger, whether it is an outside-resume
@@ -1120,6 +1132,31 @@ func Spent(res Result, now time.Time, ledger []Entry) []bool {
 		}
 	}
 	return spent
+}
+
+// sortedEntries is ledger in time order, as claimBy goes through it.
+func sortedEntries(ledger []Entry) []Entry {
+	sends := slices.Clone(ledger)
+	slices.SortStableFunc(sends, func(a, b Entry) int { return a.At.Compare(b.At) })
+	return sends
+}
+
+// pairs is, for each entry of sends, the index of the entry it pairs with
+// (partner), and -1 for one that pairs with nothing.
+func pairs(sends []Entry) []int {
+	partners := make([]int, len(sends))
+	paired := make([]bool, len(sends))
+	for k, s := range sends {
+		partners[k] = -1
+		if !s.OutsideResume || s.EvictedThrough {
+			continue
+		}
+		if p := partner(sends, paired, k); p >= 0 {
+			paired[p] = true
+			partners[k] = p
+		}
+	}
+	return partners
 }
 
 // partner is the index of the entry the outside-resume entry at k pairs
