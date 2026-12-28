@@ -29,7 +29,10 @@ var (
 
 const (
 	unlistedCopy = "read or copy out what"
-	sameAgain    = "run the same command again"
+	// deletesUnpushed goes with each command that removes an instance despite an owed
+	// wake.
+	deletesUnpushed = ", which deletes unpushed work in it too, so push or copy that out first"
+	sameAgain       = "run the same command again"
 	// unshareFirst is what each advice to copy a directory out says of its clones,
 	// whose history can go with the workspace.
 	unshareFirst = "a git clone there may borrow its history from this workspace, and niwa's guide reference-clones.md says how to make it independent first"
@@ -1037,8 +1040,8 @@ func TestOwedWake_TheRepairComesBeforeTheForce(t *testing.T) {
 							t.Errorf("the refusal says %q:\n%s", not, out)
 						}
 					}
-				} else if at := strings.Index(out, force+unpushedToo); at < strings.Index(out, again) {
-					t.Errorf("the refusal doesn't name %q after the repair:\n%s", force+unpushedToo, out)
+				} else if at := strings.Index(out, force+deletesUnpushed); at < strings.Index(out, again) {
+					t.Errorf("the refusal doesn't name %q after the repair:\n%s", force+deletesUnpushed, out)
 				}
 				if verb == "reset" {
 					return
@@ -1077,8 +1080,8 @@ func TestOwedWake_AMissingFolderIsPutBackBeforeTheForce(t *testing.T) {
 				if strings.Contains(out, "--force") {
 					t.Errorf("the refusal says --force:\n%s", out)
 				}
-			} else if at := strings.Index(out, "if that can't be done, "); at < strings.Index(out, again) || at > strings.Index(out, force+unpushedToo) {
-				t.Errorf("the refusal doesn't name the repair, then %q:\n%s", force+unpushedToo, out)
+			} else if at := strings.Index(out, "if that can't be done, "); at < strings.Index(out, again) || at > strings.Index(out, force+deletesUnpushed) {
+				t.Errorf("the refusal doesn't name the repair, then %q:\n%s", force+deletesUnpushed, out)
 			}
 
 			rename(t, folder+".aside", folder)
@@ -1116,7 +1119,7 @@ func TestOwedWake_TheCommandByNameSaysWhereToRunIt(t *testing.T) {
 	root, held := owedPair(t)
 	oweWake(t, held, ownerSID)
 	err, stderr := destroyInside(t, held, false)
-	out := assertWakeKept(t, err, stderr, owedText, "niwa destroy --force held from the workspace root"+unpushedToo)
+	out := assertWakeKept(t, err, stderr, owedText, "niwa destroy --force held from the workspace root"+deletesUnpushed)
 	chdirTo(t, root)
 	follow(t, root, out)
 	assertDirGone(t, held)
@@ -1155,7 +1158,7 @@ func TestOwedWake_TheRepairComesBeforeTheForceOfCleanupAndRetire(t *testing.T) {
 				return
 			}
 			_, stderr, err := f.run(t, tgtAlpha.sessionID)
-			out := assertWakeKept(t, err, stderr, names, again, unpushedToo)
+			out := assertWakeKept(t, err, stderr, names, again, deletesUnpushed)
 			if strings.Index(out, "--force") < strings.Index(out, again) {
 				t.Errorf("the refusal names --force before the repair:\n%s", out)
 			}
@@ -1168,7 +1171,7 @@ func TestOwedWake_TheRepairComesBeforeTheForceOfCleanupAndRetire(t *testing.T) {
 			if err != nil {
 				t.Fatalf("retire: %v", err)
 			}
-			for _, w := range []string{names, again, unpushedToo} {
+			for _, w := range []string{names, again, deletesUnpushed} {
 				if !strings.Contains(out, w) {
 					t.Errorf("the output doesn't say %q:\n%s", w, out)
 				}
