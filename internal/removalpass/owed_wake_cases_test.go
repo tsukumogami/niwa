@@ -318,6 +318,42 @@ func TestOwedWakesReadsAMoveAgain(t *testing.T) {
 	}
 }
 
+// A pass that finds the wake owed from the start keeps the instance by its
+// session's facts: it never begins the removal, and says why.
+func TestRun_KeepsAnInstanceOwedAWakeFromTheStart(t *testing.T) {
+	w := inOwnFolder(t)
+	c := newCut(t, w)
+	c.state(t, w.Stopped.ID, observe.UnstickState{PendingWake: c.pending()})
+	prev, flips := removalpass.AtFlipFunc, 0
+	t.Cleanup(func() { removalpass.AtFlipFunc = prev })
+	removalpass.AtFlipFunc = func(dir string) {
+		if dir == w.Stopped.Dir {
+			flips++
+		}
+	}
+	jobs, err := removal.ResolveJobsRoot(os.LookupEnv, w.Home)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var out bytes.Buffer
+	res, err := removalpass.Run(context.Background(), w.Root, removalpass.PassActAll, removalpass.PassScope{
+		JobsDir: jobs, Now: time.Now(), Out: &out, Grace: &sessionlist.GraceWarning{Out: &out},
+	})
+	if err != nil {
+		t.Fatalf("the pass failed: %v\n%s", err, &out)
+	}
+	if flips != 0 || res.Reaped != 0 {
+		t.Errorf("the pass began %d removals and removed %d instances, want none: %+v", flips, res.Reaped, res.Outcomes)
+	}
+	if _, err := os.Stat(w.Stopped.Dir); err != nil {
+		t.Errorf("the instance is gone: %v", err)
+	}
+	if !strings.Contains(out.String(), owes) {
+		t.Errorf("the pass doesn't say why it kept the instance:\n%s", &out)
+	}
+}
+
 // A pass keeps an instance whose session came to be owed a wake after the pass
 // had judged it, and says so.
 func TestRun_KeepsAnInstanceOwedAWakeSinceItWasJudged(t *testing.T) {

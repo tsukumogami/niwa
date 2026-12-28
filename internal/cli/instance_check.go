@@ -48,7 +48,7 @@ func refuseStillNeeded(w io.Writer, v removalpass.InstanceVerb, workspaceRoot, i
 	// --force for reset: its caller adds that line to both, unless the session
 	// records would make a forced reset refuse too (resetRefused).
 	// An owed wake may still be there then, and only a forced destroy goes past
-	// it, so that is named with it.
+	// it, so owedWakeWay names that in place of the --force line, for destroy too.
 	way := ""
 	if owesWake(kept[0]) {
 		way = "; " + owedWakeWay([]string{instanceDir})
@@ -58,7 +58,7 @@ func refuseStillNeeded(w io.Writer, v removalpass.InstanceVerb, workspaceRoot, i
 		return removalpass.WithAnswer(fmt.Errorf("nothing was %s: a check couldn't run: %s; run niwa %s again%s", v.Past, removal.ScrubEvidence(first.Reason, removalpass.CheckEvidenceMax(first.Check)), v.Cmd, way), answer)
 	}
 	again := fmt.Errorf("nothing was %s; once nothing needs it, run niwa %s again", v.Past, v.Cmd)
-	if v == verbReset {
+	if v == verbReset || way != "" {
 		return removalpass.WithAnswer(fmt.Errorf("%w%s", again, way), answer)
 	}
 	return removalpass.WithAnswer(fmt.Errorf("%w, or use --force to %s it anyway", again, v.Cmd), answer)

@@ -1202,11 +1202,12 @@ runs under now, and keeps the instance for any of these:
   turn since. The reason can also say that niwa began to act on the session. A
   running watcher (`niwa observe ensure` starts a missing one) usually clears
   that on its first pass after the act has ended. The instance may then be kept as
-  owed a wake until the session is woken. A marker that can't be read doesn't say whose it is, so it keeps
-  every instance niwa has a session recorded for, and the reason names the file.
-  The markers are in `~/.niwa/observer/watched/`. Look at that file before you
-  remove any instance with `--force`: once it can be read again, it keeps no
-  instance but its own session's.
+  owed a wake until the session has its next turn or the watcher drops the wake.
+  A marker that can't be read doesn't say whose it is, so it keeps every instance
+  niwa has a session recorded for, and the reason names the file. The markers are
+  in `~/.niwa/observer/watched/`. Look at that file before you remove any instance
+  with `--force`: once it can be read again, it keeps no instance but its own
+  session's.
 
 The keep ends with the session's next turn: an answer to a prompt that a person
 typed or a program sent. A prompt from a schedule or from another session doesn't

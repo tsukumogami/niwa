@@ -33,7 +33,8 @@ func owedWakeError(lead string, items []removalpass.PreflightItem, instanceDirs 
 	return removalpass.WithAnswer(fmt.Errorf("%s: %s; %s", lead, strings.Join(reasons, "; "), owedWakeWay(instanceDirs)), removalpass.CombineAnswers(answers...))
 }
 
-// owedWakeWay names the one command that goes past an owed wake, for each of
+// owedWakeWay names the two ways on from an owed wake: to resume the session,
+// which keeps its work, or the one command that goes past the wake, for each of
 // instanceDirs.
 func owedWakeWay(instanceDirs []string) string {
 	ways := make([]string, len(instanceDirs))
@@ -45,7 +46,7 @@ func owedWakeWay(instanceDirs []string) string {
 		}
 		ways[i] = "niwa destroy --force, naming " + removalpass.SanitizeRemovalGateText(name, 80) + " (" + removalpass.NoCommandNote + ")"
 	}
-	return "to remove it anyway, a person runs " + strings.Join(ways, " and ")
+	return "a person can resume the session so that its work goes on, or remove the instance anyway with " + strings.Join(ways, " and ")
 }
 
 // owesWake reports whether one of the reasons k was kept for is an owed wake.

@@ -78,13 +78,15 @@ func owedPair(t *testing.T) (root, held string) {
 }
 
 // assertOwedRefusal checks that a command refused for the wake says each of
-// want and left the instance held whole.
+// want, names resuming the session before the removal, and left the instance
+// held whole.
 func assertOwedRefusal(t *testing.T, root string, err error, stderr string, want ...string) {
 	t.Helper()
 	if err == nil || errors.Is(err, errResetSeam) {
 		t.Fatalf("err = %v, want a refusal\nstderr:\n%s", err, stderr)
 	}
 	out := stderr + "\n" + err.Error()
+	want = append(want, "resume the session so that its work goes on, or remove the instance anyway with niwa destroy --force ")
 	for _, w := range want {
 		if !strings.Contains(out, w) {
 			t.Errorf("the refusal doesn't say %q:\n%s", w, out)
@@ -329,6 +331,31 @@ func TestCleanup_KeepsAnInstanceOwedAWake(t *testing.T) {
 		}
 		assertDirGone(t, f.inst)
 	})
+}
+
+// A person's niwa retire marks the unit over and still keeps its instance while
+// niwa owes the session a wake. Once nothing is owed, retire removes it.
+func TestRetire_KeepsAnInstanceOwedAWake(t *testing.T) {
+	f := newRetireFixture(t, true)
+	oweWake(t, f.inst, passSessionID)
+	out, _, err := f.run(t, "test-ws-pass")
+	if err != nil {
+		t.Fatalf("retire: %v", err)
+	}
+	if !strings.Contains(out, "kept by ") || !strings.Contains(out, owedText) {
+		t.Errorf("output %q; want the instance kept because niwa %s", out, owedText)
+	}
+	if len(*f.removed) != 0 || len(f.fake.removed) != 0 {
+		t.Fatalf("removed %v, claude rm %v; want the unit kept", *f.removed, f.fake.removed)
+	}
+
+	settleWake(t, passSessionID)
+	if out, _, err = f.run(t, "test-ws-pass"); err != nil {
+		t.Fatalf("retire once nothing is owed: %v", err)
+	}
+	if len(*f.removed) != 1 {
+		t.Errorf("removed %v; want the instance removed once nothing is owed\n%s", *f.removed, out)
+	}
 }
 
 // A state file that can't be read is "couldn't check", and the reason names it.
