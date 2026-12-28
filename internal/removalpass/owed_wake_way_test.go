@@ -1,0 +1,172 @@
+package removalpass
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+	"unicode/utf8"
+
+	"github.com/tsukumogami/niwa/internal/observe"
+	"github.com/tsukumogami/niwa/internal/sessionlist"
+	"github.com/tsukumogami/niwa/internal/workspace"
+)
+
+// The way out a reason names, the directories without instance state, and two
+// sessions in one instance. Every home and instance is the test's own.
+
+const forceInside = "`niwa destroy --force` inside the instance's folder removes it anyway"
+
+// unreadable leaves the session's instance with nothing that says whether the
+// wake is over: no transcript, and no folder of Claude Code's process records.
+func (f *heldFixture) unreadable(t *testing.T, dir string) {
+	t.Helper()
+	f.mapSession(t, dir, heldSession, heldDispatch)
+	f.owe(t, dir)
+	must(t, os.Remove(sessionlist.TranscriptPath(f.home(), dir, heldSession, heldSession)))
+}
+
+func (f *heldFixture) reason(t *testing.T, dir string) string {
+	t.Helper()
+	items := OwedWakeItems(f.root, dir)
+	if len(items) != 1 {
+		t.Fatalf("%s is kept for %+v; want one item", filepath.Base(dir), items)
+	}
+	return items[0].Reason
+}
+
+// A reason that nothing can repair names the way past the keep. It names no
+// instance, so it fits whatever the name is and never means another one.
+func TestOwedWake_TheWayPastInAReason(t *testing.T) {
+	for what, name := range map[string]string{
+		"plain":            "ws+b-bbbbbbbb",
+		"shell characters": "a $(b); c",
+		"long":             strings.Repeat("n", 120),
+	} {
+		t.Run(what, func(t *testing.T) {
+			f := newHeldFixture(t)
+			dir := f.addInstance(t, name, otherDispatch)
+			f.unreadable(t, dir)
+			got := f.reason(t, dir)
+			if !strings.Contains(got, forceInside) || utf8.RuneCountInString(got) > VerdictEvidenceMax {
+				t.Errorf("the reason is %q; want it whole, with %q", got, forceInside)
+			}
+		})
+	}
+}
+
+// --force doesn't go past a program's hold, so no reason names it while there is
+// one.
+func TestOwedWake_TheWayPastBesideAProgramsHold(t *testing.T) {
+	f := newHeldFixture(t)
+	f.unreadable(t, f.instance)
+	f.write(t, f.hold())
+	if got := f.reason(t, f.instance); strings.Contains(got, "--force") {
+		t.Errorf("the reason names --force while a program holds the instance: %s", got)
+	}
+	f.write(t, ended(f.hold()))
+	if got := f.reason(t, f.instance); !strings.Contains(got, forceInside) {
+		t.Errorf("the reason doesn't name the way past once the hold ended: %s", got)
+	}
+}
+
+// No command removes an instance whose state can't be read.
+func TestOwedWake_TheWayPastAnUnreadableState(t *testing.T) {
+	f := newHeldFixture(t)
+	f.unreadable(t, f.instance)
+	must(t, os.WriteFile(filepath.Join(f.instance, workspace.StateDir, workspace.StateFile), []byte("{"), 0o644))
+	if got := f.reason(t, f.instance); strings.Contains(got, "--force") || !strings.Contains(got, "by hand") {
+		t.Errorf("the reason is %q; want the way by hand and no --force", got)
+	}
+}
+
+// A directory without instance state may be an instance somebody renamed. It
+// stays while a wake is owed for work in a folder of the workspace that is gone,
+// whichever record names that folder.
+func TestOwedWake_OfADirectoryWithoutState(t *testing.T) {
+	for name, record := range map[string]func(t *testing.T, f *heldFixture){
+		"a marker":        func(t *testing.T, f *heldFixture) { f.launchedOnly(t); f.dropLaunch(t); f.mark(t, f.instance) },
+		"a mapping":       func(t *testing.T, f *heldFixture) { f.mapSession(t, f.instance, heldSession, heldDispatch) },
+		"the transcript":  func(*testing.T, *heldFixture) {},
+		"a launch record": func(t *testing.T, f *heldFixture) { f.launchedOnly(t) },
+		"a job entry":     func(t *testing.T, f *heldFixture) { f.launchedOnly(t); f.dropLaunch(t); f.job(t, "done") },
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newHeldFixture(t)
+			other := f.addInstance(t, "ws+b-bbbbbbbb", otherDispatch)
+			loose := filepath.Join(f.root, "loose")
+			must(t, os.Mkdir(loose, 0o755))
+			f.owe(t, f.instance)
+			record(t, f)
+			f.assertFree(t, loose)
+
+			moved := filepath.Join(f.root, "renamed")
+			must(t, os.Rename(f.instance, moved))
+			must(t, os.Remove(filepath.Join(moved, workspace.StateDir, workspace.StateFile)))
+			// The scrubber takes the test's own folder name for a credential.
+			gone := filepath.Join("/", filepath.Base(f.root), filepath.Base(f.instance)) + ";"
+			for _, dir := range []string{moved, loose} {
+				if got := f.reason(t, dir); !strings.Contains(got, heldSession) || !strings.Contains(got, gone) {
+					t.Errorf("the reason for %s is %q; want session %s and folder %s", filepath.Base(dir), got, heldSession, gone)
+				}
+			}
+			f.assertFree(t, other)
+
+			must(t, observe.RemoveUnstickState(f.home(), heldSession))
+			f.assertFree(t, moved)
+		})
+	}
+}
+
+// A session that is gone for good keeps no directory, and neither does a folder
+// outside the workspace.
+func TestOwedWake_OfADirectoryWithoutStateThatStaysFree(t *testing.T) {
+	t.Run("the session is gone for good", func(t *testing.T) {
+		f := newHeldFixture(t)
+		loose := filepath.Join(f.root, "loose")
+		must(t, os.Mkdir(loose, 0o755))
+		f.owe(t, f.instance)
+		f.mark(t, f.instance)
+		must(t, os.Mkdir(filepath.Join(f.claude, "sessions"), 0o700))
+		must(t, os.Remove(sessionlist.TranscriptPath(f.home(), f.instance, heldSession, heldSession)))
+		must(t, os.RemoveAll(f.instance))
+		f.assertFree(t, loose)
+	})
+	t.Run("the folder was elsewhere", func(t *testing.T) {
+		f := newHeldFixture(t)
+		loose := filepath.Join(f.root, "loose")
+		must(t, os.Mkdir(loose, 0o755))
+		f.owe(t, filepath.Join(f.home(), "elsewhere"))
+		f.assertFree(t, loose)
+	})
+}
+
+// dropLaunch removes the launch record launchedOnly wrote.
+func (f *heldFixture) dropLaunch(t *testing.T) {
+	t.Helper()
+	must(t, workspace.RemoveLaunchRecord(f.root, heldDispatch))
+}
+
+// Of two sessions in one instance only one is owed a wake. The reason names that
+// one, and once it is gone for good the other one's records keep nothing.
+func TestOwedWake_OneOfTwoSessions(t *testing.T) {
+	f := newHeldFixture(t)
+	f.mapSession(t, f.instance, heldSession, heldDispatch)
+	f.mapSession(t, f.instance, otherSession, otherDispatch)
+	must(t, os.Mkdir(filepath.Join(f.claude, "sessions"), 0o700))
+	f.owe(t, f.instance)
+	f.job(t, "done")
+	at := f.made.Add(-80 * time.Hour).UTC().Format(time.RFC3339)
+	must(t, os.WriteFile(sessionlist.TranscriptPath(f.home(), f.instance, otherSession, otherSession),
+		[]byte(`{"type":"user","uuid":"other-1","cwd":"`+f.instance+`","timestamp":"`+at+`","promptSource":"typed","origin":{"kind":"human"},"message":{"role":"user","content":"go on"}}`+"\n"+
+			`{"type":"assistant","uuid":"other-2","timestamp":"`+at+`","message":{"id":"m","role":"assistant","model":"a-model","stop_reason":"end_turn","content":[{"type":"text","text":"done"}]}}`+"\n"), 0o600))
+	f.assertOwed(t, f.instance)
+	if got := f.reason(t, f.instance); strings.Contains(got, otherSession) {
+		t.Errorf("the reason names the session that is owed nothing: %s", got)
+	}
+
+	must(t, os.Remove(sessionlist.TranscriptPath(f.home(), f.instance, heldSession, heldSession)))
+	must(t, os.RemoveAll(filepath.Join(f.claude, "jobs", heldSession[:8])))
+	f.assertFree(t, f.instance)
+}

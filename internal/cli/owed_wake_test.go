@@ -241,7 +241,7 @@ func TestDestroyWorkspace_KeepsEverythingForAnOwedWake(t *testing.T) {
 
 // A directory under the root that niwa doesn't list goes with the root, so a wake
 // owed for work in it keeps everything too. It is no instance, so the refusal
-// names no niwa destroy --force for it.
+// names neither niwa destroy --force nor resuming the session for it.
 func TestDestroyRoot_KeepsAnUnlistedDirectoryOwedAWake(t *testing.T) {
 	type fixture struct{ root, loose string }
 	withInstances := func(t *testing.T) fixture {
@@ -306,13 +306,15 @@ func TestDestroyRoot_KeepsAnUnlistedDirectoryOwedAWake(t *testing.T) {
 					t.Fatalf("the workspace was destroyed; want it kept\n%s", stderr)
 				}
 				out := stderr + "\n" + err.Error()
-				for _, w := range []string{"nothing was destroyed", "directory loose: ", strayWakeSID, owedText, "resume the session so that its work goes on", unlistedNextStep} {
+				for _, w := range []string{"nothing was destroyed", "directory loose: ", strayWakeSID, owedText, unlistedNextStep} {
 					if !strings.Contains(out, w) {
 						t.Errorf("the refusal doesn't say %q:\n%s", w, out)
 					}
 				}
-				if strings.Contains(out, "--force") {
-					t.Errorf("the refusal names --force for a directory that is no instance:\n%s", out)
+				for _, not := range []string{"--force", "resume the session"} {
+					if strings.Contains(out, not) {
+						t.Errorf("the refusal says %q for a directory that is no instance:\n%s", not, out)
+					}
 				}
 				if judged != (when != "from the start") {
 					t.Errorf("came to the prompt: %v", judged)

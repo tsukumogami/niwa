@@ -315,7 +315,7 @@ func TestOwedWakes_WithoutAMarker(t *testing.T) {
 			c.folders(t)
 			c.stray(t)
 			c.configElsewhere(t)
-		}, want: unplaced, names: "`niwa destroy --force "},
+		}, want: unplaced, names: "`niwa destroy --force`"},
 		"a transcript here that can't be read": {set: func(t *testing.T, c *cut) {
 			c.folders(t)
 			c.stray(t)
