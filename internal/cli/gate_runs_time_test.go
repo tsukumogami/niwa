@@ -18,6 +18,9 @@ type ghReply struct {
 	delay string
 	fail  bool
 	hang  bool
+	// missing answers as gh does for a 404: GitHub's error on stdout, gh's
+	// own on stderr, and exit 1.
+	missing bool
 }
 
 // ghReplies is a stand-in's answer to each read the lookup can make, by the
@@ -112,6 +115,10 @@ func stubGHReplies(t *testing.T, r ghReplies) {
 		}
 		if v.fail {
 			b.WriteString("exit 1 ;;\n")
+			continue
+		}
+		if v.missing {
+			b.WriteString(`printf '%s' '{"message":"Not Found","status":"404"}'; echo 'gh: Not Found (HTTP 404)' >&2; exit 1 ;;` + "\n")
 			continue
 		}
 		b.WriteString("printf '%s\\n' '" + strings.ReplaceAll(v.body, "'", `'\''`) + "' ;;\n")

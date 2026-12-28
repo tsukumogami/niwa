@@ -272,6 +272,30 @@ func TestGateHookTimeLimitReasonNamesTheBudget(t *testing.T) {
 		gate.VerdictDeny, "unresolved (run-time-limit)", want)
 }
 
+// An id, a file or a branch GitHub doesn't have is told apart from a GitHub
+// that can't be read: trying again helps only with the second. Both refuse.
+func TestGateHookRunLookupSaysWhatIsMissing(t *testing.T) {
+	gateTestEnv(t)
+	_, inst := gateWorkspace(t, authority.Autonomous, authority.MergePR)
+	setRunLookup(t, time.Minute, gateRunLookupMax)
+	good := workflowReplies(ciFile, "CI").with("list", ghReply{body: emptyList})
+	for _, f := range lookupForms {
+		for _, read := range f.reads {
+			missing := ghReply{missing: true}
+			if read == "file" {
+				// The query answers null for a file or a branch that isn't there.
+				missing = ghReply{body: fileReplies("null", "null", "null")}
+			}
+			stubGHReplies(t, good.with(read, missing))
+			wantVerdict(t, read+" missing: "+f.cmd, bash(t, inst, showSessionA, f.cmd, "bypassPermissions"),
+				gate.VerdictDeny, "unresolved (run-not-found)", "release-workflow", "any branch named")
+			stubGHReplies(t, good.with(read, ghReply{fail: true}))
+			wantVerdict(t, read+" failing: "+f.cmd, bash(t, inst, showSessionA, f.cmd, "bypassPermissions"),
+				gate.VerdictDeny, "unresolved (run-lookup)", "release-workflow", "run the command again")
+		}
+	}
+}
+
 // Answers that disagree, are about something else than was asked for, or
 // leave out a field the decision rests on refuse the command.
 func TestGateHookRunLookupUnsettledAnswersRefused(t *testing.T) {
@@ -307,7 +331,6 @@ func TestGateHookRunLookupUnsettledAnswersRefused(t *testing.T) {
 		{"workflow without an id", "workflow", `{"name":"CI","path":"` + ciFile + `"}`, dispatch},
 		{"workflow without a name", "workflow", `{"id":9,"path":"` + ciFile + `"}`, dispatch},
 		{"workflow at another path", "workflow", `{"id":9,"name":"CI","path":".github/workflows/other.yml"}`, dispatch},
-		{"no such file on the ref", "file", fileReplies("null", "null", "null"), dispatch},
 		{"no such repository", "file", `{"data":{"repository":null}}`, dispatch},
 		{"the tag left out", "file", `{"data":{"repository":{"branch":` + named + `,"ref":` + named + `}}}`, dispatch},
 		{"a directory", "file", fileReplies(`{"__typename":"Tree"}`, "null", `{"__typename":"Tree"}`), dispatch},

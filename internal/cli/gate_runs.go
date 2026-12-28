@@ -219,7 +219,7 @@ func (r *ghReader) dispatch() gate.RunInfo {
 		info.Also = append(info.Also, name)
 	}
 	if len(info.Also) == 0 {
-		return unsettledRun
+		return gate.RunInfo{Reason: gate.ReasonRunNotFound}
 	}
 	return info
 }
@@ -385,6 +385,8 @@ func (r *ghReader) run(v any, args []string) string {
 		return gate.ReasonRunTimeLimit
 	case out.full:
 		return gate.ReasonRunAnswer
+	case err != nil && ghNotFound(out.b.Bytes()):
+		return gate.ReasonRunNotFound
 	case err != nil:
 		return gate.ReasonRunLookup
 	}
@@ -397,6 +399,16 @@ func (r *ghReader) run(v any, args []string) string {
 		return gate.ReasonRunAnswer
 	}
 	return ""
+}
+
+// ghNotFound reports whether body, what a failed gh api printed, is GitHub's
+// answer that the thing asked for doesn't exist, or that the login can't see
+// it. It only words the refusal.
+func ghNotFound(body []byte) bool {
+	var e struct {
+		Status string `json:"status"`
+	}
+	return json.Unmarshal(body, &e) == nil && e.Status == "404"
 }
 
 // limitedBuffer keeps at most max bytes and fails the write past that, so a
