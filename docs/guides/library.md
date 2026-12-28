@@ -661,9 +661,10 @@ err = niwa.EndHold(ctx, niwa.EndHoldOptions{
 program holds the session, and niwa's own record of the session. Until `EndHold`,
 every removal pass leaves the instance whole, and `niwa stop`, `niwa cleanup`,
 `niwa retire`, `niwa destroy`, `niwa reset`, `niwa resume` and `niwa retask` refuse
-with `held-by-program`. Resume and retask take only a session with a launch record,
-so they give that word for one in the same instance, and `unknown-target` for a
-session you registered that has none. What the hold covers, and how a person ends
+with `held-by-program`. Apart from a `niwa watch` review, which retask takes too,
+resume and retask take only a session with a launch record, so they give that word
+for one in the same instance, and `unknown-target` for a session you registered
+that has none. What the hold covers, and how a person ends
 the hold of a program that is gone, is in
 [the instance guide](ephemeral-session-instances.md#an-instance-a-program-holds).
 

@@ -1644,10 +1644,10 @@ file for each session. While a program holds a session:
   `niwa resume` still refuses while a program holds a session in that instance,
   whichever session it is, and restores nothing. It knows the instance by the
   dispatch id in the launch record or by its path.
-- `niwa watch` doesn't continue a review the program holds, and `niwa watch open`
-  keeps one whose session is gone ([the watch
-  guide](watch-reviews.md#pruning-and-keeping-staged-reviews) says what a pass
-  still does).
+- When `niwa watch` finds the hold on a review, it doesn't continue the review,
+  and when `niwa watch open` finds it, open keeps the review and says what holds
+  it ([the watch guide](watch-reviews.md#pruning-and-keeping-staged-reviews) says
+  what a pass still does).
 - `niwa destroy --workspace` refuses the whole workspace.
 
 `niwa worktree destroy` still removes the one worktree a person names.

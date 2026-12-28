@@ -595,8 +595,8 @@ When the review's session is already gone, open discards the review the way
 the pass does, runs the workspace's on-reap command if it has one, and
 attaches nothing. A review an older niwa staged with a list that lacks a name
 (see [Secret-named variables](#secret-named-variables)) is left to the next
-pass. A review or a document that a program that hosts Claude Code holds is kept
-whole, and open says what holds it.
+pass. When niwa finds that a program that hosts Claude Code holds the review or
+the document, open keeps it whole and says what holds it.
 
 ### When open refuses
 
@@ -2401,9 +2401,9 @@ it checks each staged record:
   live, and the line asks you to dismiss it.
 - **Another command or program holds its instance's lock.** A resume, destroy or
   reap, say, is acting on it. It's kept this pass, and the next pass asks again.
-- **A program that hosts Claude Code holds its session or its instance.** It's
-  kept, whether its session is live or gone, with a line naming the hold, and a
-  live one isn't continued. The pass only writes the PR's newest commit to the
+- **niwa finds that a program that hosts Claude Code holds its session or its
+  instance.** The pass keeps it, with a line naming the hold, and doesn't
+  continue a live one. It only writes the PR's newest commit to the
   record of a live review the PR still asks you for, so a discard after the
   hold is over marks that commit handled. A held review whose continuation is
   halted gets nothing written. See [An instance a program
@@ -2412,8 +2412,8 @@ it checks each staged record:
 A live, fresh review is kept as it is. Every review the pass keeps after
 checking it gets the state it found (`fresh`, `stale` or `halted`) and the
 pull request's current draft flag and open time written to its record, for
-[`niwa watch staged`](#listing-staged-reviews), except one a program holds,
-which gets none of these. Watch never discards a review whose
+[`niwa watch staged`](#listing-staged-reviews), except one niwa finds a
+program's hold on, which gets none of these. Watch never discards a review whose
 session is still listed, so a pass never stages a second review beside one
 you can still open.
 
