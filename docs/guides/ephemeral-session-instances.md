@@ -670,16 +670,18 @@ files to judge, but its unpushed commits, stashes and staged changes keep the
 instance. A linked worktree made from a checked-out submodule normally keeps it,
 also with everything pushed: remove that worktree with `git worktree remove` first.
 
-What is left of a submodule's repository, a folder that still has its `HEAD`, its
-`config` or its objects, keeps the instance. The kept line names the folder:
-delete it if nothing in it is needed. Inside another submodule's repository, a
+What is left of a submodule's repository keeps the instance: a folder under
+`modules/` that still has its `HEAD`, its `config` or git's folder of objects. The
+kept line names the folder: delete it if nothing in it is needed. Inside another
+submodule's repository, a `HEAD` without a `config` or objects doesn't keep, and a
 `config` alone keeps only if git wrote it or niwa can't read it.
 
-Files in a submodule's folder that has no repository keep the instance too: one
+Anything in a submodule's folder that has no repository keeps the instance too: one
 never initialized, put away since, or whose `.git` file is gone. So does a file or
-a link in the folder's place. `git status` shows none of them, nor which are
-ignored, so any file counts. The kept line says `files git's status doesn't show`
-and names the folder. An empty folder doesn't keep.
+a link in the folder's place. `git status` shows none of it, nor which files are
+ignored, so an ignored file or an empty folder counts too. The kept line says
+`content git's status doesn't show` and names the submodule's folder. A submodule's
+folder with nothing in it doesn't keep.
 
 `niwa cleanup`, and `niwa destroy` and `niwa reset` without `--force`, also scan
 for work. That scan reads a repository through its checked-out files, so it refuses
@@ -689,20 +691,30 @@ submodule and the clone it belongs to are still there, run `git submodule update
 --init --recursive` in that clone: this discards changes staged in the submodule.
 Otherwise delete the repository.
 
-A linked worktree that still exists and has a submodule keeps the instance, also
-when the submodule is clean and pushed. niwa deletes such a worktree before the
-instance, and that step stops at any repository inside it. To get past it, look into
-each submodule of the worktree, nested ones first. None of these may print anything:
+A linked worktree that still exists keeps the instance when it has a submodule
+checked out, or one put away whose repository is still there, also when everything
+is clean and pushed. niwa deletes such a worktree before the instance, and that step
+stops at any repository inside it or in its folder under the clone's
+`.git/worktrees/`. To get past it, look into each submodule of the worktree, nested
+ones first. In one that is checked out, so that its folder has a `.git`, none of
+these may print anything:
 
 ```bash
 git status --short --ignored
-git stash list
-git log --oneline HEAD --branches --tags --not --remotes
+git diff-index --cached HEAD
+git for-each-ref refs/stash
+git log --oneline --reflog HEAD --branches --tags --not --remotes
 ```
 
+Don't run them in the folder of a submodule that isn't checked out: git would answer
+for the repository around it. Look into that folder by hand, since `git submodule
+deinit` can delete a file in it without a word. If the submodule was put away, look
+into its repository under `modules/` too: all but the first command work there.
+
 Then run `git submodule deinit <submodule>` in the worktree, without `-f`, and delete
-the submodule's repository, `.git/worktrees/<worktree>/modules/<submodule>` in the
-clone. Checking the submodule out again doesn't help here.
+the submodule's repository in the clone, `.git/worktrees/<worktree>/modules/<name>`,
+where `<name>` is the submodule's name in `.gitmodules`. Checking the submodule out
+again doesn't help here.
 
 ### Leftover commits
 
