@@ -646,6 +646,10 @@ var sharedParts = map[string]parts{
 			"Token": "shellToken",
 		},
 	},
+	"internal/submodulefolder": {
+		names: `
+			ShownName SubmodulePaths UnseenInSubmodules`,
+	},
 	"internal/worktree": {
 		names: `
 			AttachLockPath AttachStatePath BaselineMatcher BranchProofDeadline CanonicalPath CreateSession
@@ -656,7 +660,6 @@ var sharedParts = map[string]parts{
 			ListSessionLifecycleStates LiveAt NewSessionID NewSessionLifecycleState NewUUID PIDStartedAt
 			PIDStartTime PPIDChain ReadAttachState ReadSessionLifecycleState
 			RemoveAttachState ReserveID SessionLifecycleState.EffectiveBranchName SessionLifecycleState.Terminal
-			ShownName SubmodulePaths UnseenInSubmodules
 			ValidateRecordFields ValidClaudeSessionID ValidRecordBranchName ValidSessionID
 			WorktreeFingerprint.Diff WorktreeUnchanged WriteAttachState WriteSessionLifecycleState`,
 		was: map[string]string{

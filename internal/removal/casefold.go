@@ -11,7 +11,7 @@ import (
 
 	"golang.org/x/sys/unix"
 
-	"github.com/tsukumogami/niwa/internal/worktree"
+	"github.com/tsukumogami/niwa/internal/submodulefolder"
 )
 
 // Tracked files whose case differs only on disk.
@@ -96,7 +96,7 @@ func dropCaseTwinEntries(workTree string, entries []statusEntry, index []indexEn
 
 // settleEntries is what git's status printed, less the tracked files whose case
 // differs only on disk, with an untracked entry for what the status leaves out
-// where a submodule has no repository (worktree.UnseenInSubmodules). Every status
+// where a submodule has no repository (submodulefolder.UnseenInSubmodules). Every status
 // this package judges or compares goes through it, so that two reads of the same
 // tree compare.
 func settleEntries(workTree string, entries []statusEntry, index []indexEntry) ([]statusEntry, error) {
@@ -107,7 +107,7 @@ func settleEntries(workTree string, entries []statusEntry, index []indexEntry) (
 			submodules = append(submodules, ie.Path)
 		}
 	}
-	unseen, err := worktree.UnseenInSubmodules(workTree, submodules)
+	unseen, err := submodulefolder.UnseenInSubmodules(workTree, submodules)
 	if err != nil {
 		return entries, fmt.Errorf("looking into the submodules' folders: %s", errText(err))
 	}

@@ -2265,9 +2265,10 @@ pass" and the path named, and nothing the link points to is touched. A locked
 worktree, or one holding another repository, keeps the reap's unit.
 `niwa destroy` reads every worktree's configuration and status after its scan
 and vet, before it removes the first one, then removes them the same way
-before its `claude rm`. It lists a locked worktree, or one holding another
-repository, with its scan's findings, and once the instance name is confirmed
-that worktree goes with the instance directory.
+before its `claude rm`. It refuses for a locked worktree, or one holding another
+repository, and lists it with its scan's findings. Confirming the instance's name
+doesn't change that: only with `--force` does that worktree go with the instance
+directory.
 
 A `.git` entry in another letter case, such as `.GIT`, keeps the instance at a
 reap, and `niwa destroy` and `niwa reset` refuse it unless given `--force`. The

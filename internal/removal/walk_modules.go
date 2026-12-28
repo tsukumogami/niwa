@@ -13,7 +13,7 @@ import (
 
 	"golang.org/x/sys/unix"
 
-	"github.com/tsukumogami/niwa/internal/worktree"
+	"github.com/tsukumogami/niwa/internal/submodulefolder"
 )
 
 // maxStoreConfigBytes caps the config files read to tell git's from another
@@ -321,8 +321,8 @@ func holdsObjects(dir string) (bool, error) {
 	return false, nil
 }
 
-// shownName is worktree.ShownName.
-func shownName(name string) string { return worktree.ShownName(name) }
+// shownName is submodulefolder.ShownName.
+func shownName(name string) string { return submodulefolder.ShownName(name) }
 
 // showNames is text with the name of every repository found, and each of paths,
 // as shownName gives it. It works on the finished text because the names get into

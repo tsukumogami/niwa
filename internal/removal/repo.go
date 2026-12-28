@@ -14,8 +14,8 @@ import (
 	"sync"
 
 	"github.com/tsukumogami/niwa/internal/release"
+	"github.com/tsukumogami/niwa/internal/submodulefolder"
 	"github.com/tsukumogami/niwa/internal/testhook"
-	"github.com/tsukumogami/niwa/internal/worktree"
 )
 
 // maxNamed bounds how many paths or refs one check names in its evidence;
@@ -548,6 +548,8 @@ type repoResult struct {
 	// remotes that is a proof remote, and is empty when one couldn't be read.
 	unheld []ref
 	pushTo string
+	// refKeeps is how many of keeps are about commits no proof remote holds.
+	refKeeps int
 	// letGo are the commits only the clone's logs hold that the rules let
 	// go.
 	letGo []release.LetGo
@@ -840,6 +842,7 @@ func (e *Env) readRepo(ctx context.Context, t repoTarget, rp repoPolicy, rc repo
 	for _, bucket := range [][]Check{errs, refKeeps, stashKeeps, modKeeps, flagKeeps, untrackedKeeps} {
 		res.keeps = append(res.keeps, bucket...)
 	}
+	res.refKeeps = len(refKeeps)
 	return res
 }
 
@@ -1059,7 +1062,7 @@ func (t repoTarget) workTreeChecks(ctx context.Context, e *Env, opts callOpts, r
 		keepFiles(&w.untracked, "untracked files", untrackedShown, untrackedPaths)
 	}
 	if len(unseenShown) > 0 {
-		keepFiles(&w.untracked, worktree.UnseenLead, unseenShown, unseenPaths)
+		keepFiles(&w.untracked, submodulefolder.UnseenLead, unseenShown, unseenPaths)
 	}
 	if len(ignoredShown) > 0 {
 		keepFiles(&w.untracked, "git-ignored files counted as unique", ignoredShown, ignoredPaths)

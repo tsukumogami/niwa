@@ -291,10 +291,16 @@ func (w *submoduleWorktree) goes(t *testing.T) {
 // and returns how many there were.
 func follow(t *testing.T, stderr, lead string) int {
 	t.Helper()
+	return followIn(t, t.TempDir(), stderr, lead)
+}
+
+// followIn is follow with the commands run in dir.
+func followIn(t *testing.T, dir, stderr, lead string) int {
+	t.Helper()
 	found := regexp.MustCompile(`(?m)^  `+lead+`: (.*)$`).FindAllStringSubmatch(stderr, -1)
 	for _, m := range found {
 		cmd := exec.Command("sh", "-c", m[1])
-		cmd.Dir = t.TempDir()
+		cmd.Dir = dir
 		cmd.Env = append(os.Environ(), "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1")
 		if out, err := cmd.CombinedOutput(); err != nil {
 			t.Fatalf("%s: %v\n%s", m[1], err, out)
@@ -363,10 +369,11 @@ func TestWorktreeSubmodule_TheMessageLeadsToTheEnd(t *testing.T) {
 				"sub/inner": {commitWork(t, filepath.Join(w.st.WorktreePath, "sub", "inner"), "b.txt")},
 			}
 		}, 1},
+		// One command holds ten.
 		{"more branches than one command holds, and a tag", "ws", []string{"sub"}, func(t *testing.T, w *submoduleWorktree) map[string][]string {
 			sub := w.checkOut(t, "sub")
 			var commits []string
-			for i := range maxPushed + 1 {
+			for i := range 11 {
 				passGit(t, sub, "checkout", "-q", "-b", fmt.Sprintf("b%d", i), "origin/main")
 				commits = append(commits, commitWork(t, sub, fmt.Sprintf("f%d.txt", i)))
 			}
@@ -445,6 +452,82 @@ func TestWorktreeSubmodule_TheMessageLeadsToTheEnd(t *testing.T) {
 			})
 		}
 	}
+}
+
+// When something else keeps the repository beside a commit, a push isn't enough, and
+// none is offered.
+func TestWorktreeSubmodule_NoPushIsOfferedThatIsNotEnough(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		work func(t *testing.T, w *submoduleWorktree, sub string) string
+	}{
+		{"a worktree of the submodule is still there", func(t *testing.T, w *submoduleWorktree, sub string) string {
+			other := filepath.Join(w.root, "other")
+			passGit(t, sub, "worktree", "add", "-q", "--detach", other)
+			return commitWork(t, other, "a.txt")
+		}},
+		{"a stash", func(t *testing.T, w *submoduleWorktree, sub string) string {
+			commit := commitWork(t, sub, "a.txt")
+			writeTestFile(t, filepath.Join(sub, "b.txt"), "b\n")
+			passGit(t, sub, "stash", "push", "-q", "-u", "-m", "work")
+			return commit
+		}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			w := newSubmoduleWorktree(t)
+			commit := c.work(t, w, w.checkOut(t, "sub"))
+			w.deleteFolder(t)
+			stderr := w.refused(t, commit)
+			if strings.Contains(stderr, leadPush) {
+				t.Errorf("a push is offered:\n%s", stderr)
+			}
+			if follow(t, stderr, leadAside) != 1 {
+				t.Fatalf("no command:\n%s", stderr)
+			}
+			w.goes(t)
+			holds(t, w.asides(t)[0], commit)
+		})
+	}
+}
+
+// tokenLike is a name that reads as a token, which niwa never prints.
+const tokenLike = "Ab1cd2ef3gh4ij5kl6mn7op8qr9st0uv1wx2"
+
+// When the workspace's path can't be shown, the commands are given to run from the
+// instance's root.
+func TestWorktreeSubmodule_AWorkspaceWhosePathCannotBeShown(t *testing.T) {
+	const from = ", from the instance's root folder"
+	for _, way := range []string{leadPush, leadAside} {
+		t.Run(way, func(t *testing.T) {
+			w := newSubmodulesWorktree(t, tokenLike, "sub")
+			_, commit := w.goneWithCommit(t)
+			stderr := w.refused(t)
+			if followIn(t, w.root, stderr, way+from) != 1 {
+				t.Fatalf("no command:\n%s", stderr)
+			}
+			w.goes(t)
+			at := w.remotes["sub"]
+			if way == leadAside {
+				at = w.asides(t)[0]
+			}
+			holds(t, at, commit)
+		})
+	}
+}
+
+// When the submodule's own name can't be shown, the message gives the commit and the
+// folder to look in.
+func TestWorktreeSubmodule_ASubmoduleWhoseNameCannotBeShown(t *testing.T) {
+	w := newSubmodulesWorktree(t, "ws", tokenLike)
+	sub := w.checkOut(t, tokenLike)
+	commit := commitWork(t, sub, "a.txt")
+	store := revParse(t, sub, "--absolute-git-dir")
+	w.deleteFolder(t)
+	w.refused(t, commit, "to put it aside, do it by hand: a name in its path can't be shown here; look in "+filepath.Dir(store)+"\n")
+	if err := os.Rename(store, filepath.Join(w.root, "aside.git")); err != nil {
+		t.Fatal(err)
+	}
+	w.goes(t)
 }
 
 // With no remote that can answer there is nothing to push to, and the message

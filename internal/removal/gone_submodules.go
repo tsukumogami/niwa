@@ -21,9 +21,12 @@ type KeptSubmodule struct {
 	Commits []string
 	// Push are the refspecs that push those to the remote PushTo, one of the
 	// repository's own that is a proof remote. Both are empty when there is none,
-	// and when a proof remote couldn't be read.
+	// when a proof remote couldn't be read, and when something else keeps the
+	// repository too, so that a push wouldn't be enough.
 	Push   []string
 	PushTo string
+	// more is set when something a push doesn't settle keeps the repository.
+	more bool
 }
 
 // goneSubmodules judges the repositories in the admin directory of the worktree
@@ -54,6 +57,7 @@ func (e *Env) goneSubmodules(ctx context.Context, f *found, own *foundRepo, work
 		if o.PushTo == "" {
 			o.PushTo = k.PushTo
 		}
+		o.more = o.more || k.more
 	}
 
 	for _, r := range f.repos {
@@ -91,6 +95,7 @@ func (e *Env) goneSubmodules(ctx context.Context, f *found, own *foundRepo, work
 		if len(k.Push) > 0 {
 			k.PushTo = res.pushTo
 		}
+		k.more = len(res.keeps) > res.refKeeps
 		add(k)
 	}
 
@@ -104,7 +109,7 @@ func (e *Env) goneSubmodules(ctx context.Context, f *found, own *foundRepo, work
 			other = append(other, c)
 			continue
 		}
-		k.Evidence = []string{f.showNames(c.Evidence, c.Paths...)}
+		k.Evidence, k.more = []string{f.showNames(c.Evidence, c.Paths...)}, true
 		// What is wrong inside a repository keeps the whole of it.
 		store := ""
 		for _, r := range f.repos {
@@ -116,6 +121,11 @@ func (e *Env) goneSubmodules(ctx context.Context, f *found, own *foundRepo, work
 			k.Path = store
 		}
 		add(k)
+	}
+	for i := range kept {
+		if kept[i].more {
+			kept[i].Push, kept[i].PushTo = nil, ""
+		}
 	}
 	return kept, released, other
 }

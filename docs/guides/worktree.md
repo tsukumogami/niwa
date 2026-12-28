@@ -512,7 +512,7 @@ configuration is unreadable, its removal settings are invalid, git fails for the
 worktree's repository, a file can't be read, or the verdict takes longer than 30
 seconds. Anything undecidable keeps.
 
-Each keep prints one line on stderr:
+A keep prints one line on stderr:
 
 ```text
 niwa: kept .niwa/worktrees/myrepo-ab12cd34: repository check: <evidence>
@@ -526,7 +526,9 @@ settings and a timeout print the shorter `niwa: kept <worktree>: <reason>` form,
 for example `niwa: kept .niwa/worktrees/myrepo-ab12cd34: the workspace
 configuration can't be read: <error>`. File names come from whatever wrote them,
 so niwa removes terminal control characters and credentials from the line and
-cuts it to a bounded length.
+cuts it to a bounded length. Another repository in the worktree, a checked-out
+submodule's among them, stops `niwa worktree destroy` with `niwa: error: destroying
+session <id>: a repository at <path>` in place of that line.
 
 `niwa worktree destroy` exits 1 when it keeps a worktree, with the record still
 active, and goes on to remove the other worktrees it was asked about. The hooks
@@ -538,8 +540,9 @@ kept line, then either deal with what it names or reclaim the worktree with
 When the worktree's folder is already gone, `--force` still keeps it, exiting 1,
 while a submodule's repository in the clone's `.git/worktrees/<name>/modules/` holds
 a commit that wasn't pushed, or can't be read. The message names the repository and
-the commits, and gives the commands that push them or put the repository aside. Run
-one of them, then the same `niwa worktree destroy` again.
+the commits, and gives the command that puts the repository aside, and the one that
+pushes the commits when a push is enough. Run one of them, then the same `niwa
+worktree destroy` again.
 
 ### Fallback on an older harness
 

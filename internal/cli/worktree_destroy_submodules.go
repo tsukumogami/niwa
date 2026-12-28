@@ -8,6 +8,7 @@ import (
 	"strings"
 	"syscall"
 
+	"github.com/tsukumogami/niwa/internal/paste"
 	"github.com/tsukumogami/niwa/internal/removal"
 )
 
@@ -26,8 +27,8 @@ func keptSubmodulesReason(n int) string {
 
 // printKeptSubmodules names each repository that keeps the gone worktree at
 // workTree, and how to go on by hand, since no flag is stronger than --force: the
-// command that pushes what no remote holds, and the one that moves the repository
-// out of what the removal deletes. The repository's configuration names the folder
+// command that pushes what no remote holds, when that is all that keeps it, and the
+// one that moves the repository out of what the removal deletes. The repository's configuration names the folder
 // that is gone, and git doesn't start there unless --work-tree names another. A
 // folder this user can't write to can't be moved, so its line gives access first.
 func printKeptSubmodules(w io.Writer, instanceRoot, workTree string, kept []removal.KeptSubmodule) {
@@ -36,7 +37,7 @@ func printKeptSubmodules(w io.Writer, instanceRoot, workTree string, kept []remo
 	}
 	taken := map[string]bool{}
 	for _, k := range kept {
-		fmt.Fprintf(w, "submodule repository %s:\n", removal.ScrubEvidence(k.Path, 1000))
+		fmt.Fprintf(w, "submodule repository %s:\n", shownPath(instanceRoot, k.Path))
 		for _, ev := range k.Evidence {
 			fmt.Fprintf(w, "  %s\n", removal.ScrubEvidence(ev, 600))
 		}
@@ -44,7 +45,7 @@ func printKeptSubmodules(w io.Writer, instanceRoot, workTree string, kept []remo
 		if len(k.Push) > 0 {
 			specs := k.Push[:min(len(k.Push), maxPushed)]
 			words := append([]string{k.Path, k.Path, k.PushTo}, specs...)
-			pushed = printGoOn(w, "to push the commits", "git --git-dir=%s --work-tree=%s push -- %s"+strings.Repeat(" %s", len(specs)), words...)
+			pushed = printGoOn(w, instanceRoot, "to push the commits", "git --git-dir=%s --work-tree=%s push -- %s"+strings.Repeat(" %s", len(specs)), words...)
 			if more := len(k.Push) - len(specs); pushed && more > 0 {
 				fmt.Fprintf(w, "  %d more to push aren't in that command; the next run of this one names them\n", more)
 			}
@@ -58,27 +59,70 @@ func printKeptSubmodules(w io.Writer, instanceRoot, workTree string, kept []remo
 			fmt.Fprintln(w)
 		}
 		if outer := outerKept(k, kept); outer != "" {
-			fmt.Fprintf(w, "  it is inside %s and moves with it\n", removal.ScrubEvidence(outer, 1000))
+			fmt.Fprintf(w, "  it is inside %s and moves with it\n", shownPath(instanceRoot, outer))
 			continue
 		}
+		lead, format, words := "to put it aside", "mv -- %s %s", []string{k.Path, ""}
 		if syscall.Access(k.Path, 2) != nil {
-			printGoOn(w, "to have it read and judged", "chmod -R u+rwX -- %s", k.Path)
-			continue
+			lead, format, words = "to have it read and judged", "chmod -R u+rwX -- %s", words[:1]
+		} else {
+			words[1] = asidePath(instanceRoot, workTree, k.Path, taken)
 		}
-		printGoOn(w, "to put it aside", "mv -- %s %s", k.Path, asidePath(instanceRoot, workTree, k.Path, taken))
+		if !printGoOn(w, instanceRoot, lead, format, words...) {
+			fmt.Fprintf(w, "  %s, do it by hand: a name in its path can't be shown here; look in %s\n", lead, nearestShown(instanceRoot, k.Path))
+		}
 	}
 	fmt.Fprintln(w, "then run the same command again")
 }
 
-// printGoOn prints one command of printKeptSubmodules, or says why there is none
-// and returns false.
-func printGoOn(w io.Writer, lead, format string, words ...string) bool {
-	if cmd, ok := pasteCommand(format, words...); ok {
-		fmt.Fprintf(w, "  %s: %s\n", lead, cmd)
-		return true
+// printGoOn prints one command of printKeptSubmodules. A command that holds a path
+// niwa can't show as it is, such as one with a name that reads as a token, is given
+// to run from the instance's root instead. It returns false, with nothing printed,
+// when that doesn't show either.
+func printGoOn(w io.Writer, instanceRoot, lead, format string, words ...string) bool {
+	cmd, ok := pasteCommand(format, words...)
+	if !ok {
+		below := make([]string, len(words))
+		for i, word := range words {
+			below[i] = belowRoot(instanceRoot, word)
+		}
+		cmd, ok = pasteCommand(format, below...)
+		lead += ", from the instance's root folder"
 	}
-	fmt.Fprintf(w, "  %s, do it by hand; no command is printed, because a name it would hold doesn't show as it is in a terminal\n", lead)
-	return false
+	if ok {
+		fmt.Fprintf(w, "  %s: %s\n", lead, cmd)
+	}
+	return ok
+}
+
+// belowRoot is path from the instance's root, or path itself when it isn't below that.
+func belowRoot(instanceRoot, path string) string {
+	if rel, ok := strings.CutPrefix(path, instanceRoot+string(filepath.Separator)); ok {
+		return rel
+	}
+	return path
+}
+
+// shownPath is path as a message names it, from the instance's root when it doesn't
+// show as it is.
+func shownPath(instanceRoot, path string) string {
+	if shown := removal.ScrubEvidence(path, 1000); shown == path {
+		return shown
+	}
+	return removal.ScrubEvidence(belowRoot(instanceRoot, path), 1000)
+}
+
+// nearestShown is the nearest folder above path that shows as it is.
+func nearestShown(instanceRoot, path string) string {
+	for dir := filepath.Dir(path); dir != instanceRoot && dir != filepath.Dir(dir); dir = filepath.Dir(dir) {
+		if word, ok := paste.Word(dir); ok {
+			return word
+		}
+		if word, ok := paste.Word(belowRoot(instanceRoot, dir)); ok {
+			return word + ", from the instance's root folder"
+		}
+	}
+	return "the instance's root folder"
 }
 
 // outerKept is the outermost other kept repository that k's lies in, or "".
