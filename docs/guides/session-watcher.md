@@ -1226,11 +1226,11 @@ again measures from the time written before the restart. A pass that finds
 the session on no dialog drops the dialog and its time, and the next dialog
 counts from its own first pass. A permission prompt that follows another with
 no such pass in between counts from its own first pass too. `prompt_id` is a
-digest of the time Claude Code last changed the session's status and of the
-ids of its open calls and its subagents', and holds nothing a call says. When
-niwa can't read one of them, it can't tell whether the prompt is the same, and
-the time starts again. A question that follows another shares its time. The
-wakes stay, so the daily limit holds
+digest of the time Claude Code last changed the session's status, of the status
+record's `waitingFor` and of the ids of its open calls and its subagents', and
+holds nothing a call says. When niwa can't read one of them, it can't tell
+whether the prompt is the same, and the time starts again. A question that
+follows another shares its time. The wakes stay, so the daily limit holds
 whatever the attempt count resets to. `host.json` beside them (schema
 `niwa.observe.unstick-host/v1`) holds the times of the acts the host began
 in the last hour. A file that can't be read gives `cant-tell` with
@@ -1684,12 +1684,13 @@ So does a missing field: if a later Claude Code version renames one, the
 observer leaves every permission prompt alone until niwa knows the new name. Each
 case has its own word in the table under [Decision lines](#decision-lines).
 
-**Which prompt it is** follows from two things: the open calls' ids and
-`statusUpdatedAt`, which Claude Code moves when a dialog changes. The ten minutes
-start again whenever either differs from the last pass, or when niwa can't tell.
+**Which prompt it is** follows from three things: the open calls' ids, the status
+record's `waitingFor`, and `statusUpdatedAt`, which Claude Code moves when a
+dialog changes. The ten minutes start again whenever one of them differs from the
+last pass, or when niwa can't tell.
 A session whose prompts keep changing never reaches ten minutes, and that's
 right: somebody is answering it. The unstick state keeps only a digest of the
-two, as `prompt_id`.
+three, as `prompt_id`.
 
 **The last look.** Right before the stop, after every other check, the act looks
 once more. For a permission prompt it reads all of the above again, checks that
@@ -1720,11 +1721,20 @@ open question, `statusUpdatedAt` and the record's `waitingFor` are the same. Wha
 subagents do beside it doesn't count: their other calls come and go behind the
 dialog.
 
-Two cases stay open, both only if `statusUpdatedAt` doesn't move with the
-dialog. One subagent's ordinary call may have brought up the dialog while another
-subagent's question waits behind it; niwa takes that question for the one on
-screen. And while the last look reads, a subagent may ask after its transcript
-was read, and the first question may be answered after that.
+Four cases stay open. In each the stop closes another question than the one the
+pass saw only if `statusUpdatedAt` doesn't move with the dialog:
+
+- one subagent's ordinary call may have brought up the dialog while another
+  subagent's question waits behind it; niwa takes that question for the one on
+  screen;
+- while the last look reads, a subagent may ask after its transcript was read,
+  and the first question may be answered after that;
+- beside an open question, a subagent with two calls open can hide another one
+  that has no transcript and that the job state doesn't show, since niwa compares
+  how many subagents the session waits for with how many calls subagents have
+  open;
+- a subagent's question from before the session's process last started counts as
+  cut off, so niwa doesn't count it even if it's still on screen.
 
 **The time that remains.** Claude Code has no way to stop a session only if it
 still stands on a given prompt. So a short time is left between niwa's last read

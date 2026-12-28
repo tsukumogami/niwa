@@ -115,7 +115,8 @@ func ReadQuestion(s PromptSources) PromptLook {
 func readQuestion(s PromptSources) (look PromptLook, callID string) {
 	job := sources.ReadJobLook(s.JobsDir, s.Session, s.Recorded)
 	calls := readOpenCalls(s, job.Agents)
-	// Without a record there is no time, whatever the error.
+	// Read last on purpose, as in ReadPrompt: its time vouches for the calls
+	// read before it. Without a record there is no time, whatever the error.
 	rec, _ := sources.ReadPromptRecord(s.SessionsDir, s.PID, s.Session)
 
 	switch {

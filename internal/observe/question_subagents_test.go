@@ -34,6 +34,21 @@ func (p *promptRecords) questionSources(session string) PromptSources {
 // subagent's question the pass saw, whatever else happened since. Claude Code
 // can leave the status time as it was when one of two dialogs is answered, so
 // it stays the same in every case that doesn't say otherwise.
+//
+// Three orders of events have no case here:
+//   - A change between the pass's own reads can't lead to a wrong stop: the last
+//     look reads everything again, so an identity put together from two dialogs
+//     matches only if each part still holds, and then the question the pass read
+//     is still the only one open.
+//   - A change after the subagents' transcripts and before the status record is
+//     seen by its time, since the record is read last. If the time doesn't move,
+//     it is the case the guide names as open: a subagent asks after its
+//     transcript was read.
+//   - A new session id is refused whatever the dialog is; in internal/cli
+//     TestAnActOnAContinuedSessionIsRefusedBeforeTheStop holds that at permission
+//     prompts. A new process has a status record of its own, with its own time,
+//     and one that comes up while the act runs is refused by the retask code
+//     every act goes through (TestRetaskRechecksBeforeStop).
 func TestAQuestionOfASubagentStillStands(t *testing.T) {
 	for _, tool := range []string{"AskUserQuestion", "ExitPlanMode"} {
 		for name, tc := range map[string]struct {
