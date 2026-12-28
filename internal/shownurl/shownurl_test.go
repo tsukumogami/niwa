@@ -178,6 +178,7 @@ func TestMarketplace(t *testing.T) {
 		"repo:https://app:made-up-pw@host/o/r":         "repo:https://host/o/r",
 		"repo:app:made-up-pw@host/o/r":                 "repo:host/o/r",
 		"repo:made-up-token@host":                      "repo:<name>/<path>",
+		"repo:x/app:made-up-pw@host/y":                 "repo:<name>/<path>",
 		"https://host/https://app:made-up-pw@host/o/r": ConfiguredSource,
 	} {
 		if got := Marketplace(raw); got != want {

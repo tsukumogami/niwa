@@ -263,6 +263,11 @@ var (
 		regexp.MustCompile(`eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]*`),
 	}
 
+	// otherToken starts other known tokens, and plainToken is one without a
+	// known start: 32 letters and digits or more. Only TokenShaped uses them.
+	otherToken = regexp.MustCompile(`^(?:sk_(?:live|test)_|xapp-|sq0(?:atp|csp)-|(?:ATCTT|ATATT|BBDC-|gldt-|glptt-|hf_)[A-Za-z0-9+/=_-]{16,})`)
+	plainToken = regexp.MustCompile(`^[A-Za-z0-9+/=_]{32,}$`)
+
 	// skToken is an sk- key. It counts only where sk- doesn't end a longer
 	// word, so task- and disk- survive.
 	skToken = regexp.MustCompile(`(^|[^A-Za-z0-9])sk-[A-Za-z0-9_-]{16,}`)
@@ -292,6 +297,18 @@ var (
 	// runs.
 	base64Run = regexp.MustCompile(`[A-Za-z0-9+=_-]{32,}`)
 )
+
+// TokenShaped reports whether s, a whole value, looks like a token: it starts as
+// a known one does, or it is a long run of letters and digits with both in it.
+func TokenShaped(s string) bool {
+	for _, re := range append([]*regexp.Regexp{otherToken, skToken}, tokenShapes...) {
+		if at := re.FindStringIndex(s); at != nil && at[0] == 0 {
+			return true
+		}
+	}
+	return plainToken.MatchString(s) && strings.ContainsAny(s, "0123456789") &&
+		strings.ContainsFunc(s, func(c rune) bool { return c >= 'A' && c <= 'Z' || c >= 'a' && c <= 'z' })
+}
 
 // scrubSecrets replaces every credential it recognises in s.
 func scrubSecrets(s string) string {
