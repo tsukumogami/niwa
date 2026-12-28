@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io/fs"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -110,6 +111,22 @@ func TestReadTurnAfterACutTurn(t *testing.T) {
 	result := fmt.Sprintf(`{"type":"user",%s,%s}`, stamp(3), resultText)
 	apiError := fmt.Sprintf(`{"type":"assistant","isApiErrorMessage":true,%s,"message":{"model":"a-model","stop_reason":"end_turn"}}`, stamp(3))
 	undated := func(line string, m int) string { return strings.Replace(line, stamp(m)+",", "", 1) }
+	// The lines Claude Code 2.1.353 was seen to leave, with made-up values: after
+	// a stop by niwa at a permission prompt or during a running tool, after a
+	// person's Escape there, and after a wake that follows such a stop.
+	call := func(m int) string {
+		return fmt.Sprintf(`{"type":"assistant",%s,"message":{"role":"assistant","model":"a-model","stop_reason":"tool_use","content":[{"type":"tool_use","id":"t2","name":"Bash","input":{}}]}}`, stamp(m))
+	}
+	bookkeeping := []string{`{"type":"last-prompt","lastPrompt":"go on"}`, fmt.Sprintf(`{"type":"system","subtype":"a-note",%s}`, stamp(3))}
+	callResult := func(m int, kind, text string) string {
+		return fmt.Sprintf(`{"type":"user",%s,"toolDenialKind":%q,"message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"t2","is_error":true,"content":%q}]}}`, stamp(m), kind, text)
+	}
+	stopLeaves := append([]string{human(1), call(2)}, bookkeeping...)
+	escapeLeaves := []string{human(1), call(2), callResult(3, "user-rejected", "The tool use was rejected"),
+		fmt.Sprintf(`{"type":"user","rowSource":"harness",%s,"message":{"role":"user","content":[{"type":"text","text":%q}]}}`, stamp(4), interrupted)}
+	wakeWrites := []string{callResult(5, "interrupted", "[Tool call interrupted: the session ended before it finished]"),
+		fmt.Sprintf(`{"type":"assistant",%s,"message":{"role":"assistant","model":"<synthetic>","stop_reason":"stop_sequence","content":[{"type":"text","text":"No response requested."}]}}`, stamp(6))}
+	wakeTurn := []string{laterPrompt(7, `"turnOrigin":"human","origin":{"kind":"human"},"promptSource":"typed","promptId":"p-7","parentUuid":"a-6"`, "go on"), laterAnswer(8)}
 	for name, c := range map[string]struct {
 		after        []string
 		byID, byTime TurnAfter
@@ -134,6 +151,13 @@ func TestReadTurnAfterACutTurn(t *testing.T) {
 		"a cut turn whose prompt has no date":        {[]string{undated(human(1), 1), cut(2), timer(4), laterAnswer(5)}, TurnRanAfter, TurnAfterUnknown},
 		"clean, then one cut off, no date":           {[]string{human(1), laterAnswer(2), undated(timer(4), 4), cut(5)}, TurnRanAfter, TurnAfterUnknown},
 		"clean, then a line that can't be decoded":   {[]string{human(1), laterAnswer(2), `{"type":"us`}, TurnRanAfter, TurnAfterUnknown},
+
+		"seen: a stop":                               {stopLeaves, TurnRanAfter, TurnCutAfter},
+		"seen: a person's Escape":                    {escapeLeaves, TurnRanAfter, TurnInterruptedAfter},
+		"seen: a stop, and what a wake writes first": {slices.Concat(stopLeaves, wakeWrites), TurnRanAfter, TurnCutAfter},
+		"seen: a stop, and the wake's turn":          {slices.Concat(stopLeaves, wakeWrites, wakeTurn), TurnRanAfter, TurnRanAfter},
+		"seen: the wake after the turn stopped":      {slices.Concat(wakeWrites, wakeTurn), TurnRanAfter, TurnRanAfter},
+		"seen: only what a wake writes first":        {wakeWrites, TurnAfterUnknown, TurnAfterUnknown},
 
 		// Claude Code's own unlabelled note doesn't begin a turn; a session's
 		// message, marked the same way, does. So a cut before a note does not show,
