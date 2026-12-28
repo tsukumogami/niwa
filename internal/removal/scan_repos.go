@@ -66,7 +66,7 @@ func (e *Env) ScanRepositories(ctx context.Context, instance string) []ScanRepos
 		case r.Prunable:
 			out = append(out, ScanRepository{Rel: r.Rel, Reason: r.Rel + ": a worktree whose working tree is gone (" + f.label(r.PrunedAt) + ")"})
 		case r.WorkTree == "" && r.InModules:
-			out = append(out, ScanRepository{Rel: r.Rel, Reason: r.Rel + ": a submodule's repository with no work tree; the scan can't read what it holds until git submodule update --init checks the submodule out again"})
+			out = append(out, ScanRepository{Rel: r.Rel, Reason: r.Rel + ": a submodule's repository with no work tree; the scan can't read what it holds. git submodule update --init can check the submodule out again, but discards what is staged in it"})
 		case r.WorkTree == "":
 			out = append(out, ScanRepository{Rel: r.Rel, Reason: r.Rel + ": a repository with no work tree; the scan can't read what it holds"})
 		default:

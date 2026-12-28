@@ -664,18 +664,23 @@ may be the only copy:
 
 The removal rule also judges submodules that aren't checked out: after `git
 submodule deinit`, in a linked worktree whose folder is gone, or in the
-repository of another submodule. In one with nothing checked out it looks for
-unpushed commits, stashes and staged changes, and one with none of these doesn't
-keep the instance. A linked worktree made from a submodule keeps it, also with
+repository of another submodule. Each is judged as a clone is, so its remote has to
+be one niwa recognizes (see `proof_remotes`). One with nothing checked out has no
+files to judge, but its unpushed commits, stashes and staged changes keep the
+instance. A linked worktree made from a checked-out submodule keeps it, also with
 everything pushed: remove that worktree with `git worktree remove` first.
 
-What is left of a submodule's repository, such as a folder with only a `config`
-after a failed `git submodule update`, keeps the instance. The kept line names
-the folder: delete it if nothing in it is needed.
+What is left of a submodule's repository, a folder that still has its `HEAD`, its
+`config` or its objects, keeps the instance. The kept line names the folder:
+delete it if nothing in it is needed.
 
-`niwa destroy` without `--force` also scans for work, and that scan refuses while
-a submodule's repository has nothing checked out. Run `git submodule update
---init` in the clone or the worktree it belongs to, then destroy again.
+`niwa cleanup`, and `niwa destroy` and `niwa reset` without `--force`, also scan
+for work, and that scan refuses while a submodule's repository has nothing checked
+out, whatever it holds. To get past it, first save what you need from the
+repository the message names. If its submodule and the clone or worktree it
+belongs to are still there, run `git submodule update --init --recursive` in that
+clone or worktree: this discards changes staged in the submodule. Otherwise delete
+the repository.
 
 ### Leftover commits
 
@@ -2522,9 +2527,10 @@ Bash gets past it.
   the instance's sessions is left, as described below. It keeps the session records, so work in a
   session's job directory, which only destroy deletes, doesn't refuse it. And
   a repository whose only change is the commit it records for a submodule that
-  isn't checked out no longer refuses: the check doesn't read that pointer, for
-  destroy either. A checked-out submodule is judged as a repository of its own, and
-  one that is clean and pushed doesn't keep the instance.
+  isn't checked out no longer refuses, unless the submodule's repository is still
+  there: the check doesn't read that pointer, for destroy either. A checked-out
+  submodule is judged as a repository of its own, and one that is clean and pushed
+  doesn't keep the instance.
   A file that only your global excludes ignore counts as untracked work. A
   `.DS_Store` matched by `~/.config/git/ignore` or by a global
   `core.excludesFile` is the usual case: the check's git doesn't read global

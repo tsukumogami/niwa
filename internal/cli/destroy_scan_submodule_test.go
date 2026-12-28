@@ -13,7 +13,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
-// The scan an unforced destroy and reset run is asked alone here, without the
+// The scan cleanup and an unforced destroy or reset run is asked alone here, without the
 // removal rule beside it: neither may count on the other to find a submodule's
 // work.
 
@@ -81,7 +81,7 @@ func TestDestroyScanSubmodule_CleanAndPushedHasNoFinding(t *testing.T) {
 	}
 }
 
-func TestDestroyScanSubmodule_FindsAllItsWork(t *testing.T) {
+func TestDestroyScanSubmodule_FindsEachKindOfWork(t *testing.T) {
 	commit := func(t *testing.T, dir string) {
 		writeTestFile(t, filepath.Join(dir, "work.txt"), "only here\n")
 		passGit(t, dir, "add", "work.txt")

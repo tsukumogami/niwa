@@ -138,7 +138,9 @@ func TestDamagedSubmoduleKeeps(t *testing.T) {
 	}{
 		{"no HEAD", []string{"HEAD"}},
 		{"no objects", []string{"objects"}},
-		{"only a config, as a failed update leaves it", []string{"HEAD", "objects", "refs"}},
+		{"only a config", []string{"HEAD", "objects", "refs"}},
+		{"no HEAD and no config", []string{"HEAD", "config"}},
+		{"only its objects", []string{"HEAD", "config", "refs", "logs", "index"}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			f := newModuleFixture(t)
@@ -176,6 +178,12 @@ func TestPushedSubmodulesDontKeep(t *testing.T) {
 		{"a slash in the name", func(t *testing.T, f moduleFixture) {
 			f.addModule(t, "third/lib")
 			putAway(t, f.clone, "third/lib")
+		}},
+		{"names git uses in a store", func(t *testing.T, f moduleFixture) {
+			for _, name := range []string{"third/objects", "fourth/objects/pack", "fifth/refs"} {
+				f.addModule(t, name)
+				putAway(t, f.clone, name)
+			}
 		}},
 		{"a branch named config", func(t *testing.T, f moduleFixture) {
 			f.addModule(t, "lib")
@@ -364,8 +372,8 @@ func TestUnreadableSubmoduleFolderKeeps(t *testing.T) {
 	}
 }
 
-// A link among the submodules' stores keeps the instance, and is never followed.
-// A store's own links, such as one to a hook, do neither.
+// A link among the submodules' stores keeps the instance. A store's own links,
+// such as one to a hook, don't. Neither is followed.
 func TestLinkAmongSubmodulesIsNotFollowed(t *testing.T) {
 	f := newModuleFixture(t)
 	f.addModule(t, "lib")
@@ -391,7 +399,8 @@ func TestLinkAmongSubmodulesIsNotFollowed(t *testing.T) {
 	}
 }
 
-// A name from disk is shown with the characters that don't print.
+// A name from disk with characters that don't print is shown quoted, with those
+// characters spelled out.
 func TestSubmoduleNameIsShownQuoted(t *testing.T) {
 	const shown = `"tools/app/.git/modules/l\x1b[2Kib"`
 	f := newModuleFixture(t)
@@ -620,8 +629,8 @@ func TestNestedCheckedOutSubmodule(t *testing.T) {
 	})
 }
 
-// With nothing checked out, a store whose work tree can't be read off its
-// configuration or can't be looked at is kept as one that couldn't be checked.
+// A store whose work tree can't be read off its configuration, or can't be looked
+// at, is kept as one that couldn't be checked.
 func TestSubmoduleWhoseWorkTreeCantBeToldKeeps(t *testing.T) {
 	for _, c := range []struct {
 		name string

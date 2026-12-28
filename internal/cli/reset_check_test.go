@@ -417,7 +417,8 @@ func TestResetCheck_AnUninitializedSubmodulePasses(t *testing.T) {
 
 // What a changed submodule pointer alone does: reset answers as destroy does.
 // With everything pushed, neither a checked-out submodule nor a pointer staged
-// for one keeps the instance.
+// for one keeps the instance, also when the submodule isn't checked out and its
+// repository is gone.
 func TestResetCheck_AChangedSubmodulePointerIsJudgedAsDestroyJudgesIt(t *testing.T) {
 	for _, tc := range []struct {
 		name       string

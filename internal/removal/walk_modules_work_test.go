@@ -21,7 +21,7 @@ func (f moduleFixture) nestedModule(t *testing.T) string {
 	return filepath.Join(lib, "nested")
 }
 
-// moduleWork is the work a submodule at dir can hold only on this disk, and what
+// moduleWork is kinds of work a submodule at dir can hold only on this disk, and what
 // the message that keeps the instance for it says.
 var moduleWork = []struct {
 	name, why string
@@ -77,9 +77,8 @@ func (f moduleFixture) keepsFor(t *testing.T, rel, why string) {
 	}
 }
 
-// A checked-out submodule, at any depth, keeps the instance for all work only it
-// has.
-func TestCheckedOutSubmoduleKeepsAllItsWork(t *testing.T) {
+// A checked-out submodule, at any depth, keeps the instance for each kind of work.
+func TestCheckedOutSubmoduleKeepsEachKindOfWork(t *testing.T) {
 	for _, w := range moduleWork {
 		t.Run(w.name, func(t *testing.T) {
 			t.Run("in the clone", func(t *testing.T) {
@@ -97,8 +96,8 @@ func TestCheckedOutSubmoduleKeepsAllItsWork(t *testing.T) {
 	}
 }
 
-// A submodule put away keeps the instance for all work its repository still has.
-func TestSubmodulePutAwayKeepsAllItsWork(t *testing.T) {
+// A submodule put away keeps the instance for each kind its repository still has.
+func TestSubmodulePutAwayKeepsEachKindOfWork(t *testing.T) {
 	for _, w := range moduleWork {
 		if w.files {
 			continue
@@ -119,6 +118,17 @@ func TestSubmodulePutAwayKeepsAllItsWork(t *testing.T) {
 			})
 		})
 	}
+}
+
+// A worktree made from a submodule that was put away since is still judged.
+func TestSubmodulePutAwayKeepsTheWorkOfItsOwnWorktree(t *testing.T) {
+	f := newModuleFixture(t)
+	f.addModule(t, "lib")
+	own := filepath.Join(f.instance, "own")
+	gitRun(t, filepath.Join(f.clone, "lib"), "worktree", "add", "-q", "--detach", own)
+	gitRun(t, f.clone, "submodule", "deinit", "-q", "-f", "lib")
+	writeFile(t, filepath.Join(own, "lib.txt"), "changed\n")
+	f.keepsFor(t, "own", "lib.txt")
 }
 
 // A checked-out submodule git can't read keeps the instance.

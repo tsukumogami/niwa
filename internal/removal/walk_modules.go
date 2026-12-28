@@ -19,8 +19,8 @@ const maxStoreConfigBytes = 1 << 20
 // scanModules records every submodule store under the modules/ of gitDir, a git
 // directory or a worktree admin directory, whether or not a submodule is checked
 // out from it. A store can lie at any depth, since a submodule's name may hold a
-// slash, and directly in another submodule's store. What is left of a store, and
-// what can't be read, keeps the unit.
+// slash, and directly in another submodule's store. What is left of a store
+// (leftOfModule says what counts), and what can't be read, keeps the unit.
 func (w *walker) scanModules(gitDir string) {
 	modules := filepath.Join(gitDir, "modules")
 	if w.realDir(modules) {
@@ -125,9 +125,10 @@ func isFile(dir, name string) (bool, error) {
 }
 
 // leftOfModule reports whether dir, which isn't a git directory, is what is left
-// of a submodule's store. Among the folders of a modules/ a HEAD or config there
-// says so. Inside a store other programs keep a config of their own, so there it
-// has to lie beside another part of a store, or be one git wrote.
+// of a submodule's store. A folder of git objects there says so anywhere, since
+// commits may be recovered from it. Among the folders of a modules/ a HEAD or
+// config does too. Inside a store other programs keep a config of their own, so
+// there it has to lie beside another part of a store, or be one git wrote.
 func leftOfModule(dir string, inStore bool) (bool, error) {
 	there := map[string]bool{}
 	for _, name := range []string{"HEAD", "config", "objects", "refs"} {
@@ -137,6 +138,11 @@ func leftOfModule(dir string, inStore bool) (bool, error) {
 		}
 		folder := name == "objects" || name == "refs"
 		there[name] = err == nil && info.IsDir() == folder
+	}
+	if there["objects"] {
+		if objects, err := holdsObjects(filepath.Join(dir, "objects")); err != nil || objects {
+			return objects, err
+		}
 	}
 	switch {
 	case !inStore:
@@ -154,6 +160,29 @@ func leftOfModule(dir string, inStore bool) (bool, error) {
 		return false, err
 	}
 	return bytes.Contains(bytes.ToLower(b), []byte("repositoryformatversion")), nil
+}
+
+// holdsObjects reports whether dir is a folder of git objects: git makes a pack/
+// and an info/ in each. A submodule may be named objects, or objects/pack, so one
+// that is a git directory itself doesn't count.
+func holdsObjects(dir string) (bool, error) {
+	if whole, err := gitDirAt(dir); err != nil || whole {
+		return false, err
+	}
+	for _, name := range []string{"pack", "info"} {
+		sub := filepath.Join(dir, name)
+		info, err := os.Lstat(sub)
+		if err := unlessGone(err); err != nil {
+			return false, err
+		}
+		if err != nil || !info.IsDir() {
+			continue
+		}
+		if whole, err := gitDirAt(sub); err != nil || !whole {
+			return err == nil, err
+		}
+	}
+	return false, nil
 }
 
 // shownName is a path as a message names it: as it is, or quoted when it holds a
