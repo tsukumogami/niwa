@@ -337,7 +337,7 @@ func TestCompose_AfterADeathOfASecondSessionsCall(t *testing.T) {
 					want = secondSession
 					wantLevel(t, r, authority.Strict)
 				}
-				if owner, err := workspace.AuthorityRecordSession(r.Root, r.DispatchID); err != nil || owner != want {
+				if owner, _, err := workspace.AuthorityRecordSession(r.Root, r.DispatchID); err != nil || owner != want {
 					t.Errorf("the authority record is of %s, %v, want %s", owner, err, want)
 				}
 				if want == holderSession {

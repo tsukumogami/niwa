@@ -20,6 +20,12 @@ func (e *AuthoritySessionError) Error() string {
 
 func (e *AuthoritySessionError) Unwrap() error { return e.Err }
 
+// The records AuthorityRecordSession goes by.
+const (
+	SessionFromLaunchRecord = "launch record"
+	SessionFromLineageEntry = "lineage entry"
+)
+
 // AuthorityRecordSession is the id of the session the authority record of a
 // dispatch belongs to, empty when no record names one yet. An instance can hold
 // one session after another, all of one dispatch, and only one authority record.
@@ -28,23 +34,23 @@ func (e *AuthoritySessionError) Unwrap() error { return e.Err }
 // writes when the session changes: niwa resume moves it, and only it, to the new
 // id of a session it brought back under one, and a composed launch writes it
 // after the authority record and the lineage entry. The lineage entry counts only
-// when no launch record names a session.
-func AuthorityRecordSession(root, dispatchID string) (string, error) {
+// when no launch record names a session. record says which of the two it was.
+func AuthorityRecordSession(root, dispatchID string) (sessionID, record string, err error) {
 	path, err := LaunchRecordPath(root, dispatchID)
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 	launch, err := ReadLaunchRecordChecked(root, dispatchID)
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
 	case err != nil:
-		return "", &AuthoritySessionError{Path: path, Class: launchRecordClass(err), Err: err}
+		return "", "", &AuthoritySessionError{Path: path, Class: launchRecordClass(err), Err: err}
 	case launch.SessionID != "":
-		return launch.SessionID, nil
+		return launch.SessionID, SessionFromLaunchRecord, nil
 	}
 
 	if path, err = lineageEntryPath(root, dispatchID); err != nil {
-		return "", err
+		return "", "", err
 	}
 	entry, found, err := ReadLineageEntry(root, dispatchID)
 	if err != nil {
@@ -53,12 +59,12 @@ func AuthorityRecordSession(root, dispatchID string) (string, error) {
 		if errors.As(err, &bad) {
 			class = bad.Class
 		}
-		return "", &AuthoritySessionError{Path: path, Class: class, Err: err}
+		return "", "", &AuthoritySessionError{Path: path, Class: class, Err: err}
 	}
-	if !found {
-		return "", nil
+	if !found || entry.Parsed.Entry.SessionID == "" {
+		return "", "", nil
 	}
-	return entry.Parsed.Entry.SessionID, nil
+	return entry.Parsed.Entry.SessionID, SessionFromLineageEntry, nil
 }
 
 // launchRecordClass says what is wrong with a launch record that gave err.

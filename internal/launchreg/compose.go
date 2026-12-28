@@ -182,7 +182,7 @@ func (c Composing) plan(now time.Time) (writes []composeWrite, release func(), e
 	// The authority record stays as it is when it's this session's already. It
 	// isn't yet after a call that was killed before the launch record: what it
 	// wrote is written anew.
-	owner, err := workspace.AuthorityRecordSession(c.Root, c.DispatchID)
+	owner, _, err := workspace.AuthorityRecordSession(c.Root, c.DispatchID)
 	if err != nil {
 		return nil, nil, err
 	}

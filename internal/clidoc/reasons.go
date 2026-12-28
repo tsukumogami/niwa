@@ -152,7 +152,8 @@ const ReasonPersonOnly = "person-only"
 // ReasonTargetUnusable is the reason niwa authority change gives when the
 // session it names has no authority record it can change: no usable dispatch
 // id or instance, a copy that is missing, unreadable or malformed, one a
-// later niwa wrote, or a change that would take it past the size limit.
+// later niwa wrote, one that belongs to another session by now or for which
+// that can't be read, or a change that would take it past the size limit.
 const ReasonTargetUnusable = "target-unusable"
 
 // Reasons that several commands and the library give. ReasonHeldByProgram is

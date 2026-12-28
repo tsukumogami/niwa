@@ -743,3 +743,40 @@ func TestRekeyRepairNeedsTheListing(t *testing.T) {
 		t.Error("the records changed without a listing")
 	}
 }
+
+// A resume that couldn't write the launch record leaves the old id in it, so a
+// change for the new one is refused. Running niwa resume again with the id the
+// refusal names settles that. The new id wouldn't: no launch record names it.
+func TestRekeyStopAuthorityChange(t *testing.T) {
+	f := newRekeyFixture(t)
+	check := func() error {
+		t.Helper()
+		c, err := resolveDispatchedSession(f.root, authorityChangeCommand, lifecycleNewID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return checkRecordSession(f.root, c)
+	}
+
+	write := launchreg.WriteLaunchRecord
+	t.Cleanup(func() { launchreg.WriteLaunchRecord = write })
+	launchreg.WriteLaunchRecord = func(string, workspace.LaunchRecord) error { return errors.New("no space left on device") }
+	if _, stderr, err := runResumeJSON(t, resumeTestInstance); err != nil {
+		t.Fatalf("resume: %v\n%s", err, stderr)
+	}
+	if err := check(); err == nil || !strings.Contains(err.Error(), "run niwa resume "+resumeTestSessionID+" again") {
+		t.Errorf("after the resume: %v", err)
+	}
+
+	launchreg.WriteLaunchRecord = write
+	f.runsNow(lifecycleNewID)
+	f.refusesRunning(t, lifecycleNewID)
+	if got := f.launchRecordID(t); got != resumeTestSessionID {
+		t.Fatalf("a resume by the new id moved the record to %s", got)
+	}
+	f.refusesRunning(t, resumeTestSessionID)
+	f.settled(t)
+	if err := check(); err != nil {
+		t.Errorf("after running it again: %v", err)
+	}
+}

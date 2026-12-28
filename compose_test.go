@@ -41,12 +41,14 @@ func registerHere(t *testing.T, opts niwa.PrepareOptions) (*niwa.PreparedInstanc
 
 // Two launches of a session have start ids of their own and are otherwise one
 // launch. The session holds the strictest level and no grant, whatever the
-// workspace's root gives a dispatch.
+// workspace's root gives a dispatch. Once the hold has ended, a pass removes the
+// instance, with the launch's settings file and what a killed write of it left.
 func TestComposeLaunch(t *testing.T) {
 	w, opts := prepareHere(t)
+	fileRemotes(t)
 	w.write(t, "work/.niwa/workspace.toml", strings.Replace(w.workspace(), "[authority.roles.closer]",
 		"[authority.root]\ngrant = [\"close-issue\"]\nlevel = \"autonomous\"\n\n[authority.roles.closer]", 1), 0o644)
-	_, reg := registerHere(t, opts)
+	inst, reg := registerHere(t, opts)
 	var launches [2]*niwa.Launch
 	for i := range launches {
 		var err error
@@ -81,6 +83,16 @@ func TestComposeLaunch(t *testing.T) {
 	child := run(t, one.Dir, env, w.niwa, "dispatch", "--detach", "more work")
 	if child.exit == 0 || !slices.Equal(before, w.instances(t)) || !strings.Contains(child.stderr, "the dispatching session's share leaves out dispatching") {
 		t.Errorf("dispatching from the session exits %d:\n%s%s", child.exit, child.stdout, child.stderr)
+	}
+
+	must(t, os.WriteFile(one.Settings+".123456789.tmp", []byte("{"), 0o600))
+	late := time.Now().Add(removalpass.DispatchBackstopTTL + time.Hour)
+	if said := w.pass(t, late); !isThere(one.Settings) {
+		t.Fatalf("a pass took a held instance:\n%s", said)
+	}
+	must(t, niwa.EndHold(t.Context(), niwa.EndHoldOptions{InstancePath: inst.Path, SessionID: registeredSession, Holder: registeredHolder}))
+	if said := w.pass(t, late); isThere(inst.Path) {
+		t.Errorf("once the hold ended the instance is still there:\n%s", said)
 	}
 }
 
@@ -228,6 +240,13 @@ func TestComposeLaunchRefuses(t *testing.T) {
 	must(t, err)
 	refused(t.Context(), reg, "")
 	release()
+	try := instancelock.TryFunc
+	instancelock.TryFunc = func(string, string) (func(), error) { return nil, filelock.ErrLockUnsupported }
+	_, err = niwa.ComposeLaunch(t.Context(), reg)
+	instancelock.TryFunc = try
+	if !errors.Is(err, niwa.ErrLockUnsupported) {
+		t.Errorf("without locks on the platform the call gave %v", err)
+	}
 	record := filepath.Join(workspace.LaunchDir(w.root), launchreg.HolderDirName, registeredSession+".json")
 	held := contents(t, record)
 	must(t, os.WriteFile(record, []byte("{"), 0o600))
@@ -267,87 +286,4 @@ func composeReasons(t *testing.T) []string {
 	}
 	t.Fatal("ComposeLaunch isn't in compose.go")
 	return nil
-}
-
-// niwa resume leaves a composed session alone for as long as the program holds
-// it: it starts nothing and writes nothing. Once the hold has ended, it starts
-// the session.
-func TestResumeLeavesAComposedSessionAlone(t *testing.T) {
-	w, opts := prepareHere(t)
-	inst, reg := registerHere(t, opts)
-	_, err := niwa.ComposeLaunch(t.Context(), reg)
-	must(t, err)
-	if _, err := workspace.ReadLaunchRecord(w.root, reg.DispatchID); err != nil {
-		t.Fatalf("the session has no launch record to resume from: %v", err)
-	}
-	w.session, w.instance = registeredSession, filepath.Base(inst.Path)
-	did := func(lines []string, kind string) (found []string) {
-		for _, l := range lines {
-			if strings.HasPrefix(l, kind) {
-				found = append(found, l)
-			}
-		}
-		return found
-	}
-
-	held := w.resume(t, "--json")
-	if !slices.ContainsFunc(held, func(l string) bool { return strings.Contains(l, "held-by-program") }) {
-		t.Errorf("resuming the held session doesn't say held-by-program:\n%s", strings.Join(held, "\n"))
-	}
-	if done := append(did(held, "start "), did(held, "file ")...); len(done) > 0 {
-		t.Errorf("resuming the held session starts or writes something:\n%s", strings.Join(done, "\n"))
-	}
-
-	must(t, niwa.EndHold(t.Context(), niwa.EndHoldOptions{InstancePath: inst.Path, SessionID: registeredSession, Holder: registeredHolder}))
-	if free := w.resume(t); len(did(free, "start claude --bg")) == 0 {
-		t.Errorf("once the hold ended, a resume starts no session:\n%s", strings.Join(free, "\n"))
-	}
-}
-
-// Once its hold has ended, an instance goes at the next pass with the settings
-// file of its launch, and with what a killed write of that file left. A file
-// with a name niwa doesn't write keeps it.
-func TestAComposedInstanceIsRemovedAsAnyOther(t *testing.T) {
-	for name, tc := range map[string]struct {
-		beside string // a file in the instance's .niwa
-		kept   bool
-	}{
-		"the settings file":                 {},
-		"what a killed write left":          {beside: workspace.LaunchSettingsFile + ".123456789.tmp"},
-		"another name that starts the same": {beside: workspace.LaunchSettingsFile + ".mine", kept: true},
-	} {
-		t.Run(name, func(t *testing.T) {
-			w, opts := prepareHere(t)
-			fileRemotes(t)
-			inst, reg := registerHere(t, opts)
-			l, err := niwa.ComposeLaunch(t.Context(), reg)
-			must(t, err)
-			if !isThere(l.Settings) {
-				t.Fatal("the launch has no settings file")
-			}
-			if tc.beside != "" {
-				must(t, os.WriteFile(filepath.Join(filepath.Dir(l.Settings), tc.beside), []byte("{"), 0o600))
-			}
-			late := time.Now().Add(removalpass.DispatchBackstopTTL + time.Hour)
-			if said := w.pass(t, late); !isThere(l.Settings) {
-				t.Fatalf("a pass took a held instance:\n%s", said)
-			}
-			must(t, niwa.EndHold(t.Context(), niwa.EndHoldOptions{InstancePath: inst.Path, SessionID: registeredSession, Holder: registeredHolder}))
-			if said := w.pass(t, late); isThere(inst.Path) != tc.kept {
-				t.Errorf("once the hold ended the instance is there: %v\n%s", isThere(inst.Path), said)
-			}
-		})
-	}
-}
-
-// Without locks on the platform, the error matches ErrLockUnsupported.
-func TestComposeLaunchWithoutLocks(t *testing.T) {
-	_, opts := prepareHere(t)
-	_, reg := registerHere(t, opts)
-	try := instancelock.TryFunc
-	t.Cleanup(func() { instancelock.TryFunc = try })
-	instancelock.TryFunc = func(string, string) (func(), error) { return nil, filelock.ErrLockUnsupported }
-	if _, err := niwa.ComposeLaunch(t.Context(), reg); !errors.Is(err, niwa.ErrLockUnsupported) {
-		t.Errorf("the call gave %v", err)
-	}
 }

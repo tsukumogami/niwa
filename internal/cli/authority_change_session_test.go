@@ -60,8 +60,15 @@ func (f *changeFixture) wantUnusable(t *testing.T, err error, detail, root, inst
 	}
 }
 
-const nowOther = "session " + modeTestSession + "'s instance now belongs to session " + modeTestOther +
-	", so nothing was changed; to change that session's authority, name it with --session"
+// The refusals of a change whose record is another session's, by the record that
+// says so.
+const (
+	launchNamesOther = "niwa's launch record for this instance names session " + modeTestOther + ", not " + modeTestSession +
+		", so nothing was changed; if a resume was cut short, run niwa resume " + modeTestOther + " again; to change " + modeTestOther +
+		"'s authority, name it with --session"
+	entryNamesOther = "niwa's lineage entry for this instance names session " + modeTestOther + ", not " + modeTestSession +
+		", so nothing was changed; to change " + modeTestOther + "'s authority, name it with --session"
+)
 
 // A change asked for while the instance's launch is composed for another session
 // waits for that, and then changes nothing.
@@ -103,7 +110,7 @@ func TestAuthorityChange_WaitsForAnotherSessionsLaunch(t *testing.T) {
 		t.Fatal(err)
 	}
 	root, instance := f.recordFiles(t)
-	f.wantUnusable(t, <-done, nowOther, root, instance)
+	f.wantUnusable(t, <-done, launchNamesOther, root, instance)
 }
 
 // The launch record says whose the authority record is when it names a session,
@@ -141,7 +148,11 @@ func TestAuthorityChange_WhoseRecordItIs(t *testing.T) {
 			root, instance := f.recordFiles(t)
 			err := f.addAuthority(t)
 			if !tc.allowed {
-				f.wantUnusable(t, err, nowOther, root, instance)
+				want := entryNamesOther
+				if tc.launch != "" {
+					want = launchNamesOther
+				}
+				f.wantUnusable(t, err, want, root, instance)
 				return
 			}
 			if err != nil || f.wakes != 1 {

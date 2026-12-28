@@ -672,9 +672,9 @@ every removal pass leaves the instance whole, and `niwa stop`, `niwa cleanup`,
 with `held-by-program`. Apart from a `niwa watch` review, which retask takes too,
 resume and retask take only a session with a launch record, so they give
 `unknown-target` for one you registered and haven't composed a launch for yet. For
-one whose launch you composed, retask gives `invalid-record`, during the hold and
-after it: niwa has no short id of a session it didn't start. What
-the hold covers, and how a person ends the hold of a program that is gone, is in
+one whose launch you composed, retask gives `invalid-record`, since niwa has no
+short id of a session it didn't start. After the hold, `niwa resume` gives it one.
+What the hold covers, and how a person ends the hold of a program that is gone, is in
 [the instance guide](ephemeral-session-instances.md#an-instance-a-program-holds).
 
 Call it before you start the session. It doesn't start one, and it writes no launch
@@ -779,8 +779,6 @@ session stays held, so compose again or end the hold. A call whose process was
 killed leaves what it wrote, and the instance stays held too. Your program can't
 compose for that session after a restart, because the registration went with the
 process: end the hold and prepare another instance.
-
-Like `RegisterSession`, the call takes the instance's lock and doesn't wait for it.
 
 A `Launch` holds the session's variables and the task. Printing, logging and
 encoding it leave both out, as they do for `PrepareOptions` and

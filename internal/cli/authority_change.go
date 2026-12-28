@@ -594,11 +594,11 @@ func (ch *authorityChanger) checkTarget(targetSession string, rec authority.Reco
 	return nil
 }
 
-// checkRecordSession refuses when the authority record of c's dispatch belongs
-// to another session than c by now. One that no record gives to a session yet,
+// checkRecordSession refuses when the records say that the authority record of
+// c's dispatch belongs to another session id than c's. One that no record gives to a session yet,
 // as right after a dispatch, is c's.
 func checkRecordSession(root string, c sessionlist.Candidate) error {
-	owner, err := workspace.AuthorityRecordSession(root, c.DispatchID)
+	owner, record, err := workspace.AuthorityRecordSession(root, c.DispatchID)
 	var unread *workspace.AuthoritySessionError
 	switch {
 	case errors.As(err, &unread):
@@ -607,8 +607,14 @@ func checkRecordSession(root string, c sessionlist.Candidate) error {
 	case err != nil:
 		return err
 	case owner != "" && owner != c.SessionID:
+		// A resume cut short left the old id in the launch record, and niwa resume
+		// finds the session by that one. Without a launch record it finds none.
+		again := ""
+		if record == workspace.SessionFromLaunchRecord {
+			again = fmt.Sprintf("if a resume was cut short, run niwa resume %s again; ", shellword.Token(owner))
+		}
 		return waitRefuse(authorityChangeCommand, clidoc.ReasonTargetUnusable,
-			"session %s's instance now belongs to session %s, so nothing was changed; to change that session's authority, name it with --session", c.SessionID, owner)
+			"niwa's %s for this instance names session %s, not %s, so nothing was changed; %sto change %s's authority, name it with --session", record, owner, c.SessionID, again, owner)
 	}
 	return nil
 }

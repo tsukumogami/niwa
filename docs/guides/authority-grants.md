@@ -2034,6 +2034,11 @@ A change for any other session is refused with `target-unusable`, and so is one 
 which niwa can't read the record that decides. Neither writes anything or wakes the
 session.
 
+A `niwa resume` that stopped before it had moved every record to a session's new id
+leaves the old id in the launch record, so a change for the new one is refused too.
+Run `niwa resume` again with the old id, which the refusal names, and the change
+works.
+
 ### A host that also runs an older niwa
 
 A niwa from before `niwa authority change` (v0.56.0 and earlier) reads a
