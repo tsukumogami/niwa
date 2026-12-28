@@ -3000,16 +3000,15 @@ endpoint isn't looked up.
 A dispatch that names a branch or tag has to name it once, as a literal name
 made of ASCII letters, digits and `. _ / + - # @ = ,`. The name can't start with
 `-`, `/`, `.`, `=` or `@`, end in `/` or `.`, hold `..` or `//`, or be longer than
-250 characters. A REST dispatch
-that takes its fields from a file (`--input`), or whose `ref` is given with
-`-F` as a number, `true`, `false` or `null`, isn't looked up.
+250 characters. A REST dispatch that takes its fields from a file (`--input`),
+or whose `ref` is given with `-F` as a number, `true`, `false` or `null`, isn't
+looked up.
 
 Some spellings of a dispatch that passed before are refused now, because they
-aren't looked up: a branch or tag that is empty, given twice or holds another
-character than those, `--json=true`, a REST body from `--input`, a REST `ref`
-given with `-F` as a number, `true`, `false` or `null`, and a REST path with
-a `?`, a `%` or a `#` in it; write
-`gh workflow run ci.yml --ref dev -f key=value` instead.
+aren't looked up: a branch or tag that is empty, given twice or breaks one of
+those rules, `--json=true`, a REST body from `--input`, a REST `ref` given with
+`-F` as a number, `true`, `false` or `null`, and a REST path with a `?`, a `%`
+or a `#` in it; write `gh workflow run ci.yml --ref dev -f key=value` instead.
 
 The gate also keeps its earlier checks behind that rule: a line that writes
 one of those variables, runs `env` with an option or runs a program that
