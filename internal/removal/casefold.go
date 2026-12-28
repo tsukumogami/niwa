@@ -1,10 +1,17 @@
 package removal
 
 import (
+	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
+
+	"golang.org/x/sys/unix"
+
+	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
 // Tracked files whose case differs only on disk.
@@ -55,9 +62,9 @@ func DropCaseTwins(workTree string, tracked, untracked []string) []string {
 }
 
 // dropCaseTwinEntries is DropCaseTwins over status entries: only untracked
-// entries are candidates, and an index that wasn't read drops nothing.
-func dropCaseTwinEntries(workTree string, entries []statusEntry, index []indexEntry, indexErr error) []statusEntry {
-	if indexErr != nil || len(index) == 0 {
+// entries are candidates.
+func dropCaseTwinEntries(workTree string, entries []statusEntry, index []indexEntry) []statusEntry {
+	if len(index) == 0 {
 		return entries
 	}
 	var untracked []string
@@ -83,6 +90,70 @@ func dropCaseTwinEntries(workTree string, entries []statusEntry, index []indexEn
 			continue
 		}
 		out = append(out, en)
+	}
+	return out
+}
+
+// settleEntries is what git's status printed, less the tracked files whose case
+// differs only on disk, with an untracked entry for what the status leaves out
+// where a submodule has no repository (workspace.UnseenInSubmodules). Every status
+// this package judges or compares goes through it, so that two reads of the same
+// tree compare.
+func settleEntries(workTree string, entries []statusEntry, index []indexEntry) ([]statusEntry, error) {
+	entries = dropCaseTwinEntries(workTree, entries, index)
+	var submodules []string
+	for _, ie := range index {
+		if ie.Submodule {
+			submodules = append(submodules, ie.Path)
+		}
+	}
+	unseen, err := workspace.UnseenInSubmodules(workTree, submodules)
+	if err != nil {
+		return entries, fmt.Errorf("looking into the submodules' folders: %s", errText(err))
+	}
+	for _, p := range unseen {
+		entries = append(entries, statusEntry{Kind: "untracked", Path: p, Unseen: true})
+	}
+	return entries, nil
+}
+
+// checkoutsAt is the path of each submodule in index whose folder in workTree has a
+// .git entry. settleEntries leaves such a folder to the walk, and a snapshot walks
+// nothing, so snapshots compare this list: one that is new in it was never judged.
+func checkoutsAt(workTree string, index []indexEntry) ([]string, error) {
+	var out []string
+	for _, ie := range index {
+		if !ie.Submodule || slices.Contains(out, ie.Path) {
+			continue
+		}
+		dir := filepath.Join(workTree, filepath.FromSlash(ie.Path))
+		if info, err := os.Lstat(dir); err == nil && !info.IsDir() {
+			continue // a file or link in the folder's place, which settleEntries lists
+		}
+		_, err := os.Lstat(filepath.Join(dir, ".git"))
+		if errors.Is(err, fs.ErrNotExist) || errors.Is(err, unix.ENOTDIR) {
+			continue
+		}
+		if err != nil {
+			return nil, fmt.Errorf("looking into the submodule's folder %s: %s", shownName(ie.Path), errText(err))
+		}
+		out = append(out, ie.Path)
+	}
+	return out, nil
+}
+
+// checkoutDiffs names the .git entry of each submodule of the repository rel that
+// is in after and not in before.
+func checkoutDiffs(rel string, before, after []string) []string {
+	var out []string
+	for _, p := range after {
+		if slices.Contains(before, p) {
+			continue
+		}
+		if rel != "." && rel != "" {
+			p = rel + "/" + p
+		}
+		out = append(out, shownName(p+"/.git")+" (new)")
 	}
 	return out
 }

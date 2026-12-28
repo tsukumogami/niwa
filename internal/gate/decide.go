@@ -562,6 +562,12 @@ func opItem(op *shellops.Operation, p Policy, instance string) *item {
 			if op.Unplaced {
 				it.why = reasonParallelUnplaced
 			}
+		case op.Reason == ReasonTakes:
+			it.why = reasonTakes
+		case op.Reason == ReasonTakesUnread:
+			it.why = reasonTakesUnread
+		case op.Reason == ReasonTakesMany:
+			it.why = reasonTakesMany
 		case op.Reason == ReasonLinkUnread:
 			it.why = reasonLinkUnread
 		case op.Reason == ReasonPathSpace:

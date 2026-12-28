@@ -119,6 +119,7 @@ func (e *Env) EvaluateWorktree(ctx context.Context, q WorktreeQuery, p Policy) (
 				continue
 			}
 			seen[c.Evidence] = true
+			c.Evidence, c.What = m.t.walk.showNames(c.Evidence, c.Paths...), m.t.walk.showNames(c.What, c.Paths...)
 			c.Name = CheckRepository
 			v.Checks = append(v.Checks, c)
 		}
