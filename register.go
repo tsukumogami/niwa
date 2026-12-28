@@ -74,13 +74,16 @@ type Registration struct {
 // another instance is at its path), instance-removing (its removal has begun),
 // held-by-program (the session is another holder's, or is held in another
 // instance, or the instance holds another session), session-in-use (niwa started
-// a session with the id), hold-unreadable, hold-unsettled and failed.
+// a session with the id), instance-used (ComposeLaunch wrote the records of
+// another session's launch in the instance, so prepare a new one),
+// hold-unreadable, hold-unsettled and failed, which it also gives when a record
+// that says which session was launched can't be read.
 //
 // Once ctx has ended nothing is written; after the first write the call runs to
 // its end. Several goroutines may call it at once.
 func RegisterSession(ctx context.Context, inst *PreparedInstance, opts RegisterOptions) (*Registration, error) {
 	if inst == nil || inst.made == nil {
-		return nil, newError(enginebase.Refuse(clidoc.ReasonInstanceNotPrepared, "the instance isn't one PrepareInstance returned in this process"))
+		return nil, newError(enginebase.Refuse(clidoc.ReasonInstanceNotPrepared, "the instance isn't one PrepareInstance returned in this process; after a restart, end the hold a session has in the earlier instance and prepare another, for a session with a new id"))
 	}
 	if err := refuseInsideAgent("a session is registered"); err != nil {
 		return nil, newError(err)

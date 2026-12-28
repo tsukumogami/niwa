@@ -27,14 +27,12 @@ const (
 )
 
 // AuthorityRecordSession is the id of the session the authority record of a
-// dispatch belongs to, empty when no record names one yet. An instance can hold
-// one session after another, all of one dispatch, and only one authority record.
+// dispatch belongs to, empty when no record names one yet.
 //
-// The launch record decides when it names a session. It is the last record niwa
-// writes when the session changes: niwa resume moves it, and only it, to the new
-// id of a session it brought back under one, and a composed launch writes it
-// after the authority record and the lineage entry. The lineage entry counts only
-// when no launch record names a session. record says which of the two it was.
+// The launch record decides when it names a session, since niwa resume moves it,
+// and only it, to the new id of a session it brought back under one. The lineage
+// entry counts only when no launch record names a session. record says which of
+// the two it was.
 func AuthorityRecordSession(root, dispatchID string) (sessionID, record string, err error) {
 	path, err := LaunchRecordPath(root, dispatchID)
 	if err != nil {

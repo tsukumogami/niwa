@@ -714,7 +714,7 @@ holds that lock from `LockInstance`.
 
 | Reason | Call | What to do |
 |--------|------|------------|
-| `instance-not-prepared` | `RegisterSession` | Pass what `PrepareInstance` returned in this process |
+| `instance-not-prepared` | `RegisterSession` | Pass what `PrepareInstance` returned in this process. After a restart, end the hold a session has in the earlier instance and prepare another, for a session with a new id |
 | `request-invalid` | both | Correct the name in `Holder`: 1 to 64 ASCII letters, digits or any of `.`, `_` and `-` |
 | `session-id-invalid` | both | Give a lowercase UUID |
 | `inside-agent-session` | both | Run your program outside an agent's session |
@@ -722,7 +722,8 @@ holds that lock from `LockInstance`.
 | `instance-gone` | `RegisterSession` | Prepare another instance: this one isn't there, or another is at its path |
 | `instance-removing` | `RegisterSession` | Prepare another instance: the removal of this one has begun |
 | `session-in-use` | `RegisterSession` | Make a new session id: niwa has a session with this one |
-| `held-by-program` | both | Another program or copy has the session. From `RegisterSession` it can also be that the session is held in another instance, or that the instance holds another session: end that hold first |
+| `held-by-program` | both | Another program or copy has the session. From `RegisterSession` it can also be that the session is held in another instance, or that the instance holds another session, one whose launch wasn't composed: end that hold first |
+| `instance-used` | `RegisterSession` | Prepare another instance: the launch of another session was composed in this one |
 | `hold-unreadable` | both | Have a person repair what the message names. When that is a folder, they keep the holder records in it. When it is one record, they can end the hold with `niwa hold end` instead. When the message says the workspace's configuration is being replaced, call again |
 | `hold-unsettled` | `RegisterSession` | niwa can't tell whether the hold is on. Call `RegisterSession` again, or `EndHold` |
 | `session-running` | `EndHold` | End the process the message names, then call again |
@@ -759,17 +760,25 @@ Claude Code. Then send `FirstMessage`, unless it is empty.
 
 Put no secret in a launch's arguments.
 
-`ComposeLaunch` too takes the instance's lock without waiting for it. When another
-session was held in the instance before, `niwa.ErrLockHeld` can also mean that a
-change of that session's authority is under way. Call again a little later.
+`ComposeLaunch` too takes the instance's lock without waiting for it. When it's
+taken, call again a little later.
 
 Compose once for each start, right before it. Each call has a `StartID` of its own,
 which the session has as `NIWA_START_ID`, and otherwise gives the same launch, as
 it was worked out when the instance was made. A later call leaves the records as
 they are, also when a person has changed the authority record since. It writes the
-settings file anew, so don't compose while the session runs. Records of another
-session that the instance held before are replaced, and nothing a person gave that
-session's authority goes to this one.
+settings file anew, so don't compose while the session runs.
+
+An instance has one launched session. Once `ComposeLaunch` has written the records
+of one, `RegisterSession` and `ComposeLaunch` refuse any other session there with
+`instance-used`, whether or not the first was ever started and also after its hold
+has ended. Prepare another instance for another session. The first one's instance
+goes as a dispatched worker's does: once its hold has ended and its session is over,
+a removal pass takes it, unless work in it is still to be saved.
+
+When a start fails, use the same session id again. Compose again for the next start,
+and register the session first if you ended its hold. A session that `niwa resume`
+gave a new id counts as that one from then on, so its old id is refused.
 
 Every launch of a session has the same `--session-id`. How to start a session again
 once it has run isn't covered yet.
@@ -778,7 +787,7 @@ A call that fails takes back what it wrote, and nothing an earlier call wrote. T
 session stays held, so compose again or end the hold. A call whose process was
 killed leaves what it wrote, and the instance stays held too. Your program can't
 compose for that session after a restart, because the registration went with the
-process: end the hold and prepare another instance.
+process: end the hold, and prepare another instance for a session with a new id.
 
 A `Launch` holds the session's variables and the task. Printing, logging and
 encoding it leave both out, as they do for `PrepareOptions` and
@@ -828,6 +837,7 @@ flags for can't be asked for.
 | `session-not-registered` | Pass what `RegisterSession` returned in this process |
 | `shell-missing` | End the hold, and prepare another instance with `Shell` set |
 | `hold-ended` | Register the session again: its hold in this instance has ended |
+| `instance-used` | Prepare another instance: another session was launched in this one |
 | `instance-gone` | Prepare another instance: this one isn't there, or another is at its path |
 | `instance-removing` | Prepare another instance: the removal of this one has begun |
 | `hold-unreadable` | Have a person repair what the message names, or end the hold with `niwa hold end` |

@@ -8,7 +8,7 @@ import (
 	"time"
 
 	"github.com/tsukumogami/niwa/internal/clidoc"
-	"github.com/tsukumogami/niwa/internal/launchreg"
+	"github.com/tsukumogami/niwa/internal/filelock"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -70,46 +70,29 @@ const (
 		", so nothing was changed; to change " + modeTestOther + "'s authority, name it with --session"
 )
 
-// A change asked for while the instance's launch is composed for another session
-// waits for that, and then changes nothing.
-func TestAuthorityChange_WaitsForAnotherSessionsLaunch(t *testing.T) {
+// A change looks whose the record is once it holds the record's lock: one that
+// waited for it goes by what the launch record says by then.
+func TestAuthorityChange_LooksUnderTheLock(t *testing.T) {
 	f := newChangeFixture(t)
-	if err := launchreg.WritePending(f.instance); err != nil {
-		t.Fatal(err)
-	}
-	key, err := launchreg.NewCallerKey()
+	f.recordSession(t, modeTestSession)
+	root, instance := f.recordFiles(t)
+	unlock, err := filelock.TryFileLock(workspace.AuthorityLockPath(f.root, modeTestDispatch), "a test")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := launchreg.Register(t.Context(), launchreg.Registering{
-		Root: f.root, Instance: f.instance, SessionID: modeTestOther, DispatchID: modeTestDispatch, CallerKey: key,
-		Agent: "claude", Program: "a.program", CopyID: "copy-1",
-	}); err != nil {
-		t.Fatal(err)
-	}
 	done := make(chan error, 1)
-	write := launchreg.WriteLaunchRecord
-	t.Cleanup(func() { launchreg.WriteLaunchRecord = write })
-	launchreg.WriteLaunchRecord = func(root string, rec workspace.LaunchRecord) error {
-		go func() {
-			_, _, err := runChangeCommand(t, "--session", modeTestSession, "--add", "close-issue", "-w", f.root)
-			done <- err
-		}()
-		select {
-		case err := <-done:
-			t.Errorf("the change didn't wait: %v", err)
-			done <- err
-		case <-time.After(200 * time.Millisecond):
-		}
-		return write(root, rec)
+	go func() {
+		_, _, err := runChangeCommand(t, "--session", modeTestSession, "--add", "close-issue", "-w", f.root)
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		unlock()
+		t.Fatalf("the change didn't wait: %v", err)
+	case <-time.After(200 * time.Millisecond):
 	}
-	if err := launchreg.Compose(t.Context(), launchreg.Composing{
-		Root: f.root, Instance: f.instance, SessionID: modeTestOther, DispatchID: modeTestDispatch,
-		Launch: workspace.LaunchRecord{Schema: workspace.LaunchRecordSchema, Agent: "claude", Settings: "{}", Env: map[string]string{}},
-	}); err != nil {
-		t.Fatal(err)
-	}
-	root, instance := f.recordFiles(t)
+	f.recordSession(t, modeTestOther)
+	unlock()
 	f.wantUnusable(t, <-done, launchNamesOther, root, instance)
 }
 

@@ -72,6 +72,9 @@ func CheckHolder(program, copyID string) error {
 // hold of this call is left, or that an earlier one is as it was, the refusal is
 // hold-unsettled.
 //
+// Once Compose has launched a session in an instance, no other is registered in
+// it.
+//
 // The instance's lock is held throughout, and so is that of the instance the
 // session was registered in before. Neither is waited for: a taken one is an
 // error that wraps instancelock's.
@@ -89,6 +92,9 @@ func Register(ctx context.Context, r Registering) error {
 	}
 	defer unlock()
 	if err := r.checkInstance(); err != nil {
+		return err
+	}
+	if _, err := checkLaunched(r.Root, r.Instance, r.DispatchID, r.SessionID); err != nil {
 		return err
 	}
 	before, unlockOld, err := r.lockOld()

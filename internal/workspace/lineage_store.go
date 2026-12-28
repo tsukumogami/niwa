@@ -188,20 +188,6 @@ func CompleteLineageEntry(root, dispatchID, sessionID string) error {
 	return placeLineageFile(dir, dispatchID, final, data)
 }
 
-// RestoreLineageEntry puts raw, a StoredLineageEntry's bytes, back as the
-// dispatch's entry, whatever is there now.
-func RestoreLineageEntry(root, dispatchID string, raw []byte) error {
-	final, err := lineageEntryPath(root, dispatchID)
-	if err != nil {
-		return fmt.Errorf("putting back the lineage entry: %w", err)
-	}
-	dir, err := prepareLineageDir(root)
-	if err != nil {
-		return err
-	}
-	return placeLineageFile(dir, dispatchID, final, raw)
-}
-
 // RemoveLineageEntry removes a dispatch's entry. An entry that isn't there
 // is not an error.
 func RemoveLineageEntry(root, dispatchID string) error {

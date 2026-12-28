@@ -51,6 +51,8 @@ const (
 	ReasonInstanceRemoving = "instance-removing"
 	// ReasonSessionInUse: niwa started a session with the session id.
 	ReasonSessionInUse = "session-in-use"
+	// ReasonInstanceUsed: another session was launched in the instance.
+	ReasonInstanceUsed = "instance-used"
 	// ReasonHoldUnsettled: a call failed, and niwa couldn't make sure that no
 	// hold of it is left and that an earlier one is as it was.
 	ReasonHoldUnsettled = "hold-unsettled"
@@ -81,6 +83,7 @@ var libraryReasons = []string{
 	ReasonInstanceNotPrepared,
 	ReasonInstanceRemoving,
 	ReasonSessionInUse,
+	ReasonInstanceUsed,
 	ReasonHoldUnsettled,
 	ReasonSessionNotRegistered,
 	ReasonHoldEnded,

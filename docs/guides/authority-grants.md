@@ -2022,8 +2022,8 @@ neither copy, adds no history entry and wakes nothing.
 
 ### An instance that belongs to another session by now
 
-An instance a program prepared can hold one session after another, and it has one
-authority record. Once `niwa authority change` holds the record's lock, it looks
+An instance has one authority record, and it can have records of more than one
+session id. Once `niwa authority change` holds the record's lock, it looks
 which session the record belongs to. The launch record says so when it names a
 session. The lineage entry counts only when it doesn't, since `niwa resume` moves
 the launch record, and not the entry, to the new id of a session it brought back

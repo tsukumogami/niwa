@@ -92,15 +92,19 @@ type launching struct {
 // The session stays held, so the program can compose again or end the hold. What
 // a call wrote whose process was killed stays, and the session is held then too.
 //
-// It takes the instance's lock, and that of the authority record when the record
-// is of a session the instance held before. It doesn't wait for them: ErrLockHeld
-// matches the error, and the call can be made again. ErrLockUnsupported matches it on a
+// An instance has one launched session: once a call wrote its records, the instance
+// takes no other, whether or not that session was ever started.
+//
+// It takes the instance's lock and doesn't wait for it: ErrLockHeld matches the
+// error, and the call can be made again. ErrLockUnsupported matches it on a
 // platform without locks. Any other error is an *Error. The reasons are
 // session-not-registered (reg isn't one RegisterSession returned in this
 // process), shell-missing (the instance was prepared without a shell; end the
 // hold and prepare one with it), hold-ended (the session's hold in this instance
 // has ended), instance-gone (it isn't there, or another instance is at its path),
-// instance-removing (its removal has begun), hold-unreadable and failed.
+// instance-removing (its removal has begun), instance-used (another session was
+// launched in it), hold-unreadable and failed, which it also gives when a record
+// that says which session was launched can't be read.
 //
 // Once ctx has ended nothing is written; after the first write the call runs to
 // its end. Several goroutines may call it at once.

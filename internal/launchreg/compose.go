@@ -16,7 +16,6 @@ import (
 	"github.com/tsukumogami/niwa/internal/authority"
 	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/enginebase"
-	"github.com/tsukumogami/niwa/internal/filelock"
 	"github.com/tsukumogami/niwa/internal/instancelock"
 	"github.com/tsukumogami/niwa/internal/lineage"
 	"github.com/tsukumogami/niwa/internal/workspace"
@@ -89,24 +88,26 @@ type Composing struct {
 	Launch workspace.LaunchRecord
 }
 
-// Compose writes the records of a held session's launch: the authority record,
-// its copy at the workspace root, the lineage entry, the launch record, and
-// last the launch's settings file, at SettingsPath. The first four are written
-// once and left as they are by a later call for the same session. The settings
-// file is written anew by each.
+// Compose writes the records of a held session's launch: the lineage entry, the
+// authority record, its copy at the workspace root, the launch record, and last
+// the launch's settings file, at SettingsPath. The first four are written once and
+// left as they are by a later call for the same session, whose authority a person
+// can have changed. The settings file is written anew by each.
 //
-// Records of another session, one that was held in this instance before, are
-// replaced, and this one starts with the strictest authority. This session's own
-// authority record is never replaced, since a person can have changed it.
+// An instance has one launched session, and Compose refuses any other. The lineage
+// entry comes first, so that an authority record is never there without a record
+// that says whose it is.
 //
-// A write that fails takes back what this call wrote, last first, and puts back
-// what it replaced. When one can't be taken back, the ones before it stay too: the
-// authority record is the first, so an earlier session's is never put back beside
-// records that name this one. The hold and the session mapping stay.
+// The first call of an instance also removes the session mappings of sessions
+// that were registered in it and never launched. niwa resume would take one
+// beside the launched session's for a move to a new id that didn't finish.
 //
-// The instance's lock is held throughout, and the authority record's while an
-// earlier session's is replaced. Neither is waited for: a taken one is an error
-// that wraps the lock's.
+// A write that fails takes back what this call wrote, last first. When one can't be
+// taken back, the ones before it stay too. The hold and the session's own mapping
+// stay.
+//
+// The instance's lock is held throughout. It isn't waited for: a taken one is an
+// error that wraps the lock's.
 func Compose(ctx context.Context, c Composing) error {
 	unlock, err := instancelock.TryFunc(c.Instance, instancelock.Holder("compose"))
 	if err != nil {
@@ -119,11 +120,10 @@ func Compose(ctx context.Context, c Composing) error {
 	if err := c.checkHeld(); err != nil {
 		return err
 	}
-	writes, release, err := c.plan(time.Now())
+	writes, err := c.plan(time.Now())
 	if err != nil {
 		return err
 	}
-	defer release()
 	// The last look at ctx: from here the call runs to its end.
 	if err := ctx.Err(); err != nil {
 		return err
@@ -164,57 +164,96 @@ type composeWrite struct {
 	do, undo func() error
 }
 
+// checkLaunched refuses sessionID when another session was launched in the
+// instance, which is so once Compose wrote a record that names it, or when that
+// can't be told. launched says whether sessionID itself was. A session that a
+// resume gave a new id counts under that one only. The caller has the instance's
+// lock.
+func checkLaunched(root, instance, dispatchID, sessionID string) (launched bool, err error) {
+	id, _, err := workspace.AuthorityRecordSession(root, dispatchID)
+	var unread *workspace.AuthoritySessionError
+	switch {
+	case errors.As(err, &unread):
+		return false, fmt.Errorf("niwa can't read %s, which says which session was launched in %s (%s); have a person repair it, or prepare a new instance", unread.Path, instance, unread.Class)
+	case err != nil:
+		return false, err
+	case id != "" && id != sessionID:
+		return false, enginebase.Refuse(clidoc.ReasonInstanceUsed, "session %s was launched in %s already; prepare a new instance for another session", id, instance)
+	}
+	return id != "", nil
+}
+
 // plan reads what is there and gives the writes that are still to be made, in
-// their order. It makes none of them. release is for when they have been made.
-func (c Composing) plan(now time.Time) (writes []composeWrite, release func(), err error) {
-	entry, err := c.planEntry(now)
+// their order. It makes none of them.
+func (c Composing) plan(now time.Time) ([]composeWrite, error) {
+	launched, err := checkLaunched(c.Root, c.Instance, c.DispatchID, c.SessionID)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
+	}
+	var first []composeWrite
+	if !launched {
+		if first, err = c.planFirst(now); err != nil {
+			return nil, err
+		}
+	}
+	records, err := c.planAuthority()
+	if err != nil {
+		return nil, err
 	}
 	record, err := c.planRecord()
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	settings, err := c.planSettings()
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
-	// The authority record stays as it is when it's this session's already. It
-	// isn't yet after a call that was killed before the launch record: what it
-	// wrote is written anew.
-	owner, _, err := workspace.AuthorityRecordSession(c.Root, c.DispatchID)
-	if err != nil {
-		return nil, nil, err
-	}
-	same := owner == c.SessionID
-	release = func() {}
-	if !same {
-		if release, err = c.lockAuthority(); err != nil {
-			return nil, nil, err
+	return slices.Concat(first, records, record, []composeWrite{settings}), nil
+}
+
+// planFirst gives the writes only the first call of an instance makes: the
+// mappings of sessions that were never launched go, and the lineage entry says
+// from then on which session was. An authority record that is there before that
+// is nobody's niwa knows of, and isn't taken for this session's.
+func (c Composing) planFirst(now time.Time) ([]composeWrite, error) {
+	for _, path := range []string{
+		workspace.AuthorityRecordPath(c.Instance), workspace.AuthorityCopyPath(c.Root, c.DispatchID),
+		filepath.Join(workspace.LineageDir(c.Root), c.DispatchID+".json"),
+	} {
+		if _, err := os.Lstat(path); !errors.Is(err, fs.ErrNotExist) {
+			return nil, fmt.Errorf("%s is there and niwa can't tell which session it is of; prepare a new instance", path)
 		}
 	}
-	authorityWrites, err := c.planAuthority(same)
+	mappings, err := workspace.ListSessionMappings(c.Root)
 	if err != nil {
-		release()
-		return nil, nil, err
+		return nil, fmt.Errorf("reading the workspace's session records: %w", err)
 	}
-	return slices.Concat(authorityWrites, entry, record, []composeWrite{settings}), release, nil
+	var writes []composeWrite
+	for _, m := range mappings {
+		if m.DispatchID != c.DispatchID || m.SessionID == c.SessionID {
+			continue
+		}
+		writes = append(writes, composeWrite{
+			what: "the removal of session " + m.SessionID + "'s record",
+			do:   func() error { return deleteMapping(c.Root, m.SessionID) },
+			undo: func() error { return restoreMapping(c.Root, m) },
+		})
+	}
+	entry := LineageEntry(c.DispatchID, filepath.Base(c.Instance), c.Launch.Agent, now)
+	entry.SessionID = c.SessionID
+	entry.ParentSession = lineage.Link{Source: lineage.SourceNone}
+	entry.ParentDispatch = lineage.Link{Source: lineage.SourceNone}
+	entry.Principal = lineage.Principal{Source: lineage.SourceNone, Trust: lineage.TrustNone}
+	return append(writes, composeWrite{
+		what: "the session's lineage entry",
+		do:   func() error { return CreateLineageEntry(c.Root, entry) },
+		undo: func() error { return workspace.RemoveLineageEntry(c.Root, c.DispatchID) },
+	}), nil
 }
 
-// lockAuthority takes the lock that a change of the authority record holds, so
-// that one to an earlier session's isn't written over this session's. With no
-// copy at the root there is nothing to change, and so nothing to lock.
-func (c Composing) lockAuthority() (release func(), err error) {
-	if _, err := os.Lstat(workspace.AuthorityCopyPath(c.Root, c.DispatchID)); errors.Is(err, fs.ErrNotExist) {
-		return func() {}, nil
-	}
-	return filelock.TryFileLock(workspace.AuthorityLockPath(c.Root, c.DispatchID), "compose")
-}
-
-// planAuthority gives the writes of the authority record and its copy: both,
-// when what is there isn't of the same session. When only one of the two is
-// there, the other is made from it.
-func (c Composing) planAuthority(same bool) ([]composeWrite, error) {
+// planAuthority gives the writes of the authority record and its copy, each when
+// it isn't there. When only one of the two is, the other is made from it.
+func (c Composing) planAuthority() ([]composeWrite, error) {
 	inInstance, haveRecord, err := workspace.ReadAuthorityRecord(c.Instance)
 	if err != nil {
 		return nil, fmt.Errorf("the instance's %w", err)
@@ -223,8 +262,7 @@ func (c Composing) planAuthority(same bool) ([]composeWrite, error) {
 	if err != nil {
 		return nil, fmt.Errorf("the workspace's copy of the instance's %w", err)
 	}
-	strict := StrictRecord(c.DispatchID, c.MCPServers)
-	rec := strict
+	rec := StrictRecord(c.DispatchID, c.MCPServers)
 	switch {
 	case haveRecord:
 		rec = inInstance
@@ -234,92 +272,40 @@ func (c Composing) planAuthority(same bool) ([]composeWrite, error) {
 	if rec.DispatchID != c.DispatchID {
 		return nil, errors.New("the instance's authority record has no dispatch id, or another one")
 	}
-	if !same {
-		rec = strict
-	}
 	var writes []composeWrite
-	if !haveRecord || !same {
-		path := workspace.AuthorityRecordPath(c.Instance)
-		w := composeWrite{
+	if !haveRecord {
+		writes = append(writes, composeWrite{
 			what: "the session's authority record",
 			do:   func() error { return WriteAuthorityRecord(c.Instance, rec) },
-			undo: func() error { return removeIfThere(path) },
-		}
-		if haveRecord {
-			if w.undo, err = workspace.KeepAuthorityRecord(path); err != nil {
-				return nil, fmt.Errorf("the instance's %w", err)
-			}
-		}
-		writes = append(writes, w)
+			undo: func() error { return removeIfThere(workspace.AuthorityRecordPath(c.Instance)) },
+		})
 	}
-	if !haveCopy || !same {
-		w := composeWrite{
+	if !haveCopy {
+		writes = append(writes, composeWrite{
 			what: "the copy of the session's authority record",
 			do:   func() error { return writeAuthorityCopy(c.Root, rec) },
 			undo: func() error { return workspace.RemoveAuthorityCopy(c.Root, c.DispatchID) },
-		}
-		if haveCopy {
-			if w.undo, err = workspace.KeepAuthorityRecord(workspace.AuthorityCopyPath(c.Root, c.DispatchID)); err != nil {
-				return nil, fmt.Errorf("the workspace's copy of the instance's %w", err)
-			}
-		}
-		writes = append(writes, w)
+		})
 	}
 	return writes, nil
 }
 
-func (c Composing) planEntry(now time.Time) ([]composeWrite, error) {
-	old, found, err := workspace.ReadLineageEntry(c.Root, c.DispatchID)
-	if err != nil {
-		return nil, fmt.Errorf("the session's %w", err)
-	}
-	if found && old.Parsed.Entry.SessionID == c.SessionID {
-		return nil, nil
-	}
-	if found && old.Parsed.LaterVersion {
-		return nil, errors.New("the session's lineage entry was written by a later niwa")
-	}
-	entry := LineageEntry(c.DispatchID, filepath.Base(c.Instance), c.Launch.Agent, now)
-	entry.SessionID = c.SessionID
-	entry.ParentSession = lineage.Link{Source: lineage.SourceNone}
-	entry.ParentDispatch = lineage.Link{Source: lineage.SourceNone}
-	entry.Principal = lineage.Principal{Source: lineage.SourceNone, Trust: lineage.TrustNone}
-	remove := func() error { return workspace.RemoveLineageEntry(c.Root, c.DispatchID) }
-	w := composeWrite{
-		what: "the session's lineage entry",
-		do:   func() error { return CreateLineageEntry(c.Root, entry) },
-		undo: remove,
-	}
-	if found {
-		w.do = func() error {
-			if err := remove(); err != nil {
-				return err
-			}
-			return CreateLineageEntry(c.Root, entry)
-		}
-		w.undo = func() error { return workspace.RestoreLineageEntry(c.Root, c.DispatchID, old.Raw) }
-	}
-	return []composeWrite{w}, nil
-}
-
+// planRecord gives the write of the launch record when it isn't there. One that
+// is there names this session: checkLaunched refused any other.
 func (c Composing) planRecord() ([]composeWrite, error) {
+	switch _, err := workspace.ReadLaunchRecordStrict(c.Root, c.DispatchID); {
+	case err == nil:
+		return nil, nil
+	case !errors.Is(err, fs.ErrNotExist):
+		return nil, fmt.Errorf("reading the session's launch record: %w", err)
+	}
 	rec := c.Launch
 	rec.DispatchID, rec.SessionID, rec.InstanceName = c.DispatchID, c.SessionID, filepath.Base(c.Instance)
-	w := composeWrite{
+	return []composeWrite{{
 		what: "the session's launch record",
 		do:   func() error { return WriteLaunchRecord(c.Root, rec) },
 		undo: func() error { return workspace.RemoveLaunchRecord(c.Root, c.DispatchID) },
-	}
-	switch old, err := workspace.ReadLaunchRecordStrict(c.Root, c.DispatchID); {
-	case errors.Is(err, fs.ErrNotExist):
-	case err != nil:
-		return nil, fmt.Errorf("reading the session's launch record: %w", err)
-	case old.SessionID == c.SessionID:
-		return nil, nil
-	default:
-		w.undo = func() error { return workspace.WriteLaunchRecord(c.Root, old) }
-	}
-	return []composeWrite{w}, nil
+	}}, nil
 }
 
 // SettingsPath is where the settings file of an instance's launch is.

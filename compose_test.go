@@ -252,6 +252,11 @@ func TestComposeLaunchRefuses(t *testing.T) {
 	must(t, os.WriteFile(record, []byte("{"), 0o600))
 	refused(t.Context(), reg, "hold-unreadable")
 	must(t, os.WriteFile(record, held, 0o600))
+	must(t, workspace.WriteLaunchRecord(w.root, workspace.LaunchRecord{
+		DispatchID: reg.DispatchID, SessionID: "22222222-2222-4222-8222-222222222222", Agent: "claude", InstanceName: filepath.Base(inst.Path),
+	}))
+	refused(t.Context(), reg, "instance-used")
+	must(t, workspace.RemoveLaunchRecord(w.root, reg.DispatchID))
 	must(t, workspace.RestoreLifecycle(inst.Path, workspace.LifecycleRemoving))
 	refused(t.Context(), reg, "instance-removing")
 	must(t, workspace.RestoreLifecycle(inst.Path, workspace.LifecycleReady))

@@ -74,18 +74,18 @@ func composePaths(t *testing.T, c Composing) []string {
 	record, err := workspace.LaunchRecordPath(c.Root, c.DispatchID)
 	must(t, err)
 	return []string{
-		workspace.AuthorityRecordPath(c.Instance), workspace.AuthorityCopyPath(c.Root, c.DispatchID),
-		filepath.Join(workspace.LineageDir(c.Root), c.DispatchID+".json"), record, SettingsPath(c.Instance),
+		filepath.Join(workspace.LineageDir(c.Root), c.DispatchID+".json"),
+		workspace.AuthorityRecordPath(c.Instance), workspace.AuthorityCopyPath(c.Root, c.DispatchID), record, SettingsPath(c.Instance),
 	}
 }
 
 // eachWrite puts step around each write of Compose. The writes are counted from
-// 1, in the order they are made.
+// 1, in the order they are made. The removal of another session's mapping is one.
 func eachWrite(t *testing.T, step func(n int, write func() error) error) {
 	t.Helper()
-	record, copied, entry, launch, settings := WriteAuthorityRecord, writeAuthorityCopy, CreateLineageEntry, WriteLaunchRecord, writeSettings
+	record, copied, entry, launch, settings, unmap := WriteAuthorityRecord, writeAuthorityCopy, CreateLineageEntry, WriteLaunchRecord, writeSettings, deleteMapping
 	t.Cleanup(func() {
-		WriteAuthorityRecord, writeAuthorityCopy, CreateLineageEntry, WriteLaunchRecord, writeSettings = record, copied, entry, launch, settings
+		WriteAuthorityRecord, writeAuthorityCopy, CreateLineageEntry, WriteLaunchRecord, writeSettings, deleteMapping = record, copied, entry, launch, settings, unmap
 	})
 	n := 0
 	next := func(write func() error) error { n++; return step(n, write) }
@@ -103,6 +103,9 @@ func eachWrite(t *testing.T, step func(n int, write func() error) error) {
 	}
 	writeSettings = func(path string, text []byte) error {
 		return next(func() error { return settings(path, text) })
+	}
+	deleteMapping = func(root, id string) error {
+		return next(func() error { return unmap(root, id) })
 	}
 }
 
@@ -162,7 +165,11 @@ func TestCompose_ErrorAtEachWrite(t *testing.T) {
 			c.Launch.Settings = `{"model":"second"}`
 			return c
 		}},
-		"after another session's": {5, func(t *testing.T, r Registering) Composing { return anotherSession(t, r) }},
+		"after another session that was never launched": {6, func(t *testing.T, r Registering) Composing {
+			must(t, EndHold(t.Context(), r.ending(t)))
+			must(t, Register(t.Context(), second(r)))
+			return second(r).composing()
+		}},
 	} {
 		for n := 1; n <= tc.writes; n++ {
 			for _, did := range []bool{false, true} {
@@ -224,180 +231,27 @@ func wantLevel(t *testing.T, r Registering, level authority.Level) {
 	}
 }
 
-// anotherSession composes r's launch, raises its level, ends its hold and is the
-// launch of a second session, registered in the same instance.
-func anotherSession(t *testing.T, r Registering) Composing {
-	t.Helper()
-	composedAndChanged(t, r)
-	must(t, EndHold(t.Context(), r.ending(t)))
-	r.SessionID = secondSession
-	must(t, Register(t.Context(), r))
-	c := r.composing()
-	c.Launch.Settings = `{"model":"second"}`
-	return c
-}
-
-// The records of a session held in the instance before give way. The authority
-// record is one of them: a level raised for that session was raised for it alone.
-func TestCompose_AfterAnotherSession(t *testing.T) {
-	r := registered(t)
-	c := anotherSession(t, r)
-	paths := composePaths(t, c)
-	before := tree(t, r.Root)
-	// The lock a change of the authority record takes is held at every write.
-	eachWrite(t, func(n int, write func() error) error {
-		if release, err := filelock.TryFileLock(workspace.AuthorityLockPath(r.Root, r.DispatchID), "a test"); !errors.Is(err, filelock.ErrLockHeld) {
-			t.Errorf("at write %d the authority record's lock is free: %v", n, err)
-			if err == nil {
-				release()
-			}
-		}
-		return write()
-	})
-	must(t, Compose(t.Context(), c))
-	after := tree(t, r.Root)
-	for _, path := range paths {
-		if after[path] == before[path] {
-			t.Errorf("%s is as it was", path)
-		}
-	}
-	wantLevel(t, r, authority.Strict)
-	entry, _, err := workspace.ReadLineageEntry(r.Root, r.DispatchID)
-	must(t, err)
-	launch, err := workspace.ReadLaunchRecordStrict(r.Root, r.DispatchID)
-	must(t, err)
-	if entry.Parsed.Entry.SessionID != secondSession || launch.SessionID != secondSession {
-		t.Errorf("the records are of %s and %s", entry.Parsed.Entry.SessionID, launch.SessionID)
-	}
-}
-
-// A session a resume gave a new id is the same one, and keeps its level. The
-// resume moved the launch record to the new id and left the lineage entry.
-func TestCompose_AfterAResumeWithANewID(t *testing.T) {
-	r := registered(t)
-	composedAndChanged(t, r)
-	must(t, EndHold(t.Context(), r.ending(t)))
-	launch, err := workspace.ReadLaunchRecordStrict(r.Root, r.DispatchID)
-	must(t, err)
-	launch.SessionID = secondSession
-	must(t, workspace.WriteLaunchRecord(r.Root, launch))
-	r.SessionID = secondSession
-	must(t, Register(t.Context(), r))
-	must(t, Compose(t.Context(), r.composing()))
-	wantLevel(t, r, authority.Autonomous)
-	entry, _, err := workspace.ReadLineageEntry(r.Root, r.DispatchID)
-	must(t, err)
-	if id := entry.Parsed.Entry.SessionID; id != secondSession {
-		t.Errorf("the lineage entry is of %s", id)
-	}
-}
-
-// An authority record that neither the lineage entry nor the launch record says
-// is this session's isn't taken for its own.
-func TestCompose_AnAuthorityRecordOfNoKnownSession(t *testing.T) {
-	r := registered(t)
-	composedAndChanged(t, r)
-	paths := composePaths(t, r.composing())
-	must(t, os.Remove(paths[2]))
-	must(t, os.Remove(paths[3]))
-	must(t, Compose(t.Context(), r.composing()))
-	wantLevel(t, r, authority.Strict)
-}
-
-// A process killed before or after any write of a second session's launch leaves
-// the authority record the earlier session's until the launch record names the
-// second one, and by then the record is the strictest. A level raised in between
-// is the earlier session's, and composing again starts the second one without it.
-func TestCompose_AfterADeathOfASecondSessionsCall(t *testing.T) {
-	for n := 1; n <= 5; n++ {
-		for _, did := range []bool{false, true} {
-			t.Run(fmt.Sprintf("write %d, made %v", n, did), func(t *testing.T) {
-				r := registered(t)
-				c := anotherSession(t, r)
-				killed := false
-				eachWrite(t, func(i int, write func() error) error {
-					if i != n || killed {
-						return write()
-					}
-					killed = true
-					if did {
-						must(t, write())
-					}
-					panic("killed")
-				})
-				func() {
-					defer func() { _ = recover() }()
-					_ = Compose(t.Context(), c)
-				}()
-				if !killed {
-					t.Fatal("the call never got there")
-				}
-				want := holderSession
-				if n == 5 || n == 4 && did {
-					want = secondSession
-					wantLevel(t, r, authority.Strict)
-				}
-				if owner, _, err := workspace.AuthorityRecordSession(r.Root, r.DispatchID); err != nil || owner != want {
-					t.Errorf("the authority record is of %s, %v, want %s", owner, err, want)
-				}
-				if want == holderSession {
-					raiseLevel(t, r)
-				}
-				must(t, Compose(t.Context(), c))
-				wantLevel(t, r, authority.Strict)
-			})
-		}
-	}
-}
-
-// When a write fails and one before it can't be taken back, the earlier session's
-// authority isn't put back either, and the second one never gets it.
+// When a write fails and one before it can't be taken back, the ones before that one
+// stay too, so the authority record isn't left without its session's name.
 func TestCompose_WhatCannotBeTakenBack(t *testing.T) {
-	for name, tc := range map[string]struct{ fails, stays int }{
-		"the lineage entry": {4, 2},
-		"the launch record": {5, 3},
-	} {
-		t.Run(name, func(t *testing.T) {
-			r := registered(t)
-			c := anotherSession(t, r)
-			stays := composePaths(t, c)[tc.stays]
-			failed := false
-			eachWrite(t, func(i int, write func() error) error {
-				if i != tc.fails || failed {
-					return write()
-				}
-				failed = true
-				// A folder at its path can't be replaced by a file.
-				must(t, os.Remove(stays))
-				must(t, os.MkdirAll(filepath.Join(stays, "in the way"), 0o700))
-				return errDisk
-			})
-			if err := Compose(t.Context(), c); !errors.Is(err, errDisk) || !strings.Contains(err.Error(), "taking back the session's "+strings.TrimPrefix(name, "the ")) {
-				t.Errorf("the error is %v", err)
-			}
-			wantLevel(t, r, authority.Strict)
-			must(t, os.RemoveAll(stays))
-			must(t, Compose(t.Context(), c))
-			wantLevel(t, r, authority.Strict)
-		})
-	}
-}
-
-// While an earlier session's authority is being changed its record isn't
-// replaced: the change would then be written over this session's.
-func TestCompose_WhileTheAuthorityRecordIsLocked(t *testing.T) {
 	r := registered(t)
-	c := anotherSession(t, r)
-	release, err := filelock.TryFileLock(workspace.AuthorityLockPath(r.Root, r.DispatchID), "a test")
-	must(t, err)
-	before := tree(t, r.Root)
-	if err := Compose(t.Context(), c); !errors.Is(err, filelock.ErrLockHeld) {
-		t.Errorf("with the authority record locked: %v", err)
+	c := r.composing()
+	paths := composePaths(t, c)
+	eachWrite(t, func(i int, write func() error) error {
+		if i != 3 {
+			return write()
+		}
+		// A folder with something in it can't be removed like a file.
+		must(t, os.Remove(paths[1]))
+		must(t, os.MkdirAll(filepath.Join(paths[1], "in the way"), 0o700))
+		return errDisk
+	})
+	if err := Compose(t.Context(), c); !errors.Is(err, errDisk) || !strings.Contains(err.Error(), "taking back the session's authority record") {
+		t.Errorf("the error is %v", err)
 	}
-	wantTree(t, r.Root, before)
-	release()
-	must(t, Compose(t.Context(), c))
-	wantLevel(t, r, authority.Strict)
+	if owner, _, err := workspace.AuthorityRecordSession(r.Root, r.DispatchID); err != nil || owner != holderSession {
+		t.Errorf("the launched session is %q, %v", owner, err)
+	}
 }
 
 // A process killed before or after any write leaves the session held, and the
@@ -513,6 +367,10 @@ func TestCompose_WritesNothing(t *testing.T) {
 		"a lineage entry nobody can read": {put(func(c Composing) string {
 			return filepath.Join(workspace.LineageDir(c.Root), c.DispatchID+".json")
 		}, "{"), ""},
+		"an authority record of no session": {func(t *testing.T, c *Composing) { ownID(t, c.Instance, c.DispatchID) }, ""},
+		"an authority copy of no session": {func(t *testing.T, c *Composing) {
+			must(t, workspace.WriteAuthorityCopy(c.Root, StrictRecord(c.DispatchID, nil)))
+		}, ""},
 		"a launch record nobody can read": {func(t *testing.T, c *Composing) {
 			path, err := workspace.LaunchRecordPath(c.Root, c.DispatchID)
 			must(t, err)

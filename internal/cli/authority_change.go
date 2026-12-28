@@ -595,8 +595,8 @@ func (ch *authorityChanger) checkTarget(targetSession string, rec authority.Reco
 }
 
 // checkRecordSession refuses when the records say that the authority record of
-// c's dispatch belongs to another session id than c's. One that no record gives to a session yet,
-// as right after a dispatch, is c's.
+// c's dispatch belongs to another session id than c's. One that no record gives
+// to a session yet, as right after a dispatch, is c's.
 func checkRecordSession(root string, c sessionlist.Candidate) error {
 	owner, record, err := workspace.AuthorityRecordSession(root, c.DispatchID)
 	var unread *workspace.AuthoritySessionError

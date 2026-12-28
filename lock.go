@@ -16,8 +16,7 @@ import (
 
 // ErrLockHeld matches, with errors.Is, the error LockInstance, RegisterSession,
 // ComposeLaunch and EndHold return while another holder has the instance's lock.
-// ComposeLaunch also returns it while the authority of a session the instance
-// held before is being changed. That error is a *LockHeldError.
+// That error is a *LockHeldError.
 var ErrLockHeld = errors.New("niwa: the instance's lock is held")
 
 // ErrLockUnsupported matches the error the same calls return on a platform niwa
