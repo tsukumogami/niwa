@@ -6,8 +6,8 @@
 // program that uses niwa as a library may log the message or send it somewhere,
 // and it was promised one without a value. Such a caller marks its context with
 // childoutput.Apart: a message then names the variable and what is wrong with
-// it. Without the mark every text is the one niwa's commands have always
-// printed.
+// it. Without the mark every text is the one niwa's commands print, in which a
+// URL is shown as shownurl writes it.
 package envtext
 
 import (

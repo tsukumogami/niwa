@@ -69,14 +69,14 @@ func (c *APIClient) graphQL(ctx context.Context, query string, vars map[string]a
 	url := strings.TrimRight(c.BaseURL, "/") + "/graphql"
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(body))
 	if err != nil {
-		return fmt.Errorf("github: building GraphQL request: %w", err)
+		return fmt.Errorf("github: building GraphQL request: %w", requestError(err))
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "application/json")
 	c.applyAuth(req)
 	resp, err := c.HTTPClient.Do(req)
 	if err != nil {
-		return fmt.Errorf("github: GraphQL request failed: %w", err)
+		return fmt.Errorf("github: GraphQL request failed: %w", requestError(err))
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {

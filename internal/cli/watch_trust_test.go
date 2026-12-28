@@ -342,7 +342,7 @@ func TestSeedReviewInstanceTrust_UnderClaudeConfigHomeFallsBack(t *testing.T) {
 		{"relative CLAUDE_CONFIG_DIR", func(t *testing.T, home string) (string, string) {
 			t.Setenv("CLAUDE_CONFIG_DIR", "relative/config")
 			return filepath.Join(t.TempDir(), "watch-x"), filepath.Join(home, ".claude.json")
-		}, `CLAUDE_CONFIG_DIR "relative/config" is not an absolute path`},
+		}, `CLAUDE_CONFIG_DIR is set to a path that isn't absolute`},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

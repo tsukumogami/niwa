@@ -282,7 +282,7 @@ func prepareInstance(ctx context.Context, opts PrepareOptions) (*uncleaned, erro
 			warn("%s", strings.TrimPrefix(admission.SkipLine(v), "niwa: "))
 		}
 	}
-	posture, err := provision.DeclaredPosture(root, cfg, gc)
+	posture, err := provision.DeclaredPosture(ctx, root, cfg, gc)
 	if err != nil {
 		return nil, fmt.Errorf("reading the workspace's permissions setting: %w", err)
 	}

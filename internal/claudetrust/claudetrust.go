@@ -233,7 +233,7 @@ func configDir(env Env) (string, error) {
 		return "", nil
 	}
 	if !filepath.IsAbs(env.ClaudeConfigDir) {
-		return "", fmt.Errorf("CLAUDE_CONFIG_DIR %q is not an absolute path", env.ClaudeConfigDir)
+		return "", errors.New("CLAUDE_CONFIG_DIR is set to a path that isn't absolute")
 	}
 	return filepath.Clean(env.ClaudeConfigDir), nil
 }

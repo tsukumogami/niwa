@@ -11,7 +11,7 @@ import (
 	"time"
 
 	"github.com/tsukumogami/niwa/internal/config"
-	"github.com/tsukumogami/niwa/internal/mirror"
+	"github.com/tsukumogami/niwa/internal/shownurl"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -176,7 +176,7 @@ func sourcesDiffer(registered, fetched string) error {
 	b, _ := config.DeriveOverlayURL(fetched)
 	if !strings.EqualFold(a, b) {
 		return fmt.Errorf("the workspace's source is written in two ways that lead niwa to different overlays: %s as source_url in niwa's own configuration, and %s where its config was fetched from. %s",
-			mirror.PlainURL(registered), mirror.PlainURL(fetched), unsetWayOut)
+			shownurl.Source(registered), shownurl.Or(fetched, "another source"), unsetWayOut)
 	}
 	return nil
 }

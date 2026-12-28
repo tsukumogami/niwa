@@ -83,13 +83,13 @@ func ReadIdentity(ctx context.Context, apiURL string, bearer secret.Value, ident
 	reqURL := apiURL + managementBasePath + url.PathEscape(identityID)
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, reqURL, nil)
 	if err != nil {
-		return "", secret.Errorf("infisical: ReadIdentity: creating request: %w", err)
+		return "", secret.Errorf("infisical: ReadIdentity: creating request: %w", requestError(apiURL, err))
 	}
 	setBearerHeader(req, bearer)
 
 	resp, err := HTTPClient.Do(req)
 	if err != nil {
-		return "", secret.Errorf("infisical: ReadIdentity: HTTP GET failed: %w", err)
+		return "", secret.Errorf("infisical: ReadIdentity: HTTP GET failed: %w", requestError(apiURL, err))
 	}
 	defer resp.Body.Close()
 
@@ -168,13 +168,13 @@ func MintClientSecret(ctx context.Context, apiURL string, bearer secret.Value, i
 	reqURL := apiURL + managementBasePath + url.PathEscape(identityID) + "/client-secrets"
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, reqURL, nil)
 	if err != nil {
-		return secret.Value{}, "", secret.Errorf("infisical: MintClientSecret: creating request: %w", err)
+		return secret.Value{}, "", secret.Errorf("infisical: MintClientSecret: creating request: %w", requestError(apiURL, err))
 	}
 	setBearerHeader(req, bearer)
 
 	resp, err := HTTPClient.Do(req)
 	if err != nil {
-		return secret.Value{}, "", secret.Errorf("infisical: MintClientSecret: HTTP POST failed: %w", err)
+		return secret.Value{}, "", secret.Errorf("infisical: MintClientSecret: HTTP POST failed: %w", requestError(apiURL, err))
 	}
 	defer resp.Body.Close()
 
@@ -242,13 +242,13 @@ func RevokeClientSecret(ctx context.Context, apiURL string, bearer secret.Value,
 	reqURL := apiURL + managementBasePath + url.PathEscape(identityID) + "/client-secrets/" + url.PathEscape(secretID) + "/revoke"
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, reqURL, nil)
 	if err != nil {
-		return secret.Errorf("infisical: RevokeClientSecret: creating request: %w", err)
+		return secret.Errorf("infisical: RevokeClientSecret: creating request: %w", requestError(apiURL, err))
 	}
 	setBearerHeader(req, bearer)
 
 	resp, err := HTTPClient.Do(req)
 	if err != nil {
-		return secret.Errorf("infisical: RevokeClientSecret: HTTP POST failed: %w", err)
+		return secret.Errorf("infisical: RevokeClientSecret: HTTP POST failed: %w", requestError(apiURL, err))
 	}
 	defer resp.Body.Close()
 
@@ -300,13 +300,13 @@ func ReadEnvironmentSecrets(ctx context.Context, apiURL string, accessToken secr
 	reqURL := apiURL + environmentSecretsPath + "?" + q.Encode()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, reqURL, nil)
 	if err != nil {
-		return secret.Errorf("infisical: ReadEnvironmentSecrets: creating request: %w", err)
+		return secret.Errorf("infisical: ReadEnvironmentSecrets: creating request: %w", requestError(apiURL, err))
 	}
 	setBearerHeader(req, accessToken)
 
 	resp, err := HTTPClient.Do(req)
 	if err != nil {
-		return secret.Errorf("infisical: ReadEnvironmentSecrets: HTTP GET failed: %w", err)
+		return secret.Errorf("infisical: ReadEnvironmentSecrets: HTTP GET failed: %w", requestError(apiURL, err))
 	}
 	defer resp.Body.Close()
 

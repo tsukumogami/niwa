@@ -212,7 +212,7 @@ func TestScheduledPass_RunningDaemonReachesThePassBody(t *testing.T) {
 	if err != nil {
 		t.Fatalf("scheduled pass: %v\nstderr:\n%s", err, stderr)
 	}
-	assertStdoutLine(t, stdout, watchAdmissionStaged)
+	assertReviewStaged(t, stdout, 7)
 	if e.provisions != 1 {
 		t.Errorf("provisioned %d instances, want 1", e.provisions)
 	}

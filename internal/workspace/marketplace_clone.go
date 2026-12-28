@@ -12,6 +12,7 @@ import (
 
 	"github.com/tsukumogami/niwa/internal/childoutput"
 	"github.com/tsukumogami/niwa/internal/config"
+	"github.com/tsukumogami/niwa/internal/shownurl"
 )
 
 // A repo: marketplace is a directory-source marketplace, and Claude Code keeps
@@ -160,7 +161,7 @@ func managedMarketplaces(cfg *config.WorkspaceConfig, classified []ClassifiedRep
 		} else if m.ref != mc.Track {
 			warnings = append(warnings, fmt.Sprintf(
 				"marketplace %q: repo %q is already tracked at %q by another marketplace; keeping that",
-				mc.Source, repo, displayRef(m.ref)))
+				shownurl.Marketplace(mc.Source), repo, displayRef(m.ref)))
 		}
 		m.manifests = append(m.manifests, manifest)
 	}
@@ -249,7 +250,7 @@ func syncManagedMarketplace(ctx context.Context, root string, m managedMarketpla
 	for _, manifest := range m.manifests {
 		if _, err := os.Stat(filepath.Join(target, manifest)); err != nil {
 			removeManagedCheckout(ctx, bare, target)
-			return fmt.Errorf("commit %s has no marketplace manifest at %s", shortSHA(sha), manifest)
+			return fmt.Errorf("commit %s has no marketplace manifest at %s", shortSHA(sha), shownurl.Or(manifest, "its configured path"))
 		}
 	}
 	if err := swapSymlink(current, rel); err != nil {

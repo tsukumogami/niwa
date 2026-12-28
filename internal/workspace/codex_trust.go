@@ -197,8 +197,7 @@ func CodexConfigPath(ctx context.Context, home string) (string, error) {
 	}
 	if codexConfigHome.HomeOverrideRefused(os.Getenv) {
 		return "", errors.New(envtext.Text(ctx,
-			fmt.Sprintf("%s is set to %q, which isn't an absolute path, so niwa can't tell which Codex config a session reads",
-				codexHomeEnv, codexConfigHome.HomeOverride(os.Getenv)),
+			codexHomeEnv+" is set to a path that isn't absolute, so niwa can't tell which Codex config a session reads",
 			codexHomeEnv+" isn't set to an absolute path, so niwa can't tell which Codex config a session reads"))
 	}
 	return "", fmt.Errorf("%s is unset and there is no home directory to resolve the Codex config under", codexHomeEnv)
