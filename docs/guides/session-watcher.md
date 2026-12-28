@@ -1134,7 +1134,8 @@ one it checks, are written outside it: by the acting path, for an idle
 worker, or for a stopped or stalled session, which has an order of its own
 ([Stopped and stalled sessions](#stopped-and-stalled-sessions)). A
 `cant-tell` line after an act that didn't deliver its wake carries retask's
-own state word instead of a word listed here.
+own state word instead of a word listed here, or `held-by-program` for a
+session or instance that a program hosting Claude Code holds.
 
 <!-- decision-reason-table:begin -->
 | Reason | Decision | Meaning |
@@ -1545,7 +1546,9 @@ permission mode, the stop and settle, and the wake check. A session on a
 permission prompt that holds a wait record is still acted on when every
 open call is a permission prompt; a held session with an open question is
 refused `held-for-person`, which the decision line records as `leave` with
-`held`.
+`held`. A session that a program hosting Claude Code holds, itself or through
+its instance, is refused too, as every command refuses it: the line is
+`cant-tell` with `held-by-program`.
 
 Just before the stop and again just before the wake, the act reads the
 session's facts once more and refuses with the table's own word when one no
@@ -1603,10 +1606,10 @@ writes the act's decision line:
   holds the instance lock, the lock's holder names the observer and the user
   who armed the host.
 - **Refused or failed.** `leave` or `cant-tell` with the hook's word, or
-  `cant-tell` with retask's state word. No attempt is counted. A wake that
-  was sent but couldn't be confirmed (`copy-started`, `copy-left`,
-  `copy-kept`, `wake-unconfirmed`, `woke-with-drift`) counts against the daily limit and
-  is never sent again. `open-elsewhere`, a session another program has open,
+  `cant-tell` with retask's state word or `held-by-program`. No attempt is
+  counted. A wake that was sent but couldn't be confirmed (`copy-started`,
+  `copy-left`, `copy-kept`, `wake-unconfirmed`, `woke-with-drift`) counts
+  against the daily limit and is never sent again. `open-elsewhere`, a session another program has open,
   is not one of those: no wake was sent. An act that was refused before it
   stopped or woke anything doesn't count toward the host's 12 acts an hour,
   and the observer tries the same dialog again no sooner than 10 minutes
@@ -1626,8 +1629,9 @@ writes the act's decision line:
 - **The stop command failed** (`stop-failed`). The session may be running, or
   stopped by the act or by a person. It is owed no wake: the state keeps
   [a mark](#a-dropped-wake) with `turn-unproven`, which goes when a pass sees
-  the session running. The watcher doesn't wake a session that did stop;
-  `niwa retask` does. An act that was finishing an owed wake stops nothing, so
+  the session running. When the state already holds a mark whose stop took
+  effect, that one stays instead and names the earlier stop. The watcher
+  doesn't wake a session that did stop; `niwa retask` does. An act that was finishing an owed wake stops nothing, so
   none of this applies to it.
 - **Stopped without a wake.** The session is owed one, a pending wake that
   notes when the stop settled and the transcript's last turn. A later pass
@@ -1644,7 +1648,9 @@ writes the act's decision line:
   from that `since`. `disarmed` starts no wait here either. A session that
   went on, finished, is gone, or whose wake is a day old has its pending wake
   dropped with a `cant-tell` line, reason `wake-stale`, and is left for a
-  person. A session somebody stopped with `niwa stop` in the
+  person. That is also how a hold of a day or more by a program that hosts
+  Claude Code ends: the wake is refused while the hold lasts, and then dropped
+  with a `too-old` mark. A session somebody stopped with `niwa stop` in the
   meantime has it dropped too, with a `leave` line, reason
   `stopped-on-purpose`, or a `cant-tell` line, reason `release-unknown` or
   `stop-note-unreadable`, and stays down ([niwa stop](#what-a-niwa-stop-holds)).
@@ -1751,11 +1757,25 @@ may be unanswered (a command Claude Code handles itself and its standard
 output aside), and every line after it has to be readable.
 
 Each pass looks, and reads the transcript again only when it has changed.
-Another last line isn't enough, and neither is a session that is running. An owed
-wake of a later act replaces the mark. There is one exception. A mark with
-`unconfirmed_stop` goes when a pass sees the session running, since the stop
-then most likely never took effect. A pass that sees the session stopped removes
-`unconfirmed_stop`, and the mark stays like any other.
+Another last line isn't enough, and neither is a session that is running. There
+is one exception. A mark with `unconfirmed_stop` goes when a pass sees the session
+running, since the stop then most likely never took effect. A pass that sees the
+session stopped removes `unconfirmed_stop`, and the mark stays like any other.
+
+A later act's stop takes the mark's place, with a wake owed or a mark of its own,
+once that stop is known to have taken effect. Until then a mark without
+`unconfirmed_stop` stays:
+
+- When the later act owes a wake, the state holds both, the `pending_wake` about
+  the later stop and the mark about the earlier one. A pass that sees the session
+  stopped removes the mark and goes on with the wake. One that sees it running
+  drops the wake, and the mark stays.
+- When the later act owes none, as after `stop-failed`, only the mark about the
+  earlier stop is kept, also when the later stop did take effect.
+
+A mark that has `unconfirmed_stop` itself is replaced either way. When a session
+goes on under a new id and both ids' states hold a wake or a mark, the state with
+the later stop known to have taken effect wins, with both its entries.
 
 **A marked session that finished.** Its marker and state file stay while its
 instance's folder is there, or while niwa can't look at that folder, so the
@@ -1810,10 +1830,6 @@ stay whatever became of the instance.
 - When somebody else wakes the session and that turn is cut off too, the turn
   still ends an old mark or owed wake that has a `turn_id`, and nothing records the
   new cut.
-- When somebody resumes a marked session without a prompt, and the watcher then
-  acts on a later dialog with a stop that fails or isn't seen to settle, that
-  stop's mark or owed wake replaces the older mark. If the next pass sees the
-  session running, neither is left, and nothing records the older cut.
 - When the watcher ended after writing its stop note and before recording the
   act's outcome, its stop never took effect, and the session stopped another way
   before the next pass, it is owed a wake:

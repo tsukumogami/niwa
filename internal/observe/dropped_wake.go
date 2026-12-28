@@ -303,21 +303,32 @@ func (w *Watcher) keepsWatching(m Marker) bool {
 	return st.DroppedWake != nil || st.PendingWake != nil || !st.InFlight.IsZero()
 }
 
-// cutAt is when the stop st's owed wake or mark is about was, the later of the
-// two, and false when it has neither.
-func (st UnstickState) cutAt() (at time.Time, ok bool) {
-	if p := st.PendingWake; p != nil {
-		at, ok = p.StoppedAt, true
+// lastCut is the stop st's owed wake or mark is about: the later confirmed one
+// of the two, or the later one when neither is confirmed. ok is false when st
+// has neither.
+func (st UnstickState) lastCut() (stop DroppedWake, ok bool) {
+	if st.PendingWake != nil {
+		stop, ok = st.PendingWake.stop(), true
 	}
-	if d := st.DroppedWake; d != nil && (!ok || d.StoppedAt.After(at)) {
-		at, ok = d.StoppedAt, true
+	if d := st.DroppedWake; d != nil && (!ok || d.cutLater(stop)) {
+		stop, ok = *d, true
 	}
-	return at, ok
+	return stop, ok
+}
+
+// cutLater reports whether d's stop outranks other's: a confirmed one does
+// before one that isn't, and else the later one.
+func (d DroppedWake) cutLater(other DroppedWake) bool {
+	if d.UnconfirmedStop != other.UnconfirmedStop {
+		return !d.UnconfirmedStop
+	}
+	return d.StoppedAt.After(other.StoppedAt)
 }
 
 // keepLaterCut carries the owed wake and the mark of the state under to into
 // the one under from, which is about to replace it (moveUnstickState), when
-// their stop is the later one or from's state has neither. With no state under
+// their stop outranks from's (lastCut, cutLater) or from's state has neither.
+// The two go together, whichever state they come from. With no state under
 // from, or one of the two unreadable, it changes nothing.
 func keepLaterCut(home, from, to string) error {
 	src, err := unstickPath(home, from)
@@ -335,9 +346,9 @@ func keepLaterCut(home, from, to string) error {
 	if err != nil {
 		return nil
 	}
-	theirs, has := there.cutAt()
-	ours, both := moved.cutAt()
-	if !has || both && !theirs.After(ours) {
+	theirs, has := there.lastCut()
+	ours, both := moved.lastCut()
+	if !has || both && !theirs.cutLater(ours) {
 		return nil
 	}
 	moved.PendingWake, moved.DroppedWake = there.PendingWake, there.DroppedWake

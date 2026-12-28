@@ -78,12 +78,13 @@ func (r UnstickRequest) Armed() bool {
 }
 
 // UnstickResult is what Config.Unstick reports. State is retask's state word,
-// OutcomeDelivered for a delivered wake, or the reason word a hook refusal
-// named, which Reason then also carries (empty otherwise). Stopped says the
-// act stopped the session; StoppedAt and TurnID are the confirmed stop's time
-// and the transcript's last turn id then, when retask got that far (an empty
-// TurnID reads as unknown). Sent says the wake was sent, whatever retask
-// confirmed of it after: a session that was sent a wake is owed none.
+// OutcomeDelivered for a delivered wake, the refusal word of a session a
+// program holds, or the reason word a hook refusal named, which Reason then
+// also carries (empty otherwise). Stopped says the act stopped the session;
+// StoppedAt and TurnID are the confirmed stop's time and the transcript's last
+// turn id then, when retask got that far (an empty TurnID reads as unknown).
+// Sent says the wake was sent, whatever retask confirmed of it after: a
+// session that was sent a wake is owed none.
 type UnstickResult struct {
 	State     string
 	Reason    string
