@@ -9,7 +9,7 @@
 #
 #   1. every package but internal/cli
 #   2. internal/cli's tests that read files below docs/, in cli-docs-tests.txt
-#   3. internal/cli 1 of 3    picked by cli-shard.sh, as macOS's three parts are
+#   3. internal/cli 1 of 3    picked by cli-shard.sh, as macOS's four parts are
 #   4. internal/cli 2 of 3
 #   5. internal/cli 3 of 3
 #
@@ -23,9 +23,12 @@
 # Before any test runs, check-split.sh compares the parts with the full list
 # of packages and of internal/cli tests, and the script exits 1 unless each is
 # in exactly one part. Nothing else would notice a test that no run picked. It
-# checks the macOS job's three parts the same way: the same script picks them,
+# checks the macOS job's four parts the same way: the same script picks them,
 # from the whole list with the tests that read docs/ still in it, and that job
-# doesn't check them.
+# doesn't check them. The same goes for the packages of the five macOS jobs:
+# macos-packages.sh picks them there and here, from macos-beside-packages.txt.
+# A name in cli-pinned-tests.txt that internal/cli doesn't have stops the script
+# there too: that pin does nothing, and its part's time isn't the one planned.
 #
 # Each part of internal/cli gets its test names in a file, through internal/
 # cli's own test flag -test.tests-from (internal/cli/tests_from_test.go): in
@@ -55,8 +58,8 @@
 # The thirds run side by side from eight processors because that's what was
 # measured: on eight cores, in one run each, internal/cli took 428 seconds in
 # three parts at once and 936 in one piece. Fewer wasn't tried, and a part that
-# shares its processors comes closer to its limit. On macOS each part is a job of
-# its own.
+# shares its processors comes closer to its limit. On macOS each part has a job
+# of its own, shared only with the packages macos-beside-packages.txt names.
 #
 # The local race check gives the whole script 2700 seconds (timeout_secs in the
 # verification map). Measured on 25 December 2026, on six cores with the three
@@ -77,6 +80,9 @@ set -uo pipefail
 
 limit_minutes=20
 side_by_side_from=8
+# The parts of internal/cli on macOS. The matrix of macos-unit in test.yml has
+# as many, and internal/verificationmap compares the two.
+macos_parts=4
 
 cd "$(dirname "${BASH_SOURCE[0]}")/../.." || exit 1
 work=$(mktemp -d) || exit 1
@@ -98,25 +104,47 @@ grep -E '^(Test|Example|Fuzz)' "$work/listed" | LC_ALL=C sort > "$work/tests"
 cp scripts/ci/cli-docs-tests.txt "$work/tests-docs" || stop "the list of tests that read docs/ couldn't be read"
 grep -v -x -F -f "$work/tests-docs" "$work/tests" > "$work/tests-rest"
 for part in 1 2 3; do
-  scripts/ci/cli-shard.sh $((part - 1)) "$work/tests-rest" scripts/ci/cli-pinned-tests.txt > "$work/tests-$part" ||
+  scripts/ci/cli-shard.sh $((part - 1)) 3 "$work/tests-rest" scripts/ci/cli-pinned-tests.txt > "$work/tests-$part" ||
     stop "cli-shard.sh failed for part $part"
 done
-for part in 1 2 3; do
-  scripts/ci/cli-shard.sh $((part - 1)) "$work/tests" scripts/ci/cli-pinned-tests.txt > "$work/macos-$part" ||
+macos_lists=()
+for ((part = 1; part <= macos_parts; part++)); do
+  scripts/ci/cli-shard.sh $((part - 1)) "$macos_parts" "$work/tests" scripts/ci/cli-pinned-tests.txt > "$work/macos-$part" ||
     stop "cli-shard.sh failed for macOS part $part"
+  macos_lists+=("$work/macos-$part")
 done
+# The macOS jobs' packages: internal/cli with the ones beside its parts, and the
+# rest.
+cp "$work/packages-cli" "$work/macos-cli-jobs" || stop "internal/cli's name couldn't be copied"
+for ((part = 1; part <= macos_parts; part++)); do
+  scripts/ci/macos-packages.sh beside $((part - 1)) scripts/ci/macos-beside-packages.txt >> "$work/macos-cli-jobs" ||
+    stop "macos-packages.sh failed for macOS part $part, over scripts/ci/macos-beside-packages.txt"
+done
+scripts/ci/macos-packages.sh other "$work/packages-other" scripts/ci/macos-beside-packages.txt > "$work/macos-other" ||
+  stop "macos-packages.sh failed for macOS's other packages"
 
 if grep -v -x -F -f "$work/tests" "$work/tests-docs" > "$work/docs-gone"; then
   echo "::error::unit-suite.sh: scripts/ci/cli-docs-tests.txt names tests that internal/cli doesn't have; rename or remove them there:"
   sed 's/^/  /' "$work/docs-gone"
+fi
+awk '{ sub(/#.*/, "") } NF == 2 { print $2 }' scripts/ci/cli-pinned-tests.txt > "$work/pins" ||
+  stop "the list of pinned tests couldn't be read"
+if grep -v -x -F -f "$work/tests" "$work/pins" > "$work/pins-gone"; then
+  echo "::error::unit-suite.sh: scripts/ci/cli-pinned-tests.txt pins tests that internal/cli doesn't have; change or remove their lines there:"
+  sed 's/^/  /' "$work/pins-gone"
 fi
 whole=true
 scripts/ci/check-split.sh "packages" "$work/packages" "$work/packages-other" "$work/packages-cli" || whole=false
 scripts/ci/check-split.sh "internal/cli tests" \
   "$work/tests" "$work/tests-docs" "$work/tests-1" "$work/tests-2" "$work/tests-3" || whole=false
 scripts/ci/check-split.sh "internal/cli tests, macOS parts" \
-  "$work/tests" "$work/macos-1" "$work/macos-2" "$work/macos-3" || whole=false
+  "$work/tests" "${macos_lists[@]}" || whole=false
+if ! scripts/ci/check-split.sh "packages, macOS jobs" "$work/packages" "$work/macos-cli-jobs" "$work/macos-other"; then
+  echo "scripts/ci/macos-beside-packages.txt names the packages that run beside a part; correct its lines"
+  whole=false
+fi
 [ "$whole" = true ] || stop "the parts don't hold everything exactly once"
+[ ! -s "$work/pins-gone" ] || stop "a pinned test is gone"
 
 failed=0
 : > "$work/summary"

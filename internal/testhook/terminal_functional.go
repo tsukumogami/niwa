@@ -11,5 +11,6 @@ const callerTerminalEnv = "NIWA_TEST_CALLER_TERMINAL"
 // and sets it so its dispatches and grant changes read as run from one. Only
 // the caller check niwa dispatch, niwa authority change, watch --once and
 // watch discard make, and the one watch decide and watch review open and edit
-// make, read it: every other command still sees the terminal the process has.
+// make, read it, and niwa stop and niwa cleanup for a caller they can't place:
+// every other command still sees the terminal the process has.
 func CallerTerminal() bool { return getenv(callerTerminalEnv) == "1" }

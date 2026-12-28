@@ -1265,7 +1265,12 @@ func runDispatch(cmd *cobra.Command, args []string) (retErr error) {
 		// or when the worker's own configuration enables one it doesn't hold
 		// (see checkNoSettingsMCPCap).
 		if shareCapsMCPServers(authRecord) {
-			if err := checkNoSettingsMCPCap(cmd.Context(), spec, dispatchedAgent, instancePath, workerEnv, state.ApprovedMCPServers, authRecord); err != nil {
+			if err := checkNoSettingsMCPCap(prepCtx, spec, dispatchedAgent, instancePath, workerEnv, state.ApprovedMCPServers, authRecord); err != nil {
+				// A signal stops the agent's listing, which then fails, but
+				// the signal is what ended the dispatch.
+				if dispatchInterrupted(prepCtx) {
+					return interruptedDispatchError(prepCtx, "before its worker was launched; "+instanceRemovedClause)
+				}
 				return err
 			}
 		}
@@ -1430,12 +1435,13 @@ func runDispatch(cmd *cobra.Command, args []string) (retErr error) {
 	// work; for that runner, that is what attaching would have been.
 	launchMode := spec.Runner.ModeFor(dispatchDetach)
 
-	// The last point a signal stops the dispatch rather than niwa. Nothing
-	// between provisioning and here watches prepCtx, so a signal that came
-	// meanwhile is read now, and the rollback armed at (7) removes the
-	// instance before any worker exists in it. The handler is only released
-	// when no signal came: after one, the deferred release runs after the
-	// rollback, so the grace period still bounds it.
+	// The last point a signal stops the dispatch rather than niwa. Between
+	// provisioning and here only the listing of the agent's tool servers
+	// watches prepCtx, so a signal that came meanwhile is read now, and the
+	// rollback armed at (7) removes the instance before any worker exists in
+	// it. The handler is only released when no signal came: after one, the
+	// deferred release runs after the rollback, so the grace period still
+	// bounds it.
 	if !dispatchInterrupted(prepCtx) {
 		releaseInterrupt()
 	}
