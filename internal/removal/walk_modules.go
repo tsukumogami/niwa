@@ -95,7 +95,7 @@ func (w *walker) modulesVisitor(gitDir string) fs.WalkDirFunc {
 			label := w.f.label(path)
 			w.f.keep(label, "unreadable git file: "+shownName(label)+" is an incomplete git directory; delete that folder if nothing in it is needed")
 		case stores[parent] && d.Name() == "worktrees":
-			return past() // scanWorktrees goes through it
+			return past() // scanWorktrees goes through a usable repository's
 		}
 		return nil
 	}
