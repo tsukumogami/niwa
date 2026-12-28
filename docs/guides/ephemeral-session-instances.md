@@ -1192,24 +1192,30 @@ runs under now, and keeps the instance for any of these:
 
 - **Owed.** niwa stopped the session and still means to wake it. The reason
   reads `held by session <id>: niwa stopped it and still owes it a wake`.
-- **Given up on.** niwa stopped the session and gave up on waking it, as it does
-  after 24 hours. The reason reads `held by session <id>: niwa stopped it in the
+- **Given up on.** niwa stopped the session, and the state file says that it gave
+  up on waking it. The reason reads `held by session <id>: niwa stopped it in the
   middle of its work and gave up on waking it`. Nobody will wake this session,
   so a person decides what happens to its work.
 - **Can't tell.** The state file or one of the watcher's markers can't be read,
   two markers name one session, or niwa can't tell whether the session has had a
   turn since. A marker that can't be read doesn't say whose it is, so it keeps
   every instance niwa has a session recorded for, and the reason names the file.
+  The markers are in `~/.niwa/observer/watched/`. Look at that file before you
+  remove any instance with `--force`: once it can be read again, it keeps no
+  instance but its own session's.
 
 The keep ends with the session's next turn: an answer to a prompt that a person
 typed or a program sent. A prompt from a schedule or from another session doesn't
-settle it, and the instance then stays as one niwa can't tell about. The keep
-applies to a deleted session too, and to one somebody stopped with `niwa stop`
-while a wake was owed. An instance the watcher has no record for is judged as it
-would be without this check, and nothing is printed about it.
+settle it, and the instance then stays as one niwa can't tell about. So for a
+session nobody will wake, the way to keep its work is to resume it and have it go
+on. The keep applies to a deleted session too, and to one somebody stopped with
+`niwa stop`, for as long as the watcher's record says a wake is owed or was given
+up on. An instance the watcher has no record for is judged as it would be without
+this check, and nothing is printed about it. The check is for the stops of the
+session watcher only: it doesn't read the records `niwa wake run` keeps.
 
-`niwa reap`, `niwa cleanup`, `niwa destroy` and `niwa reset` all keep the
-instance, and each looks once more right before its first deletion. Neither
+`niwa reap`, `niwa retire`, `niwa cleanup`, `niwa destroy` and `niwa reset` all
+keep the instance, and each looks once more right before its first deletion. Neither
 `--discard-unpushed` nor `--confirm` changes that, and neither does `--force` on
 `niwa reset`. The one way past it is to name the instance:
 
@@ -2253,8 +2259,9 @@ what is new in a session's job directory. Once a person has typed the code,
 
 `niwa destroy --workspace`, the removal of a single worktree and the review
 instances `niwa watch` removes itself don't take this look. Neither does
-`niwa reset --force`: it deletes the instance without checking for work, before
-or after, and without listing what it deletes.
+`niwa reset --force`: apart from [a wake niwa still owes](#a-wake-niwa-still-owes),
+it deletes the instance without checking for work, before or after, and without
+listing what it deletes.
 
 Work can still be lost when it arrives in a place that has already been read for
 the last time, while the rest of the look runs, or after the look: while niwa
@@ -2563,7 +2570,8 @@ Bash gets past it.
   The check runs before reset refreshes the workspace config, and the work is
   judged again after the refresh, so a commit, a file or a worktree made
   meanwhile keeps the instance too.
-  `niwa reset --force` skips the check and deletes what the instance holds.
+  `niwa reset --force` skips the check and deletes what the instance holds,
+  unless [niwa still owes a session a wake](#a-wake-niwa-still-owes).
   Unlike `niwa destroy --force`, it keeps no record of the work it deletes.
   Also unlike it, reset doesn't leave a running session in place: it first ends
   each session the unforced check would name as running, as `niwa stop` does,

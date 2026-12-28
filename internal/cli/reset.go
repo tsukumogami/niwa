@@ -62,6 +62,11 @@ read, or when no record niwa can read names the instance and a damaged one,
 which can't be read or parsed, may: its session can't be told, so it can't be
 ended. For a damaged record the refusal names the file and what to do about it.
 
+With or without --force, reset refuses while the session watcher's records say
+niwa still owes one of the instance's sessions a wake, or gave up on waking one
+it stopped in the middle of its work, or when that can't be told. The refusal
+names niwa destroy --force on the instance, the one command that goes past it.
+
 With or without --force, reset refuses while a Claude Code process of one of
 the instance's sessions is still running, which can outlast the session's
 stop, or when the running processes can't be listed to check for one.

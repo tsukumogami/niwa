@@ -22,7 +22,7 @@ import (
 const (
 	wakeTurnUnknown   = "niwa stopped it, and whether it has had a turn since can't be told"
 	wakeActUnknown    = "niwa began to act on it, and whether it has had a turn since can't be told"
-	wakeStateUnread   = "the watcher's state file can't be read, so whether niwa owes it a wake can't be told"
+	wakeStateUnread   = "the watcher's state file can't be read, so whether niwa owes it a wake can't be told: "
 	wakeTwoMarkers    = "two of the watcher's markers name it, so whether niwa owes it a wake can't be told"
 	wakeMarkersUnread = "whether niwa owes it a wake can't be told: "
 )
@@ -127,7 +127,7 @@ func (r wakeReading) read() (wakes map[string]removal.OwedWake, again bool) {
 func (r wakeReading) session(m observe.Marker) (wake removal.OwedWake, gone bool) {
 	st, err := observe.ReadUnstickState(r.home, m.SessionID)
 	if err != nil {
-		return removal.OwedWake{State: removal.OwedWakeCantTell, Reason: wakeStateUnread}, false
+		return removal.OwedWake{State: removal.OwedWakeCantTell, Reason: wakeStateUnread + err.Error()}, false
 	}
 	if st.PendingWake == nil && st.DroppedWake == nil && st.InFlight.IsZero() {
 		// Every state the watcher writes says when.

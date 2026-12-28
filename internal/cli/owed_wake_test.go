@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -213,6 +214,25 @@ func TestDestroyWorkspace_KeepsEverythingForAnOwedWake(t *testing.T) {
 		assertOwedRefusal(t, root, err, stderr, owedText, "held: ", "niwa destroy --force held")
 		assertInstancesExist(t, root, "free")
 	})
+	// The schedule goes after the look that follows the prompt, so only the look
+	// right before the first removal can find this one.
+	t.Run("owed since the prompt", func(t *testing.T) {
+		root, held := owedPair(t)
+		prev := destroyRemoveSchedule
+		t.Cleanup(func() { destroyRemoveSchedule = prev })
+		ran := false
+		destroyRemoveSchedule = func(context.Context, io.Writer, io.Writer, string) error {
+			ran = true
+			oweWake(t, held, ownerSID)
+			return nil
+		}
+		err, stderr := run(t, root, false)
+		if !ran {
+			t.Fatalf("destroy never came to the schedule: %v\n%s", err, stderr)
+		}
+		assertOwedRefusal(t, root, err, stderr, owedText, "held: ", "niwa destroy --force held")
+		assertInstancesExist(t, root, "free")
+	})
 }
 
 // Reset refuses, with --force too, and never names its own --force as the way
@@ -311,7 +331,7 @@ func TestCleanup_KeepsAnInstanceOwedAWake(t *testing.T) {
 	})
 }
 
-// A state file that can't be read is "couldn't check", in every command.
+// A state file that can't be read is "couldn't check", and the reason names it.
 func TestOwedWake_AnUnreadableStateFileKeepsTheInstance(t *testing.T) {
 	root, held := owedPair(t)
 	oweWake(t, held, ownerSID)
@@ -319,11 +339,65 @@ func TestOwedWake_AnUnreadableStateFileKeepsTheInstance(t *testing.T) {
 	const want = "the watcher's state file can't be read"
 
 	err, stderr := destroyHeld(t, false)
-	assertOwedRefusal(t, root, err, stderr, want, "a check couldn't run", "niwa destroy --force held")
+	assertOwedRefusal(t, root, err, stderr, want, ownerSID+".json", "a check couldn't run", "niwa destroy --force held")
 	resetForce = true
 	err, stderr = runResetCheckNamed(t, "held")
 	assertOwedRefusal(t, root, err, stderr, want, "niwa destroy --force held")
 	if got := removalpass.RefusalAnswerOf(err); got != "could-not-check" {
 		t.Errorf("reset --force answers %q, want could-not-check", got)
 	}
+}
+
+// Cleanup names what it can't tell about a wake when nothing else refused it,
+// and leaves it out when something did.
+func TestCleanup_AnUnreadableStateFile(t *testing.T) {
+	const want = "the watcher's state file can't be read"
+	for name, busy := range map[string]bool{"alone": false, "refused already": true} {
+		t.Run(name, func(t *testing.T) {
+			f := newCleanupFixture(t)
+			f.seed(t, tgtAlpha)
+			oweWake(t, f.inst, tgtAlpha.sessionID)
+			writeTestFile(t, filepath.Join(observe.UnstickDir(enginebase.HomeDir()), tgtAlpha.sessionID+".json"), "{")
+			if busy {
+				f.rows = append(f.rows, removalpass.ClaudeSessionRow{ID: "eeeeeeee", SessionID: "eeeeeeee-0000-4000-8000-000000000005", Cwd: f.inst})
+			}
+			_, stderr, err := f.run(t, tgtAlpha.sessionID)
+			if err == nil {
+				t.Fatalf("cleanup removed the instance\n%s", stderr)
+			}
+			if got := strings.Contains(stderr+err.Error(), want); got == busy {
+				t.Errorf("names the state file = %v, want %v: %v\n%s", got, !busy, err, stderr)
+			}
+			if _, err := os.Stat(filepath.Join(f.inst, ".niwa", "instance.json")); err != nil {
+				t.Errorf("the instance directory was touched: %v", err)
+			}
+		})
+	}
+}
+
+// Not knowing the home directory, or whose the sessions are, is never "nothing
+// owed".
+func TestOwedWakeItems_WhatTheyCantRead(t *testing.T) {
+	check := func(t *testing.T, root, held, want string) {
+		t.Helper()
+		items := removalpass.OwedWakeItems(root, held)
+		if len(items) != 1 || items[0].Answer != "could-not-check" || !strings.Contains(items[0].Reason, want) {
+			t.Errorf("items = %+v, want one that couldn't check and says %q", items, want)
+		}
+	}
+	t.Run("the home directory", func(t *testing.T) {
+		root, held := owedPair(t)
+		home := enginebase.HomeDir
+		t.Cleanup(func() { enginebase.HomeDir = home })
+		enginebase.HomeDir = func() string { return "" }
+		check(t, root, held, "the home directory isn't known")
+	})
+	t.Run("the session store", func(t *testing.T) {
+		root, held := owedPair(t)
+		if err := os.RemoveAll(filepath.Join(root, workspace.StateDir, "sessions")); err != nil {
+			t.Fatal(err)
+		}
+		breakSessionStore(t, root)
+		check(t, root, held, "the session store can't be read")
+	})
 }
