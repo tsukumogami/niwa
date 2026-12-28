@@ -87,7 +87,8 @@ func Register(ctx context.Context, r Registering) error {
 		return err
 	}
 	defer unlockOld()
-	if before != nil && before.Holds() && before.DispatchID == r.DispatchID {
+	if before != nil && before.Holds() && before.DispatchID == r.DispatchID &&
+		before.Program == r.Program && before.CopyID == r.CopyID {
 		RemovePending(r.Instance)
 		return nil
 	}

@@ -47,7 +47,7 @@ func besideEnding(inst *PreparedInstance) EndHoldOptions {
 func TestRegisteringAndEndingBesideEveryCall(t *testing.T) {
 	w := inside(t)
 	ctx := t.Context()
-	inst := registrable(t, w, "ws+beside", strings.Repeat("0a", 16))
+	inst := registrable(t, w, "ws+beside", "0a0a0a0a-0a0a-4a0a-8a0a-0a0a0a0a0a0a")
 	calls := map[string]func(fixturews.Session) (string, error){
 		"CallerStanding": func(fixturews.Session) (string, error) {
 			return fmt.Sprintf("%+v", CallerStanding(w.Root, ClaimNone)), nil

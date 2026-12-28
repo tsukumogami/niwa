@@ -51,11 +51,11 @@ func TestALaterSessionStateIsLeftAsItIs(t *testing.T) {
 
 	calls := map[string]func() error{
 		"RegisterSession": func() error {
-			_, err := RegisterSession(ctx, registrable(t, w, "ws+registered", strings.Repeat("0a", 16)), besideOptions())
+			_, err := RegisterSession(ctx, registrable(t, w, "ws+registered", "0a0a0a0a-0a0a-4a0a-8a0a-0a0a0a0a0a0a"), besideOptions())
 			return err
 		},
 		"EndHold": func() error {
-			inst := registrable(t, w, "ws+ended", strings.Repeat("0b", 16))
+			inst := registrable(t, w, "ws+ended", "0b0b0b0b-0b0b-4b0b-8b0b-0b0b0b0b0b0b")
 			opts := besideOptions()
 			opts.SessionID = "55555555-5555-4555-8555-555555555555"
 			if _, err := RegisterSession(ctx, inst, opts); err != nil {

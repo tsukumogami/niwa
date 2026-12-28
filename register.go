@@ -32,7 +32,7 @@ type RegisterOptions struct {
 
 // Registration is a session registered in its instance.
 type Registration struct {
-	// DispatchID is niwa's id for this launch, 32 hexadecimal digits.
+	// DispatchID is niwa's id for this launch, a lowercase version 4 UUID.
 	DispatchID string
 	// SessionID is the session's id, as it was given.
 	SessionID string
