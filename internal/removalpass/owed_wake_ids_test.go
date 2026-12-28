@@ -472,6 +472,37 @@ func TestOwedWakes_InTwoInstances(t *testing.T) {
 	}
 }
 
+// Whatever ends the wake of a session registered in a second instance frees
+// both.
+func TestOwedWakes_InTwoInstancesEnd(t *testing.T) {
+	for name, end := range map[string]func(t *testing.T, c *cut){
+		"gone for good": func(t *testing.T, c *cut) {
+			c.folders(t)
+			c.forget(t)
+		},
+		// The transcript there begins after the stop.
+		"a turn in the second one's folder": func(t *testing.T, c *cut) {
+			writeFile(t, filepath.Join(filepath.Dir(c.w.TranscriptPath(c.w.Running)), c.w.Stopped.ID+".jsonl"), c.laterTurn(t))
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := fixturews.New(t)
+			w.Use(t)
+			c := newCut(t, w)
+			c.remap(t, func(m *workspace.SessionMapping) {
+				m.InstancePath, m.InstanceName = w.Running.Dir, w.Running.Instance
+			})
+			c.owe(t, w.Stopped.ID)
+			end(t, c)
+			for what, dir := range map[string]string{"first": w.Stopped.Dir, "second": w.Running.Dir} {
+				if items := removalpass.OwedWakeItems(w.Root, dir); len(items) != 0 {
+					t.Errorf("the %s instance is still kept: %+v", what, items)
+				}
+			}
+		})
+	}
+}
+
 // A pass keeps the instance for the wake and for nothing else: with nothing
 // owed, the same instance goes.
 func TestRun_KeepsAnInstanceOwedAWakeWithoutAMarker(t *testing.T) {
