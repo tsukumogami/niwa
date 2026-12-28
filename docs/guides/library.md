@@ -482,6 +482,7 @@ inst, err := niwa.PrepareInstance(ctx, niwa.PrepareOptions{
 	WorkspaceRoot: workspaceRoot,
 	NiwaPath:      "/usr/local/bin/niwa",
 	Env:           os.Environ(),
+	Shell:         "/bin/zsh",
 	Request:       niwa.LaunchRequest{Name: "fix login"},
 })
 if err != nil {
