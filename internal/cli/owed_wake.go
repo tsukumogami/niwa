@@ -6,8 +6,10 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/removalpass"
+	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
 // owedWakeRefusal refuses for v while niwa owes a session of the instance a
@@ -20,17 +22,17 @@ func owedWakeRefusal(v removalpass.InstanceVerb, workspaceRoot, instanceDir stri
 	if len(items) == 0 {
 		return nil
 	}
-	return owedWakeError("nothing was "+v.Past, items, []string{instanceDir})
+	return owedWakeError("nothing was "+v.Past, items, owedWakeWay([]string{instanceDir}))
 }
 
 // owedWakeError is the refusal that starts with lead, gives every reason of
-// items and names the command that removes each of instanceDirs anyway.
-func owedWakeError(lead string, items []removalpass.PreflightItem, instanceDirs []string) error {
+// items and ends with way, the ways on.
+func owedWakeError(lead string, items []removalpass.PreflightItem, way string) error {
 	reasons, answers := make([]string, len(items)), make([]string, len(items))
 	for i, it := range items {
 		reasons[i], answers[i] = it.Reason, it.Answer
 	}
-	return removalpass.WithAnswer(fmt.Errorf("%s: %s; %s", lead, strings.Join(reasons, "; "), owedWakeWay(instanceDirs)), removalpass.CombineAnswers(answers...))
+	return removalpass.WithAnswer(fmt.Errorf("%s: %s; %s", lead, strings.Join(reasons, "; "), way), removalpass.CombineAnswers(answers...))
 }
 
 // owedWakeWay names the two ways on from an owed wake: to resume the session,
@@ -62,24 +64,67 @@ func owesWake(k removalpass.DestroyKept) bool {
 	return false
 }
 
-// owedWakesInWorkspace is owedWakeRefusal for niwa destroy --workspace, over
-// every instance it is about to remove.
+// owedWakesInWorkspace is owedWakeRefusal for a destroy of the whole workspace,
+// over every instance it is about to remove and every directory under the root
+// that niwa doesn't list. Such a directory is asked about under its own name,
+// also while it has a holding one: the session's records name it that way.
 func owedWakesInWorkspace(workspaceRoot string, instances []string) error {
-	var items []removalpass.PreflightItem
-	var owing []string
-	for _, inst := range instances {
-		found := removalpass.OwedWakeItems(workspaceRoot, inst)
-		if len(found) == 0 {
-			continue
-		}
-		owing = append(owing, inst)
-		found[0].Reason = removalpass.SanitizeRemovalGateText(filepath.Base(inst), 80) + ": " + found[0].Reason
-		items = append(items, found...)
+	unlisted, err := workspace.UnlistedDirs(workspaceRoot)
+	if err != nil {
+		return removalpass.WithAnswer(fmt.Errorf("nothing was destroyed: %w", err), clidoc.AnswerCouldNotCheck)
 	}
-	if len(owing) == 0 {
+	var items []removalpass.PreflightItem
+	ask := func(what, dir string) bool {
+		found := removalpass.OwedWakeItems(workspaceRoot, dir)
+		if len(found) == 0 {
+			return false
+		}
+		found[0].Reason = what + removalpass.SanitizeRemovalGateText(filepath.Base(dir), 80) + ": " + found[0].Reason
+		items = append(items, found...)
+		return true
+	}
+	var owing, ways []string
+	for _, inst := range instances {
+		if ask("", inst) {
+			owing = append(owing, inst)
+		}
+	}
+	if len(owing) > 0 {
+		ways = append(ways, owedWakeWay(owing))
+	}
+	inUnlisted := false
+	for _, dir := range unlisted {
+		if name, ok := workspace.ParseHoldingName(filepath.Base(dir)); ok {
+			dir = filepath.Join(workspaceRoot, name)
+		}
+		inUnlisted = ask("directory ", dir) || inUnlisted
+	}
+	if inUnlisted {
+		ways = append(ways, "for a directory niwa doesn't list, a person can resume the session so that its work goes on, or "+unlistedNextStep)
+	}
+	if len(items) == 0 {
 		return nil
 	}
-	return owedWakeError("nothing was destroyed", items, owing)
+	return owedWakeError("nothing was destroyed", items, strings.Join(ways, "; "))
+}
+
+// owedWakeWayUnheld is what a refused --workspace says about the instances owing,
+// each kept for an owed wake. For one a program that hosts Claude Code holds as
+// well it names what ends the hold, which --force doesn't go past, and for the
+// others owedWakeWay.
+func owedWakeWayUnheld(workspaceRoot string, owing []string) string {
+	var free, ways []string
+	for _, inst := range owing {
+		if why := programHoldFunc(workspaceRoot, inst, ""); why.Reason != "" {
+			ways = append(ways, "--force doesn't go past what holds "+removalpass.SanitizeRemovalGateText(filepath.Base(inst), 80)+": "+programHoldText(why))
+			continue
+		}
+		free = append(free, inst)
+	}
+	if len(free) > 0 {
+		ways = append(ways, "for a session niwa owes a wake, "+owedWakeWay(free)+", one by one, before --workspace")
+	}
+	return strings.Join(ways, "; ")
 }
 
 // warnNewOwedWakes names what a forced destroy finds right before its first

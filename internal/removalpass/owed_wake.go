@@ -64,6 +64,9 @@ var readTurnEndFunc = sources.ReadTurnEnd
 // mapping names. State files that can't be listed may be of any instance's
 // session, so they give every instance an entry.
 //
+// An instance somebody renamed is looked for under its old path too, which its
+// own state holds until the next apply. So is a copy of an instance.
+//
 // The watcher moves a session to a new id in steps: the new marker, the state
 // file, then the old marker's removal. A reading that found a marker or a state
 // file gone, or two markers for one session, may have met a move half way, so
@@ -71,11 +74,18 @@ var readTurnEndFunc = sources.ReadTurnEnd
 func owedWakes(home, root string, mappings []workspace.SessionMapping, instancePath string) map[string]removal.OwedWake {
 	r := wakeReading{home: home, root: root, dir: filepath.Clean(instancePath), want: workspace.CanonicalPath(instancePath),
 		mapped: map[string]string{}, others: map[string]bool{}}
+	r.force = "`niwa destroy --force " + filepath.Base(r.dir) + "` removes the instance anyway"
+	if st, err := workspace.LoadState(r.dir); errors.Is(err, fs.ErrNotExist) {
+		// A directory under the root that is no instance.
+		r.force = "a person can copy out what the directory holds and remove it by hand"
+	} else if err == nil && st.Root != "" {
+		r.recorded, r.was = filepath.Clean(st.Root), workspace.CanonicalPath(st.Root)
+	}
 	for _, m := range mappings {
 		if !workspace.ValidSessionID(m.SessionID) || m.InstancePath == "" {
 			continue
 		}
-		if workspace.CanonicalPath(m.InstancePath) == r.want {
+		if r.is(m.InstancePath) {
 			r.mapped[m.SessionID] = m.InstancePath
 		} else {
 			r.others[m.SessionID] = true
@@ -97,19 +107,28 @@ func owedWakes(home, root string, mappings []workspace.SessionMapping, instanceP
 
 // wakeReading is what one instance's reading goes by: root is the workspace,
 // dir the instance's path as the caller has it and want its canonical path,
-// mapped the instance path each of its sessions' mappings records, and others
-// the sessions a mapping puts in another instance.
+// recorded and was the same two of the path its own state holds, which is another
+// one once somebody renamed it. force is the way past a keep that nothing can
+// repair, mapped the instance path each of its sessions' mappings records, and
+// others the sessions a mapping puts in another instance.
 type wakeReading struct {
 	home, root, dir, want string
+	recorded, was, force  string
 	mapped                map[string]string
 	others                map[string]bool
 	claude                *claudeRecords
 }
 
+// is reports whether path is the instance's, now or before somebody renamed it.
+func (r wakeReading) is(path string) bool {
+	p := workspace.CanonicalPath(path)
+	return p == r.want || p == r.was
+}
+
 // read makes one reading. again is whether a move may have been under way.
 func (r wakeReading) read() (wakes map[string]removal.OwedWake, again bool) {
 	wakes = map[string]removal.OwedWake{}
-	r.claude = newClaudeRecords(r.home, "`niwa destroy --force "+filepath.Base(r.dir)+"` removes the instance anyway")
+	r.claude = newClaudeRecords(r.home, r.force)
 	markers, bad := readMarkersFunc(hostdir.ObserverWatchedDir(r.home))
 	mine := map[string][]observe.Marker{}
 	// marked is whether a session's state file is read by a marker or a mapping
@@ -124,7 +143,7 @@ func (r wakeReading) read() (wakes map[string]removal.OwedWake, again bool) {
 		if r.mapped[id] == "" && r.mapped[m.SessionID] != "" {
 			id = m.SessionID
 		}
-		if r.mapped[id] != "" || workspace.CanonicalPath(m.Instance) == r.want {
+		if r.mapped[id] != "" || r.is(m.Instance) {
 			mine[id] = append(mine[id], m)
 			marked[m.SessionID] = true
 			before[m.Recorded()], before[m.PreviousID] = m, m
@@ -372,7 +391,8 @@ func withOwedWakes(facts []removal.SessionFacts, wakes map[string]removal.OwedWa
 
 // OwedWakeItems reads afresh which sessions of the instance at instancePath
 // niwa still owes a wake, or gave up on waking, and which it can't tell about:
-// one item for each, in the words the removal rule keeps the instance with.
+// one item for each, in the words the removal rule keeps the instance with. The
+// path may also be that of a directory under the root that is no instance.
 // destroy, reset and cleanup ask it, before they start and again right before
 // the first removal, and so does the pass in its last look (owedWakeWhy).
 func OwedWakeItems(root, instancePath string) []PreflightItem {

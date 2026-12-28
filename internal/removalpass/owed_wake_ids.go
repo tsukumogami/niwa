@@ -91,7 +91,7 @@ func (r wakeReading) place(id string, elsewhere bool) (here bool, why obstacle) 
 		if rec.SessionID != id || rec.InstanceName == "" {
 			continue
 		}
-		if workspace.CanonicalPath(filepath.Join(r.root, rec.InstanceName)) == r.want {
+		if r.is(filepath.Join(r.root, rec.InstanceName)) {
 			return true, obstacle{}
 		}
 		elsewhere = true
@@ -146,7 +146,11 @@ func (r wakeReading) settled(id string, st observe.UnstickState) bool {
 }
 
 func (r wakeReading) inside(dir string) bool {
-	return filepath.IsAbs(dir) && removal.PathWithin(removal.NormalizePath(dir), r.want)
+	if !filepath.IsAbs(dir) {
+		return false
+	}
+	dir = removal.NormalizePath(dir)
+	return removal.PathWithin(dir, r.want) || r.was != "" && removal.PathWithin(dir, r.was)
 }
 
 // holds reports whether the transcript at path is of a session that worked in
@@ -158,7 +162,10 @@ func (r wakeReading) inside(dir string) bool {
 func (r wakeReading) holds(path string) (in bool, doubt obstacle) {
 	folder := filepath.Base(filepath.Dir(path))
 	own, fits := false, false
-	for _, root := range []string{r.dir, r.want} {
+	for _, root := range []string{r.dir, r.want, r.recorded, r.was} {
+		if root == "" {
+			continue
+		}
 		name := claudeconfig.EncodeProjectDir(root)
 		own = own || folder == name
 		fits = fits || folder == name || strings.HasPrefix(folder, name+"-")

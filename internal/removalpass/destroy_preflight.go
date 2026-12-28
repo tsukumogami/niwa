@@ -58,9 +58,10 @@ type PreflightRun struct {
 	deadline  time.Time
 	Out       io.Writer
 	Grace     *sessionlist.GraceWarning
-	// OwedWakes adds what OwedWakeItems finds, for a run with a List. The
-	// verdict-only question leaves it off: the rule it asks too reads the same
-	// from the facts.
+	// OwedWakes adds what OwedWakeItems finds, for a run with a List whose
+	// session store could be read: a store that can't be keeps every instance
+	// with a reason of its own. The verdict-only question leaves it off: the
+	// rule it asks too reads the same from the facts.
 	OwedWakes bool
 	ctx       context.Context // as RemovalGate's
 }

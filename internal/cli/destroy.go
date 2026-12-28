@@ -795,6 +795,10 @@ func runDestroyEmptyWorkspace(cmd *cobra.Command, workspaceRoot string) (retErr 
 	if err := refuseMountedWorkspace(workspaceRoot); err != nil {
 		return err
 	}
+	// Here, after the judgment and right before the first removal.
+	if err := owedWakesInWorkspace(workspaceRoot, nil); err != nil {
+		return err
+	}
 	judgment := newRootJudgment(workspaceRoot)
 	defer func() {
 		if _, statErr := os.Lstat(workspaceRoot); os.IsNotExist(statErr) {
@@ -827,6 +831,9 @@ func runDestroyEmptyWorkspace(cmd *cobra.Command, workspaceRoot string) (retErr 
 	if err := judgment.lookAgain(context.Background()); err != nil {
 		return err
 	}
+	if err := owedWakesInWorkspace(workspaceRoot, nil); err != nil {
+		return err
+	}
 	if err := refuseMountedWorkspace(workspaceRoot); err != nil {
 		return err
 	}
@@ -840,6 +847,9 @@ func runDestroyEmptyWorkspace(cmd *cobra.Command, workspaceRoot string) (retErr 
 	}
 	defer scheduleGone()
 	if err := judgment.unchanged(context.Background()); err != nil {
+		return err
+	}
+	if err := owedWakesInWorkspace(workspaceRoot, nil); err != nil {
 		return err
 	}
 	if err := judgment.writeRecords(cmd.ErrOrStderr()); err != nil {
@@ -967,7 +977,7 @@ func runDestroyWorkspace(cmd *cobra.Command, workspaceRoot, confirm string) (ret
 		}
 		way := ""
 		if len(owing) > 0 {
-			way = "; for a session niwa owes a wake, " + owedWakeWay(owing) + ", one by one, before --workspace"
+			way = "; " + owedWakeWayUnheld(workspaceRoot, owing)
 		}
 		answer := removalpass.CombineAnswers(answers...)
 		if answer == clidoc.AnswerCouldNotCheck {
@@ -991,6 +1001,10 @@ func runDestroyWorkspace(cmd *cobra.Command, workspaceRoot, confirm string) (ret
 	}
 	// Before anything is renamed or the name is asked for, and once more below.
 	if err := refuseMountedWorkspace(workspaceRoot); err != nil {
+		return err
+	}
+	// The directories niwa doesn't list weren't in the preflight.
+	if err := owedWakesInWorkspace(workspaceRoot, instances); err != nil {
 		return err
 	}
 	judgment := newRootJudgment(workspaceRoot)
