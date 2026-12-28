@@ -448,23 +448,59 @@ func applyContentToWorktree(instanceRoot, worktreePath, repo, purpose, branch st
 	// personal global override rather than from a resolve+merge pass. The
 	// inherit primitive uses it (via config.EffectiveEnvOutput) to resolve which
 	// clone targets to copy. A nil override means there is none to use; if one
-	// is there and can't be used, the loader has warned.
-	if globalOverride := loadGlobalConfigOverride(stderr); globalOverride != nil {
-		opts.GlobalEnvOutput = globalOverride.Global.EnvOutput
+	// is there and can't be used, the loader has warned. An instance set up with
+	// --skip-global takes nothing from the personal config, and neither does a
+	// worktree in it.
+	if personalConfigApplies(instanceRoot, stderr) {
+		if globalOverride := loadGlobalConfigOverride(stderr); globalOverride != nil {
+			opts.GlobalEnvOutput = globalOverride.Global.EnvOutput
+		}
 	}
 
 	// The host-local env layer is plain machine config too. The worktree's env
 	// files inherit it from the clone, which applied it; the Claude session env
-	// is re-materialized here, so it needs the layer itself.
-	if gc, gErr := config.LoadGlobalConfig(); gErr == nil {
-		hostEnv := gc.HostEnv()
-		if err := hostEnv.Validate(); err != nil {
-			return nil, fmt.Errorf("machine config host-local env: %w", err)
-		}
-		cfg.HostEnv = hostEnv
+	// is re-materialized here, so it needs the layer itself. As in an apply,
+	// --skip-global doesn't turn it off: that is about the personal config.
+	cfg.HostEnv, err = workspace.LoadHostEnvLayer(nil, func(format string, a ...any) {
+		fmt.Fprintf(stderr, "niwa: warning: "+format+"\n", a...)
+	})
+	if err != nil {
+		return nil, err
 	}
 
 	return workspace.ApplyToWorktree(cfg, configDir, instanceRoot, worktreePath, group, repo, purpose, branch, opts)
+}
+
+// envOutputUnused ends each warning about a personal config a worktree went
+// without. The set-up can stop later on an env file only that config named, and
+// this is what tells the reader why.
+const envOutputUnused = "its env_output, if it has one, wasn't used for this worktree"
+
+// personalConfigApplies reports whether a worktree of the instance uses the
+// personal config: not when the instance's state holds the --skip-global
+// choice.
+//
+// State that can't be read, or isn't there, counts as the choice, as it does
+// for the worktree-delegation opt-out, so an older niwa doesn't undo a choice a
+// newer one recorded. When there is a personal niwa.toml to go without, that is
+// one warning. It doesn't say what is wrong with the state, which
+// resolveWorktreeDelegation's warning has just said. With no config directory
+// to look in, there is no personal config to go without and nothing is said.
+func personalConfigApplies(instanceRoot string, stderr io.Writer) bool {
+	state, err := workspace.LoadState(instanceRoot)
+	if err == nil {
+		return !state.SkipGlobal
+	}
+	gDir, err := config.GlobalConfigDir()
+	if err != nil {
+		return false
+	}
+	path := filepath.Join(gDir, workspace.GlobalConfigOverrideFile)
+	if _, err := os.Stat(path); errors.Is(err, os.ErrNotExist) {
+		return false
+	}
+	fmt.Fprintf(stderr, "niwa: warning: %s: the personal config was left out, because without the instance's state niwa can't tell whether --skip-global was chosen; %s\n", path, envOutputUnused)
+	return false
 }
 
 // loadGlobalConfigOverride reads the already-synced personal global config
@@ -479,15 +515,14 @@ func applyContentToWorktree(instanceRoot, worktreePath, repo, purpose, branch st
 // that is there and can't be read or parsed, or a global config dir that can't
 // be determined, is one warning on stderr, which quotes nothing from the file.
 func loadGlobalConfigOverride(stderr io.Writer) *config.GlobalConfigOverride {
-	const unused = "its env_output, if it has one, wasn't used for this worktree"
 	gDir, err := config.GlobalConfigDir()
 	if err != nil {
-		fmt.Fprintf(stderr, "niwa: warning: the personal config could not be looked for: %v; %s\n", err, unused)
+		fmt.Fprintf(stderr, "niwa: warning: the personal config could not be looked for: %v; %s\n", err, envOutputUnused)
 		return nil
 	}
 	parsed, path, err := workspace.ReadPersonalConfig(gDir)
 	if err != nil {
-		fmt.Fprintf(stderr, "niwa: warning: %s: %v; %s\n", path, err, unused)
+		fmt.Fprintf(stderr, "niwa: warning: %s: %v; %s\n", path, err, envOutputUnused)
 		return nil
 	}
 	return parsed
