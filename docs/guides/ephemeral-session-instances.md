@@ -1322,7 +1322,9 @@ since. A session that is owed nothing keeps none. The reason reads `session
 <id>: niwa may owe it a wake, and which instance it worked in can't be told:`,
 followed by what to do and the file or folder it's about. Once a file or folder
 that couldn't be read can be read again, only the session's own instance is kept.
-Where nothing can be repaired, as with a folder that isn't there, a person can
+A folder of Claude Code's that isn't there has to come back with what it held: with an
+empty one in its place niwa can take the session for gone for good, and nothing then
+keeps its instance. Where nothing can be repaired, a person can
 remove the instance anyway, as described below. In this reason a path too long to show
 is left out, and only the name it ends in is given.
 
@@ -1384,7 +1386,7 @@ you copy it.
 
 `niwa destroy --workspace` deletes nothing while one of its instances is kept this
 way, also with `--force`. It names each of them, so you can destroy those one by one first.
-When something can't be read, it asks for that repair before anything is removed. It
+When a look for owed wakes can't read something, it asks for that repair before anything is removed. It
 names everything else in the workspace's and Claude Code's records that a look for
 owed wakes can't read as well, so that one round of repairs is enough for all of it.
 What such a file holds only shows once it can be read: a session it names may be owed a
@@ -1415,8 +1417,8 @@ read or copy out what it holds, its git clones as above, remove it by hand, and 
 run the same command again. The refusal names every such directory, since a wake owed
 for work in one that is gone keeps the others. While niwa can't read the workspace's
 session store or can't list the watcher's state files, it can't tell for any of them.
-The refusal then names the store or the state files' folder, and everything else it
-can't read: make it readable and run the command again. The next run can name wakes
+The refusal then names the store or the state files' folder, and everything else a
+look for owed wakes can't read: make it readable and run the command again. The next run can name wakes
 and damaged session records that this one couldn't see. There's no need to remove a
 directory.
 

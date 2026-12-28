@@ -9,6 +9,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/observe"
 	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/testutil/fixturews"
+	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
 // What a look for owed wakes can stop at is named once for the whole workspace, each
@@ -38,6 +39,31 @@ func TestOwedWakesUnread(t *testing.T) {
 			c.breakMapping(t, midID, "{")
 			return []string{"parsing session record " + newID + ".json: unexpected end"}
 		}, want: []string{midID + ".json"}},
+		{name: "not hidden by a transcript under the same id", setup: func(t *testing.T, c *cut) []string {
+			c.folders(t)
+			c.breakMapping(t, strayID, "{")
+			return []string{"session " + strayID + ": its transcript can't be read: " + claudePath(c, "projects", "-another", strayID+".jsonl")}
+		}, want: []string{"/" + strayID + ".json"}},
+		{name: "every transcript of a session that also worked elsewhere", setup: func(t *testing.T, c *cut) []string {
+			c.folders(t)
+			c.stray(t)
+			away := t.TempDir()
+			c.inFolder(t, away, away)
+			unreadable(t, claudePath(c, "projects", "-another", strayID+".jsonl"))
+			unreadable(t, claudePath(c, "projects", "-third", strayID+".jsonl"))
+			return nil
+		}, want: []string{"/-another/", "/-third/"}},
+		{name: "every transcript of the instance's other sessions", setup: func(t *testing.T, c *cut) []string {
+			c.folders(t)
+			c.stray(t)
+			writeFile(t, claudePath(c, "jobs", strayID[:8], "state.json"), marshal(t, map[string]any{"sessionId": strayID, "cwd": c.w.Stopped.Dir}))
+			c.remap(t, func(m *workspace.SessionMapping) { m.SessionID = newID })
+			c.remapped(t, newID, midID)
+			for _, id := range []string{newID, midID, c.w.Running.ID} {
+				unreadable(t, claudePath(c, "projects", "-another", id+".jsonl"))
+			}
+			return nil
+		}, want: []string{midID + ".jsonl", newID + ".jsonl"}},
 		{name: "every transcript with a broken line", setup: func(t *testing.T, c *cut) []string {
 			c.folders(t)
 			c.stray(t)
@@ -64,7 +90,7 @@ func TestOwedWakesUnread(t *testing.T) {
 			c.stray(t)
 			remove(t, claudePath(c, "sessions"))
 			return nil
-		}, want: []string{"/sessions"}},
+		}, want: []string{"put it back with what it held, as an empty one can lose the wake: "}},
 		{name: "a missing folder that no wake depends on", setup: func(t *testing.T, c *cut) []string {
 			c.folders(t)
 			remove(t, claudePath(c, "sessions"))
@@ -100,6 +126,28 @@ func TestOwedWakesUnread(t *testing.T) {
 				seen[it.Reason] = true
 			}
 		})
+	}
+}
+
+// unreadable puts a directory where the file at path would be.
+func unreadable(t *testing.T, path string) {
+	t.Helper()
+	remove(t, path)
+	if err := os.MkdirAll(path, 0o700); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// remapped registers session id in the instance that session of is mapped to.
+func (c *cut) remapped(t *testing.T, of, id string) {
+	t.Helper()
+	m, err := workspace.ReadSessionMapping(c.w.Root, of)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.SessionID = id
+	if err := workspace.WriteSessionMapping(c.w.Root, m); err != nil {
+		t.Fatal(err)
 	}
 }
 

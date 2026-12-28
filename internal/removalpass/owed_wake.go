@@ -272,7 +272,7 @@ func (r wakeReading) session(m observe.Marker) (wake removal.OwedWake, gone bool
 		return removal.OwedWake{}, st.Updated.IsZero()
 	}
 	known := r.linked(m.SessionID)
-	var unread obstacle
+	var unread []obstacle
 	if err != nil {
 		wake = removal.OwedWake{State: removal.OwedWakeCantTell, Reason: wakeStateUnread + err.Error(), Repair: true}
 	} else {
@@ -290,8 +290,8 @@ func (r wakeReading) session(m observe.Marker) (wake removal.OwedWake, gone bool
 		}
 		why = obstacle{step: "it may have gone on as another session of this instance; look at that one", path: why.path, then: r.claude.past(), unread: true}
 	}
-	if unread != (obstacle{}) {
-		why = unread
+	if len(unread) > 0 {
+		why = unread[0]
 	}
 	if err == nil && wake.State == removal.OwedWakeCantTell && why.unread {
 		wake.Reason += "; " + why.text("session "+m.Recorded()+": "+wake.Reason+"; ")
@@ -302,13 +302,13 @@ func (r wakeReading) session(m observe.Marker) (wake removal.OwedWake, gone bool
 
 // standing is the wake st holds for m's session, by its transcripts: the one in
 // m's instance, then any other under the same id, and then those under its other
-// ids. A turn since in any of them settles the wake. unread names the first of them
-// that can't be read, which may hold that turn.
-func (r wakeReading) standing(st observe.UnstickState, m observe.Marker, known ...string) (wake removal.OwedWake, unread obstacle) {
+// ids. A turn since in any of them settles the wake. unread names each of them that
+// can't be read, which may hold that turn.
+func (r wakeReading) standing(st observe.UnstickState, m observe.Marker, known ...string) (wake removal.OwedWake, unread []obstacle) {
 	by := func(path string) removal.OwedWake {
 		wake, err := standingBy(st, path, m.Instance)
-		if err != nil && unread == (obstacle{}) {
-			unread = transcriptUnread(path, err)
+		if err != nil {
+			unread = append(unread, transcriptUnread(path, err))
 		}
 		return wake
 	}

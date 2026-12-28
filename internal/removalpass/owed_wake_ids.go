@@ -645,7 +645,7 @@ func (c *claudeRecords) sessions() ([]runningSession, obstacle) {
 
 func (c *claudeRecords) folderWhy(dir string, err error) obstacle {
 	if errors.Is(err, fs.ErrNotExist) {
-		return obstacle{step: "a folder of Claude Code's records isn't there", path: dir, then: c.past(), unread: true}
+		return obstacle{step: "a folder of Claude Code's isn't there; put it back with what it held, as an empty one can lose the wake", path: dir, then: c.past(), unread: true}
 	}
 	return obstacle{step: "a folder of Claude Code's records can't be read; make it readable", path: dir, unread: true, repair: true}
 }

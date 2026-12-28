@@ -812,6 +812,47 @@ func TestOwedWakes_WithoutAMarker(t *testing.T) {
 	}
 }
 
+// A folder of Claude Code's that isn't there keeps the instance, and the reason says
+// to put it back with what it held. That names the wake again. With an empty folder in
+// its place the session reads as gone for good, as it would after Claude Code cleaned
+// it up, and niwa can't tell the two apart. So the reason has to warn of that.
+func TestOwedWakes_AMissingFolderPutBack(t *testing.T) {
+	setup := func(t *testing.T) (c *cut, folder string) {
+		w := fixturews.New(t)
+		w.Use(t)
+		c = newCut(t, w)
+		c.folders(t)
+		c.owe(t, newID)
+		folder = claudePath(c, "projects")
+		if err := os.Rename(folder, folder+".aside"); err != nil {
+			t.Fatal(err)
+		}
+		keeps := c.keeps(t)
+		if len(keeps) != 1 || !strings.Contains(keeps[0].Evidence, "put it back with what it held, as an empty one can lose the wake") {
+			t.Fatalf("without the folder the instance's keeps are %+v, want one that says to put it back and warns of an empty one", keeps)
+		}
+		return c, folder
+	}
+	t.Run("with what it held", func(t *testing.T) {
+		c, folder := setup(t)
+		if err := os.Rename(folder+".aside", folder); err != nil {
+			t.Fatal(err)
+		}
+		if keeps := c.keeps(t); len(keeps) != 1 || !strings.Contains(keeps[0].Evidence, owes) {
+			t.Errorf("the instance's keeps are %+v, want one that says %q", keeps, owes)
+		}
+	})
+	t.Run("empty", func(t *testing.T) {
+		c, folder := setup(t)
+		if err := os.Mkdir(folder, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if keeps := c.keeps(t); len(keeps) != 0 {
+			t.Errorf("with an empty folder the instance's keeps are %+v; if niwa can tell now, the warning can go", keeps)
+		}
+	})
+}
+
 // A wake that may belong to two instances keeps both, and neither once the
 // session has had a turn.
 func TestOwedWakes_InTwoInstances(t *testing.T) {

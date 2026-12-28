@@ -3,13 +3,16 @@ package removalpass
 import (
 	"errors"
 	"io/fs"
+	"maps"
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/hostdir"
+	"github.com/tsukumogami/niwa/internal/observe"
 	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
@@ -21,8 +24,9 @@ import (
 // them all at once instead. What the files that can't be read hold isn't known: a
 // session one of them names may turn out to be owed a wake.
 //
-// A state file or a transcript counts unless everything that can be read puts its
-// session outside the workspace. The other records may be of any session.
+// A state file counts unless everything that can be read puts its session outside the
+// workspace, and a transcript of a session that may be owed a wake always does, since
+// the session may have worked here as well. The other records may be of any session.
 func OwedWakesUnread(root string, told []string) []PreflightItem {
 	home := enginebase.HomeDir()
 	if home == "" {
@@ -36,14 +40,20 @@ func OwedWakesUnread(root string, told []string) []PreflightItem {
 	r.markers = markers
 
 	var found []PreflightItem
-	// about is what a reason has to hold for it to name o.
-	add := func(before string, o obstacle, about string) {
-		text := removal.ScrubEvidence(before+o.text(before), VerdictEvidenceMax)
-		about = removal.ScrubEvidence(about, VerdictEvidenceMax)
-		if slices.ContainsFunc(told, func(s string) bool { return strings.Contains(s, about) }) ||
-			slices.ContainsFunc(found, func(it PreflightItem) bool { return it.Reason == text }) {
+	named := map[string]bool{}
+	// A reason that holds one of abouts names o already.
+	add := func(before string, o obstacle, abouts ...string) {
+		if named[abouts[0]] {
 			return
 		}
+		named[abouts[0]] = true
+		for _, about := range abouts {
+			about = removal.ScrubEvidence(about, VerdictEvidenceMax)
+			if slices.ContainsFunc(told, func(s string) bool { return strings.Contains(s, about) }) {
+				return
+			}
+		}
+		text := removal.ScrubEvidence(before+o.text(before), VerdictEvidenceMax)
 		found = append(found, PreflightItem{Check: removal.CheckHold, Reason: text, Answer: clidoc.AnswerCouldNotCheck, Repair: o.repair})
 	}
 
@@ -56,12 +66,38 @@ func OwedWakesUnread(root string, told []string) []PreflightItem {
 		add("", obstacle{step: "the session store can't be read (" + err.Error() + "); make it readable", repair: true}, "the session store")
 	}
 	mapped := map[string]bool{}
+	// instances is the sessions mapped to each instance path.
+	instances := map[string]map[string]string{}
 	for _, s := range stored {
 		mapped[strings.TrimSuffix(s.File, ".json")] = true
 		if o := mappingUnread(root, s, s.Mapping.PathUnread != ""); o != (obstacle{}) {
 			// The preflight names the first damaged record without its folder.
-			add("", o, s.File)
+			add("", o, o.path, "session record "+s.File+":")
 		}
+		if m := s.Mapping; s.Unread == nil && m.InstancePath != "" && workspace.ValidSessionID(m.SessionID) {
+			if instances[m.InstancePath] == nil {
+				instances[m.InstancePath] = map[string]string{}
+			}
+			instances[m.InstancePath][m.SessionID] = m.InstancePath
+		}
+	}
+	// besides is the transcripts that can't be read of the other sessions of each
+	// instance the session may have worked in, by the look for that instance: the
+	// session may have gone on as one of them.
+	besides := func(id string, ids []string, st observe.UnstickState) (unread []obstacle) {
+		for _, path := range slices.Sorted(maps.Keys(instances)) {
+			in := r
+			in.dir, in.want, in.mapped = path, workspace.CanonicalPath(path), instances[path]
+			in.damaged = sync.OnceValues(in.damagedMappings)
+			here, why := in.place(id, ids, in.mapped[id] == "" && mapped[id])
+			if !here && !why.repair {
+				continue
+			}
+			if wake, whys := in.standing(st, observe.Marker{SessionID: id, Instance: path}, ids...); wake.State == removal.OwedWakeCantTell {
+				unread = append(unread, whys...)
+			}
+		}
+		return unread
 	}
 	for _, err := range bad {
 		if !errors.Is(err, fs.ErrNotExist) {
@@ -89,24 +125,28 @@ func OwedWakesUnread(root string, told []string) []PreflightItem {
 			continue
 		}
 		ids := r.linked(id)
-		if !slices.ContainsFunc(ids, func(id string) bool { return mapped[id] }) && r.outside(ids) {
-			continue
-		}
-		if err != nil {
+		outside := !slices.ContainsFunc(ids, func(id string) bool { return mapped[id] }) && r.outside(ids)
+		if err != nil && !outside {
 			add("", obstacle{step: "a state file of the watcher's can't be read (" + err.Error() + "); repair it", repair: true}, err.Error())
 		}
 		paths := r.transcriptsOf(ids)
-		traceless = traceless || len(paths) == 0
+		var unread []obstacle
 		for _, path := range paths {
-			var o obstacle
 			if _, broken, err := transcriptDirs(path); err != nil {
-				o = transcriptUnread(path, err)
+				unread = append(unread, transcriptUnread(path, err))
 			} else if broken {
-				o = brokenLine(path)
-			} else {
-				continue
+				unread = append(unread, brokenLine(path))
 			}
-			add("session "+id+": ", o, path)
+		}
+		if !outside {
+			own, _ := r.claude.transcripts(id)
+			traceless = traceless || len(own) == 0
+			if err == nil {
+				unread = append(unread, besides(id, ids, st)...)
+			}
+		}
+		for _, o := range unread {
+			add("session "+strings.TrimSuffix(filepath.Base(o.path), ".jsonl")+": ", o, o.path)
 		}
 	}
 	// Without a transcript niwa looks whether a session is gone for good, which it
