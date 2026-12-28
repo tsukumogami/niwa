@@ -1717,7 +1717,8 @@ first worktree there, in every workspace, so that no program can begin to hold t
 instance meanwhile. When another command has the lock, the sweep leaves the
 instance's worktrees for the next reap and says so. It doesn't wait for the lock.
 
-A session that ended can be registered again in another instance. A pass that is
+A session that ended can be registered again in another instance, unless its launch
+was composed with [`ComposeLaunch`](library.md). A pass that is
 still settling its old one, running the `[session.on_reap]` command and removing
 the session's record, then leaves the session alone, since its record is the new
 instance's.

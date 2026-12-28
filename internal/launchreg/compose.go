@@ -233,7 +233,6 @@ func (c Composing) planFirst(now time.Time) ([]composeWrite, error) {
 		if m.DispatchID != c.DispatchID || m.SessionID == c.SessionID {
 			continue
 		}
-		removed := false
 		writes = append(writes, composeWrite{
 			what: "the removal of session " + m.SessionID + "'s record",
 			do: func() error {
@@ -241,11 +240,10 @@ func (c Composing) planFirst(now time.Time) ([]composeWrite, error) {
 				if now, err := workspace.ReadSessionMapping(c.Root, m.SessionID); err == nil && now.DispatchID != c.DispatchID {
 					return nil
 				}
-				removed = true
 				return deleteMapping(c.Root, m.SessionID)
 			},
 			undo: func() error {
-				if !removed {
+				if _, err := workspace.ReadSessionMapping(c.Root, m.SessionID); err == nil {
 					return nil
 				}
 				return restoreMapping(c.Root, m)

@@ -779,8 +779,8 @@ still be resumed. Only work in it that is still to be saved, or another reason t
 keep it, holds it back. So end the hold only when your program is done with the
 session.
 
-The first `ComposeLaunch` in an instance also removes niwa's records of sessions that
-were registered there before and never composed.
+The first `ComposeLaunch` in an instance also removes the session mappings of sessions
+that were registered there before and never composed.
 
 When a start fails while your program runs, use the same session id again. Compose
 again for the next start, and register the session first if you ended its hold. A

@@ -87,6 +87,11 @@ func TestOneSession_StaysInItsInstance(t *testing.T) {
 			killedAt(t, 1, true, func() error { return Compose(t.Context(), r.composing()) })
 			must(t, EndHold(t.Context(), r.ending(t)))
 		}},
+		"a resume gave it a new id": {set: func(t *testing.T, r Registering) {
+			must(t, Compose(t.Context(), r.composing()))
+			must(t, EndHold(t.Context(), r.ending(t)))
+			resumedAs(t, r, secondSession)
+		}},
 		"never launched": {set: func(t *testing.T, r Registering) { must(t, EndHold(t.Context(), r.ending(t))) }, moves: true},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -126,18 +131,59 @@ func TestOneSession_StaysInItsInstance(t *testing.T) {
 	})
 }
 
+// resumedAs puts id in the launch record of r's session and removes the mapping of
+// the earlier id, as a resume does that brings the session back under a new one.
+func resumedAs(t *testing.T, r Registering, id string) {
+	t.Helper()
+	launch, err := workspace.ReadLaunchRecordStrict(r.Root, r.DispatchID)
+	must(t, err)
+	launch.SessionID = id
+	must(t, workspace.WriteLaunchRecord(r.Root, launch))
+	must(t, workspace.DeleteSessionMapping(r.Root, r.SessionID))
+}
+
+// A session that moved to another instance while Compose runs keeps the mapping it
+// has there, whether Compose was about to remove the old one or puts it back.
+func TestOneSession_LeavesAMovedMappingAlone(t *testing.T) {
+	r := registered(t)
+	must(t, EndHold(t.Context(), r.ending(t)))
+	third := r
+	third.SessionID = "33333333-3333-4333-8333-333333333333"
+	must(t, Register(t.Context(), third))
+	must(t, EndHold(t.Context(), third.ending(t)))
+	must(t, Register(t.Context(), second(r)))
+	moved := []string{r.SessionID, third.SessionID}
+	eachWrite(t, func(n int, write func() error) error {
+		if n > 1 {
+			return errDisk
+		}
+		err := write()
+		for _, id := range moved {
+			must(t, workspace.WriteSessionMapping(r.Root, workspace.SessionMapping{
+				SessionID: id, DispatchID: secondDispatch, InstancePath: filepath.Join(r.Root, "ws+b"), InstanceName: "ws+b",
+			}))
+		}
+		return err
+	})
+	if err := Compose(t.Context(), second(r).composing()); !errors.Is(err, errDisk) {
+		t.Fatalf("Compose gave %v, want the failed write", err)
+	}
+	for _, id := range moved {
+		if m, err := workspace.ReadSessionMapping(r.Root, id); err != nil || m.DispatchID != secondDispatch {
+			t.Errorf("session %s has the mapping %+v (%v), want the other instance's", id, m, err)
+		}
+	}
+}
+
 // A session that a resume gave a new id is launched under that one: the old id is
 // refused as any other is, and the new one keeps what a person gave the session.
 func TestOneSession_AfterAResumeWithANewID(t *testing.T) {
 	r := registered(t)
 	composedAndChanged(t, r)
 	must(t, EndHold(t.Context(), r.ending(t)))
-	launch, err := workspace.ReadLaunchRecordStrict(r.Root, r.DispatchID)
-	must(t, err)
-	launch.SessionID = secondSession
-	must(t, workspace.WriteLaunchRecord(r.Root, launch))
+	resumedAs(t, r, secondSession)
 
-	err = Register(t.Context(), r)
+	err := Register(t.Context(), r)
 	wantReason(t, err, clidoc.ReasonInstanceUsed)
 	if err == nil || !strings.Contains(err.Error(), "session "+secondSession+" was launched") {
 		t.Errorf("the refusal doesn't name the id the session has now: %v", err)
