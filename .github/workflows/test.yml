@@ -317,13 +317,7 @@ jobs:
         uses: actions/setup-go@7a3fe6cf4cb3a834922a1244abfce67bcef6a0c5  # v6.2.0
         with:
           go-version-file: 'go.mod'
-          # setup-go saves one cache for each hash of these files, from the first
-          # job that ends without one. This job is that first one and builds
-          # little, so go.mod gives it a cache of its own: the suites' jobs
-          # would get its small one until go.sum changes.
-          cache-dependency-path: |
-            go.mod
-            go.sum
+          cache-dependency-path: go.sum
 
       # Tidiness is a property of the checked-in go.mod, not of the runner, so
       # one platform answers it for both.
@@ -514,6 +508,10 @@ jobs:
     # needs failed, was cancelled or was skipped, so a skipped "Test
     # (ubuntu-latest)" means a part didn't pass: look at the jobs named "Test
     # (Linux ...)". It isn't listed on the commit until they're all done.
+    #
+    # Don't make this name a required status check: GitHub counts a skipped job
+    # as passed there, so a failed part wouldn't stop a merge. Require the jobs
+    # named "Test (Linux ...)" instead.
     #
     # /work-on and the people who merge read this name as "the whole Linux run
     # passed". It has no `if`: with one such as always(), /work-on wouldn't
