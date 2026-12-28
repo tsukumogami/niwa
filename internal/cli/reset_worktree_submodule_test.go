@@ -49,11 +49,17 @@ func TestResetCheck_AWorktreeGoesOnceItsSubmodulesRepositoryIsDeleted(t *testing
 	sub := filepath.Join(tree, "sub")
 	for _, look := range [][]string{
 		{"status", "--short", "--ignored"},
-		{"stash", "list"},
-		{"log", "--oneline", "HEAD", "--branches", "--tags", "--not", "--remotes"},
+		{"diff-index", "--cached", "HEAD"},
+		{"for-each-ref", "refs/stash"},
+		{"log", "--oneline", "--reflog", "HEAD", "--branches", "--tags", "--not", "--remotes"},
 	} {
 		if out := passGitOut(t, sub, look...); out != "" {
 			t.Fatalf("git %s: %s", strings.Join(look, " "), out)
+		}
+	}
+	for _, line := range strings.Split(strings.TrimSpace(passGitOut(t, sub, "ls-files", "-v")), "\n") {
+		if !strings.HasPrefix(line, "H") {
+			t.Fatalf("git ls-files -v: %s", line)
 		}
 	}
 	passGit(t, tree, "submodule", "deinit", "-q", "sub")

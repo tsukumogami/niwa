@@ -70,7 +70,7 @@ type RepoRead struct {
 	status []statusEntry
 	index  []indexEntry
 	staged []string
-	// checkouts are the submodules with a repository in their folder that the
+	// checkouts are the submodules with a .git entry in their folder that the
 	// walk came to.
 	checkouts []string
 	// prints are the rule's fingerprints of the untracked and git-ignored
@@ -116,7 +116,7 @@ type repoState struct {
 	versions map[string]string
 	index    []string
 	staged   []string
-	// checkouts are the submodules with a repository in their folder.
+	// checkouts are the submodules with a .git entry in their folder.
 	checkouts []string
 	prints    map[string]string
 	// unread names each loose path whose fingerprint couldn't be read;
@@ -206,7 +206,7 @@ const maxRecordEntries = 4096
 // fresh configuration check, and reads git status and the index flags of a
 // work tree, the staged entries of a worktree whose working tree is gone or of
 // a submodule's store with nothing checked out, which submodules have a
-// repository in their folder, every ref for-each-ref lists, each worktree's HEAD
+// .git entry in their folder, every ref for-each-ref lists, each worktree's HEAD
 // from git worktree list and the stash list. It hashes every record under .niwa
 // at at.
 func (e *Env) TakeSnapshot(ctx context.Context, v Verdict, instancePath, at string, skip []string) Snapshot {

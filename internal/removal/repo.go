@@ -533,7 +533,7 @@ type repoResult struct {
 	status       []statusEntry
 	index        []indexEntry
 	workTreeRead bool
-	// checkouts are the submodules with a repository in their folder
+	// checkouts are the submodules with a .git entry in their folder
 	// (workTreeResult.checkouts).
 	checkouts []string
 	// staged are the staged paths of a submodule's store with nothing checked

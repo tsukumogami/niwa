@@ -701,6 +701,7 @@ these may print anything:
 
 ```bash
 git status --short --ignored
+git ls-files -v | grep -v '^H'
 git diff-index --cached HEAD
 git for-each-ref refs/stash
 git log --oneline --reflog HEAD --branches --tags --not --remotes
@@ -709,7 +710,9 @@ git log --oneline --reflog HEAD --branches --tags --not --remotes
 Don't run them in the folder of a submodule that isn't checked out: git would answer
 for the repository around it. Look into that folder by hand, since `git submodule
 deinit` can delete a file in it without a word. If the submodule was put away, look
-into its repository under `modules/` too: all but the first command work there.
+into its repository under `modules/` too: the last three commands work there. When
+they fail with `cannot chdir`, the submodule's folder was deleted: make it again,
+empty.
 
 Then run `git submodule deinit <submodule>` in the worktree, without `-f`, and delete
 the submodule's repository in the clone, `.git/worktrees/<worktree>/modules/<name>`,
