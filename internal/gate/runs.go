@@ -127,8 +127,8 @@ func ResolveRuns(ops []shellops.Operation, lookup RunLookup, isRelease func(stri
 // to write so that one is, except for a repository dispatch, which starts
 // whatever workflows listen for it.
 const (
-	hintRerunForm    = "run it as one plain gh command with nothing around it: the run's or job's id in digits, any repository as OWNER/REPO, no variable or wrapper"
-	hintDispatchForm = "run it as one plain gh command with nothing around it: the workflow by its file (x.yml), any repository as OWNER/REPO, any branch by its plain name, any field written out"
+	hintRerunForm    = "run it as one plain gh command with nothing around it: the run's or job's id in digits, any repository as OWNER/REPO, no variable or wrapper, no https:// address"
+	hintDispatchForm = "run it as one plain gh command with nothing around it: the workflow by its file (x.yml), any repository as OWNER/REPO, any branch by its plain name, any field written out, no https:// address"
 	hintRepoDispatch = "a repository dispatch can start any workflow; dispatch the one you mean by its file, with gh workflow run x.yml"
 )
 
