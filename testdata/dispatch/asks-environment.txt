@@ -1120,7 +1120,7 @@ file work/.niwa/sessions/00000001-0000-4000-8000-000000000000.json:.transcript_p
 + stdout|004 "  niwa sessions 00000002 --last-message"
 + stdout|005 "  niwa stop 00000002"
 + stderr|001 "niwa: 1 stopped unit not retired, <size>; 0 kept-set entries due; 0 units not reached (niwa list)"
-+ stderr|008 "niwa dispatch: niwa can't tell which permission mode dispatch <id-1> runs in now (its gate hook has recorded none), so the worker's was compared with the one it was launched with, which was none and counts as default"
++ stderr|008 "niwa dispatch: niwa can't tell which permission mode dispatch <id-1> runs in now (its gate hook has recorded none), so dispatch went by the one it was launched with, which was none and counts as default"
 + stderr|009 ""
 + start claude --bg #1 --settings:.env.NIWA_DISPATCH_ID = "<id-2>"
 + start claude --bg #1 --settings:.env.NIWA_REAP_KEY = "<id-2>"

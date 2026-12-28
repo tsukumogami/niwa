@@ -1144,7 +1144,7 @@ file work/.niwa/sessions/00000001-0000-4000-8000-000000000000.json:.transcript_p
 + stderr|005 "[app/01-ready.sh] ready"
 + stderr|006 "created <instance-1> (2 repos) → <base>/work/<instance-1>"
 + stderr|007 "warning: <base>/work/<instance-1> is untrusted in Claude Code, so it won't run niwa's worktree hooks there; trust the workspace root in Claude Code, or set [claude] trust_instances = true"
-+ stderr|008 "niwa dispatch: niwa can't tell which permission mode dispatch <id-1> runs in now (its gate hook has recorded none), so the worker's was compared with the one it was launched with, bypassPermissions"
++ stderr|008 "niwa dispatch: niwa can't tell which permission mode dispatch <id-1> runs in now (its gate hook has recorded none), so dispatch went by the one it was launched with, bypassPermissions"
 + start claude --bg #1 --settings:.env.NIWA_DISPATCH_ID = "<id-2>"
 + start claude --bg #1 --settings:.env.NIWA_REAP_KEY = "<id-2>"
 + start claude --bg #1 --settings:.env.OTEL_RESOURCE_ATTRIBUTES = "team=recorded,shell=recorded,niwa.dispatch.id=<id-2>,niwa.brief.id=sha256:054396c3c0758b9fe9743702fac1961fd3a4cf128bce3ce5bc337a7d2d9e6625,niwa.workspace=work,niwa.authority.level=autonomous,niwa.authority.grant=none"

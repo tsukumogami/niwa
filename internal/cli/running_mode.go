@@ -108,7 +108,8 @@ func (r runningMode) describeOwn() string {
 // noteRunningUnknown prints one line for each dispatcher whose running mode
 // niwa can't tell, and one for the calling session's own (readRunning), for a
 // dispatch whose mode wasn't narrowed: a narrowed one says it in its own line.
-// Each names the modes the worker's was compared with.
+// Each names the modes dispatch went by, and speaks of no comparison: a worker
+// whose agent has no permission modes was allowed by them, not compared.
 func (c *modeCap) noteRunningUnknown(warn io.Writer) {
 	if c == nil {
 		return
@@ -117,33 +118,36 @@ func (c *modeCap) noteRunningUnknown(warn io.Writer) {
 		if d.running.unsure == "" {
 			continue
 		}
-		var with []string
+		var by []string
 		switch {
 		case d.unknown != "":
-			with = append(with, fmt.Sprintf("%s, since it has no permission mode on record (%s)", modecap.Default, d.unknown))
+			by = append(by, fmt.Sprintf("%s, since it has no permission mode on record (%s)", modecap.Default, d.unknown))
 		case d.mode == "":
-			with = append(with, "the one it was launched with, which was none and counts as "+modecap.Default)
+			by = append(by, "the one it was launched with, which was none and counts as "+modecap.Default)
 		default:
-			with = append(with, "the one it was launched with, "+d.mode)
+			by = append(by, "the one it was launched with, "+d.mode)
 		}
 		if d.running.seen != "" {
-			with = append(with, "the one niwa last saw it in, "+d.running.seenIn())
+			by = append(by, "the one niwa last saw it in, "+d.running.seenIn())
 		}
 		if c.own.seen != "" {
-			with = append(with, "the one niwa last saw the calling session in, "+c.own.seenIn())
+			by = append(by, "the one niwa last saw the calling session in, "+c.own.seenIn())
 		}
-		fmt.Fprintf(warn, "niwa dispatch: niwa can't tell which permission mode dispatch %s runs in now (%s), so the worker's was compared with %s\n",
-			d.dispatchID, d.running.unsure, strings.Join(with, ", and with "))
+		fmt.Fprintf(warn, "niwa dispatch: niwa can't tell which permission mode dispatch %s runs in now (%s), so dispatch went by %s\n",
+			d.dispatchID, d.running.unsure, strings.Join(by, ", and by "))
 	}
-	switch {
-	case c.own.unsure == "":
-	case c.own.seen == "":
-		fmt.Fprintf(warn, "niwa dispatch: niwa can't tell which permission mode the calling session runs in now (%s), so the worker's was compared with %s, since its dispatcher has no permission mode on record (%s)\n",
-			c.own.unsure, modecap.Default, c.unrecorded())
-	default:
-		fmt.Fprintf(warn, "niwa dispatch: niwa can't tell which permission mode the calling session runs in now (%s), so the worker's was compared with the one niwa last saw it in, %s\n",
-			c.own.unsure, c.own.seenIn())
+	if c.own.unsure == "" {
+		return
 	}
+	var by []string
+	if c.own.seen != "" {
+		by = append(by, "the one niwa last saw it in, "+c.own.seenIn())
+	}
+	if why := c.unrecorded(); why != "" || c.own.seen == "" {
+		by = append(by, fmt.Sprintf("%s, since its dispatcher has no permission mode on record (%s)", modecap.Default, why))
+	}
+	fmt.Fprintf(warn, "niwa dispatch: niwa can't tell which permission mode the calling session runs in now (%s), so dispatch went by %s\n",
+		c.own.unsure, strings.Join(by, ", and by "))
 }
 
 // unrecorded is why the first dispatcher with no launch mode on record has
@@ -301,6 +305,8 @@ func readRunningMode(records *dispatchRecords, dispatchID, callerID string) (mod
 }
 
 // noModeRecorded is lastSeenMode's reason for a session with no record.
+// readRunning and readRunningMode compare against it, to tell no record from one
+// they can't use.
 const noModeRecorded = "its gate hook has recorded none"
 
 // lastSeenMode is the mode on record for sessionID. A word that is no

@@ -276,7 +276,7 @@ func TestRunningMode_NotSeen(t *testing.T) {
 	if d.err != nil || d.mode != "default" {
 		t.Fatalf("mode %q, %v", d.mode, d.err)
 	}
-	line := "niwa dispatch: niwa can't tell which permission mode dispatch " + parentDispatchID + " runs in now (its gate hook has recorded none), so the worker's was compared with the one it was launched with, acceptEdits\n"
+	line := "niwa dispatch: niwa can't tell which permission mode dispatch " + parentDispatchID + " runs in now (its gate hook has recorded none), so dispatch went by the one it was launched with, acceptEdits\n"
 	if strings.Count(d.stderr, "can't tell which") != 1 || !strings.Contains(d.stderr, line) {
 		t.Errorf("missing or repeated %q in:\n%s", line, d.stderr)
 	}
@@ -291,7 +291,7 @@ func TestRunningMode_NotSeen(t *testing.T) {
 	if d.err != nil || d.mode != "default" || strings.Count(d.stderr, "can't tell which") != 1 {
 		t.Fatalf("mode %q, %v\n%s", d.mode, d.err, d.stderr)
 	}
-	requireAll(t, d.stderr, "so the worker's was compared with the one it was launched with, which was none and counts as default\n")
+	requireAll(t, d.stderr, "so dispatch went by the one it was launched with, which was none and counts as default\n")
 
 	d = dispatchSwitched(t, "acceptEdits", "", "bypassPermissions")
 	if d.err == nil || d.fakes.launchCalled != 0 {
@@ -496,8 +496,8 @@ func TestRunningMode_NewIDBesideTheOld(t *testing.T) {
 	if err != nil {
 		t.Fatalf("%v\n%s", err, stderr)
 	}
-	requireAll(t, stderr, "and with the one niwa last saw the calling session in, bypassPermissions",
-		"can't tell which permission mode the calling session runs in now (it changed, and the change couldn't be recorded), so the worker's was compared with the one niwa last saw it in, bypassPermissions")
+	requireAll(t, stderr, "and by the one niwa last saw the calling session in, bypassPermissions",
+		"can't tell which permission mode the calling session runs in now (it changed, and the change couldn't be recorded), so dispatch went by the one niwa last saw it in, bypassPermissions")
 }
 
 // With no mode recorded under the new id, the old id's isn't called current.
@@ -586,7 +586,19 @@ func TestRunningMode_NothingKnown(t *testing.T) {
 	c := &modeCap{dispatchers: []dispatcherMode{{dispatchID: parentDispatchID, unknown: "its launch record is missing", running: runningMode{unsure: "its gate hook has recorded none"}}}}
 	var warn strings.Builder
 	c.noteRunningUnknown(&warn)
-	requireAll(t, warn.String(), "compared with default, since it has no permission mode on record (its launch record is missing)\n")
+	requireAll(t, warn.String(), "so dispatch went by default, since it has no permission mode on record (its launch record is missing)\n")
+}
+
+// A dispatcher niwa can't name counts as default beside the mode the calling
+// session was last seen in, and the line about that mode names both.
+func TestRunningMode_SeenBesideADispatcherNotNamed(t *testing.T) {
+	c := &modeCap{
+		dispatchers: []dispatcherMode{{unknown: "no Claude Code session record names the calling session"}},
+		own:         runningMode{seen: "acceptEdits", unsure: "it changed, and the change couldn't be recorded"},
+	}
+	var warn strings.Builder
+	c.noteRunningUnknown(&warn)
+	requireAll(t, warn.String(), "so dispatch went by the one niwa last saw it in, acceptEdits, and by default, since its dispatcher has no permission mode on record (no Claude Code session record names the calling session)\n")
 }
 
 // Without a readable launch record the lineage entry names the session, and
@@ -646,7 +658,11 @@ func TestRunningMode_CodexWorker(t *testing.T) {
 	}
 	var warn strings.Builder
 	c.narrow(&warn, "", launchplan.PermissionSourceNone, spec.Flags, "")
-	requireAll(t, warn.String(), "can't tell which permission mode", "launched with, bypassPermissions")
+	requireAll(t, warn.String(), "can't tell which permission mode", "so dispatch went by the one it was launched with, bypassPermissions\n")
+	// The worker has no permission mode of its own to compare.
+	if strings.Contains(warn.String(), "compared") {
+		t.Errorf("the line speaks of a comparison: %s", warn.String())
+	}
 }
 
 // callerNotNamed is a chat in an instance a dispatch made, running dispatch
@@ -677,7 +693,7 @@ func TestRunningMode_CallerNotNamed(t *testing.T) {
 	if mode != "plan" || strings.Count(stderr, "can't tell which") != 1 {
 		t.Errorf("not narrowed: the worker launches in %q\n%s", mode, stderr)
 	}
-	requireAll(t, stderr, "niwa dispatch: niwa can't tell which permission mode the calling session runs in now (this workspace has no record of its mode), so the worker's was compared with default, since its dispatcher has no permission mode on record (")
+	requireAll(t, stderr, "niwa dispatch: niwa can't tell which permission mode the calling session runs in now (this workspace has no record of its mode), so dispatch went by default, since its dispatcher has no permission mode on record (")
 
 	w = callerNotNamed(t)
 	dispatchPermissionMode = "bypassPermissions"
@@ -730,8 +746,10 @@ func TestRunningMode_CallerNotNamedStaysQuiet(t *testing.T) {
 	}
 }
 
-// A session another program registered has no launch record, and niwa doesn't
-// know its mode. Its worker is held to default, though the session runs in plan.
+// A session another program registered has no launch record, and its instance has
+// neither an authority record nor NIWA_DISPATCH_MODE, so the gate hook doesn't
+// keep the mode it sees. Its worker is held to default, though the session runs
+// in plan, and dispatch says that niwa can't tell the mode.
 func TestRunningMode_SessionAProgramRegistered(t *testing.T) {
 	for _, from := range []string{"its instance", "the workspace root"} {
 		run := func(flag string) modeDispatch {
@@ -766,6 +784,9 @@ func TestRunningMode_SessionAProgramRegistered(t *testing.T) {
 		t.Run("from "+from, func(t *testing.T) {
 			if d := run(""); d.err != nil || d.mode != "default" {
 				t.Errorf("the worker launches in %q, want default: %v\n%s", d.mode, d.err, d.stderr)
+			} else {
+				requireAll(t, d.stderr, "the worker launches with --permission-mode default, not in bypassPermissions",
+					"has no permission mode on record", "so it counts as default", "can't tell which mode")
 			}
 			if d := run("acceptEdits"); d.err == nil || d.fakes.launchCalled != 0 {
 				t.Errorf("a mode wider than default isn't refused: launched %d, %v\n%s", d.fakes.launchCalled, d.err, d.stderr)
