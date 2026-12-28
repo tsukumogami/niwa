@@ -314,10 +314,11 @@ func runReset(cmd *cobra.Command, args []string) error {
 	// that came back weaker than the workspace asked for would be the more
 	// surprising outcome.
 	applier.StrictSecrets = strictSecretsFor(nil, false, cfg)
-	instancePath, err := applier.Create(cmd.Context(), cfg, configDir, workspaceRoot, state.InstanceName)
+	created, err := applier.CreateWith(cmd.Context(), cfg, configDir, workspaceRoot, state.InstanceName, workspace.CreateOptions{KeepOnFailure: keepFailedCreate(workspaceRoot)})
 	if err != nil {
 		return fmt.Errorf("recreating instance: %w", err)
 	}
+	instancePath := created.InstanceRoot
 
 	restoreAuthorityRecord(cmd.ErrOrStderr(), workspaceRoot, instancePath, authorityDispatchID)
 

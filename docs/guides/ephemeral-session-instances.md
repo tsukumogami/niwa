@@ -143,7 +143,9 @@ On passing the guard, the SessionStart branch:
    into the instance before any work.
 
 When the create fails, the folder it made is removed, so nothing is left
-behind. An empty folder that was already there under that name is kept, with
+behind, unless a repository's setup script may have left work in it: then it
+stays and the error says why (see
+[half-made instances](half-made-and-half-removed.md)). An empty folder that was already there under that name is kept, with
 whatever the create wrote into it, and the error says so. The hook makes nothing
 over a folder that holds anything: see the next section.
 
@@ -3979,6 +3981,10 @@ resume's move to a new id.
   stopped (that worker is `niwa retask`'s);
 - something other than the instance occupies its path: a file, a symlink, or
   a directory without the instance's state;
+- the instance there is half-made or half-removed. An earlier resume leaves a
+  half-made one when its restore failed and the folder may hold work. Push or
+  move out what you want to keep and run the `niwa destroy` the error names; the
+  next resume then restores the instance and continues the session;
 - the store isn't a real directory owned by you with mode 0700, or the record
   is a symlink, isn't owned by you, or isn't mode 0600;
 - the record names an environment variable that is neither one niwa sets nor
@@ -4759,7 +4765,7 @@ so a script can act on them.
 | `ambiguous-target` | More than one record matches; the error lists their dispatch ids. | Use the dispatch id or the instance name. |
 | `invalid-record` | The launch record or the session mapping fails a check, or holds an id niwa won't pass to a command. It's also the answer when no record that passes its file checks (one niwa can open, not a symlink, a regular file, yours, mode 0600) matches and the store holds records that fail them: niwa reads none of those, so it can't tell whether one is the target, and names them. | Inspect the record under `.niwa-launch/`. |
 | `instance-gone` | The instance directory is gone. Retask never restores one. | `niwa resume <target> <prompt>`, once the session isn't running. |
-| `instance-occupied` | Something other than the instance occupies its path. | Move it away. |
+| `instance-occupied` | Something other than the instance occupies its path, or the instance there is half-made or half-removed. | Move it away. For a half-made or half-removed instance, run the `niwa destroy` the error names, then `niwa resume <target> <prompt>`. |
 | `transcript-gone` | No transcript of the session exists that retask accepts as this worker's ([where the transcript is](#where-the-transcript-is)). The error names the folders it looked in, and any file it didn't accept. | Nothing to continue; dispatch again. |
 | `transcript-dir-gone` | The transcript is there, but the directory it belongs to, a worktree since removed, is gone. The error names both. Claude Code finds a session only from its own directory, so a wake from anywhere else would start another one. | Put the worktree back and retask again, or dispatch again. An empty directory at that path is enough only where your configuration declares no PreToolUse hooks. |
 | `hooks-missing` | The wake would start in a directory where the PreToolUse hooks your configuration declares aren't all in force, or where its settings can't be read to tell ([the hooks that have to be there](#the-hooks-that-have-to-be-there)). The error names the directory and what is missing. | Run the command the error gives, which for a worktree niwa made is `cd <instance> && niwa worktree apply <id>`, then retask again. Where the error gives none, dispatch again. |

@@ -650,6 +650,19 @@ func TestRetaskStateWords(t *testing.T) {
 			},
 		},
 		{
+			name: "half-removed instance", state: retaskInstanceOccupied, contains: []string{"half-removed", "niwa destroy " + resumeTestInstance},
+			before: func(t *testing.T, rf *retaskFixture) {
+				st, err := workspace.LoadState(rf.instancePath())
+				if err != nil {
+					t.Fatal(err)
+				}
+				st.Lifecycle = workspace.LifecycleRemoving
+				if err := workspace.SaveState(rf.instancePath(), st); err != nil {
+					t.Fatal(err)
+				}
+			},
+		},
+		{
 			name: "transcript-gone", state: retaskTranscriptGone,
 			before: func(t *testing.T, rf *retaskFixture) {
 				if err := os.Remove(sessionattach.TranscriptPath(rf.home, rf.instancePath(), resumeTestSessionID)); err != nil {

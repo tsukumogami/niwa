@@ -403,7 +403,8 @@ func runClaimedMake(parent context.Context, cmd *cobra.Command, sink progressSin
 	// A program listed the repositories, so the run trusts none of them,
 	// whatever trust_instances says. KeepGoing: a repository that fails to
 	// clone is recorded as not cloned and the run goes on; any other failure
-	// still stops it.
+	// still stops it. No KeepOnFailure: the configuration turns every setup
+	// script off, so a failed create has no script's work to look for.
 	outcome, err := applier.CreateWith(ctx, result.Config, niwaDir, root, name, workspace.CreateOptions{Progress: sink, WithholdTrust: true, KeepGoing: true})
 	// The create can finish though a signal came during its last step. The
 	// run is failing then, so the step mustn't be reported as done.

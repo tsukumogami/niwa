@@ -809,7 +809,12 @@ func runDispatch(cmd *cobra.Command, args []string) (retErr error) {
 	if err != nil {
 		if dispatchInterrupted(prepCtx) {
 			// Create removes the instance directory it made on any failure,
-			// this one included, and no mapping exists yet.
+			// this one included, unless a setup script left work in it, and
+			// no mapping exists yet.
+			var kept *workspace.KeptInstanceError
+			if errors.As(err, &kept) {
+				return fmt.Errorf("%w\n%s", interruptedDispatchError(prepCtx, "while provisioning its instance; no session was started"), kept.Notice())
+			}
 			return interruptedDispatchError(prepCtx, "while provisioning its instance; no instance was created")
 		}
 		var occupied *occupiedFolderError

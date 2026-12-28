@@ -163,7 +163,7 @@ var ErrBootstrapNonGitHub = errors.New("non-github host")
 //  3. Call ApplierCreate to install the create-step (bootstrap repo
 //     clone). Applier.Create owns its own teardown on
 //     failure (it removes an instance dir it made before
-//     returning errors). Per PRD R7, failures AFTER ApplierCreate
+//     returning errors, unless a setup script may have left work there). Per PRD R7, failures AFTER ApplierCreate
 //     succeeds MUST NOT touch the instance dir — session/commit
 //     rollback is scoped to the session worktree + branch + state JSON.
 //  4. Call CreateSession with BranchPrefix="niwa-bootstrap/".
@@ -215,9 +215,10 @@ func RunBootstrap(ctx context.Context, params BootstrapParams) (BootstrapResult,
 	// repo) may populate <ws>/<instanceName>
 	// partway and then fail; the implicit contract for the create step
 	// is "either Applier.Create returns nil OR an instance dir it made
-	// does not survive". Applier.Create itself removes a dir it made on
-	// every error return (see createFolder) so a fresh failure does not
-	// leave a half-built instance dir.
+	// does not survive, unless a setup script left work in it". The create
+	// itself removes a dir it made on every error return (see createFolder) so
+	// a fresh failure does not leave a half-built instance dir, or says in its
+	// error why it kept one.
 	// Per PRD R7, session-step and commit-step failures must PRESERVE
 	// the instance, so no defer is armed here: any failure AFTER this
 	// point keeps the instance dir on disk.

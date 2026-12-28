@@ -63,8 +63,9 @@ clears what the attempt left and tries again. It looks once more just before eac
 full clone starts, and git itself refuses a folder that isn't empty, so a file that
 turned up in between is kept and the repository fails as above. A file put in the
 folder while git is cloning into it, or before a failed attempt has been cleared, is
-removed with that attempt's leftovers. A `niwa create` that fails removes the
-instance it was making, with anything put in it meanwhile.
+removed with that attempt's leftovers. A `niwa create` that fails before
+any setup script has run removes the instance it was making, with anything put in
+it meanwhile. After that it keeps an instance that holds work.
 
 When the repository's folder is itself a symlink to an empty folder, niwa clones
 through it but never empties what it points to. If a failed clone leaves anything

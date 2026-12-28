@@ -178,8 +178,10 @@ so you can retry from a real niwa command rather than starting over:
 - **create step fails** (e.g., clone failure during the create
   pipeline): stderr prefix `bootstrap step=create:`. The scaffolded
   `<cwd>/<name>/.niwa/workspace.toml` is preserved; the instance
-  directory is removed. Retry with `niwa create` from the workspace
-  root.
+  directory is removed, unless a repository's setup script may have left
+  work in it: then it stays and the error says why (see
+  [half-made instances](half-made-and-half-removed.md)). Retry with
+  `niwa create` from the workspace root.
 - **session-create step fails** (e.g., `git worktree add` failure or a
   content-install error): stderr prefix `bootstrap step=session-create:`.
   The workspace AND the

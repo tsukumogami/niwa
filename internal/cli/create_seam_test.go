@@ -4,8 +4,8 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"maps"
 	"slices"
-	"sort"
 	"testing"
 )
 
@@ -43,30 +43,29 @@ func applierCallers(t *testing.T, method string) map[string]string {
 	return callers
 }
 
-// The paths that provision an instance for niwa create, the SessionStart
-// hook and dispatch (and watch and resume, which share the hook's
-// provisioner) create with zero options: niwa create through Create,
-// the others through provision.Instance, whose Create options no command
-// sets. Of the commands, only niwa workspace make passes options.
-func TestProvisioningGoesThroughCreateWithZeroOptions(t *testing.T) {
-	create := applierCallers(t, "Create")
-	for fn, file := range map[string]string{
-		"runCreate": "create.go",
-	} {
-		if create[fn] != file {
-			t.Errorf("%s in %s doesn't call applier.Create (callers: %v)", fn, file, create)
-		}
+// The paths that provision an instance for niwa create, init, reset, the
+// SessionStart hook and dispatch (and watch and resume, which share the hook's
+// provisioner) create with one option and no other: KeepOnFailure, without
+// which a failed create couldn't tell whether a setup script left work behind.
+// Of the commands, only niwa workspace make passes others; it has none of its
+// repositories' setup scripts run.
+func TestProvisioningCreatesWithKeepOnFailureAlone(t *testing.T) {
+	if create := applierCallers(t, "Create"); len(create) != 0 {
+		t.Errorf("applier.Create, which has no KeepOnFailure, is called from %v", create)
 	}
 
 	with := applierCallers(t, "CreateWith")
-	var names []string
-	for fn, file := range with {
-		names = append(names, fn+" in "+file)
+	want := map[string]string{
+		"runCreate":           "create.go",
+		"runReset":            "reset.go",
+		"defaultRunBootstrap": "init.go",
+		"runClaimedMake":      "workspace_make.go",
+		"Instance":            "../provision/provision.go",
 	}
-	sort.Strings(names)
-	if len(with) != 2 || with["runClaimedMake"] != "workspace_make.go" || with["Instance"] != "../provision/provision.go" {
-		t.Errorf("applier.CreateWith is called from %v, want only runClaimedMake in workspace_make.go and Instance in provision.go", names)
+	if !maps.Equal(with, want) {
+		t.Errorf("applier.CreateWith is called from %v, want %v", with, want)
 	}
+	keepAlone := map[string]int{"create.go": 0, "reset.go": 0, "init.go": 0, "instance_from_hook.go": 0}
 	literals := 0
 	for _, name := range commandSources(t) {
 		f, err := parser.ParseFile(token.NewFileSet(), name, nil, 0)
@@ -77,7 +76,7 @@ func TestProvisioningGoesThroughCreateWithZeroOptions(t *testing.T) {
 			// Nor does a command set one after the literal.
 			if set, ok := n.(*ast.AssignStmt); ok {
 				for _, to := range set.Lhs {
-					if sel, ok := to.(*ast.SelectorExpr); ok && slices.Contains([]string{"PendingMarker", "RemoveOnFailure", "RecordAsWritten", "Create", "Collect"}, sel.Sel.Name) {
+					if sel, ok := to.(*ast.SelectorExpr); ok && slices.Contains([]string{"PendingMarker", "RemoveOnFailure", "RecordAsWritten", "KeepOnFailure", "Create", "Collect"}, sel.Sel.Name) {
 						t.Errorf("%s assigns %s, which no command sets", name, sel.Sel.Name)
 					}
 				}
@@ -88,14 +87,30 @@ func TestProvisioningGoesThroughCreateWithZeroOptions(t *testing.T) {
 			}
 			sel, ok := lit.Type.(*ast.SelectorExpr)
 			if ok && sel.Sel.Name == "CreateOptions" {
+				_, alone := keepAlone[name]
+				keep := false
 				for _, elt := range lit.Elts {
 					kv, _ := elt.(*ast.KeyValueExpr)
 					if kv == nil {
 						t.Errorf("%s: a CreateOptions without field names", name)
 						continue
 					}
-					if key, ok := kv.Key.(*ast.Ident); ok && (key.Name == "PendingMarker" || key.Name == "RemoveOnFailure" || key.Name == "RecordAsWritten") {
+					key, ok := kv.Key.(*ast.Ident)
+					if !ok {
+						continue
+					}
+					if key.Name == "PendingMarker" || key.Name == "RemoveOnFailure" || key.Name == "RecordAsWritten" {
 						t.Errorf("%s sets CreateOptions.%s, which no command does", name, key.Name)
+					}
+					if alone && key.Name != "KeepOnFailure" {
+						t.Errorf("%s sets CreateOptions.%s; it creates with KeepOnFailure alone", name, key.Name)
+					}
+					keep = keep || key.Name == "KeepOnFailure"
+				}
+				if alone {
+					keepAlone[name]++
+					if !keep {
+						t.Errorf("%s builds a CreateOptions without KeepOnFailure", name)
 					}
 				}
 			}
@@ -112,8 +127,23 @@ func TestProvisioningGoesThroughCreateWithZeroOptions(t *testing.T) {
 					t.Errorf("%s: a provision.Options without field names", name)
 					continue
 				}
-				if key, ok := kv.Key.(*ast.Ident); ok && (key.Name == "Create" || key.Name == "Collect") {
-					t.Errorf("%s passes %s to provision.Instance; a command creates with zero options and prints its warnings", name, key.Name)
+				key, _ := kv.Key.(*ast.Ident)
+				if key == nil {
+					continue
+				}
+				if key.Name == "Collect" {
+					t.Errorf("%s passes Collect to provision.Instance; a command prints its warnings", name)
+				}
+				if key.Name == "Create" {
+					// A CreateOptions literal, so that the check above reads it.
+					create, ok := kv.Value.(*ast.CompositeLit)
+					if !ok {
+						t.Errorf("%s passes provision.Instance a Create that isn't written out there", name)
+						continue
+					}
+					if sel, ok := create.Type.(*ast.SelectorExpr); !ok || sel.Sel.Name != "CreateOptions" {
+						t.Errorf("%s passes provision.Instance a Create that isn't a CreateOptions literal", name)
+					}
 				}
 			}
 			return true
@@ -121,6 +151,11 @@ func TestProvisioningGoesThroughCreateWithZeroOptions(t *testing.T) {
 	}
 	if literals == 0 {
 		t.Error("no command builds a provision.Options, so nothing was checked")
+	}
+	for name, n := range keepAlone {
+		if n != 1 {
+			t.Errorf("%s builds %d CreateOptions, want the one with KeepOnFailure", name, n)
+		}
 	}
 
 	// niwa workspace retry clones into an instance that exists; it never

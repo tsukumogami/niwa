@@ -342,10 +342,11 @@ func runCreate(cmd *cobra.Command, args []string) error {
 	}
 
 	applier.ClaimedInstance = claimed
-	instancePath, err := applier.Create(cmd.Context(), cfg, configDir, workspaceRoot, instanceName)
+	created, err := applier.CreateWith(cmd.Context(), cfg, configDir, workspaceRoot, instanceName, workspace.CreateOptions{KeepOnFailure: keepFailedCreate(workspaceRoot)})
 	if err != nil {
 		return err
 	}
+	instancePath := created.InstanceRoot
 
 	landingPath := instancePath
 	if createRepo != "" {

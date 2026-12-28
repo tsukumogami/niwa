@@ -1248,7 +1248,9 @@ func uncheckedRecordsRefusal(verb, arg string, bad []uncheckedRecord) error {
 // instancePresent reports whether the instance is at path (true), or nothing
 // is (false). Anything else there -- a file, a symlink, a directory that
 // doesn't hold this instance's state -- is an error: resume never restores
-// over it or launches into it.
+// over it or launches into it. So is this instance half-made or half-removed,
+// such as the folder a failed restore left because it holds work: the error
+// names niwa destroy, after which a resume restores the instance.
 func instancePresent(path, name string) (bool, error) {
 	info, err := os.Lstat(path)
 	if errors.Is(err, fs.ErrNotExist) {
@@ -1267,6 +1269,9 @@ func instancePresent(path, name string) (bool, error) {
 	st, err := workspace.LoadState(path)
 	if err != nil || (st.InstanceName != "" && st.InstanceName != name) {
 		return false, occupied
+	}
+	if !st.IsReady() {
+		return false, notReadyInstanceError(path, st)
 	}
 	return true, nil
 }

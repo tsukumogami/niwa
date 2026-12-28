@@ -50,7 +50,7 @@ type CreateOptions struct {
 	// removed, it is recorded cloned: false, and every per-repository step
 	// skips it. The instance is kept and the outcome's Failed names it. Any
 	// failure that isn't a clone still ends the run and removes an instance the
-	// run made.
+	// run made, unless a setup script left work in it (KeepOnFailure).
 	KeepGoing bool
 	// PendingMarker, when set, is called with the instance's directory once
 	// the instance is marked as being made and before anything else is
@@ -67,7 +67,20 @@ type CreateOptions struct {
 	// directory's path fails and changes nothing there. For a caller that gives
 	// nobody the directory until the create has succeeded. A directory made
 	// beforehand to claim the name (Applier.ClaimedInstance) counts as found.
+	// A reason from KeepOnFailure wins: the directory then stays all the same,
+	// and the error is a KeptInstanceError. Without a KeepOnFailure it goes
+	// whatever a setup script left in it.
 	RemoveOnFailure bool
+	// KeepOnFailure is asked about the instance's directory when a create that
+	// made it fails once a repository's setup script may have run there. "" lets
+	// the directory go; anything else is why it stays, as display text for the
+	// KeptInstanceError. It is asked while the caller still holds the
+	// instance's lock, and changes nothing in the directory. Before a "" it may
+	// record elsewhere what goes with the directory, but not when stays is
+	// true: the directory then stays whatever the answer, which only says more
+	// about why. A create that has to ask and has no function keeps the
+	// directory, unless RemoveOnFailure is set.
+	KeepOnFailure func(instanceRoot string, stays bool) string
 	// RecordAsWritten makes the create put the files it writes, with their
 	// hashes, into the instance's state several times on the way instead of
 	// once at its end. A create that's killed then leaves a record of what is
