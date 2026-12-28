@@ -33,11 +33,11 @@
 # least time, when the others still went by their place in the list. A part
 # beside a package (scripts/ci/macos-beside-packages.txt) counted as slower.
 #
-# They stayed where they were when the others began to go by their names. With
-# the 5365 tests macOS had at 049b281ec the parts get 1352, 1367, 1350 and 1296,
-# the 50 pinned ones among them. Their go test time is estimated from three runs
-# of main in four parts: 52216114939 (5a14fbc71), 52225151233 (ba14865dc) and
-# 52228668130 (049b281ec). What a part's time counts:
+# They stayed where they were when the others began to go by their names, since
+# no part comes near 1500 s that way (see below). With the 5365 tests macOS had
+# at 049b281ec the parts get 1352, 1367, 1350 and 1296, the 50 pinned ones among
+# them. Their go test time is estimated from three runs of main in four parts:
+# 52216114939 (5a14fbc71), 52225151233 (ba14865dc) and 52228668130 (049b281ec). What a part's time counts:
 #   - The tests that go there and were in a report: 115 in all, 48 of them pinned.
 #   - Every other test that goes there, as equal: a report gives them no time of
 #     their own, only the sum for the part they ran in.
@@ -52,8 +52,11 @@
 # and place every pin again: count first what the tests that aren't pinned bring
 # to each part, then add the pins, largest first, each to the part that then has
 # the least time, keeping the unit whole. If that isn't enough, move a package or
-# split again. Don't move single tests after one run: the runner's speed changes
-# a part's time more than they do.
+# split again. A pin that goes from a part with no package beside it to one that
+# has one takes longer there: at most 1.07 times as long beside internal/gate (run
+# 51979612150) and 1.24 times beside internal/removal (run 51991116385), and as
+# much less the other way. Don't move single tests after one run: the runner's
+# speed changes a part's time more than they do.
 
 0 TestPipelineWalkProbes                                             # unit; 35.4 s
 0 TestApplyPipelineReachersAreAnnotated                              # unit; 32.7 s
