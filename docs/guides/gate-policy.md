@@ -2696,7 +2696,7 @@ that no launch record names, as for a session resumed under a new id, is removed
 by `niwa reap` 30 days after its last change, unless a program holds the session.
 None is removed that way while niwa can't read one of the launch records, while
 one names no valid session, or while a file beside them has a name that is no
-dispatch's.
+dispatch's. Folders there, and files whose names end in `.tmp`, don't count.
 
 ### The path a refusal shows
 

@@ -109,23 +109,21 @@ func (r runningMode) describeOwn() string {
 // niwa can't tell, and one for the calling session's own (readRunning), for a
 // dispatch whose mode wasn't narrowed: a narrowed one says it in its own line.
 // Each names the modes dispatch went by, and speaks of no comparison: a worker
-// whose agent has no permission modes was allowed by them, not compared. A
-// dispatcher with no line of its own has its modes in the calling session's.
+// whose agent has no permission modes was allowed by them, not compared. The
+// modes of each dispatcher with no line of its own are in the last line: the
+// calling session's, or the last dispatcher's where that one isn't printed.
 func (c *modeCap) noteRunningUnknown(warn io.Writer) {
 	if c == nil {
 		return
 	}
-	var others []string
-	for _, d := range c.dispatchers {
+	last := -1
+	for i, d := range c.dispatchers {
+		if d.running.unsure != "" {
+			last = i
+		}
+	}
+	for i, d := range c.dispatchers {
 		if d.running.unsure == "" {
-			who := "its dispatcher"
-			if d.dispatchID != "" {
-				who = "dispatch " + d.dispatchID
-			}
-			others = append(others, d.launchedWith(who))
-			if d.running.tellsMore(d.mode) {
-				others = append(others, fmt.Sprintf("the one niwa last saw %s in, %s", who, d.running.seenIn()))
-			}
 			continue
 		}
 		by := []string{d.launchedWith("it")}
@@ -134,6 +132,9 @@ func (c *modeCap) noteRunningUnknown(warn io.Writer) {
 		}
 		if c.own.seen != "" {
 			by = append(by, "the one niwa last saw the calling session in, "+c.own.seenIn())
+		}
+		if i == last && c.own.unsure == "" {
+			by = append(by, c.modesWithNoLine("the calling session")...)
 		}
 		fmt.Fprintf(warn, "niwa dispatch: niwa can't tell which permission mode dispatch %s runs in now (%s), so dispatch went by %s\n",
 			d.dispatchID, d.running.unsure, strings.Join(by, ", and by "))
@@ -146,7 +147,28 @@ func (c *modeCap) noteRunningUnknown(warn io.Writer) {
 		by = append(by, "the one niwa last saw it in, "+c.own.seenIn())
 	}
 	fmt.Fprintf(warn, "niwa dispatch: niwa can't tell which permission mode the calling session runs in now (%s), so dispatch went by %s\n",
-		c.own.unsure, strings.Join(append(by, others...), ", and by "))
+		c.own.unsure, strings.Join(append(by, c.modesWithNoLine("its dispatcher")...), ", and by "))
+}
+
+// modesWithNoLine names the modes of each dispatcher noteRunningUnknown prints
+// no line for, as things dispatch went by. notNamed is what the line calls a
+// dispatcher niwa can't name.
+func (c *modeCap) modesWithNoLine(notNamed string) []string {
+	var by []string
+	for _, d := range c.dispatchers {
+		if d.running.unsure != "" {
+			continue
+		}
+		who := notNamed
+		if d.dispatchID != "" {
+			who = "dispatch " + d.dispatchID
+		}
+		by = append(by, d.launchedWith(who))
+		if d.running.tellsMore(d.mode) {
+			by = append(by, fmt.Sprintf("the one niwa last saw %s in, %s", who, d.running.seenIn()))
+		}
+	}
+	return by
 }
 
 // launchedWith names d's launch mode as something dispatch went by. who is the

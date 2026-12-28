@@ -648,6 +648,58 @@ func TestRunningMode_CallersLineNamesTheDispatchersModes(t *testing.T) {
 		"so dispatch went by the one niwa last saw it in, acceptEdits, and by the one dispatch "+showDispatchA+" was launched with, default\n")
 }
 
+// With no line about the calling session's mode, the last dispatcher's line
+// names the modes of each dispatcher that has none, and no other line does.
+func TestRunningMode_LastLineNamesTheOtherDispatchersModes(t *testing.T) {
+	const (
+		unsure    = "its gate hook has recorded none"
+		notNamed  = "no Claude Code session record names the calling session"
+		byDefault = "by default, since the calling session has no permission mode on record (" + notNamed + ")"
+	)
+	withLine := func(id, mode string) dispatcherMode {
+		return dispatcherMode{dispatchID: id, mode: mode, running: runningMode{unsure: unsure}}
+	}
+	line := func(id, by string) string {
+		return "niwa dispatch: niwa can't tell which permission mode dispatch " + id + " runs in now (" + unsure + "), so dispatch went by " + by + "\n"
+	}
+	for name, c := range map[string]struct {
+		dispatchers []dispatcherMode
+		own         runningMode
+		want        string
+	}{
+		"one dispatcher": {
+			dispatchers: []dispatcherMode{withLine(parentDispatchID, "bypassPermissions")},
+			want:        line(parentDispatchID, "the one it was launched with, bypassPermissions"),
+		},
+		"the calling session counts as default": {
+			dispatchers: []dispatcherMode{withLine(parentDispatchID, "bypassPermissions"), {unknown: notNamed}},
+			want:        line(parentDispatchID, "the one it was launched with, bypassPermissions, and "+byDefault),
+		},
+		"the calling session was seen too": {
+			dispatchers: []dispatcherMode{withLine(parentDispatchID, "bypassPermissions"), {unknown: notNamed}},
+			own:         runningMode{seen: "acceptEdits"},
+			want:        line(parentDispatchID, "the one it was launched with, bypassPermissions, and by the one niwa last saw the calling session in, acceptEdits, and "+byDefault),
+		},
+		"another dispatch, before the one with a line": {
+			dispatchers: []dispatcherMode{{dispatchID: showDispatchA, mode: "acceptEdits", running: runningMode{seen: "default"}}, withLine(parentDispatchID, "bypassPermissions")},
+			want:        line(parentDispatchID, "the one it was launched with, bypassPermissions, and by the one dispatch "+showDispatchA+" was launched with, acceptEdits, and by the one niwa last saw dispatch "+showDispatchA+" in, default"),
+		},
+		"two lines": {
+			dispatchers: []dispatcherMode{withLine(parentDispatchID, "bypassPermissions"), {unknown: notNamed}, withLine(showDispatchA, "acceptEdits")},
+			want: line(parentDispatchID, "the one it was launched with, bypassPermissions") +
+				line(showDispatchA, "the one it was launched with, acceptEdits, and "+byDefault),
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var warn strings.Builder
+			(&modeCap{dispatchers: c.dispatchers, own: c.own}).noteRunningUnknown(&warn)
+			if warn.String() != c.want {
+				t.Errorf("printed\n%s\nwant\n%s", warn.String(), c.want)
+			}
+		})
+	}
+}
+
 // Without a readable launch record the lineage entry names the session, and
 // its running mode still counts.
 func TestRunningMode_LaunchRecordMissing(t *testing.T) {
@@ -752,12 +804,14 @@ func TestRunningMode_CallerNotNamed(t *testing.T) {
 }
 
 // The line is for a session whose mode niwa can't tell. One it saw, one that
-// has no permission modes and a person's own chat get none, and beside a
-// dispatcher whose own line says it there is no second one.
+// has no permission modes and a person's own chat get none. Beside a
+// dispatcher whose own line says it there is no second one, and that line
+// names the default the calling session counts as.
 func TestRunningMode_CallerNotNamedStaysQuiet(t *testing.T) {
 	for name, tc := range map[string]struct {
 		setup func(t *testing.T) *chatWorld
 		want  int
+		says  map[string][]string // by the --permission-mode flag
 	}{
 		"seen": {func(t *testing.T) *chatWorld {
 			w := callerNotNamed(t)
@@ -765,20 +819,29 @@ func TestRunningMode_CallerNotNamedStaysQuiet(t *testing.T) {
 				t.Fatal(err)
 			}
 			return w
-		}, 0},
+		}, 0, nil},
 		"a Codex session": {func(t *testing.T) *chatWorld {
 			w := newChatWorld(t)
 			w.codex(w.dispatched(w.root))
 			return w
-		}, 0},
-		"a person's chat": {newChatWorld, 0},
+		}, 0, nil},
+		"a person's chat": {newChatWorld, 0, nil},
 		"beside a named dispatcher": {func(t *testing.T) *chatWorld {
 			w := callerNotNamed(t)
 			other := installedInstance(t, w.root, "test-ws-other", strings.ReplaceAll(parentRecord(t), parentDispatchID, otherDispatchID))
 			recordLaunchMode(t, w.root, otherDispatchID, "bypassPermissions")
 			chdir(t, other)
 			return w
-		}, 1},
+		}, 1, map[string][]string{
+			"": { // narrowed, so its own line says why
+				"dispatch " + otherDispatchID + " was launched in bypassPermissions, and niwa can't tell which mode it runs in now (",
+				"; the calling session has no permission mode on record (",
+			},
+			"plan": {
+				"niwa can't tell which permission mode dispatch " + otherDispatchID + " runs in now (",
+				"), so dispatch went by the one it was launched with, bypassPermissions, and by default, since the calling session has no permission mode on record (",
+			},
+		}},
 	} {
 		for _, flag := range []string{"", "plan"} {
 			t.Run(name+" "+flag, func(t *testing.T) {
@@ -788,6 +851,7 @@ func TestRunningMode_CallerNotNamedStaysQuiet(t *testing.T) {
 				if got := strings.Count(stderr, "can't tell which mode") + strings.Count(stderr, "can't tell which permission mode"); got != tc.want {
 					t.Errorf("said %d times, want %d; the worker launches in %q\n%s", got, tc.want, mode, stderr)
 				}
+				requireAll(t, stderr, tc.says[flag]...)
 			})
 		}
 	}
