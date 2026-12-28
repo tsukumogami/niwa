@@ -1,0 +1,127 @@
+package cli
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/tsukumogami/niwa/internal/authority"
+	"github.com/tsukumogami/niwa/internal/gate"
+)
+
+// ghReply is how the stand-in gh answers one read: with body after delay
+// (seconds, as sleep takes them), by exiting 1 when fail is set, or never
+// when hang is.
+type ghReply struct {
+	body  string
+	delay string
+	fail  bool
+	hang  bool
+}
+
+// ghReplies is a stand-in's answer to each read the lookup can make, by the
+// names in ghReads.
+type ghReplies map[string]ghReply
+
+// ghReads are the lookup's reads and the shell pattern that finds each in
+// gh's arguments, in the order the stand-in tries them.
+var ghReads = []struct{ name, pattern string }{
+	{"file", "*graphql*"},
+	{"job", "*actions/jobs/*"},
+	{"run-jobs", "*actions/runs/*/jobs*"},
+	{"run", "*actions/runs/*"},
+	{"list", "*actions/workflows\\?*"},
+	{"workflow", "*actions/workflows/*"},
+}
+
+// workflowReplies answers every read about job 77 of run 123 of workflow 9,
+// whose file and name are given. The run's own name is a title, which a
+// workflow can set to anything.
+func workflowReplies(path, name string) ghReplies {
+	wf := `{"id":9,"name":"` + name + `","path":"` + path + `"}`
+	return ghReplies{
+		"job":      {body: `{"id":77,"run_id":123,"workflow_name":"` + name + `"}`},
+		"run-jobs": {body: `{"total_count":1,"jobs":[{"id":77,"run_id":123,"workflow_name":"` + name + `"}]}`},
+		"run":      {body: `{"id":123,"workflow_id":9,"path":"` + path + `","name":"bump deps"}`},
+		"list":     {body: `{"total_count":2,"workflows":[{"id":8,"name":"Docs","path":".github/workflows/docs.yml"},` + wf + `]}`},
+		"workflow": {body: wf},
+	}
+}
+
+// slowed is r with every answer taking delay seconds.
+func (r ghReplies) slowed(delay string) ghReplies {
+	out := ghReplies{}
+	for k, v := range r {
+		v.delay = delay
+		out[k] = v
+	}
+	return out
+}
+
+// with is r with one read answered by v.
+func (r ghReplies) with(read string, v ghReply) ghReplies {
+	out := ghReplies{read: v}
+	for k, old := range r {
+		if k != read {
+			out[k] = old
+		}
+	}
+	return out
+}
+
+// stubGHReplies writes a gh that answers with r into the stub-bin directory
+// gateTestEnv puts on PATH. It logs its arguments to $HOME/gh-calls, and
+// exits 1 on a read r doesn't name.
+func stubGHReplies(t *testing.T, r ghReplies) {
+	t.Helper()
+	var b strings.Builder
+	b.WriteString("#!/bin/sh\necho \"$*\" >> \"$HOME/gh-calls\"\ncase \"$*\" in\n")
+	for _, read := range ghReads {
+		v, ok := r[read.name]
+		if !ok {
+			continue
+		}
+		b.WriteString(read.pattern + ")\n")
+		if v.hang {
+			b.WriteString("while :; do /bin/sleep 5; done ;;\n")
+			continue
+		}
+		if v.delay != "" {
+			b.WriteString("/bin/sleep " + v.delay + "\n")
+		}
+		if v.fail {
+			b.WriteString("exit 1 ;;\n")
+			continue
+		}
+		b.WriteString("printf '%s\\n' '" + strings.ReplaceAll(v.body, "'", `'\''`) + "' ;;\n")
+	}
+	b.WriteString("*) exit 1 ;;\nesac\n")
+	if err := os.WriteFile(filepath.Join(os.Getenv("HOME"), "stub-bin", "gh"), []byte(b.String()), 0o755); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// jobRerunForms are the re-runs that name a job, the ones with the most to
+// read before the workflow is known.
+var jobRerunForms = []string{
+	"gh run rerun --job 77 --repo o/r",
+	"gh api -X POST repos/o/r/actions/jobs/77/rerun",
+}
+
+// A job's re-run is decided by its workflow when GitHub takes 400 ms to
+// answer each read, as a re-run by run id is: a CI workflow's is let
+// through, and a release workflow's needs cut-release.
+func TestGateHookJobRerunDecidedAt400msPerRead(t *testing.T) {
+	gateTestEnv(t)
+	_, inst := gateWorkspace(t, authority.Autonomous)
+	stubGHReplies(t, workflowReplies(".github/workflows/ci.yml", "CI").slowed("0.4"))
+	for _, c := range jobRerunForms {
+		wantVerdict(t, "CI: "+c, bash(t, inst, showSessionA, c, "bypassPermissions"), gate.VerdictNone)
+	}
+	stubGHReplies(t, workflowReplies(".github/workflows/cut.yml", "Prepare Release").slowed("0.4"))
+	for _, c := range jobRerunForms {
+		wantVerdict(t, "release: "+c, bash(t, inst, showSessionA, c, "bypassPermissions"),
+			gate.VerdictDeny, "release-workflow", "cut-release")
+	}
+}
