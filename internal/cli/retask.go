@@ -536,6 +536,8 @@ type retaskHookRefusal struct {
 	Answer   bool
 	Question string
 	Command  string
+	// Stale is what a wake-stale refusal found (observe.UnstickResult.Stale).
+	Stale string
 }
 
 func (e *retaskHookRefusal) Error() string {
@@ -815,6 +817,9 @@ type retaskResult struct {
 	// without a stop carries neither.
 	StoppedAt time.Time
 	TurnID    string
+	// SecondStop is the stop checkAfterWake made, nil when it made none or the
+	// stop failed.
+	SecondStop *observe.SecondStop
 	// CutShort says the transcript's last turn changed between the read
 	// right before the stop and the read after it: a message reached the
 	// worker in between, and the stop cut its turn short. Only a wake's stop
@@ -2174,11 +2179,21 @@ func (r *retaskRun) checkAfterWake() (retaskResult, error) {
 		stopped = fmt.Sprintf("retask couldn't write its stop note (%v), so it didn't stop it; stop it yourself with niwa stop %s", err, shellword.Token(r.target))
 	} else if err := stopSessionFunc(r.ctx, v.ShortID); err != nil {
 		stopped = fmt.Sprintf("retask could not stop it (%v); stop it with niwa stop %s", err, shellword.Token(r.target))
-	} else if r.waitStopped(v.running(), v.ShortID) == waitTimedOut {
+	} else if settled := r.secondStop(); !settled {
 		stopped = fmt.Sprintf("retask stopped it, but the stop didn't settle in time; niwa stop %s stops it if it is still running", shellword.Token(r.target))
 	}
 	return r.refuse(retaskWokeWithDrift, "the wake continued session %s, but the options Claude Code saved for it afterwards differ from its launch record at %s (%s), so %s. Dispatch the work again. %s",
 		v.SessionID, flag, why, stopped, r.actedNote())
+}
+
+// secondStop waits for the stop checkAfterWake made, and notes when it was and
+// the turn it left the transcript on. It reports whether the stop settled.
+func (r *retaskRun) secondStop() (settled bool) {
+	settled = r.waitStopped(r.v.running(), r.v.ShortID) != waitTimedOut
+	s := &observe.SecondStop{At: time.Now(), Settled: settled}
+	s.TurnID, _ = sources.ReadLastTurnID(r.transcript)
+	r.res.SecondStop = s
+	return settled
 }
 
 // handleCopies removes the copies the wake started and ends the run:

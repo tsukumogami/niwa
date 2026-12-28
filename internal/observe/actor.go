@@ -91,6 +91,13 @@ type UnstickResult struct {
 	StoppedAt time.Time
 	TurnID    string
 	Sent      bool
+	// Stale says what a WhyWakeStale refusal found, one of the Drop words.
+	Stale string
+	// Drifted says the wake arrived, but the options saved for the session
+	// had changed. SecondStop is then the stop retask made for it, nil when it
+	// made none or the stop failed, which leaves the session running.
+	Drifted    bool
+	SecondStop *SecondStop
 	// Question, Command and Detail name the workspace answer that refused
 	// the act, and Answers every answer word the act's hooks consulted, as
 	// question=word pairs; the act's decision line carries them.
@@ -98,6 +105,14 @@ type UnstickResult struct {
 	Command  string
 	Detail   string
 	Answers  []string
+}
+
+// SecondStop is a stop retask made after its wake: when, the transcript's last
+// turn then ("" when it couldn't be read), and whether it was seen to settle.
+type SecondStop struct {
+	At      time.Time
+	TurnID  string
+	Settled bool
 }
 
 // untouched reports whether the act neither stopped nor woke the session.
@@ -348,7 +363,8 @@ func (w *Watcher) startAct(m Marker, req UnstickRequest, st *UnstickState, host 
 // recoverLostAct handles an in_flight no act of this watcher's stands behind:
 // an act a restart lost before its outcome was drained. A session the pass
 // classes as stopped is owed a wake, built from in_flight's time and the
-// transcript's last turn id unless it already holds one. A running one went
+// transcript's last turn id unless it already holds one; when that id can't be
+// read, the wake carries this pass's time instead. A running one went
 // on without it, so the act's outcome is lost: a cant-tell line, outcome-lost,
 // and no attempt counted.
 func (w *Watcher) recoverLostAct(m Marker, class Class, st *UnstickState, now time.Time) []DecisionLine {
@@ -360,7 +376,13 @@ func (w *Watcher) recoverLostAct(m Marker, class Class, st *UnstickState, now ti
 			if !standingOnDialog(dialog) {
 				dialog = ClassPermissionPrompt
 			}
-			st.PendingWake = &PendingWake{StoppedAt: started, TurnID: w.lastTurnID(m), Class: dialog}
+			pw := &PendingWake{StoppedAt: started, TurnID: w.lastTurnID(m), Class: dialog}
+			if pw.TurnID == "" {
+				// Only the time tells a later turn from an earlier one then,
+				// and no turn from before the stop is later than now.
+				pw.StoppedAt = now
+			}
+			st.PendingWake, st.DroppedWake = pw, nil
 		}
 		return nil
 	}
@@ -381,7 +403,8 @@ func (w *Watcher) stopStanding(m Marker, now time.Time) DecisionReason {
 // read, and the session stays down. Else it is stale, and dropped with a
 // cant-tell line naming wake-stale, when its turn id is unknown, it is
 // PendingWakeMaxAge old, or the session is no longer stopped or its instance
-// is gone; the session is left as it is for a person. Else the decision table
+// is gone; the session is left as it is for a person. Either way the drop
+// leaves a mark in st (dropWake). Else the decision table
 // runs again for the dialog the stop was for, with its wait already stood, so
 // mode, wait record, limits and person activity are checked again. The mode is
 // the answer of the workspace's mode command where that has final_say, asked
@@ -399,13 +422,12 @@ func (w *Watcher) finishPending(m Marker, class Class, st *UnstickState, host **
 	}
 	line := DecisionLine{T: now, Kind: kindDecision, Session: m.SessionID, Class: dialog, Attempts: st.Attempts}
 	if why := w.stopStanding(m, now); why != "" {
-		st.PendingWake = nil
+		st.dropWake(pw.stop(), string(why), now)
 		line.Decision, line.Reason = refusalDecision(why), why
 		return []DecisionLine{line}, false
 	}
-	if pw.TurnID == "" || now.Sub(pw.StoppedAt) >= PendingWakeMaxAge ||
-		class.State() != StateStopped || class == ClassFinished || class == ClassGone {
-		st.PendingWake = nil
+	if why := staleWord(pw, class, now); why != "" {
+		st.dropWake(pw.stop(), why, now)
 		line.Decision, line.Reason = DecisionCantTell, WhyWakeStale
 		return []DecisionLine{line}, false
 	}
@@ -480,8 +502,11 @@ func (w *Watcher) settleActs() (lines []any, ledgerMissing bool) {
 // stopped before it noted them, the act's start and the transcript's last
 // turn id. A wake-stale refusal drops the pending wake, and so does one for a
 // niwa stop that stands, which leaves none owed even when the act stopped the
-// session first. Once the session was
-// stopped, the dialog and its first-seen time are dropped.
+// session first. So does a wake that was sent and not confirmed. Each leaves a
+// mark (dropWake) about the stop the wake was for. A wake that arrived leaves
+// one only when retask then stopped the session again over changed options, and
+// it is about that second stop. Once the session was stopped, the dialog and
+// its first-seen time are dropped.
 //
 // An act that was refused before it stopped or woke anything doesn't count
 // toward the host's hourly limit: once the state is written, its entry is
@@ -541,14 +566,27 @@ func (w *Watcher) settleAct(o actOutcome, now time.Time) (line DecisionLine, led
 	case delivered || res.Sent:
 		st.Wakes = append(st.Wakes, o.at)
 		st.PendingWake = nil
-	case line.Reason == WhyWakeStale || stopStands(line.Reason):
-		st.PendingWake = nil
-	case res.Stopped && !o.req.Finish:
-		pw := &PendingWake{StoppedAt: res.StoppedAt, TurnID: res.TurnID, Class: o.req.Class}
-		if pw.StoppedAt.IsZero() {
-			pw.StoppedAt, pw.TurnID = o.started, w.lastTurnID(m)
+		switch {
+		case delivered:
+		case res.Drifted:
+			// The wake arrived, so without a second stop the session runs.
+			if s := res.SecondStop; s != nil {
+				st.dropWake(DroppedWake{StoppedAt: s.At, TurnID: s.TurnID, UnconfirmedStop: !s.Settled}, DropWokeWithDrift, o.at)
+			}
+		default:
+			w.dropActWake(o, &st, DropWakeUnconfirmed, o.at)
 		}
-		st.PendingWake = pw
+	case line.Reason == WhyWakeStale:
+		why := res.Stale
+		if why == "" {
+			why = DropTurnUnproven
+		}
+		w.dropActWake(o, &st, why, o.at)
+	case stopStands(line.Reason):
+		w.dropActWake(o, &st, string(line.Reason), o.at)
+	case res.Stopped && !o.req.Finish:
+		pw, _ := w.actStop(o)
+		st.PendingWake, st.DroppedWake = &pw, nil
 	}
 	passDecides := !o.req.Finish && (line.Reason == WhyModeChanged || line.Reason == WhyCaseChanged)
 	takeBack := res.untouched() && !passDecides

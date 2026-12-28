@@ -1,0 +1,633 @@
+package observe
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/tsukumogami/niwa/internal/hostdir"
+	"github.com/tsukumogami/niwa/internal/observe/runner"
+	"github.com/tsukumogami/niwa/internal/observe/sources"
+)
+
+// newMarkHarness is an act harness whose session's instance is a real folder,
+// which a session's mark is kept for.
+func newMarkHarness(t *testing.T, answer func(UnstickRequest) UnstickResult) (h *actHarness, instance string) {
+	t.Helper()
+	h = newActHarness(t, answer, nil)
+	instance = filepath.Join(t.TempDir(), "inst-1")
+	if err := os.Mkdir(instance, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	m := testMarker(sessA)
+	m.Instance = instance
+	if err := WriteMarker(hostdir.ObserverWatchedDir(h.home), m); err != nil {
+		t.Fatal(err)
+	}
+	return h, instance
+}
+
+// owed is the wake these tests start from: sessA was stopped on turn-1.
+func owed() *PendingWake {
+	return &PendingWake{StoppedAt: armAt.Add(-time.Hour), TurnID: "turn-1", Class: ClassPermissionPrompt}
+}
+
+func (h *actHarness) seed(t *testing.T, st UnstickState) {
+	t.Helper()
+	st.Updated = armAt
+	if err := WriteUnstickState(h.home, sessA, st); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// run turns sessA's row into a working one.
+func (h *actHarness) run() {
+	h.r.set(runner.Listing{Rows: []runner.Row{busy(sessA, "aaaaaaaa")}}, nil)
+}
+
+// finish turns sessA's row into a finished one, on the turn it was stopped on.
+func (h *actHarness) finish() {
+	h.write(h.transcript(sessA), `{"type":"user","uuid":"u-0","message":{"content":"go"}}`+"\n"+
+		`{"type":"assistant","uuid":"turn-1","message":{"stop_reason":"end_turn","content":[{"type":"text","text":"done"}]}}`+"\n")
+	h.r.set(runner.Listing{Rows: []runner.Row{{ID: "aaaaaaaa", SessionID: sessA, State: "done"}}}, nil)
+}
+
+// goAway takes sessA's row away, with removal's word that it is gone.
+func (h *actHarness) goAway() {
+	h.r.set(runner.Listing{}, nil)
+	h.w.cfg.Trees = func(context.Context, []TreeQuery) map[string]TreeReading {
+		return map[string]TreeReading{sessA: {Tree: TreeQuiet, Liveness: LivenessGone}}
+	}
+}
+
+// add writes lines to the end of sessA's transcript.
+func (h *actHarness) add(t *testing.T, lines ...string) {
+	t.Helper()
+	data, err := os.ReadFile(h.transcript(sessA))
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.write(h.transcript(sessA), string(data)+strings.Join(lines, "\n")+"\n")
+}
+
+// A turn somebody started after the stop, and a line that starts none.
+var (
+	laterTurn = []string{
+		fmt.Sprintf(`{"type":"user","uuid":"u-2","turnOrigin":"human","timestamp":%q,"message":{"role":"user","content":"go on"}}`, armAt.Add(48*time.Hour).Format(time.RFC3339Nano)),
+		fmt.Sprintf(`{"type":"assistant","uuid":"turn-2","timestamp":%q,"message":{"role":"assistant","model":"a-model","content":[{"type":"text","text":"done"}]}}`, armAt.Add(49*time.Hour).Format(time.RFC3339Nano)),
+	}
+	harnessNote = fmt.Sprintf(`{"type":"user","uuid":"u-3","isMeta":true,"timestamp":%q,"message":{"role":"user","content":"a note"}}`, armAt.Add(47*time.Hour).Format(time.RFC3339Nano))
+)
+
+// wantMark holds sessA's state to a mark about the stop at stopped on turnID,
+// dropped for why, with no wake owed beside it.
+func (h *actHarness) wantMark(t *testing.T, why string, stopped time.Time, turnID string, unconfirmed bool) {
+	t.Helper()
+	st := h.state(t)
+	d := st.DroppedWake
+	if d == nil || st.PendingWake != nil {
+		t.Fatalf("state = %+v, want a mark and no wake owed", st)
+	}
+	if d.Why != why || !d.StoppedAt.Equal(stopped) || d.TurnID != turnID || d.UnconfirmedStop != unconfirmed || d.DroppedAt.Before(armAt) {
+		t.Fatalf("mark = %+v, want %s about %v on %q, unconfirmed %v", *d, why, stopped, turnID, unconfirmed)
+	}
+}
+
+func (h *actHarness) wantNoMark(t *testing.T) {
+	t.Helper()
+	if st := h.state(t); st.DroppedWake != nil || st.PendingWake != nil {
+		t.Fatalf("mark = %+v, owed = %+v, want neither", st.DroppedWake, st.PendingWake)
+	}
+}
+
+// Each way a pass gives up on an owed wake by itself leaves a mark that names
+// the stop and why, and a turn since the stop leaves none.
+func TestAWakeAPassDropsLeavesAMark(t *testing.T) {
+	old := *owed()
+	old.StoppedAt = armAt.Add(-PendingWakeMaxAge)
+	unknown := *owed()
+	unknown.TurnID = ""
+	for name, c := range map[string]struct {
+		pw  PendingWake
+		set func(*actHarness)
+		why string
+	}{
+		"too old":                 {old, (*actHarness).stop, DropTooOld},
+		"no turn id":              {unknown, (*actHarness).stop, DropTurnUnknown},
+		"running":                 {*owed(), (*actHarness).run, DropNotStopped},
+		"gone":                    {*owed(), (*actHarness).goAway, DropEntryGone},
+		"finished":                {*owed(), (*actHarness).finish, DropFinished},
+		"stopped on purpose":      {*owed(), func(h *actHarness) { h.stop(); h.standing(WhyStoppedOnPurpose) }, string(WhyStoppedOnPurpose)},
+		"release unknown":         {*owed(), func(h *actHarness) { h.stop(); h.standing(WhyReleaseUnknown) }, string(WhyReleaseUnknown)},
+		"stop note unreadable":    {*owed(), func(h *actHarness) { h.stop(); h.standing(WhyStopNoteUnreadable) }, string(WhyStopNoteUnreadable)},
+		"on purpose, and running": {*owed(), func(h *actHarness) { h.run(); h.standing(WhyStoppedOnPurpose) }, string(WhyStoppedOnPurpose)},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h, _ := newMarkHarness(t, delivered)
+			pw := c.pw
+			h.seed(t, UnstickState{PendingWake: &pw})
+			c.set(h)
+			pass(t, h.w)
+			h.wantMark(t, c.why, pw.StoppedAt, pw.TurnID, false)
+			if reqs := h.f.requests(); len(reqs) != 0 {
+				t.Fatalf("requests = %+v, want none", reqs)
+			}
+		})
+	}
+	t.Run("a turn since", func(t *testing.T) {
+		h, _ := newMarkHarness(t, delivered)
+		h.seed(t, UnstickState{PendingWake: owed()})
+		h.add(t, laterTurn...)
+		h.run()
+		pass(t, h.w)
+		h.wantNoMark(t)
+	})
+}
+
+// A try at an owed wake that ends it without waking the session, or without
+// anything to show that it did, leaves a mark about the stop it was owed for.
+func TestAWakeAnActDropsLeavesAMark(t *testing.T) {
+	stale := func(why string) UnstickResult {
+		return UnstickResult{State: string(WhyWakeStale), Reason: string(WhyWakeStale), Stale: why}
+	}
+	refused := func(why DecisionReason) UnstickResult {
+		return UnstickResult{State: string(why), Reason: string(why)}
+	}
+	sent := func(state string) UnstickResult { return UnstickResult{State: state, Sent: true} }
+	for name, c := range map[string]struct {
+		res UnstickResult
+		why string
+	}{
+		"not stopped":            {stale(DropNotStopped), DropNotStopped},
+		"entry gone":             {stale(DropEntryGone), DropEntryGone},
+		"transcript unreadable":  {stale(DropTranscriptUnreadable), DropTranscriptUnreadable},
+		"another last line":      {stale(DropTurnUnproven), DropTurnUnproven},
+		"stale with no word":     {stale(""), DropTurnUnproven},
+		"stopped on purpose":     {refused(WhyStoppedOnPurpose), string(WhyStoppedOnPurpose)},
+		"release unknown":        {refused(WhyReleaseUnknown), string(WhyReleaseUnknown)},
+		"stop note unreadable":   {refused(WhyStopNoteUnreadable), string(WhyStopNoteUnreadable)},
+		"a copy, removed":        {sent("copy-started"), DropWakeUnconfirmed},
+		"a copy, left":           {sent("copy-left"), DropWakeUnconfirmed},
+		"a copy, kept":           {sent("copy-kept"), DropWakeUnconfirmed},
+		"sent, not seen to take": {sent("wake-unconfirmed"), DropWakeUnconfirmed},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h, _ := newMarkHarness(t, func(UnstickRequest) UnstickResult { return c.res })
+			h.seed(t, UnstickState{PendingWake: owed()})
+			h.stop()
+			pass(t, h.w)
+			h.waitAct(t)
+			pass(t, h.w)
+			h.wantMark(t, c.why, owed().StoppedAt, "turn-1", false)
+		})
+	}
+	t.Run("delivered", func(t *testing.T) {
+		h, _ := newMarkHarness(t, delivered)
+		h.seed(t, UnstickState{PendingWake: owed()})
+		h.stop()
+		pass(t, h.w)
+		h.waitAct(t)
+		pass(t, h.w)
+		h.wantNoMark(t)
+	})
+	t.Run("not stopped, with a turn since", func(t *testing.T) {
+		h, _ := newMarkHarness(t, func(UnstickRequest) UnstickResult { return stale(DropNotStopped) })
+		h.seed(t, UnstickState{PendingWake: owed()})
+		h.stop()
+		pass(t, h.w)
+		h.waitAct(t)
+		h.add(t, laterTurn...)
+		h.run()
+		pass(t, h.w)
+		h.wantNoMark(t)
+	})
+}
+
+// An act whose own stop is followed by no wake, and by none owed, leaves a
+// mark about that stop. One that stopped nothing leaves none.
+func TestAnActsOwnStopLeavesAMark(t *testing.T) {
+	at := armAt.Add(90 * time.Second)
+	for name, c := range map[string]struct {
+		res UnstickResult
+		why string
+	}{
+		"wake stale":         {UnstickResult{State: string(WhyWakeStale), Reason: string(WhyWakeStale), Stale: DropNotStopped, Stopped: true, StoppedAt: at, TurnID: "turn-1"}, DropNotStopped},
+		"stopped on purpose": {UnstickResult{State: string(WhyStoppedOnPurpose), Reason: string(WhyStoppedOnPurpose), Stopped: true, StoppedAt: at, TurnID: "turn-1"}, string(WhyStoppedOnPurpose)},
+		"wake unconfirmed":   {UnstickResult{State: "wake-unconfirmed", Sent: true, Stopped: true, StoppedAt: at, TurnID: "turn-1"}, DropWakeUnconfirmed},
+		"nothing stopped":    {UnstickResult{State: string(WhyStoppedOnPurpose), Reason: string(WhyStoppedOnPurpose)}, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h, _ := newMarkHarness(t, func(UnstickRequest) UnstickResult { return c.res })
+			pass(t, h.w)
+			h.waitAct(t)
+			h.stop()
+			pass(t, h.w)
+			if c.why == "" {
+				h.wantNoMark(t)
+				return
+			}
+			h.wantMark(t, c.why, at, "turn-1", false)
+		})
+	}
+}
+
+// A stop that failed or didn't settle owes a wake marked unconfirmed. A pass
+// that sees the session running drops both; one that sees it stopped takes the
+// stop as made.
+func TestAnUnconfirmedStop(t *testing.T) {
+	failed := func(req UnstickRequest) UnstickResult {
+		if req.Finish {
+			return UnstickResult{State: string(WhyWakeStale), Reason: string(WhyWakeStale), Stale: DropTurnUnproven}
+		}
+		return UnstickResult{State: "stop-failed", Stopped: true}
+	}
+	t.Run("running", func(t *testing.T) {
+		h, _ := newMarkHarness(t, failed)
+		pass(t, h.w)
+		h.waitAct(t)
+		h.run()
+		pass(t, h.w)
+		h.wantNoMark(t)
+	})
+	t.Run("stopped", func(t *testing.T) {
+		h, _ := newMarkHarness(t, failed)
+		pass(t, h.w)
+		began := h.state(t).InFlight
+		h.waitAct(t)
+		h.stop()
+		pass(t, h.w)
+		if p := h.state(t).PendingWake; p == nil || p.UnconfirmedStop || p.TurnID != "turn-1" || !p.StoppedAt.Equal(began) {
+			t.Fatalf("owed = %+v, want the act's start on turn-1, confirmed", p)
+		}
+		h.waitAct(t)
+		h.run()
+		pass(t, h.w)
+		h.wantMark(t, DropTurnUnproven, began, "turn-1", false)
+	})
+	t.Run("nobody has looked", func(t *testing.T) {
+		h, _ := newMarkHarness(t, failed)
+		pass(t, h.w)
+		h.waitAct(t)
+		h.r.set(runner.Listing{}, os.ErrPermission)
+		pass(t, h.w)
+		if p := h.state(t).PendingWake; p == nil || !p.UnconfirmedStop {
+			t.Fatalf("owed = %+v, want one with its stop unconfirmed", p)
+		}
+	})
+}
+
+// A wake that arrived on changed options leaves a mark about the second stop
+// alone. While that stop wasn't seen to settle, a session seen running loses
+// the mark and one seen stopped keeps it, as any other.
+func TestAWakeThatDriftedLeavesAMarkAboutTheSecondStop(t *testing.T) {
+	second := armAt.Add(5 * time.Minute)
+	const turn3 = `{"type":"assistant","uuid":"turn-3","message":{"role":"assistant","model":"a-model","content":[{"type":"text","text":"on it"}]}}`
+	for name, c := range map[string]struct {
+		stop *SecondStop
+		look func(*actHarness)
+		want bool
+	}{
+		"settled, stopped":       {&SecondStop{At: second, TurnID: "turn-3", Settled: true}, (*actHarness).stop, true},
+		"settled, running since": {&SecondStop{At: second, TurnID: "turn-3", Settled: true}, (*actHarness).run, true},
+		"not settled, stopped":   {&SecondStop{At: second, TurnID: "turn-3"}, (*actHarness).stop, true},
+		"not settled, running":   {&SecondStop{At: second, TurnID: "turn-3"}, (*actHarness).run, false},
+		"no second stop":         {nil, (*actHarness).run, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h, _ := newMarkHarness(t, func(UnstickRequest) UnstickResult {
+				return UnstickResult{State: "woke-with-drift", Sent: true, Drifted: true, SecondStop: c.stop}
+			})
+			h.seed(t, UnstickState{PendingWake: owed()})
+			h.stop()
+			pass(t, h.w)
+			h.waitAct(t)
+			if c.stop != nil {
+				h.add(t, laterTurn...)
+				h.add(t, turn3)
+			}
+			c.look(h)
+			pass(t, h.w)
+			if !c.want {
+				h.wantNoMark(t)
+				return
+			}
+			h.wantMark(t, DropWokeWithDrift, second, "turn-3", false)
+			h.run()
+			pass(t, h.w)
+			h.wantMark(t, DropWokeWithDrift, second, "turn-3", false)
+		})
+	}
+}
+
+// With no turn known to compare, a mark goes by the time the stop was noticed:
+// a turn from before it, which the act's start alone wouldn't rule out, ends
+// nothing.
+func TestAStopWithNoTurnIsDatedAtItsEnd(t *testing.T) {
+	noTurn := func(h *actHarness) { h.write(h.transcript(sessA), `{"type":"summary"}`+"\n") }
+	t.Run("a stop that wasn't timed", func(t *testing.T) {
+		h, _ := newMarkHarness(t, func(UnstickRequest) UnstickResult {
+			return UnstickResult{State: string(WhyWakeStale), Reason: string(WhyWakeStale), Stale: DropTurnUnknown, Stopped: true}
+		})
+		pass(t, h.w)
+		began := h.state(t).InFlight
+		h.waitAct(t)
+		noTurn(h)
+		h.stop()
+		pass(t, h.w)
+		if d := h.state(t).DroppedWake; d == nil || d.TurnID != "" || !d.StoppedAt.After(began) {
+			t.Fatalf("mark = %+v, want one with no turn, later than the act's start %v", d, began)
+		}
+	})
+	t.Run("an act a restart lost", func(t *testing.T) {
+		h, _ := newMarkHarness(t, delivered)
+		h.seed(t, UnstickState{InFlight: armAt.Add(-time.Hour)})
+		noTurn(h)
+		h.stop()
+		pass(t, h.w)
+		d := h.state(t).DroppedWake
+		if d == nil || d.Why != DropTurnUnknown || d.StoppedAt.Before(armAt) {
+			t.Fatalf("mark = %+v, want %s, dated at the recovery", d, DropTurnUnknown)
+		}
+	})
+}
+
+// A mark stays as long as nothing shows a later turn, over days and restarts,
+// and goes once something does. The transcript is read again only when it has
+// changed.
+func TestAMarkStaysUntilATurnRan(t *testing.T) {
+	var reads int
+	keep := readTurnAfter
+	readTurnAfter = func(path, id string, at time.Time) (sources.TurnAfter, error) {
+		reads++
+		return keep(path, id, at)
+	}
+	t.Cleanup(func() { readTurnAfter = keep })
+
+	h, _ := newMarkHarness(t, delivered)
+	mark := DroppedWake{StoppedAt: armAt.Add(-time.Hour), TurnID: "turn-1", DroppedAt: armAt, Why: "a-word-from-later"}
+	h.seed(t, UnstickState{DroppedWake: &mark})
+	h.stop()
+	for range 3 {
+		pass(t, h.w)
+	}
+	h.wantMark(t, mark.Why, mark.StoppedAt, "turn-1", false)
+	if reads != 1 {
+		t.Fatalf("an unchanged transcript was read %d times in one run, want once", reads)
+	}
+	lines := len(recordLines(t, h.home))
+	h.restart(delivered, armAt.Add(72*time.Hour))
+	h.run()
+	h.add(t, harnessNote)
+	pass(t, h.w)
+	h.wantMark(t, mark.Why, mark.StoppedAt, "turn-1", false)
+	if len(recordLines(t, h.home)) == lines {
+		t.Fatal("the pass after the restart recorded nothing")
+	}
+	h.write(h.transcript(sessA), "")
+	h.open(sessA, "toolu_1 Bash")
+	h.add(t, laterTurn...)
+	pass(t, h.w)
+	h.wantNoMark(t)
+	if reqs := h.f.requests(); len(reqs) != 0 {
+		t.Fatalf("requests = %+v, want no act because of a mark", reqs)
+	}
+}
+
+// A stop after the mark's owes a wake of its own, which takes the mark's place.
+func TestANewOwedWakeReplacesTheMark(t *testing.T) {
+	mark := func() *DroppedWake {
+		return &DroppedWake{StoppedAt: armAt.Add(-time.Hour), TurnID: "turn-1", DroppedAt: armAt.Add(-time.Minute), Why: DropTooOld}
+	}
+	at := armAt.Add(90 * time.Second)
+	t.Run("an act's", func(t *testing.T) {
+		h, _ := newMarkHarness(t, func(UnstickRequest) UnstickResult {
+			return UnstickResult{State: "state-unknown", Stopped: true, StoppedAt: at, TurnID: "turn-1"}
+		})
+		st := h.state(t)
+		st.DroppedWake = mark()
+		h.seed(t, st)
+		pass(t, h.w)
+		h.waitAct(t)
+		h.stop()
+		pass(t, h.w)
+		if st := h.state(t); st.DroppedWake != nil || st.PendingWake == nil || !st.PendingWake.StoppedAt.Equal(at) {
+			t.Fatalf("mark = %+v, owed = %+v, want the new stop's wake alone", st.DroppedWake, st.PendingWake)
+		}
+	})
+	t.Run("a lost act's", func(t *testing.T) {
+		h, _ := newMarkHarness(t, func(UnstickRequest) UnstickResult { return UnstickResult{State: "open-elsewhere"} })
+		h.seed(t, UnstickState{DroppedWake: mark(), InFlight: armAt})
+		h.stop()
+		pass(t, h.w)
+		h.waitAct(t)
+		pass(t, h.w)
+		if st := h.state(t); st.DroppedWake != nil || st.PendingWake == nil || !st.PendingWake.StoppedAt.Equal(armAt) {
+			t.Fatalf("mark = %+v, owed = %+v, want the new stop's wake alone", st.DroppedWake, st.PendingWake)
+		}
+	})
+}
+
+// A finished or gone session is watched on, and the watcher with it, while its
+// state says its work was cut and its instance is there. Nothing is written
+// about it again until then.
+func TestAMarkedSessionIsWatchedWhileItsInstanceIsThere(t *testing.T) {
+	statePath := func(h *actHarness) string { return filepath.Join(UnstickDir(h.home), sessA+".json") }
+	mark := UnstickState{DroppedWake: &DroppedWake{StoppedAt: armAt.Add(-time.Hour), TurnID: "turn-1", DroppedAt: armAt, Why: DropTooOld}}
+	unreadable := func(t *testing.T, h *actHarness) { seedFile(t, h.home, sessA+".json", "{") }
+	seeded := func(st UnstickState) func(*testing.T, *actHarness) {
+		return func(t *testing.T, h *actHarness) { h.seed(t, st) }
+	}
+	ends := map[string]func(*actHarness){"finished": (*actHarness).finish, "gone": (*actHarness).goAway}
+	for name, c := range map[string]struct {
+		state func(*testing.T, *actHarness)
+		kept  bool
+	}{
+		"a mark":                   {seeded(mark), true},
+		"a state nobody can read":  {unreadable, true},
+		"a state with neither":     {seeded(UnstickState{Attempts: 1}), false},
+		"no state":                 {func(t *testing.T, h *actHarness) { _ = RemoveUnstickState(h.home, sessA) }, false},
+		"an owed wake, dropped so": {seeded(UnstickState{PendingWake: owed()}), true},
+	} {
+		for end, set := range ends {
+			t.Run(name+", "+end, func(t *testing.T) {
+				h, instance := newMarkHarness(t, delivered)
+				c.state(t, h)
+				set(h)
+				pass(t, h.w)
+				if got := len(watchedIDs(t, h.home)) == 1 && exists(statePath(h)); got != c.kept {
+					t.Fatalf("kept %v, want %v", got, c.kept)
+				}
+				if !c.kept {
+					return
+				}
+				lines := func() (n int) {
+					for _, l := range recordLines(t, h.home) {
+						if l["session"] == sessA {
+							n++
+						}
+					}
+					return n
+				}
+				before := lines()
+				pass(t, h.w)
+				pass(t, h.w)
+				if got := lines(); got != before {
+					t.Fatalf("later passes wrote %d lines about it, want none", got-before)
+				}
+				if len(watchedIDs(t, h.home)) != 1 || !exists(statePath(h)) {
+					t.Fatal("a later pass let the session go")
+				}
+				if err := os.Remove(instance); err != nil {
+					t.Fatal(err)
+				}
+				pass(t, h.w)
+				if len(watchedIDs(t, h.home)) != 0 || exists(statePath(h)) {
+					t.Fatal("the instance is gone, and its marker or state is still there")
+				}
+			})
+		}
+	}
+	// A pass drops the wake of a session it reads finished, so one is still
+	// owed here only when the pass couldn't write that down.
+	t.Run("a wake still owed", func(t *testing.T) {
+		h, instance := newMarkHarness(t, delivered)
+		h.seed(t, UnstickState{PendingWake: owed()})
+		if !h.w.keepsWatching(Marker{SessionID: sessA, Instance: instance}) {
+			t.Fatal("the session would be let go")
+		}
+	})
+	t.Run("an instance that can't be looked at", func(t *testing.T) {
+		h, instance := newMarkHarness(t, delivered)
+		h.seed(t, mark)
+		h.finish()
+		parent := filepath.Dir(instance)
+		if err := os.Chmod(parent, 0); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = os.Chmod(parent, 0o700) })
+		if _, err := os.Lstat(instance); err == nil {
+			t.Skip("this user can look into a folder of mode 0")
+		}
+		pass(t, h.w)
+		if len(watchedIDs(t, h.home)) != 1 || !exists(statePath(h)) {
+			t.Fatal("the session was let go on a look that failed")
+		}
+	})
+	t.Run("an act not settled", func(t *testing.T) {
+		release := make(chan struct{})
+		h, _ := newMarkHarness(t, func(UnstickRequest) UnstickResult {
+			<-release
+			return UnstickResult{State: "state-unknown", Stopped: true, StoppedAt: armAt, TurnID: "turn-1"}
+		})
+		pass(t, h.w)
+		h.finish()
+		pass(t, h.w)
+		if len(watchedIDs(t, h.home)) != 1 || h.state(t).InFlight.IsZero() {
+			t.Fatal("a session with an act under way was let go")
+		}
+		close(release)
+		h.waitAct(t)
+		pass(t, h.w)
+		h.wantMark(t, DropFinished, armAt, "turn-1", false)
+	})
+}
+
+// A session that finished keeps its mark on a transcript that can't tell, and
+// loses it, with its marker, once a turn is shown.
+func TestAFinishedSessionsMarkEndsOnATurn(t *testing.T) {
+	h, _ := newMarkHarness(t, delivered)
+	h.seed(t, UnstickState{PendingWake: owed()})
+	h.finish()
+	h.add(t, harnessNote, strings.Replace(laterTurn[1], `"content"`, `"stop_reason":"end_turn","content"`, 1))
+	pass(t, h.w)
+	pass(t, h.w)
+	h.wantMark(t, DropFinished, owed().StoppedAt, "turn-1", false)
+	h.add(t, laterTurn[0], strings.Replace(laterTurn[1], `"content"`, `"stop_reason":"end_turn","content"`, 1))
+	pass(t, h.w)
+	if ids := watchedIDs(t, h.home); len(ids) != 0 {
+		t.Fatalf("still watching %v after a turn ran", ids)
+	}
+}
+
+// A move to a new id carries the mark along, and what the new id's own state
+// was owed isn't lost under it: the later stop's stays.
+func TestAMoveKeepsTheLaterStopsMark(t *testing.T) {
+	early, late := armAt.Add(-2*time.Hour), armAt.Add(-time.Hour)
+	mark := func(at time.Time) *DroppedWake {
+		return &DroppedWake{StoppedAt: at, TurnID: "turn-1", DroppedAt: at, Why: DropTooOld}
+	}
+	owe := func(at time.Time) *PendingWake {
+		return &PendingWake{StoppedAt: at, TurnID: "turn-1", Class: ClassPermissionPrompt}
+	}
+	for name, c := range map[string]struct {
+		moved, there UnstickState
+		mark, owed   time.Time
+	}{
+		"only the moved one":          {UnstickState{DroppedWake: mark(early)}, UnstickState{}, early, time.Time{}},
+		"only the one there":          {UnstickState{}, UnstickState{DroppedWake: mark(early)}, early, time.Time{}},
+		"an owed wake there":          {UnstickState{}, UnstickState{PendingWake: owe(early)}, time.Time{}, early},
+		"both, the moved one later":   {UnstickState{DroppedWake: mark(late)}, UnstickState{PendingWake: owe(early)}, late, time.Time{}},
+		"both, the one there later":   {UnstickState{DroppedWake: mark(early)}, UnstickState{PendingWake: owe(late)}, time.Time{}, late},
+		"both at once, the moved one": {UnstickState{DroppedWake: mark(late)}, UnstickState{PendingWake: owe(late)}, late, time.Time{}},
+		"neither":                     {UnstickState{}, UnstickState{}, time.Time{}, time.Time{}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			home := testHome(t)
+			c.moved.Attempts, c.there.Attempts = 2, 7
+			for id, st := range map[string]UnstickState{sessA: c.moved, sessB: c.there} {
+				st.Updated = armAt
+				if err := WriteUnstickState(home, id, st); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := moveUnstickState(home, sessA, sessB); err != nil {
+				t.Fatal(err)
+			}
+			st := dialogState(t, home, sessB)
+			var gotMark, gotOwed time.Time
+			if st.DroppedWake != nil {
+				gotMark = st.DroppedWake.StoppedAt
+			}
+			if st.PendingWake != nil {
+				gotOwed = st.PendingWake.StoppedAt
+			}
+			if !gotMark.Equal(c.mark) || !gotOwed.Equal(c.owed) || st.Attempts != 2 {
+				t.Fatalf("mark %v, owed %v, attempts %d; want %v, %v and the moved state's 2", gotMark, gotOwed, st.Attempts, c.mark, c.owed)
+			}
+			if exists(filepath.Join(UnstickDir(home), sessA+".json")) {
+				t.Fatal("the old id still has a state")
+			}
+		})
+	}
+	t.Run("nothing to move", func(t *testing.T) {
+		home := testHome(t)
+		if err := WriteUnstickState(home, sessB, UnstickState{DroppedWake: mark(early), Attempts: 7, Updated: armAt}); err != nil {
+			t.Fatal(err)
+		}
+		if err := moveUnstickState(home, sessA, sessB); err != nil {
+			t.Fatal(err)
+		}
+		if st := dialogState(t, home, sessB); st.DroppedWake == nil || st.Attempts != 7 {
+			t.Fatalf("a move with nothing to move changed the state there: %+v", st)
+		}
+	})
+}
+
+// Whether a stop was confirmed is for the watcher alone: it doesn't change
+// whether the mark, or the owed wake, still counts.
+func TestStandingIgnoresAnUnconfirmedStop(t *testing.T) {
+	for _, after := range []sources.TurnAfter{sources.NoLineAfter, sources.TurnRanAfter, sources.TurnAfterUnknown} {
+		for _, err := range []error{nil, os.ErrPermission} {
+			if got, want := (DroppedWake{UnconfirmedStop: true}).Standing(after, err), (DroppedWake{}).Standing(after, err); got != want {
+				t.Errorf("a mark on %v, %v: %v, want %v", after, err, got, want)
+			}
+			if got, want := (PendingWake{UnconfirmedStop: true}).Standing(after, err), (PendingWake{}).Standing(after, err); got != want {
+				t.Errorf("an owed wake on %v, %v: %v, want %v", after, err, got, want)
+			}
+		}
+	}
+}

@@ -371,6 +371,9 @@ type Watcher struct {
 	// stalled session whose kept state can't be read, so its line is written
 	// once per run rather than on every pass (keepStop).
 	stopUnkept map[string]BringBackState
+	// markLooks holds, for each session with a mark, the transcript the mark
+	// was last held against (lookAtMark).
+	markLooks map[string]markLook
 	// faults holds each kind of listing fault already logged, keyed by the
 	// listing and the kind, so each is logged once per lifetime.
 	faults    map[string]bool
@@ -851,6 +854,10 @@ func (w *Watcher) Pass(ctx context.Context) error {
 	// the session again. It does so too for a marker niwa resume wrote since
 	// this pass read it: the session is back, and what the watcher keeps of it
 	// stays with it.
+	//
+	// One whose work an act cut off, as far as its state says, keeps both
+	// while its instance is there (keepsWatching), and the watcher with them.
+	finished = slices.DeleteFunc(finished, w.keepsWatching)
 	for _, m := range finished {
 		id := m.SessionID
 		gone, err := removeReadMarker(hostdir.ObserverWatchedDir(w.cfg.Home), m)
@@ -865,6 +872,7 @@ func (w *Watcher) Pass(ctx context.Context) error {
 		delete(w.seenLive, id)
 		delete(w.orphanUnreadable, id)
 		delete(w.stopUnkept, id)
+		delete(w.markLooks, id)
 		if err := RemoveUnstickState(w.cfg.Home, id); err != nil {
 			w.reportOnce(err.Error())
 		}
@@ -1082,6 +1090,7 @@ func (w *Watcher) finishMove(f *followed, byID map[string]Marker, old, next Mark
 // and a size read from another file says nothing about growth.
 func (w *Watcher) renameSession(from, to string) {
 	delete(w.sizes, from)
+	delete(w.markLooks, from)
 	if r, ok := w.last[from]; ok {
 		w.last[to] = r
 		delete(w.last, from)
@@ -1112,7 +1121,8 @@ func (w *Watcher) renameSession(from, to string) {
 // a stopped session gets a pending wake built from in_flight's time and the
 // transcript's last turn, and a running one a cant-tell line, outcome-lost,
 // with no attempt counted. A pending wake is finished while the session is
-// still stopped (finishPending). A session standing on a dialog goes through
+// still stopped (finishPending). The mark a dropped wake leaves goes once a
+// turn has run since the stop (checkMark). A session standing on a dialog goes through
 // the decision table; the first pass on a dialog keeps its first-seen time,
 // and a pass on no dialog drops it. A can't tell pass leaves the state as it
 // is, since it doesn't say the dialog is gone, though it drops an orphan note
@@ -1162,6 +1172,9 @@ func (w *Watcher) decide(m Marker, class Class, endedFree, question bool, callID
 		lines = append(lines, w.recoverLostAct(m, class, &st, now)...)
 		changed = true
 	}
+	if st.confirmStop(class) {
+		changed = true
+	}
 	if st.PendingWake != nil {
 		l, wrote := w.finishPending(m, class, &st, host, canAct, now)
 		lines = append(lines, l...)
@@ -1169,6 +1182,9 @@ func (w *Watcher) decide(m Marker, class Class, endedFree, question bool, callID
 			return lines, false
 		}
 		wakeWaits = len(l) == 0
+		changed = true
+	}
+	if w.checkMark(m, class, &st) {
 		changed = true
 	}
 	if !standingOnDialog(class) {
