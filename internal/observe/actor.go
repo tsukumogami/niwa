@@ -363,22 +363,28 @@ func (w *Watcher) startAct(m Marker, req UnstickRequest, st *UnstickState, host 
 // recoverLostAct handles an in_flight no act of this watcher's stands behind:
 // an act a restart lost before its outcome was drained. A session the pass
 // classes as stopped is owed a wake, built from in_flight's time and the
-// transcript's last turn id unless it already holds one; when that id can't be
-// read, the wake carries this pass's time instead. One whose turn since the act
-// began has ended by itself wasn't left cut off, and one that is running went on
-// without a wake. Nothing is owed then, and the act's outcome is lost: a
-// cant-tell line, outcome-lost, and no attempt counted.
+// transcript's last turn id; when that id can't be read, the wake carries this
+// pass's time instead. One already owed stays as it is, unless a turn since the
+// act began didn't end by itself: the act then delivered it, and it is the new
+// turn that was cut off. One whose turn since the act began has ended by itself
+// wasn't left cut off, and one that is running went on without a wake. Nothing
+// is owed then, and the act's outcome is lost: a cant-tell line, outcome-lost,
+// and no attempt counted.
 func (w *Watcher) recoverLostAct(m Marker, class Class, st *UnstickState, now time.Time) []DecisionLine {
 	started := st.InFlight
 	st.InFlight = time.Time{}
 	if class.State() == StateStopped {
-		if st.PendingWake != nil {
+		ran, ended := w.turnSince(m, started)
+		if st.PendingWake != nil && (!ran || ended) {
 			return nil
 		}
 		// A turn the lost wake started is the last one by now, and a mark
 		// naming it would never end.
-		if !w.endedSince(m, started) {
+		if !ended {
 			dialog := st.Class
+			if st.PendingWake != nil {
+				dialog = st.PendingWake.Class
+			}
 			if !standingOnDialog(dialog) {
 				dialog = ClassPermissionPrompt
 			}

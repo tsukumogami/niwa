@@ -668,6 +668,40 @@ func TestALostActOwesNothingAfterATurnEnded(t *testing.T) {
 	})
 }
 
+// A lost act that was finishing an owed wake may have delivered it and stopped
+// the session again. The wake is then owed for the turn that second stop cut,
+// and in every other case it stays the one it was.
+func TestALostFinishingActOwesTheTurnItCut(t *testing.T) {
+	ended := strings.Replace(laterTurn[1], `"content"`, `"stop_reason":"end_turn","content"`, 1)
+	for name, c := range map[string]struct {
+		lines []string
+		turn  string
+		at    time.Time
+	}{
+		"nothing since":        {nil, "turn-1", owed().StoppedAt},
+		"an unanswered prompt": {laterTurn[:1], "turn-1", owed().StoppedAt},
+		"a turn that ended":    {[]string{laterTurn[0], ended}, "turn-1", owed().StoppedAt},
+		"a turn cut off":       {laterTurn, "turn-2", armAt.Add(-time.Minute)},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h, _ := newMarkHarness(t, delivered)
+			h.stop()
+			h.add(t, c.lines...)
+			pw := owed()
+			pw.RefusedAt, pw.Class = armAt, ClassQuestionDialog
+			st := UnstickState{InFlight: armAt.Add(-time.Minute), PendingWake: pw}
+			lines := h.w.recoverLostAct(testMarker(sessA), ClassFinished, &st, armAt)
+			got := st.PendingWake
+			if got == nil || got.TurnID != c.turn || !got.StoppedAt.Equal(c.at) || got.Class != pw.Class || len(lines) != 0 {
+				t.Fatalf("owed %+v, lines %v; want turn %s stopped at %v", got, lines, c.turn, c.at)
+			}
+			if kept := !got.RefusedAt.IsZero(); kept != (c.turn == "turn-1") {
+				t.Fatalf("the refusal of the earlier wake kept: %v", kept)
+			}
+		})
+	}
+}
+
 // What the watcher remembers of a look at the transcript is for that mark and
 // that answer: a look that failed is made again, and so is one for a later mark.
 func TestALookAtAMarkIsRemembered(t *testing.T) {

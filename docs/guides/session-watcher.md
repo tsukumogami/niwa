@@ -1653,10 +1653,13 @@ never left behind to be read as an outcome a restart lost.
 **An observer that restarts mid-act.** An `in_flight` with no act behind it
 is an act a restart lost. When the session reads as stopped, it is owed a
 wake built from `in_flight` and its transcript's last turn; when that turn
-can't be read, the wake carries the time of this pass instead. When the session
-is running, or it holds no `pending_wake` yet and its transcript shows a turn
-since `in_flight` and ends on one the model ended itself, nothing is owed: the
-line is `cant-tell` with `outcome-lost`, and no attempt is counted.
+can't be read, the wake carries the time of this pass instead. A `pending_wake`
+it holds already stays, unless a turn since `in_flight` didn't end by itself: the
+lost act then delivered that wake, and a new one is owed for the turn cut off.
+When the session is running, or it holds no `pending_wake` yet and its
+transcript shows a turn since `in_flight` and ends on one the model ended itself,
+nothing is owed: the line is `cant-tell` with `outcome-lost`, and no attempt is
+counted.
 
 The unstick state lives in `~/.niwa/observer/unstick/<session id>.json` and
 the host's act history in `host.json` beside it, both 0600 in a 0700
@@ -1726,6 +1729,10 @@ stay whatever became of the instance.
 - When a stop failed and the session finished by itself before the next pass, or
   a restart lost an act that never stopped the session, the session gets a mark
   although nothing was cut off. A stop can't be ruled out then.
+- After an act a restart lost, a session that is gone gets a mark that stays when
+  its last turn didn't end the usual way, as on an API error or the length limit,
+  or when much was written after it. Nothing may have been cut off then, but niwa
+  can't tell.
 - When no watcher runs any more, nobody clears a mark. It stays until the
   session gets a prompt, answers it, and a watcher looks again, or until a
   person removes the instance with `niwa destroy --force`.
@@ -1741,8 +1748,8 @@ stay whatever became of the instance.
   doesn't replace the running watcher while the file is there. The refusal names
   the file. Look at the session it is named after first: whether niwa cut it
   off is what the file would have said. Once that session's work is safe, delete
-  the file; the watcher then keeps nothing for it, and the next niwa command can
-  replace the watcher.
+  the file, and the next niwa command can replace the watcher. If an act's
+  outcome was still waiting, the next pass writes a new file from it.
 
 ### The same prompt, and no other
 
