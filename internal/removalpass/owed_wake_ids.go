@@ -47,7 +47,7 @@ func stateIDs(home string) ([]string, error) {
 // outcome, or something niwa can't read. gone is whether the listed file isn't
 // there any more, as after a move to another id.
 func mayOweWake(home, id string) (may, gone bool) {
-	st, err := observe.ReadUnstickState(home, id)
+	st, err := readStateFunc(home, id)
 	if err != nil {
 		return true, false
 	}
@@ -126,7 +126,7 @@ func (r wakeReading) place(id string, elsewhere bool) (here bool, why obstacle) 
 // is over wherever it worked. Only its transcripts say so, and only when each of
 // them could be read whole.
 func (r wakeReading) settled(id string) bool {
-	st, err := observe.ReadUnstickState(r.home, id)
+	st, err := readStateFunc(r.home, id)
 	paths, why := r.claude.transcripts(id)
 	if err != nil || len(paths) == 0 || why != (obstacle{}) {
 		return false

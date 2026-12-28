@@ -37,6 +37,10 @@ const unknownSession = "unknown"
 // move between two readings.
 var readMarkersFunc = observe.ReadMarkers
 
+// readStateFunc reads a session's state file. A variable so a test can have it
+// move between two readings.
+var readStateFunc = observe.ReadUnstickState
+
 // stateIDsFunc lists the watcher's state files. A variable so a test can have
 // one move after the listing.
 var stateIDsFunc = stateIDs
@@ -190,7 +194,7 @@ func (r wakeReading) read() (wakes map[string]removal.OwedWake, again bool) {
 // session is the wake m's session is owed. gone is whether it has no state
 // file under the id m has it running under.
 func (r wakeReading) session(m observe.Marker) (wake removal.OwedWake, gone bool) {
-	st, err := observe.ReadUnstickState(r.home, m.SessionID)
+	st, err := readStateFunc(r.home, m.SessionID)
 	if err != nil {
 		wake = removal.OwedWake{State: removal.OwedWakeCantTell, Reason: wakeStateUnread + err.Error()}
 	} else if st.PendingWake == nil && st.DroppedWake == nil && st.InFlight.IsZero() {
