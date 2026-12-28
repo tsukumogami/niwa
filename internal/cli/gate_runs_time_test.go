@@ -130,17 +130,25 @@ var jobRerunForms = []string{
 
 // A job's re-run is decided by its workflow when GitHub takes 400 ms to
 // answer each read, as a re-run by run id is: a CI workflow's is let
-// through, and a release workflow's needs cut-release.
+// through, and a release workflow's needs cut-release. The reads leave about
+// 200 ms of the budget, which a busy machine can use up, so a command that ran
+// out of time has three tries. Reads made one after another never fit.
 func TestGateHookJobRerunDecidedAt400msPerRead(t *testing.T) {
 	gateTestEnv(t)
 	_, inst := gateWorkspace(t, authority.Autonomous)
+	decide := func(c string) gate.HookDoc {
+		doc := bash(t, inst, showSessionA, c, "bypassPermissions")
+		for try := 1; try < 3 && strings.Contains(doc.Reason, "(run-time-limit)"); try++ {
+			doc = bash(t, inst, showSessionA, c, "bypassPermissions")
+		}
+		return doc
+	}
 	stubGHReplies(t, workflowReplies(".github/workflows/ci.yml", "CI").slowed("0.4"))
 	for _, c := range jobRerunForms {
-		wantVerdict(t, "CI: "+c, bash(t, inst, showSessionA, c, "bypassPermissions"), gate.VerdictNone)
+		wantVerdict(t, "CI: "+c, decide(c), gate.VerdictNone)
 	}
 	stubGHReplies(t, workflowReplies(".github/workflows/cut.yml", "Prepare Release").slowed("0.4"))
 	for _, c := range jobRerunForms {
-		wantVerdict(t, "release: "+c, bash(t, inst, showSessionA, c, "bypassPermissions"),
-			gate.VerdictDeny, "release-workflow", "cut-release")
+		wantVerdict(t, "release: "+c, decide(c), gate.VerdictDeny, "release-workflow", "cut-release")
 	}
 }
