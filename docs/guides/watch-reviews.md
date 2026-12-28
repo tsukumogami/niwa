@@ -360,32 +360,58 @@ reads no other settings for this, so a name that comes from somewhere else, such
 as settings delivered by a server or by macOS managed preferences, isn't listed.
 The list is made when the session is staged.
 
+The list also always holds `CLAUDE_CODE_MESSAGING_TOKEN`,
+`CLAUDE_CODE_SESSION_ACCESS_TOKEN` and `NIWA_CALLER_KEY`, which a session can be
+given after the stage. Claude Code sets the first one itself for the sessions it
+starts, so you don't have to set anything for it.
+
 The sandbox keeps each of the listed variables, and the three model
 credentials, from the session's `Bash` commands, whether the variable has a
 value or is empty. The hook that holds the session to its tools checks the
 session's own environment against the same list. If a variable of these shapes
 is there that niwa didn't list, one you added after the stage for example, the
-hook refuses every tool and says which. A name in those settings files is listed
-from the next stage on. To have any other name listed, set it for good where
-your passes run; empty is enough:
+hook refuses every tool, says which variable it is and what to do about it. A
+name in those settings files is listed from the next stage on. To have any other
+name listed, set it for good where your passes run; empty is enough.
+
+For passes you run by hand, that's your shell:
 
 ```
 NPM_TOKEN= niwa watch --once
 ```
 
+For passes run from a schedule, set it in the environment your system starts the
+timer's programs with. Setting it in your shell doesn't reach a scheduled pass,
+and `niwa watch schedule install` [captures only the variables it
+names](watch-scheduling.md#the-environment-a-pass-runs-in).
+
 Then run `niwa watch discard <handle>` from a terminal. A later pass stages a
 fresh review once the pull request's head moves, and a document once it has left
 Accepted and is accepted again in a new commit.
+
+A review staged by an older niwa keeps the list it was staged with, which can
+lack one of the three names above. Such a review may be able to use no tool, so
+niwa doesn't wake it when the pull request's head moves, and `niwa retask`
+refuses to send it a follow-up. Once the review is idle without a draft for the
+current head, a pass says so and tells you what to do. If it has a draft for an
+earlier head, copy what you want to keep and leave the file where it is. Then
+run `niwa watch discard <handle>` from a terminal:
+
+- If the review had no draft for the pull request's head, niwa stages that head
+  again while your review is still requested.
+- If it had one, a later pass stages a fresh review once the head moves.
+- If niwa can't tell whether there was a draft, because the file or the instance
+  can't be read, it leaves the pull request recorded as it was and says what it
+  couldn't read.
+
+The same goes for a review whose session you removed in Claude Code's agent view.
+Discarding a halted review is different: whether or not it had a draft, a later
+pass stages a fresh review only once the head moves.
 
 The list holds only names made of letters, digits and underscores that don't
 start with a digit. With any other name of these shapes in a session's
 environment, such as `my.api_key`, the hook refuses too, and setting it for a
 pass doesn't help. Take it out of the environment Claude Code runs in.
-
-Setting the name in your shell doesn't reach a scheduled pass, and
-`niwa watch schedule install` [captures only the variables it
-names](watch-scheduling.md#the-environment-a-pass-runs-in). Set it in the
-environment your system starts the timer's programs with.
 
 What the rules don't cover: a credential in your own environment under a
 name with none of those shapes (a `DATABASE_URL` with a password in it,
@@ -561,7 +587,9 @@ done.
 
 When the review's session is already gone, open discards the review the way
 the pass does, runs the workspace's on-reap command if it has one, and
-attaches nothing.
+attaches nothing. A review an older niwa staged with a list that lacks a name
+(see [Secret-named variables](#secret-named-variables)) is left to the next
+pass.
 
 ### When open refuses
 
@@ -585,8 +613,10 @@ review as it was, when:
   can't be read (see [What a session can read](#what-a-session-can-read)),
 - the instance's settings, or the options saved with the session, aren't what
   this niwa gives a session. That's so for a session an older niwa staged.
-  The message says what to do: for a review whose
-  settings differ, try `niwa retask` first, as below; else it names the
+  The message says what to do. For a review whose settings differ, that's to
+  try `niwa retask` first, as below, unless an older niwa staged it with a list
+  that lacks a name (see [Secret-named variables](#secret-named-variables)).
+  For such a review, and in every other case, it names the
   `niwa watch discard` command,
 - the settings file the session was started with, under
   `~/.niwa/w-<key>/watch-settings/`, is missing or changed. The message names
@@ -611,10 +641,13 @@ review as it was, when:
   review, try `niwa retask <handle> "<text>"`: it gives the review the running
   niwa's settings and sends it the text as its next turn. If retask refuses,
   its message says why: wait until a review at work is idle, or fix what it
-  names, and try again. Discard the review only if that doesn't help. For a
-  document session whose question is open, try `niwa watch decide` first: it
-  doesn't need that version. While that version is still installed, open
-  attaches as before, and the session keeps running that version's checks.
+  names, and try again. Discard the review only if that doesn't help. Retask
+  always refuses a review an older niwa staged with a list that lacks a name
+  (see [Secret-named variables](#secret-named-variables)), so discard that one,
+  as the message says. For a document session whose question is open, try
+  `niwa watch decide` first: it doesn't need that version. While that version is
+  still installed, open attaches as before, and the session keeps running that
+  version's checks.
 
 ### Where the check runs
 
@@ -1107,7 +1140,9 @@ has ended.
 
 A discarded pull request stays recorded at the head it was staged against,
 so the next pass doesn't stage it again. Once it gets a new head, a pass
-stages it fresh. Discard doesn't read or change the pause: a paused
+stages it fresh. The exception is a review staged by an older niwa that ended
+without a draft (see [Secret-named variables](#secret-named-variables)).
+Discard doesn't read or change the pause: a paused
 workspace can still be discarded.
 
 Discard takes the workspace's pass lock, waiting up to 60 seconds for a
@@ -1470,9 +1505,11 @@ one. The head counts as handled, whether the instance is kept or removed, and
 the message says that it won't be reviewed; the pull request's next commit will
 be tried. A review that is already staged isn't continued at that head either,
 and its head doesn't count as handled. Once the pull request has a new commit
-without such files, a later pass continues the review. The pass still ends as
-failed when a review wasn't started for this. A login found in those files is
-treated like any other.
+without such files, a later pass continues the review, unless an older niwa
+staged it with a list that lacks a name (see
+[Secret-named variables](#secret-named-variables)): no pass continues that one.
+The pass still ends as failed when a review wasn't started for this. A login
+found in those files is treated like any other.
 
 The check has a minute for an instance, and ten seconds for one repository's
 configuration. When the time runs out, niwa refuses the session and the message
@@ -2087,6 +2124,15 @@ pass stages it again unless the document leaves Accepted and is accepted again
 in a new commit.
 
 ### Upgrade notes
+
+**The release that always lists `CLAUDE_CODE_MESSAGING_TOKEN` (see
+[Secret-named variables](#secret-named-variables)).** Before you upgrade to it,
+finish the staged reviews you want; `niwa watch staged` lists them. After the
+upgrade, a review an older niwa staged with a list that lacks that name isn't
+woken for a new commit or sent a follow-up. If it has a draft, `niwa watch draft
+<handle>` still prints it. Discard what's left after the upgrade, not before:
+an older niwa doesn't stage the same commit again for a review that had no
+draft.
 
 **The release that adds [What a session can read](#what-a-session-can-read)
 to this guide.** Reviews and document sessions staged before this release

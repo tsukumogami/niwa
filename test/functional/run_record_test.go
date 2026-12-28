@@ -241,7 +241,8 @@ func newRunRecord(ex []exemption, expected []expectedSkip) *runRecord {
 // reportOptions is what report needs to know about the run. full is a run
 // with no path or tag filter, the only kind that can tell a stale entry from
 // one that wasn't selected. ci turns an undeclared skip into a problem. goos
-// picks the declarations that apply. getenv reads an exemption's RequiredEnv.
+// picks the declarations that apply. getenv reads an exemption's RequiredEnv
+// and, for a run that selected nothing, the filters it was given.
 type reportOptions struct {
 	full   bool
 	ci     bool
@@ -398,7 +399,7 @@ func (r *runRecord) report(w io.Writer, opts reportOptions) []string {
 	selected := len(r.order)
 	r.mu.Unlock()
 	if selected == 0 {
-		problems = append(problems, "no scenario selected")
+		problems = append(problems, nothingSelected(getenv))
 	}
 
 	exempt := map[string]bool{}
@@ -447,6 +448,22 @@ func (r *runRecord) report(w io.Writer, opts reportOptions) []string {
 		}
 	}
 	return problems
+}
+
+// nothingSelected is the problem for a run that selected no scenario. It names
+// the filters the run was given, so a misspelt tag or path shows in the
+// failure. The values are printed raw rather than with %q, which would escape
+// some of them; the quotes around them only mark where each one ends.
+func nothingSelected(getenv func(string) string) string {
+	msg := "no scenario selected"
+	sep := ": "
+	for _, name := range []string{"NIWA_TEST_TAGS", "NIWA_TEST_PATHS"} {
+		if v := getenv(name); v != "" {
+			msg += sep + name + "='" + v + "'"
+			sep = " "
+		}
+	}
+	return msg
 }
 
 // parseFeaturePaths turns a NIWA_TEST_PATHS value into godog paths. The value
@@ -916,5 +933,41 @@ func TestNoScenarioSelected(t *testing.T) {
 				t.Errorf("%s run with one selected scenario (outcome %d): problems = %q, want no %q", m.name, o, problems, want)
 			}
 		}
+	}
+}
+
+// TestNoScenarioSelectedNamesTheFilter checks that the problem names the tag
+// expression and the paths the run was given, exactly as given, and leaves out
+// a variable that is unset or empty.
+func TestNoScenarioSelectedNamesTheFilter(t *testing.T) {
+	cases := []struct {
+		name string
+		env  map[string]string
+		want string
+	}{
+		{"neither", nil, "no scenario selected"},
+		{"both empty", map[string]string{"NIWA_TEST_TAGS": "", "NIWA_TEST_PATHS": ""}, "no scenario selected"},
+		{"tags", map[string]string{"NIWA_TEST_TAGS": "@a && ~@b"},
+			`no scenario selected: NIWA_TEST_TAGS='@a && ~@b'`},
+		// godog has no || and no parentheses, so this never selects anything.
+		{"tags in a form godog doesn't read", map[string]string{"NIWA_TEST_TAGS": "(@a || @b) && ~@c"},
+			`no scenario selected: NIWA_TEST_TAGS='(@a || @b) && ~@c'`},
+		{"tags with extra spaces", map[string]string{"NIWA_TEST_TAGS": " @a  && @b "},
+			`no scenario selected: NIWA_TEST_TAGS=' @a  && @b '`},
+		{"tags holding quotes and a backslash", map[string]string{"NIWA_TEST_TAGS": `@it's && ~@"b"\n`},
+			`no scenario selected: NIWA_TEST_TAGS='@it's && ~@"b"\n'`},
+		{"paths", map[string]string{"NIWA_TEST_PATHS": "features/a.feature:9:features/b.feature"},
+			`no scenario selected: NIWA_TEST_PATHS='features/a.feature:9:features/b.feature'`},
+		{"both", map[string]string{"NIWA_TEST_TAGS": "@a", "NIWA_TEST_PATHS": "features/a.feature"},
+			`no scenario selected: NIWA_TEST_TAGS='@a' NIWA_TEST_PATHS='features/a.feature'`},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			getenv := func(k string) string { return c.env[k] }
+			problems := newRunRecord(nil, nil).report(io.Discard, reportOptions{goos: "linux", getenv: getenv})
+			if len(problems) != 1 || problems[0] != c.want {
+				t.Errorf("problems = %q, want only %q", problems, c.want)
+			}
+		})
 	}
 }

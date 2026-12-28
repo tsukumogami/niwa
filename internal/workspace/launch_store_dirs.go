@@ -37,8 +37,8 @@ func launchStoreDirs(root string, subs []string) []string {
 }
 
 // prepareLaunchStore makes the launch store and each directory subs names
-// under it (HoldDirName, StopNoteDirName, SessionStateDirName), for a writer
-// about to put a file there. Each must be a real directory the current user
+// under it (HoldDirName, say, or launchreg.HolderDirName), for a writer about
+// to put a file there. Each must be a real directory the current user
 // owns: a symlink, anything that isn't a directory and a directory another
 // user owns are refused before anything is made, written or chmodded
 // through them. A real directory with a loose mode is made 0700 through
@@ -135,6 +135,22 @@ func readStoreFile(path string, max int64) ([]byte, error) {
 	return data, nil
 }
 
+// PrepareStoreDirs is prepareLaunchStore, for a directory of the launch store
+// another package writes.
+func PrepareStoreDirs(root string, subs ...string) error { return prepareLaunchStore(root, subs...) }
+
+// CheckStoreDirs is checkLaunchStore, for a directory of the launch store
+// another package reads.
+func CheckStoreDirs(root string, subs ...string) error { return checkLaunchStore(root, subs...) }
+
+// WriteStoreFile is writeStoreFile, for a package that has prepared the
+// directory with PrepareStoreDirs.
+func WriteStoreFile(path string, data []byte) error { return writeStoreFile(path, data) }
+
+// ReadStoreFile is readStoreFile, for a package that has checked the directory
+// with CheckStoreDirs.
+func ReadStoreFile(path string, max int64) ([]byte, error) { return readStoreFile(path, max) }
+
 // makeStoreDirPrivate opens dir without following a link, checks the open
 // descriptor as refuseStoreDir does, and makes it 0700 if it isn't.
 func makeStoreDirPrivate(dir string) error {
@@ -167,9 +183,10 @@ func makeStoreDirPrivate(dir string) error {
 
 // refuseStoreDir refuses a store directory that is a symlink, isn't a
 // directory or belongs to another user, naming it and saying how to clear
-// it. Clearing it loses nothing niwa needs: the files a link points to stay
-// where they are, and niwa makes a fresh private directory on its next
-// write.
+// it. The files a link points to stay where they are, and niwa makes a fresh
+// private directory on its next write. niwa no longer finds the records left
+// behind the link. A removal misses the holder records among them, which keep
+// instances, so removalpass.HeldByProgram, which prints this, says to keep them.
 func refuseStoreDir(dir string, info fs.FileInfo) error {
 	switch {
 	case info.Mode()&fs.ModeSymlink != 0:

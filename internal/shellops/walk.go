@@ -2428,6 +2428,7 @@ func (c *classifier) forItemWrites(cmd *syntax.ForClause, sc *scope, depth int, 
 	if lost && (sub.writesMatch() || slices.ContainsFunc(sub.cmds, globsMatch)) {
 		c.readLost(sc)
 	}
+	from := len(c.writes)
 	c.addInputs(writes, func() {
 		for _, it := range items {
 			if it.literal || it.glob {
@@ -2435,7 +2436,14 @@ func (c *classifier) forItemWrites(cmd *syntax.ForClause, sc *scope, depth int, 
 			}
 		}
 	})
-	return c.forItemPaths(cmd, sub, name, items, sc, depth, via) && bound
+	to := len(c.writes)
+	all = c.forItemPaths(cmd, sub, name, items, sc, depth, via) && bound
+	// The paths the items stand for come before the items themselves, so a
+	// refusal shows the file ($d/x) rather than the item ($d).
+	if from < to && to < len(c.writes) {
+		c.writes = slices.Concat(c.writes[:from], c.writes[to:], c.writes[from:to])
+	}
+	return all
 }
 
 // loopWork counts what forItemPaths does over one line: the names it filled

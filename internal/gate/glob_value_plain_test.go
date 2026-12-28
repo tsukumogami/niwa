@@ -17,7 +17,7 @@ func TestGlobWordValueStaysPlain(t *testing.T) {
 	env, inst := protectFixture(t)
 	b := bound(authority.Autonomous, "", allAuthorities...)
 	const sedExec = "unresolved (sed-exec)"
-	const gateOwn = "gate-write: a write to the gate's own files"
+	gateOwn := logText(reasonGateWrite)
 	for _, tc := range []struct{ cmd, verdict, reason string }{
 		{`sed 's!/a'?'/!b!e' f`, VerdictDeny, sedExec},
 		{`sed s'!'/a?/'!'b'!'e f`, VerdictDeny, sedExec},
@@ -40,7 +40,7 @@ func TestGlobWordValueStaysPlain(t *testing.T) {
 		in := classifyIn(tc.cmd, Floor(), inst)
 		in.Operations = append(in.Operations, gateWrites(tc.cmd, inst, env)...)
 		v := Decide(in, Floor(), binder(b), "default")
-		if v.Verdict != tc.verdict || !strings.HasPrefix(v.Reason, tc.reason) {
+		if v.Verdict != tc.verdict || !strings.HasPrefix(v.LogReason, tc.reason) {
 			t.Errorf("%s: %s %s %q, want %s %q", tc.cmd, v.Verdict, v.Rule, v.Reason, tc.verdict, tc.reason)
 		}
 	}

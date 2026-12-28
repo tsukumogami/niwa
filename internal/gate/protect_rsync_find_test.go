@@ -327,8 +327,8 @@ func TestGateWriteReasonForEnclosingTarget(t *testing.T) {
 		if v.Rule != RuleGateWrite {
 			t.Errorf("%s: rule %q, want gate-write", tc.cmd, v.Rule)
 		}
-		if !strings.Contains(v.Reason, "holds the gate's") || !strings.Contains(v.Reason, "repository directory") || !strings.Contains(v.Reason, ".niwa-lineage") {
-			t.Errorf("%s in %s: reason %q doesn't say the path holds the gate's files and to name the repository directory", tc.cmd, filepath.Base(tc.dir), v.Reason)
+		if !strings.Contains(v.Reason, " holds .") || !strings.Contains(v.Reason, "name the other files or folders in it") {
+			t.Errorf("%s in %s: reason %q doesn't say what the path holds and to name what is inside it", tc.cmd, filepath.Base(tc.dir), v.Reason)
 		}
 		if len(v.Reason) > MaxReason {
 			t.Errorf("%s: reason is %d bytes, over %d", tc.cmd, len(v.Reason), MaxReason)
@@ -336,8 +336,8 @@ func TestGateWriteReasonForEnclosingTarget(t *testing.T) {
 	}
 	for _, cmd := range []string{"find .niwa -delete", "rsync payload.json .niwa/authority.json"} {
 		v := decide(cmd, inst)
-		if v.Reason != reasonGateWrite {
-			t.Errorf("%s: reason %q, want %q", cmd, v.Reason, reasonGateWrite)
+		if v.LogReason != logText(reasonGateWrite) {
+			t.Errorf("%s: reason %q, want %q", cmd, v.LogReason, logText(reasonGateWrite))
 		}
 	}
 }

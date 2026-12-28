@@ -55,8 +55,8 @@ func TestWakeFilesWrite(t *testing.T) {
 		for _, b := range []Binding{holder, notDispatched(false)} {
 			v := Decide(Input{Operations: ops, Instance: inst}, Floor(), binder(b), "default")
 			wantVerdict(t, tc.cmd, v, VerdictDeny)
-			if v.Rule != RuleGateWrite || v.Reason != capReason(tc.want) {
-				t.Errorf("%s: rule %q reason %q, want gate-write with %q", tc.cmd, v.Rule, v.Reason, tc.want)
+			if v.Rule != RuleGateWrite || v.LogReason != logText(tc.want) {
+				t.Errorf("%s: rule %q reason %q, want gate-write with %q", tc.cmd, v.Rule, v.LogReason, logText(tc.want))
 			}
 		}
 	}

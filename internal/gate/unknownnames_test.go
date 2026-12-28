@@ -204,7 +204,7 @@ func TestUnknownNameGivesUp(t *testing.T) {
 		t.Errorf("no time left gave %d operations", n)
 	}
 	v := decideHookLine(`cp x .niwa/$N`, "/bin/bash", env.Instance, env, bound(authority.Autonomous, authority.PermissionModeNone))
-	if v.Reason != reasonUnknownName || !strings.Contains(v.Reason, "name each file in full, one by one") {
+	if v.LogReason != logText(reasonUnknownName) || !strings.Contains(v.Reason, "write each file name in full") {
 		t.Errorf("the reason is %q", v.Reason)
 	}
 	if len(reasonUnknownName) > MaxReason {

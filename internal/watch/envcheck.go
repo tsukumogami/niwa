@@ -8,11 +8,12 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"strconv"
 	"strings"
 	"syscall"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/tsukumogami/niwa/internal/privategroup"
 )
 
 // The value checks a schedule's captured environment gets. Install runs them
@@ -199,11 +200,12 @@ func within(p, root string) bool {
 // checkOwnerMode refuses a file or directory that another user can write: one
 // owned by anyone but uid or root, one that is world-writable, or one that is
 // group-writable by a group someone else can belong to. A group-writable path
-// passes only when uid owns it and its group is one only uid can belong to
-// (userPrivateGroup), which is what Ubuntu's umask 0002 and per-user groups
-// produce under the home directory. The exception needs uid as the owner: a
-// group-writable path owned by root (or anyone else) wasn't made by uid's
-// umask, so it's refused even when its group happens to be uid's.
+// passes only when uid owns it and its group is uid's own private group
+// (groupIsPrivate), which is what Ubuntu's umask 0002 and per-user groups
+// produce under the home directory. When it can't be told whether the group is
+// private, the path is refused and the error says why. The exception needs uid
+// as the owner: a group-writable path owned by root (or anyone else) wasn't
+// made by uid's umask, so it's refused even when its group happens to be uid's.
 func checkOwnerMode(path string, uid int) error {
 	info, err := os.Stat(path)
 	if err != nil {
@@ -220,89 +222,31 @@ func checkOwnerMode(path string, uid int) error {
 	if perm&0o002 != 0 {
 		return fmt.Errorf("is world-writable (mode %s); %s", info.Mode(), PathCommand("chmod o-w", path))
 	}
-	if perm&0o020 != 0 && (owner != uid || !userPrivateGroup(gid, uid)) {
-		return fmt.Errorf("is group-writable (mode %s) by group %d, which a user other than you can belong to; %s", info.Mode(), gid, PathCommand("chmod g-w", path))
+	if perm&0o020 == 0 {
+		return nil
 	}
-	return nil
-}
-
-// The local account files userPrivateGroup reads. Tests point them at fakes.
-var (
-	groupFile  = "/etc/group"
-	passwdFile = "/etc/passwd"
-)
-
-// userPrivateGroup reports whether gid is a group only uid can belong to:
-// groupFile lists it with no member but uid's user, and no passwdFile entry
-// but uid's has it as its primary group. It reads only the local files and
-// fails closed: an unreadable file, uid or gid not listed, or an NIS compat
-// line ("+" or "-"), which could pull in members from elsewhere, all report
-// false. A group known only to a directory service (LDAP, sssd) is therefore
-// never taken as private.
-func userPrivateGroup(gid, uid int) bool {
-	name := ""
-	ok := scanAccountFile(passwdFile, func(f []string) bool {
-		if len(f) < 4 {
-			return false
-		}
-		u, err1 := strconv.Atoi(f[2])
-		g, err2 := strconv.Atoi(f[3])
-		if err1 != nil || err2 != nil {
-			return false
-		}
-		if u == uid {
-			name = f[0]
-			return true
-		}
-		return g != gid
-	})
-	if !ok || name == "" {
-		return false
-	}
-	listed := false
-	ok = scanAccountFile(groupFile, func(f []string) bool {
-		if len(f) < 4 {
-			return false
-		}
-		g, err := strconv.Atoi(f[2])
+	if owner == uid {
+		private, err := groupIsPrivate(uint32(uid), uint32(gid))
 		if err != nil {
-			return false
-		}
-		if g != gid {
-			return true
-		}
-		listed = true
-		for _, m := range strings.Split(f[3], ",") {
-			if m != "" && m != name {
-				return false
+			group := fmt.Sprint(gid)
+			var unknown *privategroup.UnknownError
+			if errors.As(err, &unknown) {
+				group = unknown.GroupLabel()
 			}
+			return fmt.Errorf("is group-writable (mode %s) by group %s, and niwa can't tell whether that is your own private group: %s; %s",
+				info.Mode(), ShowChars(group), ShowChars(err.Error()), PathCommand("chmod g-w", path))
 		}
-		return true
-	})
-	return ok && listed
+		if private {
+			return nil
+		}
+	}
+	return fmt.Errorf("is group-writable (mode %s) by group %d, which a user other than you can belong to; %s", info.Mode(), gid, PathCommand("chmod g-w", path))
 }
 
-// scanAccountFile calls each with the colon-separated fields of every
-// non-empty, non-comment line of path until each returns false. It reports
-// false then, when path can't be read, or on an NIS compat line.
-func scanAccountFile(path string, each func([]string) bool) bool {
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return false
-	}
-	for _, line := range strings.Split(string(data), "\n") {
-		if line == "" || strings.HasPrefix(line, "#") {
-			continue
-		}
-		if strings.HasPrefix(line, "+") || strings.HasPrefix(line, "-") {
-			return false
-		}
-		if !each(strings.Split(line, ":")) {
-			return false
-		}
-	}
-	return true
-}
+// groupIsPrivate reports whether gid is a group no account but uid's can use,
+// by the rule niwa's removal commands use too. An error is a
+// *privategroup.UnknownError. Tests replace it.
+var groupIsPrivate = privategroup.Check
 
 // fileOwner reads the unix owner and group of info.
 func fileOwner(info fs.FileInfo) (uid, gid int, ok bool) {

@@ -157,7 +157,8 @@ jobs:
       # changed no Go code ran nothing) is run by dispatching its workflow on
       # ref, and a failed one by re-running its failed jobs.
       # scripts/check-release-required-checks.sh holds each line to a job
-      # of the workflow it names.
+      # of the workflow it names, and a matrix with one job listed here to
+      # a line for each of its jobs.
       required-checks: |
         test.yml: Test (ubuntu-latest)
         test.yml: Test (macOS unit, internal/cli 1 of 4)

@@ -24,8 +24,8 @@ func wantDeniedAsPlain(t *testing.T, rows map[string]string, inst string, env Pa
 				continue
 			}
 			v := Decide(Input{Operations: ops, Instance: inst}, Floor(), binder(b), "default")
-			if v.Verdict != pv.Verdict || v.Rule != pv.Rule || v.Reason != pv.Reason {
-				t.Errorf("%s: %s %s %q, want %s %s %q as for %s", cmd, v.Verdict, v.Rule, v.Reason, pv.Verdict, pv.Rule, pv.Reason, plain)
+			if v.Verdict != pv.Verdict || v.Rule != pv.Rule || v.LogReason != pv.LogReason {
+				t.Errorf("%s: %s %s %q, want %s %s %q as for %s", cmd, v.Verdict, v.Rule, v.LogReason, pv.Verdict, pv.Rule, pv.LogReason, plain)
 			}
 		}
 	}

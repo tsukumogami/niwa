@@ -84,7 +84,12 @@ func judgeUnknownNames(res shellops.Result, env PathEnv) []shellops.Operation {
 		}
 		asked[w] = true
 		if unknownNameWrite(w, env) {
-			out = append(out, shellops.Operation{Kind: shellops.GateWrite, Via: w.Via, Reason: ReasonUnknownName})
+			p := w.Path
+			if !strings.Contains(p, shellops.UnknownPart) {
+				// The unknown part is in the folder.
+				p = joinRaw(w.Dir, p)
+			}
+			out = append(out, shellops.Operation{Kind: shellops.GateWrite, Via: w.Via, Shown: ShownPath(p, env), Reason: ReasonUnknownName})
 		}
 	}
 	return out
