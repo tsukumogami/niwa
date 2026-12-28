@@ -765,6 +765,7 @@ func initializeScenario(ctx *godog.ScenarioContext, binPath string) {
 	registerAuthorityResumeSteps(ctx)
 	registerAuthorityGateSteps(ctx)
 	registerAuthorityCheckSteps(ctx)
+	registerGateRecordSteps(ctx)
 	registerAuthorityPassOnSteps(ctx)
 	registerAuthorityCaptureSteps(ctx)
 	registerAuthorityBlockSteps(ctx)
@@ -860,6 +861,7 @@ func initializeScenario(ctx *godog.ScenarioContext, binPath string) {
 	registerKeptSetSteps(ctx)
 	registerAskedRemovalSteps(ctx)
 	registerDiscardSteps(ctx)
+	registerHoldSteps(ctx)
 	registerJobDirLeftSteps(ctx)
 
 	// --- registry entries a destroy or config unset registry leaves ---

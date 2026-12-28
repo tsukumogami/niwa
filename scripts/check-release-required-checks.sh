@@ -31,9 +31,20 @@
 # jobs grows by one more, and that one's line is easily forgotten. A job of a
 # listed matrix whose name can't be worked out (below) fails too.
 #
-# What this can't see: a new job outside every listed matrix. Not every job is
-# meant to hold up a release, so a job or a matrix no line names is accepted,
-# and nothing here says when one of them should have been listed.
+# And when a job `needs` one that a line names, everything else it needs has to
+# be listed as well. Such a job stands for all the jobs it waits for, as "Test
+# (ubuntu-latest)" does for the Linux jobs of test.yml, and a list with some of
+# them would let a release through when one of the others failed. The waiting
+# job itself needs no line: it isn't there while they run, and the release
+# would take that for a missing check and start the workflow again. A list that
+# names only the waiting job is accepted, since it passes only when they all
+# did. A needed job that calls a reusable workflow, or whose matrix isn't
+# worked out (below), can't be compared and fails.
+#
+# What this can't see: a new job outside every listed matrix that no job needs
+# together with a listed one. Not every job is meant to hold up a release, so a
+# job or a matrix no line names is accepted then, and nothing here says when
+# one of them should have been listed.
 #
 # Check-run names are worked out as GitHub does: the job's name (its id when it
 # has none), and for a matrix job one name per combination, either with the
@@ -48,8 +59,8 @@
 # Usage: scripts/check-release-required-checks.sh [caller] [workflows-dir]
 #   caller defaults to .github/workflows/prepare-release.yml,
 #   workflows-dir to the caller's directory.
-# Exit: 0 every line matches exactly one job and no listed matrix has a job
-# without a line; 1 a line fails or a job is missing (each printed); 2 usage,
+# Exit: 0 every line matches exactly one job and no job that belongs with a
+# listed one is without a line; 1 a line fails or a job is missing (each printed); 2 usage,
 # or a file yq can't read. Needs yq (mikefarah v4) and jq.
 # The jq program and the workflow text hold literal ${{ }} on purpose.
 # shellcheck disable=SC2016
@@ -143,6 +154,15 @@ jobs_of() {
   yq -o=json '.' "$1" | jq -r "$JQ_JOBS"
 }
 
+# needs_of <file>: what each job of one workflow file waits for:
+# "<job id>\t<id of a job it needs>".
+needs_of() {
+  yq -o=json '.' "$1" | jq -r '
+    .jobs | to_entries[] | .key as $id
+    | .value.needs // [] | (if type == "array" then .[] else . end)
+    | "\($id)\t\(.)"'
+}
+
 # The jobs a bare name can mean: "<workflow file>\t<job id>\t<check-run name>".
 always=""
 for wf in "$dir"/*.yml "$dir"/*.yaml; do
@@ -222,24 +242,56 @@ done
 # Back from the jobs to the list: each job a line named, once, with every
 # combination of its matrix. A job with no matrix has one, the one listed. A
 # missing name is printed in the form of the first line that names its matrix.
-while IFS=$'\t' read -r wf id prefix; do
-  if ! out=$(jobs_of "$dir/$wf"); then
-    echo "check-release-required-checks: cannot read $dir/$wf" >&2
-    exit 2
-  fi
-  missing=$(awk -F '\t' -v wf="$wf" -v id="$id" -v prefix="$prefix" '
+# Then the jobs that a job needs together with a listed one.
+named=$(printf '%s' "$listed" | awk -F '\t' '!seen[$1 FS $2]++ { print $1 FS $2 FS $4 }')
+
+# unlisted <workflow file> <its job lines> <job id> <what a line puts before the
+# name> <why the job belongs in the list>: prints the checks of the job that
+# have no line.
+unlisted() {
+  awk -F '\t' -v wf="$1" -v id="$3" -v prefix="$4" -v why="$5" '
     NR == FNR { if ($1 == wf && $2 "" == id "") have[$3] = 1; next }
     $5 "" != id "" { next }
+    { found = 1 }
     $4 == "" {
-      printf "unknowable: \047%s\047 of %s is a job of a matrix the list names, but its check name can\047t be worked out here; give its matrix entry a literal value for everything the name uses\n", $6, wf
+      printf "unknowable: \047%s\047 of %s is %s, but its check name can\047t be worked out here; give its matrix entry a literal value for everything the name uses\n", $6, wf, why
       next
     }
     !($4 in have) {
-      printf "missing: \047%s%s\047 of %s is a job of a matrix the list names, but has no line of its own; add it to required-checks\n", prefix, $4, wf
-    }' <(printf '%s' "$listed") <(printf '%s\n' "$out"))
+      printf "missing: \047%s%s\047 of %s is %s, but has no line of its own; add it to required-checks\n", prefix, $4, wf, why
+    }
+    END {
+      if (!found) printf "unknowable: the job %s of %s is %s, but its check names can\047t be worked out here: it calls a reusable workflow, isn\047t there, or has a matrix with an include or exclude beside its axes\n", id, wf, why
+    }' <(printf '%s' "$listed") <(printf '%s\n' "$2")
+}
+
+while IFS= read -r wf; do
+  [ -n "$wf" ] || continue
+  if ! out=$(jobs_of "$dir/$wf") || ! needs=$(needs_of "$dir/$wf"); then
+    echo "check-release-required-checks: cannot read $dir/$wf" >&2
+    exit 2
+  fi
+  missing=$(
+    while IFS=$'\t' read -r id prefix; do
+      unlisted "$wf" "$out" "$id" "$prefix" "a job of a matrix the list names"
+    done < <(awk -F '\t' -v wf="$wf" '$1 == wf { print $2 FS $3 }' <<<"$named")
+    # "<id of a job without a line>\t<the job that needs it>\t<prefix>", each
+    # job without a line once.
+    while IFS=$'\t' read -r id by prefix; do
+      unlisted "$wf" "$out" "$id" "$prefix" "needed by the job $by together with jobs the list names"
+    done < <(awk -F '\t' -v wf="$wf" '
+      NR == FNR { if ($1 == wf) prefix[$2] = $3; next }
+      { by[++n] = $1; needed[n] = $2 }
+      $2 in prefix && !($1 in form) { form[$1] = prefix[$2] }
+      END {
+        for (i = 1; i <= n; i++)
+          if (by[i] in form && !(needed[i] in prefix) && !seen[needed[i]]++)
+            print needed[i] FS by[i] FS form[by[i]]
+      }' <(printf '%s\n' "$named") <(printf '%s\n' "$needs"))
+  )
   if [ -n "$missing" ]; then
     printf '%s\n' "$missing"
     fail=1
   fi
-done < <(printf '%s' "$listed" | awk -F '\t' '!seen[$1 FS $2]++ { print $1 FS $2 FS $4 }')
+done < <(awk -F '\t' '!seen[$1]++ { print $1 }' <<<"$named")
 exit "$fail"

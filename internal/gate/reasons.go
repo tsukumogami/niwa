@@ -82,6 +82,13 @@ const (
 	// unknown user, ~+ or ~-), so its reason says the path may be
 	// protected rather than that it is.
 	ReasonTildeUnexpanded = "tilde-unexpanded"
+	// ReasonTakes marks the gate-write of a git clean or git stash that would
+	// remove a protected path with the ignored files (TakeWrites),
+	// ReasonTakesUnread one whose folder the gate couldn't look through, and
+	// ReasonTakesMany a line that runs them on too many files or folders to check.
+	ReasonTakes       = "takes"
+	ReasonTakesUnread = "takes-unread"
+	ReasonTakesMany   = "takes-many"
 	// ReasonLinkUnread marks a gate-write whose target has another name, where
 	// there are too many launch record copies to tell whether it is one of
 	// theirs (LinkUnread), so its reason doesn't say it is protected.
@@ -113,6 +120,11 @@ const (
 	reasonParallelUnplaced = "gate-write: {path} may be GNU parallel's configuration, which shapes later parallel runs: the gate can't tell its folder; nothing lifts that for a session; if it's another file, write its full path; if not, ask a person to change it"
 	// reasonLinkUnread is for a file with another name (ReasonLinkUnread).
 	reasonLinkUnread = "gate-write: {path} has another name (a hard link), and there are too many launch record copies to tell whether it is one of theirs; no role lifts that; write to a new file instead"
+	// reasonTakes, reasonTakesUnread and reasonTakesMany are for git clean with
+	// -x or -X and git stash with --all.
+	reasonTakes       = "gate-write: this git command removes ignored files too, and {path}, which the gate protects, is in what it covers; no role lifts that; for git clean, name only files or folders without it; for git stash, use -u, or commit"
+	reasonTakesUnread = "gate-write: this git command removes ignored files too, and {path} is too large to check, or part of it can't be read; no role lifts that; for git clean, name the files or folders to remove; for git stash, use -u, or commit"
+	reasonTakesMany   = "gate-write: this line runs git clean -x or git stash --all on more files or folders than the gate can check, and one may be or hold a path it protects; no role lifts that; name fewer in each command"
 	// reasonParallelName is for a name parallel writes in a directory that
 	// counts as its input, since it may be one of the gate's own names.
 	reasonParallelName = "gate-write: parallel writes a name from its input in {path}, and it may be a protected one (.git, .claude, .mcp.json); no role lifts that; end the name in a suffix such as {/}.bak, or make cp {} <dir>/{/} the whole command"

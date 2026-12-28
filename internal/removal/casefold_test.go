@@ -2,7 +2,6 @@ package removal
 
 import (
 	"context"
-	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -42,15 +41,23 @@ func commitAll(t *testing.T, dir, msg string) {
 }
 
 // ruleRead is the work tree read of the rule, as keys: the status with the
-// case-twin filter the rule's check applies.
+// case-twin filter the rule's check applies, and with the entries it adds for
+// submodule folders that have content but no repository.
 func ruleRead(t *testing.T, e *Env, dirs repoDirs) []string {
 	t.Helper()
 	entries, warn, err := repoStatus(context.Background(), e, dirs, callOpts{})
 	if err != nil || warn != "" {
 		t.Fatalf("status: %v %q", err, warn)
 	}
-	index, ierr := listIndex(context.Background(), e, dirs, callOpts{})
-	return statusKeys(dropCaseTwinEntries(dirs.WorkTree, entries, index, ierr))
+	index, err := listIndex(context.Background(), e, dirs, callOpts{})
+	if err != nil {
+		t.Fatalf("index: %v", err)
+	}
+	entries, err = settleEntries(dirs.WorkTree, entries, index)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return statusKeys(entries)
 }
 
 // caseFixture is a fixture whose clone also tracks Readme.md and Docs/x.txt,
@@ -224,8 +231,7 @@ func TestDropCaseTwins_KeepsWhatItCannotMatch(t *testing.T) {
 // second name for the tracked file is made with a hard link where the disk
 // tells the two names apart, and is the same name where it doesn't, so
 // os.SameFile holds either way. Only the untracked entry may be dropped; an
-// ignored or changed entry under the same name stays, and an index that
-// wasn't read drops nothing.
+// ignored or changed entry under the same name stays.
 func TestDropCaseTwinEntries_OnlyUntrackedEntriesAreDropped(t *testing.T) {
 	dir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, "Readme.md"), []byte("a\n"), 0o644); err != nil {
@@ -240,16 +246,12 @@ func TestDropCaseTwinEntries_OnlyUntrackedEntriesAreDropped(t *testing.T) {
 		drop bool
 	}{{"untracked", true}, {"ignored", false}, {"changed", false}} {
 		in := []statusEntry{{Kind: tc.kind, Path: "README.md"}}
-		got := dropCaseTwinEntries(dir, in, index, nil)
+		got := dropCaseTwinEntries(dir, in, index)
 		if dropped := len(got) == 0; dropped != tc.drop {
 			t.Errorf("%s entry: dropped %v; want %v", tc.kind, dropped, tc.drop)
 		}
 	}
-	in := []statusEntry{{Kind: "untracked", Path: "README.md"}}
-	if got := dropCaseTwinEntries(dir, in, index, errors.New("index read failed")); len(got) != 1 {
-		t.Errorf("with a failed index read got %+v; want the entry kept", got)
-	}
-	if got := dropCaseTwinEntries(dir, []statusEntry{{Kind: "untracked", Path: "OTHER.md"}}, index, nil); len(got) != 1 {
+	if got := dropCaseTwinEntries(dir, []statusEntry{{Kind: "untracked", Path: "OTHER.md"}}, index); len(got) != 1 {
 		t.Errorf("an untracked file with no tracked twin was dropped")
 	}
 }

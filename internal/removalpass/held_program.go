@@ -24,9 +24,15 @@ import (
 // step of a pass that would remove something of an instance asks HeldByProgram
 // first, under the instance's lock, which registering a session takes too.
 // JudgeByRule asks as well, but not of an instance its caller just made, and
-// takes no lock itself. Only the removal passes and the callers of JudgeByRule
-// ask. A command that removes an instance or a worktree in another way doesn't
-// yet, so a held instance isn't safe from it.
+// takes no lock itself. ProgramHold is asked by the commands a person or an
+// agent gives for one instance (destroy, reset, stop, retire, cleanup), by niwa
+// watch, by the sweep of worktrees whose session ended, and by
+// SettleStoredMapping before a session's record goes. A removal of the whole
+// workspace asks AnyProgramHold. Removing a named worktree asks nothing.
+
+// listHolders is launchreg.ListHolders. A test replaces it to make one read
+// fail.
+var listHolders = launchreg.ListHolders
 
 // HeldByProgram is why a program that hosts Claude Code keeps the instance at
 // instancePath, or an empty reason when none does. A record that can't be read
@@ -41,10 +47,9 @@ import (
 // by the backstop, DispatchBackstopTTL after its pending marker's time, and one
 // with a mapping goes by the reap once its session is gone.
 func HeldByProgram(root, instancePath string, now time.Time) KeepWhy {
-	holders, unread, err := launchreg.ListHolders(root)
+	holders, unread, err := listHolders(root)
 	if err != nil {
-		dir := filepath.Join(workspace.LaunchDir(root), launchreg.HolderDirName)
-		return holdUnread("whether a program that hosts Claude Code holds it can't be told until niwa can read "+dir+" and the folder it is in (keep the holder records when you repair that): ", err)
+		return holdersUnread(root, err)
 	}
 	var untold KeepWhy
 	for _, h := range holders {
@@ -59,7 +64,8 @@ func HeldByProgram(root, instancePath string, now time.Time) KeepWhy {
 			return HeldWhy("a program that hosts Claude Code holds session " + h.SessionID + " in it " + holderNote(root, h))
 		}
 		if err != nil && untold.Reason == "" {
-			untold = holdUnread("whether a program that hosts Claude Code holds it can't be told "+holderNote(root, h)+": ", err)
+			untold = holdUnread("whether a program that hosts Claude Code holds it can't be told "+holderNote(root, h)+
+				"; the program ends its hold when it is done with the session, and if the program is gone, a person ends it with niwa hold end "+h.SessionID+": ", err)
 		}
 	}
 	if untold.Reason != "" {
@@ -71,16 +77,74 @@ func HeldByProgram(root, instancePath string, now time.Time) KeepWhy {
 	mappings, damaged, err := workspace.ReadSessionStore(root)
 	for _, u := range unread {
 		if err != nil || unreadHoldMayBeOn(u, mappings, len(damaged) > 0, instancePath) {
-			return holdUnread("a holder record niwa can't read may name it; repair the file, or remove it once no program uses the session: ", u.Err)
+			return recordUnread(root, "a holder record niwa can't read may name it", u)
 		}
 	}
 	return KeepWhy{}
 }
 
+// ProgramHold is why a program that hosts Claude Code keeps the instance at
+// instancePath or the session sessionID, wherever that session's instance is.
+// Either may be empty. An instance that isn't there is asked about by its
+// session alone. As with HeldByProgram, the answer is good only while the
+// caller has the instance's lock.
+func ProgramHold(root, instancePath, sessionID string, now time.Time) KeepWhy {
+	if instancePath != "" {
+		if _, err := os.Lstat(instancePath); !errors.Is(err, fs.ErrNotExist) {
+			if why := HeldByProgram(root, instancePath, now); why.Reason != "" {
+				return why
+			}
+		}
+	}
+	if !workspace.ValidSessionID(sessionID) {
+		return KeepWhy{}
+	}
+	h, err := launchreg.ReadHolder(root, sessionID)
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		return KeepWhy{}
+	case err != nil:
+		return recordUnread(root, "whether a program that hosts Claude Code holds session "+sessionID+" can't be told, since its holder record can't be read",
+			launchreg.UnreadHolder{SessionID: sessionID, Err: err})
+	case !keepsInstance(h, now):
+		return KeepWhy{}
+	}
+	return HeldWhy(holdText(root, h))
+}
+
+// AnyProgramHold is why a program that hosts Claude Code keeps the workspace at
+// root: any hold in it, any registration whose wait isn't over and any holder
+// record that can't be read. Holder records that couldn't be listed keep it too,
+// whatever another read would say.
+func AnyProgramHold(root string, now time.Time) KeepWhy {
+	holders, unread, err := listHolders(root)
+	if err != nil {
+		return holdersUnread(root, err)
+	}
+	for _, h := range holders {
+		if keepsInstance(h, now) {
+			return HeldWhy(holdText(root, h))
+		}
+	}
+	if len(unread) > 0 {
+		return recordUnread(root, "a holder record can't be read", unread[0])
+	}
+	return KeepWhy{}
+}
+
+// holdText says which session a program holds, or began to register, and where.
+func holdText(root string, h launchreg.HolderRecord) string {
+	where := " in " + removal.ScrubEvidence(h.Instance, 400) + " "
+	if !h.Holds() {
+		return "a program that hosts Claude Code began to register session " + h.SessionID + where + "and the wait for that isn't over " + holderNote(root, h)
+	}
+	return "a program that hosts Claude Code holds session " + h.SessionID + where + holderNote(root, h)
+}
+
 // holderNote names h's file and the program it says, in brackets. The program is
 // whatever wrote the record's own word, so it is scrubbed and cut.
 func holderNote(root string, h launchreg.HolderRecord) string {
-	path := filepath.Join(workspace.LaunchDir(root), launchreg.HolderDirName, h.SessionID+".json")
+	path := filepath.Join(holdersDir(root), h.SessionID+".json")
 	if program := strings.TrimSpace(removal.ScrubEvidence(h.Program, 60)); program != "" {
 		return "(" + program + ", " + path + ")"
 	}
@@ -94,9 +158,9 @@ func keepsInstance(h launchreg.HolderRecord, now time.Time) bool {
 
 // registering reports whether the record is of a registration that hasn't
 // finished and whose wait, DispatchBackstopTTL from PreparedAt, isn't over at
-// now. A time that is missing or still to come gives no wait, so no record can
-// keep an instance for longer than that. now is when a pass began, and a
-// registration can begin after it: what is still to come is told by the clock.
+// now. A time that is missing or still to come gives no wait, so no unfinished
+// record can keep an instance for longer than that. now is when a pass began, and
+// a registration can begin after it: what is still to come is told by the clock.
 func registering(h launchreg.HolderRecord, now time.Time) bool {
 	if h.RegisteredAt != nil || h.ReleasedAt != nil || h.PreparedAt.IsZero() {
 		return false
@@ -106,6 +170,36 @@ func registering(h launchreg.HolderRecord, now time.Time) bool {
 		latest = clock
 	}
 	return !h.PreparedAt.After(latest) && now.Sub(h.PreparedAt) < DispatchBackstopTTL
+}
+
+// holdersDir is the folder of the holder records.
+func holdersDir(root string) string {
+	return filepath.Join(workspace.LaunchDir(root), launchreg.HolderDirName)
+}
+
+// holdersUnread is the answer when err is of the folder of the holder records,
+// which niwa hold end can't use either.
+func holdersUnread(root string, err error) KeepWhy {
+	return holdUnread("whether a program that hosts Claude Code holds a session here can't be told until niwa can read "+holdersDir(root)+" and the folder it is in (keep the holder records when you repair that): ", err)
+}
+
+// recordUnread is the answer for one record that can't be read, said by what. It
+// names niwa hold end only where that can end the hold: not when the folder is
+// what can't be read, and not for a file no session id leads to. The path is
+// put in apart from the error, whose text is scrubbed, which can mask a long
+// folder name. A command's refusal prints it whole. The passes and sweeps scrub
+// their whole lines once more.
+func recordUnread(root, what string, u launchreg.UnreadHolder) KeepWhy {
+	var folder *launchreg.FolderError
+	switch {
+	case errors.As(u.Err, &folder):
+		return holdersUnread(root, u.Err)
+	case u.SessionID == "":
+		path := filepath.Join(holdersDir(root), removal.ScrubEvidence(u.File, 200))
+		return holdUnread(what+"; no session id leads to it, so move "+path+" out of its folder or delete it: ", u.Err)
+	}
+	path := filepath.Join(holdersDir(root), u.SessionID+".json")
+	return holdUnread(what+"; repair "+path+", or end its hold with niwa hold end once no program uses the session: ", u.Err)
 }
 
 func holdUnread(what string, err error) KeepWhy {
@@ -126,7 +220,10 @@ func holdCheck(why KeepWhy) removal.Check {
 // record outlived by its instance doesn't keep another made at the same path,
 // and an instance somebody moved stays held. An instance whose record is
 // missing or can't be read is compared as a folder: the path in h is the
-// program's spelling, which can differ in letter case or go through a link.
+// program's spelling, which can differ in letter case or go through a link. So an
+// instance without an id, made at the path of an old hold nobody ended, is kept
+// by that hold: nothing tells it from the one the hold was made for. A person
+// ends the hold with niwa hold end.
 func holdIsOn(h launchreg.HolderRecord, instancePath string) (bool, error) {
 	if id := dispatchOf(instancePath); id != "" {
 		return id == h.DispatchID, nil
@@ -249,12 +346,17 @@ func anyHolder(root string) bool {
 // at the instance's path, and no session mapping names the session. One that
 // can't be read stays, and so does one that can't be placed (instanceGone). A
 // finished hold nobody ended stays too, with or without its instance: only its
-// program ends it.
+// program ends it. The drafts killed writes left go as well, records or not, once
+// they are as old as that wait.
 func sweepHolders(root string, w io.Writer, now time.Time) {
 	// A folder that can't be listed is named in the kept line of every instance.
 	holders, _, err := launchreg.ListHolders(root)
 	if err != nil {
 		return
+	}
+	if err := launchreg.RemoveDrafts(root, now.Add(-DispatchBackstopTTL)); err != nil {
+		fmt.Fprintf(w, "niwa: warning: could not remove a leftover draft of a holder record: %s\n",
+			removal.ScrubEvidence(err.Error(), 400))
 	}
 	for _, h := range holders {
 		if keepsInstance(h, now) || !instanceGone(root, h) {
@@ -268,12 +370,12 @@ func sweepHolders(root string, w io.Writer, now time.Time) {
 }
 
 // sweepHolder removes one record sweepHolders chose. A registration takes the
-// instance's lock, so the record is read and judged again under it. A lock
-// another command has leaves the record for a later pass.
+// instance's lock, so the record is read and judged again under it. Without the
+// lock the record is left for a later pass (lockUntaken).
 func sweepHolder(root string, h launchreg.HolderRecord, now time.Time) error {
 	release, err := instancelock.Take(h.Instance, "reap")
 	if err != nil {
-		return nil
+		return lockUntaken(err)
 	}
 	defer release()
 	again, err := launchreg.ReadHolder(root, h.SessionID)
@@ -290,6 +392,16 @@ func sweepHolder(root string, h launchreg.HolderRecord, now time.Time) error {
 		}
 	}
 	return launchreg.RemoveHolder(root, h.SessionID)
+}
+
+// lockUntaken is the error of a sweep that leaves a record because it didn't get
+// the instance's lock: none when another command has it, since a later pass gets
+// it, and otherwise why, since that can last until somebody repairs it.
+func lockUntaken(err error) error {
+	if errors.Is(err, workspace.ErrLockHeld) {
+		return nil
+	}
+	return errors.New(instancelock.Reason(err))
 }
 
 // instanceGone reports whether nothing is at the path of h's instance. A path

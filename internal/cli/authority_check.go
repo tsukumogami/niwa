@@ -5,12 +5,16 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"path/filepath"
 	"strconv"
+	"sync/atomic"
+	"time"
 
 	"github.com/spf13/cobra"
 	"github.com/tsukumogami/niwa/internal/authcheck"
 	"github.com/tsukumogami/niwa/internal/authority"
 	"github.com/tsukumogami/niwa/internal/config"
+	"github.com/tsukumogami/niwa/internal/gaterecord"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -114,6 +118,10 @@ and whether the root binding names it.
 held only when this exits 0 and prints a document with that schema, "state":
 "bound" and the authority in its grant.
 
+Each answer also leaves an entry in the session's record, which niwa gate
+record shows beside what the gate decided. A record that can't be written
+changes no answer.
+
 Exit codes: 0 printed an answer (any state), 1 a -C that is empty, relative,
 missing or in no instance, a session id that isn't a lowercase UUID, a
 session mapping that can't be read, an authority policy that can't be loaded
@@ -133,17 +141,24 @@ a point name not matching ` + authority.NamePatternText + `.`,
 					return usageError("invalid --point %s; a point name matches %s", strconv.Quote(p), authority.NamePatternText)
 				}
 			}
-			return runUnderWatchdog(cmd, func(stdout, _ io.Writer) error {
+			// pending is set once there is a session and an instance to
+			// record an answer for. Work the watchdog gave up on may still
+			// set it.
+			var pending atomic.Pointer[gaterecord.Entry]
+			err := runUnderWatchdog(cmd, func(stdout, _ io.Writer) error {
 				found, err := checkedInstance(sessionID, dir)
 				if err != nil {
 					return err
 				}
+				entry := gaterecord.Entry{Time: time.Now(), Session: sessionID, Instance: filepath.Base(found.Instance)}
+				pending.Store(&entry)
 				// The watchdog is the limit. A deadline here could end the
 				// check first, with another message.
 				doc, err := authcheck.Check(context.Background(), sessionID, found, points, config.Discover)
 				if err != nil {
 					return readError("%v", err)
 				}
+				pending.Store(recordCheck(entry, doc))
 				if !jsonOut {
 					fmt.Fprint(stdout, doc.Text())
 					return nil
@@ -155,6 +170,15 @@ a point name not matching ` + authority.NamePatternText + `.`,
 				fmt.Fprintf(stdout, "%s\n", b)
 				return nil
 			})
+			if e := pending.Load(); e != nil {
+				if err != nil {
+					// Nothing was printed, whatever the work has read since.
+					e = &gaterecord.Entry{Time: e.Time, Session: e.Session, Instance: e.Instance,
+						Kind: gaterecord.KindAnswer, State: gaterecord.StateUnknown}
+				}
+				appendGateRecord(*e)
+			}
+			return err
 		},
 	}
 	cmd.Flags().StringVar(&sessionID, "session", "", "the session id to check (a lowercase UUID)")
