@@ -381,7 +381,7 @@ Feature: Critical path: init, create, and apply
 
   # --- Regression: a failed create must not delete a setup script's work (issue #2022) ---
   # The setup script commits, then removes a file niwa wrote, so the create fails
-  # at its last step, where it records its own files. The folder used to go with
+  # after the scripts, where it hashes its own files. The folder used to go with
   # the commit in it.
 
   @critical

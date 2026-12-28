@@ -153,8 +153,8 @@ type Applier struct {
 
 	// Keys collects the declared keys this run could not supply, for the
 	// caller to render once the run returns. It is caller-supplied rather
-	// than returned because Create removes its instance directory and
-	// returns a bare error on failure: a report handed back up the call
+	// than returned because a failed Create returns a bare error, and
+	// mostly removes its instance directory: a report handed back up the call
 	// stack would be dropped on exactly the path where the user most
 	// needs every key enumerated. A nil collector disables collection.
 	Keys *keyreport.Collector
@@ -603,7 +603,7 @@ type pipelineResult struct {
 	// carries the outcome out as data rather than as an error, so that
 	// Create and Apply can attach a verdict line to their summary without
 	// the failure reaching the pipeline's error path — which on create
-	// removes an instance root the create made.
+	// removes an instance root the create made, unless it holds work.
 	setupIncomplete  []string
 	overlayURL       string   // set when convention discovery succeeds; empty otherwise
 	overlayCommit    string   // HEAD SHA when overlayURL was set; empty otherwise

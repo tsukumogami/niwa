@@ -30,11 +30,15 @@ the script left, such as a commit that is nowhere else, a new file, or a change
 to a file niwa wrote. It asks the same checks a removal asks. If they find
 something, or can't tell, the directory stays and the error names it, says why,
 and gives the command that removes it. `niwa list` shows it as `(half-made)`,
-and a later create or dispatch doesn't build in it. Push or copy out what you
-need, then run the `niwa destroy` the error printed. That checks again and says
-what is still there. A dispatch that fails or is interrupted while its instance
-is being made keeps it the same way. No session belongs to it, so `niwa cleanup`
-can't take it, and a reap keeps it while the checks still find something.
+and a later create or dispatch doesn't build in it. Push what you want to keep,
+or move it out, since a copy leaves the original there. Then run the
+`niwa destroy` the error printed, which checks again and says what is still
+there. When niwa can't read the directory's marker, `niwa destroy` can't take
+it, so the error links to the steps for removing it by hand instead, and
+`niwa list` shows it with no state, or not at all when the marker is gone. A
+dispatch that fails or is interrupted while its instance is being made keeps it
+the same way. No session belongs to it, so `niwa cleanup` can't take it, and a
+reap keeps it while the checks still find something.
 
 A directory that was there before the create is kept: its own marker goes back as
 it was, and the error says the folder was kept. That doesn't mean nothing in it

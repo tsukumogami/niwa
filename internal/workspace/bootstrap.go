@@ -163,7 +163,7 @@ var ErrBootstrapNonGitHub = errors.New("non-github host")
 //  3. Call ApplierCreate to install the create-step (bootstrap repo
 //     clone). Applier.Create owns its own teardown on
 //     failure (it removes an instance dir it made before
-//     returning errors). Per PRD R7, failures AFTER ApplierCreate
+//     returning errors, unless a setup script may have left work there). Per PRD R7, failures AFTER ApplierCreate
 //     succeeds MUST NOT touch the instance dir — session/commit
 //     rollback is scoped to the session worktree + branch + state JSON.
 //  4. Call CreateSession with BranchPrefix="niwa-bootstrap/".

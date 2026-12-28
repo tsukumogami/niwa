@@ -75,7 +75,7 @@ func (e *KeptInstanceError) Unwrap() error { return e.Err }
 // the create found, what in it the create may still have changed.
 func (e *KeptInstanceError) Notice() string {
 	if e.Reason != "" {
-		kept := "niwa kept the folder " + e.Path + ", because a setup script may have left work in it: " + e.Reason + ". Push or copy out what you need from it. "
+		kept := "niwa kept the folder " + e.Path + ", because a setup script may have left work in it: " + e.Reason + ". Push what you want to keep, or move it out. "
 		if e.ByHand {
 			return kept + "niwa can't read its records there, so then delete the folder yourself: " + handRemovalGuide
 		}

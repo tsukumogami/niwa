@@ -21,9 +21,10 @@ import (
 
 // RollbackUnit is what a caller outside the pass tells the removal rule
 // about an instance it is about to destroy: a failed dispatch's rollback,
-// the watch's discard of a staged review, or the watch's failed-stage
-// rollback. The caller knows the session's liveness itself, so the rule is
-// given that verdict rather than a claude agents listing.
+// the watch's discard of a staged review, the watch's failed-stage
+// rollback, or a create that failed (NoSession). The caller knows the
+// session's liveness itself, so the rule is given that verdict rather than a
+// claude agents listing.
 type RollbackUnit struct {
 	// Name is the instance's name for the kept line; empty uses the
 	// directory's name.
@@ -48,7 +49,7 @@ type RollbackUnit struct {
 	// session store (storeDamaged) doesn't keep it. Without it, every error
 	// reading the store keeps.
 	JustCreated bool
-	// NoSession says no session was ever given the instance: its create
+	// NoSession says no session has worked in the instance: its create
 	// failed. The rule then reads no session facts. Only the command whose
 	// create failed may set it.
 	NoSession bool
