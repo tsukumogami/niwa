@@ -1433,13 +1433,13 @@ command itself has to set `TMPDIR` to a folder that's there in the instance, as
 in `mkdir -p tmp && TMPDIR="$PWD/tmp" go test ./...`. A review's prompt gives
 the session that command. A `TMPDIR` set in your shell may not reach it.
 
-That's all a Go command has to set. `go test` also writes to Go's build cache,
-so each session has its own: `go-build-cache` at the instance root, which niwa
+That's all `go test` has to set. `go test` also writes to Go's build cache, so
+each session has its own: `go-build-cache` at the instance root, which niwa
 makes when it stages the session and names as `GOCACHE` in the session's
-settings. A session can't write to your own build cache or module cache, so a
-build that needs a module you haven't downloaded fails. A session staged by a
-niwa that didn't do this yet has no `go-build-cache` folder, and `go test`
-still fails there.
+settings. A session can't write to your own build cache or module cache, and it
+has no network, so a build that needs a module you haven't downloaded fails. A
+session staged by a niwa that didn't do this yet has no `go-build-cache` folder,
+and `go test` still fails there.
 
 niwa sets up a cache for Go only. `cargo` and `npm` get none and haven't been
 tried in a session, so don't count on a build or test that runs them.
