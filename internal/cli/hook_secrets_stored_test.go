@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime/debug"
 	"strings"
 	"testing"
 	"testing/synctest"
@@ -103,7 +104,9 @@ const stoodStill = time.Minute
 // that, on synctest's clock: the workspace's command runs after it, on the real
 // one. The fake clock moves only while everything in the bubble waits, so a
 // silent vault's time runs out as it does in niwa, and a busy machine takes
-// nothing from the short rest of the limit niwa keeps for the stored values.
+// nothing from the short rest of the limit niwa keeps for the stored values. Use
+// it for a vault that takes its whole share of a short limit. The resolution
+// doesn't see its caller's cancel, so a test of that needs useFailingVault.
 func useFailingVaultOnFakeClock(t *testing.T, v failingVault, limit time.Duration) {
 	t.Helper()
 	useFailingVault(t, v, limit)
@@ -112,7 +115,15 @@ func useFailingVaultOnFakeClock(t *testing.T, v failingVault, limit time.Duratio
 		now := time.Now().Round(0)
 		resolved := make(chan *workspace.HookSecrets, 1)
 		go func() {
-			defer close(resolved)
+			defer func() {
+				// synctest panics when a goroutine is left behind, and its message
+				// names neither the test nor what still waits.
+				if p := recover(); p != nil {
+					debug.SetTraceback("all")
+					panic(fmt.Sprintf("%s: resolving the secrets on the fake clock: %v; the stacks below show what still waits", t.Name(), p))
+				}
+				close(resolved)
+			}()
 			var h *workspace.HookSecrets
 			synctest.Test(t, func(*testing.T) {
 				// The bubble's clock starts in 2000, before the values were stored.
@@ -127,10 +138,11 @@ func useFailingVaultOnFakeClock(t *testing.T, v failingVault, limit time.Duratio
 		case h := <-resolved:
 			return h
 		case <-time.After(stoodStill):
-			// A wait for something outside the bubble stops its clock. Every later
-			// resolution would hang as well, so this ends the run, as synctest does
-			// when it finds a deadlock.
-			panic(fmt.Sprintf("%s: resolving the secrets hung for %s: something in it waits for more than the fake clock", t.Name(), stoodStill))
+			// A wait for something outside the bubble stops its clock. The bubble
+			// can't be ended from here and still uses t, so this ends the run, as
+			// synctest does when it finds a deadlock.
+			debug.SetTraceback("all")
+			panic(fmt.Sprintf("%s: resolving the secrets hung for %s: something in it waits for more than the fake clock; the stacks below show what", t.Name(), stoodStill))
 		}
 	}
 }
