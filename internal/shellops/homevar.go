@@ -224,7 +224,7 @@ func (c *classifier) homeWrites(call *syntax.CallExpr, sc *scope, depth int, via
 // homeGlobs records the glob operands of a command that writes (argv), for
 // the gate to expand: an absolute one, and a relative one after a cd to a
 // $HOME directory (scope.homeAt). As for a glob written without $HOME, a cp
-// or install writes only its last word.
+// or install writes only its last word, or the last operand (gnuDest).
 func (c *classifier) homeGlobs(argv []arg, sc *scope, via string) {
 	if len(argv) == 0 || !argv[0].literal {
 		return
@@ -233,12 +233,12 @@ func (c *classifier) homeGlobs(argv []arg, sc *scope, via string) {
 	if !writers[base] || base == "dd" {
 		return
 	}
-	lastOnly := base == "cp" || base == "gcp" || base == "install"
+	lastOnly, dest := base == "cp" || base == "gcp" || base == "install", copyDest(argv)
 	prev := c.removing
 	c.removing = base == "rm" || base == "rmdir" || base == "unlink"
 	defer func() { c.removing = prev }()
 	for i, p := range patterns(argv) {
-		if i == 0 || p == "" || lastOnly && i != len(argv)-1 {
+		if i == 0 || p == "" || lastOnly && i != len(argv)-1 && i != dest {
 			continue
 		}
 		if path.IsAbs(p) {

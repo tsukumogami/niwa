@@ -136,6 +136,9 @@ func TestMain(m *testing.M) {
 	destroyPlace = func(string) attribution.Attribution { return suitePerson }
 	// niwa reset places its caller the same way, and so do its tests.
 	resetPlace = func(string) attribution.Attribution { return suitePerson }
+	// So does niwa retask, which keeps who asked for each wake; a test about
+	// that sets retaskPlace itself.
+	retaskPlace = func(string) attribution.Attribution { return suitePerson }
 	// The resumed hook takes its home from the account database, which here
 	// is the developer's real home. The suite's sandbox home stands in for
 	// it, read when the hook runs; a test about where it comes from sets
