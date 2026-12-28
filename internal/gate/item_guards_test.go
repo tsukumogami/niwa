@@ -19,9 +19,10 @@ import (
 // other way is a function that leaves guards out and whose every caller in the
 // package sets them on the result, or only compares the result with nil.
 //
-// Two things pass unseen: a caller that sets guards on one branch only, and an
-// item written without its type in a list of lists or in a list type with a
-// name of its own.
+// Some things pass unseen, among them a caller that sets guards on one branch
+// only or before the item is made again, a function that makes an item without
+// guards and returns another, and an item written without its type in a list of
+// lists or in a list type with a name of its own.
 func TestEveryItemNamesItsGuards(t *testing.T) {
 	names, err := filepath.Glob("*.go")
 	if err != nil {
@@ -29,6 +30,7 @@ func TestEveryItemNamesItsGuards(t *testing.T) {
 	}
 	fset := token.NewFileSet()
 	var files []*ast.File
+	found := false
 	for _, name := range names {
 		if strings.HasSuffix(name, "_test.go") {
 			continue
@@ -38,6 +40,10 @@ func TestEveryItemNamesItsGuards(t *testing.T) {
 			t.Fatal(err)
 		}
 		files = append(files, f)
+		found = found || f.Scope.Lookup("item") != nil
+	}
+	if !found {
+		t.Fatal("the package has no type item: this test reads for that name and checks nothing without it")
 	}
 	for _, problem := range itemsWithoutGuards(fset, files) {
 		t.Errorf("%s: write guards: func() []guard {...} inside &item{...}, or the step record loses the steps of the whole call", problem)
