@@ -494,7 +494,10 @@ while it still holds those bytes, so a copy a session changed, a file added
 later, or a link put in a file's place keeps the instance like any other
 file the session wrote. One command differs: `niwa watch discard` deletes a
 review's edited settings files with its instance, after naming them (see
-[Edited settings files](watch-reviews.md#edited-settings-files)). The same record lets a failed dispatch's rollback
+[Edited settings files](watch-reviews.md#edited-settings-files)). A staged
+session's [Go build cache](watch-reviews.md#what-a-session-can-read) goes with
+its instance there too, and when a pass or `niwa watch open` clears the
+session away. The same record lets a failed dispatch's rollback
 remove an instance that holds nothing else. A later `niwa apply` in the
 instance keeps each record while its file still holds those bytes and never
 deletes the file; once a file has changed, its record goes and the rule
