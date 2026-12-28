@@ -10,6 +10,11 @@
 # another file, and jobs whose if: could skip them on a dispatch (an event
 # test without workflow_dispatch, a gate on another job's output, a !=
 # comparison) beside a gated job that lets a dispatch through.
+# Then the way back, from the jobs to the list: a line taken out of the
+# repository's own list, a matrix listed in part (bare lines and "<file>:"
+# lines), one listed in both forms, matrices nobody listed, a job of the same
+# name in another workflow, a combination whose name can't be worked out, and
+# a line for a part the matrix no longer has.
 #
 # Usage: bash scripts/check-release-required-checks_test.sh (from the repository root)
 # Needs yq (mikefarah v4) and jq.
@@ -227,6 +232,62 @@ expect "a gated job whose if: lets a dispatch through counts" 0 - "$d"
 d=$(fixture skipnegated 'test.yml: Negated')
 printf '%s\n' "$filtered_dispatch" >"$d/test.yml"
 expect "a job whose if: excludes workflow_dispatch is skipped on a dispatch" 1 "^skipped-on-dispatch: 'test.yml: Negated'" "$d"
+
+# --- from the jobs back to the list ------------------------------------------
+# The repository's own workflows, with the last internal/cli part of the macOS
+# unit matrix taken out of the list and nothing else changed.
+own="$root/.github/workflows/prepare-release.yml"
+d="$work/ownmissing"; mkdir -p "$d"
+cp "$root"/.github/workflows/*.yml "$d/"
+gone=$(grep -E '^ *test\.yml: Test \(macOS unit, internal/cli ' "$own" | tail -n 1 | sed 's/^ *//')
+awk -v n="$gone" '{ l = $0; sub(/^ */, "", l) } l != n' "$own" >"$d/prepare-release.yml"
+if [ -z "$gone" ] || [ "$(diff "$own" "$d/prepare-release.yml" | grep -c '^[<>]')" -ne 1 ]; then
+  fail "the repository's own list has no macOS unit internal/cli line to take out"
+else
+  out=$(bash "$check" "$d/prepare-release.yml" "$d" 2>&1)
+  got=$?
+  if [ "$got" -eq 1 ] && [ "$(grep -c . <<<"$out")" -eq 1 ] && grep -qF -- "missing: '$gone'" <<<"$out"; then
+    pass "a part taken out of the repository's own list is missing"
+  else
+    fail "a part taken out of the repository's own list: exit $got, want 1 and only '$gone' missing; output: $out"
+  fi
+fi
+
+d=$(fixture partbare 'Test (b)')
+printf '%s\n' 'on: {push: {branches: [main]}}' 'jobs: {test: {name: Test, strategy: {matrix: {os: [a, b, c]}}, runs-on: x, steps: [{run: "true"}]}}' >"$d/ci.yml"
+expect "a matrix listed in part by a bare name misses its first job" 1 "^missing: 'Test \\(a\\)'" "$d"
+expect "and its last job in the same run" 1 "^missing: 'Test \\(c\\)'" "$d"
+
+d=$(fixture partfile 'test.yml: Mac 1')
+printf '%s\n' "$filtered_dispatch" >"$d/test.yml"
+expect "a matrix listed in part by a test.yml: line misses the other job" 1 "^missing: 'test.yml: Mac 2'" "$d"
+
+d=$(fixture unlisted 'test.yml: Mac 1\ntest.yml: Mac 2\nTests')
+printf '%s\n' "$filtered_dispatch" >"$d/test.yml"
+printf '%s\n' "$always_push" '  shard: {name: "Shard ${{ matrix.n }}", strategy: {matrix: {n: [1, 2]}}, runs-on: x, steps: [{run: "true"}]}' >"$d/ci.yml"
+printf '%s\n' 'on: {push: {branches: [main]}}' 'jobs: {o: {name: Other, strategy: {matrix: {n: [1, 2]}}, runs-on: x, steps: [{run: "true"}]}}' >"$d/other.yml"
+expect "a matrix and a workflow the list doesn't name are accepted" 0 - "$d"
+
+both='on: {push: {branches: [main]}, workflow_dispatch: }
+jobs: {s: {name: "Shard ${{ matrix.n }}", strategy: {matrix: {n: [1, 2]}}, runs-on: x, steps: [{run: "true"}]}}'
+d=$(fixture bothforms 'Shard 1\nboth.yml: Shard 2')
+printf '%s\n' "$both" >"$d/both.yml"
+expect "a matrix listed partly by a bare name and partly by a both.yml: line is whole" 0 - "$d"
+
+d=$(fixture othersname 'both.yml: Shard 1\ntwin.yml: Shard 2')
+printf '%s\n' "$both" >"$d/both.yml"
+printf '%s\n' 'on: workflow_dispatch' 'jobs: {s: {name: Shard 2, runs-on: x, steps: [{run: "true"}]}}' >"$d/twin.yml"
+expect "a job of the same name in another workflow doesn't stand in" 1 "^missing: 'both.yml: Shard 2'" "$d"
+
+d=$(fixture unknowable 'Part a 1')
+printf '%s\n' 'on: {push: {branches: [main]}}' \
+  'jobs: {p: {name: "Part ${{ matrix.part }} ${{ matrix.n }}", strategy: {matrix: {include: [{part: a, n: 1}, {part: b}]}}, runs-on: x, steps: [{run: "true"}]}}' >"$d/ci.yml"
+expect "a job of a listed matrix whose name can't be worked out fails" 1 "^unknowable: 'Part b [$][{][{] matrix.n [}][}]' of ci.yml" "$d"
+
+d=$(fixture stalepart 'test.yml: Mac 1\ntest.yml: Mac 3')
+printf '%s\n' "$filtered_dispatch" >"$d/test.yml"
+expect "a line for a part the matrix no longer has is unknown" 1 "^unknown: 'test.yml: Mac 3' is not a job of test.yml" "$d"
+expect "and the part it stood for is missing" 1 "^missing: 'test.yml: Mac 2'" "$d"
 
 if [ "$failures" -eq 0 ]; then
   echo "check-release-required-checks_test: all cases passed"
