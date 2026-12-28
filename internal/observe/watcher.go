@@ -1126,15 +1126,16 @@ func (w *Watcher) renameSession(from, to string) {
 // A session whose act is queued, running or not drained yet is left to that
 // act's outcome. An in_flight with no act behind it is an act a restart lost:
 // a stopped session gets a pending wake built from in_flight's time and the
-// transcript's last turn, or keeps the one it holds unless a later turn was cut
-// off, and a running one, or one whose turn since has ended, a cant-tell line,
-// outcome-lost, with no attempt counted. A pending wake is finished while the
-// session is still stopped (finishPending). The mark a dropped wake leaves goes
-// once a turn has run since the stop (checkMark). A session standing on a dialog goes through
-// the decision table; the first pass on a dialog keeps its first-seen time,
-// and a pass on no dialog drops it. A can't tell pass leaves the state as it
-// is, since it doesn't say the dialog is gone, though it drops an orphan note
-// as any class other than idle does. The attempt count goes back
+// transcript's last turn, or keeps the one it holds unless a later turn was, or
+// may have been, cut off, and a running one, or one whose turn since has ended,
+// a cant-tell line, outcome-lost, with no attempt counted. A pending wake is
+// finished while the session is still stopped (finishPending). The mark a
+// dropped wake leaves goes once a turn has run since the stop (checkMark). A
+// session standing on a dialog goes through the decision table; the first pass
+// on a dialog keeps its first-seen time, and a pass on no dialog drops it. A
+// can't tell pass leaves the state as it is, since it doesn't say the dialog is
+// gone, though it drops an orphan note as any class other than idle does. The
+// attempt count goes back
 // to zero first when the pass says so (resetAttempts; endedFree says the pass
 // classes the session as a turn that ended with nothing waiting on a
 // person), and for a dialog when a person was active since the latest

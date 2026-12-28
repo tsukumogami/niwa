@@ -293,19 +293,23 @@ func TestAWakeThatDriftedLeavesAMarkAboutTheSecondStop(t *testing.T) {
 		stop *SecondStop
 		look func(*actHarness)
 		want bool
+		own  bool // the act made the first stop too
 	}{
-		"settled, stopped":       {&SecondStop{At: second, TurnID: "turn-3", Settled: true}, (*actHarness).stop, true},
-		"settled, running since": {&SecondStop{At: second, TurnID: "turn-3", Settled: true}, (*actHarness).run, true},
-		"not settled, stopped":   {&SecondStop{At: second, TurnID: "turn-3"}, (*actHarness).stop, true},
-		"not settled, running":   {&SecondStop{At: second, TurnID: "turn-3"}, (*actHarness).run, false},
-		"no second stop":         {nil, (*actHarness).run, false},
+		"settled, stopped":       {&SecondStop{At: second, TurnID: "turn-3", Settled: true}, (*actHarness).stop, true, false},
+		"its own first stop":     {&SecondStop{At: second, TurnID: "turn-3", Settled: true}, (*actHarness).stop, true, true},
+		"settled, running since": {&SecondStop{At: second, TurnID: "turn-3", Settled: true}, (*actHarness).run, true, false},
+		"not settled, stopped":   {&SecondStop{At: second, TurnID: "turn-3"}, (*actHarness).stop, true, false},
+		"not settled, running":   {&SecondStop{At: second, TurnID: "turn-3"}, (*actHarness).run, false, false},
+		"no second stop":         {nil, (*actHarness).run, false, false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			h, _ := newMarkHarness(t, func(UnstickRequest) UnstickResult {
-				return UnstickResult{State: "woke-with-drift", Sent: true, Drifted: true, SecondStop: c.stop}
+				return UnstickResult{State: "woke-with-drift", Stopped: c.own, Sent: true, Drifted: true, SecondStop: c.stop}
 			})
-			h.seed(t, UnstickState{PendingWake: owed()})
-			h.stop()
+			if !c.own {
+				h.seed(t, UnstickState{PendingWake: owed()})
+				h.stop()
+			}
 			pass(t, h.w)
 			h.waitAct(t)
 			if c.stop != nil {
@@ -700,6 +704,209 @@ func TestALostFinishingActOwesTheTurnItCut(t *testing.T) {
 			}
 		})
 	}
+}
+
+// What a state holds about a stop, against what the transcript shows since,
+// through whole passes on a host that doesn't act. Unless the session is running,
+// no turn a lost act may have cut off goes without an owed wake, a mark or its
+// in_flight. The turn cut off in the rows with no in_flight wasn't cut by an
+// act, and it ends the older stop's mark.
+func TestWhatIsKeptOfACutSession(t *testing.T) {
+	ended := strings.Replace(laterTurn[1], `"content"`, `"stop_reason":"end_turn","content"`, 1)
+	began := armAt.Add(-time.Minute)
+	since := []struct {
+		name  string
+		lines []string
+	}{
+		{"no turn", nil},
+		{"a turn that ended", []string{laterTurn[0], ended}},
+		{"a turn cut off", laterTurn},
+		{"can't tell", []string{harnessNote, ended}},
+	}
+	mark := func() *DroppedWake {
+		return &DroppedWake{StoppedAt: owed().StoppedAt, TurnID: "turn-1", DroppedAt: armAt, Why: DropTooOld}
+	}
+	// when names a stop: the older one, or the lost act's.
+	when := func(at time.Time) string {
+		switch {
+		case at.Equal(owed().StoppedAt):
+			return "old"
+		case at.Equal(began):
+			return "new"
+		}
+		return at.String()
+	}
+	// say names what is kept.
+	say := func(t *testing.T, h *actHarness) string {
+		if len(watchedIDs(t, h.home)) == 0 && !exists(statePath(h)) {
+			return "let go"
+		}
+		st, out := h.state(t), []string{}
+		if !st.InFlight.IsZero() {
+			out = append(out, "in_flight")
+		}
+		if p := st.PendingWake; p != nil {
+			out = append(out, "owed "+p.TurnID+" "+when(p.StoppedAt))
+		}
+		if d := st.DroppedWake; d != nil {
+			out = append(out, "mark "+d.TurnID+" "+when(d.StoppedAt)+" "+d.Why)
+		}
+		if len(out) == 0 {
+			return "nothing"
+		}
+		return strings.Join(out, ", ")
+	}
+	// The columns: stopped, the same three days later, finished, gone,
+	// running. A finished row whose last turn was cut off can't be told, and
+	// everything stays.
+	for _, c := range []struct {
+		name  string
+		state func() UnstickState
+		want  [4][5]string
+	}{
+		{"in_flight", func() UnstickState { return UnstickState{InFlight: began} }, [4][5]string{
+			{"owed turn-1 new", "mark turn-1 new too-old", "mark turn-1 new finished", "mark turn-1 new entry-gone", "nothing"},
+			{"nothing", "nothing", "let go", "let go", "nothing"},
+			{"owed turn-2 new", "mark turn-2 new too-old", "in_flight", "mark turn-2 new entry-gone", "nothing"},
+			{"owed turn-2 new", "mark turn-2 new too-old", "mark turn-2 new finished", "mark turn-2 new entry-gone", "nothing"},
+		}},
+		{"in_flight and a wake owed", func() UnstickState { return UnstickState{InFlight: began, PendingWake: owed()} }, [4][5]string{
+			{"owed turn-1 old", "mark turn-1 old too-old", "mark turn-1 old finished", "mark turn-1 old entry-gone", "mark turn-1 old not-stopped"},
+			{"owed turn-1 old", "nothing", "let go", "let go", "nothing"},
+			{"owed turn-2 new", "mark turn-2 new too-old", "in_flight, owed turn-1 old", "mark turn-2 new entry-gone", "nothing"},
+			{"owed turn-1 old", "mark turn-1 old too-old", "mark turn-1 old finished", "mark turn-1 old entry-gone", "mark turn-1 old not-stopped"},
+		}},
+		{"in_flight and a mark", func() UnstickState { return UnstickState{InFlight: began, DroppedWake: mark()} }, [4][5]string{
+			{"owed turn-1 new", "mark turn-1 new too-old", "mark turn-1 new finished", "mark turn-1 new entry-gone", "mark turn-1 old too-old"},
+			{"nothing", "nothing", "let go", "let go", "nothing"},
+			{"owed turn-2 new", "mark turn-2 new too-old", "in_flight, mark turn-1 old too-old", "mark turn-2 new entry-gone", "nothing"},
+			{"owed turn-2 new", "mark turn-2 new too-old", "mark turn-2 new finished", "mark turn-2 new entry-gone", "mark turn-1 old too-old"},
+		}},
+		{"in_flight, a wake owed and a mark", func() UnstickState {
+			return UnstickState{InFlight: began, PendingWake: owed(), DroppedWake: mark()}
+		}, [4][5]string{
+			{"owed turn-1 old, mark turn-1 old too-old", "mark turn-1 old too-old", "mark turn-1 old finished", "mark turn-1 old entry-gone", "mark turn-1 old not-stopped"},
+			{"owed turn-1 old", "nothing", "let go", "let go", "nothing"},
+			{"owed turn-2 new", "mark turn-2 new too-old", "in_flight, owed turn-1 old, mark turn-1 old too-old", "mark turn-2 new entry-gone", "nothing"},
+			{"owed turn-1 old, mark turn-1 old too-old", "mark turn-1 old too-old", "mark turn-1 old finished", "mark turn-1 old entry-gone", "mark turn-1 old not-stopped"},
+		}},
+		{"a wake owed", func() UnstickState { return UnstickState{PendingWake: owed()} }, [4][5]string{
+			{"owed turn-1 old", "mark turn-1 old too-old", "mark turn-1 old finished", "mark turn-1 old entry-gone", "mark turn-1 old not-stopped"},
+			{"owed turn-1 old", "nothing", "let go", "let go", "nothing"},
+			{"owed turn-1 old", "nothing", "owed turn-1 old", "let go", "nothing"},
+			{"owed turn-1 old", "mark turn-1 old too-old", "mark turn-1 old finished", "mark turn-1 old entry-gone", "mark turn-1 old not-stopped"},
+		}},
+		{"a mark", func() UnstickState { return UnstickState{DroppedWake: mark()} }, [4][5]string{
+			{"mark turn-1 old too-old", "mark turn-1 old too-old", "mark turn-1 old too-old", "mark turn-1 old too-old", "mark turn-1 old too-old"},
+			{"nothing", "nothing", "let go", "let go", "nothing"},
+			{"nothing", "nothing", "mark turn-1 old too-old", "let go", "nothing"},
+			{"mark turn-1 old too-old", "mark turn-1 old too-old", "mark turn-1 old too-old", "mark turn-1 old too-old", "mark turn-1 old too-old"},
+		}},
+		{"a wake owed and a mark", func() UnstickState { return UnstickState{PendingWake: owed(), DroppedWake: mark()} }, [4][5]string{
+			{"owed turn-1 old, mark turn-1 old too-old", "mark turn-1 old too-old", "mark turn-1 old finished", "mark turn-1 old entry-gone", "mark turn-1 old not-stopped"},
+			{"owed turn-1 old", "nothing", "let go", "let go", "nothing"},
+			{"owed turn-1 old", "nothing", "owed turn-1 old, mark turn-1 old too-old", "let go", "nothing"},
+			{"owed turn-1 old, mark turn-1 old too-old", "mark turn-1 old too-old", "mark turn-1 old finished", "mark turn-1 old entry-gone", "mark turn-1 old not-stopped"},
+		}},
+		{"none of them", func() UnstickState { return UnstickState{Attempts: 1} }, [4][5]string{
+			{"nothing", "nothing", "let go", "let go", "nothing"},
+			{"nothing", "nothing", "let go", "let go", "nothing"},
+			{"nothing", "nothing", "nothing", "let go", "nothing"},
+			{"nothing", "nothing", "let go", "let go", "nothing"},
+		}},
+	} {
+		for i, s := range since {
+			for j, end := range []struct {
+				name string
+				set  func(*actHarness)
+			}{
+				{"stopped", (*actHarness).stop}, {"stopped, days later", (*actHarness).stop},
+				{"finished", (*actHarness).finish}, {"gone", (*actHarness).goAway}, {"running", (*actHarness).run},
+			} {
+				t.Run(c.name+"/"+s.name+"/"+end.name, func(t *testing.T) {
+					h, _ := newMarkHarness(t, delivered)
+					if err := Disarm(h.home); err != nil {
+						t.Fatal(err)
+					}
+					h.seed(t, c.state())
+					end.set(h)
+					if len(s.lines) > 0 {
+						h.add(t, s.lines...)
+					}
+					if j == 1 {
+						h.restart(delivered, armAt.Add(72*time.Hour))
+					}
+					for n := range 2 {
+						pass(t, h.w)
+						if got := say(t, h); got != c.want[i][j] {
+							t.Fatalf("after pass %d: %s; want %s", n+1, got, c.want[i][j])
+						}
+					}
+				})
+			}
+		}
+	}
+}
+
+// A lost act that was finishing an owed wake may have cut another turn, and a
+// transcript that can't be read doesn't rule that out. What is kept then
+// doesn't end on that turn once it can be read, only on one after it.
+func TestALostFinishingActWithNoTranscriptToRead(t *testing.T) {
+	seeded := func(t *testing.T) *actHarness {
+		h, _ := newMarkHarness(t, delivered)
+		h.seed(t, UnstickState{InFlight: armAt.Add(-time.Minute), PendingWake: owed()})
+		at := func(d time.Duration, line string) string {
+			for _, old := range []time.Duration{48 * time.Hour, 49 * time.Hour} {
+				line = strings.Replace(line, armAt.Add(old).Format(time.RFC3339Nano), armAt.Add(d).Format(time.RFC3339Nano), 1)
+			}
+			return line
+		}
+		h.add(t, at(-50*time.Second, laterTurn[0]), at(-40*time.Second, laterTurn[1]))
+		h.goAway()
+		return h
+	}
+	later := []string{laterTurn[0], strings.Replace(laterTurn[1], "turn-2", "turn-3", 1)}
+	stays := func(t *testing.T, h *actHarness, turn, why string) {
+		t.Helper()
+		for range 2 {
+			pass(t, h.w)
+			if d := h.state(t).DroppedWake; d == nil || d.TurnID != turn || d.Why != why || len(watchedIDs(t, h.home)) != 1 {
+				t.Fatalf("mark = %+v, want %s on %q", d, why, turn)
+			}
+		}
+		h.add(t, later...)
+		pass(t, h.w)
+		if ids := watchedIDs(t, h.home); len(ids) != 0 {
+			t.Fatalf("still watching %v after a turn ran", ids)
+		}
+	}
+	t.Run("in the whole pass", func(t *testing.T) {
+		h := seeded(t)
+		path := h.transcript(sessA)
+		if err := os.Chmod(path, 0); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = os.Chmod(path, 0o600) })
+		if _, err := os.ReadFile(path); err == nil {
+			t.Skip("this user can read a file of mode 0")
+		}
+		pass(t, h.w)
+		if err := os.Chmod(path, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		stays(t, h, "", DropTurnUnknown)
+	})
+	t.Run("in the one look for a turn", func(t *testing.T) {
+		h := seeded(t)
+		keep := readTurnAfter
+		readTurnAfter = func(string, string, time.Time) (sources.TurnAfter, error) {
+			return sources.TurnAfterUnknown, os.ErrPermission
+		}
+		t.Cleanup(func() { readTurnAfter = keep })
+		pass(t, h.w)
+		readTurnAfter = keep
+		stays(t, h, "turn-2", DropEntryGone)
+	})
 }
 
 // What the watcher remembers of a look at the transcript is for that mark and

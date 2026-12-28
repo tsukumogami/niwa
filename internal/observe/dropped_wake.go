@@ -70,19 +70,19 @@ func (st *UnstickState) dropWake(stop DroppedWake, why string, now time.Time) {
 
 // turnSince reports whether m's transcript shows a turn since at, and whether it
 // then ends on one the model ended itself. One that didn't may have been cut by
-// a stop, the act's own or a second one after its wake. A transcript that can't
-// be read, or doesn't settle it, shows no turn.
-func (w *Watcher) turnSince(m Marker, at time.Time) (ran, ended bool) {
+// a stop, the act's own or a second one after its wake. A transcript that
+// doesn't settle it shows no turn; one that can't be read is an error.
+func (w *Watcher) turnSince(m Marker, at time.Time) (ran, ended bool, err error) {
 	path, err := w.transcriptPath(m)
 	if err != nil {
-		return false, false
+		return false, false, err
 	}
 	after, err := readTurnAfter(path, "", at)
 	if err != nil || after != sources.TurnRanAfter {
-		return false, false
+		return false, false, err
 	}
 	end, err := sources.ReadTurnEnd(path, m.Instance)
-	return true, err == nil && end == sources.TurnEndClean
+	return true, err == nil && end == sources.TurnEndClean, nil
 }
 
 // lookAtMark clears st's mark once the transcript shows a turn after the stop

@@ -365,8 +365,10 @@ func (w *Watcher) startAct(m Marker, req UnstickRequest, st *UnstickState, host 
 // classes as stopped is owed a wake, built from in_flight's time and the
 // transcript's last turn id; when that id can't be read, the wake carries this
 // pass's time instead. One already owed stays as it is, unless a turn since the
-// act began didn't end by itself: the act then delivered it, and it is the new
-// turn that was cut off. One whose turn since the act began has ended by itself
+// act began didn't end by itself: the act most likely delivered it, and it is
+// the new turn that was cut off. A transcript that can't be read doesn't rule
+// that out, and the old wake's mark would go on that very turn, so a new one is
+// owed then too. A session whose turn since the act began has ended by itself
 // wasn't left cut off, and one that is running went on without a wake. Nothing
 // is owed then, and the act's outcome is lost: a cant-tell line, outcome-lost,
 // and no attempt counted.
@@ -374,8 +376,8 @@ func (w *Watcher) recoverLostAct(m Marker, class Class, st *UnstickState, now ti
 	started := st.InFlight
 	st.InFlight = time.Time{}
 	if class.State() == StateStopped {
-		ran, ended := w.turnSince(m, started)
-		if st.PendingWake != nil && (!ran || ended) {
+		ran, ended, err := w.turnSince(m, started)
+		if st.PendingWake != nil && err == nil && (!ran || ended) {
 			return nil
 		}
 		// A turn the lost wake started is the last one by now, and a mark
