@@ -227,22 +227,30 @@ func (r wakeReading) standing(st observe.UnstickState, m observe.Marker) removal
 	return wake
 }
 
-// byTime is st with its wakes known by the time of their stop alone. A session
-// that went on in another folder may have a transcript there that begins after
-// the stop, without the stopped turn's line. It has the session's own id, so a
-// whole turn after that time is the session's.
+// byTime is st judged by the time of its stops alone. A session that went on in
+// another folder may have a transcript there that begins after the stop, without
+// the stopped turn's line. The recorded time can lie before the turn that was
+// stopped, so this asks what an act with no outcome asks: a turn after that time
+// that ended by itself.
 func byTime(st observe.UnstickState) observe.UnstickState {
-	if st.PendingWake != nil {
-		p := *st.PendingWake
-		p.TurnID = ""
-		st.PendingWake = &p
+	at := st.InFlight
+	if p := st.PendingWake; p != nil {
+		if p.StoppedAt.IsZero() {
+			return st
+		}
+		if p.StoppedAt.After(at) {
+			at = p.StoppedAt
+		}
 	}
-	if st.DroppedWake != nil {
-		d := *st.DroppedWake
-		d.TurnID = ""
-		st.DroppedWake = &d
+	if d := st.DroppedWake; d != nil {
+		if d.StoppedAt.IsZero() {
+			return st
+		}
+		if d.StoppedAt.After(at) {
+			at = d.StoppedAt
+		}
 	}
-	return st
+	return observe.UnstickState{InFlight: at}
 }
 
 // standingBy is the wake st holds, by the transcript at path of a session of the
