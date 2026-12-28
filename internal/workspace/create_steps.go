@@ -43,7 +43,7 @@ type createFolder struct {
 	// setup says whether a setup script may have run in an owned folder.
 	setup *setupRecord
 	// keepOnFailure and removeOnFailure are the CreateOptions fields.
-	keepOnFailure   func(instanceRoot string) string
+	keepOnFailure   func(instanceRoot string, stays bool) string
 	removeOnFailure bool
 }
 
@@ -173,8 +173,8 @@ func (f createFolder) keepWork(err error) error {
 //
 // Until a setup script may have run, only niwa has written there. From then
 // on the caller's KeepOnFailure decides, and anything that leaves the question
-// open keeps: no KeepOnFailure, niwa's own files not recorded, a marker that
-// can't be read. RemoveOnFailure without a KeepOnFailure removes regardless.
+// open keeps: a marker that can't be read, niwa's own files not recorded, no
+// KeepOnFailure. RemoveOnFailure without a KeepOnFailure removes regardless.
 func (f createFolder) whyKept() (reason string, byHand bool) {
 	if f.setup == nil || !f.setup.ran {
 		return "", false
@@ -183,16 +183,20 @@ func (f createFolder) whyKept() (reason string, byHand bool) {
 		return "", false
 	}
 	_, stateErr := LoadState(f.path)
-	if f.keepOnFailure == nil {
-		reason = "niwa can't tell whether it did"
-	} else {
-		reason = f.keepOnFailure(f.path)
+	open := ""
+	switch {
+	case stateErr != nil:
+		open = fmt.Sprintf("niwa can't read its own records there: %v", stateErr)
+	case f.setup.err != nil:
+		open = fmt.Sprintf("niwa couldn't record which files there are its own: %v", f.setup.err)
+	case f.keepOnFailure == nil:
+		open = "niwa can't tell whether it did"
 	}
-	if reason == "" && f.setup.err != nil {
-		reason = fmt.Sprintf("niwa couldn't record which files there are its own: %v", f.setup.err)
+	if f.keepOnFailure != nil {
+		reason = f.keepOnFailure(f.path, open != "")
 	}
-	if reason == "" && stateErr != nil {
-		reason = fmt.Sprintf("niwa can't read its own records there: %v", stateErr)
+	if reason == "" {
+		reason = open
 	}
 	return reason, stateErr != nil
 }

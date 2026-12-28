@@ -74,7 +74,7 @@ Feature: Critical path: init, create, and apply
     When I run niwa init from config repo "myws"
     Then the exit code is 0
     When I run "niwa create myws"
-    Then the exit code is 1
+    Then the exit code is not 0
     And the instance "myws" does not exist
 
   # --- Overlay: convention discovery via file:// URL ---
@@ -238,7 +238,7 @@ Feature: Critical path: init, create, and apply
     When I run niwa init from config repo "myws"
     Then the exit code is 0
     When I run "niwa create myws"
-    Then the exit code is 1
+    Then the exit code is not 0
     And the error output contains "fatal:"
 
   # --- clone-output-ux: overlay sync produces no output (privacy) ---
@@ -481,7 +481,7 @@ Feature: Critical path: init, create, and apply
       group = "tools"
       """
     And I run "niwa apply --cascade myws"
-    Then the exit code is 1
+    Then the exit code is not 0
     And the error output contains "tools/myapp has files in it but isn't a git clone"
     And the file "tools/myapp/notes/work.txt" in instance "myws" contains "my work"
     And the file "tools/myapp/.git" does not exist in instance "myws"

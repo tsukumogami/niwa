@@ -90,14 +90,27 @@ func keptWhys(kept []removalpass.KeptUnit) string {
 
 // keepFailedCreate is the CreateOptions.KeepOnFailure of the workspace at
 // workspaceRoot: it asks the removal rule about the folder of a create that
-// failed, which no session was ever given.
-func keepFailedCreate(workspaceRoot string) func(instanceRoot string) string {
-	return func(instanceRoot string) string {
-		return keptWhys(keptUnitsByRule(workspaceRoot, rollbackUnit{
+// failed, which no session was ever given. When the folder goes, the leftover
+// commits the rule lets go are recorded first (keptUnitsByRule); for one that
+// stays whatever the rule says, nothing is recorded.
+func keepFailedCreate(workspaceRoot string) func(instanceRoot string, stays bool) string {
+	return func(instanceRoot string, stays bool) string {
+		u := rollbackUnit{
 			InstancePath: instanceRoot,
 			Liveness:     removal.LivenessGone,
 			NoSession:    true,
-		}))
+		}
+		if !stays {
+			return keptWhys(keptUnitsByRule(workspaceRoot, u))
+		}
+		verdict, unasked := judgeByRule(workspaceRoot, u)
+		if unasked != "" {
+			return keptWhys([]removalpass.KeptUnit{{Reason: unasked}})
+		}
+		if verdict.Kind == removal.Reap {
+			return ""
+		}
+		return keptWhys(removalpass.KeptUnitLines(u.Label(), verdict))
 	}
 }
 

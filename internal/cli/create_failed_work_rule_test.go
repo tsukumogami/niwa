@@ -65,6 +65,32 @@ func TestRunCreate_FailureKeepsOnlyWork(t *testing.T) {
 	}
 }
 
+// A commit the rule lets go is recorded when the folder goes with it, and not
+// when the folder stays for another reason.
+func TestKeepFailedCreate_RecordsWhatGoesOnlyWhenTheFolderGoes(t *testing.T) {
+	root := setupScriptWorkspace(t, commitWork+`git -c user.name=t -c user.email=t@example.com commit -q --amend -m "amended"
+git push -q --receive-pack="git -c receive.denyCurrentBranch=ignore receive-pack" origin HEAD:refs/heads/main
+`)
+	stubProcessListing(t)
+	folder := filepath.Join(root, "scratch")
+	if stderr, err := createInRoot(t); err != nil {
+		t.Fatalf("create: %v\n%s", err, stderr)
+	}
+	replaced := strings.TrimSpace(passGitOut(t, filepath.Join(folder, "tools", "myapp"), "rev-parse", "HEAD@{1}"))
+	ask := keepFailedCreate(root)
+
+	if why := ask(folder, true); why != "" {
+		t.Fatalf("the rule keeps the folder: %s", why)
+	}
+	if recs := leftoverRecords(t, root); len(recs) != 0 {
+		t.Errorf("a folder that stays has the removal records %+v", recs)
+	}
+	if why := ask(folder, false); why != "" {
+		t.Fatalf("the rule keeps the folder: %s", why)
+	}
+	assertRecorded(t, root, "scratch", "tools/myapp", replaced)
+}
+
 // The command the error prints works as it stands: it needs no session, says
 // what is still in the folder, and removes the folder once that is pushed.
 // Until then niwa list shows a half-made instance, and the next create makes

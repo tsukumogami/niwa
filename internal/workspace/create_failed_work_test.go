@@ -34,7 +34,9 @@ func (h *setupVerdictHarness) createWith(opts CreateOptions) error {
 	return err
 }
 
-func answer(reason string) func(string) string { return func(string) string { return reason } }
+func answer(reason string) func(string, bool) string {
+	return func(string, bool) string { return reason }
+}
 
 // After a setup script has run, the caller's KeepOnFailure decides whether a
 // failed create's folder goes. Without a script nobody is asked and it goes.
@@ -90,7 +92,7 @@ func TestCreateWith_FailureAfterASetupScript(t *testing.T) {
 func TestCreateWith_FailureBeforeTheSetupScripts(t *testing.T) {
 	h, dir := newScriptedCreate(t, leaveNote)
 	failAtStep(t, createStepClone)
-	err := h.createWith(CreateOptions{KeepOnFailure: func(string) string {
+	err := h.createWith(CreateOptions{KeepOnFailure: func(string, bool) string {
 		t.Error("it was asked about a folder no script ran in")
 		return "work"
 	}})
@@ -132,8 +134,15 @@ func TestCreateWith_FailedDeliveryAfterASetupScript(t *testing.T) {
 }
 
 // Whatever leaves open what in the folder is niwa's own keeps it, even when
-// the caller saw no work there.
+// the caller saw no work there. The caller is told that the folder stays, so
+// that it records nothing as gone.
 func TestCreateWith_FailureWithNoRecordOfNiwasFiles(t *testing.T) {
+	noWork := CreateOptions{KeepOnFailure: func(_ string, stays bool) string {
+		if !stays {
+			t.Error("it was asked as if the folder could go")
+		}
+		return ""
+	}}
 	t.Run("the record can't be made", func(t *testing.T) {
 		h, dir := newScriptedCreate(t, leaveNote)
 		orig := saveStateBeforeRename
@@ -145,7 +154,7 @@ func TestCreateWith_FailureWithNoRecordOfNiwasFiles(t *testing.T) {
 			return nil
 		}
 		failAtStep(t, createStepBeforeReady)
-		err := h.createWith(CreateOptions{KeepOnFailure: answer("")})
+		err := h.createWith(noWork)
 		var kept *KeptInstanceError
 		if !errors.As(err, &kept) || !strings.Contains(kept.Reason, "couldn't record") || kept.ByHand {
 			t.Fatalf("the create gave %v", err)
@@ -154,7 +163,7 @@ func TestCreateWith_FailureWithNoRecordOfNiwasFiles(t *testing.T) {
 	})
 	t.Run("the marker can't be read", func(t *testing.T) {
 		h, dir := newScriptedCreate(t, "#!/bin/sh\ncd \"$NIWA_INSTANCE_ROOT/.niwa\" && rm instance.json && mkdir instance.json && echo x > instance.json/held\n")
-		err := h.createWith(CreateOptions{KeepOnFailure: answer("")})
+		err := h.createWith(noWork)
 		var kept *KeptInstanceError
 		if !errors.As(err, &kept) || !strings.Contains(kept.Reason, "can't read") || !kept.ByHand {
 			t.Fatalf("the create gave %v", err)
@@ -218,7 +227,7 @@ func TestCreateWith_FailureInAFoundFolderAsksNobody(t *testing.T) {
 		t.Fatal(err)
 	}
 	failAtStep(t, createStepBeforeReady)
-	err := h.createWith(CreateOptions{KeepOnFailure: func(string) string {
+	err := h.createWith(CreateOptions{KeepOnFailure: func(string, bool) string {
 		t.Error("it was asked about a folder the create found")
 		return ""
 	}})

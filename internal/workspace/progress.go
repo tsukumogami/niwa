@@ -75,9 +75,12 @@ type CreateOptions struct {
 	// made it fails once a repository's setup script may have run there. "" lets
 	// the directory go; anything else is why it stays, as display text for the
 	// KeptInstanceError. It is asked while the caller still holds the
-	// instance's lock, and only reads. A create that has to ask and has no
-	// function keeps the directory, unless RemoveOnFailure is set.
-	KeepOnFailure func(instanceRoot string) string
+	// instance's lock, and changes nothing in the directory. Before a "" it may
+	// record elsewhere what goes with the directory, but not when stays is
+	// true: the directory then stays whatever the answer, which only says more
+	// about why. A create that has to ask and has no function keeps the
+	// directory, unless RemoveOnFailure is set.
+	KeepOnFailure func(instanceRoot string, stays bool) string
 	// RecordAsWritten makes the create put the files it writes, with their
 	// hashes, into the instance's state several times on the way instead of
 	// once at its end. A create that's killed then leaves a record of what is
