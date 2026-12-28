@@ -1389,13 +1389,13 @@ anything is removed. Where the repair can't be done, `niwa destroy` inside the f
 of one of the instances it names says what else there is to do. For an instance whose
 own state can't be read, and for a directory niwa doesn't list, it says to move the
 folder out of the workspace root and run the command again. With an instance moved or
-destroyed, a directory niwa doesn't list may be the one the session worked in, as far
-as niwa can tell, so the refusal names those directories as well: to move too, or as
-what the next run can ask for. Moving deletes nothing in the folder: unpushed commits
-and uncommitted files go with it. It does give up the wake. The destroy that follows
-removes the session's record with the root, and while the workspace stands,
-`niwa reap`, or another command that reaps, can drop the record of a session Claude
-Code no longer lists. Until one of them has run, moving the folder
+destroyed, a directory niwa doesn't list, or another instance whose own state can't be
+read, may be the one the session worked in, as far as niwa can tell. So the refusal
+names those as well: to move too, or as what the next run can ask about. Moving deletes
+nothing in the folder: unpushed commits and uncommitted files go with it. It does give
+up the wake. The destroy that follows removes the session's record with the root, and
+while the workspace stands, `niwa reap`, or another command that reaps, can drop the
+record of a session Claude Code no longer lists. Until one of them has run, moving the folder
 back to where it was undoes the move. Before you move it, make its clones independent
 as above, because they can't read their history once the mirrors are gone. A linked
 git worktree in the folder needs `git worktree repair` with its new path, run in the

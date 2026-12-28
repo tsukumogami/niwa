@@ -62,22 +62,23 @@ func repairWholeFirst(workspaceRoot string, owing, loose []string) string {
 			inside = append(inside, name)
 		}
 	}
-	why, way := "", "before anything is removed, "+repairWith(unread)
+	// With one of them gone, the next run would ask for these.
+	stateless, unlisted := mayBeNext(workspaceRoot, owing, loose)
+	next := append(slices.Clone(unlisted), stateless...)
+	away := append(slices.Clone(unread), loose...)
+	var way string
+	if len(away) == 0 {
+		way = "before anything is removed, " + repairWith(nil)
+	} else {
+		way = "before anything is removed, " + repairWith(append(unread, stateless...))
+	}
 	if len(inside) > 0 {
 		way += "; where that can't be done, niwa destroy inside the folder " + strings.Join(inside, " or ") + " says what else there is to do"
 	}
-	if len(loose) == 0 {
-		if len(unread) > 0 {
-			loose = unlistedNames(workspaceRoot)
-			why = unlistedOnce(unread, loose)
-		} else {
-			way += unlistedNext(workspaceRoot, inside)
-		}
+	if len(away) == 0 {
+		return way + askedNext(inside, next)
 	}
-	if away := append(unread, loose...); len(away) > 0 {
-		way += "; where that can't be done, " + moveOut(away) + "; and then run the same command again" + why
-	}
-	return way
+	return way + "; where that can't be done, " + moveOut(append(slices.Clone(away), next...)) + "; and then run the same command again" + mayHaveWorkedIn(away, next)
 }
 
 // repairWith is repairFirst that also asks for the instance state of names, which
@@ -98,37 +99,48 @@ func moveOut(names []string) string {
 	return "a person can move " + strings.Join(names, " and ") + " out of the workspace root, which deletes nothing but gives up waking or resuming a session there" + cloneAdvice
 }
 
-// unlistedNames are the directories under the root that niwa doesn't list as
-// instances, as onDisk names them, without the half-removed ones. It is empty when
-// they can't be listed, which destroy --workspace refuses for by itself.
-func unlistedNames(workspaceRoot string) []string {
-	unlisted, _ := workspace.UnlistedDirs(workspaceRoot)
-	var names []string
-	for _, at := range unlisted {
-		if !workspace.IsLeftoverShape(at) {
-			names = append(names, onDisk(at))
+// mayBeNext are the folders under the root that may be the one a session worked in as
+// far as niwa can tell, once that one is gone: stateless are the instances whose own
+// state doesn't say where they were made, and unlisted the directories niwa doesn't
+// list, by the names onDisk gives them. Half-removed ones are left out, and so are
+// the instances owing and the names told, which the refusal has already. Both are
+// empty when they can't be listed, which destroy --workspace refuses for by itself.
+func mayBeNext(workspaceRoot string, owing, told []string) (stateless, unlisted []string) {
+	add := func(names []string, dir string) []string {
+		if name := onDisk(dir); !workspace.IsLeftoverShape(dir) && !slices.Contains(told, name) {
+			names = append(names, name)
+		}
+		return names
+	}
+	instances, _ := workspace.EnumerateInstances(workspaceRoot)
+	for _, dir := range instances {
+		if st, err := workspace.LoadState(dir); (err != nil || st.Root == "") && !slices.Contains(owing, dir) {
+			stateless = add(stateless, dir)
 		}
 	}
-	return names
+	dirs, _ := workspace.UnlistedDirs(workspaceRoot)
+	for _, dir := range dirs {
+		unlisted = add(unlisted, dir)
+	}
+	return stateless, unlisted
 }
 
-// unlistedOnce says why the directories loose, which niwa doesn't list, matter once
-// the instances names are gone: any of them may then be the one the session worked in.
-func unlistedOnce(names, loose []string) string {
-	if len(names) == 0 || len(loose) == 0 {
+// mayHaveWorkedIn says why the folders next matter once those named gone are away.
+func mayHaveWorkedIn(gone, next []string) string {
+	if len(gone) == 0 || len(next) == 0 {
 		return ""
 	}
-	return "; niwa doesn't list " + strings.Join(loose, " and ") + ", and with " + strings.Join(names, " or ") + " gone it can't tell whether the session worked there"
+	return "; with " + strings.Join(gone, " or ") + " gone, niwa can't tell whether the session worked in " + strings.Join(next, " or ")
 }
 
-// unlistedNext is unlistedOnce for a way on that removes the instances names and
-// leaves those directories to the run after it.
-func unlistedNext(workspaceRoot string, names []string) string {
-	once := unlistedOnce(names, unlistedNames(workspaceRoot))
-	if once == "" {
+// askedNext is mayHaveWorkedIn for a way on that removes the instances named gone and
+// leaves the folders next to the run after it.
+func askedNext(gone, next []string) string {
+	why := mayHaveWorkedIn(gone, next)
+	if why == "" {
 		return ""
 	}
-	return once + ", so the next run can ask to have that out of the way too"
+	return why + ", so the next run can ask about that too"
 }
 
 // folderNames are the names of the instances dirs, for a message.
@@ -269,8 +281,10 @@ func owedWakesInWorkspace(workspaceRoot string, instances []string) error {
 	}
 	if inUnlisted {
 		ways = append(ways, unlistedWakeWay(loose))
-	} else if len(owing) > 0 {
-		ways[0] += unlistedNext(workspaceRoot, folderNames(owing))
+	}
+	if len(owing) > 0 {
+		stateless, others := mayBeNext(workspaceRoot, owing, looseAt)
+		ways[0] += askedNext(folderNames(owing), append(others, stateless...))
 	}
 	if len(items) == 0 {
 		return nil
@@ -314,7 +328,8 @@ func owedWakeWayUnheld(workspaceRoot string, owing []removalpass.DestroyKept) st
 	if repairable(items) {
 		ways = append(ways, repairWholeFirst(workspaceRoot, free, nil))
 	} else if len(free) > 0 {
-		ways = append(ways, "for a session niwa owes a wake, one by one, before --workspace: "+owedWakeWay(workspaceRoot, free, items)+unlistedNext(workspaceRoot, folderNames(free)))
+		stateless, others := mayBeNext(workspaceRoot, free, nil)
+		ways = append(ways, "for a session niwa owes a wake, one by one, before --workspace: "+owedWakeWay(workspaceRoot, free, items)+askedNext(folderNames(free), append(others, stateless...)))
 	}
 	return strings.Join(ways, "; ")
 }

@@ -413,7 +413,7 @@ func TestDestroyWorkspace_MovingAnInstanceOutTakesOneRefusal(t *testing.T) {
 
 	err, stderr := destroyWhole(t, root, false)
 	assertWakeKept(t, err, stderr, "a person can move held and notes"+movedOut,
-		"niwa doesn't list notes, and with held gone it can't tell whether the session worked there")
+		"; with held gone, niwa can't tell whether the session worked in notes")
 	moveAway(t, held)
 	moveAway(t, notes)
 	if err, stderr = destroyWhole(t, root, false); err != nil {
@@ -438,7 +438,7 @@ func TestDestroyWorkspace_ForcingAnInstanceAwayAnnouncesTheUnlistedFolder(t *tes
 				t.Fatal(err)
 			}
 			err, stderr := destroyWhole(t, root, false)
-			assertWakeKept(t, err, stderr, "niwa doesn't list notes, and with held gone it can't tell whether the session worked there, so the next run can ask to have that out of the way too")
+			assertWakeKept(t, err, stderr, "; with held gone, niwa can't tell whether the session worked in notes, so the next run can ask about that too")
 
 			if err, stderr = destroyInside(t, held, true); err != nil {
 				t.Fatalf("destroy --force: %v\n%s", err, stderr)
@@ -448,6 +448,59 @@ func TestDestroyWorkspace_ForcingAnInstanceAwayAnnouncesTheUnlistedFolder(t *tes
 			moveAway(t, filepath.Join(root, "notes"))
 			if err, stderr = destroyWhole(t, root, false); err != nil {
 				t.Fatalf("destroy --workspace once the folder was moved out: %v\n%s", err, stderr)
+			}
+			assertDirGone(t, root)
+		})
+	}
+}
+
+// A listed instance whose own state can't be read may be the missing one as well, so
+// the first refusal names it beside the folder niwa doesn't list.
+func TestDestroyWorkspace_AnnouncesAnInstanceWithoutAReadableState(t *testing.T) {
+	for name, tc := range map[string]struct {
+		breaks []string
+		want   []string
+		away   []string
+	}{
+		"nothing else unreadable": {
+			want: []string{"; with held gone, niwa can't tell whether the session worked in notes or free, so the next run can ask about that too"}},
+		"unreadable state file": {breaks: []string{"file"},
+			want: []string{"; with held gone, niwa can't tell whether the session worked in notes or free, so the next run can ask about that too"}},
+		"unreadable instance state": {breaks: []string{"held"}, away: []string{"held", "notes", "free"},
+			want: []string{"with held gone, niwa can't tell whether the session worked in notes or free"}},
+		"both unreadable": {breaks: []string{"file", "held"}, away: []string{"held", "notes", "free"},
+			want: []string{"and the instance state of held and free, which niwa can't read", "a person can move held and notes and free" + movedOut, "; with held gone, niwa can't tell whether the session worked in notes or free"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			root, held := owedPair(t)
+			oweWake(t, held, ownerSID)
+			writeTestFile(t, claudeconfig.TranscriptPath(claudeconfig.Dir(enginebase.HomeDir(), os.Getenv), held, ownerSID),
+				`{"type":"assistant","uuid":"call-1","cwd":"`+held+`"}`+"\n")
+			writeTestFile(t, filepath.Join(root, "free", workspace.StateDir, workspace.StateFile), "{")
+			for _, what := range tc.breaks {
+				path := filepath.Join(observe.UnstickDir(enginebase.HomeDir()), ownerSID+".json")
+				if what == "held" {
+					path = filepath.Join(held, workspace.StateDir, workspace.StateFile)
+				}
+				writeTestFile(t, path, "{")
+			}
+			if err := os.MkdirAll(filepath.Join(root, "notes", "todo"), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			err, stderr := destroyWhole(t, root, false)
+			assertWakeKept(t, err, stderr, tc.want...)
+			if tc.away == nil {
+				if err, stderr = destroyInside(t, held, true); err != nil {
+					t.Fatalf("destroy --force: %v\n%s", err, stderr)
+				}
+				tc.away = []string{"notes", "free"}
+			}
+			chdirTo(t, root)
+			for _, dir := range tc.away {
+				moveAway(t, filepath.Join(root, dir))
+			}
+			if err, stderr = destroyWhole(t, root, false); err != nil {
+				t.Fatalf("destroy --workspace once the folders were moved out: %v\n%s", err, stderr)
 			}
 			assertDirGone(t, root)
 		})
