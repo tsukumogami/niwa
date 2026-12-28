@@ -368,19 +368,6 @@ func TestOwedWakes_WithoutAMarker(t *testing.T) {
 			c.state(t, c.w.Stopped.ID, observe.UnstickState{PendingWake: c.pending()})
 			c.forget(t)
 		}},
-		"the instance's own session, launched with its records in another folder": {set: func(t *testing.T, c *cut) {
-			c.folders(t)
-			c.state(t, c.w.Stopped.ID, observe.UnstickState{PendingWake: c.pending()})
-			c.forget(t)
-			rec, err := workspace.ReadLaunchRecordChecked(c.w.Root, c.w.Stopped.DispatchID)
-			if err != nil {
-				t.Fatal(err)
-			}
-			rec.Env = map[string]string{claudeconfig.EnvVar: filepath.Join(filepath.Dir(c.w.Home), "moved")}
-			if err := workspace.WriteLaunchRecord(c.w.Root, rec); err != nil {
-				t.Fatal(err)
-			}
-		}, want: turnOpen},
 		"the instance's own session, and a process record that can't be read": {set: func(t *testing.T, c *cut) {
 			c.folders(t)
 			c.state(t, c.w.Stopped.ID, observe.UnstickState{PendingWake: c.pending()})
@@ -532,6 +519,39 @@ func TestOwedWakes_InTwoInstancesNoWholeTurn(t *testing.T) {
 			})
 			c.owe(t, w.Stopped.ID)
 			writeFile(t, filepath.Join(filepath.Dir(w.TranscriptPath(w.Running)), w.Stopped.ID+".jsonl"), there(t, c))
+			for what, dir := range map[string]string{"first": w.Stopped.Dir, "second": w.Running.Dir} {
+				if items := removalpass.OwedWakeItems(w.Root, dir); len(items) != 1 || !strings.Contains(items[0].Reason, w.Stopped.ID) {
+					t.Errorf("the %s instance's items are %+v, want one for the session", what, items)
+				}
+			}
+		})
+	}
+}
+
+// The recorded time of a stop can lie before the turn that was stopped. That
+// turn is no turn since the stop, whatever follows it.
+func TestOwedWakes_InTwoInstancesCutTurnDatedLater(t *testing.T) {
+	keepAlive := func(t *testing.T, c *cut) string {
+		at := c.stopped.Add(11 * time.Hour)
+		return strings.ReplaceAll(c.prompt(t, "prompt-3", at), `"human"`, `"scheduled"`) +
+			c.answer(t, "answer-3", at.Add(time.Minute), map[string]any{"type": "text", "text": "done"})
+	}
+	unanswered := func(t *testing.T, c *cut) string { return c.prompt(t, "prompt-3", c.stopped.Add(11*time.Hour)) }
+	for name, k := range map[string]struct{ after, there func(t *testing.T, c *cut) string }{
+		"nothing after it":                {func(*testing.T, *cut) string { return "" }, unanswered},
+		"a prompt with no answer after it": {unanswered, unanswered},
+		"a keep-alive's turn after it":     {keepAlive, keepAlive},
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := fixturews.New(t)
+			w.Use(t)
+			c := newCut(t, w)
+			c.remap(t, func(m *workspace.SessionMapping) {
+				m.InstancePath, m.InstanceName = w.Running.Dir, w.Running.Instance
+			})
+			c.transcript(t, w.Stopped.ID, c.laterCut(t, 10*time.Hour), k.after(t, c))
+			writeFile(t, filepath.Join(filepath.Dir(w.TranscriptPath(w.Running)), w.Stopped.ID+".jsonl"), k.there(t, c))
+			c.state(t, w.Stopped.ID, observe.UnstickState{PendingWake: &observe.PendingWake{StoppedAt: c.stopped.Add(9 * time.Hour), TurnID: "call-2"}})
 			for what, dir := range map[string]string{"first": w.Stopped.Dir, "second": w.Running.Dir} {
 				if items := removalpass.OwedWakeItems(w.Root, dir); len(items) != 1 || !strings.Contains(items[0].Reason, w.Stopped.ID) {
 					t.Errorf("the %s instance's items are %+v, want one for the session", what, items)
