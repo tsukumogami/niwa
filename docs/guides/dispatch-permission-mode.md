@@ -163,8 +163,8 @@ the worker as a launch in that mode does. With a machine setting of `default` or
 `--permission-mode default` is refused.
 
 When niwa can't tell which mode the session runs in now, it holds the worker to
-the modes it does know, the launch mode and any mode it saw earlier, and says
-so. A worker that isn't narrowed gets a line of its own:
+the modes it does know, the launch mode and the mode it last saw, if any, and
+says so. A worker that isn't narrowed gets a line of its own:
 
 ```
 niwa dispatch: niwa can't tell which permission mode dispatch 3c803591-4c01-486f-a927-f96ec399d6a7 runs in now (its gate hook has recorded none), so the worker's was compared with the one it was launched with, acceptEdits
@@ -259,6 +259,9 @@ any source niwa passes none. Two cases still have one:
     mode still counts, and dispatch can't tell that it may be old.
   - A subagent's or teammate's own mode. It can differ from the session's, so
     niwa doesn't count their calls.
+- **A session another program registered.** It has no launch record, so niwa
+  doesn't know its mode. A worker it dispatches is held to `default` at most,
+  even if the session itself runs in `plan`.
 - **`niwa resume`, `niwa retask` and `niwa watch`.** The limit is applied by
   `niwa dispatch` only. Whoever wakes a session, `niwa resume` relaunches it in
   its recorded mode, or in the one current settings give when that's stricter,

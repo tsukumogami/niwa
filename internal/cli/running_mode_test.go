@@ -10,8 +10,10 @@ import (
 
 	"github.com/tsukumogami/niwa/internal/agent"
 	"github.com/tsukumogami/niwa/internal/authcheck"
+	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/launchplan"
+	"github.com/tsukumogami/niwa/internal/launchreg"
 	"github.com/tsukumogami/niwa/internal/modecap"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
@@ -566,8 +568,8 @@ func TestRunningMode_IDUnknown(t *testing.T) {
 	}
 }
 
-// A word in the record that is no permission mode counts as default and never
-// reaches the worker.
+// A word in the record that is no permission mode is read as one niwa doesn't
+// know, and isn't passed on.
 func TestRunningMode_UnknownWordOnRecord(t *testing.T) {
 	root, _ := authorityWorkspace(t, r8aExample, "")
 	if err := workspace.RecordRunningMode(root, callerSessionID, "yolo", time.Now()); err != nil {
@@ -725,6 +727,50 @@ func TestRunningMode_CallerNotNamedStaysQuiet(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// A session another program registered has no launch record, and niwa doesn't
+// know its mode. Its worker is held to default, though the session runs in plan.
+func TestRunningMode_SessionAProgramRegistered(t *testing.T) {
+	for _, from := range []string{"its instance", "the workspace root"} {
+		run := func(flag string) modeDispatch {
+			root, f := authorityWorkspace(t, r8aExample, hostModeTOML("bypassPermissions"))
+			inst := installedInstance(t, root, "test-ws-parent", "")
+			key, err := launchreg.NewCallerKey()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := launchreg.Register(t.Context(), launchreg.Registering{
+				Root: root, Instance: inst, SessionID: callerSessionID, DispatchID: parentDispatchID,
+				CallerKey: key, Agent: string(agent.AgentClaude), Program: "a-program", CopyID: "copy-1",
+			}); err != nil {
+				t.Fatal(err)
+			}
+			plainTerminalEnv(t)
+			// Only a session niwa launches gets this one.
+			t.Setenv(config.DispatchModeEnv, "")
+			t.Setenv("CLAUDE_CODE_SESSION_ID", callerSessionID)
+			t.Setenv(config.CallerKeyEnv, key)
+			callerRecordDir(t, callerSessionID, inst)
+			hookSees(t, inst, "plan")
+			if from == "its instance" {
+				chdir(t, inst)
+			}
+			dispatchPermissionMode = flag
+			var pass []string
+			captureLaunchPassthrough(f, &pass)
+			_, stderr, err := runDispatchCmd(t, "do a thing")
+			return modeDispatch{mode: argvMode(t, pass), stderr: stderr, err: err, fakes: f, root: root}
+		}
+		t.Run("from "+from, func(t *testing.T) {
+			if d := run(""); d.err != nil || d.mode != "default" {
+				t.Errorf("the worker launches in %q, want default: %v\n%s", d.mode, d.err, d.stderr)
+			}
+			if d := run("acceptEdits"); d.err == nil || d.fakes.launchCalled != 0 {
+				t.Errorf("a mode wider than default isn't refused: launched %d, %v\n%s", d.fakes.launchCalled, d.err, d.stderr)
+			}
+		})
 	}
 }
 

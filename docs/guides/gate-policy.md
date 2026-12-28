@@ -2655,7 +2655,9 @@ It must be present, a string and not empty. The other key may appear only
 with the same value; present with a different one, or as anything but a
 string, it's a payload failure, so a decoy can't be checked in place of the
 path the tool writes. Other keys Claude Code adds (`transcript_path`,
-`hook_event_name` and the like) are ignored.
+`hook_event_name` and the like) are ignored, except that `agent_id` decides
+whether the call's permission mode is kept (below). It never changes the
+verdict.
 
 `-C` names a directory in the instance the hook is installed in. Pass the
 hook script's own directory: the instance comes from there, never from the

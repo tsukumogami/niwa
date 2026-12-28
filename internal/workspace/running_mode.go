@@ -93,7 +93,8 @@ func runningModeBase(root, sessionID string) (string, error) {
 // began at seenAt. A mode already on record is read and not written again,
 // unless the record is unsettled. A record written by a call that began later
 // is kept. One that only confirmed the mode on record left no time of its own,
-// so a slower, older call can still replace the mode until the next change.
+// so a slower, older call can still put its own mode back. The next call puts
+// that right.
 //
 // When the change can't be written, the mode on record stays. It reads as
 // unsettled when the failed write left its file, or when a call that didn't get

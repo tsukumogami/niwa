@@ -36,7 +36,7 @@ func wantMode(t *testing.T, root, mode string, unsettled bool) {
 	}
 }
 
-// block puts a directory with a file in it at one of the session's paths, so
+// block puts a directory that isn't empty at one of the session's paths, so
 // nothing can be renamed to it or removed from it.
 func block(t *testing.T, root, ext string) (unblock func()) {
 	t.Helper()

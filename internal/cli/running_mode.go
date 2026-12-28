@@ -23,10 +23,10 @@ import (
 // hook keeps the last one it saw (gate_running_mode.go). A worker is held
 // within that mode and the one its dispatcher was launched with, both, so a
 // wider running mode never lifts the limit the launch mode sets. After a launch
-// in bypassPermissions, a session last seen in auto or dontAsk starts its worker
-// in that mode, as a launch in it does, also where a setting names default or
-// acceptEdits. After a launch in one of those, or with no mode niwa knows, the
-// two count as default (rankSeen).
+// in bypassPermissions, a session last seen in auto or dontAsk holds its worker to
+// that mode, as a launch in it does: a setting of default or acceptEdits becomes
+// it, and only plan stays. After a launch in one of those two settings, or with no
+// mode niwa knows, auto and dontAsk count as default (rankSeen).
 
 // runningMode is what niwa knows of the mode a dispatcher's session is in now.
 // The zero value is a dispatcher it doesn't apply to: one niwa can't name, or
