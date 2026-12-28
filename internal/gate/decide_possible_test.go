@@ -23,8 +23,8 @@ func TestDecideGrantCoversPossibleMatch(t *testing.T) {
 	}
 	wantVerdict(t, "not held", decideCmd(rerun, p, other, "bypassPermissions"), VerdictDeny,
 		"unresolved (unlisted-workflow); could be release-workflow; name the workflow file, or the run or one --job by its id, and a literal --repo; give --job and --repo once, and only flags the command has")
-	wantVerdict(t, "a run-time method", decideCmd(`gh api -X "$M" repos/o/r`, p, other, "bypassPermissions"), VerdictDeny, "unresolved (gh-flags)", "write the subcommand first, each flag once as gh's manual names it, with a literal value, and one endpoint; write {branch} and the like out")
-	wantVerdict(t, "a flag before the group", decideCmd("gh --other pr view 1", p, other, "bypassPermissions"), VerdictDeny, "unresolved (gh-flags)", "write the subcommand first, each flag once as gh's manual names it, with a literal value, and one endpoint; write {branch} and the like out")
+	wantVerdict(t, "a run-time method", decideCmd(`gh api -X "$M" repos/o/r`, p, other, "bypassPermissions"), VerdictDeny, "unresolved (gh-flags)", "write the subcommand first, each flag once as gh's manual names it, its value literal; give one endpoint; write a repository or {branch} out")
+	wantVerdict(t, "a flag before the group", decideCmd("gh --other pr view 1", p, other, "bypassPermissions"), VerdictDeny, "unresolved (gh-flags)", "write the subcommand first, each flag once as gh's manual names it, its value literal; give one endpoint; write a repository or {branch} out")
 	wantVerdict(t, "record unusable", decideCmd(rerun, p, unusable(""), "bypassPermissions"), VerdictDeny, "unresolved (unlisted-workflow)")
 	wantVerdict(t, "marker, not dispatched", decideCmd(rerun, p, notDispatched(true), "bypassPermissions"), VerdictDeny, "unresolved (unlisted-workflow)")
 	wantVerdict(t, "not dispatched", decideCmd(rerun, p, notDispatched(false), "default"), VerdictAsk, "unresolved (unlisted-workflow)")
@@ -88,7 +88,7 @@ func TestDecideGrantCoversPossibleCommandRule(t *testing.T) {
 }
 
 // TestGhReasonsAreWhole: the reason of a gh command that could be any step gh
-// takes is under MaxReason with every hint, so none is cut.
+// takes is under MaxReason with each hint below, so none is cut.
 func TestGhReasonsAreWhole(t *testing.T) {
 	ops := classify(`gh api -X "$M" repos/o/r`, Floor()).Operations
 	if len(ops) != 1 || len(ops[0].CouldBe) < 2 {

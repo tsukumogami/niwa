@@ -209,7 +209,7 @@ var rewriteHints = map[string]string{
 	shellops.ReasonGhSubcommand:      "use a gh subcommand the gate knows",
 	shellops.ReasonGitSubcommand:     "use a built-in git command, not an alias",
 	shellops.ReasonUnlistedWorkflow:  "name the workflow file, or the run or one --job by its id, and a literal --repo; give --job and --repo once, and only flags the command has",
-	shellops.ReasonGhFlags:           "write the subcommand first, each flag once as gh's manual names it, with a literal value, and one endpoint; write {branch} and the like out",
+	shellops.ReasonGhFlags:           "write the subcommand first, each flag once as gh's manual names it, its value literal; give one endpoint; write a repository or {branch} out",
 	shellops.ReasonGhMethodHeader:    "give the method with -X, and write each header's name out",
 	shellops.ReasonGraphQLInput:      "put the query inline in -f query=, once",
 	shellops.ReasonAPIFields:         "pass gh api fields as literal values, each named once: text with -f, a true or false in full with -F",

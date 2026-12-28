@@ -262,6 +262,10 @@ func readGhFlags(words, args []arg, set ghFlagSet) ghReading {
 		for s := v[1:]; s != ""; {
 			letter, val := s[:1], s[1:]
 			d, ok := set["-"+letter]
+			if letter == "h" && d.value && val == "" && i+1 == len(args) {
+				// The last word gives no value, so gh stops here.
+				ok = false
+			}
 			if !ok && letter == "h" {
 				// The library's own help letter.
 				d, ok = set["--help"], true
@@ -867,14 +871,18 @@ type apiField struct {
 // the endpoint and in a typed field.
 var ghFilled = regexp.MustCompile(`:(owner|repo|branch)\b|\{(owner|repo|branch)\}`)
 
-// ghFillsPath reports an endpoint whose path gh fills in anywhere but in the
-// owner and the repository of repos/{owner}/{repo}, which are a segment each.
-func ghFillsPath(ep string) bool {
-	p, _, _ := strings.Cut(ep, "?")
-	segs := strings.Split(strings.TrimPrefix(p, "/"), "/")
+// ghFillsPath reports a path in which a name gh fills in may decide the step:
+// the first segment, one past repos/{owner}/{repo}, or the one after
+// orgs/{owner}. An owner or a repository is one segment; a branch may hold
+// several, so it counts before those too.
+func ghFillsPath(segs []string) bool {
 	for i, s := range segs {
-		m := ghFilled.FindString(s)
-		if m != "" && (segs[0] != "repos" || i > 2 || strings.Contains(s, "branch")) {
+		if !ghFilled.MatchString(s) {
+			continue
+		}
+		branch := strings.Contains(s, "branch")
+		switch {
+		case i == 0, segs[0] == "repos" && (i > 2 || branch), segs[0] == "orgs" && (i == 2 || i == 1 && branch):
 			return true
 		}
 	}
@@ -907,9 +915,14 @@ func (c *classifier) ghAPI(r ghReading, argvW []string, sc *scope, via string) {
 		return
 	}
 	ep := r.pos[1]
+	// Words after another program's name, or in a text that may not be what
+	// runs (noHelp), may be that program's own, so what only gh api's rules
+	// make doubtful says nothing there: a flag it lacks and the word after
+	// it, a second plain word, a header, or a name gh fills in.
+	own := c.noHelp
 	// gh api takes a method by name from -X only.
 	for _, h := range r.flagsNamed("--header") {
-		if ghMethodHeader(h.value) {
+		if !own && ghMethodHeader(h.value) {
 			unres(ReasonGhMethodHeader, ghKinds...)
 			break
 		}
@@ -933,7 +946,7 @@ func (c *classifier) ghAPI(r ghReading, argvW []string, sc *scope, via string) {
 		// A key ends at its first [, which gh reads as a nested one's start.
 		k, _, nested := strings.Cut(k, "[")
 		file := f.name == "--field" && strings.HasPrefix(v, "@")
-		filled := f.name == "--field" && !file && !nested && ghFilled.MatchString(v)
+		filled := !own && f.name == "--field" && !file && !nested && ghFilled.MatchString(v)
 		again := false
 		for i := range fields {
 			if strings.EqualFold(fields[i].key, k) {
@@ -961,17 +974,16 @@ func (c *classifier) ghAPI(r ghReading, argvW []string, sc *scope, via string) {
 	if body {
 		writes["POST"] = true
 	}
-	// Words after another program's name, or in a text that may not be what
-	// runs (noHelp), may be that program's own, so neither a flag gh api
-	// lacks nor a second plain word says anything there.
-	own := c.noHelp
-	unsure := r.hidden && !own || r.shifted
+	unsure := r.hidden || r.shifted
+	// runTime: a method only known once the line runs.
+	runTime := false
 	if ms := r.flagsNamed("--method"); len(ms) > 0 {
 		writes = map[string]bool{}
 		written := false
 		for _, f := range ms {
 			unsure = unsure || len(ms) > 1 || f.unsure && body
 			if !f.has || !f.value.literal {
+				runTime = true
 				continue
 			}
 			written = true
@@ -986,7 +998,7 @@ func (c *classifier) ghAPI(r ghReading, argvW []string, sc *scope, via string) {
 		}
 	}
 	read := len(writes) == 0
-	if len(r.pos) > 2 && !own {
+	if len(r.pos) > 2 {
 		// gh api takes one endpoint. Of two it isn't clear which is meant,
 		// which matters unless both are known and the call only reads.
 		for _, w := range r.pos[1:] {
@@ -994,7 +1006,7 @@ func (c *classifier) ghAPI(r ghReading, argvW []string, sc *scope, via string) {
 			unsure = unsure || !read || !w.literal || w.glob || len(segs) == 1 && segs[0] == "graphql"
 		}
 	}
-	if unsure || r.unknown && !read && !own {
+	if !own && (unsure || r.unknown && !read) || own && runTime {
 		unres(ReasonGhFlags, ghKinds...)
 	}
 	if !ep.literal || ep.glob {
@@ -1055,7 +1067,7 @@ func (c *classifier) ghAPI(r ghReading, argvW []string, sc *scope, via string) {
 		c.ghGraphQL(fields, fieldsKnown, argvW, sc, via)
 		return
 	}
-	if ghFillsPath(ep.val) && (!read || len(segs) == 1) {
+	if !own && ghFillsPath(segs) && (!read || len(segs) == 1) {
 		unres(ReasonGhFlags, ghKinds...)
 	}
 	if read {

@@ -9,9 +9,9 @@ import (
 
 // TestGhRunTimeWords: a line on which another command writes text naming
 // authority is decided by the bind-root rule when a command word, gh's group
-// or subcommand word or its endpoint is only known at run time. A flag's
-// value isn't such a word: the line stays unresolved. A substitution is read
-// by itself wherever it stands.
+// or subcommand word, or the endpoint of a gh api call that can write is only
+// known at run time. A flag's value isn't such a word: the line stays
+// unresolved. A substitution is read by itself wherever it stands.
 func TestGhRunTimeWords(t *testing.T) {
 	const writes = "echo authority > f; "
 	dispatched := bound(authority.Autonomous, "bypassPermissions")

@@ -63,6 +63,7 @@ func TestGhFlagRules(t *testing.T) {
 		{name: "a joined letter takes the next word", cmd: "gh pr merge 1 -sb --help", want: "pr-merge"},
 		{name: "a joined help letter", cmd: "gh pr merge 1 -sh", want: ""},
 		{name: "help beside a short flag", cmd: "gh pr merge 1 -s -h", want: ""},
+		{name: "the help letter of repo edit", cmd: "gh repo edit o/r -h", want: ""},
 		{name: "the homepage letter of repo edit", cmd: "gh repo edit o/r -h https://x --enable-wiki", want: "forge-settings"},
 		{name: "joined flags before the subcommand", cmd: "gh pr -db merge view 1", want: "pr-merge"},
 		{name: "a repository before the subcommand", cmd: "gh pr -R o/r merge 1", want: "pr-merge"},
@@ -90,6 +91,14 @@ func TestGhFlagRules(t *testing.T) {
 		{name: "a state gh fills in", cmd: "gh api -F state={branch} repos/o/r/issues/1", want: "?issue-close"},
 		{name: "a ref gh fills in", cmd: "gh api -F ref=refs/heads/:branch repos/o/r/git/refs", want: "?protected-push,tag-push"},
 		{name: "a branch gh fills in the path", cmd: "gh api -XPATCH repos/{owner}/{repo}/git/refs/heads/{branch}", want: ghAll},
+		{name: "a repository gh fills in outside repos", cmd: "gh api -XPUT user/starred/{owner}/{repo}", want: ""},
+		{name: "an owner gh fills in under orgs", cmd: "gh api orgs/{owner}/repos -f name=x", want: ""},
+		{name: "a package gh fills in under orgs", cmd: "gh api -XDELETE orgs/{owner}/packages/container/{repo}/versions/5", want: ""},
+		{name: "a segment gh fills in under orgs", cmd: "gh api -XPOST orgs/o/{repo}", want: ghAll},
+		{name: "a branch gh fills in as an org", cmd: "gh api -XPOST orgs/{branch}/x", want: ghAll},
+		{name: "a first segment gh fills in", cmd: "gh api -XPOST {branch}", want: ghAll},
+		{name: "a full address with a repository gh fills in", cmd: "gh api -XPOST https://api.github.com/repos/{owner}/{repo}/issues/1/labels", want: ""},
+		{name: "a full address with a branch gh fills in", cmd: "gh api -XPOST https://api.github.com/repos/{owner}/{repo}/{branch}", want: ghAll},
 		{name: "a repository gh fills in the path", cmd: "gh api -XPUT repos/{owner}/{repo}/pulls/1/merge", want: "pr-merge"},
 		{name: "draft as 0", cmd: "gh api -XPATCH -F draft=0 repos/o/r/releases/1", want: "?release-create"},
 		{name: "draft as True", cmd: "gh api -XPATCH -F draft=True repos/o/r/releases/1", want: ""},
@@ -108,6 +117,11 @@ func TestGhFlagRules(t *testing.T) {
 		{name: "a helper's own api word and its flags", cmd: "q api run -v -f conf.yml", want: ""},
 		{name: "a helper's own api word and a joined flag", cmd: "q api -Pversion=1 test", want: ""},
 		{name: "a helper's api word and a run-time method", cmd: `q api -X "$X" y`, want: ghAll},
+		{name: "a helper's api word and two methods, one run-time", cmd: `q api -X GET -X "$X" y`, want: ghAll},
+		{name: "a helper's own api word and three joined flags", cmd: "q api tests -x -q -v", want: ""},
+		{name: "a helper's own api word and a run-time host", cmd: `q api up -H "$X" -p 8080`, want: ""},
+		{name: "a helper's own api word, a switch and a method", cmd: "q api users --debug -X POST -f a=b", want: ""},
+		{name: "a helper's own api word and a filled-in branch", cmd: "q api -X DELETE projects/:id/repository/branches/:branch", want: ""},
 		{name: "a run-time word beside an alias", cmd: `gh alias set "$X" 'pr view' 'pr merge 1'`, want: ghAll},
 
 		{name: "an unknown flag of release edit", cmd: "gh release edit v1 --other", want: "?release-create"},
@@ -298,7 +312,7 @@ func TestGhAPIMethodFromXOnly(t *testing.T) {
 	runCases(t, cases)
 }
 
-// Each set has its flags under both spellings, and one that decides a step
+// Each flag of a set is there by its long name too, and one that decides a step
 // is in the set of the command it decides.
 func TestGhFlagSets(t *testing.T) {
 	for key, set := range ghFlags {
