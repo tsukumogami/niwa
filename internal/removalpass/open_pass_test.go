@@ -553,3 +553,46 @@ func TestOpenPass_ReadsOncePerPassAndRemoval(t *testing.T) {
 		t.Errorf("a pass that removed %d of %d read the records %d times, want %d\n%s", res.Reaped, units, *reads, units+1, out)
 	}
 }
+
+// An instance whose folder is gone leaves its session's record, which a pass
+// settles. The record stays while somebody has the session open, whether it was
+// open from the start or was opened after the first question, and goes once
+// nobody has. The first question takes the pass's one read.
+func TestOpenPass_KeepsTheRecordOfAMissingFolder(t *testing.T) {
+	for state, word := range openStates {
+		for _, late := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/late %v", state, late), func(t *testing.T) {
+				p := newOpenPair(t, state)
+				p.deleteJobs(t)
+				for _, instance := range []string{p.kept, p.free} {
+					must(t, os.RemoveAll(instance))
+				}
+				there := func(session string) bool {
+					_, err := os.Stat(p.mapping(session))
+					return err == nil
+				}
+				var reads *int
+				want := 2 // the pass's own, and one before the free record goes
+				if late {
+					reads, want = p.openAtSecondRead(t, state), 3
+				} else {
+					reads = countOpenReads(t)
+				}
+				_, out := p.pass(t, PassActAll, time.Now())
+				if !there(heldSession) || there(otherSession) {
+					t.Fatalf("the open session's record is there: %v, the free one's: %v\n%s", there(heldSession), there(otherSession), out)
+				}
+				if !strings.Contains(out, "niwa: kept the session record of "+filepath.Base(p.kept)+": ") || !strings.Contains(out, word+": ") {
+					t.Errorf("no line says why it was kept (%s):\n%s", word, out)
+				}
+				if *reads != want {
+					t.Errorf("the pass read the records %d times, want %d", *reads, want)
+				}
+				p.holder.End()
+				if _, out = p.pass(t, PassActAll, time.Now()); there(heldSession) {
+					t.Errorf("the record is still there with nobody in the session:\n%s", out)
+				}
+			})
+		}
+	}
+}

@@ -35,9 +35,10 @@ workspace's over command isn't asked about a held session either.
 A `niwa watch` pass still brings a live review or document up to date while
 somebody has it open, since it removes nothing of it. Only a registered hold
 changes that, as [the watch guide](watch-reviews.md#pruning-and-keeping-staged-reviews)
-says.
+says, or job entries that disagree about the session's id.
 
-A held session's record is kept when its folder is missing. A removal also asks
+A held session's record is kept when its folder is missing. It goes at a later
+pass, once nobody has the session open. A removal also asks
 whether a program holds the instance's session in another instance.
 
 A leftover folder that no record names a session for is asked about by its
@@ -131,11 +132,11 @@ run `niwa retire` again once the work in it is really over.
   does read the process records, for the sessions mapped to the instance, but only
   under the ids those mappings give. `niwa worktree destroy` asks about neither.
 - **`niwa watch discard`.** It asks about registered holds and reads Claude Code's
-  session listing, but not the process records.
+  session listing, but not the process records. When a review's folder is missing it
+  reads the job entries too, and refuses if they disagree about the session's id.
 - **Deciding and attaching.** `niwa watch decide`, and `niwa watch open` when it
-  attaches to a session that is still listed, don't ask. A watch pass that finishes
-  a decision asks only about registered holds while Claude Code still lists the
-  session. tsukumogami/niwa#1713 tracks these.
+  attaches to a session that is still listed, don't ask. tsukumogami/niwa#1713 tracks
+  these.
 - **A worktree an agent leaves.** The hooks that clean up an agent's own worktree
   when it leaves it don't ask.
 - **Waking and listing.** The wake pass, the session watcher, `niwa retask` and

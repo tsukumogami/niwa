@@ -679,7 +679,8 @@ func (d *discarder) discardWhy(row discardRow) removalpass.KeepWhy {
 	hold := programHoldFunc(d.root, rec.InstancePath, rec.SessionID)
 	if hold.Reason == "" && !present {
 		// A held session's record is kept when its folder is missing, and the
-		// hold may be registered under another session id of that instance.
+		// hold may be registered under another session id of that instance. The
+		// ids are read from its job entries, and two that disagree keep it too.
 		hold = removalpass.OpenHold(removalpass.OpenQuestion{
 			Root: d.root, Instance: rec.InstancePath, JobsDir: defaultJobsDir(), RegisteredOnly: true, Now: time.Now(),
 			Sessions: []removalpass.OpenSession{{ID: rec.SessionID, ShortID: rec.ShortID}},

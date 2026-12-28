@@ -315,7 +315,7 @@ func TestSettleStoredMapping_KeepsAHeldSessionsRecord(t *testing.T) {
 		m, err := workspace.ReadSessionMapping(f.root, heldSession)
 		must(t, err)
 		var out bytes.Buffer
-		must(t, SettleStoredMapping(f.root, filepath.Join(f.claude, "jobs"), m, NewOnReapStep(f.root, &out), &out, &sessionlist.GraceWarning{Out: &out}))
+		must(t, SettleStoredMapping(f.root, filepath.Join(f.claude, "jobs"), m, NewOnReapStep(f.root, &out), nil, &out, &sessionlist.GraceWarning{Out: &out}))
 		return out.String()
 	}
 	if out := settle(); !strings.HasPrefix(out, "niwa: kept the session record of ws+a-aaaaaaaa: ") || !strings.Contains(out, heldSession) {

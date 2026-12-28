@@ -749,12 +749,14 @@ Some of these need care.
   failed dispatch's folder.
 - **`niwa discard`** removes nothing itself. It writes a record that a later reap
   reads, and that reap asks.
+- **A record whose folder is already gone** is still asked about before a pass settles it:
+  its session can be open, and the folder may only be on a disk that isn't mounted. The
+  record goes once nobody has the session open.
 - **What doesn't ask, and why.** The cleanup of dispatch leftovers
   (`SelectBackstopTargets`) takes instances no session mapping names. When a staged record
   names one, or one that can't be used may, the pass's read decides as for any other.
   Otherwise there is no session to ask about, and it keeps its own checks. Destroying a workspace that has no
-  instance has no session either. Settling a mapping whose folder is already gone deletes
-  no folder. When `niwa resume` can't finish restoring a destroyed instance, it removes only
+  instance has no session either. When `niwa resume` can't finish restoring a destroyed instance, it removes only
   what it had just restored. `niwa worktree attach` would resume a conversation, but nothing in niwa
   records one for it, so it refuses before it starts.
 - **`niwa workspace retry` doesn't ask.** It clones one missing repository into a folder that

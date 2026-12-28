@@ -606,7 +606,7 @@ func runWatchPass(cmd *cobra.Command, cwd, root, token string) (watchPassResult,
 	// mapping, so a review staged before the mapping existed, or one whose
 	// session a SessionStart hook mapped, is found by its session id from
 	// this pass on, paused or not.
-	syncReviewMappings(out, root)
+	syncReviewMappings(out, root, defaultJobsDir())
 	paused, err := recordPausedPass(out, root, review, reviewErr == nil, docPlans, !docFailed)
 	if err != nil {
 		return res, fmt.Errorf("niwa watch: %w", err)
@@ -1584,7 +1584,9 @@ func pruneStagedDocument(ctx context.Context, out io.Writer, root, h string, rec
 		defer release()
 	}
 	live := stagedInstanceLiveFunc(jobsDir, rec.InstancePath)
-	if keptByProgram(out, root, h, rec, jobsDir, live) {
+	// A decided session's job can still be listed after its worker was stopped,
+	// and what follows removes, so a process that has it open counts there too.
+	if keptByProgram(out, root, h, rec, jobsDir, live && rec.Decided == nil) {
 		return
 	}
 	_, store, storeOK := documentStoreFor(root, h, rec)
@@ -1701,7 +1703,7 @@ func pruneDecidedDocument(out io.Writer, root, h string, rec watch.StagedRecord,
 // stagedOpenHold is why rec's session or instance is in use by a program niwa
 // didn't start, or an empty reason (removalpass.OpenHold), from a new read of
 // Claude Code's records beside jobsDir. registeredOnly asks for the holds a
-// program registered with niwa and reads no process.
+// program registered with niwa; no process counts then.
 func stagedOpenHold(root string, rec watch.StagedRecord, jobsDir string, registeredOnly bool) removalpass.KeepWhy {
 	q := removalpass.OpenQuestion{Root: root, Instance: rec.InstancePath, JobsDir: jobsDir, Now: time.Now(), RegisteredOnly: registeredOnly}
 	if workspace.ValidSessionID(rec.SessionID) {
@@ -1714,11 +1716,11 @@ func stagedOpenHold(root string, rec watch.StagedRecord, jobsDir string, registe
 // or that can't be told, after a line that says so (stagedOpenHold). The
 // background worker of a review itself doesn't count. The pass keeps such a
 // record and its instance, and writes at most a review's newest commit
-// (noteHeldHead). While the review's session is live the pass removes nothing,
-// so only a registered hold keeps it from bringing the record up to date. The
-// caller has the instance's lock.
-func keptByProgram(out io.Writer, root, h string, rec watch.StagedRecord, jobsDir string, live bool) bool {
-	why := stagedOpenHold(root, rec, jobsDir, live)
+// (noteHeldHead). registeredOnly is for a review whose session is live: the pass
+// removes nothing of it, so a process that has it open doesn't keep the record
+// from being brought up to date. The caller has the instance's lock.
+func keptByProgram(out io.Writer, root, h string, rec watch.StagedRecord, jobsDir string, registeredOnly bool) bool {
+	why := stagedOpenHold(root, rec, jobsDir, registeredOnly)
 	if why.Reason == "" {
 		return false
 	}
@@ -1729,7 +1731,8 @@ func keptByProgram(out io.Writer, root, h string, rec watch.StagedRecord, jobsDi
 // discardDecidedDraft tears down a draft its decider discarded: the
 // instance is destroyed and the record deleted. The workspace's pre-removal
 // command is asked first, as for every staged instance, and when it keeps
-// the instance nothing is torn down and the next pass asks again. The
+// the instance nothing is torn down and the next pass asks again. Who has the
+// session open is asked once more after it, right before the destroy. The
 // removal rule isn't asked. Its repository check keeps an instance holding
 // work no remote has, and the draft is exactly that, uncommitted in the
 // clone; the decider has already judged that work and discarded it, through
@@ -1742,6 +1745,10 @@ func discardDecidedDraft(out io.Writer, root, handle string, rec watch.StagedRec
 			ids = []string{rec.SessionID}
 		}
 		if !gate.Ask(rec.InstancePath, ids) {
+			return false
+		}
+		// A program may have opened the session while the command ran.
+		if keptByProgram(out, root, handle, rec, defaultJobsDir(), false) {
 			return false
 		}
 	}
@@ -2185,6 +2192,7 @@ func stageReview(cmd *cobra.Command, root, cwd, token string, client *github.API
 		if !launched {
 			defer removeLaunchSettings(instancePath)
 		}
+		// Not JustCreated: a session store that can't be read still keeps it.
 		u := rollbackUnit{InstancePath: instancePath, Liveness: removal.LivenessGone, RegisteredOnly: true}
 		reviewFiles := errors.Is(retErr, removal.ErrReviewFiles)
 		if !keptByRule(stderr, root, u) {

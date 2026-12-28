@@ -55,7 +55,8 @@ type RollbackUnit struct {
 	JustCreated bool
 	// RegisteredOnly asks HeldByProgram in place of OpenHold: only a hold a
 	// program registered on the instance keeps it, not a process that has its
-	// session open. A command a person gives for one instance sets it.
+	// session open. It is for a command a person gives for one instance, and for
+	// a staging that failed and takes back the instance it made itself.
 	RegisteredOnly bool
 }
 

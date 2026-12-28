@@ -282,7 +282,9 @@ func (a *PassActor) Setup(ctx context.Context, instances []string) {
 		a.Policy.Processes = ListProcessesFunc(ctx, a.env)
 		a.claude = passClaudeCalls(a.env, a.Root, a.JobsDir)
 		a.Sessions = &PassSessions{}
-		a.open = NewOpenRecords(a.Root, a.JobsDir)
+		if a.open == nil {
+			a.open = NewOpenRecords(a.Root, a.JobsDir)
+		}
 	}
 	a.Policy.Processes.Attribute(a.attributed, nil)
 }

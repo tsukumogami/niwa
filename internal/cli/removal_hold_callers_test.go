@@ -64,8 +64,10 @@ var holdAskers = map[string]holdAsker{
 	}, why: "only these two call it, under the same lock"},
 	"watch.go:pruneDecidedDocument": {asks: []holdAsk{{"watch.go:pruneStagedDocument", "keptByProgram", 1}},
 		why: "only pruneStagedDocument calls it, under the same lock"},
-	"watch.go:discardDecidedDraft": {asks: []holdAsk{{"watch.go:pruneStagedDocument", "keptByProgram", 1}},
-		why: "only pruneDecidedDocument, a step of pruneStagedDocument, calls it, under the same lock"},
+	"watch.go:discardDecidedDraft": {asks: []holdAsk{
+		{"watch.go:pruneStagedDocument", "keptByProgram", 1},
+		{"watch.go:discardDecidedDraft", "keptByProgram", 1},
+	}, why: "only pruneDecidedDocument, a step of pruneStagedDocument, calls it, under the same lock"},
 
 	"../removalpass/destroy_worktrees.go:RemoveChecked": {why: "its callers ask, each listed here"},
 	"../removalpass/destroy_worktrees.go:remove":        {why: "RemoveChecked with a look before it, which no command calls"},

@@ -405,6 +405,7 @@ func (s *documentSource) Stage(ctx context.Context, sp watch.SourcePlan) (retErr
 		entry.State = watch.DocPending
 		kept, removed := false, false
 		if instancePath != "" {
+			// Not JustCreated: a session store that can't be read still keeps it.
 			if keptByRule(stderr, s.root, rollbackUnit{InstancePath: instancePath, Liveness: removal.LivenessGone, RegisteredOnly: true}) {
 				kept = true
 				withdrawKeptReviewTrust(instancePath)

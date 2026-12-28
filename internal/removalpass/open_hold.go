@@ -45,7 +45,8 @@ type OpenQuestion struct {
 	// well be open, and that keeps the instance, not the worktree.
 	NamedOnly bool
 	// RegisteredOnly asks about registered holds and not about processes, nor
-	// about records of niwa's that can't be read.
+	// about records of niwa's that can't be read. Job entries are still read, for
+	// the ids a session runs under, and two that disagree can't be told.
 	RegisteredOnly bool
 	Now            time.Time
 	// Records is the read of Claude Code's records several questions share. nil

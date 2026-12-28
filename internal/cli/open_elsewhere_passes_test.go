@@ -268,6 +268,104 @@ func TestOpenElsewhere_KeepsADocument(t *testing.T) {
 	}
 }
 
+// A document whose draft was discarded is removed by the next pass, though its
+// session can still be listed. The pass keeps it all while somebody has that
+// session open, from the start or since the workspace's command ran.
+func TestOpenElsewhere_KeepsADiscardedDraft(t *testing.T) {
+	for state, word := range openStates {
+		for _, late := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/late %v", state, late), func(t *testing.T) {
+				f := newDocDraftEnv(t)
+				if !stagedInstanceLiveFunc(f.jobsDir, f.rec.InstancePath) {
+					t.Fatal("the session isn't listed any more")
+				}
+				_, store, ok := documentStoreFor(f.root, f.rec.Handle, f.rec)
+				if !ok {
+					t.Fatal("the document has no store")
+				}
+				if err := os.MkdirAll(store.Decided(), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				f.rec.Decided = &watch.DocumentDecision{Handle: f.rec.Handle, Outcome: watch.DecisionDiscarded}
+				if err := watch.SaveStagedRecord(f.root, f.rec); err != nil {
+					t.Fatal(err)
+				}
+				if err := workspace.WriteSessionMapping(f.root, reviewMapping(f.rec)); err != nil {
+					t.Fatal(err)
+				}
+				gate := declareLoggingGate(t, f.root, "/never-kept")
+				prune := func() string {
+					var out bytes.Buffer
+					pruneStagedDocument(t.Context(), &out, f.root, f.rec.Handle, f.rec, f.jobsDir,
+						removalpass.NewOnReapStep(f.root, &out), removalpass.NewRemovalGate(f.root, removeStepWatchDiscard, &out))
+					return out.String()
+				}
+				left := func() (instance, mapping, record bool) {
+					_, merr := workspace.ReadSessionMapping(f.root, f.rec.SessionID)
+					_, rerr := watch.LoadStagedRecord(f.root, f.rec.Handle)
+					return !pathGone(f.rec.InstancePath), merr == nil, rerr == nil
+				}
+
+				at, runs := 1, 0
+				if late {
+					at, runs = 2, 1
+				}
+				var holder *holderstub.Process
+				beforeOpenRead(t, at, func() { holder = openedBy(t, state, f.jobsDir, f.rec.SessionID) })
+				said := prune()
+				if instance, mapping, record := left(); !instance || !mapping || !record {
+					t.Fatalf("instance %v, mapping %v, record %v; want all three kept\n%s", instance, mapping, record, said)
+				}
+				assertKeptOpen(t, said, word)
+				if got := len(gateRuns(t, gate)); got != runs {
+					t.Errorf("the workspace's command ran %d times, want %d", got, runs)
+				}
+				holder.End()
+				said = prune()
+				if instance, mapping, record := left(); instance || mapping || record {
+					t.Errorf("instance %v, mapping %v, record %v after the holder ended; want none\n%s", instance, mapping, record, said)
+				}
+			})
+		}
+	}
+}
+
+// The mapping of a review with neither a staged record nor an instance goes at
+// the next pass, unless somebody has its session open.
+func TestOpenElsewhere_KeepsAReviewsMapping(t *testing.T) {
+	for state, word := range openStates {
+		t.Run(state, func(t *testing.T) {
+			p := newOpenReviews(t)
+			for _, rec := range []watch.StagedRecord{p.held, p.free} {
+				if err := os.RemoveAll(rec.InstancePath); err != nil {
+					t.Fatal(err)
+				}
+				if err := watch.DeleteStagedRecord(p.root, rec.Handle); err != nil {
+					t.Fatal(err)
+				}
+			}
+			holder := openedBy(t, state, p.jobsDir, p.held.SessionID)
+			sync := func() string {
+				var out bytes.Buffer
+				syncReviewMappings(&out, p.root, p.jobsDir)
+				return out.String()
+			}
+			said := sync()
+			_, held, _ := p.left(p.held)
+			_, free, _ := p.left(p.free)
+			if !held || free {
+				t.Fatalf("the open session's mapping is there: %v, the free one's: %v\n%s", held, free, said)
+			}
+			assertKeptOpen(t, said, word)
+			holder.End()
+			said = sync()
+			if _, held, _ = p.left(p.held); held {
+				t.Errorf("the mapping is still there with nobody in the session\n%s", said)
+			}
+		})
+	}
+}
+
 // The sweep keeps the worktree whose own session is open and removes the other
 // one of the same instance, whether the session was open from the start or was
 // opened after the first question.
