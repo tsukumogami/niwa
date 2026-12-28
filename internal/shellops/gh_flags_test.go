@@ -214,6 +214,39 @@ func TestGhStepWrittenOut(t *testing.T) {
 	}...))
 }
 
+// Every method written out with -X counts, also beside one only known at run
+// time, in any order.
+func TestGhAPIEachMethodWrittenOut(t *testing.T) {
+	runCases(t, []tcase{
+		{name: "a run-time method, then PUT", cmd: `gh api -X "$M" -X PUT repos/o/r/pulls/1/merge`, want: "pr-merge " + ghAll},
+		{name: "PUT, then a run-time method", cmd: `gh api -X PUT -X "$M" repos/o/r/pulls/1/merge`, want: "pr-merge " + ghAll},
+		{name: "a run-time method joined, then PUT joined", cmd: `gh api -iX"$M" -iXPUT repos/o/r/pulls/1/merge`, want: "pr-merge " + ghAll},
+		{name: "a run-time method, then --method=", cmd: `gh api --method="$M" --method=put repos/o/r/pulls/1/merge`, want: "pr-merge " + ghAll},
+		{name: "two methods around a run-time one", cmd: `gh api -X DELETE -X "$M" -X PATCH repos/o/r`, want: "forge-settings repo-delete " + ghAll},
+		{name: "two methods", cmd: "gh api -X DELETE -X PATCH repos/o/r", want: "forge-settings repo-delete " + ghAll},
+		{name: "two methods of a branch", cmd: "gh api -X DELETE -X PATCH -F force=true repos/o/r/git/refs/heads/x", want: "force-push pr-close " + ghAll},
+		{name: "a run-time method, then GET", cmd: `gh api -X "$M" -X GET repos/o/r/pulls/1/merge`, want: ghAll},
+		{name: "a run-time method alone", cmd: `gh api -X "$M" repos/o/r/pulls/1/merge`, want: ghAll},
+	})
+}
+
+// A field in which gh fills in a name is judged by what is written out, and
+// stays unresolved.
+func TestGhAPIFieldGhFillsIn(t *testing.T) {
+	runCases(t, []tcase{
+		{name: "a mutation with an owner", cmd: `gh api graphql -F query='mutation { mergePullRequest(input: {a: ":owner"}) { x } }'`, want: "pr-merge " + gqlInput},
+		{name: "a mutation with a branch in braces", cmd: `gh api graphql -F query='mutation { mergePullRequest(input: {a: "{branch}"}) { x } }'`, want: "pr-merge " + gqlInput},
+		{name: "a query with an owner", cmd: `gh api graphql -F query='{ repository(owner: ":owner") { id } }'`, want: gqlInput},
+		{name: "a query from a file", cmd: "gh api graphql -F query=@{branch}.txt", want: gqlInput},
+		{name: "a raw mutation", cmd: `gh api graphql -f query='mutation { mergePullRequest(input: {a: ":owner"}) { x } }'`, want: "pr-merge"},
+		{name: "a tag with a branch", cmd: "gh api repos/o/r/git/refs -F ref=refs/tags/{branch}", want: "tag-push ?protected-push,tag-push"},
+		{name: "a tag with a repository", cmd: "gh api repos/o/r/git/refs -F ref=refs/tags/:repo-1", want: "tag-push ?protected-push,tag-push"},
+		{name: "a branch", cmd: "gh api repos/o/r/git/refs -F ref=refs/heads/{branch}", want: "?protected-push,tag-push"},
+		{name: "a protected branch beside a sha", cmd: "gh api repos/o/r/git/refs -F ref=refs/heads/main -F sha={branch}", want: "protected-push"},
+		{name: "a ref from a file", cmd: "gh api repos/o/r/git/refs -F ref=@refs/tags/{branch}", want: "?protected-push,tag-push"},
+	})
+}
+
 // gh api takes its method from -X only: a header that names one is refused.
 func TestGhAPIMethodFromXOnly(t *testing.T) {
 	var cases []tcase

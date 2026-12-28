@@ -854,6 +854,9 @@ type apiField struct {
 	key     string
 	val     string
 	literal bool
+	// filled: gh fills in a name in val, so it isn't literal, but the rest of
+	// it is written out.
+	filled bool
 	// again: the body may name the field again, or does.
 	again bool
 }
@@ -927,7 +930,8 @@ func (c *classifier) ghAPI(r ghReading, argvW []string, sc *scope, via string) {
 		k, v, _ := strings.Cut(f.value.val, "=")
 		// A key ends at its first [, which gh reads as a nested one's start.
 		k, _, nested := strings.Cut(k, "[")
-		lit := !nested && !(f.name == "--field" && (strings.HasPrefix(v, "@") || ghFilled.MatchString(v)))
+		file := f.name == "--field" && strings.HasPrefix(v, "@")
+		filled := f.name == "--field" && !file && !nested && ghFilled.MatchString(v)
 		again := false
 		for i := range fields {
 			if strings.EqualFold(fields[i].key, k) {
@@ -935,7 +939,7 @@ func (c *classifier) ghAPI(r ghReading, argvW []string, sc *scope, via string) {
 				fields[i].again, again = true, true
 			}
 		}
-		fields = append(fields, apiField{key: k, val: v, literal: lit, again: again})
+		fields = append(fields, apiField{key: k, val: v, literal: !nested && !file && !filled, filled: filled, again: again})
 	}
 	if len(r.flagsNamed("--input")) > 0 {
 		fieldsKnown = false
@@ -948,28 +952,34 @@ func (c *classifier) ghAPI(r ghReading, argvW []string, sc *scope, via string) {
 			}
 		}
 	}
-	method := "GET"
-	if len(fields) > 0 || !fieldsKnown {
-		method = "POST"
+	// writes holds the methods that may change something: the one gh takes
+	// for a body, or each one written out with -X.
+	writes := map[string]bool{}
+	body := len(fields) > 0 || !fieldsKnown
+	if body {
+		writes["POST"] = true
 	}
 	unsure := r.hidden || r.shifted
 	if ms := r.flagsNamed("--method"); len(ms) > 0 {
-		body := method == "POST"
-		method = "GET"
+		writes = map[string]bool{}
+		written := false
 		for _, f := range ms {
-			if !f.has || !f.value.literal {
-				unres(ReasonGhFlags, ghKinds...)
-				return
-			}
-			// The method's case doesn't matter. Of two, one that writes
-			// names the step the refusal is for.
-			if m := strings.ToUpper(f.value.val); method == "GET" || m != "GET" && m != "HEAD" {
-				method = m
-			}
 			unsure = unsure || len(ms) > 1 || f.unsure && body
+			if !f.has || !f.value.literal {
+				continue
+			}
+			written = true
+			// The method's case doesn't matter.
+			if m := strings.ToUpper(f.value.val); m != "GET" && m != "HEAD" {
+				writes[m] = true
+			}
+		}
+		if !written {
+			unres(ReasonGhFlags, ghKinds...)
+			return
 		}
 	}
-	read := method == "GET" || method == "HEAD"
+	read := len(writes) == 0
 	if len(r.pos) > 2 {
 		// gh api takes one endpoint. Of two it isn't clear which is meant,
 		// which matters unless both are known and the call only reads.
@@ -1021,17 +1031,18 @@ func (c *classifier) ghAPI(r ghReading, argvW []string, sc *scope, via string) {
 		return yes, maybe
 	}
 	if len(segs) == 1 && segs[0] == "graphql" {
-		again := false
+		// A query that isn't sure is still judged by what is written out.
+		open := false
 		for _, f := range fields {
-			if f.key == "query" && f.again {
-				again = true
-				if f.literal {
-					f.again = false
+			if f.key == "query" && (f.again || f.filled) {
+				open = true
+				if f.literal || f.filled {
+					f.literal, f.filled, f.again = true, false, false
 					c.ghGraphQL([]apiField{f}, true, argvW, sc, via)
 				}
 			}
 		}
-		if again {
+		if open {
 			unres(ReasonGraphQLInput, gqlInputKinds()...)
 			return
 		}
@@ -1058,13 +1069,13 @@ func (c *classifier) ghAPI(r ghReading, argvW []string, sc *scope, via string) {
 		}
 	}
 	// GitHub takes POST for an update as it takes PATCH.
-	update := method == "PATCH" || method == "POST"
+	update := writes["PATCH"] || writes["POST"]
 	switch {
 	case isRepo && n == 3:
-		switch method {
-		case "DELETE":
+		if writes["DELETE"] {
 			op(RepoDelete)
-		case "PATCH", "PUT", "POST":
+		}
+		if update || writes["PUT"] {
 			op(ForgeSettings)
 		}
 	case isRepo && n == 6 && at(3, "pulls") && at(5, "merge"):
@@ -1077,7 +1088,7 @@ func (c *classifier) ghAPI(r ghReading, argvW []string, sc *scope, via string) {
 		step(IssueClose, "state", "closed")
 	case isRepo && n == 6 && (at(3, "issues") || at(3, "pulls")) && (at(5, "comments") || at(5, "reviews")):
 		op(Posting)
-	case isRepo && n == 4 && at(3, "releases") && method == "POST":
+	case isRepo && n == 4 && at(3, "releases") && writes["POST"]:
 		op(ReleaseCreate)
 	case isRepo && n == 5 && at(3, "releases") && update:
 		step(ReleaseCreate, "draft", "false")
@@ -1100,12 +1111,12 @@ func (c *classifier) ghAPI(r ghReading, argvW []string, sc *scope, via string) {
 		}
 		c.addOp(Operation{Kind: Unresolved, CouldBe: []Kind{ReleaseWorkflow}, Reason: ReasonUnlistedWorkflow,
 			Argv: argvW, Dir: sc.dirOrEmpty(), Via: via, Run: t})
-	case isRepo && n == 5 && at(3, "git") && at(4, "refs") && method == "POST":
+	case isRepo && n == 5 && at(3, "git") && at(4, "refs") && writes["POST"]:
 		refs := named("ref")
 		sure := len(refs) > 0
 		for _, f := range refs {
 			sure = sure && f.literal && !f.again
-			if !f.literal {
+			if !f.literal && !f.filled {
 				continue
 			}
 			b, isHead := strings.CutPrefix(f.val, "refs/heads/")
@@ -1120,7 +1131,7 @@ func (c *classifier) ghAPI(r ghReading, argvW []string, sc *scope, via string) {
 			// The body names a tag or a branch.
 			unres(ReasonAPIFields, TagPush, ProtectedPush)
 		}
-	case isRepo && n == 5 && at(3, "git") && at(4, "tags") && method == "POST":
+	case isRepo && n == 5 && at(3, "git") && at(4, "tags") && writes["POST"]:
 		op(TagPush)
 	case isRepo && n >= 7 && at(3, "git") && at(4, "refs"):
 		kind := segs[5]
@@ -1128,15 +1139,18 @@ func (c *classifier) ghAPI(r ghReading, argvW []string, sc *scope, via string) {
 		switch {
 		case kind == "tags":
 			op(TagPush)
-		case kind == "heads" && method == "DELETE":
-			op(PRClose)
 		case kind == "heads":
-			step(ForcePush, "force", "true")
-			if c.prot[ref] {
-				op(ProtectedPush)
+			if writes["DELETE"] {
+				op(PRClose)
+			}
+			if !writes["DELETE"] || len(writes) > 1 {
+				step(ForcePush, "force", "true")
+				if c.prot[ref] {
+					op(ProtectedPush)
+				}
 			}
 		}
-	case isRepo && n >= 5 && at(3, "contents") && method == "PUT":
+	case isRepo && n >= 5 && at(3, "contents") && writes["PUT"]:
 		branches := named("branch")
 		sure := len(branches) > 0
 		for _, f := range branches {
