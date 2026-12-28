@@ -206,6 +206,13 @@ func TestOwedWakes(t *testing.T) {
 			d.Why = "brand-new"
 			c.state(t, c.w.Stopped.ID, observe.UnstickState{DroppedWake: d})
 		}, gaveUp},
+		// After an act whose outcome was lost, the watcher drops the wake it can't
+		// show to be owed.
+		"a dropped wake whose turn wasn't shown": {func(t *testing.T, c *cut) {
+			d := c.dropped()
+			d.Why = "turn-unproven"
+			c.state(t, c.w.Stopped.ID, observe.UnstickState{DroppedWake: d})
+		}, gaveUp},
 		"a dropped wake of a year ago": {func(t *testing.T, c *cut) {
 			c.stopped = c.stopped.Add(-365 * 24 * time.Hour)
 			dropped(t, c)
