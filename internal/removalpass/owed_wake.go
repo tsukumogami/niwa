@@ -202,7 +202,11 @@ func (r wakeReading) standing(st observe.UnstickState, m observe.Marker) removal
 		if path == first {
 			continue
 		}
-		if w := standingBy(st, path, m.Instance); w.State == removal.OwedWakeNone || wake.State == removal.OwedWakeCantTell {
+		w := standingBy(st, path, m.Instance)
+		if w.State != removal.OwedWakeNone && standingBy(byTime(st), path, m.Instance).State == removal.OwedWakeNone {
+			w = removal.OwedWake{}
+		}
+		if w.State == removal.OwedWakeNone || wake.State == removal.OwedWakeCantTell {
 			wake = w
 		}
 	}
@@ -221,6 +225,24 @@ func (r wakeReading) standing(st observe.UnstickState, m observe.Marker) removal
 		}
 	}
 	return wake
+}
+
+// byTime is st with its wakes known by the time of their stop alone. A session
+// that went on in another folder may have a transcript there that begins after
+// the stop, without the stopped turn's line. It has the session's own id, so a
+// whole turn after that time is the session's.
+func byTime(st observe.UnstickState) observe.UnstickState {
+	if st.PendingWake != nil {
+		p := *st.PendingWake
+		p.TurnID = ""
+		st.PendingWake = &p
+	}
+	if st.DroppedWake != nil {
+		d := *st.DroppedWake
+		d.TurnID = ""
+		st.DroppedWake = &d
+	}
+	return st
 }
 
 // standingBy is the wake st holds, by the transcript at path of a session of the
