@@ -14,12 +14,14 @@ import (
 	"strings"
 
 	"github.com/tsukumogami/niwa/internal/agentplan"
+	"github.com/tsukumogami/niwa/internal/childoutput"
 	"github.com/tsukumogami/niwa/internal/childproc"
 	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/envtext"
 	"github.com/tsukumogami/niwa/internal/fallbacknotice"
 	"github.com/tsukumogami/niwa/internal/github"
 	"github.com/tsukumogami/niwa/internal/pluginstore"
+	"github.com/tsukumogami/niwa/internal/shownurl"
 )
 
 // This file resolves the workspace's configured plugins to the installed trees
@@ -297,14 +299,14 @@ func ensureMarketplaceContent(ctx context.Context, in PluginSkillsInputs, name s
 
 	owner, repo, ok := splitGitHubSource(mc.Source)
 	if !ok {
-		return "", fmt.Errorf("marketplace source %q is not an \"org/repo\" reference", mc.Source)
+		return "", fmt.Errorf("marketplace source %q is not an \"org/repo\" reference", childoutput.ShownURL(ctx, shownurl.Marketplace(mc.Source)))
 	}
 
 	ref := marketplaceContentRef(ctx, mc)
 	if store, ok := pluginStoreFor(in); ok && !in.SharingOff {
 		commit, err := resolveMarketplaceCommit(ctx, in.Fetcher, owner, repo, ref)
 		if err != nil {
-			return "", fmt.Errorf("resolving marketplace %q at %s: %w", mc.Source, ref, err)
+			return "", fmt.Errorf("resolving marketplace %q at %s: %w", childoutput.ShownURL(ctx, shownurl.Marketplace(mc.Source)), ref, err)
 		}
 		release, valid := pluginstore.NewRelease(owner, repo, commit, ref, releaseTag(ref))
 		if valid {
@@ -317,7 +319,7 @@ func ensureMarketplaceContent(ctx context.Context, in PluginSkillsInputs, name s
 			_, cond, err := store.Ensure(ctx, release, dest, nil, nil)
 			if cond == pluginstore.CondNone {
 				if err != nil {
-					return "", fmt.Errorf("holding marketplace %q at %s: %w", mc.Source, ref, err)
+					return "", fmt.Errorf("holding marketplace %q at %s: %w", childoutput.ShownURL(ctx, shownurl.Marketplace(mc.Source)), ref, err)
 				}
 				return dest, nil
 			}
@@ -389,10 +391,10 @@ func fetchMarketplaceIntoInstance(ctx context.Context, fetcher FetchClient, sour
 		defer body.Close()
 	}
 	if err != nil {
-		return "", fmt.Errorf("fetching marketplace %q at %s: %w", source, ref, err)
+		return "", fmt.Errorf("fetching marketplace %q at %s: %w", childoutput.ShownURL(ctx, shownurl.Marketplace(source)), ref, err)
 	}
 	if status != 200 {
-		return "", fmt.Errorf("fetching marketplace %q at %s: GitHub returned %d", source, ref, status)
+		return "", fmt.Errorf("fetching marketplace %q at %s: GitHub returned %d", childoutput.ShownURL(ctx, shownurl.Marketplace(source)), ref, status)
 	}
 
 	// Extract into a staging directory and promote it only on success, so a
@@ -404,11 +406,11 @@ func fetchMarketplaceIntoInstance(ctx context.Context, fetcher FetchClient, sour
 	}
 	if err := github.ExtractSubpath(body, "", staging); err != nil {
 		os.RemoveAll(staging)
-		return "", fmt.Errorf("extracting marketplace %q: %w", source, envtext.Fault(ctx, err))
+		return "", fmt.Errorf("extracting marketplace %q: %w", childoutput.ShownURL(ctx, shownurl.Marketplace(source)), envtext.Fault(ctx, err))
 	}
 	if _, err := os.Stat(marketplaceManifestPath(staging)); err != nil {
 		os.RemoveAll(staging)
-		return "", fmt.Errorf("marketplace %q carries no .claude-plugin/marketplace.json", source)
+		return "", fmt.Errorf("marketplace %q carries no .claude-plugin/marketplace.json", childoutput.ShownURL(ctx, shownurl.Marketplace(source)))
 	}
 	if err := os.RemoveAll(dest); err != nil {
 		os.RemoveAll(staging)
@@ -864,7 +866,7 @@ func lsRemoteTips(ctx context.Context, owner, repo string) (map[string]string, e
 	}
 	out, err := lsRemoteOutput(cmd)
 	if err != nil {
-		return nil, fmt.Errorf("listing the refs of %s/%s: %w", owner, repo, err)
+		return nil, fmt.Errorf("listing the refs of %s: %w", shownurl.Repo(owner, repo), err)
 	}
 	tips := map[string]string{}
 	for _, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {

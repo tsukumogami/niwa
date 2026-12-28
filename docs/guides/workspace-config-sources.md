@@ -448,6 +448,8 @@ in summary:
 `Authorization: Bearer <token>` on outbound requests. The token
 never appears in error messages, log lines, or surfaced API types.
 
+niwa's messages write a repository URL without its login, query and fragment.
+
 ### Another GitHub server {#github-api-url}
 
 `NIWA_GITHUB_API_URL` sends niwa's GitHub requests, and the token with them,

@@ -20,6 +20,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/githubclient"
 	"github.com/tsukumogami/niwa/internal/provision"
 	"github.com/tsukumogami/niwa/internal/sessionlist"
+	"github.com/tsukumogami/niwa/internal/shownurl"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -543,7 +544,7 @@ func listedRepos(name string, specs []string) ([]workspace.ListedRepo, error) {
 		} else {
 			s.name = deriveRepoName(s.url)
 			if !workspace.ValidListName(s.name) {
-				return nil, enginebase.Refuse(clidoc.ReasonDerivedNameInvalid, "the name %q derived from %q breaks the name grammar; give one with name=", s.name, s.url)
+				return nil, enginebase.Refuse(clidoc.ReasonDerivedNameInvalid, "the name %q derived from %q breaks the name grammar; give one with name=", s.name, shownurl.Or(s.url, "the repository's URL"))
 			}
 		}
 		if s.group == "" && !s.hasGroup {

@@ -1,6 +1,9 @@
 package workspace
 
-import "github.com/tsukumogami/niwa/internal/plugin"
+import (
+	"github.com/tsukumogami/niwa/internal/plugin"
+	"github.com/tsukumogami/niwa/internal/shownurl"
+)
 
 // NoticeIDRank2TeamConfig is the DisclosedNotices key for the rank-2
 // deprecation notice emitted when a workspace's team config source
@@ -83,7 +86,8 @@ func PluginInstallNoticeID(action plugin.Action) string {
 // EmitRank2Notice emits the PRD R10 rank-2 deprecation notice for
 // the given source identifier. The notice tells the user the
 // source still uses the deprecated whole-repo layout and points
-// them at the /niwa:migrate-config skill for assistance.
+// them at the /niwa:migrate-config skill for assistance. The
+// identifier is shown as shownurl.Source writes it.
 //
 // Callers own the once-per-workspace dedup contract: they check
 // InstanceState.DisclosedNotices before invoking, and append the
@@ -97,6 +101,6 @@ func EmitRank2Notice(id, identifier string, reporter *Reporter) {
 	if reporter == nil {
 		return
 	}
-	reporter.Log("note: source %s uses the deprecated rank-2 layout (workspace.toml at repo root). Run /niwa:migrate-config to migrate the source to the rank-1 layout (.niwa/workspace.toml).", identifier)
+	reporter.Log("note: source %s uses the deprecated rank-2 layout (workspace.toml at repo root). Run /niwa:migrate-config to migrate the source to the rank-1 layout (.niwa/workspace.toml).", shownurl.Source(identifier))
 	_ = id // surfaced for symmetry with EmitPluginNotice; recorded by caller.
 }

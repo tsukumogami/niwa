@@ -6,6 +6,7 @@ import (
 
 	"github.com/spf13/cobra"
 	"github.com/tsukumogami/niwa/internal/config"
+	"github.com/tsukumogami/niwa/internal/shownurl"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -44,7 +45,7 @@ func runConfigSetGlobal(cmd *cobra.Command, args []string) error {
 	repo := args[0]
 	src, err := workspace.ParseSourceURL(repo)
 	if err != nil {
-		return fmt.Errorf("parsing global config source %q: %w", repo, err)
+		return fmt.Errorf("parsing global config source %q: %w", shownurl.Source(repo), err)
 	}
 	cloneURL, err := describeCloneSource(repo, src, globalCfg.CloneProtocol())
 	if err != nil {
@@ -91,6 +92,6 @@ func runConfigSetGlobal(cmd *cobra.Command, args []string) error {
 		return err
 	}
 
-	fmt.Fprintf(cmd.OutOrStdout(), "Global config registered: %s\n", repo)
+	fmt.Fprintf(cmd.OutOrStdout(), "Global config registered: %s\n", shownurl.Source(repo))
 	return nil
 }

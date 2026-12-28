@@ -13,8 +13,9 @@ import (
 	"github.com/tsukumogami/niwa/internal/vault"
 )
 
-// Each way a login fails says what it always did, and with childoutput's mark
-// it names the variable the address came from and shows no part of it.
+// Each way a login fails says what niwa's commands print, and with
+// childoutput's mark it names the variable the address came from and shows no
+// part of it.
 func TestLoginErrorsKeepTheAddressApart(t *testing.T) {
 	t.Setenv(testTimeoutEnv, "")
 	echoes := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -40,16 +41,16 @@ func TestLoginErrorsKeepTheAddressApart(t *testing.T) {
 		}
 	}
 	const names = "the server NIWA_INFISICAL_API_URL names"
-	check(t, "planted-url", `infisical auth: HTTP POST failed: Post "planted-url/v1/auth/universal-auth/login": unsupported protocol scheme ""`, names)
-	check(t, "https://planted:planted", `infisical auth: creating request: parse "https://planted:planted/v1/auth/universal-auth/login": invalid port ":planted" after host`, names)
+	check(t, "planted-url", `infisical auth: HTTP POST failed: reaching the address in NIWA_INFISICAL_API_URL: unsupported protocol scheme ""`, names)
+	check(t, "https://planted:planted", "infisical auth: creating request: the address in NIWA_INFISICAL_API_URL can't be read as a URL", names)
 	check(t, echoes.URL+"/planted-path", "infisical auth: universal-auth login returned HTTP 404: nothing at /planted-path/v1/auth/universal-auth/login", "HTTP 404")
 
 	quietOverride(t, "200ms")
 	silent := silentServer(t).URL
-	check(t, silent, "infisical: universal-auth login to "+silent+" timed out after 200ms", names)
+	check(t, silent, "infisical: universal-auth login to the address in NIWA_INFISICAL_API_URL timed out after 200ms", names)
 }
 
-// An export that is skipped names its store as it always did, and with
+// An export that is skipped names its store for niwa's commands, and with
 // childoutput's mark it names the variable the address came from. niwa's own
 // address and one from the workspace's configuration are no variable's.
 func TestASkippedExportKeepsTheAddressApart(t *testing.T) {

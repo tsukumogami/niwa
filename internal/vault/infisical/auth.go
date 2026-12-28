@@ -4,14 +4,17 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"net/url"
 	"os"
+	"strings"
 
 	"github.com/tsukumogami/niwa/internal/envtext"
 	"github.com/tsukumogami/niwa/internal/secret"
+	"github.com/tsukumogami/niwa/internal/shownurl"
 	"github.com/tsukumogami/niwa/internal/vault"
 )
 
@@ -103,6 +106,59 @@ func ResolveAPIURL(configVal string) string {
 	return resolveAPIURL(configVal)
 }
 
+// shownAPIURL is apiURL as a message shows it: the built-in default as it is,
+// the environment override by the variable's name, and an address from a
+// configuration without its login and query.
+func shownAPIURL(apiURL string) string {
+	switch apiURL {
+	case defaultAPIURL:
+		return apiURL
+	case os.Getenv(apiURLEnvOverride):
+		return "the address in " + apiURLEnvOverride
+	}
+	return shownurl.Or(apiURL, "the configured api_url")
+}
+
+// quotedAPIURL is shownAPIURL as what follows "api_url" in a message.
+func quotedAPIURL(apiURL string) string {
+	if apiURL != defaultAPIURL && apiURL == os.Getenv(apiURLEnvOverride) {
+		return "in " + apiURLEnvOverride
+	}
+	if shown, ok := shownurl.Show(apiURL); ok && parses(apiURL) {
+		return fmt.Sprintf("%q", shown)
+	}
+	return "in the configuration"
+}
+
+// parses reports whether apiURL can be read as a URL.
+func parses(apiURL string) bool {
+	_, err := url.Parse(apiURL)
+	return err == nil
+}
+
+// requestError is err, from making or sending a request to apiURL. A *url.Error's
+// text repeats the whole URL, so it's kept only for the built-in address and for
+// a configured one with no login, query or fragment. Any other address is taken
+// out of it, and what the *url.Error wraps stays in the chain. One from parsing
+// wraps a part of the URL, so nothing of it is ever kept.
+func requestError(apiURL string, err error) error {
+	var ue *url.Error
+	if !errors.As(err, &ue) {
+		return err
+	}
+	if ue.Op == "parse" {
+		name := "the configured api_url"
+		if apiURL == os.Getenv(apiURLEnvOverride) {
+			name = shownAPIURL(apiURL)
+		}
+		return fmt.Errorf("%s can't be read as a URL", name)
+	}
+	if shownAPIURL(apiURL) == apiURL {
+		return err
+	}
+	return fmt.Errorf("reaching %s: %w", shownAPIURL(apiURL), ue.Err)
+}
+
 // ValidateAPIURL checks a resolved api_url against the two-rule
 // supply-chain guard Decision 4 requires, run at wizard entry right
 // after resolveAPIURL and before any bearer-carrying call.
@@ -124,10 +180,18 @@ func ResolveAPIURL(configVal string) string {
 func ValidateAPIURL(apiURL string) (nonDefault bool, err error) {
 	u, err := url.Parse(apiURL)
 	if err != nil {
-		return false, secret.Errorf("infisical: api_url %q is not a valid URL: %w", apiURL, err)
+		// err repeats the URL.
+		return false, secret.Errorf("infisical: api_url %s is not a valid URL", quotedAPIURL(apiURL))
 	}
 	if u.Scheme != "https" {
-		return false, secret.Errorf("infisical: api_url %q must use https (got scheme %q)", apiURL, u.Scheme)
+		if apiURL == os.Getenv(apiURLEnvOverride) {
+			return false, secret.Errorf("infisical: api_url %s must use https", quotedAPIURL(apiURL))
+		}
+		scheme := "no scheme"
+		if name, _, found := strings.Cut(shownurl.Source(apiURL), "://"); found {
+			scheme = fmt.Sprintf("scheme %q", name)
+		}
+		return false, secret.Errorf("infisical: api_url %s must use https (got %s)", quotedAPIURL(apiURL), scheme)
 	}
 	return apiURL != defaultAPIURL, nil
 }
@@ -178,7 +242,7 @@ func authenticateHTTP(ctx context.Context, apiURL, clientID, clientSecret string
 	server := loginServer(apiURL)
 	timedOut := func() error {
 		return secret.Errorf("infisical: universal-auth login to %s timed out after %s",
-			envtext.Text(ctx, apiURL, server), bound)
+			envtext.Text(ctx, shownAPIURL(apiURL), server), bound)
 	}
 
 	body, err := json.Marshal(map[string]string{
@@ -191,7 +255,7 @@ func authenticateHTTP(ctx context.Context, apiURL, clientID, clientSecret string
 
 	req, err := envtext.NewRequest(callCtx, server, http.MethodPost, apiURL+universalAuthPath, bytes.NewReader(body))
 	if err != nil {
-		return "", secret.Errorf("infisical auth: creating request: %w", err)
+		return "", secret.Errorf("infisical auth: creating request: %w", requestError(apiURL, err))
 	}
 	req.Header.Set("Content-Type", "application/json")
 
@@ -200,7 +264,7 @@ func authenticateHTTP(ctx context.Context, apiURL, clientID, clientSecret string
 		if callTimedOut(callCtx, err) {
 			return "", timedOut()
 		}
-		return "", secret.Errorf("infisical auth: HTTP POST failed: %w", err)
+		return "", secret.Errorf("infisical auth: HTTP POST failed: %w", requestError(apiURL, err))
 	}
 	defer resp.Body.Close()
 
