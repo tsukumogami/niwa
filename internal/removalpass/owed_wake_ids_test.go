@@ -171,6 +171,17 @@ func (c *cut) inFolder(t *testing.T, dir, cwd string) string {
 	return path
 }
 
+// turnIn is inFolder with a whole turn after the stop.
+func (c *cut) turnIn(t *testing.T, dir string) {
+	t.Helper()
+	path := c.inFolder(t, dir, dir)
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, path, string(data)+c.laterTurn(t))
+}
+
 // noProcess is a pid no system gives out.
 const noProcess = 1 << 30
 
@@ -291,7 +302,7 @@ func TestOwedWakes_WithoutAMarker(t *testing.T) {
 				}
 			}
 			t.Setenv(claudeconfig.EnvVar, at)
-		}, want: unplaced, names: claudeconfig.EnvVar},
+		}, want: unplaced, names: "niwa looked in "},
 		"a transcript here that can't be read": {set: func(t *testing.T, c *cut) {
 			c.folders(t)
 			c.stray(t)
@@ -304,6 +315,25 @@ func TestOwedWakes_WithoutAMarker(t *testing.T) {
 			c.stray(t)
 			c.inFolder(t, c.w.Stopped.Dir+"-x", "")
 		}, want: unplaced, names: strayID + ".jsonl"},
+		// A path cut short could read as another one.
+		"a transcript that names no folder, with a path too long to show": {set: func(t *testing.T, c *cut) {
+			c.folders(t)
+			c.stray(t)
+			c.inFolder(t, c.w.Stopped.Dir+"-"+strings.Repeat("x", 200), "")
+		}, want: unplaced, names: "too long to show"},
+		"a transcript that names no folder, a turn since, and one that can't be read": {set: func(t *testing.T, c *cut) {
+			c.stray(t)
+			c.inFolder(t, c.w.Stopped.Dir+"-x", "")
+			c.turnIn(t, c.w.Running.Dir)
+			if err := os.MkdirAll(filepath.Join(claudeconfig.ProjectDir(claudePath(c), c.w.Stopped.Dir+"-y"), strayID+".jsonl"), 0o700); err != nil {
+				t.Fatal(err)
+			}
+		}, want: unplaced, names: strayID + ".jsonl"},
+		"a transcript that names no folder, and a turn since": {set: func(t *testing.T, c *cut) {
+			c.stray(t)
+			c.inFolder(t, c.w.Stopped.Dir+"-x", "")
+			c.turnIn(t, c.w.Running.Dir)
+		}},
 
 		// The session worked somewhere else.
 		"a transcript in another instance": {set: func(t *testing.T, c *cut) {
@@ -324,7 +354,7 @@ func TestOwedWakes_WithoutAMarker(t *testing.T) {
 			c.stray(t)
 			writeFile(t, claudePath(c, "jobs", strayID[:8], "state.json"), marshal(t, map[string]any{"sessionId": strayID, "cwd": c.w.Running.Dir}))
 			writeFile(t, claudePath(c, "jobs", "88888888", "state.json"), "{")
-		}},
+		}, want: unplaced, names: filepath.Join("jobs", "88888888", "state.json")},
 		"another instance's own session, and a job entry that can't be read": {set: func(t *testing.T, c *cut) {
 			c.state(t, c.w.Running.ID, observe.UnstickState{PendingWake: c.pending()})
 			writeFile(t, claudePath(c, "jobs", "88888888", "state.json"), "{")
@@ -346,7 +376,36 @@ func TestOwedWakes_WithoutAMarker(t *testing.T) {
 			c.elsewhere(t)
 			c.stray(t)
 			writeFile(t, claudePath(c, "jobs", "88888888", "state.json"), "{")
+		}, want: unplaced, names: filepath.Join("jobs", "88888888", "state.json")},
+		"a marker and the transcript in another instance, and a job entry that can't be read": {set: func(t *testing.T, c *cut) {
+			c.elsewhere(t)
+			c.stray(t)
+			c.inFolder(t, c.w.Running.Dir, c.w.Running.Dir)
+			writeFile(t, claudePath(c, "jobs", "88888888", "state.json"), "{")
 		}},
+		"a marker in another instance, and no transcript folder": {set: func(t *testing.T, c *cut) {
+			c.elsewhere(t)
+			c.stray(t)
+			remove(t, claudePath(c, "projects"))
+		}, want: unplaced, names: filepath.Join(".claude", "projects")},
+		"a marker in another instance, and a transcript folder that can't be read": {set: func(t *testing.T, c *cut) {
+			c.elsewhere(t)
+			c.stray(t)
+			remove(t, claudePath(c, "projects"))
+			writeFile(t, claudePath(c, "projects"), "")
+		}, want: unplaced, names: filepath.Join(".claude", "projects")},
+
+		// Without the stopped turn's id, only a turn that ended by itself counts.
+		"no turn id, and the turn since cut off": {set: func(t *testing.T, c *cut) {
+			c.transcript(t, c.w.Stopped.ID, c.laterCut(t, 10*time.Hour))
+			c.state(t, c.w.Stopped.ID, observe.UnstickState{PendingWake: &observe.PendingWake{StoppedAt: c.stopped}})
+		}, want: cutOff},
+		"no turn id, given up on, and the turn since cut off": {set: func(t *testing.T, c *cut) {
+			c.transcript(t, c.w.Stopped.ID, c.laterCut(t, 10*time.Hour))
+			d := c.dropped()
+			d.TurnID = ""
+			c.state(t, c.w.Stopped.ID, observe.UnstickState{DroppedWake: d})
+		}, want: cutOff},
 
 		// The session is gone for good.
 		"gone for good": {set: func(t *testing.T, c *cut) {
@@ -387,6 +446,15 @@ func TestOwedWakes_WithoutAMarker(t *testing.T) {
 			c.forget(t)
 			c.transcript(t, newID)
 		}, want: owes},
+		"the instance's own session, gone but for its transcript under the id before": {set: func(t *testing.T, c *cut) {
+			c.folders(t)
+			m := c.marker(newID)
+			m.RecordedID, m.PreviousID = c.w.Stopped.ID, strayID
+			c.mark(t, m)
+			c.state(t, newID, observe.UnstickState{PendingWake: c.pending()})
+			c.forget(t)
+			c.transcript(t, strayID)
+		}, want: turnOpen},
 		"the instance's own session, and whether it's gone can't be told": {set: func(t *testing.T, c *cut) {
 			c.folders(t)
 			c.state(t, c.w.Stopped.ID, observe.UnstickState{PendingWake: c.pending()})
@@ -415,6 +483,9 @@ func TestOwedWakes_WithoutAMarker(t *testing.T) {
 			}
 			if k.want == unplaced && len(keeps) == 1 && !strings.Contains(keeps[0].Evidence, strayID) {
 				t.Errorf("the reason doesn't name the session: %s", keeps[0].Evidence)
+			}
+			if k.want == unplaced && len(keeps) == 1 && len([]rune(keeps[0].Evidence)) > removalpass.VerdictEvidenceMax {
+				t.Errorf("the reason would be cut: %s", keeps[0].Evidence)
 			}
 		})
 	}
@@ -471,6 +542,14 @@ func TestOwedWakes_InTwoInstancesEnd(t *testing.T) {
 		"a turn in the second one's folder": func(t *testing.T, c *cut) {
 			writeFile(t, filepath.Join(filepath.Dir(c.w.TranscriptPath(c.w.Running)), c.w.Stopped.ID+".jsonl"), c.laterTurn(t))
 		},
+		// The prompt there names the stopped turn as the one it follows.
+		"a turn in the second one's folder that points back at the stop": func(t *testing.T, c *cut) {
+			later := strings.Replace(c.laterTurn(t), `"uuid":"prompt-2"`, `"parentUuid":"call-1","uuid":"prompt-2"`, 1)
+			if !strings.Contains(later, "parentUuid") {
+				t.Fatal("the prompt's parent wasn't set")
+			}
+			writeFile(t, filepath.Join(filepath.Dir(c.w.TranscriptPath(c.w.Running)), c.w.Stopped.ID+".jsonl"), later)
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			w := fixturews.New(t)
@@ -525,6 +604,66 @@ func TestOwedWakes_InTwoInstancesNoWholeTurn(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// With the stopped turn's id unknown, a turn cut off in either transcript ends
+// nothing.
+func TestOwedWakes_InTwoInstancesNoTurnID(t *testing.T) {
+	w := fixturews.New(t)
+	w.Use(t)
+	c := newCut(t, w)
+	c.remap(t, func(m *workspace.SessionMapping) {
+		m.InstancePath, m.InstanceName = w.Running.Dir, w.Running.Instance
+	})
+	c.state(t, w.Stopped.ID, observe.UnstickState{PendingWake: &observe.PendingWake{StoppedAt: c.stopped}})
+	writeFile(t, filepath.Join(filepath.Dir(w.TranscriptPath(w.Running)), w.Stopped.ID+".jsonl"), c.laterCut(t, 10*time.Hour))
+	for what, dir := range map[string]string{"first": w.Stopped.Dir, "second": w.Running.Dir} {
+		if items := removalpass.OwedWakeItems(w.Root, dir); len(items) != 1 || !strings.Contains(items[0].Reason, w.Stopped.ID) {
+			t.Errorf("the %s instance's items are %+v, want one for the session", what, items)
+		}
+	}
+}
+
+// State files that can't be listed may be of any session, so they keep an
+// instance that no mapping names too.
+func TestOwedWakes_StateFilesThatCantBeListed(t *testing.T) {
+	w := fixturews.New(t)
+	w.Use(t)
+	c := newCut(t, w)
+	c.remap(t, func(m *workspace.SessionMapping) {
+		m.InstancePath, m.InstanceName = w.Running.Dir, w.Running.Instance
+	})
+	remove(t, observe.UnstickDir(w.Home))
+	writeFile(t, observe.UnstickDir(w.Home), "")
+	items := removalpass.OwedWakeItems(w.Root, w.Stopped.Dir)
+	if len(items) != 1 || !strings.Contains(items[0].Reason, "whether niwa owes it a wake can't be told") || !strings.Contains(items[0].Reason, observe.UnstickDir(w.Home)) {
+		t.Errorf("the instance's items are %+v, want one that names %s", items, observe.UnstickDir(w.Home))
+	}
+}
+
+// A state file that went to another id after the listing is found by reading
+// once more.
+func TestOwedWakes_AStateFileMovedAfterTheListing(t *testing.T) {
+	w := fixturews.New(t)
+	w.Use(t)
+	c := newCut(t, w)
+	// The instance's own session gives no reason to read again.
+	c.state(t, w.Stopped.ID, observe.UnstickState{})
+	c.owe(t, newID)
+	lists := 0
+	removalpass.SetStateIDs(t, func(home string, next func(string) ([]string, error)) ([]string, error) {
+		if lists++; lists == 1 {
+			return []string{strayID}, nil
+		}
+		return next(home)
+	})
+	items := removalpass.OwedWakeItems(w.Root, w.Stopped.Dir)
+	if len(items) != 1 || !strings.Contains(items[0].Reason, owes) || !strings.Contains(items[0].Reason, newID) {
+		t.Errorf("the instance's items are %+v, want one that says niwa %s %s", items, owes, newID)
+	}
+	if lists != 2 {
+		t.Errorf("the state files were listed %d times, want 2", lists)
 	}
 }
 
