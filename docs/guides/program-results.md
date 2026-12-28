@@ -1947,7 +1947,9 @@ it:
    review that never had a need or an anchor makes no koto call here, so a
    missing or older koto doesn't keep it.
 3. `mark-handled`: the pull request is recorded as handled at the head the
-   last pass saw. Nothing has been removed yet.
+   last pass saw. If this review's session has ended and a later review was
+   given another commit, the pull request stays recorded at that commit.
+   Nothing has been removed yet.
 4. `wait`: the review's koto wait is ended.
 5. `session`: the Claude Code session is stopped and removed.
 6. `instance`: the removal rule is asked once more and the instance is

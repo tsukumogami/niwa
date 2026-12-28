@@ -56,7 +56,8 @@ func SessionName(slug, token string) string {
 // Decision 2). The provision path joins this to the config name with "+" (the
 // end-of-config marker for dispatch instances). runDispatch mints its token
 // directly so it can share it with the session name; this wrapper serves
-// `niwa watch`'s stageReview, which needs only the instance suffix.
+// `niwa watch`, whose reviews and document sessions take the whole suffix as
+// their handle.
 //
 // With no slug the suffix is "-<8hex>", so the instance dir is "<config>+-<8hex>"
 // (the "+" then "-" sit adjacent). With a slug the suffix is "<slug>-<8hex>", so

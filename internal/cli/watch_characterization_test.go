@@ -331,23 +331,23 @@ func TestWatchCharacterization_StageReview(t *testing.T) {
 		{
 			name:            "unsandboxed",
 			plan:            reviewPlan{},
-			wantPassthrough: []string{"--permission-mode", "dontAsk", "--name", "watch_acme_widget_7", "--setting-sources", "user", "--settings", watchCharSettingsPath},
-			wantLine:        "niwa watch: staged review for acme/widget#7 (handle watch_acme_widget_7)",
+			wantPassthrough: []string{"--permission-mode", "dontAsk", "--name", "watch_acme_widget_7-abababab", "--setting-sources", "user", "--settings", watchCharSettingsPath},
+			wantLine:        "niwa watch: staged review for acme/widget#7 (handle watch_acme_widget_7-abababab)",
 			wantRecorded:    false,
 		},
 		{
 			name:            "sandboxed_ask",
 			plan:            reviewPlan{sandbox: true},
-			wantPassthrough: []string{"--permission-mode", "dontAsk", "--name", "watch_acme_widget_7", "--strict-mcp-config", "--setting-sources", "user", "--settings", watchCharSettingsPath},
-			wantLine:        "niwa watch: staged review for acme/widget#7 (handle watch_acme_widget_7) -- out-of-instance writes are hard-denied",
+			wantPassthrough: []string{"--permission-mode", "dontAsk", "--name", "watch_acme_widget_7-abababab", "--strict-mcp-config", "--setting-sources", "user", "--settings", watchCharSettingsPath},
+			wantLine:        "niwa watch: staged review for acme/widget#7 (handle watch_acme_widget_7-abababab) -- out-of-instance writes are hard-denied",
 			wantRecorded:    true,
 		},
 		{
 			name:            "sandboxed_deny",
 			plan:            reviewPlan{sandbox: true},
 			unparseable:     true,
-			wantPassthrough: []string{"--permission-mode", "dontAsk", "--name", "watch_acme_widget_7", "--strict-mcp-config", "--setting-sources", "user", "--settings", watchCharSettingsPath},
-			wantLine:        "niwa watch: staged review for acme/widget#7 (handle watch_acme_widget_7) -- out-of-instance writes are hard-denied",
+			wantPassthrough: []string{"--permission-mode", "dontAsk", "--name", "watch_acme_widget_7-abababab", "--strict-mcp-config", "--setting-sources", "user", "--settings", watchCharSettingsPath},
+			wantLine:        "niwa watch: staged review for acme/widget#7 (handle watch_acme_widget_7-abababab) -- out-of-instance writes are hard-denied",
 			wantRecorded:    false,
 		},
 	}
@@ -379,7 +379,7 @@ func TestWatchCharacterization_StageReview(t *testing.T) {
 			if !reflect.DeepEqual(got, tc.wantPassthrough) {
 				t.Errorf("passthrough = %q, want %q", launch.Passthrough, tc.wantPassthrough)
 			}
-			assertSingleNameValue(t, launch.Passthrough, "watch_acme_widget_7")
+			assertSingleNameValue(t, launch.Passthrough, "watch_acme_widget_7-abababab")
 
 			// Watch instance naming: <config>+watch_acme_widget_7-<8hex>.
 			if fakes.provisioned.root != root {
@@ -413,12 +413,12 @@ func TestWatchCharacterization_StageReview(t *testing.T) {
 				t.Errorf("fetch token = %q, want empty", fetch.token)
 			}
 
-			rec, err := watch.LoadStagedRecord(root, "watch_acme_widget_7")
+			rec, err := watch.LoadStagedRecord(root, "watch_acme_widget_7-abababab")
 			if err != nil {
 				t.Fatalf("LoadStagedRecord: %v", err)
 			}
-			if rec.Handle != "watch_acme_widget_7" {
-				t.Errorf("record Handle = %q, want %q", rec.Handle, "watch_acme_widget_7")
+			if rec.Handle != "watch_acme_widget_7-abababab" {
+				t.Errorf("record Handle = %q, want %q", rec.Handle, "watch_acme_widget_7-abababab")
 			}
 			if rec.DispatchedSHA != "0123456789abcdef0123456789abcdef01234567" {
 				t.Errorf("record DispatchedSHA = %q", rec.DispatchedSHA)
@@ -654,7 +654,7 @@ func TestWatchReviewLaunch_EnvShaping(t *testing.T) {
 	if v, _ := envValue(t, launch.Env, config.ReapKeyEnv); v != minted {
 		t.Errorf("launch NIWA_REAP_KEY = %q, want %q", v, minted)
 	}
-	rec, err := watch.LoadStagedRecord(root, "watch_acme_widget_7")
+	rec, err := watch.LoadStagedRecord(root, "watch_acme_widget_7-abababab")
 	if err != nil {
 		t.Fatal(err)
 	}
