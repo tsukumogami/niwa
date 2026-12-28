@@ -55,6 +55,10 @@ func TestPrepareInstanceBesideEveryCall(t *testing.T) {
 			return fmt.Sprintf("%+v", l), err
 		},
 		"RemovalVerdict": func(s fixturews.Session) (string, error) { return asked(ctx, s, nil) },
+		"ReadGateRecord": func(s fixturews.Session) (string, error) { return recorded(ctx, s.ID) },
+	}
+	for _, s := range []fixturews.Session{w.Running, w.Stopped} {
+		recordSteps(t, s)
 	}
 	names := []string{"PrepareInstance", "RegisterSession", "EndHold"} // TestRegisteringAndEndingBesideEveryCall
 	each := func(use func(what string, call func() (string, error))) {

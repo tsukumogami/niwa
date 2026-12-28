@@ -7,13 +7,17 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
 
+	"golang.org/x/sys/unix"
+
 	"github.com/tsukumogami/niwa/internal/authority"
 	"github.com/tsukumogami/niwa/internal/filelock"
 	"github.com/tsukumogami/niwa/internal/gate"
+	"github.com/tsukumogami/niwa/internal/gaterecord"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -224,6 +228,84 @@ func TestGateHookAfterVerdictWritesShareOneLimit(t *testing.T) {
 	case <-slower:
 	default:
 		t.Error("the hook went on when the first of two writes was done")
+	}
+}
+
+// printTime is a writer that keeps when it was last written to.
+type printTime struct {
+	bytes.Buffer
+	at time.Time
+}
+
+func (p *printTime) Write(b []byte) (int, error) {
+	p.at = time.Now()
+	return p.Buffer.Write(b)
+}
+
+// The mode and the step's entry wait for their locks at the same time. With
+// both locks held, a call prints the verdict it would have, marks the change it
+// missed and is over within the one limit. One wait after the other would take
+// at least 110 ms: 50 for the store's lock and 60 for the record's.
+func TestGateHookWaitsForBothLocksAtOnce(t *testing.T) {
+	home := gateTestEnv(t)
+	w, inst := gateWorkspace(t, authority.Autonomous)
+	prev := afterVerdictLimit
+	t.Cleanup(func() { afterVerdictLimit = prev })
+	afterVerdictLimit = time.Minute
+	want := hookDoc(t, inst, seenPayload(t, inst, "bypassPermissions", nil))
+	wantSeen(t, w.root, "before the locks are held", "bypassPermissions")
+	if n := len(recordOf(t, home, showSessionA).Entries); n != 1 {
+		t.Fatalf("%d entries, want the call's one", n)
+	}
+	afterVerdictLimit = prev
+
+	release, err := filelock.WaitFileLock(t.Context(), filepath.Join(workspace.RunningModeDir(w.root), ".lock"), "test", time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+	f, err := os.Open(filepath.Join(gaterecord.Dir(home), showSessionA+".jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	if err := unix.Flock(int(f.Fd()), unix.LOCK_EX); err != nil {
+		t.Fatal(err)
+	}
+
+	// The shortest of several calls, since a busy machine only adds time.
+	const limit = 105 * time.Millisecond
+	shortest := time.Hour
+	for try := 0; try < 20 && shortest >= limit; try++ {
+		var out printTime
+		cmd := newGateHookCmd()
+		cmd.SetIn(strings.NewReader(seenPayload(t, inst, "plan", nil)))
+		cmd.SetOut(&out)
+		cmd.SetArgs([]string{"-C", inst})
+		if err := cmd.Execute(); err != nil {
+			t.Fatal(err)
+		}
+		shortest = min(shortest, time.Since(out.at))
+		var got gate.HookDoc
+		if err := json.Unmarshal(out.Bytes(), &got); err != nil {
+			t.Fatal(err)
+		}
+		if !reflect.DeepEqual(got, want) {
+			t.Fatalf("printed %+v with both locks held, want %+v", got, want)
+		}
+	}
+	if shortest >= limit {
+		t.Errorf("with both locks held, the call took %v after its verdict, want less than %v", shortest, limit)
+	}
+	// A busy machine may leave the mark to be made after the call.
+	for end := time.Now().Add(20 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		rec, err := workspace.ReadRunningMode(w.root, showSessionA)
+		if err == nil && rec.Mode == "bypassPermissions" && rec.Unsettled {
+			break
+		}
+		if time.Now().After(end) {
+			t.Fatalf("recorded %+v (%v), want bypassPermissions marked as out of date", rec, err)
+		}
 	}
 }
 

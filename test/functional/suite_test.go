@@ -765,6 +765,7 @@ func initializeScenario(ctx *godog.ScenarioContext, binPath string) {
 	registerAuthorityResumeSteps(ctx)
 	registerAuthorityGateSteps(ctx)
 	registerAuthorityCheckSteps(ctx)
+	registerGateRecordSteps(ctx)
 	registerAuthorityPassOnSteps(ctx)
 	registerAuthorityCaptureSteps(ctx)
 	registerAuthorityBlockSteps(ctx)

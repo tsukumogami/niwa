@@ -96,7 +96,7 @@ func readShirabeManifest(t *testing.T) []string {
 const (
 	ackProgram = "names a program it runs at run time ($KOTO, $NIWA, $GH, a sibling script's path), " +
 		"so no reading says what runs; each sibling script is checked here on its own"
-	ackGhRuntime  = "calls gh or git with a subcommand, endpoint, field, refspec, ref or query built at run time"
+	ackGhRuntime  = "calls gh or git with a subcommand, endpoint, flag, field, refspec, ref or query built at run time"
 	ackWrapper    = "runs gh through a helper function of its own (a deadline or read wrapper), which the classifier reads as an unlisted wrapper"
 	ackSed        = "hands sed a script built at run time, which could carry sed's e command"
 	ackUnmodelled = "uses a shell feature the classifier doesn't model (it sets a special variable such as " +
@@ -118,7 +118,8 @@ func ackFor(op shellops.Operation) string {
 	case shellops.ReasonUnmodelled:
 		return ackUnmodelled
 	case shellops.ReasonRefspec, ReasonRef, shellops.ReasonGraphQLInput, shellops.ReasonAPIFields,
-		shellops.ReasonUnlistedWorkflow, shellops.ReasonGhSubcommand, shellops.ReasonGitSubcommand:
+		shellops.ReasonUnlistedWorkflow, shellops.ReasonGhSubcommand, shellops.ReasonGitSubcommand, shellops.ReasonGhFlags,
+		shellops.ReasonGhMethodHeader:
 		return ackGhRuntime
 	case shellops.ReasonNonLiteralWord, shellops.ReasonRunTime, shellops.ReasonEvalSink, shellops.ReasonNonLiteralText:
 		if len(op.Argv) > 0 {
@@ -210,10 +211,11 @@ var shirabeAcknowledged = map[string]string{
 	"skills/work-on/scripts/check-pr-output.sh":             ackProgram,
 	"skills/work-on/scripts/ci-argv-jobs.sh":                ackProgram,
 	"skills/work-on/scripts/ci-cancel-after-merge.sh":       ackProgram,
-	"skills/work-on/scripts/ci-none-declared.sh":            ackProgram,
+	"skills/work-on/scripts/ci-none-declared.sh":            ackProgram + "; " + ackGhRuntime,
 	"skills/work-on/scripts/ci-relevant.sh":                 ackSed,
 	"skills/work-on/scripts/clean-build-output.sh":          ackProgram,
 	"skills/work-on/scripts/panel-scope.sh":                 ackProgram + "; " + ackSed,
+	"skills/work-on/scripts/pr-checks.sh":                   ackGhRuntime,
 	"skills/work-on/scripts/probe.sh":                       ackProgram,
 	"skills/work-on/scripts/record-changed-paths.sh":        ackProgram,
 	"skills/work-on/scripts/red-first.sh":                   ackProgram,

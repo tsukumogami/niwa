@@ -5,7 +5,7 @@ running the `niwa` command and parsing what it prints. The module's root
 package, `github.com/tsukumogami/niwa`, is that library. It runs the same code
 as the matching command, so the two give the same answer.
 
-Nine calls exist so far:
+Ten calls exist so far:
 
 - `ListSessions` lists sessions, as `niwa sessions` does.
 - `LockInstance` takes the lock niwa's commands take on an instance.
@@ -14,6 +14,8 @@ Nine calls exist so far:
 - `SessionAuthority` says what a session may settle, as `niwa authority check`
   does.
 - `ReadLaunchRecords` reads which sessions niwa dispatched in a workspace.
+- `ReadGateRecord` reads what niwa's gate decided about a session's guarded
+  steps, as `niwa gate record` does.
 - `CallerStanding` says who is running your program: a person, an agent, or
   neither that niwa can tell.
 - `PrepareInstance` creates an instance for a session your program will start, as
@@ -22,16 +24,17 @@ Nine calls exist so far:
   neither while your program needs them.
 - `EndHold` ends the hold once the session is over.
 
-`*SessionList`, `*Verdict` and `*Authority`, the answers of `ListSessions`,
-`RemovalVerdict` and `SessionAuthority`, each have the method
-`WriteJSON(w io.Writer) error`, which writes the answer as the matching command's
-JSON document. `*LaunchRecords`, `Standing`, `*PreparedInstance` and `*Registration`, the
-answers of the other calls that give one, have none.
+`*SessionList`, `*Verdict`, `*Authority` and `*GateRecord`, the answers of
+`ListSessions`, `RemovalVerdict`, `SessionAuthority` and `ReadGateRecord`, each
+have the method `WriteJSON(w io.Writer) error`, which writes the answer as the
+matching command's JSON document. `*LaunchRecords`, `Standing`,
+`*PreparedInstance` and `*Registration`, the answers of the other calls that give
+one, have none.
 
 Several goroutines may make any of these calls at once. They may also share an
 answer: several can read one `SessionList`, `Verdict`, `Authority`,
-`LaunchRecords`, `PreparedInstance` or `Registration`, and write it out as JSON where it has a
-`WriteJSON`, as long as none of them changes it.
+`LaunchRecords`, `GateRecord`, `PreparedInstance` or `Registration`, and write it
+out as JSON where it has a `WriteJSON`, as long as none of them changes it.
 
 A program in another language runs niwa's commands instead and reads their
 `--json` output, which stays as [its guide](program-results.md) documents it.
@@ -422,6 +425,51 @@ configuration aside, a niwa command puts it back; these two leave it where it is
 `not-instance-root`. For one whose configuration is refreshed during the call it
 gives `failed`. Ask again once the refresh is over, or once a niwa command has
 put the configuration back.
+
+## What the gate decided
+
+```go
+r, err := niwa.ReadGateRecord(ctx, sessionID)
+if err != nil {
+	return err
+}
+for _, e := range r.Entries {
+	switch e.Kind {
+	case niwa.GateAnswer:
+		fmt.Println(e.Time, "answered:", e.State, e.Level, e.Held)
+	case niwa.GateStep:
+		for _, s := range e.Steps {
+			fmt.Println(e.Time, s.Operation, s.Verdict, s.Reason, e.Disagrees)
+		}
+	}
+}
+```
+
+`ReadGateRecord` reads the record niwa's gate and `niwa authority check` keep for
+a session, as `niwa gate record` does: each call with a guarded step, passed or
+refused, and each answer of the check. `Entries` has them oldest first, for every
+id the session's dispatch ran under, and `Sessions` names those ids. The gate
+policy guide says [what is recorded](gate-policy.md#what-is-recorded), [what
+`Disagrees` means](gate-policy.md#what-a-mark-means) and [how long it's
+kept](gate-policy.md#how-long-its-kept-and-how-large-it-gets).
+
+The record can have gaps: an entry that couldn't be written in time is missing, so a step that isn't listed doesn't mean nothing happened.
+
+- A `Verdict` of `none` says the call passed the gate, not that it ran.
+- `State` is one of `SessionAuthority`'s, `GateAnswerUnknown` for an answer that
+  couldn't be given, or empty for a step decided without the grant.
+- An entry of a kind your program doesn't know comes from a later niwa. Pass
+  over it.
+- `Unread` counts the lines that hold no entry niwa can read.
+
+A session with no record gives no entries and no error. An id that isn't a
+lowercase UUID gives the reason `session-id-invalid`, and a record that is there
+and can't be read gives `failed`. The record is under `HOME`. The call writes
+nothing and sets no time limit, and `SessionAuthority` leaves no entry in the
+record.
+
+`r.WriteJSON(w)` writes the document `niwa gate record --json` prints. It writes
+the entries as they are stored, so it also holds what a later niwa added.
 
 ## Preparing an instance
 
@@ -1072,7 +1120,9 @@ run that found no release to compare with.
   when it only describes the document. `TestEveryVerdictMemberIsProjectedOrListed`
   and `verdictOnlyInDocument` in `verdict_test.go` do the same for the verdict, and
   `TestEveryAuthorityMemberIsProjectedOrListed` and `authorityOnlyInDocument` in
-  `authority_test.go` for a session's authority.
+  `authority_test.go` for a session's authority, and
+  `TestEveryGateRecordMemberIsProjectedOrListed` and `gateRecordOnlyInDocument`
+  in `gaterecord_test.go` for an entry of the gate's record.
 - A new exported function fails `TestTheOutsideProgramCallsEverything` until
   `compat/consumer` calls it, and `TestCallsAtTheSameTime` and
   `TestCallerStandingBesideEveryCall` until each overlaps it with every other

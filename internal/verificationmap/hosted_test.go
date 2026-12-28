@@ -146,10 +146,11 @@ var guardSteps = []string{
 // keeps go test's own status. Nor are the lists of pinned tests and of tests
 // that read docs/, which can move a test from one part to another but not out
 // of all of them, nor internal/cli's flag -test.tests-from: unit-suite.sh
-// compares what a part ran with its names. Nor is macos-packages.sh, which picks
-// packages for the macOS jobs only.
+// compares what a part ran with its names. Nor are macos-packages.sh, which picks
+// packages for the macOS jobs only, and macos-removal.sh, which picks and runs
+// internal/removal's two halves there.
 var unitScripts = map[string]string{
-	"scripts/ci/unit-suite.sh":  "5bdc2b8466b87987013bd48fb54db70277449a7a5bbabcea08188091e40fc4ea",
+	"scripts/ci/unit-suite.sh":  "3c898098720d9fc525fa1b3ee15852cfd1f10b4f52d969db93d36129a0344a3b",
 	"scripts/ci/check-split.sh": "7e09b7f8167fedd33af1408fc1e17ee2dbdaefb3bbbb71b316c395e7590131d6",
 	"scripts/ci/cli-shard.sh":   "cc19e3c702777ee81de903ccfb5a1e568485eac8cec762e7996afef6957e1849",
 }

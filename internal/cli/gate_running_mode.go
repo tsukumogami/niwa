@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/tsukumogami/niwa/internal/config"
+	"github.com/tsukumogami/niwa/internal/gaterecord"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -48,18 +49,23 @@ func (g *gateContext) seenMode(p gatePayload) (seen seenMode, ok bool) {
 	return seenMode{root: g.root, sessionID: p.SessionID, mode: mode, at: g.started}, true
 }
 
-// keepSeenMode records what the call showed, if it showed anything, and
-// returns once that is done or the limit has passed. A failure is ignored:
-// where it can, the store marks the mode it couldn't change.
-func keepSeenMode(seen <-chan seenMode) {
-	var s seenMode
+// keepAfterVerdict writes what a call leaves behind: the mode it showed, if it
+// showed one, and its step's entry in the session's record, if it has one. It
+// returns once both are done or the limit has passed. A failure is ignored:
+// where it can, the store marks the mode it couldn't change, and an entry that
+// wasn't written is a gap in the record.
+func keepAfterVerdict(seen <-chan seenMode, step *gaterecord.Entry) {
+	var writes []func()
 	select {
-	case s = <-seen:
+	case s := <-seen:
+		record := recordRunningMode
+		writes = append(writes, func() { _ = record(s.root, s.sessionID, s.mode, s.at) })
 	default:
-		return
 	}
-	record := recordRunningMode
-	writeAfterVerdict(func() { _ = record(s.root, s.sessionID, s.mode, s.at) })
+	if step != nil {
+		writes = append(writes, func() { appendGateRecord(*step) })
+	}
+	writeAfterVerdict(writes...)
 }
 
 // writeAfterVerdict starts writes side by side and returns once they are done

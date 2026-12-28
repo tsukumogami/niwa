@@ -18,6 +18,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/agent"
 	"github.com/tsukumogami/niwa/internal/agentplan"
 	"github.com/tsukumogami/niwa/internal/authority"
+	"github.com/tsukumogami/niwa/internal/childoutput"
 	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/enginebase"
@@ -833,7 +834,7 @@ func runResume(cmd *cobra.Command, args []string) error {
 		undoLaunch()
 		// The error carries what the agent printed, which the document
 		// leaves to standard error.
-		if launchDir != filepath.Clean(instancePath) && strings.Contains(err.Error(), claudeNotTrusted) {
+		if launchDir != filepath.Clean(instancePath) && strings.Contains(childoutput.Text(err), claudeNotTrusted) {
 			trust := fmt.Sprintf("Claude Code doesn't trust %s, the directory the session has to start in; to have it trusted, %s", launchDir, launchplan.StartDirTrustRemedy(instancePath, launchDir))
 			return refuse(&documentedError{
 				err:    fmt.Errorf("niwa: error: launching the resumed worker: %w\n%s", err, trust),
@@ -1467,14 +1468,15 @@ func realResumeLaunch(ctx context.Context, bin string, args []string, dir string
 	cmd.Dir = dir
 	cmd.Env = env
 	if out, err := cmd.CombinedOutput(); err != nil {
-		msg := strings.TrimSpace(string(out))
+		msg := strings.TrimSpace(childoutput.Scrub(childoutput.Handed(ctx, cmd), string(out)))
 		if len(msg) > 2048 {
 			msg = msg[len(msg)-2048:]
 		}
+		err = fmt.Errorf("launching %s: %w", filepath.Base(bin), err)
 		if msg != "" {
-			return fmt.Errorf("launching %s: %w: %s", filepath.Base(bin), err, msg)
+			err = fmt.Errorf("%w: %s", err, msg)
 		}
-		return fmt.Errorf("launching %s: %w", filepath.Base(bin), err)
+		return childoutput.Said(err, string(out))
 	}
 	return nil
 }

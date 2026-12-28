@@ -125,7 +125,10 @@ read, an instance another session uses or might, an instance a live process
 is using (each is named by its pid, program and first argument, with nothing
 shown after the argument's first space, colon, =, comma or semicolon, or a
 full-width or small form of one), and an
-instance the workspace's before-removal gate keeps. The gate
+instance the workspace's before-removal gate keeps. So is an instance with a
+session niwa stopped and still owes a wake, gave up on waking or can't tell
+about; no flag of cleanup goes past that, and niwa destroy --force <name> is
+what removes it anyway. The gate
 is asked with step destroy, as niwa destroy asks it, and only when nothing
 about the instance's sessions blocks the cleanup; otherwise a gate the
 workspace declares is named as not checked. An instance holding work
@@ -1027,6 +1030,24 @@ func cleanupInstance(ctx context.Context, cc *removalpass.ClaudeCalls, c session
 		listing = removalpass.ListProcessesFunc(ctx, env)
 	}
 
+	// A wake niwa owes a session of the instance, or gave up on, is asked about
+	// before the gate, which isn't run once the sessions keep the instance.
+	// Neither --discard-unpushed nor --confirm waives it. What can't be told adds
+	// nothing to a cleanup that is refused already: what stopped the check may be
+	// what refused it, and running cleanup again asks afresh.
+	checkOwedWakes := func() {
+		refused := b.blocked()
+		for _, it := range removalpass.OwedWakeItems(root, dir) {
+			if refused && it.Answer == clidoc.AnswerCouldNotCheck {
+				continue
+			}
+			b.refuseAnswered(it.Answer, retaskStateUnknown, "instance %s was kept: %s; nothing was removed; %s", c.InstanceName, it.Reason, owedWakeWay([]string{dir}))
+		}
+	}
+	if p.onDisk {
+		checkOwedWakes()
+	}
+
 	// The gate is asked with destroy's step: to the workspace's command a
 	// cleanup is a destroy of one instance. Nothing says the command only
 	// answers, so it isn't run when the checks of the instance's sessions
@@ -1288,6 +1309,7 @@ func cleanupInstance(ctx context.Context, cc *removalpass.ClaudeCalls, c session
 		// since. A re-read that finds something restores the marker.
 		restoreMarker, err = removalpass.BeginRemoval(dir, func() error {
 			cleanupRecheck(worktrees, env)
+			checkOwedWakes()
 			if !b.blocked() {
 				lookAgain()
 			}

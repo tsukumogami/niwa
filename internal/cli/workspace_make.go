@@ -19,6 +19,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/github"
 	"github.com/tsukumogami/niwa/internal/githubclient"
 	"github.com/tsukumogami/niwa/internal/provision"
+	"github.com/tsukumogami/niwa/internal/secret"
 	"github.com/tsukumogami/niwa/internal/sessionlist"
 	"github.com/tsukumogami/niwa/internal/shownurl"
 	"github.com/tsukumogami/niwa/internal/workspace"
@@ -364,8 +365,8 @@ func runClaimedMake(parent context.Context, cmd *cobra.Command, sink progressSin
 	provision.ConfigureDeveloperHome(applier)
 	defer wireKeyReport(applier, cmd.ErrOrStderr())()
 	provision.ConfigurePluginInstall(applier, false)
-	applier.PrewarmDeclaredPlugins = func(_ context.Context, instanceRoot string, r *workspace.Reporter, skipInstall bool) {
-		provision.PrewarmDeclaredPluginsWith(ctx, instanceRoot, r, skipInstall)
+	applier.PrewarmDeclaredPlugins = func(made context.Context, instanceRoot string, r *workspace.Reporter, skipInstall bool) {
+		provision.PrewarmDeclaredPluginsWith(secret.WithRedactor(ctx, secret.RedactorFrom(made)), instanceRoot, r, skipInstall)
 	}
 	applier.CloneWorkers = globalCfg.CloneWorkers()
 	if gDir, gErr := config.GlobalConfigDir(); gErr == nil {

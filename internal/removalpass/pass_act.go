@@ -795,10 +795,11 @@ func (a *PassActor) actReap(t PassUnit, unit removal.Unit, p removal.Policy, dir
 	// and the snapshot again compared with the re-read's (the marker's
 	// lifecycle left out of the hash, since the flip changed it on
 	// purpose), each worktree's configuration, the session store and
-	// listing, and last the instance judged again for a file or a repository
-	// that wasn't there when the rule read it, and whether a program that
-	// hosts Claude Code holds it now. A read that finds a change restores the
-	// marker and keeps the unit with nothing removed.
+	// listing, whether niwa owes one of its sessions a wake, and last the
+	// instance judged again for a file or a repository that wasn't there when
+	// the rule read it, and whether a program that hosts Claude Code holds it
+	// now. A read that finds a change restores the marker and keeps the unit
+	// with nothing removed.
 	lastCheck := a.LastSessionCheck
 	if marked {
 		lastCheck = func(t PassUnit) KeepWhy {
@@ -821,6 +822,11 @@ func (a *PassActor) actReap(t PassUnit, unit removal.Unit, p removal.Policy, dir
 			}
 		}
 		if why := lastCheck(t); why.Reason != "" {
+			postFlip = why
+			return errors.New(why.Reason)
+		}
+		// A wake the watcher came to owe since the facts were read.
+		if why := owedWakeWhy(a.Root, t.InstancePath); why.Reason != "" {
 			postFlip = why
 			return errors.New(why.Reason)
 		}

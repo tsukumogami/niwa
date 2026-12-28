@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/tsukumogami/niwa/internal/agentplan"
+	"github.com/tsukumogami/niwa/internal/childoutput"
 	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/launchplan"
 	"github.com/tsukumogami/niwa/internal/lineage"
@@ -243,13 +244,18 @@ func realRetaskWake(ctx context.Context, bin string, args []string, dir string, 
 	cmd := exec.CommandContext(ctx, bin, args...)
 	cmd.Dir = dir
 	cmd.Env = env
-	cmd.Stderr = stderr
+	said := newWakeTail()
+	if stderr != nil {
+		scrubbed := childoutput.NewWriter(childoutput.Handed(ctx, cmd), stderr)
+		defer scrubbed.Close()
+		cmd.Stderr = io.MultiWriter(said, scrubbed)
+	}
 	cmd.WaitDelay = wakeStderrWaitDelay
 	if err := cmd.Run(); err != nil {
 		if errors.Is(err, exec.ErrWaitDelay) {
 			return nil
 		}
-		return fmt.Errorf("%s exited: %w", filepath.Base(bin), err)
+		return childoutput.Said(fmt.Errorf("%s exited: %w", filepath.Base(bin), err), said.String())
 	}
 	return nil
 }

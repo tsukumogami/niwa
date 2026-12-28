@@ -22,7 +22,9 @@ func TestDecideGrantCoversPossibleMatch(t *testing.T) {
 		t.Errorf("holder: rule %q reason %q", v.Rule, v.Reason)
 	}
 	wantVerdict(t, "not held", decideCmd(rerun, p, other, "bypassPermissions"), VerdictDeny,
-		"unresolved (unlisted-workflow); could be release-workflow; name the workflow file, or the run by its id and a literal --repo")
+		"unresolved (unlisted-workflow); could be release-workflow; name the workflow file, or the run or one --job by its id, and a literal --repo; give --job and --repo once, and only flags the command has")
+	wantVerdict(t, "a run-time method", decideCmd(`gh api -X "$M" repos/o/r`, p, other, "bypassPermissions"), VerdictDeny, "unresolved (gh-flags)", "write the subcommand first, each flag once as gh's manual names it, its value literal; give one endpoint; write a repository or {branch} out")
+	wantVerdict(t, "a flag before the group", decideCmd("gh --other pr view 1", p, other, "bypassPermissions"), VerdictDeny, "unresolved (gh-flags)", "write the subcommand first, each flag once as gh's manual names it, its value literal; give one endpoint; write a repository or {branch} out")
 	wantVerdict(t, "record unusable", decideCmd(rerun, p, unusable(""), "bypassPermissions"), VerdictDeny, "unresolved (unlisted-workflow)")
 	wantVerdict(t, "marker, not dispatched", decideCmd(rerun, p, notDispatched(true), "bypassPermissions"), VerdictDeny, "unresolved (unlisted-workflow)")
 	wantVerdict(t, "not dispatched", decideCmd(rerun, p, notDispatched(false), "default"), VerdictAsk, "unresolved (unlisted-workflow)")
@@ -83,4 +85,23 @@ func TestDecideGrantCoversPossibleCommandRule(t *testing.T) {
 	// The ask rule beside it still refuses the holder.
 	q, _ := mustPolicy(t, releaseAskTable(table("niwa apply", "cut-release")), nil)
 	wantVerdict(t, "possible ask rule", decideCmd("niwa app*", q, holder, "bypassPermissions"), VerdictDeny, "could match ask rule niwa apply")
+}
+
+// TestGhReasonsAreWhole: the reason of a gh command that could be any step gh
+// takes is under MaxReason with each hint below, so none is cut.
+func TestGhReasonsAreWhole(t *testing.T) {
+	ops := classify(`gh api -X "$M" repos/o/r`, Floor()).Operations
+	if len(ops) != 1 || len(ops[0].CouldBe) < 2 {
+		t.Fatalf("a run-time method: %+v, want one operation with every kind of gh", ops)
+	}
+	for _, why := range []string{
+		shellops.ReasonGhFlags, shellops.ReasonGhMethodHeader, shellops.ReasonGhSubcommand,
+		shellops.ReasonGhExtension, shellops.ReasonGraphQLInput, shellops.ReasonAPIFields,
+	} {
+		op := ops[0]
+		op.Reason = why
+		if r := unresolvedReason(op, true); len(r) >= MaxReason {
+			t.Errorf("%s: a reason of %d bytes, want under %d: %s", why, len(r), MaxReason, r)
+		}
+	}
 }

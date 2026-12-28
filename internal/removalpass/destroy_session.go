@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/tsukumogami/niwa/internal/agent"
+	"github.com/tsukumogami/niwa/internal/childoutput"
 	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/observe/runner"
@@ -417,20 +418,21 @@ func RealRemoveClaudeSession(ctx context.Context, id string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	out, err := cmd.CombinedOutput()
+	printed, err := cmd.CombinedOutput()
+	out := childoutput.Scrub(childoutput.Handed(ctx, cmd), string(printed))
 	if err != nil {
-		msg := FirstLine(string(out), err)
+		msg := FirstLine(out, err)
 		if ctx.Err() != nil {
 			msg = fmt.Sprintf("timed out after %s", ClaudeRemoveTimeout)
 		}
-		return string(out), fmt.Errorf("Claude Code's removal of session %s: %s", id, msg)
+		return out, fmt.Errorf("Claude Code's removal of session %s: %s", id, msg)
 	}
 	if err := jobDirLeft(callCtx, cc.JobsRoot, ClaudeSessionRow{ID: id, SessionID: recorded}); err != nil {
 		// Without Claude Code's output: it says removed, and a caller that
 		// prints its first line would leave out the directory err names.
 		return "", err
 	}
-	return string(out), nil
+	return out, nil
 }
 
 // StoppedSessionRow lists Claude Code's sessions through ctx's ClaudeCalls

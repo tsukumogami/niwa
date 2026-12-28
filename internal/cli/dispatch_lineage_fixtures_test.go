@@ -172,6 +172,7 @@ func TestLineage_OnlyDispatchNamesTheVariable(t *testing.T) {
 		"internal/cli/dispatch_launcher.go": true,
 		"internal/cli/dispatch_lineage.go":  true,
 		"internal/launchplan/env.go":        true,
+		"internal/launchplan/inherited.go":  true,
 		"internal/launchplan/settings.go":   true,
 		// The config load refuses the name in [session.dispatch_env], so a
 		// declared pass-through can't stand in for lineage.
