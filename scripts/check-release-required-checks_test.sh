@@ -13,7 +13,8 @@
 # Then the way back, from the jobs to the list: a line taken out of the
 # repository's own list, a matrix listed in part (bare lines and "<file>:"
 # lines) or by all but one combination of two axes, one listed in both forms,
-# a name with a backslash, matrices nobody listed, a job of the same name in
+# a name with a backslash or that reads as a number, a workflow that can't be
+# read a second time, matrices nobody listed, a job of the same name in
 # another workflow, a combination whose name can't be worked out, and
 # a line for a part the matrix no longer has.
 #
@@ -270,6 +271,25 @@ expect "a matrix of two axes misses the one combination without a line" 1 "^miss
 d=$(fixture backslash 'ci.yml: Back\\slash 1')
 printf '%s\n' 'on: {push: {branches: [main]}, workflow_dispatch: }' 'jobs: {b: {name: "Back\\slash ${{ matrix.n }}", strategy: {matrix: {n: [1]}}, runs-on: x, steps: [{run: "true"}]}}' >"$d/ci.yml"
 expect "a name with a backslash matches its ci.yml: line" 0 - "$d"
+d=$(fixture barebackslash 'Back\\slash 1')
+cp "$work/backslash/ci.yml" "$d/"
+expect "and its bare line" 0 - "$d"
+
+d=$(fixture number 'ci.yml: 1')
+printf '%s\n' 'on: workflow_dispatch' 'jobs: {n: {name: "1.0", runs-on: x, steps: [{run: "true"}]}}' >"$d/ci.yml"
+expect "a line 1 doesn't stand for a job named 1.0" 1 "^unknown: 'ci.yml: 1' is not a job" "$d"
+
+# A yq that fails the third time it is given test.yml, which is when the check
+# goes back from the jobs to the list.
+d=$(fixture unread 'test.yml: Mac 1')
+printf '%s\n' "$filtered_dispatch" >"$d/test.yml"
+mkdir "$d/bin"
+printf '%s\n' '#!/usr/bin/env bash' \
+  'case "$*" in *test.yml) echo read >>"$READS"; [ "$(wc -l <"$READS")" -lt 3 ] || exit 1 ;; esac' \
+  'exec "$REAL_YQ" "$@"' >"$d/bin/yq"
+chmod +x "$d/bin/yq"
+READS="$d/reads" REAL_YQ=$(command -v yq) PATH="$d/bin:$PATH" \
+  expect "a workflow that can't be read again is an error, not a whole list" 2 "cannot read .*/test.yml" "$d"
 
 d=$(fixture unlisted 'test.yml: Mac 1\ntest.yml: Mac 2\nTests')
 printf '%s\n' "$filtered_dispatch" >"$d/test.yml"

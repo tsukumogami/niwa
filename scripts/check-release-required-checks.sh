@@ -88,7 +88,8 @@ if [ "${#lines[@]}" -eq 0 ]; then
   exit 1
 fi
 
-# One line per job of a workflow, a matrix job once per combination:
+# One line per job of a workflow, a matrix job once per combination, and none
+# for a call of a reusable workflow or for a matrix that isn't worked out:
 # "<always-run push 0|1>\t<dispatchable 0|1>\t<if>\t<check-run name>\t<job id>\t<name as worked out>".
 # The check-run name is empty when it's unknowable (still holds an expression),
 # so no list line matches it; the last field then shows what is left of it.
@@ -156,6 +157,8 @@ done
 
 # The jobs the list's lines name:
 # "<workflow file>\t<job id>\t<check-run name>\t<what the line puts before the name>".
+# An ambiguous line counts for every job it fits: left out, its name would be
+# called missing from a matrix that is listed whole.
 listed=""
 fail=0
 # A name reaches awk through the environment and is compared as text (the ""):
@@ -220,17 +223,20 @@ done
 # combination of its matrix. A job with no matrix has one, the one listed. A
 # missing name is printed in the form of the first line that names its matrix.
 while IFS=$'\t' read -r wf id prefix; do
-  [ -n "$wf" ] || continue
+  if ! out=$(jobs_of "$dir/$wf"); then
+    echo "check-release-required-checks: cannot read $dir/$wf" >&2
+    exit 2
+  fi
   missing=$(awk -F '\t' -v wf="$wf" -v id="$id" -v prefix="$prefix" '
-    NR == FNR { if ($1 == wf && $2 == id) have[$3] = 1; next }
-    $5 != id || seen[$6]++ { next }
+    NR == FNR { if ($1 == wf && $2 "" == id "") have[$3] = 1; next }
+    $5 "" != id "" { next }
     $4 == "" {
       printf "unknowable: \047%s\047 of %s is a job of a matrix the list names, but its check name can\047t be worked out here; give its matrix entry a literal value for everything the name uses\n", $6, wf
       next
     }
     !($4 in have) {
-      printf "missing: \047%s%s\047 is a job of a matrix the list names, but has no line of its own; add it to required-checks\n", prefix, $4
-    }' <(printf '%s' "$listed") <(jobs_of "$dir/$wf"))
+      printf "missing: \047%s%s\047 of %s is a job of a matrix the list names, but has no line of its own; add it to required-checks\n", prefix, $4, wf
+    }' <(printf '%s' "$listed") <(printf '%s\n' "$out"))
   if [ -n "$missing" ]; then
     printf '%s\n' "$missing"
     fail=1
