@@ -23,7 +23,8 @@ import (
 // XML or gob leave both out, as they do for PrepareOptions and with the same
 // exceptions. They show Args.
 //
-// It's for one start. Compose again for the next one.
+// It's for one start. When that fails, compose again for the next one. Starting a
+// session again once it has run isn't covered yet.
 //
 // Pass Env to the process as it is. A process started without one gets the
 // calling program's own variables, which aren't the session's.
@@ -277,7 +278,7 @@ func startEnv(shaped []string, shell, startID string) (env []string, simple bool
 	ownShell := false
 	for _, kv := range shaped {
 		switch name, _, _ := strings.Cut(kv, "="); name {
-		case "SHELL", launchreg.StartIDEnv, workspace.NiwaBinEnv:
+		case "SHELL", workspace.NiwaBinEnv:
 		case simpleEnv:
 			simple = true
 		case claudeShellEnv:
@@ -290,7 +291,7 @@ func startEnv(shaped []string, shell, startID string) (env []string, simple bool
 	if ownShell {
 		env = append(env, claudeShellEnv+"="+shell)
 	}
-	return append(env, launchreg.StartIDEnv+"="+startID), simple
+	return append(env, config.StartIDEnv+"="+startID), simple
 }
 
 // planLaunch works out the launch of the instance's session, once settle has

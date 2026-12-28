@@ -1697,9 +1697,10 @@ file for each session. While a program holds a session:
   they print one. No flag waives it, `--force` included.
 - `niwa resume` and `niwa retask` refuse the session with the same reason, since
   they would give it a second process. (Retask gives `invalid-record` for a session
-  whose launch a program composed, since niwa has no short id of it.) Nothing is stopped or started first, and
-  `--interrupt` doesn't waive it. A wake niwa sends itself, such as the notice of
-  an authority change, isn't sent either. When the instance's folder is gone,
+  whose launch a program composed, since niwa has no short id of it.) Nothing is
+  stopped or started first, and `--interrupt` doesn't waive it. A wake niwa sends
+  itself, such as the notice of an authority change, isn't sent either. When the
+  instance's folder is gone,
   `niwa resume` still refuses while a program holds a session in that instance,
   whichever session it is, and restores nothing. It knows the instance by the
   dispatch id in the launch record or by its path.

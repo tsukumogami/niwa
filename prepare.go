@@ -187,7 +187,7 @@ func PrepareInstance(ctx context.Context, opts PrepareOptions) (*PreparedInstanc
 		return nil, prepareError(ctx, text, err)
 	}
 	inst := &created.PreparedInstance
-	if inst.made != nil {
+	if inst.made != nil { // only a test's stand-in has none
 		for i, w := range inst.made.launch.warnings {
 			inst.made.launch.warnings[i] = text(w)
 		}

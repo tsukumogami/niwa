@@ -32,10 +32,6 @@ var (
 // keeps to put back.
 const maxSettingsBytes = 1 << 20
 
-// StartIDEnv is the variable that names one start of a session. A composed
-// launch sets it, and it's in no file.
-const StartIDEnv = "NIWA_START_ID"
-
 // NewStartID makes the id of one start.
 func NewStartID() (string, error) {
 	var id [16]byte
@@ -89,10 +85,10 @@ type Composing struct {
 }
 
 // Compose writes the records of a held session's launch: the lineage entry, the
-// authority record, its copy at the workspace root, the launch record, and last
-// the launch's settings file, at SettingsPath. The first four are written once and
-// left as they are by a later call for the same session, whose authority a person
-// can have changed. The settings file is written anew by each.
+// authority record's copy at the workspace root, the record itself, the launch
+// record, and last the launch's settings file, at SettingsPath. The first four are
+// written once and left as they are by a later call for the same session, whose
+// authority a person can have changed. The settings file is written anew by each.
 //
 // An instance has one launched session, and Compose refuses any other. The lineage
 // entry comes first, so that an authority record is never there without a record
@@ -254,7 +250,7 @@ func (c Composing) planFirst(now time.Time) ([]composeWrite, error) {
 			what: "the removal of session " + m.SessionID + "'s record",
 			do: func() error {
 				// It can have been registered in another instance since.
-				if now, err := workspace.ReadSessionMapping(c.Root, m.SessionID); err == nil && now.DispatchID != c.DispatchID {
+				if current, err := workspace.ReadSessionMapping(c.Root, m.SessionID); err == nil && current.DispatchID != c.DispatchID {
 					return nil
 				}
 				return deleteMapping(c.Root, m.SessionID)
@@ -279,8 +275,10 @@ func (c Composing) planFirst(now time.Time) ([]composeWrite, error) {
 	}), nil
 }
 
-// planAuthority gives the writes of the authority record and its copy, each when
-// it isn't there. When only one of the two is, the other is made from it.
+// planAuthority gives the writes of the authority record's copy at the workspace
+// root and of the record in the instance, each when it isn't there. The copy is the
+// one niwa's checks go by. So it's written first, a missing record is made from it,
+// and a missing copy is made from nothing: a record alone is refused.
 func (c Composing) planAuthority() ([]composeWrite, error) {
 	inInstance, haveRecord, err := workspace.ReadAuthorityRecord(c.Instance)
 	if err != nil {
@@ -290,29 +288,29 @@ func (c Composing) planAuthority() ([]composeWrite, error) {
 	if err != nil {
 		return nil, fmt.Errorf("the workspace's copy of the instance's %w", err)
 	}
+	if haveRecord && !haveCopy {
+		return nil, fmt.Errorf("%s, the workspace's copy of the instance's authority record, is gone; prepare a new instance", workspace.AuthorityCopyPath(c.Root, c.DispatchID))
+	}
 	rec := StrictRecord(c.DispatchID, c.MCPServers)
-	switch {
-	case haveRecord:
-		rec = inInstance
-	case haveCopy:
+	if haveCopy {
 		rec = atRoot
 	}
-	if rec.DispatchID != c.DispatchID {
+	if rec.DispatchID != c.DispatchID || haveRecord && inInstance.DispatchID != c.DispatchID {
 		return nil, errors.New("the instance's authority record has no dispatch id, or another one")
 	}
 	var writes []composeWrite
-	if !haveRecord {
-		writes = append(writes, composeWrite{
-			what: "the session's authority record",
-			do:   func() error { return WriteAuthorityRecord(c.Instance, rec) },
-			undo: func() error { return removeIfThere(workspace.AuthorityRecordPath(c.Instance)) },
-		})
-	}
 	if !haveCopy {
 		writes = append(writes, composeWrite{
 			what: "the copy of the session's authority record",
 			do:   func() error { return writeAuthorityCopy(c.Root, rec) },
 			undo: func() error { return workspace.RemoveAuthorityCopy(c.Root, c.DispatchID) },
+		})
+	}
+	if !haveRecord {
+		writes = append(writes, composeWrite{
+			what: "the session's authority record",
+			do:   func() error { return WriteAuthorityRecord(c.Instance, rec) },
+			undo: func() error { return removeIfThere(workspace.AuthorityRecordPath(c.Instance)) },
 		})
 	}
 	return writes, nil

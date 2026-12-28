@@ -5,11 +5,13 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
 
 	"github.com/tsukumogami/niwa/internal/agentplan"
+	"github.com/tsukumogami/niwa/internal/config"
 )
 
 // TestUserSettingsAttributesReadsTheFile: what each kind of settings file
@@ -167,5 +169,13 @@ func TestProgramAttributes(t *testing.T) {
 				t.Errorf("got %q in the variables, %q in the files, dropped %v; want %q, %q, %v", inEnv, inFiles, dropped, tc.inEnv, tc.inFiles, tc.dropped)
 			}
 		})
+	}
+}
+
+// The id of one session's start doesn't reach a session that one launches.
+func TestShapeEnv_LeavesTheStartIDOut(t *testing.T) {
+	env, _ := ShapeEnv([]string{"KEPT=1", config.StartIDEnv + "=another-start"}, EnvShape{})
+	if !slices.Equal(env, []string{"KEPT=1"}) {
+		t.Errorf("the environment is %q", env)
 	}
 }

@@ -71,7 +71,8 @@ const (
 )
 
 // A change looks whose the record is once it holds the record's lock: one that
-// waited for it goes by what the launch record says by then.
+// waited for it goes by what the launch record says by then. A host too slow to get
+// the change to the lock in the time given here makes the test pass, never fail.
 func TestAuthorityChange_LooksUnderTheLock(t *testing.T) {
 	f := newChangeFixture(t)
 	f.recordSession(t, modeTestSession)

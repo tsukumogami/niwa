@@ -185,8 +185,10 @@ func ReadAuthorityCopy(root, dispatchID string) (rec authority.Record, found boo
 // rewrite helper's lock file beside it. A copy that is already gone is not
 // an error. Only a rollback calls it: dispatch's, before any rewrite of the
 // record can run, and that of a composed launch, moments after it wrote the
-// copy and before the program has the launch. So removing the lock file doesn't
-// split two lock takers onto different inodes.
+// copy and before the program has the launch. It doesn't take the record's lock: a
+// person's change of a composed session's authority in those moments could leave
+// the record in the instance without its copy, and Compose refuses that instance
+// from then on.
 func RemoveAuthorityCopy(root, dispatchID string) error {
 	if !authority.ValidDispatchID(dispatchID) {
 		return nil

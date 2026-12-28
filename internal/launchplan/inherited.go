@@ -118,7 +118,7 @@ func UserSettingsAttributes(spec agentplan.LaunchSpec, home string, getenv func(
 		}
 		return refuse(InheritedInvalidJSON)
 	}
-	raw, ok := doc.Env["OTEL_RESOURCE_ATTRIBUTES"]
+	raw, ok := doc.Env[ResourceAttributes]
 	if !ok {
 		return "", nil
 	}

@@ -13,7 +13,8 @@ Eleven calls exist so far:
   `niwa reap --verdict-only` does.
 - `SessionAuthority` says what a session may settle, as `niwa authority check`
   does.
-- `ReadLaunchRecords` reads which sessions niwa dispatched in a workspace.
+- `ReadLaunchRecords` reads which sessions niwa dispatched in a workspace, and
+  which ones a program composed a launch for.
 - `ReadGateRecord` reads what niwa's gate decided about a session's guarded
   steps, as `niwa gate record` does.
 - `CallerStanding` says who is running your program: a person, an agent, or
@@ -746,6 +747,9 @@ for _, w := range l.Warnings {
 cmd := exec.Command(l.Program, append(slices.Clone(l.Args), "--print")...)
 cmd.Dir, cmd.Env = l.Dir, l.Env
 cmd.Stdin = strings.NewReader(l.FirstMessage)
+if err := cmd.Run(); err != nil {
+	return err
+}
 ```
 
 `ComposeLaunch` takes the `*Registration` your process got from `RegisterSession`,
@@ -789,7 +793,8 @@ and its old id is refused. A program that was restarted can't start the earlier
 session again through these calls yet.
 
 Every launch of a session has the same `--session-id`. How to start a session again
-once it has run isn't covered yet.
+once it has run isn't covered yet. To go on with one that ended, end its hold, and a
+person can then run `niwa resume` on it.
 
 A call that fails takes back what it wrote, and nothing an earlier call wrote. The
 session stays held, so compose again or end the hold. A call whose process was

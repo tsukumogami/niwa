@@ -927,6 +927,11 @@ const SessionStateDirEnv = "NIWA_SESSION_STATE_DIR"
 // contract other programs read, so the name is fixed.
 const ResumedFromEnv = "NIWA_RESUMED_FROM"
 
+// StartIDEnv names one start of a session a program launched with ComposeLaunch.
+// Only that launch sets it, in the process environment and in no file; every launch
+// removes an inherited value, so a session never has another one's.
+const StartIDEnv = "NIWA_START_ID"
+
 // credentialSuffixes and credentialPrefixes are the shapes of a variable name
 // that usually holds a credential, matched against the upper-cased name.
 var (

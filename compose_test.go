@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/tsukumogami/niwa"
+	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/filelock"
 	"github.com/tsukumogami/niwa/internal/instancelock"
 	"github.com/tsukumogami/niwa/internal/launchreg"
@@ -61,8 +62,8 @@ func TestComposeLaunch(t *testing.T) {
 	}
 	two.Env = slices.Clone(two.Env)
 	for i, kv := range two.Env {
-		if kv == launchreg.StartIDEnv+"="+two.StartID {
-			two.Env[i] = launchreg.StartIDEnv + "=" + one.StartID
+		if kv == config.StartIDEnv+"="+two.StartID {
+			two.Env[i] = config.StartIDEnv + "=" + one.StartID
 		}
 	}
 	two.StartID = one.StartID
@@ -185,6 +186,25 @@ func TestComposeLaunchWarns(t *testing.T) {
 		if strings.HasPrefix(kv, "NIWA_WORKSPACE=") || strings.HasPrefix(kv, "OTEL_RESOURCE_ATTRIBUTES=") && strings.Contains(kv, "shell=recorded") {
 			t.Errorf("the launch has %s", kv)
 		}
+	}
+}
+
+// With a settings file of the person's that niwa can't read, a launch carries no
+// attribute of niwa's and says so.
+func TestComposeLaunchWithUnreadableAttributes(t *testing.T) {
+	w, opts := prepareHere(t)
+	must(t, os.Unsetenv("OTEL_RESOURCE_ATTRIBUTES"))
+	opts.Env = os.Environ()
+	w.write(t, "home/.claude/settings.json", "{", 0o600)
+	inst, reg := registerHere(t, opts)
+	l, err := niwa.ComposeLaunch(t.Context(), reg)
+	must(t, err)
+	if !slices.ContainsFunc(l.Warnings, func(s string) bool { return strings.Contains(s, "isn't valid JSON") }) {
+		t.Errorf("the warnings are %q", l.Warnings)
+	}
+	inEnv := slices.ContainsFunc(l.Env, func(kv string) bool { return strings.HasPrefix(kv, "OTEL_RESOURCE_ATTRIBUTES=") })
+	if inEnv || strings.Contains(string(contents(t, launchreg.SettingsPath(inst.Path))), "OTEL_RESOURCE_ATTRIBUTES") {
+		t.Error("the launch has attributes")
 	}
 }
 

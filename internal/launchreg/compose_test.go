@@ -75,7 +75,7 @@ func composePaths(t *testing.T, c Composing) []string {
 	must(t, err)
 	return []string{
 		filepath.Join(workspace.LineageDir(c.Root), c.DispatchID+".json"),
-		workspace.AuthorityRecordPath(c.Instance), workspace.AuthorityCopyPath(c.Root, c.DispatchID), record, SettingsPath(c.Instance),
+		workspace.AuthorityCopyPath(c.Root, c.DispatchID), workspace.AuthorityRecordPath(c.Instance), record, SettingsPath(c.Instance),
 	}
 }
 
@@ -246,7 +246,7 @@ func TestCompose_WhatCannotBeTakenBack(t *testing.T) {
 		must(t, os.MkdirAll(filepath.Join(paths[1], "in the way"), 0o700))
 		return errDisk
 	})
-	if err := Compose(t.Context(), c); !errors.Is(err, errDisk) || !strings.Contains(err.Error(), "taking back the session's authority record") {
+	if err := Compose(t.Context(), c); !errors.Is(err, errDisk) || !strings.Contains(err.Error(), "taking back the copy of the session's authority record") {
 		t.Errorf("the error is %v", err)
 	}
 	if owner, _, err := workspace.AuthorityRecordSession(r.Root, r.DispatchID); err != nil || owner != holderSession {
@@ -311,25 +311,38 @@ func TestCompose_AfterADeath(t *testing.T) {
 	}
 }
 
-// An authority record changed after the first call stays as changed. When its
-// copy is missing, the copy is made from it and not from the strictest one.
+// An authority record changed after the first call stays as changed. When the
+// instance's is missing, it's made from the copy at the workspace root and not from
+// the strictest one. When that copy is missing, the call is refused.
 func TestCompose_KeepsAChangedAuthorityRecord(t *testing.T) {
 	r := registered(t)
 	c := r.composing()
 	must(t, Compose(t.Context(), c))
-	rec, _, err := workspace.ReadAuthorityRecord(r.Instance)
-	must(t, err)
-	rec.Level, rec.LevelCeiling = authority.Autonomous, authority.Autonomous
-	must(t, workspace.WriteAuthorityRecord(r.Instance, rec))
+	raiseLevel(t, r)
 	want := tree(t, r.Root)
 	must(t, Compose(t.Context(), c))
 	wantTree(t, r.Root, want)
 
-	must(t, workspace.RemoveAuthorityCopy(r.Root, r.DispatchID))
+	must(t, os.Remove(workspace.AuthorityRecordPath(r.Instance)))
 	must(t, Compose(t.Context(), c))
-	if atRoot, _, err := workspace.ReadAuthorityCopy(r.Root, r.DispatchID); err != nil || atRoot.Level != authority.Autonomous {
-		t.Errorf("the copy's level is %v, %v", atRoot.Level, err)
+	wantLevel(t, r, authority.Autonomous)
+
+	must(t, workspace.RemoveAuthorityCopy(r.Root, r.DispatchID))
+	want = tree(t, r.Root)
+	err := Compose(t.Context(), c)
+	wantReason(t, err, "")
+	if err == nil || !strings.Contains(err.Error(), "authority record, is gone; prepare a new instance") {
+		t.Errorf("without the copy: %v", err)
 	}
+	wantTree(t, r.Root, want)
+}
+
+// unlistable puts a file in the place of root's folder of session records.
+func unlistable(t *testing.T, root string) {
+	t.Helper()
+	dir := workspace.SessionsDir(root)
+	must(t, os.RemoveAll(dir))
+	must(t, os.WriteFile(dir, nil, 0o600))
 }
 
 // Every refusal and every record that can't be read comes before the first write.
@@ -375,6 +388,11 @@ func TestCompose_WritesNothing(t *testing.T) {
 			path, err := workspace.LaunchRecordPath(c.Root, c.DispatchID)
 			must(t, err)
 			put(func(Composing) string { return path }, "{")(t, c)
+		}, ""},
+		"session records nobody can list": {func(t *testing.T, c *Composing) { unlistable(t, c.Root) }, ""},
+		"session records nobody can list, after a first launch": {func(t *testing.T, c *Composing) {
+			must(t, Compose(t.Context(), *c))
+			unlistable(t, c.Root)
 		}, ""},
 		"a settings file others can write": {func(t *testing.T, c *Composing) {
 			put(func(c Composing) string { return SettingsPath(c.Instance) }, "{}")(t, c)

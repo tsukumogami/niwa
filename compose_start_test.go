@@ -17,6 +17,7 @@ import (
 	"github.com/tsukumogami/niwa"
 	"github.com/tsukumogami/niwa/internal/agent"
 	"github.com/tsukumogami/niwa/internal/agentplan"
+	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/launchplan"
 	"github.com/tsukumogami/niwa/internal/launchreg"
 	"github.com/tsukumogami/niwa/internal/workspace"
@@ -276,8 +277,8 @@ func (w *launchFixture) checkStart(t *testing.T, s agentStart, l niwa.Launch, re
 	if env["SHELL"] != "/opt/their/shell" || env["CLAUDE_CODE_SHELL"] != "" && env["CLAUDE_CODE_SHELL"] != env["SHELL"] {
 		t.Errorf("the session's shell is %q, and Claude Code's %q", env["SHELL"], env["CLAUDE_CODE_SHELL"])
 	}
-	if !regexp.MustCompile(`^[0-9a-f]{32}$`).MatchString(l.StartID) || env[launchreg.StartIDEnv] != l.StartID {
-		t.Errorf("the start's id is %q, and its variable %q", l.StartID, env[launchreg.StartIDEnv])
+	if !regexp.MustCompile(`^[0-9a-f]{32}$`).MatchString(l.StartID) || env[config.StartIDEnv] != l.StartID {
+		t.Errorf("the start's id is %q, and its variable %q", l.StartID, env[config.StartIDEnv])
 	}
 	if !strings.HasSuffix(env[launchplan.ResourceAttributes], ","+launchplan.AttrHostName+"=a.program") {
 		t.Errorf("the attributes don't end with the program's name: %q", env[launchplan.ResourceAttributes])
