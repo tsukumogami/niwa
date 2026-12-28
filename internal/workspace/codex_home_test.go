@@ -98,7 +98,7 @@ func trustEntryBytes(t *testing.T, repoDir string) string {
 	t.Helper()
 	unsetForTest(t, codexHomeEnv)
 	home := t.TempDir()
-	if _, err := EnsureCodexTrust(CodexTrustRequest{DeveloperHome: home, RepoRoots: []string{repoDir}}); err != nil {
+	if _, err := EnsureCodexTrust(t.Context(), CodexTrustRequest{DeveloperHome: home, RepoRoots: []string{repoDir}}); err != nil {
 		t.Fatalf("EnsureCodexTrust: %v", err)
 	}
 	return readTrustConfig(t, filepath.Join(home, ".codex", "config.toml"))
@@ -140,7 +140,7 @@ func TestCodexTrustRefusesANonAbsoluteCodexHome(t *testing.T) {
 					t.Setenv(codexHomeEnv, value)
 					cwdBefore, homeBefore := snapshotTree(t, cwd), snapshotTree(t, home)
 
-					res, err := EnsureCodexTrust(CodexTrustRequest{DeveloperHome: home, RepoRoots: []string{repoDir}})
+					res, err := EnsureCodexTrust(t.Context(), CodexTrustRequest{DeveloperHome: home, RepoRoots: []string{repoDir}})
 					if err != nil {
 						t.Fatalf("EnsureCodexTrust failed instead of skipping: %v", err)
 					}
@@ -171,7 +171,7 @@ func TestCodexTrustRefusesANonAbsoluteCodexHome(t *testing.T) {
 					t.Setenv(codexHomeEnv, value)
 					cwdBefore, homeBefore := snapshotTree(t, cwd), snapshotTree(t, home)
 
-					res, err := EnsureCodexTrust(CodexTrustRequest{
+					res, err := EnsureCodexTrust(t.Context(), CodexTrustRequest{
 						DeveloperHome: home,
 						Recorded:      []string{repoKey},
 						Conflicted:    []string{repoDir},
@@ -229,7 +229,7 @@ func TestCodexTrustUnderUnsetAndAbsoluteCodexHome(t *testing.T) {
 				repoDir, repoKey := trustRepo(t, t.TempDir(), "alpha")
 				cwdBefore := snapshotTree(t, cwd)
 
-				res, err := EnsureCodexTrust(CodexTrustRequest{DeveloperHome: home, RepoRoots: []string{repoDir}})
+				res, err := EnsureCodexTrust(t.Context(), CodexTrustRequest{DeveloperHome: home, RepoRoots: []string{repoDir}})
 				if err != nil {
 					t.Fatalf("setup: %v", err)
 				}
@@ -240,7 +240,7 @@ func TestCodexTrustUnderUnsetAndAbsoluteCodexHome(t *testing.T) {
 					t.Fatalf("setup wrote no entry at %s", configPath)
 				}
 
-				res, err = EnsureCodexTrust(CodexTrustRequest{
+				res, err = EnsureCodexTrust(t.Context(), CodexTrustRequest{
 					DeveloperHome: home,
 					Recorded:      res.Recorded,
 					Conflicted:    []string{repoDir},
@@ -262,7 +262,7 @@ func TestCodexTrustUnderUnsetAndAbsoluteCodexHome(t *testing.T) {
 			repoDir, _ := trustRepo(t, t.TempDir(), "alpha")
 			cwdBefore := snapshotTree(t, cwd)
 
-			res, err := EnsureCodexTrust(CodexTrustRequest{RepoRoots: []string{repoDir}})
+			res, err := EnsureCodexTrust(t.Context(), CodexTrustRequest{RepoRoots: []string{repoDir}})
 			if err != nil {
 				t.Fatalf("EnsureCodexTrust failed instead of skipping: %v", err)
 			}
@@ -300,7 +300,7 @@ func TestDeclaredMCPNamesUnderCodexHome(t *testing.T) {
 			unsetForTest(t, codexHomeEnv)
 			home := t.TempDir()
 			writeNames(t, filepath.Join(home, ".codex"), "from-home")
-			names, warning := ReadDeclaredMCPNames(home, spec)
+			names, warning := ReadDeclaredMCPNames(t.Context(), home, spec)
 			if warning != "" || len(names) != 1 || names[0] != "from-home" {
 				t.Errorf("names = %v, warning = %q; want [from-home]", names, warning)
 			}
@@ -312,7 +312,7 @@ func TestDeclaredMCPNamesUnderCodexHome(t *testing.T) {
 			override := t.TempDir()
 			writeNames(t, override, "from-override")
 			t.Setenv(codexHomeEnv, override)
-			names, warning := ReadDeclaredMCPNames(home, spec)
+			names, warning := ReadDeclaredMCPNames(t.Context(), home, spec)
 			if warning != "" || len(names) != 1 || names[0] != "from-override" {
 				t.Errorf("names = %v, warning = %q; want [from-override]", names, warning)
 			}
@@ -327,7 +327,7 @@ func TestDeclaredMCPNamesUnderCodexHome(t *testing.T) {
 				t.Chdir(cwd)
 				t.Setenv(codexHomeEnv, value)
 
-				names, warning := ReadDeclaredMCPNames(home, spec)
+				names, warning := ReadDeclaredMCPNames(t.Context(), home, spec)
 				if len(names) != 0 {
 					t.Errorf("names = %v; a refused CODEX_HOME reads neither the working directory nor home", names)
 				}
@@ -342,7 +342,7 @@ func TestDeclaredMCPNamesUnderCodexHome(t *testing.T) {
 			cwd := t.TempDir()
 			writeNames(t, filepath.Join(cwd, ".codex"), "from-working-directory")
 			t.Chdir(cwd)
-			names, warning := ReadDeclaredMCPNames("", spec)
+			names, warning := ReadDeclaredMCPNames(t.Context(), "", spec)
 			if len(names) != 0 || warning != "" {
 				t.Errorf("names = %v, warning = %q; an unwired caller reads and reports nothing", names, warning)
 			}

@@ -338,11 +338,15 @@ unresolvable, install refuses and names the dropped entry that held it.
 world-writable, or group-writable by a group someone else can belong to. A
 group-writable directory you own passes when its group is your own private
 group, the one Ubuntu's default `umask 0002` gives every directory under your
-home: `/etc/group` lists it with no member but you, and no other account in
-`/etc/passwd` has it as its primary group. niwa reads only those two local
-files, so a group it can't find there (one served by LDAP or sssd) is treated
-as shared. A group-writable directory owned by root is refused whatever its
-group. For an entry dropped as group- or world-writable, the message
+home. That takes your account's primary group, with an id of 1000 or more and
+no other account in it, and never holds on macOS. It's the rule niwa's removal
+commands use; how niwa looks for other accounts is in
+[What counts as your private group](ephemeral-session-instances.md#what-counts-as-your-private-group).
+When niwa can't tell whether the group is private, the entry is dropped too,
+and the message says why. A group-writable directory owned by root is refused
+whatever its group. An upgrade can change the answer for a path that passed
+before ([Upgrading](#upgrading-group-writable-paths-that-passed-before)). For
+an entry dropped as group- or world-writable, the message
 names the fix: `chmod g-w <dir>` or `chmod o-w <dir>`, quoted when the path
 needs it. When a character of the path wouldn't show as it is in a terminal,
 such as a zero-width joiner, the message shows it as its code point and
@@ -406,6 +410,56 @@ Run install again when:
 
 A pass whose preflight fails names what changed and says to run install
 again.
+
+### Upgrading: group-writable paths that passed before
+
+Earlier versions read only `/etc/group` and `/etc/passwd`, and called a group
+private when neither showed anyone else in it. Now a group-writable file or
+directory you own that passed before is refused when:
+
+- sssd has run on the host and `/etc/nsswitch.conf` names `sss`;
+- `/etc/nsswitch.conf` names another source niwa can't see into, such as
+  `ldap`, or is a symbolic link, as on Fedora;
+- the group's id is below 1000, as `docker`'s and `adm`'s usually are;
+- the group isn't your account's primary group, even with you as its only
+  member.
+
+[What counts as your private group](ephemeral-session-instances.md#what-counts-as-your-private-group)
+has the rarer cases. On macOS nothing changes: no group counted as private
+there before either. In the last two cases the message says that a user other
+than you can belong to the group. In the first two niwa can't tell, and the
+message names the group and the cause:
+
+```
+is group-writable (mode drwxrwxr-x) by group alice (1500), and niwa can't tell whether that is your own private group: sssd is set up here and can add members; run `chmod g-w /home/alice/.local/bin`
+```
+
+What was installed before the upgrade can stop working in these places:
+
+- **A schedule, on every driver.** Each pass checks `niwa`, `claude`, `gh`,
+  `git` and the directories they're in, and exits 78 when one is refused.
+- **A schedule on cron.** Each pass also checks the captured variables. It
+  drops a refused `PATH` entry and prints which one, and exits 78 for any other
+  refused variable. A pass that loses the entry holding `claude`, `gh` or `git`
+  says it isn't on the schedule's `PATH` any more and exits 78 too. The other
+  drivers check the variables only at install.
+- **The session watcher's [login item](session-watcher.md#starting-at-login)
+  on cron.** It checks its recorded `PATH` at each start and drops a refused
+  entry without printing it; `niwa observe at-login on` prints the entries it
+  drops. While no folders are recorded for the watcher, it also checks the
+  item's own, default or not, and exits 1 when one is refused. The systemd and
+  launchd items check `PATH` only when you run that command.
+- **The session watcher's [folders](session-watcher.md#which-folders-it-works-in).**
+  They're checked whenever a niwa command or the login item is about to start a
+  watcher, and none starts when one is refused. A folder that is the default
+  isn't checked.
+
+Run the `chmod g-w` the message gives; closing a parent directory, which is
+enough for the removal commands, doesn't help here. When it checks the
+binaries, a pass stops at the first file or directory it refuses, so the next
+pass may name another. Once none is left you don't need to install again,
+though a failed pass's message says to. Under `umask 0002`, an update that
+makes a file or directory anew can make it group-writable again.
 
 ## Exit codes, failures and overlapping passes
 

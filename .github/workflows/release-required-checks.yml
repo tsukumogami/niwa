@@ -1,8 +1,9 @@
 name: Release required checks
 
 # prepare-release.yml names the checks a release needs green on its commit.
-# A renamed or re-triggered job would refuse every release, so a change to
-# any workflow, or to the check itself, runs it here first.
+# A renamed or re-triggered job would refuse every release, and a job added
+# to a matrix the list names would go unread by it, so a change to any
+# workflow, or to the check itself, runs it here first.
 
 on:
   pull_request:

@@ -11,7 +11,7 @@ import (
 // A reason only the library gives comes back as it is and stays out of the
 // commands' closed set; any other word outside that set reads as failed.
 func TestReason(t *testing.T) {
-	for _, r := range libraryReasons {
+	for _, r := range clidoc.LibraryReasons() {
 		if got := Reason(fmt.Errorf("wrapped: %w", Refuse(r, "no"))); got != r {
 			t.Errorf("Reason gives %s for the library's %s", got, r)
 		}

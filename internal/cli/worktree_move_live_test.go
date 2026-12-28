@@ -123,7 +123,7 @@ func (s *wmSession) worktrees() []string {
 // the worktrees, with and without work in them, and what becomes of a task
 // Claude Code says it saved when it refuses a wake.
 func TestMovedWorkerIsContinuedInItsWorktree(t *testing.T) {
-	if run, reason := livegate.Decide(os.Getenv, runtime.GOOS, livegate.PkgCLI); !run {
+	if run, reason := livegate.Decide(os.Getenv, runtime.GOOS, t.Name()); !run {
 		t.Skip(reason)
 	}
 	if err := newLiveSeedGuard().machine(); err != nil {

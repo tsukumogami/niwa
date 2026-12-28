@@ -118,7 +118,8 @@ type apartKey struct{}
 
 // Apart marks ctx so that a failed child is reported with its output apart
 // from the message. That holds for a create. It isn't promised for an Apply over
-// an existing instance, where some children run without the mark.
+// an existing instance, where some children run without the mark. The mark also
+// keeps variables' values out of messages, through internal/envtext.
 func Apart(ctx context.Context) context.Context {
 	return context.WithValue(ctx, apartKey{}, true)
 }

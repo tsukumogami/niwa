@@ -9,6 +9,8 @@ import (
 	"net/http"
 	"os"
 	"time"
+
+	"github.com/tsukumogami/niwa/internal/envtext"
 )
 
 // Repo represents a GitHub repository with metadata used for classification.
@@ -66,6 +68,15 @@ func NewAPIClient(token string) *APIClient {
 	}
 }
 
+// server is what a message calls the server of the requests when it may not
+// hold a variable's value.
+func (c *APIClient) server() string {
+	if c.BaseURL == DefaultAPIURL {
+		return DefaultAPIURL
+	}
+	return "the server NIWA_GITHUB_API_URL names"
+}
+
 // ListRepos fetches all repos for the given org from the GitHub API.
 // It paginates through all results.
 func (c *APIClient) ListRepos(ctx context.Context, org string) ([]Repo, error) {
@@ -74,7 +85,7 @@ func (c *APIClient) ListRepos(ctx context.Context, org string) ([]Repo, error) {
 
 	for {
 		url := fmt.Sprintf("%s/orgs/%s/repos?per_page=100&page=%d", c.BaseURL, org, page)
-		req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+		req, err := envtext.NewRequest(ctx, c.server(), http.MethodGet, url, nil)
 		if err != nil {
 			return nil, fmt.Errorf("creating request: %w", err)
 		}
@@ -84,7 +95,7 @@ func (c *APIClient) ListRepos(ctx context.Context, org string) ([]Repo, error) {
 		}
 		req.Header.Set("Accept", "application/vnd.github+json")
 
-		resp, err := c.HTTPClient.Do(req)
+		resp, err := envtext.Do(c.HTTPClient, req, c.server())
 		if err != nil {
 			return nil, fmt.Errorf("querying GitHub: %w", err)
 		}

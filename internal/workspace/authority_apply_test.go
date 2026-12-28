@@ -93,7 +93,7 @@ ceilng = ["merge-pr"]
 		}
 		return false, 0, os.WriteFile(filepath.Join(dir, "workspace-overlay.toml"), data, 0o644)
 	}
-	applier.headSHA = func(string) (string, error) { return "abc123", nil }
+	applier.headSHA = func(context.Context, string) (string, error) { return "abc123", nil }
 
 	if err := applier.Apply(context.Background(), parsed.Config, niwaDir, instanceRoot); err != nil {
 		t.Fatalf("an authority problem failed the apply: %v", err)

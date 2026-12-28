@@ -2,6 +2,7 @@ package workspace
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -12,6 +13,7 @@ import (
 	"strings"
 
 	"github.com/tsukumogami/niwa/internal/agentplan"
+	"github.com/tsukumogami/niwa/internal/envtext"
 	"github.com/tsukumogami/niwa/internal/tomlread"
 )
 
@@ -95,7 +97,7 @@ func (codexTrustProcedure) Name() string { return string(agentplan.DeliveryCodex
 // niwa-plugin deliveries. This one writes outside every instance, declares no
 // plan, reports through its warnings, and has no notice to repeat.
 func (codexTrustProcedure) Deliver(in procedureInput) (procedureResult, error) {
-	res, err := EnsureCodexTrust(CodexTrustRequest{
+	res, err := EnsureCodexTrust(in.Context, CodexTrustRequest{
 		DeveloperHome: in.DeveloperHome,
 		RepoRoots:     in.RepoRoots,
 		Recorded:      in.Recorded,
@@ -186,7 +188,7 @@ var codexConfigHome = agentplan.SessionRecords{
 // <home>/.codex would be wrong too, since that is not the file either. The
 // returned error says which of the two cases stopped it and names the
 // variable.
-func CodexConfigPath(home string) (string, error) {
+func CodexConfigPath(ctx context.Context, home string) (string, error) {
 	if strings.TrimSpace(home) == "" {
 		home = ""
 	}
@@ -194,8 +196,10 @@ func CodexConfigPath(home string) (string, error) {
 		return filepath.Join(dir, "config.toml"), nil
 	}
 	if codexConfigHome.HomeOverrideRefused(os.Getenv) {
-		return "", fmt.Errorf("%s is set to %q, which isn't an absolute path, so niwa can't tell which Codex config a session reads",
-			codexHomeEnv, codexConfigHome.HomeOverride(os.Getenv))
+		return "", errors.New(envtext.Text(ctx,
+			fmt.Sprintf("%s is set to %q, which isn't an absolute path, so niwa can't tell which Codex config a session reads",
+				codexHomeEnv, codexConfigHome.HomeOverride(os.Getenv)),
+			codexHomeEnv+" isn't set to an absolute path, so niwa can't tell which Codex config a session reads"))
 	}
 	return "", fmt.Errorf("%s is unset and there is no home directory to resolve the Codex config under", codexHomeEnv)
 }
@@ -229,7 +233,7 @@ func CanonicalTrustKey(root string) (string, error) {
 // The returned record is meaningful even when the error is non-nil: callers
 // persist it and surface the error afterwards, so a failed write does not also
 // lose the record of what earlier applies wrote.
-func EnsureCodexTrust(req CodexTrustRequest) (CodexTrustResult, error) {
+func EnsureCodexTrust(ctx context.Context, req CodexTrustRequest) (CodexTrustResult, error) {
 	result := CodexTrustResult{Recorded: normalizeTrustKeys(req.Recorded)}
 
 	withheld := map[string]bool{}
@@ -282,7 +286,7 @@ func EnsureCodexTrust(req CodexTrustRequest) (CodexTrustResult, error) {
 	// written or removed, the record carries forward unchanged so a later
 	// apply under a usable CODEX_HOME can still retract what earlier ones
 	// wrote, and the reason is reported so the skip is never silent.
-	configPath, err := CodexConfigPath(req.DeveloperHome)
+	configPath, err := CodexConfigPath(ctx, req.DeveloperHome)
 	if err != nil {
 		result.Warnings = append(result.Warnings, fmt.Sprintf(
 			"%v; niwa wrote and removed no Codex trust entries, so a Codex session in this workspace may run read-only until %s is an absolute path",

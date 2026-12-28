@@ -95,6 +95,9 @@ type ServedNote struct {
 // use.
 type Collector struct {
 	now func() time.Time
+	// showDomain is what a notice says for an identity's API domain. Nil, as it
+	// is for niwa's commands: the domain itself.
+	showDomain func(domain string) string
 
 	mu            sync.Mutex
 	served        map[Identity]*ServedNote
@@ -131,6 +134,10 @@ func New(now func() time.Time) *Collector {
 		lockTimeouts: map[Identity]bool{},
 	}
 }
+
+// ShowDomains has the notices say show(domain) for an identity's API domain.
+// What is recorded stays as it is. Call it before anything is recorded.
+func (c *Collector) ShowDomains(show func(domain string) string) { c.showDomain = show }
 
 // Now returns the collector's clock reading. On a nil collector it is
 // time.Now().

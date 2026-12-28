@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -15,6 +14,7 @@ import (
 	"sync"
 
 	"github.com/tsukumogami/niwa/internal/childoutput"
+	"github.com/tsukumogami/niwa/internal/childproc"
 	"github.com/tsukumogami/niwa/internal/testhook"
 )
 
@@ -431,7 +431,7 @@ func gitRunStreams(ctx context.Context, netCall string, env, config []string, st
 	} else {
 		testhook.ProbeGitEnv(testhook.KindLocal, sub, procEnv)
 	}
-	cmd := exec.CommandContext(ctx, "git", full...)
+	cmd := childproc.Command(ctx, "git", full...)
 	makeDisposable(ctx, cmd)
 	cmd.Env = procEnv
 	// Under WithUnattendedGit a call that sends git nothing leaves Stdin nil,
