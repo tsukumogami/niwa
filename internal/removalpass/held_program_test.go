@@ -767,6 +767,8 @@ func TestHold_WrittenDuringAPass(t *testing.T) {
 // meanwhile leaves the instance, and one after it finds the hold.
 func TestHold_WrittenByAnotherProcess(t *testing.T) {
 	if instance := os.Getenv("NIWA_TEST_HOLD_IN"); instance != "" {
+		// TestMain clears HOME in this process too, and the lock is under it.
+		t.Setenv("HOME", os.Getenv("NIWA_TEST_HOLD_HOME"))
 		release, err := instancelock.Take(instance, "register")
 		must(t, err)
 		if _, err := os.Stdout.WriteString("locked\n"); err != nil {
@@ -781,7 +783,9 @@ func TestHold_WrittenByAnotherProcess(t *testing.T) {
 	}
 	f := newHeldFixture(t)
 	cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestHold_WrittenByAnotherProcess$")
-	cmd.Env = append(os.Environ(), "NIWA_TEST_HOLD_IN="+f.instance)
+	cmd.Env = append(os.Environ(), "NIWA_TEST_HOLD_IN="+f.instance, "NIWA_TEST_HOLD_HOME="+os.Getenv("HOME"))
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
 	in, err := cmd.StdinPipe()
 	must(t, err)
 	outPipe, err := cmd.StdoutPipe()
@@ -789,7 +793,10 @@ func TestHold_WrittenByAnotherProcess(t *testing.T) {
 	must(t, cmd.Start())
 	lines := bufio.NewReader(outPipe)
 	if line, err := lines.ReadString('\n'); err != nil || line != "locked\n" {
-		t.Fatalf("the other process said %q, %v", line, err)
+		_ = in.Close()
+		rest, _ := io.ReadAll(lines)
+		ended := cmd.Wait()
+		t.Fatalf("the other process said %q, %v, and ended with %v:\n%s%s", line, err, ended, rest, &stderr)
 	}
 	if res, out := f.pass(t, PassActAll, f.pastTheWait()); !f.there(t, f.instance) || strings.Contains(out, "holds session") {
 		t.Errorf("while the other process has the lock: %+v\n%s", res, out)
@@ -798,7 +805,7 @@ func TestHold_WrittenByAnotherProcess(t *testing.T) {
 	must(t, err)
 	rest, _ := io.ReadAll(lines)
 	if err := cmd.Wait(); err != nil {
-		t.Fatalf("the other process: %v\n%s", err, rest)
+		t.Fatalf("the other process: %v\n%s%s", err, rest, &stderr)
 	}
 	if res, out := f.pass(t, PassActAll, f.pastTheWait()); !f.there(t, f.instance) || !strings.Contains(out, "holds session "+heldSession) {
 		t.Errorf("after it wrote the hold: %+v\n%s", res, out)
