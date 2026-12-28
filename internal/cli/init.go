@@ -17,6 +17,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/githubclient"
 	"github.com/tsukumogami/niwa/internal/plugin"
 	"github.com/tsukumogami/niwa/internal/provision"
+	"github.com/tsukumogami/niwa/internal/shownurl"
 	sourcepkg "github.com/tsukumogami/niwa/internal/source"
 	"github.com/tsukumogami/niwa/internal/workspace"
 	"github.com/tsukumogami/niwa/internal/worktree"
@@ -44,17 +45,18 @@ func parseInitSource(input string) (sourcepkg.Source, error) {
 
 // describeCloneSource renders the clone location of an already-parsed
 // source for progress output, with the ref (if any) shown separately.
-// URL-shaped input is echoed as given. Slug input is rendered from the
-// parsed fields rather than re-parsed from the raw string: a slug's
-// `@ref` may contain `/` and is not part of the repo name.
+// URL-shaped input is shown as shownurl.Source writes it. Slug input is
+// rendered from the parsed fields rather than re-parsed from the raw
+// string: a slug's `@ref` may contain `/` and is not part of the repo name.
 func describeCloneSource(raw string, src sourcepkg.Source, protocol string) (string, error) {
 	if looksLikeURL(raw) {
-		return raw, nil
+		return shownurl.Source(raw), nil
 	}
 	cloneURL, err := src.CloneURL(protocol)
 	if err != nil {
 		return "", err
 	}
+	cloneURL = shownurl.Source(cloneURL)
 	if src.Ref != "" {
 		return fmt.Sprintf("%s (ref %s)", cloneURL, src.Ref), nil
 	}
@@ -64,7 +66,7 @@ func describeCloneSource(raw string, src sourcepkg.Source, protocol string) (str
 func init() {
 	rootCmd.AddCommand(initCmd)
 	initCmd.Flags().StringVar(&initFrom, "from", "", "org/repo or URL to clone workspace config from")
-	initCmd.Flags().BoolVar(&initSkipGlobal, "skip-global", false, "disable global config overlay for this instance")
+	initCmd.Flags().BoolVar(&initSkipGlobal, "skip-global", false, "disable global config overlay for this workspace")
 	initCmd.Flags().StringVar(&initOverlay, "overlay", "", "overlay repo (org/repo or URL) to clone and associate with this workspace")
 	initCmd.Flags().BoolVar(&initNoOverlay, "no-overlay", false, "disable overlay discovery and association for this workspace")
 	initCmd.Flags().BoolVar(&initNoWorktreeDelegation, "no-worktree-delegation", false, "disable the worktree-delegation integration for this workspace (no hook, no deny fallback)")
@@ -551,7 +553,7 @@ func runInit(cmd *cobra.Command, args []string) error {
 		if !src.IsGitHub() {
 			return displayConflict(&workspace.InitConflictError{
 				Err:      errors.New("non-github host"),
-				Detail:   fmt.Sprintf("bootstrap supports only GitHub sources in v1; got host=%s", src.Host),
+				Detail:   fmt.Sprintf("bootstrap supports only GitHub sources in v1; got host=%s", shownurl.Host(src.Host)),
 				ExitCode: 3,
 			})
 		}

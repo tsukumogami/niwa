@@ -276,9 +276,6 @@ func remoteIdentity(raw string) string {
 // RemoteIdentity is remoteIdentity for other packages.
 func RemoteIdentity(raw string) string { return remoteIdentity(raw) }
 
-// PlainURL is raw with nothing in it that can carry a sign-in, to print.
-func PlainURL(raw string) string { return recordURL(raw) }
-
 // identityPath is a remote's path with its trailing slashes and one
 // trailing ".git" removed, so "o/r", "o/r.git" and "o/r.git/" are one path.
 func identityPath(p string) string {

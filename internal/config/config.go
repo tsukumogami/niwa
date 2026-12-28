@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/BurntSushi/toml"
+	"github.com/tsukumogami/niwa/internal/shownurl"
 	"github.com/tsukumogami/niwa/internal/tomlread"
 )
 
@@ -1083,7 +1084,7 @@ func validate(cfg *WorkspaceConfig) error {
 	// local repo, so "release" would quietly mean something else; refuse it.
 	for i, mc := range cfg.Claude.Marketplaces {
 		if strings.HasPrefix(mc.Source, "repo:") && mc.Track == "release" {
-			return fmt.Errorf("claude.marketplaces[%d] (%s): track = \"release\" is not supported for a repo: source; leave track unset for the repo's default branch, or name a branch, tag or commit", i, mc.Source)
+			return fmt.Errorf("claude.marketplaces[%d] (%s): track = \"release\" is not supported for a repo: source; leave track unset for the repo's default branch, or name a branch, tag or commit", i, shownurl.Marketplace(mc.Source))
 		}
 	}
 

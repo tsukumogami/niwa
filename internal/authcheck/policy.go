@@ -1,6 +1,7 @@
 package authcheck
 
 import (
+	"context"
 	"fmt"
 	"path/filepath"
 
@@ -67,7 +68,7 @@ func layersFoundBy(find Finder, dir string) (PolicyLayers, error) {
 	if err != nil {
 		return PolicyLayers{}, err
 	}
-	overlay, overlayDir, err := workspace.ResolveOverlayDir(workspaceRoot, sourceURL)
+	overlay, overlayDir, err := workspace.ResolveOverlayDir(context.Background(), workspaceRoot, sourceURL)
 	if err != nil {
 		return PolicyLayers{}, err
 	}

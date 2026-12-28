@@ -19,8 +19,8 @@ type breaksOff struct{}
 
 func (breaksOff) Read([]byte) (int, error) { return 0, errors.New("read planted-host: reset") }
 
-// Each request's error is what it always was, and with childoutput's mark it
-// names the variable instead of the address.
+// Each request's error shows the address as niwa's commands do, and with
+// childoutput's mark it names the variable instead.
 func TestRequestErrorsKeepTheAddressApart(t *testing.T) {
 	refused := answered(func(*http.Request) (*http.Response, error) { return nil, errors.New("no route") })
 	breaks := answered(func(*http.Request) (*http.Response, error) {
@@ -47,13 +47,13 @@ func TestRequestErrorsKeepTheAddressApart(t *testing.T) {
 		via   answered
 		today string
 	}{
-		{"list, refused", list, base, refused, `querying GitHub: Get "https://planted-host/planted-path/orgs/org/repos?per_page=100&page=1": no route`},
-		{"list, no address", list, bad, refused, `creating request: parse "https://planted-host:planted-port/orgs/org/repos?per_page=100&page=1": invalid port ":planted-port" after host`},
+		{"list, refused", list, base, refused, `querying GitHub: Get "https://planted-host/planted-path/orgs/org/repos": no route`},
+		{"list, no address", list, bad, refused, "creating request: the request's address can't be read as a URL"},
 		{"head, refused", head, base, refused, `github: HeadCommit request failed: Get "https://planted-host/planted-path/repos/o/r/commits/main": no route`},
-		{"head, no address", head, bad, refused, `github: building HeadCommit request: parse "https://planted-host:planted-port/repos/o/r/commits/main": invalid port ":planted-port" after host`},
+		{"head, no address", head, bad, refused, "github: building HeadCommit request: the request's address can't be read as a URL"},
 		{"head, broken off", head, base, breaks, `github: reading HeadCommit body: read planted-host: reset`},
 		{"fetch, refused", fetch, base, refused, `github: FetchTarball request failed: Get "https://planted-host/planted-path/repos/o/r/tarball/main": no route`},
-		{"fetch, no address", fetch, bad, refused, `github: building FetchTarball request: parse "https://planted-host:planted-port/repos/o/r/tarball/main": invalid port ":planted-port" after host`},
+		{"fetch, no address", fetch, bad, refused, "github: building FetchTarball request: the request's address can't be read as a URL"},
 		{"fetch, broken off", fetch, base, breaks, `read planted-host: reset`},
 	} {
 		t.Run(c.name, func(t *testing.T) {

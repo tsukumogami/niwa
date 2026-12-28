@@ -125,6 +125,10 @@ func resolveSessionAgent(flagValue string, cfg *config.WorkspaceConfig, cfgPath 
 	env := os.Getenv("NIWA_DISPATCH_HARNESS")
 	hostDef := gc.DefaultDispatchHarness()
 	chosen, err := agent.ResolveAgent(flagValue, env, def, hostDef)
+	if err != nil && flagValue == "" && env != "" {
+		// A variable is named without its value, which err repeats.
+		return "", fmt.Errorf("NIWA_DISPATCH_HARNESS: unknown agent; accepted values are: %s", acceptedAgentNames())
+	}
 	if err != nil {
 		return "", fmt.Errorf("%s: %w", agentSourceLabel(flagValue, env, def, cfgPath), err)
 	}
@@ -173,11 +177,10 @@ func renamedHarnessEnvNotice() string {
 	if os.Getenv("NIWA_DISPATCH_HARNESS") != "" {
 		return ""
 	}
-	old := os.Getenv("NIWA_AGENT")
-	if old == "" {
+	if os.Getenv("NIWA_AGENT") == "" {
 		return ""
 	}
-	return "NIWA_AGENT is set to " + old + " but is no longer read; it was renamed to NIWA_DISPATCH_HARNESS. This dispatch resolved its agent from the other sources. Set NIWA_DISPATCH_HARNESS=" + old + " to get what you meant."
+	return "NIWA_AGENT is set but is no longer read; it was renamed to NIWA_DISPATCH_HARNESS. This dispatch resolved its agent from the other sources. Set NIWA_DISPATCH_HARNESS to the value NIWA_AGENT has to get what you meant."
 }
 
 // unreadableAgentRungNotice is what to say when the workspace config could not

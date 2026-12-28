@@ -2,6 +2,7 @@ package sessionlist
 
 import (
 	"path/filepath"
+	"strings"
 
 	"github.com/tsukumogami/niwa/internal/activity"
 	"github.com/tsukumogami/niwa/internal/agent"
@@ -166,4 +167,15 @@ func sessionDispatchRole(m workspace.SessionMapping) string {
 		return m.DispatchRole
 	}
 	return clidoc.DispatchRoleNone
+}
+
+// sessionThrowaway reports whether niwa dispatch started the session m records
+// under a name that marks it as a throwaway. It reads the slug in the instance
+// name, which every dispatch records; the session name is missing for an agent
+// that takes none. The slug follows the last "+", since a config name may hold
+// one and a slug can't.
+func sessionThrowaway(m workspace.SessionMapping) bool {
+	i := strings.LastIndexByte(m.InstanceName, '+')
+	return m.Origin == workspace.MappingOriginDispatch && i >= 0 &&
+		strings.HasPrefix(m.InstanceName[i+1:], clidoc.ThrowawayPrefix)
 }

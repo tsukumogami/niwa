@@ -439,9 +439,9 @@ jobs:
   # package left runs in the fifth shard. Membership is worked out at run time
   # by scripts/ci/cli-shard.sh: `go test -list` gives internal/cli's tests,
   # sorted. The few heavy tests listed in scripts/ci/cli-pinned-tests.txt go
-  # to the part named there, so adding a test can't move them; every other
-  # test goes to the shard its index modulo 4 names, over the list with the
-  # pinned names removed. A test added later lands in exactly one shard
+  # to the part named there; every other test goes to the shard its name gives,
+  # whatever else is in the list, so adding, renaming or removing a test moves
+  # no other. A test added later lands in exactly one shard
   # without touching this file. scripts/ci/unit-suite.sh checks on Linux that
   # the four parts hold every test exactly once and that every pinned name still
   # exists; here a name that's gone only warns.

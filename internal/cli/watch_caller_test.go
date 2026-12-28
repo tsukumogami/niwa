@@ -87,7 +87,7 @@ func TestWatchCallers_OnceScheduled(t *testing.T) {
 				if err != nil {
 					t.Fatalf("scheduled pass: %v\n%s", err, stderr)
 				}
-				assertStdoutLine(t, stdout, watchAdmissionStaged)
+				assertReviewStaged(t, stdout, 7)
 				return
 			}
 			wantPersonOnly(t, err)

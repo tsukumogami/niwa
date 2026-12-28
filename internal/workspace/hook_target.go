@@ -290,8 +290,8 @@ func ResolveHookTarget(anchor, cwd, name string) (HookTarget, error) {
 	}
 	if want := os.Getenv(WorktreeRepoEnv); want != "" {
 		if !hasHookRepo(repos, want) {
-			return HookTarget{}, fmt.Errorf("%s=%q names no repo cloned in this instance; set it to one of: %s",
-				WorktreeRepoEnv, want, strings.Join(hookRepoNames(repos), ", "))
+			return HookTarget{}, fmt.Errorf("%s names no repo cloned in this instance; set it to one of: %s",
+				WorktreeRepoEnv, strings.Join(hookRepoNames(repos), ", "))
 		}
 		target.Repo = want
 		return target, nil

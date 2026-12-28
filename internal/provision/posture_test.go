@@ -40,7 +40,7 @@ func TestDeclaredPosture_RefusesAnOwnFilePastALimit(t *testing.T) {
 			}
 
 			cfg := &config.WorkspaceConfig{Workspace: config.WorkspaceMeta{Name: "ws"}}
-			_, err = DeclaredPosture(t.TempDir(), cfg, nil)
+			_, err = DeclaredPosture(t.Context(), t.TempDir(), cfg, nil)
 			var limit *tomlread.LimitError
 			if !errors.As(err, &limit) {
 				t.Fatalf("DeclaredPosture gave %v, want a limit error", err)
@@ -115,7 +115,7 @@ func TestDeclaredPosture_MergesTheLayersACreateDoes(t *testing.T) {
 				t.Fatal(err)
 			}
 			gc := &config.GlobalConfig{Registry: map[string]config.RegistryEntry{"ws": {SourceURL: "org/config"}}}
-			got, err := DeclaredPosture(root, loaded.Config, gc)
+			got, err := DeclaredPosture(t.Context(), root, loaded.Config, gc)
 			if err != nil || got != tc.want {
 				t.Errorf("DeclaredPosture = %q, %v; want %q", got, err, tc.want)
 			}

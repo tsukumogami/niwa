@@ -140,7 +140,7 @@ func TestRunWatchOnce_ConcurrentPassesStageOnce(t *testing.T) {
 	if r.err != nil {
 		t.Fatalf("the first pass: %v\nstderr:\n%s", r.err, r.stderr)
 	}
-	assertStdoutLine(t, r.stdout, watchAdmissionStaged)
+	assertReviewStaged(t, r.stdout, 7)
 	if e.provisions != 1 {
 		t.Errorf("provisioned %d instances, want 1", e.provisions)
 	}
@@ -279,7 +279,7 @@ func TestRunWatchOnce_RecordWriteFailureKeepsPassResult(t *testing.T) {
 	if err != nil {
 		t.Fatalf("a record-write failure turned an ok pass into %v", err)
 	}
-	assertStdoutLine(t, stdout, watchAdmissionStaged)
+	assertReviewStaged(t, stdout, 7)
 	// The stage's report of the variables it kept out of the review depends
 	// on the host's environment, so it is set aside; the warning must be the
 	// only other line.
