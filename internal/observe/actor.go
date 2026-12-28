@@ -364,14 +364,20 @@ func (w *Watcher) startAct(m Marker, req UnstickRequest, st *UnstickState, host 
 // an act a restart lost before its outcome was drained. A session the pass
 // classes as stopped is owed a wake, built from in_flight's time and the
 // transcript's last turn id unless it already holds one; when that id can't be
-// read, the wake carries this pass's time instead. A running one went
-// on without it, so the act's outcome is lost: a cant-tell line, outcome-lost,
-// and no attempt counted.
+// read, the wake carries this pass's time instead. One that ran a turn since
+// the act began got its wake, and one that is running went on without it.
+// Nothing is owed then, and the act's outcome is lost: a cant-tell line,
+// outcome-lost, and no attempt counted.
 func (w *Watcher) recoverLostAct(m Marker, class Class, st *UnstickState, now time.Time) []DecisionLine {
 	started := st.InFlight
 	st.InFlight = time.Time{}
 	if class.State() == StateStopped {
-		if st.PendingWake == nil {
+		if st.PendingWake != nil {
+			return nil
+		}
+		// Asked before the last turn is read: a turn the lost wake started is
+		// the last one by now, and a mark naming it would never end.
+		if !w.ranSince(m, started) {
 			dialog := st.Class
 			if !standingOnDialog(dialog) {
 				dialog = ClassPermissionPrompt
@@ -383,8 +389,8 @@ func (w *Watcher) recoverLostAct(m Marker, class Class, st *UnstickState, now ti
 				pw.StoppedAt = now
 			}
 			st.PendingWake, st.DroppedWake = pw, nil
+			return nil
 		}
-		return nil
 	}
 	return []DecisionLine{{T: now, Kind: kindDecision, Session: m.SessionID, Class: class, Decision: DecisionCantTell, Reason: WhyOutcomeLost, Attempts: st.Attempts}}
 }

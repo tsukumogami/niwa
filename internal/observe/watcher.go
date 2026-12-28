@@ -104,6 +104,13 @@ type Config struct {
 	// tie between two ids is the watcher's to read. Nil, or an answer that
 	// isn't certain, moves nothing.
 	CurrentID func(m Marker) CurrentIDs
+	// InstanceRetaken reports whether the instance at m's path belongs to
+	// another dispatch by now: m's own was removed and one made in its place.
+	// It is true only when the instance's own record was read and names
+	// another. A pass asks it about a finished or gone session it would
+	// otherwise keep watching (keepsWatching). Package cli supplies it. Nil
+	// answers false.
+	InstanceRetaken func(m Marker) bool
 	// Trees reads removal's reading for every session in a pass that needs
 	// one (no row, or a row with no live process), in one call, so the pass
 	// takes at most one process listing however many sessions have stopped.

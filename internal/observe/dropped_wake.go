@@ -68,6 +68,17 @@ func (st *UnstickState) dropWake(stop DroppedWake, why string, now time.Time) {
 	st.DroppedWake = &stop
 }
 
+// ranSince reports whether m's transcript shows a turn since at. One that
+// can't be read, or doesn't settle it, shows none.
+func (w *Watcher) ranSince(m Marker, at time.Time) bool {
+	path, err := w.transcriptPath(m)
+	if err != nil {
+		return false
+	}
+	after, err := readTurnAfter(path, "", at)
+	return err == nil && after == sources.TurnRanAfter
+}
+
 // lookAtMark clears st's mark once the transcript shows a turn after the stop
 // it is about, and reports whether it did. A transcript that hasn't changed
 // since the last look isn't read again.
@@ -191,9 +202,18 @@ func (w *Watcher) dropActWake(o actOutcome, st *UnstickState, why string, now ti
 // keepsWatching reports whether m, a finished or gone session, keeps its
 // marker and its state: while its instance is there and the state holds a
 // mark, a wake still owed or an act not settled yet, or can't be read. An
-// instance that can't be looked at counts as there.
+// instance that can't be looked at counts as there, and one another dispatch
+// has made at the same path since counts as gone (Config.InstanceRetaken). An
+// act still under way keeps both whatever the instance, since its outcome
+// would write the state again with no marker left to find it by.
 func (w *Watcher) keepsWatching(m Marker) bool {
+	if w.actor.holds(m.SessionID) {
+		return true
+	}
 	if _, err := os.Lstat(m.Instance); errors.Is(err, os.ErrNotExist) {
+		return false
+	}
+	if w.cfg.InstanceRetaken != nil && w.cfg.InstanceRetaken(m) {
 		return false
 	}
 	st, err := ReadUnstickState(w.cfg.Home, m.SessionID)

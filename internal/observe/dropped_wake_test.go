@@ -31,6 +31,9 @@ func newMarkHarness(t *testing.T, answer func(UnstickRequest) UnstickResult) (h 
 	return h, instance
 }
 
+// statePath is where sessA's state file is.
+func statePath(h *actHarness) string { return filepath.Join(UnstickDir(h.home), sessA+".json") }
+
 // owed is the wake these tests start from: sessA was stopped on turn-1.
 func owed() *PendingWake {
 	return &PendingWake{StoppedAt: armAt.Add(-time.Hour), TurnID: "turn-1", Class: ClassPermissionPrompt}
@@ -435,7 +438,6 @@ func TestANewOwedWakeReplacesTheMark(t *testing.T) {
 // state says its work was cut and its instance is there. Nothing is written
 // about it again until then.
 func TestAMarkedSessionIsWatchedWhileItsInstanceIsThere(t *testing.T) {
-	statePath := func(h *actHarness) string { return filepath.Join(UnstickDir(h.home), sessA+".json") }
 	mark := UnstickState{DroppedWake: &DroppedWake{StoppedAt: armAt.Add(-time.Hour), TurnID: "turn-1", DroppedAt: armAt, Why: DropTooOld}}
 	unreadable := func(t *testing.T, h *actHarness) { seedFile(t, h.home, sessA+".json", "{") }
 	seeded := func(st UnstickState) func(*testing.T, *actHarness) {
@@ -534,6 +536,139 @@ func TestAMarkedSessionIsWatchedWhileItsInstanceIsThere(t *testing.T) {
 		pass(t, h.w)
 		h.wantMark(t, DropFinished, armAt, "turn-1", false)
 	})
+}
+
+// Another dispatch's instance at the session's path isn't its own, and nothing
+// is kept for that. One the watcher can't be sure about is.
+func TestAMarkedSessionGoesWhenItsInstanceIsRetaken(t *testing.T) {
+	for _, retaken := range []bool{true, false} {
+		t.Run(fmt.Sprint(retaken), func(t *testing.T) {
+			h, instance := newMarkHarness(t, delivered)
+			var asked []Marker
+			h.w.cfg.InstanceRetaken = func(m Marker) bool {
+				asked = append(asked, m)
+				return retaken
+			}
+			h.seed(t, UnstickState{DroppedWake: &DroppedWake{StoppedAt: armAt.Add(-time.Hour), TurnID: "turn-1", DroppedAt: armAt, Why: DropTooOld}})
+			h.stop()
+			pass(t, h.w)
+			if len(asked) != 0 || len(watchedIDs(t, h.home)) != 1 {
+				t.Fatalf("a session still listed was let go or asked about: %v", asked)
+			}
+			h.finish()
+			pass(t, h.w)
+			if kept := len(watchedIDs(t, h.home)) == 1 && exists(statePath(h)); kept == retaken {
+				t.Fatalf("kept %v with the instance retaken %v", kept, retaken)
+			}
+			if len(asked) != 1 || asked[0].SessionID != sessA || asked[0].Instance != instance {
+				t.Fatalf("asked about %+v, want sessA once", asked)
+			}
+		})
+	}
+}
+
+// An act still under way when the instance goes writes its outcome first, so no
+// state is left behind with no marker.
+func TestAnActUnderWayLeavesNoStateBehind(t *testing.T) {
+	release := make(chan struct{})
+	h, instance := newMarkHarness(t, func(UnstickRequest) UnstickResult {
+		<-release
+		return UnstickResult{State: "state-unknown", Stopped: true, StoppedAt: armAt, TurnID: "turn-1"}
+	})
+	pass(t, h.w)
+	h.finish()
+	if err := os.Remove(instance); err != nil {
+		t.Fatal(err)
+	}
+	pass(t, h.w)
+	if len(watchedIDs(t, h.home)) != 1 {
+		t.Fatal("the session was let go with an act under way")
+	}
+	close(release)
+	h.waitAct(t)
+	pass(t, h.w)
+	pass(t, h.w)
+	if ids := watchedIDs(t, h.home); len(ids) != 0 || exists(statePath(h)) {
+		t.Fatalf("left behind: markers %v, a state %v", ids, exists(statePath(h)))
+	}
+}
+
+// An act a restart lost is owed nothing once a turn ran after it began: its
+// wake arrived. Anything less than a turn leaves the stop possible.
+func TestALostActOwesNothingAfterATurn(t *testing.T) {
+	turn := []string{laterTurn[0], strings.Replace(laterTurn[1], `"content"`, `"stop_reason":"end_turn","content"`, 1)}
+	seeded := func(t *testing.T) *actHarness {
+		h, _ := newMarkHarness(t, delivered)
+		h.seed(t, UnstickState{Class: ClassPermissionPrompt, InFlight: armAt.Add(-time.Hour)})
+		h.finish()
+		return h
+	}
+	lost := func(t *testing.T, h *actHarness) bool {
+		lines := decisionLines(t, h.home, sessA)
+		return len(lines) > 0 && lines[0]["reason"] == string(WhyOutcomeLost)
+	}
+	t.Run("a turn, finished", func(t *testing.T) {
+		h := seeded(t)
+		h.add(t, turn...)
+		pass(t, h.w)
+		if ids := watchedIDs(t, h.home); len(ids) != 0 || exists(statePath(h)) || !lost(t, h) {
+			t.Fatalf("markers %v, a state %v, an outcome-lost line %v", ids, exists(statePath(h)), lost(t, h))
+		}
+	})
+	t.Run("a turn, stopped", func(t *testing.T) {
+		h := seeded(t)
+		h.add(t, laterTurn...)
+		h.stop()
+		pass(t, h.w)
+		h.wantNoMark(t)
+		if reqs := h.f.requests(); len(reqs) != 0 || !lost(t, h) {
+			t.Fatalf("requests = %+v, an outcome-lost line %v", reqs, lost(t, h))
+		}
+	})
+	t.Run("no turn, finished", func(t *testing.T) {
+		h := seeded(t)
+		h.add(t, harnessNote, turn[1])
+		pass(t, h.w)
+		h.wantMark(t, DropFinished, armAt.Add(-time.Hour), "turn-2", false)
+		if lost(t, h) {
+			t.Fatal("the outcome was called lost with no turn shown")
+		}
+	})
+}
+
+// What the watcher remembers of a look at the transcript is for that mark and
+// that answer: a look that failed is made again, and so is one for a later mark.
+func TestALookAtAMarkIsRemembered(t *testing.T) {
+	var reads int
+	fail := true
+	keep := readTurnAfter
+	readTurnAfter = func(path, id string, at time.Time) (sources.TurnAfter, error) {
+		reads++
+		if fail {
+			return sources.TurnAfterUnknown, os.ErrPermission
+		}
+		return keep(path, id, at)
+	}
+	t.Cleanup(func() { readTurnAfter = keep })
+	h, _ := newMarkHarness(t, delivered)
+	st := UnstickState{DroppedWake: &DroppedWake{StoppedAt: armAt, TurnID: "turn-1"}}
+	m := testMarker(sessA)
+	look := func(want int, what string) {
+		t.Helper()
+		h.w.lookAtMark(m, &st)
+		if reads != want {
+			t.Fatalf("%s: %d reads, want %d", what, reads, want)
+		}
+	}
+	look(1, "the first look")
+	look(2, "after a failed look")
+	fail = false
+	look(3, "after another")
+	look(3, "nothing changed")
+	st.DroppedWake.TurnID = "turn-0"
+	look(4, "another turn")
+	st.DroppedWake.StoppedAt = armAt.Add(time.Minute)
+	look(5, "another stop")
 }
 
 // A session that finished keeps its mark on a transcript that can't tell, and
