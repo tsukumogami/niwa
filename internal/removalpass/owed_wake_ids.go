@@ -14,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
+	"unicode/utf8"
 
 	"github.com/tsukumogami/niwa/internal/callerplace"
 	"github.com/tsukumogami/niwa/internal/claudeconfig"
@@ -31,7 +32,7 @@ import (
 func stateIDs(home string) ([]string, error) {
 	entries, err := os.ReadDir(observe.UnstickDir(home))
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return nil, fmt.Errorf("the watcher's state files can't be listed: %w", err)
+		return nil, errors.New("the watcher's state files can't be listed; make this folder readable: " + observe.UnstickDir(home))
 	}
 	var ids []string
 	for _, e := range entries {
@@ -43,10 +44,32 @@ func stateIDs(home string) ([]string, error) {
 }
 
 // mayOweWake reports whether id's state file holds a wake, an act with no
-// outcome, or something niwa can't read.
-func mayOweWake(home, id string) bool {
+// outcome, or something niwa can't read. gone is whether the listed file isn't
+// there any more, as after a move to another id.
+func mayOweWake(home, id string) (may, gone bool) {
 	st, err := observe.ReadUnstickState(home, id)
-	return err != nil || st.PendingWake != nil || st.DroppedWake != nil || !st.InFlight.IsZero()
+	if err != nil {
+		return true, false
+	}
+	return st.PendingWake != nil || st.DroppedWake != nil || !st.InFlight.IsZero(), st.Updated.IsZero()
+}
+
+// obstacle is what keeps niwa from telling something, with what a person can do
+// about it, and the file or folder it is about. The zero one is no obstacle.
+type obstacle struct{ step, path string }
+
+// text is o for a reason that begins with before. The step comes first, and a
+// path that wouldn't fit is left out whole: cut short, it could read as another
+// one. The removal rule adds after it that there is no date to look again.
+func (o obstacle) text(before string) string {
+	const after = 40
+	if o.path == "" {
+		return o.step
+	}
+	if s := o.step + ": " + o.path; utf8.RuneCountInString(before+s)+after <= VerdictEvidenceMax {
+		return s
+	}
+	return o.step + ": its path is too long to show and ends in " + filepath.Base(o.path)
 }
 
 // place looks for the instance session id worked in. here is whether it's this
@@ -55,41 +78,65 @@ func mayOweWake(home, id string) bool {
 //
 // Any one record that puts the session here is enough, whatever the others say,
 // so a session that worked in two instances counts in both. elsewhere is whether
-// a marker or a mapping names another instance.
-func (r wakeReading) place(id string, elsewhere bool) (here bool, why string) {
+// a marker or a mapping names another instance. It rules this one out only when
+// the session's transcripts could be looked for, and, where none is found, every
+// job entry could be read.
+func (r wakeReading) place(id string, elsewhere bool) (here bool, why obstacle) {
 	for _, rec := range sessionlist.CheckedLaunchRecords(r.root) {
 		if rec.SessionID != id || rec.InstanceName == "" {
 			continue
 		}
 		if workspace.CanonicalPath(filepath.Join(r.root, rec.InstanceName)) == r.want {
-			return true, ""
+			return true, obstacle{}
 		}
 		elsewhere = true
 	}
-	jobs, _ := r.claude.jobEntries()
+	jobs, jobsWhy := r.claude.jobEntries()
 	for _, j := range jobs {
 		if !j.names(id) {
 			continue
 		}
 		if r.mapped[j.id] != "" || r.mapped[j.resumed] != "" || slices.ContainsFunc(j.dirs, r.inside) {
-			return true, ""
+			return true, obstacle{}
 		}
 		elsewhere = elsewhere || len(j.dirs) > 0
 	}
-	paths, _ := r.claude.transcripts(id)
+	paths, transcriptsWhy := r.claude.transcripts(id)
 	for _, path := range paths {
 		in, doubt := r.holds(path)
 		if in {
-			return true, ""
+			return true, obstacle{}
 		}
-		if doubt != "" {
+		if doubt != (obstacle{}) {
 			why = doubt
 		}
 	}
-	if why != "" || elsewhere || len(paths) > 0 {
+	switch {
+	case why != (obstacle{}) || len(paths) > 0:
 		return false, why
+	case !elsewhere:
+		return false, r.claude.stillThere(id)
+	case transcriptsWhy != (obstacle{}):
+		return false, transcriptsWhy
 	}
-	return false, r.claude.stillThere(id)
+	return false, jobsWhy
+}
+
+// settled reports whether the wake of session id, whose instance can't be told,
+// is over wherever it worked. Only its transcripts say so, and only when each of
+// them could be read whole.
+func (r wakeReading) settled(id string) bool {
+	st, err := observe.ReadUnstickState(r.home, id)
+	paths, why := r.claude.transcripts(id)
+	if err != nil || len(paths) == 0 || why != (obstacle{}) {
+		return false
+	}
+	for _, path := range paths {
+		if eachLine(path, func([]byte) {}) != nil {
+			return false
+		}
+	}
+	return r.standing(st, observe.Marker{SessionID: id, Instance: r.dir}).State == removal.OwedWakeNone
 }
 
 func (r wakeReading) inside(dir string) bool {
@@ -100,7 +147,7 @@ func (r wakeReading) inside(dir string) bool {
 // this instance. doubt says why niwa can't tell. The name of the transcript's
 // folder can stand for two directories, so on its own it only raises the doubt,
 // except for the instance root's own folder, where niwa starts its sessions.
-func (r wakeReading) holds(path string) (in bool, doubt string) {
+func (r wakeReading) holds(path string) (in bool, doubt obstacle) {
 	folder := filepath.Base(filepath.Dir(path))
 	own, fits := false, false
 	for _, root := range []string{r.dir, r.want} {
@@ -111,21 +158,26 @@ func (r wakeReading) holds(path string) (in bool, doubt string) {
 	dirs, err := transcriptDirs(path)
 	if err != nil {
 		if fits {
-			doubt = "its transcript " + path + " can't be read: " + err.Error()
+			// The path comes last, so the error goes without it.
+			var pe *fs.PathError
+			if errors.As(err, &pe) {
+				err = pe.Err
+			}
+			doubt = obstacle{"its transcript can't be read (" + err.Error() + "); repair it or make it readable", path}
 		}
 		return false, doubt
 	}
 	if slices.ContainsFunc(dirs, r.inside) {
-		return true, ""
+		return true, obstacle{}
 	}
 	named := slices.ContainsFunc(dirs, func(d string) bool { return claudeconfig.EncodeProjectDir(d) == folder })
 	switch {
 	case named || !fits:
-		return false, ""
+		return false, obstacle{}
 	case own:
-		return true, ""
+		return true, obstacle{}
 	}
-	return false, "its transcript " + path + " doesn't name the folder it was in"
+	return false, obstacle{"its transcript doesn't name the folder it was in; " + r.claude.force, path}
 }
 
 // transcriptDirs is the distinct working directories the lines of the transcript
@@ -143,19 +195,26 @@ func transcriptDirs(path string) ([]string, error) {
 	return dirs, err
 }
 
-// holdsStop reports whether the transcript at path names a turn st says was
-// stopped, or can't be read.
+// holdsStop reports whether the transcript at path holds the line of a turn st
+// says was stopped, or can't be read. A line that only points at that turn, as
+// the next prompt does, isn't it. One that names it and doesn't decode may be.
 func holdsStop(path string, st observe.UnstickState) bool {
-	var turns [][]byte
+	var turns []string
 	if p := st.PendingWake; p != nil && p.TurnID != "" {
-		turns = append(turns, []byte(p.TurnID))
+		turns = append(turns, p.TurnID)
 	}
 	if d := st.DroppedWake; d != nil && d.TurnID != "" {
-		turns = append(turns, []byte(d.TurnID))
+		turns = append(turns, d.TurnID)
 	}
 	found := false
 	err := eachLine(path, func(raw []byte) {
-		found = found || slices.ContainsFunc(turns, func(id []byte) bool { return bytes.Contains(raw, id) })
+		if found || !slices.ContainsFunc(turns, func(id string) bool { return bytes.Contains(raw, []byte(id)) }) {
+			return
+		}
+		var line struct {
+			UUID string `json:"uuid"`
+		}
+		found = json.Unmarshal(raw, &line) != nil || slices.Contains(turns, line.UUID)
 	})
 	return found || err != nil
 }
@@ -202,13 +261,26 @@ func (r wakeReading) otherIDs(m observe.Marker) []string {
 	return slices.DeleteFunc(slices.Compact(ids), func(id string) bool { return id == "" || id == m.SessionID })
 }
 
+// ownIDs is every id m's session is known under. A mapped session's don't take in
+// the instance's other sessions, which go on without it.
+func (r wakeReading) ownIDs(m observe.Marker) []string {
+	own := []string{m.SessionID, m.Recorded(), m.PreviousID}
+	mapped := r.mapped[m.SessionID] != "" || r.mapped[m.Recorded()] != ""
+	return append(slices.DeleteFunc(r.otherIDs(m), func(id string) bool {
+		return mapped && r.mapped[id] != "" && !slices.Contains(own, id)
+	}), m.SessionID)
+}
+
 // claudeRecords is what Claude Code keeps of its sessions, whatever instance
 // they are in. Each part is read once, when it is first asked for: most
 // readings meet no owed wake and need none of it.
 type claudeRecords struct {
-	// dir is Claude Code's directory, and moved says why its records may lie
-	// in another place as well.
-	dir, moved string
+	// dir is Claude Code's directory, moved says why its records may lie in
+	// another place as well, and force is the way out where nothing can be
+	// repaired.
+	dir   string
+	moved obstacle
+	force string
 
 	jobs    *listed[jobEntry]
 	folders *listed[string]
@@ -218,7 +290,7 @@ type claudeRecords struct {
 // listed is one folder's reading. why is empty when all of it was read.
 type listed[T any] struct {
 	items []T
-	why   string
+	why   obstacle
 }
 
 // jobEntry is a job entry's sessions and the folders it names.
@@ -234,17 +306,19 @@ type runningSession struct {
 	id  string
 }
 
-func newClaudeRecords(home string) *claudeRecords {
-	c := &claudeRecords{dir: claudeconfig.Dir(home, os.Getenv)}
-	if own := filepath.Join(home, ".claude"); claudeconfig.IgnoredRelative(os.Getenv) || filepath.Clean(c.dir) != own {
-		c.moved = claudeconfig.EnvVar + " is set, so Claude Code's records may lie in another place than " + own + "; run this without it"
+func newClaudeRecords(home, force string) *claudeRecords {
+	c := &claudeRecords{dir: claudeconfig.Dir(home, os.Getenv), force: force}
+	if claudeconfig.IgnoredRelative(os.Getenv) || filepath.Clean(c.dir) != filepath.Join(home, ".claude") {
+		// No advice to unset it: read from the default folder, a session that
+		// ran under the other one looks gone.
+		c.moved = obstacle{claudeconfig.EnvVar + " is set, so Claude Code's records may lie in more than one place; niwa looked in this folder", c.dir}
 	}
 	return c
 }
 
 // jobEntries is the readable job entries. why names the folder when it can't be
 // listed, or else the first entry that can't be read.
-func (c *claudeRecords) jobEntries() ([]jobEntry, string) {
+func (c *claudeRecords) jobEntries() ([]jobEntry, obstacle) {
 	if c.jobs != nil {
 		return c.jobs.items, c.jobs.why
 	}
@@ -252,7 +326,7 @@ func (c *claudeRecords) jobEntries() ([]jobEntry, string) {
 	dir := filepath.Join(c.dir, "jobs")
 	entries, err := os.ReadDir(dir)
 	if err != nil {
-		c.jobs.why = folderWhy(dir, err)
+		c.jobs.why = c.folderWhy(dir, err)
 	}
 	for _, e := range entries {
 		if e.Type().IsRegular() {
@@ -276,8 +350,8 @@ func (c *claudeRecords) jobEntries() ([]jobEntry, string) {
 			err = errors.New("it names no session")
 		}
 		if err != nil {
-			if c.jobs.why == "" {
-				c.jobs.why = "the job entry " + path + " can't be read; repair it or have Claude Code remove it"
+			if c.jobs.why == (obstacle{}) {
+				c.jobs.why = obstacle{"a job entry can't be read; repair it or have Claude Code remove it", path}
 			}
 			continue
 		}
@@ -294,13 +368,13 @@ func (c *claudeRecords) jobEntries() ([]jobEntry, string) {
 
 // transcripts is the files named for session id in any project folder. why is
 // set when the project folders can't be listed.
-func (c *claudeRecords) transcripts(id string) (paths []string, why string) {
+func (c *claudeRecords) transcripts(id string) (paths []string, why obstacle) {
 	if c.folders == nil {
 		c.folders = &listed[string]{}
 		dir := filepath.Join(c.dir, "projects")
 		entries, err := os.ReadDir(dir)
 		if err != nil {
-			c.folders.why = folderWhy(dir, err)
+			c.folders.why = c.folderWhy(dir, err)
 		}
 		for _, e := range entries {
 			if !e.Type().IsRegular() {
@@ -321,7 +395,7 @@ func (c *claudeRecords) transcripts(id string) (paths []string, why string) {
 // sessions is the sessions live processes run, from the record Claude Code keeps
 // for each process. why names the folder or the first record of a live process
 // that can't be read.
-func (c *claudeRecords) sessions() ([]runningSession, string) {
+func (c *claudeRecords) sessions() ([]runningSession, obstacle) {
 	if c.running != nil {
 		return c.running.items, c.running.why
 	}
@@ -329,7 +403,7 @@ func (c *claudeRecords) sessions() ([]runningSession, string) {
 	dir := filepath.Join(c.dir, "sessions")
 	entries, err := os.ReadDir(dir)
 	if err != nil {
-		c.running.why = folderWhy(dir, err)
+		c.running.why = c.folderWhy(dir, err)
 	}
 	for _, e := range entries {
 		name, ok := strings.CutSuffix(e.Name(), ".json")
@@ -342,8 +416,8 @@ func (c *claudeRecords) sessions() ([]runningSession, string) {
 		}
 		id, err := callerplace.ProcessSession(dir, pid)
 		if err != nil {
-			if c.running.why == "" {
-				c.running.why = "the record " + filepath.Join(dir, e.Name()) + " of a running process can't be read; end that process or repair the record"
+			if c.running.why == (obstacle{}) {
+				c.running.why = obstacle{fmt.Sprintf("the record of running process %d can't be read; end that process or repair the record", pid), filepath.Join(dir, e.Name())}
 			}
 			continue
 		}
@@ -354,44 +428,44 @@ func (c *claudeRecords) sessions() ([]runningSession, string) {
 	return c.running.items, c.running.why
 }
 
-func folderWhy(dir string, err error) string {
+func (c *claudeRecords) folderWhy(dir string, err error) obstacle {
 	if errors.Is(err, fs.ErrNotExist) {
-		return "the folder " + dir + " isn't there, so whether the session is gone can't be told"
+		return obstacle{"a folder of Claude Code's records isn't there; " + c.force, dir}
 	}
-	return "the folder " + dir + " can't be read; make it readable"
+	return obstacle{"a folder of Claude Code's records can't be read; make it readable", dir}
 }
 
 // stillThere is why the session that runs or ran under ids can't be called gone
 // for good. It is empty only when no job entry, no transcript and no process of
 // it is left and all three places were read. Nothing can wake such a session.
-func (c *claudeRecords) stillThere(ids ...string) string {
-	if c.moved != "" {
+func (c *claudeRecords) stillThere(ids ...string) obstacle {
+	if c.moved != (obstacle{}) {
 		return c.moved
 	}
 	jobs, jobsWhy := c.jobEntries()
 	running, runningWhy := c.sessions()
-	transcriptsWhy := ""
+	var transcriptsWhy obstacle
 	for _, id := range ids {
 		for _, j := range jobs {
 			if j.names(id) {
-				return "its job entry " + j.path + " doesn't name the folder it worked in"
+				return obstacle{"its job entry doesn't name the folder it worked in; " + c.force, j.path}
 			}
 		}
 		paths, why := c.transcripts(id)
 		if len(paths) > 0 {
-			return "its transcript is " + paths[0]
+			return obstacle{"its transcript is there", paths[0]}
 		}
 		transcriptsWhy = why
 		for _, p := range running {
 			if p.id == id {
-				return fmt.Sprintf("process %d still runs it", p.pid)
+				return obstacle{step: fmt.Sprintf("process %d still runs it; end that process first", p.pid)}
 			}
 		}
 	}
-	for _, why := range []string{jobsWhy, transcriptsWhy, runningWhy} {
-		if why != "" {
+	for _, why := range []obstacle{jobsWhy, transcriptsWhy, runningWhy} {
+		if why != (obstacle{}) {
 			return why
 		}
 	}
-	return ""
+	return obstacle{}
 }

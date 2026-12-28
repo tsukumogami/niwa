@@ -21,6 +21,7 @@ import (
 // The words of a wake niwa can't tell about, after "session <id>: ".
 const (
 	wakeTurnUnknown   = "niwa stopped it, and whether it has had a turn since can't be told"
+	wakeTurnCutOff    = "niwa stopped it, and whether the turn it has had since ran to its end can't be told"
 	wakeActUnknown    = "niwa began to act on it, and whether it has had a turn since can't be told"
 	wakeActCutOff     = "niwa began to act on it, and whether the turn it has had since ran to its end can't be told"
 	wakeStateUnread   = "the watcher's state file can't be read, so whether niwa owes it a wake can't be told: "
@@ -28,6 +29,9 @@ const (
 	wakeMarkersUnread = "whether niwa owes it a wake can't be told: "
 	wakeUnplaced      = "niwa may owe it a wake, and which instance it worked in can't be told: "
 )
+
+// unknownSession stands for the session of a state file niwa can't even list.
+const unknownSession = "unknown"
 
 // readMarkersFunc reads the watcher's markers. A variable so a test can have one
 // move between two readings.
@@ -53,7 +57,8 @@ var readTurnEndFunc = sources.ReadTurnEnd
 //
 // A session with no marker and no state file has no entry. A marker that can't
 // be read names nobody, so it gives an entry to one session of every instance a
-// mapping names.
+// mapping names. State files that can't be listed may be of any instance's
+// session, so they give every instance an entry.
 //
 // The watcher moves a session to a new id in steps: the new marker, the state
 // file, then the old marker's removal. A reading that found a marker or a state
@@ -100,7 +105,7 @@ type wakeReading struct {
 // read makes one reading. again is whether a move may have been under way.
 func (r wakeReading) read() (wakes map[string]removal.OwedWake, again bool) {
 	wakes = map[string]removal.OwedWake{}
-	r.claude = newClaudeRecords(r.home)
+	r.claude = newClaudeRecords(r.home, "`niwa destroy --force "+filepath.Base(r.dir)+"` removes the instance anyway")
 	markers, bad := readMarkersFunc(hostdir.ObserverWatchedDir(r.home))
 	mine := map[string][]observe.Marker{}
 	// marked is whether a session's state file is read by a marker or a mapping
@@ -138,10 +143,18 @@ func (r wakeReading) read() (wakes map[string]removal.OwedWake, again bool) {
 	states, err := stateIDsFunc(r.home)
 	if err != nil {
 		bad = append(bad, err)
+		if len(r.mapped) == 0 && len(wakes) == 0 {
+			wakes[unknownSession] = removal.OwedWake{State: removal.OwedWakeCantTell, Reason: wakeMarkersUnread + err.Error()}
+		}
 	}
 	for _, id := range states {
 		here, elsewhere := marked[id]
-		if here || wakes[id].State != removal.OwedWakeNone || !mayOweWake(r.home, id) {
+		if here || wakes[id].State != removal.OwedWakeNone {
+			continue
+		}
+		may, gone := mayOweWake(r.home, id)
+		again = again || gone
+		if !may {
 			continue
 		}
 		here, why := r.place(id, elsewhere || r.others[id])
@@ -150,8 +163,8 @@ func (r wakeReading) read() (wakes map[string]removal.OwedWake, again bool) {
 			var gone bool
 			wake, gone = r.session(observe.Marker{SessionID: id, Instance: r.dir})
 			again = again || gone
-		} else if why != "" {
-			wake = removal.OwedWake{State: removal.OwedWakeCantTell, Reason: wakeUnplaced + why}
+		} else if why != (obstacle{}) && !r.settled(id) {
+			wake = removal.OwedWake{State: removal.OwedWakeCantTell, Reason: wakeUnplaced + why.text("session "+id+": "+wakeUnplaced)}
 		}
 		if wake.State != removal.OwedWakeNone {
 			wakes[id] = wake
@@ -186,7 +199,7 @@ func (r wakeReading) session(m observe.Marker) (wake removal.OwedWake, gone bool
 	} else {
 		wake = r.standing(st, m)
 	}
-	if wake.State != removal.OwedWakeNone && r.claude.stillThere(m.SessionID, m.Recorded()) == "" {
+	if wake.State != removal.OwedWakeNone && r.claude.stillThere(r.ownIDs(m)...) == (obstacle{}) {
 		return removal.OwedWake{}, false
 	}
 	return wake, false
@@ -257,6 +270,14 @@ func byTime(st observe.UnstickState) observe.UnstickState {
 	return observe.UnstickState{InFlight: at}
 }
 
+// endedByItself reports whether the last turn of the transcript at path ran to
+// its end. Where only a time says that a turn came after the stop, the stopped
+// turn itself can be dated after it, so a turn that was cut off proves nothing.
+func endedByItself(path, instance string) bool {
+	end, err := readTurnEndFunc(path, instance)
+	return err == nil && end == sources.TurnEndClean
+}
+
 // standingBy is the wake st holds, by the transcript at path of a session of the
 // instance at instance.
 func standingBy(st observe.UnstickState, path, instance string) removal.OwedWake {
@@ -265,7 +286,11 @@ func standingBy(st observe.UnstickState, path, instance string) removal.OwedWake
 		switch p.Standing(sources.ReadTurnAfter(path, p.TurnID, p.StoppedAt)) {
 		case observe.WakeCounts:
 			return removal.OwedWake{State: removal.OwedWakePending, StoppedAt: p.StoppedAt}
-		case observe.WakeCantTell:
+		case observe.WakeOver:
+			if p.TurnID == "" && !endedByItself(path, instance) {
+				unknown = wakeTurnCutOff
+			}
+		default:
 			unknown = wakeTurnUnknown
 		}
 	}
@@ -273,7 +298,11 @@ func standingBy(st observe.UnstickState, path, instance string) removal.OwedWake
 		switch d.Standing(sources.ReadTurnAfter(path, d.TurnID, d.StoppedAt)) {
 		case observe.WakeCounts:
 			return removal.OwedWake{State: removal.OwedWakeDropped, StoppedAt: d.StoppedAt}
-		case observe.WakeCantTell:
+		case observe.WakeOver:
+			if d.TurnID == "" && !endedByItself(path, instance) {
+				unknown = wakeTurnCutOff
+			}
+		default:
 			unknown = wakeTurnUnknown
 		}
 	}
@@ -282,7 +311,7 @@ func standingBy(st observe.UnstickState, path, instance string) removal.OwedWake
 		// whose outcome nobody recorded, so it has to have ended by itself.
 		if observe.InFlightStanding(sources.ReadTurnAfter(path, "", st.InFlight)) != observe.WakeOver {
 			unknown = wakeActUnknown
-		} else if end, err := readTurnEndFunc(path, instance); err != nil || end != sources.TurnEndClean {
+		} else if !endedByItself(path, instance) {
 			unknown = wakeActCutOff
 		}
 	}
