@@ -49,9 +49,9 @@ On a pull request the Linux run is the job `Test (Linux functional)`. The check
 `Test (Linux ...)` passed. While it's missing from the list, the run isn't
 finished, or the change touches only paths that don't start `test.yml`. When it
 shows as skipped, one of those jobs didn't pass, so look at them. Neither is a
-pass. GitHub's branch protection would take a skipped job for a passed one, so
-don't make `Test (ubuntu-latest)` a required status check: require the
-`Test (Linux ...)` jobs.
+pass. Don't make any of these a required status check: GitHub would take a
+skipped `Test (ubuntu-latest)` for a passed one, and a change that doesn't start
+`test.yml` would wait forever for the `Test (Linux ...)` jobs.
 
 Two tests run the niwa binary: `TestFeatures` and
 `TestDispatchAuthorityRefusalExitsNonZeroDirect`. With `NIWA_TEST_BINARY`

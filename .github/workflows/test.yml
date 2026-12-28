@@ -510,8 +510,10 @@ jobs:
     # (Linux ...)". It isn't listed on the commit until they're all done.
     #
     # Don't make this name a required status check: GitHub counts a skipped job
-    # as passed there, so a failed part wouldn't stop a merge. Require the jobs
-    # named "Test (Linux ...)" instead.
+    # as passed there, so a failed part wouldn't stop a merge. The jobs named
+    # "Test (Linux ...)" can't be required either while the pull request trigger
+    # has its `paths`: a change that doesn't start this workflow would wait for
+    # them forever.
     #
     # /work-on and the people who merge read this name as "the whole Linux run
     # passed". It has no `if`: with one such as always(), /work-on wouldn't
