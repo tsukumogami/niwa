@@ -4,7 +4,7 @@
     "--permission-mode",
     "dontAsk",
     "--name",
-    "watch_acme_widget_7",
+    "watch_acme_widget_7-abababab",
     "--setting-sources",
     "user",
     "--settings",

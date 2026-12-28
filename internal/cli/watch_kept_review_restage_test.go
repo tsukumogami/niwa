@@ -147,7 +147,6 @@ func TestRunWatchOnce_AKeptReviewInstanceIsStagedAgainOnlyOnceItsHeadMoves(t *te
 	const handledHeader = "# niwa-watch-state v2 semantics=level\n"
 	handledAtA := handledHeader + "acme/widget#7@" + watchCharHeadSHA + "\n"
 	handledAtB := handledHeader + "acme/widget#7@" + watchPassHeadB + "\n"
-	const handle = "watch_acme_widget_7"
 
 	// Pass 1 at head A: the stage fails at the record save and the rule keeps
 	// the instance.
@@ -166,9 +165,7 @@ func TestRunWatchOnce_AKeptReviewInstanceIsStagedAgainOnlyOnceItsHeadMoves(t *te
 		}
 	}
 	assertReviewInstanceStaged(t, root, kept)
-	if _, err := watch.LoadStagedRecord(root, handle); err == nil {
-		t.Error("pass 1 left a staged record; its save failed")
-	}
+	assertNoReviewRecord(t, root) // pass 1's save failed
 	if got := readHandledFile(t, root); got != handledAtA {
 		t.Fatalf("handled set after pass 1:\n%s\nwant:\n%s", got, handledAtA)
 	}
@@ -225,7 +222,7 @@ func TestRunWatchOnce_AKeptReviewInstanceIsStagedAgainOnlyOnceItsHeadMoves(t *te
 	if err != nil {
 		t.Fatalf("pass 3: %v\nstderr:\n%s", err, stderr)
 	}
-	assertStdoutLine(t, stdout, watchAdmissionStaged)
+	handle := assertReviewStaged(t, stdout, 7)
 	assertCounts("pass 3", 2, 2, 2, watchCharHeadSHA, watchPassHeadB)
 	fresh := provisioned[1]
 	if fresh == kept {
