@@ -119,6 +119,15 @@ if [ "$#" -gt 0 ]; then
   fi
 fi
 
+# PLANTED: prints each skipped test and subtest of a -json stream.
+print_skipped() {
+  jq -n -R -r '
+    inputs | try fromjson catch empty
+    | select(type == "object" and .Action == "skip")
+    | "PLANTED-SKIP " + .Package + " " + (.Test // "(whole package)")
+  ' "$1" | LC_ALL=C sort
+}
+
 # wanted <part>: whether this call runs it.
 wanted() {
   [ -z "$only" ] || [ "$only" = "$1" ]
@@ -205,7 +214,9 @@ if wanted "other packages"; then
   start=$SECONDS
   fault=""
   xargs go test -race -timeout "${limit_minutes}m" -skip '^(TestFeatures|TestDispatchAuthorityRefusalExitsNonZeroDirect)$' \
-    < "$work/packages-other" | tee "$work/log" || fault="exit $?"
+    -json < "$work/packages-other" > "$work/json-other" || fault="exit $?"
+  scripts/ci/go-test-report.sh "$work/json-other" 25 | tee "$work/log"
+  print_skipped "$work/json-other"
   finish "every package but internal/cli" "$fault" $((SECONDS - start)) "$work/log"
 fi
 
@@ -275,6 +286,7 @@ report_part() {
   # 1 means the report printed the stream raw; past that it printed nothing.
   scripts/ci/go-test-report.sh "$json" 25 > "$work/log" || report=$?
   cat "$work/log"
+  print_skipped "$json"
   if [ "$report" -gt 1 ]; then
     echo "::warning::go-test-report.sh failed (exit $report); the go test -json stream follows"
     cat "$json"

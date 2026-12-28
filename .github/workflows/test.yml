@@ -99,7 +99,7 @@ jobs:
     # One job for each part scripts/ci/unit-suite.sh knows. The three parts of
     # internal/cli don't share a job: that package has tests that watch the
     # clock, and parts that share processors come closer to their time limit.
-    name: Test (Linux unit, ${{ matrix.part }})
+    name: Test (Linux unit, ${{ matrix.part }}, ${{ matrix.tsuku }} tsuku)
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -109,6 +109,7 @@ jobs:
           - internal/cli 1 of 3
           - internal/cli 2 of 3
           - internal/cli 3 of 3
+        tsuku: [with, without]
 
     steps:
       - name: Checkout
@@ -184,6 +185,15 @@ jobs:
       # tests before it runs the one it's given. Its header has the rest: the
       # limits, and the tests left out by name.
       # Copied into .claude/shirabe-extensions/work-on.md (the /work-on verification map), with any deliberate differences noted there; change both together.
+      - name: Install tsuku (planted)
+        if: matrix.tsuku == 'with'
+        uses: ./.github/actions/ci-download
+        with:
+          setup-tsuku: 'true'
+
+      - name: Is tsuku on PATH (planted)
+        run: command -v tsuku || echo "no tsuku on PATH"
+
       - name: Test (sentinel HOME)
         env:
           NIWA_SHELLOPS_REQUIRE_SHELLS: '1'
