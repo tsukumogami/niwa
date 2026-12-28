@@ -38,8 +38,10 @@ import (
 // held to.
 type dispatcherMode struct {
 	// dispatchID is the dispatch whose launch record gave the mode, "" for a
-	// calling session niwa can't name.
+	// calling session niwa can't name and for an instance's dispatch it can't.
 	dispatchID string
+	// madeInstance tells those two apart: it is set for the instance's.
+	madeInstance bool
 	// mode is the mode it was last launched with, "" when none was passed.
 	mode string
 	// unknown is why niwa has no mode for it, "" when it has one. It then
@@ -222,7 +224,7 @@ func dispatcherModes(records *dispatchRecords, caller callerSession, cap, anchor
 	case anchored == nil:
 	case anchored.DispatchID == "":
 		// The record naming the instance holds no dispatch id.
-		c.dispatchers = append(c.dispatchers, dispatcherMode{unknown: "niwa can't tell which dispatch made the instance this runs in"})
+		c.dispatchers = append(c.dispatchers, dispatcherMode{madeInstance: true, unknown: "niwa can't tell which dispatch made the instance this runs in"})
 	default:
 		c.dispatchers = append(c.dispatchers, launchedMode(records.root, anchored.DispatchID))
 	}

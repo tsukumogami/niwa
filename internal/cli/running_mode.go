@@ -134,7 +134,7 @@ func (c *modeCap) noteRunningUnknown(warn io.Writer) {
 			by = append(by, "the one niwa last saw the calling session in, "+c.own.seenIn())
 		}
 		if i == last && c.own.unsure == "" {
-			by = append(by, c.modesWithNoLine("the calling session")...)
+			by = append(by, c.modesWithNoLine("the calling session", "the dispatch that made the instance")...)
 		}
 		fmt.Fprintf(warn, "niwa dispatch: niwa can't tell which permission mode dispatch %s runs in now (%s), so dispatch went by %s\n",
 			d.dispatchID, d.running.unsure, strings.Join(by, ", and by "))
@@ -147,21 +147,25 @@ func (c *modeCap) noteRunningUnknown(warn io.Writer) {
 		by = append(by, "the one niwa last saw it in, "+c.own.seenIn())
 	}
 	fmt.Fprintf(warn, "niwa dispatch: niwa can't tell which permission mode the calling session runs in now (%s), so dispatch went by %s\n",
-		c.own.unsure, strings.Join(append(by, c.modesWithNoLine("its dispatcher")...), ", and by "))
+		c.own.unsure, strings.Join(append(by, c.modesWithNoLine("its dispatcher", "its dispatcher")...), ", and by "))
 }
 
 // modesWithNoLine names the modes of each dispatcher noteRunningUnknown prints
-// no line for, as things dispatch went by. notNamed is what the line calls a
-// dispatcher niwa can't name.
-func (c *modeCap) modesWithNoLine(notNamed string) []string {
+// no line for, as things dispatch went by. caller and maker are what the line
+// calls the two niwa may have no dispatch id for: the calling session and the
+// dispatch that made the instance.
+func (c *modeCap) modesWithNoLine(caller, maker string) []string {
 	var by []string
 	for _, d := range c.dispatchers {
 		if d.running.unsure != "" {
 			continue
 		}
-		who := notNamed
-		if d.dispatchID != "" {
+		who := caller
+		switch {
+		case d.dispatchID != "":
 			who = "dispatch " + d.dispatchID
+		case d.madeInstance:
+			who = maker
 		}
 		by = append(by, d.launchedWith(who))
 		if d.running.tellsMore(d.mode) {

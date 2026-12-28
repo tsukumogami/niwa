@@ -700,6 +700,31 @@ func TestRunningMode_LastLineNamesTheOtherDispatchersModes(t *testing.T) {
 	}
 }
 
+// An instance whose session record holds no dispatch id was made by a dispatch
+// niwa can't name. In a named dispatcher's line that one isn't called the
+// calling session, which is the named dispatcher itself here.
+func TestRunningMode_LastLineNamesTheInstancesDispatcher(t *testing.T) {
+	resetParentFrom(t)
+	root, f := authorityWorkspace(t, r8aExample, "")
+	own := installedInstance(t, root, "test-ws-own", strings.ReplaceAll(parentRecord(t), parentDispatchID, otherDispatchID))
+	recordLaunchMode(t, root, otherDispatchID, "bypassPermissions")
+	old := installedInstance(t, root, "test-ws-old", "")
+	plainTerminalEnv(t)
+	checkMapping(t, root, callerSessionID, own, workspace.MappingOriginDispatch, otherDispatchID)
+	checkMapping(t, root, resumedSessionID, old, workspace.MappingOriginDispatch, "")
+	t.Setenv("CLAUDE_CODE_SESSION_ID", callerSessionID)
+	dispatchParentFrom, dispatchParentFromSet = old, true
+	dispatchPermissionMode = "plan"
+	var pass []string
+	captureLaunchPassthrough(f, &pass)
+	_, stderr, err := runDispatchCmd(t, "do a thing")
+	if err != nil {
+		t.Fatalf("%v\n%s", err, stderr)
+	}
+	requireAll(t, stderr, "niwa can't tell which permission mode dispatch "+otherDispatchID+" runs in now (",
+		"), so dispatch went by the one it was launched with, bypassPermissions, and by default, since the dispatch that made the instance has no permission mode on record (niwa can't tell which dispatch made the instance this runs in)\n")
+}
+
 // Without a readable launch record the lineage entry names the session, and
 // its running mode still counts.
 func TestRunningMode_LaunchRecordMissing(t *testing.T) {

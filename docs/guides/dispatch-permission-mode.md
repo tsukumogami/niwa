@@ -178,6 +178,9 @@ session, the line is about the calling session, and dispatch went by `default`:
 niwa dispatch: niwa can't tell which permission mode the calling session runs in now (this workspace has no record of its mode), so dispatch went by default, since its dispatcher has no permission mode on record (no Claude Code session record names the calling session)
 ```
 
+With more than one dispatcher, the last of these lines also names the modes of
+each one that has no line of its own.
+
 You'll see one of these when the workspace doesn't install the gate hook, when the
 session was resumed under a new id and hasn't called a tool since, when niwa
 can't tell which id the session has now, when another program registered the
