@@ -10,6 +10,7 @@ import (
 
 	"github.com/tsukumogami/niwa/internal/hostdir"
 	"github.com/tsukumogami/niwa/internal/observe/runner"
+	"github.com/tsukumogami/niwa/internal/observe/sources"
 )
 
 // The unstick store keeps, per watched session, what the observer has to
@@ -39,7 +40,8 @@ const unstickMax = 64 << 10
 // are the times of its delivered wakes in the last DailyWindow, which no
 // reset of the count clears. InFlight is the start of an act whose outcome
 // isn't drained yet, zero when none is. PendingWake is set while the session
-// is stopped by an act whose wake wasn't delivered.
+// is stopped by an act whose wake wasn't delivered, and DroppedWake once such a
+// wake was given up on.
 type UnstickState struct {
 	Schema      string       `json:"schema"`
 	Class       Class        `json:"class,omitempty"`
@@ -50,6 +52,7 @@ type UnstickState struct {
 	Wakes       []time.Time  `json:"wakes,omitempty"`
 	InFlight    time.Time    `json:"in_flight,omitzero"`
 	PendingWake *PendingWake `json:"pending_wake,omitempty"`
+	DroppedWake *DroppedWake `json:"dropped_wake,omitempty"`
 	Updated     time.Time    `json:"updated"`
 	// PromptID is the identity of the permission prompt FirstSeen is about
 	// (PromptLook.ID), "" on a question and when niwa couldn't tell which
@@ -110,6 +113,70 @@ type PendingWake struct {
 // PendingWakeMaxAge is how long a pending wake is kept before it is dropped
 // and the session left stopped for a person.
 const PendingWakeMaxAge = 24 * time.Hour
+
+// DroppedWake is the mark a wake leaves when it is given up on: the session
+// was stopped in the middle of its work and nobody woke it. StoppedAt and
+// TurnID are the dropped wake's, DroppedAt is when it was dropped and Why a
+// word for the reason. The mark stands until a turn ran after the stop.
+type DroppedWake struct {
+	StoppedAt time.Time `json:"stopped_at"`
+	TurnID    string    `json:"turn_id"`
+	DroppedAt time.Time `json:"dropped_at"`
+	Why       string    `json:"why"`
+}
+
+// WakeStanding is whether a session is still cut off where niwa stopped it. A
+// removal keeps the session's instance on every answer but WakeOver, and only
+// WakeOver lets the watcher clear a DroppedWake.
+type WakeStanding int
+
+const (
+	// WakeCantTell is a transcript that doesn't settle it.
+	WakeCantTell WakeStanding = iota
+	// WakeCounts is a session that did nothing since the stop.
+	WakeCounts
+	// WakeOver is a session that had a turn since.
+	WakeOver
+)
+
+// Standing is whether the dropped wake still counts, from what
+// sources.ReadTurnAfter read for its TurnID and StoppedAt. Why, DroppedAt and
+// the mark's age have no say, so a word this version doesn't know counts like
+// any other.
+func (d DroppedWake) Standing(after sources.TurnAfter, readErr error) WakeStanding {
+	return standing(after, readErr)
+}
+
+// Standing is DroppedWake.Standing for a wake that is still owed.
+func (p PendingWake) Standing(after sources.TurnAfter, readErr error) WakeStanding {
+	return standing(after, readErr)
+}
+
+// InFlightStanding is the same question for an act whose outcome isn't
+// recorded, from what sources.ReadTurnAfter read for InFlight's time and no
+// turn id. The act may have stopped nothing, so it is never WakeCounts. The
+// watcher clears InFlight on its next pass after the act ended, whatever came
+// of it (settleAct), and a watcher started after one that died does it for an
+// act whose outcome was lost (recoverLostAct). It stays only while no watcher
+// runs, or while the session can't be classed.
+func InFlightStanding(after sources.TurnAfter, readErr error) WakeStanding {
+	if standing(after, readErr) == WakeOver {
+		return WakeOver
+	}
+	return WakeCantTell
+}
+
+func standing(after sources.TurnAfter, readErr error) WakeStanding {
+	switch {
+	case readErr != nil:
+		return WakeCantTell
+	case after == sources.TurnRanAfter:
+		return WakeOver
+	case after == sources.NoLineAfter:
+		return WakeCounts
+	}
+	return WakeCantTell
+}
 
 // UnstickDir is the store's directory for home.
 func UnstickDir(home string) string {
@@ -185,6 +252,12 @@ func WriteUnstickState(home, sessionID string, st UnstickState) error {
 		pw.StoppedAt = pw.StoppedAt.UTC()
 		pw.RefusedAt = pw.RefusedAt.UTC()
 		st.PendingWake = &pw
+	}
+	if st.DroppedWake != nil {
+		dw := *st.DroppedWake
+		dw.StoppedAt = dw.StoppedAt.UTC()
+		dw.DroppedAt = dw.DroppedAt.UTC()
+		st.DroppedWake = &dw
 	}
 	if st.Orphan != nil {
 		n := *st.Orphan
