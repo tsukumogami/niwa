@@ -228,6 +228,50 @@ func TestRegister_GoesByTheInstancesOwnID(t *testing.T) {
 	}
 }
 
+// An instance made anew at the path of a hold nobody ended has no id that tells
+// them apart. A registration there never takes the old hold for its own: another
+// session gets a hold beside it, which ending the old one leaves, and the same
+// session gets a new one in its place.
+func TestRegister_AtThePathOfAnOpenHold(t *testing.T) {
+	for name, same := range map[string]bool{"another session": false, "the same session": true} {
+		t.Run(name, func(t *testing.T) {
+			processes(t)
+			root := newRoot(t)
+			old := newRegistering(t, root, "ws+a", holderDispatch)
+			must(t, Register(t.Context(), old))
+			must(t, os.RemoveAll(old.Instance))
+			again := newRegistering(t, root, "ws+a", secondDispatch)
+			if !same {
+				again.SessionID = "22222222-2222-4222-8222-222222222222"
+			}
+			must(t, Register(t.Context(), again))
+			holds := func(when string) {
+				t.Helper()
+				if h := readHold(t, again); !h.Holds() || h.DispatchID != secondDispatch {
+					t.Errorf("%s, the new hold is %+v", when, h)
+				}
+			}
+			holds("after registering")
+			m, err := workspace.ReadSessionMapping(root, again.SessionID)
+			must(t, err)
+			if m.DispatchID != secondDispatch {
+				t.Errorf("the session is recorded with launch %s", m.DispatchID)
+			}
+			if same {
+				return
+			}
+			if h := readHold(t, old); !h.Holds() || h.DispatchID != holderDispatch {
+				t.Errorf("the old hold is %+v", h)
+			}
+			must(t, EndAnyHold(t.Context(), root, old.Instance, old.SessionID, t.TempDir()))
+			if readHold(t, old).Holds() {
+				t.Error("the old hold stands")
+			}
+			holds("after the old one ended")
+		})
+	}
+}
+
 // An ended record goes back as it was, though another instance is at its path.
 func TestRegister_ErrorPutsBackARecordWhoseInstanceIsAnother(t *testing.T) {
 	root := newRoot(t)

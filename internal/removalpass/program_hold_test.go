@@ -85,6 +85,24 @@ func TestProgramHold(t *testing.T) {
 	}
 }
 
+// An instance made anew at the path of a hold nobody ended is kept by it when it
+// has no id of its own, until the hold is ended.
+func TestHeldByProgram_NewInstanceAtTheOldPath(t *testing.T) {
+	f := newHeldFixture(t)
+	h := f.hold()
+	f.write(t, h)
+	must(t, os.RemoveAll(f.instance))
+	must(t, workspace.MarkProvisioning(f.instance, time.Now(), false))
+	must(t, workspace.RestoreLifecycle(f.instance, workspace.LifecycleReady))
+	if why := HeldByProgram(f.root, f.instance, f.pastTheWait()); !strings.Contains(why.Reason, "holds session "+heldSession) {
+		t.Errorf("the new instance is kept for %q", why.Reason)
+	}
+	f.write(t, ended(h))
+	if why := HeldByProgram(f.root, f.instance, f.pastTheWait()); why.Reason != "" {
+		t.Errorf("with the hold ended the instance is kept for %q", why.Reason)
+	}
+}
+
 // Of a folder that isn't there only the session can say whether it is held.
 func TestProgramHold_InstanceAway(t *testing.T) {
 	f := newHeldFixture(t)

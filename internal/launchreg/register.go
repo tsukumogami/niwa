@@ -91,6 +91,10 @@ func Register(ctx context.Context, r Registering) error {
 		return err
 	}
 	defer unlockOld()
+	// The same launch again: its hold stands already. That the instance is still
+	// the one it was made for can't be told when the folder was deleted and
+	// another ready instance without an id of its own was put at its path. The
+	// hold keeps that one too.
 	if before != nil && before.Holds() && before.DispatchID == r.DispatchID &&
 		before.Program == r.Program && before.CopyID == r.CopyID {
 		if err := ctx.Err(); err != nil {
