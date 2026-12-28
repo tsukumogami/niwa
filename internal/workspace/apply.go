@@ -983,7 +983,11 @@ func (a *Applier) CreateWith(ctx context.Context, cfg *config.WorkspaceConfig, c
 		ClaudeTrustRepos: trust.repos,
 		LeaveUserConfig:  result.leaveUserConfig,
 		// Carried from the workspace root's init state so apply, and the
-		// worktree hooks that read it at runtime, keep honoring the opt-out.
+		// worktree hooks that read it at runtime, keep honoring the opt-outs.
+		// Apply reads only the instance's own state: without these it adds the
+		// layers this create left out.
+		SkipGlobal:           initSkipGlobal,
+		NoOverlay:            initNoOverlay,
 		NoWorktreeDelegation: initNoWorktreeDelegation,
 		HookNiwa:             opts.NiwaPath != "",
 		// Recomputed from this run's config alone, like Shadows.

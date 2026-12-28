@@ -3326,9 +3326,10 @@ wrong one could remove an instance. So:
   sets gets a value. A name the workspace has in `[claude.env.secrets]` and
   yours only in `[env.secrets]` keeps the workspace's value here too.
 - A workspace made with `niwa init --skip-global` uses no personal config here,
-  so nothing wrong with that file matters. `niwa create` skips it too; a later
-  `niwa apply` on an instance it made still reads it, so for `optional_secrets`
-  niwa looks for the names there all the same (below). The choice is in
+  so nothing wrong with that file matters. Its instances skip it too, apart from
+  [older ones that don't have the choice](workspace-config-sources.md#instances-made-before-the-choice-was-recorded).
+  Because of those, niwa looks there for the names on `optional_secrets` all the
+  same (below). The choice is in
   the workspace's `.niwa/instance.json`; when that file can't be read, niwa
   treats the personal config as one it can't locate.
 - A `[claude.env.secrets]` entry decides over an `[env.secrets]` one even when
@@ -3538,9 +3539,11 @@ repo's setup scripts, or in the state of an instance whose directory is a
 symbolic link. When a hook script exports a key for the session, list that key
 under `secrets`, not `optional_secrets`.
 
-For an optional key niwa also looks where the workspace was told not to. `niwa
-create` follows `--skip-global` and `--no-overlay`, but a later `niwa apply` in
-the instance it made doesn't, and gives its sessions what is there. So a key
+For an optional key niwa also looks where the workspace was told not to. An
+instance made before `niwa create` recorded `--skip-global` and `--no-overlay`
+[doesn't have the choice](workspace-config-sources.md#instances-made-before-the-choice-was-recorded),
+so `niwa apply` there reads both layers and gives its sessions what is in them.
+niwa doesn't check which of a workspace's instances are that old. So a key
 your personal config names keeps the path with `--skip-global` too, and a key an
 overlay names does with `--no-overlay` when this machine has a copy of it. Both
 hold when no other layer gives the key a value. Neither gives the command a
@@ -3774,9 +3777,9 @@ stand.
   store its settings name also has to look at what is recorded on the machine
   itself.
 - A workspace set up with `--skip-global` doesn't read the personal config here,
-  although a later `niwa apply` in an instance does
-  ([#1915](https://github.com/tsukumogami/niwa/issues/1915)). Settings only that
-  config gives then count as not given.
+  although `niwa apply` does in an instance
+  [made before niwa recorded that choice in it](workspace-config-sources.md#instances-made-before-the-choice-was-recorded).
+  Settings only that config gives then count as not given.
 - If niwa can't find a layer at all, as when it is started with another
   `XDG_CONFIG_HOME` than usual, settings only that layer gives count as not given.
   A key on `optional_secrets` that niwa finds no value for still keeps the path

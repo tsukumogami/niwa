@@ -211,11 +211,13 @@ Feature: a removal asked for by name goes past a stopped session's unfinished ru
     And every destroy exited 0 without a value for "SPARE_KEY"
     And the instance "myws-4" does not exist
 
-  # `niwa create` follows the flag the workspace was set up with, and an apply in
-  # the instance it made reads the layer after all. The scenario runs all three,
-  # so it holds only as long as niwa itself gives the instance the value.
+  # An instance made before `niwa create` recorded the flag its workspace was set
+  # up with has no such choice in its state, and an apply in it reads the layer
+  # after all. The scenario takes the choice out of a new instance's state and
+  # leaves the rest to niwa, so it holds only as long as niwa itself gives such an
+  # instance the value.
   @critical
-  Scenario Outline: a value an instance's own apply reads past <flag> keeps the instance
+  Scenario Outline: a value an older instance's own apply reads past <flag> keeps the instance
     Given a clean niwa environment
     And a local git server is set up
     And a source repo "myapp" exists
@@ -252,6 +254,7 @@ Feature: a removal asked for by name goes past a stopped session's unfinished ru
     When I run "niwa create myws" from workspace root
     Then the exit code is 0
     And the file "tools/myapp/.local.env" in instance "myws" does not contain "SPARE_KEY"
+    Given the instance "myws" was made before create recorded "<flag>"
     When I run "niwa apply" in instance "myws"
     Then the exit code is 0
     And the file "tools/myapp/.local.env" in instance "myws" contains "SPARE_KEY=fake-spare"
