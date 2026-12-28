@@ -379,7 +379,8 @@ func acceptRecordedGuardPath(rec watch.StagedRecord, merged map[string]any) erro
 // what a keep means: the prune keeps a record and moves on, open keeps it and
 // refuses to attach. A review with an older list whose session is gone is left
 // to the prune, since removing it can change the handled list and open doesn't
-// hold the workspace's pass lock.
+// hold the workspace's pass lock. One a program holds is kept whole, as the
+// prune keeps it.
 //
 // The lock is held through the check and released before the attach, which
 // lasts as long as the developer stays attached and must not block a watcher
@@ -412,6 +413,15 @@ func openStagedReview(ctx context.Context, out io.Writer, root, handle string, c
 	defer release()
 
 	if !stagedInstanceLiveFunc(defaultJobsDir(), rec.InstancePath) {
+		// The hold is asked before the first thing that changes anything, and
+		// before the next pass is said to remove the review, which it won't.
+		if why := programHoldFunc(root, rec.InstancePath, rec.SessionID); why.Reason != "" {
+			gone, kept := "the review session for "+pr, "review"
+			if rec.IsDocument() {
+				gone, kept = fmt.Sprintf("the session for %s/%s:%s", rec.Owner, rec.Repo, rec.Path), "document"
+			}
+			return fmt.Errorf("watch open: %s is gone; nothing to open. The %s (handle %s) was kept: %s", gone, kept, handle, programHoldText(why))
+		}
 		gate := removalpass.NewRemovalGate(root, removeStepWatchDiscard, out)
 		if rec.IsDocument() {
 			endStagedDocument(ctx, out, root, handle, rec, removalpass.NewOnReapStep(root, out), gate)
