@@ -568,8 +568,8 @@ func SettleStoredMapping(workspaceRoot, jobsDir string, m workspace.SessionMappi
 
 // storedMappingHold is why m's session is held by a program or open in one, or
 // an empty reason. records is as in OpenQuestion. ProgramHold is asked first
-// because OpenHold isn't told of another agent's session, which a program can
-// hold as well.
+// for another agent's session, which a program can hold as well: OpenHold finds
+// that one only through a mapping that names an instance.
 func storedMappingHold(workspaceRoot, jobsDir string, m workspace.SessionMapping, records *OpenRecords) KeepWhy {
 	if why := ProgramHold(workspaceRoot, "", m.SessionID, time.Now()); why.Reason != "" {
 		return why

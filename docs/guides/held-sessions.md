@@ -31,7 +31,8 @@ folder.
 | A `niwa watch` pass, and `niwa watch open` on a review or document whose session is gone | The instance, its session mapping and its staged record |
 
 `niwa reap --verdict-only` gives the same answer without removing anything. A
-workspace's over command isn't asked about a held session either.
+workspace's over command isn't asked about a held session either. When that
+question is all a pass had left to do for the session, it prints no line.
 
 A `niwa watch` pass still brings a live review or document up to date while
 somebody has it open, since it removes nothing of it. Only a registered hold

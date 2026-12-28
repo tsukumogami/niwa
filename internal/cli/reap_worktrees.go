@@ -132,16 +132,14 @@ func sweepHookWorktreesIn(workspaceRoot string, instances []string, jobsDir stri
 	// says so. It asks about that session alone, since another session of the
 	// instance doesn't keep this worktree. No records is a new read.
 	worktreeOpen := func(instance string, st worktree.SessionLifecycleState, records *removalpass.OpenRecords) bool {
-		id := worktreeSession(st)
-		if id == "" {
-			fmt.Fprintf(stderr, "niwa: kept worktree %s: %s: %s: its record doesn't say which Claude Code session made it; once nobody uses that session, a person can run niwa worktree destroy %s\n",
-				removal.ScrubEvidence(st.WorktreePath, 400), removalpass.KeptWord(clidoc.AnswerCouldNotCheck), sessionhold.ReasonOpenElsewhereUnknown, removal.ScrubEvidence(st.SessionID, 80))
-			return true
+		why := removalpass.FailedWhy(sessionhold.ReasonOpenElsewhereUnknown + ": its record doesn't say which Claude Code session made it; once nobody uses that session, " +
+			"a person can run niwa worktree destroy " + st.SessionID + " from inside its instance")
+		if id := worktreeSession(st); id != "" {
+			why = removalpass.OpenHold(removalpass.OpenQuestion{
+				Root: workspaceRoot, Instance: instance, JobsDir: jobsDir, NamedOnly: true, Now: time.Now(), Records: records,
+				Sessions: []removalpass.OpenSession{{ID: id}},
+			})
 		}
-		why := removalpass.OpenHold(removalpass.OpenQuestion{
-			Root: workspaceRoot, Instance: instance, JobsDir: jobsDir, NamedOnly: true, Now: time.Now(), Records: records,
-			Sessions: []removalpass.OpenSession{{ID: id}},
-		})
 		if why.Reason == "" {
 			return false
 		}
