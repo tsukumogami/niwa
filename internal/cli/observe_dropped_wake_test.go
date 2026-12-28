@@ -87,8 +87,8 @@ func TestAStaleWakeSaysWhatItFound(t *testing.T) {
 }
 
 // TestADriftedWakeHandsOnItsSecondStop: the watcher is told of the stop retask
-// makes after a wake on changed options, with its own time and turn, and of
-// none where retask didn't stop the session.
+// makes after a wake on changed options, with its own time and turn, also when
+// its command failed, and of none where retask didn't try to stop the session.
 func TestADriftedWakeHandsOnItsSecondStop(t *testing.T) {
 	for name, c := range map[string]struct {
 		set           func(*testing.T, *retaskFixture)
@@ -99,7 +99,7 @@ func TestADriftedWakeHandsOnItsSecondStop(t *testing.T) {
 			setKnob(t, rf, "SETTLE_LISTINGS", "100000")
 			shortenRetaskBounds(t, 60*time.Millisecond, 5*time.Second)
 		}, true, false},
-		"stop failed": {func(t *testing.T, rf *retaskFixture) { setKnob(t, rf, "STOP_FAIL", "1") }, false, false},
+		"stop failed": {func(t *testing.T, rf *retaskFixture) { setKnob(t, rf, "STOP_FAIL", "1") }, true, false},
 		"note not written": {func(t *testing.T, _ *retaskFixture) {
 			saved := writeStopNoteFunc
 			t.Cleanup(func() { writeStopNoteFunc = saved })

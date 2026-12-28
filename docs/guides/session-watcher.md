@@ -1733,7 +1733,7 @@ A `pending_wake` can carry `unconfirmed_stop` too. The words for `why`:
 | `finished` | the session read finished |
 | `entry-gone` | the session has no job entry left to wake |
 | `wake-unconfirmed` | the wake was sent, and nothing showed that the session took it |
-| `woke-with-drift` | the wake arrived, and retask stopped the session again because its saved options had changed; the mark is about that second stop |
+| `woke-with-drift` | the wake arrived, and retask stopped the session again because its saved options had changed; the mark is about that second stop, also when its command reported an error |
 | `stopped-on-purpose`, `release-unknown`, `stop-note-unreadable` | somebody stopped the session with `niwa stop`, or niwa couldn't rule it out |
 
 A program that reads the mark should count one with a word it doesn't know.

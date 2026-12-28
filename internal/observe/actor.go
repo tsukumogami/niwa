@@ -95,7 +95,8 @@ type UnstickResult struct {
 	Stale string
 	// Drifted says the wake arrived, but the options saved for the session
 	// had changed. SecondStop is then the stop retask made for it, nil when it
-	// made none or the stop failed, which leaves the session running.
+	// made none, which leaves the session running. A stop whose command failed
+	// may have worked all the same, so it's one that isn't settled.
 	Drifted    bool
 	SecondStop *SecondStop
 	// Question, Command and Detail name the workspace answer that refused

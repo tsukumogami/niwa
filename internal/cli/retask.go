@@ -819,8 +819,8 @@ type retaskResult struct {
 	// without a stop carries neither.
 	StoppedAt time.Time
 	TurnID    string
-	// SecondStop is the stop checkAfterWake made, nil when it made none or the
-	// stop failed.
+	// SecondStop is the stop checkAfterWake made, nil when it made none. One
+	// whose command failed is not settled.
 	SecondStop *observe.SecondStop
 	// CutShort says the transcript's last turn changed between the read
 	// right before the stop and the read after it: a message reached the
@@ -2180,6 +2180,8 @@ func (r *retaskRun) checkAfterWake() (retaskResult, error) {
 	if err := writeStopNoteFunc(v.Root, seenStopNote(r.transcript, v.SessionID, stopPriorBusy, r.c.Kind, r.pending)); err != nil {
 		stopped = fmt.Sprintf("retask couldn't write its stop note (%v), so it didn't stop it; stop it yourself with niwa stop %s", err, shellword.Token(r.target))
 	} else if err := stopSessionFunc(r.ctx, v.ShortID); err != nil {
+		// A stop command that failed may have stopped the session all the same.
+		r.noteSecondStop(false)
 		stopped = fmt.Sprintf("retask could not stop it (%v); stop it with niwa stop %s", err, shellword.Token(r.target))
 	} else if settled := r.secondStop(); !settled {
 		stopped = fmt.Sprintf("retask stopped it, but the stop didn't settle in time; niwa stop %s stops it if it is still running", shellword.Token(r.target))
@@ -2188,14 +2190,20 @@ func (r *retaskRun) checkAfterWake() (retaskResult, error) {
 		v.SessionID, flag, why, stopped, r.actedNote())
 }
 
-// secondStop waits for the stop checkAfterWake made, and notes when it was and
-// the turn it left the transcript on. It reports whether the stop settled.
+// secondStop waits for the stop checkAfterWake made and notes it. It reports
+// whether the stop settled.
 func (r *retaskRun) secondStop() (settled bool) {
 	settled = r.waitStopped(r.v.running(), r.v.ShortID) != waitTimedOut
+	r.noteSecondStop(settled)
+	return settled
+}
+
+// noteSecondStop notes when the stop checkAfterWake made was, the turn it left
+// the transcript on, and whether it was seen to settle.
+func (r *retaskRun) noteSecondStop(settled bool) {
 	s := &observe.SecondStop{At: time.Now(), Settled: settled}
 	s.TurnID, _ = sources.ReadLastTurnID(r.transcript)
 	r.res.SecondStop = s
-	return settled
 }
 
 // handleCopies removes the copies the wake started and ends the run:
