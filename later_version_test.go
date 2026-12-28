@@ -50,6 +50,21 @@ func TestALaterSessionStateIsLeftAsItIs(t *testing.T) {
 	names := beside()
 
 	calls := map[string]func() error{
+		"RegisterSession": func() error {
+			_, err := RegisterSession(ctx, registrable(t, w, "ws+registered", strings.Repeat("0a", 16)), besideOptions())
+			return err
+		},
+		"EndHold": func() error {
+			inst := registrable(t, w, "ws+ended", strings.Repeat("0b", 16))
+			opts := besideOptions()
+			opts.SessionID = "55555555-5555-4555-8555-555555555555"
+			if _, err := RegisterSession(ctx, inst, opts); err != nil {
+				return err
+			}
+			ending := besideEnding(inst)
+			ending.SessionID = opts.SessionID
+			return EndHold(ctx, ending)
+		},
 		"ListSessions": func() error {
 			_, err := ListSessions(ctx, SessionsOptions{Workspace: w.Root})
 			return err

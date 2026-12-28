@@ -11,7 +11,8 @@ import (
 )
 
 // prepared creates the instance that the options in the JSON file o.prepare
-// ask for, and prints it. The environment in them is this program's own.
+// ask for, and prints it. The environment in them is this program's own. With a
+// program it registers the session there and prints the registration instead.
 func (o options) prepared() error {
 	data, err := os.ReadFile(o.prepare)
 	if err != nil {
@@ -35,5 +36,18 @@ func (o options) prepared() error {
 	}
 	out := json.NewEncoder(os.Stdout)
 	out.SetIndent("", "  ")
-	return out.Encode(inst)
+	if o.program == "" {
+		return out.Encode(inst)
+	}
+	// The registration needs what PrepareInstance returned in this process.
+	reg, err := niwa.RegisterSession(context.Background(), inst, niwa.RegisterOptions{SessionID: o.session, Holder: o.holds()})
+	if err != nil {
+		return err
+	}
+	return out.Encode(reg)
+}
+
+// holds is this program as the holder of a session.
+func (o options) holds() niwa.Holder {
+	return niwa.Holder{Program: o.program, CopyID: o.copyID}
 }
