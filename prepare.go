@@ -2,6 +2,7 @@ package niwa
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"io"
@@ -121,6 +122,18 @@ type PreparedInstance struct {
 	// StepFailures are the steps that failed and didn't fail the call, such as
 	// a repository's setup script.
 	StepFailures []*StepError
+
+	// made is what RegisterSession needs and no field shows. It is nil in a
+	// value PrepareInstance didn't return.
+	made *made
+}
+
+// made is an instance as PrepareInstance made it. Nothing changes it later, so
+// the copies of a PreparedInstance share one.
+type made struct {
+	root, path string // canonical
+	dispatchID string
+	callerKey  string // a secret of the session's
 }
 
 // folderVariables move the folders niwa and Claude Code keep their records in.
@@ -255,7 +268,7 @@ func prepareInstance(ctx context.Context, opts PrepareOptions) (*uncleaned, erro
 	if err := findProgram(spec.Binary, env); err != nil {
 		return nil, err
 	}
-	if err := refuseInsideAgent(); err != nil {
+	if err := refuseInsideAgent("an instance is prepared"); err != nil {
 		return nil, err
 	}
 	root, cfg, err := openWorkspace(opts.WorkspaceRoot)
@@ -293,6 +306,14 @@ func prepareInstance(ctx context.Context, opts PrepareOptions) (*uncleaned, erro
 	token, err := provision.NewToken()
 	if err != nil {
 		return nil, fmt.Errorf("generating the instance's name: %w", err)
+	}
+	dispatchID, err := launchreg.NewDispatchID(rand.Reader)
+	if err != nil {
+		return nil, err
+	}
+	callerKey, err := launchreg.NewCallerKey()
+	if err != nil {
+		return nil, err
 	}
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -339,6 +360,7 @@ func prepareInstance(ctx context.Context, opts PrepareOptions) (*uncleaned, erro
 		}
 	}
 	inst.warnings, inst.failures = warnings, res.StepFailures
+	inst.made = &made{root: root, path: workspace.CanonicalPath(res.Path), dispatchID: dispatchID, callerKey: callerKey}
 	return inst, nil
 }
 
@@ -370,10 +392,12 @@ func sessionMode(requested string, gc *config.GlobalConfig, posture string, spec
 }
 
 // refuseInsideAgent refuses a program that runs in an agent's session, or may:
-// the session it started could have a looser mode than the agent has. It reads
-// the names of variables and never a value.
-func refuseInsideAgent() error {
-	const wayOut = "an instance is prepared only outside an agent's session"
+// the session it started could have a looser mode than the agent has, and the
+// hold it ended could be of a session that isn't the agent's to touch. what says
+// what is done only outside one. It reads the names of variables and never a
+// value.
+func refuseInsideAgent(what string) error {
+	wayOut := what + " only outside an agent's session"
 	if name := callerplace.OwnAgentVariable(); name != "" {
 		return enginebase.Refuse(clidoc.ReasonInsideAgentSession, "this program runs in an agent's session (%s is set); %s", name, wayOut)
 	}

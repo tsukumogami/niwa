@@ -198,11 +198,10 @@ func checkRootFaultCut(t *testing.T, reason, dir, why string) {
 
 // The check before claude rm accepts a jobs root's write bits when a
 // directory on the way from the home directory to it is closed to other
-// accounts, as Claude Code makes ~/.claude (0700). The presence read takes
-// the same rule, so under umask 002 a jobs root made 0775 inside a 0700
-// ~/.claude is trusted by both. A ~/.claude other accounts can search, or
-// one that is a symbolic link, closes nothing, and the root's write bit is
-// judged as before.
+// accounts, as a ~/.claude of mode 0700 is. The presence read takes the same
+// rule, so under umask 002 a jobs root made 0775 inside a 0700 ~/.claude is
+// trusted by both. A ~/.claude other accounts can search, or one that is a
+// symbolic link, closes nothing, and the root's write bit is judged as before.
 func TestSessionStateClosedDirectoryAbove(t *testing.T) {
 	sharedGroup := func(uint32) (bool, error) { return false, nil }
 	for _, tc := range []struct {

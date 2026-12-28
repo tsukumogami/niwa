@@ -27,6 +27,10 @@ var ErrConfigDirBusy = errors.New("the workspace's configuration folder is being
 // several reads can each wait this long. A variable so a test can shorten it.
 var configReadWait = time.Second
 
+// configReadWaits is a test seam, called with the directory each time a read
+// starts to wait for the snapshot lock. See SetConfigReadWaitForTest.
+var configReadWaits = func(string) {}
+
 // ReadConfigDir calls read with configDir held open, so that everything read
 // takes from it comes from one and the same folder, also while a refresh
 // replaces it. A usual read takes no lock.
@@ -47,6 +51,7 @@ func ReadConfigDir(configDir string, read func(dir *os.Root) error) error {
 	if settled {
 		return err
 	}
+	configReadWaits(configDir)
 	return readConfigDirAgain(configDir, configReadWait, read)
 }
 

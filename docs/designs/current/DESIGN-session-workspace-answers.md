@@ -226,8 +226,11 @@ from `sources.PendingCall.ID`, and `answer_hold`, holding the question, the
 command as configured, the sanitized reason, the call id and the time it was
 set. `onDialog` treats a changed call id as a new dialog for answers only:
 it drops `answer_hold` and `AnswerReleased`, even when the class is unchanged,
-and leaves `first_seen` alone, so niwa's own dialog wait is timed exactly as
-today whether or not anything is configured. `offDialog` drops both. The schema name stays the same: older readers
+and leaves `first_seen` alone for a question dialog, so niwa's own dialog wait
+is timed the same whether or not anything is configured. A permission prompt
+that is another one starts `first_seen` again and drops both answers, on the
+same call too (Decision 6 of DESIGN-session-unstick-dialog.md). `offDialog`
+drops both. The schema name stays the same: older readers
 ignore the fields, and older files read as having none.
 
 #### Alternatives Considered

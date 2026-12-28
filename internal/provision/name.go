@@ -97,6 +97,15 @@ func NameSuffix(slug string) (string, error) {
 // instance name) and `niwa create` (which uses it as the --name suffix), so both
 // commands normalize a custom name identically.
 func Slug(raw string) string {
+	slug := uncutSlug(raw)
+	if r := []rune(slug); len(r) > MaxSlugRunes {
+		slug = strings.TrimRight(string(r[:MaxSlugRunes]), "_")
+	}
+	return slug
+}
+
+// uncutSlug is Slug before the cap.
+func uncutSlug(raw string) string {
 	var b strings.Builder
 	prevSep := false
 	for _, r := range strings.ToLower(raw) {
@@ -110,9 +119,5 @@ func Slug(raw string) string {
 			prevSep = true
 		}
 	}
-	slug := strings.Trim(b.String(), "_")
-	if r := []rune(slug); len(r) > MaxSlugRunes {
-		slug = strings.TrimRight(string(r[:MaxSlugRunes]), "_")
-	}
-	return slug
+	return strings.Trim(b.String(), "_")
 }

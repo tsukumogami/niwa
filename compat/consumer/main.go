@@ -5,7 +5,8 @@
 // does, and with -lock it takes an instance's lock first. With -authority it
 // prints what a session holds as niwa authority check --json does, with
 // -launches a workspace's launch records, and with -standing who is running it.
-// With -prepare it creates an instance for a session.
+// With -prepare it creates an instance for a session, with -program and -copy it
+// registers -session there too, and with -end it ends that hold.
 //
 // niwa's compatibility check builds the copy of it the last release holds
 // against the code that is about to be released. A change here never makes
@@ -36,7 +37,7 @@ func main() {
 	flag.StringVar(&o.holder, "holder", "consumer", "the name to hold the lock under")
 	flag.BoolVar(&o.hold, "hold", false, "with -lock, keep the lock until standard input ends")
 	flag.StringVar(&o.authority, "authority", "", "print what -session holds in the instance with this root")
-	flag.StringVar(&o.session, "session", "", "with -authority, the session's id")
+	flag.StringVar(&o.session, "session", "", "with -authority, -program or -end, the session's id")
 	flag.Func("point", "with -authority, a decision point to answer (repeatable)", func(p string) error {
 		o.points = append(o.points, p)
 		return nil
@@ -44,6 +45,9 @@ func main() {
 	flag.StringVar(&o.launches, "launches", "", "print the launch records of the workspace with this root")
 	flag.StringVar(&o.claim, "standing", "", "print who is running this program, narrowed by a claim of `none`, person, agent or unknown; -workspace names the workspace")
 	flag.StringVar(&o.prepare, "prepare", "", "create the instance this JSON file describes and print it")
+	flag.StringVar(&o.program, "program", "", "with -prepare or -end, the name of the program that holds -session")
+	flag.StringVar(&o.copyID, "copy", "", "with -program, which copy of the program it is")
+	flag.StringVar(&o.end, "end", "", "end the hold on the instance with this root")
 	flag.StringVar(&o.fields, "fields", "", "write the fields of the verdict or the authority to this file, one per line")
 	flag.StringVar(&o.warnings, "warnings", "", "write the answer's warnings to this file, one per line")
 	flag.Parse()
@@ -70,6 +74,7 @@ func main() {
 type options struct {
 	workspace, verdict, lock, holder, fields, warnings string
 	authority, session, launches, claim, prepare       string
+	program, copyID, end                               string
 	points                                             []string
 	hold                                               bool
 }
@@ -96,6 +101,8 @@ func (o options) run() error {
 		return o.who()
 	case o.prepare != "":
 		return o.prepared()
+	case o.end != "":
+		return niwa.EndHold(context.Background(), niwa.EndHoldOptions{InstancePath: o.end, SessionID: o.session, Holder: o.holds()})
 	case o.lock == "":
 		return o.list()
 	}

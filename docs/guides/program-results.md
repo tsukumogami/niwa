@@ -79,7 +79,7 @@ error and nothing to standard output.
 |---|---|
 | 0 | Success, including work already done: a stop of a session that was already stopped, a cleanup that found nothing left to remove |
 | 1 | A refusal; standard output holds a `niwa.refusal/v1` document |
-| 2 | A usage error on `niwa stop`, `niwa cleanup`, `niwa retire`, `niwa discard` (which has no `--json`), `niwa sessions`, `niwa workspace list`, `niwa workspace check`, `niwa workspace make`, `niwa workspace retry`, `niwa watch decide` (where a verb other than `accept` or `discard`, or a handle niwa doesn't mint, is one too), `niwa watch draft`, `niwa watch review open` and `niwa watch review edit` (where a name no review has, or one more than one review has, is one too, with the reason `unknown-target` or `ambiguous-target`), `niwa watch discard` (where a name no review or document session has, one more than one has, a name given with `--source`, and no `--yes` or `--json` with no terminal to ask on are each one too), `niwa release add`, `niwa release list`, `niwa release withdraw`, `niwa release log`, `niwa authority change` and `niwa worktree destroy`, and `--json` given to `niwa destroy` with `--workspace` or at the root of a workspace with no instance: a missing, empty or extra argument, an argument that starts with a dash, an unknown flag or a flag whose value is missing or empty. Under `--json` standard output holds a refusal whose reason is `usage`, except for a flag error where `--json` comes after the flag that failed (below), and except for `niwa workspace make` and `niwa workspace retry`, whose standard output stays empty on every usage error |
+| 2 | A usage error on `niwa stop`, `niwa cleanup`, `niwa retire`, `niwa discard` and `niwa hold end` (which have no `--json`), `niwa sessions`, `niwa workspace list`, `niwa workspace check`, `niwa workspace make`, `niwa workspace retry`, `niwa watch decide` (where a verb other than `accept` or `discard`, or a handle niwa doesn't mint, is one too), `niwa watch draft`, `niwa watch review open` and `niwa watch review edit` (where a name no review has, or one more than one review has, is one too, with the reason `unknown-target` or `ambiguous-target`), `niwa watch discard` (where a name no review or document session has, one more than one has, a name given with `--source`, and no `--yes` or `--json` with no terminal to ask on are each one too), `niwa release add`, `niwa release list`, `niwa release withdraw`, `niwa release log`, `niwa authority change` and `niwa worktree destroy`, and `--json` given to `niwa destroy` with `--workspace` or at the root of a workspace with no instance: a missing, empty or extra argument, an argument that starts with a dash, an unknown flag or a flag whose value is missing or empty. Under `--json` standard output holds a refusal whose reason is `usage`, except for a flag error where `--json` comes after the flag that failed (below), and except for `niwa workspace make` and `niwa workspace retry`, whose standard output stays empty on every usage error |
 | 7 | `niwa workspace make` and `niwa workspace retry` only: the workspace was made, or the retry ran, but at least one repository isn't cloned. The last line is the command's result, which names each repository's outcome |
 | 8 | `niwa watch draft` and `niwa watch review open` only: the review's draft is there but can't be read. The refusal's reason is `draft-unreadable`, and nothing of the draft is printed |
 | 9 | `niwa authority change` only: the change was written and stands, but the session wasn't told of it. The result is printed as for a change that was told, its `notice` reads `pending` with the word that kept it from being told, and standard error says why and what tells the session |
@@ -510,7 +510,8 @@ working directory is in. The target takes the same six identifiers as
 `niwa stop`. Only a session `niwa dispatch` started, or a review `niwa watch`
 staged, has facts: any other refuses with `not-dispatched`. The read takes no
 lock and writes nothing, and a state record it can't read never stops it. The
-text form shows the same facts and never prints the state record.
+text form shows the same facts and never prints the state record. For a review
+whose `need` is `unavailable` in the listing, it adds a `need` line saying why.
 
 A staged review is looked up first, by its handle, its session id or its
 short id, in the workspace `--workspace` names, or without it in every
@@ -647,7 +648,17 @@ person's call without `--session` and a flag error give `usage`.
 | Field | Value |
 |---|---|
 | `schema` | `niwa.dispatch/v1` |
-| `session` | The worker just launched: `dispatch_id`, `session_id`, `short_id`, `session_name`, `instance_name`, `instance_path`, `workspace_root` and `agent`. `session_name` is there only when the dispatch was named and the agent takes a display name; it's the instance slug with hyphens and other separators written as `_`, then `-` and the token, so `--name fix-it` gives `fix_it-<token>` |
+| `session` | The worker just launched: `dispatch_id`, `session_id`, `short_id`, `session_name`, `instance_name`, `instance_path`, `workspace_root` and `agent`. `session_name` is there only when the dispatch was named, with `--name` or `--throwaway`, and the agent takes a display name; it's the instance slug with hyphens and other separators written as `_`, then `-` and the token, so `--name fix-it` gives `fix_it-<token>` |
+
+Give `--throwaway` to a session that exists only for a test and is removed
+afterwards, never to one that does real work. Its name then begins with
+`throwaway_dont_approve_`, so a person who sees one of its permission prompts
+knows not to approve it. For an agent that takes no display name, the
+instance's name carries the mark. The flag only sets the name: it doesn't start, stop
+or remove anything. The `--name` that follows the beginning may be at most 17
+characters as a slug; a longer one is refused with `usage` before anything is
+created. Without `--name` the session is `throwaway_dont_approve_test-<token>`,
+and a name that already begins that way isn't given the beginning again.
 
 `--json` needs `--detach`. `niwa dispatch --detach --json "<task>"` prints the
 document in place of the `Dispatched session` line, the `instance:` line and
@@ -1104,6 +1115,7 @@ Each `sessions` row:
 | `created` | When niwa made or remade the session record, RFC 3339 |
 | `dispatch_role` | The role the session was dispatched in: `director`, `manager`, `worker` or `none`. Always present |
 | `session_role` | The work the session does: `pr-reviewer` or `none`. Always present |
+| `throwaway` | Whether the session was dispatched under a name that begins with `throwaway_dont_approve_`, so it exists only for a test: `true` or `false`. Always present |
 | `mode` | On a row for a session `niwa dispatch` started: the same object as `mode` in [niwa.session.facts/v1](#niwasessionfactsv1). On a review row: the mode its staged record holds |
 | `activity` | Only on a row for a session `niwa dispatch` started: the same object as `activity` in niwa.session.facts/v1 |
 | `wake` | Only on a row for a session `niwa dispatch` started that has a wake record: `state`, and when the record can be read `wait_id`, `since` (RFC 3339) and `reason` when it holds one |
@@ -1194,6 +1206,13 @@ one of the three. A review row's `dispatch_role` is `none` too; its
 the session's name, its `current_name` or the sessions it dispatched, and
 nothing changes it after launch: a rename leaves it as it is, and `niwa
 resume` keeps the one in the launch record.
+
+`throwaway` is read from the name `niwa dispatch` recorded, in the instance's
+name, so it holds for an agent that takes no display name too. A name given
+by hand with that beginning counts as well, and a later rename doesn't change
+it. It is `false` on a review row and on a row for a session `niwa dispatch`
+didn't start. The text listing doesn't show it, and no removal reads it: a
+throwaway session is kept or removed as any other.
 
 The text listing has a ROLE column after SESSION. It reads `pr-reviewer` on a
 review row and the row's `dispatch_role` on every other row, with a dash for
@@ -2779,6 +2798,7 @@ the state words `niwa retask` already prints in its refusal line, unchanged.
 | `session-running` | cleanup, retire | The session is still running; stop it first with `niwa stop` |
 | `instance-shared` | cleanup | Another session that exists, or might, uses the same instance |
 | `instance-in-use` | cleanup | A live process is still using the instance |
+| `held-by-program` | stop, cleanup, retire, destroy, reset | A program that hosts Claude Code holds a session in the instance, or began to register one a moment ago, or a holder record that may name the instance can't be read. No flag waives it. The program ends its hold when it is done, and if the program is gone, a person ends it with `niwa hold end` |
 | `removal-gate` | cleanup | The workspace's before-removal gate refused, or its setting couldn't be read |
 | `unpushed-work` | cleanup, destroy | The instance holds unpushed work or work the removal rule keeps it for; the refusal's `losses` lists it; for cleanup, its `detail` also names `niwa cleanup --discard-unpushed <target>` as what a session above the worker in its dispatch lineage, or a person from a terminal outside any agent session, runs to let the work go |
 | `session-unrecorded` | cleanup | The workspace sets `confirm_session` and koto has no record of the session on this computer. A person at a terminal removes it anyway with `niwa cleanup --confirm <target>` |
@@ -2880,7 +2900,7 @@ words. Which one isn't part of the contract.
 
 ## Removal answers by reason
 
-A refusal that keeps an instance carries `removal_answer` (see [niwa.refusal/v1](#niwarefusalv1)). This table gives the answer each reason that keeps an instance stands for. `held` means named items are held; `could-not-check` means a named check couldn't run, so nothing was found and a retry is the way out. The answer of `removal-gate` depends on the case: `held` when the gate refused with a reason, `could-not-check` when it timed out, wasn't started because a secret it lists has no value (the detail names the keys and why), or its setting couldn't be read. So does the answer of `state-unknown`: `held` when cleanup's check of the session's job directory found a link or a directory other accounts can write to, and `could-not-check` when a check couldn't finish. The answer of `cleanup-incomplete` is `held` when cleanup found something mounted in the instance before it removed anything, and `could-not-check` otherwise. A path that holds no instance state carries no answer, since nothing was found there.
+A refusal that keeps an instance carries `removal_answer` (see [niwa.refusal/v1](#niwarefusalv1)). This table gives the answer each reason that keeps an instance stands for. `held` means named items are held; `could-not-check` means a named check couldn't run, so nothing was found and a retry is the way out. The answer of `removal-gate` depends on the case: `held` when the gate refused with a reason, `could-not-check` when it timed out, wasn't started because a secret it lists has no value (the detail names the keys and why), or its setting couldn't be read. So does the answer of `state-unknown`: `held` when cleanup's check of the session's job directory found a link or a directory other accounts can write to, and `could-not-check` when a check couldn't finish. The answer of `held-by-program` is `held` for a hold niwa could read and `could-not-check` for a record it couldn't. The answer of `cleanup-incomplete` is `held` when cleanup found something mounted in the instance before it removed anything, and `could-not-check` otherwise. A path that holds no instance state carries no answer, since nothing was found there.
 
 | Reason | Answer |
 |---|---|
@@ -2897,6 +2917,7 @@ A refusal that keeps an instance carries `removal_answer` (see [niwa.refusal/v1]
 | `cleanup-incomplete` | `held` or `could-not-check` |
 | `removal-record-unwritten` | `could-not-check` |
 | `state-unknown` | `held` or `could-not-check` |
+| `held-by-program` | `held` or `could-not-check` |
 | `removal-gate` | `held` or `could-not-check` |
 
 ## Row states

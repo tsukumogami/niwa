@@ -11,7 +11,7 @@ resource attributes you already set.
 | Attribute | Value | When it's left out |
 |---|---|---|
 | `niwa.dispatch.id` | A fresh version-4 UUID per dispatch | Never, for a Claude worker |
-| `niwa.dispatch.slug` | The `--name` slug, with `_` written as `-` | No `--name`, or nothing usable in it |
+| `niwa.dispatch.slug` | The `--name` slug, with `_` written as `-`; with `--throwaway` it begins with `throwaway-dont-approve-` | No `--name`, or nothing usable in it, unless `--throwaway` is given |
 | `niwa.parent.session.id` | The id of the session that ran `niwa dispatch`, from its caller key when that identifies one, else from `CLAUDE_CODE_SESSION_ID` | Dispatched from a plain shell, or the value isn't id-shaped |
 | `niwa.requested.skill` | The `--skill` value, `<plugin>:<name>` | No `--skill` |
 | `niwa.brief.id` | `sha256:` and the hex digest of the `--brief` file's content, or of the prompt when there's no `--brief` | Never |

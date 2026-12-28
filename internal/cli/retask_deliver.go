@@ -69,8 +69,9 @@ func (d resumeWakeDeliverer) Accepts(state workerState, callerKind string) bool 
 	case retaskCallerCLI, retaskCallerWatch, retaskCallerObserve, retaskCallerAuthorityChange, retaskCallerReviewFollowup:
 	case retaskCallerWake:
 		// The wake pass delivers to a stopped worker. A live idle one is
-		// accepted only so the wake's PreStop sees it under the lock, holds
-		// it running and refuses it: the wake never stops an idle session.
+		// accepted so the wake's PreStop sees it under the lock: it holds it
+		// running and refuses it, unless the switch's terms let the core stop
+		// an idle session with nothing in flight (wakeStopIdleRefusal).
 		// A live waiting one is accepted so the wake can clear a settled
 		// need's dialog: its PreStop decides which, and the core stops one
 		// only on an armed host.

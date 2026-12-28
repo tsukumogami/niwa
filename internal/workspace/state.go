@@ -440,6 +440,11 @@ func statePath(dir string) string {
 // down-conversion.
 func LoadState(dir string) (*InstanceState, error) {
 	data, err := os.ReadFile(statePath(dir))
+	return parseState(data, err)
+}
+
+// parseState is LoadState once the state file was read, as data and err say.
+func parseState(data []byte, err error) (*InstanceState, error) {
 	if err != nil {
 		return nil, fmt.Errorf("reading instance state: %w", err)
 	}

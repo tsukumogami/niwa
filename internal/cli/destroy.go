@@ -375,6 +375,12 @@ func runDestroyInstance(cmd *cobra.Command, instanceDir, workspaceRoot, landingP
 	}
 	defer unlock()
 
+	// A hold comes before everything that removes something, and --force
+	// doesn't reach it.
+	if err := refuseProgramHold(workspaceRoot, instanceDir, destroyUndone); err != nil {
+		return err
+	}
+
 	// An earlier removal's leftovers are finished under the lock before any
 	// judgment, and a marker or .niwa/ that can't be used is kept with the
 	// way out by hand.
@@ -755,6 +761,9 @@ func runDestroyEmptyWorkspace(cmd *cobra.Command, workspaceRoot string) (retErr 
 	if err := guard(); err != nil {
 		return guardStop(err, "run niwa destroy again once it is done")
 	}
+	if err := refuseWorkspaceHold(workspaceRoot); err != nil {
+		return err
+	}
 
 	// The session records go with the root, and one can be the last thing that
 	// leads to a job directory Claude Code left.
@@ -954,6 +963,10 @@ func runDestroyWorkspace(cmd *cobra.Command, workspaceRoot, confirm string) (ret
 	defer releaseGuard()
 	if err := guard(); err != nil {
 		return guardStop(err, "run niwa destroy --workspace again once it is done")
+	}
+	// Every lock a registration needs is held now.
+	if err := refuseWorkspaceHold(workspaceRoot); err != nil {
+		return err
 	}
 	// Before anything is renamed or the name is asked for, and once more below.
 	if err := refuseMountedWorkspace(workspaceRoot); err != nil {

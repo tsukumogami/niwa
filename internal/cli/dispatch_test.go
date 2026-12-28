@@ -243,6 +243,9 @@ func resetDispatchFlags(t *testing.T) {
 	prevRole := dispatchRole
 	dispatchRole = ""
 	t.Cleanup(func() { dispatchRole = prevRole })
+	prevThrowaway := dispatchThrowaway
+	dispatchThrowaway = false
+	t.Cleanup(func() { dispatchThrowaway = prevThrowaway })
 	t.Setenv(config.DispatchPurposeEnv, "")
 	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
 	t.Setenv("OTEL_RESOURCE_ATTRIBUTES", "")

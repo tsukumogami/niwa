@@ -2471,6 +2471,9 @@ func (c *classifier) onLoopWork() (done func()) {
 	steps, expanded := c.steps, c.expanded
 	c.steps, c.expanded = c.loopWork.steps, c.loopWork.expanded
 	return func() {
+		if c.tripped {
+			c.takesOver()
+		}
 		c.loopWork.steps, c.loopWork.expanded = c.steps, c.expanded
 		c.steps, c.expanded, c.tripped = steps, expanded, false
 	}
@@ -2551,14 +2554,19 @@ func (c *classifier) forItemPaths(cmd *syntax.ForClause, first *classifier, name
 		in := x.Dir + " " + strings.Join(x.Patterns, " ")
 		return !globsMatch(x) || !strings.Contains(in, mark) || !c.probing && strings.Contains(strings.ReplaceAll(in, mark, ""), findMatch)
 	})
+	if c.opts.takes != nil {
+		writes, globs, cmds = onlyTakes(writes), nil, nil
+	}
 	// An inner loop's targets are among these already, one for each of its
 	// items, so the product is of all the loops around the body.
 	names := len(items) * (len(writes) + len(globs) + len(cmds))
 	if names > MaxLoopNames {
+		c.takesOver()
 		return false
 	}
 	if key := fmt.Sprint(items, writes, globs, cmds); !c.probing && !c.loopWork.counted[key] {
 		if names += c.loopWork.names; names > MaxLoopNames {
+			c.takesOver()
 			return false
 		}
 		if c.loopWork.counted == nil {

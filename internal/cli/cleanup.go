@@ -589,6 +589,11 @@ func cleanupSession(ctx context.Context, c sessionlist.Candidate, target string,
 	if release != nil {
 		defer release()
 	}
+	// A held session keeps its instance, its records and its agent's entry, and
+	// nothing an earlier run left is finished either.
+	if err := refuseWorkerHold(verbCleanup, target, c.WorkspaceRoot, c.InstancePath, c.SessionID, ""); err != nil {
+		return early("a program holds the session", err)
+	}
 
 	// Under the lock and before any check, worktrees a previous run left
 	// moved aside go back, so the checks see the instance as they always

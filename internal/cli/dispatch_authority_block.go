@@ -7,6 +7,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/agentplan"
 	"github.com/tsukumogami/niwa/internal/authcheck"
 	"github.com/tsukumogami/niwa/internal/authority"
+	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/observe/sources"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
@@ -22,6 +23,7 @@ var renderAuthorityBlock = func(root, instancePath, dispatchID, permissionMode s
 	inst := authority.Instance{WorkspaceRoot: root, Path: instancePath}
 	reads := authcheck.NewBindReader()
 	reads.Session = session
+	reads.Find = config.Discover
 	return authority.RenderDispatchBlock(dispatchID, inst, permissionMode, reads)
 }
 
