@@ -133,6 +133,7 @@ var holdWrappers = []holdAsk{
 	{"program_hold.go:refuseProgramHold", "programHoldFunc", 1},
 	{"program_hold.go:refuseWorkerHold", "programHoldFunc", 1},
 	{"program_hold.go:refuseHeldStart", "refuseWorkerHold", 2},
+	{"program_hold.go:refuseHeldStart", "goneInstanceHold", 1},
 	{"program_hold.go:refuseWorkspaceHold", "anyProgramHold", 1},
 	{"watch.go:keptByProgram", "programHoldFunc", 1},
 	{"rollback_rule.go:keptByRule", "keptUnitsByRule", 1},

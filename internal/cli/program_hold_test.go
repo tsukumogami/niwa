@@ -37,10 +37,16 @@ func holderRecord(t *testing.T, root, name, text string) string {
 // holdSession makes a program hold the session in instance.
 func holdSession(t *testing.T, root, instance, sessionID string) {
 	t.Helper()
+	holdDispatch(t, root, instance, sessionID, holdTestDispatch)
+}
+
+// holdDispatch is holdSession for a record that names the dispatch id.
+func holdDispatch(t *testing.T, root, instance, sessionID, dispatchID string) {
+	t.Helper()
 	at := time.Now().Add(-time.Minute)
 	data, err := json.Marshal(launchreg.HolderRecord{
 		Schema: launchreg.HolderSchema, Program: "a.program", CopyID: "copy-1", SessionID: sessionID,
-		DispatchID: holdTestDispatch, Instance: instance, PreparedAt: at, RegisteredAt: &at,
+		DispatchID: dispatchID, Instance: instance, PreparedAt: at, RegisteredAt: &at,
 	})
 	if err != nil {
 		t.Fatal(err)

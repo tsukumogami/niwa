@@ -57,7 +57,12 @@ func refuseWorkspaceHold(root string) error {
 // refuses for a hold on the session too, wherever its instance is. after ends
 // the sentence and may be empty.
 func refuseWorkerHold(verb, target, root, instancePath, sessionID, after string) error {
-	why := programHoldFunc(root, instancePath, sessionID)
+	return workerHoldRefusal(verb, target, programHoldFunc(root, instancePath, sessionID), after)
+}
+
+// workerHoldRefusal is the refusal why gives a command given a session, or nil
+// when why is no hold.
+func workerHoldRefusal(verb, target string, why removalpass.KeepWhy, after string) error {
 	if why.Reason == "" {
 		return nil
 	}
@@ -67,11 +72,16 @@ func refuseWorkerHold(verb, target, root, instancePath, sessionID, after string)
 // refuseHeldStart is the refusal to start a session a program holds, which would
 // give it a second process, or nil when none does. A session Claude Code resumed
 // under a new id is asked about under both: sessionID is the recorded one, and
-// runningID the one it runs under, which may be the same.
-func refuseHeldStart(verb, target, root, instancePath, sessionID, runningID string) error {
+// runningID the one it runs under, which may be the same. An instance whose
+// folder is gone is asked about too, by its path and by dispatchID, the launch
+// record's, which is empty for a session with no launch record.
+func refuseHeldStart(verb, target, root, instancePath, dispatchID, sessionID, runningID string) error {
 	err := refuseWorkerHold(verb, target, root, instancePath, sessionID, "")
 	if err == nil && runningID != sessionID {
 		err = refuseWorkerHold(verb, target, root, instancePath, runningID, "")
+	}
+	if err == nil {
+		err = workerHoldRefusal(verb, target, removalpass.GoneInstanceHold(root, instancePath, dispatchID, time.Now()), "")
 	}
 	return err
 }

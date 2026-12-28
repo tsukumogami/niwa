@@ -1640,7 +1640,10 @@ file for each session. While a program holds a session:
 - `niwa resume` and `niwa retask` refuse the session with the same reason, since
   they would give it a second process. Nothing is stopped or started first, and
   `--interrupt` doesn't waive it. A wake niwa sends itself, such as the notice of
-  an authority change, isn't sent either.
+  an authority change, isn't sent either. When the instance's folder is gone,
+  `niwa resume` still refuses while a program holds a session in that instance,
+  whichever session it is, and restores nothing. It knows the instance by the
+  dispatch id in the launch record or by its path.
 - `niwa watch` doesn't continue a review the program holds, and `niwa watch open`
   keeps one whose session is gone ([the watch
   guide](watch-reviews.md#pruning-and-keeping-staged-reviews) says what a pass
@@ -1677,11 +1680,12 @@ decide about the instance. When the program is gone, a person ends the hold:
 niwa hold end [--workspace <root-or-name>] <session-id>
 ```
 
-The session id is the one niwa names when it keeps the instance. The command shows
-the program, the session and the instance, and asks for a code typed at the
-controlling terminal. No flag skips the code. It removes nothing: a later
-`niwa reap` may, by the ordinary rules. A record that can't be read has nothing to
-write the end into, so ending that hold removes the record.
+The session id is the one niwa names when it keeps the instance. The instance's
+folder doesn't have to be there. The command shows the program, the session and
+the instance, and asks for a code typed at the controlling terminal. No flag
+skips the code. It removes nothing: a later `niwa reap` may, by the ordinary
+rules. A record that can't be read has nothing to write the end into, so ending
+that hold removes the record.
 
 It refuses while a process of the session runs, or one works in the instance,
 and when niwa can't tell. The message has the id of the process it found. Like `niwa discard`,

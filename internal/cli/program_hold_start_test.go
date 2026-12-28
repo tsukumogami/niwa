@@ -1,6 +1,8 @@
 package cli
 
 import (
+	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -12,11 +14,14 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tsukumogami/niwa/internal/attribution"
 	"github.com/tsukumogami/niwa/internal/authority"
 	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/launchreg"
 	"github.com/tsukumogami/niwa/internal/observe"
+	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/wake"
+	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
 // heldStart is one way niwa could start a session a program holds, on the
@@ -24,7 +29,7 @@ import (
 type heldStart struct {
 	name  string
 	setup func(*retaskFixture, *retaskSetup)
-	run   func(t *testing.T, rf *retaskFixture) (stdout string, err error)
+	run   func(t *testing.T, rf *retaskFixture) error
 }
 
 var heldStarts = []heldStart{
@@ -47,16 +52,16 @@ var heldStarts = []heldStart{
 	},
 }
 
-func runHeldResume(t *testing.T, _ *retaskFixture) (string, error) {
+func runHeldResume(t *testing.T, _ *retaskFixture) error {
 	t.Helper()
-	out, _, err := runResumeCmd(t, resumeTestInstance)
-	return out, err
+	_, _, err := runResumeCmd(t, resumeTestInstance)
+	return err
 }
 
-func runHeldRetask(t *testing.T, rf *retaskFixture) (string, error) {
+func runHeldRetask(t *testing.T, rf *retaskFixture) error {
 	t.Helper()
-	out, _, err := rf.run(t, resumeTestInstance, retaskTestPrompt)
-	return out, err
+	_, _, err := rf.run(t, resumeTestInstance, retaskTestPrompt)
+	return err
 }
 
 // newHeldStart is c's fixture with a finished turn and a real process behind
@@ -111,7 +116,7 @@ func TestProgramHold_NoSecondProcessForAHeldSession(t *testing.T) {
 			rf := newHeldStart(t, c)
 			holdSession(t, rf.root, rf.instancePath(), resumeTestSessionID)
 			before := workerPids(t, rf)
-			_, err := c.run(t, rf)
+			err := c.run(t, rf)
 			for short, pid := range workerPids(t, rf) {
 				if was, ok := before[short]; !ok || was != pid {
 					t.Errorf("a second process starts: job %s lists process %d; before the command the jobs' processes were %v", short, pid, before)
@@ -167,10 +172,7 @@ func TestProgramHold_KeepsASessionFromBeingStarted(t *testing.T) {
 	for _, c := range heldStarts {
 		t.Run(c.name, func(t *testing.T) {
 			rf := newHeldStart(t, c)
-			run := func() error {
-				_, err := c.run(t, rf)
-				return err
-			}
+			run := func() error { return c.run(t, rf) }
 			for _, h := range startHolds {
 				t.Run(h.name, func(t *testing.T) {
 					assertHoldLeavesAlone(t, rf, h, run)
@@ -208,7 +210,7 @@ func TestProgramHold_AnEndedHoldKeepsNoStart(t *testing.T) {
 				t.Fatal(err)
 			}
 			holderRecord(t, rf.root, resumeTestSessionID, string(data))
-			if _, err := c.run(t, rf); err != nil {
+			if err := c.run(t, rf); err != nil {
 				t.Errorf("after the hold ended: %v", err)
 			}
 		})
@@ -220,7 +222,7 @@ func TestProgramHold_KeepsASessionHeldUnderItsRunningID(t *testing.T) {
 	for _, c := range []struct {
 		name  string
 		setup func(*testing.T) func(*retaskFixture, *retaskSetup)
-		run   func(*testing.T, *retaskFixture) (string, error)
+		run   func(*testing.T, *retaskFixture) error
 	}{
 		{"retask", resumedRetaskSetup, runHeldRetask},
 		{"resume", func(t *testing.T) func(*retaskFixture, *retaskSetup) {
@@ -235,12 +237,177 @@ func TestProgramHold_KeepsASessionHeldUnderItsRunningID(t *testing.T) {
 			rf := newRetaskFixture(t, c.setup(t))
 			assertHoldLeavesAlone(t, rf, startHold{answer: clidoc.AnswerHeld, write: func(t *testing.T, rf *retaskFixture) {
 				holdSession(t, rf.root, filepath.Join(rf.root, "elsewhere"), retaskResumedSID)
-			}}, func() error {
-				_, err := c.run(t, rf)
-				return err
-			})
+			}}, func() error { return c.run(t, rf) })
 		})
 	}
+}
+
+func (f *rekeyFixture) removeInstance(t *testing.T) {
+	t.Helper()
+	if err := os.RemoveAll(f.instancePath()); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// assertResumeHeld runs niwa resume --json, which is refused for a hold with
+// every file of the workspace and of Claude Code's configuration as it was and
+// nothing started, stopped or removed. acted is countStopsAndRemovals's count.
+// It returns the document's detail.
+func (f *rekeyFixture) assertResumeHeld(t *testing.T, arg, answer string, acted *int) string {
+	t.Helper()
+	config := os.Getenv("CLAUDE_CONFIG_DIR")
+	root, claude := treeHashes(t, f.root), treeHashes(t, config)
+	stdout, _, err := runResumeJSON(t, arg)
+	assertHoldRefusal(t, err, answer)
+	doc := decodeRefusal(t, []byte(stdout))
+	if doc.Reason != clidoc.ReasonHeldByProgram {
+		t.Errorf("by %s: the document reads %+v, want held-by-program", arg, doc)
+	}
+	sameHashes(t, root, treeHashes(t, f.root))
+	sameHashes(t, claude, treeHashes(t, config))
+	if n, calls := len(f.launches), f.calls(t); n+*acted+len(calls) != 0 {
+		t.Errorf("by %s: %d launches, %d stops or removals, claude ran %q; want none", arg, n, *acted, calls)
+	}
+	return doc.Detail
+}
+
+// assertRestoresAndStarts runs a resume that restores the instance and starts
+// the session once.
+func (f *rekeyFixture) assertRestoresAndStarts(t *testing.T) {
+	t.Helper()
+	if _, stderr, err := runResumeJSON(t, resumeTestInstance); err != nil {
+		t.Fatalf("resume: %v\n%s", err, stderr)
+	}
+	if len(f.launches) != 1 {
+		t.Errorf("%d launches, want 1", len(f.launches))
+	}
+	if _, err := os.Stat(filepath.Join(f.instancePath(), workspace.StateDir)); err != nil {
+		t.Errorf("the instance isn't restored: %v", err)
+	}
+}
+
+// endHoldAsAPerson runs the niwa hold end command for a person who types the
+// code at the terminal, with one process running, which works in root.
+func endHoldAsAPerson(t *testing.T, root, sessionID string) {
+	t.Helper()
+	t.Setenv("NIWA_DISPATCH_ID", "")
+	t.Setenv("NIWA_REAP_KEY", "")
+	swapFor(t, &keptClearPlace, func(string) attribution.Attribution { return testPerson })
+	swapFor(t, &launchreg.ListProcesses, func(context.Context, string) *removal.Listing {
+		return &removal.Listing{Procs: []removal.Process{{PID: 1 << 30, Cwd: root}}}
+	})
+	swapFor(t, &guardGetwd, func() (string, error) { return filepath.Dir(root), nil })
+	swapFor(t, &guardParentPID, func() int { return 0 })
+	swapFor(t, &confirmCodeFunc, func() (string, error) { return "abcd2345", nil })
+	swapFor(t, &openTerminalFunc, openTerminalFunc)
+	tty := withTerminal("abcd2345\n")
+
+	cmd := newHoldCmd()
+	var out, errOut bytes.Buffer
+	cmd.SetOut(&out)
+	cmd.SetErr(&errOut)
+	cmd.SetArgs([]string{"end", sessionID})
+	if err := cmd.Execute(); err != nil || !strings.HasPrefix(out.String(), "niwa: ended the hold on session "+sessionID) {
+		t.Fatalf("niwa hold end: %v\n%s%s\nthe terminal showed:\n%s", err, out.String(), errOut.String(), tty.shown.String())
+	}
+	if h, err := launchreg.ReadHolder(root, sessionID); err != nil || h.ReleasedAt == nil {
+		t.Errorf("the record reads %+v, %v; want an ended hold", h, err)
+	}
+}
+
+// swapFor puts value at at until the test ends.
+func swapFor[T any](t *testing.T, at *T, value T) {
+	t.Helper()
+	prev := *at
+	*at = value
+	t.Cleanup(func() { *at = prev })
+}
+
+// With the instance's folder gone, a hold on it under another session, named by
+// the launch record's dispatch id or by the path in any spelling, keeps resume
+// from restoring it. niwa hold end ends the hold without the folder, and resume
+// then restores the instance and starts the session once.
+func TestProgramHold_ResumeAsksAboutAnInstanceWhoseFolderIsGone(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		hold func(t *testing.T, f *rekeyFixture)
+	}{
+		{"by dispatch id", func(t *testing.T, f *rekeyFixture) {
+			holdDispatch(t, f.root, filepath.Join(f.root, "elsewhere"), rekeyOtherSession, resumeTestDispatchID)
+		}},
+		{"by path", func(t *testing.T, f *rekeyFixture) {
+			holdSession(t, f.root, f.instancePath(), rekeyOtherSession)
+		}},
+		{"by path in another letter case and through a link", func(t *testing.T, f *rekeyFixture) {
+			link := filepath.Join(t.TempDir(), "link")
+			if err := os.Symlink(f.root, link); err != nil {
+				t.Fatal(err)
+			}
+			holdSession(t, f.root, filepath.Join(link, strings.ToUpper(resumeTestInstance)), rekeyOtherSession)
+		}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			f := newRekeyFixture(t)
+			f.removeInstance(t)
+			acted := countStopsAndRemovals(t)
+			c.hold(t, f)
+			for _, target := range rekeyTargets {
+				if detail := f.assertResumeHeld(t, target.arg, clidoc.AnswerHeld, acted); !strings.Contains(detail, rekeyOtherSession) {
+					t.Errorf("by %s: the document says %q, want the session the program holds", target.name, detail)
+				}
+			}
+			endHoldAsAPerson(t, f.root, rekeyOtherSession)
+			f.assertRestoresAndStarts(t)
+		})
+	}
+}
+
+// Beside a second session record of the dispatch whose id isn't the current one,
+// so that no move is finished, a hold on that id refuses the resume too.
+func TestProgramHold_ResumeAsksAboutTheOtherIDOfAGoneInstance(t *testing.T) {
+	f := newRekeyFixture(t)
+	f.writeMapping(t, resumeTestSessionID, resumeTestDispatchID)
+	f.writeMapping(t, lifecycleNewID, resumeTestDispatchID)
+	seedSessionState(t, f.root, resumeTestSessionID)
+	f.removeInstance(t)
+	acted := countStopsAndRemovals(t)
+	holdSession(t, f.root, f.instancePath(), lifecycleNewID)
+	for _, target := range rekeyTargets {
+		if detail := f.assertResumeHeld(t, target.arg, clidoc.AnswerHeld, acted); !strings.Contains(detail, lifecycleNewID) {
+			t.Errorf("by %s: the document says %q, want the hold on the other id", target.name, detail)
+		}
+	}
+	dropHold(t, f.root, lifecycleNewID)
+	f.assertRestoresAndStarts(t)
+}
+
+// With the instance's folder gone, a holder record that can't be read refuses
+// the resume unless its session's own record says it is of another instance.
+func TestProgramHold_ResumeOfAGoneInstanceBesideAnUnreadRecord(t *testing.T) {
+	f := newRekeyFixture(t)
+	f.removeInstance(t)
+	acted := countStopsAndRemovals(t)
+	holderRecord(t, f.root, rekeyOtherSession, "{")
+	f.assertResumeHeld(t, resumeTestInstance, clidoc.AnswerCouldNotCheck, acted)
+	f.writeMapping(t, rekeyOtherSession, resumeTestDispatchID)
+	f.assertResumeHeld(t, resumeTestInstance, clidoc.AnswerCouldNotCheck, acted)
+
+	m := f.mapping(rekeyOtherSession, rekeyOtherDispatch)
+	m.InstanceName = "elsewhere"
+	m.InstancePath = filepath.Join(f.root, m.InstanceName)
+	if err := workspace.WriteSessionMapping(f.root, m); err != nil {
+		t.Fatal(err)
+	}
+	f.assertRestoresAndStarts(t)
+}
+
+// A hold whose record names another instance, by its path and its dispatch id,
+// doesn't keep resume from restoring this one.
+func TestProgramHold_ResumeOfAGoneInstanceBesideAHoldElsewhere(t *testing.T) {
+	f := newRekeyFixture(t)
+	f.removeInstance(t)
+	holdDispatch(t, f.root, filepath.Join(f.root, "elsewhere"), rekeyOtherSession, rekeyOtherDispatch)
+	f.assertRestoresAndStarts(t)
 }
 
 // A resume that finds a half-finished move to a new id asks for the hold on that
@@ -254,24 +421,13 @@ func TestProgramHold_ResumeAsksAboutTheIDItSettlesOn(t *testing.T) {
 		t.Run(stop.name, func(t *testing.T) {
 			f := newRekeyFixture(t)
 			f.stopAt(t, stop.name)
-			if err := os.RemoveAll(f.instancePath()); err != nil {
-				t.Fatal(err)
-			}
+			f.removeInstance(t)
 			acted := countStopsAndRemovals(t)
-			holdSession(t, f.root, f.instancePath(), lifecycleNewID)
+			holdSession(t, f.root, filepath.Join(f.root, "elsewhere"), lifecycleNewID)
 
-			config := os.Getenv("CLAUDE_CONFIG_DIR")
-			root, claude := treeHashes(t, f.root), treeHashes(t, config)
 			for _, target := range rekeyTargets {
-				stdout, _, err := runResumeJSON(t, target.arg)
-				assertHoldRefusal(t, err, clidoc.AnswerHeld)
-				if doc := decodeRefusal(t, []byte(stdout)); doc.Reason != clidoc.ReasonHeldByProgram || !strings.Contains(doc.Detail, lifecycleNewID) {
-					t.Errorf("by %s: the document reads %+v, want the hold on the new id", target.name, doc)
-				}
-				sameHashes(t, root, treeHashes(t, f.root))
-				sameHashes(t, claude, treeHashes(t, config))
-				if n, calls := len(f.launches), f.calls(t); n+*acted+len(calls) != 0 {
-					t.Errorf("by %s: %d launches, %d stops or removals, claude ran %q; want none", target.name, n, *acted, calls)
+				if detail := f.assertResumeHeld(t, target.arg, clidoc.AnswerHeld, acted); !strings.Contains(detail, lifecycleNewID) {
+					t.Errorf("by %s: the document says %q, want the hold on the new id", target.name, detail)
 				}
 			}
 

@@ -494,7 +494,7 @@ func runResume(cmd *cobra.Command, args []string) error {
 	defer release()
 
 	// The hold comes before settleRekey, which writes. No flag waives it.
-	if err := refuseHeldStart(verbResume, arg, root, instancePath, rec.SessionID,
+	if err := refuseHeldStart(verbResume, arg, root, instancePath, rec.DispatchID, rec.SessionID,
 		removalpass.ResumedRunningID(rec.SessionID, instancePath, root)); err != nil {
 		return refuse(err)
 	}

@@ -458,8 +458,8 @@ func TestProgramHold_AContinuationIsDeferred(t *testing.T) {
 	holdSession(t, f.root, f.inst, watchCharSessionID)
 	out, _, err := f.run(t)
 	line := f.assertGateRefused(t, out, err, clidoc.ReasonHeldByProgram, before)
-	if !strings.HasSuffix(line, watchCoreDeferReasons[clidoc.ReasonHeldByProgram]) {
-		t.Errorf("the line %q doesn't have watch's text", line)
+	if text := watchCoreDeferReasons[clidoc.ReasonHeldByProgram]; text == "" || !strings.HasSuffix(line, text) {
+		t.Errorf("the line %q doesn't have watch's text %q", line, text)
 	}
 	f.assertNothingDone(t, before)
 	if got := f.loadRecord(t).ContinuationHalted; got != "" {
