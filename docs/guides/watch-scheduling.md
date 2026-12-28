@@ -338,7 +338,9 @@ unresolvable, install refuses and names the dropped entry that held it.
 world-writable, or group-writable by a group someone else can belong to. A
 group-writable directory you own passes when its group is your own private
 group, the one Ubuntu's default `umask 0002` gives every directory under your
-home. That's the rule niwa's removal commands use, described in
+home. That takes your account's primary group, with an id of 1000 or more and
+no other account in it, and never holds on macOS. It's the rule niwa's removal
+commands use; how niwa looks for other accounts is in
 [What counts as your private group](ephemeral-session-instances.md#what-counts-as-your-private-group).
 When niwa can't tell whether the group is private, the entry is dropped too,
 and the message says why. A group-writable directory owned by root is refused
@@ -438,18 +440,22 @@ What was installed before the upgrade can stop working in these places:
   `git` and the directories they're in, and exits 78 when one is refused.
 - **A schedule on cron.** Each pass also checks the captured variables. It
   drops a refused `PATH` entry and prints which one, and exits 78 for any other
-  refused variable. The other drivers check them only at install.
+  refused variable. A pass that loses the entry holding `claude`, `gh` or `git`
+  says it isn't on the schedule's `PATH` any more and exits 78 too. The other
+  drivers check the variables only at install.
 - **The session watcher's [login item](session-watcher.md#starting-at-login)
-  on cron.** It checks its recorded variables at each start. It drops a
-  refused `PATH` entry without printing it, and exits 1 for any other refused
-  variable. The systemd and launchd items check them only when you run
-  `niwa observe at-login on`.
+  on cron.** It checks its recorded `PATH` at each start and drops a refused
+  entry without printing it; `niwa observe at-login on` prints the entries it
+  drops. The systemd and launchd items check `PATH` only when you run that
+  command.
 - **The session watcher's [folders](session-watcher.md#which-folders-it-works-in).**
-  They're checked whenever a watcher is about to start, whatever starts it, and
-  none starts when one is refused. A folder that is the default isn't checked.
+  They're checked whenever a niwa command or the login item is about to start a
+  watcher, and none starts when one is refused. A folder that is the default
+  isn't checked.
 
-Run the `chmod g-w` the message gives. The next pass or start then goes
-through, and you don't need to install again.
+Run the `chmod g-w` the message gives. A pass names one refused file or
+directory at a time, so the next one may name another. Once none is left you
+don't need to install again, though a failed pass's message says to.
 
 ## Exit codes, failures and overlapping passes
 
