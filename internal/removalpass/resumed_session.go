@@ -164,6 +164,14 @@ func ObservedRunningID(original, instancePath, root string, recordsRoot RecordsR
 	return observedRunningID(original, instancePath, root, recordsRoot, AuthorityReadSessionMapping)
 }
 
+// CallerRunningID is ObservedRunningID for a dispatch, which reads its
+// workspace's session mappings once: lookup gives the one it read.
+func CallerRunningID(original, instancePath string, lookup func(sessionID string) (workspace.SessionMapping, error)) (running string, ok bool) {
+	return observedRunningID(original, instancePath, "", CallerRecordsRoot, func(_, id string) (workspace.SessionMapping, error) {
+		return lookup(id)
+	})
+}
+
 // observedRunningID is ObservedRunningID with the mapping read by read.
 func observedRunningID(original, instancePath, root string, recordsRoot RecordsRoot, read mappingReader) (running string, ok bool) {
 	if !workspace.ValidSessionID(original) || instancePath == "" {

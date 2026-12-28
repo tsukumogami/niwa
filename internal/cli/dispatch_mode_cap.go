@@ -79,8 +79,9 @@ type modeCap struct {
 	own runningMode
 }
 
-// modes is what the rule compares: each dispatcher's mode, without the text
-// about it.
+// modes is what the rule compares: the mode each dispatcher was launched in,
+// the one it was last seen in and the calling session's own, without the text
+// about them.
 func (c *modeCap) modes() []modecap.Dispatcher {
 	if c == nil {
 		return nil
@@ -98,7 +99,7 @@ func (c *modeCap) permits(mode string) bool {
 	return modecap.Permits(c.modes(), mode)
 }
 
-// why names every dispatcher's mode, and what a person can do about it.
+// why names every mode the rule compares, and what a person can do about it.
 // A session can't widen its own mode, so each way out is a person's.
 func (c *modeCap) why(wanted string) string {
 	var modes []string
@@ -124,7 +125,7 @@ func (c *modeCap) why(wanted string) string {
 // refuseWider refuses a dispatch whose caller asked for more than a
 // dispatcher's mode allows: an explicit --permission-mode that isn't within
 // it, or an agent that takes no Claude permission mode, whose sandbox niwa
-// can't compare with one, unless every dispatcher is recorded in
+// can't compare with one, unless every mode the rule compares is
 // bypassPermissions. It runs before anything is created.
 func (c *modeCap) refuseWider(explicit string, ag agent.Agent, flags agentplan.LaunchFlags) error {
 	if c == nil || len(c.dispatchers) == 0 {
@@ -237,7 +238,7 @@ func dispatcherModes(records *dispatchRecords, caller callerSession, cap, anchor
 			c.dispatchers = append(c.dispatchers, dispatcherMode{unknown: origin.unknown})
 		}
 	}
-	c.readRunning(records.root, caller)
+	c.readRunning(records, caller)
 	return c
 }
 

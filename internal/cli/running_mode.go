@@ -20,10 +20,12 @@ import (
 
 // The running mode half of the permission mode cap (dispatch_mode_cap.go). A
 // person can switch a session to another mode while it runs, and the gate
-// hook keeps the last one it saw (gate_running_mode.go). A worker is held to
-// that mode and to the one its dispatcher was launched with: a stricter
-// running mode narrows what the worker may launch in, and a wider one never
-// widens it, since the launch mode is compared too.
+// hook keeps the last one it saw (gate_running_mode.go). A worker is held
+// within that mode and the one its dispatcher was launched with, both, so a
+// wider running mode never lifts the limit the launch mode sets. A running mode
+// that doesn't compare with the mode a setting gives replaces it, as a launch
+// mode does: with a setting of default, a dispatcher launched in
+// bypassPermissions and last seen in auto starts its worker in auto.
 
 // runningMode is what niwa knows of the mode a dispatcher's session is in now.
 // The zero value is a dispatcher it doesn't apply to: one niwa can't name, or
@@ -103,8 +105,9 @@ func (r runningMode) describeOwn() string {
 }
 
 // noteRunningUnknown prints one line for each dispatcher whose running mode
-// niwa can't tell, for a dispatch whose mode wasn't narrowed: a narrowed one
-// says it in its own line. It names the modes the worker's was compared with.
+// niwa can't tell, and one for the calling session's own (readRunning), for a
+// dispatch whose mode wasn't narrowed: a narrowed one says it in its own line.
+// Each names the modes the worker's was compared with.
 func (c *modeCap) noteRunningUnknown(warn io.Writer) {
 	if c == nil {
 		return
@@ -158,21 +161,22 @@ func (c *modeCap) unrecorded() string {
 // dispatcher's session under a new id niwa can't tie to it, as after /clear,
 // so its mode counts beside theirs. With no mode seen for either, own keeps
 // only the reason, so that dispatch says the running mode isn't known.
-func (c *modeCap) readRunning(root string, caller callerSession) {
+func (c *modeCap) readRunning(records *dispatchRecords, caller callerSession) {
 	defer c.rankSeen()
 	callerID := modeSessionID(caller)
 	known := callerID == "" || len(c.dispatchers) == 0
 	for i := range c.dispatchers {
 		if d := &c.dispatchers[i]; d.dispatchID != "" {
 			var id string
-			d.running, id = readRunningMode(root, d.dispatchID, callerID)
+			d.running, id = readRunningMode(records, d.dispatchID, callerID)
 			known = known || id == callerID
 		}
 	}
 	if known {
 		return
 	}
-	own := lastSeenMode(root, callerID)
+	own := lastSeenMode(records.root, callerID)
+	damaged := own.seen == "" && own.unsure != noModeRecorded
 	if own.unsure == noModeRecorded {
 		// The session may belong to another workspace, whose record isn't
 		// read, so nothing is said of what its gate hook did.
@@ -184,12 +188,13 @@ func (c *modeCap) readRunning(root string, caller callerSession) {
 	}
 	// The calling session has no mode of its own on record. It may be a
 	// dispatcher's session under the new id, so a mode seen under the old one
-	// isn't called current. When a dispatcher's line gives a reason already,
-	// own isn't kept: dispatch would say the same twice.
+	// isn't called current. A record that can't be read is the reason to give,
+	// also where nothing was seen under the old id. When a dispatcher's line
+	// gives a reason already, own isn't kept: dispatch would say the same twice.
 	said := false
 	for i := range c.dispatchers {
 		r := &c.dispatchers[i].running
-		if r.seen != "" && r.unsure == "" {
+		if r.seen != "" && r.unsure == "" || damaged && r.unsure == noModeRecorded {
 			r.unsure = "the calling session runs under another id, and " + own.unsure
 		}
 		said = said || r.unsure != ""
@@ -249,7 +254,8 @@ func modeSessionID(caller callerSession) string {
 // readRunningMode finds dispatchID's session, by its launch record or, where
 // that doesn't read, its lineage entry, and the mode it was last seen in. id
 // is the session id it goes by. callerID is the calling session's, "" for none.
-func readRunningMode(root, dispatchID, callerID string) (mode runningMode, id string) {
+func readRunningMode(records *dispatchRecords, dispatchID, callerID string) (mode runningMode, id string) {
+	root := records.root
 	var sessionID, instance, agentName string
 	if rec, err := workspace.ReadLaunchRecordChecked(root, dispatchID); err == nil {
 		sessionID, agentName = rec.SessionID, rec.Agent
@@ -274,7 +280,7 @@ func readRunningMode(root, dispatchID, callerID string) (mode runningMode, id st
 	seen := lastSeenMode(root, sessionID)
 	// A session resumed under a new id is seen under that one. What was seen
 	// under the first is then from before the resume.
-	running, ok := removalpass.ObservedRunningID(sessionID, instance, root, removalpass.CallerRecordsRoot)
+	running, ok := removalpass.CallerRunningID(sessionID, instance, records.lookup)
 	switch {
 	case ok && running != sessionID:
 		now := lastSeenMode(root, running)

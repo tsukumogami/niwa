@@ -170,6 +170,21 @@ func TestRunningMode_WithinBothModes(t *testing.T) {
 	}
 }
 
+// A setting of default or acceptEdits isn't within auto or dontAsk, so a
+// dispatcher launched in bypassPermissions and last seen in one of those starts
+// its worker in it, as one launched in it does.
+func TestRunningMode_BypassThenAnUnrankedMode(t *testing.T) {
+	for _, seen := range []string{"auto", "dontAsk"} {
+		for _, host := range []string{"", "default", "acceptEdits"} {
+			switched := dispatchSwitched(t, "bypassPermissions", host, "", seen)
+			launched := dispatchSwitched(t, seen, host, "", seen)
+			if switched.err != nil || switched.mode != seen || launched.mode != seen {
+				t.Errorf("seen in %s with a setting of %q: %q, and %q after a launch in it: %v\n%s", seen, host, switched.mode, launched.mode, switched.err, switched.stderr)
+			}
+		}
+	}
+}
+
 // dispatchUnderNewID is one dispatch by a session launched in launched that
 // goes on under an id nothing ties to the old one and is seen in seen there.
 func dispatchUnderNewID(t *testing.T, launched, host, flag, seen string) modeDispatch {
@@ -318,7 +333,7 @@ func TestRunningMode_DamagedRecordSaysSo(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(workspace.RunningModeDir(root), callerSessionID+".json"), []byte("{"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if r, _ := readRunningMode(root, parentDispatchID, ""); r.seen != "" || !strings.Contains(r.unsure, "can't be read") {
+	if r, _ := readRunningMode(&dispatchRecords{root: root}, parentDispatchID, ""); r.seen != "" || !strings.Contains(r.unsure, "can't be read") {
 		t.Errorf("a damaged record reads as %+v", r)
 	}
 }
@@ -338,13 +353,13 @@ func TestRunningMode_ResumedUnderANewID(t *testing.T) {
 	if err := workspace.RecordRunningMode(w.root, showSessionA, "plan", time.Now()); err != nil {
 		t.Fatal(err)
 	}
-	if r, _ := readRunningMode(w.root, showDispatchA, ""); r.seen != "plan" || !strings.Contains(r.unsure, "resumed") {
+	if r, _ := readRunningMode(&dispatchRecords{root: w.root}, showDispatchA, ""); r != (runningMode{seen: "plan", unsure: "it was resumed, and its gate hook has recorded no mode since"}) {
 		t.Errorf("before the resumed session is seen: %+v", r)
 	}
 	if err := workspace.RecordRunningMode(w.root, resumedSessionID, "auto", time.Now()); err != nil {
 		t.Fatal(err)
 	}
-	if r, id := readRunningMode(w.root, showDispatchA, ""); r != (runningMode{seen: "auto"}) || id != resumedSessionID {
+	if r, id := readRunningMode(&dispatchRecords{root: w.root}, showDispatchA, ""); r != (runningMode{seen: "auto"}) || id != resumedSessionID {
 		t.Errorf("once it is: %+v, under %s", r, id)
 	}
 }
@@ -373,9 +388,35 @@ func TestRunningMode_ResumedWithADamagedRecord(t *testing.T) {
 			t.Fatal(err)
 		}
 		want := runningMode{seen: before, unsure: "it was resumed, and the record of its mode since can't be read"}
-		if r, id := readRunningMode(w.root, showDispatchA, ""); r != want || id != resumedSessionID {
+		if r, id := readRunningMode(&dispatchRecords{root: w.root}, showDispatchA, ""); r != want || id != resumedSessionID {
 			t.Errorf("seen in %q before the resume: %+v, under %s", before, r, id)
 		}
+	}
+}
+
+// Dispatch reads the session records once, so a record damaged after that read
+// doesn't hide the mode seen under the new id.
+func TestRunningMode_ResumedByTheRecordsReadOnce(t *testing.T) {
+	gateTestEnv(t)
+	w, inst := boundWorkspace(t)
+	if err := workspace.WriteLaunchRecord(w.root, workspace.LaunchRecord{
+		DispatchID: showDispatchA, SessionID: showSessionA, InstanceName: "ws-1", Agent: string(agent.AgentClaude), PermissionMode: "bypassPermissions",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	resumedRecordDir(t, showSessionA, resumedSessionID, inst)
+	if err := workspace.RecordRunningMode(w.root, resumedSessionID, "plan", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	records := &dispatchRecords{root: w.root}
+	if _, err := records.lookup(showSessionA); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(workspace.SessionsDir(w.root), showSessionA+".json"), []byte("{"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if r, id := readRunningMode(records, showDispatchA, ""); r != (runningMode{seen: "plan"}) || id != resumedSessionID {
+		t.Errorf("%+v, under %s", r, id)
 	}
 }
 
@@ -467,6 +508,23 @@ func TestRunningMode_NewIDNotSeen(t *testing.T) {
 	requireAll(t, stderr, "can't tell which permission mode dispatch "+parentDispatchID+" runs in now (the calling session runs under another id, and this workspace has no record of its mode)")
 }
 
+// A damaged record under the new id is no missing one, whether or not a mode
+// was seen under the old one.
+func TestRunningMode_NewIDWithADamagedRecord(t *testing.T) {
+	for _, first := range []string{"", "bypassPermissions"} {
+		root, inst, _ := newIDSession(t, first, true)
+		hookSeesSession(t, inst, resumedSessionID, "default")
+		if err := os.WriteFile(filepath.Join(workspace.RunningModeDir(root), resumedSessionID+".json"), []byte("{"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		_, stderr, err := runDispatchCmd(t, "do a thing")
+		if err != nil {
+			t.Fatalf("seen in %q before: %v\n%s", first, err, stderr)
+		}
+		requireAll(t, stderr, "can't tell which permission mode dispatch "+parentDispatchID+" runs in now (the calling session runs under another id, and the record of it can't be read)")
+	}
+}
+
 // The calling session's id counts for each agent that has permission modes,
 // and for no other.
 func TestRunningMode_CallersThatHaveModes(t *testing.T) {
@@ -493,10 +551,10 @@ func TestRunningMode_IDUnknown(t *testing.T) {
 	if err := workspace.RecordRunningMode(root, callerSessionID, "auto", time.Now()); err != nil {
 		t.Fatal(err)
 	}
-	if r, _ := readRunningMode(root, parentDispatchID, ""); r.seen != "auto" || !strings.Contains(r.unsure, "whether it was resumed") {
+	if r, _ := readRunningMode(&dispatchRecords{root: root}, parentDispatchID, ""); r.seen != "auto" || !strings.Contains(r.unsure, "whether it was resumed") {
 		t.Errorf("read %+v", r)
 	}
-	if r, _ := readRunningMode(root, parentDispatchID, callerSessionID); r != (runningMode{seen: "auto"}) {
+	if r, _ := readRunningMode(&dispatchRecords{root: root}, parentDispatchID, callerSessionID); r != (runningMode{seen: "auto"}) {
 		t.Errorf("as the calling session: %+v", r)
 	}
 }
@@ -532,7 +590,7 @@ func TestRunningMode_LaunchRecordMissing(t *testing.T) {
 	if err := workspace.RecordRunningMode(w.root, showSessionA, "plan", time.Now()); err != nil {
 		t.Fatal(err)
 	}
-	if r, _ := readRunningMode(w.root, showDispatchA, showSessionA); r != (runningMode{seen: "plan"}) {
+	if r, _ := readRunningMode(&dispatchRecords{root: w.root}, showDispatchA, showSessionA); r != (runningMode{seen: "plan"}) {
 		t.Errorf("read %+v", r)
 	}
 	d := dispatcherMode{dispatchID: parentDispatchID, unknown: "its launch record is missing", running: runningMode{seen: "plan"}}
@@ -554,7 +612,7 @@ func TestRunningMode_CodexDispatcherHasNone(t *testing.T) {
 	if err := workspace.RecordRunningMode(root, callerSessionID, "plan", time.Now()); err != nil {
 		t.Fatal(err)
 	}
-	if r, _ := readRunningMode(root, parentDispatchID, ""); r != (runningMode{}) {
+	if r, _ := readRunningMode(&dispatchRecords{root: root}, parentDispatchID, ""); r != (runningMode{}) {
 		t.Errorf("a Codex dispatcher runs in %+v", r)
 	}
 }
