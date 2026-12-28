@@ -164,6 +164,9 @@ func TestOwedWake_OfAHalfRemovedInstance(t *testing.T) {
 		"the directory can't be listed": {func(t *testing.T, dir string) { unlistable(t, dir) }, true},
 		".niwa/ can't be listed":        {func(t *testing.T, dir string) { unlistable(t, filepath.Join(dir, workspace.StateDir)) }, true},
 	} {
+		if strings.HasSuffix(name, "can't be listed") && os.Geteuid() == 0 {
+			continue // root lists every folder
+		}
 		t.Run(name, func(t *testing.T) {
 			f := newHeldFixture(t)
 			half := filepath.Join(f.root, "half")
@@ -185,9 +188,6 @@ func TestOwedWake_OfAHalfRemovedInstance(t *testing.T) {
 // unlistable takes the right to list dir away until the test ends.
 func unlistable(t *testing.T, dir string) {
 	t.Helper()
-	if os.Geteuid() == 0 {
-		t.Skip("a directory's mode doesn't stop root reading it")
-	}
 	must(t, os.Chmod(dir, 0o311))
 	t.Cleanup(func() { _ = os.Chmod(dir, 0o755) })
 }
