@@ -112,9 +112,7 @@ func useFailingVaultOnFakeClock(t *testing.T, v failingVault, limit time.Duratio
 	useFailingVault(t, v, limit)
 	resolve := removalpass.ResolveHookSecrets
 	removalpass.ResolveHookSecrets = func(ctx context.Context, req workspace.HookSecretsRequest) *workspace.HookSecrets {
-		// Round(0) leaves only the wall clock: the bubble's clock can't be compared
-		// with a monotonic reading taken outside it.
-		now := time.Now().Round(0)
+		now := time.Now()
 		resolved := make(chan *workspace.HookSecrets, 1)
 		go func() {
 			defer func() {
