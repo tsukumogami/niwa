@@ -1162,7 +1162,7 @@ own state word instead of a word listed here.
 | `unattributed-active` | `leave` | the session had an unattributed turn within the last 30 minutes: a human-labelled turn niwa can give to neither a person nor a program, or an entry that may be a person's and that niwa can't count, at the latest time it may have been written, so it is left alone as a person's would be |
 | `too-soon` | `leave` | the dialog has stood less than 10 minutes since the pass that first saw it (a permission prompt that follows another is a dialog of its own, and one niwa can't tell from the last starts the time again), or, where a workspace `mode` command has `final_say`, since the session last turned auto (the answer's `since`, or niwa's own record's time when niwa's record decides), whichever is later. On a stopped session's line, its process died and this is the first pass in a row that finds it dead: the runner may be about to start it again itself |
 | `nobody-there` | `would-act` | nothing above applies: `act` where acting is on, `would-act` where it's off |
-| `outcome-lost` | `cant-tell` | the observer restarted during an act and found the session running again, or stopped after a turn that began since and ended by itself, so the act's outcome is lost; no attempt is counted |
+| `outcome-lost` | `cant-tell` | the observer restarted during an act, so the act's outcome is lost, and no wake is owed for it: the session was running again, or stopped after a turn that began since and ended by itself, or nothing shows that the act stopped it, which leaves a mark; no attempt is counted |
 | `wake-stale` | `cant-tell` | a pending wake was cleared without a wake: the session is no longer stopped on the turn the stop recorded, its instance is gone, or the wake is 24 hours old |
 | `stopped-on-purpose` | `leave` | somebody stopped the session with `niwa stop`, and nobody has taken it up again since with a turn typed in it, an answer to a permission prompt, `niwa retask` or `niwa resume`; it is neither stopped nor woken, and a wake it was owed is dropped |
 | `release-unknown` | `cant-tell` | somebody stopped the session with `niwa stop`, and niwa can't tell whether anybody has taken it up again since: something after the stop doesn't say who sent it, or the session's transcript or ledger couldn't be read or doesn't reach back to the stop; it is neither stopped nor woken, and a wake it was owed is dropped |
@@ -1662,26 +1662,34 @@ first pass that can read the state settles it. The act's `in_flight` is
 never left behind to be read as an outcome a restart lost.
 
 **An observer that restarts mid-act.** An `in_flight` with no act behind it
-is an act a restart lost. When the session reads as stopped, it is owed a
-wake built from `in_flight` and its transcript's last turn; when that turn
-can't be read, the wake carries the time of this pass instead. A `pending_wake`
-it holds already stays, unless a turn since `in_flight`, or one after that wake's
-`turn_id`, didn't end by itself: the lost act most likely delivered that wake, and
-a new one is owed for the turn cut off. A keep-alive's turn that ended well
-after such a turn doesn't change that. A new one is owed too when the
-transcript can't be read, since such a turn may be in it. If its last turn can't
-be read either, that wake isn't sent: the same pass drops it, with a
-`turn-unknown` mark. When the session is running, or it holds no `pending_wake`
-yet and its transcript shows a turn since `in_flight` and ends on one the model
-ended itself, nothing is owed: the line is `cant-tell` with `outcome-lost`, and no
-attempt is counted.
+is an act a restart lost, and nothing recorded whether it stopped the session.
+What the session is left with depends on what the next pass finds:
 
-A turn since `in_flight` that a person interrupted, followed only by turns such
-as a keep-alive's that ended well, is owed no wake either: the session went on,
-and a wake would disturb the person. The line is the same. But the act's stop
-may have left the transcript looking like that, so the state keeps a mark, as
-the next section says, with `turn-unproven` and the time the act began. It
-replaces a `pending_wake` or a mark from before.
+- The session is running, or its transcript shows a turn since `in_flight` that
+  the model ended itself, with nothing cut off or unanswered after it: no new
+  wake is owed.
+- It is stopped, it holds a `pending_wake`, and no turn shows since `in_flight`:
+  that wake stays, since its stop was recorded.
+- It is stopped, no turn shows or the last one was cut off, and its stop note
+  says that the act stopped it: it is owed a wake built from `in_flight` and its
+  transcript's last turn. That wake takes the place of a `pending_wake`, which
+  the lost act most likely delivered. A keep-alive's turn that ended well after
+  the cut doesn't change that. When the last turn can't be read, the wake carries
+  the time of this pass, and the same pass drops it, with a `turn-unknown` mark.
+- Anything else, and always when a person interrupted a turn and none of theirs
+  followed: the stop may be a person's, and a wake would disturb them. None is
+  owed, a `pending_wake` is dropped, and the state keeps a mark, as the next
+  section says, with `turn-unproven` and the time the act began.
+
+The stop note is the one niwa writes right before it stops a session for a
+retask. It says that the act stopped the session when the watcher wrote it, at or
+after `in_flight`, and the transcript shows no turn after it. niwa removes the
+note once a wake is delivered. The daemon log and the session listing say that a
+session was stopped, but not who did it.
+
+In the first and last case the line is `cant-tell` with `outcome-lost`, and no
+attempt is counted. A stopped session that still holds a `pending_wake` gets no
+such line: the pass decides about that wake next.
 
 The unstick state lives in `~/.niwa/observer/unstick/<session id>.json` and
 the host's act history in `host.json` beside it, both 0600 in a 0700
@@ -1709,7 +1717,7 @@ A `pending_wake` can carry `unconfirmed_stop` too. The words for `why`:
 | `too-old` | it was 24 hours old |
 | `turn-unknown` | the transcript's last turn at the stop couldn't be read |
 | `transcript-unreadable` | the transcript couldn't be read right before the wake |
-| `turn-unproven` | the transcript no longer ended on the turn the stop recorded, which alone doesn't show that a turn ran; or, after an act a restart lost, a person interrupted a turn and the session went on, and no wake is sent |
+| `turn-unproven` | the transcript no longer ended on the turn the stop recorded, which alone doesn't show that a turn ran; or a restart lost an act, and niwa can't tell its stop from a person's |
 | `not-stopped` | the session was running again |
 | `finished` | the session read finished |
 | `entry-gone` | the session has no job entry left to wake |
@@ -1727,7 +1735,9 @@ typed by a person or sent by a program (`human` or `sdk`), and the model's
 answer to it, with no other prompt between the two. When the mark has no
 `turn_id`, only the time tells what came after the stop, and more is asked: the
 model has to have ended that turn itself (`stop_reason` `end_turn` on its last
-answer), and no turn after it may have been cut off.
+answer), no turn after it may have been cut off or interrupted, no prompt after it
+may be unanswered (a command Claude Code handles itself aside), and every line
+after it has to be readable.
 
 Each pass looks, and reads the transcript again only when it has changed.
 Another last line isn't enough, and neither is a session that is running. An owed
@@ -1757,30 +1767,38 @@ stay whatever became of the instance.
   although nothing was cut off. A stop can't be ruled out then.
 - After an act a restart lost, a session whose last turn didn't end the usual
   way, as on an API error or the length limit, or with much written after it,
-  counts as cut off, though it may not have been. If it is gone it gets a mark
-  that stays, and if it is stopped it is owed a wake. The same goes for a session
-  whose transcript can't be read in the pass that finds the lost act.
-- An interruption with nothing after it is owed a wake after an act a restart
-  lost, though a person may have made it: what a stop leaves in the transcript
-  and what a person's interruption leaves haven't been compared. The same goes
-  for a turn that was already running when the act began and was interrupted
-  after that. The wake still waits until a person's last activity is 30 minutes
-  old.
+  counts as cut off, though it may not have been: it gets a mark, or a wake when
+  the stop note says that the act stopped it. A session whose transcript can't be
+  read in the pass that finds the lost act gets a mark too.
+- After an act a restart lost, a session that niwa did stop gets only a mark, and
+  no wake, when its stop note can't be read or is gone, when somebody retasked or
+  stopped it with niwa since, when niwa can't rule out a turn after the note, or
+  when a line's missing date or a clock set back hides when a turn ran. The same
+  goes for a session that was woken and then cut off again, since a delivered wake
+  removes the note. The mark keeps the instance, and `niwa retask` wakes the
+  session.
+- What a stop leaves in the transcript and what a person's interruption leaves
+  haven't been compared. If a stop leaves the same marker, `[Request interrupted by
+  user`, every session a lost act stopped gets a mark and no wake.
 - When only the time tells what came after a stop, a turn that Claude Code began
   with a note of its own, with no label, counts as part of the turn before it. If
-  that one was cut off and the later one ended well, the cut doesn't show. And
-  where a build writes no `stop_reason`, every turn counts as cut off, so the
-  session keeps its mark or is owed a wake.
-- When the clock is set back after a restart lost an act, and the pass that finds
-  the act can't read the transcript's last turn, the turn cut off can end the mark.
-- When that pass reads a transcript that is missing its last lines, as one still
-  being restored, the turn cut off can end the old mark or owed wake once the
-  lines are there.
+  that one was cut off and the later one ended well, the cut doesn't show. The
+  other way round, a command or a notification with no label in the middle of a
+  turn splits it, and the part before it counts as cut off. And where a build
+  writes no `stop_reason`, every turn counts as cut off.
+- When the clock is set back after a stop, and the mark about it has no `turn_id`,
+  the turn cut off can end the mark.
+- When the pass that finds a lost act reads a transcript that is missing its last
+  lines, as one still being restored, the turn cut off can end the old mark or owed
+  wake once the lines are there.
 - When somebody else wakes the session and that turn is cut off too, the turn
-  still ends the old mark or owed wake, and nothing records the new cut.
-- When a restart lost an act that never stopped the session, and somebody then
-  stopped it with `claude stop` before the next pass, the session is owed a wake,
-  whether or not it got a prompt in between. A `niwa stop` prevents that.
+  still ends an old mark or owed wake that has a `turn_id`, and nothing records the
+  new cut.
+- When the watcher ended between writing its stop note and stopping the session,
+  and somebody then stopped it with `claude stop` before the next pass, the session
+  is owed a wake. A `niwa stop` prevents that, and so does an interruption that
+  left its marker. The wake still waits until a person's last activity is 30
+  minutes old.
 - When no watcher runs any more, nobody clears a mark. It stays until the
   session gets a prompt, answers it, and a watcher looks again, or until a
   person removes the instance with `niwa destroy --force`.

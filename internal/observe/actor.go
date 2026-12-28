@@ -361,52 +361,58 @@ func (w *Watcher) startAct(m Marker, req UnstickRequest, st *UnstickState, host 
 }
 
 // recoverLostAct handles an in_flight no act of this watcher's stands behind:
-// an act a restart lost before its outcome was drained. A session the pass
-// classes as stopped is owed a wake, built from in_flight's time and the
-// transcript's last turn id; when that id can't be read, the wake carries this
-// pass's time instead. One already owed stays as it is, unless a turn since the
-// act began didn't end by itself: the act most likely delivered it, and it is
-// the new turn that was cut off. A transcript that can't be read doesn't rule
-// that out, and the old wake's mark would go on that very turn, so a new one is
-// owed then too. A turn a person interrupted, with a later one that ended well,
-// is owed no wake: the session went on, and a wake would disturb the person. As
-// a stop may look the same, a mark dated when the act began keeps the session,
-// in place of a wake owed before. A session whose turn since the act began has
-// ended by itself wasn't left cut off, and one that is running went on without a
-// wake. No wake is owed in these three cases, and the act's outcome is lost: a
-// cant-tell line, outcome-lost, and no attempt counted.
+// an act a restart lost before its outcome was drained. What a session the pass
+// classes as stopped is left with depends on what its transcript shows since
+// the act began, and on whether its stop note says the act stopped it
+// (stoppedByAct):
+//
+//   - a turn that ended by itself: the session wasn't left cut off. Nothing new
+//     is owed;
+//   - no turn, with a wake owed before: that wake's stop was recorded, and it
+//     stays owed;
+//   - no turn, or one cut off, and the note shows the act's stop: a wake is owed
+//     for it, dated when the act began. A lost wake most likely started the turn
+//     cut off, so it takes the place of one owed before;
+//   - anything else, a person's interruption above all: the stop may be a
+//     person's, and a wake would disturb them. None is owed, not even one from
+//     before, and a mark dated when the act began keeps the session.
+//
+// A session that is running went on without a wake. Wherever no wake is owed the
+// act's outcome is lost: a cant-tell line, outcome-lost, and no attempt counted.
 func (w *Watcher) recoverLostAct(m Marker, class Class, st *UnstickState, now time.Time) []DecisionLine {
 	started := st.InFlight
 	st.InFlight = time.Time{}
-	if class.State() == StateStopped {
-		ran, ended, brokenOff, err := w.turnSince(m, started, st.PendingWake)
-		if st.PendingWake != nil && err == nil && !brokenOff && (!ran || ended) {
-			return nil
-		}
-		// A turn the lost wake started is the last one by now, and a mark
-		// naming it would never end.
-		switch {
-		case brokenOff:
-			st.dropWake(DroppedWake{StoppedAt: started, TurnID: w.lastTurnID(m)}, DropTurnUnproven, now)
-		case !ended:
-			dialog := st.Class
-			if st.PendingWake != nil {
-				dialog = st.PendingWake.Class
-			}
-			if !standingOnDialog(dialog) {
-				dialog = ClassPermissionPrompt
-			}
-			pw := &PendingWake{StoppedAt: started, TurnID: w.lastTurnID(m), Class: dialog}
-			if pw.TurnID == "" {
-				// Only the time tells a later turn from an earlier one then,
-				// and no turn from before the stop is later than now.
-				pw.StoppedAt = now
-			}
-			st.PendingWake, st.DroppedWake = pw, nil
-			return nil
-		}
+	lost := []DecisionLine{{T: now, Kind: kindDecision, Session: m.SessionID, Class: class, Decision: DecisionCantTell, Reason: WhyOutcomeLost, Attempts: st.Attempts}}
+	if class.State() != StateStopped {
+		return lost
 	}
-	return []DecisionLine{{T: now, Kind: kindDecision, Session: m.SessionID, Class: class, Decision: DecisionCantTell, Reason: WhyOutcomeLost, Attempts: st.Attempts}}
+	since, err := w.turnSince(m, started, st.PendingWake)
+	switch {
+	case since == sinceEnded && st.PendingWake == nil:
+		return lost
+	case since == sinceEnded, since == sinceNothing && err == nil && st.PendingWake != nil:
+		return nil
+	case since == sinceUnproven || !w.stoppedByAct(m, started, now):
+		// The last turn may be one the lost wake started. A mark naming an
+		// earlier one would end on it.
+		st.dropWake(DroppedWake{StoppedAt: started, TurnID: w.lastTurnID(m)}, DropTurnUnproven, now)
+		return lost
+	}
+	dialog := st.Class
+	if st.PendingWake != nil {
+		dialog = st.PendingWake.Class
+	}
+	if !standingOnDialog(dialog) {
+		dialog = ClassPermissionPrompt
+	}
+	pw := &PendingWake{StoppedAt: started, TurnID: w.lastTurnID(m), Class: dialog}
+	if pw.TurnID == "" {
+		// Only the time tells a later turn from an earlier one then, and no turn
+		// from before the stop is later than now.
+		pw.StoppedAt = now
+	}
+	st.PendingWake, st.DroppedWake = pw, nil
+	return nil
 }
 
 // stopStanding is Config.StopStanding's answer for m's session, "" without one.

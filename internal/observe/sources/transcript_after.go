@@ -32,10 +32,10 @@ const (
 	// model didn't end, and no turn that proves the session went on since.
 	// Only a read without a turn id gives it.
 	TurnCutAfter
-	// TurnInterruptedAfter is one with a turn after the time asked about that
-	// holds Claude Code's marker of a person's interruption, and a later turn
-	// that ended well but proves nothing. Whether a stop can leave that marker
-	// too isn't known. Only a read without a turn id gives it.
+	// TurnInterruptedAfter is one that holds Claude Code's marker of a person's
+	// interruption after the time asked about, with no turn since that proves the
+	// person went on. Whether a stop can leave that marker too isn't known. Only a
+	// read without a turn id gives it.
 	TurnInterruptedAfter
 )
 
@@ -85,13 +85,17 @@ type afterLine struct {
 // cut, and a later turn that ended well (a keep-alive's) would hide it. So the
 // newest turn that settles it decides:
 //
-//   - one the model answered and didn't end is TurnCutAfter, or
-//     TurnInterruptedAfter, whatever its prompt's label. It ended only when its
-//     last answer line has the stop_reason end_turn;
-//   - one of turnOrigins that the model did end is TurnRanAfter;
+//   - one that holds the marker of a person's interruption, and that the model
+//     didn't end, is TurnInterruptedAfter, whatever its prompt's label and
+//     whether its prompt is after at or before it;
+//   - one the model answered and didn't end is TurnCutAfter, whatever its
+//     prompt's label. It ended only when its last answer line has the
+//     stop_reason end_turn. When no person's prompt began it, an interruption
+//     before it still counts;
+//   - one of turnOrigins that the model did end is TurnRanAfter, unless another
+//     prompt after it got no answer: then it is TurnAfterUnknown;
 //   - one of turnOrigins with no answer is TurnAfterUnknown, unless it is a
-//     command Claude Code handles itself, which never gets one. With the marker
-//     of an interruption it can be TurnInterruptedAfter too.
+//     command Claude Code handles itself, which never gets one.
 //
 // A line that can't be decoded is TurnAfterUnknown then, whatever is before it.
 // A line withinTurn takes for a note doesn't begin a turn here: an answer Claude
@@ -118,6 +122,11 @@ func ReadTurnAfter(path, turnID string, at time.Time) (TurnAfter, error) {
 		return TurnAfterUnknown, err
 	case w.settled:
 		return w.answer, nil
+	case turnID == "" && w.interrupted && !w.ended:
+		// The turn the walk ended in began before the time asked about.
+		return TurnInterruptedAfter, nil
+	case w.cutLater:
+		return TurnCutAfter, nil
 	case w.reached && w.turn:
 		return TurnRanAfter, nil
 	case w.other || w.turn:
@@ -145,13 +154,17 @@ type afterWalk struct {
 	model       bool // an answer of the model
 	ended       bool // the last of them ended the turn
 	interrupted bool // Claude Code's marker of a person's interruption
-	endedLater  bool // a turn after this one ended well
+	cutLater    bool // a turn after this one, not a person's, was cut off
+	openLater   bool // a prompt after this turn got no answer
 	settled     bool
 	answer      TurnAfter
 }
 
 // settle ends a walk without a turn id.
 func (w *afterWalk) settle(answer TurnAfter) (done bool) {
+	if w.cutLater && answer != TurnInterruptedAfter {
+		answer = TurnCutAfter
+	}
 	w.settled, w.answer = true, answer
 	return true
 }
@@ -161,18 +174,21 @@ func (w *afterWalk) settle(answer TurnAfter) (done bool) {
 func (w *afterWalk) prompt(l afterLine, raw []byte, dated bool) (done bool) {
 	proves := provesTurn(l, raw)
 	cut := w.model && !w.ended
-	unanswered := !w.model && proves && !ownCommand(l.Message.Content)
+	unanswered := !w.model && !ownCommand(l.Message.Content)
 	switch {
-	case (cut || unanswered) && dated && w.interrupted && w.endedLater:
+	case w.interrupted && !w.ended:
 		return w.settle(TurnInterruptedAfter)
-	case cut && dated:
+	case cut && dated && proves:
 		return w.settle(TurnCutAfter)
-	case cut, unanswered:
+	case cut && !dated, unanswered && proves:
+		return w.settle(TurnAfterUnknown)
+	case w.answered && dated && proves && w.openLater:
 		return w.settle(TurnAfterUnknown)
 	case w.answered && dated && proves:
 		return w.settle(TurnRanAfter)
 	}
-	w.endedLater = w.endedLater || w.model
+	w.cutLater = w.cutLater || cut
+	w.openLater = w.openLater || unanswered
 	w.model, w.ended, w.interrupted = false, false, false
 	return false
 }

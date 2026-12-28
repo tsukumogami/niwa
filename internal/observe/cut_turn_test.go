@@ -23,10 +23,21 @@ func cutAnswer(d time.Duration, id, stopReason string) string {
 // person's turn that was cut off, the marker of an interruption, and a
 // keep-alive's turn that ended well.
 var (
-	cutHuman    = []string{cutPrompt(-50*time.Second, "u-2", "human"), cutAnswer(-45*time.Second, "turn-2", "tool_use")}
-	cutMarker   = cutLine(-40*time.Second, "user", "u-3", `"message":{"role":"user","content":[{"type":"text","text":"[Request interrupted by user]"}]}`)
-	cleanByTime = []string{cutPrompt(-30*time.Second, "u-4", "scheduled"), cutAnswer(-20*time.Second, "turn-4", "end_turn")}
+	cutHuman      = []string{cutPrompt(-50*time.Second, "u-2", "human"), cutAnswer(-45*time.Second, "turn-2", "tool_use")}
+	cutMarker     = cutLine(-40*time.Second, "user", "u-3", `"message":{"role":"user","content":[{"type":"text","text":"[Request interrupted by user]"}]}`)
+	cutToolMarker = cutLine(-40*time.Second, "user", "u-3", `"message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"t1","is_error":true,"content":"[Request interrupted by user for tool use]"}]}`)
+	cleanByTime   = []string{cutPrompt(-30*time.Second, "u-4", "scheduled"), cutAnswer(-20*time.Second, "turn-4", "end_turn")}
 )
+
+// ownNote is the note an act that began at began wrote right before its stop.
+func ownNote(began time.Time) StopFacts {
+	return StopFacts{StopNote: NoteFact{Kind: NoteRetask, WrittenAt: began.Add(time.Second), ByObserver: true}, Over: OverNo}
+}
+
+// noted makes facts what sessA's stop note says.
+func (h *actHarness) noted(facts StopFacts) {
+	h.w.cfg.StopFacts = func(Marker, time.Time) StopFacts { return facts }
+}
 
 func cutLines(parts ...[]string) (lines []string) {
 	for _, p := range parts {
@@ -53,6 +64,7 @@ func TestACleanTurnDoesntHideTheOneALostActCut(t *testing.T) {
 	for name, state := range lostActStates(began) {
 		seeded := func(t *testing.T) *actHarness {
 			h, _ := newMarkHarness(t, delivered)
+			h.noted(ownNote(began))
 			h.seed(t, state())
 			h.add(t, cutLines(cutHuman, cleanByTime)...)
 			return h
@@ -146,29 +158,150 @@ func TestAnInterruptedTurnKeepsAMarkAndIsOwedNoWake(t *testing.T) {
 	}
 }
 
-// An interruption with nothing after it stays as it was: the session is owed a
-// wake, since a stop may have left it.
-func TestAnInterruptionAtTheEndIsOwedAWake(t *testing.T) {
+// A person's interruption at the end of the transcript, after an act whose
+// outcome was lost, is owed no wake, whether the turn began after the act or was
+// the one it was for, and whether or not the note says the act was about to stop
+// the session. A mark keeps it until a turn shows that it went on.
+func TestAnInterruptionAtTheEndIsOwedNoWake(t *testing.T) {
 	began := armAt.Add(-time.Minute)
+	for shape, lines := range map[string][]string{
+		"a turn since":                      cutLines(cutHuman, []string{cutMarker}),
+		"a turn since, before an answer":    cutLines(cutHuman[:1], []string{cutMarker}),
+		"the turn the act was for":          {cutMarker},
+		"the turn the act was for, by tool": {cutToolMarker},
+	} {
+		for name, state := range lostActStates(began) {
+			for note, facts := range map[string]StopFacts{"its note": ownNote(began), "no note": {StopNote: NoteFact{Kind: NoteNone}}} {
+				t.Run(shape+", "+name+", "+note, func(t *testing.T) {
+					h, _ := newMarkHarness(t, delivered)
+					h.noted(facts)
+					h.seed(t, state())
+					h.stop()
+					h.add(t, lines...)
+					for range 2 {
+						pass(t, h.w)
+						h.wantMark(t, DropTurnUnproven, began, "u-3", false)
+						if n := len(h.f.requests()); n != 0 {
+							t.Fatalf("%d acts, want none", n)
+						}
+					}
+					h.add(t, cutPrompt(time.Second, "u-5", "human"), cutAnswer(2*time.Second, "turn-5", "end_turn"))
+					pass(t, h.w)
+					h.wantNoMark(t)
+				})
+			}
+		}
+	}
+}
+
+// After an act whose outcome was lost, a wake is owed only when the session's
+// stop note is the observer's own, from that act, with no turn since. Anything
+// else may be a person's stop, and leaves a mark.
+func TestALostActOwesAWakeOnlyForItsOwnStop(t *testing.T) {
+	began := armAt.Add(-time.Minute)
+	own := func(edit func(*NoteFact)) StopFacts {
+		f := ownNote(began)
+		edit(&f.StopNote)
+		return f
+	}
 	for name, c := range map[string]struct {
-		state UnstickState
-		lines []string
-		turn  string
-		at    time.Time
+		facts StopFacts
+		wake  bool
 	}{
-		"nothing else":                    {UnstickState{InFlight: began}, cutLines(cutHuman, []string{cutMarker}), "u-3", began},
-		"a wake owed":                     {UnstickState{InFlight: began, PendingWake: owed()}, cutLines(cutHuman, []string{cutMarker}), "u-3", began},
-		"a wake owed, before an answer":   {UnstickState{InFlight: began, PendingWake: owed()}, cutLines(cutHuman[:1], []string{cutMarker}), "turn-1", owed().StoppedAt},
-		"nothing else, without an answer": {UnstickState{InFlight: began}, cutLines(cutHuman[:1], []string{cutMarker}), "u-3", began},
+		"its own note":               {ownNote(began), true},
+		"a note as old as the act":   {own(func(n *NoteFact) { n.WrittenAt = began }), true},
+		"no note":                    {own(func(n *NoteFact) { n.Kind = NoteNone }), false},
+		"an unreadable note":         {StopFacts{}, false},
+		"a niwa stop that stands":    {own(func(n *NoteFact) { n.Kind = NoteStanding }), false},
+		"a niwa stop, maybe over":    {own(func(n *NoteFact) { n.Kind = NoteReleaseUnknown }), false},
+		"somebody's retask":          {own(func(n *NoteFact) { n.ByObserver = false }), false},
+		"an earlier act's note":      {own(func(n *NoteFact) { n.WrittenAt = began.Add(-time.Second) }), false},
+		"a turn that can't be ruled": {own(func(n *NoteFact) { n.TurnUnknown = true }), false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			h, _ := newMarkHarness(t, delivered)
+			h.noted(c.facts)
+			h.seed(t, UnstickState{Class: ClassPermissionPrompt, InFlight: began})
 			h.stop()
-			h.add(t, c.lines...)
-			st := c.state
-			lines := h.w.recoverLostAct(testMarker(sessA), ClassFinished, &st, armAt)
-			if p := st.PendingWake; p == nil || p.TurnID != c.turn || !p.StoppedAt.Equal(c.at) || len(lines) != 0 {
-				t.Fatalf("owed %+v, lines %v; want turn %s stopped at %v", p, lines, c.turn, c.at)
+			pass(t, h.w)
+			if c.wake {
+				h.waitAct(t)
+				if reqs := h.f.requests(); len(reqs) != 1 || !reqs[0].Finish || reqs[0].TurnID != "turn-1" || !reqs[0].StoppedAt.Equal(began) {
+					t.Fatalf("requests = %+v, want the owed wake", reqs)
+				}
+				return
+			}
+			h.wantMark(t, DropTurnUnproven, began, "turn-1", false)
+			pass(t, h.w)
+			h.wantMark(t, DropTurnUnproven, began, "turn-1", false)
+			if n := len(h.f.requests()); n != 0 {
+				t.Fatalf("%d acts, want none", n)
+			}
+		})
+	}
+	t.Run("nothing reads the note", func(t *testing.T) {
+		h, _ := newMarkHarness(t, delivered)
+		h.w.cfg.StopFacts = nil
+		h.seed(t, UnstickState{InFlight: began})
+		h.stop()
+		pass(t, h.w)
+		h.wantMark(t, DropTurnUnproven, began, "turn-1", false)
+	})
+	// The stop an owed wake is about was recorded, so it needs no note.
+	t.Run("a wake owed before", func(t *testing.T) {
+		h, _ := newMarkHarness(t, delivered)
+		h.noted(StopFacts{})
+		h.seed(t, UnstickState{InFlight: began, PendingWake: owed()})
+		h.stop()
+		pass(t, h.w)
+		h.waitAct(t)
+		if reqs := h.f.requests(); len(reqs) != 1 || !reqs[0].Finish || reqs[0].TurnID != "turn-1" || !reqs[0].StoppedAt.Equal(owed().StoppedAt) {
+			t.Fatalf("requests = %+v, want the wake that was owed", reqs)
+		}
+	})
+}
+
+// A turn cut off, a prompt nobody answered and a keep-alive's turn after them:
+// the dates don't settle it, and the turn an owed wake's id shows isn't the one
+// the transcript ends on. Nothing says the session went on by itself.
+func TestACleanEndDoesntSettleATurnOnlyTheIdShows(t *testing.T) {
+	began := armAt.Add(-time.Minute)
+	lines := cutLines(cutHuman, []string{cutPrompt(-42*time.Second, "u-3", "human")}, cleanByTime)
+	for row, set := range map[string]func(*actHarness){"stopped": (*actHarness).stop, "gone": (*actHarness).goAway} {
+		t.Run(row, func(t *testing.T) {
+			h, _ := newMarkHarness(t, delivered)
+			h.seed(t, UnstickState{InFlight: began, PendingWake: owed()})
+			set(h)
+			h.add(t, lines...)
+			for range 2 {
+				pass(t, h.w)
+				h.wantMark(t, DropTurnUnproven, began, "turn-4", false)
+			}
+		})
+	}
+}
+
+// A command Claude Code handles itself gets no answer, so one typed after a turn
+// that ended by itself leaves nothing cut off, whatever the stop note says.
+func TestACommandAfterACleanTurnIsOwedNothing(t *testing.T) {
+	began := armAt.Add(-time.Minute)
+	lines := []string{
+		cutPrompt(-50*time.Second, "u-2", "human"), cutAnswer(-45*time.Second, "turn-2", "end_turn"),
+		cutLine(-40*time.Second, "user", "u-3", `"message":{"role":"user","content":"<command-name>/model</command-name>"}`),
+	}
+	for note, facts := range map[string]StopFacts{"its note": ownNote(began), "no note": {StopNote: NoteFact{Kind: NoteNone}}} {
+		t.Run(note, func(t *testing.T) {
+			h, _ := newMarkHarness(t, delivered)
+			h.noted(facts)
+			h.seed(t, UnstickState{InFlight: began})
+			h.stop()
+			h.add(t, lines...)
+			for range 2 {
+				pass(t, h.w)
+				h.wantNoMark(t)
+				if st, n := h.state(t), len(h.f.requests()); st.PendingWake != nil || n != 0 {
+					t.Fatalf("owed %+v, %d acts; want neither", st.PendingWake, n)
+				}
 			}
 		})
 	}

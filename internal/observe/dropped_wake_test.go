@@ -351,6 +351,7 @@ func TestAStopWithNoTurnIsDatedAtItsEnd(t *testing.T) {
 	})
 	t.Run("an act a restart lost", func(t *testing.T) {
 		h, _ := newMarkHarness(t, delivered)
+		h.noted(ownNote(armAt.Add(-time.Hour)))
 		h.seed(t, UnstickState{InFlight: armAt.Add(-time.Hour)})
 		noTurn(h)
 		h.stop()
@@ -427,6 +428,7 @@ func TestANewOwedWakeReplacesTheMark(t *testing.T) {
 	})
 	t.Run("a lost act's", func(t *testing.T) {
 		h, _ := newMarkHarness(t, func(UnstickRequest) UnstickResult { return UnstickResult{State: "open-elsewhere"} })
+		h.noted(ownNote(armAt))
 		h.seed(t, UnstickState{DroppedWake: mark(), InFlight: armAt})
 		h.stop()
 		pass(t, h.w)
@@ -625,6 +627,7 @@ func TestALostActOwesNothingAfterATurnEnded(t *testing.T) {
 	turn := []string{laterTurn[0], strings.Replace(laterTurn[1], `"content"`, `"stop_reason":"end_turn","content"`, 1)}
 	seeded := func(t *testing.T) *actHarness {
 		h, _ := newMarkHarness(t, delivered)
+		h.noted(ownNote(armAt.Add(-time.Hour)))
 		h.seed(t, UnstickState{Class: ClassPermissionPrompt, InFlight: armAt.Add(-time.Hour)})
 		h.finish()
 		return h
@@ -694,6 +697,7 @@ func TestALostFinishingActOwesTheTurnItCut(t *testing.T) {
 			pw := owed()
 			pw.RefusedAt, pw.Class = armAt, ClassQuestionDialog
 			st := UnstickState{InFlight: armAt.Add(-time.Minute), PendingWake: pw}
+			h.noted(ownNote(st.InFlight))
 			lines := h.w.recoverLostAct(testMarker(sessA), ClassFinished, &st, armAt)
 			got := st.PendingWake
 			if got == nil || got.TurnID != c.turn || !got.StoppedAt.Equal(c.at) || got.Class != pw.Class || len(lines) != 0 {
@@ -710,7 +714,9 @@ func TestALostFinishingActOwesTheTurnItCut(t *testing.T) {
 // through whole passes on a host that doesn't act. Unless the session is running,
 // no turn a lost act may have cut off goes without an owed wake, a mark or its
 // in_flight. The turn cut off in the rows with no in_flight wasn't cut by an
-// act, and it ends the older stop's mark.
+// act, and it ends the older stop's mark. The rows are for a session whose stop
+// note is the lost act's own. With no note, a mark that says turn-unproven takes
+// the place of every new wake and every other new mark.
 func TestWhatIsKeptOfACutSession(t *testing.T) {
 	ended := strings.Replace(laterTurn[1], `"content"`, `"stop_reason":"end_turn","content"`, 1)
 	began := armAt.Add(-time.Minute)
@@ -823,7 +829,7 @@ func TestWhatIsKeptOfACutSession(t *testing.T) {
 				{"stopped", (*actHarness).stop}, {"stopped, days later", (*actHarness).stop},
 				{"finished", (*actHarness).finish}, {"gone", (*actHarness).goAway}, {"running", (*actHarness).run},
 			} {
-				t.Run(c.name+"/"+s.name+"/"+end.name, func(t *testing.T) {
+				row := func(t *testing.T, note StopFacts, want string) {
 					h, _ := newMarkHarness(t, delivered)
 					if err := Disarm(h.home); err != nil {
 						t.Fatal(err)
@@ -836,12 +842,22 @@ func TestWhatIsKeptOfACutSession(t *testing.T) {
 					if j == 1 {
 						h.restart(delivered, armAt.Add(72*time.Hour))
 					}
+					h.noted(note)
 					for n := range 2 {
 						pass(t, h.w)
-						if got := say(t, h); got != c.want[i][j] {
-							t.Fatalf("after pass %d: %s; want %s", n+1, got, c.want[i][j])
+						if got := say(t, h); got != want {
+							t.Fatalf("after pass %d: %s; want %s", n+1, got, want)
 						}
 					}
+				}
+				want := c.want[i][j]
+				t.Run(c.name+"/"+s.name+"/"+end.name, func(t *testing.T) { row(t, ownNote(began), want) })
+				unproven := want
+				if f := strings.Fields(want); len(f) > 2 && f[2] == "new" {
+					unproven = "mark " + f[1] + " new " + DropTurnUnproven
+				}
+				t.Run(c.name+"/"+s.name+"/"+end.name+", no note", func(t *testing.T) {
+					row(t, StopFacts{StopNote: NoteFact{Kind: NoteNone}}, unproven)
 				})
 			}
 		}
@@ -905,7 +921,7 @@ func TestALostActWithNoTranscriptToRead(t *testing.T) {
 		if err := os.Chmod(path, 0o600); err != nil {
 			t.Fatal(err)
 		}
-		stays(t, h, "", DropTurnUnknown)
+		stays(t, h, "", DropTurnUnproven)
 	}
 	for name, st := range map[string]UnstickState{
 		"a wake owed":  finishing,
@@ -940,7 +956,7 @@ func TestALostActWithNoTranscriptToRead(t *testing.T) {
 		t.Cleanup(func() { readTurnAfter = keep })
 		pass(t, h.w)
 		readTurnAfter = keep
-		stays(t, h, "turn-2", DropEntryGone)
+		stays(t, h, "turn-2", DropTurnUnproven)
 		if ids := watchedIDs(t, h.home); len(ids) != 0 {
 			t.Fatalf("still watching %v after a turn ran", ids)
 		}
@@ -950,7 +966,9 @@ func TestALostActWithNoTranscriptToRead(t *testing.T) {
 // A lost act that was finishing an owed wake cut the turn that wake started, and
 // the transcript's dates don't show the turn: its prompt has none, or the clock
 // was set back during the act. The turn id the owed wake holds shows it, and
-// would end that wake later, so a new one is owed for the turn cut off.
+// would end that wake later. What cut the turn isn't known then, so a mark on it
+// takes the wake's place. Only a transcript that ends well, with no line after
+// the act began, leaves nothing.
 func TestALostFinishingActWithDatesThatMislead(t *testing.T) {
 	began := armAt.Add(-time.Minute)
 	stamp := func(d time.Duration) string {
@@ -966,6 +984,7 @@ func TestALostFinishingActWithDatesThatMislead(t *testing.T) {
 		if err := Disarm(h.home); err != nil {
 			t.Fatal(err)
 		}
+		h.noted(ownNote(began))
 		h.seed(t, UnstickState{InFlight: began, PendingWake: owed()})
 		h.add(t, lines...)
 		return h
@@ -979,9 +998,7 @@ func TestALostFinishingActWithDatesThatMislead(t *testing.T) {
 			h.stop()
 			for range 2 {
 				pass(t, h.w)
-				if p := h.state(t).PendingWake; p == nil || p.TurnID != "turn-2" || !p.StoppedAt.Equal(began) {
-					t.Fatalf("owed = %+v, want one on turn-2", p)
-				}
+				h.wantMark(t, DropTurnUnproven, began, "turn-2", false)
 			}
 		})
 		t.Run(name+", gone", func(t *testing.T) {
@@ -989,13 +1006,17 @@ func TestALostFinishingActWithDatesThatMislead(t *testing.T) {
 			h.goAway()
 			for range 2 {
 				pass(t, h.w)
-				h.wantMark(t, DropEntryGone, began, "turn-2", false)
+				h.wantMark(t, DropTurnUnproven, began, "turn-2", false)
 			}
 		})
 		t.Run(name+", ended by itself", func(t *testing.T) {
 			h := seeded(t, ended(lines))
 			h.goAway()
 			pass(t, h.w)
+			if name == "no date" {
+				h.wantMark(t, DropTurnUnproven, began, "turn-2", false)
+				return
+			}
 			if ids := watchedIDs(t, h.home); len(ids) != 0 {
 				t.Fatalf("still watching %v after a turn ended by itself", ids)
 			}
