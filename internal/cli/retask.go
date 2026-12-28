@@ -169,6 +169,11 @@ Claude Code would answer the wake by starting a copy beside it. Close the
 session in that program, then retask again. When retask had already stopped
 the worker's job before it saw this, the refusal says so.
 
+A worker is refused as held-by-program, before anything is stopped, while a
+program that hosts Claude Code holds its session or its instance. The program
+ends its hold, or a person does with niwa hold end. No flag waives it,
+--interrupt included.
+
 --interrupt is for a worker whose turn is stuck, a tool call that never
 returns for example: retask stops the turn instead of refusing the worker as
 busy, then settles, wakes and checks it exactly as it does an idle worker.
@@ -294,11 +299,13 @@ func retaskSessionIdentity(v workerView) clidoc.Session {
 // words are a stable contract: scripts and the guide read them, so one is
 // never renamed or dropped, and retaskStateWords lists exactly these.
 //
-// One refusal carries a word from outside this list: a recorded launch
-// environment whose directories no longer pass dispatch's checks gives
-// dispatch's own environment-unusable (clidoc.ReasonEnvironmentUnusable), in
-// retask's text and resume's alike (checkRecordedEnvironmentDirs). It isn't
-// a retask word, so it isn't listed here.
+// Two refusals carry a word from outside this list, in retask's text and
+// resume's alike. A recorded launch environment whose directories no longer
+// pass dispatch's checks gives dispatch's own environment-unusable
+// (clidoc.ReasonEnvironmentUnusable, checkRecordedEnvironmentDirs), and a
+// session a program holds gives the held-by-program every command refuses a
+// hold with (clidoc.ReasonHeldByProgram, refuseHeldStart). Neither is a retask
+// word, so neither is listed here.
 const (
 	retaskUnknownTarget    = "unknown-target"
 	retaskAmbiguousTarget  = "ambiguous-target"
@@ -1063,7 +1070,8 @@ type retaskRun struct {
 // lock, then these steps in order, all under the instance's lock:
 //
 //  1. take the lock, re-read the launch record and mapping, check the
-//     instance and the transcript;
+//     instance and the transcript, and refuse a session or an instance a
+//     program that hosts Claude Code holds;
 //  2. check the Claude Code build (`claude --version`) before any stop;
 //  3. list once, read the job state and the transcript and classify the
 //     worker as live idle, live waiting on a person, live busy (under
@@ -1146,6 +1154,11 @@ func retaskCore(ctx context.Context, v workerView, c retaskCaller) (res retaskRe
 	// here for the command goes there too.
 	if res, err := r.rereadUnderLock(); err != nil {
 		return res, err
+	}
+	// The hold is asked for every caller, before the checks that depend on who
+	// calls: a session a program holds is neither stopped nor started.
+	if err := refuseHeldStart(verbRetask, r.target, v.Root, v.InstancePath, v.SessionID, v.running()); err != nil {
+		return r.fail(err)
 	}
 	// (1a) niwa authority change wakes a session only to tell it of a
 	// change. When another wake has told it already, nothing is stopped.

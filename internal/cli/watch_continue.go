@@ -17,6 +17,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/github"
 	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/removalpass"
@@ -82,9 +83,9 @@ var watchHaltStates = map[string]bool{
 // watchCoreDeferReasons is watch's own text for each core refusal it defers
 // on, so a watch user never reads a retask message. Every core state word but
 // the halt words has an entry (TestWatchDeferReasonsCoverCoreStates), and so
-// has each word of a standing niwa stop (stop_standing.go). The
-// concurrency entry is replaced by the lock's own reason, which names the
-// holder.
+// has each word of a standing niwa stop (stop_standing.go) and the word of a
+// program's hold. The concurrency entry is replaced by the lock's own reason,
+// which names the holder.
 var watchCoreDeferReasons = map[string]string{
 	retaskUnknownTarget:     "the review session couldn't be found",
 	retaskAmbiguousTarget:   "the review session matched more than one session",
@@ -114,6 +115,8 @@ var watchCoreDeferReasons = map[string]string{
 	retaskStoppedOnPurpose:   "somebody stopped the review session with niwa stop, and nobody has taken it up again since",
 	retaskReleaseUnknown:     "somebody stopped the review session with niwa stop, and niwa can't tell whether anybody has taken it up again since",
 	retaskStopNoteUnreadable: "the review session's stop note can't be read, so niwa can't tell whether somebody stopped it",
+	// A program's hold, whose word isn't retask's either.
+	clidoc.ReasonHeldByProgram: "a program that hosts Claude Code holds the review session or its instance, or niwa can't tell whether one does",
 }
 
 // watchContinuation is one continuation of a staged review: what continueReview

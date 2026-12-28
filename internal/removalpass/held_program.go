@@ -25,7 +25,8 @@ import (
 // first, under the instance's lock, which registering a session takes too.
 // JudgeByRule asks as well, but not of an instance its caller just made, and
 // takes no lock itself. ProgramHold is asked by the commands a person or an
-// agent gives for one instance (destroy, reset, stop, retire, cleanup), by niwa
+// agent gives for one instance (destroy, reset, stop, retire, cleanup), before a
+// session is started again (resume and retask's core, for each caller), by niwa
 // watch, by the sweep of worktrees whose session ended, and by
 // SettleStoredMapping before a session's record goes. A removal of the whole
 // workspace asks AnyProgramHold. Removing a named worktree asks nothing.

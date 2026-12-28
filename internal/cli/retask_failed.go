@@ -112,9 +112,10 @@ func sessionRecordedProcess(sessionsDir, shortID string, sessionIDs ...string) (
 // only reads. A worker in the middle of a turn counts as one retask takes,
 // since it does once the turn ends. The caller holds the instance's lock.
 //
-// It leaves out two checks: the delivery's Accepts, which takes the command in
-// every state classify returns, and the one of the launch's recorded
-// directories, which resolving t already made.
+// It leaves out three checks: the delivery's Accepts, which takes the command in
+// every state classify returns, the one of the launch's recorded directories,
+// which resolving t already made, and the one for a program's hold, which resume
+// made under this same lock.
 func retaskWouldTake(ctx context.Context, t workerTarget, arg string, rows []removalpass.ClaudeSessionRow) error {
 	v, err := retaskViewFor(t, arg)
 	if err != nil {
