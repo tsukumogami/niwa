@@ -537,8 +537,10 @@ func TestOwedWakes_InTwoInstancesCutTurnDatedLater(t *testing.T) {
 			c.answer(t, "answer-3", at.Add(time.Minute), map[string]any{"type": "text", "text": "done"})
 	}
 	unanswered := func(t *testing.T, c *cut) string { return c.prompt(t, "prompt-3", c.stopped.Add(11*time.Hour)) }
-	for name, k := range map[string]struct{ after, there func(t *testing.T, c *cut) string }{
-		"nothing after it":                {func(*testing.T, *cut) string { return "" }, unanswered},
+	for name, k := range map[string]struct {
+		after, there func(t *testing.T, c *cut) string
+	}{
+		"nothing after it":                 {func(*testing.T, *cut) string { return "" }, unanswered},
 		"a prompt with no answer after it": {unanswered, unanswered},
 		"a keep-alive's turn after it":     {keepAlive, keepAlive},
 	} {

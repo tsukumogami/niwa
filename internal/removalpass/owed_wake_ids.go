@@ -92,16 +92,6 @@ func (r wakeReading) place(id string, elsewhere bool) (here bool, why string) {
 	return false, r.claude.stillThere(id)
 }
 
-// ranElsewhere reports whether a launch record of one of ids has the session keep
-// its records under another folder than the one read here, so that finding none
-// here doesn't show it is gone.
-func (r wakeReading) ranElsewhere(ids ...string) bool {
-	return slices.ContainsFunc(sessionlist.CheckedLaunchRecords(r.root), func(rec workspace.LaunchRecord) bool {
-		dir := rec.Env[claudeconfig.EnvVar]
-		return dir != "" && filepath.Clean(dir) != r.claude.dir && slices.Contains(ids, rec.SessionID)
-	})
-}
-
 func (r wakeReading) inside(dir string) bool {
 	return filepath.IsAbs(dir) && removal.PathWithin(removal.NormalizePath(dir), r.want)
 }
@@ -139,33 +129,58 @@ func (r wakeReading) holds(path string) (in bool, doubt string) {
 }
 
 // transcriptDirs is the distinct working directories the lines of the transcript
-// at path name. It reads the whole file: a session can move between instances
-// anywhere in it.
+// at path name.
 func transcriptDirs(path string) ([]string, error) {
-	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK|syscall.O_CLOEXEC, 0)
-	if err != nil {
-		return nil, err
-	}
-	defer f.Close()
-	if info, err := f.Stat(); err != nil {
-		return nil, err
-	} else if !info.Mode().IsRegular() {
-		return nil, errors.New("it is not a regular file")
-	}
 	var dirs []string
-	for br := bufio.NewReader(f); ; {
-		raw, err := br.ReadBytes('\n')
-		if err != nil && err != io.EOF {
-			return nil, err
-		}
+	err := eachLine(path, func(raw []byte) {
 		var line struct {
 			Cwd string `json:"cwd"`
 		}
 		if bytes.Contains(raw, []byte(`"cwd"`)) && json.Unmarshal(raw, &line) == nil && line.Cwd != "" && !slices.Contains(dirs, line.Cwd) {
 			dirs = append(dirs, line.Cwd)
 		}
+	})
+	return dirs, err
+}
+
+// holdsStop reports whether the transcript at path names a turn st says was
+// stopped, or can't be read.
+func holdsStop(path string, st observe.UnstickState) bool {
+	var turns [][]byte
+	if p := st.PendingWake; p != nil && p.TurnID != "" {
+		turns = append(turns, []byte(p.TurnID))
+	}
+	if d := st.DroppedWake; d != nil && d.TurnID != "" {
+		turns = append(turns, []byte(d.TurnID))
+	}
+	found := false
+	err := eachLine(path, func(raw []byte) {
+		found = found || slices.ContainsFunc(turns, func(id []byte) bool { return bytes.Contains(raw, id) })
+	})
+	return found || err != nil
+}
+
+// eachLine hands line every line of the transcript at path. It reads the whole
+// file: a session can move between instances anywhere in it.
+func eachLine(path string, line func(raw []byte)) error {
+	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK|syscall.O_CLOEXEC, 0)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	if info, err := f.Stat(); err != nil {
+		return err
+	} else if !info.Mode().IsRegular() {
+		return errors.New("it is not a regular file")
+	}
+	for br := bufio.NewReader(f); ; {
+		raw, err := br.ReadBytes('\n')
+		if err != nil && err != io.EOF {
+			return err
+		}
+		line(raw)
 		if err == io.EOF {
-			return dirs, nil
+			return nil
 		}
 	}
 }

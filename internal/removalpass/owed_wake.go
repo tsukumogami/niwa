@@ -182,7 +182,7 @@ func (r wakeReading) session(m observe.Marker) (wake removal.OwedWake, gone bool
 	} else {
 		wake = r.standing(st, m)
 	}
-	if wake.State != removal.OwedWakeNone && !r.ranElsewhere(m.SessionID, m.Recorded()) && r.claude.stillThere(m.SessionID, m.Recorded()) == "" {
+	if wake.State != removal.OwedWakeNone && r.claude.stillThere(m.SessionID, m.Recorded()) == "" {
 		return removal.OwedWake{}, false
 	}
 	return wake, false
@@ -199,12 +199,11 @@ func (r wakeReading) standing(st observe.UnstickState, m observe.Marker) removal
 		if wake.State == removal.OwedWakeNone {
 			return wake
 		}
-		if path == first {
-			continue
-		}
 		w := standingBy(st, path, m.Instance)
-		if w.State != removal.OwedWakeNone && standingBy(byTime(st), path, m.Instance).State == removal.OwedWakeNone {
-			w = removal.OwedWake{}
+		if len(same) > 1 && w.State == removal.OwedWakeCantTell && !holdsStop(path, st) {
+			if standingBy(byTime(st), path, m.Instance).State == removal.OwedWakeNone {
+				w = removal.OwedWake{}
+			}
 		}
 		if w.State == removal.OwedWakeNone || wake.State == removal.OwedWakeCantTell {
 			wake = w
@@ -229,9 +228,10 @@ func (r wakeReading) standing(st observe.UnstickState, m observe.Marker) removal
 
 // byTime is st judged by the time of its stops alone. A session that went on in
 // another folder may have a transcript there that begins after the stop, without
-// the stopped turn's line. The recorded time can lie before the turn that was
-// stopped, so this asks what an act with no outcome asks: a turn after that time
-// that ended by itself.
+// the stopped turn's line. So this asks what an act with no outcome asks: a turn
+// after that time that ended by itself. It isn't for a transcript that holds the
+// line (holdsStop): the recorded time can lie before the turn that was stopped,
+// which would then count as a turn since.
 func byTime(st observe.UnstickState) observe.UnstickState {
 	at := st.InFlight
 	if p := st.PendingWake; p != nil {
