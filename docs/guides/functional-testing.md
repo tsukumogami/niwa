@@ -44,6 +44,11 @@ without the race detector that CI's unit tests run under. The suite runs
 whether or not these two pass, and the target then fails if any of the three
 did, naming which.
 
+On a pull request the Linux run is the job `Test (Linux functional)`. The check
+`Test (ubuntu-latest)` runs nothing itself: it passes when every job named
+`Test (Linux ...)` passed. When it shows as skipped, one of those jobs didn't
+pass, so look at them.
+
 Two tests run the niwa binary: `TestFeatures` and
 `TestDispatchAuthorityRefusalExitsNonZeroDirect`. With `NIWA_TEST_BINARY`
 unset they can't run a scenario, and what they do depends on where they run.
