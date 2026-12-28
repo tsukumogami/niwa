@@ -1,0 +1,30 @@
+# Packages the macOS unit jobs run beside a part of internal/cli.
+#
+# scripts/ci/macos-packages.sh reads this file. Each line is
+# "<index> <import path>": index 0 is the job "internal/cli 1 of 4", and so on,
+# the same index scripts/ci/cli-shard.sh takes. A package that isn't here runs
+# in the job "other packages", so one added later needs no line. The list can't
+# be empty: macos-packages.sh fails when it names no package.
+#
+# A part's tests run one after another and leave most of that job's processors
+# idle, so a long package fits beside it, though the two slow each other down.
+# Keep a package away from the part expected to be slowest. go test should take
+# less than 1500 seconds for a part, whose limit is 30 minutes. When parts take
+# longer, or a package gets near its own limit of 20 minutes, place the pinned
+# tests again as scripts/ci/cli-pinned-tests.txt says, or move a package.
+#
+# go test's seconds in three runs of main in December 2026, 52188094386,
+# 52189007377 and 52189809937. internal/cli ran in three parts then, and these
+# packages ran in the job "other packages":
+#
+#   internal/cli 1 of 3    1363   1104   1070
+#   internal/cli 2 of 3     945   1391   1340
+#   internal/cli 3 of 3    1315   1275   1103
+#   internal/gate           716    771    810
+#   internal/removal        576    702    713
+#
+# On Linux scripts/ci/unit-suite.sh fails before any test unless each package is
+# in exactly one macOS job. A package that is renamed or removed has to be
+# changed here too.
+0 github.com/tsukumogami/niwa/internal/gate
+2 github.com/tsukumogami/niwa/internal/removal
