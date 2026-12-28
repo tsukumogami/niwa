@@ -28,20 +28,24 @@
 # parts' slowest-25 reports: 52188094386 (3cc277dd7), 52189007377 (d5cfa8ada)
 # and 52189809937 (161467015).
 #
-# They were placed largest first, each into the part with the least time so far.
-# What a part's time counts:
+# They were placed largest first, each into the part that would then have the
+# least time. What a part's time counts:
 #   - Its pinned tests, and its share of the others. 85 tests were in a report
-#     and count by their slowest time. The other 5268 have no time of their own
+#     and count by their slowest time. The other 5259 have no time of their own
 #     and count as equal, 0.45 s each.
 #   - The package beside it (scripts/ci/macos-beside-packages.txt): 1.07 times
-#     as long beside internal/gate, 1.24 times beside internal/removal, the most
-#     seen in the runs that tried it.
+#     as long beside internal/gate (run 51979612150), 1.24 times beside
+#     internal/removal (run 51991116385), the most seen in three runs.
+#   - For placing only, 3% more for a part with a package beside it. Without it
+#     internal/removal would land beside the slowest part.
 # That gives 1103, 1126, 1097 and 1130 s of go test time. It's an estimate: on
-# main one part took from 945 to 1391 s in those three runs.
+# main one part took from 945 to 1391 s in those three runs, so a run can put
+# the parts in another order.
 #
-# To change the list, read the reports of the last few complete runs and place
-# every pin again the same way, keeping the unit whole. Don't move single tests
-# after one run: the runner's speed changes a part's time more than they do.
+# When parts take 1500 s or more, read the reports of the last few complete runs
+# and place every pin again the same way, keeping the unit whole. If that isn't
+# enough, move a package or split again. Don't move single tests after one run:
+# the runner's speed changes a part's time more than they do.
 
 0 TestPipelineWalkProbes                                             # unit; 35.4 s
 0 TestApplyPipelineReachersAreAnnotated                              # unit; 32.7 s

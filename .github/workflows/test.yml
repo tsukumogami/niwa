@@ -424,7 +424,8 @@ jobs:
   # release requires these jobs by name: rename or add one in
   # prepare-release.yml too. The number of parts is in this matrix, in the call
   # of cli-shard.sh below and in unit-suite.sh, and internal/verificationmap
-  # fails when they differ.
+  # fails when they differ. A fifth part also needs cli-shard.sh and
+  # macos-packages.sh changed: they refuse an index above 3.
   #
   # In a shard with two go test runs, both finish and print whatever the other
   # did, one line for each says how it ended, and either one fails the step.
@@ -534,9 +535,8 @@ jobs:
               # 30m, not the 20m every other package gets, is headroom: the
               # time varies a lot between runs. In three runs of main in a row,
               # when these tests ran in three parts, one part took 945, 1391 and
-              # 1340 s. A part should take less than 1500 s. When one takes longer,
-              # place the pinned tests again, move the package beside it or
-              # split again.
+              # 1340 s. A part should take less than 1500 s;
+              # scripts/ci/cli-pinned-tests.txt says what to do when it doesn't.
               status=0
               go test -race -timeout 30m -json -run "^($(paste -s -d '|' "$RUNNER_TEMP/cli-mine.txt"))\$" ./internal/cli > "$RUNNER_TEMP/cli-test.json" || status=$?
               report=0
