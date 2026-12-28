@@ -1667,12 +1667,21 @@ wake built from `in_flight` and its transcript's last turn; when that turn
 can't be read, the wake carries the time of this pass instead. A `pending_wake`
 it holds already stays, unless a turn since `in_flight`, or one after that wake's
 `turn_id`, didn't end by itself: the lost act most likely delivered that wake, and
-a new one is owed for the turn cut off. A new one is owed too when the transcript can't be read, since such a turn
-may be in it. If its last turn can't be read either, that wake isn't sent: the
-same pass drops it, with a `turn-unknown` mark. When the session is running, or
-it holds no `pending_wake` yet and its transcript shows a turn since `in_flight`
-and ends on one the model ended itself, nothing is owed: the line is `cant-tell`
-with `outcome-lost`, and no attempt is counted.
+a new one is owed for the turn cut off. A keep-alive's turn that ended well
+after such a turn doesn't change that. A new one is owed too when the
+transcript can't be read, since such a turn may be in it. If its last turn can't
+be read either, that wake isn't sent: the same pass drops it, with a
+`turn-unknown` mark. When the session is running, or it holds no `pending_wake`
+yet and its transcript shows a turn since `in_flight` and ends on one the model
+ended itself, nothing is owed: the line is `cant-tell` with `outcome-lost`, and no
+attempt is counted.
+
+A turn since `in_flight` that a person interrupted, followed only by turns such
+as a keep-alive's that ended well, is owed no wake either: the session went on,
+and a wake would disturb the person. The line is the same. But the act's stop
+may have left the transcript looking like that, so the state keeps a mark, as
+the next section says, with `turn-unproven` and the time the act began. It
+replaces a `pending_wake` or a mark from before.
 
 The unstick state lives in `~/.niwa/observer/unstick/<session id>.json` and
 the host's act history in `host.json` beside it, both 0600 in a 0700
@@ -1700,7 +1709,7 @@ A `pending_wake` can carry `unconfirmed_stop` too. The words for `why`:
 | `too-old` | it was 24 hours old |
 | `turn-unknown` | the transcript's last turn at the stop couldn't be read |
 | `transcript-unreadable` | the transcript couldn't be read right before the wake |
-| `turn-unproven` | the transcript no longer ended on the turn the stop recorded, which alone doesn't show that a turn ran |
+| `turn-unproven` | the transcript no longer ended on the turn the stop recorded, which alone doesn't show that a turn ran; or, after an act a restart lost, a person interrupted a turn and the session went on, and no wake is sent |
 | `not-stopped` | the session was running again |
 | `finished` | the session read finished |
 | `entry-gone` | the session has no job entry left to wake |
@@ -1715,13 +1724,17 @@ it, and writes no line about it.
 
 **What ends a mark.** A turn that ran after the stop: a prompt labelled as
 typed by a person or sent by a program (`human` or `sdk`), and the model's
-answer to it, with no other prompt between the two. Each pass looks, and reads
-the transcript again only when it has changed. Another last line isn't enough,
-and neither is a session that is running. An owed wake of a later act replaces
-the mark. There is one exception. A mark with `unconfirmed_stop` goes when a
-pass sees the session running, since the stop then most likely never took
-effect. A pass that sees the session stopped removes `unconfirmed_stop`, and
-the mark stays like any other.
+answer to it, with no other prompt between the two. When the mark has no
+`turn_id`, only the time tells what came after the stop, and more is asked: the
+model has to have ended that turn itself (`stop_reason` `end_turn` on its last
+answer), and no turn after it may have been cut off.
+
+Each pass looks, and reads the transcript again only when it has changed.
+Another last line isn't enough, and neither is a session that is running. An owed
+wake of a later act replaces the mark. There is one exception. A mark with
+`unconfirmed_stop` goes when a pass sees the session running, since the stop
+then most likely never took effect. A pass that sees the session stopped removes
+`unconfirmed_stop`, and the mark stays like any other.
 
 **A marked session that finished.** Its marker and state file stay while its
 instance's folder is there, or while niwa can't look at that folder, so the
@@ -1747,6 +1760,17 @@ stay whatever became of the instance.
   counts as cut off, though it may not have been. If it is gone it gets a mark
   that stays, and if it is stopped it is owed a wake. The same goes for a session
   whose transcript can't be read in the pass that finds the lost act.
+- An interruption with nothing after it is owed a wake after an act a restart
+  lost, though a person may have made it: what a stop leaves in the transcript
+  and what a person's interruption leaves haven't been compared. The same goes
+  for a turn that was already running when the act began and was interrupted
+  after that. The wake still waits until a person's last activity is 30 minutes
+  old.
+- When only the time tells what came after a stop, a turn that Claude Code began
+  with a note of its own, with no label, counts as part of the turn before it. If
+  that one was cut off and the later one ended well, the cut doesn't show. And
+  where a build writes no `stop_reason`, every turn counts as cut off, so the
+  session keeps its mark or is owed a wake.
 - When the clock is set back after a restart lost an act, and the pass that finds
   the act can't read the transcript's last turn, the turn cut off can end the mark.
 - When that pass reads a transcript that is missing its last lines, as one still

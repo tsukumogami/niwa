@@ -368,21 +368,27 @@ func (w *Watcher) startAct(m Marker, req UnstickRequest, st *UnstickState, host 
 // act began didn't end by itself: the act most likely delivered it, and it is
 // the new turn that was cut off. A transcript that can't be read doesn't rule
 // that out, and the old wake's mark would go on that very turn, so a new one is
-// owed then too. A session whose turn since the act began has ended by itself
-// wasn't left cut off, and one that is running went on without a wake. Nothing
-// is owed then, and the act's outcome is lost: a cant-tell line, outcome-lost,
-// and no attempt counted.
+// owed then too. A turn a person interrupted, with a later one that ended well,
+// is owed no wake: the session went on, and a wake would disturb the person. As
+// a stop may look the same, a mark dated when the act began keeps the session,
+// in place of a wake owed before. A session whose turn since the act began has
+// ended by itself wasn't left cut off, and one that is running went on without a
+// wake. No wake is owed in these three cases, and the act's outcome is lost: a
+// cant-tell line, outcome-lost, and no attempt counted.
 func (w *Watcher) recoverLostAct(m Marker, class Class, st *UnstickState, now time.Time) []DecisionLine {
 	started := st.InFlight
 	st.InFlight = time.Time{}
 	if class.State() == StateStopped {
-		ran, ended, err := w.turnSince(m, started, st.PendingWake)
-		if st.PendingWake != nil && err == nil && (!ran || ended) {
+		ran, ended, brokenOff, err := w.turnSince(m, started, st.PendingWake)
+		if st.PendingWake != nil && err == nil && !brokenOff && (!ran || ended) {
 			return nil
 		}
 		// A turn the lost wake started is the last one by now, and a mark
 		// naming it would never end.
-		if !ended {
+		switch {
+		case brokenOff:
+			st.dropWake(DroppedWake{StoppedAt: started, TurnID: w.lastTurnID(m)}, DropTurnUnproven, now)
+		case !ended:
 			dialog := st.Class
 			if st.PendingWake != nil {
 				dialog = st.PendingWake.Class

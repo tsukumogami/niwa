@@ -31,7 +31,8 @@ const (
 	// before the wake.
 	DropTranscriptUnreadable = "transcript-unreadable"
 	// DropTurnUnproven is a transcript that ended on another line than the
-	// stop left it on, with no turn shown to have run.
+	// stop left it on, with no turn shown to have run, or one that holds a
+	// person's interruption of a turn an act may have stopped (turnSince).
 	DropTurnUnproven = "turn-unproven"
 	// DropNotStopped is a session that was running again.
 	DropNotStopped = "not-stopped"
@@ -76,24 +77,35 @@ func (st *UnstickState) dropWake(stop DroppedWake, why string, now time.Time) {
 // a stop, the act's own or a second one after its wake. A transcript that
 // doesn't settle it shows no turn; one that can't be read is an error. When only
 // the look at its end fails, the turn counts as one that didn't end by itself.
+// So does a turn cut off since at, whatever ended well after it. brokenOff is
+// for one a person interrupted, with a later turn that ended well: the session
+// went on without a wake, but a stop may have left it that way too.
 //
 // owed is the wake m is still owed, if any. The dates may not show a turn that
 // this wake's turn id does, when a line has none or the clock was set back, and
 // the wake would later end on it. So the look that would end it is made too.
-func (w *Watcher) turnSince(m Marker, at time.Time, owed *PendingWake) (ran, ended bool, err error) {
+func (w *Watcher) turnSince(m Marker, at time.Time, owed *PendingWake) (ran, ended, brokenOff bool, err error) {
 	path, err := w.transcriptPath(m)
 	if err != nil {
-		return false, false, err
+		return false, false, false, err
 	}
 	after, err := readTurnAfter(path, "", at)
-	if err == nil && after != sources.TurnRanAfter && owed != nil {
+	if err == nil && owed != nil && (after == sources.NoLineAfter || after == sources.TurnAfterUnknown) {
 		after, err = readTurnAfter(path, owed.TurnID, owed.StoppedAt)
 	}
-	if err != nil || after != sources.TurnRanAfter {
-		return false, false, err
+	if err != nil {
+		return false, false, false, err
 	}
-	end, err := sources.ReadTurnEnd(path, m.Instance)
-	return true, err == nil && end == sources.TurnEndClean, nil
+	switch after {
+	case sources.TurnCutAfter:
+		return true, false, false, nil
+	case sources.TurnInterruptedAfter:
+		return true, false, true, nil
+	case sources.TurnRanAfter:
+		end, err := sources.ReadTurnEnd(path, m.Instance)
+		return true, err == nil && end == sources.TurnEndClean, false, nil
+	}
+	return false, false, false, nil
 }
 
 // lookAtMark clears st's mark once the transcript shows a turn after the stop

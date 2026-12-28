@@ -867,7 +867,7 @@ func TestALostActWithNoTranscriptToRead(t *testing.T) {
 		h.goAway()
 		return h
 	}
-	later := []string{laterTurn[0], strings.Replace(laterTurn[1], "turn-2", "turn-3", 1)}
+	later := []string{laterTurn[0], strings.NewReplacer("turn-2", "turn-3", `"content"`, `"stop_reason":"end_turn","content"`).Replace(laterTurn[1])}
 	// died turns sessA's row into one whose process crashed.
 	died := func(t *testing.T, h *actHarness) {
 		t.Helper()
@@ -1140,7 +1140,7 @@ func TestAMoveKeepsTheLaterStopsMark(t *testing.T) {
 // Whether a stop was confirmed is for the watcher alone: it doesn't change
 // whether the mark, or the owed wake, still counts.
 func TestStandingIgnoresAnUnconfirmedStop(t *testing.T) {
-	for _, after := range []sources.TurnAfter{sources.NoLineAfter, sources.TurnRanAfter, sources.TurnAfterUnknown} {
+	for _, after := range []sources.TurnAfter{sources.NoLineAfter, sources.TurnRanAfter, sources.TurnAfterUnknown, sources.TurnCutAfter, sources.TurnInterruptedAfter} {
 		for _, err := range []error{nil, os.ErrPermission} {
 			if got, want := (DroppedWake{UnconfirmedStop: true}).Standing(after, err), (DroppedWake{}).Standing(after, err); got != want {
 				t.Errorf("a mark on %v, %v: %v, want %v", after, err, got, want)
