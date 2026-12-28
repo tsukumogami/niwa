@@ -1051,6 +1051,10 @@ keeps the unit for any of these:
   once. When niwa won't read the directory a wait record would be in, as
   when the launch store's `held` directory is a symbolic link, the line
   names the directory and how to clear it.
+- **An owed wake.** The session watcher stopped the session in the middle of
+  its work, and the session hasn't had a turn since. See [A wake niwa still
+  owes](#a-wake-niwa-still-owes): this keep also holds for a deleted session,
+  and for the commands a person runs.
 
 Each keep prints as its own line, after whatever check kept the unit first,
 one per session in session-id order:
@@ -1159,7 +1163,8 @@ refusal that is about one repository, stops nothing else: only that
 repository's branches go unchecked. The answers last for the run only.
 `niwa destroy`, `niwa cleanup` and `niwa reset` ask GitHub again.
 
-`niwa destroy`, `niwa cleanup` and `niwa reset` ignore these keeps. Each is
+`niwa destroy`, `niwa cleanup` and `niwa reset` ignore these keeps, except
+the one for [an owed wake](#a-wake-niwa-still-owes). Each is
 a person's direct request, and removes or resets the instance whatever these
 facts say, an entry niwa can't count included; a running session still keeps
 it from an unforced destroy or reset. To let the reap take a unit kept for a wait record, clear the record
@@ -1175,6 +1180,46 @@ instance's lock, before the on-reap command runs and before the session
 records are settled. A record is never removed while the directory is still
 there, so a removal that stops part way leaves the wake in place; a failure
 to remove one is a warning and doesn't fail the removal.
+
+#### A wake niwa still owes
+
+The session watcher can stop a session that is stuck in the middle of its work
+and wake it again (see [the session watcher guide](session-watcher.md)). Between
+the two, the session looks finished: nothing runs, and its job entry may be gone.
+Its work isn't over, though, so its instance stays. Before a removal, niwa reads
+the watcher's state file of every session in the instance, by the id the session
+runs under now, and keeps the instance for any of these:
+
+- **Owed.** niwa stopped the session and still means to wake it. The reason
+  reads `held by session <id>: niwa stopped it and still owes it a wake`.
+- **Given up on.** niwa stopped the session and gave up on waking it, as it does
+  after 24 hours. The reason reads `held by session <id>: niwa stopped it in the
+  middle of its work and gave up on waking it`. Nobody will wake this session,
+  so a person decides what happens to its work.
+- **Can't tell.** The state file or one of the watcher's markers can't be read,
+  two markers name one session, or niwa can't tell whether the session has had a
+  turn since. A marker that can't be read doesn't say whose it is, so it keeps
+  every instance niwa has a session recorded for, and the reason names the file.
+
+The keep ends with the session's next turn: an answer to a prompt that a person
+typed or a program sent. A prompt from a schedule or from another session doesn't
+settle it, and the instance then stays as one niwa can't tell about. The keep
+applies to a deleted session too, and to one somebody stopped with `niwa stop`
+while a wake was owed. An instance the watcher has no record for is judged as it
+would be without this check, and nothing is printed about it.
+
+`niwa reap`, `niwa cleanup`, `niwa destroy` and `niwa reset` all keep the
+instance, and each looks once more right before its first deletion. Neither
+`--discard-unpushed` nor `--confirm` changes that, and neither does `--force` on
+`niwa reset`. The one way past it is to name the instance:
+
+```
+niwa destroy --force <name>
+```
+
+It prints the reason as a warning and removes the instance. `niwa destroy
+--workspace` deletes nothing while one of its instances is kept this way, also
+with `--force`. It names each of them, so you can destroy those one by one first.
 
 #### A turn an agent's retask sent
 
