@@ -15,8 +15,10 @@ import (
 // is the user's own private group, can't be written by any other user, so
 // install keeps it on PATH instead of dropping it.
 func TestCheckScheduleEnv_KeepsHostUserPrivateGroupDir(t *testing.T) {
-	if private, err := privategroup.Check(uint32(os.Getuid()), uint32(os.Getgid())); !private {
-		t.Skipf("the test user's primary group isn't private on this host, or can't be told to be: %v", err)
+	if private, err := privategroup.Check(uint32(os.Getuid()), uint32(os.Getgid())); err != nil {
+		t.Skipf("can't tell whether the test user's primary group is private on this host: %v", err)
+	} else if !private {
+		t.Skip("the test user's primary group isn't private on this host")
 	}
 	dir := privateDir(t)
 	if err := os.Chmod(dir, 0o775); err != nil {

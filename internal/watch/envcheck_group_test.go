@@ -208,6 +208,15 @@ func TestCheckBinary_GroupWritable(t *testing.T) {
 	if err := CheckBinary(rec, bin, uid); err == nil || !strings.Contains(err.Error(), "is group-writable") {
 		t.Errorf("a binary writable by a shared group: %v, want a group-writable refusal", err)
 	}
+	if err := os.Chmod(bin, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := CheckBinary(rec, bin, uid); err == nil || !strings.Contains(err.Error(), "claude directory "+dir+" is group-writable") {
+		t.Errorf("a binary in a directory writable by a shared group: %v, want a group-writable refusal", err)
+	}
+	if err := os.Chmod(bin, 0o775); err != nil {
+		t.Fatal(err)
+	}
 	groupUnknown(t)
 	if err := CheckBinary(rec, bin, uid); err == nil || !strings.Contains(err.Error(), "claude at "+bin+" is group-writable") || !strings.Contains(err.Error(), unknownReason+bin+"`") {
 		t.Errorf("a binary whose group can't be told: %v, want a refusal that says why", err)
