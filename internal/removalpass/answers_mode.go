@@ -162,6 +162,13 @@ func (g *AnswerGate) modeVerdict(m observe.Marker, d *observe.Dialog, now time.T
 		return observe.ModeAnswer{}, v
 	}
 	c := l.Cfg.Mode
+	if own == nil {
+		// Asked without niwa's own facts, a command's answer could override
+		// a mode a person set by hand with nothing here to notice.
+		v.Leave, v.Reason = true, observe.WhyModeUnreadable
+		v.Question, v.Command, v.Detail = observe.QuestionMode, answerCommandName(c), noOwnFacts
+		return observe.ModeAnswer{Configured: true, FinalSay: c.FinalSay, Command: v.Command, Fail: v.Reason, Detail: v.Detail}, v
+	}
 	fact, act := own()
 	callID := ""
 	if d != nil {
@@ -256,10 +263,23 @@ func handSetFact(f clidoc.ModeFact) bool {
 	return f.Attribution == nil || f.Attribution.Kind != attribution.Agent
 }
 
+// noOwnFacts is the detail of a mode question that wasn't asked for want of
+// niwa's own facts.
+const noOwnFacts = "niwa's own mode record wasn't read, so the command wasn't asked"
+
+// ownFacts reads niwa's own facts for m as of now, or is nil when the gate has
+// no reader for them; modeVerdict then runs no command and can't tell.
+func (g *AnswerGate) ownFacts(m observe.Marker, now time.Time) func() (clidoc.ModeFact, clidoc.Activity) {
+	if g.own == nil {
+		return nil
+	}
+	return func() (clidoc.ModeFact, clidoc.Activity) { return g.own(m, now) }
+}
+
 // sessionMode asks the gate's mode command about m's session standing on d,
 // with niwa's own facts read as of now.
 func (g *AnswerGate) SessionMode(m observe.Marker, d *observe.Dialog, now time.Time) observe.ModeAnswer {
-	a, _ := g.modeVerdict(m, d, now, func() (clidoc.ModeFact, clidoc.Activity) { return g.own(m, now) })
+	a, _ := g.modeVerdict(m, d, now, g.ownFacts(m, now))
 	return a
 }
 
