@@ -447,8 +447,8 @@ What was installed before the upgrade can stop working in these places:
   on cron.** It checks its recorded `PATH` at each start and drops a refused
   entry without printing it; `niwa observe at-login on` prints the entries it
   drops. While no folders are recorded for the watcher, it also checks the
-  item's own, and exits 1 when one is refused. The systemd and launchd items
-  check `PATH` only when you run that command.
+  item's own, default or not, and exits 1 when one is refused. The systemd and
+  launchd items check `PATH` only when you run that command.
 - **The session watcher's [folders](session-watcher.md#which-folders-it-works-in).**
   They're checked whenever a niwa command or the login item is about to start a
   watcher, and none starts when one is refused. A folder that is the default
