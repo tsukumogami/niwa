@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/tsukumogami/niwa/internal/config"
+	"github.com/tsukumogami/niwa/internal/testutil/brokentoml"
 )
 
 // hostEnvOverlay is the shape the host-local layer exists for: a personal
@@ -275,6 +276,42 @@ func TestApplierHostEnvRefusesInvalidLayer(t *testing.T) {
 	a.MachineConfig = &config.GlobalConfig{}
 	if layer, err := a.hostEnv(); err != nil || layer != nil {
 		t.Fatalf("hostEnv() = %v, %v; want no layer and no error", layer, err)
+	}
+}
+
+// An apply that has to load the machine config itself, and can't, says so in one
+// warning that names the file and the line, and goes on without the layer.
+func TestApplierHostEnvReportsAMachineConfigThatFailsToLoad(t *testing.T) {
+	for _, tc := range brokentoml.Cases {
+		t.Run(tc.Name, func(t *testing.T) {
+			t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+			path, err := config.GlobalConfigPath()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(path, []byte(tc.Content), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			_, loadErr := config.LoadGlobalConfig()
+			if loadErr == nil {
+				t.Fatal("the made-up machine config loads")
+			}
+
+			var out bytes.Buffer
+			a := &Applier{Reporter: NewReporter(&out)}
+			if layer, err := a.hostEnv(); err != nil || layer != nil {
+				t.Fatalf("hostEnv() = %v, %v; want no layer and no error", layer, err)
+			}
+			if want := "warning: host-local env layer not applied: " + loadErr.Error() + "\n"; out.String() != want {
+				t.Errorf("printed %q, want %q", out.String(), want)
+			}
+			if !strings.Contains(out.String(), "config.toml, line 2: ") || strings.Contains(out.String(), tc.Value) {
+				t.Errorf("printed %q, want the file and the line, without %q", out.String(), tc.Value)
+			}
+		})
 	}
 }
 
