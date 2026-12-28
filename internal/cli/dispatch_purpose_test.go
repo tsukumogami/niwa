@@ -50,8 +50,8 @@ func TestDispatchPurposeContract(t *testing.T) {
 	if err := config.ValidateSessionEnvName(config.DispatchPurposeEnv); err == nil {
 		t.Errorf("[session.dispatch_env] may declare %s", config.DispatchPurposeEnv)
 	}
-	if launchplan.AttrDispatchPurpose != "niwa.dispatch.purpose" || launchplan.AttributeNames[len(launchplan.AttributeNames)-1] != launchplan.AttrDispatchPurpose {
-		t.Errorf("purpose attribute = %q, last of %q", launchplan.AttrDispatchPurpose, launchplan.AttributeNames)
+	if launchplan.AttrDispatchPurpose != "niwa.dispatch.purpose" || !slices.Contains(launchplan.AttributeNames, launchplan.AttrDispatchPurpose) {
+		t.Errorf("purpose attribute = %q, names %q", launchplan.AttrDispatchPurpose, launchplan.AttributeNames)
 	}
 }
 

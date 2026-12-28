@@ -54,6 +54,13 @@ const (
 	// ReasonHoldUnsettled: a call failed, and niwa couldn't make sure that no
 	// hold of it is left and that an earlier one is as it was.
 	ReasonHoldUnsettled = "hold-unsettled"
+	// ReasonSessionNotRegistered: the registration isn't one RegisterSession
+	// returned in this process.
+	ReasonSessionNotRegistered = "session-not-registered"
+	// ReasonHoldEnded: the session's hold in the instance has ended.
+	ReasonHoldEnded = "hold-ended"
+	// ReasonShellMissing: the instance was prepared without the person's shell.
+	ReasonShellMissing = "shell-missing"
 )
 
 var libraryReasons = []string{
@@ -75,6 +82,9 @@ var libraryReasons = []string{
 	ReasonInstanceRemoving,
 	ReasonSessionInUse,
 	ReasonHoldUnsettled,
+	ReasonSessionNotRegistered,
+	ReasonHoldEnded,
+	ReasonShellMissing,
 }
 
 // LibraryReasons returns the words only the library gives.

@@ -40,6 +40,11 @@ type Registering struct {
 	Agent      string
 	Program    string
 	CopyID     string
+
+	// SessionName and DispatchMode go into the session's record, as a
+	// dispatch's do.
+	SessionName  string
+	DispatchMode string
 }
 
 // holderNamePattern is what each of a holder's two names may be.
@@ -319,6 +324,8 @@ func (r Registering) mapping() workspace.SessionMapping {
 		InstancePath: r.Instance,
 		Agent:        r.Agent,
 		DispatchID:   r.DispatchID,
+		SessionName:  r.SessionName,
+		DispatchMode: r.DispatchMode,
 	}
 }
 

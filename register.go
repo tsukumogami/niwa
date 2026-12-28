@@ -38,6 +38,10 @@ type Registration struct {
 	SessionID string
 	// InstancePath is the instance's folder. EndHold takes it.
 	InstancePath string
+
+	// of is what ComposeLaunch needs and no field shows. It is nil in a value
+	// RegisterSession didn't return.
+	of *registered
 }
 
 // RegisterSession ties a session to the instance made for it and holds the
@@ -91,8 +95,12 @@ func RegisterSession(ctx context.Context, inst *PreparedInstance, opts RegisterO
 		Agent:      string(agent.AgentClaude),
 		Program:    opts.Holder.Program,
 		CopyID:     opts.Holder.CopyID,
+
+		SessionName:  m.launch.record.SessionName,
+		DispatchMode: m.launch.record.DispatchMode,
 	}); err != nil {
 		return nil, lockError(err)
 	}
-	return &Registration{DispatchID: m.dispatchID, SessionID: opts.SessionID, InstancePath: m.path}, nil
+	return &Registration{DispatchID: m.dispatchID, SessionID: opts.SessionID, InstancePath: m.path,
+		of: &registered{made: m, sessionID: opts.SessionID, program: opts.Holder.Program}}, nil
 }

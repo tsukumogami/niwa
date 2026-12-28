@@ -3919,7 +3919,8 @@ can't read a record, it says `could not check` in place of `held`.
 
 A hold goes by the instance's dispatch id where the instance has one of its own
 that niwa can read, and otherwise by its folder. An instance `PrepareInstance`
-made has none, so its hold goes by the folder. An instance without one, made at
+made has none until `ComposeLaunch` gives it one, and until then its hold goes by
+the folder. An instance without one, made at
 the path of an old hold nobody ended, is therefore kept by that hold, and
 `niwa hold end` is the way out. It refuses while a process works in that folder,
 so end the new instance's session first. A hold that session has stays.

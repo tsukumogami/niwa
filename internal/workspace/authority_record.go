@@ -183,9 +183,10 @@ func ReadAuthorityCopy(root, dispatchID string) (rec authority.Record, found boo
 
 // RemoveAuthorityCopy removes the copy of dispatchID's record, and the
 // rewrite helper's lock file beside it. A copy that is already gone is not
-// an error. Only dispatch's rollback calls it, before any rewrite of the
-// record can run, so removing the lock file can't split two lock takers onto
-// different inodes.
+// an error. Only a rollback calls it: dispatch's, before any rewrite of the
+// record can run, and that of a composed launch, moments after it wrote the
+// copy and before the program has the launch. So removing the lock file doesn't
+// split two lock takers onto different inodes.
 func RemoveAuthorityCopy(root, dispatchID string) error {
 	if !authority.ValidDispatchID(dispatchID) {
 		return nil

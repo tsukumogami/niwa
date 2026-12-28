@@ -5,7 +5,7 @@ running the `niwa` command and parsing what it prints. The module's root
 package, `github.com/tsukumogami/niwa`, is that library. It runs the same code
 as the matching command, so the two give the same answer.
 
-Nine calls exist so far:
+Ten calls exist so far:
 
 - `ListSessions` lists sessions, as `niwa sessions` does.
 - `LockInstance` takes the lock niwa's commands take on an instance.
@@ -20,18 +20,21 @@ Nine calls exist so far:
   `niwa dispatch` does for its own.
 - `RegisterSession` ties that session to the instance and holds it, so niwa removes
   neither while your program needs them.
+- `ComposeLaunch` says how to start that session, and writes the records niwa keeps
+  of a launch.
 - `EndHold` ends the hold once the session is over.
 
 `*SessionList`, `*Verdict` and `*Authority`, the answers of `ListSessions`,
 `RemovalVerdict` and `SessionAuthority`, each have the method
 `WriteJSON(w io.Writer) error`, which writes the answer as the matching command's
-JSON document. `*LaunchRecords`, `Standing`, `*PreparedInstance` and `*Registration`, the
-answers of the other calls that give one, have none.
+JSON document. `*LaunchRecords`, `Standing`, `*PreparedInstance`,
+`*Registration` and `*Launch`, the answers of the other calls that give one, have
+none.
 
 Several goroutines may make any of these calls at once. They may also share an
 answer: several can read one `SessionList`, `Verdict`, `Authority`,
-`LaunchRecords`, `PreparedInstance` or `Registration`, and write it out as JSON where it has a
-`WriteJSON`, as long as none of them changes it.
+`LaunchRecords`, `PreparedInstance`, `Registration` or `Launch`, and write it out
+as JSON where it has a `WriteJSON`, as long as none of them changes it.
 
 A program in another language runs niwa's commands instead and reads their
 `--json` output, which stays as [its guide](program-results.md) documents it.
@@ -458,17 +461,22 @@ user your program runs as, but it doesn't refuse one a group can write to, or a
 folder further up with the sticky bit, such as `/tmp`. It reads permission bits
 only, not a macOS access control list.
 
-`Request.Name` becomes part of the instance's name. `Request.Task` is the
-session's first message, and this call writes it nowhere. A program's session
-can't have a level or a grant, so leave `Request.Authority` empty.
-`Request.Model` is checked, and the call doesn't say which model a category or the
-machine's setting stands for.
+`Shell` is the person's shell, by an absolute path. Leave it out only when you
+won't call `ComposeLaunch`, which refuses without it.
 
-Start the session in `Path`, with the permission mode in `PermissionMode`. When
-that is empty, pass no mode. `PermissionModeFrom` says what set it: `request`,
-`machine` or `workspace`. A request can name a stricter mode than the machine
-and the workspace settle on, and never a looser one. Register the session
-[before you start it](#holding-an-instance). A later removal can take an instance
+`Request.Name` becomes part of the instance's name, and is the name Claude Code
+shows for the session. `Request.Task` is the session's first message, and no call
+writes it to a file. A program's session can't have a level or a grant, so leave
+`Request.Authority` empty. `Request.Model` is checked here, and the `Launch` says
+which model a category or the machine's setting stands for.
+
+`PermissionMode` is the mode the session will start in, and is empty for Claude
+Code's own default. `PermissionModeFrom` says what set it: `request`, `machine` or
+`workspace`. A request can name a stricter mode than the machine and the
+workspace settle on, and never a looser one.
+
+Next, [register the session](#holding-an-instance) and
+[compose its launch](#starting-the-session). A later removal can take an instance
 with no registered session as one that was never used (see
 [below](#what-a-failed-or-killed-call-leaves)).
 
@@ -491,11 +499,10 @@ create. Show it to the person: the instance may lack what the script adds.
 
 With `leave_user_config = true` under `[claude]`, niwa neither installs nor
 enables the workspace's declared plugins in Claude Code, so a session started in
-`Path` doesn't have them by itself. `niwa dispatch` passes each one with
-`--plugin-dir`. The call lists them in `.niwa/launch-plugins.json` in the
-instance, whose format is in
-[launch-environment.md](launch-environment.md#leaving-the-claude-code-configuration-alone),
-and your program has to pass each `root` there the same way.
+`Path` doesn't have them by itself. `ComposeLaunch` passes each one with
+`--plugin-dir`, as `niwa dispatch` does. `PrepareInstance` lists them in
+`.niwa/launch-plugins.json` in the instance, whose format is in
+[launch-environment.md](launch-environment.md#leaving-the-claude-code-configuration-alone).
 
 Several calls can run at once, in one workspace too. Each makes an instance of
 its own.
@@ -517,7 +524,7 @@ itself use your process's own, so the two can't differ:
 
 | Reason | What to do |
 |--------|------------|
-| `request-invalid` | Correct the value the message names: a `WorkspaceRoot`, `HOME`, `XDG_CONFIG_HOME` or `CLAUDE_CONFIG_DIR` that isn't absolute, a quote or a control character in `WorkspaceRoot`, a malformed entry of `Env`, a model or permission mode niwa doesn't know |
+| `request-invalid` | Correct the value the message names: a `WorkspaceRoot`, `HOME`, `XDG_CONFIG_HOME` or `CLAUDE_CONFIG_DIR` that isn't absolute, a `Shell` that isn't absolute or has a control character, a quote or a control character in `WorkspaceRoot`, a malformed entry of `Env`, a model or permission mode niwa doesn't know |
 | `authority-unsupported` | Leave `Request.Authority` empty |
 | `environment-mismatch` | Give the variable the same value in `Env` and in your process, or leave it out if it isn't one of the four above. The error is a `*VariableError` |
 | `niwa-path-missing` | Set `NiwaPath` |
@@ -600,7 +607,8 @@ reg, err := niwa.RegisterSession(ctx, inst, niwa.RegisterOptions{
 if err != nil {
 	return err
 }
-// Keep reg.InstancePath, reg.SessionID and holder, then start the session.
+// Keep reg.InstancePath, reg.SessionID and holder, then compose the launch and
+// start the session.
 
 // Once the session's process has ended:
 err = niwa.EndHold(ctx, niwa.EndHoldOptions{
@@ -617,8 +625,8 @@ person ends the hold of a program that is gone, is in
 [the instance guide](ephemeral-session-instances.md#an-instance-a-program-holds).
 
 Call it before you start the session. It doesn't start one, and it writes no launch
-record, so `ReadLaunchRecords` doesn't list the session and `niwa resume` can't
-bring it back.
+record. [`ComposeLaunch`](#starting-the-session) writes that, and
+`ReadLaunchRecords` lists the session from then on.
 
 `Holder` says who has the hold. Only the same `Program` with the same `CopyID` can
 end it or register the session again. `CopyID` says which running copy or
@@ -667,6 +675,96 @@ holds that lock from `LockInstance`.
 | `not-instance-root` | `EndHold` | Correct `InstancePath`: it isn't directly in a workspace's root folder |
 | `failed` | both | Read the message: it is anything else, an ended context included |
 
+## Starting the session
+
+```go
+l, err := niwa.ComposeLaunch(ctx, reg)
+if err != nil {
+	return err
+}
+for _, w := range l.Warnings {
+	fmt.Println("warning:", w)
+}
+cmd := exec.Command(l.Program, append(slices.Clone(l.Args), "--print")...)
+cmd.Dir, cmd.Env = l.Dir, l.Env
+cmd.Stdin = strings.NewReader(l.FirstMessage)
+```
+
+`ComposeLaunch` takes the `*Registration` your process got from `RegisterSession`,
+not a copy built from its fields. It starts nothing: it says how to, and writes the
+records niwa keeps of a launch. They are the session's authority record, its
+lineage entry, its launch record, and a settings file in the instance's `.niwa`
+folder that `Args` names.
+
+Start `Program` in `Dir` with exactly the variables in `Env`. A process started
+without them gets your program's own, which aren't the session's. `Args` has no
+prompt and no `--`, so you can add the flags that choose how your program talks to
+Claude Code. Then send `FirstMessage`, unless it is empty.
+
+Put no secret in a launch's arguments.
+
+Compose once for each start, right before it. Each call has a `StartID` of its own,
+which the session has as `NIWA_START_ID`, and otherwise gives the same launch, as
+it was worked out when the instance was made. A later call leaves the records as
+they are, also when a person has changed the authority record since. It writes the
+settings file anew, so don't compose while the session runs.
+
+A call that fails takes back what it wrote, and nothing an earlier call wrote. The
+session stays held, so compose again or end the hold. A call whose process was
+killed leaves what it wrote, and the instance stays held too. Your program can't
+compose for that session after a restart, because the registration went with the
+process: end the hold and prepare another instance.
+
+Like `RegisterSession`, the call takes the instance's lock and doesn't wait for it.
+
+A `Launch` holds the session's variables and the task. Printing, logging and
+encoding it leave both out, as they do for `PrepareOptions` and
+[with the same exceptions](#what-not-to-log). They show `Args`.
+
+### How a launch differs from a dispatch
+
+The session gets what `niwa dispatch` gives one for the same request, except that:
+
+- It runs in the foreground, as your program's child, under the session id you
+  registered. It has neither remote control nor the keep-alive instruction, and it
+  doesn't accept other sessions' messages, whatever the machine's settings say.
+- Its settings are in a file that only the user your program runs as can read. That
+  file and the launch record hold no value from `PrepareOptions.Env`, those the
+  workspace's `[session.dispatch_env]` passes through included. The session has them
+  from `Env`.
+- `SHELL` is the shell you named, and so is `CLAUDE_CODE_SHELL` when
+  `PrepareOptions.Env` had one.
+- `CLAUDE_CODE_SIMPLE` is left out with a warning, since it turns off Claude Code's
+  hooks and niwa's with them. An inherited `NIWA_BIN` is left out too.
+- It has neither `KOTO_WAKE_WATCHER` nor `KOTO_WAKE_WATCHER_ON`, because niwa can't
+  wake a session a program holds.
+- Its authority is the strictest level, with no grant and no right to dispatch,
+  whatever the workspace gives a dispatch. Its records name no person and no parent
+  session.
+- No dispatch profile applies.
+- Its telemetry names your program, as `niwa.host.name`, and carries the person's
+  own attributes by another rule. See
+  [dispatch-lineage.md](dispatch-lineage.md#a-session-a-program-starts).
+
+One thing is missing. A dispatched worker is told its authority with its first
+message, and this session isn't. It learns it when it runs `niwa authority check`,
+or from niwa's hook after a resume, a clear or a compaction.
+
+A `LaunchRequest` has the task, the name, the model and the permission mode. The
+other things `niwa dispatch` has flags for can't be asked for.
+
+### Why ComposeLaunch refuses
+
+| Reason | What to do |
+|--------|------------|
+| `session-not-registered` | Pass what `RegisterSession` returned in this process |
+| `shell-missing` | End the hold, and prepare another instance with `Shell` set |
+| `hold-ended` | Register the session again: its hold in this instance has ended |
+| `instance-gone` | Prepare another instance: this one isn't there, or another is at its path |
+| `instance-removing` | Prepare another instance: the removal of this one has begun |
+| `hold-unreadable` | Have a person repair what the message names, or end the hold with `niwa hold end` |
+| `failed` | Read the message: it is anything else, an ended context included |
+
 ## Errors and warnings
 
 Every error a call returns is a `*niwa.Error`, but for the two that match
@@ -675,8 +773,8 @@ writer's error as it is. The `Reason` of a `*niwa.Error` is a string, and the
 library has no constants for it. The value is the one `niwa sessions --json`
 gives for the same refusal, or one only the library has. `PrepareInstance` has
 [a list of its own](#why-prepareinstance-refuses), and so do
-[`RegisterSession` and `EndHold`](#why-registersession-and-endhold-refuse). The
-other calls give these:
+[`RegisterSession` and `EndHold`](#why-registersession-and-endhold-refuse) and
+[`ComposeLaunch`](#why-composelaunch-refuses). The other calls give these:
 
 | Reason | When |
 |--------|------|
@@ -714,8 +812,8 @@ process of their own.
 
 A warning `niwa sessions` or `niwa reap --verdict-only` prints to
 standard error comes back in the `Warnings` of the `SessionList` or the `Verdict`,
-and one a create prints in those of the `PreparedInstance`. The other answers
-have no such field. Error messages, warnings and names other
+and one a create prints in those of the `PreparedInstance`. A `Launch` has its own.
+The other answers have no such field. Error messages, warnings and names other
 than an instance's have credentials and terminal escapes removed and are cut to a
 fixed length. Paths, ids and instance names come back as they are, except that
 `Verdict.Instance` is cleaned the same way and cut to 80 characters, as it is in

@@ -563,6 +563,12 @@ func guardedNiwaContextCommand(niwaPath string) string {
 //
 //	[ -x '<link>' ] && exec '<link>' <suffix>; <guardedNiwaHookCommand>
 func namedNiwaHookCommand(link, suffix string) string {
+	return NamedNiwaHookCommand(link, suffix)
+}
+
+// NamedNiwaHookCommand is namedNiwaHookCommand, for the hook in the settings
+// document of a launch that starts in such an instance.
+func NamedNiwaHookCommand(link, suffix string) string {
 	named := shellSingleQuote(filepath.ToSlash(link))
 	return "[ -x " + named + " ] && exec " + named + " " + suffix + "; " + guardedNiwaHookCommand(link, suffix)
 }

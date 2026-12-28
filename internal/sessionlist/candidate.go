@@ -47,10 +47,12 @@ type Candidate struct {
 	ScanTranscript func(path string) (activity.Result, error)
 }
 
-// JoinCandidates builds one candidate per session record, each joined
-// to the first launch record not yet taken with the same session id, else the
-// same dispatch id, and one more candidate for every launch record no session
-// record took. canonRoot is the canonical workspace root.
+// JoinCandidates builds one candidate per session record, each joined to the
+// first launch record not yet taken with both its session id and its dispatch
+// id, else with the session id, else with the dispatch id, and one more
+// candidate for every launch record no session record took. A session a program
+// moved to another instance has two launch records, and its session record names
+// the later one's dispatch. canonRoot is the canonical workspace root.
 func JoinCandidates(canonRoot string, mappings []workspace.SessionMapping, records []workspace.LaunchRecord) []Candidate {
 	taken := make([]bool, len(records))
 	find := func(match func(workspace.LaunchRecord) bool) int {
@@ -66,7 +68,10 @@ func JoinCandidates(canonRoot string, mappings []workspace.SessionMapping, recor
 	for i := range mappings {
 		m := mappings[i]
 		j := -1
-		if m.SessionID != "" {
+		if m.SessionID != "" && m.DispatchID != "" {
+			j = find(func(r workspace.LaunchRecord) bool { return r.SessionID == m.SessionID && r.DispatchID == m.DispatchID })
+		}
+		if j < 0 && m.SessionID != "" {
 			j = find(func(r workspace.LaunchRecord) bool { return r.SessionID == m.SessionID })
 		}
 		if j < 0 && m.DispatchID != "" {

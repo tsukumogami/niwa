@@ -135,3 +135,37 @@ func TestReadRegularFileTellsItsRefusalsApart(t *testing.T) {
 		t.Errorf("a missing file: %v", err)
 	}
 }
+
+// TestProgramAttributes: the caller's value is in no file, and the settings
+// file's value wins over it as a whole.
+func TestProgramAttributes(t *testing.T) {
+	own := []string{"niwa.dispatch.id=d", "niwa.host.name=p"}
+	const niwas = "niwa.dispatch.id=d,niwa.host.name=p"
+	for _, tc := range []struct {
+		name, settings, env string
+		inEnv, inFiles      string
+		dropped             bool
+		refused             string // the source of the value that can't be carried
+	}{
+		{name: "neither has any", inEnv: niwas, inFiles: niwas},
+		{name: "the caller has", env: "team=a", inEnv: "team=a," + niwas},
+		{name: "the caller has only niwa's", env: "niwa.dispatch.id=old", inEnv: niwas, inFiles: niwas},
+		{name: "the person has", settings: "team=a", inEnv: "team=a," + niwas, inFiles: "team=a," + niwas},
+		{name: "both have the same", settings: "team=a", env: "team=a", inEnv: "team=a," + niwas, inFiles: "team=a," + niwas},
+		{name: "both have", settings: "team=a", env: "team=b,host=h", inEnv: "team=a," + niwas, inFiles: "team=a," + niwas, dropped: true},
+		{name: "the caller's can't be carried beside the person's", settings: "team=a", env: "no pair", inEnv: "team=a," + niwas, inFiles: "team=a," + niwas, dropped: true},
+		{name: "the caller's can't be carried", env: "no pair", refused: "the dispatching environment"},
+		{name: "the person's can't be carried", settings: "no pair", env: "team=b", refused: "the user settings file"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			inEnv, inFiles, dropped, err := ProgramAttributes(tc.settings, tc.env, own)
+			var why InheritedAttributesError
+			if errors.As(err, &why); why.Source != tc.refused || (err != nil) != (tc.refused != "") {
+				t.Fatalf("the error is %v, want one about %q", err, tc.refused)
+			}
+			if inEnv != tc.inEnv || inFiles != tc.inFiles || dropped != tc.dropped {
+				t.Errorf("got %q in the variables, %q in the files, dropped %v; want %q, %q, %v", inEnv, inFiles, dropped, tc.inEnv, tc.inFiles, tc.dropped)
+			}
+		})
+	}
+}

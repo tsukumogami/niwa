@@ -289,8 +289,11 @@ func TestPrepareInstanceGivesEachReason(t *testing.T) {
 }
 
 // guideReasons is the reasons in the guide's table for PrepareInstance, sorted.
-func guideReasons(page string) []string {
-	_, section, _ := strings.Cut(page, "\n### Why PrepareInstance refuses\n")
+func guideReasons(page string) []string { return listedReasons(page, "PrepareInstance") }
+
+// listedReasons is the reasons in the guide's table for call, sorted.
+func listedReasons(page, call string) []string {
+	_, section, _ := strings.Cut(page, "\n### Why "+call+" refuses\n")
 	section, _, _ = strings.Cut(section, "\n## ")
 	section, _, _ = strings.Cut(section, "\n### ")
 	var listed []string

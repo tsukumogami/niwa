@@ -144,6 +144,7 @@ var notRunByTheLibrary = func() map[string]string {
 		fallback = "the writer when a caller gives none; PrepareInstance's create gives its reporter's, and only niwa's commands make worktrees"
 	)
 	return map[string]string{
+		"compose.go startEnv: NiwaBinEnv":                                        "the name of a variable it drops; it isn't read",
 		"internal/config/discover.go Discover: os.Stderr":                        "written to when it puts a configuration back; the library looks with config.DiscoverReadOnly",
 		"internal/workspace/snapshot.go SwapSnapshotAtomic: os.Stderr":           create,
 		"internal/workspace/snapshotwriter.go restoreInterruptedSwap: os.Stderr": create,
@@ -479,8 +480,8 @@ var sharedParts = map[string]parts{
 			CheckRecordedCopies CheckRecordedEnv CheckRecordedHooks CheckRecordedSessionStateDir CheckStartDirHooks
 			CheckStartDirTrust ComposePath ComposeResourceAttributes DeclaredCopyCheck DerivePermissionMode
 			DroppedNameReason EnvValues EnvironmentUnusable FilterMCPServerNames FindTranscript HostPluginStoreDir
-			InWritableArea IsEnvironmentControl MergeDeclaredPlugins NamedDifferences NiwaOwnTreeResolved
-			PathErrCause PluginDirArgs PluginManifestPath ProgramPermissionMode QuoteDroppedName QuoteEntry ReachedThroughLink
+			InWritableArea IsEnvironmentControl MergeDeclaredPlugins NamedDifferences NamedResumedHook NiwaOwnTreeResolved
+			PathErrCause PluginDirArgs PluginManifestPath ProgramAttributes ProgramPermissionMode QuoteDroppedName QuoteEntry ReachedThroughLink
 			ReadPluginName ReadRegularFile RecordModelRe RecordProfile RecordedEnv RecordedPluginDirs RenderSettings
 			ResolveModel ResolveProfile ResumeEnv ResumeEnvShaped ResumedHook SameJSON ShapeEnv
 			StartDirTrustRemedy StricterPermissionMode UserSettingsAttributes ValidDispatchIdentity ValidRecordModel
@@ -489,7 +490,7 @@ var sharedParts = map[string]parts{
 			RecordFieldError.Unwrap UnusableError.Error UnusableError.Problem UnusableError.RefusalReason
 			UnusableError.Unwrap
 			attributeParserSafe attributeValuePattern checkRecordedDenyList checkRecordedEnvironment checkRecordedSettings
-			hookEntries identityPattern niwaBinaryName notRegularError.Error recordTokenRe recordedPath sessionStateDirShape
+			hookEntries identityPattern niwaBinaryName notRegularError.Error recordTokenRe recordedPath resumedHook sessionStateDirShape
 			splitInheritedAttributes tooLargeError.Error wakeWatcherOnShape workerWritableAreas`,
 		was: map[string]string{
 			"ApplyEnv":                    "applyLaunchEnv",
@@ -543,8 +544,8 @@ var sharedParts = map[string]parts{
 	},
 	"internal/launchreg": {
 		names: `
-			CheckHolder CreateLineageEntry EndAnyHold EndHold LineageEntry ListHolders ListProcesses NewCallerKey MarkerClock NewDispatchID
-			ReadHolder RefuseRunning Register RemoveDrafts RemoveHolder RemovePending WriteAuthorityRecord WriteLaunchRecord WritePending WriteSessionMapping HolderRecord.Holds
+			CheckHolder Compose CreateLineageEntry EndAnyHold EndHold LineageEntry ListHolders ListProcesses NewCallerKey MarkerClock NewDispatchID NewStartID
+			ReadHolder RefuseRunning Register RemoveDrafts RemoveHolder RemovePending SettingsPath StrictRecord WriteAuthorityRecord WriteLaunchRecord WritePending WriteSessionMapping HolderRecord.Holds
 			FolderError.Error FolderError.Unwrap`,
 		was: map[string]string{
 			"CreateLineageEntry":   "createLineageEntryFunc",

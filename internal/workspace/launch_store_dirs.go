@@ -143,8 +143,13 @@ func PrepareStoreDirs(root string, subs ...string) error { return prepareLaunchS
 // another package reads.
 func CheckStoreDirs(root string, subs ...string) error { return checkLaunchStore(root, subs...) }
 
+// LaunchSettingsFile is the settings file of a launch a program composed, in
+// the instance's .niwa directory. The removal rules know the name, and the one
+// of the temporary file WriteStoreFile writes it through.
+const LaunchSettingsFile = "launch-settings.json"
+
 // WriteStoreFile is writeStoreFile, for a package that has prepared the
-// directory with PrepareStoreDirs.
+// directory with PrepareStoreDirs, or that writes LaunchSettingsFile.
 func WriteStoreFile(path string, data []byte) error { return writeStoreFile(path, data) }
 
 // ReadStoreFile is readStoreFile, for a package that has checked the directory
