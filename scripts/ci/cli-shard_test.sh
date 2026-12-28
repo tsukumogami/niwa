@@ -3,12 +3,13 @@
 #
 # Runs the selection on lists written here: three parts, and four, partition a
 # sample list with no gaps or overlaps, pinned names land in their part, the
-# rest go in turn over the list with the pinned names removed, a name pinned to
-# the fourth of three parts goes in turn too, a pinned name the list doesn't
-# hold warns and is skipped, malformed and repeated lines warn without putting a
-# test in two parts, an unreadable pinned list falls back to the index alone,
-# the committed pinned list parses cleanly and splits with nothing lost, and bad
-# arguments exit 2.
+# rest go where their names put them, which is written out here so that every awk
+# has to agree, a test that's added, renamed or removed and a pin that's added or
+# removed move no other test, a name pinned to the fourth of three parts goes by
+# its name too, a pinned name the list doesn't hold warns and is skipped,
+# malformed and repeated lines warn without putting a test in two parts, an
+# unreadable pinned list falls back to the names alone, the committed pinned list
+# parses cleanly and splits with nothing lost, and bad arguments exit 2.
 #
 # Usage: scripts/ci/cli-shard_test.sh   (exit 0 when every case passes)
 
@@ -90,30 +91,51 @@ expect_err() {
 printf '%s\n' TestA TestB TestC TestD TestE TestF TestG TestH TestI TestJ ExampleK > "$work/list"
 LC_ALL=C sort -o "$work/list" "$work/list"
 
-# Plain modulo 3 with an empty pinned list.
+# The names alone, with an empty pinned list. These parts are fixed: an awk that
+# computes another number for a name fails here.
 : > "$work/none"
 run_parts "$work/list" "$work/none"
 if check_partition "no pins" "$work/list" &&
-  expect_lines "no pins, part 0" "$work/s0" "ExampleK TestC TestF TestI" &&
-  expect_lines "no pins, part 1" "$work/s1" "TestA TestD TestG TestJ" &&
+  expect_lines "no pins, part 0" "$work/s0" "TestC TestF TestI" &&
+  expect_lines "no pins, part 1" "$work/s1" "ExampleK TestA TestD TestG TestJ" &&
   expect_lines "no pins, part 2" "$work/s2" "TestB TestE TestH" &&
   expect_quiet "no pins"; then
-  pass "an empty pinned list gives plain modulo 3 over the sorted list"
+  pass "with an empty pinned list every name goes by itself"
 fi
 
 # The same in four parts.
 run_parts "$work/list" "$work/none" 4
 if check_partition "no pins, four parts" "$work/list" &&
-  expect_lines "no pins, part 0 of four" "$work/s0" "ExampleK TestD TestH" &&
-  expect_lines "no pins, part 1 of four" "$work/s1" "TestA TestE TestI" &&
-  expect_lines "no pins, part 2 of four" "$work/s2" "TestB TestF TestJ" &&
-  expect_lines "no pins, part 3 of four" "$work/s3" "TestC TestG" &&
+  expect_lines "no pins, part 0 of four" "$work/s0" "ExampleK TestA TestE TestI" &&
+  expect_lines "no pins, part 1 of four" "$work/s1" "TestB TestF TestJ" &&
+  expect_lines "no pins, part 2 of four" "$work/s2" "TestC TestG" &&
+  expect_lines "no pins, part 3 of four" "$work/s3" "TestD TestH" &&
   expect_quiet "no pins, four parts"; then
-  pass "with four parts it gives plain modulo 4"
+  pass "so it does with four parts"
+fi
+
+# Longer names, with digits, an underscore and a letter outside ASCII, which
+# counts for nothing: TestCafé_9 goes where TestCaf_9 goes.
+printf '%s\n' FuzzReadName TestApplyCmd_HasInstanceFlag TestBuildAuditAuthRows_Empty TestCaf_9 TestCafé_9 TestReap_StepBudget \
+  TestSourceInspect_GzipBombRejected TestWatchCallers_Discard Test_9 | LC_ALL=C sort > "$work/long"
+run_parts "$work/long" "$work/none"
+if check_partition "longer names" "$work/long" &&
+  expect_lines "longer names, part 0" "$work/s0" "TestApplyCmd_HasInstanceFlag TestBuildAuditAuthRows_Empty" &&
+  expect_lines "longer names, part 1" "$work/s1" "TestWatchCallers_Discard Test_9" &&
+  expect_lines "longer names, part 2" "$work/s2" "FuzzReadName TestCaf_9 TestCafé_9 TestReap_StepBudget TestSourceInspect_GzipBombRejected"; then
+  pass "longer names land in their fixed parts of three"
+fi
+run_parts "$work/long" "$work/none" 4
+if check_partition "longer names, four parts" "$work/long" &&
+  expect_lines "longer names, part 0 of four" "$work/s0" "TestApplyCmd_HasInstanceFlag" &&
+  expect_lines "longer names, part 1 of four" "$work/s1" "FuzzReadName TestBuildAuditAuthRows_Empty Test_9" &&
+  expect_lines "longer names, part 2 of four" "$work/s2" "TestSourceInspect_GzipBombRejected TestWatchCallers_Discard" &&
+  expect_lines "longer names, part 3 of four" "$work/s3" "TestCaf_9 TestCafé_9 TestReap_StepBudget"; then
+  pass "longer names land in their fixed parts of four"
 fi
 
 # Pins: TestB to 0, TestC to 1, TestD and TestH to 2. The rest are ExampleK
-# TestA TestE TestF TestG TestI TestJ, in turn from part 0.
+# TestA TestE TestF TestG TestI TestJ, each by its name.
 cat > "$work/pins" <<'PINS'
 # a comment line
 0 TestB   # trailing comment
@@ -123,32 +145,76 @@ cat > "$work/pins" <<'PINS'
 PINS
 run_parts "$work/list" "$work/pins"
 if check_partition "pins" "$work/list" &&
-  expect_lines "pins, part 0" "$work/s0" "ExampleK TestB TestF TestJ" &&
-  expect_lines "pins, part 1" "$work/s1" "TestA TestC TestG" &&
-  expect_lines "pins, part 2" "$work/s2" "TestD TestE TestH TestI" &&
+  expect_lines "pins, part 0" "$work/s0" "TestB TestF TestI" &&
+  expect_lines "pins, part 1" "$work/s1" "ExampleK TestA TestC TestG TestJ" &&
+  expect_lines "pins, part 2" "$work/s2" "TestD TestE TestH" &&
   expect_quiet "pins"; then
-  pass "pinned names land in their part and the rest go in turn without them"
+  pass "pinned names land in their part and the rest where they were without pins"
 fi
 
-# A pin to the fourth part. With four, TestB is in it and the rest are the other
-# ten in turn. With three, TestB goes in turn as if it had no pin.
+# parts_of <list> <pinned> <parts>: every name with its part, sorted, on stdout.
+parts_of() {
+  local i
+  for ((i = 0; i < $3; i++)); do
+    bash "$shard" "$i" "$3" "$1" "$2" 2> /dev/null | sed "s/\$/ $i/"
+  done | LC_ALL=C sort
+}
+
+# expect_unmoved <label> <parts> <list> <pinned> <changed name>...: the list and
+# pins give every name the part it has in $work/list with $work/pins, the changed
+# names left out on both sides.
+expect_unmoved() {
+  local label=$1 parts=$2 list=$3 pinned=$4 name
+  shift 4
+  parts_of "$work/list" "$work/pins" "$parts" > "$work/before"
+  parts_of "$list" "$pinned" "$parts" > "$work/after"
+  for name in "$@"; do
+    awk -v name="$name" '$1 != name' "$work/before" > "$work/kept" && mv "$work/kept" "$work/before"
+    awk -v name="$name" '$1 != name' "$work/after" > "$work/kept" && mv "$work/kept" "$work/after"
+  done
+  if [ ! -s "$work/before" ]; then
+    fail "$label, $parts parts: no name is left to compare"
+  elif ! diff "$work/before" "$work/after" > "$work/diff"; then
+    fail "$label, $parts parts: other tests moved: $(paste -s -d ' ' "$work/diff")"
+  else
+    pass "$label moves no other test, $parts parts"
+  fi
+}
+
+# A test that comes, goes or gets another name, and a pin that does. TestAa and
+# ExampleA sort before most of the list, where an index would shift the rest.
+{ cat "$work/list"; echo TestAa; } | LC_ALL=C sort > "$work/added"
+grep -vx TestA "$work/list" > "$work/removed"
+{ grep -vx TestJ "$work/list"; echo ExampleA; } | LC_ALL=C sort > "$work/renamed"
+{ cat "$work/pins"; echo "0 TestA"; } > "$work/pin-added"
+grep -v TestC "$work/pins" > "$work/pin-removed"
+for parts in 3 4; do
+  expect_unmoved "a test that's added" "$parts" "$work/added" "$work/pins" TestAa
+  expect_unmoved "a test that's removed" "$parts" "$work/removed" "$work/pins" TestA
+  expect_unmoved "a test that's renamed" "$parts" "$work/renamed" "$work/pins" TestJ ExampleA
+  expect_unmoved "a pin that's added" "$parts" "$work/list" "$work/pin-added" TestA
+  expect_unmoved "a pin that's removed" "$parts" "$work/list" "$work/pin-removed" TestC
+done
+
+# A pin to the fourth part. With four, TestB is in it and the rest go by their
+# names. With three, TestB goes by its name as if it had no pin.
 printf '%s\n' "3 TestB" "0 TestC" > "$work/fourth"
 run_parts "$work/list" "$work/fourth" 4
 if check_partition "a pin to part 3" "$work/list" &&
-  expect_lines "a pin to part 3, part 0" "$work/s0" "ExampleK TestC TestF TestJ" &&
-  expect_lines "a pin to part 3, part 1" "$work/s1" "TestA TestG" &&
-  expect_lines "a pin to part 3, part 2" "$work/s2" "TestD TestH" &&
-  expect_lines "a pin to part 3, part 3" "$work/s3" "TestB TestE TestI" &&
+  expect_lines "a pin to part 3, part 0" "$work/s0" "ExampleK TestA TestC TestE TestI" &&
+  expect_lines "a pin to part 3, part 1" "$work/s1" "TestF TestJ" &&
+  expect_lines "a pin to part 3, part 2" "$work/s2" "TestG" &&
+  expect_lines "a pin to part 3, part 3" "$work/s3" "TestB TestD TestH" &&
   expect_quiet "a pin to part 3"; then
   pass "a name pinned to the fourth part lands there when there are four"
 fi
 run_parts "$work/list" "$work/fourth"
 if check_partition "a pin to part 3 of three" "$work/list" &&
-  expect_lines "a pin to part 3 of three, part 0" "$work/s0" "ExampleK TestC TestD TestG TestJ" &&
-  expect_lines "a pin to part 3 of three, part 1" "$work/s1" "TestA TestE TestH" &&
-  expect_lines "a pin to part 3 of three, part 2" "$work/s2" "TestB TestF TestI" &&
+  expect_lines "a pin to part 3 of three, part 0" "$work/s0" "TestC TestF TestI" &&
+  expect_lines "a pin to part 3 of three, part 1" "$work/s1" "ExampleK TestA TestD TestG TestJ" &&
+  expect_lines "a pin to part 3 of three, part 2" "$work/s2" "TestB TestE TestH" &&
   expect_quiet "a pin to part 3 of three"; then
-  pass "a name pinned to the fourth part goes in turn when there are three"
+  pass "a name pinned to the fourth part goes by its name when there are three"
 fi
 
 # A pinned name the list doesn't hold.
@@ -198,9 +264,9 @@ fi
 # An unreadable pinned list.
 run_parts "$work/list" "$work/no-such-file"
 if check_partition "no pinned file" "$work/list" &&
-  expect_lines "no pinned file, part 0" "$work/s0" "ExampleK TestC TestF TestI" &&
+  expect_lines "no pinned file, part 0" "$work/s0" "TestC TestF TestI" &&
   expect_err "no pinned file" "cannot read the pinned list"; then
-  pass "an unreadable pinned list warns and falls back to the index alone"
+  pass "an unreadable pinned list warns and falls back to the names alone"
 fi
 
 # The committed pinned list parses cleanly: run it against a list of its own

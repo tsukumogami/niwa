@@ -382,9 +382,11 @@ func TestEnsureRepoExclude_LockStaysHeld(t *testing.T) {
 // Pattern gives git a pattern for the very file, however its path is written,
 // and the pattern is still there after later calls.
 func TestPatternMatchesTheFile(t *testing.T) {
-	// The machine's own ignore rules must not hide a file here.
+	// The machine's own ignore rules must not hide a file here. With
+	// XDG_CONFIG_HOME empty, git reads $HOME/.config/git/ignore.
 	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
 	t.Setenv("XDG_CONFIG_HOME", "")
+	t.Setenv("HOME", t.TempDir())
 	names := []string{
 		"app.env", "./dot.env", "config//double.env", "a/../up.env", "[id].env", "star*.env", "what?.env",
 		"#hash.env", "!bang.env", "trailing.env ", "trailing.tab\t", " leading.env", "back\\slash.env", "in side.env", "line\nbreak.env", "return\r",

@@ -48,6 +48,33 @@ func putStubOnPath(t *testing.T, stub string) {
 	t.Setenv("PATH", filepath.Dir(stub)+string(os.PathListSeparator)+os.Getenv("PATH"))
 }
 
+// nilCommanderDeadline ends a call made with a nil commander should the
+// stub it reaches never return. The stub's whole process group is killed
+// with it, so the test ends then, or commandWaitDelay later at most.
+const nilCommanderDeadline = 10 * time.Second
+
+// onlyStubOnPath makes a stub "infisical" that prints answer the only
+// program on PATH for the rest of the test, so a nil commander can't
+// reach a client the host has installed. It returns a context with
+// nilCommanderDeadline to make the call with, and a function that
+// returns the arguments of each call the stub got, one line per call.
+func onlyStubOnPath(t *testing.T, answer string) (ctx context.Context, calls func() string) {
+	t.Helper()
+	record := filepath.Join(t.TempDir(), "calls")
+	stub := writeInfisicalStub(t, fmt.Sprintf("echo \"$*\" >> '%s'\necho '%s'", record, answer))
+	t.Setenv("PATH", filepath.Dir(stub))
+	ctx, cancel := context.WithTimeout(context.Background(), nilCommanderDeadline)
+	t.Cleanup(cancel)
+	return ctx, func() string {
+		t.Helper()
+		got, err := os.ReadFile(record)
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			t.Fatal(err)
+		}
+		return string(got)
+	}
+}
+
 // stubCommander runs defaultCommander against an absolute stub path
 // instead of looking "infisical" up on PATH, so tests that can't
 // touch the environment still exercise the production commander.

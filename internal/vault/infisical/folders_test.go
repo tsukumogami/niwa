@@ -98,6 +98,14 @@ func TestCreateSecretsFolder_RequiresProjectIDAndEnv(t *testing.T) {
 	}
 }
 
+// A nil commander falls back to defaultCommander, which runs the
+// "infisical" on PATH: here a stub, never one the host has installed.
 func TestCreateSecretsFolder_NilCommanderDoesNotPanic(t *testing.T) {
-	_ = CreateSecretsFolder(context.Background(), nil, "proj-1", "dev", "/team")
+	ctx, calls := onlyStubOnPath(t, "")
+	if err := CreateSecretsFolder(ctx, nil, "proj-1", "dev", "/team"); err != nil {
+		t.Errorf("unexpected error: %v", err)
+	}
+	if got, want := calls(), "secrets folders create --projectId proj-1 --env dev --path /team\n"; got != want {
+		t.Errorf("the stub was called with %q, want %q", got, want)
+	}
 }

@@ -35,6 +35,9 @@ type Row struct {
 	// SessionRole is one of clidoc.SessionRoles() on every row: pr-reviewer
 	// for a review niwa watch staged, none for every other row.
 	SessionRole string `json:"session_role"`
+	// Throwaway reports, on every row, whether niwa dispatch started the
+	// session under a name that marks it as one that exists only for a test.
+	Throwaway bool `json:"throwaway"`
 	// Mode and Activity are a dispatched session's, the values niwa sessions
 	// <target> --json reports for it. A review row has the mode its staged
 	// record holds and no activity. Every other row has neither.
@@ -113,6 +116,7 @@ func ListWorkspaceSessions(ctx context.Context, root string, now time.Time, warn
 			Exists:       sessionExists(*c.Mapping, now, warn),
 			DispatchRole: sessionDispatchRole(*c.Mapping),
 			SessionRole:  clidoc.SessionRoleNone,
+			Throwaway:    sessionThrowaway(*c.Mapping),
 		}
 		row.Session.CurrentName = sessionCurrentName(*c.Mapping)
 		row.Session.HeldForPerson = Hold(root, c.SessionID)

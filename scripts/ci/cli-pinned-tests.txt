@@ -2,11 +2,12 @@
 #
 # scripts/ci/cli-shard.sh reads this file. Each line is "<index> <TestName>".
 # Index 0 is the macOS job "internal/cli 1 of 4", and so on. Every test not
-# pinned goes by its index modulo the number of parts, over the sorted list with
-# the pinned names removed, so adding a small test can't move the pinned ones.
+# pinned goes by its name: the script turns the name into a number, and that
+# number modulo the number of parts is its part. So a test or a pin that's added,
+# renamed or removed moves no other test. The parts aren't quite equal in size.
 #
 # On Linux scripts/ci/unit-suite.sh runs three parts and reads this file too.
-# There the pins to 0, 1 and 2 hold, and a test pinned to 3 goes in turn. The
+# There the pins to 0, 1 and 2 hold, and a test pinned to 3 goes by its name. The
 # tests that read docs/ run apart on Linux (scripts/ci/cli-docs-tests.txt), so
 # pin none of them.
 #
@@ -29,23 +30,40 @@
 # and 52189809937 (161467015).
 #
 # They were placed largest first, each into the part that would then have the
-# least time. What a part's time counts:
-#   - Its pinned tests, and its share of the others. 85 tests were in a report
-#     and count by their slowest time. The other 5259 have no time of their own
-#     and count as equal, 0.45 s each.
-#   - The package beside it (scripts/ci/macos-beside-packages.txt): 1.07 times
-#     as long beside internal/gate (run 51979612150), 1.24 times beside
-#     internal/removal (run 51991116385), the most seen in three runs.
-#   - For placing only, 3% more for a part with a package beside it. Without it
-#     internal/removal would land beside the slowest part.
-# That gives 1103, 1126, 1097 and 1130 s of go test time. It's an estimate: on
-# main one part took from 945 to 1391 s in those three runs, so a run can put
-# the parts in another order.
+# least time, when the others still went by their place in the list. A part
+# beside a package (scripts/ci/macos-beside-packages.txt) counted as slower.
+#
+# They stayed where they were when the others began to go by their names, since
+# no part comes near 1500 s that way (see below). With the 5365 tests macOS had
+# at 049b281ec the parts get 1352, 1367, 1350 and 1296, the 50 pinned ones among
+# them. Their go test time is estimated from three runs of main in four parts:
+# 52216114939 (5a14fbc71), 52225151233 (ba14865dc) and 52228668130 (049b281ec).
+# The times beside the pins below are still those of the older runs.
+#
+# What a part's time counts:
+#   - The tests that go there and were in a report: 115 in all, 48 of them pinned.
+#   - Every other test that goes there, as equal: a report gives them no time of
+#     their own, only the sum for the part they ran in.
+#   - Nothing extra for the package beside it: the three runs had it there too.
+# With each test's mean time, and 0.42 s for the others, that gives 998, 1136,
+# 925 and 1037 s. With each test's slowest time, and 0.51 s, the most the others
+# took in one part, it gives 1174, 1333, 1088 and 1215 s. It's an estimate: in
+# those three runs one part took from 1015 to 1214 s, so a run can put the parts
+# in another order.
 #
 # When parts take 1500 s or more, read the reports of the last few complete runs
-# and place every pin again the same way, keeping the unit whole. If that isn't
-# enough, move a package or split again. Don't move single tests after one run:
-# the runner's speed changes a part's time more than they do.
+# and place every pin again: count first what the tests that aren't pinned bring
+# to each part, then add the pins, largest first, each to the part that then has
+# the least time, keeping the unit whole. Which part a test without a pin goes to
+# is what cli-shard.sh prints for each index of 4, over the sorted list of tests
+# and this file.
+#
+# A pin that goes from a part with no package beside it to one that has one takes
+# longer there: at most 1.07 times as long beside internal/gate (run 51979612150)
+# and 1.24 times beside internal/removal (run 51991116385), and as much less the
+# other way. If placing the pins again isn't enough, move a package or split
+# again. Don't move single tests after one run: the runner's speed changes a
+# part's time more than they do.
 
 0 TestPipelineWalkProbes                                             # unit; 35.4 s
 0 TestApplyPipelineReachersAreAnnotated                              # unit; 32.7 s
