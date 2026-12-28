@@ -230,6 +230,18 @@ type Operation struct {
 	// (. at an instance root) rather than being one, so the reason can say
 	// to name a narrower directory.
 	Encloses bool
+	// Shown, for Kind GateWrite, is the target as the refusal shows it, and
+	// Holds the protected name a target that is a directory holds. HoldsRepo
+	// says that directory is itself a repository, and Removes that the
+	// command is a plain removal of it. The gate sets them; they decide the
+	// refusal's wording only.
+	Shown     string
+	Holds     string
+	HoldsRepo bool
+	Removes   bool
+	// Unplaced, set by the gate and for wording only, says the target is
+	// relative to a directory nobody knows, so it counts by its name alone.
+	Unplaced bool
 	// FindWord, FindQuote and FindChar, for Kind GateWrite, are the target's
 	// (WriteTarget): the find's word that made it count as a write, so the
 	// reason can say which word to change.

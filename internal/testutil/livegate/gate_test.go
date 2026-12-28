@@ -42,10 +42,10 @@ func TestDecide(t *testing.T) {
 		{"opt-in not 1", with(both, OptInVar, "true"), "linux", false, false, []string{OptInVar + "=1"}},
 		{"windows", both, "windows", false, false, nil},
 	}
-	for _, pkg := range []string{PkgWatch, PkgCLI} {
+	for pkg, gate := range map[string]string{"watch": PkgWatch, "cli": "TestSomeGate_OnHarness"} {
 		for _, c := range cases {
 			t.Run(pkg+"/"+c.name, func(t *testing.T) {
-				run, reason := Decide(envOf(c.env), c.goos, pkg)
+				run, reason := Decide(envOf(c.env), c.goos, gate)
 				if run != c.run {
 					t.Fatalf("run = %v, want %v (reason %q)", run, c.run, reason)
 				}

@@ -2970,9 +2970,10 @@ rest. A stored mapping skipped there says
 They go fewest failed runs first, then oldest first, so a mapping that keeps
 failing doesn't hold the others back.
 
-**Failure is never fatal.** A run that fails, times out or is skipped prints one
-line, with the reason truncated and stripped of control characters, and the
-step's own outcome doesn't change:
+**Failure is never fatal.** A run that fails, times out, is skipped or is cut
+short (niwa's clock stopped it before its own timeout, which counts as no
+failure) prints one line, with the reason truncated and stripped of control
+characters, and the step's own outcome doesn't change:
 
 ```
 niwa: warning: on-reap for session <id>: <reason>

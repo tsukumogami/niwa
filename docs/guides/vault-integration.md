@@ -357,6 +357,11 @@ create`; an instance that's already running keeps its current env until
 then. Worktrees created afterwards inherit the instance's env files and
 apply the `[claude.env]` table themselves.
 
+If niwa can't load `config.toml`, an apply and a worktree's set-up both go on
+without the layer and print a warning that starts with
+`host-local env layer not applied:`. See
+[When your machine config can't be loaded](worktree.md#when-your-machine-config-cant-be-loaded).
+
 Apply prints one line per host key naming the layer it won over, for
 example `host-local claude.env unset "KOTO_SESSION_BACKEND" wins over
 the personal overlay`. Like the shadow diagnostics, these lines never

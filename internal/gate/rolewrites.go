@@ -229,14 +229,14 @@ func isLink(p string) bool {
 
 const (
 	stopOutside = "a path outside the role's entries"
-	stopUnnamed = "a source not spelled out (write the destination file in full)"
+	stopUnnamed = "a source not spelled out (write the file in full)"
 	// stopLink is for a command that would remove or replace a link, where
 	// writing the path in full would name the file it leads to instead.
 	stopLink = "a symbolic link, which no role changes,"
 	// stopInto is for a copy into a directory no role lifts, whose files a
 	// role could lift by name: one holding a link or a protected name, or a
 	// .niwa itself.
-	stopInto = "a copy into this directory (write the destination file in full)"
+	stopInto = "a copy into this directory (write the file in full)"
 	// stopGlob is for a glob target, which no role lifts: the shell expands
 	// it by its own rules when the line runs.
 	stopGlob = "a glob (name the files)"
@@ -660,8 +660,8 @@ func roleWriteReason(e authority.RoleWrite) string {
 type liftReasons struct{ what, liftable, stopBefore, stopAfter string }
 
 var (
-	niwaLift     = liftReasons{reasonGateWriteNiwa, reasonGateWriteLiftable, "gate-write: ", reasonGateWriteStopped}
-	parallelLift = liftReasons{reasonParallelHome, reasonParallelLiftable, reasonParallelHome + "; ", reasonParallelStopped}
+	niwaLift     = liftReasons{reasonGateWriteNiwa, reasonGateWriteLiftable, "gate-write: no lift for {path}: ", reasonGateWriteStopped}
+	parallelLift = liftReasons{reasonParallelHome, reasonParallelLiftable, "gate-write: {path} is GNU parallel's configuration; ", reasonParallelStopped}
 )
 
 // stopped is the reason for a lift op.LiftStop stopped.
@@ -691,8 +691,27 @@ func gateWriteDecide(it *item, op *shellops.Operation, r liftReasons) func(Bindi
 		if e, ok := roleWriteFor(op.LiftPaths, b.DeclaredWrites); ok {
 			return sevDeny, RuleGateWrite, liftedByReason(r.what, e)
 		}
-		return sevDeny, RuleGateWrite, r.liftable
+		return sevDeny, RuleGateWrite, r.missing(it, op.LiftPaths, b.DeclaredWrites)
 	}
+}
+
+// missing returns the reason for a write of paths that entries don't all name,
+// and has it show the first path none of them names, when there are several.
+func (r liftReasons) missing(it *item, paths []string, entries []authority.RoleWrite) string {
+	if len(paths) < 2 {
+		return r.liftable
+	}
+	for _, p := range paths {
+		if _, ok := roleWriteFor([]string{p}, entries); ok {
+			continue
+		}
+		it.shown = ShownPath(p, PathEnv{})
+		if strings.HasPrefix(p, "~/") {
+			return parallelLift.liftable
+		}
+		return niwaLift.liftable
+	}
+	return r.liftable
 }
 
 // globWriteFor returns the first of entries that names the directory root,
@@ -731,13 +750,13 @@ func globWriteDecide(it *item, op *shellops.Operation) func(Binding, session, bo
 // fullPathDecide denies a gate-write a role could lift with each path written
 // in full. The reason says to write it so when an entry names every file;
 // otherwise the missing entry is the reason, as for a full path.
-func fullPathDecide(op *shellops.Operation, r liftReasons) func(Binding, session, bool) (severity, string, string) {
+func fullPathDecide(it *item, op *shellops.Operation, r liftReasons) func(Binding, session, bool) (severity, string, string) {
 	return func(b Binding, _ session, _ bool) (severity, string, string) {
 		for _, entries := range [][]authority.RoleWrite{b.RoleWrites, b.DeclaredWrites} {
 			if _, ok := roleWriteFor(op.LiftFull, entries); ok {
 				return sevDeny, RuleGateWrite, reasonGateWriteFullPath
 			}
 		}
-		return sevDeny, RuleGateWrite, r.liftable
+		return sevDeny, RuleGateWrite, r.missing(it, op.LiftFull, b.DeclaredWrites)
 	}
 }

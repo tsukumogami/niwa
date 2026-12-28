@@ -148,6 +148,64 @@ jobs:
       - name: Vet
         run: go vet ./...
 
+      # The two installs the last steps need come before the suites. A download
+      # that doesn't work then ends the job in its first minutes, not after
+      # both suites have passed.
+      #
+      # tsuku comes from tsukumogami/tsuku's setup-tsuku action, pinned by
+      # commit. The action checks the release's checksums.txt against a sha256
+      # committed in the action, checks the binary against that file, and only
+      # then installs it to $HOME/.tsuku/bin and puts bin and tools/current on
+      # PATH, so what executes here is decided by committed content rather
+      # than by an install script fetched at run time. A mismatch fails the
+      # step. The recipe-install check at the end relies on that install
+      # location. The ci-download action wraps it in a second attempt, so a
+      # release download that fails once doesn't fail the job.
+      # The suites run with those two folders on PATH: bin holds only tsuku,
+      # which no test runs, and tools/current stays empty until the
+      # recipe-install check.
+      - name: Install tsuku
+        if: matrix.os == 'ubuntu-latest'
+        uses: ./.github/actions/ci-download
+        with:
+          setup-tsuku: 'true'
+
+      # The Infisical CLI comes through tsuku, pinned. tsuku checks the
+      # download against the checksums.txt Infisical publishes with the
+      # release; the step fails if the installed CLI isn't the pinned version.
+      # The install is retried (retry-download.sh); the version check isn't.
+      #
+      # It goes to a tsuku home of its own, which is on no PATH: the suites
+      # have to run without an infisical, and the next step checks that. The
+      # step "Put the Infisical CLI on PATH" adds it after them.
+      #
+      # This download alone is retried for longer than a minute, because the
+      # long suites come after it: 6 attempts with 300 seconds of pauses, each
+      # attempt stopped after 60 seconds. A normal install takes 6 seconds. A
+      # wrong checksum, a version that isn't there or a failed verification
+      # gets the usual 3 attempts. At most 12 minutes in all; the step's
+      # own limit is only a last stop.
+      # scripts/ci/retry-download_test.sh runs this step's script.
+      - name: Install Infisical CLI
+        id: infisical
+        if: matrix.os == 'ubuntu-latest' && env.INFISICAL_CLIENT_ID != ''
+        timeout-minutes: 15
+        run: |
+          set -euo pipefail
+          export TSUKU_HOME="$RUNNER_TEMP/infisical-tsuku"
+          "$GITHUB_WORKSPACE/.github/actions/ci-download/retry-download.sh" --tool infisical --version "$INFISICAL_CLI_VERSION" --pauses "10 50 60 60 120" --attempt-limit 60 --short-on 'checksum mismatch|installation verification failed|version [^ ]+ not found' -- tsuku install "infisical@${INFISICAL_CLI_VERSION}"
+          version_line=$("$TSUKU_HOME/tools/current/infisical" --version)
+          echo "$version_line"
+          if [ "$version_line" != "infisical version ${INFISICAL_CLI_VERSION}" ]; then
+            echo "::error::expected infisical ${INFISICAL_CLI_VERSION}, got: $version_line"
+            exit 1
+          fi
+        env:
+          INFISICAL_CLIENT_ID: ${{ secrets.INFISICAL_CLIENT_ID }}
+          INFISICAL_CLI_VERSION: 0.43.132
+          GITHUB_TOKEN: ${{ github.token }}
+          TSUKU_NO_TELEMETRY: "1"
+
       # The functional suite runs with HOME and XDG_STATE_HOME pointing at two
       # directories that don't exist, on both platforms, and on Linux the unit
       # suite does too; the steps after the functional suite fail if either
@@ -162,8 +220,8 @@ jobs:
       # says, so the macOS check allows that one directory (see the step in
       # macos-functional). macOS's unit suite runs without the sentinels, in
       # the macos-unit job. The Infisical CLI is
-      # only installed further down, so no infisical binary is on PATH here;
-      # the step checks that.
+      # installed above, but in a folder that joins PATH only after the suites,
+      # so no infisical binary is on PATH here; the step checks that.
       - name: Point HOME and XDG_STATE_HOME at sentinels
         run: |
           if command -v infisical >/dev/null 2>&1; then
@@ -283,43 +341,14 @@ jobs:
       # Everything from here down is Linux-only: the vault and tsuku
       # integration steps consume shared credentials and rate limits that
       # gain nothing from a second platform, and the shell-init check inspects
-      # Go string output that does not vary by OS.
+      # Go string output that does not vary by OS. tsuku and the Infisical CLI
+      # are installed near the start of the job.
       #
-      # tsuku comes from tsukumogami/tsuku's setup-tsuku action, pinned by
-      # commit. The action checks the release's checksums.txt against a sha256
-      # committed in the action, checks the binary against that file, and only
-      # then installs it to $HOME/.tsuku/bin and puts bin and tools/current on
-      # PATH, so what executes here is decided by committed content rather
-      # than by an install script fetched at run time. A mismatch fails the
-      # step. The recipe-install check below relies on that install location.
-      # The ci-download action wraps it in a second attempt, so a release
-      # download that fails once doesn't fail the job.
-      - name: Install tsuku
-        if: matrix.os == 'ubuntu-latest'
-        uses: ./.github/actions/ci-download
-        with:
-          setup-tsuku: 'true'
-
-      # The Infisical CLI comes through tsuku, pinned. tsuku checks the
-      # download against the checksums.txt Infisical publishes with the
-      # release; the step fails if the installed CLI isn't the pinned version.
-      # The install is retried (retry-download.sh); the version check isn't.
-      - name: Install Infisical CLI
-        if: matrix.os == 'ubuntu-latest' && env.INFISICAL_CLIENT_ID != ''
-        run: |
-          set -euo pipefail
-          "$GITHUB_WORKSPACE/.github/actions/ci-download/retry-download.sh" --tool infisical --version "$INFISICAL_CLI_VERSION" -- tsuku install "infisical@${INFISICAL_CLI_VERSION}"
-          version_line=$(infisical --version)
-          echo "$version_line"
-          if [ "$version_line" != "infisical version ${INFISICAL_CLI_VERSION}" ]; then
-            echo "::error::expected infisical ${INFISICAL_CLI_VERSION}, got: $version_line"
-            exit 1
-          fi
-        env:
-          INFISICAL_CLIENT_ID: ${{ secrets.INFISICAL_CLIENT_ID }}
-          INFISICAL_CLI_VERSION: 0.43.132
-          GITHUB_TOKEN: ${{ github.token }}
-          TSUKU_NO_TELEMETRY: "1"
+      # The Infisical CLI joins the PATH here, behind the suites and the checks
+      # on them. When its install was skipped, so is this.
+      - name: Put the Infisical CLI on PATH
+        if: matrix.os == 'ubuntu-latest' && steps.infisical.outcome == 'success'
+        run: echo "$RUNNER_TEMP/infisical-tsuku/tools/current" >> "$GITHUB_PATH"
 
       - name: Vault integration tests
         if: matrix.os == 'ubuntu-latest' && env.INFISICAL_CLIENT_ID != ''
