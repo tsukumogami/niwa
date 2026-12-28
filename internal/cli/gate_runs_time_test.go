@@ -129,7 +129,7 @@ func stubGHReplies(t *testing.T, r ghReplies) {
 	}
 }
 
-// jobRerunForms are the re-runs that name a job, the ones with the most to
+// jobRerunForms are re-runs that name a job, the ones with the most to
 // read before the workflow is known.
 var jobRerunForms = []string{
 	"gh run rerun --job 77 --repo o/r",

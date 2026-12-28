@@ -170,8 +170,8 @@ func (r *ghReader) rerun() gate.RunInfo {
 // GitHub knows by that file, and the file on the branch or tag the dispatch
 // names, the default branch when it names none.
 //
-// A dispatch is decided by the file its run will use, so the gate reads that
-// file's name. A dispatch whose file or name it can't read is refused.
+// Here a dispatch is decided by the file its run will use, so the gate reads
+// that file's name. A dispatch whose file or name it can't read is refused.
 //
 // A ref can be a branch and a tag at once, so every file it could mean is
 // read and each one's name counts. A file with no name goes by its path.

@@ -2920,39 +2920,38 @@ set to anything, so it isn't used. The forms it reads are:
   `repos/<owner>/<repo>/actions/jobs/<id>/rerun`: a GET of the job and one of
   the workflow list, side by side, then one of the job's run
 
-A dispatch is decided by the file its run will use, so the gate reads that
-file's name. A dispatch whose file or name it can't read is refused. It reads
-a file in the layout workflow files normally have: each line that starts at
-the left margin is blank, a comment, a key of its own or a `- ` list item,
-with at most one bare `---` before them all. A bracket closing at the margin,
-a `%YAML` line or a byte order mark isn't read. The `name` is one line: text
-in quotes with no escapes, or plain text that starts with a letter or digit
-and that YAML can only read as text, which `on`, `2026` and `a: b` aren't. No
-indented line follows it. The name GitHub gives the workflow counts too, and when a branch
-and a tag share the name given, so do both files' names. A file with no
-`name` goes by its path.
+In these forms, a dispatch is decided by the file its run will use, so the gate
+reads that file's name. A dispatch whose file or name it can't read is refused.
+It reads a file in the layout workflow files normally have: each line that
+starts at the left margin is blank, a comment, a key of its own or a `- ` list
+item, with at most one bare `---` before them all. A bracket closing at the
+margin, a `%YAML` line or a byte order mark isn't read. The `name` is one line:
+text in quotes with no escapes, or plain text that starts with a letter or
+digit and that YAML can only read as text, which `on`, `2026` and `a: b`
+aren't. No indented line follows it. The name GitHub gives the workflow counts
+too, and when a branch and a tag share the name given, so do both files' names.
+A file with no `name` goes by its path.
 
-A re-run's workflow is the entry in the list with the run's workflow id. When
-the list's first hundred entries don't hold it, or gh can't read the list, it
-takes one more GET, of that workflow. The name the job reports counts too.
-When two names of one run differ, the stricter one decides, so this can only
-make a re-run a release.
+In these forms, a re-run's workflow is the entry in the list with the run's
+workflow id. When the list's first hundred entries don't hold it, or gh can't
+read the list, it takes one more GET, of that workflow. The name the job
+reports counts too. When two names of one run differ, the stricter one decides,
+so this can only make a re-run a release.
 
-A workflow the list doesn't name, by file or by display name, is a plain CI
-workflow: any session may dispatch it or re-run its runs. A listed one is
-`release-workflow`, decided by `cut-release`. A list entry written as a path
-(`.github/workflows/release.yml`) matches its file by base name. Nobody's
-ownership of the pull request is checked.
+A workflow read this way that the release list doesn't name, by file or by
+display name, is a plain CI workflow: any session may dispatch it or re-run its
+runs. A listed one is `release-workflow`, decided by `cut-release`. A list
+entry written as a path (`.github/workflows/release.yml`) matches its file by
+base name. Nobody's ownership of the pull request is checked.
 
-This is only as good as the list. A release workflow the list names by
-neither its file nor its display name is read as CI and let through, where
-before the lookup any unlisted workflow was refused. List every workflow
-that can publish a release, by its file. That includes a workflow whose
-other jobs are CI but which has a release job: one that runs only on a tag,
-say, or a `workflow_dispatch` input that publishes. A re-run or dispatch of
-it is read as CI unless the list names it. List by file because a display
-name can change, or differ from branch to branch, and every name would need
-an entry of its own.
+This is only as good as the list. A release workflow the list names by neither
+its file nor its display name is read as CI and let through. List every
+workflow that can publish a release, by its file. That includes a workflow
+whose other jobs are CI but which has a release job: one that runs only on a
+tag, say, or a `workflow_dispatch` input that publishes. A re-run or dispatch
+of it is read as CI unless the list names it. List by file because a display
+name can change, or differ from branch to branch, and every name would need an
+entry of its own.
 
 A workflow given by number or display name (`gh workflow run 4242`,
 `gh workflow run Nightly`) isn't looked up: it stays unresolved, so only a
@@ -2978,37 +2977,38 @@ Only a line that is one bare `gh` command is looked up. That means:
   (`{NAME}>`) and a here-document are refused.
 
 A bare `gh` command runs in the directory the hook payload names, with the
-session's own environment, and that's what the lookup reads. Anything around
-it could move gh to another repository or host: an assignment to `HOME`, a
-`GH_` or `GIT_` variable or `XDG_CONFIG_HOME`, arithmetic that writes one, a
-`cd`, a wrapper that changes the directory, the user or the environment. So
-every other line keeps the `unlisted-workflow` refusal it had before the
-lookup, even where it's harmless: `cd sub && gh run rerun 123` and
+session's own environment, and that's what the lookup reads. Anything around it
+could move gh to another repository or host: an assignment to `HOME`, a `GH_`
+or `GIT_` variable or `XDG_CONFIG_HOME`, arithmetic that writes one, a `cd`, a
+wrapper that changes the directory, the user or the environment. So one of the
+forms above with anything around it isn't looked up and is refused with
+`unlisted-workflow`, even where it's harmless: `cd sub && gh run rerun 123` and
 `gh run rerun 123 -R o/r; echo done` are both refused for a session that
 doesn't hold `cut-release`. Run the re-run as a command of its own to have it
 looked up.
 
 Within a bare command, the run or workflow is named exactly when an id is
-literal digits, `--job` is given at most once and with no run beside it, a
-file name is literal and made of letters, digits, `.`, `_` and `-`, every
-flag is one the command has, and the repository is known: a literal
-`-R`/`--repo` (`OWNER/REPO` or `HOST/OWNER/REPO`), given once, a literal owner
-and repository in the REST path (with a literal `--hostname` if there is one),
-or, with neither, the repository of the payload's directory. A REST path's
-`{owner}/{repo}` is that directory's repository too. A full `https://`
-endpoint isn't looked up.
-A dispatch that names a branch or tag has to name it once, as a literal name
-made of ASCII letters, digits and `. _ / + - # @ = ,`. The name can't start with
-`-`, `/`, `.`, `=` or `@`, end in `/` or `.`, hold `..` or `//`, or be longer than
-250 characters. A REST dispatch that takes its fields from a file (`--input`),
-or whose `ref` is given with `-F` as a number, `true`, `false` or `null`, isn't
-looked up.
+literal digits, `--job` is given at most once and with no run beside it, a file
+name is literal and made of letters, digits, `.`, `_` and `-`, every flag is
+one the command has, and the repository is known: a literal `-R`/`--repo`
+(`OWNER/REPO` or `HOST/OWNER/REPO`), given once, a literal owner and repository
+in the REST path (with a literal `--hostname` if there is one), or, with
+neither, the repository of the payload's directory. A REST path's
+`{owner}/{repo}` is that directory's repository too. A full `https://` endpoint
+isn't looked up. A dispatch that names a branch or tag has to name it once, as
+a literal name made of ASCII letters, digits and `. _ / + - # @ = ,`. The name
+can't start with `-`, `/`, `.`, `=` or `@`, end in `/` or `.`, hold `..` or
+`//`, or be longer than 250 characters. A REST dispatch that takes its fields
+from a file (`--input`), or whose `ref` is given with `-F` as a whole number,
+`true`, `false` or `null`, isn't looked up.
 
 Some spellings of a dispatch that passed before are refused now, because they
 aren't looked up: a branch or tag that is empty, given twice or breaks one of
 those rules, `--json=true`, a REST body from `--input`, a REST `ref` given with
-`-F` as a number, `true`, `false` or `null`, and a REST path with a `?`, a `%`
-or a `#` in it; write `gh workflow run ci.yml --ref dev -f key=value` instead.
+`-F` as a whole number, `true`, `false` or `null`, and a REST path with a `?`,
+a `%` or a `#` in it; write `gh workflow run ci.yml --ref dev -f key=value`
+instead. A branch whose real name breaks those rules needs another name, or a
+session holding `cut-release` to dispatch on it.
 
 The gate also keeps its earlier checks behind that rule: a line that writes
 one of those variables, runs `env` with an option or runs a program that
@@ -3054,11 +3054,11 @@ a reason that says what went wrong:
 unresolved (run-time-limit); could be release-workflow; the gate's time limit for reading a workflow (1 s at most) passed before GitHub had answered; run the command again
 ```
 
-A command that isn't looked up keeps `unlisted-workflow`, and its hint is the
-form that would be: for a re-run one run or one `--job` by its id in digits,
-for a dispatch the workflow by its file. A repository dispatch
-(`repos/<owner>/<repo>/dispatches`) can start any workflow that listens for
-it, so its hint is to dispatch the one you mean by its file.
+A refusal with `unlisted-workflow` is for a command that wasn't looked up, and
+its hint is the form that would be: for a re-run one run or one `--job` by its
+id in digits, for a dispatch the workflow by its file. A repository dispatch
+(`repos/<owner>/<repo>/dispatches`) can start any workflow that listens for it,
+so its hint is to dispatch the one you mean by its file.
 
 Each of these leaves the same operation unresolved, so a session holding
 `cut-release` is still decided by it. `niwa gate explain` looks workflows up

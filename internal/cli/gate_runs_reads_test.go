@@ -35,7 +35,7 @@ const (
 	dispatchRefCmd = "gh workflow run ci.yml -R o/r --ref dev"
 )
 
-// lookupForms are commands that are looked up, in both of gh's forms, with
+// lookupForms are commands that are looked up, gh's own and gh api's, with
 // the reads each can't do without when the workflow list leaves the workflow
 // out.
 var lookupForms = []struct {
@@ -490,9 +490,9 @@ func TestGateHookRerunIsAReleaseByAnyOfItsNames(t *testing.T) {
 	}
 }
 
-// A dispatch is judged by the file on the ref it names, in both of gh's
-// forms: a name there that the release list holds makes it a release, and a
-// file with no name goes by its path.
+// A dispatch that is looked up is judged by the file on the ref it names, as
+// gh workflow run and as gh api: a name there that the release list holds
+// makes it a release, and a file with no name goes by its path.
 func TestGateHookDispatchIsJudgedByTheFileOnItsRef(t *testing.T) {
 	gateTestEnv(t)
 	_, lacking := gateWorkspace(t, authority.Autonomous, authority.MergePR)
