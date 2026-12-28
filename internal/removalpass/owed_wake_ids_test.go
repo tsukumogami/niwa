@@ -503,6 +503,44 @@ func TestOwedWakes_InTwoInstancesEnd(t *testing.T) {
 	}
 }
 
+// Only a whole turn after the stop ends the wake by a transcript that lacks the
+// stopped turn's line.
+func TestOwedWakes_InTwoInstancesNoWholeTurn(t *testing.T) {
+	for name, there := range map[string]func(t *testing.T, c *cut) string{
+		"a prompt with no answer": func(t *testing.T, c *cut) string {
+			return c.prompt(t, "prompt-2", c.stopped.Add(10*time.Hour))
+		},
+		"a turn cut off": func(t *testing.T, c *cut) string { return c.laterCut(t, 10*time.Hour) },
+		"a turn without a date": func(t *testing.T, c *cut) string {
+			at := c.stopped.Add(10 * time.Hour).Format(time.RFC3339Nano)
+			later := strings.Replace(c.laterTurn(t), at, "not a time", 1)
+			if !strings.Contains(later, "not a time") {
+				t.Fatal("the prompt's time wasn't replaced")
+			}
+			return later
+		},
+		"a turn dated at the stop": func(t *testing.T, c *cut) string {
+			return c.prompt(t, "prompt-2", c.stopped) + c.answer(t, "answer-2", c.stopped, map[string]any{"type": "text", "text": "done"})
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := fixturews.New(t)
+			w.Use(t)
+			c := newCut(t, w)
+			c.remap(t, func(m *workspace.SessionMapping) {
+				m.InstancePath, m.InstanceName = w.Running.Dir, w.Running.Instance
+			})
+			c.owe(t, w.Stopped.ID)
+			writeFile(t, filepath.Join(filepath.Dir(w.TranscriptPath(w.Running)), w.Stopped.ID+".jsonl"), there(t, c))
+			for what, dir := range map[string]string{"first": w.Stopped.Dir, "second": w.Running.Dir} {
+				if items := removalpass.OwedWakeItems(w.Root, dir); len(items) != 1 || !strings.Contains(items[0].Reason, w.Stopped.ID) {
+					t.Errorf("the %s instance's items are %+v, want one for the session", what, items)
+				}
+			}
+		})
+	}
+}
+
 // A pass keeps the instance for the wake and for nothing else: with nothing
 // owed, the same instance goes.
 func TestRun_KeepsAnInstanceOwedAWakeWithoutAMarker(t *testing.T) {
