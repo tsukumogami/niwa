@@ -379,7 +379,7 @@ func (r ghReading) mayHideFlag(takes int) bool {
 		return false
 	}
 	for _, a := range r.pos {
-		if !a.literal && strings.HasPrefix(a.val, NonLiteral) || a.glob && strings.IndexAny(a.pattern(), "*?[") == 0 {
+		if !a.literal && strings.HasPrefix(a.val, NonLiteral) || a.glob && strings.IndexAny(a.pattern(), "*?[{") == 0 {
 			return true
 		}
 	}
