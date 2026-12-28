@@ -32,10 +32,27 @@ func ProcessCommand(pid int) string {
 	return commandLabel(exe, argv)
 }
 
+// AttachedTo reports whether the process pid is `claude attach <short>`, a
+// terminal that shows the background session whose job has the short id short.
+// A process that can't be read isn't one, and neither is one with another word
+// before the id. The words are compared and never shown.
+func AttachedTo(pid int, short string) bool {
+	exe, argv, err := readProcWords(pid, 3)
+	if err != nil || short == "" || len(argv) < 3 || argv[1] != "attach" || argv[2] != short {
+		return false
+	}
+	// The program file is named for its version where Claude Code installed it,
+	// so the word it was started as counts too.
+	return filepath.Base(argv[0]) == "claude" || filepath.Base(exe) == "claude"
+}
+
 // readProcCommand reads the executable path and the first two words of the
 // command line of the process pid. A variable so a test can give it a process
 // that isn't there.
-var readProcCommand = readProcCommandOS
+var readProcCommand = func(pid int) (exe string, argv []string, err error) { return readProcWords(pid, 2) }
+
+// readProcWords is readProcCommand for the first n words.
+var readProcWords = readProcWordsOS
 
 // parseProcArgs2Command reads the executable path and the first two words of
 // the command line out of a KERN_PROCARGS2 buffer: argc, the path, the zero
@@ -44,6 +61,11 @@ var readProcCommand = readProcCommandOS
 // beyond that are an empty first word. What follows one can't be told apart
 // from the environment once more words are empty, so no other word is read.
 func parseProcArgs2Command(buf []byte) (exe string, argv []string, err error) {
+	return parseProcArgs2Words(buf, 2)
+}
+
+// parseProcArgs2Words is parseProcArgs2Command for the first n words.
+func parseProcArgs2Words(buf []byte, n int) (exe string, argv []string, err error) {
 	if len(buf) < 4 {
 		return "", nil, errors.New("the process arguments are cut short")
 	}
@@ -58,7 +80,7 @@ func parseProcArgs2Command(buf []byte) (exe string, argv []string, err error) {
 		return string(path), []string{""}, nil
 	}
 	rest = words
-	for len(argv) < min(argc, 2) {
+	for len(argv) < min(argc, n) {
 		word, after, ok := bytes.Cut(rest, []byte{0})
 		if !ok {
 			return "", nil, errors.New("the process arguments are cut short")
@@ -70,12 +92,15 @@ func parseProcArgs2Command(buf []byte) (exe string, argv []string, err error) {
 }
 
 // parseCmdline reads the first two words out of a /proc/<pid>/cmdline file.
-func parseCmdline(data []byte) []string {
+func parseCmdline(data []byte) []string { return parseCmdlineWords(data, 2) }
+
+// parseCmdlineWords is parseCmdline for the first n words.
+func parseCmdlineWords(data []byte, n int) []string {
 	if len(data) == 0 {
 		return nil
 	}
 	var words []string
-	for len(words) < 2 {
+	for len(words) < n {
 		word, rest, more := bytes.Cut(data, []byte{0})
 		words = append(words, string(word))
 		if !more || len(rest) == 0 {
