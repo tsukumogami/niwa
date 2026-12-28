@@ -10,9 +10,8 @@
 // and the instance is a base name.
 //
 // It is kept apart from the gate's verdict log, which is one file for every
-// session and waits for its lock when it rotates: here a busy session can't
-// push another's entries out, a session's files go by age, and no wait is
-// longer than the caller's limit.
+// session and rotates by size alone: here a busy session can't push another's
+// entries out, and a session's files go by age. AppendWithin bounds the wait.
 package gaterecord
 
 import (
@@ -49,11 +48,11 @@ const (
 	// MaxSteps is how many distinct steps one entry lists; More counts the
 	// rest. A command line rarely has more than a few.
 	MaxSteps = 8
-	// maxField bounds each name, and maxReason each reason, in bytes. The
+	// maxField bounds each name, and MaxReason each reason, in bytes. The
 	// gate cuts a reason to its own MaxReason, which must not be larger, or
 	// the end of a reason is lost here.
 	maxField  = 128
-	maxReason = 300
+	MaxReason = 300
 )
 
 // Entry is one line of the record. The caller sets every field but V.
@@ -171,7 +170,7 @@ func (e Entry) printable() Entry {
 	e.Steps = slices.Clone(e.Steps)
 	for i := range e.Steps {
 		s := &e.Steps[i]
-		s.Operation, s.Verdict, s.Reason = CleanField(s.Operation), CleanField(s.Verdict), cleanTo(s.Reason, maxReason)
+		s.Operation, s.Verdict, s.Reason = CleanField(s.Operation), CleanField(s.Verdict), cleanTo(s.Reason, MaxReason)
 		s.Needs = slices.Clone(s.Needs)
 		for j := range s.Needs {
 			s.Needs[j].Authority = CleanField(s.Needs[j].Authority)

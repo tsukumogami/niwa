@@ -18,9 +18,10 @@ const (
 )
 
 // removeExpired removes the files in dir whose last entry is more than Keep
-// before now, at most maxRemove of them at a time. Once none is left it
-// writes the day (UTC) down and doesn't look again that day, so a removal cut
-// off by maxRemove or by the end of its process goes on at the next write.
+// before now, at most maxRemove of them at a time. Once it has been
+// through them all it writes the day (UTC) down and doesn't look again that
+// day, so a removal cut off by maxRemove or by the end of its process goes on
+// at the next write.
 //
 // A session's set-aside file goes only when the file that replaced it is
 // gone, so a session still writing keeps its newest entries whatever the age

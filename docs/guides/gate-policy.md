@@ -3217,8 +3217,9 @@ whether an authority it needs is held, otherwise than the last answer before it
 from the same instance. An `unknown` answer is passed over. A mark means look
 here, not that something is wrong: a grant that was changed between the two
 gives one too. A step refused although its authority is held gives none, since
-the two read the same. Only the steps an entry lists are compared, not the ones
-it counts.
+the two read the same. After an entry of a version this niwa doesn't know, a
+step isn't compared until the next answer. Only the steps an entry lists are
+compared, not the ones it counts.
 
 The mark compares with an answer before the step. The gate decides a whole
 command line before any of it runs, so in a line that runs `niwa authority check`

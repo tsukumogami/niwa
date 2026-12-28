@@ -131,7 +131,7 @@ func TestAppendCleansAndBoundsFields(t *testing.T) {
 	if !strings.HasPrefix(got.Instance, "in?st?é") || len(got.Instance) > maxField {
 		t.Errorf("instance = %q", got.Instance)
 	}
-	if len(got.Steps[0].Reason) != maxReason || got.Steps[0].Needs[0].Authority != "a?[31m" {
+	if len(got.Steps[0].Reason) != MaxReason || got.Steps[0].Needs[0].Authority != "a?[31m" {
 		t.Errorf("step = %+v", got.Steps[0])
 	}
 }

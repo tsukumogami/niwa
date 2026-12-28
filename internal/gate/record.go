@@ -19,8 +19,8 @@ const (
 // hold a configured entry or a word of the command.
 const (
 	recordNoGrant        = "the session's grant couldn't be read"
-	recordRule           = "matches a workspace command rule"
-	recordPossibleRule   = "could match a workspace command rule"
+	recordRule           = "matches a command rule"
+	recordPossibleRule   = "could match a command rule"
 	recordUndispatched   = "asked for a session niwa didn't dispatch"
 	recordHelpForm       = "a help form or a marked dry run, which runs nothing"
 	recordRoleLift       = "a role the session holds lets it through"

@@ -165,6 +165,13 @@ func TestStepFaultChangesNoVerdict(t *testing.T) {
 	}
 }
 
+// The record cuts a reason to its own limit, which must hold the gate's.
+func TestRecordHoldsAWholeReason(t *testing.T) {
+	if MaxReason > gaterecord.MaxReason {
+		t.Errorf("a gate reason has up to %d bytes and the record keeps %d", MaxReason, gaterecord.MaxReason)
+	}
+}
+
 // A script listed under two authorities needs both, and the step says which
 // one is held.
 func TestStepOfAScriptUnderTwoAuthorities(t *testing.T) {
