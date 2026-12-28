@@ -72,33 +72,43 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  test:
-    # The unit and functional suites run on both platforms: Linux in this
-    # job, macOS in the macos-unit and macos-functional jobs below. niwa
-    # reads process state and compares filesystem paths, and both differ
-    # enough between Linux and Darwin that a Linux-only matrix let
-    # macOS-specific breakage sit undetected: /var is a symlink to
-    # /private/var on macOS, so paths the code resolves stopped matching
-    # paths it did not, and the /proc-only start-time probe silently
-    # degraded to "assume alive", disabling PID-recycle detection. Both were
-    # invisible to CI and loud on every macOS developer's machine.
-    #
-    # The other steps below the unit suite stay Linux-only, each for its own
-    # reason -- see the comment on each. The matrix holds one entry so the
-    # check keeps its "Test (ubuntu-latest)" name.
-    #
-    # Every pull request runs this job, draft or not. A ready pull request,
-    # the push to main and a dispatch also run the macOS jobs. Run as one job, the
-    # macOS suites took about 35 minutes against about 14 for this one, so
-    # they are sliced into shards that each finish inside this job's time,
-    # and a ready pull request waits no longer than Linux makes it wait. A
-    # draft runs Linux only and spends no macOS time.
-    name: Test
-    runs-on: ${{ matrix.os }}
+  # What a change has to pass on Linux runs in the three jobs below, side by
+  # side: the unit suite in four parts, the functional suite, and the short
+  # checks. "Test (ubuntu-latest)" at the end stands for all of them. The unit
+  # and functional suites run on macOS too, in macos-unit and macos-functional.
+  # niwa reads process state and compares filesystem paths, and both differ
+  # enough between Linux and Darwin that a Linux-only matrix let
+  # macOS-specific breakage sit undetected: /var is a symlink to
+  # /private/var on macOS, so paths the code resolves stopped matching
+  # paths it did not, and the /proc-only start-time probe silently
+  # degraded to "assume alive", disabling PID-recycle detection. Both were
+  # invisible to CI and loud on every macOS developer's machine.
+  #
+  # Every pull request runs the Linux jobs, draft or not. A ready pull request,
+  # the push to main and a dispatch also run the macOS jobs, which are sliced
+  # into shards of their own. A draft runs Linux only and spends no macOS time.
+  #
+  # None of the three has an `if`, `needs` or `continue-on-error`, at the job or
+  # at a step that runs a suite: each starts at once for every run, and a
+  # failure in it is red under a name that says what failed. The release
+  # requires these jobs by name, so rename or add one in prepare-release.yml
+  # too, and add a new job to the `needs` of `test`.
+  # scripts/check-release-required-checks.sh and internal/verificationmap fail
+  # when that's forgotten.
+  linux-unit:
+    # One job for each part scripts/ci/unit-suite.sh knows. The three parts of
+    # internal/cli don't share a job: that package has tests that watch the
+    # clock, and parts that share processors come closer to their time limit.
+    name: Test (Linux unit, ${{ matrix.part }})
+    runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest]
+        part:
+          - other packages
+          - internal/cli 1 of 3
+          - internal/cli 2 of 3
+          - internal/cli 3 of 3
 
     steps:
       - name: Checkout
@@ -112,106 +122,12 @@ jobs:
           go-version-file: 'go.mod'
           cache-dependency-path: go.sum
 
-      # Tidiness is a property of the checked-in go.mod, not of the runner, so
-      # one platform answers it for both.
-      # Copied into .claude/shirabe-extensions/work-on.md (the /work-on verification map), with any deliberate differences noted there; change both together.
-      - name: Verify go.mod is tidy
-        if: matrix.os == 'ubuntu-latest'
-        run: |
-          go mod tidy
-          if ! git diff --exit-code go.mod go.sum; then
-            echo "::error::go.mod or go.sum is not tidy. Run 'go mod tidy' and commit."
-            exit 1
-          fi
-
-      # Same reasoning as the tidiness check above: gofmt's output is a property
-      # of the checked-in files and does not vary by GOOS, so one platform
-      # answers it for both. Nothing gated formatting before this, and twelve
-      # files had drifted by the time it was added -- which is the real cost of
-      # leaving it ungated, because the next `gofmt -w` sweeps every one of them
-      # into whatever PR happens to run it.
-      # Copied into .claude/shirabe-extensions/work-on.md (the /work-on verification map), with any deliberate differences noted there; change both together.
-      - name: Verify gofmt
-        if: matrix.os == 'ubuntu-latest'
-        run: |
-          unformatted=$(gofmt -l .)
-          if [ -n "$unformatted" ]; then
-            echo "::error::These files are not gofmt-clean. Run 'gofmt -w' and commit."
-            echo "$unformatted"
-            exit 1
-          fi
-
-      # Worth running on both: vet type-checks the files selected by the
-      # current GOOS, so the darwin build-tagged sources are only ever checked
-      # by the macos-unit job.
-      # Copied into .claude/shirabe-extensions/work-on.md (the /work-on verification map), with any deliberate differences noted there; change both together.
-      - name: Vet
-        run: go vet ./...
-
-      # The two installs the last steps need come before the suites. A download
-      # that doesn't work then ends the job in its first minutes, not after
-      # both suites have passed.
-      #
-      # tsuku comes from tsukumogami/tsuku's setup-tsuku action, pinned by
-      # commit. The action checks the release's checksums.txt against a sha256
-      # committed in the action, checks the binary against that file, and only
-      # then installs it to $HOME/.tsuku/bin and puts bin and tools/current on
-      # PATH, so what executes here is decided by committed content rather
-      # than by an install script fetched at run time. A mismatch fails the
-      # step. The recipe-install check at the end relies on that install
-      # location. The ci-download action wraps it in a second attempt, so a
-      # release download that fails once doesn't fail the job.
-      # The suites run with those two folders on PATH: bin holds only tsuku,
-      # which no test runs, and tools/current stays empty until the
-      # recipe-install check.
-      - name: Install tsuku
-        if: matrix.os == 'ubuntu-latest'
-        uses: ./.github/actions/ci-download
-        with:
-          setup-tsuku: 'true'
-
-      # The Infisical CLI comes through tsuku, pinned. tsuku checks the
-      # download against the checksums.txt Infisical publishes with the
-      # release; the step fails if the installed CLI isn't the pinned version.
-      # The install is retried (retry-download.sh); the version check isn't.
-      #
-      # It goes to a tsuku home of its own, which is on no PATH: the suites
-      # have to run without an infisical, and the next step checks that. The
-      # step "Put the Infisical CLI on PATH" adds it after them.
-      #
-      # This download alone is retried for longer than a minute, because the
-      # long suites come after it: 6 attempts with 300 seconds of pauses, each
-      # attempt stopped after 60 seconds. A normal install takes 6 seconds. A
-      # wrong checksum, a version that isn't there or a failed verification
-      # gets the usual 3 attempts. At most 12 minutes in all; the step's
-      # own limit is only a last stop.
-      # scripts/ci/retry-download_test.sh runs this step's script.
-      - name: Install Infisical CLI
-        id: infisical
-        if: matrix.os == 'ubuntu-latest' && env.INFISICAL_CLIENT_ID != ''
-        timeout-minutes: 15
-        run: |
-          set -euo pipefail
-          export TSUKU_HOME="$RUNNER_TEMP/infisical-tsuku"
-          "$GITHUB_WORKSPACE/.github/actions/ci-download/retry-download.sh" --tool infisical --version "$INFISICAL_CLI_VERSION" --pauses "10 50 60 60 120" --attempt-limit 60 --short-on 'checksum mismatch|installation verification failed|version [^ ]+ not found' -- tsuku install "infisical@${INFISICAL_CLI_VERSION}"
-          version_line=$("$TSUKU_HOME/tools/current/infisical" --version)
-          echo "$version_line"
-          if [ "$version_line" != "infisical version ${INFISICAL_CLI_VERSION}" ]; then
-            echo "::error::expected infisical ${INFISICAL_CLI_VERSION}, got: $version_line"
-            exit 1
-          fi
-        env:
-          INFISICAL_CLIENT_ID: ${{ secrets.INFISICAL_CLIENT_ID }}
-          INFISICAL_CLI_VERSION: 0.43.132
-          GITHUB_TOKEN: ${{ github.token }}
-          TSUKU_NO_TELEMETRY: "1"
-
-      # The functional suite runs with HOME and XDG_STATE_HOME pointing at two
-      # directories that don't exist, on both platforms, and on Linux the unit
-      # suite does too; the steps after the functional suite fail if either
-      # one appeared. niwa keeps a store of last-resolved secret values under
-      # XDG_STATE_HOME, and no test may read or write the developer's store
-      # or home directory; a test that forgets to isolate itself shows up
+      # The suites run with HOME and XDG_STATE_HOME pointing at two directories
+      # that don't exist: the unit suite here, the functional suite in
+      # linux-functional and macos-functional. A step after the suite fails if
+      # either one appeared. niwa keeps a store of last-resolved secret values
+      # under XDG_STATE_HOME, and no test may read or write the developer's
+      # store or home directory; a test that forgets to isolate itself shows up
       # here as a sentinel that got created. Go's own caches are pinned to
       # where they already are, and XDG_CONFIG_HOME to a scratch directory
       # for Go's telemetry files; niwa's own config directory must not appear
@@ -219,9 +135,8 @@ jobs:
       # On macOS Go keeps its telemetry under HOME whatever XDG_CONFIG_HOME
       # says, so the macOS check allows that one directory (see the step in
       # macos-functional). macOS's unit suite runs without the sentinels, in
-      # the macos-unit job. The Infisical CLI is
-      # installed above, but in a folder that joins PATH only after the suites,
-      # so no infisical binary is on PATH here; the step checks that.
+      # the macos-unit job. The suites have to run without an infisical on
+      # PATH, and this step checks that.
       - name: Point HOME and XDG_STATE_HOME at sentinels
         run: |
           if command -v infisical >/dev/null 2>&1; then
@@ -237,55 +152,14 @@ jobs:
             echo "SENTINEL_CONFIG=$RUNNER_TEMP/scratch-config"
           } >> "$GITHUB_ENV"
 
-      # -race on both platforms. The package-level state `niwa dispatch` used
-      # to mutate raced under concurrent dispatch and went unnoticed because
-      # nothing ran the detector; keeping it in the gate is what stops that
-      # recurring.
-      # The Linux unit suite runs under umask 0002 and macOS's under the
-      # runner's default (niwa#714). internal/cli's TestMain sets umask 022
-      # itself, as the functional suite's does, so this reaches every other
-      # package: a test there whose files take their modes from the umask
-      # fails here rather than only on a developer's host whose umask is 0002.
-      # Copied into .claude/shirabe-extensions/work-on.md (the /work-on verification map), with any deliberate differences noted there; change both together.
       # The shellops differential tests run the classifier's corpus and grammar
       # slots in real bash and zsh. The Ubuntu image has bash but not zsh, and
       # without NIWA_SHELLOPS_REQUIRE_SHELLS those tests skip on a missing shell
       # rather than fail, so a runner image change can't turn them off quietly.
       - name: Install zsh
-        if: matrix.os == 'ubuntu-latest'
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends zsh
 
-      # The tests of the scripts that pick and run the unit suite, below and in
-      # macos-unit, where a failing one only warns. Here it fails the job
-      # before the suite: these take seconds, and a suite picked or judged by a
-      # broken script says nothing either way.
-      - name: Test the unit suite's scripts
-        if: matrix.os == 'ubuntu-latest'
-        run: |
-          scripts/ci/cli-shard_test.sh
-          scripts/ci/check-split_test.sh
-          scripts/ci/macos-packages_test.sh
-          scripts/ci/go-test-report_test.sh
-          scripts/ci/unit-suite_test.sh
-
-      # The whole race suite in five go test runs, one after the other on this
-      # runner: every package but internal/cli, then internal/cli's tests that
-      # read docs/, then the rest of its tests in three parts, since -timeout
-      # applies to each package on its own and internal/cli came close to it.
-      # macOS splits all of internal/cli's tests into four jobs. Here the
-      # parts share this job because its name has to mean that the whole suite
-      # ran: the release's required checks and the /work-on verification map
-      # rely on that. The script's header has the
-      # rest: the limits, the check that no test is lost, the tests left out by
-      # name.
-      - name: Test (sentinel HOME)
-        if: matrix.os == 'ubuntu-latest'
-        env:
-          NIWA_SHELLOPS_REQUIRE_SHELLS: '1'
-        run: |
-          umask 0002 && HOME="$SENTINEL_HOME" XDG_STATE_HOME="$SENTINEL_STATE" XDG_CONFIG_HOME="$SENTINEL_CONFIG" scripts/ci/unit-suite.sh
-
-      # Record what the checkout looks like before the functional suite runs, so
+      # Record what the checkout looks like before the suite runs, so
       # the check after it can prove the suite left it alone. rev-parse rather
       # than symbolic-ref: actions/checkout leaves a detached HEAD, so a
       # symbolic-ref guard would be red on every run for no reason.
@@ -296,16 +170,29 @@ jobs:
           echo "head=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
           git status --porcelain > /tmp/repo-status-before.txt
 
-      # Both platforms, under the sentinels above (macOS in the
-      # macos-functional job, in shards). The suite drives real git,
-      # BSD and GNU userland and the platform's path canonicalization, so a
-      # regression on one platform is invisible from the other.
+      # -race on both platforms. The package-level state `niwa dispatch` used
+      # to mutate raced under concurrent dispatch and went unnoticed because
+      # nothing ran the detector; keeping it in the gate is what stops that
+      # recurring.
+      # The Linux unit suite runs under umask 0002 and macOS's under the
+      # runner's default (niwa#714). internal/cli's TestMain sets umask 022
+      # itself, as the functional suite's does, so this reaches every other
+      # package: a test there whose files take their modes from the umask
+      # fails here rather than only on a developer's host whose umask is 0002.
+      #
+      # The script compares all four parts with the full lists of packages and
+      # tests before it runs the one it's given. Its header has the rest: the
+      # limits, and the tests left out by name.
       # Copied into .claude/shirabe-extensions/work-on.md (the /work-on verification map), with any deliberate differences noted there; change both together.
-      - name: Functional tests
-        run: HOME="$SENTINEL_HOME" XDG_STATE_HOME="$SENTINEL_STATE" XDG_CONFIG_HOME="$SENTINEL_CONFIG" make test-functional
+      - name: Test (sentinel HOME)
+        env:
+          NIWA_SHELLOPS_REQUIRE_SHELLS: '1'
+          PART: ${{ matrix.part }}
+        run: |
+          umask 0002 && HOME="$SENTINEL_HOME" XDG_STATE_HOME="$SENTINEL_STATE" XDG_CONFIG_HOME="$SENTINEL_CONFIG" scripts/ci/unit-suite.sh "$PART"
 
-      - name: Verify the suites left the sentinels alone
-        if: always() && matrix.os == 'ubuntu-latest' && env.SENTINEL_HOME != ''
+      - name: Verify the suite left the sentinels alone
+        if: always() && env.SENTINEL_HOME != ''
         run: |
           for d in "$SENTINEL_HOME" "$SENTINEL_STATE" "$SENTINEL_CONFIG/niwa"; do
             if [ -e "$d" ]; then
@@ -338,20 +225,206 @@ jobs:
           fi
           echo "OK: HEAD unchanged and the working tree is as the suite found it"
 
-      # Everything from here down is Linux-only: the vault and tsuku
-      # integration steps consume shared credentials and rate limits that
-      # gain nothing from a second platform, and the shell-init check inspects
-      # Go string output that does not vary by OS. tsuku and the Infisical CLI
-      # are installed near the start of the job.
+  linux-functional:
+    name: Test (Linux functional)
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd  # v6.0.2
+        with:
+          persist-credentials: false
+
+      - name: Set up Go
+        uses: actions/setup-go@7a3fe6cf4cb3a834922a1244abfce67bcef6a0c5  # v6.2.0
+        with:
+          go-version-file: 'go.mod'
+          cache-dependency-path: go.sum
+
+      # The steps around the suite are linux-unit's, and the reasons are there.
+      - name: Point HOME and XDG_STATE_HOME at sentinels
+        run: |
+          if command -v infisical >/dev/null 2>&1; then
+            echo "::error::an infisical binary is on PATH before the suites run: $(command -v infisical)"
+            exit 1
+          fi
+          {
+            echo "GOCACHE=$(go env GOCACHE)"
+            echo "GOMODCACHE=$(go env GOMODCACHE)"
+            echo "GOPATH=$(go env GOPATH)"
+            echo "SENTINEL_HOME=$RUNNER_TEMP/sentinel-home"
+            echo "SENTINEL_STATE=$RUNNER_TEMP/sentinel-state"
+            echo "SENTINEL_CONFIG=$RUNNER_TEMP/scratch-config"
+          } >> "$GITHUB_ENV"
+
+      - name: Install zsh
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends zsh
+
+      - name: Snapshot repository state
+        id: repo-before
+        run: |
+          echo "head=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          git status --porcelain > /tmp/repo-status-before.txt
+
+      # Both platforms, under the sentinels (macOS in the
+      # macos-functional job, in shards). The suite drives real git,
+      # BSD and GNU userland and the platform's path canonicalization, so a
+      # regression on one platform is invisible from the other.
+      # Copied into .claude/shirabe-extensions/work-on.md (the /work-on verification map), with any deliberate differences noted there; change both together.
+      - name: Functional tests
+        run: HOME="$SENTINEL_HOME" XDG_STATE_HOME="$SENTINEL_STATE" XDG_CONFIG_HOME="$SENTINEL_CONFIG" make test-functional
+
+      - name: Verify the suite left the sentinels alone
+        if: always() && env.SENTINEL_HOME != ''
+        run: |
+          for d in "$SENTINEL_HOME" "$SENTINEL_STATE" "$SENTINEL_CONFIG/niwa"; do
+            if [ -e "$d" ]; then
+              find "$d" -maxdepth 4 | head -50
+              echo "::error::$d exists: something wrote under HOME, XDG_STATE_HOME or niwa's config directory instead of its own sandbox"
+              exit 1
+            fi
+          done
+          echo "OK: neither sentinel directory exists, and nothing wrote niwa config"
+
+      - name: Verify the suite left the checkout alone
+        if: always() && steps.repo-before.outcome == 'success'
+        run: |
+          after_head=$(git rev-parse HEAD)
+          if [ "$after_head" != "${{ steps.repo-before.outputs.head }}" ]; then
+            echo "::error::The test run moved HEAD from ${{ steps.repo-before.outputs.head }} to $after_head. A test reached the real repository."
+            exit 1
+          fi
+          git status --porcelain > /tmp/repo-status-after.txt
+          if ! diff -u /tmp/repo-status-before.txt /tmp/repo-status-after.txt; then
+            echo "::error::The test run modified the checkout. A test wrote outside its sandbox."
+            exit 1
+          fi
+          echo "OK: HEAD unchanged and the working tree is as the suite found it"
+
+  linux-checks:
+    # The checks that take seconds, and the ones that need tsuku or a
+    # credential. No suite runs here.
+    name: Test (Linux checks)
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd  # v6.0.2
+        with:
+          persist-credentials: false
+
+      - name: Set up Go
+        uses: actions/setup-go@7a3fe6cf4cb3a834922a1244abfce67bcef6a0c5  # v6.2.0
+        with:
+          go-version-file: 'go.mod'
+          cache-dependency-path: go.sum
+
+      # Tidiness is a property of the checked-in go.mod, not of the runner, so
+      # one platform answers it for both.
+      # Copied into .claude/shirabe-extensions/work-on.md (the /work-on verification map), with any deliberate differences noted there; change both together.
+      - name: Verify go.mod is tidy
+        run: |
+          go mod tidy
+          if ! git diff --exit-code go.mod go.sum; then
+            echo "::error::go.mod or go.sum is not tidy. Run 'go mod tidy' and commit."
+            exit 1
+          fi
+
+      # Same reasoning as the tidiness check above: gofmt's output is a property
+      # of the checked-in files and does not vary by GOOS, so one platform
+      # answers it for both. Nothing gated formatting before this, and twelve
+      # files had drifted by the time it was added -- which is the real cost of
+      # leaving it ungated, because the next `gofmt -w` sweeps every one of them
+      # into whatever PR happens to run it.
+      # Copied into .claude/shirabe-extensions/work-on.md (the /work-on verification map), with any deliberate differences noted there; change both together.
+      - name: Verify gofmt
+        run: |
+          unformatted=$(gofmt -l .)
+          if [ -n "$unformatted" ]; then
+            echo "::error::These files are not gofmt-clean. Run 'gofmt -w' and commit."
+            echo "$unformatted"
+            exit 1
+          fi
+
+      # Vet type-checks the files selected by the current GOOS, so the darwin
+      # build-tagged sources are only ever checked by the macos-unit job.
+      # Copied into .claude/shirabe-extensions/work-on.md (the /work-on verification map), with any deliberate differences noted there; change both together.
+      - name: Vet
+        run: go vet ./...
+
+      # The tests of the scripts that pick and run the unit suite, in linux-unit
+      # and in macos-unit, where a failing one only warns. Here it fails the
+      # job, and with it "Test (ubuntu-latest)": a suite picked or judged by a
+      # broken script says nothing either way.
+      - name: Test the unit suite's scripts
+        run: |
+          scripts/ci/cli-shard_test.sh
+          scripts/ci/check-split_test.sh
+          scripts/ci/macos-packages_test.sh
+          scripts/ci/go-test-report_test.sh
+          scripts/ci/unit-suite_test.sh
+
+      # tsuku comes from tsukumogami/tsuku's setup-tsuku action, pinned by
+      # commit. The action checks the release's checksums.txt against a sha256
+      # committed in the action, checks the binary against that file, and only
+      # then installs it to $HOME/.tsuku/bin and puts bin and tools/current on
+      # PATH, so what executes here is decided by committed content rather
+      # than by an install script fetched at run time. A mismatch fails the
+      # step. The recipe-install check at the end relies on that install
+      # location. The ci-download action wraps it in a second attempt, so a
+      # release download that fails once doesn't fail the job.
+      - name: Install tsuku
+        uses: ./.github/actions/ci-download
+        with:
+          setup-tsuku: 'true'
+
+      # The Infisical CLI comes through tsuku, pinned. tsuku checks the
+      # download against the checksums.txt Infisical publishes with the
+      # release; the step fails if the installed CLI isn't the pinned version.
+      # The install is retried (retry-download.sh); the version check isn't.
       #
-      # The Infisical CLI joins the PATH here, behind the suites and the checks
-      # on them. When its install was skipped, so is this.
+      # It goes to a tsuku home of its own, apart from the one the
+      # recipe-install check uses. The next step puts it on PATH. The jobs that
+      # run the suites don't have it, and check that.
+      #
+      # This download alone is retried for longer than a minute, since a job
+      # that fails here leaves the whole run red: 6 attempts with 300 seconds of
+      # pauses, each attempt stopped after 60 seconds. A normal install takes 6
+      # seconds. A wrong checksum, a version that isn't there or a failed verification
+      # gets the usual 3 attempts. At most 12 minutes in all; the step's
+      # own limit is only a last stop.
+      # scripts/ci/retry-download_test.sh runs this step's script.
+      - name: Install Infisical CLI
+        id: infisical
+        if: env.INFISICAL_CLIENT_ID != ''
+        timeout-minutes: 15
+        run: |
+          set -euo pipefail
+          export TSUKU_HOME="$RUNNER_TEMP/infisical-tsuku"
+          "$GITHUB_WORKSPACE/.github/actions/ci-download/retry-download.sh" --tool infisical --version "$INFISICAL_CLI_VERSION" --pauses "10 50 60 60 120" --attempt-limit 60 --short-on 'checksum mismatch|installation verification failed|version [^ ]+ not found' -- tsuku install "infisical@${INFISICAL_CLI_VERSION}"
+          version_line=$("$TSUKU_HOME/tools/current/infisical" --version)
+          echo "$version_line"
+          if [ "$version_line" != "infisical version ${INFISICAL_CLI_VERSION}" ]; then
+            echo "::error::expected infisical ${INFISICAL_CLI_VERSION}, got: $version_line"
+            exit 1
+          fi
+        env:
+          INFISICAL_CLIENT_ID: ${{ secrets.INFISICAL_CLIENT_ID }}
+          INFISICAL_CLI_VERSION: 0.43.132
+          GITHUB_TOKEN: ${{ github.token }}
+          TSUKU_NO_TELEMETRY: "1"
+
+      # When the CLI's install was skipped, so is this.
       - name: Put the Infisical CLI on PATH
-        if: matrix.os == 'ubuntu-latest' && steps.infisical.outcome == 'success'
+        if: steps.infisical.outcome == 'success'
         run: echo "$RUNNER_TEMP/infisical-tsuku/tools/current" >> "$GITHUB_PATH"
 
+      # Linux only, with the two steps after it: the vault and tsuku
+      # integration steps consume shared credentials and rate limits that
+      # gain nothing from a second platform, and the shell-init check inspects
+      # Go string output that does not vary by OS.
       - name: Vault integration tests
-        if: matrix.os == 'ubuntu-latest' && env.INFISICAL_CLIENT_ID != ''
+        if: env.INFISICAL_CLIENT_ID != ''
         run: |
           # Authenticate as machine identity; the --plain flag prints the JWT
           INFISICAL_TOKEN=$(infisical login \
@@ -369,7 +442,6 @@ jobs:
 
       # Copied into .claude/shirabe-extensions/work-on.md (the /work-on verification map), with any deliberate differences noted there; change both together.
       - name: Verify shell-init output
-        if: matrix.os == 'ubuntu-latest'
         run: |
           go build -o niwa-test ./cmd/niwa
           for shell in bash zsh; do
@@ -393,7 +465,6 @@ jobs:
       # The install lists niwa's releases through the GitHub API, so it
       # carries the workflow's token, and it's retried (retry-download.sh).
       - name: Verify recipe installs via tsuku
-        if: matrix.os == 'ubuntu-latest'
         env:
           GITHUB_TOKEN: ${{ github.token }}
         run: |
@@ -431,6 +502,29 @@ jobs:
             fi
           done
           echo "OK: tsuku install/remove cycle completed successfully"
+
+  test:
+    # Passes only when every Linux job passed. GitHub skips a job when one it
+    # needs failed, was cancelled or was skipped, so a skipped "Test
+    # (ubuntu-latest)" means a part didn't pass: look at the jobs named "Test
+    # (Linux ...)". It isn't listed on the commit until they're all done.
+    #
+    # Don't make this name a required status check: GitHub counts a skipped job
+    # as passed there, so a failed part wouldn't stop a merge. The jobs named
+    # "Test (Linux ...)" can't be required either while the pull request trigger
+    # has its `paths`: a change that doesn't start this workflow would wait for
+    # them forever.
+    #
+    # /work-on and the people who merge read this name as "the whole Linux run
+    # passed". It has no `if`: with one such as always(), /work-on wouldn't
+    # take this job for the hosted run of a local check. The name is written
+    # out because GitHub shows a skipped matrix job without its values.
+    name: Test (ubuntu-latest)
+    needs: [linux-unit, linux-functional, linux-checks]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Every Linux job passed
+        run: echo "The unit suite, the functional suite and the short checks passed"
 
   # The unit suite on macOS, in five shards. internal/cli's tests take longer
   # than one go test run's limit, so they are split in four. A part's tests run
@@ -623,7 +717,7 @@ jobs:
           fi
 
   # The functional suite on macOS, in four shards, under the same sentinels,
-  # snapshot and checkout tripwire as the Linux job. Membership is worked out
+  # snapshot and checkout tripwire as linux-functional. Membership is worked out
   # at run time: the feature files under test/functional/features, sorted,
   # and a shard takes those whose index modulo 4 is its own, passed to the
   # suite through NIWA_TEST_PATHS. Every feature lands in exactly one shard,
@@ -651,7 +745,7 @@ jobs:
           go-version-file: 'go.mod'
           cache-dependency-path: go.sum
 
-      # The same sentinels as the Linux job; see the comment there.
+      # The same sentinels as the Linux jobs; see the comment in linux-unit.
       - name: Point HOME and XDG_STATE_HOME at sentinels
         run: |
           {
@@ -689,7 +783,7 @@ jobs:
       - name: Functional tests
         run: HOME="$SENTINEL_HOME" XDG_STATE_HOME="$SENTINEL_STATE" XDG_CONFIG_HOME="$SENTINEL_CONFIG" make test-functional
 
-      # The Linux job's sentinel check, with one allowance. Go keeps its
+      # The Linux jobs' sentinel check, with one allowance. Go keeps its
       # telemetry under os.UserConfigDir, which on macOS is
       # $HOME/Library/Application Support and ignores XDG_CONFIG_HOME, and
       # GOTELEMETRY=off in the environment doesn't stop it: run with HOME at
@@ -724,7 +818,7 @@ jobs:
           fi
           echo "OK: the sentinel HOME holds nothing but Go's telemetry directory, the XDG_STATE_HOME sentinel doesn't exist, and nothing wrote niwa config"
 
-      # The Linux job's tripwire; see the comment there.
+      # The Linux jobs' tripwire; see the comment in linux-unit.
       - name: Verify the suite left the checkout alone
         if: always() && steps.repo-before.outcome == 'success'
         run: |

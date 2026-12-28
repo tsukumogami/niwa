@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"time"
 
@@ -34,11 +35,18 @@ type HolderRecord struct {
 	// program chooses the value.
 	CopyID    string `json:"copy_id"`
 	SessionID string `json:"session_id"`
-	// DispatchID is the instance's own, the one its authority record names. A
+	// DispatchID is the launch's. An instance PrepareInstance made has no
+	// authority record that names one, and its hold goes by the folder. A
 	// hold whose instance names another keeps nothing, since nothing tells that
-	// from a new instance at the old path. So a hold needs its instance's id to
-	// stay as it is for as long as it lasts.
+	// from a new instance at the old path. So a registration with another id is
+	// refused (checkDispatch), and a hold needs its instance's id to stay as it
+	// is for as long as it lasts.
 	DispatchID string `json:"dispatch_id"`
+	// MappingDispatchID is another launch of this holder's that the session's
+	// mapping can still name: the one before, while a registration goes on, or
+	// one that failed and couldn't take its mapping back. With it the holder can
+	// register the session again.
+	MappingDispatchID string `json:"mapping_dispatch_id,omitempty"`
 	// Instance is the instance's absolute path, as the program gave it.
 	Instance string `json:"instance"`
 	// PreparedAt is when registering began, not when the instance was made: a
@@ -81,8 +89,18 @@ type UnreadHolder struct {
 	// SessionID is the session the file is named for, empty when its name isn't
 	// a session id.
 	SessionID string
-	Err       error
+	// File is the file's name.
+	File string
+	Err  error
 }
+
+// FolderError is the error of ReadHolder and ListHolders when the folder of the
+// holder records, or the one it is in, is what can't be used. No record can be
+// read, written or removed then.
+type FolderError struct{ Err error }
+
+func (e *FolderError) Error() string { return e.Err.Error() }
+func (e *FolderError) Unwrap() error { return e.Err }
 
 var errNotSessionID = errors.New("not a session id")
 
@@ -98,18 +116,22 @@ func holderPath(root, sessionID string) (string, error) {
 // ReadHolder reads the holder record of a session. One that isn't there is an
 // error that wraps fs.ErrNotExist, and every other error is of a record that
 // counts as a hold: a link, a file or folder of another kind or owner, another
-// version, or text that isn't a record. Fields this niwa doesn't know are
-// ignored.
+// version, or text that isn't a record. A *FolderError says that it isn't the
+// record that is at fault. Fields this niwa doesn't know are ignored.
 func ReadHolder(root, sessionID string) (HolderRecord, error) {
 	path, err := holderPath(root, sessionID)
 	if err != nil {
 		return HolderRecord{}, err
 	}
 	if err := workspace.CheckStoreDirs(root, HolderDirName); err != nil {
-		return HolderRecord{}, err
+		return HolderRecord{}, &FolderError{err}
 	}
 	data, err := workspace.ReadStoreFile(path, maxHolderBytes)
 	if err != nil {
+		// A file that can't even be looked at is in a folder niwa may not use.
+		if _, look := os.Lstat(path); look != nil && !errors.Is(look, fs.ErrNotExist) {
+			return HolderRecord{}, &FolderError{err}
+		}
 		return HolderRecord{}, err
 	}
 	var h HolderRecord
@@ -126,11 +148,11 @@ func ReadHolder(root, sessionID string) (HolderRecord, error) {
 }
 
 // ListHolders reads every holder record of a workspace, ended and unfinished
-// ones included. unread are those that couldn't be read, and err is the
-// folder's own, with which nothing can be said of any record.
+// ones included. unread are those that couldn't be read, and err is a
+// *FolderError, with which nothing can be said of any record.
 func ListHolders(root string) (holders []HolderRecord, unread []UnreadHolder, err error) {
 	if err := workspace.CheckStoreDirs(root, HolderDirName); err != nil {
-		return nil, nil, err
+		return nil, nil, &FolderError{err}
 	}
 	dir := filepath.Join(workspace.LaunchDir(root), HolderDirName)
 	entries, err := os.ReadDir(dir)
@@ -138,7 +160,7 @@ func ListHolders(root string) (holders []HolderRecord, unread []UnreadHolder, er
 		return nil, nil, nil
 	}
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, &FolderError{err}
 	}
 	for _, e := range entries {
 		id, ok := strings.CutSuffix(e.Name(), ".json")
@@ -146,15 +168,20 @@ func ListHolders(root string) (holders []HolderRecord, unread []UnreadHolder, er
 			continue // a write's temporary file
 		}
 		if !workspace.ValidSessionID(id) {
-			unread = append(unread, UnreadHolder{Err: fmt.Errorf("%s: the name isn't a session id", filepath.Join(dir, e.Name()))})
+			unread = append(unread, UnreadHolder{File: e.Name(), Err: fmt.Errorf("%s: the name isn't a session id", filepath.Join(dir, e.Name()))})
 			continue
 		}
 		h, err := ReadHolder(root, id)
 		if errors.Is(err, fs.ErrNotExist) {
 			continue
 		}
+		// The names can be listed in a folder whose files can't be reached.
+		var folder *FolderError
+		if errors.As(err, &folder) {
+			return nil, nil, err
+		}
 		if err != nil {
-			unread = append(unread, UnreadHolder{SessionID: id, Err: err})
+			unread = append(unread, UnreadHolder{SessionID: id, File: e.Name(), Err: err})
 			continue
 		}
 		holders = append(holders, h)
@@ -167,7 +194,14 @@ func ListHolders(root string) (holders []HolderRecord, unread []UnreadHolder, er
 // session only one goes on. The record appears whole or not at all. The caller
 // has the lock of h's instance. A record that was ended is still one, so
 // registering that session again is replaceHolder's.
+//
+// A record that would keep nothing (checkDispatch) is refused before anything is
+// written. replaceHolder doesn't ask: it also puts back an earlier record, whose
+// instance may be gone or another by now.
 func createHolder(root string, h HolderRecord) error {
+	if err := checkDispatch(h.Instance, h.DispatchID); err != nil {
+		return err
+	}
 	path, data, err := prepareHolder(root, h)
 	if err != nil {
 		return err
@@ -206,6 +240,48 @@ func RemoveHolder(root, sessionID string) error {
 		return err
 	}
 	return nil
+}
+
+// draftName is what a killed write can leave beside the records: createHolder's
+// draft, or the temporary file WriteStoreFile makes for a record or that draft.
+var draftName = regexp.MustCompile(`^([0-9a-f-]{36})\.json\.(?:([0-9a-f-]{36})\.tmp(?:\.[0-9]+\.tmp)?|[0-9]+\.tmp)$`)
+
+func isDraft(name string) bool {
+	m := draftName.FindStringSubmatch(name)
+	return m != nil && workspace.ValidSessionID(m[1]) && (m[2] == "" || authority.ValidDispatchID(m[2]))
+}
+
+// RemoveDrafts removes the drafts killed writes left beside the holder records:
+// regular files with a draft's name, last written before the given time. It
+// touches nothing else there. It takes no lock: a write takes moments, and one
+// that was suspended for longer fails when it finds its draft gone.
+func RemoveDrafts(root string, before time.Time) error {
+	if err := workspace.CheckStoreDirs(root, HolderDirName); err != nil {
+		return err
+	}
+	dir := filepath.Join(workspace.LaunchDir(root), HolderDirName)
+	entries, err := os.ReadDir(dir)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	var failed error
+	for _, e := range entries {
+		if !isDraft(e.Name()) {
+			continue
+		}
+		// Info is of the entry itself, not of what a link leads to.
+		info, err := e.Info()
+		if err != nil || !info.Mode().IsRegular() || !info.ModTime().Before(before) {
+			continue
+		}
+		if err := os.Remove(filepath.Join(dir, e.Name())); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			failed = errors.Join(failed, err)
+		}
+	}
+	return failed
 }
 
 // prepareHolder checks a record, then its folders, and returns where it goes

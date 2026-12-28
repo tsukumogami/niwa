@@ -927,6 +927,13 @@ func (g *gateContext) lineDirLimit() time.Duration {
 	return min(gateWatchdog/5, (gateWatchdog-time.Since(g.started))/2)
 }
 
+// takeLimit is the time gate.TakeWrites may take, the last of the readings:
+// gate.TakeLimit, or less when a fifth of the watchdog's time wouldn't be left
+// after it for the verdict.
+func (g *gateContext) takeLimit() time.Duration {
+	return min(gate.TakeLimit, gateWatchdog*4/5-time.Since(g.started))
+}
+
 // route turns a tool call into the gate's input: a Bash or Monitor command
 // through the classifier and the write and ref resolvers, an edit tool's
 // path through the protected-path check, a tool-server call through
@@ -957,11 +964,12 @@ func (g *gateContext) route(tool string, input map[string]any, cwd string) gateR
 		res := gate.ClassifyLine(text, opts)
 		targets := append(append([]shellops.WriteTarget(nil), res.Writes...), gate.LineGlobWrites(res)...)
 		writes := gate.ResolveWrites(targets, func() ([]shellops.LiftTarget, string) { return shellops.LiftLine(text, res) }, env)
-		// Two more readings that can only add a refusal. Their operations
+		// Three more readings that can only add a refusal. Their operations
 		// come after all others: a line refused without them keeps its reason.
 		until := time.Now().Add(g.lineDirLimit())
 		added := gate.LineDirWrites(text, opts, res, targets, env, time.Until(until))
 		added = append(added, gate.UnknownNameWrites(text, opts, res, env, time.Until(until))...)
+		added = append(added, gate.TakeWrites(text, opts, res, env, g.takeLimit())...)
 		in.Commands = res.Commands
 		in.Text = text
 		if g.policyErr != nil {

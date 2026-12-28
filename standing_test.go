@@ -98,7 +98,8 @@ func TestCallerStandingBesideEveryCall(t *testing.T) {
 		defer func() { <-lock }()
 		return asked(ctx, s, nil)
 	}
-	overlapsEvery(t, append(slices.Collect(maps.Keys(calls)), "PrepareInstance")) // TestPrepareInstanceBesideEveryCall
+	// TestPrepareInstanceBesideEveryCall and TestRegisteringAndEndingBesideEveryCall
+	overlapsEvery(t, append(slices.Collect(maps.Keys(calls)), "PrepareInstance", "RegisterSession", "EndHold"))
 	for name, call := range calls {
 		alone := map[string]string{}
 		for _, s := range []fixturews.Session{w.Running, w.Stopped} {

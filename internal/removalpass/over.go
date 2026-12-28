@@ -69,8 +69,8 @@ type overResult struct {
 	// Reason is the command's last non-empty line of standard output,
 	// scrubbed and cut to 200 characters.
 	Reason string
-	// Note is niwa's own word on an unknown answer: a timeout, a signal, a
-	// start failure, or no time left to ask.
+	// Note is niwa's own word on an unknown answer: a timeout, a caller that
+	// gave up, a signal, a start failure, or no time left to ask.
 	Note string
 	// AskedAt is when the command started.
 	AskedAt time.Time
@@ -217,9 +217,9 @@ func (s *OverSeam) exec(caller context.Context, command string, timeout time.Dur
 	timer := time.NewTimer(timeout)
 	defer timer.Stop()
 	var err error
-	timedOut := false
-	stop := func() {
-		timedOut = true
+	stopped := "" // why niwa ended the run, empty when it ended by itself
+	stop := func(why string) {
+		stopped = why
 		_ = syscall.Kill(-pgid, syscall.SIGTERM)
 		select {
 		case err = <-done:
@@ -231,9 +231,9 @@ func (s *OverSeam) exec(caller context.Context, command string, timeout time.Dur
 	select {
 	case err = <-done:
 	case <-timer.C:
-		stop()
+		stop(fmt.Sprintf("the over command timed out after %s", timeout))
 	case <-caller.Done():
-		stop()
+		stop("the over command was stopped because its caller gave up on the answer")
 	}
 	// Whatever the command left running in its group goes with it.
 	_ = syscall.Kill(-pgid, syscall.SIGKILL)
@@ -243,8 +243,8 @@ func (s *OverSeam) exec(caller context.Context, command string, timeout time.Dur
 	}
 	st := cmd.ProcessState
 	switch {
-	case timedOut:
-		r.Note = fmt.Sprintf("the over command timed out after %s", timeout)
+	case stopped != "":
+		r.Note = stopped
 	case st == nil:
 		r.Note = "the over command could not be waited for: " + ScrubGateText(fmt.Sprint(err), MaxOverReasonChars)
 	case !st.Exited():

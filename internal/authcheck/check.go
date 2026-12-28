@@ -54,7 +54,7 @@ func answer(ctx context.Context, sessionID string, found workspace.FoundInstance
 		return authority.CheckDoc{}, err
 	}
 	r := NewBindReader()
-	r.find = find
+	r.Find = find
 	doc, err := Bind(sessionID, found, points, r)
 	if ctx.Err() != nil {
 		return authority.CheckDoc{}, ctx.Err()
@@ -92,7 +92,7 @@ func answer(ctx context.Context, sessionID string, found workspace.FoundInstance
 // Nothing here fails the answer: a read that fails leaves its fact out.
 func addRoleFacts(doc *authority.CheckDoc, sessionID string, found workspace.FoundInstance, find Finder) {
 	r := NewBindReader()
-	r.find = find
+	r.Find = find
 	policy, _, policyErr := r.loadPolicy(found.WorkspaceRoot)
 	switch doc.State {
 	case authority.StateBound:

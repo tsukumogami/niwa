@@ -93,6 +93,9 @@ type Loss struct {
 	// Files are the paths a dirty or untracked finding counted, relative to
 	// its working tree's root; empty for every other kind.
 	Files []string
+	// Unseen marks an untracked finding whose Files git's status says nothing
+	// of (UnseenInSubmodules).
+	Unseen bool
 	// Commits are the commits a finding about a branch or a detached HEAD
 	// is for, newest first, set only by a scan WithCommits. Some may have
 	// landed by content.
@@ -372,9 +375,12 @@ func scanRepo(instanceDir, primary string, cfg scanConfig) RepoScan {
 			Detail: fmt.Sprintf("worktree enumeration failed: %v", listErr),
 		})
 	}
-	for _, wt := range wts {
+	for i, wt := range wts {
+		// For a submodule git's first entry is the repository's own git
+		// directory, not its working tree.
+		own := i == 0 && isGitDirOf(cfg, primary, wt.path)
 		wt.path = resolveForCompare(wt.path)
-		if wt.path == primary {
+		if wt.path == primary || own {
 			if wt.branch != "" {
 				branchPath[wt.branch] = ""
 			}
@@ -507,6 +513,27 @@ func scanWorkingTree(treeDir, treePath, repo, name string, nested map[string]boo
 			Files:  untracked,
 		})
 	}
+	unseen, err := scanUnseen(cfg, treeDir)
+	if err != nil {
+		losses = append(losses, Loss{
+			Kind:   LossScanError,
+			Detail: fmt.Sprintf("looking into the submodules' folders failed: %v", err),
+			Path:   treePath,
+		})
+	}
+	if len(unseen) > 0 {
+		shown := make([]string, len(unseen))
+		for i, p := range unseen {
+			shown[i] = ShownName(p)
+		}
+		losses = append(losses, Loss{
+			Kind:   LossUntracked,
+			Detail: UnseenLead + ": " + someFiles(shown),
+			Path:   treePath,
+			Files:  unseen,
+			Unseen: true,
+		})
+	}
 
 	// 2. Detached HEAD holding commits no local branch has.
 	if loss, rel, err := scanDetachedOrphan(treeDir, repo, name, remotes, cfg); err != nil {
@@ -552,6 +579,15 @@ func scanStatus(cfg scanConfig, treeDir string) (dirty, untracked []string, err 
 		untracked = cfg.caseTwins(treeDir, parseTrackedPaths(idx), untracked)
 	}
 	return dirty, untracked, nil
+}
+
+// scanUnseen is UnseenInSubmodules with the submodules git lists in the index.
+func scanUnseen(cfg scanConfig, treeDir string) ([]string, error) {
+	idx, err := gitOutput(cfg, treeDir, "ls-files", "-s", "-z")
+	if err != nil {
+		return nil, err
+	}
+	return UnseenInSubmodules(treeDir, parseSubmodulePaths(idx))
 }
 
 // parsePorcelainV1Z splits `git status --porcelain=v1 -z` output: each entry
@@ -717,6 +753,24 @@ func scanDetachedOrphan(treeDir, repo, name string, remotes []*remoteInfo, cfg s
 	}
 	l := withCommits(cfg, treeDir, head, remotes, Loss{Kind: LossDetachedOrphan, Detail: v.reason})
 	return &l, nil, nil
+}
+
+// isGitDirOf reports whether path is, on disk, the git directory of the working
+// tree at tree. It asks git only when path isn't the tree itself.
+func isGitDirOf(cfg scanConfig, tree, path string) bool {
+	if resolveForCompare(path) == tree {
+		return false
+	}
+	out, err := gitOutput(cfg, tree, "rev-parse", "--absolute-git-dir")
+	if err != nil {
+		return false
+	}
+	gitDir, err := os.Lstat(strings.TrimSuffix(out, "\n"))
+	if err != nil {
+		return false
+	}
+	listed, err := os.Lstat(path)
+	return err == nil && os.SameFile(listed, gitDir)
 }
 
 // listWorktrees parses `git worktree list --porcelain` and returns every

@@ -778,7 +778,7 @@ by telling the agent to report it to whoever dispatched it rather than look for
 another route to the same checkout:
 
 ```text
-niwa: a worktree built with git worktree add isn't one niwa manages. Instead, use EnterWorktree with name koto/<slug> (or <group>/<repo>/<slug>); niwa creates and tracks the worktree. Repos in this instance: koto, niwa. If you only need a commit's files to run tests or a build, export them with git archive into a new folder in your own temporary folder; never edit, commit or push from that copy. If neither form fits what you were asked to do, report this refusal to whoever dispatched you; don't look for another way to get the checkout.
+niwa: a worktree built with git worktree add isn't one niwa manages. Instead, use EnterWorktree with name koto/<slug> (or <group>/<repo>/<slug>); niwa creates and tracks the worktree. Repos in this instance: koto, niwa. If you only need a commit's files to run tests or a build, export them with `git archive <commit> -- . ':(exclude).claude' ':(exclude).niwa'` into a new folder in your own temporary folder; never edit, commit or push from that copy. If neither form fits what you were asked to do, report this refusal to whoever dispatched you; don't look for another way to get the checkout.
 ```
 
 At the workspace root, with no instance resolved, the same two forms are
@@ -824,8 +824,12 @@ session makes with `mktemp -d -p /tmp` when the script won't run from under
 
 ```bash
 mkdir /path/to/your-temp/myrepo-copy
-git -C /path/to/instance/public/myrepo archive <commit> | tar -x -C /path/to/your-temp/myrepo-copy
+git -C /path/to/instance/public/myrepo archive <commit> -- . ':(exclude).claude' ':(exclude).niwa' | tar -x -C /path/to/your-temp/myrepo-copy
 ```
+
+Run it at the repository's root, as here. The copy then has all of the commit's
+files but the repository's top-level `.claude` and `.niwa`. A test that reads one of
+those two can fail in the copy; run it in a niwa worktree instead.
 
 The copy is there to read and to run, for tests or a build:
 
@@ -837,13 +841,15 @@ The copy is there to read and to run, for tests or a build:
 The guard doesn't inspect `git archive`, so nothing enforces this. The session
 has to keep to it.
 
-Delete the copy when you're done. A permission gate may refuse that when the
-repo tracks a `.claude` or `.niwa` folder or a `.mcp.json` file, since the copy
-then holds one too, and in niwa's own gate no role lifts that refusal. Leave the
-copy where it is in that case and say so in your report. Leaving them out of the
-export avoids the refusal: add
+Delete the copy when you're done, as a whole. niwa's own gate refuses that when
+the copy has a `.mcp.json` file at its top, and no role lifts the refusal. A
+`.claude`, `.niwa` or `.mcp.json` further down matters to it only when you delete
+that one, or the folder it's directly in, by itself. Another permission gate may
+refuse for one anywhere in the copy. After a refusal, leave the copy where it is
+and say so in your report. Leaving those folders and files out of the export
+avoids the refusal: after `<commit>`, use
 `-- . ':(exclude,glob)**/.claude/**' ':(exclude,glob)**/.niwa/**' ':(exclude,glob)**/.mcp.json'`
-after `<commit>`. That's safe only when the tests don't read them.
+instead. That's safe only when the tests don't read them.
 
 ### Claude Code's own isolation checks
 

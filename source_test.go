@@ -543,8 +543,9 @@ var sharedParts = map[string]parts{
 	},
 	"internal/launchreg": {
 		names: `
-			CreateLineageEntry LineageEntry ListHolders NewCallerKey MarkerClock NewDispatchID ReadHolder RemoveHolder RemovePending
-			WriteAuthorityRecord WriteLaunchRecord WritePending WriteSessionMapping HolderRecord.Holds`,
+			CheckHolder CreateLineageEntry EndAnyHold EndHold LineageEntry ListHolders ListProcesses NewCallerKey MarkerClock NewDispatchID
+			ReadHolder RefuseRunning Register RemoveDrafts RemoveHolder RemovePending WriteAuthorityRecord WriteLaunchRecord WritePending WriteSessionMapping HolderRecord.Holds
+			FolderError.Error FolderError.Unwrap`,
 		was: map[string]string{
 			"CreateLineageEntry":   "createLineageEntryFunc",
 			"RemovePending":        "removeDispatchMarker",
@@ -558,7 +559,7 @@ var sharedParts = map[string]parts{
 			BusyError ConfigureDeveloperHome ConfigurePluginInstall DeclaredPosture GitHubToken Instance InstancePrefix
 			IsDeclaredSourceConflict LookClaude NameSuffix NewToken PrewarmDeclaredPluginsWith
 			RandReader ReadInstanceSettings RegisteredMarketplaces RunClaudePluginCmd SessionName Slug TakeLock
-			newApplier`,
+			ThrowawaySlug newApplier`,
 		was: map[string]string{
 			"BusyError":              "busyInstanceError",
 			"ConfigurePluginInstall": "configurePluginAutoInstall",
@@ -580,7 +581,7 @@ var sharedParts = map[string]parts{
 	},
 	"internal/removalpass": {
 		names: `
-			AddJobVerdict AnswerActBudget AnswerNow AtFlipFunc AuthorityReadSessionMapping BackstopMapped BeginRemoval
+			AddJobVerdict AnswerActBudget AnswerNow AnyProgramHold AtFlipFunc AuthorityReadSessionMapping BackstopMapped BeginRemoval
 			BudgetedClient BuildUnitRecord CallerRecordOwnerUID CallerRecordsHome CallerRecordsRoot ChangeKeep
 			CheckEvidenceMax ClassifyHeadPulls ClaudeCallsFrom ClaudeOwners ClaudeRemovalCause ClaudeRmNeverRan CleanupGitDir CleanupScanWalk
 			CloneURLListFromConfig CloneURLsFromConfig CollapsePaths CombineAnswers ConfigAnswer ConfiguredCommandPATH
@@ -598,7 +599,7 @@ var sharedParts = map[string]parts{
 			ModeActivityFor ModeRecordFor MountRefusal NamedReason NewClaudeEnvFunc NewDestroyForge NewDestroyWorktrees NewOnReapStep
 			NewRemovalEnv NewRemovalGate NewScrubLineWriter NormalizePath ObservedAgentMapping ObservedRunningID OnReapShell OnReapStepBudget
 			OrderByReached OrderStoredMappings OverKillWait PassDeadline PassReviewKeeps PathWithin PreflightKept
-			PrintVerdictsJSON ProvisionedNamesFromConfig QuestionItems ReadNeeds ReadReviewKeeps ReadSessionRecordDoc ReadSessionsEnded
+			PrintVerdictsJSON ProgramHold ProvisionedNamesFromConfig QuestionItems ReadNeeds ReadReviewKeeps ReadSessionRecordDoc ReadSessionsEnded
 			RealListClaudeSessions RealRemoveClaudeSession ReapKeyFor ReapKeyPattern RecordedSessionAnswer RecordLeftoversLetGo RefusalAnswerOf
 			RegisteredConfigSourceURL ReleasedDocs RemedySentence RemovalActivity RemovalAPIURL RemovalGateNow
 			RemovalGitHubClient RemovalMode RemovalModeAnswer RemovalPolicy RemovalPrelude RemovalRecordStays
@@ -931,7 +932,11 @@ func TestTheExportedSurfaceCanGrow(t *testing.T) {
 // checkrun, so it can't go unmade in CI undeclared.
 func TestNoTestSkipsItself(t *testing.T) {
 	for _, dir := range neverSkip {
-		for path, f := range parseDir(t, dir, true) {
+		files := parseDir(t, dir, true)
+		if len(files) == 0 {
+			t.Errorf("%s has no test file, so its line in neverSkip holds nothing", dir)
+		}
+		for path, f := range files {
 			ast.Inspect(f, func(n ast.Node) bool {
 				call, ok := n.(*ast.CallExpr)
 				if !ok {
