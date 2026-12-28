@@ -57,6 +57,13 @@ func TestRunTargets(t *testing.T) {
 		{"gh workflow run test.yml", &RunTarget{Workflow: "test.yml", Dir: "/w/repo"}},
 		{"gh workflow run test.yml -R o/r", &RunTarget{Workflow: "test.yml", Repo: "o/r"}},
 		{"gh api -X POST repos/o/r/actions/workflows/test.yml/dispatches", &RunTarget{Workflow: "test.yml", Repo: "o/r"}},
+		// Flags before the subcommand, joined, or that take no value.
+		{"gh run rerun -d 123", &RunTarget{ID: "123", Dir: "/w/repo"}},
+		{"gh run rerun -dj7", &RunTarget{ID: "7", Job: true, Dir: "/w/repo"}},
+		{"gh workflow -r dev run test.yml -R o/r", &RunTarget{Workflow: "test.yml", Ref: "dev", Repo: "o/r"}},
+		{"gh workflow run test.yml -R o/r --json --ref dev", &RunTarget{Workflow: "test.yml", Ref: "dev", Repo: "o/r"}},
+		{"gh workflow run test.yml -R o/r --ref dev --help=false", &RunTarget{Workflow: "test.yml", Ref: "dev", Repo: "o/r"}},
+		{"gh api -X POST repos/o/r/actions/workflows/test.yml/dispatches -if ref=dev", &RunTarget{Workflow: "test.yml", Ref: "dev", Repo: "o/r"}},
 		{"gh workflow run Nightly", nil},
 		{"gh workflow run 4242", nil},
 		{"gh workflow run 'te*.yml'", nil},

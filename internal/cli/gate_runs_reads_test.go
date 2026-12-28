@@ -413,7 +413,17 @@ func TestGateHookDispatchIsJudgedByTheFileOnItsRef(t *testing.T) {
 		"gh workflow run -r dev ci.yml -R o/r",
 		"gh api -X POST repos/o/r/actions/workflows/ci.yml/dispatches -f ref=dev",
 		"gh api -X POST repos/o/r/actions/workflows/ci.yml/dispatches -F ref=dev",
+		"gh workflow -r dev run ci.yml -R o/r",
+		"gh workflow run ci.yml -R o/r --json --ref dev",
+		"gh workflow run ci.yml -R o/r --ref dev --help=false",
+		"gh api -X POST repos/o/r/actions/workflows/ci.yml/dispatches -if ref=dev",
 	} {
+		resetGHCalls(t)
+		stubGHReplies(t, ci)
+		wantVerdict(t, c, bash(t, lacking, showSessionA, c, "bypassPermissions"), gate.VerdictNone)
+		if calls := strings.Join(ghCalls(t), "\n"); !strings.Contains(calls, "branch=refs/heads/dev:"+ciFile) {
+			t.Errorf("%s: gh calls %q don't read the file on dev", c, calls)
+		}
 		for name, r := range map[string]ghReplies{
 			"branch": answer(release, "null", release),
 			"tag":    answer("null", release, release),
