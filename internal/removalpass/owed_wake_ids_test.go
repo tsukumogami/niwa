@@ -149,6 +149,15 @@ func (c *cut) process(t *testing.T, pid int, doc string) {
 	writeFile(t, claudePath(c, "sessions", fmt.Sprintf("%d.json", pid)), doc)
 }
 
+// elsewhere has the watcher's marker put strayID in the running session's
+// instance.
+func (c *cut) elsewhere(t *testing.T) {
+	t.Helper()
+	m := c.marker(strayID)
+	m.Instance = c.w.Running.Dir
+	c.mark(t, m)
+}
+
 // inFolder writes strayID's transcript into the project folder of dir, with
 // lines that name cwd when it isn't empty.
 func (c *cut) inFolder(t *testing.T, dir, cwd string) string {
@@ -321,6 +330,24 @@ func TestOwedWakes_WithoutAMarker(t *testing.T) {
 			writeFile(t, claudePath(c, "jobs", "88888888", "state.json"), "{")
 		}},
 
+		// A marker puts the session in another instance.
+		"a marker in another instance, and the transcript here": {set: func(t *testing.T, c *cut) {
+			c.elsewhere(t)
+			c.owe(t, strayID)
+		}, want: owes},
+		"a marker in another instance, and a transcript here that can't be read": {set: func(t *testing.T, c *cut) {
+			c.elsewhere(t)
+			c.stray(t)
+			if err := os.Mkdir(filepath.Join(filepath.Dir(c.w.TranscriptPath(c.w.Stopped)), strayID+".jsonl"), 0o700); err != nil {
+				t.Fatal(err)
+			}
+		}, want: unplaced, names: strayID + ".jsonl"},
+		"a marker in another instance, and nothing here": {set: func(t *testing.T, c *cut) {
+			c.elsewhere(t)
+			c.stray(t)
+			writeFile(t, claudePath(c, "jobs", "88888888", "state.json"), "{")
+		}},
+
 		// The session is gone for good.
 		"gone for good": {set: func(t *testing.T, c *cut) {
 			c.folders(t)
@@ -341,6 +368,25 @@ func TestOwedWakes_WithoutAMarker(t *testing.T) {
 			c.state(t, c.w.Stopped.ID, observe.UnstickState{PendingWake: c.pending()})
 			c.forget(t)
 		}},
+		"the instance's own session, launched with its records in another folder": {set: func(t *testing.T, c *cut) {
+			c.folders(t)
+			c.state(t, c.w.Stopped.ID, observe.UnstickState{PendingWake: c.pending()})
+			c.forget(t)
+			rec, err := workspace.ReadLaunchRecordChecked(c.w.Root, c.w.Stopped.DispatchID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			rec.Env = map[string]string{claudeconfig.EnvVar: filepath.Join(filepath.Dir(c.w.Home), "moved")}
+			if err := workspace.WriteLaunchRecord(c.w.Root, rec); err != nil {
+				t.Fatal(err)
+			}
+		}, want: turnOpen},
+		"the instance's own session, and a process record that can't be read": {set: func(t *testing.T, c *cut) {
+			c.folders(t)
+			c.state(t, c.w.Stopped.ID, observe.UnstickState{PendingWake: c.pending()})
+			c.forget(t)
+			c.process(t, os.Getpid(), "{")
+		}, want: turnOpen},
 		"the instance's own session, gone but for a process": {set: func(t *testing.T, c *cut) {
 			c.folders(t)
 			c.state(t, c.w.Stopped.ID, observe.UnstickState{PendingWake: c.pending()})
