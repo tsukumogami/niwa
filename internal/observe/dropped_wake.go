@@ -329,10 +329,10 @@ func clearUnmarkedStates(cfg Config) {
 		say(err)
 		return
 	}
-	moving := map[string]bool{}
+	now := map[string]string{} // the id each earlier one's session has now
 	markers, bad := ReadMarkers(hostdir.ObserverWatchedDir(cfg.Home))
 	for _, m := range markers {
-		moving[m.PreviousID] = true
+		now[m.PreviousID] = m.SessionID
 	}
 	for _, id := range ids {
 		if !unmarked(cfg.Home, id) {
@@ -344,10 +344,14 @@ func clearUnmarkedStates(cfg Config) {
 			continue
 		}
 		if owed := st.owed(); owed != "" {
-			say(fmt.Errorf("session %s has no marker, so it isn't watched, but %s says %s; look at the session, if its instance is still there, and remove the file once nothing is owed", id, filepath.Join(UnstickDir(cfg.Home), id+".json"), owed))
+			what := "so it isn't watched"
+			if now[id] != "" {
+				what = "since it is watched as " + now[id]
+			}
+			say(fmt.Errorf("session %s has no marker, %s, but %s says %s; look at the session, if its instance is still there, and remove the file once nothing is owed", id, what, filepath.Join(UnstickDir(cfg.Home), id+".json"), owed))
 			continue
 		}
-		if moving[id] || len(bad) > 0 {
+		if now[id] != "" || len(bad) > 0 {
 			continue
 		}
 		if err := RemoveUnstickState(cfg.Home, id); err != nil {

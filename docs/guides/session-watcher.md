@@ -87,8 +87,8 @@ The session's unstick state goes right after its marker. A watcher killed
 between the two leaves a state with no marker, and the next watcher removes it
 when it starts, once every marker can be read and none still names the session as
 its `previous_id`. A state that says its session was cut off (a `pending_wake`, a
-`dropped_wake` or an `in_flight`), or that can't be read, stays. Nothing watches
-that session any more, so look at it yourself, if its instance is still there:
+`dropped_wake` or an `in_flight`), or that can't be read, stays. No pass reads
+it any more, so look at the session yourself, if its instance is still there:
 `~/.niwa/observer/watcher.log` names the session and the file, and what is owed.
 
 After a pass that leaves no marker and no route, the watcher ends:

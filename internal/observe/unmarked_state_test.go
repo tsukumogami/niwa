@@ -146,7 +146,7 @@ func TestAnActEndingBetweenMarkerAndStateKeepsItsSession(t *testing.T) {
 // TestAMoveCutShortWaitsForAnAct has an act under way under the old id of a
 // move whose state couldn't be moved. The move is finished once the act is
 // settled, so its owed wake ends up under the marker that is left. Until then
-// the old id's session isn't called gone, though its row went to the new id.
+// the old id's session isn't called gone, though its row is gone.
 func TestAMoveCutShortWaitsForAnAct(t *testing.T) {
 	release := make(chan struct{})
 	h, instance := newMarkHarness(t, func(UnstickRequest) UnstickResult {
@@ -227,7 +227,7 @@ func TestAStartClearsStatesWithNoMarker(t *testing.T) {
 				t.Fatal(err)
 			}
 		}},
-		"a wake owed, a move that names it": {st: with(func(st *UnstickState) { st.PendingWake = owed() }), stays: true, says: "it is owed a wake for its stop at 20", setUp: func(t *testing.T, home string) {
+		"a wake owed, a move that names it": {st: with(func(st *UnstickState) { st.PendingWake = owed() }), stays: true, says: "since it is watched as " + sessB, setUp: func(t *testing.T, home string) {
 			m := testMarker(sessB)
 			m.PreviousID = sessA
 			if err := WriteMarker(hostdir.ObserverWatchedDir(home), m); err != nil {
@@ -244,7 +244,7 @@ func TestAStartClearsStatesWithNoMarker(t *testing.T) {
 		"a state that can't be read": {stays: true, says: "its state is left as it is", setUp: func(t *testing.T, home string) {
 			write(t, filepath.Join(UnstickDir(home), sessA+".json"), "{")
 		}},
-		"a wake owed":        {st: with(func(st *UnstickState) { st.PendingWake = owed() }), stays: true, says: "it is owed a wake for its stop at 20"},
+		"a wake owed":        {st: with(func(st *UnstickState) { st.PendingWake = owed() }), stays: true, says: "so it isn't watched"},
 		"a mark":             {st: with(func(st *UnstickState) { st.dropWake(owed().stop(), DropEntryGone, armAt) }), stays: true, says: "was given up on (" + DropEntryGone + ")"},
 		"an act not settled": {st: with(func(st *UnstickState) { st.InFlight = armAt }), stays: true, says: "its end was never recorded"},
 	} {
