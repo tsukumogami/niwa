@@ -1384,8 +1384,11 @@ you copy it.
 
 `niwa destroy --workspace` deletes nothing while one of its instances is kept this
 way, also with `--force`. It names each of them, so you can destroy those one by one first.
-When a reason names something that can't be read, it asks for that repair before
-anything is removed. Where the repair can't be done, `niwa destroy` inside the folder
+When something can't be read, it asks for that repair before anything is removed. It
+names everything else in the workspace's and Claude Code's records that a look for
+owed wakes can't read as well, so that one round of repairs is enough for all of it.
+What such a file holds only shows once it can be read: a session it names may be owed a
+wake too, and the next run then names that one. Where the repair can't be done, `niwa destroy` inside the folder
 of one of the instances it names says what else there is to do. For an instance whose
 own state can't be read, and for a directory niwa doesn't list, it says to move the
 folder out of the workspace root and run the command again. With an instance moved or
@@ -1401,7 +1404,8 @@ independent as above, because they can't read their history once the mirrors are
 A linked git worktree in the folder needs `git worktree repair` with its new path, run
 in the clone it belongs to.
 Where a program that hosts Claude Code holds one of them as well, it names what
-ends the hold instead, since `--force` doesn't go past a hold.
+ends the hold instead, since `--force` doesn't go past a hold. It still names the
+folders the next run can ask about.
 
 A directory under the root that niwa doesn't list as an instance goes with the
 root, so a wake owed for work in it stops `niwa destroy --workspace` too, and
@@ -1411,8 +1415,10 @@ read or copy out what it holds, its git clones as above, remove it by hand, and 
 run the same command again. The refusal names every such directory, since a wake owed
 for work in one that is gone keeps the others. While niwa can't read the workspace's
 session store or can't list the watcher's state files, it can't tell for any of them.
-The refusal then names the store or the state files' folder: make it readable and run
-the command again. There's no need to remove a directory.
+The refusal then names the store or the state files' folder, and everything else it
+can't read: make it readable and run the command again. The next run can name wakes
+and damaged session records that this one couldn't see. There's no need to remove a
+directory.
 
 Such a directory may also be an instance that somebody renamed and whose state is gone
 or can't be read. So it stays as well while a wake is owed for work in a folder of the workspace

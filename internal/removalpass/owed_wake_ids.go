@@ -109,7 +109,7 @@ func (o obstacle) text(before string) string {
 // is what linked gives. Another instance is ruled in by id's own records alone:
 // under an id before, the session may have worked somewhere else.
 func (r wakeReading) place(id string, ids []string, elsewhere bool) (here bool, why obstacle) {
-	launches, launchesWhy := r.launches()
+	launches, launchesWhys := r.launches(false)
 	for _, rec := range launches {
 		if !slices.Contains(ids, rec.SessionID) || rec.InstanceName == "" {
 			continue
@@ -155,7 +155,7 @@ func (r wakeReading) place(id string, ids []string, elsewhere bool) (here bool, 
 	if why != (obstacle{}) {
 		return false, why
 	}
-	records := launchesWhy
+	records := first(launchesWhys)
 	damaged, damagedWhy := r.damaged()
 	for _, id := range ids {
 		if records == (obstacle{}) {
@@ -227,26 +227,35 @@ func (r wakeReading) transcriptsOf(ids []string) (paths []string) {
 	return paths
 }
 
-// launches is the readable launch records. why names the first that can't be read
-// and may be of a session of this instance, or their folder. The lineage entry of
-// the same dispatch says which instance the record is of, so one broken record
-// raises the doubt in that instance only, where there is such an entry. A directory
-// without instance state may be that instance when its folder is gone.
-func (r wakeReading) launches() (recs []workspace.LaunchRecord, why obstacle) {
+// first is the first of whys, or no obstacle.
+func first(whys []obstacle) obstacle {
+	if len(whys) == 0 {
+		return obstacle{}
+	}
+	return whys[0]
+}
+
+// launches is the readable launch records. whys has each that can't be read and may
+// be of a session of this instance, or with whole of any session, or else their
+// folder. The lineage entry of the same dispatch says which instance the record is
+// of, so one broken record raises the doubt in that instance only, where there is
+// such an entry. A directory without instance state may be that instance when its
+// folder is gone.
+func (r wakeReading) launches(whole bool) (recs []workspace.LaunchRecord, whys []obstacle) {
 	entries, err := workspace.ListLaunchRecords(r.root)
 	if err != nil {
-		return nil, obstacle{step: "the launch records can't be read; make this folder one of your own with mode 0700", path: workspace.LaunchDir(r.root), unread: true, repair: true}
+		return nil, []obstacle{{step: "the launch records can't be read; make this folder one of your own with mode 0700", path: workspace.LaunchDir(r.root), unread: true, repair: true}}
 	}
 	for _, e := range entries {
 		switch {
 		case e.Err == nil:
 			recs = append(recs, e.Record)
 			continue
-		case errors.Is(e.Err, workspace.ErrLaunchRecordName), errors.Is(e.Err, fs.ErrNotExist), why != (obstacle{}):
+		case errors.Is(e.Err, workspace.ErrLaunchRecordName), errors.Is(e.Err, fs.ErrNotExist):
 			continue
 		}
 		of, _, err := workspace.ReadLineageEntry(r.root, strings.TrimSuffix(e.Name, ".json"))
-		if name := of.Parsed.Entry.Instance; err == nil && name != "" && !r.is(filepath.Join(r.root, name)) {
+		if name := of.Parsed.Entry.Instance; !whole && err == nil && name != "" && !r.is(filepath.Join(r.root, name)) {
 			if _, err := os.Lstat(filepath.Join(r.root, name)); !r.noState || !errors.Is(err, fs.ErrNotExist) {
 				continue
 			}
@@ -260,9 +269,9 @@ func (r wakeReading) launches() (recs []workspace.LaunchRecord, why obstacle) {
 		if errors.Is(e.Err, workspace.ErrLaunchRecordLater) {
 			do = "a newer niwa wrote it, so use that niwa"
 		}
-		why = obstacle{step: "a launch record can't be read (" + err.Error() + "); " + do, path: filepath.Join(workspace.LaunchDir(r.root), e.Name), unread: true, repair: true}
+		whys = append(whys, obstacle{step: "a launch record can't be read (" + err.Error() + "); " + do, path: filepath.Join(workspace.LaunchDir(r.root), e.Name), unread: true, repair: true})
 	}
-	return recs, why
+	return recs, whys
 }
 
 // damagedMappings is why niwa can't tell which instance the mapping of a session
@@ -276,21 +285,28 @@ func (r wakeReading) damagedMappings() (map[string]obstacle, obstacle) {
 		return nil, obstacle{step: "the session mappings can't be read (" + err.Error() + "); make them readable", unread: true, repair: true}
 	}
 	for _, s := range stored {
-		var why string
-		switch {
-		case s.Unread != nil:
-			why = s.Unread.Err.Error()
-		case s.Mapping.InstancePath == "":
-			why = "it names no instance"
-		case s.Mapping.MayName(filepath.Base(r.dir)) && !r.is(s.Mapping.InstancePath):
-			why = "its instance path can't be resolved: " + s.Mapping.PathUnread
-		default:
-			continue
+		if o := mappingUnread(r.root, s, s.Mapping.MayName(filepath.Base(r.dir)) && !r.is(s.Mapping.InstancePath)); o != (obstacle{}) {
+			damaged[strings.TrimSuffix(s.File, ".json")] = o
 		}
-		path := filepath.Join(workspace.SessionsDir(r.root), s.File)
-		damaged[strings.TrimSuffix(s.File, ".json")] = obstacle{step: "a session mapping can't be read (" + why + "); repair it", path: path, unread: true, repair: true}
 	}
 	return damaged, obstacle{}
+}
+
+// mappingUnread is why the mapping s doesn't say which instance it names. unplaced is
+// whether a path of it that can't be resolved counts.
+func mappingUnread(root string, s workspace.StoredSession, unplaced bool) obstacle {
+	var why string
+	switch {
+	case s.Unread != nil:
+		why = s.Unread.Err.Error()
+	case s.Mapping.InstancePath == "":
+		why = "it names no instance"
+	case unplaced:
+		why = "its instance path can't be resolved: " + s.Mapping.PathUnread
+	default:
+		return obstacle{}
+	}
+	return obstacle{step: "a session mapping can't be read (" + why + "); repair it", path: filepath.Join(workspace.SessionsDir(root), s.File), unread: true, repair: true}
 }
 
 // settled reports whether the wake st holds for session id, known under ids, whose
@@ -347,11 +363,18 @@ func (r wakeReading) holds(path string) (in bool, doubt obstacle) {
 	case own && !named:
 		return true, obstacle{}
 	case broken:
-		return false, obstacle{step: "a line of its transcript doesn't parse, and may name the folder it worked in", path: path, then: r.claude.past(), unread: true}
+		doubt = brokenLine(path)
+		doubt.then = r.claude.past()
+		return false, doubt
 	case named || !fits:
 		return false, obstacle{}
 	}
 	return false, obstacle{step: "its transcript doesn't name the folder it was in", path: path, then: r.claude.past()}
+}
+
+// brokenLine is the obstacle of a transcript with a line that doesn't parse.
+func brokenLine(path string) obstacle {
+	return obstacle{step: "a line of its transcript doesn't parse, and may name the folder it worked in", path: path, unread: true}
 }
 
 // transcriptUnread is the obstacle of a transcript that can't be read. The path has
@@ -476,10 +499,10 @@ type claudeRecords struct {
 	running *listed[runningSession]
 }
 
-// listed is one folder's reading. why is empty when all of it was read.
+// listed is one folder's reading. whys is empty when all of it was read.
 type listed[T any] struct {
 	items []T
-	why   obstacle
+	whys  []obstacle
 }
 
 // jobEntry is a job entry's sessions and the folders it names.
@@ -516,13 +539,13 @@ func (c *claudeRecords) moved() obstacle {
 // listed, or else the first entry that can't be read.
 func (c *claudeRecords) jobEntries() ([]jobEntry, obstacle) {
 	if c.jobs != nil {
-		return c.jobs.items, c.jobs.why
+		return c.jobs.items, first(c.jobs.whys)
 	}
 	c.jobs = &listed[jobEntry]{}
 	dir := filepath.Join(c.dir, "jobs")
 	entries, err := os.ReadDir(dir)
 	if err != nil {
-		c.jobs.why = c.folderWhy(dir, err)
+		c.jobs.whys = append(c.jobs.whys, c.folderWhy(dir, err))
 	}
 	for _, e := range entries {
 		if e.Type().IsRegular() {
@@ -546,9 +569,7 @@ func (c *claudeRecords) jobEntries() ([]jobEntry, obstacle) {
 			err = errors.New("it names no session")
 		}
 		if err != nil {
-			if c.jobs.why == (obstacle{}) {
-				c.jobs.why = obstacle{step: "a job entry can't be read; repair it", path: path, unread: true, repair: true}
-			}
+			c.jobs.whys = append(c.jobs.whys, obstacle{step: "a job entry can't be read; repair it", path: path, unread: true, repair: true})
 			continue
 		}
 		j := jobEntry{path: path, id: doc.SessionID, resumed: doc.ResumeSessionID}
@@ -559,7 +580,7 @@ func (c *claudeRecords) jobEntries() ([]jobEntry, obstacle) {
 		}
 		c.jobs.items = append(c.jobs.items, j)
 	}
-	return c.jobs.items, c.jobs.why
+	return c.jobs.items, first(c.jobs.whys)
 }
 
 // transcripts is the files named for session id in any project folder. why is
@@ -570,7 +591,7 @@ func (c *claudeRecords) transcripts(id string) (paths []string, why obstacle) {
 		dir := filepath.Join(c.dir, "projects")
 		entries, err := os.ReadDir(dir)
 		if err != nil {
-			c.folders.why = c.folderWhy(dir, err)
+			c.folders.whys = append(c.folders.whys, c.folderWhy(dir, err))
 		}
 		for _, e := range entries {
 			if !e.Type().IsRegular() {
@@ -585,7 +606,7 @@ func (c *claudeRecords) transcripts(id string) (paths []string, why obstacle) {
 			paths = append(paths, path)
 		}
 	}
-	return paths, c.folders.why
+	return paths, first(c.folders.whys)
 }
 
 // sessions is the sessions live processes run, from the record Claude Code keeps
@@ -593,13 +614,13 @@ func (c *claudeRecords) transcripts(id string) (paths []string, why obstacle) {
 // that can't be read.
 func (c *claudeRecords) sessions() ([]runningSession, obstacle) {
 	if c.running != nil {
-		return c.running.items, c.running.why
+		return c.running.items, first(c.running.whys)
 	}
 	c.running = &listed[runningSession]{}
 	dir := filepath.Join(c.dir, "sessions")
 	entries, err := os.ReadDir(dir)
 	if err != nil {
-		c.running.why = c.folderWhy(dir, err)
+		c.running.whys = append(c.running.whys, c.folderWhy(dir, err))
 	}
 	for _, e := range entries {
 		name, ok := strings.CutSuffix(e.Name(), ".json")
@@ -612,16 +633,14 @@ func (c *claudeRecords) sessions() ([]runningSession, obstacle) {
 		}
 		id, err := callerplace.ProcessSession(dir, pid)
 		if err != nil {
-			if c.running.why == (obstacle{}) {
-				c.running.why = obstacle{step: fmt.Sprintf("the record of running process %d can't be read; repair it", pid), path: filepath.Join(dir, e.Name()), unread: true, repair: true}
-			}
+			c.running.whys = append(c.running.whys, obstacle{step: fmt.Sprintf("the record of running process %d can't be read; repair it", pid), path: filepath.Join(dir, e.Name()), unread: true, repair: true})
 			continue
 		}
 		if id != "" {
 			c.running.items = append(c.running.items, runningSession{pid: pid, id: id})
 		}
 	}
-	return c.running.items, c.running.why
+	return c.running.items, first(c.running.whys)
 }
 
 func (c *claudeRecords) folderWhy(dir string, err error) obstacle {

@@ -577,12 +577,32 @@ func oweLoose(t *testing.T, at string, half bool) {
 	if half {
 		inner = workspace.StateDir
 	}
+	oweFolder(t, at, inner, strayWakeSID)
+}
+
+// oweFolder makes at, with the folder inner in it, the one that sid's transcript
+// names, and sid owed a wake.
+func oweFolder(t *testing.T, at, inner, sid string) {
+	t.Helper()
 	if err := os.MkdirAll(filepath.Join(at, inner), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	oweWake(t, at, strayWakeSID)
-	writeTestFile(t, claudeconfig.TranscriptPath(claudeconfig.Dir(enginebase.HomeDir(), os.Getenv), at, strayWakeSID),
+	oweWake(t, at, sid)
+	writeTestFile(t, claudeconfig.TranscriptPath(claudeconfig.Dir(enginebase.HomeDir(), os.Getenv), at, sid),
 		`{"type":"assistant","uuid":"call-2","cwd":"`+at+`"}`+"\n")
+}
+
+// With every instance that is owed a wake held by a program, the refusal still names
+// the folder that niwa can only ask about once that instance is gone.
+func TestDestroyWorkspace_AProgramsHoldAnnouncesTheUnlistedFolder(t *testing.T) {
+	root, held := owedPair(t)
+	oweWake(t, held, ownerSID)
+	holdSession(t, root, held, ownerSID)
+	writeTestFile(t, filepath.Join(root, "notes", "plan"), "work")
+
+	err, stderr := destroyWhole(t, root, false)
+	assertWakeKept(t, err, stderr, ownerSID, "holds held: ",
+		"with held gone, niwa can't tell whether the session worked in notes, so the next run can ask about that too")
 }
 
 // A directory under a holding name gets its own name back when a destroy stops, or
