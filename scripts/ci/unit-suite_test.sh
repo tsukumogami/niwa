@@ -9,8 +9,8 @@
 # a test fails before any test runs, that a part can have more names than one
 # argument holds, that a part that runs other tests than it was given fails,
 # that one that uses a file below docs/ outside the list of tests that do
-# fails, that a package in no macOS job or in two fails before any test runs,
-# and that the three thirds run side by side with eight processors to
+# fails, that a package in no macOS job or in two, or a pinned test that's gone,
+# fails before any test runs, and that the three thirds run side by side with eight processors to
 # use and one after the other with seven.
 #
 # Usage: scripts/ci/unit-suite_test.sh   (exit 0 when every case passes)
@@ -177,7 +177,7 @@ suite
 expect "five runs pass, each with its time and its limit" 0 5 \
   '^packages: 2 \+ 1 = 3, each in exactly one part$' \
   '^internal/cli tests: 1 \+ 2 \+ 2 \+ 2 = 7, each in exactly one part$' \
-  '^internal/cli tests, macOS parts: 2 \+ 2 \+ 3 = 7, each in exactly one part$' \
+  '^internal/cli tests, macOS parts: 2 \+ 2 \+ 2 \+ 1 = 7, each in exactly one part$' \
   '^packages, macOS jobs: 2 \+ 1 = 3, each in exactly one part$' \
   '^functional suite not run: covered by the functional job$' \
   '^every package but internal/cli: passed in [0-9]+ s; slowest package example.com/niwa/internal/cliextra took 40 s, limit 1200 s for each package$' \
@@ -354,18 +354,19 @@ expect "internal/cli that doesn't build stops it" 1 0 \
 
 # select_first <TestName>...: replaces cli-shard.sh with a selection that picks
 # these for the first third, always TestA and TestC for the second and TestE
-# and TestF for the last, and three whole parts for macOS, whose list is the
-# one that still has TestGuide.
+# and TestF for the last, and four whole parts for macOS, whose list is the one
+# that still has TestGuide.
 select_first() {
   printf '%s\n' "$@" > "$work/fake/linux-0"
   printf '%s\n' TestA TestC > "$work/fake/linux-1"
   printf '%s\n' TestE TestF > "$work/fake/linux-2"
   printf '%s\n' TestA TestB > "$work/fake/macos-0"
   printf '%s\n' TestC TestD > "$work/fake/macos-1"
-  printf '%s\n' TestE TestF TestGuide > "$work/fake/macos-2"
+  echo TestE > "$work/fake/macos-2"
+  printf '%s\n' TestF TestGuide > "$work/fake/macos-3"
   cat > "$tree/scripts/ci/cli-shard.sh" <<'EOF'
 #!/bin/sh
-if grep -qx TestGuide "$2"; then cat "$FAKE/macos-$1"; else cat "$FAKE/linux-$1"; fi
+if grep -qx TestGuide "$3"; then cat "$FAKE/macos-$1"; else cat "$FAKE/linux-$1"; fi
 EOF
 }
 
@@ -391,7 +392,7 @@ expect "a selection that fails stops it" 1 0 'cli-shard.sh failed for part 1. No
 
 setup
 select_first TestB TestD
-printf '%s\n' TestE TestF > "$work/fake/macos-2"
+echo TestF > "$work/fake/macos-3"
 suite
 expect "a test in no macOS part fails before any test runs" 1 0 \
   '^::error::check-split.sh: internal/cli tests, macOS parts: no part has these:$' \
@@ -407,6 +408,20 @@ expect "a test in two macOS parts fails before any test runs" 1 0 \
   '^  TestB$' \
   'No test ran.$'
 
+setup
+printf '%s\n' "# a note" "2 TestA # 12 s" "3 TestGone # 14 s" > "$tree/scripts/ci/cli-pinned-tests.txt"
+suite
+expect "a pinned test that's gone fails before any test runs" 1 0 \
+  '^::error::unit-suite.sh: scripts/ci/cli-pinned-tests.txt pins tests .* change or remove their lines there:$' \
+  '^  TestGone$' \
+  '^::error::unit-suite.sh: a pinned test is gone. No test ran.$'
+
+setup
+rm "$tree/scripts/ci/cli-pinned-tests.txt"
+suite
+expect "a list of pinned tests that can't be read stops it" 1 0 \
+  "the list of pinned tests couldn't be read. No test ran.$"
+
 # beside <line>...: the packages that run beside a macOS part.
 beside() {
   printf '%s\n' "$@" > "$tree/scripts/ci/macos-beside-packages.txt"
@@ -419,7 +434,7 @@ expect "a new package lands in one macOS job, with nothing else changed" 0 5 \
   '^packages, macOS jobs: 2 \+ 2 = 4, each in exactly one part$'
 
 setup
-beside "3 example.com/niwa/internal/cliextra"
+beside "4 example.com/niwa/internal/cliextra"
 suite
 expect "a package in no macOS job fails before any test runs" 1 0 \
   '^::error::check-split.sh: packages, macOS jobs: no part has these:$' \
@@ -453,12 +468,13 @@ suite
 expect "a listed package that's gone fails before any test runs" 1 0 \
   '^::error::check-split.sh: packages, macOS jobs: the full list lacks these:$' \
   '^  example.com/niwa/internal/gone$' \
+  '^scripts/ci/macos-beside-packages.txt names the packages' \
   'No test ran.$'
 
 setup
 beside "example.com/niwa/internal/cliextra"
 suite
-expect "a line of the list without an index stops it" 1 0 'macos-packages.sh failed for macOS part 1. No test ran.$'
+expect "a line of the list without an index stops it" 1 0 'macos-packages.sh failed for macOS part 1, over scripts/ci/macos-beside-packages.txt. No test ran.$'
 
 setup
 beside "# none"

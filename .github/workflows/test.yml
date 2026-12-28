@@ -214,7 +214,7 @@ jobs:
       # runner: every package but internal/cli, then internal/cli's tests that
       # read docs/, then the rest of its tests in three parts, since -timeout
       # applies to each package on its own and internal/cli came close to it.
-      # macOS splits all of internal/cli's tests into three jobs. Here the
+      # macOS splits all of internal/cli's tests into four jobs. Here the
       # parts share this job because its name has to mean that the whole suite
       # ran: the release's required checks and the /work-on verification map
       # rely on that. The script's header has the
@@ -403,30 +403,33 @@ jobs:
           done
           echo "OK: tsuku install/remove cycle completed successfully"
 
-  # The unit suite on macOS, in four shards. internal/cli's tests take longer
-  # than one go test run's limit, so they are split in three. A part's tests run
+  # The unit suite on macOS, in five shards. internal/cli's tests take longer
+  # than one go test run's limit, so they are split in four. A part's tests run
   # one after another and leave processors idle, so the longest other packages
   # run beside a part, in a go test run and with a limit of their own; every
-  # package left runs in the fourth shard. Membership is worked out at run time
+  # package left runs in the fifth shard. Membership is worked out at run time
   # by scripts/ci/cli-shard.sh: `go test -list` gives internal/cli's tests,
   # sorted. The few heavy tests listed in scripts/ci/cli-pinned-tests.txt go
   # to the part named there, so adding a test can't move them; every other
-  # test goes to the shard its index modulo 3 names, over the list with the
+  # test goes to the shard its index modulo 4 names, over the list with the
   # pinned names removed. A test added later lands in exactly one shard
-  # without touching this file, and a pinned name that no longer exists only
-  # warns. scripts/ci/unit-suite.sh checks on Linux that the three parts hold
-  # every test exactly once. scripts/ci/macos-beside-packages.txt names the
-  # packages that run beside a part, and scripts/ci/macos-packages.sh reads it
-  # for all four shards: the fourth runs `go list ./...` minus internal/cli and
-  # minus those, so a package added later lands there. unit-suite.sh checks that
+  # without touching this file. scripts/ci/unit-suite.sh checks on Linux that
+  # the four parts hold every test exactly once and that every pinned name still
+  # exists; here a name that's gone only warns.
+  # scripts/ci/macos-beside-packages.txt names the packages that run beside a
+  # part, and scripts/ci/macos-packages.sh reads it for all five shards: the
+  # fifth runs `go list ./...` minus internal/cli and minus those, so a package
+  # added later lands there. unit-suite.sh checks that
   # split on Linux too. Each shard prints what it ran out of the total. The
   # release requires these jobs by name: rename or add one in
-  # prepare-release.yml too.
+  # prepare-release.yml too. The number of parts is in this matrix, in the call
+  # of cli-shard.sh below and in unit-suite.sh, and internal/verificationmap
+  # fails when they differ.
   #
   # In a shard with two go test runs, both finish and print whatever the other
   # did, one line for each says how it ended, and either one fails the step.
   #
-  # The three internal/cli shards run internal/cli's go test with -json into
+  # The four internal/cli shards run internal/cli's go test with -json into
   # $RUNNER_TEMP and then print it through scripts/ci/go-test-report.sh: the
   # output of failed and unfinished tests, the package and build lines, and the
   # 25 slowest top-level tests, so each shard's cost can be read from its log.
@@ -441,12 +444,14 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - part: internal/cli 1 of 3
+          - part: internal/cli 1 of 4
             cli_index: '0'
-          - part: internal/cli 2 of 3
+          - part: internal/cli 2 of 4
             cli_index: '1'
-          - part: internal/cli 3 of 3
+          - part: internal/cli 3 of 4
             cli_index: '2'
+          - part: internal/cli 4 of 4
+            cli_index: '3'
           - part: other packages
             cli_index: ''
 
@@ -512,7 +517,7 @@ jobs:
                 grep '^FAIL' "$RUNNER_TEMP/shard-test.txt" || true
                 echo "::warning::scripts/ci/cli-shard_test.sh failed; this shard's selection may be wrong"
               fi
-              scripts/ci/cli-shard.sh "$CLI_INDEX" "$RUNNER_TEMP/cli-all.txt" scripts/ci/cli-pinned-tests.txt > "$RUNNER_TEMP/cli-mine.txt"
+              scripts/ci/cli-shard.sh "$CLI_INDEX" 4 "$RUNNER_TEMP/cli-all.txt" scripts/ci/cli-pinned-tests.txt > "$RUNNER_TEMP/cli-mine.txt"
               total=$(wc -l < "$RUNNER_TEMP/cli-all.txt" | tr -d ' ')
               count=$(wc -l < "$RUNNER_TEMP/cli-mine.txt" | tr -d ' ')
               echo "$cli_pkg: this shard runs $count of $total top-level tests"
@@ -527,10 +532,11 @@ jobs:
                 echo "::warning::scripts/ci/go-test-report_test.sh failed; the report below may be wrong"
               fi
               # 30m, not the 20m every other package gets, is headroom: the
-              # time varies a lot between runs. In two days of runs on main, when
-              # these tests ran in two parts, one part took from 687 s to 1622 s.
-              # When a part passes about 60% of the limit, move pinned tests,
-              # move the package beside it or split again.
+              # time varies a lot between runs. In three runs of main in a row,
+              # when these tests ran in three parts, one part took 945, 1391 and
+              # 1340 s. A part should take less than 1500 s. When one takes longer,
+              # place the pinned tests again, move the package beside it or
+              # split again.
               status=0
               go test -race -timeout 30m -json -run "^($(paste -s -d '|' "$RUNNER_TEMP/cli-mine.txt"))\$" ./internal/cli > "$RUNNER_TEMP/cli-test.json" || status=$?
               report=0

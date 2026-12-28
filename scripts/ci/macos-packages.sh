@@ -5,7 +5,7 @@
 # Usage: scripts/ci/macos-packages.sh beside <index> <beside-file>
 #        scripts/ci/macos-packages.sh other <package-list> <beside-file>
 #
-#   <index>         the internal/cli part the job runs: 0, 1 or 2 (CLI_INDEX in
+#   <index>         the internal/cli part the job runs, 0 to 3 (CLI_INDEX in
 #                   .github/workflows/test.yml)
 #   <package-list>  every package but internal/cli, one import path per line
 #   <beside-file>   "<index> <import path>" lines
@@ -39,7 +39,7 @@ beside=$3
 case "$what" in
   beside)
     index=$2
-    case "$index" in [012]) ;; *) usage ;; esac
+    case "$index" in [0-3]) ;; *) usage ;; esac
     ;;
   other) list=$2 ;;
   *) usage ;;

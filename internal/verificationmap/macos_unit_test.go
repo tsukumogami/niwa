@@ -5,25 +5,28 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"syscall"
 	"testing"
 )
 
-// unit-suite.sh checks that the three parts cli-shard.sh picks hold every
-// internal/cli test once. The matrix gives each macOS job one of the three
+// unit-suite.sh checks that the four parts cli-shard.sh picks hold every
+// internal/cli test once. The matrix gives each macOS job one of the four
 // indexes, and macOSUnitLines are the lines that turn it into the tests the job
 // runs: the index, the full list, the part picked from it, and go test over it.
 // It checks the packages the same way: the other lines pick the ones that run
-// beside a part and the ones left for the fourth job, and run go test over them.
+// beside a part and the ones left for the fifth job, and run go test over them.
 const macOSUnitMatrix = `      matrix:
         include:
-          - part: internal/cli 1 of 3
+          - part: internal/cli 1 of 4
             cli_index: '0'
-          - part: internal/cli 2 of 3
+          - part: internal/cli 2 of 4
             cli_index: '1'
-          - part: internal/cli 3 of 3
+          - part: internal/cli 3 of 4
             cli_index: '2'
+          - part: internal/cli 4 of 4
+            cli_index: '3'
           - part: other packages
             cli_index: ''
 `
@@ -34,7 +37,7 @@ var macOSUnitLines = []string{
 	`                xargs go test -race -count=1 -timeout 20m -skip '^(TestFeatures|TestDispatchAuthorityRefusalExitsNonZeroDirect)$' < "$RUNNER_TEMP/pkgs-beside.txt" > "$RUNNER_TEMP/pkgs-beside.log" 2>&1 || status=$?`,
 	`              go test -race -list '.*' ./internal/cli > "$RUNNER_TEMP/cli-list.txt" || { status=$?; cat "$RUNNER_TEMP/cli-list.txt"; exit "$status"; }`,
 	`              grep -E '^(Test|Example|Fuzz)' "$RUNNER_TEMP/cli-list.txt" | LC_ALL=C sort > "$RUNNER_TEMP/cli-all.txt"`,
-	`              scripts/ci/cli-shard.sh "$CLI_INDEX" "$RUNNER_TEMP/cli-all.txt" scripts/ci/cli-pinned-tests.txt > "$RUNNER_TEMP/cli-mine.txt"`,
+	`              scripts/ci/cli-shard.sh "$CLI_INDEX" 4 "$RUNNER_TEMP/cli-all.txt" scripts/ci/cli-pinned-tests.txt > "$RUNNER_TEMP/cli-mine.txt"`,
 	`              go test -race -timeout 30m -json -run "^($(paste -s -d '|' "$RUNNER_TEMP/cli-mine.txt"))\$" ./internal/cli > "$RUNNER_TEMP/cli-test.json" || status=$?`,
 	`            go list ./... > "$RUNNER_TEMP/pkgs-all.txt"`,
 	`            grep -v -x -F "$cli_pkg" "$RUNNER_TEMP/pkgs-all.txt" > "$RUNNER_TEMP/pkgs-rest.txt"`,
@@ -48,12 +51,13 @@ func TestTheMacOSUnitJobsRunEveryPart(t *testing.T) {
 		t.Error(err)
 	}
 	for what, edit := range map[string][2]string{
-		"a part is left out":    {"          - part: internal/cli 3 of 3\n            cli_index: '2'\n", ""},
+		"a part is left out":    {"          - part: internal/cli 4 of 4\n            cli_index: '3'\n", ""},
 		"a part runs twice":     {"cli_index: '2'", "cli_index: '1'"},
 		"every job gets part 1": {"CLI_INDEX: ${{ matrix.cli_index }}", "CLI_INDEX: '0'"},
 		"the list is cut":       {"go test -race -list '.*'", "go test -race -list 'TestA.*'"},
 		"examples are dropped":  {"grep -E '^(Test|Example|Fuzz)'", "grep -E '^(Test|Fuzz)'"},
-		"another list is used":  {`cli-shard.sh "$CLI_INDEX" "$RUNNER_TEMP/cli-all.txt"`, `cli-shard.sh "$CLI_INDEX" "$RUNNER_TEMP/cli-some.txt"`},
+		"another list is used":  {`cli-shard.sh "$CLI_INDEX" 4 "$RUNNER_TEMP/cli-all.txt"`, `cli-shard.sh "$CLI_INDEX" 4 "$RUNNER_TEMP/cli-some.txt"`},
+		"the call splits in 3":  {`cli-shard.sh "$CLI_INDEX" 4`, `cli-shard.sh "$CLI_INDEX" 3`},
 		"tests are skipped":     {"go test -race -timeout 30m -json -run", "go test -race -timeout 30m -json -skip TestReap -run"},
 
 		"a part runs another part's packages":           {`macos-packages.sh beside "$CLI_INDEX"`, `macos-packages.sh beside 0`},
@@ -86,6 +90,69 @@ func checkMacOSUnitJobs(workflow string) error {
 	for _, line := range macOSUnitLines {
 		if strings.Count(job, line+"\n") != 1 {
 			return fmt.Errorf("macos-unit in %s doesn't have this line once. Check that its jobs still run each part cli-shard.sh picks and each other package once, then update it here: %s", testsYML, line)
+		}
+	}
+	return nil
+}
+
+// TestTheMacOSPartsAreCountedAlike compares the three places that say how many
+// parts internal/cli has on macOS. If they differ, unit-suite.sh checks another
+// split than the one the jobs run, and a test can be in no job.
+func TestTheMacOSPartsAreCountedAlike(t *testing.T) {
+	const suitePath = "scripts/ci/unit-suite.sh"
+	workflow, suite := readRepo(t, testsYML), readRepo(t, suitePath)
+	if err := checkMacOSPartCount(workflow, suite); err != nil {
+		t.Error(err)
+	}
+	const last = "          - part: internal/cli 4 of 4\n            cli_index: '3'\n"
+	for _, tc := range []struct{ what, path, old, new string }{
+		{"four jobs, and the Linux check has three parts", suitePath, "\nmacos_parts=4\n", "\nmacos_parts=3\n"},
+		{"the Linux check has no count", suitePath, "\nmacos_parts=4\n", "\n"},
+		{"four jobs, each with a part of three", testsYML, `cli-shard.sh "$CLI_INDEX" 4 `, `cli-shard.sh "$CLI_INDEX" 3 `},
+		{"three jobs, and the split has four parts", testsYML, last, ""},
+		{"a job's name says another number", testsYML, "internal/cli 2 of 4", "internal/cli 2 of 5"},
+		{"two jobs take one part", testsYML, "cli_index: '3'", "cli_index: '2'"},
+	} {
+		w, s := workflow, suite
+		text := &w
+		if tc.path == suitePath {
+			text = &s
+		}
+		if strings.Count(*text, tc.old) != 1 {
+			t.Errorf("%s: %s doesn't have %q once; update this case", tc.what, tc.path, tc.old)
+			continue
+		}
+		*text = strings.Replace(*text, tc.old, tc.new, 1)
+		if checkMacOSPartCount(w, s) == nil {
+			t.Errorf("%s: the check passes", tc.what)
+		}
+	}
+}
+
+var (
+	macOSPartsCall  = regexp.MustCompile(`(?m)^ *scripts/ci/cli-shard\.sh "\$CLI_INDEX" (\S+) `)
+	macOSPartsSuite = regexp.MustCompile(`(?m)^macos_parts=(\S+)$`)
+	macOSPartsJob   = regexp.MustCompile(`(?m)^ *- part: internal/cli (.*)\n *cli_index: '(.*)'$`)
+)
+
+// checkMacOSPartCount says where the number of internal/cli's parts on macOS
+// differs: unit-suite.sh's macos_parts, the call of cli-shard.sh in the macOS
+// unit jobs, and the entries of their matrix, by number, name and index.
+func checkMacOSPartCount(workflow, suite string) error {
+	job := block(strings.SplitAfter(withoutComments(workflow), "\n"), "  macos-unit:\n")
+	inSuite := macOSPartsSuite.FindAllStringSubmatch(suite, -1)
+	inCall := macOSPartsCall.FindAllStringSubmatch(job, -1)
+	if len(inSuite) != 1 || len(inCall) != 1 {
+		return fmt.Errorf("unit-suite.sh sets macos_parts %d times and macos-unit in %s calls cli-shard.sh %d times; want one of each", len(inSuite), testsYML, len(inCall))
+	}
+	jobs := macOSPartsJob.FindAllStringSubmatch(job, -1)
+	want := fmt.Sprint(len(jobs))
+	if inSuite[0][1] != want || inCall[0][1] != want {
+		return fmt.Errorf("macos-unit in %s has %s jobs for internal/cli's parts, its call of cli-shard.sh says %s and macos_parts in unit-suite.sh %s; make them the same", testsYML, want, inCall[0][1], inSuite[0][1])
+	}
+	for i, m := range jobs {
+		if name := fmt.Sprintf("%d of %s", i+1, want); m[1] != name || m[2] != fmt.Sprint(i) {
+			return fmt.Errorf("macos-unit in %s: job %d of internal/cli's parts is %q with cli_index %q; want %q with %d", testsYML, i+1, m[1], m[2], name, i)
 		}
 	}
 	return nil
@@ -281,6 +348,8 @@ func TestTheMacOSUnitStepKeepsBothResults(t *testing.T) {
 			runs: []string{"cli ^(TestC)$"}, want: []string{cliFail, cliFailed + "1)"}},
 		{name: "the third part", index: "2", runs: []string{"package example.com/niwa/internal/removal", "cli ^(TestA|TestD)$"},
 			want: []string{cliOK, "ok  \texample.com/niwa/internal/removal\t"}},
+		{name: "the fourth part", index: "3", fake: map[string]string{"tests": "TestD\nTestB\nTestA\nTestC\nTestE\n"},
+			runs: []string{"cli ^(TestE)$"}, want: []string{cliOK, cliPassed}, lacks: []string{"beside", "::error::"}},
 		{name: "the other packages, a new one among them", index: "", runs: []string{"package example.com/niwa/cmd example.com/niwa/internal/new"},
 			want: []string{"this shard runs 2 of 5 packages"}, lacks: []string{"::error::"}},
 		{name: "no package is left for the last job", index: "", red: true,
