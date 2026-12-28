@@ -1777,9 +1777,12 @@ stay whatever became of the instance.
   goes for a session that was woken and then cut off again, since a delivered wake
   removes the note. The mark keeps the instance, and `niwa retask` wakes the
   session.
-- What a stop leaves in the transcript and what a person's interruption leaves
-  haven't been compared. If a stop leaves the same marker, `[Request interrupted by
-  user`, every session a lost act stopped gets a mark and no wake.
+- niwa tells a person's interruption from a stop by Claude Code's marker,
+  `[Request interrupted by user`. In a trial with Claude Code 2.1.353, once each
+  at a permission prompt, during a running tool and in the middle of an answer, a
+  stop by niwa left no such marker and a person's Escape did. Other versions
+  weren't looked at. If a version's stop leaves the marker too, every session a
+  lost act stopped gets a mark and no wake there.
 - When only the time tells what came after a stop, a turn that Claude Code began
   with a note of its own, with no label, counts as part of the turn before it. If
   that one was cut off and the later one ended well, the cut doesn't show. The

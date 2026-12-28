@@ -1141,9 +1141,10 @@ func (w *Watcher) renameSession(from, to string) {
 // act's outcome. An in_flight with no act behind it is an act a restart lost
 // (recoverLostAct). A stopped session keeps the pending wake it holds when no
 // turn shows since; gets one built from in_flight's time and the transcript's
-// last turn when its stop note shows that the act stopped it and no person's
-// interruption is there; and otherwise gets the mark of a dropped wake and is
-// owed none, unless its turn since has ended. Where no wake is owed then, a
+// last turn when its stop note shows that the act stopped it, no person's
+// interruption is there and no turn since shows only by the turn_id of a wake it
+// was owed; and otherwise gets the mark of a dropped wake and is owed none,
+// unless its turn since has ended. Where no wake is owed then, a
 // cant-tell line says outcome-lost, and no attempt is counted. A pending wake is
 // finished while the session is still stopped (finishPending). The mark a
 // dropped wake leaves goes once a turn has run since the stop (checkMark). A

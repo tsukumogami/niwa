@@ -113,7 +113,9 @@ func TestReadTurnAfterACutTurn(t *testing.T) {
 	undated := func(line string, m int) string { return strings.Replace(line, stamp(m)+",", "", 1) }
 	// The lines Claude Code 2.1.353 was seen to leave, with made-up values: after
 	// a stop by niwa at a permission prompt or during a running tool, after a
-	// person's Escape there, and after a wake that follows such a stop.
+	// person's Escape there, and after a wake that follows such a stop. The same
+	// in the middle of an answer: a stop leaves nothing of the answer, and an
+	// Escape the part that was there.
 	call := func(m int) string {
 		return fmt.Sprintf(`{"type":"assistant",%s,"message":{"role":"assistant","model":"a-model","stop_reason":"tool_use","content":[{"type":"tool_use","id":"t2","name":"Bash","input":{}}]}}`, stamp(m))
 	}
@@ -129,6 +131,12 @@ func TestReadTurnAfterACutTurn(t *testing.T) {
 			fmt.Sprintf(`{"type":"assistant",%s,"message":{"role":"assistant","model":"<synthetic>","stop_reason":"stop_sequence","content":[{"type":"text","text":"No response requested."}]}}`, stamp(6))}
 	}
 	wakeTurn := []string{laterPrompt(7, `"turnOrigin":"human","origin":{"kind":"human"},"promptSource":"typed","promptId":"p-7","parentUuid":"a-6"`, "go on"), laterAnswer(8)}
+	midAnswerStop := []string{human(3), fmt.Sprintf(`{"type":"api-request",%s}`, stamp(4)), bookkeeping[0]}
+	midAnswerEscape := []string{human(3),
+		fmt.Sprintf(`{"type":"assistant","isAbortedMidStream":true,%s,"message":{"role":"assistant","model":"a-model","stop_reason":null,"content":[{"type":"text","text":"half an"}]}}`, stamp(4)),
+		fmt.Sprintf(`{"type":"user","rowSource":"harness","interruptedMessageId":"m-2",%s,"message":{"role":"user","content":[{"type":"text","text":"[Request interrupted by user]"}]}}`, stamp(5))}
+	synthetic := wakeWrites("")[1:]
+	cleanTurn := []string{human(1), laterAnswer(2)}
 	for name, c := range map[string]struct {
 		after        []string
 		byID, byTime TurnAfter
@@ -160,6 +168,13 @@ func TestReadTurnAfterACutTurn(t *testing.T) {
 		"seen: a stop, and the wake's turn":          {slices.Concat(stopLeaves, wakeWrites("t2"), wakeTurn), TurnRanAfter, TurnRanAfter},
 		"seen: the wake after the turn stopped":      {slices.Concat(wakeWrites("t1"), wakeTurn), TurnRanAfter, TurnRanAfter},
 		"seen: only what a wake writes first":        {wakeWrites("t1"), TurnAfterUnknown, TurnAfterUnknown},
+
+		"seen: a stop mid-answer":                               {midAnswerStop, TurnAfterUnknown, TurnAfterUnknown},
+		"seen: a clean turn, then a stop mid-answer":            {slices.Concat(cleanTurn, midAnswerStop), TurnRanAfter, TurnAfterUnknown},
+		"seen: a stop mid-answer, and what a wake writes":       {slices.Concat(midAnswerStop, synthetic), TurnAfterUnknown, TurnAfterUnknown},
+		"seen: a stop mid-answer, and the wake's turn":          {slices.Concat(midAnswerStop, synthetic, wakeTurn), TurnRanAfter, TurnRanAfter},
+		"seen: a person's Escape mid-answer":                    {midAnswerEscape, TurnRanAfter, TurnInterruptedAfter},
+		"seen: a clean turn, then a person's Escape mid-answer": {slices.Concat(cleanTurn, midAnswerEscape), TurnRanAfter, TurnInterruptedAfter},
 
 		// Claude Code's own unlabelled note doesn't begin a turn; a session's
 		// message, marked the same way, does. So a cut before a note does not show,

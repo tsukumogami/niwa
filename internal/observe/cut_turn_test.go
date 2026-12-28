@@ -90,8 +90,8 @@ func TestACleanTurnDoesntHideTheOneALostActCut(t *testing.T) {
 }
 
 // A turn a person interrupted, with a keep-alive's after it that ended well, is
-// owed no wake. A stop may leave the same lines, so a mark keeps the session
-// until a turn shows that it went on.
+// owed no wake. Some version's stop may leave the same lines, so a mark keeps
+// the session until a turn shows that it went on.
 func TestAnInterruptedTurnKeepsAMarkAndIsOwedNoWake(t *testing.T) {
 	began := armAt.Add(-time.Minute)
 	for shape, lines := range map[string][]string{
@@ -238,6 +238,34 @@ func TestALostActOwesAWakeOnlyForItsOwnStop(t *testing.T) {
 				t.Fatalf("%d acts, want none", n)
 			}
 		})
+	}
+	// A stop in the middle of an answer leaves a prompt with no answer.
+	unanswered := []string{cutPrompt(-50*time.Second, "u-3", "human")}
+	for name, lines := range map[string][]string{
+		"a prompt since, unanswered":             unanswered,
+		"a clean turn, then a prompt unanswered": cutLines([]string{cutPrompt(-58*time.Second, "u-2", "human"), cutAnswer(-55*time.Second, "turn-2", "end_turn")}, unanswered),
+	} {
+		for note, facts := range map[string]StopFacts{"its note": ownNote(began), "no note": {StopNote: NoteFact{Kind: NoteNone}}} {
+			t.Run(name+", "+note, func(t *testing.T) {
+				h, _ := newMarkHarness(t, delivered)
+				h.noted(facts)
+				h.seed(t, UnstickState{InFlight: began})
+				h.stop()
+				h.add(t, lines...)
+				pass(t, h.w)
+				if facts.StopNote.Kind == NoteNone {
+					h.wantMark(t, DropTurnUnproven, began, "u-3", false)
+					if n := len(h.f.requests()); n != 0 {
+						t.Fatalf("%d acts, want none", n)
+					}
+					return
+				}
+				h.waitAct(t)
+				if reqs := h.f.requests(); len(reqs) != 1 || !reqs[0].Finish || reqs[0].TurnID != "u-3" || !reqs[0].StoppedAt.Equal(began) {
+					t.Fatalf("requests = %+v, want the owed wake", reqs)
+				}
+			})
+		}
 	}
 	t.Run("nothing reads the note", func(t *testing.T) {
 		h, _ := newMarkHarness(t, delivered)

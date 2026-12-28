@@ -34,8 +34,9 @@ const (
 	TurnCutAfter
 	// TurnInterruptedAfter is one that holds Claude Code's marker of a person's
 	// interruption after the time asked about, with no turn since that proves the
-	// person went on. Whether a stop can leave that marker too isn't known. Only a
-	// read without a turn id gives it.
+	// person went on. Claude Code 2.1.353 was seen to leave that marker for a
+	// person's Escape and not for a stop by niwa; no other version was looked at.
+	// Only a read without a turn id gives it.
 	TurnInterruptedAfter
 )
 
