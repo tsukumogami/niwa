@@ -82,8 +82,9 @@ func (w *walker) modulesVisitor(gitDir string) fs.WalkDirFunc {
 		case !below:
 			left, err = leftOfModule(path, inStore)
 		case partOfStore(stores, path) != "refs":
-			// What is left of a store can't be told from git's own files
-			// below its refs. Below its logs and objects it can.
+			// Below a store's refs git's own listing of them reports what is
+			// left of another, and that keeps the unit. Below its logs and
+			// objects nothing else would.
 			left, err = leftBelowLogs(path)
 		}
 		if err != nil {
@@ -270,7 +271,9 @@ func notALog(path string) (bool, error) {
 // holdsObjects reports whether dir is a folder of git objects: git makes a pack/
 // and an info/ in each, and puts loose objects in folders beside them. A submodule
 // may be named objects, or objects/pack, so one that is a git directory itself
-// doesn't count. One named objects/ab holds no file named as a loose object is.
+// doesn't count. Nor does a pack/ or info/ with nothing but folders in it, which only
+// leads to one named objects/pack/b: the walk judges those folders by themselves.
+// One named objects/ab holds no file named as a loose object is.
 func holdsObjects(dir string) (bool, error) {
 	if whole, err := gitDirAt(dir); err != nil || whole {
 		return false, err
@@ -284,8 +287,17 @@ func holdsObjects(dir string) (bool, error) {
 		if err != nil || !info.IsDir() {
 			continue
 		}
-		if whole, err := gitDirAt(sub); err != nil || !whole {
-			return err == nil, err
+		if whole, err := gitDirAt(sub); err != nil {
+			return false, err
+		} else if whole {
+			continue
+		}
+		entries, err := entriesOf(sub)
+		if err != nil {
+			return false, err
+		}
+		if len(entries) == 0 || slices.ContainsFunc(entries, func(e fs.DirEntry) bool { return !e.IsDir() }) {
+			return true, nil
 		}
 	}
 	folders, err := entriesOf(dir)

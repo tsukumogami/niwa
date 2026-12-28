@@ -41,7 +41,8 @@ func commitAll(t *testing.T, dir, msg string) {
 }
 
 // ruleRead is the work tree read of the rule, as keys: the status with the
-// case-twin filter the rule's check applies.
+// case-twin filter the rule's check applies, and with the entries it adds for
+// submodule folders that have content but no repository.
 func ruleRead(t *testing.T, e *Env, dirs repoDirs) []string {
 	t.Helper()
 	entries, warn, err := repoStatus(context.Background(), e, dirs, callOpts{})

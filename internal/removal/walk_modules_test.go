@@ -152,6 +152,29 @@ func TestDamagedSubmoduleKeeps(t *testing.T) {
 			f.keptFor(t, "modules/lib", "isn't a usable repository")
 		})
 	}
+	t.Run("a pack beside another submodule's folder", func(t *testing.T) {
+		f := newModuleFixture(t)
+		f.addModule(t, "x")
+		f.addModule(t, "y")
+		gitRun(t, f.clone, "submodule", "deinit", "-q", "-f", "x", "y")
+		x := f.store("modules/x")
+		gitRun(t, t.TempDir(), "--git-dir="+x, "--work-tree=.", "repack", "-q", "-a", "-d")
+		if packs, err := filepath.Glob(filepath.Join(x, "objects", "pack", "*.pack")); err != nil || len(packs) != 1 {
+			t.Fatalf("packs %q, %v; want one", packs, err)
+		}
+		if err := os.Rename(f.store("modules/y"), filepath.Join(x, "objects", "pack", "y")); err != nil {
+			t.Fatal(err)
+		}
+		dropAll(t, filepath.Join(x, "HEAD"), filepath.Join(x, "config"), filepath.Join(x, "objects", "info"))
+		f.keptFor(t, "modules/x", "has a pack")
+	})
+	t.Run("below a folder named objects/pack", func(t *testing.T) {
+		f := newModuleFixture(t)
+		f.addModule(t, "x/objects/pack/y")
+		gitRun(t, f.clone, "submodule", "deinit", "-q", "-f", "x/objects/pack/y")
+		dropAll(t, f.store("modules/x/objects/pack/y/HEAD"))
+		f.keptFor(t, "modules/x/objects/pack/y", "has no HEAD")
+	})
 }
 
 // Loose objects alone may still hold commits. What only looks like a folder of them
@@ -473,6 +496,12 @@ func TestPushedSubmodulesDontKeep(t *testing.T) {
 		}},
 		{"names git uses in a store", func(t *testing.T, f moduleFixture) {
 			for _, name := range []string{"third/objects", "fourth/objects/pack", "fifth/refs"} {
+				f.addModule(t, name)
+				putAway(t, f.clone, name)
+			}
+		}},
+		{"names that go on below git's folders", func(t *testing.T, f moduleFixture) {
+			for _, name := range []string{"third/objects/pack/b", "fourth/objects/info/b", "fifth/objects/ab/b"} {
 				f.addModule(t, name)
 				putAway(t, f.clone, name)
 			}
