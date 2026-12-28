@@ -1291,9 +1291,13 @@ session's ids the file is under, and keeps the instance for any of these:
 A state file names its session and no instance. niwa finds the instance through
 the watcher's marker, its own session and launch records, Claude Code's job entry,
 or the folders that the session's transcript names. A session whose transcript
-names folders in two instances keeps both. When no record says where the session
-worked, and one of them can't be read, the file could belong to any instance, so
-it keeps every one that niwa is asked to remove. The reason then reads `session
+names folders in two instances keeps both. The file could belong to any instance
+when no record says where the session worked and one of them can't be read. The
+same goes, even when a record names another instance, for a transcript of the
+session that can't be read, for transcripts that can't be looked for, and for a
+job entry that can't be read when no transcript is found. The file then keeps
+every instance that niwa is asked to remove, unless the session has had a turn
+since. A session that is owed nothing keeps none. The reason reads `session
 <id>: niwa may owe it a wake, and which instance it worked in can't be told:`,
 followed by what to do and the file or folder it's about. Once a file or folder
 that couldn't be read can be read again, only the session's own instance is kept.
@@ -1305,8 +1309,10 @@ A session that is gone for good keeps nothing, because nothing can wake it. That
 is one with no job entry, no transcript and no running process under any id niwa
 knows for it, where niwa could read all three places: `jobs/`, `projects/` and
 `sessions/` in `~/.claude`. If one of them is missing, or `CLAUDE_CONFIG_DIR` points
-somewhere else, niwa can't tell, and the instance stays. The reason then names the
-folder niwa looked in.
+somewhere else, niwa can't tell, and the instance stays. Where niwa can't tell
+either whether the session has had a turn since, the reason names the folder it
+looked in. A session with nothing left but another session of the same instance
+keeps it too, because it may have gone on as that one.
 
 The keep ends with the session's next turn: an answer to a prompt that a person
 typed or a program sent. A prompt from a schedule or from another session doesn't
