@@ -232,8 +232,9 @@ func cleanMessageText(s string) string {
 }
 
 // lastMessageCommand prints the last message of the dispatched session c.
-// The caller is placed first, as niwa stop and niwa cleanup place theirs,
-// so a caller that may not read the session learns nothing more about it.
+// The caller is placed first, so one that may not read the session learns
+// nothing more about it. One niwa can't place is refused, also where niwa stop
+// and niwa cleanup take it as the person.
 func lastMessageCommand(out io.Writer, jsonOut bool, c sessionlist.Candidate, target string) error {
 	run := verbSessions + " " + target + " --" + sessionsLastMsgFlag
 	if err := lineageRefusal(verbSessions, run, "reads", "nothing was read", c, target, sessionsPlace(c.WorkspaceRoot)); err != nil {

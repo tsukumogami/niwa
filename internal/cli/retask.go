@@ -19,7 +19,10 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/tsukumogami/niwa/internal/activity"
 	"github.com/tsukumogami/niwa/internal/agentplan"
+	"github.com/tsukumogami/niwa/internal/attribution"
+	"github.com/tsukumogami/niwa/internal/callerplace"
 	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/enginebase"
@@ -672,6 +675,10 @@ type workerSnapshot struct {
 	// InFlight is the job state's inFlight as the last classification read
 	// it: what the worker still has running or queued.
 	InFlight jobstate.InFlight
+	// Sending, when set, is called with the wake's prompt right before the
+	// wake: the text exactly as the agent gets it, with everything niwa put
+	// around the task (recordTurn).
+	Sending func(prompt string)
 }
 
 // wakeDir is where the wake starts: WakeDir, or the instance root.
@@ -1043,7 +1050,9 @@ type retaskRun struct {
 	// command wakes though that state reads busy with no live process, nil for
 	// any other worker (retask_leftover.go).
 	busyState *sessionlist.JobState
-	res       retaskResult
+	// wakeAt is the time of the wake's ledger entry (recordWake).
+	wakeAt time.Time
+	res    retaskResult
 }
 
 // retaskCore hands the worker v names its next task in the same session, for
@@ -1431,10 +1440,11 @@ func retaskCore(ctx context.Context, v workerView, c retaskCaller) (res retaskRe
 		}
 	}
 	if err == nil {
-		// (7b) The ledger entry, the last thing before the wake: Claude Code
-		// labels the wake's prompt like a person's typing, and the entry is
-		// how the activity read tells it apart. A wake refused before this
-		// point leaves no entry; one that can't be recorded isn't sent.
+		// (7b) The ledger entry, the last check before the delivery: Claude
+		// Code labels the wake's prompt like a person's typing, and the entry
+		// is how the activity read tells it apart. A wake refused before this
+		// point leaves no entry; one that can't be recorded isn't sent. The
+		// delivery of a niwa retask records its turn too (recordTurn).
 		res, err = r.recordWake()
 		if err != nil {
 			undoNotice()
@@ -1465,6 +1475,9 @@ func retaskCore(ctx context.Context, v workerView, c retaskCaller) (res retaskRe
 		task = withResumeLine(r.res.Stopped, task)
 	}
 	r.wakeOut = newWakeTail()
+	if c.Kind == retaskCallerCLI {
+		snap.Sending = r.recordTurn
+	}
 	deliverErr := d.Deliver(ctx, snap, task, r.wakeOut)
 
 	// (9) Verify, remove a copy, and tell PostCommit.
@@ -1488,8 +1501,8 @@ func retaskCore(ctx context.Context, v workerView, c retaskCaller) (res retaskRe
 	return res, err
 }
 
-// retaskHookErrOut is where retaskCore says a PostCommit error it doesn't
-// return, a variable so a test can read it.
+// retaskHookErrOut is where retaskCore says an error it doesn't return, a
+// PostCommit hook's or recordTurn's, a variable so a test can read it.
 var retaskHookErrOut io.Writer = os.Stderr
 
 // retaskLedgerKind is the ledger kind of a wake for caller kind: a watch
@@ -1519,7 +1532,8 @@ func retaskLedgerKind(callerKind string) string {
 func (r *retaskRun) recordWake() (retaskResult, error) {
 	v := r.v
 	id := v.running()
-	err := workspace.AppendSessionLedgerBy(r.ctx, v.Root, id, "niwa "+retaskLockCommand(r.c.Kind), retaskLedgerKind(r.c.Kind), time.Now(), r.c.Actor)
+	r.wakeAt = time.Now()
+	err := workspace.AppendSessionLedgerBy(r.ctx, v.Root, id, "niwa "+retaskLockCommand(r.c.Kind), retaskLedgerKind(r.c.Kind), r.wakeAt, r.c.Actor)
 	switch {
 	case err == nil:
 		return r.res, nil
@@ -1527,6 +1541,22 @@ func (r *retaskRun) recordWake() (retaskResult, error) {
 		return r.refuse(retaskConcurrency, "another niwa command held session %s's state lock, so the wake couldn't be recorded and wasn't sent%s", id, r.stoppedSuffix())
 	}
 	return r.refuse(retaskStateUnknown, "the wake couldn't be recorded in session %s's state (%v), so it wasn't sent%s", id, err, r.stoppedSuffix())
+}
+
+// retaskPlace places the caller of a niwa retask. A variable so a test can say
+// who it is.
+var retaskPlace = func(root string) attribution.Attribution { return callerplace.PlaceWithSessionRecord(root) }
+
+// recordTurn keeps who asked for the wake recordWake entered and the digest of
+// prompt, the text the session is about to be sent, so a removal pass can tell
+// the turn an agent's retask sent from one a person typed. Only niwa retask's
+// own wakes are recorded. A record that can't be written stops nothing: the
+// turn then keeps the instance as a person's does.
+func (r *retaskRun) recordTurn(prompt string) {
+	turn := workspace.RetaskTurn{At: r.wakeAt, By: retaskPlace(r.v.Root), TextSHA256: activity.TextDigest(prompt)}
+	if err := workspace.RecordRetaskTurn(r.ctx, r.v.Root, r.v.running(), turn); err != nil {
+		fmt.Fprintf(retaskHookErrOut, "niwa retask: who sent session %s its task couldn't be recorded (%v), so its instance will be kept for 72 hours as after a person's\n", r.v.SessionID, err)
+	}
 }
 
 // refuse ends the run in state with a refusal. A refusal after the wake ends

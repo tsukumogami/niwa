@@ -378,7 +378,9 @@ func confirmRefusal(c sessionlist.Candidate, target string, stops []cleanupStop,
 // confirmCleanup shows the person at the terminal what niwa couldn't confirm
 // about c, and the work --discard-unpushed lets go, and asks for a code. nil
 // means they typed it. An agent is refused before it is asked: it can give
-// itself a terminal, so a terminal alone isn't enough.
+// itself a terminal, so a terminal alone isn't enough. The caller is placed
+// here by cleanupPlace alone, so one that only unplacedAsPerson takes as the
+// person is refused too.
 func confirmCleanup(c sessionlist.Candidate, target string, need *cleanupNeedsCode) error {
 	refuse := func(reason, why string) error {
 		return confirmRefusal(c, target, need.stops, reason, why, "")

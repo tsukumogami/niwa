@@ -335,6 +335,8 @@ func openRefusalAdvice(rec watch.StagedRecord, err error, discard string) string
 		return fmt.Sprintf("If its question is open, first try niwa watch decide %s with accept or discard: it doesn't need that niwa. If not: %s", rec.Handle, discard)
 	case rec.IsDocument():
 		return discard
+	case hasOlderList(rec):
+		return discard // retask refuses such a review (reviewGuard)
 	case errors.Is(err, errRecordedNiwaGone), errors.Is(err, errOtherSettings):
 		return "First " + retaskFirst(rec, discard)
 	}

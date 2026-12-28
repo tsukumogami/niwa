@@ -231,6 +231,7 @@ func Run(ctx context.Context, workspaceRoot string, mode PassMode, scope PassSco
 	if mode != PassActAll && mode != PassVerdictOnly {
 		return res, fmt.Errorf("unknown pass mode %d", mode)
 	}
+	ctx = withRetaskReads(ctx)
 	verdictOnly := mode == PassVerdictOnly
 	if verdictOnly {
 		ctx = withCaller(ctx)
