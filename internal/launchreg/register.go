@@ -14,6 +14,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/instancelock"
+	"github.com/tsukumogami/niwa/internal/lineage"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -310,8 +311,11 @@ func (r Registering) checkNotLaunchedElsewhere(before *HolderRecord) error {
 	// The id a session had before a resume gave it another is still the one its
 	// lineage entry names.
 	entry, _, err := workspace.ReadLineageEntry(r.Root, before.DispatchID)
+	if err == nil && entry.Parsed.LaterVersion {
+		err = lineage.ErrLaterVersion
+	}
 	if err != nil {
-		return fmt.Errorf("reading whether session %s was launched in %s: %w", r.SessionID, before.Instance, err)
+		return fmt.Errorf("niwa can't tell whether session %s was launched in %s: %w; have a person repair it, or use a new session id", r.SessionID, before.Instance, err)
 	}
 	if entry.Parsed.Entry.SessionID == r.SessionID {
 		return launchedIn(before.Instance)

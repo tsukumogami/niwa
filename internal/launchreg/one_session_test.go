@@ -10,6 +10,7 @@ import (
 
 	"github.com/tsukumogami/niwa/internal/authority"
 	"github.com/tsukumogami/niwa/internal/clidoc"
+	"github.com/tsukumogami/niwa/internal/lineage"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -113,6 +114,20 @@ func TestOneSession_StaysInItsInstance(t *testing.T) {
 			wantTree(t, r.Root, before)
 		})
 	}
+	t.Run("a resume gave it a new id and its lineage entry is a later niwa's", func(t *testing.T) {
+		r := registered(t)
+		must(t, Compose(t.Context(), r.composing()))
+		must(t, EndHold(t.Context(), r.ending(t)))
+		resumedAs(t, r, secondSession)
+		entry := filepath.Join(workspace.LineageDir(r.Root), r.DispatchID+".json")
+		must(t, os.WriteFile(entry, []byte(`{"schema":"niwa.lineage.entry/v9","dispatch_id":"`+r.DispatchID+`"}`), 0o600))
+		other := newRegistering(t, r.Root, "ws+b", secondDispatch)
+		before := tree(t, r.Root)
+		if err := Register(t.Context(), other); !errors.Is(err, lineage.ErrLaterVersion) {
+			t.Errorf("the error is %v, want one about the later version", err)
+		}
+		wantTree(t, r.Root, before)
+	})
 	t.Run("a record nobody can read", func(t *testing.T) {
 		r := registered(t)
 		must(t, Compose(t.Context(), r.composing()))
@@ -154,10 +169,11 @@ func TestOneSession_LeavesAMovedMappingAlone(t *testing.T) {
 	must(t, Register(t.Context(), second(r)))
 	moved := []string{r.SessionID, third.SessionID}
 	eachWrite(t, func(n int, write func() error) error {
+		err := write()
 		if n > 1 {
+			must(t, err)
 			return errDisk
 		}
-		err := write()
 		for _, id := range moved {
 			must(t, workspace.WriteSessionMapping(r.Root, workspace.SessionMapping{
 				SessionID: id, DispatchID: secondDispatch, InstancePath: filepath.Join(r.Root, "ws+b"), InstanceName: "ws+b",
