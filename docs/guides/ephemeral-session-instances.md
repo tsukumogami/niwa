@@ -424,9 +424,12 @@ doesn't look for one in an instance with no mapped session.
   - A refusal removes nothing and names each kept instance and directory. Its next
     steps never offer `--discard-unpushed`, and they offer `--force` only for an
     instance with a session that is [owed a wake](#a-wake-niwa-still-owes), as
-    `niwa destroy --force <name>` on that instance: for any other instance they are
+    `niwa destroy --force <name>` on that instance, once nothing the refusal names
+    can be repaired: for any other instance they are
     the steps a destroy of that instance names, and for a directory they are to
-    read or copy out what it holds, remove it by hand, and run destroy again. A
+    read or copy out what it holds, remove it by hand, and run destroy again. While a
+    wake is owed for work in such a directory, or something niwa can't read keeps it
+    from telling, the steps are the ones in that section instead. A
     directory that appears under the root after the judgment and before the
     removal refuses too, naming it.
   - `--workspace` without `--confirm` still asks for the workspace name at a
@@ -1322,6 +1325,13 @@ since. A session that is owed nothing keeps none. The reason reads `session
 <id>: niwa may owe it a wake, and which instance it worked in can't be told:`,
 followed by what to do and the file or folder it's about. Once a file or folder
 that couldn't be read can be read again, only the session's own instance is kept.
+More than one thing can keep niwa from telling. The reason then names what can be
+repaired first, and what else is in the way after it. What doesn't fit is left for the
+next run, and the reason says so: `more is named once that is repaired`.
+A wake that counts by all niwa could read may be over by a file it couldn't: another
+transcript of the session, or a job entry or a marker that may name the id the session
+went on under. The reason then reads `niwa stopped it and still owes it a wake; but this
+may say it's over:` and names that file.
 A folder of Claude Code's that isn't there has to come back with what it held: with an
 empty one in its place niwa can take the session for gone for good, and nothing then
 keeps its instance. Where nothing can be repaired, a person can
@@ -1377,7 +1387,8 @@ name than its state, or two instances hold the same one, the refusal gives no na
 run `niwa destroy --force` without one, inside the folder. A niwa worktree below the
 folder doesn't count as inside it, and `niwa destroy` doesn't run there. No command
 removes an instance whose state can't be read, or whose `.niwa` or state file is a
-symlink. Copy out what you need from the folder and remove it by hand. When the
+symlink. Repair the state, or copy out what you need from the folder and remove it by
+hand, which gives up the wake and resuming the session there. When the
 refusal asks for a repair that can't be done, move the folder out of the workspace
 root instead, as the next paragraph says. A git clone in the folder may borrow its
 history from the workspace's mirrors, which `niwa destroy --workspace` removes too, so
@@ -1413,7 +1424,7 @@ root, so a wake owed for work in it stops `niwa destroy --workspace` too, and
 `niwa destroy` at a root with no instances. When an instance stops it first, the
 refusal names the directory's wake as well. No `--force` applies to such a directory:
 read or copy out what it holds, its git clones as above, remove it by hand, and then
-run the same command again. The refusal names every such directory, since a wake owed
+run the same command again. That gives up the wake, and resuming the session there. The refusal names every such directory, since a wake owed
 for work in one that is gone keeps the others. While niwa can't read the workspace's
 session store or can't list the watcher's state files, it can't tell for any of them.
 The refusal then names the store or the state files' folder: make it readable and run

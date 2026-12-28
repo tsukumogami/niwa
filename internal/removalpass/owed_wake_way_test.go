@@ -9,6 +9,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/tsukumogami/niwa/internal/claudeconfig"
+	"github.com/tsukumogami/niwa/internal/hostdir"
 	"github.com/tsukumogami/niwa/internal/observe"
 	"github.com/tsukumogami/niwa/internal/sessionlist"
 	"github.com/tsukumogami/niwa/internal/workspace"
@@ -182,6 +183,26 @@ func TestOwedWake_OfADirectoryWithoutStateAndAnUnreadableStateFile(t *testing.T)
 	items := OwedWakeItems(f.root, moved)
 	if len(items) != 1 || !items[0].Repair || !strings.Contains(items[0].Reason, "the watcher's state file can't be read") || !strings.Contains(items[0].Reason, heldSession) {
 		t.Errorf("the items are %+v, want one to repair that says the state file of %s can't be read", items, heldSession)
+	}
+}
+
+// The same for another record that can't be read: it may link the session to one that
+// went on. The folder to put back is named after it.
+func TestOwedWake_OfADirectoryWithoutStateAndAnotherUnreadableRecord(t *testing.T) {
+	f := newHeldFixture(t)
+	f.owe(t, f.instance)
+	f.mark(t, f.instance)
+	moved := filepath.Join(f.root, "renamed")
+	must(t, os.Rename(f.instance, moved))
+	must(t, os.Remove(filepath.Join(moved, workspace.StateDir, workspace.StateFile)))
+	must(t, os.WriteFile(filepath.Join(hostdir.ObserverWatchedDir(f.home()), otherSession+".json"), []byte("{"), 0o600))
+	items := OwedWakeItems(f.root, moved)
+	if len(items) != 1 || !items[0].Repair {
+		t.Fatalf("the items are %+v, want one to repair", items)
+	}
+	marker, folder, _ := strings.Cut(items[0].Reason, otherSession+".json")
+	if !strings.Contains(marker, heldSession) || !strings.Contains(folder, "no readable instance state") {
+		t.Errorf("the reason is %q; want session %s, the marker that can't be read, and then the folder that is gone", items[0].Reason, heldSession)
 	}
 }
 

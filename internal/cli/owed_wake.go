@@ -43,6 +43,9 @@ const cloneAdvice = "; a git clone there may borrow its history from this worksp
 // unpushedToo goes with each command that removes an instance despite an owed wake.
 const unpushedToo = ", which deletes unpushed work in it too, so push or copy that out first"
 
+// givesUp goes with each advice to take a folder away that no command removes.
+const givesUp = "gives up waking or resuming a session there"
+
 // repairFirst is the way on from a wake that can't be told because of something a
 // person can repair.
 const repairFirst = "repair or make readable what is named above, and then run the same command again"
@@ -111,7 +114,7 @@ func repairWith(names []string) string {
 // told to delete one that may hold the work a session was stopped in. With the folder
 // away, a later pass can drop the session's record, and destroy --workspace does.
 func moveOut(names []string) string {
-	return "a person can move " + strings.Join(names, " and ") + " out of the workspace root, which deletes nothing but gives up waking or resuming a session there" + cloneAdvice
+	return "a person can move " + strings.Join(names, " and ") + " out of the workspace root, which deletes nothing but " + givesUp + cloneAdvice
 }
 
 // mayBeNext are the folders under the root that may be the one a session worked in as
@@ -215,7 +218,7 @@ func owedWakeWay(workspaceRoot string, instanceDirs []string, items []removalpas
 		ways = append(ways, "a person can "+resume+", or remove the instance anyway with "+strings.Join(removes[resume], " and ")+unpushedToo)
 	}
 	if len(byHand) > 0 && !repair {
-		ways = append(ways, "niwa can't read the instance state of "+strings.Join(byHand, " and ")+", or won't follow a link to it; repair that and run the same command again, or a person can copy out what the directory holds and remove it by hand"+cloneAdvice)
+		ways = append(ways, "niwa can't read the instance state of "+strings.Join(byHand, " and ")+", or won't follow a link to it; repair that and run the same command again, or a person can copy out what the directory holds and remove it by hand, which "+givesUp+cloneAdvice)
 	}
 	if repair {
 		way := repairWith(byHand)
@@ -362,9 +365,9 @@ func (w wholeWakes) way(lead string) string {
 // as instances.
 func unlistedWakeWay(names []string) string {
 	if len(names) == 1 {
-		return "niwa doesn't list the directory " + names[0] + " as an instance, so a person can read or copy out what it holds and remove it by hand" + cloneAdvice + "; and then run the same command again"
+		return "niwa doesn't list the directory " + names[0] + " as an instance, so a person can read or copy out what it holds and remove it by hand, which " + givesUp + cloneAdvice + "; and then run the same command again"
 	}
-	return "niwa doesn't list these directories as instances: " + strings.Join(names, " and ") + "; a person can read or copy out what they hold and remove them by hand" + cloneAdvice + "; and then run the same command again"
+	return "niwa doesn't list these directories as instances: " + strings.Join(names, " and ") + "; a person can read or copy out what they hold and remove them by hand, which " + givesUp + cloneAdvice + "; and then run the same command again"
 }
 
 // owedWakeWayUnheld is what a refused --workspace says about the instances of kept

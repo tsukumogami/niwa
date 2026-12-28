@@ -70,11 +70,14 @@ type obstacle struct {
 	unread, repair, absent bool
 }
 
+// reasonEnding is how much of a reason's length is kept for what the removal rule
+// adds after it: when to look again, or that there is no date for it.
+const reasonEnding = 40
+
 // text is o for a reason that begins with before. The step comes first, and a
 // path that wouldn't fit is left out whole: cut short, it could read as another
-// one. The removal rule adds after it that there is no date to look again.
+// one.
 func (o obstacle) text(before string) string {
-	const after = 40
 	then := ""
 	if o.then != "" {
 		then = "; " + o.then
@@ -82,14 +85,76 @@ func (o obstacle) text(before string) string {
 	if o.path == "" {
 		return o.step + then
 	}
-	if s := o.step + ": " + o.path + then; utf8.RuneCountInString(before+s)+after <= VerdictEvidenceMax {
+	if s := o.step + ": " + o.path + then; utf8.RuneCountInString(before+s)+reasonEnding <= VerdictEvidenceMax {
 		return s
 	}
 	return o.step + ": its path is too long to show and ends in " + filepath.Base(o.path) + then
 }
 
+// worded is w, the wake of session id, with what else keeps niwa from telling in
+// its reason. What a person can repair comes first, since niwa can tell more once it
+// is, and then no way past is named: it could remove an instance nothing is owed
+// for any more, or give up a wake. The others follow as far as the reason's length
+// allows, one that can't be repaired by the first clause of its step if need be.
+// Beside a wake that counts only a repair is worth saying.
+func worded(id string, w removal.OwedWake, whys []obstacle) removal.OwedWake {
+	var repairs, rest []obstacle
+	for _, o := range whys {
+		switch {
+		case o == (obstacle{}) || slices.Contains(repairs, o) || slices.Contains(rest, o):
+		case o.repair:
+			repairs = append(repairs, o)
+		default:
+			rest = append(rest, o)
+		}
+	}
+	lead, text := "session "+id+": ", w.Reason
+	if w.State != removal.OwedWakeCantTell {
+		if len(repairs) == 0 {
+			return w
+		}
+		rest, lead = nil, "held by "+lead
+		if text == "" {
+			text = wakeOwed
+			if w.State == removal.OwedWakeDropped {
+				text = wakeGivenUp
+			}
+		}
+		text += wakeMayBeOver
+	}
+	// The reason names something already when it can be repaired itself.
+	named, left := w.Repair, false
+	w.Repair = w.Repair || len(repairs) > 0
+	fits := func(text string) bool {
+		return utf8.RuneCountInString(lead+text)+reasonEnding <= VerdictEvidenceMax
+	}
+	for _, o := range append(repairs, rest...) {
+		if w.Repair {
+			o.then = ""
+		}
+		before := text
+		if !strings.HasSuffix(text, ": ") {
+			before += "; "
+		}
+		brief, _, _ := strings.Cut(o.step, ", ")
+		switch full := before + o.text(lead+before); {
+		case !named || fits(full):
+			text, named = full, true
+		case !o.repair && fits(before+brief):
+			text = before + brief
+		default:
+			left = true
+		}
+	}
+	if left && w.Repair && fits(text+wakeMoreLater) {
+		text += wakeMoreLater
+	}
+	w.Reason = text
+	return w
+}
+
 // place looks for the instance session id worked in. here is whether it's this
-// one. With here false, why says what keeps niwa from telling, and is empty for
+// one. With here false, whys says what keeps niwa from telling, and is empty for
 // a session that worked somewhere else or is gone for good.
 //
 // Any one record that puts the session here is enough, whatever the others say,
@@ -109,19 +174,19 @@ func (o obstacle) text(before string) string {
 // one it was written with. So a record puts the session here by any of ids, which
 // is what linked gives. Another instance is ruled in by id's own records alone:
 // under an id before, the session may have worked somewhere else.
-func (r wakeReading) place(id string, ids []string, elsewhere bool) (here bool, why obstacle) {
+func (r wakeReading) place(id string, ids []string, elsewhere bool) (here bool, whys []obstacle) {
 	launches, launchesWhy := r.launches()
 	for _, rec := range launches {
 		if !slices.Contains(ids, rec.SessionID) || rec.InstanceName == "" {
 			continue
 		}
 		if r.is(filepath.Join(r.root, rec.InstanceName)) {
-			return true, obstacle{}
+			return true, nil
 		}
 		elsewhere = elsewhere || rec.SessionID == id
 	}
 	if slices.ContainsFunc(ids, func(id string) bool { return r.mapped[id] != "" }) {
-		return true, obstacle{}
+		return true, nil
 	}
 	marked := false
 	for _, m := range r.markers {
@@ -129,7 +194,7 @@ func (r wakeReading) place(id string, ids []string, elsewhere bool) (here bool, 
 			continue
 		}
 		if r.is(m.Instance) {
-			return true, obstacle{}
+			return true, nil
 		}
 		marked = marked || markerNames(m, id)
 	}
@@ -139,7 +204,7 @@ func (r wakeReading) place(id string, ids []string, elsewhere bool) (here bool, 
 			continue
 		}
 		if slices.ContainsFunc(j.dirs, r.inside) {
-			return true, obstacle{}
+			return true, nil
 		}
 		elsewhere = elsewhere || j.names(id) && len(j.dirs) > 0
 	}
@@ -147,14 +212,11 @@ func (r wakeReading) place(id string, ids []string, elsewhere bool) (here bool, 
 	for _, path := range r.transcriptsOf(ids) {
 		in, doubt := r.holds(path)
 		if in {
-			return true, obstacle{}
+			return true, nil
 		}
 		if doubt != (obstacle{}) {
-			why = doubt
+			whys = append(whys, doubt)
 		}
-	}
-	if why != (obstacle{}) {
-		return false, why
 	}
 	records := launchesWhy
 	damaged, damagedWhy := r.damaged()
@@ -167,23 +229,30 @@ func (r wakeReading) place(id string, ids []string, elsewhere bool) (here bool, 
 		records = damagedWhy
 	}
 	if records == (obstacle{}) && r.badMarker != nil && len(r.mapped) == 0 && !marked {
-		records = obstacle{step: "one of the watcher's markers can't be read (" + r.badMarker.Error() + "); repair it", unread: true, repair: true}
+		records = r.markerWhy()
 	}
+	var why obstacle
 	switch {
+	case len(whys) > 0:
+		why = records
 	case records != (obstacle{}) && r.claude.stillThere(ids...) != (obstacle{}):
-		return false, records
+		why = records
 	case len(own) > 0 && !elsewhere && jobsWhy.repair && !jobsWhy.absent:
-		return false, jobsWhy
+		why = jobsWhy
 	case len(own) > 0:
-		return false, obstacle{}
 	case !elsewhere:
-		return false, r.claude.stillThere(id)
+		why = r.claude.stillThere(id)
 	case r.claude.elsewhere:
-		return false, r.claude.moved()
+		why = r.claude.moved()
 	case transcriptsWhy != (obstacle{}):
-		return false, transcriptsWhy
+		why = transcriptsWhy
+	default:
+		why = jobsWhy
 	}
-	return false, jobsWhy
+	if why != (obstacle{}) {
+		whys = append(whys, why)
+	}
+	return false, whys
 }
 
 // markerNames reports whether m is of the session that runs or ran under id.

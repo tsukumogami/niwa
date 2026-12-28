@@ -650,7 +650,7 @@ func TestDestroyWorkspace_TheWayOutOfAnUnlistedDirectory(t *testing.T) {
 	oweWake(t, loose, strayWakeSID)
 
 	err, stderr := destroyWhole(t, root, true)
-	assertWakeKept(t, err, stderr, "directory loose: ", owedText, unlistedCopy, sameAgain, unshareFirst)
+	assertWakeKept(t, err, stderr, "directory loose: ", owedText, unlistedCopy, "gives up waking or resuming a session there", sameAgain, unshareFirst)
 	if err := os.RemoveAll(loose); err != nil {
 		t.Fatal(err)
 	}
@@ -788,7 +788,7 @@ func TestDestroyWorkspace_TheWayOutOfSeveralUnlistedDirectories(t *testing.T) {
 	follow(t, root, assertWakeKept(t, err, stderr, "niwa destroy --force held"))
 
 	err, stderr = destroyWhole(t, root, true)
-	out := assertWakeKept(t, err, stderr, "doesn't list", "loose and other", unlistedCopy, sameAgain, unshareFirst)
+	out := assertWakeKept(t, err, stderr, "doesn't list", "loose and other", unlistedCopy, "gives up waking or resuming a session there", sameAgain, unshareFirst)
 	_, way, _ := strings.Cut(out, "doesn't list")
 	for _, not := range []string{"held", "free", "instance anyway", "out of the workspace"} {
 		if strings.Contains(way, not) {
@@ -914,7 +914,7 @@ func TestOwedWake_TheWayOutOfASymlinkedState(t *testing.T) {
 				t.Fatal(err)
 			}
 			err, stderr := destroyWhole(t, root, true)
-			if out := assertWakeKept(t, err, stderr, owedText, "by hand", unshareFirst); strings.Contains(out, "destroy --force") {
+			if out := assertWakeKept(t, err, stderr, owedText, "by hand", "gives up waking or resuming a session there", unshareFirst); strings.Contains(out, "destroy --force") {
 				t.Errorf("the refusal names a command that refuses too:\n%s", out)
 			}
 		})

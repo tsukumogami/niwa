@@ -115,8 +115,9 @@ type OwedWake struct {
 	// StoppedAt is when niwa stopped the session, for a pending or a dropped
 	// wake.
 	StoppedAt time.Time
-	// Reason says why it can't be told. For a dropped wake it stands in for
-	// the usual words when they claim more than the mark shows.
+	// Reason says why it can't be told. For a pending or a dropped wake it
+	// stands in for the usual words, when they claim more than the mark shows or
+	// something a person can repair may show that the wake is over.
 	Reason string
 	// Repair is whether Reason names something a person can repair, after which
 	// the next look can tell.
@@ -308,7 +309,11 @@ func sessionKeeps(u Unit, p Policy) []Check {
 		unread := "session " + s.ID + ": "
 		switch w := s.OwedWake; w.State {
 		case OwedWakePending:
-			keeps = append(keeps, datedKeep(held+"niwa stopped it and still owes it a wake", w.StoppedAt, KeepReview, p.Now))
+			why := "niwa stopped it and still owes it a wake"
+			if w.Reason != "" {
+				why = w.Reason
+			}
+			keeps = append(keeps, datedKeep(held+why, w.StoppedAt, KeepReview, p.Now))
 		case OwedWakeDropped:
 			why := "niwa stopped it in the middle of its work and gave up on waking it"
 			if w.Reason != "" {

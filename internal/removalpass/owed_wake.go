@@ -3,6 +3,7 @@ package removalpass
 import (
 	"errors"
 	"io/fs"
+	"maps"
 	"path/filepath"
 	"slices"
 	"sort"
@@ -32,6 +33,18 @@ const (
 	wakeUnplaced        = "niwa may owe it a wake, and which instance it worked in can't be told: "
 	wakeFolderGone      = "niwa may owe it a wake: "
 )
+
+// The words of a wake that counts, after "held by session <id>: ", and what goes
+// between them and something a person can repair that may show it's over.
+const (
+	wakeOwed      = "niwa stopped it and still owes it a wake"
+	wakeGivenUp   = "niwa stopped it in the middle of its work and gave up on waking it"
+	wakeMayBeOver = "; but this may say it's over: "
+)
+
+// wakeMoreLater is what a reason ends with when what else is in the way of it
+// doesn't fit beside something a person can repair.
+const wakeMoreLater = "; more is named once that is repaired"
 
 // wakeActNoTurn is what a mark says, after "held by session <id>: ", when the
 // stop it is about may not have been niwa's.
@@ -151,6 +164,8 @@ func (r wakeReading) is(path string) bool {
 // read makes one reading. again is whether a move may have been under way.
 func (r wakeReading) read() (wakes map[string]removal.OwedWake, again bool) {
 	wakes = map[string]removal.OwedWake{}
+	// whys is what else keeps niwa from telling, for each of wakes.
+	whys := map[string][]obstacle{}
 	r.claude = newClaudeRecords(r.home, r.past)
 	r.damaged = sync.OnceValues(r.damagedMappings)
 	markers, bad := readMarkersFunc(hostdir.ObserverWatchedDir(r.home))
@@ -190,10 +205,10 @@ func (r wakeReading) read() (wakes map[string]removal.OwedWake, again bool) {
 			wakes[id], again = removal.OwedWake{State: removal.OwedWakeCantTell, Reason: wakeTwoMarkers}, true
 			continue
 		}
-		wake, gone := r.session(ms[0])
+		wake, also, gone := r.session(ms[0])
 		again = again || gone
 		if wake.State != removal.OwedWakeNone {
-			wakes[id] = wake
+			wakes[id], whys[id] = wake, also
 		}
 	}
 	states, err := stateIDsFunc(r.home)
@@ -215,35 +230,42 @@ func (r wakeReading) read() (wakes map[string]removal.OwedWake, again bool) {
 			continue
 		}
 		own := observe.Marker{SessionID: id, Instance: r.dir}
-		var why obstacle
+		var also []obstacle
 		ids := r.linked(id)
 		if m, ok := before[id]; ok {
 			here = true
 			own.Instance, own.RecordedID = m.Instance, m.Recorded()
 		} else {
-			here, why = r.place(id, ids, elsewhere || r.others[id] != "")
+			here, also = r.place(id, ids, elsewhere || r.others[id] != "")
 		}
 		var wake removal.OwedWake
 		if here {
 			var gone bool
-			wake, gone = r.session(own)
+			wake, also, gone = r.session(own)
 			again = again || gone
-		} else if why != (obstacle{}) && (err != nil || !r.settled(id, ids, st)) {
-			wake = removal.OwedWake{State: removal.OwedWakeCantTell, Reason: wakeUnplaced + why.text("session "+id+": "+wakeUnplaced), Repair: why.repair}
+		} else if len(also) > 0 && (err != nil || !r.settled(id, ids, st)) {
+			wake = removal.OwedWake{State: removal.OwedWakeCantTell, Reason: wakeUnplaced}
+			if err != nil {
+				wake.Reason, wake.Repair = wakeStateUnread+err.Error(), true
+			}
+			also = append(also, r.repairs()...)
 		} else if gone := r.missingFolder(ids); gone != "" {
 			own.Instance = gone
-			owed, moved := r.session(own)
+			var moved bool
+			wake, also, moved = r.session(own)
 			again = again || moved
-			if owed.Repair {
-				// Repaired, it may say that nothing is owed.
-				wake = owed
-			} else if owed.State != removal.OwedWakeNone {
-				o := obstacle{step: "this directory has no readable instance state and may be the folder that session worked in, unless somebody removed that one, which is gone", path: gone}
-				wake = removal.OwedWake{State: removal.OwedWakeCantTell, Reason: wakeFolderGone + o.text("session "+id+": "+wakeFolderGone)}
+			if wake.State != removal.OwedWakeNone {
+				if !wake.Repair {
+					wake.Reason = wakeFolderGone
+				}
+				wake.State = removal.OwedWakeCantTell
+				// Repaired, one of these may say that nothing is owed.
+				also = append(slices.DeleteFunc(also, func(o obstacle) bool { return !o.repair }),
+					obstacle{step: "this directory has no readable instance state and may be the folder that session worked in, unless somebody removed that one, which is gone", path: gone})
 			}
 		}
 		if wake.State != removal.OwedWakeNone {
-			wakes[id] = wake
+			wakes[id], whys[id] = wake, also
 		}
 	}
 	for _, err := range bad {
@@ -258,18 +280,27 @@ func (r wakeReading) read() (wakes map[string]removal.OwedWake, again bool) {
 		// A session with an entry of its own keeps the instance already.
 		if i := slices.IndexFunc(ids, func(id string) bool { return wakes[id].State == removal.OwedWakeNone }); i >= 0 {
 			wakes[ids[i]] = removal.OwedWake{State: removal.OwedWakeCantTell, Reason: wakeMarkersUnread + bad[0].Error(), Repair: true}
+		} else if err != nil && len(wakes) > 0 && wakes[unknownSession].State == removal.OwedWakeNone {
+			// Every one has its own reason, so the first says this too. A
+			// marker that can't be read is in each of them (repairs).
+			first := slices.Min(slices.Collect(maps.Keys(wakes)))
+			whys[first] = append(whys[first], obstacle{step: err.Error(), unread: true, repair: true})
 		}
+	}
+	for id, w := range wakes {
+		wakes[id] = worded(id, w, whys[id])
 	}
 	return wakes, again
 }
 
-// session is the wake m's session is owed. gone is whether it has no state file
-// under the id m has it running under.
-func (r wakeReading) session(m observe.Marker) (wake removal.OwedWake, gone bool) {
+// session is the wake m's session is owed, and also what else niwa couldn't read
+// that may say more. gone is whether it has no state file under the id m has it
+// running under.
+func (r wakeReading) session(m observe.Marker) (wake removal.OwedWake, also []obstacle, gone bool) {
 	st, err := readStateFunc(r.home, m.SessionID)
 	if err == nil && owesNothing(st) {
 		// Every state the watcher writes says when.
-		return removal.OwedWake{}, st.Updated.IsZero()
+		return removal.OwedWake{}, nil, st.Updated.IsZero()
 	}
 	known := r.linked(m.SessionID)
 	var unread obstacle
@@ -279,25 +310,45 @@ func (r wakeReading) session(m observe.Marker) (wake removal.OwedWake, gone bool
 		wake, unread = r.standing(st, m, known...)
 	}
 	if wake.State == removal.OwedWakeNone {
-		return wake, false
+		return wake, nil, false
 	}
 	// The session's own ids first: a trace of another session of the instance
 	// only says that this one may have gone on as that one.
 	why := r.claude.stillThere(append([]string{m.SessionID, m.Recorded(), m.PreviousID}, known...)...)
 	if why == (obstacle{}) {
 		if why = r.claude.stillThere(r.ownIDs(m)...); why == (obstacle{}) {
-			return removal.OwedWake{}, false
+			return removal.OwedWake{}, nil, false
 		}
 		why = obstacle{step: "it may have gone on as another session of this instance; look at that one", path: why.path, then: r.claude.past(), unread: true}
 	}
-	if unread != (obstacle{}) {
-		why = unread
+	also = append([]obstacle{unread}, r.repairs()...)
+	if why.unread {
+		also = append(also, why)
 	}
-	if err == nil && wake.State == removal.OwedWakeCantTell && why.unread {
-		wake.Reason += "; " + why.text("session "+m.Recorded()+": "+wake.Reason+"; ")
-		wake.Repair = why.repair
+	return wake, also, false
+}
+
+// repairs is what niwa couldn't read and a person can repair, whichever session it
+// is of: each may link a session to one more id, and the transcript under that one
+// may hold the turn that settles its wake. A jobs folder that isn't there counts
+// only where no other trace of the session is left (stillThere).
+func (r wakeReading) repairs() (whys []obstacle) {
+	_, jobs := r.claude.jobEntries()
+	if !jobs.absent {
+		whys = append(whys, jobs)
 	}
-	return wake, false
+	if _, folders := r.claude.transcripts(""); !folders.absent || !r.claude.elsewhere {
+		whys = append(whys, folders)
+	}
+	if r.badMarker != nil {
+		whys = append(whys, r.markerWhy())
+	}
+	return whys
+}
+
+// markerWhy is the obstacle of the first marker that can't be read.
+func (r wakeReading) markerWhy() obstacle {
+	return obstacle{step: "one of the watcher's markers can't be read (" + r.badMarker.Error() + "); repair it", unread: true, repair: true}
 }
 
 // standing is the wake st holds for m's session, by its transcripts: the one in
