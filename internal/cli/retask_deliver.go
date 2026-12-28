@@ -138,6 +138,11 @@ func (d resumeWakeDeliverer) Deliver(ctx context.Context, s workerSnapshot, prom
 	}
 	shape := launchplan.EnvShape{Unset: unset, KotoDispatcher: true, WithholdCredentials: s.View.WithholdCredentials, WakeWatcherOn: launchplan.WakeWatcherOnPath()}
 	env := launchplan.ResumeEnvShaped(os.Environ(), shape, recorded)
+	if s.Sending != nil {
+		// Taken from the arguments themselves, whose last is the prompt, so
+		// nothing put around the task later is missed.
+		s.Sending(argv[len(argv)-1])
+	}
 	return retaskWakeFunc(ctx, bin, argv, s.wakeDir(), env, stderr)
 }
 
