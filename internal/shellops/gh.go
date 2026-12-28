@@ -961,7 +961,11 @@ func (c *classifier) ghAPI(r ghReading, argvW []string, sc *scope, via string) {
 	if body {
 		writes["POST"] = true
 	}
-	unsure := r.hidden || r.shifted
+	// Words after another program's name, or in a text that may not be what
+	// runs (noHelp), may be that program's own, so neither a flag gh api
+	// lacks nor a second plain word says anything there.
+	own := c.noHelp
+	unsure := r.hidden && !own || r.shifted
 	if ms := r.flagsNamed("--method"); len(ms) > 0 {
 		writes = map[string]bool{}
 		written := false
@@ -982,7 +986,7 @@ func (c *classifier) ghAPI(r ghReading, argvW []string, sc *scope, via string) {
 		}
 	}
 	read := len(writes) == 0
-	if len(r.pos) > 2 {
+	if len(r.pos) > 2 && !own {
 		// gh api takes one endpoint. Of two it isn't clear which is meant,
 		// which matters unless both are known and the call only reads.
 		for _, w := range r.pos[1:] {
@@ -990,7 +994,7 @@ func (c *classifier) ghAPI(r ghReading, argvW []string, sc *scope, via string) {
 			unsure = unsure || !read || !w.literal || w.glob || len(segs) == 1 && segs[0] == "graphql"
 		}
 	}
-	if unsure || r.unknown && !read {
+	if unsure || r.unknown && !read && !own {
 		unres(ReasonGhFlags, ghKinds...)
 	}
 	if !ep.literal || ep.glob {

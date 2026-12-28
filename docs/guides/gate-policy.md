@@ -2941,11 +2941,13 @@ doesn't hold `cut-release`. Run the re-run as a command of its own to have it
 looked up.
 
 Within a bare command, the run or workflow is named exactly when an id is
-literal digits, a file name is literal, and the repository is known: a
-literal `-R`/`--repo` (`OWNER/REPO` or `HOST/OWNER/REPO`), a literal owner
-and repository in the REST path (with a literal `--hostname` if there is
-one), or, with neither, the repository of the payload's directory. A REST
-path's `{owner}/{repo}` is that directory's repository too. A full
+literal digits, `--job` is given at most once and with no run beside it, a
+file name is literal, every flag is one the command has, and the repository
+is known: a literal `-R`/`--repo` (`OWNER/REPO` or `HOST/OWNER/REPO`), given
+once, a literal owner and repository in the REST path (with a literal
+`--hostname` if there is one), or, with neither, the repository of the
+payload's directory. A REST path's `{owner}/{repo}` is that directory's
+repository too. A full
 `https://` endpoint isn't looked up.
 
 The gate also keeps its earlier checks behind that rule: a line that writes

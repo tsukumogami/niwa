@@ -166,7 +166,6 @@ var shirabeAcknowledged = map[string]string{
 	"skills/coordinate/scripts/teardown-inventory.sh":       ackProgram + "; " + ackUnmodelled,
 	"skills/coordinate/scripts/teardown-pass.sh":            ackProgram,
 	"skills/coordinate/scripts/unit-removed.sh":             ackUnmodelled,
-	"skills/coordinate/scripts/unit-cost.sh":                ackWrapper,
 	"skills/deliver/scripts/deliver-open-request.sh":        ackProgram,
 	"skills/deliver/scripts/deliver-open.sh":                ackProgram,
 	"skills/deliver/scripts/deliver-probe.sh":               ackProgram,

@@ -104,6 +104,10 @@ func TestGhFlagRules(t *testing.T) {
 		{name: "two endpoints and a read", cmd: "gh api user repos/o/r", want: ""},
 		{name: "two endpoints and a GET with a field", cmd: "gh api -XGET -f a=b user repos/o/r", want: ""},
 		{name: "a helper's own api word", cmd: "q api a b c d e", want: ""},
+		{name: "a helper's own api word and a run-time one", cmd: `q api deploy "$X"`, want: ""},
+		{name: "a helper's own api word and its flags", cmd: "q api run -v -f conf.yml", want: ""},
+		{name: "a helper's own api word and a joined flag", cmd: "q api -Pversion=1 test", want: ""},
+		{name: "a helper's api word and a run-time method", cmd: `q api -X "$X" y`, want: ghAll},
 		{name: "a run-time word beside an alias", cmd: `gh alias set "$X" 'pr view' 'pr merge 1'`, want: ghAll},
 
 		{name: "an unknown flag of release edit", cmd: "gh release edit v1 --other", want: "?release-create"},
