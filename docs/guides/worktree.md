@@ -97,11 +97,11 @@ it.
 When the instance's state (`.niwa/instance.json`) holds the `--skip-global`
 choice, niwa doesn't read your personal config for its worktrees at all: its
 `env_output` isn't used, and nothing is printed about a file that can't be used.
-`niwa init --skip-global` records the choice at the workspace root. `niwa create`
-follows it but doesn't yet record it in the instance it makes
-([#1915](https://github.com/tsukumogami/niwa/issues/1915)), so worktrees of such
-an instance still use your personal config. When that config sets `env_output`,
-their set-up can stop on the `no materialized env output` error above.
+`niwa init --skip-global` records the choice at the workspace root, and niwa
+copies it into each instance it makes there. An instance from before niwa copied
+it doesn't have the choice, so its worktrees still use your personal config. For
+how to give it the choice, see
+[Instances made before the choice was recorded](workspace-config-sources.md#instances-made-before-the-choice-was-recorded).
 
 If that state is there but can't be read, or a newer niwa wrote it, niwa can't
 tell whether the choice was made. It then leaves your personal config out and

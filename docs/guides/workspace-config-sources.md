@@ -515,9 +515,13 @@ niwa reset <instance>
 **This deletes the instance's folder and everything in it**, then makes it again
 under the same name. Push or copy elsewhere whatever you want to keep first,
 files git ignores included: `niwa reset` stops at uncommitted and unpushed work
-it finds, but usually not at ignored files. `niwa destroy` followed by `niwa create`
-does the same and deletes the same. The new instance has the choice, and none of
-the layer's values.
+it finds, but usually not at ignored files. The new instance has the choice, and
+none of the layer's values.
+
+`niwa reset` refuses a workspace whose config was made on this machine and has no
+remote source. There, run `niwa destroy <instance>` and then `niwa create`, which
+deletes just as much. The new instance can get another name: for one made with
+`--name`, pass the same `--name` again.
 
 If a removal keeps the instance because of a key on `optional_secrets`, see
 [the removal guide](ephemeral-session-instances.md).
