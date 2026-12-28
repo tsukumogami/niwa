@@ -3112,9 +3112,11 @@ the checks a follow-up to a review goes through:
 - The core's review guard runs first, before the instance lock. A staged
   record with no session id holds the wake `no-session-id`, one with no
   launch options digest, no settings digest or no list of what the session may
-  read `invalid-record`, saved options
-  that don't match the record's launch options digest `options-drift`, and
-  instance settings that don't match its settings digest `settings-drift`.
+  read `invalid-record`. So does one from an older niwa, when its list of
+  variables to keep from commands lacks one niwa now always lists. Saved
+  options that don't match the record's launch options digest hold the wake
+  `options-drift`, and instance settings that don't match its settings digest
+  `settings-drift`.
   These are retask's own refusal words. Each is one hold for the wait, not a
   new one on every pass, and the first pass after the cause is gone goes on
   to the checks below.

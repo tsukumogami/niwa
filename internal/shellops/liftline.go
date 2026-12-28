@@ -282,6 +282,10 @@ var liftRedirects = map[string]bool{
 // for an option or a file.
 var chmodMode = regexp.MustCompile(`^([0-7]{1,4}|([ugoa]+[-+=]|\+)[rwxXstugo]*([-+=][rwxXstugo]*)*(,[ugoa]*([-+=][rwxXstugo]*)+)*)$`)
 
+// dashMode is a mode that starts with a dash, which chmod reads as one and
+// niwa's list as options.
+var dashMode = regexp.MustCompile(`^-[rwxXst]{1,6}$`)
+
 // printfFormat is a format whose only conversions are %s, %b, %q and %%.
 var printfFormat = regexp.MustCompile(`^([^%]|%[sbq%])*$`)
 
@@ -319,7 +323,7 @@ func (l *liftLine) call(args []*syntax.Word, rs []*syntax.Redirect) string {
 		}
 	}
 	l.entry = c.entry
-	operands, seen, ended, stop := c.options(args[1:])
+	operands, seen, ended, stop := c.options(name, args[1:])
 	if stop != "" {
 		return stop
 	}
@@ -351,10 +355,10 @@ func (l *liftLine) call(args []*syntax.Word, rs []*syntax.Redirect) string {
 	return ""
 }
 
-// options splits args into the options before the operands, each letter one
-// of c's, and the operands. seen holds the letters given, and ended says
-// whether -- came before the operands.
-func (c liftCommand) options(args []*syntax.Word) (operands []*syntax.Word, seen string, ended bool, stop string) {
+// options splits the args of the program name into the options before the
+// operands, each letter one of c's, and the operands. seen holds the letters
+// given, and ended says whether -- came before the operands.
+func (c liftCommand) options(name string, args []*syntax.Word) (operands []*syntax.Word, seen string, ended bool, stop string) {
 	i := 0
 	for ; i < len(args); i++ {
 		v, ok := literalWord(args[i])
@@ -364,9 +368,12 @@ func (c liftCommand) options(args []*syntax.Word) (operands []*syntax.Word, seen
 		if v == "--" {
 			return args[i+1:], seen, true, ""
 		}
+		if c.mode && dashMode.MatchString(v) {
+			return nil, "", false, "the mode " + v + " (write chmod a" + v + ")"
+		}
 		for k := 1; k < len(v); k++ {
 			if strings.IndexByte(c.flags, v[k]) < 0 {
-				return nil, "", false, "the option " + shownOption(v, k)
+				return nil, "", false, shownOption(name, v, k)
 			}
 			seen += v[k : k+1]
 			if strings.IndexByte(c.value, v[k]) < 0 {
@@ -520,13 +527,25 @@ func shown(w *syntax.Word) string {
 	return clip(v)
 }
 
-// shownOption is the option at letter k of v, with no value.
-func shownOption(v string, k int) string {
+// shownOption names the option of the program name at letter k of the word v,
+// with nothing that may be a value: a letter after the first may be part of
+// one, and so may a long name that isn't in copyLongOptions. A program that
+// table leaves out has none niwa could tell from another.
+func shownOption(name, v string, k int) string {
 	if strings.HasPrefix(v, "--") {
-		v, _, _ = strings.Cut(v, "=")
-		return clip(v)
+		if _, listed := copyLongOptions[name]; !listed {
+			return "a long option"
+		}
+		long, _, _ := strings.Cut(v, "=")
+		if known := copyLongOption(name, long); known != "" {
+			return "the option " + known
+		}
+		return "a long option niwa doesn't know"
 	}
-	return clip("-" + v[k:k+1])
+	if k > 1 {
+		return "an option in " + v[:2] + "…"
+	}
+	return "the option " + clip(v[:2])
 }
 
 func clip(v string) string {

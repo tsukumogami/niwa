@@ -49,7 +49,7 @@ import (
 //	NIWA_WATCH_LIVE_TEST=1 NIWA_WATCH_LIVE_TEST_DISPOSABLE_HOST=1 \
 //	  go test ./internal/cli/ -count=1 -v -run '^TestReviewSessionRefusesMCPCall_OnHarness$' -timeout 30m
 func TestReviewSessionRefusesMCPCall_OnHarness(t *testing.T) {
-	if run, reason := livegate.Decide(os.Getenv, runtime.GOOS, livegate.PkgCLI); !run {
+	if run, reason := livegate.Decide(os.Getenv, runtime.GOOS, t.Name()); !run {
 		t.Skip(reason)
 	}
 	h := newLiveGateHarness(t)

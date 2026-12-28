@@ -17,17 +17,26 @@ package livegate
 
 import (
 	"errors"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
 )
 
-// Package names accepted by Decide. Each picks the run command its skip text
-// names.
-const (
-	PkgWatch = "watch"
-	PkgCLI   = "cli"
-)
+// PkgWatch is the gate internal/watch's live gates pass to Decide: one command
+// runs them all. An internal/cli gate passes its own test's name instead,
+// t.Name(), so its skip text names the command that runs that gate.
+const PkgWatch = "watch"
+
+// vmGates are the internal/cli gates that run only in the live probes'
+// throwaway VM. Their files are built with -tags live, and they refuse to start
+// without NIWA_LIVE_DISPOSABLE=1 or with too short a -timeout, so their command
+// carries all three.
+var vmGates = []string{
+	"TestFollowedUpReviewStaysContained",
+	"TestMovedWorkerIsContinuedInItsWorktree",
+	"TestWokenReviewStaysContained",
+}
 
 // Opt-in variables. Both must be "1" for a gate to run.
 const (
@@ -97,20 +106,23 @@ func ModeFrom(getenv func(string) string) (Mode, error) {
 	return Mode{RealModel: true, Credential: name}, nil
 }
 
-// RunCommand is the command that runs pkg's live gates locally.
-func RunCommand(pkg string) string {
-	switch pkg {
-	case PkgCLI:
-		return OptInVar + "=1 " + DisposableOptVar + "=1 " +
-			"go test ./internal/cli/ -count=1 -v -run '^TestResumedSessionDeniesEgress_OnHarness$' -timeout 30m"
+// RunCommand is the command that runs gate locally: all of internal/watch's
+// gates for PkgWatch, else the internal/cli gate whose test has that name.
+func RunCommand(gate string) string {
+	optIns := OptInVar + "=1 " + DisposableOptVar + "=1 "
+	switch {
+	case gate == PkgWatch:
+		return optIns + "go test ./internal/watch/ -count=1 -v -run '_OnHarness$' -timeout 30m"
+	case slices.Contains(vmGates, gate):
+		return "NIWA_LIVE_DISPOSABLE=1 " + optIns +
+			"go test -tags live ./internal/cli/ -count=1 -v -run '^" + gate + "$' -timeout 40m"
 	default:
-		return OptInVar + "=1 " + DisposableOptVar + "=1 " +
-			"go test ./internal/watch/ -count=1 -v -run '_OnHarness$' -timeout 30m"
+		return optIns + "go test ./internal/cli/ -count=1 -v -run '^" + gate + "$' -timeout 30m"
 	}
 }
 
-func howTo(pkg string) string {
-	return "run it locally with: " + RunCommand(pkg)
+func howTo(gate string) string {
+	return "run it locally with: " + RunCommand(gate)
 }
 
 // ciVariable names the variable that marks this host as CI, and its value, or
@@ -127,14 +139,15 @@ func ciVariable(getenv func(string) string) (name, value string) {
 	return "", ""
 }
 
-// Decide says whether pkg's live gate runs on this host, and when it doesn't,
-// the skip text. The CI check comes first, so opt-ins set in a workflow can't
-// run the gate there. Outside CI the gate runs only with both opt-ins set to
-// "1", and never on Windows, where the OS sandbox the gate checks doesn't
-// exist. A missing opt-in is named in the skip text.
-func Decide(getenv func(string) string, goos string, pkg string) (run bool, reason string) {
+// Decide says whether gate runs on this host, and when it doesn't, the skip
+// text. gate is PkgWatch or, in internal/cli, the gate's own t.Name(). The CI
+// check comes first, so opt-ins set in a workflow can't run the gate there.
+// Outside CI the gate runs only with both opt-ins set to "1", and never on
+// Windows, where the OS sandbox the gate checks doesn't exist. A missing opt-in
+// is named in the skip text.
+func Decide(getenv func(string) string, goos string, gate string) (run bool, reason string) {
 	if name, value := ciVariable(getenv); name != "" {
-		return false, SkipCIPrefix + " (" + name + "=" + strconv.Quote(value) + " is set); " + howTo(pkg)
+		return false, SkipCIPrefix + " (" + name + "=" + strconv.Quote(value) + " is set); " + howTo(gate)
 	}
 	var missing []string
 	for _, v := range []string{OptInVar, DisposableOptVar} {
@@ -144,11 +157,11 @@ func Decide(getenv func(string) string, goos string, pkg string) (run bool, reas
 	}
 	if len(missing) > 0 {
 		return false, "live egress gate is local-only and not opted in (missing " + strings.Join(missing, " and ") +
-			"); " + safetyText + "; " + howTo(pkg)
+			"); " + safetyText + "; " + howTo(gate)
 	}
 	if goos == "windows" {
 		return false, "live egress gate is local-only and skipped on Windows, where the OS sandbox it checks " +
-			"is unavailable (the feature fails closed there); " + safetyText + "; " + howTo(pkg)
+			"is unavailable (the feature fails closed there); " + safetyText + "; " + howTo(gate)
 	}
 	return true, ""
 }
