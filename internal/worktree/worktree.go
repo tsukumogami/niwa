@@ -22,6 +22,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/tsukumogami/niwa/internal/childoutput"
 	"github.com/tsukumogami/niwa/internal/gitexclude"
 	"github.com/tsukumogami/niwa/internal/mounts"
 )
@@ -404,7 +405,7 @@ func CreateSession(ctx context.Context, params CreateSessionParams) (sessionID, 
 	addCmd := params.GitInvoker.CommandContext(ctx, "-C", repoPath, "worktree", "add", wtPath, "-b", branch)
 	out, addErr := addCmd.CombinedOutput()
 	if addErr != nil {
-		return "", "", "", fmt.Errorf("git worktree add: %w\n%s", addErr, out)
+		return "", "", "", fmt.Errorf("git worktree add: %w\n%s", addErr, childoutput.Scrub(ctx, string(out)))
 	}
 
 	// From here, any failure must clean up the worktree.
@@ -627,7 +628,7 @@ func destroySession(ctx context.Context, instanceRoot, sessionID string, force b
 			branchCmd.Stderr = &branchStderr
 		}
 		if err := branchCmd.Run(); err != nil {
-			state.BranchDeleteError = gitFailure(err, branchStderr.String())
+			state.BranchDeleteError = gitFailure(err, childoutput.Scrub(ctx, branchStderr.String()))
 		}
 	}
 
@@ -697,7 +698,7 @@ func proveAndDeleteBranch(ctx context.Context, git GitInvoker, repoPath, branch 
 		cmd.Stderr = &stderr
 	}
 	if err := cmd.Run(); err != nil {
-		return fmt.Sprintf("branch %s was not deleted: it moved after its commits were shown merged, or deleting it failed: %s", branch, gitFailure(err, stderr.String()))
+		return fmt.Sprintf("branch %s was not deleted: it moved after its commits were shown merged, or deleting it failed: %s", branch, gitFailure(err, childoutput.Scrub(ctx, stderr.String())))
 	}
 	return ""
 }
@@ -964,13 +965,14 @@ func (r GoneWorktreeRemover) RemoveWorktree(instance, workTree, adminDir string)
 		cmd.Stderr = &stderr
 	}
 	if err := cmd.Run(); err != nil {
-		return fmt.Errorf("git worktree remove --force: %s", gitFailure(err, stderr.String()))
+		return fmt.Errorf("git worktree remove --force: %s", gitFailure(err, childoutput.Scrub(ctx, stderr.String())))
 	}
 	return nil
 }
 
 // gitFailure names a failed git call by git's last fatal: or error: line,
-// else its last line on standard error, else the exit status.
+// else its last line on standard error, else the exit status. stderr has been
+// through childoutput.Scrub.
 func gitFailure(err error, stderr string) string {
 	var last, fatal string
 	for _, line := range strings.Split(stderr, "\n") {

@@ -205,6 +205,7 @@ func syncManagedMarketplaces(ctx context.Context, workspaceRoot string, marketpl
 
 	var warnings []string
 	for _, m := range marketplaces {
+		ctx, _ := childoutput.HideURL(ctx, m.cloneURL)
 		if err := syncManagedMarketplace(ctx, root, m); err != nil {
 			kept := "it is not registered until an apply can check it out"
 			if _, statErr := os.Stat(managedMarketplaceCurrent(workspaceRoot, m.repo)); statErr == nil {
@@ -395,7 +396,7 @@ func managedGit(ctx context.Context, dir string, args ...string) (string, error)
 	out, err := cmd.Output()
 	if err != nil {
 		today := fmt.Errorf("git %s: %w", verb, err)
-		if msg := strings.TrimSpace(stderr.String()); msg != "" {
+		if msg := strings.TrimSpace(childoutput.Scrub(ctx, stderr.String())); msg != "" {
 			today = fmt.Errorf("git %s: %w: %s", verb, err, msg)
 		}
 		return "", childoutput.Error(ctx, childoutput.Child{

@@ -30,8 +30,12 @@
 # from the whole list with the tests that read docs/ still in it, and that job
 # doesn't check them. The same goes for the packages of the five macOS jobs:
 # macos-packages.sh picks them there and here, from macos-beside-packages.txt.
+# internal/removal's tests run there in two halves, beside two of the parts, and
+# are compared with its full list here too: macos-removal.sh picks them, there
+# and here.
 # A name in cli-pinned-tests.txt that internal/cli doesn't have stops the script
 # there too: that pin does nothing, and its part's time isn't the one planned.
+# The same goes for removal-pinned-tests.txt and internal/removal.
 #
 # Each part of internal/cli gets its test names in a file, through internal/
 # cli's own test flag -test.tests-from (internal/cli/tests_from_test.go): in
@@ -151,6 +155,23 @@ for ((part = 1; part <= macos_parts; part++)); do
   scripts/ci/macos-packages.sh beside $((part - 1)) scripts/ci/macos-beside-packages.txt >> "$work/macos-cli-jobs" ||
     stop "macos-packages.sh failed for macOS part $part, over scripts/ci/macos-beside-packages.txt"
 done
+# internal/removal, whose halves macos-removal.sh runs beside two of the parts.
+# Every call checks them, as it does internal/cli's parts, so every one of the
+# Linux unit jobs builds these tests and stops when they don't build.
+go list ./internal/removal >> "$work/macos-cli-jobs" || stop "go list failed for internal/removal"
+if ! go test -race -list '.*' ./internal/removal > "$work/removal-listed"; then
+  cat "$work/removal-listed"
+  stop "internal/removal's tests couldn't be listed"
+fi
+grep -E '^(Test|Example|Fuzz)' "$work/removal-listed" | LC_ALL=C sort > "$work/removal-tests"
+removal_lists=()
+for ((part = 1; part <= macos_parts; part++)); do
+  scripts/ci/macos-removal.sh pick $((part - 1)) "$work/removal-tests" scripts/ci/removal-pinned-tests.txt > "$work/removal-beside-$part" ||
+    stop "macos-removal.sh failed for macOS part $part"
+  # Only two of the parts have a half beside them.
+  [ ! -s "$work/removal-beside-$part" ] || removal_lists+=("$work/removal-beside-$part")
+done
+[ "${#removal_lists[@]}" -eq 2 ] || stop "internal/removal has ${#removal_lists[@]} macOS halves with tests, not two"
 scripts/ci/macos-packages.sh other "$work/packages-other" scripts/ci/macos-beside-packages.txt > "$work/macos-other" ||
   stop "macos-packages.sh failed for macOS's other packages"
 
@@ -164,18 +185,27 @@ if grep -v -x -F -f "$work/tests" "$work/pins" > "$work/pins-gone"; then
   echo "::error::unit-suite.sh: scripts/ci/cli-pinned-tests.txt pins tests that internal/cli doesn't have; change or remove their lines there:"
   sed 's/^/  /' "$work/pins-gone"
 fi
+awk '{ sub(/#.*/, "") } NF == 2 { print $2 }' scripts/ci/removal-pinned-tests.txt > "$work/removal-pins" ||
+  stop "the list of internal/removal's pinned tests couldn't be read"
+if grep -v -x -F -f "$work/removal-tests" "$work/removal-pins" > "$work/removal-pins-gone"; then
+  echo "::error::unit-suite.sh: scripts/ci/removal-pinned-tests.txt pins tests that internal/removal doesn't have; change or remove their lines there:"
+  sed 's/^/  /' "$work/removal-pins-gone"
+fi
 whole=true
 scripts/ci/check-split.sh "packages" "$work/packages" "$work/packages-other" "$work/packages-cli" || whole=false
 scripts/ci/check-split.sh "internal/cli tests" \
   "$work/tests" "$work/tests-docs" "$work/tests-1" "$work/tests-2" "$work/tests-3" || whole=false
 scripts/ci/check-split.sh "internal/cli tests, macOS parts" \
   "$work/tests" "${macos_lists[@]}" || whole=false
+scripts/ci/check-split.sh "internal/removal tests, macOS halves" \
+  "$work/removal-tests" "${removal_lists[@]}" || whole=false
 if ! scripts/ci/check-split.sh "packages, macOS jobs" "$work/packages" "$work/macos-cli-jobs" "$work/macos-other"; then
   echo "scripts/ci/macos-beside-packages.txt names the packages that run beside a part; correct its lines"
   whole=false
 fi
 [ "$whole" = true ] || stop "the parts don't hold everything exactly once"
 [ ! -s "$work/pins-gone" ] || stop "a pinned test is gone"
+[ ! -s "$work/removal-pins-gone" ] || stop "a pinned test of internal/removal is gone"
 
 failed=0
 : > "$work/summary"

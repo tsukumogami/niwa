@@ -27,4 +27,8 @@
 # in exactly one macOS job. A package that is renamed or removed has to be
 # changed here too.
 0 github.com/tsukumogami/niwa/internal/gate
-2 github.com/tsukumogami/niwa/internal/removal
+
+# This one runs in two halves, beside parts 3 and 4, and
+# scripts/ci/macos-removal.sh runs them. "2,3" is no index macos-packages.sh
+# takes: the line only keeps the package out of the job "other packages".
+2,3 github.com/tsukumogami/niwa/internal/removal

@@ -119,3 +119,14 @@ func TestScrubStderrNoRedactorInCtxOrKnown(t *testing.T) {
 		t.Fatalf("ScrubStderr without redactors modified input: %q", got)
 	}
 }
+
+// A known value that holds one the context's redactor has is replaced whole.
+func TestScrubStderrReplacesAValueThatHoldsAnother(t *testing.T) {
+	r := secret.NewRedactor()
+	r.Register([]byte("made-up-inner"))
+	whole := secret.New([]byte("before made-up-inner after"), secret.Origin{})
+	got := vault.ScrubStderr(secret.WithRedactor(context.Background(), r), []byte("got before made-up-inner after."), whole)
+	if got != "got ***." {
+		t.Errorf("ScrubStderr = %q", got)
+	}
+}

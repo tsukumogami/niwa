@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 
+	"github.com/tsukumogami/niwa/internal/childoutput"
 	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/vault/infisical"
 	"github.com/tsukumogami/niwa/internal/workspace"
@@ -141,7 +142,7 @@ func EnsurePersonalOverlay(ctx context.Context, p EnsurePersonalOverlayParams) (
 
 	initCmd := p.GitInvoker.CommandContext(ctx, "-C", p.OverlayDir, "init")
 	if out, err := initCmd.CombinedOutput(); err != nil {
-		return result, fmt.Errorf("onboard: git init: %w\n%s", err, out)
+		return result, fmt.Errorf("onboard: git init: %w\n%s", err, childoutput.Scrub(ctx, string(out)))
 	}
 
 	tomlPath := filepath.Join(p.OverlayDir, workspace.GlobalConfigOverrideFile)
@@ -155,12 +156,12 @@ func EnsurePersonalOverlay(ctx context.Context, p EnsurePersonalOverlayParams) (
 
 	addCmd := p.GitInvoker.CommandContext(ctx, "-C", p.OverlayDir, "add", workspace.GlobalConfigOverrideFile)
 	if out, err := addCmd.CombinedOutput(); err != nil {
-		return result, fmt.Errorf("onboard: git add: %w\n%s", err, out)
+		return result, fmt.Errorf("onboard: git add: %w\n%s", err, childoutput.Scrub(ctx, string(out)))
 	}
 	commitCmd := p.GitInvoker.CommandContext(ctx, "-C", p.OverlayDir, "commit", "-m", "onboard: scaffold personal-overlay config")
 	commitCmd.Env = commitEnvForCommit(ctx, p.GitInvoker, p.OverlayDir)
 	if out, err := commitCmd.CombinedOutput(); err != nil {
-		return result, fmt.Errorf("onboard: git commit: %w\n%s", err, out)
+		return result, fmt.Errorf("onboard: git commit: %w\n%s", err, childoutput.Scrub(ctx, string(out)))
 	}
 	result.ScaffoldedNew = true
 

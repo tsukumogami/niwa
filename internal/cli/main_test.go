@@ -154,6 +154,16 @@ func TestMain(m *testing.M) {
 	// dispatch reads the machine configuration of.
 	removalpass.CallerRecordsHome = fixturews.RecordsHome
 	dispatchAccountHome = func() (string, error) { return os.Getenv("HOME"), nil }
+	// The gate's hook and niwa authority check record each step and answer
+	// under the home. A test that gave itself no home would write to the
+	// account's own, so for that one nothing is recorded.
+	accountHome, _ := os.UserHomeDir()
+	gateRecordHome = func() string {
+		if home := enginebase.HomeDir(); home != accountHome {
+			return home
+		}
+		return ""
+	}
 	// The check of a sandboxed review's host reads the person's own settings
 	// and asks claude for its version. The suite's host passes it, and a test
 	// about it puts the real check in over a made-up one
