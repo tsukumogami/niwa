@@ -376,7 +376,7 @@ func (w *Watcher) recoverLostAct(m Marker, class Class, st *UnstickState, now ti
 	started := st.InFlight
 	st.InFlight = time.Time{}
 	if class.State() == StateStopped {
-		ran, ended, err := w.turnSince(m, started)
+		ran, ended, err := w.turnSince(m, started, st.PendingWake)
 		if st.PendingWake != nil && err == nil && (!ran || ended) {
 			return nil
 		}

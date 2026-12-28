@@ -947,6 +947,80 @@ func TestALostActWithNoTranscriptToRead(t *testing.T) {
 	})
 }
 
+// A lost act that was finishing an owed wake cut the turn that wake started, and
+// the transcript's dates don't show the turn: its prompt has none, or the clock
+// was set back during the act. The turn id the owed wake holds shows it, and
+// would end that wake later, so a new one is owed for the turn cut off.
+func TestALostFinishingActWithDatesThatMislead(t *testing.T) {
+	began := armAt.Add(-time.Minute)
+	stamp := func(d time.Duration) string {
+		return fmt.Sprintf(`"timestamp":%q,`, armAt.Add(d).Format(time.RFC3339Nano))
+	}
+	undated := []string{strings.Replace(laterTurn[0], stamp(48*time.Hour), "", 1), strings.Replace(laterTurn[1], stamp(49*time.Hour), stamp(-40*time.Second), 1)}
+	setBack := []string{strings.Replace(laterTurn[0], stamp(48*time.Hour), stamp(-30*time.Minute), 1), strings.Replace(laterTurn[1], stamp(49*time.Hour), stamp(-29*time.Minute), 1)}
+	ended := func(lines []string) []string {
+		return []string{lines[0], strings.Replace(lines[1], `"content"`, `"stop_reason":"end_turn","content"`, 1)}
+	}
+	seeded := func(t *testing.T, lines []string) *actHarness {
+		h, _ := newMarkHarness(t, delivered)
+		if err := Disarm(h.home); err != nil {
+			t.Fatal(err)
+		}
+		h.seed(t, UnstickState{InFlight: began, PendingWake: owed()})
+		h.add(t, lines...)
+		return h
+	}
+	for name, lines := range map[string][]string{"no date": undated, "the clock set back": setBack} {
+		if lines[0] == laterTurn[0] || lines[1] == laterTurn[1] {
+			t.Fatalf("%s: the dates weren't changed", name)
+		}
+		t.Run(name+", stopped", func(t *testing.T) {
+			h := seeded(t, lines)
+			h.stop()
+			for range 2 {
+				pass(t, h.w)
+				if p := h.state(t).PendingWake; p == nil || p.TurnID != "turn-2" || !p.StoppedAt.Equal(began) {
+					t.Fatalf("owed = %+v, want one on turn-2", p)
+				}
+			}
+		})
+		t.Run(name+", gone", func(t *testing.T) {
+			h := seeded(t, lines)
+			h.goAway()
+			for range 2 {
+				pass(t, h.w)
+				h.wantMark(t, DropEntryGone, began, "turn-2", false)
+			}
+		})
+		t.Run(name+", ended by itself", func(t *testing.T) {
+			h := seeded(t, ended(lines))
+			h.goAway()
+			pass(t, h.w)
+			if ids := watchedIDs(t, h.home); len(ids) != 0 {
+				t.Fatalf("still watching %v after a turn ended by itself", ids)
+			}
+		})
+	}
+	t.Run("the look by turn id fails", func(t *testing.T) {
+		h := seeded(t, undated)
+		h.goAway()
+		keep := readTurnAfter
+		readTurnAfter = func(path, id string, at time.Time) (sources.TurnAfter, error) {
+			if id == "turn-1" {
+				return sources.TurnAfterUnknown, os.ErrPermission
+			}
+			return keep(path, id, at)
+		}
+		t.Cleanup(func() { readTurnAfter = keep })
+		pass(t, h.w)
+		readTurnAfter = keep
+		for range 2 {
+			pass(t, h.w)
+			h.wantMark(t, DropEntryGone, began, "turn-2", false)
+		}
+	})
+}
+
 // What the watcher remembers of a look at the transcript is for that mark and
 // that answer: a look that failed is made again, and so is one for a later mark.
 func TestALookAtAMarkIsRemembered(t *testing.T) {

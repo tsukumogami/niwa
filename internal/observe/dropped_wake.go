@@ -73,12 +73,19 @@ func (st *UnstickState) dropWake(stop DroppedWake, why string, now time.Time) {
 // a stop, the act's own or a second one after its wake. A transcript that
 // doesn't settle it shows no turn; one that can't be read is an error. When only
 // the look at its end fails, the turn counts as one that didn't end by itself.
-func (w *Watcher) turnSince(m Marker, at time.Time) (ran, ended bool, err error) {
+//
+// owed is the wake m is still owed, if any. The dates may not show a turn that
+// this wake's turn id does, when a line has none or the clock was set back, and
+// the wake would later end on it. So the look that would end it is made too.
+func (w *Watcher) turnSince(m Marker, at time.Time, owed *PendingWake) (ran, ended bool, err error) {
 	path, err := w.transcriptPath(m)
 	if err != nil {
 		return false, false, err
 	}
 	after, err := readTurnAfter(path, "", at)
+	if err == nil && after != sources.TurnRanAfter && owed != nil {
+		after, err = readTurnAfter(path, owed.TurnID, owed.StoppedAt)
+	}
 	if err != nil || after != sources.TurnRanAfter {
 		return false, false, err
 	}
