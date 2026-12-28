@@ -100,12 +100,13 @@ you dispatch from exports it, niwa carries those entries forward:
 
 niwa reads only that one key of the settings file and never prints it. If the
 inherited value can't be carried safely (the settings file can't be read,
-isn't a regular file, is larger than 1 MiB or isn't valid JSON, the key isn't
-a string, or an entry isn't a single `key=value` pair of printable ASCII
-without spaces, `,`, `;`, `\` or `"`, with key and value at most 255 characters), niwa
-sends no attributes at all, prints a warning that names the reason and quotes
-nothing, and the dispatch still goes ahead. The worker then gets exactly what
-it would have had without niwa: your attributes, and no lineage.
+isn't a regular file, is larger than 1 MiB or isn't valid JSON, its `env`
+isn't an object, the key isn't a string, or an entry isn't a single `key=value`
+pair of printable ASCII without spaces, `,`, `;`, `\` or `"`, with key and value
+at most 255 characters), niwa sends no attributes at all, prints a warning that
+names the reason and quotes nothing, and the dispatch still goes ahead. The
+worker then gets exactly what it would have had without niwa: your attributes,
+and no lineage.
 
 What this means for what you set:
 
@@ -146,9 +147,10 @@ reason says what to fix:
 | Reason | What to do |
 |---|---|
 | `the file can't be read` | Check the settings file's permissions. |
-| `the file isn't a regular file` | Replace the directory, device or FIFO at that path with the settings file. |
+| `the file isn't a regular file` | Replace the directory, device, FIFO or socket at that path with the settings file. |
 | `the file is larger than 1 MiB` | Trim the settings file; niwa won't read one past 1 MiB. |
 | `the file isn't valid JSON` | Fix the syntax, such as a trailing comma, in the settings file. |
+| `its env isn't an object` | Write `env` in the settings file as an object of names and values, `{"NAME": "value"}`. |
 | `its env.OTEL_RESOURCE_ATTRIBUTES isn't a string` | Write the value as one quoted string of `key=value` entries joined with `,`. |
 | `it has an entry the attribute parser rejects` | Fix the entry in the settings file's `env` or in the shell's `OTEL_RESOURCE_ATTRIBUTES`: each must be a single `key=value` pair of printable ASCII without spaces, `,`, `;`, `\` or `"`, key and value at most 255 characters. Claude Code would drop the whole list for that entry anyway. |
 
