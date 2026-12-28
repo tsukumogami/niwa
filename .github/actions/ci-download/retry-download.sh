@@ -6,7 +6,9 @@
 # should fail it with a message that names the download, not a test.
 #
 # Executed:
-#   retry-download.sh --tool <name> --version <version|latest> -- <command> [args...]
+#   retry-download.sh --tool <name> --version <version|latest>
+#     [--pauses "<s> <s> ..."] [--attempt-limit <s>] [--short-on <regex>]
+#     -- <command> [args...]
 # Sourced:
 #   . retry-download.sh
 #   retry_download <tool> <version> <command> [args...]
@@ -24,6 +26,32 @@
 # fails when the two differ. RETRY_DOWNLOAD_PAUSES (space-separated seconds)
 # overrides the pauses; it exists for the tests, and no workflow sets it.
 #
+# Three flags change one call and nothing else. They are for the download that
+# has to come before a long job, where a longer wait costs minutes and saves
+# the job: the Infisical CLI in .github/workflows/test.yml, the one exception
+# to the minute that CI's requirements name.
+#   --pauses "<s> <s> ..."  this call's pauses, whole seconds, in place of 10
+#                           and 50, and of RETRY_DOWNLOAD_PAUSES when that is
+#                           set. There is one attempt more than pauses.
+#   --attempt-limit <s>     stop an attempt that is still running after this
+#                           many seconds; it counts as failed. One that
+#                           ignores the signal is killed 10 seconds later. The
+#                           call then takes at most its pauses plus this limit
+#                           and 10 seconds for each attempt. (Not so, with
+#                           --short-on, for a command that leaves a child
+#                           behind which ignores the signal and holds the
+#                           output open; tsuku is a single process.) Needs GNU
+#                           timeout, which the Linux runners have.
+#   --short-on <regex>      a failed attempt whose output has a line matching
+#                           this extended regular expression can't be helped by
+#                           waiting (a wrong checksum, say), so no retry
+#                           follows it once the usual 3 attempts are made. Any
+#                           failure it doesn't match counts as an outage and
+#                           gets every attempt: a message nobody foresaw then
+#                           costs minutes, where the other way round it would
+#                           fail a job that waiting could have saved. The
+#                           command's error output goes to standard output.
+#
 # Exit status: 0 when an attempt succeeds; otherwise the last attempt's
 # non-zero status, after the ::error line; 64 on a usage error.
 #
@@ -32,6 +60,8 @@
 #   download: injected failure for <tool> <version> on attempt 1 of 3
 #   ::warning title=download::<tool> <version>: attempt <n> of 3 failed; retrying in <s>s
 #   ::error title=download::downloading <tool> <version> failed after 3 attempts
+# With --pauses the 3 is that call's number of attempts; the error line always
+# has the number of attempts made.
 # The tool and version are escaped (% CR LF) so a value can't start another
 # workflow command. The helper never prints the command, its arguments or an
 # environment value.
@@ -39,6 +69,13 @@
 # CI_INJECT_DOWNLOAD_FAILURE=true (exactly) makes attempt 1 fail without
 # running the command, so a hand-triggered run can show the retry working.
 # Workflows set it only on a workflow_dispatch that asks for it.
+
+# Set by the flags of the executed form, for that one call. Assigned here so
+# that nothing in the environment can set them.
+_retry_download_pauses=""
+_retry_download_limit=""
+_retry_download_short_on=""
+_retry_download_short=0
 
 _retry_download_escape() {
   local s=$1
@@ -53,14 +90,21 @@ retry_download() {
     echo "usage: retry_download <tool> <version> <command> [args...]" >&2
     return 64
   fi
-  local tool version max_attempts=3 attempt=1 status=0 pause
+  local usual_attempts=3
+  local tool version max_attempts=$usual_attempts attempt=1 status=0 pause
   local -a pauses
   tool=$(_retry_download_escape "$1")
   version=$(_retry_download_escape "$2")
   shift 2
-  read -r -a pauses <<< "${RETRY_DOWNLOAD_PAUSES:-10 50}"
+  if [ -n "$_retry_download_pauses" ]; then
+    read -r -a pauses <<< "$_retry_download_pauses"
+    max_attempts=$((${#pauses[@]} + 1))
+  else
+    read -r -a pauses <<< "${RETRY_DOWNLOAD_PAUSES:-10 50}"
+  fi
 
   while :; do
+    _retry_download_short=0
     if [ "$attempt" -eq 1 ] && [ "${CI_INJECT_DOWNLOAD_FAILURE:-}" = "true" ]; then
       echo "download: injected failure for ${tool} ${version} on attempt 1 of ${max_attempts}"
       status=1
@@ -69,8 +113,8 @@ retry_download() {
     else
       status=$?
     fi
-    if [ "$attempt" -ge "$max_attempts" ]; then
-      echo "::error title=download::downloading ${tool} ${version} failed after ${max_attempts} attempts"
+    if [ "$attempt" -ge "$max_attempts" ] || { [ "$_retry_download_short" -eq 1 ] && [ "$attempt" -ge "$usual_attempts" ]; }; then
+      echo "::error title=download::downloading ${tool} ${version} failed after ${attempt} attempts"
       return "$status"
     fi
     pause=${pauses[$((attempt - 1))]:-${pauses[${#pauses[@]} - 1]:-50}}
@@ -78,6 +122,26 @@ retry_download() {
     sleep "$pause"
     attempt=$((attempt + 1))
   done
+}
+
+# One attempt of a call that has --attempt-limit or --short-on. With
+# --short-on the output is held in a variable, never in a file, and printed
+# when the attempt ends.
+_retry_download_attempt() {
+  local out status=0
+  if [ -n "$_retry_download_limit" ]; then
+    set -- timeout -k 10 "$_retry_download_limit" "$@"
+  fi
+  if [ -z "$_retry_download_short_on" ]; then
+    "$@"
+    return
+  fi
+  out=$("$@" 2>&1) || status=$?
+  [ -z "$out" ] || printf '%s\n' "$out"
+  if [ "$status" -ne 0 ] && grep -qE -- "$_retry_download_short_on" <<< "$out"; then
+    _retry_download_short=1
+  fi
+  return "$status"
 }
 
 _retry_download_main() {
@@ -94,6 +158,21 @@ _retry_download_main() {
         version=$2
         shift 2
         ;;
+      --pauses)
+        [ "$#" -ge 2 ] && [[ "$2" =~ ^[0-9]+(\ [0-9]+)*$ ]] || break
+        _retry_download_pauses=$2
+        shift 2
+        ;;
+      --attempt-limit)
+        [ "$#" -ge 2 ] && [[ "$2" =~ ^[1-9][0-9]*$ ]] || break
+        _retry_download_limit=$2
+        shift 2
+        ;;
+      --short-on)
+        [ "$#" -ge 2 ] && [ -n "$2" ] || break
+        _retry_download_short_on=$2
+        shift 2
+        ;;
       --)
         have_sep=1
         shift
@@ -105,8 +184,11 @@ _retry_download_main() {
     esac
   done
   if [ -z "$tool" ] || [ -z "$version" ] || [ "$have_sep" -ne 1 ] || [ "$#" -lt 1 ]; then
-    echo "usage: retry-download.sh --tool <name> --version <version|latest> -- <command> [args...]" >&2
+    echo "usage: retry-download.sh --tool <name> --version <version|latest> [--pauses \"<s> <s> ...\"] [--attempt-limit <s>] [--short-on <regex>] -- <command> [args...]" >&2
     return 64
+  fi
+  if [ -n "$_retry_download_limit$_retry_download_short_on" ]; then
+    set -- _retry_download_attempt "$@"
   fi
   retry_download "$tool" "$version" "$@"
 }
