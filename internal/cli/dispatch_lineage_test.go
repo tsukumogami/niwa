@@ -220,7 +220,7 @@ func TestReadBriefFile(t *testing.T) {
 		t.Fatal("a directory must be refused")
 	}
 	big := filepath.Join(root, "big.md")
-	if err := os.WriteFile(big, make([]byte, maxLineageFileBytes+1), 0o644); err != nil {
+	if err := os.WriteFile(big, make([]byte, launchplan.MaxLineageFileBytes+1), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := readBriefFile(big, root); err == nil {
@@ -264,7 +264,7 @@ func TestUserSettingsAttributesLocatesTheFile(t *testing.T) {
 	writeSettings(t, override, `{"env":{"OTEL_RESOURCE_ATTRIBUTES":"from=override"}}`)
 
 	noEnv := func(string) string { return "" }
-	if v, err := userSettingsAttributes(settingsSpec, home, noEnv); err != nil || v != "from=home" {
+	if v, err := launchplan.UserSettingsAttributes(settingsSpec, home, noEnv); err != nil || v != "from=home" {
 		t.Fatalf("home default: %q %v", v, err)
 	}
 	withEnv := func(k string) string {
@@ -273,7 +273,7 @@ func TestUserSettingsAttributesLocatesTheFile(t *testing.T) {
 		}
 		return ""
 	}
-	if v, err := userSettingsAttributes(settingsSpec, home, withEnv); err != nil || v != "from=override" {
+	if v, err := launchplan.UserSettingsAttributes(settingsSpec, home, withEnv); err != nil || v != "from=override" {
 		t.Fatalf("the override directory must be read instead of home: %q %v", v, err)
 	}
 }
@@ -316,7 +316,7 @@ func TestUserSettingsAttributesReadsARelativeOverrideAsUnset(t *testing.T) {
 				}
 				return ""
 			}
-			if v, err := userSettingsAttributes(spec, home, getenv); err != nil || v != tc.want {
+			if v, err := launchplan.UserSettingsAttributes(spec, home, getenv); err != nil || v != tc.want {
 				t.Fatalf("CLAUDE_CONFIG_DIR=%q: got %q %v, want %q", tc.value, v, err, tc.want)
 			}
 		})
@@ -326,14 +326,14 @@ func TestUserSettingsAttributesReadsARelativeOverrideAsUnset(t *testing.T) {
 func TestUserSettingsAttributesAbsentCases(t *testing.T) {
 	noEnv := func(string) string { return "" }
 	home := t.TempDir()
-	if v, err := userSettingsAttributes(settingsSpec, home, noEnv); v != "" || err != nil {
+	if v, err := launchplan.UserSettingsAttributes(settingsSpec, home, noEnv); v != "" || err != nil {
 		t.Fatalf("a missing file contributes nothing: %q %v", v, err)
 	}
 	writeSettings(t, filepath.Join(home, ".agent"), `{"env":{"OTHER":"x"}}`)
-	if v, err := userSettingsAttributes(settingsSpec, home, noEnv); v != "" || err != nil {
+	if v, err := launchplan.UserSettingsAttributes(settingsSpec, home, noEnv); v != "" || err != nil {
 		t.Fatalf("a file without the key contributes nothing: %q %v", v, err)
 	}
-	if v, err := userSettingsAttributes(agentplan.LaunchSpec{}, home, noEnv); v != "" || err != nil {
+	if v, err := launchplan.UserSettingsAttributes(agentplan.LaunchSpec{}, home, noEnv); v != "" || err != nil {
 		t.Fatalf("an agent with no settings file contributes nothing: %q %v", v, err)
 	}
 }
@@ -362,14 +362,14 @@ func TestInheritedAttributesWarningNamesItsCause(t *testing.T) {
 			}
 		}, "isn't a regular file"},
 		{"over the size cap", func(t *testing.T, dir string) {
-			writeSettings(t, dir, `{"env":{}}`+strings.Repeat(" ", maxLineageFileBytes))
+			writeSettings(t, dir, `{"env":{}}`+strings.Repeat(" ", launchplan.MaxLineageFileBytes))
 		}, "larger than 1 MiB"},
 	}
 	for _, c := range settingsCases {
 		t.Run(c.name, func(t *testing.T) {
 			home := t.TempDir()
 			c.setup(t, filepath.Join(home, ".agent"))
-			_, err := userSettingsAttributes(settingsSpec, home, noEnv)
+			_, err := launchplan.UserSettingsAttributes(settingsSpec, home, noEnv)
 			checkInheritedWarning(t, err, "the user settings file", c.cause, secret)
 		})
 	}
@@ -379,7 +379,7 @@ func TestInheritedAttributesWarningNamesItsCause(t *testing.T) {
 			if where == "the dispatching environment" {
 				settings, env = "", settings
 			}
-			_, err := composeResourceAttributes(settings, env, nil)
+			_, err := launchplan.ComposeResourceAttributes(settings, env, nil)
 			checkInheritedWarning(t, err, where, "an entry the attribute parser rejects", secret)
 		})
 	}
@@ -387,9 +387,9 @@ func TestInheritedAttributesWarningNamesItsCause(t *testing.T) {
 
 func checkInheritedWarning(t *testing.T, err error, source, cause, secret string) {
 	t.Helper()
-	var target errInheritedAttributes
+	var target launchplan.InheritedAttributesError
 	if !errors.As(err, &target) {
-		t.Fatalf("want errInheritedAttributes, got %v", err)
+		t.Fatalf("want InheritedAttributesError, got %v", err)
 	}
 	msg := err.Error()
 	for _, want := range []string{source, cause, "docs/guides/dispatch-lineage.md"} {
@@ -456,7 +456,7 @@ func TestComposeResourceAttributes(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			got, err := composeResourceAttributes(c.settings, c.env, own)
+			got, err := launchplan.ComposeResourceAttributes(c.settings, c.env, own)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -465,7 +465,7 @@ func TestComposeResourceAttributes(t *testing.T) {
 			}
 		})
 	}
-	if got, err := composeResourceAttributes("", "", nil); err != nil || got != "" {
+	if got, err := launchplan.ComposeResourceAttributes("", "", nil); err != nil || got != "" {
 		t.Fatalf("nothing to send must compose to empty: %q %v", got, err)
 	}
 }
@@ -489,10 +489,10 @@ func TestComposeRefusesAnInheritedValueTheParserWouldReject(t *testing.T) {
 				if where == "env" {
 					settings, env = "", value
 				}
-				_, err := composeResourceAttributes(settings, env, []string{"niwa.workspace=acme"})
-				var target errInheritedAttributes
+				_, err := launchplan.ComposeResourceAttributes(settings, env, []string{"niwa.workspace=acme"})
+				var target launchplan.InheritedAttributesError
 				if !errors.As(err, &target) {
-					t.Fatalf("%s: want errInheritedAttributes, got %v", where, err)
+					t.Fatalf("%s: want InheritedAttributesError, got %v", where, err)
 				}
 				if strings.Contains(err.Error(), secret) {
 					t.Fatalf("%s: the error must not quote the inherited value: %q", where, err)
@@ -580,7 +580,7 @@ func TestReadBriefFileRejectsASiblingWithTheRootAsPrefix(t *testing.T) {
 }
 
 func TestComposeRefusesAKeyOverTheLimit(t *testing.T) {
-	if _, err := composeResourceAttributes(strings.Repeat("k", 256)+"=v", "", nil); err == nil {
+	if _, err := launchplan.ComposeResourceAttributes(strings.Repeat("k", 256)+"=v", "", nil); err == nil {
 		t.Fatal("a key over 255 characters must be refused")
 	}
 }
@@ -589,7 +589,7 @@ func TestComposeRefusesAKeyOverTheLimit(t *testing.T) {
 // and that section quotes every reason the warning can give, so a search from
 // stderr lands on what to do.
 func TestLineageGuideQuotesTheWarnings(t *testing.T) {
-	guidePath, anchor, _ := strings.Cut(lineageGuideWarnings, "#")
+	guidePath, anchor, _ := strings.Cut(launchplan.LineageGuideWarnings, "#")
 	data, err := os.ReadFile(filepath.Join(packageDir, "..", "..", guidePath))
 	if err != nil {
 		t.Fatal(err)
@@ -598,12 +598,12 @@ func TestLineageGuideQuotesTheWarnings(t *testing.T) {
 	if !strings.Contains(guide, "\n## "+strings.ReplaceAll(strings.ToUpper(anchor[:1])+anchor[1:], "-", " ")+"\n") {
 		t.Errorf("%s has no heading for #%s", guidePath, anchor)
 	}
-	for _, reason := range []string{reasonUnreadable, reasonNotRegular, reasonTooLarge, reasonInvalidJSON, reasonNotString, reasonRejectedEntry} {
+	for _, reason := range []string{launchplan.InheritedUnreadable, launchplan.InheritedNotRegular, launchplan.InheritedTooLarge, launchplan.InheritedInvalidJSON, launchplan.InheritedNotString, launchplan.InheritedRejectedEntry} {
 		if !strings.Contains(guide, "`"+reason+"`") {
 			t.Errorf("%s doesn't quote the reason %q", guidePath, reason)
 		}
 	}
-	quoted := errInheritedAttributes{source: "the user settings file", reason: reasonInvalidJSON}.Error()
+	quoted := launchplan.InheritedAttributesError{Source: "the user settings file", Reason: launchplan.InheritedInvalidJSON}.Error()
 	if !strings.Contains(guide, "niwa dispatch: "+quoted) {
 		t.Errorf("%s doesn't quote the warning as niwa prints it:\n%s", guidePath, quoted)
 	}

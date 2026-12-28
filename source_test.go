@@ -477,20 +477,20 @@ var sharedParts = map[string]parts{
 			ApplyEnv AttributeEntries AttributeNames AttributeSlug AttributeWorkspace BasePath BriefDigest
 			CheckEnvironmentDir CheckEnvironmentDirs CheckEnvironmentEntry CheckPluginCopy CheckRecord
 			CheckRecordedCopies CheckRecordedEnv CheckRecordedHooks CheckRecordedSessionStateDir CheckStartDirHooks
-			CheckStartDirTrust ComposePath DeclaredCopyCheck DerivePermissionMode
+			CheckStartDirTrust ComposePath ComposeResourceAttributes DeclaredCopyCheck DerivePermissionMode
 			DroppedNameReason EnvValues EnvironmentUnusable FilterMCPServerNames FindTranscript HostPluginStoreDir
 			InWritableArea IsEnvironmentControl MergeDeclaredPlugins NamedDifferences NiwaOwnTreeResolved
 			PathErrCause PluginDirArgs PluginManifestPath ProgramPermissionMode QuoteDroppedName QuoteEntry ReachedThroughLink
 			ReadPluginName ReadRegularFile RecordModelRe RecordProfile RecordedEnv RecordedPluginDirs RenderSettings
 			ResolveModel ResolveProfile ResumeEnv ResumeEnvShaped ResumedHook SameJSON ShapeEnv
-			StartDirTrustRemedy StricterPermissionMode ValidDispatchIdentity ValidRecordModel
+			StartDirTrustRemedy StricterPermissionMode UserSettingsAttributes ValidDispatchIdentity ValidRecordModel
 			WakeWatcherOnPath WithinDir DenyList.MarshalJSON EnvObject.Len
-			EnvObject.MarshalJSON EnvObject.Set MCPApprovalList.MarshalJSON Profile.AddTo ProgramModeError.Error RecordFieldError.Error
+			EnvObject.MarshalJSON EnvObject.Set InheritedAttributesError.Error MCPApprovalList.MarshalJSON Profile.AddTo ProgramModeError.Error RecordFieldError.Error
 			RecordFieldError.Unwrap UnusableError.Error UnusableError.Problem UnusableError.RefusalReason
 			UnusableError.Unwrap
-			attributeValuePattern checkRecordedDenyList checkRecordedEnvironment checkRecordedSettings
+			attributeParserSafe attributeValuePattern checkRecordedDenyList checkRecordedEnvironment checkRecordedSettings
 			hookEntries identityPattern niwaBinaryName recordTokenRe recordedPath sessionStateDirShape
-			wakeWatcherOnShape workerWritableAreas`,
+			splitInheritedAttributes wakeWatcherOnShape workerWritableAreas`,
 		was: map[string]string{
 			"ApplyEnv":                    "applyLaunchEnv",
 			"AttributeEntries":            "lineageEntries",
@@ -537,6 +537,8 @@ var sharedParts = map[string]parts{
 			"sessionStateDirShape":        "recordedSessionStateDirShape",
 			"wakeWatcherOnShape":          "recordedWakeWatcherOnShape",
 			"workerWritableAreas":         "dispatchWorkerWritableAreas",
+
+			"InheritedAttributesError.Error": "errInheritedAttributes.Error",
 		},
 	},
 	"internal/launchreg": {
