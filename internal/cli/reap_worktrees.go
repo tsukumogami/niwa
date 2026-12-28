@@ -38,6 +38,11 @@ import (
 // worktree-sweep and the recorded Claude session id; a refusal keeps the
 // worktree for this pass and prints the gate's line.
 //
+// A worktree whose own Claude Code session is open in another program stays,
+// and so does one niwa can't tell that about (worktreeOpen). It is asked before
+// the worktree is evaluated, with one read of Claude Code's records for the
+// whole sweep, and again with a new read right before the removal.
+//
 // A record whose worktree path fails worktree.ValidateRecordFields, or
 // isn't, as text and with no link followed below the instance root, the
 // path the walk finds the worktree at, keeps the worktree with a line naming
@@ -119,6 +124,23 @@ func sweepHookWorktreesIn(workspaceRoot string, instances []string, jobsDir stri
 	// The removal environment every git call of the sweep runs in, made
 	// once, for the first worktree whose session has ended.
 	var env *removal.Env
+	open := removalpass.NewOpenRecords(workspaceRoot, jobsDir)
+	// worktreeOpen reports whether the session st's worktree was made for is open
+	// in a program niwa didn't start, or that can't be told, after a line that
+	// says so. It asks about that session alone, since another session of the
+	// instance doesn't keep this worktree. No records is a new read.
+	worktreeOpen := func(instance string, st worktree.SessionLifecycleState, records *removalpass.OpenRecords) bool {
+		why := removalpass.OpenHold(removalpass.OpenQuestion{
+			Root: workspaceRoot, Instance: instance, JobsDir: jobsDir, NamedOnly: true, Now: time.Now(), Records: records,
+			Sessions: []removalpass.OpenSession{{ID: st.ClaudeSessionID}},
+		})
+		if why.Reason == "" {
+			return false
+		}
+		fmt.Fprintf(stderr, "niwa: kept worktree %s: %s: %s\n",
+			removal.ScrubEvidence(st.WorktreePath, 400), removalpass.KeptWord(why.Answer), removal.ScrubEvidence(why.Reason, 400))
+		return true
+	}
 	var live liveReads
 	removed := 0
 	// letGo releases the lock of the instance the sweep is at, if it took it.
@@ -175,6 +197,9 @@ func sweepHookWorktreesIn(workspaceRoot string, instances []string, jobsDir stri
 					removal.ScrubEvidence(st.WorktreePath, 400), removalpass.KeptWord(clidoc.AnswerHeld), removal.ScrubEvidence(err.Error(), 400))
 				continue
 			}
+			if worktreeOpen(instance, st, open) {
+				continue
+			}
 			if env == nil {
 				env = removalpass.NewRemovalEnv(workspaceRoot, enginebase.HomeDir(), os.Getenv("PATH"))
 				defer env.Close()
@@ -216,6 +241,11 @@ func sweepHookWorktreesIn(workspaceRoot string, instances []string, jobsDir stri
 				ids = []string{st.ClaudeSessionID}
 			}
 			if !gate.Ask(st.WorktreePath, ids) {
+				continue
+			}
+			// The checks and the pre-removal command take a while, and a
+			// program can have opened the session meanwhile.
+			if worktreeOpen(instance, st, nil) {
 				continue
 			}
 			// The branch goes only on worktreeBranchProver's proof, as in

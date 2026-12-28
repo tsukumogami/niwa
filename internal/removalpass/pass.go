@@ -307,10 +307,8 @@ func Run(ctx context.Context, workspaceRoot string, mode PassMode, scope PassSco
 			}
 		}
 		if scope.JobsErr != nil {
-			// With no jobs root no session's liveness can be read, nor
-			// whether a program has it open: a unit with a session keeps on
-			// the second, which is asked first, and any other on liveness,
-			// its later checks still listed.
+			// With no jobs root no session's liveness can be read: every
+			// unit keeps on liveness, its later checks still listed.
 			for i := range units {
 				if units[i].never == "" {
 					units[i].never = JobsRootReason(scope.JobsErr)

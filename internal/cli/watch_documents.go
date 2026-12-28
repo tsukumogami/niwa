@@ -405,7 +405,7 @@ func (s *documentSource) Stage(ctx context.Context, sp watch.SourcePlan) (retErr
 		entry.State = watch.DocPending
 		kept, removed := false, false
 		if instancePath != "" {
-			if keptByRule(stderr, s.root, rollbackUnit{InstancePath: instancePath, Liveness: removal.LivenessGone}) {
+			if keptByRule(stderr, s.root, rollbackUnit{InstancePath: instancePath, Liveness: removal.LivenessGone, RegisteredOnly: true}) {
 				kept = true
 				withdrawKeptReviewTrust(instancePath)
 				entry.State = watch.DocObserved

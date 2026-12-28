@@ -1,6 +1,7 @@
 package removalpass
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -384,6 +385,102 @@ func TestOpenPass_InJudgeByRule(t *testing.T) {
 			t.Errorf("unasked is %q", unasked)
 		}
 	})
+}
+
+// What the rule finds wrong with an instance isn't lost when niwa can't tell
+// whether its session is open: the verdict gives both.
+func TestOpenPass_JudgeByRuleGivesItsOwnReasonToo(t *testing.T) {
+	p := newOpenPair(t, "can't tell")
+	for instance, want := range map[string][]removal.CheckName{
+		p.kept: {removal.CheckOutside, removal.CheckHold},
+		p.free: {removal.CheckOutside},
+	} {
+		must(t, os.WriteFile(filepath.Join(instance, "notes.txt"), []byte("notes\n"), 0o644))
+		v, unasked := JudgeByRule(t.Context(), p.root, RollbackUnit{InstancePath: instance, Liveness: removal.LivenessGone},
+			func() (string, error) { return p.jobsDir(), nil }, io.Discard)
+		var got []removal.CheckName
+		for _, c := range v.Checks {
+			got = append(got, c.Name)
+		}
+		if unasked != "" || v.Kind != removal.Keep || !slices.Equal(got, want) {
+			t.Fatalf("%s: %+v, unasked %q; want a keep on %v", filepath.Base(instance), v, unasked, want)
+		}
+		if instance == p.kept {
+			wantWord(t, v.Checks[1].Evidence, sessionhold.ReasonOpenElsewhereUnknown)
+		}
+	}
+}
+
+// With no jobs root a pass takes nothing of an instance with a recorded session,
+// neither the instance nor a build tree in it, whether the session is open or
+// not. With the root back it takes the free twin's.
+func TestOpenPass_NoJobsRootTakesNothing(t *testing.T) {
+	noRoot := func(t *testing.T, p *openPair) string {
+		t.Helper()
+		var out bytes.Buffer
+		_, err := Run(t.Context(), p.root, PassActAll, PassScope{
+			JobsErr: errors.New("no home"), Now: p.pastTheWait(), Out: &out, Grace: &sessionlist.GraceWarning{Out: &out},
+		})
+		must(t, err)
+		if !p.there(t, p.kept) || !p.there(t, p.free) || !p.there(t, p.mapping(heldSession)) || !p.there(t, p.mapping(otherSession)) {
+			t.Errorf("a pass with no jobs root removed something\n%s", &out)
+		}
+		return out.String()
+	}
+	t.Run("the instance", func(t *testing.T) {
+		p := newOpenPair(t, "held")
+		p.deleteJobs(t)
+		noRoot(t, p)
+		before := contents(t, p.kept)
+		_, out := p.pass(t, PassActAll, time.Now())
+		p.wantOnlyKept(t, before, out)
+	})
+	t.Run("a build tree", func(t *testing.T) {
+		p := newOpenPair(t, "held")
+		trimmed := trims(t)
+		if out := noRoot(t, p); len(*trimmed) != 0 {
+			t.Errorf("build trees went from %v with no jobs root\n%s", *trimmed, out)
+		}
+		if _, out := p.pass(t, PassActAll, time.Now()); !slices.Equal(*trimmed, []string{p.free}) {
+			t.Errorf("build trees went from %v, want the free twin's alone\n%s", *trimmed, out)
+		}
+	})
+	// The pass above stops before it judges. A unit judged with no jobs root
+	// keeps on its liveness, and its build trees on the question asked right
+	// before the trim.
+	for _, trim := range []bool{false, true} {
+		t.Run(fmt.Sprintf("one unit, trim %v", trim), func(t *testing.T) {
+			p := newOpenPair(t, "held")
+			p.deleteJobs(t)
+			var trimmed *[]string
+			if trim {
+				trimmed = trims(t)
+			}
+			mapping, err := workspace.ReadSessionMapping(p.root, otherSession)
+			must(t, err)
+			for _, jobsDir := range []string{"", p.jobsDir()} {
+				var out bytes.Buffer
+				a := &PassActor{Ctx: t.Context(), Root: p.root, JobsDir: jobsDir, Now: time.Now(), LockHolder: "test", Out: &out, Grace: &sessionlist.GraceWarning{Out: &out}}
+				a.Setup(t.Context(), []string{p.free})
+				if trim {
+					a.trim = a.newTrimStep(time.Time{})
+				}
+				take := a.TakeUnit(PassUnit{ReapTarget: ReapTarget{SessionID: otherSession, InstancePath: p.free, Agent: "claude", Mapping: mapping}},
+					UnitSteps{Gate: NewRemovalGate(p.root, RemoveStepReap, &out), ByName: true})
+				a.Close()
+				if !trim && jobsDir == "" && !slices.ContainsFunc(take.Outcome.Checks, func(c removal.Check) bool { return c.Name == removal.CheckLiveness }) {
+					t.Errorf("the outcome is %+v, want a keep on its liveness", take.Outcome)
+				}
+				took := !p.there(t, p.free)
+				if trim {
+					took = len(*trimmed) != 0
+				}
+				if took != (jobsDir != "") {
+					t.Errorf("with the jobs root %q something was taken: %v\n%s", jobsDir, took, &out)
+				}
+			}
+		})
+	}
 }
 
 // The records spell the instance's path through the link or without it. Without

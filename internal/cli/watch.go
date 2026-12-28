@@ -1451,7 +1451,7 @@ func pruneStagedRecord(ctx context.Context, out io.Writer, root, h string, rec w
 		}
 		defer release()
 	}
-	if keptByProgram(out, root, h, rec) {
+	if keptByProgram(out, root, h, rec, jobsDir) {
 		noteHeldHead(ctx, out, root, h, rec, client, requested, jobsDir)
 		return
 	}
@@ -1582,7 +1582,7 @@ func pruneStagedDocument(ctx context.Context, out io.Writer, root, h string, rec
 		}
 		defer release()
 	}
-	if keptByProgram(out, root, h, rec) {
+	if keptByProgram(out, root, h, rec, jobsDir) {
 		return
 	}
 	_, store, storeOK := documentStoreFor(root, h, rec)
@@ -1696,12 +1696,23 @@ func pruneDecidedDocument(out io.Writer, root, h string, rec watch.StagedRecord,
 	}
 }
 
-// keptByProgram reports whether a program that hosts Claude Code holds rec's
-// session or instance, after a line that says so. The pass keeps such a record
-// and its instance, and writes at most a review's newest commit (noteHeldHead).
-// The caller has the instance's lock.
-func keptByProgram(out io.Writer, root, h string, rec watch.StagedRecord) bool {
-	why := programHoldFunc(root, rec.InstancePath, rec.SessionID)
+// stagedOpenHold is why rec's session or instance is in use by a program niwa
+// didn't start, or an empty reason (removalpass.OpenHold), from a new read of
+// Claude Code's records beside jobsDir.
+func stagedOpenHold(root string, rec watch.StagedRecord, jobsDir string) removalpass.KeepWhy {
+	return removalpass.OpenHold(removalpass.OpenQuestion{
+		Root: root, Instance: rec.InstancePath, JobsDir: jobsDir, Now: time.Now(),
+		Sessions: []removalpass.OpenSession{{ID: rec.SessionID, ShortID: rec.ShortID}},
+	})
+}
+
+// keptByProgram reports whether a program has rec's session or instance in use,
+// or that can't be told, after a line that says so (stagedOpenHold). The
+// background worker of a review itself doesn't count. The pass keeps such a
+// record and its instance, and writes at most a review's newest commit
+// (noteHeldHead). The caller has the instance's lock.
+func keptByProgram(out io.Writer, root, h string, rec watch.StagedRecord, jobsDir string) bool {
+	why := stagedOpenHold(root, rec, jobsDir)
 	if why.Reason == "" {
 		return false
 	}
@@ -1863,22 +1874,30 @@ func reapDiscardedReview(onReap *removalpass.OnReapStep, root string, rec watch.
 // instance, nothing is torn down: the instance and its record stay as they
 // were, so the next pass asks again, and it returns false.
 //
+// Then it asks whether a program has the session open, with a new read, since
+// the pre-removal command takes a while (keptByProgram). One that does, or that
+// can't be told, keeps everything, and it returns false. The removal rule asks
+// the same twice more, the last time right before the destroy. When that is what
+// kept the instance, the review's mapping, its staged record and its trust grants
+// stay too, since the session is in use.
+//
 // Then the removal rule is asked about the instance, told whether the review
 // session is live. The liveness is read here, with stagedInstanceLiveFunc,
 // before anything else, so the rule always gets a current reading and no
 // caller can tell it a live session is gone. A caller that holds the
-// instance's lock gets that reading under the lock. When the rule keeps it,
-// its first keeping check is printed, the instance stays where it is (a unit the normal
-// lifecycle reaps later), its Claude trust grants are withdrawn as a destroy
-// would have withdrawn them, a review's record is still deleted, and it returns
-// false, so the caller runs no on-reap command for a review whose instance is
-// still there. It returns true once the review is discarded and its instance
+// instance's lock gets that reading under the lock. When the rule keeps it for
+// anything but an open session, its first keeping check is printed, the
+// instance stays where it is (a unit the normal lifecycle reaps later), its
+// Claude trust grants are withdrawn as a destroy would have withdrawn them, a
+// review's record is still deleted, and it returns false, so the caller runs no
+// on-reap command for a review whose instance is still there. It returns true
+// once the review is discarded and its instance
 // destroyed.
 //
 // A document session is kept whole instead: while its instance stays, for any
-// of the three reasons (the pre-removal command, the rule, a destroy that
-// failed), nothing else is removed and one line gives the handle, the reason
-// and what to do. The record is the only way to its draft and its koto store,
+// of the four reasons (the pre-removal command, an open session, the rule, a
+// destroy that failed), nothing else is removed and one line gives the handle,
+// the reason and what to do. The record is the only way to its draft and its koto store,
 // and unlike a review's it keeps no instance from the reap. A document whose
 // staging was cut short isn't staged again while its record is kept, so what
 // that session drafted is looked at first. A review's draft is in its instance
@@ -1910,6 +1929,9 @@ func discardStagedRecord(out io.Writer, root, handle string, rec watch.StagedRec
 	} else if rec.InstancePath != "" && !gate.Ask(rec.InstancePath, recordSessionIDs(rec)) {
 		return false
 	}
+	if keptByProgram(out, root, handle, rec, defaultJobsDir()) {
+		return false
+	}
 	if rec.KotoSession != "" && !rec.IsDocument() {
 		ctx := context.Background()
 		kept := func(why string) bool {
@@ -1938,13 +1960,21 @@ func discardStagedRecord(out io.Writer, root, handle string, rec watch.StagedRec
 		if len(ids) == 1 {
 			u.SessionID = ids[0]
 		}
-		if rec.IsDocument() {
-			if by := keptUnitsByRule(root, u); len(by) > 0 {
+		by := keptUnitsByRule(root, u)
+		kept = len(by) > 0
+		open := keptForOpenSession(by)
+		switch {
+		case kept && rec.IsDocument():
+			if !open {
 				withdrawKeptReviewTrust(rec.InstancePath)
-				return keepDocument("the removal rule kept its instance: " + keptWhys(by))
 			}
-		} else {
-			kept = keptByRule(out, root, u)
+			return keepDocument("the removal rule kept its instance: " + keptWhys(by))
+		case open:
+			fmt.Fprintf(out, "niwa watch: kept %s (handle %s): %s\n", stagedLabel(rec), handle, keptWhys(by))
+			return false
+		}
+		for _, k := range by {
+			reportKeptUnit(out, k)
 		}
 	}
 	if kept {
@@ -2149,7 +2179,7 @@ func stageReview(cmd *cobra.Command, root, cwd, token string, client *github.API
 		if !launched {
 			defer removeLaunchSettings(instancePath)
 		}
-		u := rollbackUnit{InstancePath: instancePath, Liveness: removal.LivenessGone}
+		u := rollbackUnit{InstancePath: instancePath, Liveness: removal.LivenessGone, RegisteredOnly: true}
 		reviewFiles := errors.Is(retErr, removal.ErrReviewFiles)
 		if !keptByRule(stderr, root, u) {
 			_ = destroyInstanceFunc(instancePath)

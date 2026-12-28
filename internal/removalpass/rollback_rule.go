@@ -8,6 +8,8 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
+	"sync"
 	"time"
 
 	"github.com/tsukumogami/niwa/internal/config"
@@ -15,6 +17,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/release"
 	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/reviewhead"
+	"github.com/tsukumogami/niwa/internal/sessionhold"
 	"github.com/tsukumogami/niwa/internal/sessionlist"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
@@ -83,10 +86,7 @@ func JudgeByRule(ctx context.Context, workspaceRoot string, u RollbackUnit, jobs
 	} else if err != nil {
 		return keep("its instance can't be read: " + err.Error())
 	}
-	jobsRootDir, jobsErr := jobsRoot()
-	if jobsErr != nil {
-		jobsRootDir = ""
-	}
+	jobsRoot = sync.OnceValues(jobsRoot)
 	hold := func() KeepWhy {
 		switch {
 		case u.JustCreated:
@@ -94,9 +94,15 @@ func JudgeByRule(ctx context.Context, workspaceRoot string, u RollbackUnit, jobs
 		case u.RegisteredOnly:
 			return HeldByProgram(workspaceRoot, u.InstancePath, time.Now())
 		}
-		return OpenHold(OpenQuestion{Root: workspaceRoot, Instance: u.InstancePath, JobsDir: jobsRootDir, Now: time.Now()})
+		jobsDir, err := jobsRoot()
+		if err != nil {
+			jobsDir = ""
+		}
+		return OpenHold(OpenQuestion{Root: workspaceRoot, Instance: u.InstancePath, JobsDir: jobsDir, Now: time.Now()})
 	}
-	if why := hold(); why.Reason != "" {
+	// Whether a session is open that can't be told here is asked again after the
+	// rule, so the rule's own reasons, which may say what is wrong, come first.
+	if why := hold(); why.Reason != "" && !strings.HasPrefix(why.Reason, sessionhold.ReasonOpenElsewhereUnknown) {
 		return removal.Verdict{Kind: removal.Keep, Checks: []removal.Check{holdCheck(why)}}, ""
 	}
 
@@ -113,6 +119,10 @@ func JudgeByRule(ctx context.Context, workspaceRoot string, u RollbackUnit, jobs
 	// then keeps, as before. The session facts read it only to tell a deleted
 	// Claude Code session, so with no session named an unresolved root reads
 	// no session as deleted, which can only keep more.
+	jobsRootDir, jobsErr := jobsRoot()
+	if jobsErr != nil {
+		jobsRootDir = ""
+	}
 	jobsDir, jobDir := "", ""
 	if u.SessionID != "" {
 		if jobsErr != nil {

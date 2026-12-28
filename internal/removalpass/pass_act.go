@@ -289,9 +289,14 @@ func (a *PassActor) Setup(ctx context.Context, instances []string) {
 
 // openHold is OpenHold about one instance of the pass. records is a.open for
 // the first question about it, and nil, a read of its own, right before
-// something of it is removed.
+// something of it is removed. With no jobs root the first question is about
+// registered holds alone: every unit then keeps on liveness, whose reason says
+// why the root can't be resolved.
 func (a *PassActor) openHold(instance string, records *OpenRecords) KeepWhy {
-	return OpenHold(OpenQuestion{Root: a.Root, Instance: instance, JobsDir: a.JobsDir, Now: a.Now, Records: records})
+	return OpenHold(OpenQuestion{
+		Root: a.Root, Instance: instance, JobsDir: a.JobsDir, Now: a.Now, Records: records,
+		RegisteredOnly: records != nil && a.JobsDir == "",
+	})
 }
 
 // close releases the environment.

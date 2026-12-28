@@ -381,6 +381,9 @@ func (r *recordReader) staged() {
 			// Its staging was cut short before a session started.
 		default:
 			r.unnamed = removal.ScrubEvidence(record, 400) + " is of it and doesn't give its session's id"
+			if rec.Kind != watch.RecordKindDocument {
+				r.unnamed += "; once nobody uses that session, a person can run niwa watch discard " + removal.ScrubEvidence(handle, 400)
+			}
 		}
 	}
 }

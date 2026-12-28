@@ -88,6 +88,7 @@ func newPassFixture(t *testing.T) passFixture {
 	if err := os.MkdirAll(filepath.Join(filepath.Dir(jobsDir), ".claude", "jobs"), 0o700); err != nil {
 		t.Fatal(err)
 	}
+	makeSessionsDir(t, filepath.Join(filepath.Dir(jobsDir), ".claude", "jobs"))
 	return passFixture{root: root, jobsDir: jobsDir, inst: inst, clone: clone, stderr: &stderr, destroyed: stubDestroyAll(t)}
 }
 
