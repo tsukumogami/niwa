@@ -41,7 +41,7 @@
 # that still holds an expression after that (a matrix built from another job's
 # output, say) can't be known here and matches nothing. Nor is a matrix worked
 # out that has an include or exclude beside its axes: a line for a job of one
-# fails as unknown, though the job may be real.
+# fails, though the job may be real.
 #
 # The list must not be empty: an empty list turns the gate off.
 #
@@ -225,7 +225,7 @@ while IFS=$'\t' read -r wf id prefix; do
     NR == FNR { if ($1 == wf && $2 == id) have[$3] = 1; next }
     $5 != id || seen[$6]++ { next }
     $4 == "" {
-      printf "unknowable: \047%s\047 of %s is a job of a matrix the list names, but its check name can\047t be worked out here; give its matrix entry every value the name uses\n", $6, wf
+      printf "unknowable: \047%s\047 of %s is a job of a matrix the list names, but its check name can\047t be worked out here; give its matrix entry a literal value for everything the name uses\n", $6, wf
       next
     }
     !($4 in have) {
