@@ -18,7 +18,8 @@ import (
 // SessionAuthority: Answer, with what the command shows about roles
 // (addRoleFacts) and the changes the session hasn't been told about
 // (CheckDoc.SetUntoldChanges, which reads nothing more). find finds the
-// workspace's config for every policy the answer is built from. A variable so a test can show that both go through it.
+// workspace's config for every policy the answer is built from. A variable so a
+// test can show that both go through it.
 var Check = check
 
 func check(ctx context.Context, sessionID string, found workspace.FoundInstance, points []string, find Finder) (authority.CheckDoc, error) {

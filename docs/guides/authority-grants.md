@@ -2274,7 +2274,9 @@ change it. Reading it tells the session nothing and marks nothing as told.
 The number says what niwa has marked, not what the session has read. niwa marks
 a change as told just before the wake that carries its notice. So the number can
 be 0 though the session wasn't told: while niwa is still delivering a notice, or
-when it was stopped before the wake or couldn't confirm that the notice arrived.
+when it was stopped before the wake. niwa takes the mark back when a wake doesn't
+deliver, but it can't always do that, or confirm that the notice arrived.
+
 A change to the workspace's configuration or to the dispatcher's share can also
 change what a session holds; it has no notice and isn't counted.
 
