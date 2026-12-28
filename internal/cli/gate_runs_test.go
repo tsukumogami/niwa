@@ -327,8 +327,8 @@ func TestGateHookRunLookupNotSkippedWhenReleaseIsStricter(t *testing.T) {
 }
 
 // gh reads a selector ending .yml or .yaml as a workflow file name, so a
-// literal file that isn't listed is not a release workflow: allowed for any
-// session. A number or a display name still could be one.
+// literal file is looked up, and one whose file and name aren't listed is
+// allowed for any session. A number or a display name isn't looked up.
 func TestGateHookUnlistedWorkflowFileAllowed(t *testing.T) {
 	gateTestEnv(t)
 	_, inst := gateWorkspace(t, authority.Autonomous)

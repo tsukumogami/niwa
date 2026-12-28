@@ -2852,7 +2852,7 @@ set to anything, so it isn't used. The forms it reads are:
   the workflow list, side by side, then one of the job's run
 
 A re-run's workflow is the entry in the list with the run's workflow id. When
-the list's first hundred entries don't hold it, or the list can't be read, it
+the list's first hundred entries don't hold it, or gh can't read the list, it
 takes one more GET, of that workflow. The `workflow_name` of the job counts
 too: a listed one makes the re-run a release. Nothing passes on that name
 alone.
@@ -2908,14 +2908,16 @@ doesn't hold `cut-release`. Run the re-run as a command of its own to have it
 looked up.
 
 Within a bare command, the run or workflow is named exactly when an id is
-literal digits, a file name is literal, and the repository is known: a
-literal `-R`/`--repo` (`OWNER/REPO` or `HOST/OWNER/REPO`), a literal owner
-and repository in the REST path (with a literal `--hostname` if there is
-one), or, with neither, the repository of the payload's directory. A REST
-path's `{owner}/{repo}` is that directory's repository too. A full
-`https://` endpoint isn't looked up. A dispatch that names a branch or tag
-has to name it once, as a plain literal name; a REST dispatch that takes its
-fields from a file (`--input`) isn't looked up.
+literal digits, a file name is literal and made of letters, digits, `.`,
+`_` and `-`, and the repository is known: a literal `-R`/`--repo`
+(`OWNER/REPO` or `HOST/OWNER/REPO`), a literal owner and repository in the
+REST path (with a literal `--hostname` if there is one), or, with neither,
+the repository of the payload's directory. A REST path's `{owner}/{repo}` is
+that directory's repository too. A full `https://` endpoint isn't looked up.
+A dispatch that names a branch or tag has to name it once, as a literal name
+made of ASCII letters, digits and `. _ / + - # @ = ,`. A REST dispatch
+that takes its fields from a file (`--input`), or whose `ref` is given with
+`-F` as a number, `true`, `false` or `null`, isn't looked up.
 
 The gate also keeps its earlier checks behind that rule: a line that writes
 one of those variables, runs `env` with an option or runs a program that
@@ -2929,34 +2931,30 @@ workflow is, it makes no `gh` call and keeps the `unlisted-workflow` reason.
 The verdict log and `niwa gate explain` then show the operation as
 unresolved.
 
-The gate reads the repository as gh would at the moment the hook runs. It
-follows `cd` but no other change a line makes before the gh call, such as
-`git remote set-url` or `gh repo set-default`, so such a line can point gh
-at another repository than the one the gate read. The directory and its git
-configuration come from the command, so treat them as the command's own
-input, not as something the gate vouches for.
+The gate reads the repository as gh would at the moment the hook runs. The
+directory and its git configuration come from the session, so treat them as
+the command's own input, not as something the gate vouches for.
 
 The lookup runs the `gh` on `PATH`, with gh's prompts and update notice
-turned off. All the reads of one call share a time limit of 1 second and at
-most six `gh` calls. When the work before the lookup was slow the limit is
-shorter: it always ends 200 ms before the hook's own 1.5-second limit, so the
-command is still decided. At the limit gh's process group is killed. The
-whole second fits two round trips of 400 ms, which is what a job's re-run
-takes; one whose workflow the first hundred list entries leave out takes
-three.
+turned off. All the reads for one command share a time limit of 1 second and
+at most six `gh` calls. When the work before the lookup was slow the limit is
+shorter: it ends at least 200 ms before the hook's own 1.5-second limit,
+which leaves the time to decide the command. At the limit gh's process group
+is killed. The whole second fits two round trips of 400 ms, which is what a
+job's re-run takes; one whose workflow the list doesn't give takes three.
 
 A lookup that doesn't settle the workflow keeps the command unresolved, with
 a reason that says what went wrong:
 
 | Reason | What happened | What to do |
 |--------|---------------|------------|
-| `run-lookup` | gh is missing, or it failed: it isn't logged in, can't reach GitHub, or GitHub answered with an error, as for an id that doesn't exist | Run it again once gh can read the workflow |
-| `run-time-limit` | GitHub's answers took longer than the time limit | Run it again |
-| `run-answer` | GitHub answered, but the answers don't settle one workflow and its name: a field is missing, two answers disagree, the branch doesn't hold the file, or the file's `name` isn't one plain line of text | Check the id, the file and the branch. A file whose `name` the gate can't read needs a simpler one |
-| `run-read-limit` | The command needed more than six `gh` calls | Run it as a command of its own |
+| `run-lookup` | gh is missing, or it failed: it isn't logged in, can't reach GitHub, or GitHub answered with an error, as for an id or a file that doesn't exist | Check the id or the file, and that gh is logged in. Then run it again |
+| `run-time-limit` | The time limit passed before GitHub had answered every read | Run it again |
+| `run-answer` | GitHub answered, but the answers don't settle one workflow and its name: a field is missing, two answers disagree, the branch doesn't hold the file, or the file's `name` isn't one plain line of text | Check that the branch holds the file. Give a file whose `name` the gate can't read a simple one, in quotes on one line |
+| `run-read-limit` | The command needed more than six `gh` calls, as one with options gh doesn't have can | Name one run, job or workflow, with gh's own options |
 
 ```text
-unresolved (run-time-limit); could be release-workflow; GitHub's answers took longer than the gate's time limit for reading a workflow (1 s at most); run the command again
+unresolved (run-time-limit); could be release-workflow; the gate's time limit for reading a workflow (1 s at most) passed before GitHub had answered; run the command again
 ```
 
 A command that isn't looked up keeps `unlisted-workflow`, and its hint is the
@@ -2965,9 +2963,10 @@ dispatch the workflow by its file. A repository dispatch
 (`repos/<owner>/<repo>/dispatches`) can start any workflow that listens for
 it, so its hint is to dispatch the one you mean by its file.
 
-Each of these is a refusal of the same operation, so a session holding
+Each of these leaves the same operation unresolved, so a session holding
 `cut-release` is still decided by it. `niwa gate explain` looks workflows up
-the same way.
+the same way; several commands in one call share the 1.5 seconds, so a later
+one can run out of time.
 
 ## When niwa can't decide
 

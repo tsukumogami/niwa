@@ -17,7 +17,7 @@ import (
 )
 
 // The gate reads a re-run's or a dispatch's workflow from GitHub inside its
-// own watchdog. Every lookup of one call shares one deadline:
+// own watchdog. Every lookup for one command shares one deadline:
 // gateRunLookupBudget after the first starts, and never later than
 // gateRunLookupReserve before the watchdog ends, however long the work
 // before it took and whatever the budget is. The reserve is for ending gh,
@@ -52,8 +52,10 @@ func ghRunLookup(started time.Time) gate.RunLookup {
 
 // readRunTarget reads the workflow t names. Reads that don't need each
 // other's answer run side by side, so a job takes two round trips and a run
-// or a dispatch one. The first read that fails decides the reason; the
-// others are ended and waited for, so nothing outlives the call.
+// or a dispatch one. A re-run takes one more when the repository's list
+// doesn't give its workflow. A read that fails ends the lookup with its
+// reason, except the list's; the others are ended and waited for, so nothing
+// outlives the call.
 func readRunTarget(t shellops.RunTarget, calls *int, deadline time.Time) gate.RunInfo {
 	ctx, cancel := context.WithDeadline(context.Background(), deadline)
 	r := &ghReader{ctx: ctx, target: t, calls: calls, deadline: deadline}
@@ -231,9 +233,9 @@ func allDigitsID(s string) bool {
 	return true
 }
 
-// ghReader starts one lookup's gh calls. Its methods are called from one
-// goroutine, the lookup's, so the count of calls needs no lock; only the gh
-// processes run side by side.
+// ghReader starts one lookup's gh calls. Only the lookup's own goroutine
+// starts them, so the count of calls needs no lock; each call then runs in a
+// goroutine of its own.
 type ghReader struct {
 	ctx      context.Context
 	target   shellops.RunTarget
@@ -331,8 +333,8 @@ func (r *ghReader) run(v any, args []string) string {
 	}
 	cmd.Env = append(os.Environ(), "GH_PROMPT_DISABLED=1", "GH_NO_UPDATE_NOTIFIER=1", "NO_COLOR=1")
 	cmd.Stdin = nil
-	// The whole group is ended at the deadline, so a child gh started
-	// goes with it.
+	// The whole group is ended at the deadline, so a child of a gh
+	// still running goes with it.
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.Cancel = func() error {
 		if cmd.Process == nil {

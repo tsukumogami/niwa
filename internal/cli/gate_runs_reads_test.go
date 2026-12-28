@@ -114,6 +114,13 @@ func TestGateHookRunLookupPastItsBudgetIsRefused(t *testing.T) {
 			refused(read+" late", f.cmd)
 		}
 	}
+	// The list is waited for too, though a re-run can do without it.
+	for _, v := range []ghReply{{hang: true}, {body: emptyList, delay: "0.26"}} {
+		stubGHReplies(t, good.with("list", v))
+		for _, c := range []string{rerunJobCmd, rerunRunCmd} {
+			refused("list late", c)
+		}
+	}
 	// A job takes two round trips, and a third when the list leaves its
 	// workflow out.
 	stubGHReplies(t, workflowReplies(ciFile, "CI").slowed("0.13"))
@@ -370,9 +377,9 @@ func TestGateHookDispatchReads(t *testing.T) {
 	}
 }
 
-// Every command that is looked up fits the call limit, with the extra read a
-// long list costs. One that would pass the limit is refused, with the limit
-// as its reason, and makes no call past it.
+// Each form that is looked up fits the call limit, with the extra read a
+// long list costs. A command that would pass the limit is refused, with the
+// limit as its reason, and makes no call past it.
 func TestGateHookRunLookupCallLimit(t *testing.T) {
 	gateTestEnv(t)
 	_, inst := gateWorkspace(t, authority.Autonomous, authority.MergePR)

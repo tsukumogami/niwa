@@ -91,7 +91,8 @@ func (r ghReplies) with(read string, v ghReply) ghReplies {
 
 // stubGHReplies writes a gh that answers with r into the stub-bin directory
 // gateTestEnv puts on PATH. It logs its arguments to $HOME/gh-calls, and
-// exits 1 on a read r doesn't name.
+// exits 1 on a read r doesn't name, except that a run's jobs then get the
+// answer for the run.
 func stubGHReplies(t *testing.T, r ghReplies) {
 	t.Helper()
 	var b strings.Builder

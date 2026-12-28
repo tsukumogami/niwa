@@ -39,7 +39,8 @@ const (
 	// no read entry.
 	ReasonForgeTool = "forge-tool"
 	// ReasonRunLookup: a re-run or dispatch that names its run or workflow
-	// file, whose workflow the gate tried to read from GitHub and couldn't.
+	// file, whose workflow the gate couldn't read because gh is missing or
+	// failed. runs.go has the reasons for the other causes.
 	ReasonRunLookup = "run-lookup"
 	// ReasonWakeFiles marks a gate-write whose target is in the wake
 	// pass's tree, ~/.niwa/wake, so its reason names those files.
@@ -219,10 +220,10 @@ var rewriteHints = map[string]string{
 	shellops.ReasonParallelWord:      "write out the words of parallel's command: one the gate can't read may hold a {= =} string, which parallel runs as code",
 	ReasonRef:                        "push a full refs/heads/ or refs/tags/ refspec",
 	ReasonForgeTool:                  "use a tool the gate lists",
-	ReasonRunLookup:                  "retry once gh can read the workflow from GitHub",
-	ReasonRunTime:                    "GitHub's answers took longer than the gate's time limit for reading a workflow (1 s at most); run the command again",
-	ReasonRunAnswer:                  "GitHub's answers don't settle one workflow and its name; check that the id, file and branch exist, and that the file's name is one plain line",
-	ReasonRunLimit:                   "reading its workflow takes more gh calls than the gate makes for one command; run it as a command of its own",
+	ReasonRunLookup:                  "gh is missing or gave an error; check that the id or file exists and that gh is logged in, then run the command again",
+	ReasonRunTime:                    "the gate's time limit for reading a workflow (1 s at most) passed before GitHub had answered; run the command again",
+	ReasonRunAnswer:                  "GitHub's answers don't settle one workflow and its name; check that the branch holds the file, and that the file gives its name on one line, simple text in quotes",
+	ReasonRunLimit:                   "reading its workflow takes more gh calls than the gate makes for one command; name one run, job or workflow, and no option gh doesn't have",
 	ReasonHomeUnread:                 "neither HOME nor the account's home can be read, so this may be GNU parallel's configuration; set HOME in the session's launch environment",
 }
 

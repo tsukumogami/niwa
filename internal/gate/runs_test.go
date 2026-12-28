@@ -132,6 +132,8 @@ func TestUnlistedHintFitsTheCommand(t *testing.T) {
 		"gh api -X POST repos/o/r/actions/runs/7/rerun-failed-jobs; true":          rerun,
 		"gh api -X POST https://api.github.com/repos/o/r/actions/runs/7/rerun":     append([]string{"no https:// address"}, rerun...),
 		"gh workflow run 4242":                                                     dispatch,
+		"gh workflow run x.yml --ref rerun; true":                                  dispatch,
+		"gh api -X POST repos/o/r/actions/runs/7/rerun/; true":                     rerun,
 		"gh workflow run Nightly -f a=rerun":                                       dispatch,
 		`gh workflow run x.yml --ref "$B"`:                                         append([]string{"any branch by its plain name"}, dispatch...),
 		"gh api -X POST repos/o/r/actions/workflows/4242/dispatches -f ref=dev":    dispatch,

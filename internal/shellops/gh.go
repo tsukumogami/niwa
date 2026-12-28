@@ -383,9 +383,9 @@ func (c *classifier) ghReading(r ghReading, argvW []string, sc *scope, depth int
 // workflows. Anything else is unresolved: only the repository knows which
 // workflow a number or a display name is, and a file the list doesn't name
 // may still be a release workflow by its display name. gh reads a word
-// ending .yml or .yaml as a file name, so when the line names its
-// repository a file carries a target, for a caller that can read the
-// workflow's name.
+// ending .yml or .yaml as a file name, so when the line settles its
+// repository and its ref a file carries a target, for a caller that can read
+// the workflow's name.
 func (c *classifier) workflowName(w arg, r ghReading, argvW []string, sc *scope, via string) {
 	if !w.literal || w.glob {
 		c.unresolved(ReasonNonLiteralWord, []Kind{ReleaseWorkflow}, argvW, sc, via)
@@ -467,7 +467,7 @@ func typedField(v string) bool {
 }
 
 // refName reports whether s is a branch or tag name made only of characters
-// that mean nothing else to gh, to a REST path or in a git revision.
+// that mean nothing else to gh or in a git revision.
 func refName(s string) bool {
 	if s == "" || len(s) > 250 || strings.Contains(s, "..") || strings.Contains(s, "//") || strings.ContainsAny(s[:1], "-/.=@") || strings.ContainsAny(s[len(s)-1:], "/.") {
 		return false

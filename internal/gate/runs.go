@@ -94,8 +94,8 @@ func hasRuns(ops []shellops.Operation) bool {
 // workflow file from the workflow. One that isn't a release workflow is a
 // plain CI workflow, which is no gated operation, so it's dropped. A release
 // workflow is release-workflow, decided by cut-release. One the lookup
-// couldn't read, or whose path or any name came back empty, stays
-// unresolved, with the reason the lookup gave.
+// couldn't read stays unresolved with the reason the lookup gave, and one
+// whose path or any name came back empty with run-answer.
 // An operation that names no target, and every other operation, is kept as
 // it is.
 func ResolveRuns(ops []shellops.Operation, lookup RunLookup, isRelease func(string) bool) []shellops.Operation {
@@ -128,7 +128,7 @@ func ResolveRuns(ops []shellops.Operation, lookup RunLookup, isRelease func(stri
 // whatever workflows listen for it.
 const (
 	hintRerunForm    = "run it as one plain gh command with nothing around it: the run's or job's id in digits, any repository as OWNER/REPO, no variable or wrapper, no https:// address"
-	hintDispatchForm = "run it as one plain gh command with nothing around it: the workflow by its file (x.yml), any repository as OWNER/REPO, any branch by its plain name, any field written out, no https:// address"
+	hintDispatchForm = "run it as one plain gh command with nothing around it: the workflow by its file (x.yml), any repository as OWNER/REPO, any branch by its plain name (ASCII, no spaces or brackets), any field written out with -f, no https:// address"
 	hintRepoDispatch = "a repository dispatch can start any workflow; dispatch the one you mean by its file, with gh workflow run x.yml"
 )
 
@@ -137,9 +137,13 @@ const (
 func unlistedHint(argv []string) string {
 	for _, w := range argv {
 		w, _, _ = strings.Cut(strings.ToLower(w), "?")
+		w = strings.TrimRight(w, "/")
 		switch {
 		case strings.Contains(w, "="):
 			// A field's or an option's value.
+		case w == "workflow":
+			// gh workflow run: what comes after it can be any word.
+			return hintDispatchForm
 		case w == "rerun" || strings.HasSuffix(w, "/rerun") || strings.HasSuffix(w, "/rerun-failed-jobs"):
 			return hintRerunForm
 		case strings.HasSuffix(w, "/dispatches") && !strings.Contains(w, "/workflows/"):

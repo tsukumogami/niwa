@@ -16,7 +16,7 @@ import (
 // refused rather than guessed at.
 //
 // So every line that starts at the left margin must be blank, a comment, a
-// plain key, or an item of the list the key above it holds, with one ---
+// plain or simply quoted key, or a list item below one, with one ---
 // allowed before them all. In that layout a key of the file itself can't be
 // anywhere but at the start of such a line. The name must be there once, as
 // one line of plain or simply quoted text that YAML reads as a string.
@@ -67,7 +67,7 @@ func WorkflowName(text string) (name string, ok bool) {
 var workflowKey = regexp.MustCompile(`^([A-Za-z_][A-Za-z0-9_-]*|"[A-Za-z_][A-Za-z0-9_-]*"|'[A-Za-z_][A-Za-z0-9_-]*'):(?:[ \t]+(.*))?$`)
 
 // continues reports whether the value above lines may go on into them: the
-// next line that isn't blank doesn't start at the margin.
+// next line that isn't blank is indented or starts with a -.
 func continues(lines []string) bool {
 	for _, l := range lines {
 		if strings.TrimSpace(l) != "" {
