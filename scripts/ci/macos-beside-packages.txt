@@ -6,22 +6,36 @@
 # in the job "other packages", so one added later needs no line. The list can't
 # be empty: macos-packages.sh fails when it names no package.
 #
-# A part's tests run one after another and leave most of that job's processors
-# idle, so a long package fits beside it, though the two slow each other down.
+# A part runs as two processes side by side, and a package here makes a third.
+# Most tests in a part run one after another, so the three don't have to fill the
+# machine's three processors, though they slow each other down. On three
+# processors of a Linux machine they kept fewer than two busy: a part's slower half
+# took 191 s beside internal/gate and 175 s alone, and 159 s beside all of
+# internal/removal and 155 s alone. That's one run each, so the smaller difference
+# may be chance.
 # Keep a package away from the part expected to be slowest. go test should take
-# less than 1500 seconds for a part, whose limit is 30 minutes. When parts take
-# longer, or a package gets near its own limit of 20 minutes, place the pinned
-# tests again as scripts/ci/cli-pinned-tests.txt says, or move a package.
+# less than 800 seconds for each half of a part, whose limit is 30 minutes. When
+# halves often take longer, or a package gets near its own limit of 20 minutes,
+# place the pinned tests again as scripts/ci/cli-pinned-tests.txt says, or move a
+# package. internal/removal can't be moved here: scripts/ci/macos-removal.sh names
+# its two parts, and scripts/ci/removal-pinned-tests.txt says what to do when one of
+# its halves takes long.
 #
-# go test's seconds in three runs of main in December 2026, 52188094386,
-# 52189007377 and 52189809937. internal/cli ran in three parts then, and these
-# packages ran in the job "other packages":
+# go test's seconds in three runs of main in December 2026, 52254780246,
+# 52256690827 and 52258473354. Each part was one process then, internal/gate ran
+# beside part 1 as now, and internal/removal ran whole, beside part 3:
 #
-#   internal/cli 1 of 3    1363   1104   1070
-#   internal/cli 2 of 3     945   1391   1340
-#   internal/cli 3 of 3    1315   1275   1103
-#   internal/gate           716    771    810
-#   internal/removal        576    702    713
+#   internal/cli 1 of 4    1035    851   1038
+#   internal/cli 2 of 4    1147   1185    965
+#   internal/cli 3 of 4    1001   1024    989
+#   internal/cli 4 of 4     960   1074   1015
+#   internal/gate           589    493    566
+#   internal/removal        641    695    672
+#
+# Part 2 as two halves, three times in run 52262399993:
+#
+#   half a                  552    682    838
+#   half b                  605    721    878
 #
 # On Linux scripts/ci/unit-suite.sh fails before any test unless each package is
 # in exactly one macOS job. A package that is renamed or removed has to be

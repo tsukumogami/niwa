@@ -21,23 +21,34 @@ import (
 
 var record = flag.Bool("record", false, "write testdata/recorded from the niwa this checkout builds instead of comparing with it")
 
-// buildTool builds pkg of this module into a temporary directory and returns
-// the binary's path.
-func buildTool(t *testing.T, pkg string, args ...string) string {
+// buildTool builds pkg of this module into a temporary directory of the test's
+// own and returns the binary's path.
+func buildTool(t *testing.T, pkg string) string {
 	t.Helper()
 	bin := filepath.Join(t.TempDir(), filepath.Base(pkg))
-	cmd := exec.Command("go", append(append([]string{"build", "-o", bin}, args...), pkg)...)
-	if out, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("building %s: %v\n%s", pkg, err, out)
-	}
+	must(t, goBuild(bin, pkg))
 	return bin
 }
 
-// buildNiwa builds niwa with the test build's seams, which let a run stop its
+func goBuild(bin, pkg string, args ...string) error {
+	cmd := exec.Command("go", append(append([]string{"build", "-o", bin}, args...), pkg)...)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		return fmt.Errorf("building %s: %w\n%s", pkg, err, out)
+	}
+	return nil
+}
+
+// buildNiwa gives niwa with the test build's seams, which let a run stop its
 // ancestor walk at this process.
 func buildNiwa(t *testing.T) string {
 	t.Helper()
-	return buildTool(t, "./cmd/niwa", "-tags", "niwa_functional")
+	return builtNiwa.path(t)
+}
+
+// buildStandIn gives the stand-in for Claude Code and Codex.
+func buildStandIn(t *testing.T) string {
+	t.Helper()
+	return builtStandIn.path(t)
 }
 
 // niwaEnv is the whole environment of a buildNiwa binary run on w: the
