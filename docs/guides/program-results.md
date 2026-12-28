@@ -1891,7 +1891,7 @@ it:
    review that never had a need or an anchor makes no koto call here, so a
    missing or older koto doesn't keep it.
 3. `mark-handled`: the pull request is recorded as handled at the head the
-   last pass saw. An ended review leaves the commit a later one was staged at
+   last pass saw. An ended review leaves the commit a later one was given
    recorded. Nothing has been removed yet.
 4. `wait`: the review's koto wait is ended.
 5. `session`: the Claude Code session is stopped and removed.

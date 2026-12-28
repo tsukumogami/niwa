@@ -445,7 +445,7 @@ session keeps everything it learned from the earlier revision. The pass
 prints the same open command after its line:
 
 ```
-niwa watch: continued review for acme/widgets#42 (handle watch_acme_widgets_42-5ef21fd9)
+niwa watch: continued review for acme/widgets#42 (handle watch_acme_widgets_42-5ef21fd9) -- out-of-instance writes are hard-denied
 niwa watch: open it with niwa watch open watch_acme_widgets_42-5ef21fd9
 ```
 
@@ -702,10 +702,11 @@ last among the ready reviews with `opened unknown`, and as `halted` if its
 continuation halted or `fresh` otherwise. The next pass fills them in.
 
 A pull request can have an ended review listed beside its new one, each with
-its own name: a review whose session is gone stays listed while something
-keeps its instance, and a later pass can stage the pull request again at a new
-commit. The list doesn't say which is which. `niwa watch draft <handle> --json`
-does: its `drafted_commit` is the commit that review is for.
+its own name: a review whose session is gone can stay listed, for example while
+the workspace's pre-removal command keeps its instance, and a later pass can
+stage the pull request again at a new commit. The list doesn't say which is
+which. `niwa watch draft <handle> --json` does: its `drafted_commit` is the
+commit that review's draft is for.
 
 The list reads only the staged records in `.niwa/watch/`: it makes no
 network call, needs no GitHub token and no installed schedule, and takes no
@@ -950,7 +951,7 @@ For each review, discard:
    is left out, since the session may still be running;
 4. records the pull request as handled at the head the last pass saw, so the
    next pass doesn't stage it again. If this review has ended and a later one
-   was staged at another commit, the pull request stays recorded at that commit;
+   was given another commit, the pull request stays recorded at that commit;
 5. stops the review's Claude Code session if it's running and asks the rule
    again, in case the session wrote something before it stopped;
 6. removes the session from the agent view with `claude rm`, never with the
@@ -1146,8 +1147,8 @@ instance, its session mapping and its record, and discard exits 1. The line
 says the rule kept the instance and why. Run discard again once the process
 has ended.
 
-A discarded pull request stays recorded at the head it was staged against,
-so the next pass doesn't stage it again. Once it gets a new head, a pass
+A discarded pull request stays recorded at the commit step 4 names, so the
+next pass doesn't stage it again. Once it gets a new head, a pass
 stages it fresh. The exception is a review staged by an older niwa that ended
 without a draft (see [Secret-named variables](#secret-named-variables)).
 Discard doesn't read or change the pause: a paused

@@ -2293,8 +2293,9 @@ func stageReview(cmd *cobra.Command, root, cwd, token string, client *github.API
 // reviewSlug is the readable part of a review's name,
 // watch_<owner>_<repo>_<number>. The owner and repository are cut so that the
 // whole number always fits. Two pull requests can still share a slug, since
-// provision.Slug turns every punctuation mark into an underscore, so a review
-// is only ever named with NameSuffix's random digits after it.
+// the cut drops letters and provision.Slug turns each run of punctuation into
+// one underscore, so a review is only ever named with NameSuffix's random
+// digits after it.
 func reviewSlug(owner, repo string, number int) string {
 	end := fmt.Sprintf("_%d", number)
 	slug := provision.Slug(fmt.Sprintf("watch-%s-%s", owner, repo))

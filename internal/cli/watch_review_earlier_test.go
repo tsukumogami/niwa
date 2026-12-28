@@ -22,7 +22,7 @@ import (
 // The helpers are in watch_review_names_test.go.
 
 // TestWatchReviewNames_KeepTheWholeNumber: the number is never cut, however
-// long the owner and repository are, and the part before the random digits
+// long the repository's name is, and the part before the random digits
 // never passes the length limit or carries a doubled underscore.
 func TestWatchReviewNames_KeepTheWholeNumber(t *testing.T) {
 	for length := 18; length <= 36; length++ {
@@ -88,9 +88,10 @@ func (e *reviewNamesEnv) recordOfLaunch(t *testing.T, k int) watch.StagedRecord 
 }
 
 // TestWatchReviewNames_AnEarlierReviewStaysReachable: a review whose instance
-// was kept when its session ended stays beside the one staged at a later
-// commit. It takes no place under the cap, its name still prints its draft and
-// the commit that is for, and it goes, with its instance, once the instance can be removed.
+// the pre-removal command kept when its session ended stays beside the one
+// staged at a later commit. It takes no place under the cap, its name still
+// prints its draft and the commit that is for, and it goes, with its instance,
+// once the instance can be removed.
 func TestWatchReviewNames_AnEarlierReviewStaysReachable(t *testing.T) {
 	e, _, letGo := keptEarlierReview(t)
 	earlier, later := e.recordOfLaunch(t, 1), e.recordOfLaunch(t, 2)
@@ -217,8 +218,9 @@ func TestWatchReviewNames_AnEarlierReviewOfAnOlderNiwa(t *testing.T) {
 
 // TestWatchReviewNames_AnEndedReviewStillRecordsItsHead: with no commit in
 // its record to compare, or with the pull request still recorded at the
-// commit it was given, an ended review's discard records its own head. A
-// handled list that can't be read keeps the review whole.
+// commit it was given or not recorded at all, an ended review's discard
+// records its own head. A handled list that can't be read keeps the review
+// whole.
 func TestWatchReviewNames_AnEndedReviewStillRecordsItsHead(t *testing.T) {
 	ended := func(t *testing.T, change func(*watch.StagedRecord)) (*reviewNamesEnv, *namedPR, watch.StagedRecord) {
 		pr := &namedPR{"acme", "widget", 7, namedHead(1)}
