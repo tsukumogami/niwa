@@ -2842,7 +2842,7 @@ set to anything, so it isn't used. The forms it reads are:
   `repos/<owner>/<repo>/actions/workflows/<file>.yml/dispatches`: a GET of
   the workflow and, beside it, a query for the file on the branch or tag the
   command names (`--ref`, `-r` or a `ref` field), or on the default branch
-  when it names none. The name in that file counts too.
+  when it names none
 - `gh run rerun <id>`, with or without `--failed` or `--debug`, and a
   `gh api` POST to `repos/<owner>/<repo>/actions/runs/<id>/rerun` or
   `.../rerun-failed-jobs`: a GET each of the run, of one of its jobs and of
@@ -2851,11 +2851,19 @@ set to anything, so it isn't used. The forms it reads are:
   `repos/<owner>/<repo>/actions/jobs/<id>/rerun`: a GET of the job and one of
   the workflow list, side by side, then one of the job's run
 
+A dispatch is decided by the file its run will use, so the gate reads that
+file's name. A dispatch whose file or name it can't read is refused. It reads
+a file in the layout workflow files normally have: each line that starts at
+the left margin is blank, a comment, a key of its own or a `- ` list item,
+with at most one bare `---` before them all. A bracket closing at the margin,
+a `%YAML` line or a byte order mark isn't read. The `name` is one line of
+text, plain or in quotes with no escapes.
+
 A re-run's workflow is the entry in the list with the run's workflow id. When
 the list's first hundred entries don't hold it, or gh can't read the list, it
-takes one more GET, of that workflow. The `workflow_name` of the job counts
-too: a listed one makes the re-run a release. Nothing passes on that name
-alone.
+takes one more GET, of that workflow. The name the job reports counts too.
+When two names of one run differ, the stricter one decides, so this can only
+make a re-run a release.
 
 A workflow the list doesn't name, by file or by display name, is a plain CI
 workflow: any session may dispatch it or re-run its runs. A listed one is
@@ -2941,16 +2949,20 @@ at most six `gh` calls. When the work before the lookup was slow the limit is
 shorter: it ends at least 200 ms before the hook's own 1.5-second limit,
 which leaves the time to decide the command. At the limit gh's process group
 is killed. The whole second fits two round trips of 400 ms, which is what a
-job's re-run takes; one whose workflow the list doesn't give takes three.
+job's re-run takes. One whose workflow the list doesn't give takes three,
+which don't fit at that speed, so in a repository with more than a hundred
+workflows it can be refused each time. A re-run by run id takes one round
+trip fewer: `gh run rerun <run id> --failed` re-runs the run's failed jobs.
 
 A lookup that doesn't settle the workflow keeps the command unresolved, with
 a reason that says what went wrong:
 
 | Reason | What happened | What to do |
 |--------|---------------|------------|
-| `run-lookup` | gh is missing, or it failed: it isn't logged in, can't reach GitHub, or GitHub answered with an error, as for an id or a file that doesn't exist | Check the id or the file, and that gh is logged in. Then run it again |
-| `run-time-limit` | The time limit passed before GitHub had answered every read | Run it again |
-| `run-answer` | GitHub answered, but the answers don't settle one workflow and its name: a field is missing, two answers disagree, the branch doesn't hold the file, or the file's `name` isn't one plain line of text | Check that the branch holds the file. Give a file whose `name` the gate can't read a simple one, in quotes on one line |
+| `run-lookup` | gh is missing, or it failed: it isn't logged in, can't reach GitHub, or GitHub answered with an error, as for an id or a file that doesn't exist | Check the id or the file, that gh is logged in and that GitHub can be reached. Then run it again |
+| `run-time-limit` | The time limit passed before GitHub had answered every read | Run it again. If it keeps happening, wait until GitHub answers faster, or re-run a job by its run's id |
+| `run-answer`, a dispatch | GitHub answered, but the answers don't settle one workflow and its name: a field is missing, two answers disagree, the branch doesn't hold the file, or the gate can't read the file's layout or its `name` | Check that the branch holds the file, that it has the layout above, and that its `name` is simple text in quotes on one line |
+| `run-answer`, a re-run | The answers about the run, its job and its workflow are incomplete or don't agree, as for a run that has no jobs | A session holding `cut-release` can run it |
 | `run-read-limit` | The command needed more than six `gh` calls, as one with options gh doesn't have can | Name one run, job or workflow, with gh's own options |
 
 ```text
