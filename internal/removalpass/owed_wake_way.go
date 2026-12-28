@@ -81,7 +81,7 @@ func wayPast(root, dir string) string {
 		return ""
 	}
 	if WaysOnFromWake(root, dir, false).Remove == "" {
-		return "a person can copy out what the directory holds and remove it by hand"
+		return "a person can copy out what the directory holds, its git clones as niwa's guide reference-clones.md says, and remove it by hand"
 	}
 	return "`niwa destroy --force` inside the instance's folder removes it anyway"
 }

@@ -35,6 +35,10 @@ func owedWakeError(lead string, items []removalpass.PreflightItem, way string) e
 	return removalpass.WithAnswer(fmt.Errorf("%s: %s; %s", lead, strings.Join(reasons, "; "), way), removalpass.CombineAnswers(answers...))
 }
 
+// cloneAdvice goes with each advice to copy a directory out: the workspace's
+// mirrors go with the workspace, and with them what a clone borrows from them.
+const cloneAdvice = "; a git clone there may borrow its history from this workspace, and niwa's guide reference-clones.md says how to make it independent first"
+
 // owedWakeWay names the ways on from an owed wake for each of instanceDirs, as
 // removalpass.WaysOnFromWake decides them: how the session's work goes on, or the
 // one command that goes past the wake. An instance whose state can't be read or is
@@ -59,7 +63,7 @@ func owedWakeWay(workspaceRoot string, instanceDirs []string, sessions int) stri
 		ways = append(ways, "a person can "+resume+", or remove the instance anyway with "+strings.Join(removes[resume], " and "))
 	}
 	if len(byHand) > 0 {
-		ways = append(ways, "niwa can't read the instance state of "+strings.Join(byHand, " and ")+", or won't follow a link to it, so a person can copy out what the directory holds and remove it by hand")
+		ways = append(ways, "niwa can't read the instance state of "+strings.Join(byHand, " and ")+", or won't follow a link to it, so a person can copy out what the directory holds and remove it by hand"+cloneAdvice)
 	}
 	return strings.Join(ways, "; ")
 }
@@ -114,10 +118,12 @@ func owedWakesInWorkspace(workspaceRoot string, instances []string) error {
 		if name, ok := workspace.ParseHoldingName(filepath.Base(at)); ok {
 			dir = filepath.Join(workspaceRoot, name)
 		}
-		if !workspace.IsLeftoverShape(at) {
+		owes := ask("directory ", dir, at)
+		inUnlisted = inUnlisted || owes
+		// A half-removed instance blocks only while something is owed for it.
+		if owes || !workspace.IsLeftoverShape(at) {
 			loose = append(loose, removalpass.SanitizeRemovalGateText(filepath.Base(dir), 80))
 		}
-		inUnlisted = ask("directory ", dir, at) || inUnlisted
 	}
 	if inUnlisted {
 		ways = append(ways, unlistedWakeWay(loose))
@@ -129,13 +135,12 @@ func owedWakesInWorkspace(workspaceRoot string, instances []string) error {
 }
 
 // unlistedWakeWay is the way out for the directories names, which niwa doesn't list
-// as instances. Moving one out of the workspace is advice for these alone: niwa
-// finds an instance's sessions by its place.
+// as instances.
 func unlistedWakeWay(names []string) string {
 	if len(names) == 1 {
-		return "niwa doesn't list the directory " + names[0] + " as an instance, so a person can move that directory out of the workspace, or read or copy out what it holds and remove it by hand, and then run the same command again"
+		return "niwa doesn't list the directory " + names[0] + " as an instance, so a person can read or copy out what it holds and remove it by hand, and then run the same command again" + cloneAdvice
 	}
-	return "niwa doesn't list these directories as instances: " + strings.Join(names, " and ") + "; a person can move them, and nothing else, out of the workspace, or read or copy out what they hold and remove them by hand, and then run the same command again"
+	return "niwa doesn't list these directories as instances: " + strings.Join(names, " and ") + "; a person can read or copy out what they hold and remove them by hand, and then run the same command again" + cloneAdvice
 }
 
 // owedWakeWayUnheld is what a refused --workspace says about the instances owing,
@@ -155,7 +160,7 @@ func owedWakeWayUnheld(workspaceRoot string, owing []removalpass.DestroyKept) st
 		sessions += wakesOwed(k)
 	}
 	if len(free) > 0 {
-		ways = append(ways, "for a session niwa owes a wake, "+owedWakeWay(workspaceRoot, free, sessions)+", one by one, before --workspace")
+		ways = append(ways, "for a session niwa owes a wake, one by one, before --workspace: "+owedWakeWay(workspaceRoot, free, sessions))
 	}
 	return strings.Join(ways, "; ")
 }
