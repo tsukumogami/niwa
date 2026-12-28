@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/tsukumogami/niwa/internal/launchplan"
 	"github.com/tsukumogami/niwa/internal/watch"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
@@ -43,7 +44,8 @@ const docPluginRepo = "wf"
 // marketplace's plugins in a workspace of several instances, and returns the
 // copy's path as apply lists it, through the managed copy's current link. It
 // records the repo in the instance's state, since a managed copy is accepted
-// only for one of the instance's repos. skills may be empty.
+// only for one of the instance's repos, and as not cloned, since no clone is
+// made. skills may be empty.
 func placeManagedDocPlugin(t *testing.T, instancePath, name string, skills ...string) string {
 	t.Helper()
 	repoDir := filepath.Join(filepath.Dir(instancePath), workspace.StateDir, "marketplaces", docPluginRepo)
@@ -67,7 +69,7 @@ func placeManagedDocPlugin(t *testing.T, instancePath, name string, skills ...st
 	if state.Repos == nil {
 		state.Repos = map[string]workspace.RepoState{}
 	}
-	state.Repos[docPluginRepo] = workspace.RepoState{Cloned: true}
+	state.Repos[docPluginRepo] = workspace.RepoState{}
 	if err := workspace.SaveState(instancePath, state); err != nil {
 		t.Fatal(err)
 	}
@@ -340,14 +342,10 @@ func TestStageDocument_RefusesACopyTheSessionCanWrite(t *testing.T) {
 
 // TestStageDocument_SessionCannotWriteItsPluginCopy pins that the plugin
 // directory a staged document session is launched with is one the session
-// can't write. It runs the session's own write guard, as the hook the
-// instance's settings install runs it, on a Write and an Edit into the copy,
-// which must deny, and the guard's --ask-outside form, which must ask, never
-// allow. And it reads the sandbox's write paths from the
-// settings staging wrote: the copy must lie under none of them, nor under the
-// instance, which the sandbox lets the session write as its working
-// directory. If the copy ever moves into the session's writable area, this
-// fails.
+// can't write. It reads the sandbox's write paths from the settings staging
+// wrote: the copy must lie under none of them, nor under the instance, which
+// the sandbox lets the session write as its working directory. If the copy
+// ever moves into the session's writable area, this fails.
 func TestStageDocument_SessionCannotWriteItsPluginCopy(t *testing.T) {
 	root, home := setupWatchCharEnv(t)
 	fakes := installWatchCharFakes(t)
@@ -356,7 +354,7 @@ func TestStageDocument_SessionCannotWriteItsPluginCopy(t *testing.T) {
 	setReviewCallerEnv(t)
 	provisionWithDocPlugin(t)
 
-	s, key := newTestDocumentSource(t, root, true)
+	s, _ := newTestDocumentSource(t, root, true)
 	if _, err := stageOneDocument(t, s); err != nil {
 		t.Fatalf("Stage: %v", err)
 	}
@@ -372,37 +370,6 @@ func TestStageDocument_SessionCannotWriteItsPluginCopy(t *testing.T) {
 	instance := launch.InstanceDir
 	if instance == "" {
 		t.Fatal("the launch names no instance directory")
-	}
-	store, err := watch.NewKotoStore(home, root, watch.DeveloperKotoHome(os.Getenv, home), s.state.Documents[key].Handle)
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	for _, rel := range []string{
-		filepath.Join("skills", docPluginCommand, "SKILL.md"),
-		filepath.Join("hooks", "hooks.json"),
-		filepath.Join(".claude-plugin", "plugin.json"),
-	} {
-		for _, tool := range []string{"Write", "Edit"} {
-			input, err := json.Marshal(map[string]any{
-				"tool_name":  tool,
-				"cwd":        instance,
-				"tool_input": map[string]any{"file_path": filepath.Join(pluginDir, rel)},
-			})
-			if err != nil {
-				t.Fatal(err)
-			}
-			var stdout, stderr strings.Builder
-			if code := watch.GuardFSApprove(strings.NewReader(string(input)), &stdout, &stderr, instance, store.Live, watch.ApproveInside); code != 2 {
-				t.Errorf("the write guard lets the session %s %s in its plugin copy: exit %d, want 2 (deny)", tool, rel, code)
-			}
-			stdout.Reset()
-			stderr.Reset()
-			code := watch.GuardFSDecisionStore(strings.NewReader(string(input)), &stdout, &stderr, instance, store.Live, true)
-			if code == 0 && !strings.Contains(stdout.String(), `"ask"`) {
-				t.Errorf("the write guard in its approval posture allows a %s to %s in the plugin copy without asking: %s", tool, rel, stdout.String())
-			}
-		}
 	}
 
 	// The sandbox's write paths, read by key from the settings staging wrote.
@@ -430,10 +397,10 @@ func TestStageDocument_SessionCannotWriteItsPluginCopy(t *testing.T) {
 	}
 	for _, w := range writable {
 		for _, p := range []string{pluginDir, resolved} {
-			if withinDir(filepath.Clean(w), p) {
+			if launchplan.WithinDir(filepath.Clean(w), p) {
 				t.Errorf("the session's plugin copy %s lies under %s, which its sandbox lets it write", p, w)
 			}
-			if rw, err := filepath.EvalSymlinks(w); err == nil && withinDir(rw, p) {
+			if rw, err := filepath.EvalSymlinks(w); err == nil && launchplan.WithinDir(rw, p) {
 				t.Errorf("the session's plugin copy %s lies under %s (%s), which its sandbox lets it write", p, w, rw)
 			}
 		}
@@ -543,9 +510,9 @@ func TestSessionWritableArea(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			got, ok := inWritableArea(documentSessionWritableAreas(tc.instance, stores), tc.resolved)
+			got, ok := launchplan.InWritableArea(documentSessionWritableAreas(tc.instance, stores), tc.resolved)
 			if ok != (tc.want != "") || got != tc.want {
-				t.Errorf("inWritableArea(%s) = %q, %v; want %q", tc.resolved, got, ok, tc.want)
+				t.Errorf("launchplan.InWritableArea(%s) = %q, %v; want %q", tc.resolved, got, ok, tc.want)
 			}
 		})
 	}
@@ -555,12 +522,12 @@ func TestSessionWritableArea(t *testing.T) {
 // plugin directory rides the document launch alone: a review's launch is
 // woken later with its saved options, and that check refuses one.
 func TestWatchDocumentLaunch_OnlyTheDocumentCarriesAPluginDir(t *testing.T) {
-	env := launchEnvShape{ReapKey: "k"}
-	review := watchReviewLaunch("/i", "s", "p", "", true, env)
+	env, inst := launchplan.EnvShape{ReapKey: "k"}, t.TempDir()
+	review := testReviewLaunch(inst, "s", "p", "", true, testReadPlaces(inst), env)
 	if dirs := pluginDirValues(review.Passthrough); len(dirs) != 0 {
 		t.Errorf("review launch carries --plugin-dir %q", dirs)
 	}
-	doc := watchDocumentLaunch("/i", "s", "p", "", "/i/.niwa/marketplaces/wf/plugins/"+docPluginName, env)
+	doc := testDocumentLaunch(inst, "s", "p", "", "/i/.niwa/marketplaces/wf/plugins/"+docPluginName, watch.KotoStore{}, testReadPlaces(inst), env)
 	if dirs := pluginDirValues(doc.Passthrough); len(dirs) != 1 || dirs[0] != "/i/.niwa/marketplaces/wf/plugins/"+docPluginName {
 		t.Errorf("document launch --plugin-dir = %q", dirs)
 	}

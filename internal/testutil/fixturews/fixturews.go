@@ -29,6 +29,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/hostdir"
 	"github.com/tsukumogami/niwa/internal/lineage"
 	"github.com/tsukumogami/niwa/internal/observe"
+	"github.com/tsukumogami/niwa/internal/testutil/gitquiet"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -267,12 +268,12 @@ func (w *Workspace) RegistryPath() string {
 // ancestor processes, which this doesn't stop: only a test file may name the
 // variable that does.
 func (w *Workspace) Env() []string {
-	return []string{
-		"HOME=" + w.Home,
-		"PATH=" + w.bin() + ":/usr/bin:/bin",
-		"TMPDIR=" + os.TempDir(),
+	return append(gitquiet.Env(),
+		"HOME="+w.Home,
+		"PATH="+w.bin()+":/usr/bin:/bin",
+		"TMPDIR="+os.TempDir(),
 		"LANG=C",
-	}
+	)
 }
 
 // Use makes Env the whole environment of the test's own process until t ends,
@@ -295,6 +296,19 @@ func (w *Workspace) Use(t testing.TB) {
 		name, value, _ := strings.Cut(kv, "=")
 		t.Setenv(name, value)
 	}
+}
+
+// RecordsHome is the home a package's tests look for the agents' session
+// records under: HOME, as it is when it's asked for. TestMain puts it in
+// removalpass.CallerRecordsHome, which reads the account's home otherwise. A
+// test with no HOME of its own fails here.
+func RecordsHome() string {
+	home := os.Getenv("HOME")
+	account, _ := callerplace.AccountHome()
+	if home == "" || filepath.Clean(home) == filepath.Clean(account) {
+		panic("a test reads session records without a home of its own: set HOME to a temporary folder")
+	}
+	return home
 }
 
 // dispatch writes what niwa dispatch leaves for one session: the instance,

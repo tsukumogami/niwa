@@ -93,6 +93,10 @@ type Loss struct {
 	// Files are the paths a dirty or untracked finding counted, relative to
 	// its working tree's root; empty for every other kind.
 	Files []string
+	// Commits are the commits a finding about a branch or a detached HEAD
+	// is for, newest first, set only by a scan WithCommits. Some may have
+	// landed by content.
+	Commits []Commit
 	// Hidden are the Files the person's own `git status` doesn't show,
 	// because only their per-user ignore file ignores them: the scan reads
 	// status without that file, so such a file still counts. The scan never
@@ -103,6 +107,11 @@ type Loss struct {
 	// file hides couldn't be done, one line; empty when it was asked, or
 	// never asked. Set only by MarkHidden.
 	HiddenUnchecked string
+}
+
+// Commit is one commit of a Loss.
+type Commit struct {
+	ID, Subject string
 }
 
 // RepoScan groups Losses for one repo (a primary working tree plus any
@@ -618,12 +627,12 @@ func scanBranches(dir, repo string, remotes []*remoteInfo, branchPath map[string
 				continue
 			}
 		}
-		losses = append(losses, Loss{
+		losses = append(losses, withCommits(cfg, dir, tip, remotes, Loss{
 			Kind:   v.kind,
 			Branch: branch,
 			Detail: v.reason,
 			Path:   branchPath[branch],
-		})
+		}))
 	}
 	return losses, released
 }
@@ -706,7 +715,8 @@ func scanDetachedOrphan(treeDir, repo, name string, remotes []*remoteInfo, cfg s
 			return nil, &r, nil
 		}
 	}
-	return &Loss{Kind: LossDetachedOrphan, Detail: v.reason}, nil, nil
+	l := withCommits(cfg, treeDir, head, remotes, Loss{Kind: LossDetachedOrphan, Detail: v.reason})
+	return &l, nil, nil
 }
 
 // listWorktrees parses `git worktree list --porcelain` and returns every

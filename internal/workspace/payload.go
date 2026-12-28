@@ -1,6 +1,7 @@
 package workspace
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -125,6 +126,16 @@ func payloadMCPServers(cfg *config.WorkspaceConfig, review bool) ([]agentplan.MC
 		return nil, nil
 	}
 	return MCPServersFromConfig(cfg)
+}
+
+// payloadSessionEnv is the session environment a generated agent configuration
+// gets: the whole of it, or none in a review instance. Only the settings
+// documents carry one there, for every agent alike.
+func payloadSessionEnv(env map[string]string, review bool) map[string]string {
+	if review {
+		return nil
+	}
+	return env
 }
 
 // instanceRootMCPApprovals returns the names of the declared MCP servers the
@@ -360,6 +371,9 @@ type PayloadInstall struct {
 // offered the same request, and which half of it that agent reads out of this
 // document is the producer's answer rather than the caller's.
 type PayloadRequest struct {
+	// Context is the run's context, as MaterializeContext.Context is.
+	Context context.Context
+
 	// Scope selects which tree this is.
 	Scope agentplan.PayloadScope
 
@@ -427,6 +441,14 @@ func InstallPayloadConfig(req PayloadRequest, producer agentplan.Producer) (*Pay
 	dir := req.Dir
 	if err := checkPlanContainment(plan, dir); err != nil {
 		return nil, err
+	}
+
+	if req.Scope == agentplan.PayloadInRepo && plan != nil && len(req.Servers)+len(req.Env) > 0 {
+		for _, e := range plan.Entries {
+			if err := coverBeforeWrite(req.Context, dir, e.Path, e.ExcludeAs); err != nil {
+				return nil, err
+			}
+		}
 	}
 
 	done := req.writes.beginPlan(plan)

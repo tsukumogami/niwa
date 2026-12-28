@@ -249,6 +249,7 @@ func TestRetaskClassifyRefusals(t *testing.T) {
 	busy := observeJobBody(`"state":"working","tempo":"active"`)
 	needs := observeJobBody(`"state":"done","tempo":"idle","needs":"an answer"`)
 	unknown := observeJobBody(`"state":"done"`)
+	busyNoProcess := fmt.Sprintf("the job state of session %s reads as in the middle of a turn, but Claude Code shows no running process for it. To wake it anyway, run niwa stop %s, then niwa retask %s <prompt>; if the session left a background shell running, neither command ends it", sid, observeTestTarget, observeTestTarget)
 	listed := func(id string, pid int, status string) removalpass.ClaudeSessionRow {
 		return removalpass.ClaudeSessionRow{ID: id, SessionID: sid, PID: pid, Status: status}
 	}
@@ -320,7 +321,7 @@ func TestRetaskClassifyRefusals(t *testing.T) {
 			stray:  true,
 			job:    busy,
 			state:  retaskBusy,
-			detail: fmt.Sprintf("session %s is in the middle of a turn; retask hands a worker its next task once it is idle and doesn't queue one. If the turn is stuck, niwa retask --interrupt %s <prompt> stops it and wakes the session in place", sid, observeTestTarget),
+			detail: busyNoProcess,
 		},
 		{
 			name:      "busy without a process before strays",
@@ -329,7 +330,7 @@ func TestRetaskClassifyRefusals(t *testing.T) {
 			job:       busy,
 			interrupt: true,
 			state:     retaskStateUnknown,
-			detail:    fmt.Sprintf("session %s reads as busy but Claude Code shows no live process for it", sid),
+			detail:    busyNoProcess,
 		},
 		{
 			name:   "strays",

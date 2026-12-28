@@ -19,7 +19,6 @@ import (
 	"github.com/tsukumogami/niwa/internal/hostdir"
 	"github.com/tsukumogami/niwa/internal/mirror"
 	"github.com/tsukumogami/niwa/internal/removalpass"
-	"github.com/tsukumogami/niwa/internal/tomlread"
 	"github.com/tsukumogami/niwa/internal/workspace"
 	"github.com/tsukumogami/niwa/internal/worktree"
 )
@@ -448,8 +447,9 @@ func applyContentToWorktree(instanceRoot, worktreePath, repo, purpose, branch st
 	// formats), not secret-bearing, so it is read directly from the parsed
 	// personal global override rather than from a resolve+merge pass. The
 	// inherit primitive uses it (via config.EffectiveEnvOutput) to resolve which
-	// clone targets to copy. A nil override means no global rung is set.
-	if globalOverride := loadGlobalConfigOverride(); globalOverride != nil {
+	// clone targets to copy. A nil override means there is none to use; if one
+	// is there and can't be used, the loader has warned.
+	if globalOverride := loadGlobalConfigOverride(stderr); globalOverride != nil {
 		opts.GlobalEnvOutput = globalOverride.Global.EnvOutput
 	}
 
@@ -470,22 +470,24 @@ func applyContentToWorktree(instanceRoot, worktreePath, repo, purpose, branch st
 // loadGlobalConfigOverride reads the already-synced personal global config
 // override (niwa.toml under the registered global config dir) and returns the
 // parsed value. It does NOT sync the snapshot (apply/create already did) and
-// never fails the worktree apply: any unavailability (no global config
-// registered, no niwa.toml, or a parse error) returns nil, which the
-// resolve+merge helper treats as "no overlay registered" (team-only resolve,
-// no merge).
-func loadGlobalConfigOverride() *config.GlobalConfigOverride {
+// never itself fails the worktree apply: it returns nil whenever there is no
+// override to use. Going on without one can still fail later, when only the
+// override named the clone's env files (workspace.inheritEnvOutputs); the
+// warning is then what tells the reader why.
+//
+// With no global config registered or no niwa.toml it says nothing. An override
+// that is there and can't be read or parsed, or a global config dir that can't
+// be determined, is one warning on stderr, which quotes nothing from the file.
+func loadGlobalConfigOverride(stderr io.Writer) *config.GlobalConfigOverride {
+	const unused = "its env_output, if it has one, wasn't used for this worktree"
 	gDir, err := config.GlobalConfigDir()
-	if err != nil || gDir == "" {
+	if err != nil {
+		fmt.Fprintf(stderr, "niwa: warning: the personal config could not be looked for: %v; %s\n", err, unused)
 		return nil
 	}
-	path := filepath.Join(gDir, workspace.GlobalConfigOverrideFile)
-	data, err := tomlread.ReadFile(path)
+	parsed, path, err := workspace.ReadPersonalConfig(gDir)
 	if err != nil {
-		return nil
-	}
-	parsed, err := config.ParseGlobalConfigOverrideFrom(path, data)
-	if err != nil {
+		fmt.Fprintf(stderr, "niwa: warning: %s: %v; %s\n", path, err, unused)
 		return nil
 	}
 	return parsed
@@ -553,34 +555,15 @@ func mergeWorktreeOverlay(cfg *config.WorkspaceConfig, instanceRoot string) (*co
 // reverse lookup `niwa worktree destroy --by-path` (and the from-hook remove
 // path) need: a worktree directory -> its owning niwa session.
 //
-// Both the requested path and each recorded WorktreePath are canonicalized
-// (EvalSymlinks + Clean) before comparison, so a path passed with `..`
-// components, a trailing slash, or through a symlink still matches the session
-// that owns the same on-disk directory. A recorded path that no longer exists
-// on disk falls back to a lexical Clean so an already-removed worktree's
-// session can still be resolved (e.g. when destroy is retried).
-//
-// Terminal sessions (ended/abandoned) are skipped: their worktree directory is
-// gone, and matching one would attempt to destroy an already-destroyed session.
-// An unmatched path is an explicit, actionable error (exit code 1).
+// The lookup is worktree.LiveAt's. An unmatched path is an explicit, actionable
+// error (exit code 3).
 func resolveSessionIDByPath(instanceRoot, wantPath string) (string, error) {
-	sessionsDir := filepath.Join(instanceRoot, ".niwa", "sessions")
-	states, err := worktree.ListSessionLifecycleStates(sessionsDir)
+	id, found, err := worktree.LiveAt(instanceRoot, wantPath)
 	if err != nil {
 		return "", fmt.Errorf("niwa: error: listing sessions: %w", err)
 	}
-
-	wantCanon := canonicalizeWorktreePath(wantPath)
-	for _, st := range states {
-		if st.WorktreePath == "" {
-			continue
-		}
-		if st.Status == worktree.SessionStatusEnded || st.Status == worktree.SessionStatusAbandoned {
-			continue
-		}
-		if canonicalizeWorktreePath(st.WorktreePath) == wantCanon {
-			return st.SessionID, nil
-		}
+	if found {
+		return id, nil
 	}
 
 	// Exit 3 is destroy's "nothing matched", shared with the positional form.
@@ -593,35 +576,6 @@ func resolveSessionIDByPath(instanceRoot, wantPath string) (string, error) {
 		Msg: fmt.Sprintf("niwa: error: no active worktree found at path %q. "+
 			"Run `niwa worktree list` to see worktrees and their paths.", wantPath),
 	}
-}
-
-// canonicalizeWorktreePath resolves symlinks and cleans path for comparison.
-// When the path does not exist on disk (EvalSymlinks fails), it falls back to
-// the absolute, lexically-cleaned form so an already-removed worktree still
-// compares equal to the same lexical path recorded in its session state.
-func canonicalizeWorktreePath(path string) string {
-	if resolved, err := filepath.EvalSymlinks(path); err == nil {
-		return filepath.Clean(resolved)
-	}
-	abs, err := filepath.Abs(path)
-	if err != nil {
-		return filepath.Clean(path)
-	}
-	// A path that is gone resolves through its nearest existing ancestor,
-	// so it is spelled as the same directory was while it existed.
-	var rest []string
-	for dir := filepath.Clean(abs); ; {
-		parent := filepath.Dir(dir)
-		if parent == dir {
-			break
-		}
-		rest = append([]string{filepath.Base(dir)}, rest...)
-		if resolved, rerr := filepath.EvalSymlinks(parent); rerr == nil {
-			return filepath.Join(append([]string{resolved}, rest...)...)
-		}
-		dir = parent
-	}
-	return filepath.Clean(abs)
 }
 
 // printBranchWarning writes a destroy's branch warning, when there is one,

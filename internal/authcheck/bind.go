@@ -32,8 +32,11 @@ func Bind(sessionID string, found workspace.FoundInstance, points []string, r au
 // one lookup come from one load and fail with one error.
 type BindReader struct {
 	Policy *LoadedPolicy
-	loads  map[string]*LoadedPolicy
-	find   Finder // nil is config.Discover
+	// Session is GrantResolver.Session, for the grant and the parent's
+	// address. nil reads the store, as every caller but a dispatch does.
+	Session func(sessionID string) (workspace.SessionMapping, error)
+	loads   map[string]*LoadedPolicy
+	find    Finder // nil is config.Discover
 }
 
 // NewBindReader is a reader that loads the policy itself, once per
@@ -145,15 +148,15 @@ func (r BindReader) Grant(root string, rec authority.Record) ([]authority.GrantE
 	if err != nil {
 		return nil, err
 	}
-	return GrantResolver{Root: root, Policy: policy}.Grant(rec), nil
+	return GrantResolver{Root: root, Policy: policy, Session: r.Session}.Grant(rec), nil
 }
 
 func (BindReader) LaunchPermission(root, dispatchID string) authority.LaunchPermission {
 	return LaunchPermission(root, dispatchID)
 }
 
-func (BindReader) Parent(root string, rec authority.Record) *authority.CheckParent {
-	return checkParent(root, rec)
+func (r BindReader) Parent(root string, rec authority.Record) *authority.CheckParent {
+	return checkParent(root, rec, GrantResolver{Root: root, Session: r.Session}.session)
 }
 
 // resumedDispatch is the dispatch of the session sessionID resumes, when
@@ -239,7 +242,7 @@ func captureProcessRunning(p workspace.CapturePending) bool {
 // the parent dispatch's lineage entry while it exists and reads cleanly; the
 // session name from parentAddress. A failed read costs only the fact it
 // would have given, never the lookup.
-func checkParent(root string, rec authority.Record) *authority.CheckParent {
+func checkParent(root string, rec authority.Record, session func(string) (workspace.SessionMapping, error)) *authority.CheckParent {
 	parent := &authority.CheckParent{DispatchID: rec.ParentDispatchID, SessionID: rec.ParentSessionID}
 	stripped := false
 	if e, ok := ReadLineage(root, rec.DispatchID); ok {
@@ -268,11 +271,11 @@ func checkParent(root string, rec authority.Record) *authority.CheckParent {
 			parent.Instance = entry.Instance
 		}
 	}
-	parent.SessionName, parent.AcceptsSessionMessages = parentAddress(root, parent.DispatchID, parent.SessionID)
+	parent.SessionName, parent.AcceptsSessionMessages = parentAddress(session, parent.DispatchID, parent.SessionID)
 	return parent
 }
 
-// parentAddress reads the one session mapping keyed by the parent session id,
+// parentAddress looks up the one session mapping keyed by the parent session id,
 // and returns the name that session answers to and whether it was launched
 // accepting session messages. It keeps them only when the mapping is the
 // dispatcher's own: written by a dispatch, for that very session id, for the
@@ -287,11 +290,11 @@ func checkParent(root string, rec authority.Record) *authority.CheckParent {
 // started by hand, or a later one, from being named as the dispatcher by
 // accident; they don't stop someone who edits it, and a forged name can only
 // misdirect a request, never grant anything.
-func parentAddress(root, parentDispatchID, parentSessionID string) (string, *bool) {
+func parentAddress(session func(string) (workspace.SessionMapping, error), parentDispatchID, parentSessionID string) (string, *bool) {
 	if parentDispatchID == "" || !workspace.ValidSessionID(parentSessionID) {
 		return "", nil
 	}
-	m, err := removalpass.AuthorityReadSessionMapping(root, parentSessionID)
+	m, err := session(parentSessionID)
 	if err != nil ||
 		m.Origin != workspace.MappingOriginDispatch ||
 		m.SessionID != parentSessionID ||

@@ -14,6 +14,7 @@ import (
 	"testing"
 
 	"github.com/tsukumogami/niwa/internal/filelock"
+	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/testutil/fixturews"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
@@ -43,7 +44,30 @@ func buildNiwa(t *testing.T) string {
 // fixture's, and the variable that stops the binary's ancestor walk at this
 // process, so it never reads what started the test.
 func niwaEnv(w *fixturews.Workspace) []string {
-	return append(w.Env(), fmt.Sprintf("NIWA_TEST_ANCESTRY_STOP_PID=%d", os.Getpid()))
+	return append(homedEnv(w), fmt.Sprintf("NIWA_TEST_ANCESTRY_STOP_PID=%d", os.Getpid()))
+}
+
+// recordsHomeVar names the home a buildNiwa binary looks for the agents'
+// session records under, since HOME doesn't.
+const recordsHomeVar = "NIWA_TEST_CALLER_RECORDS_HOME"
+
+// homedEnv is the fixture's environment, with its home as the one for session
+// records too.
+func homedEnv(w *fixturews.Workspace) []string {
+	return append(w.Env(), recordsHomeVar+"="+w.Home)
+}
+
+// The niwa a test runs on a fixture, and the test itself, look for session
+// records in the fixture's home.
+func TestSessionRecordsAreTheFixtures(t *testing.T) {
+	w := fixturews.New(t)
+	if env, want := niwaEnv(w), recordsHomeVar+"="+w.Home; !slices.Contains(env, want) {
+		t.Errorf("niwa runs on a fixture with %q, want %s in it", env, want)
+	}
+	w.Use(t)
+	if got := removalpass.CallerRecordsHome(); got != w.Home {
+		t.Errorf("the test looks for session records under %q, want %q", got, w.Home)
+	}
 }
 
 // result is what one run of a program left.

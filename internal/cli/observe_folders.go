@@ -295,8 +295,9 @@ with, and with no login item the defaults: ~/.claude, ~/.config and
 
 With none recorded and no login item, a niwa command run with
 CLAUDE_CONFIG_DIR, XDG_CONFIG_HOME or XDG_STATE_HOME set to another folder
-starts no watcher and leaves an older one running. niwa dispatch and the niwa
-observe commands say so each time, any other command once for the account.
+starts no watcher and leaves an older one running. niwa dispatch, niwa resume
+and the niwa observe commands say so each time, any other command once for the
+account.
 Only the commands that settle the folders start or replace one there: niwa
 observe folders set and niwa observe at-login on record that shell's folders
 first, and niwa observe folders clear goes by the defaults.

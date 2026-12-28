@@ -160,3 +160,53 @@ func TestFindInstance_MissingDirIsAnError(t *testing.T) {
 		t.Fatal("FindInstance of a missing directory returned no error")
 	}
 }
+
+// TestFindInstanceUnder: the root a caller names counts as one with its .niwa
+// away, and everything else is found as FindInstance finds it.
+func TestFindInstanceUnder(t *testing.T) {
+	outer := findInstanceFixture(t)
+	outerInst := filepath.Join(outer, "inst")
+	// A workspace inside another one's instance, and one beside them.
+	inner := filepath.Join(outerInst, "group", "ws")
+	innerInst := filepath.Join(inner, "nested")
+	mustWriteMode(t, filepath.Join(inner, StateDir, WorkspaceConfigFile), "", 0o644)
+	mustWriteMode(t, statePath(innerInst), "{}", 0o644)
+	other := findInstanceFixture(t)
+	otherInst := filepath.Join(other, "inst")
+	link := filepath.Join(canonicalTempDir(t), "ws")
+	if err := os.Symlink(outer, link); err != nil {
+		t.Fatal(err)
+	}
+
+	want := func(root, dir string, wantFound FoundInstance) {
+		t.Helper()
+		got, ok, err := FindInstanceUnder(root, dir)
+		if err != nil || ok != (wantFound.Instance != "") || got != wantFound {
+			t.Errorf("FindInstanceUnder(%s, %s) = %+v, %v, %v; want %+v", root, dir, got, ok, err, wantFound)
+		}
+	}
+	repo := filepath.Join(outerInst, "group", "repo")
+	inOuter, inOther := FoundInstance{Instance: outerInst, WorkspaceRoot: outer}, FoundInstance{Instance: otherInst, WorkspaceRoot: other}
+	for _, away := range []bool{false, true} {
+		if away {
+			if err := os.Rename(filepath.Join(outer, StateDir), filepath.Join(outer, "away")); err != nil {
+				t.Fatal(err)
+			}
+		}
+		want(outer, repo, inOuter)
+		want(link, repo, inOuter)
+		want(outer, outer, FoundInstance{})
+		want(outer, otherInst, inOther)
+		// The outermost instance wins.
+		want(outer, innerInst, inOuter)
+	}
+	// Only the root it was given counts without its workspace.toml.
+	want(other, repo, FoundInstance{})
+	want(inner, innerInst, FoundInstance{Instance: innerInst, WorkspaceRoot: inner})
+}
+
+func TestFindInstanceUnder_MissingRootIsAnError(t *testing.T) {
+	if _, _, err := FindInstanceUnder(filepath.Join(t.TempDir(), "gone"), t.TempDir()); err == nil {
+		t.Fatal("FindInstanceUnder a missing root returned no error")
+	}
+}

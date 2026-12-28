@@ -1,6 +1,7 @@
 package cli
 
 import "testing"
+import "github.com/tsukumogami/niwa/internal/provision"
 
 func TestReadInstanceSettings_RemoteControlAtStartup(t *testing.T) {
 	cases := []struct {
@@ -15,9 +16,9 @@ func TestReadInstanceSettings_RemoteControlAtStartup(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			instance := writeInstanceSettings(t, tc.body)
-			s, err := readInstanceSettings(instance)
+			s, err := provision.ReadInstanceSettings(instance)
 			if err != nil {
-				t.Fatalf("readInstanceSettings: %v", err)
+				t.Fatalf("provision.ReadInstanceSettings: %v", err)
 			}
 			got := s.RemoteControlAtStartup
 			switch {

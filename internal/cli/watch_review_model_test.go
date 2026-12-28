@@ -3,6 +3,8 @@ package cli
 import (
 	"path/filepath"
 	"testing"
+
+	"github.com/tsukumogami/niwa/internal/launchplan"
 )
 
 // passthroughFlagValues returns every value given to flag in a launch's
@@ -23,7 +25,7 @@ func passthroughFlagValues(passthrough []string, flag string) []string {
 // and carries no --model when nothing is configured, so the review then runs
 // on Claude Code's own default as a dispatch does.
 func TestWatchReviewLaunchModel(t *testing.T) {
-	resolved, _ := resolveDispatchModel(claudeLaunchSpec(), "opus")
+	resolved, _ := launchplan.ResolveModel(claudeLaunchSpec(), "opus")
 	if resolved == "" {
 		t.Fatal("the opus category resolves to nothing for Claude Code")
 	}
@@ -67,8 +69,8 @@ func TestWatchReviewLaunchModel(t *testing.T) {
 // than on the caller's ANTHROPIC_MODEL or the machine default.
 func TestWatchContinueKeepsReviewModel(t *testing.T) {
 	const model = "claude-opus-4-7"
-	p := newWatchPassFixture(t, false, func(f *watchContinueFixture, s *watchContinueSetup) {
-		launch := watchReviewLaunch(f.inst, watchContinueHandle, "p", model, false, watchLaunchEnv(f.root, s.Record.ReapKey))
+	p := newWatchPassFixture(t, func(f *watchContinueFixture, s *watchContinueSetup) {
+		launch := testReviewLaunch(f.inst, watchContinueHandle, "p", model, true, testReadPlaces(f.inst), watchLaunchEnv(f.root, s.Record.ReapKey))
 		if got := passthroughFlagValues(launch.Passthrough, "--model"); len(got) != 1 || got[0] != model {
 			t.Fatalf("review launch --model values = %q, want [%q]", got, model)
 		}

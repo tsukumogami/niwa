@@ -112,6 +112,9 @@ Feature: a removal asked for by name goes past a stopped session's unfinished ru
       [session.before_remove]
       command = 'test -z "${SPARE_KEY+set}" && test "$NIWA_REMOVE_STEP" = destroy'
       optional_secrets = ["SPARE_KEY"]
+
+      [gate.commands]
+      ask = ["unset SPARE_KEY"]
       """
     When I run niwa init from config repo "myws" with overlay "myws-overlay"
     Then the exit code is 0

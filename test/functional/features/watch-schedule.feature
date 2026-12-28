@@ -21,6 +21,14 @@ Feature: niwa watch schedule runs watcher passes on an OS timer
     And a fake cron-only scheduler host is on PATH
     And the fake crontab holds "MAILTO=me\n"
     When I run "niwa watch schedule install --allow-uncontained" from workspace "myws"
+    Then the exit code is not 0
+    And the error output contains "only in the OS sandbox"
+    And the fake crontab does not contain "niwa watch schedule"
+    Given the niwa machine config global table contains:
+      """
+      watch_sandbox = "required"
+      """
+    When I run "niwa watch schedule install" from workspace "myws"
     Then the exit code is 0
     And the output contains "reviews start once Claude Code is open"
     And the fake crontab contains "MAILTO=me"
@@ -37,3 +45,20 @@ Feature: niwa watch schedule runs watcher passes on an OS timer
     And the output contains "Removed schedule myws-"
     And the fake crontab contains "MAILTO=me"
     And the fake crontab does not contain "niwa watch schedule"
+
+  @critical
+  Scenario: install refuses when Claude Code gives no readable version, and leaves the crontab as it was
+    Given a clean niwa environment
+    And a registered workspace "myws" exists
+    And the niwa machine config global table contains:
+      """
+      watch_sandbox = "required"
+      """
+    And a fake cron-only scheduler host is on PATH
+    And the fake scheduler host's claude gives no readable version
+    And the fake crontab holds "MAILTO=me\n"
+    When I run "niwa watch schedule install" from workspace "myws"
+    Then the exit code is 1
+    And the error output contains "the Claude Code version can't be read from claude --version"
+    And the fake crontab contains "MAILTO=me"
+    And the fake crontab does not contain "niwa"

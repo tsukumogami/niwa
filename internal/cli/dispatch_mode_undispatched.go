@@ -90,14 +90,14 @@ type callerOrigin struct {
 // from its own daemon, so nothing above one says which session asked for it.
 // So is a Codex chat (placeCodexCaller). A chat niwa can't tie to a dispatch
 // isn't limited.
-func placeUnkeyedCaller(root string, caller callerSession) callerOrigin {
+func placeUnkeyedCaller(records *dispatchRecords, caller callerSession) callerOrigin {
 	switch {
 	case caller.Key != "" || os.Getenv(config.CallerKeyEnv) != "":
 		return callerOrigin{unknown: "its caller key matches no session niwa can read"}
 	case os.Getenv(config.DispatchModeEnv) != "":
 		return callerOrigin{unknown: config.DispatchModeEnv + " is set, as it is in a dispatched session"}
 	case caller.Marker == "" && caller.Var == "":
-		return placeCodexCaller(root)
+		return placeCodexCaller(records)
 	case caller.Marker == "" || caller.Var == "":
 		return callerOrigin{unknown: missingVariables}
 	case caller.RecordElsewhere:
@@ -117,12 +117,12 @@ func placeUnkeyedCaller(root string, caller callerSession) callerOrigin {
 	if len(sessions) == 0 || sessions[0].SessionID != nearest {
 		return callerOrigin{unknown: "Claude Code's session records changed while niwa read them"}
 	}
-	roots, why := modeCapRoots(root)
+	roots, why := modeCapRoots(records.root)
 	if why != "" {
 		return callerOrigin{unknown: why}
 	}
 	for _, s := range sessions {
-		if why := dispatchedTrace(roots, s); why != "" {
+		if why := dispatchedTrace(records, roots, s); why != "" {
 			return callerOrigin{unknown: why}
 		}
 	}
@@ -150,8 +150,8 @@ const (
 // with, a caller key among them, and the folder it runs in. The thread it
 // names must be one no mapping and no launch record holds. Anything unread,
 // or another agent's session above it, counts as unknown.
-func placeCodexCaller(root string) callerOrigin {
-	roots, why := modeCapRoots(root)
+func placeCodexCaller(records *dispatchRecords) callerOrigin {
+	roots, why := modeCapRoots(records.root)
 	if why != "" {
 		return callerOrigin{unknown: why}
 	}
@@ -179,14 +179,14 @@ func placeCodexCaller(root string) callerOrigin {
 			if info.Withheld {
 				return callerOrigin{unknown: "niwa can't read the variables its Codex process started with"}
 			}
-			cwd, err := modeCapCwd(root, pid)
+			cwd, err := modeCapCwd(records.root, pid)
 			if err != nil || !filepath.IsAbs(cwd) {
 				return callerOrigin{unknown: "niwa can't read the folder its Codex process runs in"}
 			}
 			if !workspace.ValidSessionID(thread) {
 				return callerOrigin{unknown: missingVariables}
 			}
-			if why := dispatchedTrace(roots, claudeRecord{SessionID: thread, Cwd: cwd}); why != "" {
+			if why := dispatchedTrace(records, roots, claudeRecord{SessionID: thread, Cwd: cwd}); why != "" {
 				return callerOrigin{unknown: why}
 			}
 		}
@@ -356,20 +356,39 @@ func modeCapRoots(root string) (roots []string, why string) {
 	return roots, ""
 }
 
+// listInstanceRootMappings is a variable so a test can take that workspace's
+// .niwa away between finding the instance and reading the records.
+var listInstanceRootMappings = workspace.ListSessionMappings
+
 // dispatchedTrace says what ties s to a dispatch, or what stopped niwa
-// looking, and "" when nothing does.
-func dispatchedTrace(roots []string, s claudeRecord) string {
-	found, in, err := workspace.FindInstance(s.Cwd)
+// looking, and "" when nothing does. For the dispatch's own workspace it goes
+// by records. For any other registered one a missing .niwa is a workspace
+// without records, except where the session runs in one of its instances.
+func dispatchedTrace(records *dispatchRecords, roots []string, s claudeRecord) string {
+	own, err := filepath.EvalSymlinks(records.root)
+	if err != nil {
+		return "niwa can't resolve the workspace root"
+	}
+	isOwn := func(root string) bool {
+		resolved, err := filepath.EvalSymlinks(root)
+		return err == nil && resolved == own
+	}
+	found, in, err := workspace.FindInstanceUnder(records.root, s.Cwd)
 	if err != nil {
 		return "niwa can't resolve the directory the calling session runs in"
 	}
 	if in {
 		_, recorded, err := workspace.ReadAuthorityRecord(found.Instance)
-		_, mapped, mapErr := dispatchMappingNaming(found.WorkspaceRoot, found.Instance)
+		list := records.list
+		if !isOwn(found.WorkspaceRoot) {
+			list = func() ([]workspace.SessionMapping, error) { return listInstanceRootMappings(found.WorkspaceRoot) }
+		}
+		mappings, mapErr := list()
+		_, mapped := dispatchMappingNaming(mappings, found.Instance)
 		if err != nil || recorded || mapErr != nil || mapped || removalpass.IsDispatchInstanceName(filepath.Base(found.Instance)) {
 			return "it runs in an instance niwa dispatch made"
 		}
-		if !slices.Contains(roots, found.WorkspaceRoot) {
+		if !isOwn(found.WorkspaceRoot) && !slices.Contains(roots, found.WorkspaceRoot) {
 			roots = append(slices.Clone(roots), found.WorkspaceRoot)
 		}
 	}
@@ -377,7 +396,15 @@ func dispatchedTrace(roots []string, s claudeRecord) string {
 		return sessionID == s.SessionID || s.JobID != "" && (handle == s.JobID || strings.HasPrefix(sessionID, s.JobID))
 	}
 	for _, root := range roots {
-		mappings, unread, err := workspace.ReadSessionStoreOrNone(root)
+		var mappings []workspace.SessionMapping
+		var unread []error
+		var err error
+		if isOwn(root) {
+			mappings, err = records.list()
+			unread = records.unread()
+		} else {
+			mappings, unread, err = workspace.ReadSessionStoreOrNone(root)
+		}
 		if err != nil || len(unread) > 0 {
 			return fmt.Sprintf("session mapping %s can't be read, and it may name the calling session", unreadMapping(root, unread))
 		}
@@ -386,11 +413,11 @@ func dispatchedTrace(roots []string, s claudeRecord) string {
 				return "a niwa session mapping names it"
 			}
 		}
-		records, err := workspace.ListLaunchRecords(root)
+		launches, err := workspace.ListLaunchRecords(root)
 		if err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return fmt.Sprintf("the launch records in %s can't be read, and one may name the calling session", workspace.LaunchDir(root))
 		}
-		for _, r := range records {
+		for _, r := range launches {
 			if r.Err != nil {
 				return fmt.Sprintf("launch record %s can't be read, and it may name the calling session", filepath.Join(workspace.LaunchDir(root), r.Name))
 			}

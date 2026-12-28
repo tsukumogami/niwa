@@ -12,14 +12,16 @@ import (
 )
 
 // modeOwnFacts reads niwa's own mode fact and activity for m's session as of
-// now, for a mode request. A session niwa can't resolve sends its record as
-// unreadable and no activity. A variable so a test can supply them.
+// now, for a mode request. The activity holds only turns niwa found: an entry
+// that may be a person's (countPossible) holds the session and isn't in it. A
+// session niwa can't resolve sends its record as unreadable and no activity. A
+// variable so a test can supply them.
 var modeOwnFacts = func(m observe.Marker, now time.Time) (clidoc.ModeFact, clidoc.Activity) {
 	c, ok := observedCandidate(m)
 	if !ok {
 		return clidoc.ModeFact{Unreadable: true}, clidoc.Activity{}
 	}
-	return sessionlist.ModeFact(c.WorkspaceRoot, c), observedActivity(c, m, now, false)
+	return sessionlist.ModeFact(c.WorkspaceRoot, c), sessionlist.ActivityDoc(observedActivity(c, m, now))
 }
 
 // mode is Config.Mode: the pass's gate asks a mode command with final_say

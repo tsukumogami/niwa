@@ -39,9 +39,8 @@ Install does its checks first and refuses, writing nothing, when one fails:
   taken out of its environment, since a scheduled pass has neither. When gh
   can't answer, run `gh auth login` and install again. A dry run skips this
   check.
-- When `watch_sandbox` is `off`, it refuses unless you pass
-  `--allow-uncontained`: scheduled reviews of untrusted pull requests would
-  run uncontained with nobody watching.
+- When `watch_sandbox` is `off`, it refuses, since no pass would stage
+  anything. `--allow-uncontained` has no effect for now.
 - When the captured variables point at a non-default GitHub host
   (`NIWA_GITHUB_API_URL` other than `https://api.github.com`, `GH_HOST` other
   than `github.com`) or a proxy (`HTTPS_PROXY`, `HTTP_PROXY`), it refuses

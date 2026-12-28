@@ -10,7 +10,6 @@ import (
 	"syscall"
 	"testing"
 
-	"github.com/tsukumogami/niwa/internal/agentplan"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -37,6 +36,17 @@ func runApplyAtRootCapturing(t *testing.T, workspaceRoot string) (error, string)
 // test then removes inst-2 and writes every pattern the apply wants, so inst-1
 // has nothing to append and converges normally.
 func TestRunApply_RootScopeSkipsInstanceRemovedMidRun(t *testing.T) {
+	// What an apply writes into an instance's .gitignore, taken from one that
+	// has none.
+	plainRoot, plain := setupRootScopeFixture(t)
+	if err, stderr := runApplyAtRootCapturing(t, plainRoot); err != nil {
+		t.Fatalf("applying the plain workspace: %v\n%s", err, stderr)
+	}
+	patterns, err := os.ReadFile(filepath.Join(plain, ".gitignore"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
 	root, first := setupRootScopeFixture(t)
 	second := addFixtureInstance(t, root, "inst-2")
 
@@ -44,7 +54,6 @@ func TestRunApply_RootScopeSkipsInstanceRemovedMidRun(t *testing.T) {
 	if err := syscall.Mkfifo(fifo, 0o644); err != nil {
 		t.Fatalf("creating FIFO: %v", err)
 	}
-	patterns := strings.Join(append([]string{"*.local*"}, agentplan.InstanceExcludePatterns()...), "\n") + "\n"
 
 	opened := make(chan struct{}, 1)
 	staged := make(chan error, 1)
@@ -56,7 +65,7 @@ func TestRunApply_RootScopeSkipsInstanceRemovedMidRun(t *testing.T) {
 		}
 		opened <- struct{}{}
 		rmErr := os.RemoveAll(second)
-		_, wErr := f.WriteString(patterns)
+		_, wErr := f.Write(patterns)
 		staged <- errors.Join(rmErr, wErr, f.Close())
 	}()
 

@@ -21,7 +21,16 @@ func capFor(t *testing.T, root, dir, sessionVar string) *authority.DispatcherCap
 	}
 	all := authority.Authorities()
 	grants := authcheck.GrantResolver{Root: root, Policy: authority.Policy{BaseCeiling: &all}}
-	return dispatcherCap(grants, sessionVar, parent, cwdInstance, cwdInInstance)
+	records := &dispatchRecords{root: root}
+	anchored, err := instanceCap(grants, records, parent, cwdInstance, cwdInInstance)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cap, err := dispatcherCap(grants, records, sessionVar, anchored, cwdInInstance)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return cap
 }
 
 func resetParentFrom(t *testing.T) {

@@ -13,6 +13,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/filelock"
 	"github.com/tsukumogami/niwa/internal/hostdir"
+	"github.com/tsukumogami/niwa/internal/launchreg"
 	"github.com/tsukumogami/niwa/internal/observe"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
@@ -88,8 +89,13 @@ func TestResumeHandsTheSessionToTheWatcher(t *testing.T) {
 				if m.DispatchedAt.Before(before) {
 					t.Errorf("the marker's time is %v, want the resume's", m.DispatchedAt)
 				}
+				// The transcript under the recorded id isn't read any more.
+				var left time.Time
+				if id != resumeTestSessionID {
+					left = m.DispatchedAt
+				}
 				m.DispatchedAt = time.Time{}
-				want := observe.Marker{SessionID: id, DispatchID: resumeTestDispatchID, WorkspaceRoot: f.root, Instance: f.instancePath()}
+				want := observe.Marker{IDLeftAt: left, SessionID: id, DispatchID: resumeTestDispatchID, WorkspaceRoot: f.root, Instance: f.instancePath()}
 				if m != want {
 					t.Errorf("marker = %+v, want %+v", m, want)
 				}
@@ -175,9 +181,9 @@ func TestAResumedWorkerIsWatchedWhatElseFails(t *testing.T) {
 		}},
 		"the launch record isn't written": {id: lifecycleNewID, fail: func(t *testing.T) {
 			captureAs(t, lifecycleNewID)
-			prev := writeLaunchRecordFunc
-			writeLaunchRecordFunc = func(string, workspace.LaunchRecord) error { return errors.New("disk full") }
-			t.Cleanup(func() { writeLaunchRecordFunc = prev })
+			prev := launchreg.WriteLaunchRecord
+			launchreg.WriteLaunchRecord = func(string, workspace.LaunchRecord) error { return errors.New("disk full") }
+			t.Cleanup(func() { launchreg.WriteLaunchRecord = prev })
 		}},
 		"the stop note isn't removed": {id: lifecycleNewID, wantErr: true, fail: func(t *testing.T) {
 			captureAs(t, lifecycleNewID)

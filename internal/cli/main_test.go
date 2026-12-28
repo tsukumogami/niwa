@@ -20,8 +20,11 @@ import (
 	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/diskspace"
 	"github.com/tsukumogami/niwa/internal/enginebase"
+	"github.com/tsukumogami/niwa/internal/githubclient"
+	"github.com/tsukumogami/niwa/internal/provision"
 	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/removalpass"
+	"github.com/tsukumogami/niwa/internal/testutil/fixturews"
 	"github.com/tsukumogami/niwa/internal/testutil/ghstub"
 	"github.com/tsukumogami/niwa/internal/testutil/kotoenv"
 	"github.com/tsukumogami/niwa/internal/testutil/livegate"
@@ -86,6 +89,20 @@ func TestMain(m *testing.M) {
 		os.Unsetenv(config.CallerKeyEnv)
 		os.Unsetenv(codexThreadEnv)
 	}
+	// A run started from a background session inherits its job directory, which
+	// names that session as the caller. Tests that want one set it themselves,
+	// and a helper of theirs keeps it.
+	if os.Getenv(callerBindingHelperEnv) == "" {
+		os.Unsetenv(claudeJobDirEnv)
+	}
+	// A watch stage lists the credential-shaped names of the environment it
+	// runs in, so the developer's own would show in what the tests compare. A
+	// guard's child process keeps what its test gave it.
+	if os.Getenv(guardHelperArgsEnv) == "" && os.Getenv(callerStopEnv) == "" {
+		for _, name := range withheldEnvNames(os.Environ()) {
+			os.Unsetenv(name)
+		}
+	}
 	// Claude Code's jobs root follows CLAUDE_CONFIG_DIR (niwa#791), so a run
 	// from a shell that sets it would read the developer's jobs instead of the
 	// sandbox HOME the tests seed. Tests that want it set it themselves.
@@ -103,7 +120,7 @@ func TestMain(m *testing.M) {
 	// reader itself, and the ancestry tests' child runs keep the real one.
 	// Every dispatch mints a fresh caller key; the suite's are fixed, so a
 	// test comparing two launches compares what it changed.
-	newCallerKey = func() (string, error) { return suiteCallerKey, nil }
+	callerKeyFunc = func() (string, error) { return suiteCallerKey, nil }
 	// The same goes for niwa mode set's and niwa wait's caller: the suite
 	// places it as a person at a terminal, and a test about placement sets
 	// sessionCallerPlace itself.
@@ -130,6 +147,22 @@ func TestMain(m *testing.M) {
 	// lastMessageAccountHome itself.
 	sessionsPlace = func(string) attribution.Attribution { return suitePerson }
 	lastMessageAccountHome = func() (string, error) { return os.Getenv("HOME"), nil }
+	// So are the home the agents' session records are under and the one a
+	// dispatch reads the machine configuration of.
+	removalpass.CallerRecordsHome = fixturews.RecordsHome
+	dispatchAccountHome = func() (string, error) { return os.Getenv("HOME"), nil }
+	// The check of a sandboxed review's host reads the person's own settings
+	// and asks claude for its version. The suite's host passes it, and a test
+	// about it puts the real check in over a made-up one
+	// (useSandboxedHostCheck).
+	checkSandboxedHostFunc = func(context.Context) error { return nil }
+	// A stage reads the host's managed settings for names, and the suite's host
+	// has none.
+	managedSettingsDirs = nil
+	// The host can hold a sandbox too, whether or not this one has bwrap: a
+	// pass, a wake and an open refuse without it. A test about the probe puts
+	// its own in.
+	sandboxCapabilityCheck = func(context.Context) error { return nil }
 	// The suite's caller has a controlling terminal, though a CI runner has
 	// none; a test about a caller with none calls noTerminal. The ancestry
 	// tests' child runs have one too, so only what they're about holds them.
@@ -325,12 +358,12 @@ func runWithAgentStubs(m *testing.M) int {
 	// The fake forges these tests start answer on plain http at a loopback
 	// address, which only the functional build accepts. A test of what a
 	// release build refuses puts testhook's answer back.
-	releaseAPIURLLoopbackHTTP = func() bool { return true }
+	githubclient.LoopbackHTTP = func() bool { return true }
 
 	// A test that holds an instance's lock and expects the refusal shouldn't
 	// wait the production 20 seconds for it; one that tests the wait sets its
 	// own bound.
-	instanceLockWait = 300 * time.Millisecond
+	provision.LockWait = 300 * time.Millisecond
 
 	code := livegate.Main(m)
 

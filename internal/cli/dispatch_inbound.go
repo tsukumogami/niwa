@@ -32,12 +32,6 @@ const (
 // other message about this behavior can point at the same page.
 const inboundGuideURL = "https://github.com/tsukumogami/niwa/blob/main/docs/guides/session-message-acceptance.md"
 
-// crossSessionInboundAccept is the value config.CrossSessionInboundKey takes in
-// the launch settings document when the behavior is on. Off is expressed by
-// leaving the key out, never by another value, so the worker keeps whatever
-// the agent's own default is.
-const crossSessionInboundAccept = "accept"
-
 // The two values inboundResolution.source takes: which input decided.
 const (
 	inboundSourceFlag    = "--accept-session-messages"

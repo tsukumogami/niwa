@@ -15,6 +15,7 @@ import (
 
 	"github.com/tsukumogami/niwa/internal/filelock"
 	"github.com/tsukumogami/niwa/internal/hostdir"
+	"github.com/tsukumogami/niwa/internal/watch"
 )
 
 // A review or document session runs the `niwa watch guard-*` hooks on its tool
@@ -106,6 +107,78 @@ func newGuardHost(t *testing.T) guardHost {
 	return guardHost{home: home, root: root, inst: inst}
 }
 
+// The tool list's hook refuses every tool, listed or not, in a session whose
+// environment doesn't turn attachments off.
+func TestGuardToolsNeedsAttachmentsOff(t *testing.T) {
+	h := newGuardHost(t)
+	for value, want := range map[string]int{"1": 0, "true": 0, "0": 2, "false": 2, "": 2} {
+		t.Setenv(watch.AttachmentsOffEnv, value)
+		run := runNiwaCommand(t, h.home, h.inst, h.payload(t, "TaskList", nil), "watch", "guard-tools")
+		if run.code != want || (want == 2) != strings.Contains(run.stderr, "runs without "+watch.AttachmentsOffEnv) {
+			t.Errorf("%q: exit %d, stderr %q, want exit %d", value, run.code, run.stderr, want)
+		}
+	}
+	if err := os.Unsetenv(watch.AttachmentsOffEnv); err != nil {
+		t.Fatal(err)
+	}
+	if run := runNiwaCommand(t, h.home, h.inst, h.payload(t, "TaskList", nil), "watch", "guard-tools"); run.code != 2 {
+		t.Errorf("unset: exit %d, want 2", run.code)
+	}
+}
+
+// The hook refuses every tool in a session that has a credential-shaped
+// variable, set to a value or empty, whose name isn't on its list. It names
+// the variable and the line to run, and never shows a value.
+func TestGuardToolsNeedsCredentialsListed(t *testing.T) {
+	h := newGuardHost(t)
+	t.Setenv(watch.AttachmentsOffEnv, "1")
+	t.Setenv("NIWA_REAP_KEY", watchSecretFake)
+	t.Setenv("ANTHROPIC_API_KEY", watchSecretFake)
+	for name, tc := range map[string]struct {
+		set    map[string]string
+		listed string
+		args   []string
+		want   string // "" when the tool is allowed
+	}{
+		"none":                 {nil, "", nil, ""},
+		"listed":               {map[string]string{"FOO_TOKEN": watchSecretFake}, "BAR_KEY FOO_TOKEN", nil, ""},
+		"not listed":           {map[string]string{"FOO_TOKEN": watchSecretFake}, "BAR_KEY", nil, "FOO_TOKEN= niwa watch --once\n"},
+		"empty and not listed": {map[string]string{"FOO_TOKEN": ""}, "BAR_KEY", nil, "FOO_TOKEN= niwa watch --once\n"},
+		"two":                  {map[string]string{"FOO_TOKEN": watchSecretFake, "BAR_KEY": watchSecretFake}, "NIWA_CALLER_KEY", nil, ": BAR_KEY= FOO_TOKEN= niwa watch --once\n"},
+		"a longer name listed": {map[string]string{"FOO_TOKEN": watchSecretFake}, "MY_FOO_TOKEN", nil, "FOO_TOKEN= niwa watch --once\n"},
+		"no list":              {map[string]string{"FOO_TOKEN": watchSecretFake}, "", nil, "FOO_TOKEN= niwa watch --once\n"},
+		"a document":           {map[string]string{"FOO_TOKEN": watchSecretFake}, "", []string{"--document"}, "FOO_TOKEN= niwa watch --once\n"},
+		"no Bash":              {map[string]string{"FOO_TOKEN": watchSecretFake}, "", []string{"--no-bash"}, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Setenv(watch.WithheldNamesEnv, tc.listed)
+			for n, v := range tc.set {
+				t.Setenv(n, v)
+			}
+			run := runNiwaCommand(t, h.home, h.inst, h.payload(t, "TaskList", nil), append([]string{"watch", "guard-tools"}, tc.args...)...)
+			if strings.Contains(run.stdout+run.stderr, watchSecretFake) {
+				t.Error("the hook printed a value")
+			}
+			if tc.want == "" {
+				if run.code != 0 {
+					t.Errorf("exit %d, stderr %q, want the tool allowed", run.code, run.stderr)
+				}
+				return
+			}
+			if run.code != 2 || !strings.HasSuffix(run.stderr, tc.want) {
+				t.Errorf("exit %d, stderr %q, want exit 2 and a line that ends %q", run.code, run.stderr, tc.want)
+			}
+			again := "once the pull request's head moves"
+			if slices.Contains(tc.args, "--document") {
+				again = "accepted again in a new commit"
+			}
+			if !strings.Contains(run.stderr, again) {
+				t.Errorf("stderr %q doesn't say when the session is staged again (%q)", run.stderr, again)
+			}
+		})
+	}
+}
+
 func (h guardHost) payload(t *testing.T, tool string, input map[string]string) string {
 	t.Helper()
 	data, err := json.Marshal(map[string]any{
@@ -126,26 +199,14 @@ type guardCall struct {
 
 func guardCalls(t *testing.T, h guardHost) map[string]guardCall {
 	t.Helper()
-	stores := filepath.Join(h.home, "stores")
-	kotoHome := filepath.Join(h.home, ".koto")
 	return map[string]guardCall{
-		"guard-fs": {
-			args:    []string{"--root", h.inst, "--approve", "inside"},
-			refused: h.payload(t, "Write", map[string]string{"file_path": filepath.Join(h.root, "outside.txt")}),
-			allows:  h.payload(t, "Write", map[string]string{"file_path": filepath.Join(h.inst, "inside.txt")}),
-		},
-		"guard-read": {
-			args:    []string{"--store", filepath.Join(stores, "one", "live"), "--stores-root", stores, "--koto-home", kotoHome},
-			refused: h.payload(t, "Read", map[string]string{"file_path": filepath.Join(kotoHome, "config.toml")}),
-			allows:  h.payload(t, "Read", map[string]string{"file_path": filepath.Join(h.inst, "inside.txt")}),
-		},
 		"guard-bash": {
 			refused: h.payload(t, "Bash", map[string]string{"command": "niwa retask one"}),
 			allows:  h.payload(t, "Bash", map[string]string{"command": "ls"}),
 		},
 		"guard-tools": {
 			refused: h.payload(t, "WebFetch", map[string]string{"url": "https://example.com"}),
-			allows:  h.payload(t, "Read", map[string]string{"file_path": filepath.Join(h.inst, "inside.txt")}),
+			allows:  h.payload(t, "TaskList", nil),
 		},
 		"guard-skill": {
 			args:    []string{"--root", h.inst, "--plugin", "docs"},
@@ -213,6 +274,7 @@ func TestWatchGuardsPrintOnlyTheirAnswer(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	t.Setenv(watch.AttachmentsOffEnv, "1") // as in every session
 	workspaceFile := func(h guardHost) string { return filepath.Join(h.root, ".niwa", "workspace.toml") }
 	hosts := []struct {
 		name string
