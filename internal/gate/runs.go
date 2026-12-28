@@ -39,6 +39,9 @@ type RunInfo struct {
 	// Reason says why there is no answer, when there's none. Empty reads
 	// as ReasonRunLookup.
 	Reason string
+	// NoFile, with ReasonRunNotFound, says the workflow is there and the
+	// branch or tag the dispatch names doesn't hold its file.
+	NoFile bool
 }
 
 // RunLookup reads the workflow a target names. ok is false when it can't
@@ -116,6 +119,9 @@ func ResolveRuns(ops []shellops.Operation, lookup RunLookup, isRelease func(stri
 		switch {
 		case !ok:
 			op.Reason = cmp.Or(info.Reason, ReasonRunLookup)
+			if info.NoFile {
+				op.NoFile = op.Run
+			}
 			op.Run = nil
 			out = append(out, op)
 		case slices.ContainsFunc(names, isRelease):
@@ -130,6 +136,19 @@ func ResolveRuns(ops []shellops.Operation, lookup RunLookup, isRelease func(stri
 // file for one, so the dispatch's hint would ask for something that doesn't
 // help.
 const hintRerunAnswer = "GitHub's answers about the run, its job and its workflow are incomplete or don't agree, so the gate can't tell which workflow it is; a session holding cut-release can run it"
+
+// hintRerunNotFound is ReasonRunNotFound's hint for a re-run.
+const hintRerunNotFound = "GitHub has no such run, job or workflow, or gh's login can't see the repository; check the id and the repository, since the same command stays refused"
+
+// noFileHint is ReasonRunNotFound's hint for a dispatch whose workflow is
+// there and whose branch or tag doesn't hold the file. It names both.
+func noFileHint(t shellops.RunTarget) string {
+	where := "the default branch"
+	if t.Ref != "" {
+		where = "a branch or tag named " + ShownPath(t.Ref, PathEnv{})
+	}
+	return "GitHub has no " + ShownPath(t.Workflow, PathEnv{}) + " on " + where + "; name a branch with it; the same command stays refused"
+}
 
 // Hints for the re-runs and dispatches no lookup is made for. Each says what
 // to write so that one is, except for a repository dispatch, which starts

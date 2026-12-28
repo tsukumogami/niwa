@@ -221,7 +221,7 @@ var rewriteHints = map[string]string{
 	shellops.ReasonGhExtension:       "use a built-in gh command",
 	shellops.ReasonGhSubcommand:      "use a gh subcommand the gate knows",
 	shellops.ReasonGitSubcommand:     "use a built-in git command, not an alias",
-	shellops.ReasonUnlistedWorkflow:  hintDispatchForm, // a re-run has its own: see unlistedHint
+	shellops.ReasonUnlistedWorkflow:  hintDispatchForm, // a re-run and a repository dispatch have their own: see unlistedHint
 	shellops.ReasonGhFlags:           "write the subcommand first, each flag once as gh's manual names it, its value literal; give one endpoint; write a repository or {branch} out",
 	shellops.ReasonGhMethodHeader:    "give the method with -X, and write each header's name out",
 	shellops.ReasonGraphQLInput:      "put the query inline in -f query=, once",
@@ -246,11 +246,11 @@ var rewriteHints = map[string]string{
 	shellops.ReasonParallelWord:      "write out the words of parallel's command: one the gate can't read may hold a {= =} string, which parallel runs as code",
 	ReasonRef:                        "push a full refs/heads/ or refs/tags/ refspec",
 	ReasonForgeTool:                  "use a tool the gate lists",
-	ReasonRunLookup:                  "gh is missing or not logged in, or GitHub couldn't be reached or gave an error; check that gh api works here, then run the command again",
-	ReasonRunNotFound:                "GitHub has no such run, job or workflow that gh's login can see, or a branch named doesn't hold the file; check the id or the file, any branch named and the repository, since the same command stays refused",
+	ReasonRunLookup:                  "gh is missing or not logged in, or GitHub couldn't be reached or gave an error, or this folder has no GitHub repository; check gh, name the repository with -R if none is, then run the command again",
+	ReasonRunNotFound:                "GitHub has no such workflow, or gh's login can't see the repository; check the file's name and the repository, since the same command stays refused",
 	ReasonRunTimeLimit:               "the gate's time limit for reading a workflow (1 s at most) passed before GitHub had answered; run the command again",
 	ReasonRunAnswer:                  "GitHub's answers don't settle one workflow and its name, or the gate can't read the file; check that it's laid out in plain block style with each top-level key on a line of its own, and that it gives its name on one line, simple text in quotes",
-	ReasonRunLimit:                   "reading its workflow takes more gh calls than the gate makes for one command; name one run, job or workflow, and no option gh doesn't have",
+	ReasonRunLimit:                   "reading its workflow takes more gh calls than the gate makes for one command; name one run, job or workflow",
 	ReasonHomeUnread:                 "neither HOME nor the account's home can be read, so this may be GNU parallel's configuration; set HOME in the session's launch environment",
 }
 
@@ -381,6 +381,10 @@ func unresolvedReason(op shellops.Operation, hint bool) string {
 		h = unlistedHint(op.Argv)
 	case why == ReasonRunAnswer && unlistedHint(op.Argv) == hintRerunForm:
 		h = hintRerunAnswer
+	case why == ReasonRunNotFound && op.NoFile != nil:
+		h = noFileHint(*op.NoFile)
+	case why == ReasonRunNotFound && unlistedHint(op.Argv) == hintRerunForm:
+		h = hintRerunNotFound
 	}
 	r := "unresolved (" + vocab(why, known) + "); could be " + couldBeText(op.CouldBe)
 	if hint {

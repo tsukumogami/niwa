@@ -2925,8 +2925,12 @@ file's name. A dispatch whose file or name it can't read is refused. It reads
 a file in the layout workflow files normally have: each line that starts at
 the left margin is blank, a comment, a key of its own or a `- ` list item,
 with at most one bare `---` before them all. A bracket closing at the margin,
-a `%YAML` line or a byte order mark isn't read. The `name` is one line of
-text, plain or in quotes with no escapes.
+a `%YAML` line or a byte order mark isn't read. The `name` is one line: text
+in quotes with no escapes, or plain text that starts with a letter or digit
+and that YAML can only read as text, which `on`, `2026` and `a: b` aren't. No
+indented line follows it. The name GitHub gives the workflow counts too, and when a branch
+and a tag share the name given, so do both files' names. A file with no
+`name` goes by its path.
 
 A re-run's workflow is the entry in the list with the run's workflow id. When
 the list's first hundred entries don't hold it, or gh can't read the list, it
@@ -2998,6 +3002,12 @@ made of ASCII letters, digits and `. _ / + - # @ = ,`. A REST dispatch
 that takes its fields from a file (`--input`), or whose `ref` is given with
 `-F` as a number, `true`, `false` or `null`, isn't looked up.
 
+Some spellings of a dispatch that passed before are refused now, because they
+aren't looked up: a branch or tag that is empty, given twice or holds another
+character than those, `--json=true`, a REST body from `--input`, and a REST
+path with a `?` or a `%` in it; write
+`gh workflow run ci.yml --ref dev -f key=value` instead.
+
 The gate also keeps its earlier checks behind that rule: a line that writes
 one of those variables, runs `env` with an option or runs a program that
 switches user drops the target even before the shape is checked.
@@ -3030,12 +3040,13 @@ a reason that says what went wrong:
 
 | Reason | What happened | What to do |
 |--------|---------------|------------|
-| `run-lookup` | gh is missing, or it failed: it isn't logged in, can't reach GitHub, or GitHub answered with an error other than "not found" | Check that gh is logged in and that GitHub can be reached. Then run it again |
-| `run-not-found` | GitHub has no such run, job or workflow, or gh's login can't see it, or the branch or tag a dispatch names doesn't exist or doesn't hold the file | Check the id, the file, the branch and the repository. Running the same command again doesn't help |
+| `run-lookup` | gh is missing, or it failed: it isn't logged in, can't reach GitHub, GitHub answered with an error other than "not found", or the command names no repository and its directory has none on GitHub | Check that gh is logged in and that GitHub can be reached, and name the repository with `-R` if the directory has none. Then run it again |
+| `run-not-found` | GitHub has no such run, job or workflow, or gh's login can't see the repository | Check the id or the file's name, and the repository. Running the same command again doesn't help |
+| `run-not-found`, naming a branch | GitHub has the workflow, and the branch or tag the dispatch names doesn't exist or doesn't hold the file. The refusal gives the file and the branch or tag, or says "the default branch" when the command names none | Name a branch or tag that holds the file |
 | `run-time-limit` | The time limit passed before GitHub had answered every read | Run it again. If it keeps happening, wait until GitHub answers faster, or re-run a job by its run's id |
 | `run-answer`, a dispatch | GitHub answered, but the answers don't settle one workflow and its name: a field is missing, two answers disagree, or the gate can't read the file's layout or its `name` | Check that the file has the layout above and that its `name` is simple text in quotes on one line |
 | `run-answer`, a re-run | The answers about the run, its job and its workflow are incomplete or don't agree, as for a run that has no jobs | A session holding `cut-release` can run it |
-| `run-read-limit` | The command needed more than six `gh` calls, as one with options gh doesn't have can | Name one run, job or workflow, with gh's own options |
+| `run-read-limit` | The command needed more than six `gh` calls. None of the forms above does | Name one run, job or workflow |
 
 ```text
 unresolved (run-time-limit); could be release-workflow; the gate's time limit for reading a workflow (1 s at most) passed before GitHub had answered; run the command again

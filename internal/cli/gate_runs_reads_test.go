@@ -2,6 +2,7 @@ package cli
 
 import (
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -182,6 +183,44 @@ func TestGateHookSilentGHIsDecidedInsideTheWatchdog(t *testing.T) {
 	}
 }
 
+// slowPayload is a payload that arrives after a wait.
+type slowPayload struct {
+	wait time.Duration
+	r    io.Reader
+}
+
+func (s *slowPayload) Read(p []byte) (int, error) {
+	time.Sleep(s.wait)
+	s.wait = 0
+	return s.r.Read(p)
+}
+
+// The lookup's end is counted from the start of the hook's call, so a payload
+// that came late leaves it less time: a silent gh is given up before the
+// watchdog's end, not after it.
+func TestGateHookLatePayloadShortensTheLookup(t *testing.T) {
+	gateTestEnv(t)
+	_, inst := gateWorkspace(t, authority.Autonomous, authority.MergePR)
+	prev := gateWatchdog
+	t.Cleanup(func() { gateWatchdog = prev })
+	gateWatchdog = productionGateWatchdog
+	setRunLookup(t, time.Hour, gateRunLookupMax)
+	hang := ghReplies{}
+	for _, r := range ghReads {
+		hang[r.name] = ghReply{hang: true}
+	}
+	stubGHReplies(t, hang)
+	const late = 900 * time.Millisecond
+	payload := gatePayloadJSON(t, showSessionA, "Bash", map[string]any{"command": rerunJobCmd}, "bypassPermissions", inst)
+	start := time.Now()
+	doc, _, _ := gateHook(inst, &slowPayload{wait: late, r: strings.NewReader(payload)})
+	// Counted from the payload, it would take late longer.
+	if took, limit := time.Since(start), gateWatchdog-gateRunLookupReserve+late/2; took > limit {
+		t.Errorf("the hook took %v, want under %v", took, limit)
+	}
+	wantVerdict(t, rerunJobCmd, doc, gate.VerdictDeny, "unresolved (run-time-limit)")
+}
+
 // A run's re-run and a dispatch take one round trip: with 600 ms per read,
 // two reads made one after the other are past the budget. A command that ran
 // out of time on a busy machine has three tries.
@@ -281,19 +320,55 @@ func TestGateHookRunLookupSaysWhatIsMissing(t *testing.T) {
 	good := workflowReplies(ciFile, "CI").with("list", ghReply{body: emptyList})
 	for _, f := range lookupForms {
 		for _, read := range f.reads {
-			missing := ghReply{missing: true}
+			missing, says := ghReply{missing: true}, "or gh's login can't see the repository"
 			if read == "file" {
 				// The query answers null for a file or a branch that isn't there.
-				missing = ghReply{body: fileReplies("null", "null", "null")}
+				missing, says = ghReply{body: fileReplies("null", "null", "null")}, `GitHub has no "ci.yml" on a branch or tag named "dev"`
 			}
 			stubGHReplies(t, good.with(read, missing))
-			wantVerdict(t, read+" missing: "+f.cmd, bash(t, inst, showSessionA, f.cmd, "bypassPermissions"),
-				gate.VerdictDeny, "unresolved (run-not-found)", "release-workflow", "any branch named")
+			doc := bash(t, inst, showSessionA, f.cmd, "bypassPermissions")
+			wantVerdict(t, read+" missing: "+f.cmd, doc, gate.VerdictDeny, "unresolved (run-not-found)", "release-workflow", says)
+			if read != "file" && strings.Contains(doc.Reason, "branch") {
+				t.Errorf("%s missing: %s: reason %q blames a branch", read, f.cmd, doc.Reason)
+			}
 			// A gh that fails gave no answer, even when it printed a whole one.
 			for _, body := range []string{"", good[read].body} {
 				stubGHReplies(t, good.with(read, ghReply{fail: true, body: body}))
 				wantVerdict(t, read+" failing: "+f.cmd, bash(t, inst, showSessionA, f.cmd, "bypassPermissions"),
 					gate.VerdictDeny, "unresolved (run-lookup)", "release-workflow", "run the command again")
+			}
+		}
+	}
+}
+
+// A dispatch whose file isn't on the branch or tag it names is refused with
+// both names, and one that names none with the default branch. When GitHub
+// has no such workflow, or its login can't see the repository, the refusal
+// speaks of no branch.
+func TestGateHookDispatchNamesTheBranchWithoutTheFile(t *testing.T) {
+	gateTestEnv(t)
+	_, inst := gateWorkspace(t, authority.Autonomous, authority.MergePR)
+	setRunLookup(t, time.Minute, gateRunLookupMax)
+	good := workflowReplies(ciFile, "CI")
+	noFile := good.with("file", ghReply{body: fileReplies("null", "null", "null")})
+	for c, says := range map[string]string{
+		"gh workflow run ci.yml -R o/r --ref rel/1.x":                              `GitHub has no "ci.yml" on a branch or tag named "rel/1.x"; `,
+		"gh api -X POST repos/o/r/actions/workflows/ci.yml/dispatches -f ref=v1.2": `GitHub has no "ci.yml" on a branch or tag named "v1.2"; `,
+		"gh workflow run ci.yml -R o/r":                                            `GitHub has no "ci.yml" on the default branch; `,
+		"gh workflow run ci.yml":                                                   `GitHub has no "ci.yml" on the default branch; `,
+	} {
+		stubGHReplies(t, noFile)
+		wantVerdict(t, c, bash(t, inst, showSessionA, c, "bypassPermissions"),
+			gate.VerdictDeny, "unresolved (run-not-found)", "release-workflow", says)
+		for name, r := range map[string]ghReplies{
+			"no such workflow":   noFile.with("workflow", ghReply{missing: true}),
+			"no such repository": good.with("workflow", ghReply{missing: true}).with("file", ghReply{body: `{"data":{"repository":null}}`, fail: true}),
+		} {
+			stubGHReplies(t, r)
+			doc := bash(t, inst, showSessionA, c, "bypassPermissions")
+			wantVerdict(t, name+": "+c, doc, gate.VerdictDeny, "unresolved (run-not-found)", "GitHub has no such workflow, or gh's login can't see the repository")
+			if strings.Contains(doc.Reason, "branch") {
+				t.Errorf("%s: %s: reason %q blames a branch", name, c, doc.Reason)
 			}
 		}
 	}

@@ -188,4 +188,9 @@ func TestRunReasonsAreWhole(t *testing.T) {
 			}
 		}
 	}
+	op := shellops.Operation{Kind: shellops.Unresolved, CouldBe: []shellops.Kind{shellops.ReleaseWorkflow}, Reason: ReasonRunNotFound,
+		NoFile: &shellops.RunTarget{Workflow: strings.Repeat("w", 200) + ".yml", Ref: "start/" + strings.Repeat("r", 200) + "/end"}}
+	if r := unresolvedReason(op, true); len(r) >= MaxReason || !strings.Contains(r, `.yml" on a branch`) || !strings.Contains(r, `"start/`) || !strings.Contains(r, `/end"; `) {
+		t.Errorf("long names: a reason of %d bytes, want both ends of each name and under %d: %s", len(r), MaxReason, r)
+	}
 }

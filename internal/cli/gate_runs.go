@@ -26,7 +26,8 @@ import (
 // unresolved, with a reason that says why.
 //
 // The hint of gate.ReasonRunTimeLimit and docs/guides/gate-policy.md give the
-// budget as a number: change them with it.
+// budget as a number, and the guide the reserve and the number of calls:
+// change them with it.
 var (
 	gateRunLookupBudget  = time.Second
 	gateRunLookupReserve = 200 * time.Millisecond
@@ -34,11 +35,11 @@ var (
 )
 
 // ghRunLookup returns a lookup that reads runs with the gh on PATH, the one
-// the command itself would run, for a gate call whose work began at started.
+// the command itself would run, for a gate call that began at called.
 // It only reads: GETs, and one GraphQL query (ghWorkflowFileQuery).
-func ghRunLookup(started time.Time) gate.RunLookup {
+func ghRunLookup(called time.Time) gate.RunLookup {
 	deadline := time.Now().Add(gateRunLookupBudget)
-	if last := started.Add(gateWatchdog - gateRunLookupReserve); last.Before(deadline) {
+	if last := called.Add(gateWatchdog - gateRunLookupReserve); last.Before(deadline) {
 		deadline = last
 	}
 	calls := 0
@@ -81,7 +82,7 @@ type ghWorkflow struct {
 
 // rerun reads the workflow of a run, or of a job's run. The workflow is the
 // one the run's workflow_id names, and its own path and name are what
-// decide; the job's workflow_name and the run's path don't decide alone. A
+// decide; neither the job's workflow_name nor the run's path clears it alone. A
 // run's name is its run-name, which the workflow can set to anything, so it
 // isn't read. The run's path has to be the workflow's.
 //
@@ -220,7 +221,7 @@ func (r *ghReader) dispatch() gate.RunInfo {
 		info.Also = append(info.Also, name)
 	}
 	if len(info.Also) == 0 {
-		return gate.RunInfo{Reason: gate.ReasonRunNotFound}
+		return gate.RunInfo{Reason: gate.ReasonRunNotFound, NoFile: true}
 	}
 	return info
 }

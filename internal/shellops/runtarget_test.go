@@ -252,8 +252,8 @@ func TestDispatchTargetRef(t *testing.T) {
 	}
 }
 
-// -r is --ref only under gh workflow run: under gh pr merge it's --rebase and
-// takes no value.
+// -r is --ref under gh workflow run: under gh pr merge it's --rebase and takes
+// no value.
 func TestShortRefFlagOnlyUnderWorkflowRun(t *testing.T) {
 	for cmd, want := range map[string]string{
 		"gh pr merge -r 12": "pr-merge",

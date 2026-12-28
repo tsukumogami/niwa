@@ -609,8 +609,8 @@ func (c *classifier) workflowName(w arg, r ghReading, argvW []string, sc *scope,
 
 // workflowRunRef is the ref a gh workflow run names, "" when it names none.
 // ok is false when the line doesn't settle it: --ref twice, a value that
-// isn't a literal ref name (see refName), or one that may be another flag's
-// value.
+// isn't a literal ref name (see refName), one that may be another flag's
+// value, or --json with a value.
 func workflowRunRef(r ghReading) (ref string, ok bool) {
 	for _, f := range r.flagsNamed("--json") {
 		// It takes no value: the inputs come on stdin.
