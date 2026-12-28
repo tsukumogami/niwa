@@ -698,10 +698,21 @@ jobs:
                 status=""
                 took=""
                 read -r status took < "$RUNNER_TEMP/cli-test-$half.status" || true
-                if [ "$status" = 0 ]; then
+                # go test passes too when it ran fewer tests than it was asked
+                # for, so a half that passed has to have finished its whole
+                # list, as scripts/ci/unit-suite.sh checks on Linux.
+                fault=""
+                if [ "$status" != 0 ]; then
+                  fault="exit ${status:-unknown: the run left no status}"
+                elif ! jq -n -R -r 'inputs | try fromjson catch empty | select(type == "object" and (.Test | type) == "string") | select(.Action == "pass" or .Action == "fail" or .Action == "skip") | .Test | select(contains("/") | not)' "$RUNNER_TEMP/cli-test-$half.json" > "$RUNNER_TEMP/cli-finished-$half.txt"; then
+                  fault="the tests that finished couldn't be read"
+                elif ! scripts/ci/check-split.sh "$cli_pkg, half $half, asked for and finished" "$RUNNER_TEMP/cli-mine-$half.txt" "$RUNNER_TEMP/cli-finished-$half.txt"; then
+                  fault="it didn't run the tests it was given"
+                fi
+                if [ -z "$fault" ]; then
                   echo "$cli_pkg, half $half: passed in $took s, building included"
                 else
-                  echo "::error::$cli_pkg, half $half: FAILED (exit ${status:-unknown: the run left no status})"
+                  echo "::error::$cli_pkg, half $half: FAILED ($fault)"
                   failed=1
                 fi
               done

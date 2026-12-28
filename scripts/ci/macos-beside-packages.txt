@@ -9,8 +9,9 @@
 # A part runs as two processes side by side, and a package here makes a third.
 # Most tests in a part run one after another, so the three don't fill the
 # machine's three processors, though they slow each other down. On three
-# processors of a Linux machine a part's slower half took 9% longer beside
-# internal/gate and 3% longer beside internal/removal than alone.
+# processors of a Linux machine a part's slower half took 191 s beside
+# internal/gate and 175 s alone, and 159 s beside internal/removal and 155 s
+# alone. That's one run each, so the smaller difference may be chance.
 # Keep a package away from the part expected to be slowest. go test should take
 # less than 800 seconds for each half of a part, whose limit is 30 minutes. When
 # halves often take longer, or a package gets near its own limit of 20 minutes,

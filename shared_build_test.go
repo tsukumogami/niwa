@@ -11,11 +11,12 @@ import (
 	"testing"
 )
 
-// The two programs nearly every fixture needs are built once in a test process,
-// since building them took most of the time of a case. The tests share the
-// files and only run them or link to them: TestMain fails the run when one of
-// them or its folder has changed. A test that needs another build, or a file it
-// can move, takes buildTool.
+// The two programs nearly every fixture needs are built once in a test process.
+// Three of the slowest cases built their own before. Sharing took from 19 to 42%
+// off their time and about a quarter off the whole package's, in one run before
+// and one after on Linux. The tests share the files and only run them or link to
+// them: TestMain fails the run when one of them or its folder has changed. A test
+// that needs another build, or a file it can move, takes buildTool.
 var (
 	builtNiwa    = &sharedBuild{pkg: "./cmd/niwa", args: []string{"-tags", "niwa_functional"}}
 	builtStandIn = &sharedBuild{pkg: "./test/standin/agent"}

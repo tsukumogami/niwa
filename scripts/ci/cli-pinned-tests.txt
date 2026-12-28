@@ -37,12 +37,17 @@
 # least time, when the others still went by their place in the list. A part
 # beside a package (scripts/ci/macos-beside-packages.txt) counted as slower.
 #
-# They stayed where they were when the others began to go by their names, since
-# the parts come out near enough to each other that way (see below). With the 5365 tests macOS had
-# at 049b281ec the parts get 1352, 1367, 1350 and 1296, the 50 pinned ones among
-# them. Their go test time is estimated from three runs of main in four parts:
-# 52216114939 (5a14fbc71), 52225151233 (ba14865dc) and 52228668130 (049b281ec).
-# The times beside the pins below are still those of the older runs.
+# They stayed where they were when the others began to go by their names: the
+# estimate below puts each part well below its limit of 30 minutes. They stayed
+# again when each part became two halves. Only the unit got a half of its own.
+# The other pins go to the half their name gives, since only part 2's halves had
+# been timed, so how even the halves of the other parts are wasn't known.
+#
+# With the 5365 tests macOS had at 049b281ec the parts get 1352, 1367, 1350 and
+# 1296, the 50 pinned ones among them. Their go test time is estimated from three
+# runs of main in four parts: 52216114939 (5a14fbc71), 52225151233 (ba14865dc)
+# and 52228668130 (049b281ec). The times beside the pins below are still those of
+# the older runs.
 #
 # These are times for a part run as one process, as it was in those runs. As two
 # halves side by side a part takes less: in run 52262399993 the slower half of
@@ -71,9 +76,9 @@
 # A pin that goes from a part with no package beside it to one that has one takes
 # longer there: at most 1.07 times as long beside internal/gate (run 51979612150)
 # and 1.24 times beside internal/removal (run 51991116385), and as much less the
-# other way. If placing the pins again isn't enough, move a package or split
-# again. Don't move single tests after one run: the runner's speed changes a
-# part's time more than they do.
+# other way. In both runs a part was still one process. If placing the pins again
+# isn't enough, move a package or split again. Don't move single tests after one
+# run: the runner's speed changes a part's time more than they do.
 
 0a TestPipelineWalkProbes                                            # unit; 35.4 s
 0a TestApplyPipelineReachersAreAnnotated                             # unit; 32.7 s
