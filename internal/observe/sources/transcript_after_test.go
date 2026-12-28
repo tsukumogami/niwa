@@ -144,6 +144,7 @@ func TestReadTurnAfterACutTurn(t *testing.T) {
 		// A prompt the model never answered isn't cut off.
 		"clean, then an unanswered prompt":             {[]string{human(1), laterAnswer(2), human(4)}, TurnRanAfter, TurnAfterUnknown},
 		"unanswered, then a clean scheduled one":       {[]string{human(1), timer(4), laterAnswer(5)}, TurnAfterUnknown, TurnAfterUnknown},
+		"cut off, an unanswered one, then a scheduled": {[]string{human(1), cut(2), human(3), timer(4), laterAnswer(5)}, TurnRanAfter, TurnAfterUnknown},
 		"clean, then only an API error":                {[]string{human(1), laterAnswer(2), human(3), apiError}, TurnRanAfter, TurnAfterUnknown},
 		"clean, then a command of Claude Code's own":   {[]string{human(1), laterAnswer(2), command(3)}, TurnRanAfter, TurnRanAfter},
 		"clean, a command, a clean scheduled one":      {[]string{human(1), laterAnswer(2), command(3), timer(4), laterAnswer(5)}, TurnRanAfter, TurnRanAfter},
@@ -170,6 +171,7 @@ func TestReadTurnAfterACutTurn(t *testing.T) {
 		"the turn stopped, interrupted":                         {[]string{marker(3)}, TurnAfterUnknown, TurnInterruptedAfter},
 		"the turn stopped, interrupted, the marker as a result": {[]string{inResult}, TurnAfterUnknown, TurnInterruptedAfter},
 		"the turn stopped, answered on, then interrupted":       {[]string{cut(1), marker(3)}, TurnAfterUnknown, TurnInterruptedAfter},
+		"the turn stopped, ended, then the marker":              {[]string{laterAnswer(1), marker(3)}, TurnAfterUnknown, TurnAfterUnknown},
 		"the turn stopped, interrupted, a clean scheduled one":  {[]string{marker(3), timer(4), laterAnswer(5)}, TurnAfterUnknown, TurnInterruptedAfter},
 		"the turn stopped, interrupted, a scheduled one cut":    {[]string{marker(3), timer(4), cut(5)}, TurnAfterUnknown, TurnInterruptedAfter},
 		"the turn stopped, interrupted, then a clean one":       {[]string{marker(3), human(4), laterAnswer(5)}, TurnRanAfter, TurnRanAfter},

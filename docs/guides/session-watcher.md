@@ -1736,8 +1736,8 @@ answer to it, with no other prompt between the two. When the mark has no
 `turn_id`, only the time tells what came after the stop, and more is asked: the
 model has to have ended that turn itself (`stop_reason` `end_turn` on its last
 answer), no turn after it may have been cut off or interrupted, no prompt after it
-may be unanswered (a command Claude Code handles itself and what it printed
-aside), and every line after it has to be readable.
+may be unanswered (a command Claude Code handles itself and its standard
+output aside), and every line after it has to be readable.
 
 Each pass looks, and reads the transcript again only when it has changed.
 Another last line isn't enough, and neither is a session that is running. An owed
