@@ -1151,7 +1151,8 @@ func retaskCore(ctx context.Context, v workerView, c retaskCaller) (res retaskRe
 	}
 	// resume names retask only for a worker the checks from here to (4b) pass
 	// for the command, and runs them through retaskWouldTake: a check added
-	// here for the command goes there too.
+	// here for the command goes there too. The hold check below is the
+	// exception: resume has asked for the hold itself, under the same lock.
 	if res, err := r.rereadUnderLock(); err != nil {
 		return res, err
 	}

@@ -16,6 +16,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/github"
 	"github.com/tsukumogami/niwa/internal/launchreg"
 	"github.com/tsukumogami/niwa/internal/removalpass"
+	"github.com/tsukumogami/niwa/internal/testutil/claudestub"
 	"github.com/tsukumogami/niwa/internal/watch"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
@@ -350,6 +351,87 @@ func TestProgramHold_ThePassDoesNotContinueAHeldReview(t *testing.T) {
 	}
 	if stops, wakes := p.counts(t); stops != 1 || wakes != 1 {
 		t.Errorf("with no hold %d stops and %d wakes, want one of each", stops, wakes)
+	}
+}
+
+// addSecondReview stages another review of the fixture's pull request that could
+// be continued as well, and returns its record.
+func addSecondReview(t *testing.T, f *watchContinueFixture) watch.StagedRecord {
+	t.Helper()
+	const handle, short = "watch_acme_widget_7-cdcdcdcd", "cdcdcdcd"
+	rec := f.loadRecord(t)
+	rec.Handle, rec.ShortID, rec.SessionID = handle, short, short+"-1111-4111-8111-111111111111"
+	rec.InstancePath = filepath.Join(f.root, "test-ws+"+handle)
+	if err := writeMinimalInstanceState(rec.InstancePath); err != nil {
+		t.Fatal(err)
+	}
+	rec.ReadPlaces = testPlaces(rec.InstancePath, true)
+	if err := watch.ApplyReviewSettings(rec.InstancePath, true, rec.ReadPlaces); err != nil {
+		t.Fatal(err)
+	}
+	var err error
+	if rec.SettingsDigest, err = watch.ReviewSettingsDigest(rec.InstancePath); err != nil {
+		t.Fatal(err)
+	}
+	respawn := testReviewLaunch(rec.InstancePath, handle, "p", "", true, rec.ReadPlaces, watchLaunchEnv(f.root, rec.ReapKey)).Passthrough
+	if rec.LaunchOptionsDigest, err = watch.LaunchOptionsDigest(respawn); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.stub.AddSession(claudestub.Session{Short: short, SessionID: rec.SessionID, Cwd: rec.InstancePath, Alive: true, Status: "idle", Respawn: respawn}); err != nil {
+		t.Fatal(err)
+	}
+	if err := watch.SaveStagedRecord(f.root, rec); err != nil {
+		t.Fatal(err)
+	}
+	return rec
+}
+
+// A held review that could be continued but for the hold keeps another review of
+// its pull request from being continued, whichever of the two is read first. One
+// that is halted as well doesn't.
+func TestProgramHold_AHeldReviewKeepsAnotherOfItsPullRequestFromContinuing(t *testing.T) {
+	f := newWatchContinueFixture(t, true, nil)
+	pair := []watch.StagedRecord{f.loadRecord(t), addSecondReview(t, f)}
+	id := watch.HandledIdentity("acme", "widget", 7)
+	continued := func(t *testing.T) string {
+		t.Helper()
+		live, continuable, err := liveStagedSessions(t.Context(), f.root, true)
+		if err != nil || !live[id] {
+			t.Fatalf("live %v, %v", live, err)
+		}
+		return continuable[id].Handle
+	}
+	for i, held := range pair {
+		other := pair[1-i]
+		t.Run(held.Handle, func(t *testing.T) {
+			holdSession(t, f.root, held.InstancePath, held.SessionID)
+			if got := continued(t); got != "" {
+				t.Errorf("review %s is continuable beside a held one", got)
+			}
+			halted := held
+			halted.ContinuationHalted = "a wake wasn't confirmed"
+			if err := watch.SaveStagedRecord(f.root, halted); err != nil {
+				t.Fatal(err)
+			}
+			if got := continued(t); got != other.Handle {
+				t.Errorf("beside a held review that is halted, %q is continuable, want %s", got, other.Handle)
+			}
+			dropHold(t, f.root, held.SessionID)
+			// With the hold over and the other review's record gone, the held
+			// one is continuable by itself.
+			if err := watch.SaveStagedRecord(f.root, held); err != nil {
+				t.Fatal(err)
+			}
+			if err := watch.DeleteStagedRecord(f.root, other.Handle); err != nil {
+				t.Fatal(err)
+			}
+			if got := continued(t); got != held.Handle {
+				t.Errorf("by itself with no hold, %q is continuable, want %s", got, held.Handle)
+			}
+			if err := watch.SaveStagedRecord(f.root, other); err != nil {
+				t.Fatal(err)
+			}
+		})
 	}
 }
 

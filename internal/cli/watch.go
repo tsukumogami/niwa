@@ -1024,9 +1024,10 @@ func liveStagedSessions(ctx context.Context, root string, sandbox bool) (live ma
 		}
 		// A review a program holds is live and never continued. One that could be
 		// continued but for the hold keeps every other review of its pull request
-		// from it too; a held one the check above turned down doesn't. The prune
-		// has said it is held, and the retask core asks again under the
-		// instance's lock.
+		// from it too, as two that could be continued do without a hold. A held
+		// one the check above turned down doesn't, since a review that couldn't
+		// be continued, held or not, is no choice between two. The prune has said
+		// it is held, and the retask core asks again under the instance's lock.
 		if programHoldFunc(root, rec.InstancePath, rec.SessionID).Reason != "" {
 			delete(continuable, id)
 			ambiguous[id] = true

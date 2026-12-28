@@ -6,7 +6,6 @@ import (
 	"io"
 	"maps"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -25,20 +24,16 @@ import (
 type heldStart struct {
 	name  string
 	setup func(*retaskFixture, *retaskSetup)
-	// ownProcess is true when the program runs the session itself, in a
-	// process Claude Code's listing doesn't show.
-	ownProcess bool
-	run        func(t *testing.T, rf *retaskFixture) (stdout string, err error)
+	run   func(t *testing.T, rf *retaskFixture) (stdout string, err error)
 }
 
 var heldStarts = []heldStart{
 	{
 		// With the job entry gone nothing tells niwa resume that the session
 		// runs: it refuses one the listing shows running.
-		name:       "resume of a session the program runs itself",
-		setup:      func(_ *retaskFixture, s *retaskSetup) { s.Session = nil },
-		ownProcess: true,
-		run:        runHeldResume,
+		name:  "resume of a session with no job entry",
+		setup: func(_ *retaskFixture, s *retaskSetup) { s.Session = nil },
+		run:   runHeldResume,
 	},
 	{
 		name:  "retask of a running idle worker",
@@ -46,10 +41,9 @@ var heldStarts = []heldStart{
 		run:   runHeldRetask,
 	},
 	{
-		name:       "retask of a stopped worker the program runs itself",
-		setup:      stoppedWorker,
-		ownProcess: true,
-		run:        runHeldRetask,
+		name:  "retask of a stopped worker",
+		setup: stoppedWorker,
+		run:   runHeldRetask,
 	},
 }
 
@@ -83,29 +77,7 @@ func newHeldStart(t *testing.T, c heldStart) *retaskFixture {
 			t.Fatal(err)
 		}
 	}
-	if c.ownProcess {
-		runOwnProcess(t)
-	}
 	return rf
-}
-
-// runOwnProcess is the program's own process for the session: it runs until the
-// test ends.
-func runOwnProcess(t *testing.T) {
-	t.Helper()
-	cmd := exec.Command("cat")
-	in, err := cmd.StdinPipe()
-	if err != nil {
-		t.Fatal(err)
-	}
-	cmd.Stdout = io.Discard
-	if err := cmd.Start(); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		_ = in.Close()
-		_ = cmd.Wait()
-	})
 }
 
 // workerPids is the process each live job of the stand-in lists.
@@ -267,6 +239,47 @@ func TestProgramHold_KeepsASessionHeldUnderItsRunningID(t *testing.T) {
 				_, err := c.run(t, rf)
 				return err
 			})
+		})
+	}
+}
+
+// A resume that finds a half-finished move to a new id asks for the hold on that
+// id too: it is refused with every file as it was and nothing started, and it
+// finishes the move once the hold is over.
+func TestProgramHold_ResumeAsksAboutTheIDItSettlesOn(t *testing.T) {
+	for _, stop := range rekeyStops {
+		if !stop.moved {
+			continue
+		}
+		t.Run(stop.name, func(t *testing.T) {
+			f := newRekeyFixture(t)
+			f.stopAt(t, stop.name)
+			if err := os.RemoveAll(f.instancePath()); err != nil {
+				t.Fatal(err)
+			}
+			acted := countStopsAndRemovals(t)
+			holdSession(t, f.root, f.instancePath(), lifecycleNewID)
+
+			config := os.Getenv("CLAUDE_CONFIG_DIR")
+			root, claude := treeHashes(t, f.root), treeHashes(t, config)
+			for _, target := range rekeyTargets {
+				stdout, _, err := runResumeJSON(t, target.arg)
+				assertHoldRefusal(t, err, clidoc.AnswerHeld)
+				if doc := decodeRefusal(t, []byte(stdout)); doc.Reason != clidoc.ReasonHeldByProgram || !strings.Contains(doc.Detail, lifecycleNewID) {
+					t.Errorf("by %s: the document reads %+v, want the hold on the new id", target.name, doc)
+				}
+				sameHashes(t, root, treeHashes(t, f.root))
+				sameHashes(t, claude, treeHashes(t, config))
+				if n, calls := len(f.launches), f.calls(t); n+*acted+len(calls) != 0 {
+					t.Errorf("by %s: %d launches, %d stops or removals, claude ran %q; want none", target.name, n, *acted, calls)
+				}
+			}
+
+			dropHold(t, f.root, lifecycleNewID)
+			if _, stderr, err := runResumeJSON(t, resumeTestInstance); err != nil || len(f.launches) != 1 {
+				t.Errorf("with no hold: %v, %d launches, want 1\n%s", err, len(f.launches), stderr)
+			}
+			f.settled(t)
 		})
 	}
 }

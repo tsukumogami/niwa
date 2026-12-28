@@ -8,16 +8,18 @@ import (
 	"testing"
 )
 
-// holdAsk is one place where a removal asks whether a program that hosts Claude
-// Code holds the instance: the function in, as "<file>:<function>", calls call
-// exactly n times. The first letter of call is lower case (passName).
+// holdAsk is one place where niwa asks whether a program that hosts Claude Code
+// holds an instance or a session, before it removes the one or starts or stops
+// the other: the function in, as "<file>:<function>", calls call exactly n
+// times. The first letter of call is lower case (passName).
 type holdAsk struct {
 	in, call string
 	n        int
 }
 
-// holdAsker is one entry of holdAskers: where a removal asks for a hold, or why
-// it asks nowhere.
+// holdAsker is one entry of holdAskers or sessionHoldAskers: where a function
+// that removes, starts or stops asks for a hold, or why it asks nowhere. An entry
+// with both says why it relies on those places.
 type holdAsker struct {
 	asks []holdAsk
 	why  string
@@ -78,7 +80,10 @@ var holdAskers = map[string]holdAsker{
 // sessionHoldAskers names every function that starts, stops, wakes, attaches to or
 // removes a session (startsOrStops), the same way.
 var sessionHoldAskers = map[string]holdAsker{
-	"resume.go:runResume":  {asks: []holdAsk{{"resume.go:runResume", "refuseHeldStart", 1}}},
+	"resume.go:runResume": {asks: []holdAsk{
+		{"resume.go:runResume", "refuseHeldStart", 1},
+		{"resume_rekey.go:settleRekey", "refuseHeldStart", 1},
+	}, why: "it asks about the recorded id, and settleRekey, a step of it under the same lock, about the id it settles on"},
 	"retask.go:retaskCore": {asks: []holdAsk{{"retask.go:retaskCore", "refuseHeldStart", 1}}},
 
 	"resume.go:withdrawResumedJob": {asks: []holdAsk{{"resume.go:runResume", "refuseHeldStart", 1}},

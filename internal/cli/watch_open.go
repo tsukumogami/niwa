@@ -379,8 +379,9 @@ func acceptRecordedGuardPath(rec watch.StagedRecord, merged map[string]any) erro
 // what a keep means: the prune keeps a record and moves on, open keeps it and
 // refuses to attach. A review with an older list whose session is gone is left
 // to the prune, since removing it can change the handled list and open doesn't
-// hold the workspace's pass lock. One a program holds is kept whole, as the
-// prune keeps it.
+// hold the workspace's pass lock. Whether a program holds the review or the
+// document is asked only when its session is gone, and one it holds is kept
+// whole, as the prune keeps it.
 //
 // The lock is held through the check and released before the attach, which
 // lasts as long as the developer stays attached and must not block a watcher
