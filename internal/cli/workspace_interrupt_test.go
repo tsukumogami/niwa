@@ -55,12 +55,37 @@ func TestWorkspaceInterruptHelperProcess(t *testing.T) {
 	os.Exit(0)
 }
 
+// The helper processes a hangingGit starts, as the shell commands that set one
+// up before it sleeps. One ends on SIGTERM and holds git's output open, as
+// git's own https helper does. The other ignores SIGTERM and holds nothing, so
+// git's end says nothing about it.
+const (
+	helperEndsOnTerm  = ":"
+	helperIgnoresTerm = "trap '' TERM; exec </dev/null >/dev/null 2>&1"
+)
+
+// interruptCases are the stops every interrupted clone is tried with: each
+// signal, with each kind of helper.
+var interruptCases = []struct {
+	name   string
+	sig    syscall.Signal
+	helper string
+}{
+	{"SIGTERM", syscall.SIGTERM, helperEndsOnTerm},
+	{"SIGINT", syscall.SIGINT, helperEndsOnTerm},
+	{"SIGTERM with a helper that ignores it", syscall.SIGTERM, helperIgnoresTerm},
+	{"SIGINT with a helper that ignores SIGTERM", syscall.SIGINT, helperIgnoresTerm},
+}
+
 // hangingGit puts a stand-in git first on PATH. A clone naming a URL that
 // holds hang writes part of a clone into its target, starts a helper process
-// of its own and waits for it; every other command is the real git's. The
-// stand-in and its helper write their process ids to the returned file once
-// both run. restore puts the real git back on PATH.
-func hangingGit(t *testing.T, hang string) (pids string, restore func()) {
+// of its own, set up by the shell commands in helper, and waits for it; every
+// other command is the real git's. The helper ends by itself after a minute,
+// and the stand-in with it, so no test signals either by its process id, which
+// may be another process's by then. The stand-in writes both ids to the returned
+// file once both run and the helper is set up. restore puts the real git back
+// on PATH.
+func hangingGit(t *testing.T, hang, helper string) (pids string, restore func()) {
 	t.Helper()
 	real, err := exec.LookPath("git")
 	if err != nil {
@@ -80,7 +105,13 @@ done
 if [ -n "$clone" ] && [ -n "$hang" ]; then
 	mkdir -p "$last/.git"
 	echo partial > "$last/.git/partial"
-	sleep 300 &
+	( ` + helper + `; : > '` + pids + `.ready'; exec sleep 60 ) &
+	tries=0
+	while [ ! -e '` + pids + `.ready' ]; do
+		tries=$((tries + 1))
+		[ "$tries" -lt 600 ] || exit 1
+		sleep 0.05
+	done
 	echo "$$ $!" > '` + pids + `.tmp'
 	mv '` + pids + `.tmp' '` + pids + `'
 	wait
@@ -151,24 +182,35 @@ func startInterruptible(t *testing.T, pids string, args ...string) *interruptibl
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
-	// Whatever the test finds, the two processes it started don't outlive it.
-	t.Cleanup(func() {
-		for _, pid := range []int{p.git, p.helper} {
-			if pid > 0 && worktree.IsProcessAlive(pid) {
-				_ = syscall.Kill(pid, syscall.SIGKILL)
-			}
-		}
-	})
 	if !worktree.IsProcessAlive(p.git) || !worktree.IsProcessAlive(p.helper) {
 		t.Fatalf("the stand-in git (%d) and its helper (%d) aren't both running before the signal", p.git, p.helper)
 	}
 	return p
 }
 
+// isRunning reports whether the process with id pid is running. One that has
+// ended and that its parent hasn't waited for yet isn't, though a signal can
+// still be sent to it: that parent is the system's first process here, and when
+// it gets to it isn't niwa's doing.
+func isRunning(t *testing.T, pid int) bool {
+	t.Helper()
+	if !worktree.IsProcessAlive(pid) {
+		return false
+	}
+	// ps exits non-zero when the process went in the meantime.
+	out, err := exec.Command("ps", "-o", "stat=", "-p", strconv.Itoa(pid)).Output()
+	var exit *exec.ExitError
+	if err != nil && !errors.As(err, &exit) {
+		t.Fatalf("running ps: %v", err)
+	}
+	state := strings.TrimSpace(string(out))
+	return state != "" && !strings.HasPrefix(state, "Z")
+}
+
 // interrupt sends sig to niwa and checks what every stopped run owes: niwa
 // ended by that signal within a bound, neither the clone's git nor its helper
-// is left running, and standard output is valid up to where it stops, holds
-// no result, and reports no repository as one that failed to clone.
+// is still running when it does, and standard output is valid up to where it
+// stops, holds no result, and reports no repository as one that failed to clone.
 func (p *interruptible) interrupt(t *testing.T, sig syscall.Signal, result string) {
 	t.Helper()
 	if err := p.cmd.Process.Signal(sig); err != nil {
@@ -189,20 +231,12 @@ func (p *interruptible) interrupt(t *testing.T, sig syscall.Signal, result strin
 		t.Errorf("niwa ended with %v, want it ended by %v\n%s", p.cmd.ProcessState, sig, p.stderr)
 	}
 
-	// The processes were niwa's children's, so something else reaps them.
-	deadline := time.Now().Add(5 * time.Second)
-	for worktree.IsProcessAlive(p.git) || worktree.IsProcessAlive(p.helper) {
-		if time.Now().After(deadline) {
-			t.Errorf("git keeps running 5s after niwa ended: git %t, its helper %t",
-				worktree.IsProcessAlive(p.git), worktree.IsProcessAlive(p.helper))
-			break
-		}
-		time.Sleep(20 * time.Millisecond)
+	// No grace here: niwa may not end before they have.
+	if isRunning(t, p.git) {
+		t.Errorf("niwa ended and git (%d) keeps running", p.git)
 	}
-	if !t.Failed() {
-		// Both are gone, so their ids may come to name other processes: the
-		// cleanup must not signal them.
-		p.git, p.helper = 0, 0
+	if isRunning(t, p.helper) {
+		t.Errorf("niwa ended and the helper keeps running (%d)", p.helper)
 	}
 
 	docs := schemaLines(t, p.stdout.String())
@@ -226,8 +260,8 @@ func (p *interruptible) interrupt(t *testing.T, sig syscall.Signal, result strin
 // helper git started, takes back everything the run made, and lets the same
 // command run again.
 func TestWorkspaceMakeStopsItsCloneOnASignal(t *testing.T) {
-	for name, sig := range map[string]syscall.Signal{"SIGTERM": syscall.SIGTERM, "SIGINT": syscall.SIGINT} {
-		t.Run(name, func(t *testing.T) {
+	for _, c := range interruptCases {
+		t.Run(c.name, func(t *testing.T) {
 			needGit(t)
 			makeEnv(t)
 			fixture := authFixtureRepo(t)
@@ -236,9 +270,9 @@ func TestWorkspaceMakeStopsItsCloneOnASignal(t *testing.T) {
 			folder := filepath.Join(canonicalTempDir(t), "ws")
 			args := []string{"--json", "--repo", "file://" + fixture, "--repo", "file://" + slow, "acme", folder}
 
-			pids, restore := hangingGit(t, "slow")
+			pids, restore := hangingGit(t, "slow", c.helper)
 			p := startInterruptible(t, pids, append([]string{"workspace", "make"}, args...)...)
-			p.interrupt(t, sig, clidoc.KindWorkspaceMake)
+			p.interrupt(t, c.sig, clidoc.KindWorkspaceMake)
 
 			if _, err := os.Lstat(folder); !errors.Is(err, os.ErrNotExist) {
 				t.Errorf("%s is still there, holding %v", folder, entriesOf(t, folder))
@@ -263,15 +297,15 @@ func TestWorkspaceMakeStopsItsCloneOnASignal(t *testing.T) {
 // helper git started, leaves the repository recorded as not cloned with no
 // directory, as a failed clone does, and a later retry clones it.
 func TestWorkspaceRetryStopsItsCloneOnASignal(t *testing.T) {
-	for name, sig := range map[string]syscall.Signal{"SIGTERM": syscall.SIGTERM, "SIGINT": syscall.SIGINT} {
-		t.Run(name, func(t *testing.T) {
+	for _, c := range interruptCases {
+		t.Run(c.name, func(t *testing.T) {
 			folder, fixture, absent := madeForRetry(t, "missing")
 			bareCloneFor(t, fixture, absent["missing"])
 			args := []string{"--json", "--workspace", folder, "acme", "missing"}
 
-			pids, restore := hangingGit(t, "missing")
+			pids, restore := hangingGit(t, "missing", c.helper)
 			p := startInterruptible(t, pids, append([]string{"workspace", "retry"}, args...)...)
-			p.interrupt(t, sig, clidoc.KindWorkspaceRetry)
+			p.interrupt(t, c.sig, clidoc.KindWorkspaceRetry)
 
 			assertRetryUndone(t, folder, "missing")
 

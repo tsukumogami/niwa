@@ -113,6 +113,7 @@ func (f *forgeFixture) addInstance(t *testing.T, name, repo string, branches ...
 	bare := filepath.Join(base, "remote", repo+".git")
 	if !dirExistsForTest(bare) {
 		passGit(t, base, "clone", "-q", "--bare", seed, bare)
+		passGit(t, bare, "config", "receive.autogc", "false") // see gitquiet.Env
 		passGit(t, bare, "symbolic-ref", "HEAD", "refs/heads/main")
 	}
 	inst := makeReapInstance(t, f.root, name)

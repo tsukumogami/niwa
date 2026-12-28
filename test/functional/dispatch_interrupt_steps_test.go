@@ -46,6 +46,7 @@ const (
 	detachedWorkerPidFile = "detached-worker-pid"
 	handoffStartedFile    = "handoff-started"
 	handoffFinishedFile   = "handoff-finished"
+	stubbornHelperPidFile = "stubborn-helper-pid"
 )
 
 // interruptMarkerWait bounds how long a step waits for something a dispatch
@@ -233,6 +234,102 @@ func processesMentioning(text string) ([]string, error) {
 	return found, nil
 }
 
+// aGitWhoseCloneLeavesAStubbornHelper puts a git first on PATH whose clone of
+// the repo name starts a helper that ignores SIGTERM and holds none of git's
+// output, records the helper's pid and waits. Every other command is the real
+// git's. The helper ends by itself after a minute, and the git with it, so
+// nothing here signals them by a process id that may be another process's by
+// then. This git goes in front of the fakes already installed, so its step
+// comes after theirs in a scenario.
+func aGitWhoseCloneLeavesAStubbornHelper(ctx context.Context, name string) (context.Context, error) {
+	s := getState(ctx)
+	if s == nil {
+		return ctx, fmt.Errorf("no test state")
+	}
+	real, err := exec.LookPath("git")
+	if err != nil {
+		return ctx, fmt.Errorf("finding git: %w", err)
+	}
+	binDir := filepath.Join(s.homeDir, "fake-git-bin")
+	if err := os.MkdirAll(binDir, 0o755); err != nil {
+		return ctx, fmt.Errorf("mkdir fake-git-bin: %w", err)
+	}
+	pidFile := filepath.Join(s.homeDir, stubbornHelperPidFile)
+	// The helper sets itself up before it records its pid, so a signal sent
+	// once the file is there meets a helper that ignores it. $! is that pid:
+	// the subshell becomes the sleep.
+	script := fmt.Sprintf(`#!/bin/sh
+clone= hang=
+for a in "$@"; do
+	case "$a" in
+	clone) clone=1 ;;
+	*/%[1]s.git) hang=1 ;;
+	esac
+done
+if [ -n "$clone" ] && [ -n "$hang" ]; then
+	( trap '' TERM; exec </dev/null >/dev/null 2>&1; : > '%[2]s.ready'; exec sleep 60 ) &
+	helper=$!
+	tries=0
+	while [ ! -e '%[2]s.ready' ]; do
+		tries=$((tries + 1))
+		[ "$tries" -lt 600 ] || exit 1
+		sleep 0.05
+	done
+	echo "$helper" > '%[2]s.tmp'
+	mv '%[2]s.tmp' '%[2]s'
+	wait
+	exit 1
+fi
+exec '%[3]s' "$@"
+`, name, pidFile, real)
+	if err := os.WriteFile(filepath.Join(binDir, "git"), []byte(script), 0o755); err != nil {
+		return ctx, fmt.Errorf("writing fake git script: %w", err)
+	}
+	if s.pathPrefix == "" {
+		s.pathPrefix = binDir
+	} else {
+		s.pathPrefix = binDir + string(os.PathListSeparator) + s.pathPrefix
+	}
+	return ctx, nil
+}
+
+// theStubbornHelperHasStarted waits for the clone's helper to record its pid.
+func theStubbornHelperHasStarted(ctx context.Context) error {
+	s := getState(ctx)
+	if s == nil || s.background == nil {
+		return fmt.Errorf("no background niwa in this scenario")
+	}
+	return waitForMarker(s, stubbornHelperPidFile, nil)
+}
+
+// theStubbornHelperIsGone asserts the clone's helper isn't running, with no
+// wait: niwa has ended, and may not end before the helper has.
+func theStubbornHelperIsGone(ctx context.Context) error {
+	s := getState(ctx)
+	if s == nil {
+		return fmt.Errorf("no test state")
+	}
+	data, err := os.ReadFile(filepath.Join(s.homeDir, stubbornHelperPidFile))
+	if err != nil {
+		return fmt.Errorf("reading the helper's pid: %w", err)
+	}
+	pid, err := strconv.Atoi(strings.TrimSpace(string(data)))
+	if err != nil {
+		return fmt.Errorf("reading the helper's pid: %w", err)
+	}
+	// A helper that has ended is a zombie until the system's first process
+	// waits for it, which isn't niwa's doing. ps exits non-zero for no process.
+	out, err := exec.Command("ps", "-o", "stat=", "-p", strconv.Itoa(pid)).Output()
+	var exit *exec.ExitError
+	if err != nil && !errors.As(err, &exit) {
+		return fmt.Errorf("running ps: %w", err)
+	}
+	if state := strings.TrimSpace(string(out)); state != "" && !strings.HasPrefix(state, "Z") {
+		return fmt.Errorf("niwa ended and the helper keeps running (pid %d, state %s)", pid, state)
+	}
+	return nil
+}
+
 // dispatchFakeCodexLingeringScript is a codex whose `exec` worker records its
 // pid and then keeps running without writing a session record, so niwa is
 // still waiting to capture it when the scenario signals niwa.
@@ -407,6 +504,9 @@ func registerDispatchInterruptSteps(ctx *godog.ScenarioContext) {
 	ctx.Step(`^niwa exits within (\d+) seconds$`, niwaExitsWithin)
 	ctx.Step(`^niwa was ended by SIGTERM$`, niwaWasEndedBySIGTERM)
 	ctx.Step(`^no process for the never-answering remote remains within (\d+) seconds$`, noProcessForTheNeverAnsweringRemoteRemainsWithin)
+	ctx.Step(`^a git whose clone of "([^"]*)" leaves a helper that ignores SIGTERM$`, aGitWhoseCloneLeavesAStubbornHelper)
+	ctx.Step(`^the clone's helper has started$`, theStubbornHelperHasStarted)
+	ctx.Step(`^the clone's helper is gone$`, theStubbornHelperIsGone)
 	ctx.Step(`^a fake codex for dispatch whose worker keeps running$`, aFakeCodexForDispatchWhoseWorkerKeepsRunning)
 	ctx.Step(`^the detached worker has started$`, theDetachedWorkerHasStarted)
 	ctx.Step(`^the detached worker is still running$`, theDetachedWorkerIsStillRunning)
