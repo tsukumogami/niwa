@@ -118,7 +118,8 @@ func ackFor(op shellops.Operation) string {
 	case shellops.ReasonUnmodelled:
 		return ackUnmodelled
 	case shellops.ReasonRefspec, ReasonRef, shellops.ReasonGraphQLInput, shellops.ReasonAPIFields,
-		shellops.ReasonUnlistedWorkflow, shellops.ReasonGhSubcommand, shellops.ReasonGitSubcommand, shellops.ReasonGhFlags:
+		shellops.ReasonUnlistedWorkflow, shellops.ReasonGhSubcommand, shellops.ReasonGitSubcommand, shellops.ReasonGhFlags,
+		shellops.ReasonGhMethodHeader:
 		return ackGhRuntime
 	case shellops.ReasonNonLiteralWord, shellops.ReasonRunTime, shellops.ReasonEvalSink, shellops.ReasonNonLiteralText:
 		if len(op.Argv) > 0 {

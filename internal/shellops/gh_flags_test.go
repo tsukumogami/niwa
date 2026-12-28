@@ -111,6 +111,27 @@ func TestGhFlagRules(t *testing.T) {
 	})
 }
 
+// gh api takes its method from -X only: a header that names one is refused.
+func TestGhAPIMethodFromXOnly(t *testing.T) {
+	var cases []tcase
+	for _, name := range []string{"X-HTTP-Method-Override", "x-http-method", "X-METHOD-OVERRIDE"} {
+		for _, form := range []string{
+			"-H '%: PUT'", "-H'%: PUT'", "-H='%: PUT'", "-iH '%:PUT'", "-iH'% : PUT'",
+			"--header '%: PUT'", "--header='%: PUT'", "-H 'Accept: a' -H '%: PUT'", `-H "%: $X"`,
+		} {
+			cases = append(cases, tcase{cmd: "gh api " + strings.ReplaceAll(form, "%", name) + " repos/o/r", want: ghAll})
+		}
+	}
+	cases = append(cases,
+		tcase{name: "a run-time header", cmd: `gh api -H "$X" repos/o/r`, want: ghAll},
+		tcase{name: "a run-time header, joined", cmd: `gh api -iH"$X" repos/o/r`, want: ghAll},
+		tcase{name: "a header name with a run-time part", cmd: `gh api -H "X-$X: a" repos/o/r`, want: ghAll},
+		tcase{name: "a run-time header value", cmd: `gh api -H "Accept: $X" repos/o/r`, want: ""},
+		tcase{name: "ordinary headers", cmd: "gh api -H 'Accept: a' -iH 'X-A: b' repos/o/r", want: ""},
+	)
+	runCases(t, cases)
+}
+
 // Each set has its flags under both spellings, and one that decides a step
 // is in the set of the command it decides.
 func TestGhFlagSets(t *testing.T) {

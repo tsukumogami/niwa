@@ -36,6 +36,10 @@ const maxGhReadings = 8
 // ReasonGhFlags: a gh command whose flags can't be read for certain.
 const ReasonGhFlags = "gh-flags"
 
+// ReasonGhMethodHeader: a gh api header that names a method, or whose name
+// isn't known before the line runs.
+const ReasonGhMethodHeader = "gh-method-header"
+
 // ghFlagSet is the flags of one gh command, by each spelling (--body, -b).
 type ghFlagSet map[string]ghFlagDef
 
@@ -845,6 +849,20 @@ func ghFillsPath(ep string) bool {
 	return false
 }
 
+// ghMethodHeader reports a header whose name asks for a method, in any case,
+// or isn't known before the line runs.
+func ghMethodHeader(h arg) bool {
+	name, _, plain := strings.Cut(h.val, ":")
+	if (!h.literal || h.glob) && (!plain || strings.ContainsAny(name, NonLiteral+"*?[{~")) {
+		return true
+	}
+	switch strings.ToLower(strings.TrimSpace(name)) {
+	case "x-http-method-override", "x-http-method", "x-method-override":
+		return true
+	}
+	return false
+}
+
 // ghAPI reads gh api: the endpoint, the method and the fields.
 func (c *classifier) ghAPI(r ghReading, argvW []string, sc *scope, via string) {
 	op := func(k Kind) {
@@ -857,6 +875,13 @@ func (c *classifier) ghAPI(r ghReading, argvW []string, sc *scope, via string) {
 		return
 	}
 	ep := r.pos[1]
+	// gh api takes its method from -X only.
+	for _, h := range r.flagsNamed("--header") {
+		if ghMethodHeader(h.value) {
+			unres(ReasonGhMethodHeader, ghKinds...)
+			break
+		}
+	}
 	// Fields.
 	var fields []apiField
 	fieldsKnown := true
