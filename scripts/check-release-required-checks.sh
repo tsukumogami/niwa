@@ -39,7 +39,9 @@
 # has none), and for a matrix job one name per combination, either with the
 # matrix values substituted into the name or appended in parentheses. A name
 # that still holds an expression after that (a matrix built from another job's
-# output, say) can't be known here and matches nothing.
+# output, say) can't be known here and matches nothing. Nor is a matrix worked
+# out that has an include or exclude beside its axes: a line for a job of one
+# fails as unknown, though the job may be real.
 #
 # The list must not be empty: an empty list turns the gate off.
 #
@@ -156,13 +158,13 @@ done
 # "<workflow file>\t<job id>\t<check-run name>\t<what the line puts before the name>".
 listed=""
 fail=0
+# A name reaches awk through the environment and is compared as text (the ""):
+# awk -v would read a backslash in it as an escape, and 1 would equal 1.0.
 for l in "${lines[@]}"; do
   # The same split the release's runner makes: a workflow file, a colon,
   # at least one space, then the check name.
   wf=$(printf '%s\n' "$l" | sed -n 's/^\([A-Za-z0-9._-]*\.ya*ml\):[[:space:]][[:space:]]*.*$/\1/p')
   if [ -z "$wf" ]; then
-    # Through the environment, and compared as text: awk -v would read a
-    # backslash in the name as an escape.
     matches=$(printf '%s' "$always" | n="$l" awk -F '\t' '$3 "" == ENVIRON["n"] ""')
     count=$(printf '%s' "$matches" | grep -c . || true)
     [ "$count" -eq 0 ] || listed+=$(printf '%s\n' "$matches" | awk '{ print $0 "\t" }')$'\n'
@@ -190,7 +192,7 @@ for l in "${lines[@]}"; do
     fail=1
     continue
   fi
-  matches=$(printf '%s\n' "$out" | awk -F '\t' -v n="$name" '$4 == n')
+  matches=$(printf '%s\n' "$out" | n="$name" awk -F '\t' '$4 "" == ENVIRON["n"] ""')
   count=$(printf '%s' "$matches" | grep -c . || true)
   [ "$count" -eq 0 ] || listed+=$(printf '%s\n' "$matches" | awk -F '\t' -v wf="$wf" '{ print wf FS $5 FS $4 FS wf ": " }')$'\n'
   if [ "$count" -eq 0 ]; then
@@ -223,11 +225,11 @@ while IFS=$'\t' read -r wf id prefix; do
     NR == FNR { if ($1 == wf && $2 == id) have[$3] = 1; next }
     $5 != id || seen[$6]++ { next }
     $4 == "" {
-      printf "unknowable: \047%s\047 of %s is a job of a matrix the list names, but its check name can\047t be worked out, so no line can name it\n", $6, wf
+      printf "unknowable: \047%s\047 of %s is a job of a matrix the list names, but its check name can\047t be worked out here; give its matrix entry every value the name uses\n", $6, wf
       next
     }
     !($4 in have) {
-      printf "missing: \047%s%s\047 is a job of a matrix the list names, but has no line of its own\n", prefix, $4
+      printf "missing: \047%s%s\047 is a job of a matrix the list names, but has no line of its own; add it to required-checks\n", prefix, $4
     }' <(printf '%s' "$listed") <(jobs_of "$dir/$wf"))
   if [ -n "$missing" ]; then
     printf '%s\n' "$missing"
