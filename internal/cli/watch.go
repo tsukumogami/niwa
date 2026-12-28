@@ -1931,7 +1931,7 @@ func discardStagedRecord(out io.Writer, root, handle string, rec watch.StagedRec
 	kept := false
 	if rec.InstancePath != "" {
 		ids := recordSessionIDs(rec)
-		u := rollbackUnit{InstancePath: rec.InstancePath, Liveness: removal.LivenessGone}
+		u := rollbackUnit{InstancePath: rec.InstancePath, Liveness: removal.LivenessGone, DiscardedDirs: []string{watch.BuildCacheRelDir}}
 		if isLive {
 			u.Liveness = removal.LivenessLive
 		}
@@ -2246,6 +2246,9 @@ func stageReview(cmd *cobra.Command, root, cwd, token string, client *github.API
 	if err := watch.ApplyReviewSettings(instancePath, plan.sandbox, places); err != nil {
 		return err
 	}
+	if err := watch.MakeBuildCacheDir(instancePath); err != nil {
+		return err
+	}
 	// The digest of what Claude Code loads from the instance root, taken right
 	// after the settings are applied and before the session can touch anything.
 	// A continuation compares against it and won't wake a record without one, so
@@ -2519,12 +2522,12 @@ func reportWithheldEnv(w io.Writer, pr, kind, from string, names []string) {
 // watchLaunchRequest is the review stage's launch request: Claude
 // Code, backgrounded, in the review instance. Its environment goes through
 // launchplan.ApplyEnv, the path `niwa dispatch` uses. The settings it produces, with
-// creds and what watch.ReviewLaunchSettings gives, go into the file places
-// names, and the launch carries that file's path, so no value is on a command
-// line. Claude Code saves the path with the session, and a continuation's
-// saved-options check holds the file to what was written here. The option that
-// leaves the instance's settings out goes with the file, which holds the
-// session's hooks and limits.
+// creds, the session's own build cache and what watch.ReviewLaunchSettings
+// gives, go into the file places names, and the launch carries that file's
+// path, so no value is on a command line. Claude Code saves the path with the
+// session, and a continuation's saved-options check holds the file to what was
+// written here. The option that leaves the instance's settings out goes with
+// the file, which holds the session's hooks and limits.
 func watchLaunchRequest(instancePath, prompt string, passthrough []string, store *watch.KotoStore, places *watch.ReadPlaces, creds map[string]any, env launchplan.EnvShape) (launchRequest, error) {
 	spec := claudeLaunchSpec()
 	workerEnv := launchplan.ApplyEnv(spec, map[string]any{}, os.Environ(), env)
@@ -2532,13 +2535,16 @@ func watchLaunchRequest(instancePath, prompt string, passthrough []string, store
 	// names, so creds are in the file and not in the process environment.
 	base, inFile := os.Environ(), env
 	inFile.Passthrough = slices.Clone(env.Passthrough)
-	inFile.Unset = slices.DeleteFunc(slices.Clone(env.Unset), func(n string) bool { return creds[n] != nil })
+	inFile.Unset = slices.DeleteFunc(slices.Clone(env.Unset), func(n string) bool { return creds[n] != nil || n == "GOCACHE" })
 	for _, name := range slices.Sorted(maps.Keys(creds)) {
 		base = append(base, fmt.Sprintf("%s=%v", name, creds[name]))
 		inFile.Passthrough = append(inFile.Passthrough, name)
 	}
 	base = append(base, watch.AttachmentsOffEnv+"=1", watch.WithheldNamesEnv+"="+strings.Join(places.Withheld, " "))
-	inFile.Passthrough = append(inFile.Passthrough, watch.AttachmentsOffEnv, watch.WithheldNamesEnv)
+	// go test writes to the build cache, and the person's own can't be written
+	// to here.
+	base = append(base, "GOCACHE="+watch.BuildCacheDir(instancePath))
+	inFile.Passthrough = append(inFile.Passthrough, watch.AttachmentsOffEnv, watch.WithheldNamesEnv, "GOCACHE")
 	doc := watch.ReviewLaunchSettings(instancePath, store, places)
 	launchplan.ApplyEnv(spec, doc, base, inFile)
 	if err := places.WriteLaunchSettings(doc); err != nil {
