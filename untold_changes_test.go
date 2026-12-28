@@ -103,8 +103,8 @@ func TestUntoldChangesOfASession(t *testing.T) {
 		"one told and two not":   {atRoot(3, 1), 2, AuthorityBound, ""},
 		"more told than changes": {atRoot(1, 2), unknown, AuthorityBound, ""},
 		"another number in the instance's copy": {func(t *testing.T, w *fixturews.Workspace) {
+			inInstance(t, w.Running, changed(t, w.Running, 2, 2))
 			atRoot(2, 0)(t, w)
-			inInstance(t, w.Running, changed(t, w.Running, 0, 2))
 		}, 2, AuthorityBound, ""},
 		"an unusable copy in the instance": {func(t *testing.T, w *fixturews.Workspace) {
 			atRoot(2, 0)(t, w)
@@ -149,9 +149,7 @@ func TestUntoldChangesOfASession(t *testing.T) {
 				t.Errorf("the field is %v and the document has %+v, want %d in both", count, doc, c.want)
 			}
 
-			// A second read finds what the first found: it told the session
-			// nothing and wrote nothing.
-			untold(t, w.Running)
+			// The read marked nothing as told and wrote nothing.
 			after := files(t, w)
 			for path := range before {
 				if after[path] != before[path] {

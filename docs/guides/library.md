@@ -368,11 +368,13 @@ case *a.UntoldChanges > 0:
 }
 ```
 
+0 means niwa has marked every change as told, not that the session has read them.
+
 It is nil for every session whose `State` isn't `AuthorityBound`. One your
 program tied to an instance with [`RegisterSession`](#holding-an-instance) is
 among them, since registering writes no authority record. [The command's
-guide](authority-grants.md#niwa-authority-check) says what else makes it unknown
-and which changes aren't counted.
+guide](authority-grants.md#niwa-authority-check) says what else makes it unknown,
+when 0 can be wrong and which changes aren't counted.
 
 ### What the answer rests on
 

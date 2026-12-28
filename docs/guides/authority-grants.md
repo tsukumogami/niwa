@@ -2272,9 +2272,10 @@ of a bound answer comes from, so a stale or damaged instance copy doesn't
 change it. Reading it tells the session nothing and marks nothing as told.
 
 The number says what niwa has marked, not what the session has read. niwa marks
-a change as told just before the wake that carries its notice, so if niwa is
-stopped between the two, the number is 0 though the session wasn't told. A
-change to the workspace's configuration or to the dispatcher's share can also
+a change as told just before the wake that carries its notice. So the number can
+be 0 though the session wasn't told: while niwa is still delivering a notice, or
+when it was stopped before the wake or couldn't confirm that the notice arrived.
+A change to the workspace's configuration or to the dispatcher's share can also
 change what a session holds; it has no notice and isn't counted.
 
 Plain `check` prints `untold changes: <number>` for a dispatched session that

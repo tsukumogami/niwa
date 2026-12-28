@@ -2206,6 +2206,8 @@ To see later how many changes a session hasn't been told about, read
 `untold_changes` in what [`niwa authority check
 --json`](authority-grants.md#niwa-authority-check) prints. It is left out when
 niwa doesn't know the number, and `untold_changes_state` then says `unknown`.
+A change counts as told once niwa has marked it so, just before the wake that
+carries its notice.
 
 ### niwa.kept.clear/v1
 

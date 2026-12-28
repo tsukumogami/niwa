@@ -59,8 +59,8 @@ type Authority struct {
 	// UntoldChanges is how many changes made with niwa authority change the
 	// session hasn't been told about: those whose notice niwa hasn't marked as
 	// told. Nil means niwa doesn't know, never 0. It is nil when State isn't
-	// AuthorityBound, and when the session's record is one a later niwa wrote or
-	// its changes can't be read.
+	// AuthorityBound, and when the session's record is one a later niwa wrote,
+	// its changes can't be read, or it marks more of them as told than it has.
 	UntoldChanges *int
 
 	doc authority.CheckDoc
