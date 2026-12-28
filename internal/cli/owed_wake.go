@@ -52,11 +52,11 @@ const repairFirst = "repair or make readable what is named above, and then run t
 const wakesHidden = "niwa can tell every wake it owes only once it can read what is named above; "
 
 // repairFirst is the package's repairFirst for a destroy of the whole workspace. A
-// reason can name a removal of its own, so it says that the repair comes before that,
-// after what else niwa can't read. For where nothing can be repaired it names, for
-// the instances owing, the niwa destroy that says more, and for one whose own state
-// can't be read and for the directories loose, which niwa doesn't list, moving them
-// away. An instance a program holds is only repaired.
+// reason can name a removal of its own, so it says that the repair comes before that.
+// For where nothing can be repaired it names, for the instances owing, the niwa
+// destroy that says more, and for one whose own state can't be read and for the
+// directories loose, which niwa doesn't list, moving them away. An instance a program
+// holds is only repaired.
 func (w wholeWakes) repairFirst() string {
 	workspaceRoot, loose := w.root, w.loose.at
 	var inside, unread, heldUnread []string
@@ -77,7 +77,7 @@ func (w wholeWakes) repairFirst() string {
 	nextUnread, others := mayBeNext(workspaceRoot, w.stopping(), loose)
 	next := append(others, nextUnread...)
 	away := append(slices.Clone(unread), loose...)
-	way := alsoUnread(w.unread) + wakesHidden
+	way := wakesHidden
 	if w.hidden {
 		// Nothing past the repair helps: niwa would refuse for every directory again.
 		return way + "before anything is removed, " + repairWith(slices.Concat(unread, nextUnread, heldUnread))
@@ -94,28 +94,6 @@ func (w wholeWakes) repairFirst() string {
 		return way + askedNext(append(inside, folderNames(w.held)...), next)
 	}
 	return way + "; where that can't be done, " + moveOut(append(slices.Clone(away), next...)) + "; and then run the same command again" + mayHaveWorkedIn(away, next)
-}
-
-// alsoUnread names the items, which no reason given before it does.
-func alsoUnread(items []removalpass.PreflightItem) string {
-	if len(items) == 0 {
-		return ""
-	}
-	reasons := make([]string, len(items))
-	for i, it := range items {
-		reasons[i] = it.Reason
-	}
-	return "niwa can't read this either, and the next run could stop at it: " + strings.Join(reasons, "; ") + "; "
-}
-
-// unreadBeside is what else in the workspace a look for owed wakes can stop at, apart
-// from what the reasons of items name.
-func unreadBeside(workspaceRoot string, items ...[]removalpass.PreflightItem) []removalpass.PreflightItem {
-	var told []string
-	for _, it := range slices.Concat(items...) {
-		told = append(told, it.Reason)
-	}
-	return removalpass.OwedWakesUnread(workspaceRoot, told)
 }
 
 // repairWith is repairFirst that also asks for the instance state of names, which
@@ -281,12 +259,10 @@ func owedWakesInWorkspace(workspaceRoot string, instances []string) error {
 	// directory, so the way out is to repair them and not to remove one.
 	if len(instances)+len(unlisted) > 0 {
 		if _, _, err := workspace.ReadSessionStore(workspaceRoot); err != nil {
-			told := []removalpass.PreflightItem{{Reason: "the session store"}}
-			return removalpass.WithAnswer(fmt.Errorf("nothing was destroyed: the session store can't be read, so whether niwa owes a session a wake can't be told: %w; make it readable; %s%s%s", err, alsoUnread(unreadBeside(workspaceRoot, told)), wakesHidden, repairFirst), clidoc.AnswerCouldNotCheck)
+			return removalpass.WithAnswer(fmt.Errorf("nothing was destroyed: the session store can't be read, so whether niwa owes a session a wake can't be told: %w; make it readable; %s%s", err, wakesHidden, repairFirst), clidoc.AnswerCouldNotCheck)
 		}
 		if err := removalpass.StatesUnlisted(); err != nil {
-			told := []removalpass.PreflightItem{{Reason: removal.ScrubEvidence(err.Error(), removalpass.VerdictEvidenceMax)}}
-			return removalpass.WithAnswer(fmt.Errorf("nothing was destroyed: whether niwa owes a session a wake can't be told: %w; %s%s%s", err, alsoUnread(unreadBeside(workspaceRoot, told)), wakesHidden, repairFirst), clidoc.AnswerCouldNotCheck)
+			return removalpass.WithAnswer(fmt.Errorf("nothing was destroyed: whether niwa owes a session a wake can't be told: %w; %s%s", err, wakesHidden, repairFirst), clidoc.AnswerCouldNotCheck)
 		}
 	}
 	var items []removalpass.PreflightItem
@@ -301,7 +277,7 @@ func owedWakesInWorkspace(workspaceRoot string, instances []string) error {
 	if len(items)+len(loose.items) == 0 {
 		return nil
 	}
-	whole := wholeWakes{root: workspaceRoot, owing: owing, items: items, loose: loose, unread: unreadBeside(workspaceRoot, items, loose.items)}
+	whole := wholeWakes{root: workspaceRoot, owing: owing, items: items, loose: loose}
 	return owedWakeError("nothing was destroyed", append(slices.Clone(items), loose.items...), whole.way(""))
 }
 
@@ -345,13 +321,12 @@ func unlistedWakes(workspaceRoot string, unlisted []string) looseWakes {
 
 // wholeWakes is what a destroy of the whole workspace at root is refused for: items
 // are the reasons for the instances owing, and heldItems for those a program holds,
-// held. loose are the directories niwa doesn't list, and unread is what no reason
-// names and the next look for owed wakes could stop at.
+// held. loose are the directories niwa doesn't list.
 type wholeWakes struct {
-	root                     string
-	owing, held              []string
-	items, heldItems, unread []removalpass.PreflightItem
-	loose                    looseWakes
+	root             string
+	owing, held      []string
+	items, heldItems []removalpass.PreflightItem
+	loose            looseWakes
 	// hidden is whether niwa can't look for owed wakes at all: it can't read the
 	// session store or can't list the watcher's state files.
 	hidden bool
@@ -365,7 +340,7 @@ func (w wholeWakes) stopping() []string { return slices.Concat(w.owing, w.held) 
 // belongs to. Otherwise it ends with the folders the next run can ask about once
 // these are gone.
 func (w wholeWakes) way(lead string) string {
-	if w.hidden || repairable(w.items) || repairable(w.heldItems) || repairable(w.loose.items) || repairable(w.unread) {
+	if w.hidden || repairable(w.items) || repairable(w.heldItems) || repairable(w.loose.items) {
 		return w.repairFirst()
 	}
 	var ways []string
@@ -393,19 +368,17 @@ func unlistedWakeWay(names []string) string {
 }
 
 // owedWakeWayUnheld is what a refused --workspace says about the instances of kept
-// that an owed wake keeps, and about what nothing before it named: the wakes owed for
-// directories niwa doesn't list, and what else niwa can't read. For an instance a
-// program that hosts Claude Code holds as well it names what ends the hold, which
-// --force doesn't go past, and for the others wholeWakes.way. It is empty when no
-// wake is owed and niwa can read what says so.
+// that an owed wake keeps, and about the wakes owed for directories niwa doesn't
+// list, which nothing before it named. For an instance a program that hosts Claude
+// Code holds as well it names what ends the hold, which --force doesn't go past, and
+// for the others wholeWakes.way. It is empty when no wake is owed and niwa can read
+// what says so.
 func owedWakeWayUnheld(workspaceRoot string, kept []removalpass.DestroyKept) string {
 	var ways []string
-	var told []removalpass.PreflightItem
 	// Without the store the preflight didn't ask for the wakes.
 	_, _, storeErr := workspace.ReadSessionStore(workspaceRoot)
 	whole := wholeWakes{root: workspaceRoot, hidden: storeErr != nil || removalpass.StatesUnlisted() != nil}
 	for _, k := range kept {
-		told = append(told, k.Items...)
 		owed := wakesOwed(k)
 		if len(owed) == 0 && !whole.hidden {
 			continue
@@ -432,7 +405,6 @@ func owedWakeWayUnheld(workspaceRoot string, kept []removalpass.DestroyKept) str
 	if !whole.hidden && len(whole.items)+len(whole.heldItems)+len(whole.loose.items) == 0 {
 		return ""
 	}
-	whole.unread = unreadBeside(workspaceRoot, told, whole.loose.items)
 	if way := whole.way("for a session niwa owes a wake, one by one, before --workspace: "); way != "" {
 		ways = append(ways, way)
 	}

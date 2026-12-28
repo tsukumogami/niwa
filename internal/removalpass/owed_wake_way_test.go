@@ -8,6 +8,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/tsukumogami/niwa/internal/claudeconfig"
 	"github.com/tsukumogami/niwa/internal/observe"
 	"github.com/tsukumogami/niwa/internal/sessionlist"
 	"github.com/tsukumogami/niwa/internal/workspace"
@@ -19,12 +20,14 @@ import (
 const forceInside = "`niwa destroy --force` inside the instance's folder removes it anyway"
 
 // unreadable leaves the session's instance with nothing that says whether the
-// wake is over: no transcript, and no folder of Claude Code's process records.
+// wake is over, and nothing a person can repair: no transcript, and Claude Code's
+// records in a folder of their own, so that niwa can't rule out the default one.
 func (f *heldFixture) unreadable(t *testing.T, dir string) {
 	t.Helper()
 	f.mapSession(t, dir, heldSession, heldDispatch)
 	f.owe(t, dir)
 	must(t, os.Remove(sessionlist.TranscriptPath(f.home(), dir, heldSession, heldSession)))
+	t.Setenv(claudeconfig.EnvVar, filepath.Join(f.home(), "claude"))
 }
 
 func (f *heldFixture) reason(t *testing.T, dir string) string {

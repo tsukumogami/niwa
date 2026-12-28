@@ -3,7 +3,6 @@ package cli
 import (
 	"os"
 	"path/filepath"
-	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -17,15 +16,17 @@ import (
 
 // breakEverything puts two unreadable files of each kind that a look for owed wakes
 // reads beside a workspace, with two transcripts of strayWakeSID and one of each of
-// two sessions besides. It gives their paths by what a refusal has to name each by.
-func breakEverything(t *testing.T, root string) map[string]string {
+// two sessions besides. It gives their paths by what a refusal has to name each by. A
+// long path is named by the file only, so the two transcripts of one session go
+// together.
+func breakEverything(t *testing.T, root string) map[string][]string {
 	t.Helper()
 	home := enginebase.HomeDir()
 	claude := claudeconfig.Dir(home, os.Getenv)
-	paths := map[string]string{}
+	paths := map[string][]string{}
 	broken := func(path, name string) {
 		writeTestFile(t, path, "{")
-		paths[name] = path
+		paths[name] = append(paths[name], path)
 	}
 	if err := os.MkdirAll(workspace.LaunchDir(root), 0o700); err != nil {
 		t.Fatal(err)
@@ -51,7 +52,7 @@ func breakEverything(t *testing.T, root string) map[string]string {
 		if err := os.MkdirAll(transcript, 0o755); err != nil {
 			t.Fatal(err)
 		}
-		paths[name] = transcript
+		paths[filepath.Base(name)] = append(paths[filepath.Base(name)], transcript)
 	}
 	return paths
 }
@@ -67,34 +68,30 @@ const (
 	besideSID2 = "77777777-7777-4777-8777-777777777777"
 )
 
-// strayTranscript, secondTranscript and damagedMapping are how breakEverything's
-// transcripts and session mappings are named.
+// strayTranscript and secondTranscript are how breakEverything's transcripts of
+// strayWakeSID are named.
 const (
 	strayTranscript  = "-another-folder/" + strayWakeSID + ".jsonl"
 	secondTranscript = "-a-third-folder/" + strayWakeSID + ".jsonl"
-	damagedMapping   = "-0000-4000-8000-000000000000.json"
 )
 
 func besideTranscript(sid string) string { return "-another-folder/" + sid + ".jsonl" }
 
 // Everything that an owed wake or an unreadable record can stop a destroy of the
 // whole workspace for stands together, for instances and for directories niwa
-// doesn't list. The first refusal names all of it. After the repairs it asks for, the
-// next one has nothing left but the wakes that are owed, and after that the workspace
-// goes. What a folder that can't be read hides is the exception: the first refusal
-// says that more can come, and the second names all of that.
-func TestDestroyWorkspace_TheFirstRefusalNamesEverything(t *testing.T) {
+// doesn't list. Somebody who does what each refusal says gets further with every run:
+// it names a file no run before it did, until only the wakes that are owed are left,
+// and after those the workspace goes.
+func TestDestroyWorkspace_EveryRunGetsFurther(t *testing.T) {
 	for _, tc := range []struct {
 		name string
-		// folder is what can't be read as well, said is how it is named, and hides
-		// is how the names end that only show once it is readable.
+		// folder is what can't be read as well, and said is how it is named.
 		folder func(root string) string
 		said   string
-		hides  []string
 	}{
-		{name: "nothing hidden"},
-		{name: "session store unreadable", folder: workspace.SessionsDir, said: "the session store", hides: []string{damagedMapping, besideTranscript(besideSID), besideTranscript(besideSID2)}},
-		{name: "state files unlisted", folder: func(string) string { return observe.UnstickDir(enginebase.HomeDir()) }, said: "make this folder readable: ", hides: []string{".jsonl"}},
+		{name: "every folder there"},
+		{name: "session store unreadable", folder: workspace.SessionsDir, said: "the session store"},
+		{name: "state files unlisted", folder: func(string) string { return observe.UnstickDir(enginebase.HomeDir()) }, said: "make this folder readable: "},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			root, held := owedPair(t)
@@ -129,53 +126,45 @@ func TestDestroyWorkspace_TheFirstRefusalNamesEverything(t *testing.T) {
 			mapNamedSession(t, root, besideSID2, held, "beside-too")
 			broken := breakEverything(t, root)
 
-			always := []string{"nostate", "directory loose: ", "directory half: ", "holds busy: ", "niwa can tell every wake it owes only once"}
-			first, later := slices.Clone(always), slices.Clone(always)
-			for name := range broken {
-				if slices.ContainsFunc(tc.hides, func(end string) bool { return strings.HasSuffix(name, end) }) {
-					later = append(later, name)
-				} else {
-					first = append(first, name)
-				}
-			}
-			if tc.folder == nil {
-				first = append(first, ownerSID, strayWakeSID, busySID, halfSID, otherSID+".json", "moved (or ")
-			} else {
-				first = append(first, tc.said)
-				later = append(later, ownerSID, strayWakeSID, busySID, halfSID, otherSID+".json", "moved (or ")
+			const more = "niwa can tell every wake it owes only once it can read what is named above"
+			if tc.folder != nil {
 				folder := tc.folder(root)
 				rename(t, folder, folder+".aside")
 				writeTestFile(t, folder, "not a directory")
-			}
-			repair := func(named []string) {
-				for _, name := range named {
-					if path, ok := broken[name]; ok {
-						if err := os.Remove(path); err != nil {
-							t.Fatal(err)
-						}
-					}
-				}
-			}
-
-			err, stderr := destroyWhole(t, root, false)
-			assertWakeKept(t, err, stderr, first...)
-			if tc.folder != nil {
-				folder := tc.folder(root)
+				err, stderr := destroyWhole(t, root, false)
+				assertWakeKept(t, err, stderr, tc.said, more)
 				if err := os.Remove(folder); err != nil {
 					t.Fatal(err)
 				}
 				rename(t, folder+".aside", folder)
-				repair(first)
-				err, stderr = destroyWhole(t, root, false)
-				assertWakeKept(t, err, stderr, later...)
-				repair(later)
-			} else {
-				repair(first)
+			}
+			// Each run names at least one of the broken files, which is then repaired.
+			// At the latest when none is left, it names none.
+			for {
+				err, stderr := destroyWhole(t, root, false)
+				out := assertWakeKept(t, err, stderr, "directory loose: ", "directory half: ", "holds busy: ")
+				repaired := 0
+				for name, paths := range broken {
+					if !strings.Contains(out, name) {
+						continue
+					}
+					for _, path := range paths {
+						if err := os.Remove(path); err != nil {
+							t.Fatal(err)
+						}
+					}
+					delete(broken, name)
+					repaired++
+				}
+				if repaired == 0 {
+					break
+				}
+				assertWakeKept(t, err, stderr, more, "before anything is removed, ")
 			}
 			settleWake(t, otherSID)
 			settleWake(t, lostSID)
 
-			err, stderr = destroyWhole(t, root, false)
+			err, stderr := destroyWhole(t, root, false)
 			out := assertWakeKept(t, err, stderr, ownerSID, strayWakeSID, busySID, halfSID, "directory loose: ", "directory half: ", "holds busy: ", "nostate", "moved")
 			for _, not := range []string{"repair", "readable", "can't be read", otherSID} {
 				if strings.Contains(out, not) {

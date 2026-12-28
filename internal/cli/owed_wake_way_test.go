@@ -1055,6 +1055,41 @@ func TestOwedWake_TheRepairComesBeforeTheForce(t *testing.T) {
 	}
 }
 
+// A folder of Claude Code's that isn't there can be put back, so the refusal asks
+// for that before anything else, and names --force only for one instance and only
+// where that can't be done. With the folder back the next run names the wake.
+func TestOwedWake_AMissingFolderIsPutBackBeforeTheForce(t *testing.T) {
+	const again, force = "repair or make readable what is named above, and then run the same command again", "niwa destroy --force held from the workspace root"
+	for verb, run := range map[string]func(t *testing.T, root string) (error, string){
+		"destroy":             func(t *testing.T, _ string) (error, string) { return destroyHeld(t, false) },
+		"destroy --workspace": func(t *testing.T, root string) (error, string) { return destroyWhole(t, root, false) },
+	} {
+		t.Run(verb, func(t *testing.T) {
+			root, held := owedPair(t)
+			oweWake(t, held, ownerSID)
+			folder := filepath.Join(claudeconfig.Dir(enginebase.HomeDir(), os.Getenv), "projects")
+			rename(t, folder, folder+".aside")
+
+			err, stderr := run(t, root)
+			out := assertWakeKept(t, err, stderr, ownerSID, "put it back with what it held, as an empty one can lose the wake: ", again)
+			assertInstancesExist(t, root, "held", "free")
+			if verb == "destroy --workspace" {
+				if strings.Contains(out, "--force") {
+					t.Errorf("the refusal says --force:\n%s", out)
+				}
+			} else if at := strings.Index(out, "if that can't be done, "); at < strings.Index(out, again) || at > strings.Index(out, force+unpushedToo) {
+				t.Errorf("the refusal doesn't name the repair, then %q:\n%s", force+unpushedToo, out)
+			}
+
+			rename(t, folder+".aside", folder)
+			err, stderr = run(t, root)
+			if out = assertWakeKept(t, err, stderr, ownerSID, owedText); strings.Contains(out, "put it back") {
+				t.Errorf("with the folder back the refusal still asks for it:\n%s", out)
+			}
+		})
+	}
+}
+
 // The whole workspace asks for the repair before any removal, also where a wake is
 // owed for certain beside it, and says where to look when nothing can be repaired.
 func TestDestroyWorkspace_TheRepairComesBeforeAnythingIsRemoved(t *testing.T) {
