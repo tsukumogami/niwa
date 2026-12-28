@@ -92,6 +92,16 @@ func (r wakeReading) place(id string, elsewhere bool) (here bool, why string) {
 	return false, r.claude.stillThere(id)
 }
 
+// ranElsewhere reports whether a launch record of one of ids has the session keep
+// its records under another folder than the one read here, so that finding none
+// here doesn't show it is gone.
+func (r wakeReading) ranElsewhere(ids ...string) bool {
+	return slices.ContainsFunc(sessionlist.CheckedLaunchRecords(r.root), func(rec workspace.LaunchRecord) bool {
+		dir := rec.Env[claudeconfig.EnvVar]
+		return dir != "" && filepath.Clean(dir) != r.claude.dir && slices.Contains(ids, rec.SessionID)
+	})
+}
+
 func (r wakeReading) inside(dir string) bool {
 	return filepath.IsAbs(dir) && removal.PathWithin(removal.NormalizePath(dir), r.want)
 }

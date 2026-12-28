@@ -182,7 +182,7 @@ func (r wakeReading) session(m observe.Marker) (wake removal.OwedWake, gone bool
 	} else {
 		wake = r.standing(st, m)
 	}
-	if wake.State != removal.OwedWakeNone && r.claude.stillThere(m.SessionID, m.Recorded()) == "" {
+	if wake.State != removal.OwedWakeNone && !r.ranElsewhere(m.SessionID, m.Recorded()) && r.claude.stillThere(m.SessionID, m.Recorded()) == "" {
 		return removal.OwedWake{}, false
 	}
 	return wake, false
