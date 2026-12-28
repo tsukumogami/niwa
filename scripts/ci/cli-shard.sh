@@ -13,16 +13,16 @@
 #                  (scripts/ci/cli-pinned-tests.txt); "#" starts a comment
 #
 # Prints the part's test names on stdout, in list order. A name in the pinned
-# file goes to the part its line gives. Every other name goes by itself: it's
-# turned into a number, and that number modulo <parts> is its part. So does a
-# name pinned to index 3 when there are three parts: that pin is for four.
+# file goes to the part its line gives. Every other test goes by its name: the
+# name is turned into a number, and that number modulo <parts> is its part. So
+# does a test pinned to index 3 when there are three parts: that pin is for four.
 # Nothing else in the list or the pinned file counts, so a test that's added,
 # renamed or removed moves no other test. Together the parts hold every name in
 # the list exactly once.
 #
 # Nothing in the pinned file stops the run. A pinned name that isn't in the
 # list, a malformed line, a name pinned twice (the first line wins) and an
-# unreadable pinned file (every name then goes by itself) each print a
+# unreadable pinned file (every test then goes by its name) each print a
 # ::warning:: line on stderr. Exit 0 then too; exit 2 only for bad arguments.
 #
 # awk only: the macOS runner's /bin/bash is 3.2, without associative arrays, and
