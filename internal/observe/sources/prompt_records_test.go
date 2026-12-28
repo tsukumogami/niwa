@@ -72,15 +72,17 @@ func TestReadPromptRecord(t *testing.T) {
 		body string
 		want PromptRecord
 	}{
-		"complete":                  {head + `,"statusUpdatedAt":1798387436192,"unwatched":true}`, PromptRecord{StatusRecordPermission, 1798387436192, true}},
-		"a terminal attached":       {head + `,"statusUpdatedAt":5}`, PromptRecord{StatusRecordPermission, 5, false}},
-		"unwatched false":           {head + `,"statusUpdatedAt":5,"unwatched":false}`, PromptRecord{StatusRecordPermission, 5, false}},
-		"unwatched as text":         {head + `,"statusUpdatedAt":5,"unwatched":"true"}`, PromptRecord{StatusRecordPermission, 5, false}},
-		"no time":                   {head + `,"unwatched":true}`, PromptRecord{StatusRecordPermission, 0, true}},
-		"a null time":               {head + `,"statusUpdatedAt":null,"unwatched":true}`, PromptRecord{StatusRecordPermission, 0, true}},
-		"a time as text":            {head + `,"statusUpdatedAt":"5","unwatched":true}`, PromptRecord{StatusRecordPermission, 0, true}},
-		"a time below zero":         {head + `,"statusUpdatedAt":-5,"unwatched":true}`, PromptRecord{StatusRecordPermission, 0, true}},
-		"another wait":              {`{"sessionId":"` + askSession + `","status":"waiting","waitingFor":"input needed","statusUpdatedAt":5,"unwatched":true}`, PromptRecord{StatusRecordOther, 5, true}},
+		"complete":                  {head + `,"statusUpdatedAt":1798387436192,"unwatched":true}`, PromptRecord{StatusRecordPermission, "permission prompt", 1798387436192, true}},
+		"a terminal attached":       {head + `,"statusUpdatedAt":5}`, PromptRecord{StatusRecordPermission, "permission prompt", 5, false}},
+		"unwatched false":           {head + `,"statusUpdatedAt":5,"unwatched":false}`, PromptRecord{StatusRecordPermission, "permission prompt", 5, false}},
+		"unwatched as text":         {head + `,"statusUpdatedAt":5,"unwatched":"true"}`, PromptRecord{StatusRecordPermission, "permission prompt", 5, false}},
+		"no time":                   {head + `,"unwatched":true}`, PromptRecord{StatusRecordPermission, "permission prompt", 0, true}},
+		"a null time":               {head + `,"statusUpdatedAt":null,"unwatched":true}`, PromptRecord{StatusRecordPermission, "permission prompt", 0, true}},
+		"a time as text":            {head + `,"statusUpdatedAt":"5","unwatched":true}`, PromptRecord{StatusRecordPermission, "permission prompt", 0, true}},
+		"a time below zero":         {head + `,"statusUpdatedAt":-5,"unwatched":true}`, PromptRecord{StatusRecordPermission, "permission prompt", 0, true}},
+		"another wait":              {`{"sessionId":"` + askSession + `","status":"waiting","waitingFor":"input needed","statusUpdatedAt":5,"unwatched":true}`, PromptRecord{StatusRecordOther, "input needed", 5, true}},
+		"busy with a stale wait":    {`{"sessionId":"` + askSession + `","status":"busy","waitingFor":"input needed","statusUpdatedAt":5,"unwatched":true}`, PromptRecord{StatusRecordOther, "", 5, true}},
+		"a wait that is no text":    {`{"sessionId":"` + askSession + `","status":"waiting","waitingFor":{"k":1},"statusUpdatedAt":5,"unwatched":true}`, PromptRecord{StatusRecordOther, "", 5, true}},
 		"another session's":         {`{"sessionId":"b","status":"waiting","waitingFor":"permission prompt","statusUpdatedAt":5,"unwatched":true}`, PromptRecord{Status: StatusRecordUnreadable}},
 		"a record that doesn't end": {head, PromptRecord{Status: StatusRecordUnreadable}},
 	} {

@@ -185,9 +185,12 @@ func statusRecordOf(data []byte, session, path string) (StatusRecord, error) {
 
 // PromptRecord is what one read of a status record says about the dialog its
 // session stands on. Of the whole record it keeps the verdict of
-// ReadStatusRecord, one time and one flag.
+// ReadStatusRecord, one word, one time and one flag.
 type PromptRecord struct {
 	Status StatusRecord
+	// WaitingFor is the record's waitingFor while its status is waiting, ""
+	// otherwise and when it isn't a string.
+	WaitingFor string
 	// UpdatedAt is statusUpdatedAt as the record gives it, in milliseconds:
 	// Claude Code moves it when the session goes from one dialog to the
 	// next. Zero when the record gives no whole number above zero.
@@ -212,6 +215,7 @@ func ReadPromptRecord(sessionsDir string, pid int, session string) (PromptRecord
 		return PromptRecord{Status: status}, err
 	}
 	var s struct {
+		statusFields
 		UpdatedAt json.RawMessage `json:"statusUpdatedAt"`
 		Unwatched json.RawMessage `json:"unwatched"`
 	}
@@ -219,6 +223,9 @@ func ReadPromptRecord(sessionsDir string, pid int, session string) (PromptRecord
 		return PromptRecord{Status: StatusRecordUnreadable}, fmt.Errorf("%s is not a valid status record", path)
 	}
 	rec := PromptRecord{Status: status, Unwatched: saysUnwatched(s.Unwatched)}
+	if word, ok := stringValue(s.Status); ok && word == "waiting" {
+		rec.WaitingFor, _ = stringValue(s.WaitingFor)
+	}
 	var at int64
 	if json.Unmarshal(s.UpdatedAt, &at) == nil && at > 0 {
 		rec.UpdatedAt = at

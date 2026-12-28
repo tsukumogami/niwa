@@ -44,9 +44,9 @@ type PromptLook struct {
 	// there is none.
 	Refusal DecisionReason
 	// ID is the prompt's identity: a digest of the time Claude Code last
-	// changed the session's status and of the ids of every open call, the
-	// subagents' among them. ReadQuestion says what a question's holds. Two
-	// looks with the same ID saw the same prompt.
+	// changed the session's status, of its word for the wait and of the ids of
+	// every open call, the subagents' among them. ReadQuestion says what a
+	// question's holds. Two looks with the same ID saw the same prompt.
 	// "" says niwa can't tell which prompt it is, and is never the same as
 	// anything, another "" included (SamePrompt).
 	ID string
@@ -96,12 +96,15 @@ func StillStands(req UnstickRequest, s PromptSources) DecisionReason {
 // ReadPrompt reads and in the same order. A question is left when some open
 // call couldn't be told, since it may be another question; when a subagent's
 // question is open beside another one, since Claude Code can leave the status
-// time as it is when one of the two is answered; and when the status record
-// gives no time or names a permission prompt.
+// time as it is when one of the two is answered; when no question is open but
+// a subagent is at work or has a call open, since the dialog may be about any
+// of their calls and the next one looks the same; and when the status record
+// gives no time or doesn't name a question's wait.
 //
-// Its ID is a digest of that time and of the id of a subagent's open question.
-// A subagent's other calls come and go behind the dialog and don't count. The
-// session's own call isn't in it: StillStands compares that one with the act's.
+// Its ID is a digest of that time, the record's word for the wait and the id of
+// a subagent's open question. A subagent's other calls come and go behind the
+// dialog and don't count. The session's own call isn't in it: StillStands
+// compares that one with the act's.
 func ReadQuestion(s PromptSources) PromptLook {
 	look, _ := readQuestion(s)
 	return look
@@ -116,14 +119,15 @@ func readQuestion(s PromptSources) (look PromptLook, callID string) {
 	rec, _ := sources.ReadPromptRecord(s.SessionsDir, s.PID, s.Session)
 
 	switch {
-	case !calls.known || calls.unseen:
+	case !calls.known || calls.unseen,
+		!calls.question && (calls.subagents > 0 || len(job.Agents.Working) > 0):
 		look.Refusal = WhyOpenCallsUnreadable
 	case calls.questionBeside():
 		look.Refusal = WhySubagentBesideCall
-	case rec.Status == sources.StatusRecordPermission || rec.UpdatedAt == 0:
+	case !questionWaits[rec.WaitingFor] || rec.UpdatedAt == 0:
 		look.Refusal = WhyStatusRecordUndecided
 	default:
-		look.ID = promptID(rec.UpdatedAt, calls.subagentQuestions)
+		look.ID = promptID(rec, calls.subagentQuestions)
 	}
 	return look, calls.dialog
 }
@@ -165,7 +169,7 @@ func ReadPrompt(s PromptSources) PromptLook {
 
 	look := PromptLook{Refusal: promptRefusal(s.WaitingFor, job, calls, rec)}
 	if calls.known && rec.Status == sources.StatusRecordPermission {
-		look.ID = promptID(rec.UpdatedAt, calls.ids)
+		look.ID = promptID(rec, calls.ids)
 	}
 	return look
 }
@@ -271,18 +275,19 @@ func readOpenCalls(s PromptSources, agents sources.JobAgents) openCalls {
 	return c
 }
 
-// promptID is the identity of the prompt a status record dated at and the
-// open calls ids give, "" when the record gives no time.
-func promptID(at int64, ids []string) string {
-	if at == 0 {
+// promptID is the identity of the dialog the status record rec and the open
+// calls ids give, "" when the record gives no time.
+func promptID(rec sources.PromptRecord, ids []string) string {
+	if rec.UpdatedAt == 0 {
 		return ""
 	}
 	ids = slices.Clone(ids)
 	slices.Sort(ids)
 	data, err := json.Marshal(struct {
-		At    int64
-		Calls []string
-	}{at, ids})
+		At         int64
+		WaitingFor string
+		Calls      []string
+	}{rec.UpdatedAt, rec.WaitingFor, ids})
 	if err != nil {
 		return ""
 	}

@@ -32,8 +32,9 @@ func TestStillStands(t *testing.T) {
 			change: func(p *promptRecords) { p.record(sessA, atPrompt, nextTime, unwatched) }, want: WhyDialogChanged},
 		"a prompt with lines of other kinds after the call": {class: prompt, calls: []string{"toolu_1 Bash"}, now: []string{"toolu_1 Bash"}, word: "permission prompt", change: addOtherKinds},
 
-		"the same question":                                   {class: question, calls: []string{"toolu_q AskUserQuestion"}, now: []string{"toolu_q AskUserQuestion"}, word: "input needed"},
-		"another question":                                    {class: question, calls: []string{"toolu_q AskUserQuestion"}, now: []string{"toolu_r AskUserQuestion"}, word: "input needed", want: WhyDialogChanged},
+		"the same question": {class: question, calls: []string{"toolu_q AskUserQuestion"}, now: []string{"toolu_q AskUserQuestion"}, word: "input needed"},
+		"another question":  {class: question, calls: []string{"toolu_q AskUserQuestion"}, now: []string{"toolu_r AskUserQuestion"}, word: "input needed", want: WhyDialogChanged},
+		"the first of two questions in one reply, answered":   {class: question, calls: []string{"toolu_q AskUserQuestion", "toolu_r AskUserQuestion"}, now: []string{"toolu_r AskUserQuestion"}, word: "input needed", want: WhyDialogChanged},
 		"a question that is a prompt":                         {class: question, calls: []string{"toolu_q AskUserQuestion"}, now: []string{"toolu_1 Bash"}, word: "permission prompt", want: WhyDialogChanged},
 		"a dialog with no call, still":                        {class: question, word: "dialog open"},
 		"another dialog with no call":                         {class: question, word: "dialog open", change: func(p *promptRecords) { p.record(sessA, atQuestion, nextTime) }, want: WhyDialogChanged},

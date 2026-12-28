@@ -49,7 +49,7 @@ func TestAQuestionOfASubagentStillStands(t *testing.T) {
 				p.subagent(sessA, "c", armAt, "toolu_c Bash")
 				p.job(sessA, agentsInFlight("a", "b", "c"))
 			}, ""},
-			"it is answered": {func(p *promptRecords) { p.answered(sessA, "a", "toolu_a") }, WhyDialogChanged},
+			"it is answered": {func(p *promptRecords) { p.answered(sessA, "a", "toolu_a") }, WhyOpenCallsUnreadable},
 			"it is answered and another subagent asks": {func(p *promptRecords) {
 				p.answered(sessA, "a", "toolu_a")
 				p.subagent(sessA, "b", armAt, "toolu_q "+tool)
@@ -64,6 +64,16 @@ func TestAQuestionOfASubagentStillStands(t *testing.T) {
 			"another subagent asks too": {func(p *promptRecords) {
 				p.subagent(sessA, "b", armAt, "toolu_q "+tool)
 			}, WhySubagentBesideCall},
+			"its subagent has a second question open": {func(p *promptRecords) {
+				p.subagent(sessA, "a", armAt, "toolu_a "+tool, "toolu_q "+tool)
+			}, WhySubagentBesideCall},
+			"its subagent is cancelled and another subagent asks": {func(p *promptRecords) {
+				p.job(sessA, agentsInFlight("b"))
+				p.subagent(sessA, "b", armAt, "toolu_q "+tool)
+			}, WhySubagentBesideCall},
+			"the status record names another session": {func(p *promptRecords) {
+				p.write(p.recordFile(sessA), `{"sessionId":"another",`+atQuestion+`,`+firstTime+`,`+unwatched+`}`)
+			}, WhyStatusRecordUndecided},
 			"the session asks too": {func(p *promptRecords) { p.open(sessA, "toolu_q "+tool) }, WhySubagentBesideCall},
 			"another subagent's transcript can't be read": {func(p *promptRecords) {
 				p.write(p.agentFile(sessA, "b"), "{\n")
@@ -75,6 +85,15 @@ func TestAQuestionOfASubagentStillStands(t *testing.T) {
 			"a permission prompt comes up in the status record alone": {func(p *promptRecords) {
 				p.record(sessA, atPrompt, firstTime, unwatched)
 			}, WhyStatusRecordUndecided},
+			"a sandbox request comes up in the status record alone": {func(p *promptRecords) {
+				p.record(sessA, `"status":"waiting","waitingFor":"sandbox request"`, firstTime, unwatched)
+			}, WhyStatusRecordUndecided},
+			"the status record says busy": {func(p *promptRecords) {
+				p.record(sessA, `"status":"busy","waitingFor":"input needed"`, firstTime, unwatched)
+			}, WhyStatusRecordUndecided},
+			"the status record names another kind of question": {func(p *promptRecords) {
+				p.record(sessA, `"status":"waiting","waitingFor":"goal proposal"`, firstTime, unwatched)
+			}, WhyDialogChanged},
 			"the status time moves": {func(p *promptRecords) { p.record(sessA, atQuestion, nextTime, unwatched) }, WhyDialogChanged},
 		} {
 			t.Run(tool+", "+name, func(t *testing.T) {
@@ -161,6 +180,18 @@ func TestAPassLeavesAQuestionItCantTellApart(t *testing.T) {
 		"more subagents waited for than seen": {func(p *promptRecords) {
 			p.open(sessA, "toolu_1 Agent", "toolu_2 Agent", "toolu_3 Agent")
 		}, cantTell, WhyOpenCallsUnreadable, false},
+		"two subagents' ordinary calls": {func(p *promptRecords) {
+			p.subagent(sessA, "a", armAt, "toolu_a mcp__x__y")
+			p.subagent(sessA, "b", armAt, "toolu_b mcp__x__y")
+		}, cantTell, WhyOpenCallsUnreadable, false},
+		"an ordinary call of a subagent the job state doesn't show": {func(p *promptRecords) {
+			p.subagent(sessA, "a", armAt, "toolu_a mcp__x__y")
+			p.job(sessA, noneInFlight)
+		}, cantTell, WhyOpenCallsUnreadable, false},
+		"no call open, a subagent at work": {func(p *promptRecords) {
+			p.answered(sessA, "a", "toolu_a")
+			p.answered(sessA, "b", "toolu_b")
+		}, cantTell, WhyOpenCallsUnreadable, false},
 		"a status record at a permission prompt": {func(p *promptRecords) {
 			p.record(sessA, atPrompt, firstTime, unwatched)
 		}, cantTell, WhyStatusRecordUndecided, false},
@@ -190,5 +221,26 @@ func TestAPassLeavesAQuestionItCantTellApart(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// TestAQuestionWaitsWhileAnotherSubagentIsBetweenCalls: the session waits for
+// two subagents, and the one that asks nothing has no call open just then. niwa
+// can't rule out a question of its own, so it leaves this one, and acts once
+// that subagent is finished.
+func TestAQuestionWaitsWhileAnotherSubagentIsBetweenCalls(t *testing.T) {
+	p := newLeftPass(t)
+	besideSubagents(p.promptRecords, "AskUserQuestion")
+	p.open(sessA, "toolu_1 Agent", "toolu_2 Agent")
+	p.answered(sessA, "b", "toolu_b")
+	p.r.listing = runner.Listing{Rows: []runner.Row{promptRowOf(sessA, "input needed")}}
+	if decision, reason := p.last(t); decision != string(DecisionCantTell) || reason != string(WhyOpenCallsUnreadable) {
+		t.Errorf("between calls: decided %s %s, want %s %s", decision, reason, DecisionCantTell, WhyOpenCallsUnreadable)
+	}
+
+	p.write(p.transcript(sessA), readText(t, p.transcript(sessA))+resultLine("toolu_2"))
+	p.job(sessA, agentsInFlight("a"))
+	if decision, reason := p.last(t); decision != string(DecisionWouldAct) || reason != string(WhyNobodyThere) {
+		t.Errorf("finished: decided %s %s, want %s %s", decision, reason, DecisionWouldAct, WhyNobodyThere)
 	}
 }
