@@ -1098,7 +1098,7 @@ time niwa can't trust, because it's missing or more than five minutes in the
 future, has no date and is due at once.
 
 What doesn't keep (but [an owed wake](#a-wake-niwa-still-owes) keeps the unit of
-these sessions too):
+any session named here too):
 
 - A deleted Claude Code session's facts. Its job entry is gone, so nothing
   of its own will act on the unit again. A Codex session is never read as
@@ -1199,10 +1199,10 @@ runs under now, and keeps the instance for any of these:
   so a person decides what happens to its work.
 - **Can't tell.** The state file or one of the watcher's markers can't be read,
   two markers name one session, or niwa can't tell whether the session has had a
-  turn since. The reason can also say that niwa began to act on the session. The
-  watcher clears that on its next pass, so with a watcher running
-  (`niwa observe ensure` starts a missing one) trying again a little later is
-  usually enough. A marker that can't be read doesn't say whose it is, so it keeps
+  turn since. The reason can also say that niwa began to act on the session. A
+  running watcher (`niwa observe ensure` starts a missing one) usually clears
+  that on its first pass after the act has ended. The instance may then be kept as
+  owed a wake until the session is woken. A marker that can't be read doesn't say whose it is, so it keeps
   every instance niwa has a session recorded for, and the reason names the file.
   The markers are in `~/.niwa/observer/watched/`. Look at that file before you
   remove any instance with `--force`: once it can be read again, it keeps no

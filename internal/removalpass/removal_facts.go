@@ -97,7 +97,7 @@ func UnitSessionFacts(ctx context.Context, root, instancePath, jobsDir string, n
 		var koto removal.KotoWait
 		if !deleted {
 			// A deleted session keeps nothing but for an owed wake, which
-			// is read below, so neither its mode nor its wait is asked.
+			// was read above, so neither its mode nor its wait is asked.
 			m := observe.Marker{SessionID: c.SessionID, DispatchID: c.DispatchID, WorkspaceRoot: c.WorkspaceRoot, Instance: c.InstancePath}
 			mode.Answer = RemovalModeAnswer(gate.Mode(m, nil, func() (clidoc.ModeFact, clidoc.Activity) { return own, act }), now)
 			koto = removalKotoWait(gate, c, now)
