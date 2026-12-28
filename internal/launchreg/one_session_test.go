@@ -123,8 +123,8 @@ func TestOneSession_StaysInItsInstance(t *testing.T) {
 		must(t, os.WriteFile(entry, []byte(`{"schema":"niwa.lineage.entry/v9","dispatch_id":"`+r.DispatchID+`"}`), 0o600))
 		other := newRegistering(t, r.Root, "ws+b", secondDispatch)
 		before := tree(t, r.Root)
-		if err := Register(t.Context(), other); !errors.Is(err, lineage.ErrLaterVersion) {
-			t.Errorf("the error is %v, want one about the later version", err)
+		if err := Register(t.Context(), other); !errors.Is(err, lineage.ErrLaterVersion) || !strings.Contains(err.Error(), "can't read "+entry+",") {
+			t.Errorf("the error is %v, want one that names %s and its later version", err, entry)
 		}
 		wantTree(t, r.Root, before)
 	})

@@ -315,7 +315,8 @@ func (r Registering) checkNotLaunchedElsewhere(before *HolderRecord) error {
 		err = lineage.ErrLaterVersion
 	}
 	if err != nil {
-		return fmt.Errorf("niwa can't tell whether session %s was launched in %s: %w; have a person repair it, or use a new session id", r.SessionID, before.Instance, err)
+		return fmt.Errorf("niwa can't read %s, which says whether session %s was launched in %s: %w; have a person repair it, or use a new session id",
+			filepath.Join(workspace.LineageDir(r.Root), before.DispatchID+".json"), r.SessionID, before.Instance, err)
 	}
 	if entry.Parsed.Entry.SessionID == r.SessionID {
 		return launchedIn(before.Instance)
