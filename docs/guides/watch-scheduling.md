@@ -446,16 +446,20 @@ What was installed before the upgrade can stop working in these places:
 - **The session watcher's [login item](session-watcher.md#starting-at-login)
   on cron.** It checks its recorded `PATH` at each start and drops a refused
   entry without printing it; `niwa observe at-login on` prints the entries it
-  drops. The systemd and launchd items check `PATH` only when you run that
-  command.
+  drops. While no folders are recorded for the watcher, it also checks the
+  item's own, and exits 1 when one is refused. The systemd and launchd items
+  check `PATH` only when you run that command.
 - **The session watcher's [folders](session-watcher.md#which-folders-it-works-in).**
   They're checked whenever a niwa command or the login item is about to start a
   watcher, and none starts when one is refused. A folder that is the default
   isn't checked.
 
-Run the `chmod g-w` the message gives. A pass names one refused file or
-directory at a time, so the next one may name another. Once none is left you
-don't need to install again, though a failed pass's message says to.
+Run the `chmod g-w` the message gives; closing a parent directory, which is
+enough for the removal commands, doesn't help here. When it checks the
+binaries, a pass stops at the first file or directory it refuses, so the next
+pass may name another. Once none is left you don't need to install again,
+though a failed pass's message says to. Under `umask 0002`, an update that
+makes a file or directory anew can make it group-writable again.
 
 ## Exit codes, failures and overlapping passes
 
