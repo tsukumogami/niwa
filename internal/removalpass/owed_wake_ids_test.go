@@ -703,6 +703,39 @@ func TestOwedWakes_WithoutAMarker(t *testing.T) {
 			c.launched(t)
 			c.transcript(t, newID, c.laterTurn(t))
 		}},
+		"mapped, woken twice, a turn since under the last id": {set: func(t *testing.T, c *cut) {
+			c.owe(t, c.w.Stopped.ID)
+			c.wentOn(t, c.w.Stopped.ID, midID, newID)
+			c.transcript(t, newID, c.laterTurn(t))
+		}},
+		"mapped, woken twice, no turn since": {set: func(t *testing.T, c *cut) {
+			c.owe(t, c.w.Stopped.ID)
+			c.wentOn(t, c.w.Stopped.ID, midID, newID)
+			c.transcript(t, newID)
+		}, want: owes},
+		"mapped, woken twice, only the last id's transcript left": {set: func(t *testing.T, c *cut) {
+			c.folders(t)
+			c.state(t, c.w.Stopped.ID, observe.UnstickState{PendingWake: c.pending()})
+			c.forget(t)
+			c.wentOn(t, c.w.Stopped.ID, midID, newID)
+			c.transcript(t, newID)
+		}, want: turnOpen},
+		"mapped, woken twice, the entry between can't be read": {set: func(t *testing.T, c *cut) {
+			c.owe(t, c.w.Stopped.ID)
+			c.wentOn(t, c.w.Stopped.ID, midID, newID)
+			writeFile(t, claudePath(c, "jobs", midID[:8], "state.json"), "{")
+			c.transcript(t, newID, c.laterTurn(t))
+		}, want: owes},
+		"mapped, its ids lead back to the first": {set: func(t *testing.T, c *cut) {
+			c.owe(t, c.w.Stopped.ID)
+			c.wentOn(t, c.w.Stopped.ID, midID, newID, c.w.Stopped.ID)
+			c.transcript(t, newID)
+		}, want: owes},
+		"mapped, its ids lead back to the first, a turn since": {set: func(t *testing.T, c *cut) {
+			c.owe(t, c.w.Stopped.ID)
+			c.wentOn(t, c.w.Stopped.ID, midID, newID, c.w.Stopped.ID)
+			c.transcript(t, newID, c.laterTurn(t))
+		}},
 		"its mapping can't be read, a turn since": {set: func(t *testing.T, c *cut) {
 			c.movedOn(t)
 			c.turnIn(t, c.w.Running.Dir)

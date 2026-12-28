@@ -48,14 +48,46 @@ const unpushedToo = ", which deletes unpushed work in it too, so push or copy th
 const repairFirst = "repair or make readable what is named above, and then run the same command again"
 
 // repairWholeFirst is repairFirst for a destroy of the whole workspace. A reason
-// can name a removal of its own, so it says that the repair comes before that. When
-// one of the instances is kept, a destroy of that one says more.
-func repairWholeFirst(instances bool) string {
-	way := "before anything is removed, " + repairFirst
-	if instances {
-		way += "; where that can't be done, niwa destroy on one instance named above says what else there is to do"
+// can name a removal of its own, so it says that the repair comes before that. For
+// where nothing can be repaired it names, for the instances owing, the niwa destroy
+// that says more, and for one whose own state can't be read and for the directories
+// loose, which niwa doesn't list, moving them away.
+func repairWholeFirst(workspaceRoot string, owing, loose []string) string {
+	var inside, unread []string
+	for _, dir := range owing {
+		name := removalpass.SanitizeRemovalGateText(filepath.Base(dir), 80)
+		if removalpass.WaysOnFromWake(workspaceRoot, dir, false).Remove == "" {
+			unread = append(unread, name)
+		} else {
+			inside = append(inside, name)
+		}
+	}
+	way := "before anything is removed, " + repairWith(unread)
+	if len(inside) > 0 {
+		way += "; where that can't be done, niwa destroy inside the folder " + strings.Join(inside, " or ") + " says what else there is to do"
+	}
+	if away := append(unread, loose...); len(away) > 0 {
+		way += "; where that can't be done, " + moveOut(away, ", and then run the same command again")
 	}
 	return way
+}
+
+// repairWith is repairFirst that also asks for the instance state of names, which
+// niwa can't use and no reason mentions.
+func repairWith(names []string) string {
+	if len(names) == 0 {
+		return repairFirst
+	}
+	what, then, _ := strings.Cut(repairFirst, ", ")
+	return what + " and the instance state of " + strings.Join(names, " and ") + ", which niwa can't read or won't follow a link to, " + then
+}
+
+// moveOut is the way on for the directories names while niwa can't tell what is
+// owed for them and nothing can be repaired. No command removes them, and nobody is
+// told to delete one that may hold the work a session was stopped in. With the folder
+// away, a later pass can drop the session's record, and destroy --workspace does.
+func moveOut(names []string, then string) string {
+	return "a person can move " + strings.Join(names, " and ") + " out of the workspace root, which deletes nothing but gives up waking or resuming a session there" + then + cloneAdvice
 }
 
 // repairable reports whether one of items names something a person can repair.
@@ -67,8 +99,8 @@ func repairable(items []removalpass.PreflightItem) bool {
 // removalpass.WaysOnFromWake decides them: how the session's work goes on, or the
 // one command that goes past the wake. An instance whose state can't be read or is
 // a link has neither, and a person removes it by hand. items are the reasons the
-// text before it gives. What one of them says can be repaired comes first, and is
-// all there is to do about an instance that would have to go by hand.
+// text before it gives. What one of them says can be repaired comes first, and an
+// instance that would have to go by hand is moved away then instead (moveOut).
 func owedWakeWay(workspaceRoot string, instanceDirs []string, items []removalpass.PreflightItem) string {
 	repair := repairable(items)
 	var resumes, byHand []string
@@ -92,7 +124,10 @@ func owedWakeWay(workspaceRoot string, instanceDirs []string, items []removalpas
 		ways = append(ways, "niwa can't read the instance state of "+strings.Join(byHand, " and ")+", or won't follow a link to it; repair that and run the same command again, or a person can copy out what the directory holds and remove it by hand"+cloneAdvice)
 	}
 	if repair {
-		way := repairFirst
+		way := repairWith(byHand)
+		if len(byHand) > 0 {
+			ways = append(ways, moveOut(byHand, ""))
+		}
 		if len(ways) > 0 {
 			way += "; if that can't be done, " + strings.Join(ways, "; ")
 		}
@@ -146,7 +181,9 @@ func owedWakesInWorkspace(workspaceRoot string, instances []string) error {
 		items = append(items, found...)
 		return true
 	}
-	var owing, loose, ways []string
+	// loose has the unlisted directories by the names the reasons give, and looseAt by
+	// the ones they have on disk.
+	var owing, loose, looseAt, ways []string
 	for _, inst := range instances {
 		if ask("", inst, inst) {
 			owing = append(owing, inst)
@@ -166,6 +203,7 @@ func owedWakesInWorkspace(workspaceRoot string, instances []string) error {
 		// A half-removed instance blocks only while something is owed for it.
 		if owes || !workspace.IsLeftoverShape(at) {
 			loose = append(loose, removalpass.SanitizeRemovalGateText(filepath.Base(dir), 80))
+			looseAt = append(looseAt, removalpass.SanitizeRemovalGateText(filepath.Base(at), 80))
 		}
 	}
 	if inUnlisted {
@@ -177,7 +215,10 @@ func owedWakesInWorkspace(workspaceRoot string, instances []string) error {
 	// The whole workspace names no removal while a repair can tell more: what it
 	// would remove may be the one the wake belongs to.
 	if repairable(items) {
-		ways = []string{repairWholeFirst(len(owing) > 0)}
+		if !inUnlisted {
+			looseAt = nil
+		}
+		ways = []string{repairWholeFirst(workspaceRoot, owing, looseAt)}
 	}
 	return owedWakeError("nothing was destroyed", items, strings.Join(ways, "; "))
 }
@@ -208,7 +249,7 @@ func owedWakeWayUnheld(workspaceRoot string, owing []removalpass.DestroyKept) st
 		items = append(items, wakesOwed(k)...)
 	}
 	if repairable(items) {
-		ways = append(ways, repairWholeFirst(true))
+		ways = append(ways, repairWholeFirst(workspaceRoot, free, nil))
 	} else if len(free) > 0 {
 		ways = append(ways, "for a session niwa owes a wake, one by one, before --workspace: "+owedWakeWay(workspaceRoot, free, items))
 	}

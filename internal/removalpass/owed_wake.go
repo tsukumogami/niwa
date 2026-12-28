@@ -226,13 +226,13 @@ func (r wakeReading) read() (wakes map[string]removal.OwedWake, again bool) {
 		var wake removal.OwedWake
 		if here {
 			var gone bool
-			wake, gone = r.session(own, ids...)
+			wake, gone = r.session(own)
 			again = again || gone
 		} else if why != (obstacle{}) && (err != nil || !r.settled(id, ids, st)) {
 			wake = removal.OwedWake{State: removal.OwedWakeCantTell, Reason: wakeUnplaced + why.text("session "+id+": "+wakeUnplaced), Repair: why.repair}
 		} else if gone := r.missingFolder(ids); gone != "" {
 			own.Instance = gone
-			owed, moved := r.session(own, ids...)
+			owed, moved := r.session(own)
 			again = again || moved
 			if owed.Repair {
 				// Repaired, it may say that nothing is owed.
@@ -263,16 +263,18 @@ func (r wakeReading) read() (wakes map[string]removal.OwedWake, again bool) {
 	return wakes, again
 }
 
-// session is the wake m's session is owed. known are further ids of it. gone is
-// whether it has no state file under the id m has it running under.
-func (r wakeReading) session(m observe.Marker, known ...string) (wake removal.OwedWake, gone bool) {
+// session is the wake m's session is owed. gone is whether it has no state file
+// under the id m has it running under.
+func (r wakeReading) session(m observe.Marker) (wake removal.OwedWake, gone bool) {
 	st, err := readStateFunc(r.home, m.SessionID)
+	if err == nil && owesNothing(st) {
+		// Every state the watcher writes says when.
+		return removal.OwedWake{}, st.Updated.IsZero()
+	}
+	known := r.linked(m.SessionID)
 	var unread obstacle
 	if err != nil {
 		wake = removal.OwedWake{State: removal.OwedWakeCantTell, Reason: wakeStateUnread + err.Error(), Repair: true}
-	} else if owesNothing(st) {
-		// Every state the watcher writes says when.
-		return removal.OwedWake{}, st.Updated.IsZero()
 	} else {
 		wake, unread = r.standing(st, m, known...)
 	}

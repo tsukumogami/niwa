@@ -241,7 +241,7 @@ could-not-check. An instance made by `niwa create` has no session record, so
 it's one of these. The message names the file and what to do:
 
 ```
-a damaged record may name it; repair the file, or remove it from <workspace root>/.niwa/sessions once no session uses the instance: parsing session record 11111111-2222-4333-8444-555555555555.json: unexpected end of JSON input
+a damaged record may name it; repair the file, or remove it from the root's .niwa/sessions once no live or stopped session needs it: parsing session record 11111111-2222-4333-8444-555555555555.json: unexpected end of JSON input
 ```
 
 | Command | What it does with such an instance |
@@ -262,12 +262,14 @@ the table above, taking `session_id` from the file's name. For a session
 keeps that session's instance, and for a Codex session `"agent": "codex"`: a
 record without one reads as Claude's.
 
-Remove the file only once you've checked that no session still uses the
-instance it might have named. With the file gone, that instance reads as one no
-session owns, and the next command removes it if nothing else keeps it. For a
-session the start hook serves, removing the file isn't enough to get a new
-instance: while the session's folder is still in the workspace root, the hook
-makes nothing. Look at what's in the folder and move it out of the root first.
+Remove the file, which is in `.niwa/sessions` at the workspace root, only once
+you've checked that no session still needs the instance it might have named. A
+stopped session needs it too while it's to be woken or resumed. With the file
+gone, that instance reads as one no session owns, and the next command removes it
+if nothing else keeps it. For a session the start hook serves, removing the file
+isn't enough to get a new instance: while the session's folder is still in the
+workspace root, the hook makes nothing. Look at what's in the folder and move it
+out of the root first.
 
 An instance can have several records. When a readable one names it and that
 session is gone, niwa removes the instance even if a damaged record belongs to
@@ -1373,17 +1375,28 @@ name than its state, or two instances hold the same one, the refusal gives no na
 run `niwa destroy --force` without one, inside the folder. A niwa worktree below the
 folder doesn't count as inside it, and `niwa destroy` doesn't run there. No command
 removes an instance whose state can't be read, or whose `.niwa` or state file is a
-symlink. Copy out what you need from the folder and remove it by hand. A git clone
-in it may borrow its history from the workspace's mirrors, which
-`niwa destroy --workspace` removes too, so [make it
-independent](reference-clones.md#making-one-clone-independent-by-hand) before you
-copy it.
+symlink. Copy out what you need from the folder and remove it by hand. When the
+refusal asks for a repair that can't be done, move the folder out of the workspace
+root instead, as the next paragraph says. A git clone in the folder may borrow its
+history from the workspace's mirrors, which `niwa destroy --workspace` removes too, so
+[make it independent](reference-clones.md#making-one-clone-independent-by-hand) before
+you copy it.
 
 `niwa destroy --workspace` deletes nothing while one of its instances is kept this
 way, also with `--force`. It names each of them, so you can destroy those one by one first.
 When a reason names something that can't be read, it asks for that repair before
-anything is removed. Where the repair can't be done, `niwa destroy` on one of the
-instances it names says what else there is to do.
+anything is removed. Where the repair can't be done, `niwa destroy` inside the folder
+of one of the instances it names says what else there is to do. For an instance whose
+own state can't be read, and for a directory niwa doesn't list, it says to move the
+folder out of the workspace root and run the command again. That deletes nothing in
+the folder: unpushed commits and uncommitted files go with it. It does give up the
+wake. The destroy that follows removes the session's record with the root, and while
+the workspace stands, `niwa reap`, or another command that reaps, can drop the record
+of a session Claude Code no longer lists. Until one of them has run, moving the folder
+back to where it was undoes the move. Before you move it, make its clones independent
+as above, because they can't read their history once the mirrors are gone. A linked
+git worktree in the folder needs `git worktree repair` with its new path, run in the
+clone it belongs to.
 Where a program that hosts Claude Code holds one of them as well, it names what
 ends the hold instead, since `--force` doesn't go past a hold.
 

@@ -305,6 +305,98 @@ func TestDestroyWorkspace_ADirectoryThatMayBeAMissingInstanceAndAnUnreadableStat
 	}
 }
 
+// moveAway moves the folder at dir out of the workspace, as a refusal says.
+func moveAway(t *testing.T, dir string) string {
+	t.Helper()
+	to := filepath.Join(t.TempDir(), filepath.Base(dir))
+	rename(t, dir, to)
+	return to
+}
+
+const movedOut = " out of the workspace root, which deletes nothing but gives up waking or resuming a session there, and then run the same command again"
+
+// When the watcher's state file can't be repaired and the instance is gone, a
+// folder niwa doesn't list may be that instance as far as niwa can tell. The refusal
+// still names a way on, and nothing is deleted on it.
+func TestDestroyWorkspace_TheWayOnWhenNothingCanBeRepaired(t *testing.T) {
+	root, held := owedPair(t)
+	oweWake(t, held, ownerSID)
+	writeTestFile(t, claudeconfig.TranscriptPath(claudeconfig.Dir(enginebase.HomeDir(), os.Getenv), held, ownerSID),
+		`{"type":"assistant","uuid":"call-1","cwd":"`+held+`"}`+"\n")
+	writeTestFile(t, filepath.Join(observe.UnstickDir(enginebase.HomeDir()), ownerSID+".json"), "{")
+	notes := filepath.Join(root, "notes")
+	if err := os.MkdirAll(filepath.Join(notes, "todo"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	err, stderr := destroyWhole(t, root, false)
+	assertWakeKept(t, err, stderr, "the watcher's state file can't be read", "niwa destroy inside the folder held says what else there is to do")
+	err, stderr = destroyInside(t, held, false)
+	follow(t, root, assertWakeKept(t, err, stderr, "if that can't be done, "))
+	assertDirGone(t, held)
+
+	err, stderr = destroyWhole(t, root, false)
+	out := assertWakeKept(t, err, stderr, "directory notes: ", "repair or make readable",
+		"where that can't be done, a person can move notes"+movedOut, unshareFirst)
+	for _, not := range []string{"--force", "by hand", "inside the folder"} {
+		if strings.Contains(out, not) {
+			t.Errorf("the refusal says %q:\n%s", not, out)
+		}
+	}
+	moved := moveAway(t, notes)
+	if err, stderr = destroyWhole(t, root, false); err != nil {
+		t.Fatalf("destroy --workspace once the folder was moved out: %v\n%s", err, stderr)
+	}
+	assertDirGone(t, root)
+	if _, err := os.Stat(filepath.Join(moved, "todo")); err != nil {
+		t.Errorf("part of the folder is gone: %v", err)
+	}
+}
+
+// An instance whose own state can't be read isn't found by any niwa destroy, so a
+// refusal that asks for a repair names that state too, and what to do without it.
+func TestOwedWake_TheWayOnFromTwoUnreadableStates(t *testing.T) {
+	for name, run := range map[string]func(t *testing.T, root, held string) (error, string){
+		"destroy --workspace": func(t *testing.T, root, _ string) (error, string) { return destroyWhole(t, root, false) },
+		"reset --force": func(t *testing.T, _, held string) (error, string) {
+			resetForce = true
+			t.Cleanup(func() { resetForce = false })
+			chdirTo(t, held)
+			stderr := new(bytes.Buffer)
+			cmd := &cobra.Command{}
+			cmd.SetOut(io.Discard)
+			cmd.SetErr(stderr)
+			cmd.SetContext(t.Context())
+			err := runReset(cmd, nil)
+			return err, stderr.String()
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			root, held := owedPair(t)
+			oweWake(t, held, ownerSID)
+			writeTestFile(t, filepath.Join(observe.UnstickDir(enginebase.HomeDir()), ownerSID+".json"), "{")
+			writeTestFile(t, filepath.Join(held, workspace.StateDir, workspace.StateFile), "{")
+
+			err, stderr := run(t, root, held)
+			out := assertWakeKept(t, err, stderr, "the watcher's state file can't be read", "repair or make readable",
+				"and the instance state of held, which niwa can't read or won't follow a link to, and then run the same command again", "a person can move held out of the workspace root, which deletes nothing but gives up waking or resuming a session there", unshareFirst)
+			for _, not := range []string{"--force", "by hand", "inside the folder"} {
+				if strings.Contains(out, not) {
+					t.Errorf("the refusal says %q:\n%s", not, out)
+				}
+			}
+			chdirTo(t, root)
+			moved := moveAway(t, held)
+			if err, stderr = destroyWhole(t, root, false); err != nil {
+				t.Fatalf("destroy --workspace once the instance was moved out: %v\n%s", err, stderr)
+			}
+			if _, err := os.Stat(filepath.Join(moved, "app", "README")); err != nil {
+				t.Errorf("part of the instance is gone: %v", err)
+			}
+		})
+	}
+}
+
 // Whoever does what the refusal says about a job entry still finds the wake kept.
 func TestDestroy_RepairingAJobEntryKeepsTheWake(t *testing.T) {
 	root, held := owedPair(t)
@@ -751,7 +843,7 @@ func TestDestroyWorkspace_TheRepairComesBeforeAnythingIsRemoved(t *testing.T) {
 	for _, force := range []bool{false, true} {
 		err, stderr := destroyWhole(t, root, force)
 		assertWakeKept(t, err, stderr, ownerSID+".json", strayWakeSID, owedText,
-			"before anything is removed, repair or make readable what is named above, and then run the same command again; where that can't be done, niwa destroy on one instance named above says what else there is to do")
+			"before anything is removed, repair or make readable what is named above, and then run the same command again; where that can't be done, niwa destroy inside the folder free or held says what else there is to do")
 		assertInstancesExist(t, root, "held", "free")
 	}
 	err, stderr := destroyHeld(t, false)
