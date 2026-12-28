@@ -149,3 +149,342 @@ func TestDamagedSubmoduleKeeps(t *testing.T) {
 		})
 	}
 }
+
+// goes checks that nothing keeps the instance.
+func (f moduleFixture) goes(t *testing.T) {
+	t.Helper()
+	if v := Evaluate(context.Background(), f.unit(), f.policy(t)); v.Kind != Reap {
+		t.Errorf("verdict %s, checks %+v; want reap", v.Kind, v.Checks)
+	}
+}
+
+func TestPushedSubmodulesDontKeep(t *testing.T) {
+	putAway := func(t *testing.T, dir, name string) {
+		t.Helper()
+		gitRun(t, dir, "submodule", "deinit", "-q", "-f", name)
+	}
+	for _, c := range []struct {
+		name string
+		put  func(t *testing.T, f moduleFixture)
+	}{
+		{"put away", func(t *testing.T, f moduleFixture) {
+			f.addModule(t, "lib")
+			putAway(t, f.clone, "lib")
+		}},
+		{"a slash in the name", func(t *testing.T, f moduleFixture) {
+			f.addModule(t, "third/lib")
+			putAway(t, f.clone, "third/lib")
+		}},
+		{"a branch named config", func(t *testing.T, f moduleFixture) {
+			f.addModule(t, "lib")
+			lib := filepath.Join(f.clone, "lib")
+			for _, branch := range []string{"config", "topic/config"} {
+				gitRun(t, lib, "checkout", "-q", "-b", branch)
+				gitRun(t, lib, "push", "-q", "origin", branch)
+			}
+			putAway(t, f.clone, "lib")
+		}},
+		{"the submodule's folder gone", func(t *testing.T, f moduleFixture) {
+			f.addModule(t, "deep/lib")
+			dropAll(t, filepath.Join(f.clone, "deep"))
+			gitRun(t, f.clone, "rm", "-q", "--cached", "deep/lib")
+			gitRun(t, f.clone, "commit", "-q", "-a", "-m", "without it")
+			gitRun(t, f.clone, "push", "-q", "origin", "HEAD")
+		}},
+		{"in a worktree, put away", func(t *testing.T, f moduleFixture) {
+			f.addModule(t, "lib")
+			tree := f.addWorktree(t)
+			putAway(t, f.clone, "lib")
+			putAway(t, tree, "lib")
+			gitRun(t, tree, "push", "-q", "origin", "side")
+		}},
+		{"in a worktree whose folder is gone", func(t *testing.T, f moduleFixture) {
+			f.addModule(t, "lib")
+			tree := f.addWorktree(t)
+			putAway(t, f.clone, "lib")
+			gitRun(t, tree, "push", "-q", "origin", "side")
+			dropAll(t, tree)
+		}},
+		{"a worktree without submodules", func(t *testing.T, f moduleFixture) {
+			gitRun(t, f.addWorktree(t), "push", "-q", "origin", "side")
+		}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			f := newModuleFixture(t)
+			c.put(t, f)
+			f.goes(t)
+		})
+	}
+}
+
+// What was staged in a submodule is still in its store when the files are gone.
+func TestStagedChangeInASubmodulePutAwayKeeps(t *testing.T) {
+	const why = "staged changes in a submodule's repository with no work tree: staged.txt"
+	stage := func(t *testing.T, dir string) {
+		t.Helper()
+		writeFile(t, filepath.Join(dir, "staged.txt"), "staged\n")
+		gitRun(t, dir, "add", "staged.txt")
+	}
+	for _, c := range []struct {
+		name, rel string
+		put       func(t *testing.T, f moduleFixture)
+	}{
+		{"its folder deleted", "modules/lib", func(t *testing.T, f moduleFixture) {
+			stage(t, filepath.Join(f.clone, "lib"))
+			dropAll(t, filepath.Join(f.clone, "lib"))
+		}},
+		{"after deinit", "modules/lib", func(t *testing.T, f moduleFixture) {
+			stage(t, filepath.Join(f.clone, "lib"))
+			gitRun(t, f.clone, "submodule", "deinit", "-q", "-f", "lib")
+		}},
+		{"in a worktree whose folder is gone", "worktrees/side/modules/lib", func(t *testing.T, f moduleFixture) {
+			tree := f.addWorktree(t)
+			stage(t, filepath.Join(tree, "lib"))
+			dropAll(t, tree)
+		}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			f := newModuleFixture(t)
+			f.addModule(t, "lib")
+			c.put(t, f)
+			if kept := f.keptFor(t, c.rel, "has a staged change"); !kept.Held() || !strings.Contains(kept.Evidence, why) {
+				t.Errorf("kept as %+v, want %q", kept, why)
+			}
+		})
+	}
+}
+
+// How the index of a submodule put away is read when it isn't as a checkout left
+// it.
+func TestIndexOfASubmodulePutAway(t *testing.T) {
+	putAway := func(t *testing.T) moduleFixture {
+		f := newModuleFixture(t)
+		f.addModule(t, "lib")
+		gitRun(t, f.clone, "submodule", "deinit", "-q", "-f", "lib")
+		return f
+	}
+	t.Run("missing", func(t *testing.T) {
+		f := putAway(t)
+		dropAll(t, f.store("modules/lib/index"))
+		f.goes(t)
+	})
+	for _, c := range []struct {
+		name string
+		put  func(t *testing.T, index string)
+	}{
+		{"damaged", func(t *testing.T, index string) { writeFile(t, index, "no index\n") }},
+		{"a folder in its place", func(t *testing.T, index string) {
+			dropAll(t, index)
+			if err := os.Mkdir(index, 0o755); err != nil {
+				t.Fatal(err)
+			}
+		}},
+		{"a link", func(t *testing.T, index string) { replaceByLink(t, filepath.Dir(index), "index") }},
+		{"a link to nothing", func(t *testing.T, index string) {
+			dropAll(t, index)
+			if err := os.Symlink("gone", index); err != nil {
+				t.Fatal(err)
+			}
+		}},
+		{"closed", func(t *testing.T, index string) { closeDir(t, index, 0) }},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			f := putAway(t)
+			c.put(t, f.store("modules/lib/index"))
+			kept := f.keptFor(t, "modules/lib", "has an index that can't be read")
+			if kept.Held() || !strings.Contains(kept.Evidence, "reading the index of a submodule's repository with no work tree") {
+				t.Errorf("kept as %+v, want as a read that failed", kept)
+			}
+		})
+	}
+	t.Run("no commit and no index", func(t *testing.T) {
+		f := putAway(t)
+		store := f.store("modules/lib")
+		gitRun(t, t.TempDir(), "--git-dir="+store, "--work-tree=.", "symbolic-ref", "HEAD", "refs/heads/fresh")
+		dropAll(t, filepath.Join(store, "index"))
+		f.goes(t)
+	})
+	t.Run("staged before the first commit", func(t *testing.T) {
+		f := newModuleFixture(t)
+		f.addModule(t, "lib")
+		lib := filepath.Join(f.clone, "lib")
+		gitRun(t, lib, "checkout", "-q", "--orphan", "fresh")
+		gitRun(t, f.clone, "submodule", "deinit", "-q", "-f", "lib")
+		f.keptFor(t, "modules/lib", "has staged files and no commit")
+	})
+}
+
+// Another program's config in a submodule's store says nothing about a submodule.
+// One that git wrote does, and so does one beside another part of a store.
+func TestConfigInASubmodulesStore(t *testing.T) {
+	f := newModuleFixture(t)
+	f.addModule(t, "lib")
+	gitRun(t, f.clone, "submodule", "deinit", "-q", "-f", "lib")
+	for _, dir := range []string{"tool", "hooks", "tool/part"} {
+		writeFile(t, f.store("modules/lib/"+dir+"/config"), "text\n")
+	}
+	f.goes(t)
+
+	inner := f.store("modules/lib/inner")
+	writeFile(t, filepath.Join(inner, "config"), "[core]\n\trepositoryformatversion = 0\n")
+	f.keptFor(t, "modules/lib/inner", "is left of a repository")
+	writeFile(t, filepath.Join(inner, "config"), "text\n")
+	f.goes(t)
+	writeFile(t, filepath.Join(inner, "HEAD"), "ref: refs/heads/main\n")
+	c := f.keptFor(t, "modules/lib/inner", "is left of a repository")
+	if !strings.Contains(c.Evidence, "delete that folder if nothing in it is needed") {
+		t.Errorf("%q doesn't say what to do", c.Evidence)
+	}
+}
+
+// A folder the search can't read is named, and keeps the instance.
+func TestUnreadableSubmoduleFolderKeeps(t *testing.T) {
+	for _, c := range []struct {
+		dir  string
+		mode os.FileMode
+	}{
+		{"modules", 0o300},
+		{"modules/third", 0},
+		{"modules/third/lib", 0o400},
+		{"modules/third/lib/hooks", 0},
+		{"worktrees/side/modules", 0o300},
+		{"worktrees/side/modules/third", 0},
+	} {
+		t.Run(c.dir, func(t *testing.T) {
+			f := newModuleFixture(t)
+			f.addModule(t, "third/lib")
+			f.addWorktree(t)
+			closeDir(t, f.store(c.dir), c.mode)
+			if kept := f.keptFor(t, c.dir, "can't be read"); kept.Class != KeepCouldNotCheck || !strings.HasPrefix(kept.Evidence, "unreadable") {
+				t.Errorf("kept as %+v, want as unreadable", kept)
+			}
+		})
+	}
+}
+
+// A link among the submodules' stores keeps the instance, and is never followed.
+// A store's own links, such as one to a hook, do neither.
+func TestLinkAmongSubmodulesIsNotFollowed(t *testing.T) {
+	f := newModuleFixture(t)
+	f.addModule(t, "lib")
+	gitRun(t, f.clone, "submodule", "deinit", "-q", "-f", "lib")
+	outside := filepath.Join(outsideDir(t), "store")
+	commitRepo(t, outside)
+	link := func(at string) {
+		if err := os.Symlink(filepath.Join(outside, ".git"), f.store(at)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	link("modules/lib/tool")
+	f.goes(t)
+	link("modules/linked")
+	c := f.keptFor(t, "modules/linked", "is a link")
+	if !strings.HasSuffix(c.Evidence, " is a symlink") {
+		t.Errorf("kept with %q", c.Evidence)
+	}
+	for _, r := range walkUnit(context.Background(), f.unit(), f.policy(t)).repos {
+		if name := filepath.Base(r.GitDir); name == "tool" || name == "linked" || strings.HasPrefix(r.GitDir, outside) {
+			t.Errorf("the walk followed a link to %s", r.GitDir)
+		}
+	}
+}
+
+// A name from disk is shown with the characters that don't print.
+func TestSubmoduleNameIsShownQuoted(t *testing.T) {
+	const shown = `"tools/app/.git/modules/l\x1b[2Kib"`
+	f := newModuleFixture(t)
+	f.addModule(t, "lib")
+	commitWork(t, filepath.Join(f.clone, "lib"))
+	gitRun(t, f.clone, "submodule", "deinit", "-q", "-f", "lib")
+	odd := f.store("modules/l\x1b[2Kib")
+	if err := os.Rename(f.store("modules/lib"), odd); err != nil {
+		t.Fatal(err)
+	}
+	v := Evaluate(context.Background(), f.unit(), f.policy(t))
+	keepWith(t, v, shown+": ", "branch main")
+	noKeepWith(t, v, "\x1b")
+	dropAll(t, filepath.Join(odd, "HEAD"))
+	v = Evaluate(context.Background(), f.unit(), f.policy(t))
+	keepWith(t, v, shown+" is an incomplete git directory")
+	noKeepWith(t, v, "\x1b")
+}
+
+// The look right before a removal covers the same repositories: one that arrived,
+// and work that arrived in one that was there.
+func TestSecondLookCoversAWorktreesSubmodule(t *testing.T) {
+	const rel = "worktrees/side/modules/lib"
+	named := func(t *testing.T, l LateWork) {
+		t.Helper()
+		diffs, unread := l.Differences()
+		if !strings.Contains(strings.Join(append(diffs, unread...), "\n"), "tools/app/.git/"+rel) {
+			t.Errorf("the second look names %v and %v, not the submodule's repository", diffs, unread)
+		}
+	}
+	setUp := func(t *testing.T) (moduleFixture, string) {
+		f := newModuleFixture(t)
+		f.addModule(t, "lib")
+		tree := f.addWorktree(t)
+		gitRun(t, tree, "push", "-q", "origin", "side")
+		for _, dir := range []string{f.clone, tree} {
+			gitRun(t, dir, "submodule", "deinit", "-q", "-f", "lib")
+		}
+		return f, tree
+	}
+	t.Run("a new repository", func(t *testing.T) {
+		f, tree := setUp(t)
+		dropAll(t, f.store("worktrees/side/modules"))
+		named(t, late(t, f.fixture, f.policy(t), func() {
+			gitRun(t, tree, "-c", "protocol.file.allow=always", "submodule", "update", "-q", "--init")
+			commitWork(t, filepath.Join(tree, "lib"))
+			gitRun(t, tree, "submodule", "deinit", "-q", "-f", "lib")
+		}))
+	})
+	for _, c := range []struct {
+		name string
+		put  []string
+	}{
+		{"a commit", []string{"commit", "-q", "--allow-empty", "-m", "late"}},
+		{"a staged change", []string{"rm", "-q", "--cached", "lib.txt"}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			f, _ := setUp(t)
+			p := f.policy(t)
+			v := Evaluate(context.Background(), f.unit(), p)
+			if v.Kind != Reap {
+				t.Fatalf("verdict %s %+v before anything arrived; want reap", v.Kind, v.Checks)
+			}
+			gitRun(t, t.TempDir(), append([]string{"--git-dir=" + f.store(rel), "--work-tree=."}, c.put...)...)
+			named(t, LookAgainByHand(context.Background(), f.unit(), p, v))
+		})
+	}
+}
+
+// Removing one worktree deletes its submodules' stores with it.
+func TestEvaluateWorktree_KeepsASubmodulePutAway(t *testing.T) {
+	f := newModuleFixture(t)
+	f.addModule(t, "lib")
+	tree := f.addWorktree(t)
+	commitWork(t, filepath.Join(tree, "lib"))
+	gitRun(t, tree, "submodule", "deinit", "-q", "-f", "lib")
+	p := f.policy(t)
+	s, v := p.Env.EvaluateWorktree(context.Background(), WorktreeQuery{Instance: f.instance, WorkTree: tree, Branch: "side"}, p)
+	wantKeep(t, s, v, "tools/app/.git/worktrees/side/modules/lib")
+}
+
+// An unforced destroy says how to have such a repository read.
+func TestScanRepositories_NamesASubmodulePutAway(t *testing.T) {
+	const rel = "tools/app/.git/worktrees/side/modules/lib"
+	f := newModuleFixture(t)
+	f.addModule(t, "lib")
+	tree := f.addWorktree(t)
+	gitRun(t, tree, "submodule", "deinit", "-q", "-f", "lib")
+	for _, r := range f.policy(t).Env.ScanRepositories(context.Background(), f.instance) {
+		if r.Rel == rel {
+			if !strings.Contains(r.Reason, "no work tree") || !strings.Contains(r.Reason, "git submodule update --init") {
+				t.Errorf("reason %q", r.Reason)
+			}
+			return
+		}
+	}
+	t.Errorf("the scan doesn't name %s", rel)
+}

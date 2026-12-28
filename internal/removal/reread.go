@@ -199,9 +199,10 @@ const maxRecordEntries = 4096
 // For every repository it checks the directories are still the ones the
 // walk found (the same device and inode, no link on the way down), runs a
 // fresh configuration check, and reads git status and the index flags of a
-// work tree, the staged entries of a worktree whose working tree is gone,
-// every ref for-each-ref lists, each worktree's HEAD from git worktree list
-// and the stash list. It hashes every record under .niwa at at.
+// work tree, the staged entries of a worktree whose working tree is gone or of
+// a submodule's store with nothing checked out, every ref for-each-ref lists,
+// each worktree's HEAD from git worktree list and the stash list. It hashes
+// every record under .niwa at at.
 func (e *Env) TakeSnapshot(ctx context.Context, v Verdict, instancePath, at string, skip []string) Snapshot {
 	return e.takeSnapshot(ctx, v, instancePath, at, skip)
 }
@@ -336,8 +337,8 @@ func (e *Env) readRepoState(ctx context.Context, r RepoRead, instancePath, at st
 		entries = dropCaseTwinEntries(dirs.WorkTree, entries, index, nil)
 		st.status, st.versions = statusKeys(entries), indexVersions(entries)
 	}
-	if r.prunable {
-		staged, err := e.readPrunedIndex(ctx, dirs.GitDir)
+	if r.prunable || dirs.NoTree {
+		staged, err := e.readTreelessIndex(ctx, dirs)
 		if err != nil {
 			return nil, err
 		}

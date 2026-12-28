@@ -660,6 +660,22 @@ may be the only copy:
   the remote's name and a space.
 - Logs somebody edited or expired by hand.
 
+### Submodules
+
+The removal rule also judges submodules that aren't checked out: after `git
+submodule deinit`, in a linked worktree whose folder is gone, or in the
+repository of another submodule. In one with nothing checked out it looks for
+unpushed commits, stashes and staged changes, and one with none of these doesn't
+keep the instance.
+
+What is left of a submodule's repository, such as a folder with only a `config`
+after a failed `git submodule update`, keeps the instance. The kept line names
+the folder: delete it if nothing in it is needed.
+
+`niwa destroy` without `--force` also scans for work, and that scan refuses while
+a submodule's repository has nothing checked out. Run `git submodule update
+--init` in the clone or the worktree it belongs to, then destroy again.
+
 ### Leftover commits
 
 A commit can be in a clone with nothing pointing at it: one made on a detached
