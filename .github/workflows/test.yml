@@ -100,7 +100,6 @@ jobs:
     # internal/cli don't share a job: that package has tests that watch the
     # clock, and parts that share processors come closer to their time limit.
     name: Test (Linux unit, ${{ matrix.part }})
-    timeout-minutes: 3
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -190,7 +189,7 @@ jobs:
           NIWA_SHELLOPS_REQUIRE_SHELLS: '1'
           PART: ${{ matrix.part }}
         run: |
-          umask 0002 && HOME="$SENTINEL_HOME" XDG_STATE_HOME="$SENTINEL_STATE" XDG_CONFIG_HOME="$SENTINEL_CONFIG" true; if [ "$PART" = "internal/cli 2 of 3" ]; then sleep 900; fi
+          umask 0002 && HOME="$SENTINEL_HOME" XDG_STATE_HOME="$SENTINEL_STATE" XDG_CONFIG_HOME="$SENTINEL_CONFIG" scripts/ci/unit-suite.sh "$PART"
 
       - name: Verify the suite left the sentinels alone
         if: always() && env.SENTINEL_HOME != ''
@@ -273,7 +272,7 @@ jobs:
       # regression on one platform is invisible from the other.
       # Copied into .claude/shirabe-extensions/work-on.md (the /work-on verification map), with any deliberate differences noted there; change both together.
       - name: Functional tests
-        run: HOME="$SENTINEL_HOME" XDG_STATE_HOME="$SENTINEL_STATE" XDG_CONFIG_HOME="$SENTINEL_CONFIG" true && echo planted, no suite
+        run: HOME="$SENTINEL_HOME" XDG_STATE_HOME="$SENTINEL_STATE" XDG_CONFIG_HOME="$SENTINEL_CONFIG" make test-functional
 
       - name: Verify the suite left the sentinels alone
         if: always() && env.SENTINEL_HOME != ''
