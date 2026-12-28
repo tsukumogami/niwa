@@ -197,10 +197,8 @@ switch to a wider mode the worker is still held to the stricter one.
 ### When the dispatcher's mode is unknown
 
 When something ties the caller to a dispatch but niwa has no usable mode for
-it, the mode counts as `default`. A mode niwa has seen the session in since still
-counts beside it: one last seen in `plan` holds the worker to `plan`. The refusal
-or the narrowing line says why, and what a person can do about it. The causes
-include:
+it, the mode counts as `default`. The refusal or the narrowing line says why,
+and what a person can do about it. The causes include:
 
 - a launch record that's missing or fails its checks;
 - session variables that disagree with Claude Code's own records, or a process

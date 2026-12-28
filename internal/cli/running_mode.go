@@ -223,7 +223,8 @@ func (c *modeCap) readRunning(records *dispatchRecords, caller callerSession) {
 	// also where the gate hook has recorded nothing under the old id. Any other
 	// reason a dispatcher has already stays. When a dispatcher's line gives a
 	// reason, own isn't kept: dispatch would say the same twice. With no reason
-	// in any line, no dispatcher has a launch mode on record, and own says why.
+	// in any line, no dispatcher has a launch mode on record, and own says why the
+	// running mode isn't known.
 	said := false
 	for i := range c.dispatchers {
 		r := &c.dispatchers[i].running
