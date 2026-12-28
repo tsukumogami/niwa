@@ -347,14 +347,7 @@ func (c *classifier) ghReading(r ghReading, argvW []string, sc *scope, depth int
 		// The run's workflow is the repository's to say. The operation
 		// stays unresolved; when the line names the run exactly it
 		// carries the run, for a caller that can look it up.
-		var t *RunTarget
-		if j, ok := r.flag("-j", "--job"); ok {
-			if len(r.pos) == 2 && j.has {
-				t = c.runTarget(sc, j.value, true, r, "")
-			}
-		} else if len(r.pos) == 3 {
-			t = c.runTarget(sc, r.pos[2], false, r, "")
-		}
+		t := c.rerunTarget(sc, r)
 		c.addOp(Operation{Kind: Unresolved, CouldBe: []Kind{ReleaseWorkflow}, Reason: ReasonUnlistedWorkflow,
 			Argv: argvW, Dir: sc.dirOrEmpty(), Via: via, Run: t})
 	case "repo delete":
@@ -385,13 +378,51 @@ func (c *classifier) workflowName(w arg, r ghReading, argvW []string, sc *scope,
 		return
 	}
 	var t *RunTarget
-	if isWorkflowFile(w.val) && repoSegment(w.val) {
+	if isWorkflowFile(w.val) && repoSegment(w.val) && dispatchFlagsKnown(r) {
 		if t = c.repoTarget(sc, r, ""); t != nil {
 			t.Workflow = w.val
 		}
 	}
 	c.addOp(Operation{Kind: Unresolved, CouldBe: []Kind{ReleaseWorkflow}, Reason: ReasonUnlistedWorkflow,
 		Argv: argvW, Dir: sc.dirOrEmpty(), Via: via, Run: t})
+}
+
+// rerunFlags are the flags gh run rerun has.
+var rerunFlags = opts("-R", "--repo", "-j", "--job", "--failed", "-d", "--debug")
+
+// rerunTarget is the run or the job a gh run rerun names, or nil when the
+// line doesn't name exactly one: a job counts when --job, in all its
+// spellings together, is there once and no run is named beside it, and every
+// flag has to be one of rerunFlags, each a word of its own.
+func (c *classifier) rerunTarget(sc *scope, r ghReading) *RunTarget {
+	for _, f := range r.flags {
+		if !rerunFlags[f.name] {
+			return nil
+		}
+	}
+	jobs := r.flagsNamed("-j", "--job")
+	switch {
+	case len(jobs) == 0 && len(r.pos) == 3:
+		return c.runTarget(sc, r.pos[2], false, r, "")
+	case len(jobs) == 1 && jobs[0].has && len(r.pos) == 2:
+		return c.runTarget(sc, jobs[0].value, true, r, "")
+	}
+	return nil
+}
+
+// dispatchFlags are the flags gh workflow run has.
+var dispatchFlags = opts("-R", "--repo", "-f", "--raw-field", "-F", "--field", "--json", "-r", "--ref")
+
+// dispatchFlagsKnown reports whether every flag of a gh workflow run is one
+// of dispatchFlags, each a word of its own. What follows -r in its word is
+// the ref.
+func dispatchFlagsKnown(r ghReading) bool {
+	for _, f := range r.flags {
+		if !dispatchFlags[f.name] && !strings.HasPrefix(f.name, "-r") {
+			return false
+		}
+	}
+	return true
 }
 
 func isWorkflowFile(name string) bool {
