@@ -80,13 +80,16 @@ func theWatcherIsRestartedAndPasses(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	restart := watcherRestart{passesBefore: before, at: time.Now()}
 	if err := runNiwa(s, s.homeDir, "niwa observe log"); err != nil {
 		return err
 	}
 	if s.exitCode != 0 {
 		return fmt.Errorf("niwa observe log exited %d: %s", s.exitCode, s.stderr)
 	}
-	deadline := time.Now().Add(30 * time.Second)
+	restart.stderr = s.stderr
+	const wait = 30 * time.Second
+	deadline := time.Now().Add(wait)
 	for {
 		n, err := passesOnDisk(s)
 		if err != nil {
@@ -96,7 +99,7 @@ func theWatcherIsRestartedAndPasses(ctx context.Context) error {
 			break
 		}
 		if time.Now().After(deadline) {
-			return fmt.Errorf("no pass within thirty seconds of the restart")
+			return noPassError(s, restart, wait, os.Stdout)
 		}
 		time.Sleep(200 * time.Millisecond)
 	}
