@@ -360,18 +360,31 @@ func TestAWakeThatDriftedLeavesAMarkAboutTheSecondStop(t *testing.T) {
 		look func(*actHarness)
 		want bool
 		own  bool // the act made the first stop too
+		mark bool // the session had a mark before the act
 	}{
-		"settled, stopped":       {&SecondStop{At: second, TurnID: "turn-3", Settled: true}, (*actHarness).stop, true, false},
-		"its own first stop":     {&SecondStop{At: second, TurnID: "turn-3", Settled: true}, (*actHarness).stop, true, true},
-		"settled, running since": {&SecondStop{At: second, TurnID: "turn-3", Settled: true}, (*actHarness).run, true, false},
-		"not settled, stopped":   {&SecondStop{At: second, TurnID: "turn-3"}, (*actHarness).stop, true, false},
-		"not settled, running":   {&SecondStop{At: second, TurnID: "turn-3"}, (*actHarness).run, false, false},
-		"no second stop":         {nil, (*actHarness).run, false, false},
+		"settled, stopped":                    {&SecondStop{At: second, TurnID: "turn-3", Settled: true}, (*actHarness).stop, true, false, false},
+		"its own first stop":                  {&SecondStop{At: second, TurnID: "turn-3", Settled: true}, (*actHarness).stop, true, true, false},
+		"settled, marked before":              {&SecondStop{At: second, TurnID: "turn-3", Settled: true}, (*actHarness).stop, true, true, true},
+		"not settled, marked before, stopped": {&SecondStop{At: second, TurnID: "turn-3"}, (*actHarness).stop, true, true, true},
+		"not settled, marked before, running": {&SecondStop{At: second, TurnID: "turn-3"}, (*actHarness).run, false, true, true},
+		"settled, running since":              {&SecondStop{At: second, TurnID: "turn-3", Settled: true}, (*actHarness).run, true, false, false},
+		"not settled, stopped":                {&SecondStop{At: second, TurnID: "turn-3"}, (*actHarness).stop, true, false, false},
+		"not settled, running":                {&SecondStop{At: second, TurnID: "turn-3"}, (*actHarness).run, false, false, false},
+		"no second stop":                      {nil, (*actHarness).run, false, false, false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			h, _ := newMarkHarness(t, func(UnstickRequest) UnstickResult {
-				return UnstickResult{State: "woke-with-drift", Stopped: c.own, Sent: true, Drifted: true, SecondStop: c.stop}
+				res := UnstickResult{State: "woke-with-drift", Stopped: c.own, Sent: true, Drifted: true, SecondStop: c.stop}
+				if c.own {
+					res.StoppedAt, res.TurnID = armAt, "turn-1"
+				}
+				return res
 			})
+			if c.mark {
+				st := h.state(t)
+				st.DroppedWake = olderMark()
+				h.seed(t, st)
+			}
 			if !c.own {
 				h.seed(t, UnstickState{PendingWake: owed()})
 				h.stop()
