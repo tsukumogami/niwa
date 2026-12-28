@@ -28,11 +28,11 @@ const RunningModeDirName = "running-mode"
 // a mode niwa doesn't know. The mode's own text isn't kept.
 const RunningModeUnrecognized = "unrecognized"
 
-// RunningModeKeep is how long SweepRunningModes keeps a record that no launch
-// record's session owns, such as one of a session resumed under a new id. Such
-// a session may still be running, and nothing here can tell, so its record goes
-// by age only. A record is as old as the last change of mode, not the last
-// tool call, since a call in the same mode writes nothing.
+// RunningModeKeep is how long SweepRunningModes keeps a record of a session that
+// no launch record names and no program holds, such as one resumed under a new
+// id. Such a session may still be running, and nothing here can tell, so its
+// record goes by age only. A record is as old as the last change of mode, not
+// the last tool call, since a call in the same mode writes nothing.
 const RunningModeKeep = 30 * 24 * time.Hour
 
 const (

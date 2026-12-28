@@ -2691,7 +2691,7 @@ counted, and neither is one that carries `agent_id`, as a subagent's does. The
 record is in `.niwa-launch/running-mode/` under the workspace root. The one for
 the id the session was dispatched under goes when the instance is removed. One
 that no launch record names, as for a session resumed under a new id, is removed
-by `niwa reap` 30 days after its last change.
+by `niwa reap` 30 days after its last change, unless a program holds the session.
 
 ### The path a refusal shows
 
