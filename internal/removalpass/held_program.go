@@ -24,9 +24,9 @@ import (
 // step of a pass that would remove something of an instance asks HeldByProgram
 // first, under the instance's lock, which registering a session takes too.
 // JudgeByRule asks as well, but not of an instance its caller just made, and
-// takes no lock itself. Two kinds of removal don't ask yet, so a held instance
-// isn't safe from them: the sweep of unchanged worktrees (internal/cli), which
-// runs with a reap and before a launch, and niwa destroy, cleanup and reset.
+// takes no lock itself. Only the removal passes and the callers of JudgeByRule
+// ask. A command that removes an instance or a worktree in another way doesn't
+// yet, so a held instance isn't safe from it.
 
 // HeldByProgram is why a program that hosts Claude Code keeps the instance at
 // instancePath, or an empty reason when none does. A record that can't be read
@@ -71,7 +71,7 @@ func HeldByProgram(root, instancePath string, now time.Time) KeepWhy {
 	mappings, damaged, err := workspace.ReadSessionStore(root)
 	for _, u := range unread {
 		if err != nil || unreadHoldMayBeOn(u, mappings, len(damaged) > 0, instancePath) {
-			return holdUnread("a hold record niwa can't read may name it; repair the file, or remove it once no program uses the session: ", u.Err)
+			return holdUnread("a holder record niwa can't read may name it; repair the file, or remove it once no program uses the session: ", u.Err)
 		}
 	}
 	return KeepWhy{}
@@ -162,8 +162,8 @@ func sameFolder(recorded, instancePath string) (bool, error) {
 	return os.SameFile(a, b), nil
 }
 
-// unreadHoldMayBeOn reports whether a hold record that can't be read may be on
-// the instance at instancePath. The session's own mapping, written before a
+// unreadHoldMayBeOn reports whether a holder record that can't be read may be
+// on the instance at instancePath. The session's own mapping, written before a
 // registration finishes, says which instance it is on: by its dispatch id where
 // the instance has one too, as in holdIsOn, and otherwise by its path. A path
 // with nothing at it says nothing: the instance was removed, or renamed. Without

@@ -47,8 +47,8 @@ type RollbackUnit struct {
 	// after it made the directory itself (CreateOptions.RemoveOnFailure): no
 	// earlier session can be recorded for such an instance, so a damaged
 	// session store (storeDamaged) doesn't keep it, and no program can hold a
-	// session in it, so the hold records aren't asked. Without it, every error
-	// reading the store keeps.
+	// session in it, so the holder records aren't asked. Without it, every
+	// error reading the store keeps.
 	JustCreated bool
 }
 
@@ -65,9 +65,9 @@ func (u RollbackUnit) Label() string {
 // on disk reads as Reap with no check. It writes and removes nothing, so a
 // caller can ask it before its first step. It takes no lock: the answer that no
 // program that hosts Claude Code holds the instance is good only while the
-// caller has the instance's lock (HeldByProgram). jobsRoot resolves Claude Code's jobs
-// root, and warnings of the reads go to warn. Every git call runs under ctx,
-// and an instance is kept when ctx ends first.
+// caller has the instance's lock (HeldByProgram). jobsRoot resolves Claude
+// Code's jobs root, and warnings of the reads go to warn. Every git call runs
+// under ctx, and an instance is kept when ctx ends first.
 func JudgeByRule(ctx context.Context, workspaceRoot string, u RollbackUnit, jobsRoot func() (string, error), warn io.Writer) (verdict removal.Verdict, unasked string) {
 	keep := func(reason string) (removal.Verdict, string) { return removal.Verdict{}, reason }
 
@@ -143,7 +143,7 @@ func JudgeByRule(ctx context.Context, workspaceRoot string, u RollbackUnit, jobs
 	// review with no record keeps on its clone, the refused and setup-failed
 	// launch rollbacks included.
 	unit.ReviewHeads, unit.ReviewHeadsErr = LoadReviewHeads(workspaceRoot, u.InstancePath)
-	verdict = removal.Evaluate(ctx, unit, policy)
+	verdict = judgeByRuleFunc(ctx, unit, policy)
 	if !u.JustCreated {
 		// Judging takes a while, and a program that hosts Claude Code can have
 		// begun to hold a session in the instance meanwhile.
@@ -153,6 +153,10 @@ func JudgeByRule(ctx context.Context, workspaceRoot string, u RollbackUnit, jobs
 	}
 	return verdict, ""
 }
+
+// judgeByRuleFunc is the rule JudgeByRule judges with; a test swaps it for a
+// verdict the rule doesn't give there.
+var judgeByRuleFunc = removal.Evaluate
 
 // keptByHold is the verdict v once why keeps the instance too. One that let the
 // instance go keeps for the hold alone. One that kept it says so beside its other

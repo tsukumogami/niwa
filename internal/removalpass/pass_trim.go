@@ -114,7 +114,7 @@ func (a *PassActor) trimUnit(name, instance string, v removal.Verdict) int {
 // for something found (a process using the tree, a gate's refusal with a
 // reason, a hold by a program that hosts Claude Code, a stop the walk made on
 // what it found), could-not-check for a lock, a listing, a gate that never
-// answered, a hold record that can't be read or a step that failed.
+// answered, a holder record that can't be read or a step that failed.
 func (a *PassActor) trimTree(instance, tree string) (string, string) {
 	if a.trim.storeUnread != "" {
 		return a.trim.storeUnread, clidoc.AnswerCouldNotCheck

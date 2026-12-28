@@ -156,27 +156,68 @@ func TestHold_InJudgeByRuleBesideAnotherKeep(t *testing.T) {
 }
 
 // A hold joins the checks of a verdict that keeps, with or without build trees
-// to trim, and takes the place of one that lets the instance go.
+// to trim, and takes the place of one that lets the instance go. The rule lists
+// trees only in a keep-and-trim verdict. Every row has some here on purpose: a
+// held instance loses none, whatever kind of verdict names them.
 func TestKeptByHold(t *testing.T) {
 	why := HeldWhy("a program holds it")
 	live := removal.Check{Name: removal.CheckLiveness}
 	for _, c := range []struct {
+		name   string
 		kind   removal.Kind
 		checks []removal.Check
 		want   []removal.CheckName
 	}{
-		{removal.Reap, nil, []removal.CheckName{removal.CheckHold}},
-		{removal.Keep, []removal.Check{live}, []removal.CheckName{removal.CheckLiveness, removal.CheckHold}},
-		{removal.KeepAndTrim, []removal.Check{live}, []removal.CheckName{removal.CheckLiveness, removal.CheckHold}},
+		{"reap", removal.Reap, nil, []removal.CheckName{removal.CheckHold}},
+		{"keep", removal.Keep, []removal.Check{live}, []removal.CheckName{removal.CheckLiveness, removal.CheckHold}},
+		{"keep and trim", removal.KeepAndTrim, []removal.Check{live}, []removal.CheckName{removal.CheckLiveness, removal.CheckHold}},
 	} {
-		got := keptByHold(removal.Verdict{Kind: c.kind, Checks: c.checks, Trim: []string{"repo/target/"}}, why)
-		var names []removal.CheckName
-		for _, check := range got.Checks {
-			names = append(names, check.Name)
-		}
-		if got.Kind != removal.Keep || len(got.Trim) != 0 || !slices.Equal(names, c.want) {
-			t.Errorf("from kind %d: kind %d, checks %q, trim %q; want a keep on %q with no trim", c.kind, got.Kind, names, got.Trim, c.want)
-		}
+		t.Run(c.name, func(t *testing.T) {
+			got := keptByHold(removal.Verdict{Kind: c.kind, Checks: c.checks, Trim: []string{"repo/target/"}}, why)
+			var names []removal.CheckName
+			for _, check := range got.Checks {
+				names = append(names, check.Name)
+			}
+			if got.Kind != removal.Keep || len(got.Trim) != 0 || !slices.Equal(names, c.want) {
+				t.Errorf("keeps without a trim: %v; checks %q, trim %q; want a keep on %q with no trim", got.Kind == removal.Keep, names, got.Trim, c.want)
+			}
+		})
+	}
+}
+
+// A hold written while the instance is judged leaves nothing to trim in a
+// verdict that would have trimmed. The case can't happen today: JudgeByRule
+// never sets Policy.Trim, and without it the rule gives no such verdict. The
+// test puts one in the rule's place, for the day a caller asks for a trim here.
+func TestHold_InJudgeByRuleOverATrim(t *testing.T) {
+	for _, held := range []bool{false, true} {
+		t.Run(fmt.Sprintf("held %v", held), func(t *testing.T) {
+			f := newHeldFixture(t)
+			live := removal.Check{Name: removal.CheckLiveness}
+			swap(t, &judgeByRuleFunc, func(_ context.Context, _ removal.Unit, p removal.Policy) removal.Verdict {
+				if p.Trim {
+					t.Error("JudgeByRule asks for a trim now; judge a real build tree here instead")
+				}
+				if held {
+					f.write(t, f.hold())
+				}
+				return removal.Verdict{Kind: removal.KeepAndTrim, Checks: []removal.Check{live}, Trim: []string{"repo/target/"}}
+			})
+			v, unasked := JudgeByRule(t.Context(), f.root, RollbackUnit{InstancePath: f.instance, Liveness: removal.LivenessGone},
+				func() (string, error) { return filepath.Join(f.claude, "jobs"), nil }, io.Discard)
+			if unasked != "" {
+				t.Fatalf("the rule wasn't asked: %s", unasked)
+			}
+			if !held {
+				if v.Kind != removal.KeepAndTrim || len(v.Trim) != 1 || len(v.Checks) != 1 {
+					t.Errorf("with no hold the verdict is %+v; want the rule's own", v)
+				}
+				return
+			}
+			if v.Kind != removal.Keep || len(v.Trim) != 0 || len(v.Checks) != 2 || v.Checks[1].Name != removal.CheckHold || !strings.Contains(v.Checks[1].Evidence, heldSession) {
+				t.Errorf("the verdict is %+v; want a keep on liveness and on the hold, with nothing to trim", v)
+			}
+		})
 	}
 }
 
@@ -276,7 +317,7 @@ func TestHold_LaunchRecordSweepLocksOnlyBesideHolderRecords(t *testing.T) {
 	}
 }
 
-// A damaged hold record keeps its instance when somebody renamed it, though the
+// A damaged holder record keeps its instance when somebody renamed it, though the
 // session's mapping still names the old path, and keeps no more than that.
 func TestHold_UnreadRecordOfARenamedInstance(t *testing.T) {
 	noID := func(t *testing.T, dir string) { must(t, os.Remove(workspace.AuthorityRecordPath(dir))) }
