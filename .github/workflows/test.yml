@@ -637,7 +637,7 @@ jobs:
             # others this does nothing. It leaves its result in files too.
             scripts/ci/macos-removal.sh run "$CLI_INDEX" "$RUNNER_TEMP/removal" &
             # The part runs in a subshell, so whatever ends it, picking its
-            # tests included, the step still waits for the other run. set +e
+            # tests included, the step still waits for the other runs. set +e
             # around it, not "|| status=$?" after it: that would turn -e off
             # inside.
             start=$SECONDS
