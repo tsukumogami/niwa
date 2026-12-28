@@ -35,7 +35,12 @@ other niwa command makes the same check before it does its own work: when a
 marker is there and no watcher holds the lifetime lock
 (`~/.niwa/locks/o-observer.lock`), it starts one and prints one line on
 standard error, `niwa: started the session watcher again`. A watcher that was
-killed comes back with the next niwa command anyone runs. `niwa observe run`,
+killed comes back with the next niwa command anyone runs. After killing one
+with SIGKILL, run `niwa observe ensure`: while a session is watched, it starts a
+watcher if none is running, and exits 1 if it can't. If it exits 0 and prints
+nothing, run it again a few seconds later. A killed process can hold the lock a
+moment longer, and a command that looks in that moment takes the watcher for
+running and starts none. `niwa observe run`,
 the watcher itself, never makes the check, and neither do `niwa gate` and the
 guards a review or document session runs on its tool calls. On a host with no marker the check
 is one directory read; it opens no lock, and the command prints nothing about
