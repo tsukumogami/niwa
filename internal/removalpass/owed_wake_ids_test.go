@@ -182,6 +182,32 @@ func (c *cut) turnIn(t *testing.T, dir string) {
 	writeFile(t, path, string(data)+c.laterTurn(t))
 }
 
+// configElsewhere sets Claude Code's folder to another one, where all three
+// places can be read.
+func (c *cut) configElsewhere(t *testing.T) {
+	t.Helper()
+	at := filepath.Join(filepath.Dir(c.w.Home), "moved")
+	for _, name := range []string{"jobs", "projects", "sessions"} {
+		if err := os.MkdirAll(filepath.Join(at, name), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv(claudeconfig.EnvVar, at)
+}
+
+// launched has the launch record of the stopped session's instance name newID.
+func (c *cut) launched(t *testing.T) {
+	t.Helper()
+	rec, err := workspace.ReadLaunchRecordChecked(c.w.Root, c.w.Stopped.DispatchID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec.SessionID = newID
+	if err := workspace.WriteLaunchRecord(c.w.Root, rec); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // noProcess is a pid no system gives out.
 const noProcess = 1 << 30
 
@@ -211,14 +237,7 @@ func TestOwedWakes_WithoutAMarker(t *testing.T) {
 		}, want: turnOpen},
 		"under a later id, by the launch record alone": {set: func(t *testing.T, c *cut) {
 			c.state(t, newID, observe.UnstickState{PendingWake: c.pending()})
-			rec, err := workspace.ReadLaunchRecordChecked(c.w.Root, c.w.Stopped.DispatchID)
-			if err != nil {
-				t.Fatal(err)
-			}
-			rec.SessionID = newID
-			if err := workspace.WriteLaunchRecord(c.w.Root, rec); err != nil {
-				t.Fatal(err)
-			}
+			c.launched(t)
 		}, want: turnOpen},
 		"under an earlier id": {set: func(t *testing.T, c *cut) {
 			c.resumed(t)
@@ -295,14 +314,8 @@ func TestOwedWakes_WithoutAMarker(t *testing.T) {
 		"Claude Code's folders set to another place": {set: func(t *testing.T, c *cut) {
 			c.folders(t)
 			c.stray(t)
-			at := filepath.Join(filepath.Dir(c.w.Home), "moved")
-			for _, name := range []string{"jobs", "projects", "sessions"} {
-				if err := os.MkdirAll(filepath.Join(at, name), 0o700); err != nil {
-					t.Fatal(err)
-				}
-			}
-			t.Setenv(claudeconfig.EnvVar, at)
-		}, want: unplaced, names: "niwa looked in "},
+			c.configElsewhere(t)
+		}, want: unplaced, names: "`niwa destroy --force "},
 		"a transcript here that can't be read": {set: func(t *testing.T, c *cut) {
 			c.folders(t)
 			c.stray(t)
@@ -342,6 +355,12 @@ func TestOwedWakes_WithoutAMarker(t *testing.T) {
 		}},
 		"a transcript that can't be read, in another instance": {set: func(t *testing.T, c *cut) {
 			c.stray(t)
+			if err := os.MkdirAll(filepath.Join(filepath.Dir(c.w.TranscriptPath(c.w.Running)), strayID+".jsonl"), 0o700); err != nil {
+				t.Fatal(err)
+			}
+		}, want: unplaced, names: strayID + ".jsonl"},
+		"a transcript that can't be read, in another instance, and nothing owed": {set: func(t *testing.T, c *cut) {
+			c.state(t, strayID, observe.UnstickState{Attempts: 1, LastAttempt: c.stopped})
 			if err := os.MkdirAll(filepath.Join(filepath.Dir(c.w.TranscriptPath(c.w.Running)), strayID+".jsonl"), 0o700); err != nil {
 				t.Fatal(err)
 			}
@@ -394,6 +413,29 @@ func TestOwedWakes_WithoutAMarker(t *testing.T) {
 			remove(t, claudePath(c, "projects"))
 			writeFile(t, claudePath(c, "projects"), "")
 		}, want: unplaced, names: filepath.Join(".claude", "projects")},
+
+		"a marker in another instance, and Claude Code's folders set to another place": {set: func(t *testing.T, c *cut) {
+			c.elsewhere(t)
+			c.stray(t)
+			c.configElsewhere(t)
+		}, want: unplaced, names: "niwa looked in "},
+		// The watcher stopped after it wrote the marker for the later id.
+		"under the id before, with the marker already on the later one": {set: func(t *testing.T, c *cut) {
+			c.folders(t)
+			m := c.marker(newID)
+			m.RecordedID, m.PreviousID = strayID, strayID
+			c.mark(t, m)
+			c.stray(t)
+			c.transcript(t, newID)
+		}, want: turnOpen, names: strayID},
+		"under the id before, with the marker already on the later one, and a turn since": {set: func(t *testing.T, c *cut) {
+			c.folders(t)
+			m := c.marker(newID)
+			m.RecordedID, m.PreviousID = strayID, strayID
+			c.mark(t, m)
+			c.stray(t)
+			c.transcript(t, newID, c.laterTurn(t))
+		}},
 
 		// Without the stopped turn's id, only a turn that ended by itself counts.
 		"no turn id, and the turn since cut off": {set: func(t *testing.T, c *cut) {
@@ -455,6 +497,17 @@ func TestOwedWakes_WithoutAMarker(t *testing.T) {
 			c.forget(t)
 			c.transcript(t, strayID)
 		}, want: turnOpen},
+		"the instance's own session, and no transcript folder": {set: func(t *testing.T, c *cut) {
+			c.folders(t)
+			c.state(t, c.w.Stopped.ID, observe.UnstickState{PendingWake: c.pending()})
+			c.forget(t)
+			remove(t, claudePath(c, "projects"))
+		}, want: turnOpen, names: filepath.Join(".claude", "projects")},
+		"gone but for another session of the instance": {set: func(t *testing.T, c *cut) {
+			c.folders(t)
+			c.launched(t)
+			c.state(t, newID, observe.UnstickState{PendingWake: c.pending()})
+		}, want: turnOpen, names: "another session of this instance"},
 		"the instance's own session, and whether it's gone can't be told": {set: func(t *testing.T, c *cut) {
 			c.folders(t)
 			c.state(t, c.w.Stopped.ID, observe.UnstickState{PendingWake: c.pending()})
@@ -664,6 +717,34 @@ func TestOwedWakes_AStateFileMovedAfterTheListing(t *testing.T) {
 	}
 	if lists != 2 {
 		t.Errorf("the state files were listed %d times, want 2", lists)
+	}
+}
+
+// A state file that goes to another id while niwa looks for its instance hasn't
+// been settled.
+func TestOwedWakes_AStateFileMovedWhileItIsPlaced(t *testing.T) {
+	w := fixturews.New(t)
+	w.Use(t)
+	c := newCut(t, w)
+	// The instance's own session gives no reason to read again.
+	c.state(t, w.Stopped.ID, observe.UnstickState{})
+	c.stray(t)
+	c.inFolder(t, w.Stopped.Dir+"-x", "")
+	reads := 0
+	removalpass.SetReadState(t, func(home, id string, next func(home, id string) (observe.UnstickState, error)) (observe.UnstickState, error) {
+		if id == strayID {
+			if reads++; reads == 2 {
+				dir := observe.UnstickDir(home)
+				if err := os.Rename(filepath.Join(dir, strayID+".json"), filepath.Join(dir, newID+".json")); err != nil {
+					t.Error(err)
+				}
+			}
+		}
+		return next(home, id)
+	})
+	items := removalpass.OwedWakeItems(w.Root, w.Stopped.Dir)
+	if len(items) != 1 || !strings.Contains(items[0].Reason, unplaced) {
+		t.Errorf("the instance's items are %+v, want one that says %q", items, unplaced)
 	}
 }
 
