@@ -864,6 +864,10 @@ func (w *Watcher) Pass(ctx context.Context) error {
 	//
 	// One whose work an act cut off, as far as its state says, keeps both
 	// while its instance is there (keepsWatching), and the watcher with them.
+	//
+	// The marker goes first, so a session niwa resume brings back before that
+	// keeps its state. A watcher killed between the two leaves the state alone,
+	// which the next one's start clears (clearUnmarkedStates).
 	finished = slices.DeleteFunc(finished, w.keepsWatching)
 	for _, m := range finished {
 		id := m.SessionID
@@ -880,6 +884,7 @@ func (w *Watcher) Pass(ctx context.Context) error {
 		delete(w.orphanUnreadable, id)
 		delete(w.stopUnkept, id)
 		delete(w.markLooks, id)
+		afterMarkerRemoved()
 		if err := RemoveUnstickState(w.cfg.Home, id); err != nil {
 			w.reportOnce(err.Error())
 		}
@@ -949,7 +954,7 @@ func (f *followed) askedAs(m Marker) string {
 // followIDs moves every marker whose session the runner has continued under a
 // new id to that id, with the kept state, the alert state and what the watcher
 // remembers of the session. It first finishes the moves a crash or a failed
-// write cut short.
+// write cut short, but for one whose session has an act under its old id.
 //
 // Nothing moves while the session has an act queued, running or not settled,
 // while the line of an earlier move isn't on the record yet, when the ids
@@ -966,9 +971,18 @@ func (w *Watcher) followIDs(markers []Marker) followed {
 		byID[m.SessionID] = m
 	}
 	for _, m := range markers {
-		if old, ok := byID[m.PreviousID]; ok && m.sameDispatch(old) {
-			w.finishMove(&f, byID, old, m)
+		old, ok := byID[m.PreviousID]
+		if !ok || !m.sameDispatch(old) {
+			continue
 		}
+		if w.actor.holds(old.SessionID) {
+			// The act writes its outcome under the old id, so the state and
+			// the marker stay there until it is settled.
+			delete(byID, m.SessionID)
+			f.leaveBehind(old, m.SessionID)
+			continue
+		}
+		w.finishMove(&f, byID, old, m)
 	}
 	for _, seen := range markers {
 		m, ok := byID[seen.SessionID]
@@ -1540,6 +1554,11 @@ func (w *Watcher) readJob(m Marker, certain bool) sources.JobRecord {
 // watched directory. It does nothing; a test replaces it to write a marker in
 // that window, the one a dispatch racing a leaving watcher lands in.
 var beforeSecondLook = func() {}
+
+// afterMarkerRemoved runs between the removal of a finished session's marker
+// and that of its state. It does nothing; a test replaces it to have a resume,
+// a kill or an act's end land there.
+var afterMarkerRemoved = func() {}
 
 // leave reports whether the watcher should end now, after a pass, following
 // the order Run describes: no marker, the exiting flag, a second look, and a
@@ -2157,7 +2176,8 @@ func (w *Watcher) reportOnce(msg string) {
 // of each new UTC day, gives each marker that names no dispatch the id of its
 // own where that can be told (nameDispatches), and fills in (fillIn) a marker
 // for each live dispatched session that has none, so a session dispatched
-// before this watcher started is read from its first pass.
+// before this watcher started is read from its first pass. Kept states an
+// earlier watcher left with no marker are cleared then (clearUnmarkedStates).
 //
 // A pass removes the marker of a session it recorded finished or gone. After a
 // pass that leaves no marker, the watcher ends: it writes the exiting flag,
@@ -2215,6 +2235,7 @@ func Run(ctx context.Context, cfg Config) error {
 	w.prune()
 	nameDispatches(cfg)
 	fillIn(ctx, cfg)
+	clearUnmarkedStates(cfg)
 	ticker := time.NewTicker(cfg.Interval)
 	defer ticker.Stop()
 	for {

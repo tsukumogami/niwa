@@ -4,8 +4,11 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
+	"strings"
 	"time"
 
+	"github.com/tsukumogami/niwa/internal/hostdir"
 	"github.com/tsukumogami/niwa/internal/observe/sources"
 )
 
@@ -277,4 +280,92 @@ func keepLaterCut(home, from, to string) error {
 	}
 	moved.PendingWake, moved.DroppedWake = there.PendingWake, there.DroppedWake
 	return WriteUnstickState(home, from, moved)
+}
+
+// unstickSessions lists the sessions that have a kept state. A store not made
+// yet holds none.
+func unstickSessions(home string) ([]string, error) {
+	dir := UnstickDir(home)
+	entries, err := os.ReadDir(dir)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("listing %s: %w", dir, err)
+	}
+	var ids []string
+	for _, e := range entries {
+		name := e.Name()
+		id, ok := strings.CutSuffix(name, ".json")
+		if !ok || strings.HasPrefix(name, ".") || id == unstickHostName {
+			continue
+		}
+		ids = append(ids, id)
+	}
+	return ids, nil
+}
+
+// unmarked reports whether session has no marker. One that can't be looked for
+// isn't said to be missing.
+func unmarked(home, session string) bool {
+	_, err := os.Lstat(filepath.Join(hostdir.ObserverWatchedDir(home), session+markerSuffix))
+	return errors.Is(err, os.ErrNotExist)
+}
+
+// clearUnmarkedStates removes the kept states no marker leads to, which a
+// watcher killed between a marker's removal and its state's left behind. One
+// that says its session was cut off stays, and the log names it: no pass reads
+// it, so only a person can see to it. One that can't be read stays too.
+//
+// It runs once, under the watcher's lock and before the first pass, so no act
+// is under way. A marker counts as there when it can't be read, and so does the
+// earlier id a marker still names, whose move isn't finished. While any marker
+// can't be read nothing is removed, since it could name such an id.
+func clearUnmarkedStates(cfg Config) {
+	say := func(err error) { fmt.Fprintf(cfg.Log, "niwa observe: %v\n", err) }
+	ids, err := unstickSessions(cfg.Home)
+	if err != nil {
+		say(err)
+		return
+	}
+	moving := map[string]bool{}
+	markers, bad := ReadMarkers(hostdir.ObserverWatchedDir(cfg.Home))
+	for _, m := range markers {
+		moving[m.PreviousID] = true
+	}
+	for _, id := range ids {
+		if moving[id] || !unmarked(cfg.Home, id) {
+			continue
+		}
+		st, err := ReadUnstickState(cfg.Home, id)
+		if err != nil {
+			say(fmt.Errorf("session %s has no marker, and its state is left as it is: %w", id, err))
+			continue
+		}
+		if owed := st.owed(); owed != "" {
+			say(fmt.Errorf("session %s has no marker, so it isn't watched, but %s says %s; look at the session, and remove the file once nothing is owed", id, filepath.Join(UnstickDir(cfg.Home), id+".json"), owed))
+			continue
+		}
+		if len(bad) > 0 {
+			continue
+		}
+		if err := RemoveUnstickState(cfg.Home, id); err != nil {
+			say(err)
+		}
+	}
+}
+
+// owed says in words what st holds of work an act cut off, "" for nothing.
+func (st UnstickState) owed() string {
+	var parts []string
+	if p := st.PendingWake; p != nil {
+		parts = append(parts, "it is owed a wake for its stop at "+p.StoppedAt.UTC().Format(time.RFC3339))
+	}
+	if d := st.DroppedWake; d != nil {
+		parts = append(parts, fmt.Sprintf("the wake for its stop at %s was given up on (%s)", d.StoppedAt.UTC().Format(time.RFC3339), oneLine(d.Why, 64)))
+	}
+	if !st.InFlight.IsZero() {
+		parts = append(parts, "an act on it began at "+st.InFlight.UTC().Format(time.RFC3339)+" and its end was never recorded")
+	}
+	return strings.Join(parts, ", and ")
 }

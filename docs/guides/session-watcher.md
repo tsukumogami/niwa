@@ -79,7 +79,17 @@ session, and a running watcher doesn't end.
 
 A pass removes the marker of every session it recorded finished or gone,
 unless `niwa resume` wrote it again since the pass read it, or the session
-still has [a dropped wake's mark](#a-dropped-wake) and an instance.
+still has [a dropped wake's mark](#a-dropped-wake) and an instance. A session
+an act is still under way on keeps its marker until the act's outcome is
+settled.
+
+The session's unstick state goes right after its marker. A watcher killed
+between the two leaves a state with no marker, and the next watcher removes it
+when it starts, once every marker can be read. A state that says its session was
+cut off (a `pending_wake`, a `dropped_wake` or an `in_flight`), or that can't be
+read, stays. Nothing watches that session any more, so look at it yourself:
+`~/.niwa/observer/watcher.log` names the session and the file, and what is owed.
+
 After a pass that leaves no marker and no route, the watcher ends:
 
 1. It writes `~/.niwa/observer/exiting`.
@@ -124,9 +134,9 @@ naming both versions and why, when:
 - the host is armed and the watcher wrote no version file of its own, which
   means it predates waiting for its acts (below): stopping it could cut an act
   off, so that is left to you too;
-- the watcher is acting on a session (some session's unstick state holds an
-  `in_flight`, or one can't be read): a later command replaces it once the act
-  is done;
+- the watcher is acting on a session (the unstick state of a session with a
+  marker holds an `in_flight`, or can't be read): a later command replaces it
+  once the act is done;
 - the folders a new one would get aren't settled ([Which folders it works
   in](#which-folders-it-works-in));
 - the old watcher couldn't be stopped or the new one started.
