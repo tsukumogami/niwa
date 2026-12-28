@@ -183,7 +183,7 @@ func (r Registering) checkFree(before *HolderRecord) (*workspace.SessionMapping,
 		if before.Program != r.Program || before.CopyID != r.CopyID {
 			return nil, refuse("session %s is registered to another program, or to another copy of this one", r.SessionID)
 		}
-		if before.Holds() && before.Instance != r.Instance {
+		if before.Holds() && workspace.CanonicalPath(before.Instance) != r.Instance {
 			// Only a folder that is surely gone frees the session.
 			if _, err := os.Lstat(before.Instance); !errors.Is(err, fs.ErrNotExist) {
 				return nil, refuse("session %s is held in %s; end that hold first", r.SessionID, before.Instance)
