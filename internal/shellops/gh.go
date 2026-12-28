@@ -372,14 +372,14 @@ func (r ghReading) switched(name string) (on, off, sure bool) {
 }
 
 // mayHideFlag reports a word only known at run time that may be a flag:
-// one that starts with its run-time part, on a line with more words than
-// the command takes.
+// one that starts with its run-time part or with a glob character, on a
+// line with more words than the command takes.
 func (r ghReading) mayHideFlag(takes int) bool {
 	if len(r.pos) <= takes {
 		return false
 	}
 	for _, a := range r.pos {
-		if !a.literal && strings.HasPrefix(a.val, NonLiteral) {
+		if !a.literal && strings.HasPrefix(a.val, NonLiteral) || a.glob && strings.IndexAny(a.pattern(), "*?[") == 0 {
 			return true
 		}
 	}

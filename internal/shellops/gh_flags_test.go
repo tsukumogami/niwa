@@ -125,6 +125,29 @@ func TestGhFlagRules(t *testing.T) {
 	})
 }
 
+// An unquoted glob stands for the names of files, so one that starts with a
+// glob character may be a flag.
+func TestGhGlobMayBeAFlag(t *testing.T) {
+	runCases(t, []tcase{
+		{name: "a star beside repo sync", cmd: "gh repo sync *", want: "?force-push"},
+		{name: "a question mark beside repo sync", cmd: "gh repo sync ?-force", want: "?force-push"},
+		{name: "a bracket beside repo sync", cmd: "gh repo sync [-]-force", want: "?force-push"},
+		{name: "a star beside a branch", cmd: "gh repo sync -b main *force", want: "?force-push"},
+		{name: "a glob beside force written out", cmd: "gh repo sync --force *", want: "force-push ?force-push"},
+		{name: "a star beside the tag", cmd: "gh release edit v1 *", want: "?release-create"},
+		{name: "a question mark beside the tag", cmd: "gh release edit v1 ?-draft=false", want: "?release-create"},
+		{name: "a glob before the tag", cmd: "gh release edit *draft=false v1", want: "?release-create"},
+		{name: "a glob beside an alias", cmd: "gh alias set x 'pr view' ?-shell", want: ghAll},
+
+		{name: "a glob whose start is written out, repo sync", cmd: "gh repo sync o/r-*", want: ""},
+		{name: "a glob whose start is written out, release edit", cmd: "gh release edit v* -n x", want: ""},
+		{name: "a glob as a branch", cmd: "gh repo sync o/r -b *", want: ""},
+		{name: "a quoted glob beside repo sync", cmd: "gh repo sync '*'", want: ""},
+		{name: "a quoted glob beside the tag", cmd: `gh release edit v1 "?-draft=false"`, want: ""},
+		{name: "a quoted glob beside an alias", cmd: "gh alias set x 'pr view' '*'", want: ""},
+	})
+}
+
 // A word that may be a flag or the value of the one before it, and a field
 // beside a body or a field whose name isn't on the line.
 func TestGhFlagBesideOpenWord(t *testing.T) {
