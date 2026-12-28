@@ -2687,13 +2687,14 @@ which `niwa dispatch` holds the session's workers to (see [A mode switched while
 the session
 runs](dispatch-permission-mode.md#a-mode-switched-while-the-session-runs)). It
 does so after the verdict is printed, writes only when the mode has changed or an
-earlier change was missed, and waits at most 250 ms. A write that fails or takes
+earlier change was missed, and waits at most 100 ms. A write that fails or takes
 longer changes nothing about the verdict. A payload that names no mode isn't
 counted, and neither is one that carries `agent_id`, as a subagent's does. The
 record is in `.niwa-launch/running-mode/` under the workspace root. The one for
 the id the session was dispatched under goes when the instance is removed. One
 that no launch record names, as for a session resumed under a new id, is removed
 by `niwa reap` 30 days after its last change, unless a program holds the session.
+While niwa can't read one of the launch records, none is removed that way.
 
 ### The path a refusal shows
 

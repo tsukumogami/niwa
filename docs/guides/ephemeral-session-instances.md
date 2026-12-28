@@ -3969,9 +3969,12 @@ session lists would refuse as a credential is never written. The record is
 written once the session mapping is, atomically; a write that fails prints one
 warning and the dispatch goes on.
 
-The store sits outside every instance and outside `.niwa/`, so `niwa destroy`
-and the on-reap command leave it alone. It's there so a worker can be brought
-back in the posture it was dispatched with after its instance is gone.
+The store sits outside every instance and outside `.niwa/`, so the launch record
+outlasts `niwa destroy` and the on-reap command. It's there so a worker can be
+brought back in the posture it was dispatched with after its instance is gone.
+What `niwa destroy` does remove, as a reap of the instance does, is what the
+store's folders hold for the session itself: its hold, its stop note, the
+permission mode it was last seen in, and its session state.
 
 A reap removes a Claude Code worker's record once its transcript no longer
 exists in any folder [it could be in](#where-the-transcript-is). It keeps the
