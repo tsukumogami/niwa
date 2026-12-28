@@ -71,7 +71,8 @@ func (st *UnstickState) dropWake(stop DroppedWake, why string, now time.Time) {
 // turnSince reports whether m's transcript shows a turn since at, and whether it
 // then ends on one the model ended itself. One that didn't may have been cut by
 // a stop, the act's own or a second one after its wake. A transcript that
-// doesn't settle it shows no turn; one that can't be read is an error.
+// doesn't settle it shows no turn; one that can't be read is an error. When only
+// the look at its end fails, the turn counts as one that didn't end by itself.
 func (w *Watcher) turnSince(m Marker, at time.Time) (ran, ended bool, err error) {
 	path, err := w.transcriptPath(m)
 	if err != nil {

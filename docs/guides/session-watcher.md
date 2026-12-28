@@ -1657,7 +1657,8 @@ can't be read, the wake carries the time of this pass instead. A `pending_wake`
 it holds already stays, unless a turn since `in_flight` didn't end by itself: the
 lost act most likely delivered that wake, and a new one is owed for the turn cut
 off. A new one is owed too when the transcript can't be read, since such a turn
-may be in it. When the session is running, or it holds no `pending_wake` yet and
+may be in it. If its last turn can't be read either, that wake isn't sent: the
+same pass drops it, with a `turn-unknown` mark. When the session is running, or it holds no `pending_wake` yet and
 its transcript shows a turn since `in_flight` and ends on one the model ended
 itself, nothing is owed: the line is `cant-tell` with `outcome-lost`, and no
 attempt is counted.
@@ -1733,12 +1734,14 @@ stay whatever became of the instance.
 - After an act a restart lost, a session whose last turn didn't end the usual
   way, as on an API error or the length limit, or with much written after it,
   counts as cut off, though it may not have been. If it is gone it gets a mark
-  that stays, and if it is stopped it is owed a wake.
+  that stays, and if it is stopped it is owed a wake. The same goes for a session
+  that still held an owed wake, when its transcript can't be read in the pass that
+  finds the lost act.
 - When somebody else wakes the session and that turn is cut off too, the turn
   still ends the old mark or owed wake, and nothing records the new cut.
 - When a restart lost an act that never stopped the session, and somebody then
-  prompted the session and stopped it with `claude stop` before the next pass,
-  the session is owed a wake for that turn. A `niwa stop` prevents that.
+  stopped it with `claude stop` before the next pass, the session is owed a wake,
+  whether or not it got a prompt in between. A `niwa stop` prevents that.
 - When no watcher runs any more, nobody clears a mark. It stays until the
   session gets a prompt, answers it, and a watcher looks again, or until a
   person removes the instance with `niwa destroy --force`.

@@ -756,7 +756,7 @@ func TestWhatIsKeptOfACutSession(t *testing.T) {
 		}
 		return strings.Join(out, ", ")
 	}
-	// The columns: stopped, the same three days later, finished, gone,
+	// The columns: stopped, stopped and first seen three days later, finished, gone,
 	// running. A finished row whose last turn was cut off can't be told, and
 	// everything stays.
 	for _, c := range []struct {
@@ -866,6 +866,15 @@ func TestALostFinishingActWithNoTranscriptToRead(t *testing.T) {
 		return h
 	}
 	later := []string{laterTurn[0], strings.Replace(laterTurn[1], "turn-2", "turn-3", 1)}
+	// died turns sessA's row into one whose process crashed.
+	died := func(t *testing.T, h *actHarness) {
+		t.Helper()
+		h.stop()
+		h.w.cfg.Trees = func(context.Context, []TreeQuery) map[string]TreeReading {
+			return map[string]TreeReading{sessA: {Tree: TreeQuiet}}
+		}
+		h.write(h.w.cfg.DaemonLog, "[2026-12-07T12:00:00.000Z] [bg] bg settled aaaaaaaa (crashed)\n")
+	}
 	stays := func(t *testing.T, h *actHarness, turn, why string) {
 		t.Helper()
 		for range 2 {
@@ -876,12 +885,12 @@ func TestALostFinishingActWithNoTranscriptToRead(t *testing.T) {
 		}
 		h.add(t, later...)
 		pass(t, h.w)
-		if ids := watchedIDs(t, h.home); len(ids) != 0 {
-			t.Fatalf("still watching %v after a turn ran", ids)
+		if exists(statePath(h)) && h.state(t).DroppedWake != nil {
+			t.Fatalf("mark = %+v after a turn ran", h.state(t).DroppedWake)
 		}
 	}
-	t.Run("in the whole pass", func(t *testing.T) {
-		h := seeded(t)
+	unreadable := func(t *testing.T, h *actHarness) {
+		t.Helper()
 		path := h.transcript(sessA)
 		if err := os.Chmod(path, 0); err != nil {
 			t.Fatal(err)
@@ -895,6 +904,24 @@ func TestALostFinishingActWithNoTranscriptToRead(t *testing.T) {
 			t.Fatal(err)
 		}
 		stays(t, h, "", DropTurnUnknown)
+	}
+	t.Run("in the whole pass, gone", func(t *testing.T) {
+		h := seeded(t)
+		unreadable(t, h)
+		if ids := watchedIDs(t, h.home); len(ids) != 0 {
+			t.Fatalf("still watching %v after a turn ran", ids)
+		}
+	})
+	t.Run("in the whole pass, its process died", func(t *testing.T) {
+		h := seeded(t)
+		died(t, h)
+		unreadable(t, h)
+		if l := lastReading(t, h.home, sessA); l["class"] != string(ClassProcessDied) {
+			t.Fatalf("reading = %v, want %s", l, ClassProcessDied)
+		}
+		if n := len(h.f.requests()); n != 0 {
+			t.Fatalf("%d acts, want none", n)
+		}
 	})
 	t.Run("in the one look for a turn", func(t *testing.T) {
 		h := seeded(t)
@@ -906,6 +933,9 @@ func TestALostFinishingActWithNoTranscriptToRead(t *testing.T) {
 		pass(t, h.w)
 		readTurnAfter = keep
 		stays(t, h, "turn-2", DropEntryGone)
+		if ids := watchedIDs(t, h.home); len(ids) != 0 {
+			t.Fatalf("still watching %v after a turn ran", ids)
+		}
 	})
 }
 
