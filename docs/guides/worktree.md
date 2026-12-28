@@ -846,8 +846,8 @@ the copy has a `.mcp.json` file at its top, and no role lifts the refusal. A
 `.claude`, `.niwa` or `.mcp.json` further down matters to it only when you delete
 that one, or the folder it's directly in, by itself. Another permission gate may
 refuse for one anywhere in the copy. After a refusal, leave the copy where it is
-and say so in your report. Leaving them out of the export avoids the refusal:
-after `<commit>`, use
+and say so in your report. Leaving those folders and files out of the export
+avoids the refusal: after `<commit>`, use
 `-- . ':(exclude,glob)**/.claude/**' ':(exclude,glob)**/.niwa/**' ':(exclude,glob)**/.mcp.json'`
 instead. That's safe only when the tests don't read them.
 
