@@ -1695,6 +1695,17 @@ file for each session. While a program holds a session:
 - `niwa stop`, `niwa cleanup`, `niwa retire`, `niwa destroy`, `niwa reset` and
   `niwa watch discard` refuse the instance, with the reason `held-by-program` where
   they print one. No flag waives it, `--force` included.
+- `niwa resume` and `niwa retask` refuse the session with the same reason, since
+  they would give it a second process. Nothing is stopped or started first, and
+  `--interrupt` doesn't waive it. A wake niwa sends itself, such as the notice of
+  an authority change, isn't sent either. When the instance's folder is gone,
+  `niwa resume` still refuses while a program holds a session in that instance,
+  whichever session it is, and restores nothing. It knows the instance by the
+  dispatch id in the launch record or by its path.
+- When `niwa watch` finds the hold on a review, it doesn't continue the review,
+  and when `niwa watch open` finds it, open keeps the review and says what holds
+  it ([the watch guide](watch-reviews.md#pruning-and-keeping-staged-reviews) says
+  what a pass still does).
 - `niwa destroy --workspace` refuses the whole workspace.
 
 `niwa worktree destroy` still removes the one worktree a person names.
@@ -1727,11 +1738,12 @@ decide about the instance. When the program is gone, a person ends the hold:
 niwa hold end [--workspace <root-or-name>] <session-id>
 ```
 
-The session id is the one niwa names when it keeps the instance. The command shows
-the program, the session and the instance, and asks for a code typed at the
-controlling terminal. No flag skips the code. It removes nothing: a later
-`niwa reap` may, by the ordinary rules. A record that can't be read has nothing to
-write the end into, so ending that hold removes the record.
+The session id is the one niwa names when it keeps the instance. The instance's
+folder doesn't have to be there. The command shows the program, the session and
+the instance, and asks for a code typed at the controlling terminal. No flag
+skips the code. It removes nothing: a later `niwa reap` may, by the ordinary
+rules. A record that can't be read has nothing to write the end into, so ending
+that hold removes the record.
 
 It refuses while a process of the session runs, or one works in the instance,
 and when niwa can't tell. The message has the id of the process it found. Like `niwa discard`,
@@ -4204,6 +4216,10 @@ resume's move to a new id.
   niwa can't place, that no session record gives to another dispatch;
 - the session records can't be read, or two of them name this dispatch and
   nothing says which one is current;
+- a program that hosts Claude Code holds the session, or another session in the
+  instance, or niwa can't tell whether one does (see [An instance a program
+  holds](#an-instance-a-program-holds); under `--json` the reason is
+  `held-by-program`);
 - the instance is there and Claude Code still lists the session's job entry,
   stopped (that worker is `niwa retask`'s);
 - something other than the instance occupies its path: a file, a symlink, or
@@ -5013,8 +5029,12 @@ so a script can act on them.
 | `wake-unconfirmed` | The wake ran but the listing never showed the same session running. | Check `niwa sessions <target> --last-message`. |
 | `woke-with-drift` | The wake continued the same session, but the options Claude Code saved for it afterwards differ from the launch record in the permission mode, settings or plugin directories; retask stopped it again. | Dispatch again. |
 
-One more word can follow the target: `environment-unusable`, the word
-`niwa dispatch --environment` refuses with. Retask gives it, before it stops
+Two more words can follow the target. `held-by-program` says that a program that
+hosts Claude Code holds the session or its instance (see [An instance a program
+holds](#an-instance-a-program-holds)). Retask gives it before it stops or wakes
+anything, and takes the worker again once the hold is over. The other is
+`environment-unusable`, the word `niwa dispatch --environment` refuses with.
+Retask gives it, before it stops
 or wakes anything, when a PATH or plugin directory the launch record's
 launch environment names no longer passes dispatch's checks, and the error
 names the directory. Put the directory back as it was, or dispatch again.

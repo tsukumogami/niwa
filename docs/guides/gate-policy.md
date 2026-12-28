@@ -1261,6 +1261,15 @@ read.
 | `forge-settings` | a `gh api` write to rulesets, branch protection, environments, actions permissions or hooks, a PATCH on the repository itself, and the ruleset and protection mutations | `deny` (only) | deny |
 | `gate-write` | a write to the gate's own files (below) | `deny` (only) | deny |
 
+niwa reads joined short flags of a gh command one by one, by the rules of gh's
+own flag library and with the flags of gh v2.108.0. A flag that decides the step
+is refused when its value is only known once the line runs, and so is a command
+that names such a flag twice, since it isn't clear which one counts. Others,
+such as `--label`, may repeat, and so may `-f` and `-F` of `gh api`, each with a
+field of its own. `gh api` takes a method by name from `-X` only: a header that
+names one is refused. A name gh fills in, such as `{branch}`, is refused where
+it may decide the step.
+
 A script listed in `[gate.scripts]` is a `script` operation, decided by the
 authority it's listed under. A session niwa didn't dispatch is allowed to run
 one, since the script's own `gh` calls meet that session's own permissions.
@@ -2961,11 +2970,13 @@ doesn't hold `cut-release`. Run the re-run as a command of its own to have it
 looked up.
 
 Within a bare command, the run or workflow is named exactly when an id is
-literal digits, a file name is literal, and the repository is known: a
-literal `-R`/`--repo` (`OWNER/REPO` or `HOST/OWNER/REPO`), a literal owner
-and repository in the REST path (with a literal `--hostname` if there is
-one), or, with neither, the repository of the payload's directory. A REST
-path's `{owner}/{repo}` is that directory's repository too. A full
+literal digits, `--job` is given at most once and with no run beside it, a
+file name is literal, every flag is one the command has, and the repository
+is known: a literal `-R`/`--repo` (`OWNER/REPO` or `HOST/OWNER/REPO`), given
+once, a literal owner and repository in the REST path (with a literal
+`--hostname` if there is one), or, with neither, the repository of the
+payload's directory. A REST path's `{owner}/{repo}` is that directory's
+repository too. A full
 `https://` endpoint isn't looked up.
 
 The gate also keeps its earlier checks behind that rule: a line that writes
