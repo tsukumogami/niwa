@@ -38,7 +38,9 @@ changes that, as [the watch guide](watch-reviews.md#pruning-and-keeping-staged-r
 says, or job entries that disagree about the session's id.
 
 A held session's record is kept when its folder is missing. It goes at a later
-pass, once nobody has the session open. A removal also asks
+pass, once nobody has the session open. Niwa asks for the last time before it
+runs the workspace's on-reap command, so a session opened while that command
+runs doesn't keep the record. A removal also asks
 whether a program holds the instance's session in another instance.
 
 A leftover folder that no record names a session for is asked about by its
