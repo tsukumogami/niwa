@@ -1122,13 +1122,15 @@ instance, and a pass that retires a review, or a reap, still keeps an
 instance on its draft.
 
 The session's [Go build cache](#what-a-session-can-read), `go-build-cache` at
-the instance root, goes with the instance too, whatever a build left in it. It
-goes the same way when a pass or `niwa watch open` clears away a session that
-has ended, and with a document session. Only a real folder at that exact path
-counts: a link or a file there keeps the instance, and so does a process still
-running in the folder. `niwa destroy`, `niwa reset` and a reap count the
-folder like any other file. When it's all that keeps an instance,
-`niwa destroy --force <name>` removes it.
+the instance root, goes with the instance too, with everything in it, whoever
+wrote it. It goes the same way when a pass or `niwa watch open` clears away a
+session that has ended, and with a document session. Only a real folder at
+that exact path counts: a link or a file there keeps the instance. So does a
+repository in the folder with work that's nowhere else, a process still
+running in it, or a workspace pattern that matches the folder and [counts it
+as unique work](ephemeral-session-instances.md#counting-paths-as-unique-work).
+`niwa destroy`, `niwa reset` and a reap count the folder like any other file.
+When it's all that keeps an instance, `niwa destroy --force <name>` removes it.
 
 A hook the review's session started can still be running for a moment
 after the session stops, with its working directory in the instance, and
@@ -1428,8 +1430,8 @@ Claude Code gives a session's commands a temporary folder outside the
 instance. A command may not be able to read back what it wrote there, so a
 program that needs a temporary folder, `go test` for one, can fail. Then the
 command itself has to set `TMPDIR` to a folder that's there in the instance, as
-in `mkdir -p tmp && TMPDIR="$PWD/tmp" go test ./...`. A `TMPDIR` set in your
-shell may not reach it.
+in `mkdir -p tmp && TMPDIR="$PWD/tmp" go test ./...`. A review's prompt gives
+the session that command. A `TMPDIR` set in your shell may not reach it.
 
 That's all a Go command has to set. `go test` also writes to Go's build cache,
 so each session has its own: `go-build-cache` at the instance root, which niwa

@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -319,6 +320,24 @@ func TestWatchBuildCache_APassOnAReviewWhoseSessionIsGone(t *testing.T) {
 				t.Errorf("the output should name %q and not the cache:\n%s%s", named, out, stderr)
 			}
 		})
+	}
+}
+
+// Opening a review whose session is gone removes one that holds only the cache
+// folder, as a pass does.
+func TestWatchBuildCache_OpenOfAReviewWhoseSessionIsGone(t *testing.T) {
+	d, rec := stagedReview(t)
+	d.destroyForReal()
+	writeTestFile(t, filepath.Join(rec.InstancePath, cacheEntryRel), "x")
+	mustRemoveAll(t, filepath.Join(d.jobsDir, rec.ShortID))
+
+	var out bytes.Buffer
+	err := openStagedReview(context.Background(), &out, d.root, rec.Handle, &fakeWatchOpenClient{})
+	if err == nil || !strings.Contains(err.Error(), "is gone") {
+		t.Fatalf("open: %v; want it to say the session is gone", err)
+	}
+	if !pathGone(rec.InstancePath) || len(d.stagedNumbers(t)) != 0 {
+		t.Errorf("instance gone %v, staged %v; want both gone\n%s", pathGone(rec.InstancePath), d.stagedNumbers(t), out.String())
 	}
 }
 
