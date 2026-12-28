@@ -10,7 +10,7 @@ import (
 )
 
 const (
-	wantFullPath = "write the file's full path, with no .. and no link on the way"
+	wantFullPath = "write the file's full path without them"
 	wantLink     = "a symbolic link"
 )
 
@@ -156,10 +156,10 @@ func TestRoleWritesOtherReasonsFirst(t *testing.T) {
 		"rm H/n/../same":                               wantLink,
 		"rm H/same":                                    wantLink,
 		// A copy into a directory that holds a link.
-		"cp a.sh H/held/":        "write the destination file in full",
-		"cp a.sh H/held":         "write the destination file in full",
-		"cp a.sh H/n/../held/":   "write the destination file in full",
-		"cd H/n && cp a ../held": "write the destination file in full",
+		"cp a.sh H/held/":        "write the file in full",
+		"cp a.sh H/held":         "write the file in full",
+		"cp a.sh H/n/../held/":   "write the file in full",
+		"cd H/n && cp a ../held": "write the file in full",
 		// A file no entry names, and one no role writes.
 		"echo x > H/../workspace.toml":  "[authority.roles.<name>] writes",
 		"echo x > H/out/pre.sh":         "[authority.roles.<name>] writes",

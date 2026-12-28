@@ -10,7 +10,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"path"
 	"path/filepath"
 	"slices"
@@ -18,6 +17,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/tsukumogami/niwa/internal/childproc"
 	"github.com/tsukumogami/niwa/internal/claudeconfig"
 )
 
@@ -290,7 +290,7 @@ func gitOutput(ctx context.Context, dir string, args ...string) ([]byte, error) 
 	ctx, cancel := context.WithTimeout(ctx, pinnedGitTimeout)
 	defer cancel()
 	// --git-dir keeps git from looking for a repository above dir.
-	cmd := exec.CommandContext(ctx, "git", append([]string{"--git-dir=" + filepath.Join(dir, ".git")}, args...)...)
+	cmd := childproc.Command(ctx, "git", append([]string{"--git-dir=" + filepath.Join(dir, ".git")}, args...)...)
 	// The caller's own GIT_* variables may point at another repository.
 	cmd.Env = slices.DeleteFunc(os.Environ(), func(kv string) bool { return strings.HasPrefix(kv, "GIT_") })
 	cmd.Env = append(cmd.Env, "GIT_NO_LAZY_FETCH=1")

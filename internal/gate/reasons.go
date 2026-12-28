@@ -82,6 +82,10 @@ const (
 	// unknown user, ~+ or ~-), so its reason says the path may be
 	// protected rather than that it is.
 	ReasonTildeUnexpanded = "tilde-unexpanded"
+	// ReasonLinkUnread marks a gate-write whose target has another name, where
+	// there are too many launch record copies to tell whether it is one of
+	// theirs (LinkUnread), so its reason doesn't say it is protected.
+	ReasonLinkUnread = "link-unread"
 	// ReasonSessionEnv marks a gate-write whose target is in Claude Code's
 	// session-env directory, so its reason names those scripts.
 	ReasonSessionEnv = "session-env"
@@ -92,61 +96,69 @@ const (
 
 // Fixed reasons.
 const (
-	reasonGateWrite = "gate-write: a write to the gate's own files, which no role lifts"
-	reasonWakeWrite = "gate-write: a write to the wake pass's files (its switch, a wake record or the needed stamp), which only niwa writes and no role lifts"
+	reasonGateWrite = "gate-write: {path} is a file or folder the gate protects, and no role lifts a write to it; to read it, use cat or jq in a command of its own; to change it, ask a person to do it from a terminal"
+	reasonWakeWrite = "gate-write: {path} is one of the wake pass's files (its switch, a wake record or the needed stamp); only niwa writes them, and no role lifts that; to see their state, run niwa wake status"
 	// reasonSessionEnvWrite and reasonSessionRecordWrite are for a target in
 	// Claude Code's session-env or sessions directory, under home's .claude,
 	// the account home's or CLAUDE_CONFIG_DIR. Neither is the gate's own,
 	// and nothing lifts either.
-	reasonSessionEnvWrite    = "gate-write: a write to Claude Code's session-env directory, whose scripts Claude Code sources before each Bash command, so a write there would change how a later command runs after the gate decided it; only Claude Code writes there, and no role lifts it"
-	reasonSessionRecordWrite = "gate-write: a write to Claude Code's per-process session records (its sessions directory), which niwa reads to place a caller, so a planted record could name another session; only Claude Code writes them, and no role lifts it"
+	reasonSessionEnvWrite    = "gate-write: {path} is in Claude Code's session-env folder, whose scripts run before each Bash command; only Claude Code writes there, and no role lifts that; write your file in another folder"
+	reasonSessionRecordWrite = "gate-write: {path} is in Claude Code's sessions folder, whose records tell niwa which session is calling; only Claude Code writes there, and no role lifts that; write your file in another folder"
 	// reasonParallelConfig covers a target that is parallel's configuration
 	// and one that holds it. A relative path the gate can't place is matched
 	// by name, so the full path is what lets an unrelated file through.
-	reasonParallelConfig = "gate-write: a write to GNU parallel's configuration or a directory holding it; parallel's config shapes later parallel runs, so a person changes it from a terminal, and nothing lifts it for a session; if this isn't parallel's configuration, write the target's full path"
+	reasonParallelConfig = "gate-write: {path} is or is above the place of GNU parallel's configuration, which shapes later parallel runs; nothing lifts that for a session; if it's another file, write its full path; if not, ask a person to change it"
+	// reasonParallelUnplaced is that reason for a relative path in a folder
+	// nobody knows, which counts by its name alone.
+	reasonParallelUnplaced = "gate-write: {path} may be GNU parallel's configuration, which shapes later parallel runs: the gate can't tell its folder; nothing lifts that for a session; if it's another file, write its full path; if not, ask a person to change it"
+	// reasonLinkUnread is for a file with another name (ReasonLinkUnread).
+	reasonLinkUnread = "gate-write: {path} has another name (a hard link), and there are too many launch record copies to tell whether it is one of theirs; no role lifts that; write to a new file instead"
 	// reasonParallelName is for a name parallel writes in a directory that
 	// counts as its input, since it may be one of the gate's own names.
-	reasonParallelName = "gate-write: parallel writes a name its input gives, which may be one of the gate's own (.git, .claude, .mcp.json), so it counts as the input, and no role lifts that; end the name in a suffix such as {/}.bak, or make cp {} <dir>/{/} the whole command, with nothing else in the path"
+	reasonParallelName = "gate-write: parallel writes a name from its input in {path}, and it may be a protected one (.git, .claude, .mcp.json); no role lifts that; end the name in a suffix such as {/}.bak, or make cp {} <dir>/{/} the whole command"
 	// reasonLineDir is for a relative path in a function body, or after a
 	// function call or a directory change the gate can't read.
-	reasonLineDir = "gate-write: the gate can't tell which directory this relative path is in, and in one it may be, it reaches the gate's own files; no role lifts that: in place of the cd, write the folder in front of the path (/path/repo/src/**/*.o, \"${tmp:?}\"/*) or instead of the . (gofmt -w \"$root\")"
+	reasonLineDir = "gate-write: the gate can't tell which folder {path} is in, and in one it may be, it reaches a protected file; no role lifts that; if it's another file, drop the cd and write its folder in front, or in place of a . (gofmt -w \"$root\")"
 	// reasonLineBounds is for one that reached no protected path the gate read.
-	reasonLineBounds = "gate-write: the gate can't tell which directory this relative path is in, and there are too many directories or entries to check; no role lifts that: write a full path in place of the cd (/path/repo/src/*.o), name a smaller folder in a pattern, or split the line"
+	reasonLineBounds = "gate-write: the gate can't tell which folder {path} is in, and there are too many to check; no role lifts that; drop the cd and write the full path, name a smaller folder in a pattern, or split the line"
 	// reasonUnknownName is for a name in a variable, a substitution or a
 	// program's input, which the gate can't read.
-	reasonUnknownName = "gate-write: this writes in a .niwa folder, or to what may be a settings file in .claude, under a name known only when the line runs, and no role lifts that: name each file in full, one by one, with no variable, substitution or pattern in the path"
+	reasonUnknownName = "gate-write: {path} may be a file the gate protects: the part shown as $... is known only when the line runs, and no role lifts that; write each file name in full, with no variable, substitution or pattern"
 	// reasonNamesUnread is for a line that may write nothing there.
 	reasonNamesUnread = "gate-write: the check of this line couldn't be finished, and the line names a .niwa or .claude folder or runs in one; no role lifts that: name each file in full, or run the part that touches this folder as a command of its own"
 	// reasonGateWriteEncloses is for a target that holds the gate's files
 	// rather than being one. No role lifts it, so the reason is all a
 	// session gets: it names the narrower target to use.
-	reasonGateWriteEncloses = "gate-write: this path holds the gate's own files (.niwa, .niwa-lineage or .claude below it), and no role lifts that; name the repository directory instead of . or a directory above it"
+	reasonGateWriteEncloses = "gate-write: {path} is above a place the gate protects, and no role lifts that; name the other files or folders in it, each in full; only a person changes the protected ones, from a terminal"
 	// reasonGateWriteStopped follows what stopped a role's lift of a write
 	// it could lift another way. With "gate-write: " and the longest stop it
 	// must fit MaxReason.
-	reasonGateWriteStopped = " stops the lift; use the Write or Edit tool, or one Bash write as its own call: tee, touch, mkdir, rm, rmdir, chmod, cp, mv, install, ln, or > from echo, printf, cat, jq, head, tail, cut, tr or grep, in the role's entries"
+	reasonGateWriteStopped = " stops the lift; use the Write or Edit tool, or one Bash write as its own call (tee, cp, mv, rm, mkdir, or > from echo or cat), in the role's entries"
 	// reasonGateWriteInterpreter is for a protected path named in code
 	// handed to an interpreter or in an argument after it. The gate can't
 	// tell a read from a write there, and nothing lifts it, so it names the
 	// forms it can see.
-	reasonGateWriteInterpreter = "gate-write: interpreter code or an argument after it names the gate's own files, and the gate can't tell a read from a write there; nothing lifts that: read the file with cat, jq or git config, or write it with the edit tools so the gate sees the path"
+	reasonGateWriteInterpreter = "gate-write: interpreter code or an argument names {path}, which the gate protects, and it can't tell a read from a write there; nothing lifts that; read it with cat, jq or git config; to change it, ask a person"
+	// reasonGateWriteInterpreterRole is that reason for a file a role's
+	// writes entry could let the edit tools write.
+	reasonGateWriteInterpreterRole = "gate-write: interpreter code or an argument names {path}, which the gate protects, and it can't tell a read from a write there; nothing lifts that; read it with cat, jq or git config; a role may let the edit tools write it"
 	// reasonGateWriteInterpreterRemoval is for code making a qualified
 	// removal or rename call that names a path which is or holds the gate's
 	// own files.
-	reasonGateWriteInterpreterRemoval = "gate-write: interpreter code makes a removal or rename call and names a path that is or holds the gate's own files; nothing lifts that: run the removal as its own Bash rm or mv, or check the directory with test -d or ls"
+	reasonGateWriteInterpreterRemoval = "gate-write: interpreter code removes or renames something and names {path}, a protected place or one above it; nothing lifts that; for another file, use rm or mv in a Bash command of its own; to check a folder, use test -d or ls"
 	// reasonGateWriteTilde is for an edit tool's path whose ~ prefix the
 	// gate can't expand.
-	reasonGateWriteTilde = "gate-write: niwa can't expand this ~ prefix, so the path may name the gate's own files, and no role lifts that; write the path out in full, or, for ~/, set HOME in the session's launch environment"
+	reasonGateWriteTilde = "gate-write: niwa can't expand the ~ in {path}, so it may name a protected file, and no role lifts that; write the path out in full, or, for ~/, set HOME in the session's launch environment"
 	// reasonGateWriteSpace is for an edit tool's path with space around it
 	// that a role could lift without it.
-	reasonGateWriteSpace = "gate-write: the path starts or ends with a space, which a tool may trim, and no role lifts that; remove the space around it"
+	reasonGateWriteSpace = "gate-write: {path} starts or ends with a space, which a tool may trim, and no role lifts that; remove the space around it"
 	// reasonGateWriteFullPath is for a file an entry names, reached by a path
 	// or from a directory with a .. in it or a link on the way.
-	reasonGateWriteFullPath = "gate-write: there is a .. or a symbolic link on the way to this file, in the path or the directory it starts from, and no role lifts that; write the file's full path, with no .. and no link on the way, and drop any cd with a .. in it"
+	reasonGateWriteFullPath = "gate-write: there is a .. or a symbolic link on the way to {path}, or to the folder it starts from, and no role lifts that; write the file's full path without them, and drop any cd with a .. in it"
 	// reasonGateWriteNiwa starts the reason of a gate-write a role's writes
 	// entry could lift: one protected only by a .niwa directory in a
 	// repository's checkout or its niwa worktree.
-	reasonGateWriteNiwa = "gate-write: a write under a repository's .niwa directory"
+	reasonGateWriteNiwa = "gate-write: {path} is under a repository's .niwa folder"
 	// reasonGateWriteLiftable is that reason when no declared entry names
 	// the target: it names the key that would.
 	reasonGateWriteLiftable = reasonGateWriteNiwa + "; a writes entry naming it in a base [authority.roles.<name>] writes list lifts it for a session holding that role"
@@ -154,17 +166,17 @@ const (
 	// that no role lifts: anything but a removal, or a removal that starts
 	// somewhere protected, that could name a protected path, or whose read
 	// part shows one.
-	reasonGlobOver = "gate-write: a glob past the expansion bounds (1,000 matches or 10,000 directory entries read), so the gate can't see whether it reaches its own files, and no role lifts that; name the directories, or write the depth out"
+	reasonGlobOver = "gate-write: {path} matches more than the gate can check (1,000 matches or 10,000 entries), so it may reach a protected file, and no role lifts that; name the folders, or write the depth out"
 	// reasonGlobOverRemoval starts the reason of a removal through such a
 	// glob that a role's glob_writes entry could lift.
-	reasonGlobOverRemoval = "gate-write: a removal through a glob past the expansion bounds, so the gate can't see all it reaches"
+	reasonGlobOverRemoval = "gate-write: {path} removes more than the gate can check"
 	// reasonGlobOverLiftable is that reason when no declared entry names the
 	// directory: it names the key that would.
-	reasonGlobOverLiftable = reasonGlobOverRemoval + "; a glob_writes entry naming the directory it starts in, in a base [authority.roles.<name>] glob_writes list, lifts it for a session holding that role"
+	reasonGlobOverLiftable = reasonGlobOverRemoval + "; a glob_writes entry naming the folder it starts in, in a base [authority.roles.<name>] glob_writes list, lifts it for a session holding that role"
 	// reasonParallelHome starts the reason of a write to GNU parallel's
 	// configuration under the hook's home that a role's ~/ entry could lift.
 	// reasonParallelConfig is the reason where nothing could.
-	reasonParallelHome = "gate-write: a write to GNU parallel's configuration under the home directory, which shapes every later parallel run for this user"
+	reasonParallelHome = "gate-write: {path} is GNU parallel's configuration in the home folder"
 	// reasonParallelLiftable is that reason when no declared entry names the
 	// target: it names the key that would.
 	reasonParallelLiftable = reasonParallelHome + "; a ~/ entry naming it in a base [authority.roles.<name>] writes list lifts it for a session holding that role"
@@ -306,18 +318,19 @@ func FixedReason(k shellops.Kind, d Decision) string {
 // findWordReason is for a find that counts as a write only because the gate
 // can't read one of its words (Operation.FindWord). It gives the word's
 // place and the kind of character that stops it being read, and not its
-// text, since the verdict log keeps reasons and never holds the command's.
+// text, since the verdict log keeps reasons and never holds the command's
+// (pathMark keeps the path out of it).
 func findWordReason(op shellops.Operation) string {
 	word := "gate-write: word " + strconv.Itoa(op.FindWord) + " after find "
-	const path = ", and find searches a path that is or holds the gate's own files; "
+	const path = ", and find searches " + pathMark + ", a protected place or one above it; "
 	if op.FindQuote {
 		holds := "is unquoted"
 		if name := globCharNames[op.FindChar]; name != "" {
 			holds = "holds an unquoted " + name
 		}
-		return word + holds + ", so the shell may expand it to -delete" + path + `quote or escape it (\( and \) around a group), or write it out`
+		return word + holds + ", so it may become -delete" + path + `quote or escape it (\( and \) around a group), or write it out`
 	}
-	return word + "holds a variable or a command's output, known only at run time, so it may be -delete" + path + "write it out (quoting doesn't lift this), or search a narrower directory"
+	return word + "is known only when the line runs, so it may be -delete" + path + "write it out (quoting doesn't lift this), or search a narrower folder"
 }
 
 // globCharNames says what a refusal calls each character that makes a word a

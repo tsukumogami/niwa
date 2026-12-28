@@ -99,6 +99,15 @@ func TruncateAfter(label string) int64 {
 	return -1
 }
 
+// Fault is the error an "error:" spec asks for. Its message holds the spec's
+// text; Label is the place that failed.
+type Fault struct {
+	Label   string
+	message string
+}
+
+func (f *Fault) Error() string { return fmt.Sprintf("testfault: %s (label=%q)", f.message, f.Label) }
+
 func parseFault(body, label string) error {
 	switch {
 	case strings.HasPrefix(body, "error:"):
@@ -106,7 +115,7 @@ func parseFault(body, label string) error {
 		if msg == "" {
 			msg = "test fault"
 		}
-		return fmt.Errorf("testfault: %s (label=%q)", msg, label)
+		return &Fault{Label: label, message: msg}
 	case strings.HasPrefix(body, "truncate-after:"):
 		// truncate-after is consulted via TruncateAfter; Maybe reports nil
 		// so the production code can handle the truncation explicitly.

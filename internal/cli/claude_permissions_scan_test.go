@@ -33,13 +33,19 @@ import (
 // the recorded mode. It reads the posture of an instance that is already
 // there only when it equals the one the configuration gives, as resume does.
 //
+// launchplan.ProgramPermissionMode calls the derivation too, for a launch a
+// program that hosts Claude Code asks the library for. Nothing under internal/
+// may name it: a watch launch that called it would get a derived mode by
+// another name.
+//
 // It reads every non-test source under internal/ as a syntax tree, so a
 // mention in a comment is not a violation. A field read anywhere else (`niwa
 // watch`, `niwa list`, the workspace-root state `niwa init` saves,
 // effective-name resolution), a field-level copy from earlier state, or any use
-// of launchplan.DerivePermissionMode outside runDispatch and runResume fails it. It matches syntax only: a
-// whole-struct copy of loaded state, or a load-modify-save round trip, carries
-// the field forward without naming it and is not caught here.
+// of launchplan.DerivePermissionMode outside runDispatch, runResume,
+// checkOptionsAndPolicy and ProgramPermissionMode fails it. It matches syntax
+// only: a whole-struct copy of loaded state, or a load-modify-save round trip,
+// carries the field forward without naming it and is not caught here.
 func TestClaudePermissionsHasOneReader(t *testing.T) {
 	type site struct{ file, fn, detail string }
 	var reads, writes, derives []site
@@ -75,7 +81,7 @@ func TestClaudePermissionsHasOneReader(t *testing.T) {
 						reads = append(reads, site{rel, fn, types.ExprString(x)})
 					}
 				case *ast.Ident:
-					if x.Name == "DerivePermissionMode" {
+					if x.Name == "DerivePermissionMode" || x.Name == "ProgramPermissionMode" {
 						derives = append(derives, site{rel, fn, x.Name})
 					}
 				case *ast.KeyValueExpr:
@@ -130,9 +136,18 @@ func TestClaudePermissionsHasOneReader(t *testing.T) {
 	// A watch launch must never get a derived mode, whether by reading the
 	// recorded posture or by calling the derivation on something it read
 	// elsewhere and appending the result after a watch launch helper returns.
+	var programMode []string
 	for _, d := range derives {
 		if d.file == "launchplan/permission.go" && d.fn == "DerivePermissionMode" {
 			continue // its own declaration
+		}
+		if d.file == "launchplan/program_mode.go" && d.fn == "ProgramPermissionMode" {
+			programMode = append(programMode, d.detail)
+			continue // its own declaration, and the derivation inside it
+		}
+		if d.detail == "ProgramPermissionMode" {
+			t.Errorf("nothing under internal/ may name ProgramPermissionMode; found it in %s (%s)", d.file, d.fn)
+			continue
 		}
 		inDispatch := d.file == "cli/dispatch.go" && d.fn == "runDispatch"
 		inResume := d.file == "cli/resume.go" && d.fn == "runResume"
@@ -141,8 +156,11 @@ func TestClaudePermissionsHasOneReader(t *testing.T) {
 			continue
 		}
 		if !inDispatch && !inResume {
-			t.Errorf("DerivePermissionMode may only be called from runDispatch and runResume; found it in %s (%s)", d.file, d.fn)
+			t.Errorf("%s may only be called from runDispatch, runResume, checkOptionsAndPolicy and ProgramPermissionMode; found it in %s (%s)", d.detail, d.file, d.fn)
 		}
+	}
+	if !slices.Equal(programMode, []string{"ProgramPermissionMode", "DerivePermissionMode"}) {
+		t.Errorf("launchplan/program_mode.go declares ProgramPermissionMode and derives in it once; found %q", programMode)
 	}
 
 	// Each writer runs the instance pipeline and copies that run's result.

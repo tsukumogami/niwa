@@ -1,6 +1,7 @@
 package workspace
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -58,6 +59,12 @@ var errMalformedPlanEntry = errors.New("malformed plan entry")
 // delivered plan is a state nobody declared, and the apply path's callers
 // already treat a write failure as fatal.
 func applyPlan(p *agentplan.Plan) (written []string, excludes []string, err error) {
+	return applyPlanIn(context.Background(), p)
+}
+
+// applyPlanIn is applyPlan for a plan that can hold an IfNotForeign entry,
+// whose check runs git under ctx.
+func applyPlanIn(ctx context.Context, p *agentplan.Plan) (written []string, excludes []string, err error) {
 	if p == nil {
 		return nil, nil, nil
 	}
@@ -71,7 +78,7 @@ func applyPlan(p *agentplan.Plan) (written []string, excludes []string, err erro
 			return nil, nil, err
 		}
 
-		ok, err := planEntryApplies(e)
+		ok, err := planEntryApplies(ctx, e)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -112,7 +119,7 @@ func applyPlan(p *agentplan.Plan) (written []string, excludes []string, err erro
 // planEntryApplies evaluates an entry's gate. Preconditions are evaluated here
 // rather than by the producer so a condition about the target tree does not
 // drag filesystem access into the leaf package.
-func planEntryApplies(e agentplan.Entry) (bool, error) {
+func planEntryApplies(ctx context.Context, e agentplan.Entry) (bool, error) {
 	switch e.Pre {
 	case agentplan.Always:
 		return true, nil
@@ -133,7 +140,7 @@ func planEntryApplies(e agentplan.Entry) (bool, error) {
 		// which a repository's own file can appear at the name. It is the same
 		// question asked with the same helper, so the two answers cannot
 		// disagree about what counts as niwa's own.
-		owned, err := probeOwnership(e.Path, e.Owner)
+		owned, err := probeOwnership(ctx, e.Path, e.Owner)
 		if err != nil {
 			return false, err
 		}

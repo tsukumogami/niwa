@@ -181,7 +181,7 @@ func (e *fbEnv) apply(strict bool) fbRun {
 		}
 		return false, 0, os.WriteFile(filepath.Join(dir, "workspace-overlay.toml"), []byte(overlay), 0o644)
 	}
-	applier.headSHA = func(string) (string, error) { return "abc123", nil }
+	applier.headSHA = func(context.Context, string) (string, error) { return "abc123", nil }
 	run := fbRun{notices: fallbacknotice.New(nil), keys: keyreport.New(), output: &syncBuffer{}}
 	applier.Reporter = NewReporterWithTTY(run.output, false)
 	if !e.unwired {

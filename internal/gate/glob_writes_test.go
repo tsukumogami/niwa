@@ -160,7 +160,7 @@ func TestGlobWritesNotLifted(t *testing.T) {
 		{"unusable", u, "glob_writes"},
 	} {
 		v := decideWrite(t, rm, inst, env, tc.b)
-		wantVerdict(t, tc.label, v, VerdictDeny, tc.want, "past the expansion bounds")
+		wantVerdict(t, tc.label, v, VerdictDeny, tc.want, "removes more than the gate can check")
 		if v.Rule != RuleGateWrite {
 			t.Errorf("%s: rule %q, want gate-write", tc.label, v.Rule)
 		}

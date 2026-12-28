@@ -87,6 +87,9 @@ func wantVerdict(t *testing.T, label string, v Verdict, want string, reasonParts
 	}
 }
 
+// logText is Verdict.LogReason for a gate-write whose reason is why.
+func logText(why string) string { return capReason(withPath(why, "")) }
+
 // TestDecideBoundHolderAllowsEveryMergeRoute: AC 1. A session bound at
 // autonomous holding merge-pr is allowed every merge route, under
 // bypassPermissions too, and each route is read as a resolved pr-merge.

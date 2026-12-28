@@ -87,6 +87,9 @@ func TestCheck(t *testing.T) {
 			f.nsswitch = "passwd: files ldap\ngroup: files ldap\n"
 		}},
 		{name: "not the account's primary group", gid: 1600, want: open},
+		{name: "a group nobody has as primary, with the account as its only member", gid: 1700, want: open, set: func(t *testing.T, f *fixture) {
+			f.group += "mine:x:1700:me\n"
+		}},
 		{name: "a system group", gid: 50, want: open, set: func(t *testing.T, f *fixture) {
 			f.passwd = strings.Replace(f.passwd, "me:x:1500:1500", "me:x:1500:50", 1)
 			f.group = strings.Replace(f.group, "me,other", "", 1)

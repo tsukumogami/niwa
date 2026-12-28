@@ -159,7 +159,7 @@ url = "https://docs.example.com"
 	if err := SaveState(instanceRoot, state); err != nil {
 		t.Fatal(err)
 	}
-	h.applier.headSHA = func(string) (string, error) { return strings.Repeat("2", 40), nil }
+	h.applier.headSHA = func(context.Context, string) (string, error) { return strings.Repeat("2", 40), nil }
 	h.applier.cloneOrSync = func(_ context.Context, _, dir string) (bool, int, error) {
 		if err := os.MkdirAll(dir, 0o755); err != nil {
 			return true, 0, err

@@ -1,0 +1,76 @@
+package clidoc
+
+import "slices"
+
+// The reasons only the Go library gives. No command prints one, so they
+// aren't in the closed set the niwa.refusal/v1 document draws from, and the
+// library's guide lists them rather than program-results.md. The calls also
+// give words from that set.
+const (
+	// ReasonNiwaPathMissing: the request gives no path of a niwa.
+	ReasonNiwaPathMissing = "niwa-path-missing"
+	// ReasonNiwaPathInvalid: the path given isn't one of a niwa that can be
+	// used.
+	ReasonNiwaPathInvalid = "niwa-path-invalid"
+	// ReasonClaudeNotFound: there is no Claude Code to run.
+	ReasonClaudeNotFound = "claude-not-found"
+	// ReasonEnvironmentMismatch: a variable the request gives isn't the same
+	// as the program's own.
+	ReasonEnvironmentMismatch = "environment-mismatch"
+	// ReasonPermissionModeUnsupported: a program can't use the permission mode
+	// it asked for, or the one the machine sets.
+	ReasonPermissionModeUnsupported = "permission-mode-unsupported"
+	// ReasonPermissionModeTooLoose: the permission mode asked for is looser
+	// than the one the machine and the workspace give.
+	ReasonPermissionModeTooLoose = "permission-mode-too-loose"
+	// ReasonAuthorityUnsupported: the request asks for an authority, which a
+	// program's session can't have.
+	ReasonAuthorityUnsupported = "authority-unsupported"
+	// ReasonInsideAgentSession: the program itself runs inside an agent's
+	// session.
+	ReasonInsideAgentSession = "inside-agent-session"
+	// ReasonRequestInvalid: a value in the request isn't one the call takes.
+	ReasonRequestInvalid = "request-invalid"
+	// ReasonSessionIDInvalid: the session id isn't a lowercase UUID.
+	ReasonSessionIDInvalid = "session-id-invalid"
+	// ReasonHolderNameInvalid: a lock was asked for under a name the lock
+	// doesn't take.
+	ReasonHolderNameInvalid = "holder-name-invalid"
+	// ReasonNotInstanceRoot: the path isn't the absolute path of an
+	// instance's root.
+	ReasonNotInstanceRoot = "not-instance-root"
+	// ReasonLockOtherInstance: a verdict was asked under the lock of another
+	// instance.
+	ReasonLockOtherInstance = "lock-other-instance"
+	// ReasonLockReleased: a verdict was asked under a lock already released.
+	ReasonLockReleased = "lock-released"
+)
+
+var libraryReasons = []string{
+	ReasonNiwaPathMissing,
+	ReasonNiwaPathInvalid,
+	ReasonClaudeNotFound,
+	ReasonEnvironmentMismatch,
+	ReasonPermissionModeUnsupported,
+	ReasonPermissionModeTooLoose,
+	ReasonAuthorityUnsupported,
+	ReasonInsideAgentSession,
+	ReasonRequestInvalid,
+	ReasonSessionIDInvalid,
+	ReasonHolderNameInvalid,
+	ReasonNotInstanceRoot,
+	ReasonLockOtherInstance,
+	ReasonLockReleased,
+}
+
+// LibraryReasons returns the words only the library gives.
+func LibraryReasons() []string { return slices.Clone(libraryReasons) }
+
+// LibraryReasonWord returns word when the library may give it, as one of its
+// own or as one a command gives too, and ReasonFailed otherwise.
+func LibraryReasonWord(word string) string {
+	if slices.Contains(libraryReasons, word) {
+		return word
+	}
+	return ReasonWord(word)
+}

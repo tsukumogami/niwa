@@ -12,6 +12,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/agent"
 	"github.com/tsukumogami/niwa/internal/agentplan"
 	"github.com/tsukumogami/niwa/internal/config"
+	"github.com/tsukumogami/niwa/internal/envtext"
 	"github.com/tsukumogami/niwa/internal/tomlread"
 )
 
@@ -259,11 +260,11 @@ func SessionPostureFromConfig(cfg *config.WorkspaceConfig) agentplan.SessionPost
 // no override reads nothing and reports nothing, as before: that is a caller
 // not wired to the developer's files, which is how the unit suites build
 // their Appliers, and the trust delivery stays silent for it too.
-func ReadDeclaredMCPNames(home string, spec agentplan.MCPCollisionSpec) ([]string, string) {
+func ReadDeclaredMCPNames(ctx context.Context, home string, spec agentplan.MCPCollisionSpec) ([]string, string) {
 	if spec.IsZero() {
 		return nil, ""
 	}
-	path, reason := declaredMCPConfigPath(home, spec)
+	path, reason := declaredMCPConfigPath(ctx, home, spec)
 	if path == "" {
 		if reason == "" {
 			return nil, ""
@@ -330,7 +331,7 @@ func ReadDeclaredMCPNames(home string, spec agentplan.MCPCollisionSpec) ([]strin
 // than resolved against niwa's own working directory: the path comes back
 // empty with a reason naming the variable. No home and no override comes back
 // empty with no reason, for the caller to skip quietly.
-func declaredMCPConfigPath(home string, spec agentplan.MCPCollisionSpec) (path, reason string) {
+func declaredMCPConfigPath(ctx context.Context, home string, spec agentplan.MCPCollisionSpec) (path, reason string) {
 	// The override replaces the agent's own directory under home, which is
 	// the first component of ConfigDir; everything below it is unchanged (see
 	// MCPCollisionSpec.ConfigDir).
@@ -339,8 +340,10 @@ func declaredMCPConfigPath(home string, spec agentplan.MCPCollisionSpec) (path, 
 		return filepath.Join(append(append([]string{dir}, spec.ConfigDir[1:]...), spec.ConfigFile)...), ""
 	}
 	if where.HomeOverrideRefused(os.Getenv) {
-		return "", fmt.Sprintf("%s is set to %q, which isn't an absolute path, so niwa can't tell which configuration a session reads",
-			spec.ConfigDirEnv, where.HomeOverride(os.Getenv))
+		return "", envtext.Text(ctx,
+			fmt.Sprintf("%s is set to %q, which isn't an absolute path, so niwa can't tell which configuration a session reads",
+				spec.ConfigDirEnv, where.HomeOverride(os.Getenv)),
+			spec.ConfigDirEnv+" isn't set to an absolute path, so niwa can't tell which configuration a session reads")
 	}
 	return "", ""
 }
@@ -420,7 +423,8 @@ type PayloadRequest struct {
 // is deliberate: the alternative to a loud failure is a file that takes the
 // developer's whole session down when the agent tries to load it.
 func InstallPayloadConfig(req PayloadRequest, producer agentplan.Producer) (*PayloadInstall, error) {
-	probe, err := probeContextTree(producer.PayloadProbeSpec(req.Scope, req.Dir))
+	ctx := runContext(req.Context)
+	probe, err := probeContextTree(ctx, producer.PayloadProbeSpec(req.Scope, req.Dir))
 	if err != nil {
 		return nil, err
 	}
@@ -452,7 +456,7 @@ func InstallPayloadConfig(req PayloadRequest, producer agentplan.Producer) (*Pay
 	}
 
 	done := req.writes.beginPlan(plan)
-	written, excludes, err := applyPlan(plan)
+	written, excludes, err := applyPlanIn(ctx, plan)
 	done()
 	if err != nil {
 		return nil, err

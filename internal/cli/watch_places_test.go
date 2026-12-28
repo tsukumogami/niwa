@@ -21,7 +21,7 @@ func testReadPlaces(inst string) *watch.ReadPlaces { return testPlaces(inst, tru
 // testPlaces is testReadPlaces for a review with the sandbox or without it.
 func testPlaces(inst string, sandbox bool) *watch.ReadPlaces {
 	if _, err := os.Stat(inst); err != nil {
-		return &watch.ReadPlaces{Allow: []string{inst}, Refuse: []string{inst + "/.claude/settings.json"}, Closed: []string{"/home"}, Settings: "/no-such-home/settings.json", Guard: watch.GuardPath()}
+		return &watch.ReadPlaces{Allow: []string{inst}, Refuse: []string{inst + "/.claude/settings.json"}, Closed: []string{"/home"}, Settings: "/no-such-home/settings.json", Guard: watch.GuardPath(), Withheld: namesWithheldFromCommands(nil)}
 	}
 	return mustReadPlaces(watch.ReadPlacesInput{Instance: inst, Sandbox: sandbox})
 }
@@ -36,6 +36,7 @@ func testDocumentPlaces(inst string, store watch.KotoStore) *watch.ReadPlaces {
 func mustReadPlaces(in watch.ReadPlacesInput) *watch.ReadPlaces {
 	in.Home, in.WorkspaceRoot = in.Instance+"-home", in.Instance+"-home/ws"
 	in.Getenv = func(string) string { return "" }
+	in.Withheld = namesWithheldFromCommands(nil)
 	p, err := watch.NewReadPlaces(in)
 	if err != nil {
 		panic(err)

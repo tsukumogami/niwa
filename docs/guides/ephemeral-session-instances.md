@@ -2118,9 +2118,10 @@ writes nothing.
 else. Once every other check has passed, it shows what niwa couldn't confirm and
 asks a person to type a code at the terminal. Then it makes all its checks again,
 the pre-removal command included, and removes the session only if nothing new
-turned up. With no terminal it refuses with `no-terminal`, and an agent session is
-refused. Only cleanup makes these checks; `niwa reap`, `niwa retire` and `niwa
-destroy` don't.
+turned up. With no terminal and no sign of an agent it refuses with
+`no-terminal`, and an agent session is refused. So is a caller with a process
+above it that niwa couldn't read. Only cleanup makes these checks; `niwa reap`,
+`niwa retire` and `niwa destroy` don't.
 
 `--discard-unpushed` doesn't waive the stops. Given together with `--confirm`, the
 terminal lists all the work that goes too, before it asks for the code: every branch,
@@ -2969,9 +2970,10 @@ rest. A stored mapping skipped there says
 They go fewest failed runs first, then oldest first, so a mapping that keeps
 failing doesn't hold the others back.
 
-**Failure is never fatal.** A run that fails, times out or is skipped prints one
-line, with the reason truncated and stripped of control characters, and the
-step's own outcome doesn't change:
+**Failure is never fatal.** A run that fails, times out, is skipped or is cut
+short (niwa's clock stopped it before its own timeout, which counts as no
+failure) prints one line, with the reason truncated and stripped of control
+characters, and the step's own outcome doesn't change:
 
 ```
 niwa: warning: on-reap for session <id>: <reason>

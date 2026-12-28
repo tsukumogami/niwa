@@ -141,7 +141,8 @@ waved through.
 ### Functional
 
 - **R1. Every covered download is retried.** Each covered download makes at
-  least two and at most three attempts before failing its step, with a pause
+  least two and at most three attempts (R12 names one exception) before
+  failing its step, with a pause
   of at least 5 seconds before each retry. A failure of any kind is retried,
   including an HTTP error such as 404, because the step can't tell a transient
   asset-host error from a permanent one; R2's message covers the permanent
@@ -202,7 +203,13 @@ waved through.
 - **R12. Bounded retries.** The pauses between the attempts of one covered
   download add up to at most 60 seconds, so a persistent failure fails the
   step after at most three attempts and a minute of waiting, plus the time the
-  attempts themselves take.
+  attempts themselves take. One download is an exception to this limit and to
+  R1's three attempts: niwa's Infisical CLI install, whose pauses may add up to
+  300 seconds, because its step comes before the long suites now, so a long
+  wait costs minutes and saves a 50-minute job. Each of its attempts has a time
+  limit, so the step still has a firm end. A failure whose output shows that
+  waiting can't help, a wrong checksum for example, still gets three attempts
+  at most.
 
 ## Acceptance Criteria
 
@@ -217,8 +224,9 @@ waved through.
 - [ ] (R2, R12) In each repository, a scratch-branch `workflow_dispatch` run in
       which every attempt of one covered download is made to fail (for example
       by pointing it at a version that doesn't exist) fails on that setup step,
-      not on a test step. The step's log shows no more than three attempts,
-      pauses totalling no more than 60 seconds, a non-zero exit, and a `::error`
+      not on a test step. The step's log shows no more than three attempts and
+      pauses totalling no more than 60 seconds (R12's exception has its own
+      limits), a non-zero exit, and a `::error`
       annotation containing the tool name, the version, and
       `failed after <N> attempts`.
 - [ ] (R1) In koto's static-checks job, the cargo-audit advisory-database fetch
@@ -308,8 +316,9 @@ waved through.
 - **Every failure is retried, a 404 included.** The asset host's transient
   errors arrive as HTTP statuses too, and tsuku's install command doesn't
   report which kind it hit, so telling permanent from transient would need
-  parsing each tool's output. Retrying a bad pin costs under a minute (R12)
-  and R2's message still names the version that failed.
+  parsing each tool's output. Retrying a bad pin costs about a minute (R12)
+  and R2's message still names the version that failed. Only R12's exception
+  reads the output, since its retries would cost five minutes.
 - **Fault injection is a workflow_dispatch input.** The acceptance proof must
   come from a run triggered once by hand, not from re-running jobs, and GitHub
   can't be made to fail on demand. An input that fails the first attempt on
@@ -321,8 +330,9 @@ waved through.
 
 ## Known Limitations
 
-- Retries don't help during a GitHub outage longer than about a minute; the run
-  still fails, but R2 makes the failure say why.
+- Retries don't help during a GitHub outage longer than about a minute (about
+  five for niwa's Infisical CLI install, R12's exception); the run still fails,
+  but R2 makes the failure say why.
 - koto's main can still go red on the recipe step's unauthenticated call until
   the other work that owns that step lands.
 - On a pull request from a fork the workflow's token is read-only, but it still

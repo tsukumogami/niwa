@@ -911,7 +911,8 @@ mv a.sh public/dot-niwa/.niwa/hooks/
 ```
 
 The refusal of any other Bash write names the option, program or form that
-stopped it and gives this list, the edit tools first. A write refused for
+stopped it and gives this list, the edit tools first. For a mode that starts
+with a dash it names the one to write (`chmod a-x`). A write refused for
 its path names what would lift it: the declared role whose entry names it, or
 the base `[authority.roles.<name>] writes` key when no entry does, or that no
 role lifts it. A link one command makes doesn't exist yet when the gate
@@ -1804,8 +1805,8 @@ option or run-time word that could make it the destination. A glob source
 rsync only reads (`rsync -a .claude/* /tmp/backup/`) doesn't count. With
 `$HOME`, an rsync or in-place edit glob is expanded under the `$HOME` rules
 below. A glob past that is refused, since
-a protected path may be among the rest, and its reason says the glob is past
-the expansion bounds. Only a removal through one can be lifted, by a role's
+a protected path may be among the rest, and its reason says the glob
+matches more than the gate can check. Only a removal through one can be lifted, by a role's
 `glob_writes` entry (see "Letting a role remove through a glob past the
 bounds"). One that only `$HOME` places
 (`rm -rf "$HOME/cache/"*`, or `cd "$HOME/cache" && rm -f *.o`) is refused past
@@ -2058,7 +2059,7 @@ loop is past its limit of 256 paths. It counts from inside the directory too
 counts, and only one that may be a settings file: `cp x .claude/$N` is refused, while
 `.claude/$N.md`, `.claude/rules/$N` and `.claude/skills/$N/SKILL.md` aren't.
 The rule is `gate-write`, no role lifts it, and the reason says what to do:
-name each file in full, one by one.
+write each file name in full.
 
 Two directories of a `.niwa` directory are left out, `worktrees` and
 `dispatch-briefs`: a write to a checkout's own file (`cp x
@@ -2270,8 +2271,8 @@ so the literal paths count as written then (`find .niwa $X`); so does a
 run-time word among the paths after a literal one. When only such a word
 makes the `find` count, the refusal gives its place after `find`, counted
 once the gate has expanded what it can, names the kind of character that
-stops the word being read (an unquoted parenthesis, say, or a variable or a
-command's output) and says what lifts it. An unquoted
+stops the word being read (an unquoted parenthesis, say) or says that the word
+is known only when the line runs, and says what lifts it. An unquoted
 glob or group (`( -name a -o -name b )`) is lifted by quoting or escaping
 it. A word with a run-time part (`$X`, `"$X"`, `$(cmd)`) may be `-delete`
 quoted too, so it has to be written out. The refusal never quotes the word,
@@ -2447,8 +2448,11 @@ binds nothing.
 So `find . -name '*.pyc' -delete` or `rsync -a src/ .` run from an instance
 or workspace root is `gate-write`, as `rm -rf .` is, since `.` holds `.niwa/`.
 No role lifts a write to a directory holding the gate's files, so the reason
-says so and to name the repository directory instead. The one `gate-write` a
-role can lift is a write under a repository's own `.niwa/` (see [Letting a
+names what the directory holds and says to name the other files or folders in
+it. Where the directory is itself a repository, the reason says to leave it and
+name it in the session's report; where the command may be something other than a
+removal, it adds that a file to put in it is written by its full path. The one
+`gate-write` a role can lift is a write under a repository's own `.niwa/` (see [Letting a
 role write under a repository's
 `.niwa`](#letting-a-role-write-under-a-repositorys-niwa)).
 
@@ -2553,8 +2557,8 @@ the call, doesn't count: `print('.')`, `'.'.join(...)`,
 `sys.path.insert(0, '.')` or `os.rename(f, f.split('.')[0] + '.txt')`. The
 call isn't tied to a directory word with a dot or a slash, so
 `os.remove('/tmp/x'); os.path.isdir('.git')` is refused. The reason for
-this reading says to run the removal as its own Bash `rm` or `mv`, which the
-gate reads, or to check the directory with `test -d` or `ls`. The arguments
+this reading says to run another file's removal as its own Bash `rm` or `mv`,
+which the gate reads, or to check the directory with `test -d` or `ls`. The arguments
 after a script or a `python -m` module are read with no code, so a bare
 directory among them never counts.
 
@@ -2562,7 +2566,8 @@ The gate doesn't parse the language, so it can't tell a read from a write:
 the name alone counts. Nothing lifts a protected write from interpreter
 code: no role, not even for a repository's own `.niwa/`, and no machine
 setting. The reason names the forms the gate can see instead: read the file
-with `cat`, `jq` or `git config`, or write it with the edit tools. Code that
+with `cat`, `jq` or `git config`, or, for a file a role's entry could name, write
+it with the edit tools. Code that
 names only ordinary paths (`json.load(open('package.json'))`, a test
 fixture under `tests/`) gets no verdict from this.
 
@@ -2636,7 +2641,7 @@ niwa binds the session to its dispatch only when an operation needs it.
 |---|---|
 | `schema` | `niwa.gate/v1` |
 | `verdict` | `none`, `ask` or `deny` |
-| `reason` | Built only from niwa's own vocabularies (operation and authority names, the matched entry), never from the command's text; at most 300 bytes |
+| `reason` | Built only from niwa's own vocabularies (operation and authority names, the matched entry), never from the command's text, except that a `gate-write`'s reason shows the path it refuses and the program, option or mode that stopped a role's lift ([the path a refusal shows](#the-path-a-refusal-shows)); at most 300 bytes |
 | `operations` | The operation kinds found, sorted |
 | `failure` | Present only on a failure document: `timeout`, `panic`, `internal`, `policy`, `payload` or `bind` |
 | `cause` | Present only on a `policy` or `timeout` failure. For `policy`, the error that stopped the policy loading, which names the key (and, for a load error, the file); an error for a file that isn't valid TOML names the file and the line; for `timeout`, how many milliseconds the gate waited and how many the watchdog allows. Control characters are replaced and it's at most 1 KiB |
@@ -2647,6 +2652,33 @@ in charge. A `deny` should become exit 2, which blocks even under
 `bypassPermissions`. Exit 0 with a document is the only success; exit 2 with
 nothing on stdout is a usage error or a bad `-C`. Fields may be added later
 without changing the schema string.
+
+### The path a refusal shows
+
+A `gate-write`'s reason names the path it is about, in double quotes. Of the
+command's text, only the path is shown (and, where one stopped a role's lift,
+the program, option or mode), with every part niwa can't know as `$...`, cleaned and
+shortened: `cp x .niwa/$N` is refused for `".niwa/$..."`. It is the path as the
+line writes it, with a loop's item filled in, and never where a link leads. For
+a glob it is the match that is refused, or the glob itself where it has no
+match or too many. The folder is shown with it where the unknown part is in the
+folder. Where a role's entries name some of a command's files and not all, it
+is the first file they don't name, from the instance's folder. `$HOME` and
+`$PWD` are the only variables whose value niwa reads, so they're filled in, and
+the home directory is shown as `~`. Another variable's value shows only where
+the line itself gives it (`N=notes`), and a command's output never does.
+
+A reason says that a path is protected, or what a folder holds, only where the
+gate found it. Where it couldn't finish looking (a pattern with too many matches,
+a folder known only at run time, a hard link among too many record copies), it
+says what it couldn't tell and that the path may be protected.
+
+A character that doesn't print or shows as nothing, and a double quote, is
+shown as `?`. A path over 72 bytes keeps its first 20 and about its last 49,
+with `...` between them, and a `$...` if it had one. `niwa gate explain` shows
+the path too. [The verdict log](#the-verdict-log) says `this path` in its place,
+and leaves out the name of a program from the command that stopped a role's lift,
+a mode and an option's value. It may name the option's letter.
 
 ## `niwa gate explain`
 
@@ -3100,7 +3132,8 @@ logged.
 | `cause` | On a `policy` or `timeout` failure line only, as in the hook document |
 
 The log never holds command text or arguments: `rule` and `reason` come from
-closed vocabularies, and the free-form fields are capped at 128 bytes each.
+closed vocabularies (where a `gate-write`'s reason shows a path, the log's says
+`this path`), and the free-form fields are capped at 128 bytes each.
 In those fields a character that doesn't print or shows as nothing (a
 control, a bidi mark, a zero-width character, a Hangul filler or a variation
 selector) is written as `?`, and no character keeps more than 30 combining

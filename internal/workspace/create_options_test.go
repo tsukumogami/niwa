@@ -197,11 +197,14 @@ func TestCreateWith_RemoveOnFailureKeepsWhatWasThere(t *testing.T) {
 				} else {
 					put()
 				}
-				opts := CreateOptions{RemoveOnFailure: true}
+				opts := CreateOptions{NiwaPath: "/opt/niwa", RemoveOnFailure: true}
 				_, err := createAfresh(t, f, opts)
 				after := everythingAt(t, f.instanceRoot)
 				if !maps.Equal(before, after) {
 					t.Errorf("the path held %v and holds %v", before, after)
+				}
+				if _, err := os.Lstat(HookNiwaLink(f.workspaceRoot, "posture-ws")); !os.IsNotExist(err) {
+					t.Errorf("the failed create left a link: %v", err)
 				}
 				if c.found != "" {
 					if err == nil || !strings.Contains(err.Error(), c.found+" is already at "+f.instanceRoot) {
@@ -613,7 +616,7 @@ func TestGitCalls_OutputApart(t *testing.T) {
 			return FetchRepo(ctx, broken, NewCollectingReporter())
 		},
 		"exclude": func(ctx context.Context) error {
-			return childoutput.For(ctx, gitexclude.EnsureRepoExclude(broken))
+			return childoutput.For(ctx, gitexclude.EnsureRepoExclude(ctx, broken))
 		},
 	}
 	for name, call := range calls {

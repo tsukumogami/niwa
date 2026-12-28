@@ -54,12 +54,27 @@ Feature: the session watcher decides, and records, whether a dialog should be go
     Given a fake claude for dispatch with session "d1d1d1d1-0000-4000-8000-000000000003"
     When I run "niwa dispatch ask-again --detach" from the workspace root
     Then the exit code is 0
-    When the runner lists session "d1d1d1d1-0000-4000-8000-000000000003" as waiting on "sandbox request"
+    When the runner lists session "d1d1d1d1-0000-4000-8000-000000000003" as waiting on "permission prompt"
+    And Claude Code's status record for session "d1d1d1d1-0000-4000-8000-000000000003" reads waiting on "permission prompt"
     And session "d1d1d1d1-0000-4000-8000-000000000003" left a transcript whose last turn ended on a tool call
     And the session watcher is restarted
     Then the session watcher's next pass decides "leave" with reason "too-soon" for session "d1d1d1d1-0000-4000-8000-000000000003" on "waiting on a permission prompt"
     When the session watcher is restarted with 10 minutes passed since session "d1d1d1d1-0000-4000-8000-000000000003"'s dialog was first seen
     Then the session watcher's next pass decides "would-act" with reason "nobody-there" for session "d1d1d1d1-0000-4000-8000-000000000003" on "waiting on a permission prompt"
+
+  # What a sandbox request is about shows in no record niwa reads, so niwa can't
+  # tell one from the next and leaves them all, however long they stand.
+  @critical
+  Scenario: a sandbox request is left standing after ten minutes too
+    Given a fake claude for dispatch with session "d1d1d1d1-0000-4000-8000-000000000004"
+    When I run "niwa dispatch ask-network --detach" from the workspace root
+    Then the exit code is 0
+    When the runner lists session "d1d1d1d1-0000-4000-8000-000000000004" as waiting on "sandbox request"
+    And session "d1d1d1d1-0000-4000-8000-000000000004" left a transcript whose last turn ended on a tool call
+    And the session watcher is restarted
+    Then the session watcher's next pass decides "leave" with reason "sandbox-request" for session "d1d1d1d1-0000-4000-8000-000000000004" on "waiting on a permission prompt"
+    When the session watcher is restarted with 10 minutes passed since session "d1d1d1d1-0000-4000-8000-000000000004"'s dialog was first seen
+    Then the session watcher's next pass decides "leave" with reason "sandbox-request" for session "d1d1d1d1-0000-4000-8000-000000000004" on "waiting on a permission prompt"
 
   # With no transcript the session-facts document reports activity unknown.
   @critical
