@@ -29,9 +29,9 @@ import (
 // secrets (see givesNothing) or a command rule of the gate (see dropCommandRules).
 // So a misspelled table, a table for another workspace and one niwa learns to
 // read later all count, and a name can be kept for a mention that gives it
-// nothing. Nor does it go by --skip-global and --no-overlay:
-// `niwa create` follows them and leaves them out of the instance it makes, so
-// the next apply there reads those layers for its sessions.
+// nothing. Nor does it go by --skip-global and --no-overlay: an instance made
+// before `niwa create` recorded them in its state has neither, so its applies
+// read those layers for its sessions.
 //
 // Two looks, one before the layers are resolved and one after, show whether
 // anything changed in between. What counts as a change is the text of a file the
@@ -481,10 +481,10 @@ var errNoOverlayCopy = errors.New("this machine has no copy of a workspace overl
 // overlayCopies are the directories of the local copies of every overlay a
 // session of this workspace may have got a value from: the workspace's own, and
 // those its instances were applied with. An instance directory that is a link
-// isn't one EnumerateInstances lists. The two can differ. `niwa create`
-// doesn't hand a workspace's choice of --no-overlay on to the instance it makes,
-// so a later apply there finds the overlay by the workspace's source all the
-// same. For such a workspace a copy of that overlay is read when there is one.
+// isn't one EnumerateInstances lists. The two can differ. An instance made
+// before `niwa create` recorded a workspace's choice of --no-overlay doesn't have
+// it, so an apply there finds the overlay by the workspace's source all the same.
+// For such a workspace a copy of that overlay is read when there is one.
 //
 // The shared lookup passes over an overlay that has no copy, as apply passes over
 // a derived one it has never been able to fetch. A failed fetch leaves nothing

@@ -99,14 +99,20 @@ type InstanceState struct {
 	InstanceNumber int     `json:"instance_number"`
 	Root           string  `json:"root"`
 	Detached       bool    `json:"detached,omitempty"`
-	SkipGlobal     bool    `json:"skip_global,omitempty"`
-	OverlayURL     string  `json:"overlay_url,omitempty"`
-	NoOverlay      bool    `json:"no_overlay,omitempty"`
-	OverlayCommit  string  `json:"overlay_commit,omitempty"`
+	// SkipGlobal and NoOverlay record `niwa init --skip-global` and
+	// `--no-overlay`. Init writes them at the workspace root, a create copies
+	// them into the instance it makes, and an apply reads the instance's own.
+	// An instance made before create copied them has neither, whatever its
+	// workspace chose, and its applies read both layers.
+	SkipGlobal    bool   `json:"skip_global,omitempty"`
+	OverlayURL    string `json:"overlay_url,omitempty"`
+	NoOverlay     bool   `json:"no_overlay,omitempty"`
+	OverlayCommit string `json:"overlay_commit,omitempty"`
 	// NoWorktreeDelegation records the `niwa init --no-worktree-delegation`
 	// opt-out. When true, the apply pipeline skips the entire
-	// worktree-delegation integration (no probe, no hook, no deny). Mirrors
-	// SkipGlobal / NoOverlay: written at init time and read on every apply.
+	// worktree-delegation integration (no probe, no hook, no deny). Like
+	// SkipGlobal and NoOverlay, init writes it at the workspace root, a create
+	// copies it into the instance, and an apply reads the instance's own.
 	// omitempty keeps the field invisible to old binaries reading new state
 	// files.
 	NoWorktreeDelegation bool `json:"no_worktree_delegation,omitempty"`

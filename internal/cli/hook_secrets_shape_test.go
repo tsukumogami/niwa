@@ -207,8 +207,9 @@ func TestCleanupKeepsWhereSomebodyGaveAValue(t *testing.T) {
 }
 
 // The workspace was set up with --skip-global or --no-overlay, and the state of
-// its instance, as `niwa create` writes it, has neither. An apply in the
-// instance then reads the layer after all, so a value there keeps the session.
+// its instance has neither, as when it was made before `niwa create` recorded
+// them. An apply in the instance then reads the layer after all, so a value
+// there keeps the session.
 func TestCleanupLooksPastTheLayersAWorkspaceLeftOut(t *testing.T) {
 	const (
 		name  = "KOTO_SESSION_CLOUD_ACCESS_KEY"
