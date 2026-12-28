@@ -2236,6 +2236,16 @@ their last operand as the destination. When `-t` or an abbreviation comes after 
 (`cp a -tDIR`), both its directory and the last operand count, since not
 every version of these commands reads options there.
 
+`cp` and `install` are read both ways for every other option too. GNU's
+versions take an option wherever it stands, so `cp a b -p`,
+`cp a b -S .bak` and `install a b -m 644` write `b`; macOS's stop at the
+first operand and write the last word. Both count as written, and the
+stricter answer wins. `chmod`, `chown` and `chgrp` write every operand but
+the first, which is the mode or owner, and every operand when an option gives
+it: a mode that starts with a dash (`chmod -x f`, `chmod f -w`) or
+`--reference`. To clear a permission on a file in a repository's own `.niwa`,
+write the mode with who it's for: `chmod a-x <file>`.
+
 `find` (and `gfind`) writes the paths it searches when its expression holds
 `-delete`, or an `-exec`, `-execdir`, `-ok` or `-okdir` whose command writes
 the file it's given, through a wrapper or a shell's `-c` text too, and when

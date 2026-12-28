@@ -78,6 +78,11 @@ type SessionFacts struct {
 	// with no date. An unattributed turn unknown for any other reason keeps
 	// nothing, as the person's activity doesn't.
 	UnattributedUnreadable bool
+	// Apart is what the four activity facts above are without the turns the
+	// caller proved an identified agent session sent, nil when it proved none.
+	// Only the keep goes by it: the turns still happened, so they void a mark
+	// and count as the session's latest as before.
+	Apart *ActivityFacts
 	// KotoWait is what the workspace's waits command said about the
 	// session's koto wait. The zero value is no wait, or none asked.
 	KotoWait KotoWait
@@ -217,6 +222,15 @@ type SessionWait struct {
 	Refused string
 }
 
+// ActivityFacts is a session's four activity facts, under the names and with
+// the meanings they have on SessionFacts.
+type ActivityFacts struct {
+	Activity               time.Time
+	UnattributedActivity   time.Time
+	UncountedActivity      time.Time
+	UnattributedUnreadable bool
+}
+
 // SessionKeeps is the hold checks sessions' facts give at now, the same ones
 // the rule's hold check adds for them. The pass's re-read before removal uses
 // it to see a fact set after the rule read the facts.
@@ -243,7 +257,8 @@ func SessionKeeps(sessions []SessionFacts, now time.Time) []Check {
 // three exceptions. An own-record answer defers: niwa's own record decides,
 // as with no command. A record set by hand stands against any answer whose
 // basis isn't hand, when a person set it (handSet). And a record niwa can't read still keeps unless the
-// answer has a real basis (hand, lease or activity).
+// answer has a real basis (hand, lease or activity). The activity keeps go by
+// the facts without an agent's own turns when the caller has them (Apart).
 func sessionKeeps(u Unit, p Policy) []Check {
 	sessions := append([]SessionFacts(nil), u.Sessions...)
 	sort.SliceStable(sessions, func(i, j int) bool { return sessions[i].ID < sessions[j].ID })
@@ -278,6 +293,10 @@ func sessionKeeps(u Unit, p Policy) []Check {
 		}
 		if w := s.Wait; w.Present {
 			keeps = append(keeps, datedKeep(held+"waiting on a person: "+strconv.Quote(w.Reason), w.SetAt, KeepReview, p.Now))
+		}
+		if a := s.Apart; a != nil {
+			s.Activity, s.UnattributedActivity = a.Activity, a.UnattributedActivity
+			s.UncountedActivity, s.UnattributedUnreadable = a.UncountedActivity, a.UnattributedUnreadable
 		}
 		if a := s.Activity; activityKeeps(a, p.Now) {
 			keeps = append(keeps, datedKeep(held+"a person was active at "+a.UTC().Format(time.RFC3339), a, ActivityWindow, p.Now))

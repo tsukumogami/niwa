@@ -328,9 +328,9 @@ func (c *classifier) pwdWrites(call *syntax.CallExpr, sc *scope, depth int, via 
 	if !writers[base] || base == "dd" {
 		return
 	}
-	lastOnly := base == "cp" || base == "gcp" || base == "install"
+	lastOnly, dest := base == "cp" || base == "gcp" || base == "install", copyDest(argv)
 	for i, p := range patterns(argv) {
-		if i == 0 || p == "" || !path.IsAbs(p) || lastOnly && i != len(argv)-1 {
+		if i == 0 || p == "" || !path.IsAbs(p) || lastOnly && i != len(argv)-1 && i != dest {
 			continue
 		}
 		c.addPWDWrite(p, sc.dirOrEmpty(), via)
