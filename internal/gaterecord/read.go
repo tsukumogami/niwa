@@ -27,6 +27,7 @@ type Record struct {
 
 // Read is one entry as it was read.
 type Read struct {
+	// Entry is the entry with every string printable and short.
 	Entry
 	// Raw is the entry as stored, with whatever this niwa doesn't know.
 	Raw json.RawMessage
@@ -185,7 +186,7 @@ func parse(raw []byte, sessionID string) (entries []Read, unread int) {
 			unread++
 			continue
 		}
-		entries = append(entries, Read{Entry: e, Raw: bytes.Clone(line)})
+		entries = append(entries, Read{Entry: e.printable(), Raw: bytes.Clone(line)})
 	}
 	return entries, unread
 }

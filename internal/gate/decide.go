@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/tsukumogami/niwa/internal/authority"
+	"github.com/tsukumogami/niwa/internal/gaterecord"
 	"github.com/tsukumogami/niwa/internal/shellops"
 )
 
@@ -254,6 +255,10 @@ type Verdict struct {
 	// "" otherwise. The verdict is then FailureDoc's, deny for every
 	// session, and a hook prints the failure document.
 	Failure string
+	// Steps are the call's guarded steps for the session's record: one for
+	// each operation and each command rule's match, the ones that passed
+	// included. No document prints them.
+	Steps []gaterecord.Step
 }
 
 // ItemVerdict is one operation's or one command rule's verdict.
@@ -285,6 +290,12 @@ type item struct {
 	// item, so explain names the grant. Decide runs every decide once,
 	// before finish reads the flag.
 	grant bool
+	// guards are the guarded operations the item stands for, as the
+	// session's record names them.
+	guards []guard
+	// noPrompt is set when the item's ask became a deny because the
+	// session's permission mode doesn't prompt.
+	noPrompt bool
 }
 
 // Decide applies the gate's verdict table, the unresolved rule, the command
@@ -303,7 +314,11 @@ func Decide(in Input, p Policy, bind func() (Binding, error), mode Mode) Verdict
 	// binding is read, so a binding that fails can't put the failure
 	// verdict in its place.
 	if it := bindRootItem(in); it != nil {
-		return finish(Verdict{Verdict: VerdictNone, Operations: opKinds(in.Operations)}, []*item{it})
+		it.guards = []guard{{operation: RecordBindRoot}}
+		items := []*item{it}
+		out := finish(Verdict{Verdict: VerdictNone, Operations: opKinds(in.Operations)}, items)
+		out.Steps = recordSteps(items, reading{})
+		return out
 	}
 	var items []*item
 	for i := range in.Operations {
@@ -321,13 +336,16 @@ func Decide(in Input, p Policy, bind func() (Binding, error), mode Mode) Verdict
 	}
 	out := Verdict{Verdict: VerdictNone, Operations: opKinds(in.Operations)}
 	if !needBind {
-		return finish(out, items)
+		out = finish(out, items)
+		out.Steps = recordSteps(items, reading{})
+		return out
 	}
 
 	b, err := bind()
 	if err != nil {
 		f := FailureDoc(FailureBind)
 		out.Verdict, out.Reason, out.LogReason, out.Failure = f.Verdict, f.Reason, f.Reason, f.Failure
+		out.Steps = failedSteps(items)
 		return out
 	}
 	check := b.Check
@@ -352,7 +370,7 @@ func Decide(in Input, p Policy, bind func() (Binding, error), mode Mode) Verdict
 			case mode == ModeUnknown && recorded:
 				out.AskNeedsPromptingMode = true
 			case mode == ModeUnknown, !mode.Prompts(), !recorded:
-				it.sev = sevDeny
+				it.sev, it.noPrompt = sevDeny, true
 			}
 		}
 	}
@@ -360,6 +378,7 @@ func Decide(in Input, p Policy, bind func() (Binding, error), mode Mode) Verdict
 	if out.Verdict != VerdictAsk {
 		out.AskNeedsPromptingMode = false
 	}
+	out.Steps = recordSteps(items, reading{ok: true, b: b, s: s, fromMarker: fromMarker})
 	return out
 }
 
@@ -480,7 +499,7 @@ func (p Policy) coveringGrant(ks []shellops.Kind, b Binding, s session) []author
 
 // opItem decides, or prepares to decide, one operation.
 func opItem(op *shellops.Operation, p Policy, instance string) *item {
-	it := &item{op: op}
+	it := &item{op: op, guards: []guard{opGuard(op, p)}}
 	tool := strings.HasPrefix(op.Via, ViaToolPrefix)
 	switch {
 	case !op.Resolved():
@@ -671,7 +690,7 @@ func commandItems(cmd *shellops.Command, line []shellops.Command, text string, p
 	var out []*item
 	for _, m := range p.MatchCommand(*cmd) {
 		rule := RuleCommandPrefix + m.Rule
-		it := &item{cmd: cmd, rule: rule}
+		it := &item{cmd: cmd, rule: rule, guards: []guard{ruleGuard(m)}}
 		if m.Decision == Deny && !m.Possible && liftsReapDeny(m.Rule) && ReapVerdictOnly(*cmd, line, text) {
 			// niwa reap --verdict-only, exactly as written, reads the
 			// removal verdicts and removes nothing, so a niwa reap deny
@@ -747,7 +766,8 @@ func commandItems(cmd *shellops.Command, line []shellops.Command, text string, p
 		out = append(out, it)
 	}
 	if m, ok := DispatchHarnessRule(*cmd, line, defaultHarness); ok {
-		out = append(out, &item{cmd: cmd, sev: sevAsk, rule: RuleCommandPrefix + m.Rule, why: reasonDispatchHarness})
+		out = append(out, &item{cmd: cmd, sev: sevAsk, rule: RuleCommandPrefix + m.Rule, why: reasonDispatchHarness,
+			guards: []guard{{operation: RecordCommandRule, fixed: reasonDispatchHarness}}})
 	}
 	return out
 }

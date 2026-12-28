@@ -66,6 +66,10 @@ const (
 	// niwa reap --verdict-only --json.
 	KindVerdicts = "niwa.verdicts/v1"
 
+	// KindGateRecord is a session's guarded steps and authority answers,
+	// printed by niwa gate record --json.
+	KindGateRecord = "niwa.gate.record/v1"
+
 	// KindRetire is the result of niwa retire: the unit was marked and either
 	// removed or kept.
 	KindRetire = "niwa.retire/v1"
@@ -128,6 +132,7 @@ func Kinds() []string {
 		KindWorkspaceRetry,
 		KindWatchScheduleStatus,
 		KindVerdicts,
+		KindGateRecord,
 		KindRetire,
 		KindWatchStaged,
 		KindStatePath,

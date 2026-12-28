@@ -144,8 +144,14 @@ func verdictRank(v string) int {
 // clean returns e as it is written: this version, UTC, and every string
 // printable and short.
 func (e Entry) clean() Entry {
-	e.V = Version
-	e.Time = e.Time.UTC()
+	e = e.printable()
+	e.V, e.Time = Version, e.Time.UTC()
+	return e
+}
+
+// printable returns e with every string printable and short. A reader needs
+// it too: any program of the user can write to a record.
+func (e Entry) printable() Entry {
 	for _, f := range []*string{&e.Dispatch, &e.Instance, &e.Kind, &e.Verdict, &e.Failure, &e.State, &e.ReasonCode, &e.Level} {
 		*f = CleanField(*f)
 	}
