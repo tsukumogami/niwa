@@ -165,6 +165,7 @@ func compatibility(ctx context.Context, out io.Writer, root string) error {
 	if why != "" {
 		return errors.Join(built, checkrun.Report(out, root, lastRelease, why))
 	}
+	built = errors.Join(built, checkrun.Outdated(root, lastRelease, checkrun.NoEarlierRelease))
 	c, err := newComparison(ctx, root, tag, now, filepath.Join(work, "release"))
 	if err != nil {
 		return errors.Join(built, err)

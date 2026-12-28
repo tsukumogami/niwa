@@ -929,7 +929,11 @@ func TestTheExportedSurfaceCanGrow(t *testing.T) {
 // checkrun, so it can't go unmade in CI undeclared.
 func TestNoTestSkipsItself(t *testing.T) {
 	for _, dir := range neverSkip {
-		for path, f := range parseDir(t, dir, true) {
+		files := parseDir(t, dir, true)
+		if len(files) == 0 {
+			t.Errorf("%s has no test file, so its line in neverSkip holds nothing", dir)
+		}
+		for path, f := range files {
 			ast.Inspect(f, func(n ast.Node) bool {
 				call, ok := n.(*ast.CallExpr)
 				if !ok {

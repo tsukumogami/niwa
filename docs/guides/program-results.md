@@ -510,7 +510,8 @@ working directory is in. The target takes the same six identifiers as
 `niwa stop`. Only a session `niwa dispatch` started, or a review `niwa watch`
 staged, has facts: any other refuses with `not-dispatched`. The read takes no
 lock and writes nothing, and a state record it can't read never stops it. The
-text form shows the same facts and never prints the state record.
+text form shows the same facts and never prints the state record. For a review
+whose `need` is `unavailable` in the listing, it adds a `need` line saying why.
 
 A staged review is looked up first, by its handle, its session id or its
 short id, in the workspace `--workspace` names, or without it in every

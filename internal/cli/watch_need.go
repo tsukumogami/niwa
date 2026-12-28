@@ -37,7 +37,9 @@ var reviewNeedNow = time.Now
 
 // defaultReviewNeedKoto runs koto by its absolute path with exactly HOME,
 // the person's KOTO_HOME and a workflows directory of its own under the
-// workspace's scratch directory, which the cleanup removes.
+// workspace's scratch directory, which the cleanup removes. koto starts in
+// the person's koto home, or in that directory while the home doesn't exist:
+// it may not before koto's first use, and koto makes it itself.
 func defaultReviewNeedKoto(_ context.Context, root string) (watch.KotoRunner, string, func(), error) {
 	bin, err := lookKoto()
 	if err != nil {
@@ -59,6 +61,9 @@ func defaultReviewNeedKoto(_ context.Context, root string) (watch.KotoRunner, st
 		return nil, "", nil, fmt.Errorf("creating koto's workflows directory: %w", err)
 	}
 	env := kotoEnv{Home: home, KotoHome: watch.DeveloperKotoHome(os.Getenv, home), WorkflowsDir: wf}
+	if fi, err := os.Stat(env.KotoHome); err != nil || !fi.IsDir() {
+		env.Dir = wf
+	}
 	run := func(ctx context.Context, args ...string) ([]byte, int, error) {
 		return runKotoFixed(ctx, bin, env, args...)
 	}
