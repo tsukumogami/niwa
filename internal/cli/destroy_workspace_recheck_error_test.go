@@ -25,6 +25,7 @@ func workspaceWorktreeInstance(t *testing.T, root, name, wt string) (string, str
 	t.Helper()
 	remote := filepath.Join(canonicalTempDir(t), name+".git")
 	passGit(t, root, "init", "-q", "--bare", "-b", "main", remote)
+	passGit(t, remote, "config", "receive.autogc", "false") // see gitquiet.Env
 	seed := filepath.Join(canonicalTempDir(t), "seed")
 	passGit(t, root, "init", "-q", "-b", "main", seed)
 	if err := os.WriteFile(filepath.Join(seed, "README"), []byte("hi\n"), 0o644); err != nil {

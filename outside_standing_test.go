@@ -196,7 +196,7 @@ func from(t testing.TB, at place, w *fixturews.Workspace, bin string, args ...st
 		command = append([]string{"/bin/sh", "-c", hooks}, command...)
 	}
 	if at.agent != "" {
-		command = append(append([]string{at.agent, "/usr/bin/env", "-i"}, w.Env()...), command...)
+		command = append(append([]string{at.agent, "/usr/bin/env", "-i"}, homedEnv(w)...), command...)
 	}
 	line := "'" + strings.Join(command, "' '") + "' >'" + file("stdout") + "' 2>'" + file("stderr") + "'; echo $? >'" + file("exit") + "'"
 	command = []string{"/bin/sh", "-c", line}
@@ -216,7 +216,7 @@ func from(t testing.TB, at place, w *fixturews.Workspace, bin string, args ...st
 	defer over.Close()
 	defer ended.Close()
 	sh := exec.Command("/bin/sh", append([]string{"-c", `(read -r _ <&3; exec 3<&-; "$0" "$@") &`}, command...)...)
-	sh.Dir, sh.Env = at.dir, append(w.Env(), at.env...)
+	sh.Dir, sh.Env = at.dir, append(homedEnv(w), at.env...)
 	sh.ExtraFiles = []*os.File{start, ended}
 	sh.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	must(t, sh.Run())

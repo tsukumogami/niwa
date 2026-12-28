@@ -52,6 +52,30 @@ type CreateOptions struct {
 	// failure that isn't a clone still ends the run and removes an instance the
 	// run made.
 	KeepGoing bool
+	// PendingMarker, when set, is called with the instance's directory once
+	// the instance is marked as being made and before anything else is
+	// written into it, and again as the last thing of a create that made it.
+	// Both times the caller's lock on the instance is still held, so a marker
+	// that says when the instance's wait began never shows a time from before a
+	// long create to a pass that has the lock. An error from it fails the
+	// create.
+	PendingMarker func(instanceRoot string) error
+	// RemoveOnFailure makes a create that fails leave no directory in the
+	// cases where it otherwise stays: a failed delivery outside the instance,
+	// and a PendingMarker that fails at the end. A directory that can't be
+	// removed is named in a LeftoverError. A create that finds anything at the
+	// directory's path fails and changes nothing there. For a caller that gives
+	// nobody the directory until the create has succeeded. A directory made
+	// beforehand to claim the name (Applier.ClaimedInstance) counts as found.
+	RemoveOnFailure bool
+	// RecordAsWritten makes the create put the files it writes, with their
+	// hashes, into the instance's state several times on the way instead of
+	// once at its end. A create that's killed then leaves a record of what is
+	// niwa's own, by content, and a removal pass can tell its folder from one
+	// somebody has put work in. What plugin delivery writes, and the files an
+	// agent's plan entries put in place, are recorded at the end only: a
+	// create killed after them leaves a folder a removal pass may keep.
+	RecordAsWritten bool
 }
 
 // RepoFailure is one repository whose clone failed in a KeepGoing run.

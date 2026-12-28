@@ -300,6 +300,44 @@ dispatcher is found the way the parent link is:
   dispatcher, and the workspace's root share limits it (see [Sessions with
   no parent](#sessions-with-no-parent-the-root-share)).
 
+#### When the dispatcher's record can't be read
+
+To find its dispatcher, a dispatch reads the workspace's session records
+(`.niwa/sessions/` under the workspace root) once, and decides by that one
+answer: for the calling session and the sessions above it, for the dispatch
+that made an instance, for the links it records, and for the block the new
+worker starts with (see [What the block says](#what-the-block-says)). After the
+launch it may read them once more, only to say whether the calling session can
+stop the new worker, since that needs the new session's own record. While a
+refresh replaces `.niwa`, the read waits up to a second for it. The instance
+the dispatch runs in is found under the workspace root whose configuration the
+dispatch has already loaded, without reading that configuration again.
+
+A record can't be read when its file can't be opened or parsed. One with
+fields this niwa doesn't know, from a later version, is read as usual. An
+unreadable record matters only when it's the one the dispatch looks for, or
+when that one isn't found and the unreadable one may be it. What happens then
+depends on whose act the dispatch is (see [Who is
+calling](#who-is-calling)). Another session's damaged record is an exception
+for a chat with no caller key at the workspace root, a Codex chat among them:
+the dispatch goes on. Otherwise:
+
+- An agent session's dispatch ends with an error that names the file, or the
+  sessions folder when none of the records can be read. Nothing is created or
+  launched. Run the dispatch again in a minute; if a file still can't be read, a
+  person has to repair it. When only `CLAUDE_CODE_SESSION_ID` marks the caller,
+  the error says so, and that a person whose terminal still has the variable from
+  an earlier session can run the dispatch from a new terminal.
+- A person's dispatch goes on without the record, with one warning that names
+  the file or the folder. This comes up inside an instance, or with
+  `--parent-from`; elsewhere at the workspace root a person's dispatch has no
+  dispatcher and needs no record. An instance's own authority record limits a
+  person's dispatch from inside it either way.
+
+A damaged record of a session further up, one that dispatched the calling
+session, neither ends the dispatch nor prints a warning: the calling session
+then counts with what its own authority record gives.
+
 #### Who is calling
 
 The ancestor walk and the caller key below are niwa's one test of who is
@@ -571,8 +609,9 @@ directory at a pre-key sibling's. So a worker that unsets its key, sets a
 wrong one or sheds every agent variable under an agent ancestor borrows
 nothing from the instance it runs in, and a session dispatched before
 caller keys holds none until it's restarted under this niwa by dispatching
-it again. When the workspace's session mappings can't be listed, niwa can't
-tell whether a dispatch made the instance, so it holds none there either.
+it again. When the workspace's session records can't be read, an agent
+session's dispatch ends (see [When the dispatcher's record can't be
+read](#when-the-dispatchers-record-cant-be-read)).
 Only a person takes an instance's cap without a key: a
 process with no agent variable and no agent among its ancestors takes the
 cap of the instance it runs in, or none in an instance no dispatch made.
@@ -1117,7 +1156,7 @@ as a person, whatever its terminal (see [Who is calling](#who-is-calling)).
 | Placement | When |
 |-----------|------|
 | identified agent | `NIWA_CALLER_KEY` is set and its hash matches exactly one mapping a dispatch wrote. The caller is that session |
-| identified agent, by session record | `niwa retire`, `niwa stop`, `niwa cleanup`, `niwa destroy`, `niwa reset`, `niwa kept clear`, `niwa sessions --last-message`, and `niwa dispatch` (for the session it records as the worker's dispatcher and for `--pass-on`) only: no caller key is set, the caller is otherwise an unidentified agent, and the Claude Code session record of the nearest `claude` process above niwa names a session that exactly one dispatch-written mapping holds with no key hash, whose dispatch's launch record names the same session. See [Sessions dispatched before caller keys](#sessions-dispatched-before-caller-keys) |
+| identified agent, by session record | `niwa retire`, `niwa stop`, `niwa cleanup`, `niwa destroy`, `niwa reset`, `niwa kept clear`, `niwa sessions --last-message`, `niwa retask` (for the caller it records), and `niwa dispatch` (for the session it records as the worker's dispatcher and for `--pass-on`) only: no caller key is set, the caller is otherwise an unidentified agent, and the Claude Code session record of the nearest `claude` process above niwa names a session that exactly one dispatch-written mapping holds with no key hash, whose dispatch's launch record names the same session. See [Sessions dispatched before caller keys](#sessions-dispatched-before-caller-keys) |
 | unidentified agent | `NIWA_CALLER_KEY` is set but identifies no session, an agent variable is set in the caller's own environment, or the walk finds an agent ancestor or one that started with an agent variable set |
 | unknown | Nothing marks an agent, but an ancestor couldn't be read or the process has no controlling terminal |
 | person | Nothing marks an agent, every ancestor was read, and the process has a controlling terminal |
@@ -1427,9 +1466,10 @@ The rest are open by the same user too:
   or any other process of the user) can change what it
   lists, `[global] unattended_person_commands` included. The write-deny list
   above is the defence here too.
-- **Commands that check no caller**: `niwa retask` and `niwa resume` don't
-  place their caller, so any session can wake or resume any other it can
-  name.
+- **Commands that check no caller**: `niwa retask` and `niwa resume` refuse
+  nobody for who they are, so any session can wake or resume any other it can
+  name. `niwa retask` places its caller only to record who asked (see [A turn
+  an agent's retask sent](ephemeral-session-instances.md#a-turn-an-agents-retask-sent)).
 - **A Claude Code session record**: the commands the placement table lists
   under "by session record", `niwa retire` and `niwa stop` among them, place
   a session dispatched before caller keys through the record Claude Code keeps
@@ -1895,8 +1935,8 @@ in the same session, through the same steps as `niwa retask`, with a notice
 naming its roles, the authorities it holds now, its level and each change.
 `notice delivered` means it was told; `notice pending: <word>` means it
 couldn't be told now, and the change stands all the same. The word is the
-retask state word that kept it from being told: `busy` for a worker in the
-middle of a turn, `held-for-person` for one holding for a person, or any
+retask state word that kept it from being told: `busy` for a worker that is, or
+reads as, in the middle of a turn, `held-for-person` for one holding for a person, or any
 other word `niwa retask` refuses with. A session `niwa stop` stopped stays
 down, and the word is `stopped-on-purpose`, or `release-unknown` or
 `stop-note-unreadable` when niwa can't tell whether the stop still stands
@@ -1909,8 +1949,11 @@ A change whose notice is pending exits 9, not 0, so a program can tell a
 change that stands but wasn't told from one that was (0) and from a refusal
 that changed nothing (1). The output is printed as for a told change, and
 standard error gets one line saying the change stands, the word and why the
-session wasn't told, and what tells it. For `busy` that line also names
-`niwa retask --interrupt <session> <prompt>`, which tells the session at once.
+session wasn't told, and what tells it. For a `busy` session with a process
+that line also names `niwa retask --interrupt <session> <prompt>`, which tells
+the session at once. For one that reads `busy` with no process to interrupt,
+the reason names what wakes it: `niwa retask` when only helpers that ended with
+the process are still counted, and `niwa stop`, then `niwa retask` otherwise.
 A program that reads any non-zero exit as a failed change should read 9 as
 the change having landed.
 
@@ -2799,7 +2842,10 @@ with. It never takes text from the brief or the prompt. At launch, dispatch
 renders it after it has written the record and the lineage entry, from the
 answer for that dispatch with the grant and the level resolved live, as the
 check resolves them for a bound session, and with the permission mode
-dispatch settled. A record that can't be read gives the block that says so;
+dispatch settled. The session records it needs, for the grant and for the
+parent's address, are the ones the dispatch has already read; with a parent's
+session record that couldn't be read, the block gives no address for the
+parent. An authority record that can't be read gives the block that says so;
 it never fails the dispatch. On re-delivery the hook renders it from the
 answer the check gives the session at that moment, with the permission mode
 that answer reads from the launch record. A role widened or narrowed since

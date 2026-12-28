@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/tsukumogami/niwa/internal/github"
+	"github.com/tsukumogami/niwa/internal/launchplan"
 	"github.com/tsukumogami/niwa/internal/watch"
 )
 
@@ -184,7 +185,7 @@ func TestWatchOpen_ChangedRoot(t *testing.T) {
 		prev := readSavedOptionsFunc
 		t.Cleanup(func() { readSavedOptionsFunc = prev })
 		readSavedOptionsFunc = func(string, string) ([]string, error) {
-			return testDocumentLaunch(f.inst, decideTestHandle, "p", "", "/p", f.store, testDocumentPlaces(f.inst, f.store), launchEnvShape{ReapKey: "k"}).Passthrough, nil
+			return testDocumentLaunch(f.inst, decideTestHandle, "p", "", "/p", f.store, testDocumentPlaces(f.inst, f.store), launchplan.EnvShape{ReapKey: "k"}).Passthrough, nil
 		}
 		check(t, f.inst, func() ([]string, error) {
 			_, attached, err := f.openDocument(t)
@@ -208,7 +209,7 @@ func TestWatchOpen_RepositorySettingsEntry(t *testing.T) {
 			prev := readSavedOptionsFunc
 			t.Cleanup(func() { readSavedOptionsFunc = prev })
 			readSavedOptionsFunc = func(string, string) ([]string, error) {
-				return testDocumentLaunch(f.inst, decideTestHandle, "p", "", "/p", f.store, testDocumentPlaces(f.inst, f.store), launchEnvShape{ReapKey: "k"}).Passthrough, nil
+				return testDocumentLaunch(f.inst, decideTestHandle, "p", "", "/p", f.store, testDocumentPlaces(f.inst, f.store), launchplan.EnvShape{ReapKey: "k"}).Passthrough, nil
 			}
 			return f.inst, func() ([]string, error) { _, attached, err := f.openDocument(t); return attached, err }
 		},

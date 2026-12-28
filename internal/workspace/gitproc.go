@@ -2,7 +2,6 @@ package workspace
 
 import (
 	"context"
-	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -24,7 +23,9 @@ type disposableGitKey struct{}
 // (git-remote-https) that it doesn't stop when it is killed, and the helper
 // holds git's stderr open, so the Wait on git doesn't return until the helper's
 // own connect timeout ends it, minutes later. Under the mark each git command
-// leads a session of its own and cancelling ctx kills that whole process group.
+// leads a session of its own and cancelling ctx stops that whole process group:
+// the command's Wait doesn't return while a process of it still runs, for as
+// long as mirror.StopGitGroup waits.
 //
 // It is opt-in because the session takes git off the terminal. A Ctrl-C at the
 // terminal no longer reaches git directly, so a caller that marks ctx has to
@@ -43,13 +44,9 @@ func WithDisposableGit(ctx context.Context) context.Context {
 	return mirror.WithDisposableGit(context.WithValue(ctx, disposableGitKey{}, true))
 }
 
-// gitKillDelay is how long a cancelled disposable git command's process group
-// has to end on SIGTERM before it is sent SIGKILL.
-const gitKillDelay = time.Second
-
 // gitWaitDelay bounds how long a disposable git command's Wait waits for its
-// output pipes once it has been cancelled. It is longer than gitKillDelay, so
-// Wait doesn't give up on the pipes before the group has been killed.
+// output pipes once it has been cancelled and its process group stopped. Only a
+// process that left the group can still hold them then.
 const gitWaitDelay = 3 * time.Second
 
 // unattendedGitKey is the context key WithUnattendedGit sets.
@@ -194,22 +191,11 @@ func gitCommand(ctx context.Context, args ...string) *exec.Cmd {
 		cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0")
 	}
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
-	cmd.Cancel = func() error {
-		// Setsid makes git's pid its process group id. TERM first: git removes
-		// its lock files on TERM, and not every repository it works on is
-		// thrown away afterwards (the managed marketplace copies outlive the
-		// instance). KILL follows for anything in the group that ignored it;
-		// by then the group is normally gone, and the KILL finds no one. It
-		// needs niwa to be still running: a helper that ignores TERM outlives a
-		// niwa that ends before gitKillDelay is over.
-		pgid := cmd.Process.Pid
-		err := syscall.Kill(-pgid, syscall.SIGTERM)
-		if errors.Is(err, syscall.ESRCH) {
-			return os.ErrProcessDone
-		}
-		time.AfterFunc(gitKillDelay, func() { _ = syscall.Kill(-pgid, syscall.SIGKILL) })
-		return err
-	}
+	// Setsid makes git's pid its process group id. The group gets SIGTERM
+	// before SIGKILL because not every repository git works on is thrown away
+	// afterwards (the managed marketplace copies outlive the instance), and git
+	// removes its lock files on SIGTERM.
+	cmd.Cancel = func() error { return mirror.StopGitGroup(cmd.Process.Pid) }
 	cmd.WaitDelay = gitWaitDelay
 	return cmd
 }

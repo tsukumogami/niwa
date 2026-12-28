@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/tsukumogami/niwa/internal/launchplan"
 	"github.com/tsukumogami/niwa/internal/watch"
 )
 
@@ -20,13 +21,13 @@ func TestLaunches_SettingSourcesWithTheHooks(t *testing.T) {
 		guards []string
 	}{
 		"review": {testPlaces(inst, true), func(p *watch.ReadPlaces) launchRequest {
-			return testReviewLaunch(inst, "s", "p", "", true, p, launchEnvShape{})
+			return testReviewLaunch(inst, "s", "p", "", true, p, launchplan.EnvShape{})
 		}, []string{"guard-tools;", "guard-bash;"}},
 		"review, no sandbox": {testPlaces(inst, false), func(p *watch.ReadPlaces) launchRequest {
-			return testReviewLaunch(inst, "s", "p", "", false, p, launchEnvShape{})
+			return testReviewLaunch(inst, "s", "p", "", false, p, launchplan.EnvShape{})
 		}, []string{"guard-tools --no-bash;", "guard-bash;"}},
 		"document": {testDocumentPlaces(f.inst, f.store), func(p *watch.ReadPlaces) launchRequest {
-			return testDocumentLaunch(f.inst, "s", "p", "", "/p", f.store, p, launchEnvShape{})
+			return testDocumentLaunch(f.inst, "s", "p", "", "/p", f.store, p, launchplan.EnvShape{})
 		}, []string{"guard-tools --document;", "guard-bash;", "--plugin 'flow';"}},
 	} {
 		pass := tc.launch(tc.places).Passthrough

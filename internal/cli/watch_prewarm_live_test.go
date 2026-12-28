@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/tsukumogami/niwa/internal/provision"
 	"github.com/tsukumogami/niwa/internal/watch"
 )
 
@@ -19,7 +20,7 @@ import (
 //  1. a PR repository outside the instance gets its first commit;
 //  2. the instance is provisioned as niwa provisions one: a settings.json
 //     declaring a directory marketplace and one of its plugins, then the
-//     production pre-warm (prewarmDeclaredPluginsWith), whose real `claude
+//     production pre-warm (provision.PrewarmDeclaredPluginsWith), whose real `claude
 //     plugin ... --scope local` calls write .claude/settings.local.json, and
 //     the hardened fetch of the first commit into pr-clone/;
 //  3. the review is staged on it (settings, digest, launch);
@@ -54,7 +55,7 @@ func (h *liveGateHarness) prewarmFastForward(t *testing.T, ctx context.Context) 
 		if err := os.WriteFile(filepath.Join(inst, ".claude", "settings.json"), data, 0o644); err != nil {
 			t.Fatal(err)
 		}
-		prewarmDeclaredPluginsWith(ctx, inst, nil, false)
+		provision.PrewarmDeclaredPluginsWith(ctx, inst, nil, false)
 		local, err := os.ReadFile(filepath.Join(inst, ".claude", "settings.local.json"))
 		if err != nil {
 			t.Fatalf("inconclusive: the pre-warm wrote no settings.local.json: %v", err)

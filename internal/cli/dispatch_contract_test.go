@@ -10,6 +10,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/agent"
 	"github.com/tsukumogami/niwa/internal/agentplan"
 	"github.com/tsukumogami/niwa/internal/enginebase"
+	"github.com/tsukumogami/niwa/internal/shellword"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -615,7 +616,7 @@ func TestDispatchHintBlockCarriesTheGrant(t *testing.T) {
 	}
 
 	instance := dispatchedInstancePath(t, stdout)
-	wantResume := "granting-agent reopen --vouch " + shellToken(`dir="`+instance+`"`) + " " + dispatchTestShortID
+	wantResume := "granting-agent reopen --vouch " + shellword.Token(`dir="`+instance+`"`) + " " + dispatchTestShortID
 	if !strings.Contains(stdout, wantResume) {
 		t.Errorf("the printed hint block does not carry the grant.\nwant %q in:\n%s", wantResume, stdout)
 	}
@@ -705,7 +706,7 @@ func TestDispatchAttachFailureFallbackCarriesTheGrant(t *testing.T) {
 		t.Fatalf("dispatch: %v", err)
 	}
 	instance := dispatchedInstancePath(t, stdout)
-	want := "granting-agent reopen --vouch " + shellToken(`dir="`+instance+`"`) + " " + dispatchTestShortID
+	want := "granting-agent reopen --vouch " + shellword.Token(`dir="`+instance+`"`) + " " + dispatchTestShortID
 	if !strings.Contains(stderr, want) {
 		t.Errorf("the attach-failure fallback does not carry the grant.\nwant %q in:\n%s", want, stderr)
 	}

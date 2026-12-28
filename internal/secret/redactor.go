@@ -103,19 +103,7 @@ func (r *Redactor) RegisterValue(v Value) {
 // Scrub is safe to call from multiple goroutines, and safe to call
 // before any fragments are registered (it returns s unchanged).
 func (r *Redactor) Scrub(s string) string {
-	if s == "" {
-		return s
-	}
-	r.mu.Lock()
-	if len(r.fragments) == 0 {
-		r.mu.Unlock()
-		return s
-	}
-	// Copy fragments under lock so Scrub can release the mutex
-	// before doing the replacement work.
-	frags := make([][]byte, len(r.fragments))
-	copy(frags, r.fragments)
-	r.mu.Unlock()
+	frags := r.registered()
 
 	// Longest-first ordering. A stable sort keeps registration
 	// order for ties, which is irrelevant to correctness but keeps
@@ -129,6 +117,102 @@ func (r *Redactor) Scrub(s string) string {
 		out = strings.ReplaceAll(out, string(frag), redactedPlaceholder)
 	}
 	return out
+}
+
+// ScrubCleaned returns s as clean leaves it, with every registered
+// fragment replaced. clean returns the text it keeps and, for each byte
+// of it, that byte's place in what it was given.
+//
+// Fragments are looked for twice, in s and in the cleaned text, and what
+// either search finds is replaced. The cleaned text has a fragment that
+// an escape sequence split, with the fragment cleaned the same way; s has
+// one whose first bytes clean takes for the end of a sequence. Neither
+// replacement is made before both searches are done, since replacing a
+// short fragment inside a longer one hides the longer one. A fragment
+// that is both split and partly taken gets past, as one a command changed
+// in any other way does.
+func (r *Redactor) ScrubCleaned(s string, clean func(string) (string, []int)) string {
+	text, at := clean(s)
+	spans := r.spans(s, text, at, clean)
+
+	var out strings.Builder
+	for i := range len(text) {
+		for len(spans) > 0 && spans[0][1] <= at[i] {
+			out.WriteString(redactedPlaceholder)
+			spans = spans[1:]
+		}
+		if len(spans) == 0 || at[i] < spans[0][0] {
+			out.WriteByte(text[i])
+		}
+	}
+	for range spans {
+		out.WriteString(redactedPlaceholder)
+	}
+	return out.String()
+}
+
+// ScrubInPlace replaces what ScrubCleaned does, and returns every other byte
+// of s as it was.
+func (r *Redactor) ScrubInPlace(s string, clean func(string) (string, []int)) string {
+	text, at := clean(s)
+	var out strings.Builder
+	from := 0
+	for _, span := range r.spans(s, text, at, clean) {
+		out.WriteString(s[from:span[0]])
+		out.WriteString(redactedPlaceholder)
+		from = span[1]
+	}
+	out.WriteString(s[from:])
+	return out.String()
+}
+
+// spans is where fragments are in s, in order and without overlaps. text and
+// at are what clean returned for s.
+func (r *Redactor) spans(s, text string, at []int, clean func(string) (string, []int)) [][2]int {
+	var found [][2]int
+	for _, frag := range r.registered() {
+		for _, i := range occurrences(s, string(frag)) {
+			found = append(found, [2]int{i, i + len(frag)})
+		}
+		cleaned, _ := clean(string(frag))
+		if len(cleaned) < minFragmentLen {
+			continue
+		}
+		for _, i := range occurrences(text, cleaned) {
+			found = append(found, [2]int{at[i], at[i+len(cleaned)-1] + 1})
+		}
+	}
+	slices.SortFunc(found, func(a, b [2]int) int { return a[0] - b[0] })
+	var spans [][2]int
+	for _, f := range found {
+		if n := len(spans); n > 0 && f[0] < spans[n-1][1] {
+			spans[n-1][1] = max(spans[n-1][1], f[1])
+			continue
+		}
+		spans = append(spans, f)
+	}
+	return spans
+}
+
+// occurrences is where frag starts in s, overlapping ones included.
+func occurrences(s, frag string) []int {
+	var starts []int
+	for from := 0; ; {
+		i := strings.Index(s[from:], frag)
+		if i < 0 {
+			return starts
+		}
+		starts = append(starts, from+i)
+		from += i + 1
+	}
+}
+
+// registered is a copy of the fragments, so that the replacement work
+// needs no lock.
+func (r *Redactor) registered() [][]byte {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return slices.Clone(r.fragments)
 }
 
 // redactorKey is the typed context key under which WithRedactor

@@ -16,6 +16,7 @@ import (
 
 	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/filelock"
+	"github.com/tsukumogami/niwa/internal/provision"
 	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/wake"
 	"github.com/tsukumogami/niwa/internal/watch"
@@ -207,7 +208,7 @@ printf '{"v":1,"wait":{"id":"w-1","harness_session":"%s","activity_hook":"seen",
 		if v := os.Getenv("GH_TOKEN"); v != checksFakeToken || os.Getenv("GITHUB_TOKEN") != "" {
 			t.Fatalf("the test's token environment changed")
 		}
-		return resolveGitHubToken()
+		return provision.GitHubToken()
 	}
 	return f
 }

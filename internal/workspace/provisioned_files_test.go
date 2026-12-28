@@ -1,6 +1,7 @@
 package workspace
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"strings"
@@ -139,7 +140,7 @@ func TestApplyProvisionedFiles_CarriesAnUnchangedSetupScriptFile(t *testing.T) {
 	if err := RecordProvisionedFiles(f.instanceRoot); err != nil {
 		t.Fatal(err)
 	}
-	f.applier.PrewarmDeclaredPlugins = func(string, *Reporter, bool) {}
+	f.applier.PrewarmDeclaredPlugins = func(context.Context, string, *Reporter, bool) {}
 
 	f.mustApply(t, cfg)
 	assertFileHolds(t, tool, setupToolBody)

@@ -18,6 +18,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/sessionlist"
+	"github.com/tsukumogami/niwa/internal/shellword"
 	"github.com/tsukumogami/niwa/internal/watch"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
@@ -151,7 +152,7 @@ func runReviewFollowup(cmd *cobra.Command, m reviewMatch, target, text string, j
 	if res.NamesLost {
 		fmt.Fprintf(out, "  names lost: the transcript couldn't be read, so calls it declined may not be named\n")
 	}
-	if t := shellToken(target); printableToken(t) {
+	if t := shellword.Token(target); printableToken(t) {
 		fmt.Fprintf(out, "  niwa sessions %s --last-message\n", t)
 		fmt.Fprintf(out, "  niwa watch draft %s\n", t)
 	}

@@ -16,6 +16,7 @@ import (
 	"golang.org/x/sys/unix"
 
 	"github.com/tsukumogami/niwa/internal/enginebase"
+	"github.com/tsukumogami/niwa/internal/privategroup"
 	"github.com/tsukumogami/niwa/internal/watch"
 )
 
@@ -216,11 +217,14 @@ type VetError struct {
 	// unreadable is set when the vet couldn't finish: a timeout, an entry
 	// or a file it couldn't read. Nothing was found, so the refusal is a
 	// check that couldn't run (VetClass), and the way out is to run the
-	// command again.
+	// command again, unless group says what lasts.
 	unreadable bool
 	// inUse is set when a process uses the job directory, or whether one does
 	// couldn't be told (VetInUse).
 	inUse bool
+	// group is set when the refusal is for a group niwa can't tell the
+	// members of, which picks its Remedy.
+	group *privategroup.UnknownError
 }
 
 func (e *VetError) Error() string { return e.Reason }
@@ -434,7 +438,7 @@ type jobDirVet struct {
 	// gid reads the group id from what lstat returned.
 	gid func(os.FileInfo) (uint32, bool)
 	// groupIsPrivate reports whether no account but the person's own can use
-	// the group gid. An error is a group it couldn't read the answer for.
+	// the group gid. An error is a group it can't tell that of.
 	groupIsPrivate func(gid uint32) (bool, error)
 }
 
@@ -538,6 +542,42 @@ func vetUnreadable(path, format string, args ...any) error {
 	return &VetError{Path: path, Reason: vetReason(path, format, args...), unreadable: true}
 }
 
+// vetGroupUnknown is vetUnreadable for the directory at path, when err keeps
+// it from being told whether another account can act on it through its group.
+func vetGroupUnknown(path, act string, err error) error {
+	through := ""
+	var unknown *privategroup.UnknownError
+	if errors.As(err, &unknown) {
+		through = " through group " + watch.ShowChars(unknown.GroupLabel())
+	}
+	ve := vetUnreadable(path, "can't tell whether another account can %s %s%s: %s", act, path, through, watch.ShowChars(errText(err))).(*VetError)
+	ve.group = unknown
+	return ve
+}
+
+// groupWayOut is the way out of a refusal for a group niwa can't tell the
+// members of. Closing the folder the jobs root sits in settles it whatever the
+// group holds, so that is named where the person can do it: the folder is
+// theirs and on the way niwa reads. A cause that may pass by itself is left to
+// oneWayOut's "run this again".
+func (v jobDirVet) groupWayOut(jobsRoot, home string, unknown *privategroup.UnknownError) string {
+	if unknown.Transient {
+		return ""
+	}
+	dir, name := filepath.Dir(jobsRoot), watch.ShowChars(unknown.GroupName())
+	if info, err := v.lstat(dir); err == nil && info.IsDir() && slices.Contains(vetChain(jobsRoot, home), dir) {
+		if uid, _, ok := v.ids(info); ok && uid == v.uid {
+			way := "run chmod 700 " + ShellWord(dir) + " and then run this again."
+			if !watch.ShowsAsIs(dir) {
+				way = "close the folder Claude Code's jobs directory is in to other accounts (mode 700) and then run this again; " + watch.PathCommand("chmod 700", dir) + "."
+			}
+			return "Running this again gives the same answer. If no other account is in group " + name + ", " + way +
+				" That closes the folder to other accounts, for later sessions too."
+		}
+	}
+	return "Running this again gives the same answer until niwa can tell who is in group " + name + ": " + watch.ShowChars(unknown.Error()) + "."
+}
+
 // vetLinkFail is vetFail for a symbolic link refused at place; vet fills in
 // its Remedy.
 func vetLinkFail(place linkPlace, path, format string, args ...any) error {
@@ -570,6 +610,9 @@ func (v jobDirVet) vet(ctx context.Context, jobsRoot, home, id, rmID string) (ve
 	err := v.check(ctx, jobsRoot, home, id, rmID, &got)
 	var ve *VetError
 	if errors.As(err, &ve) {
+		if ve.group != nil {
+			ve.Remedy = v.groupWayOut(jobsRoot, home, ve.group)
+		}
 		ve.Remedy, ve.byHand = wayOut(ve, rmID, false), wayOut(ve, rmID, true)
 	}
 	return got, err
@@ -590,9 +633,9 @@ func (v jobDirVet) check(ctx context.Context, jobsRoot, home, id, rmID string, g
 	// on to accept a write bit; removedIsVetted reads each one again.
 	var guards []guard
 	closedOnTheWay := false
-	// unknownClosed is the first directory on the way whose group files
-	// couldn't be read. With none closed above it, a write bit below can't be
-	// called held: the directory might have been the closed one.
+	// unknownClosed is the first directory on the way whose group niwa can't
+	// tell the members of. With none closed above it, a write bit below can't
+	// be called held: the directory might have been the closed one.
 	var unknownClosed error
 	for _, p := range vetChain(jobsRoot, home) {
 		info, err := v.lstat(p)
@@ -610,7 +653,7 @@ func (v jobDirVet) check(ctx context.Context, jobsRoot, home, id, rmID string, g
 		if !closedOnTheWay {
 			closed, cerr := v.closed(info)
 			if cerr != nil && unknownClosed == nil {
-				unknownClosed = vetUnreadable(p, "whether %s is closed to other accounts can't be read: %s", p, errText(cerr))
+				unknownClosed = vetGroupUnknown(p, "reach", cerr)
 			}
 			if closed {
 				closedOnTheWay = true
@@ -748,7 +791,7 @@ func (v jobDirVet) removedIsVetted(jobsRoot, rmID, jobDir string, vetted os.File
 		if g.closed {
 			still, cerr := v.closed(now)
 			if cerr != nil {
-				return vetUnreadable(g.path, "whether %s is still closed to other accounts can't be read: %s", g.path, errText(cerr))
+				return vetGroupUnknown(g.path, "reach", cerr)
 			}
 			if !still {
 				return vetFail(g.path, "%s changed after the vet checked it: other accounts can reach it now", g.path)
@@ -827,8 +870,9 @@ func (v jobDirVet) closedOnTheWay(jobsRoot, home string) (bool, error) {
 // closed reports whether no account but the person's own can reach anything
 // below info: a directory the person owns that grants search to neither
 // others nor, unless the group is the person's own private group, its group.
-// An error is a group whose id or members couldn't be read, so whether the
-// directory is closed is unknown; it is never read as open.
+// An error is a group whose id couldn't be read or whose members can't be
+// told, so whether the directory is closed is unknown; it is never read as
+// open.
 func (v jobDirVet) closed(info os.FileInfo) (bool, error) {
 	if !info.IsDir() || info.Mode()&fs.ModeSymlink != 0 {
 		return false, nil
@@ -858,7 +902,7 @@ func (v jobDirVet) closed(info os.FileInfo) (bool, error) {
 // writeOK reports whether the write bits of the directory at p, owned by the
 // person, let in no other account: none set, or only the group's, and the
 // group is the person's own with no other member. An error is a group it
-// couldn't read the answer for, or whose id it couldn't read.
+// can't tell that of, or whose id it couldn't read.
 func (v jobDirVet) writeOK(p string, info os.FileInfo) (bool, error) {
 	perm := info.Mode().Perm()
 	if perm&0o002 != 0 {
@@ -873,7 +917,7 @@ func (v jobDirVet) writeOK(p string, info os.FileInfo) (bool, error) {
 	}
 	private, err := v.groupIsPrivate(gid)
 	if err != nil {
-		return false, vetUnreadable(p, "whether the group of %s has another member can't be read: %s", p, errText(err))
+		return false, vetGroupUnknown(p, "write to", err)
 	}
 	return private, nil
 }

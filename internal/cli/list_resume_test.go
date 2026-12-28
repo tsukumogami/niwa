@@ -14,6 +14,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/agent"
 	"github.com/tsukumogami/niwa/internal/agentplan"
 	"github.com/tsukumogami/niwa/internal/enginebase"
+	"github.com/tsukumogami/niwa/internal/shellword"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -84,7 +85,7 @@ func useInventedSpecs(t *testing.T) {
 // into it, then the handle. Written out here rather than derived.
 func wantGrantedResume(instanceDir, handle string) string {
 	return "invented-granting-agent reopen --vouch " +
-		shellToken(`dir="`+instanceDir+`"`) + " " + handle
+		shellword.Token(`dir="`+instanceDir+`"`) + " " + handle
 }
 
 // TestList_DispatchedInstanceCarriesItsResumeCommand is the defect: a

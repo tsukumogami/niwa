@@ -544,7 +544,7 @@ func TestLaunchRecordParentDispatch(t *testing.T) {
 		{"a person", self, &attribution.Attribution{Kind: attribution.Person, Evidence: callerplace.EvidenceTerminalNoAgent}, ""},
 		{"no attribution", self, nil, ""},
 	} {
-		if got := launchRecordParentDispatch(root, tc.self, tc.a); got != tc.want {
+		if got := launchRecordParentDispatch(&dispatchRecords{root: root}, tc.self, tc.a); got != tc.want {
 			t.Errorf("%s: parent dispatch = %q; want %q", tc.name, got, tc.want)
 		}
 	}
@@ -552,11 +552,12 @@ func TestLaunchRecordParentDispatch(t *testing.T) {
 	// End to end through the placement dispatch makes: a keyless manager's
 	// Claude Code session record places it.
 	asKeylessClaude(t, lineageManagerA)
-	a := launchRecordAttribution(root, callerplace.WhoseAct(dispatchCaller(root)))
+	records := &dispatchRecords{root: root}
+	a := launchRecordAttribution(placedAct(records, callerplace.WhoseAct(dispatchCaller(root)), ""))
 	if a == nil || a.Session != lineageManagerA {
 		t.Fatalf("attribution = %+v; want manager A placed by its session record", a)
 	}
-	if got := launchRecordParentDispatch(root, self, a); got != lineageManagerADispatch {
+	if got := launchRecordParentDispatch(records, self, a); got != lineageManagerADispatch {
 		t.Errorf("parent dispatch = %q; want manager A's %q", got, lineageManagerADispatch)
 	}
 }

@@ -11,6 +11,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/agent"
 	"github.com/tsukumogami/niwa/internal/authcheck"
 	"github.com/tsukumogami/niwa/internal/enginebase"
+	"github.com/tsukumogami/niwa/internal/launchplan"
 	"github.com/tsukumogami/niwa/internal/modecap"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
@@ -547,7 +548,7 @@ func TestRunningMode_CodexWorker(t *testing.T) {
 		t.Errorf("refused: %v", err)
 	}
 	var warn strings.Builder
-	c.narrow(&warn, "", permissionSourceNone, spec.Flags, "")
+	c.narrow(&warn, "", launchplan.PermissionSourceNone, spec.Flags, "")
 	requireAll(t, warn.String(), "can't tell which permission mode", "launched with, bypassPermissions")
 }
 
