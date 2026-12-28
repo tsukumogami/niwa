@@ -91,9 +91,6 @@ func iDiscardAtATerminal(ctx context.Context, args, typed string, from int, env 
 	if err != nil {
 		return err
 	}
-	if _, err := exec.LookPath("script"); err != nil {
-		return fmt.Errorf("`script` not on PATH; cannot drive a terminal: %w", err)
-	}
 	typed = strings.ReplaceAll(typed, "{instance}", filepath.Base(inst))
 	cwd := s.workspaceRoot
 	switch from {
@@ -104,6 +101,16 @@ func iDiscardAtATerminal(ctx context.Context, args, typed string, from int, env 
 		if err := os.Symlink(s.workspaceRoot, cwd); err != nil && !errors.Is(err, os.ErrExist) {
 			return err
 		}
+	}
+	return answerAtATerminal(ctx, s, argv, typed, cwd, env...)
+}
+
+// answerAtATerminal runs argv, niwa and its arguments, in cwd under a pty of
+// its own and types typed at its confirmation, or the code it shows when typed
+// is empty.
+func answerAtATerminal(ctx context.Context, s *testState, argv []string, typed, cwd string, env ...string) error {
+	if _, err := exec.LookPath("script"); err != nil {
+		return fmt.Errorf("`script` not on PATH; cannot drive a terminal: %w", err)
 	}
 	quoted := make([]string, len(argv))
 	for i, a := range argv {
@@ -150,13 +157,13 @@ func iDiscardAtATerminal(ctx context.Context, args, typed string, from int, env 
 	close(done)
 	<-typist
 	if runCtx.Err() != nil {
-		return fmt.Errorf("niwa discard did not finish within %s; the terminal showed:\n%s", ptyStepTimeout, shown.String())
+		return fmt.Errorf("niwa %s did not finish within %s; the terminal showed:\n%s", argv[1], ptyStepTimeout, shown.String())
 	}
 	s.stdout, s.stderr, s.shellPwd, s.exitCode = shown.String(), shown.String(), "", 0
 	if runErr != nil {
 		var exitErr *exec.ExitError
 		if !errors.As(runErr, &exitErr) {
-			return fmt.Errorf("running niwa discard: %w", runErr)
+			return fmt.Errorf("running niwa %s: %w", argv[1], runErr)
 		}
 		s.exitCode = exitErr.ExitCode()
 	}
