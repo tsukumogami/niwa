@@ -151,12 +151,8 @@ func TestHold_NamesAWayOutThatWorks(t *testing.T) {
 			set: func(t *testing.T, f *heldFixture) { spoil(t, f) }},
 		"the same, by the session's folder": {session: true,
 			set: func(t *testing.T, f *heldFixture) { spoil(t, f) }},
-		"a folder whose files can't be reached": {session: true,
-			set: func(t *testing.T, f *heldFixture) {
-				f.write(t, f.hold())
-				must(t, os.Chmod(holdersOf(f), 0o400))
-				t.Cleanup(func() { must(t, os.Chmod(holdersOf(f), 0o700)) })
-			}},
+		"a folder whose files can't be reached":            {set: closeOff},
+		"by the session, one whose files can't be reached": {session: true, set: closeOff},
 	} {
 		if strings.HasSuffix(name, "can't be reached") && os.Geteuid() == 0 {
 			continue // root reaches every file
@@ -185,6 +181,19 @@ func TestHold_NamesAWayOutThatWorks(t *testing.T) {
 			}
 		})
 	}
+}
+
+// closeOff leaves the holder records so that their names can be listed and none
+// can be read.
+func closeOff(t *testing.T, f *heldFixture) {
+	t.Helper()
+	// A hold of another instance, so only the folder keeps this one.
+	h := f.hold()
+	h.SessionID, h.DispatchID, h.Instance = otherSession, otherDispatch, filepath.Join(f.root, "elsewhere")
+	f.mapSession(t, h.Instance, otherSession, otherDispatch)
+	f.write(t, h)
+	must(t, os.Chmod(holdersOf(f), 0o400))
+	t.Cleanup(func() { must(t, os.Chmod(holdersOf(f), 0o700)) })
 }
 
 // spoil puts a link where the holder records are.

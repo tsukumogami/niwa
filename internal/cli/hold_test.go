@@ -119,7 +119,7 @@ func TestHoldEnd_FolderThatCannotBeUsed(t *testing.T) {
 	f := newHoldFixture(t)
 	repair := spoilHolders(t, f.root)
 	_, _, err := f.end(t, passSessionID)
-	if err == nil || !strings.Contains(err.Error(), holdersFolder) || !strings.Contains(err.Error(), "repair that first") {
+	if err == nil || !strings.Contains(err.Error(), holdersFolder) || !strings.Contains(err.Error(), "repair that first") || strings.Contains(err.Error(), "the hold stands") {
 		t.Errorf("it says %v", err)
 	}
 	if f.tty.shown.Len() != 0 {

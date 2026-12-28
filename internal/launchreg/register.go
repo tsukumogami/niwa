@@ -196,8 +196,16 @@ func (r Registering) readOld() (*HolderRecord, error) {
 	return &h, nil
 }
 
+// unreadable is the refusal when a holder record can't be read. A folder's own
+// error can say to remove a link or to move the folder aside, and the records in
+// it are what keeps instances.
 func unreadable(sessionID string, err error) error {
-	return enginebase.Refuse(clidoc.ReasonHoldUnreadable, "niwa can't read whether a program holds session %s: %v", sessionID, err)
+	keep := ""
+	var folder *FolderError
+	if errors.As(err, &folder) {
+		keep = "; keep the holder records when you repair that, or niwa may remove instances they keep"
+	}
+	return enginebase.Refuse(clidoc.ReasonHoldUnreadable, "niwa can't read whether a program holds session %s: %v%s", sessionID, err, keep)
 }
 
 // checkFree refuses a session or an instance that isn't free for this holder,
@@ -324,8 +332,8 @@ func (r Registering) write(began time.Time, before *HolderRecord, mapped *worksp
 	if mapped != nil && mapped.DispatchID != r.DispatchID {
 		record.MappingDispatchID = mapped.DispatchID
 	}
-	triedMapping := false
-	undo := func(why error) error { return r.undo(why, record, before, mapped, triedMapping) }
+	triedMapping, wroteMapping := false, false
+	undo := func(why error) error { return r.undo(why, record, before, mapped, triedMapping, wroteMapping) }
 
 	if before == nil {
 		if err := createRecord(r.Root, record); errors.Is(err, fs.ErrExist) {
@@ -342,6 +350,7 @@ func (r Registering) write(began time.Time, before *HolderRecord, mapped *worksp
 	if err := writeMapping(r.Root, r.mapping(), r.CallerKey, began); err != nil {
 		return undo(fmt.Errorf("writing the session's record: %w", err))
 	}
+	wroteMapping = true
 
 	now := time.Now().UTC()
 	finished := record
@@ -357,15 +366,16 @@ func (r Registering) write(began time.Time, before *HolderRecord, mapped *worksp
 }
 
 // undo takes back what write wrote, last write first, and returns why. record is
-// this call's unfinished record, and triedMapping says whether it got as far as
-// writing the mapping.
+// this call's unfinished record, triedMapping says whether it got as far as
+// writing the mapping, and wroteMapping whether that write gave no error.
 //
 // A mapping that can't be put back does no lasting harm: the holder record is
 // then left so that it names the launch the mapping is of, and the holder can
 // register the session again. That is this launch only when its mapping was
 // written. Otherwise the mapping is still the one the earlier record goes with.
+// A mapping that can't be read either is taken to be as the write reported it.
 // A hold that isn't as it was is hold-unsettled.
-func (r Registering) undo(why error, record HolderRecord, before *HolderRecord, mapped *workspace.SessionMapping, triedMapping bool) error {
+func (r Registering) undo(why error, record HolderRecord, before *HolderRecord, mapped *workspace.SessionMapping, triedMapping, wroteMapping bool) error {
 	unsettled := func(what string, err error) error {
 		return enginebase.Refuse(clidoc.ReasonHoldUnsettled, "%v; and %s: %v", why, what, err)
 	}
@@ -383,7 +393,11 @@ func (r Registering) undo(why error, record HolderRecord, before *HolderRecord, 
 	case before != nil:
 		old := *before
 		if mapErr != nil {
-			if m, err := workspace.ReadSessionMapping(r.Root, r.SessionID); err != nil || m.DispatchID == r.DispatchID {
+			written := wroteMapping
+			if m, err := workspace.ReadSessionMapping(r.Root, r.SessionID); err == nil {
+				written = m.DispatchID == r.DispatchID
+			}
+			if written {
 				old.MappingDispatchID = r.DispatchID
 			}
 		}

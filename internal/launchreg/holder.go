@@ -89,12 +89,14 @@ type UnreadHolder struct {
 	// SessionID is the session the file is named for, empty when its name isn't
 	// a session id.
 	SessionID string
-	Err       error
+	// File is the file's name.
+	File string
+	Err  error
 }
 
-// FolderError is ReadHolder's error when the folder of the holder records, or
-// the one it is in, is what can't be used. No record can be read, written or
-// removed then.
+// FolderError is the error of ReadHolder and ListHolders when the folder of the
+// holder records, or the one it is in, is what can't be used. No record can be
+// read, written or removed then.
 type FolderError struct{ Err error }
 
 func (e *FolderError) Error() string { return e.Err.Error() }
@@ -146,11 +148,11 @@ func ReadHolder(root, sessionID string) (HolderRecord, error) {
 }
 
 // ListHolders reads every holder record of a workspace, ended and unfinished
-// ones included. unread are those that couldn't be read, and err is the
-// folder's own, with which nothing can be said of any record.
+// ones included. unread are those that couldn't be read, and err is a
+// *FolderError, with which nothing can be said of any record.
 func ListHolders(root string) (holders []HolderRecord, unread []UnreadHolder, err error) {
 	if err := workspace.CheckStoreDirs(root, HolderDirName); err != nil {
-		return nil, nil, err
+		return nil, nil, &FolderError{err}
 	}
 	dir := filepath.Join(workspace.LaunchDir(root), HolderDirName)
 	entries, err := os.ReadDir(dir)
@@ -158,7 +160,7 @@ func ListHolders(root string) (holders []HolderRecord, unread []UnreadHolder, er
 		return nil, nil, nil
 	}
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, &FolderError{err}
 	}
 	for _, e := range entries {
 		id, ok := strings.CutSuffix(e.Name(), ".json")
@@ -166,15 +168,20 @@ func ListHolders(root string) (holders []HolderRecord, unread []UnreadHolder, er
 			continue // a write's temporary file
 		}
 		if !workspace.ValidSessionID(id) {
-			unread = append(unread, UnreadHolder{Err: fmt.Errorf("%s: the name isn't a session id", filepath.Join(dir, e.Name()))})
+			unread = append(unread, UnreadHolder{File: e.Name(), Err: fmt.Errorf("%s: the name isn't a session id", filepath.Join(dir, e.Name()))})
 			continue
 		}
 		h, err := ReadHolder(root, id)
 		if errors.Is(err, fs.ErrNotExist) {
 			continue
 		}
+		// The names can be listed in a folder whose files can't be reached.
+		var folder *FolderError
+		if errors.As(err, &folder) {
+			return nil, nil, err
+		}
 		if err != nil {
-			unread = append(unread, UnreadHolder{SessionID: id, Err: err})
+			unread = append(unread, UnreadHolder{SessionID: id, File: e.Name(), Err: err})
 			continue
 		}
 		holders = append(holders, h)

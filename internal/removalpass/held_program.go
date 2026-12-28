@@ -144,7 +144,7 @@ func holdText(root string, h launchreg.HolderRecord) string {
 // holderNote names h's file and the program it says, in brackets. The program is
 // whatever wrote the record's own word, so it is scrubbed and cut.
 func holderNote(root string, h launchreg.HolderRecord) string {
-	path := filepath.Join(workspace.LaunchDir(root), launchreg.HolderDirName, h.SessionID+".json")
+	path := filepath.Join(holdersDir(root), h.SessionID+".json")
 	if program := strings.TrimSpace(removal.ScrubEvidence(h.Program, 60)); program != "" {
 		return "(" + program + ", " + path + ")"
 	}
@@ -172,25 +172,33 @@ func registering(h launchreg.HolderRecord, now time.Time) bool {
 	return !h.PreparedAt.After(latest) && now.Sub(h.PreparedAt) < DispatchBackstopTTL
 }
 
+// holdersDir is the folder of the holder records.
+func holdersDir(root string) string {
+	return filepath.Join(workspace.LaunchDir(root), launchreg.HolderDirName)
+}
+
 // holdersUnread is the answer when err is of the folder of the holder records,
 // which niwa hold end can't use either.
 func holdersUnread(root string, err error) KeepWhy {
-	dir := filepath.Join(workspace.LaunchDir(root), launchreg.HolderDirName)
-	return holdUnread("whether a program that hosts Claude Code holds it can't be told until niwa can read "+dir+" and the folder it is in (keep the holder records when you repair that): ", err)
+	return holdUnread("whether a program that hosts Claude Code holds a session here can't be told until niwa can read "+holdersDir(root)+" and the folder it is in (keep the holder records when you repair that): ", err)
 }
 
 // recordUnread is the answer for one record that can't be read, said by what. It
 // names niwa hold end only where that can end the hold: not when the folder is
-// what can't be read, and not for a file no session id leads to.
+// what can't be read, and not for a file no session id leads to. The path is
+// put in here, since the error's text is scrubbed, which can mask a long folder
+// name in it.
 func recordUnread(root, what string, u launchreg.UnreadHolder) KeepWhy {
 	var folder *launchreg.FolderError
 	switch {
 	case errors.As(u.Err, &folder):
 		return holdersUnread(root, u.Err)
 	case u.SessionID == "":
-		return holdUnread(what+"; no session id leads to it, so move the file out of its folder or delete it: ", u.Err)
+		path := filepath.Join(holdersDir(root), removal.ScrubEvidence(u.File, 200))
+		return holdUnread(what+"; no session id leads to it, so move "+path+" out of its folder or delete it: ", u.Err)
 	}
-	return holdUnread(what+"; repair the file, or end its hold with niwa hold end once no program uses the session: ", u.Err)
+	path := filepath.Join(holdersDir(root), u.SessionID+".json")
+	return holdUnread(what+"; repair "+path+", or end its hold with niwa hold end once no program uses the session: ", u.Err)
 }
 
 func holdUnread(what string, err error) KeepWhy {

@@ -630,8 +630,21 @@ func TestRegister_MappingThatStays(t *testing.T) {
 // last. When the next registration fails and can't put that record back, the
 // session can still be registered, whichever launch the record names then.
 func TestRegister_OlderMappingThatStays(t *testing.T) {
-	for _, written := range []bool{false, true} {
-		t.Run(fmt.Sprintf("the new mapping written %v", written), func(t *testing.T) {
+	for name, tc := range map[string]struct {
+		// fails is the write that fails, and did whether it was made even so.
+		fails int
+		did   bool
+		// unread says that the record can't be read then either.
+		unread bool
+		// stays says that the record is still the first launch's.
+		stays bool
+	}{
+		"the mapping's write fails":                   {fails: 2, stays: true},
+		"it fails after the mapping was written":      {fails: 2, did: true},
+		"it fails, and the mapping can't be read":     {fails: 2, unread: true, stays: true},
+		"the last one, and the mapping can't be read": {fails: 3, unread: true},
+	} {
+		t.Run(name, func(t *testing.T) {
 			root := newRoot(t)
 			first := newRegistering(t, root, "ws+a", holderDispatch)
 			must(t, Register(t.Context(), first))
@@ -639,15 +652,27 @@ func TestRegister_OlderMappingThatStays(t *testing.T) {
 			die(t, newRegistering(t, root, "ws+b", secondDispatch), 2)
 
 			third := newRegistering(t, root, "ws+c", "00000000-0000-4000-8000-000000000003")
-			failAt(t, 2, written)
+			failAt(t, tc.fails, tc.did)
+			path := filepath.Join(root, workspace.StateDir, "sessions", first.SessionID+".json")
 			back := restoreMapping
-			restoreMapping = func(string, workspace.SessionMapping) error { return errDisk }
+			restoreMapping = func(string, workspace.SessionMapping) error {
+				if tc.unread {
+					must(t, os.Rename(path, path+".away"))
+				}
+				return errDisk
+			}
 			err := Register(t.Context(), third)
 			restoreMapping = back
+			if tc.unread {
+				must(t, os.Rename(path+".away", path))
+			}
 			if !errors.Is(err, errDisk) || reasonOf(err) != "" {
 				t.Errorf("the error is %v", err)
 			}
-			want := map[bool]string{false: first.DispatchID, true: third.DispatchID}[written]
+			want := third.DispatchID
+			if tc.stays {
+				want = first.DispatchID
+			}
 			if m, err := workspace.ReadSessionMapping(root, first.SessionID); err != nil || m.DispatchID != want {
 				t.Errorf("the session's record is %+v, %v; want it of %s", m, err, want)
 			}
@@ -659,6 +684,25 @@ func TestRegister_OlderMappingThatStays(t *testing.T) {
 			must(t, Register(t.Context(), next))
 			wantHold(t, next)
 		})
+	}
+}
+
+// With a folder of holder records that can't be used, the refusal says to keep
+// the records, since what it is about can be a link to remove.
+func TestRegister_FolderThatCannotBeUsed(t *testing.T) {
+	root := newRoot(t)
+	r := newRegistering(t, root, "ws+a", holderDispatch)
+	must(t, Register(t.Context(), r))
+	must(t, os.Rename(holdersDir(root), filepath.Join(root, "away")))
+	must(t, os.Symlink(filepath.Join(root, "away"), holdersDir(root)))
+	for name, err := range map[string]error{
+		"registering": Register(t.Context(), r),
+		"ending":      EndHold(t.Context(), r.ending(t)),
+	} {
+		wantReason(t, err, clidoc.ReasonHoldUnreadable)
+		if err != nil && !strings.Contains(err.Error(), "keep the holder records") {
+			t.Errorf("%s: %v", name, err)
+		}
 	}
 }
 

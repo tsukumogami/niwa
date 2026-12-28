@@ -1574,9 +1574,9 @@ still settling its old one, running the `[session.on_reap]` command and removing
 the session's record, then leaves the session alone, since its record is the new
 instance's.
 
-A registration the program began and never finished does the same for 30 minutes.
-A record niwa can't read counts as a hold. When niwa can't tell which instance it
-is of, it keeps every instance it may be of.
+A registration the program began and never finished keeps its instance for 30
+minutes. A record niwa can't read counts as a hold. When niwa can't tell which
+instance it is of, it keeps every instance it may be of.
 
 When `.niwa-launch` or its `holders/` folder can't be used, because it is a
 symbolic link for example, every instance counts as held. The passes and the

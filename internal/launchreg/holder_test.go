@@ -176,8 +176,21 @@ func TestHolderRecord_Unread(t *testing.T) {
 		t.Fatal(err)
 	}
 	holders, unread, err := ListHolders(root)
-	if err != nil || len(holders) != 1 || len(unread) != 1 || unread[0].SessionID != "" {
+	if err != nil || len(holders) != 1 || len(unread) != 1 || unread[0].SessionID != "" || unread[0].File != "notes.json" {
 		t.Errorf("listed %v, %v, %v; want the record, notes.json unread and the temporary file skipped", holders, unread, err)
+	}
+
+	// Names that can be listed say nothing when no record can be reached.
+	if os.Geteuid() == 0 {
+		return // root reaches every file
+	}
+	if err := os.Chmod(holdersDir(root), 0o400); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(holdersDir(root), 0o700) })
+	var folder *FolderError
+	if holders, unread, err := ListHolders(root); !errors.As(err, &folder) || len(holders)+len(unread) != 0 {
+		t.Errorf("listed %v, %v, %v; want the folder's error", holders, unread, err)
 	}
 }
 
