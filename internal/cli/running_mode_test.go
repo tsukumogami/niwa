@@ -349,6 +349,36 @@ func TestRunningMode_ResumedUnderANewID(t *testing.T) {
 	}
 }
 
+// A damaged record of a resumed session is no missing one, and dispatch says
+// which it is, with a mode seen before the resume and without one.
+func TestRunningMode_ResumedWithADamagedRecord(t *testing.T) {
+	for _, before := range []string{"", "plan"} {
+		gateTestEnv(t)
+		w, inst := boundWorkspace(t)
+		if err := workspace.WriteLaunchRecord(w.root, workspace.LaunchRecord{
+			DispatchID: showDispatchA, SessionID: showSessionA, InstanceName: "ws-1", Agent: string(agent.AgentClaude), PermissionMode: "bypassPermissions",
+		}); err != nil {
+			t.Fatal(err)
+		}
+		resumedRecordDir(t, showSessionA, resumedSessionID, inst)
+		if before != "" {
+			if err := workspace.RecordRunningMode(w.root, showSessionA, before, time.Now()); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := workspace.RecordRunningMode(w.root, resumedSessionID, "default", time.Now()); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(workspace.RunningModeDir(w.root), resumedSessionID+".json"), []byte("{"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		want := runningMode{seen: before, unsure: "it was resumed, and the record of its mode since can't be read"}
+		if r, id := readRunningMode(w.root, showDispatchA, ""); r != want || id != resumedSessionID {
+			t.Errorf("seen in %q before the resume: %+v, under %s", before, r, id)
+		}
+	}
+}
+
 // newIDSession is a dispatcher launched in bypassPermissions and seen in first,
 // whose session then goes on under an id nothing ties to the old one, as after
 // /clear. With named, the agent's record still names the old id.

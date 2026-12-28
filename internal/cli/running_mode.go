@@ -182,6 +182,10 @@ func (c *modeCap) readRunning(root string, caller callerSession) {
 		c.own = own
 		return
 	}
+	// The calling session has no mode of its own on record. It may be a
+	// dispatcher's session under the new id, so a mode seen under the old one
+	// isn't called current. When a dispatcher's line gives a reason already,
+	// own isn't kept: dispatch would say the same twice.
 	said := false
 	for i := range c.dispatchers {
 		r := &c.dispatchers[i].running
@@ -273,10 +277,15 @@ func readRunningMode(root, dispatchID, callerID string) (mode runningMode, id st
 	running, ok := removalpass.ObservedRunningID(sessionID, instance, root, removalpass.CallerRecordsRoot)
 	switch {
 	case ok && running != sessionID:
-		if now := lastSeenMode(root, running); now.seen != "" {
+		now := lastSeenMode(root, running)
+		switch {
+		case now.seen != "":
 			return now, running
+		case now.unsure == noModeRecorded:
+			seen.unsure = "it was resumed, and its gate hook has recorded no mode since"
+		default:
+			seen.unsure = "it was resumed, and the record of its mode since can't be read"
 		}
-		seen.unsure = "it was resumed, and its gate hook has recorded no mode since"
 		return seen, running
 	case !ok && callerID != sessionID && seen.unsure == "":
 		seen.unsure = "niwa can't tell whether it was resumed under a new id since"
