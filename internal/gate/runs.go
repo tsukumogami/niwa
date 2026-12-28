@@ -135,7 +135,7 @@ func ResolveRuns(ops []shellops.Operation, lookup RunLookup, isRelease func(stri
 // hintRerunAnswer is ReasonRunAnswer's hint for a re-run. The lookup reads no
 // file for one, so the dispatch's hint would ask for something that doesn't
 // help.
-const hintRerunAnswer = "GitHub's answers about the run, its job and its workflow are incomplete or don't agree, so the gate can't tell which workflow it is; a session holding cut-release can run it"
+const hintRerunAnswer = "GitHub's answers about the run, its job and its workflow are incomplete or don't agree, or the run has no jobs, so the gate can't tell which workflow it is; a session holding cut-release can run it"
 
 // hintRerunNotFound is ReasonRunNotFound's hint for a re-run.
 const hintRerunNotFound = "GitHub has no such run, job or workflow, or gh's login can't see the repository; check the id and the repository, since the same command stays refused"

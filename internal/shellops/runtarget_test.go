@@ -225,6 +225,8 @@ func TestDispatchTargetRef(t *testing.T) {
 		{wf + " --ref /dev", nil},
 		{wf + " --ref dev/", nil},
 		{wf + " --unknown", nil},
+		{wf + " --json", run("")},
+		{wf + " --json=true", nil},
 		{api + " -f ref=dev -f ref=main", nil},
 		{api + " -f Ref=dev", nil},
 		{api + " -f 'ref[]=dev'", nil},
@@ -234,7 +236,10 @@ func TestDispatchTargetRef(t *testing.T) {
 		{api + " -F ref=@name.txt", nil},
 		{api + ` -f "ref=$B"`, nil},
 		{api + " --input body.json", nil},
+		{api + " -F ref=null", nil},
 		{"gh api -X POST 'repos/o/r/actions/workflows/test.yml/dispatches?ref=dev'", nil},
+		{"gh api -X POST repos/o/r/actions/workflows/test%2Eyml/dispatches -f ref=dev", nil},
+		{"gh api -X POST 'repos/o/r/actions/workflows/test.yml/dispatches#x' -f ref=dev", nil},
 	} {
 		found := false
 		for _, o := range Classify(tc.cmd, Options{Cwd: "/w/repo"}).Operations {

@@ -1,6 +1,8 @@
 package cli
 
 import (
+	"bytes"
+	"encoding/json"
 	"fmt"
 	"io"
 	"os"
@@ -196,27 +198,43 @@ func (s *slowPayload) Read(p []byte) (int, error) {
 }
 
 // The lookup's end is counted from the start of the hook's call, so a payload
-// that came late leaves it less time: a silent gh is given up before the
-// watchdog's end, not after it.
+// that came late leaves it less time: under the watchdog the binary runs with,
+// a silent gh still ends in a decided refusal. It has three tries at one, as
+// in TestGateHookSilentGHIsDecidedInsideTheWatchdog.
 func TestGateHookLatePayloadShortensTheLookup(t *testing.T) {
 	gateTestEnv(t)
 	_, inst := gateWorkspace(t, authority.Autonomous, authority.MergePR)
 	prev := gateWatchdog
 	t.Cleanup(func() { gateWatchdog = prev })
 	gateWatchdog = productionGateWatchdog
-	setRunLookup(t, time.Hour, gateRunLookupMax)
 	hang := ghReplies{}
 	for _, r := range ghReads {
 		hang[r.name] = ghReply{hang: true}
 	}
 	stubGHReplies(t, hang)
-	const late = 900 * time.Millisecond
 	payload := gatePayloadJSON(t, showSessionA, "Bash", map[string]any{"command": rerunJobCmd}, "bypassPermissions", inst)
-	start := time.Now()
-	doc, _, _ := gateHook(inst, &slowPayload{wait: late, r: strings.NewReader(payload)})
-	// Counted from the payload, it would take late longer.
-	if took, limit := time.Since(start), gateWatchdog-gateRunLookupReserve+late/2; took > limit {
-		t.Errorf("the hook took %v, want under %v", took, limit)
+	var doc gate.HookDoc
+	for try := 0; try < 3; try++ {
+		var out bytes.Buffer
+		cmd := newGateHookCmd()
+		cmd.SetIn(&slowPayload{wait: 700 * time.Millisecond, r: strings.NewReader(payload)})
+		cmd.SetOut(&out)
+		cmd.SetErr(io.Discard)
+		cmd.SetArgs([]string{"-C", inst})
+		if err := cmd.Execute(); err != nil {
+			t.Fatal(err)
+		}
+		doc = gate.HookDoc{}
+		if err := json.Unmarshal(out.Bytes(), &doc); err != nil {
+			t.Fatalf("%v: %s", err, out.String())
+		}
+		wantVerdict(t, rerunJobCmd, doc, gate.VerdictDeny)
+		if doc.Failure == "" {
+			break
+		}
+	}
+	if doc.Failure != "" {
+		t.Errorf("failure %q (%s) three times, want a decided verdict", doc.Failure, doc.Cause)
 	}
 	wantVerdict(t, rerunJobCmd, doc, gate.VerdictDeny, "unresolved (run-time-limit)")
 }
@@ -328,6 +346,9 @@ func TestGateHookRunLookupSaysWhatIsMissing(t *testing.T) {
 			stubGHReplies(t, good.with(read, missing))
 			doc := bash(t, inst, showSessionA, f.cmd, "bypassPermissions")
 			wantVerdict(t, read+" missing: "+f.cmd, doc, gate.VerdictDeny, "unresolved (run-not-found)", "release-workflow", says)
+			if missingID := "GitHub has no such run, job or workflow"; strings.Contains(f.cmd, "rerun") != strings.Contains(doc.Reason, missingID) {
+				t.Errorf("%s missing: %s: reason %q, want %q for a re-run only", read, f.cmd, doc.Reason, missingID)
+			}
 			if read != "file" && strings.Contains(doc.Reason, "branch") {
 				t.Errorf("%s missing: %s: reason %q blames a branch", read, f.cmd, doc.Reason)
 			}

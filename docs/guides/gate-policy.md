@@ -3004,8 +3004,9 @@ that takes its fields from a file (`--input`), or whose `ref` is given with
 
 Some spellings of a dispatch that passed before are refused now, because they
 aren't looked up: a branch or tag that is empty, given twice or holds another
-character than those, `--json=true`, a REST body from `--input`, and a REST
-path with a `?` or a `%` in it; write
+character than those, `--json=true`, a REST body from `--input`, a REST `ref`
+given with `-F` as a number, `true`, `false` or `null`, and a REST path with
+a `?` or a `%` in it; write
 `gh workflow run ci.yml --ref dev -f key=value` instead.
 
 The gate also keeps its earlier checks behind that rule: a line that writes
@@ -3045,11 +3046,11 @@ a reason that says what went wrong:
 | `run-not-found`, naming a branch | GitHub has the workflow, and the branch or tag the dispatch names doesn't exist or doesn't hold the file. The refusal gives the file and the branch or tag, or says "the default branch" when the command names none | Name a branch or tag that holds the file |
 | `run-time-limit` | The time limit passed before GitHub had answered every read | Run it again. If it keeps happening, wait until GitHub answers faster, or re-run a job by its run's id |
 | `run-answer`, a dispatch | GitHub answered, but the answers don't settle one workflow and its name: a field is missing, two answers disagree, or the gate can't read the file's layout or its `name` | Check that the file has the layout above and that its `name` is simple text in quotes on one line |
-| `run-answer`, a re-run | The answers about the run, its job and its workflow are incomplete or don't agree, as for a run that has no jobs | A session holding `cut-release` can run it |
+| `run-answer`, a re-run | The answers about the run, its job and its workflow are incomplete or don't agree, or the run has no jobs | A session holding `cut-release` can run it |
 | `run-read-limit` | The command needed more than six `gh` calls. None of the forms above does | Name one run, job or workflow |
 
 ```text
-unresolved (run-time-limit); could be release-workflow; the gate's time limit for reading a workflow (1 s at most) passed before GitHub had answered; run the command again
+unresolved (run-time-limit); could be release-workflow; the gate's time limit for reading a workflow (1 s at most) passed before GitHub had answered; run the command again, or re-run a job by its run's id if it stays refused
 ```
 
 A command that isn't looked up keeps `unlisted-workflow`, and its hint is the
