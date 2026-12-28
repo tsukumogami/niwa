@@ -1305,9 +1305,9 @@ since. A session that is owed nothing keeps none. The reason reads `session
 <id>: niwa may owe it a wake, and which instance it worked in can't be told:`,
 followed by what to do and the file or folder it's about. Once a file or folder
 that couldn't be read can be read again, only the session's own instance is kept.
-Where nothing can be repaired, as with a folder that isn't there, a person ends the
-keep with `niwa destroy --force <name>`. A path too long to show is left out, and
-the reason gives only the name it ends in.
+Where nothing can be repaired, as with a folder that isn't there, a person can
+remove the instance anyway, as described below. A path too long to show is left
+out, and the reason gives only the name it ends in.
 
 A session that is gone for good keeps nothing, because nothing can wake it. That
 is one with no job entry, no transcript and no running process under any id niwa
@@ -1337,28 +1337,42 @@ session watcher only: it doesn't read the records `niwa wake run` keeps.
 keep the instance, and each looks once more right before its first deletion. Only
 `niwa reset --force` takes its last look earlier, before it ends the instance's
 sessions. Neither `--discard-unpushed` nor `--confirm` changes any of that, and
-neither does `--force` on `niwa reset`. The one way past it is to name the instance:
+neither does `--force` on `niwa reset`. The one command that goes past it is:
 
 ```
 niwa destroy --force <name>
 ```
 
-It prints the reason as a warning and removes the instance. `niwa destroy
---workspace` deletes nothing while one of its instances is kept this way, also
-with `--force`. It names each of them, so you can destroy those one by one first.
+It prints the reason as a warning and removes the instance. `niwa destroy <name>`
+takes the first instance whose own state holds that name. When the folder has another
+name than its state, or two instances hold the same one, the refusal gives no name:
+run `niwa destroy --force` without one, inside the folder. No command removes an
+instance whose state can't be read. Copy out what you need from the folder and remove
+it by hand.
+
+`niwa destroy --workspace` deletes nothing while one of its instances is kept this
+way, also with `--force`. It names each of them, so you can destroy those one by one first.
 Where a program that hosts Claude Code holds one of them as well, it names what
 ends the hold instead, since `--force` doesn't go past a hold.
 
 A directory under the root that niwa doesn't list as an instance goes with the
 root, so a wake owed for work in it stops `niwa destroy --workspace` too, and
 `niwa destroy` at a root with no instances. No `--force` applies to such a directory:
-resume the session, or read or copy out what the directory holds and remove it by
-hand.
+read or copy out what it holds, remove it by hand and run `niwa destroy` again.
+
+Such a directory may also be an instance that somebody renamed and that lost its
+state. So it stays as well while a wake is owed for work in a folder of the workspace
+that is gone. The reason names the session and that folder. This holds for every
+directory niwa doesn't list, since niwa can't tell which one it was, and also when the
+folder is gone because you removed it.
 
 An instance whose folder somebody renamed by hand is still kept, because its own
 state holds the old path until the next `niwa apply`. After that apply, niwa finds
-only what names the new path. A renamed directory that has no instance state, or one
-that can't be read, isn't matched to its old path at all.
+only what names the new path. To have the session go on, rename the folder back
+first: resuming looks for the old path. A renamed instance whose state can't be read
+isn't matched to its old path, but no command removes it either. A copy of an
+instance holds the original's path in its state, so a wake owed for the original
+keeps both until the next `niwa apply` in the copy.
 
 #### A turn an agent's retask sent
 
