@@ -70,7 +70,7 @@ A pass runs in this order.
    | never staged | stage a fresh review |
    | staged at the head it has now | nothing to do |
    | new head, review session live and idle | continue the review in the same session, if the head moved forward |
-   | new head, review session live and busy, or attached | wait for a later pass |
+   | new head, review session live and busy, attached, or held by a program | wait for a later pass |
    | new head, no live review session | stage a fresh review |
 
    If a PR's current head can't be confirmed, the pass does nothing with it
@@ -595,7 +595,8 @@ When the review's session is already gone, open discards the review the way
 the pass does, runs the workspace's on-reap command if it has one, and
 attaches nothing. A review an older niwa staged with a list that lacks a name
 (see [Secret-named variables](#secret-named-variables)) is left to the next
-pass.
+pass. A review or a document that a program that hosts Claude Code holds is kept
+whole, and open says what holds it.
 
 ### When open refuses
 
@@ -2400,6 +2401,12 @@ it checks each staged record:
   live, and the line asks you to dismiss it.
 - **Another command or program holds its instance's lock.** A resume, destroy or
   reap, say, is acting on it. It's kept this pass, and the next pass asks again.
+- **A program that hosts Claude Code holds its session or its instance.** It's
+  kept, whether its session is live or gone, with a line naming the hold, and a
+  live one isn't continued. The pass only writes the PR's newest commit to the
+  record of a live review the PR still asks you for, so a discard after the
+  hold is over marks that commit handled. See [An instance a program
+  holds](ephemeral-session-instances.md#an-instance-a-program-holds).
 
 A live, fresh review is kept as it is. Every review the pass keeps after
 checking it gets the state it found (`fresh`, `stale` or `halted`) and the

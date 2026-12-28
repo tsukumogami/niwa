@@ -612,8 +612,8 @@ err = niwa.EndHold(ctx, niwa.EndHoldOptions{
 `PrepareInstance`, not a copy built from its fields. It writes a record that your
 program holds the session, and niwa's own record of the session. Until `EndHold`,
 every removal pass leaves the instance whole, and the commands that would remove it
-or stop the session refuse with `held-by-program`. What that covers, and how a
-person ends the hold of a program that is gone, is in
+or stop or start the session refuse with `held-by-program`. What that covers, and
+how a person ends the hold of a program that is gone, is in
 [the instance guide](ephemeral-session-instances.md#an-instance-a-program-holds).
 
 Call it before you start the session. It doesn't start one, and it writes no launch

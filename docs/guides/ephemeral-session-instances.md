@@ -1561,6 +1561,14 @@ file for each session. While a program holds a session:
 - `niwa stop`, `niwa cleanup`, `niwa retire`, `niwa destroy`, `niwa reset` and
   `niwa watch discard` refuse the instance, with the reason `held-by-program` where
   they print one. No flag waives it, `--force` included.
+- `niwa resume` and `niwa retask` refuse the session with the same reason, since
+  they would give it a second process. Nothing is stopped or started first, and
+  `--interrupt` doesn't waive it. A wake niwa sends itself, such as the notice of
+  an authority change, isn't sent either.
+- `niwa watch` doesn't continue a review the program holds, and `niwa watch open`
+  keeps one whose session is gone ([the watch
+  guide](watch-reviews.md#pruning-and-keeping-staged-reviews) says what a pass
+  still does).
 - `niwa destroy --workspace` refuses the whole workspace.
 
 `niwa worktree destroy` still removes the one worktree a person names.
@@ -4875,8 +4883,12 @@ so a script can act on them.
 | `wake-unconfirmed` | The wake ran but the listing never showed the same session running. | Check `niwa sessions <target> --last-message`. |
 | `woke-with-drift` | The wake continued the same session, but the options Claude Code saved for it afterwards differ from the launch record in the permission mode, settings or plugin directories; retask stopped it again. | Dispatch again. |
 
-One more word can follow the target: `environment-unusable`, the word
-`niwa dispatch --environment` refuses with. Retask gives it, before it stops
+Two more words can follow the target. `held-by-program` says that a program that
+hosts Claude Code holds the session or its instance (see [An instance a program
+holds](#an-instance-a-program-holds)). Retask gives it before it stops or wakes
+anything, and takes the worker again once the hold is over. The other is
+`environment-unusable`, the word `niwa dispatch --environment` refuses with.
+Retask gives it, before it stops
 or wakes anything, when a PATH or plugin directory the launch record's
 launch environment names no longer passes dispatch's checks, and the error
 names the directory. Put the directory back as it was, or dispatch again.
