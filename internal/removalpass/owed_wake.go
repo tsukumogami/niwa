@@ -115,6 +115,10 @@ func (r wakeReading) read() (wakes map[string]removal.OwedWake, again bool) {
 	// marked is whether a session's state file is read by a marker or a mapping
 	// of this instance (true), or a marker puts it in another one (false).
 	marked := map[string]bool{}
+	// before is the marker of this instance that names an id its session had
+	// earlier. The state file is still under that id when the watcher stopped
+	// between writing the marker and moving the file.
+	before := map[string]observe.Marker{}
 	for _, m := range markers {
 		id := m.Recorded()
 		if r.mapped[id] == "" && r.mapped[m.SessionID] != "" {
@@ -123,6 +127,7 @@ func (r wakeReading) read() (wakes map[string]removal.OwedWake, again bool) {
 		if r.mapped[id] != "" || workspace.CanonicalPath(m.Instance) == r.want {
 			mine[id] = append(mine[id], m)
 			marked[m.SessionID] = true
+			before[m.Recorded()], before[m.PreviousID] = m, m
 		} else if m.Instance != "" && !marked[m.SessionID] {
 			marked[m.SessionID] = false
 		}
@@ -156,18 +161,27 @@ func (r wakeReading) read() (wakes map[string]removal.OwedWake, again bool) {
 		if here || wakes[id].State != removal.OwedWakeNone {
 			continue
 		}
-		may, gone := mayOweWake(r.home, id)
-		again = again || gone
-		if !may {
+		st, err := readStateFunc(r.home, id)
+		if err == nil && owesNothing(st) {
+			// Listed and not there any more: it may have moved to another id.
+			again = again || st.Updated.IsZero()
 			continue
 		}
-		here, why := r.place(id, elsewhere || r.others[id])
+		own := observe.Marker{SessionID: id, Instance: r.dir}
+		var why obstacle
+		var later []string
+		if m, ok := before[id]; ok {
+			here, later = true, []string{m.SessionID, m.PreviousID}
+			own.Instance, own.RecordedID = m.Instance, m.Recorded()
+		} else {
+			here, why = r.place(id, elsewhere || r.others[id])
+		}
 		var wake removal.OwedWake
 		if here {
 			var gone bool
-			wake, gone = r.session(observe.Marker{SessionID: id, Instance: r.dir})
+			wake, gone = r.session(own, later...)
 			again = again || gone
-		} else if why != (obstacle{}) && !r.settled(id) {
+		} else if why != (obstacle{}) && (err != nil || !r.settled(id, st)) {
 			wake = removal.OwedWake{State: removal.OwedWakeCantTell, Reason: wakeUnplaced + why.text("session "+id+": "+wakeUnplaced)}
 		}
 		if wake.State != removal.OwedWakeNone {
@@ -191,20 +205,32 @@ func (r wakeReading) read() (wakes map[string]removal.OwedWake, again bool) {
 	return wakes, again
 }
 
-// session is the wake m's session is owed. gone is whether it has no state
-// file under the id m has it running under.
-func (r wakeReading) session(m observe.Marker) (wake removal.OwedWake, gone bool) {
+// session is the wake m's session is owed. known are further ids of it. gone is
+// whether it has no state file under the id m has it running under.
+func (r wakeReading) session(m observe.Marker, known ...string) (wake removal.OwedWake, gone bool) {
 	st, err := readStateFunc(r.home, m.SessionID)
 	if err != nil {
 		wake = removal.OwedWake{State: removal.OwedWakeCantTell, Reason: wakeStateUnread + err.Error()}
-	} else if st.PendingWake == nil && st.DroppedWake == nil && st.InFlight.IsZero() {
+	} else if owesNothing(st) {
 		// Every state the watcher writes says when.
 		return removal.OwedWake{}, st.Updated.IsZero()
 	} else {
-		wake = r.standing(st, m)
+		wake = r.standing(st, m, known...)
 	}
-	if wake.State != removal.OwedWakeNone && r.claude.stillThere(r.ownIDs(m)...) == (obstacle{}) {
-		return removal.OwedWake{}, false
+	if wake.State == removal.OwedWakeNone {
+		return wake, false
+	}
+	// The session's own ids first: a trace of another session of the instance
+	// only says that this one may have gone on as that one.
+	why := r.claude.stillThere(append([]string{m.SessionID, m.Recorded(), m.PreviousID}, known...)...)
+	if why == (obstacle{}) {
+		if why = r.claude.stillThere(r.ownIDs(m)...); why == (obstacle{}) {
+			return removal.OwedWake{}, false
+		}
+		why = obstacle{step: "it may have gone on as another session of this instance; look at that one", path: why.path, then: r.claude.force, unread: true}
+	}
+	if err == nil && wake.State == removal.OwedWakeCantTell && why.unread {
+		wake.Reason += "; " + why.text("session "+m.Recorded()+": "+wake.Reason+"; ")
 	}
 	return wake, false
 }
@@ -212,7 +238,7 @@ func (r wakeReading) session(m observe.Marker) (wake removal.OwedWake, gone bool
 // standing is the wake st holds for m's session, by its transcripts: the one in
 // m's instance, then any other under the same id, and then those under its other
 // ids. A turn since in any of them settles the wake.
-func (r wakeReading) standing(st observe.UnstickState, m observe.Marker) removal.OwedWake {
+func (r wakeReading) standing(st observe.UnstickState, m observe.Marker, known ...string) removal.OwedWake {
 	first := sessionlist.TranscriptPath(r.home, m.Instance, m.SessionID, m.Recorded())
 	wake := standingBy(st, first, m.Instance)
 	same, _ := r.claude.transcripts(m.SessionID)
@@ -236,7 +262,7 @@ func (r wakeReading) standing(st observe.UnstickState, m observe.Marker) removal
 	if wake.State == removal.OwedWakeNone || !st.InFlight.IsZero() || p != nil && p.TurnID == "" || d != nil && d.TurnID == "" {
 		return wake
 	}
-	for _, id := range r.otherIDs(m) {
+	for _, id := range append(r.otherIDs(m), known...) {
 		paths, _ := r.claude.transcripts(id)
 		for _, path := range paths {
 			if w := standingBy(st, path, m.Instance); w.State == removal.OwedWakeNone {
