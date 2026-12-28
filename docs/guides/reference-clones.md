@@ -291,11 +291,12 @@ If the commands stopped part way and left
 part from `if git fsck` to `fi`. Without that file, run them all again.
 
 Where `.git` is a file, as in a linked worktree, the history is in another clone,
-unpushed commits included. `git rev-parse --git-common-dir` prints that clone's git
-directory: make that clone independent and copy it too. The worktree's folder is
-needed only for changes that aren't committed. If the worktree is on a detached
-HEAD, run `git branch <name>` in it first: git doesn't find the worktree where the
-copy looks for it, and sooner or later deletes commits that no branch holds.
+unpushed commits included. If the worktree is on a detached HEAD, first run
+`git branch <name>` in it: in a copy, git doesn't find the worktree where it looks
+for it, and sooner or later deletes commits that no branch holds. Then make the
+other clone independent and copy it too: `git rev-parse --git-common-dir` prints its
+git directory. The worktree's folder is needed only for changes that aren't
+committed.
 
 ## Purging a commit that must not stay on the host
 

@@ -133,7 +133,10 @@ func TestByHand_FinishesAfterAnInterruption(t *testing.T) {
 		t.Fatalf("the guide's commands have no part from %q to %q:\n%s", from, to, steps)
 	}
 	copied := strings.TrimSuffix(first, "&&")
-	_, moveOnly, _ := strings.Cut(copied, "&&\n")
+	_, moveOnly, ok := strings.Cut(copied, "&&\n")
+	if !ok || !strings.HasPrefix(moveOnly, "mv ") {
+		t.Fatalf("the guide's commands don't set the file aside right before the check:\n%s", steps)
+	}
 
 	t.Run("the check passes", func(t *testing.T) {
 		f := newDissociateFixture(t)
@@ -161,13 +164,16 @@ func TestByHand_FinishesAfterAnInterruption(t *testing.T) {
 	})
 }
 
-// The copy of a clone holds the unpushed commits of its linked worktrees, and still
-// does once git has dropped the entries of worktrees it can't find.
+// The copy of a clone holds the unpushed commits of its linked worktrees, that of one
+// on a detached HEAD once it got a branch, and still does when git has dropped the
+// entries of worktrees it can't find. The guide has the branch come before the copy.
 func TestByHand_ACopiedCloneKeepsItsWorktreesCommits(t *testing.T) {
 	section := byHandSection(t)
-	for _, says := range []string{"`git rev-parse --git-common-dir`", "run `git branch <name>` in it first"} {
-		if !strings.Contains(section, says) {
-			t.Fatalf("the guide doesn't say %q", says)
+	rest := section
+	for _, says := range []string{"first run\n`git branch <name>` in it", "copy it too", "`git rev-parse --git-common-dir`"} {
+		var ok bool
+		if _, rest, ok = strings.Cut(rest, says); !ok {
+			t.Fatalf("the guide doesn't say %q, or not in this order", says)
 		}
 	}
 	f := newDissociateFixture(t)
