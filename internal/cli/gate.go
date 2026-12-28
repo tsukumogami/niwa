@@ -728,7 +728,7 @@ var errGateSession = errors.New("gate: invalid session id")
 // dispatch with gh only when that could change the verdict (see
 // gate.DecideRuns). It returns the operations the verdict was decided on.
 func (g *gateContext) decide(in gate.Input, mode gate.Mode) (gate.Input, gate.Verdict) {
-	return gate.DecideRuns(in, g.policy, g.bind, mode, ghRunLookup)
+	return gate.DecideRuns(in, g.policy, g.bind, mode, func() gate.RunLookup { return ghRunLookup(g.started) })
 }
 
 // bind binds the session at most once per call. A session id that isn't

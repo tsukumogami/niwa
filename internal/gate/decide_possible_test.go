@@ -22,7 +22,7 @@ func TestDecideGrantCoversPossibleMatch(t *testing.T) {
 		t.Errorf("holder: rule %q reason %q", v.Rule, v.Reason)
 	}
 	wantVerdict(t, "not held", decideCmd(rerun, p, other, "bypassPermissions"), VerdictDeny,
-		"unresolved (unlisted-workflow); could be release-workflow; name the workflow file, or the run by its id and a literal --repo")
+		"unresolved (unlisted-workflow); could be release-workflow; run it as one plain gh command with nothing around it: the run's or job's id in digits, any repository as OWNER/REPO, no variable or wrapper")
 	wantVerdict(t, "record unusable", decideCmd(rerun, p, unusable(""), "bypassPermissions"), VerdictDeny, "unresolved (unlisted-workflow)")
 	wantVerdict(t, "marker, not dispatched", decideCmd(rerun, p, notDispatched(true), "bypassPermissions"), VerdictDeny, "unresolved (unlisted-workflow)")
 	wantVerdict(t, "not dispatched", decideCmd(rerun, p, notDispatched(false), "default"), VerdictAsk, "unresolved (unlisted-workflow)")

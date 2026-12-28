@@ -560,9 +560,13 @@ func TestLineDirectoryWithRunLookup(t *testing.T) {
 	releaseDenied := Floor()
 	releaseDenied.Operations[shellops.ReleaseWorkflow] = Deny
 	lookups := map[string]RunLookup{
-		"CI":      func(shellops.RunTarget) (RunInfo, bool) { return RunInfo{Path: ".github/workflows/test.yml"}, true },
-		"release": func(shellops.RunTarget) (RunInfo, bool) { return RunInfo{Path: ".github/workflows/release.yml"}, true },
-		"failed":  func(shellops.RunTarget) (RunInfo, bool) { return RunInfo{}, false },
+		"CI": func(shellops.RunTarget) (RunInfo, bool) {
+			return RunInfo{Path: ".github/workflows/test.yml", Name: "Test"}, true
+		},
+		"release": func(shellops.RunTarget) (RunInfo, bool) {
+			return RunInfo{Path: ".github/workflows/release.yml", Name: "Release"}, true
+		},
+		"failed": func(shellops.RunTarget) (RunInfo, bool) { return RunInfo{}, false },
 	}
 	for _, shell := range sedWriteShells {
 		for pn, p := range map[string]Policy{"floor": Floor(), "release denied": releaseDenied} {

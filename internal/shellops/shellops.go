@@ -281,6 +281,9 @@ type RunTarget struct {
 	Job bool
 	// Workflow is the file name (x.yml) a dispatch names, when ID is empty.
 	Workflow string
+	// Ref is the branch or tag a dispatch names, or empty for the
+	// repository's default branch.
+	Ref string
 	// Repo is OWNER/REPO, or empty for the repository gh finds from Dir.
 	Repo string
 	// Host is the GitHub host, or empty for gh's default.
@@ -900,7 +903,7 @@ func opKey(o Operation) string {
 	if r := o.Run; r != nil {
 		// A copy that names its run and one that doesn't are kept apart:
 		// the one that can't be looked up must still be decided.
-		fmt.Fprintf(&b, "|run:%s|%t|%s|%s|%s|%s", r.ID, r.Job, r.Workflow, r.Repo, r.Host, r.Dir)
+		fmt.Fprintf(&b, "|run:%s|%t|%s|%s|%s|%s|%s", r.ID, r.Job, r.Workflow, r.Ref, r.Repo, r.Host, r.Dir)
 	}
 	return b.String()
 }

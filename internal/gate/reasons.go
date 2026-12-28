@@ -196,7 +196,7 @@ var rewriteHints = map[string]string{
 	shellops.ReasonGhExtension:       "use a built-in gh command",
 	shellops.ReasonGhSubcommand:      "use a gh subcommand the gate knows",
 	shellops.ReasonGitSubcommand:     "use a built-in git command, not an alias",
-	shellops.ReasonUnlistedWorkflow:  "name the workflow file, or the run by its id and a literal --repo",
+	shellops.ReasonUnlistedWorkflow:  hintDispatchForm, // a re-run has its own: see unlistedHint
 	shellops.ReasonGraphQLInput:      "put the query inline in -f query=",
 	shellops.ReasonAPIFields:         "pass gh api fields as literal -f values",
 	shellops.ReasonRefspec:           "write the refspec literally",
@@ -220,6 +220,9 @@ var rewriteHints = map[string]string{
 	ReasonRef:                        "push a full refs/heads/ or refs/tags/ refspec",
 	ReasonForgeTool:                  "use a tool the gate lists",
 	ReasonRunLookup:                  "retry once gh can read the workflow from GitHub",
+	ReasonRunTime:                    "GitHub's answers took longer than the gate's time limit for reading a workflow (1 s at most); run the command again",
+	ReasonRunAnswer:                  "GitHub's answers don't settle one workflow and its name; check that the id, file and branch exist, and that the file's name is one plain line",
+	ReasonRunLimit:                   "reading its workflow takes more gh calls than the gate makes for one command; run it as a command of its own",
 	ReasonHomeUnread:                 "neither HOME nor the account's home can be read, so this may be GNU parallel's configuration; set HOME in the session's launch environment",
 }
 
@@ -344,6 +347,9 @@ func commandReason(m CommandMatch) string {
 func unresolvedReason(op shellops.Operation, hint bool) string {
 	why := op.Reason
 	h, known := rewriteHints[why]
+	if why == shellops.ReasonUnlistedWorkflow {
+		h = unlistedHint(op.Argv)
+	}
 	r := "unresolved (" + vocab(why, known) + "); could be " + couldBeText(op.CouldBe)
 	if hint {
 		if !known {
