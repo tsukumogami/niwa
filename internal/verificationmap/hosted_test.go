@@ -105,7 +105,7 @@ const unitCommand = "scripts/ci/unit-suite.sh"
 var unitScripts = map[string]string{
 	"scripts/ci/unit-suite.sh":  "4549808249c8ee99fa2578e60d3280d3cc39a184963dc36f8a14f92c9c250475",
 	"scripts/ci/check-split.sh": "7e09b7f8167fedd33af1408fc1e17ee2dbdaefb3bbbb71b316c395e7590131d6",
-	"scripts/ci/cli-shard.sh":   "dc6a0196bf34e2030243559710e3c7f78278a2b21b466613b4b409778949b68c",
+	"scripts/ci/cli-shard.sh":   "cc19e3c702777ee81de903ccfb5a1e568485eac8cec762e7996afef6957e1849",
 }
 
 // pairing is a local command and the hosted one that was compared with it.
@@ -547,7 +547,7 @@ func TestScriptCheckCatchesDrift(t *testing.T) {
 		{"a part that ran other tests passes", suite, `fault="it didn't run the tests it was given"`, `fault=""`, "changed"},
 		{"a test outside the docs list may read docs", suite, `fault="a test outside cli-docs-tests.txt reads docs/"`, `fault=""`, "changed"},
 		{"a lost test only prints", split, `[ "$faults" -eq 0 ] || exit 1`, `[ "$faults" -eq 0 ] || exit 0`, "changed"},
-		{"the split drops tests", shard, "rest % parts == k", "rest % 5 == k", "changed"},
+		{"the split drops tests", shard, "number(name) % parts", "number(name) % 5", "changed"},
 		{"the macOS check has three parts", suite, "macos_parts=4", "macos_parts=3", "changed"},
 		{"a comment changes", suite, "# No -e:", "# Without -e:", ""},
 	} {
