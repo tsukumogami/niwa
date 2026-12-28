@@ -239,6 +239,45 @@ func TestOwedWakes(t *testing.T) {
 				return sources.TurnEndUnreadable, errors.New("made up")
 			})
 		}, cutOff},
+
+		// An act left open beside the wake or the mark of an earlier stop.
+		"an act left open beside an owed wake, the turn since cut off": {func(t *testing.T, c *cut) {
+			c.transcript(t, c.w.Stopped.ID, c.laterCut(t, 10*time.Hour))
+			c.state(t, c.w.Stopped.ID, observe.UnstickState{PendingWake: c.pending(), InFlight: c.stopped.Add(9 * time.Hour)})
+		}, cutOff},
+		"an act left open beside an owed wake, a turn since": {func(t *testing.T, c *cut) {
+			c.transcript(t, c.w.Stopped.ID, c.laterTurn(t))
+			c.state(t, c.w.Stopped.ID, observe.UnstickState{PendingWake: c.pending(), InFlight: c.stopped.Add(9 * time.Hour)})
+		}, ""},
+		"an act left open beside a dropped wake, the turn since cut off": {func(t *testing.T, c *cut) {
+			c.transcript(t, c.w.Stopped.ID, c.laterCut(t, 10*time.Hour))
+			c.state(t, c.w.Stopped.ID, observe.UnstickState{DroppedWake: c.dropped(), InFlight: c.stopped.Add(9 * time.Hour)})
+		}, cutOff},
+		"an act left open beside a dropped wake, a turn since": {func(t *testing.T, c *cut) {
+			c.transcript(t, c.w.Stopped.ID, c.laterTurn(t))
+			c.state(t, c.w.Stopped.ID, observe.UnstickState{DroppedWake: c.dropped(), InFlight: c.stopped.Add(9 * time.Hour)})
+		}, ""},
+		"an act left open beside an owed wake, no transcript to read": {func(t *testing.T, c *cut) {
+			unreadable(t, c)
+			c.state(t, c.w.Stopped.ID, observe.UnstickState{PendingWake: c.pending(), InFlight: c.stopped.Add(9 * time.Hour)})
+		}, turnOpen},
+		// The old wake reads as over by its line, but the act goes by the time.
+		"an act left open beside an owed wake, the cut turn's prompt has no usable time": {func(t *testing.T, c *cut) {
+			at := c.stopped.Add(10 * time.Hour).Format(time.RFC3339Nano)
+			later := strings.Replace(c.laterCut(t, 10*time.Hour), at, "not a time", 1)
+			if !strings.Contains(later, "not a time") {
+				t.Fatal("the prompt's time wasn't replaced")
+			}
+			c.transcript(t, c.w.Stopped.ID, later)
+			c.state(t, c.w.Stopped.ID, observe.UnstickState{PendingWake: c.pending(), InFlight: c.stopped.Add(9 * time.Hour)})
+		}, "began to act on it"},
+		// What the watcher keeps of an act whose outcome was lost: dated at the
+		// act's start, before the cut turn it names.
+		"an owed wake on a cut turn, dated before it": {func(t *testing.T, c *cut) {
+			c.transcript(t, c.w.Stopped.ID, c.laterCut(t, 10*time.Hour))
+			c.state(t, c.w.Stopped.ID, observe.UnstickState{PendingWake: &observe.PendingWake{StoppedAt: c.stopped.Add(9 * time.Hour), TurnID: "call-2"}})
+		}, owes},
+
 		"an act that ended with its wake sent": {func(t *testing.T, c *cut) {
 			c.state(t, c.w.Stopped.ID, observe.UnstickState{Attempts: 1, LastAttempt: c.stopped, Wakes: []time.Time{c.stopped}})
 		}, ""},
