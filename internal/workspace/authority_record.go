@@ -144,6 +144,20 @@ func readRecordBytes(path string) (data []byte, found bool, err error) {
 	return data, true, nil
 }
 
+// KeepAuthorityRecord reads the record at path, an instance's or the root's
+// copy, and gives the function that puts it back byte for byte, with any member
+// this build doesn't know. No record there is an error.
+func KeepAuthorityRecord(path string) (putBack func() error, err error) {
+	data, found, err := readRecordBytes(path)
+	if err != nil {
+		return nil, err
+	}
+	if !found {
+		return nil, &AuthorityRecordError{Class: RecordClassMissing}
+	}
+	return func() error { return writeRecordBytes(filepath.Dir(path), path, data) }, nil
+}
+
 // AuthorityCopyDirName is the directory under the workspace root that keeps
 // a copy of each dispatch's authority record. It sits beside the lineage
 // store and, like it, outlives the instances: a record goes with its
@@ -160,7 +174,9 @@ func AuthorityCopyPath(root, dispatchID string) string {
 // WriteAuthorityCopy writes the copy of rec, a record dispatch has stamped,
 // the way WriteAuthorityRecord writes the record, creating the directory
 // (mode 0700) when it is missing. Like WriteAuthorityRecord it is a launch
-// writer; every later write goes through RewriteAuthorityRecord.
+// writer; every later change goes through RewriteAuthorityRecord. A launch
+// composed for a second session in an instance holds AuthorityLockPath while it
+// writes over the first one's.
 func WriteAuthorityCopy(root string, rec authority.Record) error {
 	if !authority.ValidDispatchID(rec.DispatchID) {
 		return fmt.Errorf("copying the authority record: invalid dispatch id")

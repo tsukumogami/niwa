@@ -141,6 +141,41 @@ func TestComposeLaunchKeepsPlantedValuesOut(t *testing.T) {
 	}
 }
 
+// What the launch leaves out, or can't give, has a warning.
+func TestComposeLaunchWarns(t *testing.T) {
+	w, opts := prepareHere(t)
+	long := strings.Repeat("w", 129)
+	w.write(t, "work/.niwa/workspace.toml", strings.NewReplacer(
+		`name = "work"`, `name = "`+long+`"`,
+		"[mcp.servers.first]", "[mcp.servers.\"two words\"]\ncommand = \"third-server\"\n\n[mcp.servers.first]",
+	).Replace(w.workspace()), 0o644)
+	w.writeMachine(t, "accept_session_messages_on_dispatch = true\n")
+	inst, reg := registerHere(t, opts)
+	var l *niwa.Launch
+	var err error
+	silent(t, func() { l, err = niwa.ComposeLaunch(t.Context(), reg) })
+	must(t, err)
+	for _, want := range []string{
+		"accept_session_messages_on_dispatch isn't applied",
+		`MCP server "two words" left out`,
+		"NIWA_WORKSPACE left out",
+		"OTEL_RESOURCE_ATTRIBUTES in Env isn't carried in full",
+	} {
+		if !slices.ContainsFunc(l.Warnings, func(s string) bool { return strings.Contains(s, want) }) {
+			t.Errorf("no warning says %q: %q", want, l.Warnings)
+		}
+	}
+	settings := string(contents(t, launchreg.SettingsPath(inst.Path)))
+	if !strings.Contains(settings, `"first"`) || strings.Contains(settings, "two words") {
+		t.Error("the launch approves the server it left out, or not the others")
+	}
+	for _, kv := range l.Env {
+		if strings.HasPrefix(kv, "NIWA_WORKSPACE=") || strings.HasPrefix(kv, "OTEL_RESOURCE_ATTRIBUTES=") && strings.Contains(kv, "shell=recorded") {
+			t.Errorf("the launch has %s", kv)
+		}
+	}
+}
+
 // Each refusal has its reason, repeats neither the task nor a variable's value,
 // and writes nothing.
 func TestComposeLaunchRefuses(t *testing.T) {

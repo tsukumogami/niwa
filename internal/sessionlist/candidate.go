@@ -47,12 +47,14 @@ type Candidate struct {
 	ScanTranscript func(path string) (activity.Result, error)
 }
 
-// JoinCandidates builds one candidate per session record, each joined to the
-// first launch record not yet taken with both its session id and its dispatch
-// id, else with the session id, else with the dispatch id, and one more
-// candidate for every launch record no session record took. A session a program
-// moved to another instance has two launch records, and its session record names
-// the later one's dispatch. canonRoot is the canonical workspace root.
+// JoinCandidates builds one candidate per session record, and one more for every
+// launch record no session record took. A launch record goes first to the session
+// record with both its ids. Each other session record is then joined to the first
+// launch record not yet taken with the same session id, else the same dispatch
+// id. A session a program moved to another instance has two launch records, and
+// its session record names the later one's dispatch. An instance that held two
+// sessions has two session records of one dispatch, and its launch record names
+// the later session. canonRoot is the canonical workspace root.
 func JoinCandidates(canonRoot string, mappings []workspace.SessionMapping, records []workspace.LaunchRecord) []Candidate {
 	taken := make([]bool, len(records))
 	find := func(match func(workspace.LaunchRecord) bool) int {
@@ -64,13 +66,21 @@ func JoinCandidates(canonRoot string, mappings []workspace.SessionMapping, recor
 		return -1
 	}
 
+	both := make([]int, len(mappings))
+	for i, m := range mappings {
+		both[i] = -1
+		if m.SessionID != "" && m.DispatchID != "" {
+			both[i] = find(func(r workspace.LaunchRecord) bool { return r.SessionID == m.SessionID && r.DispatchID == m.DispatchID })
+		}
+		if both[i] >= 0 {
+			taken[both[i]] = true
+		}
+	}
+
 	var out []Candidate
 	for i := range mappings {
 		m := mappings[i]
-		j := -1
-		if m.SessionID != "" && m.DispatchID != "" {
-			j = find(func(r workspace.LaunchRecord) bool { return r.SessionID == m.SessionID && r.DispatchID == m.DispatchID })
-		}
+		j := both[i]
 		if j < 0 && m.SessionID != "" {
 			j = find(func(r workspace.LaunchRecord) bool { return r.SessionID == m.SessionID })
 		}

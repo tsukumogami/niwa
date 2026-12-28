@@ -4167,8 +4167,9 @@ resume's move to a new id.
   `--json` the reason is `environment-unusable`);
 - its settings document holds a key `niwa dispatch` never emits (anything but
   the remote-control, cross-session and MCP approval keys, `env` and
-  `hooks`), or a `hooks` key holding anything but the resumed-turn hook
-  dispatch writes, alone (see [the resumed-turn
+  `hooks`), or a `hooks` key holding anything but the resumed-turn hook,
+  alone, as dispatch writes it or as a launch composed for a program has it
+  for that instance (see [the resumed-turn
   hook](program-results.md#the-resumed-turn-hook); a record carrying the
   first-read guard still refuses);
 - its model or session name doesn't start with a letter or digit, or holds

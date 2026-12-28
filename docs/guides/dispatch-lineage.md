@@ -189,8 +189,9 @@ values to a file. So your own attributes are carried by another rule than
   has a warning that says so.
 - When it sets none, the session gets the ones in the program's variables and
   niwa's, in its environment alone.
-- When either can't be carried, nothing of niwa's is sent, as with a dispatch, and
-  the launch has the warning.
+- When the ones to carry can't be read, nothing of niwa's is sent, as with a
+  dispatch, and the launch has a warning. The program's own don't count here when
+  your settings file sets some: they are left out as above.
 
 ## Seeing a dispatch's identity
 

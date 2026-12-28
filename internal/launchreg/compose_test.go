@@ -30,13 +30,17 @@ func (r Registering) composing() Composing {
 	}
 }
 
-// tree is every file under dir, by path, with its mode and text.
+// tree is every file under dir, by path, with its mode and text. The lock file
+// of an authority record isn't in it: one stays from the first time it is taken.
 func tree(t *testing.T, dir string) map[string]string {
 	t.Helper()
 	files := map[string]string{}
 	must(t, filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
 		if err != nil || d.IsDir() {
 			return err
+		}
+		if filepath.Ext(path) == ".lock" && filepath.Base(filepath.Dir(path)) == workspace.AuthorityCopyDirName {
+			return nil
 		}
 		info, err := d.Info()
 		if err != nil {
@@ -158,7 +162,7 @@ func TestCompose_ErrorAtEachWrite(t *testing.T) {
 			c.Launch.Settings = `{"model":"second"}`
 			return c
 		}},
-		"after another session's": {3, func(t *testing.T, r Registering) Composing { return anotherSession(t, r) }},
+		"after another session's": {5, func(t *testing.T, r Registering) Composing { return anotherSession(t, r) }},
 	} {
 		for n := 1; n <= tc.writes; n++ {
 			for _, did := range []bool{false, true} {
@@ -191,11 +195,35 @@ func TestCompose_ErrorAtEachWrite(t *testing.T) {
 	}
 }
 
-// anotherSession composes r's launch, ends its hold and is the launch of a
-// second session, registered in the same instance.
-func anotherSession(t *testing.T, r Registering) Composing {
+// composedAndChanged composes r's launch and raises its session's level, as a
+// person can.
+func composedAndChanged(t *testing.T, r Registering) {
 	t.Helper()
 	must(t, Compose(t.Context(), r.composing()))
+	rec, _, err := workspace.ReadAuthorityRecord(r.Instance)
+	must(t, err)
+	rec.Level, rec.LevelCeiling = authority.Autonomous, authority.Autonomous
+	must(t, workspace.WriteAuthorityRecord(r.Instance, rec))
+	must(t, workspace.WriteAuthorityCopy(r.Root, rec))
+}
+
+// wantLevel fails the test unless the authority record and its copy have level.
+func wantLevel(t *testing.T, r Registering, level authority.Level) {
+	t.Helper()
+	rec, _, err := workspace.ReadAuthorityRecord(r.Instance)
+	must(t, err)
+	atRoot, _, err := workspace.ReadAuthorityCopy(r.Root, r.DispatchID)
+	must(t, err)
+	if rec.Level != level || atRoot.Level != level {
+		t.Errorf("the record's level is %v and its copy's %v, want %v", rec.Level, atRoot.Level, level)
+	}
+}
+
+// anotherSession composes r's launch, raises its level, ends its hold and is the
+// launch of a second session, registered in the same instance.
+func anotherSession(t *testing.T, r Registering) Composing {
+	t.Helper()
+	composedAndChanged(t, r)
 	must(t, EndHold(t.Context(), r.ending(t)))
 	r.SessionID = secondSession
 	must(t, Register(t.Context(), r))
@@ -204,8 +232,8 @@ func anotherSession(t *testing.T, r Registering) Composing {
 	return c
 }
 
-// The records of a session held in the instance before give way, all but the
-// authority record.
+// The records of a session held in the instance before give way. The authority
+// record is one of them: a level raised for that session was raised for it alone.
 func TestCompose_AfterAnotherSession(t *testing.T) {
 	r := registered(t)
 	c := anotherSession(t, r)
@@ -213,11 +241,12 @@ func TestCompose_AfterAnotherSession(t *testing.T) {
 	before := tree(t, r.Root)
 	must(t, Compose(t.Context(), c))
 	after := tree(t, r.Root)
-	for i, path := range paths {
-		if kept := after[path] == before[path]; kept != (i < 2) {
-			t.Errorf("%s is as it was: %v", path, kept)
+	for _, path := range paths {
+		if after[path] == before[path] {
+			t.Errorf("%s is as it was", path)
 		}
 	}
+	wantLevel(t, r, authority.Strict)
 	entry, _, err := workspace.ReadLineageEntry(r.Root, r.DispatchID)
 	must(t, err)
 	launch, err := workspace.ReadLaunchRecordStrict(r.Root, r.DispatchID)
@@ -225,6 +254,56 @@ func TestCompose_AfterAnotherSession(t *testing.T) {
 	if entry.Parsed.Entry.SessionID != secondSession || launch.SessionID != secondSession {
 		t.Errorf("the records are of %s and %s", entry.Parsed.Entry.SessionID, launch.SessionID)
 	}
+}
+
+// A session a resume gave a new id is the same one, and keeps its level. The
+// resume moved the launch record to the new id and left the lineage entry.
+func TestCompose_AfterAResumeWithANewID(t *testing.T) {
+	r := registered(t)
+	composedAndChanged(t, r)
+	must(t, EndHold(t.Context(), r.ending(t)))
+	launch, err := workspace.ReadLaunchRecordStrict(r.Root, r.DispatchID)
+	must(t, err)
+	launch.SessionID = secondSession
+	must(t, workspace.WriteLaunchRecord(r.Root, launch))
+	r.SessionID = secondSession
+	must(t, Register(t.Context(), r))
+	must(t, Compose(t.Context(), r.composing()))
+	wantLevel(t, r, authority.Autonomous)
+	entry, _, err := workspace.ReadLineageEntry(r.Root, r.DispatchID)
+	must(t, err)
+	if id := entry.Parsed.Entry.SessionID; id != secondSession {
+		t.Errorf("the lineage entry is of %s", id)
+	}
+}
+
+// An authority record that neither the lineage entry nor the launch record says
+// is this session's isn't taken for its own.
+func TestCompose_AnAuthorityRecordOfNoKnownSession(t *testing.T) {
+	r := registered(t)
+	composedAndChanged(t, r)
+	paths := composePaths(t, r.composing())
+	must(t, os.Remove(paths[2]))
+	must(t, os.Remove(paths[3]))
+	must(t, Compose(t.Context(), r.composing()))
+	wantLevel(t, r, authority.Strict)
+}
+
+// While an earlier session's authority is being changed its record isn't
+// replaced: the change would then be written over this session's.
+func TestCompose_WhileTheAuthorityRecordIsLocked(t *testing.T) {
+	r := registered(t)
+	c := anotherSession(t, r)
+	release, err := filelock.TryFileLock(workspace.AuthorityLockPath(r.Root, r.DispatchID), "a test")
+	must(t, err)
+	before := tree(t, r.Root)
+	if err := Compose(t.Context(), c); !errors.Is(err, filelock.ErrLockHeld) {
+		t.Errorf("with the authority record locked: %v", err)
+	}
+	wantTree(t, r.Root, before)
+	release()
+	must(t, Compose(t.Context(), c))
+	wantLevel(t, r, authority.Strict)
 }
 
 // A process killed before or after any write leaves the session held, and the

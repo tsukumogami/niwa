@@ -6,6 +6,27 @@ import (
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
+// Two sessions held in one instance, one after the other, have one dispatch and
+// one launch record, which names the later. It goes to that session, whichever
+// session record comes first.
+func TestJoinCandidatesGivesTheRecordToTheSessionItNames(t *testing.T) {
+	const dispatch = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
+	earlier := workspace.SessionMapping{SessionID: "11111111-1111-4111-8111-111111111111", DispatchID: dispatch}
+	later := workspace.SessionMapping{SessionID: "22222222-2222-4222-8222-222222222222", DispatchID: dispatch}
+	launch := workspace.LaunchRecord{SessionID: later.SessionID, DispatchID: dispatch}
+	for _, mappings := range [][]workspace.SessionMapping{{earlier, later}, {later, earlier}} {
+		got := JoinCandidates("/ws", mappings, []workspace.LaunchRecord{launch})
+		if len(got) != 2 {
+			t.Fatalf("there are %d candidates: %+v", len(got), got)
+		}
+		for _, c := range got {
+			if has := c.Launch != nil; has != (c.Mapping.SessionID == later.SessionID) {
+				t.Errorf("session %s has the launch record: %v", c.Mapping.SessionID, has)
+			}
+		}
+	}
+}
+
 // A session a program registered again in another instance has a launch record
 // of each dispatch. The session record says which is its own.
 func TestJoinCandidatesTakesTheRecordTheMappingNames(t *testing.T) {

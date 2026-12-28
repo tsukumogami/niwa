@@ -626,7 +626,9 @@ person ends the hold of a program that is gone, is in
 
 Call it before you start the session. It doesn't start one, and it writes no launch
 record. [`ComposeLaunch`](#starting-the-session) writes that, and
-`ReadLaunchRecords` lists the session from then on.
+`ReadLaunchRecords` lists the session from then on. Once the hold has ended,
+`niwa resume` takes that record for a dispatch's: it starts the session again in the
+background, without your program's variables.
 
 `Holder` says who has the hold. Only the same `Program` with the same `CopyID` can
 end it or register the session again. `CopyID` says which running copy or
@@ -707,7 +709,12 @@ Compose once for each start, right before it. Each call has a `StartID` of its o
 which the session has as `NIWA_START_ID`, and otherwise gives the same launch, as
 it was worked out when the instance was made. A later call leaves the records as
 they are, also when a person has changed the authority record since. It writes the
-settings file anew, so don't compose while the session runs.
+settings file anew, so don't compose while the session runs. Records of another
+session that the instance held before are replaced, and nothing a person gave that
+session's authority goes to this one.
+
+Every launch of a session has the same `--session-id`. How to start a session again
+once it has run isn't covered yet.
 
 A call that fails takes back what it wrote, and nothing an earlier call wrote. The
 session stays held, so compose again or end the hold. A call whose process was
@@ -731,7 +738,11 @@ The session gets what `niwa dispatch` gives one for the same request, except tha
 - Its settings are in a file that only the user your program runs as can read. That
   file and the launch record hold no value from `PrepareOptions.Env`, those the
   workspace's `[session.dispatch_env]` passes through included. The session has them
-  from `Env`.
+  from `Env`, so a variable of the same name in the person's Claude Code settings wins
+  over one passed through.
+- The hook in its settings that records a resume runs the niwa you named, through the
+  instance's link, and the one on `PATH` only when the link is of no use. A
+  dispatch's looks on `PATH` first.
 - `SHELL` is the shell you named, and so is `CLAUDE_CODE_SHELL` when
   `PrepareOptions.Env` had one.
 - `CLAUDE_CODE_SIMPLE` is left out with a warning, since it turns off Claude Code's
@@ -750,8 +761,9 @@ One thing is missing. A dispatched worker is told its authority with its first
 message, and this session isn't. It learns it when it runs `niwa authority check`,
 or from niwa's hook after a resume, a clear or a compaction.
 
-A `LaunchRequest` has the task, the name, the model and the permission mode. The
-other things `niwa dispatch` has flags for can't be asked for.
+A `LaunchRequest` has the task, the name, the model, the permission mode and
+`NoProfile`, the counterpart of `--no-profile`. The other things `niwa dispatch` has
+flags for can't be asked for.
 
 ### Why ComposeLaunch refuses
 
