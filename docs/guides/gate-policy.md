@@ -1259,6 +1259,12 @@ read.
 | `forge-settings` | a `gh api` write to rulesets, branch protection, environments, actions permissions or hooks, a PATCH on the repository itself, and the ruleset and protection mutations | `deny` (only) | deny |
 | `gate-write` | a write to the gate's own files (below) | `deny` (only) | deny |
 
+niwa reads joined short flags of a gh command one by one, by the rules of gh's
+own flag library and with the flags of gh v2.108.0. On a command that can take a
+guarded step, a word it can't read for certain is refused, and so is a command
+that names the same flag twice, since it isn't clear which one counts. That
+holds for the flags that decide the step; others, such as `--label`, may repeat.
+
 A script listed in `[gate.scripts]` is a `script` operation, decided by the
 authority it's listed under. A session niwa didn't dispatch is allowed to run
 one, since the script's own `gh` calls meet that session's own permissions.

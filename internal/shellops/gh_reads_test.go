@@ -64,6 +64,11 @@ func TestGhOrdinaryReads(t *testing.T) {
 
 		"gh api user",
 		"gh api repos/o/r/pulls/1",
+		"gh api repos/{owner}/{repo}/pulls",
+		"gh api repos/:owner/:repo/pulls",
+		"gh api repos/{owner}/{repo}/branches/{branch}",
+		"gh api -XGET repos/{owner}/{repo}/commits -F sha={branch}",
+		"gh api repos/{owner}/{repo}/issues/1/labels -f 'labels[]=a' -f 'labels[]=b'",
 		"gh api -i repos/o/r",
 		"gh api -iH 'Accept: application/json' repos/o/r",
 		"gh api -iHAccept:application/json repos/o/r",

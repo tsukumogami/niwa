@@ -2,8 +2,8 @@ package shellops
 
 import "testing"
 
-// A re-run names its job once, with each of its flags a word of its own, or
-// it carries no target. A dispatch's flags are read the same way.
+// A re-run names its job once, with flags gh run rerun has, or it carries no
+// target. A dispatch's flags are read the same way.
 func TestRunTargetFlags(t *testing.T) {
 	job := &RunTarget{ID: "77", Job: true, Repo: "o/r"}
 	run := &RunTarget{ID: "5", Repo: "o/r"}
@@ -34,13 +34,20 @@ func TestRunTargetFlags(t *testing.T) {
 		"gh run rerun 5 -R o/r -dj=77":                                            nil,
 		"gh run rerun -R o/r 5 -dj 77":                                            nil,
 		"gh run rerun 5 -R o/r -dRx/y":                                            nil,
-		"gh run rerun 5 -dRx/y":                                                   nil,
+		"gh run rerun 5 -dRx/y":                                                   {ID: "5", Repo: "x/y"},
+		"gh run rerun -d 5 -R o/r":                                                run,
+		"gh run rerun -dj77 -R o/r":                                               job,
+		"gh run rerun -dj 77 -R o/r":                                              job,
+		"gh run rerun -dj=77 -R=o/r":                                              job,
+		`gh run rerun 5 -R o/r "$X"`:                                              nil,
 		"gh run rerun 5 -R o/r --other":                                           nil,
 		"gh run rerun 5 -R o/r --other=1":                                         nil,
 		"gh run rerun --other 5 --another 6 -Ro/r":                                nil,
 		`gh run rerun 5 -R o/r "-j$X"`:                                            nil,
 		"gh workflow run test.yml -R o/r":                                         file,
 		"gh workflow run test.yml -R o/r --json":                                  file,
+		"gh workflow run --json test.yml -R o/r":                                  file,
+		`gh workflow run test.yml -R o/r "$X"`:                                    nil,
 		"gh workflow run test.yml -Ro/r -f a=1 -Fb=2 --field c=3 --raw-field d=4": file,
 		"gh workflow run test.yml -R o/r -xRx/y":                                  nil,
 		"gh workflow run test.yml -R o/r -xr dev":                                 nil,

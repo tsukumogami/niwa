@@ -3,12 +3,13 @@ package shellops
 import (
 	"net/url"
 	"path"
+	"regexp"
+	"strconv"
 	"strings"
 )
 
-// ghValueFlags take the next word as their value under every gh command that
-// has them. A flag whose arity differs between subcommands (-m is --milestone
-// under pr create and --merge under pr merge) is left out, so it forks.
+// ghValueFlags and ghBoolFlags are the flags ghLeadingFlagsKnown takes before
+// gh's command group: the first take the next word as their value.
 var ghValueFlags = opts(
 	"-R", "--repo", "-b", "--body", "-F", "--body-file", "-t", "--title", "-B", "--base",
 	"-H", "--head", "-a", "--assignee", "-l", "--label", "--milestone", "-p", "--project",
@@ -22,7 +23,6 @@ var ghValueFlags = opts(
 	"--add-project", "--remove-project", "--reason", "-j", "--job",
 )
 
-// ghBoolFlags never take a value.
 var ghBoolFlags = opts(
 	"--merge", "--squash", "--rebase", "--auto", "--admin", "--disable-auto", "--delete-branch",
 	"-w", "--web", "--draft", "--prerelease", "--latest", "--generate-notes", "--verify-tag",
@@ -33,101 +33,242 @@ var ghBoolFlags = opts(
 
 const maxGhReadings = 8
 
-// ghReading is one way of reading gh's words: its positional words in order.
+// ReasonGhFlags: a gh command whose flags can't be read for certain.
+const ReasonGhFlags = "gh-flags"
+
+// ghFlagSet is the flags of one gh command, by each spelling (--body, -b).
+type ghFlagSet map[string]ghFlagDef
+
+type ghFlagDef struct {
+	name  string // the long spelling
+	value bool   // it takes a value
+}
+
+// ghFlagsOf builds a set from words written name, name/x with its short
+// letter, or either with a trailing = when the flag takes a value.
+func ghFlagsOf(words string) ghFlagSet {
+	set := ghFlagSet{"--help": {name: "--help"}}
+	for _, w := range strings.Fields(words) {
+		w, value := strings.CutSuffix(w, "=")
+		long, short, _ := strings.Cut(w, "/")
+		d := ghFlagDef{name: "--" + long, value: value}
+		set[d.name] = d
+		if short != "" {
+			set["-"+short] = d
+		}
+	}
+	return set
+}
+
+// ghFlags are the flags of each gh command that can take a guarded step,
+// from the source of gh v2.108.0 (pkg/cmd). Each takes a value, or takes
+// none, in the manual of gh 2.100.0 as well.
+var ghFlags = map[string]ghFlagSet{
+	"pr merge": ghFlagsOf("repo/R= admin author-email/A= auto body/b= body-file/F= delete-branch/d disable-auto " +
+		"match-head-commit= merge/m rebase/r squash/s subject/t="),
+	"pr close":       ghFlagsOf("repo/R= comment/c= delete-branch/d"),
+	"pr comment":     ghFlagsOf("repo/R= " + ghCommentFlags),
+	"pr review":      ghFlagsOf("repo/R= approve/a body/b= body-file/F= comment/c request-changes/r"),
+	"issue comment":  ghFlagsOf("repo/R= " + ghCommentFlags),
+	"issue close":    ghFlagsOf("repo/R= comment/c= duplicate-of= reason/r="),
+	"issue transfer": ghFlagsOf("repo/R="),
+	"release create": ghFlagsOf(ghReleaseCreateFlags),
+	"release new":    ghFlagsOf(ghReleaseCreateFlags),
+	"release edit": ghFlagsOf("repo/R= discussion-category= draft latest notes/n= notes-file/F= prerelease tag= " +
+		"target= title/t= verify-tag"),
+	"workflow run": ghFlagsOf("repo/R= field/F= json raw-field/f= ref/r="),
+	"run rerun":    ghFlagsOf("repo/R= debug/d failed job/j="),
+	"repo delete":  ghFlagsOf("accept-cascading-deletion-of-private-forks confirm yes"),
+	// -h is --homepage here.
+	"repo edit": ghFlagsOf("accept-visibility-change-consequences add-topic= allow-forking allow-update-branch " +
+		"default-branch= delete-branch-on-merge description/d= enable-advanced-security enable-auto-merge " +
+		"enable-discussions enable-issues enable-merge-commit enable-projects enable-rebase-merge " +
+		"enable-secret-scanning enable-secret-scanning-push-protection enable-squash-merge enable-wiki " +
+		"homepage/h= remove-topic= squash-merge-commit-message= template visibility="),
+	"repo archive": ghFlagsOf("confirm yes/y"),
+	"repo rename":  ghFlagsOf("repo/R= confirm yes/y"),
+	"repo sync":    ghFlagsOf("branch/b= force source/s="),
+	"alias set":    ghFlagsOf("clobber shell/s"),
+	"api": ghFlagsOf("allow-escape-sequences cache= field/F= header/H= hostname= include/i input= jq/q= method/X= " +
+		"paginate preview/p= raw-field/f= silent slurp template/t= verbose"),
+}
+
+const (
+	ghCommentFlags = "attach= body/b= body-file/F= create-if-none delete-last edit-last editor/e web/w yes"
+
+	ghReleaseCreateFlags = "repo/R= discussion-category= draft/d fail-on-no-commits generate-notes latest notes/n= " +
+		"notes-file/F= notes-from-tag notes-start-tag= prerelease/p target= title/t= verify-tag"
+)
+
+// ghReading is one way of reading gh's words: its positional words in order,
+// the command group and subcommand first, and its flags.
 type ghReading struct {
-	pos []arg
-	// value flags seen, by name, with their values, for the api reader.
+	pos   []arg
 	flags []ghFlag
 	// allLiteral: every one of gh's words is known before the line runs.
 	allLiteral bool
+	// unknown: a flag the command's set doesn't have. hidden: one that may
+	// be, or may hold, any flag of the command.
+	unknown, hidden bool
 }
 
 type ghFlag struct {
-	name  string
+	name  string // the long spelling, whichever the line has
 	value arg
 	has   bool
+	// unsure: the word before it may take it as its value.
+	unsure bool
 }
 
-// ghReadings splits gh's words into positionals and flags. An unknown flag
-// is read both ways, as a flag alone and as taking the next word; the second
-// return is false when the readings passed maxGhReadings.
-func ghReadings(rest []arg) ([]ghReading, bool) {
-	ok := true
+// ghPath is one way of finding gh's command: its words, and the rest.
+type ghPath struct {
+	words, args []arg
+	// alt: not the way gh's flag library finds it, if every flag before
+	// the command is one gh has.
+	alt bool
+}
+
+// ghPaths finds the command as gh's library does (cobra v1.10.2, Find): a
+// flag before it takes the next word unless its value is in its own word,
+// several short flags share the word, or it is --help or --version. Any
+// other flag than --repo, and one with a run-time part, is read the other
+// way too. The second return is false past maxGhReadings.
+func ghPaths(rest []arg) ([]ghPath, bool) {
 	type state struct {
-		r ghReading
-		i int
+		words []int
+		i     int
+		alt   bool
 	}
-	var out []ghReading
-	stack := []state{{i: 0}}
+	ok := true
+	var out []ghPath
+	stack := []state{{}}
 	for len(stack) > 0 {
 		st := stack[len(stack)-1]
 		stack = stack[:len(stack)-1]
-		r := st.r
-		i := st.i
-		for i < len(rest) {
-			a := rest[i]
+		dash := false
+		for st.i < len(rest) && len(st.words) < 2 {
+			a := rest[st.i]
 			v := a.val
+			if len(st.words) == 1 {
+				if g := rest[st.words[0]].val; g != "alias" && ghGated[g] == nil {
+					break
+				}
+			}
 			switch {
-			case !a.literal && strings.HasPrefix(v, "-"):
-				// A flag-shaped word with a run-time part: it may take a
-				// value or not.
-				i++
+			case dash || len(v) < 2 || v[0] != '-':
+				st.words = append(st.words, st.i)
+				st.i++
 				continue
 			case v == "--" && a.literal:
-				r.pos = append(r.pos, rest[i+1:]...)
-				i = len(rest)
+				dash = true
+				st.i++
 				continue
-			case strings.HasPrefix(v, "-") && len(v) > 1 && a.literal:
-				if name, val, has := strings.Cut(v, "="); has && strings.HasPrefix(v, "--") {
-					r.flags = append(r.flags, ghFlag{name: name, value: arg{val: val, literal: a.literal}, has: true})
-					i++
-					continue
-				}
-				if ghValueFlags[v] {
-					f := ghFlag{name: v}
-					if i+1 < len(rest) {
-						f.value, f.has = rest[i+1], true
-					}
-					r.flags = append(r.flags, f)
-					i += 2
-					continue
-				}
-				if ghBoolFlags[v] {
-					r.flags = append(r.flags, ghFlag{name: v})
-					i++
-					continue
-				}
-				// Attached short value: -XPUT, -fquery=..., -Rowner/repo.
-				if len(v) > 2 && v[1] != '-' && ghValueFlags[v[:2]] {
-					r.flags = append(r.flags, ghFlag{name: v[:2], value: arg{val: v[2:], literal: a.literal}, has: true})
-					i++
-					continue
-				}
-				// Unknown: fork.
+			}
+			known, _, _ := strings.Cut(v, NonLiteral)
+			own := strings.Contains(known, "=") || a.literal && v[1] != '-' && len(v) > 2
+			if own || a.literal && (v == "--help" || v == "--version") {
+				st.i++
+				continue
+			}
+			next, other := st.i+2, st.i+1
+			if !a.literal {
+				next, other = other, next
+			}
+			if !a.literal || v != "-R" && v != "--repo" {
 				if len(out)+len(stack)+1 >= maxGhReadings {
 					ok = false
-					r.flags = append(r.flags, ghFlag{name: v})
-					i++
-					continue
+				} else {
+					stack = append(stack, state{words: append([]int(nil), st.words...), i: other, alt: true})
 				}
-				alt := ghReading{pos: append([]arg(nil), r.pos...), flags: append([]ghFlag(nil), r.flags...)}
-				f := ghFlag{name: v}
-				if i+1 < len(rest) {
-					f.value, f.has = rest[i+1], true
-				}
-				alt.flags = append(alt.flags, f)
-				stack = append(stack, state{r: alt, i: i + 2})
-				r.flags = append(r.flags, ghFlag{name: v})
-				i++
-				continue
-			default:
-				r.pos = append(r.pos, a)
-				i++
+			}
+			st.i = next
+		}
+		p := ghPath{alt: st.alt}
+		for i, a := range rest {
+			if len(st.words) > 0 && i == st.words[0] || len(st.words) > 1 && i == st.words[1] {
+				p.words = append(p.words, a)
+			} else {
+				p.args = append(p.args, a)
 			}
 		}
-		out = append(out, r)
+		out = append(out, p)
 	}
 	return out, ok
+}
+
+// readGhFlags splits a command's words by its flags as gh's library does
+// (pflag v1.1.0): the letters of a short word are read one by one until one
+// takes a value, which is the rest of the word, after an = if there is one,
+// or the next word.
+func readGhFlags(words, args []arg, set ghFlagSet) ghReading {
+	r := ghReading{pos: append([]arg(nil), words...)}
+	// shaky: the word before may take this one as its value.
+	shaky := false
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		v := a.val
+		unsure := shaky
+		shaky = false
+		if v == "--" && a.literal {
+			r.pos = append(r.pos, args[i+1:]...)
+			break
+		}
+		if len(v) < 2 || v[0] != '-' {
+			r.pos = append(r.pos, a)
+			continue
+		}
+		own := func(d ghFlagDef, val string) {
+			r.flags = append(r.flags, ghFlag{name: d.name, has: true, unsure: unsure,
+				value: arg{val: val, literal: a.literal, glob: a.glob}})
+		}
+		bare := func(d ghFlagDef) {
+			f := ghFlag{name: d.name, unsure: unsure}
+			if d.value && i+1 < len(args) {
+				i++
+				f.value, f.has = args[i], true
+			}
+			r.flags = append(r.flags, f)
+		}
+		if strings.HasPrefix(v, "--") {
+			name, val, has := strings.Cut(v, "=")
+			switch d, ok := set[name]; {
+			case !ok:
+				r.unknown, shaky = true, !has
+				r.hidden = r.hidden || strings.Contains(name, NonLiteral)
+			case has:
+				own(d, val)
+			default:
+				bare(d)
+			}
+			continue
+		}
+		for s := v[1:]; s != ""; {
+			letter, val := s[:1], s[1:]
+			d, ok := set["-"+letter]
+			if !ok && letter == "h" {
+				// The library's own help letter.
+				d, ok = set["--help"], true
+			}
+			switch {
+			case !ok:
+				r.unknown, shaky = true, true
+				r.hidden = r.hidden || val != "" || letter == NonLiteral
+				val = ""
+			case len(val) > 1 && val[0] == '=':
+				own(d, val[1:])
+				val = ""
+			case d.value && val != "":
+				own(d, val)
+				// A run-time value may be empty; then the next word is it.
+				shaky = strings.HasPrefix(val, NonLiteral)
+				val = ""
+			default:
+				bare(d)
+			}
+			s = val
+		}
+	}
+	return r
 }
 
 // ghLeadingFlagsKnown reports whether every flag before gh's command group
@@ -169,25 +310,11 @@ func (r ghReading) help() bool {
 	}
 	help := false
 	for _, f := range r.flags {
-		switch {
-		case f.name == "--help" || f.name == "-h":
-			help = !f.has
-		case strings.HasPrefix(f.name, "-h="):
-			help = false
+		if f.name == "--help" {
+			help = !f.has && !f.unsure
 		}
 	}
 	return help
-}
-
-func (r ghReading) flag(names ...string) (ghFlag, bool) {
-	for _, f := range r.flags {
-		for _, n := range names {
-			if f.name == n {
-				return f, true
-			}
-		}
-	}
-	return ghFlag{}, false
 }
 
 func (r ghReading) flagsNamed(names ...string) []ghFlag {
@@ -200,6 +327,40 @@ func (r ghReading) flagsNamed(names ...string) []ghFlag {
 		}
 	}
 	return out
+}
+
+// switched reads a flag that takes no value: on when the command has it,
+// alone or with a value the library reads as true. sure is false when it
+// is there twice or its value can't be read.
+func (r ghReading) switched(name string) (set, on, sure bool) {
+	fs := r.flagsNamed(name)
+	if len(fs) == 0 {
+		return false, false, true
+	}
+	f := fs[0]
+	if len(fs) > 1 || f.unsure {
+		return true, false, false
+	}
+	if !f.has {
+		return true, true, true
+	}
+	on, err := strconv.ParseBool(f.value.val)
+	return true, on, err == nil && f.value.literal && !f.value.glob
+}
+
+// mayHideFlag reports a word only known at run time that may be a flag:
+// one that starts with its run-time part, on a line with more words than
+// the command takes.
+func (r ghReading) mayHideFlag(takes int) bool {
+	if len(r.pos) <= takes {
+		return false
+	}
+	for _, a := range r.pos {
+		if !a.literal && strings.HasPrefix(a.val, NonLiteral) {
+			return true
+		}
+	}
+	return false
 }
 
 // The gh command groups and their subcommands. A gated group's subcommand
@@ -238,12 +399,26 @@ var ghUngated = opts(
 	"extensions", "alias", "api",
 )
 
+// ghFlagsFor is the flag set of the command words name, and whether that
+// command can take a guarded step. Of any other command only --repo and
+// --help are known.
+func ghFlagsFor(words []arg) (ghFlagSet, bool) {
+	var key []string
+	for _, w := range words {
+		key = append(key, w.val)
+	}
+	if set, ok := ghFlags[strings.Join(key, " ")]; ok {
+		return set, true
+	}
+	return ghFlagsOf("repo/R="), false
+}
+
 // gh reads a gh command.
 func (c *classifier) gh(rest []arg, argvW []string, sc *scope, depth int, via string) {
 	if !ghLeadingFlagsKnown(rest) {
 		c.unresolved(ReasonUnmodelled, ghKinds, argvW, sc, via)
 	}
-	readings, ok := ghReadings(rest)
+	paths, ok := ghPaths(rest)
 	if !ok {
 		c.unresolved(ReasonLimit, ghKinds, argvW, sc, via)
 	}
@@ -256,7 +431,12 @@ func (c *classifier) gh(rest []arg, argvW []string, sc *scope, depth int, via st
 			break
 		}
 	}
-	for _, r := range readings {
+	for _, p := range paths {
+		set, guarded := ghFlagsFor(p.words)
+		if p.alt && !guarded {
+			continue
+		}
+		r := readGhFlags(p.words, p.args, set)
 		r.allLiteral = allLiteral
 		c.ghReading(r, argvW, sc, depth, via)
 	}
@@ -326,14 +506,10 @@ func (c *classifier) ghReading(r ghReading, argvW []string, sc *scope, depth int
 	case "release create", "release new":
 		op(ReleaseCreate)
 	case "release edit":
-		if f, ok := r.flag("--draft"); ok {
-			if !f.has || f.value.val != "false" && f.value.literal {
-				return
-			}
-			if !f.value.literal {
-				unres(ReasonNonLiteralWord, ReleaseCreate)
-				return
-			}
+		set, on, sure := r.switched("--draft")
+		if !sure || r.unknown || r.mayHideFlag(3) {
+			unres(ReasonGhFlags, ReleaseCreate)
+		} else if set && !on {
 			op(ReleaseCreate)
 		}
 	case "workflow run":
@@ -355,7 +531,9 @@ func (c *classifier) ghReading(r ghReading, argvW []string, sc *scope, depth int
 	case "repo edit", "repo archive", "repo rename":
 		op(ForgeSettings)
 	case "repo sync":
-		if _, ok := r.flag("--force"); ok {
+		if _, on, sure := r.switched("--force"); !sure || r.unknown || r.mayHideFlag(3) {
+			unres(ReasonGhFlags, ForcePush)
+		} else if on {
 			op(ForcePush)
 		}
 	}
@@ -378,7 +556,7 @@ func (c *classifier) workflowName(w arg, r ghReading, argvW []string, sc *scope,
 		return
 	}
 	var t *RunTarget
-	if isWorkflowFile(w.val) && repoSegment(w.val) && dispatchFlagsKnown(r) {
+	if isWorkflowFile(w.val) && repoSegment(w.val) && !r.unknown && len(r.pos) == 3 {
 		if t = c.repoTarget(sc, r, ""); t != nil {
 			t.Workflow = w.val
 		}
@@ -387,42 +565,22 @@ func (c *classifier) workflowName(w arg, r ghReading, argvW []string, sc *scope,
 		Argv: argvW, Dir: sc.dirOrEmpty(), Via: via, Run: t})
 }
 
-// rerunFlags are the flags gh run rerun has.
-var rerunFlags = opts("-R", "--repo", "-j", "--job", "--failed", "-d", "--debug")
-
 // rerunTarget is the run or the job a gh run rerun names, or nil when the
 // line doesn't name exactly one: a job counts when --job, in all its
 // spellings together, is there once and no run is named beside it, and every
-// flag has to be one of rerunFlags, each a word of its own.
+// flag has to be one gh run rerun has.
 func (c *classifier) rerunTarget(sc *scope, r ghReading) *RunTarget {
-	for _, f := range r.flags {
-		if !rerunFlags[f.name] {
-			return nil
-		}
+	if r.unknown {
+		return nil
 	}
-	jobs := r.flagsNamed("-j", "--job")
+	jobs := r.flagsNamed("--job")
 	switch {
 	case len(jobs) == 0 && len(r.pos) == 3:
 		return c.runTarget(sc, r.pos[2], false, r, "")
-	case len(jobs) == 1 && jobs[0].has && len(r.pos) == 2:
+	case len(jobs) == 1 && jobs[0].has && !jobs[0].unsure && len(r.pos) == 2:
 		return c.runTarget(sc, jobs[0].value, true, r, "")
 	}
 	return nil
-}
-
-// dispatchFlags are the flags gh workflow run has.
-var dispatchFlags = opts("-R", "--repo", "-f", "--raw-field", "-F", "--field", "--json", "-r", "--ref")
-
-// dispatchFlagsKnown reports whether every flag of a gh workflow run is one
-// of dispatchFlags, each a word of its own. What follows -r in its word is
-// the ref.
-func dispatchFlagsKnown(r ghReading) bool {
-	for _, f := range r.flags {
-		if !dispatchFlags[f.name] && !strings.HasPrefix(f.name, "-r") {
-			return false
-		}
-	}
-	return true
 }
 
 func isWorkflowFile(name string) bool {
@@ -509,12 +667,12 @@ func (c *classifier) repoTarget(sc *scope, r ghReading, repo string) *RunTarget 
 	}
 	t := &RunTarget{}
 	if repo == "" {
-		rs := r.flagsNamed("-R", "--repo")
+		rs := r.flagsNamed("--repo")
 		if len(rs) > 1 {
 			return nil
 		}
 		if len(rs) == 1 {
-			if !rs[0].has || !rs[0].value.literal || rs[0].value.glob {
+			if !rs[0].has || rs[0].unsure || !rs[0].value.literal || rs[0].value.glob {
 				return nil
 			}
 			repo = rs[0].value.val
@@ -562,7 +720,7 @@ func (c *classifier) apiTarget(r ghReading, ep arg, segs []string, sc *scope) *R
 		}
 		repo = segs[1] + "/" + segs[2]
 	}
-	if _, ok := r.flag("-R", "--repo"); ok {
+	if r.unknown {
 		return nil
 	}
 	var t *RunTarget
@@ -584,7 +742,7 @@ func (c *classifier) apiTarget(r ghReading, ep arg, segs []string, sc *scope) *R
 		return nil
 	}
 	if len(hs) == 1 {
-		if !hs[0].has || !hs[0].value.literal || hs[0].value.glob || !hostName(hs[0].value.val) {
+		if !hs[0].has || hs[0].unsure || !hs[0].value.literal || hs[0].value.glob || !hostName(hs[0].value.val) {
 			return nil
 		}
 		t.Host = hs[0].value.val
@@ -645,7 +803,12 @@ func (c *classifier) ghAlias(r ghReading, argvW []string, sc *scope, depth int, 
 		c.unresolved(ReasonNonLiteralText, ghKinds, argvW, sc, ViaExecSlot)
 		return
 	}
-	_, shell := r.flag("-s", "--shell")
+	_, shell, sure := r.switched("--shell")
+	if !sure || r.unknown || r.mayHideFlag(4) || exp.val == "-" {
+		// - reads the expansion from standard input.
+		c.unresolved(ReasonGhFlags, ghKinds, argvW, sc, via)
+		return
+	}
 	if strings.HasPrefix(exp.val, "!") {
 		shell = true
 		exp.val = exp.val[1:]
@@ -664,6 +827,24 @@ type apiField struct {
 	literal bool
 }
 
+// ghFilled matches the names gh api fills in from the current repository, in
+// the endpoint and in a typed field.
+var ghFilled = regexp.MustCompile(`:(owner|repo|branch)\b|\{(owner|repo|branch)\}`)
+
+// ghFillsPath reports an endpoint whose path gh fills in anywhere but in the
+// owner and the repository of repos/{owner}/{repo}, which are a segment each.
+func ghFillsPath(ep string) bool {
+	p, _, _ := strings.Cut(ep, "?")
+	segs := strings.Split(strings.TrimPrefix(p, "/"), "/")
+	for i, s := range segs {
+		m := ghFilled.FindString(s)
+		if m != "" && (segs[0] != "repos" || i > 2 || strings.Contains(s, "branch")) {
+			return true
+		}
+	}
+	return false
+}
+
 // ghAPI reads gh api: the endpoint, the method and the fields.
 func (c *classifier) ghAPI(r ghReading, argvW []string, sc *scope, via string) {
 	op := func(k Kind) {
@@ -679,35 +860,51 @@ func (c *classifier) ghAPI(r ghReading, argvW []string, sc *scope, via string) {
 	// Fields.
 	var fields []apiField
 	fieldsKnown := true
-	for _, f := range r.flagsNamed("-f", "--raw-field", "-F", "--field") {
+	for _, f := range r.flagsNamed("--raw-field", "--field") {
 		if !f.has || !f.value.literal {
 			fieldsKnown = false
 			continue
 		}
 		k, v, _ := strings.Cut(f.value.val, "=")
-		typed := f.name == "-F" || f.name == "--field"
-		if typed && strings.HasPrefix(v, "@") {
-			fields = append(fields, apiField{key: k, literal: false})
-			continue
+		// A key ends at its first [, which gh reads as a nested one's start.
+		k, _, nested := strings.Cut(k, "[")
+		lit := !nested && !(f.name == "--field" && (strings.HasPrefix(v, "@") || ghFilled.MatchString(v)))
+		for i := range fields {
+			if strings.EqualFold(fields[i].key, k) {
+				// Named twice: it isn't clear which one counts.
+				fields[i].literal, lit = false, false
+			}
 		}
-		fields = append(fields, apiField{key: k, val: v, literal: true})
+		fields = append(fields, apiField{key: k, val: v, literal: lit})
 	}
-	if _, ok := r.flag("--input"); ok {
+	if len(r.flagsNamed("--input")) > 0 {
 		fieldsKnown = false
 	}
 	method := "GET"
 	if len(fields) > 0 || !fieldsKnown {
 		method = "POST"
 	}
-	// gh keeps the last -X it's given, and the method's case doesn't
-	// matter: -X PUT, -XPUT and --method=put all read alike.
-	if ms := r.flagsNamed("-X", "--method"); len(ms) > 0 {
-		f := ms[len(ms)-1]
-		if !f.has || !f.value.literal {
-			unres(ReasonNonLiteralWord, ghKinds...)
-			return
+	// gh api takes one endpoint; with two words it isn't clear which is it.
+	unsure := r.hidden || len(r.pos) > 2
+	if ms := r.flagsNamed("--method"); len(ms) > 0 {
+		body := method == "POST"
+		method = "GET"
+		for _, f := range ms {
+			if !f.has || !f.value.literal {
+				unres(ReasonNonLiteralWord, ghKinds...)
+				return
+			}
+			// The method's case doesn't matter. Of two, one that writes
+			// names the step the refusal is for.
+			if m := strings.ToUpper(f.value.val); method == "GET" || m != "GET" && m != "HEAD" {
+				method = m
+			}
+			unsure = unsure || len(ms) > 1 || f.unsure && body
 		}
-		method = strings.ToUpper(f.value.val)
+	}
+	read := method == "GET" || method == "HEAD"
+	if unsure || r.unknown && !read {
+		unres(ReasonGhFlags, ghKinds...)
 	}
 	if !ep.literal || ep.glob {
 		// An endpoint built at run time, or an unquoted glob
@@ -717,7 +914,6 @@ func (c *classifier) ghAPI(r ghReading, argvW []string, sc *scope, via string) {
 		// nothing, whatever the path, unless a glob could match the graphql
 		// endpoint, whose query may be a mutation. A glob qualifier can run
 		// code of its own.
-		read := method == "GET" || method == "HEAD"
 		globGraphQL := ep.glob && !strings.Contains(ep.val, NonLiteral) && globCouldBeGraphQL(ep.pattern())
 		if !read || ep.hasQual || globGraphQL {
 			unres(ReasonNonLiteralWord, ghKinds...)
@@ -744,13 +940,21 @@ func (c *classifier) ghAPI(r ghReading, argvW []string, sc *scope, via string) {
 		if !f.literal {
 			return false, true
 		}
+		if want == "true" || want == "false" {
+			// Only a plain true or false is known.
+			known := strings.EqualFold(f.val, "true") || strings.EqualFold(f.val, "false")
+			return known && strings.EqualFold(f.val, want), !known
+		}
 		return strings.EqualFold(f.val, want), false
 	}
 	if len(segs) == 1 && segs[0] == "graphql" {
 		c.ghGraphQL(fields, fieldsKnown, argvW, sc, via)
 		return
 	}
-	if method == "GET" || method == "HEAD" {
+	if ghFillsPath(ep.val) && (!read || len(segs) == 1) {
+		unres(ReasonGhFlags, ghKinds...)
+	}
+	if read {
 		return
 	}
 	n := len(segs)

@@ -1,0 +1,139 @@
+package shellops
+
+import (
+	"strings"
+	"testing"
+)
+
+// Each guarded gh command reads the same with its flags as words of their
+// own, joined in one word, and written --flag=value.
+func TestGhGuardedCommandForms(t *testing.T) {
+	const rerun = "?release-workflow"
+	for _, tc := range []struct{ plain, joined, equals, want string }{
+		{"gh pr merge 1 -s -d -t x -R o/r", "gh pr merge 1 -sdtx -Ro/r", "gh pr merge 1 --squash=true --subject=x --repo=o/r", "pr-merge"},
+		{"gh pr close 1 -d -c x", "gh pr close 1 -dcx", "gh pr close 1 --comment=x", "pr-close"},
+		{"gh pr comment 1 -b x", "gh pr comment 1 -bx", "gh pr comment 1 --body=x", "posting"},
+		{"gh pr review 1 -a -b x", "gh pr review 1 -abx", "gh pr review 1 --approve --body=x", "posting"},
+		{"gh issue comment 1 -b x", "gh issue comment 1 -bx", "gh issue comment 1 --body=x", "posting"},
+		{"gh issue close 1 -r completed", "gh issue close 1 -rcompleted", "gh issue close 1 --reason=completed", "issue-close"},
+		{"gh issue transfer 1 o/x -R o/r", "gh issue transfer 1 o/x -Ro/r", "gh issue transfer 1 o/x --repo=o/r", "issue-close"},
+		{"gh release create v1 -d -t x", "gh release create v1 -dtx", "gh release create v1 --draft=true --title=x", "release-create"},
+		{"gh release new v1 -d -t x", "gh release new v1 -dtx", "gh release new v1 --title=x", "release-create"},
+		{"gh release edit v1 -n x --draft=false", "gh release edit v1 -nx --draft=false", "gh release edit v1 --notes=x --draft=false", "release-create"},
+		{"gh workflow run prepare-release.yml -r main", "gh workflow run prepare-release.yml -rmain", "gh workflow run prepare-release.yml --ref=main", "release-workflow"},
+		{"gh workflow run -f a=1 prepare-release.yml", "gh workflow run -fa=1 prepare-release.yml", "gh workflow run --raw-field=a=1 prepare-release.yml", "release-workflow"},
+		{"gh run rerun -d -j 7", "gh run rerun -dj7", "gh run rerun --debug --job=7", rerun},
+		{"gh repo delete o/r --yes", "gh repo delete --yes o/r", "gh repo delete o/r --yes=true", "repo-delete"},
+		{"gh repo edit -d x -h https://x", "gh repo edit -dx -hhttps://x", "gh repo edit --description=x --homepage=https://x", "forge-settings"},
+		{"gh repo archive o/r -y", "gh repo archive -y o/r", "gh repo archive o/r --yes=true", "forge-settings"},
+		{"gh repo rename x -y -R o/r", "gh repo rename x -yRo/r", "gh repo rename x --yes --repo=o/r", "forge-settings"},
+		{"gh repo sync -b main --force", "gh repo sync -bmain --force", "gh repo sync --branch=main --force=true", "force-push"},
+		{"gh alias set -s x 'gh pr merge 1'", "gh alias set x -s 'gh pr merge 1'", "gh alias set --shell=true x 'gh pr merge 1'", "pr-merge"},
+
+		{"gh api -i -X PUT repos/o/r/pulls/1/merge", "gh api -iXPUT repos/o/r/pulls/1/merge", "gh api -i --method=PUT repos/o/r/pulls/1/merge", "pr-merge"},
+		{"gh api -i -X PUT repos/o/r/pulls/1/merge", "gh api -iX PUT repos/o/r/pulls/1/merge", "gh api -iX=PUT repos/o/r/pulls/1/merge", "pr-merge"},
+		{"gh api -i -X DELETE repos/o/r", "gh api -iXDELETE repos/o/r", "gh api --method=DELETE repos/o/r", "repo-delete"},
+		{"gh api -i -X PATCH repos/o/r", "gh api -iXPATCH repos/o/r", "gh api --method=PATCH repos/o/r", "forge-settings"},
+		{"gh api -i -f state=closed repos/o/r/pulls/1", "gh api -ifstate=closed repos/o/r/pulls/1", "gh api --raw-field=state=closed repos/o/r/pulls/1", "pr-close"},
+		{"gh api -i -F state=closed repos/o/r/issues/1", "gh api -iF state=closed repos/o/r/issues/1", "gh api -iF=state=closed repos/o/r/issues/1", "issue-close"},
+		{"gh api -i -f body=x repos/o/r/issues/1/comments", "gh api -ifbody=x repos/o/r/issues/1/comments", "gh api --field=body=x repos/o/r/issues/1/comments", "posting"},
+		{"gh api -i -f tag_name=v1 repos/o/r/releases", "gh api -iftag_name=v1 repos/o/r/releases", "gh api --raw-field=tag_name=v1 repos/o/r/releases", "release-create"},
+		{"gh api -X PATCH -F draft=false repos/o/r/releases/1", "gh api -iXPATCH -Fdraft=false repos/o/r/releases/1", "gh api --method=PATCH --field=draft=false repos/o/r/releases/1", "release-create"},
+		{"gh api -i -f ref=main repos/o/r/actions/workflows/prepare-release.yml/dispatches", "gh api -ifref=main repos/o/r/actions/workflows/prepare-release.yml/dispatches", "gh api --raw-field=ref=main repos/o/r/actions/workflows/prepare-release.yml/dispatches", "release-workflow"},
+		{"gh api -i -X POST repos/o/r/actions/runs/5/rerun", "gh api -iXPOST repos/o/r/actions/runs/5/rerun", "gh api --method=POST repos/o/r/actions/runs/5/rerun", rerun},
+		{"gh api -f ref=refs/tags/v1 repos/o/r/git/refs", "gh api -ifref=refs/tags/v1 repos/o/r/git/refs", "gh api --raw-field=ref=refs/tags/v1 repos/o/r/git/refs", "tag-push"},
+		{"gh api -X PATCH -F force=true repos/o/r/git/refs/heads/x", "gh api -iXPATCH -Fforce=true repos/o/r/git/refs/heads/x", "gh api --method=PATCH --field=force=true repos/o/r/git/refs/heads/x", "force-push"},
+		{"gh api -X PUT -f branch=main repos/o/r/contents/a", "gh api -iXPUT -fbranch=main repos/o/r/contents/a", "gh api --method=PUT --raw-field=branch=main repos/o/r/contents/a", "protected-push"},
+	} {
+		for form, cmd := range map[string]string{"plain": tc.plain, "joined": tc.joined, "equals": tc.equals} {
+			opts := testOpts()
+			opts.Posting = tc.want == "posting"
+			if got := summary(Classify(cmd, opts)); got != tc.want {
+				t.Errorf("%s: %s\n got: %q\nwant: %q", form, cmd, got, tc.want)
+			}
+		}
+	}
+}
+
+// Flags are read by the rules of gh's flag library.
+func TestGhFlagRules(t *testing.T) {
+	runCases(t, []tcase{
+		{name: "a value in the next word is no flag", cmd: "gh pr merge 1 -t --help", want: "pr-merge"},
+		{name: "a joined letter takes the next word", cmd: "gh pr merge 1 -sb --help", want: "pr-merge"},
+		{name: "a joined help letter", cmd: "gh pr merge 1 -sh", want: ""},
+		{name: "help beside a short flag", cmd: "gh pr merge 1 -s -h", want: ""},
+		{name: "the homepage letter of repo edit", cmd: "gh repo edit o/r -h https://x --enable-wiki", want: "forge-settings"},
+		{name: "joined flags before the subcommand", cmd: "gh pr -db merge view 1", want: "pr-merge"},
+		{name: "a repository before the subcommand", cmd: "gh pr -R o/r merge 1", want: "pr-merge"},
+		{name: "a run-time flag before the subcommand", cmd: `gh pr "-$X" view merge 1`, want: "pr-merge"},
+
+		{name: "true and false: false", cmd: "gh release edit v1 --draft=false", want: "release-create"},
+		{name: "true and false: 0", cmd: "gh release edit v1 --draft=0", want: "release-create"},
+		{name: "true and false: F", cmd: "gh release edit v1 --draft=F", want: "release-create"},
+		{name: "true and false: 1", cmd: "gh release edit v1 --draft=1", want: ""},
+		{name: "true and false: T", cmd: "gh release edit v1 --draft=T", want: ""},
+		{name: "true and false: neither", cmd: "gh release edit v1 --draft=no", want: "?release-create"},
+		{name: "force off", cmd: "gh repo sync --force=false", want: ""},
+		{name: "shell off", cmd: "gh alias set --shell=false x 'pr merge 1'", want: "pr-merge"},
+
+		{name: "draft twice", cmd: "gh release edit v1 --draft --draft=false", want: "?release-create"},
+		{name: "draft twice alike", cmd: "gh release edit v1 --draft --draft", want: "?release-create"},
+		{name: "force twice", cmd: "gh repo sync --force --force=false", want: "?force-push"},
+		{name: "shell twice", cmd: "gh alias set -s --shell=false x y", want: ghAll},
+		{name: "method twice", cmd: "gh api -X GET --method=GET repos/o/r", want: ghAll},
+		{name: "state twice", cmd: "gh api -f state=open -f state=closed repos/o/r/pulls/1", want: "?pr-close"},
+		{name: "query twice", cmd: "gh api graphql -f query='{ a }' -f query='{ b }'", want: gqlInput},
+		{name: "labels twice", cmd: "gh api -f 'labels[]=a' -f 'labels[]=b' repos/o/r/issues/1", want: ""},
+		{name: "a nested state", cmd: "gh api -f 'state[=closed' repos/o/r/issues/1", want: "?issue-close"},
+
+		{name: "a state gh fills in", cmd: "gh api -F state={branch} repos/o/r/issues/1", want: "?issue-close"},
+		{name: "a ref gh fills in", cmd: "gh api -F ref=refs/heads/:branch repos/o/r/git/refs", want: "?protected-push,tag-push"},
+		{name: "a branch gh fills in the path", cmd: "gh api -XPATCH repos/{owner}/{repo}/git/refs/heads/{branch}", want: ghAll},
+		{name: "a repository gh fills in the path", cmd: "gh api -XPUT repos/{owner}/{repo}/pulls/1/merge", want: "pr-merge"},
+		{name: "draft as 0", cmd: "gh api -XPATCH -F draft=0 repos/o/r/releases/1", want: "?release-create"},
+		{name: "draft as True", cmd: "gh api -XPATCH -F draft=True repos/o/r/releases/1", want: ""},
+		{name: "force as 1", cmd: "gh api -XPATCH -F force=1 repos/o/r/git/refs/heads/x", want: "?force-push"},
+		{name: "force as FALSE", cmd: "gh api -XPATCH -F force=FALSE repos/o/r/git/refs/heads/x", want: ""},
+		{name: "two endpoints", cmd: "gh api -XDELETE user repos/o/r", want: ghAll},
+		{name: "a run-time word beside an alias", cmd: `gh alias set "$X" 'pr view' 'pr merge 1'`, want: ghAll},
+
+		{name: "an unknown flag of release edit", cmd: "gh release edit v1 --other", want: "?release-create"},
+		{name: "an unknown letter of release edit", cmd: "gh release edit v1 -zn x", want: "?release-create"},
+		{name: "an unknown flag of repo sync", cmd: "gh repo sync --other", want: "?force-push"},
+		{name: "an unknown flag of a write", cmd: "gh api --other -X DELETE repos/o/r/labels/x", want: ghAll},
+		{name: "an unknown letter with others", cmd: "gh api -zi repos/o/r", want: ghAll},
+		{name: "a run-time flag", cmd: `gh api "-$X" repos/o/r`, want: ghAll},
+		{name: "a run-time word beside the path", cmd: `gh api "$X" repos/o/r`, want: ghAll},
+		{name: "a run-time word beside the tag", cmd: `gh release edit v1 "$X"`, want: "?release-create"},
+		{name: "a run-time value", cmd: `gh release edit v1 --draft="$X"`, want: "?release-create"},
+		{name: "a run-time value that may be empty", cmd: `gh api -q"$Q" -XGET -f state=closed repos/o/r/issues/1`, want: ghAll},
+		{name: "an alias from standard input", cmd: "gh alias set x -", want: ghAll},
+	})
+}
+
+// Each set has its flags under both spellings, and one that decides a step
+// is in the set of the command it decides.
+func TestGhFlagSets(t *testing.T) {
+	for key, set := range ghFlags {
+		group, sub, _ := strings.Cut(key, " ")
+		if sub != "" && group != "alias" && !ghGated[group][sub] {
+			t.Errorf("%s: no such command", key)
+		}
+		for spelling, d := range set {
+			if set[d.name] != d {
+				t.Errorf("%s: %s has no long spelling", key, spelling)
+			}
+		}
+	}
+	for key, names := range map[string][]string{
+		"release edit": {"--draft"}, "repo sync": {"--force"}, "alias set": {"--shell"},
+		"run rerun": {"--job", "--repo"}, "workflow run": {"--repo"},
+		"api": {"--method", "--field", "--raw-field", "--input", "--hostname"},
+	} {
+		for _, n := range names {
+			if _, ok := ghFlags[key][n]; !ok {
+				t.Errorf("%s: %s is missing", key, n)
+			}
+		}
+	}
+}
