@@ -61,6 +61,9 @@ func TestCloneErrorsShowTheURLWithoutItsLogin(t *testing.T) {
 			"ssh://git:made-up-pw@host.invalid/r": "ssh://git@host.invalid/r",
 			madeUpNoParts:                         "the configured source",
 		} {
+			if want == "ssh://git@host.invalid/r" && childoutput.IsApart(ctx) {
+				want = "ssh://host.invalid/r"
+			}
 			t.Run(name+"/"+want, func(t *testing.T) {
 				_, err := (&Cloner{}).CloneWith(ctx, raw, filepath.Join(t.TempDir(), "x"), CloneOptions{}, NewReporterWithTTY(&syncBuffer{}, false))
 				if err == nil {
@@ -365,17 +368,27 @@ func TestRefusedSourcesAreShownWithoutTheLogin(t *testing.T) {
 func TestOverlayMessagesShowTheURLWithoutItsLogin(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	state := &InstanceState{OverlayURL: madeUpURL}
-	_, _, err := overlayChosen(state, "")
+	_, _, err := overlayChosen(t.Context(), state, "")
 	if err == nil {
 		t.Fatal("the overlay was found")
 	}
 	namesOnly(t, err.Error(), "the workspace overlay "+madeUpShown+" ")
 	state.OverlayURL = "https://" + madeUpLogin + "@host.invalid"
-	_, _, err = overlayChosen(state, "")
+	_, _, err = overlayChosen(t.Context(), state, "")
 	if err == nil {
 		t.Fatal("the overlay was found")
 	}
 	namesOnly(t, err.Error(), `cannot parse overlay URL "https://host.invalid"`)
+	state.OverlayURL = "ssh://deploy-user@host.invalid/org/repo"
+	for ctx, want := range map[context.Context]string{
+		t.Context():                    "locating the workspace overlay ssh://deploy-user@host.invalid/org/repo: ",
+		childoutput.Apart(t.Context()): "locating the workspace overlay ssh://host.invalid/org/repo; ",
+	} {
+		_, _, err = overlayChosen(ctx, state, "")
+		if err == nil || !strings.Contains(err.Error(), want) || childoutput.IsApart(ctx) && strings.Contains(err.Error(), "deploy-user") {
+			t.Errorf("apart %v: the error is %v, want %q in it", childoutput.IsApart(ctx), err, want)
+		}
+	}
 
 	out := &syncBuffer{}
 	EmitRank2Notice(NoticeIDRank2Overlay, madeUpURL, NewReporterWithTTY(out, false))
@@ -385,12 +398,12 @@ func TestOverlayMessagesShowTheURLWithoutItsLogin(t *testing.T) {
 func TestAFolderVariableIsNamedWithoutItsValue(t *testing.T) {
 	t.Setenv("CODEX_HOME", "made-up-token")
 	const want = "CODEX_HOME is set to a path that isn't absolute"
-	_, err := CodexConfigPath(t.TempDir())
+	_, err := CodexConfigPath(t.Context(), t.TempDir())
 	if err == nil {
 		t.Fatal("the value was taken")
 	}
 	namesOnly(t, err.Error(), want)
-	_, reason := declaredMCPConfigPath(t.TempDir(), agentplan.MCPCollisionSpec{ConfigDirEnv: "CODEX_HOME", ConfigDir: []string{".codex"}, ConfigFile: "config.toml"})
+	_, reason := declaredMCPConfigPath(t.Context(), t.TempDir(), agentplan.MCPCollisionSpec{ConfigDirEnv: "CODEX_HOME", ConfigDir: []string{".codex"}, ConfigFile: "config.toml"})
 	namesOnly(t, reason, want)
 }
 

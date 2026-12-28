@@ -14,6 +14,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/agent"
 	"github.com/tsukumogami/niwa/internal/agentplan"
 	"github.com/tsukumogami/niwa/internal/childoutput"
+	"github.com/tsukumogami/niwa/internal/childproc"
 	"github.com/tsukumogami/niwa/internal/pluginrecord"
 	"github.com/tsukumogami/niwa/internal/shownurl"
 	"github.com/tsukumogami/niwa/internal/workspace"
@@ -146,7 +147,7 @@ func PrewarmDeclaredPluginsWith(ctx context.Context, instanceRoot string, report
 			continue
 		}
 		target := marketplaceAddTarget(mkt.Source)
-		mkt.Source.Repo = shownurl.Marketplace(mkt.Source.Repo)
+		mkt.Source.Repo = childoutput.ShownURL(ctx, shownurl.Marketplace(mkt.Source.Repo))
 		shown := marketplaceAddTarget(mkt.Source)
 		err := RunClaudePluginCmd(ctx, instanceRoot, "marketplace", "add", target, "--scope", "local")
 		switch {
@@ -299,7 +300,7 @@ var RunClaudePluginCmd = func(ctx context.Context, dir string, args ...string) e
 	// caller falls back to the worker's own startup install.
 	ctx, cancel := context.WithTimeout(ctx, prewarmCmdTimeout)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, bin, append([]string{"plugin"}, args...)...)
+	cmd := childproc.Command(ctx, bin, append([]string{"plugin"}, args...)...)
 	cmd.Dir = dir
 	// On an unattended run the command, and the git it runs to clone a
 	// marketplace, gets the run's git settings. Standard input stays the null

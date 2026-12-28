@@ -1,14 +1,15 @@
 package workspace
 
 import (
+	"context"
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 
 	"github.com/tsukumogami/niwa/internal/agentplan"
+	"github.com/tsukumogami/niwa/internal/childproc"
 )
 
 // This file is the workspace half of the probe seam. A producer that composes a
@@ -36,13 +37,13 @@ const ownerProbeBytes = 4096
 // else degrades in the safe direction: a path niwa cannot read or cannot
 // classify is foreign, and a committed file it cannot read as a regular file is
 // left out of the composition with a refusal to report.
-func probeContextTree(spec agentplan.ContextProbeSpec) (agentplan.ContextProbe, error) {
+func probeContextTree(ctx context.Context, spec agentplan.ContextProbeSpec) (agentplan.ContextProbe, error) {
 	probe := agentplan.ContextProbe{Dir: spec.Dir, OwnedPath: spec.OwnedPath}
 	if spec.OwnedPath == "" {
 		return probe, nil
 	}
 
-	owned, err := probeOwnership(spec.OwnedPath, spec.OwnerMarker)
+	owned, err := probeOwnership(ctx, spec.OwnedPath, spec.OwnerMarker)
 	if err != nil {
 		return probe, err
 	}
@@ -93,7 +94,7 @@ const (
 // this is the only thing standing between a committed file at one of niwa's
 // names and a write over it. A symlink is foreign too -- writing through one
 // would truncate whatever it points at.
-func probeOwnership(path, marker string) (ownership, error) {
+func probeOwnership(ctx context.Context, path, marker string) (ownership, error) {
 	info, err := os.Lstat(path)
 	switch {
 	case os.IsNotExist(err):
@@ -102,7 +103,7 @@ func probeOwnership(path, marker string) (ownership, error) {
 		return pathForeign, fmt.Errorf("inspecting %s: %w", path, err)
 	}
 
-	if pathTrackedByGit(filepath.Dir(path), filepath.Base(path)) {
+	if pathTrackedByGit(ctx, filepath.Dir(path), filepath.Base(path)) {
 		return pathForeign, nil
 	}
 	if !info.Mode().IsRegular() {
@@ -216,8 +217,8 @@ var pathTrackedByGit = gitTracksPath
 // name. A tree that is not a git repository, or a git that cannot be run at all,
 // answers false: no tracked content can exist without a repository, and the
 // marker test that follows is what decides those cases.
-func gitTracksPath(dir, name string) bool {
-	cmd := exec.Command("git", "-C", dir, "ls-files", "-z", "--", name)
+func gitTracksPath(ctx context.Context, dir, name string) bool {
+	cmd := childproc.Command(context.WithoutCancel(ctx), "git", "-C", dir, "ls-files", "-z", "--", name)
 	cmd.Env = append(os.Environ(), "LC_ALL=C")
 	out, err := cmd.Output()
 	if err != nil {

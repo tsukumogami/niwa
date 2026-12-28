@@ -5,13 +5,14 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
 
 	"github.com/tsukumogami/niwa/internal/agentplan"
+	"github.com/tsukumogami/niwa/internal/childoutput"
+	"github.com/tsukumogami/niwa/internal/childproc"
 	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/shownurl"
 )
@@ -52,7 +53,7 @@ func defaultResolveLatestStableRelease(ctx context.Context, repo string) (string
 	url := "https://github.com/" + repo
 	cmd, ok := unattendedLsRemote(ctx, "--tags", "--refs", url)
 	if !ok {
-		cmd = exec.Command("git", "ls-remote", "--tags", "--refs", url)
+		cmd = childproc.Command(context.WithoutCancel(ctx), "git", "ls-remote", "--tags", "--refs", url)
 	}
 	out, err := lsRemoteOutput(cmd)
 	if err != nil {
@@ -452,7 +453,7 @@ func (m *RootSettingsMaterializer) Materialize(ctx *MaterializeContext) ([]strin
 		Settings:               effective.Claude.Settings,
 		InstalledHooks:         installedHooks,
 		ResolvedEnvVars:        envResult,
-		NiwaBin:                rootContextNiwaPath(),
+		NiwaBin:                ctx.niwaBin(),
 		Plugins:                effective.Plugins,
 		Marketplaces:           effective.Claude.Marketplaces,
 		RepoIndex:              repoIndex,
@@ -469,7 +470,8 @@ func (m *RootSettingsMaterializer) Materialize(ctx *MaterializeContext) ([]strin
 		Context:            ctx.Context,
 		// The layout context goes to every instance root, opted out or not;
 		// BuildRootContext leaves the worktree sentence out when it is.
-		RootContextNiwaPath: rootContextNiwaPath(),
+		RootContextNiwaPath: ctx.niwaBin(),
+		RootContextNamed:    ctx.HookNiwa != "",
 	})
 	if err != nil {
 		return nil, fmt.Errorf("building workspace root settings: %w", err)
@@ -692,7 +694,7 @@ func applyGithubTrack(ctx context.Context, src map[string]any, repo, track strin
 			// No stable release: fall back to the default branch and report it.
 			return fmt.Sprintf(
 				"marketplace %q has no stable release; tracking the default branch",
-				shownurl.Marketplace(repo),
+				childoutput.ShownURL(ctx, shownurl.Marketplace(repo)),
 			)
 		}
 		src["ref"] = tag

@@ -119,7 +119,8 @@ type apartKey struct{}
 
 // Apart marks ctx so that a failed child is reported with its output apart
 // from the message. That holds for a create. It isn't promised for an Apply over
-// an existing instance, where some children run without the mark.
+// an existing instance, where some children run without the mark. The mark also
+// keeps variables' values out of messages, through internal/envtext.
 func Apart(ctx context.Context) context.Context {
 	return context.WithValue(ctx, apartKey{}, true)
 }
@@ -172,7 +173,7 @@ func Scrub(ctx context.Context, text string) string {
 }
 
 // HideURL is Hide for the user name and password in a clone or source URL. It
-// also returns the URL to show in a message, as shownurl.Source writes it.
+// also returns the URL to show in a message, as ShownURL writes it.
 // Without Apart's mark it does nothing, and returns raw as it is: a message
 // that a command can print takes its text from shownurl.
 //
@@ -190,6 +191,7 @@ func HideURL(ctx context.Context, raw string) (context.Context, string) {
 	if !readable {
 		shown = shownurl.ConfiguredSource
 	}
+	shown = ShownURL(ctx, shown)
 	scheme, rest, ok := strings.Cut(raw, "://")
 	if !ok {
 		return ctx, shown
@@ -199,10 +201,15 @@ func HideURL(ctx context.Context, raw string) (context.Context, string) {
 		authority = rest[:i]
 	}
 	at := strings.LastIndex(authority, "@")
-	if last := strings.LastIndex(rest, "@"); at < 0 && !readable && strings.Contains(rest[last+1:], "/") {
-		// The login holds one of the characters that end a host. An @ with no
-		// path after it names a ref instead, as in https://host:org/repo@v1.
-		at = last
+	if last := strings.LastIndex(rest, "@"); at < 0 && !readable {
+		// The login holds one of the characters that end a host. With no path
+		// after the @ it can't be told from a ref, as in https://host:org/repo@v1,
+		// so it's hidden when what follows the first colon is no port.
+		_, port, _ := strings.Cut(authority, ":")
+		notPort := !strings.HasPrefix(authority, "[") && strings.Trim(port, "0123456789") != ""
+		if notPort || strings.Contains(rest[last+1:], "/") {
+			at = last
+		}
 	}
 	if at < 0 {
 		return ctx, shown
@@ -228,6 +235,23 @@ func HideURL(ctx context.Context, raw string) (context.Context, string) {
 		}
 	}
 	return Hide(ctx, values...), shown
+}
+
+// ShownURL returns shown, a URL as shownurl writes it, for a message under ctx.
+// With Apart's mark an ssh URL loses the account name shownurl keeps; without
+// it shown comes back as it is. git's short form user@host:path keeps the name
+// in both.
+func ShownURL(ctx context.Context, shown string) string {
+	i := strings.Index(shown, "://")
+	if i < 0 || !IsApart(ctx) {
+		return shown
+	}
+	start := i + len("://")
+	authority := shown[start:]
+	if end := strings.IndexAny(authority, "/?#"); end >= 0 {
+		authority = authority[:end]
+	}
+	return shown[:start] + shown[start+strings.LastIndex(authority, "@")+1:]
 }
 
 // Child describes a child process that failed.

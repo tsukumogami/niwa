@@ -223,9 +223,14 @@ func (b Binding) effective() (s session, fromMarker bool) {
 type Verdict struct {
 	// Verdict is VerdictNone, VerdictAsk or VerdictDeny.
 	Verdict string
-	// Reason is built from closed vocabularies only and is at most
-	// MaxReason bytes.
+	// Reason is built from closed vocabularies only, but for a gate-write's
+	// path (ShownPath) and the program, option or mode that stopped a role's
+	// lift, and is at most MaxReason bytes.
 	Reason string
+	// LogReason is Reason with "this path" for the path and without the
+	// program, option or mode from the command, for the verdict log, which holds
+	// none of the command's text.
+	LogReason string
 	// Rule names what produced the verdict: operation:<kind>,
 	// script:<file>, command:<prefix>, tool:<entry>, gate-write,
 	// unresolved, marker, floor or role:<name>. Empty for none, unless a
@@ -269,6 +274,8 @@ type item struct {
 	sev  severity
 	rule string
 	why  string
+	// shown, when set, is the path the reason shows in place of op.Shown.
+	shown string
 	// decide, when set, decides the item from the binding; the item needs
 	// it.
 	decide func(b Binding, s session, fromMarker bool) (severity, string, string)
@@ -320,7 +327,7 @@ func Decide(in Input, p Policy, bind func() (Binding, error), mode Mode) Verdict
 	b, err := bind()
 	if err != nil {
 		f := FailureDoc(FailureBind)
-		out.Verdict, out.Reason, out.Failure = f.Verdict, f.Reason, f.Failure
+		out.Verdict, out.Reason, out.LogReason, out.Failure = f.Verdict, f.Reason, f.Reason, f.Failure
 		return out
 	}
 	check := b.Check
@@ -368,12 +375,26 @@ func finish(out Verdict, items []*item) Verdict {
 		}
 	}
 	for _, it := range items {
+		why, logged := it.why, it.why
+		if it.op != nil && it.op.Kind == shellops.GateWrite {
+			shown := it.op.Shown
+			if it.shown != "" {
+				shown = it.shown
+			}
+			if stop := it.op.LiftStop; stop != "" {
+				logged = strings.Replace(logged, stop, logStop(stop), 1)
+			}
+			if it.sev > sevNone {
+				// An allowed write's reason names the entry, and no path.
+				why, logged = withPath(why, shown), withPath(logged, "")
+			}
+		}
 		out.Items = append(out.Items, ItemVerdict{
 			Operation: it.op, Command: it.cmd,
-			Verdict: it.sev.String(), Rule: it.rule, Reason: capReason(it.why),
+			Verdict: it.sev.String(), Rule: it.rule, Reason: capReason(why),
 		})
 		if it.sev == top && out.Rule == "" && (top > sevNone || it.grant) {
-			out.Rule, out.Reason = it.rule, capReason(it.why)
+			out.Rule, out.Reason, out.LogReason = it.rule, capReason(why), capReason(logged)
 		}
 	}
 	out.Verdict = top.String()
@@ -538,6 +559,11 @@ func opItem(op *shellops.Operation, p Policy, instance string) *item {
 			it.why = reasonWakeWrite
 		case op.Reason == ReasonParallelConfig && op.LiftStop == "" && len(op.LiftFull) == 0 && len(op.LiftPaths) == 0:
 			it.why = reasonParallelConfig
+			if op.Unplaced {
+				it.why = reasonParallelUnplaced
+			}
+		case op.Reason == ReasonLinkUnread:
+			it.why = reasonLinkUnread
 		case op.Reason == ReasonPathSpace:
 			it.why = reasonGateWriteSpace
 		case op.Reason == ReasonTildeUnexpanded:
@@ -552,15 +578,21 @@ func opItem(op *shellops.Operation, p Policy, instance string) *item {
 			it.why = reasonNamesUnread
 		case op.Reason == ReasonParallelName:
 			it.why = reasonParallelName
+		case op.GlobOver && shellops.IsInterpreterVia(op.Via):
+			// What the glob matches isn't known, so not that it is protected.
+			it.why = reasonGlobOver
 		case shellops.IsInterpreterVia(op.Via):
 			// Before any role lift: the code may read the file as well
 			// as write it, and no role's entry names interpreter code.
 			it.why = reasonGateWriteInterpreter
+			if op.LiftStop != "" || len(op.LiftFull) > 0 || len(op.LiftPaths) > 0 {
+				it.why = reasonGateWriteInterpreterRole
+			}
 			if op.Via == shellops.ViaInterpreterRemoval {
 				it.why = reasonGateWriteInterpreterRemoval
 			}
 		case op.Encloses:
-			it.why = reasonGateWriteEncloses
+			it.why = holdsReason(op)
 		case op.GlobRoot != "":
 			// A removal through a glob past the bounds: only a held role's
 			// glob_writes entry naming where it starts lets it through.
@@ -570,7 +602,7 @@ func opItem(op *shellops.Operation, p Policy, instance string) *item {
 		case op.LiftStop != "":
 			it.why = lift.stopped(op.LiftStop)
 		case len(op.LiftFull) > 0:
-			it.decide = fullPathDecide(op, lift)
+			it.decide = fullPathDecide(it, op, lift)
 		case len(op.LiftPaths) > 0:
 			// Protected only by a repository's .niwa directory, or as
 			// parallel's configuration under home: a held role's writes
@@ -582,8 +614,11 @@ func opItem(op *shellops.Operation, p Policy, instance string) *item {
 			it.why = reasonSessionEnvWrite
 		case op.Reason == ReasonSessionRecords:
 			it.why = reasonSessionRecordWrite
+		case op.Holds != "":
+			// A glob's match that holds a protected name.
+			it.why = holdsReason(op)
 		}
-		if op.FindWord > 0 && it.decide == nil {
+		if op.FindWord > 0 && it.decide == nil && !op.GlobOver {
 			// The find may only read: the word to change says more than
 			// what its path is. A write a role could lift keeps its say.
 			it.why = findWordReason(*op)

@@ -352,3 +352,26 @@ func TestCollectorRecordsConcurrently(t *testing.T) {
 		t.Errorf("got %d served warnings, want 4", n)
 	}
 }
+
+// A collector that is told what to say for a domain says it in each notice that
+// has one, and records the domain as it was. The tests above have the texts of
+// one that isn't told.
+func TestRenderSaysWhatItIsToldForADomain(t *testing.T) {
+	const domain = "https://planted-host.internal"
+	id := idProd
+	id.APIDomain = domain
+	c := New(clock())
+	c.ShowDomains(func(d string) string { return "for " + strings.Repeat("x", len(d)) })
+	c.Served(id, ReasonLoggedOut, renderNow.Add(-72*time.Hour))
+	c.NothingToFallBackOn(id)
+	c.LockTimeout(id)
+	want := "(env prod, path /backend, for " + strings.Repeat("x", len(domain)) + ")"
+	for name, got := range map[string]string{"text": c.RenderText(), "context": c.RenderContext()} {
+		if strings.Contains(got, "planted") || strings.Count(got, want) != 3 {
+			t.Errorf("the %s rendering doesn't say %q three times:\n%s", name, want, got)
+		}
+	}
+	if c.Misses()[0] != id || c.LockTimeouts()[0] != id || c.ServedNotes()[0].Identity != id {
+		t.Error("what was recorded changed")
+	}
+}

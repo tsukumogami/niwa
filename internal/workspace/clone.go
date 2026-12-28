@@ -68,7 +68,7 @@ func (c *Cloner) CloneWith(ctx context.Context, url, targetDir string, opts Clon
 	// classifyCloneFailure read git's words.
 	cmd.Env = append(cmd.Env, "LC_ALL=C")
 	if err := runGit(ctx, childoutput.StepClone, r, cmd); err != nil {
-		return false, fmt.Errorf("cloning %s: %w", shownurl.Source(url), err)
+		return false, fmt.Errorf("cloning %s: %w", childoutput.ShownURL(ctx, shownurl.Source(url)), err)
 	}
 
 	if sha {

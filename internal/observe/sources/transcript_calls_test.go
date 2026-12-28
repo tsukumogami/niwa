@@ -267,14 +267,15 @@ func TestReadPendingCallsFileGrows(t *testing.T) {
 func TestPendingReaderRemembers(t *testing.T) {
 	var r PendingReader
 	p := writeLines(t, cPrompt("go"), cReply("msg_1", "t1", "Bash", nil), startup(PendingMaxBytes))
+	key := pendingKey{p, mainChain}
 	if _, err := r.Read(p); !errors.Is(err, ErrPendingUnknown) {
 		t.Fatalf("err = %v, want ErrPendingUnknown", err)
 	}
-	first := r.seen[p]
+	first := r.seen[key]
 	if _, err := r.Read(p); !errors.Is(err, ErrPendingUnknown) {
 		t.Errorf("remembered err = %v, want ErrPendingUnknown", err)
 	}
-	if r.seen[p] != first {
+	if r.seen[key] != first {
 		t.Error("an unchanged transcript was read again")
 	}
 
@@ -293,20 +294,20 @@ func TestPendingReaderRemembers(t *testing.T) {
 	}
 
 	// The same size with another time is read again too.
-	second := r.seen[p]
+	second := r.seen[key]
 	if err := os.Chtimes(p, time.Now(), time.Now().Add(time.Hour)); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := r.Read(p); err != nil || r.seen[p] == second {
+	if _, err := r.Read(p); err != nil || r.seen[key] == second {
 		t.Errorf("a transcript with a new modification time wasn't read again (err %v)", err)
 	}
 
 	r.Sweep()
-	if r.seen[p] == nil {
+	if r.seen[key] == nil {
 		t.Error("a transcript read since the last sweep was forgotten")
 	}
 	r.Sweep()
-	if r.seen[p] != nil {
+	if r.seen[key] != nil {
 		t.Error("a transcript no longer read is still remembered")
 	}
 

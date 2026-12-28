@@ -18,8 +18,8 @@ import (
 // whose session runs under sessA.
 const sessFirst = "ffffffff-6666-4666-8666-666666666666"
 
-// continueAct has the runner's sessA be a continuation of sessFirst. Removal
-// answers for the recorded id alone.
+// continueAct has the runner's sessA be a continuation of sessFirst, whose job
+// entry keeps that id. Removal answers for the recorded id alone.
 func continueAct(t *testing.T, h *actHarness) {
 	t.Helper()
 	m := testMarker(sessA)
@@ -30,6 +30,13 @@ func continueAct(t *testing.T, h *actHarness) {
 	h.w.cfg.Trees = func(context.Context, []TreeQuery) map[string]TreeReading {
 		return map[string]TreeReading{sessFirst: {Tree: TreeQuiet}}
 	}
+	if h.w.cfg.CurrentID == nil {
+		h.w.cfg.CurrentID = func(Marker) CurrentIDs {
+			return CurrentIDs{Running: sessA, Recorded: sessFirst, Certain: true}
+		}
+	}
+	remove(t, h.jobFile(sessA))
+	h.promptRecords.write(h.jobFile(sessFirst), `{"sessionId":"`+sessFirst+`","resumeSessionId":"`+sessA+`",`+noneInFlight+`}`)
 }
 
 func hostActs(t *testing.T, home string) int {

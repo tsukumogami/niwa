@@ -144,11 +144,15 @@ func ReadUnwatched(sessionsDir string, pid int, session string) error {
 		return errors.New("Claude Code's status record has no unwatched field")
 	case string(s.Unwatched) == "false":
 		return errors.New("Claude Code's status record reads unwatched false")
-	case string(s.Unwatched) != "true":
+	case !saysUnwatched(s.Unwatched):
 		return errors.New("Claude Code's status record holds an unwatched value other than true")
 	}
 	return nil
 }
+
+// saysUnwatched reports whether a record's unwatched field says that no terminal
+// is attached: only the JSON value true does.
+func saysUnwatched(field json.RawMessage) bool { return string(field) == "true" }
 
 // statusRecordOf judges a status record's bytes: see ReadStatusRecord.
 func statusRecordOf(data []byte, session, path string) (StatusRecord, error) {
@@ -177,4 +181,54 @@ func statusRecordOf(data []byte, session, path string) (StatusRecord, error) {
 	// Any other wait, or a waitingFor that isn't a string, isn't a
 	// permission prompt; the listing's row already names the wait.
 	return StatusRecordOther, nil
+}
+
+// PromptRecord is what one read of a status record says about the dialog its
+// session stands on. Of the whole record it keeps the verdict of
+// ReadStatusRecord, one word, one time and one flag.
+type PromptRecord struct {
+	Status StatusRecord
+	// WaitingFor is the record's waitingFor while its status is waiting, ""
+	// otherwise and when it isn't a string.
+	WaitingFor string
+	// UpdatedAt is statusUpdatedAt as the record gives it, in milliseconds:
+	// Claude Code moves it when the session goes from one dialog to the
+	// next. Zero when the record gives no whole number above zero.
+	UpdatedAt int64
+	// Unwatched is ReadUnwatched's answer from the same read: true only for
+	// a record that says no terminal is attached.
+	Unwatched bool
+}
+
+// ReadPromptRecord reads the status record of process pid under sessionsDir
+// for session, with ReadStatusRecord's checks and its error.
+func ReadPromptRecord(sessionsDir string, pid int, session string) (PromptRecord, error) {
+	data, path, err := readStatusFile(sessionsDir, pid)
+	if errors.Is(err, os.ErrNotExist) {
+		return PromptRecord{Status: StatusRecordNone}, nil
+	}
+	if err != nil {
+		return PromptRecord{Status: StatusRecordUnreadable}, err
+	}
+	status, err := statusRecordOf(data, session, path)
+	if err != nil {
+		return PromptRecord{Status: status}, err
+	}
+	var s struct {
+		statusFields
+		UpdatedAt json.RawMessage `json:"statusUpdatedAt"`
+		Unwatched json.RawMessage `json:"unwatched"`
+	}
+	if json.Unmarshal(data, &s) != nil {
+		return PromptRecord{Status: StatusRecordUnreadable}, fmt.Errorf("%s is not a valid status record", path)
+	}
+	rec := PromptRecord{Status: status, Unwatched: saysUnwatched(s.Unwatched)}
+	if word, ok := stringValue(s.Status); ok && word == "waiting" {
+		rec.WaitingFor, _ = stringValue(s.WaitingFor)
+	}
+	var at int64
+	if json.Unmarshal(s.UpdatedAt, &at) == nil && at > 0 {
+		rec.UpdatedAt = at
+	}
+	return rec, nil
 }

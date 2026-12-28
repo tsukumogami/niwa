@@ -319,7 +319,7 @@ func TestFailedCreateRollback_AnUnexcludedNiwaFileKeeps(t *testing.T) {
 	}
 	f := newSingleVerdictFixture(t, "")
 	putFile(t, sessionlist.WorkspaceConfigPath(f.ws), "[workspace]\nname = \"testws\"\n\n[content.worktree]\nsource = \"missing.md\"\n")
-	if err := gitexclude.EnsureRepoExclude(f.repoPath); err != nil {
+	if err := gitexclude.EnsureRepoExclude(t.Context(), f.repoPath); err != nil {
 		t.Fatal(err)
 	}
 	exclude := filepath.Join(f.repoPath, ".git", "info", "exclude")

@@ -126,14 +126,14 @@ func theStubServesTheWatcher(ctx context.Context) (context.Context, error) {
 }
 
 // theRetaskWorkerStandsOnAPermissionPrompt makes the dispatched worker stand
-// on a sandbox request, and ends its transcript on the tool call the request
+// on a permission prompt, and ends its transcript on the tool call the prompt
 // is for.
 func theRetaskWorkerStandsOnAPermissionPrompt(ctx context.Context) error {
 	s, rs, err := retaskState(ctx)
 	if err != nil {
 		return err
 	}
-	if err := rs.stub.SetWaitingOn(rs.handle, "sandbox request"); err != nil {
+	if err := standOnAPermissionPrompt(s, rs); err != nil {
 		return err
 	}
 	path := s.transcriptPath(rs.instancePath, rs.sessionID)
@@ -144,6 +144,23 @@ func theRetaskWorkerStandsOnAPermissionPrompt(ctx context.Context) error {
 	defer f.Close()
 	_, err = f.WriteString(`{"type":"assistant","uuid":"turn-tool","message":{"role":"assistant","stop_reason":"tool_use","content":[{"type":"tool_use","id":"toolu_1","name":"Bash","input":{}}]}}` + "\n")
 	return err
+}
+
+// standOnAPermissionPrompt has the worker's listing row, its job state and its
+// process's status record all say that it waits on a permission prompt, as
+// Claude Code does. The watcher acts on no prompt they disagree on.
+func standOnAPermissionPrompt(s *testState, rs *retaskScenario) error {
+	if err := rs.stub.SetWaitingOn(rs.handle, "permission prompt"); err != nil {
+		return err
+	}
+	if err := nothingInFlight(s, rs.handle); err != nil {
+		return err
+	}
+	pid, err := rs.stub.Pid(rs.handle)
+	if err != nil {
+		return err
+	}
+	return writeStatusRecord(s, pid, rs.sessionID, "permission prompt")
 }
 
 func theWorkerStandsInALongTranscript(ctx context.Context) error {
@@ -161,17 +178,17 @@ func theWorkerStandsAfterAnUndatedPrompt(ctx context.Context) error {
 // start of the one it is written to is out of reach.
 const longTranscriptBytes = 9 << 20
 
-// standInALongTranscript makes the dispatched worker stand on a sandbox
-// request, and replaces its transcript with one whose only prompt with a time
+// standInALongTranscript makes the dispatched worker stand on a permission
+// prompt, and replaces its transcript with one whose only prompt with a time
 // is three hours old and lies beyond what niwa reads. Lines 40 minutes old fill
-// what it does read, then come before and the tool call the request is for,
+// what it does read, then come before and the tool call the prompt is for,
 // written a minute ago where before isn't empty and 40 minutes ago otherwise.
 func standInALongTranscript(ctx context.Context, before string) error {
 	s, rs, err := retaskState(ctx)
 	if err != nil {
 		return err
 	}
-	if err := rs.stub.SetWaitingOn(rs.handle, "sandbox request"); err != nil {
+	if err := standOnAPermissionPrompt(s, rs); err != nil {
 		return err
 	}
 	now := time.Now().UTC()

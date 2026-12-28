@@ -156,7 +156,7 @@ func readHookLayers(req HookSecretsRequest) (hookLayers, error) {
 			choices, err = RecordedChoices(req.WorkspaceRoot)
 		}
 		if err == nil {
-			l.overlay, _, err = overlayChosen(choices, req.ConfigSourceURL)
+			l.overlay, _, err = overlayChosen(context.Background(), choices, req.ConfigSourceURL)
 		}
 		if err != nil {
 			l.overlay = nil

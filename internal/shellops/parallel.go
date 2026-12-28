@@ -1316,6 +1316,16 @@ const (
 	dirMatch  = findMatch + "-dir"
 )
 
+// standIns finds the names above, and a loop item's mark, in a path.
+var standIns = regexp.MustCompile(findMatch + "(-item[0-9]+-|-name|-dir)?(" + nameStem + ")?|" + nameMatch + "(" + nameStem + ")?")
+
+// WithoutStandIns returns p, a write target's path, as a person can read it:
+// UnknownPart in place of each name the classifier made up for one known only
+// at run time, and the directory alone for the files parallel makes in it.
+func WithoutStandIns(p string) string {
+	return standIns.ReplaceAllLiteralString(strings.TrimSuffix(p, "/"+parallelDirEntry), UnknownPart)
+}
+
 // nameStrings turns a path's placeholders back into the replace strings
 // WriteTarget.Name holds.
 var nameStrings = strings.NewReplacer(nameMatch+nameStem, "{/.}", nameMatch, "{/}")

@@ -423,7 +423,7 @@ func CreateSession(ctx context.Context, params CreateSessionParams) (sessionID, 
 	// the worktree's .niwa/ scaffolding stays invisible to git status. Fail
 	// closed: a worktree we cannot keep clean is removed rather than left with
 	// niwa-authored files showing as untracked.
-	if exErr := gitexclude.EnsureRepoExclude(wtPath); exErr != nil {
+	if exErr := gitexclude.EnsureRepoExclude(context.Background(), wtPath); exErr != nil {
 		cleanupWorktree()
 		return "", "", branch, fmt.Errorf("recording git exclude coverage: %w", exErr)
 	}

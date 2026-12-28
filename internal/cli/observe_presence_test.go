@@ -263,6 +263,9 @@ func TestAPassGoesByWhetherSomebodyMayBeThere(t *testing.T) {
 					f := newModeFixture(t, "auto")
 					setConfigDir(t, false)
 					sessionsJob(t, f.jobs, modeTestSession, fmt.Sprintf(`{"sessionId":%q,"state":%q}`, modeTestSession, tc.row.State))
+					if tc.row.PID != 0 {
+						writeQuestionRecords(t, enginebase.HomeDir(), modeTestSession, tc.row.PID)
+					}
 					f.writeTranscript(t, head+c.line+tc.tail)
 					got := passDecisions(t, f, now, tc.row)
 					if len(got) != 1 || got[0].Cause != tc.cause || got[0].Reason != c.want {

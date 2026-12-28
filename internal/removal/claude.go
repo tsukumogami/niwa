@@ -15,6 +15,7 @@ import (
 
 	"golang.org/x/sys/unix"
 
+	"github.com/tsukumogami/niwa/internal/childproc"
 	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/privategroup"
 	"github.com/tsukumogami/niwa/internal/watch"
@@ -94,7 +95,7 @@ func (e *Env) ClaudeCommand(ctx context.Context, args ...string) (*exec.Cmd, err
 	if err != nil {
 		return nil, err
 	}
-	cmd := exec.CommandContext(ctx, e.Claude, args...)
+	cmd := childproc.Command(ctx, e.Claude, args...)
 	cmd.Dir = dir
 	cmd.Env = replaceEnv(enginebase.ChildEnviron(), "PATH", e.PATH)
 	groupKill(cmd)

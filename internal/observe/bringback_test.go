@@ -299,6 +299,9 @@ func TestCauseTableNamesEveryConstant(t *testing.T) {
 // disarmed host's line carries.
 var otherLineReasons = []DecisionReason{
 	WhyPromptOwned, WhyPromptOwnerUnreadable, WhyAgeUnknown, WhyNeedsUnreadable, WhyBlockingNeed,
+	WhyQuestionOpen, WhyQuestionRecorded, WhySandboxRequest, WhyJobStateUnreadable, WhyOpenCallsUnreadable,
+	WhySubagentBesideCall, WhyNoOpenCall, WhyStatusRecordUndecided, WhyTerminalAttached,
+	WhyDialogChanged, WhyWaitWordUnknown,
 	WhyNobodyThere, WhyOutcomeLost, WhyWakeStale, WhyDisarmed, WhyNoAuthority, WhyAuthorityUnreadable,
 	WhyTranscriptUndecided, WhyModeChanged, WhyCaseChanged, WhyLineageUnreadable,
 	WhyParentUnknown, WhyParentLive, WhyParentCantTell, WhyParentGoneWaiting, WhyQuestionOwnerUnconfigured,

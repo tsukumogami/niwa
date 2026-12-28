@@ -5,9 +5,13 @@
 # release workflow, which refuses a release unless the newest result of each
 # named check on the release commit is a success. A name that no job produces
 # would refuse every release; a name two jobs share collapses to whichever
-# finished last. This check fails on either before the list reaches a release.
+# finished last. A job left out of the list isn't waited for, so a release goes
+# through even when it failed. This check looks for all three before the list
+# reaches a release, so it checks both directions: from each line to its job,
+# and from the jobs back to the list.
 #
-# A list line is either a bare check name or "<workflow file>: <check name>".
+# From a line to its job: a line is either a bare check name or
+# "<workflow file>: <check name>".
 #
 # A bare name must be the check-run name of exactly one job in a workflow that
 # runs on every push to main: a push trigger that covers main, with no paths or
@@ -22,19 +26,31 @@
 # `github.event_name == 'workflow_dispatch'`, so the dispatched run can't
 # skip it on some other condition (a paths filter that finds no change).
 #
+# From the jobs back to the list: when a line names one job of a matrix, every
+# job of that matrix needs a line, in either form. A matrix split over several
+# jobs grows by one more, and that one's line is easily forgotten. A job of a
+# listed matrix whose name can't be worked out (below) fails too.
+#
+# What this can't see: a new job outside every listed matrix. Not every job is
+# meant to hold up a release, so a job or a matrix no line names is accepted,
+# and nothing here says when one of them should have been listed.
+#
 # Check-run names are worked out as GitHub does: the job's name (its id when it
 # has none), and for a matrix job one name per combination, either with the
 # matrix values substituted into the name or appended in parentheses. A name
 # that still holds an expression after that (a matrix built from another job's
-# output, say) can't be known here and matches nothing.
+# output, say) can't be known here and matches nothing. Nor is a matrix worked
+# out that has an include or exclude beside its axes: a line for a job of one
+# fails, though the job may be real.
 #
 # The list must not be empty: an empty list turns the gate off.
 #
 # Usage: scripts/check-release-required-checks.sh [caller] [workflows-dir]
 #   caller defaults to .github/workflows/prepare-release.yml,
 #   workflows-dir to the caller's directory.
-# Exit: 0 every line matches exactly one job; 1 a line fails (each printed);
-# 2 usage, or a file yq can't read. Needs yq (mikefarah v4) and jq.
+# Exit: 0 every line matches exactly one job and no listed matrix has a job
+# without a line; 1 a line fails or a job is missing (each printed); 2 usage,
+# or a file yq can't read. Needs yq (mikefarah v4) and jq.
 # The jq program and the workflow text hold literal ${{ }} on purpose.
 # shellcheck disable=SC2016
 set -euo pipefail
@@ -72,8 +88,11 @@ if [ "${#lines[@]}" -eq 0 ]; then
   exit 1
 fi
 
-# One line per job of a workflow: "<always-run push 0|1>\t<dispatchable 0|1>\t<if>\t<check-run name>".
-# Unknowable names (still holding an expression) are dropped.
+# One line per job of a workflow, a matrix job once per combination, and none
+# for a call of a reusable workflow or for a matrix that isn't worked out:
+# "<always-run push 0|1>\t<dispatchable 0|1>\t<if>\t<check-run name>\t<job id>\t<name as worked out>".
+# The check-run name is empty when it's unknowable (still holds an expression),
+# so no list line matches it; the last field then shows what is left of it.
 JQ_JOBS='
 def on_obj:
   if type == "string" then {(.): null}
@@ -107,6 +126,7 @@ def subst($c):
 | (if ($on | has("push")) and ($on.push | covers_main) then 1 else 0 end) as $always
 | (if ($on | has("workflow_dispatch")) then 1 else 0 end) as $disp
 | .jobs | to_entries[] | select(.value.uses == null)
+| .key as $id
 | (.value.name // .key) as $n
 | ((.value.if // "") | tostring | gsub("[\t\n]"; " ")) as $if
 | combos(.value.strategy.matrix) as $cs
@@ -115,14 +135,15 @@ def subst($c):
    elif ($n | test("\\$\\{\\{")) then ($n | subst($c))
    else "\($n) (\([$c[] | tostring] | join(", ")))"
    end) as $name
-| select($name | test("\\$\\{\\{") | not)
-| "\($always)\t\($disp)\t\($if)\t\($name)"'
+| (if ($name | test("\\$\\{\\{")) then "" else $name end) as $known
+| "\($always)\t\($disp)\t\($if)\t\($known)\t\($id)\t\($name)"'
 
 # jobs_of <file>: the job lines of one workflow file.
 jobs_of() {
   yq -o=json '.' "$1" | jq -r "$JQ_JOBS"
 }
 
+# The jobs a bare name can mean: "<workflow file>\t<job id>\t<check-run name>".
 always=""
 for wf in "$dir"/*.yml "$dir"/*.yaml; do
   [ -f "$wf" ] || continue
@@ -131,16 +152,25 @@ for wf in "$dir"/*.yml "$dir"/*.yaml; do
     exit 2
   fi
   [ -n "$out" ] || continue
-  always+=$(printf '%s\n' "$out" | awk -F '\t' '$1 == 1 { print $4 }')$'\n'
+  always+=$(printf '%s\n' "$out" | awk -F '\t' -v wf="$(basename "$wf")" '$1 == 1 { print wf FS $5 FS $4 }')$'\n'
 done
 
+# The jobs the list's lines name:
+# "<workflow file>\t<job id>\t<check-run name>\t<what the line puts before the name>".
+# An ambiguous line counts for every job it fits: left out, its name would be
+# called missing from a matrix that is listed whole.
+listed=""
 fail=0
+# A name reaches awk through the environment and is compared as text (the ""):
+# awk -v would read a backslash in it as an escape, and 1 would equal 1.0.
 for l in "${lines[@]}"; do
   # The same split the release's runner makes: a workflow file, a colon,
   # at least one space, then the check name.
   wf=$(printf '%s\n' "$l" | sed -n 's/^\([A-Za-z0-9._-]*\.ya*ml\):[[:space:]][[:space:]]*.*$/\1/p')
   if [ -z "$wf" ]; then
-    count=$(printf '%s' "$always" | grep -cxF -- "$l" || true)
+    matches=$(printf '%s' "$always" | n="$l" awk -F '\t' '$3 "" == ENVIRON["n"] ""')
+    count=$(printf '%s' "$matches" | grep -c . || true)
+    [ "$count" -eq 0 ] || listed+=$(printf '%s\n' "$matches" | awk '{ print $0 "\t" }')$'\n'
     if [ "$count" -eq 0 ]; then
       echo "unknown: '$l' is not a job of any workflow that runs on every push to main"
       fail=1
@@ -165,8 +195,9 @@ for l in "${lines[@]}"; do
     fail=1
     continue
   fi
-  matches=$(printf '%s\n' "$out" | awk -F '\t' -v n="$name" '$4 == n')
+  matches=$(printf '%s\n' "$out" | n="$name" awk -F '\t' '$4 "" == ENVIRON["n"] ""')
   count=$(printf '%s' "$matches" | grep -c . || true)
+  [ "$count" -eq 0 ] || listed+=$(printf '%s\n' "$matches" | awk -F '\t' -v wf="$wf" '{ print wf FS $5 FS $4 FS wf ": " }')$'\n'
   if [ "$count" -eq 0 ]; then
     echo "unknown: '$l' is not a job of $wf"
     fail=1
@@ -187,4 +218,28 @@ for l in "${lines[@]}"; do
     fi
   fi
 done
+
+# Back from the jobs to the list: each job a line named, once, with every
+# combination of its matrix. A job with no matrix has one, the one listed. A
+# missing name is printed in the form of the first line that names its matrix.
+while IFS=$'\t' read -r wf id prefix; do
+  if ! out=$(jobs_of "$dir/$wf"); then
+    echo "check-release-required-checks: cannot read $dir/$wf" >&2
+    exit 2
+  fi
+  missing=$(awk -F '\t' -v wf="$wf" -v id="$id" -v prefix="$prefix" '
+    NR == FNR { if ($1 == wf && $2 "" == id "") have[$3] = 1; next }
+    $5 "" != id "" { next }
+    $4 == "" {
+      printf "unknowable: \047%s\047 of %s is a job of a matrix the list names, but its check name can\047t be worked out here; give its matrix entry a literal value for everything the name uses\n", $6, wf
+      next
+    }
+    !($4 in have) {
+      printf "missing: \047%s%s\047 of %s is a job of a matrix the list names, but has no line of its own; add it to required-checks\n", prefix, $4, wf
+    }' <(printf '%s' "$listed") <(printf '%s\n' "$out"))
+  if [ -n "$missing" ]; then
+    printf '%s\n' "$missing"
+    fail=1
+  fi
+done < <(printf '%s' "$listed" | awk -F '\t' '!seen[$1 FS $2]++ { print $1 FS $2 FS $4 }')
 exit "$fail"
