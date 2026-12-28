@@ -31,6 +31,8 @@ func reasonIs(t *testing.T, err error, reason string) {
 // instance whole while the hold is on and removes it once it has ended.
 func TestRegisterSessionAndEndHold(t *testing.T) {
 	w, opts := prepareHere(t)
+	// Nothing but the hold keeps the instance then.
+	fileRemotes(t)
 	inst, err := niwa.PrepareInstance(t.Context(), opts)
 	must(t, err)
 	holder := niwa.Holder{Program: "a.program", CopyID: "copy-1"}

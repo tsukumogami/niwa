@@ -92,6 +92,10 @@ func (f *holdFixture) gone(t *testing.T) bool {
 	return err != nil
 }
 
+// printed is path as the commands print it: a long folder name such as a
+// test's own is masked there.
+func printed(path string) string { return removal.ScrubEvidence(path, 400) }
+
 // A record niwa can't read is removed, after the person saw which file it is.
 func TestHoldEnd_UnreadRecord(t *testing.T) {
 	f := newHoldFixture(t)
@@ -102,7 +106,7 @@ func TestHoldEnd_UnreadRecord(t *testing.T) {
 	if _, err := os.Lstat(path); !errors.Is(err, fs.ErrNotExist) {
 		t.Errorf("the record is still there: %v", err)
 	}
-	for _, want := range []string{path, f.inst} {
+	for _, want := range []string{printed(path), printed(f.inst)} {
 		if !strings.Contains(f.tty.shown.String(), want) {
 			t.Errorf("the terminal doesn't show %s:\n%s", want, f.tty.shown.String())
 		}
@@ -116,7 +120,7 @@ func TestHoldEnd_NamesAStrayFile(t *testing.T) {
 	stray := holderRecord(t, f.root, "notes", "x")
 	for _, arg := range []string{"notes", passSessionID} {
 		_, errOut, _ := f.end(t, arg)
-		if !strings.Contains(errOut, stray) {
+		if !strings.Contains(errOut, printed(stray)) {
 			t.Errorf("given %s it doesn't name %s:\n%s", arg, stray, errOut)
 		}
 	}
