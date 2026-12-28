@@ -1,6 +1,7 @@
 package gate
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/tsukumogami/niwa/internal/shellops"
@@ -74,5 +75,75 @@ func TestResolveRuns(t *testing.T) {
 	}
 	if got[3].CouldBe[0] != shellops.ReleaseWorkflow {
 		t.Errorf("a failed lookup could be %v, want release-workflow", got[3].CouldBe)
+	}
+}
+
+// Any name an answer gives can make a workflow a release, none clears it, and
+// an answer with an empty one is no answer. A lookup's own reason is kept.
+func TestResolveRunsNamesAndReasons(t *testing.T) {
+	isRelease := shellops.Options{ReleaseWorkflows: []string{"prepare-release.yml", "Prepare Release"}}.IsReleaseWorkflow
+	const ci = ".github/workflows/ci.yml"
+	for _, tc := range []struct {
+		name   string
+		info   RunInfo
+		ok     bool
+		kind   shellops.Kind // "" when the operation is dropped
+		reason string
+	}{
+		{"CI under two names", RunInfo{Path: ci, Name: "CI", Also: []string{"Tests"}}, true, "", ""},
+		{"a release by another name", RunInfo{Path: ci, Name: "CI", Also: []string{"Tests", "Prepare Release"}}, true, shellops.ReleaseWorkflow, ""},
+		{"a release by its name only", RunInfo{Path: ci, Name: "Prepare Release", Also: []string{"CI"}}, true, shellops.ReleaseWorkflow, ""},
+		{"no name", RunInfo{Path: ci}, true, shellops.Unresolved, ReasonRunAnswer},
+		{"no path", RunInfo{Name: "CI"}, true, shellops.Unresolved, ReasonRunAnswer},
+		{"an empty other name", RunInfo{Path: ci, Name: "CI", Also: []string{""}}, true, shellops.Unresolved, ReasonRunAnswer},
+		{"nothing", RunInfo{}, true, shellops.Unresolved, ReasonRunAnswer},
+		{"out of time", RunInfo{Reason: ReasonRunTime}, false, shellops.Unresolved, ReasonRunTime},
+		{"no reason given", RunInfo{}, false, shellops.Unresolved, ReasonRunLookup},
+		{"refused with names", RunInfo{Path: ci, Name: "CI", Reason: ReasonRunLimit}, false, shellops.Unresolved, ReasonRunLimit},
+	} {
+		op := shellops.Operation{Kind: shellops.Unresolved, CouldBe: []shellops.Kind{shellops.ReleaseWorkflow},
+			Reason: shellops.ReasonUnlistedWorkflow, Run: &shellops.RunTarget{ID: "1", Repo: "o/r"}}
+		got := ResolveRuns([]shellops.Operation{op}, func(shellops.RunTarget) (RunInfo, bool) { return tc.info, tc.ok }, isRelease)
+		if tc.kind == "" {
+			if len(got) != 0 {
+				t.Errorf("%s: got %v, want nothing left", tc.name, got)
+			}
+			continue
+		}
+		if len(got) != 1 || got[0].Kind != tc.kind || got[0].Reason != tc.reason || got[0].Run != nil {
+			t.Errorf("%s: got %+v, want one %s (%s)", tc.name, got, tc.kind, tc.reason)
+		}
+	}
+}
+
+// A re-run or dispatch that isn't looked up gets the hint for its own form:
+// a re-run has no place for a workflow's file, nor a repository dispatch.
+func TestUnlistedHintFitsTheCommand(t *testing.T) {
+	rerun := []string{"the run's or job's id in digits", "OWNER/REPO", "nothing around it", "no variable"}
+	dispatch := []string{"the workflow by its file (x.yml)", "OWNER/REPO", "nothing around it"}
+	for cmd, want := range map[string][]string{
+		"gh run rerun 123 --repo o/r --failed && echo done":                        rerun,
+		`gh run rerun "$ID" -R o/r`:                                                rerun,
+		"gh run rerun":                                                             rerun,
+		"GH_REPO=x/y gh run rerun 123":                                             rerun,
+		"sudo gh run rerun --job 77 -R o/r":                                        rerun,
+		"gh api -X POST repos/o/r/actions/runs/latest/rerun":                       rerun,
+		"gh api -X POST repos/o/r/actions/jobs/7/rerun; true":                      rerun,
+		"gh api -X POST repos/o/r/actions/runs/7/rerun-failed-jobs; true":          rerun,
+		"gh api -X POST https://api.github.com/repos/o/r/actions/runs/7/rerun":     append([]string{"no https:// address"}, rerun...),
+		"gh workflow run 4242":                                                     dispatch,
+		"gh workflow run Nightly -f a=rerun":                                       dispatch,
+		`gh workflow run x.yml --ref "$B"`:                                         append([]string{"any branch by its plain name"}, dispatch...),
+		"gh api -X POST repos/o/r/actions/workflows/4242/dispatches -f ref=dev":    dispatch,
+		"gh api -X POST repos/o/r/actions/workflows/x.yml/dispatches --input b.js": append([]string{"any field written out"}, dispatch...),
+		"gh api -X POST repos/o/r/dispatches -f event_type=x":                      {"a repository dispatch can start any workflow", "gh workflow run x.yml"},
+	} {
+		v := decideCmd(cmd, Floor(), notDispatched(true), "bypassPermissions")
+		wantVerdict(t, cmd, v, VerdictDeny, "unresolved (unlisted-workflow); could be release-workflow; ")
+		for _, w := range want {
+			if !strings.Contains(v.Reason, w) {
+				t.Errorf("%s: reason %q lacks %q", cmd, v.Reason, w)
+			}
+		}
 	}
 }
