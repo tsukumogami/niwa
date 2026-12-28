@@ -1,7 +1,8 @@
 // Package checkrun is how a check says it did not run. A check that can't do
 // its work reports so by name, with one of five reasons, and never passes
 // quietly. In CI that fails, unless the check and the reason are one of the
-// declared pairs in compat/did-not-run.txt.
+// declared pairs in compat/did-not-run.txt. A pair that stays declared once the
+// check can do its work is a failure too, where the check can tell (Outdated).
 package checkrun
 
 import (
@@ -91,6 +92,21 @@ func Report(w io.Writer, root, check string, c Condition) error {
 	}
 	if !slices.Contains(pairs, Pair{check, c}) {
 		return fmt.Errorf("%s did not run, which fails in CI: %q isn't declared in %s", check, check+" "+string(c), ListFile)
+	}
+	return nil
+}
+
+// Outdated returns an error when the checkout at root declares check with c, or
+// its list can't be read. A check calls it once it knows c isn't so: the line
+// would let the check go unmade later with nobody noticing. Unlike Report, it
+// fails outside CI too, so whoever runs the check by hand learns of it first.
+func Outdated(root, check string, c Condition) error {
+	pairs, err := ReadList(root)
+	if err != nil {
+		return fmt.Errorf("reading the declared cases: %w", err)
+	}
+	if slices.Contains(pairs, Pair{check, c}) {
+		return fmt.Errorf("%s still declares %q, which no longer happens: delete that line", ListFile, check+" "+string(c))
 	}
 	return nil
 }
