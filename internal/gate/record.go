@@ -232,7 +232,8 @@ func (g guard) grantWords(r reading) string {
 // set a role up: the record says recordWriteLiftable for all of them.
 var writeSentences = []string{
 	reasonGateWrite, reasonWakeWrite, reasonSessionEnvWrite, reasonSessionRecordWrite,
-	reasonParallelConfig, reasonParallelUnplaced, reasonLinkUnread, reasonParallelName,
+	reasonParallelConfig, reasonParallelUnplaced, reasonTakes, reasonTakesUnread, reasonTakesMany,
+	reasonLinkUnread, reasonParallelName,
 	reasonLineDir, reasonLineBounds, reasonUnknownName, reasonNamesUnread, reasonGateWriteEncloses,
 	reasonGateWriteInterpreter, reasonGateWriteInterpreterRole, reasonGateWriteInterpreterRemoval,
 	reasonGateWriteTilde, reasonGateWriteSpace, reasonGateWriteFullPath, reasonGlobOver,

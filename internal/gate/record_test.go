@@ -3,6 +3,8 @@ package gate
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
+	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
@@ -338,5 +340,49 @@ func TestStepsHoldNoPath(t *testing.T) {
 	}
 	if named == 0 {
 		t.Error("no refusal named a path, so the test shows nothing")
+	}
+}
+
+// A git command refused for the ignored files it would remove is recorded with
+// a sentence of its own for each cause, and no folder's or file's name.
+func TestStepsOfTakes(t *testing.T) {
+	env, inst := protectFixture(t)
+	for _, f := range []string{"zzheld/.git/HEAD", "zzheld/.claude/zzfile", "zzbig/.git/HEAD", "zzbig/zzsub/zzfile", "zzbig/zzother"} {
+		writeFile(t, filepath.Join(inst, f), "{}\n")
+	}
+	old := maxTakeEntries
+	t.Cleanup(func() { maxTakeEntries = old })
+	var loop strings.Builder
+	for i := range shellops.MaxLoopNames + 1 {
+		fmt.Fprintf(&loop, " zz%d", i)
+	}
+	seen := map[string]bool{}
+	for _, tc := range []struct {
+		cmd     string
+		entries int
+		shows   bool
+		want    string
+	}{
+		{"git -C zzheld clean -fdx", old, true, reasonTakes},
+		{"git -C zzheld stash --all", old, true, reasonTakes},
+		{"git -C zzbig clean -fdx", 1, true, reasonTakesUnread},
+		{"for d in" + loop.String() + `; do git clean -fdx "$d"; done`, old, false, reasonTakesMany},
+	} {
+		maxTakeEntries = tc.entries
+		v := decideTakes(tc.cmd, "/bin/bash", inst, env, bound(authority.Autonomous, "default"))
+		if strings.Contains(v.Reason, "zz") != tc.shows {
+			t.Fatalf("%.40s: the refusal %q; the test needs another command", tc.cmd, v.Reason)
+		}
+		want := gaterecord.Step{Operation: "gate-write", Verdict: VerdictDeny, Reason: strings.Replace(tc.want, pathMark, "this path", 1)}
+		if st := oneStep(t, tc.cmd, v); !reflect.DeepEqual(st, want) {
+			t.Errorf("%.40s:\n got %+v\nwant %+v", tc.cmd, st, want)
+		}
+		if s := recorded(t, v); strings.Contains(s, "zz") || strings.Contains(s, "/") {
+			t.Errorf("%.40s: a step holds a name or a path: %s", tc.cmd, s)
+		}
+		seen[tc.want] = true
+	}
+	if len(seen) != 3 {
+		t.Errorf("%d causes covered, want 3", len(seen))
 	}
 }
