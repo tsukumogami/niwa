@@ -2196,6 +2196,8 @@ cover](#a-point-the-grant-doesnt-cover)). The answer is one
   "mcp_servers_source": "dispatcher",
   "permission_mode": "bypassPermissions",
   "permission_mode_source": "launch-record",
+  "untold_changes_state": "counted",
+  "untold_changes": 0,
   "points": [
     {
       "point": "merge-pr",
@@ -2253,6 +2255,31 @@ runs a tool; what the session may settle is still its `grant`, `level` and
 `points`. Plain `check` and plain `show` print it as `permission mode: <mode>
 from <source>`, or `permission mode: unknown from unrecorded`. `show --json`
 prints the stored record, which doesn't hold the mode, so it isn't there.
+
+`untold_changes` is how many changes made with `niwa authority change` the
+session hasn't been told about: the ones whose notice niwa hasn't marked as
+told. `untold_changes_state` says whether niwa knows that number, in every
+state:
+
+| `untold_changes_state` | `untold_changes` |
+|------------------------|------------------|
+| `counted` | the number, 0 when there are none |
+| `unknown` | left out: the answer isn't `bound`, the record is one a later niwa wrote, its changes can't be read, or it marks more changes as told than it has. Never read it as 0 |
+
+An answer without `untold_changes_state` came from an older niwa: read the
+number as unknown there too. It comes from the root copy, the record the rest
+of a bound answer comes from, so a stale or damaged instance copy doesn't
+change it. Reading it tells the session nothing and marks nothing as told.
+
+The number says what niwa has marked, not what the session has read. niwa marks
+a change as told just before the wake that carries its notice, so if niwa is
+stopped between the two, the number is 0 though the session wasn't told. A
+change to the workspace's configuration or to the dispatcher's share can also
+change what a session holds; it has no notice and isn't counted.
+
+Plain `check` prints `untold changes: <number>` for a dispatched session that
+has some, `untold changes: unknown` for one whose number niwa doesn't know, and
+no such line otherwise.
 
 A session is bound when the root copy of the record for the dispatch one of
 these ties the session to, `.niwa-lineage-authority/<dispatch id>.json` under

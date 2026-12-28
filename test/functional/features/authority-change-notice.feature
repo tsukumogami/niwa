@@ -41,6 +41,9 @@ Feature: a change niwa can't tell a session now waits for its next wake
     And the output contains '"notice":{"state":"pending","reason":"busy"}'
     And the last command woke nothing
     And the worker's authority record owes 2 notices
+    When I run the check "niwa authority check --json --session {session} -C {instance}"
+    Then the output contains '"untold_changes": 2'
+    And the worker's authority record owes 2 notices
     Given the retask worker ends its turn and its job entry is gone
     When I resume the worker by instance name with "RESUME-ONE"
     Then the exit code is 0
@@ -49,6 +52,8 @@ Feature: a change niwa can't tell a session now waits for its next wake
     And the worker's last prompt holds "removed merge-pr" before "RESUME-ONE"
     And the worker's last prompt contains "Authorities held now: close-issue"
     And the worker's authority record owes 0 notices
+    When I run the check "niwa authority check --json --session {session} -C {instance}"
+    Then the output contains '"untold_changes": 0'
     When I retask the worker by instance name with "FOLLOW-UP-ONE"
     Then the exit code is 0
     And the worker's transcript ends with "FOLLOW-UP-ONE"
