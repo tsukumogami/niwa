@@ -43,6 +43,7 @@ var recordedFlags = []struct {
 	{"permission-mode-plan", []string{"--permission-mode", "plan"}},
 	{"permission-mode-bypass", []string{"--permission-mode", "bypassPermissions"}},
 	{"name", []string{"--name", "Recorded Task"}},
+	{"throwaway", []string{"--throwaway"}},
 	{"agent", []string{"--agent", "reviewer"}},
 	{"profile", []string{"--profile", "narrow"}},
 	{"no-profile", []string{"--no-profile"}},
@@ -123,7 +124,7 @@ var leftOutOnMacOS = struct{ kinds, cases []string }{
 		"asks-plain", "asks-machine", "asks-profile", "asks-environment",
 	},
 	cases: []string{
-		"model", "model-category", "permission-mode-plan", "permission-mode-bypass", "name", "agent", "profile",
+		"model", "model-category", "permission-mode-plan", "permission-mode-bypass", "name", "throwaway", "agent", "profile",
 		"no-profile", "purpose", "skill", "brief", "first-read", "interactive", "accept-session-messages",
 		"accept-session-messages-off", "keep-alive", "keep-alive-off", "dispatch-role", "label", "level", "grant",
 		"grant-reason", "role", "no-dispatch", "mcp-server", "no-mcp-server", "harness", "skip-admission",

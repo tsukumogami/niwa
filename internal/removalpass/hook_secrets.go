@@ -37,7 +37,10 @@ func hookSecretsRequest(workspaceRoot string, cfg *config.WorkspaceConfig, names
 	}
 	// The personal config wins over the workspace's, so it is looked for even
 	// when niwa's own configuration file can't be loaded.
-	req.Choices, req.GlobalConfigErr = workspace.RecordedChoices(workspaceRoot)
+	recorded, unread := workspace.ReadRootRecords(workspaceRoot)
+	if req.GlobalConfigErr = unread; unread == nil {
+		req.Choices, req.GlobalConfigErr = recorded.Choices()
+	}
 	if req.GlobalConfigErr == nil {
 		req.GlobalConfigDir, req.GlobalConfigErr = personalConfigDir(req.Choices.SkipGlobal)
 	}
@@ -55,8 +58,10 @@ func hookSecretsRequest(workspaceRoot string, cfg *config.WorkspaceConfig, names
 	}
 	req.MachineEnv = gc.HostEnv()
 	req.MachineErr = req.MachineEnv.Validate()
-	var unseen error
-	req.ConfigSourceURL, unseen = locateLayers(workspaceRoot, cfg, gc, personal)
+	unseen := unread
+	if unread == nil {
+		req.ConfigSourceURL, unseen = locateLayers(workspaceRoot, recorded, cfg, gc, personal)
+	}
 	// Asked once more when everything is read, since an apply can replace the
 	// config, and with it the source its overlay is found by, at any time.
 	req.Unseen = func() error {
@@ -68,7 +73,11 @@ func hookSecretsRequest(workspaceRoot string, cfg *config.WorkspaceConfig, names
 			return workspace.InLayer(workspace.LayerMachine,
 				fmt.Errorf("niwa's own configuration could not be read again: %w", config.PathLast(config.ParseProblem("config.toml", err))))
 		}
-		src, err := locateLayers(workspaceRoot, cfg, now, personal)
+		recorded, err := workspace.ReadRootRecords(workspaceRoot)
+		if err != nil {
+			return err
+		}
+		src, err := locateLayers(workspaceRoot, recorded, cfg, now, personal)
 		if err == nil && src != req.ConfigSourceURL {
 			err = workspace.InLayer(workspace.LayerMachine, errors.New("the workspace's source changed while niwa looked at its configuration"))
 		}
@@ -78,13 +87,20 @@ func hookSecretsRequest(workspaceRoot string, cfg *config.WorkspaceConfig, names
 }
 
 // locateLayers is the workspace's registered config source, and why there may be
-// a layer that niwa can't find from here (unlocatedLayers), or nil.
-func locateLayers(workspaceRoot string, cfg *config.WorkspaceConfig, gc *config.GlobalConfig, personalDir string) (string, error) {
-	src, err := RegisteredConfigSourceURL(workspaceRoot, cfg, gc)
-	if err == nil {
-		err = unlocatedLayers(workspaceRoot, cfg, gc, personalDir)
+// a layer that niwa can't find from here (unlocatedLayers), or nil. It goes by the
+// name that recorded, what the workspace's folder holds, gives the workspace. A
+// state that can't be read gives it none, as in ResolveEffectiveWorkspaceName.
+func locateLayers(workspaceRoot string, recorded *workspace.RootRecords, cfg *config.WorkspaceConfig, gc *config.GlobalConfig, personalDir string) (string, error) {
+	name, err := effectiveName(recorded.State, cfg)
+	if err != nil {
+		return "", workspace.InLayer(workspace.LayerMachine, err)
 	}
-	return src, workspace.InLayer(workspace.LayerMachine, err)
+	entry := gc.LookupWorkspace(name)
+	src := ""
+	if entry != nil {
+		src = entry.SourceURL
+	}
+	return src, workspace.InLayer(workspace.LayerMachine, unlocatedLayers(workspaceRoot, recorded, entry, gc, personalDir))
 }
 
 // unlocatedLayers is why this machine may have a personal config or an overlay for
@@ -96,20 +112,15 @@ func locateLayers(workspaceRoot string, cfg *config.WorkspaceConfig, gc *config.
 // with no value. `niwa apply` adds no source of its own to an entry, which
 // sourceProblem finds. The registry goes by name, so another workspace of the same
 // name can have taken this one's entry, and its source says nothing about this
-// one.
-func unlocatedLayers(workspaceRoot string, cfg *config.WorkspaceConfig, gc *config.GlobalConfig, personalDir string) error {
-	name, err := ResolveEffectiveWorkspaceName(workspaceRoot, cfg)
-	if err != nil {
-		return err
-	}
-	entry := gc.LookupWorkspace(name)
+// one. entry is the registry's for the workspace's name, or nil.
+func unlocatedLayers(workspaceRoot string, recorded *workspace.RootRecords, entry *config.RegistryEntry, gc *config.GlobalConfig, personalDir string) error {
 	if entry == nil {
 		return fmt.Errorf("niwa's own configuration (%s) has no entry for this workspace", machineConfigName())
 	}
 	if !sameDir(entry.Root, workspaceRoot) {
 		return fmt.Errorf("the entry for this workspace's name in niwa's own configuration (%s) is for another directory", machineConfigName())
 	}
-	if err := sourceProblem(workspaceRoot, entry.SourceURL); err != nil {
+	if err := sourceProblem(recorded, entry.SourceURL); err != nil {
 		return workspace.InLayer(workspace.LayerWorkspace, err)
 	}
 	if gc.GlobalConfig.Repo != "" {
@@ -131,25 +142,19 @@ func unlocatedLayers(workspaceRoot string, cfg *config.WorkspaceConfig, gc *conf
 // names a source for it. A workspace with no overlay is asked too: an entry
 // without the source is one `niwa apply` made, maybe under a configuration that
 // isn't the workspace's.
-func sourceProblem(workspaceRoot, registered string) error {
-	state, err := workspace.LoadState(workspaceRoot)
-	switch {
-	case errors.Is(err, os.ErrNotExist):
-		state = &workspace.InstanceState{}
-	case err != nil:
-		return fmt.Errorf("the workspace's state could not be read: %w", config.PathLast(err))
+func sourceProblem(recorded *workspace.RootRecords, registered string) error {
+	state, err := recorded.StateOrNone()
+	if err != nil {
+		return err
 	}
-
-	configDir := filepath.Join(workspaceRoot, config.ConfigDir)
-	fetched, err := workspace.ReadProvenance(configDir)
-	if err == nil {
-		return workspace.InLayer(workspace.LayerMachine, sourcesDiffer(registered, fetched.SourceURL))
+	if err = recorded.FetchedErr; err == nil {
+		return workspace.InLayer(workspace.LayerMachine, sourcesDiffer(registered, recorded.Fetched.SourceURL))
 	}
 	if !errors.Is(err, os.ErrNotExist) {
-		return fmt.Errorf("where the workspace config came from could not be read: %w", config.PathLast(config.ParseProblem(filepath.Join(configDir, workspace.ProvenanceFile), err)))
+		return fmt.Errorf("where the workspace config came from could not be read: %w", config.PathLast(config.ParseProblem(filepath.Join(recorded.Dir, workspace.ProvenanceFile), err)))
 	}
 
-	_, err = os.Lstat(filepath.Join(configDir, ".git"))
+	err = recorded.GitErr
 	switch {
 	case err == nil:
 		return fmt.Errorf("the workspace config is a git repository with no record of where niwa fetched it from. `niwa apply` writes one when it can fetch the config again. %s", unsetWayOut)

@@ -457,9 +457,9 @@ You must name one of two flags, and `alert set` refuses without one:
   `Authorization:` header, and any unbroken run of 32 or more key-like
   characters), and cut to 200 characters.
 - `--withhold-text` sends only the first 8 characters of the session's id,
-  the host's name and the kind of wait, and, for a permission prompt niwa
-  leaves because a subagent's call is open beside another one, the sentence
-  that says so (below).
+  the host's name and the kind of wait, and, for a permission prompt or a
+  question niwa leaves because a subagent's call is open beside another one,
+  the sentence that says so (below).
 
 Redaction catches common shapes, not every secret. What an alert carries
 reaches the ntfy server's operator, and on Android it also passes through
@@ -681,14 +681,18 @@ The watcher reads, for each watched session:
   continued session's is filed under its
   [first id](#when-a-sessions-id-changes) and has to name both.
 - **Claude Code's status record** (`sessions/<pid>.json` beside the jobs
-  directory), for a live row at a permission prompt. Only its `sessionId`,
-  `status` and `waitingFor` are decoded, under the same checks as
-  `state.json` (no symlink, a regular file the user owns, a 64 KiB cap, a
-  matching session id), and `waitingFor` counts only beside `status`
-  `waiting` from the same read. It decides a prompt only where the
-  transcript can't (see Sessions waiting on a person), and is kept in the
-  line's sources as `record`: `waiting-permission`, `other`, `none` or
-  `unreadable`.
+  directory), for a live row at a permission prompt or a question dialog. It
+  is read under the same checks as `state.json` (no symlink, a regular file
+  the user owns, a 64 KiB cap, a matching session id). At a permission prompt
+  its `status` and `waitingFor` say whether the session stands there, and
+  `waitingFor` counts only beside `status` `waiting` from the same read. For
+  the session's class they decide only where the transcript can't (see
+  Sessions waiting on a person), and what they said is kept in the line's
+  sources as `record`: `waiting-permission`, `other`, `none` or `unreadable`.
+  For a decision the pass also needs `statusUpdatedAt`, and at a question a
+  `waitingFor` that names one: both tell one dialog from the next. At a
+  permission prompt it needs `unwatched` too ([The same prompt, and no
+  other](#the-same-prompt-and-no-other)).
 - **Removal's liveness reading** (`removal.ReadLiveness`), for a session
   with no live row. It gives the instance's tree (quiet or busy, from one
   process listing per pass) and, for a session with no row at all, the same
@@ -1095,9 +1099,10 @@ whether a PermissionRequest hook among the session's plugin directories owns
 the dialog. The facts it reads come from the session-facts document `niwa
 sessions` prints, read as of the pass's time: the session's mode, whether it
 holds a wait record, the last time niwa found a person active in it, and the
-time of the last unattributed turn it found. For a permission prompt it also
-reads what Claude Code's own records say about the prompt ([The same prompt, and
-no other](#the-same-prompt-and-no-other)). An unreadable fact names the
+time of the last unattributed turn it found. For a permission prompt and a
+question dialog it also reads what Claude Code's own records say about the
+dialog ([The same prompt, and no other](#the-same-prompt-and-no-other)). An
+unreadable fact names the
 first one that couldn't be read, in the order mode, wait record, attempt
 count, person activity, unattributed turn, dialog age. The unattributed turn
 reads as unreadable when the document carries `unattributed_reason`, or a
@@ -1680,9 +1685,16 @@ anywhere, a sandbox request, a subagent's call open beside another call, or no
 open call at all leaves the session alone. So does a record that is missing, too
 large, or in a form niwa doesn't know, and so does work beside the turn of a kind
 niwa doesn't know, or an open agent call whose subagent niwa finds no call of.
-So does a missing field: if a later Claude Code version renames one, the
-observer leaves every permission prompt alone until niwa knows the new name. Each
-case has its own word in the table under [Decision lines](#decision-lines).
+So does a missing `inFlight`, `status`, `waitingFor`, `statusUpdatedAt` or
+`unwatched`: if a later Claude Code version renames one of them, the observer
+leaves every permission prompt alone until niwa knows the new name, and for all
+of them but `unwatched` every question too. Each case has its own word in the
+table under [Decision lines](#decision-lines).
+
+Not every rename shows. `needsAsk` and `block` are missing whenever nobody was
+asked, so a new name for one of them reads as no question there, and a question
+tool under a new name reads as an ordinary call. niwa could then stop a session
+at a permission prompt with a question waiting behind it.
 
 **Which prompt it is** follows from three things: the open calls' ids, the status
 record's `waitingFor`, and `statusUpdatedAt`, which Claude Code moves when a
@@ -1721,20 +1733,23 @@ open question, `statusUpdatedAt` and the record's `waitingFor` are the same. Wha
 subagents do beside it doesn't count: their other calls come and go behind the
 dialog.
 
-Four cases stay open. In each the stop closes another question than the one the
+Four cases stay open. In each the stop closes another dialog than the one the
 pass saw only if `statusUpdatedAt` doesn't move with the dialog:
 
 - one subagent's ordinary call may have brought up the dialog while another
   subagent's question waits behind it; niwa takes that question for the one on
   screen;
 - while the last look reads, a subagent may ask after its transcript was read,
-  and the first question may be answered after that;
+  and the first question may be answered after that. Two subagents' permission
+  prompts can follow each other the same way, and the stop then closes the
+  second one;
 - beside an open question, a subagent with two calls open can hide another one
   that has no transcript and that the job state doesn't show, since niwa compares
   how many subagents the session waits for with how many calls subagents have
   open;
 - a subagent's question from before the session's process last started counts as
-  cut off, so niwa doesn't count it even if it's still on screen.
+  cut off, so niwa doesn't count it even if it's still on screen. The same goes
+  for a subagent's call at a permission prompt.
 
 **The time that remains.** Claude Code has no way to stop a session only if it
 still stands on a given prompt. So a short time is left between niwa's last read
@@ -1749,7 +1764,8 @@ the prompt in that time:
   it did until then stays done, and the rest never happens;
 - the session may have reached a question, and the stop closes it unanswered.
 
-The check for an attached terminal makes this rarer. It misses a terminal
+At a permission prompt the check for an attached terminal makes this rarer; a
+question gets no such check. The check misses a terminal
 attached after the look, and an answer given anywhere but in an attached
 terminal. The list that `claude agents` shows goes unseen too, since it leaves
 `unwatched` true. What the status record says while somebody has the session
@@ -2983,8 +2999,9 @@ wake pass. It's held `running`, and the only thing that covers it is the
 **A session still running.** Any other live session is never stopped: a
 review, a session with something in flight, or one under the older terms.
 Claude Code's documentation says background shells and subagents carry over
-a `claude stop`, while a `Monitor` and a subagent's own shells stop; niwa
-hasn't shown that live and doesn't count on it. When the job listing shows
+when a session's process stops or restarts, while a `Monitor` and a subagent's
+own shells stop. It doesn't name `claude stop`; niwa hasn't shown that live and
+doesn't count on it. When the job listing shows
 a session live and idle and an item of its wait is met, but the stop above
 doesn't apply, the wake reads the wait under the instance's lock and holds
 the record `running`, with the wait id, the met items and `held_since`, and

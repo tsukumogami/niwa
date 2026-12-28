@@ -1,9 +1,11 @@
 #!/usr/bin/env bash
-# unit-suite.sh -- runs the whole race unit suite in five go test runs.
+# unit-suite.sh -- runs the race unit suite in five go test runs, or one part.
 #
-# The Linux test job calls it (.github/workflows/test.yml), and so does the
-# local race check (go-test-race in .claude/shirabe-extensions/
-# verification-map.json). go test's -timeout applies to each package on its
+# The local race check calls it without an argument (go-test-race in .claude/
+# shirabe-extensions/verification-map.json) and gets all five. Four Linux jobs
+# of .github/workflows/test.yml call it with a part each, one of those in
+# `parts` below, and together they make the same five runs: the second goes
+# along with the third. go test's -timeout applies to each package on its
 # own, and internal/cli grew to nearly all of one, so its tests run in parts,
 # each with a limit of its own:
 #
@@ -14,13 +16,14 @@
 #   5. internal/cli 3 of 3
 #
 # The three thirds run side by side when this process may use eight processors
-# or more, and one after the other below that, as on the hosted runner. Each
-# has a TMPDIR of its own.
+# or more, and one after the other below that. Each has a TMPDIR of its own. On
+# hosted CI each has a job of its own.
 #
 # The first run leaves out by name the two tests that need the niwa binary;
 # the functional suite runs them.
 #
-# Before any test runs, check-split.sh compares the parts with the full list
+# Before any test runs, also in a call for one part, check-split.sh compares all
+# the parts with the full list
 # of packages and of internal/cli tests, and the script exits 1 unless each is
 # in exactly one part. Nothing else would notice a test that no run picked. It
 # checks the macOS job's four parts the same way: the same script picks them,
@@ -43,7 +46,8 @@
 # asked about while its tests ran. It doesn't show what a program the tests
 # start reads, what is read before the tests run, nor which test it was.
 #
-# All five run even when one fails; the script then exits 1 at the end. The
+# Every run asked for is made even when one fails; the script then exits 1 at
+# the end. The
 # last lines give each run's result, how long it took, and the time of its
 # slowest package next to the limit, so a limit that gets close shows there
 # first.
@@ -73,7 +77,8 @@
 # checkout. internal/verificationmap holds a hash of this file, check-split.sh
 # and cli-shard.sh without their comments: its failure says what to compare.
 #
-# Usage: scripts/ci/unit-suite.sh
+# Usage: scripts/ci/unit-suite.sh [<part>]
+#   <part>  one of `parts` below, such as "internal/cli 2 of 3"
 
 # No -e: one failed run must not stop the others.
 set -uo pipefail
@@ -83,6 +88,14 @@ side_by_side_from=8
 # The parts of internal/cli on macOS. The matrix of macos-unit in test.yml has
 # as many, and internal/verificationmap compares the two.
 macos_parts=4
+# What a call can ask for. The matrix of linux-unit in test.yml has one job for
+# each, and internal/verificationmap compares the two.
+parts=(
+  "other packages"
+  "internal/cli 1 of 3"
+  "internal/cli 2 of 3"
+  "internal/cli 3 of 3"
+)
 
 cd "$(dirname "${BASH_SOURCE[0]}")/../.." || exit 1
 work=$(mktemp -d) || exit 1
@@ -91,6 +104,24 @@ trap 'rm -rf "$work"' EXIT
 stop() {
   echo "::error::unit-suite.sh: $1. No test ran."
   exit 1
+}
+
+# An empty argument is refused too: it isn't a call for everything.
+only=""
+if [ "$#" -gt 0 ]; then
+  for part in "${parts[@]}"; do
+    if [ "$#" -eq 1 ] && [ "$1" = "$part" ]; then only=$part; fi
+  done
+  if [ -z "$only" ]; then
+    printf 'usage: scripts/ci/unit-suite.sh [<part>], and the parts are:\n'
+    printf '  %s\n' "${parts[@]}"
+    stop "there is no part [$*]"
+  fi
+fi
+
+# wanted <part>: whether this call runs it.
+wanted() {
+  [ -z "$only" ] || [ "$only" = "$1" ]
 }
 
 go list ./internal/cli > "$work/packages-cli" || stop "go list failed for internal/cli"
@@ -167,14 +198,16 @@ finish() {
     "$1" "$result" "$3" "$slowest" $((limit_minutes * 60)) >> "$work/summary"
 }
 
-echo
-echo "== every package but internal/cli"
-echo "functional suite not run: covered by the functional job"
-start=$SECONDS
-fault=""
-xargs go test -race -timeout "${limit_minutes}m" -skip '^(TestFeatures|TestDispatchAuthorityRefusalExitsNonZeroDirect)$' \
-  < "$work/packages-other" | tee "$work/log" || fault="exit $?"
-finish "every package but internal/cli" "$fault" $((SECONDS - start)) "$work/log"
+if wanted "other packages"; then
+  echo
+  echo "== every package but internal/cli"
+  echo "functional suite not run: covered by the functional job"
+  start=$SECONDS
+  fault=""
+  xargs go test -race -timeout "${limit_minutes}m" -skip '^(TestFeatures|TestDispatchAuthorityRefusalExitsNonZeroDirect)$' \
+    < "$work/packages-other" | tee "$work/log" || fault="exit $?"
+  finish "every package but internal/cli" "$fault" $((SECONDS - start)) "$work/log"
+fi
 
 # finished_tests <go test -json stream>: the top-level tests that passed, failed
 # or were skipped, one on each line. A line that isn't JSON holds none.
@@ -266,26 +299,40 @@ report_part() {
   finish "$run" "$fault" "$(cat "$work/seconds-$part")" "$work/log"
 }
 
-run_part docs
-report_part docs "internal/cli, the tests that read docs/"
+# The tests that read docs/ take seconds, so they go along with the first third.
+if wanted "internal/cli 1 of 3"; then
+  run_part docs
+  report_part docs "internal/cli, the tests that read docs/"
+fi
 
-# nproc counts the processors this process may use, not the machine's.
-usable=$(nproc 2>/dev/null) || usable=1
-echo
-if [ "$usable" -ge "$side_by_side_from" ]; then
-  echo "internal/cli's three parts run side by side: $usable processors to use"
-  for part in 1 2 3; do run_part "$part" & done
-  wait
-  for part in 1 2 3; do report_part "$part" "internal/cli $part of 3"; done
+if [ -z "$only" ]; then
+  # nproc counts the processors this process may use, not the machine's.
+  usable=$(nproc 2>/dev/null) || usable=1
+  echo
+  if [ "$usable" -ge "$side_by_side_from" ]; then
+    echo "internal/cli's three parts run side by side: $usable processors to use"
+    for part in 1 2 3; do run_part "$part" & done
+    wait
+    for part in 1 2 3; do report_part "$part" "internal/cli $part of 3"; done
+  else
+    echo "internal/cli's three parts run one after the other: $usable processors to use, fewer than $side_by_side_from"
+    for part in 1 2 3; do
+      run_part "$part"
+      report_part "$part" "internal/cli $part of 3"
+    done
+  fi
 else
-  echo "internal/cli's three parts run one after the other: $usable processors to use, fewer than $side_by_side_from"
   for part in 1 2 3; do
-    run_part "$part"
-    report_part "$part" "internal/cli $part of 3"
+    if wanted "internal/cli $part of 3"; then
+      run_part "$part"
+      report_part "$part" "internal/cli $part of 3"
+    fi
   done
 fi
 
+[ -s "$work/summary" ] || stop "nothing here runs the part [$only]"
+
 echo
-echo "== unit suite"
+echo "== unit suite${only:+, only $only}"
 cat "$work/summary"
 exit "$failed"
