@@ -13,9 +13,9 @@ import (
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
-// The scan cleanup and an unforced destroy or reset run is asked alone here, without the
-// removal rule beside it: neither may count on the other to find a submodule's
-// work.
+// The scan that cleanup and an unforced destroy or reset run is asked alone here,
+// without the removal rule beside it: neither may count on the other to find a
+// submodule's work.
 
 // scanSubmodules is an instance whose clone holds the submodule sub, and sub the
 // submodule nested, everything pushed.
@@ -49,16 +49,23 @@ func newScanSubmodules(t *testing.T) scanSubmodules {
 // is for.
 func (s scanSubmodules) scan(t *testing.T) []string {
 	t.Helper()
+	got, err := s.tryScan(t)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return got
+}
+
+// tryScan is scan for a case in which the scan itself may fail.
+func (s scanSubmodules) tryScan(t *testing.T) ([]string, error) {
+	t.Helper()
 	inst := filepath.Join(s.root, "alpha")
 	env := removalpass.NewRemovalEnv(s.root, enginebase.HomeDir(), os.Getenv("PATH"))
 	defer env.Close()
 	worktrees := removalpass.NewDestroyWorktrees(context.Background(), s.root, inst, false)
 	defer worktrees.Close()
 	res := removalpass.RunDestroyScan(context.Background(), env, s.root, inst, worktrees, release.Set{}, false)
-	if res.Err != nil {
-		t.Fatal(res.Err)
-	}
-	return findingsOf(res)
+	return findingsOf(res), res.Err
 }
 
 // found checks that the scan has a finding of the kind for the repository rel in
@@ -81,45 +88,51 @@ func TestDestroyScanSubmodule_CleanAndPushedHasNoFinding(t *testing.T) {
 	}
 }
 
+// scanWork is kinds of work the repository at dir can hold only on this disk, and
+// the kind of finding the scan has for each.
+var scanWork = []struct {
+	name string
+	kind workspace.LossKind
+	put  func(t *testing.T, dir string)
+}{
+	{"a commit on the branch checked out", workspace.LossLocalOnlyBranch, func(t *testing.T, dir string) {
+		passGit(t, dir, "checkout", "-q", "-b", "work")
+		commitScanWork(t, dir)
+	}},
+	{"a commit on a branch that isn't checked out", workspace.LossLocalOnlyBranch, func(t *testing.T, dir string) {
+		passGit(t, dir, "checkout", "-q", "-b", "work")
+		commitScanWork(t, dir)
+		passGit(t, dir, "checkout", "-q", "--detach", "HEAD~1")
+	}},
+	{"a commit on a detached HEAD", workspace.LossDetachedOrphan, func(t *testing.T, dir string) {
+		passGit(t, dir, "checkout", "-q", "--detach")
+		commitScanWork(t, dir)
+	}},
+	{"a stash", workspace.LossStash, func(t *testing.T, dir string) {
+		writeTestFile(t, filepath.Join(dir, "README"), "stashed\n")
+		passGit(t, dir, "stash", "-q")
+	}},
+	{"a staged change", workspace.LossWorkingTreeDirty, func(t *testing.T, dir string) {
+		writeTestFile(t, filepath.Join(dir, "README"), "staged\n")
+		passGit(t, dir, "add", "README")
+	}},
+	{"a changed file", workspace.LossWorkingTreeDirty, func(t *testing.T, dir string) {
+		writeTestFile(t, filepath.Join(dir, "README"), "changed\n")
+	}},
+	{"an untracked file", workspace.LossUntracked, func(t *testing.T, dir string) {
+		writeTestFile(t, filepath.Join(dir, "new.txt"), "new\n")
+	}},
+}
+
+func commitScanWork(t *testing.T, dir string) {
+	t.Helper()
+	writeTestFile(t, filepath.Join(dir, "work.txt"), "only here\n")
+	passGit(t, dir, "add", "work.txt")
+	passGit(t, dir, "commit", "-q", "-m", "only here")
+}
+
 func TestDestroyScanSubmodule_FindsEachKindOfWork(t *testing.T) {
-	commit := func(t *testing.T, dir string) {
-		writeTestFile(t, filepath.Join(dir, "work.txt"), "only here\n")
-		passGit(t, dir, "add", "work.txt")
-		passGit(t, dir, "commit", "-q", "-m", "only here")
-	}
-	for _, c := range []struct {
-		name string
-		kind workspace.LossKind
-		put  func(t *testing.T, dir string)
-	}{
-		{"a commit on the branch checked out", workspace.LossLocalOnlyBranch, func(t *testing.T, dir string) {
-			passGit(t, dir, "checkout", "-q", "-b", "work")
-			commit(t, dir)
-		}},
-		{"a commit on a branch that isn't checked out", workspace.LossLocalOnlyBranch, func(t *testing.T, dir string) {
-			passGit(t, dir, "checkout", "-q", "-b", "work")
-			commit(t, dir)
-			passGit(t, dir, "checkout", "-q", "--detach", "HEAD~1")
-		}},
-		{"a commit on a detached HEAD", workspace.LossDetachedOrphan, func(t *testing.T, dir string) {
-			passGit(t, dir, "checkout", "-q", "--detach")
-			commit(t, dir)
-		}},
-		{"a stash", workspace.LossStash, func(t *testing.T, dir string) {
-			writeTestFile(t, filepath.Join(dir, "README"), "stashed\n")
-			passGit(t, dir, "stash", "-q")
-		}},
-		{"a staged change", workspace.LossWorkingTreeDirty, func(t *testing.T, dir string) {
-			writeTestFile(t, filepath.Join(dir, "README"), "staged\n")
-			passGit(t, dir, "add", "README")
-		}},
-		{"a changed file", workspace.LossWorkingTreeDirty, func(t *testing.T, dir string) {
-			writeTestFile(t, filepath.Join(dir, "README"), "changed\n")
-		}},
-		{"an untracked file", workspace.LossUntracked, func(t *testing.T, dir string) {
-			writeTestFile(t, filepath.Join(dir, "new.txt"), "new\n")
-		}},
-	} {
+	for _, c := range scanWork {
 		t.Run(c.name, func(t *testing.T) {
 			t.Run("in the clone's submodule", func(t *testing.T) {
 				s := newScanSubmodules(t)

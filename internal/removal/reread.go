@@ -332,9 +332,10 @@ func (e *Env) readRepoState(ctx context.Context, r RepoRead, instancePath, at st
 			return nil, err
 		}
 		st.index = indexKeys(index)
-		// The same filter the first read applied, so a tracked file whose
-		// case differs only on disk is no difference between the two.
-		entries = dropCaseTwinEntries(dirs.WorkTree, entries, index, nil)
+		// As the first read did it, so that only a change is a difference.
+		if entries, err = settleEntries(dirs.WorkTree, entries, index); err != nil {
+			return nil, err
+		}
 		st.status, st.versions = statusKeys(entries), indexVersions(entries)
 	}
 	if r.prunable || dirs.NoTree {

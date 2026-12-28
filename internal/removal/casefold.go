@@ -1,10 +1,13 @@
 package removal
 
 import (
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
 // Tracked files whose case differs only on disk.
@@ -85,6 +88,28 @@ func dropCaseTwinEntries(workTree string, entries []statusEntry, index []indexEn
 		out = append(out, en)
 	}
 	return out
+}
+
+// settleEntries is what git's status printed, less the tracked files whose case
+// differs only on disk, with an untracked entry for what the status leaves out
+// where a submodule has no repository (workspace.UnseenInSubmodules). Every status
+// of a removal goes through it, so that two reads of the same tree compare.
+func settleEntries(workTree string, entries []statusEntry, index []indexEntry) ([]statusEntry, error) {
+	entries = dropCaseTwinEntries(workTree, entries, index, nil)
+	var submodules []string
+	for _, ie := range index {
+		if ie.Submodule {
+			submodules = append(submodules, ie.Path)
+		}
+	}
+	unseen, err := workspace.UnseenInSubmodules(workTree, submodules)
+	if err != nil {
+		return entries, fmt.Errorf("looking into the submodules' folders: %s", errText(err))
+	}
+	for _, p := range unseen {
+		entries = append(entries, statusEntry{Kind: "untracked", Path: p, Unseen: true})
+	}
+	return entries, nil
 }
 
 // caseFoldIndex maps each tracked path, folded, to its index spellings, and

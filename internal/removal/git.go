@@ -1503,6 +1503,8 @@ type statusEntry struct {
 	// ids: one of each, or three when the path is unmerged. The letters and
 	// the file on disk can stay the same while it changes.
 	Index string
+	// Unseen marks an untracked entry git didn't print (settleEntries).
+	Unseen bool
 }
 
 // indexModeRE and objectIDRE are a mode and an object id as git status

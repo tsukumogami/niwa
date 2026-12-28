@@ -15,6 +15,7 @@ import (
 
 	"github.com/tsukumogami/niwa/internal/release"
 	"github.com/tsukumogami/niwa/internal/testhook"
+	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
 // maxNamed bounds how many paths or refs one check names in its evidence;
@@ -929,15 +930,18 @@ func (t repoTarget) workTreeChecks(ctx context.Context, e *Env, opts callOpts, r
 		keepAt(&w.errs, "the status read reported a problem: "+warn)
 	}
 	index, indexErr := listIndex(ctx, e, t.Dirs, opts)
+	if indexErr == nil {
+		entries, indexErr = settleEntries(t.Dirs.WorkTree, entries, index)
+	}
 	if indexErr != nil {
 		keepAt(&w.errs, indexErr.Error())
 	}
-	entries = dropCaseTwinEntries(t.Dirs.WorkTree, entries, index, indexErr)
 	w.status, w.index = entries, index
 	w.read = statusErr == nil && warn == "" && indexErr == nil
 
 	modified := map[string]bool{}
 	var modShown, modPaths, untrackedShown, untrackedPaths, ignoredShown, ignoredPaths, discarded []string
+	var unseenShown, unseenPaths []string
 	for _, en := range entries {
 		p := strings.TrimSuffix(en.Path, "/")
 		isDir := strings.HasSuffix(en.Path, "/")
@@ -959,6 +963,11 @@ func (t repoTarget) workTreeChecks(ctx context.Context, e *Env, opts callOpts, r
 			}
 			ignored := en.Kind == "ignored"
 			class, notice, at := t.classifyLoose(p, isDir, ignored, rp)
+			if en.Unseen {
+				// Nothing says what is in there, so no pattern lets it go.
+				class, notice, at = ClassUnique, "", en.Path
+				modified[p] = true // the index's entry gives it no second class
+			}
 			if class == ClassUnique && t.discards.loose(inst(p), isDir) {
 				class = ClassDiscarded
 				discarded = append(discarded, en.Path)
@@ -967,7 +976,10 @@ func (t repoTarget) workTreeChecks(ctx context.Context, e *Env, opts callOpts, r
 			if class != ClassUnique {
 				continue
 			}
-			if ignored {
+			if en.Unseen {
+				unseenShown = append(unseenShown, en.Path)
+				unseenPaths = append(unseenPaths, inst(p))
+			} else if ignored {
 				ignoredShown = append(ignoredShown, en.Path)
 				ignoredPaths = append(ignoredPaths, inst(p))
 			} else {
@@ -1007,13 +1019,16 @@ func (t repoTarget) workTreeChecks(ctx context.Context, e *Env, opts callOpts, r
 	if len(untrackedShown) > 0 {
 		keepFiles(&w.untracked, "untracked files", untrackedShown, untrackedPaths)
 	}
+	if len(unseenShown) > 0 {
+		keepFiles(&w.untracked, workspace.UnseenLead, unseenShown, unseenPaths)
+	}
 	if len(ignoredShown) > 0 {
 		keepFiles(&w.untracked, "git-ignored files counted as unique", ignoredShown, ignoredPaths)
 	}
 	if w.read {
 		// A released path is compared too: the move takes the files the rule
 		// saw, so one added to a released directory since must keep the unit.
-		loose := append(append([]string(nil), untrackedShown...), ignoredShown...)
+		loose := slices.Concat(untrackedShown, unseenShown, ignoredShown)
 		w.prints = fingerprintLoose(t.Dirs.WorkTree, append(loose, discarded...))
 		for _, fp := range w.prints {
 			if fingerprintIsUnread(fp) {
@@ -1478,18 +1493,20 @@ func repoStatus(ctx context.Context, e *Env, r repoDirs, o callOpts) ([]statusEn
 type indexEntry struct {
 	Tag  byte
 	Path string
+	// Submodule is whether the entry has the mode of a submodule.
+	Submodule bool
 }
 
 // IndexFlags is the index read of a repository with a work tree: every
-// tracked path with its ls-files -v tag. The re-read and the check after
-// the flip repeat it and compare.
+// tracked path with its ls-files -v tag and whether it is a submodule. The
+// re-read and the check after the flip repeat it and compare.
 func (e *Env) IndexFlags(ctx context.Context, gitDir, workTree string) ([]indexEntry, error) {
 	return listIndex(ctx, e, repoDirs{GitDir: gitDir, WorkTree: workTree}, callOpts{})
 }
 
-// listIndex runs ls-files -v -z.
+// listIndex runs ls-files -v -s -z.
 func listIndex(ctx context.Context, e *Env, r repoDirs, o callOpts) ([]indexEntry, error) {
-	cmd, err := e.gitCommand(ctx, r, o, "ls-files", "-v", "-z")
+	cmd, err := e.gitCommand(ctx, r, o, "ls-files", "-v", "-s", "-z")
 	if err != nil {
 		return nil, err
 	}
@@ -1504,9 +1521,9 @@ func listIndex(ctx context.Context, e *Env, r repoDirs, o callOpts) ([]indexEntr
 // a lowercase one marks an assume-unchanged entry.
 const lsFilesTags = "HSMRCKU?"
 
-// parseLsFiles reads git ls-files -v -z output: "<tag> <path>" per
-// NUL-terminated record. A record that doesn't parse is an error, which
-// keeps.
+// parseLsFiles reads git ls-files -v -s -z output:
+// "<tag> <mode> <object> <stage>\t<path>" per NUL-terminated record. A record
+// that doesn't parse is an error, which keeps.
 func parseLsFiles(out []byte) ([]indexEntry, error) {
 	if len(out) == 0 {
 		return nil, nil
@@ -1516,7 +1533,8 @@ func parseLsFiles(out []byte) ([]indexEntry, error) {
 	}
 	var entries []indexEntry
 	for _, rec := range strings.Split(string(out[:len(out)-1]), "\x00") {
-		if len(rec) < 3 || rec[1] != ' ' {
+		entry, p, ok := strings.Cut(rec, "\t")
+		if f := strings.Split(entry, " "); !ok || p == "" || len(f) != 4 || len(f[0]) != 1 {
 			return nil, fmt.Errorf("index listing has a record that does not parse: %q", rec)
 		}
 		tag := rec[0]
@@ -1527,7 +1545,7 @@ func parseLsFiles(out []byte) ([]indexEntry, error) {
 		if !strings.ContainsRune(lsFilesTags, rune(upper)) {
 			return nil, fmt.Errorf("index listing has an unknown tag: %q", rec)
 		}
-		entries = append(entries, indexEntry{Tag: tag, Path: rec[2:]})
+		entries = append(entries, indexEntry{Tag: tag, Path: p, Submodule: strings.HasPrefix(entry[1:], " 160000 ")})
 	}
 	return entries, nil
 }
