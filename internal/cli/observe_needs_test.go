@@ -65,7 +65,7 @@ func TestObserverActNeeds(t *testing.T) {
 	t.Run("an untagged prompt moves", func(t *testing.T) {
 		rf := setup(t, promptLines())
 		withNeedsRead(t, rf, doc, "")
-		res := observerUnstick(context.Background(), unstickMarker(rf), observe.UnstickRequest{Class: observe.ClassPermissionPrompt, CallID: "toolu_perm", Case: observe.CaseUntagged, StillArmed: armedNow})
+		res := observerUnstick(context.Background(), unstickMarker(rf), rf.standOn(t, unstickMarker(rf), observe.UnstickRequest{Class: observe.ClassPermissionPrompt, CallID: "toolu_perm", Case: observe.CaseUntagged, StillArmed: armedNow}))
 		if res.State != observe.OutcomeDelivered {
 			t.Fatalf("result = %+v", res)
 		}
@@ -78,7 +78,7 @@ func TestObserverActNeeds(t *testing.T) {
 		rf := setup(t, taggedQuestionLines("Ready for review? [need n-2]"))
 		writeHoldRecord(t, rf.root, resumeTestSessionID, "waiting on review", holdTestSetAt)
 		withNeedsRead(t, rf, doc, "")
-		res := observerUnstick(context.Background(), unstickMarker(rf), observe.UnstickRequest{Class: observe.ClassQuestionDialog, CallID: "toolu_q", Case: observe.CaseNonBlocking, StillArmed: armedNow})
+		res := observerUnstick(context.Background(), unstickMarker(rf), rf.standOn(t, unstickMarker(rf), observe.UnstickRequest{Class: observe.ClassQuestionDialog, CallID: "toolu_q", Case: observe.CaseNonBlocking, StillArmed: armedNow}))
 		if res.State != observe.OutcomeDelivered {
 			t.Fatalf("result = %+v", res)
 		}
@@ -129,7 +129,7 @@ func TestObserverActNeeds(t *testing.T) {
 	t.Run("a read that turns unreadable after the stop refuses the wake", func(t *testing.T) {
 		rf := setup(t, promptLines())
 		withNeedsRead(t, rf, "", "cat >/dev/null\nn=$(cat .niwa/answers/needs-n)\n[ \"$n\" -ge 2 ] && exit 1\nprintf '%s\\n' '"+doc+"'\n")
-		res := observerUnstick(context.Background(), unstickMarker(rf), observe.UnstickRequest{Class: observe.ClassPermissionPrompt, CallID: "toolu_perm", Case: observe.CaseUntagged, StillArmed: armedNow})
+		res := observerUnstick(context.Background(), unstickMarker(rf), rf.standOn(t, unstickMarker(rf), observe.UnstickRequest{Class: observe.ClassPermissionPrompt, CallID: "toolu_perm", Case: observe.CaseUntagged, StillArmed: armedNow}))
 		if res.Reason != string(observe.WhyNeedsUnreadable) || !res.Stopped || res.Sent {
 			t.Fatalf("result = %+v", res)
 		}

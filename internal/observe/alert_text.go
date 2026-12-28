@@ -134,10 +134,15 @@ func alertLabel(e passEntry) string {
 	return sessionText(label, labelMax)
 }
 
+// personMustAnswer is what an alert adds about a dialog niwa leaves for as
+// long as a subagent's call is open beside another one. It says
+// nothing of what the session wrote, so it goes out withheld too.
+const personMustAnswer = "niwa won't act on this one while a subagent's call is open beside another call, however long it waits, so a person has to answer."
+
 // alertText builds an alert's title and body. host is the host's name; the
 // detail is read from the transcript only while text is included. With
-// withhold, the alert names only the short id, the host and the kind of
-// wait.
+// withhold, the alert names only the short id, the host, the kind of wait
+// and, for a dialog it goes for, personMustAnswer.
 func alertText(d alertDue, e passEntry, host string, withhold bool) Alert {
 	short := shortID(d.session)
 	if host == "" {
@@ -160,6 +165,9 @@ func alertText(d alertDue, e passEntry, host string, withhold bool) Alert {
 		body = where + " is still waiting on a " + words + "."
 	default:
 		body = where + " is waiting on a " + words + "."
+	}
+	if e.leftToPerson && d.kind != AlertCleared {
+		body += "\n" + personMustAnswer
 	}
 	if !withhold && d.kind != AlertCleared {
 		body += "\n" + alertDetail(d, e)

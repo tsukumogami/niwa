@@ -198,7 +198,7 @@ func TestLifecycleCompatibility(t *testing.T) {
 	if err != nil || !st.IsReady() {
 		t.Fatalf("a marker with no lifecycle: %+v, %v; want ready", st, err)
 	}
-	if err := MarkProvisioning(dir, time.Now()); err != nil {
+	if err := MarkProvisioning(dir, time.Now(), false); err != nil {
 		t.Fatal(err)
 	}
 	data, err := os.ReadFile(filepath.Join(dir, StateDir, StateFile))

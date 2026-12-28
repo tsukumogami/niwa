@@ -10,6 +10,7 @@ import (
 	"path"
 	"strings"
 
+	"github.com/tsukumogami/niwa/internal/envtext"
 	"github.com/tsukumogami/niwa/internal/testfault"
 )
 
@@ -34,7 +35,7 @@ type RenameRedirect struct {
 // statuses without re-parsing the response.
 func (c *APIClient) HeadCommit(ctx context.Context, owner, repo, ref, etag string) (oid, newETag string, statusCode int, err error) {
 	if err := testfault.Maybe("head-commit"); err != nil {
-		return "", "", 0, err
+		return "", "", 0, envtext.Fault(ctx, err)
 	}
 	if owner == "" || repo == "" {
 		return "", "", 0, errors.New("github: HeadCommit requires owner and repo")
@@ -44,7 +45,7 @@ func (c *APIClient) HeadCommit(ctx context.Context, owner, repo, ref, etag strin
 	}
 	requestURL := fmt.Sprintf("%s/repos/%s/%s/commits/%s",
 		strings.TrimRight(c.BaseURL, "/"), owner, repo, url.PathEscape(ref))
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, requestURL, nil)
+	req, err := envtext.NewRequest(ctx, c.server(), http.MethodGet, requestURL, nil)
 	if err != nil {
 		return "", "", 0, fmt.Errorf("github: building HeadCommit request: %w", err)
 	}
@@ -54,7 +55,7 @@ func (c *APIClient) HeadCommit(ctx context.Context, owner, repo, ref, etag strin
 		req.Header.Set("If-None-Match", etag)
 	}
 
-	resp, err := c.HTTPClient.Do(req)
+	resp, err := envtext.Do(c.HTTPClient, req, c.server())
 	if err != nil {
 		return "", "", 0, fmt.Errorf("github: HeadCommit request failed: %w", err)
 	}
@@ -100,7 +101,7 @@ func (c *APIClient) FetchTarball(ctx context.Context, owner, repo, ref, etag str
 	body io.ReadCloser, newETag string, statusCode int, redirect *RenameRedirect, err error,
 ) {
 	if err := testfault.Maybe("fetch-tarball"); err != nil {
-		return nil, "", 0, nil, err
+		return nil, "", 0, nil, envtext.Fault(ctx, err)
 	}
 	if owner == "" || repo == "" {
 		return nil, "", 0, nil, errors.New("github: FetchTarball requires owner and repo")
@@ -110,7 +111,7 @@ func (c *APIClient) FetchTarball(ctx context.Context, owner, repo, ref, etag str
 	}
 	requestURL := fmt.Sprintf("%s/repos/%s/%s/tarball/%s",
 		strings.TrimRight(c.BaseURL, "/"), owner, repo, url.PathEscape(ref))
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, requestURL, nil)
+	req, err := envtext.NewRequest(ctx, c.server(), http.MethodGet, requestURL, nil)
 	if err != nil {
 		return nil, "", 0, nil, fmt.Errorf("github: building FetchTarball request: %w", err)
 	}
@@ -135,7 +136,7 @@ func (c *APIClient) FetchTarball(ctx context.Context, owner, repo, ref, etag str
 		},
 	}
 
-	resp, err := client.Do(req)
+	resp, err := envtext.Do(client, req, c.server())
 	if err != nil {
 		return nil, "", 0, nil, fmt.Errorf("github: FetchTarball request failed: %w", err)
 	}

@@ -107,16 +107,16 @@ func sessionLeftATranscript(ctx context.Context, sessionID, how string) error {
 	if err != nil {
 		return err
 	}
-	stop := "end_turn"
+	end := `"stop_reason":"end_turn"`
 	if how != "cleanly" {
-		stop = "tool_use"
+		end = `"stop_reason":"tool_use","content":[{"type":"tool_use","id":"toolu_1","name":"Bash","input":{}}]`
 	}
 	path := s.transcriptPath(inst, sessionID)
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return err
 	}
 	body := `{"type":"user","message":{"role":"user","content":"run the tests"}}` + "\n" +
-		`{"type":"assistant","message":{"role":"assistant","stop_reason":"` + stop + `"}}` + "\n"
+		`{"type":"assistant","message":{"role":"assistant",` + end + `}}` + "\n"
 	return os.WriteFile(path, []byte(body), 0o600)
 }
 

@@ -79,7 +79,7 @@ func TestABrokenCodexConfigIsLeftAsItIs(t *testing.T) {
 			if err := os.WriteFile(configPath, []byte(tc.Content), 0o600); err != nil {
 				t.Fatal(err)
 			}
-			res, err := EnsureCodexTrust(CodexTrustRequest{DeveloperHome: home, RepoRoots: []string{repoDir}})
+			res, err := EnsureCodexTrust(t.Context(), CodexTrustRequest{DeveloperHome: home, RepoRoots: []string{repoDir}})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -89,7 +89,7 @@ func TestABrokenCodexConfigIsLeftAsItIs(t *testing.T) {
 			if len(res.Warnings) != 1 {
 				t.Fatalf("Warnings = %q, want one", res.Warnings)
 			}
-			_, warning := ReadDeclaredMCPNames(home, agentplan.For(agent.AgentCodex).MCPCollisionSpec())
+			_, warning := ReadDeclaredMCPNames(t.Context(), home, agentplan.For(agent.AgentCodex).MCPCollisionSpec())
 			for _, got := range []string{res.Warnings[0], warning} {
 				checkBrokenText(t, got, configPath+", line 2: not valid TOML;", tc.Value)
 				if strings.Count(got, configPath) != 1 {

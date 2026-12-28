@@ -14,7 +14,9 @@ import (
 	"strings"
 
 	"github.com/tsukumogami/niwa/internal/agentplan"
+	"github.com/tsukumogami/niwa/internal/childproc"
 	"github.com/tsukumogami/niwa/internal/config"
+	"github.com/tsukumogami/niwa/internal/envtext"
 	"github.com/tsukumogami/niwa/internal/fallbacknotice"
 	"github.com/tsukumogami/niwa/internal/github"
 	"github.com/tsukumogami/niwa/internal/pluginstore"
@@ -402,7 +404,7 @@ func fetchMarketplaceIntoInstance(ctx context.Context, fetcher FetchClient, sour
 	}
 	if err := github.ExtractSubpath(body, "", staging); err != nil {
 		os.RemoveAll(staging)
-		return "", fmt.Errorf("extracting marketplace %q: %w", source, err)
+		return "", fmt.Errorf("extracting marketplace %q: %w", source, envtext.Fault(ctx, err))
 	}
 	if _, err := os.Stat(marketplaceManifestPath(staging)); err != nil {
 		os.RemoveAll(staging)
@@ -858,7 +860,7 @@ func lsRemoteTips(ctx context.Context, owner, repo string) (map[string]string, e
 	url := "https://github.com/" + owner + "/" + repo
 	cmd, ok := unattendedLsRemote(ctx, url)
 	if !ok {
-		cmd = exec.CommandContext(ctx, "git", "ls-remote", url)
+		cmd = childproc.Command(ctx, "git", "ls-remote", url)
 	}
 	out, err := lsRemoteOutput(cmd)
 	if err != nil {

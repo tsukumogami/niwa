@@ -93,7 +93,7 @@ func TestAPersonUnderAnIDTheSessionLeft(t *testing.T) {
 			t.Errorf("%s, 30 minutes later: Decide = %s, %s; want nobody-there", place, d, why)
 		}
 	}
-	if res := observerUnstick(context.Background(), m, promptRequest()); res.State != observe.OutcomeDelivered || !res.Stopped {
+	if res := observerUnstick(context.Background(), m, rf.standOn(t, m, promptRequest())); res.State != observe.OutcomeDelivered || !res.Stopped {
 		t.Errorf("30 minutes later: %+v, want delivered after a stop", res)
 	}
 	if stops, _, wakes := actionCount(rf.stubCalls(t)); stops != 1 || wakes != 1 {
@@ -130,7 +130,7 @@ func TestAFirstMoveHoldsNothing(t *testing.T) {
 	if !m.IDLeftAt.IsZero() || m.Recorded() != resumeTestSessionID {
 		t.Fatalf("marker = %+v, want both ids and none left", m)
 	}
-	if res := observerUnstick(context.Background(), m, promptRequest()); res.State != observe.OutcomeDelivered || !res.Stopped {
+	if res := observerUnstick(context.Background(), m, rf.standOn(t, m, promptRequest())); res.State != observe.OutcomeDelivered || !res.Stopped {
 		t.Errorf("result = %+v, want delivered after a stop", res)
 	}
 }
@@ -179,7 +179,7 @@ func TestAnActWithoutTheFirstTranscript(t *testing.T) {
 			if err := tc.spoil(p); err != nil {
 				t.Fatal(err)
 			}
-			if res := observerUnstick(context.Background(), continuedMarker(rf), promptRequest()); res.State != tc.want {
+			if res := observerUnstick(context.Background(), continuedMarker(rf), rf.standOn(t, continuedMarker(rf), promptRequest())); res.State != tc.want {
 				t.Errorf("result = %+v, want %s", res, tc.want)
 			}
 			if stops, _, wakes := actionCount(rf.stubCalls(t)); stops != tc.acts || wakes != tc.acts {

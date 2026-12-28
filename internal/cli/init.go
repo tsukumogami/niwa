@@ -1134,7 +1134,7 @@ func newOverlayFetcher(overlay string) (workspace.FetchClient, error) {
 // non-nil error when an explicit --overlay clone fails (hard error by
 // design).
 func buildInitState(cmd *cobra.Command, mode initMode, source, name string) (*workspace.InstanceState, error) {
-	ctx := cmd.Context()
+	ctx := contextOrBackground(cmd.Context())
 	// The root ephemeral-session config installs by default for every init mode
 	// that already establishes a registered workspace (named or clone). The
 	// bare no-args scaffold stays state-free by design (it only drops a
@@ -1175,7 +1175,7 @@ func buildInitState(cmd *cobra.Command, mode initMode, source, name string) (*wo
 		if overlayRank == 2 {
 			workspace.EmitRank2Notice(workspace.NoticeIDRank2Overlay, initOverlay, reporter)
 		}
-		sha, shaErr := workspace.HeadSHA(overlayDir)
+		sha, shaErr := workspace.HeadSHA(ctx, overlayDir)
 		if shaErr != nil {
 			fmt.Fprintf(os.Stderr, "warning: could not read overlay HEAD: %v\n", shaErr)
 		}
@@ -1206,7 +1206,7 @@ func buildInitState(cmd *cobra.Command, mode initMode, source, name string) (*wo
 						if overlayRank == 2 {
 							workspace.EmitRank2Notice(workspace.NoticeIDRank2Overlay, conventionURL, reporter)
 						}
-						sha, shaErr := workspace.HeadSHA(overlayDir)
+						sha, shaErr := workspace.HeadSHA(ctx, overlayDir)
 						if shaErr != nil {
 							fmt.Fprintf(os.Stderr, "warning: could not read overlay HEAD: %v\n", shaErr)
 						}

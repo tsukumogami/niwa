@@ -189,7 +189,7 @@ func TestInspectRepo_NoTracking(t *testing.T) {
 	run(t, "git", "-C", dir, "add", ".")
 	run(t, "git", "-C", dir, "commit", "-m", "initial")
 
-	status, err := InspectRepo(dir, "main")
+	status, err := InspectRepo(t.Context(), dir, "main")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}

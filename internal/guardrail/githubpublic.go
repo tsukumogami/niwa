@@ -12,14 +12,15 @@ import (
 	"io"
 	"io/fs"
 	"net/url"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"sort"
 	"strings"
 
 	"github.com/tsukumogami/niwa/internal/childoutput"
+	"github.com/tsukumogami/niwa/internal/childproc"
 	"github.com/tsukumogami/niwa/internal/config"
+	"github.com/tsukumogami/niwa/internal/envtext"
 	"github.com/tsukumogami/niwa/internal/tomlread"
 )
 
@@ -118,7 +119,7 @@ func namesRepository(path string) bool {
 // the file and says why, and quotes no value from it. The other two results
 // then come from the git remotes, which say nothing about where a snapshot
 // came from: a caller with plaintext values at stake must not rely on them.
-func EnumerateGitHubRemotes(dir string) (matches []string, haveGit bool, markerErr error) {
+func EnumerateGitHubRemotes(ctx context.Context, dir string) (matches []string, haveGit bool, markerErr error) {
 	// New-model path: read the snapshot provenance marker.
 	matches, err := enumerateFromMarker(dir)
 	if err == nil {
@@ -128,7 +129,7 @@ func EnumerateGitHubRemotes(dir string) (matches []string, haveGit bool, markerE
 		markerErr = err
 	}
 	// Legacy fallback: git remote -v.
-	matches, haveGit = enumerateFromGitRemote(dir)
+	matches, haveGit = enumerateFromGitRemote(ctx, dir)
 	return matches, haveGit, markerErr
 }
 
@@ -178,15 +179,15 @@ func enumerateFromMarker(dir string) ([]string, error) {
 // lists it reads origin by itself, whole and with the command the conversion
 // of an old checkout uses (readGitOrigin in internal/workspace): git can
 // resolve an origin it doesn't list.
-func enumerateFromGitRemote(dir string) (matches []string, haveGit bool) {
+func enumerateFromGitRemote(ctx context.Context, dir string) (matches []string, haveGit bool) {
 	var remotes []string
-	if listed := gitRemoteOutput(dir, "-v"); listed != "" {
+	if listed := gitRemoteOutput(ctx, dir, "-v"); listed != "" {
 		for _, line := range strings.Split(listed, "\n") {
 			_, remote := remoteLineFields(line)
 			remotes = append(remotes, remote)
 		}
 	}
-	if origin := gitRemoteOutput(dir, "get-url", "origin"); origin != "" {
+	if origin := gitRemoteOutput(ctx, dir, "get-url", "origin"); origin != "" {
 		remotes = append(remotes, origin)
 	}
 
@@ -209,8 +210,8 @@ func enumerateFromGitRemote(dir string) (matches []string, haveGit bool) {
 // gitRemoteOutput returns what `git remote` with args prints for dir, trimmed,
 // or "" when it fails. Git's own stderr ("fatal: not a git repository") is
 // dropped: the guardrail has its own one-line warning for that case.
-func gitRemoteOutput(dir string, args ...string) string {
-	cmd := exec.Command("git", append([]string{"-C", dir, "remote"}, args...)...)
+func gitRemoteOutput(ctx context.Context, dir string, args ...string) string {
+	cmd := childproc.Command(context.WithoutCancel(ctx), "git", append([]string{"-C", dir, "remote"}, args...)...)
 	cmd.Stderr = io.Discard
 	out, err := cmd.Output()
 	if err != nil {
@@ -348,7 +349,7 @@ func CheckGitHubPublicRemoteSecrets(
 	stderr io.Writer,
 	takesAllowFlag bool,
 ) error {
-	remotes, haveGit, markerErr := EnumerateGitHubRemotes(configDir)
+	remotes, haveGit, markerErr := EnumerateGitHubRemotes(ctx, configDir)
 	if markerErr != nil {
 		if keys := offendingKeys(cfg); len(keys) > 0 {
 			return checkUnknownSource(markerErr, keys, allowPlaintextSecrets, stderr, takesAllowFlag)
@@ -370,6 +371,10 @@ func CheckGitHubPublicRemoteSecrets(
 
 	for i, remote := range remotes {
 		_, remotes[i] = childoutput.HideURL(ctx, remote)
+		if name := envtext.Set("GIT_CONFIG_COUNT", "GIT_CONFIG_PARAMETERS"); name != "" {
+			// git may have made the address out of that variable's value.
+			remotes[i] = envtext.Text(ctx, remotes[i], "(not shown, since "+name+" is set)")
+		}
 	}
 
 	if allowPlaintextSecrets {
