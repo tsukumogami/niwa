@@ -161,8 +161,14 @@ func runReset(cmd *cobra.Command, args []string) error {
 		if err := checkReset(ctx, cmd.ErrOrStderr(), workspaceRoot, instanceDir, cc); err != nil {
 			return resetRefused(workspaceRoot, instanceDir, err)
 		}
-	} else if err := forcedResetRecords(workspaceRoot, instanceDir); err != nil {
-		return err
+	} else {
+		if err := forcedResetRecords(workspaceRoot, instanceDir); err != nil {
+			return err
+		}
+		// --force doesn't go past an owed wake.
+		if err := owedWakeRefusal(verbReset, workspaceRoot, instanceDir); err != nil {
+			return err
+		}
 	}
 
 	// Load state before destroying to capture the instance name.
@@ -246,6 +252,10 @@ func runReset(cmd *cobra.Command, args []string) error {
 	}
 	var record string
 	if resetForce {
+		// The refresh may have taken a while.
+		if err := owedWakeRefusal(verbReset, workspaceRoot, instanceDir); err != nil {
+			return err
+		}
 		if err := endResetSessions(ctx, cmd.ErrOrStderr(), workspaceRoot, instanceDir, place); err != nil {
 			return err
 		}
@@ -257,6 +267,9 @@ func runReset(cmd *cobra.Command, args []string) error {
 		defer worktrees.Close()
 		restoreMarker, err := removalpass.BeginRemoval(instanceDir, func() error {
 			if err := recheckReset(ctx, workspaceRoot, instanceDir, worktrees); err != nil {
+				return err
+			}
+			if err := owedWakeRefusal(verbReset, workspaceRoot, instanceDir); err != nil {
 				return err
 			}
 			return work.lookAgain(ctx, verbReset, instanceDir, false)

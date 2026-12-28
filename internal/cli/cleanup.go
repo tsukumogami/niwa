@@ -1022,6 +1022,18 @@ func cleanupInstance(ctx context.Context, cc *removalpass.ClaudeCalls, c session
 		listing = removalpass.ListProcessesFunc(ctx, env)
 	}
 
+	// A wake niwa owes a session of the instance, or gave up on, is asked about
+	// before the gate, which isn't run once the sessions keep the instance.
+	// Neither --discard-unpushed nor --confirm waives it.
+	checkOwedWakes := func() {
+		for _, it := range removalpass.OwedWakeItems(root, dir) {
+			b.refuseAnswered(it.Answer, retaskStateUnknown, "instance %s was kept: %s; nothing was removed; %s", c.InstanceName, it.Reason, owedWakeWay([]string{dir}))
+		}
+	}
+	if p.onDisk {
+		checkOwedWakes()
+	}
+
 	// The gate is asked with destroy's step: to the workspace's command a
 	// cleanup is a destroy of one instance. Nothing says the command only
 	// answers, so it isn't run when the checks of the instance's sessions
@@ -1283,6 +1295,7 @@ func cleanupInstance(ctx context.Context, cc *removalpass.ClaudeCalls, c session
 		// since. A re-read that finds something restores the marker.
 		restoreMarker, err = removalpass.BeginRemoval(dir, func() error {
 			cleanupRecheck(worktrees, env)
+			checkOwedWakes()
 			if !b.blocked() {
 				lookAgain()
 			}

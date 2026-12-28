@@ -48,9 +48,9 @@ type SessionFacts struct {
 	// ID is the session id.
 	ID string
 	// Deleted is true when the session was deleted: a Claude Code session
-	// whose job entry is plainly gone. A deleted session's facts never keep.
-	// The caller must never set it for Codex, whose deletion niwa can't
-	// tell from idleness; this package trusts the flag as given.
+	// whose job entry is plainly gone. A deleted session's facts never keep,
+	// but for OwedWake. The caller must never set it for Codex, whose deletion
+	// niwa can't tell from idleness; this package trusts the flag as given.
 	Deleted bool
 	// Mode is the session's current mode.
 	Mode SessionMode
@@ -86,6 +86,37 @@ type SessionFacts struct {
 	// KotoWait is what the workspace's waits command said about the
 	// session's koto wait. The zero value is no wait, or none asked.
 	KotoWait KotoWait
+	// OwedWake is the wake niwa owes the session, which it stopped in the
+	// middle of its work. It keeps a deleted session's unit too: the work is
+	// unfinished either way.
+	OwedWake OwedWake
+}
+
+// OwedWakeState is what the session watcher's records and the transcript say
+// about a session niwa stopped.
+type OwedWakeState int
+
+const (
+	// OwedWakeNone is a session niwa didn't stop, or one that had a turn
+	// since. It keeps nothing.
+	OwedWakeNone OwedWakeState = iota
+	// OwedWakePending is a session niwa still means to wake.
+	OwedWakePending
+	// OwedWakeDropped is one niwa gave up on waking.
+	OwedWakeDropped
+	// OwedWakeCantTell is a reading that settled nothing. It keeps the unit,
+	// so a read fault never lets one go.
+	OwedWakeCantTell
+)
+
+// OwedWake is a wake niwa owes a session as the removal keep reads it.
+type OwedWake struct {
+	State OwedWakeState
+	// StoppedAt is when niwa stopped the session, for a pending or a dropped
+	// wake.
+	StoppedAt time.Time
+	// Reason says why it can't be told.
+	Reason string
 }
 
 // KotoWaitState is what a waits read said about a session.
@@ -243,34 +274,45 @@ func SessionKeeps(sessions []SessionFacts, now time.Time) []Check {
 }
 
 // sessionKeeps is the unit's keeps from its sessions' facts, by session id,
-// and for each session in the order mode, wait, activity, unattributed turn,
-// uncounted entry, unreadable unattributed turn, unreadable records. A deleted session keeps
-// nothing. A session whose mode is interactive keeps the unit, unless nobody
-// recorded the choice (set by "not-recorded"); so does one holding a wait
-// record, one a person was active in within ActivityWindow, one with an
-// unattributed turn within it, one with an entry niwa can't count that may
-// be a person's within it, one whose unattributed turn can't be told
-// apart from the turns around it, and one whose mode or wait record can't be
-// read. When the workspace configures a mode command, its answer
-// (SessionMode.Answer) takes the place of niwa's own mode record in the same
-// mode check (see answerKeep), and niwa's record isn't read for it, with
-// three exceptions. An own-record answer defers: niwa's own record decides,
-// as with no command. A record set by hand stands against any answer whose
-// basis isn't hand, when a person set it (handSet). And a record niwa can't read still keeps unless the
-// answer has a real basis (hand, lease or activity). The activity keeps go by
-// the facts without an agent's own turns when the caller has them (Apart).
+// and for each session in the order owed wake, mode, wait, activity,
+// unattributed turn, uncounted entry, unreadable unattributed turn, unreadable
+// records. A session niwa stopped and still owes a wake, or gave up on waking,
+// keeps the unit, and so does one niwa can't tell that about, deleted or not.
+// Beyond that a deleted session keeps nothing. A session whose mode is
+// interactive keeps the unit, unless nobody recorded the choice (set by
+// "not-recorded"); so does one holding a wait record, one a person was active
+// in within ActivityWindow, one with an unattributed turn within it, one with
+// an entry niwa can't count that may be a person's within it, one whose
+// unattributed turn can't be told apart from the turns around it, and one
+// whose mode or wait record can't be read. When the workspace configures a
+// mode command, its answer (SessionMode.Answer) takes the place of niwa's own
+// mode record in the same mode check (see answerKeep), and niwa's record isn't
+// read for it, with three exceptions. An own-record answer defers: niwa's own
+// record decides, as with no command. A record set by hand stands against any
+// answer whose basis isn't hand, when a person set it (handSet). And a record
+// niwa can't read still keeps unless the answer has a real basis (hand, lease
+// or activity). The activity keeps go by the facts without an agent's own
+// turns when the caller has them (Apart).
 func sessionKeeps(u Unit, p Policy) []Check {
 	sessions := append([]SessionFacts(nil), u.Sessions...)
 	sort.SliceStable(sessions, func(i, j int) bool { return sessions[i].ID < sessions[j].ID })
 	var keeps []Check
 	for _, s := range sessions {
-		if s.Deleted {
-			continue
-		}
 		held := "held by session " + s.ID + ": "
 		// A fact that can't be read found nothing, so its keep doesn't
 		// say "held by".
 		unread := "session " + s.ID + ": "
+		switch w := s.OwedWake; w.State {
+		case OwedWakePending:
+			keeps = append(keeps, datedKeep(held+"niwa stopped it and still owes it a wake", w.StoppedAt, KeepReview, p.Now))
+		case OwedWakeDropped:
+			keeps = append(keeps, datedKeep(held+"niwa stopped it in the middle of its work and gave up on waking it", w.StoppedAt, KeepReview, p.Now))
+		case OwedWakeCantTell:
+			keeps = append(keeps, undatedKeep(unread+w.Reason))
+		}
+		if s.Deleted {
+			continue
+		}
 		answer := s.Mode.Answer
 		if answer != nil && answer.Mode == ModeOwnRecord {
 			// The command deferred: niwa's own record decides, exactly as

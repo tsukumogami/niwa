@@ -33,6 +33,9 @@ import (
 // warn, or when ctx ended before every session was read; the caller then leaves
 // the unit unjudged rather than judge it on part of its facts.
 //
+// A session niwa owes a wake counts whoever started it (owedWakes). One that
+// isn't a dispatched session has no other fact here.
+//
 // jobsDir is Claude Code's jobs root, which tells a deleted Claude session
 // (SessionDeleted), and now is the clock the activity is read at, the same
 // reading the rule judges with.
@@ -62,8 +65,10 @@ func UnitSessionFacts(ctx context.Context, root, instancePath, jobsDir string, n
 		}
 		mine = append(mine, m)
 	}
+	// Read first, so a session deleted or gone since is still in the reading.
+	wakes := owedWakes(enginebase.HomeDir(), mappings, instancePath)
 	if len(mine) == 0 {
-		return nil, true
+		return withOwedWakes(nil, wakes), true
 	}
 	review := watchReviewNames(root)
 	// The workspace's mode command, when one is configured, answers for
@@ -113,7 +118,7 @@ func UnitSessionFacts(ctx context.Context, root, instancePath, jobsDir string, n
 		f.Apart = apartFromRetasks(ctx, c, f, jobsDir, now)
 		facts = append(facts, f)
 	}
-	return facts, true
+	return withOwedWakes(facts, wakes), true
 }
 
 // removalKotoWait asks the workspace's waits command about session c's koto

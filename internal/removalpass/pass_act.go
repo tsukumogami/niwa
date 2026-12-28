@@ -806,6 +806,11 @@ func (a *PassActor) actReap(t PassUnit, unit removal.Unit, p removal.Policy, dir
 			postFlip = why
 			return errors.New(why.Reason)
 		}
+		// A wake the watcher came to owe since the facts were read.
+		if why := owedWakeWhy(a.Root, t.InstancePath); why.Reason != "" {
+			postFlip = why
+			return errors.New(why.Reason)
+		}
 		late := removal.LookAgain(a.Ctx, unit, p, v)
 		if diffs, unread := late.Differences(); len(diffs) > 0 {
 			postFlip = ChangeKeep(diffs, unread)
