@@ -1,0 +1,149 @@
+# Sessions another program has open
+
+A session niwa stopped can still be open somewhere else: in a terminal running
+`claude --resume`, in a desktop app, or in another program that hosts Claude
+Code. That's a held session. The person using it is working in a conversation,
+and often in a folder, that niwa would otherwise count as finished. So every pass
+that niwa runs by itself asks who has the session open before it removes
+anything, and asks again right before the delete.
+
+It asks in two places:
+
+1. The holds that programs registered with niwa (see [An instance a program
+   holds](ephemeral-session-instances.md#an-instance-a-program-holds)).
+2. Claude Code's process records. Claude Code keeps one file for each of its
+   processes, `<pid>.json` in the `sessions` folder beside its `jobs` folder,
+   normally `~/.claude/sessions/`. niwa checks that the process is still running
+   and is the one the file was written for. The file of a process that has ended
+   keeps nothing.
+
+The answer is held, not held, or can't tell. Held and can't tell both keep the
+folder.
+
+## What keeps a held session
+
+| Pass | What it leaves in place |
+|---|---|
+| `niwa reap`, and the same pass before niwa makes an instance for a dispatch, a create or a watch review | The instance, its worktrees and build trees, and the session's job entry and records |
+| The trim of idle build trees | The build trees |
+| The sweep of unchanged worktrees whose session ended | The worktree of the held session |
+| A `niwa watch` pass, and `niwa watch open` on a review or document whose session is gone | The instance, its session mapping and its staged record |
+
+`niwa reap --verdict-only` gives the same answer without removing anything. A
+workspace's over command isn't asked about a held session either.
+
+A `niwa watch` pass still brings a live review or document up to date while
+somebody has it open, since it removes nothing of it. Only a registered hold
+changes that, as [the watch guide](watch-reviews.md#pruning-and-keeping-staged-reviews)
+says.
+
+A held session's record is kept when its folder is missing. A removal also asks
+whether a program holds the instance's session in another instance.
+
+A leftover folder that no record names a session for is asked about by its
+registered holds alone, so it doesn't stay for ever.
+
+## What a kept line means
+
+When a process has the session open, the reason is `open-elsewhere`:
+
+```text
+niwa: kept <instance>: held: open-elsewhere: quit pid <pid> (a terminal, started by <program>, since <start time>), which has session <session id> open
+```
+
+For anything but a plain terminal the brackets say `a program` and the entry
+point Claude Code recorded. A part niwa can't read is left out. The line never
+shows the process's command line. Quit that program, and the next pass treats
+the session like any other: it goes if nothing else keeps it.
+
+When niwa can't tell, the reason is `open-elsewhere-unknown`, and what to do
+comes first:
+
+```text
+niwa: kept <instance>: could not check: open-elsewhere-unknown: <what to do>, so whether another program has session <session id> open can't be told
+```
+
+The worktree sweep and the trim print the same reasons after
+`niwa: kept worktree` and `niwa: kept build tree`, and a watch pass after
+`niwa watch: kept`. A pass that only came to trim an instance's build trees and
+finds it held at its first look prints nothing.
+
+A registered hold keeps its own wording, and `niwa hold end` is its way out when
+the program is gone. That command does nothing for `open-elsewhere`, where
+quitting the program is enough.
+
+## Clearing a record niwa can't use
+
+One bad file can keep every session's folder on the machine until it's cleared,
+because it could be about any of them. The kept line names it:
+
+| The line says | What is wrong |
+|---|---|
+| `move <file> out of its folder or delete it: it is no record of a process` | A `.json` file in the `sessions` folder isn't named for a process. If it names a session, it keeps that one. If it names none, it keeps them all. |
+| `check what pid <pid> is, and quit it if it runs Claude Code: its record in <folder> can't be used` | The process is running, but its record is damaged or has a form niwa doesn't know. If the record names no session, it keeps every session of the instance the process works in, or all sessions when niwa can't place the process in one. |
+| `clear the job entry <folder> once no session uses it: it can't be used, or disagrees with another` | An entry in the `jobs` folder. One that gives no session id keeps every session. One that names another session than its folder's name does, or whose second id contradicts another entry, keeps the session concerned. |
+| `Claude Code's folder <folder> is missing; check that CLAUDE_CONFIG_DIR is the one Claude Code runs with` | niwa found no `sessions` folder, though there are job entries. |
+
+Look at a file before you move it: its content may say which program wrote it. If
+that program is still running, quit it first. Move the file out of the folder
+rather than deleting it when you aren't sure what it is.
+
+A missing `jobs` folder keeps an instance too, since niwa then can't tell whether
+its session was deleted.
+
+A record of niwa's own can be the cause as well. A damaged one is named with
+`repair or remove`.
+
+The staged record of a `niwa watch` session can lack the session's id. Once that
+session is no longer listed, a pass keeps its instance, since niwa can't tell
+whether the session is open somewhere. When you know nobody uses it, run
+`niwa watch discard <handle>` for a review. Discard refuses a document's session
+without an id, so there run `niwa destroy --force <instance name>` from the
+workspace root. Forced destroy deletes work nobody pushed too, so look in the
+instance first. The next pass then removes the record.
+
+## Retiring a held session
+
+`niwa retire` refuses a registered hold before it writes anything. It doesn't ask
+about processes at that point. It writes the unit's mark and then goes through the
+same steps as a reap, which find the open session and keep the instance. So for a
+session that is open elsewhere:
+
+- `niwa retire` succeeds as a command, and prints `niwa: retired <instance>` with
+  `kept:` and the reason. Nothing is removed.
+- The mark stays.
+- If the workspace declares an
+  [on-reap command](ephemeral-session-instances.md#sessionon_reap), it runs for
+  each session mapped to the instance, as for any retired instance that something
+  keeps, unless a session there has started working again. The session's record
+  stays, and the command runs again when the instance goes.
+
+Quit the program the line names. The next `niwa reap` then removes the instance,
+if nothing else keeps it. A turn the session had after the mark voids the mark:
+run `niwa retire` again once the work in it is really over.
+
+## What isn't covered yet
+
+- **Commands a person gives.** `niwa destroy`, `niwa cleanup`, `niwa stop` and the
+  first check of `niwa retire` refuse a registered hold, but don't read who has the
+  session open. Destroy and cleanup look for processes that work in the instance,
+  and miss a program that has the session open from another folder. `niwa reset`
+  does read the process records, for the sessions mapped to the instance, but only
+  under the ids those mappings give. `niwa worktree destroy` asks about neither.
+- **`niwa watch discard`.** It asks about registered holds and reads Claude Code's
+  session listing, but not the process records.
+- **Deciding and attaching.** `niwa watch decide`, and `niwa watch open` when it
+  attaches to a session that is still listed, don't ask. A watch pass that finishes
+  a decision asks only about registered holds while Claude Code still lists the
+  session. tsukumogami/niwa#1713 tracks these.
+- **A worktree an agent leaves.** The hooks that clean up an agent's own worktree
+  when it leaves it don't ask.
+- **Waking and listing.** The wake pass, the session watcher, `niwa retask` and
+  `niwa sessions` answer as they did before.
+- **Codex sessions.** They have no such process records, so only registered holds
+  count for them.
+- **A damaged session record beside a readable one for the same instance.** niwa
+  goes by the readable one. tsukumogami/niwa#1918 tracks this.
+
+A process takes no lock of niwa's, so a program that opens a session in the
+instant after the last question isn't seen.
