@@ -232,7 +232,7 @@ func TestDispatch_Lineage_RefusalsLeaveNothingBehind(t *testing.T) {
 		{"brief is missing", func(root string) { dispatchBrief = filepath.Join(root, "nope.md") }},
 		{"brief is larger than the cap", func(root string) {
 			big := filepath.Join(root, "big.md")
-			if err := os.WriteFile(big, make([]byte, maxLineageFileBytes+1), 0o644); err != nil {
+			if err := os.WriteFile(big, make([]byte, launchplan.MaxLineageFileBytes+1), 0o644); err != nil {
 				t.Fatal(err)
 			}
 			dispatchBrief = big

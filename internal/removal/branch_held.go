@@ -207,7 +207,7 @@ func (e *Env) branchAbsent(ctx context.Context, r repoDirs, o callOpts, branch s
 	case errors.As(err, &exit) && exit.ExitCode() == 2 && stdout.Len() == 0 && strings.TrimSpace(stderr.String()) == refMissing:
 		return ""
 	}
-	msg := failureLine(stderr.String())
+	msg := failureLine(scrubbed(cmd, &stderr))
 	if msg == "" {
 		msg = err.Error()
 	}

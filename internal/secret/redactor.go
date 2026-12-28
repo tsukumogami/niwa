@@ -2,8 +2,9 @@ package secret
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"slices"
-	"sort"
 	"strings"
 	"sync"
 )
@@ -29,7 +30,14 @@ const redactedPlaceholder = "***"
 // registers new fragments on it automatically.
 type Redactor struct {
 	mu        sync.Mutex
-	fragments [][]byte
+	fragments []fragment
+}
+
+// fragment is a text to replace. min is the shortest length that a changed
+// form of it is looked for with.
+type fragment struct {
+	text string
+	min  int
 }
 
 // NewRedactor returns an empty Redactor.
@@ -44,23 +52,58 @@ func NewRedactor() *Redactor {
 // requires that they be rejected at resolution time as a hard error
 // instead. Duplicate fragments are deduplicated.
 //
-// The fragment's other PrintedForms are added with it, each under the
-// same minimum length.
+// The fragment's other PrintedForms are added with it, and so are the lines of
+// a fragment that has several, each under the same minimum length. A line that
+// is the absolute path of an existing file or folder is not added.
 //
 // Register copies the input so the caller may reuse or zero its
 // buffer after the call returns.
 func (r *Redactor) Register(fragment []byte) {
-	if len(fragment) < minFragmentLen {
+	r.RegisterMin(fragment, minFragmentLen)
+}
+
+// RegisterMin is Register with another minimum length.
+func (r *Redactor) RegisterMin(value []byte, minLen int) {
+	if len(value) < minLen {
 		return
 	}
+	forms := PrintedForms(string(value))
+	if lines := strings.Split(string(value), "\n"); len(lines) > 1 {
+		for _, line := range lines {
+			if !ExistingPath(strings.TrimSpace(line)) {
+				forms = append(forms, PrintedForms(line)...)
+			}
+		}
+	}
+	forms = slices.DeleteFunc(forms, func(form string) bool { return len(form) < minLen })
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	for _, form := range PrintedForms(string(fragment)) {
-		if len(form) < minFragmentLen || slices.ContainsFunc(r.fragments, func(f []byte) bool { return string(f) == form }) {
+	for _, form := range forms {
+		if i := slices.IndexFunc(r.fragments, func(f fragment) bool { return f.text == form }); i >= 0 {
+			r.fragments[i].min = min(r.fragments[i].min, minLen)
 			continue
 		}
-		r.fragments = append(r.fragments, []byte(form))
+		r.fragments = append(r.fragments, fragment{form, minLen})
 	}
+}
+
+// Clone returns a Redactor of its own that knows what r does. A nil r knows
+// nothing.
+func (r *Redactor) Clone() *Redactor {
+	if r == nil {
+		return NewRedactor()
+	}
+	return &Redactor{fragments: r.registered()}
+}
+
+// ExistingPath reports whether s is the absolute path of a file or folder that
+// exists.
+func ExistingPath(s string) bool {
+	if !filepath.IsAbs(s) {
+		return false
+	}
+	_, err := os.Stat(s)
+	return err == nil
 }
 
 // PrintedForms is value and the forms a shell gives it when a command
@@ -95,69 +138,28 @@ func (r *Redactor) RegisterValue(v Value) {
 }
 
 // Scrub returns s with every registered fragment replaced by "***".
-// Fragments are matched longest-first so that a short fragment which
-// is a substring of a longer fragment does not shadow the longer
-// match. Matching is plain-substring; no word-boundary logic is
-// applied.
+// All are found before any is replaced, and those that overlap are
+// replaced as one, so that a short fragment which is a substring of a
+// longer fragment does not shadow the longer match. Matching is
+// plain-substring; no word-boundary logic is applied.
 //
 // Scrub is safe to call from multiple goroutines, and safe to call
 // before any fragments are registered (it returns s unchanged).
 func (r *Redactor) Scrub(s string) string {
-	frags := r.registered()
-
-	// Longest-first ordering. A stable sort keeps registration
-	// order for ties, which is irrelevant to correctness but keeps
-	// test output deterministic.
-	sort.SliceStable(frags, func(i, j int) bool {
-		return len(frags[i]) > len(frags[j])
-	})
-
-	out := s
-	for _, frag := range frags {
-		out = strings.ReplaceAll(out, string(frag), redactedPlaceholder)
+	var texts []string
+	for _, f := range r.registered() {
+		texts = append(texts, f.text)
 	}
-	return out
-}
-
-// ScrubCleaned returns s as clean leaves it, with every registered
-// fragment replaced. clean returns the text it keeps and, for each byte
-// of it, that byte's place in what it was given.
-//
-// Fragments are looked for twice, in s and in the cleaned text, and what
-// either search finds is replaced. The cleaned text has a fragment that
-// an escape sequence split, with the fragment cleaned the same way; s has
-// one whose first bytes clean takes for the end of a sequence. Neither
-// replacement is made before both searches are done, since replacing a
-// short fragment inside a longer one hides the longer one. A fragment
-// that is both split and partly taken gets past, as one a command changed
-// in any other way does.
-func (r *Redactor) ScrubCleaned(s string, clean func(string) (string, []int)) string {
-	text, at := clean(s)
-	spans := r.spans(s, text, at, clean)
-
-	var out strings.Builder
-	for i := range len(text) {
-		for len(spans) > 0 && spans[0][1] <= at[i] {
-			out.WriteString(redactedPlaceholder)
-			spans = spans[1:]
-		}
-		if len(spans) == 0 || at[i] < spans[0][0] {
-			out.WriteByte(text[i])
-		}
+	var found [][2]int
+	for _, p := range patterns(texts) {
+		found = append(found, p.in(s)...)
 	}
-	for range spans {
-		out.WriteString(redactedPlaceholder)
+	if len(found) == 0 {
+		return s
 	}
-	return out.String()
-}
-
-// ScrubInPlace replaces what ScrubCleaned does, and returns every other byte
-// of s as it was.
-func (r *Redactor) ScrubInPlace(s string, clean func(string) (string, []int)) string {
-	text, at := clean(s)
 	var out strings.Builder
 	from := 0
-	for _, span := range r.spans(s, text, at, clean) {
+	for _, span := range union(found) {
 		out.WriteString(s[from:span[0]])
 		out.WriteString(redactedPlaceholder)
 		from = span[1]
@@ -166,50 +168,36 @@ func (r *Redactor) ScrubInPlace(s string, clean func(string) (string, []int)) st
 	return out.String()
 }
 
-// spans is where fragments are in s, in order and without overlaps. text and
-// at are what clean returned for s.
-func (r *Redactor) spans(s, text string, at []int, clean func(string) (string, []int)) [][2]int {
-	var found [][2]int
-	for _, frag := range r.registered() {
-		for _, i := range occurrences(s, string(frag)) {
-			found = append(found, [2]int{i, i + len(frag)})
-		}
-		cleaned, _ := clean(string(frag))
-		if len(cleaned) < minFragmentLen {
-			continue
-		}
-		for _, i := range occurrences(text, cleaned) {
-			found = append(found, [2]int{at[i], at[i+len(cleaned)-1] + 1})
-		}
-	}
-	slices.SortFunc(found, func(a, b [2]int) int { return a[0] - b[0] })
-	var spans [][2]int
-	for _, f := range found {
-		if n := len(spans); n > 0 && f[0] < spans[n-1][1] {
-			spans[n-1][1] = max(spans[n-1][1], f[1])
-			continue
-		}
-		spans = append(spans, f)
-	}
-	return spans
-}
+// ScrubCleaned returns s as clean leaves it, with every registered
+// fragment replaced. Fragments are looked for as Matcher says.
+func (r *Redactor) ScrubCleaned(s string, clean Cleaner) string {
+	m := r.Matcher(clean)
+	read := m.read(s)
+	spans := m.spans(s, read)
 
-// occurrences is where frag starts in s, overlapping ones included.
-func occurrences(s, frag string) []int {
-	var starts []int
-	for from := 0; ; {
-		i := strings.Index(s[from:], frag)
-		if i < 0 {
-			return starts
+	var out strings.Builder
+	for i := range len(read.text) {
+		at := i
+		if read.at != nil {
+			at = read.at[i]
 		}
-		starts = append(starts, from+i)
-		from += i + 1
+		for len(spans) > 0 && spans[0][1] <= at {
+			out.WriteString(redactedPlaceholder)
+			spans = spans[1:]
+		}
+		if len(spans) == 0 || at < spans[0][0] {
+			out.WriteByte(read.text[i])
+		}
 	}
+	for range spans {
+		out.WriteString(redactedPlaceholder)
+	}
+	return out.String()
 }
 
 // registered is a copy of the fragments, so that the replacement work
 // needs no lock.
-func (r *Redactor) registered() [][]byte {
+func (r *Redactor) registered() []fragment {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return slices.Clone(r.fragments)

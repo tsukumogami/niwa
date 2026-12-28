@@ -158,7 +158,7 @@ func shallowCloneToTemp(ctx context.Context, cloneURL, ref string) (tmp, oid str
 				Step: childoutput.StepConfig, Program: "git", Err: cloneErr, Output: string(out),
 			}, cloneErr))
 		}
-		return "", "", fmt.Errorf("fallback: git clone %s: %w\n%s", shown, cloneErr, out)
+		return "", "", fmt.Errorf("fallback: git clone %s: %w\n%s", shown, cloneErr, childoutput.Scrub(ctx, string(out)))
 	}
 
 	revParse := gitCommand(ctx, "-C", tmp, "rev-parse", "HEAD")

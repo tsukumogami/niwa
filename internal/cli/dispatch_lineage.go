@@ -1,8 +1,6 @@
 package cli
 
 import (
-	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -32,13 +30,10 @@ import (
 // own entries alone: it composes one value holding the attributes it inherited
 // followed by its own, and a layer that wins with that value keeps both.
 //
-// This file resolves the inputs, validates every value, and composes the list.
-// It does not decide where the value goes; the dispatch path does.
-
-// lineageNamespace is the prefix niwa owns. An inherited entry under it is
-// replaced by niwa's own value, or dropped when niwa sets none, so a worker
-// never carries a stale lineage attribute from whatever launched niwa.
-const lineageNamespace = "niwa."
+// This file resolves the inputs and validates the flags. internal/launchplan
+// renders niwa's entries (attributes.go) and composes them with the inherited
+// ones (inherited.go), and its env.go puts the value in the worker's process
+// environment and settings document.
 
 // The calling session's id and the dispatch id are checked through
 // authority.ValidSessionID and authority.ValidDispatchID: the authority
@@ -47,11 +42,6 @@ const lineageNamespace = "niwa."
 
 // requestedSkillPattern is `<plugin>:<name>`.
 var requestedSkillPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9-]*:[a-z0-9][a-z0-9-]*$`)
-
-// maxLineageFileBytes caps the two files lineage reads: the brief and the
-// developer's settings file. Both are small documents; anything larger is not
-// what it claims to be, and reading it whole would be the wrong response.
-const maxLineageFileBytes = 1 << 20
 
 // parentSessionVar is the raw value of the variable the agent's launch spec
 // names for the calling session, or "" when the spec names none. Dispatch
@@ -296,10 +286,10 @@ func validateRequestedSkill(skill string) error {
 var briefBeforeOpen = func(resolved string) {}
 
 // readBriefFile reads a --brief file. It must resolve, symlinks followed, to a
-// regular file inside the workspace root of at most maxLineageFileBytes: the
-// digest of whatever it reads leaves the machine on the worker's telemetry, so
-// it must not be pointed at an arbitrary file, and a FIFO or device must not
-// be able to hang the dispatch.
+// regular file inside the workspace root of at most
+// launchplan.MaxLineageFileBytes: the digest of whatever it reads leaves the
+// machine on the worker's telemetry, so it must not be pointed at an arbitrary
+// file, and a FIFO or device must not be able to hang the dispatch.
 func readBriefFile(path, workspaceRoot string) ([]byte, error) {
 	resolved, err := filepath.EvalSymlinks(path)
 	if err != nil {
@@ -346,181 +336,14 @@ func readBriefFile(path, workspaceRoot string) ([]byte, error) {
 	if !os.SameFile(info, opened) {
 		return nil, fmt.Errorf("--brief %s: the file changed while it was being read", path)
 	}
-	data, err := io.ReadAll(io.LimitReader(f, maxLineageFileBytes+1))
+	data, err := io.ReadAll(io.LimitReader(f, launchplan.MaxLineageFileBytes+1))
 	if err != nil {
 		return nil, fmt.Errorf("--brief %s: %w", path, err)
 	}
-	if len(data) > maxLineageFileBytes {
-		return nil, fmt.Errorf("--brief %s: larger than %d bytes", path, maxLineageFileBytes)
+	if len(data) > launchplan.MaxLineageFileBytes {
+		return nil, fmt.Errorf("--brief %s: larger than %d bytes", path, launchplan.MaxLineageFileBytes)
 	}
 	return data, nil
-}
-
-// errInheritedAttributes is returned when an inherited value can't be carried
-// safely. Its message names the source and the reason, points to the guide's
-// section on what to do, and quotes nothing: the value is the developer's own
-// configuration and may hold anything.
-type errInheritedAttributes struct{ source, reason string }
-
-// The reasons an inherited value can't be carried. The guide quotes the
-// warning these make, so a change here is a change to it too.
-const (
-	reasonUnreadable    = "the file can't be read"
-	reasonNotRegular    = "the file isn't a regular file"
-	reasonTooLarge      = "the file is larger than 1 MiB"
-	reasonInvalidJSON   = "the file isn't valid JSON"
-	reasonNotString     = "its env.OTEL_RESOURCE_ATTRIBUTES isn't a string"
-	reasonRejectedEntry = "it has an entry the attribute parser rejects"
-)
-
-// lineageGuideWarnings is where the guide says what to do about a warning.
-const lineageGuideWarnings = "docs/guides/dispatch-lineage.md#when-you-see-a-warning"
-
-func (e errInheritedAttributes) Error() string {
-	return fmt.Sprintf("the resource attributes in %s can't be carried: %s; leaving the worker's attributes as they are, with no lineage (see %s)", e.source, e.reason, lineageGuideWarnings)
-}
-
-// userSettingsAttributes returns OTEL_RESOURCE_ATTRIBUTES from the env block of
-// the agent's user settings file, located by its launch spec's Lineage. Only
-// the env object is decoded, and only that one key is used. A missing file, or
-// a file without the key, is not an error: it contributes "". A file that isn't
-// a regular file under the size cap holding valid JSON, or a key that isn't a
-// string, is errInheritedAttributes with the reason.
-func userSettingsAttributes(spec agentplan.LaunchSpec, home string, getenv func(string) string) (string, error) {
-	if spec.Lineage.SettingsFile == "" {
-		return "", nil
-	}
-	dir := ""
-	if spec.Lineage.SettingsHomeEnv != "" {
-		// A value that isn't an absolute path is read as unset, the rule the
-		// shared Claude Code directory helper (claudeconfig.Dir) applies:
-		// taken as given it would resolve against niwa's own working
-		// directory, which names nothing the agent wrote. A blank value is
-		// unset too.
-		if v := strings.TrimSpace(getenv(spec.Lineage.SettingsHomeEnv)); filepath.IsAbs(v) {
-			dir = filepath.Clean(v)
-		}
-	}
-	if dir == "" {
-		if home == "" || len(spec.Lineage.SettingsHomePath) == 0 {
-			return "", nil
-		}
-		dir = filepath.Join(append([]string{home}, spec.Lineage.SettingsHomePath...)...)
-	}
-	path := filepath.Join(dir, spec.Lineage.SettingsFile)
-	refuse := func(reason string) (string, error) {
-		return "", errInheritedAttributes{source: "the user settings file", reason: reason}
-	}
-
-	info, err := os.Stat(path)
-	switch {
-	case errors.Is(err, os.ErrNotExist):
-		return "", nil
-	case err != nil:
-		return refuse(reasonUnreadable)
-	case !info.Mode().IsRegular():
-		return refuse(reasonNotRegular)
-	case info.Size() > maxLineageFileBytes:
-		return refuse(reasonTooLarge)
-	}
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return refuse(reasonUnreadable)
-	}
-	var doc struct {
-		Env map[string]json.RawMessage `json:"env"`
-	}
-	if err := json.Unmarshal(data, &doc); err != nil {
-		return refuse(reasonInvalidJSON)
-	}
-	raw, ok := doc.Env["OTEL_RESOURCE_ATTRIBUTES"]
-	if !ok {
-		return "", nil
-	}
-	var value string
-	if err := json.Unmarshal(raw, &value); err != nil {
-		return refuse(reasonNotString)
-	}
-	return value, nil
-}
-
-// attributeEntry is one inherited `key=value` entry: its key, and the entry
-// exactly as it was written, which is what gets carried.
-type attributeEntry struct {
-	key, raw string
-}
-
-// splitInheritedAttributes splits an inherited value into entries and checks
-// each against the rule the worker's own attribute parser applies. One entry
-// that fails it makes that parser discard every attribute, the user's
-// included, so niwa refuses to carry a value with such an entry rather than
-// add its own beside it.
-func splitInheritedAttributes(value, source string) ([]attributeEntry, error) {
-	var out []attributeEntry
-	for _, raw := range strings.Split(value, ",") {
-		if strings.TrimSpace(raw) == "" {
-			continue
-		}
-		key, val, found := strings.Cut(raw, "=")
-		if !found || key == "" || strings.Contains(val, "=") || len(key) > 255 || len(val) > 255 ||
-			!attributeParserSafe(key) || !attributeParserSafe(val) {
-			return nil, errInheritedAttributes{source: source, reason: reasonRejectedEntry}
-		}
-		out = append(out, attributeEntry{key: key, raw: raw})
-	}
-	return out, nil
-}
-
-// attributeParserSafe reports whether s uses only printable ASCII other than
-// ',', ';', '\' and '"' -- the characters the attribute parser accepts.
-func attributeParserSafe(s string) bool {
-	for i := 0; i < len(s); i++ {
-		c := s[i]
-		if c < 33 || c > 126 || c == ',' || c == ';' || c == '\\' || c == '"' {
-			return false
-		}
-	}
-	return true
-}
-
-// composeResourceAttributes builds the one value the worker gets: the entries
-// from the user settings value in their order, then each entry from niwa's own
-// environment whose key the settings value doesn't hold, with every entry in
-// niwa's namespace removed from both, then niwa's own entries. The settings
-// value wins a conflict because the settings file is where the developer
-// configures the agent on purpose, while the dispatching environment is
-// whatever shell happened to run niwa. Inherited entries are carried byte for
-// byte.
-//
-// It returns "" when there is nothing to send, and errInheritedAttributes when
-// an inherited value can't be carried; the caller then sends nothing at all,
-// so the worker keeps exactly what it would have had without niwa.
-func composeResourceAttributes(settingsValue, envValue string, own []string) (string, error) {
-	fromSettings, err := splitInheritedAttributes(settingsValue, "the user settings file")
-	if err != nil {
-		return "", err
-	}
-	fromEnv, err := splitInheritedAttributes(envValue, "the dispatching environment")
-	if err != nil {
-		return "", err
-	}
-	held := make(map[string]bool, len(fromSettings))
-	var out []string
-	for _, e := range fromSettings {
-		held[e.key] = true
-		if !strings.HasPrefix(e.key, lineageNamespace) {
-			out = append(out, e.raw)
-		}
-	}
-	for _, e := range fromEnv {
-		if held[e.key] || strings.HasPrefix(e.key, lineageNamespace) {
-			continue
-		}
-		held[e.key] = true
-		out = append(out, e.raw)
-	}
-	out = append(out, own...)
-	return strings.Join(out, ","), nil
 }
 
 // composeDispatchLineage builds the value a dispatched worker gets: the user
@@ -530,10 +353,10 @@ func composeResourceAttributes(settingsValue, envValue string, own []string) (st
 // worker keeps exactly the attributes it would have had without niwa.
 func composeDispatchLineage(warn io.Writer, spec agentplan.LaunchSpec, in launchplan.AttributeInputs) string {
 	own := launchplan.AttributeEntries(in, warn)
-	settingsValue, err := userSettingsAttributes(spec, enginebase.HomeDir(), os.Getenv)
+	settingsValue, err := launchplan.UserSettingsAttributes(spec, enginebase.HomeDir(), os.Getenv)
 	if err == nil {
 		var value string
-		value, err = composeResourceAttributes(settingsValue, os.Getenv("OTEL_RESOURCE_ATTRIBUTES"), own)
+		value, err = launchplan.ComposeResourceAttributes(settingsValue, os.Getenv("OTEL_RESOURCE_ATTRIBUTES"), own)
 		if err == nil {
 			return value
 		}

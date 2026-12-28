@@ -94,7 +94,7 @@ func TestGuideKeepsSectionStatesWhatDoesNotKeep(t *testing.T) {
 		"A Codex session is never read as deleted",
 		"- A session the session watcher flags `waiting_on_person`",
 		"- The session watcher's own marker for a session.",
-		"`niwa destroy`, `niwa cleanup` and `niwa reset` ignore these keeps.",
+		"`niwa destroy`, `niwa cleanup` and `niwa reset` ignore these keeps, except the one for [an owed wake](#a-wake-niwa-still-owes).",
 		"niwa wait clear --session <id>",
 	} {
 		if !strings.Contains(guide, anchor) {

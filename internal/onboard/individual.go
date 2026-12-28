@@ -24,6 +24,7 @@ import (
 	"os/exec"
 	"strings"
 
+	"github.com/tsukumogami/niwa/internal/childoutput"
 	"github.com/tsukumogami/niwa/internal/secret"
 	"github.com/tsukumogami/niwa/internal/secret/reveal"
 	"github.com/tsukumogami/niwa/internal/vault"
@@ -418,7 +419,9 @@ func storeCredential(ctx context.Context, runner secretsSetRunner, destProject, 
 	if err != nil {
 		return secret.Errorf("onboard: infisical secrets set: starting subprocess: %w", err)
 	}
-	scrubbedErr := vault.ScrubStderr(ctx, stderr, body)
+	known := secret.RedactorFrom(ctx).Clone()
+	known.RegisterValue(body)
+	scrubbedErr := childoutput.Scrub(secret.WithRedactor(ctx, known), string(stderr))
 	if exitCode != 0 {
 		return secret.Errorf("onboard: infisical secrets set failed (exit %d): %s", exitCode, scrubbedErr)
 	}

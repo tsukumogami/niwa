@@ -17,6 +17,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/tsukumogami/niwa/internal/childoutput"
 	"github.com/tsukumogami/niwa/internal/childproc"
 	"github.com/tsukumogami/niwa/internal/testhook"
 	"github.com/tsukumogami/niwa/internal/workspace"
@@ -891,11 +892,12 @@ func run(cmd *exec.Cmd) ([]byte, error) {
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
 	if err := cmd.Run(); err != nil {
-		msg := failureLine(stderr.String())
+		said := scrubbed(cmd, &stderr)
+		msg := failureLine(said)
 		if msg == "" {
 			msg = err.Error()
 		}
-		return nil, &callError{msg: msg, exit: err, stderr: stderr.String()}
+		return nil, &callError{msg: msg, exit: err, stderr: said}
 	}
 	return stdout.Bytes(), nil
 }
@@ -919,13 +921,18 @@ func runWarn(cmd *exec.Cmd) ([]byte, string, error) {
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
 	if err := cmd.Run(); err != nil {
-		msg := failureLine(stderr.String())
+		msg := failureLine(scrubbed(cmd, &stderr))
 		if msg == "" {
 			msg = err.Error()
 		}
 		return nil, "", errors.New(msg)
 	}
-	return stdout.Bytes(), lastWarning(stderr.String()), nil
+	return stdout.Bytes(), lastWarning(scrubbed(cmd, &stderr)), nil
+}
+
+// scrubbed is what cmd wrote to stderr without a credential it was given.
+func scrubbed(cmd *exec.Cmd, stderr *bytes.Buffer) string {
+	return childoutput.Scrub(childoutput.Handed(context.Background(), cmd), stderr.String())
 }
 
 // failureLine is the line a failed git call's standard error is reported
