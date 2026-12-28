@@ -2,7 +2,7 @@
 # unit-suite_test.sh -- checks scripts/ci/unit-suite.sh.
 #
 # Runs a copy of it in a scratch tree, with a stand-in for go that lists seven
-# tests and three packages, records each test run and fails the ones a case
+# tests and four packages, records each test run and fails the ones a case
 # names. Checks that the five runs hold every package and every test once,
 # that a failed run doesn't stop the others and still fails the script, that
 # each run's time and limit are printed, that a selection that loses or repeats
@@ -10,8 +10,10 @@
 # argument holds, that a part that runs other tests than it was given fails,
 # that one that uses a file below docs/ outside the list of tests that do
 # fails, that a package in no macOS job or in two, or a pinned test that's gone,
-# fails before any test runs, and that the three thirds run side by side with eight processors to
-# use and one after the other with seven.
+# fails before any test runs, that the three thirds run side by side with eight processors to
+# use and one after the other with seven, and that calls for one part each run
+# that part only, make the five runs once between them, and compare all parts
+# first.
 #
 # Usage: scripts/ci/unit-suite_test.sh   (exit 0 when every case passes)
 
@@ -28,7 +30,8 @@ cat > "$work/bin/go" <<'EOF'
 #!/usr/bin/env bash
 # Stand-in for go. FAKE holds what a case sets: fail-list, fail-other,
 # fail-<TestName>, skip-<TestName>, more-tests with names beside the seven,
-# more-packages with packages beside the three,
+# more-packages with packages beside the four, removal-tests, internal/removal's
+# tests instead of the four it has,
 # ran, the names a part runs whatever it was given, log-<TestName>, test log
 # lines a part with that test leaves, no-log, and together, which has a third
 # wait until all three have started. Test runs are recorded in $FAKE/runs, one
@@ -38,8 +41,9 @@ set -euo pipefail
 cli=example.com/niwa/internal/cli
 case "$*" in
   "list ./internal/cli") echo "$cli" ;;
+  "list ./internal/removal") echo example.com/niwa/internal/removal ;;
   "list ./...")
-    printf '%s\n' example.com/niwa/cmd "$cli" example.com/niwa/internal/cliextra
+    printf '%s\n' example.com/niwa/cmd "$cli" example.com/niwa/internal/cliextra example.com/niwa/internal/removal
     if [ -e "$FAKE/more-packages" ]; then cat "$FAKE/more-packages"; fi
     ;;
   "test -race -list .* ./internal/cli")
@@ -50,6 +54,18 @@ case "$*" in
     printf '%s\n' TestE TestB TestD TestA TestC TestGuide TestF
     if [ -e "$FAKE/more-tests" ]; then cat "$FAKE/more-tests"; fi
     printf '%s\n' "ok  	$cli	0.01s"
+    ;;
+  "test -race -list .* ./internal/removal")
+    if [ -e "$FAKE/fail-removal-list" ]; then
+      echo "internal/removal/x.go:1: does not build"
+      exit 1
+    fi
+    if [ -e "$FAKE/removal-tests" ]; then
+      cat "$FAKE/removal-tests"
+    else
+      printf '%s\n' TestR FuzzS ExampleT TestU
+    fi
+    printf '%s\n' "ok  	example.com/niwa/internal/removal	0.01s"
     ;;
   "test -race -timeout 20m -json ./internal/cli -test.tests-from=/"*)
     names=$(cat "${7#-test.tests-from=}")
@@ -122,13 +138,20 @@ fail() {
   failures=$((failures + 1))
 }
 
+# beside <line>...: the packages that run beside a macOS part. internal/removal's
+# own line is always there too.
+beside() {
+  printf '%s\n' "$@" "2,3 example.com/niwa/internal/removal" > "$tree/scripts/ci/macos-beside-packages.txt"
+}
+
 # setup [<file>...]: a clean tree, and a clean FAKE holding the named files.
 setup() {
-  cp "$root"/scripts/ci/{unit-suite,check-split,cli-shard,macos-packages,go-test-report}.sh "$tree/scripts/ci/"
+  cp "$root"/scripts/ci/{unit-suite,check-split,cli-shard,macos-packages,macos-removal,go-test-report}.sh "$tree/scripts/ci/"
   chmod +x "$tree"/scripts/ci/*.sh
   echo "2 TestA" > "$tree/scripts/ci/cli-pinned-tests.txt"
+  echo "3 TestR" > "$tree/scripts/ci/removal-pinned-tests.txt"
   echo TestGuide > "$tree/scripts/ci/cli-docs-tests.txt"
-  echo "2 example.com/niwa/internal/cliextra" > "$tree/scripts/ci/macos-beside-packages.txt"
+  beside "2 example.com/niwa/internal/cliextra"
   mkdir -p "$tree/docs/guides" "$tree/internal/cli"
   echo text > "$tree/docs/guides/a.md"
   rm -rf "$work/fake"
@@ -140,12 +163,12 @@ setup() {
   for f in "$@"; do : > "$work/fake/$f"; done
 }
 
-# suite: runs the copy from another folder; sets status and $work/out. It runs
+# suite [<argument>...]: runs the copy from another folder; sets status and $work/out. It runs
 # it by path, as the job does, so a wrong first line shows here: the hash in
 # internal/verificationmap leaves that line out with the comments.
 suite() {
   status=0
-  (cd "$work" && FAKE="$work/fake" PATH="$work/bin:$PATH" "$tree/scripts/ci/unit-suite.sh") > "$work/out" 2>&1 || status=$?
+  (cd "$work" && FAKE="$work/fake" PATH="$work/bin:$PATH" "$tree/scripts/ci/unit-suite.sh" "$@") > "$work/out" 2>&1 || status=$?
 }
 
 # expect <label> <exit status> <number of test runs> <text>...
@@ -175,10 +198,11 @@ skip="-skip ^(TestFeatures|TestDispatchAuthorityRefusalExitsNonZeroDirect)\$"
 setup
 suite
 expect "five runs pass, each with its time and its limit" 0 5 \
-  '^packages: 2 \+ 1 = 3, each in exactly one part$' \
-  '^internal/cli tests: 1 \+ 2 \+ 2 \+ 2 = 7, each in exactly one part$' \
+  '^packages: 3 \+ 1 = 4, each in exactly one part$' \
+  '^internal/cli tests: 1 \+ 2 \+ 1 \+ 3 = 7, each in exactly one part$' \
   '^internal/cli tests, macOS parts: 2 \+ 2 \+ 2 \+ 1 = 7, each in exactly one part$' \
-  '^packages, macOS jobs: 2 \+ 1 = 3, each in exactly one part$' \
+  '^packages, macOS jobs: 3 \+ 1 = 4, each in exactly one part$' \
+  '^internal/removal tests, macOS halves: 2 \+ 2 = 4, each in exactly one part$' \
   '^functional suite not run: covered by the functional job$' \
   '^every package but internal/cli: passed in [0-9]+ s; slowest package example.com/niwa/internal/cliextra took 40 s, limit 1200 s for each package$' \
   '^internal/cli, the tests that read docs/: passed in [0-9]+ s;' \
@@ -186,17 +210,18 @@ expect "five runs pass, each with its time and its limit" 0 5 \
   '^internal/cli 2 of 3: passed in [0-9]+ s;' \
   '^internal/cli 3 of 3: passed in [0-9]+ s;' \
   '^internal/cli 1 of 3, asked for and finished: 2 = 2, each in exactly one part$' \
-  '^internal/cli 3 of 3, asked for and finished: 2 = 2, each in exactly one part$' \
+  '^internal/cli 3 of 3, asked for and finished: 3 = 3, each in exactly one part$' \
   '^Slowest 25 top-level tests:$'
 
-# TestGuide reads docs/, the pinned TestA goes to the last third, the rest in
-# turn.
+# TestGuide reads docs/, the pinned TestA goes to the last third, the rest by
+# their names: TestC and TestF to the first, TestD to the second, TestB and TestE
+# to the last.
 cat > "$work/want" <<EOF
-test -race -timeout 20m $skip example.com/niwa/cmd example.com/niwa/internal/cliextra
+test -race -timeout 20m $skip example.com/niwa/cmd example.com/niwa/internal/cliextra example.com/niwa/internal/removal
 test -race -timeout 20m -json ./internal/cli TestGuide
-test -race -timeout 20m -json ./internal/cli TestB TestE
 test -race -timeout 20m -json ./internal/cli TestC TestF
-test -race -timeout 20m -json ./internal/cli TestA TestD
+test -race -timeout 20m -json ./internal/cli TestD
+test -race -timeout 20m -json ./internal/cli TestA TestB TestE
 EOF
 if diff "$work/want" "$work/fake/runs" > "$work/out"; then
   echo "PASS: the runs hold every package and every test once"
@@ -221,6 +246,58 @@ expect_order() {
   fi
 }
 
+# The jobs' four calls make the same five runs, in another order.
+: > "$work/runs-by-part"
+# one_part <part> <number of test runs> <text>...
+one_part() {
+  local part=$1 runs=$2
+  shift 2
+  setup
+  suite "$part"
+  expect "a call for $part runs only that" 0 "$runs" \
+    '^packages: 3 \+ 1 = 4, each in exactly one part$' \
+    '^internal/cli tests: 1 \+ 2 \+ 1 \+ 3 = 7, each in exactly one part$' \
+    '^internal/cli tests, macOS parts: 2 \+ 2 \+ 2 \+ 1 = 7, each in exactly one part$' \
+    '^packages, macOS jobs: 3 \+ 1 = 4, each in exactly one part$' \
+    "^== unit suite, only $part\$" "$@"
+  cat "$work/fake/runs" >> "$work/runs-by-part"
+}
+one_part "other packages" 1 '^every package but internal/cli: passed in'
+one_part "internal/cli 1 of 3" 2 '^internal/cli, the tests that read docs/: passed in' '^internal/cli 1 of 3: passed in'
+one_part "internal/cli 2 of 3" 1 '^internal/cli 2 of 3: passed in'
+one_part "internal/cli 3 of 3" 1 '^internal/cli 3 of 3: passed in'
+if diff <(sort "$work/want") <(sort "$work/runs-by-part") > "$work/out"; then
+  echo "PASS: the calls for one part each hold every package and every test once"
+else
+  fail "the calls for one part each hold every package and every test once"
+fi
+
+setup fail-TestD
+suite "internal/cli 2 of 3"
+expect "a failure in the one part fails the call" 1 1 '^internal/cli 2 of 3: FAILED \(exit 1\)'
+
+setup fail-TestGuide
+suite "internal/cli 1 of 3"
+expect "a failure in the docs tests fails the call for the first third" 1 2 \
+  '^internal/cli, the tests that read docs/: FAILED \(exit 1\)' '^internal/cli 1 of 3: passed'
+
+setup
+suite "internal/cli 4 of 3"
+expect "a part that isn't there stops it" 1 0 '^  internal/cli 3 of 3$' 'there is no part \[internal/cli 4 of 3\]. No test ran.$'
+
+setup
+suite ""
+expect "an empty part isn't a call for everything" 1 0 'there is no part \[\]. No test ran.$'
+
+setup
+suite "internal/cli 1 of 3" "internal/cli 2 of 3"
+expect "two parts stop it" 1 0 'No test ran.$'
+
+setup
+awk '{ print } $0 == "  \"other packages\"" { print "  \"internal/new\"" }' "$root/scripts/ci/unit-suite.sh" > "$tree/scripts/ci/unit-suite.sh"
+suite "internal/new"
+expect "a part that nothing runs fails" 1 0 'nothing here runs the part \[internal/new\]. No test ran.$'
+
 setup
 echo 7 > "$work/fake/nproc"
 suite
@@ -234,7 +311,7 @@ expect "eight processors to use" 0 5 '^internal/cli.s three parts run side by si
   '^internal/cli 1 of 3: passed' '^internal/cli 2 of 3: passed' '^internal/cli 3 of 3: passed'
 expect_order "with eight processors the thirds run side by side" "start start start end end end"
 
-setup together fail-TestC
+setup together fail-TestD
 echo 8 > "$work/fake/nproc"
 suite
 expect "a failure beside the others fails the script and names its third" 1 5 \
@@ -277,28 +354,28 @@ docs_fault() {
 }
 
 setup
-log_line TestB "open ../../docs/guides/a.md"
+log_line TestC "open ../../docs/guides/a.md"
 suite
 docs_fault "an unlisted test that opens a file below docs/ fails its part" guides/a.md
 
 setup
-log_line TestB "open $tree/docs/guides/a.md"
+log_line TestC "open $tree/docs/guides/a.md"
 suite
 docs_fault "so does one that opens it by its full path" guides/a.md
 
 setup
-log_line TestB "chdir ../../docs" "open guides/a.md"
+log_line TestC "chdir ../../docs" "open guides/a.md"
 suite
 docs_fault "so does one that changes folder first" guides/a.md
 
 setup
-log_line TestB "stat ../../docs/gone.md"
+log_line TestC "stat ../../docs/gone.md"
 suite
 docs_fault "so does one that looks for a file that isn't there" gone.md
 
 setup
 log_line TestGuide "open ../../docs/guides/a.md"
-log_line TestB "getenv HOME" "open ../../docs" "open ../../docs/guides" "open testdata/docs/x" "open /elsewhere/docs/a.md"
+log_line TestC "getenv HOME" "open ../../docs" "open ../../docs/guides" "open testdata/docs/x" "open /elsewhere/docs/a.md"
 suite
 expect "a listed test may read docs/, and any test may list its folders" 0 5 '^internal/cli 1 of 3: passed'
 
@@ -333,14 +410,14 @@ expect "a failure in the docs tests doesn't stop the thirds" 1 5 \
   '^internal/cli, the tests that read docs/: FAILED \(exit 1\)' \
   '^internal/cli 3 of 3: passed'
 
-setup fail-TestB
+setup fail-TestC
 suite
 expect "a failure in the first third doesn't stop the next" 1 5 \
   '^every package but internal/cli: passed' \
   '^internal/cli 1 of 3: FAILED \(exit 1\) in [0-9]+ s; slowest package example.com/niwa/internal/cli took 77 s' \
   '^internal/cli 2 of 3: passed'
 
-setup fail-TestD
+setup fail-TestB
 suite
 expect "a failure in the last run fails the script" 1 5 \
   '^internal/cli 1 of 3: passed' \
@@ -355,7 +432,7 @@ expect "internal/cli that doesn't build stops it" 1 0 \
 # select_first <TestName>...: replaces cli-shard.sh with a selection that picks
 # these for the first third, always TestA and TestC for the second and TestE
 # and TestF for the last, and four whole parts for macOS, whose list is the one
-# that still has TestGuide.
+# that still has TestGuide. internal/removal's four tests get one each.
 select_first() {
   printf '%s\n' "$@" > "$work/fake/linux-0"
   printf '%s\n' TestA TestC > "$work/fake/linux-1"
@@ -366,7 +443,8 @@ select_first() {
   printf '%s\n' TestF TestGuide > "$work/fake/macos-3"
   cat > "$tree/scripts/ci/cli-shard.sh" <<'EOF'
 #!/bin/sh
-if grep -qx TestGuide "$3"; then cat "$FAKE/macos-$1"; else cat "$FAKE/linux-$1"; fi
+if grep -qx TestR "$3"; then awk -v k="$1" 'NR % 4 == k' "$3"
+elif grep -qx TestGuide "$3"; then cat "$FAKE/macos-$1"; else cat "$FAKE/linux-$1"; fi
 EOF
 }
 
@@ -377,6 +455,23 @@ expect "a test in no part fails before any test runs" 1 0 \
   '^::error::check-split.sh: internal/cli tests: no part has these:$' \
   '^  TestD$' \
   'No test ran.$'
+
+# Each job compares every part, not only the one it runs.
+for part in "other packages" "internal/cli 1 of 3" "internal/cli 2 of 3" "internal/cli 3 of 3"; do
+  setup
+  select_first TestB
+  suite "$part"
+  expect "a test in no part fails the call for $part too" 1 0 \
+    '^::error::check-split.sh: internal/cli tests: no part has these:$' \
+    '^  TestD$' \
+    'No test ran.$'
+done
+
+setup
+beside "0 example.com/niwa/internal/gone"
+suite "internal/cli 2 of 3"
+expect "a fault in macOS's packages fails a call for one part" 1 0 \
+  '^::error::check-split.sh: packages, macOS jobs: the full list lacks these:$' 'No test ran.$'
 
 setup
 select_first TestB TestC TestD
@@ -422,16 +517,11 @@ suite
 expect "a list of pinned tests that can't be read stops it" 1 0 \
   "the list of pinned tests couldn't be read. No test ran.$"
 
-# beside <line>...: the packages that run beside a macOS part.
-beside() {
-  printf '%s\n' "$@" > "$tree/scripts/ci/macos-beside-packages.txt"
-}
-
 setup
 echo example.com/niwa/internal/new > "$work/fake/more-packages"
 suite
 expect "a new package lands in one macOS job, with nothing else changed" 0 5 \
-  '^packages, macOS jobs: 2 \+ 2 = 4, each in exactly one part$'
+  '^packages, macOS jobs: 3 \+ 2 = 5, each in exactly one part$'
 
 setup
 beside "4 example.com/niwa/internal/cliextra"
@@ -477,7 +567,7 @@ suite
 expect "a line of the list without an index stops it" 1 0 'macos-packages.sh failed for macOS part 1, over scripts/ci/macos-beside-packages.txt. No test ran.$'
 
 setup
-beside "# none"
+printf '%s\n' "# none" > "$tree/scripts/ci/macos-beside-packages.txt"
 suite
 expect "a list that names no package stops it" 1 0 'names no package$' 'No test ran.$'
 
@@ -509,10 +599,10 @@ setup
 awk 'BEGIN { for (i = 0; i < 6000; i++) printf "TestZ%04d%070d\n", i, 0 }' > "$work/fake/more-tests"
 suite
 expect "names past what one argument holds run" 0 5 \
-  '^internal/cli 1 of 3, asked for and finished: 2002 = 2002, each in exactly one part$' \
-  '^internal/cli 3 of 3, asked for and finished: 2002 = 2002, each in exactly one part$'
+  '^internal/cli 1 of 3, asked for and finished: 2003 = 2003, each in exactly one part$' \
+  '^internal/cli 3 of 3, asked for and finished: 2003 = 2003, each in exactly one part$'
 
-setup skip-TestB
+setup skip-TestC
 suite
 expect "a skipped test counts as run" 0 5 '^internal/cli 1 of 3: passed'
 
@@ -527,11 +617,11 @@ expect "a part that runs more than its tests fails" 1 5 \
   "^internal/cli 2 of 3: FAILED \\(it didn't run the tests it was given\\)"
 
 setup
-echo TestB > "$work/fake/ran"
+echo TestC > "$work/fake/ran"
 suite
 expect "a part that leaves a test out fails" 1 5 \
   '^::error::check-split.sh: internal/cli 1 of 3, asked for and finished: no part has these:$' \
-  '^  TestD$' \
+  '^  TestF$' \
   '^internal/cli 1 of 3: FAILED'
 
 setup ran
@@ -557,6 +647,84 @@ expect "a report that fails leaves the stream and the result" 0 5 \
   '^::warning::go-test-report.sh failed \(exit 2\)' \
   '"Action":"pass","Test":"TestB"' \
   '^internal/cli 1 of 3: passed in [0-9]+ s; no package time printed'
+
+# halves <name>... -- <name>...: replaces macos-removal.sh with one that gives
+# the parts 2 and 3 these.
+halves() {
+  : > "$work/fake/half-2"
+  : > "$work/fake/half-3"
+  local index=2 name
+  for name in "$@"; do
+    if [ "$name" = -- ]; then index=3; else echo "$name" >> "$work/fake/half-$index"; fi
+  done
+  cat > "$tree/scripts/ci/macos-removal.sh" <<'EOS'
+#!/bin/sh
+case "$2" in 2 | 3) cat "$FAKE/half-$2" ;; esac
+EOS
+}
+
+for part in "" "internal/cli 2 of 3"; do
+  setup
+  halves TestR -- ExampleT FuzzS
+  if [ -n "$part" ]; then suite "$part"; else suite; fi
+  expect "a test of internal/removal in no half fails before any test runs${part:+, in a call for $part too}" 1 0 \
+    '^::error::check-split.sh: internal/removal tests, macOS halves: no part has these:$' \
+    '^  TestU$' \
+    'No test ran.$'
+done
+
+for name in TestR ExampleT FuzzS; do
+  setup
+  # Once in each half: a name twice in one half would be found too.
+  case "$name" in
+    TestR) halves TestR TestU -- ExampleT FuzzS TestR ;;
+    *) halves TestR TestU "$name" -- ExampleT FuzzS ;;
+  esac
+  suite
+  expect "$name of internal/removal in both halves fails before any test runs" 1 0 \
+    '^::error::check-split.sh: internal/removal tests, macOS halves: the parts have these more than once:$' \
+    "^  $name\$" \
+    'No test ran.$'
+done
+
+setup
+printf '#!/bin/sh\nexit 2\n' > "$tree/scripts/ci/macos-removal.sh"
+suite
+expect "a pick of a half that fails stops it" 1 0 'macos-removal.sh failed for macOS part 1. No test ran.$'
+
+setup
+halves TestR TestU ExampleT FuzzS --
+suite
+expect "a half with no test fails before any test runs" 1 0 'has 1 macOS halves with tests, not two. No test ran.$'
+
+setup
+printf '%s\n' TestR FuzzS ExampleT TestU TestNew > "$work/fake/removal-tests"
+suite
+expect "a new test of internal/removal lands in one half, with nothing else changed" 0 5 \
+  '^internal/removal tests, macOS halves: [23] \+ [23] = 5, each in exactly one part$'
+
+setup
+echo "2 TestGone # 9 s" >> "$tree/scripts/ci/removal-pinned-tests.txt"
+suite
+expect "a pinned test of internal/removal that's gone fails before any test runs" 1 0 \
+  '^::error::unit-suite.sh: scripts/ci/removal-pinned-tests.txt pins tests .* change or remove their lines there:$' \
+  '^  TestGone$' \
+  '^::error::unit-suite.sh: a pinned test of internal/removal is gone. No test ran.$'
+
+setup fail-removal-list
+suite
+expect "internal/removal that doesn't build stops it" 1 0 'does not build' \
+  "^::error::unit-suite.sh: internal/removal's tests couldn't be listed. No test ran.$"
+
+for line in "2 example.com/niwa/internal/removal" "# nothing"; do
+  setup
+  printf '%s\n' "2 example.com/niwa/internal/cliextra" "$line" > "$tree/scripts/ci/macos-beside-packages.txt"
+  suite
+  expect "internal/removal whole in a macOS job beside its halves fails [$line]" 1 0 \
+    '^::error::check-split.sh: packages, macOS jobs: the parts have these more than once:$' \
+    '^  example.com/niwa/internal/removal$' \
+    'No test ran.$'
+done
 
 if [ "$failures" -ne 0 ]; then
   echo "unit-suite_test: $failures case(s) failed"

@@ -1,2 +1,0 @@
-compat-last-release no-earlier-release
-formats-frozen no-earlier-release

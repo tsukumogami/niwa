@@ -66,7 +66,7 @@ func TestEnsureCodexTrustIsSingularPerRepositoryAcrossApplies(t *testing.T) {
 
 	var recorded []string
 	for run := 1; run <= 3; run++ {
-		res, err := EnsureCodexTrust(CodexTrustRequest{
+		res, err := EnsureCodexTrust(t.Context(), CodexTrustRequest{
 			DeveloperHome: home,
 			RepoRoots:     []string{alphaDir, betaDir},
 			Recorded:      recorded,
@@ -100,7 +100,7 @@ func TestEnsureCodexTrustCreatesAPrivateConfig(t *testing.T) {
 	home, configPath := trustScratch(t)
 	repoDir, _ := trustRepo(t, t.TempDir(), "alpha")
 
-	if _, err := EnsureCodexTrust(CodexTrustRequest{DeveloperHome: home, RepoRoots: []string{repoDir}}); err != nil {
+	if _, err := EnsureCodexTrust(t.Context(), CodexTrustRequest{DeveloperHome: home, RepoRoots: []string{repoDir}}); err != nil {
 		t.Fatalf("EnsureCodexTrust: %v", err)
 	}
 
@@ -128,7 +128,7 @@ func TestEnsureCodexTrustLeavesTheDeveloperSOwnContentAlone(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if _, err := EnsureCodexTrust(CodexTrustRequest{DeveloperHome: home, RepoRoots: []string{repoDir}}); err != nil {
+	if _, err := EnsureCodexTrust(t.Context(), CodexTrustRequest{DeveloperHome: home, RepoRoots: []string{repoDir}}); err != nil {
 		t.Fatalf("EnsureCodexTrust: %v", err)
 	}
 
@@ -162,7 +162,7 @@ func TestEnsureCodexTrustRetractsOnlyWhatItRecordedWriting(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	res, err := EnsureCodexTrust(CodexTrustRequest{
+	res, err := EnsureCodexTrust(t.Context(), CodexTrustRequest{
 		DeveloperHome: home,
 		RepoRoots:     []string{niwaDir, devDir},
 		Recorded:      []string{niwaKey},
@@ -199,7 +199,7 @@ func TestEnsureCodexTrustWithholdsAConflictedRepository(t *testing.T) {
 	okDir, okKey := trustRepo(t, instance, "fine")
 	badDir, badKey := trustRepo(t, instance, "conflicted")
 
-	res, err := EnsureCodexTrust(CodexTrustRequest{
+	res, err := EnsureCodexTrust(t.Context(), CodexTrustRequest{
 		DeveloperHome: home,
 		RepoRoots:     []string{okDir, badDir},
 		Conflicted:    []string{badDir},
@@ -235,7 +235,7 @@ func TestEnsureCodexTrustKeysEntriesByTheResolvedPath(t *testing.T) {
 	}
 	viaLink := filepath.Join(link, "alpha")
 
-	if _, err := EnsureCodexTrust(CodexTrustRequest{DeveloperHome: home, RepoRoots: []string{viaLink}}); err != nil {
+	if _, err := EnsureCodexTrust(t.Context(), CodexTrustRequest{DeveloperHome: home, RepoRoots: []string{viaLink}}); err != nil {
 		t.Fatalf("EnsureCodexTrust: %v", err)
 	}
 
@@ -263,7 +263,7 @@ func TestEnsureCodexTrustToleratesAMalformedConfig(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	res, err := EnsureCodexTrust(CodexTrustRequest{DeveloperHome: home, RepoRoots: []string{repoDir}})
+	res, err := EnsureCodexTrust(t.Context(), CodexTrustRequest{DeveloperHome: home, RepoRoots: []string{repoDir}})
 	if err != nil {
 		t.Fatalf("a malformed developer config failed the apply: %v", err)
 	}
@@ -291,7 +291,7 @@ func TestEnsureCodexTrustToleratesAnUnreadableConfig(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	res, err := EnsureCodexTrust(CodexTrustRequest{DeveloperHome: home, RepoRoots: []string{repoDir}})
+	res, err := EnsureCodexTrust(t.Context(), CodexTrustRequest{DeveloperHome: home, RepoRoots: []string{repoDir}})
 	if err != nil {
 		t.Fatalf("an unreadable developer config failed the apply: %v", err)
 	}
@@ -318,7 +318,7 @@ func TestEnsureCodexTrustLeavesAVerdictlessProjectTableAlone(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	res, err := EnsureCodexTrust(CodexTrustRequest{DeveloperHome: home, RepoRoots: []string{repoDir}})
+	res, err := EnsureCodexTrust(t.Context(), CodexTrustRequest{DeveloperHome: home, RepoRoots: []string{repoDir}})
 	if err != nil {
 		t.Fatalf("EnsureCodexTrust: %v", err)
 	}
@@ -338,7 +338,7 @@ func TestEnsureCodexTrustHonorsCodexHome(t *testing.T) {
 	t.Setenv(codexHomeEnv, codexHome)
 	repoDir, repoKey := trustRepo(t, t.TempDir(), "alpha")
 
-	if _, err := EnsureCodexTrust(CodexTrustRequest{DeveloperHome: home, RepoRoots: []string{repoDir}}); err != nil {
+	if _, err := EnsureCodexTrust(t.Context(), CodexTrustRequest{DeveloperHome: home, RepoRoots: []string{repoDir}}); err != nil {
 		t.Fatalf("EnsureCodexTrust: %v", err)
 	}
 

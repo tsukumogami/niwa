@@ -155,6 +155,17 @@ const ReasonPersonOnly = "person-only"
 // later niwa wrote, or a change that would take it past the size limit.
 const ReasonTargetUnusable = "target-unusable"
 
+// Reasons that several commands and the library give. ReasonHeldByProgram is
+// every command's word for an instance or a session it leaves alone because a
+// program that hosts Claude Code holds it.
+const (
+	ReasonHeldByProgram  = "held-by-program"
+	ReasonHoldUnreadable = "hold-unreadable"
+	ReasonInstanceGone   = "instance-gone"
+	ReasonSessionRunning = "session-running"
+	ReasonStateUnknown   = "state-unknown"
+)
+
 // The reasons only niwa retire gives. It gives session-running, concurrency,
 // state-unknown, not-dispatched, instance-gone, caller-unplaced,
 // unbound-session and session-context too.
@@ -218,7 +229,7 @@ var reasons = []Reason{
 	{ReasonNoMessage, "niwa sessions <target> --last-message read the transcript's last part and found no message from the session in it."},
 
 	// Retask's other published state words.
-	{"invalid-record", "The launch record or the session record fails a check, or holds an id niwa won't pass to a command. A launch record that fails its file checks (one niwa can open, not a symlink, a regular file, yours, mode 0600) is never read, so niwa names it whenever it may be the target's: the target is its dispatch id, nothing else matches, or the session matched has a session record and no launch record that passes its checks. A follow-up to a niwa watch review gets it for a staged record with no launch options digest (until a niwa watch pass records one) or one niwa didn't write, no settings digest or no usable instance path, or one that changed while retask read it."},
+	{"invalid-record", "The launch record or the session record fails a check, or holds an id niwa won't pass to a command. A launch record that fails its file checks (one niwa can open, not a symlink, a regular file, yours, mode 0600) is never read, so niwa names it whenever it may be the target's: the target is its dispatch id, nothing else matches, or the session matched has a session record and no launch record that passes its checks. A follow-up to a niwa watch review gets it for a staged record with no launch options digest (until a niwa watch pass records one) or one niwa didn't write, no settings digest, no list of what the session may read, a list of variables to keep from commands that lacks a name niwa now always lists or no usable instance path, or one that changed while retask read it. A review refused over either list was staged by an older niwa and has to be discarded."},
 	{"instance-gone", "The instance directory is gone."},
 	{"instance-occupied", "Something other than the instance occupies its path."},
 	{"transcript-gone", "No transcript of the session exists that niwa can accept as this worker's; detail names the folders niwa looked in, and any file it didn't accept."},
@@ -261,6 +272,7 @@ var reasons = []Reason{
 	{"session-running", "The session is still running; stop it first with niwa stop."},
 	{"instance-shared", "Another session that exists, or might, uses the same instance."},
 	{"instance-in-use", "A live process is still using the instance."},
+	{ReasonHeldByProgram, "A program that hosts Claude Code holds a session in the instance or the session the command names, or began to register one a moment ago, or a holder record that may name the instance can't be read. Retask and resume give it before they stop or start anything. No flag waives it. The program ends its hold when it is done, and if the program is gone, a person ends it with niwa hold end."},
 	{"removal-gate", "The workspace's before-removal gate refused, or its setting couldn't be read."},
 	{"unpushed-work", "The instance holds unpushed work or work the removal rule keeps it for; the refusal's losses lists it; for cleanup, its detail also names niwa cleanup --discard-unpushed <target> as what a session above the worker in its dispatch lineage, or a person from a terminal outside any agent session, runs to let the work go."},
 	{ReasonCheckFailed, "No item is held, but a check couldn't run, so the instance was kept; the refusal's removal_answer is could-not-check and its checks lists each check that couldn't run. Run the command again."},

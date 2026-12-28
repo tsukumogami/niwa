@@ -16,6 +16,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/tsukumogami/niwa/internal/childoutput"
 	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/hostdir"
@@ -41,11 +42,14 @@ import (
 // niwa knows by id.
 //
 // A run never changes the outcome of the step it runs in. A failure, a
-// timeout or a skip prints one warning line and keeps the session's mapping,
-// so the next reap that finds the session gone runs the command again. Only a
-// run that started and failed counts toward OnReapFailureLimit: a skip (no
-// time left, a key that isn't a plain identifier, a configuration that can't
-// be read, a shell that couldn't be started) leaves the count as it was, so a
+// timeout, a skip or a run cut short prints one warning line and keeps the
+// session's mapping, so the next reap that finds the session gone runs the
+// command again. Only a run that started and failed counts toward
+// OnReapFailureLimit: a skip (no time left, a key that isn't a plain
+// identifier, a configuration that can't be read, a shell that couldn't be
+// started) leaves the count as it was, and so does a run cut short: the
+// command started, but niwa's clock (the step's 30-second budget, the pass's
+// end or the stored records' share) stopped it before its own timeout. So a
 // mapping dropped at the limit is always one whose command ran and failed
 // that many times. After OnReapFailureLimit such runs the mapping is dropped
 // with a final warning.
@@ -393,8 +397,11 @@ func (s *OnReapStep) exec(command string, timeout time.Duration, cutBy string, r
 	cmd.Env = s.secrets.commandEnv(func(declared []string) []string {
 		return onReapEnv(declared, r, ConfiguredCommandPATH(s.WorkspaceRoot))
 	}, s.cfg.Env, slices.Concat(s.cfg.Secrets, s.cfg.OptionalSecrets))
-	cmd.Stdout = stdout
-	cmd.Stderr = stderr
+	// What the command was given and inherited goes before either is cut.
+	handed := childoutput.Handed(hideSecrets(ctx, s.secrets.secrets), cmd)
+	out, errOut := childoutput.NewWriter(handed, stdout), childoutput.NewWriter(handed, stderr)
+	cmd.Stdout = out
+	cmd.Stderr = errOut
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.Cancel = func() error {
 		// The group id is the shell's pid (Setpgid with Pgid 0).
@@ -408,6 +415,8 @@ func (s *OnReapStep) exec(command string, timeout time.Duration, cutBy string, r
 	}
 	s.Ran = true
 	err := cmd.Wait()
+	out.Close()
+	errOut.Close()
 	var exitErr *exec.ExitError
 	switch {
 	case err == nil:
@@ -463,13 +472,23 @@ func onReapEnv(declared []string, r RemovedSession, commandPATH string) []string
 
 // settle runs the command for a removed session's mapping and settles the
 // mapping: deleted when the run succeeds, kept as it is when the command
-// never started, kept with its failure count raised when it started and
-// failed, and dropped with a final warning once that count reaches
+// never started or was cut short (it started, but niwa's clock stopped it
+// before its own timeout), kept with its failure count raised when it started
+// and failed, and dropped with a final warning once that count reaches
 // OnReapFailureLimit.
 //
 // A mapping already at the limit, which an earlier settle gave up on but
 // couldn't remove, gets no run: only its removal is tried again.
+//
+// A session that was registered in another instance since m was read isn't
+// removed, so nothing is run for it and its mapping stays. Such a registration
+// takes the lock of m's instance, so none comes in between while the caller has
+// it.
 func (s *OnReapStep) Settle(m workspace.SessionMapping) {
+	if now, err := workspace.ReadSessionMapping(s.WorkspaceRoot, m.SessionID); err == nil &&
+		m.InstancePath != "" && now.InstancePath != "" && filepath.Clean(now.InstancePath) != filepath.Clean(m.InstancePath) {
+		return
+	}
 	if s.pastOnReapLimit(m) {
 		s.giveUp(m)
 		return
@@ -507,7 +526,9 @@ func (s *OnReapStep) giveUp(m workspace.SessionMapping) {
 
 // settleMapping settles a removed session's mapping once settle knows how
 // its on-reap run went: deleted when it succeeded, left exactly as it is
-// (count, held count and all) when the command never started, kept with its
+// (count, held count and all) when the command never started or was cut short
+// (it started, but niwa's clock, that is the step's budget, the pass's end or
+// the stored records' share, stopped it before its own timeout), kept with its
 // failure count raised when it started and failed, and dropped with a final
 // warning once that count reaches OnReapFailureLimit.
 //

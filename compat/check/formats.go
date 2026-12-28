@@ -39,6 +39,11 @@ func definitionsFrozen(ctx context.Context, out io.Writer, root string) error {
 	if why != "" {
 		return checkrun.Report(out, root, formatsFrozen, why)
 	}
+	return errors.Join(checkrun.Outdated(root, formatsFrozen, checkrun.NoEarlierRelease), sameAs(ctx, out, root, tag))
+}
+
+// sameAs checks the definitions of the checkout at root against the release tag.
+func sameAs(ctx context.Context, out io.Writer, root, tag string) error {
 	work, err := os.MkdirTemp("", "compat-check-")
 	if err != nil {
 		return err

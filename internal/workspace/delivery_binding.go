@@ -1,6 +1,8 @@
 package workspace
 
 import (
+	"context"
+
 	"github.com/tsukumogami/niwa/internal/agent"
 	"github.com/tsukumogami/niwa/internal/agentplan"
 )
@@ -49,6 +51,10 @@ var deliveries = map[agentplan.Delivery]Materializer{
 // procedures that do not want them do not read them; a shape per procedure
 // would put the variety in the wrong place.
 type procedureInput struct {
+	// Context says whether a message may hold a variable's value (see
+	// envtext). Nil is a context without the mark.
+	Context context.Context
+
 	// DeveloperHome is the developer's own home directory. Empty means the
 	// caller has not been wired to supply one, and the pipeline skips every
 	// procedure rather than resolving a home itself -- see Applier.DeveloperHome.

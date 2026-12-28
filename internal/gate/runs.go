@@ -17,6 +17,9 @@ const (
 	// ReasonRunAnswer: GitHub answered, and the answers don't settle which
 	// workflow it is or what it's called.
 	ReasonRunAnswer = "run-answer"
+	// ReasonRunNotFound: GitHub answered that the run, the job or the
+	// workflow doesn't exist, or that the branch doesn't hold the file.
+	ReasonRunNotFound = "run-not-found"
 	// ReasonRunLimit: the command needed more reads than one gate call
 	// makes.
 	ReasonRunLimit = "run-read-limit"
@@ -132,8 +135,8 @@ const hintRerunAnswer = "GitHub's answers about the run, its job and its workflo
 // to write so that one is, except for a repository dispatch, which starts
 // whatever workflows listen for it.
 const (
-	hintRerunForm    = "run it as one plain gh command with nothing around it: the run's or job's id in digits, any repository as OWNER/REPO, no variable or wrapper, no https:// address"
-	hintDispatchForm = "run it as one plain gh command with nothing around it: the workflow by its file (x.yml), any repository as OWNER/REPO, any branch by its plain name (ASCII, no spaces or brackets), any field written out with -f, no https:// address"
+	hintRerunForm    = "run it as one plain gh command with nothing around it: one run or one --job by its id in digits, any repository once as OWNER/REPO, only flags the command has, no variable or wrapper, no https:// address"
+	hintDispatchForm = "run one plain gh command, nothing around it: the workflow by its file (x.yml), any repository once as OWNER/REPO, any branch once by its plain ASCII name, any field written out with -f, only flags the command has, no https:// address"
 	hintRepoDispatch = "a repository dispatch can start any workflow; dispatch the one you mean by its file, with gh workflow run x.yml"
 )
 

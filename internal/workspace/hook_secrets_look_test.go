@@ -694,9 +694,9 @@ func putInstance(t *testing.T, req *HookSecretsRequest, url string) string {
 	return dir
 }
 
-// `niwa create` leaves --skip-global and --no-overlay out of the state of the
-// instance it makes, so an apply there reads both layers for its sessions. A
-// name one of them holds has a value then, whatever the workspace chose.
+// An instance made before `niwa create` recorded --skip-global and --no-overlay
+// has neither in its state, so an apply there reads both layers for its sessions.
+// A name one of them holds has a value then, whatever the workspace chose.
 func TestOptionalSecretInALayerTheWorkspaceLeftOut(t *testing.T) {
 	const (
 		source    = "https://github.com/myorg/dot-niwa.git"

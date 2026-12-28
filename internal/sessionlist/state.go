@@ -57,8 +57,8 @@ const idleGraceGivenMax = 64
 // silently shorten the window before instances are destroyed, which is the one
 // direction a misreading must never go. For the same reason a positive value
 // below ReapIdleGraceFloor is raised to the floor, with one warning line on
-// warn so whoever set it sees it wasn't used. warn can't be nil; a caller with
-// nowhere to print passes a zero GraceWarning.
+// warn so whoever set it sees it wasn't used. A nil warn drops the line, as a
+// zero GraceWarning does.
 func ReapIdleGrace(warn *GraceWarning) time.Duration {
 	env := strings.TrimSpace(os.Getenv("NIWA_REAP_IDLE_GRACE"))
 	if env == "" {
@@ -69,6 +69,9 @@ func ReapIdleGrace(warn *GraceWarning) time.Duration {
 		return DefaultReapIdleGrace
 	}
 	if floor := ReapIdleGraceFloor; d < floor {
+		if warn == nil {
+			return floor
+		}
 		warn.once.Do(func() {
 			if warn.Out == nil {
 				return

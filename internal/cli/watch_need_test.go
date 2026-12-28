@@ -773,6 +773,9 @@ func realNeedKoto(t *testing.T) watch.KotoRunner {
 // real koto in a temporary store.
 func TestReviewNeedAgainstKoto(t *testing.T) {
 	run := realNeedKoto(t)
+	for name, homes := range unusedKotoHomes {
+		t.Run("first use, "+name, func(t *testing.T) { firstUseAgainstKoto(t, homes) })
+	}
 	var calls []string
 	stubNeedKoto(t, func(ctx context.Context, args ...string) ([]byte, int, error) {
 		calls = append(calls, strings.Join(args[:min(2, len(args))], " "))

@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/cucumber/godog"
 )
@@ -91,7 +92,30 @@ func listRow(ctx context.Context, sessionID string, row map[string]any) error {
 }
 
 func theRunnerListsSessionAsWaitingOn(ctx context.Context, sessionID, waitingFor string) error {
-	return listRow(ctx, sessionID, map[string]any{"state": "working", "pid": 4242, "status": "waiting", "waitingFor": waitingFor})
+	if err := listRow(ctx, sessionID, map[string]any{"state": "working", "pid": 4242, "status": "waiting", "waitingFor": waitingFor}); err != nil {
+		return err
+	}
+	return nothingInFlight(getState(ctx), sessionID[:8])
+}
+
+// nothingInFlight has the job state of the job short say that no subagent and
+// nothing else runs beside the turn. Claude Code writes that at every dialog,
+// and the watcher takes a job state without it as one it can't judge.
+func nothingInFlight(s *testState, short string) error {
+	path := filepath.Join(s.homeDir, ".claude", "jobs", short, "state.json")
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return err
+	}
+	var doc map[string]any
+	if err := json.Unmarshal(data, &doc); err != nil {
+		return fmt.Errorf("%s doesn't parse: %w", path, err)
+	}
+	doc["inFlight"] = map[string]any{"tasks": 0, "queued": 0, "kinds": []string{}, "drainableMonitors": 0}
+	if data, err = json.Marshal(doc); err != nil {
+		return err
+	}
+	return os.WriteFile(path, data, 0o600)
 }
 
 // theStatusRecordReadsWaitingOn writes Claude Code's per-process status
@@ -103,15 +127,23 @@ func theStatusRecordReadsWaitingOn(ctx context.Context, sessionID, waitingFor st
 	if err != nil {
 		return err
 	}
+	return writeStatusRecord(s, 4242, sessionID, waitingFor)
+}
+
+// writeStatusRecord writes the status record of process pid, which stands on
+// the dialog waitingFor names since now, with no terminal attached. Claude Code
+// gives that time in milliseconds.
+func writeStatusRecord(s *testState, pid int, sessionID, waitingFor string) error {
 	dir := filepath.Join(s.homeDir, ".claude", "sessions")
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
 	}
-	data, err := json.Marshal(map[string]any{"pid": 4242, "sessionId": sessionID, "status": "waiting", "waitingFor": waitingFor})
+	data, err := json.Marshal(map[string]any{"pid": pid, "sessionId": sessionID, "status": "waiting",
+		"waitingFor": waitingFor, "statusUpdatedAt": time.Now().UnixMilli(), "unwatched": true})
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(filepath.Join(dir, "4242.json"), data, 0o600)
+	return os.WriteFile(filepath.Join(dir, fmt.Sprintf("%d.json", pid)), data, 0o600)
 }
 
 func theRunnerListsSessionAsStopped(ctx context.Context, sessionID string) error {

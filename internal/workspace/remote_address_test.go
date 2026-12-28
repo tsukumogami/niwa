@@ -111,7 +111,7 @@ func TestPlaintextCheckReadsARemoteAsTheConversionDoes(t *testing.T) {
 // of it writes.
 func checkoutAnswers(t *testing.T, dir string) (early, converted bool) {
 	t.Helper()
-	if origin, err := readGitOrigin(dir); err == nil {
+	if origin, err := readGitOrigin(t.Context(), dir); err == nil {
 		src, err := parseRemoteURLToSource(origin)
 		if err == nil && src.Owner != "" && src.Repo != "" {
 			snapshot := t.TempDir()
@@ -121,14 +121,14 @@ func checkoutAnswers(t *testing.T, dir string) (early, converted bool) {
 			}); err != nil {
 				t.Fatal(err)
 			}
-			matches, _, markerErr := guardrail.EnumerateGitHubRemotes(snapshot)
+			matches, _, markerErr := guardrail.EnumerateGitHubRemotes(t.Context(), snapshot)
 			if markerErr != nil {
 				t.Fatal(markerErr)
 			}
 			converted = len(matches) > 0
 		}
 	}
-	matches, _, markerErr := guardrail.EnumerateGitHubRemotes(dir)
+	matches, _, markerErr := guardrail.EnumerateGitHubRemotes(t.Context(), dir)
 	if markerErr != nil {
 		t.Fatal(markerErr)
 	}

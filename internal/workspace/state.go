@@ -99,17 +99,31 @@ type InstanceState struct {
 	InstanceNumber int     `json:"instance_number"`
 	Root           string  `json:"root"`
 	Detached       bool    `json:"detached,omitempty"`
-	SkipGlobal     bool    `json:"skip_global,omitempty"`
-	OverlayURL     string  `json:"overlay_url,omitempty"`
-	NoOverlay      bool    `json:"no_overlay,omitempty"`
-	OverlayCommit  string  `json:"overlay_commit,omitempty"`
+	// SkipGlobal and NoOverlay record `niwa init --skip-global` and
+	// `--no-overlay`. Init writes them at the workspace root, a create copies
+	// them into the instance it makes, and an apply reads the instance's own.
+	// An instance made before create copied them has neither, whatever its
+	// workspace chose, and its applies read both layers.
+	SkipGlobal    bool   `json:"skip_global,omitempty"`
+	OverlayURL    string `json:"overlay_url,omitempty"`
+	NoOverlay     bool   `json:"no_overlay,omitempty"`
+	OverlayCommit string `json:"overlay_commit,omitempty"`
 	// NoWorktreeDelegation records the `niwa init --no-worktree-delegation`
 	// opt-out. When true, the apply pipeline skips the entire
-	// worktree-delegation integration (no probe, no hook, no deny). Mirrors
-	// SkipGlobal / NoOverlay: written at init time and read on every apply.
+	// worktree-delegation integration (no probe, no hook, no deny). Like
+	// SkipGlobal and NoOverlay, init writes it at the workspace root, a create
+	// copies it into the instance, and an apply reads the instance's own.
 	// omitempty keeps the field invisible to old binaries reading new state
 	// files.
 	NoWorktreeDelegation bool `json:"no_worktree_delegation,omitempty"`
+	// HookNiwa records that the create was given a niwa for the instance's hooks
+	// (CreateOptions.NiwaPath), so that they and NIWA_BIN go through the
+	// instance's link (HookNiwaLink). It is in the first marker, before the link
+	// is made, and every apply and retry carries it. Without it nothing looks for
+	// a link, whatever the launch store holds. A reset makes the instance anew
+	// without it, as any command does. omitempty keeps it out of every
+	// other instance's state file.
+	HookNiwa bool `json:"hook_niwa,omitempty"`
 	// EphemeralSessionMode records whether the workspace root is opted in to
 	// per-session ephemeral instance provisioning (the master switch of the
 	// `niwa instance from-hook` SessionStart guard). It is only meaningful on
@@ -426,6 +440,11 @@ func statePath(dir string) string {
 // down-conversion.
 func LoadState(dir string) (*InstanceState, error) {
 	data, err := os.ReadFile(statePath(dir))
+	return parseState(data, err)
+}
+
+// parseState is LoadState once the state file was read, as data and err say.
+func parseState(data []byte, err error) (*InstanceState, error) {
 	if err != nil {
 		return nil, fmt.Errorf("reading instance state: %w", err)
 	}
@@ -647,8 +666,8 @@ func sweepStaleStateTemps(stateDir string) {
 // the creation time, through the atomic SaveState. The create writes the
 // finished state, with lifecycle ready, over it as its last step. Until then
 // the directory is listed, as half-made when nothing holds the create's
-// instance lock.
-func MarkProvisioning(dir string, created time.Time) error {
+// instance lock. hookNiwa is InstanceState.HookNiwa.
+func MarkProvisioning(dir string, created time.Time, hookNiwa bool) error {
 	root, err := filepath.Abs(dir)
 	if err != nil {
 		root = dir
@@ -657,6 +676,7 @@ func MarkProvisioning(dir string, created time.Time) error {
 		SchemaVersion: SchemaVersion,
 		InstanceName:  filepath.Base(dir),
 		Root:          root,
+		HookNiwa:      hookNiwa,
 		Created:       created,
 		LastApplied:   created,
 		ManagedFiles:  []ManagedFile{},

@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/tsukumogami/niwa/internal/childoutput"
+	"github.com/tsukumogami/niwa/internal/childproc"
 	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/secret"
 	"github.com/tsukumogami/niwa/internal/vault"
@@ -146,7 +147,7 @@ func (defaultCommander) Run(ctx context.Context, name string, args []string, env
 	}
 	defer devNull.Close()
 
-	cmd := exec.CommandContext(ctx, name, args...)
+	cmd := childproc.Command(ctx, name, args...)
 	// With no extras, Env stays nil and the child inherits the parent's
 	// environment unchanged (but see below for NIWA_RESPONSE_FILE), so
 	// the Infisical CLI sees INFISICAL_TOKEN
@@ -348,12 +349,15 @@ func runInfisicalExport(ctx context.Context, c commander, project, env, path, to
 	}
 	if exitCode != 0 {
 		scrubbed := childoutput.Scrub(ctx, string(stderrBytes))
+		// What decides has only the vault's values taken out: a credential
+		// that scrubbed is without can hold one of the markers.
+		said := vault.ScrubStderr(ctx, stderrBytes)
 		// The error text and sentinel are the ones niwa has always
 		// returned; the class rides alongside them. The auth markers
 		// still pick the sentinel for an answered failure, but no
 		// longer decide whether the failure is a lapse.
 		var exportErr error
-		if looksLikeAuthFailure(scrubbed) {
+		if looksLikeAuthFailure(said) {
 			exportErr = secret.Errorf(
 				"infisical: export exited %d (auth failure): %s: %w",
 				exitCode, strings.TrimSpace(scrubbed), vault.ErrProviderUnreachable,
@@ -381,7 +385,7 @@ func runInfisicalExport(ctx context.Context, c commander, project, env, path, to
 		}
 		class := classifyExportFailure(ctx, c, exportFailure{
 			stdout: vault.ScrubStderr(ctx, stdout),
-			stderr: scrubbed,
+			stderr: said,
 			minted: minted,
 		})
 		if ctx.Err() != nil {

@@ -424,7 +424,7 @@ func TestRunWatchOnce_HaltedRecordDefersUntilDismissed(t *testing.T) {
 		if _, wakes := p.counts(t); wakes != 1 {
 			t.Errorf("wakes = %d, want still 1: a fresh stage launches, it doesn't wake", wakes)
 		}
-		rec := p.loadRecord(t)
+		rec := p.freshRecord(t)
 		if rec.InstancePath == p.inst || rec.ContinuationHalted != "" || rec.DispatchedSHA != watchPassHeadC {
 			t.Errorf("record after the fresh stage = %+v, want a new instance at %s and no marker", rec, watchPassHeadC)
 		}
@@ -735,7 +735,7 @@ func TestRunWatchOnce_CompareStatusDecidesContinuation(t *testing.T) {
 			if _, wakes := p.counts(t); wakes != 0 {
 				t.Errorf("wakes = %d, want 0: a fresh stage launches, it doesn't wake", wakes)
 			}
-			if rec := p.loadRecord(t); rec.InstancePath == p.inst || rec.DispatchedSHA != watchCharHeadSHA {
+			if rec := p.freshRecord(t); rec.InstancePath == p.inst || rec.DispatchedSHA != watchCharHeadSHA {
 				t.Errorf("record after the fresh stage = %+v, want a new instance at %s", rec, watchCharHeadSHA)
 			}
 			if got := p.handledHead(t); got != watchCharHeadSHA {

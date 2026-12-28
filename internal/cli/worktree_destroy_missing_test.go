@@ -21,7 +21,9 @@ func goneIsolatedHome(t *testing.T) {
 	home := canonicalTempDir(t)
 	prevHome, prevEnv := enginebase.HomeDir, removalpass.NewRemovalEnv
 	enginebase.HomeDir = func() string { return home }
-	removalpass.NewRemovalEnv = func(r, _, pathEnv string) *removal.Env { return removal.NewEnv(r, home, pathEnv) }
+	removalpass.NewRemovalEnv = func(r, _, pathEnv string, opts ...removal.EnvOption) *removal.Env {
+		return removal.NewEnv(r, home, pathEnv, opts...)
+	}
 	t.Cleanup(func() { enginebase.HomeDir, removalpass.NewRemovalEnv = prevHome, prevEnv })
 }
 

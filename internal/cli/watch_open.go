@@ -52,8 +52,10 @@ force-pushed off the commit the review was staged against.
 A stale review is not opened. Its session is still live, so it is kept, as
 the prune keeps it, and the reason is printed with how to dismiss the
 session. A review whose session is gone is discarded the way the prune
-discards it. Either way open exits non-zero and attaches nothing. A review
-whose continuation halted is refused too, as the prune keeps it.
+discards it. When niwa finds that a program that hosts Claude Code holds it,
+open keeps it and says what holds it. In each case open exits non-zero and
+attaches nothing. A review whose
+continuation halted is refused too, as the prune keeps it.
 
 open also checks that the session still runs under what niwa gave it, and
 attaches nothing when its settings or saved options aren't the ones this niwa
@@ -323,14 +325,20 @@ func openRefusalAdvice(rec watch.StagedRecord, err error, discard string) string
 		return fmt.Sprintf("Look at them first: someone may have changed them on purpose. Once an added one is moved out of the instance or deleted, run %s again. If that doesn't help: %s", again, discard)
 	case errors.Is(err, errSettingsFiles):
 		return fmt.Sprintf("Take what it names out of that file, or move the file out of the instance, then run %s again. If that doesn't help: %s", again, discard)
+	case errors.Is(err, removal.ErrReviewFiles) && hasOlderList(rec):
+		return fmt.Sprintf("If the check ran out of time, run %s again. A new commit alone doesn't help this review: %s. niwa starts no review at a commit whose own files can't be checked, so if they are the cause, only a new commit helps then", again, discard)
 	case errors.Is(err, removal.ErrReviewFiles):
 		return fmt.Sprintf("If the check ran out of time, run %s again. Otherwise a pass continues this review once the pull request has a new commit whose files can all be checked. If you don't want to wait: %s", again, discard)
+	case errors.Is(err, removal.ErrStoredLogin) && hasOlderList(rec):
+		return fmt.Sprintf("Put that right first, where it comes from too, or the next review can be refused for it as well. Then you can run %s again, but no pass continues this review: %s", again, discard)
 	case errors.Is(err, removal.ErrStoredLogin):
 		return fmt.Sprintf("Put that right first, then run %s again. If that doesn't help: %s", again, discard)
 	case rec.IsDocument() && errors.Is(err, errRecordedNiwaGone):
 		return fmt.Sprintf("If its question is open, first try niwa watch decide %s with accept or discard: it doesn't need that niwa. If not: %s", rec.Handle, discard)
 	case rec.IsDocument():
 		return discard
+	case hasOlderList(rec):
+		return discard // retask refuses such a review (reviewGuard)
 	case errors.Is(err, errRecordedNiwaGone), errors.Is(err, errOtherSettings):
 		return "First " + retaskFirst(rec, discard)
 	}
@@ -368,10 +376,16 @@ func acceptRecordedGuardPath(rec watch.StagedRecord, merged map[string]any) erro
 	return nil
 }
 
-// openStagedReview is watch open's decision for one staged review. It mirrors
-// pruneStagedRecord's order, so open and the prune never disagree about a
-// record: lock, liveness, halted, freshness. It differs in what a keep means:
-// the prune keeps a record and moves on, open keeps it and refuses to attach.
+// openStagedReview is watch open's decision for one staged review. It follows
+// pruneStagedRecord's order: lock, liveness, halted, freshness. It differs in
+// what a keep means: the prune keeps a record and moves on, open keeps it and
+// refuses to attach. A review with an older list whose session is gone is left
+// to the prune, since removing it can change the handled list and open doesn't
+// hold the workspace's pass lock. Whether a program holds the review or the
+// document is asked only when its session is gone, and one niwa finds a hold on
+// is kept whole, as the prune keeps it. Not asking about one whose session is live is
+// a known gap (niwa#1713): the attach can start a second process for a session
+// a program holds.
 //
 // The lock is held through the check and released before the attach, which
 // lasts as long as the developer stays attached and must not block a watcher
@@ -404,10 +418,25 @@ func openStagedReview(ctx context.Context, out io.Writer, root, handle string, c
 	defer release()
 
 	if !stagedInstanceLiveFunc(defaultJobsDir(), rec.InstancePath) {
+		// The hold is asked before the first thing that changes anything, and
+		// before the next pass is said to remove the review, which it won't.
+		if why := programHoldFunc(root, rec.InstancePath, rec.SessionID); why.Reason != "" {
+			session, kept := "the review session for "+pr, "review"
+			if rec.IsDocument() {
+				session, kept = fmt.Sprintf("the session for %s/%s:%s", rec.Owner, rec.Repo, rec.Path), "document"
+			}
+			return fmt.Errorf("watch open: Claude Code no longer lists %s; nothing to open. The %s (handle %s) was kept: %s", session, kept, handle, programHoldText(why))
+		}
 		gate := removalpass.NewRemovalGate(root, removeStepWatchDiscard, out)
 		if rec.IsDocument() {
 			endStagedDocument(ctx, out, root, handle, rec, removalpass.NewOnReapStep(root, out), gate)
 			return fmt.Errorf("watch open: the session for %s/%s:%s is gone; nothing to open", rec.Owner, rec.Repo, rec.Path)
+		}
+		if hasOlderList(rec) {
+			// Removing it can change the handled list, which only a holder of
+			// the workspace's pass lock may write, and open holds the
+			// instance's lock alone.
+			return fmt.Errorf("watch open: the review session for %s is gone; nothing to open. The next niwa watch pass removes the review (handle %s)", pr, handle)
 		}
 		if discardStagedRecord(out, root, handle, rec, "session no longer live", gate) {
 			reapDiscardedReview(removalpass.NewOnReapStep(root, out), root, rec)
@@ -471,7 +500,11 @@ func openStagedReview(ctx context.Context, out io.Writer, root, handle string, c
 			return fmt.Errorf("watch open: not opening the staged review for %s (handle %s): %w; the review is kept: fix that, then run niwa watch open %s again", pr, handle, err, handle)
 		}
 		discard := fmt.Sprintf("Read its draft in %s, then %s, and %s", rec.InstancePath, dismissReviewHint(rec), freshReviewAfterDiscard)
-		return fmt.Errorf("watch open: not opening the staged review for %s (handle %s): %w. %s", pr, handle, err, openRefusalAdvice(rec, err, discard))
+		if hasOlderList(rec) {
+			discard = olderListText(rec)
+		}
+		advice := openRefusalAdvice(rec, err, discard)
+		return fmt.Errorf("watch open: not opening the staged review for %s (handle %s): %w. %s", pr, handle, err, strings.ToUpper(advice[:1])+advice[1:])
 	}
 
 	release()

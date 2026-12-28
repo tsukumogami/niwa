@@ -77,7 +77,7 @@ func TestProvisioningGoesThroughCreateWithZeroOptions(t *testing.T) {
 			// Nor does a command set one after the literal.
 			if set, ok := n.(*ast.AssignStmt); ok {
 				for _, to := range set.Lhs {
-					if sel, ok := to.(*ast.SelectorExpr); ok && slices.Contains([]string{"PendingMarker", "RemoveOnFailure", "RecordAsWritten", "Create", "Collect"}, sel.Sel.Name) {
+					if sel, ok := to.(*ast.SelectorExpr); ok && slices.Contains([]string{"PendingMarker", "RemoveOnFailure", "KeepOnFailure", "RecordAsWritten", "Create", "Collect"}, sel.Sel.Name) {
 						t.Errorf("%s assigns %s, which no command sets", name, sel.Sel.Name)
 					}
 				}
@@ -94,7 +94,7 @@ func TestProvisioningGoesThroughCreateWithZeroOptions(t *testing.T) {
 						t.Errorf("%s: a CreateOptions without field names", name)
 						continue
 					}
-					if key, ok := kv.Key.(*ast.Ident); ok && (key.Name == "PendingMarker" || key.Name == "RemoveOnFailure" || key.Name == "RecordAsWritten") {
+					if key, ok := kv.Key.(*ast.Ident); ok && (key.Name == "PendingMarker" || key.Name == "RemoveOnFailure" || key.Name == "KeepOnFailure" || key.Name == "RecordAsWritten") {
 						t.Errorf("%s sets CreateOptions.%s, which no command does", name, key.Name)
 					}
 				}

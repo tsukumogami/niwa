@@ -29,6 +29,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/pluginrecord"
 	"github.com/tsukumogami/niwa/internal/scrub"
 	"github.com/tsukumogami/niwa/internal/secret"
+	"github.com/tsukumogami/niwa/internal/shownurl"
 	"github.com/tsukumogami/niwa/internal/tomlread"
 	"github.com/tsukumogami/niwa/internal/vault"
 	"github.com/tsukumogami/niwa/internal/vault/resolve"
@@ -268,7 +269,7 @@ type Applier struct {
 
 	// headSHA is the function used to read the HEAD commit SHA of a repo.
 	// Defaults to HeadSHA. Overridable in tests.
-	headSHA func(dir string) (string, error)
+	headSHA func(ctx context.Context, dir string) (string, error)
 
 	// cloneRepo performs a single clone of one repo (no retry). When nil it
 	// falls back to a.Cloner.CloneWithBranch. Overridable in tests so the
@@ -543,6 +544,11 @@ type pipelineOpts struct {
 	keepGoing bool
 	// recordAsWritten is CreateOptions.RecordAsWritten.
 	recordAsWritten bool
+	// hookNiwa is the link the written hooks and NIWA_BIN name in an instance a
+	// program prepared (HookNiwaLink), empty in any other.
+	hookNiwa string
+	// scriptsRan, when set, is set to true once a setup script may have run.
+	scriptsRan *bool
 	// onlyRepos, when set, names the repositories this run clones: the
 	// others are still discovered and classified, so the instance-level
 	// steps see every repository, but the mirror step, the clone loop and
@@ -742,8 +748,8 @@ func (a *Applier) Create(ctx context.Context, cfg *config.WorkspaceConfig, confi
 // success, and on a procedure-routed delivery failure that leaves the
 // instance on disk. A PendingMarker that fails at the end leaves it too.
 func (a *Applier) CreateWith(ctx context.Context, cfg *config.WorkspaceConfig, configDir, workspaceRoot, instanceName string, opts CreateOptions) (outcome CreateOutcome, failed error) {
-	// A marked create has one redactor from here to its end, so that what the
-	// pipeline resolves is known to the plugin installs that follow it.
+	// One redactor from here to the end, so that what the pipeline resolves is
+	// known to the plugin installs that follow it.
 	ctx = childoutput.Hide(ctx)
 	if opts.RemoveOnFailure {
 		// What fails is removed, so it has to be this create's own. The caller
@@ -774,15 +780,19 @@ func (a *Applier) CreateWith(ctx context.Context, cfg *config.WorkspaceConfig, c
 		}
 		return CreateOutcome{}, fmt.Errorf("creating instance directory: %w", err)
 	}
+	var undo failedCreate
 	if opts.RemoveOnFailure {
 		// Something can appear there after the look above. The clean-up is set
 		// only once the folder is known to be this create's.
 		if !folder.owned {
 			return CreateOutcome{}, foundAtCreatePath(instanceRoot)
 		}
+		folder.later = true
+		undo.linked, undo.keep = opts.NiwaPath != "", opts.KeepOnFailure
 		defer func() {
 			if failed != nil {
-				failed = a.removeFailedCreate(workspaceRoot, instanceRoot, outcome.InstanceRoot != "", failed)
+				undo.delivered = outcome.InstanceRoot != ""
+				failed = a.removeFailedCreate(workspaceRoot, instanceRoot, undo, failed)
 				outcome = CreateOutcome{}
 			}
 		}()
@@ -797,7 +807,7 @@ func (a *Applier) CreateWith(ctx context.Context, cfg *config.WorkspaceConfig, c
 	// atomic, so a kill before its rename leaves only the claim marker (and
 	// perhaps an empty .niwa/ or a temp file in it), which a later create
 	// reclaims. The caller holds the instance lock for the whole create.
-	if err := MarkProvisioning(instanceRoot, now); err != nil {
+	if err := MarkProvisioning(instanceRoot, now, opts.NiwaPath != ""); err != nil {
 		return CreateOutcome{}, folder.discard(fmt.Errorf("recording the instance as being made: %w", err))
 	}
 	if opts.PendingMarker != nil {
@@ -807,6 +817,13 @@ func (a *Applier) CreateWith(ctx context.Context, cfg *config.WorkspaceConfig, c
 	}
 	if err := createStepHook(createStepMarker); err != nil {
 		return CreateOutcome{}, folder.discard(err)
+	}
+	var hookNiwa string
+	if opts.NiwaPath != "" {
+		hookNiwa, err = writeHookNiwa(workspaceRoot, instanceName, opts.NiwaPath, now)
+		if err != nil {
+			return CreateOutcome{}, folder.discard(err)
+		}
 	}
 
 	// Ensure the instance root's .gitignore covers *.local* and the
@@ -882,6 +899,8 @@ func (a *Applier) CreateWith(ctx context.Context, cfg *config.WorkspaceConfig, c
 		keepGoing:            opts.KeepGoing,
 		reviewEnv:            a.ReviewInstance,
 		recordAsWritten:      opts.RecordAsWritten,
+		hookNiwa:             hookNiwa,
+		scriptsRan:           &undo.scripts,
 	})
 	if err != nil {
 		return CreateOutcome{}, folder.discard(err)
@@ -905,8 +924,8 @@ func (a *Applier) CreateWith(ctx context.Context, cfg *config.WorkspaceConfig, c
 		if identifier == "" {
 			identifier = configDir
 		}
-		_, identifier = childoutput.HideURL(ctx, identifier)
-		EmitRank2Notice(NoticeIDRank2TeamConfig, identifier, a.Reporter)
+		childoutput.HideURL(ctx, identifier)
+		EmitRank2Notice(NoticeIDRank2TeamConfig, childoutput.ShownURL(ctx, shownurl.Source(identifier)), a.Reporter)
 		result.disclosedNotices = append(result.disclosedNotices, NoticeIDRank2TeamConfig)
 	}
 
@@ -964,8 +983,13 @@ func (a *Applier) CreateWith(ctx context.Context, cfg *config.WorkspaceConfig, c
 		ClaudeTrustRepos: trust.repos,
 		LeaveUserConfig:  result.leaveUserConfig,
 		// Carried from the workspace root's init state so apply, and the
-		// worktree hooks that read it at runtime, keep honoring the opt-out.
+		// worktree hooks that read it at runtime, keep honoring the opt-outs.
+		// Apply reads only the instance's own state: without these it adds the
+		// layers this create left out.
+		SkipGlobal:           initSkipGlobal,
+		NoOverlay:            initNoOverlay,
 		NoWorktreeDelegation: initNoWorktreeDelegation,
+		HookNiwa:             opts.NiwaPath != "",
 		// Recomputed from this run's config alone, like Shadows.
 		ClaudePermissions:   result.claudePermissions,
 		ApprovedMCPServers:  result.approvedMCPServers,
@@ -983,6 +1007,7 @@ func (a *Applier) CreateWith(ctx context.Context, cfg *config.WorkspaceConfig, c
 			return CreateOutcome{}, err
 		}
 		a.undoClaudeTrust(trust.undos)
+		undo.unsaved = state
 		return CreateOutcome{}, folder.discard(fmt.Errorf("saving instance state: %w", err))
 	}
 	// Provisioning is done: the pipeline, the plugin pre-warm and the setup
@@ -1042,7 +1067,14 @@ func (a *Applier) CreateWith(ctx context.Context, cfg *config.WorkspaceConfig, c
 // EnsureConfigSnapshotWithStatus call below still runs per instance, so the
 // config DIRECTORY runPipeline reads can rotate mid-run if upstream moves.
 func (a *Applier) Apply(ctx context.Context, cfg *config.WorkspaceConfig, configDir, instanceRoot string) error {
+	// As in CreateWith.
+	ctx = childoutput.Hide(ctx)
 	now := time.Now()
+
+	hookNiwa, err := hookNiwaToKeep(instanceRoot)
+	if err != nil {
+		return err
+	}
 
 	// Snapshot path (PRD R10-R13, R28). When the config dir holds a
 	// provenance marker, refresh via the drift-check + tarball pipeline
@@ -1103,6 +1135,7 @@ func (a *Applier) Apply(ctx context.Context, cfg *config.WorkspaceConfig, config
 		configSourceURL:      a.ConfigSourceURL,
 		disclosedNotices:     wsDisclosedNotices,
 		reviewEnv:            a.ReviewInstance || existingState.isReviewInstance(),
+		hookNiwa:             hookNiwa,
 	})
 	if err != nil {
 		return err
@@ -1126,8 +1159,8 @@ func (a *Applier) Apply(ctx context.Context, cfg *config.WorkspaceConfig, config
 		if identifier == "" {
 			identifier = configDir
 		}
-		_, identifier = childoutput.HideURL(ctx, identifier)
-		EmitRank2Notice(NoticeIDRank2TeamConfig, identifier, a.Reporter)
+		childoutput.HideURL(ctx, identifier)
+		EmitRank2Notice(NoticeIDRank2TeamConfig, childoutput.ShownURL(ctx, shownurl.Source(identifier)), a.Reporter)
 		result.disclosedNotices = append(result.disclosedNotices, NoticeIDRank2TeamConfig)
 	}
 
@@ -1221,6 +1254,7 @@ func (a *Applier) Apply(ctx context.Context, cfg *config.WorkspaceConfig, config
 		SkipGlobal:           existingState.SkipGlobal,
 		NoOverlay:            existingState.NoOverlay,
 		NoWorktreeDelegation: existingState.NoWorktreeDelegation,
+		HookNiwa:             existingState.HookNiwa,
 		ReviewInstance:       existingState.ReviewInstance,
 		OverlayURL:           finalOverlayURL,
 		OverlayCommit:        finalOverlayCommit,
@@ -1331,9 +1365,9 @@ func (a *Applier) runPipeline(ctx context.Context, cfg *config.WorkspaceConfig, 
 	// scripts run, the fragment set is the set of values materialized into
 	// the repo working trees.
 	//
-	// A caller that runs children of its own outside the pipeline, as the
-	// plugin installs of a collecting run are, gives the context a redactor
-	// to have the same set for their output. No command does.
+	// CreateWith and Apply give the context one, so that the children they run
+	// after the pipeline, the plugin installs, have the same set for their
+	// output.
 	redactor := secret.RedactorFrom(ctx)
 	if redactor == nil {
 		redactor = secret.NewRedactor()
@@ -1597,9 +1631,9 @@ func (a *Applier) runPipeline(ctx context.Context, cfg *config.WorkspaceConfig, 
 		case opts.overlayURL != "":
 			// Branch 2: OverlayURL was set in state — sync the existing clone.
 			dir, dirErr := config.OverlayDir(opts.overlayURL)
-			_, shown := childoutput.HideURL(ctx, opts.overlayURL)
+			childoutput.HideURL(ctx, opts.overlayURL)
+			shown := childoutput.ShownURL(ctx, shownurl.Source(opts.overlayURL))
 			if dirErr != nil && shown != opts.overlayURL {
-				// dirErr can quote the URL.
 				return nil, fmt.Errorf("resolving overlay directory for %q", shown)
 			}
 			if dirErr != nil {
@@ -1611,7 +1645,7 @@ func (a *Applier) runPipeline(ctx context.Context, cfg *config.WorkspaceConfig, 
 				return nil, fmt.Errorf("workspace overlay sync failed. Use --no-overlay to skip.")
 			}
 			// Sync succeeded. Check whether the overlay has advanced.
-			sha, shaErr := a.headSHA(dir)
+			sha, shaErr := a.headSHA(ctx, dir)
 			if shaErr == nil {
 				if opts.existingState != nil && opts.existingState.OverlayCommit != "" && sha != opts.existingState.OverlayCommit {
 					a.Reporter.DeferWarn("workspace overlay has new commits since last apply (was %s, now %s)",
@@ -1649,7 +1683,7 @@ func (a *Applier) runPipeline(ctx context.Context, cfg *config.WorkspaceConfig, 
 					}
 					// Clone/sync succeeded. Record URL and commit to return via
 					// pipelineResult; Apply() will write them in the final SaveState.
-					sha, _ := a.headSHA(dir)
+					sha, _ := a.headSHA(ctx, dir)
 					pipelineOverlayURL = conventionURL
 					pipelineOverlayCommit = sha
 					overlayDir = dir
@@ -2385,7 +2419,7 @@ func (a *Applier) runPipeline(ctx context.Context, cfg *config.WorkspaceConfig, 
 	// writes a value makes its own entry first and stops, and the call after
 	// the materializers warns.
 	for _, cr := range repoSteps {
-		_ = gitexclude.EnsureRepoExclude(filepath.Join(instanceRoot, cr.Group, cr.Repo.Name))
+		_ = gitexclude.EnsureRepoExclude(ctx, filepath.Join(instanceRoot, cr.Group, cr.Repo.Name))
 	}
 
 	// Every clone is done; what follows installs content.
@@ -2512,7 +2546,7 @@ func (a *Applier) runPipeline(ctx context.Context, cfg *config.WorkspaceConfig, 
 			harness = &probed
 		}
 		var niwaPathErr error
-		worktreeDelegation, niwaPathErr = WorktreeDelegationFor(*harness)
+		worktreeDelegation, niwaPathErr = worktreeDelegationAt(*harness, opts.hookNiwa)
 		if niwaPathErr != nil {
 			a.Reporter.DeferWarn("could not resolve niwa binary path for worktree hooks (%v); installing deny fallback", niwaPathErr)
 		}
@@ -2544,6 +2578,7 @@ func (a *Applier) runPipeline(ctx context.Context, cfg *config.WorkspaceConfig, 
 		WorktreeDelegation: worktreeDelegation,
 		Context:            ctx,
 		ReviewEnv:          opts.reviewEnv,
+		HookNiwa:           opts.hookNiwa,
 		writes:             opts.writes,
 	}
 	rootSettingsFiles, err := rootSettings.Materialize(rootSettingsCtx)
@@ -2596,7 +2631,7 @@ func (a *Applier) runPipeline(ctx context.Context, cfg *config.WorkspaceConfig, 
 		repoDir := filepath.Join(instanceRoot, cr.Group, cr.Repo.Name)
 		for _, ag := range agent.All() {
 			producer := agentplan.For(ag).Gated(AgentEnabled(effectiveCfg, cr.Repo.Name, string(ag)))
-			result, err := InstallRepoContentTo(effectiveCfg, configDir, overlayDir, instanceRoot, repoDir, cr.Group, cr.Repo.Name, producer)
+			result, err := InstallRepoContentTo(ctx, effectiveCfg, configDir, overlayDir, instanceRoot, repoDir, cr.Group, cr.Repo.Name, producer)
 			if err != nil {
 				return nil, fmt.Errorf("installing repo content for %q: %w", cr.Repo.Name, err)
 			}
@@ -2754,7 +2789,7 @@ func (a *Applier) runPipeline(ctx context.Context, cfg *config.WorkspaceConfig, 
 		// One read of the developer's own configuration per agent, before any
 		// generation: a name it already defines merges with a generated one
 		// field by field rather than being overridden by it.
-		existingMCP, collisionWarning := ReadDeclaredMCPNames(a.DeveloperHome, producer.MCPCollisionSpec())
+		existingMCP, collisionWarning := ReadDeclaredMCPNames(ctx, a.DeveloperHome, producer.MCPCollisionSpec())
 		if collisionWarning != "" {
 			allWarnings = append(allWarnings, collisionWarning)
 		}
@@ -2763,6 +2798,7 @@ func (a *Applier) runPipeline(ctx context.Context, cfg *config.WorkspaceConfig, 
 		}
 
 		rootPayload, err := InstallPayloadConfig(PayloadRequest{
+			Context:  ctx,
 			Scope:    agentplan.PayloadAtInstanceRoot,
 			Dir:      instanceRoot,
 			Servers:  mcpServers,
@@ -2842,6 +2878,7 @@ func (a *Applier) runPipeline(ctx context.Context, cfg *config.WorkspaceConfig, 
 	for _, cr := range repoSteps {
 		repoDir := filepath.Join(instanceRoot, cr.Group, cr.Repo.Name)
 		files, envOutputs, err := runRepoMaterializers(a.Materializers, repoMaterializeInputs{
+			HookNiwa:              opts.hookNiwa,
 			Cfg:                   effectiveCfg,
 			ConfigDir:             configDir,
 			RepoName:              cr.Repo.Name,
@@ -2875,12 +2912,17 @@ func (a *Applier) runPipeline(ctx context.Context, cfg *config.WorkspaceConfig, 
 		// are covered too, along with the patterns plan entries written into
 		// this repo declared. What can hold a value was covered before it was
 		// written, so a failure here leaves only niwa's other files showing,
-		// and is a warning.
+		// and is a warning. A program's call that was given up ends here
+		// instead: later the undo would ask the removal rule, which keeps a
+		// clone whose git shows those files.
 		excludeExtras := make([]string, 0, len(envOutputs))
 		excludeExtras = append(excludeExtras, envOutputs...)
 		excludeExtras = append(excludeExtras, plans.excludesUnder(repoDir)...)
 		excludeExtras = append(excludeExtras, contentExcludes[repoDir]...)
-		if err := gitexclude.EnsureRepoExclude(repoDir, excludeExtras...); err != nil {
+		if err := gitexclude.EnsureRepoExclude(ctx, repoDir, excludeExtras...); err != nil {
+			if givenUp(ctx) {
+				return nil, childoutput.For(ctx, err)
+			}
 			allWarnings = append(allWarnings, uncoveredWarning(cr.Repo.Name, childoutput.For(ctx, err)))
 		}
 	}
@@ -2911,7 +2953,7 @@ func (a *Applier) runPipeline(ctx context.Context, cfg *config.WorkspaceConfig, 
 	var trustKeys []string
 	var procErr error
 	if !opts.withholdTrust {
-		trustKeys, procErr = a.deliverDirectoryTrust(repoRoots, opts.existingState, &allWarnings)
+		trustKeys, procErr = a.deliverDirectoryTrust(ctx, repoRoots, opts.existingState, &allWarnings)
 	}
 
 	// Step 6.5b: Deliver niwa's own plugin, for whichever agents the contract
@@ -2979,6 +3021,9 @@ func (a *Applier) runPipeline(ctx context.Context, cfg *config.WorkspaceConfig, 
 		// only in worktrees would leave the fragile idiom load-bearing here.
 		result := runSetupScripts(ctx, repoDir, setupDir, a.Reporter, redactor,
 			cloneSetupEnv(instanceRoot, a.SetupTerminal)...)
+		if opts.scriptsRan != nil && len(result.Scripts) > 0 {
+			*opts.scriptsRan = true
+		}
 
 		if result.Disabled || result.Skipped {
 			continue
@@ -3150,7 +3195,7 @@ func (a *Applier) runPipeline(ctx context.Context, cfg *config.WorkspaceConfig, 
 // is the set of repository paths niwa vouched for; a second agent keeping its
 // own per-directory trust would vouch for the same paths in its own file, and
 // each writer only ever retracts what it finds in the file it owns.
-func (a *Applier) deliverDirectoryTrust(repoRoots []string, existing *InstanceState, warnings *[]string) ([]string, error) {
+func (a *Applier) deliverDirectoryTrust(ctx context.Context, repoRoots []string, existing *InstanceState, warnings *[]string) ([]string, error) {
 	var recorded []string
 	if existing != nil {
 		recorded = existing.TrustKeys
@@ -3172,6 +3217,7 @@ func (a *Applier) deliverDirectoryTrust(repoRoots []string, existing *InstanceSt
 			continue
 		}
 		res, err := p.Deliver(procedureInput{
+			Context:       ctx,
 			DeveloperHome: a.DeveloperHome,
 			RepoRoots:     repoRoots,
 			Recorded:      recorded,
@@ -4534,14 +4580,14 @@ func (a *Applier) discoverAllRepos(ctx context.Context, sources []config.SourceC
 	for _, source := range sources {
 		repos, err := a.discoverRepos(ctx, source)
 		if err != nil {
-			return nil, fmt.Errorf("discovering repos for org %q: %w", source.Org, err)
+			return nil, fmt.Errorf("discovering repos for org %q: %w", childoutput.ShownURL(ctx, shownurl.Source(source.Org)), err)
 		}
 
 		for _, r := range repos {
 			if prevOrg, exists := seen[r.Name]; exists {
 				return nil, fmt.Errorf(
 					"duplicate repo name %q found in orgs %q and %q; rename or use explicit repos lists to resolve",
-					r.Name, prevOrg, source.Org,
+					r.Name, childoutput.ShownURL(ctx, shownurl.Source(prevOrg)), childoutput.ShownURL(ctx, shownurl.Source(source.Org)),
 				)
 			}
 			seen[r.Name] = source.Org
@@ -4602,7 +4648,7 @@ func (a *Applier) discoverRepos(ctx context.Context, source config.SourceConfig)
 		return nil, fmt.Errorf(
 			"org %q has %d repos, which exceeds the max_repos threshold of %d; "+
 				"set max_repos to a higher value in [[sources]] or provide an explicit repos list",
-			source.Org, len(repos), maxRepos,
+			childoutput.ShownURL(ctx, shownurl.Source(source.Org)), len(repos), maxRepos,
 		)
 	}
 

@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/tsukumogami/niwa/internal/agentplan"
+	"github.com/tsukumogami/niwa/internal/childoutput"
 	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/launchplan"
 	"github.com/tsukumogami/niwa/internal/lineage"
@@ -69,8 +70,9 @@ func (d resumeWakeDeliverer) Accepts(state workerState, callerKind string) bool 
 	case retaskCallerCLI, retaskCallerWatch, retaskCallerObserve, retaskCallerAuthorityChange, retaskCallerReviewFollowup:
 	case retaskCallerWake:
 		// The wake pass delivers to a stopped worker. A live idle one is
-		// accepted only so the wake's PreStop sees it under the lock, holds
-		// it running and refuses it: the wake never stops an idle session.
+		// accepted so the wake's PreStop sees it under the lock: it holds it
+		// running and refuses it, unless the switch's terms let the core stop
+		// an idle session with nothing in flight (wakeStopIdleRefusal).
 		// A live waiting one is accepted so the wake can clear a settled
 		// need's dialog: its PreStop decides which, and the core stops one
 		// only on an armed host.
@@ -242,13 +244,18 @@ func realRetaskWake(ctx context.Context, bin string, args []string, dir string, 
 	cmd := exec.CommandContext(ctx, bin, args...)
 	cmd.Dir = dir
 	cmd.Env = env
-	cmd.Stderr = stderr
+	said := newWakeTail()
+	if stderr != nil {
+		scrubbed := childoutput.NewWriter(childoutput.Handed(ctx, cmd), stderr)
+		defer scrubbed.Close()
+		cmd.Stderr = io.MultiWriter(said, scrubbed)
+	}
 	cmd.WaitDelay = wakeStderrWaitDelay
 	if err := cmd.Run(); err != nil {
 		if errors.Is(err, exec.ErrWaitDelay) {
 			return nil
 		}
-		return fmt.Errorf("%s exited: %w", filepath.Base(bin), err)
+		return childoutput.Said(fmt.Errorf("%s exited: %w", filepath.Base(bin), err), said.String())
 	}
 	return nil
 }

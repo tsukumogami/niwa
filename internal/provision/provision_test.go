@@ -27,14 +27,14 @@ func TestNewApplier_NeverSignalsTerminal(t *testing.T) {
 	}
 }
 
-// A plugin installer that fails gives today's error, its own words in it. Under
-// Apart the error names the step and the exit status, the words are in the
+// A plugin installer that fails gives an error with its own words in it, without a
+// registered secret. Under Apart the error names the step and the exit status, the words are in the
 // failure's output without a registered secret, and a source conflict is still
 // told from them.
 func TestRunClaudePluginCmd_OutputApart(t *testing.T) {
-	const said = "it's already declared elsewhere, token planted-secret-value"
+	const said = "it's already declared elsewhere, token "
 	script := filepath.Join(t.TempDir(), "claude")
-	if err := os.WriteFile(script, []byte("#!/bin/sh\necho \""+said+"\"\nexit 5\n"), 0o755); err != nil {
+	if err := os.WriteFile(script, []byte("#!/bin/sh\necho \""+said+"planted-secret-value\"\nexit 5\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	orig := LookClaude
@@ -49,7 +49,7 @@ func TestRunClaudePluginCmd_OutputApart(t *testing.T) {
 	ctx := secret.WithRedactor(context.Background(), red)
 
 	today := RunClaudePluginCmd(ctx, t.TempDir(), "install", "x")
-	if want := "exit status 5: " + said; today == nil || today.Error() != want {
+	if want := "exit status 5: " + said + "***"; today == nil || today.Error() != want {
 		t.Errorf("without the mark the error is %q, want %q", today, want)
 	}
 	apart := RunClaudePluginCmd(childoutput.Apart(ctx), t.TempDir(), "install", "x")
@@ -65,5 +65,34 @@ func TestRunClaudePluginCmd_OutputApart(t *testing.T) {
 	}
 	if !IsDeclaredSourceConflict(today) || !IsDeclaredSourceConflict(apart) {
 		t.Error("the conflict is told from one of the two errors only")
+	}
+}
+
+func TestPrewarmShowsAMarketplaceWithoutItsLogin(t *testing.T) {
+	before := RunClaudePluginCmd
+	t.Cleanup(func() { RunClaudePluginCmd = before })
+	RunClaudePluginCmd = func(context.Context, string, ...string) error { return errors.New("no route") }
+	root := t.TempDir()
+	if err := os.Mkdir(filepath.Join(root, ".claude"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	const settings = `{"extraKnownMarketplaces": {
+		"one": {"source": {"source": "github", "repo": "made-up-user:made-up-pw@host.invalid/one"}},
+		"two": {"source": {"source": "github", "repo": "made-up-user:made-up-pw@host.invalid/two", "ref": "v1"}}}}`
+	if err := os.WriteFile(filepath.Join(root, ".claude", "settings.json"), []byte(settings), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var out strings.Builder
+	r := workspace.NewReporter(&out)
+	PrewarmDeclaredPluginsWith(context.Background(), root, r, false)
+	r.FlushDeferred()
+	text := out.String()
+	for _, want := range []string{"(host.invalid/one): no route", "pre-warming host.invalid/two#v1 failed: no route"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("%q doesn't hold %q", text, want)
+		}
+	}
+	if strings.Contains(text, "made-up") {
+		t.Errorf("%q holds a part of the login", text)
 	}
 }

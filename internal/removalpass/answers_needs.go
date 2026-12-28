@@ -118,7 +118,7 @@ func (g *AnswerGate) Needs(m observe.Marker) observe.Needs {
 	}
 	list, why := ReadNeeds(run.stdout, m.SessionID)
 	if why != "" {
-		out.Unreadable, out.Detail = true, ScrubGateText(redactWith(run.redact, why), maxAnswerReason)
+		out.Unreadable, out.Detail = true, ScrubGateText(run.shown(why), maxAnswerReason)
 		return out
 	}
 	out.List = list

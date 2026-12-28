@@ -57,13 +57,13 @@ func ReadProjectMembership(ctx context.Context, apiURL string, bearer secret.Val
 	reqURL := apiURL + projectMembershipBasePath + url.PathEscape(projectID) + "/memberships/identities/" + url.PathEscape(identityID)
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, reqURL, nil)
 	if err != nil {
-		return false, secret.Errorf("infisical: ReadProjectMembership: creating request: %w", err)
+		return false, secret.Errorf("infisical: ReadProjectMembership: creating request: %w", requestError(apiURL, err))
 	}
 	setBearerHeader(req, bearer)
 
 	resp, err := HTTPClient.Do(req)
 	if err != nil {
-		return false, secret.Errorf("infisical: ReadProjectMembership: HTTP GET failed: %w", err)
+		return false, secret.Errorf("infisical: ReadProjectMembership: HTTP GET failed: %w", requestError(apiURL, err))
 	}
 	defer resp.Body.Close()
 

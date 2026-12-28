@@ -39,6 +39,12 @@ var recordTokenRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
 // rides one "--model=" element, so it can't be read as a flag.
 var RecordModelRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:/@+\[\]-]*$`)
 
+// ValidRecordModel reports whether CheckRecord takes model as a record's. An
+// empty one, which a record may have too, is not a model.
+func ValidRecordModel(model string) bool {
+	return len(model) <= MaxRecordTokenLen && RecordModelRe.MatchString(model)
+}
+
 // RecordFieldError is a launch record check that failed on Field. Its text
 // is the check's own, which may quote the recorded value; Field names what
 // failed without quoting it.

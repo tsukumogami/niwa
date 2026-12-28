@@ -338,7 +338,8 @@ Resolved inline.
 #### Chosen: per-session state files, an armed marker, and a decision line kind
 
 Per-session state lives in `~/.niwa/observer/unstick/<sid>.json` (schema
-`niwa.observe.unstick/v1`: dialog class, `first_seen`, `attempts`,
+`niwa.observe.unstick/v1`: dialog class, `first_seen`, `prompt_id` (which
+permission prompt it is, Decision 6), `attempts`,
 `last_attempt`, `wakes` (the times of its delivered wakes in the last 24
 hours, which no count reset clears), `in_flight`, `pending_wake` with the
 stop's time and the transcript's last turn id, `updated`), written with
@@ -412,6 +413,68 @@ Architecture.
 **The observer deriving person activity from the transcript itself.**
 Duplicates the parallel work and can't reliably see dialog answers.
 
+### Decision 6: Which prompt an act is for
+
+Resolved inline.
+
+Added after the decisions above had shipped. The act they describe checked only
+that the session still stood on a dialog of the same kind. But Claude Code lists
+a session as standing at a permission prompt while a question is queued behind
+it, and one prompt can follow another between a pass and the stop. So an act
+could decline a question a person was about to answer, or stop a session that had
+moved on to another prompt.
+
+#### Chosen: one reader and one identity, for the pass and right before the stop
+
+`observe.ReadPrompt` reads the session's transcript, its subagents' transcripts,
+its job state and the status record of its process. It answers with a refusal, or
+with an identity: a digest of `statusUpdatedAt`, the record's `waitingFor` and
+the open calls' ids. Neither the time nor the ids are enough alone. The time
+stands still when one of two waiting subagents is
+answered, and the open calls can stay the same while the session goes from one
+prompt to the next. With a subagent's call open beside another call the two
+together can't tell either, so niwa leaves that session, and the alert and the
+decision line say so.
+
+The pass keeps the identity in the session's unstick state, so the ten minutes
+belong to one prompt, and hands it to the act. The act compares it in
+`PreStopFinal`, a hook the wake pass already had, which for the observer runs last
+of all before the stop note: after the core's second listing and its second look
+for a standing stop. A pending wake skips it, since no stop follows. A question
+that a workspace lets the observer act on goes through the same hook, by the
+listing's word, the session's open call, a subagent's open question,
+`statusUpdatedAt` and the record's `waitingFor`: one call can bring up several
+questions while it stays open.
+
+A record that's missing or unreadable leaves the session, and so does a missing
+field that every session at a dialog carries, and work in flight of a kind niwa
+doesn't know: it may have open calls of its own. A Claude Code version that
+renames such a field stops the observer from acting on permission prompts.
+`needsAsk`, `block` and a question tool's name are different: missing is their
+ordinary state, so a rename isn't noticed, and a question behind a permission
+prompt could then be missed.
+
+The reader of a session's own calls, which an ordinary retask and the wake pass
+share, changed in one case: a transcript that holds only subagents' turns used to
+read as nothing open, and now reads as unknown. The old answer was wrong for any
+caller handed a subagent's file. A session's own transcript has turns of its own,
+so for those callers nothing else changes.
+
+A short time remains between the hook and the stop, because `claude stop` takes no
+condition. The guide says what can happen in it. If Claude Code gets a conditional
+stop, this act should use it.
+
+#### Alternatives Considered
+
+**The open calls alone.** They don't change when the session goes on to the next
+of several open calls' prompts before a result is written.
+
+**`statusUpdatedAt` alone.** It stands still when one of two subagents' prompts is
+answered.
+
+**Trusting the listing's word.** It reads `permission prompt` with a question open
+behind the prompt.
+
 ## Decision Outcome
 
 The observer stays a recorder that decides. Each pass, for every dispatched
@@ -457,7 +520,9 @@ pass (internal/observe)                         actor goroutine
   in one table that a test holds against `docs/guides/session-watcher.md`.
 - **`internal/observe/unstick_store.go`**: reads and writes
   `~/.niwa/observer/unstick/<sid>.json`; keeps `first_seen` per dialog
-  (restarted when the class changes), the attempt count and its reset rules,
+  (restarted when the class changes, and for a permission prompt when it's
+  another prompt or niwa can't tell, Decision 6), the attempt count and its
+  reset rules,
   and the pending wake.
 - **`internal/observe/actor.go`**: the queue, the single actor and the outcome
   channel; started only when `Config.Unstick` is set. The pass alone writes
@@ -573,7 +638,8 @@ already states, because the observer calls it every pass.
    reads `would-act`. Armed, S is enqueued and no line is written yet; the pass that drains the
    outcome writes one line, `act` with outcome `delivered` or `cant-tell` with
    retask's state word.
-3. The actor's `Unstick` re-reads the facts in `PreStop`; retask stops S,
+3. The actor's `Unstick` re-reads the facts in `PreStop` and looks at the
+   dialog once more right before the stop (Decision 6); retask stops S,
    re-reads pending calls, re-reads the facts in `PreDeliver`, appends a
    ledger entry with kind `observe`, delivers the wake and verifies S running
    under its own id.
@@ -751,9 +817,12 @@ permission prompt, only when no pending call is a question tool, and an
 unreadable hold still refuses. On a held session a question tool is never
 declined by the observer: a pending set that mixes a question with a flagged
 command refuses `held-for-person` before the stop, so nothing is declined
-and the dialog stays for the person. On a session with no hold, a declined
-question is answered for nobody, as for any retask, and the agent is told
-so. It never approves the flagged call; retask
+and the dialog stays for the person. On a session with no hold, the
+observer declines a question unless the workspace's answers hold the session,
+a workspace with no answer command included, and tells the agent it was
+answered for nobody; a question open at
+a permission prompt leaves the session alone (Decision 6). It never approves
+the flagged call; retask
 declines it like every other open call, and the fixed message tells the
 agent not to retry it or reach its result another way.
 

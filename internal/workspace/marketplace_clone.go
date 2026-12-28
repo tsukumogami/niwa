@@ -12,6 +12,7 @@ import (
 
 	"github.com/tsukumogami/niwa/internal/childoutput"
 	"github.com/tsukumogami/niwa/internal/config"
+	"github.com/tsukumogami/niwa/internal/shownurl"
 )
 
 // A repo: marketplace is a directory-source marketplace, and Claude Code keeps
@@ -160,7 +161,7 @@ func managedMarketplaces(cfg *config.WorkspaceConfig, classified []ClassifiedRep
 		} else if m.ref != mc.Track {
 			warnings = append(warnings, fmt.Sprintf(
 				"marketplace %q: repo %q is already tracked at %q by another marketplace; keeping that",
-				mc.Source, repo, displayRef(m.ref)))
+				shownurl.Marketplace(mc.Source), repo, displayRef(m.ref)))
 		}
 		m.manifests = append(m.manifests, manifest)
 	}
@@ -204,6 +205,7 @@ func syncManagedMarketplaces(ctx context.Context, workspaceRoot string, marketpl
 
 	var warnings []string
 	for _, m := range marketplaces {
+		ctx, _ := childoutput.HideURL(ctx, m.cloneURL)
 		if err := syncManagedMarketplace(ctx, root, m); err != nil {
 			kept := "it is not registered until an apply can check it out"
 			if _, statErr := os.Stat(managedMarketplaceCurrent(workspaceRoot, m.repo)); statErr == nil {
@@ -249,7 +251,7 @@ func syncManagedMarketplace(ctx context.Context, root string, m managedMarketpla
 	for _, manifest := range m.manifests {
 		if _, err := os.Stat(filepath.Join(target, manifest)); err != nil {
 			removeManagedCheckout(ctx, bare, target)
-			return fmt.Errorf("commit %s has no marketplace manifest at %s", shortSHA(sha), manifest)
+			return fmt.Errorf("commit %s has no marketplace manifest at %s", shortSHA(sha), shownurl.Or(manifest, "its configured path"))
 		}
 	}
 	if err := swapSymlink(current, rel); err != nil {
@@ -394,7 +396,7 @@ func managedGit(ctx context.Context, dir string, args ...string) (string, error)
 	out, err := cmd.Output()
 	if err != nil {
 		today := fmt.Errorf("git %s: %w", verb, err)
-		if msg := strings.TrimSpace(stderr.String()); msg != "" {
+		if msg := strings.TrimSpace(childoutput.Scrub(ctx, stderr.String())); msg != "" {
 			today = fmt.Errorf("git %s: %w: %s", verb, err, msg)
 		}
 		return "", childoutput.Error(ctx, childoutput.Child{

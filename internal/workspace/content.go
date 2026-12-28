@@ -1,6 +1,7 @@
 package workspace
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -175,7 +176,7 @@ type RepoContentResult struct {
 // git-exclude patterns the writes imply.
 func InstallRepoContent(cfg *config.WorkspaceConfig, configDir, overlayDir, instanceRoot, groupName, repoName string, ag agent.Agent) (*RepoContentResult, error) {
 	repoDir := filepath.Join(instanceRoot, groupName, repoName)
-	return InstallRepoContentTo(cfg, configDir, overlayDir, instanceRoot, repoDir, groupName, repoName, agentplan.For(ag))
+	return InstallRepoContentTo(context.Background(), cfg, configDir, overlayDir, instanceRoot, repoDir, groupName, repoName, agentplan.For(ag))
 }
 
 // InstallRepoContentTo is the target-directory-parameterized form of
@@ -193,7 +194,7 @@ func InstallRepoContent(cfg *config.WorkspaceConfig, configDir, overlayDir, inst
 // difference between "one document per level" and "the whole chain composed
 // into the repository's own document" inside the producer where it can be
 // reviewed as one decision.
-func InstallRepoContentTo(cfg *config.WorkspaceConfig, configDir, overlayDir, instanceRoot, repoDir, groupName, repoName string, producer agentplan.Producer) (*RepoContentResult, error) {
+func InstallRepoContentTo(ctx context.Context, cfg *config.WorkspaceConfig, configDir, overlayDir, instanceRoot, repoDir, groupName, repoName string, producer agentplan.Producer) (*RepoContentResult, error) {
 	result := &RepoContentResult{}
 
 	absInstance, err := filepath.Abs(instanceRoot)
@@ -280,11 +281,11 @@ func InstallRepoContentTo(cfg *config.WorkspaceConfig, configDir, overlayDir, in
 
 	// Probes: the producer names the paths whose current state its plan depends
 	// on, this side looks, and the answers go back in as data.
-	if in.Probe, err = probeContextTree(producer.ContextProbeSpec(repoDir)); err != nil {
+	if in.Probe, err = probeContextTree(ctx, producer.ContextProbeSpec(repoDir)); err != nil {
 		return nil, err
 	}
 	for i := range in.Subdirs {
-		if in.Subdirs[i].Probe, err = probeContextTree(producer.ContextProbeSpec(in.Subdirs[i].Dir)); err != nil {
+		if in.Subdirs[i].Probe, err = probeContextTree(ctx, producer.ContextProbeSpec(in.Subdirs[i].Dir)); err != nil {
 			return nil, err
 		}
 	}
@@ -293,7 +294,7 @@ func InstallRepoContentTo(cfg *config.WorkspaceConfig, configDir, overlayDir, in
 	if err != nil {
 		return nil, err
 	}
-	written, excludes, err := applyPlan(plan)
+	written, excludes, err := applyPlanIn(ctx, plan)
 	if err != nil {
 		return nil, err
 	}

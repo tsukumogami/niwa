@@ -72,5 +72,5 @@ func TestGateParallelConfigNamesTheWayOut(t *testing.T) {
 	_, inst := gateWorkspace(t, authority.Autonomous)
 	c := `cd "$D" && echo x > .parallel/config`
 	wantVerdict(t, c, bash(t, inst, showSessionA, c, "bypassPermissions"), gate.VerdictDeny,
-		"if this isn't parallel's configuration, write the target's full path")
+		"if it's another file, write its full path")
 }

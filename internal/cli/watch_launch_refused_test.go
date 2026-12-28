@@ -84,8 +84,7 @@ func TestRunWatchOnce_ARefusedLaunchIsRetriedOnTheNextPass(t *testing.T) {
 	if err2 != nil {
 		t.Fatalf("pass 2: %v\nstderr:\n%s", err2, stderr2)
 	}
-	assertStdoutLine(t, stdout2, watchAdmissionStaged)
-	if _, err := watch.LoadStagedRecord(root, "watch_acme_widget_7"); err != nil {
+	if _, err := watch.LoadStagedRecord(root, assertReviewStaged(t, stdout2, 7)); err != nil {
 		t.Errorf("pass 2 saved no staged record: %v", err)
 	}
 	// The successful stage records the head and clears the refusal.
@@ -136,9 +135,7 @@ func TestRunWatchOnce_ARefusedLaunchIsReportedAndLeavesTheHeadUnrecorded(t *test
 	}
 	assertInstanceGone(t, inst)
 	assertHandledHead(t, root, "")
-	if _, err := watch.LoadStagedRecord(root, "watch_acme_widget_7"); err == nil {
-		t.Error("a refused launch left a staged record")
-	}
+	assertNoReviewRecord(t, root)
 
 	fails, err := watch.LoadLaunchFailures(root)
 	if err != nil {
@@ -280,8 +277,7 @@ func TestRunWatchOnce_APassCarriesOnPastARefusedLaunch(t *testing.T) {
 	if len(launched) != 2 {
 		t.Fatalf("launched %q; want both PRs tried", launched)
 	}
-	assertStdoutLine(t, stdout, "niwa watch: staged review for acme/widget#8 (handle watch_acme_widget_8) -- out-of-instance writes are hard-denied")
-	if _, err := watch.LoadStagedRecord(root, "watch_acme_widget_8"); err != nil {
+	if _, err := watch.LoadStagedRecord(root, assertReviewStaged(t, stdout, 8)); err != nil {
 		t.Errorf("the PR after the refused one has no staged record: %v", err)
 	}
 	handled := readHandledFile(t, root)

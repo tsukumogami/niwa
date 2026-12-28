@@ -43,6 +43,7 @@ var recordedFlags = []struct {
 	{"permission-mode-plan", []string{"--permission-mode", "plan"}},
 	{"permission-mode-bypass", []string{"--permission-mode", "bypassPermissions"}},
 	{"name", []string{"--name", "Recorded Task"}},
+	{"throwaway", []string{"--throwaway"}},
 	{"agent", []string{"--agent", "reviewer"}},
 	{"profile", []string{"--profile", "narrow"}},
 	{"no-profile", []string{"--no-profile"}},
@@ -123,7 +124,7 @@ var leftOutOnMacOS = struct{ kinds, cases []string }{
 		"asks-plain", "asks-machine", "asks-profile", "asks-environment",
 	},
 	cases: []string{
-		"model", "model-category", "permission-mode-plan", "permission-mode-bypass", "name", "agent", "profile",
+		"model", "model-category", "permission-mode-plan", "permission-mode-bypass", "name", "throwaway", "agent", "profile",
 		"no-profile", "purpose", "skill", "brief", "first-read", "interactive", "accept-session-messages",
 		"accept-session-messages-off", "keep-alive", "keep-alive-off", "dispatch-role", "label", "level", "grant",
 		"grant-reason", "role", "no-dispatch", "mcp-server", "no-mcp-server", "harness", "skip-admission",
@@ -156,7 +157,7 @@ func leftOut(kind, name string) bool {
 //	NIWA_TEST_EVERY_RECORDED_CASE=1 go test -v -run TestDispatchRecorded .
 func TestDispatchRecorded(t *testing.T) {
 	syscall.Umask(0o022)
-	niwa, agent := buildNiwa(t), buildTool(t, "./test/standin/agent")
+	niwa, agent := buildNiwa(t), buildStandIn(t)
 	kinds := recordedKinds()
 	for _, name := range leftOutOnMacOS.kinds {
 		if !slices.ContainsFunc(kinds, func(k recordedKind) bool { return k.name == name }) {
@@ -395,6 +396,8 @@ func newLaunchFixture(t *testing.T, niwa, agent string, kind recordedKind) *laun
 	w.dir = w.root
 
 	must(t, os.MkdirAll(w.bin, 0o755))
+	// All tests share the agent: a test may replace these names, but never write
+	// to them in place.
 	for _, name := range []string{"claude", "codex"} {
 		must(t, os.Link(agent, filepath.Join(w.bin, name)))
 	}

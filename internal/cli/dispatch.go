@@ -40,7 +40,8 @@ func init() {
 	dispatchCmd.Flags().StringVar(&dispatchPurpose, "purpose", "", dispatchPurposeFlagUsage)
 	dispatchCmd.Flags().StringVar(&dispatchRole, "dispatch-role", "", dispatchRoleUsage)
 	dispatchCmd.Flags().StringVar(&dispatchSkill, "skill", "", "the skill the brief asks the worker to run, as <plugin>:<name> in lowercase letters, digits and dashes, recorded as the dispatch's requested skill on the worker's telemetry; without it none is recorded")
-	dispatchCmd.Flags().StringVarP(&dispatchName, "name", "n", "", "optional display name for the session, sanitized into a slug. The session name is the slug plus the instance's random suffix (<slug>-<id>), and the instance is <config>+<slug>-<id>; with no name the instance is <config>+-<id> and no session name is forwarded -- '+' always marks the end of the config name. An agent with no display-name flag gets no session name, though the slug still names the instance")
+	dispatchCmd.Flags().StringVarP(&dispatchName, "name", "n", "", "optional display name for the session, sanitized into a slug. The session name is the slug plus the instance's random suffix (<slug>-<id>), and the instance is <config>+<slug>-<id>; with no name, and without --throwaway, the instance is <config>+-<id> and no session name is forwarded -- '+' always marks the end of the config name. An agent with no display-name flag gets no session name, though the slug still names the instance")
+	dispatchCmd.Flags().BoolVar(&dispatchThrowaway, "throwaway", false, dispatchThrowawayUsage)
 	dispatchCmd.Flags().StringVar(&dispatchModel, "model", "", dispatchModelFlagHelp())
 	dispatchCmd.Flags().StringVar(&dispatchPermissionMode, "permission-mode", "", "permission mode to forward to the background worker; dropped for an agent that has no such flag")
 	dispatchCmd.Flags().StringVar(&dispatchAgent, "agent", "", "subagent type to forward to the background worker; this selects a role within the launched agent, not which agent is launched (that is --harness). Dropped for an agent that has no such flag")
@@ -372,6 +373,11 @@ func runDispatch(cmd *cobra.Command, args []string) (retErr error) {
 	// refused the same way.
 	if (cmd.Flags().Changed("dispatch-role") || dispatchRole != "") && !clidoc.ValidDispatchRole(dispatchRole) {
 		return dispatchUsage(fmt.Errorf("niwa: error: --dispatch-role %q is not one of %s, %s or %s", dispatchRole, clidoc.DispatchRoleDirector, clidoc.DispatchRoleManager, clidoc.DispatchRoleWorker))
+	}
+	// A --throwaway name that doesn't fit is refused here too.
+	slug, err := dispatchSlug()
+	if err != nil {
+		return dispatchUsage(err)
 	}
 
 	// (2) Resolve the enclosing workspace root from cwd. Inside an instance or
@@ -705,14 +711,14 @@ func runDispatch(cmd *cobra.Command, args []string) (retErr error) {
 	// (4) Mint one random 8-hex token for this dispatch and derive both names
 	// from it. The instance suffix is passed as the customName branch of the
 	// existing provision path, sidestepping the racy numbered scan (DESIGN
-	// Decision 2). When --name sanitizes to a usable slug it is prepended, so
-	// the suffix is "<slug>-<8hex>" and the name becomes "<config>+<slug>-<8hex>";
+	// Decision 2). When dispatchSlug gave a slug above, from a usable --name
+	// or from --throwaway, it is prepended, so the suffix is "<slug>-<8hex>"
+	// and the name becomes "<config>+<slug>-<8hex>";
 	// with no slug the suffix is "-<8hex>" and the name is "<config>+-<8hex>".
 	// The random hex is always kept, and the mandatory "-<8hex>" is the
 	// structural signature removalpass.IsDispatchInstanceName (and thus the reaper
 	// backstop) keys on -- there is no "disp" literal. A failed read returns
 	// here, before anything is reaped or provisioned.
-	slug := provision.Slug(dispatchName)
 	token, err := provision.NewToken()
 	if err != nil {
 		return fmt.Errorf("niwa: error: generating instance name: %w", err)

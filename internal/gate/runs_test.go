@@ -117,9 +117,9 @@ func TestResolveRunsNamesAndReasons(t *testing.T) {
 }
 
 // A lookup whose answers don't settle the workflow gets the hint for its own
-// form: only a dispatch is told about a branch and a file.
+// form: only a dispatch is told about a file.
 func TestRunAnswerHintFitsTheCommand(t *testing.T) {
-	const file = "check that the branch holds the file"
+	const file = "the gate can't read the file"
 	for cmd, rerun := range map[string]bool{
 		"gh run rerun 123 -R o/r":                                                true,
 		"gh run rerun --job 77 -R o/r":                                           true,
@@ -143,7 +143,7 @@ func TestRunAnswerHintFitsTheCommand(t *testing.T) {
 // A re-run or dispatch that isn't looked up gets the hint for its own form:
 // a re-run has no place for a workflow's file, nor a repository dispatch.
 func TestUnlistedHintFitsTheCommand(t *testing.T) {
-	rerun := []string{"the run's or job's id in digits", "OWNER/REPO", "nothing around it", "no variable"}
+	rerun := []string{"one run or one --job by its id in digits", "OWNER/REPO", "nothing around it", "no variable"}
 	dispatch := []string{"the workflow by its file (x.yml)", "OWNER/REPO", "nothing around it"}
 	for cmd, want := range map[string][]string{
 		"gh run rerun 123 --repo o/r --failed && echo done":                        rerun,
@@ -159,7 +159,7 @@ func TestUnlistedHintFitsTheCommand(t *testing.T) {
 		"gh workflow run x.yml --ref rerun; true":                                  dispatch,
 		"gh api -X POST repos/o/r/actions/runs/7/rerun/; true":                     rerun,
 		"gh workflow run Nightly -f a=rerun":                                       dispatch,
-		`gh workflow run x.yml --ref "$B"`:                                         append([]string{"any branch by its plain name"}, dispatch...),
+		`gh workflow run x.yml --ref "$B"`:                                         append([]string{"any branch once by its plain ASCII name"}, dispatch...),
 		"gh api -X POST repos/o/r/actions/workflows/4242/dispatches -f ref=dev":    dispatch,
 		"gh api -X POST repos/o/r/actions/workflows/x.yml/dispatches --input b.js": append([]string{"any field written out"}, dispatch...),
 		"gh api -X POST repos/o/r/dispatches -f event_type=x":                      {"a repository dispatch can start any workflow", "gh workflow run x.yml"},
@@ -169,6 +169,22 @@ func TestUnlistedHintFitsTheCommand(t *testing.T) {
 		for _, w := range want {
 			if !strings.Contains(v.Reason, w) {
 				t.Errorf("%s: reason %q lacks %q", cmd, v.Reason, w)
+			}
+		}
+	}
+}
+
+// The reason of a re-run or a dispatch the gate refuses is under MaxReason
+// whatever the cause, so no hint is cut.
+func TestRunReasonsAreWhole(t *testing.T) {
+	for _, cmd := range []string{"gh run rerun 1", "gh workflow run x.yml", "gh api repos/o/r/dispatches"} {
+		for _, why := range []string{
+			shellops.ReasonUnlistedWorkflow, ReasonRunLookup, ReasonRunNotFound, ReasonRunTimeLimit, ReasonRunAnswer, ReasonRunLimit,
+		} {
+			op := shellops.Operation{Kind: shellops.Unresolved, CouldBe: []shellops.Kind{shellops.ReleaseWorkflow},
+				Reason: why, Argv: strings.Fields(cmd)}
+			if r := unresolvedReason(op, true); len(r) >= MaxReason || strings.Count(r, "; ") < 2 {
+				t.Errorf("%s, %s: a reason of %d bytes, want a hint and under %d: %s", cmd, why, len(r), MaxReason, r)
 			}
 		}
 	}

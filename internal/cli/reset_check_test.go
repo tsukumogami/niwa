@@ -95,6 +95,16 @@ func addResetSubmodule(t *testing.T, clone string) string {
 	return filepath.Join(clone, "sub")
 }
 
+// nameSubmoduleRemote gives the submodule at sub a remote the workspace of root
+// names, so that it can show what is pushed.
+func nameSubmoduleRemote(t *testing.T, root, sub string) {
+	t.Helper()
+	remote := strings.TrimSpace(passGitOut(t, sub, "remote", "get-url", "origin"))
+	passGit(t, remote, "checkout", "-q", "--detach")
+	passGit(t, sub, "remote", "set-url", "origin", "file://"+remote)
+	declareRepoURL(t, root, "sub", "file://"+remote)
+}
+
 // runResetCheck runs an unforced niwa reset of alpha and returns its error
 // and stderr.
 func runResetCheck(t *testing.T) (error, string) {
@@ -406,9 +416,9 @@ func TestResetCheck_AnUninitializedSubmodulePasses(t *testing.T) {
 }
 
 // What a changed submodule pointer alone does: reset answers as destroy does.
-// A checked-out submodule keeps the instance even with everything pushed,
-// whether or not its pointer changed, and a pointer staged for a submodule
-// that isn't checked out doesn't.
+// With everything pushed, neither a checked-out submodule nor a pointer staged
+// for one keeps the instance, also when the submodule isn't checked out and its
+// repository is gone.
 func TestResetCheck_AChangedSubmodulePointerIsJudgedAsDestroyJudgesIt(t *testing.T) {
 	for _, tc := range []struct {
 		name       string
@@ -425,12 +435,13 @@ func TestResetCheck_AChangedSubmodulePointerIsJudgedAsDestroyJudgesIt(t *testing
 			app := filepath.Join(held, "app")
 			sub := addResetSubmodule(t, app)
 			passGit(t, app, "push", "-q", "origin", "main")
+			nameSubmoduleRemote(t, root, sub)
 			wantStatus := ""
 			if tc.moved {
 				writeTestFile(t, filepath.Join(sub, "more.txt"), "more\n")
 				passGit(t, sub, "add", "more.txt")
 				passGit(t, sub, "commit", "-q", "-m", "more")
-				passGit(t, sub, "push", "-q", "origin", "HEAD:refs/heads/more")
+				passGit(t, sub, "push", "-q", "origin", "main")
 				passGit(t, app, "add", "sub")
 				wantStatus = "M  sub\n"
 			}
@@ -451,16 +462,51 @@ func TestResetCheck_AChangedSubmodulePointerIsJudgedAsDestroyJudgesIt(t *testing
 			worktrees := removalpass.NewDestroyWorktrees(context.Background(), root, held, false)
 			_, destroyErr := judgeInstanceWork(context.Background(), io.Discard, removalpass.VerbDestroy, root, held, worktrees, nil, false)
 			worktrees.Close()
-			if kept := destroyErr != nil; kept != tc.checkedOut {
-				t.Errorf("destroy keeps the instance = %v, want %v: %v", kept, tc.checkedOut, destroyErr)
+			if destroyErr != nil {
+				t.Errorf("destroy keeps the instance: %v", destroyErr)
 			}
-			if tc.checkedOut {
-				err, stderr := runResetCheckNamed(t, "held")
-				assertResetRefusedNamed(t, root, "held", err, stderr, "app/sub: configured work tree is not the one the walk found")
-			} else {
-				assertResetDeletes(t, root, "held")
-			}
+			assertResetDeletes(t, root, "held")
 			assertResetDeletes(t, root, "free")
+		})
+	}
+}
+
+// The submodule that lets the instance go when it is clean and pushed keeps it
+// for work of its own, in a reset and a destroy alike.
+func TestResetCheck_ACheckedOutSubmoduleKeepsForItsWork(t *testing.T) {
+	for _, tc := range []struct {
+		name, want string
+		put        func(t *testing.T, sub string)
+	}{
+		{"an uncommitted change", "app/sub: modified tracked files: README", func(t *testing.T, sub string) {
+			writeTestFile(t, filepath.Join(sub, "README"), "changed\n")
+		}},
+		{"an unpushed commit", "app/sub: branch main", func(t *testing.T, sub string) {
+			writeTestFile(t, filepath.Join(sub, "more.txt"), "more\n")
+			passGit(t, sub, "add", "more.txt")
+			passGit(t, sub, "commit", "-q", "-m", "more")
+		}},
+		{"a stash", "stash@{0}", func(t *testing.T, sub string) {
+			writeTestFile(t, filepath.Join(sub, "README"), "stashed\n")
+			passGit(t, sub, "stash", "-q")
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := resetPair(t)
+			held := filepath.Join(root, "held")
+			sub := addResetSubmodule(t, filepath.Join(held, "app"))
+			passGit(t, filepath.Join(held, "app"), "push", "-q", "origin", "main")
+			nameSubmoduleRemote(t, root, sub)
+			tc.put(t, sub)
+
+			worktrees := removalpass.NewDestroyWorktrees(context.Background(), root, held, false)
+			_, destroyErr := judgeInstanceWork(context.Background(), io.Discard, removalpass.VerbDestroy, root, held, worktrees, nil, false)
+			worktrees.Close()
+			if destroyErr == nil || !strings.Contains(destroyErr.Error(), tc.want) || strings.Contains(destroyErr.Error(), "HEAD, config") {
+				t.Errorf("destroy: %v; want it refused for %q, with no file of git's own", destroyErr, tc.want)
+			}
+			err, stderr := runResetCheckNamed(t, "held")
+			assertResetRefusedNamed(t, root, "held", err, stderr, tc.want)
 		})
 	}
 }

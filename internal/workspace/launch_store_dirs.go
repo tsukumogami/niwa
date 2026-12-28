@@ -3,6 +3,7 @@ package workspace
 import (
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -36,8 +37,8 @@ func launchStoreDirs(root string, subs []string) []string {
 }
 
 // prepareLaunchStore makes the launch store and each directory subs names
-// under it (HoldDirName, StopNoteDirName, SessionStateDirName), for a writer
-// about to put a file there. Each must be a real directory the current user
+// under it (HoldDirName, say, or one another package keeps), for a writer about
+// to put a file there. Each must be a real directory the current user
 // owns: a symlink, anything that isn't a directory and a directory another
 // user owns are refused before anything is made, written or chmodded
 // through them. A real directory with a loose mode is made 0700 through
@@ -81,6 +82,75 @@ func checkLaunchStore(root string, subs ...string) error {
 	return nil
 }
 
+// writeStoreFile writes data to path as a 0600 file, through a temporary file
+// beside it and a rename, so a reader finds the old file or the new one. The
+// caller has checked the directory.
+func writeStoreFile(path string, data []byte) error {
+	tmp, err := os.CreateTemp(filepath.Dir(path), filepath.Base(path)+".*.tmp")
+	if err != nil {
+		return err
+	}
+	name := tmp.Name()
+	defer os.Remove(name)
+	err = tmp.Chmod(0o600)
+	if err == nil {
+		_, err = tmp.Write(data)
+	}
+	if closeErr := tmp.Close(); err == nil {
+		err = closeErr
+	}
+	if err == nil {
+		err = os.Rename(name, path)
+	}
+	return err
+}
+
+// readStoreFile reads a file in the launch store the way a reader about to
+// act on it must: opened without following a symlink, a regular file of the
+// current user with mode 0600, at most max bytes. No file there is an error
+// that wraps fs.ErrNotExist.
+func readStoreFile(path string, max int64) ([]byte, error) {
+	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() {
+		return nil, fmt.Errorf("%s is not a regular file", path)
+	}
+	if err := checkOwnerMode(info, 0o600); err != nil {
+		return nil, fmt.Errorf("%s: %w", path, err)
+	}
+	data, err := io.ReadAll(io.LimitReader(f, max+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(data)) > max {
+		return nil, fmt.Errorf("%s is larger than %d bytes", path, max)
+	}
+	return data, nil
+}
+
+// PrepareStoreDirs is prepareLaunchStore, for a directory of the launch store
+// another package writes.
+func PrepareStoreDirs(root string, subs ...string) error { return prepareLaunchStore(root, subs...) }
+
+// CheckStoreDirs is checkLaunchStore, for a directory of the launch store
+// another package reads.
+func CheckStoreDirs(root string, subs ...string) error { return checkLaunchStore(root, subs...) }
+
+// WriteStoreFile is writeStoreFile, for a package that has prepared the
+// directory with PrepareStoreDirs.
+func WriteStoreFile(path string, data []byte) error { return writeStoreFile(path, data) }
+
+// ReadStoreFile is readStoreFile, for a package that has checked the directory
+// with CheckStoreDirs.
+func ReadStoreFile(path string, max int64) ([]byte, error) { return readStoreFile(path, max) }
+
 // makeStoreDirPrivate opens dir without following a link, checks the open
 // descriptor as refuseStoreDir does, and makes it 0700 if it isn't.
 func makeStoreDirPrivate(dir string) error {
@@ -113,9 +183,10 @@ func makeStoreDirPrivate(dir string) error {
 
 // refuseStoreDir refuses a store directory that is a symlink, isn't a
 // directory or belongs to another user, naming it and saying how to clear
-// it. Clearing it loses nothing niwa needs: the files a link points to stay
-// where they are, and niwa makes a fresh private directory on its next
-// write.
+// it. The files a link points to stay where they are, and niwa makes a fresh
+// private directory on its next write. niwa no longer finds the records left
+// behind the link. A removal misses the holder records among them, which keep
+// instances, so a caller that prints this about those records says to keep them.
 func refuseStoreDir(dir string, info fs.FileInfo) error {
 	switch {
 	case info.Mode()&fs.ModeSymlink != 0:

@@ -23,6 +23,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/agentplan"
 	"github.com/tsukumogami/niwa/internal/attribution"
 	"github.com/tsukumogami/niwa/internal/callerplace"
+	"github.com/tsukumogami/niwa/internal/childoutput"
 	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/enginebase"
@@ -169,6 +170,11 @@ Claude Code would answer the wake by starting a copy beside it. Close the
 session in that program, then retask again. When retask had already stopped
 the worker's job before it saw this, the refusal says so.
 
+A worker is refused as held-by-program, before anything is stopped, while a
+program that hosts Claude Code holds its session or its instance. The program
+ends its hold, or a person does with niwa hold end. No flag waives it,
+--interrupt included.
+
 --interrupt is for a worker whose turn is stuck, a tool call that never
 returns for example: retask stops the turn instead of refusing the worker as
 busy, then settles, wakes and checks it exactly as it does an idle worker.
@@ -294,11 +300,13 @@ func retaskSessionIdentity(v workerView) clidoc.Session {
 // words are a stable contract: scripts and the guide read them, so one is
 // never renamed or dropped, and retaskStateWords lists exactly these.
 //
-// One refusal carries a word from outside this list: a recorded launch
-// environment whose directories no longer pass dispatch's checks gives
-// dispatch's own environment-unusable (clidoc.ReasonEnvironmentUnusable), in
-// retask's text and resume's alike (checkRecordedEnvironmentDirs). It isn't
-// a retask word, so it isn't listed here.
+// Two refusals carry a word from outside this list, in retask's text and
+// resume's alike. A recorded launch environment whose directories no longer
+// pass dispatch's checks gives dispatch's own environment-unusable
+// (clidoc.ReasonEnvironmentUnusable, checkRecordedEnvironmentDirs), and a
+// session a program holds gives the held-by-program every command refuses a
+// hold with (clidoc.ReasonHeldByProgram, refuseHeldStart). Neither is a retask
+// word, so neither is listed here.
 const (
 	retaskUnknownTarget    = "unknown-target"
 	retaskAmbiguousTarget  = "ambiguous-target"
@@ -501,8 +509,9 @@ func wakeStopDialogRefusal(path string) *retaskHookRefusal {
 
 // observeUnstickPrompt is the observer's whole task for the session it wakes,
 // set after retask's decline block. It is fixed: no session-written text
-// reaches a wake the observer sends.
-const observeUnstickPrompt = "niwa's observer stopped this session because a dialog stood with nobody there to answer it. Nothing was approved and no question was answered. Don't retry the declined call or reach its result another way; carry on with work that doesn't need it, or end your turn if you can't."
+// reaches a wake the observer sends. It speaks of background work and
+// timers because a stop can end them, and a session waiting on one would sleep on.
+const observeUnstickPrompt = "niwa's observer stopped this session because a dialog stood with nobody there to answer it. Nothing was approved and no question was answered. Don't retry the declined call or reach its result another way. The stop may also have ended background commands, monitors, timers, scheduled tasks or a self-paced loop you had started. If you had any, first check what is still running and list your scheduled tasks. Start again only what is missing, still needed and safe to repeat. Then carry on with work that doesn't need the declined call, or end your turn if you can't."
 
 // retaskLockCommand is the command the core names as the instance lock's
 // holder. A destroy, reap, resume or watch prune that finds the lock held
@@ -691,8 +700,9 @@ func (s workerSnapshot) wakeDir() string {
 
 // retaskCaller is who asked for the retask and what it adds. The CLI sets no
 // hook; watch and a review follow-up set PreStop, PreWake, PreDeliver and
-// PostCommit, the observer PreStop and PreDeliver, and the wake pass
-// PreStop, PreDeliver and PostCommit. Each hook runs under the instance's
+// PostCommit, the observer PreStop, PreStopFinal and PreDeliver, and the wake
+// pass PreStop, PreStopFinal, PreDeliver and PostCommit, and PreWake as well
+// for a niwa watch review. Each hook runs under the instance's
 // lock. A hook that refuses with a *retaskHookRefusal ends the run with its
 // reason word.
 type retaskCaller struct {
@@ -731,10 +741,11 @@ type retaskCaller struct {
 	// refuses after PreWake returned nil, so the caller can undo what PreWake
 	// wrote.
 	PostCommit func(ctx context.Context, s workerSnapshot, r retaskResult) error
-	// PreStopFinal runs right before the stop of a live idle worker, after
-	// the listing and the job state were read again: the wake pass's last
-	// read of its own conditions. Only the wake pass sets it, and the core
-	// runs it only for a live idle worker.
+	// PreStopFinal is the caller's last read of its own conditions before
+	// the stop, after the listing and the job state were read again. The
+	// wake pass sets it, and the core runs it for a live idle worker only.
+	// The observer sets it for every stop, and the core runs it as the last
+	// thing before the stop note.
 	PreStopFinal func(ctx context.Context, s workerSnapshot) error
 	// Actor names who is acting, for the wake's ledger entry and the
 	// instance lock's holder. Only the observer sets it.
@@ -1060,7 +1071,8 @@ type retaskRun struct {
 // lock, then these steps in order, all under the instance's lock:
 //
 //  1. take the lock, re-read the launch record and mapping, check the
-//     instance and the transcript;
+//     instance and the transcript, and refuse a session or an instance a
+//     program that hosts Claude Code holds;
 //  2. check the Claude Code build (`claude --version`) before any stop;
 //  3. list once, read the job state and the transcript and classify the
 //     worker as live idle, live waiting on a person, live busy (under
@@ -1073,7 +1085,8 @@ type retaskRun struct {
 //     note and step 7 right before the wake;
 //  5. for a live worker, list it, find its transcript and classify it again
 //     unless it is busy under --interrupt (recheckBeforeStop), and refuse
-//     when a turn started or anything else changed since step 3; stop it by
+//     when a turn started or anything else changed since step 3; run
+//     PreStopFinal (the observer, last of all, and the wake pass); stop it by
 //     its short id after matching the row's full session id, wait for the
 //     stop to settle, and find the transcript once more, noting the stop's
 //     time and the transcript's last turn id;
@@ -1139,9 +1152,17 @@ func retaskCore(ctx context.Context, v workerView, c retaskCaller) (res retaskRe
 	}
 	// resume names retask only for a worker the checks from here to (4b) pass
 	// for the command, and runs them through retaskWouldTake: a check added
-	// here for the command goes there too.
+	// here for the command goes there too. The hold check below is the
+	// exception: resume has asked for the hold itself, under the same lock.
 	if res, err := r.rereadUnderLock(); err != nil {
 		return res, err
+	}
+	// The hold is asked for every caller, before the checks below that depend on
+	// who calls: a session a program holds is neither stopped nor started. No
+	// dispatch id is given: it only serves to ask about an instance whose folder
+	// is gone, which rereadUnderLock has refused.
+	if err := refuseHeldStart(verbRetask, r.target, v.Root, v.InstancePath, "", v.SessionID, v.running()); err != nil {
+		return r.fail(err)
 	}
 	// (1a) niwa authority change wakes a session only to tell it of a
 	// change. When another wake has told it already, nothing is stopped.
@@ -1301,7 +1322,17 @@ func retaskCore(ctx context.Context, v workerView, c retaskCaller) (res retaskRe
 		case liveWaiting:
 			prior = r.waitingPrior
 		}
-		if err := noteStopSeen(v.Root, r.transcript, v.SessionID, prior, c.Kind, r.pending); err != nil {
+		note := seenStopNote(r.transcript, v.SessionID, prior, c.Kind, r.pending)
+		// The observer stops a session for the dialog its pass saw, so the
+		// look at that dialog comes last: whatever is read after it only
+		// widens the time in which somebody can answer. That's why the note
+		// has read its calls already and is only written after it.
+		if c.Kind == retaskCallerObserve && c.PreStopFinal != nil {
+			if err := c.PreStopFinal(ctx, snap); err != nil {
+				return r.hookFailed(err)
+			}
+		}
+		if err := writeStopNoteFunc(v.Root, note); err != nil {
 			return r.refuse(retaskStateUnknown, "the stop note for session %s couldn't be written (%v), and a later retask needs it to tell a call that waited on approval from one cut mid-run, so retask didn't stop it", v.SessionID, err)
 		}
 		// Read before the stop: the stopped row no longer shows the pid.
@@ -2120,10 +2151,10 @@ func (r *retaskRun) settleOutcome(before map[string]bool, deliverErr error) (ret
 		return r.handleCopies(copies, before)
 	default:
 		r.res.Outcome = retaskUnconfirmed
-		if deliverErr != nil && r.wakeDir != filepath.Clean(v.InstancePath) && strings.Contains(r.wakeOut.String(), claudeNotTrusted) {
+		if deliverErr != nil && r.wakeDir != filepath.Clean(v.InstancePath) && r.wakeSaid(deliverErr, claudeNotTrusted) {
 			r.res.TurnSaved = true
 			return r.refuse(retaskWakeUnconfirmed, "the worker is stopped, and Claude Code refused to start session %s again because it doesn't trust %s. %sTo have it trusted, %s",
-				v.SessionID, r.wakeDir, r.savedTaskNote(), launchplan.StartDirTrustRemedy(v.InstancePath, r.wakeDir)+".")
+				v.SessionID, r.wakeDir, r.savedTaskNote(deliverErr), launchplan.StartDirTrustRemedy(v.InstancePath, r.wakeDir)+".")
 		}
 		why := "Claude Code didn't show it running"
 		if deliverErr != nil {
@@ -2157,7 +2188,7 @@ func (r *retaskRun) checkAfterWake() (retaskResult, error) {
 	}
 	r.res.Outcome = retaskUnconfirmed
 	stopped := "retask stopped it again"
-	if err := noteStopSeen(v.Root, r.transcript, v.SessionID, stopPriorBusy, r.c.Kind, r.pending); err != nil {
+	if err := writeStopNoteFunc(v.Root, seenStopNote(r.transcript, v.SessionID, stopPriorBusy, r.c.Kind, r.pending)); err != nil {
 		stopped = fmt.Sprintf("retask couldn't write its stop note (%v), so it didn't stop it; stop it yourself with niwa stop %s", err, shellword.Token(r.target))
 	} else if err := stopSessionFunc(r.ctx, v.ShortID); err != nil {
 		stopped = fmt.Sprintf("retask could not stop it (%v); stop it with niwa stop %s", err, shellword.Token(r.target))
@@ -2596,10 +2627,16 @@ func (r *retaskRun) sayCallsUnread(err error) {
 	}
 }
 
+// wakeSaid reports whether Claude Code printed words on a wake that failed with
+// deliverErr, which has them as printed; wakeOut has them scrubbed.
+func (r *retaskRun) wakeSaid(deliverErr error, words string) bool {
+	return strings.Contains(childoutput.Text(deliverErr), words) || strings.Contains(r.wakeOut.String(), words)
+}
+
 // savedTaskNote is what a run whose wake Claude Code refused says about the
 // task when Claude Code printed that it saved it, else "".
-func (r *retaskRun) savedTaskNote() string {
-	if !strings.Contains(r.wakeOut.String(), claudeSavedTask) {
+func (r *retaskRun) savedTaskNote(deliverErr error) string {
+	if !r.wakeSaid(deliverErr, claudeSavedTask) {
 		return ""
 	}
 	return "Claude Code reported saving the task to deliver when the session next starts, so sending it again could deliver it twice. "

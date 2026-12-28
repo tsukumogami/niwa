@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/tsukumogami/niwa/internal/agentplan"
+	"github.com/tsukumogami/niwa/internal/childoutput"
 	"github.com/tsukumogami/niwa/internal/removalpass"
 )
 
@@ -164,9 +165,12 @@ func realDispatchLaunch(ctx context.Context, req launchRequest) error {
 		cmd.Dir = instanceDir
 		cmd.Env = worker
 		errOut := &removalpass.TailBuffer{Max: maxLaunchStderrTailBytes}
-		cmd.Stderr = errOut
+		scrubbed := childoutput.NewWriter(childoutput.Handed(ctx, cmd), errOut)
+		cmd.Stderr = scrubbed
 		cmd.WaitDelay = launchStderrWaitDelay
-		if err := cmd.Run(); err != nil {
+		err := cmd.Run()
+		scrubbed.Close()
+		if err != nil {
 			if errors.Is(err, exec.ErrWaitDelay) {
 				return nil
 			}
@@ -431,7 +435,7 @@ func readWorkerLogTail(instanceDir, binary string) string {
 		if err != nil {
 			continue
 		}
-		lines := strings.Split(strings.TrimRight(string(data), "\n"), "\n")
+		lines := strings.Split(strings.TrimRight(childoutput.Scrub(context.Background(), string(data)), "\n"), "\n")
 		if len(lines) == 1 && lines[0] == "" {
 			continue
 		}

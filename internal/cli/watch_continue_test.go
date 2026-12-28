@@ -18,6 +18,7 @@ import (
 
 	"github.com/tsukumogami/niwa/internal/agentplan"
 	"github.com/tsukumogami/niwa/internal/cli/sessionattach"
+	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/github"
 	"github.com/tsukumogami/niwa/internal/instancelock"
@@ -355,6 +356,21 @@ func (f *watchContinueFixture) run(t *testing.T) (stdout, stderr string, err err
 func (f *watchContinueFixture) loadRecord(t *testing.T) watch.StagedRecord {
 	t.Helper()
 	rec, err := watch.LoadStagedRecord(f.root, watchContinueHandle)
+	if err != nil {
+		t.Fatalf("LoadStagedRecord: %v", err)
+	}
+	return rec
+}
+
+// freshRecord is the one record left once a pass has discarded the continued
+// review and staged another in its place.
+func (f *watchContinueFixture) freshRecord(t *testing.T) watch.StagedRecord {
+	t.Helper()
+	handles, err := watch.ListStagedHandles(f.root)
+	if err != nil || len(handles) != 1 || handles[0] == watchContinueHandle {
+		t.Fatalf("staged handles = %v (%v), want one that isn't %s", handles, err, watchContinueHandle)
+	}
+	rec, err := watch.LoadStagedRecord(f.root, handles[0])
 	if err != nil {
 		t.Fatalf("LoadStagedRecord: %v", err)
 	}
@@ -724,7 +740,7 @@ func TestWatchDeferReasonsCoverCoreStates(t *testing.T) {
 		}
 	}
 	for w := range watchCoreDeferReasons {
-		if !slices.Contains(retaskStateWords, w) && !slices.Contains(standing, w) {
+		if !slices.Contains(retaskStateWords, w) && !slices.Contains(standing, w) && w != clidoc.ReasonHeldByProgram {
 			t.Errorf("defer reason for %s, which is no core state word", w)
 		}
 	}

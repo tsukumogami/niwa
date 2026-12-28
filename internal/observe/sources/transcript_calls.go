@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync"
 	"syscall"
+	"time"
 
 	"github.com/tsukumogami/niwa/internal/hostdir"
 )
@@ -27,6 +28,9 @@ type PendingCall struct {
 	// Input is the call's input as the transcript holds it, a JSON value. It
 	// is read for pending calls only and never written anywhere.
 	Input json.RawMessage
+	// Written is when the line holding the call was written, zero when the
+	// line gives no time that reads.
+	Written time.Time
 }
 
 // interruptedPrefixes are the starts of the text Claude Code writes as the
@@ -47,7 +51,9 @@ type callLine struct {
 	Type        string `json:"type"`
 	IsSidechain bool   `json:"isSidechain"`
 	IsMeta      bool   `json:"isMeta"`
-	Message     struct {
+	// Timestamp stays raw, so a value of another type costs only the time.
+	Timestamp json.RawMessage `json:"timestamp"`
+	Message   struct {
 		ID         string          `json:"id"`
 		Model      string          `json:"model"`
 		StopReason string          `json:"stop_reason"`
@@ -78,8 +84,12 @@ const PendingMaxBytes = 4 << 20
 // PendingMaxBytes of the transcript don't reach back to where the last turn's
 // calls are settled: the last line alone is longer, or the walk back ran off
 // the start of a tail cut from a longer file. Unanswered calls may lie before
-// it, so a caller must not read it as none.
-var ErrPendingUnknown = errors.New("the transcript's last turn starts before the part read, so its unanswered calls can't be told")
+// it, so a caller must not read it as none. errNoTurnRead is one too.
+var ErrPendingUnknown = errors.New("the transcript's unanswered calls can't be told from the part read")
+
+// errNoTurnRead is ErrPendingUnknown for a file read whole: nothing in it says
+// whether a call is open, and that is no answer of none.
+var errNoTurnRead = fmt.Errorf("%w: it holds no turn this reader can judge", ErrPendingUnknown)
 
 // ReadPendingCalls reads the end of the transcript at path and returns the
 // calls its last main-chain turn left unanswered. The file must be a regular
@@ -105,22 +115,50 @@ var ErrPendingUnknown = errors.New("the transcript's last turn starts before the
 //     message id, and may write a result between them): each of those calls
 //     with no answer noted is pending.
 //
-// A whole file that holds no turn line is no pending call. A tail cut from a
-// longer file that the walk runs off is read again from further back, and is
-// ErrPendingUnknown once PendingMaxBytes have been read.
+// A whole file that holds no turn line is no pending call. One whose only turn
+// lines are a subagent's is ErrPendingUnknown: it isn't a session's transcript,
+// and its calls were passed over, not found answered (ReadSubagentCalls reads
+// such a file). A tail cut from a longer file that the walk runs off is read
+// again from further back, and is ErrPendingUnknown once PendingMaxBytes have
+// been read.
 func ReadPendingCalls(path string) ([]PendingCall, error) {
 	return (*PendingReader)(nil).Read(path)
 }
 
+// chain says whose turn lines a walk reads.
+type chain int
+
+const (
+	// mainChain is the session's own turns; a subagent's lines among them are
+	// passed over.
+	mainChain chain = iota
+	// subagentChain is a subagent's own file, where every turn line is the
+	// subagent's, marked isSidechain or not. Its walk is stricter: a line that
+	// doesn't decode, or a message whose content has another shape, may hide
+	// an open call, so it makes the answer unknown.
+	subagentChain
+	// mainChainStrict is mainChain's turns, read as strictly as
+	// subagentChain's.
+	mainChainStrict
+)
+
 // pendingFrom is ReadPendingCalls over the first size bytes of f.
 func pendingFrom(f io.ReaderAt, size int64) ([]PendingCall, error) {
+	return pendingOf(f, size, mainChain)
+}
+
+// pendingOf is pendingFrom for the turns of c, read c's way.
+func pendingOf(f io.ReaderAt, size int64, c chain) ([]PendingCall, error) {
 	for n := int64(TailBytes); ; n *= 2 {
 		tail, cut, err := tailAt(f, size, n, "the transcript")
 		if err != nil {
 			return nil, err
 		}
-		if calls, known := pendingCalls(tail, cut); known {
+		if calls, known := pendingCalls(tail, cut, c); known {
 			return calls, nil
+		}
+		if !cut {
+			return nil, errNoTurnRead
 		}
 		if n >= PendingMaxBytes {
 			return nil, ErrPendingUnknown
@@ -137,7 +175,13 @@ func pendingFrom(f io.ReaderAt, size int64) ([]PendingCall, error) {
 // use. A caller must not change the calls it returns.
 type PendingReader struct {
 	mu   sync.Mutex
-	seen map[string]*pendingSeen
+	seen map[pendingKey]*pendingSeen
+}
+
+// pendingKey is a transcript and the way it was read.
+type pendingKey struct {
+	path  string
+	chain chain
 }
 
 // pendingSeen is one transcript's last read: the file it was, and the answer.
@@ -150,6 +194,18 @@ type pendingSeen struct {
 
 // Read is ReadPendingCalls for the transcript at path.
 func (r *PendingReader) Read(path string) ([]PendingCall, error) {
+	return r.read(pendingKey{path, mainChain})
+}
+
+// ReadStrict is Read for a caller that acts on what isn't there. Read passes
+// over a line it can't judge, and such a line may hold another open call; here
+// it makes the answer ErrPendingUnknown, and so does a file with no turn.
+func (r *PendingReader) ReadStrict(path string) ([]PendingCall, error) {
+	return r.read(pendingKey{path, mainChainStrict})
+}
+
+func (r *PendingReader) read(key pendingKey) ([]PendingCall, error) {
+	path := key.path
 	if !filepath.IsAbs(path) || filepath.Clean(path) != path {
 		return nil, errors.New("the transcript path is not absolute and clean")
 	}
@@ -160,23 +216,23 @@ func (r *PendingReader) Read(path string) ([]PendingCall, error) {
 	defer r.mu.Unlock()
 	f, info, err := openOwned(path, "the transcript")
 	if err != nil {
-		delete(r.seen, path)
+		delete(r.seen, key)
 		return nil, err
 	}
 	defer f.Close()
-	if s := r.seen[path]; s != nil && os.SameFile(s.info, info) && s.info.Size() == info.Size() && s.info.ModTime().Equal(info.ModTime()) {
+	if s := r.seen[key]; s != nil && os.SameFile(s.info, info) && s.info.Size() == info.Size() && s.info.ModTime().Equal(info.ModTime()) {
 		s.used = true
 		return s.calls, s.err
 	}
-	calls, err := pendingFrom(f, info.Size())
+	calls, err := pendingOf(f, info.Size(), key.chain)
 	if err != nil && !errors.Is(err, ErrPendingUnknown) {
-		delete(r.seen, path)
+		delete(r.seen, key)
 		return nil, err
 	}
 	if r.seen == nil {
-		r.seen = map[string]*pendingSeen{}
+		r.seen = map[pendingKey]*pendingSeen{}
 	}
-	r.seen[path] = &pendingSeen{info: info, calls: calls, err: err, used: true}
+	r.seen[key] = &pendingSeen{info: info, calls: calls, err: err, used: true}
 	return calls, err
 }
 
@@ -186,9 +242,9 @@ func (r *PendingReader) Read(path string) ([]PendingCall, error) {
 func (r *PendingReader) Sweep() {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	for path, s := range r.seen {
+	for key, s := range r.seen {
 		if !s.used {
-			delete(r.seen, path)
+			delete(r.seen, key)
 			continue
 		}
 		s.used = false
@@ -197,13 +253,20 @@ func (r *PendingReader) Sweep() {
 
 // pendingCalls judges a tail: see ReadPendingCalls. cut says lines before the
 // tail weren't read; known is false when the answer may lie in them.
-func pendingCalls(tail []byte, cut bool) (calls []PendingCall, known bool) {
+func pendingCalls(tail []byte, cut bool, c chain) (calls []PendingCall, known bool) {
+	passedOver := false // a subagent's turn line, met on the main chain
 	answered := map[string]bool{}
 	interrupted := map[string]bool{}
 	lines := bytes.Split(tail, []byte("\n"))
 	for i := len(lines) - 1; i >= 0; i-- {
-		l, ok := mainChainLine(lines[i])
-		if !ok {
+		l, kind := chainLine(lines[i], c)
+		switch kind {
+		case lineUnread:
+			return nil, false
+		case lineOfSubagent:
+			passedOver = true
+			continue
+		case lineOther:
 			continue
 		}
 		blocks, isText := contentBlocks(l.Message.Content)
@@ -212,7 +275,7 @@ func pendingCalls(tail []byte, cut bool) (calls []PendingCall, known bool) {
 			if l.Message.Model == syntheticModel {
 				continue
 			}
-			calls := toolCalls(blocks)
+			calls := toolCalls(l, blocks)
 			if len(calls) == 0 {
 				if l.Message.StopReason == "end_turn" {
 					return nil, true
@@ -221,17 +284,17 @@ func pendingCalls(tail []byte, cut bool) (calls []PendingCall, known bool) {
 				// it ends on: keep walking back to the calls' line.
 				continue
 			}
-			calls, known := replyCalls(lines[:i], l.Message.ID, calls, cut, answered, interrupted)
+			calls, known := replyCalls(lines[:i], c, l.Message.ID, calls, cut, answered, interrupted)
 			if !known {
 				return nil, false
 			}
 			var out []PendingCall
-			for _, c := range calls {
-				if answered[c.ID] {
+			for _, call := range calls {
+				if answered[call.ID] {
 					continue
 				}
-				c.Interrupted = interrupted[c.ID]
-				out = append(out, c)
+				call.Interrupted = interrupted[call.ID]
+				out = append(out, call)
 			}
 			return out, true
 		case "user":
@@ -242,7 +305,7 @@ func pendingCalls(tail []byte, cut bool) (calls []PendingCall, known bool) {
 			}
 		}
 	}
-	return nil, !cut
+	return nil, !cut && !passedOver && c == mainChain
 }
 
 // noteResults notes each tool result among blocks against its call id, as an
@@ -264,29 +327,94 @@ func noteResults(blocks []callBlock, answered, interrupted map[string]bool) bool
 	return results
 }
 
-// mainChainLine decodes a transcript line that is a main-chain turn line: a user
-// or assistant line that isn't a subagent's and that Claude Code didn't mark
-// as its own (isMeta). ok is false for any other line.
-func mainChainLine(raw []byte) (l callLine, ok bool) {
+// lineKind is what a transcript line is to a walk.
+type lineKind int
+
+const (
+	// lineTurn is a user or assistant line of the turns being read.
+	lineTurn lineKind = iota
+	// lineOfSubagent is a subagent's turn line, met on the main chain.
+	lineOfSubagent
+	// lineOther is a line the walk passes over: blank, the runner's
+	// bookkeeping, or one Claude Code marked as its own (isMeta).
+	lineOther
+	// lineUnread is a line a strict walk can't judge.
+	lineUnread
+)
+
+// chainLine decodes a transcript line and says what it is to a walk of c.
+func chainLine(raw []byte, c chain) (l callLine, kind lineKind) {
 	raw = bytes.TrimSpace(raw)
-	if len(raw) == 0 || json.Unmarshal(raw, &l) != nil {
-		return l, false
+	if len(raw) == 0 {
+		return l, lineOther
 	}
-	if l.IsSidechain || l.IsMeta || (l.Type != "user" && l.Type != "assistant") {
-		return l, false
+	err := json.Unmarshal(raw, &l)
+	// A line of another kind may give a field callLine names another shape,
+	// "message" as a string say. Its kind is decoded all the same.
+	var shape *json.UnmarshalTypeError
+	if errors.As(err, &shape) && l.Type != "" && l.Type != "user" && l.Type != "assistant" {
+		return l, lineOther
 	}
-	return l, true
+	if err != nil {
+		if c != mainChain {
+			return l, lineUnread
+		}
+		return l, lineOther
+	}
+	switch {
+	case l.IsMeta || (l.Type != "user" && l.Type != "assistant"):
+		return l, lineOther
+	case c != subagentChain && l.IsSidechain:
+		return l, lineOfSubagent
+	case c != mainChain && !knownContent(l.Message.Content):
+		return l, lineUnread
+	}
+	return l, lineTurn
 }
 
-// toolCalls are the tool_use blocks among blocks, as calls.
-func toolCalls(blocks []callBlock) []PendingCall {
+// knownContent reports whether a message's content is a string or a list of
+// blocks that each name their type, the two shapes contentBlocks judges, with
+// an id on every call and every result.
+func knownContent(raw json.RawMessage) bool {
+	raw = bytes.TrimSpace(raw)
+	if len(raw) > 0 && raw[0] == '"' {
+		return true
+	}
+	var blocks []callBlock
+	if json.Unmarshal(raw, &blocks) != nil || len(blocks) == 0 {
+		return false
+	}
+	for _, b := range blocks {
+		if b.Type == "" || (b.Type == "tool_use" && b.ID == "") || (b.Type == "tool_result" && b.ToolUseID == "") {
+			return false
+		}
+	}
+	return true
+}
+
+// toolCalls are the tool_use blocks among l's blocks, as calls.
+func toolCalls(l callLine, blocks []callBlock) []PendingCall {
+	written := lineTime(l.Timestamp)
 	var calls []PendingCall
 	for _, b := range blocks {
 		if b.Type == "tool_use" && b.ID != "" {
-			calls = append(calls, PendingCall{ID: b.ID, Name: b.Name, Input: b.Input})
+			calls = append(calls, PendingCall{ID: b.ID, Name: b.Name, Input: b.Input, Written: written})
 		}
 	}
 	return calls
+}
+
+// lineTime is a transcript line's timestamp, zero when it has none that reads.
+func lineTime(raw json.RawMessage) time.Time {
+	var text string
+	if json.Unmarshal(raw, &text) != nil {
+		return time.Time{}
+	}
+	at, err := time.Parse(time.RFC3339Nano, text)
+	if err != nil {
+		return time.Time{}
+	}
+	return at
 }
 
 // replyCalls gathers the calls of one reply: last are those of its last
@@ -300,14 +428,17 @@ func toolCalls(blocks []callBlock) []PendingCall {
 // person's prompt. A reply with no message id is its last line alone. known
 // is false when the walk runs off the start of a cut tail, where more of the
 // reply may lie.
-func replyCalls(earlier [][]byte, msgID string, last []PendingCall, cut bool, answered, interrupted map[string]bool) (calls []PendingCall, known bool) {
+func replyCalls(earlier [][]byte, c chain, msgID string, last []PendingCall, cut bool, answered, interrupted map[string]bool) (calls []PendingCall, known bool) {
 	calls = last
 	if msgID == "" {
 		return calls, true
 	}
 	for j := len(earlier) - 1; j >= 0; j-- {
-		l, ok := mainChainLine(earlier[j])
-		if !ok {
+		l, kind := chainLine(earlier[j], c)
+		if kind == lineUnread {
+			return nil, false
+		}
+		if kind != lineTurn {
 			continue
 		}
 		blocks, isText := contentBlocks(l.Message.Content)
@@ -315,7 +446,7 @@ func replyCalls(earlier [][]byte, msgID string, last []PendingCall, cut bool, an
 		case l.Type == "assistant" && l.Message.Model == syntheticModel:
 			continue
 		case l.Type == "assistant" && l.Message.ID == msgID:
-			calls = append(toolCalls(blocks), calls...)
+			calls = append(toolCalls(l, blocks), calls...)
 		case l.Type == "user" && !isText && noteResults(blocks, answered, interrupted):
 			continue
 		default:

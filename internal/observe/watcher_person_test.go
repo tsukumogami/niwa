@@ -666,7 +666,7 @@ func TestTheStatusRecordIsReadUnderTheRunningID(t *testing.T) {
 // the flag set, but the decision is cant-tell, transcript-undecided, and the
 // session's kept state is left as it was, but for when it was last seen live.
 func TestRecordDecidedPromptIsDecidedLikeTheTranscript(t *testing.T) {
-	waiting := `{"sessionId":"` + sessA + `","status":"waiting","waitingFor":"permission prompt"}`
+	waiting := `{"sessionId":"` + sessA + `",` + atPrompt + `,` + firstTime + `,` + unwatched + `}`
 	for name, spoil := range map[string]func(t *testing.T, path string){
 		"listing-transcript-disagree": func(t *testing.T, path string) { appendTo(t, path, growAnswered) },
 		"transcript-unreadable": func(t *testing.T, path string) {
@@ -677,7 +677,7 @@ func TestRecordDecidedPromptIsDecidedLikeTheTranscript(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			home := testHome(t, sessA)
-			jobs := jobsWith(t, map[string]string{sessA: `,"state":"working"`})
+			jobs := jobsWith(t, map[string]string{sessA: `,"state":"working",` + noneInFlight})
 			clock := &fakeClock{t: time.Date(2026, 12, 3, 9, 0, 0, 0, time.UTC)}
 			w := NewWatcher(Config{Home: home, Reader: &fakeReader{listing: runner.Listing{Rows: []runner.Row{promptRow()}}},
 				RunnerPath: "/bin/claude", PID: 77, JobsDir: jobs, Now: clock.now, SessionsDir: t.TempDir(),

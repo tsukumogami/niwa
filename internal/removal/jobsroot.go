@@ -28,7 +28,7 @@ const ConfigDirVar = "CLAUDE_CONFIG_DIR"
 func ResolveJobsRoot(lookup func(string) (string, bool), home string) (string, error) {
 	if v, ok := lookup(ConfigDirVar); ok && v != "" {
 		if !filepath.IsAbs(v) {
-			return "", fmt.Errorf("%s is not an absolute path: %q", ConfigDirVar, v)
+			return "", fmt.Errorf("%s is set to a path that isn't absolute", ConfigDirVar)
 		}
 		trimmed := strings.TrimRight(v, string(filepath.Separator))
 		if trimmed == "" {
@@ -36,7 +36,7 @@ func ResolveJobsRoot(lookup func(string) (string, bool), home string) (string, e
 			trimmed = string(filepath.Separator)
 		}
 		if filepath.Clean(trimmed) != trimmed {
-			return "", fmt.Errorf("%s is not a clean path: %q", ConfigDirVar, v)
+			return "", fmt.Errorf("%s is set to a path that isn't clean: it holds a \"..\", a \".\" or a repeated separator", ConfigDirVar)
 		}
 		return filepath.Join(trimmed, "jobs"), nil
 	}

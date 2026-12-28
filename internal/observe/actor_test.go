@@ -37,15 +37,16 @@ func (f *fakeUnstick) requests() []UnstickRequest {
 	return append([]UnstickRequest(nil), f.reqs...)
 }
 
-// actHarness is an armed host watching sessA, on a sandbox request since an
-// hour before the first pass, with a transcript whose last turn is turn and
-// a daemon log that says the session was killed, for when its row stops.
+// actHarness is an armed host watching sessA, on a permission prompt since an
+// hour before the first pass that every record agrees on, with a transcript
+// whose last turn is turn-1 and a daemon log that says the session was
+// killed, for when its row stops.
 type actHarness struct {
-	home       string
-	w          *Watcher
-	r          *fakeReader
-	f          *fakeUnstick
-	transcript string
+	*promptRecords
+	home string
+	w    *Watcher
+	r    *fakeReader
+	f    *fakeUnstick
 }
 
 func newActHarness(t *testing.T, answer func(UnstickRequest) UnstickResult, ledger func(Marker, time.Time, time.Time) (bool, bool)) *actHarness {
@@ -55,40 +56,29 @@ func newActHarness(t *testing.T, answer func(UnstickRequest) UnstickResult, ledg
 	if _, err := Arm(home, true, testArmedBy, nil, armAt); err != nil {
 		t.Fatal(err)
 	}
-	seedDialog(t, home, armAt, nil)
-	dir := t.TempDir()
-	transcript := filepath.Join(dir, "t.jsonl")
-	writeTurn(t, transcript, "turn-1")
-	log := filepath.Join(dir, "daemon.log")
+	log := filepath.Join(t.TempDir(), "daemon.log")
 	if err := os.WriteFile(log, []byte("[2026-12-07T12:00:00.000Z] [bg] bg settled aaaaaaaa (killed)\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	h := &actHarness{home: home, transcript: transcript, f: &fakeUnstick{answer: answer}}
-	h.r = &fakeReader{listing: runner.Listing{Rows: []runner.Row{waitingRowFor(sessA, "sandbox request")}}}
+	h := &actHarness{promptRecords: newPromptRecords(t), home: home, f: &fakeUnstick{answer: answer}}
+	h.r = &fakeReader{listing: runner.Listing{Rows: []runner.Row{h.stand(sessA)}}}
+	seedDialog(t, home, h.promptRecords, armAt, nil)
 	if ledger == nil {
 		ledger = func(Marker, time.Time, time.Time) (bool, bool) { return true, true }
 	}
-	h.w = NewWatcher(Config{
+	cfg := Config{
 		Home: home, Reader: h.r, PID: 77, Now: (&fakeClock{t: armAt}).now,
-		Facts:      func(Marker, time.Time) SessionFacts { return readFacts() },
-		Transcript: func(Marker) string { return transcript },
-		DaemonLog:  log,
+		Facts:     func(Marker, time.Time) SessionFacts { return readFacts() },
+		DaemonLog: log,
 		Trees: func(context.Context, []TreeQuery) map[string]TreeReading {
 			return map[string]TreeReading{sessA: {Tree: TreeQuiet}}
 		},
 		Unstick:      h.f.unstick,
 		WakeLedgered: ledger,
-	}, "v")
-	return h
-}
-
-// writeTurn writes a transcript whose last main-chain turn has uuid id.
-func writeTurn(t *testing.T, path, id string) {
-	t.Helper()
-	body := `{"type":"user","uuid":"u-0","message":{}}` + "\n" + `{"type":"assistant","uuid":"` + id + `","message":{"stop_reason":"tool_use"}}` + "\n"
-	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
-		t.Fatal(err)
 	}
+	h.use(&cfg)
+	h.w = NewWatcher(cfg, "v")
+	return h
 }
 
 // stop turns sessA's row into a stopped one.
@@ -338,7 +328,7 @@ func TestAPendingWakeIsDroppedOnceStale(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			h := newActHarness(t, delivered, nil)
 			pw := c.pw
-			if err := WriteUnstickState(h.home, sessA, UnstickState{Class: ClassPermissionPrompt, FirstSeen: armAt.Add(-time.Hour), PendingWake: &pw, Updated: armAt}); err != nil {
+			if err := WriteUnstickState(h.home, sessA, UnstickState{Class: ClassPermissionPrompt, PromptID: h.identity(sessA), FirstSeen: armAt.Add(-time.Hour), PendingWake: &pw, Updated: armAt}); err != nil {
 				t.Fatal(err)
 			}
 			if c.stopped {
@@ -517,7 +507,7 @@ func TestAFinishingWakeKeepsTheHeldRuleWithNeedsConnected(t *testing.T) {
 func TestARestartFindsTheActItLost(t *testing.T) {
 	t.Run("running", func(t *testing.T) {
 		h := newActHarness(t, delivered, nil)
-		if err := WriteUnstickState(h.home, sessA, UnstickState{Class: ClassPermissionPrompt, FirstSeen: armAt.Add(-time.Hour), InFlight: armAt, Updated: armAt}); err != nil {
+		if err := WriteUnstickState(h.home, sessA, UnstickState{Class: ClassPermissionPrompt, PromptID: h.identity(sessA), FirstSeen: armAt.Add(-time.Hour), InFlight: armAt, Updated: armAt}); err != nil {
 			t.Fatal(err)
 		}
 		pass(t, h.w)
@@ -528,7 +518,7 @@ func TestARestartFindsTheActItLost(t *testing.T) {
 	})
 	t.Run("stopped", func(t *testing.T) {
 		h := newActHarness(t, delivered, nil)
-		if err := WriteUnstickState(h.home, sessA, UnstickState{Class: ClassPermissionPrompt, FirstSeen: armAt.Add(-time.Hour), InFlight: armAt, Updated: armAt}); err != nil {
+		if err := WriteUnstickState(h.home, sessA, UnstickState{Class: ClassPermissionPrompt, PromptID: h.identity(sessA), FirstSeen: armAt.Add(-time.Hour), InFlight: armAt, Updated: armAt}); err != nil {
 			t.Fatal(err)
 		}
 		h.stop()
@@ -564,7 +554,7 @@ func TestADeliveredWakeTheLedgerDoesntShowDisarms(t *testing.T) {
 	if err := RemoveUnstickState(h.home, sessA); err != nil {
 		t.Fatal(err)
 	}
-	seedDialog(t, h.home, armAt, nil)
+	seedDialog(t, h.home, h.promptRecords, armAt, nil)
 	pass(t, h.w)
 	lines := decisionLines(t, h.home, sessA)
 	if l := lines[len(lines)-1]; l["decision"] != string(DecisionWouldAct) {
@@ -679,7 +669,7 @@ func TestALedgerMissingDisarmThatFailsKeepsActingOff(t *testing.T) {
 	if err := RemoveUnstickState(h.home, sessA); err != nil {
 		t.Fatal(err)
 	}
-	seedDialog(t, h.home, armAt, nil)
+	seedDialog(t, h.home, h.promptRecords, armAt, nil)
 	pass(t, h.w)
 	lines := decisionLines(t, h.home, sessA)
 	if l := lines[len(lines)-1]; l["decision"] != string(DecisionWouldAct) {
@@ -718,7 +708,7 @@ func TestALedgerLatchOutlivesARestart(t *testing.T) {
 	if err := RemoveUnstickState(h.home, sessA); err != nil {
 		t.Fatal(err)
 	}
-	seedDialog(t, h.home, armAt, nil)
+	seedDialog(t, h.home, h.promptRecords, armAt, nil)
 	pass(t, h.w)
 	if reqs := h.f.requests(); len(reqs) != 0 || h.w.actor != nil {
 		t.Fatalf("the restarted watcher acted: %+v", reqs)

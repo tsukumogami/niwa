@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/tsukumogami/niwa/internal/agent"
+	"github.com/tsukumogami/niwa/internal/childoutput"
 	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/observe/runner"
@@ -33,13 +34,20 @@ import (
 //
 // Cwd is the directory the session runs in. Absent decodes to "", which roots
 // the session nowhere.
+//
+// WaitingFor is the dialog a waiting session stands on, in Claude Code's word,
+// and WaitingForUnreadable when the listing holds no word there.
 type ClaudeSessionRow struct {
-	ID        string `json:"id"`
-	SessionID string `json:"sessionId"`
-	Cwd       string `json:"cwd"`
-	PID       int    `json:"pid"`
-	Status    string `json:"status"`
+	ID         string `json:"id"`
+	SessionID  string `json:"sessionId"`
+	Cwd        string `json:"cwd"`
+	PID        int    `json:"pid"`
+	Status     string `json:"status"`
+	WaitingFor string `json:"waitingFor"`
 }
+
+// WaitingForUnreadable is a row's WaitingFor when the listing's isn't a string.
+const WaitingForUnreadable = "unreadable"
 
 func (r ClaudeSessionRow) Running() bool {
 	return r.PID != 0 || r.Status != ""
@@ -323,7 +331,8 @@ func RealListClaudeSessions(ctx context.Context) ([]ClaudeSessionRow, error) {
 // goes through too: one JSON array of objects, no null row, nothing after
 // it. Each field niwa reads is matched by its exact key and must be of its
 // expected type; absent and null are the zero value. Anything else is an
-// error, which no caller reads as an empty listing. Values are kept as
+// error, which no caller reads as an empty listing. Only waitingFor of another
+// type isn't one: no removal reads it, so it mustn't stop them. Values are kept as
 // given: RealRemoveClaudeSession checks an id before using it.
 func DecodeClaudeRows(out []byte) ([]ClaudeSessionRow, error) {
 	objs, err := runner.DecodeObjects(out)
@@ -347,6 +356,9 @@ func DecodeClaudeRows(out []byte) ([]ClaudeSessionRow, error) {
 		}
 		if ferr != nil {
 			return nil, fmt.Errorf("reading Claude Code's session listing: row %d: %w", i, ferr)
+		}
+		if row.WaitingFor, ferr = o.String("waitingFor"); ferr != nil {
+			row.WaitingFor = WaitingForUnreadable
 		}
 		rows = append(rows, row)
 	}
@@ -406,20 +418,21 @@ func RealRemoveClaudeSession(ctx context.Context, id string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	out, err := cmd.CombinedOutput()
+	printed, err := cmd.CombinedOutput()
+	out := childoutput.Scrub(childoutput.Handed(ctx, cmd), string(printed))
 	if err != nil {
-		msg := FirstLine(string(out), err)
+		msg := FirstLine(out, err)
 		if ctx.Err() != nil {
 			msg = fmt.Sprintf("timed out after %s", ClaudeRemoveTimeout)
 		}
-		return string(out), fmt.Errorf("Claude Code's removal of session %s: %s", id, msg)
+		return out, fmt.Errorf("Claude Code's removal of session %s: %s", id, msg)
 	}
 	if err := jobDirLeft(callCtx, cc.JobsRoot, ClaudeSessionRow{ID: id, SessionID: recorded}); err != nil {
 		// Without Claude Code's output: it says removed, and a caller that
 		// prints its first line would leave out the directory err names.
 		return "", err
 	}
-	return string(out), nil
+	return out, nil
 }
 
 // StoppedSessionRow lists Claude Code's sessions through ctx's ClaudeCalls

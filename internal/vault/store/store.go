@@ -106,7 +106,7 @@ func Dir() (string, error) {
 		// A relative HOME would make the store follow the working
 		// directory.
 		if !filepath.IsAbs(home) {
-			return "", fmt.Errorf("locating the secret store: HOME %q is not an absolute path", home)
+			return "", errors.New("locating the secret store: HOME is set to a path that isn't absolute")
 		}
 		base = filepath.Join(home, ".local", "state")
 	}

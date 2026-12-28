@@ -159,6 +159,10 @@ func settleRekey(ctx context.Context, root, arg, instancePath string, rec worksp
 		}
 	}
 
+	// Resume asks about the id it settles on before the move writes.
+	if err := refuseHeldStart(verbResume, arg, root, instancePath, rec.DispatchID, id, removalpass.ResumedRunningID(id, instancePath, root)); err != nil {
+		return rec, false, err
+	}
 	moved, err := finishRekey(ctx, root, now, id)
 	if err != nil {
 		state := ""

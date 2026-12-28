@@ -27,7 +27,7 @@ fetch_mechanism = "github-tarball"
 		t.Fatal(err)
 	}
 
-	matches, haveGit, markerErr := EnumerateGitHubRemotes(dir)
+	matches, haveGit, markerErr := EnumerateGitHubRemotes(t.Context(), dir)
 	if markerErr != nil {
 		t.Errorf("markerErr = %v for a marker niwa can use", markerErr)
 	}
@@ -58,7 +58,7 @@ fetch_mechanism = "git-clone-fallback"
 		t.Fatal(err)
 	}
 
-	matches, haveGit, markerErr := EnumerateGitHubRemotes(dir)
+	matches, haveGit, markerErr := EnumerateGitHubRemotes(t.Context(), dir)
 	if markerErr != nil {
 		t.Errorf("markerErr = %v for a marker niwa can use", markerErr)
 	}
@@ -76,7 +76,7 @@ func TestEnumerateGitHubRemotes_MalformedMarkerIsReported(t *testing.T) {
 		t.Fatal(err)
 	}
 	// No git either, so haveGit is false, and the marker's problem comes with it.
-	_, haveGit, markerErr := EnumerateGitHubRemotes(dir)
+	_, haveGit, markerErr := EnumerateGitHubRemotes(t.Context(), dir)
 	if haveGit {
 		t.Error("malformed marker + no git should yield haveGit=false")
 	}
@@ -88,7 +88,7 @@ func TestEnumerateGitHubRemotes_MalformedMarkerIsReported(t *testing.T) {
 func TestEnumerateGitHubRemotes_MissingMarkerFallsThroughToGit(t *testing.T) {
 	dir := t.TempDir()
 	// Empty dir, no marker, no git.
-	_, haveGit, markerErr := EnumerateGitHubRemotes(dir)
+	_, haveGit, markerErr := EnumerateGitHubRemotes(t.Context(), dir)
 	if haveGit {
 		t.Error("empty dir should yield haveGit=false")
 	}

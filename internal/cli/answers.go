@@ -68,24 +68,12 @@ type observerAnswers struct {
 	next []string
 }
 
-// begin starts a pass's gate and returns the sessions to decide first. A
-// gate that active built while the pass read its sources is replaced, so every
-// pass decides on the configuration as it is when its decisions start.
+// begin starts a pass's gate and returns the sessions to decide first.
 func (a *observerAnswers) begin(time.Time) []string {
 	a.gate = a.newGate()
 	first := a.next
 	a.next = nil
 	return first
-}
-
-// active is Config.AnswersActive: whether m's workspace configures an answer
-// command or can't be read, so the pass reads the open question's call only
-// for a session the gate can ask about. It spends no budget.
-func (a *observerAnswers) active(m observe.Marker) bool {
-	if a.gate == nil {
-		a.gate = a.newGate()
-	}
-	return a.gate.Active(m.WorkspaceRoot)
 }
 
 // end keeps the pass's skipped sessions for the next pass and drops its gate.

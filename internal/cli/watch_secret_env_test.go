@@ -144,7 +144,7 @@ func TestWithheldEnvNames(t *testing.T) {
 		t.Errorf("withheld = %q, want %q", got, want)
 	}
 	// A name the sandbox can't take is left out, so the tool hook refuses.
-	want = []string{"CLAUDE_CODE_SESSION_ACCESS_TOKEN", "FOO_TOKEN", "NIWA_CALLER_KEY", "NIWA_REAP_KEY_KEY", "db_password"}
+	want = []string{"CLAUDE_CODE_MESSAGING_TOKEN", "CLAUDE_CODE_SESSION_ACCESS_TOKEN", "FOO_TOKEN", "NIWA_CALLER_KEY", "NIWA_REAP_KEY_KEY", "db_password"}
 	if got := namesWithheldFromCommands(env); !slices.Equal(got, want) {
 		t.Errorf("kept from commands = %q, want %q", got, want)
 	}
@@ -164,7 +164,7 @@ func TestLaunchListsWithheldNames(t *testing.T) {
 	t.Setenv("DEPLOY_TOKEN", watchSecretFake)
 	t.Setenv("BUILD_KEY", "")
 	inst := canonicalTempDir(t)
-	want := []string{"BUILD_KEY", "CLAUDE_CODE_SESSION_ACCESS_TOKEN", "DEPLOY_TOKEN", "NIWA_CALLER_KEY"}
+	want := []string{"BUILD_KEY", "CLAUDE_CODE_MESSAGING_TOKEN", "CLAUDE_CODE_SESSION_ACCESS_TOKEN", "DEPLOY_TOKEN", "NIWA_CALLER_KEY"}
 	places, err := newSessionPlaces(t.Context(), filepath.Dir(inst), inst, true, nil, "", "")
 	if err != nil {
 		t.Fatal(err)

@@ -8,6 +8,8 @@ import (
 	"os/exec"
 	"strings"
 	"time"
+
+	"github.com/tsukumogami/niwa/internal/childproc"
 )
 
 // credentialReadTimeout bounds the credential-helper read.
@@ -39,7 +41,7 @@ func (e *Env) readCredentialHelpers(ctx context.Context) ([]string, error) {
 	}
 	ctx, cancel := context.WithTimeout(ctx, credentialReadTimeout)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, e.Git, "--no-pager", "config", "--global", "--no-includes", "--get-all", "-z", "credential.helper")
+	cmd := childproc.Command(ctx, e.Git, "--no-pager", "config", "--global", "--no-includes", "--get-all", "-z", "credential.helper")
 	cmd.Env = e.credentialReadEnv()
 	cmd.Dir = dir
 	groupKill(cmd)
@@ -53,7 +55,7 @@ func (e *Env) readCredentialHelpers(ctx context.Context) ([]string, error) {
 		// The key isn't set: the person has no helper.
 		return nil, nil
 	default:
-		msg := lastLine(stderr.String())
+		msg := lastLine(scrubbed(cmd, &stderr))
 		if msg == "" {
 			msg = err.Error()
 		}

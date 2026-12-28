@@ -19,6 +19,15 @@ func rootContextNiwaPath() string {
 	return p
 }
 
+// niwaBin is the niwa a run's NIWA_BIN names and its session-context hook runs:
+// the prepared instance's link, else the running one.
+func (ctx *MaterializeContext) niwaBin() string {
+	if ctx.HookNiwa != "" {
+		return ctx.HookNiwa
+	}
+	return rootContextNiwaPath()
+}
+
 // maxContextRepos caps how many repos the session-start context lists, so an
 // unusually large instance can't crowd out the rest of the session's context.
 const maxContextRepos = 50
