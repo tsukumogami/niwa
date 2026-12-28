@@ -252,6 +252,16 @@ func TestWatchReviewNames_AnEndedReviewStillRecordsItsHead(t *testing.T) {
 			t.Errorf("handled at %s, want %s", got, namedHead(3))
 		}
 	})
+	t.Run("no commit in the handled list", func(t *testing.T) {
+		e, pr, rec := ended(t, nil)
+		if err := os.Remove(filepath.Join(e.root, ".niwa", "watch-handled")); err != nil {
+			t.Fatal(err)
+		}
+		e.discard(t, rec.Handle)
+		if got := e.handledAt(t, pr); got != namedHead(3) {
+			t.Errorf("handled at %s, want %s", got, namedHead(3))
+		}
+	})
 	t.Run("a handled list that can't be read", func(t *testing.T) {
 		e, _, rec := ended(t, nil)
 		list := filepath.Join(e.root, ".niwa", "watch-handled")
