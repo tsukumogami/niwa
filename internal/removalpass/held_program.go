@@ -30,9 +30,10 @@ import (
 // ProgramHold is asked by the commands a person or an agent gives for one
 // instance (destroy, reset, stop, retire, cleanup), before a session is started
 // again (resume and retask's core, for each caller), by niwa watch, by the
-// sweep of worktrees whose session ended, and by SettleStoredMapping before a
-// session's record goes. GoneInstanceHold is asked
-// as well before a session is started again. A removal of the whole workspace
+// sweep of worktrees whose session ended, by SettleStoredMapping before a
+// session's record goes, and by OpenHold for each session it is about.
+// GoneInstanceHold is asked before a session is started again too, and by
+// OpenHold for an instance whose folder is gone. A removal of the whole workspace
 // asks AnyProgramHold. Removing a named worktree asks nothing.
 
 // listHolders is launchreg.ListHolders. A test replaces it to make one read

@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/tsukumogami/niwa/internal/clidoc"
@@ -15,6 +16,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/instancelock"
 	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/removalpass"
+	"github.com/tsukumogami/niwa/internal/sessionhold"
 	"github.com/tsukumogami/niwa/internal/sessionlist"
 	"github.com/tsukumogami/niwa/internal/workspace"
 	"github.com/tsukumogami/niwa/internal/worktree"
@@ -130,9 +132,15 @@ func sweepHookWorktreesIn(workspaceRoot string, instances []string, jobsDir stri
 	// says so. It asks about that session alone, since another session of the
 	// instance doesn't keep this worktree. No records is a new read.
 	worktreeOpen := func(instance string, st worktree.SessionLifecycleState, records *removalpass.OpenRecords) bool {
+		id := worktreeSession(st)
+		if id == "" {
+			fmt.Fprintf(stderr, "niwa: kept worktree %s: %s: %s: its record doesn't say which Claude Code session made it; once nobody uses that session, a person can run niwa worktree destroy %s\n",
+				removal.ScrubEvidence(st.WorktreePath, 400), removalpass.KeptWord(clidoc.AnswerCouldNotCheck), sessionhold.ReasonOpenElsewhereUnknown, removal.ScrubEvidence(st.SessionID, 80))
+			return true
+		}
 		why := removalpass.OpenHold(removalpass.OpenQuestion{
 			Root: workspaceRoot, Instance: instance, JobsDir: jobsDir, NamedOnly: true, Now: time.Now(), Records: records,
-			Sessions: []removalpass.OpenSession{{ID: st.ClaudeSessionID}},
+			Sessions: []removalpass.OpenSession{{ID: id}},
 		})
 		if why.Reason == "" {
 			return false
@@ -319,6 +327,21 @@ func (l *liveReads) report(w io.Writer) {
 	}
 	fmt.Fprintf(w, "niwa: the default branch couldn't be read for any of the %d branches this sweep checked, each failing the same way: %s. Every one of them that nothing else proved merged was kept; check the network and the git login for those URLs\n",
 		l.asked, removal.ScrubEvidence(l.failure, 400))
+}
+
+// worktreeSession is the id of the Claude Code session st's worktree was made
+// for, or empty when st doesn't tell. A record written before the hook kept the
+// id, or for a payload whose id isn't well-formed, has the transcript alone, and
+// Claude Code names that file after the session.
+func worktreeSession(st worktree.SessionLifecycleState) string {
+	if enginebase.ValidSessionID(st.ClaudeSessionID) {
+		return st.ClaudeSessionID
+	}
+	id := strings.TrimSuffix(filepath.Base(st.ClaudeTranscriptPath), ".jsonl")
+	if !enginebase.ValidSessionID(id) {
+		return ""
+	}
+	return id
 }
 
 // hookSessionEnded reports whether the Claude Code session that asked for the

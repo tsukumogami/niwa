@@ -26,7 +26,9 @@ import (
 // right before it removes, with nothing slow in between, asks once.
 
 // OpenSession is a Claude Code session a caller's own record names. ShortID is
-// the short id of its job, empty when the caller doesn't know it.
+// the short id of its job, empty when the caller doesn't know it. One with an
+// empty ID is left out, so a caller whose record can lack it has to decide what
+// that means before it asks.
 type OpenSession struct {
 	ID, ShortID string
 }
@@ -455,7 +457,8 @@ func (r *recordReader) launches() {
 }
 
 // openUntold is the answer when why keeps niwa from telling whether a session is
-// open. It starts with the reason word, as a held session's does.
+// open. It starts with the reason word, as a held session's does, and callers
+// tell such an answer from a registered hold by that word.
 func openUntold(why string) KeepWhy {
 	return FailedWhy(sessionhold.ReasonOpenElsewhereUnknown + ": " + why)
 }

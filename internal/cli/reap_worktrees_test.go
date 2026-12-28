@@ -89,7 +89,9 @@ func createHookWorktreeFor(t *testing.T, f *createFlowFixture, name, sessionID, 
 // idleTranscript writes a transcript last modified age ago.
 func idleTranscript(t *testing.T, age time.Duration) string {
 	t.Helper()
-	p := filepath.Join(t.TempDir(), "transcript.jsonl")
+	// Claude Code names a transcript after its session. This one is no other
+	// session of these tests.
+	p := filepath.Join(t.TempDir(), "77777777-8888-9999-aaaa-bbbbbbbbbbbb.jsonl")
 	writeFile(t, p)
 	old := time.Now().Add(-age)
 	if err := os.Chtimes(p, old, old); err != nil {

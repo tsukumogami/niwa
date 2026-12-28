@@ -414,6 +414,49 @@ func TestOpenElsewhere_KeepsAWorktreeFromTheSweep(t *testing.T) {
 	}
 }
 
+// A worktree's record can lack the id of the session that made it. The sweep then
+// goes by the name of the transcript, and keeps the worktree when that tells
+// nothing either.
+func TestOpenElsewhere_KeepsAWorktreeWhoseRecordHasNoSession(t *testing.T) {
+	for name, tc := range map[string]struct{ transcript, open, word string }{
+		"its transcript names an open session":        {heldSessionID, "held", openStates["held"]},
+		"its transcript names one that can't be told": {heldSessionID, "can't tell", openStates["can't tell"]},
+		"its transcript names no session":             {"transcript", "", openStates["can't tell"]},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f, sts, jobs := newSweepLimitFixture(t, 1)
+			newFakeGitHub(t, rateLimited)
+			transcript := filepath.Join(t.TempDir(), tc.transcript+".jsonl")
+			if err := os.Rename(idleTranscript(t, 48*time.Hour), transcript); err != nil {
+				t.Fatal(err)
+			}
+			st := createHookWorktreeFor(t, f, "open", heldSessionID, transcript)
+			stripJobFields(t, f, st)
+			backdate(t, f, st, 48*time.Hour)
+
+			var holder *holderstub.Process
+			if tc.open != "" {
+				holder = openedBy(t, tc.open, jobs, heldSessionID)
+			}
+			_, out := sweep(t, f, jobs)
+			if pathGone(st.WorktreePath) || !pathGone(sts[0].WorktreePath) {
+				t.Errorf("want the other worktree removed and this one kept:\n%s", out)
+			}
+			assertKeptOpen(t, out, tc.word)
+			if holder == nil {
+				if !strings.Contains(out, "niwa worktree destroy "+st.SessionID) {
+					t.Errorf("the sweep doesn't name the way out:\n%s", out)
+				}
+				return
+			}
+			holder.End()
+			if _, out := sweep(t, f, jobs); !pathGone(st.WorktreePath) {
+				t.Errorf("with no program the sweep kept the worktree:\n%s", out)
+			}
+		})
+	}
+}
+
 // A held session's record is kept when its folder is missing.
 func TestOpenElsewhere_TheFolderIsMissing(t *testing.T) {
 	routes := map[string]func(*openReviews, *testing.T, watch.StagedRecord) string{

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"os"
 	"os/exec"
@@ -392,12 +393,17 @@ func TestSweepHookWorktrees(t *testing.T) {
 	defer resetSessionCreateFlags(t)
 	lowerIdleGraceFloor(t, time.Minute)
 	t.Setenv("NIWA_REAP_IDLE_GRACE", "1h")
-	dir := t.TempDir()
+	jobs := scratchJobsDir(t)
 	liveCreateFlowOrigin(t, f)
+	// Claude Code names a transcript after its session.
+	dir := t.TempDir()
+	transcript := func(n int) string {
+		return filepath.Join(dir, fmt.Sprintf("77777777-8888-9999-aaaa-%012d.jsonl", n))
+	}
 
-	gone := createAgentWorktree(t, f, "a1111111111111111", filepath.Join(dir, "gone.jsonl"))
+	gone := createAgentWorktree(t, f, "a1111111111111111", transcript(1))
 
-	idleTranscript := filepath.Join(dir, "idle.jsonl")
+	idleTranscript := transcript(2)
 	writeFile(t, idleTranscript)
 	old := time.Now().Add(-2 * time.Hour)
 	if err := os.Chtimes(idleTranscript, old, old); err != nil {
@@ -405,11 +411,11 @@ func TestSweepHookWorktrees(t *testing.T) {
 	}
 	idle := createAgentWorktree(t, f, "a2222222222222222", idleTranscript)
 
-	freshTranscript := filepath.Join(dir, "fresh.jsonl")
+	freshTranscript := transcript(3)
 	writeFile(t, freshTranscript)
 	fresh := createAgentWorktree(t, f, "a3333333333333333", freshTranscript)
 
-	changed := createAgentWorktree(t, f, "a4444444444444444", filepath.Join(dir, "gone-too.jsonl"))
+	changed := createAgentWorktree(t, f, "a4444444444444444", transcript(4))
 	writeFile(t, filepath.Join(changed.WorktreePath, "work.txt"))
 
 	unknown := createAgentWorktree(t, f, "a5555555555555555", "")
@@ -417,12 +423,12 @@ func TestSweepHookWorktrees(t *testing.T) {
 	for _, st := range []worktree.SessionLifecycleState{gone, idle, fresh, changed, unknown} {
 		backdate(t, f, st, 2*time.Hour)
 	}
-	young := createAgentWorktree(t, f, "a6666666666666666", filepath.Join(dir, "not-written-yet.jsonl"))
+	young := createAgentWorktree(t, f, "a6666666666666666", transcript(6))
 
 	// The fixture's root is the instance itself, so the sweep gets it as its
 	// one instance.
 	var stderr bytes.Buffer
-	n := sweepHookWorktreesIn(f.root, []string{f.root}, t.TempDir(), time.Now(), &stderr)
+	n := sweepHookWorktreesIn(f.root, []string{f.root}, jobs, time.Now(), &stderr)
 	if n != 2 {
 		t.Errorf("removed %d, want 2\nstderr:\n%s", n, stderr.String())
 	}

@@ -56,7 +56,8 @@ type RollbackUnit struct {
 	// RegisteredOnly asks HeldByProgram in place of OpenHold: only a hold a
 	// program registered on the instance keeps it, not a process that has its
 	// session open. It is for a command a person gives for one instance, and for
-	// a staging that failed and takes back the instance it made itself.
+	// a staging that failed and takes back the instance it made itself. The field
+	// of the same name on OpenQuestion asks about holds on the sessions too.
 	RegisteredOnly bool
 }
 
