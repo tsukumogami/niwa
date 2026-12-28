@@ -43,7 +43,7 @@ Feature: niwa hold end lets a person end the hold of a program that is gone
     When I run niwa reap from the workspace root
     Then the exit code is 0
     And the dispatch instance still exists
-    And the error output contains "a program that hosts Claude Code holds session e6e6e6e6-e6e6-4e6e-8e6e-e6e6e6e6e6e6"
+    And the over command was called 0 times
     When I end the hold on session "e6e6e6e6-e6e6-4e6e-8e6e-e6e6e6e6e6e6" at a terminal, typing "something else"
     Then the exit code is not 0
     And the output contains "the code typed didn't match"
@@ -58,6 +58,7 @@ Feature: niwa hold end lets a person end the hold of a program that is gone
     When I run niwa reap from the workspace root
     Then the exit code is 0
     And the dispatch instance no longer exists
+    And the over command was called 1 time
 
   @critical
   Scenario: a record niwa can't read keeps the instance until a person ends that hold
