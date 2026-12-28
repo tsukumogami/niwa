@@ -1260,12 +1260,11 @@ read.
 | `gate-write` | a write to the gate's own files (below) | `deny` (only) | deny |
 
 niwa reads joined short flags of a gh command one by one, by the rules of gh's
-own flag library and with the flags of gh v2.108.0. On a command that can take a
-guarded step, a word that could change the step and can't be read for certain is
-refused, and so is a command that names the same flag twice, since it isn't
-clear which one counts. That holds for the flags that decide the step; others,
-such as `--label`, may repeat.
-`gh api` takes its method from `-X` only: a header that names one is refused.
+own flag library and with the flags of gh v2.108.0. A flag that decides the step
+is refused when its value is only known once the line runs, and so is a command
+that names such a flag twice, since it isn't clear which one counts. Others,
+such as `--label`, may repeat. `gh api` takes its method from `-X` only: a header
+that names one is refused.
 
 A script listed in `[gate.scripts]` is a `script` operation, decided by the
 authority it's listed under. A session niwa didn't dispatch is allowed to run

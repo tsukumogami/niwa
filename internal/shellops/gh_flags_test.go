@@ -125,6 +125,33 @@ func TestGhFlagRules(t *testing.T) {
 	})
 }
 
+// A word that may be a flag or the value of the one before it, and a field
+// beside a body or a field whose name isn't on the line.
+func TestGhFlagBesideOpenWord(t *testing.T) {
+	runCases(t, []tcase{
+		{name: "notes joined, then draft", cmd: `gh release edit v1 -n"$X" -n --draft=false`, want: "?release-create"},
+		{name: "notes in the next word, then draft", cmd: `gh release edit v1 -n "$X" --draft=false`, want: "release-create"},
+		{name: "notes joined, then notes", cmd: `gh release edit v1 -n"$X" -n text`, want: ""},
+		{name: "a branch joined, then force", cmd: `gh repo sync -b"$X" -b --force`, want: "?force-push"},
+		{name: "a branch in the next word, then force", cmd: `gh repo sync -b "$X" --force`, want: "force-push"},
+		{name: "a branch joined, then a branch", cmd: `gh repo sync -b"$X" -b main`, want: ""},
+		{name: "a filter joined, then a method", cmd: `gh api -q"$Q" -q -XDELETE repos/o/r`, want: ghAll},
+		{name: "a filter in the next word, then a method", cmd: `gh api -q "$Q" -XDELETE repos/o/r`, want: "repo-delete"},
+		{name: "a filter joined, then a filter", cmd: `gh api -q"$Q" -q .name repos/o/r`, want: ""},
+
+		{name: "a state beside a body", cmd: "gh api -X PATCH repos/o/r/pulls/1 -f state=open --input body.json", want: "?pr-close"},
+		{name: "a color beside a body", cmd: "gh api -X PATCH repos/o/r/labels/x -f color=fff --input body.json", want: ""},
+		{name: "a force beside a body", cmd: "gh api -X PATCH repos/o/r/git/refs/heads/x -F force=false --input body.json", want: "?force-push"},
+		{name: "a force beside a run-time sha", cmd: `gh api -X PATCH repos/o/r/git/refs/heads/x -F force=false -f sha="$X"`, want: ""},
+		{name: "a query beside a body", cmd: "gh api graphql -f query='{ viewer { login } }' --input m.json", want: gqlInput},
+		{name: "a query beside a run-time variable", cmd: `gh api graphql -f query='{ viewer { login } }' -F owner="$O"`, want: ""},
+		{name: "a state beside a run-time field", cmd: `gh api -X PATCH repos/o/r/pulls/1 -f state=open -f "$X"`, want: "?pr-close"},
+		{name: "a state beside a run-time title", cmd: `gh api -X PATCH repos/o/r/pulls/1 -f state=open -f title="$X"`, want: ""},
+		{name: "a query beside a run-time field", cmd: `gh api graphql -f query='{ a }' -f "$X"`, want: gqlInput},
+		{name: "a query beside a named field", cmd: `gh api graphql -f query='{ a }' -f "name=$X"`, want: ""},
+	})
+}
+
 // gh api takes its method from -X only: a header that names one is refused.
 func TestGhAPIMethodFromXOnly(t *testing.T) {
 	var cases []tcase

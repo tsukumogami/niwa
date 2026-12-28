@@ -33,7 +33,8 @@ var ghBoolFlags = opts(
 
 const maxGhReadings = 8
 
-// ReasonGhFlags: a gh command whose flags or words can't be read for certain.
+// ReasonGhFlags: a gh command with a flag that decides the step and can't be
+// told from the line, or that is there twice.
 const ReasonGhFlags = "gh-flags"
 
 // ReasonGhMethodHeader: a gh api header that names a method, or whose name
@@ -109,6 +110,8 @@ const (
 type ghReading struct {
 	pos   []arg
 	flags []ghFlag
+	// shifted: a word taken as a flag's value may be a flag of its own.
+	shifted bool
 	// allLiteral: every one of gh's words is known before the line runs.
 	allLiteral bool
 	// unknown: a flag the command's set doesn't have. hidden: one that may
@@ -231,6 +234,8 @@ func readGhFlags(words, args []arg, set ghFlagSet) ghReading {
 			if d.value && i+1 < len(args) {
 				i++
 				f.value, f.has = args[i], true
+				// Where the flag is itself a value, this word is a flag.
+				r.shifted = r.shifted || unsure && (strings.HasPrefix(f.value.val, "-") || strings.HasPrefix(f.value.val, NonLiteral))
 			}
 			r.flags = append(r.flags, f)
 		}
@@ -339,6 +344,9 @@ func (r ghReading) flagsNamed(names ...string) []ghFlag {
 // is there twice or its value can't be read.
 func (r ghReading) switched(name string) (set, on, sure bool) {
 	fs := r.flagsNamed(name)
+	if r.shifted {
+		return true, false, false
+	}
 	if len(fs) == 0 {
 		return false, false, true
 	}
@@ -421,7 +429,7 @@ func ghFlagsFor(words []arg) (ghFlagSet, bool) {
 // gh reads a gh command.
 func (c *classifier) gh(rest []arg, argvW []string, sc *scope, depth int, via string) {
 	if !ghLeadingFlagsKnown(rest) {
-		c.unresolved(ReasonUnmodelled, ghKinds, argvW, sc, via)
+		c.unresolved(ReasonGhFlags, ghKinds, argvW, sc, via)
 	}
 	paths, ok := ghPaths(rest)
 	if !ok {
@@ -889,9 +897,13 @@ func (c *classifier) ghAPI(r ghReading, argvW []string, sc *scope, via string) {
 	// Fields.
 	var fields []apiField
 	fieldsKnown := true
+	// anyField: the body may hold any field, one the line names included.
+	anyField := false
 	for _, f := range r.flagsNamed("--raw-field", "--field") {
 		if !f.has || !f.value.literal {
 			fieldsKnown = false
+			key, _, eq := strings.Cut(f.value.val, "=")
+			anyField = anyField || !eq || strings.Contains(key, NonLiteral)
 			continue
 		}
 		k, v, _ := strings.Cut(f.value.val, "=")
@@ -907,19 +919,24 @@ func (c *classifier) ghAPI(r ghReading, argvW []string, sc *scope, via string) {
 		fields = append(fields, apiField{key: k, val: v, literal: lit})
 	}
 	if len(r.flagsNamed("--input")) > 0 {
-		fieldsKnown = false
+		fieldsKnown, anyField = false, true
+	}
+	if anyField {
+		for i := range fields {
+			fields[i].literal = false
+		}
 	}
 	method := "GET"
 	if len(fields) > 0 || !fieldsKnown {
 		method = "POST"
 	}
-	unsure := r.hidden
+	unsure := r.hidden || r.shifted
 	if ms := r.flagsNamed("--method"); len(ms) > 0 {
 		body := method == "POST"
 		method = "GET"
 		for _, f := range ms {
 			if !f.has || !f.value.literal {
-				unres(ReasonNonLiteralWord, ghKinds...)
+				unres(ReasonGhFlags, ghKinds...)
 				return
 			}
 			// The method's case doesn't matter. Of two, one that writes
