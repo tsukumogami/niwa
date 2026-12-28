@@ -1547,6 +1547,48 @@ Only `niwa reap` and `niwa retire` act on the record, since they move the
 files before they remove anything. `niwa destroy`, `niwa cleanup` and the
 worktree commands release nothing for it.
 
+### An instance a program holds
+
+A program that hosts Claude Code itself can use [the library](library.md) to
+hold the instance its session is in, since such a session is on none of the lists
+niwa reads. The hold is a record in the workspace's `.niwa-launch/holders/`, one
+file for each session. While a program holds a session:
+
+- Every removal pass, `niwa reap` among them, leaves the instance and all of its
+  files, and keeps the session's own records.
+- `niwa stop`, `niwa cleanup`, `niwa retire`, `niwa destroy`, `niwa reset` and
+  `niwa watch discard` refuse the instance, with the reason `held-by-program` where
+  they print one. No flag waives it, `--force` included.
+- `niwa destroy --workspace` refuses the whole workspace.
+
+`niwa worktree destroy` still removes the one worktree a person names.
+
+A registration the program began and never finished does the same for 30 minutes.
+A record niwa can't read counts as a hold. When niwa can't tell which instance it
+is of, it keeps every instance it may be of.
+
+The program ends its hold when the session is over, and the ordinary rules then
+decide about the instance. When the program is gone, a person ends the hold:
+
+```text
+niwa hold end [--workspace <root-or-name>] <session-id>
+```
+
+The session id is the one niwa names when it keeps the instance. The command shows
+the program, the session and the instance, and asks for a code typed at the
+controlling terminal. No flag skips the code. It removes nothing: a later
+`niwa reap` may, by the ordinary rules. A record that can't be read has nothing to
+write the end into, so ending that hold removes the record.
+
+It refuses while a process of the session runs, or one works in the instance,
+and when niwa can't tell. The message has the id of the process it found. Like `niwa discard`,
+it refuses from inside an instance, from an agent session and from a caller niwa
+can't place as a person at a terminal.
+
+A file in `holders/` whose name is no session id keeps instances too, and no
+session id ends it. The command names it with its path. Move it away or delete it
+by hand.
+
 ### What keeps a staged review
 
 A `niwa watch` review's instance is kept because its staged record names it.
