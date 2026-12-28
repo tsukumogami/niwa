@@ -1572,6 +1572,11 @@ A registration the program began and never finished does the same for 30 minutes
 A record niwa can't read counts as a hold. When niwa can't tell which instance it
 is of, it keeps every instance it may be of.
 
+When `.niwa-launch` or its `holders/` folder can't be used, because it is a
+symbolic link for example, every instance counts as held. The passes and the
+worktree sweep keep it all, and the commands above refuse and name the path. Keep
+the records in the folder when you repair it.
+
 The program ends its hold when the session is over, and the ordinary rules then
 decide about the instance. When the program is gone, a person ends the hold:
 
