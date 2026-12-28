@@ -156,7 +156,7 @@ func leftOut(kind, name string) bool {
 //	NIWA_TEST_EVERY_RECORDED_CASE=1 go test -v -run TestDispatchRecorded .
 func TestDispatchRecorded(t *testing.T) {
 	syscall.Umask(0o022)
-	niwa, agent := buildNiwa(t), buildTool(t, "./test/standin/agent")
+	niwa, agent := buildNiwa(t), buildStandIn(t)
 	kinds := recordedKinds()
 	for _, name := range leftOutOnMacOS.kinds {
 		if !slices.ContainsFunc(kinds, func(k recordedKind) bool { return k.name == name }) {

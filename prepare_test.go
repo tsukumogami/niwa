@@ -40,7 +40,7 @@ func prepareHere(t *testing.T) (*launchFixture, niwa.PrepareOptions) {
 // prepareKind is prepareHere on a workspace of kind.
 func prepareKind(t *testing.T, kind recordedKind) (*launchFixture, niwa.PrepareOptions) {
 	t.Helper()
-	w := newLaunchFixture(t, buildNiwa(t), buildTool(t, "./test/standin/agent"), kind)
+	w := newLaunchFixture(t, buildNiwa(t), buildStandIn(t), kind)
 	before := os.Environ()
 	set := func(env []string) {
 		os.Clearenv()
