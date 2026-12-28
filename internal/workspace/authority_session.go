@@ -4,6 +4,8 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+
+	"github.com/tsukumogami/niwa/internal/lineage"
 )
 
 // AuthoritySessionError is a record that says which session an authority record
@@ -58,6 +60,10 @@ func AuthorityRecordSession(root, dispatchID string) (sessionID, record string, 
 			class = bad.Class
 		}
 		return "", "", &AuthoritySessionError{Path: path, Class: class, Err: err}
+	}
+	if found && entry.Parsed.LaterVersion {
+		// It can name a session where this niwa doesn't look.
+		return "", "", &AuthoritySessionError{Path: path, Class: "is of a later version", Err: lineage.ErrLaterVersion}
 	}
 	if !found || entry.Parsed.Entry.SessionID == "" {
 		return "", "", nil

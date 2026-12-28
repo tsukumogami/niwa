@@ -73,7 +73,7 @@ func CheckHolder(program, copyID string) error {
 // hold-unsettled.
 //
 // Once Compose has launched a session in an instance, no other is registered in
-// it.
+// it, and that one in no other instance.
 //
 // The instance's lock is held throughout, and so is that of the instance the
 // session was registered in before. Neither is waited for: a taken one is an
@@ -230,6 +230,11 @@ func (r Registering) checkFree(before *HolderRecord) (*workspace.SessionMapping,
 		if before.Program != r.Program || before.CopyID != r.CopyID {
 			return nil, refuse("session %s is registered to another program, or to another copy of this one", r.SessionID)
 		}
+	}
+	if err := r.checkNotLaunchedElsewhere(before); err != nil {
+		return nil, err
+	}
+	if before != nil {
 		if before.Holds() && workspace.CanonicalPath(before.Instance) != r.Instance {
 			// Only a folder that is surely gone frees the session.
 			if _, err := os.Lstat(before.Instance); !errors.Is(err, fs.ErrNotExist) {
@@ -257,22 +262,6 @@ func (r Registering) checkFree(before *HolderRecord) (*workspace.SessionMapping,
 		}
 	}
 
-	inUse := func(by string) error {
-		return enginebase.Refuse(clidoc.ReasonSessionInUse, "session id %s is in use: %s", r.SessionID, by)
-	}
-	ours := func(dispatchID string) bool {
-		return dispatchID == r.DispatchID ||
-			before != nil && dispatchID != "" && (dispatchID == before.DispatchID || dispatchID == before.MappingDispatchID)
-	}
-	records, err := workspace.ListLaunchRecords(r.Root)
-	if err != nil {
-		return nil, fmt.Errorf("reading the launch records: %w", err)
-	}
-	for _, rec := range records {
-		if rec.Err == nil && rec.Record.SessionID == r.SessionID && !ours(rec.Record.DispatchID) {
-			return nil, inUse("niwa started a session with it")
-		}
-	}
 	m, err := workspace.ReadSessionMapping(r.Root, r.SessionID)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, nil
@@ -280,10 +269,45 @@ func (r Registering) checkFree(before *HolderRecord) (*workspace.SessionMapping,
 	if err != nil {
 		return nil, fmt.Errorf("reading the session's record: %w", err)
 	}
-	if !ours(m.DispatchID) {
-		return nil, inUse("niwa has a record of a session with it")
+	ours := m.DispatchID == r.DispatchID ||
+		before != nil && m.DispatchID != "" && (m.DispatchID == before.DispatchID || m.DispatchID == before.MappingDispatchID)
+	if !ours {
+		return nil, enginebase.Refuse(clidoc.ReasonSessionInUse, "session id %s is in use: niwa has a record of a session with it", r.SessionID)
 	}
 	return &m, nil
+}
+
+// checkNotLaunchedElsewhere refuses a session that was launched in another
+// instance, also when this holder launched it, has ended its hold, or the instance
+// is gone. The earlier registration's own records are asked too: a launch that was
+// cut short can have left one that names the session and no launch record.
+func (r Registering) checkNotLaunchedElsewhere(before *HolderRecord) error {
+	launchedIn := func(instance string) error {
+		return enginebase.Refuse(clidoc.ReasonSessionInUse, "session %s was launched in %s; use a new session id for another instance", r.SessionID, instance)
+	}
+	records, err := workspace.ListLaunchRecords(r.Root)
+	if err != nil {
+		return fmt.Errorf("reading the launch records: %w", err)
+	}
+	for _, rec := range records {
+		if rec.Err == nil && rec.Record.SessionID == r.SessionID && rec.Record.DispatchID != r.DispatchID {
+			return launchedIn(filepath.Join(r.Root, rec.Record.InstanceName))
+		}
+	}
+	if before == nil || before.DispatchID == r.DispatchID {
+		return nil
+	}
+	id, _, err := workspace.AuthorityRecordSession(r.Root, before.DispatchID)
+	var unread *workspace.AuthoritySessionError
+	switch {
+	case errors.As(err, &unread):
+		return fmt.Errorf("niwa can't read %s, which says whether session %s was launched in %s (%s); have a person repair it, or use a new session id", unread.Path, r.SessionID, before.Instance, unread.Class)
+	case err != nil:
+		return err
+	case id == r.SessionID:
+		return launchedIn(before.Instance)
+	}
+	return nil
 }
 
 // dropUnfinished removes what registrations of other sessions left in this

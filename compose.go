@@ -93,7 +93,8 @@ type launching struct {
 // a call wrote whose process was killed stays, and the session is held then too.
 //
 // An instance has one launched session: once a call wrote its records, the instance
-// takes no other, whether or not that session was ever started.
+// takes no other, whether or not that session was ever started. The first call
+// removes niwa's records of sessions that were registered there and never launched.
 //
 // It takes the instance's lock and doesn't wait for it: ErrLockHeld matches the
 // error, and the call can be made again. ErrLockUnsupported matches it on a

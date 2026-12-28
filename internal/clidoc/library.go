@@ -49,7 +49,8 @@ const (
 	ReasonInstanceNotPrepared = "instance-not-prepared"
 	// ReasonInstanceRemoving: the removal of the instance has begun.
 	ReasonInstanceRemoving = "instance-removing"
-	// ReasonSessionInUse: niwa started a session with the session id.
+	// ReasonSessionInUse: niwa started a session with the session id, or a
+	// program launched one with it in another instance.
 	ReasonSessionInUse = "session-in-use"
 	// ReasonInstanceUsed: another session was launched in the instance.
 	ReasonInstanceUsed = "instance-used"

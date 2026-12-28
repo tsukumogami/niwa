@@ -697,7 +697,8 @@ an earlier call stays as it was. When niwa can't make sure of that, the reason i
 registration, which keeps the instance for 30 minutes and no longer. When you
 don't know whether a call got through, make it again: registering what is
 registered already succeeds. After a call that failed or was killed, you can also
-register the session in another instance.
+register the session in another instance. Once its launch was composed, a session
+stays in its instance, and another instance needs a new session id.
 
 `EndHold` takes plain values, so it works after your program was restarted. It
 removes nothing, and it refuses while a process of the session runs. Ending a hold
@@ -714,14 +715,14 @@ holds that lock from `LockInstance`.
 
 | Reason | Call | What to do |
 |--------|------|------------|
-| `instance-not-prepared` | `RegisterSession` | Pass what `PrepareInstance` returned in this process. After a restart, end the hold a session has in the earlier instance and prepare another, for a session with a new id |
+| `instance-not-prepared` | `RegisterSession` | Pass what `PrepareInstance` returned in this process. If your program was restarted, prepare another instance and use a new session id, and end the hold on the earlier session once you're done with it |
 | `request-invalid` | both | Correct the name in `Holder`: 1 to 64 ASCII letters, digits or any of `.`, `_` and `-` |
 | `session-id-invalid` | both | Give a lowercase UUID |
 | `inside-agent-session` | both | Run your program outside an agent's session |
 | `caller-unplaced` | both | niwa couldn't tell whether an agent runs your program. Start it another way, such as from a terminal of your own |
 | `instance-gone` | `RegisterSession` | Prepare another instance: this one isn't there, or another is at its path |
 | `instance-removing` | `RegisterSession` | Prepare another instance: the removal of this one has begun |
-| `session-in-use` | `RegisterSession` | Make a new session id: niwa has a session with this one |
+| `session-in-use` | `RegisterSession` | Make a new session id: niwa has a session with this one, or its launch was composed in another instance |
 | `held-by-program` | both | Another program or copy has the session. From `RegisterSession` it can also be that the session is held in another instance, or that the instance holds another session, one whose launch wasn't composed: end that hold first |
 | `instance-used` | `RegisterSession` | Prepare another instance: the launch of another session was composed in this one |
 | `hold-unreadable` | both | Have a person repair what the message names. When that is a folder, they keep the holder records in it. When it is one record, they can end the hold with `niwa hold end` instead. When the message says the workspace's configuration is being replaced, call again |
@@ -772,13 +773,20 @@ settings file anew, so don't compose while the session runs.
 An instance has one launched session. Once `ComposeLaunch` has written the records
 of one, `RegisterSession` and `ComposeLaunch` refuse any other session there with
 `instance-used`, whether or not the first was ever started and also after its hold
-has ended. Prepare another instance for another session. The first one's instance
-goes as a dispatched worker's does: once its hold has ended and its session is over,
-a removal pass takes it, unless work in it is still to be saved.
+has ended. Prepare another instance for another session. Once its hold has
+ended, a removal pass can take the first one's instance, even if its session could
+still be resumed. Only work in it that is still to be saved, or another reason to
+keep it, holds it back. So end the hold only when your program is done with the
+session.
 
-When a start fails, use the same session id again. Compose again for the next start,
-and register the session first if you ended its hold. A session that `niwa resume`
-gave a new id counts as that one from then on, so its old id is refused.
+The first `ComposeLaunch` in an instance also removes niwa's records of sessions that
+were registered there before and never composed.
+
+When a start fails while your program runs, use the same session id again. Compose
+again for the next start, and register the session first if you ended its hold. A
+session that `niwa resume` gave a new id counts as that one from then on, so its old
+id is refused. A program that was restarted can't start the earlier session again
+through these calls yet.
 
 Every launch of a session has the same `--session-id`. How to start a session again
 once it has run isn't covered yet.
@@ -787,7 +795,8 @@ A call that fails takes back what it wrote, and nothing an earlier call wrote. T
 session stays held, so compose again or end the hold. A call whose process was
 killed leaves what it wrote, and the instance stays held too. Your program can't
 compose for that session after a restart, because the registration went with the
-process: end the hold, and prepare another instance for a session with a new id.
+process: prepare another instance and use a new session id, and end the hold on the
+earlier session once you're done with it.
 
 A `Launch` holds the session's variables and the task. Printing, logging and
 encoding it leave both out, as they do for `PrepareOptions` and

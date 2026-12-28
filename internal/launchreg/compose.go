@@ -174,7 +174,7 @@ func checkLaunched(root, instance, dispatchID, sessionID string) (launched bool,
 	var unread *workspace.AuthoritySessionError
 	switch {
 	case errors.As(err, &unread):
-		return false, fmt.Errorf("niwa can't read %s, which says which session was launched in %s (%s); have a person repair it, or prepare a new instance", unread.Path, instance, unread.Class)
+		return false, fmt.Errorf("niwa can't read %s, the record of the session launched in %s (%s); have a person repair it, or prepare a new instance", unread.Path, instance, unread.Class)
 	case err != nil:
 		return false, err
 	case id != "" && id != sessionID:
@@ -221,7 +221,7 @@ func (c Composing) planFirst(now time.Time) ([]composeWrite, error) {
 		filepath.Join(workspace.LineageDir(c.Root), c.DispatchID+".json"),
 	} {
 		if _, err := os.Lstat(path); !errors.Is(err, fs.ErrNotExist) {
-			return nil, fmt.Errorf("%s is there and niwa can't tell which session it is of; prepare a new instance", path)
+			return nil, fmt.Errorf("%s is there and niwa can't tell which session it belongs to; prepare a new instance", path)
 		}
 	}
 	mappings, err := workspace.ListSessionMappings(c.Root)
@@ -233,10 +233,23 @@ func (c Composing) planFirst(now time.Time) ([]composeWrite, error) {
 		if m.DispatchID != c.DispatchID || m.SessionID == c.SessionID {
 			continue
 		}
+		removed := false
 		writes = append(writes, composeWrite{
 			what: "the removal of session " + m.SessionID + "'s record",
-			do:   func() error { return deleteMapping(c.Root, m.SessionID) },
-			undo: func() error { return restoreMapping(c.Root, m) },
+			do: func() error {
+				// It can have been registered in another instance since.
+				if now, err := workspace.ReadSessionMapping(c.Root, m.SessionID); err == nil && now.DispatchID != c.DispatchID {
+					return nil
+				}
+				removed = true
+				return deleteMapping(c.Root, m.SessionID)
+			},
+			undo: func() error {
+				if !removed {
+					return nil
+				}
+				return restoreMapping(c.Root, m)
+			},
 		})
 	}
 	entry := LineageEntry(c.DispatchID, filepath.Base(c.Instance), c.Launch.Agent, now)

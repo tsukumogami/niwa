@@ -66,6 +66,66 @@ func TestOneSession_ASecondIsRefused(t *testing.T) {
 	})
 }
 
+// A launched session stays in its instance: it is registered in no other, even by
+// its own holder, once its hold has ended or its instance is gone, and nothing is
+// written. One that was registered and never launched can move.
+func TestOneSession_StaysInItsInstance(t *testing.T) {
+	for name, tc := range map[string]struct {
+		set   func(t *testing.T, r Registering)
+		moves bool
+	}{
+		"held": {set: func(t *testing.T, r Registering) { must(t, Compose(t.Context(), r.composing())) }},
+		"its hold ended": {set: func(t *testing.T, r Registering) {
+			must(t, Compose(t.Context(), r.composing()))
+			must(t, EndHold(t.Context(), r.ending(t)))
+		}},
+		"its instance gone": {set: func(t *testing.T, r Registering) {
+			must(t, Compose(t.Context(), r.composing()))
+			must(t, os.RemoveAll(r.Instance))
+		}},
+		"its launch cut short after the first record": {set: func(t *testing.T, r Registering) {
+			killedAt(t, 1, true, func() error { return Compose(t.Context(), r.composing()) })
+			must(t, EndHold(t.Context(), r.ending(t)))
+		}},
+		"never launched": {set: func(t *testing.T, r Registering) { must(t, EndHold(t.Context(), r.ending(t))) }, moves: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := registered(t)
+			tc.set(t, r)
+			other := newRegistering(t, r.Root, "ws+b", secondDispatch)
+			before := tree(t, r.Root)
+			err := Register(t.Context(), other)
+			if tc.moves {
+				must(t, err)
+				must(t, Compose(t.Context(), other.composing()))
+				return
+			}
+			wantReason(t, err, clidoc.ReasonSessionInUse)
+			want := "session " + holderSession + " was launched in " + r.Instance + "; use a new session id for another instance"
+			if err == nil || !strings.HasSuffix(err.Error(), want) {
+				t.Errorf("the refusal is %v, want %s", err, want)
+			}
+			wantTree(t, r.Root, before)
+		})
+	}
+	t.Run("a record nobody can read", func(t *testing.T) {
+		r := registered(t)
+		must(t, Compose(t.Context(), r.composing()))
+		must(t, EndHold(t.Context(), r.ending(t)))
+		path, err := workspace.LaunchRecordPath(r.Root, r.DispatchID)
+		must(t, err)
+		must(t, os.WriteFile(path, []byte("{"), 0o600))
+		other := newRegistering(t, r.Root, "ws+b", secondDispatch)
+		before := tree(t, r.Root)
+		err = Register(t.Context(), other)
+		wantReason(t, err, "")
+		if err == nil || !strings.Contains(err.Error(), "niwa can't read "+path) {
+			t.Errorf("the error is %v", err)
+		}
+		wantTree(t, r.Root, before)
+	})
+}
+
 // A session that a resume gave a new id is launched under that one: the old id is
 // refused as any other is, and the new one keeps what a person gave the session.
 func TestOneSession_AfterAResumeWithANewID(t *testing.T) {
@@ -92,17 +152,20 @@ func TestOneSession_AfterAResumeWithANewID(t *testing.T) {
 func TestOneSession_ARecordNobodyCanRead(t *testing.T) {
 	record, err := workspace.LaunchRecordPath("", holderDispatch)
 	must(t, err)
-	for name, path := range map[string]string{
-		"the launch record": record,
-		"the lineage entry": filepath.Join(workspace.LineageDir(""), holderDispatch+".json"),
+	entry := filepath.Join(workspace.LineageDir(""), holderDispatch+".json")
+	for name, tc := range map[string]struct{ path, text string }{
+		"the launch record":                 {record, "{"},
+		"the lineage entry":                 {entry, "{"},
+		"the lineage entry of a later niwa": {entry, `{"schema":"niwa.lineage.entry/v9","dispatch_id":"` + holderDispatch + `"}`},
 	} {
+		path := tc.path
 		t.Run(name, func(t *testing.T) {
 			r := registered(t)
 			must(t, Compose(t.Context(), r.composing()))
 			launch, err := workspace.LaunchRecordPath(r.Root, r.DispatchID)
 			must(t, err)
 			must(t, os.Remove(launch))
-			must(t, os.WriteFile(filepath.Join(r.Root, path), []byte("{"), 0o600))
+			must(t, os.WriteFile(filepath.Join(r.Root, path), []byte(tc.text), 0o600))
 			before := tree(t, r.Root)
 			for who, err := range map[string]error{
 				"the same session, registered": Register(t.Context(), r),
@@ -110,7 +173,7 @@ func TestOneSession_ARecordNobodyCanRead(t *testing.T) {
 				"another session":              Register(t.Context(), second(r)),
 			} {
 				wantReason(t, err, "")
-				if err == nil || !strings.Contains(err.Error(), "niwa can't read "+filepath.Join(r.Root, path)) {
+				if err == nil || !strings.Contains(err.Error(), "niwa can't read "+filepath.Join(r.Root, path)+", the record of the session launched in "+r.Instance+" (") {
 					t.Errorf("%s: %v", who, err)
 				}
 			}
