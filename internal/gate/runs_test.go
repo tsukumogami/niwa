@@ -188,11 +188,25 @@ func TestRunReasonsAreWhole(t *testing.T) {
 			}
 		}
 	}
-	for why, want := range map[string]string{ReasonRunAnswer: "or the run has no jobs", ReasonRunTimeLimit: "re-run a job by its run's id"} {
+	// Only a job's re-run can go by its run's id instead.
+	byRun := "gh run rerun <run id> --failed"
+	for _, tc := range []struct {
+		cmd, why, want string
+		has            bool
+	}{
+		{"gh run rerun 1", ReasonRunAnswer, "or the run has no jobs", true},
+		{"gh run rerun 1", ReasonRunAnswer, "a new push or dispatch can start a fresh run", true},
+		{"gh run rerun --job 7", ReasonRunTimeLimit, byRun, true},
+		{"gh run rerun --job=7", ReasonRunTimeLimit, byRun, true},
+		{"gh run rerun -j 7", ReasonRunTimeLimit, byRun, true},
+		{"gh api -X POST repos/o/r/actions/jobs/7/rerun", ReasonRunTimeLimit, byRun, true},
+		{"gh run rerun 1", ReasonRunTimeLimit, byRun, false},
+		{"gh workflow run x.yml", ReasonRunTimeLimit, byRun, false},
+	} {
 		op := shellops.Operation{Kind: shellops.Unresolved, CouldBe: []shellops.Kind{shellops.ReleaseWorkflow},
-			Reason: why, Argv: strings.Fields("gh run rerun --job 7")}
-		if r := unresolvedReason(op, true); !strings.Contains(r, want) {
-			t.Errorf("%s: reason %q lacks %q", why, r, want)
+			Reason: tc.why, Argv: strings.Fields(tc.cmd)}
+		if r := unresolvedReason(op, true); strings.Contains(r, tc.want) != tc.has || len(r) >= MaxReason {
+			t.Errorf("%s, %s: reason %q, want %q in it: %v", tc.cmd, tc.why, r, tc.want, tc.has)
 		}
 	}
 	op := shellops.Operation{Kind: shellops.Unresolved, CouldBe: []shellops.Kind{shellops.ReleaseWorkflow}, Reason: ReasonRunNotFound,

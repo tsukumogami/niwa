@@ -135,7 +135,19 @@ func ResolveRuns(ops []shellops.Operation, lookup RunLookup, isRelease func(stri
 // hintRerunAnswer is ReasonRunAnswer's hint for a re-run. The lookup reads no
 // file for one, so the dispatch's hint would ask for something that doesn't
 // help.
-const hintRerunAnswer = "GitHub's answers about the run, its job and its workflow are incomplete or don't agree, or the run has no jobs, so the gate can't tell which workflow it is; a session holding cut-release can run it"
+const hintRerunAnswer = "GitHub's answers about the run, its job and its workflow are incomplete or don't agree, or the run has no jobs, so the gate can't tell its workflow; a new push or dispatch can start a fresh run, or a session holding cut-release can run it"
+
+// hintJobTimeLimit is ReasonRunTimeLimit's hint for a job's re-run, which can
+// take a round trip more than its run's.
+const hintJobTimeLimit = "the gate's time limit for reading a workflow (1 s at most) passed before GitHub had answered; run the command again, or gh run rerun <run id> --failed if it stays refused"
+
+// namesJob reports whether a re-run's words name a job. It only words the
+// refusal.
+func namesJob(argv []string) bool {
+	return slices.ContainsFunc(argv, func(w string) bool {
+		return strings.HasPrefix(w, "--job") || strings.HasPrefix(w, "-j") || strings.Contains(w, "/actions/jobs/")
+	})
+}
 
 // hintRerunNotFound is ReasonRunNotFound's hint for a re-run.
 const hintRerunNotFound = "GitHub has no such run, job or workflow, or gh's login can't see the repository; check the id and the repository, since the same command stays refused"

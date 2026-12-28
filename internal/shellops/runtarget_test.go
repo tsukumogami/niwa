@@ -238,7 +238,7 @@ func TestDispatchTargetRef(t *testing.T) {
 		{api + " --input body.json", nil},
 		{api + " -F ref=null", nil},
 		{"gh api -X POST 'repos/o/r/actions/workflows/test.yml/dispatches?ref=dev'", nil},
-		{"gh api -X POST repos/o/r/actions/workflows/test%2Eyml/dispatches -f ref=dev", nil},
+		{"gh api -X POST repos/%6F/r/actions/workflows/test.yml/dispatches -f ref=dev", nil},
 		{"gh api -X POST 'repos/o/r/actions/workflows/test.yml/dispatches#x' -f ref=dev", nil},
 	} {
 		found := false
