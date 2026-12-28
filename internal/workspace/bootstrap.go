@@ -215,9 +215,10 @@ func RunBootstrap(ctx context.Context, params BootstrapParams) (BootstrapResult,
 	// repo) may populate <ws>/<instanceName>
 	// partway and then fail; the implicit contract for the create step
 	// is "either Applier.Create returns nil OR an instance dir it made
-	// does not survive". Applier.Create itself removes a dir it made on
-	// every error return (see createFolder) so a fresh failure does not
-	// leave a half-built instance dir.
+	// does not survive, unless a setup script left work in it". The create
+	// itself removes a dir it made on every error return (see createFolder) so
+	// a fresh failure does not leave a half-built instance dir, or says in its
+	// error why it kept one.
 	// Per PRD R7, session-step and commit-step failures must PRESERVE
 	// the instance, so no defer is armed here: any failure AFTER this
 	// point keeps the instance dir on disk.

@@ -6,6 +6,9 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
+
+	"github.com/tsukumogami/niwa/internal/shellword"
 )
 
 // The named points of a create where a test can stop it, to reproduce a kill
@@ -27,7 +30,8 @@ var createStepHook = func(step string) error { return nil }
 
 // createFolder is the directory a create builds in, and what the create may do
 // with it when it fails. Only a folder this create made, or one its caller
-// claimed for it that held nothing else, is the create's to remove.
+// claimed for it that held nothing else, is the create's to remove, and once a
+// setup script may have run there only when it holds no work (whyKept).
 type createFolder struct {
 	path  string
 	owned bool
@@ -36,15 +40,30 @@ type createFolder struct {
 	marker []byte
 	// hadStateDir says a found folder already had a .niwa, a link included.
 	hadStateDir bool
+	// setup says whether a setup script may have run in an owned folder.
+	setup *setupRecord
+	// keepOnFailure and removeOnFailure are the CreateOptions fields.
+	keepOnFailure   func(instanceRoot string) string
+	removeOnFailure bool
 }
 
-// KeptInstanceError is a failure in a folder that was there before the create:
-// the folder was kept. The failure is the create's, or one its caller had after
-// the create (CreateOutcome.KeepFound). It wraps the failure itself.
+// KeptInstanceError is a failure that left the folder at Path: one that was
+// there before the create, or, with a Reason, one the create made in which a
+// setup script may have left work. The failure is the create's, or one its
+// caller had after the create (CreateOutcome.KeepFound). It wraps the failure
+// itself.
 type KeptInstanceError struct {
 	Path string
 	Err  error
+	// Reason is why a folder the create made stays; empty for one it found.
+	Reason string
+	// ByHand says niwa destroy can't take the folder, since its instance marker
+	// can't be read.
+	ByHand bool
 }
+
+// handRemovalGuide says how to remove an instance directory by hand.
+const handRemovalGuide = "https://github.com/tsukumogami/niwa/blob/main/docs/guides/half-made-and-half-removed.md#removing-one-by-hand"
 
 func (e *KeptInstanceError) Error() string {
 	return e.Err.Error() + "\n" + e.Notice()
@@ -52,9 +71,20 @@ func (e *KeptInstanceError) Error() string {
 
 func (e *KeptInstanceError) Unwrap() error { return e.Err }
 
-// Notice says the folder was kept, and what in it the create may still have
-// changed.
+// Notice says the folder was kept, and why and what to do about it, or for one
+// the create found, what in it the create may still have changed.
 func (e *KeptInstanceError) Notice() string {
+	if e.Reason != "" {
+		kept := "niwa kept the folder " + e.Path + ", because a setup script may have left work in it: " + e.Reason + ". Push or copy out what you need from it. "
+		if e.ByHand {
+			return kept + "niwa can't read its records there, so then delete the folder yourself: " + handRemovalGuide
+		}
+		name := shellword.Quote(filepath.Base(e.Path))
+		if strings.HasPrefix(name, "-") {
+			name = "-- " + name
+		}
+		return kept + "Then this removes it: niwa destroy " + name
+	}
 	return "The folder " + e.Path + " was there before this create, so niwa kept it. " +
 		"Files niwa writes there, such as CLAUDE.md, may have been overwritten, " +
 		"and a repository folder without a .git may have been cleared."
@@ -110,18 +140,61 @@ func holdsOnlyClaim(dir string) bool {
 
 // discard ends a create that failed with err (without being killed) and
 // returns the error to report. A folder the create owns is removed, so a
-// failure leaves nothing behind. One it found is kept, with its instance
-// marker back as it was. A simulated kill leaves everything, as a real one
-// does.
+// failure leaves nothing behind, unless a setup script may have left work in
+// it (whyKept): then it stays with its marker, half-made, and the error says
+// why. One it found is kept, with its instance marker back as it was. A
+// simulated kill leaves everything, as a real one does.
 func (f createFolder) discard(err error) error {
 	if errors.Is(err, errSimulatedKill) {
 		return err
 	}
 	if f.owned {
+		if kept := f.keepWork(err); kept != nil {
+			return kept
+		}
 		_ = os.RemoveAll(f.path)
 		return err
 	}
 	return f.keep(err)
+}
+
+// keepWork is the error of a create that failed with err and whose own folder
+// has to stay, or nil when the folder may go.
+func (f createFolder) keepWork(err error) error {
+	reason, byHand := f.whyKept()
+	if reason == "" {
+		return nil
+	}
+	return &KeptInstanceError{Path: f.path, Err: err, Reason: reason, ByHand: byHand}
+}
+
+// whyKept is why a folder the create owns has to stay after a failure, or ""
+// when it may go. byHand says its instance marker can't be read.
+//
+// Until a setup script may have run, only niwa has written there. From then
+// on the caller's KeepOnFailure decides, and anything that leaves the question
+// open keeps: no KeepOnFailure, niwa's own files not recorded, a marker that
+// can't be read. RemoveOnFailure without a KeepOnFailure removes regardless.
+func (f createFolder) whyKept() (reason string, byHand bool) {
+	if f.setup == nil || !f.setup.ran {
+		return "", false
+	}
+	if f.keepOnFailure == nil && f.removeOnFailure {
+		return "", false
+	}
+	_, stateErr := LoadState(f.path)
+	if f.keepOnFailure == nil {
+		reason = "niwa can't tell whether it did"
+	} else {
+		reason = f.keepOnFailure(f.path)
+	}
+	if reason == "" && f.setup.err != nil {
+		reason = fmt.Sprintf("niwa couldn't record which files there are its own: %v", f.setup.err)
+	}
+	if reason == "" && stateErr != nil {
+		reason = fmt.Sprintf("niwa can't read its own records there: %v", stateErr)
+	}
+	return reason, stateErr != nil
 }
 
 // keep puts a found folder's instance marker back and wraps err to say the
@@ -213,10 +286,17 @@ func foundAtCreatePath(path string) error {
 // a delivery outside it, or the last pending marker, failed: then the Claude
 // Code trust it was given is withdrawn with it. The caller still holds the
 // instance's lock. The returned error is err, or err with what niwa couldn't
-// remove.
-func (a *Applier) removeFailedCreate(workspaceRoot, instanceRoot string, delivered bool, err error) error {
-	if errors.Is(err, errSimulatedKill) {
+// remove. A folder with a reason to stay (createFolder.whyKept) stays.
+func (a *Applier) removeFailedCreate(workspaceRoot string, folder createFolder, delivered bool, err error) error {
+	instanceRoot := folder.path
+	var kept *KeptInstanceError
+	if errors.Is(err, errSimulatedKill) || errors.As(err, &kept) {
 		return err
+	}
+	if delivered {
+		if kept := folder.keepWork(err); kept != nil {
+			return kept
+		}
 	}
 	var removeErr error
 	if delivered {

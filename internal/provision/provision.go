@@ -245,7 +245,8 @@ func Instance(ctx context.Context, opts Options) (res Result, failed error) {
 	if err != nil {
 		// The keys collected before the failure travel with it. A strict
 		// refusal is the one failure whose explanation is the report, and the
-		// hook caller cannot read it off disk: Create removed the instance it made.
+		// hook caller cannot read it off disk: Create removed the instance it
+		// made, or kept it unfinished.
 		return Result{Keys: keys.Report(), Notices: notices, Mirrors: mirrors, BorrowNotices: borrowNotices}, err
 	}
 

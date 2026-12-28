@@ -1477,6 +1477,39 @@ func theRepoExistsInInstance(ctx context.Context, groupRepo, instance string) er
 	return nil
 }
 
+// aSourceRepoWithTheSetupScript makes a source repo whose one setup script,
+// scripts/setup/10-setup.sh, is body.
+func aSourceRepoWithTheSetupScript(ctx context.Context, name string, body *godog.DocString) (context.Context, error) {
+	s := getState(ctx)
+	if s == nil {
+		return ctx, fmt.Errorf("no test state")
+	}
+	url, err := s.gitServer.SourceRepoWithExecutables(name,
+		map[string]string{"README.md": "fixture\n"},
+		map[string]string{"scripts/setup/10-setup.sh": body.Content + "\n"})
+	if err != nil {
+		return ctx, fmt.Errorf("creating source repo %q: %w", name, err)
+	}
+	s.repoURLs[name] = url
+	return ctx, nil
+}
+
+// theLastCommitInRepoIs asserts the subject of a clone's last commit.
+func theLastCommitInRepoIs(ctx context.Context, groupRepo, instance, want string) error {
+	s := getState(ctx)
+	if s == nil {
+		return fmt.Errorf("no test state")
+	}
+	out, err := gitIn(filepath.Join(s.workspaceRoot, instance, filepath.FromSlash(groupRepo)), "log", "-1", "--format=%s")
+	if err != nil {
+		return err
+	}
+	if got := strings.TrimSpace(out); got != want {
+		return fmt.Errorf("the last commit in %s of %s is %q, want %q", groupRepo, instance, got, want)
+	}
+	return nil
+}
+
 // iWriteFileToRepoInInstance writes content to a file at the given relative
 // path inside a managed repo directory. The repo is identified as
 // "<group>/<repo>" (forward-slash separated); the file is created relative to

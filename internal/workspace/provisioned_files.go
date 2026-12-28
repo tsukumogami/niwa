@@ -53,7 +53,7 @@ var provisionedRecordBound = 20 * time.Second
 // records while the bytes still match, records what its own plugin pre-warm
 // changed, and never deletes the files (carryProvisionedFiles).
 //
-// It is called once, at the end of Applier.CreateWith, which every command
+// It is called at the end of Applier.CreateWith, which every command
 // that makes an instance goes through: right after the instance is
 // provisioned, before the command writes anything of its own there and
 // before any session works in it, when the only writers the
@@ -62,6 +62,10 @@ var provisionedRecordBound = 20 * time.Second
 // must not be called later. A file written after the call keeps the instance,
 // except settings.local.json when an apply's pre-warm accounts for all it
 // holds (prewarmWatch).
+//
+// A create that is about to run a setup script calls it before that too
+// (setupRecord.start), when niwa alone has written there. That record is what a
+// failed create is judged by; a finished one replaces it.
 //
 // A repository (a directory holding a .git entry) is left to the rule's
 // repository check and not walked, and so is the folder of a repository the

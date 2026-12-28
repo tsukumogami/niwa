@@ -12,8 +12,8 @@
 //
 // The collector is caller-supplied and run-scoped: a command surface creates
 // one, hands it to the applier, and drains it after the run returns — including
-// when the run returns an error. That is not incidental. Applier.Create removes
-// the instance directory and returns a bare error, so a report returned up the
+// when the run returns an error. That is not incidental. Applier.Create usually
+// removes the instance directory and returns a bare error, so a report returned up the
 // call stack would be discarded on exactly the failure path where a user most
 // needs every key enumerated.
 package keyreport

@@ -143,7 +143,9 @@ On passing the guard, the SessionStart branch:
    into the instance before any work.
 
 When the create fails, the folder it made is removed, so nothing is left
-behind. An empty folder that was already there under that name is kept, with
+behind, unless a repository's setup script may have left work in it: then it
+stays and the error says why (see
+[half-made instances](half-made-and-half-removed.md)). An empty folder that was already there under that name is kept, with
 whatever the create wrote into it, and the error says so. The hook makes nothing
 over a folder that holds anything: see the next section.
 

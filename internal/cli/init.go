@@ -226,7 +226,8 @@ func defaultRunBootstrap(ctx context.Context, cmd *cobra.Command, workspaceRoot,
 			return "", provision.BusyError(filepath.Join(wsRoot, instName), lockErr)
 		}
 		defer releaseInstance()
-		return applier.Create(ctx, result.Config, configDir, wsRoot, instName)
+		created, err := applier.CreateWith(ctx, result.Config, configDir, wsRoot, instName, workspace.CreateOptions{KeepOnFailure: keepFailedCreate(wsRoot)})
+		return created.InstanceRoot, err
 	}
 
 	createSessionWrapper := func(ctx context.Context, instanceRoot, repoName, purpose, branchPrefix string, gitInvoker workspace.GitInvoker) (string, string, string, error) {

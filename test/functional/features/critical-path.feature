@@ -74,7 +74,7 @@ Feature: Critical path: init, create, and apply
     When I run niwa init from config repo "myws"
     Then the exit code is 0
     When I run "niwa create myws"
-    Then the exit code is not 0
+    Then the exit code is 1
     And the instance "myws" does not exist
 
   # --- Overlay: convention discovery via file:// URL ---
@@ -238,7 +238,7 @@ Feature: Critical path: init, create, and apply
     When I run niwa init from config repo "myws"
     Then the exit code is 0
     When I run "niwa create myws"
-    Then the exit code is not 0
+    Then the exit code is 1
     And the error output contains "fatal:"
 
   # --- clone-output-ux: overlay sync produces no output (privacy) ---
@@ -379,6 +379,72 @@ Feature: Critical path: init, create, and apply
     And the instance "myws" exists
     And the file ".niwa/instance.json" exists in instance "myws"
 
+  # --- Regression: a failed create must not delete a setup script's work (issue #2022) ---
+  # The setup script commits, then removes a file niwa wrote, so the create fails
+  # at its last step, where it records its own files. The folder used to go with
+  # the commit in it.
+
+  @critical
+  Scenario: a create that fails after a setup script committed keeps the folder
+    Given a clean niwa environment
+    And a local git server is set up
+    And a source repo "myapp" exists with the setup script:
+      """
+      #!/bin/sh
+      set -e
+      echo work > work.txt
+      git add work.txt
+      git -c user.name=t -c user.email=t@example.com commit -q -m "setup work"
+      rm "$NIWA_INSTANCE_ROOT/workspace-context.md"
+      """
+    And a config repo "myws" exists with body:
+      """
+      [workspace]
+      name = "myws"
+
+      [groups.tools]
+
+      [repos.myapp]
+      url = "{repo:myapp}"
+      group = "tools"
+      """
+    And I set env "NIWA_TEST_REMOVAL_FILE_REMOTES" to "1"
+    When I run niwa init from config repo "myws"
+    Then the exit code is 0
+    When I run "niwa create myws"
+    Then the exit code is 1
+    And the error output contains "niwa kept the folder"
+    And the error output contains "tools/myapp"
+    And the error output contains "niwa destroy myws"
+    And the last commit in repo "tools/myapp" of instance "myws" is "setup work"
+
+  @critical
+  Scenario: a create that fails after a setup script that left nothing removes the folder
+    Given a clean niwa environment
+    And a local git server is set up
+    And a source repo "myapp" exists with the setup script:
+      """
+      #!/bin/sh
+      rm "$NIWA_INSTANCE_ROOT/workspace-context.md"
+      """
+    And a config repo "myws" exists with body:
+      """
+      [workspace]
+      name = "myws"
+
+      [groups.tools]
+
+      [repos.myapp]
+      url = "{repo:myapp}"
+      group = "tools"
+      """
+    And I set env "NIWA_TEST_REMOVAL_FILE_REMOTES" to "1"
+    When I run niwa init from config repo "myws"
+    Then the exit code is 0
+    When I run "niwa create myws"
+    Then the exit code is 1
+    And the instance "myws" does not exist
+
   # --- Regression: apply must not delete files in a repo folder that isn't a clone ---
   # The config gains a repo whose folder already holds a person's files. Apply
   # used to clear the folder after a first failed clone and clone into it.
@@ -415,7 +481,7 @@ Feature: Critical path: init, create, and apply
       group = "tools"
       """
     And I run "niwa apply --cascade myws"
-    Then the exit code is not 0
+    Then the exit code is 1
     And the error output contains "tools/myapp has files in it but isn't a git clone"
     And the file "tools/myapp/notes/work.txt" in instance "myws" contains "my work"
     And the file "tools/myapp/.git" does not exist in instance "myws"

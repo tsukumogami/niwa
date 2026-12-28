@@ -543,6 +543,9 @@ type pipelineOpts struct {
 	keepGoing bool
 	// recordAsWritten is CreateOptions.RecordAsWritten.
 	recordAsWritten bool
+	// setup is told right before the first setup script runs. nil for apply,
+	// retry and a create in a folder it found, which delete no instance.
+	setup *setupRecord
 	// onlyRepos, when set, names the repositories this run clones: the
 	// others are still discovered and classified, so the instance-level
 	// steps see every repository, but the mirror step, the clone loop and
@@ -726,11 +729,12 @@ func worktreeSetupLocation(repo, worktreePath string) string {
 //
 // A create that fails removes the instance directory only when this call made
 // it, or when ClaimedInstance is set and it held nothing but the claim marker.
-// Any other directory is kept, and the error is a KeptInstanceError.
+// Any other directory is kept, and the error is a KeptInstanceError. So is one
+// this call made once a repository's setup script may have left work in it
+// (CreateOptions.KeepOnFailure).
 //
-// Create is CreateWith with zero-valued options; niwa create, niwa reset and
-// niwa init go through it. niwa workspace make and provision.Instance call
-// CreateWith themselves.
+// Create is CreateWith with zero-valued options. Every command calls
+// CreateWith, itself or through provision.Instance.
 func (a *Applier) Create(ctx context.Context, cfg *config.WorkspaceConfig, configDir, workspaceRoot, instanceName string) (string, error) {
 	outcome, err := a.CreateWith(ctx, cfg, configDir, workspaceRoot, instanceName, CreateOptions{})
 	return outcome.InstanceRoot, err
@@ -774,6 +778,10 @@ func (a *Applier) CreateWith(ctx context.Context, cfg *config.WorkspaceConfig, c
 		}
 		return CreateOutcome{}, fmt.Errorf("creating instance directory: %w", err)
 	}
+	folder.keepOnFailure, folder.removeOnFailure = opts.KeepOnFailure, opts.RemoveOnFailure
+	if folder.owned {
+		folder.setup = &setupRecord{}
+	}
 	if opts.RemoveOnFailure {
 		// Something can appear there after the look above. The clean-up is set
 		// only once the folder is known to be this create's.
@@ -782,7 +790,7 @@ func (a *Applier) CreateWith(ctx context.Context, cfg *config.WorkspaceConfig, c
 		}
 		defer func() {
 			if failed != nil {
-				failed = a.removeFailedCreate(workspaceRoot, instanceRoot, outcome.InstanceRoot != "", failed)
+				failed = a.removeFailedCreate(workspaceRoot, folder, outcome.InstanceRoot != "", failed)
 				outcome = CreateOutcome{}
 			}
 		}()
@@ -882,6 +890,7 @@ func (a *Applier) CreateWith(ctx context.Context, cfg *config.WorkspaceConfig, c
 		keepGoing:            opts.KeepGoing,
 		reviewEnv:            a.ReviewInstance,
 		recordAsWritten:      opts.RecordAsWritten,
+		setup:                folder.setup,
 	})
 	if err != nil {
 		return CreateOutcome{}, folder.discard(err)
@@ -917,7 +926,9 @@ func (a *Applier) CreateWith(ctx context.Context, cfg *config.WorkspaceConfig, c
 	// Resolving installs into the developer's Claude Code config, so
 	// leave_user_config skips it.
 	if a.PrewarmDeclaredPlugins != nil && !result.leaveUserConfig {
+		watch := folder.setup.watchPrewarm(instanceRoot, result)
 		a.PrewarmDeclaredPlugins(ctx, instanceRoot, a.Reporter, a.SkipPluginInstall)
+		folder.setup.addPrewarmed(instanceRoot, watch.written())
 	}
 
 	// Use the effective configName (resolved earlier above) for the
@@ -2947,7 +2958,8 @@ func (a *Applier) runPipeline(ctx context.Context, cfg *config.WorkspaceConfig, 
 	// Step 6.75: Run repo-provided setup scripts. A script failure is
 	// carried out as data (setupIncomplete) and never returned as an error:
 	// every repo gets its turn, and the pipeline's error path must not be
-	// reached, since on create it deletes the instance root.
+	// reached, since on create it ends in deleting the instance root, or in
+	// keeping it half-made when a script left work there.
 	//
 	// ORDER: this step deliberately runs BEFORE Step 6.6's worktree fan-out
 	// below, despite the numbering, which is historical -- 6.6 was inserted
@@ -2971,9 +2983,33 @@ func (a *Applier) runPipeline(ctx context.Context, cfg *config.WorkspaceConfig, 
 	// TestPipeline_CloneSetupRunsBeforeWorktreeFanOut pins this. Without it the
 	// ordering is established by analysis and held in place by nothing.
 	var setupIncomplete []string
+	// pipelineFiles hashes what this run has written and planned.
+	pipelineFiles := func() ([]ManagedFile, error) {
+		files := make([]ManagedFile, 0, len(writtenFiles))
+		for _, path := range writtenFiles {
+			mf, err := hashManagedFile(path, sourceTuples[path], now)
+			if err != nil {
+				return nil, err
+			}
+			files = append(files, mf)
+		}
+		for _, e := range plans.managedEntries() {
+			mf, err := hashManagedFile(e.Path, e.Sources, now)
+			if err != nil {
+				return nil, err
+			}
+			files = append(files, mf)
+		}
+		return files, nil
+	}
 	for _, cr := range repoSteps {
 		setupDir := ResolveSetupDir(effectiveCfg, cr.Repo.Name)
 		repoDir := filepath.Join(instanceRoot, cr.Group, cr.Repo.Name)
+		// From the first script on, the folder can hold work that isn't
+		// niwa's, so niwa's own files are recorded before it.
+		if hasSetupScripts(repoDir, setupDir) {
+			opts.setup.start(instanceRoot, pipelineFiles, repoStates)
+		}
 		// The instance-root anchor goes to clone scripts too, so a script can
 		// stop deriving it by walking up from its working directory. Doing this
 		// only in worktrees would leave the fragile idiom load-bearing here.
@@ -3049,20 +3085,9 @@ func (a *Applier) runPipeline(ctx context.Context, cfg *config.WorkspaceConfig, 
 	// content files, hook scripts -- have no recorded sources, which
 	// is fine: their drift check falls back to the ContentHash-only
 	// path.
-	managedFiles := make([]ManagedFile, 0, len(writtenFiles))
-	for _, path := range writtenFiles {
-		mf, err := hashManagedFile(path, sourceTuples[path], now)
-		if err != nil {
-			return nil, err
-		}
-		managedFiles = append(managedFiles, mf)
-	}
-	for _, e := range plans.managedEntries() {
-		mf, err := hashManagedFile(e.Path, e.Sources, now)
-		if err != nil {
-			return nil, err
-		}
-		managedFiles = append(managedFiles, mf)
+	managedFiles, err := pipelineFiles()
+	if err != nil {
+		return nil, err
 	}
 
 	// Merge the worktree-refresh managed files (Step 6.6). These are already

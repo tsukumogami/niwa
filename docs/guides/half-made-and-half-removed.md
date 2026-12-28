@@ -23,8 +23,20 @@ With `--json` the same instances carry `state` set to `half-made`,
 `being-made` or `half-removed`.
 
 A create that fails, rather than being killed, cleans up after itself. It
-removes the directory if it made it, or claimed it while it was empty. A
-directory that was there before the create is kept: its own marker goes back as
+removes the directory if it made it, or claimed it while it was empty.
+
+Once a repository's setup script may have run there, niwa looks first for work
+the script left, such as a commit that is nowhere else, a new file, or a change
+to a file niwa wrote. It asks the same checks a removal asks. If they find
+something, or can't tell, the directory stays and the error names it, says why,
+and gives the command that removes it. `niwa list` shows it as `(half-made)`,
+and a later create or dispatch doesn't build in it. Push or copy out what you
+need, then run the `niwa destroy` the error printed. That checks again and says
+what is still there. A dispatch that fails or is interrupted while its instance
+is being made keeps it the same way. No session belongs to it, so `niwa cleanup`
+can't take it, and a reap keeps it while the checks still find something.
+
+A directory that was there before the create is kept: its own marker goes back as
 it was, and the error says the folder was kept. That doesn't mean nothing in it
 changed. Files the create had already written stay, and those niwa writes, such
 as the root `CLAUDE.md`, may have replaced yours. A repository folder that holds

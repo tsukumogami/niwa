@@ -342,7 +342,8 @@ func runInstanceHookStart(cmd *cobra.Command, payload instanceHookPayload, jobsD
 		// A strict refusal is the workspace working as configured, and the
 		// guarantee it buys -- no instance materializes holding a shortfall --
 		// is already upheld by Create, which removed the directory it made
-		// before returning, or kept one that was there before it. What is left
+		// before returning, or kept one that was there before it or that a
+		// setup script left work in. What is left
 		// to decide is only who hears about it, and a non-zero exit answers
 		// "nobody": this hook returns before it writes
 		// stdout, so a failing exit emits no payload at all and the session
@@ -929,7 +930,8 @@ func realProvisionInstance(ctx context.Context, workspaceRoot, cwd, namePrefix, 
 		}
 		// An empty prefix gets a numbered name, claimed so two overlapping
 		// provisions can't both take it (issue #1030); Create populates the
-		// claimed directory, and removes it if it fails.
+		// claimed directory, and removes it if it fails, unless a setup script
+		// left work in it.
 		return claimInstanceName(configName, namePrefix, sep, workspaceRoot)
 	})
 }
@@ -964,6 +966,7 @@ func provisionHere(ctx context.Context, workspaceRoot, cwd string, cloneWorkers 
 		CloneWorkers:   cloneWorkers,
 		TakeLock:       takeLock,
 		Review:         isReviewProvisioning(ctx),
+		Create:         workspace.CreateOptions{KeepOnFailure: keepFailedCreate(workspaceRoot)},
 		MirrorCommand:  pm.command,
 		MirrorLockWait: pm.lockWait,
 		Output:         os.Stderr,

@@ -88,6 +88,19 @@ func keptWhys(kept []removalpass.KeptUnit) string {
 	return strings.Join(whys, "; ")
 }
 
+// keepFailedCreate is the CreateOptions.KeepOnFailure of the workspace at
+// workspaceRoot: it asks the removal rule about the folder of a create that
+// failed, which no session was ever given.
+func keepFailedCreate(workspaceRoot string) func(instanceRoot string) string {
+	return func(instanceRoot string) string {
+		return keptWhys(keptUnitsByRule(workspaceRoot, rollbackUnit{
+			InstancePath: instanceRoot,
+			Liveness:     removal.LivenessGone,
+			NoSession:    true,
+		}))
+	}
+}
+
 // branchesStillThere reports whether every one of released is a branch that is
 // still at the commit it was released at. A delete that failed or was cut short
 // can have deleted the branch all the same. Anything else, a read that fails

@@ -570,6 +570,8 @@ func initializeScenario(ctx *godog.ScenarioContext, binPath string) {
 	ctx.Step(`^I run "([^"]*)" from instance "([^"]*)" of workspace "([^"]*)"$`, iRunFromInstance)
 	ctx.Step(`^the instance "([^"]*)" exists$`, theInstanceExists)
 	ctx.Step(`^the instance "([^"]*)" does not exist$`, theInstanceDoesNotExist)
+	ctx.Step(`^a source repo "([^"]*)" exists with the setup script:$`, aSourceRepoWithTheSetupScript)
+	ctx.Step(`^the last commit in repo "([^"]*)" of instance "([^"]*)" is "([^"]*)"$`, theLastCommitInRepoIs)
 	ctx.Step(`^the repo "([^"]*)" exists in instance "([^"]*)"$`, theRepoExistsInInstance)
 
 	// workspace-config-sources scenarios (PRD #72 regression + R28 lazy convert)
