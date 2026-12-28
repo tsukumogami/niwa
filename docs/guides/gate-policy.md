@@ -1265,8 +1265,8 @@ own flag library and with the flags of gh v2.108.0. A flag that decides the step
 is refused when its value is only known once the line runs, and so is a command
 that names such a flag twice, since it isn't clear which one counts. Others,
 such as `--label`, may repeat, and so may `-f` and `-F` of `gh api`, each with a
-field of its own. `gh api` takes its method from `-X` only: a header that names
-one is refused.
+field of its own. `gh api` takes a method by name from `-X` only: a header that
+names one is refused.
 
 A script listed in `[gate.scripts]` is a `script` operation, decided by the
 authority it's listed under. A session niwa didn't dispatch is allowed to run

@@ -247,7 +247,8 @@ func TestGhAPIFieldGhFillsIn(t *testing.T) {
 	})
 }
 
-// gh api takes its method from -X only: a header that names one is refused.
+// gh api takes a method by name from -X only: a header that names one is
+// refused.
 func TestGhAPIMethodFromXOnly(t *testing.T) {
 	var cases []tcase
 	for _, name := range []string{"X-HTTP-Method-Override", "x-http-method", "X-METHOD-OVERRIDE"} {

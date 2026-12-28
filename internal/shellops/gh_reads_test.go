@@ -2,8 +2,8 @@ package shellops
 
 import "testing"
 
-// Ordinary gh commands that only read, or that write nothing the catalog
-// names, give no operation in any spelling of their flags.
+// Ordinary gh commands that only read, or that write nothing guarded here
+// (posting is off), give no operation in any spelling of their flags.
 func TestGhOrdinaryReads(t *testing.T) {
 	for _, cmd := range []string{
 		"gh --version",

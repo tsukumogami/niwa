@@ -33,8 +33,9 @@ var ghBoolFlags = opts(
 
 const maxGhReadings = 8
 
-// ReasonGhFlags: a gh command with a flag that decides the step and can't be
-// told from the line, or that is there twice.
+// ReasonGhFlags: a gh command whose flags can't be told from the line, or
+// with a deciding flag that is there twice, or whose endpoint or alias can't
+// be read.
 const ReasonGhFlags = "gh-flags"
 
 // ReasonGhMethodHeader: a gh api header that names a method, or whose name
@@ -66,8 +67,7 @@ func ghFlagsOf(words string) ghFlagSet {
 }
 
 // ghFlags are the flags of each gh command that can take a guarded step,
-// from the source of gh v2.108.0 (pkg/cmd). The manual of gh 2.100.0 gives a
-// value to the same ones, of those it lists.
+// from the source of gh v2.108.0 (pkg/cmd).
 var ghFlags = map[string]ghFlagSet{
 	"pr merge": ghFlagsOf("repo/R= admin author-email/A= auto body/b= body-file/F= delete-branch/d disable-auto " +
 		"match-head-commit= merge/m rebase/r squash/s subject/t="),
@@ -139,8 +139,9 @@ type ghPath struct {
 // flag before it takes the next word unless its value is in its own word,
 // several short flags share the word, or it is --help or --version. Any
 // other flag than --repo, and one with a run-time part, is read the other
-// way too, unless its value is in its own word. Unlike the library it goes on
-// after a --. The second return is false past maxGhReadings.
+// way too, unless its word has an = before any run-time part, or is a short
+// flag and more, all written out. Unlike the library it goes on after a --.
+// The second return is false past maxGhReadings.
 func ghPaths(rest []arg) ([]ghPath, bool) {
 	type state struct {
 		words []int
@@ -287,12 +288,13 @@ func readGhFlags(words, args []arg, set ghFlagSet) ghReading {
 	return r
 }
 
-// ghLeadingFlags returns "" when every flag before gh's command group is in
-// ghValueFlags or ghBoolFlags, and else the reason. An unknown one there (or
-// a word that may expand to a flag) could take the group as its value and
-// move the verb, which ghPaths can miss when both ways land in ungated
-// groups. A word built at run time may be the group itself: it isn't a flag,
-// and has the reason of a command that can't be read.
+// ghLeadingFlags returns "" when every flag before gh's command group is
+// --version or in ghValueFlags or ghBoolFlags, a switch written without a
+// value, and else the reason. An unknown one there (or a word that may expand
+// to a flag) could take the group as its value and move the verb, which
+// ghPaths can miss when both ways land in ungated groups. A word built at run
+// time may be the group itself: it isn't a flag, and has the reason of a
+// command that can't be read.
 func ghLeadingFlags(rest []arg) string {
 	for i := 0; i < len(rest); i++ {
 		a := rest[i]
@@ -905,7 +907,7 @@ func (c *classifier) ghAPI(r ghReading, argvW []string, sc *scope, via string) {
 		return
 	}
 	ep := r.pos[1]
-	// gh api takes its method from -X only.
+	// gh api takes a method by name from -X only.
 	for _, h := range r.flagsNamed("--header") {
 		if ghMethodHeader(h.value) {
 			unres(ReasonGhMethodHeader, ghKinds...)
