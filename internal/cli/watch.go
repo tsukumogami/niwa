@@ -1022,9 +1022,11 @@ func liveStagedSessions(ctx context.Context, root string, sandbox bool) (live ma
 		if !recordContinuable(jobsDir, rec, now, sandbox, rows) {
 			continue
 		}
-		// A review a program holds is live and never continued, and neither is
-		// another one of its pull request. The prune has said it is held, and
-		// the retask core asks again under the instance's lock.
+		// A review a program holds is live and never continued. One that could be
+		// continued but for the hold keeps every other review of its pull request
+		// from it too; a held one the check above turned down doesn't. The prune
+		// has said it is held, and the retask core asks again under the
+		// instance's lock.
 		if programHoldFunc(root, rec.InstancePath, rec.SessionID).Reason != "" {
 			delete(continuable, id)
 			ambiguous[id] = true
@@ -1692,8 +1694,9 @@ func pruneDecidedDocument(out io.Writer, root, h string, rec watch.StagedRecord,
 }
 
 // keptByProgram reports whether a program that hosts Claude Code holds rec's
-// session or instance, after a line that says so. The pass leaves such a record
-// alone. The caller has the instance's lock.
+// session or instance, after a line that says so. The pass keeps such a record
+// and its instance, and writes at most a review's newest commit (noteHeldHead).
+// The caller has the instance's lock.
 func keptByProgram(out io.Writer, root, h string, rec watch.StagedRecord) bool {
 	why := programHoldFunc(root, rec.InstancePath, rec.SessionID)
 	if why.Reason == "" {

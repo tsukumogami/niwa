@@ -2405,13 +2405,15 @@ it checks each staged record:
   kept, whether its session is live or gone, with a line naming the hold, and a
   live one isn't continued. The pass only writes the PR's newest commit to the
   record of a live review the PR still asks you for, so a discard after the
-  hold is over marks that commit handled. See [An instance a program
+  hold is over marks that commit handled. A held review whose continuation is
+  halted gets nothing written. See [An instance a program
   holds](ephemeral-session-instances.md#an-instance-a-program-holds).
 
 A live, fresh review is kept as it is. Every review the pass keeps after
 checking it gets the state it found (`fresh`, `stale` or `halted`) and the
 pull request's current draft flag and open time written to its record, for
-[`niwa watch staged`](#listing-staged-reviews). Watch never discards a review whose
+[`niwa watch staged`](#listing-staged-reviews), except one a program holds,
+which gets none of these. Watch never discards a review whose
 session is still listed, so a pass never stages a second review beside one
 you can still open.
 

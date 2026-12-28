@@ -416,11 +416,11 @@ func openStagedReview(ctx context.Context, out io.Writer, root, handle string, c
 		// The hold is asked before the first thing that changes anything, and
 		// before the next pass is said to remove the review, which it won't.
 		if why := programHoldFunc(root, rec.InstancePath, rec.SessionID); why.Reason != "" {
-			gone, kept := "the review session for "+pr, "review"
+			session, kept := "the review session for "+pr, "review"
 			if rec.IsDocument() {
-				gone, kept = fmt.Sprintf("the session for %s/%s:%s", rec.Owner, rec.Repo, rec.Path), "document"
+				session, kept = fmt.Sprintf("the session for %s/%s:%s", rec.Owner, rec.Repo, rec.Path), "document"
 			}
-			return fmt.Errorf("watch open: %s is gone; nothing to open. The %s (handle %s) was kept: %s", gone, kept, handle, programHoldText(why))
+			return fmt.Errorf("watch open: Claude Code no longer lists %s; nothing to open. The %s (handle %s) was kept: %s", session, kept, handle, programHoldText(why))
 		}
 		gate := removalpass.NewRemovalGate(root, removeStepWatchDiscard, out)
 		if rec.IsDocument() {

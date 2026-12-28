@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -44,27 +45,65 @@ func holdInstance(t *testing.T, root, instance, sessionID string) {
 	holderRecord(t, root, sessionID, string(data))
 }
 
-// assertOpenKeeps runs watch open on a staged record whose session is gone while
-// a program holds it: open says what it kept and what holds it, and changes no
-// file under dirs.
-func assertOpenKeeps(t *testing.T, root, handle, kind, holds string, dirs ...string) {
+// seedMappingAndTrust gives rec's session a mapping and its instance a review's
+// trust, and has a destroy withdraw that trust as the real one does.
+func seedMappingAndTrust(t *testing.T, root string, rec watch.StagedRecord) {
 	t.Helper()
+	if err := workspace.WriteSessionMapping(root, reviewMapping(rec)); err != nil {
+		t.Fatal(err)
+	}
+	if !seedReviewInstanceTrust(io.Discard, rec.InstancePath, true) {
+		t.Fatal("no trust was seeded for the instance")
+	}
+	stub := destroyInstanceFunc
+	destroyInstanceFunc = func(path string) error {
+		return errors.Join(stub(path), realDestroyInstance(path))
+	}
+	t.Cleanup(func() { destroyInstanceFunc = stub })
+}
+
+// assertOpenKeeps runs watch open on a staged record whose job entry is gone
+// while a program holds it: open says what it kept and what holds it, and
+// changes neither the session's mapping, the instance's trust nor any file under
+// dirs.
+func assertOpenKeeps(t *testing.T, root string, rec watch.StagedRecord, kind, holds string, dirs ...string) {
+	t.Helper()
+	handle, config := rec.Handle, claudeUserConfig(t)
+	mapping, err := workspace.ReadSessionMapping(root, rec.SessionID)
+	if err != nil {
+		t.Fatalf("the fixture's session has no mapping: %v", err)
+	}
+	if !trustHolds(t, config, resolvedKey(t, rec.InstancePath)) {
+		t.Fatal("the fixture's instance isn't trusted")
+	}
+	trust, err := os.ReadFile(config)
+	if err != nil {
+		t.Fatal(err)
+	}
 	var before []map[string]string
 	for _, dir := range dirs {
 		before = append(before, retryFolderTree(t, dir))
 	}
 	var out bytes.Buffer
-	err := openStagedReview(t.Context(), &out, root, handle, &fakeWatchOpenClient{})
+	err = openStagedReview(t.Context(), &out, root, handle, &fakeWatchOpenClient{})
 	if err == nil {
 		t.Fatal("open went ahead")
 	}
-	for _, want := range []string{"is gone; nothing to open", "The " + kind + " (handle " + handle + ") was kept: ", holds} {
+	for _, want := range []string{"Claude Code no longer lists the ", "; nothing to open. The " + kind + " (handle " + handle + ") was kept: ", holds} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("open says %q, which lacks %q", err, want)
 		}
 	}
-	if strings.Contains(err.Error(), "next niwa watch pass removes") {
-		t.Errorf("open says a pass removes what is held: %v", err)
+	for _, not := range []string{"is gone; nothing", "next niwa watch pass removes"} {
+		if strings.Contains(err.Error(), not) {
+			t.Errorf("open says %q of what is held: %v", not, err)
+		}
+	}
+	if got, merr := workspace.ReadSessionMapping(root, rec.SessionID); merr != nil || !reflect.DeepEqual(got, mapping) {
+		t.Errorf("the session's mapping reads %+v, %v; want it unchanged, %+v", got, merr, mapping)
+	}
+	if got, terr := os.ReadFile(config); terr != nil || !bytes.Equal(got, trust) {
+		t.Errorf("the trust entry's file reads %s, %v; want it unchanged, %s", got, terr, trust)
 	}
 	for i, dir := range dirs {
 		sameHashes(t, before[i], retryFolderTree(t, dir))
@@ -94,6 +133,8 @@ func TestProgramHold_KeepsAReviewFromWatchOpen(t *testing.T) {
 			if err := os.RemoveAll(filepath.Join(d.jobsDir, rec.ShortID)); err != nil {
 				t.Fatal(err)
 			}
+			seedMappingAndTrust(t, d.root, rec)
+			key := resolvedKey(t, rec.InstancePath)
 			for _, h := range []struct {
 				id, says string
 				write    func()
@@ -103,7 +144,7 @@ func TestProgramHold_KeepsAReviewFromWatchOpen(t *testing.T) {
 				{rec.SessionID, "can't", func() { holderRecord(t, d.root, rec.SessionID, "{") }},
 			} {
 				h.write()
-				assertOpenKeeps(t, d.root, rec.Handle, "review", h.says, d.root)
+				assertOpenKeeps(t, d.root, rec, "review", h.says, d.root)
 				dropHold(t, d.root, h.id)
 			}
 			if len(*d.destroyed) != 0 {
@@ -117,6 +158,12 @@ func TestProgramHold_KeepsAReviewFromWatchOpen(t *testing.T) {
 			}
 			if _, lerr := watch.LoadStagedRecord(d.root, rec.Handle); (lerr == nil) != c.older {
 				t.Errorf("with no hold the record reads %v; only one with an older list is left to the pass", lerr)
+			}
+			if _, merr := workspace.ReadSessionMapping(d.root, rec.SessionID); (merr == nil) != c.older {
+				t.Errorf("with no hold the mapping reads %v; it goes with the record", merr)
+			}
+			if trusted := trustHolds(t, claudeUserConfig(t), key); trusted != c.older {
+				t.Errorf("with no hold the instance is trusted: %v; its trust goes with it", trusted)
 			}
 		})
 	}
@@ -137,8 +184,9 @@ func TestProgramHold_KeepsADocumentFromWatchOpen(t *testing.T) {
 	prev := stagedInstanceLiveFunc
 	stagedInstanceLiveFunc = func(string, string) bool { return false }
 	t.Cleanup(func() { stagedInstanceLiveFunc = prev })
+	seedMappingAndTrust(t, f.root, f.rec)
 	holdInstance(t, f.root, f.inst, retaskTestOtherSID)
-	assertOpenKeeps(t, f.root, decideTestHandle, "document", retaskTestOtherSID, f.root, f.inst, f.store.Dir())
+	assertOpenKeeps(t, f.root, f.rec, "document", retaskTestOtherSID, f.root, f.inst, f.store.Dir())
 	if len(*destroyed) != 0 {
 		t.Errorf("destroyed %v", *destroyed)
 	}

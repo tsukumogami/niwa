@@ -52,8 +52,10 @@ var holdAskers = map[string]holdAsker{
 		{"watch.go:pruneStagedDocument", "keptByProgram", 1},
 		{"watch_open.go:openStagedReview", "programHoldFunc", 1},
 	}, why: "only these two call it, under the same lock"},
-	"watch.go:discardDecidedDraft": {asks: []holdAsk{{"watch.go:pruneStagedDocument", "keptByProgram", 1}},
+	"watch.go:pruneDecidedDocument": {asks: []holdAsk{{"watch.go:pruneStagedDocument", "keptByProgram", 1}},
 		why: "only pruneStagedDocument calls it, under the same lock"},
+	"watch.go:discardDecidedDraft": {asks: []holdAsk{{"watch.go:pruneStagedDocument", "keptByProgram", 1}},
+		why: "only pruneDecidedDocument, a step of pruneStagedDocument, calls it, under the same lock"},
 
 	"../removalpass/destroy_worktrees.go:RemoveChecked": {why: "its callers ask, each listed here"},
 	"../removalpass/destroy_worktrees.go:remove":        {why: "RemoveChecked with a look before it, which no command calls"},
@@ -136,19 +138,19 @@ var holdWrappers = []holdAsk{
 
 // deletesOfInstance reports whether fun deletes an instance or part of one: what
 // isRemovalCall matches, the same removals called from inside internal/workspace,
-// a build tree's, a worktree's, a staged record's with its instance, and the
-// prelude that finishes an earlier removal.
+// a build tree's, a worktree's, a staged record's with or without its instance,
+// and the prelude that finishes an earlier removal.
 // A new function that deletes belongs here.
 func deletesOfInstance(fun ast.Expr) bool {
 	if isRemovalCall(fun) {
 		return true
 	}
 	switch passName(fun) {
-	case "destroyInstance", "destroyWorkspace", "trimTreeFunc", "removalPrelude", "discardStagedRecord", "endStagedDocument":
+	case "destroyInstance", "destroyWorkspace", "trimTreeFunc", "removalPrelude", "discardStagedRecord", "deleteStagedRecordFunc", "endStagedDocument":
 		return true
 	}
 	f, ok := fun.(*ast.SelectorExpr)
-	return ok && (f.Sel.Name == "RemoveWorktree" || f.Sel.Name == "RemoveChecked")
+	return ok && (f.Sel.Name == "RemoveWorktree" || f.Sel.Name == "RemoveChecked" || f.Sel.Name == "DeleteStagedRecord")
 }
 
 // startsOrStops reports whether fun starts, stops or wakes a Claude Code session,
