@@ -84,11 +84,17 @@ func owedPair(t *testing.T) (root, held string) {
 // held whole.
 func assertOwedRefusal(t *testing.T, root string, err error, stderr string, want ...string) {
 	t.Helper()
+	assertOwedRefusalTo(t, "resume the session so that its work goes on", root, err, stderr, want...)
+}
+
+// assertOwedRefusalTo is assertOwedRefusal with the words for resuming.
+func assertOwedRefusalTo(t *testing.T, resume, root string, err error, stderr string, want ...string) {
+	t.Helper()
 	if err == nil || errors.Is(err, errResetSeam) {
 		t.Fatalf("err = %v, want a refusal\nstderr:\n%s", err, stderr)
 	}
 	out := stderr + "\n" + err.Error()
-	want = append(want, "resume the session so that its work goes on, or remove the instance anyway with niwa destroy --force ")
+	want = append(want, resume+", or remove the instance anyway with niwa destroy --force ")
 	for _, w := range want {
 		if !strings.Contains(out, w) {
 			t.Errorf("the refusal doesn't say %q:\n%s", w, out)
@@ -197,7 +203,7 @@ func TestDestroyWorkspace_KeepsEverythingForAnOwedWake(t *testing.T) {
 			dropWake(t, free, otherSID)
 
 			err, stderr := run(t, root, force)
-			assertOwedRefusal(t, root, err, stderr, owedText, gaveUpText, "nothing was destroyed",
+			assertOwedRefusalTo(t, "resume each session named above so that their work goes on", root, err, stderr, owedText, gaveUpText, "nothing was destroyed",
 				"niwa destroy --force held", "niwa destroy --force free", "one by one")
 			assertInstancesExist(t, root, "free")
 
@@ -306,7 +312,7 @@ func TestDestroyRoot_KeepsAnUnlistedDirectoryOwedAWake(t *testing.T) {
 					t.Fatalf("the workspace was destroyed; want it kept\n%s", stderr)
 				}
 				out := stderr + "\n" + err.Error()
-				for _, w := range []string{"nothing was destroyed", "directory loose: ", strayWakeSID, owedText, unlistedNextStep} {
+				for _, w := range []string{"nothing was destroyed", "directory loose: ", strayWakeSID, owedText, unlistedMove, sameAgain} {
 					if !strings.Contains(out, w) {
 						t.Errorf("the refusal doesn't say %q:\n%s", w, out)
 					}

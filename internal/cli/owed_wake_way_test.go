@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bytes"
+	"context"
 	"io"
 	"os"
 	"path/filepath"
@@ -20,6 +21,11 @@ import (
 var (
 	wayInside = regexp.MustCompile(`niwa destroy --force \(with no name, inside the folder ([^)]+)\)`)
 	wayByName = regexp.MustCompile(`niwa destroy --force ([A-Za-z0-9][\w.+-]*)`)
+)
+
+const (
+	unlistedMove = "out of the workspace"
+	sameAgain    = "run the same command again"
 )
 
 // destroyInside runs niwa destroy with no name inside dir.
@@ -234,7 +240,7 @@ func TestDestroyWorkspace_KeepsADirectoryThatMayBeAMissingInstance(t *testing.T)
 			}
 			// Its clone's work is all pushed, so nothing else keeps it.
 			err, stderr := destroyWhole(t, root, force)
-			out := assertWakeKept(t, err, stderr, "directory moved: ", ownerSID, "which is gone: ", "/held;", unlistedNextStep)
+			out := assertWakeKept(t, err, stderr, "directory moved: ", ownerSID, "which is gone: ", "/held;", "directory moved", unlistedMove, sameAgain)
 			for _, not := range []string{"--force", "resume the session"} {
 				if strings.Contains(out, not) {
 					t.Errorf("the refusal says %q:\n%s", not, out)
@@ -265,7 +271,7 @@ func TestDestroyWorkspace_TheWayOutOfAnUnlistedDirectory(t *testing.T) {
 	oweWake(t, loose, strayWakeSID)
 
 	err, stderr := destroyWhole(t, root, true)
-	assertWakeKept(t, err, stderr, "directory loose: ", owedText, unlistedNextStep)
+	assertWakeKept(t, err, stderr, "directory loose: ", owedText, unlistedMove, sameAgain)
 	if err := os.RemoveAll(loose); err != nil {
 		t.Fatal(err)
 	}
@@ -273,4 +279,154 @@ func TestDestroyWorkspace_TheWayOutOfAnUnlistedDirectory(t *testing.T) {
 		t.Fatalf("destroy --workspace once the directory was removed by hand: %v\n%s", err, stderr)
 	}
 	assertDirGone(t, root)
+}
+
+// Each directory niwa doesn't list blocks --workspace, and once one of them is
+// gone the wake owed for work in it blocks the others. So the refusal names them
+// all, and moving them out is enough. It never says that of an instance.
+func TestDestroyWorkspace_TheWayOutOfSeveralUnlistedDirectories(t *testing.T) {
+	root, held := owedPair(t)
+	for _, name := range []string{"loose", "other"} {
+		if err := os.Mkdir(filepath.Join(root, name), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	oweWake(t, filepath.Join(root, "loose"), strayWakeSID)
+	oweWake(t, held, ownerSID)
+
+	err, stderr := destroyWhole(t, root, true)
+	follow(t, root, assertWakeKept(t, err, stderr, "niwa destroy --force held"))
+
+	err, stderr = destroyWhole(t, root, true)
+	out := assertWakeKept(t, err, stderr, "doesn't list", "loose and other", unlistedMove, sameAgain)
+	_, way, _ := strings.Cut(out, "doesn't list")
+	for _, not := range []string{"held", "free", "instance anyway"} {
+		if strings.Contains(way, not) {
+			t.Errorf("the way out of the unlisted directories says %q:\n%s", not, way)
+		}
+	}
+	away := t.TempDir()
+	for _, name := range []string{"loose", "other"} {
+		rename(t, filepath.Join(root, name), filepath.Join(away, name))
+	}
+	if err, stderr = destroyWhole(t, root, true); err != nil {
+		t.Fatalf("destroy --workspace once both were moved out: %v\n%s", err, stderr)
+	}
+	assertDirGone(t, root)
+	for _, name := range []string{"loose", "other"} {
+		if _, err := os.Stat(filepath.Join(away, name)); err != nil {
+			t.Errorf("the directory moved out is gone: %v", err)
+		}
+	}
+}
+
+// halfRemoved leaves the instance held gone, with a wake owed for work in it, and
+// a directory with nothing but an empty .niwa/ under the root.
+func halfRemoved(t *testing.T) (root, half string) {
+	t.Helper()
+	root, held := owedPair(t)
+	oweWake(t, held, ownerSID)
+	if err := os.RemoveAll(held); err != nil {
+		t.Fatal(err)
+	}
+	half = filepath.Join(root, "half")
+	if err := os.MkdirAll(filepath.Join(half, workspace.StateDir), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return root, half
+}
+
+// Destroying a half-removed instance again finishes it, whatever wake is owed for
+// work in a folder that is gone.
+func TestDestroy_FinishesAHalfRemovedInstanceDespiteAnOwedWake(t *testing.T) {
+	root, half := halfRemoved(t)
+	setDestroyFlags(t, false, false, "")
+	chdirTo(t, root)
+	stderr := quietDestroyCmd()
+	if err := runDestroy(destroyCmd, []string{"half"}); err != nil {
+		t.Fatalf("niwa destroy half: %v\n%s", err, stderr)
+	}
+	assertDirGone(t, half)
+	assertInstancesExist(t, root, "free")
+}
+
+// It doesn't keep the whole workspace either, unless something arrives in it.
+func TestDestroyWorkspace_AHalfRemovedInstanceDespiteAnOwedWake(t *testing.T) {
+	t.Run("nothing arrives", func(t *testing.T) {
+		root, _ := halfRemoved(t)
+		if err, stderr := destroyWhole(t, root, false); err != nil {
+			t.Fatalf("destroy --workspace: %v\n%s", err, stderr)
+		}
+		assertDirGone(t, root)
+	})
+	t.Run("a file arrives", func(t *testing.T) {
+		root, half := halfRemoved(t)
+		prev := destroyRemoveSchedule
+		t.Cleanup(func() { destroyRemoveSchedule = prev })
+		arrived := false
+		destroyRemoveSchedule = func(context.Context, io.Writer, io.Writer, string) error {
+			entries, err := os.ReadDir(root)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, e := range entries {
+				if name, ok := workspace.ParseHoldingName(e.Name()); ok && name == "half" {
+					writeTestFile(t, filepath.Join(root, e.Name(), "notes.txt"), "work")
+					arrived = true
+				}
+			}
+			return nil
+		}
+		err, stderr := destroyWhole(t, root, true)
+		assertWakeKept(t, err, stderr)
+		if !arrived {
+			t.Fatal("the destroy never came to its last look")
+		}
+		if _, err := os.Stat(filepath.Join(half, "notes.txt")); err != nil {
+			t.Errorf("what arrived is gone: %v", err)
+		}
+	})
+}
+
+// destroy --force refuses an instance whose .niwa/ or state file is a symlink, so
+// a person removes it by hand.
+func TestOwedWake_TheWayOutOfASymlinkedState(t *testing.T) {
+	for name, path := range map[string]string{".niwa": workspace.StateDir, "the state file": filepath.Join(workspace.StateDir, workspace.StateFile)} {
+		t.Run(name, func(t *testing.T) {
+			root, held := owedPair(t)
+			oweWake(t, held, ownerSID)
+			to := filepath.Join(t.TempDir(), "moved")
+			rename(t, filepath.Join(held, path), to)
+			if err := os.Symlink(to, filepath.Join(held, path)); err != nil {
+				t.Fatal(err)
+			}
+			err, stderr := destroyWhole(t, root, true)
+			if out := assertWakeKept(t, err, stderr, owedText, "by hand"); strings.Contains(out, "destroy --force") {
+				t.Errorf("the refusal names a command that refuses too:\n%s", out)
+			}
+		})
+	}
+}
+
+// With wakes owed to two sessions of one instance, the ways on speak of both.
+func TestOwedWake_TheWaysOnForTwoSessions(t *testing.T) {
+	const each, one = "resume each session named above", "resume the session"
+	root, held := owedPair(t)
+	mapNamedSession(t, root, strayWakeSID, held, "other-thing")
+	oweWake(t, held, ownerSID)
+	dropWake(t, held, strayWakeSID)
+	for name, run := range map[string]func() (error, string){
+		"destroy":             func() (error, string) { return destroyInside(t, held, false) },
+		"destroy --workspace": func() (error, string) { return destroyWhole(t, root, false) },
+	} {
+		err, stderr := run()
+		if out := assertWakeKept(t, err, stderr, ownerSID, strayWakeSID, owedText, gaveUpText, each); strings.Contains(out, one) {
+			t.Errorf("%s speaks of one session:\n%s", name, out)
+		}
+	}
+	settleWake(t, strayWakeSID)
+	err, stderr := destroyInside(t, held, false)
+	if out := assertWakeKept(t, err, stderr, one); strings.Contains(out, each) {
+		t.Errorf("destroy speaks of several sessions:\n%s", out)
+	}
 }

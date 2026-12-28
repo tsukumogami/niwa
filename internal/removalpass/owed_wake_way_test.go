@@ -81,13 +81,29 @@ func TestOwedWake_TheWayPastAnUnreadableState(t *testing.T) {
 	}
 }
 
+// While a program holds the instance nobody removes it by hand either.
+func TestOwedWake_TheWayPastAnUnreadableStateBesideAHold(t *testing.T) {
+	f := newHeldFixture(t)
+	f.unreadable(t, f.instance)
+	must(t, os.WriteFile(filepath.Join(f.instance, workspace.StateDir, workspace.StateFile), []byte("{"), 0o644))
+	f.write(t, f.hold())
+	if got := f.reason(t, f.instance); strings.Contains(got, "by hand") || strings.Contains(got, "--force") {
+		t.Errorf("the reason names a way past while a program holds the instance: %s", got)
+	}
+}
+
 // A directory without instance state may be an instance somebody renamed. It
 // stays while a wake is owed for work in a folder of the workspace that is gone,
 // whichever record names that folder.
 func TestOwedWake_OfADirectoryWithoutState(t *testing.T) {
 	for name, record := range map[string]func(t *testing.T, f *heldFixture){
-		"a marker":        func(t *testing.T, f *heldFixture) { f.launchedOnly(t); f.dropLaunch(t); f.mark(t, f.instance) },
-		"a mapping":       func(t *testing.T, f *heldFixture) { f.mapSession(t, f.instance, heldSession, heldDispatch) },
+		"a marker": func(t *testing.T, f *heldFixture) { f.launchedOnly(t); f.dropLaunch(t); f.mark(t, f.instance) },
+		// The transcript and the launch record would name the folder as well.
+		"a mapping": func(t *testing.T, f *heldFixture) {
+			f.launchedOnly(t)
+			f.mapSession(t, f.instance, heldSession, heldDispatch)
+			f.dropLaunch(t)
+		},
 		"the transcript":  func(*testing.T, *heldFixture) {},
 		"a launch record": func(t *testing.T, f *heldFixture) { f.launchedOnly(t) },
 		"a job entry":     func(t *testing.T, f *heldFixture) { f.launchedOnly(t); f.dropLaunch(t); f.job(t, "done") },
@@ -117,6 +133,63 @@ func TestOwedWake_OfADirectoryWithoutState(t *testing.T) {
 			f.assertFree(t, moved)
 		})
 	}
+}
+
+// A half-removed instance holds nothing but an empty .niwa/, so a wake owed for
+// work in a folder that is gone doesn't keep it. Anything more than that does, and
+// so does a directory niwa can't look into.
+func TestOwedWake_OfAHalfRemovedInstance(t *testing.T) {
+	for name, c := range map[string]struct {
+		change func(t *testing.T, dir string)
+		kept   bool
+	}{
+		"nothing but an empty .niwa/": {func(*testing.T, string) {}, false},
+		"another file": {func(t *testing.T, dir string) {
+			must(t, os.WriteFile(filepath.Join(dir, "notes.txt"), []byte("notes"), 0o644))
+		}, true},
+		"another folder": {func(t *testing.T, dir string) { must(t, os.Mkdir(filepath.Join(dir, "app"), 0o755)) }, true},
+		"a file in .niwa/": {func(t *testing.T, dir string) {
+			must(t, os.WriteFile(filepath.Join(dir, workspace.StateDir, "extra"), []byte("x"), 0o644))
+		}, true},
+		"no .niwa/": {func(t *testing.T, dir string) { must(t, os.Remove(filepath.Join(dir, workspace.StateDir))) }, true},
+		".niwa is a symlink": {func(t *testing.T, dir string) {
+			must(t, os.Remove(filepath.Join(dir, workspace.StateDir)))
+			must(t, os.Symlink(t.TempDir(), filepath.Join(dir, workspace.StateDir)))
+		}, true},
+		"the directory is a symlink": {func(t *testing.T, dir string) {
+			to := filepath.Join(t.TempDir(), "elsewhere")
+			must(t, os.Rename(dir, to))
+			must(t, os.Symlink(to, dir))
+		}, true},
+		"the directory can't be listed": {func(t *testing.T, dir string) { unlistable(t, dir) }, true},
+		".niwa/ can't be listed":        {func(t *testing.T, dir string) { unlistable(t, filepath.Join(dir, workspace.StateDir)) }, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newHeldFixture(t)
+			half := filepath.Join(f.root, "half")
+			must(t, os.MkdirAll(filepath.Join(half, workspace.StateDir), 0o755))
+			f.owe(t, f.instance)
+			must(t, os.RemoveAll(f.instance))
+			c.change(t, half)
+			if !c.kept {
+				f.assertFree(t, half)
+				return
+			}
+			if got := f.reason(t, half); !strings.Contains(got, heldSession) || !strings.Contains(got, "which is gone") {
+				t.Errorf("the reason is %q; want session %s and the folder that is gone", got, heldSession)
+			}
+		})
+	}
+}
+
+// unlistable takes the right to list dir away until the test ends.
+func unlistable(t *testing.T, dir string) {
+	t.Helper()
+	if os.Geteuid() == 0 {
+		t.Skip("a directory's mode doesn't stop root reading it")
+	}
+	must(t, os.Chmod(dir, 0o311))
+	t.Cleanup(func() { _ = os.Chmod(dir, 0o755) })
 }
 
 // A session that is gone for good keeps no directory, and neither does a folder
