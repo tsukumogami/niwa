@@ -1,0 +1,57 @@
+# internal/removal tests pinned to one of the two halves they run in on macOS.
+#
+# scripts/ci/macos-removal.sh reads this file. Each line is "<index> <TestName>".
+# Index 2 is the half in the macOS job "internal/cli 3 of 4", and 3 the one in
+# "internal/cli 4 of 4". Every test not pinned goes by its name, as
+# scripts/ci/cli-shard.sh does it. So a test or a pin that's added, renamed or
+# removed moves no other test.
+#
+# A name that internal/removal doesn't have makes unit-suite.sh fail before any
+# test runs: when you rename or remove a pinned test, change or remove its line
+# here.
+#
+# The number after a name is the test's share: its time as a part of the summed
+# time of all the package's top-level tests, in one run of the whole package on
+# macOS with -race, in December 2026. A share holds on a slower or faster
+# machine, seconds don't. The list is every test with a share of 0.6% or more,
+# and with it each half has about 50%.
+#
+# Work the shares out again when the "passed in" lines of the two halves in the
+# macOS jobs differ by more than a quarter, or when either passes 800 s: run
+#   go test -race -count=1 -json ./internal/removal
+# on macOS and divide each top-level test's Elapsed by their sum. Count first what
+# the tests that aren't pinned bring to each half, then place the slow ones, the
+# slowest first, in the half that has less by then. Those jobs also print each
+# half's slowest 25 tests.
+3 TestHeldKeepsATrackingRefThatMayHoldWork # 5.5%
+2 TestSubmoduleFormsThatGoWhenClean # 3.7%
+3 TestDamagedSubmoduleBelowLogsAndObjectsKeeps # 3.5%
+2 TestSeedAFaultyMirror # 3.4%
+3 TestHeldKeepsATrackingRefOnceLogsAreTrimmed # 3.1%
+2 TestSeedAGapInANamedBranch # 3.0%
+3 TestFilesWhereASubmoduleHasNoRepositoryKeep # 2.5%
+2 TestHeldTipSearchMatchesTheLinearScan # 2.0%
+3 TestCheckStoredLogins_ReviewFiles # 1.8%
+2 TestLaterLooksSeeARepositoryInASubmodulesEmptyFolder # 1.7%
+3 TestARememberedJudgmentGoesWithWhatItRestsOn # 1.6%
+2 TestSeedNamingTooFewCommitsOnlyCostsBytes # 1.5%
+3 TestCheckedOutSubmoduleKeepsEachKindOfWork # 1.3%
+2 TestPushedSubmodulesDontKeep # 1.3%
+3 TestHeldLetsGoOfAStaleFetchedRef # 1.3%
+2 TestCheckedOutSubmoduleKeepsItsWork # 1.2%
+3 TestHeldJudgesSharedRefsOnceAcrossInnerWorktrees # 1.2%
+2 TestSubmoduleFolderWhoseGitEntryLeadsNowhereKeeps # 1.0%
+3 TestHeldWorkOfOneInnerWorktreeKeeps # 0.9%
+2 TestHeldOneByOneConfirmationSaysWhenItStops # 0.9%
+3 TestHeldAsksEveryBranchTheRemoteLists # 0.9%
+2 TestSubmodulePutAwayKeepsEachKindOfWork # 0.9%
+3 TestEmptyFolderOfASubmoduleDoesntKeep # 0.9%
+2 TestSeedALandedBranchWithAPullRequest # 0.8%
+3 TestSeedARewrittenMainKeeps # 0.8%
+2 TestHeldReadsStaleRefsOnce # 0.7%
+3 TestCompareSnapshotsNamesWhatChangedOnTheTombstone # 0.7%
+2 TestReleaseLetsADetachedHeadGoByItsWorktree # 0.7%
+3 TestHeldTipSearchAsksFewGitCalls # 0.7%
+2 TestHeldKeepsWhatElseIsAtAStaleRefsCommit # 0.7%
+3 TestHeldByContentBatchFailureFallsBackToEach # 0.7%
+2 TestHeldByContentStartsFewProcesses # 0.7%
