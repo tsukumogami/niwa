@@ -361,6 +361,21 @@ func (f *watchContinueFixture) loadRecord(t *testing.T) watch.StagedRecord {
 	return rec
 }
 
+// freshRecord is the one record left once a pass has discarded the continued
+// review and staged another in its place.
+func (f *watchContinueFixture) freshRecord(t *testing.T) watch.StagedRecord {
+	t.Helper()
+	handles, err := watch.ListStagedHandles(f.root)
+	if err != nil || len(handles) != 1 || handles[0] == watchContinueHandle {
+		t.Fatalf("staged handles = %v (%v), want one that isn't %s", handles, err, watchContinueHandle)
+	}
+	rec, err := watch.LoadStagedRecord(f.root, handles[0])
+	if err != nil {
+		t.Fatalf("LoadStagedRecord: %v", err)
+	}
+	return rec
+}
+
 // recordBytes is the staged record's file as it is on disk.
 func (f *watchContinueFixture) recordBytes(t *testing.T) []byte {
 	t.Helper()
