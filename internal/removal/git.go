@@ -17,6 +17,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/tsukumogami/niwa/internal/childproc"
 	"github.com/tsukumogami/niwa/internal/testhook"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
@@ -107,6 +108,9 @@ type Env struct {
 	// suite's test build ever sets it, for its https git server.
 	caFile string
 
+	// start is the context NewEnv reads the next two under.
+	start context.Context
+
 	// credHelpers are the person's own credential helpers, read once per
 	// pass before any unit is judged and passed only on network calls to
 	// proof remotes. credErr is why the read failed; it keeps every unit.
@@ -166,6 +170,9 @@ type EnvOption func(*Env)
 // caller's git calls refuse.
 func WithFileRemotes() EnvOption { return func(e *Env) { e.allowFile = true } }
 
+// WithContext has the two reads NewEnv makes itself run under ctx.
+func WithContext(ctx context.Context) EnvOption { return func(e *Env) { e.start = ctx } }
+
 // NewEnv resolves the pass's environment: the PATH filtered against root,
 // git and gh on it, lsof as findLsof and claude as findClaude find them, a
 // fresh scratch directory under home, git's version and the person's
@@ -188,14 +195,15 @@ func NewEnv(root, home, pathEnv string, opts ...EnvOption) *Env {
 		allowFile: testhook.RemovalFileRemotes(),
 		caFile:    testhook.RemovalCAFile(),
 		lsRemote:  map[string]lsRemoteResult{},
+		start:     context.Background(),
 	}
 	for _, o := range opts {
 		o(e)
 	}
 	e.Scratch, e.ScratchErr = NewScratch(home, canonRoot)
 	if e.Scratch != nil {
-		e.gitVersion = e.readGitVersion(context.Background())
-		e.credHelpers, e.credErr = e.readCredentialHelpers(context.Background())
+		e.gitVersion = e.readGitVersion(e.start)
+		e.credHelpers, e.credErr = e.readCredentialHelpers(e.start)
 	}
 	return e
 }
@@ -494,7 +502,7 @@ func (e *Env) gitCommand(ctx context.Context, r repoDirs, o callOpts, args ...st
 		e.observe(r, args)
 		e.observeMu.Unlock()
 	}
-	cmd := exec.CommandContext(ctx, e.Git, argv...)
+	cmd := childproc.Command(ctx, e.Git, argv...)
 	cmd.Env = e.gitEnv()
 	switch {
 	case o.dir != "":
