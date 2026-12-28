@@ -92,9 +92,8 @@ const (
 // owed is the wake m is still owed, if any. The dates may not show a turn that
 // this wake's turn id does, when a line has none or the clock was set back, and
 // the wake would later end on it. So the look that would end it is made too. A
-// turn only that look shows ended by itself when the transcript ends well and no
-// line after at says otherwise; else it is unproven, since a turn cut off or
-// interrupted may be among the lines.
+// turn only that look shows is unproven, however the transcript ends: one cut
+// off or interrupted may be among the lines.
 func (w *Watcher) turnSince(m Marker, at time.Time, owed *PendingWake) (sinceAct, error) {
 	path, err := w.transcriptPath(m)
 	if err != nil {
@@ -118,10 +117,6 @@ func (w *Watcher) turnSince(m Marker, at time.Time, owed *PendingWake) (sinceAct
 	byID, err := readTurnAfter(path, owed.TurnID, owed.StoppedAt)
 	if err != nil || byID != sources.TurnRanAfter {
 		return sinceNothing, err
-	}
-	end, err := sources.ReadTurnEnd(path, m.Instance)
-	if err == nil && end == sources.TurnEndClean && after == sources.NoLineAfter {
-		return sinceEnded, nil
 	}
 	return sinceUnproven, nil
 }

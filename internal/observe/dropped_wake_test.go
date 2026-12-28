@@ -966,9 +966,9 @@ func TestALostActWithNoTranscriptToRead(t *testing.T) {
 // A lost act that was finishing an owed wake cut the turn that wake started, and
 // the transcript's dates don't show the turn: its prompt has none, or the clock
 // was set back during the act. The turn id the owed wake holds shows it, and
-// would end that wake later. What cut the turn isn't known then, so a mark on it
-// takes the wake's place. Only a transcript that ends well, with no line after
-// the act began, leaves nothing.
+// would end that wake later. What cut the turn isn't known then, so a mark on the
+// last turn takes the wake's place. That the last one ended by itself doesn't
+// change it: one before it may have been cut off.
 func TestALostFinishingActWithDatesThatMislead(t *testing.T) {
 	began := armAt.Add(-time.Minute)
 	stamp := func(d time.Duration) string {
@@ -1012,16 +1012,20 @@ func TestALostFinishingActWithDatesThatMislead(t *testing.T) {
 		t.Run(name+", ended by itself", func(t *testing.T) {
 			h := seeded(t, ended(lines))
 			h.goAway()
-			pass(t, h.w)
-			if name == "no date" {
+			for range 2 {
+				pass(t, h.w)
 				h.wantMark(t, DropTurnUnproven, began, "turn-2", false)
-				return
-			}
-			if ids := watchedIDs(t, h.home); len(ids) != 0 {
-				t.Fatalf("still watching %v after a turn ended by itself", ids)
 			}
 		})
 	}
+	t.Run("the clock set back, a clean turn after the cut", func(t *testing.T) {
+		h := seeded(t, append(setBack[:2:2], cutPrompt(-28*time.Minute, "u-3", "scheduled"), cutAnswer(-27*time.Minute, "turn-3", "end_turn")))
+		h.goAway()
+		for range 2 {
+			pass(t, h.w)
+			h.wantMark(t, DropTurnUnproven, began, "turn-3", false)
+		}
+	})
 	t.Run("the look by turn id fails", func(t *testing.T) {
 		h := seeded(t, undated)
 		h.goAway()

@@ -288,6 +288,7 @@ func TestACommandAfterACleanTurnIsOwedNothing(t *testing.T) {
 	lines := []string{
 		cutPrompt(-50*time.Second, "u-2", "human"), cutAnswer(-45*time.Second, "turn-2", "end_turn"),
 		cutLine(-40*time.Second, "user", "u-3", `"message":{"role":"user","content":"<command-name>/model</command-name>"}`),
+		cutLine(-39*time.Second, "user", "u-4", `"message":{"role":"user","content":"<local-command-stdout>ok</local-command-stdout>"}`),
 	}
 	for note, facts := range map[string]StopFacts{"its note": ownNote(began), "no note": {StopNote: NoteFact{Kind: NoteNone}}} {
 		t.Run(note, func(t *testing.T) {

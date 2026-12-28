@@ -97,7 +97,9 @@ type afterLine struct {
 //   - one of turnOrigins with no answer is TurnAfterUnknown, unless it is a
 //     command Claude Code handles itself, which never gets one.
 //
-// A line that can't be decoded is TurnAfterUnknown then, whatever is before it.
+// A line that can't be decoded ends the walk as TurnAfterUnknown then, whatever
+// is before it. Where either of these two finds a turn after it that was cut off
+// and that no person's prompt began, that turn makes it TurnCutAfter.
 // A line withinTurn takes for a note doesn't begin a turn here: an answer Claude
 // Code asked for that way after a cut would pass for the end of the turn cut.
 //
@@ -256,16 +258,20 @@ func withinTurn(l afterLine, raw []byte) bool {
 	return l.IsCompactSummary || l.TurnOrigin == "" && l.Origin.Kind == "" && activity.WrittenByClaudeCode(raw)
 }
 
-// The start of a command Claude Code handles itself, which the model never
-// answers (a skill's starts another way), and of the marker it writes for a
-// turn a person interrupted.
+// The start of a command Claude Code handles itself and of what one printed,
+// which the model never answers (a skill's command starts another way), and of
+// the marker it writes for a turn a person interrupted.
 const (
 	ownCommandPrefix        = "<command-name>"
+	ownCommandOutputPrefix  = "<local-command-stdout>"
 	personInterruptedPrefix = "[Request interrupted by user"
 )
 
-// ownCommand is whether a prompt's content is a command Claude Code handles.
-func ownCommand(content json.RawMessage) bool { return startsWith(content, ownCommandPrefix) }
+// ownCommand is whether a prompt's content is a command Claude Code handles, or
+// what one printed.
+func ownCommand(content json.RawMessage) bool {
+	return startsWith(content, ownCommandPrefix) || startsWith(content, ownCommandOutputPrefix)
+}
 
 // personInterrupted is whether a user line's content, or a tool's result in it,
 // is the marker of a person's interruption.

@@ -1665,9 +1665,9 @@ never left behind to be read as an outcome a restart lost.
 is an act a restart lost, and nothing recorded whether it stopped the session.
 What the session is left with depends on what the next pass finds:
 
-- The session is running, or its transcript shows a turn since `in_flight` that
-  the model ended itself, with nothing cut off or unanswered after it: no new
-  wake is owed.
+- The session is running, or its transcript shows a turn since `in_flight` that a
+  person or a program began (`human` or `sdk`) and the model ended itself, with
+  nothing cut off or unanswered after it: no new wake is owed.
 - It is stopped, it holds a `pending_wake`, and no turn shows since `in_flight`:
   that wake stays, since its stop was recorded.
 - It is stopped, no turn shows or the last one was cut off, and its stop note
@@ -1736,8 +1736,8 @@ answer to it, with no other prompt between the two. When the mark has no
 `turn_id`, only the time tells what came after the stop, and more is asked: the
 model has to have ended that turn itself (`stop_reason` `end_turn` on its last
 answer), no turn after it may have been cut off or interrupted, no prompt after it
-may be unanswered (a command Claude Code handles itself aside), and every line
-after it has to be readable.
+may be unanswered (a command Claude Code handles itself and what it printed
+aside), and every line after it has to be readable.
 
 Each pass looks, and reads the transcript again only when it has changed.
 Another last line isn't enough, and neither is a session that is running. An owed
@@ -1787,7 +1787,9 @@ stay whatever became of the instance.
   turn splits it, and the part before it counts as cut off. And where a build
   writes no `stop_reason`, every turn counts as cut off.
 - When the clock is set back after a stop, and the mark about it has no `turn_id`,
-  the turn cut off can end the mark.
+  the turn cut off can end the mark. When a restart lost an act that was finishing
+  a `pending_wake`, and only that wake's `turn_id` shows a turn since, the session
+  gets a mark even if the turn ended well.
 - When the pass that finds a lost act reads a transcript that is missing its last
   lines, as one still being restored, the turn cut off can end the old mark or owed
   wake once the lines are there.
@@ -1795,10 +1797,11 @@ stay whatever became of the instance.
   still ends an old mark or owed wake that has a `turn_id`, and nothing records the
   new cut.
 - When the watcher ended between writing its stop note and stopping the session,
-  and somebody then stopped it with `claude stop` before the next pass, the session
-  is owed a wake. A `niwa stop` prevents that, and so does an interruption that
-  left its marker. The wake still waits until a person's last activity is 30
-  minutes old.
+  and the session stopped another way before the next pass, it is owed a wake:
+  somebody used `claude stop`, or its process died, even after somebody answered
+  the question it stood on. A `niwa stop` prevents that, and so does an
+  interruption that left its marker. The wake still waits until the last activity
+  of a person that niwa sees is 30 minutes old.
 - When no watcher runs any more, nobody clears a mark. It stays until the
   session gets a prompt, answers it, and a watcher looks again, or until a
   person removes the instance with `niwa destroy --force`.
