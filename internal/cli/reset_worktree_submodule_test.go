@@ -50,8 +50,7 @@ func TestResetCheck_AWorktreeGoesOnceItsSubmodulesRepositoryIsDeleted(t *testing
 	for _, look := range [][]string{
 		{"status", "--short", "--ignored"},
 		{"diff-index", "--cached", "HEAD"},
-		{"for-each-ref", "refs/stash"},
-		{"log", "--oneline", "--reflog", "HEAD", "--branches", "--tags", "--not", "--remotes"},
+		{"log", "--oneline", "--reflog", "--all", "HEAD", "--not", "--remotes"},
 	} {
 		if out := passGitOut(t, sub, look...); out != "" {
 			t.Fatalf("git %s: %s", strings.Join(look, " "), out)
@@ -61,6 +60,10 @@ func TestResetCheck_AWorktreeGoesOnceItsSubmodulesRepositoryIsDeleted(t *testing
 		if !strings.HasPrefix(line, "H") {
 			t.Fatalf("git ls-files -v: %s", line)
 		}
+	}
+	gitDir := strings.TrimSpace(passGitOut(t, tree, "rev-parse", "--git-dir"))
+	if got := filepath.Join(gitDir, "modules", "sub"); got != store {
+		t.Fatalf("the submodule's repository is %s, want %s", got, store)
 	}
 	passGit(t, tree, "submodule", "deinit", "-q", "sub")
 	if err := os.RemoveAll(store); err != nil {
