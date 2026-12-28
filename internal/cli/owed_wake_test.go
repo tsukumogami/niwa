@@ -14,7 +14,9 @@ import (
 	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/hostdir"
+	"github.com/tsukumogami/niwa/internal/launchreg"
 	"github.com/tsukumogami/niwa/internal/observe"
+	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
@@ -427,4 +429,94 @@ func TestOwedWakeItems_WhatTheyCantRead(t *testing.T) {
 		breakSessionStore(t, root)
 		check(t, root, held, "the session store can't be read")
 	})
+}
+
+// An instance a program holds, with a session niwa owes a wake, is kept for each
+// of the two by itself, whether or not niwa can read them: the hold is named
+// first, ending it leaves the wake, and the instance goes once neither is left.
+func TestOwedWake_BesideAProgramsHold(t *testing.T) {
+	const (
+		held       = "a program that hosts Claude Code holds session " + passSessionID
+		holdUnread = "a holder record niwa can't read may name it"
+		wakeUnread = "the watcher's state file can't be read"
+	)
+	type command struct {
+		name string
+		run  func(t *testing.T, f askedRemoval) string
+	}
+	const pass = "the removal pass"
+	commands := []command{{pass, func(t *testing.T, f askedRemoval) string {
+		f.stderr.Reset()
+		res := f.markedPass.run(t)
+		return f.stderr.String() + f.outcome(t, res).Reason
+	}}}
+	for _, c := range askedCommands {
+		commands = append(commands, command{c.name, func(t *testing.T, f askedRemoval) string {
+			out, _ := c.run(t, f, "test-ws-pass")
+			return out
+		}})
+	}
+	for _, k := range []struct{ name, hold, wake string }{
+		{"both read", held, owedText},
+		{"the hold unread", holdUnread, owedText},
+		{"the wake unread", held, wakeUnread},
+		{"neither read", holdUnread, wakeUnread},
+	} {
+		for _, c := range commands {
+			t.Run(k.name+"/"+c.name, func(t *testing.T) {
+				f := newAskedRemoval(t)
+				f.replaceCommand(t, "exit 0")
+				oweWake(t, f.inst, passSessionID)
+				if c.name == pass {
+					// The pass comes to a stopped unit's hold only once it is
+					// marked over, which retire does and keeps it for the wake.
+					if out, _, err := f.run(t, "test-ws-pass"); err != nil || f.removedFromDisk(t) {
+						t.Fatalf("marking it over: %v\n%s", err, out)
+					}
+				}
+				holdSession(t, f.root, f.inst, passSessionID)
+				if k.hold == holdUnread {
+					holderRecord(t, f.root, passSessionID, "{")
+				}
+				if k.wake == wakeUnread {
+					writeTestFile(t, filepath.Join(observe.UnstickDir(enginebase.HomeDir()), passSessionID+".json"), "{")
+				}
+				kept := func(want, not string) {
+					t.Helper()
+					out := c.run(t, f)
+					if f.removedFromDisk(t) || len(f.fake.removed) != 0 {
+						t.Fatalf("something was removed (claude rm %q); want it kept because %q:\n%s", f.fake.removed, want, out)
+					}
+					if !strings.Contains(out, want) || strings.Contains(out, not) {
+						t.Errorf("want it to say %q and not %q:\n%s", want, not, out)
+					}
+				}
+
+				kept(k.hold, k.wake)
+				if k.hold == held {
+					endProgramsHold(t, f.root, f.inst, passSessionID)
+				} else {
+					dropHold(t, f.root, passSessionID)
+				}
+				kept(k.wake, k.hold)
+				settleWake(t, passSessionID)
+				if out := c.run(t, f); !f.removedFromDisk(t) {
+					t.Errorf("with neither left it is still kept:\n%s", out)
+				}
+			})
+		}
+	}
+}
+
+// endProgramsHold ends holdSession's hold the way its program does.
+func endProgramsHold(t *testing.T, root, instance, sid string) {
+	t.Helper()
+	prev := launchreg.ListProcesses
+	t.Cleanup(func() { launchreg.ListProcesses = prev })
+	launchreg.ListProcesses = func(context.Context, string) *removal.Listing { return &removal.Listing{} }
+	if err := launchreg.EndHold(t.Context(), launchreg.Ending{
+		Root: root, Instance: instance, SessionID: sid, Program: "a.program", CopyID: "copy-1", ClaudeDir: t.TempDir(),
+	}); err != nil {
+		t.Fatal(err)
+	}
 }

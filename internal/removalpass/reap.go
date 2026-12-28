@@ -517,6 +517,17 @@ func SettleStoredMapping(workspaceRoot, jobsDir string, m workspace.SessionMappi
 	if verdict, _ := sessionlist.State(m.Agent, m.SessionID, jobsDir, m.InstancePath, time.Now(), grace); verdict != sessionlist.IsGone {
 		return nil
 	}
+	// The instance is gone, or on a disk that isn't there now. A program that
+	// still holds the session needs its record.
+	if why := ProgramHold(workspaceRoot, "", m.SessionID, time.Now()); why.Reason != "" {
+		name := m.SessionID
+		if m.InstancePath != "" {
+			name = filepath.Base(m.InstancePath)
+		}
+		fmt.Fprintf(out, "niwa: kept the session record of %s: %s: %s\n",
+			removal.ScrubEvidence(name, 80), KeptWord(why.Answer), removal.ScrubEvidence(why.Reason, 400))
+		return nil
+	}
 	current, err := workspace.ReadSessionMapping(workspaceRoot, m.SessionID)
 	if config.ConfigDirUnread(err) {
 		return err

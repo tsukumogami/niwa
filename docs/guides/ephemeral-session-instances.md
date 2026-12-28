@@ -855,8 +855,10 @@ shared group such as macOS's `staff` or a Linux host's `users` doesn't pass. Any
 write bit, the group's or everyone's, is also allowed when a directory on the
 way from your home directory to the jobs directory is closed to other
 accounts: yours, with no search bit for others, and none for its group
-unless that group is your private one. Claude Code makes `~/.claude` 0700,
-so a jobs directory made 0775 under a umask of 002 inside it passes. A
+unless that group is your private one. Under a umask of 002 Claude Code makes
+`~/.claude` 0775 too (seen with Claude Code 2.1.353), which isn't closed, so a
+jobs directory made 0775 inside it passes only when its group is your private
+one. Inside a `~/.claude` of mode 0700 it passes whatever its group is. A
 symbolic link on the way closes nothing. The check before `claude rm` uses
 both rules, the private group and the closed directory, so the two agree on
 which jobs directories to trust. Anything else says nothing
@@ -1628,6 +1630,65 @@ other path that should still go: the new record replaces the old one.
 Only `niwa reap` and `niwa retire` act on the record, since they move the
 files before they remove anything. `niwa destroy`, `niwa cleanup` and the
 worktree commands release nothing for it.
+
+### An instance a program holds
+
+A program that hosts Claude Code itself can use [the library](library.md) to
+hold the instance its session is in, since such a session is on none of the lists
+niwa reads. The hold is a record in the workspace's `.niwa-launch/holders/`, one
+file for each session. While a program holds a session:
+
+- Every removal pass, `niwa reap` among them, leaves the instance and all of its
+  files, and keeps the session's own records.
+- `niwa stop`, `niwa cleanup`, `niwa retire`, `niwa destroy`, `niwa reset` and
+  `niwa watch discard` refuse the instance, with the reason `held-by-program` where
+  they print one. No flag waives it, `--force` included.
+- `niwa destroy --workspace` refuses the whole workspace.
+
+`niwa worktree destroy` still removes the one worktree a person names.
+
+The sweep of worktrees whose session ended, which `niwa reap` runs and niwa also
+runs before it launches a session, takes the instance's lock before it removes a
+first worktree there, in every workspace, so that no program can begin to hold the
+instance meanwhile. When another command has the lock, the sweep leaves the
+instance's worktrees for the next reap and says so. It doesn't wait for the lock.
+
+A session that ended can be registered again in another instance. A pass that is
+still settling its old one, running the `[session.on_reap]` command and removing
+the session's record, then leaves the session alone, since its record is the new
+instance's.
+
+A registration the program began and never finished keeps its instance for 30
+minutes. A record niwa can't read counts as a hold. When niwa can't tell which
+instance it is of, it keeps every instance it may be of.
+
+When `.niwa-launch` or its `holders/` folder can't be used, because it is a
+symbolic link for example, every instance counts as held. The passes and the
+worktree sweep keep it all, and the commands above refuse and name the path.
+`niwa hold end` can't end a hold until the folder is repaired. Keep the records in
+the folder when you repair it.
+
+The program ends its hold when the session is over, and the ordinary rules then
+decide about the instance. When the program is gone, a person ends the hold:
+
+```text
+niwa hold end [--workspace <root-or-name>] <session-id>
+```
+
+The session id is the one niwa names when it keeps the instance. The command shows
+the program, the session and the instance, and asks for a code typed at the
+controlling terminal. No flag skips the code. It removes nothing: a later
+`niwa reap` may, by the ordinary rules. A record that can't be read has nothing to
+write the end into, so ending that hold removes the record.
+
+It refuses while a process of the session runs, or one works in the instance,
+and when niwa can't tell. The message has the id of the process it found. Like `niwa discard`,
+it refuses from inside an instance, from an agent session and from a caller niwa
+can't place as a person at a terminal.
+
+A file in `holders/` whose name is no session id keeps instances too, and no
+session id ends it. The command names it with its path. Move it away or delete it
+by hand.
 
 ### What keeps a staged review
 
@@ -3928,6 +3989,32 @@ the worker's, when `~/.claude/projects` itself is missing, when the
 record is under an hour old, and for an agent whose transcripts niwa doesn't
 know how to find. A file it can't read, or whose name isn't a dispatch id, is
 left in place with one warning line naming it.
+
+The store's `holders/` folder has the records of programs that
+[hold an instance](#an-instance-a-program-holds). A pass that keeps an instance
+for one prints:
+
+```text
+niwa: kept <instance>: held: a program that hosts Claude Code holds session <session id> in it (<program>, <root>/.niwa-launch/holders/<session id>.json)
+```
+
+The session id is the one `niwa hold end` takes. For a registration that isn't
+finished, the line says that the program began to register the session. When niwa
+can't read a record, it says `could not check` in place of `held`.
+
+A hold goes by the instance's dispatch id where the instance has one of its own
+that niwa can read, and otherwise by its folder. An instance `PrepareInstance`
+made has none, so its hold goes by the folder. An instance without one, made at
+the path of an old hold nobody ended, is therefore kept by that hold, and
+`niwa hold end` is the way out. It refuses while a process works in that folder,
+so end the new instance's session first. A hold that session has stays.
+
+A reap removes a holder record that keeps nothing once its instance is gone and no
+session mapping names the session. When it can't take the instance's lock, that
+record and the session's launch record stay, with one warning each that gives the
+reason. When another command has the lock, they stay without a word, and a later
+reap removes them. Temporary files that interrupted writes left in `holders/` go
+after 30 minutes.
 
 Keep `.niwa-launch/` out of anything published from the workspace root, next
 to `.niwa-lineage/`: the records hold the values of the names your

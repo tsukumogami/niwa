@@ -5,7 +5,7 @@ running the `niwa` command and parsing what it prints. The module's root
 package, `github.com/tsukumogami/niwa`, is that library. It runs the same code
 as the matching command, so the two give the same answer.
 
-Seven calls exist so far:
+Nine calls exist so far:
 
 - `ListSessions` lists sessions, as `niwa sessions` does.
 - `LockInstance` takes the lock niwa's commands take on an instance.
@@ -18,16 +18,19 @@ Seven calls exist so far:
   neither that niwa can tell.
 - `PrepareInstance` creates an instance for a session your program will start, as
   `niwa dispatch` does for its own.
+- `RegisterSession` ties that session to the instance and holds it, so niwa removes
+  neither while your program needs them.
+- `EndHold` ends the hold once the session is over.
 
 `*SessionList`, `*Verdict` and `*Authority`, the answers of `ListSessions`,
 `RemovalVerdict` and `SessionAuthority`, each have the method
 `WriteJSON(w io.Writer) error`, which writes the answer as the matching command's
-JSON document. `*LaunchRecords`, `Standing` and `*PreparedInstance`, the answers
-of the last three calls, have none.
+JSON document. `*LaunchRecords`, `Standing`, `*PreparedInstance` and `*Registration`, the
+answers of the other calls that give one, have none.
 
 Several goroutines may make any of these calls at once. They may also share an
 answer: several can read one `SessionList`, `Verdict`, `Authority`,
-`LaunchRecords` or `PreparedInstance`, and write it out as JSON where it has a
+`LaunchRecords`, `PreparedInstance` or `Registration`, and write it out as JSON where it has a
 `WriteJSON`, as long as none of them changes it.
 
 A program in another language runs niwa's commands instead and reads their
@@ -464,9 +467,10 @@ machine's setting stands for.
 Start the session in `Path`, with the permission mode in `PermissionMode`. When
 that is empty, pass no mode. `PermissionModeFrom` says what set it: `request`,
 `machine` or `workspace`. A request can name a stricter mode than the machine
-and the workspace settle on, and never a looser one. No call records the session
-you start, so a later removal can take its instance as one that was never used
-(see [below](#what-a-failed-or-killed-call-leaves)).
+and the workspace settle on, and never a looser one. Register the session
+[before you start it](#holding-an-instance). A later removal can take an instance
+with no registered session as one that was never used (see
+[below](#what-a-failed-or-killed-call-leaves)).
 
 `niwa reset` makes the instance anew as a command does, and its hooks then look for
 niwa on the `PATH`.
@@ -585,6 +589,84 @@ value can be replaced, a repository's owner or name included. So where a
 repository's URL has the host that such a variable holds, the message has the
 variable's name in the host's place. Log these messages with that in mind.
 
+## Holding an instance
+
+```go
+holder := niwa.Holder{Program: "example-host", CopyID: installationID}
+reg, err := niwa.RegisterSession(ctx, inst, niwa.RegisterOptions{
+	SessionID: sessionID, // a lowercase UUID your program makes
+	Holder:    holder,
+})
+if err != nil {
+	return err
+}
+// Keep reg.InstancePath, reg.SessionID and holder, then start the session.
+
+// Once the session's process has ended:
+err = niwa.EndHold(ctx, niwa.EndHoldOptions{
+	InstancePath: reg.InstancePath, SessionID: reg.SessionID, Holder: holder,
+})
+```
+
+`RegisterSession` takes the `*PreparedInstance` your process got from
+`PrepareInstance`, not a copy built from its fields. It writes a record that your
+program holds the session, and niwa's own record of the session. Until `EndHold`,
+every removal pass leaves the instance whole, and the commands that would remove it
+or stop the session refuse with `held-by-program`. What that covers, and how a
+person ends the hold of a program that is gone, is in
+[the instance guide](ephemeral-session-instances.md#an-instance-a-program-holds).
+
+Call it before you start the session. It doesn't start one, and it writes no launch
+record, so `ReadLaunchRecords` doesn't list the session and `niwa resume` can't
+bring it back.
+
+`Holder` says who has the hold. Only the same `Program` with the same `CopyID` can
+end it or register the session again. `CopyID` says which running copy or
+installation of your program it is. Choose one your program still knows after a
+restart. The names are shown to people, and they prove nothing: any program that
+runs as the same user can read and write the record.
+
+An error from `RegisterSession` means that the call left no lasting hold. The
+record that makes the hold is the last thing it writes. A hold the session had from
+an earlier call stays as it was. When niwa can't make sure of that, the reason is
+`hold-unsettled`. A call whose process was killed can leave the start of a
+registration, which keeps the instance for 30 minutes and no longer. When you
+don't know whether a call got through, make it again: registering what is
+registered already succeeds. After a call that failed or was killed, you can also
+register the session in another instance.
+
+`EndHold` takes plain values, so it works after your program was restarted. It
+removes nothing, and it refuses while a process of the session runs. Ending a hold
+that has ended is a success, and the instance's folder needn't be there. If it was
+only out of reach, as on a disk that wasn't mounted, the hold has ended when it
+comes back. Once the folder and niwa's records of the session are gone, a pass
+clears the ended record away, and a later `EndHold` gives `session-unknown`.
+
+Both take the instance's lock and don't wait for it. When `errors.Is` matches
+`niwa.ErrLockHeld`, call again a little later. Don't call either while your process
+holds that lock from `LockInstance`.
+
+### Why RegisterSession and EndHold refuse
+
+| Reason | Call | What to do |
+|--------|------|------------|
+| `instance-not-prepared` | `RegisterSession` | Pass what `PrepareInstance` returned in this process |
+| `request-invalid` | both | Correct the name in `Holder`: 1 to 64 ASCII letters, digits or any of `.`, `_` and `-` |
+| `session-id-invalid` | both | Give a lowercase UUID |
+| `inside-agent-session` | both | Run your program outside an agent's session |
+| `caller-unplaced` | both | niwa couldn't tell whether an agent runs your program. Start it another way, such as from a terminal of your own |
+| `instance-gone` | `RegisterSession` | Prepare another instance: this one isn't there, or another is at its path |
+| `instance-removing` | `RegisterSession` | Prepare another instance: the removal of this one has begun |
+| `session-in-use` | `RegisterSession` | Make a new session id: niwa has a session with this one |
+| `held-by-program` | both | Another program or copy has the session. From `RegisterSession` it can also be that the session is held in another instance, or that the instance holds another session: end that hold first |
+| `hold-unreadable` | both | Have a person repair what the message names. When that is a folder, they keep the holder records in it. When it is one record, they can end the hold with `niwa hold end` instead. When the message says the workspace's configuration is being replaced, call again |
+| `hold-unsettled` | `RegisterSession` | niwa can't tell whether the hold is on. Call `RegisterSession` again, or `EndHold` |
+| `session-running` | `EndHold` | End the process the message names, then call again |
+| `state-unknown` | `EndHold` | niwa can't tell whether a process of the session runs. Call again later |
+| `session-unknown` | `EndHold` | No program has registered the session in that instance, or the record of its ended hold has been cleared away |
+| `not-instance-root` | `EndHold` | Correct `InstancePath`: it isn't directly in a workspace's root folder |
+| `failed` | both | Read the message: it is anything else, an ended context included |
+
 ## Errors and warnings
 
 Every error a call returns is a `*niwa.Error`, but for the two that match
@@ -592,7 +674,9 @@ Every error a call returns is a `*niwa.Error`, but for the two that match
 writer's error as it is. The `Reason` of a `*niwa.Error` is a string, and the
 library has no constants for it. The value is the one `niwa sessions --json`
 gives for the same refusal, or one only the library has. `PrepareInstance` has
-[a list of its own](#why-prepareinstance-refuses). The other calls give these:
+[a list of its own](#why-prepareinstance-refuses), and so do
+[`RegisterSession` and `EndHold`](#why-registersession-and-endhold-refuse). The
+other calls give these:
 
 | Reason | When |
 |--------|------|

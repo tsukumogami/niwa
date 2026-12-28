@@ -674,6 +674,9 @@ func (d *discarder) discardWhy(row discardRow) removalpass.KeepWhy {
 		}
 		defer release()
 	}
+	if why := programHoldFunc(d.root, rec.InstancePath, rec.SessionID); why.Reason != "" {
+		return removalpass.KeepWhy{Reason: programHoldText(why), Answer: why.Answer}
+	}
 
 	// A document session's record is checked before anything is removed: a
 	// decided one is pruned by its outcome (an accepted draft's instance is

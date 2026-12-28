@@ -376,6 +376,11 @@ func stopSession(ctx context.Context, c sessionlist.Candidate, target string) (s
 	if release != nil {
 		defer release()
 	}
+	// The program ends its own session's process, so a stop under it would only
+	// break what it is doing.
+	if err := refuseWorkerHold(verbStop, target, c.WorkspaceRoot, c.InstancePath, c.SessionID, "; the session isn't stopped"); err != nil {
+		return stopOutcome{}, err
+	}
 
 	return stopSessionLocked(ctx, c, spec, target)
 }

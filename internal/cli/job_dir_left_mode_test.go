@@ -6,9 +6,9 @@ import (
 	"testing"
 )
 
-// Under umask 002 Claude Code makes job directories 0775, below a .claude it
-// makes 0700. No other account gets through the closed .claude, so the group's
-// write bit keeps nothing: niwa removes what is left, whoever is in the group.
+// Under umask 002 Claude Code makes job directories 0775. Below a .claude of
+// mode 0700 no other account gets through to them, so the group's write bit
+// keeps nothing: niwa removes what is left, whoever is in the group.
 func TestCleanupRemovesAGroupWritableJobDirectoryUnderAClosedOne(t *testing.T) {
 	groupWritable := func(t *testing.T, f *cleanupFixture, dir string) {
 		t.Helper()

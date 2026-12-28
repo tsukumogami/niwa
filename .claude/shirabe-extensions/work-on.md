@@ -4,7 +4,7 @@ niwa's verification map for shirabe's `/work-on` definition-of-done gate, in pro
 itself reads `verification-map.json` beside this file, at the merge-base with main; this file
 says why each command is there. Change the two together. Schema:
 `skills/work-on/references/verification-map.md` in the shirabe repo. The default runs when any
-changed file matches no entry. It copies the Linux steps of the Test job in
+changed file matches no entry. It copies steps of the Linux jobs in
 `.github/workflows/test.yml`, which point back here: change both together. Deliberate
 differences, and checks PR CI does not run, are marked. Paths that carry behavior where no
 command here checks what they do have their own entry at the end, which makes the gate
@@ -52,7 +52,7 @@ and `default` carry the same command list: change both.
 
 ### Default verification command (when a changed file matches no entry; all must pass)
 
-The Linux steps of the Test job in `.github/workflows/test.yml`. Its credentialed
+The steps of the Linux jobs in `.github/workflows/test.yml`. The credentialed
 vault step, the tsuku network install and the macOS leg are left out on purpose.
 
 - `go mod tidy -diff` (unlike CI: reports an untidy module without rewriting `go.mod` or `go.sum`)
@@ -63,13 +63,14 @@ vault step, the tsuku network install and the macOS leg are left out on purpose.
 - `go vet ./...`
 - `scripts/ci/unit-suite.sh`
   (left to hosted CI, see **Settling a timeout on hosted CI** below; CI's Linux "Test
-  (sentinel HOME)" step runs the same script, with `HOME` and `XDG_STATE_HOME` at two sentinel
+  (sentinel HOME)" step runs the same script, one part of it in each of four jobs, with `HOME` and `XDG_STATE_HOME` at two sentinel
   directories that must
   not exist afterwards: here they keep the developer's values, and the cli and workspace `TestMain`s
   keep those packages' tests out of them. CI also runs it under `umask 0002`; here it runs under the shell's umask.
   `internal/cli` sets umask 022 in its `TestMain` whichever it is, as the functional suite does)
 - `H=$(git rev-parse HEAD) && S=$(git status --porcelain) && NIWA_TEST_TAGS='~@codex-discovery && ~@codex-live && ~@claude-integration' make test-functional && [ "$(git rev-parse HEAD)" = "$H" ] && [ "$(git status --porcelain)" = "$S" ]`
-  (left to hosted CI, like the race suite; CI's checkout tripwire around the functional suite; CI
+  (left to hosted CI, like the race suite; CI's checkout tripwire, here around the functional suite
+  only, in CI around the unit suite too; CI
   also runs the suite under the sentinel `HOME` and `XDG_STATE_HOME` and checks them afterwards,
   which this line doesn't; "another functional test run holds" the lock means a run is already going in this checkout: rerun it, the change is not at fault.
   The target also runs the unit tests behind the `niwa_functional` tag, which `go test ./...` leaves
@@ -107,6 +108,12 @@ here only the selected checks no hosted job covers. That's safe because every ch
 one of the three starts the workflow. Its pull request filter starts on every file except the ones
 it names with `!`; the lines after those put some back, every `.go` file among them.
 `internal/verificationmap` fails when a file it leaves out could select a check left to the job.
+
+That job runs no suite itself. It needs the Linux jobs that do, `Test (Linux unit, ...)` and
+`Test (Linux functional)`, and `Test (Linux checks)`, and passes only when they all passed. "The
+hosted job" below means it together with those, and their logs are the ones to read. When one of them
+fails or is cancelled, GitHub skips `Test (ubuntu-latest)`. Skipped is not passed: look at the
+jobs it needs.
 
 They run here too when:
 
@@ -159,8 +166,8 @@ the others for every pull request that leaves one of the three to the hosted job
 2. **Wait for the macOS jobs to pass at the same commit before the merge, reading them by name**:
    `Test (macOS unit, ...)` and `Test (macOS functional, ... of 4)`. They start when the pull
    request leaves draft. They aren't required checks, and neither is `Test (ubuntu-latest)`, so read
-   that one by name too. The Linux job doesn't run the macOS-only unit tests, and skips the unit
-   tests that need `lsof`, a case-insensitive disk or a second spelling of a path. It also skips
+   that one by name too. The Linux jobs don't run the macOS-only unit tests, and skip the unit
+   tests that need `lsof`, a case-insensitive disk or a second spelling of a path. They also skip
    four scenarios that need `hdiutil`: "a reap moves a named file into a kept set on another
    volume", "a kept set on a volume attached read-only keeps the unit with nothing moved", "a move
    that would leave the kept set's volume under the free-disk floor keeps the unit with nothing
@@ -192,9 +199,10 @@ the others for every pull request that leaves one of the three to the hosted job
      and look for `--- PASS:`; a skipped one has `--- SKIP:`.
 
 The other differences: `scripts/ci/unit-suite.sh`, which the hosted job and `go-test-race` both
-run, makes five `go test` runs: every package but `internal/cli`, then `internal/cli`'s tests that
-read `docs/`, then the rest of its tests in three parts. Those three run side by side when the
-script may use eight processors or more, and in turn below that, as on the hosted runner. The script fails before any
+run, makes five `go test` runs, all of them here and one or two in each hosted job: every package but `internal/cli`, then `internal/cli`'s tests that
+read `docs/`, then the rest of its tests in three parts. Here those three run side by side when the
+script may use eight processors or more, and in turn below that; on hosted CI each has a job of its
+own, and the first also runs the tests that read `docs/`. The script fails before any
 test runs unless each package and each `internal/cli` test is in exactly one run. A part gets
 its test names in a file, through that package's test flag `-test.tests-from`, and fails when the tests
 that finished aren't the ones in it. Each run has `-timeout 20m` and leaves out
@@ -208,8 +216,9 @@ real koto only when `go-test-race` runs here.
 `TestKotoStore_SessionViewLetsInstalledKotoStatusRun` (koto 0.49.0 up to 0.51.0) and a few tests for
 an older git skip there.
 
-`internal/verificationmap` fails when the job, its trigger, the steps that run these suites or the
-scripts that decide what the unit step runs change, when another job of the workflow could show up
+`internal/verificationmap` fails when the job, the jobs it needs, their trigger, the steps that run these suites or the
+scripts that decide what the unit step runs change, when a part of the unit suite has no job or two,
+when the job doesn't need one of the Linux jobs, when another job of the workflow could show up
 as `Test (ubuntu-latest)` too, when the workflow gets a top-level key it doesn't have today
 (`defaults`, in any spelling), when the macOS functional job no longer runs
 `make test-functional`, when the workflow's path filter could leave out
@@ -220,6 +229,6 @@ any of them does; `test-tagged` and `test-deciding-time` have to fail when a tes
 doesn't run. It runs the map's shell-init command with a stand-in `go` and niwa: the caller's `HOME`
 and the three variables must not reach niwa, each bad output must fail it, nothing may be left
 behind, and this file must show the same command. It checks nothing else in the
-Makefile, nor what the job's setup steps do, and can't notice a unit test
+Makefile, nor what the jobs' setup steps do, and can't notice a unit test
 that newly skips (the functional suite itself fails in CI on a skip it doesn't declare). A change to
 either of these two files, to the workflow or to `scripts/ci/**` starts the workflow, which runs it.

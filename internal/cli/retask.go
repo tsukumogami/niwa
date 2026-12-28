@@ -692,8 +692,9 @@ func (s workerSnapshot) wakeDir() string {
 
 // retaskCaller is who asked for the retask and what it adds. The CLI sets no
 // hook; watch and a review follow-up set PreStop, PreWake, PreDeliver and
-// PostCommit, the observer PreStop and PreDeliver, and the wake pass
-// PreStop, PreDeliver and PostCommit. Each hook runs under the instance's
+// PostCommit, the observer PreStop, PreStopFinal and PreDeliver, and the wake
+// pass PreStop, PreStopFinal, PreDeliver and PostCommit, and PreWake as well
+// for a niwa watch review. Each hook runs under the instance's
 // lock. A hook that refuses with a *retaskHookRefusal ends the run with its
 // reason word.
 type retaskCaller struct {

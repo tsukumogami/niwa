@@ -809,14 +809,17 @@ func (d *decideRun) resolveKoto() error {
 	return nil
 }
 
-// kotoEnv is the whole environment decide runs koto in.
+// kotoEnv is the whole environment runKotoFixed runs koto in.
 type kotoEnv struct {
 	Home, KotoHome, WorkflowsDir string
+	// Dir is the folder koto starts in, which has to exist; empty is
+	// KotoHome.
+	Dir string
 }
 
 // runKotoFixed runs koto at the absolute path bin with exactly HOME,
-// KOTO_HOME and KOTO_WORKFLOWS_DIR set, in KotoHome, under the koto command
-// timeout. It returns standard output and the exit code; err is a run that
+// KOTO_HOME and KOTO_WORKFLOWS_DIR set, in env's start folder, under the koto
+// command timeout. It returns standard output and the exit code; err is a run that
 // didn't finish (a timeout, or a binary that wouldn't start).
 func runKotoFixed(ctx context.Context, bin string, env kotoEnv, args ...string) ([]byte, int, error) {
 	if !filepath.IsAbs(bin) {
@@ -826,7 +829,10 @@ func runKotoFixed(ctx context.Context, bin string, env kotoEnv, args ...string) 
 	defer cancel()
 	cmd := exec.CommandContext(ctx, bin, args...)
 	cmd.Env = []string{"HOME=" + env.Home, "KOTO_HOME=" + env.KotoHome, "KOTO_WORKFLOWS_DIR=" + env.WorkflowsDir}
-	cmd.Dir = env.KotoHome
+	cmd.Dir = env.Dir
+	if cmd.Dir == "" {
+		cmd.Dir = env.KotoHome
+	}
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	err := cmd.Run()
