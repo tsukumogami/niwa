@@ -76,6 +76,53 @@ func assertHoldRefusal(t *testing.T, err error, answer string) {
 	}
 }
 
+// holdersFolder is how every line that names the folder of the holder records
+// ends its path.
+var holdersFolder = filepath.Join(".niwa-launch", launchreg.HolderDirName)
+
+// spoilHolders puts a link where the workspace's holder records are, a folder
+// niwa doesn't read. The function it returns takes the link away again.
+func spoilHolders(t *testing.T, root string) func() {
+	t.Helper()
+	if err := workspace.PrepareStoreDirs(root, launchreg.HolderDirName); err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(workspace.LaunchDir(root), launchreg.HolderDirName)
+	if !strings.HasSuffix(dir, holdersFolder) {
+		t.Fatalf("the holder records are in %s", dir)
+	}
+	if err := os.RemoveAll(dir); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(t.TempDir(), dir); err != nil {
+		t.Fatal(err)
+	}
+	return func() {
+		t.Helper()
+		if err := os.Remove(dir); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// assertHoldersFolderRefusal checks that err is the refusal a folder of holder
+// records that can't be used gives, and that it names the folder.
+func assertHoldersFolderRefusal(t *testing.T, err error) {
+	t.Helper()
+	if err == nil {
+		t.Fatal("the command went ahead; want it refused for the folder of the holder records")
+	}
+	if reason, _ := refusalReasonAndDetail(err); reason != clidoc.ReasonHeldByProgram {
+		t.Errorf("the reason is %q, want %q: %v", reason, clidoc.ReasonHeldByProgram, err)
+	}
+	if got := removalpass.RefusalAnswerOf(err); got != clidoc.AnswerCouldNotCheck {
+		t.Errorf("the answer is %q, want %q: %v", got, clidoc.AnswerCouldNotCheck, err)
+	}
+	if !strings.Contains(err.Error(), holdersFolder) {
+		t.Errorf("the refusal doesn't name the folder: %v", err)
+	}
+}
+
 // The three commands that take one instance refuse a held one, and one whose
 // hold can't be read, change nothing, and go ahead once the hold is gone.
 func TestProgramHold_KeepsAnInstanceFromEachCommand(t *testing.T) {
@@ -106,6 +153,13 @@ func TestProgramHold_KeepsAnInstanceFromEachCommand(t *testing.T) {
 				}
 			}
 			dropHold(t, f.root, passSessionID)
+			repair := spoilHolders(t, f.root)
+			_, err := c.run(t, f, "test-ws-pass")
+			assertHoldersFolderRefusal(t, err)
+			if f.removedFromDisk(t) || len(f.fake.removed) != 0 {
+				t.Fatalf("with a folder it can't use it went on: claude rm %q", f.fake.removed)
+			}
+			repair()
 			if out, err := c.run(t, f, "test-ws-pass"); err != nil || !f.removedFromDisk(t) {
 				t.Errorf("with no hold it kept the instance (%v):\n%s", err, out)
 			}
@@ -138,10 +192,13 @@ func TestProgramHold_KeepsTheWorkspace(t *testing.T) {
 	assertHoldRefusal(t, runDestroy(destroyCmd, nil), clidoc.AnswerHeld)
 	holderRecord(t, f.root, away, "{")
 	assertHoldRefusal(t, runDestroy(destroyCmd, nil), clidoc.AnswerCouldNotCheck)
+	dropHold(t, f.root, away)
+	repair := spoilHolders(t, f.root)
+	assertHoldersFolderRefusal(t, runDestroy(destroyCmd, nil))
 	if f.removedFromDisk(t) {
 		t.Fatal("the instance is gone")
 	}
-	dropHold(t, f.root, away)
+	repair()
 	if err := runDestroy(destroyCmd, nil); err != nil || !f.removedFromDisk(t) {
 		t.Errorf("with no hold the workspace is kept: %v", err)
 	}
@@ -160,13 +217,17 @@ func TestProgramHold_KeepsAnInstanceFromReset(t *testing.T) {
 			t.Errorf("force %v: %v", force, err)
 		}
 	}
+	dropHold(t, f.root, ownerSID)
+	repair := spoilHolders(t, f.root)
+	err, _ := runResetCheckNamed(t, "held")
+	assertHoldersFolderRefusal(t, err)
 	if len(f.log) != 0 {
 		t.Errorf("the reset went on to %q", f.log)
 	}
 	if _, err := os.Stat(filepath.Join(held, "app", "README")); err != nil {
 		t.Errorf("the instance changed: %v", err)
 	}
-	dropHold(t, f.root, ownerSID)
+	repair()
 	assertResetDeletes(t, f.root, "held")
 }
 
@@ -188,11 +249,15 @@ func TestProgramHold_KeepsASessionFromStop(t *testing.T) {
 	holderRecord(t, f.root, tgtAlpha.sessionID, "{")
 	_, err = f.run(t, tgtAlpha.sessionName)
 	assertHoldRefusal(t, err, clidoc.AnswerCouldNotCheck)
+	dropHold(t, f.root, tgtAlpha.sessionID)
+	repair := spoilHolders(t, f.root)
+	_, err = f.run(t, tgtAlpha.sessionName)
+	assertHoldersFolderRefusal(t, err)
 	if len(f.stops) != 0 {
 		t.Fatalf("claude stop ran: %q", f.stops)
 	}
 
-	dropHold(t, f.root, tgtAlpha.sessionID)
+	repair()
 	if _, err := f.run(t, tgtAlpha.sessionName); err != nil || len(f.stops) != 1 {
 		t.Errorf("with no hold: %v, stops %q", err, f.stops)
 	}
@@ -208,10 +273,16 @@ func TestProgramHold_KeepsAReviewFromDiscard(t *testing.T) {
 	if code == 0 || res.Outcome != clidoc.WatchKept || res.Answer != clidoc.AnswerHeld || !strings.Contains(res.Reason, rec.SessionID) {
 		t.Errorf("exit %d, %+v; want the review kept for its hold", code, res)
 	}
+	dropHold(t, d.root, rec.SessionID)
+	repair := spoilHolders(t, d.root)
+	res, _, code = d.discardJSON(t, rec.Handle)
+	if code == 0 || res.Outcome != clidoc.WatchKept || res.Answer != clidoc.AnswerCouldNotCheck || !strings.Contains(res.Reason, holdersFolder) {
+		t.Errorf("exit %d, %+v; want the review kept for the folder of the holder records", code, res)
+	}
 	if len(d.claude.stops)+len(d.claude.rms)+len(*d.destroyed) != 0 {
 		t.Errorf("stops %v, rms %v, destroyed %v", d.claude.stops, d.claude.rms, *d.destroyed)
 	}
-	dropHold(t, d.root, rec.SessionID)
+	repair()
 	if res, errOut, code := d.discardJSON(t, rec.Handle); code != 0 || res.Outcome != clidoc.WatchDiscarded {
 		t.Errorf("with no hold: exit %d, %+v\n%s", code, res, errOut)
 	}
@@ -244,10 +315,15 @@ func TestProgramHold_KeepsAReviewFromThePass(t *testing.T) {
 	if !strings.Contains(said.String(), "niwa watch: kept ") || !strings.Contains(said.String(), rec.SessionID) {
 		t.Errorf("of a decided draft the pass said %q", &said)
 	}
+	dropHold(t, d.root, rec.SessionID)
+	repair := spoilHolders(t, d.root)
+	if out := prune(); !strings.Contains(out, "niwa watch: kept ") || !strings.Contains(out, holdersFolder) {
+		t.Errorf("with a folder it can't use the pass said %q", out)
+	}
 	if got := d.stagedNumbers(t); !slices.Contains(got, 2) || len(*d.destroyed) != 0 {
 		t.Errorf("staged %v, destroyed %v", got, *d.destroyed)
 	}
-	dropHold(t, d.root, rec.SessionID)
+	repair()
 	out := prune()
 	if _, err := watch.LoadStagedRecord(d.root, rec.Handle); err == nil {
 		t.Errorf("with no hold the record is kept:\n%s", out)
@@ -263,12 +339,17 @@ func TestProgramHold_KeepsWorktreesFromTheSweep(t *testing.T) {
 	if n != 0 || !strings.Contains(out, "niwa: kept the worktrees of ") {
 		t.Errorf("the sweep removed %d:\n%s", n, out)
 	}
+	dropHold(t, f.root, heldSessionID)
+	repair := spoilHolders(t, f.root)
+	if n, out := sweep(t, f, jobs); n != 0 || !strings.Contains(out, holdersFolder) {
+		t.Errorf("with a folder it can't use the sweep removed %d:\n%s", n, out)
+	}
 	for _, st := range sts {
 		if _, err := os.Stat(st.WorktreePath); err != nil {
 			t.Errorf("a worktree is gone: %v", err)
 		}
 	}
-	dropHold(t, f.root, heldSessionID)
+	repair()
 	if n, out := sweep(t, f, jobs); n != len(sts) {
 		t.Errorf("with no hold the sweep removed %d of %d:\n%s", n, len(sts), out)
 	}
