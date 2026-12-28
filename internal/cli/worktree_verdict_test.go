@@ -73,13 +73,20 @@ func isolateHome(t *testing.T) string {
 // the instance, its instance.json naming it as apply writes it.
 func newVerdictFixture(t *testing.T, removal string) *verdictFixture {
 	t.Helper()
+	return newVerdictFixtureAt(t, t.TempDir(), removal)
+}
+
+// newVerdictFixtureAt is newVerdictFixture with its workspace root at ws, for a
+// test that reads a printed command: niwa prints none when a path has a part as
+// long as a test's own folder name, which reads as a token.
+func newVerdictFixtureAt(t *testing.T, ws, removal string) *verdictFixture {
+	t.Helper()
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("git not available")
 	}
 	resetSessionCreateFlags(t)
 	t.Cleanup(func() { resetSessionCreateFlags(t) })
 	isolateHome(t)
-	ws := t.TempDir()
 	inst := filepath.Join(ws, "inst")
 	repoPath := filepath.Join(inst, "public", "myrepo")
 	if err := os.MkdirAll(repoPath, 0o755); err != nil {

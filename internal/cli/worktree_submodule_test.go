@@ -3,13 +3,23 @@ package cli
 import (
 	"bytes"
 	"context"
+	"encoding/json"
+	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/spf13/cobra"
+	"github.com/tsukumogami/niwa/internal/enginebase"
+	"github.com/tsukumogami/niwa/internal/release"
+	"github.com/tsukumogami/niwa/internal/removal"
+	"github.com/tsukumogami/niwa/internal/removalpass"
+	"github.com/tsukumogami/niwa/internal/sessionlist"
 	"github.com/tsukumogami/niwa/internal/workspace"
 	"github.com/tsukumogami/niwa/internal/worktree"
 )
@@ -19,21 +29,57 @@ import (
 // isn't checked out in it, and the worktree is as the hook left it.
 type submoduleWorktree struct {
 	*verdictFixture
-	st worktree.SessionLifecycleState
+	st      worktree.SessionLifecycleState
+	remotes map[string]string
 }
 
 const submoduleAgentID = "a2130"
 
 func newSubmoduleWorktree(t *testing.T) *submoduleWorktree {
 	t.Helper()
-	f := newVerdictFixture(t, "")
-	remote := submoduleRemote(t, f, "sub")
-	passGit(t, f.repoPath, "-c", "protocol.file.allow=always", "submodule", "add", "-q", "file://"+remote, "sub")
-	passGit(t, f.repoPath, "commit", "-q", "-m", "add sub")
-	passGit(t, f.repoPath, "push", "-q", "origin", "main")
+	return newSubmodulesWorktree(t, "ws", "sub")
+}
+
+// newSubmodulesWorktree is newSubmoduleWorktree with a submodule at each of names,
+// in a workspace whose folder's name starts with base. A name such as sub/inner is
+// a submodule of the submodule named before it.
+func newSubmodulesWorktree(t *testing.T, base string, names ...string) *submoduleWorktree {
+	t.Helper()
+	ws, err := os.MkdirTemp("", base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(ws) })
+	f := newVerdictFixtureAt(t, ws, "")
+	remotes := map[string]string{}
+	for _, name := range names {
+		remotes[name] = submoduleRemote(t, f, filepath.Base(name))
+	}
+	for _, name := range names {
+		outer, inner, nested := strings.Cut(name, "/")
+		if !nested {
+			continue
+		}
+		clone := filepath.Join(canonicalTempDir(t), outer)
+		passGit(t, f.repoPath, "clone", "-q", "file://"+remotes[outer], clone)
+		addSubmodule(t, clone, remotes[name], inner)
+	}
+	for _, name := range names {
+		if !strings.Contains(name, "/") {
+			addSubmodule(t, f.repoPath, remotes[name], name)
+		}
+	}
 	st := createAgentWorktree(t, f.createFlowFixture, submoduleAgentID, idleTranscript(t, 48*time.Hour))
 	backdate(t, f.createFlowFixture, st, 48*time.Hour)
-	return &submoduleWorktree{f, f.record(t, st)}
+	return &submoduleWorktree{f, f.record(t, st), remotes}
+}
+
+// addSubmodule adds the submodule at name to the clone at repo, and pushes that.
+func addSubmodule(t *testing.T, repo, remote, name string) {
+	t.Helper()
+	passGit(t, repo, "-c", "protocol.file.allow=always", "submodule", "add", "-q", "file://"+remote, name)
+	passGit(t, repo, "commit", "-q", "-m", "add "+name)
+	passGit(t, repo, "push", "-q", "origin", "main")
 }
 
 // submoduleRemote makes a bare repository that holds one commit, and names it in
@@ -84,6 +130,10 @@ var submoduleRoutes = []struct {
 		_, stderr, _ := w.destroy(t, "worktree", w.st.SessionID)
 		return stderr
 	}},
+	{"destroy by path", func(t *testing.T, w *submoduleWorktree) string {
+		_, stderr, _ := w.destroy(t, "worktree", "--by-path", w.st.WorktreePath)
+		return stderr
+	}},
 }
 
 func TestWorktreeSubmodule_AFileWhereItHasNoRepositoryKeeps(t *testing.T) {
@@ -112,39 +162,482 @@ func TestWorktreeSubmodule_AFileWhereItHasNoRepositoryKeeps(t *testing.T) {
 	}
 }
 
+// A record whose status is no word niwa knows is judged as an active one is.
+func TestWorktreeSubmodule_AnUnknownStatusIsJudged(t *testing.T) {
+	w := newSubmoduleWorktree(t)
+	w.setStatus(t, "paused")
+	notes := filepath.Join(w.st.WorktreePath, "sub", "notes.txt")
+	writeTestFile(t, notes, "notes\n")
+	_, stderr, err := w.destroy(t, "worktree", w.st.SessionID)
+	if err == nil {
+		t.Error("destroy went on")
+	}
+	if _, serr := os.Stat(notes); serr != nil {
+		t.Errorf("the file is gone: %v\n%s", serr, stderr)
+	}
+}
+
+func TestWorktreeSubmodule_AWorktreeWithNoSubmoduleFolderIsRemoved(t *testing.T) {
+	w := newSubmoduleWorktree(t)
+	if err := os.Remove(filepath.Join(w.st.WorktreePath, "sub")); err != nil {
+		t.Fatal(err)
+	}
+	stderr := w.reap(t)
+	assertRemoved(t, w.createFlowFixture, w.st)
+	if t.Failed() {
+		t.Logf("stderr:\n%s", stderr)
+	}
+}
+
+func (w *submoduleWorktree) setStatus(t *testing.T, status string) {
+	t.Helper()
+	st := w.record(t, w.st)
+	st.Status = status
+	if err := worktree.WriteSessionLifecycleState(w.sessionsDir, st); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// checkOut checks the submodules out in the worktree, and returns the folder of
+// the one at name.
+func (w *submoduleWorktree) checkOut(t *testing.T, name string) string {
+	t.Helper()
+	passGit(t, w.st.WorktreePath, "-c", "protocol.file.allow=always", "submodule", "update", "-q", "--init", "--recursive")
+	return filepath.Join(w.st.WorktreePath, filepath.FromSlash(name))
+}
+
+// commitWork commits one file in the checkout at dir. A commit that changes
+// nothing holds no work, and the rule lets it go.
+func commitWork(t *testing.T, dir, name string) string {
+	t.Helper()
+	writeTestFile(t, filepath.Join(dir, name), name+"\n")
+	passGit(t, dir, "add", name)
+	passGit(t, dir, "commit", "-q", "-m", "add "+name)
+	return revParse(t, dir, "HEAD")
+}
+
+func revParse(t *testing.T, dir string, args ...string) string {
+	t.Helper()
+	return strings.TrimSpace(passGitOut(t, dir, append([]string{"rev-parse"}, args...)...))
+}
+
+// deleteFolder deletes the worktree's folder, as a person does by hand.
+func (w *submoduleWorktree) deleteFolder(t *testing.T) {
+	t.Helper()
+	if err := os.RemoveAll(w.st.WorktreePath); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // goneWithCommit checks the submodule out in the worktree, commits in it, and
 // deletes the worktree's folder. It returns the submodule's repository and the
 // commit.
 func (w *submoduleWorktree) goneWithCommit(t *testing.T) (store, commit string) {
 	t.Helper()
-	tree := w.st.WorktreePath
-	passGit(t, tree, "-c", "protocol.file.allow=always", "submodule", "update", "-q", "--init")
-	sub := filepath.Join(tree, "sub")
-	passGit(t, sub, "commit", "-q", "--allow-empty", "-m", "unpushed")
-	commit = strings.TrimSpace(passGitOut(t, sub, "rev-parse", "HEAD"))
-	store = strings.TrimSpace(passGitOut(t, sub, "rev-parse", "--absolute-git-dir"))
-	if err := os.RemoveAll(tree); err != nil {
+	sub := w.checkOut(t, "sub")
+	commit = commitWork(t, sub, "work.txt")
+	store = revParse(t, sub, "--absolute-git-dir")
+	w.deleteFolder(t)
+	return store, commit
+}
+
+// forced runs the forced destroy.
+func (w *submoduleWorktree) forced(t *testing.T) (string, error) {
+	t.Helper()
+	_, stderr, err := w.destroy(t, "worktree", "--force", w.st.SessionID)
+	return stderr, err
+}
+
+// refused runs the forced destroy, and checks that it deleted nothing and names
+// each of want.
+func (w *submoduleWorktree) refused(t *testing.T, want ...string) string {
+	t.Helper()
+	before := w.record(t, w.st)
+	stderr, err := w.forced(t)
+	if code := goneExitCode(err); code != 1 {
+		t.Errorf("destroy --force = %v, want exit 1", err)
+	}
+	if got := w.record(t, w.st); got.Status != before.Status {
+		t.Errorf("the record went from %q to %q", before.Status, got.Status)
+	}
+	admin := filepath.Join(w.repoPath, ".git", "worktrees", filepath.Base(w.st.WorktreePath))
+	for _, p := range []string{"HEAD", "gitdir", "modules"} {
+		if _, err := os.Lstat(filepath.Join(admin, p)); err != nil {
+			t.Fatalf("the worktree's folder in .git isn't whole: %v\nstderr:\n%s", err, stderr)
+		}
+	}
+	for _, s := range want {
+		if !strings.Contains(stderr, s) {
+			t.Errorf("stderr doesn't name %s:\n%s", s, stderr)
+		}
+	}
+	return stderr
+}
+
+// goes runs the forced destroy, and checks that the worktree went.
+func (w *submoduleWorktree) goes(t *testing.T) {
+	t.Helper()
+	stderr, err := w.forced(t)
+	if err != nil {
+		t.Fatalf("destroy --force = %v\n%s", err, stderr)
+	}
+	assertRemoved(t, w.createFlowFixture, w.st)
+	if _, err := os.Lstat(filepath.Join(w.repoPath, ".git", "worktrees", filepath.Base(w.st.WorktreePath))); !os.IsNotExist(err) {
+		t.Errorf("the worktree's folder in .git is still there: %v", err)
+	}
+}
+
+// follow runs every command stderr prints after lead, as a person would paste it,
+// and returns how many there were.
+func follow(t *testing.T, stderr, lead string) int {
+	t.Helper()
+	found := regexp.MustCompile(`(?m)^  `+lead+`: (.*)$`).FindAllStringSubmatch(stderr, -1)
+	for _, m := range found {
+		cmd := exec.Command("sh", "-c", m[1])
+		cmd.Dir = t.TempDir()
+		cmd.Env = append(os.Environ(), "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1")
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("%s: %v\n%s", m[1], err, out)
+		}
+	}
+	return len(found)
+}
+
+const (
+	leadPush  = "to push the commits"
+	leadAside = "to put it aside"
+	leadRead  = "to have it read and judged"
+)
+
+// holds checks that the repository at gitDir has the commit.
+func holds(t *testing.T, gitDir, commit string) {
+	t.Helper()
+	passGit(t, t.TempDir(), "--git-dir="+gitDir, "--work-tree="+gitDir, "cat-file", "-e", commit)
+}
+
+// asides are the repositories put aside at the instance's root.
+func (w *submoduleWorktree) asides(t *testing.T) []string {
+	t.Helper()
+	found, err := filepath.Glob(filepath.Join(w.root, "*.git"))
+	if err != nil {
 		t.Fatal(err)
 	}
-	return store, commit
+	return found
 }
 
 func TestWorktreeSubmodule_AGoneWorktreeKeepsAnUnpushedCommit(t *testing.T) {
 	w := newSubmoduleWorktree(t)
 	store, commit := w.goneWithCommit(t)
-	_, stderr, err := w.destroy(t, "worktree", "--force", w.st.SessionID)
-	if code := goneExitCode(err); code != 1 {
-		t.Errorf("destroy --force = %v, want exit 1", err)
-	}
-	if got := w.record(t, w.st).Status; got != worktree.SessionStatusActive {
-		t.Errorf("the record is %q, want active", got)
-	}
-	if _, err := os.Stat(store); err != nil {
-		t.Fatalf("the submodule's repository and its unpushed commit are gone: %v\nstderr:\n%s", err, stderr)
-	}
-	for _, want := range []string{store, commit} {
-		if !strings.Contains(stderr, want) {
-			t.Errorf("stderr doesn't name %s:\n%s", want, stderr)
+	w.refused(t, store, commit)
+}
+
+// What the message says is followed to the end, by pushing and by putting aside,
+// from the same work.
+func TestWorktreeSubmodule_TheMessageLeadsToTheEnd(t *testing.T) {
+	for _, c := range []struct {
+		name  string
+		base  string
+		names []string
+		// work makes the work, and returns by submodule the commits to find again.
+		work func(t *testing.T, w *submoduleWorktree) map[string][]string
+		// runs is how many times the push is followed.
+		runs int
+	}{
+		{"a commit", "ws", []string{"sub"}, func(t *testing.T, w *submoduleWorktree) map[string][]string {
+			return map[string][]string{"sub": {commitWork(t, w.checkOut(t, "sub"), "a.txt")}}
+		}, 1},
+		{"a path with a space", "w s", []string{"sub"}, func(t *testing.T, w *submoduleWorktree) map[string][]string {
+			return map[string][]string{"sub": {commitWork(t, w.checkOut(t, "sub"), "a.txt")}}
+		}, 1},
+		{"two submodules", "ws", []string{"sub", "lib"}, func(t *testing.T, w *submoduleWorktree) map[string][]string {
+			w.checkOut(t, "sub")
+			return map[string][]string{
+				"sub": {commitWork(t, filepath.Join(w.st.WorktreePath, "sub"), "a.txt")},
+				"lib": {commitWork(t, filepath.Join(w.st.WorktreePath, "lib"), "b.txt")},
+			}
+		}, 1},
+		{"a submodule in a submodule", "ws", []string{"sub", "sub/inner"}, func(t *testing.T, w *submoduleWorktree) map[string][]string {
+			w.checkOut(t, "sub")
+			return map[string][]string{
+				"sub":       {commitWork(t, filepath.Join(w.st.WorktreePath, "sub"), "a.txt")},
+				"sub/inner": {commitWork(t, filepath.Join(w.st.WorktreePath, "sub", "inner"), "b.txt")},
+			}
+		}, 1},
+		{"more branches than one command holds, and a tag", "ws", []string{"sub"}, func(t *testing.T, w *submoduleWorktree) map[string][]string {
+			sub := w.checkOut(t, "sub")
+			var commits []string
+			for i := range maxPushed + 1 {
+				passGit(t, sub, "checkout", "-q", "-b", fmt.Sprintf("b%d", i), "origin/main")
+				commits = append(commits, commitWork(t, sub, fmt.Sprintf("f%d.txt", i)))
+			}
+			passGit(t, sub, "checkout", "-q", "--detach", "origin/main")
+			commits = append(commits, commitWork(t, sub, "tagged.txt"))
+			passGit(t, sub, "tag", "-a", "-m", "v1", "v1")
+			return map[string][]string{"sub": commits}
+		}, 2},
+		{"a commit on no branch", "ws", []string{"sub"}, func(t *testing.T, w *submoduleWorktree) map[string][]string {
+			sub := w.checkOut(t, "sub")
+			commit := commitWork(t, sub, "a.txt")
+			passGit(t, sub, "checkout", "-q", "--detach", "origin/main")
+			return map[string][]string{"sub": {commit}}
+		}, 1},
+		{"an amended commit", "ws", []string{"sub"}, func(t *testing.T, w *submoduleWorktree) map[string][]string {
+			sub := w.checkOut(t, "sub")
+			commitWork(t, sub, "a.txt")
+			writeTestFile(t, filepath.Join(sub, "a.txt"), "again\n")
+			passGit(t, sub, "commit", "-q", "-a", "--amend", "-m", "again")
+			return map[string][]string{"sub": {revParse(t, sub, "HEAD")}}
+		}, 1},
+		{"a worktree of the submodule, gone too", "ws", []string{"sub"}, func(t *testing.T, w *submoduleWorktree) map[string][]string {
+			other := filepath.Join(w.root, "other")
+			passGit(t, w.checkOut(t, "sub"), "worktree", "add", "-q", "--detach", other)
+			commit := commitWork(t, other, "a.txt")
+			if err := os.RemoveAll(other); err != nil {
+				t.Fatal(err)
+			}
+			return map[string][]string{"sub": {commit}}
+		}, 1},
+		{"a stash", "ws", []string{"sub"}, func(t *testing.T, w *submoduleWorktree) map[string][]string {
+			sub := w.checkOut(t, "sub")
+			writeTestFile(t, filepath.Join(sub, "a.txt"), "a\n")
+			passGit(t, sub, "stash", "push", "-q", "-u", "-m", "work")
+			return map[string][]string{"sub": {revParse(t, sub, "stash@{0}")}}
+		}, 0},
+	} {
+		for _, way := range []string{leadPush, leadAside} {
+			if way == leadPush && c.runs == 0 {
+				continue
+			}
+			t.Run(c.name+", "+way, func(t *testing.T) {
+				w := newSubmodulesWorktree(t, c.base, c.names...)
+				work := c.work(t, w)
+				w.deleteFolder(t)
+				var stderr string
+				if way == leadAside {
+					stderr = w.refused(t)
+					if follow(t, stderr, way) == 0 {
+						t.Fatalf("no command:\n%s", stderr)
+					}
+				} else {
+					for range c.runs {
+						stderr = w.refused(t)
+						if n := follow(t, stderr, way); n != len(work) {
+							t.Fatalf("%d push commands for %d repositories:\n%s", n, len(work), stderr)
+						}
+					}
+				}
+				w.goes(t)
+				for name, commits := range work {
+					at := w.remotes[name]
+					if way == leadAside {
+						at = w.asides(t)[0]
+						if len(c.names) > 1 {
+							at = filepath.Join(w.root, filepath.Base(w.st.WorktreePath)+"-"+name+".git")
+						}
+						if outer, inner, nested := strings.Cut(name, "/"); nested {
+							at = filepath.Join(w.root, filepath.Base(w.st.WorktreePath)+"-"+outer+".git", "modules", inner)
+						}
+					}
+					for _, commit := range commits {
+						holds(t, at, commit)
+					}
+				}
+			})
 		}
 	}
+}
+
+// With no remote that can answer there is nothing to push to, and the message
+// gives the commit in full and the way to put the repository aside.
+func TestWorktreeSubmodule_NoRemoteCanAnswer(t *testing.T) {
+	for _, c := range []struct {
+		name  string
+		spoil func(t *testing.T, w *submoduleWorktree, sub string)
+	}{
+		{"the remote is gone", func(t *testing.T, w *submoduleWorktree, sub string) {
+			if err := os.RemoveAll(w.remotes["sub"]); err != nil {
+				t.Fatal(err)
+			}
+		}},
+		{"no remote", func(t *testing.T, w *submoduleWorktree, sub string) {
+			passGit(t, sub, "remote", "remove", "origin")
+		}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			w := newSubmoduleWorktree(t)
+			sub := w.checkOut(t, "sub")
+			commit := commitWork(t, sub, "a.txt")
+			c.spoil(t, w, sub)
+			w.deleteFolder(t)
+			stderr := w.refused(t, commit)
+			if strings.Contains(stderr, leadPush+":") {
+				t.Errorf("a push is offered:\n%s", stderr)
+			}
+			follow(t, stderr, leadAside)
+			w.goes(t)
+			holds(t, w.asides(t)[0], commit)
+		})
+	}
+}
+
+// A repository that can't be read is kept and named, and the message leads on.
+func TestWorktreeSubmodule_AnUnreadableRepositoryKeeps(t *testing.T) {
+	overwrite := func(name string) func(t *testing.T, store string) {
+		return func(t *testing.T, store string) { writeTestFile(t, filepath.Join(store, name), "[not git\n") }
+	}
+	for _, c := range []struct {
+		name   string
+		damage func(t *testing.T, store string)
+		// after is the way on once the first command was followed, if any is left.
+		way, after string
+	}{
+		{"HEAD", overwrite("HEAD"), leadAside, ""},
+		{"config", overwrite("config"), leadAside, ""},
+		{"no HEAD", func(t *testing.T, store string) {
+			if err := os.Remove(filepath.Join(store, "HEAD")); err != nil {
+				t.Fatal(err)
+			}
+		}, leadAside, ""},
+		{"no permission", func(t *testing.T, store string) {
+			if os.Getuid() == 0 {
+				t.Skip("root reads it")
+			}
+			if err := os.Chmod(store, 0); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { os.Chmod(store, 0o700) })
+		}, leadRead, leadPush},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			w := newSubmoduleWorktree(t)
+			store, _ := w.goneWithCommit(t)
+			c.damage(t, store)
+			stderr := w.refused(t, store)
+			if follow(t, stderr, c.way) != 1 {
+				t.Fatalf("no command:\n%s", stderr)
+			}
+			if c.after != "" {
+				if stderr = w.refused(t, store); follow(t, stderr, c.after) != 1 {
+					t.Fatalf("no command:\n%s", stderr)
+				}
+			}
+			w.goes(t)
+		})
+	}
+}
+
+// Every way to the forced destroy of a gone worktree judges its submodules.
+func TestWorktreeSubmodule_EveryForcedRouteJudges(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		args func(w *submoduleWorktree) []string
+		prep func(t *testing.T, w *submoduleWorktree)
+	}{
+		{"by path", func(w *submoduleWorktree) []string { return []string{"--by-path", w.st.WorktreePath} }, nil},
+		{"unknown status", nil, func(t *testing.T, w *submoduleWorktree) { w.setStatus(t, "paused") }},
+		{"no branch", nil, func(t *testing.T, w *submoduleWorktree) {
+			passGit(t, w.repoPath, "update-ref", "-d", "refs/heads/"+w.st.BranchName)
+		}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			w := newSubmoduleWorktree(t)
+			store, commit := w.goneWithCommit(t)
+			if c.prep != nil {
+				c.prep(t, w)
+			}
+			args := []string{w.st.SessionID}
+			if c.args != nil {
+				args = c.args(w)
+			}
+			_, stderr, err := w.destroy(t, "worktree", append([]string{"--force"}, args...)...)
+			if goneExitCode(err) != 1 || !strings.Contains(stderr, store) || !strings.Contains(stderr, commit) {
+				t.Errorf("destroy --force = %v\n%s", err, stderr)
+			}
+			holds(t, store, commit)
+		})
+	}
+}
+
+// A branch a release lets go is written to the removal record before anything is
+// deleted. A submodule that keeps comes before that, so no record says the branch
+// went.
+func TestWorktreeSubmodule_AKeepComesBeforeTheRemovalRecord(t *testing.T) {
+	w := newSubmoduleWorktree(t)
+	work := commitWork(t, w.st.WorktreePath, "branch.txt")
+	_, commit := w.goneWithCommit(t)
+	created := time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC)
+	data, err := json.Marshal(map[string]any{"instance_name": "inst", "created": created.Format(time.RFC3339)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	putFile(t, filepath.Join(w.root, ".niwa", "instance.json"), string(data))
+	if err := release.Put(enginebase.HomeDir(), w.ws, filepath.Base(w.root), created, release.Release{
+		Item: release.Item{Repo: w.group + "/" + w.repo, Kind: release.KindBranch, Name: w.st.BranchName}, Commit: work,
+		Proof: stubPriorProof, Checked: true,
+		ReleasedBy: release.Attribution{Kind: release.AttributionPerson, Evidence: []string{}}, NiwaVersion: "dev", ReleasedAt: created,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	records := func() int {
+		recs, err := release.Removals(enginebase.HomeDir(), w.ws, time.Now(), "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return len(recs)
+	}
+	stderr := w.refused(t, commit)
+	if n := records(); n != 0 {
+		t.Errorf("%d removal records after a refusal", n)
+	}
+	follow(t, stderr, leadPush)
+	w.goes(t)
+	if n := records(); n != 1 {
+		t.Errorf("%d removal records after the removal, want 1", n)
+	}
+}
+
+// A gone worktree whose submodules hold nothing of their own goes as before.
+func TestWorktreeSubmodule_AGoneWorktreeWithNothingUnpushedGoes(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		work func(t *testing.T, w *submoduleWorktree)
+	}{
+		{"never checked out", func(*testing.T, *submoduleWorktree) {}},
+		{"no commit of its own", func(t *testing.T, w *submoduleWorktree) { w.checkOut(t, "sub") }},
+		{"pushed", func(t *testing.T, w *submoduleWorktree) {
+			sub := w.checkOut(t, "sub")
+			commitWork(t, sub, "a.txt")
+			passGit(t, sub, "push", "-q", "origin", "HEAD:refs/heads/work")
+		}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			w := newSubmoduleWorktree(t)
+			c.work(t, w)
+			w.deleteFolder(t)
+			w.goes(t)
+		})
+	}
+}
+
+// A repository put aside where the message says keeps the instance when that is to
+// go: its configuration names a folder that is gone, so git can't read it there.
+func TestWorktreeSubmodule_ARepositoryPutAsideKeepsTheInstance(t *testing.T) {
+	w := newSubmoduleWorktree(t)
+	w.goneWithCommit(t)
+	follow(t, w.refused(t), leadAside)
+	w.goes(t)
+	cfg, err := sessionlist.LoadWorkspaceConfig(w.ws)
+	if err != nil {
+		t.Fatal(err)
+	}
+	env := removalpass.NewRemovalEnv(w.ws, enginebase.HomeDir(), os.Getenv("PATH"))
+	defer env.Close()
+	v := removal.EvaluateHand(context.Background(), removal.Unit{InstancePath: w.root}, removalpass.RemovalPolicy(cfg, env))
+	aside := filepath.Base(w.asides(t)[0])
+	for _, c := range v.Checks {
+		if c.Name == "repository" && slices.Contains(c.Paths, aside) {
+			return
+		}
+	}
+	t.Errorf("nothing keeps the instance for %s: %+v", aside, v.Checks)
 }

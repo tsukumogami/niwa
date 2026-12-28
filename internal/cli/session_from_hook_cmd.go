@@ -471,7 +471,7 @@ func teardownHookSession(stderr io.Writer, instanceRoot, sessionID, event string
 	releaseHookAttachLock(stderr, instanceRoot, sessionID, state)
 
 	var err error
-	if state.Status == worktree.SessionStatusActive {
+	if !state.Terminal() {
 		// The removal rule judges the worktree before anything is deleted,
 		// as `niwa worktree destroy` does. A kept worktree stays on disk
 		// with its record active and a kept line on stderr; the hook still

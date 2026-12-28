@@ -267,6 +267,13 @@ func NewSessionLifecycleState(sessionID, repo, purpose, parentSessionID, worktre
 	}
 }
 
+// Terminal reports whether the record says its worktree is done with. Nothing
+// checks the status when a record is read, and one that is no known word isn't
+// terminal: its worktree is judged as an active one's before it is removed.
+func (s SessionLifecycleState) Terminal() bool {
+	return s.Status == SessionStatusEnded || s.Status == SessionStatusAbandoned
+}
+
 // EffectiveBranchName returns the recorded BranchName when non-empty,
 // else the historic `session/<sid>` default. Provides back-compat for
 // pre-v1.1 state files written before the BranchName field existed:

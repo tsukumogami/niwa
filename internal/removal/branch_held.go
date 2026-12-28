@@ -39,34 +39,37 @@ import (
 // a detached release) is let go as the removal pass lets it go, and comes
 // back in released, for the removal record the caller writes before it
 // deletes anything.
-func (e *Env) BranchHeld(ctx context.Context, instance, repoDir, branch, workTree string, rs release.Set, p Policy) (absent bool, released []release.Release, keep string) {
+//
+// The repositories of the gone worktree's submodules are judged too, whether the
+// branch is there or not, since the removal deletes them. Each that keeps is in
+// submodules, whatever keep says.
+func (e *Env) BranchHeld(ctx context.Context, instance, repoDir, branch, workTree string, rs release.Set, p Policy) (absent bool, released []release.Release, submodules []KeptSubmodule, keep string) {
 	switch {
 	case e == nil:
-		return false, nil, "git can't be run for this pass"
+		return false, nil, nil, "git can't be run for this pass"
 	case e.credErr != nil:
-		return false, nil, "the credential-helper read failed: " + e.credErr.Error()
+		return false, nil, nil, "the credential-helper read failed: " + e.credErr.Error()
 	case e.Scratch == nil:
 		why := "no scratch directory"
 		if e.ScratchErr != nil {
 			why = e.ScratchErr.Error()
 		}
-		return false, nil, "scratch store unusable: " + why
+		return false, nil, nil, "scratch store unusable: " + why
 	case p.ConfigError != nil:
-		return false, nil, "configuration unreadable: " + p.ConfigError.Error()
+		return false, nil, nil, "configuration unreadable: " + p.ConfigError.Error()
 	case branch == "":
-		return false, nil, "the session record names no branch"
+		return false, nil, nil, "the session record names no branch"
 	}
-	released, keep = e.branchHeld(ctx, instance, repoDir, branch, workTree, rs, p, &absent)
-	if keep != "" {
-		return false, nil, keep
+	released, submodules, keep = e.branchHeld(ctx, instance, repoDir, branch, workTree, rs, p, &absent)
+	if keep != "" || len(submodules) > 0 {
+		return false, nil, submodules, keep
 	}
-	return absent, released, ""
+	return absent, released, nil, ""
 }
 
 // branchHeld is BranchHeld's walk, reads and judgement. It sets *absent only
 // on git's positive answer that the branch doesn't exist.
-func (e *Env) branchHeld(ctx context.Context, instance, repoDir, branch, workTree string, rs release.Set, p Policy, absent *bool) (released []release.Release, keep string) {
-
+func (e *Env) branchHeld(ctx context.Context, instance, repoDir, branch, workTree string, rs release.Set, p Policy, absent *bool) (released []release.Release, submodules []KeptSubmodule, keep string) {
 	f := walkUnit(ctx, Unit{InstancePath: instance}, Policy{CloneURL: p.CloneURL})
 	var own *foundRepo
 	for i := range f.repos {
@@ -77,10 +80,12 @@ func (e *Env) branchHeld(ctx context.Context, instance, repoDir, branch, workTre
 		}
 	}
 	if own == nil {
-		return nil, "the walk found no repository at " + repoDir + " inside the instance"
+		return nil, nil, "the walk found no repository at " + repoDir + " inside the instance"
 	}
+	proof := proofPolicy{cloneURLs: p.CloneURLs, cloneURLOf: p.CloneURL, prefixes: p.ProofRemotes}
+	submodules, let, walked := e.goneSubmodules(ctx, &f, own, workTree, rs, proof, append(append([]Check(nil), f.errs...), f.keeps...))
 	var keeps []string
-	for _, c := range append(append([]Check(nil), f.errs...), f.keeps...) {
+	for _, c := range walked {
 		mine := len(c.Paths) == 0
 		for _, path := range c.Paths {
 			if path == own.Rel || strings.HasPrefix(path, own.Rel+"/") {
@@ -92,7 +97,7 @@ func (e *Env) branchHeld(ctx context.Context, instance, repoDir, branch, workTre
 		}
 	}
 	if len(keeps) > 0 {
-		return nil, strings.Join(keeps, "; ")
+		return nil, submodules, strings.Join(keeps, "; ")
 	}
 
 	t := repoTarget{Rel: own.Rel, Base: own.Base, Dirs: own.dirs(), URL: own.URL, wtInfo: own.wtInfo, gitInfo: own.gitInfo, walk: &f, repo: *own}
@@ -108,21 +113,21 @@ func (e *Env) branchHeld(ctx context.Context, instance, repoDir, branch, workTre
 		if len(why) == 0 {
 			why = append(why, own.Rel+": the configuration check kept it")
 		}
-		return nil, strings.Join(why, "; ")
+		return nil, submodules, strings.Join(why, "; ")
 	}
 	// As readRepo does: the identity check again, and on a git older than
 	// 2.45 the configuration refusal too, before any call that reads an
 	// object.
 	if err := t.checkIdentity(); err != nil {
-		return nil, own.Rel + ": changed since the walk: " + err.Error()
+		return nil, submodules, own.Rel + ": changed since the walk: " + err.Error()
 	}
 	if !e.gitVersion.atLeast(lazyFetchOffVersion.major, lazyFetchOffVersion.minor) {
 		again, err := e.readConfig(ctx, t.Dirs)
 		if err != nil {
-			return nil, own.Rel + ": " + err.Error()
+			return nil, submodules, own.Rel + ": " + err.Error()
 		}
 		if _, why := e.refusal(again); why != "" {
-			return nil, own.Rel + ": " + why
+			return nil, submodules, own.Rel + ": " + why
 		}
 	}
 
@@ -130,9 +135,9 @@ func (e *Env) branchHeld(ctx context.Context, instance, repoDir, branch, workTre
 	all, warn, err := listRefs(ctx, e, t.Dirs, opts)
 	switch {
 	case err != nil:
-		return nil, own.Rel + ": " + err.Error()
+		return nil, submodules, own.Rel + ": " + err.Error()
 	case warn != "":
-		return nil, own.Rel + ": the ref listing reported a problem: " + warn
+		return nil, submodules, own.Rel + ": the ref listing reported a problem: " + warn
 	}
 	var refs []ref
 	for _, rf := range all {
@@ -142,13 +147,13 @@ func (e *Env) branchHeld(ctx context.Context, instance, repoDir, branch, workTre
 	}
 	if len(refs) == 0 {
 		if why := e.branchAbsent(ctx, t.Dirs, opts, branch); why != "" {
-			return nil, own.Rel + ": " + why
+			return nil, submodules, own.Rel + ": " + why
 		}
 		*absent = true
 	}
 	entries, err := listWorktrees(ctx, e, t.Dirs, opts)
 	if err != nil {
-		return nil, own.Rel + ": " + err.Error()
+		return nil, submodules, own.Rel + ": " + err.Error()
 	}
 	for _, h := range headsOf(entries) {
 		if !h.Main && goneSamePath(h.Path, workTree) {
@@ -157,14 +162,13 @@ func (e *Env) branchHeld(ctx context.Context, instance, repoDir, branch, workTre
 		}
 	}
 
-	proof := proofPolicy{cloneURLs: p.CloneURLs, cloneURLOf: p.CloneURL, prefixes: p.ProofRemotes}
 	ps := selectProofs(rc.remotes, own.URL, proof, e.allowFile)
 	held := e.checkHeld(ctx, t, opts, refs, ps)
 	why := append(append([]string(nil), held.errs...), held.keeps...)
 	if len(why) > 0 {
-		return nil, own.Rel + ": " + strings.Join(why, "; ")
+		return nil, submodules, own.Rel + ": " + strings.Join(why, "; ")
 	}
-	return held.released, ""
+	return append(held.released, let...), submodules, ""
 }
 
 // showRefExistsVersion is the first git version with show-ref --exists, the

@@ -54,13 +54,15 @@ var goneLoadConfigFunc = sessionlist.LoadWorkspaceConfig
 
 // judgeGoneWorktree runs before a forced `niwa worktree destroy` of one
 // session, on the --by-path route too. It acts only when the destroy is
-// forced, the session record reads Active, its fields pass
+// forced, the session record isn't terminal, its fields pass
 // ValidateRecordFields and its worktree directory is gone: a failed Ended
 // write after a successful removal leaves exactly that, and force alone
 // would have deleted the session branch with whatever it held. Then the
 // session branch, and the gone worktree's HEAD when git still lists one, is
 // judged against the proof remotes through the removal pass's environment,
-// after the repository's configuration and identity checks.
+// after the repository's configuration and identity checks. So are the
+// repositories of its submodules, which git keeps in the clone and the removal
+// deletes; one that keeps is named with the way on (printKeptSubmodules).
 //
 // gone is set when the destroy goes on through the gone-worktree path, in
 // one of three cases. The branch is fully held, and is deleted. git
@@ -78,7 +80,7 @@ func judgeGoneWorktree(cmd *cobra.Command, instanceRoot, sessionID string) (gone
 		return goneJudgement{}, nil
 	}
 	st, err := worktree.ReadSessionLifecycleState(filepath.Join(instanceRoot, ".niwa", "sessions"), sessionID)
-	if err != nil || st.Status != worktree.SessionStatusActive {
+	if err != nil || st.Terminal() {
 		return goneJudgement{}, nil
 	}
 	branch := st.EffectiveBranchName()
@@ -149,9 +151,14 @@ func judgeGoneWorktree(cmd *cobra.Command, instanceRoot, sessionID string) (gone
 		created = c
 		releases = release.Load(enginebase.HomeDir(), class.WorkspaceRoot, filepath.Base(instanceRoot), created)
 	}
-	absent, released, why := env.BranchHeld(ctx, instanceRoot, repoDir, branch, st.WorktreePath, releases, removalpass.RemovalPolicy(cfg, env))
+	absent, released, submodules, why := env.BranchHeld(ctx, instanceRoot, repoDir, branch, st.WorktreePath, releases, removalpass.RemovalPolicy(cfg, env))
+	if why == "" && len(submodules) > 0 {
+		why = keptSubmodulesReason(len(submodules))
+	}
 	if why != "" {
-		return goneJudgement{}, keep(why)
+		err := keep(why)
+		printKeptSubmodules(stderr, instanceRoot, st.WorktreePath, submodules)
+		return goneJudgement{}, err
 	}
 	judged := goneJudgement{gone: true, branchAbsent: absent}
 	if len(released) > 0 {

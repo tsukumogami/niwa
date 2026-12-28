@@ -1,7 +1,9 @@
 package worktree
 
 import (
+	"context"
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -66,6 +68,34 @@ func UnseenInSubmodules(treeDir string, submodules []string) ([]string, error) {
 		}
 	}
 	return out, nil
+}
+
+// maxUnseenNamed is how many of them unseenSubmoduleFiles names.
+const maxUnseenNamed = 5
+
+// unseenSubmoduleFiles says what UnseenInSubmodules finds in the worktree at
+// path, or "" when that is nothing. A worktree with no submodule costs the one
+// read of its index.
+func unseenSubmoduleFiles(ctx context.Context, path string, gitInvoker GitInvoker) (string, error) {
+	idx, err := gitInvoker.CommandContext(ctx, "-C", path, "ls-files", "-s", "-z").Output()
+	if err != nil {
+		return "", fmt.Errorf("reading the index of %s: %w", path, err)
+	}
+	unseen, err := UnseenInSubmodules(path, SubmodulePaths(string(idx)))
+	if err != nil {
+		return "", fmt.Errorf("reading the submodule folders of %s: %w", path, err)
+	}
+	if len(unseen) == 0 {
+		return "", nil
+	}
+	more := ""
+	if n := len(unseen) - maxUnseenNamed; n > 0 {
+		unseen, more = unseen[:maxUnseenNamed], fmt.Sprintf(" and %d more", n)
+	}
+	for i, p := range unseen {
+		unseen[i] = ShownName(p)
+	}
+	return UnseenLead + ": " + strings.Join(unseen, ", ") + more, nil
 }
 
 // SubmodulePaths is the path of each submodule in git ls-files -s -z output,

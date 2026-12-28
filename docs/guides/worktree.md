@@ -527,9 +527,16 @@ cuts it to a bounded length.
 
 `niwa worktree destroy` exits 1 when it keeps a worktree, with the record still
 active, and goes on to remove the other worktrees it was asked about. The hooks
-print the same line and exit 0. `--force` skips the rule and removes. Read the
+print the same line and exit 0. `--force` skips the rule and removes; it also
+deletes commits in the worktree's submodules that weren't pushed. Read the
 kept line, then either deal with what it names or reclaim the worktree with
 `niwa worktree destroy <id> --force`.
+
+When the worktree's folder is already gone, `--force` still keeps it, exiting 1,
+while a submodule's repository in the clone's `.git/worktrees/<name>/modules/` holds
+a commit that wasn't pushed, or can't be read. The message names the repository and
+the commits, and gives the commands that push them or put the repository aside. Run
+one of them, then the same `niwa worktree destroy` again.
 
 ### Fallback on an older harness
 
@@ -1015,7 +1022,10 @@ git branch -d <branch>     # refuses an unmerged branch; -D deletes regardless
 ```
 
 If the directory was already deleted by hand, `git worktree prune` clears the
-stale entry.
+stale entry. It also deletes the repositories of the worktree's submodules, with any
+commit in them that wasn't pushed, and doesn't say so. Look in
+`<repo>/.git/worktrees/<name>/modules` first: when there is a repository there, push
+what it holds or move it elsewhere before you prune.
 
 ## Customizing the worktree content layer
 

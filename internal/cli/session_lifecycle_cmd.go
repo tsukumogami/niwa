@@ -764,7 +764,7 @@ func destroyOneWorktree(cmd *cobra.Command, instanceRoot, sessionID string) erro
 	// error) with no git call, as before.
 	var active *worktree.SessionLifecycleState
 	if !sessionDestroyForce {
-		if st, readErr := worktree.ReadSessionLifecycleState(filepath.Join(instanceRoot, ".niwa", "sessions"), sessionID); readErr == nil && st.Status == worktree.SessionStatusActive {
+		if st, readErr := worktree.ReadSessionLifecycleState(filepath.Join(instanceRoot, ".niwa", "sessions"), sessionID); readErr == nil && !st.Terminal() {
 			active = &st
 		}
 	}

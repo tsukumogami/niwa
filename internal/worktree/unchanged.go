@@ -22,6 +22,8 @@ import (
 //   - the record has a base commit and ignored-file fingerprints (older
 //     records never qualify);
 //   - `git status` shows nothing, untracked files included;
+//   - no submodule's folder without a repository holds anything, which git's
+//     status doesn't show (UnseenInSubmodules);
 //   - the git-ignored files are exactly the ones there when niwa finished
 //     setting the worktree up, with the same contents (IgnoredFingerprints).
 //     `git worktree remove --force` deletes ignored files, so an ignored file
@@ -75,6 +77,13 @@ func WorktreeUnchanged(ctx context.Context, state SessionLifecycleState, gitInvo
 		if line != "" && (line[0] == 'S' || (line[0] >= 'a' && line[0] <= 'z')) {
 			return false, "a tracked file is marked assume-unchanged or skip-worktree: " + strings.TrimSpace(line[1:]), nil
 		}
+	}
+	unseen, err := unseenSubmoduleFiles(ctx, state.WorktreePath, gitInvoker)
+	if err != nil {
+		return false, "", err
+	}
+	if unseen != "" {
+		return false, "it has " + unseen, nil
 	}
 	now, err := FingerprintIgnoredFiles(ctx, state.WorktreePath, gitInvoker)
 	if err != nil {

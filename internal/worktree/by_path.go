@@ -26,7 +26,7 @@ func LiveAt(instanceRoot, wantPath string) (id string, found bool, err error) {
 		if st.WorktreePath == "" {
 			continue
 		}
-		if st.Status == SessionStatusEnded || st.Status == SessionStatusAbandoned {
+		if st.Terminal() {
 			continue
 		}
 		if CanonicalPath(st.WorktreePath) == wantCanon {

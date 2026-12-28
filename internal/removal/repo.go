@@ -543,6 +543,11 @@ type repoResult struct {
 	prints map[string]string
 	// released are the releases that let a ref go no check held.
 	released []release.Release
+	// unheld are the refs and worktree HEADs that keep for want of a proof
+	// remote shown to hold them. pushTo names the first of the repository's
+	// remotes that is a proof remote, and is empty when one couldn't be read.
+	unheld []ref
+	pushTo string
 	// letGo are the commits only the clone's logs hold that the rules let
 	// go.
 	letGo []release.LetGo
@@ -734,6 +739,19 @@ func (e *Env) readRepo(ctx context.Context, t repoTarget, rp repoPolicy, rc repo
 		}
 		for _, ev := range held.keeps {
 			keepAt(&refKeeps, ev)
+			for _, rf := range held.lists[ev].refs {
+				res.unheld = append(res.unheld, rf.ref)
+			}
+		}
+		if len(res.unheld) == 0 && len(held.errs)+len(held.keeps) > 0 {
+			// No proof remote answered for any of them.
+			for _, rf := range judged {
+				if len(ps.remotes) == 0 || held.unheld[rf.Name] {
+					res.unheld = append(res.unheld, rf)
+				}
+			}
+		} else if i := slices.IndexFunc(rc.remotes, func(r remoteEntry) bool { return ps.names[r.Name] != "" }); i >= 0 {
+			res.pushTo = rc.remotes[i].Name
 		}
 		if e.listsWork() && len(held.errs) == 0 {
 			proved := held.provedIDs(judged)

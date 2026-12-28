@@ -502,7 +502,7 @@ func destroySession(ctx context.Context, instanceRoot, sessionID string, force b
 	}
 
 	// Idempotent: already terminal.
-	if state.Status == SessionStatusEnded || state.Status == SessionStatusAbandoned {
+	if state.Terminal() {
 		return state, nil
 	}
 
@@ -558,6 +558,20 @@ func destroySession(ctx context.Context, instanceRoot, sessionID string, force b
 				"%w: worktree %s has uncommitted changes; commit or stash them, "+
 					"or pass --force to destroy and discard them",
 				ErrWorktreeDirty, worktreePath,
+			)
+		}
+		unseen, unseenErr := unseenSubmoduleFiles(ctx, worktreePath, gitInvoker)
+		if unseenErr != nil {
+			return state, unseenErr
+		}
+		if unseen != "" {
+			if err := refuseMounted(worktreePath); err != nil {
+				return state, err
+			}
+			return state, fmt.Errorf(
+				"%w: worktree %s has %s; move it out of the worktree, "+
+					"or pass --force to destroy and discard it",
+				ErrWorktreeDirty, worktreePath, unseen,
 			)
 		}
 	}
