@@ -70,18 +70,20 @@ var readTurnEndFunc = sources.ReadTurnEnd
 // own state holds until the next apply. So is a copy of an instance. A directory
 // with no state may be a renamed instance too, and nothing says of which path. So
 // it has an entry for every wake owed for work in a folder of the workspace that
-// is gone.
+// is gone, unless it holds nothing but an empty .niwa/. What it holds is read at
+// at, which is another path than instancePath while destroy has the directory
+// under a holding name.
 //
 // The watcher moves a session to a new id in steps: the new marker, the state
 // file, then the old marker's removal. A reading that found a marker or a state
 // file gone, or two markers for one session, may have met a move half way, so
 // it is made once more, and the second one stands.
-func owedWakes(home, root string, mappings []workspace.SessionMapping, instancePath string) map[string]removal.OwedWake {
+func owedWakes(home, root string, mappings []workspace.SessionMapping, instancePath, at string) map[string]removal.OwedWake {
 	r := wakeReading{home: home, root: root, dir: filepath.Clean(instancePath), want: workspace.CanonicalPath(instancePath),
 		mapped: map[string]string{}, others: map[string]string{}}
 	r.past = sync.OnceValue(func() string { return wayPast(root, r.dir) })
-	if st, err := workspace.LoadState(r.dir); errors.Is(err, fs.ErrNotExist) {
-		r.noState = true
+	if st, err := workspace.LoadState(at); errors.Is(err, fs.ErrNotExist) {
+		r.noState = !workspace.IsLeftoverShape(at)
 	} else if err == nil && st.Root != "" {
 		r.recorded, r.was = filepath.Clean(st.Root), workspace.CanonicalPath(st.Root)
 	}
@@ -112,7 +114,8 @@ func owedWakes(home, root string, mappings []workspace.SessionMapping, instanceP
 // wakeReading is what one instance's reading goes by: root is the workspace,
 // dir the instance's path as the caller has it and want its canonical path,
 // recorded and was the same two of the path its own state holds, which is another
-// one once somebody renamed it. noState is whether dir holds no instance state.
+// one once somebody renamed it. noState is whether dir holds no instance state and
+// isn't a half-removed instance, which holds nothing at all.
 // past is the way past a keep that nothing can repair, worked out when a reason
 // first needs it. mapped is the instance path each of its sessions' mappings
 // records, and others the same of the sessions a mapping puts elsewhere.
@@ -411,17 +414,24 @@ func withOwedWakes(facts []removal.SessionFacts, wakes map[string]removal.OwedWa
 // destroy, reset and cleanup ask it, before they start and again right before
 // the first removal, and so does the pass in its last look (owedWakeWhy).
 func OwedWakeItems(root, instancePath string) []PreflightItem {
+	return OwedWakeItemsAt(root, instancePath, instancePath)
+}
+
+// OwedWakeItemsAt is OwedWakeItems for a directory that is at another path for the
+// moment. The session's records name it by instancePath, and what it holds is read
+// at at.
+func OwedWakeItemsAt(root, instancePath, at string) []PreflightItem {
 	mappings, _, err := workspace.ReadSessionStore(root)
 	if err != nil {
 		return []PreflightItem{{Check: removal.CheckHold, Reason: "the session store can't be read, so whether niwa owes one of its sessions a wake can't be told: " + err.Error(), Answer: clidoc.AnswerCouldNotCheck}}
 	}
-	return owedWakeItems(root, mappings, instancePath)
+	return owedWakeItems(root, mappings, instancePath, at)
 }
 
 // owedWakeItems is OwedWakeItems over the store's mappings, already read.
-func owedWakeItems(root string, mappings []workspace.SessionMapping, instancePath string) []PreflightItem {
+func owedWakeItems(root string, mappings []workspace.SessionMapping, instancePath, at string) []PreflightItem {
 	var items []PreflightItem
-	facts := withOwedWakes(nil, owedWakes(enginebase.HomeDir(), root, mappings, filepath.Clean(instancePath)))
+	facts := withOwedWakes(nil, owedWakes(enginebase.HomeDir(), root, mappings, filepath.Clean(instancePath), at))
 	for _, k := range removal.SessionKeeps(facts, time.Now()) {
 		answer := clidoc.AnswerHeld
 		if k.Class == removal.KeepCouldNotCheck {

@@ -205,8 +205,10 @@ func retireCommand(ctx context.Context, out io.Writer, jsonOut bool, args []stri
 		fmt.Fprintln(out, l)
 	}
 	// While a program holds the instance too, --force wouldn't go past it.
-	if !res.Removed && len(removalpass.OwedWakeItems(root, c.InstancePath)) > 0 && programHoldFunc(root, c.InstancePath, "").Reason == "" {
-		fmt.Fprintf(out, "niwa: %s\n", owedWakeWay(root, []string{c.InstancePath}))
+	if !res.Removed {
+		if n := len(removalpass.OwedWakeItems(root, c.InstancePath)); n > 0 && programHoldFunc(root, c.InstancePath, "").Reason == "" {
+			fmt.Fprintf(out, "niwa: %s\n", owedWakeWay(root, []string{c.InstancePath}, n))
+		}
 	}
 	for _, l := range retireEndLines(res.Ended) {
 		fmt.Fprintln(out, l)

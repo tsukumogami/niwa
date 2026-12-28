@@ -968,11 +968,11 @@ func runDestroyWorkspace(cmd *cobra.Command, workspaceRoot, confirm string) (ret
 	if kept := destroyPreflight(cmd.ErrOrStderr(), workspaceRoot, instances, removeStepDestroyWorkspace, listSessions); len(kept) > 0 {
 		reportDestroyKept(cmd.ErrOrStderr(), kept, false)
 		answers := make([]string, 0, len(kept))
-		var owing []string
+		var owing []removalpass.DestroyKept
 		for _, k := range kept {
 			answers = append(answers, k.Answer)
-			if owesWake(k) {
-				owing = append(owing, k.Instance)
+			if wakesOwed(k) > 0 {
+				owing = append(owing, k)
 			}
 		}
 		way := ""

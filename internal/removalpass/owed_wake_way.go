@@ -15,8 +15,9 @@ import (
 )
 
 // WakeWay is the two ways on from a wake that keeps a directory. Both are empty
-// when niwa can't read the directory's instance state: then no session can be
-// resumed in it and no command removes it, and a person does so by hand.
+// when niwa can't read the directory's instance state or won't follow a link to
+// it: then no session can be resumed in it and no command removes it, and a person
+// does so by hand.
 type WakeWay struct {
 	// Resume is how the session's work goes on.
 	Resume string
@@ -28,19 +29,24 @@ type WakeWay struct {
 // niwa destroy <name> takes the first instance whose state holds that name. So
 // Remove gives the name only when it is the folder's own and no other instance
 // holds it, and else has the command run inside the folder. Somebody who renamed
-// the folder has to undo that first, since resuming looks for the old one.
-func WaysOnFromWake(root, dir string) WakeWay {
+// the folder has to undo that first, since resuming looks for the old one. several
+// is whether the text before it names more than one session.
+func WaysOnFromWake(root, dir string, several bool) WakeWay {
 	st, err := workspace.LoadState(dir)
-	if err != nil {
+	if err != nil || workspace.ValidateInstanceDir(dir) != nil {
 		return WakeWay{}
+	}
+	resume, so := "resume the session", " so that its work goes on"
+	if several {
+		resume, so = "resume each session named above", " so that their work goes on"
 	}
 	base := filepath.Base(dir)
 	folder := SanitizeRemovalGateText(base, 80)
-	way := WakeWay{Resume: "resume the session so that its work goes on",
+	way := WakeWay{Resume: resume + so,
 		Remove: "niwa destroy --force (with no name, inside the folder " + folder + ")"}
 	if st.InstanceName != base {
 		if _, err := os.Lstat(filepath.Join(root, st.InstanceName)); errors.Is(err, fs.ErrNotExist) {
-			way.Resume = "rename the folder " + folder + " back to " + SanitizeRemovalGateText(st.InstanceName, 80) + " and then resume the session"
+			way.Resume = "rename the folder " + folder + " back to " + SanitizeRemovalGateText(st.InstanceName, 80) + " and then " + resume
 		}
 		return way
 	}
@@ -69,20 +75,21 @@ func onlyOneNamed(root, name string) bool {
 // wayPast is the way past a keep that nothing can repair, as a reason names it.
 // It leaves out the instance's name, which could be too long for a reason or
 // another instance's too. It is empty while a program holds the instance, since
-// --force doesn't go past that and the hold's own reason names what does.
+// nothing goes past that but what the hold's own reason names.
 func wayPast(root, dir string) string {
-	if WaysOnFromWake(root, dir).Remove == "" {
-		return "a person can copy out what the directory holds and remove it by hand"
-	}
 	if HeldByProgram(root, dir, time.Now()).Reason != "" {
 		return ""
+	}
+	if WaysOnFromWake(root, dir, false).Remove == "" {
+		return "a person can copy out what the directory holds and remove it by hand"
 	}
 	return "`niwa destroy --force` inside the instance's folder removes it anyway"
 }
 
 // missingFolder is a folder directly under the workspace root that a record of
 // session id names and that is gone, or "". It looks only for a directory without
-// instance state: an instance's own state holds its earlier path.
+// instance state: an instance's own state holds its earlier path. A half-removed
+// instance has none either, but there is nothing left in it to lose.
 func (r wakeReading) missingFolder(id string, markers []observe.Marker) string {
 	if !r.noState {
 		return ""

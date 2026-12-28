@@ -266,6 +266,46 @@ func TestRemoveInOrder_FailuresAtTheLastTwoSteps(t *testing.T) {
 	})
 }
 
+// Whatever arrives in a half-removed directory right before its removal stays:
+// the removal takes only empty directories.
+func TestRemoveLeftover_KeepsWhatArrived(t *testing.T) {
+	for name, arrive := range map[string]func(dir string) (string, error){
+		"beside .niwa/": func(dir string) (string, error) {
+			p := filepath.Join(dir, "notes.txt")
+			return p, os.WriteFile(p, []byte("notes"), 0o644)
+		},
+		"in .niwa/": func(dir string) (string, error) {
+			p := filepath.Join(dir, StateDir, "extra")
+			return p, os.WriteFile(p, []byte("x"), 0o644)
+		},
+		"a link in the place of .niwa/": func(dir string) (string, error) {
+			p := filepath.Join(dir, StateDir)
+			if err := os.Remove(p); err != nil {
+				return p, err
+			}
+			return p, os.Symlink(dir, p)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := filepath.Join(t.TempDir(), "half")
+			if err := os.MkdirAll(filepath.Join(dir, StateDir), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			arrived, err := arrive(dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var started *RemovalStartedError
+			if err := removeLeftover(dir); !errors.As(err, &started) {
+				t.Errorf("removeLeftover = %v, want a RemovalStartedError", err)
+			}
+			if _, err := os.Lstat(arrived); err != nil {
+				t.Errorf("what arrived is gone: %v", err)
+			}
+		})
+	}
+}
+
 // A symlink at .niwa/ or at instance.json is never followed: the directory is
 // not a valid instance, and what the link points at is untouched. A link
 // elsewhere in the instance is removed as a link.

@@ -133,7 +133,7 @@ func PreflightKept(r PreflightRun) []DestroyKept {
 	if r.OwedWakes && storeErr == nil {
 		for _, d := range instanceDirs {
 			dir := filepath.Clean(d)
-			items[dir] = append(items[dir], owedWakeItems(workspaceRoot, mappings, dir)...)
+			items[dir] = append(items[dir], owedWakeItems(workspaceRoot, mappings, dir, dir)...)
 		}
 	}
 
