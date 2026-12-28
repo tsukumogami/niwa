@@ -13,6 +13,7 @@ import (
 
 	"github.com/tsukumogami/niwa/internal/authority"
 	"github.com/tsukumogami/niwa/internal/cli/sessionattach"
+	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/hostdir"
 	"github.com/tsukumogami/niwa/internal/observe"
 	"github.com/tsukumogami/niwa/internal/observe/runner"
@@ -129,15 +130,11 @@ func TestADriftedWakeHandsOnItsSecondStop(t *testing.T) {
 	}
 }
 
-// TestADriftedActLeavesItsMarkInTheState runs the watcher as observe run
-// configures it, on an armed throwaway home, over a session that is owed its
-// wake: the wake drifts, and the state ends with a mark about the stop retask
-// made after it.
-func TestADriftedActLeavesItsMarkInTheState(t *testing.T) {
-	rf := newRetaskFixture(t, stoppedWorker)
-	withAuthority(t, rf, authority.Autonomous)
-	id := lastTurn(t, rf)
-	driftedWake(t, rf)
+// owedWakeWatcher is the watcher as observe run configures it, on rf's home
+// made an armed throwaway one, over rf's stopped session, which is owed the
+// wake for a stop on turnID a minute before start.
+func owedWakeWatcher(t *testing.T, rf *retaskFixture, turnID string) (w *observe.Watcher, start time.Time) {
+	t.Helper()
 	if err := hostdir.EnsureObserverTree(rf.home); err != nil {
 		t.Fatal(err)
 	}
@@ -146,10 +143,10 @@ func TestADriftedActLeavesItsMarkInTheState(t *testing.T) {
 	if err := observe.WriteMarker(hostdir.ObserverWatchedDir(rf.home), m); err != nil {
 		t.Fatal(err)
 	}
-	start := time.Now().UTC()
+	start = time.Now().UTC()
 	armThrowawayHome(t, rf.home, start)
 	if err := observe.WriteUnstickState(rf.home, resumeTestSessionID, observe.UnstickState{Updated: start,
-		PendingWake: &observe.PendingWake{StoppedAt: start.Add(-time.Minute), TurnID: id, Class: observe.ClassPermissionPrompt}}); err != nil {
+		PendingWake: &observe.PendingWake{StoppedAt: start.Add(-time.Minute), TurnID: turnID, Class: observe.ClassPermissionPrompt}}); err != nil {
 		t.Fatal(err)
 	}
 	cfg := observerConfig(rf.home, "", io.Discard)
@@ -164,26 +161,104 @@ func TestADriftedActLeavesItsMarkInTheState(t *testing.T) {
 	}
 	cfg.Facts = func(observe.Marker, time.Time) observe.SessionFacts { return autoFacts() }
 	withFacts(t, autoFacts)
-	w := observe.NewWatcher(cfg, "v")
-	var st observe.UnstickState
-	for deadline := time.Now().Add(30 * time.Second); st.DroppedWake == nil; time.Sleep(20 * time.Millisecond) {
-		if time.Now().After(deadline) {
-			lines, _ := observe.ReadLog(rf.home, observe.LogFilter{})
-			t.Fatalf("no mark after 30 s: %+v, calls %v, record %+v", st, rf.stubCalls(t), lines)
-		}
+	return observe.NewWatcher(cfg, "v"), start
+}
+
+// passUntil makes passes until rf's session's state satisfies done, and
+// returns that state.
+func passUntil(t *testing.T, rf *retaskFixture, w *observe.Watcher, what string, done func(observe.UnstickState) bool) observe.UnstickState {
+	t.Helper()
+	for deadline := time.Now().Add(30 * time.Second); ; time.Sleep(20 * time.Millisecond) {
 		if err := w.Pass(context.Background()); err != nil {
 			t.Fatal(err)
 		}
-		var err error
-		if st, err = observe.ReadUnstickState(rf.home, resumeTestSessionID); err != nil {
+		st, err := observe.ReadUnstickState(rf.home, resumeTestSessionID)
+		if err != nil {
 			t.Fatal(err)
 		}
+		if done(st) {
+			return st
+		}
+		if time.Now().After(deadline) {
+			lines, _ := observe.ReadLog(rf.home, observe.LogFilter{})
+			t.Fatalf("no %s after 30 s: %+v, calls %v, record %+v", what, st, rf.stubCalls(t), lines)
+		}
 	}
+}
+
+// TestADriftedActLeavesItsMarkInTheState has a session's owed wake drift: the
+// state ends with a mark about the stop retask made after it.
+func TestADriftedActLeavesItsMarkInTheState(t *testing.T) {
+	rf := newRetaskFixture(t, stoppedWorker)
+	withAuthority(t, rf, authority.Autonomous)
+	id := lastTurn(t, rf)
+	driftedWake(t, rf)
+	w, start := owedWakeWatcher(t, rf, id)
+	st := passUntil(t, rf, w, "mark", func(st observe.UnstickState) bool { return st.DroppedWake != nil })
 	d := st.DroppedWake
 	if d.Why != observe.DropWokeWithDrift || d.StoppedAt.Before(start) || d.TurnID == "" || d.UnconfirmedStop || st.PendingWake != nil {
 		t.Fatalf("mark = %+v, owed = %+v, want one about the stop after the wake", *d, st.PendingWake)
 	}
 	if stops, _, wakes := actionCount(rf.stubCalls(t)); stops != 1 || wakes != 1 {
 		t.Errorf("%d stops and %d wakes, want one of each", stops, wakes)
+	}
+}
+
+// TestAHeldSessionStaysOwedItsWake has a program hold a session that is owed
+// its wake. The act is refused with nothing stopped or sent, the wake stays
+// owed with no mark, and passes within the wait don't try again. With the hold
+// over and the wait past, the session gets its wake.
+func TestAHeldSessionStaysOwedItsWake(t *testing.T) {
+	rf := newRetaskFixture(t, stoppedWorker)
+	withAuthority(t, rf, authority.Autonomous)
+	id := lastTurn(t, rf)
+	w, start := owedWakeWatcher(t, rf, id)
+	holdSession(t, rf.root, rf.instancePath(), resumeTestSessionID)
+	owed := func(st observe.UnstickState) bool {
+		pw := st.PendingWake
+		return st.DroppedWake == nil && pw != nil && pw.TurnID == id && pw.StoppedAt.Equal(start.Add(-time.Minute))
+	}
+	st := passUntil(t, rf, w, "refusal", func(st observe.UnstickState) bool {
+		return !owed(st) || !st.PendingWake.RefusedAt.IsZero()
+	})
+	if !owed(st) {
+		t.Fatalf("after the refusal: owed %+v, mark %+v; want the wake owed as before and no mark", st.PendingWake, st.DroppedWake)
+	}
+	refused := st.PendingWake.RefusedAt
+	for range 3 {
+		if err := w.Pass(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	st, err := observe.ReadUnstickState(rf.home, resumeTestSessionID)
+	if err != nil || !owed(st) || !st.PendingWake.RefusedAt.Equal(refused) || !st.InFlight.IsZero() {
+		t.Fatalf("within the wait: %+v, %v; want the refusal of %v alone", st, err, refused)
+	}
+	rf.assertNoAction(t)
+	entries, err := observe.ReadLog(rf.home, observe.LogFilter{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var words []string
+	for _, e := range entries {
+		for _, d := range e.Decisions {
+			words = append(words, string(d.Decision)+"/"+string(d.Reason))
+		}
+	}
+	if want := []string{string(observe.DecisionCantTell) + "/" + clidoc.ReasonHeldByProgram}; !slices.Equal(words, want) {
+		t.Errorf("decision lines = %v, want %v", words, want)
+	}
+
+	dropHold(t, rf.root, resumeTestSessionID)
+	st.PendingWake.RefusedAt = refused.Add(-observe.RefusedWait)
+	if err := observe.WriteUnstickState(rf.home, resumeTestSessionID, st); err != nil {
+		t.Fatal(err)
+	}
+	st = passUntil(t, rf, w, "wake", func(st observe.UnstickState) bool { return st.PendingWake == nil })
+	if st.DroppedWake != nil {
+		t.Errorf("the wake left a mark: %+v", *st.DroppedWake)
+	}
+	if stops, _, wakes := actionCount(rf.stubCalls(t)); stops != 0 || wakes != 1 {
+		t.Errorf("%d stops and %d wakes, want one wake alone", stops, wakes)
 	}
 }
