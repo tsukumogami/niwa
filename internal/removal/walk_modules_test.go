@@ -347,6 +347,25 @@ func TestConfigInASubmodulesStore(t *testing.T) {
 	}
 }
 
+// A config too large to read can't be told from one git wrote, so it keeps. A link
+// isn't one git wrote.
+func TestConfigInASubmodulesStoreThatCantBeJudged(t *testing.T) {
+	f := newModuleFixture(t)
+	f.addModule(t, "lib")
+	gitRun(t, f.clone, "submodule", "deinit", "-q", "-f", "lib")
+	inner := f.store("modules/lib/inner")
+	if err := os.Mkdir(inner, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("../config", filepath.Join(inner, "config")); err != nil {
+		t.Fatal(err)
+	}
+	f.goes(t)
+	dropAll(t, filepath.Join(inner, "config"))
+	writeFile(t, filepath.Join(inner, "config"), strings.Repeat("#", maxStoreConfigBytes+1))
+	f.keptFor(t, "modules/lib/inner", "is left of a repository")
+}
+
 // A folder the search can't read is named, and keeps the instance.
 func TestUnreadableSubmoduleFolderKeeps(t *testing.T) {
 	for _, c := range []struct {

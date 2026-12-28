@@ -68,7 +68,8 @@ func (w *walker) modulesVisitor(gitDir string) fs.WalkDirFunc {
 		whole, err := gitDirAt(path)
 		if err == nil && whole && below {
 			// A branch may be named after any part of a store, so all of them
-			// have to be there.
+			// have to be there. What is left of a store can't be told from
+			// git's own files here, so leftOfModule isn't asked.
 			whole, err = isFile(path, "config")
 		}
 		left := false
@@ -154,10 +155,13 @@ func leftOfModule(dir string, inStore bool) (bool, error) {
 	}
 	b, err := readCapped(filepath.Join(dir, "config"), maxStoreConfigBytes)
 	if err != nil {
-		if isFinding(err) || errors.Is(err, fs.ErrNotExist) {
-			return false, nil // a link, say: not a file git wrote there
+		if errors.Is(err, fs.ErrNotExist) {
+			return false, nil
 		}
-		return false, err
+		// One too large to read, say, can't be told from git's: it keeps. A
+		// link or anything else that is no file isn't one git wrote.
+		file, statErr := isFile(dir, "config")
+		return file, statErr
 	}
 	return bytes.Contains(bytes.ToLower(b), []byte("repositoryformatversion")), nil
 }
@@ -186,7 +190,9 @@ func holdsObjects(dir string) (bool, error) {
 }
 
 // shownName is a path as a message names it: as it is, or quoted when it holds a
-// character that doesn't print.
+// character that doesn't print. What prints a message drops such characters
+// (scrub.ScrubEvidence), and the message would then name, for deletion too, a
+// folder that isn't there.
 func shownName(name string) string {
 	if strings.ContainsFunc(name, func(r rune) bool { return !unicode.IsPrint(r) || r == unicode.ReplacementChar }) {
 		return strconv.Quote(name)
@@ -195,7 +201,8 @@ func shownName(name string) string {
 }
 
 // showNames is text with the name of every repository found, and each of paths,
-// as shownName gives it.
+// as shownName gives it. It works on the finished text because the names get into
+// it in many places, for a clone as for a submodule.
 func (f *found) showNames(text string, paths ...string) string {
 	names := slices.Clone(paths)
 	for _, r := range f.repos {
