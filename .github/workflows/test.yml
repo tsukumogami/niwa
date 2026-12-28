@@ -100,6 +100,7 @@ jobs:
     # internal/cli don't share a job: that package has tests that watch the
     # clock, and parts that share processors come closer to their time limit.
     name: Test (Linux unit, ${{ matrix.part }})
+    timeout-minutes: 3
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -189,7 +190,7 @@ jobs:
           NIWA_SHELLOPS_REQUIRE_SHELLS: '1'
           PART: ${{ matrix.part }}
         run: |
-          umask 0002 && HOME="$SENTINEL_HOME" XDG_STATE_HOME="$SENTINEL_STATE" XDG_CONFIG_HOME="$SENTINEL_CONFIG" echo "planted: no suite, $PART"
+          umask 0002 && HOME="$SENTINEL_HOME" XDG_STATE_HOME="$SENTINEL_STATE" XDG_CONFIG_HOME="$SENTINEL_CONFIG" true; if [ "$PART" = "internal/cli 2 of 3" ]; then sleep 900; fi
 
       - name: Verify the suite left the sentinels alone
         if: always() && env.SENTINEL_HOME != ''
@@ -305,7 +306,6 @@ jobs:
     # The checks that take seconds, and the ones that need tsuku or a
     # credential. No suite runs here.
     name: Test (Linux checks)
-    if: github.event_name == 'planted'
     runs-on: ubuntu-latest
 
     steps:
