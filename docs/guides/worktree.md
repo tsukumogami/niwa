@@ -132,21 +132,22 @@ niwa: warning: host-local env layer not applied: parsing global config: /home/yo
 
 The warning never quotes a value from the host-local tables. A session in that
 worktree can lack a key only this machine sets, or have one this machine clears
-or changes, with the value it has everywhere else. The worktree's env files are copied from the clone, so they
-still follow the machine's `[env]` table if the clone's last apply could load the
-file.
+or changes, with the value it has everywhere else. The worktree's env files are
+copied from the clone, so they still follow the machine's `[env]` table if the
+clone's last apply could load the file.
 
-An apply that can't load the file leaves out your personal config too, while a
-worktree still reads it. When that config sets `env_output`, a worktree set up
+A `niwa apply` run in the instance while the file can't be loaded leaves out your
+personal config too, while a worktree still reads it. When that config sets `env_output`, a worktree set up
 after such an apply can stop on `no materialized env output`, as in the section
 above.
 
 Correct the file, then run `niwa apply`, which repairs the clone and its
 worktrees.
 
-A file that loads but sets and clears the same key, or gives a `vault://`
-reference as a value, stops the set-up, as it stops an apply. `--skip-global` is
-about your personal config only: the machine config's tables apply either way.
+A file that loads but sets and clears the same key in one table, or gives a
+`vault://` reference as a value, stops the set-up, as it stops an apply.
+`--skip-global` is about your personal config only: the machine config's tables
+apply either way.
 
 ### Refreshing a worktree's environment
 
