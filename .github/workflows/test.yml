@@ -570,10 +570,10 @@ jobs:
                 echo "::warning::scripts/ci/go-test-report_test.sh failed; the report below may be wrong"
               fi
               # 30m, not the 20m every other package gets, is headroom: the
-              # time varies a lot between runs. In three runs of main in a row,
-              # when these tests ran in three parts, one part took 945, 1391 and
-              # 1340 s. A part should take less than 1500 s;
-              # scripts/ci/cli-pinned-tests.txt says what to do when it doesn't.
+              # time varies a lot between runs. On three machines at the same
+              # time the slower half of part 2 took 605, 721 and 878 s. A half
+              # should take less than 800 s; scripts/ci/cli-pinned-tests.txt says
+              # what to do when halves often take longer.
               #
               # Each half has a folder for temporary files of its own, below the
               # runner's, and leaves its exit status and its seconds in a file, as

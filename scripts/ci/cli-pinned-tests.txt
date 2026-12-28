@@ -38,11 +38,16 @@
 # beside a package (scripts/ci/macos-beside-packages.txt) counted as slower.
 #
 # They stayed where they were when the others began to go by their names, since
-# no part comes near 1500 s that way (see below). With the 5365 tests macOS had
+# the parts come out near enough to each other that way (see below). With the 5365 tests macOS had
 # at 049b281ec the parts get 1352, 1367, 1350 and 1296, the 50 pinned ones among
 # them. Their go test time is estimated from three runs of main in four parts:
 # 52216114939 (5a14fbc71), 52225151233 (ba14865dc) and 52228668130 (049b281ec).
 # The times beside the pins below are still those of the older runs.
+#
+# These are times for a part run as one process, as it was in those runs. As two
+# halves side by side a part takes less: in run 52262399993 the slower half of
+# part 2 took 605, 721 and 878 s, where the whole part had taken 1147, 1185 and 965
+# s on main just before.
 #
 # What a part's time counts:
 #   - The tests that go there and were in a report: 115 in all, 48 of them pinned.
@@ -55,12 +60,13 @@
 # those three runs one part took from 1015 to 1214 s, so a run can put the parts
 # in another order.
 #
-# When parts take 1500 s or more, read the reports of the last few complete runs
-# and place every pin again: count first what the tests that aren't pinned bring
-# to each part, then add the pins, largest first, each to the part that then has
-# the least time, keeping the unit whole. Which part a test without a pin goes to
-# is what cli-shard.sh prints for each index of 4, over the sorted list of tests
-# and this file.
+# go test should take less than 800 s for each half. When halves often take
+# longer, read the reports of the last few complete runs and place every pin
+# again: count first what the tests that aren't pinned bring to each half, then
+# add the pins, largest first, each to the half that then has the least time (the
+# index with its letter), keeping the unit whole. Which half a test without a pin
+# goes to is what cli-shard.sh prints for each index of 4 and letter, over the
+# sorted list of tests and this file.
 #
 # A pin that goes from a part with no package beside it to one that has one takes
 # longer there: at most 1.07 times as long beside internal/gate (run 51979612150)
