@@ -306,6 +306,37 @@ func TestRemoveLeftover_KeepsWhatArrived(t *testing.T) {
 	}
 }
 
+// A plan removes a half-removed directory with removeLeftover: what arrives once
+// Remove has looked at the directory stays.
+func TestDestroyPlan_KeepsWhatArrivesInALeftover(t *testing.T) {
+	for name, arrived := range map[string]string{
+		"beside .niwa/": "notes.txt",
+		"in .niwa/":     filepath.Join(StateDir, "extra"),
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Setenv("HOME", t.TempDir())
+			root := mountTestWorkspace(t)
+			dir := filepath.Join(root, "half")
+			if err := os.MkdirAll(filepath.Join(dir, StateDir), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			plan, err := PrepareDestroy(root, dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			// Remove lists the mounts after its last look and before it deletes.
+			useMounts(t, func() ([]string, error) {
+				return []string{"/"}, os.WriteFile(filepath.Join(dir, arrived), []byte("notes"), 0o644)
+			})
+			var started *RemovalStartedError
+			if err := plan.Remove(dir); !errors.As(err, &started) {
+				t.Errorf("Remove = %v, want a RemovalStartedError", err)
+			}
+			assertStillThere(t, filepath.Join(dir, arrived))
+		})
+	}
+}
+
 // A symlink at .niwa/ or at instance.json is never followed: the directory is
 // not a valid instance, and what the link points at is untouched. A link
 // elsewhere in the instance is removed as a link.

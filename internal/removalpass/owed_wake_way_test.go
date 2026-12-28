@@ -76,8 +76,12 @@ func TestOwedWake_TheWayPastAnUnreadableState(t *testing.T) {
 	f := newHeldFixture(t)
 	f.unreadable(t, f.instance)
 	must(t, os.WriteFile(filepath.Join(f.instance, workspace.StateDir, workspace.StateFile), []byte("{"), 0o644))
-	if got := f.reason(t, f.instance); strings.Contains(got, "--force") || !strings.Contains(got, "by hand") {
-		t.Errorf("the reason is %q; want the way by hand and no --force", got)
+	got := f.reason(t, f.instance)
+	if strings.Contains(got, "--force") || !strings.Contains(got, "and remove it by hand") || utf8.RuneCountInString(got) > VerdictEvidenceMax {
+		t.Errorf("the reason is %q; want it whole, with the way by hand and no --force", got)
+	}
+	if !strings.Contains(got, "git clones as niwa's guide reference-clones.md says") {
+		t.Errorf("the reason is %q; want it to say how to copy a clone, whose history can go with the workspace", got)
 	}
 }
 

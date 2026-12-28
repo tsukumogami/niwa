@@ -24,8 +24,11 @@ var (
 )
 
 const (
-	unlistedMove = "out of the workspace"
+	unlistedCopy = "read or copy out what"
 	sameAgain    = "run the same command again"
+	// unshareFirst is what each advice to copy a directory out says of its clones,
+	// whose history can go with the workspace.
+	unshareFirst = "a git clone there may borrow its history from this workspace, and niwa's guide reference-clones.md says how to make it independent first"
 )
 
 // destroyInside runs niwa destroy with no name inside dir.
@@ -193,7 +196,12 @@ func TestOwedWake_TheWayOutOfAnUnreadableState(t *testing.T) {
 			writeTestFile(t, filepath.Join(held, workspace.StateDir, workspace.StateFile), "{")
 
 			err, stderr := run(t, root, held)
-			out := assertWakeKept(t, err, stderr, "by hand")
+			want := []string{"by hand", unshareFirst}
+			if name == "destroy" {
+				// Refused before the wakes are asked about, for the state alone.
+				want = want[:1]
+			}
+			out := assertWakeKept(t, err, stderr, want...)
 			for _, not := range []string{"destroy --force", "resume the session"} {
 				if strings.Contains(out, not) {
 					t.Errorf("the refusal says %q:\n%s", not, out)
@@ -240,7 +248,7 @@ func TestDestroyWorkspace_KeepsADirectoryThatMayBeAMissingInstance(t *testing.T)
 			}
 			// Its clone's work is all pushed, so nothing else keeps it.
 			err, stderr := destroyWhole(t, root, force)
-			out := assertWakeKept(t, err, stderr, "directory moved: ", ownerSID, "which is gone: ", "/held;", "directory moved", unlistedMove, sameAgain)
+			out := assertWakeKept(t, err, stderr, "directory moved: ", ownerSID, "which is gone: ", "/held;", "directory moved", unlistedCopy, sameAgain, unshareFirst)
 			for _, not := range []string{"--force", "resume the session"} {
 				if strings.Contains(out, not) {
 					t.Errorf("the refusal says %q:\n%s", not, out)
@@ -271,7 +279,7 @@ func TestDestroyWorkspace_TheWayOutOfAnUnlistedDirectory(t *testing.T) {
 	oweWake(t, loose, strayWakeSID)
 
 	err, stderr := destroyWhole(t, root, true)
-	assertWakeKept(t, err, stderr, "directory loose: ", owedText, unlistedMove, sameAgain)
+	assertWakeKept(t, err, stderr, "directory loose: ", owedText, unlistedCopy, sameAgain, unshareFirst)
 	if err := os.RemoveAll(loose); err != nil {
 		t.Fatal(err)
 	}
@@ -283,7 +291,7 @@ func TestDestroyWorkspace_TheWayOutOfAnUnlistedDirectory(t *testing.T) {
 
 // Each directory niwa doesn't list blocks --workspace, and once one of them is
 // gone the wake owed for work in it blocks the others. So the refusal names them
-// all, and moving them out is enough. It never says that of an instance.
+// all, and removing them is enough. It names no instance among them.
 func TestDestroyWorkspace_TheWayOutOfSeveralUnlistedDirectories(t *testing.T) {
 	root, held := owedPair(t)
 	for _, name := range []string{"loose", "other"} {
@@ -298,25 +306,48 @@ func TestDestroyWorkspace_TheWayOutOfSeveralUnlistedDirectories(t *testing.T) {
 	follow(t, root, assertWakeKept(t, err, stderr, "niwa destroy --force held"))
 
 	err, stderr = destroyWhole(t, root, true)
-	out := assertWakeKept(t, err, stderr, "doesn't list", "loose and other", unlistedMove, sameAgain)
+	out := assertWakeKept(t, err, stderr, "doesn't list", "loose and other", unlistedCopy, sameAgain, unshareFirst)
 	_, way, _ := strings.Cut(out, "doesn't list")
-	for _, not := range []string{"held", "free", "instance anyway"} {
+	for _, not := range []string{"held", "free", "instance anyway", "out of the workspace"} {
 		if strings.Contains(way, not) {
 			t.Errorf("the way out of the unlisted directories says %q:\n%s", not, way)
 		}
 	}
-	away := t.TempDir()
 	for _, name := range []string{"loose", "other"} {
-		rename(t, filepath.Join(root, name), filepath.Join(away, name))
+		if err := os.RemoveAll(filepath.Join(root, name)); err != nil {
+			t.Fatal(err)
+		}
 	}
 	if err, stderr = destroyWhole(t, root, true); err != nil {
-		t.Fatalf("destroy --workspace once both were moved out: %v\n%s", err, stderr)
+		t.Fatalf("destroy --workspace once both were removed by hand: %v\n%s", err, stderr)
 	}
 	assertDirGone(t, root)
-	for _, name := range []string{"loose", "other"} {
-		if _, err := os.Stat(filepath.Join(away, name)); err != nil {
-			t.Errorf("the directory moved out is gone: %v", err)
-		}
+}
+
+// A half-removed instance is named too while a wake is owed for work in it: it
+// blocks --workspace then, alone or beside another directory.
+func TestDestroyWorkspace_NamesAHalfRemovedInstanceThatIsOwedAWake(t *testing.T) {
+	for name, tc := range map[string]struct{ beside, want string }{
+		"alone":                    {"", "the directory half as an instance"},
+		"beside another directory": {"loose", "these directories as instances: half and loose;"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			root, _ := owedPair(t)
+			half := filepath.Join(root, "half")
+			if err := os.MkdirAll(filepath.Join(half, workspace.StateDir), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if tc.beside != "" {
+				if err := os.Mkdir(filepath.Join(root, tc.beside), 0o755); err != nil {
+					t.Fatal(err)
+				}
+			}
+			oweWake(t, half, strayWakeSID)
+
+			err, stderr := destroyWhole(t, root, true)
+			assertWakeKept(t, err, stderr, "directory half: ", owedText, tc.want, sameAgain)
+			assertInstancesExist(t, root, "held", "free")
+		})
 	}
 }
 
@@ -401,7 +432,7 @@ func TestOwedWake_TheWayOutOfASymlinkedState(t *testing.T) {
 				t.Fatal(err)
 			}
 			err, stderr := destroyWhole(t, root, true)
-			if out := assertWakeKept(t, err, stderr, owedText, "by hand"); strings.Contains(out, "destroy --force") {
+			if out := assertWakeKept(t, err, stderr, owedText, "by hand", unshareFirst); strings.Contains(out, "destroy --force") {
 				t.Errorf("the refusal names a command that refuses too:\n%s", out)
 			}
 		})
