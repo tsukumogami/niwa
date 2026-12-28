@@ -26,6 +26,7 @@ const (
 	wakeStateUnread   = "the watcher's state file can't be read, so whether niwa owes it a wake can't be told: "
 	wakeTwoMarkers    = "two of the watcher's markers name it, so whether niwa owes it a wake can't be told"
 	wakeMarkersUnread = "whether niwa owes it a wake can't be told: "
+	wakeUnplaced      = "niwa may owe it a wake, and which instance it worked in can't be told: "
 )
 
 // readMarkersFunc reads the watcher's markers. A variable so a test can have one
@@ -41,6 +42,10 @@ var readTurnEndFunc = sources.ReadTurnEnd
 // each by. It asks about every session a marker of the watcher's or a mapping
 // puts in the instance, whoever started it and whether its job entry is still
 // there, and it reads the transcripts itself, since no watcher may be running.
+// A state file that no marker and no mapping puts here is asked about too, when
+// another record does (place) or when niwa can't tell whose it is: it may be
+// under an earlier or a later id of a session here. A session that is gone for
+// good is owed nothing, since nothing can wake it.
 //
 // A session with no marker and no state file has no entry. A marker that can't
 // be read names nobody, so it gives an entry to one session of every instance a
@@ -50,11 +55,17 @@ var readTurnEndFunc = sources.ReadTurnEnd
 // file, then the old marker's removal. A reading that found a marker or a state
 // file gone, or two markers for one session, may have met a move half way, so
 // it is made once more, and the second one stands.
-func owedWakes(home string, mappings []workspace.SessionMapping, instancePath string) map[string]removal.OwedWake {
-	r := wakeReading{home: home, want: workspace.CanonicalPath(instancePath), mapped: map[string]string{}}
+func owedWakes(home, root string, mappings []workspace.SessionMapping, instancePath string) map[string]removal.OwedWake {
+	r := wakeReading{home: home, root: root, dir: filepath.Clean(instancePath), want: workspace.CanonicalPath(instancePath),
+		mapped: map[string]string{}, others: map[string]bool{}}
 	for _, m := range mappings {
-		if workspace.ValidSessionID(m.SessionID) && m.InstancePath != "" && workspace.CanonicalPath(m.InstancePath) == r.want {
+		if !workspace.ValidSessionID(m.SessionID) || m.InstancePath == "" {
+			continue
+		}
+		if workspace.CanonicalPath(m.InstancePath) == r.want {
 			r.mapped[m.SessionID] = m.InstancePath
+		} else {
+			r.others[m.SessionID] = true
 		}
 	}
 	if home == "" {
@@ -71,20 +82,26 @@ func owedWakes(home string, mappings []workspace.SessionMapping, instancePath st
 	return wakes
 }
 
-// wakeReading is what one instance's reading goes by: want is the instance's
-// canonical path, and mapped the instance path each of its sessions' mappings
-// records.
+// wakeReading is what one instance's reading goes by: root is the workspace,
+// dir the instance's path as the caller has it and want its canonical path,
+// mapped the instance path each of its sessions' mappings records, and others
+// the sessions a mapping puts in another instance.
 type wakeReading struct {
-	home   string
-	want   string
-	mapped map[string]string
+	home, root, dir, want string
+	mapped                map[string]string
+	others                map[string]bool
+	claude                *claudeRecords
 }
 
 // read makes one reading. again is whether a move may have been under way.
 func (r wakeReading) read() (wakes map[string]removal.OwedWake, again bool) {
 	wakes = map[string]removal.OwedWake{}
+	r.claude = newClaudeRecords(r.home)
 	markers, bad := readMarkersFunc(hostdir.ObserverWatchedDir(r.home))
 	mine := map[string][]observe.Marker{}
+	// marked is whether a session's state file is read by a marker or a mapping
+	// of this instance (true), or a marker puts it in another one (false).
+	marked := map[string]bool{}
 	for _, m := range markers {
 		id := m.Recorded()
 		if r.mapped[id] == "" && r.mapped[m.SessionID] != "" {
@@ -92,11 +109,15 @@ func (r wakeReading) read() (wakes map[string]removal.OwedWake, again bool) {
 		}
 		if r.mapped[id] != "" || workspace.CanonicalPath(m.Instance) == r.want {
 			mine[id] = append(mine[id], m)
+			marked[m.SessionID] = true
+		} else if m.Instance != "" && !marked[m.SessionID] {
+			marked[m.SessionID] = false
 		}
 	}
 	for id, path := range r.mapped {
 		if len(mine[id]) == 0 {
 			mine[id] = []observe.Marker{{SessionID: id, Instance: path}}
+			marked[id] = true
 		}
 	}
 	for id, ms := range mine {
@@ -106,6 +127,28 @@ func (r wakeReading) read() (wakes map[string]removal.OwedWake, again bool) {
 		}
 		wake, gone := r.session(ms[0])
 		again = again || gone
+		if wake.State != removal.OwedWakeNone {
+			wakes[id] = wake
+		}
+	}
+	states, err := stateIDs(r.home)
+	if err != nil {
+		bad = append(bad, err)
+	}
+	for _, id := range states {
+		here, elsewhere := marked[id]
+		if here || wakes[id].State != removal.OwedWakeNone || !mayOweWake(r.home, id) {
+			continue
+		}
+		here, why := r.place(id, elsewhere || r.others[id])
+		var wake removal.OwedWake
+		if here {
+			var gone bool
+			wake, gone = r.session(observe.Marker{SessionID: id, Instance: r.dir})
+			again = again || gone
+		} else if why != "" {
+			wake = removal.OwedWake{State: removal.OwedWakeCantTell, Reason: wakeUnplaced + why}
+		}
 		if wake.State != removal.OwedWakeNone {
 			wakes[id] = wake
 		}
@@ -132,18 +175,62 @@ func (r wakeReading) read() (wakes map[string]removal.OwedWake, again bool) {
 func (r wakeReading) session(m observe.Marker) (wake removal.OwedWake, gone bool) {
 	st, err := observe.ReadUnstickState(r.home, m.SessionID)
 	if err != nil {
-		return removal.OwedWake{State: removal.OwedWakeCantTell, Reason: wakeStateUnread + err.Error()}, false
-	}
-	if st.PendingWake == nil && st.DroppedWake == nil && st.InFlight.IsZero() {
+		wake = removal.OwedWake{State: removal.OwedWakeCantTell, Reason: wakeStateUnread + err.Error()}
+	} else if st.PendingWake == nil && st.DroppedWake == nil && st.InFlight.IsZero() {
 		// Every state the watcher writes says when.
 		return removal.OwedWake{}, st.Updated.IsZero()
+	} else {
+		wake = r.standing(st, m)
 	}
-	path := sessionlist.TranscriptPath(r.home, m.Instance, m.SessionID, m.Recorded())
+	if wake.State != removal.OwedWakeNone && r.claude.stillThere(m.SessionID, m.Recorded()) == "" {
+		return removal.OwedWake{}, false
+	}
+	return wake, false
+}
+
+// standing is the wake st holds for m's session, by its transcripts: the one in
+// m's instance, then any other under the same id, and then those under its other
+// ids. A turn since in any of them settles the wake.
+func (r wakeReading) standing(st observe.UnstickState, m observe.Marker) removal.OwedWake {
+	first := sessionlist.TranscriptPath(r.home, m.Instance, m.SessionID, m.Recorded())
+	wake := standingBy(st, first, m.Instance)
+	same, _ := r.claude.transcripts(m.SessionID)
+	for _, path := range same {
+		if wake.State == removal.OwedWakeNone {
+			return wake
+		}
+		if path == first {
+			continue
+		}
+		if w := standingBy(st, path, m.Instance); w.State == removal.OwedWakeNone || wake.State == removal.OwedWakeCantTell {
+			wake = w
+		}
+	}
+	// Only the stopped turn's own line shows that a transcript under another id
+	// is this session's. A time alone could be another session's.
+	p, d := st.PendingWake, st.DroppedWake
+	if wake.State == removal.OwedWakeNone || !st.InFlight.IsZero() || p != nil && p.TurnID == "" || d != nil && d.TurnID == "" {
+		return wake
+	}
+	for _, id := range r.otherIDs(m) {
+		paths, _ := r.claude.transcripts(id)
+		for _, path := range paths {
+			if w := standingBy(st, path, m.Instance); w.State == removal.OwedWakeNone {
+				return w
+			}
+		}
+	}
+	return wake
+}
+
+// standingBy is the wake st holds, by the transcript at path of a session of the
+// instance at instance.
+func standingBy(st observe.UnstickState, path, instance string) removal.OwedWake {
 	unknown := ""
 	if p := st.PendingWake; p != nil {
 		switch p.Standing(sources.ReadTurnAfter(path, p.TurnID, p.StoppedAt)) {
 		case observe.WakeCounts:
-			return removal.OwedWake{State: removal.OwedWakePending, StoppedAt: p.StoppedAt}, false
+			return removal.OwedWake{State: removal.OwedWakePending, StoppedAt: p.StoppedAt}
 		case observe.WakeCantTell:
 			unknown = wakeTurnUnknown
 		}
@@ -151,7 +238,7 @@ func (r wakeReading) session(m observe.Marker) (wake removal.OwedWake, gone bool
 	if d := st.DroppedWake; d != nil {
 		switch d.Standing(sources.ReadTurnAfter(path, d.TurnID, d.StoppedAt)) {
 		case observe.WakeCounts:
-			return removal.OwedWake{State: removal.OwedWakeDropped, StoppedAt: d.StoppedAt}, false
+			return removal.OwedWake{State: removal.OwedWakeDropped, StoppedAt: d.StoppedAt}
 		case observe.WakeCantTell:
 			unknown = wakeTurnUnknown
 		}
@@ -161,14 +248,14 @@ func (r wakeReading) session(m observe.Marker) (wake removal.OwedWake, gone bool
 		// whose outcome nobody recorded, so it has to have ended by itself.
 		if observe.InFlightStanding(sources.ReadTurnAfter(path, "", st.InFlight)) != observe.WakeOver {
 			unknown = wakeActUnknown
-		} else if end, err := readTurnEndFunc(path, m.Instance); err != nil || end != sources.TurnEndClean {
+		} else if end, err := readTurnEndFunc(path, instance); err != nil || end != sources.TurnEndClean {
 			unknown = wakeActCutOff
 		}
 	}
 	if unknown != "" {
-		return removal.OwedWake{State: removal.OwedWakeCantTell, Reason: unknown}, false
+		return removal.OwedWake{State: removal.OwedWakeCantTell, Reason: unknown}
 	}
-	return removal.OwedWake{}, false
+	return removal.OwedWake{}
 }
 
 // withOwedWakes is facts with the wakes added: each one to its session's facts,
@@ -200,13 +287,13 @@ func OwedWakeItems(root, instancePath string) []PreflightItem {
 	if err != nil {
 		return []PreflightItem{{Check: removal.CheckHold, Reason: "the session store can't be read, so whether niwa owes one of its sessions a wake can't be told: " + err.Error(), Answer: clidoc.AnswerCouldNotCheck}}
 	}
-	return owedWakeItems(mappings, instancePath)
+	return owedWakeItems(root, mappings, instancePath)
 }
 
 // owedWakeItems is OwedWakeItems over the store's mappings, already read.
-func owedWakeItems(mappings []workspace.SessionMapping, instancePath string) []PreflightItem {
+func owedWakeItems(root string, mappings []workspace.SessionMapping, instancePath string) []PreflightItem {
 	var items []PreflightItem
-	facts := withOwedWakes(nil, owedWakes(enginebase.HomeDir(), mappings, filepath.Clean(instancePath)))
+	facts := withOwedWakes(nil, owedWakes(enginebase.HomeDir(), root, mappings, filepath.Clean(instancePath)))
 	for _, k := range removal.SessionKeeps(facts, time.Now()) {
 		answer := clidoc.AnswerHeld
 		if k.Class == removal.KeepCouldNotCheck {
