@@ -155,6 +155,17 @@ const ReasonPersonOnly = "person-only"
 // later niwa wrote, or a change that would take it past the size limit.
 const ReasonTargetUnusable = "target-unusable"
 
+// Reasons that several commands and the library give. ReasonHeldByProgram is
+// every command's word for an instance it leaves alone because a program that
+// hosts Claude Code holds a session in it.
+const (
+	ReasonHeldByProgram  = "held-by-program"
+	ReasonHoldUnreadable = "hold-unreadable"
+	ReasonInstanceGone   = "instance-gone"
+	ReasonSessionRunning = "session-running"
+	ReasonStateUnknown   = "state-unknown"
+)
+
 // The reasons only niwa retire gives. It gives session-running, concurrency,
 // state-unknown, not-dispatched, instance-gone, caller-unplaced,
 // unbound-session and session-context too.
