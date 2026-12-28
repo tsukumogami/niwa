@@ -87,10 +87,10 @@ func TestARefusedActLeavesRoomInTheHourlyLimit(t *testing.T) {
 		t.Fatal(err)
 	}
 	seen := armAt.Add(-time.Hour)
-	if err := WriteUnstickState(h.home, sessC, UnstickState{Class: ClassPermissionPrompt, FirstSeen: seen, Updated: seen}); err != nil {
+	h.r.listing = runner.Listing{Rows: []runner.Row{h.stand(sessA), h.stand(sessC)}}
+	if err := WriteUnstickState(h.home, sessC, UnstickState{Class: ClassPermissionPrompt, PromptID: h.identity(sessC), FirstSeen: seen, Updated: seen}); err != nil {
 		t.Fatal(err)
 	}
-	h.r.listing = runner.Listing{Rows: []runner.Row{waitingRowFor(sessA, "sandbox request"), waitingRowFor(sessC, "sandbox request")}}
 	pass(t, h.w)
 
 	if got := lineWords(decisionLines(t, h.home, sessC)); len(got) != 0 {

@@ -161,7 +161,7 @@ func (w *stepsWorkspace) addWorktree() string {
 	w.t.Helper()
 	wt := filepath.Join(w.instance, ".niwa", "worktrees", "app-1")
 	runGitWT(w.t, w.clone, "worktree", "add", "-q", "-b", "side", wt)
-	if err := gitexclude.EnsureRepoExclude(wt); err != nil {
+	if err := gitexclude.EnsureRepoExclude(w.t.Context(), wt); err != nil {
 		w.t.Fatal(err)
 	}
 	return wt

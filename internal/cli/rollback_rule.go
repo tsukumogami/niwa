@@ -111,7 +111,7 @@ func branchesStillThere(instanceRoot string, released []release.Release) bool {
 // judgeByRule is the question keptByRule asks, without its lines
 // (removalpass.JudgeByRule).
 func judgeByRule(workspaceRoot string, u rollbackUnit) (verdict removal.Verdict, unasked string) {
-	return removalpass.JudgeByRule(workspaceRoot, u, passJobsRoot, reapStderr)
+	return removalpass.JudgeByRule(context.Background(), workspaceRoot, u, passJobsRoot, reapStderr)
 }
 
 // withdrawKeptReviewTrust withdraws the Claude trust grants a review

@@ -721,8 +721,9 @@ var reasonsThatKeepNothing = map[string]bool{
 	ReasonUnboundSession: true,
 	ReasonSessionContext: true,
 	ReasonCallerUnplaced: true,
-	// A confirmation that was asked for and not given. What it was asked for
-	// has an answer of its own.
+	// A flag that needs a person at a terminal and didn't get one, or a
+	// confirmation that was asked for and not given. What it was asked for has
+	// an answer of its own.
 	ReasonNoTerminal:   true,
 	ReasonNotConfirmed: true,
 	// Reasons of commands that don't remove an instance but list cleanup

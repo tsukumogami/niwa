@@ -679,7 +679,9 @@ no `env_output` keeps today's behavior byte-for-byte.
 
 When the personal override's `niwa.toml` is there but can't be read or parsed,
 `niwa apply` stops. Setting up a worktree goes on without the user level and
-prints a warning. For what that means for the worktree's env files, see
+prints a warning. A worktree has no user level either when its instance's state
+holds the `--skip-global` choice, or can't be read. For what that means for the
+worktree's env files, see
 [When your personal config can't be used](worktree.md#when-your-personal-config-cant-be-used).
 
 ### Git invisibility

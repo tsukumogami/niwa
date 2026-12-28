@@ -76,6 +76,56 @@ func TestStageListsTheNamesInOwnSettings(t *testing.T) {
 	}
 }
 
+// Claude Code sets CLAUDE_CODE_MESSAGING_TOKEN for the sessions it starts, and
+// the pass that stages a review mostly doesn't have it. The review writes its
+// draft either way, and the variable is kept from the commands it runs.
+func TestStagedReviewWritesItsDraftWithAMessagingToken(t *testing.T) {
+	const name, value = "CLAUDE_CODE_MESSAGING_TOKEN", "made-up-messaging-value-t7"
+	for when, inPass := range map[string]bool{"the pass has it": true, "the pass doesn't have it": false} {
+		t.Run(when, func(t *testing.T) {
+			root, home := setupWatchCharEnv(t)
+			fakes := installWatchCharFakes(t)
+			stubWatchTrust(t, home, false)
+			stubDispatchRand(t, constByteReader(0xab))
+			t.Setenv(name, value)
+			if !inPass {
+				if err := os.Unsetenv(name); err != nil {
+					t.Fatal(err)
+				}
+			}
+			cmd, _, _ := newWatchCharCmd()
+			if err := stageReview(cmd, root, root, "", newPullHeadServer(t), watchCharPR, reviewPlan{sandbox: true}); err != nil {
+				t.Fatalf("stageReview: %v", err)
+			}
+			if len(fakes.launches) != 1 {
+				t.Fatalf("launches = %d, want 1", len(fakes.launches))
+			}
+			passthrough := fakes.launches[0].Passthrough
+			listed, _ := settingsEnv(t, passthrough)[watch.WithheldNamesEnv].(string)
+
+			h := newGuardHost(t)
+			t.Setenv(watch.AttachmentsOffEnv, "1")
+			t.Setenv(watch.WithheldNamesEnv, listed)
+			t.Setenv(name, value)
+			draft := map[string]string{"command": "printf 'Summary' > " + watch.DefaultDraftRelPath}
+			run := runNiwaCommand(t, h.home, h.inst, h.payload(t, "Bash", draft), "watch", "guard-tools")
+			if run.code != 0 {
+				t.Errorf("exit %d, want the command that writes the draft allowed: %s", run.code, run.stderr)
+			}
+			if strings.Contains(run.stdout+run.stderr, value) {
+				t.Error("the hook printed the value")
+			}
+			text := launchedSettings(t, passthrough)
+			if !strings.Contains(text, `{"mode":"deny","name":"`+name+`"}`) {
+				t.Errorf("the sandbox doesn't keep %s from the review's commands", name)
+			}
+			if strings.Contains(text, value) {
+				t.Error("the value is in the launch's settings file")
+			}
+		})
+	}
+}
+
 // Settings that can't be read, or that open the sandbox, stop a sandboxed
 // session's list with the words of the host's check. Without the sandbox the
 // list is made, and neither file is looked at.

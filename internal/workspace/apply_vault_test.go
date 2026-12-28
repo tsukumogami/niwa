@@ -1163,7 +1163,7 @@ visibility = "public"
 		}
 		return false, 0, os.WriteFile(filepath.Join(dir, "workspace-overlay.toml"), data, 0o644)
 	}
-	headFn := func(_ string) (string, error) { return "abc123", nil }
+	headFn := func(context.Context, string) (string, error) { return "abc123", nil }
 
 	applier := NewApplier(mockClient)
 	applier.Cloner = &Cloner{}

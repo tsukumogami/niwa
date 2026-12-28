@@ -135,8 +135,8 @@ func liveOrigin(t *testing.T, repoPath string) string {
 	passGit(t, repoPath, "remote", "add", "origin", "file://"+bare)
 	passGit(t, repoPath, "push", "-q", "origin", "main")
 	prev := removalpass.NewRemovalEnv
-	removalpass.NewRemovalEnv = func(r, home, pathEnv string) *removal.Env {
-		return removal.NewEnv(r, home, pathEnv, removal.WithFileRemotes())
+	removalpass.NewRemovalEnv = func(r, home, pathEnv string, opts ...removal.EnvOption) *removal.Env {
+		return removal.NewEnv(r, home, pathEnv, append(opts, removal.WithFileRemotes())...)
 	}
 	t.Cleanup(func() { removalpass.NewRemovalEnv = prev })
 	return bare

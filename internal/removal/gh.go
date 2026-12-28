@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"strings"
 
+	"github.com/tsukumogami/niwa/internal/childproc"
 	"github.com/tsukumogami/niwa/internal/enginebase"
 )
 
@@ -51,7 +52,7 @@ func (e *Env) ghCommand(ctx context.Context) (*exec.Cmd, error) {
 	if err != nil {
 		return nil, err
 	}
-	cmd := exec.CommandContext(ctx, e.Gh, "auth", "token")
+	cmd := childproc.Command(ctx, e.Gh, "auth", "token")
 	cmd.Dir = dir
 	cmd.Env = replaceEnv(enginebase.ChildEnviron(), "PATH", e.PATH)
 	groupKill(cmd)

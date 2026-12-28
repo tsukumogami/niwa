@@ -3180,9 +3180,9 @@ all of them are. `--json` prints one
 [`niwa.gate.record/v1` document](program-results.md#niwagaterecordv1), and
 [`ReadGateRecord`](library.md#what-the-gate-decided) gives a Go program the same.
 The command exits 0 with a record, an empty one included, 1 when a record is
-there and can't be read, and 2 on a usage error. For a dispatched session it
-also exits 1 when another session's record can't be read, since niwa can't tell
-whether that one holds entries of the same dispatch.
+there and can't be read, and 2 on a usage error. When the session's
+record names a dispatch, it also exits 1 when another session's record can't be
+read, since niwa can't tell whether that one holds entries of the same dispatch.
 
 ### What is recorded
 
@@ -3202,9 +3202,11 @@ whether that one holds entries of the same dispatch.
 
 A command with no guarded step leaves no entry, and neither does `niwa gate
 explain`. When there is no step the command says "no step recorded". A hook call
-that failed before a decision, for a policy or a payload niwa couldn't read or
-the watchdog, isn't in the record: those are only in [the verdict
-log](#the-verdict-log).
+that failed before a decision, for a `[gate]` policy or a payload niwa couldn't
+read or the watchdog, isn't in the record: those are only in [the verdict
+log](#the-verdict-log). A call refused because the session's grant couldn't be
+read, for an `[authority]` table that can't load say, is in the record, and its
+steps say so.
 
 An entry holds no command text, no argument and no path. Where a refusal shows
 the path it is about, the record says `this path`, and a match of a command rule

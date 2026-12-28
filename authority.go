@@ -12,6 +12,7 @@ import (
 
 	"github.com/tsukumogami/niwa/internal/authcheck"
 	"github.com/tsukumogami/niwa/internal/authority"
+	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/workspace"
@@ -123,7 +124,7 @@ func SessionAuthority(ctx context.Context, instancePath, sessionID string, opts 
 		return nil, newError(err)
 	}
 	if !workspace.ValidSessionID(sessionID) {
-		return nil, newError(enginebase.Refuse(enginebase.ReasonSessionIDInvalid, "the session id %s isn't a lowercase UUID", strconv.Quote(sessionID)))
+		return nil, newError(enginebase.Refuse(clidoc.ReasonSessionIDInvalid, "the session id %s isn't a lowercase UUID", strconv.Quote(sessionID)))
 	}
 	for _, p := range opts.Points {
 		if !authority.ValidPoint(p) {

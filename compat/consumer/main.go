@@ -6,6 +6,7 @@
 // prints what a session holds as niwa authority check --json does, with
 // -launches a workspace's launch records, with -gate-record a session's guarded
 // steps as niwa gate record --json does, and with -standing who is running it.
+// With -prepare it creates an instance for a session.
 //
 // niwa's compatibility check builds the copy of it the last release holds
 // against the code that is about to be released. A change here never makes
@@ -44,6 +45,7 @@ func main() {
 	flag.StringVar(&o.launches, "launches", "", "print the launch records of the workspace with this root")
 	flag.StringVar(&o.record, "gate-record", "", "print what niwa's gate decided and the authority check answered about the session with this id")
 	flag.StringVar(&o.claim, "standing", "", "print who is running this program, narrowed by a claim of `none`, person, agent or unknown; -workspace names the workspace")
+	flag.StringVar(&o.prepare, "prepare", "", "create the instance this JSON file describes and print it")
 	flag.StringVar(&o.fields, "fields", "", "write the fields of the verdict, the authority or the gate record to this file, one per line")
 	flag.StringVar(&o.warnings, "warnings", "", "write the answer's warnings to this file, one per line")
 	flag.Parse()
@@ -70,6 +72,7 @@ func main() {
 type options struct {
 	workspace, verdict, lock, holder, fields, warnings string
 	authority, session, launches, record, claim        string
+	prepare                                            string
 	points                                             []string
 	hold                                               bool
 }
@@ -96,6 +99,8 @@ func (o options) run() error {
 		return o.steps()
 	case o.claim != "":
 		return o.who()
+	case o.prepare != "":
+		return o.prepared()
 	case o.lock == "":
 		return o.list()
 	}

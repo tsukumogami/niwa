@@ -1,6 +1,7 @@
 package gitexclude
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -61,7 +62,7 @@ func TestEnsureRepoExclude_KeepsEarlierPatterns(t *testing.T) {
 		{worktree, []string{"other.env"}},
 		{worktree, nil},
 	} {
-		if err := EnsureRepoExclude(call.tree, call.extra...); err != nil {
+		if err := EnsureRepoExclude(t.Context(), call.tree, call.extra...); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -87,7 +88,7 @@ func TestEnsureRepoExclude_KeepsEarlierPatterns(t *testing.T) {
 // a whole block at every moment, and no pattern goes once it was there.
 func TestEnsureRepoExclude_AtTheSameTime(t *testing.T) {
 	repo, worktree := repoWithWorktree(t)
-	if err := EnsureRepoExclude(repo); err != nil {
+	if err := EnsureRepoExclude(t.Context(), repo); err != nil {
 		t.Fatal(err)
 	}
 
@@ -125,10 +126,10 @@ func TestEnsureRepoExclude_AtTheSameTime(t *testing.T) {
 		wg.Go(func() {
 			tree := []string{repo, worktree}[c%2]
 			for r := range rounds {
-				if err := EnsureRepoExclude(tree, fmt.Sprintf("app-%d-%d.env", c, r)); err != nil {
+				if err := EnsureRepoExclude(t.Context(), tree, fmt.Sprintf("app-%d-%d.env", c, r)); err != nil {
 					t.Error(err)
 				}
-				if err := EnsureRepoExclude(tree); err != nil {
+				if err := EnsureRepoExclude(t.Context(), tree); err != nil {
 					t.Error(err)
 				}
 			}
@@ -160,7 +161,7 @@ func TestEnsureRepoExclude_ReadOnlyRepository(t *testing.T) {
 		t.Skip("root writes to read-only directories")
 	}
 	repo, worktree := repoWithWorktree(t)
-	if err := EnsureRepoExclude(repo, "app.env"); err != nil {
+	if err := EnsureRepoExclude(t.Context(), repo, "app.env"); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.Chmod(filepath.Join(repo, ".git", "info", "exclude"), 0o444); err != nil {
@@ -174,10 +175,10 @@ func TestEnsureRepoExclude_ReadOnlyRepository(t *testing.T) {
 	}
 	before := readExclude(t, repo)
 	for _, tree := range []string{repo, worktree} {
-		if err := EnsureRepoExclude(tree, "app.env"); err != nil {
+		if err := EnsureRepoExclude(t.Context(), tree, "app.env"); err != nil {
 			t.Errorf("nothing was missing, and still: %v", err)
 		}
-		err := EnsureRepoExclude(tree, "new.env")
+		err := EnsureRepoExclude(t.Context(), tree, "new.env")
 		if err == nil || !strings.Contains(err.Error(), filepath.Join("info", "exclude")) {
 			t.Errorf("error = %v, want one that names the exclude file", err)
 		}
@@ -193,14 +194,14 @@ func TestEnsureRepoExclude_ReadOnlyFile(t *testing.T) {
 		t.Skip("a read-only file doesn't stop root")
 	}
 	repo, _ := repoWithWorktree(t)
-	if err := EnsureRepoExclude(repo); err != nil {
+	if err := EnsureRepoExclude(t.Context(), repo); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.Chmod(filepath.Join(repo, ".git", "info", "exclude"), 0o444); err != nil {
 		t.Fatal(err)
 	}
 	before := readExclude(t, repo)
-	if err := EnsureRepoExclude(repo, "new.env"); err == nil {
+	if err := EnsureRepoExclude(t.Context(), repo, "new.env"); err == nil {
 		t.Error("no error for a file niwa may not write")
 	}
 	if after := readExclude(t, repo); after != before {
@@ -226,7 +227,7 @@ func TestEnsureRepoExclude_FollowsALink(t *testing.T) {
 	if err := os.Symlink(real, path); err != nil {
 		t.Skipf("no symbolic links here: %v", err)
 	}
-	if err := EnsureRepoExclude(repo); err != nil {
+	if err := EnsureRepoExclude(t.Context(), repo); err != nil {
 		t.Fatal(err)
 	}
 	if info, err := os.Lstat(path); err != nil || info.Mode()&os.ModeSymlink == 0 {
@@ -252,7 +253,7 @@ func TestEnsureRepoExclude_FollowsALinkToNothing(t *testing.T) {
 	if err := os.Symlink(real, path); err != nil {
 		t.Skipf("no symbolic links here: %v", err)
 	}
-	if err := EnsureRepoExclude(repo, "app.env"); err != nil {
+	if err := EnsureRepoExclude(t.Context(), repo, "app.env"); err != nil {
 		t.Fatal(err)
 	}
 	if info, err := os.Lstat(path); err != nil || info.Mode()&os.ModeSymlink == 0 {
@@ -274,7 +275,7 @@ func TestEnsureRepoExclude_WithoutALock(t *testing.T) {
 			if err := block(filepath.Join(repo, ".git", "niwa")); err != nil {
 				t.Fatal(err)
 			}
-			if err := EnsureRepoExclude(repo, "app.env"); err != nil {
+			if err := EnsureRepoExclude(t.Context(), repo, "app.env"); err != nil {
 				t.Fatal(err)
 			}
 			if got := blockPatterns([]byte(readExclude(t, repo))); !slices.Contains(got, "app.env") {
@@ -298,7 +299,7 @@ func TestEnsureRepoExclude_LinesInsideTheBlock(t *testing.T) {
 	}
 	for range 3 {
 		for _, extra := range []string{"app.env", "own.env"} {
-			if err := EnsureRepoExclude(repo, extra); err != nil {
+			if err := EnsureRepoExclude(t.Context(), repo, extra); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -315,7 +316,7 @@ func TestEnsureRepoExclude_WritableFileInAReadOnlyFolder(t *testing.T) {
 		t.Skip("root writes to read-only directories")
 	}
 	repo, _ := repoWithWorktree(t)
-	if err := EnsureRepoExclude(repo); err != nil {
+	if err := EnsureRepoExclude(t.Context(), repo); err != nil {
 		t.Fatal(err)
 	}
 	info := filepath.Join(repo, ".git", "info")
@@ -323,11 +324,34 @@ func TestEnsureRepoExclude_WritableFileInAReadOnlyFolder(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = os.Chmod(info, 0o755) })
-	if err := EnsureRepoExclude(repo, "app.env"); err != nil {
+	if err := EnsureRepoExclude(t.Context(), repo, "app.env"); err != nil {
 		t.Fatal(err)
 	}
 	if got := blockPatterns([]byte(readExclude(t, repo))); !slices.Contains(got, "app.env") {
 		t.Errorf("block = %q, want app.env in it", got)
+	}
+}
+
+// A caller that gives up ends the wait for the lock, and the file stays as it
+// is.
+func TestEnsureRepoExclude_CallerGivesUp(t *testing.T) {
+	repo, _ := repoWithWorktree(t)
+	before := readExclude(t, repo)
+	unlock, err := filelock.TryFileLock(filepath.Join(repo, ".git", "niwa", "exclude.lock"), "other")
+	if errors.Is(err, filelock.ErrLockUnsupported) {
+		t.Skip("no locks here")
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer unlock()
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if err := EnsureRepoExclude(ctx, repo, "app.env"); !errors.Is(err, context.Canceled) {
+		t.Errorf("error = %v, want the caller's own", err)
+	}
+	if after := readExclude(t, repo); after != before {
+		t.Errorf("the exclude file changed from %q to %q", before, after)
 	}
 }
 
@@ -347,7 +371,7 @@ func TestEnsureRepoExclude_LockStaysHeld(t *testing.T) {
 	old := lockTimeout
 	lockTimeout = 100 * time.Millisecond
 	defer func() { lockTimeout = old }()
-	if err := EnsureRepoExclude(repo, "app.env"); !errors.Is(err, filelock.ErrLockHeld) {
+	if err := EnsureRepoExclude(t.Context(), repo, "app.env"); !errors.Is(err, filelock.ErrLockHeld) {
 		t.Errorf("error = %v, want that the lock is held", err)
 	}
 	if after := readExclude(t, repo); after != before {
@@ -367,11 +391,11 @@ func TestPatternMatchesTheFile(t *testing.T) {
 	}
 	repo, worktree := repoWithWorktree(t)
 	for _, name := range names {
-		if err := EnsureRepoExclude(repo, Pattern(name)); err != nil {
+		if err := EnsureRepoExclude(t.Context(), repo, Pattern(name)); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if err := EnsureRepoExclude(repo); err != nil {
+	if err := EnsureRepoExclude(t.Context(), repo); err != nil {
 		t.Fatal(err)
 	}
 	for _, dir := range []string{repo, worktree} {

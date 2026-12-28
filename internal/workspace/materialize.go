@@ -74,6 +74,11 @@ type DiscoveredEnv struct {
 // MaterializeContext holds the state needed by materializers when installing
 // configuration into a repository directory.
 type MaterializeContext struct {
+	// HookNiwa is the link the written hooks run niwa by and NIWA_BIN names, in
+	// an instance a program prepared (HookNiwaLink). Empty in any other: niwa is
+	// looked for on the PATH, then at the running executable.
+	HookNiwa string
+
 	Config         *config.WorkspaceConfig
 	Effective      EffectiveConfig
 	RepoName       string
@@ -468,6 +473,10 @@ type WorktreeDelegation struct {
 	// used only when `niwa` is not on the hook subprocess's PATH; see
 	// guardedNiwaHookCommand. Required when Supported is true.
 	NiwaPath string
+	// NamedNiwa is true in an instance a program prepared: NiwaPath is then the
+	// link to the niwa the program named, which the hooks run first
+	// (namedNiwaHookCommand).
+	NamedNiwa bool
 }
 
 // niwaBinEnv names the settings variable that carries niwa's own path to
@@ -545,6 +554,27 @@ func guardedNiwaContextCommand(niwaPath string) string {
 		`case "$out" in "{"*) printf '%s\n' "$out";; esac`
 }
 
+// namedNiwaHookCommand is guardedNiwaHookCommand for an instance a program
+// prepared. The program named the niwa its hooks are to run, so that one comes
+// first, by the instance's link. Once it's gone, the rest is the ordinary
+// command, which looks on the PATH and fails as it always does with no niwa
+// anywhere:
+//
+//	[ -x '<link>' ] && exec '<link>' <suffix>; <guardedNiwaHookCommand>
+func namedNiwaHookCommand(link, suffix string) string {
+	named := shellSingleQuote(filepath.ToSlash(link))
+	return "[ -x " + named + " ] && exec " + named + " " + suffix + "; " + guardedNiwaHookCommand(link, suffix)
+}
+
+// namedNiwaContextCommand is guardedNiwaContextCommand with
+// namedNiwaHookCommand's order.
+func namedNiwaContextCommand(link string) string {
+	named := shellSingleQuote(filepath.ToSlash(link))
+	return "out=$(if [ -x " + named + " ]; then " + named + " " + rootContextCommandSuffix +
+		"; else niwa " + rootContextCommandSuffix + "; fi 2>/dev/null); " +
+		`case "$out" in "{"*) printf '%s\n' "$out";; esac`
+}
+
 // shellSingleQuote wraps s in single quotes for safe interpolation into a shell
 // command. An embedded single quote is escaped the standard way: close the
 // quoted run, emit a backslash-escaped quote, reopen the run.
@@ -606,6 +636,8 @@ type BuildSettingsConfig struct {
 	// and after compaction. Only the instance root's document sets it; the
 	// value is the absolute niwa path the PATH-first command falls back to.
 	RootContextNiwaPath string
+	// RootContextNamed is WorktreeDelegation.NamedNiwa for that entry.
+	RootContextNamed bool
 
 	// NiwaBin, when non-empty, is written into the env block as NIWA_BIN: the
 	// absolute path of the niwa that wrote the document, so a hook can run
@@ -1004,6 +1036,9 @@ func buildSettingsDoc(cfg BuildSettingsConfig) (map[string]any, error) {
 	// exclusive with this one.
 	if wd := cfg.WorktreeDelegation; wd != nil && wd.Supported {
 		command := worktreeFromHookCommand(wd.NiwaPath)
+		if wd.NamedNiwa {
+			command = namedNiwaHookCommand(wd.NiwaPath, worktreeFromHookCommandSuffix)
+		}
 		worktreeEntry := []map[string]any{
 			{
 				"hooks": []map[string]string{
@@ -1043,12 +1078,16 @@ func buildSettingsDoc(cfg BuildSettingsConfig) (map[string]any, error) {
 		if !ok {
 			pascalEvent = snakeToPascal("pre_tool_use")
 		}
+		command := guardedNiwaHookCommand(wd.NiwaPath, worktreeGuardCommandSuffix)
+		if wd.NamedNiwa {
+			command = namedNiwaHookCommand(wd.NiwaPath, worktreeGuardCommandSuffix)
+		}
 		entry := map[string]any{
 			"matcher": worktreeGuardMatcher,
 			"hooks": []map[string]any{
 				{
 					"type":    "command",
-					"command": guardedNiwaHookCommand(wd.NiwaPath, worktreeGuardCommandSuffix),
+					"command": command,
 					"timeout": worktreeGuardTimeoutSeconds,
 				},
 			},
@@ -1064,6 +1103,10 @@ func buildSettingsDoc(cfg BuildSettingsConfig) (map[string]any, error) {
 	// on every session start and again after compaction, resume and clear, so
 	// the facts survive compaction instead of living in a file read once.
 	if cfg.RootContextNiwaPath != "" {
+		command := guardedNiwaContextCommand(cfg.RootContextNiwaPath)
+		if cfg.RootContextNamed {
+			command = namedNiwaContextCommand(cfg.RootContextNiwaPath)
+		}
 		pascalEvent, ok := hookEventMapping["session_start"]
 		if !ok {
 			pascalEvent = snakeToPascal("session_start")
@@ -1073,7 +1116,7 @@ func buildSettingsDoc(cfg BuildSettingsConfig) (map[string]any, error) {
 			"hooks": []map[string]any{
 				{
 					"type":    "command",
-					"command": guardedNiwaContextCommand(cfg.RootContextNiwaPath),
+					"command": command,
 					"timeout": rootContextTimeoutSeconds,
 				},
 			},
@@ -1655,7 +1698,7 @@ func (s *SettingsMaterializer) Materialize(ctx *MaterializeContext) ([]string, e
 		Settings:           settings,
 		InstalledHooks:     hooks,
 		ResolvedEnvVars:    resolvedEnv,
-		NiwaBin:            rootContextNiwaPath(),
+		NiwaBin:            ctx.niwaBin(),
 		Plugins:            plugins,
 		Marketplaces:       marketplaces,
 		RepoIndex:          ctx.RepoIndex,
@@ -2049,7 +2092,7 @@ func (e *EnvMaterializer) Materialize(ctx *MaterializeContext) ([]string, error)
 		}
 	}
 	if len(customPatterns) > 0 {
-		if !gitexclude.IsGitRepo(ctx.RepoDir) {
+		if !gitexclude.IsGitRepo(runContext(ctx.Context), ctx.RepoDir) {
 			return nil, fmt.Errorf("repo %s: custom secret-output target requires a git repository to guarantee git invisibility, but %s is not a git repository", ctx.RepoName, ctx.RepoDir)
 		}
 	}
@@ -2092,9 +2135,10 @@ func (e *EnvMaterializer) Materialize(ctx *MaterializeContext) ([]string, error)
 // first write and stops on its error, so a run that fails or is killed right
 // after leaves nothing `git add` would pick up. names is what the error says
 // isn't being written; patterns are the names "*.local*" doesn't match.
-// ctx is asked only whether the error may hold what git printed.
+// ctx says whether the error may hold what git printed, and its end stops the
+// wait for the ignore file's lock.
 func coverBeforeWrite(ctx context.Context, dir, names string, patterns ...string) error {
-	if err := gitexclude.EnsureRepoExclude(dir, patterns...); err != nil {
+	if err := gitexclude.EnsureRepoExclude(runContext(ctx), dir, patterns...); err != nil {
 		return fmt.Errorf("not writing %s in %s, because git can't be told to ignore it: %w", names, dir, childoutput.For(ctx, err))
 	}
 	return nil

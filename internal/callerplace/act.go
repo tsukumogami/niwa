@@ -1,9 +1,10 @@
 package callerplace
 
 import (
+	"maps"
 	"os"
 	"path/filepath"
-	"sort"
+	"slices"
 	"strings"
 	"unicode"
 
@@ -21,7 +22,8 @@ import (
 // way, and refuse an agent session; on cron, niwa watch schedule install does
 // too, and runs no first pass for one. Place answers a stricter question for
 // the other commands, which act for a person only when niwa could check
-// everything, and keeps its answers.
+// everything, and keeps its answers. Two of those, niwa stop and niwa cleanup,
+// ask Find and WhoseAct about a caller Place leaves unknown.
 
 // Found is what niwa found out about its caller, for WhoseAct to judge.
 type Found struct {
@@ -123,18 +125,21 @@ func agentVariable(sessionOf func(key string) string, get func(string) (string, 
 		}
 		return attribution.Attribution{Kind: attribution.Agent, Evidence: EvidenceUnmatchedKey}, true
 	}
-	sig := processSignals()
-	names := make([]string, 0, len(sig.envNames))
-	for n := range sig.envNames {
-		names = append(names, n)
-	}
-	sort.Strings(names)
-	for _, n := range names {
-		if _, ok := get(n); ok {
-			return attribution.Attribution{Kind: attribution.Agent, Evidence: n + evidenceOwnVariableIsSet}, true
-		}
+	if n := agentVariableName(get); n != "" {
+		return attribution.Attribution{Kind: attribution.Agent, Evidence: n + evidenceOwnVariableIsSet}, true
 	}
 	return attribution.Attribution{}, false
+}
+
+// agentVariableName is the first, by name, of the variables an agent's session
+// sets that get says is set, or "".
+func agentVariableName(get func(string) (string, bool)) string {
+	for _, n := range slices.Sorted(maps.Keys(processSignals().envNames)) {
+		if _, ok := get(n); ok {
+			return n
+		}
+	}
+	return ""
 }
 
 // sessionOfKey is KeySession's id for the workspace at root.

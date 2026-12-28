@@ -221,6 +221,9 @@ type DestroyPlan struct {
 	info  fs.FileInfo
 	o     destroyOptions
 	trust trustWithdrawal
+	// hookNiwa is InstanceState.HookNiwa, read here because the state file is
+	// gone by the time the link is removed.
+	hookNiwa bool
 }
 
 // PrepareDestroy checks dir as DestroyInstance does (a real directory,
@@ -239,12 +242,14 @@ func PrepareDestroy(workspaceRoot, dir string, opts ...DestroyOption) (*DestroyP
 	for _, opt := range opts {
 		opt(&o)
 	}
+	state, err := LoadState(dir)
 	return &DestroyPlan{
-		root:  workspaceRoot,
-		dir:   dir,
-		info:  info,
-		o:     o,
-		trust: resolveClaudeTrust(dir),
+		root:     workspaceRoot,
+		dir:      dir,
+		info:     info,
+		o:        o,
+		trust:    resolveClaudeTrust(dir),
+		hookNiwa: err == nil && state.HookNiwa,
 	}, nil
 }
 
@@ -302,6 +307,9 @@ func (p *DestroyPlan) Remove(at string) error {
 	removeInstanceLedger(p.root, p.dir, p.o.reporter)
 	removeInstanceReleases(p.root, p.dir, p.o.reporter)
 	removeInstanceWakeRecords(p.root, p.dir, p.o.reporter)
+	if p.hookNiwa {
+		removeInstanceHookNiwa(p.root, p.dir, p.o.reporter)
+	}
 	return nil
 }
 
@@ -474,6 +482,17 @@ func removeInstanceReleases(root, dir string, r *Reporter) {
 			r = NewWarningReporter(os.Stderr)
 		}
 		r.Warn("could not remove the settings file of the session in %s: %v", filepath.Base(dir), err)
+	}
+}
+
+// removeInstanceHookNiwa removes the folder with the link the hooks of the
+// instance at dir ran niwa by, for an instance whose state said it had one. A
+// failure is reported and never fails the destroy: a folder left behind is
+// bound to the removed instance's creation time, so a later instance of the
+// same name doesn't use it.
+func removeInstanceHookNiwa(root, dir string, r *Reporter) {
+	if err := RemoveHookNiwa(root, filepath.Base(dir)); err != nil && r != nil {
+		r.Warn("could not remove the link to the niwa the hooks of %s ran: %v", filepath.Base(dir), err)
 	}
 }
 

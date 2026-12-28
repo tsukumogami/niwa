@@ -74,7 +74,7 @@ func TestClaudeListingDecodersAgree(t *testing.T) {
 	}{
 		{`[{"id":"a","cwd":1}]`, true},          // cwd: destroy needs it, the watcher drops a bad one
 		{`[{"id":"a","state":true}]`, false},    // state: the watcher reads it, destroy doesn't
-		{`[{"id":"a","waitingFor":{}}]`, false}, // waitingFor: likewise
+		{`[{"id":"a","waitingFor":{}}]`, false}, // waitingFor: destroy takes a bad one as a word niwa doesn't know
 	}
 	for _, c := range oneSided {
 		_, derr := removalpass.DecodeClaudeRows([]byte(c.in))

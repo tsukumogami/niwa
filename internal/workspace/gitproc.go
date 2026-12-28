@@ -10,6 +10,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/tsukumogami/niwa/internal/childproc"
 	"github.com/tsukumogami/niwa/internal/mirror"
 )
 
@@ -25,7 +26,7 @@ type disposableGitKey struct{}
 // own connect timeout ends it, minutes later. Under the mark each git command
 // leads a session of its own and cancelling ctx stops that whole process group:
 // the command's Wait doesn't return while a process of it still runs, for as
-// long as mirror.StopGitGroup waits.
+// long as mirror.StopProcessGroup waits.
 //
 // It is opt-in because the session takes git off the terminal. A Ctrl-C at the
 // terminal no longer reaches git directly, so a caller that marks ctx has to
@@ -137,7 +138,7 @@ func userSetSSH(ctx context.Context, environ []string) bool {
 	}
 	ctx, cancel := context.WithTimeout(ctx, sshConfigProbeTimeout)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "git", "config", "--get", "core.sshCommand")
+	cmd := childproc.Command(ctx, "git", "config", "--get", "core.sshCommand")
 	cmd.Dir = string(filepath.Separator)
 	cmd.Env = append(slices.Clone(environ), "GIT_TERMINAL_PROMPT=0")
 	out, err := cmd.Output()
@@ -180,7 +181,7 @@ func unattendedCloneContext(ctx context.Context) (context.Context, context.Cance
 // exec.CommandContext returns. Standard input is never set here, so exec
 // opens the null device.
 func gitCommand(ctx context.Context, args ...string) *exec.Cmd {
-	cmd := exec.CommandContext(ctx, "git", args...)
+	cmd := childproc.Command(ctx, "git", args...)
 	if u, ok := unattendedGit(ctx); ok {
 		cmd.Env = u.Apply(os.Environ())
 	}
@@ -195,7 +196,7 @@ func gitCommand(ctx context.Context, args ...string) *exec.Cmd {
 	// before SIGKILL because not every repository git works on is thrown away
 	// afterwards (the managed marketplace copies outlive the instance), and git
 	// removes its lock files on SIGTERM.
-	cmd.Cancel = func() error { return mirror.StopGitGroup(cmd.Process.Pid) }
+	cmd.Cancel = func() error { return mirror.StopProcessGroup(cmd.Process.Pid) }
 	cmd.WaitDelay = gitWaitDelay
 	return cmd
 }

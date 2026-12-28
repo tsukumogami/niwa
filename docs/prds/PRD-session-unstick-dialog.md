@@ -230,8 +230,12 @@ treat the next 30 minutes as a person being present.
   fixed message after retask's decline block: "niwa's observer stopped this
   session because a dialog stood with nobody there to answer it. Nothing was
   approved and no question was answered. Don't retry the declined call or
-  reach its result another way; carry on with work that doesn't need it, or
-  end your turn if you can't." No other mechanism moves the session.
+  reach its result another way. The stop may also have ended background
+  commands, monitors, timers, scheduled tasks or a self-paced loop you had
+  started. If you had any, first check what is still running and list your
+  scheduled tasks. Start again only what is missing, still needed and safe to
+  repeat. Then carry on with work that doesn't need the declined call, or end
+  your turn if you can't." No other mechanism moves the session.
 - **R11.** Immediately before the stop, the observer reads the facts again and
   goes ahead only if the table still gives `act`. After the stop and before the
   wake, it reads mode, wait record and person activity again; if those now

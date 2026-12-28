@@ -8,13 +8,14 @@ import (
 	"net/http"
 	"net/url"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"time"
 
 	"github.com/tsukumogami/niwa/internal/childoutput"
+	"github.com/tsukumogami/niwa/internal/childproc"
 	"github.com/tsukumogami/niwa/internal/config"
+	"github.com/tsukumogami/niwa/internal/envtext"
 	"github.com/tsukumogami/niwa/internal/github"
 	"github.com/tsukumogami/niwa/internal/mirror"
 	"github.com/tsukumogami/niwa/internal/source"
@@ -138,6 +139,7 @@ const (
 // ensureConfigSnapshot is EnsureConfigSnapshotWithStatus with the snapshot's
 // layer passed down to the drift warning.
 func ensureConfigSnapshot(ctx context.Context, configDir string, markers config.MarkerSet, layer snapshotLayer, fetcher FetchClient, reporter *Reporter) (converted bool, rank int, err error) {
+	defer func() { err = envtext.Fault(ctx, err) }()
 	if configDir == "" {
 		return false, 0, errors.New("EnsureConfigSnapshot: configDir is empty")
 	}
@@ -385,7 +387,7 @@ func headCommitWithRetry(ctx context.Context, fetcher FetchClient, src source.So
 // must be gated on DisclosedNotices to fire once per workspace, not
 // once per apply).
 func lazyConvertWorkingTree(ctx context.Context, configDir string, markers config.MarkerSet, fetcher FetchClient, reporter *Reporter) (converted bool, rank int, err error) {
-	originURL, originErr := readGitOrigin(configDir)
+	originURL, originErr := readGitOrigin(ctx, configDir)
 	if originErr != nil {
 		// No origin remote means this is a local-only workspace that
 		// happens to be tracked in git. Don't attempt conversion.
@@ -556,8 +558,13 @@ func materializeAndSwap(ctx context.Context, configDir string, src source.Source
 
 	// Surface rename redirect via reporter for one-time visibility.
 	if redirectNotice != nil && reporter != nil {
-		reporter.Log("note: source repo renamed from %s/%s to %s/%s; update your registry to avoid future redirects",
+		note := fmt.Sprintf("note: source repo renamed from %s/%s to %s/%s; update your registry to avoid future redirects",
 			redirectNotice.OldOwner, redirectNotice.OldRepo, redirectNotice.NewOwner, redirectNotice.NewRepo)
+		if envtext.Set("NIWA_GITHUB_API_URL", "GIT_CONFIG_COUNT", "GIT_CONFIG_PARAMETERS") != "" {
+			// A name can be a part of that variable's value.
+			note = envtext.Text(ctx, note, "note: the configuration's source repo was renamed; update your registry to avoid future redirects")
+		}
+		reporter.Log("%s", note)
 	}
 
 	// Record what the source supplied before anything local is written into
@@ -983,8 +990,8 @@ func materializeFromFallback(ctx context.Context, src source.Source, staging str
 	}
 }
 
-func readGitOrigin(dir string) (string, error) {
-	out, err := exec.Command("git", "-C", dir, "remote", "get-url", "origin").Output()
+func readGitOrigin(ctx context.Context, dir string) (string, error) {
+	out, err := childproc.Command(context.WithoutCancel(ctx), "git", "-C", dir, "remote", "get-url", "origin").Output()
 	if err != nil {
 		return "", fmt.Errorf("git remote get-url: %w", err)
 	}

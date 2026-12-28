@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/gaterecord"
 	"github.com/tsukumogami/niwa/internal/workspace"
@@ -120,9 +121,9 @@ type NeededAuthority struct {
 //
 // The error is an *Error. An id that isn't a lowercase UUID has the reason
 // session-id-invalid, and a record that is there and can't be read the reason
-// failed. Another session's record that can't be read gives failed too, for a
-// dispatched session: niwa can't tell whether it holds entries of the same
-// dispatch. The record is under HOME, as the command's is.
+// failed. When the session's record names a dispatch, another session's record
+// that can't be read gives failed too: niwa can't tell whether it holds entries
+// of the same dispatch. The record is under HOME, as the command's is.
 //
 // It sets no time limit of its own. Once ctx has ended the call returns ctx's
 // error, though a single read of a file isn't cut short. Several goroutines
@@ -132,7 +133,7 @@ func ReadGateRecord(ctx context.Context, sessionID string) (*GateRecord, error) 
 		return nil, newError(err)
 	}
 	if !workspace.ValidSessionID(sessionID) {
-		return nil, newError(enginebase.Refuse(enginebase.ReasonSessionIDInvalid, "the session id %s isn't a lowercase UUID", strconv.Quote(sessionID)))
+		return nil, newError(enginebase.Refuse(clidoc.ReasonSessionIDInvalid, "the session id %s isn't a lowercase UUID", strconv.Quote(sessionID)))
 	}
 	rec, err := gaterecord.ReadSession(ctx, gaterecord.Dir(enginebase.HomeDir()), sessionID)
 	if err == nil {
