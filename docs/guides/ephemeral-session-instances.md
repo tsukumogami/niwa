@@ -667,20 +667,42 @@ submodule deinit`, in a linked worktree whose folder is gone, or in the
 repository of another submodule. Each is judged as a clone is, so its remote has to
 be one niwa recognizes (see `proof_remotes`). One with nothing checked out has no
 files to judge, but its unpushed commits, stashes and staged changes keep the
-instance. A linked worktree made from a checked-out submodule keeps it, also with
-everything pushed: remove that worktree with `git worktree remove` first.
+instance. A linked worktree made from a checked-out submodule normally keeps it,
+also with everything pushed: remove that worktree with `git worktree remove` first.
 
 What is left of a submodule's repository, a folder that still has its `HEAD`, its
 `config` or its objects, keeps the instance. The kept line names the folder:
-delete it if nothing in it is needed.
+delete it if nothing in it is needed. Inside another submodule's repository, a
+`config` alone keeps only if git wrote it or niwa can't read it.
+
+Files in a submodule's folder that has no repository keep the instance too: one
+never initialized, put away since, or whose `.git` file is gone. So does a file or
+a link in the folder's place. `git status` shows none of them, nor which are
+ignored, so any file counts. The kept line says `files git's status doesn't show`
+and names the folder. An empty folder doesn't keep.
 
 `niwa cleanup`, and `niwa destroy` and `niwa reset` without `--force`, also scan
-for work, and that scan refuses while a submodule's repository has nothing checked
-out, whatever it holds. To get past it, first save what you need from the
-repository the message names. If its submodule and the clone or worktree it
-belongs to are still there, run `git submodule update --init --recursive` in that
-clone or worktree: this discards changes staged in the submodule. Otherwise delete
-the repository.
+for work. That scan reads a repository through its checked-out files, so it refuses
+while a submodule's repository has nothing checked out, whatever it holds. To get
+past it, first save what you need from the repository the message names. If its
+submodule and the clone it belongs to are still there, run `git submodule update
+--init --recursive` in that clone: this discards changes staged in the submodule.
+Otherwise delete the repository.
+
+A linked worktree that still exists and has a submodule keeps the instance, also
+when the submodule is clean and pushed. niwa deletes such a worktree before the
+instance, and that step stops at any repository inside it. To get past it, look into
+each submodule of the worktree, nested ones first. None of these may print anything:
+
+```bash
+git status --short --ignored
+git stash list
+git log --oneline HEAD --branches --tags --not --remotes
+```
+
+Then run `git submodule deinit <submodule>` in the worktree, without `-f`, and delete
+the submodule's repository, `.git/worktrees/<worktree>/modules/<submodule>` in the
+clone. Checking the submodule out again doesn't help here.
 
 ### Leftover commits
 
@@ -2529,8 +2551,9 @@ Bash gets past it.
   a repository whose only change is the commit it records for a submodule that
   isn't checked out no longer refuses, unless the submodule's repository is still
   there: the check doesn't read that pointer, for destroy either. A checked-out
-  submodule is judged as a repository of its own, and one that is clean and pushed
-  doesn't keep the instance.
+  submodule is judged as a repository of its own, and one of a clone that is clean
+  and pushed doesn't keep the instance. One of a linked worktree still does (see
+  "Submodules" above).
   A file that only your global excludes ignore counts as untracked work. A
   `.DS_Store` matched by `~/.config/git/ignore` or by a global
   `core.excludesFile` is the usual case: the check's git doesn't read global
