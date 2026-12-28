@@ -99,13 +99,20 @@ func TestDetectSessionStatus_StartFailure(t *testing.T) {
 	}
 }
 
+// A nil commander falls back to defaultCommander, which runs the
+// "infisical" on PATH: here a stub, never one the host has installed.
 func TestDetectSessionStatus_NilCommanderDoesNotPanic(t *testing.T) {
-	// Passing a nil commander falls back to defaultCommander, which
-	// would attempt a real subprocess. We only verify this doesn't
-	// panic when the binary is absent from PATH in the test sandbox;
-	// a real "infisical" on PATH is exercised by the functional suite,
-	// not here.
-	_, _ = DetectSessionStatus(context.Background(), nil)
+	ctx, calls := onlyStubOnPath(t, `{"sessions":[{"status":"authenticated","organization":"org-from-stub"}]}`)
+	status, err := DetectSessionStatus(ctx, nil)
+	if err != nil {
+		t.Errorf("unexpected error: %v", err)
+	}
+	if want := (SessionStatus{Authenticated: true, Organization: "org-from-stub"}); status != want {
+		t.Errorf("status = %+v, want the stub's answer %+v", status, want)
+	}
+	if got, want := calls(), "login status --json\n"; got != want {
+		t.Errorf("the stub was called with %q, want %q", got, want)
+	}
 }
 
 // errStartFailureForTest is a stand-in for a process start failure
