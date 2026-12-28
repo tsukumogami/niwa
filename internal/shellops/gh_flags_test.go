@@ -77,12 +77,12 @@ func TestGhFlagRules(t *testing.T) {
 		{name: "force off", cmd: "gh repo sync --force=false", want: ""},
 		{name: "shell off", cmd: "gh alias set --shell=false x 'pr merge 1'", want: "pr-merge"},
 
-		{name: "draft twice", cmd: "gh release edit v1 --draft --draft=false", want: "?release-create"},
+		{name: "draft twice", cmd: "gh release edit v1 --draft --draft=false", want: "release-create ?release-create"},
 		{name: "draft twice alike", cmd: "gh release edit v1 --draft --draft", want: "?release-create"},
-		{name: "force twice", cmd: "gh repo sync --force --force=false", want: "?force-push"},
+		{name: "force twice", cmd: "gh repo sync --force --force=false", want: "force-push ?force-push"},
 		{name: "shell twice", cmd: "gh alias set -s --shell=false x y", want: ghAll},
 		{name: "method twice", cmd: "gh api -X GET --method=GET repos/o/r", want: ghAll},
-		{name: "state twice", cmd: "gh api -f state=open -f state=closed repos/o/r/pulls/1", want: "?pr-close"},
+		{name: "state twice", cmd: "gh api -f state=open -f state=closed repos/o/r/pulls/1", want: "pr-close ?pr-close"},
 		{name: "query twice", cmd: "gh api graphql -f query='{ a }' -f query='{ b }'", want: gqlInput},
 		{name: "labels twice", cmd: "gh api -f 'labels[]=a' -f 'labels[]=b' repos/o/r/issues/1", want: ""},
 		{name: "a nested state", cmd: "gh api -f 'state[=closed' repos/o/r/issues/1", want: "?issue-close"},
@@ -168,6 +168,50 @@ func TestGhFlagBesideOpenWord(t *testing.T) {
 		{name: "a state beside a field that starts alike", cmd: `gh api -X PATCH repos/o/r/issues/1 -f state=open -f "ST$i=x"`, want: "?issue-close"},
 		{name: "a query beside a named field", cmd: `gh api graphql -f query='{ a }' -f "name=$X"`, want: ""},
 	})
+}
+
+// A step that a flag or field written out on the line gives stays, also where
+// another word can't be told from the line.
+func TestGhStepWrittenOut(t *testing.T) {
+	const merge = `gh api graphql -f query='mutation { mergePullRequest(input: {a: 1}) { x } }' `
+	var cases []tcase
+	for _, open := range []string{`-f "$k=$v"`, "--input body.json"} {
+		for _, tc := range []struct{ cmd, want string }{
+			{"gh api -X PATCH repos/o/r/pulls/1 -f state=closed ", "pr-close ?pr-close"},
+			{"gh api -X PATCH repos/o/r/issues/1 -f state=closed ", "issue-close ?issue-close"},
+			{"gh api -X PATCH repos/o/r/releases/1 -F draft=false ", "release-create ?release-create"},
+			{"gh api -X PATCH repos/o/r/git/refs/heads/x -F force=true ", "force-push ?force-push"},
+			{"gh api repos/o/r/git/refs -f ref=refs/tags/v1 ", "tag-push ?protected-push,tag-push"},
+			{"gh api repos/o/r/git/refs -f ref=refs/heads/main ", "protected-push ?protected-push,tag-push"},
+			{"gh api repos/o/r/git/refs -f ref=refs/heads/x ", "?protected-push,tag-push"},
+			{"gh api -X PUT repos/o/r/contents/a -f branch=main ", "protected-push ?protected-push"},
+			{merge, "pr-merge " + gqlInput},
+		} {
+			cases = append(cases, tcase{cmd: tc.cmd + open, want: tc.want})
+		}
+	}
+	runCases(t, append(cases, []tcase{
+		{name: "a merge beside a numbered field", cmd: merge + `-F "q$i=1"`, want: "pr-merge " + gqlInput},
+		{name: "a merge beside another query", cmd: merge + "-f query='{ a }'", want: "pr-merge " + gqlInput},
+		{name: "a merge beside a named field", cmd: merge + `-f "name=$X"`, want: "pr-merge"},
+		{name: "a branch twice", cmd: "gh api -X PUT repos/o/r/contents/a -f branch=x -f branch=main", want: "protected-push ?protected-push"},
+		{name: "a ref twice", cmd: "gh api repos/o/r/git/refs -f ref=refs/heads/x -f ref=refs/tags/v1", want: "tag-push ?protected-push,tag-push"},
+
+		{name: "draft twice alike", cmd: "gh release edit v1 --draft=false --draft=false", want: "release-create ?release-create"},
+		{name: "draft and a run-time draft", cmd: `gh release edit v1 --draft=false --draft="$D"`, want: "release-create ?release-create"},
+		{name: "notes joined, then draft", cmd: `gh release edit v1 -n"$X" --draft=false`, want: "release-create ?release-create"},
+		{name: "force twice alike", cmd: "gh repo sync --force --force", want: "force-push ?force-push"},
+		{name: "a run-time force", cmd: `gh repo sync --force="$F"`, want: "force-push ?force-push"},
+		{name: "force with neither true nor false", cmd: "gh repo sync --force=yes", want: "force-push ?force-push"},
+		{name: "a branch joined, then force", cmd: `gh repo sync -b"$B" --force`, want: "force-push ?force-push"},
+
+		{name: "shell twice", cmd: "gh alias set --shell --shell x 'gh pr merge 1'", want: "pr-merge " + ghAll},
+		{name: "a run-time shell, gh's words", cmd: `gh alias set --shell="$S" x 'pr merge 1'`, want: "pr-merge " + ghAll},
+		{name: "a run-time shell, a shell text", cmd: `gh alias set --shell="$S" x 'gh pr merge 1'`, want: "pr-merge " + ghAll},
+		{name: "an unknown flag beside an alias", cmd: "gh alias set --other x 'pr merge 1'", want: "pr-merge " + ghAll},
+		{name: "a run-time name beside another word", cmd: `gh alias set -s "$X" 'gh pr merge 1' y`, want: "pr-merge " + ghAll},
+		{name: "a shell text in the alias", cmd: "gh alias set --other x '!gh pr merge 1'", want: "pr-merge " + ghAll},
+	}...))
 }
 
 // gh api takes its method from -X only: a header that names one is refused.
