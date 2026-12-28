@@ -131,7 +131,7 @@ product code, no installer shipped to users, and no change to tsuku.
   injection switch should live in one place per repository, so the warning
   and error lines the acceptance criteria grep for can't drift between steps.
 - **Bounded cost.** No pause on the happy path, at most three attempts and
-  60 seconds of pauses per download, so a real outage still fails fast and a
+  60 seconds of pauses per download (Decision 2 names one exception), so a real outage still fails fast and a
   passing run is no slower than today.
 - **No cross-repository coupling.** koto's and niwa's CI must not start
   depending on shirabe's release refs, and tsuku is out of reach, so each
@@ -253,6 +253,15 @@ and third chance while staying far under the 60-second cap. Two attempts for
 actions that already retry inside match shirabe's working pattern and keep
 the composite action short. Fixed message text is what the acceptance runs
 search for.
+
+**The one exception: niwa's Infisical CLI install.** It makes 6 attempts with
+pauses of 10, 50, 60, 60 and 120 seconds, 300 in all, because its step comes
+first in the job now, so a long wait costs minutes and saves a 50-minute job.
+Each attempt is stopped after 60 seconds, and killed 10 seconds later if it
+ignores that, so the install takes at most 12 minutes. A failure that waiting
+can't mend (a wrong checksum, a version that isn't there, a failed
+verification) gets the usual three attempts, and any other failure counts as an
+outage. No other download's attempts or pauses change.
 
 #### Alternatives Considered
 
@@ -559,6 +568,9 @@ safe when sourced.
 - Constants: `max_attempts=3`, pauses `5` then `10` seconds. Tests may
   shorten the pauses through `RETRY_DOWNLOAD_PAUSES` (a space-separated list);
   workflows never set it.
+- In niwa only, the executed form takes `--pauses`, `--attempt-limit` and
+  `--short-on`, which change that one call. They exist for Decision 2's
+  exception, and niwa's test fails when another step uses them.
 - Reads `CI_INJECT_DOWNLOAD_FAILURE`; only the exact value `true` injects.
 - Escapes `%`, CR and LF in the tool and version before printing them in a
   workflow command, as GitHub's workflow-command encoding requires, so a

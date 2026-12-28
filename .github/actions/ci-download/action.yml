@@ -6,7 +6,8 @@ description: >-
 
 # The one install path for tool downloads in niwa's CI. A command download
 # (a `run:` step) goes through retry-download.sh beside this file: up to
-# three attempts, pausing 10 then 50 seconds. A `uses:` step can't loop, so an
+# three attempts, pausing 10 then 50 seconds; the Infisical CLI install in
+# test.yml alone asks it for more. A `uses:` step can't loop, so an
 # action download here is a guarded pair: a guard that fails on purpose when
 # CI_INJECT_DOWNLOAD_FAILURE is `true`, attempt 1, a pause, attempt 2 only if
 # the guard or attempt 1 failed, and a closing step that fails the job with

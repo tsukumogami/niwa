@@ -202,7 +202,11 @@ waved through.
 - **R12. Bounded retries.** The pauses between the attempts of one covered
   download add up to at most 60 seconds, so a persistent failure fails the
   step after at most three attempts and a minute of waiting, plus the time the
-  attempts themselves take.
+  attempts themselves take. One download is an exception to this limit and to
+  R1's three attempts: niwa's Infisical CLI install, whose pauses may add up to
+  300 seconds, because its step comes first in the job now, so a long wait
+  costs minutes and saves a 50-minute job. Each of its attempts has a time
+  limit, so the step still has a firm end.
 
 ## Acceptance Criteria
 
@@ -321,8 +325,9 @@ waved through.
 
 ## Known Limitations
 
-- Retries don't help during a GitHub outage longer than about a minute; the run
-  still fails, but R2 makes the failure say why.
+- Retries don't help during a GitHub outage longer than about a minute (about
+  five for niwa's Infisical CLI install, R12's exception); the run still fails,
+  but R2 makes the failure say why.
 - koto's main can still go red on the recipe step's unauthenticated call until
   the other work that owns that step lands.
 - On a pull request from a fork the workflow's token is read-only, but it still
