@@ -54,6 +54,30 @@ Feature: an instance keeps the layers its workspace left out left out
       | a SessionStart hook | --skip-global | OVERLAY_KEY  | PERSONAL_KEY | a    |
       | a SessionStart hook | --no-overlay  | PERSONAL_KEY | OVERLAY_KEY  | no   |
 
+  # The apply writes the clone's env file under the default name, and a worktree
+  # copies it from the clone. Were the two to disagree on whether the personal
+  # config counts, the worktree would look for .env.local, and no apply could
+  # ever put it there.
+  @critical
+  Scenario: a worktree in a --skip-global instance sets up after an apply
+    Given a personal overlay exists with body:
+      """
+      [global]
+      env_output = ".env.local"
+
+      [global.env.vars]
+      PERSONAL_KEY = "made-up"
+      """
+    When I run "niwa init --from {repo:myws} --skip-global" from workspace root
+    Then the exit code is 0
+    When niwa create makes the workspace's only instance
+    Then the exit code is 0
+    When I run "niwa apply" in the workspace's only instance
+    Then the exit code is 0
+    When I call niwa worktree create for repo "myapp" with purpose "try" in instance "myws"
+    Then the file ".local.env" in the last worktree contains "OVERLAY_KEY"
+    And the file ".local.env" in the last worktree does not contain "PERSONAL_KEY"
+
   # What the guide tells a person with an instance from before create recorded
   # the choice. An apply there reads the layer, and niwa changes nothing about
   # that by itself. A reset takes the choice from the workspace root, not from
