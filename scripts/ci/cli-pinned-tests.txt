@@ -45,6 +45,8 @@
 #   - Every other test that goes there, as equal: a report gives them no time of
 #     their own, only the sum for the part they ran in.
 #   - Nothing extra for the package beside it: the three runs had it there too.
+#     In them all of internal/removal ran beside part 3 and nothing beside part 4;
+#     now half of it runs beside each.
 # With each test's mean time, and 0.42 s for the others, that gives 998, 1136,
 # 925 and 1037 s. With each test's slowest time, and 0.51 s, the most the others
 # took in one part, it gives 1174, 1333, 1088 and 1215 s. It's an estimate: in

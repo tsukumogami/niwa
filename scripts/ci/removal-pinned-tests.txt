@@ -19,9 +19,10 @@
 # Work the shares out again when the "passed in" lines of the two halves in the
 # macOS jobs differ by more than a quarter, or when either passes 800 s: run
 #   go test -race -count=1 -json ./internal/removal
-# on macOS, divide each top-level test's Elapsed by their sum, and place the
-# slow ones, the slowest first, in the half that has less by then. Those jobs
-# also print each half's slowest 25 tests.
+# on macOS and divide each top-level test's Elapsed by their sum. Count first what
+# the tests that aren't pinned bring to each half, then place the slow ones, the
+# slowest first, in the half that has less by then. Those jobs also print each
+# half's slowest 25 tests.
 3 TestHeldKeepsATrackingRefThatMayHoldWork # 5.5%
 2 TestSubmoduleFormsThatGoWhenClean # 3.7%
 3 TestDamagedSubmoduleBelowLogsAndObjectsKeeps # 3.5%

@@ -675,13 +675,22 @@ done
 
 for name in TestR ExampleT FuzzS; do
   setup
-  halves TestR TestU "$name" -- ExampleT FuzzS "$name"
+  # Once in each half: a name twice in one half would be found too.
+  case "$name" in
+    TestR) halves TestR TestU -- ExampleT FuzzS TestR ;;
+    *) halves TestR TestU "$name" -- ExampleT FuzzS ;;
+  esac
   suite
   expect "$name of internal/removal in both halves fails before any test runs" 1 0 \
     '^::error::check-split.sh: internal/removal tests, macOS halves: the parts have these more than once:$' \
     "^  $name\$" \
     'No test ran.$'
 done
+
+setup
+printf '#!/bin/sh\nexit 2\n' > "$tree/scripts/ci/macos-removal.sh"
+suite
+expect "a pick of a half that fails stops it" 1 0 'macos-removal.sh failed for macOS part 1. No test ran.$'
 
 setup
 halves TestR TestU ExampleT FuzzS --

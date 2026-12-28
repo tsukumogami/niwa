@@ -197,6 +197,14 @@ job 3
 expect "a half that was killed fails" 1 "$half3" '^::error::internal/removal, .*: FAILED \(exit 137\)$'
 
 setup
+printf '#!/bin/sh\nexit 5\n' > "$work/bin/jq"
+chmod +x "$work/bin/jq"
+job 2
+rm "$work/bin/jq"
+expect "a half whose finished tests can't be read fails" 1 "$half2" \
+  "FAILED \\(the tests that finished couldn't be read\\)\$"
+
+setup
 job 9
 expect "an index that isn't there is refused" 2 "" '^usage: '
 
@@ -237,6 +245,18 @@ setup
 printf '#!/bin/sh\nexit 2\n' > "$tree/scripts/ci/cli-shard.sh"
 job 2
 expect "a selection that fails stops it" 1 "" 'FAILED \(exit 2\)$'
+
+# A half comes from two calls; here the first fails and the second works.
+setup
+mv "$tree/scripts/ci/cli-shard.sh" "$tree/scripts/ci/real-shard.sh"
+{
+  echo '#!/bin/sh'
+  echo '[ "$1" -ge 2 ] || exit 2'
+  echo "exec \"$tree/scripts/ci/real-shard.sh\" \"\$@\""
+} > "$tree/scripts/ci/cli-shard.sh"
+chmod +x "$tree/scripts/ci/cli-shard.sh"
+job 2
+expect "a selection whose first call fails stops it" 1 "" 'FAILED \(exit 2\)$'
 
 # The committed list: every line has the index of one of the two jobs, and
 # with the names in the source the split loses nothing.

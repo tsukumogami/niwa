@@ -22,7 +22,8 @@
 # in four, and the half beside index 2 is its parts 0 and 2, the one beside index
 # 3 its parts 1 and 3. So a pinned test goes to the job its line names, every
 # other one goes by its name alone, and a test that's added, renamed or removed
-# moves no other.
+# moves no other. cli-shard.sh's warnings say internal/cli whatever list it's
+# given: here they are about internal/removal and <pinned-file>.
 #
 # "run" lists the tests, checks that the two halves hold each exactly once, and
 # runs its own half. It's meant for the background: it prints nothing, and

@@ -156,6 +156,8 @@ for ((part = 1; part <= macos_parts; part++)); do
     stop "macos-packages.sh failed for macOS part $part, over scripts/ci/macos-beside-packages.txt"
 done
 # internal/removal, whose halves macos-removal.sh runs beside two of the parts.
+# Every call checks them, as it does internal/cli's parts, so every one of the
+# Linux unit jobs builds these tests and stops when they don't build.
 go list ./internal/removal >> "$work/macos-cli-jobs" || stop "go list failed for internal/removal"
 if ! go test -race -list '.*' ./internal/removal > "$work/removal-listed"; then
   cat "$work/removal-listed"
