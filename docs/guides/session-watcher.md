@@ -1810,6 +1810,10 @@ stay whatever became of the instance.
 - When somebody else wakes the session and that turn is cut off too, the turn
   still ends an old mark or owed wake that has a `turn_id`, and nothing records the
   new cut.
+- When somebody resumes a marked session without a prompt, and the watcher then
+  acts on a later dialog with a stop that fails or isn't seen to settle, that
+  stop's mark or owed wake replaces the older mark. If the next pass sees the
+  session running, neither is left, and nothing records the older cut.
 - When the watcher ended after writing its stop note and before recording the
   act's outcome, its stop never took effect, and the session stopped another way
   before the next pass, it is owed a wake:
