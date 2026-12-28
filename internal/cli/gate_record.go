@@ -32,8 +32,20 @@ func appendGateRecord(e gaterecord.Entry) {
 }
 
 // recordStep is the record's entry for a decided call, nil for one with no
-// guarded step or no valid session id.
-func (g *gateContext) recordStep(v gate.Verdict, subagent bool) *gaterecord.Entry {
+// guarded step or no valid session id. It runs before the verdict is
+// printed, so a fault in it leaves no entry and the verdict as it was.
+func (g *gateContext) recordStep(v gate.Verdict, subagent bool) (e *gaterecord.Entry) {
+	defer gaterecord.DropOnFault(&e)
+	return stepEntry(g, v, subagent)
+}
+
+// stepEntry and answerEntry are variables, so a test can make them fault.
+var (
+	stepEntry   = buildStepEntry
+	answerEntry = buildAnswerEntry
+)
+
+func buildStepEntry(g *gateContext, v gate.Verdict, subagent bool) *gaterecord.Entry {
 	if len(v.Steps) == 0 || !workspace.ValidSessionID(g.sessionID) {
 		return nil
 	}
@@ -53,9 +65,17 @@ func (g *gateContext) recordStep(v gate.Verdict, subagent bool) *gaterecord.Entr
 	return &e
 }
 
-// answerEntry is e, which names the session, the instance and the time, as
-// the record's entry for an answer of niwa authority check.
-func answerEntry(e gaterecord.Entry, doc authority.CheckDoc) gaterecord.Entry {
+// recordCheck is e, which names the session, the instance and the time, as
+// the record's entry for an answer of niwa authority check. It runs before
+// the answer is printed, so a fault in it leaves no entry and the answer as
+// it was.
+func recordCheck(e gaterecord.Entry, doc authority.CheckDoc) (out *gaterecord.Entry) {
+	defer gaterecord.DropOnFault(&out)
+	a := answerEntry(e, doc)
+	return &a
+}
+
+func buildAnswerEntry(e gaterecord.Entry, doc authority.CheckDoc) gaterecord.Entry {
 	e.Kind, e.Dispatch, e.State, e.Level = gaterecord.KindAnswer, doc.DispatchID, string(doc.State), doc.Level
 	if doc.State != authority.StateBound {
 		e.ReasonCode = doc.Reason

@@ -61,6 +61,16 @@ func AppendWithin(limit time.Duration, dir string, e Entry) {
 	}
 }
 
+// DropOnFault, deferred, ends a panic of the function that builds *out for
+// the record and sets *out to its zero value: that entry is lost, and what
+// the caller decided or answers stands.
+func DropOnFault[T any](out *T) {
+	if recover() != nil {
+		var none T
+		*out = none
+	}
+}
+
 // Append appends e to its session's file in dir, which is created 0700 when
 // it is missing, and the file 0600. The entry is one write of a newline, the
 // JSON object and a newline, so an entry cut off by a full disk never runs

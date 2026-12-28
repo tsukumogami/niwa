@@ -110,33 +110,40 @@ type reading struct {
 // Every reason is built here from fixed words. None is copied from an item,
 // whose own reason can hold a program, an option, a path or a configured
 // entry, and no rule's, role's or script's name is recorded.
-func recordSteps(items []*item, r reading) []gaterecord.Step {
-	var out []gaterecord.Step
+//
+// It runs before the verdict is printed, so a fault in it leaves no steps
+// and the verdict as it was.
+func recordSteps(items []*item, r reading) (out []gaterecord.Step) {
+	defer gaterecord.DropOnFault(&out)
 	for _, it := range items {
 		if it.rule == "" {
 			continue
 		}
-		for _, g := range it.guards {
-			out = append(out, g.step(it, r))
+		for _, g := range it.guards() {
+			out = append(out, guardStep(g, it, r))
 		}
 	}
 	return out
 }
 
 // failedSteps lists the guarded steps of a call whose grant couldn't be
-// read, which denies the whole call.
-func failedSteps(items []*item) []gaterecord.Step {
-	var out []gaterecord.Step
+// read, which denies the whole call. A fault leaves no steps, as in
+// recordSteps.
+func failedSteps(items []*item) (out []gaterecord.Step) {
+	defer gaterecord.DropOnFault(&out)
 	for _, it := range items {
 		if it.rule == "" {
 			continue
 		}
-		for _, g := range it.guards {
+		for _, g := range it.guards() {
 			out = append(out, gaterecord.Step{Operation: g.operation, Verdict: VerdictDeny, Possible: g.possible, Reason: recordNoGrant})
 		}
 	}
 	return out
 }
+
+// guardStep is guard.step. A variable, so a test can make it fault.
+var guardStep = guard.step
 
 func (g guard) step(it *item, r reading) gaterecord.Step {
 	st := gaterecord.Step{Operation: g.operation, Verdict: it.sev.String(), Possible: g.possible, Reason: g.reason(it, r)}

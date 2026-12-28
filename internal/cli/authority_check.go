@@ -158,8 +158,7 @@ a point name not matching ` + authority.NamePatternText + `.`,
 				if err != nil {
 					return readError("%v", err)
 				}
-				answered := answerEntry(entry, doc)
-				pending.Store(&answered)
+				pending.Store(recordCheck(entry, doc))
 				if !jsonOut {
 					fmt.Fprint(stdout, doc.Text())
 					return nil

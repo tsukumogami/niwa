@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -354,6 +355,48 @@ func TestUnwritableRecordChangesNothing(t *testing.T) {
 		}
 		same(t)
 	})
+}
+
+// A fault while an entry is built, which happens before the verdict or the
+// answer is printed, changes neither, and leaves no entry.
+func TestRecordFaultChangesNothing(t *testing.T) {
+	home := gateTestEnv(t)
+	_, inst := gateWorkspace(t, authority.Autonomous, authority.MergePR)
+	outputs := func() []string {
+		var out []string
+		for _, c := range []string{"gh pr merge 12", "gh issue close 34", "ls"} {
+			r := runGate(t, gatePayloadJSON(t, showSessionA, "Bash", map[string]any{"command": c}, "default", inst), "hook", "-C", inst)
+			out = append(out, r.stdout, r.stderr, strconv.Itoa(r.code))
+		}
+		r := check(t, inst, showSessionA).mustSucceed(t)
+		return append(out, r.stdout, r.stderr)
+	}
+	want := outputs()
+	n := len(recordOf(t, home, showSessionA).Entries)
+	if n != 3 {
+		t.Fatalf("%d entries, want one for each guarded command and the check", n)
+	}
+
+	calls := 0
+	oldStep, oldAnswer := stepEntry, answerEntry
+	t.Cleanup(func() { stepEntry, answerEntry = oldStep, oldAnswer })
+	stepEntry = func(*gateContext, gate.Verdict, bool) *gaterecord.Entry {
+		calls++
+		panic("the step's entry")
+	}
+	answerEntry = func(gaterecord.Entry, authority.CheckDoc) gaterecord.Entry {
+		calls++
+		panic("the answer's entry")
+	}
+	if got := outputs(); !slices.Equal(got, want) {
+		t.Errorf("printed\n%q\nwant\n%q", got, want)
+	}
+	if calls != 4 {
+		t.Errorf("%d faults, want one for each hook call and the check", calls)
+	}
+	if got := len(recordOf(t, home, showSessionA).Entries); got != n {
+		t.Errorf("%d entries after the faults, want %d", got, n)
+	}
 }
 
 // The entries of a session resumed under a new id are shown with those of

@@ -96,7 +96,7 @@ func TestStepsOfOneCall(t *testing.T) {
 func TestStepsOfAnItemWithTwoGuards(t *testing.T) {
 	p := Floor()
 	merge, tag := shellops.Operation{Kind: shellops.PRMerge}, shellops.Operation{Kind: shellops.TagPush}
-	it := &item{op: &merge, rule: "operation:pr-merge", sev: sevDeny, guards: []guard{opGuard(&merge, p), opGuard(&tag, p)}}
+	it := &item{op: &merge, rule: "operation:pr-merge", sev: sevDeny, guards: func() []guard { return []guard{opGuard(&merge, p), opGuard(&tag, p)} }}
 	b := bound(authority.Autonomous, "", authority.MergePR)
 	got := recordSteps([]*item{it}, reading{ok: true, b: b, s: sessBound})
 	want := []gaterecord.Step{
@@ -108,6 +108,60 @@ func TestStepsOfAnItemWithTwoGuards(t *testing.T) {
 	}
 	if got := failedSteps([]*item{it}); len(got) != 2 || got[0].Operation != "pr-merge" || got[1].Operation != "tag-push" {
 		t.Errorf("failed steps %+v, want both", got)
+	}
+}
+
+// A fault while the steps are built leaves the verdict and the document the
+// hook prints as they were, and no steps.
+func TestStepFaultChangesNoVerdict(t *testing.T) {
+	p := Floor()
+	b := bound(authority.Autonomous, "default", authority.MergePR)
+	commands := []string{"gh pr merge 12", "gh pr merge 12 && gh issue close 34", "gh release create v1", "niwa authority bind-root", "ls"}
+	decide := func(cmd string) (Verdict, string) {
+		v := decideCmd(cmd, p, b, "default")
+		doc, err := json.Marshal(NewHookDoc(v))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return v, string(doc)
+	}
+	type decided struct {
+		v   Verdict
+		doc string
+	}
+	var want []decided
+	for _, cmd := range commands {
+		v, doc := decide(cmd)
+		if cmd != "ls" && len(v.Steps) == 0 {
+			t.Fatalf("%s: no steps without a fault", cmd)
+		}
+		v.Steps = nil
+		want = append(want, decided{v, doc})
+	}
+
+	faults := 0
+	old := guardStep
+	t.Cleanup(func() { guardStep = old })
+	guardStep = func(guard, *item, reading) gaterecord.Step {
+		faults++
+		panic("building a step")
+	}
+	for i, cmd := range commands {
+		if v, doc := decide(cmd); !reflect.DeepEqual(v, want[i].v) || doc != want[i].doc {
+			t.Errorf("%s: decided %+v and prints %s, want %+v and %s", cmd, v, doc, want[i].v, want[i].doc)
+		}
+	}
+	if faults != len(commands)-1 {
+		t.Errorf("%d faults, want one for each guarded command", faults)
+	}
+
+	// The operations an item stands for are read in the same place.
+	it := &item{rule: "operation:pr-merge", sev: sevDeny, guards: func() []guard { panic("naming the operations") }}
+	if got := recordSteps([]*item{it}, reading{}); got != nil {
+		t.Errorf("steps %+v, want none", got)
+	}
+	if got := failedSteps([]*item{it}); got != nil {
+		t.Errorf("failed steps %+v, want none", got)
 	}
 }
 

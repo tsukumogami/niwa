@@ -290,9 +290,10 @@ type item struct {
 	// item, so explain names the grant. Decide runs every decide once,
 	// before finish reads the flag.
 	grant bool
-	// guards are the guarded operations the item stands for, as the
-	// session's record names them.
-	guards []guard
+	// guards gives the guarded operations the item stands for, as the
+	// session's record names them. Only the record's own code calls it, so
+	// a fault in it can't reach the verdict.
+	guards func() []guard
 	// noPrompt is set when the item's ask became a deny because the
 	// session's permission mode doesn't prompt.
 	noPrompt bool
@@ -314,7 +315,7 @@ func Decide(in Input, p Policy, bind func() (Binding, error), mode Mode) Verdict
 	// binding is read, so a binding that fails can't put the failure
 	// verdict in its place.
 	if it := bindRootItem(in); it != nil {
-		it.guards = []guard{{operation: RecordBindRoot}}
+		it.guards = func() []guard { return []guard{{operation: RecordBindRoot}} }
 		items := []*item{it}
 		out := finish(Verdict{Verdict: VerdictNone, Operations: opKinds(in.Operations)}, items)
 		out.Steps = recordSteps(items, reading{})
@@ -499,7 +500,7 @@ func (p Policy) coveringGrant(ks []shellops.Kind, b Binding, s session) []author
 
 // opItem decides, or prepares to decide, one operation.
 func opItem(op *shellops.Operation, p Policy, instance string) *item {
-	it := &item{op: op, guards: []guard{opGuard(op, p)}}
+	it := &item{op: op, guards: func() []guard { return []guard{opGuard(op, p)} }}
 	tool := strings.HasPrefix(op.Via, ViaToolPrefix)
 	switch {
 	case !op.Resolved():
@@ -690,7 +691,7 @@ func commandItems(cmd *shellops.Command, line []shellops.Command, text string, p
 	var out []*item
 	for _, m := range p.MatchCommand(*cmd) {
 		rule := RuleCommandPrefix + m.Rule
-		it := &item{cmd: cmd, rule: rule, guards: []guard{ruleGuard(m)}}
+		it := &item{cmd: cmd, rule: rule, guards: func() []guard { return []guard{ruleGuard(m)} }}
 		if m.Decision == Deny && !m.Possible && liftsReapDeny(m.Rule) && ReapVerdictOnly(*cmd, line, text) {
 			// niwa reap --verdict-only, exactly as written, reads the
 			// removal verdicts and removes nothing, so a niwa reap deny
@@ -767,7 +768,9 @@ func commandItems(cmd *shellops.Command, line []shellops.Command, text string, p
 	}
 	if m, ok := DispatchHarnessRule(*cmd, line, defaultHarness); ok {
 		out = append(out, &item{cmd: cmd, sev: sevAsk, rule: RuleCommandPrefix + m.Rule, why: reasonDispatchHarness,
-			guards: []guard{{operation: RecordCommandRule, fixed: reasonDispatchHarness}}})
+			guards: func() []guard {
+				return []guard{{operation: RecordCommandRule, fixed: reasonDispatchHarness}}
+			}})
 	}
 	return out
 }
