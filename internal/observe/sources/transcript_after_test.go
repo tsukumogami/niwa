@@ -43,14 +43,16 @@ func TestReadTurnAfter(t *testing.T) {
 		after []string
 		want  TurnAfter
 	}{
-		"nothing":                                              {nil, NoLineAfter},
-		"bookkeeping":                                          {[]string{`{"type":"file-history-snapshot"}`, `{"type":"system","subtype":"local_command"}`, ""}, NoLineAfter},
-		"a subagent's turn":                                    {[]string{laterPrompt(1, byHuman+`,"isSidechain":true`, "go"), strings.Replace(laterAnswer(2), `"type":"assistant",`, `"type":"assistant","isSidechain":true,`, 1)}, NoLineAfter},
-		"a prompt, answered":                                   {[]string{laterPrompt(1, byHuman, "go on"), laterAnswer(2)}, TurnRanAfter},
-		"a prompt, answered after its tools":                   {[]string{laterPrompt(1, byHuman, "go on"), result, `{"type":"attachment"}`, laterAnswer(2)}, TurnRanAfter},
-		"a program's prompt":                                   {[]string{laterPrompt(1, `"turnOrigin":"sdk"`, "go on"), laterAnswer(2)}, TurnRanAfter},
-		"a prompt from a build with no turnOrigin":             {[]string{laterPrompt(1, `"origin":{"kind":"human"}`, "go on"), laterAnswer(2)}, TurnRanAfter},
-		"a skill's command, labelled human":                    {[]string{laterPrompt(1, `"origin":{"kind":"human"}`, "<command-message>work-on</command-message>"), laterAnswer(2)}, TurnRanAfter},
+		"nothing":                                  {nil, NoLineAfter},
+		"bookkeeping":                              {[]string{`{"type":"file-history-snapshot"}`, `{"type":"system","subtype":"local_command"}`, ""}, NoLineAfter},
+		"a subagent's turn":                        {[]string{laterPrompt(1, byHuman+`,"isSidechain":true`, "go"), strings.Replace(laterAnswer(2), `"type":"assistant",`, `"type":"assistant","isSidechain":true,`, 1)}, NoLineAfter},
+		"a prompt, answered":                       {[]string{laterPrompt(1, byHuman, "go on"), laterAnswer(2)}, TurnRanAfter},
+		"a prompt, answered after its tools":       {[]string{laterPrompt(1, byHuman, "go on"), result, `{"type":"attachment"}`, laterAnswer(2)}, TurnRanAfter},
+		"a program's prompt":                       {[]string{laterPrompt(1, `"turnOrigin":"sdk"`, "go on"), laterAnswer(2)}, TurnRanAfter},
+		"a prompt from a build with no turnOrigin": {[]string{laterPrompt(1, `"origin":{"kind":"human"}`, "go on"), laterAnswer(2)}, TurnRanAfter},
+		"a skill's command, labelled human":        {[]string{laterPrompt(1, `"origin":{"kind":"human"}`, "<command-message>work-on</command-message>"), laterAnswer(2)}, TurnRanAfter},
+		// No captured line shows whether Claude Code writes one here.
+		"a skill's command, a harness line, an answer":         {[]string{laterPrompt(1, `"origin":{"kind":"human"}`, "<command-message>work-on</command-message>"), harness, laterAnswer(3)}, TurnAfterUnknown},
 		"a turn, and notes after it":                           {[]string{laterPrompt(1, byHuman, "go on"), laterAnswer(2), harness}, TurnRanAfter},
 		"a turn after an unfinished one":                       {[]string{laterPrompt(1, byHuman, "go"), laterPrompt(2, byHuman, "go on"), laterAnswer(3)}, TurnRanAfter},
 		"the cut call's result":                                {[]string{result}, TurnAfterUnknown},

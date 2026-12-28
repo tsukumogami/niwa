@@ -59,7 +59,12 @@ type afterLine struct {
 // A turn ran only when a prompt labelled with one of turnOrigins is followed
 // by an answer of the model, both on the main chain, with no other prompt
 // between them: an answer after another prompt may be that one's. A line that
-// can't be decoded counts as another prompt, since it may be one. Every other
+// can't be decoded counts as another prompt, since it may be one. So does a
+// line Claude Code wrote: after a command it handles itself, the answer that
+// comes later isn't the command's. Whether a skill's command is followed by such
+// a line with the skill's text isn't known, as no captured line shows it
+// (internal/activity/testdata/README.md); if it is, that turn settles nothing
+// here. Every other
 // user or assistant line after the stop (a tool result, a note Claude Code
 // wrote, an API error) settles nothing, and neither does a transcript whose
 // last turnIDMaxRead bytes don't reach back to the stop.
