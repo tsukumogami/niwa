@@ -13,6 +13,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/tsukumogami/niwa/internal/enginebase"
+	"github.com/tsukumogami/niwa/internal/hostdir"
 	"github.com/tsukumogami/niwa/internal/observe"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
@@ -572,5 +573,105 @@ func TestOwedWake_TheWaysOnForTwoSessions(t *testing.T) {
 	err, stderr := destroyInside(t, held, false)
 	if out := assertWakeKept(t, err, stderr, one); strings.Contains(out, each) {
 		t.Errorf("destroy speaks of several sessions:\n%s", out)
+	}
+}
+
+// unreadRecords is what somebody can repair, after which niwa can tell whether it
+// owes a wake: each breaks one record beside the instance at held and gives what
+// the refusal has to name and how to undo it.
+var unreadRecords = map[string]func(t *testing.T, held string) (names, broken string){
+	"the state files can't be listed": func(t *testing.T, held string) (string, string) {
+		states := observe.UnstickDir(enginebase.HomeDir())
+		writeTestFile(t, states, "not a directory")
+		// The scrubber takes the test's own folder name for a credential.
+		return filepath.Join(".niwa", "observer", "unstick"), states
+	},
+	"a marker can't be read": func(t *testing.T, held string) (string, string) {
+		marker := filepath.Join(hostdir.ObserverWatchedDir(enginebase.HomeDir()), laterSID+".json")
+		writeTestFile(t, marker, "{")
+		return laterSID + ".json", marker
+	},
+	"a mapping can't be read": func(t *testing.T, held string) (string, string) {
+		oweMovedOn(t, held, "elsewhere")
+		breakMapping(t, held, laterSID)
+		return laterSID + ".json", filepath.Join(workspace.SessionsDir(filepath.Dir(held)), laterSID+".json")
+	},
+}
+
+// What can be repaired is named first, with running the command again. Only then,
+// and only for one instance, comes the removal, with what it deletes.
+func TestOwedWake_TheRepairComesBeforeTheForce(t *testing.T) {
+	const again, force = "repair or make readable what is named above, and then run the same command again", "niwa destroy --force held"
+	for name, breakIt := range unreadRecords {
+		for verb, run := range map[string]func(t *testing.T, root string) (error, string){
+			"destroy": func(t *testing.T, _ string) (error, string) { return destroyHeld(t, false) },
+			"reset": func(t *testing.T, _ string) (error, string) {
+				resetForce = false
+				return runResetCheckNamed(t, "held")
+			},
+			"destroy --workspace": func(t *testing.T, root string) (error, string) { return destroyWhole(t, root, false) },
+		} {
+			t.Run(verb+", "+name, func(t *testing.T) {
+				root, held := owedPair(t)
+				names, broken := breakIt(t, held)
+				err, stderr := run(t, root)
+				out := assertWakeKept(t, err, stderr, "can't", names, again)
+				assertInstancesExist(t, root, "held", "free")
+				if verb == "destroy --workspace" {
+					for _, not := range []string{"--force", "by hand"} {
+						if strings.Contains(out, not) {
+							t.Errorf("the refusal says %q:\n%s", not, out)
+						}
+					}
+				} else if at := strings.Index(out, force+unpushedToo); at < strings.Index(out, again) {
+					t.Errorf("the refusal doesn't name %q after the repair:\n%s", force+unpushedToo, out)
+				}
+				if verb == "reset" {
+					return
+				}
+				if err := os.Remove(broken); err != nil {
+					t.Fatal(err)
+				}
+				if err, stderr := run(t, root); err != nil {
+					t.Fatalf("the same command after the repair: %v\n%s", err, stderr)
+				}
+				assertDirGone(t, held)
+			})
+		}
+	}
+}
+
+// cleanup and retire name the repair first too.
+func TestOwedWake_TheRepairComesBeforeTheForceOfCleanupAndRetire(t *testing.T) {
+	const again = "repair or make readable what is named above, and then run the same command again"
+	for name, breakIt := range unreadRecords {
+		t.Run("cleanup, "+name, func(t *testing.T) {
+			f := newCleanupFixture(t)
+			f.seed(t, tgtAlpha)
+			names, _ := breakIt(t, f.inst)
+			_, stderr, err := f.run(t, tgtAlpha.sessionID)
+			out := assertWakeKept(t, err, stderr, names, again, unpushedToo)
+			if strings.Index(out, "--force") < strings.Index(out, again) {
+				t.Errorf("the refusal names --force before the repair:\n%s", out)
+			}
+			assertCleanupKeptAll(t, f, tgtAlpha)
+		})
+		t.Run("retire, "+name, func(t *testing.T) {
+			f := newRetireFixture(t, true)
+			names, _ := breakIt(t, f.inst)
+			out, _, err := f.run(t, "test-ws-pass")
+			if err != nil {
+				t.Fatalf("retire: %v", err)
+			}
+			for _, w := range []string{names, again, unpushedToo} {
+				if !strings.Contains(out, w) {
+					t.Errorf("the output doesn't say %q:\n%s", w, out)
+				}
+			}
+			if strings.Index(out, "--force") < strings.Index(out, again) {
+				t.Errorf("the output names --force before the repair:\n%s", out)
+			}
+			f.stillThere(t)
+		})
 	}
 }

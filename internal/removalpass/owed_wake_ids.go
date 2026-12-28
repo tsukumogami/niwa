@@ -62,11 +62,12 @@ func owesNothing(st observe.UnstickState) bool {
 // obstacle is what keeps niwa from telling something: step says what it is and
 // what a person can do about it, path is the file or folder it is about, and
 // then is the way out where nothing can be repaired. unread is whether niwa
-// couldn't read all it needed, rather than found the session. The zero one is no
-// obstacle.
+// couldn't read all it needed, rather than found the session. repair is whether
+// step names something a person can repair, after which niwa can tell. The zero one
+// is no obstacle.
 type obstacle struct {
 	step, path, then string
-	unread           bool
+	unread, repair   bool
 }
 
 // text is o for a reason that begins with before. The step comes first, and a
@@ -96,8 +97,12 @@ func (o obstacle) text(before string) string {
 // a marker or a mapping names another instance. It rules this one out only when
 // the session's transcripts could be looked for and read, and, where none is
 // found, Claude Code's records lie in one place and every job entry could be
-// read. A launch record that can't be read may be the only one that puts the
-// session here, so it leaves the doubt whatever the others say (launches).
+// read. A job entry that can't be read leaves the doubt too when the transcripts
+// alone name another place. A launch record (launches), a session mapping
+// (damagedMappings) or a marker that can't be read may be the only record that puts
+// the session here, so each leaves the doubt whatever the others say, but a marker
+// not beside one that names the session. An instance a mapping names has an entry
+// for a marker that can't be read already (read).
 func (r wakeReading) place(id string, elsewhere bool) (here bool, why obstacle) {
 	launches, launchesWhy := r.launches()
 	for _, rec := range launches {
@@ -109,11 +114,20 @@ func (r wakeReading) place(id string, elsewhere bool) (here bool, why obstacle) 
 		}
 		elsewhere = true
 	}
+	// ids is id and what the job entries and the markers link to it.
+	ids := []string{id}
+	marked := false
+	for _, m := range r.markers {
+		if id == m.SessionID || id == m.Recorded() || id == m.PreviousID {
+			ids, marked = append(ids, m.SessionID, m.Recorded(), m.PreviousID), true
+		}
+	}
 	jobs, jobsWhy := r.claude.jobEntries()
 	for _, j := range jobs {
 		if !j.names(id) {
 			continue
 		}
+		ids = append(ids, j.id, j.resumed)
 		if r.mapped[j.id] != "" || r.mapped[j.resumed] != "" || slices.ContainsFunc(j.dirs, r.inside) {
 			return true, obstacle{}
 		}
@@ -129,11 +143,27 @@ func (r wakeReading) place(id string, elsewhere bool) (here bool, why obstacle) 
 			why = doubt
 		}
 	}
-	switch {
-	case why != (obstacle{}):
+	if why != (obstacle{}) {
 		return false, why
-	case launchesWhy != (obstacle{}) && r.claude.stillThere(id) != (obstacle{}):
-		return false, launchesWhy
+	}
+	records := launchesWhy
+	damaged, damagedWhy := r.damaged()
+	for _, id := range ids {
+		if records == (obstacle{}) {
+			records = damaged[id]
+		}
+	}
+	if records == (obstacle{}) {
+		records = damagedWhy
+	}
+	if records == (obstacle{}) && r.badMarker != nil && len(r.mapped) == 0 && !marked {
+		records = obstacle{step: "one of the watcher's markers can't be read (" + r.badMarker.Error() + "); repair it", unread: true, repair: true}
+	}
+	switch {
+	case records != (obstacle{}) && r.claude.stillThere(id) != (obstacle{}):
+		return false, records
+	case len(paths) > 0 && !elsewhere && jobsWhy.repair:
+		return false, jobsWhy
 	case len(paths) > 0:
 		return false, obstacle{}
 	case !elsewhere:
@@ -149,11 +179,12 @@ func (r wakeReading) place(id string, elsewhere bool) (here bool, why obstacle) 
 // launches is the readable launch records. why names the first that can't be read
 // and may be of a session of this instance, or their folder. The lineage entry of
 // the same dispatch says which instance the record is of, so one broken record
-// raises the doubt in that instance only, where there is such an entry.
+// raises the doubt in that instance only, where there is such an entry. A directory
+// without instance state may be that instance when its folder is gone.
 func (r wakeReading) launches() (recs []workspace.LaunchRecord, why obstacle) {
 	entries, err := workspace.ListLaunchRecords(r.root)
 	if err != nil {
-		return nil, obstacle{step: "the launch records can't be read; make this folder one of your own with mode 0700", path: workspace.LaunchDir(r.root), unread: true}
+		return nil, obstacle{step: "the launch records can't be read; make this folder one of your own with mode 0700", path: workspace.LaunchDir(r.root), unread: true, repair: true}
 	}
 	for _, e := range entries {
 		switch {
@@ -165,16 +196,50 @@ func (r wakeReading) launches() (recs []workspace.LaunchRecord, why obstacle) {
 		}
 		of, _, err := workspace.ReadLineageEntry(r.root, strings.TrimSuffix(e.Name, ".json"))
 		if name := of.Parsed.Entry.Instance; err == nil && name != "" && !r.is(filepath.Join(r.root, name)) {
-			continue
+			if _, err := os.Lstat(filepath.Join(r.root, name)); !r.noState || !errors.Is(err, fs.ErrNotExist) {
+				continue
+			}
 		}
 		err = e.Err
 		var pe *fs.PathError
 		if errors.As(err, &pe) {
 			err = pe.Err
 		}
-		why = obstacle{step: "a launch record can't be read (" + err.Error() + "); repair it", path: filepath.Join(workspace.LaunchDir(r.root), e.Name), unread: true}
+		do := "repair it"
+		if errors.Is(e.Err, workspace.ErrLaunchRecordLater) {
+			do = "a newer niwa wrote it, so use that niwa"
+		}
+		why = obstacle{step: "a launch record can't be read (" + err.Error() + "); " + do, path: filepath.Join(workspace.LaunchDir(r.root), e.Name), unread: true, repair: true}
 	}
 	return recs, why
+}
+
+// damagedMappings is why niwa can't tell which instance the mapping of a session
+// names, for each session that has such a mapping, by its id, and why for every
+// session when the store can't be read. The mapping's file is named for the session.
+// One whose path can't be resolved counts only when it may name this instance.
+func (r wakeReading) damagedMappings() (map[string]obstacle, obstacle) {
+	damaged := map[string]obstacle{}
+	stored, err := workspace.ReadStoredSessions(r.root)
+	if err != nil {
+		return nil, obstacle{step: "the session mappings can't be read (" + err.Error() + "); make them readable", unread: true, repair: true}
+	}
+	for _, s := range stored {
+		var why string
+		switch {
+		case s.Unread != nil:
+			why = s.Unread.Err.Error()
+		case s.Mapping.InstancePath == "":
+			why = "it names no instance"
+		case s.Mapping.MayName(filepath.Base(r.dir)) && !r.is(s.Mapping.InstancePath):
+			why = "its instance path can't be resolved: " + s.Mapping.PathUnread
+		default:
+			continue
+		}
+		path := filepath.Join(workspace.SessionsDir(r.root), s.File)
+		damaged[strings.TrimSuffix(s.File, ".json")] = obstacle{step: "a session mapping can't be read (" + why + "); repair it", path: path, unread: true, repair: true}
+	}
+	return damaged, obstacle{}
 }
 
 // settled reports whether the wake st holds for session id, whose instance can't
@@ -218,41 +283,48 @@ func (r wakeReading) holds(path string) (in bool, doubt obstacle) {
 		own = own || folder == name
 		fits = fits || folder == name || strings.HasPrefix(folder, name+"-")
 	}
-	dirs, err := transcriptDirs(path)
+	dirs, broken, err := transcriptDirs(path)
 	if err != nil {
 		// The path has a place of its own, so the error goes without it.
 		var pe *fs.PathError
 		if errors.As(err, &pe) {
 			err = pe.Err
 		}
-		return false, obstacle{step: "its transcript can't be read (" + err.Error() + "); repair it or make it readable", path: path, unread: true}
+		return false, obstacle{step: "its transcript can't be read (" + err.Error() + "); repair it or make it readable", path: path, unread: true, repair: true}
 	}
 	if slices.ContainsFunc(dirs, r.inside) {
 		return true, obstacle{}
 	}
 	named := slices.ContainsFunc(dirs, func(d string) bool { return claudeconfig.EncodeProjectDir(d) == folder })
 	switch {
+	case own && !named:
+		return true, obstacle{}
+	case broken:
+		return false, obstacle{step: "a line of its transcript doesn't parse, and may name the folder it worked in", path: path, then: r.claude.past(), unread: true}
 	case named || !fits:
 		return false, obstacle{}
-	case own:
-		return true, obstacle{}
 	}
 	return false, obstacle{step: "its transcript doesn't name the folder it was in", path: path, then: r.claude.past()}
 }
 
 // transcriptDirs is the distinct working directories the lines of the transcript
-// at path name.
-func transcriptDirs(path string) ([]string, error) {
-	var dirs []string
-	err := eachLine(path, func(raw []byte) {
+// at path name. broken is whether a line of it doesn't decode, so that it may have
+// named another.
+func transcriptDirs(path string) (dirs []string, broken bool, err error) {
+	err = eachLine(path, func(raw []byte) {
 		var line struct {
 			Cwd string `json:"cwd"`
 		}
-		if bytes.Contains(raw, []byte(`"cwd"`)) && json.Unmarshal(raw, &line) == nil && line.Cwd != "" && !slices.Contains(dirs, line.Cwd) {
+		if len(bytes.TrimSpace(raw)) == 0 {
+			return
+		}
+		if json.Unmarshal(raw, &line) != nil {
+			broken = true
+		} else if line.Cwd != "" && !slices.Contains(dirs, line.Cwd) {
 			dirs = append(dirs, line.Cwd)
 		}
 	})
-	return dirs, err
+	return dirs, broken, err
 }
 
 // holdsStop reports whether the transcript at path holds the line of a turn st
@@ -418,7 +490,7 @@ func (c *claudeRecords) jobEntries() ([]jobEntry, obstacle) {
 		}
 		if err != nil {
 			if c.jobs.why == (obstacle{}) {
-				c.jobs.why = obstacle{step: "a job entry can't be read; repair it or have Claude Code remove it", path: path, unread: true}
+				c.jobs.why = obstacle{step: "a job entry can't be read; repair it or have Claude Code remove it", path: path, unread: true, repair: true}
 			}
 			continue
 		}
@@ -484,7 +556,7 @@ func (c *claudeRecords) sessions() ([]runningSession, obstacle) {
 		id, err := callerplace.ProcessSession(dir, pid)
 		if err != nil {
 			if c.running.why == (obstacle{}) {
-				c.running.why = obstacle{step: fmt.Sprintf("the record of running process %d can't be read; end that process or repair the record", pid), path: filepath.Join(dir, e.Name()), unread: true}
+				c.running.why = obstacle{step: fmt.Sprintf("the record of running process %d can't be read; end that process or repair the record", pid), path: filepath.Join(dir, e.Name()), unread: true, repair: true}
 			}
 			continue
 		}
@@ -499,7 +571,7 @@ func (c *claudeRecords) folderWhy(dir string, err error) obstacle {
 	if errors.Is(err, fs.ErrNotExist) {
 		return obstacle{step: "a folder of Claude Code's records isn't there", path: dir, then: c.past(), unread: true}
 	}
-	return obstacle{step: "a folder of Claude Code's records can't be read; make it readable", path: dir, unread: true}
+	return obstacle{step: "a folder of Claude Code's records can't be read; make it readable", path: dir, unread: true, repair: true}
 }
 
 // stillThere is why the session that runs or ran under ids can't be called gone

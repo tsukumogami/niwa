@@ -139,6 +139,25 @@ func TestOwedWake_OfADirectoryWithoutState(t *testing.T) {
 	}
 }
 
+// A state that can't be read, or that doesn't say where the instance was, is no
+// better than none: the directory may have been renamed.
+func TestOwedWake_OfARenamedInstanceWhoseStateDoesntSayWhereItWas(t *testing.T) {
+	for name, doc := range map[string]string{"not JSON": "{", "of a newer niwa": `{"schema_version": 9999}`, "with no path": "{}"} {
+		t.Run(name, func(t *testing.T) {
+			f := newHeldFixture(t)
+			f.owe(t, f.instance)
+			moved := filepath.Join(f.root, "renamed")
+			must(t, os.Rename(f.instance, moved))
+			must(t, os.WriteFile(filepath.Join(moved, workspace.StateDir, workspace.StateFile), []byte(doc), 0o600))
+			if got := f.reason(t, moved); !strings.Contains(got, heldSession) || !strings.Contains(got, "no readable instance state") {
+				t.Errorf("the reason is %q; want session %s and that the state can't be read", got, heldSession)
+			}
+			must(t, observe.RemoveUnstickState(f.home(), heldSession))
+			f.assertFree(t, moved)
+		})
+	}
+}
+
 // A half-removed instance holds nothing but an empty .niwa/, so a wake owed for
 // work in a folder that is gone doesn't keep it. Anything more than that does, and
 // so does a directory niwa can't look into.

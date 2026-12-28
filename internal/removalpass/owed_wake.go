@@ -68,7 +68,8 @@ var readTurnEndFunc = sources.ReadTurnEnd
 //
 // A session with no marker and no state file has no entry. A marker that can't
 // be read names nobody, so it gives an entry to one session of every instance a
-// mapping names. State files that can't be listed may be of any instance's
+// mapping names, and in any other instance to each session owed a wake that no
+// other marker names (place). State files that can't be listed may be of any instance's
 // session, so they give every instance an entry.
 //
 // An instance somebody renamed is looked for under its old path too, which its
@@ -87,10 +88,10 @@ func owedWakes(home, root string, mappings []workspace.SessionMapping, instanceP
 	r := wakeReading{home: home, root: root, dir: filepath.Clean(instancePath), want: workspace.CanonicalPath(instancePath),
 		mapped: map[string]string{}, others: map[string]string{}}
 	r.past = sync.OnceValue(func() string { return wayPast(root, r.dir) })
-	if st, err := workspace.LoadState(at); errors.Is(err, fs.ErrNotExist) {
-		r.noState = !workspace.IsLeftoverShape(at)
-	} else if err == nil && st.Root != "" {
+	if st, err := workspace.LoadState(at); err == nil && st.Root != "" {
 		r.recorded, r.was = filepath.Clean(st.Root), workspace.CanonicalPath(st.Root)
+	} else {
+		r.noState = !workspace.IsLeftoverShape(at)
 	}
 	for _, m := range mappings {
 		if !workspace.ValidSessionID(m.SessionID) || m.InstancePath == "" {
@@ -119,8 +120,9 @@ func owedWakes(home, root string, mappings []workspace.SessionMapping, instanceP
 // wakeReading is what one instance's reading goes by: root is the workspace,
 // dir the instance's path as the caller has it and want its canonical path,
 // recorded and was the same two of the path its own state holds, which is another
-// one once somebody renamed it. noState is whether dir holds no instance state and
-// isn't a half-removed instance, which holds nothing at all.
+// one once somebody renamed it. noState is whether no instance state in dir could
+// be read that says so, and dir isn't a half-removed instance, which holds nothing
+// at all.
 // past is the way past a keep that nothing can repair, worked out when a reason
 // first needs it. mapped is the instance path each of its sessions' mappings
 // records, and others the same of the sessions a mapping puts elsewhere.
@@ -131,7 +133,13 @@ type wakeReading struct {
 	past                  func() string
 	mapped                map[string]string
 	others                map[string]string
-	claude                *claudeRecords
+
+	// What one reading found: the markers, the first that can't be read, and the
+	// session mappings that can't be used, by the id of the session each is of.
+	markers   []observe.Marker
+	badMarker error
+	damaged   func() (map[string]obstacle, obstacle)
+	claude    *claudeRecords
 }
 
 // is reports whether path is the instance's, now or before somebody renamed it.
@@ -144,7 +152,12 @@ func (r wakeReading) is(path string) bool {
 func (r wakeReading) read() (wakes map[string]removal.OwedWake, again bool) {
 	wakes = map[string]removal.OwedWake{}
 	r.claude = newClaudeRecords(r.home, r.past)
+	r.damaged = sync.OnceValues(r.damagedMappings)
 	markers, bad := readMarkersFunc(hostdir.ObserverWatchedDir(r.home))
+	r.markers = markers
+	if len(bad) > 0 {
+		r.badMarker = bad[0]
+	}
 	mine := map[string][]observe.Marker{}
 	// marked is whether a session's state file is read by a marker or a mapping
 	// of this instance (true), or a marker puts it in another one (false).
@@ -187,7 +200,7 @@ func (r wakeReading) read() (wakes map[string]removal.OwedWake, again bool) {
 	if err != nil {
 		bad = append(bad, err)
 		if len(r.mapped) == 0 && len(wakes) == 0 {
-			wakes[unknownSession] = removal.OwedWake{State: removal.OwedWakeCantTell, Reason: wakeMarkersUnread + err.Error()}
+			wakes[unknownSession] = removal.OwedWake{State: removal.OwedWakeCantTell, Reason: wakeMarkersUnread + err.Error(), Repair: true}
 		}
 	}
 	for _, id := range states {
@@ -216,13 +229,13 @@ func (r wakeReading) read() (wakes map[string]removal.OwedWake, again bool) {
 			wake, gone = r.session(own, later...)
 			again = again || gone
 		} else if why != (obstacle{}) && (err != nil || !r.settled(id, st)) {
-			wake = removal.OwedWake{State: removal.OwedWakeCantTell, Reason: wakeUnplaced + why.text("session "+id+": "+wakeUnplaced)}
-		} else if gone := r.missingFolder(id, markers); gone != "" {
+			wake = removal.OwedWake{State: removal.OwedWakeCantTell, Reason: wakeUnplaced + why.text("session "+id+": "+wakeUnplaced), Repair: why.repair}
+		} else if gone := r.missingFolder(id); gone != "" {
 			own.Instance = gone
 			owed, moved := r.session(own)
 			again = again || moved
 			if owed.State != removal.OwedWakeNone {
-				o := obstacle{step: "this directory has no instance state and may be the folder that session worked in, which is gone", path: gone}
+				o := obstacle{step: "this directory has no readable instance state and may be the folder that session worked in, which is gone", path: gone}
 				wake = removal.OwedWake{State: removal.OwedWakeCantTell, Reason: wakeFolderGone + o.text("session "+id+": "+wakeFolderGone)}
 			}
 		}
@@ -241,7 +254,7 @@ func (r wakeReading) read() (wakes map[string]removal.OwedWake, again bool) {
 		sort.Strings(ids)
 		// A session with an entry of its own keeps the instance already.
 		if i := slices.IndexFunc(ids, func(id string) bool { return wakes[id].State == removal.OwedWakeNone }); i >= 0 {
-			wakes[ids[i]] = removal.OwedWake{State: removal.OwedWakeCantTell, Reason: wakeMarkersUnread + bad[0].Error()}
+			wakes[ids[i]] = removal.OwedWake{State: removal.OwedWakeCantTell, Reason: wakeMarkersUnread + bad[0].Error(), Repair: true}
 		}
 	}
 	return wakes, again
@@ -252,7 +265,7 @@ func (r wakeReading) read() (wakes map[string]removal.OwedWake, again bool) {
 func (r wakeReading) session(m observe.Marker, known ...string) (wake removal.OwedWake, gone bool) {
 	st, err := readStateFunc(r.home, m.SessionID)
 	if err != nil {
-		wake = removal.OwedWake{State: removal.OwedWakeCantTell, Reason: wakeStateUnread + err.Error()}
+		wake = removal.OwedWake{State: removal.OwedWakeCantTell, Reason: wakeStateUnread + err.Error(), Repair: true}
 	} else if owesNothing(st) {
 		// Every state the watcher writes says when.
 		return removal.OwedWake{}, st.Updated.IsZero()
@@ -273,6 +286,7 @@ func (r wakeReading) session(m observe.Marker, known ...string) (wake removal.Ow
 	}
 	if err == nil && wake.State == removal.OwedWakeCantTell && why.unread {
 		wake.Reason += "; " + why.text("session "+m.Recorded()+": "+wake.Reason+"; ")
+		wake.Repair = why.repair
 	}
 	return wake, false
 }
@@ -449,7 +463,7 @@ func OwedWakeItems(root, instancePath string) []PreflightItem {
 func OwedWakeItemsAt(root, instancePath, at string) []PreflightItem {
 	mappings, _, err := workspace.ReadSessionStore(root)
 	if err != nil {
-		return []PreflightItem{{Check: removal.CheckHold, Reason: "the session store can't be read, so whether niwa owes one of its sessions a wake can't be told: " + err.Error(), Answer: clidoc.AnswerCouldNotCheck}}
+		return []PreflightItem{{Check: removal.CheckHold, Reason: "the session store can't be read, so whether niwa owes one of its sessions a wake can't be told: " + err.Error(), Answer: clidoc.AnswerCouldNotCheck, Repair: true}}
 	}
 	return owedWakeItems(root, mappings, instancePath, at)
 }
@@ -458,12 +472,15 @@ func OwedWakeItemsAt(root, instancePath, at string) []PreflightItem {
 func owedWakeItems(root string, mappings []workspace.SessionMapping, instancePath, at string) []PreflightItem {
 	var items []PreflightItem
 	facts := withOwedWakes(nil, owedWakes(enginebase.HomeDir(), root, mappings, filepath.Clean(instancePath), at))
-	for _, k := range removal.SessionKeeps(facts, time.Now()) {
-		answer := clidoc.AnswerHeld
-		if k.Class == removal.KeepCouldNotCheck {
-			answer = clidoc.AnswerCouldNotCheck
+	sort.Slice(facts, func(i, j int) bool { return facts[i].ID < facts[j].ID })
+	for _, f := range facts {
+		for _, k := range removal.SessionKeeps([]removal.SessionFacts{f}, time.Now()) {
+			answer := clidoc.AnswerHeld
+			if k.Class == removal.KeepCouldNotCheck {
+				answer = clidoc.AnswerCouldNotCheck
+			}
+			items = append(items, PreflightItem{Check: removal.CheckHold, Reason: removal.ScrubEvidence(k.Evidence, VerdictEvidenceMax), Answer: answer, Repair: f.OwedWake.Repair})
 		}
-		items = append(items, PreflightItem{Check: removal.CheckHold, Reason: removal.ScrubEvidence(k.Evidence, VerdictEvidenceMax), Answer: answer})
 	}
 	return items
 }

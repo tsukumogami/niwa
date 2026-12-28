@@ -1041,7 +1041,7 @@ func cleanupInstance(ctx context.Context, cc *removalpass.ClaudeCalls, c session
 			if refused && it.Answer == clidoc.AnswerCouldNotCheck {
 				continue
 			}
-			b.refuseAnswered(it.Answer, retaskStateUnknown, "instance %s was kept: %s; nothing was removed; %s", c.InstanceName, it.Reason, owedWakeWay(root, []string{dir}, 1))
+			b.refuseAnswered(it.Answer, retaskStateUnknown, "instance %s was kept: %s; nothing was removed; %s", c.InstanceName, it.Reason, owedWakeWay(root, []string{dir}, []removalpass.PreflightItem{it}))
 		}
 	}
 	if p.onDisk {

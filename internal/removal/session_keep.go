@@ -118,6 +118,9 @@ type OwedWake struct {
 	// Reason says why it can't be told. For a dropped wake it stands in for
 	// the usual words when they claim more than the mark shows.
 	Reason string
+	// Repair is whether Reason names something a person can repair, after which
+	// the next look can tell.
+	Repair bool
 }
 
 // KotoWaitState is what a waits read said about a session.

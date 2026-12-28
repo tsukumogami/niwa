@@ -35,6 +35,9 @@ type PreflightItem struct {
 	Check  removal.CheckName
 	Reason string
 	Answer string
+	// Repair is whether Reason names something a person can repair, after which
+	// the same command can tell. Only an owed wake's item sets it.
+	Repair bool
 	// Sessions are the ids of the sessions a session item holds, each one
 	// workspace.ValidSessionID accepts, so a caller can run niwa stop <id>.
 	Sessions []string

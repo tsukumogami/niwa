@@ -8,7 +8,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/tsukumogami/niwa/internal/observe"
 	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/sessionlist"
 	"github.com/tsukumogami/niwa/internal/workspace"
@@ -84,19 +83,19 @@ func wayPast(root, dir string) string {
 	if WaysOnFromWake(root, dir, false).Remove == "" {
 		return "a person can copy out what the directory holds, its git clones as niwa's guide reference-clones.md says, and remove it by hand"
 	}
-	return "`niwa destroy --force` inside the instance's folder removes it anyway"
+	return "`niwa destroy --force` inside the instance's folder removes it anyway, unpushed work too"
 }
 
 // missingFolder is a folder directly under the workspace root that a record of
-// session id names and that is gone, or "". It looks only for a directory without
-// instance state: an instance's own state holds its earlier path. A half-removed
+// session id names and that is gone, or "". It looks only for a directory whose
+// instance state is missing or can't be read: a readable one holds its earlier path. A half-removed
 // instance has none either, but there is nothing left in it to lose.
-func (r wakeReading) missingFolder(id string, markers []observe.Marker) string {
+func (r wakeReading) missingFolder(id string) string {
 	if !r.noState {
 		return ""
 	}
 	paths := []string{r.others[id]}
-	for _, m := range markers {
+	for _, m := range r.markers {
 		if id == m.SessionID || id == m.Recorded() || id == m.PreviousID {
 			paths = append(paths, m.Instance)
 		}
@@ -114,7 +113,7 @@ func (r wakeReading) missingFolder(id string, markers []observe.Marker) string {
 	}
 	transcripts, _ := r.claude.transcripts(id)
 	for _, path := range transcripts {
-		dirs, _ := transcriptDirs(path)
+		dirs, _, _ := transcriptDirs(path)
 		paths = append(paths, dirs...)
 	}
 	root := workspace.CanonicalPath(r.root)

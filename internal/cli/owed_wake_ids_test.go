@@ -38,6 +38,25 @@ var owedUnderAnotherID = map[string]struct {
 	"its launch record can't be read": {func(t *testing.T, dir string) {
 		oweMovedOn(t, dir, filepath.Base(dir))
 	}, "a launch record can't be read"},
+	// The same of a mapping, a marker, a job entry and a line of the transcript.
+	"its mapping can't be read": {func(t *testing.T, dir string) {
+		oweMovedOn(t, dir, "elsewhere")
+		breakMapping(t, dir, laterSID)
+	}, laterSID + ".json"},
+	"another session's mapping can't be read": {func(t *testing.T, dir string) {
+		oweMovedOn(t, dir, "elsewhere")
+		breakMapping(t, dir, "99999999-0000-4000-8000-000000000008")
+	}, ""},
+	"a job entry can't be read": {func(t *testing.T, dir string) {
+		oweMovedOn(t, dir, "elsewhere")
+		writeTestFile(t, filepath.Join(claudeconfig.Dir(enginebase.HomeDir(), os.Getenv), "jobs", "88888888", "state.json"), "{")
+	}, "a job entry can't be read"},
+	"a line of its transcript doesn't parse": {func(t *testing.T, dir string) {
+		oweMovedOn(t, dir, "elsewhere")
+		elsewhere := filepath.Join(filepath.Dir(dir), "elsewhere")
+		writeTestFile(t, claudeconfig.TranscriptPath(claudeconfig.Dir(enginebase.HomeDir(), os.Getenv), elsewhere, laterSID),
+			`{"type":"assistant","uuid":"call-1","cwd":"`+elsewhere+`"}`+"\n"+`{"type":"attachment","uuid":"cut-1"`+"\n")
+	}, "a line of its transcript doesn't parse"},
 	"another instance's launch record can't be read": {func(t *testing.T, dir string) {
 		oweMovedOn(t, dir, "elsewhere")
 	}, ""},
@@ -63,6 +82,13 @@ func oweMovedOn(t *testing.T, dir, instance string) {
 		t.Fatal(err)
 	}
 	writeTestFile(t, filepath.Join(workspace.LaunchDir(root), dispatch+".json"), "{")
+}
+
+// breakMapping has niwa's mapping of session id, in the workspace of the instance
+// at dir, hold no JSON.
+func breakMapping(t *testing.T, dir, id string) {
+	t.Helper()
+	writeTestFile(t, filepath.Join(workspace.SessionsDir(filepath.Dir(dir)), id+".json"), "{")
 }
 
 // oweLost is oweWake for a session whose transcript is gone.

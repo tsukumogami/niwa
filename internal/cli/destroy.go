@@ -971,7 +971,7 @@ func runDestroyWorkspace(cmd *cobra.Command, workspaceRoot, confirm string) (ret
 		var owing []removalpass.DestroyKept
 		for _, k := range kept {
 			answers = append(answers, k.Answer)
-			if wakesOwed(k) > 0 {
+			if len(wakesOwed(k)) > 0 {
 				owing = append(owing, k)
 			}
 		}

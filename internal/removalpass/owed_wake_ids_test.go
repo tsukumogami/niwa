@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/tsukumogami/niwa/internal/claudeconfig"
+	"github.com/tsukumogami/niwa/internal/hostdir"
 	"github.com/tsukumogami/niwa/internal/observe"
 	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/removalpass"
@@ -224,6 +225,25 @@ func launchPath(s fixturews.Session) string {
 func breakLaunch(t *testing.T, s fixturews.Session) {
 	t.Helper()
 	writeFile(t, launchPath(s), "{")
+}
+
+// breakMapping has niwa's mapping of session id hold doc.
+func (c *cut) breakMapping(t *testing.T, id, doc string) {
+	t.Helper()
+	writeFile(t, fixturews.MappingPath(fixturews.Session{Root: c.w.Root, ID: id}), doc)
+}
+
+// brokenLine has strayID's transcript in the running session's instance end in a
+// line cut off before it names a folder, and gives the transcript's path.
+func (c *cut) brokenLine(t *testing.T) string {
+	t.Helper()
+	path := c.inFolder(t, c.w.Running.Dir, c.w.Running.Dir)
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, path, string(data)+`{"type":"attachment","uuid":"cut-1"`+"\n")
+	return path
 }
 
 // noProcess is a pid no system gives out.
@@ -574,6 +594,80 @@ func TestOwedWakes_WithoutAMarker(t *testing.T) {
 			c.elsewhere(t)
 			breakLaunch(t, c.w.Stopped)
 		}},
+		// Everything that can be read of the session is in another instance, and
+		// what can't be read may be what puts it in this one.
+		"its mapping can't be read": {set: func(t *testing.T, c *cut) {
+			c.movedOn(t)
+			c.breakMapping(t, strayID, "{")
+		}, want: unplaced, names: "session mapping can't be read"},
+		"its mapping names no instance": {set: func(t *testing.T, c *cut) {
+			c.movedOn(t)
+			c.breakMapping(t, strayID, "{}")
+		}, want: unplaced, names: "session mapping can't be read"},
+		"the path its mapping records can't be resolved": {set: func(t *testing.T, c *cut) {
+			c.movedOn(t)
+			loop := filepath.Join(filepath.Dir(c.w.Home), "loop")
+			if err := os.Symlink("loop", loop); err != nil {
+				t.Fatal(err)
+			}
+			c.breakMapping(t, strayID, marshal(t, map[string]any{"session_id": strayID, "instance_path": filepath.Join(loop, filepath.Base(c.w.Stopped.Dir))}))
+		}, want: unplaced, names: "session mapping can't be read"},
+		"the mapping of an id its job entry links to it can't be read": {set: func(t *testing.T, c *cut) {
+			c.movedOn(t)
+			writeFile(t, claudePath(c, "jobs", newID[:8], "state.json"), marshal(t, map[string]any{"sessionId": newID, "resumeSessionId": strayID, "cwd": c.w.Running.Dir}))
+			c.breakMapping(t, newID, "{")
+		}, want: unplaced, names: newID + ".json"},
+		"the mapping of an id a marker links to it can't be read": {set: func(t *testing.T, c *cut) {
+			c.movedOn(t)
+			m := c.marker(newID)
+			m.Instance, m.RecordedID, m.PreviousID = c.w.Running.Dir, strayID, strayID
+			c.mark(t, m)
+			c.breakMapping(t, newID, "{")
+		}, want: unplaced, names: newID + ".json"},
+		"another session's mapping can't be read": {set: func(t *testing.T, c *cut) {
+			c.movedOn(t)
+			c.breakMapping(t, newID, "{")
+		}},
+		"its mapping can't be read, a turn since": {set: func(t *testing.T, c *cut) {
+			c.movedOn(t)
+			c.turnIn(t, c.w.Running.Dir)
+			c.breakMapping(t, strayID, "{")
+		}},
+		"its mapping can't be read, gone for good": {set: func(t *testing.T, c *cut) {
+			c.folders(t)
+			c.stray(t)
+			c.breakMapping(t, strayID, "{")
+		}},
+		"a job entry can't be read": {set: func(t *testing.T, c *cut) {
+			c.movedOn(t)
+			writeFile(t, claudePath(c, "jobs", "88888888", "state.json"), "{")
+		}, want: unplaced, names: filepath.Join("jobs", "88888888", "state.json")},
+		"a job entry can't be read, a turn since": {set: func(t *testing.T, c *cut) {
+			c.movedOn(t)
+			c.turnIn(t, c.w.Running.Dir)
+			writeFile(t, claudePath(c, "jobs", "88888888", "state.json"), "{")
+		}},
+		"a line of its transcript doesn't parse": {set: func(t *testing.T, c *cut) {
+			c.movedOn(t)
+			c.brokenLine(t)
+		}, want: unplaced, names: "a line of its transcript doesn't parse"},
+		"a line of its transcript doesn't parse, a turn since": {set: func(t *testing.T, c *cut) {
+			c.movedOn(t)
+			path := c.brokenLine(t)
+			data, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			writeFile(t, path, string(data)+c.laterTurn(t))
+		}},
+		"its launch record is of a newer niwa": {set: func(t *testing.T, c *cut) {
+			c.movedOn(t)
+			data, err := os.ReadFile(launchPath(c.w.Stopped))
+			if err != nil {
+				t.Fatal(err)
+			}
+			writeFile(t, launchPath(c.w.Stopped), strings.Replace(string(data), "/v1\"", "/v99\"", 1))
+		}, want: unplaced, names: "use that niwa"},
 		"the instance's own session, and whether it's gone can't be told": {set: func(t *testing.T, c *cut) {
 			c.folders(t)
 			c.state(t, c.w.Stopped.ID, observe.UnstickState{PendingWake: c.pending()})
@@ -758,6 +852,68 @@ func TestOwedWakes_StateFilesThatCantBeListed(t *testing.T) {
 	items := removalpass.OwedWakeItems(w.Root, w.Stopped.Dir)
 	if len(items) != 1 || !strings.Contains(items[0].Reason, "whether niwa owes it a wake can't be told") || !strings.Contains(items[0].Reason, observe.UnstickDir(w.Home)) {
 		t.Errorf("the instance's items are %+v, want one that names %s", items, observe.UnstickDir(w.Home))
+	}
+}
+
+// A marker that can't be read may be what puts an owed session in an instance
+// that no mapping names.
+func TestOwedWakes_AMarkerThatCantBeRead(t *testing.T) {
+	for name, k := range map[string]struct {
+		set   func(t *testing.T, c *cut)
+		keeps bool
+	}{
+		"owed":         {func(t *testing.T, c *cut) {}, true},
+		"a turn since": {func(t *testing.T, c *cut) { c.turnIn(t, c.w.Running.Dir) }, false},
+		"gone for good": {func(t *testing.T, c *cut) {
+			remove(t, filepath.Join(filepath.Dir(c.w.TranscriptPath(c.w.Running)), strayID+".jsonl"))
+		}, false},
+		"another marker names it": {func(t *testing.T, c *cut) { c.elsewhere(t) }, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := fixturews.New(t)
+			w.Use(t)
+			c := newCut(t, w)
+			c.remap(t, func(m *workspace.SessionMapping) {
+				m.InstancePath, m.InstanceName = w.Running.Dir, w.Running.Instance
+			})
+			c.movedOn(t)
+			bad := newID + ".json"
+			writeFile(t, filepath.Join(hostdir.ObserverWatchedDir(w.Home), bad), "{")
+			k.set(t, c)
+			items := removalpass.OwedWakeItems(w.Root, w.Stopped.Dir)
+			if !k.keeps {
+				if len(items) != 0 {
+					t.Errorf("the instance is kept: %+v", items)
+				}
+				return
+			}
+			if len(items) != 1 || !items[0].Repair || !strings.Contains(items[0].Reason, strayID) || !strings.Contains(items[0].Reason, bad) {
+				t.Errorf("the instance's items are %+v, want one to repair that names %s and %s", items, strayID, bad)
+			}
+		})
+	}
+}
+
+// A directory without instance state may be the folder a launch record that can't
+// be read is of, when that folder is gone.
+func TestOwedWakes_ALaunchRecordOfAMissingFolderThatCantBeRead(t *testing.T) {
+	w := fixturews.New(t)
+	w.Use(t)
+	c := newCut(t, w)
+	c.movedOn(t)
+	breakLaunch(t, w.Stopped)
+	moved := filepath.Join(w.Root, "moved")
+	if err := os.Rename(w.Stopped.Dir, moved); err != nil {
+		t.Fatal(err)
+	}
+	for _, what := range []string{"with its state", "without it"} {
+		if what == "without it" {
+			remove(t, filepath.Join(moved, workspace.StateDir, workspace.StateFile))
+		}
+		items := removalpass.OwedWakeItems(w.Root, moved)
+		if len(items) != 1 || !strings.Contains(items[0].Reason, "a launch record can't be read") {
+			t.Errorf("the renamed folder's items %s are %+v, want one for the launch record", what, items)
+		}
 	}
 }
 

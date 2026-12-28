@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"io"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/tsukumogami/niwa/internal/clidoc"
@@ -22,7 +23,7 @@ func owedWakeRefusal(v removalpass.InstanceVerb, workspaceRoot, instanceDir stri
 	if len(items) == 0 {
 		return nil
 	}
-	return owedWakeError("nothing was "+v.Past, items, owedWakeWay(workspaceRoot, []string{instanceDir}, len(items)))
+	return owedWakeError("nothing was "+v.Past, items, owedWakeWay(workspaceRoot, []string{instanceDir}, items))
 }
 
 // owedWakeError is the refusal that starts with lead, gives every reason of
@@ -39,16 +40,30 @@ func owedWakeError(lead string, items []removalpass.PreflightItem, way string) e
 // mirrors go with the workspace, and with them what a clone borrows from them.
 const cloneAdvice = "; a git clone there may borrow its history from this workspace, and niwa's guide reference-clones.md says how to make it independent first"
 
+// unpushedToo goes with each command that removes an instance despite an owed wake.
+const unpushedToo = ", which deletes unpushed work in it too, so push or copy that out first"
+
+// repairFirst is the way on from a wake that can't be told because of something a
+// person can repair.
+const repairFirst = "repair or make readable what is named above, and then run the same command again"
+
+// repairable reports whether one of items names something a person can repair.
+func repairable(items []removalpass.PreflightItem) bool {
+	return slices.ContainsFunc(items, func(it removalpass.PreflightItem) bool { return it.Repair })
+}
+
 // owedWakeWay names the ways on from an owed wake for each of instanceDirs, as
 // removalpass.WaysOnFromWake decides them: how the session's work goes on, or the
 // one command that goes past the wake. An instance whose state can't be read or is
-// a link has neither, and a person removes it by hand. sessions is how many the
-// text before it names.
-func owedWakeWay(workspaceRoot string, instanceDirs []string, sessions int) string {
+// a link has neither, and a person removes it by hand. items are the reasons the
+// text before it gives. What one of them says can be repaired comes first, and is
+// all there is to do about an instance that would have to go by hand.
+func owedWakeWay(workspaceRoot string, instanceDirs []string, items []removalpass.PreflightItem) string {
+	repair := repairable(items)
 	var resumes, byHand []string
 	removes := map[string][]string{}
 	for _, dir := range instanceDirs {
-		w := removalpass.WaysOnFromWake(workspaceRoot, dir, sessions > 1)
+		w := removalpass.WaysOnFromWake(workspaceRoot, dir, len(items) > 1)
 		if w.Remove == "" {
 			byHand = append(byHand, removalpass.SanitizeRemovalGateText(filepath.Base(dir), 80))
 			continue
@@ -60,26 +75,33 @@ func owedWakeWay(workspaceRoot string, instanceDirs []string, sessions int) stri
 	}
 	var ways []string
 	for _, resume := range resumes {
-		ways = append(ways, "a person can "+resume+", or remove the instance anyway with "+strings.Join(removes[resume], " and "))
+		ways = append(ways, "a person can "+resume+", or remove the instance anyway with "+strings.Join(removes[resume], " and ")+unpushedToo)
 	}
-	if len(byHand) > 0 {
-		ways = append(ways, "niwa can't read the instance state of "+strings.Join(byHand, " and ")+", or won't follow a link to it, so a person can copy out what the directory holds and remove it by hand"+cloneAdvice)
+	if len(byHand) > 0 && !repair {
+		ways = append(ways, "niwa can't read the instance state of "+strings.Join(byHand, " and ")+", or won't follow a link to it; repair that and run the same command again, or a person can copy out what the directory holds and remove it by hand"+cloneAdvice)
+	}
+	if repair {
+		way := repairFirst
+		if len(ways) > 0 {
+			way += "; if that can't be done, " + strings.Join(ways, "; ")
+		}
+		return way
 	}
 	return strings.Join(ways, "; ")
 }
 
-// wakesOwed is how many of the reasons k was kept for are owed wakes, one for each
+// wakesOwed is which of the reasons k was kept for are owed wakes, one for each
 // session. It goes by the check's name: the owed wakes are the only items of the
 // preflight that carry CheckHold, so another kind of hold added there needs a
 // mark of its own here.
-func wakesOwed(k removalpass.DestroyKept) int {
-	n := 0
+func wakesOwed(k removalpass.DestroyKept) []removalpass.PreflightItem {
+	var owed []removalpass.PreflightItem
 	for _, it := range k.Items {
 		if it.Check == removal.CheckHold {
-			n++
+			owed = append(owed, it)
 		}
 	}
-	return n
+	return owed
 }
 
 // owedWakesInWorkspace is owedWakeRefusal for a destroy of the whole workspace,
@@ -120,7 +142,7 @@ func owedWakesInWorkspace(workspaceRoot string, instances []string) error {
 		}
 	}
 	if len(owing) > 0 {
-		ways = append(ways, owedWakeWay(workspaceRoot, owing, len(items)))
+		ways = append(ways, owedWakeWay(workspaceRoot, owing, items))
 	}
 	inUnlisted := false
 	for _, at := range unlisted {
@@ -141,6 +163,11 @@ func owedWakesInWorkspace(workspaceRoot string, instances []string) error {
 	if len(items) == 0 {
 		return nil
 	}
+	// The whole workspace names no removal while a repair can tell more: what it
+	// would remove may be the one the wake belongs to.
+	if repairable(items) {
+		ways = []string{repairFirst}
+	}
 	return owedWakeError("nothing was destroyed", items, strings.Join(ways, "; "))
 }
 
@@ -156,10 +183,10 @@ func unlistedWakeWay(names []string) string {
 // owedWakeWayUnheld is what a refused --workspace says about the instances owing,
 // each kept for an owed wake. For one a program that hosts Claude Code holds as
 // well it names what ends the hold, which --force doesn't go past, and for the
-// others owedWakeWay.
+// others owedWakeWay, or only the repair when one of the reasons names one.
 func owedWakeWayUnheld(workspaceRoot string, owing []removalpass.DestroyKept) string {
 	var free, ways []string
-	sessions := 0
+	var items []removalpass.PreflightItem
 	for _, k := range owing {
 		inst := k.Instance
 		if why := programHoldFunc(workspaceRoot, inst, ""); why.Reason != "" {
@@ -167,10 +194,12 @@ func owedWakeWayUnheld(workspaceRoot string, owing []removalpass.DestroyKept) st
 			continue
 		}
 		free = append(free, inst)
-		sessions += wakesOwed(k)
+		items = append(items, wakesOwed(k)...)
 	}
-	if len(free) > 0 {
-		ways = append(ways, "for a session niwa owes a wake, one by one, before --workspace: "+owedWakeWay(workspaceRoot, free, sessions))
+	if repairable(items) {
+		ways = append(ways, repairFirst)
+	} else if len(free) > 0 {
+		ways = append(ways, "for a session niwa owes a wake, one by one, before --workspace: "+owedWakeWay(workspaceRoot, free, items))
 	}
 	return strings.Join(ways, "; ")
 }
