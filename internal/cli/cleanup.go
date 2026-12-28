@@ -97,16 +97,24 @@ registry name.
 A review niwa watch staged is refused, with nothing removed: niwa watch
 discard <handle> removes one, with its staged record.
 
-A person at a terminal may clean up any session. A dispatched session may
+A person may clean up any session. A dispatched session may
 clean up only a session in its own dispatch subtree: itself, one it
 dispatched, or one dispatched through those, even after the session
 between them has ended (its own session is refused
 while it runs, like any running session). A session dispatched before
 caller keys is matched by its Claude Code session record, as niwa stop
-matches it. Any other caller, a script or cron job with no terminal
-included, is refused before anything else is checked, and the refusal names
+matches it. Any other agent session is refused before anything else is
+checked, and the refusal names
 the cleanup a person runs, from a terminal outside any agent session: a
 niwa cleanup typed after ! in an agent session runs as that session.
+
+A caller with no sign of an agent is the person: a desktop app, a script or a
+cron job with no terminal, and a caller with a process above it that niwa
+can't read. Each use niwa accepts with no terminal is recorded in
+~/.niwa/unattended.log with the program that asked; checks after that may
+still refuse it, and one that can't be recorded is refused. With no terminal,
+such a caller is refused when it gives --discard-unpushed or --confirm, in
+any workspace.
 
 Every check runs before anything is removed, and one run reports everything
 that blocks the cleanup, each with what clears it. A check that couldn't be
@@ -148,12 +156,13 @@ tell, and keeps the session as well, unless an earlier removal had begun or
 nothing is left to delete. --confirm is the way past these and nothing else:
 once every other check has passed, a person types a code at the terminal, and
 all the checks run again, the before-removal gate included, before anything is
-removed. An agent session is refused. With --discard-unpushed as well, the
-terminal first lists all the work that would go: every branch, commit, stash
-and file, except what cleanup never keeps a session for. Work it finds that
-isn't on that list keeps the session, and when cleanup can't make the list
-whole, it asks for no code and removes nothing. In a workspace without the
-setting --confirm asks for no code.
+removed. An agent session is refused there, and so is a caller with a process
+above it that niwa can't read. With --discard-unpushed as well, the terminal
+first lists all the work that would go: every branch, commit, stash and file,
+except what cleanup never keeps a session for. Work it finds that isn't on
+that list keeps the session, and when cleanup can't make the list whole, it
+asks for no code and removes nothing. In a workspace without the setting
+--confirm asks for no code.
 
 Only once every check has passed does the removal run: the agent's entry
 through Claude Code's own removal (niwa runs it; the caller never does),
@@ -474,8 +483,8 @@ func cleanupWayOut(target string) string {
 const cleanupLateWayOut = "it arrived while the cleanup ran, after --" + cleanupDiscardUnpushedFlag + " was given; the same command run again deletes this too"
 
 // cleanupPlace places the caller of niwa cleanup against the workspace at
-// root, as stopPlace does for niwa stop. A variable so a test can place its
-// caller.
+// root, as stopPlace does for niwa stop, and unplacedAsPerson judges one it
+// leaves unknown. A variable so a test can place its caller.
 var cleanupPlace = func(root string) attribution.Attribution { return callerplace.PlaceWithSessionRecord(root) }
 
 // cleanupSession cleans up the session c, which target named. The checks of
@@ -545,10 +554,22 @@ func cleanupSession(ctx context.Context, c sessionlist.Candidate, target string,
 	// The caller acts only within its own dispatch subtree. The check runs
 	// before the lock and before worktrees a previous run left aside are put
 	// back, so a caller it refuses changes nothing.
-	place := cleanupPlace(c.WorkspaceRoot)
-	if confirm.given && place.Kind == attribution.Unknown && place.Evidence == callerplace.EvidenceNoTerminal {
-		return early("a person types a code for --"+cleanupConfirmFlag, workerRefuse(verbCleanup, target, clidoc.ReasonNoTerminal,
-			"--%s asks a person for a code, and there is no terminal to ask on; %s; nothing was removed", cleanupConfirmFlag, personRuns(cleanupConfirmCommand(target, discard))))
+	var needs terminalNeed
+	switch {
+	case confirm.given:
+		needs = terminalNeed{
+			why: "--" + cleanupConfirmFlag + " asks a person for a code at a terminal",
+			run: cleanupConfirmCommand(target, discard),
+		}
+	case discard:
+		needs = terminalNeed{
+			why: "--" + cleanupDiscardUnpushedFlag + " deletes work for good, so a person gives it at a terminal",
+			run: verbCleanup + " --" + cleanupDiscardUnpushedFlag + " " + target,
+		}
+	}
+	place, err := unplacedAsPerson(verbCleanup, target, needs, c, cleanupPlace(c.WorkspaceRoot))
+	if err != nil {
+		return early("this command needs a person at a terminal", err)
 	}
 	if err := lineageCallerRefusal(verbCleanup, "cleans up", "nothing was removed", c, target, place); err != nil {
 		return early("this caller may not clean up the session", err)

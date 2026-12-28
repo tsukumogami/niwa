@@ -25,7 +25,7 @@ type disposableGitKey struct{}
 // own connect timeout ends it, minutes later. Under the mark each git command
 // leads a session of its own and cancelling ctx stops that whole process group:
 // the command's Wait doesn't return while a process of it still runs, for as
-// long as mirror.StopGitGroup waits.
+// long as mirror.StopProcessGroup waits.
 //
 // It is opt-in because the session takes git off the terminal. A Ctrl-C at the
 // terminal no longer reaches git directly, so a caller that marks ctx has to
@@ -195,7 +195,7 @@ func gitCommand(ctx context.Context, args ...string) *exec.Cmd {
 	// before SIGKILL because not every repository git works on is thrown away
 	// afterwards (the managed marketplace copies outlive the instance), and git
 	// removes its lock files on SIGTERM.
-	cmd.Cancel = func() error { return mirror.StopGitGroup(cmd.Process.Pid) }
+	cmd.Cancel = func() error { return mirror.StopProcessGroup(cmd.Process.Pid) }
 	cmd.WaitDelay = gitWaitDelay
 	return cmd
 }

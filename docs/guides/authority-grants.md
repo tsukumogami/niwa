@@ -1152,11 +1152,14 @@ macOS `e_tdev` from `sysctl`, names a device, and `/dev/tty` opens). `niwa
 dispatch`, `niwa authority change`, `niwa watch --once` and `niwa watch
 discard` don't go by this table: with no agent detected they take the caller
 as a person, whatever its terminal (see [Who is calling](#who-is-calling)).
+`niwa stop` and `niwa cleanup` go by the table, except that a caller it leaves
+unknown is a person there too, unless there is a sign of an agent
+([program-results.md](program-results.md#stop-and-cleanup-from-an-app)).
 
 | Placement | When |
 |-----------|------|
 | identified agent | `NIWA_CALLER_KEY` is set and its hash matches exactly one mapping a dispatch wrote. The caller is that session |
-| identified agent, by session record | `niwa retire`, `niwa stop`, `niwa cleanup`, `niwa destroy`, `niwa reset`, `niwa kept clear`, `niwa sessions --last-message`, and `niwa dispatch` (for the session it records as the worker's dispatcher and for `--pass-on`) only: no caller key is set, the caller is otherwise an unidentified agent, and the Claude Code session record of the nearest `claude` process above niwa names a session that exactly one dispatch-written mapping holds with no key hash, whose dispatch's launch record names the same session. See [Sessions dispatched before caller keys](#sessions-dispatched-before-caller-keys) |
+| identified agent, by session record | `niwa retire`, `niwa stop`, `niwa cleanup`, `niwa destroy`, `niwa reset`, `niwa kept clear`, `niwa sessions --last-message`, `niwa retask` (for the caller it records), and `niwa dispatch` (for the session it records as the worker's dispatcher and for `--pass-on`) only: no caller key is set, the caller is otherwise an unidentified agent, and the Claude Code session record of the nearest `claude` process above niwa names a session that exactly one dispatch-written mapping holds with no key hash, whose dispatch's launch record names the same session. See [Sessions dispatched before caller keys](#sessions-dispatched-before-caller-keys) |
 | unidentified agent | `NIWA_CALLER_KEY` is set but identifies no session, an agent variable is set in the caller's own environment, or the walk finds an agent ancestor or one that started with an agent variable set |
 | unknown | Nothing marks an agent, but an ancestor couldn't be read or the process has no controlling terminal |
 | person | Nothing marks an agent, every ancestor was read, and the process has a controlling terminal |
@@ -1164,7 +1167,8 @@ as a person, whatever its terminal (see [Who is calling](#who-is-calling)).
 Unsetting variables doesn't turn an agent into a person, because the walk
 reads the ancestors and not the caller's own environment: the agent above its
 tool shell is still there. An ancestor niwa can't read makes the caller
-unknown here, never a person.
+unknown here, never a person; only `niwa stop` and `niwa cleanup` then take it
+as one, when nothing else points to an agent.
 
 What each placement may do:
 
@@ -1228,12 +1232,22 @@ What each placement may do:
   makes the whole list name nothing, with a warning. An older niwa knows only
   `destroy` and `reset`, so a list with either other name lets nothing through
   there.
+
+  `niwa stop` and `niwa cleanup` need no key and aren't names it takes. A use of
+  either that niwa accepts with no terminal and no sign of an agent is recorded
+  in `~/.niwa/unattended.log` as well, with the program that asked. Every line
+  in that log says what was asked, not what was done: checks that come after it
+  may still refuse the command.
 - An unidentified agent acts on nothing and is refused with
   `unbound-session`. That covers an interactive chat at the workspace root
   and a Codex worker after a resume, and, outside the commands that place
   by session record (the table above names them), a session dispatched
   before caller keys existed. Dispatching the session again gives it a key.
-- An unknown caller acts on nothing and is refused with `caller-unplaced`.
+- An unknown caller acts on nothing and is refused with `caller-unplaced`,
+  except by `niwa stop` and `niwa cleanup`, which take one with no sign of an
+  agent as the person. `niwa cleanup` with `--discard-unpushed` or `--confirm`
+  still needs a terminal from it (`no-terminal`), and only a caller the table
+  places as a person can type the code `--confirm` asks for.
 
 `niwa wait set` is the exception: adding a hold is the safe direction, so it
 finds its session through `CLAUDE_CODE_SESSION_ID` and records whatever
@@ -1250,14 +1264,18 @@ runs into:
   can't tell it from the agent's own command and places it as that chat's
   agent. Run it from a terminal outside any agent session. Every refusal
   that sends the command to a person says so.
-- A call with no controlling terminal is unknown and refused.
+- A call with no controlling terminal is unknown and refused, except by `niwa
+  stop` and `niwa cleanup`.
 - On a Linux host whose `/proc` is mounted with `hidepid`, niwa can't read
   the processes above your shell that belong to root (`sshd` and `init`
-  among them), so a person there is placed unknown and refused.
+  among them), so a person there is placed unknown and refused, except by the
+  same two. `niwa cleanup --confirm` refuses that person too when there is
+  something to confirm.
 
 **A person's own script over ssh.** A person who runs one of these commands
 from their own script over ssh can add `-t` to that ssh command so the script
-has a terminal.
+has a terminal. `niwa stop` and `niwa cleanup` don't need it, except for
+`--discard-unpushed` and `--confirm`.
 
 ### Sessions dispatched before caller keys
 
@@ -1429,7 +1447,8 @@ calling](#who-is-calling) instead: with no agent detected, the act is yours.
   command's answer and arm the watcher. A detached process has no
   controlling terminal only when it runs in a session of its own: one started
   with `setsid`, or by a harness that runs each command in its own session.
-  Such a process is placed unknown. A process
+  Such a process is placed unknown. `niwa stop` and `niwa cleanup` take it as
+  the person when it shows no sign of an agent. A process
   that only backgrounds itself keeps whatever controlling terminal its
   session has, and one that makes a terminal its controlling one gets one; either
   reads as a person at a plain terminal.
@@ -1466,9 +1485,10 @@ The rest are open by the same user too:
   or any other process of the user) can change what it
   lists, `[global] unattended_person_commands` included. The write-deny list
   above is the defence here too.
-- **Commands that check no caller**: `niwa retask` and `niwa resume` don't
-  place their caller, so any session can wake or resume any other it can
-  name.
+- **Commands that check no caller**: `niwa retask` and `niwa resume` refuse
+  nobody for who they are, so any session can wake or resume any other it can
+  name. `niwa retask` places its caller only to record who asked (see [A turn
+  an agent's retask sent](ephemeral-session-instances.md#a-turn-an-agents-retask-sent)).
 - **A Claude Code session record**: the commands the placement table lists
   under "by session record", `niwa retire` and `niwa stop` among them, place
   a session dispatched before caller keys through the record Claude Code keeps

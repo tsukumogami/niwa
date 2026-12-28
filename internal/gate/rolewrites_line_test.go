@@ -6,6 +6,8 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+
+	"github.com/tsukumogami/niwa/internal/authority"
 )
 
 const (
@@ -496,7 +498,8 @@ func TestRoleWritesOffTheList(t *testing.T) {
 	inHooks([]string{
 		// A second path the command writes.
 		"install -d .niwa/x H/n",
-		"chmod -x .niwa/authority.json H/pre.sh",
+		"chmod -x H/b.sh H/pre.sh",
+		"chmod -x H/pre.sh",
 		"chmod --reference=.niwa/authority.json H/b.sh H/pre.sh",
 		"chmod --reference .niwa/authority.json H/b.sh H/pre.sh",
 		"sed 's/a/b/w .niwa/x' a > H/a.sh",
@@ -573,9 +576,10 @@ func TestRoleWritesOffTheList(t *testing.T) {
 	}, func(cmd string) {
 		wantVerdict(t, cmd, decideWrite(t, cmd, inst, env, b), VerdictDeny, "Write or Edit tool", wantOneWrite)
 	})
-	// A target directory joined to its option, and a sed script's w file,
-	// in the instance's own .niwa.
+	// A target directory joined to its option, a file after a mode that starts
+	// with a dash, and a sed script's w file, in the instance's own .niwa.
 	inHooks([]string{
+		"chmod -x .niwa/authority.json H/pre.sh",
 		"cp -t.niwa H/pre.sh",
 		"cp -ft .niwa authority.json H/",
 		"sed -i '' 'w .niwa/x' H/pre.sh",
@@ -598,6 +602,26 @@ func TestRoleWritesOffTheList(t *testing.T) {
 	// A long word is cut, so the reason still ends where it should.
 	long := "cp --" + regexp.MustCompile(".").ReplaceAllString(hooksRel+hooksRel, "x") + " a.sh " + hooksRel + "/"
 	wantVerdict(t, long, decideWrite(t, long, inst, env, b), VerdictDeny, "the role's entries")
+}
+
+// A role lifts a chmod whose mode says who it's for, and not one whose mode
+// starts with a dash. Without the role both are refused.
+func TestRoleWritesClearingAPermission(t *testing.T) {
+	env, inst := roleWritesFixture(t)
+	role := holding("upkeep", []string{"public/dot-niwa/.niwa/**"})
+	none := bound(authority.Autonomous, authority.PermissionModeNone)
+	inHooks([]string{"chmod a-x H/pre.sh"}, func(cmd string) {
+		v := decideWrite(t, cmd, inst, env, role)
+		wantVerdict(t, cmd, v, VerdictNone)
+		if v.Rule != "role:upkeep" {
+			t.Errorf("%s: rule %q, want role:upkeep", cmd, v.Rule)
+		}
+		wantVerdict(t, cmd, decideWrite(t, cmd, inst, env, none), VerdictDeny)
+	})
+	inHooks([]string{"chmod -x H/pre.sh"}, func(cmd string) {
+		wantVerdict(t, cmd, decideWrite(t, cmd, inst, env, role), VerdictDeny)
+		wantVerdict(t, cmd, decideWrite(t, cmd, inst, env, none), VerdictDeny)
+	})
 }
 
 // A source whose first character could turn out to be a dash, because the

@@ -409,7 +409,7 @@ func (c *classifier) result() Result {
 // commandKey identifies a command for de-duplication. A glob word is
 // NonLiteral in Argv, so Patterns is what tells rm a/* from rm b/*.
 func commandKey(x Command) string {
-	return strings.Join(x.Argv, "\x01") + "|" + strings.Join(x.Patterns, "\x01") + "|" + strings.Join(x.Assigns, "\x01") + "|" + x.Dir + "|" + x.Via + "|" + strconv.FormatBool(x.First)
+	return strings.Join(x.Argv, "\x01") + "|" + strings.Join(x.Patterns, "\x01") + "|" + strconv.Itoa(x.Dest) + "|" + strings.Join(x.Assigns, "\x01") + "|" + x.Dir + "|" + x.Via + "|" + strconv.FormatBool(x.First)
 }
 
 // dedupeCommands drops repeated commands as dedupe does, keeping the first,

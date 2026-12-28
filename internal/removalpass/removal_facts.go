@@ -96,7 +96,7 @@ func UnitSessionFacts(ctx context.Context, root, instancePath, jobsDir string, n
 			mode.Answer = RemovalModeAnswer(gate.Mode(m, nil, func() (clidoc.ModeFact, clidoc.Activity) { return own, act }), now)
 			koto = removalKotoWait(gate, c, now)
 		}
-		facts = append(facts, removal.SessionFacts{
+		f := removal.SessionFacts{
 			ID:                   c.SessionID,
 			Deleted:              deleted,
 			Mode:                 mode,
@@ -109,7 +109,9 @@ func UnitSessionFacts(ctx context.Context, root, instancePath, jobsDir string, n
 			// person's, and kept, before resumes were claimed.
 			UnattributedUnreadable: act.UnattributedReason == clidoc.ActivityReasonAmbiguousClaim,
 			KotoWait:               koto,
-		})
+		}
+		f.Apart = apartFromRetasks(ctx, c, f, jobsDir, now)
+		facts = append(facts, f)
 	}
 	return facts, true
 }
