@@ -96,7 +96,10 @@ func runHoldEnd(cmd *cobra.Command, args []string) error {
 	root = workspace.CanonicalPath(root)
 	if !workspace.ValidSessionID(args[0]) {
 		// A file named for no session is one nobody can name here.
-		reportStrayHolders(cmd.ErrOrStderr(), root)
+		if err := reportStrayHolders(cmd.ErrOrStderr(), root); err != nil {
+			fmt.Fprintf(cmd.ErrOrStderr(), "niwa: warning: can't look for files that name no session: niwa can't use %s or the folder it is in; repair that, and keep the holder records in it: %s\n",
+				holdersPath(root), removal.ScrubEvidence(err.Error(), 600))
+		}
 		return usageError("niwa: error: %q isn't a session id, which is a lowercase UUID", removal.ScrubEvidence(args[0], 80))
 	}
 	return endHoldByPerson(ctx, cmd.OutOrStdout(), cmd.ErrOrStderr(), root, args[0])
@@ -112,7 +115,7 @@ func endHoldByPerson(ctx context.Context, out, errOut io.Writer, root, sessionID
 	if inside, why := insideInstanceStrict(ctx, root); inside {
 		return refuse("this runs inside an instance (%s); run it from a shell outside the workspace's instances", why)
 	}
-	reportStrayHolders(errOut, root)
+	_ = reportStrayHolders(errOut, root) // the read of the session's own record says what stops this
 
 	h, err := launchreg.ReadHolder(root, sessionID)
 	var show, instance string
@@ -122,7 +125,7 @@ func endHoldByPerson(ctx context.Context, out, errOut io.Writer, root, sessionID
 		// Nothing can be written or removed there, so nothing is asked. Whether
 		// there is a hold isn't known either.
 		return fmt.Errorf("niwa: cannot tell whether a program holds session %s, and nothing was changed: niwa can't use %s or the folder it is in; repair that first, and keep the holder records in it: %s",
-			sessionID, filepath.Join(workspace.LaunchDir(root), launchreg.HolderDirName), removal.ScrubEvidence(err.Error(), 600))
+			sessionID, holdersPath(root), removal.ScrubEvidence(err.Error(), 600))
 	case errors.Is(err, fs.ErrNotExist):
 		return fmt.Errorf("niwa: cannot end the hold on session %s: no program holds it in this workspace", sessionID)
 	case err != nil:
@@ -183,22 +186,30 @@ func unreadHoldNotice(root, sessionID string, cause error) (show, instance strin
 			where = "Its session record names " + removal.ScrubEvidence(path, 400)
 		}
 	}
-	return fmt.Sprintf("niwa can't read the holder record of session %s:\n%s\n%s.\nEnding the hold removes that record. Make sure no program uses the session.\n",
-		sessionID, removal.ScrubEvidence(cause.Error(), 600), where), instance
+	return fmt.Sprintf("niwa can't read the holder record of session %s,\n%s:\n%s\n%s.\nEnding the hold removes that record. Make sure no program uses the session.\n",
+		sessionID, filepath.Join(holdersPath(root), sessionID+".json"), removal.ScrubEvidence(cause.Error(), 600), where), instance
+}
+
+// holdersPath is the folder of the holder records. It is printed as it is: what
+// a person has to repair, move or delete there needs its whole path, and
+// scrubbing can mask a long folder name.
+func holdersPath(root string) string {
+	return filepath.Join(workspace.LaunchDir(root), launchreg.HolderDirName)
 }
 
 // reportStrayHolders names each file among the holder records whose name is no
 // session id. It counts as a hold like any record niwa can't read, and no
-// session id ends it.
-func reportStrayHolders(errOut io.Writer, root string) {
+// session id ends it. The error is of the folder, and nothing is named then.
+func reportStrayHolders(errOut io.Writer, root string) error {
 	_, unread, err := launchreg.ListHolders(root)
 	if err != nil {
-		return // the caller's own read says so
+		return err
 	}
 	for _, u := range unread {
 		if u.SessionID == "" {
 			fmt.Fprintf(errOut, "niwa: warning: a file among the holder records names no session and keeps instances until it is moved away or deleted by hand: %s\n",
-				removal.ScrubEvidence(u.Err.Error(), 600))
+				filepath.Join(holdersPath(root), removal.ScrubEvidence(u.File, 200)))
 		}
 	}
+	return nil
 }

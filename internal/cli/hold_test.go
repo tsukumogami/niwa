@@ -106,7 +106,7 @@ func TestHoldEnd_UnreadRecord(t *testing.T) {
 	if _, err := os.Lstat(path); !errors.Is(err, fs.ErrNotExist) {
 		t.Errorf("the record is still there: %v", err)
 	}
-	for _, want := range []string{printed(path), printed(f.inst)} {
+	for _, want := range []string{path, printed(f.inst)} {
 		if !strings.Contains(f.tty.shown.String(), want) {
 			t.Errorf("the terminal doesn't show %s:\n%s", want, f.tty.shown.String())
 		}
@@ -121,6 +121,9 @@ func TestHoldEnd_FolderThatCannotBeUsed(t *testing.T) {
 	_, _, err := f.end(t, passSessionID)
 	if err == nil || !strings.Contains(err.Error(), holdersFolder) || !strings.Contains(err.Error(), "repair that first") || strings.Contains(err.Error(), "the hold stands") {
 		t.Errorf("it says %v", err)
+	}
+	if _, errOut, err := f.end(t, "notes"); err == nil || !strings.Contains(errOut, holdersFolder) || !strings.Contains(errOut, "keep the holder records") {
+		t.Errorf("given no session id it says %v and\n%s", err, errOut)
 	}
 	if f.tty.shown.Len() != 0 {
 		t.Errorf("it asked %q", f.tty.shown.String())
@@ -139,7 +142,7 @@ func TestHoldEnd_NamesAStrayFile(t *testing.T) {
 	stray := holderRecord(t, f.root, "notes", "x")
 	for _, arg := range []string{"notes", passSessionID} {
 		_, errOut, _ := f.end(t, arg)
-		if !strings.Contains(errOut, printed(stray)) {
+		if !strings.Contains(errOut, stray) {
 			t.Errorf("given %s it doesn't name %s:\n%s", arg, stray, errOut)
 		}
 	}

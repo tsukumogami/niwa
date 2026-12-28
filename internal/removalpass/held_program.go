@@ -186,8 +186,9 @@ func holdersUnread(root string, err error) KeepWhy {
 // recordUnread is the answer for one record that can't be read, said by what. It
 // names niwa hold end only where that can end the hold: not when the folder is
 // what can't be read, and not for a file no session id leads to. The path is
-// put in here, since the error's text is scrubbed, which can mask a long folder
-// name in it.
+// put in apart from the error, whose text is scrubbed, which can mask a long
+// folder name. A command's refusal prints it whole. The passes and sweeps scrub
+// their whole lines once more.
 func recordUnread(root, what string, u launchreg.UnreadHolder) KeepWhy {
 	var folder *launchreg.FolderError
 	switch {
