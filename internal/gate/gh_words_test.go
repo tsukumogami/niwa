@@ -49,6 +49,10 @@ func TestGhRunTimeWords(t *testing.T) {
 			}
 		}
 	}
+	// The DELETE of a branch is one step, whatever name gh fills in.
+	closer := bound(authority.Autonomous, "bypassPermissions", authority.CloseIssue)
+	wantVerdict(t, "a DELETE of a branch gh fills in",
+		decideCmd("gh api -X DELETE repos/{owner}/{repo}/git/refs/heads/{branch}", Floor(), closer, "bypassPermissions"), VerdictNone)
 	// A group word that isn't on the line may also be one a command rule names.
 	v := decideCmd(`gh "$G" view 1`, Floor(), dispatched, "bypassPermissions")
 	if v.Verdict != VerdictDeny || v.Rule != RuleUnresolved || !strings.Contains(v.Reason, "unresolved (unknown)") {

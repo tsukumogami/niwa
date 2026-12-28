@@ -871,10 +871,16 @@ type apiField struct {
 // the endpoint and in a typed field.
 var ghFilled = regexp.MustCompile(`:(owner|repo|branch)\b|\{(owner|repo|branch)\}`)
 
+// ghOpenPaths are the paths under repos/{owner}/{repo} whose next segment may
+// decide the step; * is any one segment.
+var ghOpenPaths = []string{"", "pulls", "pulls/*", "issues", "issues/*", "branches/*",
+	"actions", "actions/runs", "actions/runs/*", "actions/jobs/*", "actions/workflows/*", "git", "git/refs"}
+
 // ghFillsPath reports a path in which a name gh fills in may decide the step:
-// the first segment, one past repos/{owner}/{repo}, or the one after
-// orgs/{owner}. An owner or a repository is one segment; a branch may hold
-// several, so it counts before those too.
+// the first segment, one right after a path of ghOpenPaths, or the one after
+// orgs/{owner}. A branch in the place of an owner or a repository counts too,
+// since it may hold several segments. The name of a branch under
+// git/refs/heads is judged with that path.
 func ghFillsPath(segs []string) bool {
 	for i, s := range segs {
 		if !ghFilled.MatchString(s) {
@@ -882,8 +888,15 @@ func ghFillsPath(segs []string) bool {
 		}
 		branch := strings.Contains(s, "branch")
 		switch {
-		case i == 0, segs[0] == "repos" && (i > 2 || branch), segs[0] == "orgs" && (i == 2 || i == 1 && branch):
+		case i == 0, segs[0] == "orgs" && (i == 2 || i == 1 && branch), segs[0] == "repos" && i < 3 && branch:
 			return true
+		case segs[0] == "repos" && i > 2:
+			before := strings.Join(segs[3:i], "/")
+			for _, open := range ghOpenPaths {
+				if ok, _ := path.Match(open, before); ok {
+					return true
+				}
+			}
 		}
 	}
 	return false
@@ -918,7 +931,8 @@ func (c *classifier) ghAPI(r ghReading, argvW []string, sc *scope, via string) {
 	// Words after another program's name, or in a text that may not be what
 	// runs (noHelp), may be that program's own, so what only gh api's rules
 	// make doubtful says nothing there: a flag it lacks and the word after
-	// it, a second plain word, a header, or a name gh fills in.
+	// it, a second plain word, a header, a field named twice, or a name gh
+	// fills in.
 	own := c.noHelp
 	// gh api takes a method by name from -X only.
 	for _, h := range r.flagsNamed("--header") {
@@ -949,7 +963,7 @@ func (c *classifier) ghAPI(r ghReading, argvW []string, sc *scope, via string) {
 		filled := !own && f.name == "--field" && !file && !nested && ghFilled.MatchString(v)
 		again := false
 		for i := range fields {
-			if strings.EqualFold(fields[i].key, k) {
+			if !own && strings.EqualFold(fields[i].key, k) {
 				// Named twice: it isn't clear which one counts.
 				fields[i].again, again = true, true
 			}
@@ -1165,6 +1179,9 @@ func (c *classifier) ghAPI(r ghReading, argvW []string, sc *scope, via string) {
 				step(ForcePush, "force", "true")
 				if c.prot[ref] {
 					op(ProtectedPush)
+				}
+				if !own && len(c.prot) > 0 && ghFilled.MatchString(ref) {
+					unres(ReasonGhFlags, ProtectedPush)
 				}
 			}
 		}
