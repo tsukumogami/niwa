@@ -519,12 +519,6 @@ that skips the pre-warm (`--no-install-plugins`, or a workspace that sets
 `leave_user_config`) doesn't. What the workspace declares is taken from the
 run itself, never from a file in the instance.
 
-A session `niwa watch` staged also has a
-[Go build cache](watch-reviews.md#what-a-session-can-read) in its instance.
-`niwa watch discard` removes the instance with that folder in it, and so do a
-pass and `niwa watch open` when they clear away a session that has ended.
-Everywhere else, the files in it keep the instance like any other file.
-
 A setting of anyone else's that is still in the file keeps the instance,
 whether it was written before the pre-warm or while it ran. An edit can be
 recorded when it leaves the same settings (other spacing or key order), or
@@ -550,6 +544,12 @@ because its install or clone failed, until an apply installs it.
 If niwa can't record every file (the record is
 bounded in time and in file count), it warns that the rule will keep the
 instance on any file left unrecorded.
+
+A session `niwa watch` staged also has a
+[Go build cache](watch-reviews.md#what-a-session-can-read) in its instance.
+`niwa watch discard` removes the instance with that folder in it, and so do a
+pass and `niwa watch open` when they clear away a session that has ended.
+Everywhere else, the files in it keep the instance like any other file.
 
 The name+TTL backstop is the one other path: it takes an unmapped instance
 whose name has the dispatch form once it's older than 30 minutes, under the
