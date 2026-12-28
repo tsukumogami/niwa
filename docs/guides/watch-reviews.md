@@ -613,8 +613,10 @@ review as it was, when:
   can't be read (see [What a session can read](#what-a-session-can-read)),
 - the instance's settings, or the options saved with the session, aren't what
   this niwa gives a session. That's so for a session an older niwa staged.
-  The message says what to do: for a review whose
-  settings differ, try `niwa retask` first, as below; else it names the
+  The message says what to do. For a review whose settings differ, that's to
+  try `niwa retask` first, as below, unless an older niwa staged it with a list
+  that lacks a name (see [Secret-named variables](#secret-named-variables)).
+  For such a review, and in every other case, it names the
   `niwa watch discard` command,
 - the settings file the session was started with, under
   `~/.niwa/w-<key>/watch-settings/`, is missing or changed. The message names
@@ -639,10 +641,13 @@ review as it was, when:
   review, try `niwa retask <handle> "<text>"`: it gives the review the running
   niwa's settings and sends it the text as its next turn. If retask refuses,
   its message says why: wait until a review at work is idle, or fix what it
-  names, and try again. Discard the review only if that doesn't help. For a
-  document session whose question is open, try `niwa watch decide` first: it
-  doesn't need that version. While that version is still installed, open
-  attaches as before, and the session keeps running that version's checks.
+  names, and try again. Discard the review only if that doesn't help. Retask
+  always refuses a review an older niwa staged with a list that lacks a name
+  (see [Secret-named variables](#secret-named-variables)), so discard that one,
+  as the message says. For a document session whose question is open, try
+  `niwa watch decide` first: it doesn't need that version. While that version is
+  still installed, open attaches as before, and the session keeps running that
+  version's checks.
 
 ### Where the check runs
 
