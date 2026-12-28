@@ -204,6 +204,12 @@ func ghPaths(rest []arg) ([]ghPath, bool) {
 	return out, ok
 }
 
+// ghMayBeFlag reports whether gh's library may read a word as a flag. It
+// takes a lone "-" as a plain word, and no flag's name starts with a space.
+func ghMayBeFlag(v string) bool {
+	return len(v) > 1 && v[0] == '-' && !strings.ContainsAny(v[1:2], " \t\n")
+}
+
 // readGhFlags splits a command's words by its flags as gh's library does
 // (pflag v1.1.0): the letters of a short word are read one by one until one
 // takes a value, which is the rest of the word, after an = if there is one,
@@ -235,7 +241,7 @@ func readGhFlags(words, args []arg, set ghFlagSet) ghReading {
 				i++
 				f.value, f.has = args[i], true
 				// Where the flag is itself a value, this word is a flag.
-				r.shifted = r.shifted || unsure && strings.HasPrefix(f.value.val, "-")
+				r.shifted = r.shifted || unsure && ghMayBeFlag(f.value.val)
 			}
 			r.flags = append(r.flags, f)
 		}
