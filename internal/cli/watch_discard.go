@@ -754,16 +754,18 @@ func (d *discarder) discardWhy(row discardRow) removalpass.KeepWhy {
 	}
 
 	d.step = clidoc.DiscardStepMarkHandled
-	// A record that holds no head leaves the mark its stage made, and an ended
-	// review the mark of a later one (handledByLaterReview). A review with an
-	// older list leaves the mark its stage made unless its draft is for the head: that
-	// head may be one it was never given, or its draft can't be read. settle has
-	// the last word on its mark.
+	// A record that holds no head leaves the mark its stage made. So does a
+	// review with an older list, unless its draft is for the head: that head may
+	// be one it was never given, or its draft can't be read. settle has the last
+	// word on its mark.
 	head := watch.RecordHeadCommit(rec)
 	if older != nil && older.drafted != head {
 		head = ""
 	}
 	if head != "" && !rec.IsDocument() {
+		// Each review has a name, and so a record, of its own: an ended one can
+		// still be here after its pull request was staged again, and then leaves
+		// the later review's mark.
 		later, err := handledByLaterReview(d.root, rec)
 		if err == nil && !later {
 			err = watch.AppendHandled(d.root, rec.Owner, rec.Repo, rec.Number, head)

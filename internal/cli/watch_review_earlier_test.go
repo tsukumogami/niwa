@@ -43,8 +43,9 @@ func TestWatchReviewNames_KeepTheWholeNumber(t *testing.T) {
 	}
 }
 
-// endReview removes the k-th launch's job entry, as dismissing it does.
-func (e *reviewNamesEnv) endReview(t *testing.T, k int) {
+// endSession removes the k-th launch's job entry, as dismissing it does. It
+// takes the place of capPassEnv's, whose launches have other session ids.
+func (e *reviewNamesEnv) endSession(t *testing.T, k int) {
 	t.Helper()
 	if err := os.RemoveAll(filepath.Join(e.jobsDir, namedSession(k)[:8])); err != nil {
 		t.Fatal(err)
@@ -67,7 +68,7 @@ func keptEarlierReview(t *testing.T) (e *reviewNamesEnv, pr *namedPR, letGo func
 	e = newReviewNamesEnv(t, "watch_max_staged = 1\n", pr)
 	letGo = e.keepReviewInstances(t)
 	e.pass(t)
-	e.endReview(t, 1)
+	e.endSession(t, 1)
 	pr.head = namedHead(2)
 	out := e.pass(t)
 	if e.launches != 2 || len(e.records()) != 2 {
@@ -226,7 +227,7 @@ func TestWatchReviewNames_AnEndedReviewStillRecordsItsHead(t *testing.T) {
 		pr := &namedPR{"acme", "widget", 7, namedHead(1)}
 		e := newReviewNamesEnv(t, "", pr)
 		e.pass(t)
-		e.endReview(t, 1)
+		e.endSession(t, 1)
 		rec := e.recordOfLaunch(t, 1)
 		rec.HeadCommit = namedHead(3)
 		if change != nil {
