@@ -137,9 +137,9 @@ copied from the clone, so they still follow the machine's `[env]` table if the
 clone's last apply could load the file.
 
 A `niwa apply` run in the instance while the file can't be loaded leaves out your
-personal config too, while a worktree still reads it. When that config sets `env_output`, a worktree set up
-after such an apply can stop on `no materialized env output`, as in the section
-above.
+personal config too, while a worktree still reads it. When that config sets
+`env_output`, a worktree set up after such an apply can stop on
+`no materialized env output`, as in the section above.
 
 Correct the file, then run `niwa apply`, which repairs the clone and its
 worktrees.

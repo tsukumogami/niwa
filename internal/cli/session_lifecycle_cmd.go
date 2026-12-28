@@ -480,11 +480,12 @@ const envOutputUnused = "its env_output, if it has one, wasn't used for this wor
 // personal config: not when the instance's state holds the --skip-global
 // choice.
 //
-// State that can't be read counts as the choice, as it does for the
-// worktree-delegation opt-out, so an older niwa doesn't undo a choice a newer
-// one recorded. When there is a personal niwa.toml to go without, that is one
-// warning. It doesn't say what is wrong with the state, which
-// resolveWorktreeDelegation's warning has just said.
+// State that can't be read, or isn't there, counts as the choice, as it does
+// for the worktree-delegation opt-out, so an older niwa doesn't undo a choice a
+// newer one recorded. When there is a personal niwa.toml to go without, that is
+// one warning. It doesn't say what is wrong with the state, which
+// resolveWorktreeDelegation's warning has just said. With no config directory
+// to look in, there is no personal config to go without and nothing is said.
 func personalConfigApplies(instanceRoot string, stderr io.Writer) bool {
 	state, err := workspace.LoadState(instanceRoot)
 	if err == nil {
