@@ -187,17 +187,6 @@ func (d dispatcherMode) launchedWith(who string) string {
 	return fmt.Sprintf("the one %s was launched with, %s", who, d.mode)
 }
 
-// unrecorded is why the first dispatcher with no launch mode on record has
-// none, "" when each has one.
-func (c *modeCap) unrecorded() string {
-	for _, d := range c.dispatchers {
-		if d.unknown != "" {
-			return d.unknown
-		}
-	}
-	return ""
-}
-
 // readRunning reads the running mode of each dispatcher niwa can name, and
 // the calling session's own when its id is none of theirs. That one may be a
 // dispatcher's session under a new id niwa can't tie to it, as after /clear,
@@ -233,7 +222,8 @@ func (c *modeCap) readRunning(records *dispatchRecords, caller callerSession) {
 	// isn't called current. A record that can't be read is the reason to give
 	// also where the gate hook has recorded nothing under the old id. Any other
 	// reason a dispatcher has already stays. When a dispatcher's line gives a
-	// reason, own isn't kept: dispatch would say the same twice.
+	// reason, own isn't kept: dispatch would say the same twice. With no reason
+	// in any line, no dispatcher has a launch mode on record, and own says why.
 	said := false
 	for i := range c.dispatchers {
 		r := &c.dispatchers[i].running
@@ -242,7 +232,7 @@ func (c *modeCap) readRunning(records *dispatchRecords, caller callerSession) {
 		}
 		said = said || r.unsure != ""
 	}
-	if !said && c.unrecorded() != "" {
+	if !said {
 		c.own = own
 	}
 }
