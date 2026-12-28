@@ -138,7 +138,7 @@ func TestDestroyScanSubmodule_EmptyOrMissingFolderHasNoFinding(t *testing.T) {
 }
 
 // An unreadable folder stops the destroy: as a finding, or, in a linked worktree,
-// as an error of the scan.
+// as an error of the scan. It did so before the scan looked into these folders too.
 func TestDestroyScanSubmodule_ListsAFolderItCantRead(t *testing.T) {
 	if os.Geteuid() == 0 {
 		t.Skip("root reads a closed folder")

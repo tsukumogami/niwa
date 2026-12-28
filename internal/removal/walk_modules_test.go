@@ -362,7 +362,8 @@ func TestConfigInASubmodulesStoreThatCantBeJudged(t *testing.T) {
 	}
 	f.goes(t)
 	dropAll(t, filepath.Join(inner, "config"))
-	writeFile(t, filepath.Join(inner, "config"), strings.Repeat("#", maxStoreConfigBytes+1))
+	// One byte more than the search reads of a config.
+	writeFile(t, filepath.Join(inner, "config"), strings.Repeat("#", 1<<20+1))
 	f.keptFor(t, "modules/lib/inner", "is left of a repository")
 }
 
