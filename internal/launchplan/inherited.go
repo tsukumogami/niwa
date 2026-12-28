@@ -25,6 +25,9 @@ const MaxLineageFileBytes = 1 << 20
 // safely. Its message names the source and the reason, points to the guide's
 // section on what to do, and quotes nothing: the value is the developer's own
 // configuration and may hold anything.
+//
+// Source is "the user settings file" or "the dispatching environment", and
+// Reason one of the Inherited constants.
 type InheritedAttributesError struct{ Source, Reason string }
 
 // The reasons an inherited value can't be carried. The guide quotes the
@@ -50,7 +53,13 @@ func (e InheritedAttributesError) Error() string {
 // the env object is decoded, and only that one key is used. A missing file, or
 // a file without the key, is not an error: it contributes "". A file that isn't
 // a regular file under the size cap holding valid JSON, or a key that isn't a
-// string, is InheritedAttributesError with the reason.
+// string, is InheritedAttributesError with the reason; the caller then sends
+// nothing at all, as after an error of ComposeResourceAttributes.
+//
+// getenv gives the variable that moves the agent's directory, which counts when
+// it holds an absolute path. Otherwise the directory is looked for under home;
+// with an empty home there is nowhere to look, and the answer is "" and no
+// error.
 func UserSettingsAttributes(spec agentplan.LaunchSpec, home string, getenv func(string) string) (string, error) {
 	if spec.Lineage.SettingsFile == "" {
 		return "", nil

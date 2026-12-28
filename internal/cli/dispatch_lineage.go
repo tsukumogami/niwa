@@ -32,8 +32,8 @@ import (
 //
 // This file resolves the inputs and validates the flags. internal/launchplan
 // renders niwa's entries (attributes.go) and composes them with the inherited
-// ones (inherited.go). Neither decides where the value goes; the dispatch path
-// does.
+// ones (inherited.go), and its env.go puts the value in the worker's process
+// environment and settings document.
 
 // The calling session's id and the dispatch id are checked through
 // authority.ValidSessionID and authority.ValidDispatchID: the authority
