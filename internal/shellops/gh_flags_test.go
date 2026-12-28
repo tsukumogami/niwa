@@ -139,6 +139,11 @@ func TestGhFlagBesideOpenWord(t *testing.T) {
 		{name: "a filter in the next word, then a method", cmd: `gh api -q "$Q" -XDELETE repos/o/r`, want: "repo-delete"},
 		{name: "a filter joined, then a filter", cmd: `gh api -q"$Q" -q .name repos/o/r`, want: ""},
 
+		{name: "a filter joined, then a run-time cache time", cmd: `gh api repos/o/r/actions/runs -q"$Q" --cache "$C"`, want: ""},
+		{name: "a filter joined, then a run-time host", cmd: `gh api repos/o/r -q"$Q" --hostname "$H"`, want: ""},
+		{name: "notes joined, then a run-time title", cmd: `gh release edit v1 -n"$N" -t "$T"`, want: ""},
+		{name: "a branch joined, then a run-time source", cmd: `gh repo sync o/r -b"$B" -s "$S"`, want: ""},
+
 		{name: "a state beside a body", cmd: "gh api -X PATCH repos/o/r/pulls/1 -f state=open --input body.json", want: "?pr-close"},
 		{name: "a color beside a body", cmd: "gh api -X PATCH repos/o/r/labels/x -f color=fff --input body.json", want: ""},
 		{name: "a force beside a body", cmd: "gh api -X PATCH repos/o/r/git/refs/heads/x -F force=false --input body.json", want: "?force-push"},
@@ -148,6 +153,9 @@ func TestGhFlagBesideOpenWord(t *testing.T) {
 		{name: "a state beside a run-time field", cmd: `gh api -X PATCH repos/o/r/pulls/1 -f state=open -f "$X"`, want: "?pr-close"},
 		{name: "a state beside a run-time title", cmd: `gh api -X PATCH repos/o/r/pulls/1 -f state=open -f title="$X"`, want: ""},
 		{name: "a query beside a run-time field", cmd: `gh api graphql -f query='{ a }' -f "$X"`, want: gqlInput},
+		{name: "a query beside a numbered variable", cmd: `gh api graphql -f query='{ a }' -F "ids[$i]=x" -F "n$i=1"`, want: ""},
+		{name: "a state beside a numbered label", cmd: `gh api -X PATCH repos/o/r/issues/1 -f state=open -f "labels[$i]=x"`, want: ""},
+		{name: "a state beside a field that starts alike", cmd: `gh api -X PATCH repos/o/r/issues/1 -f state=open -f "ST$i=x"`, want: "?issue-close"},
 		{name: "a query beside a named field", cmd: `gh api graphql -f query='{ a }' -f "name=$X"`, want: ""},
 	})
 }

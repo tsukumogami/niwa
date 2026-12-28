@@ -235,7 +235,7 @@ func readGhFlags(words, args []arg, set ghFlagSet) ghReading {
 				i++
 				f.value, f.has = args[i], true
 				// Where the flag is itself a value, this word is a flag.
-				r.shifted = r.shifted || unsure && (strings.HasPrefix(f.value.val, "-") || strings.HasPrefix(f.value.val, NonLiteral))
+				r.shifted = r.shifted || unsure && strings.HasPrefix(f.value.val, "-")
 			}
 			r.flags = append(r.flags, f)
 		}
@@ -897,13 +897,16 @@ func (c *classifier) ghAPI(r ghReading, argvW []string, sc *scope, via string) {
 	// Fields.
 	var fields []apiField
 	fieldsKnown := true
-	// anyField: the body may hold any field, one the line names included.
-	anyField := false
+	// open: the start of each field name that is only known once the line
+	// runs, empty for one that may be any name.
+	var open []string
 	for _, f := range r.flagsNamed("--raw-field", "--field") {
 		if !f.has || !f.value.literal {
 			fieldsKnown = false
 			key, _, eq := strings.Cut(f.value.val, "=")
-			anyField = anyField || !eq || strings.Contains(key, NonLiteral)
+			if start, _, rt := strings.Cut(key, NonLiteral); rt || !eq {
+				open = append(open, strings.ToLower(start))
+			}
 			continue
 		}
 		k, v, _ := strings.Cut(f.value.val, "=")
@@ -919,11 +922,15 @@ func (c *classifier) ghAPI(r ghReading, argvW []string, sc *scope, via string) {
 		fields = append(fields, apiField{key: k, val: v, literal: lit})
 	}
 	if len(r.flagsNamed("--input")) > 0 {
-		fieldsKnown, anyField = false, true
+		fieldsKnown = false
+		open = append(open, "")
 	}
-	if anyField {
-		for i := range fields {
-			fields[i].literal = false
+	for i, f := range fields {
+		for _, start := range open {
+			// The body may name this field again.
+			if strings.HasPrefix(strings.ToLower(f.key), start) {
+				fields[i].literal = false
+			}
 		}
 	}
 	method := "GET"
