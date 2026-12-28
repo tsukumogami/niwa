@@ -19,7 +19,8 @@ import (
 var unattendedAccountHome = callerplace.AccountHome
 
 // unattendedLogName is the file under ~/.niwa that records each run the
-// machine key let through as a person.
+// machine key let through as a person, and each niwa stop and niwa cleanup
+// asked for with no terminal and no sign of an agent, which need no key.
 const unattendedLogName = "unattended.log"
 
 // unattendedRoute is what a refusal of a caller with no controlling terminal
@@ -107,9 +108,13 @@ func unattendedHome() (string, error) {
 	return home, nil
 }
 
-// logUnattendedUse appends one use to <home>/.niwa/unattended.log, home
-// being the account's.
+// logUnattendedUse appends one use to <home>/.niwa/unattended.log. For the
+// machine key home is the account's; for a use without it (unplacedAsPerson)
+// it is niwa's own.
 func logUnattendedUse(home, command, target, evidence string) error {
+	if home == "" {
+		return errors.New("the home directory can't be resolved")
+	}
 	dir := filepath.Join(home, ".niwa")
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
