@@ -176,7 +176,7 @@ setup
 suite
 expect "five runs pass, each with its time and its limit" 0 5 \
   '^packages: 2 \+ 1 = 3, each in exactly one part$' \
-  '^internal/cli tests: 1 \+ 2 \+ 2 \+ 2 = 7, each in exactly one part$' \
+  '^internal/cli tests: 1 \+ 2 \+ 1 \+ 3 = 7, each in exactly one part$' \
   '^internal/cli tests, macOS parts: 2 \+ 2 \+ 2 \+ 1 = 7, each in exactly one part$' \
   '^packages, macOS jobs: 2 \+ 1 = 3, each in exactly one part$' \
   '^functional suite not run: covered by the functional job$' \
@@ -186,17 +186,18 @@ expect "five runs pass, each with its time and its limit" 0 5 \
   '^internal/cli 2 of 3: passed in [0-9]+ s;' \
   '^internal/cli 3 of 3: passed in [0-9]+ s;' \
   '^internal/cli 1 of 3, asked for and finished: 2 = 2, each in exactly one part$' \
-  '^internal/cli 3 of 3, asked for and finished: 2 = 2, each in exactly one part$' \
+  '^internal/cli 3 of 3, asked for and finished: 3 = 3, each in exactly one part$' \
   '^Slowest 25 top-level tests:$'
 
-# TestGuide reads docs/, the pinned TestA goes to the last third, the rest in
-# turn.
+# TestGuide reads docs/, the pinned TestA goes to the last third, the rest by
+# their names: TestC and TestF to the first, TestD to the second, TestB and TestE
+# to the last.
 cat > "$work/want" <<EOF
 test -race -timeout 20m $skip example.com/niwa/cmd example.com/niwa/internal/cliextra
 test -race -timeout 20m -json ./internal/cli TestGuide
-test -race -timeout 20m -json ./internal/cli TestB TestE
 test -race -timeout 20m -json ./internal/cli TestC TestF
-test -race -timeout 20m -json ./internal/cli TestA TestD
+test -race -timeout 20m -json ./internal/cli TestD
+test -race -timeout 20m -json ./internal/cli TestA TestB TestE
 EOF
 if diff "$work/want" "$work/fake/runs" > "$work/out"; then
   echo "PASS: the runs hold every package and every test once"
@@ -234,7 +235,7 @@ expect "eight processors to use" 0 5 '^internal/cli.s three parts run side by si
   '^internal/cli 1 of 3: passed' '^internal/cli 2 of 3: passed' '^internal/cli 3 of 3: passed'
 expect_order "with eight processors the thirds run side by side" "start start start end end end"
 
-setup together fail-TestC
+setup together fail-TestD
 echo 8 > "$work/fake/nproc"
 suite
 expect "a failure beside the others fails the script and names its third" 1 5 \
@@ -277,28 +278,28 @@ docs_fault() {
 }
 
 setup
-log_line TestB "open ../../docs/guides/a.md"
+log_line TestC "open ../../docs/guides/a.md"
 suite
 docs_fault "an unlisted test that opens a file below docs/ fails its part" guides/a.md
 
 setup
-log_line TestB "open $tree/docs/guides/a.md"
+log_line TestC "open $tree/docs/guides/a.md"
 suite
 docs_fault "so does one that opens it by its full path" guides/a.md
 
 setup
-log_line TestB "chdir ../../docs" "open guides/a.md"
+log_line TestC "chdir ../../docs" "open guides/a.md"
 suite
 docs_fault "so does one that changes folder first" guides/a.md
 
 setup
-log_line TestB "stat ../../docs/gone.md"
+log_line TestC "stat ../../docs/gone.md"
 suite
 docs_fault "so does one that looks for a file that isn't there" gone.md
 
 setup
 log_line TestGuide "open ../../docs/guides/a.md"
-log_line TestB "getenv HOME" "open ../../docs" "open ../../docs/guides" "open testdata/docs/x" "open /elsewhere/docs/a.md"
+log_line TestC "getenv HOME" "open ../../docs" "open ../../docs/guides" "open testdata/docs/x" "open /elsewhere/docs/a.md"
 suite
 expect "a listed test may read docs/, and any test may list its folders" 0 5 '^internal/cli 1 of 3: passed'
 
@@ -333,14 +334,14 @@ expect "a failure in the docs tests doesn't stop the thirds" 1 5 \
   '^internal/cli, the tests that read docs/: FAILED \(exit 1\)' \
   '^internal/cli 3 of 3: passed'
 
-setup fail-TestB
+setup fail-TestC
 suite
 expect "a failure in the first third doesn't stop the next" 1 5 \
   '^every package but internal/cli: passed' \
   '^internal/cli 1 of 3: FAILED \(exit 1\) in [0-9]+ s; slowest package example.com/niwa/internal/cli took 77 s' \
   '^internal/cli 2 of 3: passed'
 
-setup fail-TestD
+setup fail-TestB
 suite
 expect "a failure in the last run fails the script" 1 5 \
   '^internal/cli 1 of 3: passed' \
@@ -509,10 +510,10 @@ setup
 awk 'BEGIN { for (i = 0; i < 6000; i++) printf "TestZ%04d%070d\n", i, 0 }' > "$work/fake/more-tests"
 suite
 expect "names past what one argument holds run" 0 5 \
-  '^internal/cli 1 of 3, asked for and finished: 2002 = 2002, each in exactly one part$' \
-  '^internal/cli 3 of 3, asked for and finished: 2002 = 2002, each in exactly one part$'
+  '^internal/cli 1 of 3, asked for and finished: 2003 = 2003, each in exactly one part$' \
+  '^internal/cli 3 of 3, asked for and finished: 2003 = 2003, each in exactly one part$'
 
-setup skip-TestB
+setup skip-TestC
 suite
 expect "a skipped test counts as run" 0 5 '^internal/cli 1 of 3: passed'
 
@@ -527,11 +528,11 @@ expect "a part that runs more than its tests fails" 1 5 \
   "^internal/cli 2 of 3: FAILED \\(it didn't run the tests it was given\\)"
 
 setup
-echo TestB > "$work/fake/ran"
+echo TestC > "$work/fake/ran"
 suite
 expect "a part that leaves a test out fails" 1 5 \
   '^::error::check-split.sh: internal/cli 1 of 3, asked for and finished: no part has these:$' \
-  '^  TestD$' \
+  '^  TestF$' \
   '^internal/cli 1 of 3: FAILED'
 
 setup ran

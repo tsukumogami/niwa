@@ -489,6 +489,47 @@ with a source that isn't on GitHub clones it with git and isn't refused either. 
 looks for the workspace's overlay on GitHub, so it is refused unless you pass
 `--no-overlay`.
 
+### Leaving a layer out
+
+`niwa init --skip-global` makes a workspace that uses nothing from your personal
+config, and `niwa init --no-overlay` one that uses no workspace overlay. niwa
+records the choice at the workspace root and copies it into every instance it
+makes there, whether `niwa create`, `niwa reset`, `niwa dispatch` or a session's
+start hook makes it. An apply goes by the choice in the instance's own state, so
+the layer stays out, and with `--no-overlay` no overlay is fetched.
+
+#### Instances made before the choice was recorded
+
+This matters only if you set a workspace up with `--skip-global` or
+`--no-overlay` and it still has instances from before niwa copied the choice into
+them. The create left the layer out, but `niwa apply` in such an instance reads
+it, and clones the overlay if there is one. The instance's files may already hold
+values from a layer it was meant to skip.
+
+niwa doesn't change these instances by itself. An instance has the choice when
+its `.niwa/instance.json` has `"skip_global": true` or `"no_overlay": true`. To
+give it to one that doesn't, rebuild the instance from the workspace root:
+
+```bash
+niwa reset <instance>
+```
+
+**This deletes the instance's folder and everything in it**, then makes it again
+under the same name. Push or copy elsewhere whatever you want to keep first,
+files git ignores included: `niwa reset` stops at uncommitted and unpushed work
+it finds, but usually not at ignored files. The new instance has the choice, and
+none of the layer's values.
+
+`niwa reset` refuses a workspace whose config was made on this machine and has no
+remote source. There, run `niwa destroy <instance>` and then `niwa create`, which
+deletes just as much. The refusal names `init` instead of `create`, but the
+workspace root keeps its config and the choice, so there's nothing to init
+again. The new instance can get another name: for one made with
+`--name`, pass the same `--name` again.
+
+If a removal keeps the instance because of a key on `optional_secrets`, see
+[the removal guide](ephemeral-session-instances.md#secrets-for-the-removal-commands).
+
 ### Which workspace a command binds
 
 Commands that find their workspace from the working directory (`niwa

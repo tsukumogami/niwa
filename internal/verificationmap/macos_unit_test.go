@@ -195,7 +195,7 @@ case "$*" in
     if [ "$code" = 0 ]; then
       printf '{"Action":"output","Output":"ok  \\t%s\\t901.4s\\n"}\n' "$cli"
     else
-      printf '{"Action":"run","Test":"TestB"}\n{"Action":"output","Test":"TestB","Output":"TestB says why\\n"}\n{"Action":"fail","Test":"TestB","Elapsed":1}\n'
+      printf '{"Action":"run","Test":"TestE"}\n{"Action":"output","Test":"TestE","Output":"TestE says why\\n"}\n{"Action":"fail","Test":"TestE","Elapsed":1}\n'
       printf '{"Action":"output","Output":"FAIL\\t%s\\t77.0s\\n"}\n' "$cli"
     fi
     exit "$code"
@@ -274,7 +274,7 @@ func runMacOSUnitStep(t *testing.T, index string, fake map[string]string) (out s
 	write(filepath.Join(ci, "cli-pinned-tests.txt"), "2 TestA\n")
 	write(filepath.Join(ci, "macos-beside-packages.txt"), "0 example.com/niwa/internal/gate\n2 example.com/niwa/internal/removal\n")
 	write(filepath.Join(bin, "go"), standInGo)
-	write(filepath.Join(fakeDir, "tests"), "TestD\nTestB\nTestA\nTestC\n")
+	write(filepath.Join(fakeDir, "tests"), "TestD\nTestB\nTestA\nTestC\nTestE\n")
 	for name, text := range fake {
 		write(filepath.Join(fakeDir, name), text)
 	}
@@ -312,7 +312,7 @@ func TestTheMacOSUnitStepKeepsBothResults(t *testing.T) {
 		cliPassed  = "\nexample.com/niwa/internal/cli, this shard's part: passed in "
 		cliFailed  = "::error::example.com/niwa/internal/cli, this shard's part: FAILED (exit "
 	)
-	part1, gate := "cli ^(TestB)$", "package example.com/niwa/internal/gate"
+	part1, gate := "cli ^(TestE)$", "package example.com/niwa/internal/gate"
 	for _, tc := range []struct {
 		name  string
 		index string
@@ -329,7 +329,7 @@ func TestTheMacOSUnitStepKeepsBothResults(t *testing.T) {
 		{name: "the package fails last", index: "0", fake: map[string]string{"package-exit": "1", "slow/package": ""}, red: true,
 			runs: []string{gate, part1}, want: []string{cliOK, gateFail, gateFailed, cliPassed}, lacks: []string{cliFailed}},
 		{name: "the part fails first", index: "0", fake: map[string]string{"cli-exit": "1", "slow/package": ""}, red: true,
-			runs: []string{gate, part1}, want: []string{"TestB says why\n", cliFail, gateOK, gatePassed, cliFailed + "1)"}, lacks: []string{gateFailed}},
+			runs: []string{gate, part1}, want: []string{"TestE says why\n", cliFail, gateOK, gatePassed, cliFailed + "1)"}, lacks: []string{gateFailed}},
 		{name: "the part fails last", index: "0", fake: map[string]string{"cli-exit": "1", "slow/cli": ""}, red: true,
 			runs: []string{gate, part1}, want: []string{cliFail, gateOK, gatePassed, cliFailed + "1)"}, lacks: []string{gateFailed}},
 		{name: "both fail", index: "0", fake: map[string]string{"cli-exit": "2", "package-exit": "1"}, red: true,
@@ -340,16 +340,16 @@ func TestTheMacOSUnitStepKeepsBothResults(t *testing.T) {
 			runs: []string{gate}, want: []string{"\nTestD\n", gateOK, gatePassed, cliFailed + "3)"}, lacks: []string{gateFailed}},
 		{name: "the list holds no test", index: "0", fake: map[string]string{"tests": "", "slow/package": ""}, red: true,
 			runs: []string{gate}, want: []string{gateOK, gatePassed, cliFailed}, lacks: []string{gateFailed}},
-		{name: "the part gets no test", index: "1", fake: map[string]string{"tests": "TestB\n"}, red: true,
+		{name: "the part gets no test", index: "1", fake: map[string]string{"tests": "TestE\n"}, red: true,
 			want: []string{"::error::this shard picked no internal/cli tests", cliFailed + "1)"}},
-		{name: "a part with nothing beside it", index: "1", runs: []string{"cli ^(TestC)$"},
+		{name: "a part with nothing beside it", index: "1", runs: []string{"cli ^(TestB)$"},
 			want: []string{cliOK, cliPassed}, lacks: []string{"beside", "::error::"}},
 		{name: "a part with nothing beside it fails", index: "1", fake: map[string]string{"cli-exit": "1"}, red: true,
-			runs: []string{"cli ^(TestC)$"}, want: []string{cliFail, cliFailed + "1)"}},
-		{name: "the third part", index: "2", runs: []string{"package example.com/niwa/internal/removal", "cli ^(TestA|TestD)$"},
+			runs: []string{"cli ^(TestB)$"}, want: []string{cliFail, cliFailed + "1)"}},
+		{name: "the third part", index: "2", runs: []string{"package example.com/niwa/internal/removal", "cli ^(TestA|TestC)$"},
 			want: []string{cliOK, "ok  \texample.com/niwa/internal/removal\t"}},
 		{name: "the fourth part", index: "3", fake: map[string]string{"tests": "TestD\nTestB\nTestA\nTestC\nTestE\n"},
-			runs: []string{"cli ^(TestE)$"}, want: []string{cliOK, cliPassed}, lacks: []string{"beside", "::error::"}},
+			runs: []string{"cli ^(TestD)$"}, want: []string{cliOK, cliPassed}, lacks: []string{"beside", "::error::"}},
 		{name: "the other packages, a new one among them", index: "", runs: []string{"package example.com/niwa/cmd example.com/niwa/internal/new"},
 			want: []string{"this shard runs 2 of 5 packages"}, lacks: []string{"::error::"}},
 		{name: "no package is left for the last job", index: "", red: true,
