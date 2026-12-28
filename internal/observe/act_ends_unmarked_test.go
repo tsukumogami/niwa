@@ -15,8 +15,6 @@ import (
 // gone, between an act's stop and its end. The act stopped it and sent no wake,
 // so what it writes has to stay findable: a state that says the session was cut
 // off never stands without the session's marker.
-//
-// It uses only what main's tests have, so it runs on main and on a branch.
 func TestASessionThatEndsUnderAnActKeepsItsMarker(t *testing.T) {
 	quiet := func(l Liveness) func(context.Context, []TreeQuery) map[string]TreeReading {
 		return func(context.Context, []TreeQuery) map[string]TreeReading {

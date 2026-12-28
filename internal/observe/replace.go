@@ -99,9 +99,12 @@ func removeWatcherVersion(home string, pid int) {
 // in flight, since it can't be told apart from one; the error names it.
 //
 // A state whose session has no marker is passed over: an act starts only on a
-// watched session, whose marker stays until the act is settled, so such a state
-// is what an ended watcher left, and no watcher will ever drain it. A marker
-// that can't be read, or looked for, counts as there.
+// watched session, whose marker this version's watcher keeps until the act is
+// settled, so such a state is what an ended watcher left, and no watcher will
+// ever drain it. An older watcher may remove the marker of a session that ended
+// under an act, but it removes the state right after, so there is no in_flight
+// to read then either way. A marker that can't be read, or looked for, counts
+// as there.
 func ActInFlight(home string) (bool, error) {
 	ids, err := unstickSessions(home)
 	if err != nil {

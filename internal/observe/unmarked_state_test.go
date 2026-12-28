@@ -145,7 +145,8 @@ func TestAnActEndingBetweenMarkerAndStateKeepsItsSession(t *testing.T) {
 
 // TestAMoveCutShortWaitsForAnAct has an act under way under the old id of a
 // move whose state couldn't be moved. The move is finished once the act is
-// settled, so its owed wake ends up under the marker that is left.
+// settled, so its owed wake ends up under the marker that is left. Until then
+// the old id's session isn't called gone, though its row went to the new id.
 func TestAMoveCutShortWaitsForAnAct(t *testing.T) {
 	release := make(chan struct{})
 	h, instance := newMarkHarness(t, func(UnstickRequest) UnstickResult {
@@ -161,7 +162,11 @@ func TestAMoveCutShortWaitsForAnAct(t *testing.T) {
 	if err := WriteMarker(hostdir.ObserverWatchedDir(h.home), next); err != nil {
 		t.Fatal(err)
 	}
+	h.goAway()
 	pass(t, h.w)
+	if got := h.w.last[sessA].Class; got == ClassGone {
+		t.Error("the session was called gone during its move")
+	}
 	if ids := watchedIDs(t, h.home); len(ids) != 2 || !hasState(t, h.home, sessA) || hasState(t, h.home, sessB) {
 		t.Fatalf("the move went on during the act: markers %v", ids)
 	}
@@ -216,6 +221,13 @@ func TestAStartClearsStatesWithNoMarker(t *testing.T) {
 			write(t, watched(home, sessB+markerSuffix), "{")
 		}},
 		"nothing owed, a move that names it": {st: keptState(armAt), stays: true, setUp: func(t *testing.T, home string) {
+			m := testMarker(sessB)
+			m.PreviousID = sessA
+			if err := WriteMarker(hostdir.ObserverWatchedDir(home), m); err != nil {
+				t.Fatal(err)
+			}
+		}},
+		"a wake owed, a move that names it": {st: with(func(st *UnstickState) { st.PendingWake = owed() }), stays: true, says: "it is owed a wake for its stop at 20", setUp: func(t *testing.T, home string) {
 			m := testMarker(sessB)
 			m.PreviousID = sessA
 			if err := WriteMarker(hostdir.ObserverWatchedDir(home), m); err != nil {
@@ -332,5 +344,21 @@ func TestAStartingWatcherClearsUnmarkedStates(t *testing.T) {
 	}
 	if hasState(t, home, sessA) {
 		t.Error("the state is still there")
+	}
+}
+
+// TestAStartFillsInBeforeItClearsStates starts over the state of a live session
+// that has no marker yet. The fill-in writes it one, so the state stays.
+func TestAStartFillsInBeforeItClearsStates(t *testing.T) {
+	home := testHome(t)
+	if err := WriteUnstickState(home, sessA, keptState(armAt)); err != nil {
+		t.Fatal(err)
+	}
+	r := &fakeReader{listing: runner.Listing{Rows: []runner.Row{busy(sessA, "aaaaaaaa")}}}
+	f := &fakeFillIn{reader: r, markers: []Marker{testMarker(sessA)}}
+	runUntil(t, Config{Home: home, Reader: r, FillIn: f.fill, Interval: time.Hour, LockWait: 100 * time.Millisecond})
+	waitPasses(t, home, 1)
+	if got := dialogState(t, home, sessA); !got.LastAttempt.Equal(armAt) {
+		t.Errorf("state = %+v, want the attempt from before the start", got)
 	}
 }

@@ -318,9 +318,10 @@ func unmarked(home, session string) bool {
 // it, so only a person can see to it. One that can't be read stays too.
 //
 // It runs once, under the watcher's lock and before the first pass, so no act
-// is under way. A marker counts as there when it can't be read, and so does the
-// earlier id a marker still names, whose move isn't finished. While any marker
-// can't be read nothing is removed, since it could name such an id.
+// is under way. A marker counts as there when it can't be read. The state under
+// an earlier id some marker still names isn't removed either, since that
+// session's move may not be finished, and while any marker can't be read nothing
+// is, since it could name such an id.
 func clearUnmarkedStates(cfg Config) {
 	say := func(err error) { fmt.Fprintf(cfg.Log, "niwa observe: %v\n", err) }
 	ids, err := unstickSessions(cfg.Home)
@@ -334,7 +335,7 @@ func clearUnmarkedStates(cfg Config) {
 		moving[m.PreviousID] = true
 	}
 	for _, id := range ids {
-		if moving[id] || !unmarked(cfg.Home, id) {
+		if !unmarked(cfg.Home, id) {
 			continue
 		}
 		st, err := ReadUnstickState(cfg.Home, id)
@@ -343,10 +344,10 @@ func clearUnmarkedStates(cfg Config) {
 			continue
 		}
 		if owed := st.owed(); owed != "" {
-			say(fmt.Errorf("session %s has no marker, so it isn't watched, but %s says %s; look at the session, and remove the file once nothing is owed", id, filepath.Join(UnstickDir(cfg.Home), id+".json"), owed))
+			say(fmt.Errorf("session %s has no marker, so it isn't watched, but %s says %s; look at the session, if its instance is still there, and remove the file once nothing is owed", id, filepath.Join(UnstickDir(cfg.Home), id+".json"), owed))
 			continue
 		}
-		if len(bad) > 0 {
+		if moving[id] || len(bad) > 0 {
 			continue
 		}
 		if err := RemoveUnstickState(cfg.Home, id); err != nil {
