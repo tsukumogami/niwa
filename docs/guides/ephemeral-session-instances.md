@@ -1395,17 +1395,18 @@ names those as well: to move too, or as what the next run can ask about. Moving 
 nothing in the folder: unpushed commits and uncommitted files go with it. It does give
 up the wake. The destroy that follows removes the session's record with the root, and
 while the workspace stands, `niwa reap`, or another command that reaps, can drop the
-record of a session Claude Code no longer lists. Until one of them has run, moving the folder
-back to where it was undoes the move. Before you move it, make its clones independent
-as above, because they can't read their history once the mirrors are gone. A linked
-git worktree in the folder needs `git worktree repair` with its new path, run in the
-clone it belongs to.
+record of a session Claude Code no longer lists. Until one of them has run, moving the
+folder back to where it was undoes the move. Before you move it, make its clones
+independent as above, because they can't read their history once the mirrors are gone.
+A linked git worktree in the folder needs `git worktree repair` with its new path, run
+in the clone it belongs to.
 Where a program that hosts Claude Code holds one of them as well, it names what
 ends the hold instead, since `--force` doesn't go past a hold.
 
 A directory under the root that niwa doesn't list as an instance goes with the
 root, so a wake owed for work in it stops `niwa destroy --workspace` too, and
-`niwa destroy` at a root with no instances. No `--force` applies to such a directory:
+`niwa destroy` at a root with no instances. When an instance stops it first, the
+refusal names the directory's wake as well. No `--force` applies to such a directory:
 read or copy out what it holds, its git clones as above, remove it by hand, and then
 run the same command again. The refusal names every such directory, since a wake owed
 for work in one that is gone keeps the others. While niwa can't read the workspace's

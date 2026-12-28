@@ -63,14 +63,14 @@ func repairWholeFirst(workspaceRoot string, owing, loose []string) string {
 		}
 	}
 	// With one of them gone, the next run would ask for these.
-	stateless, unlisted := mayBeNext(workspaceRoot, owing, loose)
-	next := append(slices.Clone(unlisted), stateless...)
+	nextUnread, others := mayBeNext(workspaceRoot, owing, loose)
+	next := append(others, nextUnread...)
 	away := append(slices.Clone(unread), loose...)
 	var way string
 	if len(away) == 0 {
 		way = "before anything is removed, " + repairWith(nil)
 	} else {
-		way = "before anything is removed, " + repairWith(append(unread, stateless...))
+		way = "before anything is removed, " + repairWith(append(unread, nextUnread...))
 	}
 	if len(inside) > 0 {
 		way += "; where that can't be done, niwa destroy inside the folder " + strings.Join(inside, " or ") + " says what else there is to do"
@@ -100,29 +100,35 @@ func moveOut(names []string) string {
 }
 
 // mayBeNext are the folders under the root that may be the one a session worked in as
-// far as niwa can tell, once that one is gone: stateless are the instances whose own
-// state doesn't say where they were made, and unlisted the directories niwa doesn't
-// list, by the names onDisk gives them. Half-removed ones are left out, and so are
-// the instances owing and the names told, which the refusal has already. Both are
-// empty when they can't be listed, which destroy --workspace refuses for by itself.
-func mayBeNext(workspaceRoot string, owing, told []string) (stateless, unlisted []string) {
+// far as niwa can tell, once that one is gone: unread are the instances whose own
+// state can't be read, and others those whose state doesn't say where they were made
+// and the directories niwa doesn't list, by the names onDisk gives them. Half-removed
+// ones are left out, and so are the instances owing and the names told, which the
+// refusal has already. Both are empty when they can't be listed, which destroy
+// --workspace refuses for by itself.
+func mayBeNext(workspaceRoot string, owing, told []string) (unread, others []string) {
 	add := func(names []string, dir string) []string {
 		if name := onDisk(dir); !workspace.IsLeftoverShape(dir) && !slices.Contains(told, name) {
 			names = append(names, name)
 		}
 		return names
 	}
-	instances, _ := workspace.EnumerateInstances(workspaceRoot)
-	for _, dir := range instances {
-		if st, err := workspace.LoadState(dir); (err != nil || st.Root == "") && !slices.Contains(owing, dir) {
-			stateless = add(stateless, dir)
-		}
-	}
 	dirs, _ := workspace.UnlistedDirs(workspaceRoot)
 	for _, dir := range dirs {
-		unlisted = add(unlisted, dir)
+		others = add(others, dir)
 	}
-	return stateless, unlisted
+	instances, _ := workspace.EnumerateInstances(workspaceRoot)
+	for _, dir := range instances {
+		if slices.Contains(owing, dir) {
+			continue
+		}
+		if st, err := workspace.LoadState(dir); err != nil {
+			unread = add(unread, dir)
+		} else if st.Root == "" {
+			others = add(others, dir)
+		}
+	}
+	return unread, others
 }
 
 // mayHaveWorkedIn says why the folders next matter once those named gone are away.
@@ -245,59 +251,76 @@ func owedWakesInWorkspace(workspaceRoot string, instances []string) error {
 		}
 	}
 	var items []removalpass.PreflightItem
-	ask := func(what, dir, at string) bool {
-		found := removalpass.OwedWakeItemsAt(workspaceRoot, dir, at)
-		if len(found) == 0 {
-			return false
-		}
-		found[0].Reason = what + removalpass.SanitizeRemovalGateText(filepath.Base(dir), 80) + ": " + found[0].Reason
-		items = append(items, found...)
-		return true
-	}
-	// loose has the unlisted directories by the names the reasons give, and looseAt
-	// as onDisk gives them.
-	var owing, loose, looseAt, ways []string
+	var owing []string
 	for _, inst := range instances {
-		if ask("", inst, inst) {
+		if found := removalpass.OwedWakeItemsAt(workspaceRoot, inst, inst); len(found) > 0 {
+			items = append(items, namedFirst("", inst, found)...)
 			owing = append(owing, inst)
 		}
 	}
-	if len(owing) > 0 {
-		ways = append(ways, owedWakeWay(workspaceRoot, owing, items))
+	loose := unlistedWakes(workspaceRoot, unlisted)
+	if len(items)+len(loose.items) == 0 {
+		return nil
 	}
-	inUnlisted := false
+	return owedWakeError("nothing was destroyed", append(slices.Clone(items), loose.items...), wholeWakeWay(workspaceRoot, owing, items, loose, ""))
+}
+
+// namedFirst is found, the reasons about dir, with its name before the first.
+func namedFirst(what, dir string, found []removalpass.PreflightItem) []removalpass.PreflightItem {
+	found[0].Reason = what + removalpass.SanitizeRemovalGateText(filepath.Base(dir), 80) + ": " + found[0].Reason
+	return found
+}
+
+// looseWakes are the wakes owed for directories niwa doesn't list. When there is
+// one, names has every directory that is in the way, by the names the reasons give,
+// and at has them as onDisk gives them.
+type looseWakes struct {
+	items     []removalpass.PreflightItem
+	names, at []string
+}
+
+// unlistedWakes asks for the owed wakes of the directories unlisted.
+func unlistedWakes(workspaceRoot string, unlisted []string) looseWakes {
+	var found looseWakes
 	for _, at := range unlisted {
 		dir := at
 		if name, ok := workspace.ParseHoldingName(filepath.Base(at)); ok {
 			dir = filepath.Join(workspaceRoot, name)
 		}
-		owes := ask("directory ", dir, at)
-		inUnlisted = inUnlisted || owes
+		items := removalpass.OwedWakeItemsAt(workspaceRoot, dir, at)
+		if len(items) > 0 {
+			found.items = append(found.items, namedFirst("directory ", dir, items)...)
+		}
 		// A half-removed instance blocks only while something is owed for it.
-		if owes || !workspace.IsLeftoverShape(at) {
-			loose = append(loose, removalpass.SanitizeRemovalGateText(filepath.Base(dir), 80))
-			looseAt = append(looseAt, onDisk(at))
+		if len(items) > 0 || !workspace.IsLeftoverShape(at) {
+			found.names = append(found.names, removalpass.SanitizeRemovalGateText(filepath.Base(dir), 80))
+			found.at = append(found.at, onDisk(at))
 		}
 	}
-	if inUnlisted {
-		ways = append(ways, unlistedWakeWay(loose))
+	if len(found.items) == 0 {
+		return looseWakes{}
 	}
+	return found
+}
+
+// wholeWakeWay names the ways on for a destroy of the whole workspace that is
+// refused for the instances owing, items being the reasons for them, and for loose.
+// lead goes before the way on for the instances. It names no removal while a repair
+// can tell more: what it would remove may be the one the wake belongs to. Otherwise
+// it ends with the folders the next run can ask about once these are gone.
+func wholeWakeWay(workspaceRoot string, owing []string, items []removalpass.PreflightItem, loose looseWakes, lead string) string {
+	if repairable(items) || repairable(loose.items) {
+		return repairWholeFirst(workspaceRoot, owing, loose.at)
+	}
+	var ways []string
 	if len(owing) > 0 {
-		stateless, others := mayBeNext(workspaceRoot, owing, looseAt)
-		ways[0] += askedNext(folderNames(owing), append(others, stateless...))
+		ways = append(ways, lead+owedWakeWay(workspaceRoot, owing, items))
 	}
-	if len(items) == 0 {
-		return nil
+	if len(loose.items) > 0 {
+		ways = append(ways, unlistedWakeWay(loose.names))
 	}
-	// The whole workspace names no removal while a repair can tell more: what it
-	// would remove may be the one the wake belongs to.
-	if repairable(items) {
-		if !inUnlisted {
-			looseAt = nil
-		}
-		ways = []string{repairWholeFirst(workspaceRoot, owing, looseAt)}
-	}
-	return owedWakeError("nothing was destroyed", items, strings.Join(ways, "; "))
+	unread, others := mayBeNext(workspaceRoot, owing, loose.at)
+	return strings.Join(ways, "; ") + askedNext(append(folderNames(owing), loose.at...), append(others, unread...))
 }
 
 // unlistedWakeWay is the way out for the directories names, which niwa doesn't list
@@ -310,9 +333,10 @@ func unlistedWakeWay(names []string) string {
 }
 
 // owedWakeWayUnheld is what a refused --workspace says about the instances owing,
-// each kept for an owed wake. For one a program that hosts Claude Code holds as
-// well it names what ends the hold, which --force doesn't go past, and for the
-// others owedWakeWay, or only the repair when one of the reasons names one.
+// each kept for an owed wake, and about the wakes owed for directories niwa doesn't
+// list, which nothing before it named. For an instance a program that hosts Claude
+// Code holds as well it names what ends the hold, which --force doesn't go past, and
+// for the others wholeWakeWay. It is empty when no wake is owed.
 func owedWakeWayUnheld(workspaceRoot string, owing []removalpass.DestroyKept) string {
 	var free, ways []string
 	var items []removalpass.PreflightItem
@@ -325,11 +349,14 @@ func owedWakeWayUnheld(workspaceRoot string, owing []removalpass.DestroyKept) st
 		free = append(free, inst)
 		items = append(items, wakesOwed(k)...)
 	}
-	if repairable(items) {
-		ways = append(ways, repairWholeFirst(workspaceRoot, free, nil))
-	} else if len(free) > 0 {
-		stateless, others := mayBeNext(workspaceRoot, free, nil)
-		ways = append(ways, "for a session niwa owes a wake, one by one, before --workspace: "+owedWakeWay(workspaceRoot, free, items)+askedNext(folderNames(free), append(others, stateless...)))
+	// Directories that can't be listed are a refusal of their own, later.
+	unlisted, _ := workspace.UnlistedDirs(workspaceRoot)
+	loose := unlistedWakes(workspaceRoot, unlisted)
+	for _, it := range loose.items {
+		ways = append(ways, it.Reason)
+	}
+	if way := wholeWakeWay(workspaceRoot, free, items, loose, "for a session niwa owes a wake, one by one, before --workspace: "); way != "" {
+		ways = append(ways, way)
 	}
 	return strings.Join(ways, "; ")
 }

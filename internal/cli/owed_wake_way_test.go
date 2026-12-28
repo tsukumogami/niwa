@@ -507,6 +507,84 @@ func TestDestroyWorkspace_AnnouncesAnInstanceWithoutAReadableState(t *testing.T)
 	}
 }
 
+// With a wake owed for a directory niwa doesn't list, an instance whose own state
+// can't be read is what the run after it can ask about, so the first refusal says so.
+func TestDestroyWorkspace_AnUnlistedDirectoryAnnouncesAnInstanceWithoutAState(t *testing.T) {
+	for name, force := range map[string]bool{"unforced": false, "forced": true} {
+		t.Run(name, func(t *testing.T) {
+			root, _ := owedPair(t)
+			loose := filepath.Join(root, "loose")
+			oweLoose(t, loose, false)
+			writeTestFile(t, filepath.Join(root, "free", workspace.StateDir, workspace.StateFile), "{")
+			err, stderr := destroyWhole(t, root, force)
+			assertWakeKept(t, err, stderr, "directory loose: ", "; with loose gone, niwa can't tell whether the session worked in free, so the next run can ask about that too")
+			moveAway(t, loose)
+			err, stderr = destroyWhole(t, root, force)
+			assertWakeKept(t, err, stderr, "free")
+			moveAway(t, filepath.Join(root, "free"))
+			if err, stderr = destroyWhole(t, root, force); err != nil {
+				t.Fatalf("destroy --workspace once the folders were moved out: %v\n%s", err, stderr)
+			}
+			assertDirGone(t, root)
+		})
+	}
+}
+
+// An instance and a directory niwa doesn't list, half-removed or not, are each owed
+// a wake: the refusal for the instance names the directory's too, whatever keeps the
+// instance.
+func TestDestroyWorkspace_NamesTheWakeOfAnUnlistedDirectoryBesideAnInstances(t *testing.T) {
+	for name, tc := range map[string]struct{ half, broken bool }{
+		"half-removed": {half: true}, "a folder": {}, "a folder, one state file unreadable": {broken: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			root, held := owedPair(t)
+			oweWake(t, held, ownerSID)
+			writeTestFile(t, claudeconfig.TranscriptPath(claudeconfig.Dir(enginebase.HomeDir(), os.Getenv), held, ownerSID),
+				`{"type":"assistant","uuid":"call-1","cwd":"`+held+`"}`+"\n")
+			oweLoose(t, filepath.Join(root, "other"), tc.half)
+			want := []string{"directory other: ", "niwa doesn't list the directory other as an instance"}
+			if tc.broken {
+				writeTestFile(t, filepath.Join(observe.UnstickDir(enginebase.HomeDir()), ownerSID+".json"), "{")
+				want = []string{"directory other: ", "a person can move other"}
+			}
+			err, stderr := destroyWhole(t, root, false)
+			assertWakeKept(t, err, stderr, append(want, ownerSID, strayWakeSID)...)
+			if text := err.Error(); strings.Contains(text, "worked in other") {
+				t.Errorf("the refusal names other as a folder the session may have worked in, beside its own wake:\n%s", text)
+			}
+			moveAway(t, filepath.Join(root, "other"))
+			if tc.broken {
+				oweWake(t, held, ownerSID)
+			}
+			if err, stderr = destroyInside(t, held, true); err != nil {
+				t.Fatalf("destroy --force: %v\n%s", err, stderr)
+			}
+			chdirTo(t, root)
+			if err, stderr = destroyWhole(t, root, false); err != nil {
+				t.Fatalf("destroy --workspace once both were out of the way: %v\n%s", err, stderr)
+			}
+			assertDirGone(t, root)
+		})
+	}
+}
+
+// oweLoose makes the directory at, which niwa doesn't list, the folder a session is
+// owed a wake for; half leaves it as a removal that stopped part way does.
+func oweLoose(t *testing.T, at string, half bool) {
+	t.Helper()
+	inner := "work"
+	if half {
+		inner = workspace.StateDir
+	}
+	if err := os.MkdirAll(filepath.Join(at, inner), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	oweWake(t, at, strayWakeSID)
+	writeTestFile(t, claudeconfig.TranscriptPath(claudeconfig.Dir(enginebase.HomeDir(), os.Getenv), at, strayWakeSID),
+		`{"type":"assistant","uuid":"call-2","cwd":"`+at+`"}`+"\n")
+}
+
 // A directory under a holding name gets its own name back when a destroy stops, or
 // keeps the holding one after a crash, so the refusal gives both.
 func TestDestroyWorkspace_ADirectoryToMoveOutUnderAHoldingName(t *testing.T) {

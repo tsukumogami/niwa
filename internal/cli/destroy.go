@@ -975,9 +975,9 @@ func runDestroyWorkspace(cmd *cobra.Command, workspaceRoot, confirm string) (ret
 				owing = append(owing, k)
 			}
 		}
-		way := ""
-		if len(owing) > 0 {
-			way = "; " + owedWakeWayUnheld(workspaceRoot, owing)
+		way := owedWakeWayUnheld(workspaceRoot, owing)
+		if way != "" {
+			way = "; " + way
 		}
 		answer := removalpass.CombineAnswers(answers...)
 		if answer == clidoc.AnswerCouldNotCheck {
