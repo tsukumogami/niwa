@@ -15,7 +15,7 @@ import (
 var clone = map[string]string{
 	"go.mod":                 "module example.com/lib\n\ngo 1.26\n",
 	"lib.go":                 "package lib\n\nfunc Answer() int { return 1 }\n",
-	checkrun.ListFile:        lastRelease + " no-earlier-release\n",
+	checkrun.ListFile:        "",
 	consumerDir + "/go.mod":  "module example.com/outside\n\ngo 1.25\n\nrequire example.com/lib v0.0.0\n",
 	consumerDir + "/main.go": "package main\n\nimport \"example.com/lib\"\n\nfunc main() { println(lib.Answer()) }\n",
 }
@@ -77,7 +77,7 @@ func check(t *testing.T, root string) (string, error) {
 }
 
 func TestTheFirstReleaseIsReportedAndDeclared(t *testing.T) {
-	root := newClone(t, nil)
+	root := newClone(t, map[string]string{checkrun.ListFile: lastRelease + " no-earlier-release\n"})
 	undeclared := newClone(t, map[string]string{checkrun.ListFile: "formats-frozen no-earlier-release\n"})
 	for _, c := range []struct {
 		name, root, ci string
@@ -98,6 +98,37 @@ func TestTheFirstReleaseIsReportedAndDeclared(t *testing.T) {
 		}
 		if want += didNotRun + "no-earlier-release\n"; out != want {
 			t.Errorf("%s: the check printed\n%swant\n%s", c.name, out, want)
+		}
+	}
+}
+
+// Each check that finds a release to compare with refuses its own
+// no-earlier-release line, and still makes the comparison.
+func TestADeclaredFirstReleaseThatIsPastFails(t *testing.T) {
+	stale := func(check string) string {
+		return checkrun.ListFile + ` still declares "` + check + ` no-earlier-release"`
+	}
+	root := published(t)
+	commit(t, root, map[string]string{
+		checkrun.ListFile: lastRelease + " no-earlier-release\nformats-frozen no-earlier-release\n",
+		"lib.go":          "package lib\n\nfunc Answer() int { return 1 }\n\nfunc Added() {}\n",
+		noteV1:            editedBody,
+	})
+	for check, want := range map[string][]string{
+		"compatibility":  {stale(lastRelease)},
+		"formats-frozen": {stale("formats-frozen"), noteV1 + " was edited since v1.1.0"},
+	} {
+		status, stdout, stderr := runIn(t, root, check)
+		if status != 1 {
+			t.Errorf("%s exited %d, want 1", check, status)
+		}
+		for _, w := range want {
+			if !strings.Contains(stderr, w) {
+				t.Errorf("%s printed %q, want it to say %q", check, stderr, w)
+			}
+		}
+		if check == "compatibility" && !strings.Contains(stdout, "v1.1.0") {
+			t.Errorf("compatibility printed\n%s\nwant its comparison with v1.1.0", stdout)
 		}
 	}
 }
@@ -284,7 +315,8 @@ func TestAReleaseTheCloneCantShowFailsInCI(t *testing.T) {
 		t.Fatal(err)
 	}
 	full := published(t)
-	commit(t, full, map[string]string{checkrun.ListFile: string(list)})
+	write(t, full, checkrun.ListFile, string(list))
+	commit(t, full, nil)
 	shallow := filepath.Join(t.TempDir(), "clone")
 	run(t, t.TempDir(), "clone", "-q", "--depth", "1", "file://"+full, shallow)
 	noTags := filepath.Join(t.TempDir(), "clone")

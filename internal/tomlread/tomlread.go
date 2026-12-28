@@ -87,12 +87,17 @@ func ReadFile(path string) ([]byte, error) {
 		return nil, err
 	}
 	defer f.Close()
-	data, err := io.ReadAll(io.LimitReader(f, MaxBytes+1))
+	return ReadFrom(path, f)
+}
+
+// ReadFrom is ReadFile for a file the caller has opened; source names it.
+func ReadFrom(source string, r io.Reader) ([]byte, error) {
+	data, err := io.ReadAll(io.LimitReader(r, MaxBytes+1))
 	if err != nil {
 		return nil, err
 	}
 	if len(data) > MaxBytes {
-		return nil, &LimitError{Source: path, limit: limitBytes}
+		return nil, &LimitError{Source: source, limit: limitBytes}
 	}
 	return data, nil
 }

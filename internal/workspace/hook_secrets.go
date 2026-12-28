@@ -107,24 +107,13 @@ func (l *hookLayers) overlayErrLayer() string {
 
 // RecordedChoices is the state of the workspace at root, which says whether it uses
 // a personal config and which overlay, and is empty for one that never recorded
-// any. The caller has loaded the workspace's config, so a state that isn't there
-// beside a config that is gone too isn't a workspace without choices: its .niwa was
-// taken away meanwhile, and that is an error. An apply swaps that directory in two
-// steps, so a missing state is read again once the config is seen to be there.
+// any.
 func RecordedChoices(root string) (*InstanceState, error) {
-	for range 2 {
-		state, err := LoadState(root)
-		if err == nil {
-			return state, nil
-		}
-		if !errors.Is(err, os.ErrNotExist) {
-			return nil, InLayer(LayerWorkspace, fmt.Errorf("reading the workspace's state: %w", config.PathLast(err)))
-		}
-		if _, err := os.Stat(filepath.Join(root, config.ConfigDir, config.ConfigFile)); err != nil {
-			return nil, InLayer(LayerWorkspace, fmt.Errorf("the workspace's configuration was there and is not any more: %w", config.PathLast(err)))
-		}
+	r, err := ReadRootRecords(root)
+	if err != nil {
+		return nil, err
 	}
-	return &InstanceState{}, nil
+	return r.Choices()
 }
 
 // readHookLayers reads the personal config and the overlay. The error is a

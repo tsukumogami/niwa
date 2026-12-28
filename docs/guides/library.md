@@ -302,7 +302,9 @@ run one after another, and `Release` waits for the one that is running. A
 verdict still waiting then gets the reason `lock-released`.
 
 `v.WriteJSON(w)` writes the document `niwa reap --verdict-only --json` prints for
-the instance.
+the instance. The order of the units in a `niwa reap --verdict-only --json`
+document isn't promised and changes from one run to the next: find a unit by its
+`instance`.
 
 ## A session's authority
 
@@ -832,9 +834,8 @@ since the last release:
   doesn't carry a line for `SomeType`.
 
 With nothing declared, any notes pass, and so does a file that doesn't exist.
-Until a release holds `compat/consumer`, every line of `compat/breaking.txt`
-counts as declared since the last release. The command needs the full history and
-the release tags too, and fails without them. It builds nothing.
+The command needs the full history and the release tags too, and fails without
+them. It builds nothing.
 
 To see the names it asks for, run `go run ./compat/check declared-breaks`, which
 prints them one to a line.
@@ -950,18 +951,14 @@ adopts the program, as koto's action runner does on Linux, or when they can't
 tell. A plain shell runs them. `go test` prints the line only with `-v` or when
 it fails.
 
-Until a release holds `compat/consumer`, the compatibility check prints
-`compat-last-release: did not run: no-earlier-release`, which is declared.
-Until one holds `formats/index.json`, the check of released definitions prints
-`formats-frozen: did not run: no-earlier-release`, which is declared too.
+`compat/did-not-run.txt` is empty: releases hold both `compat/consumer` and
+`formats/index.json`, so `compatibility` and `formats-frozen` each have an earlier
+release to compare with.
 
-Neither line is a failure: when nothing else is wrong, the command exits 0. So
-until that release a renamed function passes `compatibility`, declared or not,
-once `compat/consumer` builds with the new name, and an edited definition passes
-`formats-frozen`. To see a refusal before then, run `release-notes`, which asks
-for every line of `compat/breaking.txt`, or the tests in `compat/check` that build
-an earlier release of their own, such as `TestARenameFailsUntilItIsDeclared` and
-`TestAReleasedDefinitionIsFrozen`.
+A declared `no-earlier-release` that no longer happens fails the check, with `CI`
+set or without it: once an earlier release is found, the check asks for the line
+to be taken out of `compat/did-not-run.txt`. Otherwise the line would hide a later
+run that found no release to compare with.
 
 ### What the checks don't cover yet
 

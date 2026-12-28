@@ -855,8 +855,10 @@ shared group such as macOS's `staff` or a Linux host's `users` doesn't pass. Any
 write bit, the group's or everyone's, is also allowed when a directory on the
 way from your home directory to the jobs directory is closed to other
 accounts: yours, with no search bit for others, and none for its group
-unless that group is your private one. Claude Code makes `~/.claude` 0700,
-so a jobs directory made 0775 under a umask of 002 inside it passes. A
+unless that group is your private one. Under a umask of 002 Claude Code makes
+`~/.claude` 0775 too (seen with Claude Code 2.1.353), which isn't closed, so a
+jobs directory made 0775 inside it passes only when its group is your private
+one. Inside a `~/.claude` of mode 0700 it passes whatever its group is. A
 symbolic link on the way closes nothing. The check before `claude rm` uses
 both rules, the private group and the closed directory, so the two agree on
 which jobs directories to trust. Anything else says nothing

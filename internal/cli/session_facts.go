@@ -181,7 +181,37 @@ func reviewFactsCommand(out io.Writer, jsonOut, lastMsg bool, m reviewMatch, tar
 		return clidoc.Encode(out, facts)
 	}
 	printSessionFacts(out, c, facts, now)
+	if r := row.Review; r != nil && r.Need == clidoc.ReviewNeedUnavailable {
+		fmt.Fprintf(out, "  need:     %s (%s)\n", reviewNeedReasonText(r.NeedReason), r.NeedReason)
+	}
 	return nil
+}
+
+// reviewNeedReasonText says why a review's need is unavailable, for a line of
+// text. The reason is one of clidoc.ReviewNeedReasons, as the review's
+// listing row has it.
+func reviewNeedReasonText(reason string) string {
+	switch reason {
+	case clidoc.ReviewNeedReasonKotoVersion:
+		return "niwa can't raise or check the review's need: at the last watch pass koto was missing or older than " + watch.KotoReviewNeedMinVersion + ", or its version couldn't be read"
+	case clidoc.ReviewNeedReasonNoSessionID:
+		return "niwa can't raise or check the review's need: its record holds no usable session id"
+	case clidoc.ReviewNeedReasonAnchorForeign:
+		return "niwa can't raise or check the review's need: its session in koto was opened with a key that isn't this review's"
+	case clidoc.ReviewNeedReasonInvalidRecord:
+		return "niwa can't raise or check the review's need: the need fields in its record fail niwa's check"
+	case clidoc.ReviewNeedReasonTooManyNeeds:
+		return "the review's need wasn't raised: the limit on open needs is reached or koto couldn't check it"
+	case clidoc.ReviewNeedReasonRaiseFailed:
+		return "the review's need may not have been raised: niwa's last try failed, and a later watch pass can try again"
+	case clidoc.ReviewNeedReasonWithdrawFailed:
+		return "niwa couldn't finish replacing an earlier draft's need, so the review's open needs may be out of date"
+	case clidoc.ReviewNeedReasonWaitFailed:
+		return "niwa couldn't read or record the review's needs or wait in koto, so its need may be missing or its answer may not wake the review"
+	case clidoc.ReviewNeedReasonClearFailed:
+		return "niwa couldn't read or clear the review's wait in koto, so its needs and wait there may be out of date"
+	}
+	return "niwa can't say whether the review's need is raised: its record gives no reason this niwa knows"
 }
 
 // printSessionFacts prints the facts for a person. It never prints the

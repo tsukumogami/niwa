@@ -13,6 +13,7 @@ import (
 
 	"github.com/tsukumogami/niwa/internal/authcheck"
 	"github.com/tsukumogami/niwa/internal/authority"
+	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
@@ -115,7 +116,9 @@ var resolveHookAuthority = func(sessionID, instanceRoot string) (authority.Check
 	if !ok {
 		return authority.CheckDoc{}, fmt.Errorf("%s is in no instance of a niwa workspace", instanceRoot)
 	}
-	doc, err := authcheck.Bind(sessionID, found, nil, authcheck.NewBindReader())
+	reads := authcheck.NewBindReader()
+	reads.Find = config.Discover
+	doc, err := authcheck.Bind(sessionID, found, nil, reads)
 	if err != nil {
 		return authority.CheckDoc{}, readError("%v", err)
 	}
