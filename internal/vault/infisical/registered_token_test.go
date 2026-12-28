@@ -3,11 +3,14 @@ package infisical
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/tsukumogami/niwa/internal/secret"
+	"github.com/tsukumogami/niwa/internal/vault"
 )
 
 const madeUpToken = "made-up.access.token"
@@ -86,5 +89,48 @@ start=${token%"$rest"}
 				}
 			})
 		}
+	}
+}
+
+// A token the client inherits is not in an error, whichever call prints it.
+func TestErrorsHoldNoInheritedToken(t *testing.T) {
+	const token = "made-up-inherited-token"
+	t.Setenv(tokenEnvVar, token)
+	ctx := context.Background()
+	for name, script := range map[string]string{
+		"a refused call":            `printf 'at %s.\n' "$INFISICAL_TOKEN" >&2; exit 3`,
+		"output that can't be read": `printf 'at %s.\n' "$INFISICAL_TOKEN" | tee /dev/stderr`,
+	} {
+		client := stubCommander{path: writeInfisicalStub(t, probeAnswersAtOnce+"\n"+script)}
+		_, _, err := runInfisicalExport(ctx, client, "p", "dev", "/", "")
+		if err == nil || !strings.Contains(err.Error(), "at ***.") || strings.Contains(err.Error(), token) {
+			t.Errorf("%s: the export's error is %v", name, err)
+		}
+	}
+	client := stubCommander{path: writeInfisicalStub(t, `printf 'at %s.\n' "$INFISICAL_TOKEN" >&2; exit 3`)}
+	err := CreateSecretsFolder(ctx, client, "p", "dev", "/x")
+	if err == nil || !strings.Contains(err.Error(), "at ***.") || strings.Contains(err.Error(), token) {
+		t.Errorf("the folder's error is %v", err)
+	}
+}
+
+// Which failure it was is read from what the client printed, not from what niwa
+// shows of it.
+func TestFailuresAreReadFromWhatTheClientPrinted(t *testing.T) {
+	const script = `printf 'error: %s\n' "$MADE_UP_TOKEN" >&2; exit 1`
+	ctx := context.Background()
+
+	t.Setenv("MADE_UP_TOKEN", "session expired")
+	client := stubCommander{path: writeInfisicalStub(t, probeAnswersAtOnce+"\n"+script)}
+	_, _, err := runInfisicalExport(ctx, client, "p", "dev", "/", "")
+	if !errors.Is(err, vault.ErrProviderUnreachable) || strings.Contains(err.Error(), "session expired") {
+		t.Errorf("the export's error is %v", err)
+	}
+
+	t.Setenv("MADE_UP_TOKEN", "upgrade your plan")
+	client = stubCommander{path: writeInfisicalStub(t, script)}
+	err = CreateSecretsFolder(ctx, client, "p", "dev", "/x")
+	if !errors.Is(err, ErrPlanGated) || strings.Contains(err.Error(), "error: upgrade your plan") {
+		t.Errorf("the folder's error is %v", err)
 	}
 }

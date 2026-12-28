@@ -34,10 +34,10 @@ import (
 // string values. Its keys come from these places and no others:
 //
 //   - OTEL_RESOURCE_ATTRIBUTES, the lineage value composed in
-//     internal/cli's dispatch_lineage.go from niwa's own entries, each checked against an
-//     alphabet that has no ',' or '=', and from attributes the developer's own
-//     settings and environment already set, each checked against the
-//     attribute parser's own rule;
+//     inherited.go from niwa's own entries, each checked against an alphabet
+//     that has no ',' or '=', and from attributes the developer's own settings
+//     and environment already set, each checked against the attribute
+//     parser's own rule;
 //   - the names [session.dispatch_env] passthrough declares, which the config
 //     load accepted only as plain variable names that are not reserved to
 //     niwa or Claude Code, not one niwa sets here, and not shaped like a

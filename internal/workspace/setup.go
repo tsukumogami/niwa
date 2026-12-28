@@ -83,10 +83,10 @@ func ResolveSetupDir(ws *config.WorkspaceConfig, repoName string) string {
 //
 // Each script is announced before it runs and its stdout and stderr are
 // streamed durably, one line at a time, prefixed with `[<repo>/<script>] `.
-// r receives all of it; pass a non-nil *Reporter. red is nil-tolerant; when
-// non-nil, every emitted line is scrubbed of the secrets it has registered.
-// Passing nil means no scrubbing, which is appropriate only where no secret
-// has been resolved into the repo's working tree.
+// r receives all of it; pass a non-nil *Reporter. Every emitted line is scrubbed
+// of the secrets red has registered and of the credentials a script inherits
+// (childoutput.Scrub). red may be nil, which is appropriate only where no
+// secret has been resolved into the repo's working tree.
 // extraEnv is appended to the inherited process environment for each script.
 // It is variadic so a caller with nothing to add passes nothing.
 //

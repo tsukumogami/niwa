@@ -41,6 +41,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/tsukumogami/niwa/internal/childoutput"
 	"github.com/tsukumogami/niwa/internal/release"
 )
 
@@ -1539,7 +1540,7 @@ func gitNetworkCall(cfg scanConfig, dir string, args ...string) (string, error) 
 		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
 			return "", fmt.Errorf("git %s timed out after %s", args[0], timeout)
 		}
-		if msg := strings.TrimSpace(stderr.String()); msg != "" {
+		if msg := strings.TrimSpace(childoutput.Scrub(childoutput.Handed(ctx, cmd), stderr.String())); msg != "" {
 			return "", fmt.Errorf("git %s: %s", args[0], msg)
 		}
 		return "", fmt.Errorf("git %s: %w", args[0], err)

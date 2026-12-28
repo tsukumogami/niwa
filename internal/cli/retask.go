@@ -23,6 +23,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/agentplan"
 	"github.com/tsukumogami/niwa/internal/attribution"
 	"github.com/tsukumogami/niwa/internal/callerplace"
+	"github.com/tsukumogami/niwa/internal/childoutput"
 	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/enginebase"
@@ -2134,10 +2135,10 @@ func (r *retaskRun) settleOutcome(before map[string]bool, deliverErr error) (ret
 		return r.handleCopies(copies, before)
 	default:
 		r.res.Outcome = retaskUnconfirmed
-		if deliverErr != nil && r.wakeDir != filepath.Clean(v.InstancePath) && strings.Contains(r.wakeOut.String(), claudeNotTrusted) {
+		if deliverErr != nil && r.wakeDir != filepath.Clean(v.InstancePath) && r.wakeSaid(deliverErr, claudeNotTrusted) {
 			r.res.TurnSaved = true
 			return r.refuse(retaskWakeUnconfirmed, "the worker is stopped, and Claude Code refused to start session %s again because it doesn't trust %s. %sTo have it trusted, %s",
-				v.SessionID, r.wakeDir, r.savedTaskNote(), launchplan.StartDirTrustRemedy(v.InstancePath, r.wakeDir)+".")
+				v.SessionID, r.wakeDir, r.savedTaskNote(deliverErr), launchplan.StartDirTrustRemedy(v.InstancePath, r.wakeDir)+".")
 		}
 		why := "Claude Code didn't show it running"
 		if deliverErr != nil {
@@ -2610,10 +2611,16 @@ func (r *retaskRun) sayCallsUnread(err error) {
 	}
 }
 
+// wakeSaid reports whether Claude Code printed words on a wake that failed with
+// deliverErr, which has them as printed; wakeOut has them scrubbed.
+func (r *retaskRun) wakeSaid(deliverErr error, words string) bool {
+	return strings.Contains(childoutput.Text(deliverErr), words) || strings.Contains(r.wakeOut.String(), words)
+}
+
 // savedTaskNote is what a run whose wake Claude Code refused says about the
 // task when Claude Code printed that it saved it, else "".
-func (r *retaskRun) savedTaskNote() string {
-	if !strings.Contains(r.wakeOut.String(), claudeSavedTask) {
+func (r *retaskRun) savedTaskNote(deliverErr error) string {
+	if !r.wakeSaid(deliverErr, claudeSavedTask) {
 		return ""
 	}
 	return "Claude Code reported saving the task to deliver when the session next starts, so sending it again could deliver it twice. "

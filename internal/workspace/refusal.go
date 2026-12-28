@@ -31,7 +31,7 @@ func (s *InstanceScan) MarkHidden(hidden HiddenFunc) {
 		r := &s.Repos[i]
 		for j := range r.Losses {
 			l := &r.Losses[j]
-			if l.Kind != LossUntracked || len(l.Files) == 0 {
+			if l.Kind != LossUntracked || len(l.Files) == 0 || l.Unseen {
 				continue
 			}
 			rel := l.Path
@@ -168,6 +168,9 @@ func lossLine(repo string, l Loss) string {
 	case LossWorkingTreeDirty:
 		return fmt.Sprintf("%s: %s: %s", where, countFiles(len(l.Files), "modified or staged file"), someFiles(l.Files))
 	case LossUntracked:
+		if l.Unseen {
+			return fmt.Sprintf("%s: %s", where, l.Detail)
+		}
 		line := fmt.Sprintf("%s: %s: %s", where, countFiles(len(l.Files), "untracked file"), someFiles(l.Files))
 		if len(l.Hidden) > 0 {
 			line += fmt.Sprintf("; %d of them hidden from your git status, ignored only by your own ignore file: %s", len(l.Hidden), someFiles(l.Hidden))

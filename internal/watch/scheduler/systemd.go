@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/tsukumogami/niwa/internal/childoutput"
 	"github.com/tsukumogami/niwa/internal/watch"
 )
 
@@ -263,7 +264,7 @@ func runChecked(ctx context.Context, r Runner, c Command) error {
 // commandError is the first line of a failed command's stderr, sanitized, or
 // its exit code.
 func commandError(res Result) string {
-	if line := watch.SanitizeErrorLine(string(res.Stderr)); line != "" {
+	if line := watch.SanitizeErrorLine(childoutput.Scrub(context.Background(), string(res.Stderr))); line != "" {
 		return line
 	}
 	return fmt.Sprintf("exit status %d", res.ExitCode)

@@ -543,6 +543,9 @@ type Options struct {
 	// fillUnknown: the line is read with UnknownPart in place of what is
 	// known only at run time (ClassifyUnknown).
 	fillUnknown bool
+	// takes, when set, says the line is read for what its git clean and git
+	// stash commands take away, and nothing else (ClassifyTakes).
+	takes *takesPass
 	// Stop, once set, ends the reading at its next step, as a limit does.
 	Stop *atomic.Bool
 	// Cwd is the working directory relative write targets and refs resolve

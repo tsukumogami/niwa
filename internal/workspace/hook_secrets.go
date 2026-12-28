@@ -224,36 +224,40 @@ func (h *HookSecrets) Env(names []string) []string {
 }
 
 // Redact replaces with "***" every value in text that a vault or the store
-// gave, used or not, or that a name got. It replaces any length, not only the
-// fragments secret.Redactor keeps, so a short value can't slip past it, and each
-// in the forms a shell may give it (secret.PrintedForms).
-func (h *HookSecrets) Redact(text string) string {
-	if h == nil || text == "" {
+// gave, used or not, or that a name got, as Register says.
+func (h *HookSecrets) Redact(text string) string { return h.redact(text, nil) }
+
+// redact is Redact for these values and what red knows, in one pass: a value of
+// one can hold a value of the other.
+func (h *HookSecrets) redact(text string, red *secret.Redactor) string {
+	if text == "" {
 		return text
 	}
-	var vals []string
+	red = red.Clone()
+	h.Register(red)
+	return red.Scrub(text)
+}
+
+// Register adds the values Redact replaces to red. Each counts at any length,
+// not only from the redactor's own minimum, so a short value can't slip past it,
+// and each in the forms a shell may give it (secret.PrintedForms).
+func (h *HookSecrets) Register(red *secret.Redactor) {
+	if h == nil {
+		return
+	}
 	for _, v := range h.known() {
 		b := reveal.UnsafeReveal(v)
-		if len(b) == 0 {
-			continue
-		}
-		vals = append(vals, secret.PrintedForms(string(b))...)
+		red.RegisterMin(b, 1)
 		// Output is redacted a line at a time, so each line of a
 		// multi-line value is replaced on its own too.
 		if strings.ContainsAny(string(b), "\r\n") {
 			for _, part := range strings.FieldsFunc(string(b), func(r rune) bool { return r == '\n' || r == '\r' }) {
 				if strings.TrimSpace(part) != "" {
-					vals = append(vals, secret.PrintedForms(part)...)
+					red.RegisterMin([]byte(part), 1)
 				}
 			}
 		}
 	}
-	// Longest first, so a value that holds another is replaced whole.
-	slices.SortFunc(vals, func(a, b string) int { return len(b) - len(a) })
-	for _, v := range vals {
-		text = strings.ReplaceAll(text, v, "***")
-	}
-	return text
 }
 
 // ResolveHookSecrets finds the value of each listed secret the way apply
@@ -432,10 +436,10 @@ func resolveHookNames(ctx context.Context, req HookSecretsRequest, names []strin
 	}
 	out.arrived = got.arrived
 	for _, line := range got.stale {
-		out.Stale = append(out.Stale, out.Redact(redactor.Scrub(line)))
+		out.Stale = append(out.Stale, out.redact(line, redactor))
 	}
 	if problem != nil {
-		out.Problem = out.Redact(redactor.Scrub(problem.Error()))
+		out.Problem = out.redact(problem.Error(), redactor)
 	}
 	return out
 }

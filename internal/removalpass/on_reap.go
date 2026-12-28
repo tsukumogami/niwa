@@ -16,6 +16,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/tsukumogami/niwa/internal/childoutput"
 	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/hostdir"
@@ -396,8 +397,11 @@ func (s *OnReapStep) exec(command string, timeout time.Duration, cutBy string, r
 	cmd.Env = s.secrets.commandEnv(func(declared []string) []string {
 		return onReapEnv(declared, r, ConfiguredCommandPATH(s.WorkspaceRoot))
 	}, s.cfg.Env, slices.Concat(s.cfg.Secrets, s.cfg.OptionalSecrets))
-	cmd.Stdout = stdout
-	cmd.Stderr = stderr
+	// What the command was given and inherited goes before either is cut.
+	handed := childoutput.Handed(hideSecrets(ctx, s.secrets.secrets), cmd)
+	out, errOut := childoutput.NewWriter(handed, stdout), childoutput.NewWriter(handed, stderr)
+	cmd.Stdout = out
+	cmd.Stderr = errOut
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.Cancel = func() error {
 		// The group id is the shell's pid (Setpgid with Pgid 0).
@@ -411,6 +415,8 @@ func (s *OnReapStep) exec(command string, timeout time.Duration, cutBy string, r
 	}
 	s.Ran = true
 	err := cmd.Wait()
+	out.Close()
+	errOut.Close()
 	var exitErr *exec.ExitError
 	switch {
 	case err == nil:
