@@ -2025,10 +2025,11 @@ func stageReview(cmd *cobra.Command, root, cwd, token string, client *github.API
 		return err
 	}
 
-	slug := provision.Slug(fmt.Sprintf("watch-%s-%s-%d", pr.Owner, pr.Repo, pr.Number))
-	namePrefix, err := provision.NameSuffix(slug)
+	// The review's one name: the end of its instance folder's, its record's
+	// handle, its session's name, and what the pass prints.
+	name, err := provision.NameSuffix(reviewSlug(pr.Owner, pr.Repo, pr.Number))
 	if err != nil {
-		return fmt.Errorf("generating instance name: %w", err)
+		return fmt.Errorf("generating the review's name: %w", err)
 	}
 
 	reapOpportunistically(root)
@@ -2050,7 +2051,7 @@ func stageReview(cmd *cobra.Command, root, cwd, token string, client *github.API
 	if modelWarning != "" {
 		fmt.Fprintf(cmd.ErrOrStderr(), "niwa watch: %s\n", modelWarning)
 	}
-	instancePath, err := provisionContainedInstance(ctx, cmd.ErrOrStderr(), root, cwd, namePrefix)
+	instancePath, err := provisionContainedInstance(ctx, cmd.ErrOrStderr(), root, cwd, name)
 	if err != nil {
 		return err
 	}
@@ -2214,7 +2215,7 @@ func stageReview(cmd *cobra.Command, root, cwd, token string, client *github.API
 	// nil once Claude Code backgrounds the worker.
 	// One the host's setup stopped (no claude, a launcher that crashed) is
 	// a setup failure, never a refusal (see launchSetupError).
-	req, err := watchReviewLaunch(instancePath, slug, prompt, reviewModel, plan.sandbox, places, creds, watchLaunchEnv(root, reapKey))
+	req, err := watchReviewLaunch(instancePath, name, prompt, reviewModel, plan.sandbox, places, creds, watchLaunchEnv(root, reapKey))
 	if err != nil {
 		return err
 	}
@@ -2245,7 +2246,7 @@ func stageReview(cmd *cobra.Command, root, cwd, token string, client *github.API
 	// saveStagedRecordFunc, the continuation's seam, so a test can fail the
 	// stage after the launch.
 	rec := watch.StagedRecord{
-		Handle:         slug,
+		Handle:         name,
 		Owner:          pr.Owner,
 		Repo:           pr.Repo,
 		Number:         pr.Number,
@@ -2284,9 +2285,24 @@ func stageReview(cmd *cobra.Command, root, cwd, token string, client *github.API
 	}
 	fmt.Fprintf(cmd.OutOrStdout(),
 		"niwa watch: staged review for %s/%s#%d (handle %s)%s\n",
-		pr.Owner, pr.Repo, pr.Number, slug, reviewWritePosture(plan.sandbox))
-	printOpenHint(cmd.OutOrStdout(), slug)
+		pr.Owner, pr.Repo, pr.Number, name, reviewWritePosture(plan.sandbox))
+	printOpenHint(cmd.OutOrStdout(), name)
 	return nil
+}
+
+// reviewSlug is the readable part of a review's name,
+// watch_<owner>_<repo>_<number>. The owner and repository are cut so that the
+// whole number always fits. Two pull requests can still share a slug, since
+// the cut drops letters and provision.Slug turns each run of punctuation into
+// one underscore, so a review is only ever named with NameSuffix's random
+// digits after it.
+func reviewSlug(owner, repo string, number int) string {
+	end := fmt.Sprintf("_%d", number)
+	slug := provision.Slug(fmt.Sprintf("watch-%s-%s", owner, repo))
+	if room := provision.MaxSlugRunes - len(end); len(slug) > room {
+		slug = strings.TrimRight(slug[:room], "_")
+	}
+	return slug + end
 }
 
 // provisionContainedInstance provisions the instance a watch session (a
@@ -2379,8 +2395,8 @@ func removeLaunchSettings(instancePath string) {
 //
 // creds are the model credentials the session's settings file carries
 // (withholdContainedSecrets). An error means that file couldn't be written.
-func watchReviewLaunch(instancePath, slug, prompt, model string, sandbox bool, places *watch.ReadPlaces, creds map[string]any, env launchplan.EnvShape) (launchRequest, error) {
-	passthrough := buildDispatchPassthrough(claudeLaunchSpec().Flags, slug, model, watch.ReviewPermissionMode)
+func watchReviewLaunch(instancePath, name, prompt, model string, sandbox bool, places *watch.ReadPlaces, creds map[string]any, env launchplan.EnvShape) (launchRequest, error) {
+	passthrough := buildDispatchPassthrough(claudeLaunchSpec().Flags, name, model, watch.ReviewPermissionMode)
 	if sandbox {
 		// Belt-and-suspenders: reduce MCP server loading so the egress-deny hook
 		// is not the only thing standing between an MCP tool and the network.

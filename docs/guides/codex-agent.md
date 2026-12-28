@@ -65,8 +65,8 @@ See [dispatch-permission-mode.md](dispatch-permission-mode.md#codex).
 
 `NIWA_DISPATCH_HARNESS` used to be called `NIWA_AGENT`. It is renamed rather than
 aliased, so if your shell profile still exports the old name, niwa no longer reads
-it — and `niwa dispatch` says so on stderr, naming the value you set and the line
-to change, rather than quietly launching the other agent.
+it — and `niwa dispatch` says so on stderr, naming both variables, rather than
+quietly launching the other agent.
 
 ### The workspace setting
 

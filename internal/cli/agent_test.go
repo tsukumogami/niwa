@@ -137,9 +137,9 @@ func TestResolveSessionAgentErrorNamesTheOffendingRung(t *testing.T) {
 					t.Errorf("rejection blames the %s rung too, so it does not say which one to edit:\n%s", other, msg)
 				}
 			}
-			// The wrapping must not swallow what the old message carried.
-			if !strings.Contains(msg, "gemini") {
-				t.Errorf("rejection does not quote the rejected value:\n%s", msg)
+			// A variable is named without its value; the others quote theirs.
+			if quoted := strings.Contains(msg, "gemini"); quoted != (tt.name != "env") {
+				t.Errorf("rejection quotes the value: %v, on the %s rung:\n%s", quoted, tt.name, msg)
 			}
 			for _, ag := range agent.All() {
 				if !strings.Contains(msg, string(ag)) {

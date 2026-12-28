@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/tsukumogami/niwa/internal/shownurl"
 	"github.com/tsukumogami/niwa/internal/vault/infisical"
 )
 
@@ -59,7 +60,7 @@ func CheckAPIURL(apiURL string, accept bool, interactive bool, confirm ConfirmFu
 		return fmt.Errorf("onboard: CheckAPIURL: interactive gate requires a non-nil confirm function")
 	}
 
-	prompt := fmt.Sprintf("api_url is %s -- not the Infisical cloud default. Continue?", SanitizeURL(apiURL))
+	prompt := fmt.Sprintf("api_url is %s -- not the Infisical cloud default. Continue?", SanitizeURL(shownurl.Or(apiURL, "an address niwa can't take apart")))
 	ok, err := confirm(prompt, false)
 	if err != nil {
 		return err

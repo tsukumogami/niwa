@@ -433,7 +433,7 @@ func TestRenamedHarnessEnvNotice(t *testing.T) {
 		},
 		{
 			name: "only the old name", old: "codex",
-			want: "NIWA_AGENT is set to codex but is no longer read; it was renamed to NIWA_DISPATCH_HARNESS. This dispatch resolved its agent from the other sources. Set NIWA_DISPATCH_HARNESS=codex to get what you meant.",
+			want: "NIWA_AGENT is set but is no longer read; it was renamed to NIWA_DISPATCH_HARNESS. This dispatch resolved its agent from the other sources. Set NIWA_DISPATCH_HARNESS to the value NIWA_AGENT has to get what you meant.",
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -483,7 +483,7 @@ func TestDispatch_StaleNIWA_AGENTIsReportedByTheDispatch(t *testing.T) {
 	if want := binaryFor(t, agent.AgentClaude); len(preflighted) == 0 || preflighted[0] != want {
 		t.Fatalf("preflighted %v with only the old variable set; this test needs the dispatch to have fallen through to %q", preflighted, want)
 	}
-	for _, want := range []string{"NIWA_AGENT", "NIWA_DISPATCH_HARNESS", "codex"} {
+	for _, want := range []string{"NIWA_AGENT", "NIWA_DISPATCH_HARNESS"} {
 		if !strings.Contains(stderr, want) {
 			t.Errorf("the dispatch never told the developer that %s moved, so a profile set a release ago silently launches the wrong agent.\nstderr: %s", want, stderr)
 		}
