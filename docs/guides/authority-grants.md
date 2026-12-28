@@ -2758,8 +2758,8 @@ level and authorities, or `unknown` when `check` couldn't answer. `niwa gate
 record --session <id>` shows the answers beside the guarded steps the gate
 decided for the session and marks a step that read the grant differently. The
 entry is written after the answer is printed and never changes it, a record that
-can't be written included. A call refused for its arguments leaves none, and
-neither does `show`, `decide` or the Go library's `SessionAuthority`.
+can't be written included. A call refused for its arguments, or that failed
+before it found the instance, leaves none, and neither does `show`, `decide` or the Go library's `SessionAuthority`.
 
 ### `niwa list --json`
 

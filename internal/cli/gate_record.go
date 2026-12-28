@@ -18,7 +18,9 @@ import (
 )
 
 // gateRecordLimit is how long the hook and niwa authority check wait for
-// their entry to be written, after the verdict or the answer is printed.
+// their entry to be written, after the verdict or the answer is printed. A
+// write takes well under a millisecond, and a wait this long isn't noticed
+// beside the start of the process.
 const gateRecordLimit = 100 * time.Millisecond
 
 // gateRecordHome is the home whose records the hook and the check write and
@@ -110,6 +112,9 @@ same dispatch are shown together. Entries hold no command text, no argument
 and no path. Times are UTC.
 
 ` + gaterecord.GapNote + `
+A call the gate denied because it failed before a decision, on a policy it
+couldn't load or out of time, is only in the verdict log, ~/.niwa/gate.log. An
+entry lists at most 8 different steps, and "disagrees" looks at those alone.
 
 A session's record is kept for 14 days after its last entry, and holds at
 least its newest 512 KiB and at most about 1 MiB. It is there to find mistakes,

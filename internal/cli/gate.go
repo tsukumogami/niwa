@@ -368,9 +368,11 @@ type gatePayload struct {
 	ToolInput      json.RawMessage `json:"tool_input"`
 	PermissionMode string          `json:"permission_mode"`
 	Cwd            string          `json:"cwd"`
-	// Subagent is set when the call names an agent inside the session. It
-	// is read apart from the fields above, which must be exact: whatever
-	// agent_id holds, it never makes a payload unreadable.
+	// Subagent is set when the call names an agent inside the session, for
+	// the step record: a subagent's calls carry the session's own id, so
+	// nothing else tells the two apart. It is read apart from the fields
+	// above, which must be exact: whatever agent_id holds, it never makes a
+	// payload unreadable.
 	Subagent bool `json:"-"`
 }
 

@@ -34,7 +34,9 @@ const (
 )
 
 // guard is one guarded operation an item decides, as the session's record
-// names it. An item has one for each operation it stands for.
+// names it. Today each item has one. An item takes a list because one command
+// can come to stand for several operations, and the record then keeps a step
+// for each.
 type guard struct {
 	// op is the operation, nil for a command rule and for bind-root.
 	op        *shellops.Operation

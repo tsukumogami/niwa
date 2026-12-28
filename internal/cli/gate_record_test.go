@@ -198,6 +198,21 @@ func TestGateHookRecordsSubagent(t *testing.T) {
 	}
 }
 
+// A session judged by its dispatch marker has a step that says so.
+func TestGateHookRecordsTheMarker(t *testing.T) {
+	home := gateTestEnv(t)
+	inst := newShowWorkspace(t, checkPolicy).instance(t, "ws-1")
+	for i, marker := range []bool{false, true} {
+		if marker {
+			t.Setenv("NIWA_DISPATCH_MODE", "auto")
+		}
+		bash(t, inst, showSessionB, "gh pr merge 12", "default")
+		if e := recordOf(t, home, showSessionB).Entries; len(e) != i+1 || e[i].State != string(authority.StateNotDispatched) || e[i].JudgedByMarker != marker {
+			t.Errorf("marker %t: entries %+v", marker, e)
+		}
+	}
+}
+
 // Each answer of the check is recorded with its state, and one that couldn't
 // be given is recorded as unknown.
 func TestAuthorityCheckRecordsEachAnswer(t *testing.T) {
@@ -324,6 +339,10 @@ func TestUnwritableRecordChangesNothing(t *testing.T) {
 			t.Errorf("printed\n%q\nwant\n%q", got, want)
 		}
 		// Five of the six wait for the record, each at most its limit.
+		// The limit is a number here, so raising the constant fails.
+		if gateRecordLimit > 100*time.Millisecond {
+			t.Fatalf("the hook and the check wait %s for the record, want 100ms at most", gateRecordLimit)
+		}
 		if d := time.Since(start); d > 5*gateRecordLimit+5*time.Second {
 			t.Errorf("took %v", d)
 		}

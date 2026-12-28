@@ -537,6 +537,102 @@ func TestRemoveExpired(t *testing.T) {
 	}
 }
 
+// The ages here are fixed, not taken from Keep: a record is there a day after
+// its session ended and for the 14 days the guides name, and then goes.
+func TestRecordOutlivesItsSession(t *testing.T) {
+	const day = 24 * time.Hour
+	for _, tc := range []struct {
+		age  time.Duration
+		want int
+	}{{25 * time.Hour, 1}, {14*day - time.Hour, 1}, {14*day + time.Hour, 0}} {
+		dir := recordDir(t)
+		mustAppend(t, dir, step(sessA, 1))
+		age(t, file(dir, sessA), tc.age)
+		AppendWithin(10*time.Second, dir, step(sessB, 1))
+		got := 0
+		for _, e := range mustRead(t, dir, sessA).Entries {
+			if e.Session == sessA {
+				got++
+			}
+		}
+		if got != tc.want {
+			t.Errorf("%s after its last entry: %d entries, want %d", tc.age, got, tc.want)
+		}
+	}
+}
+
+// A session still writing keeps its set-aside file however old that is. The
+// two go together once the newer one is old too.
+func TestSetAsideFileStaysWithItsSession(t *testing.T) {
+	dir := recordDir(t)
+	mustAppend(t, dir, step(sessA, 1))
+	aside := file(dir, sessA) + oldSuffix
+	if err := os.Rename(file(dir, sessA), aside); err != nil {
+		t.Fatal(err)
+	}
+	mustAppend(t, dir, step(sessA, 2))
+	age(t, aside, Keep+time.Hour)
+	if err := removeExpired(dir, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if got := len(mustRead(t, dir, sessA).Entries); got != 2 {
+		t.Errorf("%d entries, want both files' while the session writes", got)
+	}
+	age(t, file(dir, sessA), Keep+time.Hour)
+	if err := removeExpired(dir, time.Now().Add(24*time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if exists(aside) || exists(file(dir, sessA)) {
+		t.Error("a file stayed after both were old")
+	}
+}
+
+// A removal that took as many files as one may goes on at the next write, not
+// the next day.
+func TestCappedRemovalGoesOn(t *testing.T) {
+	dir := recordDir(t)
+	mustAppend(t, dir, step(sessB, 1))
+	for i := range maxRemove + 1 {
+		p := file(dir, fmt.Sprintf("%08x%s", i, sessA[8:]))
+		if err := os.WriteFile(p, nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		age(t, p, Keep+time.Hour)
+	}
+	for _, want := range []int{1, 0} {
+		if err := removeExpired(dir, time.Now()); err != nil {
+			t.Fatal(err)
+		}
+		left, err := filepath.Glob(filepath.Join(dir, "*"+sessA[8:]+".jsonl"))
+		if err != nil || len(left) != want {
+			t.Fatalf("%d expired files left (%v), want %d", len(left), err, want)
+		}
+	}
+}
+
+// An answer of a version this niwa doesn't know may have changed what the
+// session holds, so the step after it isn't compared with an older answer.
+func TestUnknownVersionForgetsTheAnswer(t *testing.T) {
+	dir := recordDir(t)
+	mustAppend(t, dir, answer(sessA, 1), step(sessA, 3, Need{"merge-pr", true}))
+	raw, err := os.ReadFile(file(dir, sessA))
+	if err != nil {
+		t.Fatal(err)
+	}
+	newer, err := json.Marshal(answer(sessA, 2, "merge-pr"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	line := strings.Replace(string(newer), `"v":0`, `"v":2`, 1) + "\n"
+	if err := os.WriteFile(file(dir, sessA), append(raw, line...), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	e := mustRead(t, dir, sessA).Entries
+	if len(e) != 3 || e[1].V != 2 || e[2].Kind != KindStep || e[2].Disagrees != nil {
+		t.Errorf("entries %+v, want the step last and unmarked", e)
+	}
+}
+
 func TestRemovalRunsAfterAWrite(t *testing.T) {
 	dir := recordDir(t)
 	mustAppend(t, dir, step(sessB, 1))

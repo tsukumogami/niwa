@@ -17,12 +17,15 @@ const (
 // step is compared with the last answer before it from the same instance, on
 // what the two read and never on the verdict: a step refused although its
 // authority is held is no disagreement. An answer that couldn't be given is
-// passed over, and a step whose grant wasn't read isn't compared.
+// passed over, and a step whose grant wasn't read isn't compared. After an
+// entry of a version this niwa doesn't know, which may be an answer, a step
+// waits for the next answer.
 func mark(entries []Read) {
 	last := map[string]Entry{}
 	for i := range entries {
 		e := &entries[i]
 		if e.V != Version {
+			delete(last, e.Instance)
 			continue
 		}
 		switch e.Kind {

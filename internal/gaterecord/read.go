@@ -39,8 +39,9 @@ type Read struct {
 // ReadSession reads the record of sessionID in dir, with that of every
 // session its dispatch also ran under, sorts them by time and marks each
 // step that disagrees with the last answer before it. A session with no
-// record gives an empty one. A file that is there and can't be read is an
-// error, so a caller never takes part of a record for all of it.
+// record gives an empty one. A record file that is there and can't be read is
+// an error, so a caller never takes part of a record for all of it. What isn't
+// niwa's own file at such a name, a link or a folder, reads as missing.
 func ReadSession(ctx context.Context, dir, sessionID string) (Record, error) {
 	if _, ok := fileName(sessionID); !ok {
 		return Record{}, errSession

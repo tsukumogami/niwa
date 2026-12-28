@@ -16,13 +16,17 @@ import (
 // so a session has at most two files of that size.
 const (
 	MaxFileSize = 512 << 10
-	// Keep is how long after its last entry a file is kept.
+	// Keep is how long after its last entry a session's record is kept: long
+	// enough to look into a session well after it ended, short enough that
+	// the folder stays small.
 	Keep = 14 * 24 * time.Hour
 )
 
 const (
 	// lockWait is how long a writer tries for the file's lock before it
-	// gives its entry up, and lockRetry the pause between two tries.
+	// gives its entry up, and lockRetry the pause between two tries. It is
+	// shorter than the limit the hook and the check give AppendWithin, so a
+	// held lock ends inside that limit.
 	lockWait  = 60 * time.Millisecond
 	lockRetry = time.Millisecond
 	// maxReopen bounds how often a file is opened again because it was

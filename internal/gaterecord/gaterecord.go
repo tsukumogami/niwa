@@ -8,6 +8,11 @@
 // be written in time is missing (GapNote). It holds no command text, no
 // argument and no path: a caller builds every value from niwa's own words,
 // and the instance is a base name.
+//
+// It is kept apart from the gate's verdict log, which is one file for every
+// session and waits for its lock when it rotates: here a busy session can't
+// push another's entries out, a session's files go by age, and no wait is
+// longer than the caller's limit.
 package gaterecord
 
 import (
@@ -42,9 +47,11 @@ const StateUnknown = "unknown"
 // Bounds on what one entry holds.
 const (
 	// MaxSteps is how many distinct steps one entry lists; More counts the
-	// rest.
+	// rest. A command line rarely has more than a few.
 	MaxSteps = 8
-	// maxField bounds each name, and maxReason each reason, in bytes.
+	// maxField bounds each name, and maxReason each reason, in bytes. The
+	// gate cuts a reason to its own MaxReason, which must not be larger, or
+	// the end of a reason is lost here.
 	maxField  = 128
 	maxReason = 300
 )
@@ -78,6 +85,8 @@ type Entry struct {
 	JudgedByMarker bool   `json:"judged_by_marker,omitempty"`
 	Level          string `json:"level,omitempty"`
 	// Subagent says the hook call came from an agent inside the session.
+	// A subagent's calls carry the session's own id, so without it a reader
+	// can't tell a step the session took from one its subagent took.
 	Subagent bool `json:"subagent,omitempty"`
 	// Authorities are the ones an answer said the session holds.
 	Authorities []string `json:"authorities,omitempty"`
@@ -89,7 +98,7 @@ type Entry struct {
 // Step is one guarded step of a call.
 type Step struct {
 	// Operation is the gate's name for the operation, or command-rule for a
-	// step a workspace's command rule matched.
+	// step a command rule matched, the workspace's or niwa's own.
 	Operation string `json:"operation"`
 	Verdict   string `json:"verdict"`
 	// Needs are the authorities the step needs and whether the grant held

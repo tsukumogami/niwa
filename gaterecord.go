@@ -75,9 +75,12 @@ type GateEntry struct {
 	// AuthorityRecordUnusable because it carries a dispatch marker, whatever
 	// State says.
 	JudgedByMarker bool
-	Subagent       bool // the call came from an agent inside the session
-	Steps          []GuardedStep
-	MoreSteps      int // the call's guarded steps that Steps leaves out
+	// Subagent is true when the call came from an agent inside the session.
+	// Such a call carries the session's own id, so nothing else tells the two
+	// apart.
+	Subagent  bool
+	Steps     []GuardedStep
+	MoreSteps int // the call's guarded steps that Steps leaves out
 
 	// Disagrees says what a GateStep read otherwise than the last answer
 	// before it from the same instance. A grant that changed between the two

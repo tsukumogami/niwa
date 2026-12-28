@@ -3185,14 +3185,17 @@ there and can't be read, and 2 on a usage error.
 
 - **A step**: a hook call with at least one guarded step, whether the verdict is
   `none`, `ask` or `deny`. A guarded step is an operation the `[gate]` table or
-  niwa's floor decides, or a match of one of the workspace's command rules. The
-  entry has the time, the session, the call's verdict and each step's name,
-  verdict, reason and the authorities it needs, held or not. "Passed the gate"
-  isn't "ran": the agent's own permissions still decide.
+  niwa's floor decides, or a match of a command rule, the workspace's or niwa's
+  own. The entry has the time, the session, the call's verdict and each step's
+  name, verdict, reason and the authorities it needs, held or not. It also says
+  when the call came from an agent inside the session: such a call carries the
+  session's own id, so nothing else tells the two apart. "Passed the gate" isn't
+  "ran": the agent's own permissions still decide. An entry lists at most 8
+  different steps, the refused and asked ones first, and counts the rest.
 - **An answer**: each answer of `niwa authority check`, with the session's state,
   level and authorities, or `unknown` when the check couldn't give one. It was
   given *for* the session; the record doesn't say who asked. A check refused for
-  its arguments leaves nothing.
+  its arguments, or that failed before it found the instance, leaves nothing.
 
 A command with no guarded step leaves no entry, and neither does `niwa gate
 explain`. When there is no step the command says "no step recorded". A hook call
@@ -3214,7 +3217,8 @@ whether an authority it needs is held, otherwise than the last answer before it
 from the same instance. An `unknown` answer is passed over. A mark means look
 here, not that something is wrong: a grant that was changed between the two
 gives one too. A step refused although its authority is held gives none, since
-the two read the same.
+the two read the same. Only the steps an entry lists are compared, not the ones
+it counts.
 
 The mark compares with an answer before the step. The gate decides a whole
 command line before any of it runs, so in a line that runs `niwa authority check`
