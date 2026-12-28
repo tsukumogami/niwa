@@ -410,13 +410,13 @@ func (w *Watcher) recoverLostAct(m Marker, class Class, st *UnstickState, now ti
 	if !standingOnDialog(dialog) {
 		dialog = ClassPermissionPrompt
 	}
-	pw := &PendingWake{StoppedAt: started, TurnID: w.lastTurnID(m), Class: dialog}
+	pw := PendingWake{StoppedAt: started, TurnID: w.lastTurnID(m), Class: dialog}
 	if pw.TurnID == "" {
 		// Only the time tells a later turn from an earlier one then, and no turn
 		// from before the stop is later than now.
 		pw.StoppedAt = now
 	}
-	st.PendingWake, st.DroppedWake = pw, nil
+	st.oweWake(pw)
 	return nil
 }
 
@@ -621,7 +621,7 @@ func (w *Watcher) settleAct(o actOutcome, now time.Time) (line DecisionLine, led
 		w.dropActWake(o, &st, DropTurnUnproven, o.at)
 	case res.Stopped && !o.req.Finish:
 		pw, _ := w.actStop(o)
-		st.PendingWake, st.DroppedWake = &pw, nil
+		st.oweWake(pw)
 	}
 	passDecides := !o.req.Finish && (line.Reason == WhyModeChanged || line.Reason == WhyCaseChanged)
 	takeBack := res.untouched() && !passDecides

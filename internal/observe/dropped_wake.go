@@ -67,10 +67,32 @@ type markLook struct {
 // UnconfirmedStop are set: st owes none any more, and keeps a mark naming why.
 // Whether a turn has run since the stop is for checkMark, which the pass that
 // dropped the wake asks next.
+//
+// A stop that wasn't confirmed leaves an older mark as it is (cutBefore), even
+// when it did stop the session: the state holds one mark, and the older one
+// keeps the session all the same.
 func (st *UnstickState) dropWake(stop DroppedWake, why string, now time.Time) {
 	st.PendingWake = nil
+	if stop.UnconfirmedStop && st.cutBefore() {
+		return
+	}
 	stop.DroppedAt, stop.Why = now, why
 	st.DroppedWake = &stop
+}
+
+// oweWake owes st the wake pw. An older mark goes, since pw's stop takes its
+// place, but not before that stop is confirmed (confirmStop).
+func (st *UnstickState) oweWake(pw PendingWake) {
+	if !pw.UnconfirmedStop || !st.cutBefore() {
+		st.DroppedWake = nil
+	}
+	st.PendingWake = &pw
+}
+
+// cutBefore reports whether st holds a mark whose stop took effect. Only a turn
+// that ran, or a later stop that took effect too, may end that one.
+func (st *UnstickState) cutBefore() bool {
+	return st.DroppedWake != nil && !st.DroppedWake.UnconfirmedStop
 }
 
 // sinceAct is what m's transcript shows since a lost act began.
@@ -185,13 +207,14 @@ func (w *Watcher) checkMark(m Marker, class Class, st *UnstickState) bool {
 }
 
 // confirmStop notes that a pass classed the session as stopped: a stop that
-// wasn't confirmed took effect after all. It reports whether st changed.
+// wasn't confirmed took effect after all, and an owed wake's takes the place of
+// an older mark. It reports whether st changed.
 func (st *UnstickState) confirmStop(class Class) (changed bool) {
 	if class.State() != StateStopped {
 		return false
 	}
 	if p := st.PendingWake; p != nil && p.UnconfirmedStop {
-		p.UnconfirmedStop, changed = false, true
+		p.UnconfirmedStop, st.DroppedWake, changed = false, nil, true
 	}
 	if d := st.DroppedWake; d != nil && d.UnconfirmedStop {
 		d.UnconfirmedStop, changed = false, true
