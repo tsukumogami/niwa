@@ -520,7 +520,9 @@ none of the layer's values.
 
 `niwa reset` refuses a workspace whose config was made on this machine and has no
 remote source. There, run `niwa destroy <instance>` and then `niwa create`, which
-deletes just as much. The new instance can get another name: for one made with
+deletes just as much. The refusal names `init` instead of `create`, but the
+workspace root keeps its config and the choice, so there's nothing to init
+again. The new instance can get another name: for one made with
 `--name`, pass the same `--name` again.
 
 If a removal keeps the instance because of a key on `optional_secrets`, see
