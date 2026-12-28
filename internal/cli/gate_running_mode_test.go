@@ -335,7 +335,7 @@ func (s stalledReader) SessionMapping(string, string, string) (authority.BindMap
 // The mode was seen before the verdict was decided, so it is kept in every
 // ending: when deciding panics or stalls, and when the verdict can't be
 // written. None of them leaves an entry in the step record.
-func TestGateHookKeepsTheModeWithoutAVerdict(t *testing.T) {
+func TestGateHookKeepsTheModeWhenDecidingFails(t *testing.T) {
 	cases := []struct {
 		name    string
 		failure string // the failure printed, empty when nothing can be
