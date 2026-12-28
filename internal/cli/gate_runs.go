@@ -24,6 +24,9 @@ import (
 // deciding the line again and printing the verdict. A gh call past
 // gateRunLookupMax isn't made. A lookup that can't finish leaves the command
 // unresolved, with a reason that says why.
+//
+// The hint of gate.ReasonRunTimeLimit and docs/guides/gate-policy.md give the
+// budget as a number: change them with it.
 var (
 	gateRunLookupBudget  = time.Second
 	gateRunLookupReserve = 200 * time.Millisecond
@@ -78,10 +81,12 @@ type ghWorkflow struct {
 
 // rerun reads the workflow of a run, or of a job's run. The workflow is the
 // one the run's workflow_id names, and its own path and name are what
-// decide. A run's name is its run-name, which the workflow can set to
-// anything, so it isn't read. The run's path has to be the workflow's, and
-// its job's workflow_name is matched against the release list too: it can
-// make a re-run a release, never clear one.
+// decide; the job's workflow_name and the run's path don't decide alone. A
+// run's name is its run-name, which the workflow can set to anything, so it
+// isn't read. The run's path has to be the workflow's.
+//
+// The name the job reports counts too. When two names of one run differ, the
+// stricter one decides, so this can only make a re-run a release.
 func (r *ghReader) rerun() gate.RunInfo {
 	type jobReply struct {
 		ID           json.Number `json:"id"`
@@ -161,10 +166,13 @@ func (r *ghReader) rerun() gate.RunInfo {
 
 // dispatch reads the workflow a dispatch names by its file: the workflow
 // GitHub knows by that file, and the file on the branch or tag the dispatch
-// names, the default branch when it names none, since that's the file the
-// run would use. A ref can be a branch and a tag at once, so every file it
-// could mean is read and each one's name counts. A file with no name goes
-// by its path.
+// names, the default branch when it names none.
+//
+// A dispatch is decided by the file its run will use, so the gate reads that
+// file's name. A dispatch whose file or name it can't read is refused.
+//
+// A ref can be a branch and a tag at once, so every file it could mean is
+// read and each one's name counts. A file with no name goes by its path.
 func (r *ghReader) dispatch() gate.RunInfo {
 	path := ".github/workflows/" + r.target.Workflow
 	var w ghWorkflow
@@ -297,7 +305,7 @@ func (r *ghReader) start(v any, args ...string) *ghRead {
 	p := &ghRead{done: make(chan struct{})}
 	switch {
 	case !time.Now().Before(r.deadline):
-		p.why = gate.ReasonRunTime
+		p.why = gate.ReasonRunTimeLimit
 	case *r.calls >= gateRunLookupMax:
 		p.why = gate.ReasonRunLimit
 	}
@@ -343,12 +351,38 @@ func (r *ghReader) run(v any, args []string) string {
 		return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
 	}
 	cmd.WaitDelay = 100 * time.Millisecond
+	// The output is read until it ends or the deadline passes, not until gh
+	// exits: a gh being started beside this one can hold the pipe open for a
+	// moment longer.
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		return gate.ReasonRunLookup
+	}
+	if err := cmd.Start(); err != nil {
+		// It isn't started once the deadline has passed.
+		if !time.Now().Before(r.deadline) {
+			return gate.ReasonRunTimeLimit
+		}
+		return gate.ReasonRunLookup
+	}
 	out := &limitedBuffer{max: 1 << 20}
-	cmd.Stdout = out
-	err = cmd.Run()
+	read := make(chan struct{})
+	go func() {
+		defer close(read)
+		io.Copy(out, stdout)
+	}()
+	select {
+	case <-read:
+	case <-r.ctx.Done():
+	}
+	// Closing it ends a read still waiting, and a gh still writing past the
+	// buffer's limit.
+	stdout.Close()
+	err = cmd.Wait()
+	<-read
 	switch {
 	case !time.Now().Before(r.deadline):
-		return gate.ReasonRunTime
+		return gate.ReasonRunTimeLimit
 	case out.full:
 		return gate.ReasonRunAnswer
 	case err != nil:

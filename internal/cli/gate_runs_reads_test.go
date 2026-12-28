@@ -2,6 +2,8 @@ package cli
 
 import (
 	"fmt"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -180,13 +182,79 @@ func TestGateHookSilentGHIsDecidedInsideTheWatchdog(t *testing.T) {
 	}
 }
 
+// A run's re-run and a dispatch take one round trip: with 600 ms per read,
+// two reads made one after the other are past the budget. A command that ran
+// out of time on a busy machine has three tries.
+func TestGateHookRunAndDispatchReadInOneRoundTrip(t *testing.T) {
+	gateTestEnv(t)
+	_, inst := gateWorkspace(t, authority.Autonomous)
+	for _, tc := range []struct {
+		name string
+		want []string
+	}{
+		{"CI", []string{gate.VerdictNone}},
+		{"Prepare Release", []string{gate.VerdictDeny, "release-workflow", "cut-release"}},
+	} {
+		stubGHReplies(t, workflowReplies(ciFile, tc.name).slowed("0.6"))
+		for _, f := range lookupForms {
+			if slices.Contains(f.reads, "job") {
+				continue
+			}
+			doc := bash(t, inst, showSessionA, f.cmd, "bypassPermissions")
+			for try := 1; try < 3 && strings.Contains(doc.Reason, "(run-time-limit)"); try++ {
+				doc = bash(t, inst, showSessionA, f.cmd, "bypassPermissions")
+			}
+			wantVerdict(t, tc.name+": "+f.cmd, doc, tc.want[0], tc.want[1:]...)
+		}
+	}
+}
+
+// An answer counts when gh has exited and another process holds its output
+// open a while longer, as a gh being started beside it can on a busy machine.
+func TestGateHookAnswerWithItsOutputHeldOpen(t *testing.T) {
+	gateTestEnv(t)
+	_, inst := gateWorkspace(t, authority.Autonomous)
+	setRunLookup(t, time.Minute, gateRunLookupMax)
+	stubGHReplies(t, workflowReplies(ciFile, "CI"))
+	stub := filepath.Join(os.Getenv("HOME"), "stub-bin", "gh")
+	text, err := os.ReadFile(stub)
+	if err != nil {
+		t.Fatal(err)
+	}
+	held := strings.Replace(string(text), "#!/bin/sh\n", "#!/bin/sh\n/bin/sleep 0.3 &\n", 1)
+	if err := os.WriteFile(stub, []byte(held), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range lookupForms {
+		wantVerdict(t, f.cmd, bash(t, inst, showSessionA, f.cmd, "bypassPermissions"), gate.VerdictNone)
+	}
+}
+
+// A run's path can carry the ref it ran on after an @. The file before it is
+// what has to be the workflow's.
+func TestGateHookRunPathWithARef(t *testing.T) {
+	gateTestEnv(t)
+	_, inst := gateWorkspace(t, authority.Autonomous)
+	setRunLookup(t, time.Minute, gateRunLookupMax)
+	run := func(path string) ghReply {
+		return ghReply{body: `{"id":123,"workflow_id":9,"path":"` + path + `"}`}
+	}
+	for _, c := range []string{rerunJobCmd, rerunRunCmd} {
+		stubGHReplies(t, workflowReplies(ciFile, "CI").with("run", run(ciFile+"@refs/heads/main")))
+		wantVerdict(t, c, bash(t, inst, showSessionA, c, "bypassPermissions"), gate.VerdictNone)
+		stubGHReplies(t, workflowReplies(ciFile, "CI").with("run", run(".github/workflows/other.yml@"+ciFile)))
+		wantVerdict(t, "another file: "+c, bash(t, inst, showSessionA, c, "bypassPermissions"),
+			gate.VerdictDeny, "unresolved (run-answer)")
+	}
+}
+
 // A lookup that starts with no time left makes no gh call.
 func TestRunLookupWithNoTimeLeftCallsNothing(t *testing.T) {
 	gateTestEnv(t)
 	stubRunGH(t, ciFile, "CI", 0)
 	info, ok := ghRunLookup(time.Now().Add(-gateWatchdog))(shellops.RunTarget{ID: "123", Repo: "o/r"})
-	if ok || info.Reason != gate.ReasonRunTime {
-		t.Errorf("lookup = %+v, %v; want refused with %s", info, ok, gate.ReasonRunTime)
+	if ok || info.Reason != gate.ReasonRunTimeLimit {
+		t.Errorf("lookup = %+v, %v; want refused with %s", info, ok, gate.ReasonRunTimeLimit)
 	}
 	if calls := ghCalls(t); len(calls) != 0 {
 		t.Errorf("gh was called: %q", calls)

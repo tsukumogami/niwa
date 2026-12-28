@@ -11,9 +11,9 @@ import (
 // The reasons for a lookup that didn't say which workflow it is, beside
 // ReasonRunLookup (gh is missing or failed).
 const (
-	// ReasonRunTime: the lookup's time limit passed before GitHub had
+	// ReasonRunTimeLimit: the lookup's time limit passed before GitHub had
 	// answered every read.
-	ReasonRunTime = "run-time-limit"
+	ReasonRunTimeLimit = "run-time-limit"
 	// ReasonRunAnswer: GitHub answered, and the answers don't settle which
 	// workflow it is or what it's called.
 	ReasonRunAnswer = "run-answer"
@@ -122,6 +122,11 @@ func ResolveRuns(ops []shellops.Operation, lookup RunLookup, isRelease func(stri
 	}
 	return out
 }
+
+// hintRerunAnswer is ReasonRunAnswer's hint for a re-run. The lookup reads no
+// file for one, so the dispatch's hint would ask for something that doesn't
+// help.
+const hintRerunAnswer = "GitHub's answers about the run, its job and its workflow are incomplete or don't agree, so the gate can't tell which workflow it is; a session holding cut-release can run it"
 
 // Hints for the re-runs and dispatches no lookup is made for. Each says what
 // to write so that one is, except for a repository dispatch, which starts

@@ -97,7 +97,7 @@ func TestResolveRunsNamesAndReasons(t *testing.T) {
 		{"no path", RunInfo{Name: "CI"}, true, shellops.Unresolved, ReasonRunAnswer},
 		{"an empty other name", RunInfo{Path: ci, Name: "CI", Also: []string{""}}, true, shellops.Unresolved, ReasonRunAnswer},
 		{"nothing", RunInfo{}, true, shellops.Unresolved, ReasonRunAnswer},
-		{"out of time", RunInfo{Reason: ReasonRunTime}, false, shellops.Unresolved, ReasonRunTime},
+		{"out of time", RunInfo{Reason: ReasonRunTimeLimit}, false, shellops.Unresolved, ReasonRunTimeLimit},
 		{"no reason given", RunInfo{}, false, shellops.Unresolved, ReasonRunLookup},
 		{"refused with names", RunInfo{Path: ci, Name: "CI", Reason: ReasonRunLimit}, false, shellops.Unresolved, ReasonRunLimit},
 	} {
@@ -112,6 +112,30 @@ func TestResolveRunsNamesAndReasons(t *testing.T) {
 		}
 		if len(got) != 1 || got[0].Kind != tc.kind || got[0].Reason != tc.reason || got[0].Run != nil {
 			t.Errorf("%s: got %+v, want one %s (%s)", tc.name, got, tc.kind, tc.reason)
+		}
+	}
+}
+
+// A lookup whose answers don't settle the workflow gets the hint for its own
+// form: only a dispatch is told about a branch and a file.
+func TestRunAnswerHintFitsTheCommand(t *testing.T) {
+	const file = "check that the branch holds the file"
+	for cmd, rerun := range map[string]bool{
+		"gh run rerun 123 -R o/r":                                                true,
+		"gh run rerun --job 77 -R o/r":                                           true,
+		"gh api -X POST repos/o/r/actions/runs/7/rerun":                          true,
+		"gh api -X POST repos/o/r/actions/jobs/7/rerun":                          true,
+		"gh workflow run x.yml -R o/r --ref rerun":                               false,
+		"gh api -X POST repos/o/r/actions/workflows/x.yml/dispatches -f ref=dev": false,
+	} {
+		op := shellops.Operation{Kind: shellops.Unresolved, CouldBe: []shellops.Kind{shellops.ReleaseWorkflow},
+			Reason: ReasonRunAnswer, Argv: strings.Fields(cmd)}
+		got := unresolvedReason(op, true)
+		if !strings.HasPrefix(got, "unresolved (run-answer); could be release-workflow; ") {
+			t.Errorf("%s: reason %q", cmd, got)
+		}
+		if strings.Contains(got, file) == rerun || strings.Contains(got, "a session holding cut-release can run it") != rerun {
+			t.Errorf("%s: reason %q has the other form's hint", cmd, got)
 		}
 	}
 }
