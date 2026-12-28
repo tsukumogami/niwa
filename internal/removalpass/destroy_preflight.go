@@ -25,7 +25,7 @@ type DestroyKept struct {
 	// listing or the gate's own answer failed.
 	Answer string
 	// Items is the same reasons as named items: each says which check made
-	// it (the gate or the session listing) and its own answer.
+	// it (the gate, the session listing or an owed wake) and its own answer.
 	Items []PreflightItem
 }
 
@@ -58,13 +58,18 @@ type PreflightRun struct {
 	deadline  time.Time
 	Out       io.Writer
 	Grace     *sessionlist.GraceWarning
+	// OwedWakes adds what OwedWakeItems finds, for a run with a List. The
+	// verdict-only question leaves it off: the rule it asks too reads the same
+	// from the facts.
+	OwedWakes bool
 	ctx       context.Context // as RemovalGate's
 }
 
 // PreflightKept finds the instances of r that something still needs: a
 // session that runs in one, a record or a path that can't be read and might be
-// one's, or the workspace's before_remove command. It prints only warnings.
-// The command package's destroyPreflight calls it and says more.
+// one's, the workspace's before_remove command or, where r asks, an owed wake.
+// It prints only warnings. The command package's destroyPreflight calls it and
+// says more.
 func PreflightKept(r PreflightRun) []DestroyKept {
 	items := make(map[string][]PreflightItem, len(r.Dirs))
 	workspaceRoot, instanceDirs := r.Root, r.Dirs
@@ -74,9 +79,9 @@ func PreflightKept(r PreflightRun) []DestroyKept {
 	var (
 		mappings      []workspace.SessionMapping
 		unreadRecords []error
+		storeErr      error
 	)
 	if r.List != nil {
-		var storeErr error
 		mappings, unreadRecords, storeErr = workspace.ReadSessionStore(workspaceRoot)
 		rows := sync.OnceValues(func() ([]ClaudeSessionRow, error) { return r.List(context.Background()) })
 		for _, d := range instanceDirs {
@@ -120,6 +125,14 @@ func PreflightKept(r PreflightRun) []DestroyKept {
 				}
 				items[dir] = append(items[dir], PreflightItem{Check: removal.CheckGate, Reason: reason, Answer: answer})
 			}
+		}
+	}
+
+	// A session store that can't be read is a reason of its own already.
+	if r.OwedWakes && storeErr == nil {
+		for _, d := range instanceDirs {
+			dir := filepath.Clean(d)
+			items[dir] = append(items[dir], owedWakeItems(mappings, dir)...)
 		}
 	}
 

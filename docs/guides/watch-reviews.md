@@ -70,7 +70,7 @@ A pass runs in this order.
    | never staged | stage a fresh review |
    | staged at the head it has now | nothing to do |
    | new head, review session live and idle | continue the review in the same session, if the head moved forward |
-   | new head, review session live and busy, or attached | wait for a later pass |
+   | new head, review session live and busy, attached, or held by a program | wait for a later pass |
    | new head, no live review session | stage a fresh review |
 
    If a PR's current head can't be confirmed, the pass does nothing with it
@@ -595,7 +595,8 @@ When the review's session is already gone, open discards the review the way
 the pass does, runs the workspace's on-reap command if it has one, and
 attaches nothing. A review an older niwa staged with a list that lacks a name
 (see [Secret-named variables](#secret-named-variables)) is left to the next
-pass.
+pass. When niwa finds that a program that hosts Claude Code holds the review or
+the document, open keeps it whole and says what holds it.
 
 ### When open refuses
 
@@ -2400,11 +2401,19 @@ it checks each staged record:
   live, and the line asks you to dismiss it.
 - **Another command or program holds its instance's lock.** A resume, destroy or
   reap, say, is acting on it. It's kept this pass, and the next pass asks again.
+- **niwa finds that a program that hosts Claude Code holds its session or its
+  instance.** The pass keeps it, with a line naming the hold, and doesn't
+  continue a live one. It only writes the PR's newest commit to the
+  record of a live review the PR still asks you for, so a discard after the
+  hold is over marks that commit handled. A held review whose continuation is
+  halted gets nothing written. See [An instance a program
+  holds](ephemeral-session-instances.md#an-instance-a-program-holds).
 
 A live, fresh review is kept as it is. Every review the pass keeps after
 checking it gets the state it found (`fresh`, `stale` or `halted`) and the
 pull request's current draft flag and open time written to its record, for
-[`niwa watch staged`](#listing-staged-reviews). Watch never discards a review whose
+[`niwa watch staged`](#listing-staged-reviews), except one niwa finds a
+program's hold on, which gets none of these. Watch never discards a review whose
 session is still listed, so a pass never stages a second review beside one
 you can still open.
 

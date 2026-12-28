@@ -589,7 +589,7 @@ var sharedParts = map[string]parts{
 			ConfiguredCommandStarts DecodeClaudeRows DefaultRemovalGateBudget DestroyForceScanDeadline DestroyPasteCommand
 			DestroyScanWalk DestroyWay DirectoryAnswer DisagreementReason DispatchInstanceAge DispatchInstanceNameRe EncodeVerdicts ErrText
 			EvaluateFunc ExtraScanOptions FailedWhy FindWorktreesFunc FirstEphemeral FirstLine GateAnswerOf
-			GlobalConfigPathUnder GuardLiveness HeldByProgram HeldWhy InstanceHasLiveJob InstancePasteCommand InstanceSessions
+			GlobalConfigPathUnder GoneInstanceHold GuardLiveness HeldByProgram HeldWhy InstanceHasLiveJob InstancePasteCommand InstanceSessions
 			IsDispatchInstanceName JobDirFor JobPaths JobsRoot JobsRootReason JudgedWorktreePaths JudgeJobDir KeptCheckLine
 			JobDirLeftWait JobDirLeftError.Error JobDirKeptError.Error JobDirKeptError.Unwrap JobDirFinisher.Find
 			JobDirFinisher.CheckProcesses JobDirFinisher.Finish JobDirFinisher.LeftSessions JobDirFinisher.Remove JobDirFinisher.RemoveSession
@@ -599,7 +599,7 @@ var sharedParts = map[string]parts{
 			MissingConfigReason
 			ModeActivityFor ModeRecordFor MountRefusal NamedReason NewClaudeEnvFunc NewDestroyForge NewDestroyWorktrees NewOnReapStep
 			NewRemovalEnv NewRemovalGate NewScrubLineWriter NormalizePath ObservedAgentMapping ObservedRunningID OnReapShell OnReapStepBudget
-			OrderByReached OrderStoredMappings OverKillWait PassDeadline PassReviewKeeps PathWithin PreflightKept
+			OrderByReached OrderStoredMappings OverKillWait OwedWakeItems PassDeadline PassReviewKeeps PathWithin PreflightKept
 			PrintVerdictsJSON ProgramHold ProvisionedNamesFromConfig QuestionItems ReadNeeds ReadReviewKeeps ReadSessionRecordDoc ReadSessionsEnded
 			RealListClaudeSessions RealRemoveClaudeSession ReapKeyFor ReapKeyPattern RecordedSessionAnswer RecordLeftoversLetGo RefusalAnswerOf
 			RegisteredConfigSourceURL ReleasedDocs RemedySentence RemovalActivity RemovalAPIURL RemovalGateNow

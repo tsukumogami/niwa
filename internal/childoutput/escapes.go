@@ -53,13 +53,26 @@ func StripEscapes(s string) string {
 	return s
 }
 
+// isControl reports whether c starts something that cleanLines takes out.
+func isControl(c rune) bool { return c < ' ' && c != '\t' && c != '\n' || c == 0x7f }
+
 // cleanLines is StripEscapes over each line of s. For each byte it keeps, it
-// also returns that byte's place in s.
+// also returns that byte's place in s, or nil when it keeps them all.
 func cleanLines(s string) (string, []int) {
-	var text []byte
-	var at []int
+	if !strings.ContainsFunc(s, isControl) {
+		return s, nil
+	}
+	text, at := make([]byte, 0, len(s)), make([]int, 0, len(s))
 	start := 0
-	for _, line := range strings.SplitAfter(s, "\n") {
+	for line := range strings.SplitAfterSeq(s, "\n") {
+		if !strings.ContainsFunc(line, isControl) {
+			text = append(text, line...)
+			for i := range len(line) {
+				at = append(at, start+i)
+			}
+			start += len(line)
+			continue
+		}
 		body, ended := strings.CutSuffix(line, "\n")
 		kept, places := []byte(body), make([]int, len(body))
 		for i := range places {

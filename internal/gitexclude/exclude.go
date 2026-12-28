@@ -263,7 +263,7 @@ func gitCommonDir(ctx context.Context, tree string) (string, error) {
 			Step: childoutput.StepGit, Program: "git", Err: err, Output: stderr.String(),
 			// git's messages went to stderr, so err holds none of them.
 			Sentinel: err,
-		}, fmt.Sprintf("git rev-parse --git-common-dir: %v: %s", err, strings.TrimSpace(stderr.String())))
+		}, fmt.Sprintf("git rev-parse --git-common-dir: %v: %s", err, strings.TrimSpace(childoutput.Scrub(ctx, stderr.String()))))
 	}
 	dir := strings.TrimSpace(string(out))
 	if dir == "" {

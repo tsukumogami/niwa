@@ -66,7 +66,7 @@ func (e *Env) readProcesses(ctx context.Context) ([]Process, error) {
 	if err := cmd.Run(); err != nil {
 		var ee *exec.ExitError
 		if ctx.Err() != nil || !errors.As(err, &ee) || ee.ExitCode() != 1 {
-			msg := lastLine(stderr.String())
+			msg := lastLine(scrubbed(cmd, &stderr))
 			if msg == "" {
 				msg = err.Error()
 			}

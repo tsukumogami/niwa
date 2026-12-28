@@ -486,12 +486,15 @@ func TestSharedAnswers(t *testing.T) {
 	must(t, err)
 	r, err := ReadLaunchRecords(t.Context(), w.Root)
 	must(t, err)
+	recordSteps(t, w.Running)
+	g, err := ReadGateRecord(t.Context(), w.Running.ID)
+	must(t, err)
 	write := func() string {
 		var b strings.Builder
-		if err := errors.Join(v.WriteJSON(&b), l.WriteJSON(&b), a.WriteJSON(&b)); err != nil {
+		if err := errors.Join(v.WriteJSON(&b), l.WriteJSON(&b), a.WriteJSON(&b), g.WriteJSON(&b)); err != nil {
 			t.Error(err)
 		}
-		return fmt.Sprintf("%s%+v%+v%+v%+v", b.String(), *v, *l, *a, *r)
+		return fmt.Sprintf("%s%+v%+v%+v%+v%+v", b.String(), *v, *l, *a, *r, *g)
 	}
 	want := write()
 	var wg sync.WaitGroup
@@ -627,6 +630,13 @@ func TestCallsAtTheSameTime(t *testing.T) {
 	}
 	wantHeld := map[string]string{w.Running.Dir: held(w.Running), w.Stopped.Dir: held(w.Stopped)}
 	wantLaunches := launches()
+	wantSteps := map[string]string{}
+	for _, s := range []fixturews.Session{w.Running, w.Stopped} {
+		recordSteps(t, s)
+		doc, err := recorded(context.Background(), s.ID)
+		must(t, err)
+		wantSteps[s.Dir] = doc
+	}
 	if wantHeld[w.Running.Dir] == wantHeld[w.Stopped.Dir] || !strings.Contains(wantLaunches, w.Running.DispatchID) {
 		t.Fatalf("alone, the calls gave\n%s\nand\n%s", wantHeld, wantLaunches)
 	}
@@ -681,6 +691,12 @@ func TestCallsAtTheSameTime(t *testing.T) {
 			at()
 			if got := launches(); got != wantLaunches {
 				t.Errorf("ReadLaunchRecords gave\n%s\nand alone\n%s", got, wantLaunches)
+			}
+		}},
+		{"ReadGateRecord", func(s fixturews.Session, _ *InstanceLock, _ bool) {
+			at()
+			if got, err := recorded(context.Background(), s.ID); err != nil || got != wantSteps[s.Dir] {
+				t.Errorf("ReadGateRecord gave %v and\n%s\nand alone\n%s", err, got, wantSteps[s.Dir])
 			}
 		}},
 	}

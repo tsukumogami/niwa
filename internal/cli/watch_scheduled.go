@@ -18,6 +18,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/tsukumogami/niwa/internal/childoutput"
 	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/filelock"
 	"github.com/tsukumogami/niwa/internal/hostdir"
@@ -413,7 +414,7 @@ func preflightToken(ctx context.Context, gh string) (string, error) {
 		return "", fmt.Errorf("niwa watch: no GitHub token: `gh auth token` didn't answer within %s (a keyring waiting to be unlocked?); run `gh auth login` or unlock the keyring", ghAuthTokenTimeout)
 	}
 	if err != nil {
-		reason := watch.SanitizeErrorLine(stderr.String())
+		reason := watch.SanitizeErrorLine(childoutput.Scrub(childoutput.Handed(ctx, c), stderr.String()))
 		if reason == "" {
 			reason = err.Error()
 		}

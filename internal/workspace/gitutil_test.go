@@ -188,7 +188,7 @@ func TestRunGitWithReporter_RoutesLinesThrough(t *testing.T) {
 
 	// git status --short produces informational output.
 	cmd := exec.CommandContext(context.Background(), "git", "-C", localDir, "status", "--short")
-	if err := runGitWithReporter(r, cmd); err != nil {
+	if err := runGitWithReporter(context.Background(), r, cmd); err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
 	// No fatal/error lines expected; output routes through Log (no "warning: " prefix).
@@ -207,7 +207,7 @@ func TestRunGitWithReporter_EmbedsDiagnostic(t *testing.T) {
 
 	// Attempt to clone a nonexistent path; git will emit "fatal: ..." on stderr.
 	cmd := exec.CommandContext(context.Background(), "git", "clone", "/nonexistent/path/repo", t.TempDir()+"/dest")
-	err := runGitWithReporter(r, cmd)
+	err := runGitWithReporter(context.Background(), r, cmd)
 	if err == nil {
 		t.Fatal("expected error cloning nonexistent path, got nil")
 	}

@@ -1129,6 +1129,10 @@ keeps the unit for any of these:
   once. When niwa won't read the directory a wait record would be in, as
   when the launch store's `held` directory is a symbolic link, the line
   names the directory and how to clear it.
+- **An owed wake.** The session watcher stopped the session in the middle of
+  its work, and the session hasn't had a turn since. See [A wake niwa still
+  owes](#a-wake-niwa-still-owes): this keep also holds for a deleted session,
+  and for the commands a person runs.
 
 Each keep prints as its own line, after whatever check kept the unit first,
 one per session in session-id order:
@@ -1171,7 +1175,8 @@ is removed until the fact that keeps it goes away. A keep whose recorded
 time niwa can't trust, because it's missing or more than five minutes in the
 future, has no date and is due at once.
 
-What doesn't keep:
+What doesn't keep (but [an owed wake](#a-wake-niwa-still-owes) keeps the unit of
+any session named here too):
 
 - A deleted Claude Code session's facts. Its job entry is gone, so nothing
   of its own will act on the unit again. A Codex session is never read as
@@ -1237,7 +1242,8 @@ refusal that is about one repository, stops nothing else: only that
 repository's branches go unchecked. The answers last for the run only.
 `niwa destroy`, `niwa cleanup` and `niwa reset` ask GitHub again.
 
-`niwa destroy`, `niwa cleanup` and `niwa reset` ignore these keeps. Each is
+`niwa destroy`, `niwa cleanup` and `niwa reset` ignore these keeps, except
+the one for [an owed wake](#a-wake-niwa-still-owes). Each is
 a person's direct request, and removes or resets the instance whatever these
 facts say, an entry niwa can't count included; a running session still keeps
 it from an unforced destroy or reset. To let the reap take a unit kept for a wait record, clear the record
@@ -1253,6 +1259,58 @@ instance's lock, before the on-reap command runs and before the session
 records are settled. A record is never removed while the directory is still
 there, so a removal that stops part way leaves the wake in place; a failure
 to remove one is a warning and doesn't fail the removal.
+
+#### A wake niwa still owes
+
+The session watcher can stop a session that is stuck in the middle of its work
+and wake it again (see [the session watcher guide](session-watcher.md)). Between
+the two, the session looks finished: nothing runs, and its job entry may be gone.
+Its work isn't over, though, so its instance stays. Before a removal, niwa reads
+the watcher's state file of every session in the instance, by the id the session
+runs under now, and keeps the instance for any of these:
+
+- **Owed.** niwa stopped the session and still means to wake it. The reason
+  reads `held by session <id>: niwa stopped it and still owes it a wake`.
+- **Given up on.** niwa stopped the session, and the state file says that it gave
+  up on waking it. The reason reads `held by session <id>: niwa stopped it in the
+  middle of its work and gave up on waking it`. Nobody will wake this session,
+  so a person decides what happens to its work.
+- **Can't tell.** The state file or one of the watcher's markers can't be read,
+  two markers name one session, or niwa can't tell whether the session has had a
+  turn since. The reason can also say that niwa began to act on the session. A
+  running watcher (`niwa observe ensure` starts a missing one) usually clears
+  that on its first pass after the act has ended. The instance may then be kept as
+  owed a wake until the session has its next turn or the watcher drops the wake.
+  A marker that can't be read doesn't say whose it is, so it keeps every instance
+  niwa has a session recorded for, and the reason names the file. The markers are
+  in `~/.niwa/observer/watched/`. Look at that file before you remove any instance
+  with `--force`: once it can be read again, it keeps no instance but its own
+  session's.
+
+The keep ends with the session's next turn: an answer to a prompt that a person
+typed or a program sent. A prompt from a schedule or from another session doesn't
+settle it, and the instance then stays as one niwa can't tell about. The same
+holds while niwa's act on the session has no recorded outcome and the turn since
+didn't run to its end, because a second stop may have cut it off. So for a
+session nobody will wake, the way to keep its work is to resume it and have it go
+on. The keep applies to a deleted session too, and to one somebody stopped with
+`niwa stop`, for as long as the watcher's record says a wake is owed or was given
+up on. An instance the watcher has no record for is judged as it would be without
+this check, and nothing is printed about it. The check is for the stops of the
+session watcher only: it doesn't read the records `niwa wake run` keeps.
+
+`niwa reap`, `niwa retire`, `niwa cleanup`, `niwa destroy` and `niwa reset` all
+keep the instance, and each looks once more right before its first deletion. Neither
+`--discard-unpushed` nor `--confirm` changes that, and neither does `--force` on
+`niwa reset`. The one way past it is to name the instance:
+
+```
+niwa destroy --force <name>
+```
+
+It prints the reason as a warning and removes the instance. `niwa destroy
+--workspace` deletes nothing while one of its instances is kept this way, also
+with `--force`. It names each of them, so you can destroy those one by one first.
 
 #### A turn an agent's retask sent
 
@@ -1637,6 +1695,17 @@ file for each session. While a program holds a session:
 - `niwa stop`, `niwa cleanup`, `niwa retire`, `niwa destroy`, `niwa reset` and
   `niwa watch discard` refuse the instance, with the reason `held-by-program` where
   they print one. No flag waives it, `--force` included.
+- `niwa resume` and `niwa retask` refuse the session with the same reason, since
+  they would give it a second process. Nothing is stopped or started first, and
+  `--interrupt` doesn't waive it. A wake niwa sends itself, such as the notice of
+  an authority change, isn't sent either. When the instance's folder is gone,
+  `niwa resume` still refuses while a program holds a session in that instance,
+  whichever session it is, and restores nothing. It knows the instance by the
+  dispatch id in the launch record or by its path.
+- When `niwa watch` finds the hold on a review, it doesn't continue the review,
+  and when `niwa watch open` finds it, open keeps the review and says what holds
+  it ([the watch guide](watch-reviews.md#pruning-and-keeping-staged-reviews) says
+  what a pass still does).
 - `niwa destroy --workspace` refuses the whole workspace.
 
 `niwa worktree destroy` still removes the one worktree a person names.
@@ -1669,11 +1738,12 @@ decide about the instance. When the program is gone, a person ends the hold:
 niwa hold end [--workspace <root-or-name>] <session-id>
 ```
 
-The session id is the one niwa names when it keeps the instance. The command shows
-the program, the session and the instance, and asks for a code typed at the
-controlling terminal. No flag skips the code. It removes nothing: a later
-`niwa reap` may, by the ordinary rules. A record that can't be read has nothing to
-write the end into, so ending that hold removes the record.
+The session id is the one niwa names when it keeps the instance. The instance's
+folder doesn't have to be there. The command shows the program, the session and
+the instance, and asks for a code typed at the controlling terminal. No flag
+skips the code. It removes nothing: a later `niwa reap` may, by the ordinary
+rules. A record that can't be read has nothing to write the end into, so ending
+that hold removes the record.
 
 It refuses while a process of the session runs, or one works in the instance,
 and when niwa can't tell. The message has the id of the process it found. Like `niwa discard`,
@@ -2345,8 +2415,9 @@ what is new in a session's job directory. Once a person has typed the code,
 
 `niwa destroy --workspace`, the removal of a single worktree and the review
 instances `niwa watch` removes itself don't take this look. Neither does
-`niwa reset --force`: it deletes the instance without checking for work, before
-or after, and without listing what it deletes.
+`niwa reset --force`: apart from [a wake niwa still owes](#a-wake-niwa-still-owes),
+it deletes the instance without checking for work, before or after, and without
+listing what it deletes.
 
 Work can still be lost when it arrives in a place that has already been read for
 the last time, while the rest of the look runs, or after the look: while niwa
@@ -2632,7 +2703,8 @@ Bash gets past it.
   read. It names each one, says nothing was reset and gives the
   `niwa reset --force <name>` command. It leaves that command out when the
   session records can't say whose the instance is, a damaged one that may name
-  it included, since `--force` refuses then too. Before niwa shared the check,
+  it included, or when a session in it is [owed a wake](#a-wake-niwa-still-owes)
+  or niwa can't tell, since `--force` refuses then too. Before niwa shared the check,
   reset looked for uncommitted changes only, so an instance with unpushed
   commits and a clean work tree, or one with a session at work in it, was
   deleted.
@@ -2656,7 +2728,8 @@ Bash gets past it.
   The check runs before reset refreshes the workspace config, and the work is
   judged again after the refresh, so a commit, a file or a worktree made
   meanwhile keeps the instance too.
-  `niwa reset --force` skips the check and deletes what the instance holds.
+  `niwa reset --force` skips the check and deletes what the instance holds,
+  unless [niwa still owes a session a wake](#a-wake-niwa-still-owes).
   Unlike `niwa destroy --force`, it keeps no record of the work it deletes.
   Also unlike it, reset doesn't leave a running session in place: it first ends
   each session the unforced check would name as running, as `niwa stop` does,
@@ -4144,6 +4217,10 @@ resume's move to a new id.
   niwa can't place, that no session record gives to another dispatch;
 - the session records can't be read, or two of them name this dispatch and
   nothing says which one is current;
+- a program that hosts Claude Code holds the session, or another session in the
+  instance, or niwa can't tell whether one does (see [An instance a program
+  holds](#an-instance-a-program-holds); under `--json` the reason is
+  `held-by-program`);
 - the instance is there and Claude Code still lists the session's job entry,
   stopped (that worker is `niwa retask`'s);
 - something other than the instance occupies its path: a file, a symlink, or
@@ -4954,8 +5031,12 @@ so a script can act on them.
 | `wake-unconfirmed` | The wake ran but the listing never showed the same session running. | Check `niwa sessions <target> --last-message`. |
 | `woke-with-drift` | The wake continued the same session, but the options Claude Code saved for it afterwards differ from the launch record in the permission mode, settings or plugin directories; retask stopped it again. | Dispatch again. |
 
-One more word can follow the target: `environment-unusable`, the word
-`niwa dispatch --environment` refuses with. Retask gives it, before it stops
+Two more words can follow the target. `held-by-program` says that a program that
+hosts Claude Code holds the session or its instance (see [An instance a program
+holds](#an-instance-a-program-holds)). Retask gives it before it stops or wakes
+anything, and takes the worker again once the hold is over. The other is
+`environment-unusable`, the word `niwa dispatch --environment` refuses with.
+Retask gives it, before it stops
 or wakes anything, when a PATH or plugin directory the launch record's
 launch environment names no longer passes dispatch's checks, and the error
 names the directory. Put the directory back as it was, or dispatch again.

@@ -92,6 +92,10 @@ func TestCallerStandingBesideEveryCall(t *testing.T) {
 			return fmt.Sprintf("%+v", l), err
 		},
 	}
+	calls["ReadGateRecord"] = func(s fixturews.Session) (string, error) { return recorded(ctx, s.ID) }
+	for _, s := range []fixturews.Session{w.Running, w.Stopped} {
+		recordSteps(t, s)
+	}
 	lock := make(chan struct{}, 1) // a verdict beside a holder says so
 	calls["RemovalVerdict"] = func(s fixturews.Session) (string, error) {
 		lock <- struct{}{}

@@ -10,6 +10,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/tsukumogami/niwa/internal/childoutput"
 	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/removal"
@@ -203,7 +204,8 @@ func (s *OverSeam) exec(caller context.Context, command string, timeout time.Dur
 	cmd := exec.Command(OnReapShell, "-c", command)
 	cmd.Dir = s.WorkspaceRoot
 	cmd.Env = overEnv(s.Cfg.Env, instancePath, sessionIDs)
-	cmd.Stdout = out
+	scrubbed := childoutput.NewWriter(childoutput.Handed(context.Background(), cmd), out)
+	cmd.Stdout = scrubbed
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.WaitDelay = OverKillWait
 	if err := cmd.Start(); err != nil {
@@ -238,6 +240,7 @@ func (s *OverSeam) exec(caller context.Context, command string, timeout time.Dur
 	// Whatever the command left running in its group goes with it.
 	_ = syscall.Kill(-pgid, syscall.SIGKILL)
 
+	scrubbed.Close()
 	if line := LastLine(out.String()); line != "" {
 		r.Reason = ScrubGateText(line, MaxOverReasonChars)
 	}
