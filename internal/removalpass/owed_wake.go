@@ -33,6 +33,10 @@ const (
 // move between two readings.
 var readMarkersFunc = observe.ReadMarkers
 
+// stateIDsFunc lists the watcher's state files. A variable so a test can have
+// one move after the listing.
+var stateIDsFunc = stateIDs
+
 // readTurnEndFunc reads how a transcript's last turn ended. A variable so a test
 // can have it fail on a transcript whose turns can be read.
 var readTurnEndFunc = sources.ReadTurnEnd
@@ -131,7 +135,7 @@ func (r wakeReading) read() (wakes map[string]removal.OwedWake, again bool) {
 			wakes[id] = wake
 		}
 	}
-	states, err := stateIDs(r.home)
+	states, err := stateIDsFunc(r.home)
 	if err != nil {
 		bad = append(bad, err)
 	}

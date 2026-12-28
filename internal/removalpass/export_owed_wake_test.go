@@ -15,6 +15,14 @@ func SetReadMarkers(t *testing.T, read func(watchedDir string) ([]observe.Marker
 	readMarkersFunc = read
 }
 
+// SetStateIDs has the owed wakes list the watcher's state files with list until t
+// ends. list gets the real listing to go on with.
+func SetStateIDs(t *testing.T, list func(home string, next func(home string) ([]string, error)) ([]string, error)) {
+	prev := stateIDsFunc
+	t.Cleanup(func() { stateIDsFunc = prev })
+	stateIDsFunc = func(home string) ([]string, error) { return list(home, prev) }
+}
+
 // SetReadTurnEnd has the owed wakes read how a transcript's last turn ended with
 // read until t ends.
 func SetReadTurnEnd(t *testing.T, read func(path string, refuse ...string) (sources.TurnEnd, error)) {
