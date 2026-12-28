@@ -5,7 +5,8 @@ A session niwa stopped can still be open somewhere else: in a terminal running
 Code. That's a held session. The person using it is working in a conversation,
 and often in a folder, that niwa would otherwise count as finished. So every pass
 that niwa runs by itself asks who has the session open before it removes
-anything, and asks again right before the delete.
+anything, and asks again right before the delete. A step that asks right before it
+removes asks once.
 
 It asks in two places:
 

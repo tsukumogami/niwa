@@ -40,7 +40,8 @@ a document session whose decision isn't on its record yet. The design says what 
 The session-start hook that could delete a folder it had already made is fixed on main
 (tsukumogami/niwa#1715), so it's no longer an exception. The three watch paths
 get step 1's read through the function they share with retask. No step's acceptance
-waits on them, and until they change they act without asking.
+waits on them. Until they change, decide and the attach act without asking, and the pass asks
+once, before it starts on the document, and not again right before it removes the live store.
 
 ## Decomposition Strategy
 

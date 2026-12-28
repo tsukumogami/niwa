@@ -22,7 +22,8 @@ import (
 // before the delete: a program somebody opened a session in takes no lock of
 // niwa's, so the first answer can be out of date by then. A program that
 // registered its session is asked about first, then the processes of Claude
-// Code. Not knowing keeps the folder, as a held session does.
+// Code. Not knowing keeps the folder, as a held session does. A step that asks
+// right before it removes, with nothing slow in between, asks once.
 
 // OpenSession is a Claude Code session a caller's own record names. ShortID is
 // the short id of its job, empty when the caller doesn't know it.
