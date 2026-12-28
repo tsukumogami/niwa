@@ -2844,10 +2844,11 @@ minutes after any resume or prompt of niwa's, the watcher knows when they were
 last active. But usually it still can't tell when the last doubtful turn was
 (`unattributed-unreadable`), so it goes on leaving the session alone. To have it
 looked after again, run `niwa retask` too, before or after the person's own turn
-or answer and more than two minutes after niwa's last prompt. niwa then knows its
-own prompt as the latest doubtful turn, leaves the session alone for 30 minutes
-after it (`unattributed-active`) and 30 minutes after the person was last active
-(`person-active`), and decides as usual from then on.
+or answer and more than two minutes after any earlier resume or prompt of
+niwa's. niwa then knows its own prompt as the latest doubtful turn, leaves the
+session alone for 30 minutes after it (`unattributed-active`) and 30 minutes
+after the person was last active (`person-active`), and decides as usual from
+then on.
 
 The session stays left alone all the same when, for example, somebody types
 within two minutes after the retask's prompt, or niwa's hook didn't record the
