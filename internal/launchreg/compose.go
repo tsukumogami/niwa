@@ -170,7 +170,8 @@ type composeWrite struct {
 // resume gave a new id counts under that one only, also while the records above
 // still name the old id: when the resume was cut short, or the launch record that
 // had the new one is gone. The new id's session mapping tells then, since the first
-// Compose left no other in the instance. The caller has the instance's lock.
+// Compose left no other in the instance that it could read. The caller has the
+// instance's lock.
 func checkLaunched(root, instance, dispatchID, sessionID string) (launched bool, err error) {
 	id, _, err := workspace.AuthorityRecordSession(root, dispatchID)
 	var unread *workspace.AuthoritySessionError

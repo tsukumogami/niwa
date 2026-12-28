@@ -784,9 +784,9 @@ that were registered there before and never composed.
 
 When a start fails while your program runs, use the same session id again. Compose
 again for the next start, and register the session first if you ended its hold. A
-session that `niwa resume` gave a new id counts as that one from then on, so its old
-id is refused. A program that was restarted can't start the earlier session again
-through these calls yet.
+session that `niwa resume` gave a new id counts as that one once niwa has recorded it,
+and its old id is refused. A program that was restarted can't start the earlier
+session again through these calls yet.
 
 Every launch of a session has the same `--session-id`. How to start a session again
 once it has run isn't covered yet.
