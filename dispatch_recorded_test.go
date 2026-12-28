@@ -396,6 +396,8 @@ func newLaunchFixture(t *testing.T, niwa, agent string, kind recordedKind) *laun
 	w.dir = w.root
 
 	must(t, os.MkdirAll(w.bin, 0o755))
+	// All tests share the agent: a test may replace these names, but never write
+	// to them in place.
 	for _, name := range []string{"claude", "codex"} {
 		must(t, os.Link(agent, filepath.Join(w.bin, name)))
 	}

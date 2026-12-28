@@ -548,9 +548,9 @@ jobs:
   # added later lands there. unit-suite.sh checks that
   # split on Linux too. Each shard prints what it ran out of the total. The
   # release requires these jobs by name: rename or add one in
-  # prepare-release.yml too. The number of parts is in this matrix, in the call
-  # of cli-shard.sh below and in unit-suite.sh, and internal/verificationmap
-  # fails when they differ. A fifth part also needs cli-shard.sh,
+  # prepare-release.yml too. The number of parts is in this matrix, in both calls
+  # of cli-shard.sh below (the part's and the halves') and in unit-suite.sh, and
+  # internal/verificationmap fails when they differ. A fifth part also needs cli-shard.sh,
   # macos-packages.sh and macos-removal.sh changed: they refuse an index above 3.
   #
   # In a shard with more than one go test run, all of them finish and print
@@ -673,10 +673,9 @@ jobs:
                 echo "::warning::scripts/ci/go-test-report_test.sh failed; the report below may be wrong"
               fi
               # 30m, not the 20m every other package gets, is headroom: the
-              # time varies a lot between runs. On three machines at the same
-              # time the slower half of part 2 took 605, 721 and 878 s. A half
-              # should take less than 800 s; scripts/ci/cli-pinned-tests.txt says
-              # what to do when halves often take longer.
+              # time varies a lot between runs. scripts/ci/cli-pinned-tests.txt
+              # has times of halves, says how long one should take and what to do
+              # when they often take longer.
               #
               # Each half has a folder for temporary files of its own, below the
               # runner's, and leaves its exit status and its seconds in a file, as

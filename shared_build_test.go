@@ -15,7 +15,9 @@ import (
 // Three of the slowest cases built their own before. Sharing took from 19 to 42%
 // off their time and about a quarter off the whole package's, in one run before
 // and one after on Linux. The tests share the files and only run them or link to
-// them: TestMain fails the run when one of them or its folder has changed. A test
+// them: TestMain fails the run when one of them or its folder has changed. The
+// first test that asks builds in its own environment, so a test that changes PATH
+// or another setting go build reads asks for its programs before that. A test
 // that needs another build, or a file it can move, takes buildTool.
 var (
 	builtNiwa    = &sharedBuild{pkg: "./cmd/niwa", args: []string{"-tags", "niwa_functional"}}
@@ -111,13 +113,14 @@ func TestSharedBuild(t *testing.T) {
 		t.Errorf("a build no test needed counts as changed: %v", err)
 	}
 
+	// The modes below are ones no usual umask gives a new file or folder.
 	for what, change := range map[string]func(bin string) error{
 		"":                  func(string) error { return nil },
 		"its contents":      func(bin string) error { return os.WriteFile(bin, []byte("another"), 0) },
-		"its mode":          func(bin string) error { return os.Chmod(bin, 0o700) },
+		"its mode":          func(bin string) error { return os.Chmod(bin, 0o500) },
 		"its name":          func(bin string) error { return os.Rename(bin, bin+"-moved") },
 		"a file beside it":  func(bin string) error { return os.WriteFile(bin+".log", nil, 0o600) },
-		"its folder's mode": func(bin string) error { return os.Chmod(filepath.Dir(bin), 0o750) },
+		"its folder's mode": func(bin string) error { return os.Chmod(filepath.Dir(bin), 0o711) },
 		"a link to its place": func(bin string) error {
 			return errors.Join(os.Rename(bin, bin+"-moved"), os.Symlink(bin+"-moved", bin))
 		},

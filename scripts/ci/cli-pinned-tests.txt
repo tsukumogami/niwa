@@ -42,7 +42,7 @@
 # again when each part became two halves. Only the unit is pinned to a half. The
 # other pins go to the half their name gives: in run 52284997826, the one run that
 # had timed all the halves on macOS by then, the two of a part were at most 58 s
-# apart.
+# apart. All of internal/removal ran beside part 3 then, and nothing beside part 4.
 #
 # With the 5365 tests macOS had at 049b281ec the parts get 1352, 1367, 1350 and
 # 1296, the 50 pinned ones among them. Their go test time is estimated from three

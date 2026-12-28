@@ -185,8 +185,9 @@ func checkMacOSPartCount(workflow, suite string) error {
 // that passes finishes the tests it was asked for, less the one cli-a-misses or
 // cli-b-misses names. With cli-a-garbled or cli-b-garbled, its -json stream holds
 // no JSON. A run is named package, or cli-a or cli-b after the half's folder for
-// temporary files. The run that kill names kills the subshell that would write
-// its status. In the folder "slow", a run named there takes a second, so the
+// temporary files. The run that kill names kills what would write its status: the
+// subshell, or macos-removal.sh for removal. In the folder "slow", a run named
+// there takes a second, so the
 // others end first; with "together", each run waits for the ones named there to
 // start. removal-exit and removal-tests are the status of internal/removal's half,
 // a run named removal, and the names that finish in it.
