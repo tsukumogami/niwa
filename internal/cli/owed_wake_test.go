@@ -476,6 +476,9 @@ func TestRetire_KeepsAnInstanceOwedAWake(t *testing.T) {
 	if !strings.Contains(out, way) {
 		t.Errorf("output %q doesn't name the ways on: %q", out, way)
 	}
+	if strings.Contains(out, savesWork) {
+		t.Errorf("output %q names work, and there is none", out)
+	}
 	if len(*f.removed) != 0 || len(f.fake.removed) != 0 {
 		t.Fatalf("removed %v, claude rm %v; want the unit kept", *f.removed, f.fake.removed)
 	}
@@ -489,6 +492,70 @@ func TestRetire_KeepsAnInstanceOwedAWake(t *testing.T) {
 	}
 	if len(*f.removed) != 1 {
 		t.Errorf("removed %v; want the instance removed once nothing is owed\n%s", *f.removed, out)
+	}
+}
+
+// Work that isn't pushed goes with a forced destroy too, so retire says how to save
+// it before it names one.
+func TestRetire_AnOwedWakeBesideUnpushedWork(t *testing.T) {
+	f := newRetireFixture(t, true)
+	oweWake(t, f.inst, passSessionID)
+	f.commitUnpushed(t, "feature/unpushed")
+	out, _, err := f.run(t, "test-ws-pass")
+	if err != nil {
+		t.Fatalf("retire: %v", err)
+	}
+	if !strings.Contains(out, owedText) || !strings.Contains(out, "feature/unpushed") {
+		t.Errorf("output %q; want the instance kept for the wake and the branch", out)
+	}
+	save, force := strings.Index(out, savesWork), strings.Index(out, "niwa destroy --force test-ws-pass")
+	if save < 0 || force < save {
+		t.Errorf("output %q; want %q and then the forced destroy", out, savesWork)
+	}
+	f.stillThere(t)
+}
+
+// savesWork is what retire says of work that keeps the instance beside a wake.
+const savesWork = "push or copy out the work named above first, because removing the instance anyway deletes it too"
+
+// --force doesn't go past a program's hold, so retire doesn't name it: neither for
+// a hold it finds first, nor for one that comes while it works.
+func TestRetire_AnOwedWakeBesideAProgramsHold(t *testing.T) {
+	for name, late := range map[string]bool{"from the start": false, "while retire works": true} {
+		t.Run(name, func(t *testing.T) {
+			f := newRetireFixture(t, true)
+			oweWake(t, f.inst, passSessionID)
+			hold := func() { holdSession(t, f.root, f.inst, passSessionID) }
+			if late {
+				ask, asked := programHoldFunc, false
+				t.Cleanup(func() { programHoldFunc = ask })
+				programHoldFunc = func(root, instance, session string) removalpass.KeepWhy {
+					why := ask(root, instance, session)
+					if !asked {
+						asked = true
+						hold()
+					}
+					return why
+				}
+			} else {
+				hold()
+			}
+			out, stderr, err := f.run(t, "test-ws-pass")
+			if out += stderr; err != nil {
+				out += err.Error()
+			}
+			if !strings.Contains(out, "a program that hosts Claude Code holds session "+passSessionID) || strings.Contains(out, "--force") {
+				t.Errorf("output %q; want it to name the hold and no --force", out)
+			}
+			f.stillThere(t)
+		})
+	}
+}
+
+func (f retireFixture) stillThere(t *testing.T) {
+	t.Helper()
+	if len(*f.removed) != 0 || len(f.fake.removed) != 0 {
+		t.Fatalf("removed %v, claude rm %v; want the unit kept", *f.removed, f.fake.removed)
 	}
 }
 

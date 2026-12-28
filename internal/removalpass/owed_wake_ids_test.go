@@ -208,6 +208,24 @@ func (c *cut) launched(t *testing.T) {
 	}
 }
 
+// movedOn has strayID owed a wake with everything that can be read of it in the
+// running session's instance.
+func (c *cut) movedOn(t *testing.T) {
+	t.Helper()
+	c.folders(t)
+	c.stray(t)
+	c.inFolder(t, c.w.Running.Dir, c.w.Running.Dir)
+}
+
+func launchPath(s fixturews.Session) string {
+	return filepath.Join(workspace.LaunchDir(s.Root), s.DispatchID+".json")
+}
+
+func breakLaunch(t *testing.T, s fixturews.Session) {
+	t.Helper()
+	writeFile(t, launchPath(s), "{")
+}
+
 // noProcess is a pid no system gives out.
 const noProcess = 1 << 30
 
@@ -519,6 +537,43 @@ func TestOwedWakes_WithoutAMarker(t *testing.T) {
 			c.launched(t)
 			c.state(t, newID, observe.UnstickState{PendingWake: c.pending()})
 		}, want: turnOpen, names: "another session of this instance"},
+		// The session worked here first and in another instance since, and only its
+		// launch record says the first.
+		"its launch record can't be read": {set: func(t *testing.T, c *cut) {
+			c.movedOn(t)
+			breakLaunch(t, c.w.Stopped)
+		}, want: unplaced, names: "a launch record can't be read"},
+		"its launch record can't be read, and no lineage entry says whose it is": {set: func(t *testing.T, c *cut) {
+			c.movedOn(t)
+			breakLaunch(t, c.w.Running)
+			remove(t, filepath.Join(workspace.LineageDir(c.w.Root), c.w.Running.DispatchID+".json"))
+		}, want: unplaced, names: "a launch record can't be read"},
+		"the launch records can't be read": {set: func(t *testing.T, c *cut) {
+			c.movedOn(t)
+			if err := os.Chmod(workspace.LaunchDir(c.w.Root), 0o755); err != nil {
+				t.Fatal(err)
+			}
+		}, want: unplaced, names: workspace.LaunchDirName},
+		"another instance's launch record can't be read": {set: func(t *testing.T, c *cut) {
+			c.movedOn(t)
+			breakLaunch(t, c.w.Running)
+		}},
+		"its launch record can't be read, nothing owed": {set: func(t *testing.T, c *cut) {
+			c.movedOn(t)
+			c.state(t, strayID, observe.UnstickState{})
+			breakLaunch(t, c.w.Stopped)
+		}},
+		"its launch record can't be read, a turn since": {set: func(t *testing.T, c *cut) {
+			c.movedOn(t)
+			c.turnIn(t, c.w.Running.Dir)
+			breakLaunch(t, c.w.Stopped)
+		}},
+		"its launch record can't be read, gone for good": {set: func(t *testing.T, c *cut) {
+			c.folders(t)
+			c.stray(t)
+			c.elsewhere(t)
+			breakLaunch(t, c.w.Stopped)
+		}},
 		"the instance's own session, and whether it's gone can't be told": {set: func(t *testing.T, c *cut) {
 			c.folders(t)
 			c.state(t, c.w.Stopped.ID, observe.UnstickState{PendingWake: c.pending()})
@@ -816,6 +871,11 @@ func TestRun_KeepsAnInstanceOwedAWakeWithoutAMarker(t *testing.T) {
 			c.stray(t)
 			remove(t, claudePath(c, "sessions"))
 		}, unplaced},
+		{"a launch record can't be read, nothing owed", func(t *testing.T, c *cut) { breakLaunch(t, c.w.Running) }, ""},
+		{"another instance's launch record can't be read", func(t *testing.T, c *cut) {
+			c.movedOn(t)
+			breakLaunch(t, c.w.Running)
+		}, ""},
 		{"gone for good", func(t *testing.T, c *cut) {
 			c.folders(t)
 			c.stray(t)

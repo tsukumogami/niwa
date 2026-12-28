@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -207,13 +208,25 @@ func retireCommand(ctx context.Context, out io.Writer, jsonOut bool, args []stri
 	// While a program holds the instance too, --force wouldn't go past it.
 	if !res.Removed {
 		if n := len(removalpass.OwedWakeItems(root, c.InstancePath)); n > 0 && programHoldFunc(root, c.InstancePath, "").Reason == "" {
-			fmt.Fprintf(out, "niwa: %s\n", owedWakeWay(root, []string{c.InstancePath}, n))
+			way := owedWakeWay(root, []string{c.InstancePath}, n)
+			if keptForWork(res.Outcome) {
+				way = "push or copy out the work named above first, because removing the instance anyway deletes it too; " + way
+			}
+			fmt.Fprintf(out, "niwa: %s\n", way)
 		}
 	}
 	for _, l := range retireEndLines(res.Ended) {
 		fmt.Fprintln(out, l)
 	}
 	return nil
+}
+
+// keptForWork reports whether a check that finds work, or couldn't look for it,
+// kept the unit.
+func keptForWork(o removalpass.UnitOutcome) bool {
+	return slices.ContainsFunc(o.Checks, func(c removal.Check) bool {
+		return c.Name == removal.CheckRepository || c.Name == removal.CheckOutside || c.Name == removal.CheckNamedFiles
+	})
 }
 
 // retirePlace places the caller of niwa retire against the workspace at

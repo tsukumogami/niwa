@@ -18,9 +18,9 @@ import (
 
 	"github.com/tsukumogami/niwa/internal/callerplace"
 	"github.com/tsukumogami/niwa/internal/claudeconfig"
+	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/observe"
 	"github.com/tsukumogami/niwa/internal/removal"
-	"github.com/tsukumogami/niwa/internal/sessionlist"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -41,6 +41,17 @@ func stateIDs(home string) ([]string, error) {
 		}
 	}
 	return ids, nil
+}
+
+// StatesUnlisted is why the watcher's state files can't be listed, or nil. Which
+// wakes niwa owes is in them, so nothing can be told of any directory then.
+func StatesUnlisted() error {
+	home := enginebase.HomeDir()
+	if home == "" {
+		return nil
+	}
+	_, err := stateIDsFunc(home)
+	return err
 }
 
 // owesNothing reports whether st holds no wake and no act without an outcome.
@@ -85,9 +96,11 @@ func (o obstacle) text(before string) string {
 // a marker or a mapping names another instance. It rules this one out only when
 // the session's transcripts could be looked for and read, and, where none is
 // found, Claude Code's records lie in one place and every job entry could be
-// read.
+// read. A launch record that can't be read may be the only one that puts the
+// session here, so it leaves the doubt whatever the others say (launches).
 func (r wakeReading) place(id string, elsewhere bool) (here bool, why obstacle) {
-	for _, rec := range sessionlist.CheckedLaunchRecords(r.root) {
+	launches, launchesWhy := r.launches()
+	for _, rec := range launches {
 		if rec.SessionID != id || rec.InstanceName == "" {
 			continue
 		}
@@ -117,8 +130,12 @@ func (r wakeReading) place(id string, elsewhere bool) (here bool, why obstacle) 
 		}
 	}
 	switch {
-	case why != (obstacle{}) || len(paths) > 0:
+	case why != (obstacle{}):
 		return false, why
+	case launchesWhy != (obstacle{}) && r.claude.stillThere(id) != (obstacle{}):
+		return false, launchesWhy
+	case len(paths) > 0:
+		return false, obstacle{}
 	case !elsewhere:
 		return false, r.claude.stillThere(id)
 	case r.claude.elsewhere:
@@ -127,6 +144,37 @@ func (r wakeReading) place(id string, elsewhere bool) (here bool, why obstacle) 
 		return false, transcriptsWhy
 	}
 	return false, jobsWhy
+}
+
+// launches is the readable launch records. why names the first that can't be read
+// and may be of a session of this instance, or their folder. The lineage entry of
+// the same dispatch says which instance the record is of, so one broken record
+// raises the doubt in that instance only, where there is such an entry.
+func (r wakeReading) launches() (recs []workspace.LaunchRecord, why obstacle) {
+	entries, err := workspace.ListLaunchRecords(r.root)
+	if err != nil {
+		return nil, obstacle{step: "the launch records can't be read; make this folder one of your own with mode 0700", path: workspace.LaunchDir(r.root), unread: true}
+	}
+	for _, e := range entries {
+		switch {
+		case e.Err == nil:
+			recs = append(recs, e.Record)
+			continue
+		case errors.Is(e.Err, workspace.ErrLaunchRecordName), errors.Is(e.Err, fs.ErrNotExist), why != (obstacle{}):
+			continue
+		}
+		of, _, err := workspace.ReadLineageEntry(r.root, strings.TrimSuffix(e.Name, ".json"))
+		if name := of.Parsed.Entry.Instance; err == nil && name != "" && !r.is(filepath.Join(r.root, name)) {
+			continue
+		}
+		err = e.Err
+		var pe *fs.PathError
+		if errors.As(err, &pe) {
+			err = pe.Err
+		}
+		why = obstacle{step: "a launch record can't be read (" + err.Error() + "); repair it", path: filepath.Join(workspace.LaunchDir(r.root), e.Name), unread: true}
+	}
+	return recs, why
 }
 
 // settled reports whether the wake st holds for session id, whose instance can't

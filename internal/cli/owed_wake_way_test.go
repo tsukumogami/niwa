@@ -12,6 +12,8 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/tsukumogami/niwa/internal/enginebase"
+	"github.com/tsukumogami/niwa/internal/observe"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -340,6 +342,60 @@ func TestDestroyWorkspace_TheWayOutOfAnUnreadableSessionStore(t *testing.T) {
 			}
 			if err, stderr = run(t, root); err != nil {
 				t.Fatalf("destroy once the store can be read: %v\n%s", err, stderr)
+			}
+			assertDirGone(t, root)
+		})
+	}
+}
+
+// The same goes for the watcher's state files: which wakes are owed is in them.
+func TestDestroyWorkspace_TheWayOutOfStateFilesThatCantBeListed(t *testing.T) {
+	for name, keepSession := range map[string]bool{"--workspace": false, "an empty root, --keep-session": true} {
+		t.Run(name, func(t *testing.T) {
+			lateTestHome(t)
+			root := destroyTestSetup(t, nil)
+			installFakeClaudeSessions(t, &fakeClaudeSessions{})
+			chdirTo(t, root)
+			prev := destroyKeepSession
+			t.Cleanup(func() { destroyKeepSession = prev })
+			run := func() (error, string) {
+				if keepSession {
+					destroyKeepSession = true
+					return destroyInside(t, root, false)
+				}
+				return destroyWhole(t, root, false)
+			}
+			loose := filepath.Join(root, "loose")
+			if err := os.Mkdir(loose, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			states := observe.UnstickDir(enginebase.HomeDir())
+			writeTestFile(t, states, "not a directory")
+
+			err, stderr := run()
+			if err == nil {
+				t.Fatalf("the workspace was destroyed; want it kept\n%s", stderr)
+			}
+			out := stderr + "\n" + err.Error()
+			for _, w := range []string{"nothing was destroyed", "the watcher's state files can't be listed", "make this folder readable: " + states, sameAgain} {
+				if !strings.Contains(out, w) {
+					t.Errorf("the refusal doesn't say %q:\n%s", w, out)
+				}
+			}
+			for _, not := range []string{unlistedCopy, "by hand", "--force"} {
+				if strings.Contains(out, not) {
+					t.Errorf("the refusal says %q:\n%s", not, out)
+				}
+			}
+			if _, err := os.Stat(loose); err != nil {
+				t.Errorf("the directory is gone: %v", err)
+			}
+
+			if err := os.Remove(states); err != nil {
+				t.Fatal(err)
+			}
+			if err, stderr = run(); err != nil {
+				t.Fatalf("destroy once the state files can be listed: %v\n%s", err, stderr)
 			}
 			assertDirGone(t, root)
 		})

@@ -5,9 +5,12 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/tsukumogami/niwa/internal/claudeconfig"
 	"github.com/tsukumogami/niwa/internal/enginebase"
+	"github.com/tsukumogami/niwa/internal/lineage"
+	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
 // laterSID is an id a session went on under, which no record of niwa's names.
@@ -30,6 +33,36 @@ var owedUnderAnotherID = map[string]struct {
 			}
 		}
 	}, ""},
+	// Its transcript names another instance, and only the launch record that can't
+	// be read may say that it worked in this one first.
+	"its launch record can't be read": {func(t *testing.T, dir string) {
+		oweMovedOn(t, dir, filepath.Base(dir))
+	}, "a launch record can't be read"},
+	"another instance's launch record can't be read": {func(t *testing.T, dir string) {
+		oweMovedOn(t, dir, "elsewhere")
+	}, ""},
+}
+
+// oweMovedOn has a session that went on in another instance than dir owed a wake,
+// beside a launch record of instance that can't be read.
+func oweMovedOn(t *testing.T, dir, instance string) {
+	t.Helper()
+	const dispatch = "d0000000-0000-4000-8000-000000000009"
+	root := filepath.Dir(dir)
+	oweWake(t, filepath.Join(root, "elsewhere"), laterSID)
+	claude := claudeconfig.Dir(enginebase.HomeDir(), os.Getenv)
+	writeTestFile(t, claudeconfig.TranscriptPath(claude, filepath.Join(root, "elsewhere"), laterSID), `{"type":"assistant","uuid":"call-1","cwd":"`+filepath.Join(root, "elsewhere")+`"}`+"\n")
+	if err := workspace.CreateLineageEntry(root, lineage.Entry{
+		DispatchID: dispatch, Instance: instance, Agent: "claude", Origin: lineage.OriginDispatch, WrittenAt: time.Now().UTC().Format(time.RFC3339),
+		ParentSession: lineage.Link{Source: lineage.SourceNone}, ParentDispatch: lineage.Link{Source: lineage.SourceNone},
+		Principal: lineage.Principal{Source: lineage.SourceNone, Trust: lineage.TrustObserved},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(workspace.LaunchDir(root), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	writeTestFile(t, filepath.Join(workspace.LaunchDir(root), dispatch+".json"), "{")
 }
 
 // oweLost is oweWake for a session whose transcript is gone.
