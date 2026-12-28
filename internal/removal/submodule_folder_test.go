@@ -66,8 +66,24 @@ func eachSubmodulePlace(t *testing.T, test func(t *testing.T, p submodulePlace))
 	})
 }
 
+// The cases share an instance with a submodule in each place, put back before each.
+// One walk judges the three, and each keep names the repository its place is in.
 func TestFilesWhereASubmoduleHasNoRepositoryKeep(t *testing.T) {
 	const unseen = "content git's status doesn't show, where a submodule has no repository: "
+	f := newModuleFixture(t)
+	f.nestedModule(t)
+	f.addModule(t, "flat")
+	tree := f.addWorktree(t)
+	gitRun(t, tree, "push", "-q", "origin", "side")
+	places := []struct {
+		where string
+		submodulePlace
+	}{
+		{"in the clone", submodulePlace{f, f.clone, "flat", "tools/app", f.store("modules/flat")}},
+		{"in another submodule", submodulePlace{f, filepath.Join(f.clone, "lib"), "nested", "tools/app/lib", f.store("modules/lib/modules/nested")}},
+		{"in a worktree", submodulePlace{f, tree, "lib", "tools/side", f.store("worktrees/side/modules/lib")}},
+	}
+	putBack := f.keeper(t)
 	for _, c := range []struct {
 		name string
 		put  func(t *testing.T, p submodulePlace)
@@ -109,14 +125,20 @@ func TestFilesWhereASubmoduleHasNoRepositoryKeep(t *testing.T) {
 		}, true},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			eachSubmodulePlace(t, func(t *testing.T, p submodulePlace) {
-				c.put(t, p)
-				shown := p.name + "/"
-				if c.file {
-					shown = p.name
-				}
-				p.keepsFor(t, p.rel, unseen+shown)
-			})
+			putBack(t)
+			for _, p := range places {
+				c.put(t, p.submodulePlace)
+			}
+			v := f.judgeWork(t)
+			for _, p := range places {
+				t.Run(p.where, func(t *testing.T) {
+					shown := p.name + "/"
+					if c.file {
+						shown = p.name
+					}
+					keptForWork(t, v, p.rel, unseen+shown)
+				})
+			}
 		})
 	}
 }

@@ -2,6 +2,7 @@ package removal
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -9,65 +10,71 @@ import (
 )
 
 // The forms a submodule's repository can have in which a clean, pushed one goes.
-// Each has to keep for work too.
+// Each has to keep for work too. A form's cases share an instance, which has a
+// submodule for each kind of work: it goes while all are clean, and then one walk
+// judges the work, where each keep names its own submodule.
 func TestSubmoduleFormsThatGoWhenClean(t *testing.T) {
-	config := func(t *testing.T, f moduleFixture, gitDir string, args ...string) {
+	f := newModuleFixture(t)
+	var names []string
+	for i := range moduleWork {
+		names = append(names, fmt.Sprintf("lib%d", i))
+		f.addModule(t, names[i])
+	}
+	putBack := f.keeper(t)
+	config := func(t *testing.T, gitDir string, args ...string) {
 		t.Helper()
 		gitRun(t, f.root, append([]string{"config", "--file", filepath.Join(gitDir, "config")}, args...)...)
 	}
 	for _, c := range []struct {
 		name string
-		// shape gives the submodule at lib its form, and returns the folder work is
-		// put in and its name in the instance.
-		shape func(t *testing.T, f moduleFixture, lib string) (dir, rel string)
+		// shape gives the submodule name, at lib, its form, and returns the folder
+		// work is put in and that folder's name in the instance.
+		shape func(t *testing.T, name, lib string) (dir, rel string)
 	}{
-		{"a worktree of its own, with worktree configuration on", func(t *testing.T, f moduleFixture, lib string) (string, string) {
-			config(t, f, f.store("modules/lib"), "--unset", "core.worktree")
-			config(t, f, f.store("modules/lib"), "extensions.worktreeConfig", "true")
-			own := filepath.Join(f.instance, "own")
+		{"a worktree of its own, with worktree configuration on", func(t *testing.T, name, lib string) (string, string) {
+			config(t, f.store("modules/"+name), "--unset", "core.worktree")
+			config(t, f.store("modules/"+name), "extensions.worktreeConfig", "true")
+			own := filepath.Join(f.instance, "own-"+name)
 			gitRun(t, lib, "worktree", "add", "-q", "--detach", own)
-			return own, "own"
+			return own, "own-" + name
 		}},
-		{"core.worktree is absolute", func(t *testing.T, f moduleFixture, lib string) (string, string) {
-			config(t, f, f.store("modules/lib"), "core.worktree", lib)
-			return lib, "tools/app/lib"
+		{"core.worktree is absolute", func(t *testing.T, name, lib string) (string, string) {
+			config(t, f.store("modules/"+name), "core.worktree", lib)
+			return lib, "tools/app/" + name
 		}},
-		{"core.worktree isn't set", func(t *testing.T, f moduleFixture, lib string) (string, string) {
-			config(t, f, f.store("modules/lib"), "--unset", "core.worktree")
-			return lib, "tools/app/lib"
+		{"core.worktree isn't set", func(t *testing.T, name, lib string) (string, string) {
+			config(t, f.store("modules/"+name), "--unset", "core.worktree")
+			return lib, "tools/app/" + name
 		}},
-		{"moved with git mv", func(t *testing.T, f moduleFixture, _ string) (string, string) {
-			gitRun(t, f.clone, "mv", "lib", "moved")
-			gitRun(t, f.clone, "commit", "-q", "-m", "move lib")
+		{"moved with git mv", func(t *testing.T, name, _ string) (string, string) {
+			moved := "moved-" + name
+			gitRun(t, f.clone, "mv", name, moved)
+			gitRun(t, f.clone, "commit", "-q", "-m", "move "+name)
 			gitRun(t, f.clone, "push", "-q", "origin", "HEAD")
-			return filepath.Join(f.clone, "moved"), "tools/app/moved"
+			return filepath.Join(f.clone, moved), "tools/app/" + moved
 		}},
-		{"its repository is its own .git folder", func(t *testing.T, f moduleFixture, lib string) (string, string) {
+		{"its repository is its own .git folder", func(t *testing.T, name, lib string) (string, string) {
 			dropAll(t, filepath.Join(lib, ".git"))
-			if err := os.Rename(f.store("modules/lib"), filepath.Join(lib, ".git")); err != nil {
+			if err := os.Rename(f.store("modules/"+name), filepath.Join(lib, ".git")); err != nil {
 				t.Fatal(err)
 			}
-			config(t, f, filepath.Join(lib, ".git"), "--unset", "core.worktree")
-			return lib, "tools/app/lib"
+			config(t, filepath.Join(lib, ".git"), "--unset", "core.worktree")
+			return lib, "tools/app/" + name
 		}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			shaped := func(t *testing.T) (moduleFixture, string, string) {
-				f := newModuleFixture(t)
-				f.addModule(t, "lib")
-				dir, rel := c.shape(t, f, filepath.Join(f.clone, "lib"))
-				return f, dir, rel
+			putBack(t)
+			dirs, rels := make([]string, len(names)), make([]string, len(names))
+			for i, name := range names {
+				dirs[i], rels[i] = c.shape(t, name, filepath.Join(f.clone, name))
 			}
-			t.Run("clean", func(t *testing.T) {
-				f, _, _ := shaped(t)
-				f.goes(t)
-			})
-			for _, w := range moduleWork {
-				t.Run(w.name, func(t *testing.T) {
-					f, dir, rel := shaped(t)
-					w.put(t, dir)
-					f.keepsFor(t, rel, w.why)
-				})
+			t.Run("clean", func(t *testing.T) { f.goes(t) })
+			for i, w := range moduleWork {
+				w.put(t, dirs[i])
+			}
+			v := f.judgeWork(t)
+			for i, w := range moduleWork {
+				t.Run(w.name, func(t *testing.T) { keptForWork(t, v, rels[i], w.why) })
 			}
 		})
 	}

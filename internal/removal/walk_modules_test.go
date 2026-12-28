@@ -78,7 +78,12 @@ func (f moduleFixture) store(rel string) string {
 // in the clone's .git folder. what says what is at stake there.
 func (f moduleFixture) keptFor(t *testing.T, rel, what string) Check {
 	t.Helper()
-	v := Evaluate(context.Background(), f.unit(), f.policy(t))
+	return keptIn(t, Evaluate(context.Background(), f.unit(), f.policy(t)), rel, what)
+}
+
+// keptIn is keptFor for a verdict that is there already.
+func keptIn(t *testing.T, v Verdict, rel, what string) Check {
+	t.Helper()
 	named := "tools/app/.git/" + rel
 	for _, c := range v.Checks {
 		if strings.Contains(c.Evidence, named+": ") || strings.Contains(c.Evidence, named+" is ") {
@@ -87,6 +92,43 @@ func (f moduleFixture) keptFor(t *testing.T, rel, what string) Check {
 	}
 	t.Fatalf("%s %s, and the verdict (%s) doesn't name it: %+v", named, what, v.Kind, v.Checks)
 	return Check{}
+}
+
+// keeper remembers the fixture's files as they are now, and returns what puts them
+// back, so that cases can share one fixture.
+func (f moduleFixture) keeper(t *testing.T) (putBack func(t *testing.T)) {
+	t.Helper()
+	base := filepath.Dir(f.root)
+	tree := captureTree(t, base)
+	return func(t *testing.T) {
+		t.Helper()
+		entries, err := os.ReadDir(base)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, e := range entries {
+			dropAll(t, filepath.Join(base, e.Name()))
+		}
+		tree.write(t, base)
+	}
+}
+
+// judgeWork is the verdict keepsFor asks for, and keptForWork its check of one that
+// is there already.
+func (f moduleFixture) judgeWork(t *testing.T) Verdict {
+	t.Helper()
+	p := f.policy(t)
+	p.IgnoredUnique = true
+	return Evaluate(context.Background(), f.unit(), p)
+}
+
+func keptForWork(t *testing.T, v Verdict, rel, why string) {
+	t.Helper()
+	if v.Kind == Reap || !slices.ContainsFunc(v.Checks, func(c Check) bool {
+		return strings.HasPrefix(c.Evidence, rel+": ") && strings.Contains(c.Evidence, why)
+	}) {
+		t.Errorf("verdict %s, checks %+v; want one for %s with %q", v.Kind, v.Checks, rel, why)
+	}
 }
 
 // A linked worktree's submodules are kept in the clone, under the worktree's own
@@ -242,6 +284,8 @@ func (f moduleFixture) moduleBelow(t *testing.T, rel string) string {
 }
 
 // A damaged repository keeps the instance below another one's logs and objects too.
+// One walk judges all the cases: each kind of damage has an outer repository of its
+// own, and each keep names its own folder.
 func TestDamagedSubmoduleBelowLogsAndObjectsKeeps(t *testing.T) {
 	garbage := func(t *testing.T, pattern string) {
 		t.Helper()
@@ -255,51 +299,70 @@ func TestDamagedSubmoduleBelowLogsAndObjectsKeeps(t *testing.T) {
 		}
 	}
 	rest := []string{"HEAD", "config", "refs", "logs", "index", "packed-refs"}
-	for _, at := range []string{"logs/b", "logs/refs/b", "objects/b", "objects/info/b"} {
-		for _, c := range []struct {
-			name   string
-			damage func(t *testing.T, dir string)
-		}{
-			{"no HEAD", func(t *testing.T, dir string) { dropAll(t, filepath.Join(dir, "HEAD")) }},
-			{"no config", func(t *testing.T, dir string) { dropAll(t, filepath.Join(dir, "config")) }},
-			{"no HEAD, refs packed", func(t *testing.T, dir string) {
-				gitRun(t, t.TempDir(), "--git-dir="+dir, "--work-tree=.", "pack-refs", "--all")
-				dropAll(t, filepath.Join(dir, "HEAD"))
-			}},
-			{"no config, refs packed", func(t *testing.T, dir string) {
-				gitRun(t, t.TempDir(), "--git-dir="+dir, "--work-tree=.", "pack-refs", "--all")
-				dropAll(t, filepath.Join(dir, "config"))
-			}},
-			{"only loose objects", func(t *testing.T, dir string) {
-				for _, name := range append([]string{"objects/pack", "objects/info"}, rest...) {
-					dropAll(t, filepath.Join(dir, name))
-				}
-			}},
-			{"only a pack", func(t *testing.T, dir string) {
-				gitRun(t, t.TempDir(), "--git-dir="+dir, "--work-tree=.", "repack", "-q", "-a", "-d")
-				for _, name := range rest {
-					dropAll(t, filepath.Join(dir, name))
-				}
-			}},
-			{"only a HEAD of garbage", func(t *testing.T, dir string) {
-				garbage(t, filepath.Join(dir, "HEAD"))
-				for _, name := range append([]string{"objects"}, rest[1:]...) {
-					dropAll(t, filepath.Join(dir, name))
-				}
-			}},
-			{"only packs of garbage", func(t *testing.T, dir string) {
-				gitRun(t, t.TempDir(), "--git-dir="+dir, "--work-tree=.", "repack", "-q", "-a", "-d")
-				garbage(t, filepath.Join(dir, "objects", "pack", "*"))
-				for _, name := range rest {
-					dropAll(t, filepath.Join(dir, name))
-				}
-			}},
-		} {
+	cases := []struct {
+		name   string
+		damage func(t *testing.T, dir string)
+	}{
+		{"no HEAD", func(t *testing.T, dir string) { dropAll(t, filepath.Join(dir, "HEAD")) }},
+		{"no config", func(t *testing.T, dir string) { dropAll(t, filepath.Join(dir, "config")) }},
+		{"no HEAD, refs packed", func(t *testing.T, dir string) {
+			gitRun(t, t.TempDir(), "--git-dir="+dir, "--work-tree=.", "pack-refs", "--all")
+			dropAll(t, filepath.Join(dir, "HEAD"))
+		}},
+		{"no config, refs packed", func(t *testing.T, dir string) {
+			gitRun(t, t.TempDir(), "--git-dir="+dir, "--work-tree=.", "pack-refs", "--all")
+			dropAll(t, filepath.Join(dir, "config"))
+		}},
+		{"only loose objects", func(t *testing.T, dir string) {
+			for _, name := range append([]string{"objects/pack", "objects/info"}, rest...) {
+				dropAll(t, filepath.Join(dir, name))
+			}
+		}},
+		{"only a pack", func(t *testing.T, dir string) {
+			gitRun(t, t.TempDir(), "--git-dir="+dir, "--work-tree=.", "repack", "-q", "-a", "-d")
+			for _, name := range rest {
+				dropAll(t, filepath.Join(dir, name))
+			}
+		}},
+		{"only a HEAD of garbage", func(t *testing.T, dir string) {
+			garbage(t, filepath.Join(dir, "HEAD"))
+			for _, name := range append([]string{"objects"}, rest[1:]...) {
+				dropAll(t, filepath.Join(dir, name))
+			}
+		}},
+		{"only packs of garbage", func(t *testing.T, dir string) {
+			gitRun(t, t.TempDir(), "--git-dir="+dir, "--work-tree=.", "repack", "-q", "-a", "-d")
+			garbage(t, filepath.Join(dir, "objects", "pack", "*"))
+			for _, name := range rest {
+				dropAll(t, filepath.Join(dir, name))
+			}
+		}},
+	}
+	places := []string{"logs/b", "logs/refs/b", "objects/b", "objects/info/b"}
+	copyTo := func(t *testing.T, from, to string) {
+		t.Helper()
+		if err := os.CopyFS(to, os.DirFS(from)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	f := newModuleFixture(t)
+	inner := f.moduleBelow(t, "inner")
+	outer := func(i int) string { return fmt.Sprintf("modules/lib%d/", i) }
+	for i, c := range cases {
+		copyTo(t, f.store("modules/lib"), f.store(outer(i)))
+		damaged := filepath.Join(t.TempDir(), "damaged")
+		copyTo(t, inner, damaged)
+		c.damage(t, damaged)
+		for _, at := range places {
+			copyTo(t, damaged, f.store(outer(i)+at))
+		}
+	}
+	dropAll(t, inner, f.store("modules/lib"))
+	v := Evaluate(context.Background(), f.unit(), f.policy(t))
+	for _, at := range places {
+		for i, c := range cases {
 			t.Run(at+"/"+c.name, func(t *testing.T) {
-				f := newModuleFixture(t)
-				rel := "modules/lib/" + at
-				c.damage(t, f.moduleBelow(t, rel))
-				got := f.keptFor(t, rel, "is what is left of a repository")
+				got := keptIn(t, v, outer(i)+at, "is what is left of a repository")
 				if !strings.HasSuffix(got.Evidence, " is an incomplete git directory; delete that folder if nothing in it is needed") {
 					t.Errorf("kept with %q", got.Evidence)
 				}
