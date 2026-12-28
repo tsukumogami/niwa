@@ -985,11 +985,15 @@ func (d *discarder) unusableSessionWhy(rec watch.StagedRecord) string {
 	if unread != "" {
 		return reason + "; " + unread
 	}
+	after := "the next pass removes the record"
+	if !workspace.ValidSessionID(rec.SessionID) && !instanceGone(rec.InstancePath) {
+		after = "once nobody uses that session, run " + removalpass.ForceDestroyStep(rec.InstancePath) + "; the next pass then removes the record"
+	}
 	if len(sessions) == 0 {
-		return reason + "; Claude Code lists none in its instance, and the next pass removes the record"
+		return reason + "; Claude Code lists none in its instance; " + after
 	}
 	named, wayOut := sessionsAtStake(d.root, rec.InstancePath, sessions)
-	return reason + "; Claude Code lists in its instance: " + named + "; " + wayOut + ", and the next pass removes the record"
+	return reason + "; Claude Code lists in its instance: " + named + "; " + wayOut + "; " + after
 }
 
 // instanceLiveness is whether a Claude Code job runs in the review's instance.

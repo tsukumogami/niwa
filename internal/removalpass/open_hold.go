@@ -295,6 +295,18 @@ func (r *recordReader) mayName(why string) {
 	}
 }
 
+// gone reports whether q's instance isn't there any more.
+func (r *recordReader) gone() bool {
+	_, err := os.Lstat(r.q.Instance)
+	return errors.Is(err, fs.ErrNotExist)
+}
+
+// ForceDestroyStep is the command that removes the instance of a document
+// session whose id niwa doesn't know: discard refuses one, and a pass keeps it.
+func ForceDestroyStep(instance string) string {
+	return "niwa destroy --force " + removal.ScrubEvidence(filepath.Base(instance), 200) + " from the workspace root, which deletes unpushed work in it too"
+}
+
 // at reports whether a record's path is the instance's, through links and in
 // any letter case the disk takes for the same. A path that can't be compared
 // may be.
@@ -302,7 +314,7 @@ func (r *recordReader) at(recorded string) (bool, error) {
 	if !filepath.IsAbs(recorded) {
 		return false, errors.New("it gives no full instance path")
 	}
-	if _, err := os.Lstat(r.q.Instance); errors.Is(err, fs.ErrNotExist) {
+	if r.gone() {
 		return sameGoneFolder(recorded, r.q.Instance)
 	}
 	return sameFolder(recorded, r.q.Instance)
@@ -375,15 +387,19 @@ func (r *recordReader) staged() {
 		}
 		switch {
 		case !at:
-		case rec.SessionID != "":
+		case workspace.ValidSessionID(rec.SessionID):
 			r.name(recordedSession{OpenSession: OpenSession{ID: rec.SessionID, ShortID: rec.ShortID}, claude: true})
 		case rec.Kind == watch.RecordKindDocument && !rec.Launched && !r.jobMayBeThere():
 			// Its staging was cut short before a session started.
+		case r.gone():
+			// Nothing of the review is left to remove but its records, and
+			// nobody could ever tell about its session.
 		default:
-			r.unnamed = removal.ScrubEvidence(record, 400) + " is of it and doesn't give its session's id"
-			if rec.Kind != watch.RecordKindDocument {
-				r.unnamed += "; once nobody uses that session, a person can run niwa watch discard " + removal.ScrubEvidence(handle, 400)
+			way := "niwa watch discard " + removal.ScrubEvidence(handle, 400)
+			if rec.Kind == watch.RecordKindDocument {
+				way = ForceDestroyStep(r.q.Instance)
 			}
+			r.unnamed = removal.ScrubEvidence(record, 400) + " is of it and doesn't give its session's id; once nobody uses that session, a person can run " + way
 		}
 	}
 }

@@ -1703,10 +1703,11 @@ func pruneDecidedDocument(out io.Writer, root, h string, rec watch.StagedRecord,
 // Claude Code's records beside jobsDir. registeredOnly asks for the holds a
 // program registered with niwa and reads no process.
 func stagedOpenHold(root string, rec watch.StagedRecord, jobsDir string, registeredOnly bool) removalpass.KeepWhy {
-	return removalpass.OpenHold(removalpass.OpenQuestion{
-		Root: root, Instance: rec.InstancePath, JobsDir: jobsDir, Now: time.Now(), RegisteredOnly: registeredOnly,
-		Sessions: []removalpass.OpenSession{{ID: rec.SessionID, ShortID: rec.ShortID}},
-	})
+	q := removalpass.OpenQuestion{Root: root, Instance: rec.InstancePath, JobsDir: jobsDir, Now: time.Now(), RegisteredOnly: registeredOnly}
+	if workspace.ValidSessionID(rec.SessionID) {
+		q.Sessions = []removalpass.OpenSession{{ID: rec.SessionID, ShortID: rec.ShortID}}
+	}
+	return removalpass.OpenHold(q)
 }
 
 // keptByProgram reports whether a program has rec's session or instance in use,

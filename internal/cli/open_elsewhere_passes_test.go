@@ -476,3 +476,43 @@ func TestOpenElsewhere_ACutShortStagingIsCleared(t *testing.T) {
 		t.Errorf("the record of a staging cut short is still there\n%s", out)
 	}
 }
+
+// Of a document session that started and whose record doesn't give its id, niwa
+// can't tell whether it's open, so a pass keeps it. What discard names as the
+// way out ends that: with the instance gone, the next pass clears the record.
+func TestOpenElsewhere_ADocumentWithNoSessionID(t *testing.T) {
+	for name, id := range map[string]string{"no id": "", "an id niwa can't use": "../x"} {
+		t.Run(name, func(t *testing.T) {
+			f := newDocDraftEnv(t)
+			f.dropSession(t)
+			f.rec.SessionID, f.rec.ShortID = id, ""
+			if err := watch.SaveStagedRecord(f.root, f.rec); err != nil {
+				t.Fatal(err)
+			}
+			prune := func() string {
+				var out bytes.Buffer
+				pruneStagedDocument(t.Context(), &out, f.root, f.rec.Handle, f.rec, f.jobsDir,
+					removalpass.NewOnReapStep(f.root, &out), removalpass.NewRemovalGate(f.root, removeStepWatchDiscard, &out))
+				return out.String()
+			}
+			said := prune()
+			f.assertWhole(t, said)
+			assertKeptOpen(t, said, sessionhold.ReasonOpenElsewhereUnknown)
+
+			d := &discarder{ctx: t.Context(), root: f.root}
+			way := "niwa destroy --force " + filepath.Base(f.rec.InstancePath) + " from the workspace root, which deletes unpushed work"
+			for by, why := range map[string]string{"the pass": said, "discard": d.unusableSessionWhy(f.rec)} {
+				if !strings.Contains(why, way) {
+					t.Errorf("%s doesn't say %q:\n%s", by, way, why)
+				}
+			}
+			if err := os.RemoveAll(f.rec.InstancePath); err != nil {
+				t.Fatal(err)
+			}
+			said = prune()
+			if _, err := watch.LoadStagedRecord(f.root, f.rec.Handle); err == nil {
+				t.Errorf("the record is still there with its instance gone\n%s", said)
+			}
+		})
+	}
+}
