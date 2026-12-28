@@ -294,7 +294,9 @@ func TestAppendWithinGivesUp(t *testing.T) {
 
 // A full disk takes some of an entry's bytes and then fails the write, which
 // a file size limit does too. The limit is a process's own, so a child sets
-// it. The next entry, once there is room, is read whole.
+// it. The entry is longer than the limit, since macOS holds an append's length
+// against the limit without the file's own size. The next entry, once there is
+// room, is read whole.
 func TestFullDisk(t *testing.T) {
 	const env = "NIWA_TEST_GATERECORD_FULL"
 	if dir := os.Getenv(env); dir != "" {
@@ -307,10 +309,12 @@ func TestFullDisk(t *testing.T) {
 		if err := unix.Setrlimit(unix.RLIMIT_FSIZE, &unix.Rlimit{Cur: room, Max: room}); err != nil {
 			t.Fatal(err)
 		}
-		if Append(dir, step(sessA, 2)) == nil {
+		long := step(sessA, 2)
+		long.Steps[0].Reason = strings.Repeat("r", MaxReason)
+		if Append(dir, long) == nil {
 			t.Error("the write didn't fail")
 		}
-		AppendWithin(time.Second, dir, step(sessA, 2))
+		AppendWithin(time.Second, dir, long)
 		return
 	}
 	dir := recordDir(t)
@@ -321,8 +325,9 @@ func TestFullDisk(t *testing.T) {
 		t.Fatalf("child: %v\n%s", err, out)
 	}
 	mustAppend(t, dir, step(sessA, 3))
-	if r := mustRead(t, dir, sessA); len(r.Entries) != 2 || r.Unread != 1 {
-		t.Errorf("%d entries, %d unread, want 2 and 1", len(r.Entries), r.Unread)
+	// macOS cuts both of the child's writes, Linux takes nothing of the second.
+	if r := mustRead(t, dir, sessA); len(r.Entries) != 2 || r.Unread < 1 || r.Unread > 2 {
+		t.Errorf("%d entries, %d unread, want 2 and 1 or 2", len(r.Entries), r.Unread)
 	}
 }
 
