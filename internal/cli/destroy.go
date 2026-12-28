@@ -94,12 +94,12 @@ Behavior depends on where you run it from and which arguments are provided:
   Anywhere else under the workspace root (a directory that is not an
   instance, a worktree, or the root itself), destroy refuses.
 
-Before anything else, destroy places its caller, as niwa cleanup does. A
-person at a terminal outside any agent session may destroy any instance and
-the workspace. A dispatched agent session may destroy an instance only when
-at least one session records it and every such session is in the caller's
-own dispatch subtree; a worker that has ended and been reaped still counts
-through its lineage entry. Every other caller is refused, with nothing
+Before anything else, destroy places its caller. A person at a terminal
+outside any agent session may destroy any instance and the workspace. A
+dispatched agent session may destroy an instance only when at least one
+session records it and every such session is in the caller's own dispatch
+subtree; a worker that has ended and been reaped still counts through its
+lineage entry. Every other caller is refused, with nothing
 removed and no lock taken: an agent session aimed at another session's
 instance, at an instance no session records (one made by hand, or before
 lineage) or at the whole workspace, an agent session niwa can't identify,
@@ -374,6 +374,12 @@ func runDestroyInstance(cmd *cobra.Command, instanceDir, workspaceRoot, landingP
 			filepath.Base(instanceDir), instancelock.Reason(err)), clidoc.AnswerCouldNotCheck)
 	}
 	defer unlock()
+
+	// A hold comes before everything that removes something, and --force
+	// doesn't reach it.
+	if err := refuseProgramHold(workspaceRoot, instanceDir, destroyUndone); err != nil {
+		return err
+	}
 
 	// An earlier removal's leftovers are finished under the lock before any
 	// judgment, and a marker or .niwa/ that can't be used is kept with the
@@ -755,6 +761,9 @@ func runDestroyEmptyWorkspace(cmd *cobra.Command, workspaceRoot string) (retErr 
 	if err := guard(); err != nil {
 		return guardStop(err, "run niwa destroy again once it is done")
 	}
+	if err := refuseWorkspaceHold(workspaceRoot); err != nil {
+		return err
+	}
 
 	// The session records go with the root, and one can be the last thing that
 	// leads to a job directory Claude Code left.
@@ -954,6 +963,10 @@ func runDestroyWorkspace(cmd *cobra.Command, workspaceRoot, confirm string) (ret
 	defer releaseGuard()
 	if err := guard(); err != nil {
 		return guardStop(err, "run niwa destroy --workspace again once it is done")
+	}
+	// Every lock a registration needs is held now.
+	if err := refuseWorkspaceHold(workspaceRoot); err != nil {
+		return err
 	}
 	// Before anything is renamed or the name is asked for, and once more below.
 	if err := refuseMountedWorkspace(workspaceRoot); err != nil {

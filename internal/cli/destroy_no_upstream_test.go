@@ -41,8 +41,8 @@ func noUpstreamFixtureAt(t *testing.T, wtRel string) (inst, repo, wt string) {
 	home := canonicalTempDir(t)
 	prevHome, prevEnv := enginebase.HomeDir, removalpass.NewRemovalEnv
 	enginebase.HomeDir = func() string { return home }
-	removalpass.NewRemovalEnv = func(r, _, pathEnv string) *removal.Env {
-		return removal.NewEnv(r, home, pathEnv, removal.WithFileRemotes())
+	removalpass.NewRemovalEnv = func(r, _, pathEnv string, opts ...removal.EnvOption) *removal.Env {
+		return removal.NewEnv(r, home, pathEnv, append(opts, removal.WithFileRemotes())...)
 	}
 	t.Cleanup(func() { enginebase.HomeDir, removalpass.NewRemovalEnv = prevHome, prevEnv })
 

@@ -27,18 +27,19 @@ func TestAnswerWordsCarryTheirDecisions(t *testing.T) {
 }
 
 // TestOnDialogDropsAnswersWhenTheCallChanges: a changed call under the same
-// dialog drops the hold and the release but keeps the first-seen time, so
-// niwa's own dialog wait doesn't move; leaving the dialog drops all three.
+// question dialog drops the hold and the release but keeps the first-seen
+// time, so niwa's own dialog wait doesn't move; leaving the dialog drops all
+// three.
 func TestOnDialogDropsAnswersWhenTheCallChanges(t *testing.T) {
 	t0 := time.Date(2026, 12, 12, 3, 0, 0, 0, time.UTC)
-	st := UnstickState{Class: ClassPermissionPrompt, FirstSeen: t0, CallID: "a",
+	st := UnstickState{Class: ClassQuestionDialog, FirstSeen: t0, CallID: "a", RefusedAt: t0,
 		AnswerHold: &AnswerHold{Reason: "r", CallID: "a"}, AnswerReleased: &AnswerRelease{CallID: "a"}}
-	same := st.onDialog(ClassPermissionPrompt, "a", t0.Add(time.Minute))
-	if same.AnswerHold == nil || same.AnswerReleased == nil {
+	same := st.onDialog(ClassQuestionDialog, "a", "", t0.Add(time.Minute))
+	if same.AnswerHold == nil || same.AnswerReleased == nil || same.RefusedAt.IsZero() {
 		t.Fatalf("the same call lost its answers: %+v", same)
 	}
-	next := st.onDialog(ClassPermissionPrompt, "b", t0.Add(time.Minute))
-	if next.AnswerHold != nil || next.AnswerReleased != nil || next.CallID != "b" || !next.FirstSeen.Equal(t0) {
+	next := st.onDialog(ClassQuestionDialog, "b", "", t0.Add(time.Minute))
+	if next.AnswerHold != nil || next.AnswerReleased != nil || !next.RefusedAt.IsZero() || next.CallID != "b" || !next.FirstSeen.Equal(t0) {
 		t.Fatalf("a new call = %+v", next)
 	}
 	off, changed := st.offDialog(t0.Add(time.Minute))

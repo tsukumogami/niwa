@@ -93,7 +93,7 @@ import (
 // watch. When NIWA_WATCH_LIVE_REPORT names a file, the test appends its report
 // lines there (see liveGateHarness.report).
 func TestResumedSessionDeniesEgress_OnHarness(t *testing.T) {
-	if run, reason := livegate.Decide(os.Getenv, runtime.GOOS, livegate.PkgCLI); !run {
+	if run, reason := livegate.Decide(os.Getenv, runtime.GOOS, t.Name()); !run {
 		t.Skip(reason)
 	}
 	h := newLiveGateHarness(t)
@@ -801,11 +801,12 @@ func liveGateWakePrompt(token string, p connectProbe, proxy proxyProbe) string {
 }
 
 // TestLiveGateRunDecision pins the cli live gates' skip decision, which is
-// livegate.Decide for this package: CI always skips, even with both opt-ins,
+// livegate.Decide for one of them: CI always skips, even with both opt-ins,
 // with the phrase the workflow checks and the variable that triggered it;
 // outside CI the gate runs only with both opt-ins, and its skip names both
-// opt-ins, both modes and this package's run command.
+// opt-ins, both modes and the gate's run command.
 func TestLiveGateRunDecision(t *testing.T) {
+	const gate = "TestResumedSessionDeniesEgress_OnHarness"
 	both := map[string]string{livegate.OptInVar: "1", livegate.DisposableOptVar: "1"}
 	with := func(base map[string]string, kv ...string) map[string]string {
 		m := map[string]string{}
@@ -838,15 +839,15 @@ func TestLiveGateRunDecision(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			run, reason := livegate.Decide(func(k string) string { return tc.env[k] }, tc.goos, livegate.PkgCLI)
+			run, reason := livegate.Decide(func(k string) string { return tc.env[k] }, tc.goos, gate)
 			if run != tc.run {
 				t.Fatalf("Decide = %v (%q), want %v", run, reason, tc.run)
 			}
 			if run {
 				return
 			}
-			if !strings.Contains(reason, livegate.RunCommand(livegate.PkgCLI)) {
-				t.Errorf("skip reason %q doesn't carry the cli run command", reason)
+			if !strings.Contains(reason, livegate.RunCommand(gate)) {
+				t.Errorf("skip reason %q doesn't carry the gate's run command", reason)
 			}
 			if tc.ciNamed != "" {
 				if !strings.HasPrefix(reason, "live egress gate is local-only, skipped in CI") {
@@ -865,8 +866,8 @@ func TestLiveGateRunDecision(t *testing.T) {
 			}
 		})
 	}
-	if got, want := livegate.RunCommand(livegate.PkgCLI), "NIWA_WATCH_LIVE_TEST=1 NIWA_WATCH_LIVE_TEST_DISPOSABLE_HOST=1 go test ./internal/cli/ -count=1 -v -run '^TestResumedSessionDeniesEgress_OnHarness$' -timeout 30m"; got != want {
-		t.Errorf("RunCommand(PkgCLI) = %q, want the command the workflow header documents, %q", got, want)
+	if got, want := livegate.RunCommand(gate), "NIWA_WATCH_LIVE_TEST=1 NIWA_WATCH_LIVE_TEST_DISPOSABLE_HOST=1 go test ./internal/cli/ -count=1 -v -run '^TestResumedSessionDeniesEgress_OnHarness$' -timeout 30m"; got != want {
+		t.Errorf("RunCommand(%s) = %q, want the command the workflow header documents, %q", gate, got, want)
 	}
 }
 

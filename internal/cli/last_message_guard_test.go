@@ -18,11 +18,11 @@ import (
 	"github.com/tsukumogami/niwa/internal/removalpass"
 )
 
-// niwa sessions <target> --last-message reads what a session said, so it
-// answers the callers niwa stop and niwa cleanup answer: a person reads any
-// session, an agent only a session in its own dispatch subtree, and a caller
-// niwa can't place reads nothing. It reads the transcript under the
-// account's own home, and only a transcript the caller owns.
+// niwa sessions <target> --last-message reads what a session said, so a person
+// reads any session, an agent only a session in its own dispatch subtree, and a
+// caller niwa can't place reads nothing, also where niwa stop and niwa cleanup
+// take it as the person. It reads the transcript under the account's own home,
+// and only a transcript the caller owns.
 
 // lastMessageTarget is the mode fixture's worker as a lineage seed.
 var lastMessageTarget = tgtSession{sessionID: modeTestSession, dispatchID: modeTestDispatch, instanceName: "inst-mode"}

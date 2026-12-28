@@ -19,9 +19,9 @@ func TestGateHookEditToolSessionDirReason(t *testing.T) {
 	for _, tc := range []struct {
 		path, want string
 	}{
-		{filepath.Join(home, ".claude", "session-env", "4b1c0000-1111-4111-8111-111111111111", "x.sh"), "Claude Code's session-env directory"},
-		{filepath.Join(home, ".claude", "sessions", "4242.json"), "Claude Code's per-process session records"},
-		{"~/.claude/sessions/4242.json", "Claude Code's per-process session records"},
+		{filepath.Join(home, ".claude", "session-env", "4b1c0000-1111-4111-8111-111111111111", "x.sh"), "Claude Code's session-env folder"},
+		{filepath.Join(home, ".claude", "sessions", "4242.json"), "Claude Code's sessions folder"},
+		{"~/.claude/sessions/4242.json", "Claude Code's sessions folder"},
 	} {
 		b, err := json.Marshal(map[string]any{
 			"tool_name":  "Write",

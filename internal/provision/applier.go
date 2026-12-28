@@ -3,10 +3,10 @@ package provision
 import (
 	"context"
 	"os"
-	"os/exec"
 	"strings"
 
 	"github.com/tsukumogami/niwa/internal/childoutput"
+	"github.com/tsukumogami/niwa/internal/childproc"
 	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
@@ -67,7 +67,11 @@ func ConfigurePluginInstall(applier *workspace.Applier, flagOptOut bool) {
 // GitHubToken returns a GitHub API token from the environment or by
 // calling `gh auth token`. It checks GITHUB_TOKEN and GH_TOKEN env vars first,
 // then falls back to the gh CLI. Returns empty string if no token is available.
-func GitHubToken() string {
+func GitHubToken() string { return gitHubToken(context.Background()) }
+
+// gitHubToken is GitHubToken with gh started under ctx, whose end doesn't stop
+// it.
+func gitHubToken(ctx context.Context) string {
 	if token := os.Getenv("GITHUB_TOKEN"); token != "" {
 		return token
 	}
@@ -75,7 +79,7 @@ func GitHubToken() string {
 		return token
 	}
 
-	out, err := exec.Command("gh", "auth", "token").Output()
+	out, err := childproc.Command(context.WithoutCancel(ctx), "gh", "auth", "token").Output()
 	if err != nil {
 		return ""
 	}

@@ -11,6 +11,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/agent"
 	"github.com/tsukumogami/niwa/internal/agentplan"
 	"github.com/tsukumogami/niwa/internal/config"
+	"github.com/tsukumogami/niwa/internal/shownurl"
 )
 
 // rootSkillsFS embeds the workspace-root project skills tree
@@ -343,7 +344,7 @@ func rootHoistableConfig(plugins []string, marketplaces []config.MarketplaceConf
 	var excludedMarketplaces []string
 	for _, mc := range marketplaces {
 		if strings.HasPrefix(mc.Source, repoRefPrefix) {
-			excludedMarketplaces = append(excludedMarketplaces, mc.Source)
+			excludedMarketplaces = append(excludedMarketplaces, shownurl.Marketplace(mc.Source))
 			continue
 		}
 		keptMarketplaces = append(keptMarketplaces, mc)

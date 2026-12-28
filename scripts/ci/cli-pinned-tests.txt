@@ -1,12 +1,18 @@
-# internal/cli tests pinned to one of the three parts the unit suite runs in.
+# internal/cli tests pinned to one of the four parts they run in on macOS.
 #
 # scripts/ci/cli-shard.sh reads this file. Each line is "<index> <TestName>".
-# Index 0 is "internal/cli 1 of 3", and so on: on macOS a job of its own, on
-# Linux one of the runs in scripts/ci/unit-suite.sh. Every test not pinned goes
-# by its index modulo 3, over the sorted list with the pinned names removed, so
-# adding a small test can't move the pinned ones. A name that no longer exists
-# warns and is skipped. The tests that read docs/ run apart on Linux
-# (scripts/ci/cli-docs-tests.txt), so pin none of them.
+# Index 0 is the macOS job "internal/cli 1 of 4", and so on. Every test not
+# pinned goes by its name: the script turns the name into a number, and that
+# number modulo the number of parts is its part. So a test or a pin that's added,
+# renamed or removed moves no other test. The parts aren't quite equal in size.
+#
+# On Linux scripts/ci/unit-suite.sh runs three parts and reads this file too.
+# There the pins to 0, 1 and 2 hold, and a test pinned to 3 goes by its name. The
+# tests that read docs/ run apart on Linux (scripts/ci/cli-docs-tests.txt), so
+# pin none of them.
+#
+# A name that internal/cli doesn't have makes unit-suite.sh fail before any test
+# runs: when you rename or remove a pinned test, change or remove its line here.
 #
 # One unit is placed as a whole: every test that calls pipelineFileSet in
 # internal/cli/apply_pipeline_test.go and apply_pipeline_probe_test.go. They
@@ -18,56 +24,94 @@
 #   grep -n 'pipelineFileSet()' internal/cli/*_test.go
 # (the function's own definition and checkPipelinePackage's check show too).
 #
-# The first list is the unit and the tests of 9 s and more in a race run of the
-# three parts side by side on 8 Linux cores (2026-12-25, f8d41ddb), placed
-# largest first, each into the part with the least time so far, the unpinned
-# tests' time counted. Each line gives its time in that run, or on macOS where
-# it says so.
+# The list is the unit and every test of 12 s and more on macOS. Each line gives
+# the test's slowest time in three runs of main in December 2026, read from the
+# parts' slowest-25 reports: 52188094386 (3cc277dd7), 52189007377 (d5cfa8ada)
+# and 52189809937 (161467015).
 #
-# The second list is the other tests of 12 s and more on macOS: the median of
-# the 20 newest successful runs on main up to 2026-12-25, read from the
-# slowest-25 reports. They were placed the same way, by macOS's times. By those
-# times the parts come to about 900 s each on macOS. That is an estimate from
-# the two halves that ran before; no run had measured the three parts yet. Nor
-# had one measured Linux's three parts with this second list.
+# They were placed largest first, each into the part that would then have the
+# least time, when the others still went by their place in the list. A part
+# beside a package (scripts/ci/macos-beside-packages.txt) counted as slower.
 #
-# To change the lists, read the three parts' slowest-25 reports from recent
-# runs and place again the same way, keeping the unit whole.
+# They stayed where they were when the others began to go by their names, since
+# no part comes near 1500 s that way (see below). With the 5365 tests macOS had
+# at 049b281ec the parts get 1352, 1367, 1350 and 1296, the 50 pinned ones among
+# them. Their go test time is estimated from three runs of main in four parts:
+# 52216114939 (5a14fbc71), 52225151233 (ba14865dc) and 52228668130 (049b281ec).
+# The times beside the pins below are still those of the older runs.
+#
+# What a part's time counts:
+#   - The tests that go there and were in a report: 115 in all, 48 of them pinned.
+#   - Every other test that goes there, as equal: a report gives them no time of
+#     their own, only the sum for the part they ran in.
+#   - Nothing extra for the package beside it: the three runs had it there too.
+# With each test's mean time, and 0.42 s for the others, that gives 998, 1136,
+# 925 and 1037 s. With each test's slowest time, and 0.51 s, the most the others
+# took in one part, it gives 1174, 1333, 1088 and 1215 s. It's an estimate: in
+# those three runs one part took from 1015 to 1214 s, so a run can put the parts
+# in another order.
+#
+# When parts take 1500 s or more, read the reports of the last few complete runs
+# and place every pin again: count first what the tests that aren't pinned bring
+# to each part, then add the pins, largest first, each to the part that then has
+# the least time, keeping the unit whole. Which part a test without a pin goes to
+# is what cli-shard.sh prints for each index of 4, over the sorted list of tests
+# and this file.
+#
+# A pin that goes from a part with no package beside it to one that has one takes
+# longer there: at most 1.07 times as long beside internal/gate (run 51979612150)
+# and 1.24 times beside internal/removal (run 51991116385), and as much less the
+# other way. If placing the pins again isn't enough, move a package or split
+# again. Don't move single tests after one run: the runner's speed changes a
+# part's time more than they do.
 
-0 TestPipelineWalkProbes                                             # unit; 24.85 s on macOS, paying the import
-0 TestApplyPipelineReachersAreAnnotated                              # unit; 17.61 s on macOS, without it
-0 TestApplyPipelineSinksCalledOnlyFromCLI                            # unit; 34.48 s on macOS, without it
-0 TestSinkUsesProbe                                                  # unit; small, imports internal/workspace
-0 TestWorkspaceReachersProbe                                         # unit; small, shares the importer only
-1 TestResumeNeedsTheGateWhereItStarts                                # 36.48 s on macOS
-0 TestRemovalGate_BackstopBudget                                     # 30.10 s on macOS
-1 TestReap_StepBudget                                                # 30.06 s on macOS
-2 TestQuestionScan_AlternatesAnswerAsDestroyDoesAndWriteNothing      # 28.37 s on macOS
-2 TestWatchGuardsPrintOnlyTheirAnswer                                # 45.67 s
-2 TestObserverSettlesALongTranscriptOnlyForAStoppedSession           # 16.75 s
-0 TestResumeKeepsRecordedWindow                                      # 10.7 s
-1 TestResumeNeedsTrustWhereItStarts                                  # 10.59 s
-2 TestWorktreeVerdictKeeps_AnExpiredDeadlineKeepsAndNamesTheDeadlineUsed # 10.34 s
-0 TestResumePermissionModeIsTheStricter                              # 10.29 s
-1 TestRetaskWakeRefusedForTrust                                      # 10.28 s
-2 TestEveryAskingCommandSaysStoredSecretsMayBeStale                  # 10.25 s
-0 TestModeSetInSessionBusyLock                                       # 10.07 s
-1 TestReap_TwoSecondTimeoutFiveSessions                              # 10.06 s
-2 TestSessionStart_HeldLockReportsBusyAfterTheHookWait               # 10.06 s
-0 TestResumeInWorktreeCarriesTheAuthorityBlock                       # 9.42 s
-
-1 TestRemoval_WorkThatArrivesAfterTheJudgmentKeepsTheInstance        # 26.2 s
-1 TestDestroyWorkspace_WorkWhileTheFirstWorktreeGoesKeepsTheRest     # 26.1 s
-1 TestAskedRemoval_WhatStillKeepsTheInstance                         # 23.0 s
-0 TestRemovalKeepsForAHiddenNewerTurn                                # 18.1 s
-2 TestDestroyWorkspace_WorkInALaterInstanceKeepsIt                   # 17.9 s
-0 TestRemovalKeepsForAHiddenTurnAtTheEdges                           # 16.7 s
-1 TestRetaskNamesBothModels                                          # 16.0 s
-0 TestGateParallelManyInputsWithHomeGlobs                            # 15.7 s
-2 TestWakeHeldForAHiddenNewerTurn                                    # 14.5 s
-1 TestRemoval_NothingPutInLetsTheInstanceGo                          # 14.4 s
-2 TestSourceInspect_GzipBombRejected                                 # 13.3 s
-0 TestRetaskJSONRefusals                                             # 13.3 s
-1 TestRetaskNeedsTheGateWhereItWakes                                 # 12.9 s
-2 TestWakeCoreRefusesAStopWithNoTurnToCompare                        # 12.9 s
-0 TestWakeHeldForAHiddenTurnAtTheEdges                               # 12.5 s
+0 TestPipelineWalkProbes                                             # unit; 35.4 s
+0 TestApplyPipelineReachersAreAnnotated                              # unit; 32.7 s
+0 TestApplyPipelineSinksCalledOnlyFromCLI                            # unit; 50.8 s
+0 TestSinkUsesProbe                                                  # unit; imports internal/workspace; in no report
+0 TestWorkspaceReachersProbe                                         # unit; shares the importer only; in no report
+3 TestCleanupConfirm_DiscardsOnlyWhatThePromptListed                 # 167.0 s
+1 TestObserverHoldsForAnEntryItCantPlace                             # 142.6 s
+3 TestAMirrorWithAGapNeverLosesWork                                  # 82.4 s
+1 TestCleanupConfirm_LooksOnceMoreRightBeforeTheDeletion             # 80.7 s
+2 TestObserverSettlesALongTranscript                                 # 65.2 s
+3 TestALongTranscriptUnderEitherID                                   # 53.6 s
+1 TestWatchGuardsPrintOnlyTheirAnswer                                # 37.7 s
+0 TestResumeNeedsTheGateWhereItStarts                                # 37.3 s
+1 TestRemovalGate_BackstopBudget                                     # 30.1 s
+2 TestReap_StepBudget                                                # 30.1 s
+3 TestCleanupList_ALongListIsCountedAboveTheCode                     # 28.3 s
+1 TestWatchCallers_Discard                                           # 28.2 s
+0 TestRemoval_WorkThatArrivesAfterTheJudgmentKeepsTheInstance        # 28.2 s
+3 TestAskedRemoval_WhatStillKeepsTheInstance                         # 26.3 s
+2 TestDestroyWorkspace_WorkWhileTheFirstWorktreeGoesKeepsTheRest     # 25.6 s
+1 TestCleanupConfirm_DiscardAloneIsAsBefore                          # 24.3 s
+0 TestQuestionScan_AlternatesAnswerAsDestroyDoesAndWriteNothing      # 23.7 s
+3 TestRemovalKeepsForAHiddenNewerTurn                                # 21.2 s
+1 TestGateParallelManyInputsWithHomeGlobs                            # 21.0 s
+2 TestAReplacementRefNeverLosesWork                                  # 20.2 s
+0 TestCleanupConfirm_ThePromptNamesEveryRef                          # 20.1 s
+3 TestRetaskNamesBothModels                                          # 19.1 s
+1 TestRemovalKeepsForAHiddenTurnAtTheEdges                           # 18.8 s
+2 TestDestroyWorkspace_WorkInALaterInstanceKeepsIt                   # 18.6 s
+0 TestCleanupConfirm_AListThatIsNotWholeStops                        # 18.1 s
+3 TestRetaskJSONRefusals                                             # 17.4 s
+1 TestWakeHeldForAHiddenNewerTurn                                    # 16.9 s
+3 TestSourceInspect_GzipBombRejected                                 # 16.7 s
+0 TestWorktreeBaselineRecord                                         # 16.3 s
+2 TestEveryAskingCommandSaysStoredSecretsMayBeStale                  # 15.6 s
+1 TestDestroyWorkspace_AnOnReapCommandAtTheInstancesPath             # 15.4 s
+3 TestWatchDiscard_ARecordWithNoSessionID                            # 15.2 s
+0 TestReset_StopsAtPlaintextSecretsBeforeItRemovesAnything           # 14.6 s
+2 TestRemoval_NothingPutInLetsTheInstanceGo                          # 14.5 s
+1 TestWakeHeldForAHiddenTurnAtTheEdges                               # 14.4 s
+3 TestAnActOnAContinuedSessionWithALongTranscript                    # 14.3 s
+0 TestCallerProgram_FromASessionIsTheSessions                        # 13.5 s
+2 TestCleanupList_EveryCommit                                        # 13.4 s
+1 TestWakeCoreRefusesAStopWithNoTurnToCompare                        # 13.1 s
+3 TestRetaskFlaglessGolden                                           # 12.7 s
+0 TestRunWatchOnce_GoesOnPastAReviewsFiles                           # 12.7 s
+1 TestWatchDiscard_RecordsTheLeftoversOfTheReviewAndItsJobDirectory  # 12.7 s
+2 TestCleanupConfirm_TheListComesWithNoStopLeft                      # 12.6 s
+3 TestResumeKeepsRecordedWindow                                      # 12.5 s
+0 TestRetaskNeedsTheGateWhereItWakes                                 # 12.4 s

@@ -64,7 +64,7 @@ check, and niwa's functional suite job) are not covered downloads.
 The four asks are these. The whole command is retried, two or three attempts
 in all, at least 5 seconds apart, whatever the failure, with the pauses
 adding up to no more than 60 seconds and no pause at all when the first
-attempt works. A failed attempt with a retry left emits a `::warning`
+attempt works; Decision 2 names one exception to the two limits. A failed attempt with a retry left emits a `::warning`
 containing the tool and `attempt <n> of <N> failed`; the last failure emits a
 `::error` containing the tool, the pinned version or ref (or `latest`), and
 `failed after <N> attempts`, and the step exits non-zero. Every setup or
@@ -131,8 +131,8 @@ product code, no installer shipped to users, and no change to tsuku.
   injection switch should live in one place per repository, so the warning
   and error lines the acceptance criteria grep for can't drift between steps.
 - **Bounded cost.** No pause on the happy path, at most three attempts and
-  60 seconds of pauses per download, so a real outage still fails fast and a
-  passing run is no slower than today.
+  60 seconds of pauses per download (Decision 2 names one exception), so a
+  real outage still fails fast and a passing run is no slower than today.
 - **No cross-repository coupling.** koto's and niwa's CI must not start
   depending on shirabe's release refs, and tsuku is out of reach, so each
   repository carries its own copy of the install path.
@@ -253,6 +253,16 @@ and third chance while staying far under the 60-second cap. Two attempts for
 actions that already retry inside match shirabe's working pattern and keep
 the composite action short. Fixed message text is what the acceptance runs
 search for.
+
+**The one exception: niwa's Infisical CLI install.** It makes 6 attempts with
+pauses of 10, 50, 60, 60 and 120 seconds, 300 in all, because its step comes
+before the long suites now, so a long wait costs minutes and saves a 50-minute
+job.
+Each attempt is stopped after 60 seconds, and killed 10 seconds later if it
+ignores that, so the install takes at most 12 minutes. A failure that waiting
+can't mend (a wrong checksum, a version that isn't there, a failed
+verification) gets the usual three attempts, and any other failure counts as an
+outage. No other download's attempts or pauses change.
 
 #### Alternatives Considered
 
@@ -502,8 +512,9 @@ closes when all three have landed.
 Each repository gets one install path in two parts: a helper,
 `retry-download.sh`, for any download a shell command makes, and a composite
 action for the downloads that are actions. Both behave the same way. A command
-download gets three attempts with 5- and 10-second pauses; an action download
-gets two attempts with a 10-second pause. Each failed attempt with a retry
+download (but Decision 2's one exception) gets three attempts with 5- and
+10-second pauses, or 10 and 50 seconds in niwa; an action download gets two
+attempts with a 10-second pause, or 50 seconds in niwa. Each failed attempt with a retry
 left warns with `attempt <n> of <N> failed`, the last failure raises
 `downloading <tool> <version> failed after <N> attempts` and fails the step,
 and a first attempt that works costs nothing extra. The composite action sets
@@ -556,9 +567,17 @@ safe when sourced.
 - Sourced: `retry_download <tool> <version> <command> [args...]`, the same
   behavior as a function, for scripts that need a shell function or several
   commands as one attempt (the caller passes a function name as the command).
-- Constants: `max_attempts=3`, pauses `5` then `10` seconds. Tests may
+- Constants: 3 attempts, pauses `5` then `10` seconds (`10` then `50` in
+  niwa). Tests may
   shorten the pauses through `RETRY_DOWNLOAD_PAUSES` (a space-separated list);
   workflows never set it.
+- In niwa only, the executed form takes `--pauses`, `--attempt-limit` and
+  `--short-on`, which change that one call. They exist for Decision 2's
+  exception, and niwa's test fails when another step uses them. An attempt
+  stopped by `--attempt-limit` ends with GNU timeout's status, 124 or 137.
+  With `--short-on` the command's error output goes to standard output, an
+  attempt's output appears when the attempt ends, and the call can end after
+  three attempts although its warnings count to more.
 - Reads `CI_INJECT_DOWNLOAD_FAILURE`; only the exact value `true` injects.
 - Escapes `%`, CR and LF in the tool and version before printing them in a
   workflow command, as GitHub's workflow-command encoding requires, so a
@@ -644,7 +663,7 @@ change. "Helper" means a call of `retry-download.sh` or `retry_download`;
 | File | Job | Step | Download | After |
 |------|-----|------|----------|-------|
 | `.github/workflows/test.yml` | test | Install tsuku | setup-tsuku 0.15.6 | ci-download action pair |
-| `.github/workflows/test.yml` | test | Install Infisical CLI | `tsuku install infisical@0.43.132` | helper, token already set |
+| `.github/workflows/test.yml` | test | Install Infisical CLI | `tsuku install infisical@0.43.132` | helper with Decision 2's exception, before the suites; a later step adds it to PATH |
 | `.github/workflows/test.yml` | test | Verify recipe installs via tsuku | `tsuku install tsukumogami/niwa:niwa --force` (latest) | helper, token added (niwa#556) |
 
 **koto** (proof: dispatch `validate.yml` with the input on; its

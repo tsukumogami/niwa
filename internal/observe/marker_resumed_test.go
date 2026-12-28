@@ -284,6 +284,7 @@ func TestAWakeOwedOverAMoveGoesOutOnce(t *testing.T) {
 		t.Fatal(err)
 	}
 	h.r.set(runner.Listing{Rows: []runner.Row{{ID: sessA[:8], SessionID: sessC, State: "stopped"}}}, nil)
+	h.open(sessC, "toolu_1 Bash")
 	pass(t, h.w)
 	if st := dialogState(t, h.home, sessC); st.PendingWake == nil || len(sentAt) != 0 {
 		t.Fatalf("right after the move: %d sent, state = %+v, want the wake owed", len(sentAt), st)

@@ -119,7 +119,7 @@ func TestRenderNiwaBlock_IncludesExtraPatterns(t *testing.T) {
 
 // A failed git is found through the error, which holds none of its messages.
 func TestGitCommonDir_KeepsTheError(t *testing.T) {
-	_, err := gitCommonDir(filepath.Join(t.TempDir(), "missing"))
+	_, err := gitCommonDir(t.Context(), filepath.Join(t.TempDir(), "missing"))
 	var exit *exec.ExitError
 	if !errors.As(err, &exit) || !exit.Exited() || len(exit.Stderr) != 0 {
 		t.Fatalf("the error is %v, and git's exit in it %+v", err, exit)
@@ -138,7 +138,7 @@ func TestEnsureRepoExclude_ExtraPatternsCoverCustomName(t *testing.T) {
 
 	// A custom-named secret file (not matched by *.local*) must be invisible
 	// once passed as an extra pattern.
-	if err := EnsureRepoExclude(repo, ".env", "secrets.json"); err != nil {
+	if err := EnsureRepoExclude(t.Context(), repo, ".env", "secrets.json"); err != nil {
 		t.Fatalf("EnsureRepoExclude: %v", err)
 	}
 	for _, name := range []string{".env", "secrets.json"} {
@@ -158,7 +158,7 @@ func TestEnsureRepoExclude_PrimaryRepo(t *testing.T) {
 	repo := t.TempDir()
 	runGit(t, repo, "init")
 
-	if err := EnsureRepoExclude(repo); err != nil {
+	if err := EnsureRepoExclude(t.Context(), repo); err != nil {
 		t.Fatalf("EnsureRepoExclude: %v", err)
 	}
 
@@ -174,7 +174,7 @@ func TestEnsureRepoExclude_PrimaryRepo(t *testing.T) {
 	}
 
 	// Second call is a no-op (idempotent): content unchanged.
-	if err := EnsureRepoExclude(repo); err != nil {
+	if err := EnsureRepoExclude(t.Context(), repo); err != nil {
 		t.Fatalf("second EnsureRepoExclude: %v", err)
 	}
 	data2, _ := os.ReadFile(filepath.Join(repo, ".git", "info", "exclude"))
@@ -202,7 +202,7 @@ func TestEnsureRepoExclude_CoversWorktree(t *testing.T) {
 
 	// Record coverage from the worktree path. It must resolve to the shared
 	// common dir and make niwa-authored files invisible in the worktree.
-	if err := EnsureRepoExclude(worktree); err != nil {
+	if err := EnsureRepoExclude(t.Context(), worktree); err != nil {
 		t.Fatalf("EnsureRepoExclude(worktree): %v", err)
 	}
 

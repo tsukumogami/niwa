@@ -1,12 +1,15 @@
 package workspace
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 
+	"github.com/tsukumogami/niwa/internal/childoutput"
 	"github.com/tsukumogami/niwa/internal/config"
+	"github.com/tsukumogami/niwa/internal/shownurl"
 )
 
 // authorityMachineConfig returns the machine layer for apply's authority
@@ -43,13 +46,13 @@ func (a *Applier) authorityMachineConfig() *config.GlobalConfig {
 // A missing state file is read as recording no overlay. When there is no
 // overlay it returns nil and no error.
 func ResolveAuthorityOverlay(stateDir, configSourceURL string) (*config.WorkspaceOverlay, error) {
-	o, _, err := ResolveOverlayDir(stateDir, configSourceURL)
+	o, _, err := ResolveOverlayDir(context.Background(), stateDir, configSourceURL)
 	return o, err
 }
 
 // ResolveOverlayDir is ResolveAuthorityOverlay with the directory the overlay
 // was read from, which its hook scripts are relative to.
-func ResolveOverlayDir(stateDir, configSourceURL string) (*config.WorkspaceOverlay, string, error) {
+func ResolveOverlayDir(ctx context.Context, stateDir, configSourceURL string) (*config.WorkspaceOverlay, string, error) {
 	state, err := LoadState(stateDir)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return nil, "", err
@@ -57,25 +60,37 @@ func ResolveOverlayDir(stateDir, configSourceURL string) (*config.WorkspaceOverl
 	if state == nil {
 		state = &InstanceState{}
 	}
-	return overlayChosen(state, configSourceURL)
+	return overlayChosen(ctx, state, configSourceURL)
 }
 
 // overlayChosen is ResolveOverlayDir for a state that is already read.
-func overlayChosen(state *InstanceState, configSourceURL string) (*config.WorkspaceOverlay, string, error) {
+func overlayChosen(ctx context.Context, state *InstanceState, configSourceURL string) (*config.WorkspaceOverlay, string, error) {
 	if state.NoOverlay {
 		return nil, "", nil
 	}
 	if state.OverlayURL != "" {
+		stored := shownurl.Source(state.OverlayURL)
+		shown := childoutput.ShownURL(ctx, stored)
 		dir, err := config.OverlayDir(state.OverlayURL)
+		if err != nil && shown != stored {
+			// err repeats the URL with the account name.
+			return nil, "", fmt.Errorf("locating the workspace overlay %s; run niwa apply to restore it", shown)
+		}
 		if err != nil {
-			return nil, "", fmt.Errorf("locating the workspace overlay %s: %w; run niwa apply to restore it", state.OverlayURL, err)
+			return nil, "", fmt.Errorf("locating the workspace overlay %s: %w; run niwa apply to restore it", shown, err)
 		}
 		if _, err := os.Stat(dir); err != nil {
-			return nil, "", fmt.Errorf("the workspace overlay %s recorded for this workspace has no local clone at %s; run niwa apply to restore it", state.OverlayURL, dir)
+			// The clone's folder is named after the URL's path as it was written, so
+			// it's named only when the whole URL is shown.
+			at := ""
+			if shown == state.OverlayURL {
+				at = " at " + dir
+			}
+			return nil, "", fmt.Errorf("the workspace overlay %s recorded for this workspace has no local clone%s; run niwa apply to restore it", shown, at)
 		}
 		o, err := config.ParseOverlay(filepath.Join(dir, "workspace-overlay.toml"))
 		if err != nil {
-			return nil, "", fmt.Errorf("reading the workspace overlay %s: %w; run niwa apply to restore it", state.OverlayURL, err)
+			return nil, "", fmt.Errorf("reading the workspace overlay %s: %w; run niwa apply to restore it", shown, err)
 		}
 		return o, dir, nil
 	}
@@ -95,7 +110,7 @@ func overlayChosen(state *InstanceState, configSourceURL string) (*config.Worksp
 	}
 	o, err := config.ParseOverlay(filepath.Join(dir, "workspace-overlay.toml"))
 	if err != nil {
-		return nil, "", fmt.Errorf("reading the workspace overlay %s: %w; run niwa apply to restore it", conventionURL, err)
+		return nil, "", fmt.Errorf("reading the workspace overlay %s: %w; run niwa apply to restore it", childoutput.ShownURL(ctx, shownurl.Source(conventionURL)), err)
 	}
 	return o, dir, nil
 }

@@ -691,6 +691,10 @@ func initializeScenario(ctx *godog.ScenarioContext, binPath string) {
 	// are snapshotted and compared across commands ---
 	registerLeaveUserConfigSteps(ctx)
 
+	// --- --skip-global and --no-overlay: every instance keeps the choice its
+	// workspace was made with ---
+	registerInitChoicesSteps(ctx)
+
 	// --- worktree-delegation integration: from-hook create/remove + the
 	// supported/deny/opt-out install branches (deterministic via a fake claude) ---
 	registerWorktreeDelegationSteps(ctx)
@@ -856,6 +860,7 @@ func initializeScenario(ctx *godog.ScenarioContext, binPath string) {
 	registerKeptSetSteps(ctx)
 	registerAskedRemovalSteps(ctx)
 	registerDiscardSteps(ctx)
+	registerHoldSteps(ctx)
 	registerJobDirLeftSteps(ctx)
 
 	// --- registry entries a destroy or config unset registry leaves ---

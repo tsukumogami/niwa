@@ -253,9 +253,9 @@ func TestDestroy_ConfigGoesDuringTheCheck(t *testing.T) {
 	// The look at the instance's work makes its environment right after the
 	// removal check was asked.
 	prev := removalpass.NewRemovalEnv
-	removalpass.NewRemovalEnv = func(r, home, pathEnv string) *removal.Env {
+	removalpass.NewRemovalEnv = func(r, home, pathEnv string, opts ...removal.EnvOption) *removal.Env {
 		putBack()
-		return prev(r, home, pathEnv)
+		return prev(r, home, pathEnv, opts...)
 	}
 	t.Cleanup(func() { removalpass.NewRemovalEnv = prev })
 	chdirTo(t, f.root)

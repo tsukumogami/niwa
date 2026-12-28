@@ -35,8 +35,14 @@ type BindReader struct {
 	// Session is GrantResolver.Session, for the grant and the parent's
 	// address. nil reads the store, as every caller but a dispatch does.
 	Session func(sessionID string) (workspace.SessionMapping, error)
-	loads   map[string]*LoadedPolicy
-	find    Finder // nil is config.Discover
+	// Find finds the config of a workspace whose policy r loads. nil is
+	// config.DiscoverReadOnly, which changes nothing; a command that is to put
+	// back a config dir an interrupted refresh left aside sets config.Discover.
+	Find  Finder
+	loads map[string]*LoadedPolicy
+	// launchRecord reads a dispatch's launch record; nil is
+	// workspace.ReadLaunchRecordChecked. A test replaces it.
+	launchRecord launchRecordReader
 }
 
 // NewBindReader is a reader that loads the policy itself, once per
@@ -54,10 +60,10 @@ type LoadedPolicy struct {
 
 // finder is how r finds a workspace's config.
 func (r BindReader) finder() Finder {
-	if r.find == nil {
-		return config.Discover
+	if r.Find == nil {
+		return config.DiscoverReadOnly
 	}
-	return r.find
+	return r.Find
 }
 
 func (r BindReader) loadPolicy(dir string) (authority.Policy, []string, error) {
@@ -151,8 +157,11 @@ func (r BindReader) Grant(root string, rec authority.Record) ([]authority.GrantE
 	return GrantResolver{Root: root, Policy: policy, Session: r.Session}.Grant(rec), nil
 }
 
-func (BindReader) LaunchPermission(root, dispatchID string) authority.LaunchPermission {
-	return LaunchPermission(root, dispatchID)
+func (r BindReader) LaunchPermission(root, dispatchID string) authority.LaunchPermission {
+	if r.launchRecord == nil {
+		return LaunchPermission(root, dispatchID)
+	}
+	return launchPermission(root, dispatchID, r.launchRecord)
 }
 
 func (r BindReader) Parent(root string, rec authority.Record) *authority.CheckParent {

@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/tsukumogami/niwa/internal/authority"
+	"github.com/tsukumogami/niwa/internal/shellops"
 )
 
 // TestFindUnreadWordReason: a find counts as a write when a word the gate
@@ -15,12 +16,12 @@ import (
 func TestFindUnreadWordReason(t *testing.T) {
 	env, inst := protectFixture(t)
 	holder := bound(authority.Autonomous, "", allAuthorities...)
-	reason := func(cmd string) string {
+	decide := func(cmd string) Verdict {
 		t.Helper()
 		ops := gateWrites(cmd, inst, env)
 		if len(ops) == 0 {
 			t.Errorf("%s: no gate-write", cmd)
-			return ""
+			return Verdict{}
 		}
 		v := Decide(Input{Operations: ops, Instance: inst}, Floor(), binder(holder), "default")
 		wantVerdict(t, cmd, v, VerdictDeny)
@@ -30,8 +31,9 @@ func TestFindUnreadWordReason(t *testing.T) {
 		if len(v.Reason) >= MaxReason {
 			t.Errorf("%s: a reason of %d bytes, want under %d", cmd, len(v.Reason), MaxReason)
 		}
-		return v.Reason
+		return v
 	}
+	reason := func(cmd string) string { return decide(cmd).Reason }
 	const quote, runTime = "quote or escape it", "quoting doesn't lift"
 	for _, tc := range []struct{ cmd, word, want string }{
 		// Unquoted: quoting it makes it the word it looks like.
@@ -68,9 +70,9 @@ func TestFindUnreadWordReason(t *testing.T) {
 		{`find . zz\?*`, "an unquoted *"},
 		{`find . "zz("?`, "an unquoted ?"},
 		{"find . ~zzuser", "an unquoted ~"},
-		{"find . $zzsecret", "a variable or a command's output"},
-		{"find . $(zzsecret)", "a variable or a command's output"},
-		{"find . $zzsecret*", "a variable or a command's output"},
+		{"find . $zzsecret", "known only when the line runs"},
+		{"find . $(zzsecret)", "known only when the line runs"},
+		{"find . $zzsecret*", "known only when the line runs"},
 	} {
 		if got := reason(tc.cmd); !strings.Contains(got, tc.want) || strings.Contains(got, "zz") {
 			t.Errorf("%s: reason %q, want %q and none of the command's text", tc.cmd, got, tc.want)
@@ -84,7 +86,7 @@ func TestFindUnreadWordReason(t *testing.T) {
 		"find . $X -exec rm {} ';'",
 		"rm -rf .",
 	} {
-		if got := reason(cmd); got != reasonGateWriteEncloses {
+		if got := decide(cmd).LogReason; got != logText(holdsReason(&shellops.Operation{Holds: ".claude"})) {
 			t.Errorf("%s: reason %q, want the enclosing directory's", cmd, got)
 		}
 	}

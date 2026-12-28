@@ -153,7 +153,7 @@ func TestDispatchCallerIdentity_ForgedRecordHoldsNone(t *testing.T) {
 	agentSessionEnv(t, forgedRecordDir(t, victimSessionID, inst))
 	dispatchGrants = []string{"merge-pr"}
 	_, stderr, err := runDispatchCmd(t, "do a thing")
-	requireHoldsNone(t, f, stderr, err, "isn't a session record directory under")
+	requireHoldsNone(t, f, stderr, err, "names no session record directory under")
 }
 
 // Setting the session variable to another mapped session's id holds the
@@ -396,5 +396,5 @@ func TestDispatchCallerIdentity_DotDotEscapeHoldsNone(t *testing.T) {
 	agentSessionEnv(t, escapingJobDir(t, job, inst))
 	dispatchGrants = []string{"merge-pr"}
 	_, stderr, err := runDispatchCmd(t, "do a thing")
-	requireHoldsNone(t, f, stderr, err, "isn't a session record directory under")
+	requireHoldsNone(t, f, stderr, err, "names no session record directory under")
 }

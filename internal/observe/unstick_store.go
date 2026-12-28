@@ -51,10 +51,14 @@ type UnstickState struct {
 	InFlight    time.Time    `json:"in_flight,omitzero"`
 	PendingWake *PendingWake `json:"pending_wake,omitempty"`
 	Updated     time.Time    `json:"updated"`
+	// PromptID is the identity of the permission prompt FirstSeen is about
+	// (PromptLook.ID), "" on a question and when niwa couldn't tell which
+	// prompt it was. Another one is a new dialog, whose wait starts again.
+	PromptID string `json:"prompt_id,omitempty"`
 	// CallID is the pending call of the dialog the session stands on, ""
 	// when it couldn't be read. A changed call is a new dialog for the
-	// workspace's answers and for RefusedAt only; FirstSeen, and so niwa's
-	// own dialog wait, doesn't move with it. AnswerHold is a hold a
+	// workspace's answers and for RefusedAt. On a question FirstSeen, and so
+	// niwa's own dialog wait, doesn't move with it. AnswerHold is a hold a
 	// leave-standing command gave for this dialog, and AnswerReleased the
 	// dialog whose hold a gone answer dropped (answers.go). All three go when
 	// the dialog does.
@@ -287,12 +291,21 @@ func moveUnstickState(home, from, to string) error {
 // one the state has no time for, starts it at now. Either way now is the
 // latest dialog pass.
 //
+// prompt is a permission prompt's identity as this pass read it. One prompt
+// can follow another with no pass in between, so one not known to be the
+// kept one (SamePrompt) is a new dialog. A question's isn't kept: any
+// question that follows another shares its wait.
+//
 // callID is the dialog's pending call as this pass read it. A new dialog, or
 // a call that changed under the same one, drops the answers' hold and
 // release and the time an act was refused, since they are about another dialog.
-func (st UnstickState) onDialog(class Class, callID string, now time.Time) UnstickState {
-	if st.Class != class || st.FirstSeen.IsZero() {
-		st.Class = class
+func (st UnstickState) onDialog(class Class, callID, prompt string, now time.Time) UnstickState {
+	if class != ClassPermissionPrompt {
+		prompt = ""
+	}
+	another := class == ClassPermissionPrompt && !SamePrompt(st.PromptID, prompt)
+	if st.Class != class || st.FirstSeen.IsZero() || another {
+		st.Class, st.PromptID = class, prompt
 		st.FirstSeen = now
 		st.AnswerHold, st.AnswerReleased = nil, nil
 		st.RefusedAt = time.Time{}
@@ -338,11 +351,12 @@ func (st *UnstickState) resetAttemptsOnActivity(activity Fact[time.Time]) {
 }
 
 // clearDialog drops everything the state keeps about the dialog the session
-// stood on: its class and first-seen time, its call id, the answers' hold and
-// release, and the time an act on it was refused.
+// stood on: its class and first-seen time, its prompt's identity, its call id,
+// the answers' hold and release, and the time an act on it was refused.
 func (st *UnstickState) clearDialog() {
 	st.Class, st.FirstSeen = "", time.Time{}
-	st.CallID, st.AnswerHold, st.AnswerReleased = "", nil, nil
+	st.PromptID, st.CallID = "", ""
+	st.AnswerHold, st.AnswerReleased = nil, nil
 	st.RefusedAt = time.Time{}
 }
 
@@ -357,7 +371,7 @@ func refusedLately(at, now time.Time) bool {
 // dialog: the dialog and its time are dropped, so the next one counts from
 // its own first pass. changed is false when there was nothing to drop.
 func (st UnstickState) offDialog(now time.Time) (UnstickState, bool) {
-	if st.Class == "" && st.FirstSeen.IsZero() && st.CallID == "" && st.AnswerHold == nil && st.AnswerReleased == nil && st.RefusedAt.IsZero() {
+	if st.Class == "" && st.FirstSeen.IsZero() && st.PromptID == "" && st.CallID == "" && st.AnswerHold == nil && st.AnswerReleased == nil && st.RefusedAt.IsZero() {
 		return st, false
 	}
 	st.clearDialog()

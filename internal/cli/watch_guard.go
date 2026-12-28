@@ -51,18 +51,53 @@ var guardToolsCmd = &cobra.Command{
 			fmt.Fprintln(os.Stderr, "niwa watch: this session runs without "+watch.AttachmentsOffEnv+", so it may use no tool. Say so and stop.")
 			os.Exit(2)
 		}
-		names := unlistedCredentials(os.Environ(), os.Getenv(watch.WithheldNamesEnv))
+		listed := os.Getenv(watch.WithheldNamesEnv)
+		names := unlistedCredentials(os.Environ(), listed)
 		if len(names) > 0 && !guardToolsNoBash {
-			again := freshReviewAfterDiscard
-			if guardToolsDocument {
-				again = "a later pass stages the document again once it has left Accepted and is accepted again in a new commit"
-			}
-			fmt.Fprintf(os.Stderr, "niwa watch: this session has variables that weren't set where niwa staged it (%s), so it may use no tool. Stop, and tell the person to discard this session (%s) and to set each one for the passes from now on, empty is enough: %s= niwa watch --once\n",
-				strings.Join(names, ", "), again, strings.Join(names, "= "))
+			fmt.Fprintln(os.Stderr, unlistedCredentialsText(names, listed, guardToolsDocument))
 			os.Exit(2)
 		}
 		os.Exit(watch.GuardToolsDecision(os.Stdin, os.Stderr, guardToolsDocument, !guardToolsNoBash))
 	},
+}
+
+// unlistedCredentialsText is what the hook tells a session that has names, which
+// aren't on its list, listed. A name every session staged by this niwa has on
+// its list needs nothing more than the discard, one a shell can assign is to be
+// set for the passes, and any other can't be listed at all.
+func unlistedCredentialsText(names []string, listed string, document bool) string {
+	again := freshReviewAfterDiscard
+	switch {
+	case document:
+		again = "a later pass stages the document again once it has left Accepted and is accepted again in a new commit"
+	case len(missingFromList(strings.Fields(listed))) > 0:
+		// olderReview.settle: the hook can't tell which of the two it is.
+		again = "if it has no draft for the pull request's current commit, a later pass stages that commit again. " +
+			"If it has one, copy what's to be kept and leave the file there; " + freshReviewAfterDiscard
+	}
+	var set, odd []string
+	always := namesWithheldFromCommands(nil)
+	for _, n := range names {
+		switch {
+		case slices.Contains(always, n):
+		case plainEnvName.MatchString(n):
+			set = append(set, n)
+		default:
+			odd = append(odd, n)
+		}
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "niwa watch: this session has variables that aren't on the list niwa staged it with (%s), so it may use no tool. "+
+		"Stop, and tell the person to discard this session with niwa watch discard: %s.", strings.Join(names, ", "), again)
+	if len(set) > 0 {
+		fmt.Fprintf(&b, "\nBefore then, set %s for every pass from now on; empty is enough. By hand:\n  %s= niwa watch --once\n"+
+			"From a schedule: set the same in the environment the system starts the timer's programs with. Your shell's doesn't reach it.",
+			strings.Join(set, ", "), strings.Join(set, "= "))
+	}
+	if len(odd) > 0 {
+		fmt.Fprintf(&b, "\nSetting %s for a pass doesn't help: take it out of the environment Claude Code runs in.", strings.Join(odd, ", "))
+	}
+	return b.String()
 }
 
 // unlistedCredentials returns the credential-shaped names in env that aren't

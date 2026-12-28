@@ -128,7 +128,8 @@ func TestGuardToolsNeedsAttachmentsOff(t *testing.T) {
 
 // The hook refuses every tool in a session that has a credential-shaped
 // variable, set to a value or empty, whose name isn't on its list. It names
-// the variable and the line to run, and never shows a value.
+// the variable, the line to run and what to do for passes run from a schedule,
+// and never shows a value.
 func TestGuardToolsNeedsCredentialsListed(t *testing.T) {
 	h := newGuardHost(t)
 	t.Setenv(watch.AttachmentsOffEnv, "1")
@@ -142,12 +143,12 @@ func TestGuardToolsNeedsCredentialsListed(t *testing.T) {
 	}{
 		"none":                 {nil, "", nil, ""},
 		"listed":               {map[string]string{"FOO_TOKEN": watchSecretFake}, "BAR_KEY FOO_TOKEN", nil, ""},
-		"not listed":           {map[string]string{"FOO_TOKEN": watchSecretFake}, "BAR_KEY", nil, "FOO_TOKEN= niwa watch --once\n"},
-		"empty and not listed": {map[string]string{"FOO_TOKEN": ""}, "BAR_KEY", nil, "FOO_TOKEN= niwa watch --once\n"},
-		"two":                  {map[string]string{"FOO_TOKEN": watchSecretFake, "BAR_KEY": watchSecretFake}, "NIWA_CALLER_KEY", nil, ": BAR_KEY= FOO_TOKEN= niwa watch --once\n"},
-		"a longer name listed": {map[string]string{"FOO_TOKEN": watchSecretFake}, "MY_FOO_TOKEN", nil, "FOO_TOKEN= niwa watch --once\n"},
-		"no list":              {map[string]string{"FOO_TOKEN": watchSecretFake}, "", nil, "FOO_TOKEN= niwa watch --once\n"},
-		"a document":           {map[string]string{"FOO_TOKEN": watchSecretFake}, "", []string{"--document"}, "FOO_TOKEN= niwa watch --once\n"},
+		"not listed":           {map[string]string{"FOO_TOKEN": watchSecretFake}, "BAR_KEY", nil, "\n  FOO_TOKEN= niwa watch --once\n"},
+		"empty and not listed": {map[string]string{"FOO_TOKEN": ""}, "BAR_KEY", nil, "\n  FOO_TOKEN= niwa watch --once\n"},
+		"two":                  {map[string]string{"FOO_TOKEN": watchSecretFake, "BAR_KEY": watchSecretFake}, "NIWA_CALLER_KEY", nil, "\n  BAR_KEY= FOO_TOKEN= niwa watch --once\n"},
+		"a longer name listed": {map[string]string{"FOO_TOKEN": watchSecretFake}, "MY_FOO_TOKEN", nil, "\n  FOO_TOKEN= niwa watch --once\n"},
+		"no list":              {map[string]string{"FOO_TOKEN": watchSecretFake}, "", nil, "\n  FOO_TOKEN= niwa watch --once\n"},
+		"a document":           {map[string]string{"FOO_TOKEN": watchSecretFake}, "", []string{"--document"}, "\n  FOO_TOKEN= niwa watch --once\n"},
 		"no Bash":              {map[string]string{"FOO_TOKEN": watchSecretFake}, "", []string{"--no-bash"}, ""},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -165,8 +166,13 @@ func TestGuardToolsNeedsCredentialsListed(t *testing.T) {
 				}
 				return
 			}
-			if run.code != 2 || !strings.HasSuffix(run.stderr, tc.want) {
-				t.Errorf("exit %d, stderr %q, want exit 2 and a line that ends %q", run.code, run.stderr, tc.want)
+			if run.code != 2 || !strings.Contains(run.stderr, tc.want) {
+				t.Errorf("exit %d, stderr %q, want exit 2 and the line %q", run.code, run.stderr, tc.want)
+			}
+			for _, part := range []string{"discard this session with niwa watch discard", "From a schedule: set the same in the environment"} {
+				if !strings.Contains(run.stderr, part) {
+					t.Errorf("stderr %q doesn't say %q", run.stderr, part)
+				}
 			}
 			again := "once the pull request's head moves"
 			if slices.Contains(tc.args, "--document") {
@@ -174,6 +180,70 @@ func TestGuardToolsNeedsCredentialsListed(t *testing.T) {
 			}
 			if !strings.Contains(run.stderr, again) {
 				t.Errorf("stderr %q doesn't say when the session is staged again (%q)", run.stderr, again)
+			}
+		})
+	}
+}
+
+// Only the refusal of a review with an older list says its commit is staged
+// again: a document isn't, and neither is a review this niwa staged.
+func TestGuardToolsSaysWhenTheSessionIsStagedAgain(t *testing.T) {
+	const sameCommit = "stages that commit again"
+	current := strings.Join(namesWithheldFromCommands(nil), " ")
+	for name, tc := range map[string]struct {
+		listed   string
+		document bool
+		want     string
+	}{
+		"an older list":           {"NIWA_CALLER_KEY", false, sameCommit},
+		"this niwa's list":        {current, false, freshReviewAfterDiscard},
+		"a document, older list":  {"NIWA_CALLER_KEY", true, "accepted again in a new commit"},
+		"a document, this niwa's": {current, true, "accepted again in a new commit"},
+	} {
+		got := unlistedCredentialsText([]string{"FOO_TOKEN"}, tc.listed, tc.document)
+		if !strings.Contains(got, tc.want) || strings.Contains(got, sameCommit) != (tc.want == sameCommit) {
+			t.Errorf("%s: %q, want it to say %q", name, got, tc.want)
+		}
+	}
+}
+
+// The refusal gives a command only for names a shell can assign, and nothing to
+// set for a name every newly staged session has on its list.
+func TestGuardToolsAdviceFitsTheName(t *testing.T) {
+	const byHand, schedule, takeOut = " niwa watch --once", "From a schedule", "take it out of the environment"
+	h := newGuardHost(t)
+	t.Setenv(watch.AttachmentsOffEnv, "1")
+	for name, tc := range map[string]struct {
+		set       []string
+		has, lack []string
+	}{
+		"a shell can't set it": {[]string{"my.api_key"}, []string{"(my.api_key)", takeOut}, []string{byHand, schedule, "my.api_key="}},
+		"both kinds": {[]string{"FOO_TOKEN", "ODD.NAME_KEY"},
+			[]string{"(FOO_TOKEN, ODD.NAME_KEY)", "\n  FOO_TOKEN= niwa watch --once\n", schedule, "Setting ODD.NAME_KEY for a pass doesn't help"},
+			[]string{"ODD.NAME_KEY="}},
+		"staged before niwa listed it": {[]string{"CLAUDE_CODE_MESSAGING_TOKEN"},
+			[]string{"(CLAUDE_CODE_MESSAGING_TOKEN)", "discard this session with niwa watch discard",
+				"if it has no draft for the pull request's current commit, a later pass stages that commit again", "leave the file there"},
+			[]string{byHand, schedule, takeOut}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Setenv(watch.WithheldNamesEnv, "NIWA_CALLER_KEY")
+			for _, n := range tc.set {
+				t.Setenv(n, watchSecretFake)
+			}
+			run := runNiwaCommand(t, h.home, h.inst, h.payload(t, "Bash", map[string]string{"command": "ls"}), "watch", "guard-tools")
+			if run.code != 2 || strings.Contains(run.stdout+run.stderr, watchSecretFake) {
+				t.Errorf("exit %d, want 2 and no value printed", run.code)
+			}
+			for _, s := range tc.has {
+				if !strings.Contains(run.stderr, s) {
+					t.Errorf("stderr %q doesn't say %q", run.stderr, s)
+				}
+			}
+			for _, s := range tc.lack {
+				if strings.Contains(run.stderr, s) {
+					t.Errorf("stderr %q says %q", run.stderr, s)
+				}
 			}
 		})
 	}

@@ -42,7 +42,7 @@ func TestInterpreterCodeNamingAProtectedPath(t *testing.T) {
 		}
 		for _, b := range []Binding{holder, notDispatched(false)} {
 			v := Decide(Input{Operations: ops, Instance: inst}, Floor(), binder(b), "default")
-			wantVerdict(t, cmd, v, VerdictDeny, "interpreter", "nothing lifts", "cat, jq or git config", "edit tools")
+			wantVerdict(t, cmd, v, VerdictDeny, "interpreter", "nothing lifts", "cat, jq or git config")
 			if v.Rule != RuleGateWrite {
 				t.Errorf("%s: rule %q, want gate-write", cmd, v.Rule)
 			}
@@ -231,7 +231,7 @@ func TestInterpreterRemovalCalls(t *testing.T) {
 			continue
 		}
 		v := Decide(Input{Operations: ops, Instance: inst}, Floor(), binder(holder), "default")
-		wantVerdict(t, tc.cmd, v, VerdictDeny, "removal or rename", "nothing lifts", "Bash rm or mv", "test -d or ls")
+		wantVerdict(t, tc.cmd, v, VerdictDeny, "removes or renames", "nothing lifts", "rm or mv in a Bash command", "test -d or ls")
 	}
 }
 

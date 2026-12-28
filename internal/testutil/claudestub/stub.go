@@ -484,6 +484,15 @@ func (s *Stub) SessionID(short string) (string, error) {
 	return string(data), err
 }
 
+// Pid is the process id short's row lists.
+func (s *Stub) Pid(short string) (int, error) {
+	data, err := os.ReadFile(filepath.Join(s.State, "sessions", short, "pid"))
+	if err != nil {
+		return 0, err
+	}
+	return strconv.Atoi(strings.TrimSpace(string(data)))
+}
+
 // TemporaryID is the session id WAKE_OTHER_ID lists the session short under
 // (list in claude.sh builds the same one).
 func TemporaryID(short string) string {

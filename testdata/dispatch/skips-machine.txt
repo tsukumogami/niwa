@@ -684,6 +684,51 @@ file work/.niwa/sessions/00000001-0000-4000-8000-000000000000.json:.transcript_p
 + start claude --bg #1 args = "--bg" "--resume" "00000001-0000-4000-8000-000000000000" "--permission-mode" "acceptEdits" "--name=recorded_task-<random-1>" "--model=opus" "--settings" ...
 + start claude --bg #1 env OTEL_RESOURCE_ATTRIBUTES = "team=recorded,shell=recorded,niwa.dispatch.id=<id-1>,niwa.dispatch.slug=recorded-task,niwa.brief.id=sha256:054396c3c0758b9fe9743702fac1961fd3a4cf128bce3ce5bc337a7d2d9e6625,niwa.workspace=work,niwa.authority.level=autonomous,niwa.authority.grant=none"
 + file work/.niwa/sessions/00000001-0000-4000-8000-000000000000.json:.session_name = "recorded_task-<random-1>"
+== dispatch throwaway
+- <instance-1> is work+-<random>
+- stdout|003 "  claude attach 00000001  # for a person at a terminal; a session uses the niwa lines below"
+- stdout|004 "  niwa sessions 00000001 --last-message"
+- stdout|005 "  niwa stop 00000001"
+- stdout|006 ""
+- start claude --bg #1 --settings:.env.OTEL_RESOURCE_ATTRIBUTES = "team=recorded,shell=recorded,niwa.dispatch.id=<id-1>,niwa.brief.id=sha256:054396c3c0758b9fe9743702fac1961fd3a4cf128bce3ce5bc337a7d2d9e6625,niwa.workspace=work,niwa.authority.level=autonomous,niwa.authority.grant=none"
+- start claude --bg #1 args = "--bg" "--model" "opus" "--permission-mode" "acceptEdits" "--settings" ... "--" ...
+- start claude --bg #1 env OTEL_RESOURCE_ATTRIBUTES = "team=recorded,shell=recorded,niwa.dispatch.id=<id-1>,niwa.brief.id=sha256:054396c3c0758b9fe9743702fac1961fd3a4cf128bce3ce5bc337a7d2d9e6625,niwa.workspace=work,niwa.authority.level=autonomous,niwa.authority.grant=none"
+- file home/.codex/config.toml holds ec5000f64182cbe2
+- file work/.niwa-launch/<id-1>.json:.env.OTEL_RESOURCE_ATTRIBUTES = "team=recorded,shell=recorded,niwa.dispatch.id=<id-1>,niwa.brief.id=sha256:054396c3c0758b9fe9743702fac1961fd3a4cf128bce3ce5bc337a7d2d9e6625,niwa.workspace=work,niwa.authority.level=autonomous,niwa.authority.grant=none"
+- file work/.niwa-launch/<id-1>.json:.settings:.env.OTEL_RESOURCE_ATTRIBUTES = "team=recorded,shell=recorded,niwa.dispatch.id=<id-1>,niwa.brief.id=sha256:054396c3c0758b9fe9743702fac1961fd3a4cf128bce3ce5bc337a7d2d9e6625,niwa.workspace=work,niwa.authority.level=autonomous,niwa.authority.grant=none"
+- file work/<instance-1>/.claude/rules/workspace-imports.md holds 4be460632025e972
+- file work/<instance-1>/.codex/skills/niwa holds b23dde5208da89be
++ <instance-1> is work+throwaway_dont_approve_test-<random>
++ stdout|003 "  session name: throwaway_dont_approve_test-<random-1>"
++ stdout|004 "  claude attach 00000001  # for a person at a terminal; a session uses the niwa lines below"
++ stdout|005 "  niwa sessions 00000001 --last-message"
++ stdout|006 "  niwa stop 00000001"
++ stdout|007 ""
++ start claude --bg #1 --settings:.env.OTEL_RESOURCE_ATTRIBUTES = "team=recorded,shell=recorded,niwa.dispatch.id=<id-1>,niwa.dispatch.slug=throwaway-dont-approve-test,niwa.brief.id=sha256:054396c3c0758b9fe9743702fac1961fd3a4cf128bce3ce5bc337a7d2d9e6625,niwa.workspace=work,niwa.authority.level=autonomous,niwa.authority.grant=none"
++ start claude --bg #1 args = "--bg" "--model" "opus" "--permission-mode" "acceptEdits" "--name" "throwaway_dont_approve_test-<random-1>" "--settings" ... "--" ...
++ start claude --bg #1 env OTEL_RESOURCE_ATTRIBUTES = "team=recorded,shell=recorded,niwa.dispatch.id=<id-1>,niwa.dispatch.slug=throwaway-dont-approve-test,niwa.brief.id=sha256:054396c3c0758b9fe9743702fac1961fd3a4cf128bce3ce5bc337a7d2d9e6625,niwa.workspace=work,niwa.authority.level=autonomous,niwa.authority.grant=none"
++ file home/.codex/config.toml holds 934cff5dad17192d
++ file work/.niwa-launch/<id-1>.json:.env.OTEL_RESOURCE_ATTRIBUTES = "team=recorded,shell=recorded,niwa.dispatch.id=<id-1>,niwa.dispatch.slug=throwaway-dont-approve-test,niwa.brief.id=sha256:054396c3c0758b9fe9743702fac1961fd3a4cf128bce3ce5bc337a7d2d9e6625,niwa.workspace=work,niwa.authority.level=autonomous,niwa.authority.grant=none"
++ file work/.niwa-launch/<id-1>.json:.session_name = "throwaway_dont_approve_test-<random-1>"
++ file work/.niwa-launch/<id-1>.json:.settings:.env.OTEL_RESOURCE_ATTRIBUTES = "team=recorded,shell=recorded,niwa.dispatch.id=<id-1>,niwa.dispatch.slug=throwaway-dont-approve-test,niwa.brief.id=sha256:054396c3c0758b9fe9743702fac1961fd3a4cf128bce3ce5bc337a7d2d9e6625,niwa.workspace=work,niwa.authority.level=autonomous,niwa.authority.grant=none"
++ file work/.niwa/sessions/00000001-0000-4000-8000-000000000000.json:.session_name = "throwaway_dont_approve_test-<random-1>"
++ file work/<instance-1>/.claude/rules/workspace-imports.md holds 4ccbd8d542df9bfc
++ file work/<instance-1>/.codex/skills/niwa holds 0d10ccde77480ee6
+== resume throwaway
+- <instance-1> is work+-<random>
+- stdout|003 "  permission mode: acceptEdits"
+- stdout|004 ""
+- start claude --bg #1 --settings:.env.OTEL_RESOURCE_ATTRIBUTES = "team=recorded,shell=recorded,niwa.dispatch.id=<id-1>,niwa.brief.id=sha256:054396c3c0758b9fe9743702fac1961fd3a4cf128bce3ce5bc337a7d2d9e6625,niwa.workspace=work,niwa.authority.level=autonomous,niwa.authority.grant=none"
+- start claude --bg #1 args = "--bg" "--resume" "00000001-0000-4000-8000-000000000000" "--permission-mode" "acceptEdits" "--model=opus" "--settings" ...
+- start claude --bg #1 env OTEL_RESOURCE_ATTRIBUTES = "team=recorded,shell=recorded,niwa.dispatch.id=<id-1>,niwa.brief.id=sha256:054396c3c0758b9fe9743702fac1961fd3a4cf128bce3ce5bc337a7d2d9e6625,niwa.workspace=work,niwa.authority.level=autonomous,niwa.authority.grant=none"
++ <instance-1> is work+throwaway_dont_approve_test-<random>
++ stdout|003 "  session name: throwaway_dont_approve_test-<random-1>"
++ stdout|004 "  permission mode: acceptEdits"
++ stdout|005 ""
++ start claude --bg #1 --settings:.env.OTEL_RESOURCE_ATTRIBUTES = "team=recorded,shell=recorded,niwa.dispatch.id=<id-1>,niwa.dispatch.slug=throwaway-dont-approve-test,niwa.brief.id=sha256:054396c3c0758b9fe9743702fac1961fd3a4cf128bce3ce5bc337a7d2d9e6625,niwa.workspace=work,niwa.authority.level=autonomous,niwa.authority.grant=none"
++ start claude --bg #1 args = "--bg" "--resume" "00000001-0000-4000-8000-000000000000" "--permission-mode" "acceptEdits" "--name=throwaway_dont_approve_test-<random-1>" "--model=opus" "--settings" ...
++ start claude --bg #1 env OTEL_RESOURCE_ATTRIBUTES = "team=recorded,shell=recorded,niwa.dispatch.id=<id-1>,niwa.dispatch.slug=throwaway-dont-approve-test,niwa.brief.id=sha256:054396c3c0758b9fe9743702fac1961fd3a4cf128bce3ce5bc337a7d2d9e6625,niwa.workspace=work,niwa.authority.level=autonomous,niwa.authority.grant=none"
++ file work/.niwa/sessions/00000001-0000-4000-8000-000000000000.json:.session_name = "throwaway_dont_approve_test-<random-1>"
 == dispatch agent
 - start claude --bg #1 args = "--bg" "--model" "opus" "--permission-mode" "acceptEdits" "--settings" ... "--" ...
 + start claude --bg #1 args = "--bg" "--model" "opus" "--permission-mode" "acceptEdits" "--agent" "reviewer" "--settings" ... "--" ...

@@ -42,8 +42,8 @@ var VerdictUnitDeadline = 30 * time.Second
 
 // NewRemovalEnv resolves the rule's environment for a pass. A variable so a
 // test can admit its local file remotes.
-var NewRemovalEnv = func(root, home, pathEnv string) *removal.Env {
-	return removal.NewEnv(root, home, pathEnv)
+var NewRemovalEnv = func(root, home, pathEnv string, opts ...removal.EnvOption) *removal.Env {
+	return removal.NewEnv(root, home, pathEnv, opts...)
 }
 
 // PassMode is what a pass does with the units it reaches.
@@ -280,7 +280,7 @@ func Run(ctx context.Context, workspaceRoot string, mode PassMode, scope PassSco
 		recoverTombstones(scope.Out, workspaceRoot, &res)
 		// A directory a removal left holding nothing but an empty .niwa/ has
 		// no marker to judge; its last steps are finished here.
-		finishLeftovers(scope.Out, workspaceRoot, &res)
+		finishLeftovers(scope.Out, workspaceRoot, now, &res)
 	}
 	var targets []PassUnit
 	var stored []workspace.SessionMapping

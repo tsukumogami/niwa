@@ -24,7 +24,13 @@ import (
 // case and falls through to cfg.Workspace.Name.
 func ResolveEffectiveWorkspaceName(workspaceRoot string, cfg *config.WorkspaceConfig) (string, error) {
 	wsRootState, _ := workspace.LoadState(workspaceRoot)
-	name, err := workspace.EffectiveConfigName(wsRootState, cfg)
+	return effectiveName(wsRootState, cfg)
+}
+
+// effectiveName is ResolveEffectiveWorkspaceName for a caller that has read the
+// workspace root's state; nil is none.
+func effectiveName(state *workspace.InstanceState, cfg *config.WorkspaceConfig) (string, error) {
+	name, err := workspace.EffectiveConfigName(state, cfg)
 	if err != nil {
 		return "", fmt.Errorf("resolving effective workspace name: %w", err)
 	}

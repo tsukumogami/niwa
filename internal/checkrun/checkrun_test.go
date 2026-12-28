@@ -80,13 +80,29 @@ func TestAListThatDoesNotReadFailsInCI(t *testing.T) {
 	}
 }
 
-// The committed list holds pairs of a known check and a known condition.
-func TestTheCommittedListReads(t *testing.T) {
-	pairs, err := ReadList("../..")
-	if err != nil {
-		t.Fatal(err)
+// A declared pair the check finds is no longer so fails, in CI and outside it.
+func TestADeclaredCaseThatNoLongerHappensFails(t *testing.T) {
+	const check, c = "standing-terminal", NoPTY
+	declared := checkout(t, "formats-frozen no-pty\nstanding-terminal no-pty\n")
+	others := checkout(t, "formats-frozen no-pty\nstanding-terminal tool-missing\n")
+	for _, ci := range []string{"true", ""} {
+		t.Setenv("CI", ci)
+		if err := Outdated(declared, check, c); err == nil || !strings.Contains(err.Error(), ListFile+` still declares "standing-terminal no-pty"`) {
+			t.Errorf("with CI=%q and the pair declared, Outdated returned %v", ci, err)
+		}
+		if err := Outdated(others, check, c); err != nil {
+			t.Errorf("with CI=%q and only other pairs declared, Outdated returned %v", ci, err)
+		}
 	}
-	if len(pairs) == 0 {
-		t.Error("the committed list is empty")
+	if err := Outdated(t.TempDir(), check, c); err == nil {
+		t.Error("with no list to read, Outdated returned nil")
+	}
+}
+
+// The committed list holds pairs of a known check and a known condition, or
+// nothing.
+func TestTheCommittedListReads(t *testing.T) {
+	if _, err := ReadList("../.."); err != nil {
+		t.Error(err)
 	}
 }

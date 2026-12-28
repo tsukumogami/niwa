@@ -17,6 +17,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/tsukumogami/niwa/internal/childproc"
 	"github.com/tsukumogami/niwa/internal/testhook"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
@@ -107,6 +108,9 @@ type Env struct {
 	// suite's test build ever sets it, for its https git server.
 	caFile string
 
+	// start is the context NewEnv reads the next two under.
+	start context.Context
+
 	// credHelpers are the person's own credential helpers, read once per
 	// pass before any unit is judged and passed only on network calls to
 	// proof remotes. credErr is why the read failed; it keeps every unit.
@@ -166,6 +170,9 @@ type EnvOption func(*Env)
 // caller's git calls refuse.
 func WithFileRemotes() EnvOption { return func(e *Env) { e.allowFile = true } }
 
+// WithContext has the two reads NewEnv makes itself run under ctx.
+func WithContext(ctx context.Context) EnvOption { return func(e *Env) { e.start = ctx } }
+
 // NewEnv resolves the pass's environment: the PATH filtered against root,
 // git and gh on it, lsof as findLsof and claude as findClaude find them, a
 // fresh scratch directory under home, git's version and the person's
@@ -188,14 +195,15 @@ func NewEnv(root, home, pathEnv string, opts ...EnvOption) *Env {
 		allowFile: testhook.RemovalFileRemotes(),
 		caFile:    testhook.RemovalCAFile(),
 		lsRemote:  map[string]lsRemoteResult{},
+		start:     context.Background(),
 	}
 	for _, o := range opts {
 		o(e)
 	}
 	e.Scratch, e.ScratchErr = NewScratch(home, canonRoot)
 	if e.Scratch != nil {
-		e.gitVersion = e.readGitVersion(context.Background())
-		e.credHelpers, e.credErr = e.readCredentialHelpers(context.Background())
+		e.gitVersion = e.readGitVersion(e.start)
+		e.credHelpers, e.credErr = e.readCredentialHelpers(e.start)
 	}
 	return e
 }
@@ -374,6 +382,14 @@ func findLsof(dirs []string, root string) string {
 type repoDirs struct {
 	GitDir   string
 	WorkTree string
+	// NoTree is a submodule's store the walk found no work tree for. git won't
+	// start there when the folder its core.worktree names is gone, so every call
+	// gets the git directory as its work tree. That is for reads of the
+	// configuration, the refs, the logs, the objects and the index against HEAD.
+	// A call that compares files with the work tree (status, ls-files, a diff
+	// without --cached) would take the store's own files for the submodule's: such
+	// calls are made only where WorkTree is set.
+	NoTree bool
 }
 
 // callOpts are the per-call choices gitCommand makes.
@@ -462,6 +478,8 @@ func (e *Env) gitCommand(ctx context.Context, r repoDirs, o callOpts, args ...st
 	}
 	if r.WorkTree != "" {
 		argv = append(argv, "--work-tree="+r.WorkTree)
+	} else if r.NoTree {
+		argv = append(argv, "--work-tree="+r.GitDir)
 	}
 	for _, kv := range gitOverrides {
 		argv = append(argv, "-c", kv)
@@ -494,7 +512,7 @@ func (e *Env) gitCommand(ctx context.Context, r repoDirs, o callOpts, args ...st
 		e.observe(r, args)
 		e.observeMu.Unlock()
 	}
-	cmd := exec.CommandContext(ctx, e.Git, argv...)
+	cmd := childproc.Command(ctx, e.Git, argv...)
 	cmd.Env = e.gitEnv()
 	switch {
 	case o.dir != "":
@@ -1493,6 +1511,8 @@ type statusEntry struct {
 	// ids: one of each, or three when the path is unmerged. The letters and
 	// the file on disk can stay the same while it changes.
 	Index string
+	// Unseen marks an untracked entry git didn't print (settleEntries).
+	Unseen bool
 }
 
 // indexModeRE and objectIDRE are a mode and an object id as git status

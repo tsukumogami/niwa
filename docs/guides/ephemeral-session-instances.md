@@ -660,6 +660,82 @@ may be the only copy:
   the remote's name and a space.
 - Logs somebody edited or expired by hand.
 
+### Submodules
+
+The removal rule also judges submodules that aren't checked out: after `git
+submodule deinit`, in a linked worktree whose folder is gone, or in the
+repository of another submodule. Each is judged as a clone is, so its remote has to
+be one niwa recognizes (see `proof_remotes`). One with nothing checked out has no
+files to judge, but its unpushed commits, stashes and staged changes keep the
+instance. A linked worktree made from a checked-out submodule normally keeps it,
+also with everything pushed. To get past it, look into that worktree with the
+commands below, then remove it with `git worktree remove`.
+
+What is left of a submodule's repository keeps the instance: a folder under
+`modules/` that still has its `HEAD`, its `config` or git's folder of objects. The
+kept line names the folder: delete it if nothing in it is needed. Inside another
+submodule's repository, a `HEAD` without a `config` or objects doesn't keep, and a
+`config` alone keeps only if git wrote it or niwa can't read it. Below that
+repository's `logs/` or `objects/` it's simpler: a `HEAD`, a `config` or a file
+among git's objects keeps, unless it's empty or starts like one of git's logs.
+
+Anything in a submodule's folder that has no repository keeps the instance too: one
+never initialized, put away since, or whose `.git` file is gone. So does a file or
+a link in the folder's place. `git status` shows nothing that lies in such a folder,
+and doesn't say which files there are ignored, so an ignored file or an empty folder
+counts too. The kept line says `content git's status doesn't show` and names the
+submodule's folder. A submodule's folder with nothing in it doesn't keep.
+
+`niwa cleanup`, and `niwa destroy` and `niwa reset` without `--force`, also scan
+for work. That scan reads a repository through its checked-out files, so it refuses
+while a submodule's repository has nothing checked out, whatever it holds. To get
+past it, first save what you need from the repository the message names. If its
+submodule and the clone it belongs to are still there, run `git submodule update
+--init --recursive` in that clone: this discards changes staged in the submodule, and
+overwrites a file in its folder that has the name of one of its own. Otherwise
+delete the repository.
+
+A linked worktree that still exists keeps the instance when it has a submodule
+checked out, or one put away whose repository is still there, also when everything
+is clean and pushed. niwa deletes such a worktree before the instance, and that step
+stops at any repository inside it or in its folder under the clone's
+`.git/worktrees/`. To get past it, look into each submodule of the worktree, nested
+ones first. In one that is checked out, so that its folder has a `.git`, first run
+`git fetch --all --prune`, since a branch deleted on the remote still counts as
+pushed until then. After that, none of these may print anything:
+
+```bash
+git status --short --ignored --untracked-files=normal
+git ls-files -v | grep -v '^H'
+git diff-index --cached HEAD
+git log --oneline --reflog --all HEAD --not --remotes
+```
+
+In a sparse checkout the second one prints `S` for each file that was left out: that
+is fine for a file that isn't on disk. The last one shows stashes too. It doesn't
+show a tag that only this repository has, so compare `git for-each-ref refs/tags`
+with `git ls-remote --tags origin`. If `git worktree list` names a worktree made
+from the submodule, look into that one the same way, then remove it with `git
+worktree remove`.
+
+Don't run these in the folder of a submodule that isn't checked out: git would answer
+for the repository around it. Look into that folder by hand, since putting away the
+submodule around it deletes a file there without a word.
+
+Find the submodule's repository: `git rev-parse --git-dir` in the worktree prints a
+folder, and the repository is `modules/<name>` in it, where `<name>` is the
+submodule's name in `.gitmodules`. For a nested submodule, run it in the submodule
+around it. Look for other repositories in its own `modules/`: one of a submodule that
+the current commit no longer has is still there, and goes with it. In the repository
+of a submodule that isn't checked out, `git diff-index`, `git log`, `git worktree
+list` and the two commands for tags work. When they fail with `cannot chdir`, the
+submodule's folder was deleted: make it again, empty, and delete it once you have
+looked.
+
+Then run `git submodule deinit <submodule>` in the worktree, or for a nested one in
+the submodule around it, without `-f`, and delete that repository. Checking the
+submodule out again doesn't help here.
+
 ### Leftover commits
 
 A commit can be in a clone with nothing pointing at it: one made on a detached
@@ -855,8 +931,10 @@ shared group such as macOS's `staff` or a Linux host's `users` doesn't pass. Any
 write bit, the group's or everyone's, is also allowed when a directory on the
 way from your home directory to the jobs directory is closed to other
 accounts: yours, with no search bit for others, and none for its group
-unless that group is your private one. Claude Code makes `~/.claude` 0700,
-so a jobs directory made 0775 under a umask of 002 inside it passes. A
+unless that group is your private one. Under a umask of 002 Claude Code makes
+`~/.claude` 0775 too (seen with Claude Code 2.1.353), which isn't closed, so a
+jobs directory made 0775 inside it passes only when its group is your private
+one. Inside a `~/.claude` of mode 0700 it passes whatever its group is. A
 symbolic link on the way closes nothing. The check before `claude rm` uses
 both rules, the private group and the closed directory, so the two agree on
 which jobs directories to trust. Anything else says nothing
@@ -1547,6 +1625,65 @@ Only `niwa reap` and `niwa retire` act on the record, since they move the
 files before they remove anything. `niwa destroy`, `niwa cleanup` and the
 worktree commands release nothing for it.
 
+### An instance a program holds
+
+A program that hosts Claude Code itself can use [the library](library.md) to
+hold the instance its session is in, since such a session is on none of the lists
+niwa reads. The hold is a record in the workspace's `.niwa-launch/holders/`, one
+file for each session. While a program holds a session:
+
+- Every removal pass, `niwa reap` among them, leaves the instance and all of its
+  files, and keeps the session's own records.
+- `niwa stop`, `niwa cleanup`, `niwa retire`, `niwa destroy`, `niwa reset` and
+  `niwa watch discard` refuse the instance, with the reason `held-by-program` where
+  they print one. No flag waives it, `--force` included.
+- `niwa destroy --workspace` refuses the whole workspace.
+
+`niwa worktree destroy` still removes the one worktree a person names.
+
+The sweep of worktrees whose session ended, which `niwa reap` runs and niwa also
+runs before it launches a session, takes the instance's lock before it removes a
+first worktree there, in every workspace, so that no program can begin to hold the
+instance meanwhile. When another command has the lock, the sweep leaves the
+instance's worktrees for the next reap and says so. It doesn't wait for the lock.
+
+A session that ended can be registered again in another instance. A pass that is
+still settling its old one, running the `[session.on_reap]` command and removing
+the session's record, then leaves the session alone, since its record is the new
+instance's.
+
+A registration the program began and never finished keeps its instance for 30
+minutes. A record niwa can't read counts as a hold. When niwa can't tell which
+instance it is of, it keeps every instance it may be of.
+
+When `.niwa-launch` or its `holders/` folder can't be used, because it is a
+symbolic link for example, every instance counts as held. The passes and the
+worktree sweep keep it all, and the commands above refuse and name the path.
+`niwa hold end` can't end a hold until the folder is repaired. Keep the records in
+the folder when you repair it.
+
+The program ends its hold when the session is over, and the ordinary rules then
+decide about the instance. When the program is gone, a person ends the hold:
+
+```text
+niwa hold end [--workspace <root-or-name>] <session-id>
+```
+
+The session id is the one niwa names when it keeps the instance. The command shows
+the program, the session and the instance, and asks for a code typed at the
+controlling terminal. No flag skips the code. It removes nothing: a later
+`niwa reap` may, by the ordinary rules. A record that can't be read has nothing to
+write the end into, so ending that hold removes the record.
+
+It refuses while a process of the session runs, or one works in the instance,
+and when niwa can't tell. The message has the id of the process it found. Like `niwa discard`,
+it refuses from inside an instance, from an agent session and from a caller niwa
+can't place as a person at a terminal.
+
+A file in `holders/` whose name is no session id keeps instances too, and no
+session id ends it. The command names it with its path. Move it away or delete it
+by hand.
+
 ### What keeps a staged review
 
 A `niwa watch` review's instance is kept because its staged record names it.
@@ -2118,9 +2255,10 @@ writes nothing.
 else. Once every other check has passed, it shows what niwa couldn't confirm and
 asks a person to type a code at the terminal. Then it makes all its checks again,
 the pre-removal command included, and removes the session only if nothing new
-turned up. With no terminal it refuses with `no-terminal`, and an agent session is
-refused. Only cleanup makes these checks; `niwa reap`, `niwa retire` and `niwa
-destroy` don't.
+turned up. With no terminal and no sign of an agent it refuses with
+`no-terminal`, and an agent session is refused. So is a caller with a process
+above it that niwa couldn't read. Only cleanup makes these checks; `niwa reap`,
+`niwa retire` and `niwa destroy` don't.
 
 `--discard-unpushed` doesn't waive the stops. Given together with `--confirm`, the
 terminal lists all the work that goes too, before it asks for the code: every branch,
@@ -2504,10 +2642,11 @@ Bash gets past it.
   the instance's sessions is left, as described below. It keeps the session records, so work in a
   session's job directory, which only destroy deletes, doesn't refuse it. And
   a repository whose only change is the commit it records for a submodule that
-  isn't checked out no longer refuses: the check doesn't read that pointer, for
-  destroy either. A checked-out submodule is judged as a repository of its own,
-  and one whose git directory is under the parent's `.git/modules`, as git sets
-  it up, keeps the instance even when it is clean and pushed.
+  isn't checked out no longer refuses, unless the submodule's repository is still
+  there: the check doesn't read that pointer, for destroy either. A checked-out
+  submodule is judged as a repository of its own, and one of a clone that is clean
+  and pushed doesn't keep the instance. One of a linked worktree still does (see
+  "Submodules" above).
   A file that only your global excludes ignore counts as untracked work. A
   `.DS_Store` matched by `~/.config/git/ignore` or by a global
   `core.excludesFile` is the usual case: the check's git doesn't read global
@@ -2969,9 +3108,10 @@ rest. A stored mapping skipped there says
 They go fewest failed runs first, then oldest first, so a mapping that keeps
 failing doesn't hold the others back.
 
-**Failure is never fatal.** A run that fails, times out or is skipped prints one
-line, with the reason truncated and stripped of control characters, and the
-step's own outcome doesn't change:
+**Failure is never fatal.** A run that fails, times out, is skipped or is cut
+short (niwa's clock stopped it before its own timeout, which counts as no
+failure) prints one line, with the reason truncated and stripped of control
+characters, and the step's own outcome doesn't change:
 
 ```
 niwa: warning: on-reap for session <id>: <reason>
@@ -3324,9 +3464,10 @@ wrong one could remove an instance. So:
   sets gets a value. A name the workspace has in `[claude.env.secrets]` and
   yours only in `[env.secrets]` keeps the workspace's value here too.
 - A workspace made with `niwa init --skip-global` uses no personal config here,
-  so nothing wrong with that file matters. `niwa create` skips it too; a later
-  `niwa apply` on an instance it made still reads it, so for `optional_secrets`
-  niwa looks for the names there all the same (below). The choice is in
+  so nothing wrong with that file matters. Its instances skip it too, apart from
+  [older ones that don't have the choice](workspace-config-sources.md#instances-made-before-the-choice-was-recorded).
+  Because of those, niwa looks there for the names on `optional_secrets` all the
+  same (below). The choice is in
   the workspace's `.niwa/instance.json`; when that file can't be read, niwa
   treats the personal config as one it can't locate.
 - A `[claude.env.secrets]` entry decides over an `[env.secrets]` one even when
@@ -3536,9 +3677,11 @@ repo's setup scripts, or in the state of an instance whose directory is a
 symbolic link. When a hook script exports a key for the session, list that key
 under `secrets`, not `optional_secrets`.
 
-For an optional key niwa also looks where the workspace was told not to. `niwa
-create` follows `--skip-global` and `--no-overlay`, but a later `niwa apply` in
-the instance it made doesn't, and gives its sessions what is there. So a key
+For an optional key niwa also looks where the workspace was told not to. An
+instance made before `niwa create` recorded `--skip-global` and `--no-overlay`
+[doesn't have the choice](workspace-config-sources.md#instances-made-before-the-choice-was-recorded),
+so `niwa apply` there reads both layers and gives its sessions what is in them.
+niwa doesn't check which of a workspace's instances are that old. So a key
 your personal config names keeps the path with `--skip-global` too, and a key an
 overlay names does with `--no-overlay` when this machine has a copy of it. Both
 hold when no other layer gives the key a value. Neither gives the command a
@@ -3772,9 +3915,9 @@ stand.
   store its settings name also has to look at what is recorded on the machine
   itself.
 - A workspace set up with `--skip-global` doesn't read the personal config here,
-  although a later `niwa apply` in an instance does
-  ([#1915](https://github.com/tsukumogami/niwa/issues/1915)). Settings only that
-  config gives then count as not given.
+  although `niwa apply` does in an instance
+  [made before niwa recorded that choice in it](workspace-config-sources.md#instances-made-before-the-choice-was-recorded).
+  Settings only that config gives then count as not given.
 - If niwa can't find a layer at all, as when it is started with another
   `XDG_CONFIG_HOME` than usual, settings only that layer gives count as not given.
   A key on `optional_secrets` that niwa finds no value for still keeps the path
@@ -3838,6 +3981,32 @@ the worker's, when `~/.claude/projects` itself is missing, when the
 record is under an hour old, and for an agent whose transcripts niwa doesn't
 know how to find. A file it can't read, or whose name isn't a dispatch id, is
 left in place with one warning line naming it.
+
+The store's `holders/` folder has the records of programs that
+[hold an instance](#an-instance-a-program-holds). A pass that keeps an instance
+for one prints:
+
+```text
+niwa: kept <instance>: held: a program that hosts Claude Code holds session <session id> in it (<program>, <root>/.niwa-launch/holders/<session id>.json)
+```
+
+The session id is the one `niwa hold end` takes. For a registration that isn't
+finished, the line says that the program began to register the session. When niwa
+can't read a record, it says `could not check` in place of `held`.
+
+A hold goes by the instance's dispatch id where the instance has one of its own
+that niwa can read, and otherwise by its folder. An instance `PrepareInstance`
+made has none, so its hold goes by the folder. An instance without one, made at
+the path of an old hold nobody ended, is therefore kept by that hold, and
+`niwa hold end` is the way out. It refuses while a process works in that folder,
+so end the new instance's session first. A hold that session has stays.
+
+A reap removes a holder record that keeps nothing once its instance is gone and no
+session mapping names the session. When it can't take the instance's lock, that
+record and the session's launch record stay, with one warning each that gives the
+reason. When another command has the lock, they stay without a word, and a later
+reap removes them. Temporary files that interrupted writes left in `holders/` go
+after 30 minutes.
 
 Keep `.niwa-launch/` out of anything published from the workspace root, next
 to `.niwa-lineage/`: the records hold the values of the names your

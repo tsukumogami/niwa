@@ -268,6 +268,9 @@ func TestRetire_AnUnplacedAgentIsToldWhyOnlyAPersonIsLeft(t *testing.T) {
 		return attribution.Attribution{Kind: attribution.Agent, Evidence: "CLAUDECODE is set"}
 	}
 	doc, _ := f.refusal(t, "test-ws-pass")
+	if doc.Reason != clidoc.ReasonUnboundSession {
+		t.Errorf("refusal %+v; want unbound-session for an agent niwa can't identify", doc)
+	}
 	assertUnplacedAgentRefusalExplains(t, doc.Detail)
 	f.unmarked(t)
 }
@@ -279,7 +282,7 @@ func assertUnplacedAgentRefusalExplains(t *testing.T, detail string) {
 	t.Helper()
 	for _, want := range []string{
 		"a manager niwa dispatched before caller keys is placed by its dispatch records",
-		"niwa stop, niwa cleanup and niwa retire each refuse a caller niwa can't place",
+		"niwa stop, niwa cleanup and niwa retire each refuse an agent session niwa can't place",
 	} {
 		if !strings.Contains(detail, want) {
 			t.Errorf("refusal %q doesn't say %q", detail, want)
