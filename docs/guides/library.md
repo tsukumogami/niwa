@@ -670,16 +670,16 @@ program holds the session, and niwa's own record of the session. Until `EndHold`
 every removal pass leaves the instance whole, and `niwa stop`, `niwa cleanup`,
 `niwa retire`, `niwa destroy`, `niwa reset`, `niwa resume` and `niwa retask` refuse
 with `held-by-program`. Apart from a `niwa watch` review, which retask takes too,
-resume and retask take only a session with a launch record, so they give that word
-for one in the same instance, and `unknown-target` for a session you registered
-that has none. What the hold covers, and how a person ends
-the hold of a program that is gone, is in
+resume and retask take only a session with a launch record, so they give
+`unknown-target` for one you registered and haven't composed a launch for yet. What
+the hold covers, and how a person ends the hold of a program that is gone, is in
 [the instance guide](ephemeral-session-instances.md#an-instance-a-program-holds).
 
 Call it before you start the session. It doesn't start one, and it writes no launch
 record. [`ComposeLaunch`](#starting-the-session) writes that, and
-`ReadLaunchRecords` lists the session from then on. Once the hold has ended,
-`niwa resume` takes that record for a dispatch's: it starts the session again in the
+`ReadLaunchRecords` lists the session from then on. While the hold lasts,
+`niwa resume` refuses the session, starts nothing and writes nothing. Once the hold
+has ended, it takes that record for a dispatch's: it starts the session again in the
 background, without your program's variables.
 
 `Holder` says who has the hold. Only the same `Program` with the same `CopyID` can

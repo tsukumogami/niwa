@@ -269,6 +269,41 @@ func composeReasons(t *testing.T) []string {
 	return nil
 }
 
+// niwa resume leaves a composed session alone for as long as the program holds
+// it: it starts nothing and writes nothing. Once the hold has ended, it starts
+// the session.
+func TestResumeLeavesAComposedSessionAlone(t *testing.T) {
+	w, opts := prepareHere(t)
+	inst, reg := registerHere(t, opts)
+	_, err := niwa.ComposeLaunch(t.Context(), reg)
+	must(t, err)
+	if _, err := workspace.ReadLaunchRecord(w.root, reg.DispatchID); err != nil {
+		t.Fatalf("the session has no launch record to resume from: %v", err)
+	}
+	w.session, w.instance = registeredSession, filepath.Base(inst.Path)
+	did := func(lines []string, kind string) (found []string) {
+		for _, l := range lines {
+			if strings.HasPrefix(l, kind) {
+				found = append(found, l)
+			}
+		}
+		return found
+	}
+
+	held := w.resume(t, "--json")
+	if !slices.ContainsFunc(held, func(l string) bool { return strings.Contains(l, "held-by-program") }) {
+		t.Errorf("resuming the held session doesn't say held-by-program:\n%s", strings.Join(held, "\n"))
+	}
+	if done := append(did(held, "start "), did(held, "file ")...); len(done) > 0 {
+		t.Errorf("resuming the held session starts or writes something:\n%s", strings.Join(done, "\n"))
+	}
+
+	must(t, niwa.EndHold(t.Context(), niwa.EndHoldOptions{InstancePath: inst.Path, SessionID: registeredSession, Holder: registeredHolder}))
+	if free := w.resume(t); len(did(free, "start claude --bg")) == 0 {
+		t.Errorf("once the hold ended, a resume starts no session:\n%s", strings.Join(free, "\n"))
+	}
+}
+
 // Once its hold has ended, an instance goes at the next pass with the settings
 // file of its launch, and with what a killed write of that file left. A file
 // with a name niwa doesn't write keeps it.
