@@ -3206,7 +3206,8 @@ that failed before a decision, for a `[gate]` policy or a payload niwa couldn't
 read or the watchdog, isn't in the record: those are only in [the verdict
 log](#the-verdict-log). A call refused because the session's grant couldn't be
 read, for an `[authority]` table that can't load say, is in the record, and its
-steps say so.
+steps say so. One whose session id isn't a lowercase UUID is not: the record has
+no file to put it in.
 
 An entry holds no command text, no argument and no path. Where a refusal shows
 the path it is about, the record says `this path`, and a match of a command rule
