@@ -88,6 +88,8 @@ type found struct {
 	// gitVariants are the .git entries in another letter case the walk kept
 	// on, by label.
 	gitVariants []string
+	// gitEntries is the path of each .git entry the walk came to.
+	gitEntries map[string]bool
 	// errs are paths the walk couldn't read, each with its error.
 	errs []Check
 	// skip holds every directory the outside checks leave to the
@@ -273,7 +275,7 @@ func walkUnit(ctx context.Context, u Unit, p Policy) found {
 
 // newWalker is a walker over the unit's roots that has read nothing yet.
 func newWalker(ctx context.Context, u Unit, p Policy) *walker {
-	f := &found{skip: map[string]bool{}}
+	f := &found{skip: map[string]bool{}, gitEntries: map[string]bool{}}
 	f.roots = append(f.roots, root{given: filepath.Clean(u.InstancePath), real: canonical(u.InstancePath)})
 	if u.JobDir != "" {
 		f.roots = append(f.roots, root{given: filepath.Clean(u.JobDir), real: canonical(u.JobDir), prefix: jobPrefix})
@@ -368,6 +370,9 @@ func (w *walker) visitor(rootDir string, dev uint64) fs.WalkDirFunc {
 				return filepath.SkipDir
 			}
 			return nil
+		}
+		if kind == gitEntryExact {
+			w.f.gitEntries[path] = true
 		}
 		if d.Type()&fs.ModeSymlink != 0 {
 			// Never followed. A .git that is a link can't be judged.

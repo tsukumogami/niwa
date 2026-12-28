@@ -90,6 +90,11 @@ func TestFilesWhereASubmoduleHasNoRepositoryKeep(t *testing.T) {
 			dropAll(t, filepath.Join(p.dir(), ".git"), p.store)
 			writeFile(t, filepath.Join(p.dir(), "lib.txt"), "changed\n")
 		}, false},
+		{"beside a bare repository's own files", func(t *testing.T, p submodulePlace) {
+			p.uninitialized(t)
+			gitRun(t, p.dir(), "init", "-q", "--bare")
+			writeFile(t, filepath.Join(p.dir(), "new.txt"), "new\n")
+		}, false},
 		{"a file in its place", func(t *testing.T, p submodulePlace) {
 			p.uninitialized(t)
 			dropAll(t, p.dir())

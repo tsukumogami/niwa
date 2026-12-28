@@ -1,11 +1,15 @@
 package removal
 
 import (
+	"errors"
 	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
+
+	"golang.org/x/sys/unix"
 
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
@@ -93,7 +97,7 @@ func dropCaseTwinEntries(workTree string, entries []statusEntry, index []indexEn
 // settleEntries is what git's status printed, less the tracked files whose case
 // differs only on disk, with an untracked entry for what the status leaves out
 // where a submodule has no repository (workspace.UnseenInSubmodules). Every status
-// of a removal goes through it, so that two reads of the same tree compare.
+// this package reads goes through it, so that two reads of the same tree compare.
 func settleEntries(workTree string, entries []statusEntry, index []indexEntry) ([]statusEntry, error) {
 	entries = dropCaseTwinEntries(workTree, entries, index, nil)
 	var submodules []string
@@ -110,6 +114,44 @@ func settleEntries(workTree string, entries []statusEntry, index []indexEntry) (
 		entries = append(entries, statusEntry{Kind: "untracked", Path: p, Unseen: true})
 	}
 	return entries, nil
+}
+
+// checkoutsAt is the path of each submodule in index whose folder in workTree has a
+// .git entry. settleEntries leaves such a folder to the walk, and the later looks
+// walk nothing, so they compare this list: a repository that is new in it was never
+// judged. One that can't be looked at counts as there.
+func checkoutsAt(workTree string, index []indexEntry) []string {
+	var out []string
+	for _, ie := range index {
+		if !ie.Submodule || slices.Contains(out, ie.Path) {
+			continue
+		}
+		dir := filepath.Join(workTree, filepath.FromSlash(ie.Path))
+		if info, err := os.Lstat(dir); err == nil && !info.IsDir() {
+			continue // a file or link in the folder's place, which settleEntries lists
+		}
+		_, err := os.Lstat(filepath.Join(dir, ".git"))
+		if err == nil || !errors.Is(err, fs.ErrNotExist) && !errors.Is(err, unix.ENOTDIR) {
+			out = append(out, ie.Path)
+		}
+	}
+	return out
+}
+
+// checkoutDiffs names each submodule of the repository rel that has a repository in
+// its folder in after and had none in before.
+func checkoutDiffs(rel string, before, after []string) []string {
+	var out []string
+	for _, p := range after {
+		if slices.Contains(before, p) {
+			continue
+		}
+		if rel != "." && rel != "" {
+			p = rel + "/" + p
+		}
+		out = append(out, p+" (new repository)")
+	}
+	return out
 }
 
 // caseFoldIndex maps each tracked path, folded, to its index spellings, and

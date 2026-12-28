@@ -185,6 +185,8 @@ func checkRepositories(ctx context.Context, u Unit, p Policy, s *evalState) []Ch
 			status: res.status, index: res.index, prints: res.prints,
 			logs: res.logs, refs: res.refs, heads: res.heads,
 			staged: res.staged,
+
+			checkouts: res.checkouts,
 		}
 		if res.configRead && r.Prunable {
 			staged, keeps := p.Env.checkTreelessIndex(ctx, r.Rel, r.dirs())
@@ -531,6 +533,9 @@ type repoResult struct {
 	status       []statusEntry
 	index        []indexEntry
 	workTreeRead bool
+	// checkouts are the submodules with a repository in their folder
+	// (workTreeResult.checkouts).
+	checkouts []string
 	// staged are the staged paths of a submodule's store with nothing checked
 	// out.
 	staged []string
@@ -803,6 +808,7 @@ func (e *Env) readRepo(ctx context.Context, t repoTarget, rp repoPolicy, rc repo
 		modKeeps, flagKeeps, untrackedKeeps = c.modified, c.flags, c.untracked
 		res.classes = append(res.classes, c.classes...)
 		res.status, res.index, res.workTreeRead, res.prints = c.status, c.index, c.read, c.prints
+		res.checkouts = c.checkouts
 	} else if t.Dirs.NoTree {
 		res.staged, modKeeps = e.checkTreelessIndex(ctx, t.Rel, t.Dirs)
 		res.workTreeRead = len(modKeeps) == 0
@@ -889,6 +895,8 @@ type workTreeResult struct {
 	status []statusEntry
 	index  []indexEntry
 	read   bool
+	// checkouts is checkoutsAt's answer, less what came after the walk.
+	checkouts []string
 	// prints are the fingerprints of the untracked and git-ignored paths
 	// counted as unique or released by a discard, keyed by the path status
 	// printed.
@@ -938,6 +946,14 @@ func (t repoTarget) workTreeChecks(ctx context.Context, e *Env, opts callOpts, r
 	}
 	w.status, w.index = entries, index
 	w.read = statusErr == nil && warn == "" && indexErr == nil
+	w.checkouts = checkoutsAt(t.Dirs.WorkTree, index)
+	if t.walk != nil && t.walk.gitEntries[filepath.Join(t.Dirs.WorkTree, ".git")] {
+		// One that came after the walk was here wasn't judged. Left out, it is
+		// new to the later looks.
+		w.checkouts = slices.DeleteFunc(w.checkouts, func(p string) bool {
+			return !t.walk.gitEntries[filepath.Join(t.Dirs.WorkTree, filepath.FromSlash(p), ".git")]
+		})
+	}
 
 	modified := map[string]bool{}
 	var modShown, modPaths, untrackedShown, untrackedPaths, ignoredShown, ignoredPaths, discarded []string
@@ -956,9 +972,11 @@ func (t repoTarget) workTreeChecks(ctx context.Context, e *Env, opts callOpts, r
 			modPaths = append(modPaths, inst(p))
 			w.classes = append(w.classes, PathClass{Path: inst(p), Class: ClassUnique})
 		case "untracked", "ignored":
-			if isDir && t.walk != nil && t.walk.skip[filepath.Join(t.Dirs.WorkTree, filepath.FromSlash(p))] {
+			if isDir && !en.Unseen && t.walk != nil && t.walk.skip[filepath.Join(t.Dirs.WorkTree, filepath.FromSlash(p))] {
 				// A repository the walk found here, or a directory on
-				// another filesystem, is judged on its own.
+				// another filesystem, is judged on its own. An unseen
+				// folder can be a bare repository, whose judgment says
+				// nothing of a loose file beside its own.
 				continue
 			}
 			ignored := en.Kind == "ignored"

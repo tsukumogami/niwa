@@ -154,11 +154,17 @@ func TestDamagedSubmoduleKeeps(t *testing.T) {
 	}
 }
 
-// goes checks that nothing keeps the instance.
+// goes checks that nothing keeps the instance, and that a later look finds nothing
+// new in it.
 func (f moduleFixture) goes(t *testing.T) {
 	t.Helper()
-	if v := Evaluate(context.Background(), f.unit(), f.policy(t)); v.Kind != Reap {
+	pol := f.policy(t)
+	v := Evaluate(context.Background(), f.unit(), pol)
+	if v.Kind != Reap {
 		t.Errorf("verdict %s, checks %+v; want reap", v.Kind, v.Checks)
+	}
+	if diffs := pol.Env.TakeSnapshot(context.Background(), v, f.instance, f.instance, nil).RuleDifferences(v); len(diffs) != 0 {
+		t.Errorf("differences %q with nothing changed", diffs)
 	}
 }
 
