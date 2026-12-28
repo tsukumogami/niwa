@@ -8,13 +8,16 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
 	"syscall"
 	"time"
 
+	"github.com/tsukumogami/niwa/internal/childproc"
 	"github.com/tsukumogami/niwa/internal/testhook"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
@@ -105,6 +108,9 @@ type Env struct {
 	// suite's test build ever sets it, for its https git server.
 	caFile string
 
+	// start is the context NewEnv reads the next two under.
+	start context.Context
+
 	// credHelpers are the person's own credential helpers, read once per
 	// pass before any unit is judged and passed only on network calls to
 	// proof remotes. credErr is why the read failed; it keeps every unit.
@@ -131,6 +137,9 @@ type Env struct {
 	// shared are the scratch stores the held check keeps for the pass, by
 	// what was fetched into them (shared.go).
 	shared map[string]*sharedStore
+
+	// listWork makes the repository checks list all they keep for (ListWork).
+	listWork bool
 
 	// scanStores are the scratch stores ScanFetch filled for niwa destroy's
 	// scan, by their objects directory: the only alternates a scan's call
@@ -161,6 +170,9 @@ type EnvOption func(*Env)
 // caller's git calls refuse.
 func WithFileRemotes() EnvOption { return func(e *Env) { e.allowFile = true } }
 
+// WithContext has the two reads NewEnv makes itself run under ctx.
+func WithContext(ctx context.Context) EnvOption { return func(e *Env) { e.start = ctx } }
+
 // NewEnv resolves the pass's environment: the PATH filtered against root,
 // git and gh on it, lsof as findLsof and claude as findClaude find them, a
 // fresh scratch directory under home, git's version and the person's
@@ -183,14 +195,15 @@ func NewEnv(root, home, pathEnv string, opts ...EnvOption) *Env {
 		allowFile: testhook.RemovalFileRemotes(),
 		caFile:    testhook.RemovalCAFile(),
 		lsRemote:  map[string]lsRemoteResult{},
+		start:     context.Background(),
 	}
 	for _, o := range opts {
 		o(e)
 	}
 	e.Scratch, e.ScratchErr = NewScratch(home, canonRoot)
 	if e.Scratch != nil {
-		e.gitVersion = e.readGitVersion(context.Background())
-		e.credHelpers, e.credErr = e.readCredentialHelpers(context.Background())
+		e.gitVersion = e.readGitVersion(e.start)
+		e.credHelpers, e.credErr = e.readCredentialHelpers(e.start)
 	}
 	return e
 }
@@ -489,7 +502,7 @@ func (e *Env) gitCommand(ctx context.Context, r repoDirs, o callOpts, args ...st
 		e.observe(r, args)
 		e.observeMu.Unlock()
 	}
-	cmd := exec.CommandContext(ctx, e.Git, argv...)
+	cmd := childproc.Command(ctx, e.Git, argv...)
 	cmd.Env = e.gitEnv()
 	switch {
 	case o.dir != "":
@@ -1089,11 +1102,10 @@ func remoteURLKey(key string) (string, bool) {
 	return name, true
 }
 
-// readConfig runs the configuration read, the first git call in every
-// repository, under its own short context. Reading configuration runs no
-// program, so it is safe before anything else; --includes follows every
-// include.path, which is why it is bounded.
-func (e *Env) readConfig(ctx context.Context, r repoDirs) (repoConfig, error) {
+// listConfig lists a repository's configuration, under its own short context.
+// Reading configuration runs no program, so it is safe before anything else;
+// --includes follows every include.path, which is why it is bounded.
+func (e *Env) listConfig(ctx context.Context, r repoDirs) ([]configEntry, error) {
 	ctx, cancel := context.WithTimeout(ctx, configReadTimeout)
 	defer cancel()
 	// The read itself runs without the excludes override: whether to add it
@@ -1101,13 +1113,19 @@ func (e *Env) readConfig(ctx context.Context, r repoDirs) (repoConfig, error) {
 	// beyond the command-scope line every override adds.
 	cmd, err := e.gitCommand(ctx, r, callOpts{}, "config", "--list", "--show-scope", "--includes", "-z")
 	if err != nil {
-		return repoConfig{}, err
+		return nil, err
 	}
 	out, err := run(cmd)
 	if err != nil {
-		return repoConfig{}, fmt.Errorf("reading the repository configuration: %v", err)
+		return nil, fmt.Errorf("reading the repository configuration: %v", err)
 	}
-	entries, err := parseConfigList(out)
+	return parseConfigList(out)
+}
+
+// readConfig runs the configuration read, the first git call in every
+// repository, and picks out what the rule asks about.
+func (e *Env) readConfig(ctx context.Context, r repoDirs) (repoConfig, error) {
+	entries, err := e.listConfig(ctx, r)
 	if err != nil {
 		return repoConfig{}, err
 	}
@@ -1479,6 +1497,21 @@ type statusEntry struct {
 	Kind string // "changed", "renamed", "unmerged", "untracked" or "ignored"
 	Path string
 	XY   string
+	// Index is what the index holds for a tracked path, its modes and object
+	// ids: one of each, or three when the path is unmerged. The letters and
+	// the file on disk can stay the same while it changes.
+	Index string
+}
+
+// indexModeRE and objectIDRE are a mode and an object id as git status
+// prints them.
+var (
+	indexModeRE = regexp.MustCompile(`^[0-7]{6}$`)
+	objectIDRE  = regexp.MustCompile(`^([0-9a-f]{40}|[0-9a-f]{64})$`)
+)
+
+func allMatch(re *regexp.Regexp, list []string) bool {
+	return !slices.ContainsFunc(list, func(s string) bool { return !re.MatchString(s) })
 }
 
 // parseStatus reads git status --porcelain=v2 -z output. A record that
@@ -1518,6 +1551,17 @@ func parseStatus(out []byte) ([]statusEntry, error) {
 			return nil, fmt.Errorf("status has a record that does not parse: %q", rec)
 		}
 		en := statusEntry{Kind: kind, Path: parts[fields]}
+		var modes, ids []string
+		switch rec[0] {
+		case '1', '2':
+			modes, ids = parts[4:5], parts[7:8]
+		case 'u':
+			modes, ids = parts[3:6], parts[7:10]
+		}
+		if !allMatch(indexModeRE, modes) || !allMatch(objectIDRE, ids) {
+			return nil, fmt.Errorf("status has a record without the index's mode or object id: %q", rec)
+		}
+		en.Index = strings.Join(append(slices.Clone(modes), ids...), " ")
 		if kind == "changed" {
 			en.XY = parts[1]
 		}

@@ -62,6 +62,30 @@ func TestWhoseAct(t *testing.T) {
 	}
 }
 
+// The variable's name alone comes back, the first by name when there are more,
+// and an empty one counts as held.
+func TestOwnAgentVariable(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		env  map[string]string
+		want string
+	}{
+		{"none", map[string]string{"PATH": "/bin"}, ""},
+		{"Claude Code's", map[string]string{"CLAUDECODE": "1"}, "CLAUDECODE"},
+		{"an empty one", map[string]string{"CLAUDECODE": ""}, "CLAUDECODE"},
+		{"Codex's", map[string]string{CodexThreadEnv: "t"}, CodexThreadEnv},
+		{"the caller key", map[string]string{config.CallerKeyEnv: "secret"}, config.CallerKeyEnv},
+		{"more than one", map[string]string{config.CallerKeyEnv: "secret", CodexThreadEnv: "t", "CLAUDECODE": "1"}, "CLAUDECODE"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			placeEnv(t, tc.env, verdict(AncestryNone, ""), true)
+			if got := OwnAgentVariable(); got != tc.want {
+				t.Errorf("OwnAgentVariable() = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
 // Whatever the program is called and however long the reason, a person's
 // evidence can stand in a record.
 func TestWhoseAct_EvidenceFitsARecord(t *testing.T) {

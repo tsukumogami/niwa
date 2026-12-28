@@ -123,9 +123,11 @@ const (
 // place it: nothing marks it an agent, but an ancestor couldn't be read or it
 // has no controlling terminal. niwa authority change and niwa dispatch
 // --pass-on give it only for an agent session niwa can't match to one it
-// dispatched. niwa watch review open and edit give it
-// for an agent session they can't identify, and let a caller through whose
-// one mark is having no terminal.
+// dispatched, and niwa stop and niwa cleanup only when a sign of an agent is
+// there or a use with no terminal can't be logged, and for niwa cleanup
+// --confirm also when an ancestor couldn't be read. niwa watch review open and
+// edit give it for an agent session they can't identify, and let a caller
+// through whose one mark is having no terminal.
 const ReasonCallerUnplaced = "caller-unplaced"
 
 // The reasons only niwa authority change gives, in the order it checks them:
@@ -161,6 +163,15 @@ const (
 	ReasonNotOver        = "not-over"
 	ReasonNoTerminal     = "no-terminal"
 	ReasonNotConfirmed   = "not-confirmed"
+)
+
+// The reasons niwa cleanup gives in a workspace that has it confirm the
+// session it removes. It gives session-context, caller-unplaced, no-terminal
+// and not-confirmed too, for --confirm.
+const (
+	ReasonSessionUnrecorded  = "session-unrecorded"
+	ReasonSessionUnconfirmed = "session-unconfirmed"
+	ReasonSessionTwoIDs      = "session-two-ids"
 )
 
 // ReasonKeptEntryUnknown is the reason niwa kept clear gives for a name the
@@ -207,7 +218,7 @@ var reasons = []Reason{
 	{ReasonNoMessage, "niwa sessions <target> --last-message read the transcript's last part and found no message from the session in it."},
 
 	// Retask's other published state words.
-	{"invalid-record", "The launch record or the session record fails a check, or holds an id niwa won't pass to a command. A launch record that fails its file checks (one niwa can open, not a symlink, a regular file, yours, mode 0600) is never read, so niwa names it whenever it may be the target's: the target is its dispatch id, nothing else matches, or the session matched has a session record and no launch record that passes its checks. A follow-up to a niwa watch review gets it for a staged record with no launch options digest (until a niwa watch pass records one) or one niwa didn't write, no settings digest or no usable instance path, or one that changed while retask read it."},
+	{"invalid-record", "The launch record or the session record fails a check, or holds an id niwa won't pass to a command. A launch record that fails its file checks (one niwa can open, not a symlink, a regular file, yours, mode 0600) is never read, so niwa names it whenever it may be the target's: the target is its dispatch id, nothing else matches, or the session matched has a session record and no launch record that passes its checks. A follow-up to a niwa watch review gets it for a staged record with no launch options digest (until a niwa watch pass records one) or one niwa didn't write, no settings digest, no list of what the session may read, a list of variables to keep from commands that lacks a name niwa now always lists or no usable instance path, or one that changed while retask read it. A review refused over either list was staged by an older niwa and has to be discarded."},
 	{"instance-gone", "The instance directory is gone."},
 	{"instance-occupied", "Something other than the instance occupies its path."},
 	{"transcript-gone", "No transcript of the session exists that niwa can accept as this worker's; detail names the folders niwa looked in, and any file it didn't accept."},
@@ -215,16 +226,16 @@ var reasons = []Reason{
 	{"hooks-missing", "The session can only be continued in a directory, such as a worktree, where the PreToolUse hooks the workspace configuration declares aren't all in force, or where its settings can't be read to tell; detail names the directory, what is missing and what installs it."},
 	{"dir-not-trusted", "The session can only be continued in a directory, such as a worktree, that Claude Code won't start in, since its user configuration trusts neither that directory nor the repository it belongs to; detail names the directory and what gets it trusted."},
 	{"job-entry-gone", "Claude Code no longer lists the session."},
-	{"state-unknown", "niwa can't tell what state the session is in. For cleanup and retire, this includes a target no readable record names while a session record in the workspace can't be read or parsed: the damaged record may name it. The wake pass also refuses a session with this word, and stops nothing, while its state file is damaged or from a newer niwa; the line it prints then names the file, and the session watcher guide says what repairs it."},
+	{"state-unknown", "niwa can't tell what state the session is in. retask also refuses with this word, before it wakes a session that reads busy or failed with no process listed, when it finds a running process of the session or can't tell whether there is one; the error says which. For cleanup and retire, this includes a target no readable record names while a session record in the workspace can't be read or parsed: the damaged record may name it. The wake pass also refuses a session with this word, and stops nothing, while its state file is damaged or from a newer niwa; the line it prints then names the file, and the session watcher guide says what repairs it."},
 	{"held-for-person", "The session set a hold with niwa wait set; retask leaves it alone until the hold is lifted."},
 	{"hold-unreadable", "The session has a hold record that is there but can't be read, so retask can't tell whether it asked not to be woken."},
-	{"busy", "The worker is in the middle of a turn."},
+	{"busy", "For retask, the worker is in the middle of a turn, or its job state reads that way while Claude Code shows no running process for it. In the second case waiting doesn't help and there is no turn to interrupt; the error names what wakes it. For watch decide, another niwa command holds the workspace's watch lock: nothing was recorded, so try again once it finishes."},
 	{"policy-tightened", "The recorded permission mode is looser than the one current policy gives a new dispatch, or the current policy's mode can't be ordered against it."},
 	{"options-drift", "The options Claude Code saved for the job differ from the launch record (the model and the session name aren't compared), or hold a --model retask can't carry into the wake. For a niwa watch review, the options saved for its session can't be read, don't pass the review's saved-options check, or don't match the launch options digest its staged record holds."},
 	{"review-locked", "A follow-up named a niwa watch review whose instance lock another command or program holds, or the platform has no file locking; nothing was sent and the review is as it was."},
 	{"review-working", "A follow-up named a niwa watch review whose session is in the middle of a turn; a follow-up is never queued and never interrupts a review's turn."},
 	{"no-session-id", "A follow-up named a niwa watch review whose staged record holds no session id, so there is no session to resume."},
-	{"settings-drift", "A follow-up named a niwa watch review whose instance settings differ from the settings digest its staged record holds, or whose settings the review's gate refused when it re-applied them."},
+	{"settings-drift", "A follow-up named a niwa watch review whose instance settings differ from the settings digest its staged record holds, or whose settings the review's gate refused when it re-applied them, or whose instance one of niwa's checks refused, as over a login stored in a git configuration."},
 	{ReasonWaitClearFailed, "A follow-up named a niwa watch review whose koto wait couldn't be ended, or couldn't be read, before its turn; nothing was sent, and the text isn't queued."},
 	{"stray-session", "Another session is rooted in the instance."},
 	{"open-elsewhere", "Another program has the session open; closing it in that program frees it."},
@@ -255,12 +266,17 @@ var reasons = []Reason{
 	{ReasonCheckFailed, "No item is held, but a check couldn't run, so the instance was kept; the refusal's removal_answer is could-not-check and its checks lists each check that couldn't run. Run the command again."},
 	{"cleanup-incomplete", "Something is mounted in the instance, or niwa couldn't tell or couldn't begin the removal, and nothing was removed; a removal step failed partway through; or a linked worktree moved aside for Claude Code's removal of the session, by this cleanup or an earlier one, couldn't be moved or put back, or its journal can't be trusted; the refusal's records says what happened to each record, its detail names any worktree not back at both its paths, and under --discard-unpushed, once the instance's removal has started, its losses names the work the scan found."},
 
+	// Cleanup, where the workspace sets confirm_session.
+	{ReasonSessionUnrecorded, "The workspace sets confirm_session and koto has no record of the session on this computer. A person at a terminal removes it anyway with niwa cleanup --confirm <target>."},
+	{ReasonSessionUnconfirmed, "The workspace sets confirm_session and niwa couldn't confirm koto's record of the session, or Claude Code's record of the session is gone, so niwa can't tell whether it has a second id. A person at a terminal removes it anyway with niwa cleanup --confirm <target>."},
+	{ReasonSessionTwoIDs, "The workspace sets confirm_session and Claude Code's record gives the session two ids; detail ends with both. A person at a terminal removes it anyway with niwa cleanup --confirm <target>."},
+
 	// Retire.
 	{ReasonInsideInstance, "niwa retire was run from a reap's on-reap command, or with its working directory, or the working directory of a process it runs under, inside the instance it would remove. niwa kept clear was run from a dispatched session or a reap's on-reap command, or under a process whose working directory is inside an instance of the workspace, or niwa couldn't tell."},
 	{ReasonNotOver, "The over command's last answer for the unit was not over, and --override-not-over wasn't given."},
-	{ReasonNoTerminal, "--override-not-over, or niwa kept clear of an entry not yet due, needs a person to type a confirmation code, and niwa has no controlling terminal to ask on."},
+	{ReasonNoTerminal, "--override-not-over, niwa cleanup --confirm, or niwa kept clear of an entry not yet due, needs a person to type a confirmation code, and niwa has no controlling terminal to ask on. niwa cleanup --discard-unpushed was given by a program with no controlling terminal and no agent detected; nothing was removed."},
 	{ReasonKeptEntryUnknown, "niwa kept clear was given an <instance>/<entry> name the kept set holds no entry for; nothing was removed."},
-	{ReasonNotConfirmed, "The code typed at the confirmation prompt didn't match, or nothing was typed."},
+	{ReasonNotConfirmed, "The code typed at the confirmation prompt didn't match, or nothing was typed; for cleanup, also a target that names another session by the time the code was typed."},
 
 	// Release.
 	{ReasonReleaseNotMerged, "The pull request the proof names isn't merged; nothing was recorded."},
@@ -285,8 +301,8 @@ var reasons = []Reason{
 	{ReasonUnboundSession, "For niwa wait set, CLAUDE_CODE_SESSION_ID is unset, malformed or names no session that niwa dispatch mapped; for niwa instance state-path, CLAUDE_CODE_SESSION_ID is unset or malformed, so niwa can't tell which session is calling; for niwa wait clear and niwa mode set, the caller is an agent niwa can't identify by a caller key: it has none, or its key identifies no dispatched session; for niwa retire, niwa stop, niwa cleanup, niwa destroy and niwa reset, also when it has no key and its Claude Code session record names no keyless session niwa dispatch started."},
 	{ReasonHasDependants, "Sessions this one dispatched are still listed, so it hands its question up instead of holding."},
 	{ReasonReasonInvalid, "The hold's reason is empty, over 512 bytes, or holds a control, line-break or format character."},
-	{ReasonSessionContext, "An agent session named a session outside its dispatch subtree: not itself and not one it dispatched, directly or through the sessions it dispatched; for niwa retire, also an agent that asked for --override-not-over, which only a person may give; for niwa destroy and niwa reset, an agent session that named an instance one of whose sessions is outside its subtree, or for niwa destroy the whole workspace, which only a person destroys; for niwa kept clear, an agent session that named an entry not yet due, which only a person clears."},
-	{ReasonCallerUnplaced, "niwa can't place the caller: nothing marks it an agent, but an ancestor couldn't be read or it has no controlling terminal, so the act is refused; for niwa authority change and niwa dispatch --pass-on, only an agent session niwa can't match to one it dispatched, since a caller with no agent detected is a person there, with a terminal or without; for niwa destroy and niwa reset, a caller whose one mark is that it has no terminal goes through as a person instead when the account's ~/.config/niwa/config.toml lists the command in [global] unattended_person_commands and neither HOME nor XDG_CONFIG_HOME names a directory elsewhere, and the refusal names that key; for niwa watch review open and edit, a caller that runs in an agent session, or may, and that niwa can't identify, such as an interactive chat at the workspace root or a Codex chat, while a program whose one mark is that it has no terminal goes through."},
+	{ReasonSessionContext, "An agent session named a session outside its dispatch subtree: not itself and not one it dispatched, directly or through the sessions it dispatched; for niwa retire, also an agent that asked for --override-not-over, which only a person may give; for niwa cleanup, also an agent that asked for --confirm where there was something to confirm; for niwa destroy and niwa reset, an agent session that named an instance one of whose sessions is outside its subtree, or for niwa destroy the whole workspace, which only a person destroys; for niwa kept clear, an agent session that named an entry not yet due, which only a person clears."},
+	{ReasonCallerUnplaced, "niwa can't place the caller: nothing marks it an agent, but an ancestor couldn't be read or it has no controlling terminal, so the act is refused; for niwa authority change and niwa dispatch --pass-on, only an agent session niwa can't match to one it dispatched, since a caller with no agent detected is a person there, with a terminal or without; for niwa stop and niwa cleanup, only a caller with a sign of an agent, such as CODEX_THREAD_ID, that niwa can't place, or one with no terminal whose use couldn't be recorded in ~/.niwa/unattended.log, since any other is a person there too; for niwa cleanup --confirm, also a caller at a terminal with a process above it that niwa couldn't read, where there was something to confirm; for niwa destroy and niwa reset, a caller whose one mark is that it has no terminal goes through as a person instead when the account's ~/.config/niwa/config.toml lists the command in [global] unattended_person_commands and neither HOME nor XDG_CONFIG_HOME names a directory elsewhere, and the refusal names that key; for niwa watch review open and edit, a caller that runs in an agent session, or may, and that niwa can't identify, such as an interactive chat at the workspace root or a Codex chat, while a program whose one mark is that it has no terminal goes through."},
 	{ReasonTargetUnusable, "The session has no authority record niwa authority change can change: its records name no usable dispatch id or instance, the workspace root's copy is missing, unreadable or malformed, a later niwa wrote it, or the change would take it past the size limit; nothing changed."},
 	{ReasonSelfChange, "A session asked niwa authority change to change its own authority, adding or removing alike; nothing changed."},
 	{ReasonNotDispatcher, "A session asked niwa authority change to change a session it didn't dispatch directly, as the parent dispatch id in the target's record at the workspace root names it: a grandchild, a sibling's child or a session a person started; nothing changed."},

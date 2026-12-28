@@ -218,6 +218,10 @@ The marker is human-readable: `cat .niwa/.niwa-snapshot.toml` shows
 all fields without specialized tooling. Don't edit it; the next
 apply overwrites it.
 
+A marker that is there but can't be used stops a command when the config
+holds plaintext secrets, and niwa can't repair the file itself yet. See
+[When the marker can't be used](vault-integration.md#when-the-marker-cant-be-used).
+
 ### Atomic refresh
 
 `niwa apply` materializes the new snapshot at a sibling staging
@@ -672,6 +676,13 @@ Resolution is most-specific-wins at the list level: a non-empty per-repo
 unset level inherits the broader one. When nothing is set anywhere, the
 default is a single `.local.env` dotenv target — so a repo that declares
 no `env_output` keeps today's behavior byte-for-byte.
+
+When the personal override's `niwa.toml` is there but can't be read or parsed,
+`niwa apply` stops. Setting up a worktree goes on without the user level and
+prints a warning. A worktree has no user level either when its instance's state
+holds the `--skip-global` choice, or can't be read. For what that means for the
+worktree's env files, see
+[When your personal config can't be used](worktree.md#when-your-personal-config-cant-be-used).
 
 ### Git invisibility
 

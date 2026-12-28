@@ -16,6 +16,7 @@ import (
 
 	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/hostdir"
+	"github.com/tsukumogami/niwa/internal/launchplan"
 	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/watch"
 )
@@ -265,7 +266,7 @@ func TestLaunchCredentialIsInTheFileAlone(t *testing.T) {
 				os.Unsetenv("ANTHROPIC_API_KEY")
 			}
 			inst := t.TempDir()
-			shape := launchEnvShape{ReapKey: "abababab-abab-4bab-abab-abababababab", Unset: []string{"ANTHROPIC_API_KEY", "DROP_MARK"}, WithholdCredentials: true}
+			shape := launchplan.EnvShape{ReapKey: "abababab-abab-4bab-abab-abababababab", Unset: []string{"ANTHROPIC_API_KEY", "DROP_MARK"}, WithholdCredentials: true}
 			req, err := watchReviewLaunch(inst, "slug", "p", "", true, testReadPlaces(inst), map[string]any{"ANTHROPIC_API_KEY": declared}, shape)
 			if err != nil {
 				t.Fatal(err)

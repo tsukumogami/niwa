@@ -79,6 +79,10 @@ var notALibrarys = map[string][]string{
 	"log/slog": nil, // as log's does
 }
 
+// allowed is what a library may use of a package notALibrarys names whole:
+// these hold a value to log, and log nothing.
+var allowed = []string{"slog.Value", "slog.StringValue"}
+
 // processWide lists what in f belongs to the process a caller runs, and not
 // to a library in it, each with the declaration that holds it.
 func processWide(f *ast.File) []string {
@@ -97,7 +101,7 @@ func processWide(f *ast.File) []string {
 					break
 				}
 				for from, names := range notALibrarys {
-					if x.Name == path.Base(from) && (names == nil || slices.Contains(names, n.Sel.Name)) {
+					if x.Name == path.Base(from) && !slices.Contains(allowed, x.Name+"."+n.Sel.Name) && (names == nil || slices.Contains(names, n.Sel.Name)) {
 						add(x.Name + "." + n.Sel.Name)
 					}
 				}
@@ -131,34 +135,41 @@ func processWide(f *ast.File) []string {
 // declaration is a place of its own, with (2) after it.
 var notRunByTheLibrary = func() map[string]string {
 	const (
-		apply    = "niwa apply and niwa create, which the library doesn't call"
+		apply    = "niwa apply and niwa init, which the library doesn't call"
+		create   = "the writer when there is no collecting reporter; PrepareInstance creates and destroys with one"
+		named    = "run when no program named the hooks' niwa; PrepareInstance names one"
 		worktree = "niwa's worktree commands, which the library doesn't call"
-		hooks    = "niwa apply and the worktree hooks, which the library doesn't call"
-		fallback = "the writer when a caller gives none, in code only apply and the worktree commands run"
+		hooks    = "logs a worktree record it can't read; an instance PrepareInstance creates has none, and the library calls neither apply nor the worktree hooks"
+		restored = "written to when a change to the session store puts a configuration back; the library makes no such change"
+		fallback = "the writer when a caller gives none; PrepareInstance's create gives its reporter's, and only niwa's commands make worktrees"
 	)
 	return map[string]string{
-		"internal/config/swaprecover.go var: os.Stderr": "written to by config.Discover and the refresh when they put a configuration back; the library looks with config.DiscoverReadOnly",
+		"internal/config/discover.go Discover: os.Stderr":                        "written to when it puts a configuration back; the library looks with config.DiscoverReadOnly",
+		"internal/workspace/snapshot.go SwapSnapshotAtomic: os.Stderr":           create,
+		"internal/workspace/snapshotwriter.go restoreInterruptedSwap: os.Stderr": create,
+		"internal/workspace/session_map.go restoreSessionStore: os.Stderr":       restored,
 		// The library does call what may print here.
-		"internal/vault/infisical/bounds.go var: os.Stderr": "written to only after AllowTestTimeout, which only niwa's main calls",
+		"internal/launchplan/record.go niwaBinaryName: os.Executable": "read for a base name, to check a recorded launch; it isn't run",
+		"internal/vault/infisical/bounds.go var: os.Stderr":           "written to only after AllowTestTimeout, which only niwa's main calls",
 
 		"internal/watch/containment.go var: os.Executable":                                  "names niwa to a review session's guard hook, which niwa watch installs",
-		"internal/workspace/apply.go NewApplier: os.Stderr":                                 apply,
-		"internal/workspace/apply.go renderUnwiredNotices: os.Stderr":                       apply,
-		"internal/workspace/harness_compat.go WorktreeDelegationFor: os.Executable":         apply,
+		"internal/workspace/apply.go NewApplier: os.Stderr":                                 create,
+		"internal/workspace/apply.go renderUnwiredNotices: os.Stderr":                       create,
+		"internal/workspace/harness_compat.go WorktreeDelegationFor: os.Executable":         named,
 		"internal/workspace/materialize.go emitReports: os.Stderr":                          fallback,
 		"internal/workspace/materialize.go stderr: os.Stderr":                               fallback,
 		"internal/workspace/materialize.go stderr: os.Stderr (2)":                           fallback,
 		"internal/workspace/materialize.go warnPromoteUnsupplied: os.Stderr":                fallback,
 		"internal/workspace/materialize.go var: NIWA_BIN":                                   "the name apply writes niwa's path under in a settings document; it isn't read",
 		"internal/watch/containment.go settingsEnvNames: NiwaBinEnv":                        "the name a review's settings may keep; only niwa's commands that stage, open, wake or decide a review or a document run this, which the library doesn't call",
-		"internal/workspace/destroy.go removeInstanceReleases: os.Stderr":                   "the writer when a caller gives no reporter; only niwa's commands that remove an instance run this, which the library doesn't call",
+		"internal/workspace/destroy.go removeInstanceReleases: os.Stderr":                   create,
 		"internal/workspace/destroy_workspace.go DestroyWorkspace: os.Stderr":               "the writer when a caller gives no output; only niwa's command that removes a workspace runs this, which the library doesn't call",
-		"internal/workspace/materialize.go buildSettingsDoc: niwaBinEnv":                    "written, not read, by " + apply,
+		"internal/workspace/materialize.go buildSettingsDoc: niwaBinEnv":                    "written, not read",
 		"internal/workspace/materialize.go var: niwaBinEnv":                                 "the constant that holds the name",
 		"internal/workspace/materialize.go var: niwaBinEnv (2)":                             "the value of the exported constant",
 		"internal/workspace/materialize.go var: NiwaBinEnv":                                 "the exported constant, for niwa watch",
 		"internal/workspace/root_materializer.go MaterializeWorkspaceRoot: os.Executable":   apply,
-		"internal/workspace/session_context.go rootContextNiwaPath: os.Executable":          apply,
+		"internal/workspace/session_context.go rootContextNiwaPath: os.Executable":          named,
 		"internal/workspace/worktree_content.go reporterFor: os.Stderr":                     fallback,
 		"internal/workspace/worktree_content.go reportWorktreeWarnings: os.Stderr":          fallback,
 		"internal/workspace/worktree_content.go runWorktreeHooks: os.Stderr":                worktree,
@@ -168,6 +179,118 @@ var notRunByTheLibrary = func() map[string]string {
 		"internal/worktree/session_lifecycle.go ListSessionLifecycleStates: log.Printf (2)": hooks,
 	}
 }()
+
+// ownChildren lists where a package of the library starts a program without
+// internal/childproc, or through it with a context no caller gave, each with
+// why PrepareInstance doesn't get there. A test checks that the list is whole, as
+// far as a call shows it: a context held in a variable, or handed down by a
+// caller, isn't followed. None checks the reasons: a person reads the code for
+// those.
+var ownChildren = func() map[string]string {
+	const (
+		configured = "runs a command the workspace configures, for a pass or RemovalVerdict; the check of an instance nobody was given asks for none"
+		sessions   = "lists Claude Code's sessions for niwa destroy, niwa reset and a pass"
+		worktree   = "for worktrees, and a new instance has none"
+		initOnly   = "niwa init's"
+		watch      = "niwa watch's"
+		observed   = "asks tmux and the like about a running session"
+		functional = "a hook of the functional tests' build"
+	)
+	return map[string]string{
+		"internal/childproc/childproc.go Command": "the one place",
+
+		"internal/observe/runner/runner.go run":                                 observed,
+		"internal/removalpass/destroy_session.go RealListClaudeSessions":        sessions,
+		"internal/removalpass/on_reap.go exec":                                  configured,
+		"internal/removalpass/over.go exec":                                     configured,
+		"internal/removalpass/workspace_command.go runConfiguredCommand":        configured,
+		"internal/testhook/removal_status_functional.go RemovalAfterRecord":     functional,
+		"internal/testhook/removal_status_functional.go RemovalAtTombstoneLock": functional,
+		"internal/testhook/removal_status_functional.go RemovalBeforeDelete":    functional,
+		"internal/testhook/removal_status_functional.go RemovalBeforeStatus":    functional,
+		"internal/watch/containment.go committedAsIs":                           watch,
+		"internal/watch/fetch.go runGit":                                        watch,
+		"internal/watch/kotostore.go var":                                       watch,
+		"internal/workspace/apply.go gitRegistersWorktree":                      worktree,
+		"internal/workspace/bootstrap.go CommandContext":                        initOnly,
+		"internal/workspace/worktree_content.go runWorktreeHooks":               worktree,
+		"internal/worktree/worktree.go CommandContext":                          worktree,
+	}
+}()
+
+// childFaults lists the places in f that ownChildren has to list.
+func childFaults(f *ast.File) []string {
+	isSel := func(n ast.Node, x string, names ...string) bool {
+		s, ok := n.(*ast.SelectorExpr)
+		if !ok {
+			return false
+		}
+		id, ok := s.X.(*ast.Ident)
+		return ok && id.Name == x && slices.Contains(names, s.Sel.Name)
+	}
+	var found []string
+	for _, d := range f.Decls {
+		in := "var"
+		if fn, ok := d.(*ast.FuncDecl); ok {
+			in = fn.Name.Name
+		}
+		ast.Inspect(d, func(n ast.Node) bool {
+			if isSel(n, "exec", "Command", "CommandContext") || isSel(n, "os", "StartProcess") {
+				found = append(found, in)
+			}
+			call, ok := n.(*ast.CallExpr)
+			if !ok || len(call.Args) == 0 {
+				return true
+			}
+			fn, _ := call.Fun.(*ast.Ident)
+			if !isSel(call.Fun, "childproc", "Command") && (fn == nil || fn.Name != "gitCommand") {
+				return true
+			}
+			if ctx, ok := call.Args[0].(*ast.CallExpr); ok && isSel(ctx.Fun, "context", "Background", "TODO") {
+				found = append(found, in)
+			}
+			return true
+		})
+	}
+	return found
+}
+
+// A program is started through internal/childproc, with a context somebody gave,
+// or its place is listed. This reads how the code is written and follows no
+// call. What the children PrepareInstance does start are told is seen by
+// TestPrepareInstanceKeepsItsChildrensOutputApart.
+func TestTheLibraryStartsItsChildrenInOnePlace(t *testing.T) {
+	seen := map[string]bool{}
+	for _, dir := range library(t) {
+		for path, f := range parseDir(t, dir, false) {
+			for _, in := range childFaults(f) {
+				seen[filepath.ToSlash(path)+" "+in] = true
+			}
+		}
+	}
+	for place := range seen {
+		if ownChildren[place] == "" {
+			t.Errorf("%s starts a program of its own, and ownChildren doesn't say why it may", place)
+		}
+	}
+	for place := range ownChildren {
+		if !seen[place] {
+			t.Errorf("ownChildren lists %s, which is gone", place)
+		}
+	}
+	f, err := parser.ParseFile(token.NewFileSet(), "planted.go", `package p
+
+func a() { exec.Command("git") }
+func b() { x := exec.CommandContext; x(ctx, "git") }
+func c() { childproc.Command(context.Background(), "git") }
+func d() { gitCommand(context.TODO(), "status") }
+func e() { childproc.Command(context.WithoutCancel(ctx), "git"); gitCommand(ctx) }
+`, 0)
+	must(t, err)
+	if got := childFaults(f); !slices.Equal(got, []string{"a", "b", "c", "d"}) {
+		t.Errorf("childFaults found %q", got)
+	}
+}
 
 // The library never prints for its caller, ends its caller's process or
 // looks for a niwa binary.
@@ -213,7 +336,7 @@ func f() {
 	print()
 	println()
 	log.Print()
-	slog.Info("")
+	slog.Info("", slog.StringValue(""))
 	os.Executable()
 	os.Exit(1)
 	syscall.Exit(1)
@@ -303,11 +426,11 @@ type parts struct {
 var sharedParts = map[string]parts{
 	"internal/authcheck": {
 		names: `
-			addGateOperations addPassOn addRoleFacts Answer Bind Check checkDispatchMarker checkParent DispatchersOf
+			addGateOperations addPassOn addRoleFacts Answer Bind Check checkDispatchMarker checkParent
 			LaunchPermission LoadPolicy LoadPolicyLayers MachineIdentity MachineRoleReads MatchRecordByCwd NewBindReader
 			ReadCopy ReadLineage ReadRecord RecordLaunchPermission resumedDispatch rootSessionFact ScanLineageFor
 			SessionNameRe TakesClaudeModes TakesPermissionMode .CapturePending .CaptureRunning .ChangerShare .ChildShare
-			.DispatchersCap .DispatcherShare .Grant .Held .LaunchPermission .Lineage .NoRecordLevel .Passable .RecordShare
+			.DispatchersCap .DispatchersOf .DispatcherShare .Grant .Held .LaunchPermission .Lineage .NoRecordLevel .Passable .RecordShare
 			.RecordsMatch .ResumedDispatch .RightDispatcherShare .RootRecord .ScanLineage .SessionMapping BindReader.Parent
 			BindReader.Record`,
 		was: map[string]string{
@@ -319,7 +442,7 @@ var sharedParts = map[string]parts{
 	},
 	"internal/enginebase": {
 		names: `
-			ChildEnviron DispatchLaunchSpec GroupRegistryRoots HomeDir LoadRegistry LookupChildEnv Message Reason Text
+			ChildEnviron Detail DispatchLaunchSpec GroupRegistryRoots HomeDir LoadRegistry LookupChildEnv Message Reason Text
 			ValidInstanceName ValidSessionID Version .RefusalRoot Refusal.Error Refusal.RefusalReason`,
 		was: map[string]string{
 			"HomeDir": "userHomeDir",
@@ -339,6 +462,120 @@ var sharedParts = map[string]parts{
 			"Reason":  "instanceLockReason",
 		},
 	},
+	"internal/githubclient": {
+		names: `
+			APIURL Check LoopbackHTTP New`,
+		was: map[string]string{
+			"APIURL":       "checkedGitHubAPIURL",
+			"Check":        "checkGitHubAPIURL",
+			"LoopbackHTTP": "releaseAPIURLLoopbackHTTP",
+			"New":          "newGitHubClient",
+		},
+	},
+	"internal/launchplan": {
+		names: `
+			ApplyEnv AttributeEntries AttributeNames AttributeSlug AttributeWorkspace BasePath BriefDigest
+			CheckEnvironmentDir CheckEnvironmentDirs CheckEnvironmentEntry CheckPluginCopy CheckRecord
+			CheckRecordedCopies CheckRecordedEnv CheckRecordedHooks CheckRecordedSessionStateDir CheckStartDirHooks
+			CheckStartDirTrust ComposePath DeclaredCopyCheck DerivePermissionMode
+			DroppedNameReason EnvValues EnvironmentUnusable FilterMCPServerNames FindTranscript HostPluginStoreDir
+			InWritableArea IsEnvironmentControl MergeDeclaredPlugins NamedDifferences NiwaOwnTreeResolved
+			PathErrCause PluginDirArgs PluginManifestPath ProgramPermissionMode QuoteDroppedName QuoteEntry ReachedThroughLink
+			ReadPluginName ReadRegularFile RecordModelRe RecordProfile RecordedEnv RecordedPluginDirs RenderSettings
+			ResolveModel ResolveProfile ResumeEnv ResumeEnvShaped ResumedHook SameJSON ShapeEnv
+			StartDirTrustRemedy StricterPermissionMode ValidDispatchIdentity ValidRecordModel
+			WakeWatcherOnPath WithinDir DenyList.MarshalJSON EnvObject.Len
+			EnvObject.MarshalJSON EnvObject.Set MCPApprovalList.MarshalJSON Profile.AddTo ProgramModeError.Error RecordFieldError.Error
+			RecordFieldError.Unwrap UnusableError.Error UnusableError.Problem UnusableError.RefusalReason
+			UnusableError.Unwrap
+			attributeValuePattern checkRecordedDenyList checkRecordedEnvironment checkRecordedSettings
+			hookEntries identityPattern niwaBinaryName recordTokenRe recordedPath sessionStateDirShape
+			wakeWatcherOnShape workerWritableAreas`,
+		was: map[string]string{
+			"ApplyEnv":                    "applyLaunchEnv",
+			"AttributeEntries":            "lineageEntries",
+			"AttributeNames":              "lineageAttributeNames",
+			"AttributeSlug":               "lineageSlug",
+			"AttributeWorkspace":          "lineageWorkspace",
+			"BasePath":                    "launchBasePath",
+			"CheckPluginCopy":             "checkLaunchPluginCopy",
+			"CheckRecord":                 "validateLaunchRecord",
+			"CheckRecordedCopies":         "checkRecordedDeclaredCopies",
+			"CheckRecordedEnv":            "checkResumeEnv",
+			"CheckRecordedHooks":          "checkResumeHooks",
+			"ComposePath":                 "composeLaunchPath",
+			"DenyList.MarshalJSON":        "profileDenyList.MarshalJSON",
+			"EnvObject.Len":               "launchEnv.Len",
+			"EnvObject.MarshalJSON":       "launchEnv.MarshalJSON",
+			"EnvObject.Set":               "launchEnv.Set",
+			"EnvValues":                   "launchEnvValues",
+			"Profile.AddTo":               "dispatchLaunchProfile.addTo",
+			"ReadRegularFile":             "readBoundedRegularFile",
+			"RecordFieldError.Error":      "launchRecordFieldError.Error",
+			"RecordFieldError.Unwrap":     "launchRecordFieldError.Unwrap",
+			"RecordModelRe":               "resumeModelRe",
+			"RecordProfile":               "resolveRecordProfile",
+			"RecordedEnv":                 "resumeRecordedEnv",
+			"RenderSettings":              "renderLaunchSettings",
+			"ResolveModel":                "resolveDispatchModel",
+			"ResolveProfile":              "resolveDispatchProfile",
+			"ResumedHook":                 "resumedHookHooks",
+			"ShapeEnv":                    "shapeLaunchEnv",
+			"UnusableError.Error":         "errEnvironmentUnusable.Error",
+			"UnusableError.Problem":       "errEnvironmentUnusable.Problem",
+			"UnusableError.RefusalReason": "errEnvironmentUnusable.RefusalReason",
+			"UnusableError.Unwrap":        "errEnvironmentUnusable.Unwrap",
+			"attributeValuePattern":       "lineageValuePattern",
+			"checkRecordedDenyList":       "checkResumeDenyList",
+			"checkRecordedEnvironment":    "checkRecordedLaunchEnvironment",
+			"checkRecordedSettings":       "checkResumeSettings",
+			"hookEntries":                 "preToolUseEntries",
+			"identityPattern":             "dispatchIdentityPattern",
+			"niwaBinaryName":              "resumedHookBinaryName",
+			"recordTokenRe":               "resumeTokenRe",
+			"recordedPath":                "recordedLaunchPath",
+			"sessionStateDirShape":        "recordedSessionStateDirShape",
+			"wakeWatcherOnShape":          "recordedWakeWatcherOnShape",
+			"workerWritableAreas":         "dispatchWorkerWritableAreas",
+		},
+	},
+	"internal/launchreg": {
+		names: `
+			CreateLineageEntry LineageEntry ListHolders NewCallerKey MarkerClock NewDispatchID ReadHolder RemoveHolder RemovePending
+			WriteAuthorityRecord WriteLaunchRecord WritePending WriteSessionMapping HolderRecord.Holds`,
+		was: map[string]string{
+			"CreateLineageEntry":   "createLineageEntryFunc",
+			"RemovePending":        "removeDispatchMarker",
+			"WriteAuthorityRecord": "writeAuthorityRecordFunc",
+			"WriteLaunchRecord":    "writeLaunchRecordFunc",
+			"WritePending":         "writeDispatchMarker",
+		},
+	},
+	"internal/provision": {
+		names: `
+			BusyError ConfigureDeveloperHome ConfigurePluginInstall DeclaredPosture GitHubToken Instance InstancePrefix
+			IsDeclaredSourceConflict LookClaude NameSuffix NewToken PrewarmDeclaredPluginsWith
+			RandReader ReadInstanceSettings RegisteredMarketplaces RunClaudePluginCmd SessionName Slug TakeLock
+			newApplier`,
+		was: map[string]string{
+			"BusyError":              "busyInstanceError",
+			"ConfigurePluginInstall": "configurePluginAutoInstall",
+			"GitHubToken":            "resolveGitHubToken",
+			"Instance":               "provisionInstance",
+			"InstancePrefix":         "dispatchInstancePrefix",
+			"NameSuffix":             "dispatchNameSuffix",
+			"NewToken":               "newDispatchToken",
+			"RandReader":             "dispatchRandReader",
+			"SessionName":            "dispatchSessionName",
+			"Slug":                   "sanitizeInstanceSlug",
+			"TakeLock":               "takeInstanceLockWait",
+			"newApplier":             "newProvisionApplier",
+		},
+		left: map[string]string{
+			"LockWait": "how long TakeLock waits, which tests shorten; niwa watch has a wait of its own under the name",
+			"LockPoll": "how often TakeLock tries, which tests shorten",
+		},
+	},
 	"internal/removalpass": {
 		names: `
 			AddJobVerdict AnswerActBudget AnswerNow AtFlipFunc AuthorityReadSessionMapping BackstopMapped BeginRemoval
@@ -348,7 +585,7 @@ var sharedParts = map[string]parts{
 			ConfiguredCommandStarts DecodeClaudeRows DefaultRemovalGateBudget DestroyForceScanDeadline DestroyPasteCommand
 			DestroyScanWalk DestroyWay DirectoryAnswer DisagreementReason DispatchInstanceAge DispatchInstanceNameRe EncodeVerdicts ErrText
 			EvaluateFunc ExtraScanOptions FailedWhy FindWorktreesFunc FirstEphemeral FirstLine GateAnswerOf
-			GlobalConfigPathUnder GuardLiveness HeldWhy InstanceHasLiveJob InstancePasteCommand InstanceSessions
+			GlobalConfigPathUnder GuardLiveness HeldByProgram HeldWhy InstanceHasLiveJob InstancePasteCommand InstanceSessions
 			IsDispatchInstanceName JobDirFor JobPaths JobsRoot JobsRootReason JudgedWorktreePaths JudgeJobDir KeptCheckLine
 			JobDirLeftWait JobDirLeftError.Error JobDirKeptError.Error JobDirKeptError.Unwrap JobDirFinisher.Find
 			JobDirFinisher.CheckProcesses JobDirFinisher.Finish JobDirFinisher.LeftSessions JobDirFinisher.Remove JobDirFinisher.RemoveSession
@@ -359,8 +596,8 @@ var sharedParts = map[string]parts{
 			ModeActivityFor ModeRecordFor MountRefusal NamedReason NewClaudeEnvFunc NewDestroyForge NewDestroyWorktrees NewOnReapStep
 			NewRemovalEnv NewRemovalGate NewScrubLineWriter NormalizePath ObservedAgentMapping ObservedRunningID OnReapShell OnReapStepBudget
 			OrderByReached OrderStoredMappings OverKillWait PassDeadline PassReviewKeeps PathWithin PreflightKept
-			PrintVerdictsJSON QuestionItems ReadNeeds ReadReviewKeeps ReadSessionRecordDoc ReadSessionsEnded
-			RealListClaudeSessions RealRemoveClaudeSession ReapKeyFor ReapKeyPattern RecordedSessionAnswer RefusalAnswerOf
+			PrintVerdictsJSON ProvisionedNamesFromConfig QuestionItems ReadNeeds ReadReviewKeeps ReadSessionRecordDoc ReadSessionsEnded
+			RealListClaudeSessions RealRemoveClaudeSession ReapKeyFor ReapKeyPattern RecordedSessionAnswer RecordLeftoversLetGo RefusalAnswerOf
 			RegisteredConfigSourceURL ReleasedDocs RemedySentence RemovalActivity RemovalAPIURL RemovalGateNow
 			RemovalGitHubClient RemovalMode RemovalModeAnswer RemovalPolicy RemovalPrelude RemovalRecordStays
 			RemovalSessionFrom RemovalSettingsInvalid RemovalUnattributed RemovalWait RemoveClaudeSessionFunc
@@ -377,6 +614,7 @@ var sharedParts = map[string]parts{
 			VerdictPassFunc VerdictRequestLimit Verdicts VerdictsDocument VerdictUnitDeadline VetAnswer VetBeforeRemoval
 			VetRemedy WithAnswer WithClaudeCalls WithContinuedRemovalSession WithheldReason WithRemovalSession WithStagedRemains WorkspaceKeptSet
 			WorktreeRemover WriteRemovalRecord WriteRemovalRecordFunc .Act .Ask .askQuestion .Backstop .Candidate .Check
+			.ConfirmsSession
 			.CheckEnded .Declared .DeleteMapping .FinalSayMode .Flush .HeadPR .Keeps .Label .LastMarkedSessionCheck
 			.LastSessionCheck .Load .MarkedSessions .NotReached .Open .PlaceJobDirs .Recheck .RecheckJobDirs .RecordUnit
 			.Remaining .RemoveChecked .RepoForkInfo .RoundTrip .SessionMode .SessionStep .Setup .Stopped .TakeUnit .ToRemove
@@ -390,15 +628,46 @@ var sharedParts = map[string]parts{
 			PassActor.Close RemovalGate.Active ScrubLineWriter.Write SettingsInvalidError.Error SettingsInvalidError.Unwrap
 			TailBuffer.String TailBuffer.Write unitForge.ListPullsByHead`,
 		left: map[string]string{
+			"JudgeByRule":   "internal/cli's judgeByRule calls it, with the commands' own jobs folder and warnings",
 			"NewAnswerGate": "internal/cli's newAnswerGate calls it, with the commands' own warnings and facts",
 		},
 		was: map[string]string{
+			".Label":          "rollbackUnit.name",
 			"VerdictPassFunc": "runPassFunc",
+		},
+	},
+	"internal/shellword": {
+		names: `
+			Quote Token`,
+		was: map[string]string{
+			"Token": "shellToken",
+		},
+	},
+	"internal/worktree": {
+		names: `
+			AttachLockPath AttachStatePath BaselineMatcher BranchProofDeadline CanonicalPath CreateSession
+			DestroySession DestroySessionProving DiscardingGitWorktreeRemover.RemoveWorktree
+			DiscoverClaudeSessionID ErrSessionAttached ErrSessionUnknownRole ErrWorktreeDirty
+			FindRepoInWorkspace FingerprintDiff.Empty FingerprintDiff.First FingerprintIgnoredFiles
+			GoneWorktreeRemover.RemoveWorktree IsPIDAlive IsProcessAlive ListIgnoredFiles
+			ListSessionLifecycleStates LiveAt NewSessionID NewSessionLifecycleState NewUUID PIDStartedAt
+			PIDStartTime PPIDChain ReadAttachState ReadSessionLifecycleState
+			RemoveAttachState ReserveID SessionLifecycleState.EffectiveBranchName
+			ValidateRecordFields ValidClaudeSessionID ValidRecordBranchName ValidSessionID
+			WorktreeFingerprint.Diff WorktreeUnchanged WriteAttachState WriteSessionLifecycleState`,
+		was: map[string]string{
+			"CanonicalPath": "canonicalizeWorktreePath",
+		},
+		left: map[string]string{
+			"FingerprintWorktree":          "the command package's variable of that name holds this one, for a test to replace",
+			"RecordIgnoredBaseline":        "the command package's own prints this one's error as a warning",
+			"RefreshIgnoredBaseline":       "the command package's own prints this one's error as a warning",
+			"StdGitInvoker.CommandContext": "it runs git, which other types there may do under that name",
 		},
 	},
 	"internal/sessionlist": {
 		names: `
-			Activity ActivityDoc ActivityLedger CheckedLaunchRecords DecodeJobState Encode ErrDraftNotBeneath
+			Activity ActivityApartFromRetasks ActivityDoc ActivityLedger CheckedLaunchRecords DecodeJobState Encode ErrDraftNotBeneath
 			ErrDraftUnreadable ErrInstanceDir FirstNonEmpty HasReviewNeedFields Hold Identity JobEntryGone JobStateOwnerUID
 			JoinCandidates LastPersonTurn LaunchModeFact List ListWorkspaceSessions LivenessEnv LoadWorkspaceConfig
 			ModeAnswered ModeAnswers.For ModeFact NewCandidate NewModeAnswers OpenDraftWalk OpenInstanceFile OpenReviewDraft
@@ -500,7 +769,7 @@ func TestSharedPartsHaveOneOwner(t *testing.T) {
 		}
 	}
 	stale := p
-	stale.left = map[string]string{"NewAnswerGate": p.left["NewAnswerGate"], "Gone": "a reason that outlived its export"}
+	stale.left = map[string]string{"JudgeByRule": p.left["JudgeByRule"], "NewAnswerGate": p.left["NewAnswerGate"], "Gone": "a reason that outlived its export"}
 	stale.was = map[string]string{"VerdictPassFunc": "runPassFunc", "VerdictPasFunc": "mistyped"}
 	if got := stale.faults(owns, commands); !slices.Equal(got, []string{"left has Gone, which it doesn't export", "was has VerdictPasFunc, which names lacks"}) {
 		t.Errorf("with a stale entry of left and a mistyped key of was, the test finds %q", got)

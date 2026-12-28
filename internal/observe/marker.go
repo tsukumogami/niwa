@@ -38,6 +38,14 @@ type Marker struct {
 	// also the move's journal: while a marker under PreviousID is still
 	// there, the move isn't finished (followIDs).
 	PreviousID string `json:"previous_id,omitempty"`
+	// IDLeftAt is when this marker last stopped naming an id its session had:
+	// when the watcher noticed such a move, or when niwa resume made one. The
+	// transcript under that id isn't read any more, and a person may have typed
+	// there right before, so the time counts as an entry niwa can't place and
+	// holds the session for PersonWindow. It is zero when no such move was
+	// seen (two between passes look like one), and in a marker of a niwa that
+	// didn't write it.
+	IDLeftAt time.Time `json:"id_left_at,omitzero"`
 }
 
 // Recorded is the id niwa's records name m's session by: its launch record,
@@ -57,6 +65,19 @@ func (m Marker) withRecorded(id string) Marker {
 		id = ""
 	}
 	m.RecordedID = id
+	return m
+}
+
+// replacing is m, which takes the place of old, another marker of its session,
+// at now. It keeps the later IDLeftAt of the two, and gets now for it when old
+// names an id m doesn't.
+func (m Marker) replacing(old Marker, now time.Time) Marker {
+	if old.IDLeftAt.After(m.IDLeftAt) {
+		m.IDLeftAt = old.IDLeftAt
+	}
+	if !m.names(old.SessionID) || !m.names(old.Recorded()) {
+		m.IDLeftAt = now
+	}
 	return m
 }
 
@@ -108,7 +129,7 @@ func WriteMarker(watchedDir string, m Marker) error {
 	if err := m.validate(); err != nil {
 		return fmt.Errorf("not writing the marker for session %q: %w", m.SessionID, err)
 	}
-	m.DispatchedAt = m.DispatchedAt.UTC()
+	m.DispatchedAt, m.IDLeftAt = m.DispatchedAt.UTC(), m.IDLeftAt.UTC()
 	data, err := json.Marshal(m)
 	if err != nil {
 		return err
@@ -141,6 +162,9 @@ func WriteMarker(watchedDir string, m Marker) error {
 // is back (removeReadMarker), and its dispatch id is the one niwa's records can
 // be followed by, where a filled-in marker may have none.
 //
+// A marker written here that doesn't name recordedID has left that id, and its
+// IDLeftAt is the resume's time.
+//
 // Where a pass moves the marker to the new id between the read and the write
 // here, the old id gets its marker back and the session has two for a moment.
 // The next pass finds both to be one dispatch's and joins them (move).
@@ -154,13 +178,19 @@ func WriteResumedMarker(watchedDir string, m Marker, recordedID string) error {
 		}
 		found = true
 		next := m
-		next.SessionID, next.RecordedID, next.PreviousID = old.SessionID, old.RecordedID, old.PreviousID
+		next.SessionID, next.RecordedID, next.PreviousID, next.IDLeftAt = old.SessionID, old.RecordedID, old.PreviousID, old.IDLeftAt
+		if !next.names(recordedID) {
+			next.IDLeftAt = m.DispatchedAt
+		}
 		if err := WriteMarker(watchedDir, next); err != nil {
 			return err
 		}
 	}
 	if found {
 		return nil
+	}
+	if !m.names(recordedID) {
+		m.IDLeftAt = m.DispatchedAt
 	}
 	return WriteMarker(watchedDir, m)
 }

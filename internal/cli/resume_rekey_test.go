@@ -13,6 +13,7 @@ import (
 
 	"github.com/tsukumogami/niwa/internal/agent"
 	"github.com/tsukumogami/niwa/internal/agentplan"
+	"github.com/tsukumogami/niwa/internal/launchreg"
 	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
@@ -354,9 +355,9 @@ func TestRekeyStopFailedLaunchRecordWrite(t *testing.T) {
 	for _, target := range rekeyTargets {
 		t.Run("by "+target.name, func(t *testing.T) {
 			f := newRekeyFixture(t)
-			prev := writeLaunchRecordFunc
-			t.Cleanup(func() { writeLaunchRecordFunc = prev })
-			writeLaunchRecordFunc = func(string, workspace.LaunchRecord) error { return errors.New("no space left on device") }
+			prev := launchreg.WriteLaunchRecord
+			t.Cleanup(func() { launchreg.WriteLaunchRecord = prev })
+			launchreg.WriteLaunchRecord = func(string, workspace.LaunchRecord) error { return errors.New("no space left on device") }
 
 			_, stderr, err := runResumeJSON(t, resumeTestInstance)
 			if err != nil {
@@ -374,7 +375,7 @@ func TestRekeyStopFailedLaunchRecordWrite(t *testing.T) {
 			if got := f.launchRecordID(t); got != resumeTestSessionID {
 				t.Fatalf("the launch record names %s after a failed write", got)
 			}
-			writeLaunchRecordFunc = prev
+			launchreg.WriteLaunchRecord = prev
 			f.refusesRunning(t, target.arg)
 			f.settled(t)
 		})

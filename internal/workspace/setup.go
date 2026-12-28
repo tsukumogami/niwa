@@ -1,13 +1,15 @@
 package workspace
 
 import (
+	"context"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"sort"
 	"strings"
 
+	"github.com/tsukumogami/niwa/internal/childoutput"
+	"github.com/tsukumogami/niwa/internal/childproc"
 	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/secret"
 )
@@ -104,6 +106,18 @@ func ResolveSetupDir(ws *config.WorkspaceConfig, repoName string) string {
 // spinner is stopped by the r.Log announcement before each script starts, so a
 // script that prompts through /dev/tty draws on a quiet terminal.
 func RunSetupScripts(repoDir, setupDir string, r *Reporter, red *secret.Redactor, extraEnv ...string) *SetupResult {
+	return runSetupScripts(context.Background(), repoDir, setupDir, r, red, extraEnv...)
+}
+
+// givenUp reports whether ctx has ended in a program's call, which then starts
+// no further setup script. A command's ctx isn't Apart, and it runs them all.
+func givenUp(ctx context.Context) bool { return childoutput.IsApart(ctx) && ctx.Err() != nil }
+
+// runSetupScripts is RunSetupScripts under ctx, which says whether a script's
+// output is kept apart from its error (childoutput.Apart). Then none of it
+// reaches r, and once ctx has ended no further script starts (givenUp). It
+// doesn't end a script that runs.
+func runSetupScripts(ctx context.Context, repoDir, setupDir string, r *Reporter, red *secret.Redactor, extraEnv ...string) *SetupResult {
 	// The repo name reaches output, and while it comes from workspace config
 	// rather than from the repo, it costs nothing to hold it to the same
 	// standard as the script names below.
@@ -145,6 +159,9 @@ func RunSetupScripts(repoDir, setupDir string, r *Reporter, red *secret.Redactor
 	}
 
 	for _, name := range scripts {
+		if givenUp(ctx) {
+			break
+		}
 		scriptPath := filepath.Join(dir, name)
 
 		info, err := os.Stat(scriptPath)
@@ -172,11 +189,24 @@ func RunSetupScripts(repoDir, setupDir string, r *Reporter, red *secret.Redactor
 		r.Log("running setup script %s/%s", repoName, display)
 		prefix := fmt.Sprintf("[%s/%s] ", repoName, display)
 
-		cmd := exec.Command(scriptPath)
+		cmd := childproc.Command(context.WithoutCancel(ctx), scriptPath)
 		cmd.Dir = repoDir
 		cmd.Env = setupScriptEnv(os.Environ(), extraEnv)
 
-		if err := runCmdWithReporter(r, cmd, prefix, red); err != nil {
+		run := func() error { return runCmdWithReporter(r, cmd, prefix, red) }
+		if childoutput.IsApart(ctx) {
+			run = func() error {
+				var out childoutput.Tail
+				err := runApart(cmd, &out)
+				if err == nil {
+					return nil
+				}
+				return childoutput.Error(secret.WithRedactor(ctx, red), childoutput.Child{
+					Step: childoutput.StepSetup, Program: setupDir + "/" + display, Err: err, Output: out.String(),
+				}, err)
+			}
+		}
+		if err := run(); err != nil {
 			result.Scripts = append(result.Scripts, ScriptResult{
 				Name:  name,
 				Error: err,

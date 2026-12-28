@@ -34,6 +34,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/jobstate"
 	"github.com/tsukumogami/niwa/internal/removalpass"
+	"github.com/tsukumogami/niwa/internal/shellword"
 	"github.com/tsukumogami/niwa/internal/testutil/livegate"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
@@ -122,7 +123,7 @@ func (s *wmSession) worktrees() []string {
 // the worktrees, with and without work in them, and what becomes of a task
 // Claude Code says it saved when it refuses a wake.
 func TestMovedWorkerIsContinuedInItsWorktree(t *testing.T) {
-	if run, reason := livegate.Decide(os.Getenv, runtime.GOOS, livegate.PkgCLI); !run {
+	if run, reason := livegate.Decide(os.Getenv, runtime.GOOS, t.Name()); !run {
 		t.Skip(reason)
 	}
 	if err := newLiveSeedGuard().machine(); err != nil {
@@ -305,7 +306,7 @@ func (p *wmProbe) refusedUntrusted(t *testing.T, s *wmSession, verb string, task
 	if reason != retaskDirNotTrusted {
 		t.Fatalf("niwa %s answered %q, want %s", verb, reason, retaskDirNotTrusted)
 	}
-	for _, want := range []string{s.worktree, "accept its trust prompt", "trust_instances = true", "cd " + shellToken(s.instance) + " && niwa apply"} {
+	for _, want := range []string{s.worktree, "accept its trust prompt", "trust_instances = true", "cd " + shellword.Token(s.instance) + " && niwa apply"} {
 		if !strings.Contains(detail, want) {
 			t.Errorf("the refusal doesn't hold %q", want)
 		}

@@ -78,6 +78,7 @@ import (
 	"fmt"
 	"sync"
 
+	"github.com/tsukumogami/niwa/internal/envtext"
 	"github.com/tsukumogami/niwa/internal/secret"
 	"github.com/tsukumogami/niwa/internal/vault"
 )
@@ -454,7 +455,7 @@ func (p *Provider) ensureLoaded(ctx context.Context, effPath string) error {
 	// would only fail the same way.
 	runState := vault.RunStateFrom(ctx)
 	if class, ok := runState.Check(p.apiDomain, p.minted()); ok {
-		return skippedExportError(p.apiDomain, class)
+		return skippedExportError(envtext.Text(ctx, p.apiDomain, ShownDomain(p.apiDomain)), class)
 	}
 
 	values, token, err := runInfisicalExport(ctx, p.commander, p.project, p.env, effPath, p.token)

@@ -194,6 +194,116 @@ secrets = ["OPT_KEY"]
 	assertOptional(t, h, true, "", CauseSecretNoValue)
 }
 
+// A command rule of the gate is only matched against commands, so a key it
+// names gets no value from it.
+func TestOptionalSecretInACommandRuleIsAbsent(t *testing.T) {
+	useWorkspace := func(text string) func(*testing.T, *HookSecretsRequest) {
+		return func(t *testing.T, req *HookSecretsRequest) { setHookConfig(t, req, optionalDecls+text) }
+	}
+	for name, set := range map[string]func(*testing.T, *HookSecretsRequest){
+		"ask":           useWorkspace("\n[gate.commands]\nask = [\"unset OPT_KEY\"]\n"),
+		"deny":          useWorkspace("\n[gate.commands]\ndeny = [\"printenv OPT_KEY\"]\n"),
+		"role_liftable": useWorkspace("\n[gate.commands]\nask = [\"unset\"]\nrole_liftable = [\"unset OPT_KEY\"]\n"),
+		"authority":     useWorkspace("\n[gate.commands.authority]\n\"unset OPT_KEY\" = \"merge-pr\"\n"),
+		"several lines": useWorkspace("\n[gate.commands]\nask = [\n  \"make x\",\n  \"unset OPT_KEY\",\n]\n"),
+		"inline":        useWorkspace("\n[gate]\ncommands = { ask = [\"unset OPT_KEY\"], authority = { \"OPT_KEY=x make\" = \"cut-release\" } }\n"),
+		"overlay": func(t *testing.T, req *HookSecretsRequest) {
+			useOverlay(t, req, "[gate.commands]\nask = [\"unset OPT_KEY\"]\n[gate.commands.authority]\n\"echo OPT_KEY\" = \"close-issue\"\n")
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			req := optionalRequest(t, projectVault{"team": teamAnswers}, optionalDecls)
+			set(t, &req)
+			h := ResolveHookSecrets(context.Background(), req)
+			if len(h.Missing) > 0 {
+				t.Error(h.Describe(h.Missing))
+			}
+			assertOptional(t, h, true, "", CauseSecretNoValue)
+		})
+	}
+}
+
+// Beside a command rule, a place that may give the key a value still counts,
+// and so does what the gate wouldn't read as a rule. The line shown is that
+// place's, not the rule's, and there is none when it can't be told.
+func TestOptionalSecretBesideACommandRuleIsNotAbsent(t *testing.T) {
+	const (
+		line  = "OPT_KEY = \"" + elsewhereValue + "\"\n"
+		rules = "\n[gate.commands]\nask = [\n  \"unset OPT_KEY\",\n]\n" // lines 18 to 21
+
+		inWorkspace = "the workspace config's workspace.toml"
+		inOverlay   = "the workspace overlay's workspace-overlay.toml"
+		inPersonal  = "the personal config's niwa.toml"
+		inMachine   = "niwa's own config.toml"
+	)
+	type set = func(*testing.T, *HookSecretsRequest)
+	after := func(text string) set {
+		return func(t *testing.T, req *HookSecretsRequest) { setHookConfig(t, req, optionalDecls+text) }
+	}
+	// withRules puts text in another file, beside a workspace config with the rules.
+	withRules := func(put set) set {
+		return func(t *testing.T, req *HookSecretsRequest) {
+			setHookConfig(t, req, optionalDecls+rules)
+			put(t, req)
+		}
+	}
+	overlay := func(text string) set {
+		return withRules(func(t *testing.T, req *HookSecretsRequest) { useOverlay(t, req, text) })
+	}
+	personal := func(text string) set {
+		return withRules(func(t *testing.T, req *HookSecretsRequest) { req.GlobalConfigDir = writePersonalConfig(t, text) })
+	}
+	machine := func(text string) set {
+		return withRules(func(t *testing.T, _ *HookSecretsRequest) { putMachineConfig(t, text) })
+	}
+	for name, c := range map[string]struct {
+		set   set
+		where string
+	}{
+		"a source below":          {after(rules + "\n[env.vars]\n" + line), inWorkspace + ", line 24"},
+		"a source above":          {after("\n[env.vars]\n" + line + rules), inWorkspace + ", line 19"},
+		"the rule's own text":     {after(rules + "\n[env.vars]\nOTHER = \"unset OPT_KEY\"\n"), inWorkspace + ", line 24"},
+		"below an authority rule": {after("\n[gate.commands.authority]\n\"unset OPT_KEY\" = \"merge-pr\"\n\n[env.vars]\n" + line), inWorkspace + ", line 22"},
+		"below a comment":         {after("\n# OPT_KEY is set below\n[env.vars]\nOTHER = \"x\" # not OPT_KEY\n" + line), inWorkspace + ", line 21"},
+		"below an empty entry":    {after("\n[env.vars]\nOPT_KEY = \"\"\n\n[claude.env.vars]\n" + line), inWorkspace + ", line 22"},
+		"in a text of many lines": {after(rules + "\n[env.vars]\nOTHER = \"\"\"\n[gate.commands]\nask = [\"unset OPT_KEY\"]\n\"\"\"\n"), inWorkspace + ", line 26"},
+		"written with an escape":  {after(rules + "\n[env.vars]\n\"OPT\\u005fKEY\" = \"" + elsewhereValue + "\"\n"), inWorkspace},
+		"another key gets in the way": {
+			after("\n[env.vars]\nOPT_KEY_ = \"x\"\n" + line), inWorkspace,
+		},
+		"in the overlay":         {overlay("[gate.commands]\ndeny = [\"unset OPT_KEY\"]\n[env.vars]\n" + line), inOverlay + ", line 4"},
+		"in the personal config": {personal("[global.env.vars]\n" + line), inPersonal + ", line 2"},
+		"in niwa's own config":   {machine("[env.vars]\n" + line), inMachine + ", line 2"},
+		"in an env file": {withRules(func(t *testing.T, req *HookSecretsRequest) {
+			putText(t, configFile(req, "env/workspace.env"), "OPT_KEY="+elsewhereValue+"\n")
+		}), LayerEnvFile},
+		"rules in the personal":     {personal("[gate.commands]\nask = [\"unset OPT_KEY\"]\n"), inPersonal + ", line 2"},
+		"rules in niwa's own":       {machine("[gate.commands]\nask = [\"unset OPT_KEY\"]\n"), inMachine + ", line 2"},
+		"rules of a repo":           {after("\n[repos.app.gate.commands]\nask = [\"unset OPT_KEY\"]\n"), inWorkspace + ", line 19"},
+		"a rule that is text":       {after("\n[gate.commands]\nask = \"unset OPT_KEY\"\n"), inWorkspace + ", line 19"},
+		"a list with a number":      {after("\n[gate.commands]\nask = [\"unset OPT_KEY\", 1]\n"), inWorkspace + ", line 19"},
+		"a list with a blank entry": {after("\n[gate.commands]\ndeny = [\"unset OPT_KEY\", \" \"]\n"), inWorkspace + ", line 19"},
+		"a list of lists":           {after("\n[gate.commands]\nrole_liftable = [[\"unset OPT_KEY\"]]\n"), inWorkspace + ", line 19"},
+		"a list the gate lacks":     {after("\n[gate.commands]\nallow = [\"unset OPT_KEY\"]\n"), inWorkspace + ", line 19"},
+		"no authority":              {after("\n[gate.commands.authority]\nOPT_KEY = \"" + elsewhereValue + "\"\n"), inWorkspace + ", line 19"},
+		"an authority as a list":    {after("\n[gate.commands.authority]\n\"unset OPT_KEY\" = [\"merge-pr\"]\n"), inWorkspace + ", line 19"},
+		"authority as a list":       {after("\n[gate.commands]\nauthority = [\"unset OPT_KEY\"]\n"), inWorkspace + ", line 19"},
+		"another table of the gate": {after("\n[gate.release]\nworkflows = [\"OPT_KEY\"]\n"), inWorkspace + ", line 19"},
+		"many gates":                {after("\n[[gate]]\n[gate.commands]\nask = [\"unset OPT_KEY\"]\n"), inWorkspace + ", line 20"},
+		"many command tables":       {after("\n[[gate.commands]]\nask = [\"unset OPT_KEY\"]\n"), inWorkspace + ", line 19"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			req := optionalRequest(t, projectVault{"team": teamAnswers}, optionalDecls)
+			c.set(t, &req)
+			h := ResolveHookSecrets(context.Background(), req)
+			assertOptional(t, h, false, c.where, CauseSecretElsewhere)
+			if strings.Contains(h.Problem+h.Describe(h.Missing), elsewhereValue) {
+				t.Error("the value reached niwa's words")
+			}
+		})
+	}
+}
+
 // A place that is there and can't be read isn't one that isn't there.
 func TestOptionalSecretIsNotAbsentBesideABrokenPlace(t *testing.T) {
 	link := func(t *testing.T, path string) {

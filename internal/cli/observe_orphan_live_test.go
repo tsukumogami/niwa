@@ -19,6 +19,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/filelock"
 	"github.com/tsukumogami/niwa/internal/hostdir"
 	"github.com/tsukumogami/niwa/internal/jobstate"
+	"github.com/tsukumogami/niwa/internal/launchreg"
 	"github.com/tsukumogami/niwa/internal/lineage"
 	"github.com/tsukumogami/niwa/internal/observe"
 	"github.com/tsukumogami/niwa/internal/observe/runner"
@@ -83,7 +84,7 @@ import (
 // NIWA_WATCH_LIVE_TEST=1 and NIWA_WATCH_LIVE_TEST_DISPOSABLE_HOST=1 are set;
 // once opted in, every unmet precondition fails it.
 func TestOrphanDecision_OnHarness(t *testing.T) {
-	if run, reason := livegate.Decide(os.Getenv, runtime.GOOS, livegate.PkgCLI); !run {
+	if run, reason := livegate.Decide(os.Getenv, runtime.GOOS, t.Name()); !run {
 		t.Skip(reason)
 	}
 	h := newLiveGateHarness(t)
@@ -295,7 +296,7 @@ func (s *liveOrphanScene) start(t *testing.T, ctx context.Context, name string, 
 		t.Fatal(err)
 	}
 
-	dispatch, err := newDispatchID(rand.Reader)
+	dispatch, err := launchreg.NewDispatchID(rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -668,7 +669,7 @@ func liveOrphanWantWords(t *testing.T, lines []map[string]any, want ...string) {
 // liveOrphanNewID mints a session id for the successor an owned answer names.
 func liveOrphanNewID(t *testing.T) string {
 	t.Helper()
-	id, err := newDispatchID(rand.Reader)
+	id, err := launchreg.NewDispatchID(rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}

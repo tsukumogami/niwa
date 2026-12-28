@@ -160,7 +160,7 @@ func interruptRefresh(t *testing.T, root string) {
 		t.Fatal(err)
 	}
 	t.Setenv("NIWA_TEST_FAULT", "error:killed@snapshot-swap-mid")
-	err = workspace.SwapSnapshotAtomic(dir, staging)
+	err = workspace.SwapSnapshotAtomic(dir, staging, nil)
 	t.Setenv("NIWA_TEST_FAULT", "")
 	release()
 	if err == nil {
@@ -253,9 +253,9 @@ func TestDestroy_ConfigGoesDuringTheCheck(t *testing.T) {
 	// The look at the instance's work makes its environment right after the
 	// removal check was asked.
 	prev := removalpass.NewRemovalEnv
-	removalpass.NewRemovalEnv = func(r, home, pathEnv string) *removal.Env {
+	removalpass.NewRemovalEnv = func(r, home, pathEnv string, opts ...removal.EnvOption) *removal.Env {
 		putBack()
-		return prev(r, home, pathEnv)
+		return prev(r, home, pathEnv, opts...)
 	}
 	t.Cleanup(func() { removalpass.NewRemovalEnv = prev })
 	chdirTo(t, f.root)

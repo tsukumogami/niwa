@@ -9,6 +9,8 @@ import (
 	"strconv"
 
 	"golang.org/x/sys/unix"
+
+	"github.com/tsukumogami/niwa/internal/childproc"
 )
 
 // ReadProcess reads one process from the kernel process table: its parent,
@@ -59,7 +61,7 @@ func (e *Env) readCwd(ctx context.Context, pid int) (string, error) {
 	}
 	ctx, cancel := context.WithTimeout(ctx, listTimeout)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, e.Lsof, "-n", "-P", "-w", "-a", "-p", strconv.Itoa(pid), "-d", "cwd", "-F", "0pRn")
+	cmd := childproc.Command(ctx, e.Lsof, "-n", "-P", "-w", "-a", "-p", strconv.Itoa(pid), "-d", "cwd", "-F", "0pRn")
 	cmd.Env = []string{"PATH=" + e.PATH, "LANG=C"}
 	cmd.Dir = "/"
 	groupKill(cmd)

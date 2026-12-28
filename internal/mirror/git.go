@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -14,6 +13,8 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/tsukumogami/niwa/internal/childoutput"
+	"github.com/tsukumogami/niwa/internal/childproc"
 	"github.com/tsukumogami/niwa/internal/testhook"
 )
 
@@ -430,8 +431,8 @@ func gitRunStreams(ctx context.Context, netCall string, env, config []string, st
 	} else {
 		testhook.ProbeGitEnv(testhook.KindLocal, sub, procEnv)
 	}
-	cmd := exec.CommandContext(ctx, "git", full...)
-	exited := makeDisposable(ctx, cmd)
+	cmd := childproc.Command(ctx, "git", full...)
+	makeDisposable(ctx, cmd)
 	cmd.Env = procEnv
 	// Under WithUnattendedGit a call that sends git nothing leaves Stdin nil,
 	// which exec opens as the null device.
@@ -442,12 +443,14 @@ func gitRunStreams(ctx context.Context, netCall string, env, config []string, st
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
 	err := cmd.Run()
-	exited()
 	if err != nil {
+		today := fmt.Errorf("git %s: %w", sub, err)
 		if msg := strings.TrimSpace(stderr.String()); msg != "" {
-			return "", "", fmt.Errorf("git %s: %w: %s", sub, err, msg)
+			today = fmt.Errorf("git %s: %w: %s", sub, err, msg)
 		}
-		return "", "", fmt.Errorf("git %s: %w", sub, err)
+		return "", "", childoutput.Error(ctx, childoutput.Child{
+			Step: childoutput.StepClone, Program: "git", Err: err, Output: stderr.String(),
+		}, today)
 	}
 	return stdout.String(), stderr.String(), nil
 }

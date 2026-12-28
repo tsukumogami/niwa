@@ -133,6 +133,11 @@ const (
 // means DefaultKeptSetMaxGiB, and a negative value or one above
 // MaxKeptSetGiB is refused when the config loads. There is no unlimited value: the kept set stays bounded in
 // size as well as in time.
+//
+// ConfirmSession, when set, makes niwa cleanup stop for a session whose
+// record it can't confirm or that has a second id. ConfirmSessionKoto is the
+// only value. It is a pointer so that an empty value is refused as any other
+// unknown one is, and only a configuration without the key means off.
 type SessionRemovalConfig struct {
 	IgnoredFiles  string              `toml:"ignored_files,omitempty"`
 	JobScratch    string              `toml:"job_scratch,omitempty"`
@@ -143,7 +148,18 @@ type SessionRemovalConfig struct {
 	TrimAfter     string              `toml:"trim_after,omitempty"`
 	WaitKeep      string              `toml:"wait_keep,omitempty"`
 	KeptSetMaxGiB int                 `toml:"kept_set_max_gib,omitempty"`
+
+	ConfirmSession *string `toml:"confirm_session,omitempty"`
 }
+
+// ConfirmSessionKoto is the value of [session.removal] confirm_session that
+// has niwa cleanup ask koto for its record of the session.
+const ConfirmSessionKoto = "koto"
+
+// ConfirmsSession reports whether niwa cleanup has to confirm the session it
+// removes. The key's presence decides, since loading refuses any value but
+// ConfirmSessionKoto.
+func (r SessionRemovalConfig) ConfirmsSession() bool { return r.ConfirmSession != nil }
 
 // DefaultKeptSetMaxGiB is the kept set's size limit when [session.removal]
 // sets no kept_set_max_gib. A kept file is one a unit named on purpose, a
@@ -1302,6 +1318,9 @@ func validateSessionRemoval(r SessionRemovalConfig) error {
 	}
 	if r.KeptSetMaxGiB > MaxKeptSetGiB {
 		return fmt.Errorf("session.removal.kept_set_max_gib: %d is larger than %d, the most the kept set may hold", r.KeptSetMaxGiB, MaxKeptSetGiB)
+	}
+	if v := r.ConfirmSession; v != nil && *v != ConfirmSessionKoto {
+		return fmt.Errorf("session.removal.confirm_session: %q must be %q; leave the key out to switch it off", *v, ConfirmSessionKoto)
 	}
 	return nil
 }

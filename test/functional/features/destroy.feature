@@ -36,9 +36,9 @@ Feature: niwa destroy contextual mode dispatch
     And the instance "myws" of workspace "myws" does not exist
     And the response file is empty
 
-  # destroy places its caller before anything else, as cleanup does: a caller
-  # with no terminal and no dispatched session is neither a person nor a
-  # session with a dispatch subtree, so --force or not, nothing is removed.
+  # destroy places its caller before anything else: a caller with no
+  # terminal and no dispatched session is neither a person nor a session with a
+  # dispatch subtree, so --force or not, nothing is removed.
   # reset holds the same caller to the same rule.
   @critical
   Scenario: destroy and reset refuse a caller they can't place, with or without --force

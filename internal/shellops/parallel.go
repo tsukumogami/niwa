@@ -1316,6 +1316,16 @@ const (
 	dirMatch  = findMatch + "-dir"
 )
 
+// standIns finds the names above, and a loop item's mark, in a path.
+var standIns = regexp.MustCompile(findMatch + "(-item[0-9]+-|-name|-dir)?(" + nameStem + ")?|" + nameMatch + "(" + nameStem + ")?")
+
+// WithoutStandIns returns p, a write target's path, as a person can read it:
+// UnknownPart in place of each name the classifier made up for one known only
+// at run time, and the directory alone for the files parallel makes in it.
+func WithoutStandIns(p string) string {
+	return standIns.ReplaceAllLiteralString(strings.TrimSuffix(p, "/"+parallelDirEntry), UnknownPart)
+}
+
 // nameStrings turns a path's placeholders back into the replace strings
 // WriteTarget.Name holds.
 var nameStrings = strings.NewReplacer(nameMatch+nameStem, "{/.}", nameMatch, "{/}")
@@ -1726,6 +1736,23 @@ func (c *classifier) parallelWordsAs(words []arg, p *parallelLine, argvW []strin
 		}
 		c.dispatch(one, nil, sc, depth, via, nil)
 	}
+	last := runtimeArg
+	if len(jobs) == 0 || over {
+		// Inputs niwa doesn't read are in no job above.
+		last = c.runtimeWord()
+		for k, split := range parts {
+			if hasRep(split) && c.opts.fillUnknown {
+				text := ""
+				for _, t := range split {
+					if t.rep {
+						t.text = UnknownPart
+					}
+					text += t.text
+				}
+				cmd[k] = arg{val: text, literal: true, base: path.Base(text), baseLit: true}
+			}
+		}
+	}
 	if len(cmd) == 1 && cmd[0].literal && strings.ContainsAny(cmd[0].val, " ;|&") {
 		c.shellTextArg(cmd[0], sc, depth, ViaShellText)
 		return
@@ -1733,7 +1760,7 @@ func (c *classifier) parallelWordsAs(words []arg, p *parallelLine, argvW []strin
 	// With a replace string in the command the input goes into the words
 	// that hold it, and nothing is added at the end.
 	if !replaced {
-		cmd = append(cmd, runtimeArg)
+		cmd = append(cmd, last)
 	}
 	c.dispatch(cmd, nil, sc, depth, via, nil)
 }

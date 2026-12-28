@@ -3,10 +3,12 @@ package workspace
 import (
 	"context"
 	"fmt"
-	"os/exec"
 	"slices"
 	"strconv"
 	"strings"
+
+	"github.com/tsukumogami/niwa/internal/childoutput"
+	"github.com/tsukumogami/niwa/internal/childproc"
 )
 
 // RepoSyncStatus captures the state of a repo for sync decisions.
@@ -35,18 +37,18 @@ type SyncResult struct {
 }
 
 // InspectRepo gathers the sync-relevant state of a git repository.
-func InspectRepo(repoDir, defaultBranch string) (RepoSyncStatus, error) {
+func InspectRepo(ctx context.Context, repoDir, defaultBranch string) (RepoSyncStatus, error) {
 	var status RepoSyncStatus
 
 	// Check if working tree is clean.
-	out, err := exec.Command("git", "-C", repoDir, "status", "--porcelain").Output()
+	out, err := childproc.Command(context.WithoutCancel(ctx), "git", "-C", repoDir, "status", "--porcelain").Output()
 	if err != nil {
 		return status, fmt.Errorf("checking repo status: %w", err)
 	}
 	status.Clean = strings.TrimSpace(string(out)) == ""
 
 	// Get current branch name.
-	out, err = exec.Command("git", "-C", repoDir, "rev-parse", "--abbrev-ref", "HEAD").Output()
+	out, err = childproc.Command(context.WithoutCancel(ctx), "git", "-C", repoDir, "rev-parse", "--abbrev-ref", "HEAD").Output()
 	if err != nil {
 		return status, fmt.Errorf("getting current branch: %w", err)
 	}
@@ -54,7 +56,7 @@ func InspectRepo(repoDir, defaultBranch string) (RepoSyncStatus, error) {
 	status.OnDefault = status.CurrentBranch == defaultBranch
 
 	// Get ahead/behind counts relative to upstream.
-	out, err = exec.Command("git", "-C", repoDir, "rev-list", "--count", "--left-right", "@{u}...HEAD").Output()
+	out, err = childproc.Command(context.WithoutCancel(ctx), "git", "-C", repoDir, "rev-list", "--count", "--left-right", "@{u}...HEAD").Output()
 	if err != nil {
 		// No upstream tracking branch.
 		status.NoTracking = true
@@ -74,7 +76,7 @@ func InspectRepo(repoDir, defaultBranch string) (RepoSyncStatus, error) {
 // r receives all git output; pass a non-nil *Reporter.
 func FetchRepo(ctx context.Context, repoDir string, r *Reporter) error {
 	cmd := gitCommand(ctx, "-C", repoDir, "fetch", "origin")
-	if err := runGitWithReporter(r, cmd); err != nil {
+	if err := runGit(ctx, childoutput.StepClone, r, cmd); err != nil {
 		return fmt.Errorf("fetching %s: %w", repoDir, err)
 	}
 	return nil
@@ -90,7 +92,7 @@ func FetchRepo(ctx context.Context, repoDir string, r *Reporter) error {
 // don't conflate the two.
 func PullRepo(ctx context.Context, repoDir, branch string, r *Reporter) (int, error) {
 	// Record current HEAD before pull.
-	out, err := exec.Command("git", "-C", repoDir, "rev-parse", "HEAD").Output()
+	out, err := childproc.Command(context.WithoutCancel(ctx), "git", "-C", repoDir, "rev-parse", "HEAD").Output()
 	if err != nil {
 		return 0, fmt.Errorf("getting HEAD before pull: %w", err)
 	}
@@ -98,12 +100,12 @@ func PullRepo(ctx context.Context, repoDir, branch string, r *Reporter) (int, er
 
 	// Pull with fast-forward only.
 	cmd := gitCommand(ctx, "-C", repoDir, "pull", "--ff-only", "origin", branch)
-	if err := runGitWithReporter(r, cmd); err != nil {
+	if err := runGit(ctx, childoutput.StepClone, r, cmd); err != nil {
 		return 0, fmt.Errorf("pulling %s: %w", branch, err)
 	}
 
 	// Count new commits.
-	out, err = exec.Command("git", "-C", repoDir, "rev-list", "--count", oldCommit+"..HEAD").Output()
+	out, err = childproc.Command(context.WithoutCancel(ctx), "git", "-C", repoDir, "rev-list", "--count", oldCommit+"..HEAD").Output()
 	if err != nil {
 		return 0, fmt.Errorf("counting new commits: %w", err)
 	}
@@ -152,7 +154,7 @@ func SyncRepo(ctx context.Context, repoDir, defaultBranch string, gone goneFromM
 // syncFetched is the rest of a sync once the fetch is done: inspect the clone
 // and pull when it's clean and behind on its default branch.
 func syncFetched(ctx context.Context, repoDir, defaultBranch string, r *Reporter) (SyncResult, error) {
-	status, err := InspectRepo(repoDir, defaultBranch)
+	status, err := InspectRepo(ctx, repoDir, defaultBranch)
 	if err != nil {
 		return SyncResult{}, err
 	}

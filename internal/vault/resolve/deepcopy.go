@@ -201,6 +201,8 @@ func deepCopySession(in config.SessionConfig) config.SessionConfig {
 			TrimAfter:     in.Removal.TrimAfter,
 			WaitKeep:      in.Removal.WaitKeep,
 			KeptSetMaxGiB: in.Removal.KeptSetMaxGiB,
+
+			ConfirmSession: cloneStringPtr(in.Removal.ConfirmSession),
 		},
 		// Posture and Admission hold only strings and ints, so a value copy is
 		// a full copy. Leaving either out made the resolved config read as
@@ -358,6 +360,15 @@ func cloneHooks(in config.HooksConfig) config.HooksConfig {
 // is copied through it rather than by pointer so a change to the copy's value
 // can't reach the caller's config, which the resolver never mutates.
 func cloneBoolPtr(in *bool) *bool {
+	if in == nil {
+		return nil
+	}
+	v := *in
+	return &v
+}
+
+// cloneStringPtr is cloneBoolPtr for a string.
+func cloneStringPtr(in *string) *string {
 	if in == nil {
 		return nil
 	}

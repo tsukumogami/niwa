@@ -7,7 +7,9 @@ package admission
 import (
 	"fmt"
 
+	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/diskspace"
+	"github.com/tsukumogami/niwa/internal/sessionlist"
 )
 
 // DefaultDiskFloorGiB is the free-disk floor used when no level sets one.
@@ -92,6 +94,24 @@ func Check(s Settings, at string) []Verdict {
 	v.AvailableBytes = free
 	v.Short = free < uint64(floor)*gib
 	return []Verdict{v}
+}
+
+// Read resolves the floor, its level and the off switch from the machine's
+// settings and the workspace's configuration, and takes the reading on the
+// volume that holds workspaceRoot. It prints nothing: a failed reading is a
+// verdict with Err set, and the caller says so in its own words. A workspace
+// configuration that can't be read counts as setting no floor.
+func Read(gc *config.GlobalConfig, workspaceRoot string) []Verdict {
+	settings := Settings{
+		MachineDiskFloorGiB: gc.AdmissionDiskFloorGiB(),
+		Disabled:            !gc.AdmissionEnabled(),
+	}
+	if !settings.Disabled {
+		if cfg, err := sessionlist.LoadWorkspaceConfig(workspaceRoot); err == nil && cfg != nil {
+			settings.WorkspaceDiskFloorGiB = cfg.Session.Admission.DiskFloorGiB
+		}
+	}
+	return Check(settings, workspaceRoot)
 }
 
 // FirstShort returns the first short verdict, if any.

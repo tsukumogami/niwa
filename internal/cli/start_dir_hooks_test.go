@@ -12,7 +12,9 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/tsukumogami/niwa/internal/config"
+	"github.com/tsukumogami/niwa/internal/launchplan"
 	"github.com/tsukumogami/niwa/internal/observe/sources"
+	"github.com/tsukumogami/niwa/internal/shellword"
 	"github.com/tsukumogami/niwa/internal/workspace"
 	"github.com/tsukumogami/niwa/internal/worktree"
 )
@@ -142,7 +144,7 @@ func (c startDirCase) declare(t *testing.T, root string) {
 // case, does it.
 func (c startDirCase) assertRemedy(t *testing.T, msg, inst string) {
 	t.Helper()
-	command := "cd " + shellToken(inst) + " && niwa worktree apply " + startDirWorktreeID
+	command := "cd " + shellword.Token(inst) + " && niwa worktree apply " + startDirWorktreeID
 	if got := strings.Contains(msg, command); got != c.cleared {
 		t.Errorf("names %q: %v, want %v, in %q", command, got, c.cleared, msg)
 	}
@@ -517,14 +519,14 @@ func TestStartDirHooksComeFromTheWorkspace(t *testing.T) {
 		_, inst := setup(t)
 		dir := addGitWorktree(t, inst, filepath.Join(inst, ".niwa", "worktrees", "app-abcd1234"))
 		writeTestFile(t, filepath.Join(inst, config.ConfigDir, config.ConfigFile), "[workspace]\nname = \"rs\"\n")
-		if err := checkStartDirHooks(inst, dir); err == nil {
+		if err := launchplan.CheckStartDirHooks(inst, dir); err == nil {
 			t.Error("a config the session can write took the hooks away")
 		}
 	})
 	t.Run("the overlay's hook", func(t *testing.T) {
 		f, inst := setup(t)
 		dir := addNiwaWorktree(t, f.root, inst)
-		if err := checkStartDirHooks(inst, dir); err != nil {
+		if err := launchplan.CheckStartDirHooks(inst, dir); err != nil {
 			t.Fatal(err)
 		}
 		const url = "file:///srv/rs-overlay.git"
@@ -537,7 +539,7 @@ func TestStartDirHooksComeFromTheWorkspace(t *testing.T) {
 		if err := workspace.SaveState(f.root, &workspace.InstanceState{SchemaVersion: workspace.SchemaVersion, OverlayURL: url}); err != nil {
 			t.Fatal(err)
 		}
-		if err := checkStartDirHooks(inst, dir); err == nil || !strings.Contains(err.Error(), "more.local.sh for Write") {
+		if err := launchplan.CheckStartDirHooks(inst, dir); err == nil || !strings.Contains(err.Error(), "more.local.sh for Write") {
 			t.Errorf("got %v, want the overlay's hook missing", err)
 		}
 	})
@@ -545,8 +547,38 @@ func TestStartDirHooksComeFromTheWorkspace(t *testing.T) {
 		f, inst := setup(t)
 		dir := addNiwaWorktree(t, f.root, inst)
 		writeTestFile(t, filepath.Join(f.root, config.ConfigDir, config.ConfigFile), "[workspace")
-		if err := checkStartDirHooks(inst, dir); err == nil || !strings.Contains(err.Error(), "workspace configuration") {
+		if err := launchplan.CheckStartDirHooks(inst, dir); err == nil || !strings.Contains(err.Error(), "workspace configuration") {
 			t.Errorf("got %v, want the configuration named", err)
 		}
 	})
+}
+
+// TestStartDirHooksRemedyReadsTheWorktreeRecords: a worktree's record that
+// holds its path and no session id still names niwa worktree apply, and records
+// that can't be read name no command rather than an error.
+func TestStartDirHooksRemedyReadsTheWorktreeRecords(t *testing.T) {
+	for _, c := range []struct {
+		name  string
+		write func(t *testing.T, sessions, wt string)
+		want  string
+	}{
+		{"a record with no session id", func(t *testing.T, sessions, wt string) {
+			writeTestFile(t, filepath.Join(sessions, startDirWorktreeID+".json"), `{"v":1,"status":"active","worktree_path":"`+wt+`"}`)
+		}, "&& niwa worktree apply "},
+		{"records that can't be read", func(t *testing.T, sessions, _ string) {
+			writeTestFile(t, sessions, "")
+		}, "niwa didn't make that directory and installs no hooks there"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			f := newResumeFixture(t, "")
+			declareStartDirGate(t, f.root)
+			f.presentInstance(t)
+			inst := f.instancePath()
+			wt := addGitWorktree(t, inst, filepath.Join(inst, ".niwa", "worktrees", "app-"+startDirWorktreeID))
+			c.write(t, filepath.Join(inst, ".niwa", "sessions"), wt)
+			if err := launchplan.CheckStartDirHooks(inst, wt); err == nil || !strings.Contains(err.Error(), c.want) {
+				t.Errorf("got %v, want it to say %q", err, c.want)
+			}
+		})
+	}
 }

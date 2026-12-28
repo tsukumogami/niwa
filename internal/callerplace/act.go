@@ -1,9 +1,10 @@
 package callerplace
 
 import (
+	"maps"
 	"os"
 	"path/filepath"
-	"sort"
+	"slices"
 	"strings"
 	"unicode"
 
@@ -21,7 +22,8 @@ import (
 // way, and refuse an agent session; on cron, niwa watch schedule install does
 // too, and runs no first pass for one. Place answers a stricter question for
 // the other commands, which act for a person only when niwa could check
-// everything, and keeps its answers.
+// everything, and keeps its answers. Two of those, niwa stop and niwa cleanup,
+// ask Find and WhoseAct about a caller Place leaves unknown.
 
 // Found is what niwa found out about its caller, for WhoseAct to judge.
 type Found struct {
@@ -52,12 +54,23 @@ const EvidenceCodexThread = CodexThreadEnv + evidenceOwnVariableIsSet
 // counts as not set. Codex's thread variable is read last, so that a codex
 // process above the caller is the one named.
 func Find(root string) Found {
+	return find(sessionOfKey(root))
+}
+
+// FindWithoutKeyLookup is Find for a caller that matches the caller key
+// itself: a key counts as an agent's, and the evidence is EvidenceUnmatchedKey.
+// It reads nothing of the workspace.
+func FindWithoutKeyLookup() Found {
+	return find(func(string) string { return "" })
+}
+
+func find(sessionOf func(key string) string) Found {
 	f := Found{Terminal: Terminal(), Asker: asker()}
 	set := func(name string) (string, bool) {
 		v, _ := lookupEnv(name)
 		return v, v != ""
 	}
-	if a, ok := agentVariable(root, set); ok {
+	if a, ok := agentVariable(sessionOf, set); ok {
 		f.Agent = a
 		return f
 	}
@@ -103,27 +116,38 @@ func WhoseAct(f Found) attribution.Attribution {
 
 // agentVariable is the agent session the caller's own environment marks:
 // the one its caller key identifies, or an unidentified one when the key
-// matches none or only an agent's variable is set. get says whether a
-// variable counts as set.
-func agentVariable(root string, get func(string) (string, bool)) (attribution.Attribution, bool) {
+// matches none or only an agent's variable is set. sessionOf gives a key's
+// session or "", and get says whether a variable counts as set.
+func agentVariable(sessionOf func(key string) string, get func(string) (string, bool)) (attribution.Attribution, bool) {
 	if key, ok := get(config.CallerKeyEnv); ok {
-		if id, _ := KeySession(root, key); id != "" {
+		if id := sessionOf(key); id != "" {
 			return attribution.Attribution{Kind: attribution.Agent, Session: id, Evidence: EvidenceCallerKey}, true
 		}
 		return attribution.Attribution{Kind: attribution.Agent, Evidence: EvidenceUnmatchedKey}, true
 	}
-	sig := processSignals()
-	names := make([]string, 0, len(sig.envNames))
-	for n := range sig.envNames {
-		names = append(names, n)
-	}
-	sort.Strings(names)
-	for _, n := range names {
-		if _, ok := get(n); ok {
-			return attribution.Attribution{Kind: attribution.Agent, Evidence: n + evidenceOwnVariableIsSet}, true
-		}
+	if n := agentVariableName(get); n != "" {
+		return attribution.Attribution{Kind: attribution.Agent, Evidence: n + evidenceOwnVariableIsSet}, true
 	}
 	return attribution.Attribution{}, false
+}
+
+// agentVariableName is the first, by name, of the variables an agent's session
+// sets that get says is set, or "".
+func agentVariableName(get func(string) (string, bool)) string {
+	for _, n := range slices.Sorted(maps.Keys(processSignals().envNames)) {
+		if _, ok := get(n); ok {
+			return n
+		}
+	}
+	return ""
+}
+
+// sessionOfKey is KeySession's id for the workspace at root.
+func sessionOfKey(root string) func(key string) string {
+	return func(key string) string {
+		id, _ := KeySession(root, key)
+		return id
+	}
 }
 
 // maxAskerBytes bounds the program's name in a person's evidence.

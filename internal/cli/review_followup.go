@@ -18,6 +18,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/sessionlist"
+	"github.com/tsukumogami/niwa/internal/shellword"
 	"github.com/tsukumogami/niwa/internal/watch"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
@@ -151,7 +152,7 @@ func runReviewFollowup(cmd *cobra.Command, m reviewMatch, target, text string, j
 	if res.NamesLost {
 		fmt.Fprintf(out, "  names lost: the transcript couldn't be read, so calls it declined may not be named\n")
 	}
-	if t := shellToken(target); printableToken(t) {
+	if t := shellword.Token(target); printableToken(t) {
 		fmt.Fprintf(out, "  niwa sessions %s --last-message\n", t)
 		fmt.Fprintf(out, "  niwa watch draft %s\n", t)
 	}
@@ -391,7 +392,8 @@ func reviewTarget(v workerView) (watch.StagedRecord, bool) {
 // written or run:
 //
 //   - no valid session id in the staged record: no-session-id;
-//   - no list of read places (a review an older niwa staged): invalid-record;
+//   - no list of read places, or a list of withheld names without one niwa
+//     always lists (a review an older niwa staged): invalid-record;
 //   - no launch options digest (a record staged before niwa kept one, until a
 //     pass records it), no settings digest or an unusable instance path:
 //     invalid-record;
@@ -431,6 +433,9 @@ func (r *retaskRun) reviewGuard() (retaskResult, error) {
 	// Before the digests: no later pass gives this review a missing one.
 	if rec.ReadPlaces == nil {
 		return r.refuse(retaskInvalidRecord, "%s", stagedEarlierText(rec))
+	}
+	if hasOlderList(rec) {
+		return r.refuse(retaskInvalidRecord, "%s", olderListText(rec))
 	}
 	if rec.LaunchOptionsDigest == "" {
 		return r.refuse(retaskInvalidRecord, "the review's staged record holds no launch options digest: it was staged before niwa recorded one. The next niwa watch pass records it once the review is idle and its saved options pass the pass's check")

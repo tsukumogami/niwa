@@ -239,9 +239,10 @@ authority grant shortcuts. So the role gets a field and a flag of its own.
   exits 2, as `--last-message` is without one. It never filters on `dispatch_role`, and `--role` keeps its
   meaning.
 - **R10. No source, no such sessions.** In a workspace where no review has
-  ever been staged, no row carries `session_role = pr-reviewer`, and
-  `niwa sessions --session-role pr-reviewer` prints an empty list and exits
-  0.
+  ever been staged, none of that workspace's rows carries
+  `session_role = pr-reviewer`. When that holds for every workspace
+  registered on the host, `niwa sessions --session-role pr-reviewer` prints
+  an empty list and exits 0.
 
 ### Reading a review
 
@@ -697,7 +698,8 @@ same for the needs read, and returns what the test gives it.
   only as the value of its title field, and `niwa watch staged` lists the
   same order with and without it.
 - [ ] **AC9.** In a workspace where no review was ever staged,
-  `niwa sessions --json` has no row with `session_role` `pr-reviewer`, and
+  `niwa sessions --json` has no row of that workspace with `session_role`
+  `pr-reviewer`. When that holds for every workspace registered on the host,
   `niwa sessions --session-role pr-reviewer` prints an empty list and exits
   0.
 - [ ] **AC10.** A dispatched session's row keeps the row keys `session`,
@@ -899,10 +901,10 @@ same for the needs read, and returns what the test gives it.
   counts on every tree are the same for each filter choice bunki offers,
   and bunki made no needs read with a role argument when the filter
   changed.
-- [ ] **AC37 [bunki].** In a workspace where no review was ever staged, the
-  role filter doesn't offer PR reviewer and no session shows that label.
-  With only worker sessions listed, the filter offers All and worker
-  only.
+- [ ] **AC37 [bunki].** When no review was ever staged in any workspace
+  bunki lists, the role filter doesn't offer PR reviewer and no session
+  shows that label. With only worker sessions listed, the filter offers All
+  and worker only.
 - [ ] **AC38 [bunki].** Opening a review shows its draft above its
   conversation, and for a review whose `review.state` is `stale`, a note
   that the draft is out of date. With the stand-in `koto` returning an

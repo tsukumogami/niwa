@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/tsukumogami/niwa/internal/github"
+	"github.com/tsukumogami/niwa/internal/provision"
 	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
@@ -142,7 +143,7 @@ func scanWithDestroyForge(t *testing.T, instanceDir, apiURL string) workspace.In
 	t.Setenv("NIWA_GITHUB_API_URL", apiURL)
 	t.Setenv("GITHUB_TOKEN", "test-token")
 	s, err := workspace.ScanInstance(instanceDir,
-		workspace.WithForge(removalpass.NewDestroyForge(resolveGitHubToken)), workspace.WithNetworkTimeout(10*time.Second),
+		workspace.WithForge(removalpass.NewDestroyForge(provision.GitHubToken)), workspace.WithNetworkTimeout(10*time.Second),
 		workspace.WithGitCommand(plainScanGit), workspace.WithRemoteFetch(plainScanFetch(t)))
 	if err != nil {
 		t.Fatalf("ScanInstance: %v", err)

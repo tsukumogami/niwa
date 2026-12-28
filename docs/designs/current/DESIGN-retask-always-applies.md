@@ -583,8 +583,8 @@ change.
     Retask stops reading koto questions. The read in
     `internal/cli/retask_questions.go` goes too, unless something else
     calls it.
-  - `noteStopSeen` writes prior class `awaiting-input` or `attached` when it
-    stops a live-waiting session.
+  - `seenStopNote` gives the stop note prior class `awaiting-input` or
+    `attached` when retask stops a live-waiting session.
   - `guardStopped` becomes the post-stop hold check.
 - **`internal/cli/retask_deliver.go`**: `Accepts` admits the live-waiting
   state for the CLI and watch deliverers. `Deliver` is unchanged; it carries
@@ -668,9 +668,10 @@ A retask of a session blocked on a permission prompt:
 
 1. Under the instance lock, classify reads the job state as blocked: live
    waiting. The hold check finds no record.
-2. The pre-stop transcript read finds the pending `Bash` call. `noteStopSeen`
-   writes the stop note with prior class `awaiting-input` and that call's id.
-   Retask stops the session and waits for the settle.
+2. The pre-stop transcript read finds the pending `Bash` call. Retask
+   writes the stop note `seenStopNote` gives it, with prior class
+   `awaiting-input` and that call's id, stops the session and waits for the
+   settle.
 3. The post-stop hold check finds no record. The post-stop read finds the
    same pending call. `labelDeclined` labels it `waiting`: retask classified
    the session as live waiting and the pre-stop read saw the call's id, and

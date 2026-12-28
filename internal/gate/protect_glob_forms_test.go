@@ -24,8 +24,8 @@ func wantDeniedAsWritten(t *testing.T, rows map[string]string, inst string, env 
 				continue
 			}
 			v := Decide(Input{Operations: ops, Instance: inst}, Floor(), binder(b), "default")
-			if v.Verdict != lv.Verdict || v.Rule != lv.Rule || v.Reason != lv.Reason {
-				t.Errorf("%s: %s %s %q, want %s %s %q as for %s", cmd, v.Verdict, v.Rule, v.Reason, lv.Verdict, lv.Rule, lv.Reason, literal)
+			if v.Verdict != lv.Verdict || v.Rule != lv.Rule || v.LogReason != lv.LogReason {
+				t.Errorf("%s: %s %s %q, want %s %s %q as for %s", cmd, v.Verdict, v.Rule, v.LogReason, lv.Verdict, lv.Rule, lv.LogReason, literal)
 			}
 		}
 	}

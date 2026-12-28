@@ -15,6 +15,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/agentplan"
 	"github.com/tsukumogami/niwa/internal/authority"
 	"github.com/tsukumogami/niwa/internal/authority/blocktest"
+	"github.com/tsukumogami/niwa/internal/launchreg"
 	"github.com/tsukumogami/niwa/internal/lineage"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
@@ -312,8 +313,8 @@ func TestDispatchBlock_UnreadableRecord(t *testing.T) {
 	// Both copies are spoiled once dispatch has written them, the root copy
 	// the block is read from among them: the lineage entry is written right
 	// after the copy.
-	prev := createLineageEntryFunc
-	createLineageEntryFunc = func(root string, e lineage.Entry) error {
+	prev := launchreg.CreateLineageEntry
+	launchreg.CreateLineageEntry = func(root string, e lineage.Entry) error {
 		if err := prev(root, e); err != nil {
 			return err
 		}
@@ -324,7 +325,7 @@ func TestDispatchBlock_UnreadableRecord(t *testing.T) {
 		}
 		return nil
 	}
-	t.Cleanup(func() { createLineageEntryFunc = prev })
+	t.Cleanup(func() { launchreg.CreateLineageEntry = prev })
 	dispatchRoles = []string{"coordinator"}
 	if _, stderr, err := runDispatchCmd(t, "do a thing"); err != nil {
 		t.Fatalf("dispatch: %v\n%s", err, stderr)
@@ -427,9 +428,9 @@ func TestDispatchBlock_CostBudget(t *testing.T) {
 	render := renderAuthorityBlock
 	t.Cleanup(func() { renderAuthorityBlock = render })
 	var took []time.Duration
-	renderAuthorityBlock = func(root, instancePath, dispatchID, permissionMode string) string {
+	renderAuthorityBlock = func(root, instancePath, dispatchID, permissionMode string, session func(string) (workspace.SessionMapping, error)) string {
 		start := time.Now()
-		block := render(root, instancePath, dispatchID, permissionMode)
+		block := render(root, instancePath, dispatchID, permissionMode, session)
 		took = append(took, time.Since(start))
 		return block
 	}
@@ -461,7 +462,7 @@ func TestAuthorityWakePrompt(t *testing.T) {
 	render := renderAuthorityBlock
 	t.Cleanup(func() { renderAuthorityBlock = render })
 	var gotMode, gotID string
-	renderAuthorityBlock = func(_, _, id, mode string) string {
+	renderAuthorityBlock = func(_, _, id, mode string, _ func(string) (workspace.SessionMapping, error)) string {
 		gotID, gotMode = id, mode
 		return authority.BlockHeader + "\nAuthority: none\n"
 	}
@@ -488,7 +489,7 @@ func TestAuthorityWakePrompt(t *testing.T) {
 func TestRetaskWakeCarriesTheBlockForAPromptAgent(t *testing.T) {
 	render := renderAuthorityBlock
 	t.Cleanup(func() { renderAuthorityBlock = render })
-	renderAuthorityBlock = func(_, _, id, mode string) string {
+	renderAuthorityBlock = func(_, _, id, mode string, _ func(string) (workspace.SessionMapping, error)) string {
 		return authority.BlockHeader + "\nfor " + id + " " + mode + "\n"
 	}
 	prevLook, prevWake := lookAgentBinary, retaskWakeFunc

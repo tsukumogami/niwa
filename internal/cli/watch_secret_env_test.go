@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/tsukumogami/niwa/internal/config"
+	"github.com/tsukumogami/niwa/internal/launchplan"
 	"github.com/tsukumogami/niwa/internal/watch"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
@@ -143,7 +144,7 @@ func TestWithheldEnvNames(t *testing.T) {
 		t.Errorf("withheld = %q, want %q", got, want)
 	}
 	// A name the sandbox can't take is left out, so the tool hook refuses.
-	want = []string{"CLAUDE_CODE_SESSION_ACCESS_TOKEN", "FOO_TOKEN", "NIWA_CALLER_KEY", "NIWA_REAP_KEY_KEY", "db_password"}
+	want = []string{"CLAUDE_CODE_MESSAGING_TOKEN", "CLAUDE_CODE_SESSION_ACCESS_TOKEN", "FOO_TOKEN", "NIWA_CALLER_KEY", "NIWA_REAP_KEY_KEY", "db_password"}
 	if got := namesWithheldFromCommands(env); !slices.Equal(got, want) {
 		t.Errorf("kept from commands = %q, want %q", got, want)
 	}
@@ -163,7 +164,7 @@ func TestLaunchListsWithheldNames(t *testing.T) {
 	t.Setenv("DEPLOY_TOKEN", watchSecretFake)
 	t.Setenv("BUILD_KEY", "")
 	inst := canonicalTempDir(t)
-	want := []string{"BUILD_KEY", "CLAUDE_CODE_SESSION_ACCESS_TOKEN", "DEPLOY_TOKEN", "NIWA_CALLER_KEY"}
+	want := []string{"BUILD_KEY", "CLAUDE_CODE_MESSAGING_TOKEN", "CLAUDE_CODE_SESSION_ACCESS_TOKEN", "DEPLOY_TOKEN", "NIWA_CALLER_KEY"}
 	places, err := newSessionPlaces(t.Context(), filepath.Dir(inst), inst, true, nil, "", "")
 	if err != nil {
 		t.Fatal(err)
@@ -376,14 +377,14 @@ func TestContinueReview_WithholdsSecretNamedEnv(t *testing.T) {
 // as before, and the report lists each withheld name once, letter case kept.
 func TestLaunchEnv_WithholdOnlyWhenAsked(t *testing.T) {
 	base := []string{"GH_TOKEN=" + watchSecretFake, "ANTHROPIC_API_KEY=" + watchSecretFake, "HOME=/h"}
-	if v, _ := envLookup(resumeEnv(base, nil, nil), "GH_TOKEN"); v != watchSecretFake {
-		t.Errorf("resumeEnv withheld GH_TOKEN without being asked")
+	if v, _ := envLookup(launchplan.ResumeEnv(base, nil, nil), "GH_TOKEN"); v != watchSecretFake {
+		t.Errorf("launchplan.ResumeEnv withheld GH_TOKEN without being asked")
 	}
-	proc, _ := shapeLaunchEnv(base, launchEnvShape{})
+	proc, _ := launchplan.ShapeEnv(base, launchplan.EnvShape{})
 	if _, ok := envLookup(proc, "GH_TOKEN"); !ok {
 		t.Errorf("a dispatch's shaping withheld GH_TOKEN without being asked")
 	}
-	proc, _ = shapeLaunchEnv(base, launchEnvShape{WithholdCredentials: true, ReapKey: "watch-reap-key"})
+	proc, _ = launchplan.ShapeEnv(base, launchplan.EnvShape{WithholdCredentials: true, ReapKey: "watch-reap-key"})
 	if _, ok := envLookup(proc, "GH_TOKEN"); ok {
 		t.Errorf("WithholdCredentials kept GH_TOKEN")
 	}

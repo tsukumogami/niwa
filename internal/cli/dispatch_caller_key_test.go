@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/tsukumogami/niwa/internal/config"
+	"github.com/tsukumogami/niwa/internal/launchplan"
 )
 
 func TestShapeLaunchEnv_CallerKey(t *testing.T) {
@@ -18,7 +19,7 @@ func TestShapeLaunchEnv_CallerKey(t *testing.T) {
 		{"malformed", "nope", ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			proc, env := shapeLaunchEnv(base, launchEnvShape{CallerKey: tc.key})
+			proc, env := launchplan.ShapeEnv(base, launchplan.EnvShape{CallerKey: tc.key})
 			got := ""
 			for _, kv := range proc {
 				if v, ok := strings.CutPrefix(kv, config.CallerKeyEnv+"="); ok {
@@ -42,7 +43,7 @@ func TestShapeLaunchEnv_CallerKey(t *testing.T) {
 			if doc[config.CallerKeyEnv] != tc.want {
 				t.Errorf("settings key = %q, want %q", doc[config.CallerKeyEnv], tc.want)
 			}
-			if _, ok := launchEnvValues(base, launchEnvShape{CallerKey: tc.key})[config.CallerKeyEnv]; ok {
+			if _, ok := launchplan.EnvValues(base, launchplan.EnvShape{CallerKey: tc.key})[config.CallerKeyEnv]; ok {
 				t.Error("the launch record's env values carry the caller key")
 			}
 		})

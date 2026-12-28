@@ -300,6 +300,35 @@ func TestResolveSessionIDByPath_UnknownPathErrors(t *testing.T) {
 	}
 }
 
+// TestResolveSessionIDByPath_NoSessionID verifies that a state file with a
+// path and no session id matches: an empty id isn't "nothing found".
+func TestResolveSessionIDByPath_NoSessionID(t *testing.T) {
+	wt := filepath.Join(t.TempDir(), "wt-a")
+	root := seedLifecycleSessions(t, nil)
+	state, err := json.Marshal(map[string]any{"v": 1, "status": worktree.SessionStatusActive, "worktree_path": wt})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, ".niwa", "sessions", "aaaaaaaa.json"), state, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if id, err := resolveSessionIDByPath(root, wt); id != "" || err != nil {
+		t.Errorf("resolveSessionIDByPath = %q, %v, want an empty id and no error", id, err)
+	}
+}
+
+// TestResolveSessionIDByPath_UnreadableRecords verifies that records that can't
+// be read are that error, not exit 3's "nothing matched".
+func TestResolveSessionIDByPath_UnreadableRecords(t *testing.T) {
+	root := t.TempDir()
+	writeTestFile(t, filepath.Join(root, ".niwa", "sessions"), "")
+	_, err := resolveSessionIDByPath(root, filepath.Join(root, "wt-a"))
+	var ece *sessionattach.ExitCodeError
+	if err == nil || errors.As(err, &ece) || !strings.Contains(err.Error(), "listing sessions") {
+		t.Errorf("err = %v, want the listing's own error", err)
+	}
+}
+
 // TestResolveSessionIDByPath_SkipsTerminalSessions verifies that an ended
 // session whose WorktreePath matches is NOT resolved (its directory is gone;
 // resolving it would try to destroy an already-destroyed session).

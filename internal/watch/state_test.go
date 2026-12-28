@@ -417,3 +417,27 @@ func TestListStagedHandles_MissingDir(t *testing.T) {
 		t.Errorf("ListStagedHandles with no record store = %v, %v; want nothing", handles, err)
 	}
 }
+
+func TestForgetHandledRemovesOnlyTheEntryAtThatHead(t *testing.T) {
+	ws := t.TempDir()
+	for n, tc := range map[int]struct{ sha, earlier string }{
+		1: {"aaaaaaa", ""}, 2: {"bbbbbbb", ""}, 3: {"aaaaaaa", "ccccccc"}, 4: {"bbbbbbb", "ccccccc"},
+	} {
+		if err := AppendHandled(ws, "acme", "api", n, tc.sha); err != nil {
+			t.Fatal(err)
+		}
+		if changed, err := ForgetHandled(ws, "acme", "api", n, "aaaaaaa", tc.earlier); err != nil || changed != (tc.sha == "aaaaaaa") {
+			t.Fatalf("#%d: changed %v, err %v", n, changed, err)
+		}
+	}
+	if _, err := ForgetHandled(ws, "acme", "api", 2, "bbbbbbb", "not a commit"); err == nil {
+		t.Error("an entry the list can't hold was written")
+	}
+	set, err := LoadHandledSet(ws)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(set) != 3 || set["acme/api#2"] != "bbbbbbb" || set["acme/api#3"] != "ccccccc" || set["acme/api#4"] != "bbbbbbb" {
+		t.Fatalf("handled %v, want #2 and #4 at bbbbbbb and #3 at ccccccc", set)
+	}
+}

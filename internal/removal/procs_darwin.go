@@ -9,6 +9,8 @@ import (
 	"time"
 
 	"golang.org/x/sys/unix"
+
+	"github.com/tsukumogami/niwa/internal/childproc"
 )
 
 // errProcessGone means a process exited between the lsof run and the start
@@ -53,7 +55,7 @@ func (e *Env) readProcesses(ctx context.Context) ([]Process, error) {
 	if e == nil || e.Lsof == "" {
 		return nil, errNoLsof()
 	}
-	cmd := exec.CommandContext(ctx, e.Lsof, "-n", "-P", "-w", "-F", "0pRn")
+	cmd := childproc.Command(ctx, e.Lsof, "-n", "-P", "-w", "-F", "0pRn")
 	cmd.Env = []string{"PATH=" + e.PATH, "LANG=C"}
 	cmd.Dir = "/"
 	groupKill(cmd)
