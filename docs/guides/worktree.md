@@ -841,11 +841,13 @@ The copy is there to read and to run, for tests or a build:
 The guard doesn't inspect `git archive`, so nothing enforces this. The session
 has to keep to it.
 
-Delete the copy when you're done. A permission gate may refuse that when the
-copy holds a `.claude` or `.niwa` folder further down or a `.mcp.json` file, and
-in niwa's own gate no role lifts that refusal. Leave the copy where it is in that
-case and say so in your report. Leaving them out of the export avoids the
-refusal: after `<commit>`, use
+Delete the copy when you're done, as a whole. niwa's own gate refuses that when
+the copy has a `.mcp.json` file at its top, and no role lifts the refusal. A
+`.claude`, `.niwa` or `.mcp.json` further down matters to it only when you delete
+that one, or the folder it's directly in, by itself. Another permission gate may
+refuse for one anywhere in the copy. After a refusal, leave the copy where it is
+and say so in your report. Leaving them out of the export avoids the refusal:
+after `<commit>`, use
 `-- . ':(exclude,glob)**/.claude/**' ':(exclude,glob)**/.niwa/**' ':(exclude,glob)**/.mcp.json'`
 instead. That's safe only when the tests don't read them.
 
