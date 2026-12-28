@@ -397,10 +397,10 @@ for _, u := range launches.Unread {
 
 `ReadLaunchRecords` takes the absolute path of a workspace's root, which needn't
 be registered, and returns the launch records its store holds. `Records` has one
-`LaunchRecord` for each dispatch, in the order of the dispatch ids. Its four
-fields are strings: `DispatchID`, `Instance` (the instance's name), `Agent` and
-`SessionID`. `Instance` or `SessionID` is empty when the record holds no valid
-one. The instance may be gone, and niwa removes a record once the agent's
+`LaunchRecord` for each dispatch and each session whose launch was composed, in the
+order of the dispatch ids. Its four fields are strings: `DispatchID`, `Instance`
+(the instance's name), `Agent` and `SessionID`. `Instance` or `SessionID` is empty
+when the record holds no valid one. The instance may be gone, and niwa removes a record once the agent's
 transcript of the session is gone. niwa keeps more about a launch, the worker's
 environment among it, and the library leaves that out. A workspace that has
 launched nothing gives no records and no error.
