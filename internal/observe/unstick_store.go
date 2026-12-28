@@ -121,6 +121,8 @@ const PendingWakeMaxAge = 24 * time.Hour
 // removal finds it through the session's marker, or through the session's own id
 // when no marker is there, so whoever writes it keeps the marker and this file
 // for as long as it stands, also for a session that is gone or finished.
+// Both go once the instance's folder is gone, since nothing is left to protect
+// then; a look at the folder that fails for any other reason leaves them.
 type DroppedWake struct {
 	StoppedAt time.Time `json:"stopped_at"`
 	TurnID    string    `json:"turn_id"`
