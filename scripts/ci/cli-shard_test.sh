@@ -364,10 +364,11 @@ fi
 
 # The unit the committed list's header describes is in one half.
 sed -n -e 's/^\([0-3][ab]*\) .*# unit;.*/\1/p' "$committed" | LC_ALL=C sort | uniq -c > "$work/unit"
-if [ "$(wc -l < "$work/unit" | tr -d ' ')" -ne 1 ] || ! grep -q '^ *5 [0-3][ab]$' "$work/unit"; then
-  fail "the unit's five lines don't name one half: $(paste -s -d ' ' "$work/unit")"
+# A test added to it later makes the count larger, never smaller.
+if [ "$(wc -l < "$work/unit" | tr -d ' ')" -ne 1 ] || ! awk '$1 < 5 || $2 !~ /^[0-3][ab]$/ { exit 1 }' "$work/unit"; then
+  fail "the unit's lines, five or more, don't name one half: $(paste -s -d ' ' "$work/unit")"
 else
-  pass "the unit's five lines name one half"
+  pass "the unit's lines name one half"
 fi
 
 # Bad arguments.

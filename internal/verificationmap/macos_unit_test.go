@@ -223,6 +223,11 @@ case "$*" in
   "test -race -list .* ./internal/removal") printf '%s\n' TestR TestS TestT TestU ;;
   "test -race -count=1 -timeout 20m -json -run "*" ./internal/removal")
     begin removal "$8"
+    if killed removal; then
+      # The script that would write the status started the shell that started this.
+      kill -9 "$(ps -o ppid= -p "$PPID" | tr -d ' ')"
+      exit 0
+    fi
     code=$(status removal)
     names=$(cat "$FAKE/removal-tests" 2>/dev/null || echo "$8" | tr -d '^()$' | tr '|' ' ')
     for name in $names; do printf '{"Action":"pass","Test":"%s","Elapsed":1}\n' "$name"; done
@@ -461,6 +466,8 @@ func TestTheMacOSUnitStepKeepsEveryResult(t *testing.T) {
 			want: []string{cliOK, cliOK, "FAIL\texample.com/niwa/internal/removal\t", removalFailed + "4 of 4: FAILED (exit 1)", cliPassed}},
 		{name: "half of removal passes and leaves a test out", index: "2", fake: map[string]string{"removal-tests": "TestR"}, red: true, runs: part3,
 			want: []string{cliOK, cliOK, "no part has these:\n  TestU\n", removalFailed + "3 of 4: FAILED (it didn't run the tests it was given)", cliPassed}},
+		{name: "half of removal leaves no result", index: "2", fake: map[string]string{"kill": "removal"}, red: true, runs: part3,
+			want: []string{cliOK, half("a", "passed"), cliOK, half("b", "passed"), removalFailed + "3 of 4: FAILED (exit unknown: the run left no status)", cliPassed}},
 		{name: "a half of the part beside half of removal fails", index: "2", fake: map[string]string{"cli-a-exit": "1"}, red: true, runs: part3,
 			want: []string{cliFail, half("a", "1)"), cliOK, half("b", "passed"), "3 of 4: passed in ", cliFailed + "1)"}, lacks: []string{removalFailed}},
 		{name: "the other packages, a new one among them", index: "", runs: []string{"package example.com/niwa/cmd example.com/niwa/internal/new"},

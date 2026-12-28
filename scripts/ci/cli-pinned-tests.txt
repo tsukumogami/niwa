@@ -40,8 +40,9 @@
 # They stayed where they were when the others began to go by their names: the
 # estimate below puts each part well below its limit of 30 minutes. They stayed
 # again when each part became two halves. Only the unit is pinned to a half. The
-# other pins go to the half their name gives, since only part 2's halves had been
-# timed on macOS, so how even the halves of the other parts are wasn't known.
+# other pins go to the half their name gives: in run 52284997826, the one run that
+# had timed all the halves on macOS by then, the two of a part were at most 58 s
+# apart.
 #
 # With the 5365 tests macOS had at 049b281ec the parts get 1352, 1367, 1350 and
 # 1296, the 50 pinned ones among them. Their go test time is estimated from three
@@ -78,7 +79,8 @@
 # A pin that goes from a part with no package beside it to one that has one takes
 # longer there: at most 1.07 times as long beside internal/gate (run 51979612150)
 # and 1.24 times beside internal/removal (run 51991116385), and as much less the
-# other way. In both runs a part was still one process. If placing the pins again
+# other way. In both runs a part was still one process, and all of
+# internal/removal ran beside it, not half as now. If placing the pins again
 # isn't enough, move a package or split again. Don't move single tests after one
 # run: the runner's speed changes a part's time more than they do.
 

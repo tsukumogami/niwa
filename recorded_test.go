@@ -23,10 +23,10 @@ var record = flag.Bool("record", false, "write testdata/recorded from the niwa t
 
 // buildTool builds pkg of this module into a temporary directory of the test's
 // own and returns the binary's path.
-func buildTool(t *testing.T, pkg string, args ...string) string {
+func buildTool(t *testing.T, pkg string) string {
 	t.Helper()
 	bin := filepath.Join(t.TempDir(), filepath.Base(pkg))
-	must(t, goBuild(bin, pkg, args...))
+	must(t, goBuild(bin, pkg))
 	return bin
 }
 
