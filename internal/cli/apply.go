@@ -15,6 +15,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/githubclient"
 	"github.com/tsukumogami/niwa/internal/provision"
 	"github.com/tsukumogami/niwa/internal/removalpass"
+	"github.com/tsukumogami/niwa/internal/shownurl"
 	"github.com/tsukumogami/niwa/internal/workspace"
 	"github.com/tsukumogami/niwa/internal/worktree"
 )
@@ -681,6 +682,10 @@ func checkConfigSourceURLChange(configDir string, cfg *config.WorkspaceConfig, f
 	}
 
 	if !force {
+		was, now := shownurl.Source(onDiskURL), shownurl.Source(registeredURL)
+		if was == now {
+			now += " (written another way)"
+		}
 		return fmt.Errorf(`workspace config source changed
   was:  %s
   now:  %s
@@ -689,7 +694,7 @@ func checkConfigSourceURLChange(configDir string, cfg *config.WorkspaceConfig, f
 To proceed:
   1. cd %s && git status   # check for uncommitted work (legacy working tree)
   2. niwa apply --force     # discard and re-materialize from the new source`,
-			onDiskURL, registeredURL, configDir, configDir)
+			was, now, configDir, configDir)
 	}
 
 	// --force is set. PRD R27: validate workspace-name match.

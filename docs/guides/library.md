@@ -5,7 +5,7 @@ running the `niwa` command and parsing what it prints. The module's root
 package, `github.com/tsukumogami/niwa`, is that library. It runs the same code
 as the matching command, so the two give the same answer.
 
-Six calls exist so far:
+Seven calls exist so far:
 
 - `ListSessions` lists sessions, as `niwa sessions` does.
 - `LockInstance` takes the lock niwa's commands take on an instance.
@@ -16,17 +16,19 @@ Six calls exist so far:
 - `ReadLaunchRecords` reads which sessions niwa dispatched in a workspace.
 - `CallerStanding` says who is running your program: a person, an agent, or
   neither that niwa can tell.
+- `PrepareInstance` creates an instance for a session your program will start, as
+  `niwa dispatch` does for its own.
 
 `*SessionList`, `*Verdict` and `*Authority`, the answers of `ListSessions`,
 `RemovalVerdict` and `SessionAuthority`, each have the method
 `WriteJSON(w io.Writer) error`, which writes the answer as the matching command's
-JSON document. `*LaunchRecords` and `Standing`, the answers of the last two
-calls, have none.
+JSON document. `*LaunchRecords`, `Standing` and `*PreparedInstance`, the answers
+of the last three calls, have none.
 
 Several goroutines may make any of these calls at once. They may also share an
-answer: several can read one `SessionList`, `Verdict`, `Authority` or
-`LaunchRecords`, and write it out as JSON where it has a `WriteJSON`, as long as
-none of them changes it.
+answer: several can read one `SessionList`, `Verdict`, `Authority`,
+`LaunchRecords` or `PreparedInstance`, and write it out as JSON where it has a
+`WriteJSON`, as long as none of them changes it.
 
 A program in another language runs niwa's commands instead and reads their
 `--json` output, which stays as [its guide](program-results.md) documents it.
@@ -416,13 +418,179 @@ configuration aside, a niwa command puts it back; these two leave it where it is
 gives `failed`. Ask again once the refresh is over, or once a niwa command has
 put the configuration back.
 
+## Preparing an instance
+
+```go
+inst, err := niwa.PrepareInstance(ctx, niwa.PrepareOptions{
+	WorkspaceRoot: workspaceRoot,
+	NiwaPath:      "/usr/local/bin/niwa",
+	Env:           os.Environ(),
+	Request:       niwa.LaunchRequest{Name: "fix login"},
+})
+if err != nil {
+	return err
+}
+for _, w := range inst.Warnings {
+	fmt.Println("warning:", w)
+}
+for _, f := range inst.StepFailures {
+	fmt.Println("warning:", f)
+}
+fmt.Println(inst.Path, inst.PermissionMode)
+```
+
+`PrepareInstance` creates an instance for a Claude Code session your program
+will start. It makes what `niwa dispatch` makes before it starts a session: the
+folder, the clones, the settings, the hooks, and what each repository's setup
+scripts add. It starts no session. It can take minutes, and it runs what a
+create runs: `git`, `gh`, `claude`, the program of the workspace's secret store
+and the setup scripts.
+
+`NiwaPath` is the niwa the instance's hooks run. niwa refuses it when everyone can
+write to the file, to a folder that holds it or a link on the way to it, or to a
+folder above one of those, or when one of them belongs to neither root nor the
+user your program runs as, but it doesn't refuse one a group can write to, or a
+folder further up with the sticky bit, such as `/tmp`. It reads permission bits
+only, not a macOS access control list.
+
+`Request.Name` becomes part of the instance's name. `Request.Task` is the
+session's first message, and this call writes it nowhere. A program's session
+can't have a level or a grant, so leave `Request.Authority` empty.
+`Request.Model` is checked, and the call doesn't say which model a category or the
+machine's setting stands for.
+
+Start the session in `Path`, with the permission mode in `PermissionMode`. When
+that is empty, pass no mode. `PermissionModeFrom` says what set it: `request`,
+`machine` or `workspace`. A request can name a stricter mode than the machine
+and the workspace settle on, and never a looser one. No call records the session
+you start, so a later removal can take its instance as one that was never used
+(see [below](#what-a-failed-or-killed-call-leaves)).
+
+`niwa reset` makes the instance anew as a command does, and its hooks then look for
+niwa on the `PATH`.
+
+`Warnings` holds what a command would print to standard error and what only this
+call has to say, one text for each. A long name in one can be cut or taken for a
+secret and replaced; `Path` and `Name` have the instance's exactly. Two of them are
+about the session:
+
+- The folder is untrusted in Claude Code. A person has to trust it, or the
+  workspace has to set `trust_instances = true` under `[claude]`.
+- The workspace's default dispatch profile isn't applied, because a program's
+  session can't use one. Set `Request.NoProfile` to say that you know. It silences
+  this warning and no other.
+
+A step in `StepFailures`, such as a setup script that failed, didn't stop the
+create. Show it to the person: the instance may lack what the script adds.
+
+With `leave_user_config = true` under `[claude]`, niwa neither installs nor
+enables the workspace's declared plugins in Claude Code, so a session started in
+`Path` doesn't have them by itself. `niwa dispatch` passes each one with
+`--plugin-dir`. The call lists them in `.niwa/launch-plugins.json` in the
+instance, whose format is in
+[launch-environment.md](launch-environment.md#leaving-the-claude-code-configuration-alone),
+and your program has to pass each `root` there the same way.
+
+Several calls can run at once, in one workspace too. Each makes an instance of
+its own.
+
+### Which variables have to match
+
+`Env` is the environment the session will have. `git`, the setup scripts and niwa
+itself use your process's own, so the two can't differ:
+
+- Every variable in `Env` has to have the value it has in your process.
+- `HOME`, `XDG_CONFIG_HOME`, `XDG_STATE_HOME` and `CLAUDE_CONFIG_DIR` can't be
+  left out when your process has them. They say where niwa and Claude Code keep
+  their records.
+- Any other variable can be left out, and the create still sees it.
+
+`claude` has to be in an absolute folder of the `PATH` in `Env`.
+
+### Why PrepareInstance refuses
+
+| Reason | What to do |
+|--------|------------|
+| `request-invalid` | Correct the value the message names: a `WorkspaceRoot`, `HOME`, `XDG_CONFIG_HOME` or `CLAUDE_CONFIG_DIR` that isn't absolute, a quote or a control character in `WorkspaceRoot`, a malformed entry of `Env`, a model or permission mode niwa doesn't know |
+| `authority-unsupported` | Leave `Request.Authority` empty |
+| `environment-mismatch` | Give the variable the same value in `Env` and in your process, or leave it out if it isn't one of the four above. The error is a `*VariableError` |
+| `niwa-path-missing` | Set `NiwaPath` |
+| `niwa-path-invalid` | Name a niwa that can be run, by an absolute path with no quote or control character in it. Neither the file nor a link or folder on the way to it may be another user's or one everyone can write to, but for a sticky folder further up |
+| `github-api-url-invalid` | Correct or unset `NIWA_GITHUB_API_URL` in your process |
+| `claude-not-found` | Install Claude Code, or put its folder in the `PATH` in `Env` |
+| `inside-agent-session` | Run your program outside an agent's session |
+| `caller-unplaced` | niwa couldn't tell whether an agent runs your program, and the message says why. Start your program another way, such as from a terminal of your own |
+| `folder-missing` | Correct `WorkspaceRoot`: nothing is there |
+| `not-workspace-root` | Name the folder that holds `.niwa/workspace.toml` |
+| `mid-refresh` | Run a niwa command in the workspace, which puts its configuration back, and call again |
+| `config-unreadable` | Make the workspace's `.niwa/workspace.toml` readable |
+| `config-syntax` | Correct the TOML at the place the message names |
+| `config-invalid` | Correct the setting the message names |
+| `global-config-unreadable` | Make niwa's own `config.toml` readable |
+| `global-config-invalid` | Correct niwa's own `config.toml` where the message says |
+| `disk-floor` | Free some room. The error is a `*LowDiskError` that says where, and how much is needed |
+| `permission-mode-unsupported` | Name a mode from the `Allowed` of the `*PermissionModeError`. When that is empty, change the machine's `dispatch_permission_mode` first |
+| `permission-mode-too-loose` | Name a mode from the `Allowed` of the `*PermissionModeError`, or none |
+| `failed` | Read the message: it is anything else, an ended context included. When a program niwa ran is what failed, the error is a `*StepError` |
+
+`errors.As` takes one of those types out of the error. For every reason but
+`failed`, nothing was created. There is one exception: the create can refresh
+the workspace's configuration, or read a secret store, and find that the
+permission mode is no longer allowed. The instance is removed again then.
+
+### What a failed or killed call leaves
+
+A call that fails, or whose `ctx` ends, removes the instance it made: its folder,
+and the link its hooks run niwa by. When something stays, the message names it
+and says why. Either niwa couldn't remove the folder or the link, or its removal
+rule kept both because the folder can hold someone's work, such as a file or a
+commit a setup script made.
+
+A setup script that runs when `ctx` ends is let finish, and the call returns
+after it. No further script starts.
+
+A process that is killed during the call can't clean up, so the folder stays.
+
+A later niwa command that removes leftover instances, such as `niwa reap`, takes
+an instance in which no session is recorded. It waits 30 minutes, counted from
+when the call returned, or from when it began if it never returned. That goes for
+an instance you were given and never used, too. The removal rule decides here as
+well, so a folder that can hold work stays. While a call runs its folder isn't
+taken, however long that is.
+
+### What not to log
+
+`PrepareOptions` holds the person's variables and the task. Printing it with
+`fmt`, logging it with `log/slog` and encoding it as JSON, XML or gob leave both
+out. Decoded from JSON it comes back without them, and no error says so. What was
+written as XML or gob can't be decoded back into one. When a struct of yours has
+one in an unexported field, `fmt` prints them
+with it, and so does a package that reads fields by reflection. Don't log `Env`
+or `Task` by themselves.
+
+`StepError.Output` returns the last 64 KiB of what a program printed. niwa
+removes the secrets it knows, and others can be left. Treat it as text from a
+stranger: show it to the person with control sequences removed, and don't log,
+store or send it. Error messages and warnings don't show it or the task. Error
+messages and warnings hold no value of an address or credential variable, and no
+other value from `Env` except a folder in a path the message has to name. They
+can name folders, repositories and URLs, and so can a `StepError` itself.
+
+niwa does that by putting the variable's name where it recognises such a value,
+and it doesn't recognise every one. A value under six characters, a number or a
+common word can stay. The other way round, any text that equals a part of such a
+value can be replaced, a repository's owner or name included. So where a
+repository's URL has the host that such a variable holds, the message has the
+variable's name in the host's place. Log these messages with that in mind.
+
 ## Errors and warnings
 
 Every error a call returns is a `*niwa.Error`, but for the two that match
 `ErrLockHeld` and `ErrLockUnsupported`. `WriteJSON` returns its encoder's or its
 writer's error as it is. The `Reason` of a `*niwa.Error` is a string, and the
 library has no constants for it. The value is the one `niwa sessions --json`
-gives for the same refusal, or one only the library has:
+gives for the same refusal, or one only the library has. `PrepareInstance` has
+[a list of its own](#why-prepareinstance-refuses). The other calls give these:
 
 | Reason | When |
 |--------|------|
@@ -436,7 +604,7 @@ gives for the same refusal, or one only the library has:
 | `lock-released` | the lock given to `RemovalVerdict` has been released |
 | `failed` | anything else, an ended context included |
 
-Only the library gives `not-instance-root`, `session-id-invalid`,
+Of these, only the library gives `not-instance-root`, `session-id-invalid`,
 `holder-name-invalid`, `lock-other-instance` and `lock-released`.
 
 A workspace that is registered but can't be read isn't an error. It is in
@@ -459,8 +627,9 @@ read, the most measured. If your program can't spare that, make the calls in a
 process of their own.
 
 A warning `niwa sessions` or `niwa reap --verdict-only` prints to
-standard error comes back in the `Warnings` of the `SessionList` or the `Verdict`.
-The other answers have no such field. Error messages, warnings and names other
+standard error comes back in the `Warnings` of the `SessionList` or the `Verdict`,
+and one a create prints in those of the `PreparedInstance`. The other answers
+have no such field. Error messages, warnings and names other
 than an instance's have credentials and terminal escapes removed and are cut to a
 fixed length. Paths, ids and instance names come back as they are, except that
 `Verdict.Instance` is cleaned the same way and cut to 80 characters, as it is in
@@ -826,7 +995,7 @@ an earlier release of their own, such as `TestARenameFailsUntilItIsDeclared` and
 - A new exported function fails `TestTheOutsideProgramCallsEverything` until
   `compat/consumer` calls it, and `TestCallsAtTheSameTime` and
   `TestCallerStandingBesideEveryCall` until each overlaps it with every other
-  call.
+  call, or names the test that does.
 - A new field in an exported struct needs no line in `compat/breaking.txt`. Say
   in its comment what it holds and what its zero value means, and set it where
   the call builds its answer. Its type has to be Go's own or the root package's:
@@ -837,6 +1006,11 @@ an earlier release of their own, such as `TestARenameFailsUntilItIsDeclared` and
 - A new module in the library's build fails `TestOutsideProgramModules`, which
   names it. Add it to `compat/consumer/modules.txt` only when the library can't
   do without it: every caller compiles it.
+- A program `PrepareInstance` runs is started through `internal/childproc`, with
+  a context that comes from the call's, so that what it prints stays out of errors
+  and warnings. `TestTheLibraryStartsItsChildrenInOnePlace` finds every other
+  start in the library's packages, and `ownChildren` in `source_test.go` says why
+  each is let be.
 - The library's packages don't name the process's standard streams, exit or
   look for a niwa binary. An engine writes its warnings to a writer its caller
   passes. A place in one of those packages that does so for a command, in code

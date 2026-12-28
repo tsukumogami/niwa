@@ -11,6 +11,8 @@ import (
 
 	"github.com/tsukumogami/niwa/internal/childoutput"
 	"github.com/tsukumogami/niwa/internal/config"
+	"github.com/tsukumogami/niwa/internal/envtext"
+	"github.com/tsukumogami/niwa/internal/shownurl"
 	"github.com/tsukumogami/niwa/internal/source"
 	"github.com/tsukumogami/niwa/internal/testfault"
 )
@@ -110,8 +112,7 @@ func cloneAndCopy(ctx context.Context, cloneURL, ref, subpath, stagingDir string
 	}
 	defer os.RemoveAll(tmp)
 
-	_, shown := childoutput.HideURL(ctx, cloneURL)
-	if copyErr := copyFromCloneRoot(tmp, subpath, stagingDir, shown); copyErr != nil {
+	if copyErr := copyFromCloneRoot(tmp, subpath, stagingDir, childoutput.ShownURL(ctx, shownurl.Source(cloneURL))); copyErr != nil {
 		return "", copyErr
 	}
 	return oid, nil
@@ -137,7 +138,8 @@ func cloneAndCopy(ctx context.Context, cloneURL, ref, subpath, stagingDir string
 func shallowCloneToTemp(ctx context.Context, cloneURL, ref string) (tmp, oid string, err error) {
 	tmp, err = os.MkdirTemp("", "niwa-fallback-")
 	if err != nil {
-		return "", "", fmt.Errorf("fallback: create temp dir: %w", err)
+		return "", "", envtext.Error(ctx, fmt.Errorf("fallback: create temp dir: %w", err),
+			"fallback: the folder for temporary files, which TMPDIR can name, can't be used")
 	}
 
 	args := []string{"clone", "--depth", "1"}
@@ -145,7 +147,8 @@ func shallowCloneToTemp(ctx context.Context, cloneURL, ref string) (tmp, oid str
 		args = append(args, "--branch", ref)
 	}
 	args = append(args, cloneURL, tmp)
-	ctx, shown := childoutput.HideURL(ctx, cloneURL)
+	ctx, _ = childoutput.HideURL(ctx, cloneURL)
+	shown := childoutput.ShownURL(ctx, shownurl.Source(cloneURL))
 
 	cmd := gitCommand(ctx, args...)
 	if out, cloneErr := cmd.CombinedOutput(); cloneErr != nil {
@@ -155,7 +158,7 @@ func shallowCloneToTemp(ctx context.Context, cloneURL, ref string) (tmp, oid str
 				Step: childoutput.StepConfig, Program: "git", Err: cloneErr, Output: string(out),
 			}, cloneErr))
 		}
-		return "", "", fmt.Errorf("fallback: git clone %s: %w\n%s", cloneURL, cloneErr, out)
+		return "", "", fmt.Errorf("fallback: git clone %s: %w\n%s", shown, cloneErr, out)
 	}
 
 	revParse := gitCommand(ctx, "-C", tmp, "rev-parse", "HEAD")
@@ -174,7 +177,8 @@ func shallowCloneToTemp(ctx context.Context, cloneURL, ref string) (tmp, oid str
 // non-empty subpath that resolves to a directory walks the subtree
 // and copies regular files.
 //
-// cloneURL is used only for diagnostic messages — pass an empty
+// cloneURL is used only for diagnostic messages, as
+// childoutput.ShownURL writes it — pass an empty
 // string when no remote URL is available.
 func copyFromCloneRoot(tmp, subpath, stagingDir, cloneURL string) error {
 
@@ -302,8 +306,7 @@ func ProbeAndFetchSubpath(
 		rank = 1
 	}
 
-	_, shown := childoutput.HideURL(ctx, cloneURL)
-	if copyErr := copyFromCloneRoot(tmp, resolvedSubpath, stagingDir, shown); copyErr != nil {
+	if copyErr := copyFromCloneRoot(tmp, resolvedSubpath, stagingDir, childoutput.ShownURL(ctx, shownurl.Source(cloneURL))); copyErr != nil {
 		return "", 0, nil, "", copyErr
 	}
 	return resolvedSubpath, rank, notice, oid, nil

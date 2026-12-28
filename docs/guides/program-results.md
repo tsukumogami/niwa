@@ -335,10 +335,12 @@ the review's settings rewrote `.claude/settings.json`, so its `drafted_commit`
 and `dispatched_sha` stay as they were, and it records its wake in the session's state ledger as any
 retask does. Before anything is locked it checks the staged record: no session
 id gives `no-session-id`; no launch options digest, no settings digest, no list
-of what the session may read or an instance path niwa didn't derive gives
-`invalid-record` (a review whose record lacks only the launch options digest
-gets one at the next `niwa watch` pass that finds the review idle; one with no
-list was staged by an older niwa and has to be discarded); saved options that can't be read or don't match
+of what the session may read, a list of variables to keep from commands that
+lacks [a name niwa now always lists](watch-reviews.md#secret-named-variables)
+or an instance path niwa didn't derive gives `invalid-record` (a review whose
+record lacks only the launch options digest gets one at the next `niwa watch`
+pass that finds the review idle; one refused over either list was staged by an
+older niwa and has to be discarded); saved options that can't be read or don't match
 the digest give `options-drift`; instance settings that differ from the
 settings digest give `settings-drift`. Under the instance lock it reads the
 record again, refuses a lock another command holds with `review-locked` and a
@@ -645,7 +647,17 @@ person's call without `--session` and a flag error give `usage`.
 | Field | Value |
 |---|---|
 | `schema` | `niwa.dispatch/v1` |
-| `session` | The worker just launched: `dispatch_id`, `session_id`, `short_id`, `session_name`, `instance_name`, `instance_path`, `workspace_root` and `agent`. `session_name` is there only when the dispatch was named and the agent takes a display name; it's the instance slug with hyphens and other separators written as `_`, then `-` and the token, so `--name fix-it` gives `fix_it-<token>` |
+| `session` | The worker just launched: `dispatch_id`, `session_id`, `short_id`, `session_name`, `instance_name`, `instance_path`, `workspace_root` and `agent`. `session_name` is there only when the dispatch was named, with `--name` or `--throwaway`, and the agent takes a display name; it's the instance slug with hyphens and other separators written as `_`, then `-` and the token, so `--name fix-it` gives `fix_it-<token>` |
+
+Give `--throwaway` to a session that exists only for a test and is removed
+afterwards, never to one that does real work. Its name then begins with
+`throwaway_dont_approve_`, so a person who sees one of its permission prompts
+knows not to approve it. For an agent that takes no display name, the
+instance's name carries the mark. The flag only sets the name: it doesn't start, stop
+or remove anything. The `--name` that follows the beginning may be at most 17
+characters as a slug; a longer one is refused with `usage` before anything is
+created. Without `--name` the session is `throwaway_dont_approve_test-<token>`,
+and a name that already begins that way isn't given the beginning again.
 
 `--json` needs `--detach`. `niwa dispatch --detach --json "<task>"` prints the
 document in place of the `Dispatched session` line, the `instance:` line and
@@ -1102,6 +1114,7 @@ Each `sessions` row:
 | `created` | When niwa made or remade the session record, RFC 3339 |
 | `dispatch_role` | The role the session was dispatched in: `director`, `manager`, `worker` or `none`. Always present |
 | `session_role` | The work the session does: `pr-reviewer` or `none`. Always present |
+| `throwaway` | Whether the session was dispatched under a name that begins with `throwaway_dont_approve_`, so it exists only for a test: `true` or `false`. Always present |
 | `mode` | On a row for a session `niwa dispatch` started: the same object as `mode` in [niwa.session.facts/v1](#niwasessionfactsv1). On a review row: the mode its staged record holds |
 | `activity` | Only on a row for a session `niwa dispatch` started: the same object as `activity` in niwa.session.facts/v1 |
 | `wake` | Only on a row for a session `niwa dispatch` started that has a wake record: `state`, and when the record can be read `wait_id`, `since` (RFC 3339) and `reason` when it holds one |
@@ -1192,6 +1205,13 @@ one of the three. A review row's `dispatch_role` is `none` too; its
 the session's name, its `current_name` or the sessions it dispatched, and
 nothing changes it after launch: a rename leaves it as it is, and `niwa
 resume` keeps the one in the launch record.
+
+`throwaway` is read from the name `niwa dispatch` recorded, in the instance's
+name, so it holds for an agent that takes no display name too. A name given
+by hand with that beginning counts as well, and a later rename doesn't change
+it. It is `false` on a review row and on a row for a session `niwa dispatch`
+didn't start. The text listing doesn't show it, and no removal reads it: a
+throwaway session is kept or removed as any other.
 
 The text listing has a ROLE column after SESSION. It reads `pr-reviewer` on a
 review row and the row's `dispatch_role` on every other row, with a dash for
@@ -1945,7 +1965,9 @@ it:
    review that never had a need or an anchor makes no koto call here, so a
    missing or older koto doesn't keep it.
 3. `mark-handled`: the pull request is recorded as handled at the head the
-   last pass saw. Nothing has been removed yet.
+   last pass saw. If this review's session has ended and a later review was
+   given another commit, the pull request stays recorded at that commit.
+   Nothing has been removed yet.
 4. `wait`: the review's koto wait is ended.
 5. `session`: the Claude Code session is stopped and removed.
 6. `instance`: the removal rule is asked once more and the instance is
@@ -2738,7 +2760,7 @@ the state words `niwa retask` already prints in its refusal line, unchanged.
 | `not-dispatched` | retask, sessions, mode set, retire, cleanup, authority change, destroy, reset | The session wasn't started by `niwa dispatch`, such as a `niwa watch` review session, so it has no recorded mode or facts. A reaped or destroyed session gets this too: its launch record is kept for resume, but no session record written by dispatch is left. For `niwa destroy` and `niwa reset`, no session mapping or lineage entry records the instance an agent session named, so only a person destroys or resets it. The retask core gives it when the observer or `niwa authority change` names a `niwa watch` review, which only a follow-up or the wake pass may wake |
 | `no-transcript` | sessions | `niwa sessions <target> --last-message` found no transcript to read: its session record names no instance, the account's home can't be read or `HOME` or `CLAUDE_CONFIG_DIR` names another, or the transcript is missing, isn't a regular file, isn't owned by the caller or can't be read |
 | `no-message` | sessions | `niwa sessions <target> --last-message` read the transcript's last part and found no message from the session in it |
-| `invalid-record` | retask, resume, stop, cleanup, retire, sessions, mode set | The launch record or the session record fails a check, or holds an id niwa won't pass to a command. A launch record that fails its file checks (one niwa can open, not a symlink, a regular file, yours, mode 0600) is never read, so niwa names it whenever it may be the target's: the target is its dispatch id, nothing else matches, or the session matched has a session record and no launch record that passes its checks. A follow-up to a `niwa watch` review gets it for a staged record with no launch options digest (until a `niwa watch` pass records one) or one niwa didn't write, no settings digest or no usable instance path, or one that changed while retask read it |
+| `invalid-record` | retask, resume, stop, cleanup, retire, sessions, mode set | The launch record or the session record fails a check, or holds an id niwa won't pass to a command. A launch record that fails its file checks (one niwa can open, not a symlink, a regular file, yours, mode 0600) is never read, so niwa names it whenever it may be the target's: the target is its dispatch id, nothing else matches, or the session matched has a session record and no launch record that passes its checks. A follow-up to a `niwa watch` review gets it for a staged record with no launch options digest (until a `niwa watch` pass records one) or one niwa didn't write, no settings digest, no list of what the session may read, a list of variables to keep from commands that lacks a name niwa now always lists or no usable instance path, or one that changed while retask read it. A review refused over either list was staged by an older niwa and has to be discarded |
 | `instance-gone` | retask, retire | The instance directory is gone |
 | `instance-occupied` | retask, resume | Something other than the instance occupies its path |
 | `transcript-gone` | retask, resume | No transcript of the session exists that niwa can accept as this worker's; `detail` names the folders niwa looked in, and any file it didn't accept |

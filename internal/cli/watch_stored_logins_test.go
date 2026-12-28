@@ -743,6 +743,74 @@ func TestWatchOpen_FilesThatCantBeChecked(t *testing.T) {
 	if strings.Contains(err.Error(), "Put that right first") || len(attached) != 0 {
 		t.Errorf("attached %v: %v", attached, err)
 	}
+
+	// No pass continues a review with an older list, whatever is pushed.
+	rec := stagedByAnOlderNiwa(t, f)
+	attached, err = openReviewForReal(t, f)
+	assertInOrder(t, err, "second can't be read: git took no setting from it",
+		"If the check ran out of time, run niwa watch open "+rec.Handle+" again",
+		"A new commit alone doesn't help this review: an older niwa staged this review without CLAUDE_CODE_MESSAGING_TOKEN",
+		"Have a person run niwa watch discard "+rec.Handle,
+		"stages the pull request again at its current commit. niwa starts no review at a commit whose own files can't be checked, so if they are the cause, only a new commit helps then")
+	if strings.Contains(err.Error(), "a pass continues this review once") || len(attached) != 0 {
+		t.Errorf("attached %v: %v", attached, err)
+	}
+}
+
+// stagedByAnOlderNiwa gives f's review an older niwa's list, in its settings
+// as well as in its record.
+func stagedByAnOlderNiwa(t *testing.T, f *watchContinueFixture) watch.StagedRecord {
+	t.Helper()
+	rec := listedByAnOlderNiwa(t, f.root, f.loadRecord(t))
+	if err := watch.ApplyReviewSettings(f.inst, true, rec.ReadPlaces); err != nil {
+		t.Fatal(err)
+	}
+	var err error
+	if rec.SettingsDigest, err = watch.ReviewSettingsDigest(f.inst); err != nil {
+		t.Fatal(err)
+	}
+	if err := watch.SaveStagedRecord(f.root, rec); err != nil {
+		t.Fatal(err)
+	}
+	return rec
+}
+
+// Whatever open refuses a review with an older list and no draft for, it says
+// that the pull request is staged again at its current commit after a discard,
+// and names no draft to read. A stored login has to go first.
+func TestWatchOpen_OlderListWithoutADraft(t *testing.T) {
+	const again = "Once it's gone, a later pass stages the pull request again at its current commit"
+	for name, c := range map[string]struct {
+		put  func(*testing.T, *watchContinueFixture)
+		want []string
+	}{
+		"a stored login": {func(t *testing.T, f *watchContinueFixture) {
+			storeLogin(t, filepath.Join(f.inst, watch.DefaultCloneRelDir))
+		},
+			[]string{"holds a login", "Put that right first, where it comes from too, or the next review can be refused for it as well",
+				"but no pass continues this review: an older niwa staged this review"}},
+		"other saved options": {func(t *testing.T, _ *watchContinueFixture) {
+			prev := readSavedOptionsFunc
+			t.Cleanup(func() { readSavedOptionsFunc = prev })
+			readSavedOptionsFunc = func(string, string) ([]string, error) { return []string{"--made-up"}, nil }
+		}, []string{". An older niwa staged this review"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFollowupFixture(t, true, nil)
+			rec := stagedByAnOlderNiwa(t, f)
+			c.put(t, f)
+			attached, err := openReviewForReal(t, f)
+			assertInOrder(t, err, append(c.want, "It has no draft. Have a person run niwa watch discard "+rec.Handle, again)...)
+			for _, not := range []string{"Read its draft", freshReviewAfterDiscard, madeUpStoredLogin} {
+				if strings.Contains(err.Error(), not) {
+					t.Errorf("open says %q: %v", not, err)
+				}
+			}
+			if len(attached) != 0 {
+				t.Errorf("open attached %v", attached)
+			}
+		})
+	}
 }
 
 // A login stored since the stage refuses the wake, before the session is

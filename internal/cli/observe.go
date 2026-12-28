@@ -488,11 +488,13 @@ func observerConfig(home, pathEnv string, log io.Writer) observe.Config {
 		},
 		JobsDir:     jobsDir,
 		SessionsDir: statusRecordsDirFor(home),
-		DaemonLog:   runner.DaemonLog(home, os.Getenv),
-		BootTime:    removal.BootTime,
-		CurrentID:   observerCurrentID(home),
-		FillIn:      observerFillIn(home),
-		Facts:       observerFacts,
+		// Tells a subagent's open call from one an earlier stop cut off.
+		ProcessStart: processStart,
+		DaemonLog:    runner.DaemonLog(home, os.Getenv),
+		BootTime:     removal.BootTime,
+		CurrentID:    observerCurrentID(home),
+		FillIn:       observerFillIn(home),
+		Facts:        observerFacts,
 		// The same facts by the same rule, for a stopped or stalled session.
 		// They and StopFacts share one memory of the transcripts they read;
 		// Facts and StopStanding, asked about a dialog, scan the transcript
@@ -525,7 +527,6 @@ func observerConfig(home, pathEnv string, log io.Writer) observe.Config {
 		// session whose mode reads auto (answers_needs.go).
 		Needs:          answers.needs,
 		NeedsConnected: answers.needsConnected,
-		AnswersActive:  answers.active,
 		PassBegin:      answers.begin,
 		PassEnd: func() {
 			answers.end()

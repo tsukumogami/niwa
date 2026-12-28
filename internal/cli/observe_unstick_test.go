@@ -50,6 +50,28 @@ func withFacts(t *testing.T, facts func() observe.SessionFacts) {
 	t.Cleanup(func() { observeFactsNow = prev })
 }
 
+// TestTheWakeTellsOfLostWork holds the wake's text to saying that the stop may
+// have ended a background command, a monitor, a timer or a loop, before it allows
+// the session to end its turn: a session waiting on one would otherwise sleep on
+// with nobody noticing. The session looks at what is still there first, so nothing
+// that came back or never ended is started twice.
+func TestTheWakeTellsOfLostWork(t *testing.T) {
+	at := 0
+	for _, part := range []string{
+		"Don't retry the declined call",
+		"may also have ended background commands, monitors, timers, scheduled tasks or a self-paced loop",
+		"If you had any, first check what is still running and list your scheduled tasks.",
+		"Start again only what is missing, still needed and safe to repeat.",
+		"end your turn if you can't",
+	} {
+		i := strings.Index(observeUnstickPrompt[at:], part)
+		if i < 0 {
+			t.Fatalf("the text doesn't say %q after its first %d bytes:\n%s", part, at, observeUnstickPrompt)
+		}
+		at += i
+	}
+}
+
 func TestObserverUnstickWakesAsTheObserver(t *testing.T) {
 	rf := newRetaskFixture(t, permissionPrompt)
 	withAuthority(t, rf, authority.Autonomous)
@@ -57,7 +79,7 @@ func TestObserverUnstickWakesAsTheObserver(t *testing.T) {
 	withFacts(t, autoFacts)
 	m := unstickMarker(rf)
 	before := time.Now()
-	res := observerUnstick(context.Background(), m, observe.UnstickRequest{Class: observe.ClassPermissionPrompt, StillArmed: armedNow})
+	res := observerUnstick(context.Background(), m, rf.standOn(t, m, observe.UnstickRequest{Class: observe.ClassPermissionPrompt, StillArmed: armedNow}))
 	if res.State != observe.OutcomeDelivered || !res.Sent || !res.Stopped || res.Reason != "" {
 		t.Fatalf("result = %+v, want delivered after a stop", res)
 	}
@@ -145,7 +167,7 @@ func TestObserverUnstickRefusesAWakeAPersonTurnedUpFor(t *testing.T) {
 		}
 		return f
 	})
-	res := observerUnstick(context.Background(), unstickMarker(rf), observe.UnstickRequest{Class: observe.ClassPermissionPrompt, StillArmed: armedNow})
+	res := observerUnstick(context.Background(), unstickMarker(rf), rf.standOn(t, unstickMarker(rf), observe.UnstickRequest{Class: observe.ClassPermissionPrompt, StillArmed: armedNow}))
 	if res.Reason != string(observe.WhyPersonActive) || !res.Stopped || res.Sent || res.TurnID != "turn-2" {
 		t.Fatalf("result = %+v, want person-active after a stop, with its turn id", res)
 	}
@@ -178,7 +200,7 @@ func TestObserverUnstickRefusesOnADisarmedHost(t *testing.T) {
 				reads := 0
 				req.StillArmed = func() bool { reads++; return tc.armed(reads) }
 			}
-			res := observerUnstick(context.Background(), unstickMarker(rf), req)
+			res := observerUnstick(context.Background(), unstickMarker(rf), rf.standOn(t, unstickMarker(rf), req))
 			if res.Reason != string(observe.WhyDisarmed) || res.Sent || res.Stopped != tc.wantStopped {
 				t.Fatalf("result = %+v, want disarmed with stopped=%v and no wake", res, tc.wantStopped)
 			}

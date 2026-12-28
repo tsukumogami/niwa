@@ -53,15 +53,30 @@ const (
 	// WhyNeedsUnreadable and WhyBlockingNeed take the place of WhyHeld where
 	// the workspace configures a needs read (needs.go): the read couldn't be
 	// used, or the dialog asks a need the read marks blocking.
-	WhyNeedsUnreadable    DecisionReason = "needs-unreadable"
-	WhyBlockingNeed       DecisionReason = "blocking-need"
-	WhyAttemptsUsed       DecisionReason = "attempts-used"
-	WhyDailyLimit         DecisionReason = "daily-limit"
-	WhyHostLimit          DecisionReason = "host-limit"
-	WhyPersonActive       DecisionReason = "person-active"
-	WhyUnattributedActive DecisionReason = "unattributed-active"
-	WhyTooSoon            DecisionReason = "too-soon"
-	WhyNobodyThere        DecisionReason = "nobody-there"
+	WhyNeedsUnreadable DecisionReason = "needs-unreadable"
+	WhyBlockingNeed    DecisionReason = "blocking-need"
+	// The words from WhyQuestionOpen to WhyTerminalAttached are ReadPrompt's:
+	// why a session at a permission prompt is left (prompt.go). Two more places
+	// give some of them: ReadQuestion gives WhyOpenCallsUnreadable,
+	// WhySubagentBesideCall and WhyStatusRecordUndecided for a question, and
+	// package cli's dialogRefusal gives WhyTerminalAttached for a claude attach
+	// process.
+	WhyQuestionOpen          DecisionReason = "question-open"
+	WhyQuestionRecorded      DecisionReason = "question-recorded"
+	WhySandboxRequest        DecisionReason = "sandbox-request"
+	WhyJobStateUnreadable    DecisionReason = "job-state-unreadable"
+	WhyOpenCallsUnreadable   DecisionReason = "open-calls-unreadable"
+	WhySubagentBesideCall    DecisionReason = "subagent-beside-call"
+	WhyNoOpenCall            DecisionReason = "no-open-call"
+	WhyStatusRecordUndecided DecisionReason = "status-record-undecided"
+	WhyTerminalAttached      DecisionReason = "terminal-attached"
+	WhyAttemptsUsed          DecisionReason = "attempts-used"
+	WhyDailyLimit            DecisionReason = "daily-limit"
+	WhyHostLimit             DecisionReason = "host-limit"
+	WhyPersonActive          DecisionReason = "person-active"
+	WhyUnattributedActive    DecisionReason = "unattributed-active"
+	WhyTooSoon               DecisionReason = "too-soon"
+	WhyNobodyThere           DecisionReason = "nobody-there"
 )
 
 // The reason words a decision line carries from outside the table: an act
@@ -85,6 +100,11 @@ const (
 	// again and found the dialog's case is no longer the one the pass that
 	// decided the act saw.
 	WhyCaseChanged DecisionReason = "case-changed"
+	// WhyDialogChanged and WhyWaitWordUnknown refuse an act whose last look
+	// before the stop found the session on another dialog, on none, or on one
+	// it can't name (StillStands).
+	WhyDialogChanged   DecisionReason = "dialog-changed"
+	WhyWaitWordUnknown DecisionReason = "wait-word-unknown"
 	// WhyAuthorityUnreadable is an act refused because the authority check
 	// couldn't answer for the session.
 	WhyAuthorityUnreadable DecisionReason = "authority-unreadable"
@@ -309,6 +329,10 @@ type DecideInput struct {
 	// interactive, or a finishing wake whose dialog the stop ended).
 	NeedsConnected bool
 	Case           NeedsCase
+	// PromptRefusal is the refusal of the pass's look at the dialog
+	// (PromptLook.Refusal). It is "" for a finishing wake, whose dialog the
+	// stop ended.
+	PromptRefusal DecisionReason
 }
 
 // Decide runs the decision table in its order and returns the first row that
@@ -340,6 +364,11 @@ func Decide(in DecideInput) (Decision, DecisionReason) {
 	}
 	if d, why, ok := NeedsRows(in.NeedsConnected, in.Case, in.Facts.Wait.Value && (in.Class == ClassQuestionDialog || in.QuestionPending)); ok {
 		return d, why
+	}
+	// Before the rows that only wait, so a prompt the observer won't ever
+	// move is known as one from the first pass on.
+	if in.PromptRefusal != "" {
+		return refusalDecision(in.PromptRefusal), in.PromptRefusal
 	}
 	if in.Attempts >= MaxAttempts {
 		return DecisionLeave, WhyAttemptsUsed
@@ -432,12 +461,21 @@ var decisionReasons = []decisionReasonRow{
 	{WhyHeld, DecisionLeave, "the session holds a wait record and stands on a question dialog, or on a permission prompt with a question among its pending calls; only where the workspace configures no `needs` read, whose rows below take this one's place, or on a finishing wake, which reads no case. On a stopped or stalled session's line it is any wait record the session holds"},
 	{WhyNeedsUnreadable, DecisionCantTell, "the workspace configures a `needs` read and it couldn't be used: the command failed, ran past its time limit, or printed a document niwa can't read (an unknown `v`, an error object, a document for another session, a tag that isn't `[need <identity>]` for its own entry), or the dialog's pending calls couldn't be read; the line carries `case: unreadable`, and a failed read never reads as no needs"},
 	{WhyBlockingNeed, DecisionLeave, "the workspace configures a `needs` read, and the dialog asks a need the read marks blocking: a blocking need's `[need <identity>]` tag is in the input of a pending question-tool call, or the session stands on a permission prompt while a blocking need of the permission-prompt kind is open; the line carries `case: blocking`"},
+	{WhyQuestionOpen, DecisionLeave, "the session is listed at a permission prompt or a sandbox request, and it or one of its subagents has a question or a plan open (`AskUserQuestion`, `ExitPlanMode`), alone or beside other calls"},
+	{WhyQuestionRecorded, DecisionLeave, "the session is listed at a permission prompt or a sandbox request, and its job state holds a `needsAsk` or a `block` record, which Claude Code writes for a question; `needs` alone doesn't count, since a plain prompt has it too"},
+	{WhySandboxRequest, DecisionLeave, "the session waits on a sandbox request, whose records don't say what it is about"},
+	{WhyJobStateUnreadable, DecisionCantTell, "the session is listed at a permission prompt, and its job state is missing or couldn't be read, so whether it holds a question is unknown"},
+	{WhyOpenCallsUnreadable, DecisionCantTell, "the session is listed at a permission prompt, and which calls are open couldn't be told: its transcript or a subagent's is missing, too large or in a form niwa doesn't know, its job state doesn't say which subagents are at work (`inFlight`, `fan`), or it waits for a subagent niwa finds no open call of. A question dialog is left the same way, and also when no question is open but a subagent is at work or has a call open: the dialog may be about any of their calls"},
+	{WhySubagentBesideCall, DecisionLeave, "the session is listed at a permission prompt, and a subagent's call is open beside another subagent's or beside one of the session's own: Claude Code's records don't change when one of two such prompts is answered, so niwa couldn't tell. The session's own call to the tool that starts a subagent isn't counted. At a question dialog only questions and plans count (`AskUserQuestion`, `ExitPlanMode`)"},
+	{WhyNoOpenCall, DecisionLeave, "the session is listed at a permission prompt, and neither it nor a subagent has a call open"},
+	{WhyStatusRecordUndecided, DecisionCantTell, "the session is listed at a permission prompt, and Claude Code's status record for its process is missing, couldn't be read, says something else or has no `statusUpdatedAt`. At a question dialog: the record is missing, couldn't be read, has no `statusUpdatedAt`, or doesn't say that the session waits on a question"},
+	{WhyTerminalAttached, DecisionLeave, "a terminal is attached to the session, or niwa can't tell that none is: the status record doesn't say `unwatched: true`, or an act's last look before the stop found a `claude attach` process or couldn't search for one"},
 	{WhyAttemptsUsed, DecisionLeave, "the session's attempt count has reached 3; on a stopped or stalled session's line that is the count of bring-backs for the same cause whose wake was sent, or may have been, since a turn last ended normally"},
 	{WhyDailyLimit, DecisionLeave, "the observer sent the session 6 wakes in the last 24 hours, one sent and not confirmed and an act still in flight each counting as one, whatever its attempt count reset to"},
 	{WhyHostLimit, DecisionLeave, "the host began 12 acts in the last hour, across every session; an act refused before it stopped or woke anything isn't counted, unless a dialog's act was refused for `mode-changed` or `case-changed`"},
 	{WhyPersonActive, DecisionLeave, "a person was active in the session within the last 30 minutes"},
 	{WhyUnattributedActive, DecisionLeave, "the session had an unattributed turn within the last 30 minutes: a human-labelled turn niwa can give to neither a person nor a program, or an entry that may be a person's and that niwa can't count, at the latest time it may have been written, so it is left alone as a person's would be"},
-	{WhyTooSoon, DecisionLeave, "the dialog has stood less than 10 minutes since the pass that first saw it, or, where a workspace `mode` command has `final_say`, since the session last turned auto (the answer's `since`, or niwa's own record's time when niwa's record decides), whichever is later. On a stopped session's line, its process died and this is the first pass in a row that finds it dead: the runner may be about to start it again itself"},
+	{WhyTooSoon, DecisionLeave, "the dialog has stood less than 10 minutes since the pass that first saw it (a permission prompt that follows another is a dialog of its own, and one niwa can't tell from the last starts the time again), or, where a workspace `mode` command has `final_say`, since the session last turned auto (the answer's `since`, or niwa's own record's time when niwa's record decides), whichever is later. On a stopped session's line, its process died and this is the first pass in a row that finds it dead: the runner may be about to start it again itself"},
 	{WhyNobodyThere, DecisionWouldAct, "nothing above applies: `act` where acting is on, `would-act` where it's off"},
 	{WhyOutcomeLost, DecisionCantTell, "the observer restarted during an act and found the session running again, so the act's outcome is lost; no attempt is counted"},
 	{WhyWakeStale, DecisionCantTell, "a pending wake was cleared without a wake: the session is no longer stopped on the turn the stop recorded, its instance is gone, or the wake is 24 hours old"},
@@ -455,6 +493,8 @@ var decisionReasons = []decisionReasonRow{
 	{WhyAnswerUnreadable, DecisionCantTell, "a workspace answering command's answer couldn't be read: not one JSON object, over 64 KiB, an answer word the question doesn't take, a `session_id`, `call_id` or `question` that doesn't echo the request, a `leave` with no reason, or, from a `mode` command with `final_say`, an `auto` with no valid `since`"},
 	{WhyModeChanged, DecisionCantTell, "an act's re-check asked the workspace's `mode` command (with `final_say`) again and its answer says the session turned auto later than the pass that decided the act read: the mode changed between the decision and the act, so the act is refused before the stop or the wake, and the next pass decides again. An act that only finishes a wake the session was already owed is tried again no sooner than 10 minutes later instead"},
 	{WhyCaseChanged, DecisionCantTell, "an act's re-check read the workspace's `needs` read and the dialog's pending calls again, and the dialog's case is no longer the one the pass that decided the act saw: the act is refused before the stop or the wake and the next pass decides again"},
+	{WhyDialogChanged, DecisionLeave, "an act's last look before the stop found the session on another dialog than the one the pass decided on, or on none: another prompt, another question, or one become the other"},
+	{WhyWaitWordUnknown, DecisionCantTell, "an act's last look before the stop found the session waiting on something the listing names with a word niwa doesn't know"},
 	{WhyAnswersConfigUnreadable, DecisionCantTell, "the workspace's `.niwa/workspace.toml` exists but couldn't be read or parsed, so its `[session.answers]` couldn't be; no command starts"},
 	{WhyLineageUnreadable, DecisionCantTell, "an idle worker's dispatch lineage couldn't be read, so its parent couldn't be named"},
 	{WhyParentUnknown, DecisionLeave, "an idle worker's lineage names no parent niwa can check: no parent link, a link whose source isn't `observed` or `keyed`, a `keyed` link with a `mapped_session_id`, or a parent that isn't a Claude session; written only when it ends a line before it"},

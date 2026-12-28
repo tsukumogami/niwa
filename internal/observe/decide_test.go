@@ -119,6 +119,25 @@ func TestDecideTakesTheFirstRowThatApplies(t *testing.T) {
 			in.Facts.Wait.Value = true
 			in.NeedsConnected, in.Case = true, CaseNonBlocking
 		}, DecisionWouldAct, WhyNobodyThere},
+		{"the prompt's look says " + string(WhyQuestionOpen), func(in *DecideInput) { in.PromptRefusal = WhyQuestionOpen }, DecisionLeave, WhyQuestionOpen},
+		{"the prompt's look says " + string(WhyQuestionRecorded), func(in *DecideInput) { in.PromptRefusal = WhyQuestionRecorded }, DecisionLeave, WhyQuestionRecorded},
+		{"the prompt's look says " + string(WhySandboxRequest), func(in *DecideInput) { in.PromptRefusal = WhySandboxRequest }, DecisionLeave, WhySandboxRequest},
+		{"the prompt's look says " + string(WhyJobStateUnreadable), func(in *DecideInput) { in.PromptRefusal = WhyJobStateUnreadable }, DecisionCantTell, WhyJobStateUnreadable},
+		{"the prompt's look says " + string(WhyOpenCallsUnreadable), func(in *DecideInput) { in.PromptRefusal = WhyOpenCallsUnreadable }, DecisionCantTell, WhyOpenCallsUnreadable},
+		{"the prompt's look says " + string(WhySubagentBesideCall), func(in *DecideInput) { in.PromptRefusal = WhySubagentBesideCall }, DecisionLeave, WhySubagentBesideCall},
+		{"the prompt's look says " + string(WhyNoOpenCall), func(in *DecideInput) { in.PromptRefusal = WhyNoOpenCall }, DecisionLeave, WhyNoOpenCall},
+		{"the prompt's look says " + string(WhyStatusRecordUndecided), func(in *DecideInput) { in.PromptRefusal = WhyStatusRecordUndecided }, DecisionCantTell, WhyStatusRecordUndecided},
+		{"the prompt's look says " + string(WhyTerminalAttached), func(in *DecideInput) { in.PromptRefusal = WhyTerminalAttached }, DecisionLeave, WhyTerminalAttached},
+		{"a blocking need before the prompt's look", func(in *DecideInput) {
+			in.NeedsConnected, in.Case = true, CaseBlocking
+			in.PromptRefusal = WhyQuestionOpen
+		}, DecisionLeave, WhyBlockingNeed},
+		{"the prompt's look before the rows that wait", func(in *DecideInput) {
+			in.PromptRefusal = WhyNoOpenCall
+			in.Attempts = MaxAttempts
+			in.FirstSeen = now
+			in.CanAct = true
+		}, DecisionLeave, WhyNoOpenCall},
 		{"two attempts go on", func(in *DecideInput) { in.Attempts = MaxAttempts - 1 }, DecisionWouldAct, WhyNobodyThere},
 		{"three attempts", func(in *DecideInput) { in.Attempts = MaxAttempts }, DecisionLeave, WhyAttemptsUsed},
 		{"attempts used and daily limit gives attempts-used", func(in *DecideInput) {

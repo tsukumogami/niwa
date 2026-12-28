@@ -38,8 +38,8 @@ var (
 )
 
 // promptOwnerRefusal refuses the stop of a session on a dialog whose dialogs
-// have another owner, or whose owner can't be read, read again as the last
-// check before the stop. Both dialog classes are covered, since a
+// have another owner, or whose owner can't be read, read again before the
+// stop. Both dialog classes are covered, since a
 // PermissionRequest hook with matcher `*` gets question and plan dialogs too.
 // It never refuses a wake: once the session is stopped, the dialog is gone,
 // and a wake left unsent would leave it stopped.
@@ -107,8 +107,10 @@ var retaskWakeSent = map[string]bool{
 
 // observerUnstick gets m's session moving through retask as the observer: the
 // fixed message, the CLI's option and policy checks, AdmitHeld
-// (observerAdmitHeld), and PreStop and PreDeliver hooks that read the
-// session's facts again and refuse with the decision table's reason word.
+// (observerAdmitHeld), PreStop and PreDeliver hooks that read the
+// session's facts again and refuse with the decision table's reason word, and
+// a last look right before the stop at the dialog the act is for
+// (dialogRefusal).
 // Finishing a pending wake (req.Finish) runs the same path on a session that
 // must still be stopped, with its job entry, on the turn the stop recorded;
 // a session that moved on, or whose instance is gone, refuses with wake-stale.
@@ -201,11 +203,17 @@ func observerUnstick(ctx context.Context, m observe.Marker, req observe.UnstickR
 				return err
 			}
 			// The owner is read after check's re-ask of the workspace
-			// answers, so it is the last read before the stop.
+			// answers. Only the look at the dialog itself comes later.
 			return promptOwnerRefusal(m, req)
 		},
 		PreDeliver: check,
 		Actor:      ledgerActor(req.Actor),
+	}
+	// A finishing wake stops nothing, and its dialog is gone.
+	if !req.Finish {
+		c.PreStopFinal = func(_ context.Context, s workerSnapshot) error {
+			return dialogRefusal(m, req, s)
+		}
 	}
 	res, err := observeRetaskCore(ctx, v, c)
 	out := unstickResult(res, err)

@@ -42,15 +42,24 @@ var errAttachSearch = errors.New("the process table can't be searched for a clau
 // running session and holds unwatched as exactly true; any other read, a
 // failed search included, is attach-unknown.
 func wakeAttached(v workerView, s workerSnapshot) attachRead {
-	found, err := attachProcessFunc(v.ShortID)
-	switch {
+	if a := searchAttach(v.ShortID); a.reason != "" {
+		return a
+	}
+	if err := sources.ReadUnwatched(statusRecordsDirFor(enginebase.HomeDir()), s.Row.PID, v.running()); err != nil {
+		return attachRead{reason: wakeReasonAttachUnknown, read: err.Error()}
+	}
+	return attachRead{}
+}
+
+// searchAttach is the search for an attach process alone, the half of the check
+// the observer's last look shares: it takes unwatched from the read of the
+// status record it judges the prompt by (observe.ReadPrompt).
+func searchAttach(short string) attachRead {
+	switch found, err := attachProcessFunc(short); {
 	case err != nil:
 		return attachRead{reason: wakeReasonAttachUnknown, read: errAttachSearch.Error()}
 	case found:
 		return attachRead{reason: wakeReasonAttached, read: "a claude attach process for the session is running"}
-	}
-	if err := sources.ReadUnwatched(statusRecordsDirFor(enginebase.HomeDir()), s.Row.PID, v.running()); err != nil {
-		return attachRead{reason: wakeReasonAttachUnknown, read: err.Error()}
 	}
 	return attachRead{}
 }

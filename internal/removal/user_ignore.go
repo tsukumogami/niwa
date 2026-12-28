@@ -131,7 +131,7 @@ func (e *Env) userExcludesFile(ctx context.Context, r repoDirs, user UserGitEnv)
 		if kv[1] != "" && !filepath.IsAbs(kv[1]) {
 			// git would read it from wherever it runs, which isn't one
 			// place this can name.
-			return "", fmt.Errorf("your %s %q isn't an absolute path", kv[0], kv[1])
+			return "", fmt.Errorf("your %s is set to a path that isn't absolute", kv[0])
 		}
 	}
 	xdg := user.XDGConfigHome
@@ -144,7 +144,7 @@ func (e *Env) userExcludesFile(ctx context.Context, r repoDirs, user UserGitEnv)
 	scopes := []string{"--system", "--global"}
 	noSystem, err := gitEnvBool(user.ConfigNoSystem)
 	if err != nil {
-		return "", fmt.Errorf("your GIT_CONFIG_NOSYSTEM %q: %v", user.ConfigNoSystem, err)
+		return "", fmt.Errorf("your GIT_CONFIG_NOSYSTEM %w", err)
 	}
 	if noSystem {
 		// git config --system reads the system file even under

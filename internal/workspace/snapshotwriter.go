@@ -8,15 +8,17 @@ import (
 	"net/http"
 	"net/url"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"time"
 
 	"github.com/tsukumogami/niwa/internal/childoutput"
+	"github.com/tsukumogami/niwa/internal/childproc"
 	"github.com/tsukumogami/niwa/internal/config"
+	"github.com/tsukumogami/niwa/internal/envtext"
 	"github.com/tsukumogami/niwa/internal/github"
 	"github.com/tsukumogami/niwa/internal/mirror"
+	"github.com/tsukumogami/niwa/internal/shownurl"
 	"github.com/tsukumogami/niwa/internal/source"
 )
 
@@ -138,6 +140,7 @@ const (
 // ensureConfigSnapshot is EnsureConfigSnapshotWithStatus with the snapshot's
 // layer passed down to the drift warning.
 func ensureConfigSnapshot(ctx context.Context, configDir string, markers config.MarkerSet, layer snapshotLayer, fetcher FetchClient, reporter *Reporter) (converted bool, rank int, err error) {
+	defer func() { err = envtext.Fault(ctx, err) }()
 	if configDir == "" {
 		return false, 0, errors.New("EnsureConfigSnapshot: configDir is empty")
 	}
@@ -238,7 +241,8 @@ func refreshSnapshot(ctx context.Context, configDir string, markers config.Marke
 		return 0, fmt.Errorf("EnsureConfigSnapshot: %w", err)
 	}
 
-	ctx, shown := childoutput.HideURL(ctx, prov.SourceURL)
+	ctx, _ = childoutput.HideURL(ctx, prov.SourceURL)
+	shown := childoutput.ShownURL(ctx, shownurl.Source(prov.SourceURL))
 
 	src := source.Source{
 		Host:    prov.Host,
@@ -306,7 +310,7 @@ func refreshSnapshot(ctx context.Context, configDir string, markers config.Marke
 // and age, and the config file and key that set it, with the commands that
 // repoint or remove it. The owner, repo and config path come from the
 // provenance marker and the environment and reach a terminal or hook context,
-// so each is passed through mirror.CleanText: printable ASCII, every other
+// so they're passed through mirror.CleanText: printable ASCII, every other
 // byte escaped, at most 256 bytes.
 func globalSourceGoneWarning(prov Provenance, now time.Time) string {
 	path := "your niwa config file"
@@ -318,10 +322,10 @@ func globalSourceGoneWarning(prov Provenance, now time.Time) string {
 		age = 0
 	}
 	hours := int64(age / time.Hour)
-	return fmt.Sprintf("the global config source %s/%s returned 404 on the drift check, so it looks gone rather than unreachable. "+
+	return fmt.Sprintf("the global config source %s returned 404 on the drift check, so it looks gone rather than unreachable. "+
 		"Using the cached global config snapshot fetched at %s (%dd%dh ago). "+
 		"It's set by [global_config] repo in %s: repoint it with \"niwa config set global <repo>\" or remove it with \"niwa config unset global\".",
-		mirror.CleanText(prov.Owner), mirror.CleanText(prov.Repo),
+		mirror.CleanText(shownurl.Repo(prov.Owner, prov.Repo)),
 		prov.FetchedAt.Format(time.RFC3339), hours/24, hours%24, path)
 }
 
@@ -363,8 +367,8 @@ func headCommitWithRetry(ctx context.Context, fetcher FetchClient, src source.So
 			return oid, status, err
 		}
 		if reporter != nil {
-			reporter.Status(fmt.Sprintf("retrying drift check for %s/%s (retry %d of %d)...",
-				src.Owner, src.Repo, i+1, attempts-1))
+			reporter.Status(fmt.Sprintf("retrying drift check for %s (retry %d of %d)...",
+				shownurl.Repo(src.Owner, src.Repo), i+1, attempts-1))
 		}
 		select {
 		case <-time.After(driftCheckBackoff[i]):
@@ -385,7 +389,7 @@ func headCommitWithRetry(ctx context.Context, fetcher FetchClient, src source.So
 // must be gated on DisclosedNotices to fire once per workspace, not
 // once per apply).
 func lazyConvertWorkingTree(ctx context.Context, configDir string, markers config.MarkerSet, fetcher FetchClient, reporter *Reporter) (converted bool, rank int, err error) {
-	originURL, originErr := readGitOrigin(configDir)
+	originURL, originErr := readGitOrigin(ctx, configDir)
 	if originErr != nil {
 		// No origin remote means this is a local-only workspace that
 		// happens to be tracked in git. Don't attempt conversion.
@@ -500,7 +504,8 @@ func materializeAndSwap(ctx context.Context, configDir string, src source.Source
 	parent := filepath.Dir(configDir)
 	staging := configDir + ".next"
 	// The provenance marker records the URL as it is; a message gets shown.
-	ctx, shown := childoutput.HideURL(ctx, sourceURL)
+	ctx, _ = childoutput.HideURL(ctx, sourceURL)
+	shown := childoutput.ShownURL(ctx, shownurl.Source(sourceURL))
 
 	// Restore first: the carry-over below reads local state from configDir,
 	// and a configDir an interrupted swap left as .prev would carry nothing.
@@ -556,8 +561,13 @@ func materializeAndSwap(ctx context.Context, configDir string, src source.Source
 
 	// Surface rename redirect via reporter for one-time visibility.
 	if redirectNotice != nil && reporter != nil {
-		reporter.Log("note: source repo renamed from %s/%s to %s/%s; update your registry to avoid future redirects",
-			redirectNotice.OldOwner, redirectNotice.OldRepo, redirectNotice.NewOwner, redirectNotice.NewRepo)
+		note := fmt.Sprintf("note: source repo renamed from %s to %s; update your registry to avoid future redirects",
+			shownurl.Repo(redirectNotice.OldOwner, redirectNotice.OldRepo), shownurl.Repo(redirectNotice.NewOwner, redirectNotice.NewRepo))
+		if envtext.Set("NIWA_GITHUB_API_URL", "GIT_CONFIG_COUNT", "GIT_CONFIG_PARAMETERS") != "" {
+			// A name can be a part of that variable's value.
+			note = envtext.Text(ctx, note, "note: the configuration's source repo was renamed; update your registry to avoid future redirects")
+		}
+		reporter.Log("%s", note)
 	}
 
 	// Record what the source supplied before anything local is written into
@@ -862,7 +872,7 @@ func preserveWatchState(configDir, staging string) error {
 // with rank=1 (explicit subpaths never fire the rank-2 deprecation
 // notice — see materializeAndSwap doc case 2).
 //
-// shownURL is the source URL for the messages (childoutput.HideURL).
+// shownURL is the source URL for the messages (shownurl.Source).
 //
 // Returns the resolved commit oid (best-effort), any rename-redirect
 // observed, the resolved subpath (relative to repo root), and the
@@ -983,8 +993,8 @@ func materializeFromFallback(ctx context.Context, src source.Source, staging str
 	}
 }
 
-func readGitOrigin(dir string) (string, error) {
-	out, err := exec.Command("git", "-C", dir, "remote", "get-url", "origin").Output()
+func readGitOrigin(ctx context.Context, dir string) (string, error) {
+	out, err := childproc.Command(context.WithoutCancel(ctx), "git", "-C", dir, "remote", "get-url", "origin").Output()
 	if err != nil {
 		return "", fmt.Errorf("git remote get-url: %w", err)
 	}
@@ -1013,13 +1023,13 @@ func parseRemoteURLToSource(remote string) (source.Source, error) {
 	if strings.HasPrefix(remote, "git@") {
 		colon := strings.IndexByte(remote, ':')
 		if colon < 0 {
-			return source.Source{}, fmt.Errorf("malformed SSH remote %q", remote)
+			return source.Source{}, fmt.Errorf("malformed SSH remote %q", shownurl.Or(remote, "origin"))
 		}
 		host := strings.TrimPrefix(remote[:colon], "git@")
 		path := strings.TrimSuffix(remote[colon+1:], ".git")
 		parts := strings.SplitN(path, "/", 2)
 		if len(parts) != 2 {
-			return source.Source{}, fmt.Errorf("malformed SSH path %q", path)
+			return source.Source{}, fmt.Errorf("malformed SSH path %q", shownurl.Or(path, "origin"))
 		}
 		s := source.Source{Owner: parts[0], Repo: parts[1]}
 		if host != "github.com" {
@@ -1031,16 +1041,17 @@ func parseRemoteURLToSource(remote string) (source.Source, error) {
 	// HTTPS / http / git:// form.
 	u, err := url.Parse(remote)
 	if err != nil {
-		return source.Source{}, fmt.Errorf("parse remote URL %q: %w", remote, err)
+		// err repeats the URL.
+		return source.Source{}, fmt.Errorf("parse remote URL %q: not a URL git reads", shownurl.Or(remote, "origin"))
 	}
 	if u.Host == "" {
-		return source.Source{}, fmt.Errorf("remote URL %q has no host", remote)
+		return source.Source{}, fmt.Errorf("remote URL %q has no host", shownurl.Or(remote, "origin"))
 	}
 	path := strings.TrimPrefix(u.Path, "/")
 	path = strings.TrimSuffix(path, ".git")
 	parts := strings.SplitN(path, "/", 3)
 	if len(parts) < 2 {
-		return source.Source{}, fmt.Errorf("remote URL %q has no owner/repo", remote)
+		return source.Source{}, fmt.Errorf("remote URL %q has no owner/repo", shownurl.Or(remote, "origin"))
 	}
 	s := source.Source{Owner: parts[0], Repo: parts[1]}
 	if u.Host != "github.com" {

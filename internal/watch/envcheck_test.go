@@ -47,10 +47,10 @@ func TestCheckPathValue(t *testing.T) {
 	if err := os.Chmod(writable, 0o777); err != nil {
 		t.Fatal(err)
 	}
-	groupWritable, gid := groupWritableDir(t)
-	// A group with another member, whatever the host's own files say: a
-	// user-private group is TestCheckPathValue_UserPrivateGroup's case.
-	sharedGroupAccounts(t, gid)
+	groupWritable := groupWritableDir(t)
+	// A group someone else is in, whatever the host's own files say: a
+	// private group is TestCheckPathValue_GroupWritable's case.
+	groupRule(t, false, nil)
 	inside := filepath.Join(ws, "bin")
 	if err := os.Mkdir(inside, 0o755); err != nil {
 		t.Fatal(err)
@@ -252,7 +252,7 @@ func TestCheckBinary(t *testing.T) {
 	if err := os.Chmod(bin, 0o775); err != nil {
 		t.Fatal(err)
 	}
-	sharedGroupAccounts(t, groupOf(t, bin))
+	groupRule(t, false, nil)
 	if CheckBinary(rec, link, uid) == nil {
 		t.Error("a binary writable by a shared group passed")
 	}

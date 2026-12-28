@@ -58,7 +58,8 @@ Feature: a workspace's answer commands can hold a session the watcher would move
       printf '{"schema":"niwa.session.answer/v1","question":"%s","session_id":"%s","call_id":"%s","answer":"%s","reason":"%s"}\n' "$NIWA_QUESTION" "$NIWA_SESSION_ID" "$call" "$word" "$reason"
       """
     And a file ".niwa/answers/hold" in the workspace root holds "release review pending"
-    When the runner lists session "a5a5a5a5-0000-4000-8000-000000000001" as waiting on "sandbox request"
+    When the runner lists session "a5a5a5a5-0000-4000-8000-000000000001" as waiting on "permission prompt"
+    And Claude Code's status record for session "a5a5a5a5-0000-4000-8000-000000000001" reads waiting on "permission prompt"
     And session "a5a5a5a5-0000-4000-8000-000000000001" left a transcript whose last turn ended on a tool call
     And the session watcher is restarted
     Then the session watcher's next pass decides "leave" with reason "too-soon" for session "a5a5a5a5-0000-4000-8000-000000000001" on "waiting on a permission prompt"
@@ -85,7 +86,8 @@ Feature: a workspace's answer commands can hold a session the watcher would move
       echo "the engine is down" >&2
       exit 3
       """
-    When the runner lists session "a5a5a5a5-0000-4000-8000-000000000002" as waiting on "sandbox request"
+    When the runner lists session "a5a5a5a5-0000-4000-8000-000000000002" as waiting on "permission prompt"
+    And Claude Code's status record for session "a5a5a5a5-0000-4000-8000-000000000002" reads waiting on "permission prompt"
     And session "a5a5a5a5-0000-4000-8000-000000000002" left a transcript whose last turn ended on a tool call
     And the session watcher is restarted
     Then the session watcher's next pass decides "leave" with reason "too-soon" for session "a5a5a5a5-0000-4000-8000-000000000002" on "waiting on a permission prompt"
@@ -102,7 +104,8 @@ Feature: a workspace's answer commands can hold a session the watcher would move
       [session.answers.leave_standing]
       command = "echo not an answer"
       """
-    When the runner lists session "a5a5a5a5-0000-4000-8000-000000000003" as waiting on "sandbox request"
+    When the runner lists session "a5a5a5a5-0000-4000-8000-000000000003" as waiting on "permission prompt"
+    And Claude Code's status record for session "a5a5a5a5-0000-4000-8000-000000000003" reads waiting on "permission prompt"
     And session "a5a5a5a5-0000-4000-8000-000000000003" left a transcript whose last turn ended on a tool call
     And the session watcher is restarted
     Then the session watcher's next pass decides "leave" with reason "too-soon" for session "a5a5a5a5-0000-4000-8000-000000000003" on "waiting on a permission prompt"

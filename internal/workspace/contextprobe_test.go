@@ -1,6 +1,7 @@
 package workspace
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"testing"
@@ -26,7 +27,7 @@ func probeSpec(dir string) agentplan.ContextProbeSpec {
 
 func TestProbeContextTreeClassifiesTheOwnedPath(t *testing.T) {
 	t.Run("absent", func(t *testing.T) {
-		got, err := probeContextTree(probeSpec(t.TempDir()))
+		got, err := probeContextTree(t.Context(), probeSpec(t.TempDir()))
 		if err != nil {
 			t.Fatalf("probeContextTree: %v", err)
 		}
@@ -40,7 +41,7 @@ func TestProbeContextTreeClassifiesTheOwnedPath(t *testing.T) {
 		if err := os.WriteFile(filepath.Join(dir, "doc.md"), []byte(probeMarker+"\nbody\n"), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		got, err := probeContextTree(probeSpec(dir))
+		got, err := probeContextTree(t.Context(), probeSpec(dir))
 		if err != nil {
 			t.Fatalf("probeContextTree: %v", err)
 		}
@@ -54,7 +55,7 @@ func TestProbeContextTreeClassifiesTheOwnedPath(t *testing.T) {
 		if err := os.WriteFile(filepath.Join(dir, "doc.md"), []byte("# somebody else's\n"), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		got, err := probeContextTree(probeSpec(dir))
+		got, err := probeContextTree(t.Context(), probeSpec(dir))
 		if err != nil {
 			t.Fatalf("probeContextTree: %v", err)
 		}
@@ -73,10 +74,10 @@ func TestProbeContextTreeClassifiesTheOwnedPath(t *testing.T) {
 			t.Fatal(err)
 		}
 		prev := pathTrackedByGit
-		pathTrackedByGit = func(string, string) bool { return true }
+		pathTrackedByGit = func(context.Context, string, string) bool { return true }
 		defer func() { pathTrackedByGit = prev }()
 
-		got, err := probeContextTree(probeSpec(dir))
+		got, err := probeContextTree(t.Context(), probeSpec(dir))
 		if err != nil {
 			t.Fatalf("probeContextTree: %v", err)
 		}
@@ -91,7 +92,7 @@ func TestProbeContextTreeReadsTheCommittedFile(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "committed.md"), []byte("# committed\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	got, err := probeContextTree(probeSpec(dir))
+	got, err := probeContextTree(t.Context(), probeSpec(dir))
 	if err != nil {
 		t.Fatalf("probeContextTree: %v", err)
 	}
@@ -118,7 +119,7 @@ func TestProbeContextTreeRefusesANonRegularCommittedFile(t *testing.T) {
 		t.Skipf("symlinks unavailable: %v", err)
 	}
 
-	got, err := probeContextTree(probeSpec(dir))
+	got, err := probeContextTree(t.Context(), probeSpec(dir))
 	if err != nil {
 		t.Fatalf("probeContextTree: %v", err)
 	}
@@ -134,7 +135,7 @@ func TestProbeContextTreeRefusesANonRegularCommittedFile(t *testing.T) {
 // seam: an agent whose documents are not under an ownership rule pays nothing,
 // not even a stat.
 func TestProbeContextTreeIsAZeroCostNoOpForAnEmptySpec(t *testing.T) {
-	got, err := probeContextTree(agentplan.ContextProbeSpec{})
+	got, err := probeContextTree(t.Context(), agentplan.ContextProbeSpec{})
 	if err != nil {
 		t.Fatalf("probeContextTree: %v", err)
 	}

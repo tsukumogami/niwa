@@ -53,8 +53,8 @@ func TestClaudeSessionDirsGetTheirOwnReason(t *testing.T) {
 			for _, b := range []Binding{holder, notDispatched(false)} {
 				v := Decide(Input{Operations: ops, Instance: inst}, Floor(), binder(b), "default")
 				wantVerdict(t, tc.cmd, v, VerdictDeny)
-				if v.Rule != RuleGateWrite || v.Reason != capReason(tc.why) {
-					t.Errorf("%s: rule %q reason %q, want gate-write with %q", tc.cmd, v.Rule, v.Reason, tc.why)
+				if v.Rule != RuleGateWrite || v.LogReason != logText(tc.why) {
+					t.Errorf("%s: rule %q reason %q, want gate-write with %q", tc.cmd, v.Rule, v.LogReason, logText(tc.why))
 				}
 			}
 		}
@@ -71,8 +71,8 @@ func TestClaudeSessionDirsGetTheirOwnReason(t *testing.T) {
 	if len(ops) == 0 {
 		t.Fatalf("no gate-write for %s", snap)
 	}
-	if v := Decide(Input{Operations: ops, Instance: inst}, Floor(), binder(holder), "default"); v.Reason != capReason(reasonGateWrite) {
-		t.Errorf("shell snapshot: reason %q, want %q", v.Reason, reasonGateWrite)
+	if v := Decide(Input{Operations: ops, Instance: inst}, Floor(), binder(holder), "default"); v.LogReason != logText(reasonGateWrite) {
+		t.Errorf("shell snapshot: reason %q, want %q", v.LogReason, logText(reasonGateWrite))
 	}
 }
 

@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/tsukumogami/niwa/internal/childoutput"
+	"github.com/tsukumogami/niwa/internal/shownurl"
 )
 
 // CloneOptions controls clone behavior.
@@ -57,7 +58,7 @@ func (c *Cloner) CloneWith(ctx context.Context, url, targetDir string, opts Clon
 	}
 
 	sha := isCommitSHA(opts.Ref)
-	ctx, shown := childoutput.HideURL(ctx, url)
+	ctx, _ = childoutput.HideURL(ctx, url)
 
 	cmd := gitCommand(ctx, cloneArgs(ctx, url, targetDir, opts)...)
 	if cmd.Env == nil {
@@ -67,7 +68,7 @@ func (c *Cloner) CloneWith(ctx context.Context, url, targetDir string, opts Clon
 	// classifyCloneFailure read git's words.
 	cmd.Env = append(cmd.Env, "LC_ALL=C")
 	if err := runGit(ctx, childoutput.StepClone, r, cmd); err != nil {
-		return false, fmt.Errorf("cloning %s: %w", shown, err)
+		return false, fmt.Errorf("cloning %s: %w", childoutput.ShownURL(ctx, shownurl.Source(url)), err)
 	}
 
 	if sha {
@@ -122,7 +123,7 @@ func ResolveCloneURL(orgRepo, protocol string) (string, error) {
 
 	parts := strings.SplitN(orgRepo, "/", 3)
 	if len(parts) != 2 || parts[0] == "" || parts[1] == "" {
-		return "", fmt.Errorf("invalid org/repo format: %q", orgRepo)
+		return "", fmt.Errorf("invalid org/repo format: %q", shownurl.Source(orgRepo))
 	}
 
 	org, repo := parts[0], parts[1]

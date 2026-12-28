@@ -30,8 +30,8 @@ func TestPassGivesAUnitsStoresOneLimit(t *testing.T) {
 
 	log := filepath.Join(canonicalTempDir(t), "calls")
 	newEnv := removalpass.NewRemovalEnv
-	removalpass.NewRemovalEnv = func(root, home, path string) *removal.Env {
-		e := newEnv(root, home, path)
+	removalpass.NewRemovalEnv = func(root, home, path string, opts ...removal.EnvOption) *removal.Env {
+		e := newEnv(root, home, path, opts...)
 		slow := filepath.Join(filepath.Dir(log), "git")
 		script := "#!/bin/sh\ncase \"$*\" in\n" +
 			"*/mirrors/*cat-file*) echo mirror >>'" + log + "'; sleep 4.5 ;;\n" +

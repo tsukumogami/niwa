@@ -263,7 +263,7 @@ func TestArmedHostNeverDecidesForAnUndispatchedSession(t *testing.T) {
 			setTestRoute(t, h.home, false)
 			h.w.cfg.Send = (&recordingSend{}).send
 		}
-		h.r.listing.Rows = append(h.r.listing.Rows, waitingRowFor(sessU, "sandbox request"))
+		h.r.listing.Rows = append(h.r.listing.Rows, h.stand(sessU))
 		runPasses(t, h.w, 1)
 		h.waitAct(t)
 		runPasses(t, h.w, 1)

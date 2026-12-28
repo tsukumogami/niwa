@@ -56,8 +56,8 @@ type HookSecretsRequest struct {
 	GlobalConfigDir string
 	// SkippedGlobalConfigDir is the personal config directory of a workspace
 	// that uses none (--skip-global). No secret resolves from it. An optional
-	// name that stands there isn't Absent, since an instance's own apply reads
-	// it all the same.
+	// name that stands there isn't Absent, since an apply reads it all the
+	// same in an instance made before `niwa create` recorded the choice.
 	SkippedGlobalConfigDir string
 	// GlobalConfigErr is why GlobalConfigDir couldn't be found. Set, it counts
 	// as a personal config that can't be read.
@@ -156,7 +156,7 @@ func readHookLayers(req HookSecretsRequest) (hookLayers, error) {
 			choices, err = RecordedChoices(req.WorkspaceRoot)
 		}
 		if err == nil {
-			l.overlay, _, err = overlayChosen(choices, req.ConfigSourceURL)
+			l.overlay, _, err = overlayChosen(context.Background(), choices, req.ConfigSourceURL)
 		}
 		if err != nil {
 			l.overlay = nil

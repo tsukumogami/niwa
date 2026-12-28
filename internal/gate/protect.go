@@ -385,6 +385,9 @@ func ResolveWrites(ws []shellops.WriteTarget, line func() ([]shellops.LiftTarget
 		}
 		var lifts, full []string
 		stop, sessionReason, globRoot := "", "", ""
+		// target is the path the refusal shows: of a glob, the match that is
+		// refused.
+		target := w.Path
 		globOver := false
 		if hasGlob(w.Path) && (filepath.IsAbs(w.Path) || e.Cwd != "") {
 			matches, over := e.expandGlob(w.Path, e.Cwd)
@@ -419,6 +422,9 @@ func ResolveWrites(ws []shellops.WriteTarget, line func() ([]shellops.LiftTarget
 					break
 				}
 				hit = protects(m, e)
+				if hit {
+					target = m
+				}
 				wakeHit = hit && WakeWrite(m, e)
 				parallelHit = hit && ParallelConfigWrite(m, e)
 				if hit && !wakeHit && (LiftPath(m, e) != "" || FullLiftPath(m, e, false) != "") {
@@ -467,13 +473,26 @@ func ResolveWrites(ws []shellops.WriteTarget, line func() ([]shellops.LiftTarget
 			}
 		}
 		if hit {
-			op := shellops.Operation{Kind: shellops.GateWrite, Dir: w.Dir, Via: w.Via, Encloses: encloses, FindWord: w.FindWord, FindQuote: w.FindQuote, FindChar: w.FindChar, LiftStop: stop, LiftPaths: lifts, LiftFull: full, GlobOver: globOver, GlobRoot: globRoot}
+			nameDir, byName := named[w]
+			if byName = byName && lifts == nil && full == nil; byName {
+				target = filepath.Clean(nameDir)
+			}
+			// A relative glob's match, and the directory of an input's name,
+			// is shown relative too, as the line would name it.
+			shown := target
+			if filepath.IsAbs(target) && (byName || !filepath.IsAbs(w.Path)) && !strings.HasPrefix(w.Path, "~") && e.Cwd != "" {
+				if rel, ok := strings.CutPrefix(target, filepath.Clean(e.Cwd)+"/"); ok {
+					shown = rel
+				}
+			}
+			op := shellops.Operation{Kind: shellops.GateWrite, Dir: w.Dir, Via: w.Via, Shown: ShownPath(shown, env), Encloses: encloses, FindWord: w.FindWord, FindQuote: w.FindQuote, FindChar: w.FindChar, LiftStop: stop, LiftPaths: lifts, LiftFull: full, GlobOver: globOver, GlobRoot: globRoot}
 			switch {
 			case wakeHit:
 				op.Reason = ReasonWakeFiles
 			case parallelHit:
 				op.Reason = ReasonParallelConfig
-			case named[w] && lifts == nil && full == nil:
+				op.Unplaced = !filepath.IsAbs(w.Path) && !filepath.IsAbs(e.Cwd)
+			case byName:
 				op.Reason = ReasonParallelName
 			case !hasGlob(w.Path):
 				op.Reason = ClaudeSessionWrite(w.Path, e)
@@ -482,6 +501,13 @@ func ResolveWrites(ws []shellops.WriteTarget, line func() ([]shellops.LiftTarget
 				// session directory's reason only when all of them lie in
 				// that one, and keeps the general reason otherwise.
 				op.Reason = sessionReason
+			}
+			if op.Reason == "" && !encloses && !globOver && stop == "" && lifts == nil && full == nil && LinkUnread(target, e) {
+				op.Reason = ReasonLinkUnread
+			}
+			if encloses || hasGlob(w.Path) && !globOver && enclosesProtected(target, e) {
+				op.Holds, op.HoldsRepo = heldName(target, e)
+				op.Removes = w.Removes
 			}
 			out = append(out, op)
 		} else if HomeUnreadParallel(w.Path, e) {
@@ -502,9 +528,9 @@ func ResolveWrites(ws []shellops.WriteTarget, line func() ([]shellops.LiftTarget
 // kept as the input. find's filters aren't read. Each directory is asked
 // about once, and a target without a Name, which is the same input whatever
 // the directory, is kept once. named holds the targets kept for their name
-// alone, in a harmless directory, so a refusal can say how to write the name
-// instead.
-func countedNames(ws []shellops.WriteTarget, env *PathEnv) (out []shellops.WriteTarget, named map[shellops.WriteTarget]bool) {
+// alone, each with the harmless directory it is written in, so a refusal can
+// show that directory and say how to write the name instead.
+func countedNames(ws []shellops.WriteTarget, env *PathEnv) (out []shellops.WriteTarget, named map[shellops.WriteTarget]string) {
 	if !slices.ContainsFunc(ws, func(w shellops.WriteTarget) bool { return w.NameIn != "" }) {
 		return ws, nil
 	}
@@ -512,7 +538,7 @@ func countedNames(ws []shellops.WriteTarget, env *PathEnv) (out []shellops.Write
 		env.built = newAnchors(*env)
 	}
 	harmless, kept := map[string]bool{}, map[shellops.WriteTarget]bool{}
-	named = map[shellops.WriteTarget]bool{}
+	named = map[shellops.WriteTarget]string{}
 	for _, w := range ws {
 		if w.NameRel {
 			// Its names may reach below NameIn (**/x), so the directory
@@ -536,8 +562,8 @@ func countedNames(ws []shellops.WriteTarget, env *PathEnv) (out []shellops.Write
 			if ok {
 				continue
 			}
-			if dirOK {
-				named[w] = true
+			if _, ok := named[w]; dirOK && !ok {
+				named[w] = dir
 			}
 			if kept[w] {
 				continue
@@ -1414,17 +1440,21 @@ func safeSuffix(suffix string) bool {
 // holdsProtected reports whether the existing directory dir directly holds a
 // directory or file the patterns protect, so removing, renaming or
 // replacing dir would take it along.
-func holdsProtected(dir string) bool {
+func holdsProtected(dir string) bool { return protectedIn(dir) != "" }
+
+// protectedIn returns the first of anyDepthNames the existing directory dir
+// directly holds, or "".
+func protectedIn(dir string) string {
 	info, err := os.Stat(dir)
 	if err != nil || !info.IsDir() {
-		return false
+		return ""
 	}
 	for _, n := range anyDepthNames {
 		if exists(filepath.Join(dir, n)) {
-			return true
+			return n
 		}
 	}
-	return false
+	return ""
 }
 
 // sameFile reports whether the existing file at p is one of the concrete
@@ -1444,16 +1474,50 @@ func (a *anchors) sameFile(p string) bool {
 			return true
 		}
 	}
-	return a.linkedCopy(info)
+	linked, _ := a.linkedCopy(info)
+	return linked
+}
+
+// LinkUnread reports whether a write to p, a path ProtectedWrite protects, is
+// refused only because p has another name and there are too many launch record
+// copies to tell whether it is one of theirs. It decides only the reason's
+// wording, which then doesn't say p is protected.
+func LinkUnread(p string, env PathEnv) bool {
+	written, resolved, ok := pathReadings(p, env.Cwd)
+	if !ok {
+		return false
+	}
+	a := newAnchors(env)
+	unread := false
+	for i, r := range append([]string{written}, resolved...) {
+		if patternProtected(splitFold(r)) || a.covers(r) || i > 0 && holdsProtected(r) {
+			return false
+		}
+		info, err := os.Stat(r)
+		if i == 0 || err != nil || !info.Mode().IsRegular() {
+			continue
+		}
+		for _, f := range a.concreteFiles() {
+			if fi, err := os.Stat(f); err == nil && os.SameFile(info, fi) {
+				return false
+			}
+		}
+		linked, sure := a.linkedCopy(info)
+		if linked && sure {
+			return false
+		}
+		unread = unread || linked
+	}
+	return unread
 }
 
 // linkedCopy reports whether info is one of the launch record copies under
-// another name. Each copy directory is flat: its entries are read on their
+// another name, and whether it could tell. Each copy directory is flat: its entries are read on their
 // own budget, and only a regular file with more than one link is compared.
 // Past the budget niwa can't tell which copy a multiply-linked target
 // shares its inode with, so such a target counts as one (fails closed); a
 // target with one link is no copy's other name.
-func (a *anchors) linkedCopy(info os.FileInfo) bool {
+func (a *anchors) linkedCopy(info os.FileInfo) (linked, sure bool) {
 	for _, d := range a.copyDirs {
 		entries, err := os.ReadDir(d)
 		if err != nil {
@@ -1461,7 +1525,7 @@ func (a *anchors) linkedCopy(info os.FileInfo) bool {
 		}
 		if len(entries) > maxRecordCopies {
 			if n, ok := linkCount(info); !ok || n > 1 {
-				return true
+				return true, false
 			}
 			continue
 		}
@@ -1477,11 +1541,11 @@ func (a *anchors) linkedCopy(info os.FileInfo) bool {
 				continue
 			}
 			if os.SameFile(info, fi) {
-				return true
+				return true, true
 			}
 		}
 	}
-	return false
+	return false, true
 }
 
 // concreteFiles lists the protected files that exist, bounded by

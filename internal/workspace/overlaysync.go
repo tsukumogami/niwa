@@ -4,12 +4,14 @@ import (
 	"context"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 
 	"github.com/tsukumogami/niwa/internal/childoutput"
+	"github.com/tsukumogami/niwa/internal/childproc"
 	"github.com/tsukumogami/niwa/internal/config"
+	"github.com/tsukumogami/niwa/internal/envtext"
+	"github.com/tsukumogami/niwa/internal/shownurl"
 	"github.com/tsukumogami/niwa/internal/source"
 )
 
@@ -33,10 +35,10 @@ import (
 // the decision and the work. The locked internals are called directly; the
 // exported wrappers would take the lock a second time and wait on it.
 func EnsureOverlaySnapshot(ctx context.Context, urlSlug, dir string, fetcher FetchClient, reporter *Reporter) (wasFreshClone bool, rank int, err error) {
+	defer func() { err = envtext.Fault(ctx, err) }()
 	src, parseErr := parseOverlaySlug(urlSlug)
 	if parseErr != nil {
-		if _, shown := childoutput.HideURL(ctx, urlSlug); shown != urlSlug {
-			// parseErr quotes the URL too.
+		if shown := childoutput.ShownURL(ctx, shownurl.Source(urlSlug)); shown != urlSlug {
 			return true, 0, fmt.Errorf("overlay: %q names no repository", shown)
 		}
 		return true, 0, fmt.Errorf("overlay: parse %q: %w", urlSlug, parseErr)
@@ -113,13 +115,13 @@ func parseOverlaySlug(slug string) (source.Source, error) {
 	if strings.HasPrefix(slug, "git@") {
 		colon := strings.IndexByte(slug, ':')
 		if colon < 0 {
-			return source.Source{}, fmt.Errorf("malformed SSH URL %q", slug)
+			return source.Source{}, fmt.Errorf("malformed SSH URL %q", shownurl.Source(slug))
 		}
 		host := strings.TrimPrefix(slug[:colon], "git@")
 		ownerRepo := strings.TrimSuffix(slug[colon+1:], ".git")
 		parts := strings.SplitN(ownerRepo, "/", 2)
 		if len(parts) != 2 {
-			return source.Source{}, fmt.Errorf("malformed SSH path %q", ownerRepo)
+			return source.Source{}, fmt.Errorf("malformed SSH path %q", shownurl.Source(ownerRepo))
 		}
 		s := source.Source{Owner: parts[0], Repo: parts[1]}
 		if host != "github.com" {
@@ -140,7 +142,7 @@ func parseOverlaySlug(slug string) (source.Source, error) {
 	withoutScheme = strings.TrimSuffix(withoutScheme, ".git")
 	parts := strings.SplitN(withoutScheme, "/", 3)
 	if len(parts) < 3 {
-		return source.Source{}, fmt.Errorf("URL %q missing owner/repo", slug)
+		return source.Source{}, fmt.Errorf("URL %q missing owner/repo", shownurl.Source(slug))
 	}
 	host, owner, repo := parts[0], parts[1], parts[2]
 	s := source.Source{Owner: owner, Repo: repo}
@@ -175,8 +177,8 @@ func splitLocalPath(p string) (owner, repo string) {
 // snapshot at dir. Reads the provenance marker; falls back to
 // `git -C dir rev-parse HEAD` when the dir is still a legacy working
 // tree (covers the apply window between Issue 4 and the Issue 5 lazy
-// migration).
-func HeadSHA(dir string) (string, error) {
+// migration). The end of ctx doesn't stop git.
+func HeadSHA(ctx context.Context, dir string) (string, error) {
 	if provenanceMarkerExists(dir) {
 		prov, err := ReadProvenance(dir)
 		if err != nil {
@@ -184,7 +186,7 @@ func HeadSHA(dir string) (string, error) {
 		}
 		return prov.ResolvedCommit, nil
 	}
-	out, err := exec.Command("git", "-C", dir, "rev-parse", "HEAD").Output()
+	out, err := childproc.Command(context.WithoutCancel(ctx), "git", "-C", dir, "rev-parse", "HEAD").Output()
 	if err != nil {
 		return "", fmt.Errorf("reading HEAD SHA: %w", err)
 	}

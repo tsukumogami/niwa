@@ -621,7 +621,8 @@ type discarder struct {
 }
 
 // deleteStagedRecordFunc is the seam over watch.DeleteStagedRecord for
-// discard's last step, so a test can make the delete fail.
+// discard's last step and a pass's discardStagedRecord, so a test can make the
+// delete fail.
 var deleteStagedRecordFunc = watch.DeleteStagedRecord
 
 // discardWhy removes one staged review or document session in a fixed order.
@@ -634,7 +635,9 @@ var deleteStagedRecordFunc = watch.DeleteStagedRecord
 //     koto confirms none is left open (withdrawReviewNeeds). A review kept
 //     here is whole.
 //  3. mark-handled: the pull request is recorded at the head the last pass
-//     saw, so the next pass doesn't stage it again.
+//     saw, so the next pass doesn't stage it again. An ended review leaves a
+//     later one's mark (handledByLaterReview). For a review with an older list
+//     see olderReview.
 //  4. wait: the review's koto wait is ended.
 //  5. session: claude stop and claude rm, with the rule asked in between.
 //  6. instance: for a document the decision read on the stopped session, then
@@ -700,6 +703,8 @@ func (d *discarder) discardWhy(row discardRow) removalpass.KeepWhy {
 	} else if d.src.DiscardsSession && (!workspace.ValidSessionID(rec.SessionID) || !watch.IsSafeHandle(rec.ShortID)) {
 		return removalpass.FailedWhy(d.unusableSessionWhy(rec))
 	}
+	// Read before the pre-removal command runs, which may move the draft.
+	older := readOlderReview(rec)
 	if present {
 		// What an earlier removal staged and didn't finish deleting would read
 		// to the rule as work.
@@ -749,9 +754,23 @@ func (d *discarder) discardWhy(row discardRow) removalpass.KeepWhy {
 	}
 
 	d.step = clidoc.DiscardStepMarkHandled
-	// A record that holds no head leaves the mark its stage made.
-	if head := watch.RecordHeadCommit(rec); head != "" && !rec.IsDocument() {
-		if err := watch.AppendHandled(d.root, rec.Owner, rec.Repo, rec.Number, head); err != nil {
+	// A record that holds no head leaves the mark its stage made. So does a
+	// review with an older list, unless its draft is for the head: that head may
+	// be one it was never given, or its draft can't be read. settle has the last
+	// word on its mark.
+	head := watch.RecordHeadCommit(rec)
+	if older != nil && older.drafted != head {
+		head = ""
+	}
+	if head != "" && !rec.IsDocument() {
+		// Each review has a name, and so a record, of its own: an ended one can
+		// still be here after its pull request was staged again, and then leaves
+		// the later review's mark.
+		later, err := handledByLaterReview(d.root, rec)
+		if err == nil && !later {
+			err = watch.AppendHandled(d.root, rec.Owner, rec.Repo, rec.Number, head)
+		}
+		if err != nil {
 			return removalpass.FailedWhy("its pull request couldn't be recorded as handled, so nothing was removed: " + removal.ScrubEvidence(err.Error(), 400))
 		}
 	}
@@ -850,6 +869,7 @@ func (d *discarder) discardWhy(row discardRow) removalpass.KeepWhy {
 	if err := deleteStagedRecordFunc(d.root, row.handle); err != nil {
 		return removalpass.FailedWhy("its session and instance are gone, but its staged record couldn't be deleted: " + removal.ScrubEvidence(err.Error(), 400))
 	}
+	older.settle(d.out, d.root, rec)
 	reapDiscardedReview(d.onReap, d.root, rec)
 	if d.src.Name == watch.SourceDocuments {
 		// The record is gone and no decision was recorded, so nothing in the
@@ -859,6 +879,25 @@ func (d *discarder) discardWhy(row discardRow) removalpass.KeepWhy {
 		}
 	}
 	return removalpass.KeepWhy{}
+}
+
+// handledByLaterReview reports whether rec's review has ended and its pull
+// request is recorded as handled at another commit than the one rec was last
+// given. A review whose instance was kept can stay on record while a pass
+// stages the pull request again at a new commit, and recording the ended
+// review's own head then would have that commit staged a second time. It is
+// false for a live review, whose head is the last one a pass saw, and for a
+// record that names no commit it was given.
+func handledByLaterReview(root string, rec watch.StagedRecord) (bool, error) {
+	if rec.DispatchedSHA == "" || stagedInstanceLiveFunc(defaultJobsDir(), rec.InstancePath) {
+		return false, nil
+	}
+	handled, err := watch.LoadHandledSet(root)
+	if err != nil {
+		return false, err
+	}
+	at := handled[watch.HandledIdentity(rec.Owner, rec.Repo, rec.Number)]
+	return at != "" && at != rec.DispatchedSHA, nil
 }
 
 // discardedDraft is the review's draft as a path the person discards with the

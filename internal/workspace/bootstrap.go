@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/tsukumogami/niwa/internal/shownurl"
 	"github.com/tsukumogami/niwa/internal/source"
 	"github.com/tsukumogami/niwa/internal/worktree"
 )
@@ -184,7 +185,7 @@ func RunBootstrap(ctx context.Context, params BootstrapParams) (BootstrapResult,
 	// records ZERO git invocations.
 	if !params.Src.IsGitHub() {
 		return BootstrapResult{}, fmt.Errorf("%w: bootstrap supports only GitHub sources in v1; got host=%s",
-			ErrBootstrapNonGitHub, params.Src.Host)
+			ErrBootstrapNonGitHub, shownurl.Host(params.Src.Host))
 	}
 
 	if params.GitInvoker == nil {

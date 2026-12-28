@@ -192,7 +192,7 @@ func TestRoleWritesNeverLifted(t *testing.T) {
 	}
 	// A copy into a directory holding one, which names the file instead.
 	for _, cmd := range []string{"cp -r src public/dot-niwa/.niwa/hooks", "cp a.sh public/dot-niwa/.niwa/hooks/held"} {
-		wantVerdict(t, cmd, decideWrite(t, cmd, inst, env, b), VerdictDeny, "write the destination file in full")
+		wantVerdict(t, cmd, decideWrite(t, cmd, inst, env, b), VerdictDeny, "write the file in full")
 	}
 	// The same nested path after a copy or move that could put a link on its
 	// way: the line is refused before the path is.

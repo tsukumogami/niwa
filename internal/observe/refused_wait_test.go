@@ -172,24 +172,20 @@ func TestTheWaitOutlivesARestart(t *testing.T) {
 	h.wantRequests(t, "once the wait is over", 1)
 }
 
-// TestAnotherDialogInTheSessionDoesNotWait has the session go on to another
-// call after a refusal. The wait was the first call's.
-func TestAnotherDialogInTheSessionDoesNotWait(t *testing.T) {
+// TestAnotherPromptAfterARefusalWaitsItsOwnTime has the session go on to
+// another call after a refusal. The refusal was the first call's, and the
+// next prompt waits from its own first pass.
+func TestAnotherPromptAfterARefusalWaitsItsOwnTime(t *testing.T) {
 	h, clock := newPassHarness(t, refusedWith(WhyNoAuthority))
-	h.r.listing = runner.Listing{Rows: []runner.Row{waitingRowFor(sessA, "permission prompt")}}
 	call := func(id string) {
 		t.Helper()
-		body := `{"type":"user","uuid":"u-0","message":{}}` + "\n" +
-			`{"type":"assistant","uuid":"turn-1","message":{"stop_reason":"tool_use","content":[{"type":"tool_use","id":"` + id + `","name":"Bash","input":{}}]}}` + "\n"
-		if err := os.WriteFile(h.transcript, []byte(body), 0o600); err != nil {
-			t.Fatal(err)
-		}
+		h.open(sessA, id+" Bash")
 	}
 	call("toolu_1")
 	// The first pass has no earlier transcript size to compare with.
 	pass(t, h.w)
 	seen := armAt.Add(-time.Hour)
-	if err := WriteUnstickState(h.home, sessA, UnstickState{Class: ClassPermissionPrompt, CallID: "toolu_1", FirstSeen: seen, Updated: seen}); err != nil {
+	if err := WriteUnstickState(h.home, sessA, UnstickState{Class: ClassPermissionPrompt, PromptID: h.identity(sessA), CallID: "toolu_1", FirstSeen: seen, Updated: seen}); err != nil {
 		t.Fatal(err)
 	}
 	clock.add(passEvery)
@@ -203,6 +199,14 @@ func TestAnotherDialogInTheSessionDoesNotWait(t *testing.T) {
 
 	call("toolu_2")
 	clock.add(passEvery)
+	next := clock.now()
+	for ; clock.now().Sub(next) < DialogWait; clock.add(passEvery) {
+		pass(t, h.w)
+		if st := h.state(t); !st.FirstSeen.Equal(next) || !st.RefusedAt.IsZero() {
+			t.Fatalf("on the next call the state = %+v, want it new at %v", st, next)
+		}
+	}
+	h.wantRequests(t, "before the next call's own wait is over", 1)
 	pass(t, h.w)
 	h.waitAct(t)
 	h.wantRequests(t, "on the next call", 2)
@@ -214,11 +218,11 @@ func TestAnotherDialogInTheSessionDoesNotWait(t *testing.T) {
 // TestANewDialogDropsTheRefusal covers the two other ways a dialog ends: one
 // of another class takes its place, or the session leaves it.
 func TestANewDialogDropsTheRefusal(t *testing.T) {
-	st := UnstickState{Class: ClassPermissionPrompt, FirstSeen: armAt, CallID: "toolu_1", RefusedAt: armAt}
-	if got := st.onDialog(ClassPermissionPrompt, "toolu_1", armAt); !got.RefusedAt.Equal(armAt) {
+	st := UnstickState{Class: ClassPermissionPrompt, FirstSeen: armAt, PromptID: "p1", CallID: "toolu_1", RefusedAt: armAt}
+	if got := st.onDialog(ClassPermissionPrompt, "toolu_1", "p1", armAt); !got.RefusedAt.Equal(armAt) {
 		t.Errorf("the same dialog lost its refusal: %+v", got)
 	}
-	if got := st.onDialog(ClassQuestionDialog, "toolu_1", armAt); !got.RefusedAt.IsZero() {
+	if got := st.onDialog(ClassQuestionDialog, "toolu_1", "", armAt); !got.RefusedAt.IsZero() {
 		t.Errorf("a dialog of another class keeps the refusal: %+v", got)
 	}
 	st.clearDialog()
@@ -307,10 +311,10 @@ func TestOneActGoesBackOutOfTwoBegunTogether(t *testing.T) {
 		t.Fatal(err)
 	}
 	seen := armAt.Add(-time.Hour)
-	if err := WriteUnstickState(h.home, sessB, UnstickState{Class: ClassPermissionPrompt, FirstSeen: seen, Updated: seen}); err != nil {
+	h.r.listing = runner.Listing{Rows: []runner.Row{h.stand(sessA), h.stand(sessB)}}
+	if err := WriteUnstickState(h.home, sessB, UnstickState{Class: ClassPermissionPrompt, PromptID: h.identity(sessB), FirstSeen: seen, Updated: seen}); err != nil {
 		t.Fatal(err)
 	}
-	h.r.listing = runner.Listing{Rows: []runner.Row{waitingRowFor(sessA, "sandbox request"), waitingRowFor(sessB, "sandbox request")}}
 	h.w.cfg.Unstick = func(_ context.Context, m Marker, req UnstickRequest) UnstickResult {
 		if m.SessionID == sessA {
 			return refusedWith(WhyNoAuthority)(req)
@@ -414,9 +418,9 @@ func TestTheWaitMovesWithTheSessionsID(t *testing.T) {
 		at   func(UnstickState) time.Time
 	}{
 		"on a dialog": {
-			waitingRowFor(sessB, "sandbox request"),
+			waitingRowFor(sessB, "input needed"),
 			func(at time.Time) UnstickState {
-				return UnstickState{Class: ClassPermissionPrompt, FirstSeen: at.Add(-time.Hour), RefusedAt: at, Updated: at}
+				return UnstickState{Class: ClassQuestionDialog, FirstSeen: at.Add(-time.Hour), RefusedAt: at, Updated: at}
 			},
 			func(st UnstickState) time.Time { return st.RefusedAt },
 		},

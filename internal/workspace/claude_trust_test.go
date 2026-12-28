@@ -51,7 +51,7 @@ func newTrustFixture(t *testing.T) *trustFixture {
 	a.DeveloperHome = home
 	a.prunePluginRecords = nil
 	a.reconcileMarketplaces = nil
-	a.headSHA = func(string) (string, error) { return "abc123", nil }
+	a.headSHA = func(context.Context, string) (string, error) { return "abc123", nil }
 	out := &syncBuffer{}
 	a.Reporter = NewReporterWithTTY(out, false)
 

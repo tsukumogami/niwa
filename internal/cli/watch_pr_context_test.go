@@ -83,9 +83,7 @@ func TestStageReview_PRContext(t *testing.T) {
 		if len(fakes.fetches) != 0 || len(fakes.launches) != 0 {
 			t.Errorf("head fetches = %d, launches = %d, want none", len(fakes.fetches), len(fakes.launches))
 		}
-		if _, err := watch.LoadStagedRecord(root, "watch_acme_widget_7"); err == nil {
-			t.Errorf("the PR was recorded as staged after the context fetch failed")
-		}
+		assertNoReviewRecord(t, root)
 	})
 }
 
