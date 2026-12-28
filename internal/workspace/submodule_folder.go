@@ -5,12 +5,25 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
+	"unicode"
 )
 
 // UnseenLead is what a message says before the paths UnseenInSubmodules gives.
-const UnseenLead = "files git's status doesn't show, where a submodule has no repository"
+const UnseenLead = "content git's status doesn't show, where a submodule has no repository"
+
+// ShownName is a path as a message names it: as it is, or quoted when it holds a
+// character that doesn't print. What prints a message drops such characters
+// (scrub.ScrubEvidence), and the message would then name, for deletion too, a
+// folder that isn't there.
+func ShownName(name string) string {
+	if strings.ContainsFunc(name, func(r rune) bool { return !unicode.IsPrint(r) || r == unicode.ReplacementChar }) {
+		return strconv.Quote(name)
+	}
+	return name
+}
 
 // UnseenInSubmodules is what the working tree at treeDir has where the index
 // records a submodule and no repository is checked out: a folder that isn't

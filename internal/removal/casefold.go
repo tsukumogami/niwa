@@ -117,10 +117,9 @@ func settleEntries(workTree string, entries []statusEntry, index []indexEntry) (
 }
 
 // checkoutsAt is the path of each submodule in index whose folder in workTree has a
-// .git entry. settleEntries leaves such a folder to the walk, and the later looks
-// walk nothing, so they compare this list: a repository that is new in it was never
-// judged. One that can't be looked at counts as there.
-func checkoutsAt(workTree string, index []indexEntry) []string {
+// .git entry. settleEntries leaves such a folder to the walk, and a snapshot walks
+// nothing, so snapshots compare this list: one that is new in it was never judged.
+func checkoutsAt(workTree string, index []indexEntry) ([]string, error) {
 	var out []string
 	for _, ie := range index {
 		if !ie.Submodule || slices.Contains(out, ie.Path) {
@@ -131,15 +130,19 @@ func checkoutsAt(workTree string, index []indexEntry) []string {
 			continue // a file or link in the folder's place, which settleEntries lists
 		}
 		_, err := os.Lstat(filepath.Join(dir, ".git"))
-		if err == nil || !errors.Is(err, fs.ErrNotExist) && !errors.Is(err, unix.ENOTDIR) {
-			out = append(out, ie.Path)
+		if errors.Is(err, fs.ErrNotExist) || errors.Is(err, unix.ENOTDIR) {
+			continue
 		}
+		if err != nil {
+			return nil, fmt.Errorf("looking into the submodule's folder %s: %s", shownName(ie.Path), errText(err))
+		}
+		out = append(out, ie.Path)
 	}
-	return out
+	return out, nil
 }
 
-// checkoutDiffs names each submodule of the repository rel that has a repository in
-// its folder in after and had none in before.
+// checkoutDiffs names the .git entry of each submodule of the repository rel that
+// is in after and not in before.
 func checkoutDiffs(rel string, before, after []string) []string {
 	var out []string
 	for _, p := range after {
@@ -149,7 +152,7 @@ func checkoutDiffs(rel string, before, after []string) []string {
 		if rel != "." && rel != "" {
 			p = rel + "/" + p
 		}
-		out = append(out, p+" (new repository)")
+		out = append(out, shownName(p+"/.git")+" (new)")
 	}
 	return out
 }

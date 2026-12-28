@@ -51,7 +51,7 @@ func TestLaterLooksSeeARepositoryInASubmodulesEmptyFolder(t *testing.T) {
 				}
 				a.put(t, p.owner, p.name)
 				after := look(v)
-				want := p.rel + "/" + p.name + " (new repository)"
+				want := p.rel + "/" + p.name + "/.git (new)"
 				for by, diffs := range map[string][]string{
 					"RuleDifferences":  after.RuleDifferences(v),
 					"CompareSnapshots": CompareSnapshots(before, after, nil),
@@ -88,8 +88,8 @@ func TestLaterLooksSeeARepositoryThatCameDuringTheFirst(t *testing.T) {
 				t.Fatal("nothing was put there")
 			}
 			diffs := pol.Env.TakeSnapshot(context.Background(), v, f.instance, f.instance, nil).RuleDifferences(v)
-			if !strings.Contains(strings.Join(diffs, "\n"), "tools/app/lib (new repository)") {
-				t.Errorf("verdict %s, differences %q; want tools/app/lib (new repository)", v.Kind, diffs)
+			if !strings.Contains(strings.Join(diffs, "\n"), "tools/app/lib/.git (new)") {
+				t.Errorf("verdict %s, differences %q; want tools/app/lib/.git (new)", v.Kind, diffs)
 			}
 		})
 	}

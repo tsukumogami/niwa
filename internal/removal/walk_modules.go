@@ -7,9 +7,9 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"strconv"
 	"strings"
-	"unicode"
+
+	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
 // maxStoreConfigBytes caps the config files read to tell git's from another
@@ -189,16 +189,8 @@ func holdsObjects(dir string) (bool, error) {
 	return false, nil
 }
 
-// shownName is a path as a message names it: as it is, or quoted when it holds a
-// character that doesn't print. What prints a message drops such characters
-// (scrub.ScrubEvidence), and the message would then name, for deletion too, a
-// folder that isn't there.
-func shownName(name string) string {
-	if strings.ContainsFunc(name, func(r rune) bool { return !unicode.IsPrint(r) || r == unicode.ReplacementChar }) {
-		return strconv.Quote(name)
-	}
-	return name
-}
+// shownName is workspace.ShownName.
+func shownName(name string) string { return workspace.ShownName(name) }
 
 // showNames is text with the name of every repository found, and each of paths,
 // as shownName gives it. It works on the finished text because the names get into

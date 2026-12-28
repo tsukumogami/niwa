@@ -43,7 +43,7 @@ type foundRepo struct {
 	// directory; ViaFile is one a .git file names.
 	Structural, InModules, ViaFile bool
 	// submodule is a store scanModules found, which can be read with no work
-	// tree. InModules alone is also set for a store that something else led to.
+	// tree. InModules alone doesn't say so.
 	submodule bool
 	// wtInfo and gitInfo are what the walk saw at the work tree and the git
 	// directory, so the check can tell the directory git is about to run
@@ -493,7 +493,7 @@ func (w *walker) scanGitDir(gitDir string) {
 }
 
 // scanWorktrees records the worktree admin directories in gitDir's worktrees/,
-// and the stores of the submodules checked out in those worktrees, which git
+// and the stores of the submodules checked out there now or earlier, which git
 // keeps in the admin directory.
 func (w *walker) scanWorktrees(gitDir string) {
 	trees := filepath.Join(gitDir, "worktrees")

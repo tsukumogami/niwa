@@ -343,7 +343,9 @@ func (e *Env) readRepoState(ctx context.Context, r RepoRead, instancePath, at st
 			return nil, err
 		}
 		st.status, st.versions = statusKeys(entries), indexVersions(entries)
-		st.checkouts = checkoutsAt(dirs.WorkTree, index)
+		if st.checkouts, err = checkoutsAt(dirs.WorkTree, index); err != nil {
+			return nil, err
+		}
 	}
 	if r.prunable || dirs.NoTree {
 		staged, err := e.readTreelessIndex(ctx, dirs)
@@ -583,7 +585,7 @@ func worktreeHeads(worktrees map[string]string) []string {
 // CompareSnapshots compares a later snapshot with an earlier one and
 // returns every difference. A repository in the earlier snapshot that the
 // later one lacks, a flagged key, a status, index or staged entry that is
-// new or gone, a staged version that changed, a repository that is new in a
+// new or gone, a staged version that changed, a .git entry that is new in a
 // submodule's folder, a ref that is new, has moved
 // or is gone, a stash entry that is new or gone, a worktree whose HEAD,
 // branch or flags changed, a record under .niwa that is new, changed or gone,

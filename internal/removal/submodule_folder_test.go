@@ -67,7 +67,7 @@ func eachSubmodulePlace(t *testing.T, test func(t *testing.T, p submodulePlace))
 }
 
 func TestFilesWhereASubmoduleHasNoRepositoryKeep(t *testing.T) {
-	const unseen = "files git's status doesn't show, where a submodule has no repository: "
+	const unseen = "content git's status doesn't show, where a submodule has no repository: "
 	for _, c := range []struct {
 		name string
 		put  func(t *testing.T, p submodulePlace)
@@ -147,6 +147,45 @@ func TestSubmoduleFolderThatCantBeReadKeeps(t *testing.T) {
 		closeDir(t, p.dir(), 0)
 		p.keepsNaming(t, "permission denied")
 	})
+	// Its entries can be listed, but nothing says whether a .git is one of them.
+	t.Run("but can be listed", func(t *testing.T) {
+		eachSubmodulePlace(t, func(t *testing.T, p submodulePlace) {
+			p.uninitialized(t)
+			closeDir(t, p.dir(), 0o400)
+			v := Evaluate(context.Background(), p.unit(), p.policy(t))
+			keepWith(t, v, p.rel+": looking into the submodule's folder "+p.name+": permission denied")
+		})
+	})
+}
+
+// A path with characters that don't print is shown quoted, with those characters
+// spelled out.
+func TestSubmoduleFolderIsShownQuoted(t *testing.T) {
+	const name = "l\x1b[2Kib"
+	f := newModuleFixture(t)
+	head := strings.TrimSpace(gitRun(t, f.clone, "rev-parse", "HEAD"))
+	gitRun(t, f.clone, "update-index", "--add", "--cacheinfo", "160000,"+head+","+name)
+	gitRun(t, f.clone, "commit", "-q", "-m", "add a submodule")
+	gitRun(t, f.clone, "push", "-q", "origin", "main")
+	dir := filepath.Join(f.clone, name)
+	if err := os.Mkdir(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	pol := f.policy(t)
+	empty := Evaluate(context.Background(), f.unit(), pol)
+	if empty.Kind != Reap {
+		t.Fatalf("verdict %s: %+v", empty.Kind, empty.Checks)
+	}
+	writeFile(t, filepath.Join(dir, "new.txt"), "new\n")
+	v := Evaluate(context.Background(), f.unit(), pol)
+	keepWith(t, v, "tools/app: content git's status doesn't show, where a submodule has no repository: ", `"l\x1b[2Kib/"`)
+	noKeepWith(t, v, "\x1b")
+	dropAll(t, filepath.Join(dir, "new.txt"))
+	gitRun(t, dir, "init", "-q")
+	diffs := pol.Env.TakeSnapshot(context.Background(), empty, f.instance, f.instance, nil).RuleDifferences(empty)
+	if want := `"tools/app/l\x1b[2Kib/.git" (new)`; !slices.Contains(diffs, want) {
+		t.Errorf("differences %q; want %q", diffs, want)
+	}
 }
 
 // A .git entry that leads to no repository keeps too: the search for repositories

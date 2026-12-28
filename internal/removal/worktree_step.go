@@ -58,7 +58,8 @@ func FindWorktrees(ctx context.Context, instance string) []Worktree {
 }
 
 // WorktreeStatus runs git status in the worktree and returns each entry it
-// reports, modified and untracked alike, as "<kind> <path>" in sorted
+// reports, modified and untracked alike, and what it leaves out where a
+// submodule has no repository (settleEntries), as "<kind> <path>" in sorted
 // order; git-ignored paths aren't asked for. Like every status on the
 // removal path, the configuration is read again right before it and right
 // after, and a key that keeps, or a read that fails, is the error. One found

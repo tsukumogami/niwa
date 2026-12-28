@@ -522,9 +522,13 @@ func scanWorkingTree(treeDir, treePath, repo, name string, nested map[string]boo
 		})
 	}
 	if len(unseen) > 0 {
+		shown := make([]string, len(unseen))
+		for i, p := range unseen {
+			shown[i] = ShownName(p)
+		}
 		losses = append(losses, Loss{
 			Kind:   LossUntracked,
-			Detail: UnseenLead + ": " + someFiles(unseen),
+			Detail: UnseenLead + ": " + someFiles(shown),
 			Path:   treePath,
 			Files:  unseen,
 			Unseen: true,

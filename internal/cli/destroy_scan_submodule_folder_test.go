@@ -104,7 +104,7 @@ func TestDestroyScanSubmodule_FindsFilesWhereItHasNoRepository(t *testing.T) {
 				if c.file {
 					shown = p.name
 				}
-				want := p.repo + "|" + string(workspace.LossUntracked) + "||files git's status doesn't show, where a submodule has no repository: " + shown
+				want := p.repo + "|" + string(workspace.LossUntracked) + "||content git's status doesn't show, where a submodule has no repository: " + shown
 				got := p.scan(t)
 				for _, f := range got {
 					if filepath.ToSlash(f) == want {
@@ -114,6 +114,22 @@ func TestDestroyScanSubmodule_FindsFilesWhereItHasNoRepository(t *testing.T) {
 				t.Errorf("findings %q; want %q", got, want)
 			})
 		})
+	}
+}
+
+// A path with characters that don't print is shown quoted, with those characters
+// spelled out.
+func TestDestroyScanSubmodule_ShowsTheFolderQuoted(t *testing.T) {
+	const name = "s\x1b[2Kub"
+	s := newScanSubmodules(t)
+	head := passGitOut(t, s.clone, "rev-parse", "HEAD")
+	passGit(t, s.clone, "update-index", "--add", "--cacheinfo", "160000,"+strings.TrimSpace(head)+","+name)
+	passGit(t, s.clone, "commit", "-q", "-m", "add a submodule")
+	passGit(t, s.clone, "push", "-q", "origin", "HEAD")
+	writeTestFile(t, filepath.Join(s.clone, name, "new.txt"), "new\n")
+	const want = `where a submodule has no repository: "s\x1b[2Kub/"`
+	if got := s.scan(t); len(got) != 1 || !strings.HasSuffix(got[0], want) {
+		t.Errorf("findings %q; want one that ends with %q", got, want)
 	}
 }
 
@@ -174,5 +190,5 @@ func TestResetCheck_FilesWhereASubmoduleHasNoRepositoryRefuse(t *testing.T) {
 	}
 	writeTestFile(t, filepath.Join(sub, "new.txt"), "new\n")
 	err, stderr := runResetCheck(t)
-	assertResetRefused(t, root, err, stderr, "app: files git's status doesn't show, where a submodule has no repository: sub/")
+	assertResetRefused(t, root, err, stderr, "app: content git's status doesn't show, where a submodule has no repository: sub/")
 }

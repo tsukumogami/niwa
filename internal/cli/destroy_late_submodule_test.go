@@ -65,8 +65,8 @@ func TestDestroyWorkspace_ARepositoryInASubmodulesEmptyFolderKeepsTheInstance(t 
 					}
 					return
 				}
-				if err == nil || !strings.Contains(err.Error(), "app/sub (new repository)") {
-					t.Errorf("destroy --workspace = %v; want a refusal naming app/sub (new repository)\n%s", err, stderr)
+				if err == nil || !strings.Contains(err.Error(), "app/sub/.git (new)") {
+					t.Errorf("destroy --workspace = %v; want a refusal naming app/sub/.git (new)\n%s", err, stderr)
 				}
 				if _, err := os.Lstat(filepath.Join(clone, "sub", a.left)); err != nil {
 					t.Errorf("the work is gone: %v", err)

@@ -941,12 +941,14 @@ func (t repoTarget) workTreeChecks(ctx context.Context, e *Env, opts callOpts, r
 	if indexErr == nil {
 		entries, indexErr = settleEntries(t.Dirs.WorkTree, entries, index)
 	}
+	if indexErr == nil {
+		w.checkouts, indexErr = checkoutsAt(t.Dirs.WorkTree, index)
+	}
 	if indexErr != nil {
 		keepAt(&w.errs, indexErr.Error())
 	}
 	w.status, w.index = entries, index
 	w.read = statusErr == nil && warn == "" && indexErr == nil
-	w.checkouts = checkoutsAt(t.Dirs.WorkTree, index)
 	if t.walk != nil && t.walk.gitEntries[filepath.Join(t.Dirs.WorkTree, ".git")] {
 		// One that came after the walk was here wasn't judged. Left out, it is
 		// new to the later looks.
@@ -957,7 +959,7 @@ func (t repoTarget) workTreeChecks(ctx context.Context, e *Env, opts callOpts, r
 
 	modified := map[string]bool{}
 	var modShown, modPaths, untrackedShown, untrackedPaths, ignoredShown, ignoredPaths, discarded []string
-	var unseenShown, unseenPaths []string
+	var unseen, unseenShown, unseenPaths []string
 	for _, en := range entries {
 		p := strings.TrimSuffix(en.Path, "/")
 		isDir := strings.HasSuffix(en.Path, "/")
@@ -995,7 +997,8 @@ func (t repoTarget) workTreeChecks(ctx context.Context, e *Env, opts callOpts, r
 				continue
 			}
 			if en.Unseen {
-				unseenShown = append(unseenShown, en.Path)
+				unseen = append(unseen, en.Path)
+				unseenShown = append(unseenShown, shownName(en.Path))
 				unseenPaths = append(unseenPaths, inst(p))
 			} else if ignored {
 				ignoredShown = append(ignoredShown, en.Path)
@@ -1046,7 +1049,7 @@ func (t repoTarget) workTreeChecks(ctx context.Context, e *Env, opts callOpts, r
 	if w.read {
 		// A released path is compared too: the move takes the files the rule
 		// saw, so one added to a released directory since must keep the unit.
-		loose := slices.Concat(untrackedShown, unseenShown, ignoredShown)
+		loose := slices.Concat(untrackedShown, unseen, ignoredShown)
 		w.prints = fingerprintLoose(t.Dirs.WorkTree, append(loose, discarded...))
 		for _, fp := range w.prints {
 			if fingerprintIsUnread(fp) {
@@ -1517,7 +1520,7 @@ type indexEntry struct {
 
 // IndexFlags is the index read of a repository with a work tree: every
 // tracked path with its ls-files -v tag and whether it is a submodule. The
-// re-read and the check after the flip repeat it and compare.
+// re-read and the check after the flip repeat it and compare paths and tags.
 func (e *Env) IndexFlags(ctx context.Context, gitDir, workTree string) ([]indexEntry, error) {
 	return listIndex(ctx, e, repoDirs{GitDir: gitDir, WorkTree: workTree}, callOpts{})
 }
