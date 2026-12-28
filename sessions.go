@@ -68,6 +68,7 @@ type Session struct {
 
 	DispatchRole string // none when the session was dispatched in no role
 	SessionRole  string // pr-reviewer for a review niwa watch started, else none
+	Throwaway    bool   // dispatched under a name that begins with throwaway_dont_approve_: it exists only for a test
 
 	// Held is true while the session is set aside until a person answers.
 	// The three fields after it describe the hold. HoldUnreadable is true
@@ -181,6 +182,7 @@ func projectSession(r sessionlist.Row) Session {
 		Created:       timeOf(r.Created),
 		DispatchRole:  r.DispatchRole,
 		SessionRole:   r.SessionRole,
+		Throwaway:     r.Throwaway,
 	}
 	if h := r.Session.HeldForPerson; h != nil {
 		s.Held, s.HoldReason, s.HeldAt, s.HoldUnreadable = true, enginebase.Text(h.Reason), timeOf(h.SetAt), h.Unreadable

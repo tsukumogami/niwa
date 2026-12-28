@@ -165,6 +165,12 @@ func DispatchRoles() []string {
 	return []string{DispatchRoleDirector, DispatchRoleManager, DispatchRoleWorker, DispatchRoleNone}
 }
 
+// ThrowawayPrefix begins the slug of a session niwa dispatch --throwaway
+// started, so that a person who sees one of its permission prompts knows not to
+// approve it. The recorded name is the only mark such a session has: a
+// niwa.session.list/v1 row's throwaway is read from it.
+const ThrowawayPrefix = "throwaway_dont_approve_"
+
 // The words a niwa.session.list/v1 row's session_role takes: SessionRolePRReviewer
 // for a review niwa watch staged, read from its staged record, and
 // SessionRoleNone for every other row.

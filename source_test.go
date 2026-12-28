@@ -437,7 +437,7 @@ var sharedParts = map[string]parts{
 			BusyError ConfigureDeveloperHome ConfigurePluginInstall GitHubToken Instance InstancePrefix
 			IsDeclaredSourceConflict LookClaude NameSuffix NewToken PrewarmDeclaredPluginsWith
 			RandReader ReadInstanceSettings RegisteredMarketplaces RunClaudePluginCmd SessionName Slug TakeLock
-			newApplier`,
+			ThrowawaySlug newApplier`,
 		was: map[string]string{
 			"BusyError":              "busyInstanceError",
 			"ConfigurePluginInstall": "configurePluginAutoInstall",
