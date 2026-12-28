@@ -11,9 +11,9 @@ import (
 )
 
 // `niwa init --skip-global` leaves the personal config out, and a worktree
-// follows the choice its instance's state holds. `niwa create` doesn't write it
-// there, so these tests do. Every config here is made up and is under the
-// fixture's temporary home.
+// follows the choice its instance's state holds. `niwa create` copies it there;
+// these tests make no instance with it, so they write the state themselves.
+// Every config here is made up and is under the fixture's temporary home.
 
 const (
 	skipGlobalState = `{"instance_name":"inst","skip_global":true}`
