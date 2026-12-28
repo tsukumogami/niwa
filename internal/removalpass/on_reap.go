@@ -473,7 +473,16 @@ func onReapEnv(declared []string, r RemovedSession, commandPATH string) []string
 //
 // A mapping already at the limit, which an earlier settle gave up on but
 // couldn't remove, gets no run: only its removal is tried again.
+//
+// A session that was registered in another instance since m was read isn't
+// removed, so nothing is run for it and its mapping stays. Such a registration
+// takes the lock of m's instance, so none comes in between while the caller has
+// it.
 func (s *OnReapStep) Settle(m workspace.SessionMapping) {
+	if now, err := workspace.ReadSessionMapping(s.WorkspaceRoot, m.SessionID); err == nil &&
+		m.InstancePath != "" && now.InstancePath != "" && filepath.Clean(now.InstancePath) != filepath.Clean(m.InstancePath) {
+		return
+	}
 	if s.pastOnReapLimit(m) {
 		s.giveUp(m)
 		return

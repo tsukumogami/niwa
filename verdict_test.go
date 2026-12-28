@@ -703,6 +703,8 @@ func TestCallsAtTheSameTime(t *testing.T) {
 	overlapped := []string{
 		"CallerStanding",  // TestCallerStandingBesideEveryCall
 		"PrepareInstance", // TestPrepareInstanceBesideEveryCall
+		"RegisterSession", // TestRegisteringAndEndingBesideEveryCall
+		"EndHold",         // TestRegisteringAndEndingBesideEveryCall
 	}
 	for _, c := range calls {
 		if c.name != withALock {

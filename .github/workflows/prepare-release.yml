@@ -157,10 +157,19 @@ jobs:
       # changed no Go code ran nothing) is run by dispatching its workflow on
       # ref, and a failed one by re-running its failed jobs.
       # scripts/check-release-required-checks.sh holds each line to a job
-      # of the workflow it names, and a matrix with one job listed here to
-      # a line for each of its jobs.
+      # of the workflow it names, a matrix with one job listed here to
+      # a line for each of its jobs, and the jobs that one job needs to a
+      # line each once one of them has one.
+      # The Linux jobs are listed, not "Test (ubuntu-latest)", which waits for
+      # them: it isn't on the commit until they're done, and the release
+      # would start the whole workflow again for a missing check.
       required-checks: |
-        test.yml: Test (ubuntu-latest)
+        test.yml: Test (Linux unit, other packages)
+        test.yml: Test (Linux unit, internal/cli 1 of 3)
+        test.yml: Test (Linux unit, internal/cli 2 of 3)
+        test.yml: Test (Linux unit, internal/cli 3 of 3)
+        test.yml: Test (Linux functional)
+        test.yml: Test (Linux checks)
         test.yml: Test (macOS unit, internal/cli 1 of 4)
         test.yml: Test (macOS unit, internal/cli 2 of 4)
         test.yml: Test (macOS unit, internal/cli 3 of 4)

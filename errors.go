@@ -26,7 +26,8 @@ type Error struct {
 	// value for.
 	//
 	// Some reasons are the library's own, and no command prints them. The
-	// documentation of PrepareInstance lists the ones it gives. The others are:
+	// documentation of PrepareInstance, RegisterSession and EndHold lists the
+	// ones each gives. The others are:
 	//   - not-instance-root: the path isn't the absolute path of an
 	//     instance's root
 	//   - session-id-invalid: the session id isn't a lowercase UUID
